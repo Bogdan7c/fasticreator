@@ -5,10 +5,11 @@
 - New chrome goes in `src/widgets/chrome.rs` + `icons.rs` / `timeline_icons.rs`; do not drop raw `ui.button("+")` into panels.
 - Control widgets take a typed state: `ControlState::new(InteractionPhase::from_response(&response), selection)`; colors come from `ControlStyle` families (`ghost`, `raised`, `accent`, `tab_text`, `tab_pill`, `tool`, `row`, `accent_hint`, `switch`).
 - Model mark is `Selection` (`Selection::of(bool)`), never a bare `bool` argument or a `Color32::from_rgb` literal in a state branch.
+- Control availability is `Availability` (`Availability::of(bool)`): a disabled control paints `theme.text_disabled`, keeps phase `Idle`, and its press is ignored by the panel. Never switch `Sense` per frame (egui stops recognizing the click); full disabled/focus semantics come in step 07.
 - Selected chips/cards draw `selection_stroke(theme, state, width)` — transparent instead of skipping the stroke.
 - Slider/toggle values that are plain visual numbers stay owned by `ClipStyle` (`&mut f32`, `bool`); the control layer only decides colors. Values with document meaning (speed, time) must not be plain `f32`.
 - Theme colors live in `AppTheme`; sizes in `LayoutConfig`. Do not hardcode panel widths in `app.rs`.
-- English texts shown to the user live in `src/ui/notices.rs` (`command_error_text`, `change_notice`); the domain, model and controller never carry UI copy.
+- English texts shown to the user live in `src/ui/notices.rs` (`command_error_text`, `gesture_error_text`, `history_error_text`, `change_notice`, `undo_notice`/`redo_notice`, `save_state_label`); the domain, model and controller never carry UI copy.
 
 ## Document model rules (from step 02)
 - Address objects by `ClipId`/`TrackId`/`MediaId`/`MarkerId`; never by index in a `Vec`, never by name.
@@ -20,17 +21,25 @@
 - Value setters return `EditOutcome::{Changed,Unchanged}` instead of a bare `bool`, so a repeated value is never reported as a change.
 
 ## Command layer rules (from step 03)
-- Panels never touch the document: `timeline::show` / `inspector::show` take `&Project` / `Option<&Clip>` and return `Vec<EditorCommand>`; `EditorApp::apply_commands` is the only caller of `EditorController::apply`.
+- Panels never touch the document: `timeline::show` / `inspector::show` take `&Project` / `Option<&Clip>` and return `Vec<EditorAction>`; `EditorApp::apply_actions` is the only caller of the controller.
 - `EditorController::document()` is read-only — do not add a `document_mut`; new edits become `EditorCommand` variants plus an owner method in `model/project/editing.rs`.
 - A command carries the target values (e.g. `TrackState::Lock(true)`), not "toggle": commands must be replayable for undo.
 - One gesture = one command sent on change; the panel compares its local copy with the document so a stationary slider stays silent.
-- Commands without a UI caller are marked `#[allow(dead_code)]` with the step number that will wire them (precedent: `EditorCommand::{MoveClip, TrimClip, InsertClip, SetProjectSettings, MoveMarker, DeleteMarker, Group}`).
+- Commands without a UI caller are marked `#[allow(dead_code)]` with the step number that will wire them (precedent: `EditorCommand::{MoveClip, TrimClip, InsertClip, SetProjectSettings, MoveMarker, DeleteMarker, Group}`, `EditorController::{mark_saved, replace_document}` — step 06).
 - Group commands are all-or-nothing: apply them to a `Project` clone and swap it in only on full success (clone only on an explicit group command, never per frame).
-- Unused accessors kept for the next step get `#[allow(dead_code)]` plus the consuming step in the comment.
+
+## History, gesture and savepoint rules (from step 04)
+- History stores whole-document snapshots (`Project: Clone`), not inverse commands; `HISTORY_CAPACITY = 64` entries, oldest are evicted.
+- `DocumentRevision` is only for consumer actuality (preview, later analysis): it grows on every real change (including undo/redo and project switch) and never decreases. Dirty is computed by content comparison in `SavePoint`, never by comparing revisions.
+- While a gesture is open: no history entry is written, any command joins the gesture, `undo`/`redo` are refused (`HistoryError::GestureOpen`) and `can_undo()/can_redo()` are false so the buttons dim.
+- A gesture ends by commit (one entry), cancel (document returns to the history cursor, no entry) or a project switch (`replace_document`); Escape cancels and calls `ctx.stop_dragging()`; window focus loss or a released pointer without panel confirmation commits.
+- Panels report gesture boundaries with `EditorAction::{BeginGesture, CommitGesture, CancelGesture}`; the inspector collects them per frame as Begin → commands → Commit.
+- No fake save state in the UI: the top bar shows `notices::save_state_label(controller.save_state())`, the status bar the playhead timecode.
 
 ## Rendering
 - UI mutations go through `UiState` methods, not ad-hoc field writes from widgets (alignment/toggles in inspector are an exception for local params).
 - Panels never create demo content: dataset data comes from `src/model/fixtures/`; `Fixture::into_parts()` hands the document to the controller and the catalog to the backend.
-- Tests sit in `#[cfg(test)] mod tests` at file bottom (or a `tests.rs` submodule). Track indices for the `demo` dataset: video track is 2, audio is 3 (the dataset lives in `model/fixtures/documents.rs::demo_project`).
-- Headless UI tests draw real frames through `egui::Context::run_ui` and may inject real input (`RawInput.events`: `PointerMoved` + `PointerButton`); reuse one `Context` across frames or egui loses the press state.
-- Files close to ~700 lines should be split (`model/project.rs` became `model/project/{mod,editing,tests}.rs` in step 03).
+- Tests sit in `#[cfg(test)] mod tests` at file bottom (or a `tests.rs`/`tests/` submodule). Track indices for the `demo` dataset: video track is 2, audio is 3 (the dataset lives in `model/fixtures/documents.rs::demo_project`).
+- Headless UI tests draw real frames through `egui::Context::run_ui` and inject real input (`RawInput.events`: `PointerMoved`, `PointerButton`, `Event::Key`); reuse one `Context` across frames or egui loses the press state. `RawInput::default().focused` is `true`; set `focused: false` to test focus loss.
+- To drag a real custom control headlessly, find its handle in the painted shapes (see `app::tests::inspector_slider_knob`) instead of guessing pixels.
+- Files close to ~700 lines should be split (`model/project.rs` → `project/{mod,editing,tests}.rs` in step 03; `editor/tests.rs` → `editor/tests/{mod,history}.rs` in step 04).

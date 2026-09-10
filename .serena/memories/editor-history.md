@@ -1,0 +1,31 @@
+# История правок, жесты и сохранность (шаг 04)
+
+План/статус: `docs/ui-readiness.md` (разделы 3, 5.8, 6, 8, 12). Код: `src/editor/{history,savepoint,gesture,action}.rs` + `controller.rs`.
+
+## Модули
+- `history.rs` — `History` (снимки `Project` в `VecDeque` + курсор), `HISTORY_CAPACITY = 64`, `HistoryOutcome::{Restored(CommandOutcome), NothingToDo}`, `HistoryError::GestureOpen`. Снимки, а не журнал обратных команд: Undo возвращает состояние буквально.
+- `savepoint.rs` — `SavePoint` (эталон + `written` + кэш `dirty`), `SaveState::{NotSaved, Dirty, Saved}`. `refresh()` вызывается на каждом переходе документа; `mark_written()` = успешная запись файла (шаг 06).
+- `gesture.rs` — `OpenGesture { changes: Vec<DocumentChange>, revision_at_begin }`, `GestureOutcome::{Committed(DocumentChange), NothingChanged, Cancelled, AlreadyClosed}`, `GestureError::AlreadyOpen`.
+- `action.rs` — `EditorAction::{Command, BeginGesture, CommitGesture, CancelGesture, Undo, Redo}`: единый маршрут кнопки, shortcut и меню (шаг 19 продолжит его).
+
+## Инварианты
+- Ревизия `DocumentRevision` отражает только актуальность чужого расчёта: растёт на каждом настоящем изменении, включая Undo/Redo и смену проекта, и НИКОГДА не уменьшается. Dirty ревизией не считается.
+- Dirty = `document != baseline` (`Project: PartialEq`), кэш обновляется на переходах документа, не каждый кадр. Undo к сохранённому состоянию снова даёт `Saved`, ветвление после Undo — `Dirty`.
+- Пока открыт жест, `apply` не пишет запись истории, а копит изменения жеста (дедуп по равенству `DocumentChange`); `commit_gesture` пишет одну запись, `cancel_gesture` возвращает документ к состоянию на курсоре истории и записей не трогает.
+- Правило посторонних команд одно: любая команда во время жеста входит в этот жест (включая удаление объекта жеста). Проверка «изменился ли документ» — по ревизии (`OpenGesture::changed_since`), она O(1).
+- `undo`/`redo` во время открытого жеста => `HistoryError::GestureOpen`; `can_undo()/can_redo()` возвращают false и во время жеста (кнопки гаснут).
+- Новое изменение после Undo стирает повторяемую ветку (`History::record` обрезает хвост по курсору).
+- Граница памяти: `HISTORY_CAPACITY` записей, вытесняются самые старые (включая начальное состояние); число отмен после переполнения = `HISTORY_CAPACITY - 1`.
+- Жест при внешних событиях: потеря фокуса окна и отпущенная кнопка без подтверждения панели => подтверждение; `replace_document` (шаг 06) => жест снимается, история и savepoint начинаются заново.
+
+## UI-маршрут
+- Панели возвращают `Vec<EditorAction>`; исполняет только `EditorApp::apply_actions`. Порядок в `compose`: `follow_gesture_input` (Escape + `ctx.stop_dragging()`) до панелей, `close_orphan_gesture` после них.
+- Инспектор: `DragLifecycle` следит за `drag_started`/`drag_stopped` слайдеров; действия кадра собираются как Begin -> команды -> Commit.
+- Кнопки Undo/Redo в тулбаре таймлайна (индексы 1 и 2) берут `timeline::HistoryButtons { undo, redo: Availability }`.
+- `Availability::{Enabled, Disabled}` в `widgets/control.rs` — только цвет и отказ панели выполнить действие. Смена `Sense` между кадрами ломает распознавание клика в egui 0.36 (проверено тестом): недоступную кнопку не отключают через `Sense`, а гасят и игнорируют её нажатие.
+- Фиктивных подписей сохранения нет: шапка показывает `notices::save_state_label(save)`, служебная полоса — плейхед. Время сохранения придёт с файлом проекта (шаг 06).
+
+## Тесты
+- `editor/tests/history.rs`: приёмка истории и жестов (split->Undo->Redo, 100 обновлений = 1 запись, group undo = 1 запись, atomic cancel, branching, savepoint, граница памяти, отказы).
+- `app.rs::tests`: `history_buttons_restore_and_delete_the_clip_again`, `undo_button_is_inert_while_history_is_empty`, `escape_cancels_the_document_gesture`, `focus_loss_commits_the_open_gesture`, `slider_drag_previews_live_and_records_one_entry` (настоящее перетаскивание: ручка слайдера ищется по фигурам кадра, см. `inspector_slider_knob`).
+- Инвариант «Undo/Redo не обращаются к декодеру» держится тем, что `editor` не зависит от `backend`; теста на него нет (появится с медиасервисами, шаг 05).

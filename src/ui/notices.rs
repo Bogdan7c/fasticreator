@@ -2,8 +2,10 @@
 //! Домен и контроллер отдают типизированные причины, а видимые надписи живут здесь:
 //! так модель не знает про надписи, а интерфейс не разбирает строки причин.
 
-// Импортируем описание изменения и причину отказа команды.
-use crate::editor::{CommandError, DocumentChange};
+// Импортируем описание изменения, причину отказа команды и итоги истории правок.
+use crate::editor::{
+    CommandError, DocumentChange, GestureError, HistoryError, HistoryOutcome, SaveState,
+};
 // Импортируем причины отказа команд маркеров.
 use crate::model::marker::MarkerOpError;
 // Импортируем причины отказа команд клипов и дорожек.
@@ -88,5 +90,59 @@ pub fn change_notice(change: &DocumentChange) -> Option<&'static str> {
         DocumentChange::MarkerDeleted { .. } => Some("Marker removed."),
         // Правки свойств, скорости, переезд и обрезка видны на экране без подписи.
         _ => None,
+    }
+}
+
+// Переводим причину отказа начала жеста в короткий текст.
+pub fn gesture_error_text(error: GestureError) -> &'static str {
+    // Единственная причина: второй жест начался поверх открытого.
+    match error {
+        // Подсказываем, что делать: сначала завершить текущее редактирование.
+        GestureError::AlreadyOpen => "Finish the current edit before starting another one.",
+    }
+}
+
+// Переводим причину отказа истории правок в короткий текст.
+pub fn history_error_text(error: HistoryError) -> &'static str {
+    // Единственная причина: история ждёт подтверждения открытого жеста.
+    match error {
+        // Пока пользователь тянет слайдер, отменять нечего: запись ещё не готова.
+        HistoryError::GestureOpen => "Release the pointer before undoing.",
+    }
+}
+
+// Подпись выполненной отмены для служебной полосы.
+pub fn undo_notice(outcome: &HistoryOutcome) -> &'static str {
+    // Разбираем итог: отмена могла и не состояться.
+    match outcome {
+        // Документ вернулся к прежнему состоянию.
+        HistoryOutcome::Restored(_) => "Undo.",
+        // Отменять было нечего: говорим об этом вместо тишины.
+        HistoryOutcome::NothingToDo => "Nothing to undo.",
+    }
+}
+
+// Подпись выполненного повтора для служебной полосы.
+pub fn redo_notice(outcome: &HistoryOutcome) -> &'static str {
+    // Разбираем итог: повтор мог и не состояться.
+    match outcome {
+        // Отменённое изменение вернулось в документ.
+        HistoryOutcome::Restored(_) => "Redo.",
+        // Повторять было нечего: говорим об этом вместо тишины.
+        HistoryOutcome::NothingToDo => "Nothing to redo.",
+    }
+}
+
+// Подпись состояния сохранности проекта для шапки окна.
+// Время последнего сохранения появится вместе с записью файла проекта на шаге 06.
+pub fn save_state_label(state: SaveState) -> &'static str {
+    // Разбираем три честных состояния: правки есть, файла ещё нет, файл уже есть.
+    match state {
+        // Документ отличается от сохранённого или исходного: подпись предупреждает об этом.
+        SaveState::Dirty => "Unsaved changes",
+        // Проект ещё ни разу не записывали, и менять его не начинали.
+        SaveState::NotSaved => "Not saved yet",
+        // Документ совпадает с последней удачной записью файла.
+        SaveState::Saved => "Saved",
     }
 }

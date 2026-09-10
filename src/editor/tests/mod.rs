@@ -17,6 +17,9 @@ use crate::model::settings::{FrameRate, FrameSize, ProjectSettings};
 // Импортируем точное время и полуоткрытые интервалы.
 use crate::model::time::{Time, TimeRange};
 
+// Подмодуль тестов истории правок и жестов: шаг 04.
+mod history;
+
 // Переводим секунды теста в точное время документа.
 fn seconds(value: f64) -> Time {
     // Нечисловых значений в тестах нет, поэтому ошибка означает ошибку теста.

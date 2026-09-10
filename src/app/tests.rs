@@ -1,0 +1,610 @@
+//! Тесты кадра интерфейса: рисуем настоящий кадр без окна и без GPU.
+//! Тесты идут тем же путём, что настоящее окно: `EditorApp::compose` в `egui::Context::run_ui`.
+
+// Импортируем всё из родительского модуля приложения.
+use super::*;
+// Импортируем команду монтажа: тесты жеста отправляют её тем же путём, что и панель.
+use crate::editor::EditorCommand;
+// Импортируем наборы данных для проверки выбора сценария.
+use crate::model::fixtures::FixtureId;
+// Импортируем egui-типы, нужные headless-кадру и проверке клика.
+use eframe::egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Vec2};
+
+// Размер headless-окна совпадает со стартовым размером окна в main.rs.
+const HEADLESS_WINDOW: Vec2 = Vec2::new(1360.0, 780.0);
+
+// Подписи по одной на каждую из шести зон: они доказывают охват полного кадра.
+const PANEL_MARKERS: [&str; 6] = [
+    // Верхняя шапка: имя проекта по умолчанию.
+    "Untitled",
+    // Левая библиотека: кнопка ввоза файлов.
+    "Import",
+    // Центральный плеер: заголовок панели.
+    "Player",
+    // Правая панель свойств: состояние без выделения клипа.
+    "Select a clip to edit its properties.",
+    // Нижний таймлайн: имя видеодорожки эталонного набора.
+    "Cover",
+    // Служебная полоса статуса: версия макета.
+    "OpenCut 0.1",
+];
+
+// Номера кнопок тулбара таймлайна в порядке отрисовки: панель рисует их слева направо.
+const DELETE_BUTTON_INDEX: usize = 6;
+// Кнопка маркера идёт сразу за удалением.
+const MARKER_BUTTON_INDEX: usize = 7;
+// Кнопка отмены стоит второй в тулбаре: сразу после курсора.
+const UNDO_BUTTON_INDEX: usize = 1;
+// Кнопка повтора идёт сразу за отменой.
+const REDO_BUTTON_INDEX: usize = 2;
+
+// Прогоняем кадр интерфейса без окна и возвращаем подписи, которые кадр нарисовал.
+fn run_headless_frame(app: &mut EditorApp) -> Vec<String> {
+    // Создаём контекст egui без окна, без GPU и без драйверов.
+    let context = Context::default();
+    // Гоняем один кадр без ввода: мышь и клавиатура не участвуют.
+    run_frame(&context, app, Vec::new(), 0.0)
+}
+
+// Прогоняем один кадр в готовом контексте: ввод и время приходят от теста.
+// Контекст переиспользуется там, где важно состояние взаимодействия (нажатие мыши).
+fn run_frame(context: &Context, app: &mut EditorApp, events: Vec<Event>, time: f64) -> Vec<String> {
+    // Рисуем кадр и получаем его фигуры.
+    let output = run_frame_output(context, app, raw_input(events, time));
+    // Собираем подписи всех фигур кадра для проверок охвата панелей.
+    let mut texts = Vec::new();
+    // Панели вкладывают свои фигуры в общий список кадра.
+    for clipped in &output.shapes {
+        // Обходим каждую фигуру кадра.
+        collect_text(&clipped.shape, &mut texts);
+    }
+    // Возвращаем собранные подписи.
+    texts
+}
+
+// Прогоняем один кадр и отдаём его вывод целиком: фигуры нужны проверкам геометрии контролов.
+fn run_frame_output(
+    context: &Context,
+    app: &mut EditorApp,
+    input: RawInput,
+) -> eframe::egui::FullOutput {
+    // Рисуем полный кадр тем же путём, что и настоящее окно приложения.
+    let mut output = context.run_ui(input, |ui| app.compose(ui));
+    // Текстуры шрифтов в тесте не загружаются: подтверждаем их, как требует egui.
+    output.textures_delta.clear();
+    // Отдаём кадр вызывающему коду.
+    output
+}
+
+// Собираем ввод кадра: экран как у окна, время от теста, фокус у окна.
+fn raw_input(events: Vec<Event>, time: f64) -> RawInput {
+    RawInput {
+        // Экран начинается в нуле и совпадает по размеру со стартовым окном.
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, HEADLESS_WINDOW)),
+        // Время кадра нужно egui для разбора клика и жестов.
+        time: Some(time),
+        // События ввода приходят от теста.
+        events,
+        // Фокус окна есть: потеря фокуса проверяется отдельным кадром.
+        focused: true,
+        // Остальной ввод пуст.
+        ..RawInput::default()
+    }
+}
+
+// Нажимаем и отпускаем левую кнопку мыши в точке: так проверяется настоящий клик.
+// Кадры идут в одном контексте, иначе egui потеряет состояние нажатия.
+fn run_headless_click(context: &Context, app: &mut EditorApp, at: Pos2) {
+    // Кадр с нажатием: egui запоминает, какая кнопка под курсором.
+    run_frame(context, app, pointer_events(at, true), 0.0);
+    // Кадр с отпусканием: клик доходит до панели и превращается в команду.
+    run_frame(context, app, pointer_events(at, false), 0.05);
+}
+
+// Собираем события мыши: перевести курсор в точку и нажать или отпустить кнопку.
+fn pointer_events(at: Pos2, pressed: bool) -> Vec<Event> {
+    vec![
+        // Курсор встаёт в точку клика.
+        Event::PointerMoved(at),
+        // Левая кнопка мыши нажимается или отпускается в той же точке.
+        Event::PointerButton {
+            // Точка нажатия и отпускания совпадает: клик остаётся кликом, а не перетаскиванием.
+            pos: at,
+            // Работаем основной кнопкой мыши.
+            button: PointerButton::Primary,
+            // Нажатие или отпускание.
+            pressed,
+            // Модификаторы не участвуют.
+            modifiers: Modifiers::default(),
+        },
+    ]
+}
+
+// Собираем событие нажатия клавиши: так проверяется Escape во время жеста.
+fn key_press(key: Key) -> Vec<Event> {
+    vec![
+        // Клавиша нажата без модификаторов: Escape в жесте не требует Shift или Ctrl.
+        Event::Key {
+            // Логическая клавиша события.
+            key,
+            // Физическую клавишу тест не задаёт: она нужна играм, а не редактору.
+            physical_key: None,
+            // Клавиша нажимается, а не отпускается.
+            pressed: true,
+            // Повтор клавиши не проверяем.
+            repeat: false,
+            // Модификаторы не участвуют.
+            modifiers: Modifiers::default(),
+        },
+    ]
+}
+
+// Считаем центр кнопки тулбара таймлайна по её номеру.
+// Размеры кнопок заданы в панели таймлайна; если они изменятся, эта проверка изменится вместе с ними.
+fn toolbar_button_center(config: &AppConfig, index: usize) -> Pos2 {
+    // Отступ строки тулбара от левого края панели.
+    const ROW_PADDING: f32 = 6.0;
+    // Размер квадратной кнопки тулбара.
+    const BUTTON_SIZE: f32 = 26.0;
+    // Зазор между кнопками строки.
+    const BUTTON_SPACING: f32 = 2.0;
+    // Верх панели таймлайна: окно минус служебная полоса и сама панель.
+    let panel_top =
+        HEADLESS_WINDOW.y - config.layout.status_bar_height - config.layout.timeline_height;
+    // Середина строки тулбара по вертикали: кнопки выровнены по центру строки.
+    let y = panel_top + config.layout.timeline_toolbar_height / 2.0;
+    // Центр кнопки по горизонтали: тулбар рисует кнопки слева направо.
+    let x = ROW_PADDING + index as f32 * (BUTTON_SIZE + BUTTON_SPACING) + BUTTON_SIZE / 2.0;
+    // Возвращаем точку клика по кнопке.
+    Pos2::new(x, y)
+}
+
+// Ищем ручку слайдера инспектора по нарисованным фигурам кадра.
+// Ручка — круг радиуса 6 цвета `slider_knob`; в правой панели их рисуют слайдеры свойств.
+fn inspector_slider_knob(
+    shapes: &[eframe::egui::epaint::ClippedShape],
+    config: &AppConfig,
+) -> Pos2 {
+    // Собираем центры всех ручек кадра.
+    let mut knobs = Vec::new();
+    // Обходим фигуры верхнего уровня.
+    for clipped in shapes {
+        // Вложенные списки фигур разбираются рекурсивно.
+        collect_knobs(&clipped.shape, config, &mut knobs);
+    }
+    // Правая панель свойств занимает полосу у правого края окна.
+    let inspector_left = HEADLESS_WINDOW.x - config.layout.right_width;
+    // Панель заканчивается там, где начинается таймлайн со служебной полосой.
+    let inspector_bottom =
+        HEADLESS_WINDOW.y - config.layout.status_bar_height - config.layout.timeline_height;
+    // Оставляем ручки, стоящие внутри полосы инспектора.
+    let mut in_panel = knobs
+        .into_iter()
+        // Отбрасываем ручку слайдера зума: она нарисована в таймлайне ниже панели.
+        .filter(|center| center.x >= inspector_left && center.y <= inspector_bottom);
+    // Первая по порядку отрисовки ручка — слайдер «Scale»: он рисуется раньше поворота.
+    in_panel
+        .next()
+        // Отсутствие ручки означает, что инспектор не нарисовал свойства клипа.
+        .expect("инспектор рисует слайдер свойства выбранного клипа")
+}
+
+// Рекурсивно собираем центры ручек слайдеров: круг радиуса 6 цвета `slider_knob`.
+fn collect_knobs(shape: &Shape, config: &AppConfig, out: &mut Vec<Pos2>) {
+    // Разбираем фигуру по видам, которые могут нести ручку.
+    match shape {
+        // Круг ручки узнаём по цвету и радиусу, заданным контролом слайдера.
+        Shape::Circle(circle)
+            if circle.fill == config.theme.slider_knob && circle.radius == 6.0 =>
+        {
+            // Центр ручки и есть точка, по которой начинается перетаскивание.
+            out.push(circle.center);
+        }
+        // Вложенный список фигур обходим по порядку.
+        Shape::Vec(shapes) => {
+            // Проходим по вложенным фигурам.
+            for shape in shapes {
+                // Спускаемся на уровень глубже.
+                collect_knobs(shape, config, out);
+            }
+        }
+        // Остальные фигуры ручек не несут.
+        _ => {}
+    }
+}
+
+// Рекурсивно собираем текст фигур кадра: панели вкладывают фигуры списком.
+fn collect_text(shape: &Shape, out: &mut Vec<String>) {
+    // Разбираем фигуру по видам, которые несут текст.
+    match shape {
+        // Текстовая фигура отдаёт нарисованную строку.
+        Shape::Text(text) => out.push(text.galley.text().to_string()),
+        // Вложенный список фигур обходим по порядку.
+        Shape::Vec(shapes) => {
+            // Проходим по вложенным фигурам.
+            for shape in shapes {
+                // Спускаемся на уровень глубже.
+                collect_text(shape, out);
+            }
+        }
+        // Остальные фигуры текста не несут.
+        _ => {}
+    }
+}
+
+// Смоук полного кадра: рисуются все зоны, документ от отрисовки не меняется.
+#[test]
+fn full_frame_paints_every_panel_without_touching_document() {
+    // Открываем приложение с эталонным набором данных.
+    let mut app = EditorApp::new(AppConfig::default());
+    // Запоминаем документ до отрисовки для честного сравнения.
+    let document_before = app.document().clone();
+    // Рисуем первый кадр и собираем его подписи.
+    let first = run_headless_frame(&mut app);
+    // Утверждаем, что каждая зона нарисовала свою подпись.
+    for marker in PANEL_MARKERS {
+        assert!(
+            // Ищем точное совпадение подписи в кадре.
+            first.iter().any(|text| text == marker),
+            // Сообщаем, какая зона не нарисовалась.
+            "кадр не нарисовал подпись {marker:?}"
+        );
+    }
+    // Простая отрисовка не имеет права менять документ проекта.
+    assert_eq!(app.document(), &document_before);
+    // Рисуем второй кадр: панели обязаны только читать модель.
+    let second = run_headless_frame(&mut app);
+    // Документ остаётся тем же и после второго кадра.
+    assert_eq!(app.document(), &document_before);
+    // Подписи зон повторяются во втором кадре: вид не плывёт между кадрами.
+    for marker in PANEL_MARKERS {
+        assert!(
+            // Ищем ту же подпись во втором кадре.
+            second.iter().any(|text| text == marker),
+            // Сообщаем, какая зона пропала во втором кадре.
+            "второй кадр потерял подпись {marker:?}"
+        );
+    }
+}
+
+// Проверяем путь команды целиком: клик по кнопке панели меняет документ владельца.
+#[test]
+fn toolbar_click_changes_document_through_controller() {
+    // Открываем приложение с эталонным набором данных.
+    let mut app = EditorApp::new(AppConfig::default());
+    // Берём клип видеодорожки эталонного набора по устойчивому идентификатору.
+    let video_clip = app.document().tracks()[2].clips()[0].id();
+    // Выделяем его: без выделения удаление отклоняется с понятной причиной.
+    app.state.select_clip(video_clip);
+    // Контекст один на все кадры: состояние нажатия живёт в нём.
+    let context = Context::default();
+    // Первый кадр раскладывает панели и запоминает геометрию тулбара.
+    let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
+    // Точку клика считаем до заимствования приложения: конфиг остаётся доступен по чтению.
+    let delete_button = toolbar_button_center(&app.config, DELETE_BUTTON_INDEX);
+    // Клик по кнопке удаления проходит путь панель → команда → документ.
+    run_headless_click(&context, &mut app, delete_button);
+    // Клип исчез из документа: команда дошла до владельца документа.
+    assert!(app.document().clip(video_clip).is_none());
+    // В документе остался только второй клип эталонного набора.
+    assert_eq!(app.document().clip_count(), 1);
+    // Выделение снято: интерфейс не держит идентификатор удалённого клипа.
+    assert!(app.state.selected_clip.is_none());
+    // Точку клика по кнопке маркера считаем так же заранее.
+    let marker_button = toolbar_button_center(&app.config, MARKER_BUTTON_INDEX);
+    // Клик по кнопке маркера ставит маркер в документ, а не в UI-состояние.
+    run_headless_click(&context, &mut app, marker_button);
+    // Маркер оказался содержимым проекта: его видит документ, а не панель.
+    assert_eq!(app.document().markers().len(), 1);
+}
+
+// Проверяем путь отмены и повтора целиком: кнопки тулбара возвращают и повторяют удаление.
+#[test]
+fn history_buttons_restore_and_delete_the_clip_again() {
+    // Открываем приложение с эталонным набором данных.
+    let mut app = EditorApp::new(AppConfig::default());
+    // Берём клип видеодорожки эталонного набора по устойчивому идентификатору.
+    let video_clip = app.document().tracks()[2].clips()[0].id();
+    // Запоминаем диапазон клипа: после отмены он обязан вернуться прежним.
+    let clip_range = app
+        .document()
+        .clip(video_clip)
+        .expect("клип эталонного набора существует")
+        .timeline();
+    // Выделяем клип: без выделения удаление отклоняется с понятной причиной.
+    app.state.select_clip(video_clip);
+    // Контекст один на все кадры: состояние нажатия живёт в нём.
+    let context = Context::default();
+    // Первый кадр раскладывает панели и запоминает геометрию тулбара.
+    let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
+    // Удаляем клип настоящим кликом по кнопке тулбара.
+    let delete_button = toolbar_button_center(&app.config, DELETE_BUTTON_INDEX);
+    run_headless_click(&context, &mut app, delete_button);
+    // Клип исчез из документа.
+    assert!(app.document().clip(video_clip).is_none());
+    // Клик по кнопке отмены возвращает клип с прежним идентификатором.
+    let undo_button = toolbar_button_center(&app.config, UNDO_BUTTON_INDEX);
+    run_headless_click(&context, &mut app, undo_button);
+    // Вернувшийся клип сохранил идентификатор и диапазон: история хранит снимок состояния.
+    assert_eq!(
+        app.document()
+            .clip(video_clip)
+            .expect("клип вернулся после отмены")
+            .timeline(),
+        clip_range
+    );
+    // Подпись служебной полосы объясняет, что сделала история.
+    assert_eq!(app.state.last_notice.as_deref(), Some("Undo."));
+    // Клик по кнопке повтора снова удаляет клип: повтор идёт тем же путём.
+    let redo_button = toolbar_button_center(&app.config, REDO_BUTTON_INDEX);
+    run_headless_click(&context, &mut app, redo_button);
+    // Клип снова исчез из документа.
+    assert!(app.document().clip(video_clip).is_none());
+}
+
+// Проверяем, что погашенная кнопка истории не принимает клик.
+#[test]
+fn undo_button_is_inert_while_history_is_empty() {
+    // Открываем приложение с эталонным набором данных.
+    let mut app = EditorApp::new(AppConfig::default());
+    // Запоминаем документ: погашенная кнопка не имеет права его менять.
+    let document_before = app.document().clone();
+    // Контекст один на все кадры.
+    let context = Context::default();
+    // Первый кадр раскладывает панели и запоминает геометрию тулбара.
+    let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
+    // Клик по недоступной кнопке отмены не доходит до панели.
+    let undo_button = toolbar_button_center(&app.config, UNDO_BUTTON_INDEX);
+    run_headless_click(&context, &mut app, undo_button);
+    // Ни документа, ни подписи кнопка не тронула: она недоступна, а не «сделала no-op».
+    assert_eq!(app.document(), &document_before);
+    assert!(app.state.last_notice.is_none());
+    // Для сравнения: тот же путь напрямую честно объясняет, что отменять нечего.
+    app.apply_actions(vec![EditorAction::Undo]);
+    // Подпись появилась: доступный маршрут не молчит.
+    assert_eq!(app.state.last_notice.as_deref(), Some("Nothing to undo."));
+}
+
+// Проверяем, что Escape возвращает документ к состоянию до начала жеста.
+#[test]
+fn escape_cancels_the_document_gesture() {
+    // Открываем приложение с эталонным набором данных.
+    let mut app = EditorApp::new(AppConfig::default());
+    // Берём клип видеодорожки эталонного набора по устойчивому идентификатору.
+    let video_clip = app.document().tracks()[2].clips()[0].id();
+    // Запоминаем стиль до жеста: Escape обязан вернуть именно его.
+    let style_before = app
+        .document()
+        .clip(video_clip)
+        .expect("клип эталонного набора существует")
+        .style()
+        .clone();
+    // Контекст один на все кадры.
+    let context = Context::default();
+    // Первый кадр раскладывает панели.
+    let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
+    // Открываем жест тем же действием, которое отправляет панель инспектора.
+    app.apply_actions(vec![EditorAction::BeginGesture]);
+    // Готовим изменённый стиль: его отправит промежуточное обновление жеста.
+    let mut dragged = style_before.clone();
+    dragged.scale = 150.0;
+    // Обновление жеста меняет документ живым предпросмотром.
+    app.apply_actions(vec![EditorAction::Command(EditorCommand::SetClipStyle {
+        clip: video_clip,
+        style: dragged,
+    })]);
+    // Предпросмотр виден документу сразу.
+    assert_eq!(
+        app.document()
+            .clip(video_clip)
+            .expect("клип эталонного набора существует")
+            .style()
+            .scale,
+        150.0
+    );
+    // Escape приходит настоящим событием клавиатуры в кадре.
+    let _ = run_frame(&context, &mut app, key_press(Key::Escape), 0.1);
+    // Документ вернулся к состоянию до жеста целиком.
+    assert_eq!(
+        app.document()
+            .clip(video_clip)
+            .expect("клип эталонного набора существует")
+            .style(),
+        &style_before
+    );
+    // Жест закрыт.
+    assert!(!app.controller.gesture_active());
+    // Записи истории Escape не оставил.
+    assert!(!app.controller.can_undo());
+}
+
+// Проверяем путь жеста целиком: настоящее перетаскивание слайдера даёт одну запись истории.
+#[test]
+fn slider_drag_previews_live_and_records_one_entry() {
+    // Открываем приложение с эталонным набором данных.
+    let mut app = EditorApp::new(AppConfig::default());
+    // Берём клип видеодорожки эталонного набора по устойчивому идентификатору.
+    let video_clip = app.document().tracks()[2].clips()[0].id();
+    // Выделяем клип: инспектор показывает свойства именно его.
+    app.state.select_clip(video_clip);
+    // Запоминаем стиль до жеста: он обязан вернуться после одной отмены.
+    let style_before = app
+        .document()
+        .clip(video_clip)
+        .expect("клип эталонного набора существует")
+        .style()
+        .clone();
+    // Контекст один на все кадры: состояние перетаскивания живёт в нём.
+    let context = Context::default();
+    // Первый кадр раскладывает панели и рисует слайдеры инспектора.
+    let first_frame = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
+    // Ручку слайдера находим по нарисованным фигурам, а не по угаданным координатам.
+    let knob = inspector_slider_knob(&first_frame.shapes, &app.config);
+    // Нажимаем кнопку на ручке: без движения значение ещё не меняется.
+    let _ = run_frame(&context, &mut app, pointer_events(knob, true), 0.05);
+    // Собираем значения документа на каждом шаге перетаскивания.
+    let mut preview_values = Vec::new();
+    // Ведём мышь четырьмя шагами вправо внутри дорожки слайдера.
+    for step in 1..=4 {
+        // Точка кадра: смещение остаётся внутри дорожки шириной 118 пикселей.
+        let at = Pos2::new(knob.x + 10.0 * step as f32, knob.y);
+        // Двигаем указатель с зажатой кнопкой мыши.
+        let _ = run_frame(
+            &context,
+            &mut app,
+            vec![Event::PointerMoved(at)],
+            0.05 + 0.01 * f64::from(step),
+        );
+        // Снимаем значение свойства прямо из документа: предпросмотр не ждёт отпускания.
+        preview_values.push(
+            app.document()
+                .clip(video_clip)
+                .expect("клип ещё в документе")
+                .style()
+                .scale,
+        );
+        // Пока жест открыт, кнопки истории погашены: записи ещё нет.
+        assert!(!app.controller.can_undo());
+    }
+    // Предпросмотр дошёл до документа уже во время перетаскивания.
+    assert_ne!(preview_values.last(), Some(&style_before.scale));
+    // Обновлений было несколько: значения разных кадров отличаются.
+    let distinct = {
+        // Копируем снятые значения и упорядочиваем их, чтобы посчитать повторы.
+        let mut values = preview_values.clone();
+        // Сортировка чисел не требует сравнения с плавающей точкой через `partial_cmp`.
+        values.sort_by(f32::total_cmp);
+        // После сортировки одинаковые значения стоят рядом.
+        values.dedup();
+        // Число разных значений и есть число заметных шагов предпросмотра.
+        values.len()
+    };
+    // Живой предпросмотр менялся больше одного раза, а не одним скачком.
+    assert!(
+        distinct > 1,
+        "предпросмотр обновился один раз вместо нескольких"
+    );
+    // Отпускаем кнопку мыши: жест подтверждается панелью.
+    let release = Pos2::new(knob.x + 40.0, knob.y);
+    let _ = run_frame(&context, &mut app, pointer_events(release, false), 0.2);
+    // Жест закрыт.
+    assert!(!app.controller.gesture_active());
+    // Перетаскивание действительно изменило свойство клипа.
+    assert_ne!(
+        app.document()
+            .clip(video_clip)
+            .expect("клип ещё в документе")
+            .style()
+            .scale,
+        style_before.scale
+    );
+    // Весь жест стал одной записью истории.
+    assert!(app.controller.can_undo());
+    // Одна отмена возвращает прежний стиль целиком.
+    app.apply_actions(vec![EditorAction::Undo]);
+    // Стиль совпадает с состоянием до жеста.
+    assert_eq!(
+        app.document()
+            .clip(video_clip)
+            .expect("клип ещё в документе")
+            .style(),
+        &style_before
+    );
+    // Больше отменять нечего: запись была ровно одна.
+    assert!(!app.controller.can_undo());
+}
+
+// Проверяем поведение при потере фокуса окна: жест подтверждается, а не теряется.
+#[test]
+fn focus_loss_commits_the_open_gesture() {
+    // Открываем приложение с эталонным набором данных.
+    let mut app = EditorApp::new(AppConfig::default());
+    // Берём клип видеодорожки эталонного набора по устойчивому идентификатору.
+    let video_clip = app.document().tracks()[2].clips()[0].id();
+    // Запоминаем стиль до жеста: после одной отмены он обязан вернуться.
+    let style_before = app
+        .document()
+        .clip(video_clip)
+        .expect("клип эталонного набора существует")
+        .style()
+        .clone();
+    // Контекст один на все кадры.
+    let context = Context::default();
+    // Первый кадр раскладывает панели.
+    let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
+    // Открываем жест и отправляем промежуточное обновление.
+    app.apply_actions(vec![EditorAction::BeginGesture]);
+    // Готовим изменённый стиль: его отправит промежуточное обновление жеста.
+    let mut dragged = style_before.clone();
+    dragged.scale = 150.0;
+    // Обновление жеста меняет документ живым предпросмотром.
+    app.apply_actions(vec![EditorAction::Command(EditorCommand::SetClipStyle {
+        clip: video_clip,
+        style: dragged,
+    })]);
+    // Кадр без фокуса: интеграция сообщила, что окно потеряло фокус.
+    let _ = run_frame_output(
+        &context,
+        &mut app,
+        RawInput {
+            // Фокус потерян: отпускание кнопки мыши могло не дойти до панели.
+            focused: false,
+            // Остальной ввод такой же, как в обычном кадре.
+            ..raw_input(Vec::new(), 0.1)
+        },
+    );
+    // Жест подтверждён, а не потерян: значение, до которого довели, осталось в документе.
+    assert!(!app.controller.gesture_active());
+    // В истории появилась одна запись.
+    assert!(app.controller.can_undo());
+    // Предпросмотр дошёл до документа со своим значением.
+    assert_eq!(
+        app.document()
+            .clip(video_clip)
+            .expect("клип эталонного набора существует")
+            .style()
+            .scale,
+        150.0
+    );
+    // Одна отмена возвращает состояние до жеста целиком.
+    app.apply_actions(vec![EditorAction::Undo]);
+    // Стиль совпадает с исходным.
+    assert_eq!(
+        app.document()
+            .clip(video_clip)
+            .expect("клип эталонного набора существует")
+            .style(),
+        &style_before
+    );
+}
+
+// Проверяем, что каждый набор данных доходит до отрисовки без паники.
+#[test]
+fn every_fixture_renders_its_document() {
+    // Перебираем все наборы шага подготовки.
+    for id in FixtureId::ALL {
+        // Открываем приложение с этим набором данных.
+        let mut app = EditorApp::with_fixture(AppConfig::default(), Fixture::load(id));
+        // Рисуем полный кадр и собираем подписи.
+        let texts = run_headless_frame(&mut app);
+        // Статусная полоса берёт настройки, дорожки и клипы прямо из документа набора.
+        let expected = format!(
+            // Шаблон совпадает с подписью служебной полосы.
+            "{}   Tracks: {}   Clips: {}",
+            // Подставляем настройки проекта из документа.
+            app.document().settings().label(),
+            // Подставляем число дорожек набора.
+            app.document().tracks().len(),
+            // Подставляем число клипов набора.
+            app.document().clip_count(),
+        );
+        // Утверждаем, что данные набора действительно попали в кадр.
+        assert!(
+            // Ищем подпись состава проекта в кадре.
+            texts.iter().any(|text| text == &expected),
+            // Сообщаем, какой набор не показал свой состав.
+            "набор {} не показал состав проекта в кадре",
+            id.token()
+        );
+    }
+}

@@ -1,14 +1,17 @@
-//! Верхняя шапка: автосохранение, имя проекта, Shortcuts/Share/Export и кнопки окна.
+//! Верхняя шапка: состояние сохранения, имя проекта, Shortcuts/Share/Export и кнопки окна.
 
 use eframe::egui::{
     Align, Align2, FontId, Id, Layout, PointerButton, Sense, Ui, ViewportCommand,
 };
 
 use crate::config::AppConfig;
+// Импортируем состояние сохранности: шапка показывает его словами из notices.
+use crate::editor::SaveState;
 use crate::state::UiState;
+use crate::ui::notices;
 use crate::widgets::control::Selection;
 use crate::widgets::chrome::{
-    icon_button, outline_button, export_button, logo, current_clock,
+    icon_button, outline_button, export_button, logo,
 };
 use crate::widgets::icons::IconKind;
 
@@ -16,6 +19,8 @@ pub fn show(
     ui: &mut Ui,
     state: &mut UiState,
     config: &AppConfig,
+    // Состояние сохранности документа: его считает владелец документа, а не часы кадра.
+    save: SaveState,
 ) {
     let full = ui.max_rect();
     ui.painter().text(
@@ -46,9 +51,10 @@ pub fn show(
         row.spacing_mut().item_spacing.x = 8.0;
         row.add_space(8.0);
         logo(row, config);
+        // Подпись говорит правду о проекте: есть несохранённые правки, файла ещё нет или он записан.
         row.colored_label(
             config.theme.text_secondary,
-            format!("Auto saved: {}", current_clock()),
+            notices::save_state_label(save),
         );
         row.with_layout(Layout::right_to_left(Align::Center), |right| {
             right.spacing_mut().item_spacing.x = 4.0;

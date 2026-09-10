@@ -35,14 +35,12 @@ pub fn show(
                 project.clip_count(),
             ),
         );
-        // Показываем последний отклик команды, иначе время сохранения.
+        // Показываем последний отклик команды, иначе положение плейхеда.
+        // Подпись «Saved» убрана вместе с фиктивным автосохранением:
+        // честный статус записи файла придёт вместе с самим файлом проекта на шаге 06.
         let center = state.last_notice.clone().unwrap_or_else(|| {
-            // Запасной текст, когда команд ещё не было.
-            format!(
-                "Saved - {}",
-                // Плейхед в документе хранится точным типом Time; считаем его через кадр.
-                format_timecode(state.player.playhead, project.settings().frame_rate())
-            )
+            // Запасной текст, когда команд ещё не было: текущая позиция плейхеда.
+            format_timecode(state.player.playhead, project.settings().frame_rate())
         });
         row.colored_label(config.theme.text_secondary, center);
         // Прижимаем правую группу к краю.

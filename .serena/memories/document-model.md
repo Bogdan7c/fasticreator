@@ -50,6 +50,6 @@ Key tests: `project::tests::{split_halves_source_range, split_at_double_speed_co
 ## Consumers
 - `state/mod.rs`: `format_timecode(Time, FrameRate)`, `format_timecode_short(Time)`. `state/timeline.rs` keeps tool/zoom/snap flags only (markers left it).
 - `state/player.rs`: `playhead: Time`, `tick`, `set_playhead`, `step_frames` (still `#[allow(dead_code)]` until step 13).
-- `ui/timeline.rs`: `show(..., document: &Project) -> Vec<EditorCommand>`; `duration_to_width` is the only place where document time becomes pixels (step 09 replaces it with `TimelineTransform`).
-- `ui/inspector.rs`: `show(..., clip: Option<&Clip>, frame) -> Vec<EditorCommand>`; edits a local `ClipStyle` clone and emits `SetClipStyle`/`SetClipSpeed`.
+- `ui/timeline.rs`: `show(..., document: &Project, history: HistoryButtons) -> Vec<EditorAction>`; `duration_to_width` is the only place where document time becomes pixels (step 09 replaces it with `TimelineTransform`).
+- `ui/inspector.rs`: `show(..., clip: Option<&Clip>, frame) -> Vec<EditorAction>`; edits a local `ClipStyle` clone, emits `SetClipStyle`/`SetClipSpeed` and opens/commits a gesture around slider drags (step 04).
 - `ui/preview.rs`, `ui/status_bar.rs`: read-only consumers of the document.

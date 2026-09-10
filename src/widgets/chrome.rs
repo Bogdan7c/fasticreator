@@ -319,17 +319,3 @@ pub fn logo(ui: &mut Ui, config: &AppConfig) {
         Stroke::NONE,
     ));
 }
-
-pub fn current_clock() -> String {
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    let since_midnight = seconds % 86400;
-    format!(
-        "{:02}:{:02}:{:02}",
-        since_midnight / 3600,
-        (since_midnight % 3600) / 60,
-        since_midnight % 60
-    )
-}

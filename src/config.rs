@@ -23,6 +23,8 @@ pub struct AppTheme {
     pub text_primary: Color32,
     // Вторичный текст, приглушённый серый.
     pub text_secondary: Color32,
+    // Текст и значки недоступного контрола: тусклее вторичного текста.
+    pub text_disabled: Color32,
     // Акцент для кнопки экспорта и плейхеда, спокойный синий.
     pub accent: Color32,
     // Бирюзовый акцент для выбранных вкладок и меток, как в эталоне.
@@ -81,6 +83,8 @@ impl Default for AppTheme {
             card_bg: Color32::from_rgb(40, 40, 44),
             text_primary: Color32::from_rgb(242, 242, 245),
             text_secondary: Color32::from_rgb(138, 138, 144),
+            // Недоступный контрол виден, но заведомо тусклее: его нельзя спутать с рабочим.
+            text_disabled: Color32::from_rgb(88, 88, 94),
             accent: Color32::from_rgb(0, 201, 204),
             accent_teal: Color32::from_rgb(0, 214, 216),
             clip_video: Color32::from_rgb(16, 92, 98),

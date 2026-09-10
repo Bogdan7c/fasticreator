@@ -27,10 +27,13 @@ use crate::model::project::{Project, Track, TrackKind, TrackState};
 // Импортируем устойчивые идентификаторы: команды таймлайна адресуют объекты значениями.
 use crate::model::ids::{ClipId, TrackId};
 // Импортируем типизированные команды монтажа: панель их отправляет, а не меняет проект.
-use crate::editor::EditorCommand;
+use crate::editor::{EditorAction, EditorCommand};
 // Импортируем точное время и размер тика: время документа живёт в тиках, а не в пикселях.
 use crate::model::time::{TICKS_PER_SECOND, Time};
-use crate::widgets::control::{ControlState, ControlStyle, InteractionPhase, Selection};
+// Импортируем доступность контролов: кнопки истории гаснут, когда отменять нечего.
+use crate::widgets::control::{
+    Availability, ControlState, ControlStyle, InteractionPhase, Selection,
+};
 // Импортируем рисованные значки таймлайна.
 use crate::widgets::timeline_icons::{TimelineIconKind, draw_timeline_icon};
 // Импортируем рисованную плашку клипа и пакет параметров.
@@ -72,8 +75,8 @@ fn gap_between(
 fn request_delete_selected_clip(
     // Состояние интерфейса: выделение и объяснение отказа.
     state: &mut UiState,
-    // Список команд кадра, который панель вернёт слою приложения.
-    commands: &mut Vec<EditorCommand>,
+    // Список действий кадра, который панель вернёт слою приложения.
+    actions: &mut Vec<EditorAction>,
 ) {
     // Без выбора нет цели удаления, поэтому объясняем отказ вместо тихого no-op.
     let Some(clip_id) = state.selected_clip else {
@@ -81,56 +84,94 @@ fn request_delete_selected_clip(
         return;
     };
     // Отправляем команду удаления по устойчивому идентификатору.
-    commands.push(EditorCommand::DeleteClip { clip: clip_id });
+    actions.push(EditorAction::Command(EditorCommand::DeleteClip {
+        clip: clip_id,
+    }));
 }
 
 // Просим разрезать конкретный клип в позиции плейхеда.
 fn request_split_clip(
-    // Список команд кадра, который панель вернёт слою приложения.
-    commands: &mut Vec<EditorCommand>,
+    // Список действий кадра, который панель вернёт слою приложения.
+    actions: &mut Vec<EditorAction>,
     // Позиция разреза: время плейхеда.
     at: Time,
     // Клип, который пользователь выбрал кликом.
     clip_id: ClipId,
 ) {
     // Отправляем команду разреза: новый идентификатор правой части выдаст документ.
-    commands.push(EditorCommand::SplitClip { clip: clip_id, at });
+    actions.push(EditorAction::Command(EditorCommand::SplitClip {
+        clip: clip_id,
+        at,
+    }));
 }
 
 // Просим изменить состояние дорожки одной командой.
 fn request_track_state(
-    // Список команд кадра, который панель вернёт слою приложения.
-    commands: &mut Vec<EditorCommand>,
+    // Список действий кадра, который панель вернёт слою приложения.
+    actions: &mut Vec<EditorAction>,
     // Дорожка, состояние которой меняется.
     track_id: TrackId,
     // Какое состояние и его целевое значение.
     state: TrackState,
 ) {
     // Отправляем команду состояния дорожки по устойчивому идентификатору.
-    commands.push(EditorCommand::SetTrackState {
+    actions.push(EditorAction::Command(EditorCommand::SetTrackState {
         track: track_id,
         state,
-    });
+    }));
+}
+
+// Доступность кнопок истории правок: её считает владелец документа, а панель только показывает.
+// Пока открыт жест, история недоступна: предпросмотр ещё не стал записью, отменять нечего.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HistoryButtons {
+    // Можно ли отменить последнее изменение.
+    pub undo: Availability,
+    // Можно ли повторить отменённое изменение.
+    pub redo: Availability,
 }
 
 // Рисуем квадратную кнопку тулбара с рисованной иконкой.
+// Возвращаем `true`, только если кнопка доступна и нажата: недоступная кнопка не выполняет действие.
 fn toolbar_button(
     ui: &mut Ui,
     kind: TimelineIconKind,
     tooltip: &str,
     selection: Selection,
+    // Доступность кнопки: недоступная рисуется тускло и не реагирует на мышь.
+    availability: Availability,
     config: &AppConfig,
 ) -> bool {
+    // Чувствительность к клику остаётся постоянной: egui узнаёт виджет по его роли,
+    // а смена чувствительности между кадрами ломает распознавание нажатия.
     let (rect, response) = ui.allocate_exact_size(Vec2::new(26.0, 26.0), Sense::click());
     let painter = ui.painter_at(rect);
+    // Недоступная кнопка не показывает фазу мыши: она не подсвечивается и не «нажимается».
+    let phase = match availability {
+        // Доступная кнопка ведёт себя как раньше.
+        Availability::Enabled => InteractionPhase::from_response(&response),
+        // Недоступная кнопка выглядит спокойной даже под курсором.
+        Availability::Disabled => InteractionPhase::Idle,
+    };
     // Кнопка инструмента: активный инструмент подсвечен отметкой модели.
-    let state = ControlState::new(InteractionPhase::from_response(&response), selection);
+    let state = ControlState::new(phase, selection);
     let style = ControlStyle::tool(&config.theme);
     painter.rect_filled(rect, 4.0, style.fill(state));
     let square = eframe::egui::Rect::from_center_size(rect.center(), Vec2::new(15.0, 15.0));
-    let color = style.text(state);
+    // Недоступная кнопка теряет цвет состояния: её видно, но она заведомо не работает.
+    let color = match availability {
+        // Доступная кнопка ведёт себя как раньше: цвет зависит от мыши и отметки модели.
+        Availability::Enabled => style.text(state),
+        // Недоступная кнопка тускнеет и не подсвечивается под курсором.
+        Availability::Disabled => config.theme.text_disabled,
+    };
     draw_timeline_icon(&painter, square, kind, color);
-    response.on_hover_text(tooltip).clicked()
+    // Запоминаем нажатие до подсказки: недоступная кнопка нажатием не считается.
+    let pressed = availability.is_enabled() && response.clicked();
+    // Подсказка объясняет и действие, и состояние ожидания.
+    response.on_hover_text(tooltip);
+    // Возвращаем признак настоящего нажатия.
+    pressed
 }
 
 // Рисуем мини-кнопку заголовка дорожки с иконкой 12 пикселей.
@@ -205,8 +246,8 @@ fn clip_color(
     }
 }
 
-// Рисуем нижнюю зону таймлайна и собираем команды, которые запросил пользователь.
-// Панель не меняет документ: она читает его и возвращает типизированные команды.
+// Рисуем нижнюю зону таймлайна и собираем действия, которые запросил пользователь.
+// Панель не меняет документ: она читает его и возвращает типизированные действия.
 pub fn show(
     // Контекст нижней панели.
     ui: &mut Ui,
@@ -216,9 +257,11 @@ pub fn show(
     config: &AppConfig,
     // Документ проекта: только чтение.
     document: &Project,
-) -> Vec<EditorCommand> {
-    // Команды кадра: панель собирает их, а применяет владелец документа.
-    let mut commands: Vec<EditorCommand> = Vec::new();
+    // Доступность кнопок истории правок: её считает владелец документа.
+    history: HistoryButtons,
+) -> Vec<EditorAction> {
+    // Действия кадра: панель собирает их, а применяет владелец документа.
+    let mut actions: Vec<EditorAction> = Vec::new();
     // Запоминаем высоту тулбара из конфига вместо хардкода.
     let toolbar_height = config.layout.timeline_toolbar_height;
     // Длительность последовательности нужна тулбару, линейке, плейхеду и seek.
@@ -240,29 +283,41 @@ pub fn show(
                 TimelineIconKind::Cursor,
                 "Select clips",
                 Selection::of(state.timeline.tool == TimelineTool::Select),
+                Availability::Enabled,
                 config,
             ) {
                 state.timeline.select_tool(TimelineTool::Select);
             }
-            let _ = toolbar_button(
+            // Кнопка отмены гаснет, когда отменять нечего или когда открыт жест.
+            if toolbar_button(
                 row,
                 TimelineIconKind::Undo,
                 "Undo",
                 Selection::Normal,
+                history.undo,
                 config,
-            );
-            let _ = toolbar_button(
+            ) {
+                // Отмена идёт тем же маршрутом, что и правки документа.
+                actions.push(EditorAction::Undo);
+            }
+            // Кнопка повтора гаснет, когда отменённых изменений нет.
+            if toolbar_button(
                 row,
                 TimelineIconKind::Redo,
                 "Redo",
                 Selection::Normal,
+                history.redo,
                 config,
-            );
+            ) {
+                // Повтор идёт тем же маршрутом, что и отмена.
+                actions.push(EditorAction::Redo);
+            }
             if toolbar_button(
                 row,
                 TimelineIconKind::Split,
                 "Split selected clip at playhead",
                 Selection::of(state.timeline.tool == TimelineTool::Split),
+                Availability::Enabled,
                 config,
             ) {
                 state.timeline.select_tool(TimelineTool::Split);
@@ -273,6 +328,7 @@ pub fn show(
                 TimelineIconKind::SplitLeft,
                 "Split and delete left",
                 Selection::Normal,
+                Availability::Enabled,
                 config,
             );
             let _ = toolbar_button(
@@ -280,6 +336,7 @@ pub fn show(
                 TimelineIconKind::SplitRight,
                 "Split and delete right",
                 Selection::Normal,
+                Availability::Enabled,
                 config,
             );
             if toolbar_button(
@@ -287,28 +344,31 @@ pub fn show(
                 TimelineIconKind::Delete,
                 "Delete selected clip",
                 Selection::Normal,
+                Availability::Enabled,
                 config,
             ) {
-                request_delete_selected_clip(state, &mut commands);
+                request_delete_selected_clip(state, &mut actions);
             }
             if toolbar_button(
                 row,
                 TimelineIconKind::Marker,
                 "Add marker at playhead",
                 Selection::Normal,
+                Availability::Enabled,
                 config,
             ) {
                 // Маркер ставится по точному времени плейхеда командой документа.
-                commands.push(EditorCommand::AddMarker {
+                actions.push(EditorAction::Command(EditorCommand::AddMarker {
                     // Позиция маркера — текущий плейхед.
                     at: state.player.playhead,
-                });
+                }));
             }
             let _ = toolbar_button(
                 row,
                 TimelineIconKind::Freeze,
                 "Freeze",
                 Selection::Normal,
+                Availability::Enabled,
                 config,
             );
             let _ = toolbar_button(
@@ -316,6 +376,7 @@ pub fn show(
                 TimelineIconKind::Reverse,
                 "Reverse",
                 Selection::Normal,
+                Availability::Enabled,
                 config,
             );
             let _ = toolbar_button(
@@ -323,6 +384,7 @@ pub fn show(
                 TimelineIconKind::Mirror,
                 "Mirror",
                 Selection::Normal,
+                Availability::Enabled,
                 config,
             );
             let _ = toolbar_button(
@@ -330,6 +392,7 @@ pub fn show(
                 TimelineIconKind::Rotate,
                 "Rotate",
                 Selection::Normal,
+                Availability::Enabled,
                 config,
             );
             let _ = toolbar_button(
@@ -337,6 +400,7 @@ pub fn show(
                 TimelineIconKind::Crop,
                 "Crop",
                 Selection::Normal,
+                Availability::Enabled,
                 config,
             );
             let _ = toolbar_button(
@@ -344,6 +408,7 @@ pub fn show(
                 TimelineIconKind::Transcript,
                 "Transcript",
                 Selection::Normal,
+                Availability::Enabled,
                 config,
             );
             let _ = toolbar_button(
@@ -351,6 +416,7 @@ pub fn show(
                 TimelineIconKind::SplitScreen,
                 "Split screens",
                 Selection::Normal,
+                Availability::Enabled,
                 config,
             );
             row.with_layout(
@@ -363,6 +429,7 @@ pub fn show(
                         TimelineIconKind::ZoomIn,
                         "Zoom in",
                         Selection::Normal,
+                        Availability::Enabled,
                         config,
                     ) {
                         state.timeline.zoom_in();
@@ -380,6 +447,7 @@ pub fn show(
                         TimelineIconKind::ZoomOut,
                         "Zoom out",
                         Selection::Normal,
+                        Availability::Enabled,
                         config,
                     ) {
                         state.timeline.zoom_out();
@@ -389,6 +457,7 @@ pub fn show(
                         TimelineIconKind::Fit,
                         "Zoom to fit timeline",
                         Selection::Normal,
+                        Availability::Enabled,
                         config,
                     ) {
                         // Вписываем длительность содержимого проекта, а не хранимый размер линейки.
@@ -402,6 +471,7 @@ pub fn show(
                         TimelineIconKind::PreviewAxis,
                         "Preview axis",
                         Selection::of(state.timeline.preview_axis),
+                        Availability::Enabled,
                         config,
                     ) {
                         state.timeline.toggle_preview_axis();
@@ -411,6 +481,7 @@ pub fn show(
                         TimelineIconKind::Link,
                         "Linkage",
                         Selection::of(state.timeline.linked_tracks),
+                        Availability::Enabled,
                         config,
                     ) {
                         state.timeline.toggle_linked_tracks();
@@ -420,6 +491,7 @@ pub fn show(
                         TimelineIconKind::Snap,
                         "Autosnapping",
                         Selection::of(state.timeline.snapping),
+                        Availability::Enabled,
                         config,
                     ) {
                         state.timeline.toggle_snapping();
@@ -429,6 +501,7 @@ pub fn show(
                         TimelineIconKind::Magnet,
                         "Main track magnet",
                         Selection::of(state.timeline.main_magnet),
+                        Availability::Enabled,
                         config,
                     ) {
                         state.timeline.toggle_main_magnet();
@@ -438,6 +511,7 @@ pub fn show(
                         TimelineIconKind::Mic,
                         "Voiceover",
                         Selection::Normal,
+                        Availability::Enabled,
                         config,
                     );
                 },
@@ -600,7 +674,7 @@ pub fn show(
                                 ) {
                                     // Замок просит обратное текущему состояние дорожки.
                                     request_track_state(
-                                        &mut commands,
+                                        &mut actions,
                                         track.id(),
                                         TrackState::Lock(!track.locked()),
                                     );
@@ -614,7 +688,7 @@ pub fn show(
                                 ) {
                                     // Глаз просит обратное текущей видимости.
                                     request_track_state(
-                                        &mut commands,
+                                        &mut actions,
                                         track.id(),
                                         TrackState::Visibility(!track.visible()),
                                     );
@@ -630,7 +704,7 @@ pub fn show(
                                 {
                                     // Динамик просит обратное текущему приглушению.
                                     request_track_state(
-                                        &mut commands,
+                                        &mut actions,
                                         track.id(),
                                         TrackState::Muted(!track.muted()),
                                     );
@@ -702,7 +776,7 @@ pub fn show(
                                 if state.timeline.tool == TimelineTool::Split {
                                     // Отправляем команду разреза в позиции плейхеда.
                                     request_split_clip(
-                                        &mut commands,
+                                        &mut actions,
                                         state.player.playhead,
                                         clip.id(),
                                     );
@@ -761,6 +835,6 @@ pub fn show(
             ));
             let _ = body_top;
         });
-    // Возвращаем команды кадра: применяет их владелец документа в слое приложения.
-    commands
+    // Возвращаем действия кадра: применяет их владелец документа в слое приложения.
+    actions
 }
