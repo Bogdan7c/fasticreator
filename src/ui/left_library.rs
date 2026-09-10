@@ -3,7 +3,7 @@
 use eframe::egui::{Align, Align2, FontId, Layout, Sense, Ui, Vec2};
 
 use crate::config::AppConfig;
-use crate::model::library::{LibraryTab, LibrarySection, demo_cards};
+use crate::model::library::{AssetCard, LibraryTab, LibrarySection};
 use crate::state::UiState;
 use crate::widgets::cards::frame_thumbnail;
 use crate::widgets::chrome::{cyan_button, icon_button, search_field};
@@ -63,10 +63,12 @@ fn section_button(
     response.clicked()
 }
 
+// Рисуем панель библиотеки: карточки приходят от владельца каталога, панель их не создаёт.
 pub fn show(
     ui: &mut Ui,
     state: &mut UiState,
     config: &AppConfig,
+    cards: &[AssetCard],
 ) {
     let tab_width = (ui.available_width() / 9.0).floor().max(44.0);
     ui.horizontal(|band| {
@@ -132,7 +134,8 @@ pub fn show(
             content.add_space(8.0);
             content.colored_label(config.theme.text_secondary, "All");
             content.add_space(4.0);
-            let all_cards = demo_cards(state.library.tab);
+            // Карточки пришли параметром: в отрисовке демо-данные не создаются.
+            let all_cards = cards;
             let query = state.library.search.to_lowercase();
             let visible: Vec<usize> = all_cards
                 .iter()

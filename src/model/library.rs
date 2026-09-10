@@ -137,47 +137,33 @@ impl AssetCard {
     }
 }
 
-// Демо-набор карточек для выбранной вкладки.
-pub fn demo_cards(
-    tab: LibraryTab
-) -> Vec<AssetCard> {
-    // Выбираем шесть заглушек под смысл вкладки.
-    match tab {
-        // Для медиа показываем клипы.
-        LibraryTab::Media => vec![
-            // Одна карточка соответствует открытому в референсе исходному ролику.
-            AssetCard::new("Charlie P...ance].mp4", "03:04"),
-        ],
-        // Для аудио показываем треки.
-        LibraryTab::Audio => vec![
-            // Первый трек музыки.
-            AssetCard::new("Music 1", "00:11"),
-            // Второй трек музыки.
-            AssetCard::new("Music 2", "00:15"),
-            // Первый звук.
-            AssetCard::new("Sound 1", "00:02"),
-            // Второй звук.
-            AssetCard::new("Sound 2", "00:03"),
-            // Голосовая запись.
-            AssetCard::new("Voice 1", "00:07"),
-            // Фоновая подложка.
-            AssetCard::new("Bed 2", "00:20"),
-        ],
-        // Для остальных вкладок показываем пресеты.
-        _ => vec![
-            // Первый пресет.
-            AssetCard::new("Preset 1", "00:02"),
-            // Второй пресет.
-            AssetCard::new("Preset 2", "00:02"),
-            // Третий пресет.
-            AssetCard::new("Preset 3", "00:03"),
-            // Четвёртый пресет.
-            AssetCard::new("Preset 4", "00:03"),
-            // Пятый пресет.
-            AssetCard::new("Preset 5", "00:04"),
-            // Шестой пресет.
-            AssetCard::new("Preset 6", "00:04"),
-        ],
+// Каталог карточек библиотеки: что показывать в сетке по каждой вкладке.
+// Каталог не создаёт данные сам: его наполняет набор данных шага подготовки.
+#[derive(Debug, Clone, Default)]
+// Объявляем публичную структуру каталога.
+pub struct LibraryCatalog {
+    // Пары «вкладка — карточки» в порядке, который задал владелец набора.
+    per_tab: Vec<(LibraryTab, Vec<AssetCard>)>,
+}
+
+// Реализация наполнения и чтения каталога.
+impl LibraryCatalog {
+    // Добавляем список карточек для одной вкладки в режиме конструктора.
+    pub fn with_tab(mut self, tab: LibraryTab, cards: Vec<AssetCard>) -> Self {
+        // Кладём пару вкладки и карточек в конец списка.
+        self.per_tab.push((tab, cards));
+        // Возвращаем каталог для цепочки вызовов.
+        self
+    }
+
+    // Отдаём карточки вкладки без копирования: пустой список для вкладки без данных.
+    pub fn for_tab(&self, tab: LibraryTab) -> &[AssetCard] {
+        // Ищем пару по вкладке и отдаём срез карточек.
+        self.per_tab
+            .iter()
+            .find(|(stored, _)| *stored == tab)
+            .map(|(_, cards)| cards.as_slice())
+            .unwrap_or(&[])
     }
 }
 
@@ -204,14 +190,5 @@ mod tests {
         let all = LibrarySection::all();
         // Утверждаем длину списка.
         assert_eq!(all.len(), 4);
-    }
-    // Проверяем, что демо-карточки не пустые.
-    #[test]
-    // Тест наличия заглушек для сетки.
-    fn demo_cards_are_not_empty() {
-        // Запрашиваем карточки для медиа.
-        let cards = demo_cards(LibraryTab::Media);
-        // Утверждаем, что список не пуст.
-        assert!(!cards.is_empty());
     }
 }

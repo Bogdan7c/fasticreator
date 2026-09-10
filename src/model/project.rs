@@ -114,7 +114,8 @@ impl Default for ClipStyle {
 }
 
 // Клип: один прямоугольник на таймлайне плюс его внешний вид.
-#[derive(Debug, Clone)]
+// Сравнение нужно проверкам: простая отрисовка не должна менять документ.
+#[derive(Debug, Clone, PartialEq)]
 // Объявляем публичную структуру клипа.
 pub struct Clip {
     // Человекочитаемое имя, например "Клип 1".
@@ -171,7 +172,7 @@ impl Clip {
 }
 
 // Дорожка: заголовок слева плюс список клипов справа.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 // Объявляем публичную структуру дорожки.
 pub struct Track {
     // Тип дорожки определяет высоту и цвет.
@@ -216,7 +217,7 @@ impl Track {
 }
 
 // Проект: весь таймлайн как список дорожек сверху вниз.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 // Объявляем публичную структуру проекта.
 pub struct Project {
     // Дорожки в порядке отображения сверху вниз.
@@ -228,8 +229,6 @@ pub struct Project {
 // Реализация конструкторов проекта.
 impl Project {
     // Создаём пустой проект заданной длительности.
-    #[allow(dead_code)]
-    // Разрешаем неиспользование: конструктор нужен будущему бэкенду.
     pub fn empty(duration_secs: f64) -> Self {
         // Собираем структуру без дорожек.
         Self {
@@ -237,28 +236,6 @@ impl Project {
             tracks: Vec::new(),
             // Сохраняем длительность для линейки времени.
             duration_secs,
-        }
-    }
-    // Создаём демонстрационный проект с фейковыми клипами.
-    pub fn demo() -> Self {
-        let caption = Track::new(TrackKind::Text, "");
-        let effect = Track::new(TrackKind::Text, "");
-        let mut video = Track::new(TrackKind::Video, "Cover");
-        video.clips.push(Clip::new(
-            "Charlie Puth & Selena Gomez - We Don't Talk Anymore [Official Live Performance].mp4",
-            0.0,
-            184.0,
-        ));
-        let mut audio = Track::new(TrackKind::Audio, "");
-        audio.clips.push(Clip::new(
-            "[Non Copyrighted Music] @JoakimKarud - Great Days [R&B].mp3",
-            0.0,
-            184.0,
-        ));
-        Self {
-            tracks: vec![caption, effect, video, audio],
-            // Линейка показывает девятиминутный рабочий диапазон референса.
-            duration_secs: 540.0,
         }
     }
     // Считаем общее число клипов во всех дорожках.
@@ -405,22 +382,21 @@ impl Project {
     }
 }
 
-// Тесты модели: проверяем демо-проект и границы клипов.
+// Тесты модели: проверяем границы клипов на документе набора данных.
 #[cfg(test)]
 // Модуль тестов собирается только для cargo test.
 mod tests {
     // Импортируем всё из родительского модуля проекта.
     use super::*;
-    // Проверяем, что демо соответствует единственной дорожке референса.
-    #[test]
-    // Тест полноты демонстрационного проекта.
-    fn demo_has_four_tracks_and_source_clip() {
-        // Строим демо-проект.
-        let project = Project::demo();
-        // Утверждаем число дорожек.
-        assert_eq!(project.tracks.len(), 4);
-        assert_eq!(project.clip_count(), 2);
+    // Импортируем набор данных: демо-проект принадлежит fixtures, а не модели.
+    use crate::model::fixtures::{Fixture, FixtureId};
+
+    // Берём эталонный проект из набора данных для команд монтажа в тестах.
+    fn demo_project() -> Project {
+        // Копируем документ набора: тесты меняют его командами монтажа.
+        Fixture::load(FixtureId::Demo).project().clone()
     }
+
     // Проверяем, что конец клипа считается как начало плюс длительность.
     #[test]
     // Тест арифметики границ клипа.
@@ -467,7 +443,7 @@ mod tests {
     #[test]
     fn user_splits_then_deletes_right_half() {
         // Собираем видимый пользователю исходный таймлайн.
-        let mut project = Project::demo();
+        let mut project = demo_project();
         // Разрезаем ролик посередине, как это делает кнопка Split.
         let right_index = project.split_clip(2, 0, 50.5).unwrap();
         assert_eq!(project.tracks[2].clips.len(), 2);
@@ -480,7 +456,7 @@ mod tests {
     // Тест чтения клипа через clip_at.
     fn clip_at_resolves_selection() {
         // Создаём демо-проект с роликом на видеодорожке 2.
-        let project = Project::demo();
+        let project = demo_project();
         // Утверждаем, что клип читается без паники.
         let clip = project.clip_at((2, 0)).unwrap();
         // Утверждаем позицию клипа.
@@ -494,7 +470,7 @@ mod tests {
     // Тест наследования стиля при разрезе.
     fn split_clip_inherits_style() {
         // Создаём демо-проект и настраиваем вид клипа.
-        let mut project = Project::demo();
+        let mut project = demo_project();
         let clip = project.clip_at_mut((2, 0)).unwrap();
         clip.style.scale = 140.0;
         clip.style.blend = false;
@@ -509,7 +485,7 @@ mod tests {
     #[test]
     fn locked_track_rejects_clip_edits() {
         // Создаём демо-проект с исходным роликом.
-        let mut project = Project::demo();
+        let mut project = demo_project();
         // Блокируем видимую дорожку пользователя.
         project.toggle_track_lock(2).unwrap();
         let error = project.delete_clip(2, 0).unwrap_err();
