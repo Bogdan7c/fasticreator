@@ -1,25 +1,51 @@
-//! Верхняя шапка: меню File, состояние сохранения, имя проекта и кнопки окна.
+//! Верхняя шапка: меню File, состояние сохранения, имя проекта, меню Layout и кнопки окна.
 //!
 //! Шапка ничего не решает сама: она рисует состояние, которое посчитал владелец документа,
 //! и возвращает действия приложению. Поэтому закрытие окна из шапки — это просьба,
 //! а не команда: приложение сначала спросит про несохранённые правки.
+//!
+//! Шапка — единственная зона, которая обязана оставаться доступной всегда. У правого края
+//! закреплены меню компоновки, кнопки окна и второстепенные кнопки: именно они возвращают
+//! управление, если окно узкое или панель утянута. Имя проекта, логотип, меню File и подпись
+//! сохранности живут в прокручиваемой полосе: при узком окне они отъезжают, но остаются
+//! доступными прокруткой.
+//!
+//! Перемещение окна начинается только там, где под курсором нет контрола: иначе нажатие
+//! на кнопку с небольшим сдвигом мыши уезжало бы вместе с окном.
 
 // Импортируем путь файла проекта: подсказка показывает, где лежит проект.
 use std::path::Path;
 // Импортируем системное время: подсказка показывает, когда проект был записан.
 use std::time::SystemTime;
 
-use eframe::egui::{Align, Align2, FontId, Id, Layout, PointerButton, Sense, Ui, ViewportCommand};
+use eframe::egui::{Align2, FontId, Id, PointerButton, Response, Sense, Ui};
 
 use crate::config::AppConfig;
 // Импортируем состояние сохранности: шапка показывает его словами из notices.
 use crate::editor::SaveState;
 use crate::state::UiState;
-// Импортируем меню файла и надписи: тексты живут в notices, а меню — в своей панели.
-use crate::ui::{file_menu, notices};
+// Импортируем настройки рабочего пространства: меню Layout показывает их текущие значения.
+use crate::workspace::{LayoutAction, WorkspaceSettings};
+// Импортируем меню файла, меню компоновки и надписи: тексты живут в notices.
+use crate::ui::{file_menu, layout_menu, notices};
+// Импортируем кнопки шапки.
 use crate::widgets::chrome::{export_button, icon_button, logo, outline_button};
 use crate::widgets::control::Selection;
 use crate::widgets::icons::IconKind;
+// Импортируем полосу с закреплённым правым блоком.
+use crate::widgets::overflow::bar_with_pinned_right;
+
+// Размер значковых кнопок окна.
+const BUTTON_SIZE: f32 = 22.0;
+// Отступ закреплённого блока от правого края окна: он же выводит кнопки из полосы захвата кромки.
+const PINNED_INSET: f32 = 8.0;
+// Расстояние между кнопками внутри групп.
+const ITEM_SPACING: f32 = 4.0;
+// Отступ между кнопками окна и меню компоновки.
+const GROUP_GAP: f32 = 6.0;
+// Начальная догадка ширины закреплённого блока: по ней рисуется самый первый кадр.
+// Догадка с запасом: слишком узкая на первом кадре сдвинула бы кнопки влево.
+const PINNED_WIDTH_GUESS: f32 = 420.0;
 
 // Всё, что шапка знает о файле проекта.
 pub struct FileStatus<'a> {
@@ -38,20 +64,32 @@ pub struct FileStatus<'a> {
 pub enum TopBarAction {
     // Выбранный пункт меню File.
     File(file_menu::FileMenuChoice),
+    // Выбранное действие меню Layout: панели, масштаб интерфейса и возврат компоновки.
+    Layout(LayoutAction),
     // Просьба закрыть окно: приложение сначала спросит про несохранённые правки.
     RequestClose,
+    // Развернуть или вернуть окно: состоянием окна распоряжается приложение.
+    ToggleMaximize,
+    // Свернуть окно.
+    Minimize,
+    // Начать перемещение окна: шапка не тянет окно сама, а просит приложение.
+    MoveWindow,
 }
 
 pub fn show(
     ui: &mut Ui,
     state: &mut UiState,
     config: &AppConfig,
-    // Состояние файла проекта: подпись сохранения и содержимое меню.
+    // Настройки рабочего пространства: их показывает меню Layout.
+    workspace: &WorkspaceSettings,
+    // Состояние файла проекта: подпись сохранения и содержимое меню File.
     file: FileStatus<'_>,
 ) -> Vec<TopBarAction> {
     // Действия шапки за этот кадр.
     let mut actions = Vec::new();
+    // Полный прямоугольник шапки: от него отсчитываются зоны.
     let full = ui.max_rect();
+    // Имя проекта рисуем по центру шапки.
     ui.painter().text(
         full.center(),
         Align2::CENTER_CENTER,
@@ -59,105 +97,306 @@ pub fn show(
         FontId::proportional(13.0),
         config.theme.text_primary,
     );
+    // Перемещение окна начинается по всей шапке: закреплённые кнопки отменяют его сами.
     let titlebar_response = ui.interact(full, Id::new("window_titlebar"), Sense::click_and_drag());
-    if titlebar_response.drag_started_by(PointerButton::Primary) {
-        ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
-    }
-    if titlebar_response.double_clicked() {
-        let maximized = ui
-            .input(|input| input.viewport().maximized)
-            .unwrap_or(false);
-        ui.ctx()
-            .send_viewport_cmd(ViewportCommand::Maximized(!maximized));
-    }
-    ui.horizontal(|row| {
-        row.set_min_height(full.height());
-        row.spacing_mut().item_spacing.x = 8.0;
-        row.add_space(8.0);
-        logo(row, config);
-        // Меню File: New, Open, Save, Save As и автоматическое сохранение.
-        if let Some(choice) = file_menu::show(row, config, file.autosave) {
-            // Пункт меню исполняет приложение: шапка только сообщает выбор.
-            actions.push(TopBarAction::File(choice));
-        }
-        // Подпись говорит правду о проекте: файла ещё нет, есть правки или он записан.
-        let label = row.colored_label(
-            config.theme.text_secondary,
-            notices::save_state_label(file.save),
-        );
-        // Пока подсказка открыта, время «сколько прошло» должно обновляться.
-        if label.hovered() {
-            // Считаем подсказку в этом кадре: время записи показывается как «сколько прошло».
-            label.on_hover_text(notices::save_hint(file.location, file.saved_at));
-            // Обновляем подпись раз в секунду: чаще незачем.
-            row.ctx()
-                .request_repaint_after(std::time::Duration::from_secs(1));
-        }
-        row.with_layout(Layout::right_to_left(Align::Center), |right| {
-            right.spacing_mut().item_spacing.x = 4.0;
-            right.add_space(8.0);
-            if icon_button(
-                right,
-                22.0,
+    // Отклики контролов шапки: по ним видно, что под курсором кнопка, а не свободное место.
+    let mut controls: Vec<Response> = Vec::new();
+    // Делим шапку на прокручиваемую полосу и закреплённый блок у правого края.
+    let (strip_choice, (button_responses, layout_choice)) = bar_with_pinned_right(
+        // Место отрисовки: вся шапка.
+        ui,
+        // Постоянный ключ полосы: он помнит прокрутку и измеренную ширину блока.
+        "top_bar",
+        // Размер шапки.
+        full.size(),
+        // Догадка ширины закреплённого блока для первого кадра.
+        PINNED_WIDTH_GUESS,
+        // Рисуем обе части шапки: прокручиваемую слева и закреплённую справа.
+        |row, pinned| {
+            // Шаг между элементами прокручиваемой части.
+            row.spacing_mut().item_spacing.x = ITEM_SPACING;
+            // Логотип приложения.
+            logo(row, config);
+            // Меню File: New, Open, Save, Save As и автоматическое сохранение.
+            let menu = file_menu::show(row, config, file.autosave);
+            // Подпись говорит правду о проекте: файла ещё нет, есть правки или он записан.
+            let label = row.colored_label(
+                config.theme.text_secondary,
+                notices::save_state_label(file.save),
+            );
+            // Пока подсказка открыта, время «сколько прошло» должно обновляться.
+            if label.hovered() {
+                // Считаем подсказку в этом кадре: время записи показывается как «сколько прошло».
+                label.on_hover_text(notices::save_hint(file.location, file.saved_at));
+                // Обновляем подпись раз в секунду: чаще незачем.
+                row.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs(1));
+            }
+            // Закреплённый блок: второстепенные кнопки, меню компоновки и кнопки окна.
+            // Шаг между элементами закреплённого блока.
+            pinned.spacing_mut().item_spacing.x = ITEM_SPACING;
+            // Отступ от правого края: он же выводит кнопки из полосы захвата кромки окна.
+            pinned.add_space(PINNED_INSET);
+            // Кнопка закрытия окна: в раскладке справа налево она встаёт у самого края.
+            let close = icon_button(
+                pinned,
+                BUTTON_SIZE,
                 IconKind::Close,
                 config.theme.text_primary,
                 Selection::Normal,
                 "Close",
                 config,
-            )
-            .clicked()
-            {
-                // Закрытие окна проходит через приложение: оно спросит про несохранённые правки.
-                actions.push(TopBarAction::RequestClose);
-            }
-            if icon_button(
-                right,
-                22.0,
+            );
+            // Кнопка разворота окна.
+            let maximize = icon_button(
+                pinned,
+                BUTTON_SIZE,
                 IconKind::Maximize,
                 config.theme.text_secondary,
                 Selection::Normal,
                 "Maximize",
                 config,
-            )
-            .clicked()
-            {
-                let maximized = right
-                    .input(|input| input.viewport().maximized)
-                    .unwrap_or(false);
-                right
-                    .ctx()
-                    .send_viewport_cmd(ViewportCommand::Maximized(!maximized));
-            }
-            if icon_button(
-                right,
-                22.0,
+            );
+            // Кнопка сворачивания окна.
+            let minimize = icon_button(
+                pinned,
+                BUTTON_SIZE,
                 IconKind::Minimize,
                 config.theme.text_secondary,
                 Selection::Normal,
                 "Minimize",
                 config,
-            )
-            .clicked()
-            {
-                right
-                    .ctx()
-                    .send_viewport_cmd(ViewportCommand::Minimized(true));
-            }
-            right.add_space(6.0);
-            let _ = export_button(right, config);
-            let _ = outline_button(right, IconKind::Share, "Share", config);
-            let _ = outline_button(right, IconKind::Keyboard, "Shortcuts", config);
-            let _ = icon_button(
-                right,
-                26.0,
-                IconKind::Layout,
-                config.theme.text_primary,
-                Selection::Selected,
-                "Layout",
-                config,
             );
-        });
-    });
+            // Отделяем кнопки окна от остальных кнопок шапки.
+            pinned.add_space(GROUP_GAP);
+            // Кнопка выгрузки результата.
+            let export = export_button(pinned, config);
+            // Кнопка общего доступа.
+            let share = outline_button(pinned, IconKind::Share, "Share", config);
+            // Кнопка списка сочетаний клавиш.
+            let shortcuts = outline_button(pinned, IconKind::Keyboard, "Shortcuts", config);
+            // Меню компоновки: видимость панелей, масштаб интерфейса и возврат компоновки.
+            // Оно закреплено: если панель скрыта или утянута, вернуть компоновку должно быть можно.
+            let layout = layout_menu::show(pinned, config, workspace);
+            // Отдаём выбор меню File, отклики кнопок и выбор меню компоновки.
+            (
+                menu,
+                (
+                    vec![close, maximize, minimize, export, share, shortcuts],
+                    layout,
+                ),
+            )
+        },
+    );
+    // Выбор пункта меню File исполняет приложение: шапка только сообщает решение.
+    if let Some(choice) = strip_choice {
+        // Запоминаем выбранный пункт.
+        actions.push(TopBarAction::File(choice));
+    }
+    // Закрытие окна проходит через приложение: оно спросит про несохранённые правки.
+    if button_responses[0].clicked() {
+        // Просьба закрыть окно.
+        actions.push(TopBarAction::RequestClose);
+    }
+    // Разворот окна выполняет приложение: панель не знает состояния окна.
+    if button_responses[1].clicked() {
+        // Просьба развернуть или вернуть окно.
+        actions.push(TopBarAction::ToggleMaximize);
+    }
+    // Сворачивание окна выполняет приложение.
+    if button_responses[2].clicked() {
+        // Просьба свернуть окно.
+        actions.push(TopBarAction::Minimize);
+    }
+    // Действие меню компоновки исполняет приложение.
+    if let Some(action) = layout_choice {
+        // Запоминаем выбранное действие.
+        actions.push(TopBarAction::Layout(action));
+    }
+    // Отклики всех контролов шапки: они отделяют кнопку от свободного места.
+    controls.extend(button_responses);
+    // Смотрим, стоит ли курсор на контроле шапки.
+    let pointer_on_control = controls
+        .iter()
+        .any(|control| control.hovered() || control.is_pointer_button_down_on());
+    // Перемещение окна начинается только на свободном месте шапки.
+    if !pointer_on_control && titlebar_response.drag_started_by(PointerButton::Primary) {
+        // Просьбу о перемещении исполняет приложение.
+        actions.push(TopBarAction::MoveWindow);
+    }
+    // Двойной щелчок по свободному месту шапки разворачивает окно, как в системной рамке.
+    if !pointer_on_control && titlebar_response.double_clicked() {
+        // Просьба развернуть или вернуть окно.
+        actions.push(TopBarAction::ToggleMaximize);
+    }
     // Отдаём действия приложению.
     actions
+}
+
+// Тесты шапки: кнопка закрытия нажимается, а перетаскивание окна начинается отдельно от кнопок.
+#[cfg(test)]
+mod tests {
+    // Импортируем всё из родительского модуля.
+    use super::*;
+    // Импортируем типы кадра без окна и события мыши.
+    use eframe::egui::{
+        Align, Context, Event, Layout, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2,
+        ViewportCommand, ViewportId,
+    };
+
+    // Размер проверяемого окна совпадает с типовым окном редактора.
+    const WINDOW: Vec2 = Vec2::new(1200.0, 640.0);
+    // Высота шапки берётся из геометрии по умолчанию.
+    const BAR_HEIGHT: f32 = 36.0;
+    // Расстояние от правого края до центра кнопки закрытия: отступ блока плюс половина кнопки.
+    const CLOSE_INSET: f32 = PINNED_INSET + BUTTON_SIZE / 2.0;
+
+    // Собираем ввод кадра шапки: экран нужного размера и события мыши.
+    fn input_with(events: Vec<Event>) -> RawInput {
+        // Экран начинается в нуле и совпадает по размеру с проверяемым окном.
+        RawInput {
+            // Размер проверяемого окна.
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, WINDOW)),
+            // Время кадра: по нему egui разбирает нажатие.
+            time: Some(0.0),
+            // События мыши.
+            events,
+            // Окно в фокусе.
+            focused: true,
+            // Остальной ввод пуст.
+            ..RawInput::default()
+        }
+    }
+
+    // Прогоняем кадр шапки и собираем действия, которые она вернула.
+    fn actions_of(context: &Context, events: Vec<Event>) -> Vec<TopBarAction> {
+        // Состояние интерфейса: шапке нужно имя проекта.
+        let mut state = UiState::with_project_name("Test".to_string());
+        // Настройки рабочего пространства: их показывает меню компоновки.
+        let workspace = WorkspaceSettings::default();
+        // Действия шапки заполняются внутри кадра.
+        let mut actions = Vec::new();
+        // Рисуем кадр шапки так же, как это делает панель.
+        let mut output = context.run_ui(input_with(events), |ui| {
+            // Отводим под шапку её высоту.
+            ui.allocate_ui_with_layout(
+                // Размер шапки.
+                Vec2::new(WINDOW.x, BAR_HEIGHT),
+                // Элементы шапки идут внутри её прямоугольника.
+                Layout::left_to_right(Align::Center),
+                // Рисуем саму шапку.
+                |bar| {
+                    // Состояние файла: проекта ещё не сохраняли.
+                    let file = FileStatus {
+                        // Документ ещё не записан.
+                        save: SaveState::NeverSaved,
+                        // Пути к файлу нет.
+                        location: None,
+                        // Времени записи нет.
+                        saved_at: None,
+                        // Автоматическое сохранение выключено.
+                        autosave: false,
+                    };
+                    // Запоминаем действия кадра.
+                    actions = show(
+                        // Место отрисовки.
+                        bar,
+                        // Состояние интерфейса.
+                        &mut state,
+                        // Конфиг темы и размеров.
+                        &AppConfig::default(),
+                        // Настройки рабочего пространства.
+                        &workspace,
+                        // Состояние файла проекта.
+                        file,
+                    );
+                },
+            );
+        });
+        // Освобождаем то, что собрал кадр: тест не проверяет текстуры.
+        output.textures_delta.clear();
+        // Собираем команды окна за кадр: смена темы не в счёт, а управление окном — в счёт.
+        let commands = output
+            .viewport_output
+            .get(&ViewportId::ROOT)
+            .map(|viewport| viewport.commands.clone())
+            .unwrap_or_default();
+        // Шапка не имеет права двигать, сворачивать или закрывать окно сама:
+        // она возвращает действия, а исполняет их приложение.
+        for command in &commands {
+            // Проверяем каждую команду окна.
+            assert!(
+                !matches!(
+                    command,
+                    ViewportCommand::StartDrag
+                        | ViewportCommand::Maximized(_)
+                        | ViewportCommand::Minimized(_)
+                        | ViewportCommand::Close
+                        | ViewportCommand::BeginResize(_)
+                ),
+                "шапка сама меняет окно командой {command:?}",
+            );
+        }
+        // Отдаём действия кадра.
+        actions
+    }
+
+    // Собираем события нажатия или отпускания кнопки мыши в точке.
+    fn pointer(at: Pos2, pressed: bool) -> Vec<Event> {
+        // Собираем движение курсора и нажатие кнопки.
+        vec![
+            // Курсор встаёт в точку.
+            Event::PointerMoved(at),
+            // Основная кнопка мыши нажимается или отпускается.
+            Event::PointerButton {
+                // Точка нажатия и отпускания.
+                pos: at,
+                // Основная кнопка мыши.
+                button: PointerButton::Primary,
+                // Нажатие или отпускание.
+                pressed,
+                // Модификаторы не участвуют.
+                modifiers: Modifiers::default(),
+            },
+        ]
+    }
+
+    // Проверяем, что нажатие кнопки закрытия закрывает окно через приложение.
+    #[test]
+    fn close_button_asks_the_app_to_close() {
+        // Создаём контекст без окна.
+        let context = Context::default();
+        // Первый кадр: egui запоминает прямоугольники кнопок.
+        let _ = actions_of(&context, Vec::new());
+        // Точка центра кнопки закрытия.
+        let at = Pos2::new(WINDOW.x - CLOSE_INSET, BAR_HEIGHT / 2.0);
+        // Нажимаем кнопку.
+        let _ = actions_of(&context, pointer(at, true));
+        // Отпускаем кнопку: клик доходит до шапки.
+        let actions = actions_of(&context, pointer(at, false));
+        // Шапка просит закрыть окно.
+        assert!(actions.contains(&TopBarAction::RequestClose), "{actions:?}");
+        // Перетаскивание окна при нажатии на кнопку не начинается.
+        assert!(!actions.contains(&TopBarAction::MoveWindow), "{actions:?}");
+    }
+
+    // Проверяем, что перетаскивание начинается только на свободном месте шапки.
+    #[test]
+    fn dragging_the_free_header_moves_the_window() {
+        // Создаём контекст без окна.
+        let context = Context::default();
+        // Первый кадр: egui запоминает прямоугольники контролов.
+        let _ = actions_of(&context, Vec::new());
+        // Точка свободного места шапки: между логотипом и закреплённым блоком.
+        let at = Pos2::new(400.0, BAR_HEIGHT / 2.0);
+        // Нажимаем кнопку мыши на свободном месте.
+        let _ = actions_of(&context, pointer(at, true));
+        // Сдвигаем курсор при нажатой кнопке: начинается перетаскивание.
+        let actions = actions_of(
+            &context,
+            vec![Event::PointerMoved(Pos2::new(412.0, BAR_HEIGHT / 2.0))],
+        );
+        // Шапка просит начать перемещение окна.
+        assert!(actions.contains(&TopBarAction::MoveWindow), "{actions:?}");
+    }
 }

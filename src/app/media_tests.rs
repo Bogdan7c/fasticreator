@@ -103,7 +103,7 @@ fn click_toolbar(context: &Context, app: &mut EditorApp, index: usize, seconds: 
 #[test]
 fn mock_frame_reaches_the_presentation_adapter() {
     // Открываем приложение с эталонным набором данных.
-    let mut app = EditorApp::new(AppConfig::default());
+    let mut app = EditorApp::for_tests(AppConfig::default());
     // Мок отвечает готовым кадром с обычной задержкой.
     attach_scenario(&mut app, MockScenario::default());
     // Контекст один на все кадры: состояние взаимодействия живёт в нём.
@@ -146,7 +146,7 @@ fn mock_frame_reaches_the_presentation_adapter() {
 #[test]
 fn media_failure_is_explained_in_the_status_bar() {
     // Открываем приложение с эталонным набором данных.
-    let mut app = EditorApp::new(AppConfig::default());
+    let mut app = EditorApp::for_tests(AppConfig::default());
     // Мок отвечает отказом на разбор источника: материала нет.
     attach_scenario(
         &mut app,
@@ -184,7 +184,7 @@ fn media_failure_is_explained_in_the_status_bar() {
 #[test]
 fn cancellation_is_explained_and_a_replaced_request_stays_silent() {
     // Открываем приложение с эталонным набором данных.
-    let mut app = EditorApp::new(AppConfig::default());
+    let mut app = EditorApp::for_tests(AppConfig::default());
     // Мок отвечает кадрами с обычной задержкой.
     attach_scenario(&mut app, MockScenario::default());
     // Контекст один на все кадры.
@@ -230,7 +230,7 @@ fn cancellation_is_explained_and_a_replaced_request_stays_silent() {
 #[test]
 fn event_of_the_previous_project_does_not_change_the_new_one() {
     // Открываем приложение с эталонным набором данных.
-    let mut app = EditorApp::new(AppConfig::default());
+    let mut app = EditorApp::for_tests(AppConfig::default());
     // Мок отвечает кадрами с обычной задержкой.
     attach_scenario(&mut app, MockScenario::default());
     // Контекст один на все кадры.
@@ -270,7 +270,7 @@ fn event_of_the_previous_project_does_not_change_the_new_one() {
 #[test]
 fn ui_keeps_working_while_requests_are_pending() {
     // Открываем приложение с эталонным набором данных.
-    let mut app = EditorApp::new(AppConfig::default());
+    let mut app = EditorApp::for_tests(AppConfig::default());
     // Мок не отвечает ни на кадры превью, ни на разбор источника.
     attach_scenario(
         &mut app,
@@ -316,7 +316,7 @@ fn ui_keeps_working_while_requests_are_pending() {
 #[test]
 fn media_events_do_not_touch_the_document() {
     // Открываем приложение с эталонным набором данных.
-    let mut app = EditorApp::new(AppConfig::default());
+    let mut app = EditorApp::for_tests(AppConfig::default());
     // Мок отвечает кадром и отказом: оба события обязаны пройти мимо документа.
     attach_scenario(
         &mut app,

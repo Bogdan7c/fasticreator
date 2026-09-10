@@ -1,0 +1,235 @@
+//! Компоновка окна: панели собираются по плану владельца настроек рабочего пространства.
+//!
+//! Отдельный подмодуль у приложения, потому что компоновка — это не документ и не состояние
+//! интерфейса: у неё свой владелец (`workspace`), свои правила (пределы, защищающие центр)
+//! и своя проверка без окна. Здесь только сборка панелей по готовому плану.
+//!
+//! Порядок панелей прежний и менять его нельзя: он и есть композиция окна — шапка, служебная
+//! полоса, таймлайн, библиотека, инспектор и центральное превью.
+
+// Импортируем панели egui и прокрутку содержимого инспектора.
+use eframe::egui::{Panel, ScrollArea, Ui};
+
+// Импортируем панели окна: каждая рисует свою зону.
+use crate::ui::{inspector, left_library, preview, status_bar, timeline, top_bar, window_frame};
+// Импортируем помощники рамок панелей.
+use crate::widgets::chrome::{panel_frame, panel_frame_with_margin};
+// Импортируем имена панелей: они же ключи их состояния в egui.
+use crate::workspace::PanelId;
+
+// Импортируем владельца интерфейса: компоновка работает с его полями.
+use super::EditorApp;
+
+// Идентификатор прокрутки содержимого инспектора: он помнит положение прокрутки.
+const INSPECTOR_SCROLL_ID: &str = "inspector_body";
+
+// Рисуем полный кадр интерфейса из панелей: окно и headless-тест идут одним путём.
+pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
+    // Размер окна в точках: от него зависят размеры панелей и место центра.
+    let window = ui.max_rect().size();
+    // Считаем план компоновки для текущего размера окна.
+    let plan = app.workspace.plan(window, &app.config.layout);
+    // Заранее берём размеры, пределы и видимость панелей: их задаёт владелец настроек.
+    let library_slot = app.workspace.slot(PanelId::Library, &plan);
+    let inspector_slot = app.workspace.slot(PanelId::Inspector, &plan);
+    let timeline_slot = app.workspace.slot(PanelId::Timeline, &plan);
+    // Читаем настройки проекта: размер кадра и частоту кадров вместо прежних констант.
+    let settings = app.controller.document().settings();
+    // Длительность последовательности считается по содержимому всех дорожек документа.
+    let duration = app.controller.document().content_duration();
+    // Шапка идёт первой: она занимает верхнюю полосу окна.
+    let top_actions = Panel::top("top_bar")
+        // Высота шапки задана в геометрии окна.
+        .exact_size(app.config.layout.top_bar_height)
+        // Фон панели без дополнительных отступов.
+        .frame(panel_frame_with_margin(
+            app.config.theme.panel_bg,
+            eframe::egui::Margin::ZERO,
+        ))
+        .show(ui, |ui| {
+            // Шапка получает состояние файла проекта: подпись и содержимое меню File.
+            let file = top_bar::FileStatus {
+                // Состояние сохранности считает владелец документа, а не шапка.
+                save: app.controller.save_state(),
+                // Путь файла проекта знает поток работы с файлом.
+                location: app.save.location(),
+                // Время последней записи приходит от успешной записи, а не от часов кадра.
+                saved_at: app.controller.saved_at(),
+                // Включено ли автоматическое сохранение.
+                autosave: app.save.autosave_enabled(),
+            };
+            // Шапка возвращает действия: меню файла, меню компоновки и кнопки окна.
+            top_bar::show(
+                ui,
+                &mut app.state,
+                &app.config,
+                app.workspace.settings(),
+                file,
+            )
+        })
+        // Забираем действия, которые собрала шапка.
+        .inner;
+    // Действия шапки исполняет приложение: оно знает и документ, и настройки компоновки.
+    app.apply_top_bar_actions(top_actions, ui.ctx());
+    // Служебную полосу регистрируем раньше таймлайна, чтобы она легла ниже него.
+    Panel::bottom("status_bar")
+        // Высота служебной полосы задана в геометрии окна.
+        .exact_size(app.config.layout.status_bar_height)
+        // Фон служебной полосы темнее панелей.
+        .frame(panel_frame(app.config.theme.window_bg))
+        .show(ui, |ui| {
+            // Статус читает документ: у панели нет права менять его.
+            status_bar::show(ui, &app.state, &app.config, app.controller.document());
+        });
+    // Таймлайн тянется за верхнюю кромку: размер задаёт пользователь, пределы — план компоновки.
+    // Скрытая панель просто не рисуется: место немедленно достаётся центру,
+    // а её размер egui помнит и вернёт, когда панель снова покажут.
+    let timeline_actions = if timeline_slot.visible {
+        // Панель показана: рисуем её и забираем действия.
+        Panel::bottom(PanelId::Timeline.panel_id())
+            // Пределы не дают таймлайну съесть центр.
+            .size_range(timeline_slot.range)
+            // Стартовый размер берётся из настроек рабочего пространства.
+            .default_size(timeline_slot.size)
+            // Кромку можно тянуть мышью.
+            .resizable(true)
+            // Фон панели таймлайна.
+            .frame(panel_frame(app.config.theme.timeline_bg))
+            .show(ui, |ui| {
+                // Доступность кнопок истории считает владелец документа, а не панель.
+                let history = app.history_buttons();
+                // Таймлайн получает документ только на чтение и возвращает действия.
+                let actions = timeline::show(
+                    ui,
+                    &mut app.state,
+                    &app.config,
+                    app.controller.document(),
+                    history,
+                );
+                // Панель забирает отведённое ей место: иначе egui измерил бы её по содержимому,
+                // и таймлайн оказался бы короче, а остаток места ушёл бы центру.
+                ui.take_available_space();
+                // Отдаём действия панели наружу.
+                actions
+            })
+            // Действия панели.
+            .inner
+    } else {
+        // Панель скрыта: действий нет.
+        Vec::new()
+    };
+    // Применяем действия таймлайна до отрисовки инспектора: он увидит свежий документ.
+    app.apply_actions(timeline_actions);
+    // Карточки берём у владельца каталога: панель не создаёт данные сама.
+    let cards = app.backend.library().for_tab(app.state.library.tab);
+    // Библиотека тянется за правую кромку и тоже может быть скрыта.
+    if library_slot.visible {
+        // Панель показана: рисуем библиотеку.
+        Panel::left(PanelId::Library.panel_id())
+            // Пределы не дают библиотеке съесть центр.
+            .size_range(library_slot.range)
+            // Стартовый размер берётся из настроек рабочего пространства.
+            .default_size(library_slot.size)
+            // Кромку можно тянуть мышью.
+            .resizable(true)
+            // Фон панели библиотеки.
+            .frame(panel_frame(app.config.theme.panel_bg))
+            .show(ui, |ui| {
+                // Карточки берём из каталога владельца данных, а не создаём в панели.
+                left_library::show(ui, &mut app.state, &app.config, cards);
+                // Панель забирает отведённое ей место: так её ширина не зависит от содержимого.
+                ui.take_available_space();
+            });
+    }
+    // Инспектор тянется за левую кромку; его содержимое прокручивается по вертикали.
+    let inspector_actions = if inspector_slot.visible {
+        // Панель показана: рисуем свойства и забираем действия.
+        Panel::right(PanelId::Inspector.panel_id())
+            // Пределы не дают инспектору съесть центр.
+            .size_range(inspector_slot.range)
+            // Стартовый размер берётся из настроек рабочего пространства.
+            .default_size(inspector_slot.size)
+            // Кромку можно тянуть мышью.
+            .resizable(true)
+            // Фон панели свойств.
+            .frame(panel_frame(app.config.theme.panel_bg))
+            .show(ui, |ui| {
+                // Содержимое длиннее панели прокручивается: иначе свойства обрезались бы молча.
+                ScrollArea::vertical()
+                    // Постоянный ключ: положение прокрутки помнится между кадрами.
+                    .id_salt(INSPECTOR_SCROLL_ID)
+                    // Панель задаёт ширину, прокручивается только высота.
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        // Инспектор получает выбранный клип только для чтения: стиль он правит в копии.
+                        let selected_clip = app
+                            .state
+                            .selected_clip
+                            .and_then(|clip_id| app.controller.document().clip(clip_id));
+                        // Размер кадра проекта приходит из настроек: инспектор не держит 1920×1080.
+                        inspector::show(
+                            ui,
+                            &mut app.state,
+                            &app.config,
+                            selected_clip,
+                            settings.frame_size(),
+                        )
+                    })
+                    // Действия панели выходят из прокрутки наружу.
+                    .inner
+            })
+            // Действия панели.
+            .inner
+    } else {
+        // Панель скрыта: действий нет.
+        Vec::new()
+    };
+    // Применяем действия инспектора: документ меняется только здесь.
+    app.apply_actions(inspector_actions);
+    // Центральная зона рисуется последней: она занимает всё, что осталось от панелей.
+    eframe::egui::CentralPanel::default()
+        // Фон вокруг кадра превью.
+        .frame(eframe::egui::Frame::new().fill(app.config.theme.window_bg))
+        .show(ui, |ui| {
+            // Превью читает тот же выбранный клип без мутации.
+            let selected_clip = app
+                .state
+                .selected_clip
+                .and_then(|clip_id| app.controller.document().clip(clip_id));
+            preview::show(
+                ui,
+                &mut app.state,
+                &app.config,
+                selected_clip,
+                settings,
+                duration,
+            );
+        });
+    // Размеры панелей egui помнит сам: читаем их и запоминаем только настоящие правки пользователя.
+    for panel in PanelId::ALL {
+        // Скрытая панель размера не занимает: запоминать нечего.
+        if !app.workspace.settings().panel_visible(panel) {
+            // Переходим к следующей панели.
+            continue;
+        }
+        // Размер панели из памяти egui: он уже приведён к пределам плана.
+        if let Some(state) = eframe::egui::PanelState::load(ui.ctx(), panel.panel_id()) {
+            // Отдаём владельцу настроек измеренный размер панели по её оси.
+            app.workspace
+                .observe_size(panel, panel_size(&state, panel), &plan, ui.ctx());
+        }
+    }
+    // Полосы захвата кромок окна рисуются последними: они должны получать ввод раньше панелей.
+    window_frame::resize_edges(ui);
+}
+
+// Считаем размер панели по её оси: ширина у боковых панелей, высота у таймлайна.
+fn panel_size(state: &eframe::egui::PanelState, panel: PanelId) -> f32 {
+    // Размер панели по её оси берётся из внешнего прямоугольника панели.
+    match panel {
+        // Боковые панели измеряются по ширине.
+        PanelId::Library | PanelId::Inspector => state.size().x,
+        // Таймлайн измеряется по высоте.
+        PanelId::Timeline => state.size().y,
+    }
+}

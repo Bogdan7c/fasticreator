@@ -1,8 +1,7 @@
 //! Владелец интерфейса: собирает панели и хранит состояние.
 
 use eframe::egui::{
-    CentralPanel, Color32, CornerRadius, Frame, Key, Margin, Modifiers, Panel, Shadow, Stroke,
-    ViewportCommand, Visuals,
+    Color32, CornerRadius, Key, Margin, Modifiers, Shadow, Stroke, Theme, ViewportCommand, Visuals,
 };
 
 use crate::backend::{EditorBackend, StubBackend};
@@ -16,15 +15,16 @@ use crate::editor::{
 use crate::media::{
     DocumentStamp, MediaClock, MediaEvent, MediaService, MockMediaProvider, MockScenario,
 };
-use crate::model::fixtures::Fixture;
+use crate::model::fixtures::{Fixture, RunRequest};
 // Импортируем модель проекта: она приходит при замене документа целиком.
 use crate::model::project::Project;
 use crate::state::UiState;
-// Импортируем панели окна: они собирают кадр.
-use crate::ui::{inspector, left_library, notices, preview, status_bar, timeline, top_bar};
+// Импортируем надписи: панели получают тексты отсюда, а не сочиняют их сами.
+use crate::ui::{notices, timeline, top_bar};
 // Импортируем доступность контролов: кнопки истории гаснут, когда отменять нечего.
-use crate::widgets::chrome::{panel_frame, panel_frame_with_margin};
 use crate::widgets::control::Availability;
+// Импортируем владельца настроек рабочего пространства: компоновка окна принадлежит ему.
+use crate::workspace::{Workspace, WorkspaceStore};
 
 // Подмодуль адаптера представления: он владеет текстурами кадров, а не контракт.
 mod presentation;
@@ -37,6 +37,8 @@ mod picker;
 pub(crate) mod save_flow;
 // Подмодуль фоновой записи файла проекта.
 mod save_worker;
+// Подмодуль компоновки окна: панели собираются по плану настроек рабочего пространства.
+mod layout;
 
 // Импортируем системный выбор файла: им пользуется приложение по умолчанию.
 use picker::SystemFilePicker;
@@ -48,6 +50,9 @@ use crate::project_file::AtomicProjectWriter;
 use crate::ui::{confirm, file_menu::FileMenuChoice};
 // Импортируем ответ пользователя в подтверждении.
 use confirm::UnsavedAnswer;
+
+// Прозрачность ползунка прокрутки в покое: он виден, но не спорит с содержимым панели.
+const DORMANT_SCROLL_OPACITY: f32 = 0.35;
 
 pub struct EditorApp {
     config: AppConfig,
@@ -68,21 +73,62 @@ pub struct EditorApp {
     save: SaveFlow,
     // Буфер событий файла кадра: переиспользуется, чтобы не выделять память на каждый кадр.
     save_events: Vec<SaveEvent>,
+    // Настройки рабочего пространства: размеры и видимость панелей, масштаб интерфейса.
+    workspace: Workspace,
+    // Применена ли тема к контексту: стиль ставится один раз, а не каждый кадр.
+    theme_ready: bool,
 }
 
 impl EditorApp {
-    // Создаём приложение с набором данных по умолчанию: текущий вид сохраняется.
-    pub fn new(config: AppConfig) -> Self {
-        // Делегируем сборку явному выбору набора данных.
-        Self::with_fixture(config, Fixture::default_fixture())
+    // Собираем приложение по запросу запуска: набор данных и место настроек компоновки.
+    // Ключи запуска — механизм разработки: ими снимают окно при заданном размере,
+    // и тогда файл настроек указывают отдельно, чтобы не менять настройки пользователя.
+    pub fn start(config: AppConfig, run: RunRequest) -> Self {
+        // Набор данных: явный ключ разработчика или набор по умолчанию.
+        let fixture = match run.fixture {
+            // Разработчик назвал набор.
+            Some(id) => Fixture::load(id),
+            // Ключа не было: открывается набор по умолчанию.
+            None => Fixture::default_fixture(),
+        };
+        // Место настроек компоновки: заданный файл или системный каталог настроек.
+        let store = match run.workspace_path {
+            // Разработчик указал файл настроек: приложение работает с ним.
+            Some(path) => WorkspaceStore::at(path),
+            // Пути нет: компоновка живёт в системном каталоге настроек.
+            None => WorkspaceStore::from_system(),
+        };
+        // Собираем приложение из выбранного набора и места настроек.
+        Self::build(config, fixture, store)
     }
 
-    // Создаём приложение с выбранным набором данных: точка выбора для разработки и тестов.
-    pub fn with_fixture(config: AppConfig, fixture: Fixture) -> Self {
+    // Создаём приложение для тестов: набор по умолчанию и компоновка только в памяти.
+    // Тесты не должны читать и менять настройки рабочего пространства живого пользователя.
+    #[cfg(test)]
+    pub fn for_tests(config: AppConfig) -> Self {
+        // Собираем приложение с набором по умолчанию и местом настроек без файла.
+        Self::build(
+            config,
+            Fixture::default_fixture(),
+            WorkspaceStore::without_location(),
+        )
+    }
+
+    // Создаём приложение для тестов с выбранным набором данных.
+    #[cfg(test)]
+    pub fn for_tests_with_fixture(config: AppConfig, fixture: Fixture) -> Self {
+        // Собираем приложение с набором теста и местом настроек без файла.
+        Self::build(config, fixture, WorkspaceStore::without_location())
+    }
+
+    // Собираем приложение из конфига, набора данных и места настроек компоновки.
+    fn build(config: AppConfig, fixture: Fixture, store: WorkspaceStore) -> Self {
         // Копируем имя проекта из конфига в начальное состояние.
         let name = config.copy.project_name.clone();
         // Разбираем набор: документ уходит контроллеру, каталог — бэкенду библиотеки.
         let (document, library) = fixture.into_parts();
+        // Читаем настройки рабочего пространства до сборки интерфейса: панели строятся по ним.
+        let workspace = Workspace::load(store, &config.layout);
         // Собираем приложение из конфига, состояния, контроллера и начинки.
         Self {
             // Конфиг темы, геометрии и подписей.
@@ -108,6 +154,10 @@ impl EditorApp {
             ),
             // Буфер событий файла пока пуст.
             save_events: Vec::new(),
+            // Настройки рабочего пространства прочитаны из файла.
+            workspace,
+            // Тема ещё не отдана контексту: это случится в первом кадре.
+            theme_ready: false,
         }
     }
     // Открываем другой проект: документ, история и медиасессия начинаются заново.
@@ -154,7 +204,55 @@ impl EditorApp {
         // Возвращаем документ владельца без изменяемого доступа.
         self.controller.document()
     }
-    fn apply_theme(&self, ui: &mut eframe::egui::Ui) {
+
+    // Отдаём настройки рабочего пространства: тесты сверяют размеры, видимость и масштаб.
+    #[cfg(test)]
+    pub fn workspace(&self) -> &Workspace {
+        // Возвращаем владельца настроек без изменяемого доступа.
+        &self.workspace
+    }
+
+    // Отдаём настройки рабочего пространства изменяемыми: тесты ставят место файла и правки.
+    #[cfg(test)]
+    pub fn workspace_mut(&mut self) -> &mut Workspace {
+        // Возвращаем владельца настроек с правом правки.
+        &mut self.workspace
+    }
+    // Отдаём контексту тему и шаг раскладки один раз, а не каждый кадр.
+    // Стиль egui живёт в опциях контекста: там же его берут всплывающие меню и подсказки,
+    // поэтому переустановка темы на каждом кадре ничего не добавляла, кроме работы.
+    fn ensure_theme(&mut self, context: &eframe::egui::Context) {
+        // Тема уже отдана контексту: повторять нечего.
+        if self.theme_ready {
+            // Выходим, не трогая стиль.
+            return;
+        }
+        // Собираем тёмное оформление проекта.
+        let visuals = self.dark_visuals();
+        // Ставим его обеим темам: смена системной темы не должна снимать оформление проекта.
+        context.style_mut_of(Theme::Dark, |style| style.visuals = visuals.clone());
+        // Вторая тема получает то же оформление.
+        context.style_mut_of(Theme::Light, |style| style.visuals = visuals);
+        // Шаг раскладки и отступы тоже живут в стиле контекста.
+        context.all_styles_mut(|style| {
+            // Расстояние между элементами панелей.
+            style.spacing.item_spacing = eframe::egui::vec2(6.0, 4.0);
+            // Внутренние отступы кнопок.
+            style.spacing.button_padding = eframe::egui::vec2(8.0, 4.0);
+            // Окна без внешних полей: рамка рисуется своей темой.
+            style.spacing.window_margin = Margin::ZERO;
+            // Небольшой отступ всплывающих меню.
+            style.spacing.menu_margin = Margin::same(4);
+            // Ползунок прокрутки виден и без наведения: иначе о прокрутке никто не догадается.
+            // Место под полосу не меняется: это стиль только ползунка.
+            style.spacing.scroll.dormant_handle_opacity = DORMANT_SCROLL_OPACITY;
+        });
+        // Отмечаем, что тема применена.
+        self.theme_ready = true;
+    }
+
+    // Собираем тёмное оформление проекта: цвета приходят из конфига темы.
+    fn dark_visuals(&self) -> Visuals {
         let mut visuals = Visuals::dark();
         visuals.panel_fill = self.config.theme.panel_bg;
         visuals.window_fill = self.config.theme.panel_bg;
@@ -189,14 +287,8 @@ impl EditorApp {
         visuals.widgets.active.bg_stroke = Stroke::NONE;
         visuals.widgets.active.corner_radius = CornerRadius::same(4);
         visuals.slider_trailing_fill = true;
-        ui.ctx().set_visuals(visuals);
-        {
-            let style = ui.style_mut();
-            style.spacing.item_spacing = eframe::egui::vec2(6.0, 4.0);
-            style.spacing.button_padding = eframe::egui::vec2(8.0, 4.0);
-            style.spacing.window_margin = Margin::ZERO;
-            style.spacing.menu_margin = Margin::same(4);
-        }
+        // Отдаём готовое оформление вызывающему коду: применяет его ensure_theme.
+        visuals
     }
 }
 
@@ -212,134 +304,43 @@ impl eframe::App for EditorApp {
 impl EditorApp {
     // Рисуем кадр в переданный корневой Ui: окно и тест идут одним путём.
     fn compose(&mut self, ui: &mut eframe::egui::Ui) {
-        self.apply_theme(ui);
+        // Отдаём контексту тему и шаг раскладки: повторять их каждый кадр незачем.
+        self.ensure_theme(ui.ctx());
+        // Отдаём egui масштаб интерфейса: он же согласует минимальный размер окна.
+        self.workspace.apply_scale(ui.ctx(), &self.config.layout);
         // Прокачиваем медиасервис до панелей: свежий кадр этого кадра смогут нарисовать (шаг 13).
         self.pump_media(ui);
         // Применяем ответы фоновой записи до панелей: подпись сохранения уже свежая.
         self.pump_save();
+        // Причину отказа настроек компоновки показываем словами, а не прячем.
+        if let Some(error) = self.workspace.take_new_complaint() {
+            // Тексты живут в notices: владелец настроек их не сочиняет.
+            self.state.notify(notices::workspace_complaint(&error));
+        }
         // Читаем ввод жеста до отрисовки панелей: Escape отменяет жест, начатый раньше.
         self.follow_gesture_input(ui);
+        // Время кадра нужно часам воспроизведения, автосохранению и записи настроек.
         let frame_time = ui.input(|input| input.time);
-        // Читаем настройки проекта: размер кадра и частоту кадров вместо прежних констант.
-        let settings = self.controller.document().settings();
         // Длительность последовательности считается по содержимому всех дорожек документа.
         let duration = self.controller.document().content_duration();
+        // Воспроизведение двигается по часам кадра.
         if self.state.tick_playback(frame_time, duration) {
+            // Просим следующий кадр: без этого воспроизведение остановилось бы.
             ui.ctx().request_repaint();
         }
-        let top_bar_actions = Panel::top("top_bar")
-            .exact_size(self.config.layout.top_bar_height)
-            .frame(panel_frame_with_margin(
-                self.config.theme.panel_bg,
-                Margin::ZERO,
-            ))
-            .show(ui, |ui| {
-                // Шапка получает состояние файла проекта: подпись и содержимое меню File.
-                let file = top_bar::FileStatus {
-                    // Состояние сохранности считает владелец документа, а не шапка.
-                    save: self.controller.save_state(),
-                    // Путь файла проекта знает поток работы с файлом.
-                    location: self.save.location(),
-                    // Время последней записи приходит от успешной записи, а не от часов кадра.
-                    saved_at: self.controller.saved_at(),
-                    // Включено ли автоматическое сохранение.
-                    autosave: self.save.autosave_enabled(),
-                };
-                // Шапка возвращает действия: меню файла и просьбу закрыть окно.
-                top_bar::show(ui, &mut self.state, &self.config, file)
-            })
-            // Забираем действия, которые собрала шапка.
-            .inner;
-        // Действия шапки исполняет приложение: документ меняется только здесь.
-        // Часы кадра нужны переключателю автоматического сохранения: от них считается интервал.
-        self.apply_top_bar_actions(top_bar_actions, frame_time);
-        // Служебную полосу регистрируем раньше таймлайна, чтобы она легла ниже него.
-        Panel::bottom("status_bar")
-            .exact_size(self.config.layout.status_bar_height)
-            .frame(panel_frame(self.config.theme.window_bg))
-            .show(ui, |ui| {
-                // Статус читает документ: у панели нет права менять его.
-                status_bar::show(ui, &self.state, &self.config, self.controller.document());
-            });
-        let timeline_actions = Panel::bottom("timeline")
-            .exact_size(self.config.layout.timeline_height)
-            .frame(panel_frame(self.config.theme.timeline_bg))
-            .show(ui, |ui| {
-                // Доступность кнопок истории считает владелец документа, а не панель.
-                let history = self.history_buttons();
-                // Таймлайн получает документ только на чтение и возвращает действия.
-                timeline::show(
-                    ui,
-                    &mut self.state,
-                    &self.config,
-                    self.controller.document(),
-                    history,
-                )
-            })
-            // Забираем действия, которые собрала панель.
-            .inner;
-        // Применяем действия таймлайна до отрисовки инспектора: он увидит свежий документ.
-        self.apply_actions(timeline_actions);
-        // Карточки берём у владельца каталога: панель не создаёт данные сама.
-        let cards = self.backend.library().for_tab(self.state.library.tab);
-        Panel::left("library")
-            .resizable(true)
-            .default_size(self.config.layout.left_width)
-            .frame(panel_frame(self.config.theme.panel_bg))
-            .show(ui, |ui| {
-                // Карточки берём из каталога владельца данных, а не создаём в панели.
-                left_library::show(ui, &mut self.state, &self.config, cards);
-            });
-        let inspector_actions = Panel::right("inspector")
-            .resizable(true)
-            .default_size(self.config.layout.right_width)
-            .frame(panel_frame(self.config.theme.panel_bg))
-            .show(ui, |ui| {
-                // Инспектор получает выбранный клип только для чтения: стиль он правит в копии.
-                let selected_clip = self
-                    .state
-                    .selected_clip
-                    .and_then(|clip_id| self.controller.document().clip(clip_id));
-                // Размер кадра проекта приходит из настроек: инспектор не держит 1920×1080.
-                inspector::show(
-                    ui,
-                    &mut self.state,
-                    &self.config,
-                    selected_clip,
-                    settings.frame_size(),
-                )
-            })
-            // Правки свойств доходят до документа действиями панели.
-            .inner;
-        // Применяем действия инспектора: документ меняется только здесь.
-        self.apply_actions(inspector_actions);
-        CentralPanel::default()
-            .frame(Frame::new().fill(self.config.theme.window_bg))
-            .show(ui, |ui| {
-                // Превью читает тот же выбранный клип без мутации.
-                let selected_clip = self
-                    .state
-                    .selected_clip
-                    .and_then(|clip_id| self.controller.document().clip(clip_id));
-                preview::show(
-                    ui,
-                    &mut self.state,
-                    &self.config,
-                    selected_clip,
-                    settings,
-                    duration,
-                );
-            });
+        // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
+        layout::show_panels(self, ui);
         // Поверх панелей показываем вопрос о несохранённых правках, если он есть.
         self.show_unsaved_question(ui);
         // После панелей закрываем жест, который никто не подтвердил: объект мог исчезнуть из кадра.
         self.close_orphan_gesture(ui);
         // Автоматическое сохранение срабатывает по часам кадра, но пишет настоящий файл.
-        let now = ui.input(|input| input.time);
         self.save
-            .tick_autosave(now, &mut self.controller, &mut self.save_events);
+            .tick_autosave(frame_time, &mut self.controller, &mut self.save_events);
         // Запись могла начаться прямо сейчас: применяем её последствия в этом же кадре.
         self.flush_save_events();
+        // Настройки компоновки уходят на диск, когда правки устоялись.
+        self.workspace.tick(frame_time);
         // Просьба закрыть окно приходит и от системы, и от кнопки шапки.
         if ui.ctx().input(|input| input.viewport().close_requested()) {
             // При несохранённых правках закрытие сначала требует ответа пользователя.
@@ -349,28 +350,59 @@ impl EditorApp {
         }
         // Разрешение закрыть окно выдаёт поток файла: без правок или после ответа пользователя.
         if self.save.take_close_approval() {
+            // Компоновку записываем перед закрытием: ждать задержку некому.
+            self.workspace.flush();
             // Закрываем окно только по этому разрешению.
             ui.ctx().send_viewport_cmd(ViewportCommand::Close);
         }
     }
 
-    // Исполняем действия шапки: меню файла и просьбу закрыть окно.
+    // Исполняем действия шапки: меню файла, меню компоновки и кнопки окна.
     fn apply_top_bar_actions(
         &mut self,
         // Действия, собранные шапкой за кадр.
         actions: Vec<top_bar::TopBarAction>,
-        // Время кадра в секундах: от него отсчитывается интервал автоматического сохранения.
-        frame_time: f64,
+        // Контекст окна: им выполняются команды окна и читается его состояние.
+        context: &eframe::egui::Context,
     ) {
         // Действия идут в порядке, в котором их собрала шапка.
         for action in actions {
             // Разбираем вид действия.
             match action {
-                // Пункт меню File.
-                top_bar::TopBarAction::File(choice) => self.apply_file_choice(choice, frame_time),
+                // Пункт меню File: интервал автосохранения отсчитывается от часов кадра.
+                top_bar::TopBarAction::File(choice) => {
+                    // Часы берём у контекста: шапка их не передаёт.
+                    let frame_time = context.input(|input| input.time);
+                    // Исполняем выбранный пункт меню.
+                    self.apply_file_choice(choice, frame_time);
+                }
+                // Действие меню компоновки: панели, масштаб интерфейса и возврат компоновки.
+                top_bar::TopBarAction::Layout(action) => {
+                    // Компоновка меняется только владельцем настроек рабочего пространства.
+                    self.workspace.apply(action, context, &self.config.layout);
+                }
                 // Просьба закрыть окно: несохранённые правки сначала требуют ответа.
                 top_bar::TopBarAction::RequestClose => {
                     self.save.request_close(&mut self.controller)
+                }
+                // Разворот или возврат окна: состояние окна знает система, а не панель.
+                top_bar::TopBarAction::ToggleMaximize => {
+                    // Читаем текущее состояние: развёрнутое окно возвращаем, обычное разворачиваем.
+                    let maximized = context
+                        .input(|input| input.viewport().maximized)
+                        .unwrap_or(false);
+                    // Просим окно о новом состоянии.
+                    context.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+                }
+                // Сворачивание окна.
+                top_bar::TopBarAction::Minimize => {
+                    // Просим окно свернуться.
+                    context.send_viewport_cmd(ViewportCommand::Minimized(true));
+                }
+                // Перемещение окна за свободное место шапки.
+                top_bar::TopBarAction::MoveWindow => {
+                    // Просим систему вести перемещение до отпускания кнопки мыши.
+                    context.send_viewport_cmd(ViewportCommand::StartDrag);
                 }
             }
         }
@@ -770,6 +802,9 @@ mod tests;
 // Тесты пути кадра медиасервиса: тот же headless-кадр, но с управляемым моком.
 #[cfg(test)]
 mod media_tests;
+// Тесты компоновки окна: размеры панелей, прокрутка инспектора и масштаб интерфейса.
+#[cfg(test)]
+mod layout_tests;
 // Тесты работы с файлом проекта: запись, чтение, предупреждение и autosave.
 #[cfg(test)]
 mod save_tests;

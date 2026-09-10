@@ -159,6 +159,16 @@ pub struct LayoutConfig {
     pub track_header_width: f32,
     // Минимальный размер окна, чтобы панели не схлопывались.
     pub min_window_size: Vec2,
+    // Минимальная ширина левой панели при перетаскивании кромки.
+    pub min_library_width: f32,
+    // Минимальная ширина правой панели при перетаскивании кромки.
+    pub min_inspector_width: f32,
+    // Минимальная высота таймлайна при перетаскивании кромки.
+    pub min_timeline_height: f32,
+    // Жёсткий минимум ширины центральной зоны: ниже него превью уже не читается.
+    pub min_center_width: f32,
+    // Жёсткий минимум высоты центральной зоны.
+    pub min_center_height: f32,
 }
 
 // Реализация значений по умолчанию для геометрии.
@@ -183,21 +193,31 @@ impl Default for LayoutConfig {
             track_header_width: 56.0,
             // Минимум совпадает с суммой стартовых панелей и центра, иначе макет развалится.
             min_window_size: Vec2::new(1200.0, 640.0),
+            // Левая панель может стать заметно уже стартовой, но не превратиться в полоску.
+            min_library_width: 180.0,
+            // Правая панель свойств уже почти не читается: ниже этого не тянем.
+            min_inspector_width: 200.0,
+            // Таймлайн ниже этого перестаёт показывать дорожки и линейку.
+            min_timeline_height: 120.0,
+            // Жёсткие минимумы центра: меньше превью уже не показывает кадр.
+            min_center_width: 160.0,
+            min_center_height: 160.0,
         }
     }
 }
 
 // Реализация проверок для геометрии.
 impl LayoutConfig {
-    // Минимальная ширина центральной зоны под превью в пикселях.
-    pub const MIN_PREVIEW_WIDTH: f32 = 360.0;
-    // Проверяем, что стартовые ширины не ломают центральную зону.
-    pub fn widths_fit(&self, window_width: f32) -> bool {
-        // Считаем занятую ширину слева и справа вместе.
-        let used = self.left_width + self.right_width;
-        // Центр должен оставить хотя бы минимальную ширину под превью.
-        used + Self::MIN_PREVIEW_WIDTH <= window_width
-    }
+    // Ширина центральной зоны, к которой стремится компоновка: превью должно читаться.
+    pub const TARGET_CENTER_WIDTH: f32 = 360.0;
+    // Доля ширины окна, которую центр забирает себе, если окно узкое.
+    pub const CENTER_SHARE: f32 = 0.3;
+    // Доля ширины окна, больше которой боковая панель не может отнять даже в минимуме.
+    pub const SIDE_MIN_SHARE: f32 = 0.25;
+    // Доля высоты окна, больше которой таймлайн не может отнять даже в минимуме.
+    pub const TIMELINE_MIN_SHARE: f32 = 0.4;
+    // Высота центральной зоны, к которой стремится компоновка.
+    pub const TARGET_CENTER_HEIGHT: f32 = 320.0;
 }
 
 // Структура подписей: весь текст интерфейса в одном месте.
@@ -242,23 +262,33 @@ pub struct AppConfig {
 mod tests {
     // Импортируем всё из родительского модуля конфига.
     use super::*;
-    // Проверяем, что ширины по умолчанию влезают в референсные 1280 пикселей.
+    // Проверяем, что жёсткий минимум центра ниже целевого размера: иначе предел был бы вывернут.
     #[test]
-    // Тест пропорций панелей для типового окна.
-    fn default_widths_fit_typical_window() {
+    fn center_minimum_stays_below_target() {
         // Создаём геометрию по умолчанию.
         let layout = LayoutConfig::default();
-        // Утверждаем, что левая и правая панели оставляют место центру.
-        assert!(layout.widths_fit(1280.0));
+        // Минимум ширины обязан быть строго меньше целевой ширины центра.
+        assert!(layout.min_center_width < LayoutConfig::TARGET_CENTER_WIDTH);
+        // Минимум высоты обязан быть строго меньше целевой высоты центра.
+        assert!(layout.min_center_height < LayoutConfig::TARGET_CENTER_HEIGHT);
     }
-    // Проверяем, что минимальный размер окна действительно вмещает панели.
+    // Проверяем, что минимальные размеры панелей и центра влезают в минимальное окно.
     #[test]
-    // Тест согласованности минимума окна и ширин панелей.
-    fn min_window_fits_default_panels() {
+    fn minimum_panels_fit_minimum_window() {
         // Создаём геометрию по умолчанию.
         let layout = LayoutConfig::default();
-        // Утверждаем, что минимум не меньше расчётной суммы.
-        assert!(layout.widths_fit(layout.min_window_size.x));
+        // Считаем минимальную занятую ширину: две боковые панели и жёсткий минимум центра.
+        let used_width =
+            layout.min_library_width + layout.min_inspector_width + layout.min_center_width;
+        // Утверждаем, что минимум окна выдерживает эту сумму.
+        assert!(used_width <= layout.min_window_size.x);
+        // Считаем минимальную занятую высоту: шапка, статус, таймлайн и минимум центра.
+        let used_height = layout.top_bar_height
+            + layout.status_bar_height
+            + layout.min_timeline_height
+            + layout.min_center_height;
+        // Утверждаем, что минимум окна выдерживает эту сумму.
+        assert!(used_height <= layout.min_window_size.y);
     }
     // Проверяем, что название не содержит чужую марку.
     #[test]

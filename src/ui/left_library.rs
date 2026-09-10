@@ -7,8 +7,10 @@ use crate::model::library::{AssetCard, LibrarySection, LibraryTab};
 use crate::state::UiState;
 use crate::widgets::cards::frame_thumbnail;
 use crate::widgets::chrome::{cyan_button, draw_focus_ring, icon_button, search_field};
+// Импортируем полосу с прокруткой: узкая панель не обрезает строку вкладок.
 use crate::widgets::control::{Availability, ControlState, ControlStyle, Selection};
 use crate::widgets::icons::{IconKind, draw_icon};
+use crate::widgets::overflow::overflow_bar;
 
 fn tab_button(
     ui: &mut Ui,
@@ -85,19 +87,75 @@ fn section_button(
     response.clicked()
 }
 
+// Ключ прокрутки строки вкладок библиотеки.
+const LIBRARY_TABS_STRIP: &str = "library_tabs";
+// Высота строки вкладок библиотеки: её задаёт вид вкладки с иконкой и подписью.
+const TAB_HEIGHT: f32 = 52.0;
+// Наименьшая ширина вкладки: уже этого подпись не читается.
+const MIN_TAB_WIDTH: f32 = 44.0;
+// Наименьшая ширина карточки каталога.
+const MIN_CELL_WIDTH: f32 = 72.0;
+// Наибольшая ширина карточки: шире она выглядит растянутой.
+const MAX_CELL_WIDTH: f32 = 140.0;
+// Промежуток между карточками в ряду.
+const GRID_GAP: f32 = 8.0;
+// Отступ между рядами карточек.
+const GRID_ROW_GAP: f32 = 10.0;
+
+// Считаем, сколько колонок карточек помещается в полосу.
+// Выбор пользователя (список или сетка) остаётся верхней границей: больше трёх колонок нет.
+fn fitting_columns(requested: usize, width: f32) -> usize {
+    // Начинаем с выбора пользователя и уменьшаем, пока карточки не станут слишком узкими.
+    let mut columns = requested.clamp(1, 3);
+    // Проверяем каждое уменьшение по настоящей ширине карточки.
+    while columns > 1 && share_of_width(width, columns) < MIN_CELL_WIDTH {
+        // На одну колонку меньше.
+        columns -= 1;
+    }
+    // Отдаём число колонок, которое действительно помещается.
+    columns
+}
+
+// Делим ширину полосы между колонками: промежутки отнимаем, остаток делим поровну.
+// Нижнего предела здесь нет: именно по этому числу видно, помещается ли ряд.
+fn share_of_width(width: f32, columns: usize) -> f32 {
+    // Промежутки между колонками.
+    let gaps = GRID_GAP * (columns as f32 - 1.0);
+    // Остаток ширины на одну карточку.
+    (width - gaps) / columns as f32
+}
+
+// Считаем ширину карточки для показа: не уже читаемой и не шире приятной.
+fn cell_width_for(width: f32, columns: usize) -> f32 {
+    // Держим ширину карточки в читаемых пределах.
+    share_of_width(width, columns).clamp(MIN_CELL_WIDTH, MAX_CELL_WIDTH)
+}
+
 // Рисуем панель библиотеки: карточки приходят от владельца каталога, панель их не создаёт.
 pub fn show(ui: &mut Ui, state: &mut UiState, config: &AppConfig, cards: &[AssetCard]) {
-    let tab_width = (ui.available_width() / 9.0).floor().max(44.0);
-    ui.horizontal(|band| {
-        band.spacing_mut().item_spacing.x = 0.0;
-        for tab in LibraryTab::all() {
-            // Отметка вкладки приходит из состояния библиотеки.
-            let selection = Selection::of(state.library.tab == tab);
-            if tab_button(band, tab, tab_width, selection, config) {
-                state.library.select_tab(tab);
+    // Ширина строки вкладок: по ней вкладки делят место, а при нехватке ширины строка прокручивается.
+    let tabs_width = ui.available_width();
+    // Вкладки делят ширину панели, но не становятся уже читаемой подписи.
+    let tab_count = LibraryTab::all().len() as f32;
+    // Ширина одной вкладки: доля строки, но не меньше читаемой.
+    let tab_width = (tabs_width / tab_count).floor().max(MIN_TAB_WIDTH);
+    // Строка вкладок не переносится: при узкой панели она прокручивается.
+    overflow_bar(
+        ui,
+        LIBRARY_TABS_STRIP,
+        Vec2::new(tabs_width, TAB_HEIGHT),
+        |band| {
+            // Вкладки стоят вплотную друг к другу.
+            band.spacing_mut().item_spacing.x = 0.0;
+            for tab in LibraryTab::all() {
+                // Отметка вкладки приходит из состояния библиотеки.
+                let selection = Selection::of(state.library.tab == tab);
+                if tab_button(band, tab, tab_width, selection, config) {
+                    state.library.select_tab(tab);
+                }
             }
-        }
-    });
+        },
+    );
     ui.add_space(2.0);
     ui.horizontal(|row| {
         row.spacing_mut().item_spacing.x = 0.0;
@@ -184,18 +242,17 @@ pub fn show(ui: &mut Ui, state: &mut UiState, config: &AppConfig, cards: &[Asset
                 .filter(|(_, card)| query.is_empty() || card.name.to_lowercase().contains(&query))
                 .map(|(index, _)| index)
                 .collect();
-            let columns = state.library.grid_columns.clamp(1, 3);
+            // Сколько колонок помещается: на узкой панели карточек в ряду меньше.
+            // Иначе ряд вылезал бы за край панели и карточки становились бы недоступными.
+            let columns = fitting_columns(state.library.grid_columns, content.available_width());
+            // Ширина карточки: остаток ширины панели после промежутков между колонками.
+            let cell_width = cell_width_for(content.available_width(), columns);
             eframe::egui::ScrollArea::vertical()
                 .id_salt("library_grid")
                 .show(content, |list| {
                     for row_indices in visible.chunks(columns) {
                         list.horizontal(|row| {
-                            row.spacing_mut().item_spacing.x = 8.0;
-                            let cell_width = ((row.available_width()
-                                - 8.0 * (columns as f32 - 1.0))
-                                / columns as f32)
-                                .min(140.0)
-                                .max(72.0);
+                            row.spacing_mut().item_spacing.x = GRID_GAP;
                             for index in row_indices {
                                 let card = &all_cards[*index];
                                 row.vertical(|cell| {
@@ -225,9 +282,49 @@ pub fn show(ui: &mut Ui, state: &mut UiState, config: &AppConfig, cards: &[Asset
                                 });
                             }
                         });
-                        list.add_space(10.0);
+                        list.add_space(GRID_ROW_GAP);
                     }
                 });
         });
     });
+}
+
+// Тесты сетки каталога: узкая панель показывает меньше колонок и не обрезает карточки.
+#[cfg(test)]
+mod tests {
+    // Импортируем всё из родительского модуля.
+    use super::*;
+
+    // Проверяем, что число колонок уменьшается вместе с шириной панели.
+    #[test]
+    fn narrow_panel_shows_fewer_columns() {
+        // Широкая панель вмещает выбранные пользователем три колонки.
+        assert_eq!(fitting_columns(3, 520.0), 3);
+        // Средняя панель вмещает две.
+        assert_eq!(fitting_columns(3, 200.0), 2);
+        // Узкая панель вмещает одну.
+        assert_eq!(fitting_columns(3, 120.0), 1);
+        // Выбор «список» остаётся одной колонкой при любой ширине.
+        assert_eq!(fitting_columns(1, 520.0), 1);
+    }
+
+    // Проверяем, что ряд карточек не вылезает за полосу панели.
+    #[test]
+    fn card_rows_fit_the_panel() {
+        // Перебираем ширины полосы от узкой до широкой.
+        for width in [80.0, 120.0, 200.0, 320.0, 520.0, 600.0] {
+            // Считаем, сколько колонок помещается.
+            let columns = fitting_columns(3, width);
+            // Считаем ширину карточки для этого числа колонок.
+            let cell = cell_width_for(width, columns);
+            // Ширина ряда: карточки и промежутки между ними.
+            let row = cell * columns as f32 + GRID_GAP * (columns as f32 - 1.0);
+            // Ряд помещается в полосу; единственная карточка может быть шире узкой полосы,
+            // потому что карточка уже читаемой ширины не бывает.
+            assert!(
+                row <= width + 0.01 || (columns == 1 && cell <= MIN_CELL_WIDTH + 0.01),
+                "полоса {width}: {columns} колонок по {cell}",
+            );
+        }
+    }
 }

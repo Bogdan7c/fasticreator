@@ -47,6 +47,8 @@ use crate::widgets::timeline_icons::{TimelineIconKind, draw_timeline_icon};
 use crate::widgets::clip::{ClipChipParams, clip_chip};
 // Импортируем кастомный слайдер зума той же школы, что и инспектор.
 use crate::widgets::chrome::track_slider;
+// Импортируем полосу с закреплённым правым блоком: тулбар не переносит кнопки.
+use crate::widgets::overflow::bar_with_pinned_right;
 
 // Переводим длительность в ширину полосы таймлайна.
 // Это единственное место, где время документа становится пикселями экрана.
@@ -130,6 +132,11 @@ fn request_track_state(
 
 // Доступность кнопок истории правок: её считает владелец документа, а панель только показывает.
 // Пока открыт жест, история недоступна: предпросмотр ещё не стал записью, отменять нечего.
+// Начальная догадка ширины закреплённого блока тулбара: по ней рисуется самый первый кадр.
+// Догадка с запасом: слишком узкая на первом кадре сдвинула бы кнопки влево.
+const TOOLBAR_PINNED_GUESS: f32 = 420.0;
+
+// Доступность кнопок истории правок показывает тулбар таймлайна.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HistoryButtons {
     // Можно ли отменить последнее изменение.
@@ -307,14 +314,19 @@ pub fn show(
     let content_duration = document.content_duration();
     // Соотношение сторон кадра проекта нужно кадрам плёнки на клипах.
     let frame_aspect = document.settings().frame_size().aspect_ratio();
-    // Рисуем тулбар таймлайна фиксированной высоты.
-    ui.allocate_ui_with_layout(
-        // Резервируем полную ширину и высоту тулбара.
-        [ui.available_width(), toolbar_height].into(),
-        // Выравниваем кнопки по левому центру строки.
-        eframe::egui::Layout::left_to_right(eframe::egui::Align::Center),
-        // Рисуем кнопки тулбара внутри строки.
-        |row| {
+    // Рисуем тулбар: инструменты прокручиваются, а зум и режимы закреплены у правого края.
+    // Так при узком окне ни одна кнопка не пропадает: до левых можно добраться прокруткой.
+    bar_with_pinned_right(
+        // Место отрисовки: вся ширина панели.
+        ui,
+        // Постоянный ключ полосы: он помнит прокрутку и измеренную ширину закреплённого блока.
+        "timeline_toolbar",
+        // Размер строки: ширина панели и высота тулбара.
+        Vec2::new(ui.available_width(), toolbar_height),
+        // Догадка ширины закреплённого блока для первого кадра: она с запасом.
+        TOOLBAR_PINNED_GUESS,
+        // Рисуем инструменты в прокручиваемой части, а зум и режимы — в закреплённой.
+        |row, right| {
             row.spacing_mut().item_spacing.x = 2.0;
             row.add_space(6.0);
             if toolbar_button(
@@ -458,104 +470,100 @@ pub fn show(
                 Availability::enabled(),
                 config,
             );
-            row.with_layout(
-                eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
-                |right| {
-                    right.spacing_mut().item_spacing.x = 2.0;
-                    right.add_space(8.0);
-                    if toolbar_button(
-                        right,
-                        TimelineIconKind::ZoomIn,
-                        "Zoom in",
-                        Selection::Normal,
-                        Availability::enabled(),
-                        config,
-                    ) {
-                        state.timeline.zoom_in();
-                    }
-                    // Кастомный слайдер вместо стандартного egui::Slider.
-                    let _ = track_slider(
-                        right,
-                        &mut state.timeline.pixels_per_second,
-                        0.5..=16.0,
-                        90.0,
-                        // Подпись нужна программе чтения с экрана: значков рядом с дорожкой нет.
-                        "Timeline zoom",
-                        config,
-                    );
-                    if toolbar_button(
-                        right,
-                        TimelineIconKind::ZoomOut,
-                        "Zoom out",
-                        Selection::Normal,
-                        Availability::enabled(),
-                        config,
-                    ) {
-                        state.timeline.zoom_out();
-                    }
-                    if toolbar_button(
-                        right,
-                        TimelineIconKind::Fit,
-                        "Zoom to fit timeline",
-                        Selection::Normal,
-                        Availability::enabled(),
-                        config,
-                    ) {
-                        // Вписываем длительность содержимого проекта, а не хранимый размер линейки.
-                        state.timeline.fit(
-                            right.available_width().max(400.0),
-                            document.content_duration(),
-                        );
-                    }
-                    if toolbar_button(
-                        right,
-                        TimelineIconKind::PreviewAxis,
-                        "Preview axis",
-                        Selection::of(state.timeline.preview_axis),
-                        Availability::enabled(),
-                        config,
-                    ) {
-                        state.timeline.toggle_preview_axis();
-                    }
-                    if toolbar_button(
-                        right,
-                        TimelineIconKind::Link,
-                        "Linkage",
-                        Selection::of(state.timeline.linked_tracks),
-                        Availability::enabled(),
-                        config,
-                    ) {
-                        state.timeline.toggle_linked_tracks();
-                    }
-                    if toolbar_button(
-                        right,
-                        TimelineIconKind::Snap,
-                        "Autosnapping",
-                        Selection::of(state.timeline.snapping),
-                        Availability::enabled(),
-                        config,
-                    ) {
-                        state.timeline.toggle_snapping();
-                    }
-                    if toolbar_button(
-                        right,
-                        TimelineIconKind::Magnet,
-                        "Main track magnet",
-                        Selection::of(state.timeline.main_magnet),
-                        Availability::enabled(),
-                        config,
-                    ) {
-                        state.timeline.toggle_main_magnet();
-                    }
-                    let _ = toolbar_button(
-                        right,
-                        TimelineIconKind::Mic,
-                        "Voiceover",
-                        Selection::Normal,
-                        Availability::enabled(),
-                        config,
-                    );
-                },
+            // Закреплённый блок: зум, режимы монтажа и запись голоса.
+            right.spacing_mut().item_spacing.x = 2.0;
+            right.add_space(8.0);
+            if toolbar_button(
+                right,
+                TimelineIconKind::ZoomIn,
+                "Zoom in",
+                Selection::Normal,
+                Availability::enabled(),
+                config,
+            ) {
+                state.timeline.zoom_in();
+            }
+            // Кастомный слайдер вместо стандартного egui::Slider.
+            let _ = track_slider(
+                right,
+                &mut state.timeline.pixels_per_second,
+                0.5..=16.0,
+                90.0,
+                // Подпись нужна программе чтения с экрана: значков рядом с дорожкой нет.
+                "Timeline zoom",
+                config,
+            );
+            if toolbar_button(
+                right,
+                TimelineIconKind::ZoomOut,
+                "Zoom out",
+                Selection::Normal,
+                Availability::enabled(),
+                config,
+            ) {
+                state.timeline.zoom_out();
+            }
+            if toolbar_button(
+                right,
+                TimelineIconKind::Fit,
+                "Zoom to fit timeline",
+                Selection::Normal,
+                Availability::enabled(),
+                config,
+            ) {
+                // Вписываем длительность содержимого проекта, а не хранимый размер линейки.
+                state.timeline.fit(
+                    right.available_width().max(400.0),
+                    document.content_duration(),
+                );
+            }
+            if toolbar_button(
+                right,
+                TimelineIconKind::PreviewAxis,
+                "Preview axis",
+                Selection::of(state.timeline.preview_axis),
+                Availability::enabled(),
+                config,
+            ) {
+                state.timeline.toggle_preview_axis();
+            }
+            if toolbar_button(
+                right,
+                TimelineIconKind::Link,
+                "Linkage",
+                Selection::of(state.timeline.linked_tracks),
+                Availability::enabled(),
+                config,
+            ) {
+                state.timeline.toggle_linked_tracks();
+            }
+            if toolbar_button(
+                right,
+                TimelineIconKind::Snap,
+                "Autosnapping",
+                Selection::of(state.timeline.snapping),
+                Availability::enabled(),
+                config,
+            ) {
+                state.timeline.toggle_snapping();
+            }
+            if toolbar_button(
+                right,
+                TimelineIconKind::Magnet,
+                "Main track magnet",
+                Selection::of(state.timeline.main_magnet),
+                Availability::enabled(),
+                config,
+            ) {
+                state.timeline.toggle_main_magnet();
+            }
+            let _ = toolbar_button(
+                right,
+                TimelineIconKind::Mic,
+                "Voiceover",
+                Selection::Normal,
+                Availability::enabled(),
+                config,
             );
         },
     );

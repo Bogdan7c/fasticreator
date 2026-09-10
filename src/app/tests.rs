@@ -296,7 +296,7 @@ fn collect_text(shape: &Shape, out: &mut Vec<String>) {
 #[test]
 fn full_frame_paints_every_panel_without_touching_document() {
     // Открываем приложение с эталонным набором данных.
-    let mut app = EditorApp::new(AppConfig::default());
+    let mut app = EditorApp::for_tests(AppConfig::default());
     // Запоминаем документ до отрисовки для честного сравнения.
     let document_before = app.document().clone();
     // Рисуем первый кадр и собираем его подписи.
@@ -331,7 +331,7 @@ fn full_frame_paints_every_panel_without_touching_document() {
 #[test]
 fn toolbar_click_changes_document_through_controller() {
     // Открываем приложение с эталонным набором данных.
-    let mut app = EditorApp::new(AppConfig::default());
+    let mut app = EditorApp::for_tests(AppConfig::default());
     // Берём клип видеодорожки эталонного набора по устойчивому идентификатору.
     let video_clip = app.document().tracks()[2].clips()[0].id();
     // Выделяем его: без выделения удаление отклоняется с понятной причиной.
@@ -362,7 +362,7 @@ fn toolbar_click_changes_document_through_controller() {
 #[test]
 fn history_buttons_restore_and_delete_the_clip_again() {
     // Открываем приложение с эталонным набором данных.
-    let mut app = EditorApp::new(AppConfig::default());
+    let mut app = EditorApp::for_tests(AppConfig::default());
     // Берём клип видеодорожки эталонного набора по устойчивому идентификатору.
     let video_clip = app.document().tracks()[2].clips()[0].id();
     // Запоминаем диапазон клипа: после отмены он обязан вернуться прежним.
@@ -410,7 +410,7 @@ fn history_buttons_restore_and_delete_the_clip_again() {
 #[test]
 fn undo_button_is_inert_while_history_is_empty() {
     // Открываем приложение с эталонным набором данных.
-    let mut app = EditorApp::new(AppConfig::default());
+    let mut app = EditorApp::for_tests(AppConfig::default());
     // Запоминаем документ: погашенная кнопка не имеет права его менять.
     let document_before = app.document().clone();
     // Контекст один на все кадры.
@@ -433,7 +433,7 @@ fn undo_button_is_inert_while_history_is_empty() {
 #[test]
 fn escape_cancels_the_document_gesture() {
     // Открываем приложение с эталонным набором данных.
-    let mut app = EditorApp::new(AppConfig::default());
+    let mut app = EditorApp::for_tests(AppConfig::default());
     // Берём клип видеодорожки эталонного набора по устойчивому идентификатору.
     let video_clip = app.document().tracks()[2].clips()[0].id();
     // Запоминаем стиль до жеста: Escape обязан вернуть именно его.
@@ -486,7 +486,7 @@ fn escape_cancels_the_document_gesture() {
 #[test]
 fn slider_drag_previews_live_and_records_one_entry() {
     // Открываем приложение с эталонным набором данных.
-    let mut app = EditorApp::new(AppConfig::default());
+    let mut app = EditorApp::for_tests(AppConfig::default());
     // Берём клип видеодорожки эталонного набора по устойчивому идентификатору.
     let video_clip = app.document().tracks()[2].clips()[0].id();
     // Выделяем клип: инспектор показывает свойства именно его.
@@ -582,7 +582,7 @@ fn slider_drag_previews_live_and_records_one_entry() {
 #[test]
 fn focus_loss_commits_the_open_gesture() {
     // Открываем приложение с эталонным набором данных.
-    let mut app = EditorApp::new(AppConfig::default());
+    let mut app = EditorApp::for_tests(AppConfig::default());
     // Берём клип видеодорожки эталонного набора по устойчивому идентификатору.
     let video_clip = app.document().tracks()[2].clips()[0].id();
     // Запоминаем стиль до жеста: после одной отмены он обязан вернуться.
@@ -648,7 +648,7 @@ fn every_fixture_renders_its_document() {
     // Перебираем все наборы шага подготовки.
     for id in FixtureId::ALL {
         // Открываем приложение с этим набором данных.
-        let mut app = EditorApp::with_fixture(AppConfig::default(), Fixture::load(id));
+        let mut app = EditorApp::for_tests_with_fixture(AppConfig::default(), Fixture::load(id));
         // Рисуем полный кадр и собираем подписи.
         let texts = run_headless_frame(&mut app);
         // Статусная полоса берёт настройки, дорожки и клипы прямо из документа набора.
@@ -762,7 +762,7 @@ fn clip_position(
 #[test]
 fn numeric_field_typing_changes_the_document_once() {
     // Открываем приложение с эталонным набором данных.
-    let mut app = EditorApp::new(AppConfig::default());
+    let mut app = EditorApp::for_tests(AppConfig::default());
     // Берём клип видеодорожки эталонного набора по устойчивому идентификатору.
     let video_clip = app.document().tracks()[2].clips()[0].id();
     // Выделяем клип: инспектор показывает свойства именно его.
@@ -798,7 +798,7 @@ fn numeric_field_typing_changes_the_document_once() {
 #[test]
 fn numeric_field_escape_keeps_the_previous_value() {
     // Открываем приложение с эталонным набором данных.
-    let mut app = EditorApp::new(AppConfig::default());
+    let mut app = EditorApp::for_tests(AppConfig::default());
     // Берём клип видеодорожки эталонного набора по устойчивому идентификатору.
     let video_clip = app.document().tracks()[2].clips()[0].id();
     // Выделяем клип: инспектор показывает свойства именно его.
@@ -827,7 +827,7 @@ fn numeric_field_escape_keeps_the_previous_value() {
 #[test]
 fn numeric_field_ignores_incomplete_and_repeated_input() {
     // Открываем приложение с эталонным набором данных.
-    let mut app = EditorApp::new(AppConfig::default());
+    let mut app = EditorApp::for_tests(AppConfig::default());
     // Берём клип видеодорожки эталонного набора по устойчивому идентификатору.
     let video_clip = app.document().tracks()[2].clips()[0].id();
     // Выделяем клип: инспектор показывает свойства именно его.
@@ -861,7 +861,7 @@ fn numeric_field_ignores_incomplete_and_repeated_input() {
 #[test]
 fn numeric_field_drag_previews_live_and_records_one_entry() {
     // Открываем приложение с эталонным набором данных.
-    let mut app = EditorApp::new(AppConfig::default());
+    let mut app = EditorApp::for_tests(AppConfig::default());
     // Берём клип видеодорожки эталонного набора по устойчивому идентификатору.
     let video_clip = app.document().tracks()[2].clips()[0].id();
     // Выделяем клип: инспектор показывает свойства именно его.
@@ -914,7 +914,7 @@ fn numeric_field_drag_previews_live_and_records_one_entry() {
 #[test]
 fn speed_field_keeps_fractional_multiplier() {
     // Открываем приложение с эталонным набором данных.
-    let mut app = EditorApp::new(AppConfig::default());
+    let mut app = EditorApp::for_tests(AppConfig::default());
     // Берём клип видеодорожки эталонного набора по устойчивому идентификатору.
     let video_clip = app.document().tracks()[2].clips()[0].id();
     // Выделяем клип: инспектор показывает свойства именно его.
@@ -934,8 +934,9 @@ fn speed_field_keeps_fractional_multiplier() {
         .into_iter()
         .next()
         .expect("вкладка скорости рисует числовое поле");
-    // Вводим четверть сверх единицы: 1.25x — точная дробь, а не 1.2 или 1.
+    // Открываем набор: клик по полю просит фокус, следующий кадр показывает текстовый ввод.
     open_number_field(&context, &mut app, speed_field, 0.3);
+    // Вводим четверть сверх единицы: 1.25x — точная дробь, а не 1.2 или 1.
     let _ = run_frame(&context, &mut app, text_input("1.25"), 0.35);
     let _ = run_frame(&context, &mut app, key_press(Key::Enter), 0.4);
     // Документ получил точный множитель.

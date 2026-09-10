@@ -79,8 +79,22 @@ pub fn icon_button(
     response.on_hover_text(tooltip)
 }
 
+// Размер акцентной кнопки выгрузки: его же используют панели для расчёта ширины ряда.
+pub fn export_button_size() -> Vec2 {
+    // Размер постоянен: подпись короткая и всегда одна и та же.
+    Vec2::new(78.0, 26.0)
+}
+
+// Размер кнопки с подписью: его же используют панели для расчёта ширины ряда.
+pub fn outline_button_size(label: &str) -> Vec2 {
+    // Ширина складывается из значка, отступов и ширины подписи.
+    let width = 18.0 + label.len() as f32 * 6.6;
+    // Слишком узкая кнопка не читается: держим нижнюю границу.
+    Vec2::new(width.max(72.0), 26.0)
+}
+
 pub fn export_button(ui: &mut Ui, config: &AppConfig) -> Response {
-    let size = Vec2::new(78.0, 26.0);
+    let size = export_button_size();
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let painter = ui.painter_at(rect);
     // Акцентная кнопка светлеет под курсором и темнеет при нажатии, текст остаётся контрастным.
@@ -107,8 +121,7 @@ pub fn export_button(ui: &mut Ui, config: &AppConfig) -> Response {
 }
 
 pub fn outline_button(ui: &mut Ui, kind: IconKind, label: &str, config: &AppConfig) -> Response {
-    let width = 18.0 + label.len() as f32 * 6.6;
-    let size = Vec2::new(width.max(72.0), 26.0);
+    let size = outline_button_size(label);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let painter = ui.painter_at(rect);
     // Вторичная кнопка: своя заливка, своя подсветка, светлеющий текст не нужен.

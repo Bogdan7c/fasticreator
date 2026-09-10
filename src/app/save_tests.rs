@@ -78,7 +78,7 @@ fn app_with_files(
     writer: Box<dyn ProjectWriter>,
 ) -> EditorApp {
     // Собираем приложение с набором данных по умолчанию.
-    let mut app = EditorApp::new(AppConfig::default());
+    let mut app = EditorApp::for_tests(AppConfig::default());
     // Подставляем поток работы с файлом: системные диалоги не открываются.
     app.attach_save_flow(SaveFlow::new(
         writer,

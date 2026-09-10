@@ -9,7 +9,7 @@
 
 use core::ops::RangeInclusive;
 
-use eframe::egui::{Align, FontId, Layout, Response, Ui};
+use eframe::egui::{Align, FontId, Layout, Response, Ui, Vec2};
 
 use crate::config::AppConfig;
 // Импортируем действия интерфейса: панель сообщает о правках и о границах жеста.
@@ -24,6 +24,7 @@ use crate::widgets::chrome::{
 };
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
+use crate::widgets::overflow::overflow_bar;
 // Импортируем числовое поле: значение свойства вводится, а не только показывается.
 use crate::widgets::number_field::{
     NumberEdit, NumberField, NumberFieldResponse, NumberSpec, NumberValue,
@@ -239,6 +240,19 @@ fn axis_label(ui: &mut Ui, text: &str, config: &AppConfig) {
     );
 }
 
+// Ключ прокрутки строки вкладок инспектора.
+const INSPECTOR_TABS_STRIP: &str = "inspector_tabs";
+// Ключ прокрутки строки подразделов видео.
+const INSPECTOR_SUBTABS_STRIP: &str = "inspector_subtabs";
+// Ключ прокрутки строки кнопок выравнивания.
+const INSPECTOR_ALIGN_STRIP: &str = "inspector_align";
+// Высота строки вкладок инспектора: её задаёт вид текстовой вкладки.
+const TAB_ROW_HEIGHT: f32 = 22.0;
+// Высота строки подразделов видео.
+const SUBTAB_ROW_HEIGHT: f32 = 22.0;
+// Высота строки кнопок выравнивания: её задаёт размер значковой кнопки.
+const ALIGN_ROW_HEIGHT: f32 = 24.0;
+
 // Рисуем панель свойств и собираем действия правок.
 // Панель читает клип из документа и работает с локальной копией стиля.
 pub fn show(
@@ -253,8 +267,13 @@ pub fn show(
     // Границы жеста перетаскивания: их собирают отклики контролов этого кадра.
     let mut drag = DragLifecycle::default();
     ui.add_space(6.0);
-    ui.horizontal(|row| {
+    // Вкладки идут одной строкой: при узкой панели строка прокручивается, а не обрезается.
+    // Ни одна вкладка не пропадает: недоступных для выбора вкладок в инспекторе нет.
+    let tab_strip = Vec2::new(ui.available_width(), TAB_ROW_HEIGHT);
+    overflow_bar(ui, INSPECTOR_TABS_STRIP, tab_strip, |row| {
+        // Отступ строки от левого края панели.
         row.spacing_mut().item_spacing.x = 4.0;
+        // Вкладки отделены от края панели тем же отступом, что и раньше.
         row.add_space(8.0);
         for tab in InspectorTab::all() {
             // Отметка вкладки приходит из состояния инспектора.
@@ -408,17 +427,25 @@ fn show_video(
     // Половины ширины и высоты кадра проекта для кнопок выравнивания и пределов положения.
     let half_width = frame.width() as f32 / 2.0;
     let half_height = frame.height() as f32 / 2.0;
-    ui.horizontal(|row| {
-        row.spacing_mut().item_spacing.x = 4.0;
-        row.add_space(8.0);
-        for subtab in VideoSubtab::all() {
-            // Отметка подраздела тоже приходит из состояния инспектора.
-            let selection = Selection::of(state.inspector.video_subtab == subtab);
-            if pill_tab(row, subtab.label(), selection, config).clicked() {
-                state.inspector.select_video_subtab(subtab);
+    // Подразделы видео тоже идут строкой с прокруткой: узкая панель их не обрезает.
+    overflow_bar(
+        ui,
+        INSPECTOR_SUBTABS_STRIP,
+        Vec2::new(ui.available_width(), SUBTAB_ROW_HEIGHT),
+        |row| {
+            // Отступ строки от левого края панели.
+            row.spacing_mut().item_spacing.x = 4.0;
+            // Подразделы отделены от края тем же отступом, что и раньше.
+            row.add_space(8.0);
+            for subtab in VideoSubtab::all() {
+                // Отметка подраздела тоже приходит из состояния инспектора.
+                let selection = Selection::of(state.inspector.video_subtab == subtab);
+                if pill_tab(row, subtab.label(), selection, config).clicked() {
+                    state.inspector.select_video_subtab(subtab);
+                }
             }
-        }
-    });
+        },
+    );
     if state.inspector.video_subtab != VideoSubtab::Basic {
         ui.add_space(16.0);
         ui.colored_label(
@@ -538,42 +565,66 @@ fn show_video(
     drag.follow(&rotate.0.response);
     drag.follow(&rotate.1);
     ui.add_space(8.0);
-    ui.horizontal(|row| {
-        row.add_space(8.0);
-        row.spacing_mut().item_spacing.x = 4.0;
-        let buttons = [
-            (IconKind::AlignLeft, "Align left"),
-            (IconKind::AlignCenter, "Align center"),
-            (IconKind::AlignRight, "Align right"),
-            (IconKind::AlignTop, "Align top"),
-            (IconKind::AlignMiddle, "Align middle"),
-            (IconKind::AlignBottom, "Align bottom"),
-        ];
-        for (kind, tooltip) in buttons {
-            if icon_button(
-                row,
-                24.0,
-                kind,
-                config.theme.text_secondary,
-                Selection::Selected,
-                tooltip,
-                config,
-            )
-            .clicked()
-            {
-                // Выравнивание сажает клип на край кадра проекта вместо
+    // Кнопки выравнивания тоже идут строкой с прокруткой.
+    overflow_bar(
+        ui,
+        INSPECTOR_ALIGN_STRIP,
+        Vec2::new(ui.available_width(), ALIGN_ROW_HEIGHT),
+        |row| {
+            // Отступ строки от левого края панели.
+            row.add_space(8.0);
+            // Шаг между значковыми кнопками.
+            row.spacing_mut().item_spacing.x = 4.0;
+            // Кнопки выравнивания по краям и середине кадра проекта.
+            let buttons = [
+                // Прижать к левому краю кадра.
+                (IconKind::AlignLeft, "Align left"),
+                // Поставить по центру по горизонтали.
+                (IconKind::AlignCenter, "Align center"),
+                // Прижать к правому краю кадра.
+                (IconKind::AlignRight, "Align right"),
+                // Прижать к верхнему краю кадра.
+                (IconKind::AlignTop, "Align top"),
+                // Поставить по центру по вертикали.
+                (IconKind::AlignMiddle, "Align middle"),
+                // Прижать к нижнему краю кадра.
+                (IconKind::AlignBottom, "Align bottom"),
+            ];
+            // Каждая кнопка сажает клип на свой край кадра проекта.
+            for (kind, tooltip) in buttons {
+                // Значковая кнопка выравнивания.
+                let pressed = icon_button(
+                    row,
+                    24.0,
+                    kind,
+                    config.theme.text_secondary,
+                    Selection::Selected,
+                    tooltip,
+                    config,
+                )
+                .clicked();
+                // Нажатие сажает клип на край кадра проекта вместо
                 // старых жёстких констант, рассчитанных под 1920×1080.
-                match kind {
-                    IconKind::AlignLeft => style.pos_x = -half_width,
-                    IconKind::AlignCenter => style.pos_x = 0.0,
-                    IconKind::AlignTop => style.pos_y = -half_height,
-                    IconKind::AlignMiddle => style.pos_y = 0.0,
-                    IconKind::AlignBottom => style.pos_y = half_height,
-                    _ => {}
+                if pressed {
+                    // Выбираем край кадра по виду кнопки.
+                    match kind {
+                        // Левый край кадра.
+                        IconKind::AlignLeft => style.pos_x = -half_width,
+                        // Центр по горизонтали.
+                        IconKind::AlignCenter => style.pos_x = 0.0,
+                        // Верхний край кадра.
+                        IconKind::AlignTop => style.pos_y = -half_height,
+                        // Центр по вертикали.
+                        IconKind::AlignMiddle => style.pos_y = 0.0,
+                        // Нижний край кадра.
+                        IconKind::AlignBottom => style.pos_y = half_height,
+                        // Остальных кнопок в списке нет.
+                        _ => {}
+                    }
                 }
             }
-        }
-    });
+        },
+    );
     ui.add_space(10.0);
     flag_row(ui, "Blend", &mut style.blend, config);
     flag_row(ui, "Stabilize", &mut style.stabilize, config);

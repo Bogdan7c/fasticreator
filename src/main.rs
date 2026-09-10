@@ -3,6 +3,8 @@
 
 // Декларируем модуль приложения с панелями.
 mod app;
+// Декларируем безопасную замену файла: ею пользуются файл проекта и настройки компоновки.
+mod atomic_file;
 // Декларируем модуль бэкенда-заглушки.
 mod backend;
 // Декларируем модуль конфига темы и размеров.
@@ -26,6 +28,8 @@ mod state;
 mod test_support;
 // Декларируем шесть зон интерфейса.
 mod ui;
+// Декларируем настройки рабочего пространства: размеры и видимость панелей, масштаб интерфейса.
+mod workspace;
 // Декларируем переиспользуемые виджеты.
 mod widgets;
 
@@ -37,8 +41,11 @@ use eframe::egui::Vec2;
 use config::AppConfig;
 // Импортируем структуру приложения.
 use app::EditorApp;
-// Импортируем разбор аргументов, загрузку набора данных и текст справки.
-use model::fixtures::{CliRequest, Fixture, parse_args, usage};
+// Импортируем разбор аргументов, запрос запуска и текст справки.
+use model::fixtures::{CliRequest, parse_args, usage};
+
+// Стартовый размер окна по умолчанию: он совпадает с референсным макетом.
+const DEFAULT_WINDOW_SIZE: Vec2 = Vec2::new(1360.0, 780.0);
 
 // Запускаем нативное окно редактора.
 fn main() -> eframe::Result<()> {
@@ -56,8 +63,8 @@ fn main() -> eframe::Result<()> {
             std::process::exit(2);
         }
     };
-    // Выбираем набор данных под запрос командной строки.
-    let fixture_id = match request {
+    // Разбираем запрос командной строки: справка завершает запуск без окна.
+    let run = match request {
         // Справку по наборам печатаем без запуска окна.
         CliRequest::ShowFixtures => {
             // Выводим список наборов и правила запуска.
@@ -65,22 +72,35 @@ fn main() -> eframe::Result<()> {
             // Завершаем запуск успешно: окно для справки не нужно.
             return Ok(());
         }
-        // Обычный запуск с набором данных по умолчанию.
-        CliRequest::RunDefault => None,
-        // Явный ключ разработчика выбирает конкретный набор.
-        CliRequest::Run(fixture_id) => Some(fixture_id),
+        // Разработчик просит окно: набор и условия показа приходят в запросе.
+        CliRequest::Run(run) => run,
     };
     // Собираем конфиг по умолчанию без хардкода в коде запуска.
     let config = AppConfig::default();
-    // Проверяем в debug-сборке, что панели по умолчанию влезают в минимальное окно.
+    // Считаем стартовую компоновку для самого тесного случая — минимального окна.
+    let startup_plan = workspace::PanelPlan::for_window(
+        // Минимальное окно: самый тесный случай, который обязан работать.
+        config.layout.min_window_size,
+        // Геометрия окна.
+        &config.layout,
+        // Стартовые размеры панелей из настроек рабочего пространства.
+        workspace::WorkspaceSettings::from_layout(&config.layout).requested_sizes(),
+        // Стартовая компоновка показывает все панели.
+        workspace::PanelVisibility::default(),
+    );
+    // Проверяем в debug-сборке, что стартовая компоновка оставляет центру читаемое место.
     debug_assert!(
-        // Вызываем метод проверки ширин из конфига.
-        config.layout.widths_fit(config.layout.min_window_size.x),
-        // Сообщаем о битой геометрии по умолчанию.
-        "Default panel widths do not fit the minimum window width",
+        // Ширина центра не меньше целевой: превью должно читаться.
+        startup_plan.center.x >= config::LayoutConfig::TARGET_CENTER_WIDTH
+            // Высота центра не меньше жёсткого минимума: кадр не должен превратиться в полоску.
+            && startup_plan.center.y >= config.layout.min_center_height,
+        // Сообщаем о битой стартовой компоновке.
+        "Default layout does not keep the center readable in the minimum window",
     );
     // Копируем минимальный размер окна для опций.
     let minimum = config.layout.min_window_size;
+    // Стартовый размер окна: разработчик может задать его ключом, иначе берём размер макета.
+    let start_size = run.window_size.unwrap_or(DEFAULT_WINDOW_SIZE);
     // Копируем название приложения для заголовка окна.
     let title = config.copy.app_name.clone();
     // Собираем опции нативного окна.
@@ -91,20 +111,15 @@ fn main() -> eframe::Result<()> {
             .with_title(title)
             // Убираем системную рамку, которой нет на целевом макете.
             .with_decorations(false)
-            // Устанавливаем стартовый размер окна.
-            .with_inner_size(Vec2::new(1360.0, 780.0))
+            // Устанавливаем стартовый размер окна из запроса запуска.
+            .with_inner_size(start_size)
             // Устанавливаем минимальный размер из конфига.
             .with_min_inner_size(minimum),
         // Оставляем остальные опции по умолчанию.
         ..Default::default()
     };
-    // Собираем приложение до окна: набор данных уже выбран аргументами запуска.
-    let app = match fixture_id {
-        // Без ключа разработчика приложение открывается ровно как раньше.
-        None => EditorApp::new(config),
-        // Явный ключ загружает выбранный разработчиком набор данных.
-        Some(fixture_id) => EditorApp::with_fixture(config, Fixture::load(fixture_id)),
-    };
+    // Собираем приложение до окна: набор данных и место настроек уже выбраны аргументами.
+    let app = EditorApp::start(config, run);
     // Запускаем цикл eframe с готовым приложением.
     eframe::run_native(
         // Передаём название приложения для идентификации.
