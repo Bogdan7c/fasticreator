@@ -633,12 +633,22 @@ impl EditorApp {
 
     // Доступность кнопок истории: её решает владелец документа.
     fn history_buttons(&self) -> timeline::HistoryButtons {
-        // Панель получает готовые признаки и только показывает их.
+        // Открытый жест закрывает историю: записи ещё нет, отменять нечего.
+        let gesture_open = self.controller.gesture_active();
+        // Панель получает готовые признаки вместе с причиной недоступности.
         timeline::HistoryButtons {
             // Отмена доступна, когда есть запись и нет открытого жеста.
-            undo: Availability::of(self.controller.can_undo()),
+            undo: history_availability(
+                self.controller.can_undo(),
+                gesture_open,
+                notices::UNDO_EMPTY_REASON,
+            ),
             // Повтор доступен по тому же правилу.
-            redo: Availability::of(self.controller.can_redo()),
+            redo: history_availability(
+                self.controller.can_redo(),
+                gesture_open,
+                notices::REDO_EMPTY_REASON,
+            ),
         }
     }
 
@@ -731,6 +741,30 @@ impl EditorApp {
 }
 
 // Тесты кадра интерфейса: рисуем настоящий кадр без окна и без GPU.
+/// Доступность кнопки истории вместе с причиной недоступности.
+///
+/// Причина нужна не для красоты: выключенная кнопка объясняет в подсказке, что именно её
+/// выключило — открытая правка или пустая история. Без причины пользователь видит только
+/// погашенный значок и не понимает, чего ждать.
+fn history_availability(
+    // Может ли кнопка выполнить своё действие прямо сейчас.
+    can_act: bool,
+    // Открыта ли правка, которая ещё не стала записью истории.
+    gesture_open: bool,
+    // Причина для случая, когда истории просто нет.
+    empty_reason: &'static str,
+) -> Availability {
+    // Разбираем оба случая: они объясняются разными словами.
+    match (can_act, gesture_open) {
+        // Действие возможно: объяснять нечего.
+        (true, _) => Availability::enabled(),
+        // Правка ещё не закончилась: записи истории пока нет.
+        (false, true) => Availability::disabled(notices::HISTORY_BUSY_REASON),
+        // Отменять или повторять нечего: причина называет это прямо.
+        (false, false) => Availability::disabled(empty_reason),
+    }
+}
+
 #[cfg(test)]
 mod tests;
 // Тесты пути кадра медиасервиса: тот же headless-кадр, но с управляемым моком.

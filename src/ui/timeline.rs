@@ -16,6 +16,12 @@ use eframe::egui::Color32;
 use eframe::egui::Align2;
 // Импортируем шрифт меток линейки.
 use eframe::egui::FontId;
+// Импортируем отклик egui: по нему видны клик, фокус и итог действия.
+use eframe::egui::Response;
+// Импортируем вид обводки: рамка ложится внутрь границ кнопки.
+use eframe::egui::StrokeKind;
+// Импортируем описание виджета для программы чтения с экрана.
+use eframe::egui::{WidgetInfo, WidgetType};
 // Импортируем конфиг для размеров и цветов.
 use crate::config::AppConfig;
 // Импортируем корневое состояние и утилиты времени.
@@ -30,9 +36,10 @@ use crate::model::ids::{ClipId, TrackId};
 use crate::editor::{EditorAction, EditorCommand};
 // Импортируем точное время и размер тика: время документа живёт в тиках, а не в пикселях.
 use crate::model::time::{TICKS_PER_SECOND, Time};
-// Импортируем доступность контролов: кнопки истории гаснут, когда отменять нечего.
+// Импортируем состояния контролов: доступность гаснет, фокус виден, причина объясняется словами.
 use crate::widgets::control::{
-    Availability, ControlState, ControlStyle, InteractionPhase, Selection,
+    Availability, ControlState, ControlStyle, Selection, accessible_label, allocate_control,
+    focus_stroke,
 };
 // Импортируем рисованные значки таймлайна.
 use crate::widgets::timeline_icons::{TimelineIconKind, draw_timeline_icon};
@@ -132,46 +139,69 @@ pub struct HistoryButtons {
 }
 
 // Рисуем квадратную кнопку тулбара с рисованной иконкой.
-// Возвращаем `true`, только если кнопка доступна и нажата: недоступная кнопка не выполняет действие.
+// Возвращаем `true`, только если кнопка доступна и нажата (мышью или клавиатурой):
+// недоступная кнопка не выполняет действие и объясняет причину в подсказке.
 fn toolbar_button(
     ui: &mut Ui,
     kind: TimelineIconKind,
     tooltip: &str,
     selection: Selection,
-    // Доступность кнопки: недоступная рисуется тускло и не реагирует на мышь.
+    // Доступность кнопки вместе с причиной: её считает владелец состояния.
     availability: Availability,
     config: &AppConfig,
 ) -> bool {
-    // Чувствительность к клику остаётся постоянной: egui узнаёт виджет по его роли,
-    // а смена чувствительности между кадрами ломает распознавание нажатия.
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(26.0, 26.0), Sense::click());
-    let painter = ui.painter_at(rect);
-    // Недоступная кнопка не показывает фазу мыши: она не подсвечивается и не «нажимается».
-    let phase = match availability {
-        // Доступная кнопка ведёт себя как раньше.
-        Availability::Enabled => InteractionPhase::from_response(&response),
-        // Недоступная кнопка выглядит спокойной даже под курсором.
-        Availability::Disabled => InteractionPhase::Idle,
-    };
-    // Кнопка инструмента: активный инструмент подсвечен отметкой модели.
-    let state = ControlState::new(phase, selection);
+    // Место под кнопку занимает общий слой контролов: у недоступной кнопки ввод выключен,
+    // поэтому она не принимает ни мышь, ни клавиатурный фокус, ни Tab с Enter.
+    let response = allocate_control(
+        ui,
+        Vec2::new(26.0, 26.0),
+        // Чувствительность к клику остаётся постоянной: её нельзя менять между кадрами.
+        Sense::click(),
+        availability,
+    );
+    // Кнопка инструмента: активный инструмент подсвечен отметкой модели, а недоступность —
+    // приглушёнными цветами, которые выбирает семейство контролов.
+    let state = ControlState::of(&response, selection, availability);
     let style = ControlStyle::tool(&config.theme);
-    painter.rect_filled(rect, 4.0, style.fill(state));
-    let square = eframe::egui::Rect::from_center_size(rect.center(), Vec2::new(15.0, 15.0));
-    // Недоступная кнопка теряет цвет состояния: её видно, но она заведомо не работает.
-    let color = match availability {
-        // Доступная кнопка ведёт себя как раньше: цвет зависит от мыши и отметки модели.
-        Availability::Enabled => style.text(state),
-        // Недоступная кнопка тускнеет и не подсвечивается под курсором.
-        Availability::Disabled => config.theme.text_disabled,
+    let painter = ui.painter_at(response.rect);
+    painter.rect_filled(response.rect, 4.0, style.fill(state));
+    // Кольцо клавиатурного фокуса: видно, какая кнопка получит Enter с клавиатуры.
+    painter.rect_stroke(
+        response.rect,
+        4.0,
+        focus_stroke(&config.theme, state, 1.5),
+        StrokeKind::Inside,
+    );
+    let square =
+        eframe::egui::Rect::from_center_size(response.rect.center(), Vec2::new(15.0, 15.0));
+    draw_timeline_icon(&painter, square, kind, style.text(state));
+    // Доступное имя и роль: подпись и причина недоступности доходят до программы чтения с экрана.
+    report_control_accessibility(&response, availability, tooltip);
+    // Нажатие запоминаем до подсказки: обработчики подсказки забирают отклик себе.
+    // Доступная кнопка получает и клик мыши, и Enter со Space при клавиатурном фокусе.
+    let pressed = response.clicked();
+    // Подсказка объясняет действие, а у выключенной кнопки — ещё и причину.
+    match availability.reason() {
+        // Недоступная кнопка объясняет, почему она сейчас не работает.
+        Some(reason) => response.on_disabled_hover_text(format!("{tooltip}: {reason}")),
+        // Доступная кнопка объясняет только действие.
+        None => response.on_hover_text(tooltip),
     };
-    draw_timeline_icon(&painter, square, kind, color);
-    // Запоминаем нажатие до подсказки: недоступная кнопка нажатием не считается.
-    let pressed = availability.is_enabled() && response.clicked();
-    // Подсказка объясняет и действие, и состояние ожидания.
-    response.on_hover_text(tooltip);
-    // Возвращаем признак настоящего нажатия.
+    // Нажатие доходит только от работающей кнопки: недоступная его не получает вовсе.
     pressed
+}
+
+// Объявить кнопку тулбара программе чтения с экрана: роль, доступность и подпись.
+fn report_control_accessibility(response: &Response, availability: Availability, label: &str) {
+    // Имя собирается только тогда, когда его спрашивают.
+    response.widget_info(|| {
+        // Кнопка с подписью и, для недоступной, с причиной недоступности.
+        WidgetInfo::labeled(
+            WidgetType::Button,
+            availability.is_enabled(),
+            accessible_label(label, availability),
+        )
+    });
 }
 
 // Рисуем мини-кнопку заголовка дорожки с иконкой 12 пикселей.
@@ -192,8 +222,15 @@ fn header_button(
     // Берём живописца кнопки.
     let painter = ui.painter_at(rect);
     // Цвет значка несёт состояние: активное бирюзовое, спокойное приглушённое.
-    let state = ControlState::new(InteractionPhase::from_response(&response), selection);
+    let state = ControlState::of(&response, selection, Availability::enabled());
     let color = ControlStyle::tool(&config.theme).text(state);
+    // Кольцо клавиатурного фокуса: видно, какая кнопка заголовка получит Enter.
+    painter.rect_stroke(
+        rect,
+        3.0,
+        focus_stroke(&config.theme, state, 1.5),
+        StrokeKind::Inside,
+    );
     // Готовим квадрат 12 на 12 под значок по центру.
     let square = eframe::egui::Rect::from_center_size(
         // Центр кнопки для значка.
@@ -205,6 +242,8 @@ fn header_button(
     draw_timeline_icon(&painter, square, kind, color);
     // Запоминаем клик до добавления всплывающей подсказки.
     let pressed = response.clicked();
+    // Подпись кнопки узнаёт и программа чтения с экрана: значок ей ничего не говорит.
+    report_control_accessibility(&response, Availability::enabled(), tooltip);
     // Вешаем подсказку на реально работающую кнопку.
     response.on_hover_text(tooltip);
     // Возвращаем действие вызывающему коду.
@@ -283,7 +322,7 @@ pub fn show(
                 TimelineIconKind::Cursor,
                 "Select clips",
                 Selection::of(state.timeline.tool == TimelineTool::Select),
-                Availability::Enabled,
+                Availability::enabled(),
                 config,
             ) {
                 state.timeline.select_tool(TimelineTool::Select);
@@ -317,7 +356,7 @@ pub fn show(
                 TimelineIconKind::Split,
                 "Split selected clip at playhead",
                 Selection::of(state.timeline.tool == TimelineTool::Split),
-                Availability::Enabled,
+                Availability::enabled(),
                 config,
             ) {
                 state.timeline.select_tool(TimelineTool::Split);
@@ -328,7 +367,7 @@ pub fn show(
                 TimelineIconKind::SplitLeft,
                 "Split and delete left",
                 Selection::Normal,
-                Availability::Enabled,
+                Availability::enabled(),
                 config,
             );
             let _ = toolbar_button(
@@ -336,7 +375,7 @@ pub fn show(
                 TimelineIconKind::SplitRight,
                 "Split and delete right",
                 Selection::Normal,
-                Availability::Enabled,
+                Availability::enabled(),
                 config,
             );
             if toolbar_button(
@@ -344,7 +383,7 @@ pub fn show(
                 TimelineIconKind::Delete,
                 "Delete selected clip",
                 Selection::Normal,
-                Availability::Enabled,
+                Availability::enabled(),
                 config,
             ) {
                 request_delete_selected_clip(state, &mut actions);
@@ -354,7 +393,7 @@ pub fn show(
                 TimelineIconKind::Marker,
                 "Add marker at playhead",
                 Selection::Normal,
-                Availability::Enabled,
+                Availability::enabled(),
                 config,
             ) {
                 // Маркер ставится по точному времени плейхеда командой документа.
@@ -368,7 +407,7 @@ pub fn show(
                 TimelineIconKind::Freeze,
                 "Freeze",
                 Selection::Normal,
-                Availability::Enabled,
+                Availability::enabled(),
                 config,
             );
             let _ = toolbar_button(
@@ -376,7 +415,7 @@ pub fn show(
                 TimelineIconKind::Reverse,
                 "Reverse",
                 Selection::Normal,
-                Availability::Enabled,
+                Availability::enabled(),
                 config,
             );
             let _ = toolbar_button(
@@ -384,7 +423,7 @@ pub fn show(
                 TimelineIconKind::Mirror,
                 "Mirror",
                 Selection::Normal,
-                Availability::Enabled,
+                Availability::enabled(),
                 config,
             );
             let _ = toolbar_button(
@@ -392,7 +431,7 @@ pub fn show(
                 TimelineIconKind::Rotate,
                 "Rotate",
                 Selection::Normal,
-                Availability::Enabled,
+                Availability::enabled(),
                 config,
             );
             let _ = toolbar_button(
@@ -400,7 +439,7 @@ pub fn show(
                 TimelineIconKind::Crop,
                 "Crop",
                 Selection::Normal,
-                Availability::Enabled,
+                Availability::enabled(),
                 config,
             );
             let _ = toolbar_button(
@@ -408,7 +447,7 @@ pub fn show(
                 TimelineIconKind::Transcript,
                 "Transcript",
                 Selection::Normal,
-                Availability::Enabled,
+                Availability::enabled(),
                 config,
             );
             let _ = toolbar_button(
@@ -416,7 +455,7 @@ pub fn show(
                 TimelineIconKind::SplitScreen,
                 "Split screens",
                 Selection::Normal,
-                Availability::Enabled,
+                Availability::enabled(),
                 config,
             );
             row.with_layout(
@@ -429,7 +468,7 @@ pub fn show(
                         TimelineIconKind::ZoomIn,
                         "Zoom in",
                         Selection::Normal,
-                        Availability::Enabled,
+                        Availability::enabled(),
                         config,
                     ) {
                         state.timeline.zoom_in();
@@ -440,6 +479,8 @@ pub fn show(
                         &mut state.timeline.pixels_per_second,
                         0.5..=16.0,
                         90.0,
+                        // Подпись нужна программе чтения с экрана: значков рядом с дорожкой нет.
+                        "Timeline zoom",
                         config,
                     );
                     if toolbar_button(
@@ -447,7 +488,7 @@ pub fn show(
                         TimelineIconKind::ZoomOut,
                         "Zoom out",
                         Selection::Normal,
-                        Availability::Enabled,
+                        Availability::enabled(),
                         config,
                     ) {
                         state.timeline.zoom_out();
@@ -457,7 +498,7 @@ pub fn show(
                         TimelineIconKind::Fit,
                         "Zoom to fit timeline",
                         Selection::Normal,
-                        Availability::Enabled,
+                        Availability::enabled(),
                         config,
                     ) {
                         // Вписываем длительность содержимого проекта, а не хранимый размер линейки.
@@ -471,7 +512,7 @@ pub fn show(
                         TimelineIconKind::PreviewAxis,
                         "Preview axis",
                         Selection::of(state.timeline.preview_axis),
-                        Availability::Enabled,
+                        Availability::enabled(),
                         config,
                     ) {
                         state.timeline.toggle_preview_axis();
@@ -481,7 +522,7 @@ pub fn show(
                         TimelineIconKind::Link,
                         "Linkage",
                         Selection::of(state.timeline.linked_tracks),
-                        Availability::Enabled,
+                        Availability::enabled(),
                         config,
                     ) {
                         state.timeline.toggle_linked_tracks();
@@ -491,7 +532,7 @@ pub fn show(
                         TimelineIconKind::Snap,
                         "Autosnapping",
                         Selection::of(state.timeline.snapping),
-                        Availability::Enabled,
+                        Availability::enabled(),
                         config,
                     ) {
                         state.timeline.toggle_snapping();
@@ -501,7 +542,7 @@ pub fn show(
                         TimelineIconKind::Magnet,
                         "Main track magnet",
                         Selection::of(state.timeline.main_magnet),
-                        Availability::Enabled,
+                        Availability::enabled(),
                         config,
                     ) {
                         state.timeline.toggle_main_magnet();
@@ -511,7 +552,7 @@ pub fn show(
                         TimelineIconKind::Mic,
                         "Voiceover",
                         Selection::Normal,
-                        Availability::Enabled,
+                        Availability::enabled(),
                         config,
                     );
                 },
@@ -837,4 +878,174 @@ pub fn show(
         });
     // Возвращаем действия кадра: применяет их владелец документа в слое приложения.
     actions
+}
+
+// Тесты тулбара таймлайна: доступность кнопок видна и мыши, и клавиатуре.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::fixtures::{Fixture, FixtureId};
+    use eframe::egui::{Context, Event, Key, Modifiers, PointerButton, RawInput, Rect};
+
+    // Кнопка отмены стоит второй: сразу после выбора курсора.
+    const UNDO_BUTTON_INDEX: usize = 1;
+    // Отступ строки тулбара от левого края панели.
+    const ROW_PADDING: f32 = 6.0;
+    // Размер квадратной кнопки тулбара.
+    const BUTTON_SIZE: f32 = 26.0;
+    // Зазор между кнопками строки.
+    const BUTTON_SPACING: f32 = 2.0;
+    // Размер кадра теста: тулбару нужна ширина строки, остальное неважно.
+    const FRAME_SIZE: Vec2 = Vec2::new(900.0, 200.0);
+
+    // Собираем нажатие клавиши без модификаторов.
+    fn key_press(key: Key) -> Vec<Event> {
+        vec![Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::default(),
+        }]
+    }
+
+    // Собираем события мыши: перевести курсор в точку и нажать или отпустить кнопку.
+    fn pointer_events(at: Pos2, pressed: bool) -> Vec<Event> {
+        vec![
+            Event::PointerMoved(at),
+            Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::default(),
+            },
+        ]
+    }
+
+    // Считаем центр кнопки тулбара по её номеру: кнопки идут слева направо.
+    // Размеры строки берём из тех же значений конфига, с которыми идёт прогон кадров.
+    fn button_center(index: usize) -> Pos2 {
+        // Тулбар занимает верх кадра: кнопки выровнены по центру его высоты.
+        let y = AppConfig::default().layout.timeline_toolbar_height / 2.0;
+        // Центр кнопки по горизонтали.
+        let x = ROW_PADDING + index as f32 * (BUTTON_SIZE + BUTTON_SPACING) + BUTTON_SIZE / 2.0;
+        Pos2::new(x, y)
+    }
+
+    // Прогоняем заданные кадры одного тулбара и собираем действия панели.
+    // Ничего кроме тулбара в кадре не рисуется: обход клавиатуры ограничен его кнопками.
+    fn run_toolbar(undo: Availability, frames: Vec<Vec<Event>>) -> Vec<EditorAction> {
+        // Документ эталонного набора: тулбару он нужен на чтение.
+        let (project, _library) = Fixture::load(FixtureId::Demo).into_parts();
+        // Конфиг с цветами и высотами панели.
+        let config = AppConfig::default();
+        // Состояние таймлайна: инструмент, зум, переключатели режимов.
+        let mut state = UiState::default();
+        // Контекст один на все кадры: фокус и нажатия живут в нём.
+        let context = Context::default();
+        // Действия, собранные всеми кадрами.
+        let mut collected = Vec::new();
+        for events in frames {
+            // Ввод кадра: экран задан, окно в фокусе.
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, FRAME_SIZE)),
+                time: Some(0.0),
+                events,
+                focused: true,
+                ..RawInput::default()
+            };
+            let mut output = context.run_ui(input, |ui| {
+                // Тулбар занимает весь кадр теста.
+                let mut toolbar = ui.new_child(
+                    eframe::egui::UiBuilder::new()
+                        .max_rect(Rect::from_min_size(Pos2::ZERO, FRAME_SIZE)),
+                );
+                // Показываем тулбар с заданной доступностью кнопки истории.
+                collected.extend(show(
+                    &mut toolbar,
+                    &mut state,
+                    &config,
+                    &project,
+                    HistoryButtons { undo, redo: undo },
+                ));
+            });
+            // Текстуры в тесте не рисуются, но egui требует их подтверждения.
+            output.textures_delta.clear();
+        }
+        // Отдаём собранные действия вызывающему коду.
+        collected
+    }
+
+    // Проверяем, что клик по недоступной кнопке отмены не доходит до панели.
+    #[test]
+    fn unavailable_undo_ignores_mouse_click() {
+        // Нажимаем и отпускаем кнопку отмены: она выключена.
+        let actions = run_toolbar(
+            Availability::disabled("Nothing to undo"),
+            vec![
+                Vec::new(),
+                pointer_events(button_center(UNDO_BUTTON_INDEX), true),
+                pointer_events(button_center(UNDO_BUTTON_INDEX), false),
+            ],
+        );
+        // Ни одного действия кнопка не породила.
+        assert!(
+            actions.is_empty(),
+            "недоступная кнопка отменила правку: {actions:?}"
+        );
+    }
+
+    // Проверяем, что Tab и Enter не доходят до недоступной кнопки отмены.
+    #[test]
+    fn unavailable_undo_ignores_keyboard() {
+        // Tab переводит фокус на выбор курсора, второй Tab — на кнопку отмены, Enter её нажимает.
+        let actions = run_toolbar(
+            Availability::disabled("Nothing to undo"),
+            vec![
+                Vec::new(),
+                key_press(Key::Tab),
+                key_press(Key::Tab),
+                key_press(Key::Enter),
+            ],
+        );
+        // Клавиатура не получила действия: недоступная кнопка выключена и в обходе фокуса.
+        assert!(
+            !actions.contains(&EditorAction::Undo),
+            "недоступная кнопка отмены сработала с клавиатуры: {actions:?}"
+        );
+    }
+
+    // Проверяем, что доступная кнопка отмены отвечает и мыши, и клавиатуре.
+    #[test]
+    fn available_undo_answers_mouse_and_keyboard() {
+        // Клик по доступной кнопке отмены.
+        let mouse = run_toolbar(
+            Availability::enabled(),
+            vec![
+                Vec::new(),
+                pointer_events(button_center(UNDO_BUTTON_INDEX), true),
+                pointer_events(button_center(UNDO_BUTTON_INDEX), false),
+            ],
+        );
+        // Мышь получила ту же отмену, что и остальные панели.
+        assert!(
+            mouse.contains(&EditorAction::Undo),
+            "клик не дал отмены: {mouse:?}"
+        );
+        // Tab переводит фокус, Enter нажимает кнопку с клавиатуры.
+        let keys = run_toolbar(
+            Availability::enabled(),
+            vec![
+                Vec::new(),
+                key_press(Key::Tab),
+                key_press(Key::Tab),
+                key_press(Key::Enter),
+            ],
+        );
+        // Клавиатура даёт тот же результат, что и мышь: маршрут действия один.
+        assert!(
+            keys.contains(&EditorAction::Undo),
+            "клавиатура не дала отмены: {keys:?}"
+        );
+    }
 }

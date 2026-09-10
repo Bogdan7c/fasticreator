@@ -1,14 +1,46 @@
 //! Общие нарисованные контролы: кнопки, слайдеры, переключатели, поле поиска.
 //! Панели рисуют кнопки сами ради паритета; egui берём только для ввода текста.
+//!
+//! Все контролы идут одним путём: место занимает [`allocate_control`], состояние собирает
+//! [`ControlState::of`], кольцо клавиатурного фокуса рисует [`focus_stroke`], а доступное имя
+//! уходит программе чтения с экрана через `Response::widget_info`. Поэтому фокус виден, а
+//! недоступный контрол молчит для мыши и клавиатуры без отдельных проверок в каждой панели.
 
 use eframe::egui::{
     Align2, Color32, FontId, Frame, Margin, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
-    Vec2,
+    Vec2, WidgetInfo, WidgetType,
 };
 
 use crate::config::AppConfig;
-use crate::widgets::control::{ControlState, ControlStyle, InteractionPhase, Selection};
+use crate::widgets::control::{
+    Availability, ControlState, ControlStyle, Selection, accessible_label, focus_stroke,
+};
 use crate::widgets::icons::{IconKind, draw_icon};
+
+// Толщина кольца клавиатурного фокуса.
+const FOCUS_RING_WIDTH: f32 = 1.5;
+// Толщина рамки контролов с обводкой.
+const BORDER_WIDTH: f32 = 1.0;
+
+/// Нарисовать кольцо клавиатурного фокуса: у доступного контрола с фокусом, иначе прозрачное.
+///
+/// Одна функция на весь слой контролов: иначе кольцо рисовалось бы по-разному в панелях
+/// и в виджетах. Скругление приходит от формы самого контрола.
+pub fn draw_focus_ring(
+    ui: &Ui,
+    rect: Rect,
+    corner_radius: f32,
+    state: ControlState,
+    config: &AppConfig,
+) {
+    // Прозрачная обводка ничего не меняет: контрол без фокуса выглядит как раньше.
+    ui.painter_at(rect).rect_stroke(
+        rect,
+        corner_radius,
+        focus_stroke(&config.theme, state, FOCUS_RING_WIDTH),
+        StrokeKind::Inside,
+    );
+}
 
 pub fn panel_frame(fill: Color32) -> Frame {
     Frame::new()
@@ -33,14 +65,17 @@ pub fn icon_button(
     tooltip: &str,
     config: &AppConfig,
 ) -> Response {
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     let painter = ui.painter_at(rect);
     // Значковая кнопка заливается только в живых состояниях: подсветка, нажатие, включённость.
-    let state = ControlState::new(InteractionPhase::from_response(&response), selection);
+    let state = ControlState::of(&response, selection, Availability::enabled());
     painter.rect_filled(rect, 4.0, ControlStyle::ghost(&config.theme).fill(state));
     let square = Rect::from_center_size(rect.center(), Vec2::splat(size * 0.58));
     draw_icon(&painter, square, kind, color);
+    // Кольцо фокуса говорит, куда уйдёт ввод с клавиатуры.
+    draw_focus_ring(ui, rect, 4.0, state, config);
+    // Доступное имя берётся из подсказки: подпись кнопки видит и программа чтения с экрана.
+    report_button_accessibility(&response, Availability::enabled(), tooltip);
     response.on_hover_text(tooltip)
 }
 
@@ -50,7 +85,7 @@ pub fn export_button(ui: &mut Ui, config: &AppConfig) -> Response {
     let painter = ui.painter_at(rect);
     // Акцентная кнопка светлеет под курсором и темнеет при нажатии, текст остаётся контрастным.
     let style = ControlStyle::accent(&config.theme);
-    let state = ControlState::from_response(&response);
+    let state = ControlState::of(&response, Selection::Normal, Availability::enabled());
     painter.rect_filled(rect, 6.0, style.fill(state));
     let icon = Rect::from_center_size(
         Pos2::new(rect.left() + 14.0, rect.center().y),
@@ -64,27 +99,26 @@ pub fn export_button(ui: &mut Ui, config: &AppConfig) -> Response {
         FontId::proportional(12.5),
         style.text(state),
     );
+    // Кольцо фокуса рисуется поверх заливки акцента.
+    draw_focus_ring(ui, rect, 6.0, state, config);
+    // Подпись кнопки служит и доступным именем.
+    report_button_accessibility(&response, Availability::enabled(), "Export");
     response.on_hover_text("Export")
 }
 
-pub fn outline_button(
-    ui: &mut Ui,
-    kind: IconKind,
-    label: &str,
-    config: &AppConfig,
-) -> Response {
+pub fn outline_button(ui: &mut Ui, kind: IconKind, label: &str, config: &AppConfig) -> Response {
     let width = 18.0 + label.len() as f32 * 6.6;
     let size = Vec2::new(width.max(72.0), 26.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let painter = ui.painter_at(rect);
     // Вторичная кнопка: своя заливка, своя подсветка, светлеющий текст не нужен.
     let style = ControlStyle::raised(&config.theme);
-    let state = ControlState::from_response(&response);
+    let state = ControlState::of(&response, Selection::Normal, Availability::enabled());
     painter.rect_filled(rect, 6.0, style.fill(state));
     painter.rect_stroke(
         rect,
         6.0,
-        Stroke::new(1.0, config.theme.border_control),
+        Stroke::new(BORDER_WIDTH, config.theme.border_control),
         StrokeKind::Inside,
     );
     let icon = Rect::from_center_size(
@@ -99,22 +133,21 @@ pub fn outline_button(
         FontId::proportional(12.0),
         style.text(state),
     );
+    // Кольцо фокуса поверх рамки кнопки.
+    draw_focus_ring(ui, rect, 6.0, state, config);
+    // Подпись кнопки служит и доступным именем.
+    report_button_accessibility(&response, Availability::enabled(), label);
     response.on_hover_text(label)
 }
 
-pub fn cyan_button(
-    ui: &mut Ui,
-    kind: IconKind,
-    label: &str,
-    config: &AppConfig,
-) -> Response {
+pub fn cyan_button(ui: &mut Ui, kind: IconKind, label: &str, config: &AppConfig) -> Response {
     let width = 28.0 + label.len() as f32 * 6.4;
     let size = Vec2::new(width.max(68.0), 24.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let painter = ui.painter_at(rect);
     // Второе акцентное семейство: клавиша воспроизведения и ввоз файлов.
     let style = ControlStyle::accent(&config.theme);
-    let state = ControlState::from_response(&response);
+    let state = ControlState::of(&response, Selection::Normal, Availability::enabled());
     painter.rect_filled(rect, 5.0, style.fill(state));
     let icon = Rect::from_center_size(
         Pos2::new(rect.left() + 12.0, rect.center().y),
@@ -128,15 +161,23 @@ pub fn cyan_button(
         FontId::proportional(12.0),
         style.text(state),
     );
+    // Кольцо фокуса рисуется поверх заливки акцента.
+    draw_focus_ring(ui, rect, 5.0, state, config);
+    // Подпись кнопки служит и доступным именем.
+    report_button_accessibility(&response, Availability::enabled(), label);
     response.on_hover_text(label)
 }
 
-pub fn toggle_switch(ui: &mut Ui, on: Selection, config: &AppConfig) -> Response {
+/// Тумблер с подписью: включённое положение приходит из модели как [`Selection::Selected`].
+///
+/// Подпись нужна и рядом с тумблером, и программе чтения с экрана, поэтому она здесь:
+/// безымянный переключатель на слух неотличим от соседнего.
+pub fn toggle_switch(ui: &mut Ui, on: Selection, label: &str, config: &AppConfig) -> Response {
     let size = Vec2::new(34.0, 18.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let painter = ui.painter_at(rect);
     // Включённое положение приходит из модели как отметка Selection::Selected.
-    let state = ControlState::new(InteractionPhase::from_response(&response), on);
+    let state = ControlState::of(&response, on, Availability::enabled());
     let style = ControlStyle::switch(&config.theme);
     painter.rect_filled(rect, 9.0, style.fill(state));
     let x = if state.is_selected() {
@@ -145,6 +186,14 @@ pub fn toggle_switch(ui: &mut Ui, on: Selection, config: &AppConfig) -> Response
         rect.left() + 9.0
     };
     painter.circle_filled(Pos2::new(x, rect.center().y), 7.0, style.text(state));
+    // Кольцо фокуса рисуется по форме дорожки тумблера.
+    draw_focus_ring(ui, rect, 9.0, state, config);
+    // Доступное имя и положение: переключатель сообщает, включён он или нет.
+    // Доступность здесь полная: панели не выключают тумблеры, а выключенный контрол
+    // прошёл бы через allocate_control и объявил бы себя сам.
+    response.widget_info(|| {
+        WidgetInfo::selected(WidgetType::Checkbox, true, state.is_selected(), label)
+    });
     response
 }
 
@@ -152,9 +201,13 @@ pub fn keyframe_diamond(ui: &mut Ui, config: &AppConfig) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
     let painter = ui.painter_at(rect);
     // Ромб ключевого кадра: серый в покое, бирюзовый под курсором.
-    let state = ControlState::from_response(&response);
+    let state = ControlState::of(&response, Selection::Normal, Availability::enabled());
     let color = ControlStyle::accent_hint(&config.theme).text(state);
     draw_icon(&painter, rect.shrink(2.0), IconKind::Diamond, color);
+    // Кольцо фокуса видно и на маленьком ромбе.
+    draw_focus_ring(ui, rect, 3.0, state, config);
+    // Доступное имя ромба: подсказка объясняет то же самое зрячему пользователю.
+    report_button_accessibility(&response, Availability::enabled(), "Keyframe");
     response.on_hover_text("Keyframe")
 }
 
@@ -171,11 +224,15 @@ pub fn reset_button(ui: &mut Ui, config: &AppConfig) -> Response {
     )
 }
 
+/// Дорожка ползунка с подписью: значение тянется мышью и меняет владелец значения.
+///
+/// Подпись нужна программе чтения с экрана: ползунок без имени неотличим от соседнего.
 pub fn track_slider(
     ui: &mut Ui,
     value: &mut f32,
     range: core::ops::RangeInclusive<f32>,
     width: f32,
+    label: &str,
     config: &AppConfig,
 ) -> Response {
     let size = Vec2::new(width, 18.0);
@@ -199,40 +256,21 @@ pub fn track_slider(
     painter.rect_filled(filled, 2.0, config.theme.slider_fill);
     let knob = Pos2::new(rect.left() + rect.width() * t, rect.center().y);
     painter.circle_filled(knob, 6.0, config.theme.slider_knob);
+    // Кольцо фокуса обводит всю дорожку: по ней видно положение ползунка.
+    let state = ControlState::of(&response, Selection::Normal, Availability::enabled());
+    draw_focus_ring(ui, rect, 4.0, state, config);
+    // Доступное имя и число: ползунок сообщает и название свойства, и текущее значение.
+    // Доступность здесь полная: панели рисуют только работающие ползунки.
+    response.widget_info(|| WidgetInfo::slider(true, f64::from(*value), label));
     response
 }
 
-pub fn value_field(
-    ui: &mut Ui,
-    text: &str,
-    config: &AppConfig,
-) -> Response {
-    let size = Vec2::new(58.0, 20.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 4.0, config.theme.field_bg);
-    painter.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        text,
-        FontId::proportional(11.0),
-        config.theme.text_primary,
-    );
-    response
-}
-
-pub fn pill_tab(
-    ui: &mut Ui,
-    label: &str,
-    selection: Selection,
-    config: &AppConfig,
-) -> Response {
+pub fn pill_tab(ui: &mut Ui, label: &str, selection: Selection, config: &AppConfig) -> Response {
     let width = (label.len() as f32 * 7.2 + 18.0).max(58.0);
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(width, 24.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 24.0), Sense::click());
     let painter = ui.painter_at(rect);
     // Вкладка-плашка: заливка появляется под курсором, у нажатой и у выбранной.
-    let state = ControlState::new(InteractionPhase::from_response(&response), selection);
+    let state = ControlState::of(&response, selection, Availability::enabled());
     let style = ControlStyle::tab_pill(&config.theme);
     painter.rect_filled(rect, 5.0, style.fill(state));
     painter.text(
@@ -242,21 +280,19 @@ pub fn pill_tab(
         FontId::proportional(12.0),
         style.text(state),
     );
+    // Кольцо фокуса обводит плашку целиком.
+    draw_focus_ring(ui, rect, 5.0, state, config);
+    // Доступное имя вкладки и её выбранность.
+    report_option_accessibility(&response, selection, label);
     response
 }
 
-pub fn text_tab(
-    ui: &mut Ui,
-    label: &str,
-    selection: Selection,
-    config: &AppConfig,
-) -> Response {
+pub fn text_tab(ui: &mut Ui, label: &str, selection: Selection, config: &AppConfig) -> Response {
     let width = (label.len() as f32 * 7.4 + 12.0).max(44.0);
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::click());
     let painter = ui.painter_at(rect);
     // Вкладка одной подписью: заливки нет, цвет текста несёт всё состояние.
-    let state = ControlState::new(InteractionPhase::from_response(&response), selection);
+    let state = ControlState::of(&response, selection, Availability::enabled());
     painter.text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -264,6 +300,10 @@ pub fn text_tab(
         FontId::proportional(13.0),
         ControlStyle::tab_text(&config.theme).text(state),
     );
+    // Кольцо фокуса обводит подпись вкладки.
+    draw_focus_ring(ui, rect, 4.0, state, config);
+    // Доступное имя вкладки и её выбранность.
+    report_option_accessibility(&response, selection, label);
     response
 }
 
@@ -278,29 +318,31 @@ pub fn search_field(ui: &mut Ui, text: &mut String, tooltip: &str, config: &AppC
         painter.rect_stroke(
             rect,
             6.0,
-            Stroke::new(1.0, config.theme.field_border),
+            Stroke::new(BORDER_WIDTH, config.theme.field_border),
             StrokeKind::Inside,
         );
         let lens = Rect::from_center_size(
             Pos2::new(rect.left() + 14.0, rect.center().y),
             Vec2::splat(12.0),
         );
-        draw_icon(&painter, lens, IconKind::Search, config.theme.text_secondary);
+        draw_icon(
+            &painter,
+            lens,
+            IconKind::Search,
+            config.theme.text_secondary,
+        );
         let field = Rect::from_min_max(
             Pos2::new(rect.left() + 26.0, rect.top() + 3.0),
             Pos2::new(rect.right() - 6.0, rect.bottom() - 3.0),
         );
-        row.scope_builder(
-            eframe::egui::UiBuilder::new().max_rect(field),
-            |inner| {
-                inner.add(
-                    eframe::egui::TextEdit::singleline(text)
-                        .frame(Frame::NONE)
-                        .hint_text(tooltip)
-                        .desired_width(field.width()),
-                );
-            },
-        );
+        row.scope_builder(eframe::egui::UiBuilder::new().max_rect(field), |inner| {
+            inner.add(
+                eframe::egui::TextEdit::singleline(text)
+                    .frame(Frame::NONE)
+                    .hint_text(tooltip)
+                    .desired_width(field.width()),
+            );
+        });
     });
 }
 
@@ -318,4 +360,34 @@ pub fn logo(ui: &mut Ui, config: &AppConfig) {
         config.theme.on_accent,
         Stroke::NONE,
     ));
+}
+
+/// Объявить кнопку программе чтения с экрана: роль, доступность и подпись.
+///
+/// Подсказка и доступное имя совпадают: то, что зрячий пользователь видит при наведении,
+/// программа чтения с экрана читает при переходе фокуса.
+pub fn report_button_accessibility(response: &Response, availability: Availability, label: &str) {
+    // Имя собирается только тогда, когда его спрашивают.
+    response.widget_info(|| {
+        // Число и причину недоступности добавляет общий слой контролов.
+        WidgetInfo::labeled(
+            WidgetType::Button,
+            availability.is_enabled(),
+            accessible_label(label, availability),
+        )
+    });
+}
+
+/// Объявить переключатель вкладки: роль и признак выбранности.
+fn report_option_accessibility(response: &Response, selection: Selection, label: &str) {
+    // Имя и выбранность нужны программе чтения с экрана, чтобы отличить активную вкладку.
+    // Доступность здесь полная: вкладки панелей не выключаются.
+    response.widget_info(|| {
+        WidgetInfo::selected(
+            WidgetType::SelectableLabel,
+            true,
+            selection.is_selected(),
+            label,
+        )
+    });
 }

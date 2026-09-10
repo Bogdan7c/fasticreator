@@ -97,6 +97,13 @@ pub(super) fn raw_input(events: Vec<Event>, time: f64) -> RawInput {
     }
 }
 
+// Прогоняем пустой кадр: egui сопоставляет нажатие по разметке прошлого кадра.
+// После смены доступности кнопки кадру нужно устояться, иначе нажатие уйдёт в прежнее состояние.
+pub(super) fn settle_frame(context: &Context, app: &mut EditorApp, time: f64) {
+    // Пустой кадр без ввода: панели перерисовываются с новыми признаками контролов.
+    let _ = run_frame(context, app, Vec::new(), time);
+}
+
 // Нажимаем и отпускаем левую кнопку мыши в точке: так проверяется настоящий клик.
 // Кадры идут в одном контексте, иначе egui потеряет состояние нажатия.
 pub(super) fn run_headless_click(context: &Context, app: &mut EditorApp, at: Pos2) {
@@ -375,6 +382,8 @@ fn history_buttons_restore_and_delete_the_clip_again() {
     run_headless_click(&context, &mut app, delete_button);
     // Клип исчез из документа.
     assert!(app.document().clip(video_clip).is_none());
+    // Даём кадру устояться: кнопка отмены стала доступной только сейчас.
+    settle_frame(&context, &mut app, 0.1);
     // Клик по кнопке отмены возвращает клип с прежним идентификатором.
     let undo_button = toolbar_button_center(&app.config, UNDO_BUTTON_INDEX);
     run_headless_click(&context, &mut app, undo_button);
@@ -388,6 +397,8 @@ fn history_buttons_restore_and_delete_the_clip_again() {
     );
     // Подпись служебной полосы объясняет, что сделала история.
     assert_eq!(app.state.last_notice.as_deref(), Some("Undo."));
+    // Даём кадру устояться: кнопка повтора стала доступной после отмены.
+    settle_frame(&context, &mut app, 0.3);
     // Клик по кнопке повтора снова удаляет клип: повтор идёт тем же путём.
     let redo_button = toolbar_button_center(&app.config, REDO_BUTTON_INDEX);
     run_headless_click(&context, &mut app, redo_button);
@@ -660,4 +671,303 @@ fn every_fixture_renders_its_document() {
             id.token()
         );
     }
+}
+
+// Собираем событие ввода текста: так набирается число в поле значения.
+fn text_input(text: &str) -> Vec<Event> {
+    // Текстовое событие приходит от клавиатуры и вставки и попадает в поле с фокусом.
+    vec![Event::Text(text.to_owned())]
+}
+
+// Ищем числовые поля кадра в порядке отрисовки: по ним тесты нажимают на значение свойства.
+// Поле рисует свой фон тем же цветом, что и остальные поля ввода, и имеет размер значения.
+fn number_field_centers(
+    // Фигуры кадра.
+    shapes: &[eframe::egui::epaint::ClippedShape],
+    // Конфиг нужен для цвета поля и границ правой панели.
+    config: &AppConfig,
+) -> Vec<Pos2> {
+    // Ширина числового поля значения: её задаёт строка свойства.
+    const FIELD_WIDTH: f32 = 58.0;
+    // Высота поля значения.
+    const FIELD_HEIGHT: f32 = 20.0;
+    // Собираем центры всех полей кадра.
+    let mut centers = Vec::new();
+    // Обходим фигуры верхнего уровня.
+    for clipped in shapes {
+        // Вложенные списки фигур разбираются рекурсивно.
+        collect_field_rects(&clipped.shape, config, &mut centers);
+    }
+    // Правая панель свойств занимает полосу у правого края окна.
+    let inspector_left = HEADLESS_WINDOW.x - config.layout.right_width;
+    // Оставляем поля, стоящие внутри полосы инспектора: так исключается строка поиска библиотеки.
+    centers
+        .into_iter()
+        .filter(|rect| {
+            // Размер поля значения отсекает строку поиска и другие поля ввода.
+            (rect.width() - FIELD_WIDTH).abs() < 0.5 && (rect.height() - FIELD_HEIGHT).abs() < 0.5
+                // Поле должно стоять в правой панели свойств.
+                && rect.center().x >= inspector_left
+        })
+        // Точкой нажатия становится центр поля.
+        .map(|rect| rect.center())
+        .collect()
+}
+
+// Рекурсивно собираем прямоугольники заливки полей значения.
+fn collect_field_rects(shape: &Shape, config: &AppConfig, out: &mut Vec<Rect>) {
+    // Разбираем фигуру по видам, которые могут нести фон поля.
+    match shape {
+        // Заливка поля узнаётся по цвету фона полей ввода из темы.
+        Shape::Rect(rect) if rect.fill == config.theme.field_bg => {
+            // Запоминаем прямоугольник: размер проверит вызывающий код.
+            out.push(rect.rect);
+        }
+        // Вложенный список фигур обходим по порядку.
+        Shape::Vec(shapes) => {
+            // Проходим по вложенным фигурам.
+            for shape in shapes {
+                // Спускаемся на уровень глубже.
+                collect_field_rects(shape, config, out);
+            }
+        }
+        // Остальные фигуры фона поля не несут.
+        _ => {}
+    }
+}
+
+// Открываем набор числа в поле: клик по полю, затем кадр с полем ввода.
+fn open_number_field(context: &Context, app: &mut EditorApp, at: Pos2, time: f64) {
+    // Клик по полю просит фокус: набор начинается со следующего кадра.
+    run_headless_click(context, app, at);
+    // Кадр набора рисует текстовый ввод вместо значения.
+    let _ = run_frame(context, app, Vec::new(), time);
+}
+
+// Читаем положение клипа по горизонтали: его правит поле «Position X».
+fn clip_position(
+    controller: &crate::editor::EditorController,
+    clip: crate::model::ids::ClipId,
+) -> f32 {
+    // Стиль клипа существует, пока клип есть в документе.
+    controller
+        .document()
+        .clip(clip)
+        .expect("клип остаётся в документе")
+        .style()
+        .pos_x
+}
+
+// Проверяем путь числового поля целиком: набор подтверждается Enter и меняет документ один раз.
+#[test]
+fn numeric_field_typing_changes_the_document_once() {
+    // Открываем приложение с эталонным набором данных.
+    let mut app = EditorApp::new(AppConfig::default());
+    // Берём клип видеодорожки эталонного набора по устойчивому идентификатору.
+    let video_clip = app.document().tracks()[2].clips()[0].id();
+    // Выделяем клип: инспектор показывает свойства именно его.
+    app.state.select_clip(video_clip);
+    // Запоминаем положение до правки: его обязана вернуть отмена.
+    let position_before = clip_position(&app.controller, video_clip);
+    // Контекст один на все кадры: фокус и состояние набора живут в нём.
+    let context = Context::default();
+    // Первый кадр раскладывает панели и рисует числовые поля.
+    let first_frame = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
+    // Поля идут в порядке отрисовки: масштаб, положение X, положение Y, поворот.
+    let fields = number_field_centers(&first_frame.shapes, &app.config);
+    // Строка положения рисует два поля: масштаб выше, поворот ниже.
+    assert!(fields.len() >= 2, "инспектор рисует поля положения по осям");
+    // Поле положения по горизонтали идёт вторым в порядке отрисовки.
+    let position_x = fields[1];
+    // Клик по полю открывает набор числа.
+    open_number_field(&context, &mut app, position_x, 0.1);
+    // Набираем новое число клавишами и подтверждаем его Enter.
+    let _ = run_frame(&context, &mut app, text_input("250"), 0.2);
+    let _ = run_frame(&context, &mut app, key_press(Key::Enter), 0.25);
+    // Документ получил ровно введённое значение, а не округлённое слайдером.
+    assert_eq!(clip_position(&app.controller, video_clip), 250.0);
+    // Подтверждённый набор стал одной записью истории.
+    assert!(app.controller.can_undo());
+    // Отмена возвращает прежнее положение и не оставляет записей.
+    app.apply_actions(vec![EditorAction::Undo]);
+    assert_eq!(clip_position(&app.controller, video_clip), position_before);
+    assert!(!app.controller.can_undo());
+}
+
+// Проверяем, что Escape возвращает прежнее значение и не меняет документ.
+#[test]
+fn numeric_field_escape_keeps_the_previous_value() {
+    // Открываем приложение с эталонным набором данных.
+    let mut app = EditorApp::new(AppConfig::default());
+    // Берём клип видеодорожки эталонного набора по устойчивому идентификатору.
+    let video_clip = app.document().tracks()[2].clips()[0].id();
+    // Выделяем клип: инспектор показывает свойства именно его.
+    app.state.select_clip(video_clip);
+    // Запоминаем положение до правки.
+    let position_before = clip_position(&app.controller, video_clip);
+    // Контекст один на все кадры.
+    let context = Context::default();
+    // Первый кадр раскладывает панели и рисует числовые поля.
+    let first_frame = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
+    // Поле положения по горизонтали.
+    let position_x = number_field_centers(&first_frame.shapes, &app.config)[1];
+    // Открываем набор и набираем другое число.
+    open_number_field(&context, &mut app, position_x, 0.1);
+    // Набор виден полю, но документ его ещё не видел.
+    let _ = run_frame(&context, &mut app, text_input("320"), 0.2);
+    // Escape отказывается от набора.
+    let _ = run_frame(&context, &mut app, key_press(Key::Escape), 0.25);
+    // Документ остался прежним: набор до подтверждения его не касается.
+    assert_eq!(clip_position(&app.controller, video_clip), position_before);
+    // История тоже пуста: отменять нечего.
+    assert!(!app.controller.can_undo());
+}
+
+// Проверяем, что недописанное число и повтор значения не меняют документ.
+#[test]
+fn numeric_field_ignores_incomplete_and_repeated_input() {
+    // Открываем приложение с эталонным набором данных.
+    let mut app = EditorApp::new(AppConfig::default());
+    // Берём клип видеодорожки эталонного набора по устойчивому идентификатору.
+    let video_clip = app.document().tracks()[2].clips()[0].id();
+    // Выделяем клип: инспектор показывает свойства именно его.
+    app.state.select_clip(video_clip);
+    // Запоминаем положение до правки.
+    let position_before = clip_position(&app.controller, video_clip);
+    // Контекст один на все кадры.
+    let context = Context::default();
+    // Первый кадр раскладывает панели и рисует числовые поля.
+    let first_frame = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
+    // Поле положения по горизонтали.
+    let position_x = number_field_centers(&first_frame.shapes, &app.config)[1];
+    // Открываем набор и оставляем незаконченную форму числа: одного минуса мало.
+    open_number_field(&context, &mut app, position_x, 0.1);
+    let _ = run_frame(&context, &mut app, text_input("-"), 0.2);
+    // Enter на недописанном числе документ не меняет.
+    let _ = run_frame(&context, &mut app, key_press(Key::Enter), 0.25);
+    // Значение осталось прежним, истории не прибавилось.
+    assert_eq!(clip_position(&app.controller, video_clip), position_before);
+    assert!(!app.controller.can_undo());
+    // Повторяем то же самое значение: оно уже стоит в документе.
+    open_number_field(&context, &mut app, position_x, 0.3);
+    let _ = run_frame(&context, &mut app, text_input("0"), 0.35);
+    let _ = run_frame(&context, &mut app, key_press(Key::Enter), 0.4);
+    // Повтор значения не считается изменением и не создаёт запись истории.
+    assert_eq!(clip_position(&app.controller, video_clip), position_before);
+    assert!(!app.controller.can_undo());
+}
+
+// Проверяем, что перетаскивание поля даёт живой предпросмотр и одну запись истории.
+#[test]
+fn numeric_field_drag_previews_live_and_records_one_entry() {
+    // Открываем приложение с эталонным набором данных.
+    let mut app = EditorApp::new(AppConfig::default());
+    // Берём клип видеодорожки эталонного набора по устойчивому идентификатору.
+    let video_clip = app.document().tracks()[2].clips()[0].id();
+    // Выделяем клип: инспектор показывает свойства именно его.
+    app.state.select_clip(video_clip);
+    // Запоминаем положение до жеста: его обязана вернуть одна отмена.
+    let position_before = clip_position(&app.controller, video_clip);
+    // Контекст один на все кадры: состояние перетаскивания живёт в нём.
+    let context = Context::default();
+    // Первый кадр раскладывает панели и рисует числовые поля.
+    let first_frame = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
+    // Поле положения по горизонтали.
+    let position_x = number_field_centers(&first_frame.shapes, &app.config)[1];
+    // Нажимаем на поле: без движения значение ещё не меняется.
+    let _ = run_frame(&context, &mut app, pointer_events(position_x, true), 0.05);
+    // Ведём мышь вправо тремя шагами: каждый шаг обновляет предпросмотр.
+    for step in 1..=3 {
+        // Точка кадра: шаг в двенадцать пикселей при четырёх пикселях на шаг значения.
+        let at = Pos2::new(position_x.x + 12.0 * step as f32, position_x.y);
+        // Двигаем указатель с зажатой кнопкой мыши.
+        let _ = run_frame(
+            &context,
+            &mut app,
+            vec![Event::PointerMoved(at)],
+            0.05 + 0.01 * f64::from(step),
+        );
+        // Пока жест открыт, записи истории ещё нет: значение остаётся предпросмотром.
+        assert!(!app.controller.can_undo());
+    }
+    // Предпросмотр действительно дошёл до документа во время перетаскивания.
+    assert_ne!(clip_position(&app.controller, video_clip), position_before);
+    // Отпускаем кнопку мыши: жест подтверждается панелью.
+    let release = Pos2::new(position_x.x + 40.0, position_x.y);
+    let _ = run_frame(&context, &mut app, pointer_events(release, false), 0.2);
+    // Жест закрыт.
+    assert!(!app.controller.gesture_active());
+    // Сорок пикселей по четыре на шаг — это десять пикселей кадра при шаге поля в один пиксель.
+    assert_eq!(
+        clip_position(&app.controller, video_clip),
+        position_before + 10.0
+    );
+    // Весь жест стал одной записью истории.
+    assert!(app.controller.can_undo());
+    // Одна отмена возвращает прежнее положение целиком.
+    app.apply_actions(vec![EditorAction::Undo]);
+    assert_eq!(clip_position(&app.controller, video_clip), position_before);
+    assert!(!app.controller.can_undo());
+}
+
+// Проверяем, что дробная скорость показывается и хранится без округления до целого.
+#[test]
+fn speed_field_keeps_fractional_multiplier() {
+    // Открываем приложение с эталонным набором данных.
+    let mut app = EditorApp::new(AppConfig::default());
+    // Берём клип видеодорожки эталонного набора по устойчивому идентификатору.
+    let video_clip = app.document().tracks()[2].clips()[0].id();
+    // Выделяем клип: инспектор показывает свойства именно его.
+    app.state.select_clip(video_clip);
+    // Контекст один на все кадры.
+    let context = Context::default();
+    // Первый кадр раскладывает панели и рисует вкладки инспектора.
+    let first_frame = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
+    // Вкладка скорости открывается настоящим кликом по её подписи.
+    let speed_tab =
+        text_center(&first_frame.shapes, "Speed").expect("инспектор рисует вкладку скорости");
+    run_headless_click(&context, &mut app, speed_tab);
+    // Кадр рисует строку скорости и её числовое поле.
+    let speed_frame = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.2));
+    // Во вкладке скорости поле одно: оно и есть множитель клипа.
+    let speed_field = number_field_centers(&speed_frame.shapes, &app.config)
+        .into_iter()
+        .next()
+        .expect("вкладка скорости рисует числовое поле");
+    // Вводим четверть сверх единицы: 1.25x — точная дробь, а не 1.2 или 1.
+    open_number_field(&context, &mut app, speed_field, 0.3);
+    let _ = run_frame(&context, &mut app, text_input("1.25"), 0.35);
+    let _ = run_frame(&context, &mut app, key_press(Key::Enter), 0.4);
+    // Документ получил точный множитель.
+    let multiplier = app
+        .document()
+        .clip(video_clip)
+        .expect("клип остаётся в документе")
+        .speed()
+        .multiplier();
+    assert_eq!(multiplier, 1.25);
+    // Кадр показывает значение с сотыми долями, а не округлённое до целого.
+    let texts = run_frame(&context, &mut app, Vec::new(), 0.45);
+    assert!(
+        texts.iter().any(|text| text == "1.25x"),
+        "кадр не показал дробную скорость: {texts:?}"
+    );
+    // Половина скорости показывается так же честно.
+    open_number_field(&context, &mut app, speed_field, 0.5);
+    let _ = run_frame(&context, &mut app, text_input("0.5"), 0.55);
+    let _ = run_frame(&context, &mut app, key_press(Key::Enter), 0.6);
+    // Документ получил половину скорости.
+    let multiplier = app
+        .document()
+        .clip(video_clip)
+        .expect("клип остаётся в документе")
+        .speed()
+        .multiplier();
+    assert_eq!(multiplier, 0.5);
+    // Кадр показывает 0.5x, а не 1x.
+    let texts = run_frame(&context, &mut app, Vec::new(), 0.65);
+    assert!(
+        texts.iter().any(|text| text == "0.5x"),
+        "кадр не показал половину скорости: {texts:?}"
+    );
 }

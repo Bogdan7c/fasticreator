@@ -223,7 +223,8 @@ fn autosave_row(
     // Отводим место под переключатель и рисуем его состояние.
     let mut switch_ui = ui.new_child(eframe::egui::UiBuilder::new().max_rect(switch_rect));
     // Переключатель ничего не запоминает: состояние приходит из приложения.
-    let _ = toggle_switch(&mut switch_ui, Selection::of(autosave), config);
+    // Подпись переключателя та же, что у строки: её читает и программа чтения с экрана.
+    let _ = toggle_switch(&mut switch_ui, Selection::of(autosave), "Autosave", config);
     // Нажатие по всей строке переключает автоматическое сохранение.
     response
 }

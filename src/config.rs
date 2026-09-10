@@ -29,6 +29,8 @@ pub struct AppTheme {
     pub accent: Color32,
     // Бирюзовый акцент для выбранных вкладок и меток, как в эталоне.
     pub accent_teal: Color32,
+    // Кольцо клавиатурного фокуса: светлое бирюзовое, заметное на тёмных панелях.
+    pub focus_ring: Color32,
     // Цвет видеоклипа на таймлайне, тёмно-синий.
     pub clip_video: Color32,
     // Цвет аудиоклипа на таймлайне, тёмно-зелёный.
@@ -87,6 +89,8 @@ impl Default for AppTheme {
             text_disabled: Color32::from_rgb(88, 88, 94),
             accent: Color32::from_rgb(0, 201, 204),
             accent_teal: Color32::from_rgb(0, 214, 216),
+            // Кольцо фокуса почти белое с бирюзовым отливом: его видно и на заливке, и на панели.
+            focus_ring: Color32::from_rgb(214, 246, 248),
             clip_video: Color32::from_rgb(16, 92, 98),
             clip_audio: Color32::from_rgb(24, 58, 72),
             clip_text: Color32::from_rgb(122, 62, 58),

@@ -7,6 +7,8 @@ use eframe::egui::Ui;
 use eframe::egui::Vec2;
 // Импортируем отклик кликабельности.
 use eframe::egui::Response;
+// Импортируем описание виджета для программы чтения с экрана.
+use eframe::egui::{WidgetInfo, WidgetType};
 // Импортируем чувствительность к кликам.
 use eframe::egui::Sense;
 // Импортируем точку для фигур кадров.
@@ -25,7 +27,8 @@ use crate::config::AppConfig;
 use crate::model::project::{Clip, TrackKind};
 // Импортируем короткую строку времени для подписи.
 use crate::state::format_timecode_short;
-use crate::widgets::control::{ControlState, InteractionPhase, Selection, selection_stroke};
+use crate::widgets::chrome::draw_focus_ring;
+use crate::widgets::control::{Availability, ControlState, Selection, selection_stroke};
 
 // Обрезаем длинное имя под ширину с троеточием из точек.
 fn shorten_name(
@@ -155,8 +158,10 @@ pub fn clip_chip(
     params: ClipChipParams<'_>,
 ) -> Response {
     // Резервируем место под клип с чувствительностью к клику.
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(params.width.max(60.0), params.height), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::new(params.width.max(60.0), params.height),
+        Sense::click(),
+    );
     // Берём живописца клипа.
     let painter = ui.painter_at(rect);
     // Заливаем плашку цветом типа дорожки.
@@ -208,7 +213,8 @@ pub fn clip_chip(
         Color32::from_rgb(170, 176, 186),
     );
     // Рамка выделения: бирюзовая у выбранного клипа, прозрачная у остальных.
-    let state = ControlState::new(InteractionPhase::from_response(&response), params.selection);
+    // Доступность полная: плашку клипа панель не выключает.
+    let state = ControlState::of(&response, params.selection, Availability::enabled());
     painter.rect_stroke(
         // Обводим весь прямоугольник клипа.
         rect.shrink(1.0),
@@ -219,6 +225,17 @@ pub fn clip_chip(
         // Линия строго по краю.
         eframe::egui::StrokeKind::Inside,
     );
+    // Кольцо клавиатурного фокуса обводит плашку целиком.
+    draw_focus_ring(ui, rect.shrink(1.0), 6.0, state, params.config);
+    // Имя клипа и его выбранность нужны программе чтения с экрана.
+    response.widget_info(|| {
+        WidgetInfo::selected(
+            WidgetType::Button,
+            true,
+            params.selection.is_selected(),
+            params.clip.name(),
+        )
+    });
     // Вешаем подсказку с границами клипа.
     let response = response.on_hover_text(format!(
         // Форматируем границы клипа через дефис.

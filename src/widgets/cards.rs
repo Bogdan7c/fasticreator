@@ -21,7 +21,8 @@ use eframe::egui::Align2;
 use eframe::egui::FontId;
 // Импортируем конфиг для цветов темы.
 use crate::config::AppConfig;
-use crate::widgets::control::{ControlState, InteractionPhase, Selection, selection_stroke};
+use crate::widgets::chrome::draw_focus_ring;
+use crate::widgets::control::{Availability, ControlState, Selection, selection_stroke};
 
 // Рисуем миниатюру кадра заданной ширины, возвращаем отклик клика.
 pub fn frame_thumbnail(
@@ -39,8 +40,7 @@ pub fn frame_thumbnail(
     // Считаем высоту миниатюры по пропорции 16:9.
     let height = width * 9.0 / 16.0;
     // Резервируем место под миниатюру с чувствительностью к клику.
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     // Берём живописца, обрезанного прямоугольником миниатюры.
     let painter = ui.painter_at(rect);
     // Заливаем фон миниатюры почти чёрным.
@@ -48,10 +48,7 @@ pub fn frame_thumbnail(
     // Рисуем дальнее пятно сцены приглушённым зелёно-серым.
     painter.circle_filled(
         // Центр пятна левее середины кадра.
-        Pos2::new(
-            rect.left() + width * 0.35,
-            rect.top() + height * 0.45,
-        ),
+        Pos2::new(rect.left() + width * 0.35, rect.top() + height * 0.45),
         // Радиус пятна от ширины миниатюры.
         width * 0.16,
         // Приглушённый зеленоватый цвет силуэта.
@@ -92,7 +89,8 @@ pub fn frame_thumbnail(
         eframe::egui::StrokeKind::Inside,
     );
     // Рамка выделения рисуется всегда: у невыбранной карточки она прозрачная.
-    let state = ControlState::new(InteractionPhase::from_response(&response), selection);
+    // Доступность полная: карточку библиотеки панель не выключает.
+    let state = ControlState::of(&response, selection, Availability::enabled());
     painter.rect_stroke(
         // Обводим с отступом наружу на 1 пиксель.
         rect.expand(1.0),
@@ -103,6 +101,9 @@ pub fn frame_thumbnail(
         // Линия строго по краю.
         eframe::egui::StrokeKind::Outside,
     );
+    // Кольцо клавиатурного фокуса: карточка обходится с клавиатуры как обычный контрол.
+    // Доступного имени у карточки пока нет: имя и идентификатор источника придут на шаге 12.
+    draw_focus_ring(ui, rect, 4.0, state, config);
     let added = eframe::egui::Rect::from_min_max(
         Pos2::new(rect.left() + 4.0, rect.top() + 4.0),
         Pos2::new(rect.left() + 48.0, rect.top() + 18.0),

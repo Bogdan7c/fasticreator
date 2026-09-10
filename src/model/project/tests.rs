@@ -487,8 +487,8 @@ fn speed_is_built_from_slider_multiplier() {
         Speed::from_multiplier(2.0).unwrap().ratio(),
         Rational::whole(2)
     );
-    // Подпись показывает дробь без округления до целого.
-    assert_eq!(Speed::from_multiplier(1.25).unwrap().label(), "1.25x");
+    // Множитель для интерфейса тоже не округляется до целого: 1.25x остаётся 1.25.
+    assert_eq!(Speed::from_multiplier(1.25).unwrap().multiplier(), 1.25);
     // Нулевая скорость отклоняется.
     assert_eq!(Speed::from_multiplier(0.0), Err(ModelError::InvalidSpeed));
     // Отрицательная скорость отклоняется.

@@ -1,13 +1,13 @@
 //! Левая библиотека: вкладки с иконками, колонка источников и сетка миниатюр.
 
-use eframe::egui::{Align, Align2, FontId, Layout, Sense, Ui, Vec2};
+use eframe::egui::{Align, Align2, FontId, Layout, Sense, Ui, Vec2, WidgetInfo, WidgetType};
 
 use crate::config::AppConfig;
-use crate::model::library::{AssetCard, LibraryTab, LibrarySection};
+use crate::model::library::{AssetCard, LibrarySection, LibraryTab};
 use crate::state::UiState;
 use crate::widgets::cards::frame_thumbnail;
-use crate::widgets::chrome::{cyan_button, icon_button, search_field};
-use crate::widgets::control::{ControlState, ControlStyle, InteractionPhase, Selection};
+use crate::widgets::chrome::{cyan_button, draw_focus_ring, icon_button, search_field};
+use crate::widgets::control::{Availability, ControlState, ControlStyle, Selection};
 use crate::widgets::icons::{IconKind, draw_icon};
 
 fn tab_button(
@@ -17,11 +17,11 @@ fn tab_button(
     selection: Selection,
     config: &AppConfig,
 ) -> bool {
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(width, 52.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 52.0), Sense::click());
     let painter = ui.painter_at(rect);
     // Вкладка одной подписью: всё состояние несёт цвет текста.
-    let state = ControlState::new(InteractionPhase::from_response(&response), selection);
+    // Доступность полная: вкладки библиотеки панель не выключает.
+    let state = ControlState::of(&response, selection, Availability::enabled());
     let color = ControlStyle::tab_text(&config.theme).text(state);
     let square = eframe::egui::Rect::from_center_size(
         eframe::egui::Pos2::new(rect.center().x, rect.top() + 16.0),
@@ -35,6 +35,17 @@ fn tab_button(
         FontId::proportional(10.0),
         color,
     );
+    // Кольцо клавиатурного фокуса: видно, на какую вкладку уйдёт ввод с клавиатуры.
+    draw_focus_ring(ui, rect, 4.0, state, config);
+    // Имя и выбранность вкладки нужны программе чтения с экрана.
+    response.widget_info(|| {
+        WidgetInfo::selected(
+            WidgetType::SelectableLabel,
+            true,
+            selection.is_selected(),
+            tab.label(),
+        )
+    });
     response.on_hover_text(tab.label()).clicked()
 }
 
@@ -45,11 +56,11 @@ fn section_button(
     selection: Selection,
     config: &AppConfig,
 ) -> bool {
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::click());
     let painter = ui.painter_at(rect);
     // Строка списка: заливка и цвет подписи считаются из одного состояния.
-    let state = ControlState::new(InteractionPhase::from_response(&response), selection);
+    // Доступность полная: строки раздела панель не выключает.
+    let state = ControlState::of(&response, selection, Availability::enabled());
     let style = ControlStyle::row(&config.theme);
     painter.rect_filled(rect.shrink(2.0), 4.0, style.fill(state));
     let color = style.text(state);
@@ -60,26 +71,32 @@ fn section_button(
         FontId::proportional(12.0),
         color,
     );
+    // Кольцо клавиатурного фокуса обводит строку раздела.
+    draw_focus_ring(ui, rect.shrink(2.0), 4.0, state, config);
+    // Имя строки нужно программе чтения с экрана: значков рядом с ней нет.
+    response.widget_info(|| {
+        WidgetInfo::selected(
+            WidgetType::SelectableLabel,
+            true,
+            selection.is_selected(),
+            label,
+        )
+    });
     response.clicked()
 }
 
 // Рисуем панель библиотеки: карточки приходят от владельца каталога, панель их не создаёт.
-pub fn show(
-    ui: &mut Ui,
-    state: &mut UiState,
-    config: &AppConfig,
-    cards: &[AssetCard],
-) {
+pub fn show(ui: &mut Ui, state: &mut UiState, config: &AppConfig, cards: &[AssetCard]) {
     let tab_width = (ui.available_width() / 9.0).floor().max(44.0);
     ui.horizontal(|band| {
         band.spacing_mut().item_spacing.x = 0.0;
-            for tab in LibraryTab::all() {
-                // Отметка вкладки приходит из состояния библиотеки.
-                let selection = Selection::of(state.library.tab == tab);
-                if tab_button(band, tab, tab_width, selection, config) {
-                    state.library.select_tab(tab);
-                }
+        for tab in LibraryTab::all() {
+            // Отметка вкладки приходит из состояния библиотеки.
+            let selection = Selection::of(state.library.tab == tab);
+            if tab_button(band, tab, tab_width, selection, config) {
+                state.library.select_tab(tab);
             }
+        }
     });
     ui.add_space(2.0);
     ui.horizontal(|row| {
@@ -116,15 +133,39 @@ pub fn show(
                 let _ = cyan_button(row, IconKind::Plus, "Import", config);
                 row.with_layout(Layout::right_to_left(Align::Center), |right| {
                     right.spacing_mut().item_spacing.x = 4.0;
-                    let _ = icon_button(right, 22.0, IconKind::Filter, config.theme.text_secondary, Selection::Normal, "All", config);
+                    let _ = icon_button(
+                        right,
+                        22.0,
+                        IconKind::Filter,
+                        config.theme.text_secondary,
+                        Selection::Normal,
+                        "All",
+                        config,
+                    );
                     right.colored_label(config.theme.text_secondary, "All");
-                    let _ = icon_button(right, 22.0, IconKind::Sort, config.theme.text_secondary, Selection::Normal, "Sort", config);
+                    let _ = icon_button(
+                        right,
+                        22.0,
+                        IconKind::Sort,
+                        config.theme.text_secondary,
+                        Selection::Normal,
+                        "Sort",
+                        config,
+                    );
                     right.colored_label(config.theme.text_secondary, "Sort");
-                    if icon_button(right, 22.0, if state.library.grid_columns == 1 {
-                        IconKind::List
-                    } else {
-                        IconKind::Grid
-                    }, config.theme.text_secondary, Selection::Normal, "Grid or list", config)
+                    if icon_button(
+                        right,
+                        22.0,
+                        if state.library.grid_columns == 1 {
+                            IconKind::List
+                        } else {
+                            IconKind::Grid
+                        },
+                        config.theme.text_secondary,
+                        Selection::Normal,
+                        "Grid or list",
+                        config,
+                    )
                     .clicked()
                     {
                         state.library.toggle_grid_view();
@@ -140,9 +181,7 @@ pub fn show(
             let visible: Vec<usize> = all_cards
                 .iter()
                 .enumerate()
-                .filter(|(_, card)| {
-                    query.is_empty() || card.name.to_lowercase().contains(&query)
-                })
+                .filter(|(_, card)| query.is_empty() || card.name.to_lowercase().contains(&query))
                 .map(|(index, _)| index)
                 .collect();
             let columns = state.library.grid_columns.clamp(1, 3);
