@@ -149,8 +149,6 @@ pub struct LayoutConfig {
     pub narrow_track_height: f32,
     // Ширина колонки заголовков дорожек слева.
     pub track_header_width: f32,
-    // Соотношение сторон холста превью 16:9.
-    pub preview_aspect: f32,
     // Минимальный размер окна, чтобы панели не схлопывались.
     pub min_window_size: Vec2,
 }
@@ -175,8 +173,6 @@ impl Default for LayoutConfig {
             track_height: 52.0,
             narrow_track_height: 24.0,
             track_header_width: 56.0,
-            // Делим 16 на 9 для холста превью.
-            preview_aspect: 16.0 / 9.0,
             // Минимум совпадает с суммой стартовых панелей и центра, иначе макет развалится.
             min_window_size: Vec2::new(1200.0, 640.0),
         }

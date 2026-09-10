@@ -4,7 +4,9 @@
 use eframe::egui::{Align, Layout, Ui};
 
 use crate::config::AppConfig;
-use crate::model::project::{AnimationPreset, ClipStyle};
+use crate::model::clip_style::{AnimationPreset, ClipStyle};
+use crate::model::project::{Clip, Speed};
+use crate::model::settings::FrameSize;
 use crate::state::UiState;
 use crate::state::inspector::{InspectorTab, VideoSubtab};
 use crate::widgets::chrome::{
@@ -36,7 +38,8 @@ pub fn show(
     ui: &mut Ui,
     state: &mut UiState,
     config: &AppConfig,
-    style: Option<&mut ClipStyle>,
+    clip: Option<&mut Clip>,
+    frame: FrameSize,
 ) {
     ui.add_space(6.0);
     ui.horizontal(|row| {
@@ -52,7 +55,7 @@ pub fn show(
     });
     ui.add_space(6.0);
     // Без выделенного клипа инспектор показывает понятную пустую заглушку.
-    let Some(style) = style else {
+    let Some(clip) = clip else {
         ui.add_space(8.0);
         ui.colored_label(
             config.theme.text_secondary,
@@ -61,13 +64,13 @@ pub fn show(
         return;
     };
     match state.inspector.tab {
-        InspectorTab::Video => show_video(ui, state, config, style),
+        InspectorTab::Video => show_video(ui, state, config, clip.style_mut(), frame),
         InspectorTab::Audio => {
             ui.add_space(8.0);
             slider_row(
                 ui,
                 "Volume",
-                &mut style.volume,
+                &mut clip.style_mut().volume,
                 0.0..=200.0,
                 "%",
                 config,
@@ -75,22 +78,33 @@ pub fn show(
         }
         InspectorTab::Speed => {
             ui.add_space(8.0);
-            slider_row(
-                ui,
-                "Normal",
-                &mut style.speed,
-                0.1..=4.0,
-                "x",
-                config,
-            );
+            // Скорость теперь живёт на клипе, а не в стиле — работаем с локальным множителем.
+            let mut multiplier = clip.speed().multiplier();
+            ui.horizontal(|row| {
+                row.set_width(row.available_width());
+                // Подпись берём из модели, чтобы 1.25x не рендерилось как 1.2x.
+                row.colored_label(config.theme.text_secondary, clip.speed().label());
+                row.add_space(8.0);
+                let slider = track_slider(row, &mut multiplier, 0.1..=4.0, 118.0, config);
+                value_field(row, &format!("{:.0}x", multiplier), config);
+                let _ = keyframe_diamond(row, config);
+                // Слайдер реально двигался — пробуем записать новую скорость в модель.
+                if slider.changed() {
+                    // Ошибка from_multiplier означает недопустимое значение за границами
+                    // допустимого диапазона — в этом случае скорость не меняем.
+                    if let Ok(new_speed) = Speed::from_multiplier(multiplier) {
+                        clip.set_speed(new_speed);
+                    }
+                }
+            });
         }
-        InspectorTab::Animation => show_animation(ui, config, style),
+        InspectorTab::Animation => show_animation(ui, config, clip.style_mut()),
         InspectorTab::Adjustment => {
             ui.add_space(8.0);
             slider_row(
                 ui,
                 "Exposure",
-                &mut style.exposure,
+                &mut clip.style_mut().exposure,
                 -100.0..=100.0,
                 "",
                 config,
@@ -98,7 +112,7 @@ pub fn show(
             slider_row(
                 ui,
                 "Saturation",
-                &mut style.saturation,
+                &mut clip.style_mut().saturation,
                 -100.0..=100.0,
                 "",
                 config,
@@ -112,7 +126,11 @@ fn show_video(
     state: &mut UiState,
     config: &AppConfig,
     style: &mut ClipStyle,
+    frame: FrameSize,
 ) {
+    // Половины ширины и высоты кадра проекта для кнопок выравнивания.
+    let half_width = frame.width() as f32 / 2.0;
+    let half_height = frame.height() as f32 / 2.0;
     ui.horizontal(|row| {
         row.spacing_mut().item_spacing.x = 4.0;
         row.add_space(8.0);
@@ -203,13 +221,14 @@ fn show_video(
             if icon_button(row, 24.0, kind, config.theme.text_secondary, Selection::Selected, tooltip, config)
             .clicked()
             {
+                // Выравнивание сажает клип на край кадра проекта вместо
+                // старых жёстких констант, рассчитанных под 1920×1080.
                 match kind {
-                    IconKind::AlignLeft => style.pos_x = -960.0,
+                    IconKind::AlignLeft => style.pos_x = -half_width,
                     IconKind::AlignCenter => style.pos_x = 0.0,
-                    IconKind::AlignRight => style.pos_x = 960.0,
-                    IconKind::AlignTop => style.pos_y = -540.0,
+                    IconKind::AlignTop => style.pos_y = -half_height,
                     IconKind::AlignMiddle => style.pos_y = 0.0,
-                    IconKind::AlignBottom => style.pos_y = 540.0,
+                    IconKind::AlignBottom => style.pos_y = half_height,
                     _ => {}
                 }
             }

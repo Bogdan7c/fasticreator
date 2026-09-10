@@ -1,14 +1,19 @@
 //! Состояние плеера: воспроизведение, плейхед и масштаб холста превью.
 //! Часы плеера — служебные и не выходят наружу через pub-поля.
 
+// Импортируем точное время документа.
+use crate::model::settings::FrameRate;
+// Импортируем тип времени документа.
+use crate::model::time::Time;
+
 // Состояние плеера как единая область ответственности.
 #[derive(Debug, Clone)]
 // Объявляем публичную структуру состояния плеера.
 pub struct PlayerState {
     // Идёт ли воспроизведение (пока только крутит плейхед-заглушку).
     pub is_playing: bool,
-    // Позиция плейхеда в секундах.
-    pub playhead_secs: f64,
+    // Позиция плейхеда в тиках документа.
+    pub playhead: Time,
     // Масштаб холста превью в процентах.
     pub preview_zoom: f32,
     // Время предыдущего кадра egui для расчёта реального шага воспроизведения.
@@ -23,8 +28,8 @@ impl Default for PlayerState {
         Self {
             // Воспроизведение выключено.
             is_playing: false,
-            // Плейхед стоит на той же позиции, что и на референсе.
-            playhead_secs: 50.5,
+            // Плейхед стоит в начале документа: стартовая позиция зависит от проекта.
+            playhead: Time::ZERO,
             // Масштаб холста 100 процентов (по размеру).
             preview_zoom: 100.0,
             // До первого запуска времени кадра ещё нет.
@@ -42,13 +47,25 @@ impl PlayerState {
         // Первый кадр после паузы не должен добавлять время простоя.
         self.last_playback_instant = None;
     }
-    // Установить плейхед в секунды с границами проекта.
-    pub fn set_playhead(&mut self, seconds: f64, duration: f64) {
-        // Ограничиваем позицию от нуля до длительности проекта.
-        self.playhead_secs = seconds.clamp(0.0, duration.max(0.0));
+    // Установить плейхед по времени документа с границами проекта.
+    pub fn set_playhead(&mut self, position: Time, duration: Time) {
+        // Проект отрицательной длительности не существует: такой конец считаем нулём.
+        let end = if duration.is_negative() {
+            Time::ZERO
+        } else {
+            duration
+        };
+        // Ограничиваем позицию снизу нулём.
+        let position = if position.is_negative() {
+            Time::ZERO
+        } else {
+            position
+        };
+        // Ограничиваем позицию сверху длительностью проекта.
+        self.playhead = if position > end { end } else { position };
     }
     // Продвинуть плейхед по абсолютному времени egui и вернуть необходимость перерисовки.
-    pub fn tick(&mut self, instant_secs: f64, duration: f64) -> bool {
+    pub fn tick(&mut self, instant_secs: f64, duration: Time) -> bool {
         // При паузе очищаем часы, чтобы не накопить простой между запусками.
         if !self.is_playing {
             self.last_playback_instant = None;
@@ -63,27 +80,64 @@ impl PlayerState {
         self.last_playback_instant = Some(instant_secs);
         // Защищаем состояние от отрицательного шага при смене системных часов.
         let elapsed = (instant_secs - previous_instant).max(0.0);
+        // Переводим отрезок времени egui в тики документа; переполнение недостижимо:
+        // шаг одного кадра пренебрежимо мал, а при ошибке перевода плейхед не двигается.
+        let Ok(step) = Time::try_from_secs_f64(elapsed) else {
+            // Недостижимая ошибка перевода: плейхед остаётся на месте, оставляя плеер активным.
+            return true;
+        };
+        // Прибавляем шаг к плейхеду; на границе времени зажимаемся к концу.
+        let next = self
+            .playhead
+            .checked_add(step)
+            .unwrap_or(Time::from_ticks(i64::MAX));
+        // Конец воспроизведения: отрицательной длительности у документа не бывает.
+        let end = if duration.is_negative() {
+            Time::ZERO
+        } else {
+            duration
+        };
         // Переводим плейхед на рассчитанную позицию с ограничением длиной медиа.
-        self.set_playhead(self.playhead_secs + elapsed, duration);
+        self.set_playhead(next, end);
         // Автоматически останавливаемся точно на последнем кадре.
-        if self.playhead_secs >= duration.max(0.0) {
+        if self.playhead >= end {
+            // Останавливаем воспроизведение на границе.
             self.is_playing = false;
+            // Сбрасываем часы, чтобы следующий запуск не утащил простой.
             self.last_playback_instant = None;
+            // Дальше двигать нечему: UI не должен запросить следующий кадр.
             return false;
         }
         // Пока плеер активен, UI должен запросить следующий кадр.
         true
     }
-    // Перейти на заданное число кадров вперёд или назад с частотой 30 fps.
+    // Перейти на заданное число кадров вперёд или назад с частотой проекта.
     #[allow(dead_code)]
     // Разрешаем неиспользование: покадровые кнопки подключит будущий транспорт.
-    pub fn step_frames(&mut self, frame_count: i32, duration: f64) {
-        // Один кадр занимает одну тридцатую секунды.
-        let step_secs = f64::from(frame_count) / 30.0;
+    pub fn step_frames(&mut self, frame_count: i32, frame_rate: FrameRate, duration: Time) {
+        // Считаем шаг как длительность одного кадра по частоте проекта.
+        let frame = frame_rate.frame_duration();
+        // Разбиваем шаг и направление: отрицательные кадры идут назад.
+        let shift = frame
+            // Считаем суммарное смещение в тиках одного кадра.
+            .ticks()
+            // Переполнение недостижимо для человеческих чисел кадров и частот проекта.
+            .checked_mul(i64::from(frame_count).abs())
+            // Недостижимый перебор тиков укрепляем нулевым смещением.
+            .unwrap_or(Time::ZERO.ticks());
+        // Складываем или вычитаем смещение в зависимости от направления шага.
+        let next = if frame_count >= 0 {
+            // Прямой шаг прибавляет тики.
+            self.playhead.checked_add(Time::from_ticks(shift))
+        } else {
+            // Обратный шаг вычитает тики.
+            self.playhead.checked_sub(Time::from_ticks(shift))
+        };
+        // Ставим позицию через единый метод с ограничением границ;
+        // переполнение при сложении недостижимо и укрепляем плейхед нулём.
+        self.set_playhead(next.unwrap_or(Time::ZERO), duration);
         // Останавливаем воспроизведение: ручной seek имеет приоритет.
         self.is_playing = false;
-        // Ставим позицию через единый метод с ограничением границ.
-        self.set_playhead(self.playhead_secs + step_secs, duration);
     }
 }
 
@@ -105,44 +159,60 @@ mod tests {
         state.toggle_playback();
         // Утверждаем, что флаг инвертировался.
         assert_eq!(state.is_playing, !was);
+        // Утверждаем, что стартовая позиция не зависит от проекта.
+        assert_eq!(state.playhead, Time::ZERO);
     }
     // Проверяем пользовательский путь play, автоматического движения и покадровой паузы.
     #[test]
     fn player_advances_playhead_and_steps_frames() {
-        // Создаём состояние на позиции, совпадающей с демонстрационным роликом.
+        // Готовим длительность медиа в тиках документа.
+        let duration = Time::try_from_secs_f64(184.0).unwrap();
+        // Частота проекта для покадровых шагов.
+        let frame_rate = FrameRate::whole(30).unwrap();
+        // Создаём состояние по умолчанию.
         let mut state = PlayerState::default();
+        // Ставим плейхед на стартовую позицию клика по линейке.
+        state.set_playhead(Time::try_from_secs_f64(50.5).unwrap(), duration);
         // Включаем воспроизведение через ту же команду, что использует кнопка Player.
         state.toggle_playback();
         // Первый кадр только запоминает часы UI.
-        assert!(state.tick(100.0, 184.0));
-        // Второй кадр спустя половину секунды должен продвинуть позицию.
-        assert!(state.tick(100.5, 184.0));
+        assert!(state.tick(100.0, duration));
+        // Второй кадр спустя полсекунды должен продвинуть позицию.
+        assert!(state.tick(100.5, duration));
         // Утверждаем синхронное продвижение плейхеда на полсекунды.
-        assert!((state.playhead_secs - 51.0).abs() < f64::EPSILON);
-        // Покадровая команда останавливает playback и делает точный один кадр шага.
-        state.step_frames(1, 184.0);
+        assert_eq!(state.playhead, Time::try_from_secs_f64(51.0).unwrap());
+        // Покадровая команда останавливает playback и делает ровно один кадр шага.
+        state.step_frames(1, frame_rate, duration);
         // Утверждаем остановку по явной ручной команде пользователя.
         assert!(!state.is_playing);
-        // Утверждаем позицию на один кадр правее автоматического состояния.
-        assert!((state.playhead_secs - (51.0 + 1.0 / 30.0)).abs() < f64::EPSILON);
+        // Утверждаем позицию на кадр правее автоматического состояния.
+        assert_eq!(
+            state.playhead,
+            Time::try_from_secs_f64(51.0)
+                .unwrap()
+                .checked_add(frame_rate.frame_duration())
+                .unwrap()
+        );
     }
     // Проверяем установку плейхеда с обрезкой по границам.
     #[test]
     // Тест клика по линейке времени.
     fn playhead_clamps_to_bounds() {
+        // Готовим длительность медиа в тиках документа.
+        let duration = Time::try_from_secs_f64(60.0).unwrap();
         // Создаём состояние по умолчанию.
         let mut state = PlayerState::default();
         // Ставим плейхед в середину проекта.
-        state.set_playhead(30.0, 60.0);
+        state.set_playhead(Time::try_from_secs_f64(30.0).unwrap(), duration);
         // Утверждаем точную позицию.
-        assert_eq!(state.playhead_secs, 30.0);
+        assert_eq!(state.playhead, Time::try_from_secs_f64(30.0).unwrap());
         // Ставим плейхед за конец проекта.
-        state.set_playhead(999.0, 60.0);
+        state.set_playhead(Time::try_from_secs_f64(999.0).unwrap(), duration);
         // Утверждаем обрезку по длительности.
-        assert_eq!(state.playhead_secs, 60.0);
+        assert_eq!(state.playhead, duration);
         // Ставим плейхед до начала проекта.
-        state.set_playhead(-5.0, 60.0);
+        state.set_playhead(Time::try_from_secs_f64(-5.0).unwrap(), duration);
         // Утверждаем обрезку по нулю.
-        assert_eq!(state.playhead_secs, 0.0);
+        assert_eq!(state.playhead, Time::ZERO);
     }
 }

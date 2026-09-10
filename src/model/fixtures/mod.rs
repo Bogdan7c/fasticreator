@@ -11,6 +11,8 @@ mod catalogs;
 use crate::model::library::LibraryCatalog;
 // Импортируем тип проекта из модели.
 use crate::model::project::Project;
+// Импортируем настройки проекта: у пустого набора они тоже должны быть честными.
+use crate::model::settings::ProjectSettings;
 
 // Число коротких клипов в наборе: достаточно, чтобы увидеть плитку вплотную.
 // Константа общая для документа и каталога этого набора.
@@ -30,12 +32,14 @@ pub enum FixtureId {
     ShortClips,
     // Видео, аудио и текст вместе: рабочий сценарий монтажа.
     MixedMedia,
+    // Вертикальный проект: проверка геометрии кадра 1080×1920.
+    Vertical,
 }
 
 // Реализация списка, ключей и разбора набора.
 impl FixtureId {
     // Все доступные наборы в порядке показа разработчику.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         // Эталонный вид открывается первым как набор по умолчанию.
         Self::Demo,
         // Пустой проект.
@@ -46,6 +50,8 @@ impl FixtureId {
         Self::ShortClips,
         // Смешанные дорожки.
         Self::MixedMedia,
+        // Вертикальный проект.
+        Self::Vertical,
     ];
 
     // Набор, который открывается без аргументов: он сохраняет текущий вид.
@@ -68,6 +74,8 @@ impl FixtureId {
             Self::ShortClips => "short-clips",
             // Ключ смешанных дорожек.
             Self::MixedMedia => "mixed-media",
+            // Ключ вертикального проекта.
+            Self::Vertical => "vertical",
         }
     }
 
@@ -85,6 +93,8 @@ impl FixtureId {
             Self::ShortClips => "Back-to-back sub-second clips at the timeline start",
             // Назначение смешанных дорожек.
             Self::MixedMedia => "Video, two audio tracks and two text tracks with content",
+            // Назначение вертикального проекта.
+            Self::Vertical => "Vertical 1080x1920 project: frame-aware layout checks",
         }
     }
 
@@ -183,7 +193,7 @@ fn unknown_fixture(token: &str) -> String {
 #[derive(Debug, Clone)]
 // Объявляем структуру набора с двумя владельцами данных.
 pub struct Fixture {
-    // Документ набора: дорожки и клипы.
+    // Документ набора: настройки, источники, дорожки и клипы.
     project: Project,
     // Каталог карточек библиотеки для этого набора.
     library: LibraryCatalog,
@@ -233,14 +243,16 @@ fn project_for(id: FixtureId) -> Project {
     match id {
         // Эталонный вид повторяет текущее приложение один в один.
         FixtureId::Demo => documents::demo_project(),
-        // Пустой проект без дорожек.
-        FixtureId::EmptyProject => Project::empty(0.0),
+        // Пустой проект без дорожек, но с честными настройками проекта.
+        FixtureId::EmptyProject => Project::new(ProjectSettings::default()),
         // Несколько клипов с пробелами.
         FixtureId::ClipsWithGaps => documents::clips_with_gaps_project(),
         // Короткие клипы у начала таймлайна.
         FixtureId::ShortClips => documents::short_clips_project(),
         // Видео, аудио и текст вместе.
         FixtureId::MixedMedia => documents::mixed_media_project(),
+        // Вертикальный проект 1080×1920.
+        FixtureId::Vertical => documents::vertical_project(),
     }
 }
 
@@ -258,6 +270,8 @@ fn catalog_for(id: FixtureId) -> LibraryCatalog {
         FixtureId::ShortClips => catalogs::short_clips_library(),
         // Каталог с видео, звуком и текстом.
         FixtureId::MixedMedia => catalogs::mixed_media_library(),
+        // Каталог вертикального проекта: ролик и подложка.
+        FixtureId::Vertical => catalogs::vertical_library(),
     }
 }
 
@@ -278,21 +292,26 @@ mod tests {
     fn every_fixture_matches_its_purpose() {
         // Пустой проект не должен нести ни дорожек, ни карточек.
         let empty = Fixture::load(FixtureId::EmptyProject);
-        assert!(empty.project().tracks.is_empty());
+        assert!(empty.project().tracks().is_empty());
         assert!(empty.library().for_tab(LibraryTab::Media).is_empty());
         // Набор с пробелами обязан иметь паузы между клипами.
         let gaps = Fixture::load(FixtureId::ClipsWithGaps);
-        let video = &gaps.project().tracks[1];
-        assert!(video.clips[1].start_secs > video.clips[0].end_secs());
+        let video = &gaps.project().tracks()[1];
+        assert!(video.clips()[1].start() > video.clips()[0].end());
         // Короткие клипы должны быть короче секунды и стоять вплотную.
         let short = Fixture::load(FixtureId::ShortClips);
-        let shots = &short.project().tracks[0];
-        assert_eq!(shots.clips.len(), SHORT_CLIP_COUNT);
-        assert!(shots.clips.iter().all(|clip| clip.duration_secs < 1.0));
-        assert_eq!(shots.clips[0].end_secs(), shots.clips[1].start_secs);
+        let shots = &short.project().tracks()[0];
+        assert_eq!(shots.clips().len(), SHORT_CLIP_COUNT);
+        assert!(
+            shots
+                .clips()
+                .iter()
+                .all(|clip| clip.duration().as_secs_f64() < 1.0)
+        );
+        assert_eq!(shots.clips()[0].end(), shots.clips()[1].start());
         // Смешанный набор обязан нести видео, аудио и текст.
         let mixed = Fixture::load(FixtureId::MixedMedia);
-        let kinds: Vec<TrackKind> = mixed.project().tracks.iter().map(|t| t.kind).collect();
+        let kinds: Vec<TrackKind> = mixed.project().tracks().iter().map(|t| t.kind()).collect();
         assert!(kinds.contains(&TrackKind::Video));
         assert!(kinds.contains(&TrackKind::Audio));
         assert!(kinds.contains(&TrackKind::Text));
@@ -302,9 +321,42 @@ mod tests {
         assert!(!mixed.library().for_tab(LibraryTab::Text).is_empty());
         // Эталонный набор обязан сохранять текущий вид приложения.
         let demo = Fixture::load(FixtureId::Demo);
-        assert_eq!(demo.project().tracks.len(), 4);
+        assert_eq!(demo.project().tracks().len(), 4);
         assert_eq!(demo.project().clip_count(), 2);
         assert!(!demo.library().for_tab(LibraryTab::Media).is_empty());
+    }
+
+    // Проверяем, что вертикальный набор действительно вертикальный.
+    #[test]
+    // Тест вертикального проекта.
+    fn vertical_fixture_is_vertical() {
+        // Загружаем вертикальный набор.
+        let vertical = Fixture::load(FixtureId::Vertical);
+        // Берём настройки проекта из документа.
+        let size = vertical.project().settings().frame_size();
+        // Утверждаем высоту кадра больше ширины.
+        assert!(size.height() > size.width());
+        // Утверждаем честную подпись настроек из данных документа.
+        assert_eq!(vertical.project().settings().label(), "1080×1920 30fps");
+        // Утверждаем, что в документе есть содержимое на всех дорожках.
+        assert!(vertical.project().content_duration().as_secs_f64() > 0.0);
+        // Каталог вертикального набора показывает свой ролик.
+        assert!(!vertical.library().for_tab(LibraryTab::Media).is_empty());
+    }
+
+    // Проверяем, что длительность последовательности считается по содержимому, а не хранится.
+    #[test]
+    // Тест длительности проектов наборов.
+    fn fixture_durations_come_from_content() {
+        // Эталонный набор длится столько, сколько его ролик.
+        let demo = Fixture::load(FixtureId::Demo);
+        assert!((demo.project().content_duration().as_secs_f64() - 184.0).abs() < 1e-9);
+        // Набор с пробелами длится до конца третьего клипа.
+        let gaps = Fixture::load(FixtureId::ClipsWithGaps);
+        assert!((gaps.project().content_duration().as_secs_f64() - 15.0).abs() < 1e-9);
+        // Пустой набор не имеет длительности содержимого.
+        let empty = Fixture::load(FixtureId::EmptyProject);
+        assert_eq!(empty.project().content_duration().ticks(), 0);
     }
 
     // Проверяем, что выбор набора в командной строке не угадывается, а проверяется.
@@ -324,6 +376,12 @@ mod tests {
         assert_eq!(
             parse_args(&inline),
             Ok(CliRequest::Run(FixtureId::MixedMedia))
+        );
+        // Вертикальный набор тоже выбирается ключом.
+        let vertical = vec!["--fixture=vertical".to_string()];
+        assert_eq!(
+            parse_args(&vertical),
+            Ok(CliRequest::Run(FixtureId::Vertical))
         );
         // Список наборов выводится без запуска окна.
         let list = vec!["--list-fixtures".to_string()];

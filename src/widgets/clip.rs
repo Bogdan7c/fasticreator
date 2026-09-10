@@ -55,13 +55,15 @@ fn filmstrip_row(
     area: eframe::egui::Rect,
     // Номер клипа для сдвига силуэтов.
     offset: usize,
+    // Соотношение сторон кадра проекта: кадры плёнки не притворяются шестнадцать к девяти.
+    frame_aspect: f32,
 ) {
     // Берём живописца клипа.
     let painter = ui.painter_at(area);
     // Считаем высоту кадра с отступами сверху и снизу.
     let frame_height = area.height() - 22.0;
-    // Считаем ширину кадра по пропорции 16:9.
-    let frame_width = frame_height * 16.0 / 9.0;
+    // Считаем ширину кадра по соотношению сторон проекта.
+    let frame_width = frame_height * frame_aspect;
     // Считаем, сколько кадров влезает в ширину.
     let count = ((area.width() - 8.0) / (frame_width + 3.0)).floor() as usize;
     // Рисуем кадры слева направо с зазорами.
@@ -139,6 +141,8 @@ pub struct ClipChipParams<'a> {
     pub selection: Selection,
     // Номер клипа для сдвига кадров плёнки.
     pub offset: usize,
+    // Соотношение сторон кадра проекта для кадров плёнки.
+    pub frame_aspect: f32,
     // Конфиг с бирюзовым цветом рамки.
     pub config: &'a AppConfig,
 }
@@ -162,7 +166,7 @@ pub fn clip_chip(
         // Видео показывает киноплёнку.
         TrackKind::Video => {
             // Рисуем ряд кадров внутри плашки.
-            filmstrip_row(ui, rect, params.offset);
+            filmstrip_row(ui, rect, params.offset, params.frame_aspect);
         }
         // Аудио показывает волну звука.
         TrackKind::Audio => {
@@ -181,7 +185,7 @@ pub fn clip_chip(
         // Якорим текст по левому верху.
         Align2::LEFT_TOP,
         // Обрезаем длинное имя под ширину.
-        shorten_name(&params.clip.name, maximum),
+        shorten_name(params.clip.name(), maximum),
         // Шрифт 11 пунктов.
         FontId::proportional(11.0),
         // Светлый текст названия.
@@ -195,7 +199,8 @@ pub fn clip_chip(
         Align2::RIGHT_TOP,
         // Форматируем длительность короткой строкой.
         format_timecode_short(
-            params.clip.duration_secs,
+            // Длительность клипа приходит из точной модели времени.
+            params.clip.duration(),
         ),
         // Шрифт 10 пунктов.
         FontId::proportional(10.0),
@@ -219,11 +224,11 @@ pub fn clip_chip(
         // Форматируем границы клипа через дефис.
         "{}: {:.1}s - {:.1}s",
         // Подставляем имя клипа.
-        params.clip.name,
-        // Подставляем начало клипа.
-        params.clip.start_secs,
+        params.clip.name(),
+        // Подставляем начало клипа: секунды нужны только для подписи.
+        params.clip.start().as_secs_f64(),
         // Подставляем конец клипа.
-        params.clip.end_secs()
+        params.clip.end().as_secs_f64()
     ));
     // Возвращаем отклик вызывателю.
     response

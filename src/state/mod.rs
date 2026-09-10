@@ -1,5 +1,9 @@
 //! Состояние интерфейса, разбитое по зонам окна, плюс общие утилиты времени.
 //! Каждая зона владеет своим состоянием, root UiState только собирает их.
+// Импортируем точное время документа.
+use crate::model::time::{TICKS_PER_SECOND, Time};
+// Импортируем частоту кадров проекта.
+use crate::model::settings::FrameRate;
 
 // Подмодуль корневого UI-состояния приложения.
 pub mod ui_state;
@@ -14,26 +18,33 @@ pub mod timeline;
 // Подмодуль состояния плеера.
 pub mod player;
 
-// Переводим секунды в строку времени ЧЧ:ММ:СС:Кадр, без привязки к состоянию.
-pub fn format_timecode(seconds: f64) -> String {
-    // Отбрасываем дробную часть для целых секунд.
-    let whole = seconds.max(0.0).floor() as u64;
+// Переводим время документа в строку ЧЧ:ММ:СС:Кадр с учётом частоты кадров проекта.
+pub fn format_timecode(time: Time, frame_rate: FrameRate) -> String {
+    // Отрицательное время считаем нулевым.
+    let time = if time.is_negative() { Time::ZERO } else { time };
+    // Начало текущей секунды в тиках: отбрасываем всё, что меньше секунды.
+    let second_start_ticks = (time.ticks() / TICKS_PER_SECOND) * TICKS_PER_SECOND;
+    // Целое число секунд с начала документа для час-минутных полей.
+    let whole = (time.ticks() / TICKS_PER_SECOND) as u64;
     // Считаем часы делением на 3600.
     let hours = whole / 3600;
     // Считаем минуты из остатка.
     let minutes = (whole % 3600) / 60;
     // Считаем секунды из остатка минуты.
     let secs = whole % 60;
-    // Считаем кадры из дробной части при 30 fps.
-    let frames = ((seconds.max(0.0).fract() * 30.0).floor() as u64).min(29);
+    // Кадры внутри секунды считаем как разницу номеров кадров на границе и внутри неё.
+    let frames = frame_rate.frame_index_at(time)
+        - frame_rate.frame_index_at(Time::from_ticks(second_start_ticks));
     // Собираем строку с ведущими нулями.
     format!("{:02}:{:02}:{:02}:{:02}", hours, minutes, secs, frames)
 }
 
-// Переводим секунды в короткую строку ММ:СС для тесных мест.
-pub fn format_timecode_short(seconds: f64) -> String {
-    // Отбрасываем дробную часть для целых секунд.
-    let whole = seconds.max(0.0).floor() as u64;
+// Переводим время документа в короткую строку ММ:СС для тесных мест.
+pub fn format_timecode_short(time: Time) -> String {
+    // Отрицательное время считаем нулевым.
+    let time = if time.is_negative() { Time::ZERO } else { time };
+    // Целое число секунд с начала документа.
+    let whole = (time.ticks() / TICKS_PER_SECOND) as u64;
     // Считаем минуты делением на 60.
     let minutes = whole / 60;
     // Считаем секунды из остатка минуты.
@@ -46,24 +57,47 @@ pub fn format_timecode_short(seconds: f64) -> String {
 #[cfg(test)]
 // Модуль тестов собирается только для cargo test.
 mod tests {
-    // Импортируем утилиты родительского модуля.
     use super::{format_timecode, format_timecode_short};
-    // Проверяем полный формат строки времени.
+    use crate::model::settings::FrameRate;
+    use crate::model::time::Time;
+    // Проверяем полный формат строки времени на границе и внутри кадра.
     #[test]
     // Тест строки времени.
     fn timecode_formats() {
-        // Форматируем 4 секунды.
-        let row = format_timecode(4.0);
-        // Утверждаем точный формат.
+        // Частота 30 кадров в секунду.
+        let frame_rate = FrameRate::whole(30).unwrap();
+        // Форматируем ровно четыре секунды.
+        let row = format_timecode(Time::try_from_secs_f64(4.0).unwrap(), frame_rate);
+        // Утверждаем точный формат без кадров.
         assert_eq!(row, "00:00:04:00");
+        // Форматируем половину секунды при 30 fps: ровно 15 кадров внутри секунды.
+        let row = format_timecode(Time::try_from_secs_f64(4.5).unwrap(), frame_rate);
+        // Утверждаем кадр внутри четвёртой секунды, а не сдвинутую секунду.
+        assert_eq!(row, "00:00:04:15");
+        // Частота 25 кадров в секунду.
+        let frame_rate = FrameRate::whole(25).unwrap();
+        // Форматируем 4.5 секунды при 25 fps.
+        let row = format_timecode(Time::try_from_secs_f64(4.5).unwrap(), frame_rate);
+        // Утверждаем, что кадры считаются по частоте проекта, а не по зашитому 30 fps.
+        assert_ne!(row, "00:00:04:00");
+        // Утверждаем двенадцатый кадр при 25 fps.
+        assert_eq!(row, "00:00:04:12");
+        // Форматируем отрицательное время.
+        let row = format_timecode(Time::try_from_secs_f64(-2.0).unwrap(), frame_rate);
+        // Утверждаем, что отрицательное время показывается как ноль.
+        assert_eq!(row, "00:00:00:00");
     }
     // Проверяем короткий формат строки времени.
     #[test]
     // Тест короткой строки для тесных мест.
     fn short_timecode_formats() {
         // Форматируем 65 секунд.
-        let row = format_timecode_short(65.0);
+        let row = format_timecode_short(Time::try_from_secs_f64(65.0).unwrap());
         // Утверждаем формат минуты и секунды.
         assert_eq!(row, "01:05");
+        // Форматируем отрицательное время.
+        let row = format_timecode_short(Time::try_from_secs_f64(-1.0).unwrap());
+        // Утверждаем, что отрицательное время показывается как ноль.
+        assert_eq!(row, "00:00");
     }
 }

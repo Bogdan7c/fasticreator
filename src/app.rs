@@ -102,14 +102,13 @@ impl EditorApp {
     fn compose(&mut self, ui: &mut eframe::egui::Ui) {
         self.apply_theme(ui);
         let frame_time = ui.input(|input| input.time);
-        let media_duration = self
-            .backend
-            .project()
-            .active_media_duration()
-            .unwrap_or(0.0);
+        // Читаем настройки проекта: размер кадра и частоту кадров вместо прежних констант.
+        let settings = self.backend.project().settings();
+        // Длительность последовательности считается по содержимому всех дорожек документа.
+        let duration = self.backend.project().content_duration();
         if self
             .state
-            .tick_playback(frame_time, media_duration)
+            .tick_playback(frame_time, duration)
         {
             ui.ctx().request_repaint();
         }
@@ -160,32 +159,29 @@ impl EditorApp {
             .default_size(self.config.layout.right_width)
             .frame(panel_frame(self.config.theme.panel_bg))
             .show(ui, |ui| {
-                // Инспектор крутит стиль выбранного клипа через изменяемый проект.
-                let style = self
+                // Инспектор получает сам клип: стиль и скорость живут в нём, а не в копии стиля.
+                let clip = self
                     .state
                     .selected_clip
-                    .and_then(|selection| {
-                        self.backend
-                            .project_mut()
-                            .clip_at_mut(selection)
-                            .map(|clip| &mut clip.style)
-                    });
-                inspector::show(ui, &mut self.state, &self.config, style);
+                    .and_then(|clip_id| self.backend.project_mut().clip_mut(clip_id));
+                // Размер кадра проекта приходит из настроек: инспектор не держит 1920×1080.
+                inspector::show(ui, &mut self.state, &self.config, clip, settings.frame_size());
             });
         CentralPanel::default()
             .frame(Frame::new().fill(self.config.theme.window_bg))
             .show(ui, |ui| {
-                // Превью читает стиль того же выбранного клипа без мутации.
+                // Превью читает тот же выбранный клип без мутации.
                 let selected_clip = self
                     .state
                     .selected_clip
-                    .and_then(|selection| self.backend.project().clip_at(selection));
+                    .and_then(|clip_id| self.backend.project().clip(clip_id));
                 preview::show(
                     ui,
                     &mut self.state,
                     &self.config,
                     selected_clip,
-                    media_duration,
+                    settings,
+                    duration,
                 );
             });
     }
@@ -310,12 +306,14 @@ mod tests {
             let mut app = EditorApp::with_fixture(AppConfig::default(), Fixture::load(id));
             // Рисуем полный кадр и собираем подписи.
             let texts = run_headless_frame(&mut app);
-            // Статусная полоса считает дорожки и клипы прямо из документа набора.
+            // Статусная полоса берёт настройки, дорожки и клипы прямо из документа набора.
             let expected = format!(
                 // Шаблон совпадает с подписью служебной полосы.
-                "1080p30   Tracks: {}   Clips: {}",
+                "{}   Tracks: {}   Clips: {}",
+                // Подставляем настройки проекта из документа.
+                app.backend.project().settings().label(),
                 // Подставляем число дорожек набора.
-                app.backend.project().tracks.len(),
+                app.backend.project().tracks().len(),
                 // Подставляем число клипов набора.
                 app.backend.project().clip_count(),
             );

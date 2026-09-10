@@ -5,7 +5,7 @@
 use eframe::egui::Ui;
 // Импортируем конфиг для приглушённого цвета.
 use crate::config::AppConfig;
-// Импортируем корневое состояние и формат времени.
+// Импортируем корневое состояние и формат таймкодов.
 use crate::state::{UiState, format_timecode};
 // Импортируем проект для счётчика клипов.
 use crate::model::project::Project;
@@ -26,9 +26,11 @@ pub fn show(
             // Выводим формат, число дорожек и клипов из модели.
             format!(
                 // Шаблон левой подписи статуса.
-                "1080p30   Tracks: {}   Clips: {}",
+                "{}   Tracks: {}   Clips: {}",
+                // Подпись формата берём из настроек документа, например «1920×1080 30fps».
+                project.settings().label(),
                 // Подставляем число дорожек проекта.
-                project.tracks.len(),
+                project.tracks().len(),
                 // Подставляем общее число клипов.
                 project.clip_count(),
             ),
@@ -36,7 +38,11 @@ pub fn show(
         // Показываем последний отклик команды, иначе время сохранения.
         let center = state.last_notice.clone().unwrap_or_else(|| {
             // Запасной текст, когда команд ещё не было.
-            format!("Saved - {}", format_timecode(state.player.playhead_secs))
+            format!(
+                "Saved - {}",
+                // Плейхед в документе хранится точным типом Time; считаем его через кадр.
+                format_timecode(state.player.playhead, project.settings().frame_rate())
+            )
         });
         row.colored_label(config.theme.text_secondary, center);
         // Прижимаем правую группу к краю.

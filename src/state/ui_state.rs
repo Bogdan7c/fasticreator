@@ -3,9 +3,12 @@
 
 // Импортируем подсостояния зон окна.
 use super::{
-    inspector::InspectorState, library::LibraryState, player::PlayerState,
-    timeline::TimelineState,
+    inspector::InspectorState, library::LibraryState, player::PlayerState, timeline::TimelineState,
 };
+// Импортируем устойчивый идентификатор клипа.
+use crate::model::ids::ClipId;
+// Импортируем точное время документа.
+use crate::model::time::Time;
 
 // Корневое состояние интерфейса.
 #[derive(Debug, Clone, Default)]
@@ -19,8 +22,8 @@ pub struct UiState {
     pub timeline: TimelineState,
     // Состояние плеера и превью.
     pub player: PlayerState,
-    // Выделенный клип как пара (дорожка, клип), может отсутствовать.
-    pub selected_clip: Option<(usize, usize)>,
+    // Выделенный клип по устойчивому идентификатору документа.
+    pub selected_clip: Option<ClipId>,
     // Название проекта из верхнего бара.
     pub project_name: String,
     // Последнее объяснение команды монтажа для видимого UI-отклика.
@@ -38,10 +41,10 @@ impl UiState {
         // Возвращаем согласованное состояние интерфейса.
         state
     }
-    // Выделить клип по индексам дорожки и клипа.
-    pub fn select_clip(&mut self, track: usize, clip: usize) {
-        // Запоминаем пару индексов как выделение.
-        self.selected_clip = Some((track, clip));
+    // Выделить клип по устойчивому идентификатору документа.
+    pub fn select_clip(&mut self, clip_id: ClipId) {
+        // Запоминаем идентификатор клипа как выделение.
+        self.selected_clip = Some(clip_id);
     }
     // Снять выделение с клипа.
     pub fn clear_selection(&mut self) {
@@ -49,9 +52,9 @@ impl UiState {
         self.selected_clip = None;
     }
     // Проверить, выделен ли конкретный клип.
-    pub fn is_clip_selected(&self, track: usize, clip: usize) -> bool {
-        // Сравниваем с хранимой парой индексов.
-        self.selected_clip == Some((track, clip))
+    pub fn is_clip_selected(&self, clip_id: ClipId) -> bool {
+        // Сравниваем с хранимым идентификатором.
+        self.selected_clip == Some(clip_id)
     }
     // Сохранить короткое понятное сообщение после успешной или отклонённой команды.
     pub fn notify(&mut self, text: impl Into<String>) {
@@ -59,7 +62,7 @@ impl UiState {
         self.last_notice = Some(text.into());
     }
     // Продвинуть плейхед плеера и вернуть необходимость перерисовки.
-    pub fn tick_playback(&mut self, instant_secs: f64, duration: f64) -> bool {
+    pub fn tick_playback(&mut self, instant_secs: f64, duration: Time) -> bool {
         // Делегируем тик подсостоянию плеера.
         self.player.tick(instant_secs, duration)
     }
@@ -74,6 +77,8 @@ impl UiState {
 #[cfg(test)]
 // Модуль тестов собирается только для cargo test.
 mod tests {
+    // Импортируем счётчик идентификаторов документа.
+    use crate::model::ids::IdAllocator;
     // Импортируем всё из родительского модуля состояния.
     use super::*;
     // Проверяем выделение и снятие выделения клипа.
@@ -82,14 +87,27 @@ mod tests {
     fn clip_selection_works() {
         // Создаём состояние по умолчанию.
         let mut state = UiState::default();
-        // Выделяем клип 1 на дорожке 2.
-        state.select_clip(2, 1);
+        // Заводим счётчик идентификаторов документа.
+        let mut ids = IdAllocator::default();
+        // Выдаём два разных идентификатора клипов.
+        let first = ids.clip();
+        let second = ids.clip();
+        // Выделяем первый клип.
+        state.select_clip(first);
         // Утверждаем, что метод проверки видит выделение.
-        assert!(state.is_clip_selected(2, 1));
+        assert!(state.is_clip_selected(first));
+        // Утверждаем, что второй клип выделением не является.
+        assert!(!state.is_clip_selected(second));
+        // Переключаем выделение на второй клип по идентификатору.
+        state.select_clip(second);
+        // Утверждаем, что выделение переехало на второй клип.
+        assert!(state.is_clip_selected(second));
+        // Утверждаем, что первый клип больше не выделен.
+        assert!(!state.is_clip_selected(first));
         // Снимаем выделение.
         state.clear_selection();
         // Утверждаем, что выделение пропало.
-        assert!(!state.is_clip_selected(2, 1));
+        assert!(!state.is_clip_selected(first));
     }
     // Проверяем, что имя проекта переживает создание состояния.
     #[test]

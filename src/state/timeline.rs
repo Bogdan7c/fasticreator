@@ -1,6 +1,8 @@
 //! Состояние таймлайна: инструмент, зум, флаги режимов и маркеры линейки.
 //! Типы инструментов таймлайна живут здесь, рядом со своим состоянием.
 
+// Импортируем точное время документа.
+use crate::model::time::Time;
 // Инструмент, которым пользователь действует на клипах таймлайна.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 // Перечисляем инструменты нейтральными именами.
@@ -28,7 +30,7 @@ pub struct TimelineState {
     // Ось предпросмотра на таймлайне.
     pub preview_axis: bool,
     // Маркеры, явно созданные пользователем на линейке.
-    pub markers_secs: Vec<f64>,
+    pub markers: Vec<Time>,
 }
 
 // Реализация начального состояния таймлайна.
@@ -39,7 +41,7 @@ impl Default for TimelineState {
         Self {
             // Стартуем с безопасного инструмента выбора.
             tool: TimelineTool::Select,
-            // Зум таймлайна показывает около девяти минут на ширине окна.
+            // Зум по умолчанию: два пикселя на секунду; геометрию переделает шаг 09.
             pixels_per_second: 2.0,
             // Магнит активен по умолчанию, как в desktop-редакторах.
             snapping: true,
@@ -50,7 +52,7 @@ impl Default for TimelineState {
             // Ось предпросмотра включена.
             preview_axis: true,
             // Маркеров в новом проекте нет.
-            markers_secs: Vec::new(),
+            markers: Vec::new(),
         }
     }
 }
@@ -73,9 +75,17 @@ impl TimelineState {
         self.pixels_per_second = (self.pixels_per_second / 1.2).max(0.5);
     }
     // Вписать весь проект в доступную ширину дорожек.
-    pub fn fit(&mut self, width: f32, duration: f64) {
+    pub fn fit(&mut self, width: f32, duration: Time) {
+        // Отрицательную длительность считаем нулевой, защищая деление.
+        let duration = if duration.is_negative() {
+            Time::ZERO
+        } else {
+            duration
+        };
+        // Переводим длительность в секунды только для пиксельной геометрии.
+        let duration_secs = duration.as_secs_f64().max(0.1);
         // Делим ширину на длительность для масштаба.
-        let scale = (width / duration.max(0.1) as f32).clamp(0.5, 16.0);
+        let scale = (width / duration_secs as f32).clamp(0.5, 16.0);
         // Записываем масштаб с теми же пределами, что у зума.
         self.pixels_per_second = scale;
     }
@@ -99,21 +109,22 @@ impl TimelineState {
         // Инвертируем флаг оси.
         self.preview_axis = !self.preview_axis;
     }
-    // Создать уникальный маркер на текущей позиции плейхеда.
-    pub fn add_marker(&mut self, playhead_secs: f64) {
+    // Создать уникальный маркер по времени документа с допуском одного кадра.
+    pub fn add_marker(&mut self, position: Time, frame_duration: Time) {
         // Не плодим идентичные маркеры при повторном клике.
-        if self.marker_exists(playhead_secs) {
+        if self.marker_exists(position, frame_duration) {
             return;
         }
         // Сохраняем позицию маркера для отрисовки на линейке.
-        self.markers_secs.push(playhead_secs);
+        self.markers.push(position);
     }
-    // Проверить, есть ли маркер в пределах одного кадра от переданной позиции.
-    fn marker_exists(&self, position_secs: f64) -> bool {
-        // Ищем маркер в пределах одного кадра при частоте 30 fps.
-        self.markers_secs
-            .iter()
-            .any(|marker| (marker - position_secs).abs() < 1.0 / 30.0)
+    // Проверить, есть ли маркер в пределах допуска от переданной позиции.
+    fn marker_exists(&self, position: Time, frame_duration: Time) -> bool {
+        // Сравниваем позиции в тиках документа без потери точности.
+        self.markers.iter().any(|marker| {
+            // Сравниваем разницу тиков с допуском в тиках одного кадра.
+            (marker.ticks() - position.ticks()).abs() < frame_duration.ticks()
+        })
     }
 }
 
@@ -121,8 +132,9 @@ impl TimelineState {
 #[cfg(test)]
 // Модуль тестов собирается только для cargo test.
 mod tests {
-    // Импортируем всё из родительского модуля таймлайна.
     use super::*;
+    use crate::model::rational::Rational;
+    use crate::model::settings::FrameRate;
     // Проверяем границы зума таймлайна.
     #[test]
     // Тест пределов приближения.
@@ -151,20 +163,66 @@ mod tests {
         // Создаём состояние по умолчанию.
         let mut state = TimelineState::default();
         // Вписываем девятиминутный рабочий диапазон в 1200 пикселей.
-        state.fit(1200.0, 540.0);
+        state.fit(1200.0, Time::try_from_secs_f64(540.0).unwrap());
         // Утверждаем масштаб около двух пикселей на секунду.
         assert!((state.pixels_per_second - 1200.0 / 540.0).abs() < f32::EPSILON);
     }
-    // Проверяем уникальность повторного маркера на той же позиции.
+    // Проверяем уникальность повторного маркера на той же позиции при разных частотах кадров.
     #[test]
     // Тест дедупликации маркеров.
     fn duplicate_markers_are_ignored() {
         // Создаём состояние по умолчанию.
         let mut state = TimelineState::default();
-        // Дважды ставим маркер на одну позицию.
-        state.add_marker(12.0);
-        state.add_marker(12.0);
-        // Утверждаем, что сохранился только один.
-        assert_eq!(state.markers_secs.len(), 1);
+        // Берём частоту 30 кадров в секунду.
+        let fast = FrameRate::whole(30).unwrap();
+        // Берём позицию ровно на границе кадра 12 секунд.
+        let position = Time::try_from_secs_f64(12.0).unwrap();
+        // Дважды ставим маркер на ту же позицию при 30 fps.
+        state.add_marker(position, fast.frame_duration());
+        // Второй раз сдвигаемся лишь на четверть кадра — это дедуплицируется.
+        state.add_marker(
+            position
+                .checked_add(
+                    fast.frame_duration()
+                        .multiplied(Rational::new(1, 4).unwrap())
+                        .unwrap(),
+                )
+                .unwrap(),
+            fast.frame_duration(),
+        );
+        // Утверждаем, что сохранился только один маркер при 30 fps.
+        assert_eq!(state.markers.len(), 1);
+        // Берём частоту 60 кадров в секунду с вдвое меньшим допуском.
+        let slow = FrameRate::whole(60).unwrap();
+        // Создаём свежее состояние, чтобы не спорить с оставшимся маркером.
+        let mut state = TimelineState::default();
+        // Ставим первый маркер при 60 fps.
+        state.add_marker(position, slow.frame_duration());
+        // Шаг четверть кадра при 60 fps меньше допуска 1/60, но больше половины допуска 1/30.
+        state.add_marker(
+            position
+                .checked_add(
+                    slow.frame_duration()
+                        .multiplied(Rational::new(1, 4).unwrap())
+                        .unwrap(),
+                )
+                .unwrap(),
+            slow.frame_duration(),
+        );
+        // Утверждаем, что допуск зависит от переданного кадра, а не от зашитой 1/30.
+        assert_eq!(state.markers.len(), 1);
+        // Ставим второй маркер на расстоянии трёх кадров 60 fps.
+        state.add_marker(
+            position
+                .checked_add(
+                    slow.frame_duration()
+                        .multiplied(Rational::whole(3))
+                        .unwrap(),
+                )
+                .unwrap(),
+            slow.frame_duration(),
+        );
+        // Утверждаем, что заметно разные позиции сохраняются обе.
+        assert_eq!(state.markers.len(), 2);
     }
 }

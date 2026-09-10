@@ -24,6 +24,10 @@ use crate::state::{UiState, format_timecode_short};
 use crate::state::timeline::TimelineTool;
 // Импортируем типы дорожек, дорожку и проект.
 use crate::model::project::{Track, Project, TrackKind};
+// Импортируем устойчивые идентификаторы: команды таймлайна адресуют объекты значениями.
+use crate::model::ids::{ClipId, TrackId};
+// Импортируем точное время и размер тика: время документа живёт в тиках, а не в пикселях.
+use crate::model::time::{TICKS_PER_SECOND, Time};
 use crate::widgets::control::{ControlState, ControlStyle, InteractionPhase, Selection};
 // Импортируем рисованные значки таймлайна.
 use crate::widgets::timeline_icons::{
@@ -51,15 +55,54 @@ fn error_text(
 ) -> &'static str {
     // Не сливаем разные ошибки в общий ложный успех.
     match error {
-        // Индекс дорожки устарел после изменения проекта.
+        // Идентификатор дорожки устарел после изменения проекта.
         crate::model::project::ClipOpError::TrackNotFound => "The track no longer exists.",
-        // Индекс клипа устарел после изменения проекта.
+        // Идентификатор клипа устарел после изменения проекта.
         crate::model::project::ClipOpError::ClipNotFound => "The selected clip no longer exists.",
         // Пользователь пытается менять явно заблокированную дорожку.
         crate::model::project::ClipOpError::TrackLocked => "Unlock the track before editing it.",
+        // Клип ссылается на источник, которого нет в документе.
+        crate::model::project::ClipOpError::MediaSourceNotFound => "The media source is missing.",
+        // Клип забирает из источника больше, чем в нём есть.
+        crate::model::project::ClipOpError::SourceRangeExceedsMedia => {
+            "The clip asks for more material than the source has."
+        }
+        // Точка входа в источник отрицательная.
+        crate::model::project::ClipOpError::NegativeSourceStart => {
+            "The source start cannot be negative."
+        }
         // Плейхед находится за пределами выбранного клипа.
         crate::model::project::ClipOpError::SplitPointOutsideClip => "Move the playhead inside the clip before splitting.",
     }
+}
+
+// Переводим длительность в ширину полосы таймлайна.
+// Это единственное место, где время документа становится пикселями экрана.
+fn duration_to_width(
+    // Длительность или позиция документа.
+    time: Time,
+    // Текущий зум таймлайна в пикселях на секунду.
+    pixels_per_second: f32,
+) -> f32 {
+    // Секунды здесь нужны только для геометрии: документ хранит тики.
+    time.as_secs_f64() as f32 * pixels_per_second
+}
+
+// Переводим целую секунду линейки в точное время документа.
+fn whole_second(second: i64) -> Time {
+    // Умножаем номер секунды на размер секунды в тиках.
+    Time::from_ticks(second * TICKS_PER_SECOND)
+}
+
+// Считаем паузу между курсором отрисовки и началом клипа.
+fn gap_between(
+    // Конец предыдущего клипа на таймлайне.
+    cursor: Time,
+    // Начало следующего клипа.
+    start: Time,
+) -> Time {
+    // Перекрытие клипов не даёт отрицательной паузы: она не может быть меньше нуля.
+    Time::from_ticks((start.ticks() - cursor.ticks()).max(0))
 }
 
 // Удаляем выбранный клип только по прямой команде с toolbar.
@@ -68,15 +111,15 @@ fn delete_selected_clip(
     project: &mut Project,
 ) {
     // Без выбора нет цели удаления, поэтому объясняем отказ вместо тихого no-op.
-    let Some((track_index, clip_index)) = state.selected_clip
+    let Some(clip_id) = state.selected_clip
     else {
         state.notify("Select a clip before deleting it.");
         return;
     };
     // Делегируем изменение модели проекту, который владеет клипами.
-    match project.delete_clip(track_index, clip_index)
+    match project.delete_clip(clip_id)
     {
-        // После удаления больше не оставляем UI с висячим индексом.
+        // После удаления больше не оставляем UI с висячим идентификатором.
         Ok(_) => {
             state.clear_selection();
             state.notify("Clip deleted.");
@@ -90,15 +133,14 @@ fn delete_selected_clip(
 fn split_selected_clip(
     state: &mut UiState,
     project: &mut Project,
-    track_index: usize,
-    clip_index: usize,
+    clip_id: ClipId,
 ) {
     // Передаём плейхед вместе с идентификатором клипа явной команде модели.
-    match project.split_clip(track_index, clip_index, state.player.playhead_secs)
+    match project.split_clip(clip_id, state.player.playhead)
     {
         // Выделяем созданную часть, чтобы следующая команда была предсказуемой.
-        Ok(right_index) => {
-            state.select_clip(track_index, right_index);
+        Ok(right_id) => {
+            state.select_clip(right_id);
             state.notify("Clip split at the playhead.");
         }
         // Любую доменную ошибку делаем видимой в интерфейсе.
@@ -110,29 +152,29 @@ fn split_selected_clip(
 fn apply_track_action(
     state: &mut UiState,
     project: &mut Project,
-    track_index: usize,
+    track_id: TrackId,
     action: TrackAction,
 ) {
     // Выбираем intent-method модели, соответствующий нажатой иконке.
     let result = match action {
         // Глаз меняет только видимость дорожки.
         TrackAction::Visibility => {
-            project.toggle_track_visibility(track_index)
+            project.toggle_track_visibility(track_id)
         }
         // Замок меняет только защиту от редактирования клипов.
         TrackAction::Lock => {
-            project.toggle_track_lock(track_index)
+            project.toggle_track_lock(track_id)
         }
         // Динамик меняет только приглушение аудиодорожки.
         TrackAction::Mute => {
-            project.toggle_track_mute(track_index)
+            project.toggle_track_mute(track_id)
         }
     };
     // Подтверждаем успех или показываем точную ошибку пользователю.
     match result {
         // Сообщаем, что действие действительно сохранено моделью.
         Ok(()) => state.notify("Track setting updated."),
-        // Не игнорируем ошибку с устаревшим индексом или состоянием дорожки.
+        // Не игнорируем ошибку с устаревшим идентификатором или состоянием дорожки.
         Err(error) => state.notify(error_text(error)),
     }
 }
@@ -242,6 +284,12 @@ pub fn show(
 ) {
     // Запоминаем высоту тулбара из конфига вместо хардкода.
     let toolbar_height = config.layout.timeline_toolbar_height;
+    // Длительность последовательности нужна тулбару, линейке, плейхеду и seek.
+    let content_duration = project.content_duration();
+    // Кадровая сетка проекта задаёт допуск совпадения маркеров.
+    let frame_duration = project.settings().frame_rate().frame_duration();
+    // Соотношение сторон кадра проекта нужно кадрам плёнки на клипах.
+    let frame_aspect = project.settings().frame_size().aspect_ratio();
     // Рисуем тулбар таймлайна фиксированной высоты.
     ui.allocate_ui_with_layout(
         // Резервируем полную ширину и высоту тулбара.
@@ -303,7 +351,13 @@ pub fn show(
                 Selection::Normal,
                 config,
             ) {
-                state.timeline.add_marker(state.player.playhead_secs);
+                // Маркер ставится по точному времени плейхеда.
+                state.timeline.add_marker(
+                    // Позиция маркера — текущий плейхед.
+                    state.player.playhead,
+                    // Допуск совпадения равен одному кадру проекта.
+                    frame_duration,
+                );
             }
             let _ = toolbar_button(row, TimelineIconKind::Freeze, "Freeze", Selection::Normal, config);
             let _ = toolbar_button(row, TimelineIconKind::Reverse, "Reverse", Selection::Normal, config);
@@ -362,9 +416,10 @@ pub fn show(
                         Selection::Normal,
                         config,
                     ) {
+                        // Вписываем длительность содержимого проекта, а не хранимый размер линейки.
                         state.timeline.fit(
                             right.available_width().max(400.0),
-                            project.duration_secs,
+                            project.content_duration(),
                         );
                     }
                     if toolbar_button(
@@ -416,12 +471,12 @@ pub fn show(
     );
     // Показываем результат команды, чтобы ошибки не пропадали молча.
     ui.add_space(1.0);
-    // Считаем ширину области клипов по длительности и зуму.
-    let clips_width = project.duration_secs as f32 * state.timeline.pixels_per_second;
+    // Считаем ширину области клипов по длительности содержимого и зуму.
+    let clips_width = duration_to_width(content_duration, state.timeline.pixels_per_second);
     // Запоминаем действие над дорожкой до конца immutable-отрисовки проекта.
-    let mut track_action: Option<(usize, TrackAction)> = None;
+    let mut track_action: Option<(TrackId, TrackAction)> = None;
     // Запоминаем разрез до конца immutable-отрисовки проекта.
-    let mut split_clip: Option<(usize, usize)> = None;
+    let mut split_clip: Option<ClipId> = None;
     // Рисуем линейку и дорожки в одном двойном скролле для синхронности.
     eframe::egui::ScrollArea::both()
         // Даём скроллу свой id, чтобы не делил состояние с библиотекой.
@@ -441,7 +496,7 @@ pub fn show(
                     // Рисуем короткое время плейхеда.
                         |cell| {
                             // Выводим время форматом мм:сс.
-                            cell.label(format_timecode_short(state.player.playhead_secs));
+                            cell.label(format_timecode_short(state.player.playhead));
                         },
                 );
                 // Резервируем область линейки с кликом для перемещения плейхеда.
@@ -464,7 +519,8 @@ pub fn show(
                 let last_second = (((visible.right() - rect.left())
                     / state.timeline.pixels_per_second)
                     .ceil() as i64)
-                    .min(project.duration_secs as i64);
+                    // Линейка не заходит дальше конца содержимого проекта.
+                    .min(content_duration.as_secs_f64() as i64);
                 // Рисуем минутные подписи и короткие десятки секунд без наложения текста.
                 for second in first_second..=last_second.max(first_second) {
                     // Считаем горизонталь метки от начала области.
@@ -485,7 +541,7 @@ pub fn show(
                             // Якорим текст по левому верху.
                             Align2::LEFT_TOP,
                             // Форматируем подпись короткой строкой.
-                            format_timecode_short(second as f64),
+                            format_timecode_short(whole_second(second)),
                             // Шрифт 10 пунктов.
                             FontId::proportional(10.0),
                             // Приглушённый цвет меток.
@@ -502,9 +558,10 @@ pub fn show(
                     }
                 }
                 // Рисуем созданные пользователем маркеры поверх обычных рисок линейки.
-                for marker_secs in &state.timeline.markers_secs {
+                for marker in &state.timeline.markers {
                     // Переводим время маркера в горизонтальную координату линейки.
-                    let x = rect.left() + *marker_secs as f32 * state.timeline.pixels_per_second;
+                    let x = rect.left()
+                        + duration_to_width(*marker, state.timeline.pixels_per_second);
                     // Маркер выделяется короткой циановой линией.
                     painter.line_segment(
                         [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
@@ -515,20 +572,21 @@ pub fn show(
                 if response.clicked() {
                     // Читаем позицию последнего клика мыши.
                     if let Some(pos) = ruler.pointer_interact_pos() {
-                        // Переводим пиксели в секунды от начала области.
+                        // Переводим пиксели в секунды: экран снова становится временем только здесь.
                         let seconds =
-                            (pos.x - rect.left()) / state.timeline.pixels_per_second;
-                        // Устанавливаем плейхед с границами проекта.
-                        state
-                            .player
-                            .set_playhead(seconds as f64, project.duration_secs);
+                            ((pos.x - rect.left()) / state.timeline.pixels_per_second) as f64;
+                        // Переводим секунды в точное время документа без догадок.
+                        if let Ok(position) = Time::try_from_secs_f64(seconds) {
+                            // Устанавливаем плейхед с границами длительности последовательности.
+                            state.player.set_playhead(position, content_duration);
+                        }
                     }
                 }
             });
             // Создаём свободную область между линейкой и клипами, как у референса.
             let body_top = body.cursor().min.y;
-            // Перебираем дорожки с индексами для выделения.
-            for (track_index, track) in project.tracks.iter().enumerate() {
+            // Перебираем дорожки документа: команды адресуются их идентификаторами.
+            for track in project.tracks() {
                 // Выбираем высоту по типу дорожки.
                 let height = track_height(track, config);
                 // Рисуем одну строку дорожки горизонтально.
@@ -542,7 +600,7 @@ pub fn show(
                         // Рисуем имя, кнопки и подпись заголовка.
                         |title| {
                             title.spacing_mut().item_spacing.y = 0.0;
-                            let kind_icon = match track.kind {
+                            let kind_icon = match track.kind() {
                                 TrackKind::Video => TimelineIconKind::Film,
                                 TrackKind::Text => TimelineIconKind::Transcript,
                                 TrackKind::Audio => TimelineIconKind::Volume,
@@ -553,40 +611,40 @@ pub fn show(
                                     row,
                                     kind_icon,
                                     Selection::Normal,
-                                    track.name.as_str(),
+                                    track.name(),
                                     config,
                                 );
                                 if header_button(
                                     row,
                                     TimelineIconKind::Lock,
-                                    Selection::of(track.locked),
+                                    Selection::of(track.locked()),
                                     "Lock / unlock track",
                                     config,
                                 ) {
                                     track_action =
-                                        Some((track_index, TrackAction::Lock));
+                                        Some((track.id(), TrackAction::Lock));
                                 }
                                 if header_button(
                                     row,
                                     TimelineIconKind::Eye,
-                                    Selection::of(track.visible),
+                                    Selection::of(track.visible()),
                                     "Show / hide track",
                                     config,
                                 ) {
                                     track_action =
-                                        Some((track_index, TrackAction::Visibility));
+                                        Some((track.id(), TrackAction::Visibility));
                                 }
-                                if track.kind == TrackKind::Audio
+                                if track.kind() == TrackKind::Audio
                                     && header_button(
                                         row,
                                         TimelineIconKind::Volume,
-                                        Selection::of(!track.muted),
+                                        Selection::of(!track.muted()),
                                         "Mute / unmute track",
                                         config,
                                     )
                                 {
                                     track_action =
-                                        Some((track_index, TrackAction::Mute));
+                                        Some((track.id(), TrackAction::Mute));
                                 }
                                 let _ = header_button(
                                     row,
@@ -596,7 +654,7 @@ pub fn show(
                                     config,
                                 );
                             });
-                            if track.kind == TrackKind::Video {
+                            if track.kind() == TrackKind::Video {
                                 title.colored_label(
                                     config.theme.text_secondary,
                                     "Cover",
@@ -607,20 +665,27 @@ pub fn show(
                     // Рисуем клипы дорожки с отступами по времени.
                     row.horizontal(|row| {
                         // Ведём курсор времени от нуля дорожки.
-                        let mut cursor_secs = 0.0;
-                        // Перебираем клипы с индексами для выделения.
-                        for (clip_index, clip) in track.clips.iter().enumerate() {
+                        let mut cursor = Time::ZERO;
+                        // Перебираем клипы дорожки: выделение и команды идут по идентификатору.
+                        for clip in track.clips() {
                             // Считаем паузу перед клипом в пикселях.
-                            let gap = ((clip.start_secs - cursor_secs).max(0.0) as f32)
-                                * state.timeline.pixels_per_second;
+                            let gap = duration_to_width(
+                                // Пауза считается по точному времени, а не по индексам.
+                                gap_between(cursor, clip.start()),
+                                // Зум таймлайна переводит время в пиксели.
+                                state.timeline.pixels_per_second,
+                            );
                             // Добавляем пустое место паузы.
                             row.add_space(gap);
                             // Считаем ширину клипа по длительности и зуму.
-                            let width = clip.duration_secs as f32
-                                * state.timeline.pixels_per_second;
-                            // Проверяем выделение через метод состояния.
-                            let selection =
-                                Selection::of(state.is_clip_selected(track_index, clip_index));
+                            let width = duration_to_width(
+                                // Длительность клипа приходит из документа.
+                                clip.duration(),
+                                // Зум таймлайна переводит время в пиксели.
+                                state.timeline.pixels_per_second,
+                            );
+                            // Проверяем выделение по устойчивому идентификатору клипа.
+                            let selection = Selection::of(state.is_clip_selected(clip.id()));
                             // Рисуем плашку клипа пакетом параметров.
                             let response = clip_chip(
                                 row,
@@ -628,17 +693,19 @@ pub fn show(
                                     // Передаём данные клипа.
                                     clip,
                                     // Передаём тип дорожки.
-                                    kind: track.kind,
+                                    kind: track.kind(),
                                     // Передаём ширину по зуму.
                                     width,
                                     // Передаём высоту за вычетом отступов.
                                     height: height - 8.0,
                                     // Передаём заливку по типу дорожки.
-                                    fill: clip_color(track.kind, config),
+                                    fill: clip_color(track.kind(), config),
                                     // Передаём отметку выделения.
                                     selection,
-                                    // Передаём номер для сдвига кадров.
-                                    offset: clip_index,
+                                    // Сдвиг силуэтов кадров идёт от идентификатора, а не от позиции.
+                                    offset: clip.id().value() as usize,
+                                    // Кадры плёнки повторяют соотношение сторон кадра проекта.
+                                    frame_aspect,
                                     // Передаём конфиг для рамки.
                                     config,
                                 },
@@ -648,7 +715,7 @@ pub fn show(
                                 // Разрез требует второго явного действия: клик по конкретному клипу.
                                 if state.timeline.tool == TimelineTool::Split {
                                     // Откладываем изменение модели до завершения прохода отрисовки.
-                                    split_clip = Some((track_index, clip_index));
+                                    split_clip = Some(clip.id());
                                     // После команды возвращаем безопасный инструмент выбора.
                                     state.timeline.select_tool(TimelineTool::Select);
                                     // Не переключаем выделение тем же кликом-разрезом.
@@ -659,16 +726,16 @@ pub fn show(
                                     // Убираем выделение осмысленным методом.
                                     state.clear_selection();
                                 } else {
-                                    // Запоминаем выделение в состоянии.
-                                    state.select_clip(track_index, clip_index);
+                                    // Запоминаем выделение по идентификатору клипа.
+                                    state.select_clip(clip.id());
                                 }
                             }
                             // Двигаем курсор времени к концу клипа.
-                            cursor_secs = clip.end_secs();
+                            cursor = clip.end();
                         }
                         // Добиваем строку до полной ширины области.
                         let remainder = (clips_width
-                            - cursor_secs as f32 * state.timeline.pixels_per_second)
+                            - duration_to_width(cursor, state.timeline.pixels_per_second))
                             .max(0.0);
                         // Добавляем пустое место до конца области.
                         row.add_space(remainder);
@@ -684,7 +751,7 @@ pub fn show(
             let x = body.cursor().min.x
                 + config.layout.track_header_width
                 + gap
-                + state.player.playhead_secs as f32 * state.timeline.pixels_per_second;
+                + duration_to_width(state.player.playhead, state.timeline.pixels_per_second);
             // Достаём рисовальщик текущего слоя.
             let painter = body.painter();
             // Рисуем белую линию плейхеда через линейку и дорожки.
@@ -705,22 +772,21 @@ pub fn show(
             let _ = body_top;
         });
     // Выполняем отложенную команду дорожки через model boundary после отрисовки.
-    if let Some((track_index, action)) = track_action {
+    if let Some((track_id, action)) = track_action {
         apply_track_action(
             state,
             project,
-            track_index,
+            track_id,
             action,
         );
     }
     // Выполняем разрез только после завершения всех immutable-заимствований дорожек.
-    if let Some((track_index, clip_index)) = split_clip
+    if let Some(clip_id) = split_clip
     {
         split_selected_clip(
             state,
             project,
-            track_index,
-            clip_index,
+            clip_id,
         );
     }
 }
