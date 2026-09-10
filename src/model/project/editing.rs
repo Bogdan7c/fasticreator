@@ -77,7 +77,8 @@ impl Clip {
 // Реализация правок дорожки: список клипов держится в порядке времени.
 impl Track {
     // Вставляем клип, сохраняя порядок дорожки по времени.
-    fn insert_clip(&mut self, clip: Clip) {
+    // Сборка документа из файла пользуется тем же правилом порядка.
+    pub(super) fn insert_clip(&mut self, clip: Clip) {
         // Ищем первый клип, который начинается позже нового.
         let later = self
             .clips
@@ -535,7 +536,8 @@ impl Project {
     }
 
     // Определяем вид материала клипа: у текста материала нет.
-    fn media_kind_of(&self, clip: &Clip) -> Result<Option<MediaKind>, ClipOpError> {
+    // Проверка открыта подмодулю сборки документа: файл проекта проходит те же правила.
+    pub(super) fn media_kind_of(&self, clip: &Clip) -> Result<Option<MediaKind>, ClipOpError> {
         // Текстовый клип не ссылается на источник.
         let Some(source_id) = clip.media_source() else {
             return Ok(None);
@@ -549,7 +551,8 @@ impl Project {
     }
 
     // Проверяем содержимое клипа до вставки в документ.
-    fn validate_clip_content(&self, clip: &Clip) -> Result<(), ClipOpError> {
+    // Тот же свод правил применяется к клипам, прочитанным из файла проекта.
+    pub(super) fn validate_clip_content(&self, clip: &Clip) -> Result<(), ClipOpError> {
         // Отрицательная точка входа не описывает материал.
         if clip.source_start().is_negative() {
             return Err(ClipOpError::NegativeSourceStart);
@@ -584,7 +587,7 @@ impl Project {
     }
 
     // Находим место маркера в порядке времени.
-    fn marker_position(&self, at: Time) -> usize {
+    pub(super) fn marker_position(&self, at: Time) -> usize {
         // Встаём перед первым маркером, который стоит позже нового.
         self.markers
             .iter()
@@ -594,7 +597,7 @@ impl Project {
     }
 
     // Проверяем, занят ли кадр проекта другим маркером.
-    fn marker_frame_taken(&self, at: Time, except: Option<MarkerId>) -> bool {
+    pub(super) fn marker_frame_taken(&self, at: Time, except: Option<MarkerId>) -> bool {
         // Допуск совпадения равен одному кадру проекта: ближе маркеры неразличимы.
         let frame_duration = self.settings.frame_rate().frame_duration();
         // Ищем маркер в том же кадре, пропуская сам сдвигаемый маркер.
@@ -670,7 +673,8 @@ fn trimmed_geometry(
 
 // Проверяем, принимает ли дорожка материал этого вида.
 // Текст живёт только на текстовых дорожках, видео и звук — на своих.
-fn track_accepts_media_kind(track: TrackKind, media: Option<MediaKind>) -> bool {
+// Правило общее для команд монтажа и сборки документа из файла.
+pub(super) fn track_accepts_media_kind(track: TrackKind, media: Option<MediaKind>) -> bool {
     // Сопоставляем вид дорожки виду материала.
     match (track, media) {
         // Видеодорожка принимает видеоматериал.

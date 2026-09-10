@@ -1,0 +1,699 @@
+//! Тесты работы с файлом проекта на уровне приложения.
+//! Тесты идут путём пользователя: пункт меню → поток файла → фоновая запись → документ.
+//! Системный диалог выбора файла не открывается: путь подставляет подставной выбор,
+//! а сам диалог остаётся ручной проверкой в настоящем окне.
+
+// Импортируем работу с файлами: тесты проверяют, что запись действительно произошла.
+use std::fs;
+// Импортируем путь файла проекта.
+use std::path::PathBuf;
+// Импортируем счётчик: подставной выбор файла отвечает по-разному на первый и второй вопрос.
+use std::sync::atomic::{AtomicUsize, Ordering};
+// Импортируем системное время: подставная запись сообщает своё время.
+use std::time::{Duration, SystemTime};
+
+// Импортируем egui-типы: кадр рисуется без окна, а закрытие окна приходит событием.
+use eframe::egui::{Context, ViewportCommand, ViewportEvent, ViewportId};
+
+// Импортируем всё из родительского модуля приложения.
+use super::*;
+// Импортируем подставной выбор файла: системный диалог в тестах не открывается.
+use crate::app::picker::FilePicker;
+// Импортируем поток работы с файлом и его решения.
+use crate::app::save_flow::{PendingIntent, SaveFlow};
+// Импортируем команду монтажа: правка документа идёт тем же путём, что и из панели.
+use crate::editor::EditorCommand;
+// Импортируем состояние сохранности: тесты проверяют его словами пользователя.
+use crate::editor::SaveState;
+// Импортируем точное время для маркера правки.
+use crate::model::time::Time;
+// Импортируем настоящую запись, чтение файла и исполнителя записи.
+use crate::project_file::{AtomicProjectWriter, ProjectWriter, load_document};
+// Импортируем общие средства тестов: временный каталог, подставные записи и документ с путём.
+use crate::test_support::{FakeWriter, FlakyWriter, TempDir, project_with_asset_path};
+
+// Импортируем помощники кадра: они уже умеют рисовать кадр без окна и нажимать на контролы.
+use super::tests::{raw_input, run_frame, run_frame_output, run_headless_click, text_center};
+
+// Сколько раз тест ждёт ответа фоновой записи: шаг ожидания — миллисекунда.
+const SAVE_WAIT_STEPS: usize = 2_000;
+
+// Подставной выбор файла: тест заранее решает, какой путь вернёт диалог.
+struct ScriptedPicker {
+    // Путь, который вернёт выбор существующего проекта.
+    open: Option<PathBuf>,
+    // Путь, который вернёт выбор места сохранения.
+    save: Option<PathBuf>,
+    // Сколько раз спрашивали путь сохранения.
+    save_calls: AtomicUsize,
+}
+
+// Реализация подставного выбора файла.
+impl FilePicker for ScriptedPicker {
+    // Отдаём заранее заданный путь открытия.
+    fn pick_project_to_open(&self) -> Option<PathBuf> {
+        // `None` означает отказ пользователя от выбора файла.
+        self.open.clone()
+    }
+
+    // Отдаём заранее заданный путь сохранения только в первый раз.
+    fn pick_project_to_save(&self, _suggested_name: &str) -> Option<PathBuf> {
+        // Повторный вопрос о пути означает ошибку: у проекта уже есть файл.
+        if self.save_calls.fetch_add(1, Ordering::Relaxed) == 0 {
+            // Первый вопрос получает заранее заданный путь.
+            return self.save.clone();
+        }
+        // Дальше подставной пользователь отказывается выбирать файл.
+        None
+    }
+}
+
+// Собираем приложение с подставным выбором файла и заданным исполнителем записи.
+fn app_with_files(
+    // Путь, который вернёт выбор открытия.
+    open: Option<PathBuf>,
+    // Путь, который вернёт выбор сохранения.
+    save: Option<PathBuf>,
+    // Исполнитель записи: настоящий файл или подставной.
+    writer: Box<dyn ProjectWriter>,
+) -> EditorApp {
+    // Собираем приложение с набором данных по умолчанию.
+    let mut app = EditorApp::new(AppConfig::default());
+    // Подставляем поток работы с файлом: системные диалоги не открываются.
+    app.attach_save_flow(SaveFlow::new(
+        writer,
+        Box::new(ScriptedPicker {
+            open,
+            save,
+            save_calls: AtomicUsize::new(0),
+        }),
+    ));
+    // Отдаём готовое приложение.
+    app
+}
+
+// Добавляем маркер: это настоящая правка документа, меняющая содержимое файла.
+fn edit_document(
+    // Приложение, документ которого правится.
+    app: &mut EditorApp,
+    // Время маркера в секундах.
+    at_seconds: f64,
+) {
+    // Правим документ тем же маршрутом, что и панель.
+    app.apply_actions(vec![EditorAction::Command(EditorCommand::AddMarker {
+        // Точное время маркера.
+        at: Time::try_from_secs_f64(at_seconds).expect("время теста должно быть числом"),
+    })]);
+}
+
+// Дожидаемся ответа фоновой записи: поток пишет независимо от кадров теста.
+fn wait_for_save(app: &mut EditorApp) {
+    // Ждём ограниченное время: вечно висящий поток означает ошибку теста.
+    for _ in 0..SAVE_WAIT_STEPS {
+        // Ответ применяется на кадре: так же это делает настоящее окно.
+        app.pump_save();
+        // Записи больше нет: ответ получен.
+        if !app.controller.save_in_progress() {
+            return;
+        }
+        // Даём потоку время на запись файла.
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // Отсутствие ответа — ошибка теста, а не рабочее состояние.
+    panic!("фоновая запись не завершилась за отведённое время");
+}
+
+// Проверяем главный сценарий приёмки: сохранение и открытие возвращают тот же документ.
+#[test]
+fn save_and_open_restore_the_document() {
+    // Готовим временный каталог и путь файла проекта.
+    let directory = TempDir::new("save-open");
+    // Путь файла проекта.
+    let path = directory.file("project.ocut");
+    // Собираем приложение с настоящей записью: выбор открытия и сохранения указывает на этот файл.
+    let mut app = app_with_files(
+        // Открытие вернёт тот же путь.
+        Some(path.clone()),
+        // Сохранение вернёт тот же путь.
+        Some(path.clone()),
+        // Настоящая атомарная запись.
+        Box::new(AtomicProjectWriter::new()),
+    );
+    // Правим документ: у проекта появится содержимое, отличное от исходного.
+    edit_document(&mut app, 1.0);
+    // Запоминаем документ, который должен уехать в файл.
+    let written = app.document().clone();
+    // Первое сохранение неизвестного проекта спрашивает имя файла.
+    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    // Дожидаемся записи.
+    wait_for_save(&mut app);
+    // Документ совпадает с файлом.
+    assert_eq!(app.controller.save_state(), SaveState::Saved);
+    // Путь проекта теперь известен.
+    assert_eq!(app.save_flow().location(), Some(path.as_path()));
+    // Файл действительно лежит на диске.
+    assert!(path.is_file());
+    // Вносим ещё одну правку: она в файл не попадала.
+    edit_document(&mut app, 2.0);
+    // Документ отличается от файла.
+    assert_eq!(app.controller.save_state(), SaveState::Dirty);
+    // Открытие при несохранённых правках сначала спрашивает пользователя.
+    app.apply_file_choice(FileMenuChoice::Open, 0.0);
+    // Вопрос задан, документ при этом не менялся.
+    assert_eq!(app.save_flow().question(), Some(PendingIntent::OpenProject));
+    // Пользователь отказывается от правок.
+    app.apply_unsaved_answer(UnsavedAnswer::Discard);
+    // Документ вернулся к содержимому файла: второй правки в нём нет.
+    assert_eq!(app.document(), &written);
+    // Файл содержит документ, поэтому состояние снова «сохранён».
+    assert_eq!(app.controller.save_state(), SaveState::Saved);
+}
+
+// Проверяем, что отказ записи виден состоянием и не теряет правки.
+#[test]
+fn write_failure_marks_save_failed() {
+    // Готовим путь, по которому подставная запись «не сможет» писать.
+    let path = PathBuf::from("/opencut-tests/denied.ocut");
+    // Собираем приложение с подставным отказом записи.
+    let mut app = app_with_files(
+        // Открытие в этом тесте не нужно.
+        None,
+        // Сохранение идёт по заданному пути.
+        Some(path.clone()),
+        // Подставная запись отказывает по причине доступа.
+        Box::new(FakeWriter::failing(std::io::ErrorKind::PermissionDenied)),
+    );
+    // Правим документ: сохранять есть что.
+    edit_document(&mut app, 1.0);
+    // Сохраняем документ.
+    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    // Дожидаемся ответа записи.
+    wait_for_save(&mut app);
+    // Состояние говорит об отказе, а не притворяется сохранённым файлом.
+    assert_eq!(app.controller.save_state(), SaveState::SaveFailed);
+    // Времени сохранения нет: успешной записи не было.
+    assert_eq!(app.controller.saved_at(), None);
+    // Правка осталась в документе.
+    assert_eq!(app.document().markers().len(), 1);
+}
+
+// Проверяем, что запись во время идущей записи не начинается второй раз.
+#[test]
+fn second_save_while_saving_is_refused() {
+    // Готовим временный каталог и путь файла проекта.
+    let directory = TempDir::new("second-save");
+    // Путь файла проекта.
+    let path = directory.file("project.ocut");
+    // Собираем приложение с настоящей записью.
+    let mut app = app_with_files(
+        Some(path.clone()),
+        Some(path.clone()),
+        Box::new(AtomicProjectWriter::new()),
+    );
+    // Правим документ.
+    edit_document(&mut app, 1.0);
+    // Запускаем первую запись.
+    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    // Запись идёт: владелец документа ещё не получил ответа.
+    assert!(app.controller.save_in_progress());
+    // Вторая просьба сохранить не начинается поверх первой.
+    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    // Служебная полоса объясняет отказ словами.
+    assert_eq!(
+        app.state.last_notice.as_deref(),
+        Some("Saving is already in progress.")
+    );
+    // Дожидаемся окончания записи.
+    wait_for_save(&mut app);
+    // Документ записан.
+    assert_eq!(app.controller.save_state(), SaveState::Saved);
+}
+
+// Проверяем, что правка во время записи не становится сохранённой.
+#[test]
+fn edits_during_write_stay_dirty() {
+    // Готовим временный каталог и путь файла проекта.
+    let directory = TempDir::new("edits-during-write");
+    // Путь файла проекта.
+    let path = directory.file("project.ocut");
+    // Собираем приложение с настоящей записью.
+    let mut app = app_with_files(
+        Some(path.clone()),
+        Some(path.clone()),
+        Box::new(AtomicProjectWriter::new()),
+    );
+    // Правим документ.
+    edit_document(&mut app, 1.0);
+    // Запускаем запись снимка с одним маркером.
+    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    // Пока запись идёт, документ успевает измениться.
+    edit_document(&mut app, 2.0);
+    // Дожидаемся ответа записи: он относится к прежнему снимку.
+    wait_for_save(&mut app);
+    // Документ новее записанного снимка: состояние честно говорит о правках.
+    assert_eq!(app.controller.save_state(), SaveState::Dirty);
+    // В файле лежит именно записанный снимок: в нём один маркер.
+    let loaded = load_document(&path).expect("файл должен читаться");
+    assert_eq!(loaded.document.markers().len(), 1);
+    // В живом документе маркеров два.
+    assert_eq!(app.document().markers().len(), 2);
+}
+
+// Проверяем, что время сохранения приходит от успешной записи, а не от часов кадра.
+#[test]
+fn saved_time_comes_from_the_write() {
+    // Задаём заведомо отличимое время успешной записи.
+    let written_at = SystemTime::UNIX_EPOCH + Duration::from_secs(4_242);
+    // Готовим путь файла проекта.
+    let path = PathBuf::from("/opencut-tests/stamp.ocut");
+    // Собираем приложение с подставной записью, сообщающей своё время.
+    let mut app = app_with_files(
+        // Открытие в этом тесте не нужно.
+        None,
+        // Сохранение идёт по заданному пути.
+        Some(path),
+        // Подставная запись сообщает известное время.
+        Box::new(FakeWriter::reporting(written_at)),
+    );
+    // Правим документ.
+    edit_document(&mut app, 1.0);
+    // Прогоняем кадры с большим временем: часы отрисовки к сохранению отношения не имеют.
+    let context = Context::default();
+    // Первый кадр показывает проект в работе.
+    let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
+    // Сохраняем документ.
+    app.apply_file_choice(FileMenuChoice::Save, 7.0);
+    // Дожидаемся ответа записи.
+    wait_for_save(&mut app);
+    // Время сохранения — ровно то, что сообщила запись.
+    assert_eq!(app.controller.saved_at(), Some(written_at));
+}
+
+// Проверяем, что повреждённый файл не подменяет документ.
+#[test]
+fn corrupted_file_leaves_the_document_untouched() {
+    // Готовим временный каталог и повреждённый файл проекта.
+    let directory = TempDir::new("corrupted");
+    // Путь файла проекта.
+    let path = directory.file("broken.ocut");
+    // Пишем текст, который не является файлом проекта.
+    fs::write(&path, b"{ this is not a project").expect("файл должен записываться");
+    // Собираем приложение: выбор открытия указывает на повреждённый файл.
+    let mut app = app_with_files(Some(path), None, Box::new(AtomicProjectWriter::new()));
+    // Запоминаем документ до попытки открытия.
+    let before = app.document().clone();
+    // Пробуем открыть повреждённый файл.
+    app.apply_file_choice(FileMenuChoice::Open, 0.0);
+    // Документ остался прежним: частично разобранный файл документом не становится.
+    assert_eq!(app.document(), &before);
+    // Служебная полоса объясняет отказ словами.
+    let notice = app.state.last_notice.clone().unwrap_or_default();
+    // Подпись называет путь и причину.
+    assert!(notice.starts_with("Could not open"), "получено: {notice}");
+}
+
+// Проверяем, что источник без доступного файла не выбрасывается из проекта.
+#[test]
+fn unavailable_source_is_reported_on_open() {
+    // Готовим временный каталог, файл материала и файл проекта.
+    let directory = TempDir::new("offline");
+    // Путь файла материала.
+    let media = directory.file("clip.mp4");
+    // Создаём файл материала.
+    fs::write(&media, b"synthetic").expect("файл материала должен создаваться");
+    // Собираем документ со ссылкой на этот файл.
+    let project = project_with_asset_path(media.to_str().expect("путь теста должен быть строкой"));
+    // Путь файла проекта.
+    let path = directory.file("project.ocut");
+    // Сохраняем документ в файл.
+    crate::project_file::save_document(&project, &path, &AtomicProjectWriter)
+        .expect("документ должен сохраняться");
+    // Файл материала исчезает.
+    fs::remove_file(&media).expect("файл материала должен удаляться");
+    // Собираем приложение: выбор открытия указывает на файл проекта.
+    let mut app = app_with_files(Some(path), None, Box::new(AtomicProjectWriter::new()));
+    // Открываем проект.
+    app.apply_file_choice(FileMenuChoice::Open, 0.0);
+    // Источник остался в документе: недоступность файла не повод его выбрасывать.
+    assert_eq!(app.document().media_sources().len(), 1);
+    // Служебная полоса говорит о недоступном файле.
+    let notice = app.state.last_notice.clone().unwrap_or_default();
+    // Подпись называет число недоступных источников.
+    assert!(
+        notice.contains("1 source file is unavailable"),
+        "получено: {notice}"
+    );
+    // Поток файла помнит недоступные источники: библиотека отметит их на шаге 12.
+    assert_eq!(app.save_flow().unresolved_sources().len(), 1);
+}
+
+// Проверяем, что New при несохранённых правках сначала спрашивает пользователя.
+#[test]
+fn new_project_waits_for_the_answer() {
+    // Готовим приложение без выбора файла: диалог в этом тесте не нужен.
+    let mut app = app_with_files(None, None, Box::new(AtomicProjectWriter::new()));
+    // Правим документ.
+    edit_document(&mut app, 1.0);
+    // Запоминаем документ до вопроса.
+    let before = app.document().clone();
+    // Просим новый проект.
+    app.apply_file_choice(FileMenuChoice::New, 0.0);
+    // Вопрос задан.
+    assert_eq!(app.save_flow().question(), Some(PendingIntent::NewProject));
+    // Документ не изменился: решение принимает пользователь.
+    assert_eq!(app.document(), &before);
+    // Пользователь отказывается от действия.
+    app.apply_unsaved_answer(UnsavedAnswer::Cancel);
+    // Вопрос снят, документ прежний.
+    assert_eq!(app.save_flow().question(), None);
+    assert_eq!(app.document(), &before);
+    // Просим новый проект ещё раз.
+    app.apply_file_choice(FileMenuChoice::New, 0.0);
+    // Пользователь соглашается потерять правки.
+    app.apply_unsaved_answer(UnsavedAnswer::Discard);
+    // Документ заменён пустым проектом.
+    assert_eq!(app.document().clip_count(), 0);
+    assert_eq!(app.document().markers().len(), 0);
+    // Файла у нового проекта нет.
+    assert_eq!(app.save_flow().location(), None);
+    // Проект ещё не записывали.
+    assert_eq!(app.controller.save_state(), SaveState::NeverSaved);
+}
+
+// Проверяем, что при согласии сохранить документ сначала пишется, а потом выполняется действие.
+#[test]
+fn saving_before_new_project_writes_the_file() {
+    // Готовим временный каталог и путь файла проекта.
+    let directory = TempDir::new("save-before-new");
+    // Путь файла проекта.
+    let path = directory.file("project.ocut");
+    // Собираем приложение с настоящей записью.
+    let mut app = app_with_files(
+        None,
+        Some(path.clone()),
+        Box::new(AtomicProjectWriter::new()),
+    );
+    // Правим документ: сохранять есть что.
+    edit_document(&mut app, 1.0);
+    // Запоминаем документ, который должен уехать в файл.
+    let written = app.document().clone();
+    // Просим новый проект: правки сначала требуют ответа.
+    app.apply_file_choice(FileMenuChoice::New, 0.0);
+    // Пользователь соглашается сначала сохранить.
+    app.apply_unsaved_answer(UnsavedAnswer::Save);
+    // Дожидаемся записи.
+    wait_for_save(&mut app);
+    // Файл содержит прежний документ.
+    let loaded = load_document(&path).expect("файл должен читаться");
+    assert_eq!(loaded.document, written);
+    // Действие выполнено: живёт новый пустой проект.
+    assert_eq!(app.document().clip_count(), 0);
+    // Вопрос снят.
+    assert_eq!(app.save_flow().question(), None);
+}
+
+// Проверяем, что включённое автоматическое сохранение действительно пишет документ.
+#[test]
+fn autosave_really_writes_the_document() {
+    // Готовим временный каталог и путь файла проекта.
+    let directory = TempDir::new("autosave");
+    // Путь файла проекта.
+    let path = directory.file("project.ocut");
+    // Собираем приложение с настоящей записью.
+    let mut app = app_with_files(
+        Some(path.clone()),
+        Some(path.clone()),
+        Box::new(AtomicProjectWriter::new()),
+    );
+    // Сохраняем проект первый раз: у него появляется путь.
+    edit_document(&mut app, 1.0);
+    // Сохранение выбирает путь заново: проект ещё не сохраняли.
+    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    // Дожидаемся записи.
+    wait_for_save(&mut app);
+    // Включаем автоматическое сохранение: интервал отсчитывается от этого времени.
+    app.apply_file_choice(FileMenuChoice::ToggleAutosave, 100.0);
+    // Переключатель включён.
+    assert!(app.save_flow().autosave_enabled());
+    // Правим документ после включения.
+    edit_document(&mut app, 2.0);
+    // Документ отличается от файла.
+    assert_eq!(app.controller.save_state(), SaveState::Dirty);
+    // Прогоняем кадр до истечения интервала: автосохранение молчит.
+    let context = Context::default();
+    // Кадр через десять секунд после включения.
+    let _ = run_frame(&context, &mut app, Vec::new(), 110.0);
+    // Документ всё ещё отличается от файла.
+    assert_eq!(app.controller.save_state(), SaveState::Dirty);
+    // Кадр после истечения интервала: автосохранение срабатывает.
+    let _ = run_frame(&context, &mut app, Vec::new(), 131.0);
+    // Дожидаемся записи.
+    wait_for_save(&mut app);
+    // Файл содержит свежий документ вместе со второй правкой.
+    let loaded = load_document(&path).expect("файл должен читаться");
+    assert_eq!(loaded.document, *app.document());
+    // Два маркера действительно доехали до файла.
+    assert_eq!(loaded.document.markers().len(), 2);
+    // Документ совпадает с файлом.
+    assert_eq!(app.controller.save_state(), SaveState::Saved);
+}
+
+// Проверяем, что закрытие окна при несохранённых правках сначала требует ответа.
+#[test]
+fn close_waits_for_the_answer() {
+    // Готовим приложение без выбора файла: закрытию он не нужен.
+    let mut app = app_with_files(None, None, Box::new(AtomicProjectWriter::new()));
+    // Правим документ: закрывать окно с потерями нельзя.
+    edit_document(&mut app, 1.0);
+    // Готовим кадр с просьбой закрыть окно от системы.
+    let context = Context::default();
+    // Первый кадр: просьба закрытия приходит событием окна.
+    let output = run_frame_output(&context, &mut app, close_request_input(0.0));
+    // Закрытие отменено: приложение сначала спрашивает пользователя.
+    assert!(viewport_commands(&output).contains(&ViewportCommand::CancelClose));
+    // Окно закрывать не разрешено.
+    assert!(!viewport_commands(&output).contains(&ViewportCommand::Close));
+    // Вопрос задан.
+    assert_eq!(app.save_flow().question(), Some(PendingIntent::CloseWindow));
+    // Пользователь соглашается потерять правки.
+    app.apply_unsaved_answer(UnsavedAnswer::Discard);
+    // Следующий кадр закрывает окно: разрешение выдал поток файла.
+    let final_output = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.1));
+    // Приложение просит закрыть окно.
+    assert!(viewport_commands(&final_output).contains(&ViewportCommand::Close));
+}
+
+// Проверяем, что чистое окно закрывается без вопросов.
+#[test]
+fn clean_close_does_not_ask() {
+    // Готовим приложение без правок.
+    let mut app = app_with_files(None, None, Box::new(AtomicProjectWriter::new()));
+    // Кадр с просьбой закрыть окно.
+    let context = Context::default();
+    // Приложение не спрашивает: терять нечего.
+    let output = run_frame_output(&context, &mut app, close_request_input(0.0));
+    // Вопроса нет.
+    assert_eq!(app.save_flow().question(), None);
+    // Приложение просит закрыть окно.
+    assert!(viewport_commands(&output).contains(&ViewportCommand::Close));
+}
+
+// Собираем ввод кадра с просьбой закрыть окно.
+fn close_request_input(
+    // Время кадра в секундах.
+    time: f64,
+) -> eframe::egui::RawInput {
+    // Начинаем с обычного ввода кадра.
+    let mut input = raw_input(Vec::new(), time);
+    // Добавляем окну событие закрытия: так система сообщает о нажатии крестика.
+    input
+        .viewports
+        .entry(ViewportId::ROOT)
+        .or_default()
+        .events
+        .push(ViewportEvent::Close);
+    // Отдаём готовый ввод.
+    input
+}
+
+// Собираем команды, которые приложение отправило окну за кадр.
+fn viewport_commands(
+    // Кадр интерфейса.
+    output: &eframe::egui::FullOutput,
+) -> Vec<ViewportCommand> {
+    // Команды окна лежат в выводе кадра по идентификатору окна.
+    output
+        .viewport_output
+        .get(&ViewportId::ROOT)
+        .map(|viewport| viewport.commands.clone())
+        .unwrap_or_default()
+}
+
+// Проверяем путь пользователя: кнопка File открывает меню, а пункт Save пишет проект.
+#[test]
+fn file_menu_saves_the_project_through_the_ui() {
+    // Готовим временный каталог и путь файла проекта.
+    let directory = TempDir::new("menu-save");
+    // Путь файла проекта.
+    let path = directory.file("project.ocut");
+    // Собираем приложение с настоящей записью: сохранение выберет этот путь.
+    let mut app = app_with_files(
+        None,
+        Some(path.clone()),
+        Box::new(AtomicProjectWriter::new()),
+    );
+    // Правим документ: сохранять есть что.
+    edit_document(&mut app, 1.0);
+    // Контекст переиспользуется: без него egui потеряет состояние нажатия.
+    let context = Context::default();
+    // Первый кадр: находим кнопку меню по её подписи.
+    let output = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
+    // Кнопка меню стоит в шапке окна.
+    let file_button = text_center(&output.shapes, "File").expect("шапка рисует кнопку меню File");
+    // Нажимаем кнопку: меню открывается.
+    run_headless_click(&context, &mut app, file_button);
+    // Кадр с открытым меню: находим пункт сохранения.
+    let menu_output = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.1));
+    // Пункт сохранения нарисован в открытом меню.
+    let save_row =
+        text_center(&menu_output.shapes, "Save").expect("открытое меню рисует пункт Save");
+    // Нажимаем пункт: путь выбирает подставной выбор файла.
+    run_headless_click(&context, &mut app, save_row);
+    // Дожидаемся записи.
+    wait_for_save(&mut app);
+    // Файл записан по выбранному пути.
+    assert!(path.is_file());
+    // Документ совпадает с файлом.
+    assert_eq!(app.controller.save_state(), SaveState::Saved);
+}
+
+// Проверяем путь пользователя: подтверждение действительно исполняется кнопкой окна.
+#[test]
+fn unsaved_dialog_discards_through_the_ui() {
+    // Готовим приложение без выбора файла: подтверждению он не нужен.
+    let mut app = app_with_files(None, None, Box::new(AtomicProjectWriter::new()));
+    // Правим документ: закрывать проект с потерями нельзя.
+    edit_document(&mut app, 1.0);
+    // Просим новый проект: при несохранённых правках это вопрос к пользователю.
+    app.apply_file_choice(FileMenuChoice::New, 0.0);
+    // Контекст переиспользуется: без него egui потеряет состояние нажатия.
+    let context = Context::default();
+    // Первый кадр с вопросом: окно egui первый кадр только измеряет.
+    let _ = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
+    // Второй кадр рисует подтверждение целиком: находим кнопку отказа от правок.
+    let output = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.05));
+    // Кнопка отказа рисуется модальным окном.
+    let discard = text_center(&output.shapes, "Don't Save")
+        .expect("подтверждение рисует кнопку отказа от правок");
+    // Нажимаем кнопку подтверждения.
+    run_headless_click(&context, &mut app, discard);
+    // Действие выполнено: живёт новый пустой проект.
+    assert_eq!(app.document().clip_count(), 0);
+    // Вопрос снят.
+    assert_eq!(app.save_flow().question(), None);
+    // Следующий кадр больше не рисует подтверждение.
+    let after = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.1));
+    // Подписи кнопки отказа в кадре нет.
+    assert!(text_center(&after.shapes, "Don't Save").is_none());
+}
+
+// Проверяем, что сохранение по известному пути не спрашивает имя файла повторно.
+#[test]
+fn save_to_known_path_does_not_ask_again() {
+    // Готовим временный каталог и путь файла проекта.
+    let directory = TempDir::new("known-path");
+    // Путь файла проекта.
+    let path = directory.file("project.ocut");
+    // Собираем приложение с настоящей записью: путь выбирается только один раз.
+    let mut app = app_with_files(
+        None,
+        Some(path.clone()),
+        Box::new(AtomicProjectWriter::new()),
+    );
+    // Правим документ.
+    edit_document(&mut app, 1.0);
+    // Первое сохранение спрашивает путь: проекта ещё не сохраняли.
+    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    // Дожидаемся записи.
+    wait_for_save(&mut app);
+    // Файл проекта появился.
+    assert!(path.is_file());
+    // Вносим ещё одну правку.
+    edit_document(&mut app, 2.0);
+    // Сохранение идёт по известному пути: выбор файла больше не спрашивают.
+    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    // Дожидаемся записи.
+    wait_for_save(&mut app);
+    // Документ снова совпадает с файлом.
+    assert_eq!(app.controller.save_state(), SaveState::Saved);
+    // В файле лежат обе правки.
+    let loaded = load_document(&path).expect("файл должен читаться");
+    assert_eq!(loaded.document.markers().len(), 2);
+}
+
+// Проверяем, что шапка показывает имя открытого файла, а не прежнее название.
+#[test]
+fn project_name_follows_the_file() {
+    // Готовим временный каталог и путь файла проекта с понятным именем.
+    let directory = TempDir::new("title");
+    // Путь файла проекта.
+    let path = directory.file("My Clip.ocut");
+    // Собираем приложение с настоящей записью.
+    let mut app = app_with_files(
+        None,
+        Some(path.clone()),
+        Box::new(AtomicProjectWriter::new()),
+    );
+    // До сохранения шапка показывает название по умолчанию.
+    assert_eq!(app.state.project_name, "Untitled");
+    // Правим документ и сохраняем его под выбранным именем файла.
+    edit_document(&mut app, 1.0);
+    // Сохранение спрашивает путь и записывает файл.
+    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    // Дожидаемся записи.
+    wait_for_save(&mut app);
+    // Шапка показывает имя файла без расширения.
+    assert_eq!(app.state.project_name, "My Clip");
+    // Новый проект возвращает название по умолчанию.
+    app.apply_file_choice(FileMenuChoice::New, 0.0);
+    // Проект сохранён, правок нет: новый проект создаётся без вопроса.
+    assert_eq!(app.state.project_name, "Untitled");
+}
+
+// Проверяем, что автосохранение повторяет неудачную запись: работа не теряется.
+#[test]
+fn autosave_retries_a_failed_save() {
+    // Готовим временный каталог и путь файла проекта.
+    let directory = TempDir::new("autosave-retry");
+    // Путь файла проекта.
+    let path = directory.file("project.ocut");
+    // Собираем приложение с записью, которая отказывает ровно один раз.
+    let mut app = app_with_files(
+        None,
+        Some(path.clone()),
+        Box::new(FlakyWriter::failing_once()),
+    );
+    // Правим документ.
+    edit_document(&mut app, 1.0);
+    // Первое сохранение отказывает.
+    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    // Дожидаемся ответа записи.
+    wait_for_save(&mut app);
+    // Состояние говорит об отказе, но путь проекта уже известен.
+    assert_eq!(app.controller.save_state(), SaveState::SaveFailed);
+    // Включаем автоматическое сохранение.
+    app.apply_file_choice(FileMenuChoice::ToggleAutosave, 100.0);
+    // Кадр после истечения интервала: автосохранение повторяет запись.
+    let context = Context::default();
+    // Время кадра проходит интервал автоматического сохранения.
+    let _ = run_frame(&context, &mut app, Vec::new(), 131.0);
+    // Дожидаемся записи.
+    wait_for_save(&mut app);
+    // Документ записан: неудача не осталась последним словом.
+    assert_eq!(app.controller.save_state(), SaveState::Saved);
+    // Файл создан.
+    assert!(path.is_file());
+    // Файл содержит документ вместе с правкой.
+    let loaded = load_document(&path).expect("файл должен читаться");
+    assert_eq!(loaded.document.markers().len(), 1);
+}

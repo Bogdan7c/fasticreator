@@ -47,7 +47,7 @@ pub use gesture::{GestureError, GestureOutcome};
 pub use history::{HistoryError, HistoryOutcome};
 // Отдаём наружу описание изменения и ревизию документа.
 pub use outcome::{CommandOutcome, DocumentChange, DocumentRevision};
-// Отдаём наружу состояние сохранности документа для интерфейса.
-pub use savepoint::SaveState;
+// Отдаём наружу состояние сохранности документа для интерфейса и метку записи.
+pub use savepoint::{DocumentOrigin, SaveState, SaveTicket};
 // Отдаём наружу владельца документа.
 pub use controller::EditorController;

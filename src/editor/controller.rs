@@ -10,6 +10,9 @@
 //! - история [`History`] хранит состояния документа для Undo и Redo;
 //! - контрольная точка [`SavePoint`] говорит, отличается ли документ от сохранённого.
 
+// Импортируем системное время: время сохранения приходит от успешной записи файла.
+use std::time::SystemTime;
+
 // Импортируем типы документа, которые нужны применению команд.
 use crate::model::project::{EditOutcome, Project};
 
@@ -24,7 +27,7 @@ use super::history::{History, HistoryError, HistoryOutcome, HistorySnapshot};
 // Импортируем описание изменения документа.
 use super::outcome::DocumentChange;
 // Импортируем контрольную точку сохранения и её состояние для интерфейса.
-use super::savepoint::{SavePoint, SaveState};
+use super::savepoint::{DocumentOrigin, SaveBegin, SavePoint, SaveState, SaveTicket};
 // Импортируем результат команды и ревизию через реэкспорт модуля.
 use super::{CommandOutcome, DocumentRevision};
 
@@ -231,24 +234,63 @@ impl EditorController {
         self.savepoint.state()
     }
 
-    // Отмечаем документ сохранённым: эталоном становится текущее состояние.
-    // Отметку поставит шаг 06 после успешной записи файла, а не отрисовка кадра.
-    #[allow(dead_code)]
-    pub fn mark_saved(&mut self) {
-        // Контрольная точка запоминает именно тот документ, который ушёл в файл.
-        self.savepoint.mark_written(&self.document);
+    // Отдаём время последней успешной записи.
+    pub fn saved_at(&self) -> Option<SystemTime> {
+        // Время приходит от успешной записи, а не от часов отрисовки.
+        self.savepoint.saved_at()
     }
 
-    // Открываем другой документ вместо текущего: New/Open проекта подключит шаг 06.
+    // Идёт ли запись файла прямо сейчас.
+    pub fn save_in_progress(&self) -> bool {
+        // Пока запись идёт, вторую запускать нельзя: две записи одного документа не нужны.
+        self.savepoint.is_write_pending()
+    }
+
+    // Начинаем запись документа в файл.
+    // Возвращаем метку и снимок документа; отказ приходит, если запись уже идёт.
+    pub fn begin_save(&mut self) -> Option<SaveBegin> {
+        // Вторая запись поверх идущей не начинается: состояние честно остаётся «идёт запись».
+        if self.savepoint.is_write_pending() {
+            return None;
+        }
+        // Снимок документа берёт контрольная точка: он же станет эталоном после успеха.
+        Some(self.savepoint.begin_write(&self.document))
+    }
+
+    // Применяем успешную запись: эталоном становится именно записанный снимок.
+    pub fn complete_save(&mut self, ticket: SaveTicket, written_at: SystemTime) -> bool {
+        // Если документ ушёл вперёд во время записи, он останется несохранённым.
+        self.savepoint
+            .complete_write(ticket, written_at, &self.document)
+    }
+
+    // Применяем отказ записи: документ остаётся несохранённым.
+    pub fn fail_save(&mut self, ticket: SaveTicket) -> bool {
+        // Отказ относится только к своей записи: чужой ответ ничего не меняет.
+        self.savepoint.fail_write(ticket, &self.document)
+    }
+
+    // Открываем другой документ вместо текущего: так работают New и Open проекта.
     // Открытый жест при этом прекращается, а история начинается заново: она принадлежит проекту.
-    #[allow(dead_code)]
-    pub fn replace_document(&mut self, document: Project) -> DocumentRevision {
+    // Время записи приходит от файла; у нового проекта файла нет.
+    pub fn replace_document(
+        &mut self,
+        // Документ, который становится живым.
+        document: Project,
+        // Откуда документ пришёл: у нового проекта файла нет.
+        origin: DocumentOrigin,
+    ) -> DocumentRevision {
         // Жест относился к прежнему проекту и не переносится на новый.
         self.gesture = None;
         // История нового проекта начинается с его собственного состояния.
         self.history = History::new(&document);
-        // Контрольная точка тоже относится к новому документу.
-        self.savepoint = SavePoint::new(&document);
+        // Контрольная точка относится к новому документу: файл либо есть, либо его нет.
+        self.savepoint = match origin {
+            // Новый проект ещё не записывали: файла нет.
+            DocumentOrigin::New => SavePoint::new(&document),
+            // Прочитанный файл: время его записи приходит от файла.
+            DocumentOrigin::File { written_at } => SavePoint::from_file(&document, written_at),
+        };
         // Новый документ становится живым.
         self.document = document;
         // Ревизия растёт, а не начинается сначала: превью не примет снимок старого проекта за новый.

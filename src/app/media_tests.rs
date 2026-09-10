@@ -246,7 +246,8 @@ fn event_of_the_previous_project_does_not_change_the_new_one() {
     // Пустой проект показывает, что прежние расчёты к нему не относятся.
     let expected_duration = other_document.content_duration();
     // Заменяем документ целиком.
-    app.replace_document(other_document);
+    // Новый документ приходит как новый проект: файла у него нет.
+    app.replace_document(other_document, DocumentOrigin::New);
     // Показанный кадр прежнего проекта не переживает его замену.
     let texts = run_frame(&context, &mut app, Vec::new(), 5.0);
     // Новый документ на месте: он пуст, как и задумано.

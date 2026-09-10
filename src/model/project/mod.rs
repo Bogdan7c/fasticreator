@@ -29,6 +29,8 @@ use crate::model::time::{Time, TimeRange};
 
 // Подмодуль монтажных команд: единственные места, где документ меняется.
 mod editing;
+// Подмодуль сборки документа из внешнего описания: сюда приходит файл проекта.
+pub mod restore;
 // Подмодуль тестов документа: собирается только для cargo test.
 #[cfg(test)]
 mod tests;
@@ -116,9 +118,19 @@ impl Speed {
         // Собираем точную дробь скорости из тысячных долей.
         let ratio = Rational::new(thousandths as u64, SPEED_SCALE)
             // Дробь нуля уже отсечена проверкой выше.
-            .filter(|ratio| !ratio.is_zero())
             .ok_or(ModelError::InvalidSpeed)?;
-        // Возвращаем скорость с точным отношением.
+        // Проверяем и возвращаем скорость тем же правилом, что и точную дробь из файла.
+        Self::from_ratio(ratio)
+    }
+
+    // Создаём скорость из точной дроби.
+    // Так приходит скорость, записанная в файле проекта: дробь не проходит через число с плавающей точкой.
+    pub fn from_ratio(ratio: Rational) -> Result<Self, ModelError> {
+        // Нулевая дробь не задаёт движение материала.
+        if ratio.is_zero() {
+            return Err(ModelError::InvalidSpeed);
+        }
+        // Возвращаем точную скорость без округления.
         Ok(Self { ratio })
     }
 
@@ -557,5 +569,11 @@ impl Project {
     pub fn media_source(&self, source_id: MediaId) -> Option<&MediaSource> {
         // Источник нужен проверкам совместимости: вид дорожки обязан совпадать с материалом.
         self.media.get(source_id)
+    }
+
+    // Отдаём все медиаисточники документа.
+    pub fn media_sources(&self) -> &[MediaSource] {
+        // Файл проекта сохраняет источники списком: порядок добавления сохраняется.
+        self.media.sources()
     }
 }

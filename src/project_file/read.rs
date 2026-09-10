@@ -1,0 +1,420 @@
+//! Разбор файла проекта в документ.
+//! Порядок проверок здесь важен: сначала шапка (имя формата и версия), потом тело файла,
+//! потом значения, и только в конце сборка документа с проверкой связей и номеров.
+//! Поэтому неподдерживаемая версия сообщается раньше, чем ошибки полей нового формата,
+//! а документ приложения остаётся прежним: частично разобранный файл документом не становится.
+
+// Импортируем работу с файлами: чтение байтов и время последней записи.
+use std::fs;
+// Импортируем путь: причины отказа называют файл.
+use std::path::Path;
+// Импортируем системное время: время сохранения берётся у файла.
+use std::time::SystemTime;
+
+// Импортируем вид анимации и свойства клипа.
+use crate::model::clip_style::{AnimationPreset, ClipStyle};
+// Импортируем причину отказа модели.
+use crate::model::error::ModelError;
+// Импортируем виды идентификаторов: значение из файла заворачивается в тип вида.
+use crate::model::ids::{ClipId, MarkerId, MediaId, TrackId};
+// Импортируем маркер и его реестр в документе.
+use crate::model::media::MediaSource;
+// Импортируем вид содержимого источника.
+use crate::model::media::MediaKind;
+// Импортируем типы документа.
+use crate::model::project::{ClipContent, Project, Speed, TrackKind};
+// Импортируем сборку документа из описания.
+use crate::model::project::restore::{
+    ClipRestore, MarkerRestore, ProjectRestore, SourceRestore, TrackRestore,
+};
+// Импортируем точную дробь: скорость и частота кадров читаются дробью.
+use crate::model::rational::Rational;
+// Импортируем настройки проекта.
+use crate::model::settings::{AudioSettings, FrameRate, FrameSize, ProjectSettings};
+// Импортируем точное время и полуоткрытые интервалы.
+use crate::model::time::{Time, TimeRange};
+
+// Импортируем причину отказа чтения.
+use super::error::LoadError;
+// Импортируем структуры файла и его константы.
+use super::schema::{
+    AnimationFile, ClipContentFile, ClipFile, FORMAT_NAME, FORMAT_VERSION, FileEnvelope,
+    FileHeader, MarkerFile, MediaKindFile, ProjectFile, RangeFile, RationalFile, SettingsFile,
+    SourceFile, StyleFile, TrackFile, TrackKindFile,
+};
+
+// Сколько знаков чужого имени формата попадает в сообщение об отказе.
+// Ограничение нужно, чтобы чужой файл не напечатал в интерфейсе мегабайтную строку.
+const MAX_REPORTED_FORMAT_LENGTH: usize = 32;
+
+// Документ, прочитанный с диска: сам документ и факты окружения, которые в документ не пишутся.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoadedProject {
+    // Прочитанный документ: он уже проверен целиком.
+    pub document: Project,
+    // Время последней успешной записи файла: оно берётся у файла, а не у часов отрисовки.
+    pub written_at: Option<SystemTime>,
+    // Источники, файлы которых недоступны: из документа они не выбрасываются.
+    pub unresolved_sources: Vec<MediaId>,
+}
+
+// Читаем проект с диска.
+pub fn load_document(path: &Path) -> Result<LoadedProject, LoadError> {
+    // Читаем файл целиком: разбор целого текста даёт точные позиции ошибок.
+    let bytes = fs::read(path)
+        // Причина отказа чтения остаётся типизированной: интерфейс сам подберёт слова.
+        .map_err(|error| LoadError::Read {
+            // Путь, по которому читали файл.
+            path: path.to_path_buf(),
+            // Вид отказа ввода-вывода.
+            kind: error.kind(),
+        })?;
+    // Разбираем документ без обращения к диску.
+    let document = decode(&bytes)?;
+    // Время сохранения берём у самого файла.
+    // Если метаданные недоступны, время остаётся неизвестным: выдумывать его нельзя.
+    let written_at = fs::metadata(path)
+        // Отсутствие метаданных не мешает открыть документ.
+        .ok()
+        // Из метаданных нужно именно время последнего изменения.
+        .and_then(|metadata| metadata.modified().ok());
+    // Отмечаем источники, файлы которых недоступны.
+    let unresolved_sources = unresolved_sources(&document);
+    // Отдаём документ вместе с фактами окружения.
+    Ok(LoadedProject {
+        // Проверенный документ.
+        document,
+        // Время записи файла.
+        written_at,
+        // Источники без доступного файла.
+        unresolved_sources,
+    })
+}
+
+// Разбираем байты файла в документ.
+pub fn decode(bytes: &[u8]) -> Result<Project, LoadError> {
+    // Читаем шапку: имя формата и версию.
+    let header: FileHeader = serde_json::from_slice(bytes)
+        // Повреждённый текст сообщается с позицией.
+        .map_err(malformed)?;
+    // Чужой файл должен быть узнан, а не разобран наугад.
+    if header.format != FORMAT_NAME {
+        return Err(LoadError::NotAProjectFile {
+            // В сообщение попадает только начало строки из файла.
+            found: shorten_format(&header.format),
+        });
+    }
+    // Версия без номера (ноль) и версия новее нашей не читаются.
+    if header.version == 0 || header.version > FORMAT_VERSION {
+        return Err(LoadError::UnsupportedVersion {
+            // Версия, записанная в файле.
+            found: header.version,
+            // Версия, которую понимает приложение.
+            supported: FORMAT_VERSION,
+        });
+    }
+    // Разбираем тело файла целиком после проверки шапки.
+    let envelope: FileEnvelope = serde_json::from_slice(bytes).map_err(malformed)?;
+    // Превращаем описание файла в описание документа: здесь проверяются отдельные значения.
+    let parts = restore_parts(envelope.project)?;
+    // Собираем документ: здесь проверяются связи, диапазоны и занятые номера.
+    Project::restore(parts).map_err(LoadError::Restore)
+}
+
+// Отмечаем источники, до файлов которых не дотянуться.
+// Путь не записан или файла по пути нет: источник остаётся в документе, но помечается неразрешённым.
+pub fn unresolved_sources(document: &Project) -> Vec<MediaId> {
+    // Обходим источники документа.
+    document
+        .media_sources()
+        .iter()
+        .filter(|source| match source.asset_path() {
+            // Путь записан: проверяем, существует ли файл.
+            Some(path) => !Path::new(path).exists(),
+            // Путь не записан: местоположение материала неизвестно.
+            None => true,
+        })
+        // Возвращаем идентификаторы, по которым библиотека сможет показать состояние.
+        .map(MediaSource::id)
+        .collect()
+}
+
+// Превращаем описание файла в описание документа.
+fn restore_parts(file: ProjectFile) -> Result<ProjectRestore, LoadError> {
+    // Собираем описание целиком: отказ на любом шаге отменяет разбор.
+    Ok(ProjectRestore {
+        // Настройки проекта читаются с проверкой значений.
+        settings: settings_of(file.settings)?,
+        // Источники документа.
+        sources: file.sources.iter().map(source_of).collect(),
+        // Дорожки документа.
+        tracks: file.tracks.iter().map(track_of).collect::<Result<_, _>>()?,
+        // Маркеры линейки.
+        markers: file.markers.iter().map(marker_of).collect(),
+    })
+}
+
+// Читаем настройки проекта.
+fn settings_of(file: SettingsFile) -> Result<ProjectSettings, LoadError> {
+    // Размер кадра проверяется своим конструктором.
+    let frame_size = FrameSize::new(file.frame_size.width, file.frame_size.height)
+        // Отказ модели переносится в причину чтения.
+        .map_err(LoadError::Value)?;
+    // Частота кадров читается точной дробью.
+    let frame_rate = FrameRate::new(file.frame_rate.numerator, file.frame_rate.denominator)
+        // Нулевая частота кадров отклоняется моделью.
+        .map_err(LoadError::Value)?;
+    // Параметры звука проверяются своим конструктором.
+    let audio = AudioSettings::new(file.audio.sample_rate_hz, file.audio.channels)
+        // Вырожденный звуковой формат отклоняется моделью.
+        .map_err(LoadError::Value)?;
+    // Собираем проверенные настройки.
+    Ok(ProjectSettings::new(frame_size, frame_rate, audio))
+}
+
+// Читаем медиаисточник.
+fn source_of(file: &SourceFile) -> SourceRestore {
+    // Собираем описание источника: значения проверит сборка документа.
+    SourceRestore {
+        // Идентификатор источника заворачивается в тип вида.
+        id: MediaId::from_value(file.id),
+        // Имя источника для библиотеки.
+        name: file.name.clone(),
+        // Вид содержимого.
+        kind: media_kind_of(file.kind),
+        // Длительность материала в тиках.
+        duration: Time::from_ticks(file.duration_ticks),
+        // Путь к файлу материала, если он записан.
+        asset_path: file.path.clone(),
+    }
+}
+
+// Читаем вид содержимого источника.
+fn media_kind_of(kind: MediaKindFile) -> MediaKind {
+    // Сопоставляем слово в файле виду содержимого.
+    match kind {
+        // Видеоматериал.
+        MediaKindFile::Video => MediaKind::Video,
+        // Звуковой материал.
+        MediaKindFile::Audio => MediaKind::Audio,
+    }
+}
+
+// Читаем дорожку.
+fn track_of(file: &TrackFile) -> Result<TrackRestore, LoadError> {
+    // Собираем описание дорожки вместе с клипами.
+    Ok(TrackRestore {
+        // Идентификатор дорожки заворачивается в тип вида.
+        id: TrackId::from_value(file.id),
+        // Вид дорожки.
+        kind: track_kind_of(file.kind),
+        // Подпись дорожки.
+        name: file.name.clone(),
+        // Видимость дорожки.
+        visible: file.visible,
+        // Запрет правок клипов дорожки.
+        locked: file.locked,
+        // Приглушение звука дорожки.
+        muted: file.muted,
+        // Клипы дорожки: каждый читается с проверкой значений.
+        clips: file
+            .clips
+            .iter()
+            .map(clip_of)
+            .collect::<Result<Vec<_>, _>>()?,
+    })
+}
+
+// Читаем вид дорожки.
+fn track_kind_of(kind: TrackKindFile) -> TrackKind {
+    // Сопоставляем слово в файле виду дорожки.
+    match kind {
+        // Основная видеодорожка.
+        TrackKindFile::Video => TrackKind::Video,
+        // Дорожка подписей.
+        TrackKindFile::Text => TrackKind::Text,
+        // Звуковая дорожка.
+        TrackKindFile::Audio => TrackKind::Audio,
+    }
+}
+
+// Читаем клип.
+fn clip_of(file: &ClipFile) -> Result<ClipRestore, LoadError> {
+    // Собираем описание клипа.
+    Ok(ClipRestore {
+        // Идентификатор клипа заворачивается в тип вида.
+        id: ClipId::from_value(file.id),
+        // Подпись клипа.
+        name: file.name.clone(),
+        // Содержимое: ссылка на источник или собственный текст проекта.
+        content: content_of(&file.content),
+        // Диапазон на таймлайне проверяется конструктором интервала.
+        timeline: range_of(file.timeline)?,
+        // Точка входа в материал источника.
+        source_start: Time::from_ticks(file.source_start_ticks),
+        // Скорость читается точной дробью: значение из файла не проходит через число с плавающей точкой.
+        speed: Speed::from_ratio(rational_of(file.speed)?)
+            // Нулевая скорость отклоняется моделью.
+            .map_err(LoadError::Value)?,
+        // Свойства клипа из инспектора.
+        style: style_of(&file.style),
+    })
+}
+
+// Читаем содержимое клипа.
+fn content_of(content: &ClipContentFile) -> ClipContent {
+    // Сопоставляем вариант файла содержимому клипа.
+    match content {
+        // Медиаклип ссылается на источник по идентификатору.
+        ClipContentFile::Media { source } => ClipContent::Media(MediaId::from_value(*source)),
+        // Текстовый клип хранит собственный текст проекта.
+        ClipContentFile::Text { text } => ClipContent::Text {
+            // Текст клипа.
+            text: text.clone(),
+        },
+    }
+}
+
+// Читаем полуоткрытый интервал времени.
+fn range_of(file: RangeFile) -> Result<TimeRange, LoadError> {
+    // Интервал проверяется своим конструктором: отрицательное начало и пустой интервал отклоняются.
+    TimeRange::new(
+        // Начало интервала.
+        Time::from_ticks(file.start_ticks),
+        // Конец интервала.
+        Time::from_ticks(file.end_ticks),
+    )
+    // Отказ модели переносится в причину чтения.
+    .map_err(LoadError::Value)
+}
+
+// Читаем точную дробь.
+fn rational_of(file: RationalFile) -> Result<Rational, LoadError> {
+    // Дробь сокращается: 2500/2000 и 5/4 в документе неразличимы.
+    Rational::new(file.numerator, file.denominator)
+        // Нулевой знаменатель дробь не задаёт: это недопустимое значение файла.
+        .ok_or(LoadError::Value(ModelError::ZeroDivisor))
+}
+
+// Читаем свойства клипа.
+fn style_of(file: &StyleFile) -> ClipStyle {
+    // Собираем свойства вместе с выбранной анимацией появления.
+    ClipStyle {
+        // Масштаб объекта.
+        scale: file.scale,
+        // Смещение по горизонтали.
+        pos_x: file.pos_x,
+        // Смещение по вертикали.
+        pos_y: file.pos_y,
+        // Поворот в градусах.
+        rotation: file.rotation,
+        // Непрозрачность.
+        opacity: file.opacity,
+        // Сохранение пропорций.
+        uniform_scale: file.uniform_scale,
+        // Громкость клипа.
+        volume: file.volume,
+        // Экспозиция.
+        exposure: file.exposure,
+        // Насыщенность.
+        saturation: file.saturation,
+        // Режим наложения.
+        blend: file.blend,
+        // Стабилизация.
+        stabilize: file.stabilize,
+        // Подавление шума.
+        denoise: file.denoise,
+        // Автоматическое кадрирование.
+        auto_reframe: file.auto_reframe,
+        // Выбранная анимация появления.
+        animation: file.animation.map(animation_of),
+    }
+}
+
+// Читаем вид анимации появления.
+fn animation_of(animation: AnimationFile) -> AnimationPreset {
+    // Сопоставляем слово в файле виду анимации.
+    match animation {
+        // Проявление.
+        AnimationFile::Fade => AnimationPreset::Fade,
+        // Выезд.
+        AnimationFile::Slide => AnimationPreset::Slide,
+        // Наплыв.
+        AnimationFile::Zoom => AnimationPreset::Zoom,
+    }
+}
+
+// Читаем маркер линейки.
+fn marker_of(file: &MarkerFile) -> MarkerRestore {
+    // Собираем описание маркера.
+    MarkerRestore {
+        // Идентификатор маркера заворачивается в тип вида.
+        id: MarkerId::from_value(file.id),
+        // Время маркера в тиках.
+        at: Time::from_ticks(file.at_ticks),
+    }
+}
+
+// Превращаем отказ разборщика JSON в причину чтения.
+fn malformed(error: serde_json::Error) -> LoadError {
+    // Позицию ошибки разборщик сообщает сам.
+    LoadError::Malformed {
+        // Номер строки, где разбор остановился.
+        line: error.line(),
+        // Номер столбца в этой строке.
+        column: error.column(),
+        // Пояснение разборщика.
+        message: error.to_string(),
+    }
+}
+
+// Обрезаем чужое имя формата для сообщения об отказе.
+fn shorten_format(format: &str) -> String {
+    // Берём только начало строки: остальное в сообщении не нужно.
+    if format.chars().count() <= MAX_REPORTED_FORMAT_LENGTH {
+        // Короткое имя показываем целиком.
+        return format.to_string();
+    }
+    // Длинное имя обрезаем и помечаем многоточием.
+    let mut shortened: String = format.chars().take(MAX_REPORTED_FORMAT_LENGTH).collect();
+    // Добавляем знак того, что строка продолжается.
+    shortened.push('…');
+    // Возвращаем безопасную для интерфейса строку.
+    shortened
+}
+
+// Проверяем разбор значений, которые модель не принимает.
+#[cfg(test)]
+// Модуль тестов собирается только для cargo test.
+mod tests {
+    // Импортируем всё из родительского модуля.
+    use super::*;
+
+    // Проверяем, что дробь с нулевым знаменателем отклоняется как недопустимое значение файла.
+    #[test]
+    // Тест недопустимой дроби.
+    fn zero_denominator_ratio_is_rejected() {
+        // Дробь с нулевым знаменателем не существует.
+        assert_eq!(
+            rational_of(RationalFile {
+                // Числитель дроби.
+                numerator: 1,
+                // Нулевой знаменатель.
+                denominator: 0,
+            }),
+            Err(LoadError::Value(ModelError::ZeroDivisor))
+        );
+    }
+
+    // Проверяем, что чужое имя формата обрезается.
+    #[test]
+    // Тест обрезки имени формата.
+    fn long_format_name_is_shortened() {
+        // Длинное имя формата не попадает в сообщение целиком.
+        let shortened = shorten_format(&"x".repeat(200));
+        // Длина ограничена разумным числом знаков.
+        assert_eq!(shortened.chars().count(), MAX_REPORTED_FORMAT_LENGTH + 1);
+        // Короткое имя остаётся как есть.
+        assert_eq!(shorten_format("opencut-project"), FORMAT_NAME);
+    }
+}

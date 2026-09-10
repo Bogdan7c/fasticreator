@@ -46,6 +46,16 @@
 - New providers implement `MediaProvider` (`capabilities`, `submit`, `drain`, `cancel`) without blocking; the mock stays explicitly labelled (synthetic pixels, invented source reports) and its tests are never presented as decoder or zero-copy proof.
 - `pump_into` must not allocate per frame: the service keeps its drain buffer, `EditorApp` keeps its event buffer.
 
+## File, save and workspace rules (from step 06)
+- The project file is document content only: settings, sources, tracks, clips, ranges, style, markers. Never write history, the active gesture, selection, zoom, media sessions, caches or the project path; workspace settings are stored separately (persisting them is step 08).
+- The file format lives in `src/project_file/` with its own schema; the model never derives `Serialize`/`Deserialize`. Whole documents enter the model only through `Project::restore`.
+- Bytes reach the disk only through `ProjectWriter` (`AtomicProjectWriter` in production): temp file next to the target + `rename`. A failed write must leave the previous file intact and no temp files behind.
+- Save status is `SaveState::{NeverSaved, Dirty, Saving, Saved, SaveFailed}`; a completed write is applied only when its `SaveTicket` matches, and the savepoint baseline becomes the snapshot that was written, not the current document. `saved_at` comes from a successful write (or the opened file's mtime), never from frame time.
+- The project path is owned by `app::save_flow::SaveFlow`; panels never open file dialogs (`FilePicker` is a boundary, `SystemFilePicker` uses `rfd`). Closing the window from the title bar is a request (`TopBarAction::RequestClose`), not a direct `ViewportCommand::Close`.
+- New/Open/Close with unsaved changes show the modal in `ui/confirm.rs` first (Save / Don't Save / Cancel); texts for it and for file errors live in `ui/notices.rs`.
+- egui `Area`-based UI (popups, modals) paints nothing on its first frame (sizing pass): headless tests must draw two frames before searching for the menu/dialog texts.
+- Test doubles shared between modules live in `src/test_support.rs` (`#[cfg(test)]`), not duplicated per module.
+
 ## Rendering
 - UI mutations go through `UiState` methods, not ad-hoc field writes from widgets (alignment/toggles in inspector are an exception for local params).
 - Panels never create demo content: dataset data comes from `src/model/fixtures/`; `Fixture::into_parts()` hands the document to the controller and the catalog to the backend.

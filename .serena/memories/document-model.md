@@ -7,7 +7,7 @@ Plan/status: `docs/ui-readiness.md`. Model code: `src/model/`; edit commands: `s
 - `time.rs` — `Time` (i64 ticks), `TimeRange` (half-open, private fields), `TICKS_PER_SECOND = 35_280_000`, `Time::rounded_division`.
 - `rational.rs` — `Rational` (reduced; `whole/new/reciprocal/as_f64/as_label`).
 - `settings.rs` — `FrameSize`, `FrameRate`, `AudioSettings`, `ProjectSettings` (all `Copy + PartialEq`; invalid values are rejected at construction).
-- `media.rs` — `MediaKind{Video,Audio}`, `MediaSource{id,name,kind,duration}` (accessors `id/duration/kind`), `MediaLibrary` (unique ids).
+- `media.rs` — `MediaKind{Video,Audio}`, `MediaSource{id,name,kind,duration,asset_path:Option<String>}` (accessors `id/name/kind/duration/asset_path`, builder `with_asset_path` rejecting empty paths), `MediaLibrary` (unique ids, `sources()`). The asset path is document content; file availability is an environment fact and is never stored (`mem:project-file`).
 - `marker.rs` — `Marker { id, at }` (markers are project content; ordering by time is the owner's job) + `MarkerOpError { MarkerNotFound, DuplicateInFrame, NegativeTime }`.
 - `clip_style.rs` — `ClipStyle`, `AnimationPreset`; **no `speed` field**.
 - `project/mod.rs` — read side: `TrackKind`, `ClipEdge{Start,End}`, `EditOutcome{Changed,Unchanged}`, `TrackState{Visibility(bool),Lock(bool),Muted(bool)}`, `Speed`, `ClipContent{Media|Text}`, `ClipSpec`, `Clip`, `ClipOpError`, `Track`, `Project` (read API only).
@@ -44,6 +44,8 @@ Plan/status: `docs/ui-readiness.md`. Model code: `src/model/`; edit commands: `s
 
 ## Read API (`project/mod.rs`)
 `Project { settings, media, tracks, markers, ids }`, private fields. Accessors: `settings`, `tracks`, `markers`, `clip(ClipId)`, `clip_count`, `content_duration`, `media_source(MediaId)`. `content_duration()` = max clip end over **all** tracks (empty = `Time::ZERO`).
+
+External assembly (step 06): `project/restore.rs` — `ProjectRestore{settings, sources, tracks, markers}` with `SourceRestore`/`TrackRestore`/`ClipRestore`/`MarkerRestore` and `RestoreError{ZeroId, DuplicateId, SourceRejected(ModelError), ClipRejected(ClipOpError), MarkerRejected(MarkerOpError), IdSpaceExhausted}`. `Project::restore` is the only way a document enters the model from outside: it reuses the editing validators (`validate_clip_content`, `media_kind_of`, `track_accepts_media_kind`, `marker_frame_taken`), sorts clips/markers by time, rejects duplicate ids across all kinds (one allocator namespace) and seeds `IdAllocator::after(max_used)`. `Speed::from_ratio(Rational)` is the exact constructor used by the file reader.
 
 Key tests: `project::tests::{split_halves_source_range, split_at_double_speed_consumes_source_twice, changing_speed_keeps_source_range, inserting_a_clip_keeps_neighbour_identifiers, content_duration_counts_every_track, trim_left_edge_at_double_speed_shifts_source_by_two_seconds, trim_past_source_end_is_rejected, trim_outside_clip_is_rejected, move_clip_keeps_duration_and_order, clip_kind_must_match_track_kind, markers_keep_order_and_reject_same_frame}`.
 

@@ -1,0 +1,372 @@
+//! Превращение документа в байты файла проекта.
+//! Здесь нет обращения к диску: кодирование — чистое преобразование, поэтому ошибка
+//! сериализации не может испортить уже записанный файл.
+
+// Импортируем вид анимации и свойства клипа: их записывает инспектор.
+use crate::model::clip_style::{AnimationPreset, ClipStyle};
+// Импортируем типы дорожек: вид дорожки записывается словом.
+use crate::model::media::MediaKind;
+// Импортируем типы документа, которые описывает файл.
+use crate::model::project::{Clip, ClipContent, Project, Track, TrackKind};
+// Импортируем настройки проекта: размер кадра, частота и звук.
+use crate::model::settings::ProjectSettings;
+// Импортируем полуоткрытые интервалы: в файл они попадают началом и концом в тиках.
+use crate::model::time::TimeRange;
+
+// Импортируем причину отказа записи.
+use super::error::WriteError;
+// Импортируем структуры файла и его константы.
+use super::schema::{
+    AnimationFile, AudioFile, ClipContentFile, ClipFile, FORMAT_NAME, FORMAT_VERSION, FileEnvelope,
+    FrameRateFile, FrameSizeFile, MarkerFile, MediaKindFile, ProjectFile, RangeFile, RationalFile,
+    SettingsFile, SourceFile, StyleFile, TrackFile, TrackKindFile,
+};
+
+// Превращаем документ в текст файла проекта.
+pub fn encode(project: &Project) -> Result<Vec<u8>, WriteError> {
+    // Собираем конверт: шапка с версией плюс описание документа.
+    let envelope = FileEnvelope {
+        // Имя формата отличает наш файл от чужого.
+        format: FORMAT_NAME.to_string(),
+        // Версия формата растёт при изменении смысла полей.
+        version: FORMAT_VERSION,
+        // Описание документа.
+        project: project_file(project),
+    };
+    // Печатаем читаемый JSON: файл проекта должен открываться глазами и сравниваться построчно.
+    serde_json::to_vec_pretty(&envelope)
+        // Нечисловое значение в свойствах клипа — единственная причина отказа здесь.
+        .map_err(|error| WriteError::NotSerializable {
+            // Пояснение разборщика JSON.
+            message: error.to_string(),
+        })
+}
+
+// Описываем документ целиком.
+fn project_file(project: &Project) -> ProjectFile {
+    // Собираем все разделы документа.
+    ProjectFile {
+        // Настройки проекта.
+        settings: settings_file(project.settings()),
+        // Источники в порядке добавления.
+        sources: project.media_sources().iter().map(source_file).collect(),
+        // Дорожки в порядке отображения вместе с клипами.
+        tracks: project.tracks().iter().map(track_file).collect(),
+        // Маркеры линейки в порядке времени.
+        markers: project.markers().iter().map(marker_file).collect(),
+    }
+}
+
+// Описываем настройки проекта.
+fn settings_file(settings: ProjectSettings) -> SettingsFile {
+    // Частота кадров записывается точной дробью, а не округлённым числом.
+    let frame_rate = settings.frame_rate().ratio();
+    // Параметры звука проекта.
+    let audio = settings.audio();
+    // Собираем три раздела настроек.
+    SettingsFile {
+        // Размер кадра проекта.
+        frame_size: FrameSizeFile {
+            // Ширина кадра в пикселях.
+            width: settings.frame_size().width(),
+            // Высота кадра в пикселях.
+            height: settings.frame_size().height(),
+        },
+        // Частота кадров проекта.
+        frame_rate: FrameRateFile {
+            // Числитель частоты.
+            numerator: u32::try_from(frame_rate.numerator()).unwrap_or(u32::MAX),
+            // Знаменатель частоты.
+            denominator: u32::try_from(frame_rate.denominator()).unwrap_or(u32::MAX),
+        },
+        // Параметры звука проекта.
+        audio: AudioFile {
+            // Частота дискретизации в герцах.
+            sample_rate_hz: audio.sample_rate_hz(),
+            // Число каналов звука.
+            channels: audio.channels(),
+        },
+    }
+}
+
+// Описываем медиаисточник.
+fn source_file(source: &crate::model::media::MediaSource) -> SourceFile {
+    // Собираем описание источника.
+    SourceFile {
+        // Устойчивый идентификатор источника.
+        id: source.id().value(),
+        // Имя источника для библиотеки.
+        name: source.name().to_string(),
+        // Вид содержимого записывается словом.
+        kind: media_kind_file(source.kind()),
+        // Длительность материала в тиках: точное значение без округления.
+        duration_ticks: source.duration().ticks(),
+        // Путь к файлу материала, если он записан в документе.
+        path: source.asset_path().map(str::to_string),
+    }
+}
+
+// Описываем вид содержимого источника.
+fn media_kind_file(kind: MediaKind) -> MediaKindFile {
+    // Сопоставляем вид содержимого слову в файле.
+    match kind {
+        // Видеоматериал.
+        MediaKind::Video => MediaKindFile::Video,
+        // Звуковой материал.
+        MediaKind::Audio => MediaKindFile::Audio,
+    }
+}
+
+// Описываем дорожку вместе с её клипами.
+fn track_file(track: &Track) -> TrackFile {
+    // Собираем описание дорожки.
+    TrackFile {
+        // Устойчивый идентификатор дорожки.
+        id: track.id().value(),
+        // Вид дорожки записывается словом.
+        kind: track_kind_file(track.kind()),
+        // Подпись дорожки.
+        name: track.name().to_string(),
+        // Видимость дорожки на холсте.
+        visible: track.visible(),
+        // Запрет правок клипов дорожки.
+        locked: track.locked(),
+        // Приглушение звука дорожки.
+        muted: track.muted(),
+        // Клипы в порядке времени.
+        clips: track.clips().iter().map(clip_file).collect(),
+    }
+}
+
+// Описываем вид дорожки.
+fn track_kind_file(kind: TrackKind) -> TrackKindFile {
+    // Сопоставляем вид дорожки слову в файле.
+    match kind {
+        // Основная видеодорожка.
+        TrackKind::Video => TrackKindFile::Video,
+        // Дорожка подписей.
+        TrackKind::Text => TrackKindFile::Text,
+        // Звуковая дорожка.
+        TrackKind::Audio => TrackKindFile::Audio,
+    }
+}
+
+// Описываем клип.
+fn clip_file(clip: &Clip) -> ClipFile {
+    // Собираем описание клипа.
+    ClipFile {
+        // Устойчивый идентификатор клипа.
+        id: clip.id().value(),
+        // Подпись клипа.
+        name: clip.name().to_string(),
+        // Содержимое: ссылка на источник или собственный текст проекта.
+        content: clip_content_file(clip.content()),
+        // Диапазон клипа на таймлайне.
+        timeline: range_file(clip.timeline()),
+        // Точка входа в материал источника.
+        source_start_ticks: clip.source_start().ticks(),
+        // Постоянная скорость клипа точной дробью.
+        speed: rational_file(clip.speed().ratio()),
+        // Свойства клипа из инспектора.
+        style: style_file(clip.style()),
+    }
+}
+
+// Описываем содержимое клипа.
+fn clip_content_file(content: &ClipContent) -> ClipContentFile {
+    // Сопоставляем содержимое варианту файла.
+    match content {
+        // Медиаклип ссылается на источник по идентификатору.
+        ClipContent::Media(source) => ClipContentFile::Media {
+            // Идентификатор источника.
+            source: source.value(),
+        },
+        // Текстовый клип хранит собственный текст проекта.
+        ClipContent::Text { text } => ClipContentFile::Text {
+            // Текст клипа.
+            text: text.clone(),
+        },
+    }
+}
+
+// Описываем свойства клипа из инспектора.
+fn style_file(style: &ClipStyle) -> StyleFile {
+    // Собираем описание всех свойств.
+    StyleFile {
+        // Масштаб объекта.
+        scale: style.scale,
+        // Смещение по горизонтали.
+        pos_x: style.pos_x,
+        // Смещение по вертикали.
+        pos_y: style.pos_y,
+        // Поворот в градусах.
+        rotation: style.rotation,
+        // Непрозрачность.
+        opacity: style.opacity,
+        // Сохранение пропорций.
+        uniform_scale: style.uniform_scale,
+        // Громкость клипа.
+        volume: style.volume,
+        // Экспозиция.
+        exposure: style.exposure,
+        // Насыщенность.
+        saturation: style.saturation,
+        // Режим наложения.
+        blend: style.blend,
+        // Стабилизация.
+        stabilize: style.stabilize,
+        // Подавление шума.
+        denoise: style.denoise,
+        // Автоматическое кадрирование.
+        auto_reframe: style.auto_reframe,
+        // Выбранная анимация появления.
+        animation: style.animation.map(animation_file),
+    }
+}
+
+// Описываем вид анимации появления.
+fn animation_file(animation: AnimationPreset) -> AnimationFile {
+    // Сопоставляем вид анимации слову в файле.
+    match animation {
+        // Проявление.
+        AnimationPreset::Fade => AnimationFile::Fade,
+        // Выезд.
+        AnimationPreset::Slide => AnimationFile::Slide,
+        // Наплыв.
+        AnimationPreset::Zoom => AnimationFile::Zoom,
+    }
+}
+
+// Описываем маркер линейки.
+fn marker_file(marker: &crate::model::marker::Marker) -> MarkerFile {
+    // Собираем описание маркера.
+    MarkerFile {
+        // Устойчивый идентификатор маркера.
+        id: marker.id().value(),
+        // Время маркера в тиках.
+        at_ticks: marker.at().ticks(),
+    }
+}
+
+// Описываем полуоткрытый интервал времени.
+fn range_file(range: TimeRange) -> RangeFile {
+    // Собираем начало и конец интервала.
+    RangeFile {
+        // Начало интервала.
+        start_ticks: range.start().ticks(),
+        // Конец интервала: сам конец в интервал не входит.
+        end_ticks: range.end().ticks(),
+    }
+}
+
+// Описываем точную дробь.
+fn rational_file(value: crate::model::rational::Rational) -> RationalFile {
+    // Собираем числитель и знаменатель.
+    RationalFile {
+        // Числитель дроби.
+        numerator: value.numerator(),
+        // Знаменатель дроби.
+        denominator: value.denominator(),
+    }
+}
+
+// Проверяем, что время записывается именно тиками: это контракт точности файла.
+#[cfg(test)]
+// Модуль тестов собирается только для cargo test.
+mod tests {
+    // Импортируем всё из родительского модуля.
+    use super::*;
+    // Импортируем сборку документа из описания: она нужна для проверки свойств клипа.
+    use crate::model::project::restore::{
+        ClipRestore, ProjectRestore, SourceRestore, TrackRestore,
+    };
+    // Импортируем идентификаторы документа.
+    use crate::model::ids::{ClipId, MediaId, TrackId};
+    // Импортируем скорость клипа.
+    use crate::model::project::Speed;
+    // Импортируем точку входа времени.
+    use crate::model::time::Time;
+
+    // Проверяем, что время и скорость попадают в файл без потери точности.
+    #[test]
+    // Тест точных значений.
+    fn exact_time_and_speed_reach_the_file() {
+        // Собираем документ с клипом, который начинается на дробной секунде.
+        let project = Project::restore(ProjectRestore {
+            // Настройки по умолчанию.
+            settings: ProjectSettings::default(),
+            // Один источник.
+            sources: vec![SourceRestore {
+                // Идентификатор источника.
+                id: MediaId::from_value(1),
+                // Имя источника.
+                name: "clip.mp4".to_string(),
+                // Видеоматериал.
+                kind: MediaKind::Video,
+                // Длительность материала.
+                duration: Time::try_from_secs_f64(20.0).unwrap(),
+                // Путь к файлу материала.
+                asset_path: Some("/media/clip.mp4".to_string()),
+            }],
+            // Одна дорожка с клипом.
+            tracks: vec![TrackRestore {
+                // Идентификатор дорожки.
+                id: TrackId::from_value(2),
+                // Видеодорожка.
+                kind: TrackKind::Video,
+                // Подпись дорожки.
+                name: "V1".to_string(),
+                // Дорожка видима.
+                visible: true,
+                // Правки разрешены.
+                locked: false,
+                // Звук включён.
+                muted: false,
+                // Клип со скоростью 1.25 и дробным началом.
+                clips: vec![ClipRestore {
+                    // Идентификатор клипа.
+                    id: ClipId::from_value(3),
+                    // Подпись клипа.
+                    name: "clip".to_string(),
+                    // Ссылка на источник.
+                    content: ClipContent::Media(MediaId::from_value(1)),
+                    // Диапазон начинается на секунде 1001/30000.
+                    timeline: TimeRange::new(
+                        Time::try_from_secs_f64(1001.0 / 30000.0).unwrap(),
+                        Time::try_from_secs_f64(3.0).unwrap(),
+                    )
+                    .unwrap(),
+                    // Материал начинается не с начала.
+                    source_start: Time::try_from_secs_f64(0.5).unwrap(),
+                    // Скорость 1.25 записана тысячными долями.
+                    speed: Speed::from_multiplier(1.25).unwrap(),
+                    // Свойства по умолчанию.
+                    style: ClipStyle::default(),
+                }],
+            }],
+            // Маркеров нет.
+            markers: Vec::new(),
+        })
+        .expect("документ должен собраться");
+        // Печатаем файл.
+        let bytes = encode(&project).expect("документ должен записаться");
+        // Разбираем текст файла свободным деревом значений.
+        let value: serde_json::Value =
+            serde_json::from_slice(&bytes).expect("файл обязан быть JSON");
+        // Находим клип в тексте файла.
+        let clip = &value["project"]["tracks"][0]["clips"][0];
+        // Начало клипа записано тиками без округления.
+        assert_eq!(
+            clip["timeline"]["start_ticks"].as_i64(),
+            Some(Time::try_from_secs_f64(1001.0 / 30000.0).unwrap().ticks())
+        );
+        // Скорость записана дробью 5/4: 1.25 не превращается в приближение.
+        assert_eq!(clip["speed"]["numerator"].as_u64(), Some(5));
+        assert_eq!(clip["speed"]["denominator"].as_u64(), Some(4));
+        // Путь источника попал в файл.
+        assert_eq!(
+            value["project"]["sources"][0]["path"].as_str(),
+            Some("/media/clip.mp4")
+        );
+    }
+}

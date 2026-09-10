@@ -4,7 +4,7 @@
 
 ## Модули
 - `history.rs` — `History` (снимки `Project` в `VecDeque` + курсор), `HISTORY_CAPACITY = 64`, `HistoryOutcome::{Restored(CommandOutcome), NothingToDo}`, `HistoryError::GestureOpen`. Снимки, а не журнал обратных команд: Undo возвращает состояние буквально.
-- `savepoint.rs` — `SavePoint` (эталон + `written` + кэш `dirty`), `SaveState::{NotSaved, Dirty, Saved}`. `refresh()` вызывается на каждом переходе документа; `mark_written()` = успешная запись файла (шаг 06).
+- `savepoint.rs` — `SavePoint` (`Arc<Project>` эталон + `written` + кэш `dirty` + `saved_at` + `pending` + `failed`), `SaveState::{NeverSaved, Dirty, Saving, Saved, SaveFailed}`, метка записи `SaveTicket`, `SaveBegin{ticket, snapshot}`, `DocumentOrigin::{New, File{written_at}}`. Протокол: `begin_write(&document)` делает снимок и метку, `complete_write(ticket, written_at, &document)` ставит эталоном **записанный снимок** и пересчитывает dirty, `fail_write(ticket, &document)` отмечает отказ; ответ с чужой меткой игнорируется. `refresh()` вызывается на каждом переходе документа и после ответа записи. Контроллер: `begin_save() -> Option<SaveBegin>` (отказ, если запись уже идёт), `complete_save`, `fail_save`, `save_in_progress()`, `saved_at()`. `mark_saved` удалён — состояние сохранности ставит только подтверждённая запись. Подробности формата и пути файла: `mem:project-file`.
 - `gesture.rs` — `OpenGesture { changes: Vec<DocumentChange>, revision_at_begin }`, `GestureOutcome::{Committed(DocumentChange), NothingChanged, Cancelled, AlreadyClosed}`, `GestureError::AlreadyOpen`.
 - `action.rs` — `EditorAction::{Command, BeginGesture, CommitGesture, CancelGesture, Undo, Redo}`: единый маршрут кнопки, shortcut и меню (шаг 19 продолжит его).
 
@@ -16,7 +16,8 @@
 - `undo`/`redo` во время открытого жеста => `HistoryError::GestureOpen`; `can_undo()/can_redo()` возвращают false и во время жеста (кнопки гаснут).
 - Новое изменение после Undo стирает повторяемую ветку (`History::record` обрезает хвост по курсору).
 - Граница памяти: `HISTORY_CAPACITY` записей, вытесняются самые старые (включая начальное состояние); число отмен после переполнения = `HISTORY_CAPACITY - 1`.
-- Жест при внешних событиях: потеря фокуса окна и отпущенная кнопка без подтверждения панели => подтверждение; `replace_document` (шаг 06) => жест снимается, история и savepoint начинаются заново.
+- Жест при внешних событиях: потеря фокуса окна и отпущенная кнопка без подтверждения панели => подтверждение; `replace_document(document, DocumentOrigin)` => жест снимается, история и savepoint начинаются заново; `DocumentOrigin::New` даёт `NeverSaved`, `DocumentOrigin::File{written_at}` даёт `Saved` с временем файла.
+- Dirty не считается по ревизии: эталон сравнения — содержимое, а не счётчик. Правка во время идущей записи оставляет `Dirty`, потому что эталоном становится записанный снимок, а не текущий документ.
 
 ## UI-маршрут
 - Панели возвращают `Vec<EditorAction>`; исполняет только `EditorApp::apply_actions`. Порядок в `compose`: `follow_gesture_input` (Escape + `ctx.stop_dragging()`) до панелей, `close_orphan_gesture` после них.

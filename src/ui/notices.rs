@@ -2,16 +2,29 @@
 //! Домен и контроллер отдают типизированные причины, а видимые надписи живут здесь:
 //! так модель не знает про надписи, а интерфейс не разбирает строки причин.
 
+// Импортируем путь и время: подсказка сохранения называет файл и время записи.
+use std::path::Path;
+// Импортируем системное время: подсказка считает, сколько прошло с успешной записи.
+use std::time::SystemTime;
+
+// Импортируем события потока работы с файлом: их объясняет служебная полоса.
+use crate::app::save_flow::{PendingIntent, SaveEvent, SaveReason};
 // Импортируем описание изменения, причину отказа команды и итоги истории правок.
 use crate::editor::{
     CommandError, DocumentChange, GestureError, HistoryError, HistoryOutcome, SaveState,
 };
+// Импортируем причины отказа модели: их называют значения из файла проекта.
+use crate::model::error::ModelError;
 // Импортируем причины отказа команд маркеров.
 use crate::model::marker::MarkerOpError;
 // Импортируем причины отказа команд клипов и дорожек.
 use crate::model::project::ClipOpError;
+// Импортируем причину отказа сборки документа из файла.
+use crate::model::project::restore::RestoreError;
 // Импортируем события медиасервиса и причину его отказа.
 use crate::media::{CancelReason, MediaEvent, MediaFailure};
+// Импортируем причины отказа при работе с файлом проекта.
+use crate::project_file::{LoadError, WriteError};
 
 // Переводим причину отказа команды в короткий текст для служебной полосы.
 pub fn command_error_text(error: &CommandError) -> String {
@@ -168,15 +181,307 @@ fn media_failure_text(error: MediaFailure) -> &'static str {
 }
 
 // Подпись состояния сохранности проекта для шапки окна.
-// Время последнего сохранения появится вместе с записью файла проекта на шаге 06.
+// Время последней записи приходит от файла проекта, а не от часов отрисовки.
 pub fn save_state_label(state: SaveState) -> &'static str {
-    // Разбираем три честных состояния: правки есть, файла ещё нет, файл уже есть.
+    // Разбираем пять честных состояний: правки, запись, файл, отказ и отсутствие файла.
     match state {
-        // Документ отличается от сохранённого или исходного: подпись предупреждает об этом.
-        SaveState::Dirty => "Unsaved changes",
         // Проект ещё ни разу не записывали, и менять его не начинали.
-        SaveState::NotSaved => "Not saved yet",
+        SaveState::NeverSaved => "Not saved yet",
+        // Документ отличается от содержимого файла: подпись предупреждает об этом.
+        SaveState::Dirty => "Unsaved changes",
+        // Запись идёт прямо сейчас: результат придёт от исполнителя.
+        SaveState::Saving => "Saving…",
         // Документ совпадает с последней удачной записью файла.
         SaveState::Saved => "Saved",
+        // Последняя запись не удалась: файл не содержит текущий документ.
+        SaveState::SaveFailed => "Save failed",
     }
+}
+
+// Подсказка к подписи сохранения: где лежит файл проекта и когда он записан.
+pub fn save_hint(
+    // Путь файла проекта, если он известен.
+    location: Option<&Path>,
+    // Время последней успешной записи, если оно известно.
+    saved_at: Option<SystemTime>,
+) -> String {
+    // Разбираем, что известно о файле.
+    match (location, saved_at) {
+        // Путь и время известны: показываем и то, и другое.
+        (Some(path), Some(written_at)) => format!(
+            "{} · saved {}",
+            // Путь файла проекта.
+            path.display(),
+            // Сколько прошло с успешной записи.
+            elapsed_text(written_at)
+        ),
+        // Путь известен, времени нет: показываем только путь.
+        (Some(path), None) => path.display().to_string(),
+        // Файла ещё нет: говорим об этом прямо.
+        (None, _) => "This project has no file yet.".to_string(),
+    }
+}
+
+// Подпись времени, прошедшего с успешной записи.
+pub fn elapsed_text(
+    // Время успешной записи.
+    written_at: SystemTime,
+) -> String {
+    // Считаем, сколько прошло с записи.
+    let Ok(elapsed) = SystemTime::now().duration_since(written_at) else {
+        // Часы могли отстать от времени файла: выдумывать прошедшее время нельзя.
+        return "just now".to_string();
+    };
+    // Секунды проще всего читаются до минуты.
+    let seconds = elapsed.as_secs();
+    if seconds < 5 {
+        // Совсем недавняя запись.
+        return "just now".to_string();
+    }
+    if seconds < 60 {
+        // Запись была секунды назад.
+        return format!("{seconds} s ago");
+    }
+    // Дальше считаем минутами.
+    let minutes = seconds / 60;
+    if minutes < 60 {
+        // Запись была минуты назад.
+        return format!("{minutes} min ago");
+    }
+    // Дальше считаем часами.
+    format!("{} h ago", minutes / 60)
+}
+
+// Переводим событие работы с файлом в текст для служебной полосы.
+// Молчание допустимо только там, где пользователю сообщать нечего.
+pub fn save_event_text(
+    // Событие потока работы с файлом.
+    event: &SaveEvent,
+) -> Option<String> {
+    // Разбираем событие по видам.
+    match event {
+        // Успешная запись: автосохранение подтверждается словами только при отказе.
+        SaveEvent::Saved { reason, .. } => match reason {
+            // Пользователь сам попросил сохранить: подтверждаем.
+            SaveReason::User => Some("Project saved.".to_string()),
+            // Автосохранение работает молча: иначе оно забьёт служебную полосу.
+            SaveReason::Autosave => None,
+        },
+        // Отказ записи называет путь и причину.
+        SaveEvent::WriteFailed { path, error } => Some(format!(
+            "Could not save {}: {}",
+            // Путь, по которому пытались записать файл.
+            path.display(),
+            // Причина отказа словами.
+            write_error_text(error)
+        )),
+        // Вторая запись того же документа не начинается.
+        SaveEvent::AlreadySaving => Some("Saving is already in progress.".to_string()),
+        // Писать нечего: документ совпадает с файлом.
+        SaveEvent::NothingToSave => Some("No changes to save.".to_string()),
+        // Записать прямо сейчас нельзя.
+        SaveEvent::SaveUnavailable => {
+            Some("The project file cannot be written right now.".to_string())
+        }
+        // Открытый файл называет путь и, если нужно, число недоступных источников.
+        SaveEvent::ProjectOpened {
+            path, unresolved, ..
+        } => Some(open_notice(path, unresolved.len())),
+        // Отказ чтения называет путь и причину.
+        SaveEvent::OpenFailed { path, error } => Some(format!(
+            "Could not open {}: {}",
+            // Путь, по которому читали файл.
+            path.display(),
+            // Причина отказа словами.
+            load_error_text(error)
+        )),
+        // Новый проект готов к работе.
+        SaveEvent::ProjectCreated { .. } => Some("New project.".to_string()),
+    }
+}
+
+// Готовим подпись открытого проекта.
+fn open_notice(
+    // Путь файла проекта.
+    path: &Path,
+    // Сколько источников осталось без доступного файла.
+    unresolved: usize,
+) -> String {
+    // Источники недоступны: говорим об этом сразу, а не молчим.
+    if unresolved > 0 {
+        // Число файлов читается словами: «1 source file is…», «3 source files are…».
+        let noun = if unresolved == 1 {
+            "source file is"
+        } else {
+            "source files are"
+        };
+        // Подпись называет путь и число недоступных файлов.
+        return format!(
+            "Project opened: {path} — {unresolved} {noun} unavailable.",
+            // Путь файла проекта.
+            path = path.display()
+        );
+    }
+    // Все источники на месте.
+    format!("Project opened: {}", path.display())
+}
+
+// Переводим причину отказа чтения файла в короткий текст.
+fn load_error_text(
+    // Причина отказа чтения.
+    error: &LoadError,
+) -> String {
+    // Не сливаем разные причины в одно общее «не получилось».
+    match error {
+        // Файл прочитать не удалось: называем вид отказа ввода-вывода.
+        LoadError::Read { kind, .. } => read_error_text(*kind).to_string(),
+        // Текст файла повреждён: называем место.
+        LoadError::Malformed { line, column, .. } => {
+            format!("the file is damaged at line {line}, column {column}")
+        }
+        // Файл принадлежит другому приложению.
+        LoadError::NotAProjectFile { .. } => "the file is not an OpenCut project".to_string(),
+        // Версия формата новее: подсказываем, что делать.
+        LoadError::UnsupportedVersion { found, supported } => {
+            format!("the file uses format version {found}, this build reads version {supported}")
+        }
+        // Значение из файла недопустимо: называем причину модели.
+        LoadError::Value(error) => model_value_text(*error).to_string(),
+        // Документ не собирается: называем причину сборки.
+        LoadError::Restore(error) => restore_error_text(error),
+    }
+}
+
+// Переводим причину отказа сборки документа в короткий текст.
+fn restore_error_text(
+    // Причина отказа сборки.
+    error: &RestoreError,
+) -> String {
+    // Разбираем причину по видам.
+    match error {
+        // Повторяющийся номер объекта.
+        RestoreError::DuplicateId { value, .. } => {
+            format!("two objects share identifier {value}")
+        }
+        // Нулевой номер не выдаётся документом.
+        RestoreError::ZeroId { .. } => "the file uses a zero identifier".to_string(),
+        // Источник не прошёл проверки модели.
+        RestoreError::SourceRejected(error) => model_value_text(*error).to_string(),
+        // Клип ссылается на отсутствующий источник или нарушает диапазон.
+        RestoreError::ClipRejected(error) => clip_error_text(*error).to_string(),
+        // Маркер нарушает правила линейки.
+        RestoreError::MarkerRejected(error) => marker_error_text(*error).to_string(),
+        // Свободных номеров больше нет.
+        RestoreError::IdSpaceExhausted => "the document has no free identifiers".to_string(),
+    }
+}
+
+// Переводим причину отказа модели в короткий текст.
+fn model_value_text(
+    // Причина отказа модели.
+    error: ModelError,
+) -> &'static str {
+    // Разбираем причины, которые встречаются в файле проекта.
+    match error {
+        // Время оказалось нечисловым значением.
+        ModelError::NotFiniteTime => "a time value is not a number",
+        // Значение времени не помещается в документ.
+        ModelError::TimeOutOfRange => "a time value is out of range",
+        // Дробь с нулевым знаменателем.
+        ModelError::ZeroDivisor => "a fraction has a zero denominator",
+        // Интервал начинается до нуля.
+        ModelError::RangeBeforeZero => "a range starts before zero",
+        // Пустой интервал.
+        ModelError::RangeEmpty => "a range is empty",
+        // Вырожденный размер кадра.
+        ModelError::ZeroFrameSize => "the frame size is zero",
+        // Нулевая частота кадров.
+        ModelError::ZeroFrameRate => "the frame rate is zero",
+        // Вырожденный звуковой формат.
+        ModelError::ZeroAudioFormat => "the audio format is zero",
+        // Источник без имени.
+        ModelError::EmptyMediaName => "a media source has no name",
+        // Источник с пустым путём.
+        ModelError::EmptyAssetPath => "a media source has an empty path",
+        // Нулевая длительность источника.
+        ModelError::ZeroMediaDuration => "a media source has no duration",
+        // Повторяющийся идентификатор источника.
+        ModelError::DuplicateMediaId => "two media sources share an identifier",
+        // Недопустимая скорость клипа.
+        ModelError::InvalidSpeed => "a clip speed is not positive",
+    }
+}
+
+// Переводим вид отказа ввода-вывода в короткий текст.
+fn read_error_text(
+    // Вид отказа ввода-вывода.
+    kind: std::io::ErrorKind,
+) -> &'static str {
+    // Разбираем виды отказа, которые различимы для пользователя.
+    match kind {
+        // Файла нет по указанному пути.
+        std::io::ErrorKind::NotFound => "the file does not exist",
+        // Доступа к файлу или каталогу нет.
+        std::io::ErrorKind::PermissionDenied => "access is denied",
+        // Путь оказался каталогом.
+        std::io::ErrorKind::IsADirectory => "the path is a folder",
+        // Остальные отказы описываем общим текстом без выдумывания причины.
+        _ => "the file could not be read",
+    }
+}
+
+// Переводим причину отказа записи файла в короткий текст.
+fn write_error_text(
+    // Причина отказа записи.
+    error: &WriteError,
+) -> String {
+    // Разбираем причину по видам.
+    match error {
+        // Документ не удалось превратить в текст файла.
+        WriteError::NotSerializable { .. } => "the document cannot be written".to_string(),
+        // Запись не удалась: называем вид отказа ввода-вывода.
+        WriteError::Write { kind, .. } => read_error_text(*kind).to_string(),
+    }
+}
+
+// Подпись отложенного действия: её показывает вопрос о несохранённых изменениях.
+pub fn pending_intent_text(
+    // Действие, которое ждёт ответа пользователя.
+    intent: PendingIntent,
+) -> &'static str {
+    // Разбираем отложенные действия.
+    match intent {
+        // Создание нового проекта.
+        PendingIntent::NewProject => "creating a new project",
+        // Открытие другого проекта.
+        PendingIntent::OpenProject => "opening another project",
+        // Закрытие окна.
+        PendingIntent::CloseWindow => "closing the window",
+    }
+}
+
+// Заголовок вопроса о несохранённых изменениях.
+pub const UNSAVED_TITLE: &str = "Save changes?";
+// Подпись кнопки сохранения перед действием.
+pub const UNSAVED_SAVE: &str = "Save";
+// Подпись кнопки выполнения действия без записи.
+pub const UNSAVED_DISCARD: &str = "Don't Save";
+// Подпись кнопки отказа от действия.
+pub const UNSAVED_CANCEL: &str = "Cancel";
+
+// Готовим вопрос о несохранённых изменениях.
+pub fn unsaved_question(
+    // Имя проекта, о котором спрашивают.
+    project_name: &str,
+    // Действие, которое ждёт ответа.
+    intent: PendingIntent,
+) -> String {
+    // Собираем понятную фразу: что произойдёт с правками.
+    format!(
+        "Save changes to \u{201c}{}\u{201d} before {}?",
+        // Имя проекта.
+        project_name,
+        // Отложенное действие.
+        pending_intent_text(intent)
+    )
 }

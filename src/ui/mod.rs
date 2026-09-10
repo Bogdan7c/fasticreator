@@ -11,5 +11,9 @@ pub mod inspector;
 pub mod timeline;
 // Тонкая служебная полоса статуса в самом низу окна.
 pub mod status_bar;
+// Меню файла проекта в шапке окна: New, Open, Save, Save As и autosave.
+pub mod file_menu;
+// Подтверждение потери несохранённых правок.
+pub mod confirm;
 // Тексты о командах монтажа: причины отказа и подтверждения изменений.
 pub mod notices;

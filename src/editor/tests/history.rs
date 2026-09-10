@@ -5,6 +5,19 @@
 use super::*;
 // Импортируем границу памяти истории: проверка сравнивает с ней число отмен.
 use crate::editor::history::HISTORY_CAPACITY;
+// Импортируем системное время: успешная запись сообщает своё время.
+use std::time::SystemTime;
+
+// Сохраняем документ так, как это делает настоящая запись файла:
+// начинаем запись, получаем метку и подтверждаем успех в известное время.
+fn simulate_successful_save(controller: &mut EditorController) {
+    // Начинаем запись: контрольная точка делает снимок документа.
+    let begin = controller
+        .begin_save()
+        .expect("запись начинается, если она не идёт");
+    // Подтверждаем успех: время приходит от исполнителя записи.
+    assert!(controller.complete_save(begin.ticket, SystemTime::UNIX_EPOCH));
+}
 
 // Готовим стиль клипа с заданной прозрачностью: остальные свойства остаются прежними.
 fn style_with_opacity(controller: &EditorController, clip: ClipId, opacity: f32) -> ClipStyle {
@@ -372,10 +385,10 @@ fn dirty_follows_savepoint_not_revision_counter() {
     // Собираем документ теста.
     let mut test = test_document();
     // Свежий проект: правок нет, файла тоже.
-    assert_eq!(test.controller.save_state(), SaveState::NotSaved);
-    // Отмечаем документ сохранённым: это сделает шаг 06 после успешной записи файла.
-    test.controller.mark_saved();
-    // Документ совпадает с сохранённым.
+    assert_eq!(test.controller.save_state(), SaveState::NeverSaved);
+    // Успешная запись файла делает документ сохранённым: это делает исполнитель записи.
+    simulate_successful_save(&mut test.controller);
+    // Документ совпадает с содержимым файла.
     assert_eq!(test.controller.save_state(), SaveState::Saved);
     // Правка делает документ грязным.
     apply_opacity(&mut test.controller, test.video_clip, 50.0);
@@ -401,8 +414,8 @@ fn dirty_follows_savepoint_not_revision_counter() {
 fn new_change_after_undo_is_dirty_again() {
     // Собираем документ теста.
     let mut test = test_document();
-    // Считаем исходное состояние сохранённым.
-    test.controller.mark_saved();
+    // Считаем исходное состояние сохранённым: файл записан без изменений.
+    simulate_successful_save(&mut test.controller);
     // Две правки уводят документ от сохранённого состояния.
     apply_opacity(&mut test.controller, test.video_clip, 50.0);
     // Вторая правка идёт отдельной записью.
@@ -616,8 +629,10 @@ fn replacing_document_stops_gesture_and_clears_history() {
     let revision_before = test.controller.revision();
     // Открываем другой проект: пустой документ с настройками по умолчанию.
     let fresh = Project::new(ProjectSettings::default());
-    // Смена проекта возвращает ревизию нового документа.
-    let revision_after = test.controller.replace_document(fresh.clone());
+    // Смена проекта возвращает ревизию нового документа: у нового проекта файла нет.
+    let revision_after = test
+        .controller
+        .replace_document(fresh.clone(), DocumentOrigin::New);
     // Ревизия растёт вперёд: превью не примет снимок прежнего проекта за новый.
     assert!(revision_after > revision_before);
     // Документ заменился целиком.
@@ -628,5 +643,5 @@ fn replacing_document_stops_gesture_and_clears_history() {
     assert!(!test.controller.can_undo());
     assert!(!test.controller.can_redo());
     // Новый проект ещё не сохраняли и не меняли.
-    assert_eq!(test.controller.save_state(), SaveState::NotSaved);
+    assert_eq!(test.controller.save_state(), SaveState::NeverSaved);
 }

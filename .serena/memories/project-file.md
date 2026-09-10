@@ -1,0 +1,28 @@
+# Файл проекта и сохранение (шаг 06)
+
+## Что это
+Версионированный файл проекта (`src/project_file/`) и поток сохранения/открытия на уровне приложения (`src/app/{save_flow,save_worker,picker}.rs`). Формат — отдельный слой: модель не знает про serde, формат не знает про egui.
+
+## Слои и владельцы
+- `project_file/schema.rs` — схема файла (`FileHeader`, `FileEnvelope`, `ProjectFile` и части: настройки, источники, дорожки, клипы, стиль, маркеры). Время и длительности — тики `i64`, частота кадров и скорость — числитель/знаменатель. Ключи файла: `format`, `version`, `project{settings,sources,tracks,markers}`; контракт ключей проверяется тестом `file_contract_uses_expected_keys`.
+- `project_file/write.rs` — `encode(&Project) -> Result<Vec<u8>, WriteError>` (читаемый JSON; ошибка возможна только от нечисловых `f32` в стиле). Диск не трогает.
+- `project_file/read.rs` — `decode(&[u8]) -> Result<Project, LoadError>` (два прохода: шапка, затем тело), `load_document(&Path) -> LoadedProject{document, written_at, unresolved_sources}`, `unresolved_sources(&Project) -> Vec<MediaId>`. Неразрешённым считается источник без пути или с путём к отсутствующему файлу; в документ это состояние не пишется.
+- `project_file/atomic.rs` — `ProjectWriter` (единственная точка записи байтов), `AtomicProjectWriter`, `save_document(&Project, &Path, &dyn ProjectWriter) -> SavedFile{path,written_at,bytes}`. Замена: временный файл рядом с целевым → `sync_all` → `fs::rename`; при отказе временный файл удаляется, прежний файл не тронут.
+- `app/save_worker.rs` — `SaveWorker` (один поток на приложение, `sync_channel(1)` для заданий, неограниченный канал ответов), `WriteJob{ticket,path,document: Arc<Project>}`, `WriteOutcome::{Written{ticket,path,written_at},Failed{ticket,path,error}}`. Поток выходит по закрытию канала (`Drop` джойнит его).
+- `app/save_flow.rs` — `SaveFlow`: путь проекта (`location`), autosave, вопросы пользователю (`PendingIntent`), ответы (`UnsavedChoice`), события (`SaveEvent`, включая `ProjectOpened`/`ProjectCreated` с документом), `SaveReason::{User,Autosave}`. Единственный владелец пути проекта; панели о файлах не решают.
+- `app/picker.rs` — `FilePicker::{pick_project_to_open,pick_project_to_save}`, `SystemFilePicker` (rfd), `suggested_file_name`, `project_name_from_path`.
+- `ui/file_menu.rs` — меню `File` (New Project, Open Project…, Save, Save As…, переключатель Autosave), возвращает `FileMenuChoice`. `ui/confirm.rs` — модальное подтверждение (`UnsavedAnswer::{Save,Discard,Cancel}`). `ui/top_bar.rs` возвращает `Vec<TopBarAction>` (`File(choice)` / `RequestClose`).
+
+## Инварианты
+- Внешний документ входит в модель только через `Project::restore(ProjectRestore)`: проверки те же, что у команд монтажа (номера, ссылки, диапазоны, вид содержимого/дорожки, кадр маркера). `IdAllocator::after(max_used)` продолжает нумерацию; повтор и ноль — отказ.
+- Разбор различает причины: `NotAProjectFile`, `UnsupportedVersion` (версия 0 или больше `FORMAT_VERSION`), `Malformed` (строка/столбец), `Value(ModelError)`, `Restore(RestoreError)`, `Read{kind}`. Документ приложения заменяется только целиком.
+- Сохранность: `SavePoint` хранит `Arc<Project>` эталон, `written`, `dirty` (сравнение содержимого), `saved_at`, `pending` (запись с меткой) и `failed`. Состояние `SaveState::{NeverSaved,Dirty,Saving,Saved,SaveFailed}`: `Saving` важнее прочих, `SaveFailed` показывается, пока файл не содержит текущий документ.
+- Эталон — записанный снимок, а не текущий документ: правка во время записи оставляет `Dirty`. Ответ записи применяется только при совпадении `SaveTicket`; устаревший ответ игнорируется. Время сохранения приходит от успешной записи, у открытого файла — от времени файла.
+- `DocumentOrigin::{New,File{written_at}}` в `replace_document` (контроллер и приложение): новый проект даёт `NeverSaved`, прочитанный файл — `Saved`.
+- Путь проекта не хранится ни в UI-состоянии, ни в документе. Переключатель autosave — в памяти приложения; запись workspace-настроек между запусками — шаг 08.
+- `Popup` и `Modal` в egui первый кадр проходят как sizing pass и содержимое не рисуют: проверки меню и подтверждения ищут подписи со второго кадра.
+
+## Тесты
+`src/project_file/tests/{round_trip,validation,storage}.rs` (круговой рейс всех наборов, причины отказа, диск и права доступа), `src/editor/savepoint.rs::tests` (состояния и метки записи), `src/editor/tests/history.rs` (смена проекта), `src/app/save_tests.rs` (путь пользователя: меню, подтверждение, autosave, stale completion, время сохранения). Общие средства тестов — `src/test_support.rs` (`TempDir`, `FakeWriter`, `FlakyWriter`, `fixture_project`, `project_with_asset_path`).
+
+Приёмка шага 06 и список проверок: `docs/ui-readiness.md` §5.10; изменения по файлам — §15. Внутри шага сохранение устроено по той же идее, что и медиасервисы (`mem:media-services`): у результата есть поколение/метка, и запоздалый ответ никого не обманывает.

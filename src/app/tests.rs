@@ -164,6 +164,54 @@ pub(super) fn toolbar_button_center(config: &AppConfig, index: usize) -> Pos2 {
     Pos2::new(x, y)
 }
 
+// Ищем рисованную подпись по её тексту и отдаём точку её центра.
+// Так тесты нажимают на контролы шапки и меню, не угадывая координаты.
+pub(super) fn text_center(
+    // Фигуры кадра.
+    shapes: &[eframe::egui::epaint::ClippedShape],
+    // Текст подписи.
+    label: &str,
+) -> Option<Pos2> {
+    // Собираем точки всех подписей кадра.
+    let mut centers = Vec::new();
+    // Обходим фигуры верхнего уровня.
+    for clipped in shapes {
+        // Вложенные списки фигур разбираются рекурсивно.
+        collect_text_centers(&clipped.shape, label, &mut centers);
+    }
+    // Первая найденная подпись и есть искомая.
+    centers.into_iter().next()
+}
+
+// Рекурсивно собираем точки подписей с нужным текстом.
+fn collect_text_centers(
+    // Фигура кадра.
+    shape: &Shape,
+    // Текст подписи.
+    label: &str,
+    // Найденные точки.
+    out: &mut Vec<Pos2>,
+) {
+    // Разбираем фигуру по видам, которые могут нести текст.
+    match shape {
+        // Подпись узнаётся по содержимому нарисованного текста.
+        Shape::Text(text) if text.galley.text() == label => {
+            // Точка подписи сдвигается на половину её размера: получается центр.
+            out.push(text.pos + text.galley.size() / 2.0);
+        }
+        // Списки фигур разбираются рекурсивно: панели вкладывают свои фигуры.
+        Shape::Vec(shapes) => {
+            // Обходим вложенные фигуры в порядке отрисовки.
+            for nested in shapes {
+                // Каждая вложенная фигура может нести подпись.
+                collect_text_centers(nested, label, out);
+            }
+        }
+        // Остальные фигуры текст не несут.
+        _ => {}
+    }
+}
+
 // Ищем ручку слайдера инспектора по нарисованным фигурам кадра.
 // Ручка — круг радиуса 6 цвета `slider_knob`; в правой панели их рисуют слайдеры свойств.
 fn inspector_slider_knob(

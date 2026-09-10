@@ -1,0 +1,328 @@
+//! Схема файла проекта.
+//! Это отдельные типы, а не сама модель документа: модель остаётся без знания о сериализации,
+//! а формат можно менять вместе с версией файла, не трогая инварианты документа.
+//! Имена полей и их смысл — это контракт файла: их читает версия 1.
+
+// Импортируем вывод и разбор: схему читает и пишет serde.
+use serde::{Deserialize, Serialize};
+
+// Имя формата в файле: по нему мы отличаем наш файл от чужого.
+pub const FORMAT_NAME: &str = "opencut-project";
+// Текущая версия формата. Растёт, когда меняется смысл полей, а не когда добавляется поле.
+pub const FORMAT_VERSION: u32 = 1;
+// Расширение файла проекта.
+pub const FILE_EXTENSION: &str = "ocut";
+// Имя файла, которое предлагается для проекта без имени.
+pub const DEFAULT_FILE_NAME: &str = "Untitled.ocut";
+
+// Шапка файла: читается отдельно от тела, чтобы версия проверялась раньше разбора проекта.
+// Поля шапки читаются с значением по умолчанию: чужой или неполный файл должен получить
+// понятную причину отказа («чужой формат», «нет версии»), а не отказ разбора поля.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileHeader {
+    // Имя формата: чужой файл должен быть узнан, а не разобран наугад.
+    #[serde(default)]
+    pub format: String,
+    // Версия формата: по ней решается, умеет ли приложение читать такой файл.
+    #[serde(default)]
+    pub version: u32,
+}
+
+// Конверт файла: шапка и описание проекта целиком.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileEnvelope {
+    // Имя формата: повторяет шапку, чтобы файл читался и одним разбором.
+    pub format: String,
+    // Версия формата.
+    pub version: u32,
+    // Описание документа.
+    pub project: ProjectFile,
+}
+
+// Настройки проекта в файле.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SettingsFile {
+    // Размер кадра проекта.
+    pub frame_size: FrameSizeFile,
+    // Частота кадров проекта точной дробью.
+    pub frame_rate: FrameRateFile,
+    // Параметры звука проекта.
+    pub audio: AudioFile,
+}
+
+// Размер кадра проекта в файле.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FrameSizeFile {
+    // Ширина кадра в пикселях.
+    pub width: u32,
+    // Высота кадра в пикселях.
+    pub height: u32,
+}
+
+// Частота кадров проекта в файле: числитель и знаменатель без округления.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FrameRateFile {
+    // Числитель частоты кадров.
+    pub numerator: u32,
+    // Знаменатель частоты кадров.
+    pub denominator: u32,
+}
+
+// Параметры звука проекта в файле.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AudioFile {
+    // Частота дискретизации в герцах.
+    pub sample_rate_hz: u32,
+    // Число каналов звука.
+    pub channels: u16,
+}
+
+// Медиаисточник в файле.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SourceFile {
+    // Устойчивый идентификатор источника.
+    pub id: u64,
+    // Имя источника для библиотеки.
+    pub name: String,
+    // Вид содержимого: видео или звук.
+    pub kind: MediaKindFile,
+    // Полная длительность материала в тиках.
+    pub duration_ticks: i64,
+    // Путь к файлу материала. Отсутствие пути — это тоже состояние документа.
+    pub path: Option<String>,
+}
+
+// Вид содержимого источника в файле.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+// Записываем вид строчными именами: файл читается глазами.
+#[serde(rename_all = "lowercase")]
+pub enum MediaKindFile {
+    // Видеоматериал.
+    Video,
+    // Звуковой материал.
+    Audio,
+}
+
+// Дорожка в файле.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrackFile {
+    // Устойчивый идентификатор дорожки.
+    pub id: u64,
+    // Вид дорожки.
+    pub kind: TrackKindFile,
+    // Подпись дорожки в заголовке.
+    pub name: String,
+    // Видимость дорожки на холсте.
+    pub visible: bool,
+    // Запрет правок клипов дорожки.
+    pub locked: bool,
+    // Приглушение звука дорожки.
+    pub muted: bool,
+    // Клипы дорожки. Порядок в файле не обязателен: дорожка держит порядок по времени.
+    pub clips: Vec<ClipFile>,
+}
+
+// Вид дорожки в файле.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+// Записываем вид строчными именами.
+#[serde(rename_all = "lowercase")]
+pub enum TrackKindFile {
+    // Основная видеодорожка.
+    Video,
+    // Дорожка подписей.
+    Text,
+    // Звуковая дорожка.
+    Audio,
+}
+
+// Клип в файле.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClipFile {
+    // Устойчивый идентификатор клипа.
+    pub id: u64,
+    // Подпись клипа.
+    pub name: String,
+    // Содержимое: ссылка на источник или собственный текст проекта.
+    pub content: ClipContentFile,
+    // Диапазон клипа на таймлайне.
+    pub timeline: RangeFile,
+    // Точка входа в материал источника в тиках.
+    pub source_start_ticks: i64,
+    // Постоянная скорость клипа точной дробью.
+    pub speed: RationalFile,
+    // Свойства клипа из инспектора.
+    pub style: StyleFile,
+}
+
+// Содержимое клипа в файле: размеченное объединение по полю `kind`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+// Различаем варианты по полю `kind`, а не по наличию полей.
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum ClipContentFile {
+    // Экземпляр медиаисточника документа.
+    Media {
+        // Идентификатор источника, на который ссылается клип.
+        source: u64,
+    },
+    // Собственный текст проекта.
+    Text {
+        // Текст клипа.
+        text: String,
+    },
+}
+
+// Полуоткрытый интервал времени в файле: начало и конец в тиках.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct RangeFile {
+    // Начало интервала в тиках.
+    pub start_ticks: i64,
+    // Конец интервала в тиках: сам конец в интервал не входит.
+    pub end_ticks: i64,
+}
+
+// Точная дробь в файле.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct RationalFile {
+    // Числитель дроби.
+    pub numerator: u64,
+    // Знаменатель дроби.
+    pub denominator: u64,
+}
+
+// Свойства клипа в файле: то, что показывает и правит инспектор.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StyleFile {
+    // Масштаб объекта в процентах.
+    pub scale: f32,
+    // Смещение по горизонтали в процентах кадра.
+    pub pos_x: f32,
+    // Смещение по вертикали в процентах кадра.
+    pub pos_y: f32,
+    // Поворот в градусах.
+    pub rotation: f32,
+    // Непрозрачность в процентах.
+    pub opacity: f32,
+    // Сохранение пропорций при масштабировании.
+    pub uniform_scale: bool,
+    // Громкость клипа в процентах.
+    pub volume: f32,
+    // Экспозиция изображения.
+    pub exposure: f32,
+    // Насыщенность изображения.
+    pub saturation: f32,
+    // Режим наложения дорожки.
+    pub blend: bool,
+    // Стабилизация изображения.
+    pub stabilize: bool,
+    // Подавление шума.
+    pub denoise: bool,
+    // Автоматическое кадрирование.
+    pub auto_reframe: bool,
+    // Выбранная анимация появления.
+    pub animation: Option<AnimationFile>,
+}
+
+// Анимация появления клипа в файле.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+// Записываем вид анимации строчным именем.
+#[serde(rename_all = "lowercase")]
+pub enum AnimationFile {
+    // Проявление.
+    Fade,
+    // Выезд.
+    Slide,
+    // Наплыв.
+    Zoom,
+}
+
+// Маркер линейки в файле.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct MarkerFile {
+    // Устойчивый идентификатор маркера.
+    pub id: u64,
+    // Время маркера на общей линейке в тиках.
+    pub at_ticks: i64,
+}
+
+// Описание документа в файле.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectFile {
+    // Настройки проекта.
+    pub settings: SettingsFile,
+    // Источники документа.
+    pub sources: Vec<SourceFile>,
+    // Дорожки документа вместе с клипами.
+    pub tracks: Vec<TrackFile>,
+    // Маркеры линейки.
+    pub markers: Vec<MarkerFile>,
+}
+
+// Тесты схемы: имена полей и версия формата — это контракт файла.
+#[cfg(test)]
+// Модуль тестов собирается только для cargo test.
+mod tests {
+    // Импортируем всё из родительского модуля схемы.
+    use super::*;
+    // Импортируем разбор JSON: проверяем именно то, что попадёт в файл.
+    use serde_json::Value;
+
+    // Проверяем, что шапка и тело файла называют одни и те же поля.
+    #[test]
+    // Тест контракта имён.
+    fn file_contract_uses_expected_keys() {
+        // Собираем конверт с пустым документом.
+        let envelope = FileEnvelope {
+            // Имя формата.
+            format: FORMAT_NAME.to_string(),
+            // Версия формата.
+            version: FORMAT_VERSION,
+            // Пустой документ с эталонными настройками.
+            project: ProjectFile {
+                // Настройки записываются тремя разделами.
+                settings: SettingsFile {
+                    // Размер кадра.
+                    frame_size: FrameSizeFile {
+                        width: 1920,
+                        height: 1080,
+                    },
+                    // Частота кадров.
+                    frame_rate: FrameRateFile {
+                        numerator: 30,
+                        denominator: 1,
+                    },
+                    // Параметры звука.
+                    audio: AudioFile {
+                        sample_rate_hz: 48_000,
+                        channels: 2,
+                    },
+                },
+                // Источников нет.
+                sources: Vec::new(),
+                // Дорожек нет.
+                tracks: Vec::new(),
+                // Маркеров нет.
+                markers: Vec::new(),
+            },
+        };
+        // Печатаем конверт в текст файла.
+        let text = serde_json::to_string(&envelope).expect("схема должна сериализоваться");
+        // Разбираем текст обратно в свободное дерево значений.
+        let value: Value = serde_json::from_str(&text).expect("текст обязан быть JSON");
+        // Корень файла состоит ровно из шапки и проекта.
+        let root = value.as_object().expect("корень файла — объект");
+        // Проверяем имена полей корня.
+        assert_eq!(
+            root.keys().collect::<Vec<_>>(),
+            vec!["format", "project", "version"]
+        );
+        // Тело проекта состоит ровно из четырёх разделов документа.
+        let project = value["project"].as_object().expect("проект — объект");
+        // Проверяем разделы тела: состояния интерфейса и истории здесь нет.
+        assert_eq!(
+            project.keys().collect::<Vec<_>>(),
+            vec!["markers", "settings", "sources", "tracks"]
+        );
+        // Версия в файле — текущая.
+        assert_eq!(value["version"].as_u64(), Some(u64::from(FORMAT_VERSION)));
+    }
+}
