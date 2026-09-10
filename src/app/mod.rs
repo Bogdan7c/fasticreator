@@ -12,13 +12,24 @@ use crate::config::AppConfig;
 use crate::editor::{
     DocumentChange, EditorAction, EditorController, GestureOutcome, HistoryOutcome,
 };
+// Импортируем контракт медиасервисов: службу очереди, события, часы и управляемый мок.
+use crate::media::{
+    DocumentStamp, MediaClock, MediaEvent, MediaService, MockMediaProvider, MockScenario,
+};
 use crate::model::fixtures::Fixture;
+// Импортируем модель проекта: она приходит при замене документа целиком.
+use crate::model::project::Project;
 use crate::state::UiState;
 // Импортируем панели окна: они собирают кадр.
 use crate::ui::{inspector, left_library, notices, preview, status_bar, timeline, top_bar};
 // Импортируем доступность контролов: кнопки истории гаснут, когда отменять нечего.
 use crate::widgets::chrome::{panel_frame, panel_frame_with_margin};
 use crate::widgets::control::Availability;
+
+// Подмодуль адаптера представления: он владеет текстурами кадров, а не контракт.
+mod presentation;
+// Импортируем адаптер представления кадров.
+use presentation::FramePresentation;
 
 pub struct EditorApp {
     config: AppConfig,
@@ -27,6 +38,14 @@ pub struct EditorApp {
     controller: EditorController,
     // Начинка движка: сейчас отдаёт каталог библиотеки, позже — медиасервисы.
     backend: Box<dyn EditorBackend>,
+    // Медиасервисы: очередь запросов, их актуальность и ограничение очереди.
+    media: MediaService,
+    // Адаптер представления: кадры сервиса становятся текстурами egui.
+    frames: FramePresentation,
+    // Буфер событий кадра: переиспользуется, чтобы не выделять память на каждый кадр.
+    media_events: Vec<MediaEvent>,
+    // Последние известные часы кадра: по ним медиасервис планирует сроки ответов.
+    media_clock: MediaClock,
 }
 
 impl EditorApp {
@@ -52,8 +71,29 @@ impl EditorApp {
             controller: EditorController::new(document),
             // Начинка отдаёт каталог библиотеки набора данных.
             backend: Box::new(StubBackend::from_library(library)),
+            // Медиасервисы сегодня обслуживает управляемый мок: настоящего декодирования нет.
+            media: MediaService::new(Box::new(MockMediaProvider::new(MockScenario::default()))),
+            // Кадра пока нет: адаптер представления пуст.
+            frames: FramePresentation::new(),
+            // Буфер событий кадра пока пуст.
+            media_events: Vec::new(),
+            // До первого кадра окна часы стоят в начале отсчёта.
+            media_clock: MediaClock::ZERO,
         }
     }
+    // Открываем другой проект: документ, история и медиасессия начинаются заново.
+    // Файл проекта подключит шаг 06; здесь это единственный путь замены документа целиком.
+    #[allow(dead_code)] // шаг 06: New/Open проекта позовут этот метод
+    pub fn replace_document(&mut self, document: Project) {
+        // Документ, история и контрольная точка заменяются владельцем документа.
+        self.controller.replace_document(document);
+        // Расчёты прежнего проекта к новому не относятся: очередь начинается с нового поколения.
+        // Часы берём последние известные: по ним исполнитель назначит подтверждения отмены.
+        self.media.begin_session(self.media_clock);
+        // Показанный кадр относился к прежнему проекту и переживать его не должен.
+        self.frames.clear();
+    }
+
     #[allow(dead_code)]
     pub fn attach_backend(&mut self, new: Box<dyn EditorBackend>) {
         self.backend = new;
@@ -123,6 +163,8 @@ impl EditorApp {
     // Рисуем кадр в переданный корневой Ui: окно и тест идут одним путём.
     fn compose(&mut self, ui: &mut eframe::egui::Ui) {
         self.apply_theme(ui);
+        // Прокачиваем медиасервис до панелей: свежий кадр этого кадра смогут нарисовать (шаг 13).
+        self.pump_media(ui);
         // Читаем ввод жеста до отрисовки панелей: Escape отменяет жест, начатый раньше.
         self.follow_gesture_input(ui);
         let frame_time = ui.input(|input| input.time);
@@ -285,6 +327,54 @@ impl EditorApp {
         }
     }
 
+    // Прокачиваем медиасервис: часы, актуальность документа и применение свежих событий.
+    fn pump_media(&mut self, ui: &eframe::egui::Ui) {
+        // Часы окна двигают сроки ответов: настоящий исполнитель пользуется своими, мок — этими.
+        self.media_clock = MediaClock::from_secs(ui.input(|input| input.time));
+        // Владелец документа называет актуальную версию: по ней отсеиваются устаревшие ответы.
+        self.media.set_document(self.document_stamp());
+        // Забираем буфер событий у приложения: так обработка событий не спорит с заимствованием.
+        let mut events = core::mem::take(&mut self.media_events);
+        // Прошлый кадр полностью разобрал свои события.
+        events.clear();
+        // Служба добавляет только те события, которые относятся к текущему документу.
+        self.media.pump_into(self.media_clock, &mut events);
+        // Разбираем события по одному, отдавая кадры адаптеру представления сразу.
+        for event in events.drain(..) {
+            // Применяем событие к интерфейсу.
+            self.follow_media_event(ui.ctx(), event);
+        }
+        // Пустой буфер возвращается приложению: следующему кадру не нужна новая память.
+        self.media_events = events;
+    }
+
+    // Применяем событие медиасервиса: кадр уходит адаптеру представления, остальное — в объяснения.
+    fn follow_media_event(&mut self, context: &eframe::egui::Context, event: MediaEvent) {
+        // Разбираем событие по видам.
+        match event {
+            // Готовый кадр становится текстурой: доменный кадр не знает про egui.
+            MediaEvent::FrameReady { at, frame, .. } => {
+                // Версия документа кадра — та, на которой он заказан: её же видит превью (шаг 13).
+                self.frames
+                    .present(context, at, self.document_stamp(), frame);
+            }
+            // Остальные события ничего не показывают: неудачи и отмена объясняются словами.
+            other => {
+                // Молчание допустимо только для событий, о которых пользователю сообщать нечего.
+                if let Some(text) = notices::media_event_text(&other) {
+                    // Объясняем итог в служебной полосе.
+                    self.state.notify(text);
+                }
+            }
+        }
+    }
+
+    // Отдаём актуальную версию документа: ревизия принадлежит владельцу документа.
+    fn document_stamp(&self) -> DocumentStamp {
+        // Значение ревизии переводится в версию документа для медиасервиса.
+        DocumentStamp::of(self.controller.revision().value())
+    }
+
     // Доступность кнопок истории: её решает владелец документа.
     fn history_buttons(&self) -> timeline::HistoryButtons {
         // Панель получает готовые признаки и только показывает их.
@@ -387,3 +477,6 @@ impl EditorApp {
 // Тесты кадра интерфейса: рисуем настоящий кадр без окна и без GPU.
 #[cfg(test)]
 mod tests;
+// Тесты пути кадра медиасервиса: тот же headless-кадр, но с управляемым моком.
+#[cfg(test)]
+mod media_tests;

@@ -1,7 +1,8 @@
 # Commands
 
 - Build/run/test: prefix `RUSTUP_TOOLCHAIN=stable` if rustup has no default (it does not: plain `rustfmt`/`cargo` fail without it).
-- `cargo test --all-targets` — 106 tests (85 after step 03, 69 after step 02, 40 after step 01, 38 before it). Headless egui frames live in `src/app/tests.rs` and use `Context::run_ui`; clear `FullOutput::textures_delta` each frame or epaint panics.
+- `cargo test --all-targets` — 129 tests (106 after step 04, 85 after step 03, 69 after step 02, 40 after step 01, 38 before it). Headless egui frames live in `src/app/tests.rs` (helpers are `pub(super)` for `src/app/media_tests.rs`) and use `Context::run_ui`; clear `FullOutput::textures_delta` each frame or epaint panics.
+- Step-05 routes worth running alone: `cargo test --all-targets media::` (contract, queue, mock), `cargo test --all-targets media_tests` (frame path, notices, pending-queue interactivity), `cargo test --all-targets frame_reaches`, `cargo test --all-targets previous_project`.
 - Step-04 routes worth running alone: `cargo test --all-targets slider_drag` (real pointer drag over the inspector slider), `focus_loss` (gesture commit on window focus loss), `escape_cancels`, `history_buttons_restore`, `undo_button_is_inert`, and `cargo test --all-targets history::` (history/gesture/savepoint acceptance).
 - Headless click test: `cargo test --all-targets toolbar_click` — injects `PointerMoved` + `PointerButton` into one reused `Context`; it must fail if the toolbar button index is wrong (verify after changing toolbar geometry).
 - `cargo check --all-targets` — 0 warnings (baseline).

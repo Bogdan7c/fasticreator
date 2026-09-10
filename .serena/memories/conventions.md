@@ -36,6 +36,16 @@
 - Panels report gesture boundaries with `EditorAction::{BeginGesture, CommitGesture, CancelGesture}`; the inspector collects them per frame as Begin → commands → Commit.
 - No fake save state in the UI: the top bar shows `notices::save_state_label(controller.save_state())`, the status bar the playhead timecode.
 
+## Media service rules (from step 05)
+- Separate paths: document commands change `Project` through `EditorController`; media work goes through `MediaService` and never touches the document. `media` does not import `editor`; the app converts `DocumentRevision::value()` into `DocumentStamp`.
+- Only the service stamps requests (id, session generation, document version): a caller supplies intent, never bookkeeping.
+- A response is applied only if it belongs to the current session and, for `Actuality::SessionAndDocument` intents (preview frames), to the current document version. Stale and discarded responses are counted; the service decides, not the provider.
+- Never cancel requests merely because the revision moved (a live gesture bumps it every frame). Cancellation happens on supersession (`MediaIntent::replaces`, preview frames) or on explicit user request, and the provider confirms it with `MediaEvent::Cancelled`.
+- Queues are bounded (`IN_FLIGHT_CAPACITY`); refused requests get typed errors (`SubmitError`), never silent waiting.
+- Domain frame types carry pixels, never rendering resources: `egui::TextureHandle`/`TextureId` live only in `app::presentation::FramePresentation`.
+- New providers implement `MediaProvider` (`capabilities`, `submit`, `drain`, `cancel`) without blocking; the mock stays explicitly labelled (synthetic pixels, invented source reports) and its tests are never presented as decoder or zero-copy proof.
+- `pump_into` must not allocate per frame: the service keeps its drain buffer, `EditorApp` keeps its event buffer.
+
 ## Rendering
 - UI mutations go through `UiState` methods, not ad-hoc field writes from widgets (alignment/toggles in inspector are an exception for local params).
 - Panels never create demo content: dataset data comes from `src/model/fixtures/`; `Fixture::into_parts()` hands the document to the controller and the catalog to the backend.

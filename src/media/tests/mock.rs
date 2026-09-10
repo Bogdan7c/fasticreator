@@ -1,0 +1,245 @@
+//! Тесты управляемого мока: задержки, перестановка ответов и метки синтетических кадров.
+//! Это проверки имитации, а не декодера: настоящих файлов мок не читает.
+
+// Импортируем помощники тестов и типы контракта.
+use super::*;
+// Импортируем длительность задержек, которыми задаётся сценарий.
+use std::time::Duration;
+
+// Ответ на запрос, поданный позже, приходит раньше — если его задержка короче.
+#[test]
+fn a_later_request_with_a_shorter_latency_is_answered_first() {
+    // Задержка разбора источника длинная, задержка миниатюры короткая.
+    let scenario = MockScenario::default()
+        // Разбор источника отвечает поздно.
+        .with_latency(MediaFeature::SourceAnalysis, Duration::from_millis(500))
+        // Миниатюра отвечает быстро.
+        .with_latency(MediaFeature::Thumbnails, Duration::from_millis(10));
+    // Собираем мок с таким сценарием.
+    let mut provider = MockMediaProvider::new(scenario);
+    // Подаём разбор источника первым.
+    provider.submit(&request(analyze(2), 0), clock(0.0));
+    // Подаём миниатюру второй: она ответит раньше разбора.
+    provider.submit(&request(thumbnail(2, 1.0), 1), clock(0.0));
+    // Забираем ответы, чей срок уже наступил.
+    let mut events = Vec::new();
+    provider.drain(clock(0.02), &mut events);
+    // Раньше пришла миниатюра: кадр, а не отчёт об источнике.
+    assert!(
+        matches!(events.as_slice(), [MediaEvent::FrameReady { .. }]),
+        "первым приходит ответ с короткой задержкой"
+    );
+    // На следующем сроке приходит отчёт о разборе.
+    events.clear();
+    provider.drain(clock(0.6), &mut events);
+    // Поздний ответ — это разбор источника.
+    assert!(matches!(
+        events.as_slice(),
+        [MediaEvent::SourceAnalyzed { .. }]
+    ));
+}
+
+// Синтетические кадры различимы: по пикселям видно, какой запрос получил ответ.
+#[test]
+fn synthetic_frames_are_marked_with_the_request_they_answer() {
+    // Собираем мок с обычным сценарием.
+    let mut provider = MockMediaProvider::new(MockScenario::default());
+    // Подаём два разных запроса миниатюры.
+    provider.submit(&request(thumbnail(2, 1.0), 0), clock(0.0));
+    provider.submit(&request(thumbnail(2, 1.0), 1), clock(0.0));
+    // Забираем оба готовых кадра.
+    let mut events = Vec::new();
+    provider.drain(clock(1.0), &mut events);
+    // Собираем кадры из событий.
+    let frames: Vec<&FrameImage> = events
+        // Разбираем события по видам.
+        .iter()
+        // Нас интересуют только готовые кадры.
+        .filter_map(|event| match event {
+            // Кадр приходит с пикселями.
+            MediaEvent::FrameReady { frame, .. } => Some(frame),
+            // Остальные события кадра не несут.
+            _ => None,
+        })
+        // Собираем кадры в список.
+        .collect();
+    // Оба ответа пришли готовыми кадрами.
+    assert_eq!(frames.len(), 2, "оба запроса получили кадр");
+    // Пиксели кадров отличаются: ответы различимы, а не одинаковы.
+    assert_ne!(
+        frames[0].pixels(),
+        frames[1].pixels(),
+        "кадр помечен запросом, который на него ответил"
+    );
+    // Размер кадра совпадает с запрошенным: миниатюра не подменяет размер проекта.
+    assert_eq!(frames[0].width(), frame_size().width());
+    // Высота кадра тоже совпадает с запрошенной.
+    assert_eq!(frames[0].height(), frame_size().height());
+}
+
+// Мок объявляет ровно те возможности, которые ему задали: причина недоступности сохраняется.
+#[test]
+fn declared_capabilities_are_reported_with_their_reason() {
+    // Исполнитель объявляет кадры превью недоступными: настоящего движка нет.
+    let capabilities = MediaCapabilities::all_supported().with(
+        // Раздел, который недоступен.
+        MediaFeature::PreviewFrames,
+        // Причина недоступности.
+        Capability::Unsupported(UnavailableReason::EngineMissing),
+    );
+    // Собираем мок с такими возможностями.
+    let provider = MockMediaProvider::with_capabilities(capabilities, MockScenario::default());
+    // Недоступный раздел отвечает своей причиной.
+    assert_eq!(
+        provider.capabilities().of(MediaFeature::PreviewFrames),
+        Capability::Unsupported(UnavailableReason::EngineMissing)
+    );
+    // Остальные разделы остались доступными.
+    assert!(
+        provider
+            .capabilities()
+            .of(MediaFeature::SourceAnalysis)
+            .is_supported()
+    );
+}
+
+// Мок честно заявляет, что файлов не читает: его отчёт о источнике — выдуманные данные.
+#[test]
+fn analysis_report_is_simulated_and_marks_video_and_audio_sources() {
+    // Собираем мок с обычным сценарием.
+    let mut provider = MockMediaProvider::new(MockScenario::default());
+    // Подаём разбор видео-источника и звукового источника.
+    provider.submit(&request(analyze(2), 0), clock(0.0));
+    provider.submit(&request(analyze(3), 1), clock(0.0));
+    // Забираем готовые отчёты.
+    let mut events = Vec::new();
+    provider.drain(clock(1.0), &mut events);
+    // Собираем отчёты из событий.
+    let reports: Vec<SourceReport> = events
+        // Разбираем события по видам.
+        .iter()
+        // Нас интересуют только отчёты об источниках.
+        .filter_map(|event| match event {
+            // Отчёт приходит вместе с источником, к которому относится.
+            MediaEvent::SourceAnalyzed { report, .. } => Some(*report),
+            // Остальные события отчёта не несут.
+            _ => None,
+        })
+        // Собираем отчёты в список.
+        .collect();
+    // Оба источника разобраны.
+    assert_eq!(reports.len(), 2);
+    // Видео-источник объявлен видео и имеет размер кадра.
+    assert_eq!(reports[0].kind(), MediaKind::Video);
+    // Видеопоток найден, поэтому у отчёта есть размер кадра.
+    assert!(reports[0].has_video() && reports[0].frame_size().is_some());
+    // Звуковой источник объявлен звуком и не имеет размера кадра.
+    assert_eq!(reports[1].kind(), MediaKind::Audio);
+    // Звуковой поток найден, а видеопотока у него нет.
+    assert!(reports[1].has_audio() && reports[1].frame_size().is_none());
+    // Длительность источника выдумана, но постоянна: тридцать секунд.
+    assert_eq!(reports[0].duration(), at(30.0));
+}
+
+// Форма волны приходит на запрошенный диапазон и с размахом в каждой точке.
+#[test]
+fn waveform_answer_describes_the_requested_range() {
+    // Собираем мок с обычным сценарием.
+    let mut provider = MockMediaProvider::new(MockScenario::default());
+    // Просим форму волны на диапазон источника.
+    provider.submit(
+        &request(
+            // Запрос называет источник и диапазон.
+            MediaIntent::Waveform {
+                // Источник документа.
+                media: media(4),
+                // Диапазон источника.
+                range: range(1.0, 3.0),
+            },
+            // Идентификатор запроса.
+            0,
+        ),
+        // Запрос подаётся сразу.
+        clock(0.0),
+    );
+    // Забираем готовый ответ.
+    let mut events = Vec::new();
+    provider.drain(clock(1.0), &mut events);
+    // Форма волны приходит одним ответом на своё время.
+    let waveform = match events.as_slice() {
+        // Ответ несёт форму волны запрошенного диапазона.
+        [MediaEvent::WaveformReady { waveform, .. }] => waveform,
+        // Другой набор событий означает, что мок ответил не тем, чем просили.
+        other => panic!("ожидалась форма волны, а пришло: {other:?}"),
+    };
+    // Диапазон ответа совпадает с запрошенным.
+    assert_eq!(waveform.range(), range(1.0, 3.0));
+    // Точки формы волны посчитаны, а не пусты.
+    let peaks = waveform.peaks();
+    // Размах каждой точки идёт от нижней границы к верхней.
+    assert!(!peaks.is_empty());
+    // Ни одна точка не вывернута: нижняя граница меньше верхней.
+    assert!(peaks.iter().all(|peak| peak.min() < peak.max()));
+}
+
+// Транспорт принимает позицию и состояние: подтверждение возвращает их же.
+#[test]
+fn transport_command_is_confirmed_with_its_position() {
+    // Собираем мок с обычным сценарием.
+    let mut provider = MockMediaProvider::new(MockScenario::default());
+    // Просим транспорт встать на четвёртую секунду и играть.
+    provider.submit(
+        &request(
+            // Запрос называет позицию и состояние.
+            MediaIntent::Transport {
+                // Позиция на таймлайне проекта.
+                at: at(4.0),
+                // Состояние воспроизведения.
+                state: TransportState::Playing,
+            },
+            // Идентификатор запроса.
+            0,
+        ),
+        // Запрос подаётся сразу.
+        clock(0.0),
+    );
+    // Просим транспорт остановиться на первой секунде.
+    provider.submit(
+        &request(
+            // Запрос называет другую позицию и состояние.
+            MediaIntent::Transport {
+                // Позиция на таймлайне проекта.
+                at: at(1.0),
+                // Воспроизведение остановлено.
+                state: TransportState::Paused,
+            },
+            // Идентификатор второго запроса.
+            1,
+        ),
+        // Оба запроса подаются сразу.
+        clock(0.0),
+    );
+    // Забираем подтверждения.
+    let mut events = Vec::new();
+    provider.drain(clock(1.0), &mut events);
+    // Подтверждения приходят в порядке подачи и с теми же состояниями.
+    assert_eq!(events.len(), 2, "на каждую команду приходит подтверждение");
+    // Первое подтверждение — воспроизведение с четвёртой секунды.
+    assert!(matches!(
+        events[0],
+        MediaEvent::TransportReady {
+            at: confirmed,
+            state: TransportState::Playing,
+            ..
+        } if confirmed == at(4.0)
+    ));
+    // Второе подтверждение — пауза на первой секунде.
+    assert!(matches!(
+        events[1],
+        MediaEvent::TransportReady {
+            at: confirmed,
+            state: TransportState::Paused,
+            ..
+        } if confirmed == at(1.0)
+    ));
+}

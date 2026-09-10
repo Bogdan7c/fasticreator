@@ -6,4 +6,6 @@
 - egui 0.36 notes: `Ui::style_mut()` returns `&mut Style` (not closure). `TextEdit::frame` takes `Frame`, use `Frame::NONE`. `Margin::same(i8)` / `symmetric(i8,i8)`. `Panel::top/left/right/bottom` + `exact_size`.
 - No extra crates (no chrono, no images). Icons are Painter geometry.
 - Document time: integer ticks, `TICKS_PER_SECOND = 35_280_000` (LCM of typical frame rates and 44.1/48 kHz). Frame rates and speeds are exact `Rational` values; see `mem:document-model`.
+- Step 05 added no dependencies either: the media contract uses `std` only (`std::time::Duration` for delays); a real threaded provider can use `std::sync::mpsc::sync_channel` (bounded) when the engine arrives.
+- Version compatibility with fastiplayer (read from its `Cargo.lock`, never built here): fastiplayer uses `egui`/`egui-wgpu`/`egui-winit` 0.34.2, `wgpu` 29.0.3 (feature `vulkan`), `winit` 0.30.13 and has **no** `eframe` (custom winit shell). opencut uses `eframe`/`egui` 0.36.2 and `wgpu` 30.0.1. Therefore `egui::TextureId` and `wgpu::Texture` cannot cross the boundary; frames cross as CPU pixels today. Details: `docs/ui-readiness.md` §13.
 - Toolchain: rustup has `stable`; default may be unset — use `RUSTUP_TOOLCHAIN=stable` (also for `rustfmt`).

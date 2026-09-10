@@ -11,7 +11,7 @@ use crate::model::fixtures::FixtureId;
 use eframe::egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Vec2};
 
 // Размер headless-окна совпадает со стартовым размером окна в main.rs.
-const HEADLESS_WINDOW: Vec2 = Vec2::new(1360.0, 780.0);
+pub(super) const HEADLESS_WINDOW: Vec2 = Vec2::new(1360.0, 780.0);
 
 // Подписи по одной на каждую из шести зон: они доказывают охват полного кадра.
 const PANEL_MARKERS: [&str; 6] = [
@@ -30,7 +30,7 @@ const PANEL_MARKERS: [&str; 6] = [
 ];
 
 // Номера кнопок тулбара таймлайна в порядке отрисовки: панель рисует их слева направо.
-const DELETE_BUTTON_INDEX: usize = 6;
+pub(super) const DELETE_BUTTON_INDEX: usize = 6;
 // Кнопка маркера идёт сразу за удалением.
 const MARKER_BUTTON_INDEX: usize = 7;
 // Кнопка отмены стоит второй в тулбаре: сразу после курсора.
@@ -48,7 +48,12 @@ fn run_headless_frame(app: &mut EditorApp) -> Vec<String> {
 
 // Прогоняем один кадр в готовом контексте: ввод и время приходят от теста.
 // Контекст переиспользуется там, где важно состояние взаимодействия (нажатие мыши).
-fn run_frame(context: &Context, app: &mut EditorApp, events: Vec<Event>, time: f64) -> Vec<String> {
+pub(super) fn run_frame(
+    context: &Context,
+    app: &mut EditorApp,
+    events: Vec<Event>,
+    time: f64,
+) -> Vec<String> {
     // Рисуем кадр и получаем его фигуры.
     let output = run_frame_output(context, app, raw_input(events, time));
     // Собираем подписи всех фигур кадра для проверок охвата панелей.
@@ -63,7 +68,7 @@ fn run_frame(context: &Context, app: &mut EditorApp, events: Vec<Event>, time: f
 }
 
 // Прогоняем один кадр и отдаём его вывод целиком: фигуры нужны проверкам геометрии контролов.
-fn run_frame_output(
+pub(super) fn run_frame_output(
     context: &Context,
     app: &mut EditorApp,
     input: RawInput,
@@ -77,7 +82,7 @@ fn run_frame_output(
 }
 
 // Собираем ввод кадра: экран как у окна, время от теста, фокус у окна.
-fn raw_input(events: Vec<Event>, time: f64) -> RawInput {
+pub(super) fn raw_input(events: Vec<Event>, time: f64) -> RawInput {
     RawInput {
         // Экран начинается в нуле и совпадает по размеру со стартовым окном.
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, HEADLESS_WINDOW)),
@@ -94,7 +99,7 @@ fn raw_input(events: Vec<Event>, time: f64) -> RawInput {
 
 // Нажимаем и отпускаем левую кнопку мыши в точке: так проверяется настоящий клик.
 // Кадры идут в одном контексте, иначе egui потеряет состояние нажатия.
-fn run_headless_click(context: &Context, app: &mut EditorApp, at: Pos2) {
+pub(super) fn run_headless_click(context: &Context, app: &mut EditorApp, at: Pos2) {
     // Кадр с нажатием: egui запоминает, какая кнопка под курсором.
     run_frame(context, app, pointer_events(at, true), 0.0);
     // Кадр с отпусканием: клик доходит до панели и превращается в команду.
@@ -102,7 +107,7 @@ fn run_headless_click(context: &Context, app: &mut EditorApp, at: Pos2) {
 }
 
 // Собираем события мыши: перевести курсор в точку и нажать или отпустить кнопку.
-fn pointer_events(at: Pos2, pressed: bool) -> Vec<Event> {
+pub(super) fn pointer_events(at: Pos2, pressed: bool) -> Vec<Event> {
     vec![
         // Курсор встаёт в точку клика.
         Event::PointerMoved(at),
@@ -141,7 +146,7 @@ fn key_press(key: Key) -> Vec<Event> {
 
 // Считаем центр кнопки тулбара таймлайна по её номеру.
 // Размеры кнопок заданы в панели таймлайна; если они изменятся, эта проверка изменится вместе с ними.
-fn toolbar_button_center(config: &AppConfig, index: usize) -> Pos2 {
+pub(super) fn toolbar_button_center(config: &AppConfig, index: usize) -> Pos2 {
     // Отступ строки тулбара от левого края панели.
     const ROW_PADDING: f32 = 6.0;
     // Размер квадратной кнопки тулбара.

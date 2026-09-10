@@ -10,6 +10,8 @@ use crate::editor::{
 use crate::model::marker::MarkerOpError;
 // Импортируем причины отказа команд клипов и дорожек.
 use crate::model::project::ClipOpError;
+// Импортируем события медиасервиса и причину его отказа.
+use crate::media::{CancelReason, MediaEvent, MediaFailure};
 
 // Переводим причину отказа команды в короткий текст для служебной полосы.
 pub fn command_error_text(error: &CommandError) -> String {
@@ -130,6 +132,38 @@ pub fn redo_notice(outcome: &HistoryOutcome) -> &'static str {
         HistoryOutcome::Restored(_) => "Redo.",
         // Повторять было нечего: говорим об этом вместо тишины.
         HistoryOutcome::NothingToDo => "Nothing to redo.",
+    }
+}
+
+// Переводим событие медиасервиса в короткий текст для служебной полосы.
+// Готовые данные подтверждать словами не нужно: объясняются неудачи и отмена.
+pub fn media_event_text(event: &MediaEvent) -> Option<&'static str> {
+    // Разбираем событие по видам.
+    match event {
+        // Отказ исполнителя называет свою причину.
+        MediaEvent::Failed { error, .. } => Some(media_failure_text(*error)),
+        // Отмена заметна ровно тогда, когда её попросил пользователь.
+        MediaEvent::Cancelled { reason, .. } => match reason {
+            // Пользователь попросил прекратить работу: подтверждаем это словами.
+            CancelReason::RequestedByUser => Some("Media request cancelled."),
+            // Вытеснение запроса и смена проекта — не новость для пользователя.
+            CancelReason::Superseded | CancelReason::SessionReplaced => None,
+        },
+        // Готовые данные, прогресс и завершение задачи молчат: их покажет рабочая панель.
+        _ => None,
+    }
+}
+
+// Переводим причину отказа медиасервиса в короткий текст.
+fn media_failure_text(error: MediaFailure) -> &'static str {
+    // Не сливаем разные причины в одно общее «не получилось».
+    match error {
+        // Источника нет в документе или файла нет на месте.
+        MediaFailure::SourceMissing => "The media source is missing.",
+        // Данные материала прочитать не удалось.
+        MediaFailure::DecodeFailed => "The media data could not be read.",
+        // Исполнителя нет: настоящего движка пока не подключили.
+        MediaFailure::ProviderUnavailable => "The media service is unavailable.",
     }
 }
 
