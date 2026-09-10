@@ -1,24 +1,20 @@
 //! Тонкая служебная полоса статуса внизу окна.
-//! Только справочные подписи, никаких действий.
+//! Справочные подписи и последний отклик команд, никаких действий.
 
 // Импортируем контекст панели для рисования.
 use eframe::egui::Ui;
 // Импортируем конфиг для приглушённого цвета.
 use crate::config::AppConfig;
-// Импортируем состояние для времени плейхеда.
-use crate::state::ui_state::UiState;
+// Импортируем корневое состояние и формат времени.
+use crate::state::{UiState, format_timecode};
 // Импортируем проект для счётчика клипов.
 use crate::model::project::Project;
 
 // Рисуем нижний статус-бар.
 pub fn show(
-    // Контекст нижней служебной панели.
     ui: &mut Ui,
-    // Состояние для подписи времени.
     state: &UiState,
-    // Конфиг с приглушённым цветом.
     config: &AppConfig,
-    // Проект для счётчика клипов и дорожек.
     project: &Project,
 ) {
     // Раскладываем статус горизонтально.
@@ -37,18 +33,12 @@ pub fn show(
                 project.clip_count(),
             ),
         );
-        // Рисуем центральную подпись про автосохранение.
-        row.colored_label(
-            // Берём приглушённый цвет для центра.
-            config.theme.text_secondary,
-            // Выводим время плейхеда как метку сохранения.
-            format!(
-                "Saved - {}",
-                UiState::format_timecode(
-                    state.playhead_secs
-                )
-            ),
-        );
+        // Показываем последний отклик команды, иначе время сохранения.
+        let center = state.last_notice.clone().unwrap_or_else(|| {
+            // Запасной текст, когда команд ещё не было.
+            format!("Saved - {}", format_timecode(state.player.playhead_secs))
+        });
+        row.colored_label(config.theme.text_secondary, center);
         // Прижимаем правую группу к краю.
         row.with_layout(
             // Выравниваем остаток вправо.

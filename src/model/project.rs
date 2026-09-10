@@ -13,7 +13,107 @@ pub enum TrackKind {
     Audio,
 }
 
-// Клип: один прямоугольник на таймлайне.
+// Визуальный пресет появления клипа, хранится на модели как доменное значение.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// Перечисляем пресеты нейтральными именами.
+pub enum AnimationPreset {
+    // Плавное появление.
+    Fade,
+    // Сдвиг из-за края кадра.
+    Slide,
+    // Увеличение из центра кадра.
+    Zoom,
+}
+
+// Реализация подписей пресетов для инспектора.
+impl AnimationPreset {
+    // Подпись, которую можно показать прямо на кнопке пресета.
+    pub fn label(&self) -> &'static str {
+        // Выбираем короткое название по виду анимации.
+        match self {
+            // Подпись плавного появления.
+            Self::Fade => "Fade",
+            // Подпись сдвига.
+            Self::Slide => "Slide",
+            // Подпись масштаба.
+            Self::Zoom => "Zoom",
+        }
+    }
+}
+
+// Параметры внешнего вида клипа: то, что крутит инспектор, принадлежит клипу.
+#[derive(Debug, Clone, PartialEq)]
+// Объявляем публичную структуру стиля клипа.
+pub struct ClipStyle {
+    // Масштаб клипа в процентах из раздела Видео.
+    pub scale: f32,
+    // Горизонтальная позиция клипа в пикселях.
+    pub pos_x: f32,
+    // Вертикальная позиция клипа в пикселях.
+    pub pos_y: f32,
+    // Поворот клипа в градусах.
+    pub rotation: f32,
+    // Прозрачность клипа в процентах.
+    pub opacity: f32,
+    // Равномерный масштаб (пропорции закрыты).
+    pub uniform_scale: bool,
+    // Громкость клипа в процентах.
+    pub volume: f32,
+    // Скорость воспроизведения множителем.
+    pub speed: f32,
+    // Экспозиция цветокоррекции.
+    pub exposure: f32,
+    // Насыщенность цветокоррекции.
+    pub saturation: f32,
+    // Смешивание с нижними дорожками.
+    pub blend: bool,
+    // Стабилизация кадра.
+    pub stabilize: bool,
+    // Шумоподавление.
+    pub denoise: bool,
+    // Автоматический рефрейминг.
+    pub auto_reframe: bool,
+    // Активный пресет появления, если назначен.
+    pub animation: Option<AnimationPreset>,
+}
+
+// Реализация нейтрального стиля: то, что видит свежий клип.
+impl Default for ClipStyle {
+    // Возвращаем параметры по умолчанию.
+    fn default() -> Self {
+        // Собираем структуру со спокойными значениями.
+        Self {
+            // Полный размер без масштабирования.
+            scale: 100.0,
+            // Позиция в центре кадра.
+            pos_x: 0.0,
+            pos_y: 0.0,
+            // Без поворота.
+            rotation: 0.0,
+            // Полная непрозрачность.
+            opacity: 100.0,
+            // Пропорции закрыты, как на референсе.
+            uniform_scale: true,
+            // Полная громкость.
+            volume: 100.0,
+            // Обычная скорость.
+            speed: 1.0,
+            // Нейтральная цветокоррекция.
+            exposure: 0.0,
+            saturation: 0.0,
+            // Смешивание включено как на референсе.
+            blend: true,
+            // Тяжёлые эффекты выключены.
+            stabilize: false,
+            denoise: false,
+            auto_reframe: false,
+            // Пресет появления не назначен.
+            animation: None,
+        }
+    }
+}
+
+// Клип: один прямоугольник на таймлайне плюс его внешний вид.
 #[derive(Debug, Clone)]
 // Объявляем публичную структуру клипа.
 pub struct Clip {
@@ -23,6 +123,8 @@ pub struct Clip {
     pub start_secs: f64,
     // Длительность клипа в секундах.
     pub duration_secs: f64,
+    // Внешний вид клипа, который крутит инспектор.
+    pub style: ClipStyle,
 }
 
 // Ошибка команды монтажа с причиной, которую UI может обработать без догадок.
@@ -44,7 +146,7 @@ impl Clip {
     pub fn new(
         name: &str, start_secs: f64, duration_secs: f64
     ) -> Self {
-        // Собираем структуру, выделение хранится отдельно в UI-состоянии.
+        // Собираем структуру с нейтральным стилем по умолчанию.
         Self {
             // Копируем имя в owned-строку.
             name: name.to_string(),
@@ -52,6 +154,8 @@ impl Clip {
             start_secs,
             // Сохраняем длительность без изменений.
             duration_secs,
+            // Новый клип стартует с нейтральным видом.
+            style: ClipStyle::default(),
         }
     }
     // Конец клипа: начало плюс длительность.
@@ -162,6 +266,20 @@ impl Project {
         // Суммируем длины списков клипов по дорожкам.
         self.tracks.iter().map(|track| track.clips.len()).sum()
     }
+    // Вернуть клип по паре (дорожка, клип), если индексы ещё живы.
+    pub fn clip_at(&self, selection: (usize, usize)) -> Option<&Clip> {
+        // Безопасно спускаемся по индексам без паники.
+        self.tracks
+            .get(selection.0)
+            .and_then(|track| track.clips.get(selection.1))
+    }
+    // Вернуть клип для изменения по паре (дорожка, клип).
+    pub fn clip_at_mut(&mut self, selection: (usize, usize)) -> Option<&mut Clip> {
+        // Безопасно спускаемся по индексам с мутацией.
+        self.tracks
+            .get_mut(selection.0)
+            .and_then(|track| track.clips.get_mut(selection.1))
+    }
     // Вернуть длину первого медиа-клипа, если в проекте есть что воспроизводить.
     pub fn active_media_duration(&self) -> Option<f64> {
         // Находим первую видеодорожку без привязки к её позиции в списке.
@@ -260,6 +378,8 @@ impl Project {
         };
         // Копируем нужные поля до изменения вектора, чтобы не держать заимствование.
         let clip_name = source_clip.name.clone();
+        // Копируем стиль: обе части наследуют вид исходного клипа.
+        let clip_style = source_clip.style.clone();
         // Запоминаем начало исходной части.
         let original_start = source_clip.start_secs;
         // Запоминаем конец исходной части.
@@ -270,8 +390,10 @@ impl Project {
             return Err(ClipOpError::SplitPointOutsideClip);
         }
         // Создаём правую часть до изменения левой, сохраняя имя и конец клипа.
-        let right_clip =
+        let mut right_clip =
             Clip::new(&clip_name, position_secs, original_end - position_secs);
+        // Правая часть наследует вид исходного клипа, как в реальных редакторах.
+        right_clip.style = clip_style;
         // Укорачиваем левую часть ровно до позиции разреза.
         track.clips[clip_index].duration_secs =
             position_secs - original_start;
@@ -352,6 +474,36 @@ mod tests {
         let removed = project.delete_clip(2, right_index).unwrap();
         assert_eq!(removed.start_secs, 50.5);
         assert_eq!(project.tracks[2].clips.len(), 1);
+    }
+    // Проверяем безопасный доступ к клипу по паре индексов.
+    #[test]
+    // Тест чтения клипа через clip_at.
+    fn clip_at_resolves_selection() {
+        // Создаём демо-проект с роликом на видеодорожке 2.
+        let project = Project::demo();
+        // Утверждаем, что клип читается без паники.
+        let clip = project.clip_at((2, 0)).unwrap();
+        // Утверждаем позицию клипа.
+        assert_eq!(clip.start_secs, 0.0);
+        // Утверждаем обрыв устаревшей пары индексов.
+        assert!(project.clip_at((2, 1)).is_none());
+        assert!(project.clip_at((9, 0)).is_none());
+    }
+    // Проверяем, что разрез передаёт стиль обеим частям.
+    #[test]
+    // Тест наследования стиля при разрезе.
+    fn split_clip_inherits_style() {
+        // Создаём демо-проект и настраиваем вид клипа.
+        let mut project = Project::demo();
+        let clip = project.clip_at_mut((2, 0)).unwrap();
+        clip.style.scale = 140.0;
+        clip.style.blend = false;
+        // Разрезаем клип посередине.
+        let right_index = project.split_clip(2, 0, 50.0).unwrap();
+        // Утверждаем, что правая часть унаследовала вид.
+        let right = project.clip_at((2, right_index)).unwrap();
+        assert_eq!(right.style.scale, 140.0);
+        assert!(!right.style.blend);
     }
     // Проверяем, что блокировка не даёт сломать содержимое дорожки.
     #[test]

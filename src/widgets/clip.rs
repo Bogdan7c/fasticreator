@@ -24,7 +24,7 @@ use crate::config::AppConfig;
 // Импортируем тип клипа и тип дорожки.
 use crate::model::project::{Clip, TrackKind};
 // Импортируем короткую строку времени для подписи.
-use crate::state::ui_state::UiState;
+use crate::state::format_timecode_short;
 
 // Обрезаем длинное имя под ширину с троеточием из точек.
 fn shorten_name(
@@ -193,7 +193,7 @@ pub fn clip_chip(
         // Якорим текст по правому верху.
         Align2::RIGHT_TOP,
         // Форматируем длительность короткой строкой.
-        UiState::format_timecode_short(
+        format_timecode_short(
             params.clip.duration_secs,
         ),
         // Шрифт 10 пунктов.

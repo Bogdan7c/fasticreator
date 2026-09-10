@@ -4,7 +4,7 @@ use eframe::egui::{Align, Align2, FontId, Layout, Sense, Ui, Vec2};
 
 use crate::config::AppConfig;
 use crate::model::library::{LibraryTab, LibrarySection, demo_cards};
-use crate::state::ui_state::UiState;
+use crate::state::UiState;
 use crate::widgets::cards::frame_thumbnail;
 use crate::widgets::chrome::{cyan_button, icon_button, search_field};
 use crate::widgets::icons::{IconKind, draw_icon};
@@ -79,12 +79,12 @@ pub fn show(
     let tab_width = (ui.available_width() / 9.0).floor().max(44.0);
     ui.horizontal(|band| {
         band.spacing_mut().item_spacing.x = 0.0;
-        for tab in LibraryTab::all() {
-            let selected = state.library_tab == tab;
-            if tab_button(band, tab, tab_width, selected, config) {
-                state.select_library_tab(tab);
+            for tab in LibraryTab::all() {
+                let selected = state.library.tab == tab;
+                if tab_button(band, tab, tab_width, selected, config) {
+                    state.library.select_tab(tab);
+                }
             }
-        }
     });
     ui.add_space(2.0);
     ui.horizontal(|row| {
@@ -93,7 +93,7 @@ pub fn show(
             column.set_width(config.layout.icon_rail_width);
             column.add_space(6.0);
             for section in LibrarySection::all() {
-                let selected = state.library_section == section;
+                let selected = state.library.section == section;
                 if section_button(
                     column,
                     section.label(),
@@ -101,7 +101,7 @@ pub fn show(
                     selected,
                     config,
                 ) {
-                    state.select_library_section(section);
+                    state.library.select_section(section);
                 }
             }
         });
@@ -110,7 +110,7 @@ pub fn show(
             content.add_space(6.0);
             search_field(
                 content,
-                &mut state.library_search,
+                &mut state.library.search,
                 "Search for file names, scenes, or dialogs",
                 config,
             );
@@ -141,7 +141,7 @@ pub fn show(
                     if icon_button(
                         right,
                         22.0,
-                        if state.grid_columns == 1 {
+                        if state.library.grid_columns == 1 {
                             IconKind::List
                         } else {
                             IconKind::Grid
@@ -152,15 +152,15 @@ pub fn show(
                     )
                     .clicked()
                     {
-                        state.toggle_grid_view();
+                        state.library.toggle_grid_view();
                     }
                 });
             });
             content.add_space(8.0);
             content.colored_label(config.theme.text_secondary, "All");
             content.add_space(4.0);
-            let all_cards = demo_cards(state.library_tab);
-            let query = state.library_search.to_lowercase();
+            let all_cards = demo_cards(state.library.tab);
+            let query = state.library.search.to_lowercase();
             let visible: Vec<usize> = all_cards
                 .iter()
                 .enumerate()
@@ -169,7 +169,7 @@ pub fn show(
                 })
                 .map(|(index, _)| index)
                 .collect();
-            let columns = state.grid_columns.clamp(1, 3);
+            let columns = state.library.grid_columns.clamp(1, 3);
             eframe::egui::ScrollArea::vertical()
                 .id_salt("library_grid")
                 .show(content, |list| {
@@ -185,7 +185,7 @@ pub fn show(
                                 let card = &all_cards[*index];
                                 row.vertical(|cell| {
                                     cell.set_width(cell_width);
-                                    let selected = state.is_card_selected(*index);
+                                    let selected = state.library.is_card_selected(*index);
                                     if frame_thumbnail(
                                         cell,
                                         cell_width,
@@ -195,7 +195,7 @@ pub fn show(
                                     )
                                     .clicked()
                                     {
-                                        state.select_card(*index);
+                                        state.library.select_card(*index);
                                     }
                                     cell.add(
                                         eframe::egui::Label::new(

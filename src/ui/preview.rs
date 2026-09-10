@@ -3,7 +3,8 @@
 use eframe::egui::{Align, Align2, FontId, Layout, Ui, Vec2};
 
 use crate::config::AppConfig;
-use crate::state::ui_state::UiState;
+use crate::model::project::Clip;
+use crate::state::{UiState, format_timecode};
 use crate::widgets::chrome::icon_button;
 use crate::widgets::icons::IconKind;
 use crate::widgets::scene::{SceneParams, concert_frame};
@@ -12,6 +13,7 @@ pub fn show(
     ui: &mut Ui,
     state: &mut UiState,
     config: &AppConfig,
+    selected_clip: Option<&Clip>,
     media_duration: f64,
 ) {
     ui.horizontal(|row| {
@@ -32,10 +34,24 @@ pub fn show(
     let transport = 36.0;
     let available = ui.available_size();
     let frame_area = (available.y - transport).max(80.0);
-    let factor = (state.preview_zoom / 100.0).clamp(0.5, 1.0);
+    let factor = (state.player.preview_zoom / 100.0).clamp(0.5, 1.0);
     let frame_width = (available.x.min(frame_area * config.layout.preview_aspect))
         * factor;
     let frame_height = frame_width / config.layout.preview_aspect;
+    // Без выделенного клипа показываем нейтральный кадр без рамки преобразования.
+    let params = selected_clip
+        .map(|clip| SceneParams {
+            scale: clip.style.scale,
+            offset_x: clip.style.pos_x,
+            offset_y: clip.style.pos_y,
+            opacity: clip.style.opacity,
+        })
+        .unwrap_or(SceneParams {
+            scale: 100.0,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            opacity: 0.0,
+        });
     ui.allocate_ui_with_layout(
         Vec2::new(available.x, frame_area),
         Layout::top_down(Align::Center),
@@ -44,12 +60,7 @@ pub fn show(
             concert_frame(
                 center,
                 Vec2::new(frame_width, frame_height),
-                SceneParams {
-                    scale: state.clip_scale,
-                    offset_x: state.pos_x,
-                    offset_y: state.pos_y,
-                    opacity: state.opacity,
-                },
+                params,
             );
         },
     );
@@ -58,11 +69,11 @@ pub fn show(
         transport.add_space(10.0);
         transport.colored_label(
             config.theme.accent,
-            UiState::format_timecode(state.playhead_secs),
+            format_timecode(state.player.playhead_secs),
         );
         transport.colored_label(
             config.theme.text_secondary,
-            UiState::format_timecode(media_duration),
+            format_timecode(media_duration),
         );
         let _ = icon_button(
             transport,
@@ -72,7 +83,7 @@ pub fn show(
             None,
             "Sound preview",
         );
-        let play_kind = if state.is_playing {
+        let play_kind = if state.player.is_playing {
             IconKind::Pause
         } else {
             IconKind::Play

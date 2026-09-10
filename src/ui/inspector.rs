@@ -1,11 +1,12 @@
 //! Правая панель свойств: вкладки, слайдеры, переключатели и выравнивание.
+//! Панель крутит параметры выбранного клипа напрямую через его стиль на модели.
 
 use eframe::egui::{Align, Layout, Ui};
 
 use crate::config::AppConfig;
-use crate::state::ui_state::{
-    InspectorTab, VideoSubtab, AnimationPreset, UiState,
-};
+use crate::model::project::{AnimationPreset, ClipStyle};
+use crate::state::UiState;
+use crate::state::inspector::{InspectorTab, VideoSubtab};
 use crate::widgets::chrome::{
     reset_button, icon_button, toggle_switch, pill_tab, value_field, keyframe_diamond,
     track_slider, text_tab,
@@ -34,27 +35,37 @@ pub fn show(
     ui: &mut Ui,
     state: &mut UiState,
     config: &AppConfig,
+    style: Option<&mut ClipStyle>,
 ) {
     ui.add_space(6.0);
     ui.horizontal(|row| {
         row.spacing_mut().item_spacing.x = 4.0;
         row.add_space(8.0);
         for tab in InspectorTab::all() {
-            let selected = state.inspector_tab == tab;
+            let selected = state.inspector.tab == tab;
             if text_tab(row, tab.label(), selected, config).clicked() {
-                state.select_inspector_tab(tab);
+                state.inspector.select_tab(tab);
             }
         }
     });
     ui.add_space(6.0);
-    match state.inspector_tab {
-        InspectorTab::Video => show_video(ui, state, config),
+    // Без выделенного клипа инспектор показывает понятную пустую заглушку.
+    let Some(style) = style else {
+        ui.add_space(8.0);
+        ui.colored_label(
+            config.theme.text_secondary,
+            "Select a clip to edit its properties.",
+        );
+        return;
+    };
+    match state.inspector.tab {
+        InspectorTab::Video => show_video(ui, state, config, style),
         InspectorTab::Audio => {
             ui.add_space(8.0);
             slider_row(
                 ui,
                 "Volume",
-                &mut state.clip_volume,
+                &mut style.volume,
                 0.0..=200.0,
                 "%",
                 config,
@@ -65,19 +76,19 @@ pub fn show(
             slider_row(
                 ui,
                 "Normal",
-                &mut state.clip_speed,
+                &mut style.speed,
                 0.1..=4.0,
                 "x",
                 config,
             );
         }
-        InspectorTab::Animation => show_animation(ui, state, config),
+        InspectorTab::Animation => show_animation(ui, config, style),
         InspectorTab::Adjustment => {
             ui.add_space(8.0);
             slider_row(
                 ui,
                 "Exposure",
-                &mut state.exposure,
+                &mut style.exposure,
                 -100.0..=100.0,
                 "",
                 config,
@@ -85,7 +96,7 @@ pub fn show(
             slider_row(
                 ui,
                 "Saturation",
-                &mut state.saturation,
+                &mut style.saturation,
                 -100.0..=100.0,
                 "",
                 config,
@@ -98,18 +109,19 @@ fn show_video(
     ui: &mut Ui,
     state: &mut UiState,
     config: &AppConfig,
+    style: &mut ClipStyle,
 ) {
     ui.horizontal(|row| {
         row.spacing_mut().item_spacing.x = 4.0;
         row.add_space(8.0);
         for subtab in VideoSubtab::all() {
-            let selected = state.video_subtab == subtab;
+            let selected = state.inspector.video_subtab == subtab;
             if pill_tab(row, subtab.label(), selected, config).clicked() {
-                state.select_video_subtab(subtab);
+                state.inspector.select_video_subtab(subtab);
             }
         }
     });
-    if state.video_subtab != VideoSubtab::Basic {
+    if state.inspector.video_subtab != VideoSubtab::Basic {
         ui.add_space(16.0);
         ui.colored_label(
             config.theme.text_secondary,
@@ -125,7 +137,7 @@ fn show_video(
             right.add_space(8.0);
             let _ = keyframe_diamond(right, config);
             if reset_button(right, config).clicked() {
-                state.reset_clip_style();
+                *style = ClipStyle::default();
             }
         });
     });
@@ -133,7 +145,7 @@ fn show_video(
     slider_row(
         ui,
         "Scale",
-        &mut state.clip_scale,
+        &mut style.scale,
         10.0..=200.0,
         "%",
         config,
@@ -143,8 +155,8 @@ fn show_video(
         row.colored_label(config.theme.text_secondary, "Uniform scale");
         row.with_layout(Layout::right_to_left(Align::Center), |right| {
             right.add_space(8.0);
-            if toggle_switch(right, state.uniform_scale, config).clicked() {
-                state.uniform_scale = !state.uniform_scale;
+            if toggle_switch(right, style.uniform_scale, config).clicked() {
+                style.uniform_scale = !style.uniform_scale;
             }
         });
     });
@@ -154,12 +166,12 @@ fn show_video(
         row.add_space(8.0);
         value_field(
             row,
-            &format!("X  {:.0}", state.pos_x),
+            &format!("X  {:.0}", style.pos_x),
             config,
         );
         value_field(
             row,
-            &format!("Y  {:.0}", state.pos_y),
+            &format!("Y  {:.0}", style.pos_y),
             config,
         );
         let _ = keyframe_diamond(row, config);
@@ -168,8 +180,8 @@ fn show_video(
         row.add_space(8.0);
         row.colored_label(config.theme.text_secondary, "Rotate");
         row.add_space(8.0);
-        value_field(row, &format!("{:.2}°", state.rotation), config);
-        track_slider(row, &mut state.rotation, -180.0..=180.0, 90.0, config);
+        value_field(row, &format!("{:.2}°", style.rotation), config);
+        track_slider(row, &mut style.rotation, -180.0..=180.0, 90.0, config);
         let _ = keyframe_diamond(row, config);
     });
     ui.add_space(8.0);
@@ -196,30 +208,30 @@ fn show_video(
             .clicked()
             {
                 match kind {
-                    IconKind::AlignLeft => state.pos_x = -960.0,
-                    IconKind::AlignCenter => state.pos_x = 0.0,
-                    IconKind::AlignRight => state.pos_x = 960.0,
-                    IconKind::AlignTop => state.pos_y = -540.0,
-                    IconKind::AlignMiddle => state.pos_y = 0.0,
-                    IconKind::AlignBottom => state.pos_y = 540.0,
+                    IconKind::AlignLeft => style.pos_x = -960.0,
+                    IconKind::AlignCenter => style.pos_x = 0.0,
+                    IconKind::AlignRight => style.pos_x = 960.0,
+                    IconKind::AlignTop => style.pos_y = -540.0,
+                    IconKind::AlignMiddle => style.pos_y = 0.0,
+                    IconKind::AlignBottom => style.pos_y = 540.0,
                     _ => {}
                 }
             }
         }
     });
     ui.add_space(10.0);
-    flag_row(ui, "Blend", &mut state.blend, config);
-    flag_row(ui, "Stabilize", &mut state.stabilize, config);
+    flag_row(ui, "Blend", &mut style.blend, config);
+    flag_row(ui, "Stabilize", &mut style.stabilize, config);
     flag_row(
         ui,
         "Noise reduction",
-        &mut state.denoise,
+        &mut style.denoise,
         config,
     );
     flag_row(
         ui,
         "Auto reframe",
-        &mut state.auto_reframe,
+        &mut style.auto_reframe,
         config,
     );
 }
@@ -238,10 +250,16 @@ fn flag_row(ui: &mut Ui, label: &str, value: &mut bool, config: &AppConfig) {
     });
 }
 
+// Установить или снять повторно нажатый пресет анимации на стиле клипа.
+fn toggle_preset(style: &mut ClipStyle, preset: AnimationPreset) {
+    // Повторный клик снимает тот же пресет, другой клик заменяет его.
+    style.animation = (style.animation != Some(preset)).then_some(preset);
+}
+
 fn show_animation(
     ui: &mut Ui,
-    state: &mut UiState,
     config: &AppConfig,
+    style: &mut ClipStyle,
 ) {
     ui.add_space(10.0);
     ui.colored_label(config.theme.text_primary, "In animation");
@@ -253,9 +271,9 @@ fn show_animation(
             AnimationPreset::Slide,
             AnimationPreset::Zoom,
         ] {
-            let selected = state.animation_preset == Some(preset);
+            let selected = style.animation == Some(preset);
             if pill_tab(row, preset.label(), selected, config).clicked() {
-                state.toggle_animation_preset(preset);
+                toggle_preset(style, preset);
             }
         }
     });

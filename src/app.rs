@@ -6,8 +6,8 @@ use eframe::egui::{
 
 use crate::backend::{StubBackend, EditorBackend};
 use crate::config::AppConfig;
-use crate::state::ui_state::UiState;
-use crate::ui::{inspector, left_library, preview, timeline, top_bar};
+use crate::state::UiState;
+use crate::ui::{inspector, left_library, preview, status_bar, timeline, top_bar};
 use crate::widgets::chrome::{panel_frame, panel_frame_with_margin};
 
 pub struct EditorApp {
@@ -91,7 +91,7 @@ impl eframe::App for EditorApp {
             ui.ctx().request_repaint();
         }
         Panel::top("top_bar")
-            .exact_size(36.0)
+            .exact_size(self.config.layout.top_bar_height)
             .frame(panel_frame_with_margin(
                 self.config.theme.panel_bg,
                 Margin::ZERO,
@@ -99,9 +99,21 @@ impl eframe::App for EditorApp {
             .show(ui, |ui| {
                 top_bar::show(ui, &mut self.state, &self.config);
             });
+        // Служебную полосу регистрируем раньше таймлайна, чтобы она легла ниже него.
+        Panel::bottom("status_bar")
+            .exact_size(self.config.layout.status_bar_height)
+            .frame(panel_frame(self.config.theme.window_bg))
+            .show(ui, |ui| {
+                status_bar::show(
+                    ui,
+                    &self.state,
+                    &self.config,
+                    self.backend.project(),
+                );
+            });
         Panel::bottom("timeline")
             .exact_size(self.config.layout.timeline_height)
-            .frame(panel_frame(Color32::from_rgb(22, 22, 24)))
+            .frame(panel_frame(self.config.theme.timeline_bg))
             .show(ui, |ui| {
                 timeline::show(
                     ui,
@@ -122,15 +134,31 @@ impl eframe::App for EditorApp {
             .default_size(self.config.layout.right_width)
             .frame(panel_frame(self.config.theme.panel_bg))
             .show(ui, |ui| {
-                inspector::show(ui, &mut self.state, &self.config);
+                // Инспектор крутит стиль выбранного клипа через изменяемый проект.
+                let style = self
+                    .state
+                    .selected_clip
+                    .and_then(|selection| {
+                        self.backend
+                            .project_mut()
+                            .clip_at_mut(selection)
+                            .map(|clip| &mut clip.style)
+                    });
+                inspector::show(ui, &mut self.state, &self.config, style);
             });
         CentralPanel::default()
             .frame(Frame::new().fill(self.config.theme.window_bg))
             .show(ui, |ui| {
+                // Превью читает стиль того же выбранного клипа без мутации.
+                let selected_clip = self
+                    .state
+                    .selected_clip
+                    .and_then(|selection| self.backend.project().clip_at(selection));
                 preview::show(
                     ui,
                     &mut self.state,
                     &self.config,
+                    selected_clip,
                     media_duration,
                 );
             });

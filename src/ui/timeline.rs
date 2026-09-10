@@ -18,10 +18,10 @@ use eframe::egui::Align2;
 use eframe::egui::FontId;
 // Импортируем конфиг для размеров и цветов.
 use crate::config::AppConfig;
-// Импортируем состояние для зума, плейхеда и выделения.
-use crate::state::ui_state::{
-    TimelineTool, UiState
-};
+// Импортируем корневое состояние и утилиты времени.
+use crate::state::{UiState, format_timecode_short};
+// Импортируем типы инструментов таймлайна из его подсостояния.
+use crate::state::timeline::TimelineTool;
 // Импортируем типы дорожек, дорожку и проект.
 use crate::model::project::{Track, Project, TrackKind};
 // Импортируем рисованные значки таймлайна.
@@ -30,6 +30,8 @@ use crate::widgets::timeline_icons::{
 };
 // Импортируем рисованную плашку клипа и пакет параметров.
 use crate::widgets::clip::{ClipChipParams, clip_chip};
+// Импортируем кастомный слайдер зума той же школы, что и инспектор.
+use crate::widgets::chrome::track_slider;
 
 // Команда, которую пользователь выполнил на заголовке одной дорожки.
 #[derive(Debug, Clone, Copy)]
@@ -91,7 +93,7 @@ fn split_selected_clip(
     clip_index: usize,
 ) {
     // Передаём плейхед вместе с идентификатором клипа явной команде модели.
-    match project.split_clip(track_index, clip_index, state.playhead_secs)
+    match project.split_clip(track_index, clip_index, state.player.playhead_secs)
     {
         // Выделяем созданную часть, чтобы следующая команда была предсказуемой.
         Ok(right_index) => {
@@ -263,10 +265,10 @@ pub fn show(
                 row,
                 TimelineIconKind::Cursor,
                 "Select clips",
-                state.timeline_tool == TimelineTool::Select,
+                state.timeline.tool == TimelineTool::Select,
                 config,
             ) {
-                state.select_timeline_tool(TimelineTool::Select);
+                state.timeline.select_tool(TimelineTool::Select);
             }
             let _ = toolbar_button(row, TimelineIconKind::Undo, "Undo", false, config);
             let _ = toolbar_button(row, TimelineIconKind::Redo, "Redo", false, config);
@@ -274,10 +276,10 @@ pub fn show(
                 row,
                 TimelineIconKind::Split,
                 "Split selected clip at playhead",
-                state.timeline_tool == TimelineTool::Split,
+                state.timeline.tool == TimelineTool::Split,
                 config,
             ) {
-                state.select_timeline_tool(TimelineTool::Split);
+                state.timeline.select_tool(TimelineTool::Split);
                 state.notify("Click a clip to split it at the playhead.");
             }
             let _ = toolbar_button(
@@ -310,7 +312,7 @@ pub fn show(
                 false,
                 config,
             ) {
-                state.add_marker();
+                state.timeline.add_marker(state.player.playhead_secs);
             }
             let _ = toolbar_button(row, TimelineIconKind::Freeze, "Freeze", false, config);
             let _ = toolbar_button(row, TimelineIconKind::Reverse, "Reverse", false, config);
@@ -343,11 +345,15 @@ pub fn show(
                         false,
                         config,
                     ) {
-                        state.zoom_in_timeline();
+                        state.timeline.zoom_in();
                     }
-                    right.add(
-                        eframe::egui::Slider::new(&mut state.pixels_per_second, 0.5..=16.0)
-                            .show_value(false),
+                    // Кастомный слайдер вместо стандартного egui::Slider.
+                    let _ = track_slider(
+                        right,
+                        &mut state.timeline.pixels_per_second,
+                        0.5..=16.0,
+                        90.0,
+                        config,
                     );
                     if toolbar_button(
                         right,
@@ -356,7 +362,7 @@ pub fn show(
                         false,
                         config,
                     ) {
-                        state.zoom_out_timeline();
+                        state.timeline.zoom_out();
                     }
                     if toolbar_button(
                         right,
@@ -365,7 +371,7 @@ pub fn show(
                         false,
                         config,
                     ) {
-                        state.fit_timeline(
+                        state.timeline.fit(
                             right.available_width().max(400.0),
                             project.duration_secs,
                         );
@@ -374,37 +380,37 @@ pub fn show(
                         right,
                         TimelineIconKind::PreviewAxis,
                         "Preview axis",
-                        state.preview_axis,
+                        state.timeline.preview_axis,
                         config,
                     ) {
-                        state.toggle_preview_axis();
+                        state.timeline.toggle_preview_axis();
                     }
                     if toolbar_button(
                         right,
                         TimelineIconKind::Link,
                         "Linkage",
-                        state.linked_tracks,
+                        state.timeline.linked_tracks,
                         config,
                     ) {
-                        state.toggle_linked_tracks();
+                        state.timeline.toggle_linked_tracks();
                     }
                     if toolbar_button(
                         right,
                         TimelineIconKind::Snap,
                         "Autosnapping",
-                        state.snapping,
+                        state.timeline.snapping,
                         config,
                     ) {
-                        state.toggle_snapping();
+                        state.timeline.toggle_snapping();
                     }
                     if toolbar_button(
                         right,
                         TimelineIconKind::Magnet,
                         "Main track magnet",
-                        state.main_magnet,
+                        state.timeline.main_magnet,
                         config,
                     ) {
-                        state.toggle_main_magnet();
+                        state.timeline.toggle_main_magnet();
                     }
                     let _ = toolbar_button(
                         right,
@@ -420,7 +426,7 @@ pub fn show(
     // Показываем результат команды, чтобы ошибки не пропадали молча.
     ui.add_space(1.0);
     // Считаем ширину области клипов по длительности и зуму.
-    let clips_width = project.duration_secs as f32 * state.pixels_per_second;
+    let clips_width = project.duration_secs as f32 * state.timeline.pixels_per_second;
     // Запоминаем действие над дорожкой до конца immutable-отрисовки проекта.
     let mut track_action: Option<(usize, TrackAction)> = None;
     // Запоминаем разрез до конца immutable-отрисовки проекта.
@@ -442,10 +448,10 @@ pub fn show(
                     // Выравниваем подпись по левому центру.
                     eframe::egui::Layout::left_to_right(eframe::egui::Align::Center),
                     // Рисуем короткое время плейхеда.
-                    |cell| {
-                        // Выводим время форматом мм:сс.
-                        cell.label(UiState::format_timecode_short(state.playhead_secs));
-                    },
+                        |cell| {
+                            // Выводим время форматом мм:сс.
+                            cell.label(format_timecode_short(state.player.playhead_secs));
+                        },
                 );
                 // Резервируем область линейки с кликом для перемещения плейхеда.
                 let (rect, response) = ruler.allocate_exact_size(
@@ -456,12 +462,22 @@ pub fn show(
                 );
                 // Берём живописца линейки.
                 let painter = ruler.painter_at(rect);
+                // Берём видимую скроллом часть линейки, чтобы не рисовать весь проект.
+                let visible = painter.clip_rect().intersect(rect);
+                // Переводим левый край видимой части в первую секунду.
+                let first_second = (((visible.left() - rect.left())
+                    / state.timeline.pixels_per_second)
+                    .floor() as i64)
+                    .max(0);
+                // Переводим правый край видимой части в последнюю секунду.
+                let last_second = (((visible.right() - rect.left())
+                    / state.timeline.pixels_per_second)
+                    .ceil() as i64)
+                    .min(project.duration_secs as i64);
                 // Рисуем минутные подписи и короткие десятки секунд без наложения текста.
-                let mut second = 0;
-                // Идём по секундам до конца проекта.
-                while (second as f64) <= project.duration_secs {
+                for second in first_second..=last_second.max(first_second) {
                     // Считаем горизонталь метки от начала области.
-                    let x = rect.left() + second as f32 * state.pixels_per_second;
+                    let x = rect.left() + second as f32 * state.timeline.pixels_per_second;
                     // Каждую минуту рисуем высокую риску с подписью.
                     if second % 60 == 0 {
                         // Рисуем высокую риску метки.
@@ -478,7 +494,7 @@ pub fn show(
                             // Якорим текст по левому верху.
                             Align2::LEFT_TOP,
                             // Форматируем подпись короткой строкой.
-                            UiState::format_timecode_short(second as f64),
+                            format_timecode_short(second as f64),
                             // Шрифт 10 пунктов.
                             FontId::proportional(10.0),
                             // Приглушённый цвет меток.
@@ -493,13 +509,11 @@ pub fn show(
                             eframe::egui::Stroke::new(1.0, config.theme.card_bg),
                         );
                     }
-                    // Переходим к следующей секунде.
-                    second += 1;
                 }
                 // Рисуем созданные пользователем маркеры поверх обычных рисок линейки.
-                for marker_secs in &state.markers_secs {
+                for marker_secs in &state.timeline.markers_secs {
                     // Переводим время маркера в горизонтальную координату линейки.
-                    let x = rect.left() + *marker_secs as f32 * state.pixels_per_second;
+                    let x = rect.left() + *marker_secs as f32 * state.timeline.pixels_per_second;
                     // Маркер выделяется короткой циановой линией.
                     painter.line_segment(
                         [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
@@ -511,9 +525,12 @@ pub fn show(
                     // Читаем позицию последнего клика мыши.
                     if let Some(pos) = ruler.pointer_interact_pos() {
                         // Переводим пиксели в секунды от начала области.
-                        let seconds = (pos.x - rect.left()) / state.pixels_per_second;
+                        let seconds =
+                            (pos.x - rect.left()) / state.timeline.pixels_per_second;
                         // Устанавливаем плейхед с границами проекта.
-                        state.set_playhead(seconds as f64, project.duration_secs);
+                        state
+                            .player
+                            .set_playhead(seconds as f64, project.duration_secs);
                     }
                 }
             });
@@ -603,11 +620,13 @@ pub fn show(
                         // Перебираем клипы с индексами для выделения.
                         for (clip_index, clip) in track.clips.iter().enumerate() {
                             // Считаем паузу перед клипом в пикселях.
-                            let gap = ((clip.start_secs - cursor_secs).max(0.0) as f32) * state.pixels_per_second;
+                            let gap = ((clip.start_secs - cursor_secs).max(0.0) as f32)
+                                * state.timeline.pixels_per_second;
                             // Добавляем пустое место паузы.
                             row.add_space(gap);
                             // Считаем ширину клипа по длительности и зуму.
-                            let width = clip.duration_secs as f32 * state.pixels_per_second;
+                            let width = clip.duration_secs as f32
+                                * state.timeline.pixels_per_second;
                             // Проверяем выделение через метод состояния.
                             let selected = state.is_clip_selected(track_index, clip_index);
                             // Рисуем плашку клипа пакетом параметров.
@@ -635,11 +654,11 @@ pub fn show(
                             // По клику переключаем выделение клипа.
                             if response.clicked() {
                                 // Разрез требует второго явного действия: клик по конкретному клипу.
-                                if state.timeline_tool == TimelineTool::Split {
+                                if state.timeline.tool == TimelineTool::Split {
                                     // Откладываем изменение модели до завершения прохода отрисовки.
                                     split_clip = Some((track_index, clip_index));
                                     // После команды возвращаем безопасный инструмент выбора.
-                                    state.select_timeline_tool(TimelineTool::Select);
+                                    state.timeline.select_tool(TimelineTool::Select);
                                     // Не переключаем выделение тем же кликом-разрезом.
                                     continue;
                                 }
@@ -656,7 +675,9 @@ pub fn show(
                             cursor_secs = clip.end_secs();
                         }
                         // Добиваем строку до полной ширины области.
-                        let remainder = (clips_width - cursor_secs as f32 * state.pixels_per_second).max(0.0);
+                        let remainder = (clips_width
+                            - cursor_secs as f32 * state.timeline.pixels_per_second)
+                            .max(0.0);
                         // Добавляем пустое место до конца области.
                         row.add_space(remainder);
                     });
@@ -668,7 +689,10 @@ pub fn show(
             // Читаем отступ между заголовком и клипами из стиля.
             let gap = body.spacing().item_spacing.x;
             // Считаем горизонталь плейхеда от начала области клипов.
-            let x = body.cursor().min.x + config.layout.track_header_width + gap + state.playhead_secs as f32 * state.pixels_per_second;
+            let x = body.cursor().min.x
+                + config.layout.track_header_width
+                + gap
+                + state.player.playhead_secs as f32 * state.timeline.pixels_per_second;
             // Достаём рисовальщик текущего слоя.
             let painter = body.painter();
             // Рисуем белую линию плейхеда через линейку и дорожки.

@@ -5,7 +5,7 @@ use eframe::egui::{
 };
 
 use crate::config::AppConfig;
-use crate::state::ui_state::UiState;
+use crate::state::UiState;
 use crate::widgets::chrome::{
     icon_button, outline_button, export_button, logo, current_clock,
 };

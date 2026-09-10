@@ -9,3 +9,5 @@ pub mod preview;
 pub mod inspector;
 // Нижний таймлайн: тулбар, линейка, дорожки.
 pub mod timeline;
+// Тонкая служебная полоса статуса в самом низу окна.
+pub mod status_bar;

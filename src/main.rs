@@ -29,12 +29,12 @@ use app::EditorApp;
 fn main() -> eframe::Result<()> {
     // Собираем конфиг по умолчанию без хардкода в коде запуска.
     let config = AppConfig::default();
-    // Проверяем, что панели по умолчанию влезают в размер референса.
-    assert!(
+    // Проверяем в debug-сборке, что панели по умолчанию влезают в минимальное окно.
+    debug_assert!(
         // Вызываем метод проверки ширин из конфига.
-        config.layout.widths_fit(1280.0),
+        config.layout.widths_fit(config.layout.min_window_size.x),
         // Сообщаем о битой геометрии по умолчанию.
-        "Default panel widths do not fit a 1280px window",
+        "Default panel widths do not fit the minimum window width",
     );
     // Копируем минимальный размер окна для опций.
     let minimum = config.layout.min_window_size;
