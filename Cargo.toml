@@ -1,0 +1,9 @@
+# Пакет OpenCut: статичная копия компоновки видеоредактора на egui.
+[package]
+name = "opencut"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# Каркас окна + egui: панели, кнопки, слайдеры, холст превью.
+eframe = "0.36"
