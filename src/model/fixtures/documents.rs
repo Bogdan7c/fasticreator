@@ -6,7 +6,7 @@ use crate::model::ids::{MediaId, TrackId};
 // Импортируем вид содержимого источника.
 use crate::model::media::MediaKind;
 // Импортируем типы документа: описание клипа, проект, скорость и вид дорожки.
-use crate::model::project::{ClipSpec, Project, Speed, TrackKind};
+use crate::model::project::{ClipSpec, Project, Speed, TrackKind, TrackState};
 // Импортируем настройки проекта: кадр, частоту кадров и звук.
 use crate::model::settings::{AudioSettings, FrameRate, FrameSize, ProjectSettings};
 // Импортируем точное время и полуоткрытые интервалы.
@@ -447,7 +447,7 @@ pub(super) fn mixed_media_project() -> Project {
     );
     // Приглушаем музыку как отдельное доменное состояние дорожки.
     project
-        .toggle_track_mute(music)
+        .set_track_state(music, TrackState::Muted(true))
         .expect("музыкальная дорожка сценария существует");
     // Возвращаем документ: порядок дорожек — два текста, видео, голос, музыка.
     project

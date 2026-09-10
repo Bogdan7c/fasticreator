@@ -4,16 +4,21 @@ use eframe::egui::{
     CentralPanel, Color32, CornerRadius, Frame, Margin, Panel, Shadow, Stroke, Visuals,
 };
 
-use crate::backend::{StubBackend, EditorBackend};
+use crate::backend::{EditorBackend, StubBackend};
 use crate::config::AppConfig;
+// Импортируем владельца документа и типы его команд: интерфейс меняет проект только ими.
+use crate::editor::{DocumentChange, EditorCommand, EditorController};
 use crate::model::fixtures::Fixture;
 use crate::state::UiState;
-use crate::ui::{inspector, left_library, preview, status_bar, timeline, top_bar};
+use crate::ui::{inspector, left_library, notices, preview, status_bar, timeline, top_bar};
 use crate::widgets::chrome::{panel_frame, panel_frame_with_margin};
 
 pub struct EditorApp {
     config: AppConfig,
     state: UiState,
+    // Единственный владелец документа монтажа: панели получают его только на чтение.
+    controller: EditorController,
+    // Начинка движка: сейчас отдаёт каталог библиотеки, позже — медиасервисы.
     backend: Box<dyn EditorBackend>,
 }
 
@@ -28,19 +33,29 @@ impl EditorApp {
     pub fn with_fixture(config: AppConfig, fixture: Fixture) -> Self {
         // Копируем имя проекта из конфига в начальное состояние.
         let name = config.copy.project_name.clone();
-        // Собираем приложение из конфига, состояния и заглушки с набором данных.
+        // Разбираем набор: документ уходит контроллеру, каталог — бэкенду библиотеки.
+        let (document, library) = fixture.into_parts();
+        // Собираем приложение из конфига, состояния, контроллера и начинки.
         Self {
             // Конфиг темы, геометрии и подписей.
             config,
             // Начальное состояние интерфейса.
             state: UiState::with_project_name(name),
-            // Начинка владеет документом и каталогом библиотеки набора.
-            backend: Box::new(StubBackend::from_fixture(fixture)),
+            // Документ монтажа вместе с ревизией живёт у контроллера.
+            controller: EditorController::new(document),
+            // Начинка отдаёт каталог библиотеки набора данных.
+            backend: Box::new(StubBackend::from_library(library)),
         }
     }
     #[allow(dead_code)]
     pub fn attach_backend(&mut self, new: Box<dyn EditorBackend>) {
         self.backend = new;
+    }
+    // Отдаём документ для проверок кадра: в самом приложении чтение идёт через контроллер.
+    #[cfg(test)]
+    pub fn document(&self) -> &crate::model::project::Project {
+        // Возвращаем документ владельца без изменяемого доступа.
+        self.controller.document()
     }
     fn apply_theme(&self, ui: &mut eframe::egui::Ui) {
         let mut visuals = Visuals::dark();
@@ -103,13 +118,10 @@ impl EditorApp {
         self.apply_theme(ui);
         let frame_time = ui.input(|input| input.time);
         // Читаем настройки проекта: размер кадра и частоту кадров вместо прежних констант.
-        let settings = self.backend.project().settings();
+        let settings = self.controller.document().settings();
         // Длительность последовательности считается по содержимому всех дорожек документа.
-        let duration = self.backend.project().content_duration();
-        if self
-            .state
-            .tick_playback(frame_time, duration)
-        {
+        let duration = self.controller.document().content_duration();
+        if self.state.tick_playback(frame_time, duration) {
             ui.ctx().request_repaint();
         }
         Panel::top("top_bar")
@@ -126,24 +138,25 @@ impl EditorApp {
             .exact_size(self.config.layout.status_bar_height)
             .frame(panel_frame(self.config.theme.window_bg))
             .show(ui, |ui| {
-                status_bar::show(
-                    ui,
-                    &self.state,
-                    &self.config,
-                    self.backend.project(),
-                );
+                // Статус читает документ: у панели нет права менять его.
+                status_bar::show(ui, &self.state, &self.config, self.controller.document());
             });
-        Panel::bottom("timeline")
+        let timeline_commands = Panel::bottom("timeline")
             .exact_size(self.config.layout.timeline_height)
             .frame(panel_frame(self.config.theme.timeline_bg))
             .show(ui, |ui| {
+                // Таймлайн получает документ только на чтение и возвращает команды.
                 timeline::show(
                     ui,
                     &mut self.state,
                     &self.config,
-                    self.backend.project_mut(),
-                );
-            });
+                    self.controller.document(),
+                )
+            })
+            // Забираем команды, которые собрала панель.
+            .inner;
+        // Применяем команды таймлайна до отрисовки инспектора: он увидит свежий документ.
+        self.apply_commands(timeline_commands);
         // Карточки берём у владельца каталога: панель не создаёт данные сама.
         let cards = self.backend.library().for_tab(self.state.library.tab);
         Panel::left("library")
@@ -154,19 +167,29 @@ impl EditorApp {
                 // Карточки берём из каталога владельца данных, а не создаём в панели.
                 left_library::show(ui, &mut self.state, &self.config, cards);
             });
-        Panel::right("inspector")
+        let inspector_commands = Panel::right("inspector")
             .resizable(true)
             .default_size(self.config.layout.right_width)
             .frame(panel_frame(self.config.theme.panel_bg))
             .show(ui, |ui| {
-                // Инспектор получает сам клип: стиль и скорость живут в нём, а не в копии стиля.
-                let clip = self
+                // Инспектор получает выбранный клип только для чтения: стиль он правит в копии.
+                let selected_clip = self
                     .state
                     .selected_clip
-                    .and_then(|clip_id| self.backend.project_mut().clip_mut(clip_id));
+                    .and_then(|clip_id| self.controller.document().clip(clip_id));
                 // Размер кадра проекта приходит из настроек: инспектор не держит 1920×1080.
-                inspector::show(ui, &mut self.state, &self.config, clip, settings.frame_size());
-            });
+                inspector::show(
+                    ui,
+                    &mut self.state,
+                    &self.config,
+                    selected_clip,
+                    settings.frame_size(),
+                )
+            })
+            // Правки свойств доходят до документа командами панели.
+            .inner;
+        // Применяем команды инспектора: документ меняется только здесь.
+        self.apply_commands(inspector_commands);
         CentralPanel::default()
             .frame(Frame::new().fill(self.config.theme.window_bg))
             .show(ui, |ui| {
@@ -174,7 +197,7 @@ impl EditorApp {
                 let selected_clip = self
                     .state
                     .selected_clip
-                    .and_then(|clip_id| self.backend.project().clip(clip_id));
+                    .and_then(|clip_id| self.controller.document().clip(clip_id));
                 preview::show(
                     ui,
                     &mut self.state,
@@ -184,6 +207,48 @@ impl EditorApp {
                     duration,
                 );
             });
+    }
+
+    // Применяем команды панелей к документу и объясняем результат в интерфейсе.
+    fn apply_commands(&mut self, commands: Vec<EditorCommand>) {
+        // Команды идут в том порядке, в котором их собрала панель за кадр.
+        for command in commands {
+            // Разбираем результат владельца документа.
+            match self.controller.apply(command) {
+                // Изменение доходит до интерфейса: выделение и подпись.
+                Ok(outcome) => self.follow_change(outcome.change()),
+                // Причина отказа приходит типизированной, а не собирается из догадок.
+                Err(error) => self.state.notify(notices::command_error_text(&error)),
+            }
+        }
+    }
+
+    // Реагируем на изменение документа: выделение — состояние интерфейса, а не документа.
+    fn follow_change(&mut self, change: &DocumentChange) {
+        // Разбираем описание изменения по видам.
+        match change {
+            // Группа применяется целиком: реагируем на каждую часть по порядку.
+            DocumentChange::Group(parts) => {
+                for part in parts {
+                    // Каждая часть группы обновляет интерфейс по своим правилам.
+                    self.follow_change(part);
+                }
+            }
+            // Разрез выделяет правую часть: следующая команда остаётся предсказуемой.
+            DocumentChange::ClipSplit { right, .. } => self.state.select_clip(*right),
+            // Новый клип сразу выделяется: он доступен инспектору без лишнего клика.
+            DocumentChange::ClipInserted { clip, .. } => self.state.select_clip(*clip),
+            // Удалённый клип не должен остаться в выделении: снимаем его сразу.
+            DocumentChange::ClipDeleted { clip } if self.state.is_clip_selected(*clip) => {
+                self.state.clear_selection();
+            }
+            // Остальные изменения выделения не касаются.
+            _ => {}
+        }
+        // Подтверждение словами получают только заметные команды.
+        if let Some(text) = notices::change_notice(change) {
+            self.state.notify(text);
+        }
     }
 }
 
@@ -195,8 +260,10 @@ mod tests {
     use super::*;
     // Импортируем наборы данных для проверки выбора сценария.
     use crate::model::fixtures::FixtureId;
-    // Импортируем egui-типы, нужные headless-кадру.
-    use eframe::egui::{Context, Pos2, RawInput, Rect, Shape, Vec2};
+    // Импортируем egui-типы, нужные headless-кадру и проверке клика.
+    use eframe::egui::{
+        Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Vec2,
+    };
 
     // Размер headless-окна совпадает со стартовым размером окна в main.rs.
     const HEADLESS_WINDOW: Vec2 = Vec2::new(1360.0, 780.0);
@@ -217,15 +284,36 @@ mod tests {
         "OpenCut 0.1",
     ];
 
+    // Номера кнопок тулбара таймлайна в порядке отрисовки: панель рисует их слева направо.
+    const DELETE_BUTTON_INDEX: usize = 6;
+    // Кнопка маркера идёт сразу за удалением.
+    const MARKER_BUTTON_INDEX: usize = 7;
+
     // Прогоняем кадр интерфейса без окна и возвращаем подписи, которые кадр нарисовал.
     fn run_headless_frame(app: &mut EditorApp) -> Vec<String> {
         // Создаём контекст egui без окна, без GPU и без драйверов.
         let context = Context::default();
+        // Гоняем один кадр без ввода: мышь и клавиатура не участвуют.
+        run_frame(&context, app, Vec::new(), 0.0)
+    }
+
+    // Прогоняем один кадр в готовом контексте: ввод и время приходят от теста.
+    // Контекст переиспользуется там, где важно состояние взаимодействия (нажатие мыши).
+    fn run_frame(
+        context: &Context,
+        app: &mut EditorApp,
+        events: Vec<Event>,
+        time: f64,
+    ) -> Vec<String> {
         // Задаём размер экрана, иначе панели получат вырожденную геометрию.
         let input = RawInput {
             // Экран начинается в нуле и совпадает по размеру со стартовым окном.
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, HEADLESS_WINDOW)),
-            // Остальной ввод оставляем пустым: мышь и клавиатура не участвуют.
+            // Время кадра нужно egui для разбора клика и жестов.
+            time: Some(time),
+            // События ввода приходят от теста.
+            events,
+            // Остальной ввод пуст.
             ..RawInput::default()
         };
         // Рисуем полный кадр тем же путём, что и настоящее окно приложения.
@@ -241,6 +329,54 @@ mod tests {
         }
         // Возвращаем собранные подписи.
         texts
+    }
+
+    // Нажимаем и отпускаем левую кнопку мыши в точке: так проверяется настоящий клик.
+    // Кадры идут в одном контексте, иначе egui потеряет состояние нажатия.
+    fn run_headless_click(context: &Context, app: &mut EditorApp, at: Pos2) {
+        // Кадр с нажатием: egui запоминает, какая кнопка под курсором.
+        run_frame(context, app, pointer_events(at, true), 0.0);
+        // Кадр с отпусканием: клик доходит до панели и превращается в команду.
+        run_frame(context, app, pointer_events(at, false), 0.05);
+    }
+
+    // Собираем события мыши: перевести курсор в точку и нажать или отпустить кнопку.
+    fn pointer_events(at: Pos2, pressed: bool) -> Vec<Event> {
+        vec![
+            // Курсор встаёт в точку клика.
+            Event::PointerMoved(at),
+            // Левая кнопка мыши нажимается или отпускается в той же точке.
+            Event::PointerButton {
+                // Точка нажатия и отпускания совпадает: клик остаётся кликом, а не перетаскиванием.
+                pos: at,
+                // Работаем основной кнопкой мыши.
+                button: PointerButton::Primary,
+                // Нажатие или отпускание.
+                pressed,
+                // Модификаторы не участвуют.
+                modifiers: Modifiers::default(),
+            },
+        ]
+    }
+
+    // Считаем центр кнопки тулбара таймлайна по её номеру.
+    // Размеры кнопок заданы в панели таймлайна; если они изменятся, эта проверка изменится вместе с ними.
+    fn toolbar_button_center(config: &AppConfig, index: usize) -> Pos2 {
+        // Отступ строки тулбара от левого края панели.
+        const ROW_PADDING: f32 = 6.0;
+        // Размер квадратной кнопки тулбара.
+        const BUTTON_SIZE: f32 = 26.0;
+        // Зазор между кнопками строки.
+        const BUTTON_SPACING: f32 = 2.0;
+        // Верх панели таймлайна: окно минус служебная полоса и сама панель.
+        let panel_top =
+            HEADLESS_WINDOW.y - config.layout.status_bar_height - config.layout.timeline_height;
+        // Середина строки тулбара по вертикали: кнопки выровнены по центру строки.
+        let y = panel_top + config.layout.timeline_toolbar_height / 2.0;
+        // Центр кнопки по горизонтали: тулбар рисует кнопки слева направо.
+        let x = ROW_PADDING + index as f32 * (BUTTON_SIZE + BUTTON_SPACING) + BUTTON_SIZE / 2.0;
+        // Возвращаем точку клика по кнопке.
+        Pos2::new(x, y)
     }
 
     // Рекурсивно собираем текст фигур кадра: панели вкладывают фигуры списком.
@@ -268,7 +404,7 @@ mod tests {
         // Открываем приложение с эталонным набором данных.
         let mut app = EditorApp::new(AppConfig::default());
         // Запоминаем документ до отрисовки для честного сравнения.
-        let document_before = app.backend.project().clone();
+        let document_before = app.document().clone();
         // Рисуем первый кадр и собираем его подписи.
         let first = run_headless_frame(&mut app);
         // Утверждаем, что каждая зона нарисовала свою подпись.
@@ -281,11 +417,11 @@ mod tests {
             );
         }
         // Простая отрисовка не имеет права менять документ проекта.
-        assert_eq!(app.backend.project(), &document_before);
+        assert_eq!(app.document(), &document_before);
         // Рисуем второй кадр: панели обязаны только читать модель.
         let second = run_headless_frame(&mut app);
         // Документ остаётся тем же и после второго кадра.
-        assert_eq!(app.backend.project(), &document_before);
+        assert_eq!(app.document(), &document_before);
         // Подписи зон повторяются во втором кадре: вид не плывёт между кадрами.
         for marker in PANEL_MARKERS {
             assert!(
@@ -295,6 +431,37 @@ mod tests {
                 "второй кадр потерял подпись {marker:?}"
             );
         }
+    }
+
+    // Проверяем путь команды целиком: клик по кнопке панели меняет документ владельца.
+    #[test]
+    fn toolbar_click_changes_document_through_controller() {
+        // Открываем приложение с эталонным набором данных.
+        let mut app = EditorApp::new(AppConfig::default());
+        // Берём клип видеодорожки эталонного набора по устойчивому идентификатору.
+        let video_clip = app.document().tracks()[2].clips()[0].id();
+        // Выделяем его: без выделения удаление отклоняется с понятной причиной.
+        app.state.select_clip(video_clip);
+        // Контекст один на все кадры: состояние нажатия живёт в нём.
+        let context = Context::default();
+        // Первый кадр раскладывает панели и запоминает геометрию тулбара.
+        let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
+        // Точку клика считаем до заимствования приложения: конфиг остаётся доступен по чтению.
+        let delete_button = toolbar_button_center(&app.config, DELETE_BUTTON_INDEX);
+        // Клик по кнопке удаления проходит путь панель → команда → документ.
+        run_headless_click(&context, &mut app, delete_button);
+        // Клип исчез из документа: команда дошла до владельца документа.
+        assert!(app.document().clip(video_clip).is_none());
+        // В документе остался только второй клип эталонного набора.
+        assert_eq!(app.document().clip_count(), 1);
+        // Выделение снято: интерфейс не держит идентификатор удалённого клипа.
+        assert!(app.state.selected_clip.is_none());
+        // Точку клика по кнопке маркера считаем так же заранее.
+        let marker_button = toolbar_button_center(&app.config, MARKER_BUTTON_INDEX);
+        // Клик по кнопке маркера ставит маркер в документ, а не в UI-состояние.
+        run_headless_click(&context, &mut app, marker_button);
+        // Маркер оказался содержимым проекта: его видит документ, а не панель.
+        assert_eq!(app.document().markers().len(), 1);
     }
 
     // Проверяем, что каждый набор данных доходит до отрисовки без паники.
@@ -311,11 +478,11 @@ mod tests {
                 // Шаблон совпадает с подписью служебной полосы.
                 "{}   Tracks: {}   Clips: {}",
                 // Подставляем настройки проекта из документа.
-                app.backend.project().settings().label(),
+                app.document().settings().label(),
                 // Подставляем число дорожек набора.
-                app.backend.project().tracks().len(),
+                app.document().tracks().len(),
                 // Подставляем число клипов набора.
-                app.backend.project().clip_count(),
+                app.document().clip_count(),
             );
             // Утверждаем, что данные набора действительно попали в кадр.
             assert!(

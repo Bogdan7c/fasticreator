@@ -1,0 +1,749 @@
+//! Тесты документа монтажа: идентификаторы, диапазоны, скорость, маркеры и длительность.
+
+use super::*;
+// Импортируем маркер линейки и его причины отказа: они проверяются вместе с документом.
+use crate::model::marker::MarkerOpError;
+// Импортируем вид материала: тестовые клипы берут видео или звук.
+use crate::model::media::MediaKind;
+// Импортируем точную дробь: тест маркеров отмеряет доли кадра.
+use crate::model::rational::Rational;
+// Импортируем настройки проекта для сборки тестовых документов.
+use crate::model::settings::{FrameRate, FrameSize};
+
+// Переводим секунды теста в точное время документа.
+fn seconds(value: f64) -> Time {
+    // Нечисловых значений в тестах нет, поэтому ошибка означает ошибку теста.
+    Time::try_from_secs_f64(value).expect("секунды теста должны быть числом")
+}
+
+// Собираем полуоткрытый интервал из секунд.
+fn range(start: f64, end: f64) -> TimeRange {
+    // Интервалы тестов корректны по построению.
+    TimeRange::new(seconds(start), seconds(end)).expect("интервал теста должен быть корректным")
+}
+
+// Создаём документ с одним источником и одной видеодорожкой.
+fn project_with_source(source_duration_secs: f64) -> (Project, MediaId, TrackId) {
+    // Создаём пустой документ с настройками по умолчанию.
+    let mut project = Project::new(ProjectSettings::default());
+    // Добавляем источник нужной длительности.
+    let source = project
+        .add_media_source("test.mp4", MediaKind::Video, seconds(source_duration_secs))
+        .expect("источник теста должен добавиться");
+    // Добавляем видеодорожку для клипов.
+    let track = project.add_track(TrackKind::Video, "V1");
+    // Возвращаем документ, источник и дорожку.
+    (project, source, track)
+}
+
+// Кладём на дорожку медиаклип и возвращаем его идентификатор.
+fn add_clip(
+    project: &mut Project,
+    track: TrackId,
+    source: MediaId,
+    source_start: Time,
+    timeline: TimeRange,
+    speed: Speed,
+) -> ClipId {
+    // Описание клипа берёт имя источника как подпись.
+    let spec = ClipSpec::media("test.mp4", source, timeline, source_start, speed);
+    // Отказ означает ошибку теста, а не ожидаемое поведение.
+    project
+        .add_clip(track, spec)
+        .expect("клип теста должен добавиться")
+}
+
+// Проверяем, что конец клипа считается как начало плюс длительность.
+#[test]
+// Тест арифметики границ клипа.
+fn clip_end_is_start_plus_duration() {
+    // Создаём документ с источником на десять секунд.
+    let (mut project, source, track) = project_with_source(10.0);
+    // Ставим клип со второй секунды длиной три секунды.
+    let clip_id = add_clip(
+        &mut project,
+        track,
+        source,
+        Time::ZERO,
+        range(2.0, 5.0),
+        Speed::NORMAL,
+    );
+    // Читаем клип по устойчивому идентификатору.
+    let clip = project.clip(clip_id).unwrap();
+    // Утверждаем начало клипа.
+    assert_eq!(clip.start(), seconds(2.0));
+    // Утверждаем конец клипа.
+    assert_eq!(clip.end(), seconds(5.0));
+    // Утверждаем длительность клипа.
+    assert_eq!(clip.duration(), seconds(3.0));
+}
+
+// Проверяем, что узкими считаются только текстовые дорожки.
+#[test]
+// Тест классификации узких дорожек.
+fn only_text_tracks_are_narrow() {
+    // Собираем документ и добавляем текстовую дорожку.
+    let mut project = Project::new(ProjectSettings::default());
+    // Текстовая дорожка узкая.
+    let text = project.add_track(TrackKind::Text, "T1");
+    // Видеодорожка обычной высоты.
+    let video = project.add_track(TrackKind::Video, "V1");
+    // Утверждаем узость текстовой дорожки.
+    assert!(project.tracks()[0].is_narrow());
+    // Утверждаем, что видео не узкое.
+    assert!(!project.tracks()[1].is_narrow());
+    // Проверяем, что дорожки различаются идентификаторами, а не позицией.
+    assert_ne!(text, video);
+}
+
+// Проверяем, что пустой проект не имеет ни длительности, ни клипов.
+#[test]
+// Тест пустого документа.
+fn empty_project_has_no_content() {
+    // Создаём пустой документ с настройками по умолчанию.
+    let project = Project::new(ProjectSettings::default());
+    // Утверждаем отсутствие дорожек.
+    assert!(project.tracks().is_empty());
+    // Утверждаем отсутствие клипов.
+    assert_eq!(project.clip_count(), 0);
+    // Утверждаем нулевую длительность последовательности.
+    assert_eq!(project.content_duration(), Time::ZERO);
+    // Утверждаем, что настройки проекта сохранились.
+    assert_eq!(project.settings().label(), "1920×1080 30fps");
+}
+
+// Проверяем главную приёмку шага: разрез делит диапазон источника ровно пополам.
+#[test]
+// Тест разреза источника [10, 20) на две равные части.
+fn split_halves_source_range() {
+    // Создаём документ с источником на двадцать секунд.
+    let (mut project, source, track) = project_with_source(20.0);
+    // Ставим клип: диапазон источника [10, 20), на таймлайне [0, 10).
+    let clip_id = add_clip(
+        &mut project,
+        track,
+        source,
+        seconds(10.0),
+        range(0.0, 10.0),
+        Speed::NORMAL,
+    );
+    // Утверждаем исходный диапазон источника.
+    let clip = project.clip(clip_id).unwrap();
+    assert_eq!(clip.source_range().start(), seconds(10.0));
+    assert_eq!(clip.source_range().end(), seconds(20.0));
+    // Режем клип посередине таймлайна.
+    let right_id = project.split_clip(clip_id, seconds(5.0)).unwrap();
+    // Читаем обе части по их устойчивым идентификаторам.
+    let left = project.clip(clip_id).unwrap();
+    let right = project.clip(right_id).unwrap();
+    // Левая часть заняла диапазон источника [10, 15).
+    assert_eq!(left.source_range().start(), seconds(10.0));
+    assert_eq!(left.source_range().end(), seconds(15.0));
+    // Правая часть заняла диапазон источника [15, 20).
+    assert_eq!(right.source_range().start(), seconds(15.0));
+    assert_eq!(right.source_range().end(), seconds(20.0));
+    // Диапазоны на таймлайне тоже поделились пополам.
+    assert_eq!(left.timeline(), range(0.0, 5.0));
+    assert_eq!(right.timeline(), range(5.0, 10.0));
+    // Идентификатор исходного клипа остался у левой части: он не переезжает на новую.
+    assert_ne!(clip_id, right_id);
+    // В документе теперь два клипа вместо одного.
+    assert_eq!(project.clip_count(), 2);
+}
+
+// Проверяем арифметику скорости: при 2x секунда таймлайна съедает две секунды источника.
+#[test]
+// Тест разреза и диапазонов при скорости 2x.
+fn split_at_double_speed_consumes_source_twice() {
+    // Создаём документ с источником на двадцать секунд.
+    let (mut project, source, track) = project_with_source(20.0);
+    // Собираем скорость 2x из множителя, как это сделает инспектор.
+    let double = Speed::from_multiplier(2.0).unwrap();
+    // Ставим клип: диапазон источника [10, 20), на таймлайне [0, 5) при 2x.
+    let clip_id = add_clip(
+        &mut project,
+        track,
+        source,
+        seconds(10.0),
+        range(0.0, 5.0),
+        double,
+    );
+    // Утверждаем вычисленный диапазон источника.
+    let clip = project.clip(clip_id).unwrap();
+    assert_eq!(clip.source_range().start(), seconds(10.0));
+    assert_eq!(clip.source_range().end(), seconds(20.0));
+    // Режем посередине таймлайна: это середина материала.
+    let right_id = project.split_clip(clip_id, seconds(2.5)).unwrap();
+    // Правая часть входит в источник с пятнадцатой секунды: 2.5 секунды таймлайна по 2x.
+    let right = project.clip(right_id).unwrap();
+    assert_eq!(right.source_start(), seconds(15.0));
+    // И забирает ровно пять секунд источника до его конца.
+    assert_eq!(right.source_range().end(), seconds(20.0));
+}
+
+// Проверяем, что изменение скорости сохраняет диапазон источника.
+#[test]
+// Тест пересчёта длины клипа при смене скорости.
+fn changing_speed_keeps_source_range() {
+    // Создаём документ с источником на двадцать секунд.
+    let (mut project, source, track) = project_with_source(20.0);
+    // Ставим клип: диапазон источника [10, 20), на таймлайне [0, 10) при обычной скорости.
+    let clip_id = add_clip(
+        &mut project,
+        track,
+        source,
+        seconds(10.0),
+        range(0.0, 10.0),
+        Speed::NORMAL,
+    );
+    // Ускоряем клип вдвое через ту же команду, что использует инспектор.
+    project
+        .set_clip_speed(clip_id, Speed::from_multiplier(2.0).unwrap())
+        .expect("смена скорости должна пройти");
+    // Читаем клип после изменения скорости.
+    let clip = project.clip(clip_id).unwrap();
+    // Диапазон источника не изменился: скорость не режет материал.
+    assert_eq!(clip.source_range(), range(10.0, 20.0));
+    // Длина на таймлайне сократилась вдвое.
+    assert_eq!(clip.timeline(), range(0.0, 5.0));
+    // Идентификатор клипа остался прежним.
+    assert_eq!(clip.id(), clip_id);
+}
+
+// Проверяем, что вставка нового клипа перед старыми не меняет их идентификаторы.
+#[test]
+// Тест независимости идентификаторов от позиции в списке.
+fn inserting_a_clip_keeps_neighbour_identifiers() {
+    // Создаём документ с источником на двадцать секунд.
+    let (mut project, source, track) = project_with_source(20.0);
+    // Ставим первый клип с нулевой секунды.
+    let first = add_clip(
+        &mut project,
+        track,
+        source,
+        Time::ZERO,
+        range(0.0, 4.0),
+        Speed::NORMAL,
+    );
+    // Ставим второй клип позже, с шестой секунды.
+    let second = add_clip(
+        &mut project,
+        track,
+        source,
+        seconds(6.0),
+        range(6.0, 10.0),
+        Speed::NORMAL,
+    );
+    // Вставляем третий клип ровно между ними: он сдвигает позиции соседей.
+    let middle = add_clip(
+        &mut project,
+        track,
+        source,
+        seconds(4.0),
+        range(4.0, 6.0),
+        Speed::NORMAL,
+    );
+    // Утверждаем порядок клипов по времени, а не по порядку вставки.
+    let starts: Vec<Time> = project.tracks()[0]
+        .clips()
+        .iter()
+        .map(Clip::start)
+        .collect();
+    assert_eq!(starts, vec![seconds(0.0), seconds(4.0), seconds(6.0)]);
+    // Идентификаторы прежних клипов не изменились и указывают на те же объекты.
+    assert_eq!(project.clip(first).unwrap().start(), seconds(0.0));
+    assert_eq!(project.clip(second).unwrap().start(), seconds(6.0));
+    // Новый клип получил собственный идентификатор.
+    assert_ne!(middle, first);
+    assert_ne!(middle, second);
+}
+
+// Проверяем политику длительности последовательности по всем дорожкам.
+#[test]
+// Тест длительности проекта: учитываются все дорожки, а не первый видеоклип.
+fn content_duration_counts_every_track() {
+    // Создаём документ с источником на двадцать секунд.
+    let (mut project, source, track) = project_with_source(20.0);
+    // Ставим видеоклип длиной четыре секунды.
+    add_clip(
+        &mut project,
+        track,
+        source,
+        Time::ZERO,
+        range(0.0, 4.0),
+        Speed::NORMAL,
+    );
+    // Добавляем звуковую дорожку и звуковой клип длиной до десятой секунды.
+    let audio_track = project.add_track(TrackKind::Audio, "A1");
+    // Звук идёт из своего источника: дорожка принимает только материал своего вида.
+    let audio_source = project
+        .add_media_source("song.wav", MediaKind::Audio, seconds(20.0))
+        .expect("звуковой источник теста должен добавиться");
+    add_clip(
+        &mut project,
+        audio_track,
+        audio_source,
+        Time::ZERO,
+        range(2.0, 10.0),
+        Speed::NORMAL,
+    );
+    // Утверждаем, что длительность определяется самым поздним клипом всех дорожек.
+    assert_eq!(project.content_duration(), seconds(10.0));
+    // Удаляем второй клип: длительность возвращается к первому.
+    let audio_clip = project.tracks()[1].clips()[0].id();
+    project.delete_clip(audio_clip).unwrap();
+    // Остался только четырёхсекундный клип.
+    assert_eq!(project.content_duration(), seconds(4.0));
+}
+
+// Проверяем, что текстовый клип не притворяется файлом.
+#[test]
+// Тест текстового клипа без медиаисточника.
+fn text_clip_has_no_media_source() {
+    // Создаём документ без единого источника.
+    let mut project = Project::new(ProjectSettings::default());
+    // Добавляем текстовую дорожку.
+    let track = project.add_track(TrackKind::Text, "T1");
+    // Ставим текстовый клип: источника нет, но текст есть.
+    let spec = ClipSpec::text("Title", "Title", range(0.0, 4.0));
+    let clip_id = project.add_clip(track, spec).unwrap();
+    // Утверждаем, что у клипа нет медиаисточника.
+    let clip = project.clip(clip_id).unwrap();
+    assert_eq!(clip.media_source(), None);
+    // Утверждаем, что содержимое осталось текстом.
+    assert_eq!(
+        clip.content(),
+        &ClipContent::Text {
+            text: "Title".to_string()
+        }
+    );
+    // Текстовый клип участвует в длительности наравне с видео и звуком.
+    assert_eq!(project.content_duration(), seconds(4.0));
+}
+
+// Проверяем отказ от клипа на несуществующий источник.
+#[test]
+// Тест проверки ссылки на источник.
+fn clip_with_unknown_source_is_rejected() {
+    // Создаём документ с одним источником и дорожкой.
+    let (mut project, source, track) = project_with_source(10.0);
+    // Готовим ссылку на источник, которого в документе нет: берём чужой идентификатор.
+    let missing = MediaId::from_value(source.value() + 1);
+    // Собираем описание клипа с оборванной ссылкой.
+    let spec = ClipSpec::media(
+        "missing.mp4",
+        missing,
+        range(0.0, 1.0),
+        Time::ZERO,
+        Speed::NORMAL,
+    );
+    // Утверждаем точную причину отказа.
+    assert_eq!(
+        project.add_clip(track, spec),
+        Err(ClipOpError::MediaSourceNotFound)
+    );
+    // В документе не осталось частичных изменений.
+    assert_eq!(project.clip_count(), 0);
+}
+
+// Проверяем отказ от клипа, который забирает больше материала, чем есть в источнике.
+#[test]
+// Тест проверки доступного диапазона источника.
+fn clip_longer_than_source_is_rejected() {
+    // Создаём документ с источником на четыре секунды.
+    let (mut project, source, track) = project_with_source(4.0);
+    // Пытаемся поставить клип на десять секунд.
+    let spec = ClipSpec::media(
+        "test.mp4",
+        source,
+        range(0.0, 10.0),
+        Time::ZERO,
+        Speed::NORMAL,
+    );
+    // Утверждаем точную причину отказа.
+    assert_eq!(
+        project.add_clip(track, spec),
+        Err(ClipOpError::SourceRangeExceedsMedia)
+    );
+    // Пытаемся начать материал до нуля.
+    let spec = ClipSpec::media(
+        "test.mp4",
+        source,
+        range(0.0, 1.0),
+        Time::from_ticks(-1),
+        Speed::NORMAL,
+    );
+    // Утверждаем точную причину отказа.
+    assert_eq!(
+        project.add_clip(track, spec),
+        Err(ClipOpError::NegativeSourceStart)
+    );
+    // Документ остался без клипов.
+    assert_eq!(project.clip_count(), 0);
+}
+
+// Проверяем, что заблокированная дорожка отклоняет команды монтажа.
+#[test]
+// Тест блокировки дорожки для вставки, разреза и удаления.
+fn locked_track_rejects_clip_operations() {
+    // Создаём документ и ставим на дорожку один клип.
+    let (mut project, source, track) = project_with_source(10.0);
+    // Кладём клип длиной четыре секунды.
+    let clip_id = add_clip(
+        &mut project,
+        track,
+        source,
+        Time::ZERO,
+        range(0.0, 4.0),
+        Speed::NORMAL,
+    );
+    // Блокируем дорожку тем же переключателем, что и кнопка замка.
+    project
+        .set_track_state(track, TrackState::Lock(true))
+        .expect("блокировка дорожки должна пройти");
+    // Утверждаем, что флаг блокировки действительно изменился.
+    assert!(project.tracks()[0].locked());
+    // Разрез заблокированного клипа отклоняется.
+    assert_eq!(
+        project.split_clip(clip_id, seconds(2.0)),
+        Err(ClipOpError::TrackLocked)
+    );
+    // Удаление тоже отклоняется.
+    assert_eq!(project.delete_clip(clip_id), Err(ClipOpError::TrackLocked));
+    // Новая вставка на заблокированную дорожку отклоняется.
+    let spec = ClipSpec::media(
+        "test.mp4",
+        source,
+        range(5.0, 6.0),
+        Time::ZERO,
+        Speed::NORMAL,
+    );
+    assert_eq!(project.add_clip(track, spec), Err(ClipOpError::TrackLocked));
+    // Клип остался целым.
+    assert_eq!(project.clip(clip_id).unwrap().timeline(), range(0.0, 4.0));
+}
+
+// Проверяем точные причины отказа для устаревших идентификаторов и границ разреза.
+#[test]
+// Тест причин отказа команд монтажа.
+fn stale_identifiers_and_boundaries_report_reason() {
+    // Создаём документ с одним клипом.
+    let (mut project, source, track) = project_with_source(10.0);
+    // Текстовому клипу нужна текстовая дорожка: вид содержимого обязан совпадать.
+    let text_track = project.add_track(TrackKind::Text, "T1");
+    // Кладём клип длиной четыре секунды.
+    let clip_id = add_clip(
+        &mut project,
+        track,
+        source,
+        Time::ZERO,
+        range(0.0, 4.0),
+        Speed::NORMAL,
+    );
+    // Удаляем клип и запоминаем его идентификатор.
+    project.delete_clip(clip_id).unwrap();
+    // Повторное удаление сообщает, что клипа больше нет.
+    assert_eq!(project.delete_clip(clip_id), Err(ClipOpError::ClipNotFound));
+    // Собираем идентификатор дорожки, которой в документе точно нет: так выглядит устаревший выбор UI.
+    let missing_track = TrackId::from_value(text_track.value() + 1);
+    // Вставка на устаревшую дорожку сообщает, что такой дорожки в документе нет.
+    let spec = ClipSpec::text("Title", "Title", range(0.0, 1.0));
+    assert_eq!(
+        project.add_clip(missing_track, spec.clone()),
+        Err(ClipOpError::TrackNotFound)
+    );
+    // Восстанавливаем текстовый клип на его дорожке и проверяем границы разреза.
+    let restored = project.add_clip(text_track, spec).unwrap();
+    // Разрез ровно по началу отклоняется: левая часть осталась бы пустой.
+    assert_eq!(
+        project.split_clip(restored, seconds(0.0)),
+        Err(ClipOpError::SplitPointOutsideClip)
+    );
+    // Разрез ровно по концу тоже отклоняется.
+    assert_eq!(
+        project.split_clip(restored, seconds(1.0)),
+        Err(ClipOpError::SplitPointOutsideClip)
+    );
+    // Разрез внутри клипа проходит.
+    assert!(project.split_clip(restored, seconds(0.5)).is_ok());
+}
+
+// Проверяем создание скорости из множителя интерфейса.
+#[test]
+// Тест скоростей 0.5x, 1.25x и 2x.
+fn speed_is_built_from_slider_multiplier() {
+    // Половина скорости — точная дробь 1/2.
+    assert_eq!(
+        Speed::from_multiplier(0.5).unwrap().ratio(),
+        Rational::new(1, 2).unwrap()
+    );
+    // Одна целая двадцать пять сотых — точная дробь 5/4, а не 1.2.
+    assert_eq!(
+        Speed::from_multiplier(1.25).unwrap().ratio(),
+        Rational::new(5, 4).unwrap()
+    );
+    // Двойная скорость — точная дробь 2/1.
+    assert_eq!(
+        Speed::from_multiplier(2.0).unwrap().ratio(),
+        Rational::whole(2)
+    );
+    // Подпись показывает дробь без округления до целого.
+    assert_eq!(Speed::from_multiplier(1.25).unwrap().label(), "1.25x");
+    // Нулевая скорость отклоняется.
+    assert_eq!(Speed::from_multiplier(0.0), Err(ModelError::InvalidSpeed));
+    // Отрицательная скорость отклоняется.
+    assert_eq!(Speed::from_multiplier(-2.0), Err(ModelError::InvalidSpeed));
+    // Нечисловой множитель отклоняется.
+    assert_eq!(
+        Speed::from_multiplier(f32::NAN),
+        Err(ModelError::InvalidSpeed)
+    );
+}
+
+// Проверяем, что настройки кадра и частоты принимаются документом как данные проекта.
+#[test]
+// Тест вертикального проекта из настроек.
+fn document_keeps_project_settings() {
+    // Собираем настройки вертикального проекта 1080×1920 при 25 кадрах в секунду.
+    let settings = ProjectSettings::new(
+        // Вертикальный кадр.
+        FrameSize::new(1080, 1920).unwrap(),
+        // Ровно 25 кадров в секунду.
+        FrameRate::whole(25).unwrap(),
+        // Обычный звук проекта.
+        Default::default(),
+    );
+    // Создаём документ с этими настройками.
+    let project = Project::new(settings);
+    // Утверждаем подпись настроек из данных документа.
+    assert_eq!(project.settings().label(), "1080×1920 25fps");
+    // Утверждаем соотношение сторон вертикального кадра.
+    assert!(
+        (project.settings().frame_size().aspect_ratio() - 1080.0 / 1920.0).abs() < f32::EPSILON
+    );
+}
+
+// Проверяем, что левая обрезка при скорости 2x двигает точку входа вдвое быстрее таймлайна.
+#[test]
+// Тест обрезки левого края ускоренного клипа.
+fn trim_left_edge_at_double_speed_shifts_source_by_two_seconds() {
+    // Создаём документ с источником на двадцать секунд.
+    let (mut project, source, track) = project_with_source(20.0);
+    // Ставим клип: при 2x пять секунд таймлайна съедают десять секунд материала [10, 20).
+    let clip_id = add_clip(
+        &mut project,
+        track,
+        source,
+        seconds(10.0),
+        range(0.0, 5.0),
+        Speed::from_multiplier(2.0).expect("скорость 2x допустима"),
+    );
+    // Обрезаем левый край на одну секунду таймлайна.
+    let outcome = project
+        .trim_clip(clip_id, ClipEdge::Start, seconds(1.0))
+        .expect("обрезка внутри клипа должна пройти");
+    // Правка действительно изменила документ.
+    assert_eq!(outcome, EditOutcome::Changed);
+    // Читаем клип после обрезки.
+    let clip = project.clip(clip_id).expect("клип существует");
+    // Точка входа сдвинулась на две секунды материала: скорость 2x расходует его вдвое быстрее.
+    assert_eq!(clip.source_start(), seconds(12.0));
+    // Начало клипа на таймлайне совпадает с позицией обрезки.
+    assert_eq!(clip.start(), seconds(1.0));
+    // Правый край не двигался: конец клипа прежний.
+    assert_eq!(clip.end(), seconds(5.0));
+    // Материал за клипом остался внутри источника: [12, 20).
+    assert_eq!(clip.source_range(), range(12.0, 20.0));
+}
+
+// Проверяем, что правый край не выходит за конец материала.
+#[test]
+// Тест отказа обрезки за пределы источника.
+fn trim_past_source_end_is_rejected() {
+    // Создаём документ с источником на двадцать секунд.
+    let (mut project, source, track) = project_with_source(20.0);
+    // Ставим клип: материал [10, 15), на таймлайне [0, 5).
+    let clip_id = add_clip(
+        &mut project,
+        track,
+        source,
+        seconds(10.0),
+        range(0.0, 5.0),
+        Speed::NORMAL,
+    );
+    // Растянуть клип до пятнадцати секунд нельзя: материала хватит только до двадцатой.
+    assert_eq!(
+        project.trim_clip(clip_id, ClipEdge::End, seconds(15.0)),
+        Err(ClipOpError::SourceRangeExceedsMedia)
+    );
+    // Клип остался прежним: отказ не оставил частичных изменений.
+    assert_eq!(project.clip(clip_id).unwrap().timeline(), range(0.0, 5.0));
+}
+
+// Проверяем, что обрезка вне клипа отклоняется с точной причиной.
+#[test]
+// Тест границ обрезки.
+fn trim_outside_clip_is_rejected() {
+    // Создаём документ с источником на десять секунд.
+    let (mut project, source, track) = project_with_source(10.0);
+    // Ставим клип [0, 4) при обычной скорости.
+    let clip_id = add_clip(
+        &mut project,
+        track,
+        source,
+        Time::ZERO,
+        range(0.0, 4.0),
+        Speed::NORMAL,
+    );
+    // Левая граница за правым краем клипа не описывает монтаж.
+    assert_eq!(
+        project.trim_clip(clip_id, ClipEdge::Start, seconds(4.0)),
+        Err(ClipOpError::TrimPointOutsideClip)
+    );
+    // Правая граница на начале клипа дала бы пустой клип.
+    assert_eq!(
+        project.trim_clip(clip_id, ClipEdge::End, Time::ZERO),
+        Err(ClipOpError::TrimPointOutsideClip)
+    );
+    // Обрезка в текущую границу — это отсутствие правки, а не ошибка.
+    assert_eq!(
+        project.trim_clip(clip_id, ClipEdge::End, seconds(4.0)),
+        Ok(EditOutcome::Unchanged)
+    );
+}
+
+// Проверяем, что переезд сохраняет длительность клипа и порядок дорожки по времени.
+#[test]
+// Тест перемещения клипа по дорожке.
+fn move_clip_keeps_duration_and_order() {
+    // Создаём документ с источником на двадцать секунд.
+    let (mut project, source, track) = project_with_source(20.0);
+    // Ставим первый клип с нулевой секунды.
+    let first = add_clip(
+        &mut project,
+        track,
+        source,
+        Time::ZERO,
+        range(0.0, 3.0),
+        Speed::NORMAL,
+    );
+    // Ставим второй клип с шестой секунды.
+    let second = add_clip(
+        &mut project,
+        track,
+        source,
+        seconds(3.0),
+        range(6.0, 9.0),
+        Speed::NORMAL,
+    );
+    // Переносим первый клип за второй.
+    let outcome = project
+        .move_clip(first, track, seconds(10.0))
+        .expect("перенос по дорожке должен пройти");
+    // Перенос действительно изменил документ.
+    assert_eq!(outcome, EditOutcome::Changed);
+    // Дорожка держит клипы в порядке времени: сначала второй, потом переехавший первый.
+    let order: Vec<ClipId> = project.tracks()[0]
+        .clips()
+        .iter()
+        .map(|clip| clip.id())
+        .collect();
+    // Порядок соответствует новым позициям, а не порядку вставки.
+    assert_eq!(order, vec![second, first]);
+    // Переехавший клип сохранил длительность и точку входа в материал.
+    let moved = project.clip(first).expect("клип существует");
+    // Длительность не изменилась: переезд не режет клип.
+    assert_eq!(moved.duration(), seconds(3.0));
+    // Время начала совпадает с запрошенным.
+    assert_eq!(moved.start(), seconds(10.0));
+    // Идентификаторы соседей не изменились.
+    assert_eq!(project.clip(second).unwrap().start(), seconds(6.0));
+}
+
+// Проверяем, что дорожка принимает только совместимый вид содержимого.
+#[test]
+// Тест совместимости вида клипа и дорожки.
+fn clip_kind_must_match_track_kind() {
+    // Создаём документ с видеоисточником и видеодорожкой.
+    let (mut project, source, video_track) = project_with_source(10.0);
+    // Добавляем текстовую дорожку для подписей.
+    let text_track = project.add_track(TrackKind::Text, "T1");
+    // Видеоклип не встаёт на текстовую дорожку.
+    let video_spec = ClipSpec::media(
+        "test.mp4",
+        source,
+        range(0.0, 2.0),
+        Time::ZERO,
+        Speed::NORMAL,
+    );
+    assert_eq!(
+        project.add_clip(text_track, video_spec),
+        Err(ClipOpError::TrackKindMismatch)
+    );
+    // Текстовый клип не встаёт на видеодорожку.
+    let text_spec = ClipSpec::text("Title", "Title", range(0.0, 2.0));
+    assert_eq!(
+        project.add_clip(video_track, text_spec),
+        Err(ClipOpError::TrackKindMismatch)
+    );
+    // Документ остался без клипов: отказы ничего не добавили.
+    assert_eq!(project.clip_count(), 0);
+}
+
+// Проверяем, что маркеры живут в документе, стоят по порядку и не дублируются в кадре.
+#[test]
+// Тест маркеров линейки.
+fn markers_keep_order_and_reject_same_frame() {
+    // Создаём пустой документ с настройками по умолчанию: тридцать кадров в секунду.
+    let mut project = Project::new(ProjectSettings::default());
+    // Берём длительность кадра проекта как допуск совпадения.
+    let frame = project.settings().frame_rate().frame_duration();
+    // Ставим маркер на двенадцатой секунде.
+    let late = project
+        .add_marker(seconds(12.0))
+        .expect("маркер должен встать");
+    // Маркер в четверти кадра от существующего неразличим на линейке.
+    let quarter_frame = seconds(12.0)
+        .checked_add(frame.multiplied_saturating(Rational::new(1, 4).expect("дробь задана верно")))
+        .expect("время в пределах диапазона");
+    assert_eq!(
+        project.add_marker(quarter_frame),
+        Err(MarkerOpError::DuplicateInFrame)
+    );
+    // Ставим маркер ближе к началу: линейка держит маркеры в порядке времени.
+    let early = project
+        .add_marker(seconds(5.0))
+        .expect("маркер должен встать");
+    // Время маркеров идёт по возрастанию, а не по порядку вставки.
+    let times: Vec<Time> = project.markers().iter().map(|marker| marker.at()).collect();
+    assert_eq!(times, vec![seconds(5.0), seconds(12.0)]);
+    // Сдвиг маркера в занятый кадр отклоняется.
+    assert_eq!(
+        project.move_marker(late, seconds(5.0)),
+        Err(MarkerOpError::DuplicateInFrame)
+    );
+    // Сдвиг на свободное место меняет время, но не идентификатор.
+    let outcome = project
+        .move_marker(late, seconds(20.0))
+        .expect("свободное время маркера должно приняться");
+    // Правка действительно изменила документ.
+    assert_eq!(outcome, EditOutcome::Changed);
+    // Маркер переставился в конец списка времени.
+    let times: Vec<Time> = project.markers().iter().map(|marker| marker.at()).collect();
+    assert_eq!(times, vec![seconds(5.0), seconds(20.0)]);
+    // Снятие маркера возвращает владельцу именно сдвинутый маркер.
+    let removed = project.delete_marker(late).expect("маркер существует");
+    // Идентификатор снятого маркера остался прежним.
+    assert_eq!(removed.id(), late);
+    // Повторное снятие получает точную причину.
+    assert_eq!(
+        project.delete_marker(late),
+        Err(MarkerOpError::MarkerNotFound)
+    );
+    // На линейке остался только ранний маркер.
+    assert_eq!(project.markers().len(), 1);
+    // Маркер не удлиняет последовательность: это пометка, а не содержимое.
+    assert_eq!(project.content_duration(), Time::ZERO);
+    // Идентификатор раннего маркера не изменился от правок соседа.
+    assert_eq!(project.markers()[0].id(), early);
+}

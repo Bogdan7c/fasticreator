@@ -1,17 +1,20 @@
 //! Правая панель свойств: вкладки, слайдеры, переключатели и выравнивание.
-//! Панель крутит параметры выбранного клипа напрямую через его стиль на модели.
+//! Панель получает клип только для чтения и правит локальную копию стиля:
+//! документ меняется командой, которую вернувшийся список несёт владельцу документа.
 
 use eframe::egui::{Align, Layout, Ui};
 
 use crate::config::AppConfig;
+// Импортируем типизированные команды монтажа: правка свойств идёт одной командой.
+use crate::editor::EditorCommand;
 use crate::model::clip_style::{AnimationPreset, ClipStyle};
 use crate::model::project::{Clip, Speed};
 use crate::model::settings::FrameSize;
 use crate::state::UiState;
 use crate::state::inspector::{InspectorTab, VideoSubtab};
 use crate::widgets::chrome::{
-    reset_button, icon_button, toggle_switch, pill_tab, value_field, keyframe_diamond,
-    track_slider, text_tab,
+    icon_button, keyframe_diamond, pill_tab, reset_button, text_tab, toggle_switch, track_slider,
+    value_field,
 };
 use crate::widgets::control::Selection;
 use crate::widgets::icons::IconKind;
@@ -34,13 +37,17 @@ fn slider_row(
     });
 }
 
+// Рисуем панель свойств и собираем команды правок.
+// Панель читает клип из документа и работает с локальной копией стиля.
 pub fn show(
     ui: &mut Ui,
     state: &mut UiState,
     config: &AppConfig,
-    clip: Option<&mut Clip>,
+    clip: Option<&Clip>,
     frame: FrameSize,
-) {
+) -> Vec<EditorCommand> {
+    // Команды кадра: панель собирает их, а применяет владелец документа.
+    let mut commands: Vec<EditorCommand> = Vec::new();
     ui.add_space(6.0);
     ui.horizontal(|row| {
         row.spacing_mut().item_spacing.x = 4.0;
@@ -61,20 +68,18 @@ pub fn show(
             config.theme.text_secondary,
             "Select a clip to edit its properties.",
         );
-        return;
+        return commands;
     };
+    // Идентификатор клипа: команды адресуют объект устойчивым значением, а не позицией.
+    let clip_id = clip.id();
+    // Локальная копия стиля: панель правит её, а документ меняется только командой.
+    let mut style = clip.style().clone();
+    // Раскладываем вкладки по смыслу: каждая работает со своей частью состояния клипа.
     match state.inspector.tab {
-        InspectorTab::Video => show_video(ui, state, config, clip.style_mut(), frame),
+        InspectorTab::Video => show_video(ui, state, config, &mut style, frame),
         InspectorTab::Audio => {
             ui.add_space(8.0);
-            slider_row(
-                ui,
-                "Volume",
-                &mut clip.style_mut().volume,
-                0.0..=200.0,
-                "%",
-                config,
-            );
+            slider_row(ui, "Volume", &mut style.volume, 0.0..=200.0, "%", config);
         }
         InspectorTab::Speed => {
             ui.add_space(8.0);
@@ -88,23 +93,29 @@ pub fn show(
                 let slider = track_slider(row, &mut multiplier, 0.1..=4.0, 118.0, config);
                 value_field(row, &format!("{:.0}x", multiplier), config);
                 let _ = keyframe_diamond(row, config);
-                // Слайдер реально двигался — пробуем записать новую скорость в модель.
+                // Слайдер реально двигался — просим команду изменить скорость клипа.
                 if slider.changed() {
-                    // Ошибка from_multiplier означает недопустимое значение за границами
-                    // допустимого диапазона — в этом случае скорость не меняем.
-                    if let Ok(new_speed) = Speed::from_multiplier(multiplier) {
-                        clip.set_speed(new_speed);
+                    // Диапазон слайдера не даёт недопустимых значений; при ошибке
+                    // скорость остаётся прежней, и в документ ничего не уходит.
+                    if let Ok(new_speed) = Speed::from_multiplier(multiplier)
+                        && new_speed != clip.speed()
+                    {
+                        // Отправляем команду с точной скоростью, а не сырым числом слайдера.
+                        commands.push(EditorCommand::SetClipSpeed {
+                            clip: clip_id,
+                            speed: new_speed,
+                        });
                     }
                 }
             });
         }
-        InspectorTab::Animation => show_animation(ui, config, clip.style_mut()),
+        InspectorTab::Animation => show_animation(ui, config, &mut style),
         InspectorTab::Adjustment => {
             ui.add_space(8.0);
             slider_row(
                 ui,
                 "Exposure",
-                &mut clip.style_mut().exposure,
+                &mut style.exposure,
                 -100.0..=100.0,
                 "",
                 config,
@@ -112,13 +123,24 @@ pub fn show(
             slider_row(
                 ui,
                 "Saturation",
-                &mut clip.style_mut().saturation,
+                &mut style.saturation,
                 -100.0..=100.0,
                 "",
                 config,
             );
         }
     }
+    // Панель изменила локальную копию — просим заменить стиль клипа целиком.
+    // Сравнение с документом само отсекает no-op: слайдер, стоящий на месте, молчит.
+    if style != *clip.style() {
+        // Отправляем весь стиль: остальные свойства приходят без изменений.
+        commands.push(EditorCommand::SetClipStyle {
+            clip: clip_id,
+            style,
+        });
+    }
+    // Возвращаем команды кадра слою приложения.
+    commands
 }
 
 fn show_video(
@@ -163,14 +185,7 @@ fn show_video(
         });
     });
     ui.add_space(6.0);
-    slider_row(
-        ui,
-        "Scale",
-        &mut style.scale,
-        10.0..=200.0,
-        "%",
-        config,
-    );
+    slider_row(ui, "Scale", &mut style.scale, 10.0..=200.0, "%", config);
     ui.horizontal(|row| {
         row.add_space(8.0);
         row.colored_label(config.theme.text_secondary, "Uniform scale");
@@ -185,16 +200,8 @@ fn show_video(
         row.add_space(8.0);
         row.colored_label(config.theme.text_secondary, "Position");
         row.add_space(8.0);
-        value_field(
-            row,
-            &format!("X  {:.0}", style.pos_x),
-            config,
-        );
-        value_field(
-            row,
-            &format!("Y  {:.0}", style.pos_y),
-            config,
-        );
+        value_field(row, &format!("X  {:.0}", style.pos_x), config);
+        value_field(row, &format!("Y  {:.0}", style.pos_y), config);
         let _ = keyframe_diamond(row, config);
     });
     ui.horizontal(|row| {
@@ -218,7 +225,15 @@ fn show_video(
             (IconKind::AlignBottom, "Align bottom"),
         ];
         for (kind, tooltip) in buttons {
-            if icon_button(row, 24.0, kind, config.theme.text_secondary, Selection::Selected, tooltip, config)
+            if icon_button(
+                row,
+                24.0,
+                kind,
+                config.theme.text_secondary,
+                Selection::Selected,
+                tooltip,
+                config,
+            )
             .clicked()
             {
                 // Выравнивание сажает клип на край кадра проекта вместо
@@ -237,18 +252,8 @@ fn show_video(
     ui.add_space(10.0);
     flag_row(ui, "Blend", &mut style.blend, config);
     flag_row(ui, "Stabilize", &mut style.stabilize, config);
-    flag_row(
-        ui,
-        "Noise reduction",
-        &mut style.denoise,
-        config,
-    );
-    flag_row(
-        ui,
-        "Auto reframe",
-        &mut style.auto_reframe,
-        config,
-    );
+    flag_row(ui, "Noise reduction", &mut style.denoise, config);
+    flag_row(ui, "Auto reframe", &mut style.auto_reframe, config);
 }
 
 fn flag_row(ui: &mut Ui, label: &str, value: &mut bool, config: &AppConfig) {
@@ -271,11 +276,7 @@ fn toggle_preset(style: &mut ClipStyle, preset: AnimationPreset) {
     style.animation = (style.animation != Some(preset)).then_some(preset);
 }
 
-fn show_animation(
-    ui: &mut Ui,
-    config: &AppConfig,
-    style: &mut ClipStyle,
-) {
+fn show_animation(ui: &mut Ui, config: &AppConfig, style: &mut ClipStyle) {
     ui.add_space(10.0);
     ui.colored_label(config.theme.text_primary, "In animation");
     ui.add_space(6.0);

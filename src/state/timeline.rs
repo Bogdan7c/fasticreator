@@ -1,4 +1,5 @@
-//! Состояние таймлайна: инструмент, зум, флаги режимов и маркеры линейки.
+//! Состояние таймлайна: инструмент, зум и флаги режимов.
+//! Маркеры линейки — содержимое проекта: они живут в документе, а не здесь.
 //! Типы инструментов таймлайна живут здесь, рядом со своим состоянием.
 
 // Импортируем точное время документа.
@@ -29,8 +30,6 @@ pub struct TimelineState {
     pub main_magnet: bool,
     // Ось предпросмотра на таймлайне.
     pub preview_axis: bool,
-    // Маркеры, явно созданные пользователем на линейке.
-    pub markers: Vec<Time>,
 }
 
 // Реализация начального состояния таймлайна.
@@ -51,8 +50,6 @@ impl Default for TimelineState {
             main_magnet: true,
             // Ось предпросмотра включена.
             preview_axis: true,
-            // Маркеров в новом проекте нет.
-            markers: Vec::new(),
         }
     }
 }
@@ -109,32 +106,13 @@ impl TimelineState {
         // Инвертируем флаг оси.
         self.preview_axis = !self.preview_axis;
     }
-    // Создать уникальный маркер по времени документа с допуском одного кадра.
-    pub fn add_marker(&mut self, position: Time, frame_duration: Time) {
-        // Не плодим идентичные маркеры при повторном клике.
-        if self.marker_exists(position, frame_duration) {
-            return;
-        }
-        // Сохраняем позицию маркера для отрисовки на линейке.
-        self.markers.push(position);
-    }
-    // Проверить, есть ли маркер в пределах допуска от переданной позиции.
-    fn marker_exists(&self, position: Time, frame_duration: Time) -> bool {
-        // Сравниваем позиции в тиках документа без потери точности.
-        self.markers.iter().any(|marker| {
-            // Сравниваем разницу тиков с допуском в тиках одного кадра.
-            (marker.ticks() - position.ticks()).abs() < frame_duration.ticks()
-        })
-    }
 }
 
-// Тесты состояния таймлайна: зум, вписывание, маркеры.
+// Тесты состояния таймлайна: зум и вписывание проекта.
 #[cfg(test)]
 // Модуль тестов собирается только для cargo test.
 mod tests {
     use super::*;
-    use crate::model::rational::Rational;
-    use crate::model::settings::FrameRate;
     // Проверяем границы зума таймлайна.
     #[test]
     // Тест пределов приближения.
@@ -166,63 +144,5 @@ mod tests {
         state.fit(1200.0, Time::try_from_secs_f64(540.0).unwrap());
         // Утверждаем масштаб около двух пикселей на секунду.
         assert!((state.pixels_per_second - 1200.0 / 540.0).abs() < f32::EPSILON);
-    }
-    // Проверяем уникальность повторного маркера на той же позиции при разных частотах кадров.
-    #[test]
-    // Тест дедупликации маркеров.
-    fn duplicate_markers_are_ignored() {
-        // Создаём состояние по умолчанию.
-        let mut state = TimelineState::default();
-        // Берём частоту 30 кадров в секунду.
-        let fast = FrameRate::whole(30).unwrap();
-        // Берём позицию ровно на границе кадра 12 секунд.
-        let position = Time::try_from_secs_f64(12.0).unwrap();
-        // Дважды ставим маркер на ту же позицию при 30 fps.
-        state.add_marker(position, fast.frame_duration());
-        // Второй раз сдвигаемся лишь на четверть кадра — это дедуплицируется.
-        state.add_marker(
-            position
-                .checked_add(
-                    fast.frame_duration()
-                        .multiplied(Rational::new(1, 4).unwrap())
-                        .unwrap(),
-                )
-                .unwrap(),
-            fast.frame_duration(),
-        );
-        // Утверждаем, что сохранился только один маркер при 30 fps.
-        assert_eq!(state.markers.len(), 1);
-        // Берём частоту 60 кадров в секунду с вдвое меньшим допуском.
-        let slow = FrameRate::whole(60).unwrap();
-        // Создаём свежее состояние, чтобы не спорить с оставшимся маркером.
-        let mut state = TimelineState::default();
-        // Ставим первый маркер при 60 fps.
-        state.add_marker(position, slow.frame_duration());
-        // Шаг четверть кадра при 60 fps меньше допуска 1/60, но больше половины допуска 1/30.
-        state.add_marker(
-            position
-                .checked_add(
-                    slow.frame_duration()
-                        .multiplied(Rational::new(1, 4).unwrap())
-                        .unwrap(),
-                )
-                .unwrap(),
-            slow.frame_duration(),
-        );
-        // Утверждаем, что допуск зависит от переданного кадра, а не от зашитой 1/30.
-        assert_eq!(state.markers.len(), 1);
-        // Ставим второй маркер на расстоянии трёх кадров 60 fps.
-        state.add_marker(
-            position
-                .checked_add(
-                    slow.frame_duration()
-                        .multiplied(Rational::whole(3))
-                        .unwrap(),
-                )
-                .unwrap(),
-            slow.frame_duration(),
-        );
-        // Утверждаем, что заметно разные позиции сохраняются обе.
-        assert_eq!(state.markers.len(), 2);
     }
 }

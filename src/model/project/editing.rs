@@ -1,0 +1,685 @@
+//! Монтажные команды документа: единственные места, где проект меняется изнутри.
+//! Порядок один для всех команд: сначала проверки (существование, блокировка, время,
+//! совместимость вида), и только потом запись. Отказ не оставляет частичных изменений.
+//! Текстов для пользователя здесь нет: причины отказа типизированы и переводятся в UI.
+
+// Импортируем стиль клипа: правки свойств приходят готовым значением.
+use crate::model::clip_style::ClipStyle;
+// Импортируем причину отказа модели: добавление источника тоже проверяется.
+use crate::model::error::ModelError;
+// Импортируем устойчивые идентификаторы документа.
+use crate::model::ids::{ClipId, MarkerId, MediaId, TrackId};
+// Импортируем маркер линейки и его причины отказа.
+use crate::model::marker::{Marker, MarkerOpError};
+// Импортируем вид материала и сам источник: дорожка принимает только совместимые клипы.
+use crate::model::media::{MediaKind, MediaSource};
+// Импортируем настройки проекта: команда может заменить их целиком.
+use crate::model::settings::ProjectSettings;
+// Импортируем точное время и полуоткрытые интервалы.
+use crate::model::time::{Time, TimeRange};
+
+// Импортируем типы владельца документа из родительского модуля.
+use super::{
+    Clip, ClipEdge, ClipOpError, ClipSpec, EditOutcome, Project, Speed, Track, TrackKind,
+    TrackState,
+};
+
+// Реализация правок клипа: их зовёт только владелец документа.
+impl Clip {
+    // Меняем скорость, сохраняя диапазон источника.
+    // Именно так работает монтаж: точка входа и выход из материала остаются теми же,
+    // а длина клипа на таймлайне пересчитывается.
+    fn set_speed(&mut self, speed: Speed) {
+        // Запоминаем длительность источника до изменения записи.
+        let source_duration = self.source_range().duration();
+        // Новая длина на таймлайне: длительность источника, делённая на новую скорость.
+        let timeline_duration = source_duration.divided_saturating(speed.ratio());
+        // Считаем новый конец клипа от прежнего начала с насыщением на границе времени.
+        let end = Time::from_ticks(
+            self.start()
+                .ticks()
+                .saturating_add(timeline_duration.ticks()),
+        );
+        // Записываем скорость и длину вместе: порознь они противоречили бы друг другу.
+        self.speed = speed;
+        // Диапазон на таймлайне получает вычисленный конец.
+        self.timeline = TimeRange::assume(self.timeline.start(), end);
+    }
+
+    // Заменяем геометрию клипа после обрезки края: диапазон и точка входа меняются вместе.
+    fn set_geometry(&mut self, timeline: TimeRange, source_start: Time) {
+        // Новый диапазон на таймлайне уже проверен вызывающей командой.
+        self.timeline = timeline;
+        // Точка входа в материал сдвинулась вместе с границей клипа.
+        self.source_start = source_start;
+    }
+
+    // Считаем конец потребованной части источника.
+    // Видимость для родительского модуля нужна чтению диапазона источника (`Clip::source_range`).
+    pub(super) fn source_end(&self) -> Time {
+        // Длительность материала — длина клипа на таймлайне, умноженная на скорость.
+        let consumed = self.duration().multiplied_saturating(self.speed.ratio());
+        // Складываем тики с насыщением: у границы i64 документ не хранит значений.
+        Time::from_ticks(self.source_start.ticks().saturating_add(consumed.ticks()))
+    }
+
+    // Считаем точку входа в источник для правой части разреза в момент `at`.
+    fn source_start_after(&self, at: Time) -> Time {
+        // Офсет точки разреза внутри клипа: обе границы неотрицательны, вычитание безопасно.
+        let offset = Time::from_ticks(at.ticks() - self.start().ticks());
+        // Переводим офсет таймлайна в офсет источника через скорость клипа.
+        let consumed = offset.multiplied_saturating(self.speed.ratio());
+        // Складываем тики с насыщением: значения у границы i64 в документе недостижимы.
+        Time::from_ticks(self.source_start.ticks().saturating_add(consumed.ticks()))
+    }
+}
+
+// Реализация правок дорожки: список клипов держится в порядке времени.
+impl Track {
+    // Вставляем клип, сохраняя порядок дорожки по времени.
+    fn insert_clip(&mut self, clip: Clip) {
+        // Ищем первый клип, который начинается позже нового.
+        let later = self
+            .clips
+            .iter()
+            .position(|existing| existing.start() > clip.start());
+        // Вставляем перед найденным клипом либо в конец дорожки.
+        match later {
+            // Нашли более поздний клип: встаём перед ним.
+            Some(position) => self.clips.insert(position, clip),
+            // Все клипы начинаются раньше: новый идёт в конец.
+            None => self.clips.push(clip),
+        }
+    }
+
+    // Находим позицию клипа в списке дорожки.
+    fn position_of(&self, clip_id: ClipId) -> Option<usize> {
+        // Позиция нужна только для удаления и правок внутри владельца.
+        self.clips.iter().position(|clip| clip.id() == clip_id)
+    }
+
+    // Забираем клип из дорожки и возвращаем его владельцу документа.
+    fn take_clip(&mut self, clip_id: ClipId) -> Option<Clip> {
+        // Находим позицию и извлекаем клип, чтобы не работать с двумя заимствованиями.
+        let position = self.position_of(clip_id)?;
+        // Возвращаем извлечённый клип: вызывающий код решает, куда его положить.
+        Some(self.clips.remove(position))
+    }
+}
+
+// Реализация монтажных команд владельца документа.
+impl Project {
+    // Добавляем медиаисточник и отдаём его идентификатор.
+    pub fn add_media_source(
+        &mut self,
+        // Имя источника для библиотеки и подписей.
+        name: &str,
+        // Вид содержимого: видео или звук.
+        kind: MediaKind,
+        // Полная длительность источника.
+        duration: Time,
+    ) -> Result<MediaId, ModelError> {
+        // Выдаём идентификатор источнику.
+        let id = self.ids.media();
+        // Собираем источник с проверкой имени и длительности.
+        let source = MediaSource::new(id, name, kind, duration)?;
+        // Кладём источник в реестр документа.
+        self.media.add(source)?;
+        // Возвращаем идентификатор для привязки клипов.
+        Ok(id)
+    }
+
+    // Добавляем пустую дорожку и отдаём её идентификатор.
+    pub fn add_track(
+        &mut self,
+        // Тип новой дорожки.
+        kind: TrackKind,
+        // Подпись дорожки в заголовке.
+        name: &str,
+    ) -> TrackId {
+        // Выдаём идентификатор дорожке.
+        let id = self.ids.track();
+        // Собираем пустую дорожку.
+        let track = Track::new(id, kind, name);
+        // Ставим дорожку в конец списка отображения.
+        self.tracks.push(track);
+        // Возвращаем идентификатор, чтобы дальше ставить на дорожку клипы.
+        id
+    }
+
+    // Добавляем клип на дорожку и отдаём его идентификатор.
+    pub fn add_clip(
+        &mut self,
+        // Дорожка, на которую встаёт клип.
+        track_id: TrackId,
+        // Описание нового клипа.
+        spec: ClipSpec,
+    ) -> Result<ClipId, ClipOpError> {
+        // Собираем клип до изменения документа: отказ не оставит частичных правок.
+        let clip = Clip::from_spec(self.ids.clip(), spec);
+        // Проверяем содержимое: ссылку на источник и доступный диапазон материала.
+        self.validate_clip_content(&clip)?;
+        // Узнаём вид материала клипа: он обязан подойти виду дорожки.
+        let media_kind = self.media_kind_of(&clip)?;
+        // Находим дорожку, иначе сообщаем точную причину отказа.
+        let Some(track) = self.track_mut(track_id) else {
+            return Err(ClipOpError::TrackNotFound);
+        };
+        // Не даём менять клипы на заблокированной дорожке.
+        if track.locked {
+            return Err(ClipOpError::TrackLocked);
+        }
+        // Дорожка обязана принимать материал такого вида.
+        if !track_accepts_media_kind(track.kind(), media_kind) {
+            return Err(ClipOpError::TrackKindMismatch);
+        }
+        // Запоминаем идентификатор до передачи клипа дорожке.
+        let clip_id = clip.id();
+        // Вставляем клип с сохранением порядка дорожки по времени.
+        track.insert_clip(clip);
+        // Возвращаем идентификатор, чтобы интерфейс выделил новый клип.
+        Ok(clip_id)
+    }
+
+    // Удаляем клип по идентификатору и возвращаем его вызывающему коду.
+    pub fn delete_clip(&mut self, clip_id: ClipId) -> Result<Clip, ClipOpError> {
+        // Находим дорожку, которой принадлежит клип.
+        let Some(track_index) = self.track_index_of_clip(clip_id) else {
+            return Err(ClipOpError::ClipNotFound);
+        };
+        // Не даём изменить содержимое заблокированной дорожки.
+        if self.tracks[track_index].locked {
+            return Err(ClipOpError::TrackLocked);
+        }
+        // Забираем клип у дорожки: владелец вернул себе право распорядиться им.
+        self.tracks[track_index]
+            .take_clip(clip_id)
+            // Клип исчез между проверкой и извлечением: сообщаем честную причину.
+            .ok_or(ClipOpError::ClipNotFound)
+    }
+
+    // Разрезаем клип в позиции `at` и отдаём идентификатор правой части.
+    pub fn split_clip(&mut self, clip_id: ClipId, at: Time) -> Result<ClipId, ClipOpError> {
+        // Находим дорожку, которой принадлежит клип.
+        let Some(track_index) = self.track_index_of_clip(clip_id) else {
+            return Err(ClipOpError::ClipNotFound);
+        };
+        // Не даём резать клипы на заблокированной дорожке.
+        if self.tracks[track_index].locked {
+            return Err(ClipOpError::TrackLocked);
+        }
+        // Находим позицию клипа внутри дорожки.
+        let Some(position) = self.tracks[track_index].position_of(clip_id) else {
+            return Err(ClipOpError::ClipNotFound);
+        };
+        // Читаем исходный клип, чтобы построить обе части.
+        let original = &self.tracks[track_index].clips[position];
+        // Точка разреза обязана лежать строго внутри: обе части должны остаться непустыми.
+        if !original.timeline().contains(at) || at == original.start() {
+            return Err(ClipOpError::SplitPointOutsideClip);
+        }
+        // Правая часть копирует содержимое, скорость и внешний вид исходного клипа.
+        let mut right = original.clone();
+        // Идентификатор новой части выдаём заново: это отдельный клип, а не копия.
+        right.id = self.ids.clip();
+        // Правая часть занимает время от точки разреза до прежнего конца.
+        right.timeline = TimeRange::assume(at, original.end());
+        // Вход в источник продолжается там, где остановилась левая часть.
+        right.source_start = original.source_start_after(at);
+        // Левая часть заканчивается ровно в точке разреза.
+        self.tracks[track_index].clips[position].timeline = TimeRange::assume(original.start(), at);
+        // Запоминаем идентификатор правой части до вставки в список.
+        let right_id = right.id();
+        // Правая часть встаёт сразу за левой, порядок дорожки по времени сохраняется.
+        self.tracks[track_index].clips.insert(position + 1, right);
+        // Возвращаем идентификатор, чтобы интерфейс выделил новую часть.
+        Ok(right_id)
+    }
+
+    // Перемещаем клип на другую дорожку и/или другое время.
+    // Длительность клипа сохраняется: меняются только дорожка и начало на таймлайне.
+    pub fn move_clip(
+        &mut self,
+        // Клип, который переезжает.
+        clip_id: ClipId,
+        // Дорожка назначения: может быть той же самой.
+        to_track: TrackId,
+        // Новое начало клипа на таймлайне.
+        start: Time,
+    ) -> Result<EditOutcome, ClipOpError> {
+        // Клип обязан существовать, а его текущая дорожка — не быть заблокированной.
+        let from_index = self
+            .track_index_of_clip(clip_id)
+            .ok_or(ClipOpError::ClipNotFound)?;
+        // Блокировка исходной дорожки запрещает забирать с неё клипы.
+        if self.tracks[from_index].locked {
+            return Err(ClipOpError::TrackLocked);
+        }
+        // Документ не знает отрицательного времени.
+        if start.is_negative() {
+            return Err(ClipOpError::NegativeTimelineStart);
+        }
+        // Дорожка назначения обязана существовать.
+        let to_index = self
+            .tracks
+            .iter()
+            .position(|track| track.id() == to_track)
+            .ok_or(ClipOpError::TrackNotFound)?;
+        // Блокировка дорожки назначения запрещает класть на неё клипы.
+        if self.tracks[to_index].locked {
+            return Err(ClipOpError::TrackLocked);
+        }
+        // Вид материала клипа обязан подойти дорожке назначения.
+        let clip = self.tracks[from_index]
+            .clip(clip_id)
+            .ok_or(ClipOpError::ClipNotFound)?;
+        // Читаем вид материала до изменений: проверка отказа не должна ничего трогать.
+        let media_kind = self.media_kind_of(clip)?;
+        // Несовместимый вид дорожки отклоняем до любых правок.
+        if !track_accepts_media_kind(self.tracks[to_index].kind(), media_kind) {
+            return Err(ClipOpError::TrackKindMismatch);
+        }
+        // Переезд в ту же точку той же дорожки ничего не меняет.
+        let timeline = clip.timeline();
+        if to_track == self.tracks[from_index].id() && start == timeline.start() {
+            return Ok(EditOutcome::Unchanged);
+        }
+        // Собираем новый диапазон: длительность клипа сохраняется.
+        let moved = TimeRange::assume(
+            start,
+            Time::from_ticks(start.ticks().saturating_add(timeline.duration().ticks())),
+        );
+        // Забираем клип у исходной дорожки.
+        let mut clip = self.tracks[from_index]
+            .take_clip(clip_id)
+            .ok_or(ClipOpError::ClipNotFound)?;
+        // Переносим границы клипа в новое место времени.
+        clip.set_geometry(moved, clip.source_start());
+        // Кладём клип на дорожку назначения с сохранением порядка по времени.
+        self.tracks[to_index].insert_clip(clip);
+        // Переезд состоялся.
+        Ok(EditOutcome::Changed)
+    }
+
+    // Обрезаем край клипа: левая граница меняет точку входа в материал, правая — длительность.
+    pub fn trim_clip(
+        &mut self,
+        // Клип, у которого двигают край.
+        clip_id: ClipId,
+        // Какой край клипа обрезают.
+        edge: ClipEdge,
+        // Новая позиция выбранного края на таймлайне.
+        at: Time,
+    ) -> Result<EditOutcome, ClipOpError> {
+        // Находим дорожку клипа: блокировка проверяется до правки.
+        let track_index = self
+            .track_index_of_clip(clip_id)
+            .ok_or(ClipOpError::ClipNotFound)?;
+        // Заблокированную дорожку правки не трогают.
+        if self.tracks[track_index].locked {
+            return Err(ClipOpError::TrackLocked);
+        }
+        // Документ не знает отрицательного времени.
+        if at.is_negative() {
+            return Err(ClipOpError::NegativeTimelineStart);
+        }
+        // Считаем новую геометрию по текущему состоянию клипа, не меняя документ.
+        let (timeline, source_start) = {
+            // Читаем клип и его материал до записи: все проверки идут до изменений.
+            let clip = self.clip(clip_id).ok_or(ClipOpError::ClipNotFound)?;
+            // Длительность материала нужна только медиаклипу: у текста источника нет.
+            let source_duration = clip
+                .media_source()
+                .and_then(|source_id| self.media_source(source_id))
+                .map(|source| source.duration());
+            // Считаем проверенную геометрию края.
+            trimmed_geometry(clip, edge, at, source_duration)?
+        };
+        // Геометрия посчитана и проверена: можно писать в документ.
+        let track = &mut self.tracks[track_index];
+        // Позиция клипа в дорожке нужна для записи.
+        let position = track
+            .position_of(clip_id)
+            .ok_or(ClipOpError::ClipNotFound)?;
+        // Читаем клип для записи новой геометрии.
+        let clip = &mut track.clips[position];
+        // Сравниваем новую геометрию с текущей: повторная команда даёт no-op.
+        if clip.timeline() == timeline && clip.source_start() == source_start {
+            return Ok(EditOutcome::Unchanged);
+        }
+        // Записываем новую геометрию края.
+        clip.set_geometry(timeline, source_start);
+        // Край действительно сдвинулся.
+        Ok(EditOutcome::Changed)
+    }
+
+    // Меняем скорость клипа по устойчивому идентификатору.
+    pub fn set_clip_speed(
+        &mut self,
+        clip_id: ClipId,
+        speed: Speed,
+    ) -> Result<EditOutcome, ClipOpError> {
+        // Находим дорожку клипа: на заблокированной дорожке правки запрещены.
+        let track_index = self
+            .track_index_of_clip(clip_id)
+            .ok_or(ClipOpError::ClipNotFound)?;
+        // Инспектор не обходит замок дорожки.
+        if self.tracks[track_index].locked {
+            return Err(ClipOpError::TrackLocked);
+        }
+        // Находим клип внутри его дорожки.
+        let track = &mut self.tracks[track_index];
+        // Позиция клипа нужна для записи.
+        let position = track
+            .position_of(clip_id)
+            .ok_or(ClipOpError::ClipNotFound)?;
+        // Читаем клип для изменения.
+        let clip = &mut track.clips[position];
+        // Та же скорость не меняет документ и не тратит ревизию.
+        if clip.speed == speed {
+            return Ok(EditOutcome::Unchanged);
+        }
+        // Меняем скорость: диапазон источника сохраняется, длина пересчитывается.
+        clip.set_speed(speed);
+        // Скорость действительно изменилась.
+        Ok(EditOutcome::Changed)
+    }
+
+    // Заменяем внешний вид клипа целиком: инспектор правит свойства одним значением.
+    pub fn set_clip_style(
+        &mut self,
+        clip_id: ClipId,
+        style: ClipStyle,
+    ) -> Result<EditOutcome, ClipOpError> {
+        // Находим дорожку клипа: на заблокированной дорожке свойства не меняются.
+        let track_index = self
+            .track_index_of_clip(clip_id)
+            .ok_or(ClipOpError::ClipNotFound)?;
+        // Проверка блокировки стоит до записи: замок дорожки нельзя обойти из панели.
+        if self.tracks[track_index].locked {
+            return Err(ClipOpError::TrackLocked);
+        }
+        // Находим клип внутри его дорожки.
+        let track = &mut self.tracks[track_index];
+        // Позиция клипа нужна для записи.
+        let position = track
+            .position_of(clip_id)
+            .ok_or(ClipOpError::ClipNotFound)?;
+        // Читаем клип для изменения.
+        let clip = &mut track.clips[position];
+        // Тот же стиль не меняет документ: слайдер, стоящий на месте, не создаёт историю.
+        if clip.style == style {
+            return Ok(EditOutcome::Unchanged);
+        }
+        // Записываем новый внешний вид целиком.
+        clip.style = style;
+        // Свойства действительно изменились.
+        Ok(EditOutcome::Changed)
+    }
+
+    // Меняем состояние дорожки: видимость, блокировку или звук.
+    pub fn set_track_state(
+        &mut self,
+        track_id: TrackId,
+        state: TrackState,
+    ) -> Result<EditOutcome, ClipOpError> {
+        // Находим дорожку по устойчивому идентификатору.
+        let Some(track) = self.track_mut(track_id) else {
+            return Err(ClipOpError::TrackNotFound);
+        };
+        // Выбираем поле, которым управляет состояние, и целевое значение.
+        let (current, target) = match state {
+            // Глаз в заголовке управляет видимостью дорожки.
+            TrackState::Visibility(visible) => (&mut track.visible, visible),
+            // Замок в заголовке управляет правками клипов.
+            TrackState::Lock(locked) => (&mut track.locked, locked),
+            // Динамик управляет звуком дорожки.
+            TrackState::Muted(muted) => (&mut track.muted, muted),
+        };
+        // Повторное нажатие той же кнопки документ не меняет.
+        if *current == target {
+            return Ok(EditOutcome::Unchanged);
+        }
+        // Записываем новое состояние флага.
+        *current = target;
+        // Состояние дорожки действительно изменилось.
+        Ok(EditOutcome::Changed)
+    }
+
+    // Заменяем настройки проекта: размер кадра, частоту кадров и параметры звука.
+    pub fn set_settings(&mut self, settings: ProjectSettings) -> EditOutcome {
+        // Настройки приходят уже проверенными: конструкторы не пускают вырожденные значения.
+        if self.settings == settings {
+            return EditOutcome::Unchanged;
+        }
+        // Записываем новые настройки документа.
+        self.settings = settings;
+        // Настройки действительно изменились.
+        EditOutcome::Changed
+    }
+
+    // Ставим маркер на линейке и отдаём его идентификатор.
+    pub fn add_marker(&mut self, at: Time) -> Result<MarkerId, MarkerOpError> {
+        // Линейка не знает отрицательного времени.
+        if at.is_negative() {
+            return Err(MarkerOpError::NegativeTime);
+        }
+        // В одном кадре проекта уже стоит маркер: второй был бы неразличим на линейке.
+        if self.marker_frame_taken(at, None) {
+            return Err(MarkerOpError::DuplicateInFrame);
+        }
+        // Выдаём маркеру устойчивый идентификатор.
+        let marker = Marker::new(self.ids.marker(), at);
+        // Запоминаем идентификатор до вставки в список.
+        let marker_id = marker.id();
+        // Ставим маркер в порядок времени, чтобы линейка читала их по возрастанию.
+        let position = self.marker_position(at);
+        // Вставляем маркер на найденное место.
+        self.markers.insert(position, marker);
+        // Возвращаем идентификатор нового маркера.
+        Ok(marker_id)
+    }
+
+    // Сдвигаем маркер на другое время.
+    pub fn move_marker(
+        &mut self,
+        marker_id: MarkerId,
+        at: Time,
+    ) -> Result<EditOutcome, MarkerOpError> {
+        // Линейка не знает отрицательного времени.
+        if at.is_negative() {
+            return Err(MarkerOpError::NegativeTime);
+        }
+        // Находим маркер по устойчивому идентификатору.
+        let position = self.marker_position_of(marker_id)?;
+        // Маркер уже стоит в этой точке: документ не меняется.
+        if self.markers[position].at() == at {
+            return Ok(EditOutcome::Unchanged);
+        }
+        // В целевом кадре уже стоит другой маркер: сдвиг отклоняем.
+        if self.marker_frame_taken(at, Some(marker_id)) {
+            return Err(MarkerOpError::DuplicateInFrame);
+        }
+        // Забираем маркер из списка, чтобы переставить его в новый порядок времени.
+        let mut marker = self.markers.remove(position);
+        // Переносим маркер в новое время.
+        marker.move_to(at);
+        // Находим новое место в порядке времени.
+        let target = self.marker_position(at);
+        // Возвращаем маркер на линейку по новому месту.
+        self.markers.insert(target, marker);
+        // Маркер действительно сдвинулся.
+        Ok(EditOutcome::Changed)
+    }
+
+    // Удаляем маркер и возвращаем его вызывающему коду.
+    pub fn delete_marker(&mut self, marker_id: MarkerId) -> Result<Marker, MarkerOpError> {
+        // Находим маркер по устойчивому идентификатору.
+        let position = self.marker_position_of(marker_id)?;
+        // Забираем маркер с линейки.
+        Ok(self.markers.remove(position))
+    }
+
+    // Находим дорожку по идентификатору для изменения.
+    fn track_mut(&mut self, track_id: TrackId) -> Option<&mut Track> {
+        // Ищем дорожку по идентификатору, а не по позиции в списке.
+        self.tracks.iter_mut().find(|track| track.id() == track_id)
+    }
+
+    // Находим индекс дорожки, которой принадлежит клип.
+    fn track_index_of_clip(&self, clip_id: ClipId) -> Option<usize> {
+        // Дорожка нужна, чтобы проверить блокировку и изменить список клипов.
+        self.tracks
+            .iter()
+            .position(|track| track.clip(clip_id).is_some())
+    }
+
+    // Определяем вид материала клипа: у текста материала нет.
+    fn media_kind_of(&self, clip: &Clip) -> Result<Option<MediaKind>, ClipOpError> {
+        // Текстовый клип не ссылается на источник.
+        let Some(source_id) = clip.media_source() else {
+            return Ok(None);
+        };
+        // Медиаклип обязан ссылаться на существующий источник.
+        let source = self
+            .media_source(source_id)
+            .ok_or(ClipOpError::MediaSourceNotFound)?;
+        // Вид источника определяет, на какую дорожку клип имеет право встать.
+        Ok(Some(source.kind()))
+    }
+
+    // Проверяем содержимое клипа до вставки в документ.
+    fn validate_clip_content(&self, clip: &Clip) -> Result<(), ClipOpError> {
+        // Отрицательная точка входа не описывает материал.
+        if clip.source_start().is_negative() {
+            return Err(ClipOpError::NegativeSourceStart);
+        }
+        // Начало клипа на таймлайне тоже не может быть отрицательным.
+        if clip.start().is_negative() {
+            return Err(ClipOpError::NegativeTimelineStart);
+        }
+        // Текстовый клип не ссылается на источник: проверять больше нечего.
+        let Some(source_id) = clip.media_source() else {
+            return Ok(());
+        };
+        // Клип на отсутствующий источник не должен попадать в документ.
+        let Some(source) = self.media_source(source_id) else {
+            return Err(ClipOpError::MediaSourceNotFound);
+        };
+        // Клип не может забрать из источника больше, чем в нём есть.
+        if clip.source_range().end() > source.duration() {
+            return Err(ClipOpError::SourceRangeExceedsMedia);
+        }
+        // Все проверки пройдены.
+        Ok(())
+    }
+
+    // Находим позицию маркера в списке по идентификатору.
+    fn marker_position_of(&self, marker_id: MarkerId) -> Result<usize, MarkerOpError> {
+        // Маркер обязан быть на линейке, иначе команда адресует несуществующий объект.
+        self.markers
+            .iter()
+            .position(|marker| marker.id() == marker_id)
+            .ok_or(MarkerOpError::MarkerNotFound)
+    }
+
+    // Находим место маркера в порядке времени.
+    fn marker_position(&self, at: Time) -> usize {
+        // Встаём перед первым маркером, который стоит позже нового.
+        self.markers
+            .iter()
+            .position(|existing| existing.at() > at)
+            // Если таких нет, маркер идёт в конец линейки.
+            .unwrap_or(self.markers.len())
+    }
+
+    // Проверяем, занят ли кадр проекта другим маркером.
+    fn marker_frame_taken(&self, at: Time, except: Option<MarkerId>) -> bool {
+        // Допуск совпадения равен одному кадру проекта: ближе маркеры неразличимы.
+        let frame_duration = self.settings.frame_rate().frame_duration();
+        // Ищем маркер в том же кадре, пропуская сам сдвигаемый маркер.
+        self.markers.iter().any(|marker| {
+            // Сдвигаемый маркер сам себе не мешает.
+            Some(marker.id()) != except
+                // Расстояние по тикам меньше кадра означает тот же кадр линейки.
+                && (marker.at().ticks() - at.ticks()).abs() < frame_duration.ticks()
+        })
+    }
+}
+
+// Считаем новую геометрию клипа после обрезки края.
+// Функция ничего не меняет: она только проверяет запрос и возвращает согласованные значения.
+fn trimmed_geometry(
+    // Клип, у которого двигают край.
+    clip: &Clip,
+    // Какой край обрезают.
+    edge: ClipEdge,
+    // Новая позиция края на таймлайне.
+    at: Time,
+    // Длительность материала источника: у текстового клипа её нет.
+    source_duration: Option<Time>,
+) -> Result<(TimeRange, Time), ClipOpError> {
+    // Разбираем край клипа: у левого и правого разные правила материала.
+    match edge {
+        // Левая граница задаёт новую точку входа в материал.
+        ClipEdge::Start => {
+            // Пустая или вывернутая часть клипа не описывает монтаж.
+            if at >= clip.end() {
+                return Err(ClipOpError::TrimPointOutsideClip);
+            }
+            // Сдвиг границы на таймлайне переводим в сдвиг точки входа через скорость.
+            let shift = Time::from_ticks(at.ticks() - clip.start().ticks());
+            // Материал расходуется быстрее при ускорении клипа.
+            let consumed = shift.multiplied_saturating(clip.speed().ratio());
+            // Новая точка входа сдвигается вместе с границей.
+            let source_start =
+                Time::from_ticks(clip.source_start().ticks().saturating_add(consumed.ticks()));
+            // Материал не начинается раньше нуля: левее источника взять нечего.
+            if source_start.is_negative() {
+                return Err(ClipOpError::NegativeSourceStart);
+            }
+            // Правый край остаётся на месте: меняется только точка входа и начало.
+            Ok((TimeRange::assume(at, clip.end()), source_start))
+        }
+        // Правая граница задаёт новую длительность клипа.
+        ClipEdge::End => {
+            // Пустая или вывернутая часть клипа не описывает монтаж.
+            if at <= clip.start() {
+                return Err(ClipOpError::TrimPointOutsideClip);
+            }
+            // Точка входа не меняется, длина клипа становится короче или длиннее.
+            let timeline = TimeRange::assume(clip.start(), at);
+            // Материал за новой длиной при текущей скорости.
+            let consumed = timeline
+                .duration()
+                .multiplied_saturating(clip.speed().ratio());
+            // Конец потребованной части материала.
+            let source_end =
+                Time::from_ticks(clip.source_start().ticks().saturating_add(consumed.ticks()));
+            // Медиаклип не может выйти за конец источника.
+            if let Some(duration) = source_duration
+                && source_end > duration
+            {
+                return Err(ClipOpError::SourceRangeExceedsMedia);
+            }
+            // Точка входа сохраняется: правый край не трогает начало материала.
+            Ok((timeline, clip.source_start()))
+        }
+    }
+}
+
+// Проверяем, принимает ли дорожка материал этого вида.
+// Текст живёт только на текстовых дорожках, видео и звук — на своих.
+fn track_accepts_media_kind(track: TrackKind, media: Option<MediaKind>) -> bool {
+    // Сопоставляем вид дорожки виду материала.
+    match (track, media) {
+        // Видеодорожка принимает видеоматериал.
+        (TrackKind::Video, Some(MediaKind::Video)) => true,
+        // Аудиодорожка принимает звуковой материал.
+        (TrackKind::Audio, Some(MediaKind::Audio)) => true,
+        // Текстовая дорожка принимает клипы без источника.
+        (TrackKind::Text, None) => true,
+        // Остальные сочетания не описывают монтаж.
+        _ => false,
+    }
+}

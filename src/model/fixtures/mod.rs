@@ -218,22 +218,12 @@ impl Fixture {
         Self::load(FixtureId::default_id())
     }
 
-    // Отдаём документ набора только для чтения.
-    pub fn project(&self) -> &Project {
-        // Возвращаем заимствование без копирования.
-        &self.project
-    }
-
-    // Отдаём документ набора для явных команд редактирования.
-    pub fn project_mut(&mut self) -> &mut Project {
-        // Возвращаем изменяемое заимствование у владельца.
-        &mut self.project
-    }
-
-    // Отдаём каталог библиотеки набора только для чтения.
-    pub fn library(&self) -> &LibraryCatalog {
-        // Возвращаем заимствование без копирования.
-        &self.library
+    // Разбираем набор на две части: документ проекта и каталог библиотеки.
+    // Так документ попадает единственному владельцу — контроллеру монтажа,
+    // а каталог — бэкенду, который отдаёт его панели библиотеки.
+    pub fn into_parts(self) -> (Project, LibraryCatalog) {
+        // Передаём владение документом и каталогом вызывающему коду.
+        (self.project, self.library)
     }
 }
 
@@ -286,21 +276,27 @@ mod tests {
     // Импортируем тип дорожки для проверки состава смешанного набора.
     use crate::model::project::TrackKind;
 
+    // Загружаем набор и разбираем его на документ и каталог — так же, как это делает приложение.
+    fn load(id: FixtureId) -> (Project, LibraryCatalog) {
+        // Набор отдаёт владение обеими частями; снаружи доступен только этот путь.
+        Fixture::load(id).into_parts()
+    }
+
     // Проверяем, что каждый сценарий грузится и отвечает своему назначению.
     #[test]
     // Тест содержимого наборов.
     fn every_fixture_matches_its_purpose() {
         // Пустой проект не должен нести ни дорожек, ни карточек.
-        let empty = Fixture::load(FixtureId::EmptyProject);
-        assert!(empty.project().tracks().is_empty());
-        assert!(empty.library().for_tab(LibraryTab::Media).is_empty());
+        let (empty, empty_cards) = load(FixtureId::EmptyProject);
+        assert!(empty.tracks().is_empty());
+        assert!(empty_cards.for_tab(LibraryTab::Media).is_empty());
         // Набор с пробелами обязан иметь паузы между клипами.
-        let gaps = Fixture::load(FixtureId::ClipsWithGaps);
-        let video = &gaps.project().tracks()[1];
+        let (gaps, _) = load(FixtureId::ClipsWithGaps);
+        let video = &gaps.tracks()[1];
         assert!(video.clips()[1].start() > video.clips()[0].end());
         // Короткие клипы должны быть короче секунды и стоять вплотную.
-        let short = Fixture::load(FixtureId::ShortClips);
-        let shots = &short.project().tracks()[0];
+        let (short, _) = load(FixtureId::ShortClips);
+        let shots = &short.tracks()[0];
         assert_eq!(shots.clips().len(), SHORT_CLIP_COUNT);
         assert!(
             shots
@@ -310,20 +306,20 @@ mod tests {
         );
         assert_eq!(shots.clips()[0].end(), shots.clips()[1].start());
         // Смешанный набор обязан нести видео, аудио и текст.
-        let mixed = Fixture::load(FixtureId::MixedMedia);
-        let kinds: Vec<TrackKind> = mixed.project().tracks().iter().map(|t| t.kind()).collect();
+        let (mixed, mixed_cards) = load(FixtureId::MixedMedia);
+        let kinds: Vec<TrackKind> = mixed.tracks().iter().map(|t| t.kind()).collect();
         assert!(kinds.contains(&TrackKind::Video));
         assert!(kinds.contains(&TrackKind::Audio));
         assert!(kinds.contains(&TrackKind::Text));
         // Каталог смешанного набора обязан отдавать карточки по трём видам.
-        assert!(!mixed.library().for_tab(LibraryTab::Media).is_empty());
-        assert!(!mixed.library().for_tab(LibraryTab::Audio).is_empty());
-        assert!(!mixed.library().for_tab(LibraryTab::Text).is_empty());
+        assert!(!mixed_cards.for_tab(LibraryTab::Media).is_empty());
+        assert!(!mixed_cards.for_tab(LibraryTab::Audio).is_empty());
+        assert!(!mixed_cards.for_tab(LibraryTab::Text).is_empty());
         // Эталонный набор обязан сохранять текущий вид приложения.
-        let demo = Fixture::load(FixtureId::Demo);
-        assert_eq!(demo.project().tracks().len(), 4);
-        assert_eq!(demo.project().clip_count(), 2);
-        assert!(!demo.library().for_tab(LibraryTab::Media).is_empty());
+        let (demo, demo_cards) = load(FixtureId::Demo);
+        assert_eq!(demo.tracks().len(), 4);
+        assert_eq!(demo.clip_count(), 2);
+        assert!(!demo_cards.for_tab(LibraryTab::Media).is_empty());
     }
 
     // Проверяем, что вертикальный набор действительно вертикальный.
@@ -331,17 +327,17 @@ mod tests {
     // Тест вертикального проекта.
     fn vertical_fixture_is_vertical() {
         // Загружаем вертикальный набор.
-        let vertical = Fixture::load(FixtureId::Vertical);
+        let (vertical, vertical_cards) = load(FixtureId::Vertical);
         // Берём настройки проекта из документа.
-        let size = vertical.project().settings().frame_size();
+        let size = vertical.settings().frame_size();
         // Утверждаем высоту кадра больше ширины.
         assert!(size.height() > size.width());
         // Утверждаем честную подпись настроек из данных документа.
-        assert_eq!(vertical.project().settings().label(), "1080×1920 30fps");
+        assert_eq!(vertical.settings().label(), "1080×1920 30fps");
         // Утверждаем, что в документе есть содержимое на всех дорожках.
-        assert!(vertical.project().content_duration().as_secs_f64() > 0.0);
+        assert!(vertical.content_duration().as_secs_f64() > 0.0);
         // Каталог вертикального набора показывает свой ролик.
-        assert!(!vertical.library().for_tab(LibraryTab::Media).is_empty());
+        assert!(!vertical_cards.for_tab(LibraryTab::Media).is_empty());
     }
 
     // Проверяем, что длительность последовательности считается по содержимому, а не хранится.
@@ -349,14 +345,14 @@ mod tests {
     // Тест длительности проектов наборов.
     fn fixture_durations_come_from_content() {
         // Эталонный набор длится столько, сколько его ролик.
-        let demo = Fixture::load(FixtureId::Demo);
-        assert!((demo.project().content_duration().as_secs_f64() - 184.0).abs() < 1e-9);
+        let (demo, _) = load(FixtureId::Demo);
+        assert!((demo.content_duration().as_secs_f64() - 184.0).abs() < 1e-9);
         // Набор с пробелами длится до конца третьего клипа.
-        let gaps = Fixture::load(FixtureId::ClipsWithGaps);
-        assert!((gaps.project().content_duration().as_secs_f64() - 15.0).abs() < 1e-9);
+        let (gaps, _) = load(FixtureId::ClipsWithGaps);
+        assert!((gaps.content_duration().as_secs_f64() - 15.0).abs() < 1e-9);
         // Пустой набор не имеет длительности содержимого.
-        let empty = Fixture::load(FixtureId::EmptyProject);
-        assert_eq!(empty.project().content_duration().ticks(), 0);
+        let (empty, _) = load(FixtureId::EmptyProject);
+        assert_eq!(empty.content_duration().ticks(), 0);
     }
 
     // Проверяем, что выбор набора в командной строке не угадывается, а проверяется.
