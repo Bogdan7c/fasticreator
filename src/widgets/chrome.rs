@@ -7,6 +7,7 @@ use eframe::egui::{
 };
 
 use crate::config::AppConfig;
+use crate::widgets::control::{ControlState, ControlStyle, InteractionPhase, Selection};
 use crate::widgets::icons::{IconKind, draw_icon};
 
 pub fn panel_frame(fill: Color32) -> Frame {
@@ -28,17 +29,16 @@ pub fn icon_button(
     size: f32,
     kind: IconKind,
     color: Color32,
-    fill: Option<Color32>,
+    selection: Selection,
     tooltip: &str,
+    config: &AppConfig,
 ) -> Response {
     let (rect, response) =
         ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     let painter = ui.painter_at(rect);
-    if let Some(fill) = fill {
-        painter.rect_filled(rect, 4.0, fill);
-    } else if response.hovered() {
-        painter.rect_filled(rect, 4.0, Color32::from_rgb(48, 48, 52));
-    }
+    // Значковая кнопка заливается только в живых состояниях: подсветка, нажатие, включённость.
+    let state = ControlState::new(InteractionPhase::from_response(&response), selection);
+    painter.rect_filled(rect, 4.0, ControlStyle::ghost(&config.theme).fill(state));
     let square = Rect::from_center_size(rect.center(), Vec2::splat(size * 0.58));
     draw_icon(&painter, square, kind, color);
     response.on_hover_text(tooltip)
@@ -48,28 +48,21 @@ pub fn export_button(ui: &mut Ui, config: &AppConfig) -> Response {
     let size = Vec2::new(78.0, 26.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let painter = ui.painter_at(rect);
-    let fill = if response.hovered() {
-        Color32::from_rgb(20, 230, 232)
-    } else {
-        config.theme.accent
-    };
-    painter.rect_filled(rect, 6.0, fill);
+    // Акцентная кнопка светлеет под курсором и темнеет при нажатии, текст остаётся контрастным.
+    let style = ControlStyle::accent(&config.theme);
+    let state = ControlState::from_response(&response);
+    painter.rect_filled(rect, 6.0, style.fill(state));
     let icon = Rect::from_center_size(
         Pos2::new(rect.left() + 14.0, rect.center().y),
         Vec2::splat(14.0),
     );
-    draw_icon(
-        &painter,
-        icon,
-        IconKind::Export,
-        Color32::from_rgb(8, 16, 18),
-    );
+    draw_icon(&painter, icon, IconKind::Export, style.text(state));
     painter.text(
         Pos2::new(rect.left() + 24.0, rect.center().y),
         Align2::LEFT_CENTER,
         "Export",
         FontId::proportional(12.5),
-        Color32::from_rgb(8, 16, 18),
+        style.text(state),
     );
     response.on_hover_text("Export")
 }
@@ -84,29 +77,27 @@ pub fn outline_button(
     let size = Vec2::new(width.max(72.0), 26.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let painter = ui.painter_at(rect);
-    let fill = if response.hovered() {
-        Color32::from_rgb(48, 48, 52)
-    } else {
-        Color32::from_rgb(36, 36, 40)
-    };
-    painter.rect_filled(rect, 6.0, fill);
+    // Вторичная кнопка: своя заливка, своя подсветка, светлеющий текст не нужен.
+    let style = ControlStyle::raised(&config.theme);
+    let state = ControlState::from_response(&response);
+    painter.rect_filled(rect, 6.0, style.fill(state));
     painter.rect_stroke(
         rect,
         6.0,
-        Stroke::new(1.0, Color32::from_rgb(62, 62, 68)),
+        Stroke::new(1.0, config.theme.border_control),
         StrokeKind::Inside,
     );
     let icon = Rect::from_center_size(
         Pos2::new(rect.left() + 13.0, rect.center().y),
         Vec2::splat(13.0),
     );
-    draw_icon(&painter, icon, kind, config.theme.text_primary);
+    draw_icon(&painter, icon, kind, style.text(state));
     painter.text(
         Pos2::new(rect.left() + 22.0, rect.center().y),
         Align2::LEFT_CENTER,
         label,
         FontId::proportional(12.0),
-        config.theme.text_primary,
+        style.text(state),
     );
     response.on_hover_text(label)
 }
@@ -121,54 +112,48 @@ pub fn cyan_button(
     let size = Vec2::new(width.max(68.0), 24.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let painter = ui.painter_at(rect);
-    let fill = if response.hovered() {
-        Color32::from_rgb(20, 230, 232)
-    } else {
-        config.theme.accent
-    };
-    painter.rect_filled(rect, 5.0, fill);
+    // Второе акцентное семейство: клавиша воспроизведения и ввоз файлов.
+    let style = ControlStyle::accent(&config.theme);
+    let state = ControlState::from_response(&response);
+    painter.rect_filled(rect, 5.0, style.fill(state));
     let icon = Rect::from_center_size(
         Pos2::new(rect.left() + 12.0, rect.center().y),
         Vec2::splat(12.0),
     );
-    draw_icon(&painter, icon, kind, Color32::from_rgb(8, 16, 18));
+    draw_icon(&painter, icon, kind, style.text(state));
     painter.text(
         Pos2::new(rect.left() + 21.0, rect.center().y),
         Align2::LEFT_CENTER,
         label,
         FontId::proportional(12.0),
-        Color32::from_rgb(8, 16, 18),
+        style.text(state),
     );
     response.on_hover_text(label)
 }
 
-pub fn toggle_switch(ui: &mut Ui, on: bool, config: &AppConfig) -> Response {
+pub fn toggle_switch(ui: &mut Ui, on: Selection, config: &AppConfig) -> Response {
     let size = Vec2::new(34.0, 18.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let painter = ui.painter_at(rect);
-    let fill = if on {
-        config.theme.accent
-    } else {
-        Color32::from_rgb(72, 72, 78)
-    };
-    painter.rect_filled(rect, 9.0, fill);
-    let x = if on {
+    // Включённое положение приходит из модели как отметка Selection::Selected.
+    let state = ControlState::new(InteractionPhase::from_response(&response), on);
+    let style = ControlStyle::switch(&config.theme);
+    painter.rect_filled(rect, 9.0, style.fill(state));
+    let x = if state.is_selected() {
         rect.right() - 9.0
     } else {
         rect.left() + 9.0
     };
-    painter.circle_filled(Pos2::new(x, rect.center().y), 7.0, Color32::WHITE);
+    painter.circle_filled(Pos2::new(x, rect.center().y), 7.0, style.text(state));
     response
 }
 
 pub fn keyframe_diamond(ui: &mut Ui, config: &AppConfig) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
     let painter = ui.painter_at(rect);
-    let color = if response.hovered() {
-        config.theme.accent_teal
-    } else {
-        config.theme.text_secondary
-    };
+    // Ромб ключевого кадра: серый в покое, бирюзовый под курсором.
+    let state = ControlState::from_response(&response);
+    let color = ControlStyle::accent_hint(&config.theme).text(state);
     draw_icon(&painter, rect.shrink(2.0), IconKind::Diamond, color);
     response.on_hover_text("Keyframe")
 }
@@ -179,8 +164,10 @@ pub fn reset_button(ui: &mut Ui, config: &AppConfig) -> Response {
         18.0,
         IconKind::Reset,
         config.theme.text_secondary,
-        None,
+        // Сброс включается кликом, отметки модели у него нет.
+        Selection::Normal,
         "Reset",
+        config,
     )
 }
 
@@ -195,7 +182,7 @@ pub fn track_slider(
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let painter = ui.painter_at(rect);
     let track = Rect::from_center_size(rect.center(), Vec2::new(rect.width(), 3.0));
-    painter.rect_filled(track, 2.0, Color32::from_rgb(58, 58, 64));
+    painter.rect_filled(track, 2.0, config.theme.slider_track);
     let minimum = *range.start();
     let maximum = *range.end();
     if response.dragged() || response.clicked() {
@@ -209,10 +196,9 @@ pub fn track_slider(
         track.left_top(),
         Pos2::new(track.left() + track.width() * t, track.bottom()),
     );
-    painter.rect_filled(filled, 2.0, Color32::from_rgb(168, 168, 176));
+    painter.rect_filled(filled, 2.0, config.theme.slider_fill);
     let knob = Pos2::new(rect.left() + rect.width() * t, rect.center().y);
-    painter.circle_filled(knob, 6.0, Color32::from_rgb(228, 228, 232));
-    let _ = config;
+    painter.circle_filled(knob, 6.0, config.theme.slider_knob);
     response
 }
 
@@ -224,7 +210,7 @@ pub fn value_field(
     let size = Vec2::new(58.0, 20.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 4.0, Color32::from_rgb(18, 18, 20));
+    painter.rect_filled(rect, 4.0, config.theme.field_bg);
     painter.text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -238,29 +224,23 @@ pub fn value_field(
 pub fn pill_tab(
     ui: &mut Ui,
     label: &str,
-    selected: bool,
+    selection: Selection,
     config: &AppConfig,
 ) -> Response {
     let width = (label.len() as f32 * 7.2 + 18.0).max(58.0);
     let (rect, response) =
         ui.allocate_exact_size(Vec2::new(width, 24.0), Sense::click());
     let painter = ui.painter_at(rect);
-    if selected {
-        painter.rect_filled(rect, 5.0, Color32::from_rgb(58, 58, 64));
-    } else if response.hovered() {
-        painter.rect_filled(rect, 5.0, Color32::from_rgb(42, 42, 46));
-    }
-    let color = if selected {
-        config.theme.text_primary
-    } else {
-        config.theme.text_secondary
-    };
+    // Вкладка-плашка: заливка появляется под курсором, у нажатой и у выбранной.
+    let state = ControlState::new(InteractionPhase::from_response(&response), selection);
+    let style = ControlStyle::tab_pill(&config.theme);
+    painter.rect_filled(rect, 5.0, style.fill(state));
     painter.text(
         rect.center(),
         Align2::CENTER_CENTER,
         label,
         FontId::proportional(12.0),
-        color,
+        style.text(state),
     );
     response
 }
@@ -268,26 +248,21 @@ pub fn pill_tab(
 pub fn text_tab(
     ui: &mut Ui,
     label: &str,
-    selected: bool,
+    selection: Selection,
     config: &AppConfig,
 ) -> Response {
     let width = (label.len() as f32 * 7.4 + 12.0).max(44.0);
     let (rect, response) =
         ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::click());
     let painter = ui.painter_at(rect);
-    let color = if selected {
-        config.theme.accent_teal
-    } else if response.hovered() {
-        config.theme.text_primary
-    } else {
-        config.theme.text_secondary
-    };
+    // Вкладка одной подписью: заливки нет, цвет текста несёт всё состояние.
+    let state = ControlState::new(InteractionPhase::from_response(&response), selection);
     painter.text(
         rect.center(),
         Align2::CENTER_CENTER,
         label,
         FontId::proportional(13.0),
-        color,
+        ControlStyle::tab_text(&config.theme).text(state),
     );
     response
 }
@@ -299,11 +274,11 @@ pub fn search_field(ui: &mut Ui, text: &mut String, tooltip: &str, config: &AppC
         let width = row.available_width();
         let (rect, _) = row.allocate_exact_size(Vec2::new(width, height), Sense::hover());
         let painter = row.painter_at(rect);
-        painter.rect_filled(rect, 6.0, Color32::from_rgb(18, 18, 20));
+        painter.rect_filled(rect, 6.0, config.theme.field_bg);
         painter.rect_stroke(
             rect,
             6.0,
-            Stroke::new(1.0, Color32::from_rgb(48, 48, 52)),
+            Stroke::new(1.0, config.theme.field_border),
             StrokeKind::Inside,
         );
         let lens = Rect::from_center_size(
@@ -340,7 +315,7 @@ pub fn logo(ui: &mut Ui, config: &AppConfig) {
     ];
     painter.add(eframe::egui::Shape::convex_polygon(
         triangle,
-        Color32::from_rgb(8, 16, 18),
+        config.theme.on_accent,
         Stroke::NONE,
     ));
 }

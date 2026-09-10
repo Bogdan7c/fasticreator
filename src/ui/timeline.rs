@@ -24,6 +24,7 @@ use crate::state::{UiState, format_timecode_short};
 use crate::state::timeline::TimelineTool;
 // Импортируем типы дорожек, дорожку и проект.
 use crate::model::project::{Track, Project, TrackKind};
+use crate::widgets::control::{ControlState, ControlStyle, InteractionPhase, Selection};
 // Импортируем рисованные значки таймлайна.
 use crate::widgets::timeline_icons::{
     TimelineIconKind, draw_timeline_icon
@@ -141,22 +142,17 @@ fn toolbar_button(
     ui: &mut Ui,
     kind: TimelineIconKind,
     tooltip: &str,
-    active: bool,
+    selection: Selection,
     config: &AppConfig,
 ) -> bool {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(26.0, 26.0), Sense::click());
     let painter = ui.painter_at(rect);
-    if active {
-        painter.rect_filled(rect, 4.0, Color32::from_rgb(42, 64, 66));
-    } else if response.hovered() {
-        painter.rect_filled(rect, 4.0, config.theme.card_bg);
-    }
+    // Кнопка инструмента: активный инструмент подсвечен отметкой модели.
+    let state = ControlState::new(InteractionPhase::from_response(&response), selection);
+    let style = ControlStyle::tool(&config.theme);
+    painter.rect_filled(rect, 4.0, style.fill(state));
     let square = eframe::egui::Rect::from_center_size(rect.center(), Vec2::new(15.0, 15.0));
-    let color = if active {
-        config.theme.accent_teal
-    } else {
-        config.theme.text_secondary
-    };
+    let color = style.text(state);
     draw_timeline_icon(&painter, square, kind, color);
     response.on_hover_text(tooltip).clicked()
 }
@@ -167,8 +163,8 @@ fn header_button(
     ui: &mut Ui,
     // Какой значок рисовать внутри.
     kind: TimelineIconKind,
-    // Подсвечена ли кнопка активным состоянием модели.
-    active: bool,
+    // Отметка кнопки по состоянию модели: включена ли дорожка или режим.
+    selection: Selection,
     // Всплывающая подсказка.
     tooltip: &str,
     // Конфиг с цветами иконок.
@@ -178,14 +174,9 @@ fn header_button(
     let (rect, response) = ui.allocate_exact_size(Vec2::new(22.0, 22.0), Sense::click());
     // Берём живописца кнопки.
     let painter = ui.painter_at(rect);
-    // Выбираем цвет по активности флага модели.
-    let color = if active {
-        // Активное состояние бирюзовое.
-        config.theme.accent_teal
-    } else {
-        // Неактивное состояние приглушённое.
-        config.theme.text_secondary
-    };
+    // Цвет значка несёт состояние: активное бирюзовое, спокойное приглушённое.
+    let state = ControlState::new(InteractionPhase::from_response(&response), selection);
+    let color = ControlStyle::tool(&config.theme).text(state);
     // Готовим квадрат 12 на 12 под значок по центру.
     let square = eframe::egui::Rect::from_center_size(
         // Центр кнопки для значка.
@@ -265,18 +256,18 @@ pub fn show(
                 row,
                 TimelineIconKind::Cursor,
                 "Select clips",
-                state.timeline.tool == TimelineTool::Select,
+                Selection::of(state.timeline.tool == TimelineTool::Select),
                 config,
             ) {
                 state.timeline.select_tool(TimelineTool::Select);
             }
-            let _ = toolbar_button(row, TimelineIconKind::Undo, "Undo", false, config);
-            let _ = toolbar_button(row, TimelineIconKind::Redo, "Redo", false, config);
+            let _ = toolbar_button(row, TimelineIconKind::Undo, "Undo", Selection::Normal, config);
+            let _ = toolbar_button(row, TimelineIconKind::Redo, "Redo", Selection::Normal, config);
             if toolbar_button(
                 row,
                 TimelineIconKind::Split,
                 "Split selected clip at playhead",
-                state.timeline.tool == TimelineTool::Split,
+                Selection::of(state.timeline.tool == TimelineTool::Split),
                 config,
             ) {
                 state.timeline.select_tool(TimelineTool::Split);
@@ -286,21 +277,21 @@ pub fn show(
                 row,
                 TimelineIconKind::SplitLeft,
                 "Split and delete left",
-                false,
+                Selection::Normal,
                 config,
             );
             let _ = toolbar_button(
                 row,
                 TimelineIconKind::SplitRight,
                 "Split and delete right",
-                false,
+                Selection::Normal,
                 config,
             );
             if toolbar_button(
                 row,
                 TimelineIconKind::Delete,
                 "Delete selected clip",
-                false,
+                Selection::Normal,
                 config,
             ) {
                 delete_selected_clip(state, project);
@@ -309,28 +300,28 @@ pub fn show(
                 row,
                 TimelineIconKind::Marker,
                 "Add marker at playhead",
-                false,
+                Selection::Normal,
                 config,
             ) {
                 state.timeline.add_marker(state.player.playhead_secs);
             }
-            let _ = toolbar_button(row, TimelineIconKind::Freeze, "Freeze", false, config);
-            let _ = toolbar_button(row, TimelineIconKind::Reverse, "Reverse", false, config);
-            let _ = toolbar_button(row, TimelineIconKind::Mirror, "Mirror", false, config);
-            let _ = toolbar_button(row, TimelineIconKind::Rotate, "Rotate", false, config);
-            let _ = toolbar_button(row, TimelineIconKind::Crop, "Crop", false, config);
+            let _ = toolbar_button(row, TimelineIconKind::Freeze, "Freeze", Selection::Normal, config);
+            let _ = toolbar_button(row, TimelineIconKind::Reverse, "Reverse", Selection::Normal, config);
+            let _ = toolbar_button(row, TimelineIconKind::Mirror, "Mirror", Selection::Normal, config);
+            let _ = toolbar_button(row, TimelineIconKind::Rotate, "Rotate", Selection::Normal, config);
+            let _ = toolbar_button(row, TimelineIconKind::Crop, "Crop", Selection::Normal, config);
             let _ = toolbar_button(
                 row,
                 TimelineIconKind::Transcript,
                 "Transcript",
-                false,
+                Selection::Normal,
                 config,
             );
             let _ = toolbar_button(
                 row,
                 TimelineIconKind::SplitScreen,
                 "Split screens",
-                false,
+                Selection::Normal,
                 config,
             );
             row.with_layout(
@@ -342,7 +333,7 @@ pub fn show(
                         right,
                         TimelineIconKind::ZoomIn,
                         "Zoom in",
-                        false,
+                        Selection::Normal,
                         config,
                     ) {
                         state.timeline.zoom_in();
@@ -359,7 +350,7 @@ pub fn show(
                         right,
                         TimelineIconKind::ZoomOut,
                         "Zoom out",
-                        false,
+                        Selection::Normal,
                         config,
                     ) {
                         state.timeline.zoom_out();
@@ -368,7 +359,7 @@ pub fn show(
                         right,
                         TimelineIconKind::Fit,
                         "Zoom to fit timeline",
-                        false,
+                        Selection::Normal,
                         config,
                     ) {
                         state.timeline.fit(
@@ -380,7 +371,7 @@ pub fn show(
                         right,
                         TimelineIconKind::PreviewAxis,
                         "Preview axis",
-                        state.timeline.preview_axis,
+                        Selection::of(state.timeline.preview_axis),
                         config,
                     ) {
                         state.timeline.toggle_preview_axis();
@@ -389,7 +380,7 @@ pub fn show(
                         right,
                         TimelineIconKind::Link,
                         "Linkage",
-                        state.timeline.linked_tracks,
+                        Selection::of(state.timeline.linked_tracks),
                         config,
                     ) {
                         state.timeline.toggle_linked_tracks();
@@ -398,7 +389,7 @@ pub fn show(
                         right,
                         TimelineIconKind::Snap,
                         "Autosnapping",
-                        state.timeline.snapping,
+                        Selection::of(state.timeline.snapping),
                         config,
                     ) {
                         state.timeline.toggle_snapping();
@@ -407,7 +398,7 @@ pub fn show(
                         right,
                         TimelineIconKind::Magnet,
                         "Main track magnet",
-                        state.timeline.main_magnet,
+                        Selection::of(state.timeline.main_magnet),
                         config,
                     ) {
                         state.timeline.toggle_main_magnet();
@@ -416,7 +407,7 @@ pub fn show(
                         right,
                         TimelineIconKind::Mic,
                         "Voiceover",
-                        false,
+                        Selection::Normal,
                         config,
                     );
                 },
@@ -561,14 +552,14 @@ pub fn show(
                                 let _ = header_button(
                                     row,
                                     kind_icon,
-                                    false,
+                                    Selection::Normal,
                                     track.name.as_str(),
                                     config,
                                 );
                                 if header_button(
                                     row,
                                     TimelineIconKind::Lock,
-                                    track.locked,
+                                    Selection::of(track.locked),
                                     "Lock / unlock track",
                                     config,
                                 ) {
@@ -578,7 +569,7 @@ pub fn show(
                                 if header_button(
                                     row,
                                     TimelineIconKind::Eye,
-                                    track.visible,
+                                    Selection::of(track.visible),
                                     "Show / hide track",
                                     config,
                                 ) {
@@ -589,7 +580,7 @@ pub fn show(
                                     && header_button(
                                         row,
                                         TimelineIconKind::Volume,
-                                        !track.muted,
+                                        Selection::of(!track.muted),
                                         "Mute / unmute track",
                                         config,
                                     )
@@ -600,7 +591,7 @@ pub fn show(
                                 let _ = header_button(
                                     row,
                                     TimelineIconKind::More,
-                                    false,
+                                    Selection::Normal,
                                     "More",
                                     config,
                                 );
@@ -628,7 +619,8 @@ pub fn show(
                             let width = clip.duration_secs as f32
                                 * state.timeline.pixels_per_second;
                             // Проверяем выделение через метод состояния.
-                            let selected = state.is_clip_selected(track_index, clip_index);
+                            let selection =
+                                Selection::of(state.is_clip_selected(track_index, clip_index));
                             // Рисуем плашку клипа пакетом параметров.
                             let response = clip_chip(
                                 row,
@@ -643,8 +635,8 @@ pub fn show(
                                     height: height - 8.0,
                                     // Передаём заливку по типу дорожки.
                                     fill: clip_color(track.kind, config),
-                                    // Передаём флаг выделения.
-                                    selected,
+                                    // Передаём отметку выделения.
+                                    selection,
                                     // Передаём номер для сдвига кадров.
                                     offset: clip_index,
                                     // Передаём конфиг для рамки.
@@ -663,7 +655,7 @@ pub fn show(
                                     continue;
                                 }
                                 // Если клип уже выбран, снимаем выделение.
-                                if selected {
+                                if selection.is_selected() {
                                     // Убираем выделение осмысленным методом.
                                     state.clear_selection();
                                 } else {

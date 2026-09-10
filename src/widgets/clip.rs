@@ -25,6 +25,7 @@ use crate::config::AppConfig;
 use crate::model::project::{Clip, TrackKind};
 // Импортируем короткую строку времени для подписи.
 use crate::state::format_timecode_short;
+use crate::widgets::control::{ControlState, InteractionPhase, Selection, selection_stroke};
 
 // Обрезаем длинное имя под ширину с троеточием из точек.
 fn shorten_name(
@@ -134,8 +135,8 @@ pub struct ClipChipParams<'a> {
     pub height: f32,
     // Заливка плашки из темы.
     pub fill: Color32,
-    // Выбран ли клип для бирюзовой рамки.
-    pub selected: bool,
+    // Отметка выбора клипа для бирюзовой рамки.
+    pub selection: Selection,
     // Номер клипа для сдвига кадров плёнки.
     pub offset: usize,
     // Конфиг с бирюзовым цветом рамки.
@@ -201,22 +202,15 @@ pub fn clip_chip(
         // Приглушённый текст длительности.
         Color32::from_rgb(170, 176, 186),
     );
-    // Выбираем цвет рамки: бирюза при выборе.
-    let border_color = if params.selected {
-        // Берём бирюзовый цвет выделения.
-        params.config.theme.accent_teal
-    } else {
-        // Без выбора рамка прозрачная.
-        Color32::TRANSPARENT
-    };
-    // Обводим плашку рамкой выделения.
+    // Рамка выделения: бирюзовая у выбранного клипа, прозрачная у остальных.
+    let state = ControlState::new(InteractionPhase::from_response(&response), params.selection);
     painter.rect_stroke(
         // Обводим весь прямоугольник клипа.
         rect.shrink(1.0),
         // Скругление рамки 6 пикселей.
         6.0,
         // Рамка 2 пикселя цветом выбора.
-        Stroke::new(2.0, border_color),
+        selection_stroke(&params.config.theme, state, 2.0),
         // Линия строго по краю.
         eframe::egui::StrokeKind::Inside,
     );

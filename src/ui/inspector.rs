@@ -11,6 +11,7 @@ use crate::widgets::chrome::{
     reset_button, icon_button, toggle_switch, pill_tab, value_field, keyframe_diamond,
     track_slider, text_tab,
 };
+use crate::widgets::control::Selection;
 use crate::widgets::icons::IconKind;
 
 fn slider_row(
@@ -42,8 +43,9 @@ pub fn show(
         row.spacing_mut().item_spacing.x = 4.0;
         row.add_space(8.0);
         for tab in InspectorTab::all() {
-            let selected = state.inspector.tab == tab;
-            if text_tab(row, tab.label(), selected, config).clicked() {
+            // Отметка вкладки приходит из состояния инспектора.
+            let selection = Selection::of(state.inspector.tab == tab);
+            if text_tab(row, tab.label(), selection, config).clicked() {
                 state.inspector.select_tab(tab);
             }
         }
@@ -115,8 +117,9 @@ fn show_video(
         row.spacing_mut().item_spacing.x = 4.0;
         row.add_space(8.0);
         for subtab in VideoSubtab::all() {
-            let selected = state.inspector.video_subtab == subtab;
-            if pill_tab(row, subtab.label(), selected, config).clicked() {
+            // Отметка подраздела тоже приходит из состояния инспектора.
+            let selection = Selection::of(state.inspector.video_subtab == subtab);
+            if pill_tab(row, subtab.label(), selection, config).clicked() {
                 state.inspector.select_video_subtab(subtab);
             }
         }
@@ -155,7 +158,7 @@ fn show_video(
         row.colored_label(config.theme.text_secondary, "Uniform scale");
         row.with_layout(Layout::right_to_left(Align::Center), |right| {
             right.add_space(8.0);
-            if toggle_switch(right, style.uniform_scale, config).clicked() {
+            if toggle_switch(right, Selection::of(style.uniform_scale), config).clicked() {
                 style.uniform_scale = !style.uniform_scale;
             }
         });
@@ -197,14 +200,7 @@ fn show_video(
             (IconKind::AlignBottom, "Align bottom"),
         ];
         for (kind, tooltip) in buttons {
-            if icon_button(
-                row,
-                24.0,
-                kind,
-                config.theme.text_secondary,
-                Some(config.theme.card_bg),
-                tooltip,
-            )
+            if icon_button(row, 24.0, kind, config.theme.text_secondary, Selection::Selected, tooltip, config)
             .clicked()
             {
                 match kind {
@@ -243,7 +239,7 @@ fn flag_row(ui: &mut Ui, label: &str, value: &mut bool, config: &AppConfig) {
         row.with_layout(Layout::right_to_left(Align::Center), |right| {
             right.add_space(8.0);
             let _ = keyframe_diamond(right, config);
-            if toggle_switch(right, *value, config).clicked() {
+            if toggle_switch(right, Selection::of(*value), config).clicked() {
                 *value = !*value;
             }
         });
@@ -271,8 +267,9 @@ fn show_animation(
             AnimationPreset::Slide,
             AnimationPreset::Zoom,
         ] {
-            let selected = style.animation == Some(preset);
-            if pill_tab(row, preset.label(), selected, config).clicked() {
+            // Пресет подсвечен, если он уже применён к стилю клипа.
+            let selection = Selection::of(style.animation == Some(preset));
+            if pill_tab(row, preset.label(), selection, config).clicked() {
                 toggle_preset(style, preset);
             }
         }

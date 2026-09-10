@@ -7,25 +7,22 @@ use crate::model::library::{LibraryTab, LibrarySection, demo_cards};
 use crate::state::UiState;
 use crate::widgets::cards::frame_thumbnail;
 use crate::widgets::chrome::{cyan_button, icon_button, search_field};
+use crate::widgets::control::{ControlState, ControlStyle, InteractionPhase, Selection};
 use crate::widgets::icons::{IconKind, draw_icon};
 
 fn tab_button(
     ui: &mut Ui,
     tab: LibraryTab,
     width: f32,
-    selected: bool,
+    selection: Selection,
     config: &AppConfig,
 ) -> bool {
     let (rect, response) =
         ui.allocate_exact_size(Vec2::new(width, 52.0), Sense::click());
     let painter = ui.painter_at(rect);
-    let color = if selected {
-        config.theme.accent_teal
-    } else if response.hovered() {
-        config.theme.text_primary
-    } else {
-        config.theme.text_secondary
-    };
+    // Вкладка одной подписью: всё состояние несёт цвет текста.
+    let state = ControlState::new(InteractionPhase::from_response(&response), selection);
+    let color = ControlStyle::tab_text(&config.theme).text(state);
     let square = eframe::egui::Rect::from_center_size(
         eframe::egui::Pos2::new(rect.center().x, rect.top() + 16.0),
         Vec2::new(18.0, 18.0),
@@ -45,22 +42,17 @@ fn section_button(
     ui: &mut Ui,
     label: &str,
     width: f32,
-    selected: bool,
+    selection: Selection,
     config: &AppConfig,
 ) -> bool {
     let (rect, response) =
         ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::click());
     let painter = ui.painter_at(rect);
-    if selected {
-        painter.rect_filled(rect.shrink(2.0), 4.0, config.theme.card_bg);
-    } else if response.hovered() {
-        painter.rect_filled(rect.shrink(2.0), 4.0, config.theme.window_bg);
-    }
-    let color = if selected {
-        config.theme.accent_teal
-    } else {
-        config.theme.text_primary
-    };
+    // Строка списка: заливка и цвет подписи считаются из одного состояния.
+    let state = ControlState::new(InteractionPhase::from_response(&response), selection);
+    let style = ControlStyle::row(&config.theme);
+    painter.rect_filled(rect.shrink(2.0), 4.0, style.fill(state));
+    let color = style.text(state);
     painter.text(
         eframe::egui::Pos2::new(rect.left() + 10.0, rect.center().y),
         Align2::LEFT_CENTER,
@@ -80,8 +72,9 @@ pub fn show(
     ui.horizontal(|band| {
         band.spacing_mut().item_spacing.x = 0.0;
             for tab in LibraryTab::all() {
-                let selected = state.library.tab == tab;
-                if tab_button(band, tab, tab_width, selected, config) {
+                // Отметка вкладки приходит из состояния библиотеки.
+                let selection = Selection::of(state.library.tab == tab);
+                if tab_button(band, tab, tab_width, selection, config) {
                     state.library.select_tab(tab);
                 }
             }
@@ -93,12 +86,13 @@ pub fn show(
             column.set_width(config.layout.icon_rail_width);
             column.add_space(6.0);
             for section in LibrarySection::all() {
-                let selected = state.library.section == section;
+                // Отметка раздела приходит из состояния библиотеки.
+                let selection = Selection::of(state.library.section == section);
                 if section_button(
                     column,
                     section.label(),
                     config.layout.icon_rail_width,
-                    selected,
+                    selection,
                     config,
                 ) {
                     state.library.select_section(section);
@@ -120,36 +114,15 @@ pub fn show(
                 let _ = cyan_button(row, IconKind::Plus, "Import", config);
                 row.with_layout(Layout::right_to_left(Align::Center), |right| {
                     right.spacing_mut().item_spacing.x = 4.0;
-                    let _ = icon_button(
-                        right,
-                        22.0,
-                        IconKind::Filter,
-                        config.theme.text_secondary,
-                        None,
-                        "All",
-                    );
+                    let _ = icon_button(right, 22.0, IconKind::Filter, config.theme.text_secondary, Selection::Normal, "All", config);
                     right.colored_label(config.theme.text_secondary, "All");
-                    let _ = icon_button(
-                        right,
-                        22.0,
-                        IconKind::Sort,
-                        config.theme.text_secondary,
-                        None,
-                        "Sort",
-                    );
+                    let _ = icon_button(right, 22.0, IconKind::Sort, config.theme.text_secondary, Selection::Normal, "Sort", config);
                     right.colored_label(config.theme.text_secondary, "Sort");
-                    if icon_button(
-                        right,
-                        22.0,
-                        if state.library.grid_columns == 1 {
-                            IconKind::List
-                        } else {
-                            IconKind::Grid
-                        },
-                        config.theme.text_secondary,
-                        None,
-                        "Grid or list",
-                    )
+                    if icon_button(right, 22.0, if state.library.grid_columns == 1 {
+                        IconKind::List
+                    } else {
+                        IconKind::Grid
+                    }, config.theme.text_secondary, Selection::Normal, "Grid or list", config)
                     .clicked()
                     {
                         state.library.toggle_grid_view();
@@ -185,12 +158,14 @@ pub fn show(
                                 let card = &all_cards[*index];
                                 row.vertical(|cell| {
                                     cell.set_width(cell_width);
-                                    let selected = state.library.is_card_selected(*index);
+                                    // Отметка карточки приходит из состояния библиотеки.
+                                    let selection =
+                                        Selection::of(state.library.is_card_selected(*index));
                                     if frame_thumbnail(
                                         cell,
                                         cell_width,
                                         &card.duration,
-                                        selected,
+                                        selection,
                                         config,
                                     )
                                     .clicked()

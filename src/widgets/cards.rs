@@ -21,6 +21,7 @@ use eframe::egui::Align2;
 use eframe::egui::FontId;
 // Импортируем конфиг для цветов темы.
 use crate::config::AppConfig;
+use crate::widgets::control::{ControlState, InteractionPhase, Selection, selection_stroke};
 
 // Рисуем миниатюру кадра заданной ширины, возвращаем отклик клика.
 pub fn frame_thumbnail(
@@ -30,8 +31,8 @@ pub fn frame_thumbnail(
     width: f32,
     // Подпись длительности для бейджа, например "00:06".
     duration: &str,
-    // Выбрана ли карточка для бирюзовой рамки.
-    selected: bool,
+    // Отметка выбора карточки для бирюзовой рамки.
+    selection: Selection,
     // Конфиг с цветами рамок.
     config: &AppConfig,
 ) -> Response {
@@ -90,20 +91,18 @@ pub fn frame_thumbnail(
         // Линия строго по краю.
         eframe::egui::StrokeKind::Inside,
     );
-    // Если карточка выбрана, рисуем бирюзовую рамку поверх.
-    if selected {
-        // Обводим миниатюру бирюзовым цветом темы.
-        painter.rect_stroke(
-            // Обводим с отступом наружу на 1 пиксель.
-            rect.expand(1.0),
-            // Скругление рамки 5 пикселей.
-            5.0,
-            // Бирюзовая обводка 2 пикселя.
-            Stroke::new(2.0, config.theme.accent_teal),
-            // Линия строго по краю.
-            eframe::egui::StrokeKind::Outside,
-        );
-    }
+    // Рамка выделения рисуется всегда: у невыбранной карточки она прозрачная.
+    let state = ControlState::new(InteractionPhase::from_response(&response), selection);
+    painter.rect_stroke(
+        // Обводим с отступом наружу на 1 пиксель.
+        rect.expand(1.0),
+        // Скругление рамки 5 пикселей.
+        5.0,
+        // Бирюзовая обводка 2 пикселя только у выбранной карточки.
+        selection_stroke(&config.theme, state, 2.0),
+        // Линия строго по краю.
+        eframe::egui::StrokeKind::Outside,
+    );
     let added = eframe::egui::Rect::from_min_max(
         Pos2::new(rect.left() + 4.0, rect.top() + 4.0),
         Pos2::new(rect.left() + 48.0, rect.top() + 18.0),

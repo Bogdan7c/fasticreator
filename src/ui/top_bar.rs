@@ -6,6 +6,7 @@ use eframe::egui::{
 
 use crate::config::AppConfig;
 use crate::state::UiState;
+use crate::widgets::control::Selection;
 use crate::widgets::chrome::{
     icon_button, outline_button, export_button, logo, current_clock,
 };
@@ -52,26 +53,12 @@ pub fn show(
         row.with_layout(Layout::right_to_left(Align::Center), |right| {
             right.spacing_mut().item_spacing.x = 4.0;
             right.add_space(8.0);
-            if icon_button(
-                right,
-                22.0,
-                IconKind::Close,
-                config.theme.text_primary,
-                None,
-                "Close",
-            )
+            if icon_button(right, 22.0, IconKind::Close, config.theme.text_primary, Selection::Normal, "Close", config)
             .clicked()
             {
                 right.ctx().send_viewport_cmd(ViewportCommand::Close);
             }
-            if icon_button(
-                right,
-                22.0,
-                IconKind::Maximize,
-                config.theme.text_secondary,
-                None,
-                "Maximize",
-            )
+            if icon_button(right, 22.0, IconKind::Maximize, config.theme.text_secondary, Selection::Normal, "Maximize", config)
             .clicked()
             {
                 let maximized = right
@@ -81,14 +68,7 @@ pub fn show(
                     .ctx()
                     .send_viewport_cmd(ViewportCommand::Maximized(!maximized));
             }
-            if icon_button(
-                right,
-                22.0,
-                IconKind::Minimize,
-                config.theme.text_secondary,
-                None,
-                "Minimize",
-            )
+            if icon_button(right, 22.0, IconKind::Minimize, config.theme.text_secondary, Selection::Normal, "Minimize", config)
             .clicked()
             {
                 right
@@ -99,14 +79,7 @@ pub fn show(
             let _ = export_button(right, config);
             let _ = outline_button(right, IconKind::Share, "Share", config);
             let _ = outline_button(right, IconKind::Keyboard, "Shortcuts", config);
-            let _ = icon_button(
-                right,
-                26.0,
-                IconKind::Layout,
-                config.theme.text_primary,
-                Some(config.theme.card_bg),
-                "Layout",
-            );
+            let _ = icon_button(right, 26.0, IconKind::Layout, config.theme.text_primary, Selection::Selected, "Layout", config);
         });
     });
 }

@@ -33,6 +33,38 @@ pub struct AppTheme {
     pub clip_audio: Color32,
     // Цвет текстового клипа, фиолетово-серый.
     pub clip_text: Color32,
+    // Заливка вторичных кнопок в покое.
+    pub surface_raised: Color32,
+    // Заливка контрола под курсором.
+    pub surface_hover: Color32,
+    // Заливка контрола в момент нажатия.
+    pub surface_pressed: Color32,
+    // Заливка выбранного контрола: активная вкладка, выбранная строка.
+    pub surface_selected: Color32,
+    // Мягкая подсветка вкладки под курсором.
+    pub surface_subtle_hover: Color32,
+    // Рамка вторичных кнопок и полей ввода.
+    pub border_control: Color32,
+    // Акцент под курсором: чуть светлее спокойного.
+    pub accent_hover: Color32,
+    // Акцент в момент нажатия: чуть темнее спокойного.
+    pub accent_pressed: Color32,
+    // Текст и значки поверх акцентной заливки.
+    pub on_accent: Color32,
+    // Заливка активного инструмента таймлайна.
+    pub tool_active_bg: Color32,
+    // Дорожка выключенного тумблера.
+    pub switch_off: Color32,
+    // Дорожка ползунка: непройденная часть.
+    pub slider_track: Color32,
+    // Пройденная часть дорожки ползунка.
+    pub slider_fill: Color32,
+    // Кружок ползунка под курсором мыши.
+    pub slider_knob: Color32,
+    // Фон полей ввода: поиск строки и значение параметра.
+    pub field_bg: Color32,
+    // Рамка поля поиска.
+    pub field_border: Color32,
 }
 
 // Реализация значений по умолчанию для тёмной темы.
@@ -54,6 +86,38 @@ impl Default for AppTheme {
             clip_video: Color32::from_rgb(16, 92, 98),
             clip_audio: Color32::from_rgb(24, 58, 72),
             clip_text: Color32::from_rgb(122, 62, 58),
+            // Вторичная кнопка светлее панели, но темнее подсветки.
+            surface_raised: Color32::from_rgb(36, 36, 40),
+            // Подсветка под курсором одна для всех серых контролов.
+            surface_hover: Color32::from_rgb(48, 48, 52),
+            // Нажатие темнее покоя: кнопка выглядит вдавленной.
+            surface_pressed: Color32::from_rgb(30, 30, 34),
+            // Выбранная вкладка светлее подсветки.
+            surface_selected: Color32::from_rgb(58, 58, 64),
+            // Мягкая подсветка вкладки темнее обычной подсветки.
+            surface_subtle_hover: Color32::from_rgb(42, 42, 46),
+            // Рамка контролов светлее их заливки.
+            border_control: Color32::from_rgb(62, 62, 68),
+            // Курсор осветляет акцент.
+            accent_hover: Color32::from_rgb(20, 230, 232),
+            // Нажатие притемняет акцент.
+            accent_pressed: Color32::from_rgb(0, 168, 170),
+            // По акценту пишем почти чёрным для контраста.
+            on_accent: Color32::from_rgb(8, 16, 18),
+            // Активный инструмент подсвечен тёмно-бирюзовым, а не полным акцентом.
+            tool_active_bg: Color32::from_rgb(42, 64, 66),
+            // Выключенный тумблер — серая дорожка.
+            switch_off: Color32::from_rgb(72, 72, 78),
+            // Непройденная часть дорожки темнее пройденной.
+            slider_track: Color32::from_rgb(58, 58, 64),
+            // Пройденная часть — светло-серая.
+            slider_fill: Color32::from_rgb(168, 168, 176),
+            // Кружок светлее дорожки, чтобы его было видно.
+            slider_knob: Color32::from_rgb(228, 228, 232),
+            // Поле ввода темнее панели, почти как холст.
+            field_bg: Color32::from_rgb(18, 18, 20),
+            // Рамка поиска светлее его фона.
+            field_border: Color32::from_rgb(48, 48, 52),
         }
     }
 }

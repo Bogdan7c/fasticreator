@@ -6,6 +6,7 @@ use crate::config::AppConfig;
 use crate::model::project::Clip;
 use crate::state::{UiState, format_timecode};
 use crate::widgets::chrome::icon_button;
+use crate::widgets::control::Selection;
 use crate::widgets::icons::IconKind;
 use crate::widgets::scene::{SceneParams, concert_frame};
 
@@ -21,14 +22,7 @@ pub fn show(
         row.colored_label(config.theme.text_primary, "Player");
         row.with_layout(Layout::right_to_left(Align::Center), |right| {
             right.add_space(8.0);
-            let _ = icon_button(
-                right,
-                22.0,
-                IconKind::Menu,
-                config.theme.text_secondary,
-                None,
-                "More options",
-            );
+            let _ = icon_button(right, 22.0, IconKind::Menu, config.theme.text_secondary, Selection::Normal, "More options", config);
         });
     });
     let transport = 36.0;
@@ -75,27 +69,13 @@ pub fn show(
             config.theme.text_secondary,
             format_timecode(media_duration),
         );
-        let _ = icon_button(
-            transport,
-            22.0,
-            IconKind::Volume,
-            config.theme.text_secondary,
-            None,
-            "Sound preview",
-        );
+        let _ = icon_button(transport, 22.0, IconKind::Volume, config.theme.text_secondary, Selection::Normal, "Sound preview", config);
         let play_kind = if state.player.is_playing {
             IconKind::Pause
         } else {
             IconKind::Play
         };
-        if icon_button(
-            transport,
-            24.0,
-            play_kind,
-            config.theme.text_primary,
-            None,
-            "Play / pause",
-        )
+        if icon_button(transport, 24.0, play_kind, config.theme.text_primary, Selection::Normal, "Play / pause", config)
         .clicked()
         {
             state.toggle_playback();
@@ -103,31 +83,10 @@ pub fn show(
         transport.with_layout(Layout::right_to_left(Align::Center), |right| {
             right.spacing_mut().item_spacing.x = 6.0;
             right.add_space(8.0);
-            let _ = icon_button(
-                right,
-                22.0,
-                IconKind::Fullscreen,
-                config.theme.text_secondary,
-                None,
-                "Full screen preview",
-            );
+            let _ = icon_button(right, 22.0, IconKind::Fullscreen, config.theme.text_secondary, Selection::Normal, "Full screen preview", config);
             right.colored_label(config.theme.text_secondary, "16:9");
-            let _ = icon_button(
-                right,
-                22.0,
-                IconKind::Aspect,
-                config.theme.text_secondary,
-                None,
-                "Aspect ratio",
-            );
-            let _ = icon_button(
-                right,
-                22.0,
-                IconKind::FitFrame,
-                config.theme.text_secondary,
-                None,
-                "Fit to screen",
-            );
+            let _ = icon_button(right, 22.0, IconKind::Aspect, config.theme.text_secondary, Selection::Normal, "Aspect ratio", config);
+            let _ = icon_button(right, 22.0, IconKind::FitFrame, config.theme.text_secondary, Selection::Normal, "Fit to screen", config);
             right.colored_label(config.theme.text_secondary, "Full");
         });
         let _ = FontId::proportional(11.0);
