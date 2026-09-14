@@ -352,6 +352,11 @@ mod tests {
         // Начало и конец клипа в секундах.
         span: (f64, f64),
     ) -> ClipId {
+        // Поток выбирается видом источника: звуковой клип берёт волну, а не кадры.
+        let stream = project
+            .media_source(source)
+            .expect("источник теста существует")
+            .kind();
         // Описание медиаклипа с началом материала с нуля.
         let spec = ClipSpec::media(
             "clip",
@@ -359,7 +364,8 @@ mod tests {
             TimeRange::new(secs(span.0), secs(span.1)).expect("интервал верен"),
             Time::ZERO,
             Speed::NORMAL,
-        );
+        )
+        .with_stream(stream);
         // Кладём клип и отдаём его идентификатор.
         project
             .add_clip(track, spec)

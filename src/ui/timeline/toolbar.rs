@@ -678,7 +678,7 @@ mod tests {
     // Ничего кроме тулбара в кадре не рисуется: обход клавиатуры ограничен его кнопками.
     fn run_toolbar(undo: Availability, frames: Vec<Vec<Event>>) -> Vec<TimelineAction> {
         // Документ эталонного набора: тулбару он нужен на чтение длительности.
-        let (project, _library) = Fixture::load(FixtureId::Demo).into_parts();
+        let project = Fixture::load(FixtureId::Demo).into_project();
         // Конфиг с цветами и высотами панели.
         let config = AppConfig::default();
         // Состояние интерфейса: инструмент, зум, переключатели режимов.

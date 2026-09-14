@@ -210,7 +210,8 @@ mod tests {
                 project
                     .add_clip(
                         audio,
-                        ClipSpec::media("Voice.wav", audio_source, span, Time::ZERO, Speed::NORMAL),
+                        ClipSpec::media("Voice.wav", audio_source, span, Time::ZERO, Speed::NORMAL)
+                            .with_stream(MediaKind::Audio),
                     )
                     .expect("клип теста добавляется"),
             );

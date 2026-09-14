@@ -1026,7 +1026,8 @@ mod tests {
                                 .expect("интервал верен"),
                             Time::ZERO,
                             Speed::NORMAL,
-                        ),
+                        )
+                        .with_stream(MediaKind::Audio),
                     )
                     .expect("клип теста добавляется"),
             );

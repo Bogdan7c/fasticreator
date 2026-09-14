@@ -21,6 +21,7 @@ use crate::model::ids::{ClipId, LinkGroupId, MarkerId, MediaId, TrackId};
 use crate::model::media::MediaSource;
 // Импортируем вид содержимого источника.
 use crate::model::media::MediaKind;
+use crate::model::media::MediaStreams;
 // Импортируем типы документа.
 use crate::model::project::{ClipContent, Project, Speed, TrackKind};
 // Импортируем сборку документа из описания.
@@ -182,10 +183,26 @@ fn source_of(file: &SourceFile) -> SourceRestore {
         name: file.name.clone(),
         // Вид содержимого.
         kind: media_kind_of(file.kind),
+        // Потоки материала или вывод из вида у файла прежнего формата.
+        streams: Some(streams_of(file)),
         // Длительность материала в тиках.
         duration: Time::from_ticks(file.duration_ticks),
         // Путь к файлу материала, если он записан.
         asset_path: file.path.clone(),
+    }
+}
+
+// Читаем потоки материала: у файла без поля их выводит основной вид.
+fn streams_of(file: &SourceFile) -> MediaStreams {
+    // Записанные потоки возвращаются как есть.
+    match file.streams {
+        // Файл нового вида описывает потоки явно.
+        Some(streams) => MediaStreams {
+            video: streams.video,
+            audio: streams.audio,
+        },
+        // Файл прежнего вида описывает источник одним видом материала.
+        None => MediaStreams::only(media_kind_of(file.kind)),
     }
 }
 
@@ -248,6 +265,8 @@ fn clip_of(file: &ClipFile) -> Result<ClipRestore, LoadError> {
         name: file.name.clone(),
         // Содержимое: ссылка на источник или собственный текст проекта.
         content: content_of(&file.content),
+        // Поток источника: отсутствующее поле оставляет вывод дорожкой при сборке.
+        stream: file.stream.map(media_kind_of),
         // Диапазон на таймлайне проверяется конструктором интервала.
         timeline: range_of(file.timeline)?,
         // Точка входа в материал источника.

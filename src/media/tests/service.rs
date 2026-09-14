@@ -150,7 +150,7 @@ fn analysis_of_a_source_survives_a_document_change() {
     media_service.set_document(DocumentStamp::of(7));
     // Заказываем разбор источника.
     let _ = media_service
-        .submit(analyze(2), clock(0.0))
+        .submit(analyze(), clock(0.0))
         .expect("запрос разбора помещается в очередь");
     // Документ изменился: монтаж поменялся, а материал источника — нет.
     media_service.set_document(DocumentStamp::of(8));
@@ -244,7 +244,7 @@ fn failure_names_the_reason_the_provider_reported() {
     let mut media_service = service(scenario);
     // Заказываем разбор источника.
     let _ = media_service
-        .submit(analyze(2), clock(0.0))
+        .submit(analyze(), clock(0.0))
         .expect("запрос разбора помещается в очередь");
     // Забираем события.
     let events = pump(&mut media_service, 1.0);

@@ -87,6 +87,11 @@ fn add_media_clip(
     // Длительность клипа в секундах.
     duration_secs: f64,
 ) -> ClipId {
+    // Поток выбирается видом источника: клип звукового файла берёт волну, а не кадры.
+    let stream = project
+        .media_source(source)
+        .expect("источник сценария существует")
+        .kind();
     // Материал берётся с начала источника: наборы не режут файлы.
     let spec = ClipSpec::media(
         // Подпись клипа.
@@ -99,7 +104,8 @@ fn add_media_clip(
         Time::ZERO,
         // Сценарии используют обычную скорость.
         Speed::NORMAL,
-    );
+    )
+    .with_stream(stream);
     // Отказ означает ошибку набора данных: набор обязан грузиться тестом.
     project
         .add_clip(track, spec)

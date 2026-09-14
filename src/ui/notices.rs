@@ -17,12 +17,17 @@ use crate::editor::{
 use crate::model::error::ModelError;
 // Импортируем причины отказа команд маркеров.
 use crate::model::marker::MarkerOpError;
+// Импортируем причины отказа команд источников.
+use crate::model::media::MediaOpError;
 // Импортируем причины отказа команд клипов и дорожек.
 use crate::model::project::ClipOpError;
 // Импортируем причину отказа сборки документа из файла.
 use crate::model::project::restore::RestoreError;
-// Импортируем события медиасервиса и причину его отказа.
+// Импортируем события медиасервиса и причины его отказа.
 use crate::media::{CancelReason, MediaEvent, MediaFailure};
+// Импортируем причину отказа принять запрос и причины недоступности раздела.
+use crate::media::capability::UnavailableReason;
+use crate::media::service::SubmitError;
 // Импортируем причины отказа при работе с файлом проекта.
 use crate::project_file::{LoadError, WriteError};
 // Импортируем причины отказа при работе с настройками рабочего пространства.
@@ -36,6 +41,10 @@ pub fn command_error_text(error: &CommandError) -> String {
         CommandError::Clip(cause) => clip_error_text(*cause).to_string(),
         // Команда маркеров отказала по доменной причине.
         CommandError::Marker(cause) => marker_error_text(*cause).to_string(),
+        // Команда источника отказала по доменной причине.
+        CommandError::Media(cause) => media_error_text(*cause).to_string(),
+        // Значение документа собрать не удалось: причина приходит от модели.
+        CommandError::Model(cause) => model_error_text(*cause).to_string(),
         // Группа не применилась вовсе: называем сломанную часть и её причину.
         CommandError::Group { part, cause } => format!(
             // Номер части показываем с единицы: так его читает человек.
@@ -47,7 +56,10 @@ pub fn command_error_text(error: &CommandError) -> String {
 }
 
 // Переводим причину отказа команды клипов в короткий текст.
-fn clip_error_text(error: ClipOpError) -> &'static str {
+//
+// Функция открыта другим панелям: предпросмотр переноса показывает ту же причину, что
+// и служебная полоса, поэтому второй словарь не заводится.
+pub fn clip_error_text(error: ClipOpError) -> &'static str {
     // Не сливаем разные ошибки в общий ложный успех.
     match error {
         // Идентификатор дорожки устарел после изменения проекта.
@@ -68,6 +80,10 @@ fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::SplitPointOutsideClip => "Move the playhead inside the clip before splitting.",
         // Клип не подходит дорожке по виду содержимого.
         ClipOpError::TrackKindMismatch => "This track cannot hold that kind of clip.",
+        // Клип ссылается на поток, которого нет в источнике: файл описывает невозможный монтаж.
+        ClipOpError::StreamNotInSource => "This clip asks for a stream its source does not have.",
+        // Место главной дорожки занято: пользователю важно понять, почему клип не встал.
+        ClipOpError::SpotTaken { .. } => "Another clip already covers this spot on the main track.",
         // Граница обрезки стоит вне клипа.
         ClipOpError::TrimPointOutsideClip => "Trim inside the clip, not outside it.",
         // Клип не может начинаться раньше нуля.
@@ -84,6 +100,19 @@ fn clip_error_text(error: ClipOpError) -> &'static str {
         }
         // Заблокированная дорожка не даёт паре поехать вместе.
         ClipOpError::LinkedTrackLocked => "Unlock the linked track before editing the pair.",
+    }
+}
+
+// Переводим причину отказа команды источников в короткий текст.
+fn media_error_text(error: MediaOpError) -> &'static str {
+    // Различаем отсутствующий источник и занятый материал: действия пользователя разные.
+    match error {
+        // Источник уже убран из документа или никогда не существовал.
+        MediaOpError::SourceNotFound => "The media source is no longer in this project.",
+        // Материал стоит на таймлайне: сначала убирают его клипы, а не сам источник.
+        // Оригинал в этом случае предупреждает, что материал используется; разрушительное
+        // поведение по догадке не выбрано, поэтому отказ объясняется прямо.
+        MediaOpError::SourceInUse => "This media is used on the timeline. Remove its clips first.",
     }
 }
 
@@ -138,6 +167,69 @@ pub const PREVIEW_AXIS_UNAVAILABLE: &str = "The preview axis arrives with canvas
 
 // Причина недоступности кнопки удаления маркера.
 pub const MARKER_REMOVE_EMPTY_REASON: &str = "Select a marker line on the ruler first";
+
+// Подсказка строки поиска библиотеки.
+pub const LIBRARY_SEARCH_HINT: &str = "Search for file names, scenes, or dialogs";
+// Подпись кнопки ввоза файлов.
+pub const LIBRARY_IMPORT_LABEL: &str = "Import";
+// Подпись кнопки вида списка: она же доступное имя.
+pub const LIBRARY_VIEW_LABEL: &str = "Grid or list";
+
+// Пустое состояние вкладки без содержимого.
+//
+// Эффекты, переходы, фильтры и настройка приходят вместе со своими панелями (шаг 17).
+// Показывать в них файлы проекта нельзя: файл не является пресетом эффекта.
+pub const LIBRARY_TAB_EMPTY: &str = "This tab gets its own content with the effect panels (soon)";
+// Пустая библиотека: в проект ещё ничего не ввезли.
+pub const LIBRARY_EMPTY: &str = "No media in this project yet. Use Import to add files.";
+// Пустой результат поиска или фильтра: это не то же самое, что пустая библиотека.
+pub const LIBRARY_NO_RESULTS: &str = "Nothing matches the search or filter.";
+
+// Подписи состояний карточки.
+//
+// Они короткие: место на плашке миниатюры ограничено. Слова для причины отказа приходят
+// из общего перевода отказа медиасервиса, поэтому дублировать их здесь не нужно.
+pub const CARD_STATE_QUEUED: &str = "Queued";
+// Разбор файла идёт: ответа ещё нет.
+pub const CARD_STATE_PROBING: &str = "Probing";
+// Источник в документе, но файл недоступен.
+pub const CARD_STATE_OFFLINE: &str = "Offline";
+// Разбор отказал.
+pub const CARD_STATE_FAILED: &str = "Failed";
+// Материал готов к монтажу.
+pub const CARD_STATE_READY: &str = "Ready";
+
+// Подписи кнопок карточки.
+pub const CARD_RETRY_LABEL: &str = "Retry analysis";
+// Отмена разбора файла.
+pub const CARD_CANCEL_LABEL: &str = "Cancel analysis";
+// Удаление источника из библиотеки.
+pub const CARD_REMOVE_LABEL: &str = "Remove from project";
+
+// Переводим причину отказа разбора в короткий текст для карточки.
+pub fn card_failure_text(reason: MediaFailure) -> &'static str {
+    // Причины те же, что у служебной полосы: второй словарь завёл бы два разных объяснения.
+    media_failure_text(reason)
+}
+
+// Подпись о принятых в очередь файлах.
+pub fn import_queued_notice(count: usize) -> String {
+    // Число принятых файлов показывает, что выбор доехал до очереди.
+    match count {
+        // Один файл: подпись стоит в единственном числе.
+        1 => "1 file queued for analysis.".to_string(),
+        // Несколько файлов: подпись называет их число.
+        other => format!("{other} files queued for analysis."),
+    }
+}
+
+// Файлы уже в проекте или уже разбираются: очередь не изменилась.
+pub const IMPORT_ALREADY_KNOWN: &str = "Those files are already in the project or in the queue.";
+
+// Повтор разбора не нашёл отказавшей строки.
+pub const IMPORT_RETRY_UNAVAILABLE: &str = "This import is no longer waiting for a retry.";
+// Отмена разбора запрошена: подтверждение придёт от исполнителя.
+pub const IMPORT_CANCEL_REQUESTED: &str = "Cancelling the analysis…";
 
 // Подсказка поля имени маркера.
 pub const MARKER_NAME_HINT: &str = "Marker name";
@@ -208,6 +300,33 @@ pub fn media_event_text(event: &MediaEvent) -> Option<&'static str> {
         },
         // Готовые данные, прогресс и завершение задачи молчат: их покажет рабочая панель.
         _ => None,
+    }
+}
+
+// Переводим причину недоступности раздела медиасервиса в короткий текст.
+pub fn media_unavailable_text(reason: UnavailableReason) -> &'static str {
+    // Разбираем причину: она объясняет, чего именно не хватает.
+    match reason {
+        // Настоящего медиадвижка пока нет: раздел оживёт вместе с ним.
+        UnavailableReason::EngineMissing => "Media analysis needs the media engine (soon).",
+        // Исполнитель не реализует этот раздел.
+        UnavailableReason::NotImplemented => "This media service does not analyze files.",
+    }
+}
+
+// Переводим отказ в подаче запроса медиасервису в короткий текст.
+pub fn media_submit_text(error: SubmitError) -> &'static str {
+    // Разбираем причину отказа: очередь службы и недоступный раздел требуют разных слов.
+    match error {
+        // Очередь службы заполнена: файл вернётся в неё следующим кадром.
+        SubmitError::QueueFull { .. } => "The media service is busy. The file waits in the queue.",
+        // Раздел разбора недоступен: причина названа исполнителем.
+        SubmitError::Unsupported(reason) => match reason {
+            // Настоящего движка ещё нет.
+            UnavailableReason::EngineMissing => "Media analysis needs the media engine (soon).",
+            // Исполнитель не реализует разбор.
+            UnavailableReason::NotImplemented => "This media service cannot analyze files.",
+        },
     }
 }
 
@@ -420,6 +539,26 @@ fn restore_error_text(
     }
 }
 
+// Переводим причину отказа модели в текст для служебной полосы.
+//
+// Тексты отличаются от разбора файла: там речь о содержимом чужого файла, здесь — о том,
+// что пользователь только что сделал. Поэтому формулировка обращена к действию.
+fn model_error_text(error: ModelError) -> &'static str {
+    // Разбираем причины, которые может вернуть команда.
+    match error {
+        // Источник без имени: в библиотеке нечего показывать.
+        ModelError::EmptyMediaName => "The file name is empty, so the media cannot be shown.",
+        // Источник без пути: файл не выбран.
+        ModelError::EmptyAssetPath => "The media file has no path.",
+        // Нулевая длительность: материал пуст.
+        ModelError::ZeroMediaDuration => "The media has no duration.",
+        // Повторяющийся идентификатор источника: такого не бывает у новых источников.
+        ModelError::DuplicateMediaId => "This media source is already in the project.",
+        // Остальные причины у команд источников недостижимы, но описаны честно.
+        other => model_value_text(other),
+    }
+}
+
 // Переводим причину отказа модели в короткий текст.
 fn model_value_text(
     // Причина отказа модели.
@@ -449,6 +588,8 @@ fn model_value_text(
         ModelError::EmptyAssetPath => "a media source has an empty path",
         // Нулевая длительность источника.
         ModelError::ZeroMediaDuration => "a media source has no duration",
+        // Источник не объявляет ни одного потока.
+        ModelError::EmptyStreams => "a media source has no streams",
         // Повторяющийся идентификатор источника.
         ModelError::DuplicateMediaId => "two media sources share an identifier",
         // Недопустимая скорость клипа.

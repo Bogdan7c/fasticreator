@@ -20,12 +20,12 @@ use crate::media::mock::MockOutcome;
 use crate::media::request::RequestId;
 // Импортируем намерение запроса: тесты подают запросы так же, как это сделают панели.
 use crate::media::request::MediaIntent;
+// Импортируем путь материала: разбор идёт по файлу, а не по идентификатору источника.
+use crate::media::request::MediaPath;
 // Импортируем границу очереди: по ней проверяется, что очередь не растёт бесконечно.
 use crate::media::service::IN_FLIGHT_CAPACITY;
 // Импортируем идентификатор набора данных: он даёт второй документ для проверки смены проекта.
 use crate::model::fixtures::FixtureId;
-// Импортируем устойчивый идентификатор источника: мок документа не читает.
-use crate::model::ids::MediaId;
 // Импортируем точное время: запросы называют время документа.
 use crate::model::time::Time;
 
@@ -52,12 +52,18 @@ fn preview(app: &EditorApp, at_seconds: f64) -> MediaIntent {
     }
 }
 
-// Собираем намерение «разобрать источник».
+// Собираем намерение «разобрать файл материала».
 fn analyze() -> MediaIntent {
-    // Мок документа не читает, поэтому идентификатор источника задаётся прямо.
+    // Номер файла в тесте не важен: правило синтетики живёт в имени.
+    analyze_path(0)
+}
+
+// Собираем намерение «разобрать такой-то файл»: тестам нужны разные пути.
+fn analyze_path(index: usize) -> MediaIntent {
+    // Мок файл не читает, поэтому путь задаётся прямо.
     MediaIntent::AnalyzeSource {
-        // Источник, который нужно разобрать.
-        media: MediaId::from_value(2),
+        // Путь файла, который нужно разобрать.
+        path: MediaPath::new(&format!("/media/clip-{index}.mp4")).expect("путь теста не пустой"),
     }
 }
 
@@ -242,7 +248,7 @@ fn event_of_the_previous_project_does_not_change_the_new_one() {
     // Запрос уходит в очередь.
     let _ = submit(&mut app, intent);
     // Открываем другой проект: документ, история и медиасессия начинаются заново.
-    let (other_document, _) = Fixture::load(FixtureId::EmptyProject).into_parts();
+    let other_document = Fixture::load(FixtureId::EmptyProject).into_project();
     // Пустой проект показывает, что прежние расчёты к нему не относятся.
     let expected_duration = other_document.content_duration();
     // Заменяем документ целиком.
@@ -285,14 +291,9 @@ fn ui_keeps_working_while_requests_are_pending() {
     // Первый кадр синхронизирует версию документа и часы.
     let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
     // Подаём несколько запросов, по которым ответа не будет.
-    for second in 0..IN_FLIGHT_CAPACITY - 1 {
-        // Запрос разбора источника: такие запросы не вытесняют друг друга.
-        let _ = submit(
-            &mut app,
-            MediaIntent::AnalyzeSource {
-                media: MediaId::from_value(second as u64 + 1),
-            },
-        );
+    for index in 0..IN_FLIGHT_CAPACITY - 1 {
+        // Запрос разбора файла: такие запросы не вытесняют друг друга.
+        let _ = submit(&mut app, analyze_path(index));
     }
     // Кадры окна идут дальше, хотя ответов нет.
     let texts = run_frame(&context, &mut app, Vec::new(), 1.0);

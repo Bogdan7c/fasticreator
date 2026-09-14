@@ -32,7 +32,7 @@ use eframe::egui::{Context, Pos2};
 // Порядок дорожек набора: два текста, видео, голос, музыка. Ролик и голос связаны явной меткой.
 fn linked_pair_app() -> (EditorApp, Context, ClipId, ClipId) {
     // Документ набора смешанного типа.
-    let (project, _library) = Fixture::load(FixtureId::MixedMedia).into_parts();
+    let project = Fixture::load(FixtureId::MixedMedia).into_project();
     // Клип видеодорожки и клип голоса: в наборе они связаны друг с другом.
     let video_clip = project.tracks()[2].clips()[0].id();
     let audio_clip = project.tracks()[3].clips()[0].id();
@@ -279,7 +279,8 @@ fn two_linked_pairs_project() -> (Project, Vec<ClipId>, Vec<ClipId>) {
             project
                 .add_clip(
                     audio,
-                    ClipSpec::media("Voice.wav", audio_source, span, Time::ZERO, Speed::NORMAL),
+                    ClipSpec::media("Voice.wav", audio_source, span, Time::ZERO, Speed::NORMAL)
+                        .with_stream(MediaKind::Audio),
                 )
                 .expect("клип теста добавляется"),
         );

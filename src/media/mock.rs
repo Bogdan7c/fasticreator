@@ -11,8 +11,6 @@
 // Импортируем длительность задержек: по ним мок назначает сроки ответов.
 use std::time::Duration;
 
-// Импортируем устойчивый идентификатор источника.
-use crate::model::ids::MediaId;
 // Импортируем вид содержимого источника.
 use crate::model::media::MediaKind;
 // Импортируем размер кадра.
@@ -30,8 +28,8 @@ use super::frame::{FrameImage, FrameImageError};
 use super::payload::{SourceReport, Waveform, WaveformPeak};
 // Импортируем контракт исполнителя и часы, по которым он планирует работу.
 use super::provider::{MediaClock, MediaProvider};
-// Импортируем запрос, его виды и раздел работы.
-use super::request::{MediaIntent, MediaRequest, RequestId};
+// Импортируем запрос, его виды, путь материала и раздел работы.
+use super::request::{MediaIntent, MediaPath, MediaRequest, RequestId};
 
 // Задержка ответа по умолчанию: небольшая, но заметная — интерфейс не ждёт её.
 const DEFAULT_LATENCY: Duration = Duration::from_millis(30);
@@ -45,6 +43,12 @@ const WAVEFORM_PEAKS: usize = 16;
 const MOCK_FRAME_BLUE: u8 = 0x40;
 // Размер кадра, который мок объявляет видеопотоку: величина сценария, а не измерение файла.
 const MOCK_VIDEO_FRAME: (u32, u32) = (1920, 1080);
+// Расширения, которые мок считает звуковым материалом: правило синтетики, а не разбор файла.
+const MOCK_AUDIO_EXTENSIONS: [&str; 6] = ["wav", "mp3", "m4a", "aac", "flac", "ogg"];
+// Наименьшая выдуманная длительность материала в секундах.
+const MOCK_MIN_SECONDS: u64 = 4;
+// Разброс выдуманной длительности: разные имена дают разные материалы.
+const MOCK_MAX_SPREAD_SECS: u64 = 40;
 
 // Что мок отвечает на запросы одного раздела.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,11 +164,11 @@ impl ScheduledResponse {
             }),
             // Готовый ответ зависит от вида запроса.
             MockAnswer::Ready => match self.request.intent() {
-                // Разбор источника отдаёт выдуманный отчёт.
-                MediaIntent::AnalyzeSource { media } => out.push(MediaEvent::SourceAnalyzed {
+                // Разбор файла отдаёт выдуманный отчёт по имени файла.
+                MediaIntent::AnalyzeSource { path } => out.push(MediaEvent::SourceAnalyzed {
                     request,
-                    media: *media,
-                    report: simulated_report(*media),
+                    path: path.clone(),
+                    report: simulated_report(path),
                 }),
                 // Миниатюра отдаёт синтетический кадр запрошенного размера.
                 MediaIntent::Thumbnail { at, size, .. } => push_frame(out, request, *at, *size),
@@ -420,35 +424,44 @@ fn simulated_frame(
     FrameImage::new(size.width(), size.height(), pixels)
 }
 
-// Собираем выдуманный отчёт об источнике: настоящего файла мок не читает.
-// Чётные идентификаторы мок объявляет видео, нечётные — звуком: так тесты различают источники.
-fn simulated_report(media: MediaId) -> SourceReport {
-    // Признак видеопотока по чётности идентификатора.
-    let is_video = media.value().is_multiple_of(2);
-    // Выдуманная длительность источника: тридцать секунд.
-    let duration = Time::from_ticks(TICKS_PER_SECOND * 30);
-    // Отчёт начинается с вида содержимого и длительности.
-    let report = SourceReport::of(
-        // Вид содержимого, объявленный моком.
-        if is_video {
-            MediaKind::Video
-        } else {
-            MediaKind::Audio
-        },
-        // Длительность материала.
-        duration,
-    );
-    // Видео получает видеопоток с постоянным размером кадра.
-    if is_video {
-        // Размер кадра объявлен здесь же положительными числами, поэтому проверка модели проходит.
-        let frame_size = FrameSize::new(MOCK_VIDEO_FRAME.0, MOCK_VIDEO_FRAME.1)
-            .expect("размер кадра мока задан положительными числами");
-        // Отчёт объявляет видеопоток найденным.
-        report.with_video(frame_size)
-    } else {
-        // Звуковой источник объявляет звуковой поток.
-        report.with_audio()
+// Собираем выдуманный отчёт о файле: мок файл не читает, он придумывает ответ по имени.
+//
+// Правило синтетики описано здесь одним местом, чтобы тесты могли опираться на него,
+// а не на догадки:
+// - имя с расширением из списка звуковых даёт звуковой поток;
+// - остальные имена дают видео с постоянным размером кадра мока;
+// - длительность считается из имени детерминированно: разные имена дают разный материал,
+//   одинаковые — одинаковый.
+// Отказ разбора объявляется сценарием (`MockScenario`), а не именем файла: мок не играет
+// в «битый файл» и не выдаёт имя за подтверждённый кодек.
+fn simulated_report(path: &MediaPath) -> SourceReport {
+    // Имя файла без каталогов: по нему мок придумывает ответ.
+    let name = path.file_name();
+    // Расширение в нижнем регистре: регистр в имени файла не должен менять ответ.
+    let extension = name
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase())
+        .unwrap_or_default();
+    // Звуковые расширения мок объявляет звуковым материалом.
+    let is_audio = MOCK_AUDIO_EXTENSIONS.contains(&extension.as_str());
+    // Длительность считается из имени: сумма байтов задаёт число секунд сверх минимума.
+    let spread = name.bytes().map(u64::from).sum::<u64>() % MOCK_MAX_SPREAD_SECS;
+    // Итоговая длительность: минимальная плюс разброс по имени.
+    let seconds = MOCK_MIN_SECONDS + spread;
+    // Переводим выдуманные секунды в точное время документа.
+    let duration = Time::from_ticks(TICKS_PER_SECOND * seconds as i64);
+    // Звуковой материал описывается звуковым потоком.
+    if is_audio {
+        // Отчёт об источнике с найденным звуковым потоком.
+        return SourceReport::of(MediaKind::Audio, duration).with_audio();
     }
+    // Размер кадра объявлен здесь же положительными числами, поэтому проверка модели проходит.
+    let frame_size = FrameSize::new(MOCK_VIDEO_FRAME.0, MOCK_VIDEO_FRAME.1)
+        .expect("размер кадра мока задан положительными числами");
+    // Отчёт о видеоматериале объявляет видео и звук: у ролика обычно есть обе дорожки.
+    SourceReport::of(MediaKind::Video, duration)
+        .with_video(frame_size)
+        .with_audio()
 }
 
 // Собираем выдуманную форму волны: мок не читает звук, он рисует предсказуемый размах.

@@ -89,7 +89,8 @@ fn test_document() -> TestDocument {
                 range(0.0, 4.0),
                 Time::ZERO,
                 Speed::NORMAL,
-            ),
+            )
+            .with_stream(MediaKind::Audio),
         )
         .expect("аудиоклип теста должен добавиться");
     // Ставим текстовый клип: источника у него нет.

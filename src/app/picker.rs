@@ -16,7 +16,23 @@ pub trait FilePicker {
     fn pick_project_to_open(&self) -> Option<PathBuf>;
     // Спрашиваем путь для сохранения проекта. `None` означает, что пользователь отказался.
     fn pick_project_to_save(&self, suggested_name: &str) -> Option<PathBuf>;
+    // Спрашиваем файлы материала для импорта в библиотеку.
+    //
+    // Список, а не один файл: в оригинале материал ввозят пачкой. Пустой список означает,
+    // что пользователь закрыл диалог, а не выбрал пустой набор.
+    fn pick_media_files(&self) -> Vec<PathBuf>;
 }
+
+// Расширения материала, которые предлагает диалог импорта.
+//
+// Это подсказка для выбора файла, а не подтверждение кодека: вид и длительность называет
+// разбор, поэтому список расширений ничего не решает и лежит рядом с диалогом.
+const MEDIA_FILTER_NAME: &str = "Media files";
+// Расширения, которые диалог показывает по умолчанию.
+const MEDIA_EXTENSIONS: [&str; 13] = [
+    "mp4", "mov", "mkv", "webm", "avi", "m4v", // видео
+    "wav", "mp3", "m4a", "aac", "flac", "ogg", "opus", // звук
+];
 
 // Системный диалог рабочего стола: на Linux он работает через xdg-desktop-portal.
 #[derive(Debug, Default, Clone, Copy)]
@@ -44,6 +60,18 @@ impl FilePicker for SystemFilePicker {
             .set_file_name(suggested_name)
             // Диалог ждёт выбора пользователя.
             .save_file()
+    }
+
+    // Открываем диалог выбора файлов материала.
+    fn pick_media_files(&self) -> Vec<PathBuf> {
+        // Собираем диалог с фильтром по расширениям материала.
+        rfd::FileDialog::new()
+            // Фильтр подсказывает привычные расширения; окончательный ответ даёт разбор.
+            .add_filter(MEDIA_FILTER_NAME, &MEDIA_EXTENSIONS)
+            // Выбор нескольких файлов: библиотека принимает материал пачкой.
+            .pick_files()
+            // Закрытый диалог не приносит файлов.
+            .unwrap_or_default()
     }
 }
 

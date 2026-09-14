@@ -46,6 +46,8 @@ struct ScriptedPicker {
     save: Option<PathBuf>,
     // Сколько раз спрашивали путь сохранения.
     save_calls: AtomicUsize,
+    // Файлы материала, которые вернёт выбор импорта.
+    media: Vec<PathBuf>,
 }
 
 // Реализация подставного выбора файла.
@@ -65,6 +67,12 @@ impl FilePicker for ScriptedPicker {
         }
         // Дальше подставной пользователь отказывается выбирать файл.
         None
+    }
+
+    // Отдаём заранее заданный список файлов материала.
+    fn pick_media_files(&self) -> Vec<PathBuf> {
+        // Пустой список означает закрытый диалог.
+        self.media.clone()
     }
 }
 
@@ -86,6 +94,7 @@ fn app_with_files(
             open,
             save,
             save_calls: AtomicUsize::new(0),
+            media: Vec::new(),
         }),
     ));
     // Отдаём готовое приложение.

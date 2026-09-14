@@ -313,10 +313,45 @@ fn apply_one(
         // Группу применяем на копии документа: части не должны расходиться.
         EditorCommand::Group(parts) => apply_parts(document, parts),
         // Вставка клипа: дорожка, источник и время проверяются владельцем документа.
+        //
+        // Место проверяется здесь же: вставка из интерфейса не накладывает клипы на главной
+        // дорожке. Наборы данных и файл проекта собираются через `add_clip` и правила места
+        // не касаются: документ читается таким, каким был записан.
         EditorCommand::InsertClip { track, spec } => document
-            .add_clip(track, spec)
+            .insert_clip_checked(track, spec)
             .map(|clip| DocumentChange::ClipInserted { track, clip })
             .map_err(CommandError::Clip),
+        // Вставка клипа на новую дорожку: дорожка и клип — одна правка.
+        //
+        // Описание группы то же, что у переезда на новую дорожку: сначала дорожка,
+        // затем клип на ней. Отмена убирает обе части, потому что история хранит снимки.
+        EditorCommand::InsertClipOnNewTrack { spec, below } => document
+            .insert_clip_on_new_track(spec, below)
+            .map(|(track, clip)| {
+                // Группа описывает оба следствия: появилась дорожка и встал клип.
+                DocumentChange::Group(vec![
+                    // Дорожка идёт первой: её интерфейс рисует до клипа.
+                    DocumentChange::TrackInserted { track },
+                    // Затем сам клип: выделение встанет на него.
+                    DocumentChange::ClipInserted { track, clip },
+                ])
+            })
+            .map_err(CommandError::Clip),
+        // Добавление медиаисточника: идентификатор выдаёт владелец документа.
+        EditorCommand::AddMediaSource { spec } => document
+            .add_source(spec)
+            .map(|media| DocumentChange::MediaSourceAdded { media })
+            .map_err(CommandError::Model),
+        // Удаление медиаисточника: политика решает судьбу используемого материала.
+        EditorCommand::RemoveMediaSource { media, policy } => document
+            .remove_media_source(media, policy)
+            .map(|outcome| DocumentChange::MediaSourceRemoved {
+                // Источник, который ушёл из документа.
+                media: outcome.media,
+                // Клипы, которые ушли вместе с ним.
+                clips: outcome.clips,
+            })
+            .map_err(CommandError::Media),
         // Удаление клипа: описание изменения помнит, какой именно клип исчез.
         EditorCommand::DeleteClip { clip } => document
             .delete_clip(clip)

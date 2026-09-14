@@ -84,12 +84,24 @@ pub struct SourceFile {
     pub id: u64,
     // Имя источника для библиотеки.
     pub name: String,
-    // Вид содержимого: видео или звук.
+    // Вид содержимого: видео или звук. Для источника с двумя потоками это основной вид.
     pub kind: MediaKindFile,
+    // Потоки материала: один файл может нести и кадры, и звук.
+    #[serde(default)]
+    pub streams: Option<MediaStreamsFile>,
     // Полная длительность материала в тиках.
     pub duration_ticks: i64,
     // Путь к файлу материала. Отсутствие пути — это тоже состояние документа.
     pub path: Option<String>,
+}
+
+// Потоки материала в файле.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct MediaStreamsFile {
+    // Есть ли в материале видеопоток.
+    pub video: bool,
+    // Есть ли в материале звуковой поток.
+    pub audio: bool,
 }
 
 // Вид содержимого источника в файле.
@@ -144,6 +156,12 @@ pub struct ClipFile {
     pub name: String,
     // Содержимое: ссылка на источник или собственный текст проекта.
     pub content: ClipContentFile,
+    // Поток источника, который берёт клип: кадры или звук.
+    //
+    // Поле добавлено после версии 1: старый файл его не знает, и это нормально —
+    // поток выводится из вида источника. У текстового клипа ключ не пишется вовсе.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream: Option<MediaKindFile>,
     // Диапазон клипа на таймлайне.
     pub timeline: RangeFile,
     // Точка входа в материал источника в тиках.

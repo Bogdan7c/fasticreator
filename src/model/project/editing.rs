@@ -11,8 +11,8 @@ use crate::model::error::ModelError;
 use crate::model::ids::{ClipId, LinkGroupId, MarkerId, MediaId, TrackId};
 // Импортируем маркер линейки и его причины отказа.
 use crate::model::marker::{Marker, MarkerOpError, normalize_marker_name};
-// Импортируем вид материала и сам источник: дорожка принимает только совместимые клипы.
-use crate::model::media::{MediaKind, MediaSource};
+// Импортируем вид материала и описание источника: дорожка принимает только совместимые клипы.
+use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 // Импортируем настройки проекта: команда может заменить их целиком.
 use crate::model::settings::ProjectSettings;
 // Импортируем точное время и полуоткрытые интервалы.
@@ -20,8 +20,8 @@ use crate::model::time::{Time, TimeRange};
 
 // Импортируем типы владельца документа из родительского модуля.
 use super::{
-    Clip, ClipEdge, ClipOpError, ClipSpec, EditOutcome, Project, Speed, Track, TrackKind,
-    TrackState,
+    Clip, ClipContent, ClipEdge, ClipOpError, ClipSpec, EditOutcome, Placement, Project, Speed,
+    Track, TrackKind, TrackState,
 };
 
 // Реализация правок клипа: их зовёт только владелец документа.
@@ -110,7 +110,11 @@ impl Track {
 
 // Реализация монтажных команд владельца документа.
 impl Project {
-    // Добавляем медиаисточник и отдаём его идентификатор.
+    // Добавляем медиаисточник без файла и отдаём его идентификатор.
+    //
+    // Короткая форма для того случая, когда источника-файла ещё нет: так собирают материалы
+    // наборы данных и тесты. Логика остаётся одна — [`Project::add_source`]: у неё проверки,
+    // выдача идентификатора и запись в реестр, а здесь только удобное имя.
     pub fn add_media_source(
         &mut self,
         // Имя источника для библиотеки и подписей.
@@ -120,14 +124,12 @@ impl Project {
         // Полная длительность источника.
         duration: Time,
     ) -> Result<MediaId, ModelError> {
-        // Выдаём идентификатор источнику.
-        let id = self.ids.media();
-        // Собираем источник с проверкой имени и длительности.
-        let source = MediaSource::new(id, name, kind, duration)?;
-        // Кладём источник в реестр документа.
-        self.media.add(source)?;
-        // Возвращаем идентификатор для привязки клипов.
-        Ok(id)
+        // Собираем описание без пути и уходим единственным путём добавления источника.
+        self.add_source(MediaSourceSpec::new(
+            name,
+            MediaStreams::only(kind),
+            duration,
+        ))
     }
 
     // Добавляем пустую дорожку и отдаём её идентификатор.
@@ -261,6 +263,82 @@ impl Project {
         track.insert_clip(clip);
         // Возвращаем идентификатор, чтобы интерфейс выделил новый клип.
         Ok(clip_id)
+    }
+
+    // Проверяем, встанет ли клип по описанию на дорожку.
+    //
+    // Единый ответ для предпросмотра переноса и команды вставки: `Placement::Blocked` значит,
+    // что на главной дорожке место занято, а на оверлейной наложение разрешено. Проверка
+    // переиспользует [`Project::plan_insert`], поэтому панель и владелец документа не расходятся.
+    pub fn plan_spec_insert(
+        &self,
+        // Дорожка, на которую хотят поставить клип.
+        track: TrackId,
+        // Описание клипа: содержимое задаёт вид материала.
+        spec: &ClipSpec,
+    ) -> Result<Placement, ClipOpError> {
+        // Вид материала решает, примет ли клип эта дорожка.
+        let media = self.media_kind_for_spec(spec)?;
+        // Место проверяется тем же правилом, что и перемещение клипа.
+        Ok(self.plan_insert(
+            track,
+            media,
+            spec.timeline.start(),
+            spec.timeline.duration(),
+        ))
+    }
+
+    // Ставим клип по описанию с проверкой места — так вставляет клип интерфейс.
+    //
+    // Отличие от [`Project::add_clip`] только одно: пересечение на главной дорожке отклоняется.
+    // Разделение намеренное: `add_clip` собирает документ (наборы, файл проекта, тесты правил),
+    // а здесь идёт пользовательская правка, где наложение на главной дорожке — ошибка, а не слой.
+    // Предпросмотр переноса считает место тем же `plan_spec_insert`, поэтому зелёная плашка
+    // не может пообещать то, что команда отклонит.
+    pub fn insert_clip_checked(
+        &mut self,
+        // Дорожка, на которую встаёт клип.
+        track: TrackId,
+        // Описание нового клипа.
+        spec: ClipSpec,
+    ) -> Result<ClipId, ClipOpError> {
+        // Спрашиваем место до всякой записи: отказ не оставит частичных изменений.
+        match self.plan_spec_insert(track, &spec)? {
+            // Место свободно: клип можно класть.
+            Placement::Free => {}
+            // Место занято: называем мешающий клип, а не пишем «не вышло».
+            Placement::Blocked { by } => return Err(ClipOpError::SpotTaken { by }),
+            // Правка не описывает монтаж: причина та же, что вернула бы проверка места.
+            Placement::Refused(error) => return Err(error),
+        }
+        // Дальше вставка идёт обычным путём владельца документа.
+        self.add_clip(track, spec)
+    }
+
+    // Узнаём вид материала по описанию клипа.
+    pub(super) fn media_kind_for_spec(
+        &self,
+        spec: &ClipSpec,
+    ) -> Result<Option<MediaKind>, ClipOpError> {
+        // Разбираем содержимое описания: у текста источника нет.
+        match &spec.content {
+            // Медиаклип ссылается на источник: вид задаёт выбранный поток.
+            ClipContent::Media(media) => {
+                // Источник обязан существовать: иначе клип ссылался бы в пустоту.
+                let source = self
+                    .media_source(*media)
+                    .ok_or(ClipOpError::MediaSourceNotFound)?;
+                // Выбранный поток обязан быть у источника: у звукового файла нет кадров,
+                // и клип не может взять у него видео.
+                if !source.streams().has(spec.stream()) {
+                    return Err(ClipOpError::StreamNotInSource);
+                }
+                // Отдаём вид материала клипа: им проверяется дорожка.
+                Ok(Some(spec.stream()))
+            }
+            // Текстовый клип материала не имеет.
+            ClipContent::Text { .. } => Ok(None),
+        }
     }
 
     // Удаляем клип по идентификатору и возвращаем его вызывающему коду.
@@ -789,8 +867,15 @@ impl Project {
         let source = self
             .media_source(source_id)
             .ok_or(ClipOpError::MediaSourceNotFound)?;
-        // Вид источника определяет, на какую дорожку клип имеет право встать.
-        Ok(Some(source.kind()))
+        // Вид материала клипа — выбранный поток, а не основной вид источника:
+        // у файла с кадрами и звуком клип может брать либо одно, либо другое.
+        let stream = clip.stream();
+        // Поток обязан существовать в источнике: иначе клип ссылался бы в пустоту.
+        if !source.streams().has(stream) {
+            return Err(ClipOpError::StreamNotInSource);
+        }
+        // Поток определяет, на какую дорожку клип имеет право встать.
+        Ok(Some(stream))
     }
 
     // Проверяем содержимое клипа до вставки в документ.
@@ -812,6 +897,11 @@ impl Project {
         let Some(source) = self.media_source(source_id) else {
             return Err(ClipOpError::MediaSourceNotFound);
         };
+        // Клип обязан брать поток, который есть в источнике: ссылка на чужой поток —
+        // та же оборванная ссылка, что и отсутствующий источник.
+        if !source.streams().has(clip.stream()) {
+            return Err(ClipOpError::StreamNotInSource);
+        }
         // Клип не может забрать из источника больше, чем в нём есть.
         if clip.source_range().end() > source.duration() {
             return Err(ClipOpError::SourceRangeExceedsMedia);

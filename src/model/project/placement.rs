@@ -27,6 +27,8 @@ use super::ClipOpError;
 use super::editing::{track_accepts_media_kind, trimmed_geometry};
 // Импортируем устойчивые идентификаторы: адресация идёт значениями, а не позициями.
 use crate::model::ids::{ClipId, TrackId};
+// Импортируем вид материала: вставка проверяет, примет ли дорожка такой клип.
+use crate::model::media::MediaKind;
 // Импортируем точное время и полуоткрытые интервалы.
 use crate::model::time::{Time, TimeRange};
 
@@ -282,7 +284,7 @@ impl Project {
         // Геометрия будущего положения: при перемещении длительность клипа сохраняется.
         let target = moved_range(moved, start);
         // На главной дорожке ищем соседа, который уже занимает это место.
-        match blocking_neighbour(destination, target, clip, also_moving) {
+        match blocking_neighbour(destination, target, Some(clip), also_moving) {
             // Сосед мешает: называем его точно, чтобы интерфейс объяснил конфликт.
             Some(by) => Placement::Blocked { by },
             // Место свободно: правка пройдёт.
@@ -344,10 +346,71 @@ impl Project {
             return Placement::Free;
         }
         // На главной дорожке ищем соседа, который занимает новое место края.
-        match blocking_neighbour(track, timeline, clip, also_moving) {
+        match blocking_neighbour(track, timeline, Some(clip), also_moving) {
             // Сосед мешает: интерфейс покажет конфликт до подтверждения.
             Some(by) => Placement::Blocked { by },
             // Место свободно: край можно двигать.
+            None => Placement::Free,
+        }
+    }
+
+    // Проверяем, встанет ли **новый** клип на дорожку в заданное время.
+    //
+    // `plan_move` отвечает за клип, который уже лежит в документе, поэтому для карточки
+    // библиотеки он не годится: у нового клипа нет ни идентификатора, ни прежнего места.
+    // Проверки те же, что у `add_clip`: дорожка, её замок, вид материала, время и занятость
+    // главной дорожки. Так предпросмотр переноса и команда вставки не могут разойтись.
+    pub fn plan_insert(
+        // Документ: по нему считаются дорожка и её соседи.
+        &self,
+        // Дорожка, на которую хотят поставить новый клип.
+        track: TrackId,
+        // Вид материала нового клипа: `None` — у клипа нет источника (текст).
+        media: Option<MediaKind>,
+        // Начало нового клипа на таймлайне.
+        at: Time,
+        // Длительность нового клипа на таймлайне.
+        duration: Time,
+    ) -> Placement {
+        // Дорожка обязана существовать.
+        let Some(destination) = self.track(track) else {
+            // Дорожки нет: вставка адресует несуществующий объект.
+            return Placement::Refused(ClipOpError::TrackNotFound);
+        };
+        // Заблокированную дорожку правки не трогают.
+        if destination.locked() {
+            // Причина отказа та же, что у команды вставки.
+            return Placement::Refused(ClipOpError::TrackLocked);
+        }
+        // Документ не знает отрицательного времени.
+        if at.is_negative() {
+            // Начало левее нуля не описывает монтаж.
+            return Placement::Refused(ClipOpError::NegativeTimelineStart);
+        }
+        // Клип без длительности не содержит материала: такой вставки не бывает.
+        if duration.ticks() <= 0 {
+            // Причина та же, что у клипа, который просит больше материала, чем есть.
+            return Placement::Refused(ClipOpError::SourceRangeExceedsMedia);
+        }
+        // Несовместимый вид дорожки отклоняем до проверки места.
+        if !track_accepts_media_kind(destination.kind(), media) {
+            // Причина отказа та же, что у команды вставки.
+            return Placement::Refused(ClipOpError::TrackKindMismatch);
+        }
+        // На оверлейных дорожках наложение разрешено: это смысл слоя, а не ошибка.
+        if !self.is_main_track(track) {
+            // Место считается свободным: слои складываются друг на друга.
+            return Placement::Free;
+        }
+        // Будущее положение нового клипа: длительность известна из описания.
+        let end = Time::from_ticks(at.ticks().saturating_add(duration.ticks()));
+        // Полуоткрытый интервал нового клипа.
+        let target = TimeRange::assume(at, end);
+        // На главной дорожке ищем соседа, который уже занимает это место.
+        match blocking_neighbour(destination, target, None, &[]) {
+            // Сосед мешает: интерфейс покажет конфликт до подтверждения.
+            Some(by) => Placement::Blocked { by },
+            // Место свободно: вставка пройдёт.
             None => Placement::Free,
         }
     }
@@ -590,11 +653,11 @@ fn shifted_index(index: usize, delta: i64) -> Option<usize> {
 }
 
 // Переводим вид материала в вид дорожки, которая его принимает.
-pub(super) fn track_kind_for(kind: crate::model::media::MediaKind) -> TrackKind {
+pub(super) fn track_kind_for(kind: MediaKind) -> TrackKind {
     // Видеоматериал живёт на видеодорожке, звук — на звуковой.
     match kind {
-        crate::model::media::MediaKind::Video => TrackKind::Video,
-        crate::model::media::MediaKind::Audio => TrackKind::Audio,
+        MediaKind::Video => TrackKind::Video,
+        MediaKind::Audio => TrackKind::Audio,
     }
 }
 
@@ -624,8 +687,8 @@ fn blocking_neighbour(
     track: &Track,
     // Будущее положение правки на таймлайне.
     target: TimeRange,
-    // Клип, который меняет место и потому соседом не является.
-    moved: ClipId,
+    // Клип, который меняет место и потому соседом не является; `None` — правка создаёт новый клип.
+    moved: Option<ClipId>,
     // Клипы, которые меняют место тем же жестом.
     also_moving: &[ClipId],
 ) -> Option<ClipId> {
@@ -633,7 +696,7 @@ fn blocking_neighbour(
     track
         .clips()
         .iter()
-        .filter(|neighbour| neighbour.id() != moved)
+        .filter(|neighbour| Some(neighbour.id()) != moved)
         // Клипы того же жеста переезжают вместе и местом не мешают.
         .filter(|neighbour| !also_moving.contains(&neighbour.id()))
         // Пересечение полуоткрытых интервалов и есть конфликт размещения.

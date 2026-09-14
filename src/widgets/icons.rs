@@ -12,7 +12,7 @@ use eframe::egui::Pos2;
 // Импортируем обводку линий.
 use eframe::egui::Stroke;
 use eframe::egui::Vec2;
-use crate::model::library::LibraryTab;
+use crate::library::LibraryTab;
 
 // Вид значка: вкладки библиотеки и контролы шапки, плеера и инспектора.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +47,8 @@ pub enum IconKind {
     Aspect,
     Menu,
     Reset,
+    // Корзина: удаление источника из библиотеки.
+    Trash,
     Diamond,
     AlignLeft,
     AlignCenter,
@@ -651,6 +653,43 @@ pub fn draw_icon(
                 stroke,
             );
         }
+        IconKind::Trash => {
+            // Крышка корзины идёт поперёк значка.
+            stroke_segment(
+                painter,
+                Pos2::new(center.x - 5.5, center.y - 3.5),
+                Pos2::new(center.x + 5.5, center.y - 3.5),
+                stroke,
+            );
+            // Ручка крышки стоит по центру.
+            stroke_segment(
+                painter,
+                Pos2::new(center.x - 1.5, center.y - 5.5),
+                Pos2::new(center.x + 1.5, center.y - 5.5),
+                stroke,
+            );
+            // Стенки корзины сходятся книзу.
+            stroke_segment(
+                painter,
+                Pos2::new(center.x - 4.0, center.y - 3.5),
+                Pos2::new(center.x - 3.0, center.y + 5.5),
+                stroke,
+            );
+            // Правая стенка корзины.
+            stroke_segment(
+                painter,
+                Pos2::new(center.x + 4.0, center.y - 3.5),
+                Pos2::new(center.x + 3.0, center.y + 5.5),
+                stroke,
+            );
+            // Дно корзины замыкает стенки.
+            stroke_segment(
+                painter,
+                Pos2::new(center.x - 3.0, center.y + 5.5),
+                Pos2::new(center.x + 3.0, center.y + 5.5),
+                stroke,
+            );
+        }
         IconKind::Diamond => {
             let points = vec![
                 Pos2::new(center.x, center.y - 5.0),
@@ -762,7 +801,7 @@ mod tests {
     // Тест полноты связи вкладок и значков.
     fn every_tab_has_an_icon() {
         // Перебираем все вкладки библиотеки.
-        for tab in LibraryTab::all() {
+        for tab in LibraryTab::ALL {
             // Строим значок для вкладки.
             let kind = IconKind::for_tab(tab);
             // Проверяем обратное соответствие через повторный вызов.

@@ -17,7 +17,7 @@ use crate::model::ids::{ClipId, IdAllocator, IdKind, LinkGroupId, MarkerId, Medi
 // Импортируем маркер линейки: он принадлежит документу, а не дорожке.
 use crate::model::marker::{Marker, MarkerOpError, normalize_marker_name};
 // Импортируем источник и его реестр: уникальность источников держит реестр.
-use crate::model::media::{MediaKind, MediaLibrary, MediaSource};
+use crate::model::media::{MediaKind, MediaLibrary, MediaSource, MediaStreams};
 // Импортируем настройки проекта: они приходят уже проверенными.
 use crate::model::settings::ProjectSettings;
 // Импортируем точное время и полуоткрытые интервалы документа.
@@ -35,8 +35,10 @@ pub struct SourceRestore {
     pub id: MediaId,
     // Имя источника для библиотеки.
     pub name: String,
-    // Вид содержимого: видео или звук.
+    // Вид содержимого: видео или звук. Для источника с двумя потоками это основной вид.
     pub kind: MediaKind,
+    // Потоки материала, если они записаны: у старого файла их выводит вид.
+    pub streams: Option<MediaStreams>,
     // Полная длительность материала.
     pub duration: Time,
     // Путь к файлу материала, если он записан в файле проекта.
@@ -52,6 +54,10 @@ pub struct ClipRestore {
     pub name: String,
     // Содержимое: ссылка на источник или собственный текст проекта.
     pub content: ClipContent,
+    // Поток источника, который берёт клип.
+    //
+    // Записан только в файле нового вида: у файла прежнего вида его выводит вид источника.
+    pub stream: Option<MediaKind>,
     // Диапазон клипа на таймлайне.
     pub timeline: TimeRange,
     // Точка входа в материал источника.
@@ -152,9 +158,15 @@ impl Project {
             // Номер источника обязан быть свободным и ненулевым.
             claim_id(IdKind::MediaSource, source.id.value(), &mut used_ids)?;
             // Собираем источник теми же конструкторами, что и команда добавления.
-            let built = MediaSource::new(source.id, &source.name, source.kind, source.duration)
-                // Отказ модели переносим в причину сборки.
-                .map_err(RestoreError::SourceRejected)?;
+            let built = MediaSource::new(
+                // Потоки источника или выводятся из вида у старого файла.
+                source.id,
+                &source.name,
+                source.streams.unwrap_or(MediaStreams::only(source.kind)),
+                source.duration,
+            )
+            // Отказ модели переносим в причину сборки.
+            .map_err(RestoreError::SourceRejected)?;
             // Путь записываем только тогда, когда он был в файле.
             let built = match source.asset_path.as_deref() {
                 // Пустой путь отклоняет сама модель источника.
@@ -221,6 +233,26 @@ impl Project {
                         return Err(RestoreError::ClipRejected(ClipOpError::LinkSameTrack));
                     }
                 }
+                // Поток клипа: файл нового вида записывает его явно, у файла прежнего вида
+                // его выводит источник. Старый формат знал один поток на источник, поэтому
+                // поток клипа — основной вид источника; несовместимая пара «источник одного
+                // вида на дорожке другого» и сегодня отказывает прежней причиной
+                // (несовпадение вида дорожки), а не новой причиной про поток.
+                let stream = match clip.stream {
+                    // Поток записан: сборка проверит его против потоков источника.
+                    Some(stream) => stream,
+                    // Файл прежнего вида поток не записывал: поток — основной вид источника.
+                    None => match &clip.content {
+                        // Медиаклип берёт основной поток своего источника.
+                        ClipContent::Media(media) => project
+                            .media_source(*media)
+                            .map(|source| source.kind())
+                            // Оборванную ссылку отклонит проверка содержимого ниже.
+                            .unwrap_or(MediaKind::Video),
+                        // Текстовому клипу поток не нужен: значение несущественно.
+                        ClipContent::Text { .. } => MediaKind::Video,
+                    },
+                };
                 // Собираем клип из описания.
                 let built = Clip {
                     // Идентификатор остаётся тем, что был записан в файле.
@@ -229,6 +261,8 @@ impl Project {
                     name: clip.name,
                     // Содержимое: ссылка на источник или собственный текст.
                     content: clip.content,
+                    // Поток источника: записанный или выведенный из вида источника.
+                    stream,
                     // Диапазон на таймлайне проверен при построении интервала.
                     timeline: clip.timeline,
                     // Точка входа в материал.
@@ -254,6 +288,10 @@ impl Project {
                     return Err(RestoreError::ClipRejected(ClipOpError::TrackKindMismatch));
                 }
                 // Кладём клип на дорожку: порядок по времени держит сама дорожка.
+                //
+                // Пересечение на главной дорожке чтением не отклоняется: это правило правки,
+                // а не инвариант документа. Оверлейные дорожки накладывают клипы по смыслу слоя,
+                // а файл читается таким, каким был записан.
                 project.tracks[index].insert_clip(built);
             }
         }
@@ -357,6 +395,8 @@ mod tests {
             name: "clip.mp4".to_string(),
             // Источник — видео.
             kind: MediaKind::Video,
+            // Видеофайл несёт один поток.
+            streams: Some(MediaStreams::only(MediaKind::Video)),
             // Длительность двадцать секунд.
             duration: Time::try_from_secs_f64(20.0).unwrap(),
             // Путь запишем отдельным тестом.
@@ -374,6 +414,8 @@ mod tests {
             name: "clip".to_string(),
             // Ссылка на источник материала.
             content: ClipContent::Media(MediaId::from_value(source)),
+            // Клип берёт видеопоток источника.
+            stream: Some(MediaKind::Video),
             // Диапазон на таймлайне: полуоткрытый интервал.
             timeline: TimeRange::new(
                 Time::try_from_secs_f64(start_secs).unwrap(),
@@ -704,6 +746,57 @@ mod tests {
             Err(RestoreError::ClipRejected(
                 ClipOpError::SourceRangeExceedsMedia
             ))
+        );
+    }
+
+    // Проверяем, что у файла прежнего вида поток выводится из вида источника.
+    #[test]
+    // Тест вывода потока для старого файла.
+    fn legacy_file_derives_stream_from_the_source_kind() {
+        // Источник набора — чистый звук, дорожка звуковая, клип поток не записывает:
+        // это файл прежнего вида, где у источника был ровно один поток.
+        let mut parts = minimal_restore();
+        // Источник становится звуковым вместе со своим единственным потоком.
+        parts.sources[0].kind = MediaKind::Audio;
+        parts.sources[0].streams = Some(MediaStreams::only(MediaKind::Audio));
+        // Дорожка звуковая, клип поток не записывает.
+        parts.tracks[0].kind = TrackKind::Audio;
+        parts.tracks[0].clips[0].stream = None;
+        // Сборка выводит поток из вида источника.
+        let project = Project::restore(parts).expect("описание должно собраться");
+        // Клип звукового источника берёт волну.
+        assert_eq!(project.tracks()[0].clips()[0].stream(), MediaKind::Audio);
+    }
+
+    // Проверяем, что у файла прежнего вида несовместимая дорожка отказывает прежней причиной.
+    #[test]
+    // Тест сохранённой причины отказа для старого файла.
+    fn legacy_wrong_track_keeps_the_old_reason() {
+        // Видеоисточник на звуковой дорожке: старый формат отвергал это несовпадением вида
+        // дорожки, и новая проверка потока не должна подменять эту причину.
+        let mut parts = minimal_restore();
+        // Дорожка становится звуковой, клип поток не записывает.
+        parts.tracks[0].kind = TrackKind::Audio;
+        parts.tracks[0].clips[0].stream = None;
+        // Сборка обязана отказать с прежней причиной, а не новой причиной про поток.
+        assert_eq!(
+            Project::restore(parts),
+            Err(RestoreError::ClipRejected(ClipOpError::TrackKindMismatch))
+        );
+    }
+
+    // Проверяем, что записанный поток, которого нет в источнике, отклоняется.
+    #[test]
+    // Тест чужого потока в файле.
+    fn written_stream_missing_from_source_is_rejected() {
+        // Источник набора — чистое видео.
+        let mut parts = minimal_restore();
+        // Клип просит звук, которого в источнике нет.
+        parts.tracks[0].clips[0].stream = Some(MediaKind::Audio);
+        // Сборка обязана отказать с причиной потока.
+        assert_eq!(
+            Project::restore(parts),
+            Err(RestoreError::ClipRejected(ClipOpError::StreamNotInSource))
         );
     }
 

@@ -18,7 +18,7 @@ fn a_later_request_with_a_shorter_latency_is_answered_first() {
     // Собираем мок с таким сценарием.
     let mut provider = MockMediaProvider::new(scenario);
     // Подаём разбор источника первым.
-    provider.submit(&request(analyze(2), 0), clock(0.0));
+    provider.submit(&request(analyze(), 0), clock(0.0));
     // Подаём миниатюру второй: она ответит раньше разбора.
     provider.submit(&request(thumbnail(2, 1.0), 1), clock(0.0));
     // Забираем ответы, чей срок уже наступил.
@@ -103,14 +103,17 @@ fn declared_capabilities_are_reported_with_their_reason() {
     );
 }
 
-// Мок честно заявляет, что файлов не читает: его отчёт о источнике — выдуманные данные.
+// Мок честно заявляет, что файлов не читает: его отчёт о файле — выдуманные данные.
+// Правило синтетики при этом детерминировано: имя решает вид, разные имена дают разные материалы.
 #[test]
-fn analysis_report_is_simulated_and_marks_video_and_audio_sources() {
+fn analysis_report_is_simulated_and_follows_the_file_name() {
     // Собираем мок с обычным сценарием.
     let mut provider = MockMediaProvider::new(MockScenario::default());
-    // Подаём разбор видео-источника и звукового источника.
-    provider.submit(&request(analyze(2), 0), clock(0.0));
-    provider.submit(&request(analyze(3), 1), clock(0.0));
+    // Подаём разбор видеоролика и звукового файла: вид определяется расширением.
+    provider.submit(&request(analyze_named("interview.mp4"), 0), clock(0.0));
+    provider.submit(&request(analyze_named("voice.wav"), 1), clock(0.0));
+    // Подаём ещё один ролик с другим именем: материал обязан отличаться от первого.
+    provider.submit(&request(analyze_named("second-shot.mp4"), 2), clock(0.0));
     // Забираем готовые отчёты.
     let mut events = Vec::new();
     provider.drain(clock(1.0), &mut events);
@@ -118,27 +121,33 @@ fn analysis_report_is_simulated_and_marks_video_and_audio_sources() {
     let reports: Vec<SourceReport> = events
         // Разбираем события по видам.
         .iter()
-        // Нас интересуют только отчёты об источниках.
+        // Нас интересуют только отчёты о файлах.
         .filter_map(|event| match event {
-            // Отчёт приходит вместе с источником, к которому относится.
+            // Отчёт приходит вместе с путём, который разбирали.
             MediaEvent::SourceAnalyzed { report, .. } => Some(*report),
             // Остальные события отчёта не несут.
             _ => None,
         })
         // Собираем отчёты в список.
         .collect();
-    // Оба источника разобраны.
-    assert_eq!(reports.len(), 2);
-    // Видео-источник объявлен видео и имеет размер кадра.
+    // Все три файла разобраны.
+    assert_eq!(reports.len(), 3);
+    // Ролик объявлен видео и имеет размер кадра.
     assert_eq!(reports[0].kind(), MediaKind::Video);
     // Видеопоток найден, поэтому у отчёта есть размер кадра.
     assert!(reports[0].has_video() && reports[0].frame_size().is_some());
-    // Звуковой источник объявлен звуком и не имеет размера кадра.
+    // Звуковой файл объявлен звуком и не имеет размера кадра.
     assert_eq!(reports[1].kind(), MediaKind::Audio);
     // Звуковой поток найден, а видеопотока у него нет.
     assert!(reports[1].has_audio() && reports[1].frame_size().is_none());
-    // Длительность источника выдумана, но постоянна: тридцать секунд.
-    assert_eq!(reports[0].duration(), at(30.0));
+    // Два разных ролика дают разные материалы: имя влияет на выдуманную длительность.
+    assert_ne!(
+        reports[0].duration(),
+        reports[2].duration(),
+        "разные файлы обязаны давать разные отчёты"
+    );
+    // Выдуманная длительность всё же ненулевая: материал у файла есть.
+    assert!(reports[0].duration() > at(0.0));
 }
 
 // Форма волны приходит на запрошенный диапазон и с размахом в каждой точке.

@@ -21,7 +21,7 @@ use crate::model::fixtures::{Fixture, FixtureId};
 // Импортируем виды идентификаторов: описание документа собирается из устойчивых номеров.
 use crate::model::ids::{ClipId, MediaId, TrackId};
 // Импортируем вид содержимого источника.
-use crate::model::media::MediaKind;
+use crate::model::media::{MediaKind, MediaStreams};
 // Импортируем типы документа.
 use crate::model::project::{ClipContent, Project, Speed, TrackKind};
 // Импортируем сборку документа из описания.
@@ -215,7 +215,7 @@ pub(crate) fn fixture_project(
     id: FixtureId,
 ) -> Project {
     // Набор отдаёт документ и каталог библиотеки: документу нужен только первый.
-    Fixture::load(id).into_parts().0
+    Fixture::load(id).into_project()
 }
 
 // Собираем документ с одним источником, у которого записан путь к файлу.
@@ -235,6 +235,8 @@ pub(crate) fn project_with_asset_path(
             name: "clip.mp4".to_string(),
             // Видеоматериал.
             kind: MediaKind::Video,
+            // Видеофайл несёт один поток.
+            streams: Some(MediaStreams::only(MediaKind::Video)),
             // Длительность материала.
             duration: Time::try_from_secs_f64(20.0).unwrap(),
             // Путь к файлу материала.
@@ -262,6 +264,8 @@ pub(crate) fn project_with_asset_path(
                 name: "clip".to_string(),
                 // Ссылка на источник материала.
                 content: ClipContent::Media(MediaId::from_value(1)),
+                // Клип берёт видеопоток источника.
+                stream: Some(MediaKind::Video),
                 // Диапазон на таймлайне.
                 timeline: TimeRange::new(Time::ZERO, Time::try_from_secs_f64(5.0).unwrap())
                     .unwrap(),

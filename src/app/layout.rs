@@ -19,6 +19,8 @@ use crate::workspace::PanelId;
 
 // Импортируем владельца интерфейса: компоновка работает с его полями.
 use super::EditorApp;
+// Импортируем счёт доступности разбора: библиотека показывает по нему кнопку ввоза файлов.
+use super::analysis_availability;
 
 // Идентификатор прокрутки содержимого инспектора: он помнит положение прокрутки.
 const INSPECTOR_SCROLL_ID: &str = "inspector_body";
@@ -129,10 +131,29 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
     };
     // Применяем намерения таймлайна до отрисовки инспектора: он увидит свежий документ.
     app.apply_timeline_actions(timeline_actions, ui.ctx());
-    // Карточки берём у владельца каталога: панель не создаёт данные сама.
-    let cards = app.backend.library().for_tab(app.state.library.tab);
     // Библиотека тянется за правую кромку и тоже может быть скрыта.
-    if library_slot.visible {
+    let library_actions = if library_slot.visible {
+        // Разбираем приложение на независимые владельцы: панель читает документ и очередь,
+        // а состояние интерфейса правится ею же. Разбор полей нужен потому, что панель
+        // берёт документ у контроллера и состояние одновременно — целым `&mut app` это не выразить.
+        let EditorApp {
+            ref mut state,
+            ref controller,
+            ref imports,
+            ref save,
+            ref media,
+            ref config,
+            ..
+        } = *app;
+        // Данные библиотеки: очередь импорта, недоступные файлы и возможность разбора.
+        let inputs = left_library::LibraryInputs {
+            // Очередь незавершённых импортов.
+            imports,
+            // Источники открытого проекта, файлы которых недоступны.
+            unresolved: save.unresolved_sources(),
+            // Доступность разбора объявляет исполнитель медиасервиса.
+            analysis: analysis_availability(media),
+        };
         // Панель показана: рисуем библиотеку.
         Panel::left(PanelId::Library.panel_id())
             // Пределы не дают библиотеке съесть центр.
@@ -142,14 +163,23 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             // Кромку можно тянуть мышью.
             .resizable(true)
             // Фон панели библиотеки.
-            .frame(panel_frame(app.config.theme.panel_bg))
+            .frame(panel_frame(config.theme.panel_bg))
             .show(ui, |ui| {
-                // Карточки берём из каталога владельца данных, а не создаём в панели.
-                left_library::show(ui, &mut app.state, &app.config, cards);
+                // Панель читает документ и возвращает намерения: менять документ она не может.
+                let actions = left_library::show(ui, state, config, controller.document(), inputs);
                 // Панель забирает отведённое ей место: так её ширина не зависит от содержимого.
                 ui.take_available_space();
-            });
-    }
+                // Отдаём намерения панели наружу.
+                actions
+            })
+            // Намерения панели.
+            .inner
+    } else {
+        // Панель скрыта: намерений нет.
+        Vec::new()
+    };
+    // Применяем намерения библиотеки: импорт, удаление источника и работа с очередью.
+    app.apply_library_actions(library_actions);
     // Инспектор тянется за левую кромку; его содержимое прокручивается по вертикали.
     let inspector_actions = if inspector_slot.visible {
         // Панель показана: рисуем свойства и забираем действия.

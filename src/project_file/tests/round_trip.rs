@@ -6,10 +6,14 @@
 use crate::model::fixtures::FixtureId;
 // Импортируем идентификаторы: они обязаны пережить запись и чтение.
 use crate::model::ids::{ClipId, LinkGroupId, MarkerId, MediaId, TrackId};
+// Импортируем вид материала, потоки и описание источника: тест потока собирает документ.
+use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 // Импортируем документ: по нему сверяются связи клипов.
-use crate::model::project::Project;
+use crate::model::project::{ClipSpec, Project, Speed, TrackKind};
+// Импортируем настройки проекта: документ теста создаётся с настройками по умолчанию.
+use crate::model::settings::ProjectSettings;
 // Импортируем точное время: маркеры ставятся на точное время.
-use crate::model::time::Time;
+use crate::model::time::{Time, TimeRange};
 // Импортируем разбор файла: он живёт в подмодуле чтения.
 use crate::project_file::read::decode;
 // Импортируем печать файла: она живёт в подмодуле записи.
@@ -211,4 +215,115 @@ fn asset_path_survives_round_trip() {
             .asset_path(),
         Some("/media/clips/concert.mp4")
     );
+}
+
+// Проверяем, что выбранный поток клипа переживает запись и чтение.
+#[test]
+// Тест потока клипа в файле.
+fn chosen_clip_stream_survives_round_trip() {
+    // Создаём документ с настройками по умолчанию.
+    let mut project = Project::new(ProjectSettings::default());
+    // Источник несёт и кадры, и звук: из него делаются клипы обоих видов.
+    let source = project
+        .add_source(MediaSourceSpec::new(
+            "clip.mp4",
+            MediaStreams {
+                video: true,
+                audio: true,
+            },
+            Time::try_from_secs_f64(20.0).unwrap(),
+        ))
+        .expect("источник теста должен добавиться");
+    // Дорожки обоих видов.
+    let video = project.add_track(TrackKind::Video, "V1");
+    let audio = project.add_track(TrackKind::Audio, "A1");
+    // Интервал клипа: первые четыре секунды.
+    let span = TimeRange::new(Time::ZERO, Time::try_from_secs_f64(4.0).unwrap()).unwrap();
+    // Ролик берёт кадры.
+    project
+        .add_clip(
+            video,
+            ClipSpec::media_stream(
+                "clip.mp4",
+                source,
+                MediaKind::Video,
+                span,
+                Time::ZERO,
+                Speed::NORMAL,
+            ),
+        )
+        .expect("видеоклип теста должен добавиться");
+    // Звук берёт волну того же источника.
+    project
+        .add_clip(
+            audio,
+            ClipSpec::media_stream(
+                "clip.mp4",
+                source,
+                MediaKind::Audio,
+                span,
+                Time::ZERO,
+                Speed::NORMAL,
+            ),
+        )
+        .expect("аудиоклип теста должен добавиться");
+    // Печатаем файл и читаем его обратно.
+    let restored =
+        decode(&encode(&project).expect("файл должен печататься")).expect("файл должен читаться");
+    // Документ совпал целиком: потоки клипов тоже записаны.
+    assert_eq!(restored, project);
+    // Звуковой клип после чтения по-прежнему берёт волну.
+    assert_eq!(restored.tracks()[1].clips()[0].stream(), MediaKind::Audio);
+}
+
+// Проверяем функциональный путь файла прежнего вида: у клипа нет поля потока, и его
+// выводит вид источника при чтении.
+#[test]
+fn legacy_file_without_clip_streams_reads_the_source_kind() {
+    // Создаём документ с настройками по умолчанию.
+    let mut project = Project::new(ProjectSettings::default());
+    // Чисто звуковой источник: у файла прежнего вида это был единственный поток.
+    let audio_source = project
+        .add_media_source(
+            "voice.wav",
+            MediaKind::Audio,
+            Time::try_from_secs_f64(20.0).unwrap(),
+        )
+        .expect("источник теста должен добавиться");
+    // Звуковая дорожка с клипом.
+    let audio = project.add_track(TrackKind::Audio, "A1");
+    project
+        .add_clip(
+            audio,
+            ClipSpec::media_stream(
+                "voice.wav",
+                audio_source,
+                MediaKind::Audio,
+                TimeRange::new(Time::ZERO, Time::try_from_secs_f64(4.0).unwrap()).unwrap(),
+                Time::ZERO,
+                Speed::NORMAL,
+            ),
+        )
+        .expect("аудиоклип теста должен добавиться");
+    // Печатаем файл и снимаем у клипов поле потока: так выглядит файл прежнего вида.
+    let bytes = encode(&project).expect("файл должен печататься");
+    let mut file: serde_json::Value =
+        serde_json::from_slice(&bytes).expect("файл обязан быть JSON");
+    // У каждого клипа убираем записанный поток.
+    for track in file["project"]["tracks"]
+        .as_array_mut()
+        .expect("дорожки есть в файле")
+    {
+        for clip in track["clips"].as_array_mut().expect("клипы есть в файле") {
+            clip.as_object_mut()
+                .expect("клип — это объект")
+                .remove("stream");
+        }
+    }
+    // Читаем файл прежнего вида обратно.
+    let restored = decode(&serde_json::to_vec(&file).expect("файл должен печататься"))
+        .expect("файл прежнего вида должен читаться");
+    // Поток выведен из вида источника: документ совпал целиком.
+    assert_eq!(restored, project);
+    assert_eq!(restored.tracks()[0].clips()[0].stream(), MediaKind::Audio);
 }

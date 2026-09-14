@@ -13,7 +13,8 @@ use eframe::egui::{
 
 use crate::config::AppConfig;
 use crate::widgets::control::{
-    Availability, ControlState, ControlStyle, Selection, accessible_label, focus_stroke,
+    Availability, ControlState, ControlStyle, Selection, accessible_label, allocate_control,
+    focus_stroke,
 };
 use crate::widgets::icons::{IconKind, draw_icon};
 
@@ -169,14 +170,26 @@ pub fn outline_button(ui: &mut Ui, kind: IconKind, label: &str, config: &AppConf
     response.on_hover_text(label)
 }
 
-pub fn cyan_button(ui: &mut Ui, kind: IconKind, label: &str, config: &AppConfig) -> Response {
+/// Акцентная кнопка с доступностью: недоступная объясняет причину и не принимает ввод.
+///
+/// Размер, начертание и значки те же, что у обычной акцентной кнопки: различается только
+/// механика ввода. Место под контрол занимает [`allocate_control`], поэтому выключенная
+/// кнопка молчит и для мыши, и для клавиатуры, а причина уходит в подсказку и доступное имя.
+pub fn cyan_button_with(
+    ui: &mut Ui,
+    kind: IconKind,
+    label: &str,
+    availability: Availability,
+    config: &AppConfig,
+) -> Response {
     let width = 28.0 + label.len() as f32 * 6.4;
     let size = Vec2::new(width.max(68.0), 24.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let response = allocate_control(ui, size, Sense::click(), availability);
+    let rect = response.rect;
     let painter = ui.painter_at(rect);
     // Второе акцентное семейство: клавиша воспроизведения и ввоз файлов.
     let style = ControlStyle::accent(&config.theme);
-    let state = ControlState::of(&response, Selection::Normal, Availability::enabled());
+    let state = ControlState::of(&response, Selection::Normal, availability);
     painter.rect_filled(rect, 5.0, style.fill(state));
     let icon = Rect::from_center_size(
         Pos2::new(rect.left() + 12.0, rect.center().y),
@@ -192,9 +205,15 @@ pub fn cyan_button(ui: &mut Ui, kind: IconKind, label: &str, config: &AppConfig)
     );
     // Кольцо фокуса рисуется поверх заливки акцента.
     draw_focus_ring(ui, rect, 5.0, state, config);
-    // Подпись кнопки служит и доступным именем.
-    report_button_accessibility(&response, Availability::enabled(), label);
-    response.on_hover_text(label)
+    // Подпись кнопки служит доступным именем, а причина — его дополнением.
+    report_button_accessibility(&response, availability, label);
+    // Причина недоступности видна в подсказке: выключенная кнопка не молчит о причине.
+    match availability.reason() {
+        // Выключенная кнопка объясняет, чего не хватает.
+        Some(reason) => response.on_disabled_hover_text(reason),
+        // Доступной кнопке объяснять нечего.
+        None => response.on_hover_text(label),
+    }
 }
 
 /// Тумблер с подписью: включённое положение приходит из модели как [`Selection::Selected`].

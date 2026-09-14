@@ -9,9 +9,9 @@ use super::capability::{Capability, MediaCapabilities, MediaFeature, Unavailable
 use super::mock::MockOutcome;
 // Импортируем полезную нагрузку ответов, которая не является кадром.
 use super::payload::SourceReport;
-// Импортируем запрос, намерения и его служебные типы: тесты мока подают запросы напрямую.
+// Импортируем запрос, намерения, путь материала и служебные типы: тесты мока подают запросы напрямую.
 use super::request::{
-    MediaIntent, MediaRequest, RequestId, SessionGeneration, TaskWork, TransportState,
+    MediaIntent, MediaPath, MediaRequest, RequestId, SessionGeneration, TaskWork, TransportState,
 };
 // Импортируем контракт исполнителя: тесты мока зовут его методы напрямую.
 use super::provider::MediaProvider;
@@ -76,12 +76,19 @@ fn preview(at_seconds: f64) -> MediaIntent {
     }
 }
 
-// Намерение «разобрать источник».
-fn analyze(media_value: u64) -> MediaIntent {
-    // Запрос называет источник документа.
+// Намерение «разобрать файл материала».
+// Разбор идёт по пути: до анализа источника в документе ещё нет.
+fn analyze() -> MediaIntent {
+    // Имя файла в этом тесте не важно.
+    analyze_named("clip.mp4")
+}
+
+// Намерение «разобрать файл с таким именем»: имя решает, что ответит мок.
+fn analyze_named(file_name: &str) -> MediaIntent {
+    // Путь задаётся прямо: мок файл не читает, правило синтетики живёт в имени.
     MediaIntent::AnalyzeSource {
-        // Источник, который нужно разобрать.
-        media: media(media_value),
+        // Путь файла, который нужно разобрать.
+        path: MediaPath::new(&format!("/media/{file_name}")).expect("путь теста не пустой"),
     }
 }
 

@@ -18,8 +18,8 @@ use super::error::WriteError;
 // Импортируем структуры файла и его константы.
 use super::schema::{
     AnimationFile, AudioFile, ClipContentFile, ClipFile, FORMAT_NAME, FORMAT_VERSION, FileEnvelope,
-    FrameRateFile, FrameSizeFile, MarkerFile, MediaKindFile, ProjectFile, RangeFile, RationalFile,
-    SettingsFile, SourceFile, StyleFile, TrackFile, TrackKindFile,
+    FrameRateFile, FrameSizeFile, MarkerFile, MediaKindFile, MediaStreamsFile, ProjectFile,
+    RangeFile, RationalFile, SettingsFile, SourceFile, StyleFile, TrackFile, TrackKindFile,
 };
 
 // Превращаем документ в текст файла проекта.
@@ -99,6 +99,13 @@ fn source_file(source: &crate::model::media::MediaSource) -> SourceFile {
         name: source.name().to_string(),
         // Вид содержимого записывается словом.
         kind: media_kind_file(source.kind()),
+        // Потоки материала: у них есть своё место в файле.
+        streams: Some(MediaStreamsFile {
+            // Видеопоток.
+            video: source.streams().video,
+            // Звуковой поток.
+            audio: source.streams().audio,
+        }),
         // Длительность материала в тиках: точное значение без округления.
         duration_ticks: source.duration().ticks(),
         // Путь к файлу материала, если он записан в документе.
@@ -161,6 +168,16 @@ fn clip_file(clip: &Clip) -> ClipFile {
         name: clip.name().to_string(),
         // Содержимое: ссылка на источник или собственный текст проекта.
         content: clip_content_file(clip.content()),
+        // Поток источника: его записывают только медиаклипы.
+        //
+        // У текстового клипа потока нет, и файл не должен утверждать фиктивный видеопоток;
+        // чтение поставит нейтральное значение само.
+        stream: match clip.content() {
+            // Медиаклип записывает выбранный поток.
+            ClipContent::Media(_) => Some(media_kind_file(clip.stream())),
+            // Текстовый клип поток не записывает.
+            ClipContent::Text { .. } => None,
+        },
         // Диапазон клипа на таймлайне.
         timeline: range_file(clip.timeline()),
         // Точка входа в материал источника.
@@ -284,6 +301,8 @@ mod tests {
     use crate::model::project::restore::{
         ClipRestore, ProjectRestore, SourceRestore, TrackRestore,
     };
+    // Импортируем вид материала и потоки: описание источника принимает их.
+    use crate::model::media::{MediaKind, MediaStreams};
     // Импортируем идентификаторы документа.
     use crate::model::ids::{ClipId, MediaId, TrackId};
     // Импортируем скорость клипа.
@@ -307,6 +326,8 @@ mod tests {
                 name: "clip.mp4".to_string(),
                 // Видеоматериал.
                 kind: MediaKind::Video,
+                // Видеофайл несёт один поток.
+                streams: Some(MediaStreams::only(MediaKind::Video)),
                 // Длительность материала.
                 duration: Time::try_from_secs_f64(20.0).unwrap(),
                 // Путь к файлу материала.
@@ -334,6 +355,8 @@ mod tests {
                     name: "clip".to_string(),
                     // Ссылка на источник.
                     content: ClipContent::Media(MediaId::from_value(1)),
+                    // Клип берёт видеопоток источника.
+                    stream: Some(MediaKind::Video),
                     // Диапазон начинается на секунде 1001/30000.
                     timeline: TimeRange::new(
                         Time::try_from_secs_f64(1001.0 / 30000.0).unwrap(),

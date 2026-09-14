@@ -300,7 +300,8 @@ mod tests {
                     TimeRange::new(secs(0.0), secs(5.0)).expect("интервал верен"),
                     Time::ZERO,
                     Speed::NORMAL,
-                ),
+                )
+                .with_stream(MediaKind::Audio),
             )
             .expect("клип теста добавляется");
         // Возвращаем документ и оба клипа.

@@ -229,7 +229,7 @@ fn main_track_magnet_pushes_the_next_clip_and_undo_restores_both() {
 #[test]
 fn linkage_toggle_changes_whether_trim_touches_the_pair() {
     // Документ набора смешанного типа: ролик и голос связаны явной меткой группы.
-    let (mut project, _library) = Fixture::load(FixtureId::MixedMedia).into_parts();
+    let mut project = Fixture::load(FixtureId::MixedMedia).into_project();
     // Балластный клип в конце проекта уводит правый край ролика от кромки окна:
     // у кромки живёт зона изменения размера, и нажатие у края ушло бы туда, а не в обрезку.
     let ballast_track = project
@@ -251,7 +251,8 @@ fn linkage_toggle_changes_whether_trim_touches_the_pair() {
                 TimeRange::new(secs(20.0), secs(24.0)).expect("интервал верен"),
                 Time::ZERO,
                 Speed::NORMAL,
-            ),
+            )
+            .with_stream(MediaKind::Audio),
         )
         .expect("балластный клип добавляется");
     // Клип видеодорожки и клип голоса: в наборе они связаны друг с другом.

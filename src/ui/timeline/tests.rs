@@ -396,7 +396,7 @@ fn sub_second_clips_keep_their_measured_width() {
     // Конфиг панели.
     let config = AppConfig::default();
     // Набор коротких клипов: шесть клипов по 0.4 секунды.
-    let (project, _library) = Fixture::load(FixtureId::ShortClips).into_parts();
+    let project = Fixture::load(FixtureId::ShortClips).into_project();
     // Состояние интерфейса.
     let mut state = UiState::default();
     // Двадцать пять пикселей на секунду: клип занимает ровно десять точек.
@@ -438,7 +438,7 @@ fn scrolling_moves_clips_and_pins_the_ruler() {
     // Полоса линейки: её вертикальные границы не должны зависеть от прокрутки дорожек.
     let band = ruler_band(panel, &config);
     // Эталонный набор: четыре дорожки.
-    let (project, _library) = Fixture::load(FixtureId::Demo).into_parts();
+    let project = Fixture::load(FixtureId::Demo).into_project();
     // Состояние интерфейса.
     let mut state = UiState::default();
     // Первый кадр: без прокрутки, крупный масштаб, поэтому видна только часть ролика.
@@ -689,7 +689,7 @@ fn fitted_project_shows_a_full_scrollbar() {
     // Конфиг панели.
     let config = AppConfig::default();
     // Эталонный набор: один длинный клип, при вписывании он занимает всю ширину.
-    let (project, _library) = Fixture::load(FixtureId::Demo).into_parts();
+    let project = Fixture::load(FixtureId::Demo).into_project();
     // Рабочий диапазон проекта: по нему считается вписанный масштаб.
     let project_span = TimeSpan::of_project(project.content_duration());
     // Ширина области времени: её даёт та же геометрия, что и панели.
@@ -803,7 +803,7 @@ fn empty_project_paints_the_ruler_without_clips() {
     // Конфиг панели.
     let config = AppConfig::default();
     // Пустой проект без дорожек.
-    let (project, _library) = Fixture::load(FixtureId::EmptyProject).into_parts();
+    let project = Fixture::load(FixtureId::EmptyProject).into_project();
     // Состояние интерфейса.
     let mut state = UiState::default();
     // Рисуем панель: вписывание пустого проекта не должно делить на ноль.
@@ -879,7 +879,7 @@ fn narrow_tracks_paint_full_height_chips() {
     // Конфиг панели.
     let config = AppConfig::default();
     // Набор смешанных дорожек: две текстовые дорожки, видео и два звука.
-    let (project, _library) = Fixture::load(FixtureId::MixedMedia).into_parts();
+    let project = Fixture::load(FixtureId::MixedMedia).into_project();
     // Состояние интерфейса: набор открывается вписанным.
     let mut state = UiState::default();
     // Кадр панели во вписанном режиме.

@@ -1,60 +1,42 @@
-# Document model (steps 02–03, расширено шагом 11)
+# Document model (`src/model/`)
 
-Plan/status: `docs/ui-readiness.md`. Model code: `src/model/`; edit commands: `src/model/project/editing.rs`; command layer: `src/editor/`.
-
-## Modules
-- `ids.rs` — `ClipId`, `TrackId`, `MediaId`, `MarkerId`, `LinkGroupId` (u64 newtypes, `value()`), `IdAllocator` (single counter, starts at 1, lives inside `Project`, one `*()` method per kind including `group()`), `IdKind{MediaSource,Track,Clip,Marker,LinkGroup}`.
-- `time.rs` — `Time` (i64 ticks), `TimeRange` (half-open, private fields), `TICKS_PER_SECOND = 35_280_000`, `Time::rounded_division`.
-- `rational.rs` — `Rational` (reduced; `whole/new/reciprocal/as_f64/as_label`).
+## Files
+- `ids.rs` — `ClipId`, `TrackId`, `MediaId`, `MarkerId`, `LinkGroupId` (`document_id!` macro), `IdKind`, `IdAllocator` (`clip()`, `track()`, `media()`, `marker()`, `group()`, `after()`).
+- `time.rs` — `TICKS_PER_SECOND = 35_280_000`, `Time` (`ZERO`, `from_ticks`, `ticks`, `try_from_secs_f64`, `as_secs_f64`, `is_negative`, saturating arithmetic), `TimeRange::new` / `assume` (half-open, `contains`, `intersects`, `duration`), `TimeSpan`.
+- `rational.rs` — `Rational` (exact fractions for frame rate and speed).
 - `settings.rs` — `FrameSize`, `FrameRate`, `AudioSettings`, `ProjectSettings`.
-- `media.rs` — `MediaKind{Video,Audio}`, `MediaSource{id,name,kind,duration,asset_path:Option<String>}`, `MediaLibrary`.
-- `marker.rs` — `Marker { id, at, name: Option<String> }` (accessors `id/at/name`, `move_to`, `set_name`), `normalize_marker_name(&str) -> Result<Option<String>, MarkerOpError>` (trim, empty = no name, `MAX_MARKER_NAME_CHARS = 64`), `MarkerOpError { MarkerNotFound, DuplicateInFrame, NegativeTime, NameTooLong }`.
-- `clip_style.rs` — `ClipStyle`, `AnimationPreset`; no `speed` field.
-- `project/mod.rs` — read side: `TrackKind`, `ClipEdge`, `EditOutcome`, `TrackState`, `Speed`, `ClipContent`, `ClipSpec`, `Clip` (with `link()`), `ClipOpError`, `Track`, `Project`.
-- `project/editing.rs` — the only place inside the model that mutates the document (includes `link_clips`, `unlink_clips`, `rename_marker`).
-- `project/placement.rs` — placement plans plus the shared plan vocabulary `EditStep::{Move,Trim,Split,Delete}` and `EditPlan::{Steps,Blocked,Refused}`.
-- `project/link.rs` — linked-pair plan: `LinkedEdit::{Trim,Split,Delete}`, `Project::linked_partners`, `has_link`, `plan_partner_edits`.
-- `project/ripple.rs` — main-track magnet: `RippleEdit::{Move,Trim,Delete}`, `RipplePlan::{NotApplicable,Applied}`, `Project::ripple_plan`.
-- `project/restore.rs`, `project/tests.rs`.
+- `media.rs` — `MediaKind{Video,Audio}`, `MediaStreams{video,audio}` (`only(kind)`, `has(kind)`, `primary()` — video wins), `MediaSource{id,name,streams,duration,asset_path:Option<String>}` (`new(id,name,streams,duration)` rejects a source without any stream with `ModelError::EmptyStreams`, `with_asset_path`, `kind()` = `streams.primary()`, `streams()`, accessors), `MediaSourceSpec{name,streams,duration,asset_path}` (`new`, `with_path`, accessors) — the description a command carries, `MediaLibrary{sources, get, add, remove}`, `MediaOpError{SourceNotFound, SourceInUse}`, `MediaRemovalPolicy::RefuseWhenInUse` (`Default`) and `MediaRemovalPlan::{Free, InUse{clips}}` with `blocking_clips()` / `allows_removal(policy)`.
+- `marker.rs` — `Marker { id, at, name: Option<String> }`, `normalize_marker_name`, `MAX_MARKER_NAME_CHARS = 64`, `MarkerOpError`.
+- `clip_style.rs` — `ClipStyle`, `AnimationPreset`.
+- `project/mod.rs` — read side: `TrackKind` (+ `label()`), `ClipEdge`, `EditOutcome`, `TrackState`, `Speed`, `ClipContent`, `ClipSpec`/`Clip` (each carries `stream: MediaKind` — the chosen source stream, `stream()` accessor; `ClipSpec::media` defaults to Video, `media_stream`/`with_stream` pick another), `ClipOpError` (incl. `StreamNotInSource`), `Track`, `Project`.
+- `project/editing.rs` — owner commands for clips, tracks, markers, links plus the shared helpers. `media_kind_of(&Clip)`/`media_kind_for_spec(&ClipSpec)` return the clip's chosen stream (rejecting a stream the source lacks with `StreamNotInSource`); `validate_clip_content` enforces the same.
+- `project/sources.rs` — owner commands for media sources.
+- `project/placement.rs` — placement plans.
+- `project/link.rs` — linked-pair plans.
+- `project/ripple.rs` — main-track magnet.
+- `project/restore.rs` — `Project::restore`.
 
-## Time invariants
-- Document time is `Time` only; `f64` enters via `Time::try_from_secs_f64`; tick base is the LCM of typical frame and audio rates.
-- One rounding rule: half a tick away from zero, and a non-zero magnitude never becomes zero.
-- `TimeRange::new` rejects `start<0` and `start>=end`; `TimeRange::assume` is `pub(crate)`.
+## Clip geometry
+- A clip stores `timeline: TimeRange`, `source_start: Time`, `speed: Speed`; `source_range()` is derived.
+- Clips on a track are kept sorted by start; `Track::insert_clip` places them.
 
-## Clip invariants
-- `Clip` stores `id`, `name`, `content`, `timeline`, `source_start`, `speed`, `style`, `link: Option<LinkGroupId>`. Source range is derived.
-- Text clips have no media source; clips on a track stay sorted by timeline start.
-- `split_clip` builds the right half from a clone of the left one, so the right half inherits the link label automatically.
-- Trim semantics: `ClipEdge::Start` moves the source entry by `(at - start) × speed` and keeps the source end; `ClipEdge::End` keeps the source entry and re-checks the source end against the media.
+## Owner commands
+- Clips/tracks/markers (editing.rs): `add_clip`, `delete_clip`, `split_clip`, `move_clip`, `move_clip_to_new_track`, `trim_clip`, `set_clip_speed`, `set_clip_style`, `set_track_state`, `set_settings`, `add_marker`, `move_marker`, `delete_marker`, `rename_marker`, `link_clips`, `unlink_clips`, `next_track_name`, `track_mut`, `track_index_of_clip`, `media_kind_of`, `validate_clip_content`, plus `trimmed_geometry` / `track_accepts_media_kind` (`pub(super)`).
+- New on step 12 (editing.rs): `plan_spec_insert(track, &spec) -> Result<Placement, ClipOpError>`, `insert_clip_checked(track, spec)` (rejects main-track overlap with `ClipOpError::SpotTaken{by}`), `media_kind_for_spec`.
+- Sources (sources.rs): `add_source(MediaSourceSpec) -> Result<MediaId, ModelError>` (the single external entry; `add_media_source` delegates to it), `clips_using_media(MediaId) -> Vec<ClipId>`, `plan_media_removal(MediaId) -> Result<MediaRemovalPlan, MediaOpError>`, `remove_media_source(MediaId, MediaRemovalPolicy) -> Result<MediaRemovalOutcome, MediaOpError>`, `insert_clip_on_new_track(spec, below: Option<TrackId>) -> Result<(TrackId, ClipId), ClipOpError>`, `track_kind_for_spec`, `track_kind_for_media`.
+- Placement (placement.rs): `plan_move`, `plan_trim`, `plan_insert(track, Option<MediaKind>, at, duration)`, `plan_shift`, `clip_snapshot`, `PlannedClip`, `PlacedClip`, `Placement::{Free, Blocked{by}, Refused}`, `ShiftPlan`, `EditStep`, `EditPlan`. `blocking_neighbour` takes `Option<ClipId>` (None = a new clip is being placed).
 
-## Link invariants (step 11)
-- A link group has at least two members and they always sit on **different** tracks: `link_clips` refuses a single clip (`LinkNeedsTwoClips`) and two clips on one track (`LinkSameTrack`); a locked track refuses the command; the same set linked twice is `Unchanged`.
-- Linking clips that already belong to other groups merges them into one fresh group label.
-- `unlink_clips` clears only the named clips and returns `Unchanged` when none of them was linked.
-- Group labels are allocated from the same counter as every other id, so `Project::restore` claims them too: a label equal to an object id is `DuplicateId { kind: LinkGroup }`, a zero label is `ZeroId { kind: LinkGroup }`, a repeated label inside one group is normal, and two members of one group on one track are `ClipRejected(LinkSameTrack)`.
-- A group of one member is allowed (it appears after unlink or after deleting the other half) and behaves like no link at all.
+## Invariants
+- `Project::restore` validates ids, links, markers, content and track kinds — but **not** overlap: main-track overlap is forbidden for user edits (`insert_clip_checked`), not for documents. Overlay tracks allow overlap by design.
+- A clip's media kind is its chosen stream and must match the track kind; text clips live only on text tracks (`track_accepts_media_kind`). The chosen stream must exist in the source (`MediaStreams::has`) — `StreamNotInSource` otherwise; a source without any stream is rejected (`ModelError::EmptyStreams`). The project file persists the clip stream for media clips only (text claims none); a legacy file without it derives the stream from the source's primary kind, preserving the old `TrackKindMismatch` reason for wrong-kind tracks.
+- `content_duration` is the maximum clip end across **all** tracks; markers do not extend it.
+- Identifier allocation is `IdAllocator` inside `Project`; ids survive save/load (`after`).
+- Marker names are normalised (trim; empty = no name; too long refused).
+- `MediaSourceSpec` is the description a command carries; only the owner (`add_source`) turns it into a `MediaSource` and assigns the id.
 
-## Magnet invariants (step 11)
-- `ripple_plan` answers `NotApplicable` when the edit is not about the main track (or the moving set spans several tracks); otherwise it returns steps or a refusal — never a partial edit.
-- The magnet applies to one track: move within that track, trim of the right edge, delete. Left-edge trims are `NotApplicable` (the clip's end does not change).
-- The tail is «everything that starts at or after the edit's former end»; it travels by the same delta and is checked against clips that stay put (`EditPlan::Blocked { by }`). The reference point itself comes from the snapshot: trim uses `edge_before`, move uses `entry.start + clip.duration()` (reading the live `clip.end()` lets the point crawl with the preview, so tail clips drop out of the plan and the group hits them as stay-put clips).
-- Move, trim and delete all take a **snapshot** (`PlannedClip` list of every clip captured at gesture start; `Project::clip_snapshot()` builds it, `Project::tail_of_snapshot` selects the tail by track and reference point). Nothing in the magnet may read a moving clip's current position: `push_linked_moves` takes the partner's place from the same snapshot, otherwise a live preview would accumulate the shift.
-- Trim with the magnet plans the whole edit: the pair of the trimmed clip (`plan_partner_edits`) plus the tail and the tail partners' moves; the edge check for the trimmed clip excludes the tail (`Project::plan_trim(..., also_moving)`), so extending the right edge into the next clip is allowed because that neighbour travels along.
-
-## Owner commands (`project/editing.rs`)
-- Construction: `add_media_source`, `add_track`, `add_clip`.
-- Edit: `delete_clip`, `split_clip`, `move_clip`, `trim_clip`, `set_clip_speed`, `set_clip_style`, `set_track_state`, `set_settings`.
-- Markers: `add_marker`, `move_marker`, `delete_marker`, `rename_marker` (normalises the name, `Unchanged` on repeat).
-- Links: `link_clips -> Result<(LinkGroupId, EditOutcome), ClipOpError>`, `unlink_clips -> Result<EditOutcome, ClipOpError>`.
-- Value setters return `EditOutcome::{Changed,Unchanged}`; locked tracks reject every edit (`TrackLocked`).
-- `ClipOpError` variants: `TrackNotFound`, `ClipNotFound`, `TrackLocked`, `MediaSourceNotFound`, `SourceRangeExceedsMedia`, `NegativeSourceStart`, `SplitPointOutsideClip`, `TrackKindMismatch`, `TrimPointOutsideClip`, `NegativeTimelineStart`, `LinkNeedsTwoClips`, `LinkSameTrack`, `LinkedSplitOutsideClip`, `LinkedTrimUnsupported`, `LinkedTrackLocked`.
-
-## Read API (`project/mod.rs`)
-`Project { settings, media, tracks, markers, ids }`, private fields. Accessors: `settings`, `tracks`, `markers`, `clip`, `clip_count`, `content_duration`, `media_source`, `media_sources`, plus placement/link reads (`track`, `track_of_clip`, `main_track`, `is_main_track`, `plan_move`, `plan_trim`, `plan_shift`, `linked_partners`, `has_link`, `plan_partner_edits`, `ripple_plan`). `content_duration()` = max clip end over all tracks.
-
-External assembly: `Project::restore` (step 06; extended in step 11 with link and marker-name validation).
-
-Key tests: `project::tests::{split_halves_source_range, split_at_double_speed_consumes_source_twice, trim_left_edge_at_double_speed_shifts_source_by_two_seconds, move_clip_keeps_duration_and_order, content_duration_counts_every_track}`, `project::link::tests::{linking_is_explicit_and_symmetric, linking_refuses_single_clips_and_same_track_pairs, unlinking_takes_only_the_named_clips, linked_split_cuts_both_clips_at_the_same_time, linked_delete_takes_the_whole_pair}`, `project::ripple::tests::{move_pushes_the_following_clips, move_left_into_the_previous_clip_is_blocked, trim_end_carries_the_tail, delete_closes_the_gap, overlay_tracks_are_not_rippled}`, `marker::tests::{name_is_trimmed_and_empty_means_none, long_name_is_refused}`, `project::restore::tests::{group_on_one_track_is_rejected, group_id_matching_an_object_id_is_rejected, one_group_may_repeat_its_label, single_member_group_is_allowed}`.
-
-See `mem:snapping-links-markers` for how the UI consumes these plans and `mem:editor-history` for the command/gesture layer.
+## Tests
+- `project/tests.rs` — clip geometry, ids, speed, markers, duration, placement rules, new-track insertion rollback, plus the stream contract: `clip_stream_must_exist_in_the_source`, `insert_preview_respects_the_chosen_stream`.
+- `project/restore.rs` tests — validation of a file description, plus `legacy_file_derives_stream_from_the_source_kind`, `legacy_wrong_track_keeps_the_old_reason`, `written_stream_missing_from_source_is_rejected`.
+- `project_file/tests/round_trip.rs` — `chosen_clip_stream_survives_round_trip` (dual-stream source, video and audio clips), `legacy_file_without_clip_streams_reads_the_source_kind` (functional: stream stripped from JSON).
+- `project_file/tests/validation.rs` — `text_clip_does_not_claim_a_stream_in_the_file`, `source_without_any_stream_is_rejected`.
+- `project/link.rs`, `project/ripple.rs` tests — linked pairs and magnet plans.

@@ -3,8 +3,10 @@
 use super::*;
 // Импортируем маркер линейки и его причины отказа: они проверяются вместе с документом.
 use crate::model::marker::MarkerOpError;
+// Импортируем причину отказа модели: источник без потоков отклоняется при сборке.
+use crate::model::error::ModelError;
 // Импортируем вид материала: тестовые клипы берут видео или звук.
-use crate::model::media::MediaKind;
+use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 // Импортируем точную дробь: тест маркеров отмеряет доли кадра.
 use crate::model::rational::Rational;
 // Импортируем настройки проекта для сборки тестовых документов.
@@ -45,8 +47,14 @@ fn add_clip(
     timeline: TimeRange,
     speed: Speed,
 ) -> ClipId {
+    // Поток выбирается видом источника: звуковой клип берёт волну, а не кадры.
+    let stream = project
+        .media_source(source)
+        .expect("источник теста существует")
+        .kind();
     // Описание клипа берёт имя источника как подпись.
-    let spec = ClipSpec::media("test.mp4", source, timeline, source_start, speed);
+    let spec =
+        ClipSpec::media("test.mp4", source, timeline, source_start, speed).with_stream(stream);
     // Отказ означает ошибку теста, а не ожидаемое поведение.
     project
         .add_clip(track, spec)
@@ -294,6 +302,101 @@ fn content_duration_counts_every_track() {
     project.delete_clip(audio_clip).unwrap();
     // Остался только четырёхсекундный клип.
     assert_eq!(project.content_duration(), seconds(4.0));
+}
+
+// Проверяем, что клип не может взять у источника поток, которого в нём нет.
+#[test]
+// Тест выбора потока источника.
+fn clip_stream_must_exist_in_the_source() {
+    // Создаём пустой документ с настройками по умолчанию.
+    let mut project = Project::new(ProjectSettings::default());
+    // Звуковой файл не несёт кадров.
+    let audio = project
+        .add_media_source("song.wav", MediaKind::Audio, seconds(20.0))
+        .expect("источник теста должен добавиться");
+    // Звуковая дорожка принимает только волну.
+    let track = project.add_track(TrackKind::Audio, "A1");
+    // Описание по умолчанию просит видеопоток: у звукового файла его нет.
+    let spec = ClipSpec::media(
+        "song.wav",
+        audio,
+        range(0.0, 4.0),
+        Time::ZERO,
+        Speed::NORMAL,
+    );
+    // Документ отказывает с причиной потока, а не дорожки.
+    assert_eq!(
+        project.add_clip(track, spec),
+        Err(ClipOpError::StreamNotInSource)
+    );
+    // Явно выбранная волна встаёт на дорожку.
+    let spec = ClipSpec::media_stream(
+        "song.wav",
+        audio,
+        MediaKind::Audio,
+        range(0.0, 4.0),
+        Time::ZERO,
+        Speed::NORMAL,
+    );
+    // Клип добавлен.
+    assert!(project.add_clip(track, spec).is_ok());
+}
+
+// Проверяем, что проверка места вставки смотрит на выбранный поток, а не на вид источника.
+#[test]
+// Тест места вставки с выбранным потоком.
+fn insert_preview_respects_the_chosen_stream() {
+    // Создаём пустой документ с настройками по умолчанию.
+    let mut project = Project::new(ProjectSettings::default());
+    // Источник несёт и кадры, и звук: из него можно сделать клипы обоих видов.
+    let source = project
+        .add_source(MediaSourceSpec::new(
+            "clip.mp4",
+            MediaStreams {
+                video: true,
+                audio: true,
+            },
+            seconds(20.0),
+        ))
+        .expect("источник теста должен добавиться");
+    // Видеодорожка и звуковая дорожка.
+    let video = project.add_track(TrackKind::Video, "V1");
+    let audio = project.add_track(TrackKind::Audio, "A1");
+    // Клип берёт волну у источника с кадрами: его примет только звуковая дорожка.
+    let spec = ClipSpec::media_stream(
+        "clip.mp4",
+        source,
+        MediaKind::Audio,
+        range(0.0, 4.0),
+        Time::ZERO,
+        Speed::NORMAL,
+    );
+    // Видеодорожка отказывает по виду материала: отказ приходит как отказ места.
+    assert_eq!(
+        project.plan_spec_insert(video, &spec),
+        Ok(Placement::Refused(ClipOpError::TrackKindMismatch))
+    );
+    // Звуковая дорожка принимает: место свободно.
+    assert_eq!(project.plan_spec_insert(audio, &spec), Ok(Placement::Free));
+}
+
+// Проверяем, что источник без единого потока не собирается.
+#[test]
+// Тест пустых потоков источника.
+fn source_without_streams_is_rejected() {
+    // Создаём пустой документ с настройками по умолчанию.
+    let mut project = Project::new(ProjectSettings::default());
+    // Описание источника, у которого нет ни кадров, ни звука.
+    let ghost = MediaSourceSpec::new(
+        "ghost.mp4",
+        MediaStreams {
+            video: false,
+            audio: false,
+        },
+        seconds(20.0),
+    );
+    // Модель отклоняет источник: ни один клип не смог бы взять у него материал.
+    assert_eq!(project.add_source(ghost), Err(ModelError::EmptyStreams));
 }
 
 // Проверяем, что текстовый клип не притворяется файлом.
