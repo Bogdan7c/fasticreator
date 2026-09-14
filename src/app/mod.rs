@@ -210,6 +210,8 @@ impl EditorApp {
         self.state.clear_selection();
         // Незавершённый жест таймлайна тоже не переживает замену: его стартовые значения чужие.
         self.state.timeline.cancel_interaction();
+        // Перетаскивание маркера и поле имени тоже относятся к прежнему документу.
+        self.state.marker.cancel_interaction();
     }
 
     // Подставляем свой поток работы с файлом: тесты не открывают системных диалогов.
@@ -797,6 +799,8 @@ impl EditorApp {
         if outcome.is_restored() {
             // Проверяем выделение по текущему документу.
             self.resync_selection();
+            // Маркер мог исчезнуть из восстановленного документа: выбор проверяется заново.
+            self.resync_marker();
         }
         // Подпись объясняет, что сделала история: отменила, повторила или ничего не нашла.
         self.state.notify(notice);
@@ -809,6 +813,18 @@ impl EditorApp {
         // Оставляем в выделении только живые клипы: отменённое удаление и разрез меняют состав.
         self.state
             .retain_selection(|clip_id| document.clip(clip_id).is_some());
+    }
+
+    // Снимаем выбор с маркера, которого больше нет в документе.
+    fn resync_marker(&mut self) {
+        // Читаем документ: он решает, какие маркеры ещё стоят на линейке.
+        let document = self.controller.document();
+        // В документе маркеры отсортированы по времени: поиск идёт по идентификатору.
+        let markers = document.markers();
+        // Оставляем в выборе только живой маркер: отмена правки могла вернуть прежний состав.
+        self.state
+            .marker
+            .retain(|marker| markers.iter().any(|existing| existing.id() == marker));
     }
 
     // Реагируем на изменение документа: выделение — состояние интерфейса, а не документа.
@@ -830,9 +846,19 @@ impl EditorApp {
             DocumentChange::ClipDeleted { clip } if self.state.is_clip_selected(*clip) => {
                 self.state.toggle_clip_selection(*clip);
             }
+            // Новый маркер сразу выбирается: кнопки удаления и переименования готовы к работе.
+            DocumentChange::MarkerAdded { marker } => self.state.marker.select(*marker),
+            // Удалённый маркер не должен остаться выбранным: поле имени тоже закрывается.
+            DocumentChange::MarkerDeleted { marker } if self.state.marker.is_selected(*marker) => {
+                self.state.marker.retain(|_| false);
+                self.state.marker.close_editor();
+            }
             // Новая дорожка и переезд клипа не меняют выделение: клип остаётся тем же.
             _ => {}
         }
+        // Маркер мог исчезнуть другой командой: выбор проверяется по документу целиком.
+        // Иначе кнопка удаления указывала бы на маркер, которого уже нет.
+        self.resync_marker();
         // Подтверждение словами получают только заметные команды.
         if let Some(text) = notices::change_notice(change) {
             self.state.notify(text);
@@ -879,3 +905,12 @@ mod save_tests;
 // Тесты жестов таймлайна сквозным путём: панель → действие → документ.
 #[cfg(test)]
 mod gesture_tests;
+// Режимы монтажа шага 11: прилипание, магнит и связь клипов.
+#[cfg(test)]
+mod edit_modes_tests;
+// Связанные клипы шага 11: пара едет, режется и удаляется вместе.
+#[cfg(test)]
+mod link_tests;
+// Маркеры линейки шага 11: постановка, выбор, перетаскивание и удаление.
+#[cfg(test)]
+mod marker_tests;

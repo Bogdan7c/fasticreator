@@ -16,7 +16,7 @@ use crate::model::clip_style::{AnimationPreset, ClipStyle};
 // Импортируем причину отказа модели.
 use crate::model::error::ModelError;
 // Импортируем виды идентификаторов: значение из файла заворачивается в тип вида.
-use crate::model::ids::{ClipId, MarkerId, MediaId, TrackId};
+use crate::model::ids::{ClipId, LinkGroupId, MarkerId, MediaId, TrackId};
 // Импортируем маркер и его реестр в документе.
 use crate::model::media::MediaSource;
 // Импортируем вид содержимого источника.
@@ -258,6 +258,8 @@ fn clip_of(file: &ClipFile) -> Result<ClipRestore, LoadError> {
             .map_err(LoadError::Value)?,
         // Свойства клипа из инспектора.
         style: style_of(&file.style),
+        // Метка связи с другими экземплярами того же материала.
+        link: file.link.map(LinkGroupId::from_value),
     })
 }
 
@@ -352,6 +354,8 @@ fn marker_of(file: &MarkerFile) -> MarkerRestore {
         id: MarkerId::from_value(file.id),
         // Время маркера в тиках.
         at: Time::from_ticks(file.at_ticks),
+        // Подпись маркера: отсутствие поля означает «без подписи».
+        name: file.name.clone(),
     }
 }
 

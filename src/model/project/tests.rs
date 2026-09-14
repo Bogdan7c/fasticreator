@@ -817,10 +817,8 @@ fn plan_refuses_missing_objects_and_a_locked_track() {
     let missing = ids.clip();
     // Клипа нет: план отвечает той же причиной, что и команда.
     assert_eq!(
-        project
-            .plan_move(missing, main, seconds(0.0), &[])
-            .refusal(),
-        Some(ClipOpError::ClipNotFound)
+        project.plan_move(missing, main, seconds(0.0), &[]),
+        crate::model::project::Placement::Refused(ClipOpError::ClipNotFound)
     );
     // Замок дорожки назначения запрещает правку.
     project
@@ -839,10 +837,8 @@ fn plan_refuses_missing_objects_and_a_locked_track() {
     );
     // Заблокированная дорожка назначения отклоняет переезд.
     assert_eq!(
-        project
-            .plan_move(clip, overlay, seconds(0.0), &[])
-            .refusal(),
-        Some(ClipOpError::TrackLocked)
+        project.plan_move(clip, overlay, seconds(0.0), &[]),
+        crate::model::project::Placement::Refused(ClipOpError::TrackLocked)
     );
 }
 
@@ -1142,7 +1138,7 @@ fn placement_queries_do_not_change_the_document() {
     // Запрашиваем место на обеих дорожках и длительность рабочего диапазона.
     let _ = project.plan_move(clip, main, seconds(1.0), &[]);
     let _ = project.plan_move(clip, overlay, seconds(1.0), &[]);
-    let _ = project.plan_trim(clip, ClipEdge::End, seconds(1.5));
+    let _ = project.plan_trim(clip, ClipEdge::End, seconds(1.5), &[]);
     let _ = project.main_track();
     // Документ остался прежним: запросы только читают.
     assert_eq!(project, before, "проверка места изменила документ");

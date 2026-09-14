@@ -5,7 +5,9 @@
 // Импортируем наборы данных: круговой рейс проверяется на всех сценариях.
 use crate::model::fixtures::FixtureId;
 // Импортируем идентификаторы: они обязаны пережить запись и чтение.
-use crate::model::ids::{ClipId, MarkerId, MediaId, TrackId};
+use crate::model::ids::{ClipId, LinkGroupId, MarkerId, MediaId, TrackId};
+// Импортируем документ: по нему сверяются связи клипов.
+use crate::model::project::Project;
 // Импортируем точное время: маркеры ставятся на точное время.
 use crate::model::time::Time;
 // Импортируем разбор файла: он живёт в подмодуле чтения.
@@ -115,7 +117,7 @@ fn settings_survive_round_trip() {
     assert_eq!(restored.settings().frame_size(), settings.frame_size());
 }
 
-// Проверяем, что маркеры линейки возвращаются из файла.
+// Проверяем, что маркеры линейки возвращаются из файла вместе с подписями.
 #[test]
 // Тест маркеров.
 fn markers_survive_round_trip() {
@@ -129,6 +131,10 @@ fn markers_survive_round_trip() {
     let second = project
         .add_marker(Time::try_from_secs_f64(2.0).unwrap())
         .expect("маркер должен ставиться");
+    // Даём первому маркеру имя: подпись принадлежит документу.
+    project
+        .rename_marker(first, "  Chorus  ")
+        .expect("имя маркера принимается");
     // Возвращаем документ из файла.
     let restored =
         decode(&encode(&project).expect("файл должен печататься")).expect("файл должен читаться");
@@ -143,6 +149,48 @@ fn markers_survive_round_trip() {
             (first, Time::try_from_secs_f64(1.0).unwrap()),
             (second, Time::try_from_secs_f64(2.0).unwrap()),
         ]
+    );
+    // Имя маркера вернулось без лишних пробелов, а у второго подписи нет.
+    assert_eq!(
+        restored
+            .markers()
+            .iter()
+            .map(|marker| marker.name())
+            .collect::<Vec<Option<&str>>>(),
+        vec![Some("Chorus"), None]
+    );
+}
+
+// Проверяем, что связь клипов возвращается из файла: пара остаётся парой.
+#[test]
+// Тест связи клипов.
+fn clip_links_survive_round_trip() {
+    // Собираем документ смешанного типа: в наборе ролик связан со своим голосом.
+    let project = fixture_project(FixtureId::MixedMedia);
+    // Возвращаем документ из файла.
+    let restored =
+        decode(&encode(&project).expect("файл должен печататься")).expect("файл должен читаться");
+    // Метки связи клипов до записи и после чтения совпадают по клипам.
+    let links = |project: &Project| {
+        // Собираем пары «клип — метка связи» по всем дорожкам.
+        project
+            .tracks()
+            .iter()
+            .flat_map(|track| track.clips())
+            .map(|clip| (clip.id(), clip.link()))
+            .collect::<Vec<(ClipId, Option<LinkGroupId>)>>()
+    };
+    assert_eq!(links(&restored), links(&project));
+    // Связь непустая: иначе тест проверял бы пустой документ.
+    assert!(links(&project).iter().any(|(_, link)| link.is_some()));
+    // Связанная пара восстанавливается тем же запросом, что и до сохранения.
+    let (first, _) = links(&project)
+        .into_iter()
+        .find(|(_, link)| link.is_some())
+        .expect("в наборе есть связанный клип");
+    assert_eq!(
+        restored.linked_partners(first),
+        project.linked_partners(first)
     );
 }
 

@@ -8,9 +8,9 @@ use crate::model::clip_style::ClipStyle;
 // Импортируем причину отказа модели: добавление источника тоже проверяется.
 use crate::model::error::ModelError;
 // Импортируем устойчивые идентификаторы документа.
-use crate::model::ids::{ClipId, MarkerId, MediaId, TrackId};
+use crate::model::ids::{ClipId, LinkGroupId, MarkerId, MediaId, TrackId};
 // Импортируем маркер линейки и его причины отказа.
-use crate::model::marker::{Marker, MarkerOpError};
+use crate::model::marker::{Marker, MarkerOpError, normalize_marker_name};
 // Импортируем вид материала и сам источник: дорожка принимает только совместимые клипы.
 use crate::model::media::{MediaKind, MediaSource};
 // Импортируем настройки проекта: команда может заменить их целиком.
@@ -602,12 +602,174 @@ impl Project {
         Ok(self.markers.remove(position))
     }
 
+    // Ставим маркеру подпись: имя нужно для различения заметок на длинной линейке.
+    //
+    // Пустая строка стирает подпись — это осмысленное действие, а не ошибка.
+    // Слишком длинное имя отклоняется: показать обрезанное значило бы подменить ввод молча.
+    pub fn rename_marker(
+        &mut self,
+        marker_id: MarkerId,
+        name: &str,
+    ) -> Result<EditOutcome, MarkerOpError> {
+        // Приводим подпись к тому виду, который хранит документ.
+        let normalized = normalize_marker_name(name)?;
+        // Находим маркер по устойчивому идентификатору.
+        let position = self.marker_position_of(marker_id)?;
+        // Повторение той же подписи не создаёт записи истории.
+        if self.markers[position].name() == normalized.as_deref() {
+            return Ok(EditOutcome::Unchanged);
+        }
+        // Записываем нормализованную подпись.
+        self.markers[position].set_name(normalized);
+        // Подпись действительно изменилась.
+        Ok(EditOutcome::Changed)
+    }
+
+    // Связываем клипы в одну группу и отдаём её метку.
+    //
+    // Связь ставится явно по идентификаторам и никогда не выводится из соседства на таймлайне:
+    // два клипа на соседних дорожках не становятся связанными оттого, что лежат рядом.
+    // Повторный вызов на той же группе ничего не меняет: история не получает пустой записи.
+    pub fn link_clips(
+        &mut self,
+        clips: &[ClipId],
+    ) -> Result<(LinkGroupId, EditOutcome), ClipOpError> {
+        // Собираем список без повторов: один и тот же клип дважды не описывает связь.
+        let mut unique: Vec<ClipId> = Vec::with_capacity(clips.len());
+        // Перебираем запрошенные клипы в порядке вызова.
+        for clip in clips {
+            // Повтор того же клипа ничего не добавляет.
+            if !unique.contains(clip) {
+                // Запоминаем новую цель связи.
+                unique.push(*clip);
+            }
+        }
+        // Связь существует между экземплярами материала: одного клипа для неё мало.
+        if unique.len() < 2 {
+            return Err(ClipOpError::LinkNeedsTwoClips);
+        }
+        // Проверяем каждый клип: он обязан существовать, а его дорожка — быть свободной.
+        let mut existing_group: Option<LinkGroupId> = None;
+        // Дорожки участников: связь соединяет клипы разных дорожек, а не соседей по одной.
+        let mut tracks: Vec<TrackId> = Vec::with_capacity(unique.len());
+        // Признак «все уже в одной группе» нужен, чтобы не менять документ зря.
+        let mut already_linked = true;
+        // Перебираем клипы будущей группы.
+        for clip_id in &unique {
+            // Клип обязан лежать на дорожке документа.
+            let Some(track) = self
+                .tracks
+                .iter()
+                .find(|track| track.clip(*clip_id).is_some())
+            else {
+                // Клипа нет: команда адресует несуществующий объект.
+                return Err(ClipOpError::ClipNotFound);
+            };
+            // Заблокированную дорожку команды связи не трогают, как и любые другие правки.
+            if track.locked() {
+                return Err(ClipOpError::TrackLocked);
+            }
+            // Двое связанных клипов обязаны лежать на разных дорожках: пара видео и звука
+            // живёт на разных полосах, а связь внутри одной дорожки мешала бы сдвигу группы.
+            if tracks.contains(&track.id()) {
+                return Err(ClipOpError::LinkSameTrack);
+            }
+            // Запоминаем дорожку участника.
+            tracks.push(track.id());
+            // Читаем текущую метку клипа.
+            let link = track.clip(*clip_id).and_then(Clip::link);
+            // Первый клип задаёт группу, с которой сверяются остальные.
+            match existing_group {
+                // Сверяем метку с уже выбранной группой.
+                Some(group) if link != Some(group) => {
+                    // Клипы из разных групп объединяются: документ изменится.
+                    already_linked = false;
+                }
+                // Метку запоминаем только у первого клипа.
+                None => existing_group = link,
+                // Метка совпала: ничего не меняем.
+                Some(_) => {}
+            }
+        }
+        // Все клипы уже образуют одну группу: выдавать новую метку незачем.
+        if already_linked && let Some(group) = existing_group {
+            // Документ остаётся как был.
+            return Ok((group, EditOutcome::Unchanged));
+        }
+        // Выдаём свежую метку группы: объединение двух групп тоже связь, а не слияние меток.
+        let group = self.ids.group();
+        // Расставляем метку всем участникам связи.
+        for clip_id in &unique {
+            // Ищем клип для изменения среди всех дорожек.
+            if let Some(clip) = self.clip_mut(*clip_id) {
+                // Запоминаем метку группы.
+                clip.set_link(Some(group));
+            }
+        }
+        // Связь поставлена.
+        Ok((group, EditOutcome::Changed))
+    }
+
+    // Снимаем связь с указанных клипов.
+    //
+    // Отвязываем именно перечисленные клипы: остальные участники группы сохраняют метку
+    // и продолжают двигаться вместе.
+    pub fn unlink_clips(&mut self, clips: &[ClipId]) -> Result<EditOutcome, ClipOpError> {
+        // Признак настоящей правки: повторное снятие связи историю не трогает.
+        let mut changed = false;
+        // Перебираем клипы, у которых снимается связь.
+        for clip_id in clips {
+            // Клип обязан лежать на дорожке документа.
+            let Some(track) = self
+                .tracks
+                .iter()
+                .find(|track| track.clip(*clip_id).is_some())
+            else {
+                // Клипа нет: команда адресует несуществующий объект.
+                return Err(ClipOpError::ClipNotFound);
+            };
+            // Заблокированную дорожку команды связи не трогают.
+            if track.locked() {
+                return Err(ClipOpError::TrackLocked);
+            }
+            // Снимаем метку только там, где она есть.
+            if track.clip(*clip_id).and_then(Clip::link).is_some() {
+                // Правка действительно меняет документ.
+                changed = true;
+            }
+        }
+        // Документ меняется только при настоящем снятии связи.
+        if !changed {
+            // Ничего не изменилось.
+            return Ok(EditOutcome::Unchanged);
+        }
+        // Снимаем метку у всех перечисленных клипов.
+        for clip_id in clips {
+            // Ищем клип для изменения среди всех дорожек.
+            if let Some(clip) = self.clip_mut(*clip_id) {
+                // Клип становится независимым.
+                clip.set_link(None);
+            }
+        }
+        // Связь снята.
+        Ok(EditOutcome::Changed)
+    }
+
+    // Находим клип по идентификатору для изменения.
+    //
+    // Меняемые правки идут через владельца документа: снаружи изменяемого доступа к клипу нет.
+    fn clip_mut(&mut self, clip_id: ClipId) -> Option<&mut Clip> {
+        // Ищем клип по всем дорожкам документа.
+        self.tracks
+            .iter_mut()
+            .find_map(|track| track.clips.iter_mut().find(|clip| clip.id() == clip_id))
+    }
+
     // Находим дорожку по идентификатору для изменения.
     fn track_mut(&mut self, track_id: TrackId) -> Option<&mut Track> {
         // Ищем дорожку по идентификатору, а не по позиции в списке.
         self.tracks.iter_mut().find(|track| track.id() == track_id)
     }
-
     // Находим индекс дорожки, которой принадлежит клип.
     fn track_index_of_clip(&self, clip_id: ClipId) -> Option<usize> {
         // Дорожка нужна, чтобы проверить блокировку и изменить список клипов.

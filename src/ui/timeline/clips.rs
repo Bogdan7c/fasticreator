@@ -33,7 +33,7 @@ use crate::timeline::view::TimelineView;
 // Импортируем разбор нажатия по плашке: он решает, за что взялся пользователь.
 use crate::ui::timeline::grab::{ClipGrab, edge_grab_width, grab_at};
 // Импортируем машину жеста: она решает, что отправить документу.
-use crate::ui::timeline::gesture::{self, DragEnd, DragStep};
+use crate::ui::timeline::gesture::{self, DragEnd, DragStep, EditModes};
 // Импортируем раскладку дорожек: предпросмотр встаёт по строкам дорожек.
 use crate::ui::timeline::rows::TrackRows;
 // Импортируем доступность контрола и его признаки.
@@ -42,6 +42,10 @@ use crate::widgets::clip::{ClipChipParams, announce_clip_chip, clip_chip, clip_c
 use crate::widgets::control::Selection;
 // Импортируем подписи доступности и инструмент таймлайна.
 use crate::state::timeline::TimelineTool;
+// Импортируем шаги плана правки и правку связанной пары: без них не собрать разрез пары.
+use crate::model::project::{EditPlan, LinkedEdit};
+// Импортируем перевод шагов плана в команды документа.
+use crate::ui::timeline::gesture::actions_for_steps;
 
 // Отступ плашки клипа от кромок дорожки сверху и снизу.
 const CLIP_VERTICAL_INSET_PX: f32 = 4.0;
@@ -73,6 +77,102 @@ pub struct ClipsContext<'a> {
     pub config: &'a AppConfig,
     // Документ проекта: только чтение.
     pub document: &'a Project,
+    // Режимы монтажа кадра: прилипание, магнит и связь клипов.
+    pub modes: EditModes,
+}
+
+// Итог сборки правки клипа вместе с его связанной парой.
+struct LinkedOutcome {
+    // Команды, которые уйдут владельцу документа: пусто, если правка отклонена.
+    actions: Vec<EditorAction>,
+    // Причина отказа модели: её объясняют словами.
+    refusal: Option<crate::model::project::ClipOpError>,
+    // Правка отклонена из-за места, а не из-за модели: слова для такого случая свои.
+    blocked: bool,
+}
+
+// Собираем команды правки клипа вместе с участниками его связи.
+//
+// Правка самого клипа всегда идёт первой: паре нужно то же место, что и ему. Разрез и удаление
+// пары — несколько команд, поэтому они уходят одной группой: документ применяет её целиком.
+fn linked_edit(
+    // Документ: по нему считаются последствия правки для пары.
+    document: &Project,
+    // Одна правка клипа, у которой есть последствия для пары.
+    edit: LinkedEdit,
+) -> LinkedOutcome {
+    // Сама правка клипа под курсором.
+    let own = own_step(edit);
+    // Считаем последствия правки для участников связи.
+    match document.plan_partner_edits(edit) {
+        // Шаги участников посчитаны: собираем общий план одного действия.
+        EditPlan::Steps(partner_steps) => {
+            // Готовим список шагов под правку клипа и участников.
+            let mut steps = Vec::with_capacity(partner_steps.len() + 1);
+            // Правка клипа под курсором идёт первой.
+            steps.push(own);
+            // Дальше идут шаги участников связи в порядке дорожек.
+            steps.extend(partner_steps);
+            // Отдаём команды документа: вся правка пары — одна групповая команда,
+            // поэтому в истории останется одна запись.
+            LinkedOutcome {
+                // Группа команд собирается из шагов плана одним переводом.
+                actions: vec![EditorAction::Command(
+                    crate::ui::timeline::gesture::group_command_for_steps(&steps),
+                )],
+                // Объяснять нечего: правка прошла.
+                refusal: None,
+                // Правка не отклонена.
+                blocked: false,
+            }
+        }
+        // Участнику связи мешает сосед: правка отклоняется целиком.
+        EditPlan::Blocked { .. } => LinkedOutcome {
+            // Команд не будет.
+            actions: Vec::new(),
+            // Причина — место, а не модель.
+            refusal: None,
+            // Пользователю скажем словами про конфликт.
+            blocked: true,
+        },
+        // Участник связи не может поехать: причина та же, что у команды.
+        EditPlan::Refused(error) => LinkedOutcome {
+            // Команд не будет.
+            actions: Vec::new(),
+            // Причину объяснят словами.
+            refusal: Some(error),
+            // Правка не отклонена по месту.
+            blocked: false,
+        },
+    }
+}
+
+// Переводим правку клипа в шаг плана: правка сама всегда выполняется первой.
+fn own_step(edit: LinkedEdit) -> crate::model::project::EditStep {
+    // Разбираем вид правки: у каждого свой шаг плана.
+    match edit {
+        // Обрезка края клипа.
+        LinkedEdit::Trim { clip, edge, at } => crate::model::project::EditStep::Trim {
+            // Клип, у которого двигают край.
+            clip,
+            // Край тот, за который потянули.
+            edge,
+            // Позиция края на таймлайне.
+            at,
+        },
+        // Разрез клипа.
+        LinkedEdit::Split { clip, at } => crate::model::project::EditStep::Split {
+            // Клип, который режут.
+            clip,
+            // Точка разреза на таймлайне.
+            at,
+        },
+        // Удаление клипа.
+        LinkedEdit::Delete { clip } => crate::model::project::EditStep::Delete {
+            // Клип, который удаляют.
+            clip,
+        },
+    }
 }
 
 // Рисуем и обслуживаем клипы одной дорожки.
@@ -171,7 +271,15 @@ pub fn show_clips(
             // Время под курсором считает общее окно времени.
             let pointer_time = ctx.frame.time_at_screen_x(ctx.view, origin.x);
             // Жест начинается только по настоящему вводу.
-            if gesture::begin_move(state, ctx.document, clip.id(), grab, pointer_time) {
+            if gesture::begin_move(
+                state,
+                ctx.view,
+                ctx.document,
+                clip.id(),
+                grab,
+                pointer_time,
+                ctx.modes,
+            ) {
                 // Открываем транзакцию: все команды жеста войдут в одну запись истории.
                 actions.push(EditorAction::BeginGesture);
             }
@@ -188,7 +296,14 @@ pub fn show_clips(
             // Дорожка под курсором: по ней считается вертикальный сдвиг группы.
             let target_track = ctx.rows.index_at(pointer.y);
             // Считаем предпросмотр и решаем, что отправить документу.
-            match gesture::advance(state, ctx.document, pointer_time, target_track) {
+            match gesture::advance(
+                state,
+                ctx.document,
+                ctx.view,
+                pointer_time,
+                target_track,
+                ctx.modes,
+            ) {
                 // Движение изменило положение: документ получает команды жеста.
                 DragStep::Commands(commands) => actions.extend(commands),
                 // Место занято: команд нет, плашка покажет конфликт.
@@ -219,7 +334,7 @@ pub fn show_clips(
             }
         }
         // Обычный клик меняет выделение; разрез инструментом остаётся на месте.
-        handle_clip_click(state, actions, clip, &response);
+        handle_clip_click(&ctx, state, actions, clip, &response);
     }
 }
 
@@ -355,6 +470,8 @@ pub fn draw_marquee(
 
 // Обрабатываем клик по клипу: выделение или разрез в позиции плейхеда.
 fn handle_clip_click(
+    // Всё, что нужно клипам: документ и режим связи.
+    ctx: &ClipsContext<'_>,
     // Состояние интерфейса: выделение и инструмент.
     state: &mut UiState,
     // Действия кадра.
@@ -374,13 +491,43 @@ fn handle_clip_click(
     }
     // Инструмент разреза срабатывает по конкретному клипу в позиции плейхеда.
     if state.timeline.tool == TimelineTool::Split {
-        // Отправляем команду разреза: новый идентификатор правой части выдаст документ.
-        actions.push(EditorAction::Command(
-            crate::editor::EditorCommand::SplitClip {
-                clip: clip.id(),
-                at: state.player.playhead,
-            },
-        ));
+        // При включённой связи пара видео и звука режется вместе с этим клипом.
+        let linked = ctx.modes.linked;
+        // Считаем разрез вместе с участниками связи: команда одна, поэтому история получит одну запись.
+        let edit = LinkedEdit::Split {
+            // Клип, по которому кликнули.
+            clip: clip.id(),
+            // Точка разреза — позиция плейхеда.
+            at: state.player.playhead,
+        };
+        // Без связи документ режет один клип: путь тот же, меняется только состав шагов.
+        let outcome = if linked && ctx.document.has_link(clip.id()) {
+            // Связанная пара: считаем последствия для участников.
+            linked_edit(ctx.document, edit)
+        } else {
+            // Одиночный клип: шаг плана один.
+            LinkedOutcome {
+                // Разрез одного клипа обычной командой.
+                actions: actions_for_steps(&[own_step(edit)]),
+                // Объяснять нечего.
+                refusal: None,
+                // Правка не отклонена.
+                blocked: false,
+            }
+        };
+        // Объясняем отказ словами, если пара не может разрезаться.
+        match (outcome.refusal, outcome.blocked) {
+            // Причина модели называет себя сама.
+            (Some(error), _) => state.notify(crate::ui::notices::command_error_text(
+                &crate::editor::CommandError::Clip(error),
+            )),
+            // Место участника пары занято: объясняем конфликтом.
+            (None, true) => state.notify(crate::ui::notices::LINKED_EDIT_BLOCKED),
+            // Правка прошла: объяснять нечего.
+            (None, false) => {}
+        }
+        // Команды разреза уходят владельцу документа.
+        actions.extend(outcome.actions);
         // После команды возвращаем безопасный инструмент выбора.
         state.timeline.select_tool(TimelineTool::Select);
         return;
@@ -390,14 +537,27 @@ fn handle_clip_click(
         // Shift добавляет диапазон, Ctrl или Command — отдельный клип.
         input.modifiers.shift || input.modifiers.command || input.modifiers.ctrl
     });
-    // Клик с модификатором переключает один клип, не трогая остальные.
+    // Клик с модификатором дополняет выделение: при включённой связи — вместе с парой клипа.
     if additive {
+        // Связь расширяет набор: пара выделяется целиком.
+        if ctx.modes.linked && ctx.document.has_link(clip.id()) {
+            // Собираем выделение группы вместе с клипом под курсором.
+            let mut clips = ctx.document.linked_partners(clip.id());
+            // Клип под курсором встаёт последним: он становится главным.
+            clips.push(clip.id());
+            // Дополняем прежнее выделение группой.
+            state.set_selection(&clips, true);
+            // Выделение группы уже применено.
+            return;
+        }
         // Повторный клик по выделенному клипу снимает выделение.
         state.toggle_clip_selection(clip.id());
         return;
     }
-    // Обычный клик выделяет клип вместо прежнего выделения.
-    state.select_clip(clip.id());
+    // Обычный клик выделяет клип: при включённой связи — вместе с его парой.
+    let linked = ctx.modes.linked;
+    // Связь расширяет выделение всей группой клипа.
+    gesture::select_with_links(state, ctx.document, clip.id(), linked);
 }
 
 // Считаем координаты плашки клипа в экранных координатах.

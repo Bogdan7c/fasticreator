@@ -21,8 +21,20 @@ use crate::model::settings::ProjectSettings;
 use crate::model::time::{Time, TimeRange};
 use eframe::egui::{Context, Event, Key, Modifiers, Pos2};
 
+// Выключаем режимы шага 11: без прилипания и магнита жест ведёт себя ровно как на шаге 10.
+//
+// Это не обход проверок, а часть приёмки: шаг 10 описан без магнита и прилипания, поэтому его
+// критерии проверяются при выключенных переключателях. Что эти режимы действительно меняют
+// поведение, проверяют тесты шага 11 ниже — с теми же переключателями во включённом состоянии.
+pub(super) fn without_step_eleven_modes(app: &mut EditorApp) {
+    // Прилипание выключается тем же переключателем, что и кнопка тулбара.
+    app.state.timeline.toggle_snapping();
+    // Магнит главной дорожки тоже выключен: соседи остаются на месте.
+    app.state.timeline.toggle_main_magnet();
+}
+
 // Секунды сценария теста в точное время документа.
-fn secs(value: f64) -> Time {
+pub(super) fn secs(value: f64) -> Time {
     // Ошибка перевода означает ошибку теста.
     Time::try_from_secs_f64(value).expect("секунды теста заданы верно")
 }
@@ -31,7 +43,7 @@ fn secs(value: f64) -> Time {
 //
 // Параметры задают интервал клипа, точку входа в материал, длительность материала и скорость:
 // из них собираются сценарии перемещения и обрезки.
-fn project_with_clip(
+pub(super) fn project_with_clip(
     // Интервал клипа на таймлайне.
     timeline: (f64, f64),
     // Точка входа в материал.
@@ -98,7 +110,7 @@ fn add_tail_clip(
 }
 
 // Собираем документ с двумя видеоклипами на одной дорожке.
-fn project_with_two_clips(
+pub(super) fn project_with_two_clips(
     // Интервал первого клипа.
     first: (f64, f64),
     // Интервал второго клипа.
@@ -162,7 +174,7 @@ fn drag_steps(
 }
 
 // Тянем клип от точки нажатия до точки отпускания за несколько кадров.
-fn drag_from_to(
+pub(super) fn drag_from_to(
     // Контекст окна: он один на все кадры взаимодействия.
     context: &Context,
     // Приложение под тестом.
@@ -179,7 +191,7 @@ fn drag_from_to(
 }
 
 // Рисуем кадр раскладки и отдаём прямоугольники плашек видеоклипов слева направо.
-fn video_chips(
+pub(super) fn video_chips(
     // Контекст окна.
     context: &Context,
     // Приложение под тестом.
@@ -214,6 +226,10 @@ fn dragging_a_clip_moves_it_and_records_one_undo() {
     // Жест закончился: транзакция закрыта.
     assert!(!app.controller.gesture_active(), "жест остался открытым");
     // Клип действительно переехал вправо.
+    //
+    // Точное расстояние здесь не проверяется: курсор уходит за область времени, и вид
+    // подкручивает автопрокрутка (`follow_pointer_edges`), поэтому конец пути зависит от неё.
+    // Совпадение места с курсором проверяет приёмка магнита: там курсор остаётся в области.
     let moved = app
         .document()
         .clip(clip)
@@ -237,6 +253,53 @@ fn dragging_a_clip_moves_it_and_records_one_undo() {
     );
 }
 
+// Проверяем, что перетаскивание невыделенного клипа заменяет выделение и не тащит чужих.
+//
+// Правило то же, что у любого редактора: тянут то, что под курсором. Клип, выделенный раньше,
+// остаётся на месте, иначе групповое выделение утаскивало бы чужие клипы случайно.
+#[test]
+fn dragging_an_unselected_clip_replaces_the_selection() {
+    // Два клипа на одной дорожке: первый выделен, второй тянут.
+    let (project, _track, first, second) = project_with_two_clips((0.0, 2.0), (4.0, 6.0));
+    // Собираем приложение из этого документа.
+    let mut app = EditorApp::for_tests_with_project(AppConfig::default(), project);
+    // Проверяем правила шага 10: прилипание и магнит выключены.
+    without_step_eleven_modes(&mut app);
+    // Контекст один на все кадры.
+    let context = Context::default();
+    // Плашки обоих клипов идут по времени.
+    let chips = video_chips(&context, &mut app);
+    assert_eq!(chips.len(), 2, "кадр нарисовал не две плашки: {chips:?}");
+    // Выделяем первый клип кликом по нему.
+    run_headless_click(&context, &mut app, chips[0].center());
+    assert!(
+        app.state.is_clip_selected(first),
+        "первый клип не выделился"
+    );
+    // Тянем второй клип: он не выделен, поэтому жест ведёт только его.
+    drag_from_to(
+        &context,
+        &mut app,
+        chips[1].center(),
+        Pos2::new(chips[1].center().x + 40.0, chips[1].center().y),
+    );
+    // Второй клип переехал, первый остался на своём месте.
+    let second_start = app
+        .document()
+        .clip(second)
+        .expect("второй клип остался")
+        .start();
+    assert!(second_start > secs(4.0), "второй клип не сдвинулся");
+    assert_eq!(
+        app.document().clip(first).map(|clip| clip.start()),
+        Some(secs(0.0)),
+        "выделенный ранее клип уехал вместе с чужим жестом"
+    );
+    // Выделение тоже заменено: главным стал клип, за который взялись.
+    assert!(app.state.is_clip_selected(second));
+    assert!(!app.state.is_clip_selected(first));
+}
+
 // Проверяем, что занятое место главной дорожки уводит клип на новую дорожку выше.
 #[test]
 fn dragging_a_clip_onto_a_neighbour_creates_an_overlay_track() {
@@ -246,6 +309,8 @@ fn dragging_a_clip_onto_a_neighbour_creates_an_overlay_track() {
     let tracks_before = project.tracks().len();
     // Собираем приложение из этого документа.
     let mut app = EditorApp::for_tests_with_project(AppConfig::default(), project);
+    // Проверяем правила шага 10: прилипание и магнит выключены.
+    without_step_eleven_modes(&mut app);
     // Контекст один на все кадры.
     let context = Context::default();
     // Берём плашки обоих клипов: они идут по времени.
@@ -357,6 +422,8 @@ fn grabbing_the_edge_trims_instead_of_moving() {
     add_tail_clip(&mut project);
     // Собираем приложение из этого документа.
     let mut app = EditorApp::for_tests_with_project(AppConfig::default(), project);
+    // Проверяем правила шага 10: прилипание и магнит выключены.
+    without_step_eleven_modes(&mut app);
     // Контекст один на все кадры.
     let context = Context::default();
     // Плашка клипа: берём левую, второй клип стоит правее.

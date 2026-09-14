@@ -72,6 +72,18 @@ fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::TrimPointOutsideClip => "Trim inside the clip, not outside it.",
         // Клип не может начинаться раньше нуля.
         ClipOpError::NegativeTimelineStart => "The clip cannot start before the beginning.",
+        // Связь ставят между экземплярами одного материала: одного клипа мало.
+        ClipOpError::LinkNeedsTwoClips => "Select two clips on different tracks to link them.",
+        // Связь внутри одной дорожки не выражает пару видео и звука.
+        ClipOpError::LinkSameTrack => "Linked clips must stay on different tracks.",
+        // Разрез должен попадать в оба клипа связанной пары.
+        ClipOpError::LinkedSplitOutsideClip => "The linked clip does not cover this split point.",
+        // Обрезка пары с разной скоростью развела бы материал.
+        ClipOpError::LinkedTrimUnsupported => {
+            "Linked clips with different speeds cannot be trimmed together."
+        }
+        // Заблокированная дорожка не даёт паре поехать вместе.
+        ClipOpError::LinkedTrackLocked => "Unlock the linked track before editing the pair.",
     }
 }
 
@@ -85,6 +97,8 @@ fn marker_error_text(error: MarkerOpError) -> &'static str {
         MarkerOpError::DuplicateInFrame => "A marker already stands in this frame.",
         // Линейка не знает отрицательного времени.
         MarkerOpError::NegativeTime => "The marker cannot stand before the beginning.",
+        // Слишком длинное имя перестало бы читаться на линейке.
+        MarkerOpError::NameTooLong => "The marker name is too long.",
     }
 }
 
@@ -105,10 +119,38 @@ pub fn change_notice(change: &DocumentChange) -> Option<&'static str> {
         DocumentChange::MarkerMoved { .. } => Some("Marker moved."),
         // Снятие маркера с линейки.
         DocumentChange::MarkerDeleted { .. } => Some("Marker removed."),
+        // Подпись маркера видна только в подсказке, поэтому её изменение объявляем словами.
+        DocumentChange::MarkerRenamed { .. } => Some("Marker renamed."),
+        // Связь клипов видна по подсветке: объявляем словами, чтобы пара не осталась незамеченной.
+        DocumentChange::ClipsLinked { .. } => Some("Clips linked."),
+        // Снятие связи.
+        DocumentChange::ClipsUnlinked { .. } => Some("Clips unlinked."),
         // Правки свойств, скорости, переезд и обрезка видны на экране без подписи.
         _ => None,
     }
 }
+
+// Причина недоступности кнопки оси предпросмотра.
+//
+// Ось — часть оверлеев холста: она появится вместе с трансформациями кадра (шаг 14).
+// Пока исполнителя нет, кнопка не притворяется работающей, а объясняет, когда она оживёт.
+pub const PREVIEW_AXIS_UNAVAILABLE: &str = "The preview axis arrives with canvas overlays (soon)";
+
+// Причина недоступности кнопки удаления маркера.
+pub const MARKER_REMOVE_EMPTY_REASON: &str = "Select a marker line on the ruler first";
+
+// Подсказка поля имени маркера.
+pub const MARKER_NAME_HINT: &str = "Marker name";
+// Подпись кнопки удаления маркера.
+pub const DELETE_MARKER: &str = "Delete marker";
+// Подпись кнопки удаления маркера в тулбаре таймлайна.
+pub const DELETE_MARKER_TOOLTIP: &str = "Delete selected marker";
+
+// Правка связанной пары отклонена из-за занятого места.
+//
+// Причина не приходит из модели отдельным значением: место — это состояние документа,
+// а не ошибка команды. Поэтому текст живёт здесь и объясняет пользователю, что случилось.
+pub const LINKED_EDIT_BLOCKED: &str = "The linked clip has no room for this edit.";
 
 // Переводим причину отказа начала жеста в короткий текст.
 pub fn gesture_error_text(error: GestureError) -> &'static str {

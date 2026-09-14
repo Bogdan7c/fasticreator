@@ -169,6 +169,8 @@ fn clip_file(clip: &Clip) -> ClipFile {
         speed: rational_file(clip.speed().ratio()),
         // Свойства клипа из инспектора.
         style: style_file(clip.style()),
+        // Метка связи с другими экземплярами того же материала.
+        link: clip.link().map(|group| group.value()),
     }
 }
 
@@ -245,6 +247,8 @@ fn marker_file(marker: &crate::model::marker::Marker) -> MarkerFile {
         id: marker.id().value(),
         // Время маркера в тиках.
         at_ticks: marker.at().ticks(),
+        // Подпись маркера: маркер без подписи в файл не пишется.
+        name: marker.name().map(str::to_string),
     }
 }
 
@@ -342,6 +346,8 @@ mod tests {
                     speed: Speed::from_multiplier(1.25).unwrap(),
                     // Свойства по умолчанию.
                     style: ClipStyle::default(),
+                    // Клип ни с чем не связан.
+                    link: None,
                 }],
             }],
             // Маркеров нет.

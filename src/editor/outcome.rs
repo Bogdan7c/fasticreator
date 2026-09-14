@@ -4,7 +4,7 @@
 //! что сделать с выделением, а будущая история правок поймёт, что менять при отмене.
 
 // Импортируем устойчивые идентификаторы: описание называет объекты, которых коснулось изменение.
-use crate::model::ids::{ClipId, MarkerId, TrackId};
+use crate::model::ids::{ClipId, LinkGroupId, MarkerId, TrackId};
 // Импортируем край клипа: обрезка описывает, какой край сдвинулся.
 use crate::model::project::ClipEdge;
 
@@ -109,6 +109,21 @@ pub enum DocumentChange {
     MarkerDeleted {
         // Идентификатор удалённого маркера.
         marker: MarkerId,
+    },
+    // У маркера появилась или сменилась подпись.
+    MarkerRenamed {
+        // Идентификатор маркера.
+        marker: MarkerId,
+    },
+    // Клипы связаны в одну группу.
+    ClipsLinked {
+        // Метка группы: интерфейс подсвечивает связанные клипы одним цветом.
+        group: LinkGroupId,
+    },
+    // Связь снята с клипов.
+    ClipsUnlinked {
+        // Клипы, у которых снята связь.
+        clips: Vec<ClipId>,
     },
     // Группа применилась целиком: части идут в порядке команд.
     Group(Vec<DocumentChange>),

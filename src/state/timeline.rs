@@ -8,6 +8,20 @@ use crate::model::time::{Time, TimeSpan};
 use super::drag::{Marquee, TimelineDrag};
 // Импортируем геометрию видимого окна времени.
 use crate::timeline::view::{TimelineView, TimelineZoom, ZOOM_STEP_FACTOR};
+// Импортируем вид цели прилипания: направляющая линия рисуется по нему.
+use crate::timeline::snap::SnapKind;
+
+// Направляющая линия прилипания: где прошла цель и к какому виду она относится.
+//
+// Это представление, а не документ: линия живёт один кадр и исчезает, как только правка
+// перестала притягиваться. Поэтому она хранится в состоянии интерфейса, а не в проекте.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SnapGuide {
+    // Время цели прилипания: по нему считается координата линии.
+    pub at: Time,
+    // Вид цели: по нему выбирается цвет линии.
+    pub kind: SnapKind,
+}
 
 // Инструмент, которым пользователь действует на клипах таймлайна.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +51,14 @@ pub struct TimelineState {
     pub main_magnet: bool,
     // Ось предпросмотра на таймлайне.
     pub preview_axis: bool,
+    // Направляющая линия прилипания текущего кадра.
+    snap_guide: Option<SnapGuide>,
+    // Масштаб, замороженный на время жеста: пока правка идёт, вид не пересчитывается.
+    //
+    // В режиме вписывания масштаб считается от длительности проекта, а перетаскивание её меняет:
+    // без заморозки клип продолжал бы ехать при неподвижном курсоре, а прилипание слетало бы
+    // на следующем кадре. Заморозка живёт ровно столько, сколько открыт жест.
+    frozen_scale: Option<f32>,
     // Активный жест перетаскивания клипа: он помнит стартовые значения жеста.
     drag: Option<TimelineDrag>,
     // Рамка выделения, нарисованная по пустому месту таймлайна.
@@ -63,6 +85,10 @@ impl Default for TimelineState {
             main_magnet: true,
             // Ось предпросмотра включена.
             preview_axis: true,
+            // Направляющей линии в покое нет.
+            snap_guide: None,
+            // Жеста в покое нет: вид считается обычным порядком.
+            frozen_scale: None,
             // Жест начинается только по нажатию пользователя.
             drag: None,
             // Рамки выделения в покое нет.
@@ -84,8 +110,13 @@ impl TimelineState {
     // Ширина области времени приходит снаружи: её знает раскладка панели этого кадра.
     // Держать ширину в состоянии значило бы показывать первый кадр в неверном масштабе.
     pub fn view(&self, project: TimeSpan, body_width: f32) -> TimelineView {
-        // Масштаб считается из режима, рабочего диапазона проекта и ширины области времени.
-        let pixels_per_second = self.zoom.pixels_per_second(project, body_width);
+        // Масштаб жеста не меняется: иначе правка ехала бы сама по себе (см. `frozen_scale`).
+        let pixels_per_second = match self.frozen_scale {
+            // Жест открыт: вид сохраняет масштаб, при котором он начался.
+            Some(frozen) => frozen,
+            // Жеста нет: масштаб считается из режима, рабочего диапазона и ширины области времени.
+            None => self.zoom.pixels_per_second(project, body_width),
+        };
         // Окно ставится на сохранённое начало с ограничениями по проекту.
         TimelineView::new(self.visible_start, pixels_per_second).scrolled_to(
             self.visible_start,
@@ -180,6 +211,24 @@ impl TimelineState {
         self.zoom.is_fitted()
     }
 
+    // Отдаём направляющую линию прилипания: панель рисует её по этому значению.
+    pub const fn snap_guide(&self) -> Option<SnapGuide> {
+        // Возвращаем линии текущего кадра, если правка притянулась к цели.
+        self.snap_guide
+    }
+
+    // Запоминаем направляющую линию текущего кадра: `None` стирает прошлую линию.
+    pub fn set_snap_guide(&mut self, guide: Option<SnapGuide>) {
+        // Линия живёт до конца кадра: правка либо притянулась, либо нет.
+        self.snap_guide = guide;
+    }
+
+    // Стираем направляющую линию прилипания.
+    pub fn clear_snap_guide(&mut self) {
+        // Ни одна цель больше не удерживает правку.
+        self.snap_guide = None;
+    }
+
     // Переключить привязку клипов к важным позициям таймлайна.
     pub fn toggle_snapping(&mut self) {
         // Инвертируем только флаг, которым владеет UI.
@@ -196,6 +245,10 @@ impl TimelineState {
         self.main_magnet = !self.main_magnet;
     }
     // Переключить ось предпросмотра.
+    //
+    // Пока исполнителя нет, кнопка выключена и этот метод не вызывается: он остаётся точкой
+    // входа для шага 14, где ось появится вместе с оверлеями холста.
+    #[allow(dead_code)]
     pub fn toggle_preview_axis(&mut self) {
         // Инвертируем флаг оси.
         self.preview_axis = !self.preview_axis;
@@ -213,14 +266,25 @@ impl TimelineState {
         self.drag.as_mut()
     }
 
-    // Начинаем жест перетаскивания.
-    pub fn begin_drag(&mut self, drag: TimelineDrag) {
+    // Начинаем жест перетаскивания и замораживаем масштаб вида.
+    pub fn begin_drag(
+        // Новый жест: его стартовые значения не меняются до конца.
+        &mut self,
+        // Стартовые значения жеста.
+        drag: TimelineDrag,
+        // Масштаб этого кадра: он останется таким до конца жеста.
+        pixels_per_second: f32,
+    ) {
+        // Пока правка идёт, вид не пересчитывается от изменяющейся длительности проекта.
+        self.frozen_scale = Some(pixels_per_second);
         // Запоминаем стартовые значения: они не меняются до конца жеста.
         self.drag = Some(drag);
     }
 
     // Завершаем жест и забираем его у состояния.
     pub fn end_drag(&mut self) -> Option<TimelineDrag> {
+        // Масштаб снова считается обычным порядком: жест закончился.
+        self.frozen_scale = None;
         // Отдаём жест вызывающему коду: он решает, подтвердить его или отменить.
         self.drag.take()
     }
@@ -262,6 +326,8 @@ impl TimelineState {
     pub fn cancel_interaction(&mut self) {
         // Жеста больше нет.
         self.drag = None;
+        // Масштаб жеста тоже забывается: следующий жест начнётся со своего.
+        self.frozen_scale = None;
         // Рамки больше нет.
         self.marquee = None;
     }

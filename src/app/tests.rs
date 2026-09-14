@@ -32,7 +32,9 @@ const PANEL_MARKERS: [&str; 6] = [
 // Номера кнопок тулбара таймлайна в порядке отрисовки: панель рисует их слева направо.
 pub(super) const DELETE_BUTTON_INDEX: usize = 6;
 // Кнопка маркера идёт сразу за удалением.
-const MARKER_BUTTON_INDEX: usize = 7;
+pub(super) const MARKER_BUTTON_INDEX: usize = 7;
+// Кнопка удаления выбранного маркера идёт сразу за кнопкой постановки маркера.
+pub(super) const DELETE_MARKER_BUTTON_INDEX: usize = 8;
 // Кнопка отмены стоит второй в тулбаре: сразу после курсора.
 const UNDO_BUTTON_INDEX: usize = 1;
 // Кнопка повтора идёт сразу за отменой.
@@ -548,6 +550,40 @@ pub(super) fn collect_tick_shapes(
             }
         }
         // Остальные фигуры рисками не являются.
+        _ => {}
+    }
+}
+
+// Собираем вертикальные отрезки заданного цвета: так ищется линия маркера на линейке.
+//
+// Маркер рисуется вертикальным отрезком своего цвета, поэтому его место находится по фигурам
+// кадра, а не по предположению о геометрии панели.
+pub(super) fn collect_vertical_lines(
+    // Фигура кадра для обхода.
+    shape: &Shape,
+    // Цвет искомой линии.
+    color: eframe::egui::Color32,
+    // Найденные координаты: `x`, верх и низ отрезка.
+    out: &mut Vec<(f32, f32, f32)>,
+) {
+    match shape {
+        // Отрезок подходит, только если он вертикальный и нужного цвета.
+        Shape::LineSegment { points, stroke }
+            if stroke.color == color && (points[0].x - points[1].x).abs() < 0.01 =>
+        {
+            out.push((
+                points[0].x,
+                points[0].y.min(points[1].y),
+                points[0].y.max(points[1].y),
+            ));
+        }
+        // Вложенные списки фигур обходим по порядку.
+        Shape::Vec(shapes) => {
+            for nested in shapes {
+                collect_vertical_lines(nested, color, out);
+            }
+        }
+        // Остальные фигуры линиями маркера не являются.
         _ => {}
     }
 }

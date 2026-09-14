@@ -5,17 +5,17 @@
 //! повторяющиеся идентификаторы, ссылки на отсутствующие источники, диапазоны и вид дорожки.
 //! Частично разобранное описание документом не становится: при первой ошибке возвращается отказ.
 
-// Импортируем стандартное множество: по нему видно, занят ли уже номер.
-use std::collections::HashSet;
+// Импортируем стандартные коллекции: множество занятых номеров и дорожки групп связей.
+use std::collections::{HashMap, HashSet};
 
 // Импортируем стиль клипа: описание приносит его целиком.
 use crate::model::clip_style::ClipStyle;
 // Импортируем причину отказа модели: сюда приходят отказы источников.
 use crate::model::error::ModelError;
 // Импортируем виды идентификаторов: причина отказа обязана называть вид объекта.
-use crate::model::ids::{ClipId, IdAllocator, IdKind, MarkerId, MediaId, TrackId};
+use crate::model::ids::{ClipId, IdAllocator, IdKind, LinkGroupId, MarkerId, MediaId, TrackId};
 // Импортируем маркер линейки: он принадлежит документу, а не дорожке.
-use crate::model::marker::{Marker, MarkerOpError};
+use crate::model::marker::{Marker, MarkerOpError, normalize_marker_name};
 // Импортируем источник и его реестр: уникальность источников держит реестр.
 use crate::model::media::{MediaKind, MediaLibrary, MediaSource};
 // Импортируем настройки проекта: они приходят уже проверенными.
@@ -60,6 +60,8 @@ pub struct ClipRestore {
     pub speed: Speed,
     // Внешний вид клипа: свойства инспектора.
     pub style: ClipStyle,
+    // Метка связи с другими экземплярами того же материала.
+    pub link: Option<LinkGroupId>,
 }
 
 // Описание дорожки в прочитанном файле.
@@ -82,12 +84,14 @@ pub struct TrackRestore {
 }
 
 // Описание маркера линейки в прочитанном файле.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MarkerRestore {
     // Устойчивый идентификатор маркера.
     pub id: MarkerId,
     // Время маркера на общей линейке.
     pub at: Time,
+    // Подпись маркера, если она записана в файле.
+    pub name: Option<String>,
 }
 
 // Полное описание документа, прочитанного из файла.
@@ -137,6 +141,10 @@ impl Project {
     pub fn restore(parts: ProjectRestore) -> Result<Self, RestoreError> {
         // Запоминаем занятые номера: счётчик документа выдаёт номера всем видам объектов сразу.
         let mut used_ids: HashSet<u64> = HashSet::new();
+        // Метки связей, которые уже встретились: повтор разрешён только внутри одной группы.
+        let mut seen_groups: HashSet<u64> = HashSet::new();
+        // Дорожки, занятые участниками каждой группы: связь соединяет клипы разных дорожек.
+        let mut group_tracks: HashMap<u64, HashSet<TrackId>> = HashMap::new();
         // Собираем реестр источников: клипы будут ссылаться на него.
         let mut media = MediaLibrary::default();
         // Проверяем и складываем источники.
@@ -195,6 +203,24 @@ impl Project {
             for clip in track.clips {
                 // Номер клипа обязан быть свободным и ненулевым.
                 claim_id(IdKind::Clip, clip.id.value(), &mut used_ids)?;
+                // Метка связи занимает номер в том же пространстве: иначе новая группа
+                // могла бы получить номер прежней и склеить несвязанные клипы.
+                if let Some(group) = clip.link {
+                    // Повтор метки у клипов одной группы — это и есть группа, а не ошибка файла.
+                    claim_group_id(group, &mut used_ids, &mut seen_groups)?;
+                    // Участники одной группы обязаны лежать на разных дорожках: иначе магнит
+                    // и обрезка пары разошлись бы — клип попал бы и в хвост, и в шаги пары.
+                    // Проверяется дорожка каждого участника: группа из трёх клипов ловится
+                    // на повторе любой из уже занятых дорожек, а не только первой.
+                    if !group_tracks
+                        .entry(group.value())
+                        .or_default()
+                        .insert(track.id)
+                    {
+                        // Отказ тот же, что у команды связывания: причина для пользователя одна.
+                        return Err(RestoreError::ClipRejected(ClipOpError::LinkSameTrack));
+                    }
+                }
                 // Собираем клип из описания.
                 let built = Clip {
                     // Идентификатор остаётся тем, что был записан в файле.
@@ -211,6 +237,8 @@ impl Project {
                     speed: clip.speed,
                     // Свойства инспектора.
                     style: clip.style,
+                    // Метка связи с другими экземплярами того же материала.
+                    link: clip.link,
                 };
                 // Проверяем содержимое теми же правилами, что и команда вставки клипа.
                 project
@@ -243,12 +271,23 @@ impl Project {
                     MarkerOpError::DuplicateInFrame,
                 ));
             }
+            // Подпись маркера приводится к тому же виду, что и в команде переименования.
+            let name = match marker.name.as_deref() {
+                // Подпись из файла нормализуется и проверяется по длине.
+                Some(raw) => normalize_marker_name(raw)
+                    // Отказ подписи переносим в причину сборки.
+                    .map_err(RestoreError::MarkerRejected)?,
+                // Маркер без подписи — обычное состояние.
+                None => None,
+            };
             // Находим место маркера в порядке времени.
             let position = project.marker_position(marker.at);
+            // Собираем маркер: подпись ставится там же, где и команда её меняет.
+            let mut built = Marker::new(marker.id, marker.at);
+            // Запоминаем нормализованную подпись.
+            built.set_name(name);
             // Ставим маркер в найденное место.
-            project
-                .markers
-                .insert(position, Marker::new(marker.id, marker.at));
+            project.markers.insert(position, built);
         }
         // Продолжаем нумерацию после самого большого номера документа:
         // иначе новые объекты получили бы уже занятые номера.
@@ -258,6 +297,31 @@ impl Project {
         // Отдаём собранный документ.
         Ok(project)
     }
+}
+
+// Занять номер за связью клипов: повтор метки у клипов одной группы — норма.
+fn claim_group_id(
+    // Метка связи, записанная у клипа.
+    group: LinkGroupId,
+    // Уже занятые номера объектов документа.
+    used_ids: &mut HashSet<u64>,
+    // Метки связей, которые уже встретились в файле.
+    seen_groups: &mut HashSet<u64>,
+) -> Result<(), RestoreError> {
+    // Числовое значение метки нужно проверкам и счётчику документа.
+    let value = group.value();
+    // Повтор метки у клипов одной группы и есть эта группа: второй раз номер не занимается.
+    if seen_groups.contains(&value) {
+        // Метка уже занята этой группой, а не чужим объектом: файл описывает одну связь.
+        return Ok(());
+    }
+    // Номер связи обязан быть свободным и ненулевым, как у любого объекта документа.
+    // Иначе метка группы совпала бы с номером клипа, и связь склеила бы посторонние объекты.
+    claim_id(IdKind::LinkGroup, value, used_ids)?;
+    // Запоминаем метку связи: следующие клипы той же группы пройдут без ошибки.
+    seen_groups.insert(value);
+    // Номер группы занят.
+    Ok(())
 }
 
 // Занять номер за объектом: ноль и повтор запрещены.
@@ -322,6 +386,53 @@ mod tests {
             speed: Speed::from_multiplier(1.0).unwrap(),
             // Свойства по умолчанию.
             style: ClipStyle::default(),
+            // Клип описания ни с чем не связан.
+            link: None,
+        }
+    }
+
+    // Готовим описание дорожки с одним клипом.
+    fn track_restore(
+        // Номер дорожки.
+        track_id: u64,
+        // Подпись дорожки.
+        name: &str,
+        // Номер клипа дорожки.
+        clip_id: u64,
+        // Начало клипа в секундах.
+        start_secs: f64,
+        // Конец клипа в секундах.
+        end_secs: f64,
+    ) -> TrackRestore {
+        // Собираем описание видеодорожки с одним клипом.
+        TrackRestore {
+            // Номер дорожки из теста.
+            id: TrackId::from_value(track_id),
+            // Видеодорожка принимает видеоматериал.
+            kind: TrackKind::Video,
+            // Подпись дорожки.
+            name: name.to_string(),
+            // Дорожка видима.
+            visible: true,
+            // Правки разрешены.
+            locked: false,
+            // Звук дорожки включён.
+            muted: false,
+            // Один клип на дорожке.
+            clips: vec![clip_restore(clip_id, 1, start_secs, end_secs)],
+        }
+    }
+
+    // Готовим описание маркера: имя есть только там, где оно проверяется.
+    fn marker_restore(id: u64, at: Time) -> MarkerRestore {
+        // Собираем описание маркера без подписи.
+        MarkerRestore {
+            // Номер маркера приходит из файла.
+            id: MarkerId::from_value(id),
+            // Время маркера на общей линейке.
+            at,
+            // Подписи у маркера нет.
+            name: None,
         }
     }
 
@@ -353,6 +464,114 @@ mod tests {
             // Маркеров нет.
             markers: Vec::new(),
         }
+    }
+
+    // Проверяем, что метка связи не может занять номер объекта документа.
+    //
+    // Метки групп живут в том же пространстве номеров, что и объекты: иначе связь одного
+    // материала склеила бы посторонние клипы, чьи номера совпали с меткой.
+    #[test]
+    // Тест коллизии метки связи с номером объекта.
+    fn group_id_matching_an_object_id_is_rejected() {
+        // Описание с одним клипом.
+        let mut parts = minimal_restore();
+        // Метка связи повторяет номер клипа: так файл связал бы группу с чужим объектом.
+        parts.tracks[0].clips[0].link = Some(LinkGroupId::from_value(3));
+        // Сборка обязана отказать, назвав вид объекта и номер.
+        assert_eq!(
+            Project::restore(parts),
+            Err(RestoreError::DuplicateId {
+                kind: IdKind::LinkGroup,
+                value: 3,
+            })
+        );
+    }
+
+    // Проверяем, что два клипа одной группы делят одну метку без ошибки.
+    #[test]
+    // Тест повторной метки внутри группы.
+    fn one_group_may_repeat_its_label() {
+        // Описание со вторым клипом на второй дорожке.
+        let mut parts = minimal_restore();
+        // Вторая видеодорожка нужна второму клипу: связь соединяет разные дорожки.
+        parts.tracks.push(TrackRestore {
+            // Номер дорожки.
+            id: TrackId::from_value(4),
+            // Видеодорожка принимает видеоматериал.
+            kind: TrackKind::Video,
+            // Подпись дорожки.
+            name: "V2".to_string(),
+            // Дорожка видима.
+            visible: true,
+            // Правки разрешены.
+            locked: false,
+            // Звук дорожки включён.
+            muted: false,
+            // Один клип на дорожке.
+            clips: vec![clip_restore(5, 1, 6.0, 8.0)],
+        });
+        // Оба клипа получают одну метку группы: это и есть связь, а не ошибка файла.
+        parts.tracks[0].clips[0].link = Some(LinkGroupId::from_value(9));
+        parts.tracks[1].clips[0].link = Some(LinkGroupId::from_value(9));
+        // Документ собирается.
+        let project = Project::restore(parts).expect("описание должно собраться");
+        // Оба клипа видят друг друга участниками связи.
+        assert_eq!(
+            project.linked_partners(ClipId::from_value(3)),
+            vec![ClipId::from_value(5)]
+        );
+        // Нулевая метка связи отклоняется: ноль не был настоящим номером.
+        let mut zero = minimal_restore();
+        zero.tracks[0].clips[0].link = Some(LinkGroupId::from_value(0));
+        assert_eq!(
+            Project::restore(zero),
+            Err(RestoreError::ZeroId {
+                kind: IdKind::LinkGroup,
+            })
+        );
+    }
+
+    // Проверяем, что файл с двумя участниками одной группы на одной дорожке отклоняется.
+    //
+    // Такая связь разошлась бы с правилами магнита: клип попал бы и в хвост дорожки,
+    // и в шаги связанной пары сразу, а правка выполнялась бы дважды.
+    #[test]
+    // Тест связи внутри одной дорожки.
+    fn group_on_one_track_is_rejected() {
+        // Описание с тремя клипами: один на первой дорожке и два на второй.
+        let mut parts = minimal_restore();
+        // Вторая дорожка несёт двух участников группы.
+        parts.tracks.push(track_restore(4, "V2", 5, 6.0, 8.0));
+        // Второй клип второй дорожки встаёт следом за первым.
+        parts.tracks[1].clips.push(clip_restore(6, 1, 10.0, 12.0));
+        // Метку получают все три клипа: один на первой дорожке и два на второй.
+        parts.tracks[0].clips[0].link = Some(LinkGroupId::from_value(11));
+        parts.tracks[1].clips[0].link = Some(LinkGroupId::from_value(11));
+        parts.tracks[1].clips[1].link = Some(LinkGroupId::from_value(11));
+        // Повтор дорожки случается у второго клипа второй дорожки: проверка, помнящая
+        // только первую дорожку группы, сравнивала бы его с первой и пропустила бы повтор.
+        // Сборка обязана отказать той же причиной, что и команда связывания.
+        assert_eq!(
+            Project::restore(parts),
+            Err(RestoreError::ClipRejected(ClipOpError::LinkSameTrack))
+        );
+    }
+
+    // Проверяем, что группа из одного участника допустима.
+    //
+    // Одинокий участник остаётся после снятия связи или удаления второго клипа пары:
+    // это нормальное состояние документа, а не повреждение файла.
+    #[test]
+    // Тест одиночного участника связи.
+    fn single_member_group_is_allowed() {
+        // Описание с одним клипом, помеченным группой.
+        let mut parts = minimal_restore();
+        // Метка группы у единственного клипа.
+        parts.tracks[0].clips[0].link = Some(LinkGroupId::from_value(9));
+        // Документ собирается.
+        let project = Project::restore(parts).expect("описание должно собраться");
+        // Партнёров у клипа нет: связь ведёт себя как отсутствие связи.
+        assert!(project.linked_partners(ClipId::from_value(3)).is_empty());
     }
 
     // Проверяем, что полное описание собирается в документ.
@@ -546,15 +765,9 @@ mod tests {
         // Маркеры идут с разницей в один тик при 30 кадрах в секунду.
         parts.markers = vec![
             // Первый маркер в нуле.
-            MarkerRestore {
-                id: MarkerId::from_value(10),
-                at: Time::ZERO,
-            },
+            marker_restore(10, Time::ZERO),
             // Второй маркер на тик позже: это тот же кадр.
-            MarkerRestore {
-                id: MarkerId::from_value(11),
-                at: Time::from_ticks(1),
-            },
+            marker_restore(11, Time::from_ticks(1)),
         ];
         // Сборка обязана отказать.
         assert_eq!(
@@ -574,15 +787,9 @@ mod tests {
         // Поздний маркер записан первым.
         parts.markers = vec![
             // Маркер на пятой секунде.
-            MarkerRestore {
-                id: MarkerId::from_value(10),
-                at: Time::try_from_secs_f64(5.0).unwrap(),
-            },
+            marker_restore(10, Time::try_from_secs_f64(5.0).unwrap()),
             // Маркер на второй секунде.
-            MarkerRestore {
-                id: MarkerId::from_value(11),
-                at: Time::try_from_secs_f64(2.0).unwrap(),
-            },
+            marker_restore(11, Time::try_from_secs_f64(2.0).unwrap()),
         ];
         // Собираем документ.
         let project = Project::restore(parts).expect("описание должно собраться");

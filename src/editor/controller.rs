@@ -396,6 +396,30 @@ fn apply_one(
                 marker: removed.id(),
             })
             .map_err(CommandError::Marker),
+        // Подпись маркера: строка нормализуется владельцем документа.
+        EditorCommand::RenameMarker { marker, name } => document
+            .rename_marker(marker, &name)
+            .map(|outcome| edited(outcome, DocumentChange::MarkerRenamed { marker }))
+            .map_err(CommandError::Marker),
+        // Связь клипов: метку группы выдаёт владелец документа.
+        EditorCommand::LinkClips { clips } => document
+            .link_clips(&clips)
+            .map(|(group, outcome)| edited(outcome, DocumentChange::ClipsLinked { group }))
+            .map_err(CommandError::Clip),
+        // Снятие связи: клипы становятся независимыми.
+        EditorCommand::UnlinkClips { clips } => document
+            .unlink_clips(&clips)
+            .map(|outcome| {
+                // Описание помнит, с каких клипов снята связь.
+                edited(
+                    outcome,
+                    DocumentChange::ClipsUnlinked {
+                        // Клипы в том порядке, в котором их просили отвязать.
+                        clips: clips.clone(),
+                    },
+                )
+            })
+            .map_err(CommandError::Clip),
     }
 }
 

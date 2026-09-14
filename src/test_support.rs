@@ -271,6 +271,8 @@ pub(crate) fn project_with_asset_path(
                 speed: Speed::NORMAL,
                 // Свойства клипа по умолчанию.
                 style: Default::default(),
+                // Клип ни с чем не связан.
+                link: None,
             }],
         }],
         // Маркеров нет.

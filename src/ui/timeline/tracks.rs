@@ -21,7 +21,7 @@ use crate::state::UiState;
 use crate::timeline::layout::TimelineFrame;
 use crate::timeline::view::TimelineView;
 use crate::ui::timeline::clips::{self, ClipsContext};
-use crate::ui::timeline::gesture;
+use crate::ui::timeline::gesture::{self, EditModes};
 use crate::ui::timeline::rows::TrackRows;
 use crate::ui::timeline::toolbar::report_control_accessibility;
 use crate::widgets::control::{Availability, ControlState, Selection};
@@ -61,6 +61,8 @@ pub fn show(
     config: &AppConfig,
     // Документ проекта: только чтение.
     document: &Project,
+    // Режимы монтажа кадра: прилипание, магнит и связь клипов.
+    modes: EditModes,
 ) -> Vec<EditorAction> {
     // Действия кадра: дорожки собирают их, а применяет владелец документа.
     let mut actions: Vec<EditorAction> = Vec::new();
@@ -98,6 +100,8 @@ pub fn show(
                         config,
                         // Документ проекта: только чтение.
                         document,
+                        // Режимы монтажа: прилипание, магнит и связь действуют на жест.
+                        modes,
                     };
                     // Фон под дорожками принимает ввод рамки выделения.
                     marquee_background(content, ctx, state, &mut input);

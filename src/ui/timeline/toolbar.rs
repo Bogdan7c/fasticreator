@@ -8,11 +8,16 @@ use eframe::egui::{Rect, Response, Sense, Ui, Vec2, WidgetInfo, WidgetType};
 
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
+use crate::model::project::Project;
 use crate::model::time::{Time, TimeSpan};
 use crate::state::UiState;
 use crate::state::timeline::TimelineTool;
 use crate::timeline::view::{MAX_PIXELS_PER_SECOND, MIN_PIXELS_PER_SECOND, TimelineView};
 use crate::ui::timeline::TimelineAction;
+// Импортируем планирование удаления и его итог: последствия считает модель.
+use crate::ui::timeline::delete::DeleteOutcome;
+// Импортируем режимы монтажа: магнит и связь приходят из панели.
+use crate::ui::timeline::gesture::EditModes;
 use crate::widgets::chrome::track_slider;
 use crate::widgets::control::{
     Availability, ControlState, ControlStyle, Selection, accessible_label, allocate_control,
@@ -51,6 +56,10 @@ pub struct ToolbarFrame {
     pub history: HistoryButtons,
     // Пауза при скраббинге: её показывает и меняет переключатель режимов.
     pub pause_on_scrub: bool,
+    // Действует ли магнит главной дорожки: от этого зависит удаление клипа.
+    pub magnet: bool,
+    // Действует ли связь клипов: от этого зависит состав удаляемой пары.
+    pub linked: bool,
 }
 
 /// Выбираем якорь зума: плейхед, если он виден, иначе середина видимой части.
@@ -77,6 +86,10 @@ pub fn show(
     frame: ToolbarFrame,
     // Конфиг с размерами и цветами.
     config: &AppConfig,
+    // Документ проекта: по нему считаются последствия удаления.
+    document: &Project,
+    // Планирование удаления: последствия считает слой, который знает про документ и режимы.
+    delete_plan: DeletePlanner,
 ) -> Vec<TimelineAction> {
     // Намерения кадра: тулбар собирает их, а применяет слой приложения по владельцу.
     let mut actions: Vec<TimelineAction> = Vec::new();
@@ -96,7 +109,15 @@ pub fn show(
             // Слева идёт инструмент выбора и история правок.
             row.spacing_mut().item_spacing.x = 2.0;
             row.add_space(6.0);
-            show_tools(row, state, frame.history, config, &mut actions);
+            show_tools(
+                row,
+                state,
+                frame,
+                config,
+                document,
+                delete_plan,
+                &mut actions,
+            );
             // Справа идут зум, вписывание и переключатели режимов.
             right.spacing_mut().item_spacing.x = 2.0;
             right.add_space(8.0);
@@ -110,12 +131,23 @@ pub fn show(
 
 // Рисуем инструменты монтажа: выбор, история, разрез, удаление и маркер.
 fn show_tools(
+    // Строка прокручиваемых инструментов.
     row: &mut Ui,
+    // Состояние интерфейса: инструмент, выделение и маркер.
     state: &mut UiState,
-    history: HistoryButtons,
+    // Данные кадра: доступность кнопок истории и режимы монтажа.
+    frame: ToolbarFrame,
+    // Конфиг с размерами и цветами.
     config: &AppConfig,
+    // Документ проекта: по нему считаются последствия удаления.
+    document: &Project,
+    // Планирование удаления: последствия считает модель, а не кнопка.
+    delete_plan: DeletePlanner,
+    // Намерения кадра.
     actions: &mut Vec<TimelineAction>,
 ) {
+    // Доступность истории приходит из контроллера: панель её не считает.
+    let history = frame.history;
     // Инструмент выбора: обычный режим таймлайна.
     if toolbar_button(
         row,
@@ -188,7 +220,7 @@ fn show_tools(
         Availability::enabled(),
         config,
     ) {
-        request_delete_selected_clip(state, actions);
+        request_delete_selected_clip(state, frame, document, delete_plan, actions);
     }
     // Маркер в позиции плейхеда.
     if toolbar_button(
@@ -206,6 +238,19 @@ fn show_tools(
                 at: state.player.playhead,
             },
         )));
+    }
+    // Удаление выбранного маркера: кнопка объясняет, почему недоступна.
+    let remove_availability = marker_remove_availability(state);
+    if toolbar_button(
+        row,
+        TimelineIconKind::Delete,
+        crate::ui::notices::DELETE_MARKER_TOOLTIP,
+        Selection::Normal,
+        remove_availability,
+        config,
+    ) {
+        // Удаляем ровно выбранный маркер: командой документа, как и остальные правки.
+        request_delete_selected_marker(state, actions);
     }
     // Кнопки, у которых пока нет исполнителя: они остаются видимыми, но молчат.
     let _ = toolbar_button(
@@ -346,17 +391,18 @@ fn show_modes(
     // Намерения кадра.
     actions: &mut Vec<TimelineAction>,
 ) {
-    // Ось предпросмотра.
-    if toolbar_button(
+    // Ось предпросмотра: исполнителя пока нет, поэтому кнопка честно выключена.
+    //
+    // Переключатель без действия — обман: пользователь нажал бы и ничего не увидел. Поэтому
+    // кнопка недоступна и объясняет причину, а флаг состояния остаётся для шага 14.
+    let _ = toolbar_button(
         right,
         TimelineIconKind::PreviewAxis,
         "Preview axis",
         Selection::of(state.timeline.preview_axis),
-        Availability::enabled(),
+        preview_axis_availability(),
         config,
-    ) {
-        state.timeline.toggle_preview_axis();
-    }
+    );
     // Связь дорожек.
     if toolbar_button(
         right,
@@ -415,18 +461,99 @@ fn show_modes(
     );
 }
 
+// Считаем доступность кнопки оси предпросмотра.
+//
+// Ось — часть оверлеев холста, и исполнитель появится на шаге 14. Пока его нет, кнопка обязана
+// быть недоступной: работающая на вид кнопка без действия обманывает пользователя.
+fn preview_axis_availability() -> Availability {
+    // Недоступность с причиной: она видна в подсказке и в доступном имени.
+    Availability::disabled(crate::ui::notices::PREVIEW_AXIS_UNAVAILABLE)
+}
+
+// Считаем доступность кнопки удаления маркера.
+//
+// Пустое выделение — это причина, а не молчание кнопки: пользователь должен понимать,
+// почему удалять нечего.
+fn marker_remove_availability(state: &UiState) -> Availability {
+    // Разбираем выбор маркера.
+    match state.marker.selected() {
+        // Маркер выбран: кнопка работает.
+        Some(_) => Availability::enabled(),
+        // Ничего не выбрано: кнопка объясняет причину.
+        None => Availability::disabled(crate::ui::notices::MARKER_REMOVE_EMPTY_REASON),
+    }
+}
+
+// Просим удалить выбранный маркер одной командой.
+fn request_delete_selected_marker(state: &mut UiState, actions: &mut Vec<TimelineAction>) {
+    // Без выбора нет цели удаления: объясняем отказ вместо тихого no-op.
+    let Some(marker) = state.marker.selected() else {
+        // Причина та же, что у недоступной кнопки.
+        state.notify(crate::ui::notices::MARKER_REMOVE_EMPTY_REASON);
+        return;
+    };
+    // Отправляем команду удаления по устойчивому идентификатору.
+    actions.push(TimelineAction::Document(EditorAction::Command(
+        EditorCommand::DeleteMarker {
+            // Маркер, который удаляют.
+            marker,
+        },
+    )));
+    // Поле имени закрывается вместе с маркером.
+    state.marker.close_editor();
+}
+
+// Планирование удаления клипа: последствия считает модель по документу.
+//
+// Функция приходит параметром, а не вызывается здесь напрямую: тулбар не должен уметь
+// планировать правки сам, иначе правила магнита и связи разъехались бы с моделью.
+pub type DeletePlanner = fn(&Project, crate::model::ids::ClipId, EditModes) -> DeleteOutcome;
+
 // Просим удалить выбранный клип одной командой.
 // Панель не меняет проект: она отправляет намерение, а решает владелец документа.
-fn request_delete_selected_clip(state: &mut UiState, actions: &mut Vec<TimelineAction>) {
+fn request_delete_selected_clip(
+    // Состояние интерфейса: выделение и объяснение отказа.
+    state: &mut UiState,
+    // Данные кадра: режимы монтажа.
+    frame: ToolbarFrame,
+    // Документ проекта: по нему считаются последствия удаления.
+    document: &Project,
+    // Планирование удаления: его считает модель.
+    delete_plan: DeletePlanner,
+    // Намерения кадра.
+    actions: &mut Vec<TimelineAction>,
+) {
     // Без выбора нет цели удаления, поэтому объясняем отказ вместо тихого no-op.
     let Some(clip_id) = state.primary_clip() else {
         state.notify("Select a clip before deleting it.");
         return;
     };
-    // Отправляем команду удаления по устойчивому идентификатору.
-    actions.push(TimelineAction::Document(EditorAction::Command(
-        EditorCommand::DeleteClip { clip: clip_id },
-    )));
+    // Считаем последствия удаления: хвост магнита и связанная пара.
+    let outcome = delete_plan(
+        document,
+        clip_id,
+        EditModes {
+            // Прилипание на удаление не влияет.
+            snapping: false,
+            // Магнит главной дорожки решает, поедет ли хвост дорожки.
+            magnet: frame.magnet,
+            // Связь клипов: пара уходит вместе с клипом.
+            linked: frame.linked,
+            // Порог прилипания не участвует.
+            snap_threshold_px: 0.0,
+        },
+    );
+    // Разбираем итог планирования.
+    match (outcome.refusal, outcome.blocked) {
+        // Причина модели называет себя сама.
+        (Some(error), _) => state.notify(crate::ui::notices::command_error_text(
+            &crate::editor::CommandError::Clip(error),
+        )),
+        // Место помешало: объясняем словами про конфликт.
+        (None, true) => state.notify(crate::ui::notices::LINKED_EDIT_BLOCKED),
+        // Удаление посчитано: отправляем команды.
+        (None, false) => actions.extend(outcome.actions),
+    }
 }
 
 // Рисуем квадратную кнопку тулбара с рисованной иконкой.
@@ -564,6 +691,9 @@ mod tests {
             history: HistoryButtons { undo, redo: undo },
             // Пауза при скраббинге включена: переключатель режимов показывает это состояние.
             pause_on_scrub: true,
+            // Магнит и связь выключены: тесты тулбара проверяют кнопки, а не план удаления.
+            magnet: false,
+            linked: false,
         };
         // Контекст один на все кадры: фокус и нажатия живут в нём.
         let context = Context::default();
@@ -587,13 +717,40 @@ mod tests {
                 // Тулбар занимает полосу своей высоты: кнопки выровнены по её центру.
                 let size = Vec2::new(FRAME_SIZE.x, config.layout.timeline_toolbar_height);
                 // Показываем тулбар с заданной доступностью кнопки истории.
-                collected.extend(show(&mut toolbar, size, &mut state, frame, &config));
+                // Планирование удаления не участвует: тесты проверяют кнопки и доступность.
+                collected.extend(show(
+                    &mut toolbar,
+                    size,
+                    &mut state,
+                    frame,
+                    &config,
+                    &project,
+                    crate::ui::timeline::delete::delete_clip,
+                ));
             });
             // Текстуры в тесте не рисуются, но egui требует их подтверждения.
             output.textures_delta.clear();
         }
         // Отдаём собранные действия вызывающему коду.
         collected
+    }
+
+    // Проверяем, что кнопка оси предпросмотра честно выключена и называет причину.
+    //
+    // Исполнителя у оси пока нет: переключатель без действия выглядел бы рабочим и обманывал бы.
+    #[test]
+    fn preview_axis_is_disabled_with_a_reason() {
+        // Доступность кнопки оси считается её владельцем.
+        let availability = preview_axis_availability();
+        // Кнопка выключена и объясняет, когда оживёт.
+        assert!(
+            !availability.is_enabled(),
+            "кнопка оси предпросмотра осталась доступной"
+        );
+        assert_eq!(
+            availability.reason(),
+            Some(crate::ui::notices::PREVIEW_AXIS_UNAVAILABLE)
+        );
     }
 
     // Проверяем, что клик по недоступной кнопке отмены не доходит до панели.

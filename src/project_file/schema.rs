@@ -152,6 +152,12 @@ pub struct ClipFile {
     pub speed: RationalFile,
     // Свойства клипа из инспектора.
     pub style: StyleFile,
+    // Метка связи с другими экземплярами того же материала.
+    //
+    // Поле добавлено после версии 1: старый файл его не знает, и это нормально —
+    // отсутствующее поле означает «клип ни с чем не связан».
+    #[serde(default)]
+    pub link: Option<u64>,
 }
 
 // Содержимое клипа в файле: размеченное объединение по полю `kind`.
@@ -236,12 +242,15 @@ pub enum AnimationFile {
 }
 
 // Маркер линейки в файле.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MarkerFile {
     // Устойчивый идентификатор маркера.
     pub id: u64,
     // Время маркера на общей линейке в тиках.
     pub at_ticks: i64,
+    // Подпись маркера: поле добавлено после версии 1, отсутствие означает «без подписи».
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 // Описание документа в файле.

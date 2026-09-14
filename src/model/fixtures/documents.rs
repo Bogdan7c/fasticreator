@@ -2,7 +2,7 @@
 //! Файл держит только настройки проекта, дорожки и клипы: без egui и без карточек библиотеки.
 
 // Импортируем устойчивые идентификаторы: сценарий адресует объекты значениями, а не позициями.
-use crate::model::ids::{MediaId, TrackId};
+use crate::model::ids::{ClipId, MediaId, TrackId};
 // Импортируем вид содержимого источника.
 use crate::model::media::MediaKind;
 // Импортируем типы документа: описание клипа, проект, скорость и вид дорожки.
@@ -86,7 +86,7 @@ fn add_media_clip(
     start_secs: f64,
     // Длительность клипа в секундах.
     duration_secs: f64,
-) {
+) -> ClipId {
     // Материал берётся с начала источника: наборы не режут файлы.
     let spec = ClipSpec::media(
         // Подпись клипа.
@@ -103,7 +103,7 @@ fn add_media_clip(
     // Отказ означает ошибку набора данных: набор обязан грузиться тестом.
     project
         .add_clip(track, spec)
-        .expect("медиаклип сценария собран неверно");
+        .expect("медиаклип сценария собран неверно")
 }
 
 // Ставим на дорожку текстовый клип без медиаисточника.
@@ -401,7 +401,7 @@ pub(super) fn mixed_media_project() -> Project {
         MIXED_VIDEO_SECS,
     );
     // Ролик занимает весь проект.
-    add_media_clip(
+    let interview_clip = add_media_clip(
         &mut project,
         video,
         interview,
@@ -419,7 +419,7 @@ pub(super) fn mixed_media_project() -> Project {
         MIXED_VIDEO_SECS,
     );
     // Голос идёт вместе с роликом.
-    add_media_clip(
+    let voice_clip = add_media_clip(
         &mut project,
         voice,
         voice_source,
@@ -427,6 +427,11 @@ pub(super) fn mixed_media_project() -> Project {
         0.0,
         MIXED_VIDEO_SECS,
     );
+    // Ролик и его голос — один материал в двух экземплярах: набор связывает их явно.
+    // Соседство на таймлайне связью не является, поэтому связь ставит отдельная команда.
+    project
+        .link_clips(&[interview_clip, voice_clip])
+        .expect("пара видео и звука связывается верно");
     // Вторая звуковая дорожка несёт музыку.
     let music = project.add_track(TrackKind::Audio, "A2");
     // Источник музыки длится столько же, сколько ролик.
