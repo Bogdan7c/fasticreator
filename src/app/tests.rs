@@ -358,6 +358,171 @@ fn toolbar_click_changes_document_through_controller() {
     assert_eq!(app.document().markers().len(), 1);
 }
 
+// Проверяем путь клика по дорожкам целиком: клик по плашке выделяет клип по идентификатору,
+// а клик по линейке двигает плейхед. Это сквозная проверка того, что действия дорожек
+// доходят до слоя приложения, а не теряются внутри панели.
+#[test]
+fn timeline_clicks_reach_the_document_and_the_playhead() {
+    // Открываем приложение с эталонным набором данных: длинный клип во всю ширину панели.
+    let mut app = EditorApp::for_tests(AppConfig::default());
+    // Берём клип видеодорожки и клип аудиодорожки по устойчивым идентификаторам.
+    let video_clip = app.document().tracks()[2].clips()[0].id();
+    let audio_clip = app.document().tracks()[3].clips()[0].id();
+    // Контекст один на все кадры: состояние нажатия и геометрия панелей живут в нём.
+    let context = Context::default();
+    // Первый кадр раскладывает панели: по его фигурам считаются точки кликов.
+    let shapes = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0)).shapes;
+    // Плашка видеоклипа и плашка аудиоклипа: их заливки заданы темой.
+    let video_chip = clip_chip_center(&shapes, app.config.theme.clip_video)
+        .expect("кадр нарисовал плашку видеоклипа");
+    let audio_chip = clip_chip_center(&shapes, app.config.theme.clip_audio)
+        .expect("кадр нарисовал плашку аудиоклипа");
+    // Клик по плашке видеоклипа выделяет его по идентификатору.
+    run_headless_click(&context, &mut app, video_chip);
+    assert_eq!(app.state.selected_clip, Some(video_clip));
+    // Документ от выделения не меняется: выделение не содержимое файла проекта.
+    assert!(app.document().clip(video_clip).is_some());
+    // Клик по плашке аудиоклипа переводит выделение на него.
+    run_headless_click(&context, &mut app, audio_chip);
+    assert_eq!(app.state.selected_clip, Some(audio_clip));
+    // Клик по линейке переводит плейхед: точку берём в середине полосы времени.
+    let ruler = ruler_band(&shapes, &app.config).expect("кадр нарисовал линейку");
+    let ruler_click = Pos2::new(ruler.0 + (ruler.1 - ruler.0) * 0.5, ruler.2);
+    run_headless_click(&context, &mut app, ruler_click);
+    // Плейхед встал в середину проекта: время считает та же геометрия, что и для клипов.
+    let playhead = app.state.player.playhead;
+    let duration = app.document().content_duration();
+    // Допуск один процент длительности: клик считается по пикселям панели.
+    let half = duration.ticks() / 2;
+    let tolerance = (duration.ticks() / 100).max(1);
+    assert!(
+        (playhead.ticks() - half).abs() <= tolerance,
+        "плейхед встал на {playhead:?} вместо середины проекта"
+    );
+    // Клики по дорожкам не меняют сам документ: они меняют только выделение и плейхед.
+    assert!(app.document().clip(video_clip).is_some());
+    assert!(app.document().clip(audio_clip).is_some());
+}
+
+// Ищем центр плашки клипа по цвету её заливки: та же заливка отличает клип от фона дорожки.
+fn clip_chip_center(
+    // Фигуры кадра.
+    shapes: &[eframe::egui::epaint::ClippedShape],
+    // Цвет заливки искомой плашки.
+    fill: eframe::egui::Color32,
+) -> Option<Pos2> {
+    // Собираем прямоугольники плашек нужного цвета.
+    let mut found = Vec::new();
+    for clipped in shapes {
+        collect_filled_rects(&clipped.shape, fill, &mut found);
+    }
+    // Берём самую широкую плашку: у длинного клипа она одна на дорожке.
+    found
+        .into_iter()
+        .max_by(|left, right| left.width().total_cmp(&right.width()))
+        // Центр плашки — точка клика.
+        .map(|rect| rect.center())
+}
+
+// Рекурсивно собираем прямоугольники заданной заливки.
+fn collect_filled_rects(shape: &Shape, fill: eframe::egui::Color32, out: &mut Vec<Rect>) {
+    match shape {
+        // Заливка узнаётся по цвету темы.
+        Shape::Rect(rect) if rect.fill == fill => out.push(rect.rect),
+        // Вложенные списки фигур обходим по порядку.
+        Shape::Vec(shapes) => {
+            for nested in shapes {
+                collect_filled_rects(nested, fill, out);
+            }
+        }
+        // Остальные фигуры плашками не являются.
+        _ => {}
+    }
+}
+
+// Риска линейки: координата по горизонтали и вертикальные границы.
+type TickShape = (f32, f32, f32);
+
+// Отдаём горизонтальные границы полосы линейки и её середину по вертикали.
+//
+// Риски линейки узнаются не только по цвету, но и по общей нижней границе: они стоят
+// в один ряд, а отрезки того же цвета в других панелях общего ряда не образуют.
+fn ruler_band(
+    shapes: &[eframe::egui::epaint::ClippedShape],
+    config: &AppConfig,
+) -> Option<(f32, f32, f32)> {
+    // Риски всех панелей: вертикальные отрезки цвета риски.
+    let mut ticks = Vec::new();
+    for clipped in shapes {
+        collect_tick_shapes(&clipped.shape, config, &mut ticks);
+    }
+    // Группируем отрезки по общей нижней границе: риски линейки делят один низ.
+    let mut bands: Vec<(f32, Vec<TickShape>)> = Vec::new();
+    for tick in ticks {
+        // Ищем полосу с тем же низом в пределах полутора точек.
+        match bands
+            .iter_mut()
+            .find(|(bottom, _)| (bottom - tick.2).abs() < 1.5)
+        {
+            // Полоса нашлась: добавляем отрезок к ней.
+            Some((_, group)) => group.push(tick),
+            // Полосы нет: заводим новую.
+            None => bands.push((tick.2, vec![tick])),
+        }
+    }
+    // Полосой линейки считаем самую широкую группу: она идёт через всю панель.
+    let widest = bands
+        .into_iter()
+        .map(|(_, group)| group)
+        .max_by(|left, right| left.len().cmp(&right.len()))?;
+    // Горизонтальные границы берём по крайним рискам полосы.
+    let left = widest
+        .iter()
+        .map(|tick| tick.0)
+        .fold(f32::INFINITY, f32::min);
+    let right = widest
+        .iter()
+        .map(|tick| tick.0)
+        .fold(f32::NEG_INFINITY, f32::max);
+    // Верх полосы: по нему считается середина по вертикали.
+    let top = widest
+        .iter()
+        .map(|tick| tick.1)
+        .fold(f32::INFINITY, f32::min);
+    let bottom = widest
+        .iter()
+        .map(|tick| tick.2)
+        .fold(f32::NEG_INFINITY, f32::max);
+    // Вертикаль клика: середина полосы линейки.
+    Some((left, right, (top + bottom) / 2.0))
+}
+
+// Рекурсивно собираем риски линейки: координата и вертикальные границы.
+fn collect_tick_shapes(shape: &Shape, config: &AppConfig, out: &mut Vec<(f32, f32, f32)>) {
+    match shape {
+        // Риска линейки — вертикальный отрезок цвета риски.
+        Shape::LineSegment { points, stroke }
+            if (stroke.color == config.theme.text_secondary
+                || stroke.color == config.theme.card_bg)
+                && (points[0].x - points[1].x).abs() < 0.01 =>
+        {
+            out.push((
+                points[0].x,
+                points[0].y.min(points[1].y),
+                points[0].y.max(points[1].y),
+            ));
+        }
+        // Вложенные списки фигур обходим по порядку.
+        Shape::Vec(shapes) => {
+            for nested in shapes {
+                collect_tick_shapes(nested, config, out);
+            }
+        }
+        // Остальные фигуры рисками не являются.
+        _ => {}
+    }
+}
+
 // Проверяем путь отмены и повтора целиком: кнопки тулбара возвращают и повторяют удаление.
 #[test]
 fn history_buttons_restore_and_delete_the_clip_again() {

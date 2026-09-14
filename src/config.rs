@@ -149,6 +149,8 @@ pub struct LayoutConfig {
     pub icon_rail_width: f32,
     // Высота строки тулбара над дорожками таймлайна.
     pub timeline_toolbar_height: f32,
+    // Высота полосы горизонтальной прокрутки таймлайна.
+    pub timeline_scrollbar_height: f32,
     // Высота линейки времени с метками.
     pub ruler_height: f32,
     // Высота обычной дорожки видео и аудио.
@@ -156,6 +158,8 @@ pub struct LayoutConfig {
     // Высота узкой дорожки текста и эффектов.
     pub narrow_track_height: f32,
     // Ширина колонки заголовков дорожек слева.
+    // Колонка обязана вмещать ряд мини-кнопок заголовка: значок типа, замок, глаз,
+    // громкость (у звуковых дорожек) и дополнительные действия.
     pub track_header_width: f32,
     // Минимальный размер окна, чтобы панели не схлопывались.
     pub min_window_size: Vec2,
@@ -187,10 +191,12 @@ impl Default for LayoutConfig {
             right_width: 320.0,
             icon_rail_width: 92.0,
             timeline_toolbar_height: 36.0,
+            // Полоса прокрутки тонкая: она не должна отнимать место у дорожек.
+            timeline_scrollbar_height: 12.0,
             ruler_height: 22.0,
             track_height: 52.0,
             narrow_track_height: 24.0,
-            track_header_width: 56.0,
+            track_header_width: 112.0,
             // Минимум совпадает с суммой стартовых панелей и центра, иначе макет развалится.
             min_window_size: Vec2::new(1200.0, 640.0),
             // Левая панель может стать заметно уже стартовой, но не превратиться в полоску.

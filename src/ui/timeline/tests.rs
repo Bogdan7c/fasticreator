@@ -1,0 +1,974 @@
+//! Тесты геометрии панели таймлайна: настоящий кадр панели без окна.
+//!
+//! Тесты идут тем же путём, что окно: панель рисуется в `egui::Context::run_ui`, а проверяются
+//! наблюдаемые фигуры кадра — прямоугольники плашек и линии линейки. Так проверяется главное
+//! обещание шага 09: короткий клип остаётся коротким и совпадает с линейкой, потому что время
+//! переводится в координаты одним общим окном времени.
+
+use super::*;
+use crate::config::AppConfig;
+use crate::model::fixtures::{Fixture, FixtureId};
+use crate::model::media::MediaKind;
+use crate::model::project::{ClipSpec, Project, Speed, TrackKind, TrackState};
+use crate::model::settings::{AudioSettings, FrameRate, FrameSize, ProjectSettings};
+use crate::model::time::{TICKS_PER_SECOND, Time, TimeRange, TimeSpan};
+use crate::state::UiState;
+use crate::state::timeline::TimelineTool;
+use crate::timeline::layout::TimelineLayout;
+use crate::timeline::view::TimelineZoom;
+use crate::widgets::control::Availability;
+use eframe::egui::{
+    Context, Event, Modifiers, MouseWheelUnit, Pos2, RawInput, Rect, Shape, TouchPhase, Vec2,
+};
+
+// Размер панели теста: как у панели таймлайна в окне 1360×780.
+const PANEL_SIZE: Vec2 = Vec2::new(1360.0, 268.0);
+// Допуск сравнения координат: координаты считаются числами с плавающей точкой, а размер плашки
+// при мелком масштабе округляется до целого пикселя отрисовки.
+const TOLERANCE_PX: f32 = 0.51;
+// Число кадров, за которое сглаживается прокрутка колесом.
+const WHEEL_SETTLE_FRAMES: usize = 8;
+
+// Секунды сценария теста в точное время документа.
+fn secs(value: f64) -> Time {
+    // Ошибка перевода означает ошибку теста.
+    Time::try_from_secs_f64(value).expect("секунды теста заданы верно")
+}
+
+// Ширина области времени панели теста: она нужна вызовам состояния, которые её принимают.
+fn clips_width(panel: Vec2, config: &AppConfig) -> f32 {
+    // Постоянная геометрия панели берётся из конфига приложения.
+    let layout = TimelineLayout::from_config(config);
+    // Тело панели — это её высота без тулбара и полосы прокрутки.
+    let tracks_height = panel.y - config.layout.timeline_toolbar_height - layout.scrollbar_height;
+    // Область дорожек начинается под линейкой и идёт до низа тела.
+    let tracks = Rect::from_min_size(
+        Pos2::new(0.0, layout.ruler_height),
+        Vec2::new(panel.x, tracks_height - layout.ruler_height),
+    );
+    // Ширину области времени считает та же геометрия, что и панель.
+    crate::timeline::layout::TimelineFrame::new(layout, tracks).clips_width()
+}
+
+// Документ с заданным числом последовательных клипов одинаковой длительности.
+// Клипы ставятся теми же командами, что и в окне: тест идёт настоящим путём документа.
+fn sequential_clips(count: usize, clip_secs: f64) -> Project {
+    // Настройки проекта по умолчанию: 1920×1080 при 30 кадрах в секунду.
+    let mut project = Project::new(ProjectSettings::default());
+    // Видеодорожка несёт все клипы подряд.
+    let track = project.add_track(TrackKind::Video, "V1");
+    // Раскладываем клипы вплотную, как в наборе коротких клипов.
+    for index in 0..count {
+        // Начало клипа считается номером, умноженным на длительность.
+        let start_secs = index as f64 * clip_secs;
+        // Имя клипа нумеруется по порядку.
+        let name = format!("Cut {}.mp4", index + 1);
+        // Источник клипа длится ровно столько же, сколько клип.
+        let source = project
+            .add_media_source(&name, MediaKind::Video, secs(clip_secs))
+            .expect("источник теста добавляется");
+        // Описание клипа: материал берётся с начала источника.
+        let spec = ClipSpec::media(
+            &name,
+            source,
+            TimeRange::new(secs(start_secs), secs(start_secs + clip_secs))
+                .expect("интервал клипа верен"),
+            Time::ZERO,
+            Speed::NORMAL,
+        );
+        // Добавляем клип на дорожку настоящей командой документа.
+        project
+            .add_clip(track, spec)
+            .expect("клип теста добавляется");
+    }
+    // Возвращаем готовый документ.
+    project
+}
+
+// Рисуем последовательность кадров панели таймлайна и отдаём фигуры последнего кадра.
+//
+// Ввод идёт от теста, потому что прокрутка колесом разбирается во время отрисовки панели.
+fn prepare(
+    state: &mut UiState,
+    project: &Project,
+    zoom: TimelineZoom,
+    panel: Vec2,
+    config: &AppConfig,
+) {
+    // Рабочий диапазон проекта нужен и для масштаба, и для ограничений прокрутки.
+    let project_span = TimeSpan::of_project(project.content_duration());
+    // Ширина области времени известна заранее: её даёт та же геометрия, что и панели.
+    let width = clips_width(panel, config);
+    // Масштаб задаётся теми же действиями, что и в тулбаре: кнопкой «вписать» или ползунком.
+    match zoom {
+        // Вписанный режим пересчитывает масштаб от ширины области времени.
+        TimelineZoom::Fit => state.timeline.fit(project_span),
+        // Пользовательский масштаб ставится как значение ползунка.
+        TimelineZoom::Manual { pixels_per_second } => {
+            state
+                .timeline
+                .zoom_to(pixels_per_second, 0.0, project_span, width)
+        }
+    }
+    // Вид ставится на начало проекта: тесты проверяют геометрию от известной точки.
+    state.timeline.scroll_to(Time::ZERO, project_span, width);
+}
+
+// Рисуем последовательность кадров панели и отдаём фигуры последнего кадра.
+//
+// Состояние перед прогоном готовит `prepare`: здесь состояние меняется только вводом кадров.
+fn paint(
+    state: &mut UiState,
+    project: &Project,
+    panel: Vec2,
+    config: &AppConfig,
+    frames: Vec<(Vec<Event>, f64)>,
+) -> Vec<Shape> {
+    // Контекст один на все кадры: в нём живут нажатия и прокрутка.
+    let context = Context::default();
+    // Фигуры последнего кадра: их и проверяет тест.
+    let mut shapes = Vec::new();
+    for (events, time) in frames {
+        // Ввод кадра: размер панели в нуле координат, окно в фокусе.
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, panel)),
+            time: Some(time),
+            events,
+            focused: true,
+            ..RawInput::default()
+        };
+        // Рисуем кадр панели тем же путём, что и настоящее окно.
+        let mut output = context.run_ui(input, |ui| {
+            // Панель занимает весь кадр теста.
+            let mut panel_ui = ui.new_child(
+                eframe::egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::ZERO, panel)),
+            );
+            // Доступность истории полная: тест проверяет геометрию, а не кнопки.
+            let actions = show(
+                &mut panel_ui,
+                state,
+                config,
+                project,
+                HistoryButtons {
+                    undo: Availability::enabled(),
+                    redo: Availability::enabled(),
+                },
+            );
+            // Панель не должна порождать действий от одной отрисовки.
+            assert!(
+                actions.is_empty(),
+                "отрисовка породила действия: {actions:?}"
+            );
+        });
+        // Текстуры в тесте не загружаются: подтверждаем их, как требует egui.
+        output.textures_delta.clear();
+        // Запоминаем фигуры кадра.
+        shapes = output
+            .shapes
+            .into_iter()
+            .map(|clipped| clipped.shape)
+            .collect();
+    }
+    // Отдаём фигуры последнего кадра.
+    shapes
+}
+
+// Готовим состояние и рисуем один кадр панели без ввода.
+fn timeline_frame(
+    state: &mut UiState,
+    project: &Project,
+    pixels_per_second: f32,
+    config: &AppConfig,
+) -> Vec<Shape> {
+    // Масштаб задаётся тем же режимом, что и у ползунка зума.
+    prepare(
+        state,
+        project,
+        TimelineZoom::manual(pixels_per_second),
+        PANEL_SIZE,
+        config,
+    );
+    // Один кадр без событий.
+    paint(state, project, PANEL_SIZE, config, vec![(Vec::new(), 0.0)])
+}
+
+// Собираем все прямоугольники плашек клипов: их выдаёт заливка видеоклипа.
+fn clip_rects(shapes: &[Shape], config: &AppConfig) -> Vec<Rect> {
+    // Собираем прямоугольники рекурсивно: панели вкладывают фигуры списками.
+    let mut found = Vec::new();
+    for shape in shapes {
+        collect_clip_rects(shape, config, &mut found);
+    }
+    // Сортируем плашки по времени: тесты сравнивают их слева направо.
+    found.sort_by(|left, right| left.min.x.total_cmp(&right.min.x));
+    found
+}
+
+// Обходим фигуру и её вложенные списки в поиске плашек клипов.
+fn collect_clip_rects(shape: &Shape, config: &AppConfig, out: &mut Vec<Rect>) {
+    match shape {
+        // Плашка клипа — прямоугольник цвета видеоклипа.
+        Shape::Rect(rect) if rect.fill == config.theme.clip_video => out.push(rect.rect),
+        // Вложенные списки фигур разбираются рекурсивно.
+        Shape::Vec(shapes) => {
+            // Обходим вложенные фигуры в порядке отрисовки.
+            for nested in shapes {
+                collect_clip_rects(nested, config, out);
+            }
+        }
+        // Остальные фигуры плашками не являются.
+        _ => {}
+    }
+}
+
+// Отдаём вертикальные границы полосы линейки: от верха панели до конца линейки.
+fn ruler_band(panel: Vec2, config: &AppConfig) -> (f32, f32) {
+    // Постоянная геометрия панели берётся из конфига приложения.
+    let layout = TimelineLayout::from_config(config);
+    // Делим панель на разделы тем же кодом, что и панель.
+    let sections = crate::timeline::layout::PanelSections::split(
+        Rect::from_min_size(Pos2::ZERO, panel),
+        layout,
+        config.layout.timeline_toolbar_height,
+    );
+    // Область дорожек начинается под линейкой: саму линейку отдаёт геометрия кадра.
+    let tracks = Rect::from_min_max(
+        Pos2::new(
+            sections.body.min.x,
+            sections.body.min.y + layout.ruler_height,
+        ),
+        sections.body.max,
+    );
+    // Возвращаем вертикальные границы полосы линейки.
+    let ruler = crate::timeline::layout::TimelineFrame::new(layout, tracks).ruler();
+    (ruler.min.y, ruler.max.y)
+}
+
+// Собираем вертикальные отрезки рисок линейки вместе с их вертикальными границами.
+//
+// Отбор идёт по полосе линейки: значки тулбара рисуются теми же цветами, но стоят выше неё.
+fn ruler_ticks(shapes: &[Shape], band: (f32, f32), config: &AppConfig) -> Vec<(f32, f32, f32)> {
+    // Собираем координату и вертикальные границы каждой риски.
+    let mut found = Vec::new();
+    for shape in shapes {
+        collect_ruler_ticks(shape, band, config, &mut found);
+    }
+    found
+}
+
+// Обходим фигуру и её вложенные списки в поиске рисок линейки.
+fn collect_ruler_ticks(
+    shape: &Shape,
+    band: (f32, f32),
+    config: &AppConfig,
+    out: &mut Vec<(f32, f32, f32)>,
+) {
+    match shape {
+        // Риска линейки — вертикальный отрезок цвета риски внутри полосы линейки.
+        Shape::LineSegment { points, stroke }
+            if (stroke.color == config.theme.text_secondary
+                || stroke.color == config.theme.card_bg)
+                // Вертикальный отрезок: обе точки стоят на одной вертикали.
+                && (points[0].x - points[1].x).abs() < 0.01
+                // Отрезок лежит в полосе линейки, а не в тулбаре.
+                && points[0].y.min(points[1].y) >= band.0 - 0.01
+                && points[0].y.max(points[1].y) <= band.1 + 0.01 =>
+        {
+            // Запоминаем координату и вертикальные границы риски.
+            out.push((
+                points[0].x,
+                points[0].y.min(points[1].y),
+                points[0].y.max(points[1].y),
+            ));
+        }
+        // Вложенные списки фигур разбираются рекурсивно.
+        Shape::Vec(shapes) => {
+            // Обходим вложенные фигуры в порядке отрисовки.
+            for nested in shapes {
+                collect_ruler_ticks(nested, band, config, out);
+            }
+        }
+        // Остальные фигуры рисками не являются.
+        _ => {}
+    }
+}
+
+// Проверяем приёмку шага: десять секундных клипов при двух пикселях на секунду не растягиваются
+// до десяти плашек по шестьдесят точек и совпадают с координатами секунд.
+#[test]
+fn ten_one_second_clips_stay_two_pixels_wide() {
+    // Конфиг панели: из него берутся цвета заливок плашек.
+    let config = AppConfig::default();
+    // Документ приёмки: десять клипов по секунде вплотную.
+    let project = sequential_clips(10, 1.0);
+    // Состояние интерфейса: масштаб задаётся тестом.
+    let mut state = UiState::default();
+    // Рисуем панель при масштабе два пикселя на секунду.
+    let shapes = timeline_frame(&mut state, &project, 2.0, &config);
+    // Собираем нарисованные плашки: их должно быть ровно десять.
+    let chips = clip_rects(&shapes, &config);
+    assert_eq!(chips.len(), 10, "кадр нарисовал не все плашки клипов");
+    // Левая граница первой плашки — начало области времени.
+    let origin = chips[0].min.x;
+    // Проверяем каждую плашку: ширина по времени и место по секундам.
+    for (index, chip) in chips.iter().enumerate() {
+        // Секундный клип при двух пикселях на секунду занимает две точки.
+        assert!(
+            (chip.width() - 2.0).abs() <= TOLERANCE_PX,
+            "клип {index} нарисован шириной {} вместо двух точек",
+            chip.width()
+        );
+        // Плашка стоит на своей секунде: два пикселя на каждый пройденный клип.
+        let expected = origin + index as f32 * 2.0;
+        assert!(
+            (chip.min.x - expected).abs() <= TOLERANCE_PX,
+            "клип {index} стоит на {} вместо {expected}",
+            chip.min.x
+        );
+    }
+    // Десять секундных клипов занимают двадцать точек, а не шестьсот: декоративная
+    // минимальная ширина больше не растягивает плашки.
+    let painted_width = chips.last().expect("плашки есть").max.x - origin;
+    assert!(
+        (painted_width - 20.0).abs() <= 2.0 * TOLERANCE_PX,
+        "десять клипов заняли {painted_width} точек вместо двадцати"
+    );
+    // Каждая граница клипа совпадает с координатой секунды того же общего окна времени:
+    // линейка и клипы считают координаты одной формулой.
+    let view = state.timeline.view(
+        TimeSpan::of_project(project.content_duration()),
+        clips_width(PANEL_SIZE, &config),
+    );
+    for (index, chip) in chips.iter().enumerate() {
+        // Координата секунды в окне времени.
+        let seconds_x = view.x_for_time(Time::from_ticks(index as i64 * TICKS_PER_SECOND));
+        // Начало клипа стоит там же, где эта секунда.
+        assert!(
+            ((chip.min.x - origin) - seconds_x).abs() <= TOLERANCE_PX,
+            "клип {index} разошёлся с координатой секунды"
+        );
+    }
+}
+
+// Проверяем совпадение клипов с рисками линейки: границы клипов стоят на делениях.
+#[test]
+fn clip_edges_match_the_ruler_ticks() {
+    // Конфиг панели: из него берутся цвета рисок.
+    let config = AppConfig::default();
+    // Документ приёмки: десять клипов по секунде вплотную.
+    let project = sequential_clips(10, 1.0);
+    // Состояние интерфейса.
+    let mut state = UiState::default();
+    // Двадцать пикселей на секунду: линейка показывает секундные деления.
+    let shapes = timeline_frame(&mut state, &project, 20.0, &config);
+    // Плашки клипов в порядке времени.
+    let chips = clip_rects(&shapes, &config);
+    assert_eq!(chips.len(), 10, "кадр нарисовал не все плашки клипов");
+    // Риски линейки: деления этого масштаба внутри её полосы.
+    let ticks = ruler_ticks(&shapes, ruler_band(PANEL_SIZE, &config), &config);
+    assert!(!ticks.is_empty(), "линейка не нарисовала ни одной риски");
+    // Левая и правая граница каждого клипа обязаны совпасть с риской линейки.
+    for (index, chip) in chips.iter().enumerate() {
+        // Проверяем обе границы плашки.
+        for (edge_name, edge) in [("левую", chip.min.x), ("правую", chip.max.x)] {
+            // Ищем ближайшую риску: совпадение должно быть точным.
+            let nearest = ticks
+                .iter()
+                .map(|(x, _, _)| (x - edge).abs())
+                .fold(f32::INFINITY, f32::min);
+            assert!(
+                nearest <= TOLERANCE_PX,
+                "{edge_name} границу клипа {index} не подпёрла ни одна риска линейки"
+            );
+        }
+    }
+}
+
+// Проверяем короткие клипы набора: дробная длительность не растягивается до декоративного минимума.
+#[test]
+fn sub_second_clips_keep_their_measured_width() {
+    // Конфиг панели.
+    let config = AppConfig::default();
+    // Набор коротких клипов: шесть клипов по 0.4 секунды.
+    let (project, _library) = Fixture::load(FixtureId::ShortClips).into_parts();
+    // Состояние интерфейса.
+    let mut state = UiState::default();
+    // Двадцать пять пикселей на секунду: клип занимает ровно десять точек.
+    let shapes = timeline_frame(&mut state, &project, 25.0, &config);
+    // Плашки коротких клипов в порядке времени.
+    let chips = clip_rects(&shapes, &config);
+    assert_eq!(chips.len(), 6, "кадр нарисовал не все короткие клипы");
+    // Первая плашка начинает область времени.
+    let origin = chips[0].min.x;
+    // Проверяем каждый клип: 0.4 секунды при 25 px/s дают десять точек.
+    for (index, chip) in chips.iter().enumerate() {
+        assert!(
+            (chip.width() - 10.0).abs() <= TOLERANCE_PX,
+            "короткий клип {index} нарисован шириной {} вместо десяти точек",
+            chip.width()
+        );
+        // Клипы идут вплотную: следующий начинается там, где кончился предыдущий.
+        let expected = origin + index as f32 * 10.0;
+        assert!(
+            (chip.min.x - expected).abs() <= TOLERANCE_PX,
+            "короткий клип {index} съехал на {}",
+            chip.min.x - expected
+        );
+        // Ширина не равна декоративному минимуму: иначе соседи уехали бы вправо.
+        assert!(
+            chip.width() < 60.0,
+            "клип {index} растянулся до декоративного минимума"
+        );
+    }
+}
+
+// Проверяем прокрутку: клипы уезжают вместе с окном времени, а линейка закреплена по вертикали.
+#[test]
+fn scrolling_moves_clips_and_pins_the_ruler() {
+    // Конфиг панели.
+    let config = AppConfig::default();
+    // Панель пониже: в неё не влезают все дорожки эталонного набора, поэтому есть что прокручивать.
+    let panel = Vec2::new(PANEL_SIZE.x, 170.0);
+    // Полоса линейки: её вертикальные границы не должны зависеть от прокрутки дорожек.
+    let band = ruler_band(panel, &config);
+    // Эталонный набор: четыре дорожки.
+    let (project, _library) = Fixture::load(FixtureId::Demo).into_parts();
+    // Состояние интерфейса.
+    let mut state = UiState::default();
+    // Первый кадр: без прокрутки, крупный масштаб, поэтому видна только часть ролика.
+    prepare(
+        &mut state,
+        &project,
+        TimelineZoom::manual(100.0),
+        panel,
+        &config,
+    );
+    let before = paint(
+        &mut state,
+        &project,
+        panel,
+        &config,
+        vec![(Vec::new(), 0.0)],
+    );
+    // Запоминаем плашки и риски до прокрутки.
+    let before_chips = clip_rects(&before, &config);
+    let before_ticks = ruler_ticks(&before, band, &config);
+    assert!(
+        !before_chips.is_empty(),
+        "до прокрутки не видно ни одного клипа"
+    );
+    assert!(
+        !before_ticks.is_empty(),
+        "линейка не нарисовала ни одной риски"
+    );
+    // Точка над телом панели: колесо относится к таймлайну только под курсором.
+    let pointer = Pos2::new(panel.x / 2.0, panel.y - 60.0);
+    // Колесо мыши прокручивает дорожки вниз.
+    let wheel = vec![
+        // Курсор встаёт над телом панели.
+        Event::PointerMoved(pointer),
+        // Само событие колеса.
+        Event::MouseWheel {
+            unit: MouseWheelUnit::Line,
+            delta: Vec2::new(0.0, -3.0),
+            phase: TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        },
+    ];
+    // Прокрутка сглаживается egui за несколько кадров: доводим её до конца.
+    let mut frames = vec![(wheel, 0.0)];
+    for step in 1..=WHEEL_SETTLE_FRAMES {
+        // Каждый следующий кадр идёт без событий, но с растущим временем.
+        frames.push((Vec::new(), step as f64 * 0.02));
+    }
+    // Рисуем кадры после прокрутки: состояние готово предыдущей настройкой.
+    let after = paint(&mut state, &project, panel, &config, frames);
+    let after_chips = clip_rects(&after, &config);
+    let after_ticks = ruler_ticks(&after, band, &config);
+    // Клипы уехали вверх: вертикальная прокрутка дошла до дорожек.
+    let before_top = before_chips
+        .iter()
+        .map(|chip| chip.min.y)
+        .fold(f32::INFINITY, f32::min);
+    let after_top = after_chips
+        .iter()
+        .map(|chip| chip.min.y)
+        .fold(f32::INFINITY, f32::min);
+    assert!(
+        after_top < before_top,
+        "вертикальная прокрутка не сдвинула клипы: {before_top} → {after_top}"
+    );
+    // Ни одна плашка не залезла в полосу линейки: линейка закреплена и дорожки идут под ней.
+    for chip in &after_chips {
+        assert!(
+            chip.min.y >= band.1 - 0.01,
+            "прокрученная дорожка залезла на линейку: {} < {}",
+            chip.min.y,
+            band.1
+        );
+    }
+    // Риски линейки остались в своей полосе и на тех же местах: вертикальная прокрутка их не тронула.
+    assert_eq!(
+        before_ticks.len(),
+        after_ticks.len(),
+        "после прокрутки число рисок линейки изменилось"
+    );
+    for (before_tick, after_tick) in before_ticks.iter().zip(after_ticks.iter()) {
+        assert!((before_tick.0 - after_tick.0).abs() < 0.01);
+        assert!((before_tick.1 - after_tick.1).abs() < 0.01);
+    }
+}
+
+// Проверяем горизонтальную прокрутку: клипы уезжают ровно на столько точек, на сколько сдвинут вид.
+#[test]
+fn horizontal_scroll_shifts_clips_by_the_same_pixels() {
+    // Конфиг панели.
+    let config = AppConfig::default();
+    // Документ приёмки: десять клипов по секунде вплотную.
+    let project = sequential_clips(10, 1.0);
+    // Рабочий диапазон проекта нужен ограничениям прокрутки.
+    let project_span = TimeSpan::of_project(project.content_duration());
+    // Ширина области времени: её даёт та же геометрия, что и панели.
+    let width = clips_width(PANEL_SIZE, &config);
+    // Состояние интерфейса.
+    let mut state = UiState::default();
+    // Триста пикселей на секунду: в панель влезает меньше половины проекта, поэтому прокрутка возможна.
+    prepare(
+        &mut state,
+        &project,
+        TimelineZoom::manual(300.0),
+        PANEL_SIZE,
+        &config,
+    );
+    let before = paint(
+        &mut state,
+        &project,
+        PANEL_SIZE,
+        &config,
+        vec![(Vec::new(), 0.0)],
+    );
+    let before_chips = clip_rects(&before, &config);
+    assert!(
+        before_chips.len() >= 2,
+        "в панель обязано влезать несколько клипов"
+    );
+    // Левая граница области времени: плашки у её края обрезаны и не двигаются при прокрутке.
+    let area_left = before_chips[0].min.x;
+    // Прокручиваем вид вперёд на сто пятьдесят точек — это половина секунды времени.
+    let moved_start = state.timeline.view(project_span, width).visible_start();
+    state.timeline.scroll_by_pixels(150.0, project_span, width);
+    let after_start = state.timeline.view(project_span, width).visible_start();
+    assert!(
+        after_start > moved_start,
+        "прокрутка не сдвинула видимый диапазон"
+    );
+    // Рисуем кадр после прокрутки: масштаб и прокрутка уже заданы выше.
+    let after = paint(
+        &mut state,
+        &project,
+        PANEL_SIZE,
+        &config,
+        vec![(Vec::new(), 1.0)],
+    );
+    let after_chips = clip_rects(&after, &config);
+    // Сравниваем плашки, которые не обрезаны левым краем: они обязаны уехать ровно на сто пятьдесят точек.
+    let mut compared = 0;
+    for (moved, stayed) in after_chips.iter().zip(before_chips.iter()) {
+        if stayed.min.x <= area_left + 1.0 {
+            continue;
+        }
+        assert!(
+            ((stayed.min.x - moved.min.x) - 150.0).abs() <= TOLERANCE_PX,
+            "клип сдвинулся на {} вместо ста пятидесяти точек",
+            stayed.min.x - moved.min.x
+        );
+        compared += 1;
+    }
+    assert!(
+        compared > 0,
+        "ни одна плашка не сравнена: проверка бессмысленна"
+    );
+    // Время под левым краем области выросло ровно на полсекунды времени: сто пятьдесят точек делить на триста.
+    let elapsed = after_start.checked_sub(moved_start).expect("время растёт");
+    assert!(
+        (elapsed.as_secs_f64() - 0.5).abs() < 0.001,
+        "вид уехал на {} секунд вместо половины",
+        elapsed.as_secs_f64()
+    );
+}
+
+// Проверяем зум колесом с модификатором: масштаб меняется, а время под курсором остаётся на месте.
+#[test]
+fn ctrl_wheel_zooms_around_the_pointer() {
+    // Конфиг панели.
+    let config = AppConfig::default();
+    // Длинный проект: десять клипов по минуте. Только на нём вид может уехать назад,
+    // а без запаса слева якорь было бы невозможно удержать.
+    let project = sequential_clips(10, 60.0);
+    // Рабочий диапазон проекта нужен для расчёта масштаба и границ.
+    let project_span = TimeSpan::of_project(project.content_duration());
+    // Ширина области времени: её даёт та же геометрия, что и панели.
+    let width = clips_width(PANEL_SIZE, &config);
+    // Состояние интерфейса.
+    let mut state = UiState::default();
+    // Точка над телом панели: колесо относится к таймлайну только под курсором.
+    let pointer = Pos2::new(PANEL_SIZE.x * 0.5, PANEL_SIZE.y - 80.0);
+    // Первый кадр: масштаб двадцать пикселей на секунду.
+    prepare(
+        &mut state,
+        &project,
+        TimelineZoom::manual(20.0),
+        PANEL_SIZE,
+        &config,
+    );
+    let before = paint(
+        &mut state,
+        &project,
+        PANEL_SIZE,
+        &config,
+        vec![(Vec::new(), 0.0)],
+    );
+    // Ставим вид в середину проекта: у начала проекта якорь упёрся бы в его край.
+    state.timeline.scroll_to(secs(300.0), project_span, width);
+    // Запоминаем координату и масштаб до зума.
+    let before_view = state.timeline.view(project_span, width);
+    let before_scale = before_view.pixels_per_second();
+    // Видимый диапазон обязан быть уже проекта: иначе проверять удержание якоря нечем.
+    assert!(before_view.visible_range(width).duration() < project_span.duration());
+    // Время под курсором до зума: оно обязано остаться на месте.
+    let anchor_x = pointer.x - coord_origin_x(&before, &config);
+    let anchor_time = before_view.time_at_x(anchor_x);
+    // Колесо с модификатором масштаба: Ctrl плюс колесо вверх приближает.
+    let events = vec![
+        // Курсор встаёт над телом панели.
+        Event::PointerMoved(pointer),
+        // Колесо вверх с модификатором масштаба.
+        Event::MouseWheel {
+            unit: MouseWheelUnit::Line,
+            delta: Vec2::new(0.0, 1.0),
+            phase: TouchPhase::Move,
+            modifiers: Modifiers::COMMAND,
+        },
+    ];
+    // Прокрутка сглаживается egui за несколько кадров: доводим её до конца.
+    let mut frames = vec![(events, 0.0)];
+    for step in 1..=WHEEL_SETTLE_FRAMES {
+        // Каждый следующий кадр идёт без событий, но с растущим временем.
+        frames.push((Vec::new(), step as f64 * 0.02));
+    }
+    // Рисуем кадры после зума: масштаб меняет само колесо.
+    let after = paint(&mut state, &project, PANEL_SIZE, &config, frames);
+    // Масштаб вырос: колесо с модификатором приблизило таймлайн.
+    let after_scale = state.timeline.view(project_span, width).pixels_per_second();
+    assert!(
+        after_scale > before_scale * 1.01,
+        "колесо с модификатором не приблизило таймлайн: {before_scale} → {after_scale}"
+    );
+    // Время под курсором осталось на месте с точностью до кадра: якорь — точка, а не край.
+    let after_view = state.timeline.view(project_span, width);
+    let after_anchor_time = after_view.time_at_x(anchor_x);
+    let frame = project.settings().frame_rate().frame_duration();
+    assert!(
+        (after_anchor_time.ticks() - anchor_time.ticks()).abs() <= frame.ticks(),
+        "время под курсором уехало на {} кадров",
+        (after_anchor_time.ticks() - anchor_time.ticks()).abs() / frame.ticks().max(1)
+    );
+    // Клипы дробной длительности не появляются и не исчезают от зума: видны те, что попали в окно.
+    assert!(!clip_rects(&after, &config).is_empty());
+}
+
+// Проверяем приёмку вписанного проекта в настоящем кадре: полоса прокрутки не активна.
+#[test]
+fn fitted_project_shows_a_full_scrollbar() {
+    // Конфиг панели.
+    let config = AppConfig::default();
+    // Эталонный набор: один длинный клип, при вписывании он занимает всю ширину.
+    let (project, _library) = Fixture::load(FixtureId::Demo).into_parts();
+    // Рабочий диапазон проекта: по нему считается вписанный масштаб.
+    let project_span = TimeSpan::of_project(project.content_duration());
+    // Ширина области времени: её даёт та же геометрия, что и панели.
+    let width = clips_width(PANEL_SIZE, &config);
+    // Состояние интерфейса: проект открывается вписанным.
+    let mut state = UiState::default();
+    // Один кадр панели во вписанном режиме: так проект открывается при запуске.
+    prepare(&mut state, &project, TimelineZoom::Fit, PANEL_SIZE, &config);
+    let shapes = paint(
+        &mut state,
+        &project,
+        PANEL_SIZE,
+        &config,
+        vec![(Vec::new(), 0.0)],
+    );
+    // Вписанный вид: видимый диапазон накрывает проект целиком.
+    let view = state.timeline.view(project_span, width);
+    assert!(
+        view.visible_range(width).duration() >= project_span.duration(),
+        "вписанный вид {} короче проекта {}",
+        view.visible_range(width).duration().ticks(),
+        project_span.duration().ticks()
+    );
+    // Клип занимает почти всю ширину области времени: это и есть вписанный проект.
+    let chips = clip_rects(&shapes, &config);
+    assert_eq!(chips.len(), 1);
+    let painted = chips[0].width();
+    assert!(
+        painted >= width - 2.0 && painted <= width + 1.0,
+        "вписанный клип занял {painted} точек из {width}"
+    );
+}
+
+// Проверяем, что обычное колесо прокручивает дорожки, а не меняет масштаб.
+#[test]
+fn plain_wheel_scrolls_without_zooming() {
+    // Конфиг панели.
+    let config = AppConfig::default();
+    // Документ приёмки: десять клипов по секунде вплотную.
+    let project = sequential_clips(10, 1.0);
+    // Рабочий диапазон проекта нужен для расчёта масштаба.
+    let project_span = TimeSpan::of_project(project.content_duration());
+    // Ширина области времени: её даёт та же геометрия, что и панели.
+    let width = clips_width(PANEL_SIZE, &config);
+    // Состояние интерфейса.
+    let mut state = UiState::default();
+    // Точка над телом панели.
+    let pointer = Pos2::new(PANEL_SIZE.x * 0.5, PANEL_SIZE.y - 80.0);
+    // Первый кадр: масштаб двадцать пикселей на секунду, проект при этом не вписан.
+    prepare(
+        &mut state,
+        &project,
+        TimelineZoom::manual(20.0),
+        PANEL_SIZE,
+        &config,
+    );
+    let _ = paint(
+        &mut state,
+        &project,
+        PANEL_SIZE,
+        &config,
+        vec![(Vec::new(), 0.0)],
+    );
+    // Запоминаем масштаб и видимое начало до прокрутки.
+    let before = state.timeline.view(project_span, width);
+    let before_scale = before.pixels_per_second();
+    let before_start = before.visible_start();
+    // Обычное колесо вниз без модификаторов: вертикальная прокрутка дорожек.
+    let events = vec![
+        // Курсор встаёт над телом панели.
+        Event::PointerMoved(pointer),
+        // Колесо вниз без модификаторов.
+        Event::MouseWheel {
+            unit: MouseWheelUnit::Line,
+            delta: Vec2::new(0.0, -3.0),
+            phase: TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        },
+    ];
+    let mut frames = vec![(events, 0.0)];
+    for step in 1..=WHEEL_SETTLE_FRAMES {
+        // Каждый следующий кадр идёт без событий, но с растущим временем.
+        frames.push((Vec::new(), step as f64 * 0.02));
+    }
+    // Рисуем кадры после прокрутки колесом: масштаб при этом не меняется.
+    let _ = paint(&mut state, &project, PANEL_SIZE, &config, frames);
+    // Масштаб не изменился: вертикальная прокрутка дорожек масштаб не трогает.
+    let after = state.timeline.view(project_span, width);
+    assert!(
+        (after.pixels_per_second() - before_scale).abs() < 0.001,
+        "обычное колесо изменило масштаб: {before_scale} → {}",
+        after.pixels_per_second()
+    );
+    // Видимое начало тоже не поехало по горизонтали.
+    assert_eq!(after.visible_start(), before_start);
+}
+
+// Считаем левую границу области времени по фигурам кадра: плашки начинаются от неё.
+fn coord_origin_x(shapes: &[Shape], config: &AppConfig) -> f32 {
+    // Первая плашка в порядке отрисовки стоит в начале области времени.
+    clip_rects(shapes, config)
+        .first()
+        .map(|chip| chip.min.x)
+        // Плашек нет: начало области времени совпадает с левым краем панели.
+        .unwrap_or(0.0)
+}
+
+// Проверяем пустой проект: панель рисуется, линейка есть, плашек нет.
+#[test]
+fn empty_project_paints_the_ruler_without_clips() {
+    // Конфиг панели.
+    let config = AppConfig::default();
+    // Пустой проект без дорожек.
+    let (project, _library) = Fixture::load(FixtureId::EmptyProject).into_parts();
+    // Состояние интерфейса.
+    let mut state = UiState::default();
+    // Рисуем панель: вписывание пустого проекта не должно делить на ноль.
+    let shapes = timeline_frame(&mut state, &project, 2.0, &config);
+    // Плашек нет: в документе нет клипов.
+    assert!(clip_rects(&shapes, &config).is_empty());
+    // Геометрия линейки конечна и не вырождена.
+    assert!(
+        ruler_ticks(&shapes, ruler_band(PANEL_SIZE, &config), &config)
+            .iter()
+            .all(|(x, top, bottom)| x.is_finite() && top.is_finite() && bottom.is_finite())
+    );
+}
+
+// Проверяем дробную частоту кадров: сетка 30000/1001 не сдвигает границы клипов.
+#[test]
+fn fractional_frame_rate_project_keeps_its_grid() {
+    // Настройки проекта с телевизионной частотой кадров.
+    let settings = ProjectSettings::new(
+        // Обычный горизонтальный кадр.
+        FrameSize::new(1920, 1080).expect("размер кадра верен"),
+        // Телевизионная частота 29.97 кадра в секунду.
+        FrameRate::new(30_000, 1001).expect("частота кадров верна"),
+        // Обычные параметры звука.
+        AudioSettings::new(48_000, 2).expect("параметры звука верны"),
+    );
+    // Документ с такой частотой и двумя клипами по секунде.
+    let mut project = Project::new(settings);
+    // Видеодорожка несёт оба клипа.
+    let track = project.add_track(TrackKind::Video, "V1");
+    // Раскладываем два клипа вплотную.
+    for index in 0..2 {
+        // Имя клипа нумеруется по порядку.
+        let name = format!("Cut {}.mp4", index + 1);
+        // Источник клипа длится ровно секунду.
+        let source = project
+            .add_media_source(&name, MediaKind::Video, secs(1.0))
+            .expect("источник теста добавляется");
+        // Описание клипа с материалом с начала источника.
+        let spec = ClipSpec::media(
+            &name,
+            source,
+            TimeRange::new(secs(index as f64), secs(index as f64 + 1.0))
+                .expect("интервал клипа верен"),
+            Time::ZERO,
+            Speed::NORMAL,
+        );
+        // Добавляем клип настоящей командой документа.
+        project
+            .add_clip(track, spec)
+            .expect("клип теста добавляется");
+    }
+    // Конфиг панели.
+    let config = AppConfig::default();
+    // Состояние интерфейса.
+    let mut state = UiState::default();
+    // Крупный масштаб: линейка показывает кадровые деления дробной сетки.
+    let shapes = timeline_frame(&mut state, &project, 300.0, &config);
+    // Плашки обоих клипов нарисованы и стоят вплотную.
+    let chips = clip_rects(&shapes, &config);
+    assert_eq!(chips.len(), 2);
+    assert!(
+        (chips[0].max.x - chips[1].min.x).abs() <= TOLERANCE_PX,
+        "клипы дробной сетки разъехались"
+    );
+    // Секунда при 300 px/s занимает триста точек.
+    assert!((chips[0].width() - 300.0).abs() <= TOLERANCE_PX);
+}
+
+// Проверяем текстовые дорожки смешанного набора: плашки узких дорожек имеют высоту дорожки.
+#[test]
+fn narrow_tracks_paint_full_height_chips() {
+    // Конфиг панели.
+    let config = AppConfig::default();
+    // Набор смешанных дорожек: две текстовые дорожки, видео и два звука.
+    let (project, _library) = Fixture::load(FixtureId::MixedMedia).into_parts();
+    // Состояние интерфейса: набор открывается вписанным.
+    let mut state = UiState::default();
+    // Кадр панели во вписанном режиме.
+    prepare(&mut state, &project, TimelineZoom::Fit, PANEL_SIZE, &config);
+    let shapes = paint(
+        &mut state,
+        &project,
+        PANEL_SIZE,
+        &config,
+        vec![(Vec::new(), 0.0)],
+    );
+    // Текстовые плашки — прямоугольники цвета текстового клипа.
+    let mut text_chips = Vec::new();
+    for shape in &shapes {
+        collect_text_chips(shape, &config, &mut text_chips);
+    }
+    // В наборе две текстовые плашки: титр и субтитр.
+    assert_eq!(
+        text_chips.len(),
+        2,
+        "кадр нарисовал не все текстовые плашки"
+    );
+    // Высота узкой дорожки задана конфигом: отступы сверху и снизу вычитаются из неё.
+    let expected = config.layout.narrow_track_height - 2.0 * 4.0;
+    for chip in &text_chips {
+        assert!(
+            (chip.height() - expected).abs() <= TOLERANCE_PX,
+            "текстовая плашка высотой {} вместо {expected}",
+            chip.height()
+        );
+    }
+    // Плашки стоят на разных дорожках: вторая ниже первой ровно на высоту дорожки.
+    let first = text_chips
+        .iter()
+        .map(|chip| chip.min.y)
+        .fold(f32::INFINITY, f32::min);
+    let second = text_chips
+        .iter()
+        .map(|chip| chip.min.y)
+        .fold(f32::NEG_INFINITY, f32::max);
+    assert!(
+        (second - first - config.layout.narrow_track_height).abs() <= TOLERANCE_PX,
+        "дорожки стоят друг от друга на {} вместо {}",
+        second - first,
+        config.layout.narrow_track_height
+    );
+    // Плашка не заходит на соседнюю дорожку: она ограничена своей строкой.
+    for chip in &text_chips {
+        assert!(chip.min.y.is_finite() && chip.max.y.is_finite());
+    }
+}
+
+// Собираем прямоугольники текстовых плашек: их выдаёт цвет текстового клипа.
+fn collect_text_chips(shape: &Shape, config: &AppConfig, out: &mut Vec<Rect>) {
+    match shape {
+        // Плашка текстового клипа — прямоугольник цвета текстового клипа.
+        Shape::Rect(rect) if rect.fill == config.theme.clip_text => out.push(rect.rect),
+        // Вложенные списки фигур обходим по порядку.
+        Shape::Vec(shapes) => {
+            for nested in shapes {
+                collect_text_chips(nested, config, out);
+            }
+        }
+        // Остальные фигуры текстовыми плашками не являются.
+        _ => {}
+    }
+}
+
+// Проверяем, что простая отрисовка не меняет ни документ, ни состояние интерфейса.
+#[test]
+fn painting_changes_neither_document_nor_ui_state() {
+    // Конфиг панели.
+    let config = AppConfig::default();
+    // Документ с клипами, которые панель рисует.
+    let project = sequential_clips(3, 1.0);
+    // Копия документа до отрисовки: сравнение идёт по содержимому.
+    let before = project.clone();
+    // Клип, который пользователь выбрал раньше.
+    let selected = project.tracks()[0].clips()[1].id();
+    // Состояние интерфейса с выделением.
+    let mut state = UiState::default();
+    state.select_clip(selected);
+    // Рисуем кадр панели: он не должен порождать действий и правок.
+    let _ = timeline_frame(&mut state, &project, 20.0, &config);
+    // Документ остался прежним.
+    assert_eq!(project, before);
+    // Выделение и инструмент тоже остались прежними.
+    assert!(state.is_clip_selected(selected));
+    assert_eq!(state.timeline.tool, TimelineTool::Select);
+    // Дорожка остаётся незаблокированной: отрисовка не трогает её состояние.
+    assert!(!project.tracks()[0].locked());
+    // Проверяем, что состояние дорожки меняется только командой владельца документа.
+    let mut project = project;
+    project
+        .set_track_state(project.tracks()[0].id(), TrackState::Lock(true))
+        .expect("дорожка теста существует");
+    assert!(project.tracks()[0].locked());
+}

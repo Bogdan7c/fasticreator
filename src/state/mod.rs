@@ -53,6 +53,50 @@ pub fn format_timecode_short(time: Time) -> String {
     format!("{:02}:{:02}", minutes, secs)
 }
 
+// Переводим время документа в компактную подпись линейки: часы появляются только у длинных проектов.
+// Делениям таймлайна нужна короткая строка: ММ:СС у часа проекта и Ч:ММ:СС у многочасового.
+pub fn format_timecode_compact(time: Time) -> String {
+    // Отрицательное время считаем нулевым: линейка начинается с нуля.
+    let time = if time.is_negative() { Time::ZERO } else { time };
+    // Целое число секунд с начала документа.
+    let whole = (time.ticks() / TICKS_PER_SECOND) as u64;
+    // Считаем часы делением на 3600.
+    let hours = whole / 3600;
+    // Считаем минуты из остатка часа.
+    let minutes = (whole % 3600) / 60;
+    // Считаем секунды из остатка минуты.
+    let secs = whole % 60;
+    // У проекта короче часа часы не показываем: подпись остаётся короткой.
+    if hours == 0 {
+        format!("{minutes:02}:{secs:02}")
+    } else {
+        // У длинного проекта часы нужны: иначе подписи повторяются каждый час.
+        format!("{hours}:{minutes:02}:{secs:02}")
+    }
+}
+
+// Переводим время документа в подпись с кадрами, но без лишних часов.
+//
+// Подпись нужна там, где место ограничено: колонка заголовков линейки и кадровые деления.
+// У проекта короче часа часы не показываются, у многочасового — показываются обязательно,
+// иначе подписи повторялись бы каждый час.
+pub fn format_timecode_frames(time: Time, frame_rate: FrameRate) -> String {
+    // Отрицательное время считаем нулевым.
+    let time = if time.is_negative() { Time::ZERO } else { time };
+    // Часы проекта: по ним выбирается длина подписи.
+    let hours = (time.ticks() / TICKS_PER_SECOND) as u64 / 3600;
+    // Короткий проект показывает минуты, секунды и кадры: полный формат не влезал бы в колонку.
+    if hours == 0 {
+        // Полный таймкод без часов: минуты, секунды и кадр.
+        let full = format_timecode(time, frame_rate);
+        // Отбрасываем ведущие «00:» часов.
+        full.strip_prefix("00:").map(str::to_string).unwrap_or(full)
+    } else {
+        // У длинного проекта часы нужны: иначе время плейхеда не отличить от начала проекта.
+        format_timecode(time, frame_rate)
+    }
+}
+
 // Тесты утилит времени.
 #[cfg(test)]
 // Модуль тестов собирается только для cargo test.
@@ -99,5 +143,23 @@ mod tests {
         let row = format_timecode_short(Time::try_from_secs_f64(-1.0).unwrap());
         // Утверждаем, что отрицательное время показывается как ноль.
         assert_eq!(row, "00:00");
+        // Компактная подпись у проекта короче часа остаётся минутной.
+        let row = crate::state::format_timecode_compact(Time::try_from_secs_f64(65.0).unwrap());
+        assert_eq!(row, "01:05");
+        // Подпись колонки заголовков у проекта короче часа не несёт часов: колонка узкая.
+        let row = crate::state::format_timecode_frames(
+            Time::try_from_secs_f64(4.5).unwrap(),
+            FrameRate::whole(30).unwrap(),
+        );
+        assert_eq!(row, "00:04:15");
+        // У многочасового проекта часы остаются: иначе время не отличить от начала проекта.
+        let row = crate::state::format_timecode_frames(
+            Time::try_from_secs_f64(3725.5).unwrap(),
+            FrameRate::whole(30).unwrap(),
+        );
+        assert_eq!(row, "01:02:05:15");
+        // У многочасового проекта появляются часы: иначе подписи повторялись бы каждый час.
+        let row = crate::state::format_timecode_compact(Time::try_from_secs_f64(3725.0).unwrap());
+        assert_eq!(row, "1:02:05");
     }
 }

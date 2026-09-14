@@ -26,6 +26,7 @@
 
 ## Command layer rules (from step 03)
 - Panels never touch the document: `timeline::show` / `inspector::show` take `&Project` / `Option<&Clip>` and return `Vec<EditorAction>`; `EditorApp::apply_actions` is the only caller of the controller.
+- Panels never compute time↔pixel coordinates: they ask `timeline::layout::TimelineFrame` for screen positions and `timeline::view::TimelineView` for the mapping (`mem:timeline-geometry`). A drawn chip gets a finished `Rect`; a painter-drawn widget may not allocate its own space in a layout chain.
 - `EditorController::document()` is read-only — do not add a `document_mut`; new edits become `EditorCommand` variants plus an owner method in `model/project/editing.rs`.
 - A command carries the target values (e.g. `TrackState::Lock(true)`), not "toggle": commands must be replayable for undo.
 - One gesture = one command sent on change; the panel compares its local copy with the document so a stationary slider stays silent.

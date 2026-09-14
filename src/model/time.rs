@@ -239,6 +239,61 @@ impl TimeRange {
     }
 }
 
+// Отрезок времени, который может быть пустым.
+//
+// Рабочий диапазон проекта и видимый диапазон таймлайна выражаются им одним: у пустого проекта
+// оба пусты, и это честное состояние, а не ошибка. `TimeRange` документа для этого не годится —
+// он требует хотя бы одного тика внутри, потому что описывает клип.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TimeSpan {
+    // Начало отрезка включительно.
+    start: Time,
+    // Конец отрезка исключительно: он может совпадать с началом.
+    end: Time,
+}
+
+// Реализация создания и чтения отрезка.
+impl TimeSpan {
+    // Собираем отрезок и приводим концы в порядок: начало до нуля не бывает, конец не раньше начала.
+    pub fn new(start: Time, end: Time) -> Self {
+        // Отрицательное время в документе не встречается: такое начало считаем нулевым.
+        let start = if start.is_negative() {
+            Time::ZERO
+        } else {
+            start
+        };
+        // Вывернутый отрезок превращаем в пустой, а не молча переносим конец влево.
+        let end = if end < start { start } else { end };
+        // Собираем проверенный отрезок.
+        Self { start, end }
+    }
+
+    // Описываем рабочий диапазон проекта: от начала координат до конца содержимого.
+    // Маркеры длительность не удлиняют: политика взята у документа (шаг 02).
+    pub fn of_project(content_end: Time) -> Self {
+        // Документ начинается с нуля, конец приходит от содержимого дорожек.
+        Self::new(Time::ZERO, content_end)
+    }
+
+    // Отдаём начало отрезка.
+    pub const fn start(self) -> Time {
+        // Возвращаем сохранённое начало.
+        self.start
+    }
+
+    // Отдаём конец отрезка: сам конец в отрезок не входит.
+    pub const fn end(self) -> Time {
+        // Возвращаем сохранённый конец.
+        self.end
+    }
+
+    // Считаем длительность отрезка.
+    pub const fn duration(self) -> Time {
+        // Разность концов неотрицательна по построению отрезка.
+        Time::from_ticks(self.end.ticks() - self.start.ticks())
+    }
+}
+
 // Тесты времени: точность базы, округление, интервалы.
 #[cfg(test)]
 // Модуль тестов собирается только для cargo test.
@@ -361,5 +416,24 @@ mod tests {
             TimeRange::new(Time::from_ticks(-1), ten),
             Err(ModelError::RangeBeforeZero)
         );
+    }
+
+    // Проверяем отрезок, который может быть пустым: у пустого проекта такой рабочий диапазон.
+    #[test]
+    fn possibly_empty_span_is_allowed() {
+        // Пустой отрезок в начале координат: пустой проект выражается именно так.
+        let empty = TimeSpan::new(Time::ZERO, Time::ZERO);
+        assert_eq!(empty.duration(), Time::ZERO);
+        // Вывернутые концы не создают отрицательной длительности.
+        let flipped = TimeSpan::new(Time::try_from_secs_f64(10.0).unwrap(), Time::ZERO);
+        assert_eq!(flipped.duration(), Time::ZERO);
+        // Отрицательное начало приводится к нулю.
+        let negative = TimeSpan::of_project(Time::try_from_secs_f64(-5.0).unwrap());
+        assert_eq!(negative.start(), Time::ZERO);
+        assert_eq!(negative.duration(), Time::ZERO);
+        // Непустой отрезок хранит свои концы без изменений.
+        let span = TimeSpan::new(Time::ZERO, Time::try_from_secs_f64(2.0).unwrap());
+        assert_eq!(span.start(), Time::ZERO);
+        assert_eq!(span.duration(), Time::try_from_secs_f64(2.0).unwrap());
     }
 }

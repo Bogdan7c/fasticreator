@@ -33,8 +33,24 @@ pub fn draw_focus_ring(
     state: ControlState,
     config: &AppConfig,
 ) {
+    // Живописец берётся у панели: контролы панелей рисуют себя в её слое.
+    draw_focus_ring_in(ui.painter_at(rect), rect, corner_radius, state, config);
+}
+
+/// Нарисовать кольцо фокуса готовым живописцем.
+///
+/// Нужно там, где фигура рисуется не в своём `Ui`, а в общем живописце дорожки таймлайна:
+/// клипы и заголовки дорожек рисуются одной областью, и взять для каждого отдельный `Ui`
+/// значило бы завести лишние дочерние области. Реализация одна на оба пути.
+pub fn draw_focus_ring_in(
+    painter: eframe::egui::Painter,
+    rect: Rect,
+    corner_radius: f32,
+    state: ControlState,
+    config: &AppConfig,
+) {
     // Прозрачная обводка ничего не меняет: контрол без фокуса выглядит как раньше.
-    ui.painter_at(rect).rect_stroke(
+    painter.rect_stroke(
         rect,
         corner_radius,
         focus_stroke(&config.theme, state, FOCUS_RING_WIDTH),
