@@ -336,6 +336,22 @@ fn apply_one(
             .move_clip(clip, to_track, start)
             .map(|outcome| edited(outcome, DocumentChange::ClipMoved { clip, to_track }))
             .map_err(CommandError::Clip),
+        // Переезд на новую дорожку: дорожка и переезд — одна правка, поэтому и описание одно.
+        EditorCommand::MoveClipToNewTrack { clip, start, above } => document
+            .move_clip_to_new_track(clip, start, above)
+            .map(|track| {
+                // Группа описывает оба следствия: появилась дорожка и переехал клип.
+                DocumentChange::Group(vec![
+                    // Сначала дорожка: её интерфейс рисует до переезда клипа.
+                    DocumentChange::TrackInserted { track },
+                    // Затем сам переезд: выделение остаётся на том же клипе.
+                    DocumentChange::ClipMoved {
+                        clip,
+                        to_track: track,
+                    },
+                ])
+            })
+            .map_err(CommandError::Clip),
         // Обрезка края: описание называет клип и сдвинутый край.
         EditorCommand::TrimClip { clip, edge, at } => document
             .trim_clip(clip, edge, at)

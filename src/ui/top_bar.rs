@@ -25,7 +25,7 @@ use crate::config::AppConfig;
 use crate::editor::SaveState;
 use crate::state::UiState;
 // Импортируем настройки рабочего пространства: меню Layout показывает их текущие значения.
-use crate::workspace::{LayoutAction, WorkspaceSettings};
+use crate::workspace::{WorkspaceAction, WorkspaceSettings};
 // Импортируем меню файла, меню компоновки и надписи: тексты живут в notices.
 use crate::ui::{file_menu, layout_menu, notices};
 // Импортируем кнопки шапки.
@@ -65,7 +65,7 @@ pub enum TopBarAction {
     // Выбранный пункт меню File.
     File(file_menu::FileMenuChoice),
     // Выбранное действие меню Layout: панели, масштаб интерфейса и возврат компоновки.
-    Layout(LayoutAction),
+    Layout(WorkspaceAction),
     // Просьба закрыть окно: приложение сначала спросит про несохранённые правки.
     RequestClose,
     // Развернуть или вернуть окно: состоянием окна распоряжается приложение.

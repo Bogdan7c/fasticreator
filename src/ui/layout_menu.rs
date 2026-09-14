@@ -13,7 +13,7 @@ use eframe::egui::{Popup, Ui};
 // Импортируем конфиг темы и размеров.
 use crate::config::AppConfig;
 // Импортируем настройки рабочего пространства: меню показывает их текущие значения.
-use crate::workspace::{LayoutAction, PanelId, UiScale, WorkspaceSettings};
+use crate::workspace::{PanelId, UiScale, WorkspaceAction, WorkspaceSettings};
 // Импортируем кнопку шапки и признак её вида.
 use crate::widgets::chrome::icon_button;
 // Импортируем общее оформление меню.
@@ -35,7 +35,7 @@ pub fn show(
     config: &AppConfig,
     // Текущие настройки рабочего пространства: видимость панелей и масштаб.
     settings: &WorkspaceSettings,
-) -> Option<LayoutAction> {
+) -> Option<WorkspaceAction> {
     // Кнопка меню в шапке: вид прежний, добавилось только меню.
     let response = icon_button(
         // Место кнопки в шапке.
@@ -54,7 +54,7 @@ pub fn show(
         config,
     );
     // Выбранное действие забирает вызывающий код.
-    let mut action: Option<LayoutAction> = None;
+    let mut action: Option<WorkspaceAction> = None;
     // Меню открывается нажатием и закрывается щелчком мимо или выбором пункта.
     Popup::menu(&response).show(|ui| {
         // Оформление меню общее с меню File.
@@ -70,7 +70,7 @@ pub fn show(
                     .clicked()
                 {
                     // Запоминаем выбранное действие.
-                    action = Some(LayoutAction::TogglePanel(panel));
+                    action = Some(WorkspaceAction::TogglePanel(panel));
                 }
             }
             // Отделяем панели от масштаба интерфейса.
@@ -82,7 +82,7 @@ pub fn show(
                 // Нажатие по строке выбирает масштаб.
                 if menu_marked_row(ui, scale.label(), settings.scale == scale, config).clicked() {
                     // Запоминаем выбранное действие.
-                    action = Some(LayoutAction::SetScale(scale));
+                    action = Some(WorkspaceAction::SetScale(scale));
                 }
             }
             // Отделяем настройки от возврата компоновки.
@@ -90,7 +90,7 @@ pub fn show(
             // Возврат стартовой компоновки: размеры, видимость и масштаб.
             if menu_row(ui, "Reset layout", config).clicked() {
                 // Запоминаем выбранное действие.
-                action = Some(LayoutAction::ResetLayout);
+                action = Some(WorkspaceAction::ResetLayout);
             }
         });
     });
@@ -112,7 +112,7 @@ mod tests {
         // Создаём контекст без окна.
         let context = Context::default();
         // Считаем выбранные действия за кадр.
-        let mut actions: Vec<Option<LayoutAction>> = Vec::new();
+        let mut actions: Vec<Option<WorkspaceAction>> = Vec::new();
         // Рисуем кадр с кнопкой меню в обычном ряду.
         let mut output = context.run_ui(Default::default(), |ui| {
             // Меню рисуется внутри горизонтального ряда, как в шапке.

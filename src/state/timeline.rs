@@ -4,6 +4,8 @@
 
 // Импортируем точное время документа и отрезок времени, который может быть пустым.
 use crate::model::time::{Time, TimeSpan};
+// Импортируем состояние активного жеста и рамки выделения: они принадлежат таймлайну.
+use super::drag::{Marquee, TimelineDrag};
 // Импортируем геометрию видимого окна времени.
 use crate::timeline::view::{TimelineView, TimelineZoom, ZOOM_STEP_FACTOR};
 
@@ -35,6 +37,10 @@ pub struct TimelineState {
     pub main_magnet: bool,
     // Ось предпросмотра на таймлайне.
     pub preview_axis: bool,
+    // Активный жест перетаскивания клипа: он помнит стартовые значения жеста.
+    drag: Option<TimelineDrag>,
+    // Рамка выделения, нарисованная по пустому месту таймлайна.
+    marquee: Option<Marquee>,
 }
 
 // Реализация начального состояния таймлайна.
@@ -57,6 +63,10 @@ impl Default for TimelineState {
             main_magnet: true,
             // Ось предпросмотра включена.
             preview_axis: true,
+            // Жест начинается только по нажатию пользователя.
+            drag: None,
+            // Рамки выделения в покое нет.
+            marquee: None,
         }
     }
 }
@@ -189,6 +199,71 @@ impl TimelineState {
     pub fn toggle_preview_axis(&mut self) {
         // Инвертируем флаг оси.
         self.preview_axis = !self.preview_axis;
+    }
+
+    // Отдаём активный жест перетаскивания.
+    pub fn drag(&self) -> Option<&TimelineDrag> {
+        // Возвращаем жест без изменяемого доступа.
+        self.drag.as_ref()
+    }
+
+    // Отдаём активный жест на изменение: панель обновляет предпросмотр каждый кадр.
+    pub fn drag_mut(&mut self) -> Option<&mut TimelineDrag> {
+        // Возвращаем жест на изменение, если он открыт.
+        self.drag.as_mut()
+    }
+
+    // Начинаем жест перетаскивания.
+    pub fn begin_drag(&mut self, drag: TimelineDrag) {
+        // Запоминаем стартовые значения: они не меняются до конца жеста.
+        self.drag = Some(drag);
+    }
+
+    // Завершаем жест и забираем его у состояния.
+    pub fn end_drag(&mut self) -> Option<TimelineDrag> {
+        // Отдаём жест вызывающему коду: он решает, подтвердить его или отменить.
+        self.drag.take()
+    }
+
+    // Отдаём рамку выделения.
+    pub fn marquee(&self) -> Option<&Marquee> {
+        // Возвращаем рамку без изменяемого доступа.
+        self.marquee.as_ref()
+    }
+
+    // Отдаём рамку выделения на изменение: панель двигает её за курсором.
+    pub fn marquee_mut(&mut self) -> Option<&mut Marquee> {
+        // Возвращаем рамку на изменение, если она нарисована.
+        self.marquee.as_mut()
+    }
+
+    // Начинаем рамку выделения.
+    pub fn begin_marquee(&mut self, marquee: Marquee) {
+        // Запоминаем точку нажатия: первый угол рамки не меняется.
+        self.marquee = Some(marquee);
+    }
+
+    // Завершаем рамку выделения и забираем её у состояния.
+    pub fn end_marquee(&mut self) -> Option<Marquee> {
+        // Отдаём рамку вызывающему коду: он решает, что с ней делать.
+        self.marquee.take()
+    }
+
+    // Проверяем, идёт ли сейчас жест или рисование рамки.
+    pub fn is_interacting(&self) -> bool {
+        // Любое из двух означает, что таймлайн занят вводом.
+        self.drag.is_some() || self.marquee.is_some()
+    }
+
+    // Снимаем незавершённый жест и рамку без последствий для документа.
+    //
+    // Так таймлайн реагирует на события, которые рвут жест извне: смену проекта и потерю фокуса
+    // окна. Документ при этом не трогается: отмену или подтверждение решает владелец документа.
+    pub fn cancel_interaction(&mut self) {
+        // Жеста больше нет.
+        self.drag = None;
+        // Рамки больше нет.
+        self.marquee = None;
     }
 }
 

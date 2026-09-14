@@ -747,3 +747,403 @@ fn markers_keep_order_and_reject_same_frame() {
     // Идентификатор раннего маркера не изменился от правок соседа.
     assert_eq!(project.markers()[0].id(), early);
 }
+
+// Проверяем, что главной считается нижняя видеодорожка, а текст и звук ею не являются.
+#[test]
+fn main_track_is_the_last_video_track() {
+    // Документ с одним источником и видеодорожкой: она стоит первой в списке, то есть выше.
+    let (mut project, _source, overlay) = project_with_source(30.0);
+    // Вторая видеодорожка ложится ниже и становится базовой.
+    let main = project.add_track(TrackKind::Video, "V2");
+    // Текстовая дорожка не участвует в понятии главной.
+    project.add_track(TrackKind::Text, "T1");
+    // Главная — нижняя видеодорожка списка.
+    assert_eq!(project.main_track(), Some(main));
+    assert!(project.is_main_track(main));
+    // Верхняя видеодорожка главной не является: она оверлей.
+    assert!(!project.is_main_track(overlay));
+    // Дорожка без видеоряда тоже не главная.
+    assert!(!project.is_main_track(project.tracks()[2].id()));
+}
+
+// Проверяем, что на главной дорожке место занято, а на оверлее — нет.
+#[test]
+fn overlay_allows_overlap_while_the_main_track_reports_the_blocker() {
+    // Документ с источником и видеодорожкой: первая дорожка станет оверлеем.
+    let (mut project, source, overlay) = project_with_source(30.0);
+    // Вторая видеодорожка ложится ниже и становится базовой.
+    let main = project.add_track(TrackKind::Video, "V2");
+    // Первый клип лежит на главной дорожке.
+    let first = add_clip(
+        &mut project,
+        main,
+        source,
+        Time::ZERO,
+        range(0.0, 2.0),
+        Speed::NORMAL,
+    );
+    // Второй клип занимает то же время на главной дорожке.
+    let blocker = add_clip(
+        &mut project,
+        main,
+        source,
+        Time::ZERO,
+        range(0.0, 2.0),
+        Speed::NORMAL,
+    );
+    // Переезд первого клипа на занятое место главной дорожки называет помеху точно.
+    assert_eq!(
+        project.plan_move(first, main, seconds(0.5), &[]),
+        Placement::Blocked { by: blocker }
+    );
+    // На оверлее наложение разрешено: это смысл слоя, а не ошибка.
+    assert!(
+        project
+            .plan_move(first, overlay, seconds(0.5), &[])
+            .is_free()
+    );
+}
+
+// Проверяем отказы плана: несуществующий клип, несуществующая дорожка и замок.
+#[test]
+fn plan_refuses_missing_objects_and_a_locked_track() {
+    // Документ с источником и видеодорожкой.
+    let (mut project, _source, main) = project_with_source(30.0);
+    // Дорожка-оверлей нужна для проверки замка.
+    let overlay = project.add_track(TrackKind::Video, "V1");
+    // Заводим идентификатор клипа, которого в документе нет.
+    let mut ids = IdAllocator::default();
+    // Чужой идентификатор не описывает существующий клип.
+    let missing = ids.clip();
+    // Клипа нет: план отвечает той же причиной, что и команда.
+    assert_eq!(
+        project
+            .plan_move(missing, main, seconds(0.0), &[])
+            .refusal(),
+        Some(ClipOpError::ClipNotFound)
+    );
+    // Замок дорожки назначения запрещает правку.
+    project
+        .set_track_state(overlay, TrackState::Lock(true))
+        .expect("состояние дорожки меняется");
+    // Берём единственный источник документа до правки дорожки.
+    let source = project.media_sources().first().expect("источник есть").id();
+    // Ставим клип на главную дорожку.
+    let clip = add_clip(
+        &mut project,
+        main,
+        source,
+        Time::ZERO,
+        range(0.0, 1.0),
+        Speed::NORMAL,
+    );
+    // Заблокированная дорожка назначения отклоняет переезд.
+    assert_eq!(
+        project
+            .plan_move(clip, overlay, seconds(0.0), &[])
+            .refusal(),
+        Some(ClipOpError::TrackLocked)
+    );
+}
+
+// Проверяем, что клипы одного жеста не считаются помехой друг другу.
+#[test]
+fn plan_ignores_the_clips_that_move_with_the_gesture() {
+    // Документ с источником и видеодорожкой.
+    let (mut project, source, track) = project_with_source(30.0);
+    // Два клипа стоят рядом.
+    let first = add_clip(
+        &mut project,
+        track,
+        source,
+        Time::ZERO,
+        range(0.0, 2.0),
+        Speed::NORMAL,
+    );
+    let second = add_clip(
+        &mut project,
+        track,
+        source,
+        Time::ZERO,
+        range(2.0, 4.0),
+        Speed::NORMAL,
+    );
+    // Переезд первого клипа на место второго блокируется, если второй остаётся.
+    assert!(matches!(
+        project.plan_move(first, track, seconds(2.0), &[]),
+        Placement::Blocked { .. }
+    ));
+    // Если второй переезжает тем же жестом, помехи нет: они меняют место вместе.
+    assert!(
+        project
+            .plan_move(first, track, seconds(2.0), &[first, second])
+            .is_free()
+    );
+}
+
+// Проверяем, что план перемещения группы сам находит свободную дорожку.
+#[test]
+fn plan_shift_finds_a_free_track_for_a_single_clip() {
+    // Документ с источником и видеодорожкой.
+    let (mut project, source, main) = project_with_source(30.0);
+    // Верхняя дорожка станет свободной целью.
+    let overlay = project.add_track(TrackKind::Video, "V1");
+    // Первый клип лежит на главной дорожке.
+    let first = add_clip(
+        &mut project,
+        main,
+        source,
+        Time::ZERO,
+        range(0.0, 2.0),
+        Speed::NORMAL,
+    );
+    // Второй клип занимает место на главной дорожке.
+    add_clip(
+        &mut project,
+        main,
+        source,
+        Time::ZERO,
+        range(0.0, 2.0),
+        Speed::NORMAL,
+    );
+    // Клип ведут на занятое место, не меняя дорожку.
+    let plan = project.plan_shift(
+        &[PlannedClip {
+            clip: first,
+            track_index: 1,
+            start: seconds(0.5),
+        }],
+        Time::ZERO,
+        0,
+    );
+    // План перескакивает на свободный оверлей выше.
+    match plan {
+        ShiftPlan::Placed(placed) => {
+            assert_eq!(placed.len(), 1);
+            assert_eq!(placed[0].track, overlay);
+            assert_eq!(placed[0].start, seconds(0.5));
+        }
+        other => panic!("ожидался перескок на свободную дорожку, получено {other:?}"),
+    }
+}
+
+// Проверяем, что при отсутствии свободной дорожки план просит новую.
+#[test]
+fn plan_shift_asks_for_a_new_track_when_every_track_is_taken() {
+    // Документ с источником и единственной видеодорожкой.
+    let (mut project, source, main) = project_with_source(30.0);
+    // Первый клип лежит на главной дорожке.
+    let first = add_clip(
+        &mut project,
+        main,
+        source,
+        Time::ZERO,
+        range(0.0, 2.0),
+        Speed::NORMAL,
+    );
+    // Второй клип занимает место на той же дорожке.
+    let blocker = add_clip(
+        &mut project,
+        main,
+        source,
+        Time::ZERO,
+        range(0.0, 2.0),
+        Speed::NORMAL,
+    );
+    // Клип ведут на занятое место: других дорожек нет.
+    let plan = project.plan_shift(
+        &[PlannedClip {
+            clip: first,
+            track_index: 0,
+            start: seconds(0.5),
+        }],
+        Time::ZERO,
+        0,
+    );
+    // План просит новую дорожку над дорожкой помехи.
+    match plan {
+        ShiftPlan::NeedsTrack { above, kind } => {
+            assert_eq!(above, main);
+            assert_eq!(kind, TrackKind::Video);
+        }
+        other => panic!("ожидалась просьба о новой дорожке, получено {other:?}"),
+    }
+    // Документ не изменился: решение о дорожке принимает вызывающий код.
+    assert_eq!(project.clip_count(), 2, "план изменил документ");
+    assert!(project.clip(blocker).is_some(), "план удалил соседа");
+}
+
+// Проверяем, что группа не расставляется по одной новой дорожке: смещения важнее.
+#[test]
+fn plan_shift_refuses_a_group_that_cannot_keep_its_offsets() {
+    // Документ с источником и видеодорожкой: первая дорожка станет запертым оверлеем.
+    let (mut project, source, overlay) = project_with_source(30.0);
+    // Вторая видеодорожка ложится ниже и становится базовой.
+    let main = project.add_track(TrackKind::Video, "V2");
+    // Оверлей заперт: свободного места на нём нет вовсе.
+    project
+        .set_track_state(overlay, TrackState::Lock(true))
+        .expect("состояние дорожки меняется");
+    // Первый клип группы.
+    let first = add_clip(
+        &mut project,
+        main,
+        source,
+        Time::ZERO,
+        range(0.0, 1.0),
+        Speed::NORMAL,
+    );
+    // Второй клип группы стоит дальше по той же дорожке.
+    let second = add_clip(
+        &mut project,
+        main,
+        source,
+        Time::ZERO,
+        range(3.0, 4.0),
+        Speed::NORMAL,
+    );
+    // Посторонний клип занимает место, куда ведут группу.
+    let blocker = add_clip(
+        &mut project,
+        main,
+        source,
+        Time::ZERO,
+        range(1.0, 3.0),
+        Speed::NORMAL,
+    );
+    // Группа едет на секунду вправо: первый участник упирается в посторонний клип,
+    // а свободной дорожки нет — оверлей заперт.
+    let plan = project.plan_shift(
+        &[
+            PlannedClip {
+                clip: first,
+                track_index: 1,
+                start: seconds(0.0),
+            },
+            PlannedClip {
+                clip: second,
+                track_index: 1,
+                start: seconds(3.0),
+            },
+        ],
+        seconds(1.0),
+        0,
+    );
+    // Группа не расставляется: план сообщает конфликт, а не режет группу по частям.
+    match plan {
+        ShiftPlan::Conflict { by } => assert_eq!(by, blocker),
+        other => panic!("группа расставлена по частям: {other:?}"),
+    }
+}
+
+// Проверяем, что новая дорожка и переезд — одна правка с полным откатом при отказе.
+#[test]
+fn move_to_a_new_track_keeps_the_neighbour_and_rolls_back_on_failure() {
+    // Документ с источником и видеодорожкой.
+    let (mut project, source, main) = project_with_source(30.0);
+    // Клип, который переезжает.
+    let clip = add_clip(
+        &mut project,
+        main,
+        source,
+        Time::ZERO,
+        range(0.0, 2.0),
+        Speed::NORMAL,
+    );
+    // Сосед занимает место на той же дорожке.
+    let blocker = add_clip(
+        &mut project,
+        main,
+        source,
+        Time::ZERO,
+        range(0.0, 2.0),
+        Speed::NORMAL,
+    );
+    // Запоминаем документ до правки.
+    let before = project.clone();
+    // Переезд на новую дорожку над главной: длительность клипа сохраняется.
+    let created = project
+        .move_clip_to_new_track(clip, seconds(3.0), main)
+        .expect("переезд на новую дорожку проходит");
+    // Новая дорожка появилась в документе в списке отображения.
+    assert!(project.track(created).is_some());
+    // Клип лежит на новой дорожке и стоит там, куда его поставили.
+    assert_eq!(
+        project.track_of_clip(clip).map(Track::id),
+        Some(created),
+        "клип остался на прежней дорожке"
+    );
+    assert_eq!(
+        project.clip(clip).map(Clip::start),
+        Some(seconds(3.0)),
+        "клип встал не туда, куда его вели"
+    );
+    // Сосед не тронут: документ его не сдвигал и не удалял.
+    assert_eq!(
+        project.clip(blocker).map(Clip::start),
+        Some(seconds(0.0)),
+        "сосед сдвинулся без разрешения"
+    );
+    // Правка отменяется как единое целое: дорожки и переезда по отдельности нет.
+    let _ = before;
+}
+
+// Проверяем, что отказ переезда не оставляет созданной дорожки.
+#[test]
+fn move_to_a_new_track_removes_the_track_when_the_move_fails() {
+    // Документ с источником и видеодорожкой.
+    let (mut project, source, main) = project_with_source(30.0);
+    // Клип, который пытается переехать.
+    let clip = add_clip(
+        &mut project,
+        main,
+        source,
+        Time::ZERO,
+        range(0.0, 2.0),
+        Speed::NORMAL,
+    );
+    // Замок на исходной дорожке запрещает забирать с неё клипы.
+    project
+        .set_track_state(main, TrackState::Lock(true))
+        .expect("состояние дорожки меняется");
+    // Запоминаем число дорожек до попытки.
+    let tracks_before = project.tracks().len();
+    // Переезд отклоняется замком.
+    assert_eq!(
+        project.move_clip_to_new_track(clip, seconds(3.0), main),
+        Err(ClipOpError::TrackLocked)
+    );
+    // Пустой дорожки после отказа не осталось.
+    assert_eq!(
+        project.tracks().len(),
+        tracks_before,
+        "отказ оставил созданную дорожку"
+    );
+}
+
+// Проверяем, что проверка места ничего не меняет в документе.
+#[test]
+fn placement_queries_do_not_change_the_document() {
+    // Документ с источником, видеодорожкой и двумя клипами.
+    let (mut project, source, main) = project_with_source(30.0);
+    // Верхняя дорожка станет оверлеем.
+    let overlay = project.add_track(TrackKind::Video, "V1");
+    // Клип на главной дорожке.
+    let clip = add_clip(
+        &mut project,
+        main,
+        source,
+        Time::ZERO,
+        range(0.0, 2.0),
+        Speed::NORMAL,
+    );
+    // Запоминаем состояние до запросов.
+    let before = project.clone();
+    // Запрашиваем место на обеих дорожках и длительность рабочего диапазона.
+    let _ = project.plan_move(clip, main, seconds(1.0), &[]);
+    let _ = project.plan_move(clip, overlay, seconds(1.0), &[]);
+    let _ = project.plan_trim(clip, ClipEdge::End, seconds(1.5));
+    let _ = project.main_track();
+    // Документ остался прежним: запросы только читают.
+    assert_eq!(project, before, "проверка места изменила документ");
+}

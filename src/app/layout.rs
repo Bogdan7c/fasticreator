@@ -98,13 +98,22 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             .show(ui, |ui| {
                 // Доступность кнопок истории считает владелец документа, а не панель.
                 let history = app.history_buttons();
-                // Таймлайн получает документ только на чтение и возвращает действия.
+                // Панель обязана знать, живёт ли ещё её транзакция жеста.
+                let document_gesture = app.gesture_status();
+                // Панель показывает и меняет настройки рабочего пространства своего уровня.
+                let options = timeline::TimelineOptions {
+                    // Пауза при скраббинге живёт в настройках рабочего пространства.
+                    pause_on_scrub: app.workspace.settings().pause_on_scrub(),
+                };
+                // Таймлайн получает документ только на чтение и возвращает намерения.
                 let actions = timeline::show(
                     ui,
                     &mut app.state,
                     &app.config,
                     app.controller.document(),
                     history,
+                    document_gesture,
+                    options,
                 );
                 // Панель забирает отведённое ей место: иначе egui измерил бы её по содержимому,
                 // и таймлайн оказался бы короче, а остаток места ушёл бы центру.
@@ -118,8 +127,8 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
         // Панель скрыта: действий нет.
         Vec::new()
     };
-    // Применяем действия таймлайна до отрисовки инспектора: он увидит свежий документ.
-    app.apply_actions(timeline_actions);
+    // Применяем намерения таймлайна до отрисовки инспектора: он увидит свежий документ.
+    app.apply_timeline_actions(timeline_actions, ui.ctx());
     // Карточки берём у владельца каталога: панель не создаёт данные сама.
     let cards = app.backend.library().for_tab(app.state.library.tab);
     // Библиотека тянется за правую кромку и тоже может быть скрыта.
@@ -164,7 +173,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                         // Инспектор получает выбранный клип только для чтения: стиль он правит в копии.
                         let selected_clip = app
                             .state
-                            .selected_clip
+                            .primary_clip()
                             .and_then(|clip_id| app.controller.document().clip(clip_id));
                         // Размер кадра проекта приходит из настроек: инспектор не держит 1920×1080.
                         inspector::show(
@@ -194,7 +203,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             // Превью читает тот же выбранный клип без мутации.
             let selected_clip = app
                 .state
-                .selected_clip
+                .primary_clip()
                 .and_then(|clip_id| app.controller.document().clip(clip_id));
             preview::show(
                 ui,

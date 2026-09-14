@@ -7,7 +7,7 @@
 // Импортируем всё из родительского модуля приложения.
 use super::*;
 // Импортируем настройки рабочего пространства и их действия.
-use crate::workspace::{LayoutAction, PanelId, UiScale};
+use crate::workspace::{PanelId, UiScale, WorkspaceAction};
 // Импортируем типы кадра без окна и события ввода.
 use eframe::egui::{
     Context, Event, Modifiers, MouseWheelUnit, Pos2, RawInput, Rect, TouchPhase, Vec2,
@@ -351,7 +351,7 @@ fn frame_texts_toggled(
     let mut output = context.run_ui(input_with_window(size, Vec::new(), 0.1), |ui| {
         // Переключаем панель тем же действием, что и меню Layout.
         app.workspace_mut().apply(
-            LayoutAction::TogglePanel(panel),
+            WorkspaceAction::TogglePanel(panel),
             ui.ctx(),
             &AppConfig::default().layout,
         );
@@ -389,7 +389,7 @@ fn ui_scale_reaches_the_window() {
     let mut output = context.run_ui(input_with_window(size, Vec::new(), 0.05), |ui| {
         // Действие меню: масштаб интерфейса.
         app.workspace_mut().apply(
-            LayoutAction::SetScale(UiScale::Percent150),
+            WorkspaceAction::SetScale(UiScale::Percent150),
             ui.ctx(),
             &AppConfig::default().layout,
         );

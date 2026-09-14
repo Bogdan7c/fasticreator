@@ -10,9 +10,9 @@ use eframe::egui::Color32;
 // Импортируем точку для концов отрезков.
 use eframe::egui::Pos2;
 // Импортируем обводку линий.
+use crate::widgets::icons::stroke_segment;
 use eframe::egui::Stroke;
 use eframe::egui::Vec2;
-use crate::widgets::icons::stroke_segment;
 
 // Вид значка таймлайна: кнопки тулбара и заголовков дорожек.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +26,8 @@ pub enum TimelineIconKind {
     Delete,
     // Флажок маркера.
     Marker,
+    // Пауза при скраббинге: две стойки паузы и линия линейки под ними.
+    PauseOnScrub,
     // Подкова магнита прилипания.
     Magnet,
     // Два кольца связи дорожек.
@@ -552,6 +554,30 @@ pub fn draw_timeline_icon(
                 painter,
                 Pos2::new(center.x, center.y + 3.5),
                 Pos2::new(center.x, center.y + 6.0),
+                stroke,
+            );
+        }
+        // Пауза при скраббинге: знак паузы над штрихом линейки.
+        TimelineIconKind::PauseOnScrub => {
+            // Левая стойка знака паузы.
+            stroke_segment(
+                painter,
+                Pos2::new(center.x - 3.0, center.y - 6.0),
+                Pos2::new(center.x - 3.0, center.y + 1.5),
+                stroke,
+            );
+            // Правая стойка знака паузы.
+            stroke_segment(
+                painter,
+                Pos2::new(center.x + 3.0, center.y - 6.0),
+                Pos2::new(center.x + 3.0, center.y + 1.5),
+                stroke,
+            );
+            // Линия линейки под стойками: скраббинг идёт по линейке.
+            stroke_segment(
+                painter,
+                Pos2::new(center.x - 6.0, center.y + 5.0),
+                Pos2::new(center.x + 6.0, center.y + 5.0),
                 stroke,
             );
         }

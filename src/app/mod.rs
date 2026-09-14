@@ -98,18 +98,23 @@ impl EditorApp {
             // Пути нет: компоновка живёт в системном каталоге настроек.
             None => WorkspaceStore::from_system(),
         };
-        // Собираем приложение из выбранного набора и места настроек.
-        Self::build(config, fixture, store)
+        // Разбираем набор: документ уходит контроллеру, каталог — бэкенду библиотеки.
+        let (document, library) = fixture.into_parts();
+        // Собираем приложение из выбранного документа и места настроек.
+        Self::build(config, document, library, store)
     }
 
     // Создаём приложение для тестов: набор по умолчанию и компоновка только в памяти.
     // Тесты не должны читать и менять настройки рабочего пространства живого пользователя.
     #[cfg(test)]
     pub fn for_tests(config: AppConfig) -> Self {
+        // Разбираем набор по умолчанию на документ и каталог библиотеки.
+        let (document, library) = Fixture::default_fixture().into_parts();
         // Собираем приложение с набором по умолчанию и местом настроек без файла.
         Self::build(
             config,
-            Fixture::default_fixture(),
+            document,
+            library,
             WorkspaceStore::without_location(),
         )
     }
@@ -117,16 +122,41 @@ impl EditorApp {
     // Создаём приложение для тестов с выбранным набором данных.
     #[cfg(test)]
     pub fn for_tests_with_fixture(config: AppConfig, fixture: Fixture) -> Self {
+        // Разбираем набор теста на документ и каталог библиотеки.
+        let (document, library) = fixture.into_parts();
         // Собираем приложение с набором теста и местом настроек без файла.
-        Self::build(config, fixture, WorkspaceStore::without_location())
+        Self::build(
+            config,
+            document,
+            library,
+            WorkspaceStore::without_location(),
+        )
     }
 
-    // Собираем приложение из конфига, набора данных и места настроек компоновки.
-    fn build(config: AppConfig, fixture: Fixture, store: WorkspaceStore) -> Self {
+    // Создаём приложение для тестов из готового документа.
+    //
+    // Нужно там, где сценарий требует своего документа: наборы данных описывают эталонный вид,
+    // а проверка жеста — конкретные времена, скорости и пробелы между клипами.
+    #[cfg(test)]
+    pub fn for_tests_with_project(config: AppConfig, document: Project) -> Self {
+        // Каталог библиотеки пуст: такой тест проверяет документ, а не карточки.
+        Self::build(
+            config,
+            document,
+            crate::model::library::LibraryCatalog::default(),
+            WorkspaceStore::without_location(),
+        )
+    }
+
+    // Собираем приложение из конфига, документа, каталога библиотеки и места настроек окна.
+    fn build(
+        config: AppConfig,
+        document: Project,
+        library: crate::model::library::LibraryCatalog,
+        store: WorkspaceStore,
+    ) -> Self {
         // Копируем имя проекта из конфига в начальное состояние.
         let name = config.copy.project_name.clone();
-        // Разбираем набор: документ уходит контроллеру, каталог — бэкенду библиотеки.
-        let (document, library) = fixture.into_parts();
         // Читаем настройки рабочего пространства до сборки интерфейса: панели строятся по ним.
         let workspace = Workspace::load(store, &config.layout);
         // Собираем приложение из конфига, состояния, контроллера и начинки.
@@ -178,6 +208,8 @@ impl EditorApp {
         self.frames.clear();
         // Выделение прежнего документа не переживает замену: номера клипов чужого проекта не наши.
         self.state.clear_selection();
+        // Незавершённый жест таймлайна тоже не переживает замену: его стартовые значения чужие.
+        self.state.timeline.cancel_interaction();
     }
 
     // Подставляем свой поток работы с файлом: тесты не открывают системных диалогов.
@@ -555,6 +587,35 @@ impl EditorApp {
         self.save_events = events;
     }
 
+    // Применяем намерения панели таймлайна: документ и настройки рабочего пространства.
+    //
+    // Панель не решает, кто владелец настройки: она называет вид намерения, а маршрут
+    // к владельцу выбирает слой приложения. Документ по-прежнему меняет только контроллер.
+    fn apply_timeline_actions(
+        &mut self,
+        // Намерения, собранные панелью за кадр.
+        actions: Vec<timeline::TimelineAction>,
+        // Контекст окна: настройки рабочего пространства применяются к нему.
+        context: &eframe::egui::Context,
+    ) {
+        // Разбираем намерения по владельцу, сохраняя порядок кадра.
+        let mut document_actions: Vec<EditorAction> = Vec::new();
+        // Перебираем намерения по одному.
+        for action in actions {
+            // Разбираем вид намерения.
+            match action {
+                // Намерение над документом уходит владельцу документа.
+                timeline::TimelineAction::Document(action) => document_actions.push(action),
+                // Намерение над рабочим пространством уходит владельцу настроек окна.
+                timeline::TimelineAction::Workspace(action) => {
+                    self.workspace.apply(action, context, &self.config.layout)
+                }
+            }
+        }
+        // Действия документа идут одним маршрутом с остальными панелями.
+        self.apply_actions(document_actions);
+    }
+
     // Применяем действия панелей к документу и объясняем результат в интерфейсе.
     fn apply_actions(&mut self, actions: Vec<EditorAction>) {
         // Действия идут в том порядке, в котором их собрала панель за кадр.
@@ -663,6 +724,18 @@ impl EditorApp {
         DocumentStamp::of(self.controller.revision().value())
     }
 
+    // Открыт ли жест владельца документа: панель сверяет с этим свой жест.
+    fn gesture_status(&self) -> timeline::DocumentGesture {
+        // Жест открывается панелью и закрывается владельцем документа.
+        if self.controller.gesture_active() {
+            // Транзакция жива: команды входят в неё.
+            timeline::DocumentGesture::Open
+        } else {
+            // Транзакции нет: панель обязана закончить свой жест.
+            timeline::DocumentGesture::Idle
+        }
+    }
+
     // Доступность кнопок истории: её решает владелец документа.
     fn history_buttons(&self) -> timeline::HistoryButtons {
         // Открытый жест закрывает историю: записи ещё нет, отменять нечего.
@@ -729,18 +802,13 @@ impl EditorApp {
         self.state.notify(notice);
     }
 
-    // Снимаем выделение, если оно указывает на объект, которого больше нет в документе.
+    // Снимаем выделение с объектов, которых больше нет в документе.
     fn resync_selection(&mut self) {
-        // Читаем выделение интерфейса: документ о нём не знает.
-        let Some(clip_id) = self.state.selected_clip else {
-            // Без выделения проверять нечего.
-            return;
-        };
-        // Отменённое удаление или разрез меняют состав клипов.
-        if self.controller.document().clip(clip_id).is_none() {
-            // Снимаем выделение: панели не должны показывать свойства исчезнувшего клипа.
-            self.state.clear_selection();
-        }
+        // Читаем документ: он решает, какие идентификаторы ещё существуют.
+        let document = self.controller.document();
+        // Оставляем в выделении только живые клипы: отменённое удаление и разрез меняют состав.
+        self.state
+            .retain_selection(|clip_id| document.clip(clip_id).is_some());
     }
 
     // Реагируем на изменение документа: выделение — состояние интерфейса, а не документа.
@@ -760,9 +828,9 @@ impl EditorApp {
             DocumentChange::ClipInserted { clip, .. } => self.state.select_clip(*clip),
             // Удалённый клип не должен остаться в выделении: снимаем его сразу.
             DocumentChange::ClipDeleted { clip } if self.state.is_clip_selected(*clip) => {
-                self.state.clear_selection();
+                self.state.toggle_clip_selection(*clip);
             }
-            // Остальные изменения выделения не касаются.
+            // Новая дорожка и переезд клипа не меняют выделение: клип остаётся тем же.
             _ => {}
         }
         // Подтверждение словами получают только заметные команды.
@@ -808,3 +876,6 @@ mod layout_tests;
 // Тесты работы с файлом проекта: запись, чтение, предупреждение и autosave.
 #[cfg(test)]
 mod save_tests;
+// Тесты жестов таймлайна сквозным путём: панель → действие → документ.
+#[cfg(test)]
+mod gesture_tests;

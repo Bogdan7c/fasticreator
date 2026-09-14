@@ -153,6 +153,12 @@ fn paint(
                     undo: Availability::enabled(),
                     redo: Availability::enabled(),
                 },
+                // Жест владельца документа закрыт: панель его не открывает в этом тесте.
+                DocumentGesture::Idle,
+                // Настройки рабочего пространства: пауза при скраббинге включена.
+                TimelineOptions {
+                    pause_on_scrub: true,
+                },
             );
             // Панель не должна порождать действий от одной отрисовки.
             assert!(

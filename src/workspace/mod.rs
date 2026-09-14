@@ -42,13 +42,15 @@ const SIZE_EPSILON: f32 = 0.5;
 
 // Действие меню Layout: компоновка меняется только им, как документ — действиями редактора.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LayoutAction {
+pub enum WorkspaceAction {
     // Показать или скрыть панель.
     TogglePanel(PanelId),
     // Выбрать масштаб интерфейса.
     SetScale(UiScale),
     // Вернуть стартовую компоновку.
     ResetLayout,
+    // Включить или выключить паузу при скраббинге.
+    SetPauseOnScrub(bool),
 }
 
 // Что панель получает от владельца настроек на этот кадр.
@@ -158,11 +160,11 @@ impl Workspace {
     }
 
     // Исполняем действие меню Layout: компоновка меняется только им.
-    pub fn apply(&mut self, action: LayoutAction, ctx: &Context, layout: &LayoutConfig) {
+    pub fn apply(&mut self, action: WorkspaceAction, ctx: &Context, layout: &LayoutConfig) {
         // Разбираем, что именно попросил пользователь.
         match action {
             // Переключение видимости панели.
-            LayoutAction::TogglePanel(panel) => {
+            WorkspaceAction::TogglePanel(panel) => {
                 // Новое состояние обратно текущему.
                 let visible = !self.settings.panel_visible(panel);
                 // Записываем новое состояние в настройки.
@@ -171,16 +173,23 @@ impl Workspace {
                 self.mark_pending(ctx);
             }
             // Выбор масштаба интерфейса.
-            LayoutAction::SetScale(scale) => {
+            WorkspaceAction::SetScale(scale) => {
                 // Записываем выбранный масштаб в настройки.
                 self.settings.scale = scale;
                 // Масштаб применится в этом же кадре: владелец сравнивает его с уже отданным.
                 self.mark_pending(ctx);
             }
             // Возврат к стартовой компоновке.
-            LayoutAction::ResetLayout => {
+            WorkspaceAction::ResetLayout => {
                 // Сбрасываем настройки и забываем размеры, которые помнит egui.
                 self.reset_layout(ctx, layout);
+            }
+            // Пауза при скраббинге: настройка не влияет на окно, но её нужно сохранить.
+            WorkspaceAction::SetPauseOnScrub(pause) => {
+                // Записываем выбор пользователя в настройки.
+                self.settings.set_pause_on_scrub(pause);
+                // Правку нужно сохранить на диск.
+                self.mark_pending(ctx);
             }
         }
     }

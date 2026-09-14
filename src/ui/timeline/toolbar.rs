@@ -12,6 +12,7 @@ use crate::model::time::{Time, TimeSpan};
 use crate::state::UiState;
 use crate::state::timeline::TimelineTool;
 use crate::timeline::view::{MAX_PIXELS_PER_SECOND, MIN_PIXELS_PER_SECOND, TimelineView};
+use crate::ui::timeline::TimelineAction;
 use crate::widgets::chrome::track_slider;
 use crate::widgets::control::{
     Availability, ControlState, ControlStyle, Selection, accessible_label, allocate_control,
@@ -19,6 +20,7 @@ use crate::widgets::control::{
 };
 use crate::widgets::overflow::bar_with_pinned_right;
 use crate::widgets::timeline_icons::{TimelineIconKind, draw_timeline_icon};
+use crate::workspace::WorkspaceAction;
 
 // Начальная догадка ширины закреплённого блока тулбара: по ней рисуется самый первый кадр.
 // Догадка с запасом: слишком узкая на первом кадре сдвинула бы кнопки влево.
@@ -47,6 +49,8 @@ pub struct ToolbarFrame {
     pub clips_width: f32,
     // Доступность кнопок истории.
     pub history: HistoryButtons,
+    // Пауза при скраббинге: её показывает и меняет переключатель режимов.
+    pub pause_on_scrub: bool,
 }
 
 /// Выбираем якорь зума: плейхед, если он виден, иначе середина видимой части.
@@ -73,9 +77,9 @@ pub fn show(
     frame: ToolbarFrame,
     // Конфиг с размерами и цветами.
     config: &AppConfig,
-) -> Vec<EditorAction> {
-    // Действия кадра: тулбар собирает их, а применяет владелец документа.
-    let mut actions: Vec<EditorAction> = Vec::new();
+) -> Vec<TimelineAction> {
+    // Намерения кадра: тулбар собирает их, а применяет слой приложения по владельцу.
+    let mut actions: Vec<TimelineAction> = Vec::new();
     // Рисуем тулбар: инструменты прокручиваются, а зум и режимы закреплены у правого края.
     // Так при узком окне ни одна кнопка не пропадает: до левых можно добраться прокруткой.
     bar_with_pinned_right(
@@ -97,7 +101,7 @@ pub fn show(
             right.spacing_mut().item_spacing.x = 2.0;
             right.add_space(8.0);
             show_zoom(right, state, frame, config);
-            show_modes(right, state, config);
+            show_modes(right, state, frame, config, &mut actions);
         },
     );
     // Возвращаем действия кадра.
@@ -110,7 +114,7 @@ fn show_tools(
     state: &mut UiState,
     history: HistoryButtons,
     config: &AppConfig,
-    actions: &mut Vec<EditorAction>,
+    actions: &mut Vec<TimelineAction>,
 ) {
     // Инструмент выбора: обычный режим таймлайна.
     if toolbar_button(
@@ -133,7 +137,7 @@ fn show_tools(
         config,
     ) {
         // Отмена идёт тем же маршрутом, что и правки документа.
-        actions.push(EditorAction::Undo);
+        actions.push(TimelineAction::Document(EditorAction::Undo));
     }
     // Кнопка повтора гаснет, когда отменённых изменений нет.
     if toolbar_button(
@@ -145,7 +149,7 @@ fn show_tools(
         config,
     ) {
         // Повтор идёт тем же маршрутом, что и отмена.
-        actions.push(EditorAction::Redo);
+        actions.push(TimelineAction::Document(EditorAction::Redo));
     }
     // Разрез: инструмент, который срабатывает по клику на конкретный клип.
     if toolbar_button(
@@ -196,10 +200,12 @@ fn show_tools(
         config,
     ) {
         // Маркер ставится по точному времени плейхеда командой документа.
-        actions.push(EditorAction::Command(EditorCommand::AddMarker {
-            // Позиция маркера — текущий плейхед.
-            at: state.player.playhead,
-        }));
+        actions.push(TimelineAction::Document(EditorAction::Command(
+            EditorCommand::AddMarker {
+                // Позиция маркера — текущий плейхед.
+                at: state.player.playhead,
+            },
+        )));
     }
     // Кнопки, у которых пока нет исполнителя: они остаются видимыми, но молчат.
     let _ = toolbar_button(
@@ -328,7 +334,18 @@ fn show_zoom(right: &mut Ui, state: &mut UiState, frame: ToolbarFrame, config: &
 }
 
 // Рисуем переключатели режимов монтажа и кнопку записи голоса.
-fn show_modes(right: &mut Ui, state: &mut UiState, config: &AppConfig) {
+fn show_modes(
+    // Строка закреплённого блока тулбара.
+    right: &mut Ui,
+    // Состояние интерфейса: режимы таймлайна.
+    state: &mut UiState,
+    // Данные кадра: пауза при скраббинге принадлежит настройкам рабочего пространства.
+    frame: ToolbarFrame,
+    // Конфиг с цветами.
+    config: &AppConfig,
+    // Намерения кадра.
+    actions: &mut Vec<TimelineAction>,
+) {
     // Ось предпросмотра.
     if toolbar_button(
         right,
@@ -373,6 +390,20 @@ fn show_modes(right: &mut Ui, state: &mut UiState, config: &AppConfig) {
     ) {
         state.timeline.toggle_main_magnet();
     }
+    // Пауза при скраббинге: тянет ли плейхед воспроизведение за собой или останавливает его.
+    if toolbar_button(
+        right,
+        TimelineIconKind::PauseOnScrub,
+        "Pause on scrubbing",
+        Selection::of(frame.pause_on_scrub),
+        Availability::enabled(),
+        config,
+    ) {
+        // Настройка принадлежит рабочему пространству, а не документу.
+        actions.push(TimelineAction::Workspace(WorkspaceAction::SetPauseOnScrub(
+            !frame.pause_on_scrub,
+        )));
+    }
     // Запись голоса пока без исполнителя: кнопка остаётся видимой и молчит.
     let _ = toolbar_button(
         right,
@@ -386,16 +417,16 @@ fn show_modes(right: &mut Ui, state: &mut UiState, config: &AppConfig) {
 
 // Просим удалить выбранный клип одной командой.
 // Панель не меняет проект: она отправляет намерение, а решает владелец документа.
-fn request_delete_selected_clip(state: &mut UiState, actions: &mut Vec<EditorAction>) {
+fn request_delete_selected_clip(state: &mut UiState, actions: &mut Vec<TimelineAction>) {
     // Без выбора нет цели удаления, поэтому объясняем отказ вместо тихого no-op.
-    let Some(clip_id) = state.selected_clip else {
+    let Some(clip_id) = state.primary_clip() else {
         state.notify("Select a clip before deleting it.");
         return;
     };
     // Отправляем команду удаления по устойчивому идентификатору.
-    actions.push(EditorAction::Command(EditorCommand::DeleteClip {
-        clip: clip_id,
-    }));
+    actions.push(TimelineAction::Document(EditorAction::Command(
+        EditorCommand::DeleteClip { clip: clip_id },
+    )));
 }
 
 // Рисуем квадратную кнопку тулбара с рисованной иконкой.
@@ -518,7 +549,7 @@ mod tests {
 
     // Прогоняем заданные кадры одного тулбара и собираем действия панели.
     // Ничего кроме тулбара в кадре не рисуется: обход клавиатуры ограничен его кнопками.
-    fn run_toolbar(undo: Availability, frames: Vec<Vec<Event>>) -> Vec<EditorAction> {
+    fn run_toolbar(undo: Availability, frames: Vec<Vec<Event>>) -> Vec<TimelineAction> {
         // Документ эталонного набора: тулбару он нужен на чтение длительности.
         let (project, _library) = Fixture::load(FixtureId::Demo).into_parts();
         // Конфиг с цветами и высотами панели.
@@ -531,6 +562,8 @@ mod tests {
             playhead: state.player.playhead,
             clips_width: 800.0,
             history: HistoryButtons { undo, redo: undo },
+            // Пауза при скраббинге включена: переключатель режимов показывает это состояние.
+            pause_on_scrub: true,
         };
         // Контекст один на все кадры: фокус и нажатия живут в нём.
         let context = Context::default();
@@ -597,7 +630,7 @@ mod tests {
         );
         // Клавиатура не получила действия: недоступная кнопка выключена и в обходе фокуса.
         assert!(
-            !actions.contains(&EditorAction::Undo),
+            !actions.contains(&TimelineAction::Document(EditorAction::Undo)),
             "недоступная кнопка отмены сработала с клавиатуры: {actions:?}"
         );
     }
@@ -616,7 +649,7 @@ mod tests {
         );
         // Мышь получила ту же отмену, что и остальные панели.
         assert!(
-            mouse.contains(&EditorAction::Undo),
+            mouse.contains(&TimelineAction::Document(EditorAction::Undo)),
             "клик не дал отмены: {mouse:?}"
         );
         // Tab переводит фокус, Enter нажимает кнопку с клавиатуры.
@@ -631,9 +664,69 @@ mod tests {
         );
         // Клавиатура даёт тот же результат, что и мышь: маршрут действия один.
         assert!(
-            keys.contains(&EditorAction::Undo),
+            keys.contains(&TimelineAction::Document(EditorAction::Undo)),
             "клавиатура не дала отмены: {keys:?}"
         );
+    }
+
+    // Проверяем, что переключатель паузы при скраббинге меняет настройку рабочего пространства.
+    //
+    // Кнопка живёт в закреплённом блоке режимов, который раскладывается справа налево: последняя
+    // нарисованная кнопка (микрофон) стоит у левого края блока, а пауза — сразу справа от неё.
+    #[test]
+    fn pause_on_scrub_toggle_asks_the_workspace() {
+        // Прогоняем кадр, чтобы блок измерил свою ширину.
+        let actions = run_toolbar(Availability::enabled(), vec![Vec::new()]);
+        // Отрисовка сама ничего не просит: переключатель нажимает пользователь.
+        assert!(
+            actions.is_empty(),
+            "отрисовка породила намерения: {actions:?}"
+        );
+        // Клик по кнопке паузы: она стоит второй слева в блоке режимов.
+        let actions = run_toolbar(
+            Availability::enabled(),
+            vec![
+                Vec::new(),
+                pointer_events(pause_button_center(), true),
+                pointer_events(pause_button_center(), false),
+            ],
+        );
+        // Настройка рабочего пространства просит выключить паузу: она включена по умолчанию.
+        assert_eq!(
+            actions,
+            vec![TimelineAction::Workspace(WorkspaceAction::SetPauseOnScrub(
+                false
+            ))],
+            "переключатель паузы не изменил настройку"
+        );
+    }
+
+    // Отдаём точку кнопки паузы при скраббинге.
+    //
+    // Кнопка стоит в закреплённом блоке, который растёт от правого края влево. Перед ней
+    // в блоке идут зум и четыре режима, поэтому её место считается от правого края полосы.
+    fn pause_button_center() -> Pos2 {
+        // Отступ закреплённого блока от правого края полосы.
+        let block_padding = 8.0;
+        // Считаем расстояние от правого края до середины кнопки паузы по её соседям:
+        // каждый элемент блока занимает свою ширину и один зазор.
+        let mut from_right = block_padding + BUTTON_SPACING;
+        // Приближение таймлайна.
+        from_right += BUTTON_SIZE + BUTTON_SPACING;
+        // Ползунок масштаба.
+        from_right += ZOOM_SLIDER_WIDTH + BUTTON_SPACING;
+        // Отдаление таймлайна.
+        from_right += BUTTON_SIZE + BUTTON_SPACING;
+        // Вписывание рабочего диапазона.
+        from_right += BUTTON_SIZE + BUTTON_SPACING;
+        // Ось предпросмотра, связь дорожек, прилипание и магнит основной дорожки.
+        from_right += (BUTTON_SIZE + BUTTON_SPACING) * 4.0;
+        // Половина самой кнопки паузы.
+        from_right += BUTTON_SIZE / 2.0;
+        // Кнопки выровнены по центру строки тулбара.
+        let y = AppConfig::default().layout.timeline_toolbar_height / 2.0;
+        // Возвращаем точку нажатия.
+        Pos2::new(FRAME_SIZE.x - from_right, y)
     }
 
     // Проверяем выбор якоря зума: плейхед, если он виден, иначе середина видимой части.

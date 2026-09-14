@@ -5,10 +5,12 @@
 use super::{
     inspector::InspectorState, library::LibraryState, player::PlayerState, timeline::TimelineState,
 };
-// Импортируем устойчивый идентификатор клипа.
-use crate::model::ids::ClipId;
+// Импортируем набор выделенных клипов: выделение — состояние интерфейса, а не документа.
+use super::selection::ClipSelection;
 // Импортируем точное время документа.
 use crate::model::time::Time;
+// Импортируем устойчивый идентификатор клипа.
+use crate::model::ids::ClipId;
 
 // Корневое состояние интерфейса.
 #[derive(Debug, Clone, Default)]
@@ -22,8 +24,9 @@ pub struct UiState {
     pub timeline: TimelineState,
     // Состояние плеера и превью.
     pub player: PlayerState,
-    // Выделенный клип по устойчивому идентификатору документа.
-    pub selected_clip: Option<ClipId>,
+    // Выделенные клипы: порядок выделения и главный клип для инспектора.
+    // Поле закрыто: набор меняют только методы этого типа, иначе порядок и главный клип разъедутся.
+    selection: ClipSelection,
     // Название проекта из верхнего бара.
     pub project_name: String,
     // Последнее объяснение команды монтажа для видимого UI-отклика.
@@ -47,20 +50,45 @@ impl UiState {
         // Возвращаем согласованное состояние интерфейса.
         state
     }
-    // Выделить клип по устойчивому идентификатору документа.
+    // Выделить клип по устойчивому идентификатору документа: одиночное выделение.
     pub fn select_clip(&mut self, clip_id: ClipId) {
-        // Запоминаем идентификатор клипа как выделение.
-        self.selected_clip = Some(clip_id);
+        // Одиночное выделение заменяет прежний набор и делает клип главным.
+        self.selection.select_only(clip_id);
     }
-    // Снять выделение с клипа.
+    // Снять выделение со всех клипов.
     pub fn clear_selection(&mut self) {
-        // Убираем выделение полностью.
-        self.selected_clip = None;
+        // Пустой набор означает «ничего не выделено».
+        self.selection.clear();
     }
     // Проверить, выделен ли конкретный клип.
     pub fn is_clip_selected(&self, clip_id: ClipId) -> bool {
-        // Сравниваем с хранимым идентификатором.
-        self.selected_clip == Some(clip_id)
+        // Ищем клип в наборе выделения.
+        self.selection.contains(clip_id)
+    }
+    // Отдать набор выделения на чтение: панели показывают выделенные клипы.
+    pub fn selection(&self) -> &ClipSelection {
+        // Возвращаем набор без изменяемого доступа.
+        &self.selection
+    }
+    // Отдать главный выделенный клип: его свойства показывает инспектор.
+    pub fn primary_clip(&self) -> Option<ClipId> {
+        // Главный клип — последний выделенный.
+        self.selection.primary()
+    }
+    // Переключить выделение клипа: выделен — снять, не выделен — добавить.
+    pub fn toggle_clip_selection(&mut self, clip_id: ClipId) {
+        // Переключение сохраняет порядок остальных клипов.
+        self.selection.toggle(clip_id);
+    }
+    // Заменить или дополнить выделение набором клипов: так работает рамка выделения.
+    pub fn set_selection(&mut self, clips: &[ClipId], additive: bool) {
+        // Режим добавления приходит от модификатора клавиатуры.
+        self.selection.set_all(clips, additive);
+    }
+    // Оставить в выделении только клипы, которые ещё есть в документе.
+    pub fn retain_selection(&mut self, keep: impl Fn(ClipId) -> bool) {
+        // Проверку задаёт вызывающий код: он знает содержимое документа.
+        self.selection.retain(keep);
     }
     // Сохранить короткое понятное сообщение после успешной или отклонённой команды.
     pub fn notify(&mut self, text: impl Into<String>) {

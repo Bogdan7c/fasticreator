@@ -471,7 +471,7 @@ fn write_failure_is_reported() {
     let mut output = Context::default().run_ui(input_with_window(Vec2::new(1200.0, 640.0)), |ui| {
         // Действие «свернуть панель» меняет настройки и ставит их в очередь на запись.
         workspace.apply(
-            LayoutAction::TogglePanel(PanelId::Library),
+            WorkspaceAction::TogglePanel(PanelId::Library),
             ui.ctx(),
             &layout,
         );
@@ -501,13 +501,13 @@ fn edits_are_written_once_after_the_delay() {
     let mut output = Context::default().run_ui(input_with_window(Vec2::new(1200.0, 640.0)), |ui| {
         // Скрываем библиотеку.
         workspace.apply(
-            LayoutAction::TogglePanel(PanelId::Library),
+            WorkspaceAction::TogglePanel(PanelId::Library),
             ui.ctx(),
             &layout,
         );
         // Выбираем увеличенный масштаб.
         workspace.apply(
-            LayoutAction::SetScale(UiScale::Percent150),
+            WorkspaceAction::SetScale(UiScale::Percent150),
             ui.ctx(),
             &layout,
         );
@@ -584,7 +584,7 @@ fn reset_layout_returns_starting_sizes() {
     let mut output = context.run_ui(input_with_window(Vec2::new(1200.0, 640.0)), |ui| {
         // Скрываем таймлайн.
         workspace.apply(
-            LayoutAction::TogglePanel(PanelId::Timeline),
+            WorkspaceAction::TogglePanel(PanelId::Timeline),
             ui.ctx(),
             &layout,
         );
@@ -596,7 +596,7 @@ fn reset_layout_returns_starting_sizes() {
     // Возвращаем стартовую компоновку.
     let mut output = context.run_ui(input_with_window(Vec2::new(1200.0, 640.0)), |ui| {
         // Пункт меню «Reset layout».
-        workspace.apply(LayoutAction::ResetLayout, ui.ctx(), &layout);
+        workspace.apply(WorkspaceAction::ResetLayout, ui.ctx(), &layout);
     });
     // Освобождаем то, что собрал кадр.
     output.textures_delta.clear();
@@ -624,7 +624,7 @@ fn scale_reaches_egui_and_fixes_minimum_window() {
     let mut output = context.run_ui(input_with_window(Vec2::new(1200.0, 640.0)), |ui| {
         // Действие меню Layout.
         workspace.apply(
-            LayoutAction::SetScale(UiScale::Percent150),
+            WorkspaceAction::SetScale(UiScale::Percent150),
             ui.ctx(),
             &layout,
         );

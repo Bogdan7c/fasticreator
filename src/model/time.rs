@@ -237,6 +237,16 @@ impl TimeRange {
         // Полуоткрытый интервал включает начало и не включает конец.
         self.start.ticks <= time.ticks && time.ticks < self.end.ticks
     }
+
+    // Проверяем, пересекаются ли два полуоткрытых интервала.
+    //
+    // Клипы, стоящие вплотную друг к другу, не пересекаются: конец одного не входит в него
+    // и потому может совпадать с началом следующего. Именно это правило и означает
+    // «конфликт размещения» на дорожке, поэтому оно живёт в модели времени, а не в UI.
+    pub const fn intersects(self, other: Self) -> bool {
+        // Общий тик существует только тогда, когда каждый интервал начинается раньше конца другого.
+        self.start.ticks < other.end.ticks && other.start.ticks < self.end.ticks
+    }
 }
 
 // Отрезок времени, который может быть пустым.
@@ -435,5 +445,32 @@ mod tests {
         let span = TimeSpan::new(Time::ZERO, Time::try_from_secs_f64(2.0).unwrap());
         assert_eq!(span.start(), Time::ZERO);
         assert_eq!(span.duration(), Time::try_from_secs_f64(2.0).unwrap());
+    }
+
+    // Проверяем пересечение полуоткрытых интервалов: вплотную стоящие клипы не пересекаются.
+    #[test]
+    fn half_open_ranges_intersect_only_when_they_share_a_tick() {
+        // Два интервала вплотную: [0,1) и [1,2).
+        let first =
+            TimeRange::new(Time::ZERO, Time::from_ticks(35_280_000)).expect("интервал верен");
+        let second = TimeRange::new(Time::from_ticks(35_280_000), Time::from_ticks(70_560_000))
+            .expect("интервал верен");
+        // Общего тика нет: конец первого не входит в него.
+        assert!(!first.intersects(second));
+        assert!(!second.intersects(first));
+        // Сдвиг влево на один тик создаёт настоящее пересечение.
+        let overlapping =
+            TimeRange::new(Time::from_ticks(35_279_999), Time::from_ticks(70_560_000))
+                .expect("интервал верен");
+        assert!(first.intersects(overlapping));
+        assert!(overlapping.intersects(first));
+        // Интервал, лежащий внутри другого, пересекается с ним.
+        let inner = TimeRange::new(Time::from_ticks(10_000_000), Time::from_ticks(20_000_000))
+            .expect("интервал верен");
+        assert!(first.intersects(inner));
+        // Разнесённые интервалы не пересекаются.
+        let far = TimeRange::new(Time::from_ticks(80_000_000), Time::from_ticks(90_000_000))
+            .expect("интервал верен");
+        assert!(!first.intersects(far));
     }
 }

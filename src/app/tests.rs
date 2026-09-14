@@ -349,7 +349,7 @@ fn toolbar_click_changes_document_through_controller() {
     // В документе остался только второй клип эталонного набора.
     assert_eq!(app.document().clip_count(), 1);
     // Выделение снято: интерфейс не держит идентификатор удалённого клипа.
-    assert!(app.state.selected_clip.is_none());
+    assert!(app.state.primary_clip().is_none());
     // Точку клика по кнопке маркера считаем так же заранее.
     let marker_button = toolbar_button_center(&app.config, MARKER_BUTTON_INDEX);
     // Клик по кнопке маркера ставит маркер в документ, а не в UI-состояние.
@@ -379,12 +379,12 @@ fn timeline_clicks_reach_the_document_and_the_playhead() {
         .expect("кадр нарисовал плашку аудиоклипа");
     // Клик по плашке видеоклипа выделяет его по идентификатору.
     run_headless_click(&context, &mut app, video_chip);
-    assert_eq!(app.state.selected_clip, Some(video_clip));
+    assert_eq!(app.state.primary_clip(), Some(video_clip));
     // Документ от выделения не меняется: выделение не содержимое файла проекта.
     assert!(app.document().clip(video_clip).is_some());
     // Клик по плашке аудиоклипа переводит выделение на него.
     run_headless_click(&context, &mut app, audio_chip);
-    assert_eq!(app.state.selected_clip, Some(audio_clip));
+    assert_eq!(app.state.primary_clip(), Some(audio_clip));
     // Клик по линейке переводит плейхед: точку берём в середине полосы времени.
     let ruler = ruler_band(&shapes, &app.config).expect("кадр нарисовал линейку");
     let ruler_click = Pos2::new(ruler.0 + (ruler.1 - ruler.0) * 0.5, ruler.2);
@@ -405,7 +405,7 @@ fn timeline_clicks_reach_the_document_and_the_playhead() {
 }
 
 // Ищем центр плашки клипа по цвету её заливки: та же заливка отличает клип от фона дорожки.
-fn clip_chip_center(
+pub(super) fn clip_chip_center(
     // Фигуры кадра.
     shapes: &[eframe::egui::epaint::ClippedShape],
     // Цвет заливки искомой плашки.
@@ -424,8 +424,33 @@ fn clip_chip_center(
         .map(|rect| rect.center())
 }
 
+// Отдаём прямоугольники всех плашек заданной заливки в порядке слева направо.
+//
+// Нужно тестам жестов: перетаскивание и обрезка адресуют конкретный клип, поэтому мало
+// знать самую широкую плашку — нужен именно тот, чьи координаты проверяются.
+pub(super) fn clip_chip_rects(
+    // Фигуры кадра.
+    shapes: &[eframe::egui::epaint::ClippedShape],
+    // Цвет заливки искомых плашек.
+    fill: eframe::egui::Color32,
+) -> Vec<Rect> {
+    // Собираем прямоугольники плашек нужного цвета.
+    let mut found = Vec::new();
+    for clipped in shapes {
+        collect_filled_rects(&clipped.shape, fill, &mut found);
+    }
+    // Сортируем по горизонтали: клипы дорожки идут по времени.
+    found.sort_by(|left, right| left.min.x.total_cmp(&right.min.x));
+    // Возвращаем готовый список.
+    found
+}
+
 // Рекурсивно собираем прямоугольники заданной заливки.
-fn collect_filled_rects(shape: &Shape, fill: eframe::egui::Color32, out: &mut Vec<Rect>) {
+pub(super) fn collect_filled_rects(
+    shape: &Shape,
+    fill: eframe::egui::Color32,
+    out: &mut Vec<Rect>,
+) {
     match shape {
         // Заливка узнаётся по цвету темы.
         Shape::Rect(rect) if rect.fill == fill => out.push(rect.rect),
@@ -447,7 +472,7 @@ type TickShape = (f32, f32, f32);
 //
 // Риски линейки узнаются не только по цвету, но и по общей нижней границе: они стоят
 // в один ряд, а отрезки того же цвета в других панелях общего ряда не образуют.
-fn ruler_band(
+pub(super) fn ruler_band(
     shapes: &[eframe::egui::epaint::ClippedShape],
     config: &AppConfig,
 ) -> Option<(f32, f32, f32)> {
@@ -498,7 +523,11 @@ fn ruler_band(
 }
 
 // Рекурсивно собираем риски линейки: координата и вертикальные границы.
-fn collect_tick_shapes(shape: &Shape, config: &AppConfig, out: &mut Vec<(f32, f32, f32)>) {
+pub(super) fn collect_tick_shapes(
+    shape: &Shape,
+    config: &AppConfig,
+    out: &mut Vec<(f32, f32, f32)>,
+) {
     match shape {
         // Риска линейки — вертикальный отрезок цвета риски.
         Shape::LineSegment { points, stroke }
