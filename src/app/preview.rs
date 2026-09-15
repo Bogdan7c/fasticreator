@@ -252,8 +252,9 @@ fn preview_composition(document: &Project, at: Time) -> Result<PreviewCompositio
             if !clip.timeline().contains(at) {
                 continue;
             }
-            // Стиль целиком переносится в snapshot; UI viewport его не подменяет.
-            let style = clip.style();
+            // Стиль вычисляется моделью в одном месте: provider получает то же keyframe-
+            // значение, которое видят inspector и synthetic overlay, без второй интерполяции.
+            let style = clip.evaluated_style_at(at);
             // Преобразование принадлежит экземпляру клипа, а не выбранному в UI объекту.
             let transform = PreviewTransform {
                 scale: style.scale,
@@ -443,5 +444,54 @@ impl EditorApp {
         // Устаревший отказ не имеет права испортить статус нового кадра.
         self.preview
             .take_failure(request, failure, &mut self.state.player)
+    }
+}
+
+#[cfg(test)]
+mod keyframe_tests {
+    use super::preview_composition;
+    use crate::model::fixtures::FixtureId;
+    use crate::model::keyframe::KeyframeParameter;
+    use crate::model::media::MediaKind;
+    use crate::model::time::Time;
+    use crate::test_support::fixture_project;
+
+    // Preview snapshot получает уже вычисленный style, а не постоянный style клипа.
+    #[test]
+    fn preview_composition_uses_the_same_keyframe_evaluator_as_the_ui() {
+        let mut project = fixture_project(FixtureId::Demo);
+        let clip = project
+            .tracks()
+            .iter()
+            .flat_map(|track| track.clips())
+            .find(|clip| clip.stream() == MediaKind::Video)
+            .expect("fixture has video")
+            .id();
+        let source = project.clip(clip).expect("clip exists").clone();
+        let local_mid = Time::from_ticks(source.duration().ticks() / 2);
+        let at = Time::from_ticks(source.start().ticks().saturating_add(local_mid.ticks()));
+        project
+            .set_clip_keyframe(clip, KeyframeParameter::PositionX, Time::ZERO, 0.0)
+            .unwrap();
+        project
+            .set_clip_keyframe(clip, KeyframeParameter::PositionX, local_mid, 320.0)
+            .unwrap();
+
+        let expected = project
+            .clip(clip)
+            .expect("clip remains")
+            .evaluated_style_at(at)
+            .pos_x;
+        let composition = preview_composition(&project, at).expect("composition resolves");
+        let layer = composition
+            .layers()
+            .iter()
+            .find(|layer| layer.clip() == clip)
+            .expect("active video reaches preview layer");
+        assert_eq!(layer.transform().pos_x, expected);
+        assert_eq!(
+            expected, 320.0,
+            "synthetic object reaches the keyed position"
+        );
     }
 }

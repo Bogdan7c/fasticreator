@@ -13,6 +13,7 @@ use std::time::SystemTime;
 
 // Импортируем вид анимации и свойства клипа.
 use crate::model::clip_style::{AnimationPreset, ClipStyle, CropInsets};
+use crate::model::keyframe::{ClipKeyframes, Keyframe, KeyframeInterpolation, KeyframeTrack};
 // Импортируем причину отказа модели.
 use crate::model::error::ModelError;
 // Импортируем виды идентификаторов: значение из файла заворачивается в тип вида.
@@ -42,8 +43,9 @@ use super::error::LoadError;
 // Импортируем структуры файла и его константы.
 use super::schema::{
     AnimationFile, ClipContentFile, ClipFile, FORMAT_NAME, FORMAT_VERSION, FileEnvelope,
-    FileHeader, FrameSizeFile, MarkerFile, MediaKindFile, PreviewQualityFile, ProjectFile,
-    RangeFile, RationalFile, SettingsFile, SourceFile, StyleFile, TrackFile, TrackKindFile,
+    FileHeader, FrameSizeFile, KeyframeInterpolationFile, KeyframeTrackFile, KeyframesFile,
+    MarkerFile, MediaKindFile, PreviewQualityFile, ProjectFile, RangeFile, RationalFile,
+    SettingsFile, SourceFile, StyleFile, TrackFile, TrackKindFile,
 };
 
 // Сколько знаков чужого имени формата попадает в сообщение об отказе.
@@ -289,6 +291,12 @@ fn track_kind_of(kind: TrackKindFile) -> TrackKind {
 
 // Читаем клип.
 fn clip_of(file: &ClipFile) -> Result<ClipRestore, LoadError> {
+    // Диапазон нужен и для проверки clip-local ключей: дальше он переносится без пересчёта.
+    let timeline = range_of(file.timeline)?;
+    let keyframes = keyframes_of(&file.keyframes)?;
+    keyframes
+        .validate_duration(timeline.duration())
+        .map_err(LoadError::Keyframe)?;
     // Собираем описание клипа.
     Ok(ClipRestore {
         // Идентификатор клипа заворачивается в тип вида.
@@ -300,7 +308,7 @@ fn clip_of(file: &ClipFile) -> Result<ClipRestore, LoadError> {
         // Поток источника: отсутствующее поле оставляет вывод дорожкой при сборке.
         stream: file.stream.map(media_kind_of),
         // Диапазон на таймлайне проверяется конструктором интервала.
-        timeline: range_of(file.timeline)?,
+        timeline,
         // Точка входа в материал источника.
         source_start: Time::from_ticks(file.source_start_ticks),
         // Скорость читается точной дробью: значение из файла не проходит через число с плавающей точкой.
@@ -309,9 +317,46 @@ fn clip_of(file: &ClipFile) -> Result<ClipRestore, LoadError> {
             .map_err(LoadError::Value)?,
         // Свойства клипа из инспектора.
         style: style_of(&file.style),
+        // Ключи проверяются отдельно: отрицательное время и дубликаты не становятся документом.
+        keyframes,
         // Метка связи с другими экземплярами того же материала.
         link: file.link.map(LinkGroupId::from_value),
     })
+}
+
+// Читаем набор keyframe-дорожек клипа из файла.
+fn keyframes_of(file: &KeyframesFile) -> Result<ClipKeyframes, LoadError> {
+    Ok(ClipKeyframes::from_tracks(
+        keyframe_track_of(&file.position_x)?,
+        keyframe_track_of(&file.position_y)?,
+        keyframe_track_of(&file.scale)?,
+        keyframe_track_of(&file.rotation)?,
+        keyframe_track_of(&file.opacity)?,
+        keyframe_track_of(&file.volume)?,
+    ))
+}
+
+// Читаем одну дорожку и передаём модели проверку точного порядка и отсутствия дубликатов.
+fn keyframe_track_of(file: &KeyframeTrackFile) -> Result<KeyframeTrack<f32>, LoadError> {
+    let interpolation = match file.interpolation {
+        KeyframeInterpolationFile::Hold => KeyframeInterpolation::Hold,
+        KeyframeInterpolationFile::Linear => KeyframeInterpolation::Linear,
+    };
+    let keys = file
+        .keys
+        .iter()
+        .map(|key| Keyframe {
+            at: Time::from_ticks(key.at_ticks),
+            value: key.value,
+        })
+        .collect();
+    let track = KeyframeTrack::from_keys(interpolation, keys).map_err(LoadError::Keyframe)?;
+    if !track.values_are_finite() {
+        return Err(LoadError::Keyframe(
+            crate::model::keyframe::KeyframeError::NotFiniteValue,
+        ));
+    }
+    Ok(track)
 }
 
 // Читаем содержимое клипа.

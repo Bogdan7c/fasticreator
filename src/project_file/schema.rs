@@ -188,12 +188,57 @@ pub struct ClipFile {
     pub speed: RationalFile,
     // Свойства клипа из инспектора.
     pub style: StyleFile,
+    // Keyframe-дорожки; отсутствие означает постоянные legacy-свойства без анимации.
+    #[serde(default)]
+    pub keyframes: KeyframesFile,
     // Метка связи с другими экземплярами того же материала.
     //
     // Поле добавлено после версии 1: старый файл его не знает, и это нормально —
     // отсутствующее поле означает «клип ни с чем не связан».
     #[serde(default)]
     pub link: Option<u64>,
+}
+
+/// Keyframe-дорожки одного клипа в файловом формате.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct KeyframesFile {
+    #[serde(default)]
+    pub position_x: KeyframeTrackFile,
+    #[serde(default)]
+    pub position_y: KeyframeTrackFile,
+    #[serde(default)]
+    pub scale: KeyframeTrackFile,
+    #[serde(default)]
+    pub rotation: KeyframeTrackFile,
+    #[serde(default)]
+    pub opacity: KeyframeTrackFile,
+    #[serde(default)]
+    pub volume: KeyframeTrackFile,
+}
+
+/// Одна типизированная числовая дорожка: способ интерполяции и ключи без дубликатов.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct KeyframeTrackFile {
+    #[serde(default)]
+    pub interpolation: KeyframeInterpolationFile,
+    #[serde(default)]
+    pub keys: Vec<KeyframeFile>,
+}
+
+/// Один ключ в точных тиках clip-local шкалы.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct KeyframeFile {
+    pub at_ticks: i64,
+    pub value: f32,
+}
+
+/// Минимально поддерживаемая интерполяция файла.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum KeyframeInterpolationFile {
+    Hold,
+    #[default]
+    Linear,
 }
 
 // Содержимое клипа в файле: размеченное объединение по полю `kind`.

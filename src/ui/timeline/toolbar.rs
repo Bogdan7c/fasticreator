@@ -309,6 +309,19 @@ fn show_tools(
         Availability::enabled(),
         config,
     );
+    // Lanes скрыты по умолчанию и раскрываются только явной кнопкой: обычный монтаж не теряет
+    // высоту дорожек, а keyframe editor остаётся достижимым с timeline. Кнопка намеренно
+    // последняя, чтобы не менять established hit-позиции базовых монтажных инструментов.
+    if toolbar_button(
+        row,
+        TimelineIconKind::Keyframes,
+        "Show keyframe lanes",
+        Selection::of(state.timeline.keyframe_lanes_expanded()),
+        Availability::enabled(),
+        config,
+    ) {
+        state.timeline.toggle_keyframe_lanes();
+    }
 }
 
 // Рисуем зум: кнопки шага, ползунок масштаба и вписывание проекта.

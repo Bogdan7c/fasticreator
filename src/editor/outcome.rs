@@ -83,6 +83,10 @@ pub enum DocumentChange {
         // Идентификатор клипа.
         clip: ClipId,
     },
+    // Изменилась keyframe-дорожка клипа: preview должен пересчитать snapshot по ревизии.
+    ClipKeyframesChanged {
+        clip: ClipId,
+    },
     // Изменился собственный текст текстового клипа.
     ClipTextChanged {
         // Идентификатор клипа.

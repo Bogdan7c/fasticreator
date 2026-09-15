@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 use crate::model::error::ModelError;
 // Импортируем набор данных: файл берётся из настоящего документа.
 use crate::model::fixtures::FixtureId;
+// Импортируем ошибку keyframe-инварианта: повреждённый файл обязан назвать её точно.
+use crate::model::keyframe::KeyframeError;
 // Импортируем виды идентификаторов.
 use crate::model::ids::IdKind;
 // Импортируем причину отказа маркеров.
@@ -211,6 +213,43 @@ fn negative_range_is_rejected() {
     assert_eq!(
         decode_mutated(&value),
         Err(LoadError::Value(ModelError::RangeBeforeZero))
+    );
+}
+
+// Проверяем, что файл не может спрятать ключ за clip-local концом.
+#[test]
+fn keyframe_after_clip_end_is_rejected() {
+    let mut value = demo_file();
+    let clip = first_media_clip(&mut value);
+    // Диапазон fixture намного короче этой позиции, поэтому ключ не принадлежит клипу.
+    clip["keyframes"] = json!({
+        "opacity": {
+            "interpolation": "linear",
+            "keys": [{ "at_ticks": 9_999_999_999_i64, "value": 50.0 }]
+        }
+    });
+    assert_eq!(
+        decode_mutated(&value),
+        Err(LoadError::Keyframe(KeyframeError::OutsideClip))
+    );
+}
+
+// Проверяем, что два ключа одного параметра в одной точке не становятся неоднозначной дорожкой.
+#[test]
+fn duplicate_keyframe_position_is_rejected() {
+    let mut value = demo_file();
+    let clip = first_media_clip(&mut value);
+    clip["keyframes"] = json!({
+        "opacity": {
+            "keys": [
+                { "at_ticks": 0, "value": 10.0 },
+                { "at_ticks": 0, "value": 90.0 }
+            ]
+        }
+    });
+    assert_eq!(
+        decode_mutated(&value),
+        Err(LoadError::Keyframe(KeyframeError::PositionTaken))
     );
 }
 

@@ -11,6 +11,8 @@ use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::rational::Rational;
 // Импортируем настройки проекта для сборки тестовых документов.
 use crate::model::settings::{FrameRate, FrameSize};
+// Импортируем keyframe-контракт: тесты проверяют поведение монтажных операций, не поля хранения.
+use crate::model::keyframe::{KeyframeInterpolation, KeyframeParameter};
 
 // Переводим секунды теста в точное время документа.
 fn seconds(value: f64) -> Time {
@@ -1303,4 +1305,160 @@ fn placement_queries_do_not_change_the_document() {
     let _ = project.main_track();
     // Документ остался прежним: запросы только читают.
     assert_eq!(project, before, "проверка места изменила документ");
+}
+
+// Разрез сохраняет наблюдаемое значение keyframe-анимации с обеих сторон границы.
+#[test]
+fn split_preserves_animated_value_for_both_resulting_clips() {
+    let (mut project, source, track) = project_with_source(20.0);
+    let clip = add_clip(
+        &mut project,
+        track,
+        source,
+        Time::ZERO,
+        range(0.0, 4.0),
+        Speed::NORMAL,
+    );
+    project
+        .set_clip_keyframe(clip, KeyframeParameter::Opacity, Time::ZERO, 0.0)
+        .expect("первый ключ добавляется");
+    project
+        .set_clip_keyframe(clip, KeyframeParameter::Opacity, seconds(4.0), 100.0)
+        .expect("второй ключ добавляется");
+    let boundary = seconds(2.0);
+    let observed = project
+        .clip(clip)
+        .expect("клип существует")
+        .evaluated_style_at(boundary)
+        .opacity;
+
+    let right = project.split_clip(clip, boundary).expect("разрез допустим");
+
+    assert_eq!(
+        project
+            .clip(clip)
+            .expect("левая часть существует")
+            .evaluated_style_at(boundary)
+            .opacity,
+        observed,
+        "левая часть не должна прыгнуть на самой границе"
+    );
+    assert_eq!(
+        project
+            .clip(right)
+            .expect("правая часть существует")
+            .evaluated_style_at(boundary)
+            .opacity,
+        observed,
+        "правая часть должна начать с наблюдаемого значения до разреза"
+    );
+}
+
+// Left/right trim фиксируют значение на новой границе и не оставляют ключи вне клипа.
+#[test]
+fn trim_rebases_and_clamps_keyframes_without_losing_the_boundary_value() {
+    let (mut project, source, track) = project_with_source(20.0);
+    let clip = add_clip(
+        &mut project,
+        track,
+        source,
+        Time::ZERO,
+        range(0.0, 4.0),
+        Speed::NORMAL,
+    );
+    project
+        .set_clip_keyframe(clip, KeyframeParameter::Opacity, Time::ZERO, 0.0)
+        .unwrap();
+    project
+        .set_clip_keyframe(clip, KeyframeParameter::Opacity, seconds(4.0), 100.0)
+        .unwrap();
+
+    project
+        .trim_clip(clip, ClipEdge::Start, seconds(2.0))
+        .expect("left trim допустим");
+    let trimmed_start = project.clip(clip).unwrap();
+    assert_eq!(trimmed_start.evaluated_style_at(seconds(2.0)).opacity, 50.0);
+    assert!(
+        trimmed_start
+            .keyframes()
+            .track(KeyframeParameter::Opacity)
+            .key_at(Time::ZERO)
+            .is_some(),
+        "новый local zero обязан хранить наблюдаемое значение"
+    );
+
+    project
+        .trim_clip(clip, ClipEdge::End, seconds(3.0))
+        .expect("right trim допустим");
+    let trimmed_end = project.clip(clip).unwrap();
+    assert_eq!(trimmed_end.evaluated_style_at(seconds(3.0)).opacity, 75.0);
+    assert!(
+        trimmed_end
+            .keyframes()
+            .track(KeyframeParameter::Opacity)
+            .keys()
+            .iter()
+            .all(|key| key.at <= trimmed_end.duration()),
+        "после right trim не должно остаться ключа за концом клипа"
+    );
+}
+
+// Скорость масштабирует keyframe-позиции по новой clip-local длительности, сохраняя форму.
+#[test]
+fn speed_change_scales_keyframe_positions_relative_to_clip_progress() {
+    let (mut project, source, track) = project_with_source(20.0);
+    let clip = add_clip(
+        &mut project,
+        track,
+        source,
+        Time::ZERO,
+        range(0.0, 4.0),
+        Speed::NORMAL,
+    );
+    project
+        .set_clip_keyframe(clip, KeyframeParameter::PositionX, seconds(2.0), 240.0)
+        .unwrap();
+    project
+        .set_clip_keyframe_interpolation(
+            clip,
+            KeyframeParameter::PositionX,
+            KeyframeInterpolation::Hold,
+        )
+        .unwrap();
+
+    project
+        .set_clip_speed(clip, Speed::from_multiplier(2.0).unwrap())
+        .expect("смена скорости допустима");
+    let changed = project.clip(clip).unwrap();
+    assert_eq!(changed.duration(), seconds(2.0));
+    assert!(
+        changed
+            .keyframes()
+            .track(KeyframeParameter::PositionX)
+            .key_at(seconds(1.0))
+            .is_some(),
+        "ключ из середины исходной длины должен оказаться в середине новой"
+    );
+    assert_eq!(changed.evaluated_style_at(seconds(1.0)).pos_x, 240.0);
+}
+
+// Keyframe-команды не обходят замок дорожки, как и остальные монтажные правки.
+#[test]
+fn locked_track_rejects_keyframe_mutation() {
+    let (mut project, source, track) = project_with_source(20.0);
+    let clip = add_clip(
+        &mut project,
+        track,
+        source,
+        Time::ZERO,
+        range(0.0, 4.0),
+        Speed::NORMAL,
+    );
+    project
+        .set_track_state(track, TrackState::Lock(true))
+        .unwrap();
+    assert_eq!(
+        project.set_clip_keyframe(clip, KeyframeParameter::Opacity, Time::ZERO, 20.0),
+        Err(ClipOpError::TrackLocked)
+    );
 }

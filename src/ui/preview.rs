@@ -5,6 +5,8 @@
 
 // Подмодуль overlay: painter и pointer-жесты остаются вне preview transport и media pipeline.
 mod canvas;
+// Политика записи canvas transform в постоянные свойства или уже активные keyframe-дорожки.
+mod transform_commands;
 
 // Импортируем базовую раскладку, геометрию, ввод и текстуру egui.
 use eframe::egui::{

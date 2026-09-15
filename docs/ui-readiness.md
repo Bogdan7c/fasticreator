@@ -4,7 +4,7 @@
 Он фиксирует завершённый шаг, текущие границы модулей, фактические результаты проверок и открытые ограничения.
 
 Дата последнего обновления: 2026-09-15.
-Ревизия на момент записи: `6b20127` (шаг 11) плюс незакоммиченное рабочее дерево шага 12.
+Ревизия на момент записи: `f590a4f` плюс незакоммиченное рабочее дерево шага 16.
 
 Окружение проверок:
 
@@ -44,9 +44,10 @@
 | Шаг 13 «Preview и транспорт» | Завершён: preview строится только из снимка документа и времени, не из selection; `PlayerState` владеет единственным requested playhead, а `PreviewPipeline` — coalescing и gate устаревших ответов; UI различает loading/seeking/failed/offline/no-frame и явно удерживает последнюю texture в gap (раздел 5.17) |
 | Шаг 14 «Трансформации на холсте» | Завершён: `ViewportTransform` даёт общий project↔viewport mapping после aspect/fit/zoom; поверх preview texture рисуется clipped editor-overlay с synthetic transform probe, move/scale/rotate и отдельным crop mode; document style меняется только `EditorAction`/`EditorCommand` transaction, crop не трогает timeline range; locked, hidden, audio, multiple-selected и неактивные на playhead объекты не получают handles (раздел 5.18, 23) |
 | Шаг 15 «Контекстный инспектор настоящих свойств» | Завершён: `InspectorSelection` строит read-only capability/mixed view из `Project` и selection; секции не показывают аудио видеосвойства, multi-edit собирается в атомарный `Group`, text имеет отдельную content-команду, reset секций изолирован, а требующие renderer advanced options честно unavailable (разделы 5.19, 24) |
-| Следующий шаг | 16 «Keyframes» |
-| Сборка | `cargo check --all-targets` — без предупреждений; `cargo test --all-targets` — 505 тестов проходят; `cargo fmt --check` — без отклонений |
-| Приложение | Нативный smoke: `timeout 8s cargo run -- --fixture clips-with-gaps` успешно запустил окно; остановлен `timeout` через 8 s (код 124). Provider пока только mock, поэтому реальный decode/composite не проверен |
+| Шаг 16 «Минимальная система keyframes» | Завершён: `ClipKeyframes` хранит независимые clip-local typed tracks `PositionX/Y`, `Scale`, `Rotation`, `Opacity`, `Volume`; `Clip::evaluated_style_at` — единственный hold/linear evaluator для inspector, canvas и preview snapshot. Inspector даёт outline/filled/current diamond и create/update/delete, timeline — раскрываемые lanes, selection, move и previous/next; split/trim/speed имеют детерминированную политику (разделы 5.20, 25) |
+| Следующий шаг | 17 «Панели текста, субтитров, эффектов и переходов» |
+| Сборка | `cargo check --all-targets` — без предупреждений; `cargo test --all-targets` — 523 теста проходят; `cargo fmt --check` — без отклонений. `cargo clippy --all-targets` показывает один прежний warning в неизменённом `state/ui_state.rs` |
+| Приложение | Нативный smoke: `timeout 8s cargo run -- --fixture clips-with-gaps` запустил окно с этой сборкой и был намеренно остановлен через 8 s. Provider пока только mock, поэтому реальный decode/composite не проверен |
 | Документ проекта | Один владелец: `editor::EditorController`; интерфейс получает `document()` только на чтение и отправляет `EditorAction` |
 | История правок | `editor::history::History`: снимки состояний документа, курсор Undo/Redo, граница 64 записи |
 | Жест пользователя | Транзакция — у владельца документа (`editor::gesture::OpenGesture`: живой предпросмотр без записи, подтверждение даёт одну запись, отмена возвращает состояние до жеста); стартовые значения перетаскивания и рамка живут в таймлайне (`state::drag`) и никогда не попадают в файл проекта |
@@ -68,6 +69,7 @@
 | Признаки контрола | `widgets::control`: `InteractionPhase` (мышь), `Selection` (состояние модели), `Availability` (доступность вместе с причиной), `Focus` (клавиатура) — независимые признаки, а не один перечень состояний |
 | Недоступность контрола | `widgets::control::allocate_control`: выключенный контрол живёт в дочерней панели без ввода, поэтому не принимает ни мышь, ни Tab с Enter; цвета выбирает `ControlStyle`, причина уходит в подсказку и доступное имя |
 | Числовое поле | `widgets::number_field`: ввод текстом, перетаскивание, стрелки, шаг, точность, единицы, диапазон и смешанное значение; Enter подтверждает, Escape возвращает, до подтверждения документ не меняется |
+| Keyframes | `model::keyframe::{ClipKeyframes, KeyframeTrack}` принадлежат одному `Clip`; ключи выражены в clip-local `Time`, упорядочены и не дублируются. `Clip::evaluated_style_at` вычисляет единственный style snapshot, а `EditorCommand::{Set,Delete,Move}ClipKeyframe` и `SetClipKeyframeInterpolation` — единственные мутации |
 | Настройки рабочего пространства | `workspace::Workspace`: размеры и видимость панелей, масштаб интерфейса; файл `~/.config/opencut/workspace.toml`, запись с задержкой 1 с, путь переопределяется ключом `--workspace` |
 | Геометрия компоновки | `workspace::limits::PanelPlan`: чистый расчёт пределов панелей и места центра; инвариант «центр не получает нулевого размера» проверяется тестами без окна |
 | Полоса с прокруткой | `widgets::overflow`: строка фиксированной высоты с закреплённым правым блоком; занимает место в раскладке, прокручивается при переполнении |
@@ -1018,10 +1020,42 @@ Wayland-окне. Preview provider всё ещё synthetic, поэтому overl
 | Смена selection не применяет старый number draft к новому объекту | `app::inspector_tests::selection_change_discards_the_old_number_draft_before_enter` меняет selection между набором и Enter; `InspectorSelection::scope_key` меняет ID области egui |
 
 Что эти тесты **не** доказывают: базовая коррекция сохраняется в `ClipStyle`, но synthetic preview
-ещё не исполняет её. Blend, stabilization, denoise, auto reframe и animation не создают ложных
-переключателей: inspector показывает их как unavailable до появления renderer executor.
+ещё не исполняет её. Blend, stabilization, denoise и auto reframe не создают ложных переключателей:
+inspector показывает их как unavailable до появления renderer executor. Минимальные keyframes описаны
+следующим разделом §5.20.
+
+### 5.20 Тесты приёмки шага 16
+
+| Критерий приёмки | Тест |
+| --- | --- |
+| Трек типизирован, ключ в одной позиции обновляется, а не дублируется; hold и linear используют один evaluator | `model::keyframe::tests::{track_updates_instead_of_creating_duplicate_keyframes, hold_and_linear_share_one_evaluator, moving_onto_another_key_is_refused_without_loss}` |
+| Реальный inspector diamond добавляет и удаляет ключ только выбранного клипа | `app::inspector_tests::keyframe_diamond_adds_and_removes_a_track_on_the_selected_clip` прокручивает настоящий inspector, нажимает пустой и заполненный ромб и проверяет документ |
+| Preview и synthetic transform получают ровно один вычисленный style, а canvas-правка уже анимируемого параметра обновляет ключ | `app::preview::keyframe_tests::preview_composition_uses_the_same_keyframe_evaluator_as_the_ui`; `app::overlay_tests::canvas_move_updates_an_existing_position_keyframe_at_the_playhead`; `ui::preview::transform_commands::tests::animated_position_becomes_a_keyframe_command_without_replacing_base_style` |
+| Ключи сохраняются, загружаются и повреждённый файл не создаёт неоднозначную дорожку | `project_file::tests::round_trip::keyframes_survive_round_trip_with_interpolation`; `validation::{duplicate_keyframe_position_is_rejected, keyframe_after_clip_end_is_rejected}` |
+| Keyframe-команда отменяется и не переносится на соседний клип | `editor::tests::history::keyframe_edit_is_undoable_without_changing_another_clip` |
+| Split не даёт скачка, trim сохраняет граничное значение, speed пропорционально переносит local positions | `model::project::tests::{split_preserves_animated_value_for_both_resulting_clips, trim_rebases_and_clamps_keyframes_without_losing_the_boundary_value, speed_change_scales_keyframe_positions_relative_to_clip_progress}` |
+| Timeline хранит устойчивый адрес выбранного ключа, previous/next остаётся на его дорожке, внешний Cancel не оставляет stale drag | `ui::timeline::keyframes::tests::selected_lane_navigates_between_its_own_neighbours`; `state::timeline::tests::keyframe_drag_can_be_cancelled_without_touching_keyframe_selection` |
+
+Зафиксированная семантика времени: ключ хранится в локальном времени клипа (`0` — его левая
+граница). Split добавляет наблюдаемое значение на правую границу левой части и в `0` правой;
+left-trim делает наблюдаемое значение новым `0`, right-trim фиксирует значение на новом конце;
+при смене скорости позиции масштабируются пропорционально новой длительности, чтобы сохранить
+форму анимации относительно прогресса клипа. Сложные кривые, bezier-handles и отдельная дорожка
+`ScaleY` сознательно не заявляются: доступны только `Hold` и `Linear`, а `Scale` управляет X
+(и обеими осями в uniform-режиме).
+
+Что эти тесты **не** доказывают: lanes проверены модельным выбором, устойчивым UI state и headless
+add/delete; drag ромба рукой в Wayland-окне не выполнялся. Preview по-прежнему mock, поэтому
+проверен единый transform snapshot, а не реальный GPU compositor/export.
 
 ## 6. Ограничения: что закрыто и что осталось
+
+Закрыто на шаге 16:
+
+| # | Было | Чем закрыто |
+| --- | --- | --- |
+| 59 | У клипа был только постоянный `ClipStyle`: анимацию нельзя было сохранить, отменить или вычислить одинаково для UI и preview | `ClipKeyframes` владеет типизированными дорожками и строгой clip-local шкалой; `Clip::evaluated_style_at` — единственный evaluator. Все правки идут через typed model/editor commands, поэтому участвуют в history и файле проекта |
+| 60 | Разрез, trim и speed не определяли судьбу ключей, а canvas мог изменить скрытую базу под активной дорожкой | Монтажные операции сохраняют граничные наблюдаемые значения и описанное пропорциональное масштабирование; `ui::preview::transform_commands` обновляет существующую дорожку в playhead, оставляя базу нетронутой |
 
 Закрыто на шаге 15:
 
@@ -1035,7 +1069,7 @@ Wayland-окне. Preview provider всё ещё synthetic, поэтому overl
 
 | # | Ограничение | Доказательство | Следующий владелец |
 | --- | --- | --- | --- |
-| 58 | Basic correction хранится в документе, но mock preview её не композитит; advanced effects/animation не имеют executor | Inspector прямо сообщает это и не даёт рабочих на вид toggle; значения legacy style сохраняются без подмены эффекта | Реальный compositor/render contract, не UI |
+| 58 | Basic correction хранится в документе, но mock preview её не композитит; advanced effects не имеют executor | Inspector прямо сообщает это и не даёт рабочих на вид toggle; минимальные keyframes ограничены §5.20 и не притворяются поддержкой сложных кривых или эффектов | Реальный compositor/render contract, не UI |
 
 Закрыто на шаге 14:
 
@@ -1268,7 +1302,7 @@ Wayland-окне. Preview provider всё ещё synthetic, поэтому overl
 | 13 | Preview и транспорт | Выполнен: preview запрашивается от времени и immutable document snapshot, а не от selection; `PlayerState` владеет playhead и transport intent; кадр остаётся видимым со статусом при pending/stale/failure; 25 fps даёт точный шаг 1/25 с; timecode `HH:MM:SS:FF` парсится до seek; качество и пропорции сохраняются в проекте; устаревший seek игнорируется |
 | 14 | Трансформации на холсте | Move/scale/rotate/crop при разных zoom и 16:9/9:16; Escape и Undo откатывают жест |
 | 15 | Контекстный инспектор | Выполнен: fresh read-only selection view, contextual capabilities, honest mixed values, transactional multi-edit и section-local reset; advanced options помечены unavailable до executor |
-| 16 | Keyframes | Типизированные дорожки ключей, hold/linear, поведение при split/trim/speed |
+| 16 | Keyframes | Выполнен: типизированные clip-local дорожки transform/opacity/volume, один evaluator `Clip::evaluated_style_at`, inspector diamonds, timeline lanes и navigation; hold/linear, persisted undoable ключи и детерминированные split/trim/speed |
 | 17 | Панели текста, субтитров, эффектов, переходов | Add→Edit→Save→Open→Undo для текста и тестового эффекта; нет висячих переходов |
 | 18 | Экспорт и фоновые задачи | Настройки из capabilities, снимок ревизии документа, отмена приходит от исполнителя |
 | 19 | Shortcuts, контекстные меню, маршрутизация ввода | Один action из кнопки и клавиатуры; текст в поле ввода не удаляет клипы |
@@ -2424,3 +2458,16 @@ fastiplayer не собирался в этой задаче: таблица —
 | `src/app/{inspector_tests,tests,mod}.rs` | Headless сквозная приёмка mixed atomic edit, canvas transform, stale draft, lock barrier, section reset, text save/undo и точной 0.5× скорости. |
 | `src/model/project/tests.rs`, `src/editor/tests/mod.rs`, `src/project_file/tests/round_trip.rs` | Модельная граница текста, command/history и сохранение текста в файл покрыты тестами. |
 | `docs/ui-readiness.md` | Статус шага 15, приёмка §5.19, ограничения и этот file-change ledger. |
+
+## 25. Изменения шага 16 по файлам
+
+| Файл | Изменение |
+| --- | --- |
+| `src/model/keyframe.rs` (новый) | Типизированные `KeyframeParameter`, `KeyframeTrack<f32>`, `ClipKeyframes`, строгая сортировка/уникальность и единый hold/linear evaluator; правила сохранения значения при split/trim/speed. |
+| `src/model/project/{mod,editing,restore}.rs` | Клип владеет `ClipKeyframes` и выдаёт `evaluated_style_at`; typed model boundaries для add/update/delete/move/interpolation, проверки lock/границ/finite значений; split, trim и speed переносят ключи без произвольного сдвига; restore повторно защищает границы клипа. |
+| `src/editor/{command,controller,outcome}.rs` | Четыре keyframe-команды проходят тот же controller/history маршрут, что остальные изменения документа. |
+| `src/project_file/{schema,read,write,error}.rs` | Defaulted legacy-compatible JSON-дорожки с точными local ticks, hold/linear; round-trip и отказ для duplicate/outside-clip/неfinite ключей. |
+| `src/ui/inspector/{sections,selection_view}.rs` | Секция одного выбранного клипа показывает outline/filled/current diamond, вычисленное значение, add/update/delete и Hold/Linear; scope selection не даёт перенести команды на другой клип. |
+| `src/ui/timeline/{mod,keyframes,toolbar}.rs`, `src/timeline/layout.rs`, `src/state/timeline.rs`, `src/widgets/timeline_icons.rs` | Раскрываемые lanes, выбор и безопасное перемещение ромбов, previous/next, keyframe drag lifecycle и отдельная высота panel sections. |
+| `src/app/preview.rs`, `src/ui/preview/{canvas,transform_commands}.rs` | Preview composition и overlay берут один evaluated style; canvas update существующей анимируемой transform-дорожки пишет keyframe в playhead и не затирает базовую константу. |
+| `src/{app/inspector_tests.rs,app/overlay_tests.rs,editor/tests/history.rs,model/project/tests.rs,project_file/tests/{round_trip,validation}.rs}` | Сквозная и model/file/history приёмка создания/удаления, visual evaluator, canvas route, undo/изоляции клипов, split/trim/speed и повреждённых файлов. |

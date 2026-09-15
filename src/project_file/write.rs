@@ -4,6 +4,7 @@
 
 // Импортируем вид анимации и свойства клипа: их записывает инспектор.
 use crate::model::clip_style::{AnimationPreset, ClipStyle};
+use crate::model::keyframe::{ClipKeyframes, KeyframeInterpolation, KeyframeTrack};
 // Импортируем типы дорожек: вид дорожки записывается словом.
 use crate::model::media::MediaKind;
 // Импортируем типы документа, которые описывает файл.
@@ -18,9 +19,9 @@ use super::error::WriteError;
 // Импортируем структуры файла и его константы.
 use super::schema::{
     AnimationFile, AudioFile, ClipContentFile, ClipFile, FORMAT_NAME, FORMAT_VERSION, FileEnvelope,
-    FrameRateFile, FrameSizeFile, MarkerFile, MediaKindFile, MediaStreamsFile, PreviewQualityFile,
-    ProjectFile, RangeFile, RationalFile, SettingsFile, SourceFile, StyleFile, TrackFile,
-    TrackKindFile,
+    FrameRateFile, FrameSizeFile, KeyframeFile, KeyframeInterpolationFile, KeyframeTrackFile,
+    KeyframesFile, MarkerFile, MediaKindFile, MediaStreamsFile, PreviewQualityFile, ProjectFile,
+    RangeFile, RationalFile, SettingsFile, SourceFile, StyleFile, TrackFile, TrackKindFile,
 };
 // Превращаем документ в текст файла проекта.
 pub fn encode(project: &Project) -> Result<Vec<u8>, WriteError> {
@@ -206,8 +207,41 @@ fn clip_file(clip: &Clip) -> ClipFile {
         speed: rational_file(clip.speed().ratio()),
         // Свойства клипа из инспектора.
         style: style_file(clip.style()),
+        // Дорожки пишутся отдельно от постоянного style и сохраняют точные тики.
+        keyframes: keyframes_file(clip.keyframes()),
         // Метка связи с другими экземплярами того же материала.
         link: clip.link().map(|group| group.value()),
+    }
+}
+
+// Описываем все типизированные дорожки одного клипа.
+fn keyframes_file(keyframes: &ClipKeyframes) -> KeyframesFile {
+    use crate::model::keyframe::KeyframeParameter;
+    KeyframesFile {
+        position_x: keyframe_track_file(keyframes.track(KeyframeParameter::PositionX)),
+        position_y: keyframe_track_file(keyframes.track(KeyframeParameter::PositionY)),
+        scale: keyframe_track_file(keyframes.track(KeyframeParameter::Scale)),
+        rotation: keyframe_track_file(keyframes.track(KeyframeParameter::Rotation)),
+        opacity: keyframe_track_file(keyframes.track(KeyframeParameter::Opacity)),
+        volume: keyframe_track_file(keyframes.track(KeyframeParameter::Volume)),
+    }
+}
+
+// Описываем одну дорожку без потери порядка или точности времени.
+fn keyframe_track_file(track: &KeyframeTrack<f32>) -> KeyframeTrackFile {
+    KeyframeTrackFile {
+        interpolation: match track.interpolation() {
+            KeyframeInterpolation::Hold => KeyframeInterpolationFile::Hold,
+            KeyframeInterpolation::Linear => KeyframeInterpolationFile::Linear,
+        },
+        keys: track
+            .keys()
+            .iter()
+            .map(|key| KeyframeFile {
+                at_ticks: key.at.ticks(),
+                value: key.value,
+            })
+            .collect(),
     }
 }
 
@@ -401,6 +435,8 @@ mod tests {
                     speed: Speed::from_multiplier(1.25).unwrap(),
                     // Свойства по умолчанию.
                     style: ClipStyle::default(),
+                    // В тесте нет анимируемых дорожек.
+                    keyframes: crate::model::keyframe::ClipKeyframes::default(),
                     // Клип ни с чем не связан.
                     link: None,
                 }],

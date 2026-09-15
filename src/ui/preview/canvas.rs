@@ -12,7 +12,7 @@ use eframe::egui::{
 // Импортируем тему: overlay не хранит свои цвета или размеры панели.
 use crate::config::AppConfig;
 // Импортируем документальное действие: жесты возвращают его владельцу controller/history.
-use crate::editor::{EditorAction, EditorCommand};
+use crate::editor::EditorAction;
 // Импортируем transform с валидацией crop и тип выравнивания остаётся в модели.
 use crate::model::clip_style::{ClipStyle, CropInsets};
 // Импортируем клип и дорожку для проверки совместимости и доступности в текущем кадре.
@@ -24,6 +24,8 @@ use crate::model::settings::FrameSize;
 use crate::state::canvas::{CanvasGesture, CanvasMode, CanvasOperation, ProjectPoint};
 // Импортируем корневое состояние: selection, playhead и canvas-state живут в одном UI owner.
 use crate::state::UiState;
+
+use super::transform_commands::commands_for_transform_drag;
 
 // Экранный размер hit-зоны угловых handles. Это размер интеракции, а не смещение изображения.
 const HANDLE_SIZE: f32 = 12.0;
@@ -212,15 +214,16 @@ pub(super) fn show(
     };
     // Painter явно режется областью preview: увеличенный zoom не рисует handles на соседних панелях.
     let painter = ui.painter().with_clip_rect(frame_area);
-    // Актуальный style берём каждый кадр из document, а не из cached UI-копии.
-    let geometry = ObjectGeometry::from_style(target.clip.style(), viewport.frame_size());
+    // Актуальный style вычисляет домен в playhead: overlay не заводит вторую интерполяцию.
+    let evaluated_style = target.clip.evaluated_style_at(state.player.playhead);
+    let geometry = ObjectGeometry::from_style(&evaluated_style, viewport.frame_size());
     // Сначала рисуем synthetic-probe и контур, затем handles: handles остаются самыми читаемыми.
     draw_overlay(
         &painter,
         frame_area,
         viewport,
         geometry,
-        target.clip.style(),
+        &evaluated_style,
         state.canvas.mode(),
         config,
     );
@@ -231,40 +234,38 @@ pub(super) fn show(
         frame_area,
         viewport,
         geometry,
-        target.clip.style(),
+        &evaluated_style,
         state.canvas.mode(),
     );
     // Press, а не только drag_started, фиксирует origin пока указатель ещё стоит точно на handle.
-    if response.is_pointer_button_down_on() && state.canvas.gesture().is_none() {
-        if let Some(pointer) = response.interact_pointer_pos() {
-            if let Some(operation) = hit_test(
-                frame_area,
-                viewport,
-                geometry,
-                target.clip.style(),
-                state.canvas.mode(),
-                pointer,
-            ) {
-                let gesture = CanvasGesture {
-                    clip: target.clip.id(),
-                    operation,
-                    start_pointer: viewport.viewport_to_project(pointer),
-                    start_style: target.clip.style().clone(),
-                };
-                if state.canvas.begin_gesture(gesture)
-                    && state.canvas.mode() == CanvasMode::Transform
-                {
-                    // Обычный transform drag — отдельная history transaction.
-                    actions.push(EditorAction::BeginGesture);
-                }
-            }
+    if response.is_pointer_button_down_on()
+        && state.canvas.gesture().is_none()
+        && let Some(pointer) = response.interact_pointer_pos()
+        && let Some(operation) = hit_test(
+            frame_area,
+            viewport,
+            geometry,
+            &evaluated_style,
+            state.canvas.mode(),
+            pointer,
+        )
+    {
+        let gesture = CanvasGesture {
+            clip: target.clip.id(),
+            operation,
+            start_pointer: viewport.viewport_to_project(pointer),
+            start_style: evaluated_style.clone(),
+        };
+        if state.canvas.begin_gesture(gesture) && state.canvas.mode() == CanvasMode::Transform {
+            // Обычный transform drag — отдельная history transaction.
+            actions.push(EditorAction::BeginGesture);
         }
     }
     // Каждое update вычисляется от start snapshot, поэтому четыре mouse events не накапливают ошибку.
-    if response.dragged() {
-        if let Some(pointer) = response.interact_pointer_pos() {
-            update_drag(document, state, viewport, pointer, &mut actions);
-        }
+    if response.dragged()
+        && let Some(pointer) = response.interact_pointer_pos()
+    {
+        update_drag(document, state, viewport, pointer, &mut actions);
     }
     // Release завершает pointer capture; crop transaction остаётся открытой до явного Apply/Cancel.
     if response.drag_stopped() {
@@ -628,13 +629,18 @@ fn update_drag(
         gesture.start_pointer,
         current_pointer,
     );
-    // Неподвижный указатель и clamp crop не создают лишнего document revision.
-    if next_style != *target.clip.style() {
-        actions.push(EditorAction::Command(EditorCommand::SetClipStyle {
-            clip: gesture.clip,
-            style: next_style,
-        }));
-    }
+    // Неподвижный указатель и clamp crop не создают лишнего document revision. Активные
+    // дорожки получают keyframe в playhead, остальные поля остаются постоянным ClipStyle.
+    actions.extend(
+        commands_for_transform_drag(
+            target.clip,
+            state.player.playhead,
+            gesture.operation,
+            &next_style,
+        )
+        .into_iter()
+        .map(EditorAction::Command),
+    );
 }
 
 // Проверяем доступность адресного клипа без зависимости от current selection.

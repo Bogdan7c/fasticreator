@@ -1,6 +1,8 @@
 //! Сквозные проверки contextual inspector через настоящий headless egui-кадр.
 
-use eframe::egui::{Color32, Context, Key, Pos2, Shape};
+use eframe::egui::{
+    Color32, Context, Event, Key, Modifiers, MouseWheelUnit, Pos2, Shape, TouchPhase, Vec2,
+};
 
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
@@ -11,7 +13,7 @@ use crate::model::project::{ClipContent, TrackState};
 use super::EditorApp;
 use super::tests::{
     HEADLESS_WINDOW, key_press, number_field_centers, open_number_field, raw_input, run_frame,
-    run_frame_output, run_headless_click, text_center, text_input,
+    run_frame_output, run_headless_click, text_center, text_centers, text_input,
 };
 
 /// Находим настоящие белые scale handles canvas, а не рисуем модельную геометрию в тесте заново.
@@ -108,6 +110,55 @@ fn inspector_transform_edit_changes_the_visible_canvas_geometry() {
     assert!(
         canvas_scale_handle_span(&after) < before_span,
         "canvas должен рисовать меньшую рамку из того же ClipStyle, который изменил inspector"
+    );
+}
+
+// Ромб inspector проходит настоящий UI-маршрут: add и delete меняют только дорожки selected clip.
+#[test]
+fn keyframe_diamond_adds_and_removes_a_track_on_the_selected_clip() {
+    let mut app = EditorApp::for_tests(AppConfig::default());
+    let clip = app.document().tracks()[2].clips()[0].id();
+    app.state.select_clip(clip);
+    let context = Context::default();
+    let inspector_pointer = Pos2::new(HEADLESS_WINDOW.x - 150.0, 200.0);
+
+    // Keyframes стоят после остальных свойств; прокручиваем настоящую область inspector-а.
+    let _ = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
+    for step in 0..6 {
+        let wheel = vec![
+            Event::PointerMoved(inspector_pointer),
+            Event::MouseWheel {
+                unit: MouseWheelUnit::Point,
+                delta: Vec2::new(0.0, -180.0),
+                phase: TouchPhase::Move,
+                modifiers: Modifiers::default(),
+            },
+        ];
+        let _ = run_frame(&context, &mut app, wheel, 0.1 + f64::from(step) * 0.1);
+    }
+    let frame = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.8));
+    let diamond = text_centers(&frame.shapes, "◇")
+        .into_iter()
+        .find(|point| point.x > HEADLESS_WINDOW.x - app.config.layout.right_width)
+        .expect("selected clip exposes an unanimated keyframe diamond");
+
+    run_headless_click(&context, &mut app, diamond);
+    assert!(
+        app.document().clip(clip).unwrap().keyframes().is_animated(),
+        "diamond click must reach the controller and add one keyframe"
+    );
+
+    // После появления Hold/Linear строка может слегка изменить свою геометрию; берём новый
+    // центр реально нарисованного заполненного ромба, а не предполагаем старые координаты.
+    let after_add = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.9));
+    let active_diamond = text_centers(&after_add.shapes, "◆")
+        .into_iter()
+        .find(|point| point.x > HEADLESS_WINDOW.x - app.config.layout.right_width)
+        .expect("added keyframe draws a filled diamond");
+    run_headless_click(&context, &mut app, active_diamond);
+    assert!(
+        !app.document().clip(clip).unwrap().keyframes().is_animated(),
+        "second click at the same playhead removes that exact keyframe"
     );
 }
 

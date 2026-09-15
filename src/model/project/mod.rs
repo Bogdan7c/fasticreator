@@ -12,6 +12,8 @@
 
 // Импортируем стиль клипа: внешний вид живёт отдельно от времени.
 use crate::model::clip_style::ClipStyle;
+// Импортируем типизированные keyframe-дорожки и их причины отказа.
+use crate::model::keyframe::{ClipKeyframes, KeyframeError};
 // Импортируем причину отказа модели: производные величины клипа тоже проверяются.
 use crate::model::error::ModelError;
 // Импортируем устойчивые идентификаторы документа.
@@ -331,6 +333,8 @@ pub struct Clip {
     speed: Speed,
     // Внешний вид клипа, который крутит инспектор.
     style: ClipStyle,
+    // Анимируемые значения поверх постоянного style; время ключей всегда clip-local.
+    keyframes: ClipKeyframes,
     // Связь с другими экземплярами того же материала.
     //
     // Связь — это явная метка группы, а не «сосед по дорожке»: видео и его звук лежат
@@ -361,6 +365,8 @@ impl Clip {
             speed: spec.speed,
             // Новый клип стартует с нейтральным видом.
             style: ClipStyle::default(),
+            // Без ключей style остаётся постоянным значением нового клипа.
+            keyframes: ClipKeyframes::default(),
             // Новый клип ни с чем не связан: связь ставит отдельная команда.
             link: None,
         }
@@ -461,6 +467,25 @@ impl Clip {
         &self.style
     }
 
+    // Отдаём keyframe-дорожки без выдачи доступа на запись внутреннего документа.
+    pub const fn keyframes(&self) -> &ClipKeyframes {
+        &self.keyframes
+    }
+
+    // Вычисляем style в абсолютном времени проекта через единственный доменный evaluator.
+    // Время вне клипа намеренно ограничивается его ближайшей границей: UI может показать
+    // значение на правой границе при split/trim, хотя preview её по half-open range не рисует.
+    pub fn evaluated_style_at(&self, at: Time) -> ClipStyle {
+        let local = if at <= self.start() {
+            Time::ZERO
+        } else if at >= self.end() {
+            self.duration()
+        } else {
+            Time::from_ticks(at.ticks().saturating_sub(self.start().ticks()))
+        };
+        self.keyframes.evaluate_style(&self.style, local)
+    }
+
     // Отдаём связь клипа с другими экземплярами того же материала.
     pub const fn link(&self) -> Option<LinkGroupId> {
         // Клип без связи ведёт себя как независимый клип.
@@ -523,6 +548,8 @@ pub enum ClipOpError {
     LinkedTrackLocked,
     // Команда текста адресована медиаклипу, у которого нет собственного текста проекта.
     TextContentExpected,
+    // Keyframe-команда нарушила инвариант выбранной дорожки.
+    Keyframe(KeyframeError),
 }
 
 // Дорожка: заголовок слева плюс список клипов справа.

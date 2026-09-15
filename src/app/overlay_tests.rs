@@ -11,7 +11,9 @@ use super::tests::{
 };
 // Импортируем production config, документные действия и цвет фигур для поиска handles.
 use crate::config::AppConfig;
-use crate::editor::EditorAction;
+use crate::editor::{EditorAction, EditorCommand};
+use crate::model::keyframe::KeyframeParameter;
+use crate::model::time::Time;
 use crate::state::canvas::CanvasMode;
 use eframe::egui::{Color32, Context, Event, Key, Pos2, Rect, Shape, Vec2};
 
@@ -129,6 +131,64 @@ fn canvas_move_reaches_controller_and_one_undo_restores_it() {
     assert!(
         !app.controller.can_undo(),
         "the whole move was one history entry"
+    );
+}
+
+// Canvas не затирает базовую позицию, когда этот параметр уже принадлежит keyframe-дорожке.
+#[test]
+fn canvas_move_updates_an_existing_position_keyframe_at_the_playhead() {
+    let (mut app, clip) = selected_preview_app();
+    let mut base = app.document().clip(clip).unwrap().style().clone();
+    base.pos_x = 17.0;
+    app.apply_actions(vec![EditorAction::Command(EditorCommand::SetClipStyle {
+        clip,
+        style: base,
+    })]);
+    app.apply_actions(vec![EditorAction::Command(
+        EditorCommand::SetClipKeyframe {
+            clip,
+            parameter: KeyframeParameter::PositionX,
+            at: Time::ZERO,
+            value: 0.0,
+        },
+    )]);
+    let context = Context::default();
+    let output = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
+    let center = text_center(&output.shapes, "Transform probe")
+        .expect("keyed transform probe is visible on canvas");
+    let moved = center + Vec2::new(42.0, 0.0);
+
+    let _ = run_frame(&context, &mut app, pointer_events(center, true), 0.05);
+    let _ = run_frame(&context, &mut app, vec![Event::PointerMoved(moved)], 0.10);
+    let during_drag = app.document().clip(clip).unwrap();
+    assert_ne!(
+        during_drag
+            .keyframes()
+            .track(KeyframeParameter::PositionX)
+            .key_at(Time::ZERO)
+            .unwrap()
+            .value,
+        0.0,
+        "canvas drag writes the existing position track at the playhead"
+    );
+    assert_eq!(
+        during_drag.style().pos_x,
+        17.0,
+        "keyed canvas drag must not overwrite the hidden constant base"
+    );
+    let _ = run_frame(&context, &mut app, pointer_events(moved, false), 0.15);
+    app.apply_actions(vec![EditorAction::Undo]);
+    assert_eq!(
+        app.document()
+            .clip(clip)
+            .unwrap()
+            .keyframes()
+            .track(KeyframeParameter::PositionX)
+            .key_at(Time::ZERO)
+            .unwrap()
+            .value,
+        0.0,
+        "one undo restores the key value from before this gesture"
     );
 }
 

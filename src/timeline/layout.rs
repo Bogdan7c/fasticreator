@@ -61,6 +61,8 @@ impl TimelineLayout {
 pub struct PanelSections {
     // Верхняя строка с инструментами и зумом.
     pub toolbar: Rect,
+    // Раскрываемая область keyframe-lanes между toolbar и основным телом таймлайна.
+    pub keyframes: Rect,
     // Тело панели: линейка сверху и область дорожек под ней.
     pub body: Rect,
     // Нижняя полоса горизонтальной прокрутки.
@@ -70,13 +72,31 @@ pub struct PanelSections {
 // Реализация деления панели на разделы.
 impl PanelSections {
     // Делим отведённое панели место сверху вниз: тулбар, тело, полоса прокрутки.
-    pub fn split(panel: Rect, layout: TimelineLayout, toolbar_height: f32) -> Self {
+    pub fn split(
+        panel: Rect,
+        layout: TimelineLayout,
+        toolbar_height: f32,
+        keyframes_expanded: bool,
+    ) -> Self {
         // Тулбар не может быть выше самой панели.
         let toolbar_height = toolbar_height.max(0.0).min(panel.height());
         // Тулбар идёт от верхнего края панели во всю её ширину.
         let toolbar = Rect::from_min_size(panel.min, Vec2::new(panel.width(), toolbar_height));
+        // Скрытые lanes не меняют старую геометрию timeline; раскрытые получают header и строки.
+        let lanes_requested: f32 = if keyframes_expanded { 164.0 } else { 0.0 };
+        let maximum_lanes = (panel.height()
+            - toolbar_height
+            - layout.scrollbar_height
+            - layout.ruler_height
+            - 48.0)
+            .max(0.0);
+        let lanes_height = lanes_requested.min(maximum_lanes);
+        let keyframes = Rect::from_min_size(
+            toolbar.left_bottom(),
+            Vec2::new(panel.width(), lanes_height),
+        );
         // Остаток панели делится между телом и полосой прокрутки.
-        let rest = Rect::from_min_max(Pos2::new(panel.min.x, toolbar.max.y), panel.max);
+        let rest = Rect::from_min_max(Pos2::new(panel.min.x, keyframes.max.y), panel.max);
         // Полоса прокрутки не может быть выше остатка панели.
         let scrollbar_height = layout.scrollbar_height.max(0.0).min(rest.height());
         // Тело занимает всё, кроме полосы прокрутки.
@@ -89,6 +109,7 @@ impl PanelSections {
         // Возвращаем готовые разделы.
         Self {
             toolbar,
+            keyframes,
             body,
             scrollbar,
         }
@@ -262,10 +283,12 @@ mod tests {
     fn panel_sections_do_not_overlap() {
         // Высота тулбара приходит из конфига приложения.
         let toolbar_height = AppConfig::default().layout.timeline_toolbar_height;
-        let sections = PanelSections::split(panel(), layout(), toolbar_height);
+        let sections = PanelSections::split(panel(), layout(), toolbar_height, false);
         // Тулбар сверху, тело в середине, полоса прокрутки снизу.
         assert_eq!(sections.toolbar.min.y, panel().min.y);
-        assert_eq!(sections.body.min.y, sections.toolbar.max.y);
+        assert_eq!(sections.keyframes.min.y, sections.toolbar.max.y);
+        assert_eq!(sections.keyframes.height(), 0.0);
+        assert_eq!(sections.body.min.y, sections.keyframes.max.y);
         assert_eq!(sections.scrollbar.min.y, sections.body.max.y);
         assert_eq!(sections.scrollbar.max.y, panel().max.y);
         // Полоса прокрутки занимает свою высоту из конфига.
@@ -279,7 +302,7 @@ mod tests {
     fn tiny_panel_stays_non_negative() {
         // Панель высотой меньше тулбара и полосы прокрутки вместе.
         let tiny = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(40.0, 10.0));
-        let sections = PanelSections::split(tiny, layout(), 36.0);
+        let sections = PanelSections::split(tiny, layout(), 36.0, false);
         // Ни один раздел не имеет отрицательной высоты и не выходит за панель.
         assert!(sections.toolbar.height() >= 0.0);
         assert!(sections.body.height() >= 0.0);
@@ -293,7 +316,7 @@ mod tests {
     // Проверяем области кадра: линейка стоит над дорожками, заголовки — слева от времени.
     #[test]
     fn frame_areas_are_pinned_apart() {
-        let sections = PanelSections::split(panel(), layout(), 36.0);
+        let sections = PanelSections::split(panel(), layout(), 36.0, false);
         let track_area = tracks(layout(), sections.body);
         let frame = TimelineFrame::new(layout(), track_area);
         // Линейка стоит ровно над дорожками и той же ширины.

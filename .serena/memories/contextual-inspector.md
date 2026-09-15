@@ -18,3 +18,8 @@
 - Acceptance и ограничения: `docs/ui-readiness.md` §5.19 и №55–58.
 - `src/app/inspector_tests.rs`: real headless frames для mixed group+Undo, visible canvas transform after inspector edit, stale draft on selection switch, locked track, local reset and text save/Undo.
 - `src/model/project/tests.rs`, `src/editor/tests/mod.rs`, `src/project_file/tests/round_trip.rs`: text owner, command/history and persistence.
+
+## Inspector keyframes (шаг 16)
+
+- Секция `Keyframes` доступна только `InspectorSelection::single_clip()` и только при playhead внутри клипа. Она читает `Clip::evaluated_style_at`, а не постоянный style.
+- `◇` означает постоянное свойство, `◆` — анимируемую дорожку вне текущего ключа, accent `◆` — ключ в playhead. Клик создаёт/удаляет ключ; числовой ввод делает upsert; Hold/Linear меняется отдельной command. Inspector scope по selection не допускает переноса ключей на другой clip.

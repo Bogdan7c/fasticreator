@@ -19,6 +19,54 @@ fn simulate_successful_save(controller: &mut EditorController) {
     assert!(controller.complete_save(begin.ticket, SystemTime::UNIX_EPOCH));
 }
 
+// Keyframe command идёт тем же controller/history путём: Undo возвращает постоянное значение.
+#[test]
+fn keyframe_edit_is_undoable_without_changing_another_clip() {
+    let mut test = test_document();
+    let other_clip = test.audio_clip;
+    let before_other = test
+        .controller
+        .document()
+        .clip(other_clip)
+        .expect("audio clip exists")
+        .clone();
+    apply_ok(
+        &mut test.controller,
+        EditorCommand::SetClipKeyframe {
+            clip: test.video_clip,
+            parameter: crate::model::keyframe::KeyframeParameter::Opacity,
+            at: seconds(1.0),
+            value: 25.0,
+        },
+    );
+    assert_eq!(
+        test.controller
+            .document()
+            .clip(test.video_clip)
+            .expect("video clip exists")
+            .evaluated_style_at(seconds(1.0))
+            .opacity,
+        25.0
+    );
+    test.controller.undo().expect("keyframe edit is undoable");
+    assert!(
+        test.controller
+            .document()
+            .clip(test.video_clip)
+            .expect("video clip remains")
+            .keyframes()
+            .track(crate::model::keyframe::KeyframeParameter::Opacity)
+            .keys()
+            .is_empty(),
+        "undo must remove the key instead of leaving an orphaned track"
+    );
+    assert_eq!(
+        test.controller.document().clip(other_clip),
+        Some(&before_other),
+        "keyframe action must never leak to another selected or neighbouring clip"
+    );
+}
+
 // Готовим стиль клипа с заданной прозрачностью: остальные свойства остаются прежними.
 fn style_with_opacity(controller: &EditorController, clip: ClipId, opacity: f32) -> ClipStyle {
     // Читаем текущий стиль клипа.

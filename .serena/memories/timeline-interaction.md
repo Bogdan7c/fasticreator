@@ -45,3 +45,9 @@
 - Жест без окна: `state::drag::tests`, `state::marker::tests`, `ui::timeline::grab::tests`, `ui::timeline::rows::tests`, `ui::timeline::gesture::tests`, `ui::timeline::gesture::trim_step::tests`, `timeline::snap::tests`.
 - Сквозные жесты в настоящем кадре: `app::gesture_tests` (шаг 10), `app::edit_modes_tests`, `app::link_tests`, `app::marker_tests` (шаг 11).
 - Приёмка шагов: `docs/ui-readiness.md` §5.14 (шаг 10) и §5.15 (шаг 11).
+
+
+## Timeline keyframes (шаг 16)
+
+- `ui::timeline::keyframes` рисует раскрываемые lanes только для одного выбранного clip и использует тот же `TimelineView`/`TimelineFrame`, что плашки и ruler. Ромбы адресуются `{ClipId, KeyframeParameter, local Time}`; click выбирает, drag отдаёт `MoveClipKeyframe` в одну history gesture.
+- `TimelineState` владеет `keyframe_lanes_expanded`, `KeyframeSelection`, `KeyframeDrag`; previous/next остаются на selected parameter lane (иначе берут ближайшее время среди всех tracks).

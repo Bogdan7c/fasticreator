@@ -6,6 +6,7 @@
 
 // Импортируем стиль клипа: правка свойств приходит готовым значением.
 use crate::model::clip_style::ClipStyle;
+use crate::model::keyframe::{KeyframeInterpolation, KeyframeParameter};
 // Импортируем устойчивые идентификаторы: команды работают только по ним.
 use crate::model::ids::{ClipId, MarkerId, MediaId, TrackId};
 // Импортируем описание источника и политику его удаления: импорт и чистка библиотеки.
@@ -105,6 +106,36 @@ pub enum EditorCommand {
         clip: ClipId,
         // Новое значение стиля: остальные свойства приходят без изменений.
         style: ClipStyle,
+    },
+    // Добавить или обновить ключ параметра в локальном времени клипа.
+    SetClipKeyframe {
+        // Клип, которому принадлежит дорожка.
+        clip: ClipId,
+        // Явно названный параметр: команда не зависит от поля хранения style.
+        parameter: KeyframeParameter,
+        // Локальное время ключа от начала клипа.
+        at: Time,
+        // Числовое значение параметра в точке ключа.
+        value: f32,
+    },
+    // Удалить ровно один ключ без затрагивания постоянного значения или других дорожек.
+    DeleteClipKeyframe {
+        clip: ClipId,
+        parameter: KeyframeParameter,
+        at: Time,
+    },
+    // Передвинуть ключ по локальной шкале; занятая позиция отказывается моделью.
+    MoveClipKeyframe {
+        clip: ClipId,
+        parameter: KeyframeParameter,
+        from: Time,
+        to: Time,
+    },
+    // Выбрать честно поддерживаемую интерполяцию одной дорожки.
+    SetClipKeyframeInterpolation {
+        clip: ClipId,
+        parameter: KeyframeParameter,
+        interpolation: KeyframeInterpolation,
     },
     // Задать постоянную скорость клипа.
     SetClipSpeed {

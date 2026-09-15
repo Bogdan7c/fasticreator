@@ -126,6 +126,11 @@ impl<'project> InspectorSelection<'project> {
         self.items.len()
     }
 
+    /// Отдаёт один выбранный клип для keyframe-редактора, не подменяя multi-edit догадкой.
+    pub(crate) fn single_clip(&self) -> Option<&Clip> {
+        (self.items.len() == 1).then(|| self.items[0].clip)
+    }
+
     /// Общие способности текущего selection view.
     pub(crate) const fn capabilities(&self) -> SelectionCapabilities {
         self.capabilities

@@ -29,6 +29,8 @@ mod marker_editor;
 mod delete;
 // Приём переноса материала из библиотеки: предпросмотр и команда вставки.
 mod drop_media;
+// Раскрываемые keyframe-lanes и их pointer-ввод.
+mod keyframes;
 // Тесты геометрии панели: настоящий кадр таймлайна без окна.
 #[cfg(test)]
 mod tests;
@@ -128,6 +130,11 @@ pub fn show(
         // Документ уже вернулся к состоянию до жеста: панель просто отпускает жест.
         state.timeline.end_drag();
     }
+    // Keyframe drag открывает тот же document gesture, но хранит свой адрес отдельно от clip drag.
+    // Если gesture закрыли Escape, сменой проекта или потерей фокуса, stale ключ нельзя оставлять.
+    if state.timeline.keyframe_drag_active() && !document_gesture.is_open() {
+        state.timeline.cancel_keyframe_drag();
+    }
     // Перетаскивание маркера живёт той же транзакцией: закрытый жест снимает и его.
     if state.marker.is_dragging() && !document_gesture.is_open() {
         // Маркер уже вернулся на прежнее место: панель просто отпускает жест.
@@ -139,7 +146,12 @@ pub fn show(
     let layout = TimelineLayout::from_config(config);
     // Делим отведённое панели место: тулбар, тело, полоса прокрутки.
     let panel = ui.max_rect();
-    let sections = PanelSections::split(panel, layout, config.layout.timeline_toolbar_height);
+    let sections = PanelSections::split(
+        panel,
+        layout,
+        config.layout.timeline_toolbar_height,
+        state.timeline.keyframe_lanes_expanded(),
+    );
     // Рабочий диапазон проекта нужен линейке, прокрутке, вписыванию и плейхеду.
     let project = TimeSpan::of_project(document.content_duration());
     // Область дорожек занимает тело под линейкой.
@@ -199,6 +211,17 @@ pub fn show(
     let view = state.timeline.view(project, clips_width);
     // Видимый диапазон нужен линейке и полосе прокрутки: он считается от готового окна.
     let visible = view.visible_range(clips_width);
+    // Lanes занимают собственную полосу между toolbar и ruler: их ключи используют тот же
+    // TimelineView, что clip boxes, marker и playhead, поэтому координаты не расходятся.
+    actions.extend(keyframes::show(
+        ui,
+        sections.keyframes,
+        frame,
+        view,
+        state,
+        config,
+        document,
+    ));
     // Прокручиваемые дорожки: заголовки, клипы, линия плейхеда и действия пользователя.
     actions.extend(
         tracks::show(ui, frame, view, state, config, document, modes)

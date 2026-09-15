@@ -397,6 +397,44 @@ fn apply_one(
             .set_clip_style(clip, style)
             .map(|outcome| edited(outcome, DocumentChange::ClipStyleChanged { clip }))
             .map_err(CommandError::Clip),
+        // Ключ добавляется или обновляется в точной clip-local позиции.
+        EditorCommand::SetClipKeyframe {
+            clip,
+            parameter,
+            at,
+            value,
+        } => document
+            .set_clip_keyframe(clip, parameter, at, value)
+            .map(|outcome| edited(outcome, DocumentChange::ClipKeyframesChanged { clip }))
+            .map_err(CommandError::Clip),
+        // Удаление адресует только выбранный ключ и сохраняет остальные дорожки.
+        EditorCommand::DeleteClipKeyframe {
+            clip,
+            parameter,
+            at,
+        } => document
+            .delete_clip_keyframe(clip, parameter, at)
+            .map(|outcome| edited(outcome, DocumentChange::ClipKeyframesChanged { clip }))
+            .map_err(CommandError::Clip),
+        // Перенос не допускает дубликатов: ошибка приходит наверх без частичной правки.
+        EditorCommand::MoveClipKeyframe {
+            clip,
+            parameter,
+            from,
+            to,
+        } => document
+            .move_clip_keyframe(clip, parameter, from, to)
+            .map(|outcome| edited(outcome, DocumentChange::ClipKeyframesChanged { clip }))
+            .map_err(CommandError::Clip),
+        // Hold и linear меняются как обычная документная правка с Undo/Redo.
+        EditorCommand::SetClipKeyframeInterpolation {
+            clip,
+            parameter,
+            interpolation,
+        } => document
+            .set_clip_keyframe_interpolation(clip, parameter, interpolation)
+            .map(|outcome| edited(outcome, DocumentChange::ClipKeyframesChanged { clip }))
+            .map_err(CommandError::Clip),
         // Правка скорости клипа.
         EditorCommand::SetClipSpeed { clip, speed } => document
             .set_clip_speed(clip, speed)

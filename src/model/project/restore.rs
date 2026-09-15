@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 // Импортируем стиль клипа: описание приносит его целиком.
 use crate::model::clip_style::ClipStyle;
+use crate::model::keyframe::ClipKeyframes;
 // Импортируем причину отказа модели: сюда приходят отказы источников.
 use crate::model::error::ModelError;
 // Импортируем виды идентификаторов: причина отказа обязана называть вид объекта.
@@ -68,6 +69,8 @@ pub struct ClipRestore {
     pub speed: Speed,
     // Внешний вид клипа: свойства инспектора.
     pub style: ClipStyle,
+    // Проверенные keyframe-дорожки клипа.
+    pub keyframes: ClipKeyframes,
     // Метка связи с другими экземплярами того же материала.
     pub link: Option<LinkGroupId>,
 }
@@ -280,11 +283,20 @@ impl Project {
                     source_start: clip.source_start,
                     // Постоянная скорость клипа.
                     speed: clip.speed,
-                    // Свойства инспектора.
+                    // Свойства inspector.
                     style: clip.style,
+                    // Ключи были проверены файловым слоем до сборки документа.
+                    keyframes: clip.keyframes,
                     // Метка связи с другими экземплярами того же материала.
                     link: clip.link,
                 };
+                // `ProjectRestore` публичен и может прийти не только из JSON-reader.
+                // Повторяем проверку границы здесь, чтобы ни один внешний путь не собрал
+                // клип с ключами за его clip-local концом.
+                built
+                    .keyframes
+                    .validate_duration(built.duration())
+                    .map_err(|error| RestoreError::ClipRejected(ClipOpError::Keyframe(error)))?;
                 // Проверяем содержимое теми же правилами, что и команда вставки клипа.
                 project
                     .validate_clip_content(&built)
@@ -441,6 +453,8 @@ mod tests {
             speed: Speed::from_multiplier(1.0).unwrap(),
             // Свойства по умолчанию.
             style: ClipStyle::default(),
+            // Тестовый клип без анимации хранит только постоянный style.
+            keyframes: ClipKeyframes::default(),
             // Клип описания ни с чем не связан.
             link: None,
         }

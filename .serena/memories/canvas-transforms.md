@@ -23,3 +23,8 @@ Step 14 is complete; acceptance/limitations and file ledger are in `docs/ui-read
 ## Important limitation
 
 The media renderer is intentionally unchanged. The overlay draws a cyan/orange/white `Transform probe` from the same mapping to make transforms observable; it is not included in the background media image or export. The existing mock background still only receives its old `PreviewTransform` scalar fields. A future real compositor must consume the document transform/crop contract rather than creating a second one.
+
+## Canvas и keyframes (шаг 16)
+
+- Overlay строит geometry из `Clip::evaluated_style_at(playhead)`, поэтому synthetic probe показывает keyframed transform.
+- `ui::preview::transform_commands` — policy layer для canvas drag: неанимируемый параметр меняет постоянный `ClipStyle`; уже активный transform track обновляется ключом в current playhead, без перезаписи скрытой базы. Crop остаётся постоянным, а independent ScaleY пока не имеет отдельной дорожки.

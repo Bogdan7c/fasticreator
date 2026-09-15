@@ -43,3 +43,9 @@
 - `project_file/tests/round_trip.rs` — `chosen_clip_stream_survives_round_trip` (dual-stream source, video and audio clips), `legacy_file_without_clip_streams_reads_the_source_kind` (functional: stream stripped from JSON).
 - `project_file/tests/validation.rs` — `text_clip_does_not_claim_a_stream_in_the_file`, `source_without_any_stream_is_rejected`.
 - `project/link.rs`, `project/ripple.rs` tests — linked pairs and magnet plans.
+
+
+## Keyframe-инварианты (шаг 16)
+
+- `KeyframeTrack` упорядочен по `Time`, не содержит дубликатов позиции; upsert обновляет существующий ключ. Model boundary проверяет track lock, finite value и `0 <= local_at <= clip.duration()`; restore/file также отвергают ключи за концом.
+- Пустой track означает постоянную базу `ClipStyle`; непустой track перекрывает только свой параметр. Делить, trim-ить и менять скорость нужно через APIs `ClipKeyframes`: split фиксирует observed boundary value на обеих частях; left/right trim rebases/clamps boundary; speed масштабирует local positions по новой длительности, сохраняя progress.

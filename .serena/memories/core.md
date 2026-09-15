@@ -61,3 +61,10 @@ Tests: `#[cfg(test)] mod tests` at the bottom of each file (or a `tests.rs`/`tes
 Baseline visual references: `docs/baseline/ui-<fixture>-1360x780.png` plus named sizes/scales. Helper `/tmp/shot.sh` parks the cursor via KWin and captures with `spectacle -b -n -a` (its fixture keys are demo, empty, clips-with-gaps, short-clips, mixed-media, vertical). Screenshots are only reproducible with the pointer parked away from the window.
 
 See `mem:document-model`, `mem:editor-history`, `mem:media-services`, `mem:library-media`, `mem:workspace-layout`, `mem:timeline-geometry`, `mem:timeline-interaction`, `mem:snapping-links-markers`, `mem:tech_stack`, `mem:conventions`, `mem:suggested_commands`, `mem:task_completion`.
+
+
+## Шаг 16: keyframes (2026-09-15)
+
+- Анимируемые значения принадлежат конкретному `Clip`: `model::keyframe::{ClipKeyframes, KeyframeTrack<f32>, KeyframeParameter}`. Время всегда clip-local (`0` — начало клипа); UI-состояние выбора/drag ключа остаётся в `state::timeline` и в файл не входит.
+- Единственный evaluator — `Clip::evaluated_style_at(absolute_time)`. Его используют inspector, canvas overlay и `app::preview::preview_composition`; новых UI-реализаций hold/linear не создавать.
+- Поддержаны только `Hold`/`Linear`; параметры `PositionX`, `PositionY`, `Scale`, `Rotation`, `Opacity`, `Volume`. Кривые и отдельный ScaleY пока вне контракта.

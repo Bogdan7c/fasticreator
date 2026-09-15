@@ -72,3 +72,9 @@ frame number via `format_timecode_frames`) is used when the labelled step is und
 - Toolbar keyboard/mouse: `src/ui/timeline/toolbar.rs` tests.
 - End-to-end action route: `app::tests::timeline_clicks_reach_the_document_and_the_playhead`.
 - Acceptance table: `docs/ui-readiness.md` §5.13.
+
+
+## Раскладка keyframe-lanes (шаг 16)
+
+- `PanelSections::split` получает `keyframes_expanded` и резервирует отдельную область между toolbar и ruler только при раскрытии. Скрытые lanes имеют высоту 0, поэтому старая геометрия дорожек не сдвигается.
+- `ui::timeline::keyframes` получает готовые `TimelineFrame` и `TimelineView`: преобразование local key time → global time → screen x проходит через те же APIs, что и clips/ruler/playhead.

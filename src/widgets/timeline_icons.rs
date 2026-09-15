@@ -26,6 +26,8 @@ pub enum TimelineIconKind {
     Delete,
     // Флажок маркера.
     Marker,
+    // Раскрываемые keyframe-lanes на timeline.
+    Keyframes,
     // Пауза при скраббинге: две стойки паузы и линия линейки под ними.
     PauseOnScrub,
     // Подкова магнита прилипания.
@@ -234,6 +236,17 @@ pub fn draw_timeline_icon(
                 Pos2::new(center.x + 5.0, center.y - 3.5),
                 stroke,
             );
+        }
+        // Diamond keyframe: контур совпадает с маркерами в раскрытой lane.
+        TimelineIconKind::Keyframes => {
+            let top = Pos2::new(center.x, center.y - 5.0);
+            let right = Pos2::new(center.x + 5.0, center.y);
+            let bottom = Pos2::new(center.x, center.y + 5.0);
+            let left = Pos2::new(center.x - 5.0, center.y);
+            stroke_segment(painter, top, right, stroke);
+            stroke_segment(painter, right, bottom, stroke);
+            stroke_segment(painter, bottom, left, stroke);
+            stroke_segment(painter, left, top, stroke);
         }
         // Подкова магнита прилипания.
         TimelineIconKind::Magnet => {

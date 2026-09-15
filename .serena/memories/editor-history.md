@@ -30,3 +30,9 @@
 - `editor/tests/history.rs`: приёмка истории и жестов (split->Undo->Redo, 100 обновлений = 1 запись, group undo = 1 запись, atomic cancel, branching, savepoint, граница памяти, отказы).
 - `app.rs::tests`: `history_buttons_restore_and_delete_the_clip_again`, `undo_button_is_inert_while_history_is_empty`, `escape_cancels_the_document_gesture`, `focus_loss_commits_the_open_gesture`, `slider_drag_previews_live_and_records_one_entry` (настоящее перетаскивание: ручка слайдера ищется по фигурам кадра, см. `inspector_slider_knob`).
 - Инвариант «Undo/Redo не обращаются к декодеру» держится тем, что `editor` не зависит от `backend`; теста на него нет (появится с медиасервисами, шаг 05).
+
+
+## Keyframe-команды (шаг 16)
+
+- `EditorCommand::{SetClipKeyframe, DeleteClipKeyframe, MoveClipKeyframe, SetClipKeyframeInterpolation}` исполняются через `EditorController` как обычные document changes (`ClipKeyframesChanged`) и поэтому persist/Undo/Redo получают бесплатно из snapshots.
+- Drag keyframe-lane и canvas transform используют `BeginGesture`/`CommitGesture`; cancel внешнего document gesture очищает временный `state.timeline` drag без изменения документа.

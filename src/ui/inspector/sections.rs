@@ -5,13 +5,16 @@
 
 use core::ops::RangeInclusive;
 
-use eframe::egui::{Key, Label, Response, TextEdit, Ui, Vec2};
+use eframe::egui::{Align2, FontId, Key, Label, Response, Sense, TextEdit, Ui, Vec2};
 
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::clip_style::{ClipStyle, CropInsets, ObjectAlignment};
+use crate::model::keyframe::{KeyframeInterpolation, KeyframeParameter};
+use crate::model::media::MediaKind;
 use crate::model::project::Speed;
 use crate::model::settings::FrameSize;
+use crate::model::time::Time;
 use crate::widgets::chrome::{
     IconButtonSpec, cyan_button_with, icon_button_with, toggle_switch_with, track_slider_with,
 };
@@ -90,6 +93,16 @@ struct NumberRow {
     value: Option<f32>,
 }
 
+/// Изменяемые части keyframe-секции, сгруппированные по одному UI-кадру.
+///
+/// Секция не владеет history и документом: она только собирает команды и сообщает lifecycle
+/// общего gesture inspector-а. Такая связка не даёт разрастись позиционному API painter-а.
+struct KeyframeControls<'a> {
+    availability: Availability,
+    drag: &'a mut DragLifecycle,
+    commands: &'a mut Vec<EditorCommand>,
+}
+
 /// Описание строки: единицы, границы и точность находятся рядом с использованием свойства.
 struct NumberRowSpec {
     /// Видимая и доступная подпись свойства.
@@ -112,6 +125,8 @@ pub(crate) fn show(
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
     frame: FrameSize,
+    // Текущий playhead определяет local time diamond и вычисленные значения полей.
+    playhead: Time,
 ) -> Vec<EditorAction> {
     if selection.is_empty() {
         ui.add_space(12.0);
@@ -198,6 +213,22 @@ pub(crate) fn show(
             show_unavailable_advanced(ui, config);
         }
         show_global_reset(ui, config, selection, availability, &mut commands);
+        // Keyframes сознательно доступны только одному клипу: смешанный selection не должен
+        // незаметно переносить ключи в другой объект с другой локальной шкалой времени.
+        // Секция стоит последней, поэтому не меняет порядок привычных inspector controls.
+        let mut keyframe_controls = KeyframeControls {
+            availability,
+            drag: &mut drag,
+            commands: &mut commands,
+        };
+        show_keyframes(
+            ui,
+            config,
+            selection,
+            frame,
+            playhead,
+            &mut keyframe_controls,
+        );
 
         let mut actions = Vec::new();
         if drag.started {
@@ -210,6 +241,214 @@ pub(crate) fn show(
         actions
     })
     .inner
+}
+
+/// Рисуем минимальный keyframe-editor: diamond, add/update/delete и hold/linear.
+///
+/// Значения в строках берутся из `Clip::evaluated_style_at`, поэтому inspector не имеет
+/// собственного расчёта анимации и видит тот же результат, что preview и overlay.
+fn show_keyframes(
+    ui: &mut Ui,
+    config: &AppConfig,
+    selection: &InspectorSelection<'_>,
+    frame: FrameSize,
+    playhead: Time,
+    controls: &mut KeyframeControls<'_>,
+) {
+    ui.add_space(10.0);
+    ui.separator();
+    ui.add_space(6.0);
+    ui.colored_label(config.theme.text_primary, "Keyframes");
+    let Some(clip) = selection.single_clip() else {
+        ui.colored_label(
+            config.theme.text_secondary,
+            "Select one clip to edit its independent keyframe lanes.",
+        );
+        return;
+    };
+    if !clip.timeline().contains(playhead) {
+        ui.colored_label(
+            config.theme.text_secondary,
+            "Move the playhead inside this clip to edit keyframes.",
+        );
+        return;
+    }
+    let local = Time::from_ticks(playhead.ticks().saturating_sub(clip.start().ticks()));
+    let evaluated = clip.evaluated_style_at(playhead);
+    for parameter in KeyframeParameter::ALL {
+        if !keyframe_parameter_supported(clip.stream(), parameter) {
+            continue;
+        }
+        let track = clip.keyframes().track(parameter);
+        let value = keyframe_value(&evaluated, parameter);
+        let row = keyframe_number_spec(parameter, frame);
+        ui.horizontal(|line| {
+            line.set_width(line.available_width());
+            // Diamond имеет три честных состояния: пустой, дорожка вне ключа, ключ сейчас.
+            let is_current_key = track.key_at(local).is_some();
+            let response = line.allocate_response(Vec2::splat(20.0), Sense::click());
+            let color = if is_current_key {
+                config.theme.accent
+            } else if track.is_animated() {
+                config.theme.text_primary
+            } else {
+                config.theme.text_secondary
+            };
+            line.painter().text(
+                response.rect.center(),
+                Align2::CENTER_CENTER,
+                // Пустой контур нельзя спутать с анимируемой дорожкой: заполненный ромб
+                // показывает наличие ключей, а акцентный — ключ именно в playhead.
+                if track.is_animated() { "◆" } else { "◇" },
+                FontId::proportional(14.0),
+                color,
+            );
+            let tooltip = if is_current_key {
+                format!("Remove {} keyframe at the playhead", parameter.label())
+            } else {
+                format!("Add {} keyframe at the playhead", parameter.label())
+            };
+            if response.on_hover_text(tooltip).clicked() {
+                controls.commands.push(if is_current_key {
+                    EditorCommand::DeleteClipKeyframe {
+                        clip: clip.id(),
+                        parameter,
+                        at: local,
+                    }
+                } else {
+                    EditorCommand::SetClipKeyframe {
+                        clip: clip.id(),
+                        parameter,
+                        at: local,
+                        value,
+                    }
+                });
+            }
+            // У keyframe-строки оставляем только точное число, а не ещё один широкий slider.
+            // Иначе её минимальная ширина раздвигает resizable inspector между кадрами и
+            // сдвигает canvas ровно в момент pointer gesture. Обычные transform controls выше
+            // сохраняют slider для постоянного значения; здесь изменение всё равно создаёт ключ.
+            line.colored_label(config.theme.text_secondary, row.label);
+            line.add_space(6.0);
+            let number_spec = NumberSpec::new(row.id_salt, row.label)
+                .suffix(row.suffix)
+                .range(f64::from(*row.range.start())..=f64::from(*row.range.end()))
+                .step(row.step)
+                .decimals(row.decimals)
+                .width(FIELD_WIDTH);
+            let field = NumberField::new(
+                number_spec.clone(),
+                NumberValue::Single(f64::from(value)),
+                config,
+            )
+            .show(line, controls.availability);
+            controls.drag.follow(&field.response);
+            // При вводе значение всегда становится ключом: create и update имеют один контракт,
+            // а постоянный style не меняется неявно за спиной активной анимации.
+            if let NumberEdit::Changed(next) = field.edit {
+                controls.commands.push(EditorCommand::SetClipKeyframe {
+                    clip: clip.id(),
+                    parameter,
+                    at: local,
+                    value: number_spec.normalize_value(next) as f32,
+                });
+            }
+            if track.is_animated()
+                && line
+                    .small_button(match track.interpolation() {
+                        KeyframeInterpolation::Hold => "Hold",
+                        KeyframeInterpolation::Linear => "Linear",
+                    })
+                    .on_hover_text("Toggle Hold / Linear interpolation")
+                    .clicked()
+            {
+                controls
+                    .commands
+                    .push(EditorCommand::SetClipKeyframeInterpolation {
+                        clip: clip.id(),
+                        parameter,
+                        interpolation: match track.interpolation() {
+                            KeyframeInterpolation::Hold => KeyframeInterpolation::Linear,
+                            KeyframeInterpolation::Linear => KeyframeInterpolation::Hold,
+                        },
+                    });
+            }
+        });
+    }
+}
+
+/// Назначаем keyframe-параметры только материалу, для которого они имеют смысл.
+fn keyframe_parameter_supported(stream: MediaKind, parameter: KeyframeParameter) -> bool {
+    match stream {
+        MediaKind::Video => true,
+        MediaKind::Audio => parameter == KeyframeParameter::Volume,
+    }
+}
+
+/// Берём вычисленное значение конкретного параметра из единого style-snapshot.
+fn keyframe_value(style: &ClipStyle, parameter: KeyframeParameter) -> f32 {
+    match parameter {
+        KeyframeParameter::PositionX => style.pos_x,
+        KeyframeParameter::PositionY => style.pos_y,
+        KeyframeParameter::Scale => style.scale_x(),
+        KeyframeParameter::Rotation => style.rotation,
+        KeyframeParameter::Opacity => style.opacity,
+        KeyframeParameter::Volume => style.volume,
+    }
+}
+
+/// Числовые правила keyframe-строки совпадают с соответствующими свойствами inspector.
+fn keyframe_number_spec(parameter: KeyframeParameter, frame: FrameSize) -> NumberRowSpec {
+    match parameter {
+        KeyframeParameter::PositionX => NumberRowSpec {
+            label: "Position X",
+            id_salt: "keyframe-position-x",
+            range: -(frame.width() as f32 * 0.5)..=frame.width() as f32 * 0.5,
+            suffix: "px",
+            decimals: 0,
+            step: POSITION_STEP,
+        },
+        KeyframeParameter::PositionY => NumberRowSpec {
+            label: "Position Y",
+            id_salt: "keyframe-position-y",
+            range: -(frame.height() as f32 * 0.5)..=frame.height() as f32 * 0.5,
+            suffix: "px",
+            decimals: 0,
+            step: POSITION_STEP,
+        },
+        KeyframeParameter::Scale => NumberRowSpec {
+            label: "Scale",
+            id_salt: "keyframe-scale",
+            range: 10.0..=200.0,
+            suffix: "%",
+            decimals: 0,
+            step: 1.0,
+        },
+        KeyframeParameter::Rotation => NumberRowSpec {
+            label: "Rotation",
+            id_salt: "keyframe-rotation",
+            range: ROTATION_MIN as f32..=ROTATION_MAX as f32,
+            suffix: "°",
+            decimals: ROTATION_DECIMALS,
+            step: ROTATION_STEP,
+        },
+        KeyframeParameter::Opacity => NumberRowSpec {
+            label: "Opacity",
+            id_salt: "keyframe-opacity",
+            range: PERCENT_MIN..=100.0,
+            suffix: "%",
+            decimals: 0,
+            step: 1.0,
+        },
+        KeyframeParameter::Volume => NumberRowSpec {
+            label: "Clip volume",
+            id_salt: "keyframe-volume",
+            range: PERCENT_MIN..=PERCENT_MAX,
+            suffix: "%",
+            decimals: 0,
+            step: 1.0,
+        },
+    }
 }
 
 /// Показать, относится ли панель к одному объекту или к атомарной multi-edit операции.

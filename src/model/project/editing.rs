@@ -5,6 +5,8 @@
 
 // Импортируем стиль клипа: правки свойств приходят готовым значением.
 use crate::model::clip_style::ClipStyle;
+// Импортируем типизированные keyframe-параметры: команды не знают о полях хранения дорожки.
+use crate::model::keyframe::{KeyframeInterpolation, KeyframeParameter};
 // Импортируем причину отказа модели: добавление источника тоже проверяется.
 use crate::model::error::ModelError;
 // Импортируем устойчивые идентификаторы документа.
@@ -30,6 +32,8 @@ impl Clip {
     // Именно так работает монтаж: точка входа и выход из материала остаются теми же,
     // а длина клипа на таймлайне пересчитывается.
     fn set_speed(&mut self, speed: Speed) {
+        // Ключи выражены в clip-local времени, поэтому запоминаем прежнюю длительность.
+        let old_duration = self.duration();
         // Запоминаем длительность источника до изменения записи.
         let source_duration = self.source_range().duration();
         // Новая длина на таймлайне: длительность источника, делённая на новую скорость.
@@ -44,6 +48,10 @@ impl Clip {
         self.speed = speed;
         // Диапазон на таймлайне получает вычисленный конец.
         self.timeline = TimeRange::assume(self.timeline.start(), end);
+        // Скорость сохраняет source range, но меняет timeline duration. Масштабируем ключи
+        // пропорционально, чтобы форма анимации оставалась привязана к прогрессу клипа.
+        self.keyframes
+            .scale_to_duration(old_duration, self.duration(), &self.style);
     }
 
     // Заменяем геометрию клипа после обрезки края: диапазон и точка входа меняются вместе.
@@ -378,6 +386,13 @@ impl Project {
         if !original.timeline().contains(at) || at == original.start() {
             return Err(ClipOpError::SplitPointOutsideClip);
         }
+        // Граница переводится в clip-local шкалу до изменения диапазонов обеих частей.
+        let local_at = Time::from_ticks(at.ticks().saturating_sub(original.start().ticks()));
+        // Обе части получают boundary value, поэтому в кадре разреза нет визуального скачка.
+        let (left_keyframes, right_keyframes) =
+            original
+                .keyframes
+                .split_at(local_at, original.duration(), &original.style);
         // Правая часть копирует содержимое, скорость и внешний вид исходного клипа.
         let mut right = original.clone();
         // Идентификатор новой части выдаём заново: это отдельный клип, а не копия.
@@ -386,8 +401,11 @@ impl Project {
         right.timeline = TimeRange::assume(at, original.end());
         // Вход в источник продолжается там, где остановилась левая часть.
         right.source_start = original.source_start_after(at);
+        // Правая часть начинает локальную шкалу с нуля и уже содержит сохранённый boundary key.
+        right.keyframes = right_keyframes;
         // Левая часть заканчивается ровно в точке разреза.
         self.tracks[track_index].clips[position].timeline = TimeRange::assume(original.start(), at);
+        self.tracks[track_index].clips[position].keyframes = left_keyframes;
         // Запоминаем идентификатор правой части до вставки в список.
         let right_id = right.id();
         // Правая часть встаёт сразу за левой, порядок дорожки по времени сохраняется.
@@ -484,7 +502,7 @@ impl Project {
             return Err(ClipOpError::NegativeTimelineStart);
         }
         // Считаем новую геометрию по текущему состоянию клипа, не меняя документ.
-        let (timeline, source_start) = {
+        let ((timeline, source_start), old_timeline) = {
             // Читаем клип и его материал до записи: все проверки идут до изменений.
             let clip = self.clip(clip_id).ok_or(ClipOpError::ClipNotFound)?;
             // Длительность материала нужна только медиаклипу: у текста источника нет.
@@ -493,7 +511,10 @@ impl Project {
                 .and_then(|source_id| self.media_source(source_id))
                 .map(|source| source.duration());
             // Считаем проверенную геометрию края.
-            trimmed_geometry(clip, edge, at, source_duration)?
+            (
+                trimmed_geometry(clip, edge, at, source_duration)?,
+                clip.timeline(),
+            )
         };
         // Геометрия посчитана и проверена: можно писать в документ.
         let track = &mut self.tracks[track_index];
@@ -506,6 +527,32 @@ impl Project {
         // Сравниваем новую геометрию с текущей: повторная команда даёт no-op.
         if clip.timeline() == timeline && clip.source_start() == source_start {
             return Ok(EditOutcome::Unchanged);
+        }
+        // Локальные ключи следуют за видимой частью clip-local шкалы. При left-trim
+        // новый ноль получает наблюдаемое значение старой границы; при right-trim
+        // сохраняется значение нового конца, а ключи дальше него исчезают.
+        match edge {
+            ClipEdge::Start => {
+                let removed = Time::from_ticks(
+                    timeline
+                        .start()
+                        .ticks()
+                        .saturating_sub(old_timeline.start().ticks()),
+                );
+                if removed >= Time::ZERO {
+                    clip.keyframes
+                        .trim_start(removed, old_timeline.duration(), &clip.style);
+                } else {
+                    // Расширение влево добавляет постоянный участок: прежние ключи сдвигаются вправо.
+                    let extension = Time::from_ticks(removed.ticks().saturating_neg());
+                    clip.keyframes.shift_right(extension);
+                }
+            }
+            ClipEdge::End => {
+                if timeline.duration() < old_timeline.duration() {
+                    clip.keyframes.trim_end(timeline.duration(), &clip.style);
+                }
+            }
         }
         // Записываем новую геометрию края.
         clip.set_geometry(timeline, source_start);
@@ -611,6 +658,116 @@ impl Project {
         clip.style = style;
         // Свойства действительно изменились.
         Ok(EditOutcome::Changed)
+    }
+
+    // Добавляем или обновляем ключ одного параметра в clip-local позиции.
+    pub fn set_clip_keyframe(
+        &mut self,
+        clip_id: ClipId,
+        parameter: KeyframeParameter,
+        at: Time,
+        value: f32,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let track_index = self
+            .track_index_of_clip(clip_id)
+            .ok_or(ClipOpError::ClipNotFound)?;
+        if self.tracks[track_index].locked {
+            return Err(ClipOpError::TrackLocked);
+        }
+        let clip = self.clip_mut(clip_id).ok_or(ClipOpError::ClipNotFound)?;
+        if at.is_negative() {
+            return Err(ClipOpError::Keyframe(
+                crate::model::keyframe::KeyframeError::NegativeTime,
+            ));
+        }
+        if at > clip.duration() {
+            return Err(ClipOpError::Keyframe(
+                crate::model::keyframe::KeyframeError::OutsideClip,
+            ));
+        }
+        if !value.is_finite() {
+            return Err(ClipOpError::Keyframe(
+                crate::model::keyframe::KeyframeError::NotFiniteValue,
+            ));
+        }
+        let before = clip.keyframes.clone();
+        clip.keyframes
+            .upsert(parameter, at, value)
+            .map_err(ClipOpError::Keyframe)?;
+        Ok(if before == clip.keyframes {
+            EditOutcome::Unchanged
+        } else {
+            EditOutcome::Changed
+        })
+    }
+
+    // Удаляем ключ, оставляя постоянный style и соседние дорожки нетронутыми.
+    pub fn delete_clip_keyframe(
+        &mut self,
+        clip_id: ClipId,
+        parameter: KeyframeParameter,
+        at: Time,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let track_index = self
+            .track_index_of_clip(clip_id)
+            .ok_or(ClipOpError::ClipNotFound)?;
+        if self.tracks[track_index].locked {
+            return Err(ClipOpError::TrackLocked);
+        }
+        let clip = self.clip_mut(clip_id).ok_or(ClipOpError::ClipNotFound)?;
+        clip.keyframes
+            .remove(parameter, at)
+            .map_err(ClipOpError::Keyframe)?;
+        Ok(EditOutcome::Changed)
+    }
+
+    // Перемещаем ключ внутри дорожки; коллизия отказывается, а не стирает существующий ключ.
+    pub fn move_clip_keyframe(
+        &mut self,
+        clip_id: ClipId,
+        parameter: KeyframeParameter,
+        from: Time,
+        to: Time,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let track_index = self
+            .track_index_of_clip(clip_id)
+            .ok_or(ClipOpError::ClipNotFound)?;
+        if self.tracks[track_index].locked {
+            return Err(ClipOpError::TrackLocked);
+        }
+        let clip = self.clip_mut(clip_id).ok_or(ClipOpError::ClipNotFound)?;
+        if to > clip.duration() {
+            return Err(ClipOpError::Keyframe(
+                crate::model::keyframe::KeyframeError::OutsideClip,
+            ));
+        }
+        clip.keyframes
+            .move_key(parameter, from, to)
+            .map_err(ClipOpError::Keyframe)?;
+        Ok(EditOutcome::Changed)
+    }
+
+    // Меняем hold/linear выбранной дорожки без затрагивания ключей других параметров.
+    pub fn set_clip_keyframe_interpolation(
+        &mut self,
+        clip_id: ClipId,
+        parameter: KeyframeParameter,
+        interpolation: KeyframeInterpolation,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let track_index = self
+            .track_index_of_clip(clip_id)
+            .ok_or(ClipOpError::ClipNotFound)?;
+        if self.tracks[track_index].locked {
+            return Err(ClipOpError::TrackLocked);
+        }
+        let clip = self.clip_mut(clip_id).ok_or(ClipOpError::ClipNotFound)?;
+        let previous = clip.keyframes.track(parameter).interpolation();
+        clip.keyframes.set_interpolation(parameter, interpolation);
+        Ok(if previous == interpolation {
+            EditOutcome::Unchanged
+        } else {
+            EditOutcome::Changed
+        })
     }
 
     // Меняем состояние дорожки: видимость, блокировку или звук.

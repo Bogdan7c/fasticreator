@@ -6,6 +6,7 @@
 use crate::model::fixtures::FixtureId;
 // Импортируем crop: transform overlay обязан пережить сохранение проекта.
 use crate::model::clip_style::CropInsets;
+use crate::model::keyframe::{KeyframeInterpolation, KeyframeParameter};
 // Импортируем идентификаторы: они обязаны пережить запись и чтение.
 use crate::model::ids::{ClipId, LinkGroupId, MarkerId, MediaId, TrackId};
 // Импортируем вид материала, потоки и описание источника: тест потока собирает документ.
@@ -64,6 +65,42 @@ fn canvas_transform_and_crop_survive_round_trip() {
         &style,
         "canvas values use the same persisted style as inspector values"
     );
+}
+
+// Keyframes сохраняются отдельными дорожками: local ticks, значения и hold/linear не теряются.
+#[test]
+fn keyframes_survive_round_trip_with_interpolation() {
+    let mut project = fixture_project(FixtureId::Demo);
+    let clip = project.tracks()[2].clips()[0].id();
+    project
+        .set_clip_keyframe(clip, KeyframeParameter::PositionX, Time::ZERO, 12.0)
+        .unwrap();
+    project
+        .set_clip_keyframe(
+            clip,
+            KeyframeParameter::PositionX,
+            Time::try_from_secs_f64(1.0).unwrap(),
+            240.0,
+        )
+        .unwrap();
+    project
+        .set_clip_keyframe_interpolation(
+            clip,
+            KeyframeParameter::PositionX,
+            KeyframeInterpolation::Hold,
+        )
+        .unwrap();
+
+    let restored =
+        decode(&encode(&project).expect("project must encode")).expect("project must decode");
+    let track = restored
+        .clip(clip)
+        .expect("clip survives")
+        .keyframes()
+        .track(KeyframeParameter::PositionX);
+    assert_eq!(track.interpolation(), KeyframeInterpolation::Hold);
+    assert_eq!(track.keys().len(), 2);
+    assert_eq!(track.keys()[1].value, 240.0);
 }
 
 // Проверяем, что отредактированный inspector text — содержимое файла, а не временная строка UI.

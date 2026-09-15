@@ -102,6 +102,7 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::LinkedTrackLocked => "Unlock the linked track before editing the pair.",
         // Текст можно менять только у текстового клипа, не превращая медиа в другой тип.
         ClipOpError::TextContentExpected => "Only a text clip has editable text.",
+        ClipOpError::Keyframe(_) => "The keyframe position is unavailable or already occupied.",
     }
 }
 
@@ -543,6 +544,7 @@ fn load_error_text(
         }
         // Значение из файла недопустимо: называем причину модели.
         LoadError::Value(error) => model_value_text(*error).to_string(),
+        LoadError::Keyframe(_) => "the file contains an invalid keyframe track".to_string(),
         // Документ не собирается: называем причину сборки.
         LoadError::Restore(error) => restore_error_text(error),
     }
