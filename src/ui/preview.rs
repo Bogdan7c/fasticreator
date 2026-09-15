@@ -3,6 +3,9 @@
 //! Выделение клипа здесь намеренно не читается: изображение приходит через `PreviewSurface`,
 //! построенную из снимка документа в приложении.
 
+// Подмодуль overlay: painter и pointer-жесты остаются вне preview transport и media pipeline.
+mod canvas;
+
 // Импортируем базовую раскладку, геометрию, ввод и текстуру egui.
 use eframe::egui::{
     Align, Align2, FontId, Key, Layout, Popup, Pos2, Rect, Sense, TextEdit, TextureHandle, Ui, Vec2,
@@ -10,10 +13,14 @@ use eframe::egui::{
 
 // Импортируем конфиг темы окна.
 use crate::config::AppConfig;
+// Импортируем документное действие: canvas возвращает транзакции через тот же маршрут, что inspector.
+use crate::editor::EditorAction;
 // Импортируем явное происхождение кадра: synthetic provider отмечается без UI-эвристики.
 use crate::media::FrameOrigin;
 // Импортируем настройки качества и настоящего соотношения сторон проекта.
 use crate::model::settings::{FrameAspectPreset, PreviewQuality, ProjectSettings};
+// Импортируем документ только для read-only проверки selection, active frame и locked track.
+use crate::model::project::Project;
 // Импортируем точное время документа.
 use crate::model::time::Time;
 // Импортируем статус картинки и намерения единственного транспорта.
@@ -49,7 +56,7 @@ pub struct PreviewSurface<'a> {
 }
 
 // Намерения, которые центральная preview-панель отдаёт владельцу приложения.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum PreviewAction {
     // Операция над единым PlayerState и сервисным транспортом.
     Transport(TransportAction),
@@ -57,6 +64,8 @@ pub enum PreviewAction {
     SetPreviewQuality(PreviewQuality),
     // Новое сохраняемое соотношение сторон кадра проекта.
     SetFrameAspect(FrameAspectPreset),
+    // Editor-overlay возвращает command/gesture transaction, не меняя document во время paint.
+    Editor(EditorAction),
 }
 
 // Считаем размер кадра в полосе preview без изменения transform клипа.
@@ -84,12 +93,14 @@ pub fn fit_frame(
 pub fn show(
     // Место отрисовки центральной панели.
     ui: &mut Ui,
-    // Состояние транспорта только для чтения текущих подписей и переключателей.
-    state: &UiState,
+    // Состояние транспорта, selection и временный canvas gesture.
+    state: &mut UiState,
     // Тема и общий chrome приложения.
     config: &AppConfig,
     // Сохраняемые настройки проекта.
     settings: ProjectSettings,
+    // Документ нужен canvas только на чтение: background image всё ещё приходит исключительно из surface.
+    document: &Project,
     // Длина последовательности для подписи транспорта.
     duration: Time,
     // Текущая текстура, её настоящее время и состояние доставки.
@@ -173,32 +184,41 @@ pub fn show(
     let frame_size = fit_frame(available, aspect, state.player.preview_zoom);
     // Место под кадр: полоса минус строка транспорта.
     let frame_area = (available.y - TRANSPORT_HEIGHT).max(MIN_FRAME_AREA_HEIGHT);
-    // Выделяем область изображения и центрируем кадр внутри неё.
-    ui.allocate_ui_with_layout(
-        Vec2::new(available.x, frame_area),
-        Layout::top_down(Align::Center),
-        |canvas| {
-            // Оставляем верхнее поле, чтобы кадр был центрирован по вертикали.
-            canvas.add_space(((frame_area - frame_size.y) * 0.5).max(0.0));
-            // Получаем реальный прямоугольник кадра для текста и изображения.
-            let (frame_rect, _) = canvas.allocate_exact_size(frame_size, Sense::hover());
-            // Тёмный фон остаётся видимым при загрузке и у letterbox.
-            canvas
-                .painter()
-                .rect_filled(frame_rect, 4.0, config.theme.window_bg);
-            // Текстура появляется только через presentation adapter, никакого zero-copy GPU ресурса.
-            if let Some(texture) = surface.texture {
-                // Полные UV покрывают весь загруженный RGBA-кадр.
-                let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-                // Рисуем кадр ровно в рамке fit/zoom.
-                canvas
-                    .painter()
-                    .image(texture.id(), frame_rect, uv, config.theme.text_primary);
-            }
-            // Добавляем наблюдаемое состояние поверх рамки, не стирая последний готовый кадр.
-            draw_surface_status(canvas, frame_rect, surface, settings.frame_rate(), config);
-        },
+    // Выделяем единую область preview. Её rect затем одновременно задаёт clipping и canvas pointer capture.
+    let (frame_area_rect, _) =
+        ui.allocate_exact_size(Vec2::new(available.x, frame_area), Sense::hover());
+    // Центрируем готовый fit/zoom rect математически: здесь нет константы под конкретное разрешение.
+    let frame_rect = Rect::from_center_size(frame_area_rect.center(), frame_size);
+    // Тёмный фон остаётся видимым при загрузке и у letterbox.
+    ui.painter().with_clip_rect(frame_area_rect).rect_filled(
+        frame_rect,
+        4.0,
+        config.theme.window_bg,
     );
+    // Текстура появляется только через presentation adapter, никакого zero-copy GPU ресурса.
+    if let Some(texture) = surface.texture {
+        // Полные UV покрывают весь загруженный RGBA-кадр.
+        let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        // Рисуем кадр ровно в рамке fit/zoom.
+        ui.painter().with_clip_rect(frame_area_rect).image(
+            texture.id(),
+            frame_rect,
+            uv,
+            config.theme.text_primary,
+        );
+    }
+    // Добавляем наблюдаемое состояние поверх рамки, не стирая последний готовый кадр.
+    draw_surface_status(ui, frame_rect, surface, settings.frame_rate(), config);
+    // Overlay рисуется после surface, но его painter и input остаются строго в preview-area.
+    let canvas_actions = canvas::show(
+        ui,
+        frame_area_rect,
+        canvas::ViewportTransform::new(frame_rect, settings.frame_size()),
+        state,
+        document,
+        config,
+    );
+    actions.extend(canvas_actions.into_iter().map(PreviewAction::Editor));
     // Полоса транспорта использует requested time из PlayerState, а не shown_at текстуры.
     ui.horizontal(|transport| {
         // Расстояния между контролами задаются одной строкой.

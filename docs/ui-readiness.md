@@ -3,7 +3,7 @@
 Документ ведёт шаг за шагом по плану `opencut_ui_preparation_prompts.md` (21 задача).
 Он фиксирует завершённый шаг, текущие границы модулей, фактические результаты проверок и открытые ограничения.
 
-Дата последнего обновления: 2026-09-14.
+Дата последнего обновления: 2026-09-15.
 Ревизия на момент записи: `6b20127` (шаг 11) плюс незакоммиченное рабочее дерево шага 12.
 
 Окружение проверок:
@@ -42,8 +42,9 @@
 | Шаг 11 «Snapping, связанные клипы, магнитный монтаж» | Завершён: прилипание к границам клипов, плейхеду и маркерам с порогом в экранных точках и временным отключением по Alt; явная связь клипов по устойчивой метке группы (`LinkGroupId`) с общим выделением, переездом, разрезом, обрезкой и удалением пары; магнит главной дорожки для move, trim и delete со сдвигом хвоста; маркеры в документе с постановкой, выбором, перетаскиванием, именем и удалением; каждый переключатель режимов либо действует, либо честно выключен с причиной (`Preview axis` ждёт оверлеев холста) (разделы 5.15, 20) |
 | Шаг 12 «Библиотека медиа и путь импорта» | Завершён: карточки библиотеки — это источники документа и незавершённый импорт, а не отдельный каталог; ввоз идёт диалогом и внешним drop, разбор файла подтверждает вид и длительность до появления источника, есть поиск, фильтр по типу, порядок, сетка и список, состояния queued/probing/ready/offline/failed с повтором и отменой, перенос карточки на таймлайн с предпросмотром (разделы 5.16, 21) |
 | Шаг 13 «Preview и транспорт» | Завершён: preview строится только из снимка документа и времени, не из selection; `PlayerState` владеет единственным requested playhead, а `PreviewPipeline` — coalescing и gate устаревших ответов; UI различает loading/seeking/failed/offline/no-frame и явно удерживает последнюю texture в gap (раздел 5.17) |
-| Следующий шаг | 14 «Трансформации на холсте» |
-| Сборка | `cargo check --all-targets` — без предупреждений; `cargo test --all-targets` — 482 теста проходят; `cargo fmt --check` — без отклонений |
+| Шаг 14 «Трансформации на холсте» | Завершён: `ViewportTransform` даёт общий project↔viewport mapping после aspect/fit/zoom; поверх preview texture рисуется clipped editor-overlay с synthetic transform probe, move/scale/rotate и отдельным crop mode; document style меняется только `EditorAction`/`EditorCommand` transaction, crop не трогает timeline range; locked, hidden, audio, multiple-selected и неактивные на playhead объекты не получают handles (раздел 5.18, 23) |
+| Следующий шаг | 15 «Контекстный инспектор настоящих свойств» |
+| Сборка | `cargo check --all-targets` — без предупреждений; `cargo test --all-targets` — 495 тестов проходят; `cargo fmt --check` — без отклонений |
 | Приложение | Нативный smoke: `timeout 8s cargo run -- --fixture clips-with-gaps` успешно запустил окно; остановлен `timeout` через 8 s (код 124). Provider пока только mock, поэтому реальный decode/composite не проверен |
 | Документ проекта | Один владелец: `editor::EditorController`; интерфейс получает `document()` только на чтение и отправляет `EditorAction` |
 | История правок | `editor::history::History`: снимки состояний документа, курсор Undo/Redo, граница 64 записи |
@@ -982,7 +983,35 @@ headless-тестами не проверяется: он помечен руч�
 на 8 s (код остановки 124); ручной визуальной проверки кадров настоящего движка нет, потому что такого
 provider в проекте пока нет.
 
+### 5.18 Тесты приёмки шага 14
+
+| Критерий приёмки | Тест |
+| --- | --- |
+| Project↔viewport mapping обратим при 16:9/9:16 и разных fit/zoom rect | `ui::preview::canvas::tests::project_viewport_round_trip_survives_fit_and_zoom_for_landscape_and_portrait`; обычный `fit_frame` дополнительно покрыт существующими `ui::preview::tests::{horizontal_project_keeps_its_proportions, vertical_project_keeps_its_proportions, zoom_scales_without_distortion}` |
+| Move идёт через настоящий pointer gesture, живо меняет документ и одна Undo восстанавливает всё | `app::overlay_tests::canvas_move_reaches_controller_and_one_undo_restores_it` — `Transform probe` находят в реальном frame, drag идёт panel → `PreviewAction::Editor` → controller → `ClipStyle` |
+| Uniform scale сохраняет пропорции, independent axes остаются различными | `app::overlay_tests::canvas_scale_and_rotate_change_the_same_style_seen_by_inspector` (настоящая белая handle и document style), `ui::preview::canvas::tests::uniform_scale_keeps_both_axes_equal_while_independent_scale_does_not` |
+| Rotation handle работает даже когда fit не оставил letterbox | `app::overlay_tests::canvas_scale_and_rotate_change_the_same_style_seen_by_inspector`; `rotation_handle` удерживается внутри clipped preview-area, а не уезжает за верхнюю границу окна |
+| Crop имеет отдельные handles, Apply-transaction и не меняет timeline range | `app::overlay_tests::canvas_crop_apply_is_separate_from_timeline_and_undo_restores_it` — реальный вход в Crop, drag orange handle, Apply, проверка неизменного `TimeRange` и Undo; `ui::preview::canvas::tests::crop_drag_changes_only_crop_without_touching_timeline_or_transform_position` проверяет чистую семантику |
+| Escape возвращает состояние и не создаёт запись истории | `app::overlay_tests::canvas_escape_restores_the_start_style_without_history` |
+| Выравнивание ставит bounds объекта, а не его центр | `model::clip_style::tests::alignment_uses_rotated_object_bounds_instead_of_its_center` |
+| Клик мимо handles/тела не создаёт transform | `ui::preview::canvas::tests::clicking_outside_handles_and_body_has_no_operation` |
+| Transform/crop переживают сохранение файла и значения совпадают с inspector | `project_file::tests::round_trip::canvas_transform_and_crop_survive_round_trip`; inspector читает тот же `ClipStyle` и показывает Scale X/Y, position, rotation и crop проценты |
+| Overlay не становится частью будущего media/export изображения | `src/ui/preview/canvas.rs` использует только `egui::Painter` после `PreviewSurface`; `app::preview::preview_composition` и `media::PreviewTransform` намеренно не менялись этим шагом |
+
+Что эти тесты **не** доказывают: gesture-проверки выполняются через headless egui input, а не рукой в
+Wayland-окне. Preview provider всё ещё synthetic, поэтому overlay показывает отдельную контрастную
+`Transform probe`, а не обещает уже реализованный compositor transform/crop для будущего экспорта.
+
 ## 6. Ограничения: что закрыто и что осталось
+
+Закрыто на шаге 14:
+
+| # | Было | Чем закрыто |
+| --- | --- | --- |
+| 51 | Preview знал только фоновые pixels: transform клипа нельзя было проверить без inspector чисел | `ui::preview::canvas::ViewportTransform` переводит project↔viewport после fit/zoom; overlay рисуется после texture и использует тот же `ClipStyle`, поэтому контур и contrast `Transform probe` видны без изменения media renderer |
+| 52 | Масштаб был одним числом, crop как отдельная операция отсутствовал | `ClipStyle` хранит X/Y scale с uniform intent и нормированный `CropInsets`; `CropInsets::new` не допускает пустую видимую область, а file schema сохраняет новые поля с `#[serde(default)]` для старых проектов |
+| 53 | Выравнивание ставило центр в край кадра и ломалось при scale/rotation | `ClipStyle::align_to_frame` считает осевые bounds четырёх повёрнутых вершин и сдвигает объект ровно на расстояние до границы настоящего `FrameSize` |
+| 54 | Gesture поверх preview не имел pointer capture и мог оставлять многокадровую правку без одной Undo | Один `Sense::drag` rect canvas держит capture, а `CanvasGesture` хранит start style/project-point; обычный drag даёт Begin → commands → Commit, Crop остаётся одной transaction до явных Apply/Cancel/Escape |
 
 Закрыто на шаге 12:
 
@@ -2335,3 +2364,18 @@ fastiplayer не собирался в этой задаче: таблица —
 | `src/app/media_tests.rs`, `src/app/preview_transport_tests.rs` (новый) | Сквозная приёмка provider→presentation→preview, split и stale seek, playback через split, видимые terminal states и сохранение последней texture в gap |
 | `src/app/provider_route_tests.rs` (новый) | Recording provider проверяет, что library media request несёт typed path и intrinsic geometry без доступа provider-а к документу |
 | `docs/ui-readiness.md` | Граница, приёмка §5.17, ограничения и file-change ledger приведены к завершённому шагу 13 |
+
+## 23. Изменения шага 14 по файлам
+
+| Файл | Изменение |
+| --- | --- |
+| `src/model/clip_style.rs` | `CropInsets`, independent Y scale, intent APIs `set_scale_axes`/`set_uniform_scale`/`set_crop`, `ObjectAlignment` и bounds-aware `align_to_frame`; invariants crop и alignment покрыты unit tests |
+| `src/project_file/{schema,read,write}.rs` | Optional legacy-compatible `scale_y` и defaulted crop edges; чтение валидирует `CropInsets`, запись сохраняет единственный style owner |
+| `src/state/{canvas,mod,ui_state}.rs` | Новый owner UI-времени overlay: `CanvasMode`, start snapshot `CanvasGesture`, operation intent и отдельный pointer/crop lifecycle |
+| `src/ui/preview/canvas.rs` (новый) | Общий `ViewportTransform`, object geometry, clipped custom painting, synthetic probe, hit-testing, pointer capture, move/scale/rotate/crop drag maths и tests mapping/hit-test |
+| `src/ui/preview.rs` | Frame rect после aspect/fit/zoom передаётся overlay; новый `PreviewAction::Editor` не позволяет painter-у менять document напрямую |
+| `src/ui/inspector.rs` | Scale X/Y при disabled uniform, bounds-aware alignment и crop percentages читают/пишут тот же `ClipStyle`, что canvas |
+| `src/app/{layout,preview,mod}.rs` | Preview actions маршрутизируют `EditorAction` через controller; crop transaction не закрывает orphan cleanup до Apply/Cancel/Escape; document switch очищает canvas snapshot |
+| `src/app/overlay_tests.rs` (новый) | Сквозные headless pointer tests для move+Undo, scale+rotate, crop Apply+Undo и Escape |
+| `src/project_file/tests/round_trip.rs` | Transform/crop persistence test с independent axes |
+| `docs/ui-readiness.md` | Статус, приёмка §5.18, ограничения и file-change ledger шага 14 |

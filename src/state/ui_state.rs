@@ -3,7 +3,8 @@
 
 // Импортируем подсостояния зон окна.
 use super::{
-    inspector::InspectorState, library::LibraryState, player::PlayerState, timeline::TimelineState,
+    canvas::CanvasState, inspector::InspectorState, library::LibraryState, player::PlayerState,
+    timeline::TimelineState,
 };
 // Импортируем набор выделенных клипов: выделение — состояние интерфейса, а не документа.
 use super::selection::ClipSelection;
@@ -26,6 +27,8 @@ pub struct UiState {
     pub timeline: TimelineState,
     // Состояние плеера и превью.
     pub player: PlayerState,
+    // Режим и временные данные editor-overlay поверх preview.
+    pub canvas: CanvasState,
     // Выделенные клипы: порядок выделения и главный клип для инспектора.
     // Поле закрыто: набор меняют только методы этого типа, иначе порядок и главный клип разъедутся.
     selection: ClipSelection,

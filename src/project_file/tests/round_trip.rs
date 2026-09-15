@@ -4,6 +4,8 @@
 
 // Импортируем наборы данных: круговой рейс проверяется на всех сценариях.
 use crate::model::fixtures::FixtureId;
+// Импортируем crop: transform overlay обязан пережить сохранение проекта.
+use crate::model::clip_style::CropInsets;
 // Импортируем идентификаторы: они обязаны пережить запись и чтение.
 use crate::model::ids::{ClipId, LinkGroupId, MarkerId, MediaId, TrackId};
 // Импортируем вид материала, потоки и описание источника: тест потока собирает документ.
@@ -37,6 +39,31 @@ fn every_fixture_survives_round_trip() {
         // Документ обязан совпасть целиком: содержимое, настройки и счётчик идентификаторов.
         assert_eq!(restored, project, "набор {} пострадал", id.token());
     }
+}
+
+// Проверяем новый transform-контракт: independent scale и crop сохраняются вместе со всем стилем.
+#[test]
+fn canvas_transform_and_crop_survive_round_trip() {
+    let mut project = fixture_project(FixtureId::Demo);
+    let clip = project.tracks()[2].clips()[0].id();
+    let mut style = project
+        .clip(clip)
+        .expect("fixture clip exists")
+        .style()
+        .clone();
+    style.set_uniform_scale(false);
+    style.set_scale_axes(135.0, 72.0);
+    style.set_crop(CropInsets::new(0.12, 0.08, 0.05, 0.15));
+    project
+        .set_clip_style(clip, style.clone())
+        .expect("fixture track is editable");
+    let restored =
+        decode(&encode(&project).expect("project must encode")).expect("project must decode");
+    assert_eq!(
+        restored.clip(clip).expect("clip survives").style(),
+        &style,
+        "canvas values use the same persisted style as inspector values"
+    );
 }
 
 // Проверяем, что идентификаторы дорожек и клипов переживают запись и чтение.

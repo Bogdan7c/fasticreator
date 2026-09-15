@@ -20,8 +20,8 @@ use crate::model::media::MediaKind;
 use crate::model::time::Time;
 // Импортируем состояние единственного транспорта и его намерения.
 use crate::state::player::{PlayerState, TransportAction};
-// Импортируем действия и поверхность UI-preview.
-use crate::ui::preview::{PreviewAction, PreviewSurface};
+// Импортируем действия UI-preview.
+use crate::ui::preview::PreviewAction;
 // Импортируем отдельный текст отказа транспорта: он не меняет статус кадра preview.
 use crate::ui::notices;
 
@@ -302,23 +302,6 @@ fn preview_composition(document: &Project, at: Time) -> Result<PreviewCompositio
 
 // Интеграция preview pipeline с владельцем приложения.
 impl EditorApp {
-    // Отдаём центральной панели представленную текстуру отдельно от requested playhead.
-    pub(super) fn preview_surface(&self) -> PreviewSurface<'_> {
-        // Берём ресурс у единственного владельца GPU-текстуры.
-        let presented = self.frames.current();
-        // Surface не выводит изображение из selection: только presentation adapter.
-        PreviewSurface {
-            // Текстура принадлежит FramePresentation.
-            texture: presented.map(|frame| frame.texture()),
-            // Время уже показанной текстуры не смешивается с requested playhead.
-            shown_at: presented.map(|frame| frame.at()),
-            // Origin пришёл из provider через FrameImage и не угадывается по status.
-            origin: presented.map(|frame| frame.origin()),
-            // Статус принадлежит UI pipeline, а не самому пиксельному буферу.
-            status: self.state.player.preview_status,
-        }
-    }
-
     // Применяем действия preview по владельцам: транспорт, document settings и adapter sync.
     pub(super) fn apply_preview_actions(&mut self, actions: Vec<PreviewAction>) {
         // Сохраняем порядок кликов, введённого timecode и меню в одном UI-кадре.
@@ -327,6 +310,8 @@ impl EditorApp {
             match action {
                 // Транспорт меняет один PlayerState и при необходимости уведомляет provider.
                 PreviewAction::Transport(action) => self.apply_transport_action(action),
+                // Canvas возвращает обычные команды и границы жеста: история остаётся владельцем controller.
+                PreviewAction::Editor(action) => self.apply_actions(vec![action]),
                 // Качество является настройкой документа и поэтому идёт через history command.
                 PreviewAction::SetPreviewQuality(quality) => {
                     // Берём прежние настройки без заимствования controller на время команды.

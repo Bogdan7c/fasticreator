@@ -216,6 +216,8 @@ impl EditorApp {
     ) {
         // Документ, история и контрольная точка заменяются владельцем документа.
         self.controller.replace_document(document, origin);
+        // Старый pointer snapshot и crop mode относятся к прежним ClipId и не переживают проект.
+        self.state.canvas.reset();
         // Расчёты прежнего проекта к новому не относятся: очередь начинается с нового поколения.
         // Часы берём последние известные: по ним исполнитель назначит подтверждения отмены.
         self.media.begin_session(self.media_clock);
@@ -679,6 +681,8 @@ impl EditorApp {
                 }
                 // Отпускание подтверждает жест: история получает одну запись.
                 EditorAction::CommitGesture => {
+                    // Crop mode больше не имеет открытой transaction после любого commit пути.
+                    self.state.canvas.finish_crop_mode();
                     match self.controller.commit_gesture() {
                         // Подтверждённый жест сообщает, что именно он изменил.
                         GestureOutcome::Committed(change) => self.follow_change(&change),
@@ -690,6 +694,8 @@ impl EditorApp {
                 }
                 // Отмена возвращает документ к состоянию до начала жеста.
                 EditorAction::CancelGesture => {
+                    // Escape и Cancel должны убрать stale pointer snapshot до следующего кадра.
+                    self.state.canvas.finish_crop_mode();
                     match self.controller.cancel_gesture() {
                         // Вернувшийся документ может не содержать выделенного клипа.
                         GestureOutcome::Cancelled => self.resync_selection(),
@@ -1129,6 +1135,10 @@ impl EditorApp {
             // Панель распорядилась жестом сама.
             return;
         }
+        // Crop — явная многокадровая transaction: её завершает только Apply, Cancel или Escape.
+        if self.state.canvas.mode() == crate::state::canvas::CanvasMode::Crop {
+            return;
+        }
         // Окно потеряло фокус: отпускание кнопки мыши могло не дойти до панели.
         // Мышь отпущена: подтверждения не было, значит объект жеста мог исчезнуть из кадра.
         let (window_lost_focus, pointer_released) =
@@ -1266,6 +1276,9 @@ mod provider_route_tests;
 // Сквозная приёмка playback: часы пересекают split и доставляют кадр второй части.
 #[cfg(test)]
 mod preview_transport_tests;
+// Сквозная приёмка editor-overlay: реальные pointer events проходят до controller/history.
+#[cfg(test)]
+mod overlay_tests;
 // Тесты компоновки окна: размеры панелей, прокрутка инспектора и масштаб интерфейса.
 #[cfg(test)]
 mod layout_tests;

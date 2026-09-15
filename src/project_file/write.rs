@@ -234,6 +234,8 @@ fn style_file(style: &ClipStyle) -> StyleFile {
     StyleFile {
         // Масштаб объекта.
         scale: style.scale,
+        // Независимая Y-ось сохраняется даже при uniform mode, чтобы переключение было обратимым.
+        scale_y: Some(style.scale_y()),
         // Смещение по горизонтали.
         pos_x: style.pos_x,
         // Смещение по вертикали.
@@ -244,6 +246,14 @@ fn style_file(style: &ClipStyle) -> StyleFile {
         opacity: style.opacity,
         // Сохранение пропорций.
         uniform_scale: style.uniform_scale,
+        // Crop хранится нормированным, поэтому не зависит от разрешения source-файла.
+        crop_left: style.crop().left(),
+        // Crop хранится нормированным, поэтому не зависит от разрешения source-файла.
+        crop_right: style.crop().right(),
+        // Crop хранится нормированным, поэтому не зависит от разрешения source-файла.
+        crop_top: style.crop().top(),
+        // Crop хранится нормированным, поэтому не зависит от разрешения source-файла.
+        crop_bottom: style.crop().bottom(),
         // Громкость клипа.
         volume: style.volume,
         // Экспозиция.

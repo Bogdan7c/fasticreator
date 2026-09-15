@@ -236,6 +236,9 @@ pub struct RationalFile {
 pub struct StyleFile {
     // Масштаб объекта в процентах.
     pub scale: f32,
+    // Независимый масштаб по Y: старый файл без поля получает scale по X.
+    #[serde(default)]
+    pub scale_y: Option<f32>,
     // Смещение по горизонтали в процентах кадра.
     pub pos_x: f32,
     // Смещение по вертикали в процентах кадра.
@@ -246,6 +249,18 @@ pub struct StyleFile {
     pub opacity: f32,
     // Сохранение пропорций при масштабировании.
     pub uniform_scale: bool,
+    // Доля исходного объекта, вырезанная слева.
+    #[serde(default)]
+    pub crop_left: f32,
+    // Доля исходного объекта, вырезанная справа.
+    #[serde(default)]
+    pub crop_right: f32,
+    // Доля исходного объекта, вырезанная сверху.
+    #[serde(default)]
+    pub crop_top: f32,
+    // Доля исходного объекта, вырезанная снизу.
+    #[serde(default)]
+    pub crop_bottom: f32,
     // Громкость клипа в процентах.
     pub volume: f32,
     // Экспозиция изображения.

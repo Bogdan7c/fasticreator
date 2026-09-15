@@ -234,10 +234,32 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
         .frame(eframe::egui::Frame::new().fill(app.config.theme.window_bg))
         // Панель возвращает намерения после отрисовки, чтобы не менять app во время borrow текстуры.
         .show(ui, |ui| {
+            // Разбираем независимых владельцев, чтобы texture могла жить рядом с изменяемым canvas-state.
+            let EditorApp {
+                state,
+                controller,
+                frames,
+                config,
+                ..
+            } = app;
             // Поверхность берёт только представленную текстуру и её настоящее время.
-            let surface = app.preview_surface();
-            // Выделение остаётся входом инспектора и overlays, но не изображения preview.
-            preview::show(ui, &app.state, &app.config, settings, duration, surface)
+            let presented = frames.current();
+            let surface = preview::PreviewSurface {
+                texture: presented.map(|frame| frame.texture()),
+                shown_at: presented.map(|frame| frame.at()),
+                origin: presented.map(|frame| frame.origin()),
+                status: state.player.preview_status,
+            };
+            // Выделение остаётся входом inspector и overlays, но не изображения preview.
+            preview::show(
+                ui,
+                state,
+                config,
+                settings,
+                controller.document(),
+                duration,
+                surface,
+            )
         })
         // Действия транспорта и меню принадлежат приложению, а не layout.
         .inner;

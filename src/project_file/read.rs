@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::SystemTime;
 
 // Импортируем вид анимации и свойства клипа.
-use crate::model::clip_style::{AnimationPreset, ClipStyle};
+use crate::model::clip_style::{AnimationPreset, ClipStyle, CropInsets};
 // Импортируем причину отказа модели.
 use crate::model::error::ModelError;
 // Импортируем виды идентификаторов: значение из файла заворачивается в тип вида.
@@ -351,8 +351,8 @@ fn rational_of(file: RationalFile) -> Result<Rational, LoadError> {
 
 // Читаем свойства клипа.
 fn style_of(file: &StyleFile) -> ClipStyle {
-    // Собираем свойства вместе с выбранной анимацией появления.
-    ClipStyle {
+    // Собираем legacy-свойства вместе с выбранной анимацией появления.
+    let mut style = ClipStyle {
         // Масштаб объекта.
         scale: file.scale,
         // Смещение по горизонтали.
@@ -381,7 +381,20 @@ fn style_of(file: &StyleFile) -> ClipStyle {
         auto_reframe: file.auto_reframe,
         // Выбранная анимация появления.
         animation: file.animation.map(animation_of),
-    }
+        // Новые transform-поля не допускают прямой записи: они валидируют свои инварианты ниже.
+        ..ClipStyle::default()
+    };
+    // Старый файл с одним scale получает одинаковые оси без визуального изменения.
+    style.set_scale_axes(file.scale, file.scale_y.unwrap_or(file.scale));
+    // Crop сохраняет положительную видимую область даже для повреждённого или старого файла.
+    style.set_crop(CropInsets::new(
+        file.crop_left,
+        file.crop_right,
+        file.crop_top,
+        file.crop_bottom,
+    ));
+    // Возвращаем полностью валидированный стиль клипа.
+    style
 }
 
 // Читаем вид анимации появления.

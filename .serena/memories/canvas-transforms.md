@@ -1,0 +1,25 @@
+# Canvas transforms (step 14)
+
+Step 14 is complete; acceptance/limitations and file ledger are in `docs/ui-readiness.md` §5.18/§6/§23.
+
+## Ownership and boundaries
+
+- `model::clip_style::ClipStyle` owns persisted transform values. Legacy `scale` is X scale; private-within-crate `scale_y` supplies independent Y scale and `CropInsets` owns normalized crop left/right/top/bottom. Intent APIs are `scale_x`, `scale_y`, `set_scale_axes`, `set_uniform_scale`, `crop`, `set_crop`, and `align_to_frame`. `CropInsets::new` clamps non-finite input and retains at least 5% visible area on each axis. Crop never alters `Clip::timeline`, source offset, or speed.
+- `ClipStyle::align_to_frame(ObjectAlignment, FrameSize)` calculates the AABB from all four scaled and rotated vertices, then shifts by the actual object bound; it does not use an object-centre-at-edge shortcut.
+- Project file `StyleFile` persists `scale_y: Option<f32>` plus defaulted crop fractions. Old files with no new fields read as uniform X/Y and no crop; all read values travel through `set_scale_axes` and `CropInsets::new`.
+- `state::canvas::CanvasState` owns only UI-temporary `CanvasMode::{Transform,Crop}` and `CanvasGesture { ClipId, CanvasOperation, start_pointer: ProjectPoint, start_style }`. Start values make every mouse update absolute rather than accumulating floating-point error.
+- `ui::preview::canvas` owns `ViewportTransform` (project↔viewport) after the already calculated fit/aspect/viewport zoom `frame_rect`, custom painting, hit testing and pointer capture. Its `Sense::drag` rect is registered before crop toolbar widgets so buttons have input priority. Painter is clipped to preview area; it is an egui-only overlay and never enters `PreviewPipeline`, media composition, or export.
+- A target is editable only when exactly one selected ClipId is on a visible, unlocked Video/Text track and is active at `PlayerState::playhead`. Crop additionally requires a video media stream. The update path rechecks the target by ClipId, so deletion, lock, hide, or moving out of the current frame cannot silently apply a stale gesture.
+- `PreviewAction::Editor(EditorAction)` routes canvas changes through `EditorApp::apply_actions` -> `EditorController`. Normal transform drags produce Begin -> SetClipStyle updates -> Commit as one history entry. Entering Crop begins one longer transaction; pointer releases only end capture, and explicit Apply/Cancel or Escape commits/cancels it. `close_orphan_gesture` deliberately leaves crop transaction open. Replacing a document clears `CanvasState`.
+- `ui::inspector` reads and edits exactly the same style: Scale/Scale X/Scale Y, position, rotation, crop percentages and bounds-aware alignment. It does not duplicate transform state.
+
+## Verification
+
+- `app::overlay_tests`: real headless egui pointer routes verify move+Undo, scale+rotation, crop Apply+Undo with unchanged timeline range, and Escape with no history entry.
+- `ui::preview::canvas::tests`: mapping round-trip for landscape/portrait fit/zoom rects, uniform/independent scale semantics, outside hit no-op and crop purity.
+- `model::clip_style::tests`: crop invariant and rotated-bounds alignment; `project_file::tests::round_trip::canvas_transform_and_crop_survive_round_trip` verifies persistence.
+- Step 14 final validation: `cargo test --all-targets` = 495 passed, `cargo check --all-targets` and `cargo fmt --check` clean.
+
+## Important limitation
+
+The media renderer is intentionally unchanged. The overlay draws a cyan/orange/white `Transform probe` from the same mapping to make transforms observable; it is not included in the background media image or export. The existing mock background still only receives its old `PreviewTransform` scalar fields. A future real compositor must consume the document transform/crop contract rather than creating a second one.

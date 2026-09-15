@@ -14,7 +14,7 @@ use eframe::egui::{Align, FontId, Layout, Response, Ui, Vec2};
 use crate::config::AppConfig;
 // Импортируем действия интерфейса: панель сообщает о правках и о границах жеста.
 use crate::editor::{EditorAction, EditorCommand};
-use crate::model::clip_style::{AnimationPreset, ClipStyle};
+use crate::model::clip_style::{AnimationPreset, ClipStyle, CropInsets, ObjectAlignment};
 use crate::model::project::{Clip, Speed};
 use crate::model::settings::FrameSize;
 use crate::state::UiState;
@@ -225,6 +225,16 @@ fn position_spec(id_salt: &'static str, label: &'static str, extent: f32) -> Num
         .suffix("px")
         .range(-f64::from(extent)..=f64::from(extent))
         // Шаг в один пиксель: точность поля совпадает с шагом.
+        .step(1.0)
+        .decimals(0)
+        .width(FIELD_WIDTH)
+}
+
+// Правила поля одной стороны crop: UI редактирует проценты, модель хранит нормированную долю.
+fn crop_spec(id_salt: &'static str, label: &'static str) -> NumberSpec {
+    NumberSpec::new(id_salt, label)
+        .suffix("%")
+        .range(0.0..=95.0)
         .step(1.0)
         .decimals(0)
         .width(FIELD_WIDTH)
@@ -467,13 +477,18 @@ fn show_video(
         });
     });
     ui.add_space(6.0);
-    // Масштаб тянется слайдером и правится числом: его перетаскивание открывает и подтверждает жест.
+    // X-масштаб сначала правится локально, затем владелец style синхронизирует оси по uniform rule.
+    let mut scale_x = style.scale_x();
     let scale = slider_row(
         ui,
         PropertyRow {
-            label: "Scale",
-            id_salt: "scale",
-            value: &mut style.scale,
+            label: if style.uniform_scale {
+                "Scale"
+            } else {
+                "Scale X"
+            },
+            id_salt: "scale_x",
+            value: &mut scale_x,
             range: 10.0..=200.0,
             suffix: "%",
             // Целые проценты: так масштаб и отображается.
@@ -483,6 +498,8 @@ fn show_video(
         config,
     );
     follow_row(drag, &scale);
+    // Пока independent Y ещё не меняли, сохраняем его для переключения режима без скачка.
+    let mut scale_y = style.scale_y();
     ui.horizontal(|row| {
         row.add_space(8.0);
         row.colored_label(config.theme.text_secondary, "Uniform scale");
@@ -497,10 +514,30 @@ fn show_video(
             )
             .clicked()
             {
-                style.uniform_scale = !style.uniform_scale;
+                // Владелец transform решает, как переключение синхронизирует скрытую Y-ось.
+                style.set_uniform_scale(!style.uniform_scale);
             }
         });
     });
+    if !style.uniform_scale {
+        // Независимый режим показывает явную вторую ось: value не прячется за неоднозначным bool.
+        let scale_y_row = slider_row(
+            ui,
+            PropertyRow {
+                label: "Scale Y",
+                id_salt: "scale_y",
+                value: &mut scale_y,
+                range: 10.0..=200.0,
+                suffix: "%",
+                decimals: 0,
+                step: 1.0,
+            },
+            config,
+        );
+        follow_row(drag, &scale_y_row);
+    }
+    // Один intent-method сохраняет инвариант uniform scale и приводит некорректные числа.
+    style.set_scale_axes(scale_x, scale_y);
     let position = ui
         .horizontal(|row| {
             row.add_space(8.0);
@@ -603,28 +640,84 @@ fn show_video(
                     config,
                 )
                 .clicked();
-                // Нажатие сажает клип на край кадра проекта вместо
-                // старых жёстких констант, рассчитанных под 1920×1080.
+                // Выравнивание опирается на повернутые bounds объекта, а не на его центр.
                 if pressed {
-                    // Выбираем край кадра по виду кнопки.
-                    match kind {
-                        // Левый край кадра.
-                        IconKind::AlignLeft => style.pos_x = -half_width,
-                        // Центр по горизонтали.
-                        IconKind::AlignCenter => style.pos_x = 0.0,
-                        // Верхний край кадра.
-                        IconKind::AlignTop => style.pos_y = -half_height,
-                        // Центр по вертикали.
-                        IconKind::AlignMiddle => style.pos_y = 0.0,
-                        // Нижний край кадра.
-                        IconKind::AlignBottom => style.pos_y = half_height,
-                        // Остальных кнопок в списке нет.
-                        _ => {}
-                    }
+                    let alignment = match kind {
+                        IconKind::AlignLeft => ObjectAlignment::Left,
+                        IconKind::AlignCenter => ObjectAlignment::Center,
+                        IconKind::AlignRight => ObjectAlignment::Right,
+                        IconKind::AlignTop => ObjectAlignment::Top,
+                        IconKind::AlignMiddle => ObjectAlignment::Middle,
+                        IconKind::AlignBottom => ObjectAlignment::Bottom,
+                        _ => unreachable!("alignment strip contains only alignment icons"),
+                    };
+                    style.align_to_frame(alignment, frame);
                 }
             }
         },
     );
+    ui.add_space(8.0);
+    // Crop показывается теми же документными значениями, которые меняют отдельные handles overlay.
+    ui.horizontal(|row| {
+        row.add_space(8.0);
+        row.colored_label(config.theme.text_primary, "Crop");
+    });
+    let crop = style.crop();
+    let mut crop_left = crop.left() * 100.0;
+    let mut crop_right = crop.right() * 100.0;
+    let crop_horizontal = ui
+        .horizontal(|row| {
+            row.add_space(8.0);
+            axis_label(row, "L", config);
+            let left = style_number_field(
+                row,
+                crop_spec("crop_left", "Crop left"),
+                &mut crop_left,
+                config,
+            );
+            axis_label(row, "R", config);
+            let right = style_number_field(
+                row,
+                crop_spec("crop_right", "Crop right"),
+                &mut crop_right,
+                config,
+            );
+            (left, right)
+        })
+        .inner;
+    drag.follow(&crop_horizontal.0.response);
+    drag.follow(&crop_horizontal.1.response);
+    let mut crop_top = crop.top() * 100.0;
+    let mut crop_bottom = crop.bottom() * 100.0;
+    let crop_vertical = ui
+        .horizontal(|row| {
+            row.add_space(8.0);
+            axis_label(row, "T", config);
+            let top = style_number_field(
+                row,
+                crop_spec("crop_top", "Crop top"),
+                &mut crop_top,
+                config,
+            );
+            axis_label(row, "B", config);
+            let bottom = style_number_field(
+                row,
+                crop_spec("crop_bottom", "Crop bottom"),
+                &mut crop_bottom,
+                config,
+            );
+            (top, bottom)
+        })
+        .inner;
+    drag.follow(&crop_vertical.0.response);
+    drag.follow(&crop_vertical.1.response);
+    // Один model API одновременно валидирует противоположные края и не трогает timeline geometry.
+    style.set_crop(CropInsets::new(
+        crop_left / 100.0,
+        crop_right / 100.0,
+        crop_top / 100.0,
+        crop_bottom / 100.0,
+    ));
     ui.add_space(10.0);
     flag_row(ui, "Blend", &mut style.blend, config);
     flag_row(ui, "Stabilize", &mut style.stabilize, config);

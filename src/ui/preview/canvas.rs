@@ -1,0 +1,838 @@
+//! Редакторский overlay поверх preview: project↔viewport mapping, hit-test и pointer-жесты.
+//!
+//! Этот модуль рисует только egui-слой после уже представленной preview texture. Он не передаёт
+//! фигуры в `PreviewPipeline`, поэтому сетка, handles и synthetic-probe никогда не попадают в export.
+
+// Импортируем геометрию, painter и lifecycle pointer-жеста из egui.
+use eframe::egui::{
+    Align2, Color32, CursorIcon, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2,
+    WidgetInfo, WidgetType,
+};
+
+// Импортируем тему: overlay не хранит свои цвета или размеры панели.
+use crate::config::AppConfig;
+// Импортируем документальное действие: жесты возвращают его владельцу controller/history.
+use crate::editor::{EditorAction, EditorCommand};
+// Импортируем transform с валидацией crop и тип выравнивания остаётся в модели.
+use crate::model::clip_style::{ClipStyle, CropInsets};
+// Импортируем клип и дорожку для проверки совместимости и доступности в текущем кадре.
+use crate::model::media::MediaKind;
+use crate::model::project::{Clip, ClipContent, Project, TrackKind};
+// Импортируем точный размер кадра проекта: mapping не использует фиксированный 16:9.
+use crate::model::settings::FrameSize;
+// Импортируем состояние pointer-жеста и независимый режим crop.
+use crate::state::canvas::{CanvasGesture, CanvasMode, CanvasOperation, ProjectPoint};
+// Импортируем корневое состояние: selection, playhead и canvas-state живут в одном UI owner.
+use crate::state::UiState;
+
+// Экранный размер hit-зоны угловых handles. Это размер интеракции, а не смещение изображения.
+const HANDLE_SIZE: f32 = 12.0;
+// Экранное расстояние rotation-handle над верхней гранью объекта.
+const ROTATION_HANDLE_OFFSET: f32 = 28.0;
+// Экранный размер цветной synthetic-пробы в центре объекта.
+const PROBE_MARK_SIZE: f32 = 18.0;
+
+// Общая геометрическая связь трёх пространств: project → viewport и обратно.
+//
+// `frame_rect` уже включает aspect ratio, fit и viewport zoom. Поэтому объектный transform
+// никогда не знает, в каком окне он рисуется, а reverse mapping работает для 16:9 и 9:16 одинаково.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViewportTransform {
+    // Реальный rect preview в экранных точках после fit и zoom.
+    frame_rect: Rect,
+    // Размер системы координат документа в пикселях проекта.
+    frame_size: FrameSize,
+    // Сколько экранных точек приходится на один пиксель проекта.
+    points_per_project_pixel: f32,
+}
+
+impl ViewportTransform {
+    // Строим mapping по уже рассчитанному rect preview, не дублируя fit/zoom в overlay.
+    pub fn new(frame_rect: Rect, frame_size: FrameSize) -> Self {
+        // Aspect-correct rect имеет одинаковый масштаб по обеим осям; ширина устойчивее к округлению.
+        let points_per_project_pixel = frame_rect.width() / frame_size.width() as f32;
+        Self {
+            frame_rect,
+            frame_size,
+            points_per_project_pixel,
+        }
+    }
+
+    // Переводим координату проекта с началом в центре кадра в экранную точку viewport.
+    pub fn project_to_viewport(self, project: ProjectPoint) -> Pos2 {
+        Pos2::new(
+            self.frame_rect.center().x + project.x * self.points_per_project_pixel,
+            self.frame_rect.center().y + project.y * self.points_per_project_pixel,
+        )
+    }
+
+    // Переводим экранную точку в координату проекта с началом в центре кадра.
+    pub fn viewport_to_project(self, viewport: Pos2) -> ProjectPoint {
+        ProjectPoint {
+            x: (viewport.x - self.frame_rect.center().x) / self.points_per_project_pixel,
+            y: (viewport.y - self.frame_rect.center().y) / self.points_per_project_pixel,
+        }
+    }
+
+    // Отдаём размер проекта: его использует object geometry, а не разрешение viewport.
+    pub const fn frame_size(self) -> FrameSize {
+        self.frame_size
+    }
+}
+
+// Геометрия конкретного transform в пространстве проекта; она не содержит экранных смещений.
+#[derive(Debug, Clone, Copy)]
+struct ObjectGeometry {
+    // Центр объекта в координатах проекта.
+    center: ProjectPoint,
+    // Полуразмер после независимого X/Y scale.
+    half_size: Vec2,
+    // Поворот объекта в радианах.
+    radians: f32,
+}
+
+impl ObjectGeometry {
+    // Собираем объект из document-owned style и настоящего размера проекта.
+    fn from_style(style: &ClipStyle, frame: FrameSize) -> Self {
+        Self {
+            center: ProjectPoint {
+                x: style.pos_x,
+                y: style.pos_y,
+            },
+            half_size: Vec2::new(
+                frame.width() as f32 * style.scale_x() / 200.0,
+                frame.height() as f32 * style.scale_y() / 200.0,
+            ),
+            radians: style.rotation.to_radians(),
+        }
+    }
+
+    // Переводим локальную точку transform в project-space.
+    fn local_to_project(self, local: Vec2) -> ProjectPoint {
+        let (sin, cos) = self.radians.sin_cos();
+        ProjectPoint {
+            x: self.center.x + local.x * cos - local.y * sin,
+            y: self.center.y + local.x * sin + local.y * cos,
+        }
+    }
+
+    // Переводим project-space обратно в локальную систему объекта для scale/crop maths.
+    fn project_to_local(self, project: ProjectPoint) -> Vec2 {
+        let (sin, cos) = self.radians.sin_cos();
+        let delta_x = project.x - self.center.x;
+        let delta_y = project.y - self.center.y;
+        Vec2::new(
+            delta_x * cos + delta_y * sin,
+            -delta_x * sin + delta_y * cos,
+        )
+    }
+
+    // Возвращаем четыре вершины внешней transform-рамки по часовой стрелке.
+    fn outer_corners(self) -> [ProjectPoint; 4] {
+        self.local_corners(
+            -self.half_size.x,
+            self.half_size.x,
+            -self.half_size.y,
+            self.half_size.y,
+        )
+    }
+
+    // Возвращаем видимую crop-рамку внутри transform-объекта.
+    fn crop_corners(self, crop: CropInsets) -> [ProjectPoint; 4] {
+        let width = self.half_size.x * 2.0;
+        let height = self.half_size.y * 2.0;
+        self.local_corners(
+            -self.half_size.x + width * crop.left(),
+            self.half_size.x - width * crop.right(),
+            -self.half_size.y + height * crop.top(),
+            self.half_size.y - height * crop.bottom(),
+        )
+    }
+
+    // Строим четыре проектные вершины из локальных границ прямоугольника.
+    fn local_corners(self, left: f32, right: f32, top: f32, bottom: f32) -> [ProjectPoint; 4] {
+        [
+            self.local_to_project(Vec2::new(left, top)),
+            self.local_to_project(Vec2::new(right, top)),
+            self.local_to_project(Vec2::new(right, bottom)),
+            self.local_to_project(Vec2::new(left, bottom)),
+        ]
+    }
+
+    // Проверяем hit-test тела в локальной системе: поворот не делает его axis-aligned на экране.
+    fn contains_project_point(self, project: ProjectPoint) -> bool {
+        let local = self.project_to_local(project);
+        local.x.abs() <= self.half_size.x && local.y.abs() <= self.half_size.y
+    }
+}
+
+// Совместимый выбранный клип: его можно править именно в текущем preview-кадре.
+struct EditableTarget<'a> {
+    // Read-only clip, из которого canvas каждый кадр получает актуальный документный style.
+    clip: &'a Clip,
+    // Crop имеет смысл только для визуального видеопотока, не для text overlay.
+    crop_supported: bool,
+}
+
+// Рисуем overlay и возвращаем document actions в правильном порядке begin → command → commit.
+pub(super) fn show(
+    ui: &mut Ui,
+    // Область preview до clipping: zoom может сделать frame больше этой области.
+    frame_area: Rect,
+    // Общий mapping project↔viewport для painter, hit-test и drag.
+    viewport: ViewportTransform,
+    // UI owner selection, playhead, crop mode и start snapshots.
+    state: &mut UiState,
+    // Документ только читается: canvas отдаёт команды, но не пишет clip напрямую.
+    document: &Project,
+    // Тема и chrome preview.
+    config: &AppConfig,
+) -> Vec<EditorAction> {
+    // Список действий сразу пригоден владельцу `EditorApp::apply_actions`.
+    let mut actions = Vec::new();
+    // Базовый rect регистрируется первым: toolbar ниже получит приоритет над canvas drag-capture.
+    let response = ui.interact(
+        frame_area,
+        ui.make_persistent_id("preview_editor_overlay_pointer_capture"),
+        Sense::drag(),
+    );
+    // Сначала обслуживаем crop toolbar: Cancel остаётся доступен даже если selection успел исчезнуть.
+    let target = editable_target(document, state);
+    show_crop_controls(
+        ui,
+        frame_area,
+        state,
+        target.as_ref().is_some_and(|target| target.crop_supported),
+        config,
+        &mut actions,
+    );
+    // Несовместимый, locked, hidden или неактивный в playhead клип не получает ни hit-test, ни capture.
+    let Some(target) = target else {
+        return actions;
+    };
+    // Painter явно режется областью preview: увеличенный zoom не рисует handles на соседних панелях.
+    let painter = ui.painter().with_clip_rect(frame_area);
+    // Актуальный style берём каждый кадр из document, а не из cached UI-копии.
+    let geometry = ObjectGeometry::from_style(target.clip.style(), viewport.frame_size());
+    // Сначала рисуем synthetic-probe и контур, затем handles: handles остаются самыми читаемыми.
+    draw_overlay(
+        &painter,
+        frame_area,
+        viewport,
+        geometry,
+        target.clip.style(),
+        state.canvas.mode(),
+        config,
+    );
+    // Этот интерактивный rect держит pointer capture на всё время drag, даже когда курсор вышел за handle.
+    // Показать курсор только для допустимого действия; клик мимо handles и тела не создаёт transform.
+    set_cursor_for_hit(
+        &response,
+        frame_area,
+        viewport,
+        geometry,
+        target.clip.style(),
+        state.canvas.mode(),
+    );
+    // Press, а не только drag_started, фиксирует origin пока указатель ещё стоит точно на handle.
+    if response.is_pointer_button_down_on() && state.canvas.gesture().is_none() {
+        if let Some(pointer) = response.interact_pointer_pos() {
+            if let Some(operation) = hit_test(
+                frame_area,
+                viewport,
+                geometry,
+                target.clip.style(),
+                state.canvas.mode(),
+                pointer,
+            ) {
+                let gesture = CanvasGesture {
+                    clip: target.clip.id(),
+                    operation,
+                    start_pointer: viewport.viewport_to_project(pointer),
+                    start_style: target.clip.style().clone(),
+                };
+                if state.canvas.begin_gesture(gesture)
+                    && state.canvas.mode() == CanvasMode::Transform
+                {
+                    // Обычный transform drag — отдельная history transaction.
+                    actions.push(EditorAction::BeginGesture);
+                }
+            }
+        }
+    }
+    // Каждое update вычисляется от start snapshot, поэтому четыре mouse events не накапливают ошибку.
+    if response.dragged() {
+        if let Some(pointer) = response.interact_pointer_pos() {
+            update_drag(document, state, viewport, pointer, &mut actions);
+        }
+    }
+    // Release завершает pointer capture; crop transaction остаётся открытой до явного Apply/Cancel.
+    if response.drag_stopped() {
+        let was_transform = state.canvas.mode() == CanvasMode::Transform;
+        state.canvas.finish_pointer_gesture();
+        if was_transform {
+            actions.push(EditorAction::CommitGesture);
+        }
+    }
+    // Возвращаем document actions после полного painter/input pass.
+    actions
+}
+
+// Находим ровно один выбранный клип, совместимый с overlay и доступный на current playhead.
+fn editable_target<'a>(document: &'a Project, state: &UiState) -> Option<EditableTarget<'a>> {
+    // Несколько выделений не получают обманчивый один bounding box, пока нет группового transform API.
+    if state.selection().clips().len() != 1 {
+        return None;
+    }
+    // Главный selection адресуется устойчивым ClipId.
+    let selected = state.primary_clip()?;
+    // Находим одновременно клип и дорожку, чтобы замок нельзя было обойти прямой командой UI.
+    let track = document
+        .tracks()
+        .iter()
+        .find(|track| track.clip(selected).is_some())?;
+    // Hidden или locked track не создаёт редактируемую поверхность.
+    if !track.visible() || track.locked() {
+        return None;
+    }
+    // Audio не имеет области в preview; video и text рисуются в visual project composition.
+    if !matches!(track.kind(), TrackKind::Video | TrackKind::Text) {
+        return None;
+    }
+    // Клип существует на найденной дорожке: адрес нельзя подменить индексом.
+    let clip = track.clip(selected)?;
+    // Неактивный в текущем preview-кадре объект не может быть случайно сдвинут или обрезан.
+    if !clip.timeline().contains(state.player.playhead) {
+        return None;
+    }
+    // Crop поддерживается только для video stream; transform text остаётся допустимым.
+    let crop_supported =
+        matches!(clip.content(), ClipContent::Media(_)) && clip.stream() == MediaKind::Video;
+    Some(EditableTarget {
+        clip,
+        crop_supported,
+    })
+}
+
+// Рисуем кнопки crop mode вручную в painter-слое с постоянными id и доступными именами.
+fn show_crop_controls(
+    ui: &mut Ui,
+    frame_area: Rect,
+    state: &mut UiState,
+    crop_supported: bool,
+    config: &AppConfig,
+    actions: &mut Vec<EditorAction>,
+) {
+    // Маленький toolbar стоит в области preview, а не в изображении project texture.
+    let origin = frame_area.left_top() + Vec2::new(8.0, 8.0);
+    match state.canvas.mode() {
+        CanvasMode::Transform if crop_supported => {
+            let rect = Rect::from_min_size(origin, Vec2::new(52.0, 22.0));
+            if overlay_button(ui, rect, "Crop", "Enter crop mode", false, config).clicked() {
+                // Режим UI меняется сразу, transaction начнёт action owner после текущего frame.
+                state.canvas.enter_crop_mode();
+                actions.push(EditorAction::BeginGesture);
+            }
+        }
+        CanvasMode::Crop => {
+            let cancel = Rect::from_min_size(origin, Vec2::new(56.0, 22.0));
+            let apply = Rect::from_min_size(origin + Vec2::new(60.0, 0.0), Vec2::new(52.0, 22.0));
+            if overlay_button(ui, cancel, "Cancel", "Cancel crop", false, config).clicked() {
+                state.canvas.finish_crop_mode();
+                actions.push(EditorAction::CancelGesture);
+            }
+            if overlay_button(ui, apply, "Apply", "Apply crop", true, config).clicked() {
+                state.canvas.finish_crop_mode();
+                actions.push(EditorAction::CommitGesture);
+            }
+        }
+        CanvasMode::Transform => {}
+    }
+}
+
+// Рисуем небольшую кнопочную плашку без stock button и с семантикой accessibility.
+fn overlay_button(
+    ui: &mut Ui,
+    rect: Rect,
+    label: &str,
+    accessible_name: &str,
+    accent: bool,
+    config: &AppConfig,
+) -> eframe::egui::Response {
+    let response = ui.interact(
+        rect,
+        ui.make_persistent_id(("preview_overlay_button", accessible_name)),
+        Sense::click(),
+    );
+    let fill = if accent || response.hovered() {
+        config.theme.accent
+    } else {
+        config.theme.field_bg
+    };
+    ui.painter().rect_filled(rect, 4.0, fill);
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(11.0),
+        config.theme.text_primary,
+    );
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, accessible_name));
+    response
+}
+
+// Рисуем рамку transform, crop guide и заметную synthetic фигуру, зависящую от того же mapping.
+fn draw_overlay(
+    painter: &Painter,
+    // Bounds preview-area keeps rotation handle usable when fit fills the whole vertical space.
+    interaction_rect: Rect,
+    viewport: ViewportTransform,
+    geometry: ObjectGeometry,
+    style: &ClipStyle,
+    mode: CanvasMode,
+    config: &AppConfig,
+) {
+    let outer = project_polygon(viewport, geometry.outer_corners());
+    // Полупрозрачная cyan-фигура — проверяемая synthetic-проба, а не декоративная рамка.
+    painter.add(Shape::convex_polygon(
+        outer.clone(),
+        Color32::from_rgba_premultiplied(20, 220, 255, 36),
+        Stroke::new(1.5, config.theme.accent),
+    ));
+    // Диагонали дают контрастную текстуру и сразу показывают move, scale и rotation.
+    painter.line_segment([outer[0], outer[2]], Stroke::new(1.0, Color32::WHITE));
+    painter.line_segment(
+        [outer[1], outer[3]],
+        Stroke::new(1.0, Color32::from_rgb(255, 172, 48)),
+    );
+    // Центральный crosshair двигается по точному center объекта, а не по центру viewport.
+    let center = viewport.project_to_viewport(geometry.center);
+    painter.line_segment(
+        [
+            center - Vec2::new(PROBE_MARK_SIZE, 0.0),
+            center + Vec2::new(PROBE_MARK_SIZE, 0.0),
+        ],
+        Stroke::new(2.0, Color32::WHITE),
+    );
+    painter.line_segment(
+        [
+            center - Vec2::new(0.0, PROBE_MARK_SIZE),
+            center + Vec2::new(0.0, PROBE_MARK_SIZE),
+        ],
+        Stroke::new(2.0, Color32::WHITE),
+    );
+    painter.text(
+        center + Vec2::new(0.0, PROBE_MARK_SIZE + 5.0),
+        Align2::CENTER_TOP,
+        "Transform probe",
+        FontId::proportional(10.0),
+        Color32::WHITE,
+    );
+    match mode {
+        CanvasMode::Transform => {
+            draw_transform_handles(painter, interaction_rect, &outer, center, config)
+        }
+        CanvasMode::Crop => draw_crop_handles(painter, viewport, geometry, style.crop(), config),
+    }
+}
+
+// Превращаем project vertices в screen polygon через единственный общий mapping.
+fn project_polygon(viewport: ViewportTransform, corners: [ProjectPoint; 4]) -> Vec<Pos2> {
+    corners
+        .into_iter()
+        .map(|point| viewport.project_to_viewport(point))
+        .collect()
+}
+
+// Рисуем угловые scale handles и rotation handle над настоящей верхней гранью объекта.
+fn draw_transform_handles(
+    painter: &Painter,
+    interaction_rect: Rect,
+    outer: &[Pos2],
+    center: Pos2,
+    config: &AppConfig,
+) {
+    for corner in outer {
+        painter.rect_filled(
+            Rect::from_center_size(*corner, Vec2::splat(HANDLE_SIZE)),
+            2.0,
+            Color32::WHITE,
+        );
+    }
+    let top_middle = outer[0].lerp(outer[1], 0.5);
+    let rotate = rotation_handle(top_middle, center, interaction_rect);
+    painter.line_segment([top_middle, rotate], Stroke::new(1.0, config.theme.accent));
+    painter.circle_filled(rotate, HANDLE_SIZE * 0.5, Color32::from_rgb(255, 172, 48));
+}
+
+// Возвращаем rotation handle внутри интерактивной области даже когда fit оставил нулевой letterbox.
+fn rotation_handle(top_middle: Pos2, center: Pos2, interaction_rect: Rect) -> Pos2 {
+    // В нормальном случае ручка стоит над верхней гранью повернутого объекта.
+    let desired = top_middle + (top_middle - center).normalized() * ROTATION_HANDLE_OFFSET;
+    // Если увеличенный кадр упёрся в край preview-area, ручка не должна стать невидимой и недоступной.
+    let safe = interaction_rect.shrink(HANDLE_SIZE * 0.5);
+    Pos2::new(
+        desired.x.clamp(safe.left(), safe.right()),
+        desired.y.clamp(safe.top(), safe.bottom()),
+    )
+}
+
+// Рисуем отдельную crop-рамку и handles: она не похожа на transform-scale handles.
+fn draw_crop_handles(
+    painter: &Painter,
+    viewport: ViewportTransform,
+    geometry: ObjectGeometry,
+    crop: CropInsets,
+    config: &AppConfig,
+) {
+    let corners = project_polygon(viewport, geometry.crop_corners(crop));
+    painter.add(Shape::closed_line(
+        corners.clone(),
+        Stroke::new(2.0, Color32::from_rgb(255, 172, 48)),
+    ));
+    for corner in corners {
+        painter.circle_filled(corner, HANDLE_SIZE * 0.5, Color32::from_rgb(255, 172, 48));
+    }
+    painter.text(
+        viewport.project_to_viewport(geometry.center),
+        Align2::CENTER_CENTER,
+        "Crop",
+        FontId::proportional(12.0),
+        config.theme.text_primary,
+    );
+}
+
+// Определяем intent pointer-операции, давая handles приоритет над телом объекта.
+fn hit_test(
+    interaction_rect: Rect,
+    viewport: ViewportTransform,
+    geometry: ObjectGeometry,
+    style: &ClipStyle,
+    mode: CanvasMode,
+    pointer: Pos2,
+) -> Option<CanvasOperation> {
+    match mode {
+        CanvasMode::Transform => {
+            let outer = project_polygon(viewport, geometry.outer_corners());
+            let center = viewport.project_to_viewport(geometry.center);
+            let top_middle = outer[0].lerp(outer[1], 0.5);
+            let rotation = rotation_handle(top_middle, center, interaction_rect);
+            if Rect::from_center_size(rotation, Vec2::splat(HANDLE_SIZE)).contains(pointer) {
+                return Some(CanvasOperation::Rotate);
+            }
+            for (index, corner) in outer.iter().enumerate() {
+                if Rect::from_center_size(*corner, Vec2::splat(HANDLE_SIZE)).contains(pointer) {
+                    return Some(scale_operation(index));
+                }
+            }
+            if geometry.contains_project_point(viewport.viewport_to_project(pointer)) {
+                Some(CanvasOperation::Move)
+            } else {
+                None
+            }
+        }
+        CanvasMode::Crop => {
+            let crop = project_polygon(viewport, geometry.crop_corners(style.crop()));
+            for (index, corner) in crop.iter().enumerate() {
+                if Rect::from_center_size(*corner, Vec2::splat(HANDLE_SIZE)).contains(pointer) {
+                    return Some(crop_operation(index));
+                }
+            }
+            None
+        }
+    }
+}
+
+// Преобразуем номер угла в осмысленные стороны локальных осей transform.
+fn scale_operation(index: usize) -> CanvasOperation {
+    let (horizontal, vertical) = match index {
+        0 => (-1, -1),
+        1 => (1, -1),
+        2 => (1, 1),
+        3 => (-1, 1),
+        _ => unreachable!("there are exactly four transform corners"),
+    };
+    CanvasOperation::Scale {
+        horizontal,
+        vertical,
+    }
+}
+
+// Преобразуем номер crop-угла в отдельные изменяемые стороны crop.
+fn crop_operation(index: usize) -> CanvasOperation {
+    let (horizontal, vertical) = match index {
+        0 => (Some(-1), Some(-1)),
+        1 => (Some(1), Some(-1)),
+        2 => (Some(1), Some(1)),
+        3 => (Some(-1), Some(1)),
+        _ => unreachable!("there are exactly four crop corners"),
+    };
+    CanvasOperation::Crop {
+        horizontal,
+        vertical,
+    }
+}
+
+// Ставим понятный курсор только над реальной операцией; pointer мимо неё не меняет transform.
+fn set_cursor_for_hit(
+    response: &eframe::egui::Response,
+    interaction_rect: Rect,
+    viewport: ViewportTransform,
+    geometry: ObjectGeometry,
+    style: &ClipStyle,
+    mode: CanvasMode,
+) {
+    let Some(pointer) = response.hover_pos() else {
+        return;
+    };
+    let Some(operation) = hit_test(interaction_rect, viewport, geometry, style, mode, pointer)
+    else {
+        return;
+    };
+    let cursor = match operation {
+        CanvasOperation::Move => CursorIcon::Grab,
+        CanvasOperation::Rotate => CursorIcon::Crosshair,
+        CanvasOperation::Scale { .. } | CanvasOperation::Crop { .. } => CursorIcon::ResizeNwSe,
+    };
+    response.ctx.set_cursor_icon(cursor);
+}
+
+// Считаем очередной document target style и отправляем команду только при настоящем изменении.
+fn update_drag(
+    document: &Project,
+    state: &mut UiState,
+    viewport: ViewportTransform,
+    pointer: Pos2,
+    actions: &mut Vec<EditorAction>,
+) {
+    // Копируем snapshot: дальше UI можно изменять без заимствования canvas-state.
+    let Some(gesture) = state.canvas.gesture().cloned() else {
+        return;
+    };
+    // Объект мог быть удалён, скрыт, заблокирован или перестать быть активным после начала capture.
+    let Some(target) = editable_target_by_id(document, gesture.clip, state.player.playhead) else {
+        state.canvas.finish_pointer_gesture();
+        return;
+    };
+    // Crop operation нельзя применить к text/audio даже при устаревшем UI snapshot.
+    if matches!(gesture.operation, CanvasOperation::Crop { .. }) && !target.crop_supported {
+        state.canvas.finish_pointer_gesture();
+        return;
+    }
+    // Все вычисления идут от start style и origin pointer в системе проекта.
+    let current_pointer = viewport.viewport_to_project(pointer);
+    let next_style = style_after_drag(
+        &gesture.start_style,
+        viewport.frame_size(),
+        gesture.operation,
+        gesture.start_pointer,
+        current_pointer,
+    );
+    // Неподвижный указатель и clamp crop не создают лишнего document revision.
+    if next_style != *target.clip.style() {
+        actions.push(EditorAction::Command(EditorCommand::SetClipStyle {
+            clip: gesture.clip,
+            style: next_style,
+        }));
+    }
+}
+
+// Проверяем доступность адресного клипа без зависимости от current selection.
+fn editable_target_by_id<'a>(
+    document: &'a Project,
+    clip_id: crate::model::ids::ClipId,
+    playhead: crate::model::time::Time,
+) -> Option<EditableTarget<'a>> {
+    let track = document
+        .tracks()
+        .iter()
+        .find(|track| track.clip(clip_id).is_some())?;
+    if !track.visible()
+        || track.locked()
+        || !matches!(track.kind(), TrackKind::Video | TrackKind::Text)
+    {
+        return None;
+    }
+    let clip = track.clip(clip_id)?;
+    if !clip.timeline().contains(playhead) {
+        return None;
+    }
+    Some(EditableTarget {
+        crop_supported: matches!(clip.content(), ClipContent::Media(_))
+            && clip.stream() == MediaKind::Video,
+        clip,
+    })
+}
+
+// Применяем одну pointer-операцию к start style в координатах проекта.
+fn style_after_drag(
+    start: &ClipStyle,
+    frame: FrameSize,
+    operation: CanvasOperation,
+    start_pointer: ProjectPoint,
+    current_pointer: ProjectPoint,
+) -> ClipStyle {
+    let mut next = start.clone();
+    match operation {
+        CanvasOperation::Move => {
+            next.pos_x += current_pointer.x - start_pointer.x;
+            next.pos_y += current_pointer.y - start_pointer.y;
+        }
+        CanvasOperation::Scale { .. } => {
+            let geometry = ObjectGeometry::from_style(start, frame);
+            let current_local = geometry.project_to_local(current_pointer);
+            let width_scale = (current_local.x.abs() * 200.0 / frame.width() as f32).max(10.0);
+            let height_scale = (current_local.y.abs() * 200.0 / frame.height() as f32).max(10.0);
+            if start.uniform_scale {
+                // Uniform scale берёт общую величину, поэтому угловой drag сохраняет пропорции.
+                let uniform = width_scale.max(height_scale);
+                next.set_scale_axes(uniform, uniform);
+            } else {
+                // В независимом режиме обе оси следуют локальной геометрии, а не screen axes.
+                next.set_scale_axes(width_scale, height_scale);
+            }
+        }
+        CanvasOperation::Rotate => {
+            let geometry = ObjectGeometry::from_style(start, frame);
+            let origin_local = geometry.project_to_local(start_pointer);
+            let current_local = geometry.project_to_local(current_pointer);
+            let delta =
+                current_local.y.atan2(current_local.x) - origin_local.y.atan2(origin_local.x);
+            next.rotation = start.rotation + delta.to_degrees();
+        }
+        CanvasOperation::Crop {
+            horizontal,
+            vertical,
+        } => {
+            let geometry = ObjectGeometry::from_style(start, frame);
+            let local = geometry.project_to_local(current_pointer);
+            let crop = start.crop();
+            let width = geometry.half_size.x * 2.0;
+            let height = geometry.half_size.y * 2.0;
+            let mut left = crop.left();
+            let mut right = crop.right();
+            let mut top = crop.top();
+            let mut bottom = crop.bottom();
+            match horizontal {
+                Some(-1) => left = ((local.x + geometry.half_size.x) / width).clamp(0.0, 1.0),
+                Some(1) => right = ((geometry.half_size.x - local.x) / width).clamp(0.0, 1.0),
+                None => {}
+                Some(_) => unreachable!("crop sides are signed unit values"),
+            }
+            match vertical {
+                Some(-1) => top = ((local.y + geometry.half_size.y) / height).clamp(0.0, 1.0),
+                Some(1) => bottom = ((geometry.half_size.y - local.y) / height).clamp(0.0, 1.0),
+                None => {}
+                Some(_) => unreachable!("crop sides are signed unit values"),
+            }
+            next.set_crop(CropInsets::new(left, right, top, bottom));
+        }
+    }
+    next
+}
+
+// Проверки mapping и gesture-math не требуют окна: они покрывают разные aspect/zoom без магических offsets.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(width: u32, height: u32) -> FrameSize {
+        FrameSize::new(width, height).expect("test project frame is valid")
+    }
+
+    #[test]
+    fn project_viewport_round_trip_survives_fit_and_zoom_for_landscape_and_portrait() {
+        for (rect, size) in [
+            (
+                Rect::from_min_size(Pos2::new(40.0, 30.0), Vec2::new(960.0, 540.0)),
+                frame(1920, 1080),
+            ),
+            (
+                Rect::from_min_size(Pos2::new(320.0, -120.0), Vec2::new(486.0, 864.0)),
+                frame(1080, 1920),
+            ),
+        ] {
+            let mapping = ViewportTransform::new(rect, size);
+            let project = ProjectPoint {
+                x: 137.25,
+                y: -222.5,
+            };
+            let restored = mapping.viewport_to_project(mapping.project_to_viewport(project));
+            assert!((restored.x - project.x).abs() < 0.001);
+            assert!((restored.y - project.y).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn uniform_scale_keeps_both_axes_equal_while_independent_scale_does_not() {
+        let source = ClipStyle::default();
+        let next = style_after_drag(
+            &source,
+            frame(1920, 1080),
+            CanvasOperation::Scale {
+                horizontal: 1,
+                vertical: 1,
+            },
+            ProjectPoint { x: 960.0, y: 540.0 },
+            ProjectPoint {
+                x: 1_440.0,
+                y: 600.0,
+            },
+        );
+        assert_eq!(next.scale_x(), next.scale_y());
+        let mut independent = ClipStyle::default();
+        independent.set_uniform_scale(false);
+        let next = style_after_drag(
+            &independent,
+            frame(1920, 1080),
+            CanvasOperation::Scale {
+                horizontal: 1,
+                vertical: 1,
+            },
+            ProjectPoint { x: 960.0, y: 540.0 },
+            ProjectPoint {
+                x: 1_440.0,
+                y: 400.0,
+            },
+        );
+        assert_ne!(next.scale_x(), next.scale_y());
+    }
+
+    #[test]
+    fn clicking_outside_handles_and_body_has_no_operation() {
+        let mapping = ViewportTransform::new(
+            Rect::from_min_size(Pos2::ZERO, Vec2::new(960.0, 540.0)),
+            frame(1920, 1080),
+        );
+        let style = ClipStyle::default();
+        let geometry = ObjectGeometry::from_style(&style, frame(1920, 1080));
+        assert_eq!(
+            hit_test(
+                Rect::from_min_size(Pos2::ZERO, Vec2::new(960.0, 540.0)),
+                mapping,
+                geometry,
+                &style,
+                CanvasMode::Transform,
+                Pos2::new(1_100.0, 700.0),
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn crop_drag_changes_only_crop_without_touching_timeline_or_transform_position() {
+        let source = ClipStyle::default();
+        let next = style_after_drag(
+            &source,
+            frame(1920, 1080),
+            CanvasOperation::Crop {
+                horizontal: Some(-1),
+                vertical: None,
+            },
+            ProjectPoint { x: -960.0, y: 0.0 },
+            ProjectPoint { x: -480.0, y: 0.0 },
+        );
+        assert_eq!(next.pos_x, source.pos_x);
+        assert!(next.crop().left() > 0.0);
+    }
+}
