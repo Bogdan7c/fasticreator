@@ -13,11 +13,15 @@ use std::time::SystemTime;
 
 // Импортируем вид анимации и свойства клипа.
 use crate::model::clip_style::{AnimationPreset, ClipStyle, CropInsets};
+use crate::model::creative::{
+    EffectInstance, EffectKind, EffectStack, SubtitleOrigin, TextAlignment, TextColor, TextKind,
+    TextPresentation, TextStyle, TransitionKind,
+};
 use crate::model::keyframe::{ClipKeyframes, Keyframe, KeyframeInterpolation, KeyframeTrack};
 // Импортируем причину отказа модели.
 use crate::model::error::ModelError;
 // Импортируем виды идентификаторов: значение из файла заворачивается в тип вида.
-use crate::model::ids::{ClipId, LinkGroupId, MarkerId, MediaId, TrackId};
+use crate::model::ids::{ClipId, EffectId, LinkGroupId, MarkerId, MediaId, TrackId, TransitionId};
 // Импортируем маркер и его реестр в документе.
 use crate::model::media::MediaSource;
 // Импортируем вид содержимого источника.
@@ -27,7 +31,7 @@ use crate::model::media::MediaStreams;
 use crate::model::project::{ClipContent, Project, Speed, TrackKind};
 // Импортируем сборку документа из описания.
 use crate::model::project::restore::{
-    ClipRestore, MarkerRestore, ProjectRestore, SourceRestore, TrackRestore,
+    ClipRestore, MarkerRestore, ProjectRestore, SourceRestore, TrackRestore, TransitionRestore,
 };
 // Импортируем точную дробь: скорость и частота кадров читаются дробью.
 use crate::model::rational::Rational;
@@ -42,10 +46,11 @@ use crate::model::time::{Time, TimeRange};
 use super::error::LoadError;
 // Импортируем структуры файла и его константы.
 use super::schema::{
-    AnimationFile, ClipContentFile, ClipFile, FORMAT_NAME, FORMAT_VERSION, FileEnvelope,
-    FileHeader, FrameSizeFile, KeyframeInterpolationFile, KeyframeTrackFile, KeyframesFile,
-    MarkerFile, MediaKindFile, PreviewQualityFile, ProjectFile, RangeFile, RationalFile,
-    SettingsFile, SourceFile, StyleFile, TrackFile, TrackKindFile,
+    AnimationFile, ClipContentFile, ClipFile, EffectFile, EffectKindFile, FORMAT_NAME,
+    FORMAT_VERSION, FileEnvelope, FileHeader, FrameSizeFile, KeyframeInterpolationFile,
+    KeyframeTrackFile, KeyframesFile, MarkerFile, MediaKindFile, PreviewQualityFile, ProjectFile,
+    RangeFile, RationalFile, SettingsFile, SourceFile, StyleFile, TextAlignmentFile, TextKindFile,
+    TextPresentationFile, TrackFile, TrackKindFile, TransitionFile, TransitionKindFile,
 };
 
 // Сколько знаков чужого имени формата попадает в сообщение об отказе.
@@ -160,6 +165,12 @@ fn restore_parts(file: ProjectFile) -> Result<ProjectRestore, LoadError> {
         tracks: file.tracks.iter().map(track_of).collect::<Result<_, _>>()?,
         // Маркеры линейки.
         markers: file.markers.iter().map(marker_of).collect(),
+        // Переходы проверяются в `Project::restore` после сборки всех клипов boundary.
+        transitions: file
+            .transitions
+            .iter()
+            .map(transition_of)
+            .collect::<Result<_, _>>()?,
     })
 }
 
@@ -305,6 +316,8 @@ fn clip_of(file: &ClipFile) -> Result<ClipRestore, LoadError> {
         name: file.name.clone(),
         // Содержимое: ссылка на источник или собственный текст проекта.
         content: content_of(&file.content),
+        // Отсутствующее поле compatible со старым text-клипом и будет выведено моделью.
+        text_presentation: file.text_presentation.map(text_presentation_of),
         // Поток источника: отсутствующее поле оставляет вывод дорожкой при сборке.
         stream: file.stream.map(media_kind_of),
         // Диапазон на таймлайне проверяется конструктором интервала.
@@ -319,8 +332,86 @@ fn clip_of(file: &ClipFile) -> Result<ClipRestore, LoadError> {
         style: style_of(&file.style),
         // Ключи проверяются отдельно: отрицательное время и дубликаты не становятся документом.
         keyframes,
+        // Каждый typed instance несёт свой ID, enabled-state и конкретные параметры provider.
+        effects: EffectStack::from_instances(
+            file.effects
+                .iter()
+                .map(effect_of)
+                .collect::<Result<_, _>>()?,
+        ),
         // Метка связи с другими экземплярами того же материала.
         link: file.link.map(LinkGroupId::from_value),
+    })
+}
+
+fn text_presentation_of(file: TextPresentationFile) -> TextPresentation {
+    let kind = match file.kind {
+        TextKindFile::Title => TextKind::Title,
+        TextKindFile::Subtitle { origin } => TextKind::Subtitle {
+            origin: match origin {
+                super::schema::SubtitleOriginFile::Manual => SubtitleOrigin::Manual,
+                super::schema::SubtitleOriginFile::AutoCaptionMock => {
+                    SubtitleOrigin::AutoCaptionMock
+                }
+            },
+        },
+    };
+    let style = TextStyle::new(
+        file.style.font_size_points,
+        TextColor::rgba(
+            file.style.color.red,
+            file.style.color.green,
+            file.style.color.blue,
+            file.style.color.alpha,
+        ),
+        match file.style.alignment {
+            TextAlignmentFile::Left => TextAlignment::Left,
+            TextAlignmentFile::Center => TextAlignment::Center,
+            TextAlignmentFile::Right => TextAlignment::Right,
+        },
+    );
+    TextPresentation::new(kind, style)
+}
+
+fn effect_of(file: &EffectFile) -> Result<EffectInstance, LoadError> {
+    Ok(EffectInstance::restored(
+        EffectId::from_value(file.id),
+        match &file.kind {
+            EffectKindFile::TestTint { strength_percent } => EffectKind::TestTint {
+                strength_percent: *strength_percent,
+            },
+            EffectKindFile::TestMonochrome => EffectKind::TestMonochrome,
+            EffectKindFile::TestVignette { strength_percent } => EffectKind::TestVignette {
+                strength_percent: *strength_percent,
+            },
+            EffectKindFile::Unknown {
+                provider_id,
+                kind_id,
+            } => EffectKind::Unknown {
+                provider_id: provider_id.clone(),
+                kind_id: kind_id.clone(),
+            },
+        },
+        file.enabled,
+    ))
+}
+
+fn transition_of(file: &TransitionFile) -> Result<TransitionRestore, LoadError> {
+    Ok(TransitionRestore {
+        id: TransitionId::from_value(file.id),
+        outgoing: ClipId::from_value(file.outgoing),
+        incoming: ClipId::from_value(file.incoming),
+        duration: Time::from_ticks(file.duration_ticks),
+        kind: match &file.kind {
+            TransitionKindFile::TestCrossfade => TransitionKind::TestCrossfade,
+            TransitionKindFile::Unknown {
+                provider_id,
+                kind_id,
+            } => TransitionKind::Unknown {
+                provider_id: provider_id.clone(),
+                kind_id: kind_id.clone(),
+            },
+        },
     })
 }
 

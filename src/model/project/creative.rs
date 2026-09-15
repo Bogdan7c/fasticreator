@@ -1,0 +1,474 @@
+//! Команды владельца документа для текста, effects/filters и переходов.
+//!
+//! Этот модуль намеренно отделён от общего монтажа: текстовые presentation-свойства,
+//! упорядоченный effect stack и границы переходов имеют собственные инварианты и не должны
+//! разрастить `editing.rs`. UI передаёт только typed commands, а здесь проверяются замки,
+//! устойчивые IDs и доступный материал.
+
+use crate::model::creative::{EffectKind, EffectPlacement, TextStyle, Transition, TransitionKind};
+use crate::model::ids::{ClipId, EffectId, TransitionId};
+use crate::model::time::Time;
+
+use super::{Clip, ClipContent, ClipOpError, EditOutcome, Project};
+
+impl Project {
+    /// Меняем минимальный text style, не трогая text content, timeline или общий transform клипа.
+    pub fn set_clip_text_style(
+        &mut self,
+        clip_id: ClipId,
+        style: TextStyle,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let clip = self.editable_clip_mut(clip_id)?;
+        let presentation = clip
+            .text_presentation
+            .as_mut()
+            .ok_or(ClipOpError::TextContentExpected)?;
+        if presentation.style() == style {
+            return Ok(EditOutcome::Unchanged);
+        }
+        presentation.set_style(style);
+        Ok(EditOutcome::Changed)
+    }
+
+    /// Добавляем effect instance в конец единого ordered stack и выдаём его устойчивый ID.
+    pub fn add_clip_effect(
+        &mut self,
+        clip_id: ClipId,
+        kind: EffectKind,
+    ) -> Result<EffectId, ClipOpError> {
+        self.ensure_effect_target(clip_id)?;
+        let effect = self.ids.effect();
+        self.editable_clip_mut(clip_id)?.effects.add(effect, kind);
+        Ok(effect)
+    }
+
+    /// Включаем/выключаем один instance, не убирая его настройки и позицию из стека.
+    pub fn set_clip_effect_enabled(
+        &mut self,
+        clip_id: ClipId,
+        effect: EffectId,
+        enabled: bool,
+    ) -> Result<EditOutcome, ClipOpError> {
+        self.ensure_effect_target(clip_id)?;
+        let changed = self
+            .editable_clip_mut(clip_id)?
+            .effects
+            .set_enabled(effect, enabled)
+            .ok_or(ClipOpError::EffectNotFound { effect })?;
+        Ok(if changed {
+            EditOutcome::Changed
+        } else {
+            EditOutcome::Unchanged
+        })
+    }
+
+    /// Заменяем typed parameters одного instance. Unknown kind остаётся отдельным безопасным вариантом.
+    pub fn set_clip_effect_kind(
+        &mut self,
+        clip_id: ClipId,
+        effect: EffectId,
+        kind: EffectKind,
+    ) -> Result<EditOutcome, ClipOpError> {
+        self.ensure_effect_target(clip_id)?;
+        let changed = self
+            .editable_clip_mut(clip_id)?
+            .effects
+            .replace_kind(effect, kind)
+            .ok_or(ClipOpError::EffectNotFound { effect })?;
+        Ok(if changed {
+            EditOutcome::Changed
+        } else {
+            EditOutcome::Unchanged
+        })
+    }
+
+    /// Удаляем только названный instance; соседние настройки и IDs не меняются.
+    pub fn remove_clip_effect(
+        &mut self,
+        clip_id: ClipId,
+        effect: EffectId,
+    ) -> Result<EditOutcome, ClipOpError> {
+        self.ensure_effect_target(clip_id)?;
+        self.editable_clip_mut(clip_id)?
+            .effects
+            .remove(effect)
+            .ok_or(ClipOpError::EffectNotFound { effect })?;
+        Ok(EditOutcome::Changed)
+    }
+
+    /// Переставляем instance относительно другого ID или в конец, не используя хрупкий индекс UI.
+    pub fn move_clip_effect(
+        &mut self,
+        clip_id: ClipId,
+        effect: EffectId,
+        placement: EffectPlacement,
+    ) -> Result<EditOutcome, ClipOpError> {
+        self.ensure_effect_target(clip_id)?;
+        let stack = &mut self.editable_clip_mut(clip_id)?.effects;
+        if stack.instance(effect).is_none() {
+            return Err(ClipOpError::EffectNotFound { effect });
+        }
+        if let EffectPlacement::Before(other) = placement
+            && stack.instance(other).is_none()
+        {
+            return Err(ClipOpError::EffectPlacementNotFound { effect: other });
+        }
+        let changed = stack
+            .move_to(effect, placement)
+            .expect("проверенные effect IDs должны остаться в stack");
+        Ok(if changed {
+            EditOutcome::Changed
+        } else {
+            EditOutcome::Unchanged
+        })
+    }
+
+    /// Добавляем переход только на реальную соседнюю границу двух клипов.
+    pub fn add_transition(
+        &mut self,
+        outgoing: ClipId,
+        incoming: ClipId,
+        duration: Time,
+        kind: TransitionKind,
+    ) -> Result<TransitionId, ClipOpError> {
+        self.validate_transition_boundary(outgoing, incoming, duration, true)?;
+        if self.transitions.iter().any(|transition| {
+            transition.outgoing() == outgoing && transition.incoming() == incoming
+        }) {
+            return Err(ClipOpError::TransitionBoundaryInvalid);
+        }
+        let transition = self.ids.transition();
+        self.transitions.push(Transition::new(
+            transition, outgoing, incoming, duration, kind,
+        ));
+        Ok(transition)
+    }
+
+    /// Находим направленную boundary для двух выбранных клипов без раскрытия storage дорожек UI.
+    pub fn transition_boundary_for(
+        &self,
+        first: ClipId,
+        second: ClipId,
+    ) -> Result<(ClipId, ClipId), ClipOpError> {
+        if self.clip(first).is_none() || self.clip(second).is_none() {
+            return Err(ClipOpError::ClipNotFound);
+        }
+        self.tracks
+            .iter()
+            .flat_map(|track| track.clips.windows(2))
+            .find_map(|pair| {
+                let outgoing = pair[0].id();
+                let incoming = pair[1].id();
+                ((outgoing == first && incoming == second)
+                    || (outgoing == second && incoming == first))
+                    .then_some((outgoing, incoming))
+            })
+            .ok_or(ClipOpError::TransitionBoundaryInvalid)
+    }
+
+    /// Меняем длительность перехода после той же проверки доступного материала, что и при add.
+    pub fn set_transition_duration(
+        &mut self,
+        transition_id: TransitionId,
+        duration: Time,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let transition = self
+            .transitions
+            .iter()
+            .find(|item| item.id() == transition_id)
+            .cloned()
+            .ok_or(ClipOpError::TransitionNotFound {
+                transition: transition_id,
+            })?;
+        self.validate_transition_boundary(
+            transition.outgoing(),
+            transition.incoming(),
+            duration,
+            true,
+        )?;
+        let target = self
+            .transitions
+            .iter_mut()
+            .find(|item| item.id() == transition_id)
+            .expect("проверенный transition не может исчезнуть без другой команды");
+        if target.duration() == duration {
+            return Ok(EditOutcome::Unchanged);
+        }
+        target.set_duration(duration);
+        Ok(EditOutcome::Changed)
+    }
+
+    /// Удаляем transition по устойчивому ID.
+    pub fn remove_transition(
+        &mut self,
+        transition_id: TransitionId,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let position = self
+            .transitions
+            .iter()
+            .position(|transition| transition.id() == transition_id)
+            .ok_or(ClipOpError::TransitionNotFound {
+                transition: transition_id,
+            })?;
+        self.transitions.remove(position);
+        Ok(EditOutcome::Changed)
+    }
+
+    /// Убираем transitions, у которых вместе с удалённым клипом исчезла одна сторона границы.
+    pub(super) fn remove_transitions_for_clip(&mut self, clip_id: ClipId) {
+        self.transitions.retain(|transition| {
+            transition.outgoing() != clip_id && transition.incoming() != clip_id
+        });
+    }
+
+    /// Удаляем связи, которые перестали быть настоящими границами после монтажа.
+    ///
+    /// Move, trim, split и смена скорости меняют геометрию клипа вне transition API. Их
+    /// владелец вызывает этот метод уже после успешной правки: сохранять устаревшую связь,
+    /// ожидая следующего открытия файла, означало бы временно сломать документный инвариант.
+    pub(super) fn remove_invalid_transitions(&mut self) {
+        // Временно забираем вектор, чтобы проверка могла заимствовать Project только для чтения.
+        let transitions = std::mem::take(&mut self.transitions);
+        self.transitions = transitions
+            .into_iter()
+            .filter(|transition| {
+                self.validate_transition_for_restore(
+                    transition.outgoing(),
+                    transition.incoming(),
+                    transition.duration(),
+                )
+                .is_ok()
+            })
+            .collect();
+    }
+
+    /// Находим изменяемый clip и проверяем замок его дорожки до выдачи mutable reference.
+    fn editable_clip_mut(&mut self, clip_id: ClipId) -> Result<&mut Clip, ClipOpError> {
+        let (track_index, clip_index) = self
+            .tracks
+            .iter()
+            .enumerate()
+            .find_map(|(track_index, track)| {
+                track
+                    .clips
+                    .iter()
+                    .position(|clip| clip.id() == clip_id)
+                    .map(|clip_index| (track_index, clip_index))
+            })
+            .ok_or(ClipOpError::ClipNotFound)?;
+        if self.tracks[track_index].locked {
+            return Err(ClipOpError::TrackLocked);
+        }
+        Ok(&mut self.tracks[track_index].clips[clip_index])
+    }
+
+    /// Effect provider работает лишь с visual clips; аудио не получает ложный «applied» статус.
+    fn ensure_effect_target(&self, clip_id: ClipId) -> Result<(), ClipOpError> {
+        let (track, clip) = self
+            .tracks
+            .iter()
+            .find_map(|track| track.clip(clip_id).map(|clip| (track, clip)))
+            .ok_or(ClipOpError::ClipNotFound)?;
+        if track.locked {
+            return Err(ClipOpError::TrackLocked);
+        }
+        let visual = matches!(clip.content(), ClipContent::Text { .. })
+            || matches!(clip.content(), ClipContent::Media(_))
+                && clip.stream() == crate::model::media::MediaKind::Video;
+        if visual {
+            Ok(())
+        } else {
+            Err(ClipOpError::EffectUnsupportedForClip)
+        }
+    }
+
+    /// Проверяем именно boundary: два клипа рядом, та же unlocked дорожка и честный запас длины.
+    pub(super) fn validate_transition_for_restore(
+        &self,
+        outgoing: ClipId,
+        incoming: ClipId,
+        duration: Time,
+    ) -> Result<(), ClipOpError> {
+        self.validate_transition_boundary(outgoing, incoming, duration, false)
+    }
+
+    fn validate_transition_boundary(
+        &self,
+        outgoing: ClipId,
+        incoming: ClipId,
+        duration: Time,
+        respect_lock: bool,
+    ) -> Result<(), ClipOpError> {
+        if duration <= Time::ZERO {
+            return Err(ClipOpError::TransitionDurationUnavailable);
+        }
+        let track = self
+            .tracks
+            .iter()
+            .find(|track| track.clip(outgoing).is_some() && track.clip(incoming).is_some())
+            .ok_or(ClipOpError::TransitionBoundaryInvalid)?;
+        if respect_lock && track.locked {
+            return Err(ClipOpError::TrackLocked);
+        }
+        let outgoing_index = track
+            .clips
+            .iter()
+            .position(|clip| clip.id() == outgoing)
+            .ok_or(ClipOpError::TransitionBoundaryInvalid)?;
+        let incoming_clip = track
+            .clips
+            .get(outgoing_index.saturating_add(1))
+            .filter(|clip| clip.id() == incoming)
+            .ok_or(ClipOpError::TransitionBoundaryInvalid)?;
+        let outgoing_clip = &track.clips[outgoing_index];
+        if outgoing_clip.end() != incoming_clip.start()
+            || duration > outgoing_clip.duration()
+            || duration > incoming_clip.duration()
+        {
+            return Err(ClipOpError::TransitionDurationUnavailable);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::project::{ClipSpec, Project, TrackKind};
+    use crate::model::settings::ProjectSettings;
+    use crate::model::time::TimeRange;
+
+    fn time(seconds: f64) -> Time {
+        Time::try_from_secs_f64(seconds).expect("корректное время теста")
+    }
+
+    fn range(start: f64, end: f64) -> TimeRange {
+        TimeRange::new(time(start), time(end)).expect("непустой диапазон теста")
+    }
+
+    fn project_with_two_text_clips() -> (Project, ClipId, ClipId) {
+        let mut project = Project::new(ProjectSettings::default());
+        let track = project.add_track(TrackKind::Text, "T1");
+        let left = project
+            .add_clip(track, ClipSpec::text("Title", "One", range(0.0, 3.0)))
+            .expect("первый текстовый клип");
+        let right = project
+            .add_clip(
+                track,
+                ClipSpec::subtitle("Subtitle", "Two", range(3.0, 6.0)),
+            )
+            .expect("второй текстовый клип");
+        (project, left, right)
+    }
+
+    #[test]
+    fn effect_edit_keeps_text_and_timing_while_instance_id_stays_stable() {
+        let (mut project, clip, _) = project_with_two_text_clips();
+        let before = project.clip(clip).expect("клип").timeline();
+        let effect = project
+            .add_clip_effect(
+                clip,
+                EffectKind::TestTint {
+                    strength_percent: 20,
+                },
+            )
+            .expect("effect добавлен");
+
+        assert_eq!(
+            project
+                .set_clip_effect_kind(
+                    clip,
+                    effect,
+                    EffectKind::TestTint {
+                        strength_percent: 70
+                    }
+                )
+                .expect("настройка effect"),
+            EditOutcome::Changed
+        );
+        let instance = project
+            .clip(clip)
+            .unwrap()
+            .effects()
+            .instance(effect)
+            .unwrap();
+        assert_eq!(instance.id(), effect);
+        assert_eq!(
+            instance.kind(),
+            &EffectKind::TestTint {
+                strength_percent: 70
+            }
+        );
+        assert_eq!(project.clip(clip).unwrap().timeline(), before);
+        assert_eq!(
+            project.set_clip_effect_enabled(clip, effect, true).unwrap(),
+            EditOutcome::Unchanged
+        );
+        assert_eq!(
+            project.remove_clip_effect(clip, effect).unwrap(),
+            EditOutcome::Changed
+        );
+        assert_eq!(
+            project
+                .set_clip_effect_enabled(clip, effect, false)
+                .unwrap_err(),
+            ClipOpError::EffectNotFound { effect }
+        );
+    }
+
+    #[test]
+    fn deleting_a_boundary_clip_removes_its_transition_and_long_duration_is_refused() {
+        let (mut project, left, right) = project_with_two_text_clips();
+        assert_eq!(
+            project
+                .add_transition(left, right, time(4.0), TransitionKind::TestCrossfade)
+                .unwrap_err(),
+            ClipOpError::TransitionDurationUnavailable
+        );
+        let transition = project
+            .add_transition(left, right, time(2.0), TransitionKind::TestCrossfade)
+            .expect("переход на границе");
+        assert_eq!(project.transitions()[0].id(), transition);
+        project.delete_clip(left).expect("удаляем исходящий клип");
+        assert!(project.transitions().is_empty());
+    }
+
+    #[test]
+    fn geometry_edit_removes_a_transition_that_stops_being_a_boundary() {
+        let (mut project, left, right) = project_with_two_text_clips();
+        project
+            .add_transition(left, right, time(1.0), TransitionKind::TestCrossfade)
+            .expect("переход на исходной границе");
+
+        project
+            .trim_clip(left, crate::model::project::ClipEdge::End, time(2.0))
+            .expect("обрезка исходящего клипа");
+
+        assert!(
+            project.transitions().is_empty(),
+            "переход не может остаться на разорванной границе"
+        );
+    }
+
+    #[test]
+    fn split_and_move_also_remove_invalid_transition_boundaries() {
+        let (mut split_project, left, right) = project_with_two_text_clips();
+        split_project
+            .add_transition(left, right, time(1.0), TransitionKind::TestCrossfade)
+            .expect("переход до разреза");
+        split_project
+            .split_clip(left, time(1.0))
+            .expect("разрез исходящего клипа");
+        assert!(split_project.transitions().is_empty());
+
+        let (mut move_project, left, right) = project_with_two_text_clips();
+        move_project
+            .add_transition(left, right, time(1.0), TransitionKind::TestCrossfade)
+            .expect("переход до переезда");
+        let track = move_project.tracks()[0].id();
+        move_project
+            .move_clip(right, track, time(4.0))
+            .expect("переезд входящего клипа");
+        assert!(move_project.transitions().is_empty());
+    }
+}

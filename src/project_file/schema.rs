@@ -174,6 +174,9 @@ pub struct ClipFile {
     pub name: String,
     // Содержимое: ссылка на источник или собственный текст проекта.
     pub content: ClipContentFile,
+    // Назначение и минимальный стиль text-клипа. Отсутствие поля восстанавливает legacy title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_presentation: Option<TextPresentationFile>,
     // Поток источника, который берёт клип: кадры или звук.
     //
     // Поле добавлено после версии 1: старый файл его не знает, и это нормально —
@@ -191,6 +194,9 @@ pub struct ClipFile {
     // Keyframe-дорожки; отсутствие означает постоянные legacy-свойства без анимации.
     #[serde(default)]
     pub keyframes: KeyframesFile,
+    // Упорядоченные instances effects/filters. Старый файл получает пустой stack.
+    #[serde(default)]
+    pub effects: Vec<EffectFile>,
     // Метка связи с другими экземплярами того же материала.
     //
     // Поле добавлено после версии 1: старый файл его не знает, и это нормально —
@@ -255,6 +261,94 @@ pub enum ClipContentFile {
     Text {
         // Текст клипа.
         text: String,
+    },
+}
+
+/// Текстовая presentation часть клипа. Она отделена от geometry и transform `StyleFile`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct TextPresentationFile {
+    pub kind: TextKindFile,
+    pub style: TextStyleFile,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum TextKindFile {
+    Title,
+    Subtitle { origin: SubtitleOriginFile },
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubtitleOriginFile {
+    Manual,
+    AutoCaptionMock,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct TextStyleFile {
+    pub font_size_points: u16,
+    pub color: TextColorFile,
+    pub alignment: TextAlignmentFile,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct TextColorFile {
+    pub red: u8,
+    pub green: u8,
+    pub blue: u8,
+    pub alpha: u8,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TextAlignmentFile {
+    Left,
+    Center,
+    Right,
+}
+
+/// Один typed effect instance; у модели нет универсального map параметров.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EffectFile {
+    pub id: u64,
+    pub kind: EffectKindFile,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EffectKindFile {
+    TestTint {
+        strength_percent: u8,
+    },
+    TestMonochrome,
+    TestVignette {
+        strength_percent: u8,
+    },
+    Unknown {
+        provider_id: String,
+        kind_id: String,
+    },
+}
+
+/// Переход хранит IDs обоих клипов boundary, а не хрупкую позицию в списке дорожки.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TransitionFile {
+    pub id: u64,
+    pub outgoing: u64,
+    pub incoming: u64,
+    pub duration_ticks: i64,
+    pub kind: TransitionKindFile,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TransitionKindFile {
+    TestCrossfade,
+    Unknown {
+        provider_id: String,
+        kind_id: String,
     },
 }
 
@@ -360,6 +454,9 @@ pub struct ProjectFile {
     pub tracks: Vec<TrackFile>,
     // Маркеры линейки.
     pub markers: Vec<MarkerFile>,
+    // Переходы появились после базового формата: отсутствие ключа означает пустой список.
+    #[serde(default)]
+    pub transitions: Vec<TransitionFile>,
 }
 
 // Тесты схемы: имена полей и версия формата — это контракт файла.
@@ -409,6 +506,8 @@ mod tests {
                 tracks: Vec::new(),
                 // Маркеров нет.
                 markers: Vec::new(),
+                // Переходов в пустом документе нет.
+                transitions: Vec::new(),
             },
         };
         // Печатаем конверт в текст файла.
@@ -422,12 +521,12 @@ mod tests {
             root.keys().collect::<Vec<_>>(),
             vec!["format", "project", "version"]
         );
-        // Тело проекта состоит ровно из четырёх разделов документа.
+        // Тело проекта содержит все document-owned разделы, включая transitions.
         let project = value["project"].as_object().expect("проект — объект");
         // Проверяем разделы тела: состояния интерфейса и истории здесь нет.
         assert_eq!(
             project.keys().collect::<Vec<_>>(),
-            vec!["markers", "settings", "sources", "tracks"]
+            vec!["markers", "settings", "sources", "tracks", "transitions"]
         );
         // Версия в файле — текущая.
         assert_eq!(value["version"].as_u64(), Some(u64::from(FORMAT_VERSION)));

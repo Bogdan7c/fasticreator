@@ -8,13 +8,16 @@
 //! Тексты для пользователя здесь не живут: подписи приходят из `ui::notices`.
 
 // Импортируем устойчивые идентификаторы: намерения адресуются значениями.
+use crate::model::creative::{EffectKind, TransitionKind};
 use crate::model::ids::MediaId;
+use crate::model::ids::TransitionId;
+use crate::model::time::Time;
 
 // Импортируем строку очереди импорта.
 use crate::library::ImportId;
 
 // Намерение панели библиотеки.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LibraryAction {
     // Открыть диалог выбора файлов и поставить выбранные файлы в очередь импорта.
     ImportFiles,
@@ -32,5 +35,28 @@ pub enum LibraryAction {
     CancelImport {
         // Строка очереди, разбор которой прекращают.
         import: ImportId,
+    },
+    // Создать ручной title из отдельного текстового provider.
+    CreateManualText,
+    // Создать ручной subtitle: он не смешивается с title catalog.
+    CreateManualSubtitle,
+    // Добавить заранее маркированный synthetic результат auto-caption task contract.
+    CreateAutoCaptionMock,
+    // Добавить typed effect/filter выбранному visual-клипу.
+    AddClipEffect {
+        kind: EffectKind,
+    },
+    // Добавить typed transition на boundary двух выбранных клипов.
+    AddTransition {
+        kind: TransitionKind,
+    },
+    // Поменять длительность сохранённого transition после проверки boundary моделью.
+    SetTransitionDuration {
+        transition: TransitionId,
+        duration: Time,
+    },
+    // Удалить transition явно. Удаление клипа очищает его отдельно в модели.
+    RemoveTransition {
+        transition: TransitionId,
     },
 }

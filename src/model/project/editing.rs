@@ -360,10 +360,14 @@ impl Project {
             return Err(ClipOpError::TrackLocked);
         }
         // Забираем клип у дорожки: владелец вернул себе право распорядиться им.
-        self.tracks[track_index]
+        let removed = self.tracks[track_index]
             .take_clip(clip_id)
             // Клип исчез между проверкой и извлечением: сообщаем честную причину.
-            .ok_or(ClipOpError::ClipNotFound)
+            .ok_or(ClipOpError::ClipNotFound)?;
+        // Переход хранит обе стороны boundary по ID: после удаления клипа dangling ссылка
+        // не остаётся ни в документе, ни в сохранённом файле.
+        self.remove_transitions_for_clip(clip_id);
+        Ok(removed)
     }
 
     // Разрезаем клип в позиции `at` и отдаём идентификатор правой части.
@@ -410,6 +414,9 @@ impl Project {
         let right_id = right.id();
         // Правая часть встаёт сразу за левой, порядок дорожки по времени сохраняется.
         self.tracks[track_index].clips.insert(position + 1, right);
+        // Старый клип мог быть одной из сторон transition. Разрез меняет его правую границу,
+        // поэтому устаревшая связь удаляется вместо неявного переназначения на новую часть.
+        self.remove_invalid_transitions();
         // Возвращаем идентификатор, чтобы интерфейс выделил новую часть.
         Ok(right_id)
     }
@@ -475,6 +482,8 @@ impl Project {
         clip.set_geometry(moved, clip.source_start());
         // Кладём клип на дорожку назначения с сохранением порядка по времени.
         self.tracks[to_index].insert_clip(clip);
+        // Переезд может разорвать исходную boundary или перенести клип на другую дорожку.
+        self.remove_invalid_transitions();
         // Переезд состоялся.
         Ok(EditOutcome::Changed)
     }
@@ -556,6 +565,8 @@ impl Project {
         }
         // Записываем новую геометрию края.
         clip.set_geometry(timeline, source_start);
+        // После trim прежняя соседняя граница может исчезнуть или стать короче transition.
+        self.remove_invalid_transitions();
         // Край действительно сдвинулся.
         Ok(EditOutcome::Changed)
     }
@@ -588,6 +599,8 @@ impl Project {
         }
         // Меняем скорость: диапазон источника сохраняется, длина пересчитывается.
         clip.set_speed(speed);
+        // Новая длительность может лишить transition запаса материала, поэтому сразу проверяем её.
+        self.remove_invalid_transitions();
         // Скорость действительно изменилась.
         Ok(EditOutcome::Changed)
     }

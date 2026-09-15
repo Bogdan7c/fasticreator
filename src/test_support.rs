@@ -266,6 +266,8 @@ pub(crate) fn project_with_asset_path(
                 name: "clip".to_string(),
                 // Ссылка на источник материала.
                 content: ClipContent::Media(MediaId::from_value(1)),
+                // Медиаклип не имеет text presentation.
+                text_presentation: None,
                 // Клип берёт видеопоток источника.
                 stream: Some(MediaKind::Video),
                 // Диапазон на таймлайне.
@@ -279,12 +281,16 @@ pub(crate) fn project_with_asset_path(
                 style: Default::default(),
                 // Fixture начинается без keyframe-анимации.
                 keyframes: Default::default(),
+                // Fixture начинается без effects.
+                effects: Default::default(),
                 // Клип ни с чем не связан.
                 link: None,
             }],
         }],
         // Маркеров нет.
         markers: Vec::new(),
+        // Переходов нет.
+        transitions: Vec::new(),
     };
     // Собираем документ: описание заведомо корректно.
     Project::restore(parts).expect("описание должно собраться")

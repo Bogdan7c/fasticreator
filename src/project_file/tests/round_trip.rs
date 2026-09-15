@@ -2,10 +2,16 @@
 //! Проверки идут по всему документу, а не по отдельным полям: сохранение обязано
 //! возвращать тот же проект — с теми же идентификаторами, диапазонами и настройками.
 
+use std::time::SystemTime;
+
 // Импортируем наборы данных: круговой рейс проверяется на всех сценариях.
 use crate::model::fixtures::FixtureId;
 // Импортируем crop: transform overlay обязан пережить сохранение проекта.
+use crate::editor::{DocumentOrigin, EditorCommand, EditorController};
 use crate::model::clip_style::CropInsets;
+use crate::model::creative::{
+    EffectKind, SubtitleOrigin, TextAlignment, TextColor, TextKind, TextStyle,
+};
 use crate::model::keyframe::{KeyframeInterpolation, KeyframeParameter};
 // Импортируем идентификаторы: они обязаны пережить запись и чтение.
 use crate::model::ids::{ClipId, LinkGroupId, MarkerId, MediaId, TrackId};
@@ -122,6 +128,130 @@ fn edited_text_clip_survives_round_trip() {
             .content(),
         &ClipContent::Text {
             text: "Saved title".to_owned()
+        }
+    );
+}
+
+/// Сквозная приёмка creative document data: Add → Edit → Save → Open → Undo.
+///
+/// Open намеренно начинает новую историю. Поэтому после него тест делает ещё одну реальную
+/// правку test effect и отменяет именно её: это доказывает, что сохранённый документ стал
+/// живым владельцем controller, а не только был декодирован во временное значение.
+#[test]
+fn subtitle_and_test_effect_add_edit_save_open_and_undo() {
+    let mut project = Project::new(ProjectSettings::default());
+    let text_track = project.add_track(TrackKind::Text, "T1");
+    let mut controller = EditorController::new(project);
+    let subtitle = match controller
+        .apply(EditorCommand::InsertClip {
+            track: text_track,
+            spec: ClipSpec::subtitle(
+                "Subtitle",
+                "First subtitle",
+                TimeRange::new(Time::ZERO, Time::try_from_secs_f64(3.0).unwrap()).unwrap(),
+            ),
+        })
+        .expect("manual subtitle is added through the controller")
+        .change()
+    {
+        crate::editor::DocumentChange::ClipInserted { clip, .. } => *clip,
+        other => panic!("expected insertion, got {other:?}"),
+    };
+    let text_style = TextStyle::new(56, TextColor::rgba(255, 230, 128, 255), TextAlignment::Left);
+    controller
+        .apply(EditorCommand::SetClipText {
+            clip: subtitle,
+            text: "Reviewed subtitle".to_owned(),
+        })
+        .expect("subtitle content edits through the controller");
+    controller
+        .apply(EditorCommand::SetClipTextStyle {
+            clip: subtitle,
+            style: text_style,
+        })
+        .expect("subtitle style edits through the controller");
+    controller
+        .apply(EditorCommand::AddClipEffect {
+            clip: subtitle,
+            kind: EffectKind::TestTint {
+                strength_percent: 35,
+            },
+        })
+        .expect("test effect is added through the controller");
+    let effect = controller
+        .document()
+        .clip(subtitle)
+        .expect("subtitle exists")
+        .effects()
+        .instances()[0]
+        .id();
+    controller
+        .apply(EditorCommand::SetClipEffectKind {
+            clip: subtitle,
+            effect,
+            kind: EffectKind::TestTint {
+                strength_percent: 70,
+            },
+        })
+        .expect("typed effect parameter edits through the controller");
+
+    let bytes = encode(controller.document()).expect("edited project saves");
+    let opened = decode(&bytes).expect("saved project opens");
+    let opened_clip = opened.clip(subtitle).expect("subtitle survives open");
+    assert_eq!(
+        opened_clip.content(),
+        &ClipContent::Text {
+            text: "Reviewed subtitle".to_owned(),
+        }
+    );
+    assert_eq!(
+        opened_clip.text_presentation().unwrap().kind(),
+        TextKind::Subtitle {
+            origin: SubtitleOrigin::Manual
+        }
+    );
+    assert_eq!(opened_clip.text_presentation().unwrap().style(), text_style);
+    assert_eq!(
+        opened_clip.effects().instance(effect).unwrap().kind(),
+        &EffectKind::TestTint {
+            strength_percent: 70
+        }
+    );
+
+    // Open заменяет документ controller и корректно начинает отдельную history файла.
+    controller.replace_document(
+        opened,
+        DocumentOrigin::File {
+            written_at: Some(SystemTime::UNIX_EPOCH),
+        },
+    );
+    assert!(
+        !controller.can_undo(),
+        "история прежнего проекта не может перейти в открытый файл"
+    );
+    controller
+        .apply(EditorCommand::SetClipEffectKind {
+            clip: subtitle,
+            effect,
+            kind: EffectKind::TestTint {
+                strength_percent: 80,
+            },
+        })
+        .expect("opened project remains editable through the controller");
+    controller
+        .undo()
+        .expect("undo after opening reverts the post-open edit");
+    assert_eq!(
+        controller
+            .document()
+            .clip(subtitle)
+            .unwrap()
+            .effects()
+            .instance(effect)
+            .unwrap()
+            .kind(),
+        &EffectKind::TestTint {
+            strength_percent: 70
         }
     );
 }

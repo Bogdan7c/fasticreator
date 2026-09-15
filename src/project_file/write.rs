@@ -4,6 +4,10 @@
 
 // Импортируем вид анимации и свойства клипа: их записывает инспектор.
 use crate::model::clip_style::{AnimationPreset, ClipStyle};
+use crate::model::creative::{
+    EffectInstance, EffectKind, TextAlignment, TextColor, TextKind, TextPresentation, TextStyle,
+    Transition, TransitionKind,
+};
 use crate::model::keyframe::{ClipKeyframes, KeyframeInterpolation, KeyframeTrack};
 // Импортируем типы дорожек: вид дорожки записывается словом.
 use crate::model::media::MediaKind;
@@ -18,10 +22,12 @@ use crate::model::time::TimeRange;
 use super::error::WriteError;
 // Импортируем структуры файла и его константы.
 use super::schema::{
-    AnimationFile, AudioFile, ClipContentFile, ClipFile, FORMAT_NAME, FORMAT_VERSION, FileEnvelope,
-    FrameRateFile, FrameSizeFile, KeyframeFile, KeyframeInterpolationFile, KeyframeTrackFile,
-    KeyframesFile, MarkerFile, MediaKindFile, MediaStreamsFile, PreviewQualityFile, ProjectFile,
-    RangeFile, RationalFile, SettingsFile, SourceFile, StyleFile, TrackFile, TrackKindFile,
+    AnimationFile, AudioFile, ClipContentFile, ClipFile, EffectFile, EffectKindFile, FORMAT_NAME,
+    FORMAT_VERSION, FileEnvelope, FrameRateFile, FrameSizeFile, KeyframeFile,
+    KeyframeInterpolationFile, KeyframeTrackFile, KeyframesFile, MarkerFile, MediaKindFile,
+    MediaStreamsFile, PreviewQualityFile, ProjectFile, RangeFile, RationalFile, SettingsFile,
+    SourceFile, StyleFile, TextAlignmentFile, TextColorFile, TextKindFile, TextPresentationFile,
+    TextStyleFile, TrackFile, TrackKindFile, TransitionFile, TransitionKindFile,
 };
 // Превращаем документ в текст файла проекта.
 pub fn encode(project: &Project) -> Result<Vec<u8>, WriteError> {
@@ -55,6 +61,8 @@ fn project_file(project: &Project) -> ProjectFile {
         tracks: project.tracks().iter().map(track_file).collect(),
         // Маркеры линейки в порядке времени.
         markers: project.markers().iter().map(marker_file).collect(),
+        // Переходы адресуют клипы устойчивыми ID и не зависят от позиции в дорожке.
+        transitions: project.transitions().iter().map(transition_file).collect(),
     }
 }
 
@@ -189,6 +197,8 @@ fn clip_file(clip: &Clip) -> ClipFile {
         name: clip.name().to_string(),
         // Содержимое: ссылка на источник или собственный текст проекта.
         content: clip_content_file(clip.content()),
+        // Text presentation не пишется у media-клипа: файл не заявляет фиктивный стиль.
+        text_presentation: clip.text_presentation().map(text_presentation_file),
         // Поток источника: его записывают только медиаклипы.
         //
         // У текстового клипа потока нет, и файл не должен утверждать фиктивный видеопоток;
@@ -209,8 +219,93 @@ fn clip_file(clip: &Clip) -> ClipFile {
         style: style_file(clip.style()),
         // Дорожки пишутся отдельно от постоянного style и сохраняют точные тики.
         keyframes: keyframes_file(clip.keyframes()),
+        // Effects/filters сохраняют порядок, ID и enabled-state.
+        effects: clip.effects().instances().iter().map(effect_file).collect(),
         // Метка связи с другими экземплярами того же материала.
         link: clip.link().map(|group| group.value()),
+    }
+}
+
+// Переводим текстовый presentation owner в схему файла.
+fn text_presentation_file(presentation: TextPresentation) -> TextPresentationFile {
+    TextPresentationFile {
+        kind: match presentation.kind() {
+            TextKind::Title => TextKindFile::Title,
+            TextKind::Subtitle { origin } => TextKindFile::Subtitle {
+                origin: match origin {
+                    crate::model::creative::SubtitleOrigin::Manual => {
+                        super::schema::SubtitleOriginFile::Manual
+                    }
+                    crate::model::creative::SubtitleOrigin::AutoCaptionMock => {
+                        super::schema::SubtitleOriginFile::AutoCaptionMock
+                    }
+                },
+            },
+        },
+        style: text_style_file(presentation.style()),
+    }
+}
+
+fn text_style_file(style: TextStyle) -> TextStyleFile {
+    TextStyleFile {
+        font_size_points: style.font_size_points(),
+        color: text_color_file(style.color()),
+        alignment: match style.alignment() {
+            TextAlignment::Left => TextAlignmentFile::Left,
+            TextAlignment::Center => TextAlignmentFile::Center,
+            TextAlignment::Right => TextAlignmentFile::Right,
+        },
+    }
+}
+
+fn text_color_file(color: TextColor) -> TextColorFile {
+    TextColorFile {
+        red: color.red(),
+        green: color.green(),
+        blue: color.blue(),
+        alpha: color.alpha(),
+    }
+}
+
+fn effect_file(instance: &EffectInstance) -> EffectFile {
+    EffectFile {
+        id: instance.id().value(),
+        kind: match instance.kind() {
+            EffectKind::TestTint { strength_percent } => EffectKindFile::TestTint {
+                strength_percent: *strength_percent,
+            },
+            EffectKind::TestMonochrome => EffectKindFile::TestMonochrome,
+            EffectKind::TestVignette { strength_percent } => EffectKindFile::TestVignette {
+                strength_percent: *strength_percent,
+            },
+            EffectKind::Unknown {
+                provider_id,
+                kind_id,
+            } => EffectKindFile::Unknown {
+                provider_id: provider_id.clone(),
+                kind_id: kind_id.clone(),
+            },
+        },
+        enabled: instance.enabled(),
+    }
+}
+
+fn transition_file(transition: &Transition) -> TransitionFile {
+    TransitionFile {
+        id: transition.id().value(),
+        outgoing: transition.outgoing().value(),
+        incoming: transition.incoming().value(),
+        duration_ticks: transition.duration().ticks(),
+        kind: match transition.kind() {
+            TransitionKind::TestCrossfade => TransitionKindFile::TestCrossfade,
+            TransitionKind::Unknown {
+                provider_id,
+                kind_id,
+            } => TransitionKindFile::Unknown {
+                provider_id: provider_id.clone(),
+                kind_id: kind_id.clone(),
+            },
+        },
     }
 }
 
@@ -421,6 +516,8 @@ mod tests {
                     name: "clip".to_string(),
                     // Ссылка на источник.
                     content: ClipContent::Media(MediaId::from_value(1)),
+                    // Медиаклип не имеет text presentation.
+                    text_presentation: None,
                     // Клип берёт видеопоток источника.
                     stream: Some(MediaKind::Video),
                     // Диапазон начинается на секунде 1001/30000.
@@ -437,12 +534,16 @@ mod tests {
                     style: ClipStyle::default(),
                     // В тесте нет анимируемых дорожек.
                     keyframes: crate::model::keyframe::ClipKeyframes::default(),
+                    // В тесте нет effects.
+                    effects: crate::model::creative::EffectStack::default(),
                     // Клип ни с чем не связан.
                     link: None,
                 }],
             }],
             // Маркеров нет.
             markers: Vec::new(),
+            // Переходов нет.
+            transitions: Vec::new(),
         })
         .expect("документ должен собраться");
         // Печатаем файл.

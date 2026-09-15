@@ -445,6 +445,60 @@ fn apply_one(
             .set_clip_text(clip, text)
             .map(|outcome| edited(outcome, DocumentChange::ClipTextChanged { clip }))
             .map_err(CommandError::Clip),
+        // Минимальный style текста меняется отдельной typed командой: content не подменяется.
+        EditorCommand::SetClipTextStyle { clip, style } => document
+            .set_clip_text_style(clip, style)
+            .map(|outcome| edited(outcome, DocumentChange::ClipTextStyleChanged { clip }))
+            .map_err(CommandError::Clip),
+        // Новый instance получает ID у документа; UI не придумывает его из позиции строки.
+        EditorCommand::AddClipEffect { clip, kind } => document
+            .add_clip_effect(clip, kind)
+            .map(|_| DocumentChange::ClipEffectsChanged { clip })
+            .map_err(CommandError::Clip),
+        EditorCommand::SetClipEffectEnabled {
+            clip,
+            effect,
+            enabled,
+        } => document
+            .set_clip_effect_enabled(clip, effect, enabled)
+            .map(|outcome| edited(outcome, DocumentChange::ClipEffectsChanged { clip }))
+            .map_err(CommandError::Clip),
+        EditorCommand::SetClipEffectKind { clip, effect, kind } => document
+            .set_clip_effect_kind(clip, effect, kind)
+            .map(|outcome| edited(outcome, DocumentChange::ClipEffectsChanged { clip }))
+            .map_err(CommandError::Clip),
+        EditorCommand::RemoveClipEffect { clip, effect } => document
+            .remove_clip_effect(clip, effect)
+            .map(|outcome| edited(outcome, DocumentChange::ClipEffectsChanged { clip }))
+            .map_err(CommandError::Clip),
+        EditorCommand::MoveClipEffect {
+            clip,
+            effect,
+            placement,
+        } => document
+            .move_clip_effect(clip, effect, placement)
+            .map(|outcome| edited(outcome, DocumentChange::ClipEffectsChanged { clip }))
+            .map_err(CommandError::Clip),
+        EditorCommand::AddTransition {
+            outgoing,
+            incoming,
+            duration,
+            kind,
+        } => document
+            .add_transition(outgoing, incoming, duration, kind)
+            .map(|transition| DocumentChange::TransitionAdded { transition })
+            .map_err(CommandError::Clip),
+        EditorCommand::SetTransitionDuration {
+            transition,
+            duration,
+        } => document
+            .set_transition_duration(transition, duration)
+            .map(|outcome| edited(outcome, DocumentChange::TransitionChanged { transition }))
+            .map_err(CommandError::Clip),
+        EditorCommand::RemoveTransition { transition } => document
+            .remove_transition(transition)
+            .map(|outcome| edited(outcome, DocumentChange::TransitionRemoved { transition }))
+            .map_err(CommandError::Clip),
         // Правка состояния дорожки: видимость, блокировка или звук.
         EditorCommand::SetTrackState { track, state } => document
             .set_track_state(track, state)

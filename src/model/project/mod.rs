@@ -12,12 +12,16 @@
 
 // Импортируем стиль клипа: внешний вид живёт отдельно от времени.
 use crate::model::clip_style::ClipStyle;
+// Импортируем творческие данные клипа и переходы проекта.
+use crate::model::creative::{EffectStack, TextPresentation, Transition};
 // Импортируем типизированные keyframe-дорожки и их причины отказа.
 use crate::model::keyframe::{ClipKeyframes, KeyframeError};
 // Импортируем причину отказа модели: производные величины клипа тоже проверяются.
 use crate::model::error::ModelError;
 // Импортируем устойчивые идентификаторы документа.
-use crate::model::ids::{ClipId, IdAllocator, LinkGroupId, MediaId, TrackId};
+use crate::model::ids::{
+    ClipId, EffectId, IdAllocator, LinkGroupId, MediaId, TrackId, TransitionId,
+};
 // Импортируем маркер линейки: это содержимое проекта, а не состояние интерфейса.
 use crate::model::marker::Marker;
 // Импортируем реестр медиаисточников и сам источник.
@@ -31,6 +35,8 @@ use crate::model::time::{Time, TimeRange};
 
 // Подмодуль монтажных команд: единственные места, где документ меняется.
 mod editing;
+// Подмодуль типизированных текстовых свойств, effect stack и переходов.
+mod creative;
 // Подмодуль работы с источниками: кто их использует и как они уходят из проекта.
 pub(crate) mod sources;
 // Подмодуль проверки места под правку: влезет ли клип сюда и кто ему мешает.
@@ -198,6 +204,8 @@ pub struct ClipSpec {
     name: String,
     // Содержимое клипа: медиаисточник или собственный текст.
     content: ClipContent,
+    // Текстовое назначение и минимальный стиль. У media-клипа этого поля нет.
+    text_presentation: Option<TextPresentation>,
     // Поток источника, который берёт клип: кадры или звук. У текста значения нет.
     stream: MediaKind,
     // Диапазон клипа на таймлайне: полуоткрытый `[начало, конец)`.
@@ -272,6 +280,7 @@ impl ClipSpec {
             name: name.to_string(),
             // Ссылка на источник вместо копии файла.
             content: ClipContent::Media(source),
+            text_presentation: None,
             // Поток источника: им определяется вид материала клипа.
             stream,
             // Диапазон уже проверен типом.
@@ -301,6 +310,8 @@ impl ClipSpec {
                 // Копируем текст в owned-строку.
                 text: text.to_string(),
             },
+            // Обычный текстовый клип получает отдельное назначение и минимальный стиль.
+            text_presentation: Some(TextPresentation::title()),
             // У текста потока нет: значение несущественно, поэтому ставим видео.
             stream: MediaKind::Video,
             // Диапазон уже проверен типом.
@@ -308,6 +319,46 @@ impl ClipSpec {
             // У текста нет материала, поэтому точка входа нулевая.
             source_start: Time::ZERO,
             // Текст идёт с обычной скоростью.
+            speed: Speed::NORMAL,
+        }
+    }
+
+    // Описываем вручную введённый subtitle: диапазон живёт в клипе, а не в панели.
+    pub fn subtitle(name: &str, text: &str, timeline: TimeRange) -> Self {
+        Self::text_with_presentation(
+            name,
+            text,
+            timeline,
+            TextPresentation::subtitle(crate::model::creative::SubtitleOrigin::Manual),
+        )
+    }
+
+    // Описываем синтетический результат auto-caption контракта. Он не заявляет ML-обработку.
+    pub fn auto_caption_mock(name: &str, text: &str, timeline: TimeRange) -> Self {
+        Self::text_with_presentation(
+            name,
+            text,
+            timeline,
+            TextPresentation::subtitle(crate::model::creative::SubtitleOrigin::AutoCaptionMock),
+        )
+    }
+
+    // Общая сборка текста: публичные named constructors выше не дают панели подменить origin.
+    fn text_with_presentation(
+        name: &str,
+        text: &str,
+        timeline: TimeRange,
+        text_presentation: TextPresentation,
+    ) -> Self {
+        Self {
+            name: name.to_string(),
+            content: ClipContent::Text {
+                text: text.to_string(),
+            },
+            text_presentation: Some(text_presentation),
+            stream: MediaKind::Video,
+            timeline,
+            source_start: Time::ZERO,
             speed: Speed::NORMAL,
         }
     }
@@ -323,6 +374,8 @@ pub struct Clip {
     name: String,
     // На что ссылается клип: медиаисточник или собственный текст.
     content: ClipContent,
+    // Назначение и минимальный стиль text-клипа. Media не держит фиктивный текстовый стиль.
+    text_presentation: Option<TextPresentation>,
     // Поток источника, который берёт клип: кадры или звук.
     stream: MediaKind,
     // Диапазон клипа на таймлайне.
@@ -335,6 +388,8 @@ pub struct Clip {
     style: ClipStyle,
     // Анимируемые значения поверх постоянного style; время ключей всегда clip-local.
     keyframes: ClipKeyframes,
+    // Сохранённые instances эффектов и фильтров в порядке применения.
+    effects: EffectStack,
     // Связь с другими экземплярами того же материала.
     //
     // Связь — это явная метка группы, а не «сосед по дорожке»: видео и его звук лежат
@@ -355,6 +410,7 @@ impl Clip {
             name: spec.name,
             // Содержимое из описания.
             content: spec.content,
+            text_presentation: spec.text_presentation,
             // Поток источника.
             stream: spec.stream,
             // Диапазон на таймлайне из описания.
@@ -367,6 +423,8 @@ impl Clip {
             style: ClipStyle::default(),
             // Без ключей style остаётся постоянным значением нового клипа.
             keyframes: ClipKeyframes::default(),
+            // Новый клип не получает неявных эффектов.
+            effects: EffectStack::default(),
             // Новый клип ни с чем не связан: связь ставит отдельная команда.
             link: None,
         }
@@ -390,6 +448,16 @@ impl Clip {
     pub fn content(&self) -> &ClipContent {
         // Возвращаем содержимое без копирования.
         &self.content
+    }
+
+    // Отдаём текстовые свойства только текстовому клипу.
+    pub const fn text_presentation(&self) -> Option<TextPresentation> {
+        self.text_presentation
+    }
+
+    // Отдаём упорядоченный стек effects и filters только для чтения.
+    pub const fn effects(&self) -> &EffectStack {
+        &self.effects
     }
 
     // Отдаём поток источника, который берёт клип.
@@ -548,6 +616,24 @@ pub enum ClipOpError {
     LinkedTrackLocked,
     // Команда текста адресована медиаклипу, у которого нет собственного текста проекта.
     TextContentExpected,
+    // Команда эффекта адресована клипу, который не имеет visual content для этого тестового provider.
+    EffectUnsupportedForClip,
+    // В стеке этого клипа больше нет instance с указанным устойчивым идентификатором.
+    EffectNotFound {
+        effect: EffectId,
+    },
+    // Позиция перестановки ссылается на отсутствующий instance того же стека.
+    EffectPlacementNotFound {
+        effect: EffectId,
+    },
+    // Переход с таким устойчивым идентификатором не принадлежит проекту.
+    TransitionNotFound {
+        transition: TransitionId,
+    },
+    // Пара клипов перехода не образует конкретную соседнюю границу на одной дорожке.
+    TransitionBoundaryInvalid,
+    // Длительность перехода пуста, отрицательна или длиннее материала по обе стороны границы.
+    TransitionDurationUnavailable,
     // Keyframe-команда нарушила инвариант выбранной дорожки.
     Keyframe(KeyframeError),
 }
@@ -660,6 +746,8 @@ pub struct Project {
     tracks: Vec<Track>,
     // Маркеры линейки в порядке времени: они принадлежат проекту, а не дорожке.
     markers: Vec<Marker>,
+    // Переходы между конкретными клипами. Они не живут у дорожки и не адресуются позицией.
+    transitions: Vec<Transition>,
     // Выдача идентификаторов живёт в документе: значения не повторяются после сохранения.
     ids: IdAllocator,
 }
@@ -678,6 +766,7 @@ impl Project {
             tracks: Vec::new(),
             // Маркеров в новом документе нет.
             markers: Vec::new(),
+            transitions: Vec::new(),
             // Счётчик начинает выдачу с первого значения.
             ids: IdAllocator::default(),
         }
@@ -699,6 +788,11 @@ impl Project {
     pub fn markers(&self) -> &[Marker] {
         // Возвращаем срез маркеров без копирования.
         &self.markers
+    }
+
+    // Отдаём переходы документа: панели не могут заменить список напрямую.
+    pub fn transitions(&self) -> &[Transition] {
+        &self.transitions
     }
 
     // Находим клип по идентификатору: адресация не зависит от позиции в списках.

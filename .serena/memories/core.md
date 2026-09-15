@@ -2,7 +2,7 @@
 
 Rust/egui desktop editor whose UI is a static visual copy of CapCut desktop (not a brand clone: app name stays OpenCut).
 
-Plan and current status live in `docs/ui-readiness.md` (21-step plan, boundaries, baseline commands/warnings, known limitations, open decisions). Update it after each step. Steps 01–15 are done. Step 14 adds editor canvas transforms/crop as an egui-only preview overlay; step 15 replaces the tab/primary-clip inspector with a fresh read-only contextual selection view, capability intersection, atomic mixed edits, section-local reset and a typed text-content command. Inspector ownership and limitations are in `mem:contextual-inspector`; preview/transport boundaries and verification are in `mem:preview-transport`; canvas ownership, mapping and gesture semantics are in `mem:canvas-transforms`.
+Plan and current status live in `docs/ui-readiness.md` (21-step plan, boundaries, baseline commands/warnings, known limitations, open decisions). Update it after each step. Steps 01–17 are done. Step 14 adds editor canvas transforms/crop as an egui-only preview overlay; step 15 replaces the tab/primary-clip inspector with a fresh read-only contextual selection view, capability intersection, atomic mixed edits, section-local reset and a typed text-content command. Inspector ownership and limitations are in `mem:contextual-inspector`; preview/transport boundaries and verification are in `mem:preview-transport`; canvas ownership, mapping and gesture semantics are in `mem:canvas-transforms`.
 
 Document model details (types, invariants, per-module API): `mem:document-model`. History, gestures, savepoint and the UI action route: `mem:editor-history`. Control-layer contract and the numeric field: `mem:conventions` (section "Input control rules"). Workspace layout ownership: `mem:workspace-layout`. Timeline input, snapping, magnet, links and markers: `mem:timeline-interaction`, `mem:snapping-links-markers`. Library cards, import queue and the media drop receiver: `mem:library-media`. Media contract and mock: `mem:media-services`.
 
@@ -68,3 +68,13 @@ See `mem:document-model`, `mem:editor-history`, `mem:media-services`, `mem:libra
 - Анимируемые значения принадлежат конкретному `Clip`: `model::keyframe::{ClipKeyframes, KeyframeTrack<f32>, KeyframeParameter}`. Время всегда clip-local (`0` — начало клипа); UI-состояние выбора/drag ключа остаётся в `state::timeline` и в файл не входит.
 - Единственный evaluator — `Clip::evaluated_style_at(absolute_time)`. Его используют inspector, canvas overlay и `app::preview::preview_composition`; новых UI-реализаций hold/linear не создавать.
 - Поддержаны только `Hold`/`Linear`; параметры `PositionX`, `PositionY`, `Scale`, `Rotation`, `Opacity`, `Volume`. Кривые и отдельный ScaleY пока вне контракта.
+
+
+## Шаг 17: creative panels (2026-09-15)
+
+- Творческие данные принадлежат документу: `Clip` содержит optional `TextPresentation` и ordered `EffectStack`; `Project` владеет `Transition` на конкретной clip-boundary. Их IDs (`EffectId`, `TransitionId`) выдаёт `IdAllocator`; UI не имеет mutable-доступа к этим полям.
+- Model APIs живут в `src/model/project/creative.rs`: text-style, add/edit/enable/remove/reorder effect и add/edit/remove transition. Transition допускается только между двумя смежными clip одной дорожки, имеет ненулевую длительность не больше обоих клипов; `delete_clip` удаляет затронутые transitions; successful trim/split/move/speed очищают связи, потерявшие boundary.
+- `EditorCommand` несёт typed creative intents, controller записывает их в обычную snapshot history. `project_file` сохраняет новые defaulted поля, поэтому legacy files по-прежнему читаются. Save/Open начинает новую history как и раньше; acceptance заменяет document через Open, затем редактирует открытый effect и отменяет именно post-open правку.
+- Левые вкладки теперь ровно `Media, Audio, Text, Subtitles, Graphics, Effects, Transitions, Filters`. `library::creative` даёт отдельный typed provider catalog, capabilities и представимые Loading/Empty/Ready/Error/Unavailable; auto captions — лишь явно подписанный `AutoCaptionMock`.
+- Test tint/monochrome/vignette/crossfade — сохранённые настройки с synthetic preview, не renderer execution. Unknown kind получает explicit unavailable; UI не утверждает `Applied successfully`.
+- Проверки шага: `cargo test --all-targets` — 534 pass, `cargo check --all-targets` и `cargo fmt --check` clean; native `timeout 8s cargo run -- --fixture clips-with-gaps` запустил окно и был остановлен timeout.

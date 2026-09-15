@@ -6,9 +6,10 @@
 
 // Импортируем стиль клипа: правка свойств приходит готовым значением.
 use crate::model::clip_style::ClipStyle;
+use crate::model::creative::{EffectKind, EffectPlacement, TextStyle, TransitionKind};
 use crate::model::keyframe::{KeyframeInterpolation, KeyframeParameter};
 // Импортируем устойчивые идентификаторы: команды работают только по ним.
-use crate::model::ids::{ClipId, MarkerId, MediaId, TrackId};
+use crate::model::ids::{ClipId, EffectId, MarkerId, MediaId, TrackId, TransitionId};
 // Импортируем описание источника и политику его удаления: импорт и чистка библиотеки.
 use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec};
 // Импортируем типы документа, которые команда несёт: край клипа, описание вставки,
@@ -153,6 +154,55 @@ pub enum EditorCommand {
         clip: ClipId,
         // Новая строка текста; пустая строка — осмысленное содержимое, а не отсутствие ввода.
         text: String,
+    },
+    // Задать минимальный style текста, не смешивая его с content или ClipStyle transform.
+    SetClipTextStyle {
+        clip: ClipId,
+        style: TextStyle,
+    },
+    // Добавить typed effect/filter instance в ordered stack visual-клипа.
+    AddClipEffect {
+        clip: ClipId,
+        kind: EffectKind,
+    },
+    // Включить или выключить один сохранённый instance без потери параметров.
+    SetClipEffectEnabled {
+        clip: ClipId,
+        effect: EffectId,
+        enabled: bool,
+    },
+    // Заменить typed параметры одного instance.
+    SetClipEffectKind {
+        clip: ClipId,
+        effect: EffectId,
+        kind: EffectKind,
+    },
+    // Убрать только названный instance из стека.
+    RemoveClipEffect {
+        clip: ClipId,
+        effect: EffectId,
+    },
+    // Поменять порядок по смысловой позиции, а не по хрупкому номеру строки UI.
+    MoveClipEffect {
+        clip: ClipId,
+        effect: EffectId,
+        placement: EffectPlacement,
+    },
+    // Добавить переход на конкретную соседнюю границу двух клипов.
+    AddTransition {
+        outgoing: ClipId,
+        incoming: ClipId,
+        duration: Time,
+        kind: TransitionKind,
+    },
+    // Править длительность transition с повторной проверкой доступного материала.
+    SetTransitionDuration {
+        transition: TransitionId,
+        duration: Time,
+    },
+    // Снять переход по устойчивому ID.
+    RemoveTransition {
+        transition: TransitionId,
     },
     // Задать состояние дорожки: видимость, блокировку или звук.
     SetTrackState {

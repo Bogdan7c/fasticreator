@@ -4,7 +4,7 @@
 Он фиксирует завершённый шаг, текущие границы модулей, фактические результаты проверок и открытые ограничения.
 
 Дата последнего обновления: 2026-09-15.
-Ревизия на момент записи: `f590a4f` плюс незакоммиченное рабочее дерево шага 16.
+Ревизия на момент записи: `f590a4f` плюс незакоммиченное рабочее дерево шагов 16–17.
 
 Окружение проверок:
 
@@ -45,8 +45,9 @@
 | Шаг 14 «Трансформации на холсте» | Завершён: `ViewportTransform` даёт общий project↔viewport mapping после aspect/fit/zoom; поверх preview texture рисуется clipped editor-overlay с synthetic transform probe, move/scale/rotate и отдельным crop mode; document style меняется только `EditorAction`/`EditorCommand` transaction, crop не трогает timeline range; locked, hidden, audio, multiple-selected и неактивные на playhead объекты не получают handles (раздел 5.18, 23) |
 | Шаг 15 «Контекстный инспектор настоящих свойств» | Завершён: `InspectorSelection` строит read-only capability/mixed view из `Project` и selection; секции не показывают аудио видеосвойства, multi-edit собирается в атомарный `Group`, text имеет отдельную content-команду, reset секций изолирован, а требующие renderer advanced options честно unavailable (разделы 5.19, 24) |
 | Шаг 16 «Минимальная система keyframes» | Завершён: `ClipKeyframes` хранит независимые clip-local typed tracks `PositionX/Y`, `Scale`, `Rotation`, `Opacity`, `Volume`; `Clip::evaluated_style_at` — единственный hold/linear evaluator для inspector, canvas и preview snapshot. Inspector даёт outline/filled/current diamond и create/update/delete, timeline — раскрываемые lanes, selection, move и previous/next; split/trim/speed имеют детерминированную политику (разделы 5.20, 25) |
-| Следующий шаг | 17 «Панели текста, субтитров, эффектов и переходов» |
-| Сборка | `cargo check --all-targets` — без предупреждений; `cargo test --all-targets` — 523 теста проходят; `cargo fmt --check` — без отклонений. `cargo clippy --all-targets` показывает один прежний warning в неизменённом `state/ui_state.rs` |
+| Шаг 17 «Панели текста, субтитров, эффектов и переходов» | Завершён: восемь отдельных provider-каталогов, типизированные текстовые presentation, effect/filter stacks и boundary-переходы; все изменения проходят controller/history/file, а synthetic/unavailable renderer-state показан явно (разделы 5.21, 26) |
+| Следующий шаг | 18 — определяется следующей задачей |
+| Сборка | `cargo check --all-targets` — без предупреждений; `cargo test --all-targets` — 534 теста проходят; `cargo fmt --check` — без отклонений. `cargo clippy --all-targets` показывает только прежний warning в неизменённом `state/ui_state.rs` |
 | Приложение | Нативный smoke: `timeout 8s cargo run -- --fixture clips-with-gaps` запустил окно с этой сборкой и был намеренно остановлен через 8 s. Provider пока только mock, поэтому реальный decode/composite не проверен |
 | Документ проекта | Один владелец: `editor::EditorController`; интерфейс получает `document()` только на чтение и отправляет `EditorAction` |
 | История правок | `editor::history::History`: снимки состояний документа, курсор Undo/Redo, граница 64 записи |
@@ -1048,7 +1049,38 @@ left-trim делает наблюдаемое значение новым `0`, r
 add/delete; drag ромба рукой в Wayland-окне не выполнялся. Preview по-прежнему mock, поэтому
 проверен единый transform snapshot, а не реальный GPU compositor/export.
 
+### 5.21 Тесты приёмки шага 17
+
+Шаг вводит не «витрину» эффектов, а сохраняемую творческую часть документа. `Clip` владеет
+`TextPresentation` и упорядоченным `EffectStack`; `Project` владеет `Transition` и проверяет
+конкретную смежную границу двух клипов. UI знает только `LibraryAction`, а controller применяет
+typed `EditorCommand`, поэтому настройки участвуют в обычной истории и файловом round-trip.
+
+| Критерий приёмки | Тест |
+| --- | --- |
+| Восемь вкладок имеют разные typed provider-каталоги, а loading/empty/ready/error/unavailable остаются представимыми без подмены одной demo-карточкой | `library::creative::tests::{creative_tabs_have_distinct_entries_and_explicit_statuses, error_loading_and_unavailable_statuses_remain_representable}` |
+| Реальное нажатие `Manual title` и явно синтетического `Auto captions` создаёт разные данные документа, а не две подписи одного placeholder | `app::creative_tests::text_and_mock_subtitle_catalog_entries_create_distinct_document_data` |
+| Тестовый эффект добавляется через настоящую левую панель в сохранённый stack и UI не сообщает фиктивный успех renderer-а | `app::creative_tests::effect_catalog_click_reaches_the_saved_instance_not_a_fake_applied_notice` |
+| Instance effect сохраняет ID и порядок при edit/enable/reorder, неизвестный kind не притворяется поддержанным | `model::creative::tests::{moving_an_effect_keeps_its_identity_and_all_other_instances, unknown_effect_is_explicitly_unavailable_instead_of_claiming_rendering}`; `model::project::creative::tests::effect_edit_keeps_text_and_timing_while_instance_id_stays_stable` |
+| Manual subtitle и test tint проходят Add → Edit → Save → Open → Undo | `project_file::tests::round_trip::subtitle_and_test_effect_add_edit_save_open_and_undo` |
+| Transition привязан к реальной соседней границе, не принимает длительность без материала и удаляется при delete/trim/split/move, когда граница перестаёт существовать | `model::project::creative::tests::{deleting_a_boundary_clip_removes_its_transition_and_long_duration_is_refused, geometry_edit_removes_a_transition_that_stops_being_a_boundary, split_and_move_also_remove_invalid_transition_boundaries}` |
+
+В этой версии test tint, monochrome, vignette и crossfade — **сохранённые настройки с synthetic
+preview, а не применённые эффекты**. Для неизвестного provider/kind документ сохраняет явное
+`Unavailable`; ни одна панель не пишет `Applied successfully`, пока renderer не получит отдельный
+контракт и реализацию. Автосубтитры — только `AutoCaptionMock` с заметной маркировкой и текстом,
+который нужно отредактировать перед экспортом; ML-задачи и библиотека сторонних эффектов не
+добавлялись.
+
 ## 6. Ограничения: что закрыто и что осталось
+
+Закрыто на шаге 17:
+
+| # | Было | Чем закрыто |
+| --- | --- | --- |
+| 61 | Вкладки creative-ресурсов могли быть одинаковыми демонстрационными карточками без понятного состояния provider | `library::creative::CreativeCatalog` задаёт отдельные типизированные entries, capabilities и все пять статусов для Media, Audio, Text, Subtitles, Graphics, Effects, Transitions и Filters |
+| 62 | Текст, субтитры, effects и transitions не имели отдельной документной модели и не могли надёжно пережить файл или Undo | `TextPresentation`, `EffectStack` и `Transition` владеют данными на правильном уровне; controller/history и `project_file` сохраняют IDs, порядок, параметры и duration |
+| 63 | Переход мог остаться ссылкой на отсутствующий или уже не смежный clip | `Project::delete_clip` очищает затронутые transitions; успешные trim/split/move/speed очищают потерявшие boundary связи, а restore и model boundary проверяют existence, одну дорожку, смежность и доступную длительность |
 
 Закрыто на шаге 16:
 
@@ -1069,7 +1101,7 @@ add/delete; drag ромба рукой в Wayland-окне не выполнял
 
 | # | Ограничение | Доказательство | Следующий владелец |
 | --- | --- | --- | --- |
-| 58 | Basic correction хранится в документе, но mock preview её не композитит; advanced effects не имеют executor | Inspector прямо сообщает это и не даёт рабочих на вид toggle; минимальные keyframes ограничены §5.20 и не притворяются поддержкой сложных кривых или эффектов | Реальный compositor/render contract, не UI |
+| 58 | Basic correction, test effects/filters и transition settings хранятся в документе, но mock preview их не композитит | Панели честно различают сохранённую настройку, synthetic preview и unavailable renderer; сложные эффекты и библиотека сторонних ресурсов не заявлены | Реальный compositor/render contract, не UI |
 
 Закрыто на шаге 14:
 
@@ -2471,3 +2503,16 @@ fastiplayer не собирался в этой задаче: таблица —
 | `src/ui/timeline/{mod,keyframes,toolbar}.rs`, `src/timeline/layout.rs`, `src/state/timeline.rs`, `src/widgets/timeline_icons.rs` | Раскрываемые lanes, выбор и безопасное перемещение ромбов, previous/next, keyframe drag lifecycle и отдельная высота panel sections. |
 | `src/app/preview.rs`, `src/ui/preview/{canvas,transform_commands}.rs` | Preview composition и overlay берут один evaluated style; canvas update существующей анимируемой transform-дорожки пишет keyframe в playhead и не затирает базовую константу. |
 | `src/{app/inspector_tests.rs,app/overlay_tests.rs,editor/tests/history.rs,model/project/tests.rs,project_file/tests/{round_trip,validation}.rs}` | Сквозная и model/file/history приёмка создания/удаления, visual evaluator, canvas route, undo/изоляции клипов, split/trim/speed и повреждённых файлов. |
+
+## 26. Изменения шага 17 по файлам
+
+| Файл | Изменение |
+| --- | --- |
+| `src/model/{creative,ids}.rs`, `src/model/project/{mod,creative,editing,restore}.rs` | Типизированные text/subtitle presentation, устойчивые effect instances и stack, transition на clip-boundary; model validation и очистка переходов при удалении клипа. |
+| `src/editor/{command,controller,outcome}.rs` | Явные команды для style текста, add/edit/enable/remove/reorder effect и add/edit/remove transition, проходящие через обычную history. |
+| `src/project_file/{schema,read,write}.rs` | Backward-compatible JSON-поля текста, effects и transitions с восстановлением ID, порядка и typed параметров. |
+| `src/library/{tab,creative}.rs`, `src/ui/left_library/{mod,actions,creative}.rs`, `src/widgets/icons.rs` | Восемь отдельных вкладок и provider contracts; честные состояния/возможности, ручной text/subtitle, synthetic auto-caption mock, typed test effects/filters/transitions. |
+| `src/ui/inspector/{sections,selection_view,creative}.rs` | Редактирование минимального text-style и упорядоченного effect stack с явной отметкой synthetic/unavailable renderer. |
+| `src/app/{mod,creative_actions,creative_tests}.rs` | Тонкая маршрутизация действий в controller и headless UI-приёмка настоящих кнопок каталога. |
+| `src/project_file/tests/round_trip.rs`, `src/model/creative.rs`, `src/model/project/creative.rs`, `src/library/creative.rs` | Persist/undo, model и provider-тесты для текста, субтитров, effect IDs/порядка, unknown kinds и удаления transition. |
+| `docs/ui-readiness.md` | Статус шага 17, приёмка §5.21, ограничения и этот file-change ledger. |

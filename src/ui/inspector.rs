@@ -5,6 +5,8 @@
 //! действия исполняет `EditorApp` через `EditorController`.
 
 mod sections;
+// Сохранённые text style и effect stack имеют отдельные controls и не раздувают sections.rs.
+mod creative;
 mod selection_view;
 
 use eframe::egui::Ui;

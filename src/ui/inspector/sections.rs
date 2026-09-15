@@ -22,6 +22,7 @@ use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberValue};
 
+use super::creative;
 use super::selection_view::{InspectorSelection, PropertyValue, TRACK_LOCKED_REASON};
 
 /// Границы постоянной скорости: вне них монтажная модель не принимает значение.
@@ -198,6 +199,10 @@ pub(crate) fn show(
         }
         if capabilities.text {
             show_text(ui, config, selection, availability, &mut commands);
+            creative::show_text_style(ui, config, selection, availability, &mut commands);
+        }
+        if capabilities.visual {
+            creative::show_effect_stack(ui, config, selection, availability, &mut commands);
         }
         // Скорость принадлежит самому `Clip`, а не visual/audio style, поэтому доступна всем
         // однородным и смешанным наборам клипов.

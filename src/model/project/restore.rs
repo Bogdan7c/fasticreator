@@ -10,11 +10,14 @@ use std::collections::{HashMap, HashSet};
 
 // Импортируем стиль клипа: описание приносит его целиком.
 use crate::model::clip_style::ClipStyle;
+use crate::model::creative::{EffectStack, TextPresentation, Transition, TransitionKind};
 use crate::model::keyframe::ClipKeyframes;
 // Импортируем причину отказа модели: сюда приходят отказы источников.
 use crate::model::error::ModelError;
 // Импортируем виды идентификаторов: причина отказа обязана называть вид объекта.
-use crate::model::ids::{ClipId, IdAllocator, IdKind, LinkGroupId, MarkerId, MediaId, TrackId};
+use crate::model::ids::{
+    ClipId, IdAllocator, IdKind, LinkGroupId, MarkerId, MediaId, TrackId, TransitionId,
+};
 // Импортируем маркер линейки: он принадлежит документу, а не дорожке.
 use crate::model::marker::{Marker, MarkerOpError, normalize_marker_name};
 // Импортируем источник и его реестр: уникальность источников держит реестр.
@@ -57,6 +60,8 @@ pub struct ClipRestore {
     pub name: String,
     // Содержимое: ссылка на источник или собственный текст проекта.
     pub content: ClipContent,
+    // Text presentation из файла; legacy text без поля получает default при сборке Project.
+    pub text_presentation: Option<TextPresentation>,
     // Поток источника, который берёт клип.
     //
     // Записан только в файле нового вида: у файла прежнего вида его выводит вид источника.
@@ -71,6 +76,8 @@ pub struct ClipRestore {
     pub style: ClipStyle,
     // Проверенные keyframe-дорожки клипа.
     pub keyframes: ClipKeyframes,
+    // Effects/filters уже разобраны файловым слоем и сохраняют порядок instances.
+    pub effects: EffectStack,
     // Метка связи с другими экземплярами того же материала.
     pub link: Option<LinkGroupId>,
 }
@@ -116,6 +123,18 @@ pub struct ProjectRestore {
     pub tracks: Vec<TrackRestore>,
     // Маркеры линейки.
     pub markers: Vec<MarkerRestore>,
+    // Переходы с конкретными IDs boundary-клипов.
+    pub transitions: Vec<TransitionRestore>,
+}
+
+/// Описание transition из файла до проверки существования boundary внутри Project.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TransitionRestore {
+    pub id: TransitionId,
+    pub outgoing: ClipId,
+    pub incoming: ClipId,
+    pub duration: Time,
+    pub kind: TransitionKind,
 }
 
 // Причины отказа при сборке документа из описания.
@@ -218,6 +237,8 @@ impl Project {
             tracks,
             // Маркеров пока нет: они добавляются последними.
             markers: Vec::new(),
+            // Переходы добавляются после клипов: тогда boundary проверяется по собранному документу.
+            transitions: Vec::new(),
             // Счётчик поставим последним, когда будут известны все занятые номера.
             ids: IdAllocator::default(),
         };
@@ -229,6 +250,10 @@ impl Project {
             for clip in track.clips {
                 // Номер клипа обязан быть свободным и ненулевым.
                 claim_id(IdKind::Clip, clip.id.value(), &mut used_ids)?;
+                // Effect instance имеет свой stable ID и не может совпасть ни с клипом, ни с другим effect.
+                for effect in clip.effects.instances() {
+                    claim_id(IdKind::Effect, effect.id().value(), &mut used_ids)?;
+                }
                 // Метка связи занимает номер в том же пространстве: иначе новая группа
                 // могла бы получить номер прежней и склеить несвязанные клипы.
                 if let Some(group) = clip.link {
@@ -267,6 +292,13 @@ impl Project {
                         ClipContent::Text { .. } => MediaKind::Video,
                     },
                 };
+                let text_presentation = match &clip.content {
+                    ClipContent::Text { .. } => Some(
+                        clip.text_presentation
+                            .unwrap_or_else(TextPresentation::title),
+                    ),
+                    ClipContent::Media(_) => None,
+                };
                 // Собираем клип из описания.
                 let built = Clip {
                     // Идентификатор остаётся тем, что был записан в файле.
@@ -275,6 +307,9 @@ impl Project {
                     name: clip.name,
                     // Содержимое: ссылка на источник или собственный текст.
                     content: clip.content,
+                    // Старый text-клип не имел отдельного presentation: читаем его как title
+                    // с default style, но media никогда не получает фиктивные text properties.
+                    text_presentation,
                     // Поток источника: записанный или выведенный из вида источника.
                     stream,
                     // Диапазон на таймлайне проверен при построении интервала.
@@ -287,6 +322,8 @@ impl Project {
                     style: clip.style,
                     // Ключи были проверены файловым слоем до сборки документа.
                     keyframes: clip.keyframes,
+                    // Файловый слой сохранил порядок instances; модель не пересортировывает stack.
+                    effects: clip.effects,
                     // Метка связи с другими экземплярами того же материала.
                     link: clip.link,
                 };
@@ -317,6 +354,24 @@ impl Project {
                 // а файл читается таким, каким был записан.
                 project.tracks[index].insert_clip(built);
             }
+        }
+        // Переход строится только после всех клипов: boundary проверяет их реальное соседство.
+        for transition in parts.transitions {
+            claim_id(IdKind::Transition, transition.id.value(), &mut used_ids)?;
+            project
+                .validate_transition_for_restore(
+                    transition.outgoing,
+                    transition.incoming,
+                    transition.duration,
+                )
+                .map_err(RestoreError::ClipRejected)?;
+            project.transitions.push(Transition::new(
+                transition.id,
+                transition.outgoing,
+                transition.incoming,
+                transition.duration,
+                transition.kind,
+            ));
         }
         // Разбираем маркеры: они стоят в порядке времени и не делят один кадр проекта.
         for marker in parts.markers {
@@ -439,6 +494,8 @@ mod tests {
             name: "clip".to_string(),
             // Ссылка на источник материала.
             content: ClipContent::Media(MediaId::from_value(source)),
+            // Медиаклип не имеет text presentation.
+            text_presentation: None,
             // Клип берёт видеопоток источника.
             stream: Some(MediaKind::Video),
             // Диапазон на таймлайне: полуоткрытый интервал.
@@ -455,6 +512,8 @@ mod tests {
             style: ClipStyle::default(),
             // Тестовый клип без анимации хранит только постоянный style.
             keyframes: ClipKeyframes::default(),
+            // Тестовый клип не содержит effects.
+            effects: crate::model::creative::EffectStack::default(),
             // Клип описания ни с чем не связан.
             link: None,
         }
@@ -532,6 +591,8 @@ mod tests {
             }],
             // Маркеров нет.
             markers: Vec::new(),
+            // Переходов нет.
+            transitions: Vec::new(),
         }
     }
 

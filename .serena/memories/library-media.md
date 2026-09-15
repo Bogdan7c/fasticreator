@@ -9,7 +9,7 @@
 ## Модули `src/library/`
 
 - `mod.rs` — граница модуля и реэкспорты.
-- `tab.rs` — `LibraryTab::{Media, Audio, Text, Stickers, Effects, Transitions, Captions, Filters, Adjustment}` с `ALL` (массив), `label()`, `shows_sources()` (только Media и Audio), `accepts(kind)` (Media — любой материал проекта, Audio — только звук); `LibrarySection::{Local, Import, Spaces, Library}` с `ALL`.
+- `tab.rs` — `LibraryTab::{Media, Audio, Text, Subtitles, Graphics, Effects, Transitions, Filters}` с `ALL` (массив), `label()`, `shows_sources()` (только Media и Audio), `accepts(kind)` (Media — любой материал проекта, Audio — только звук); `LibrarySection::{Local, Import, Spaces, Library}` с `ALL`. `creative.rs` — отдельные typed provider-каталоги для всех восьми вкладок, capabilities и `ProviderStatus::{Loading, Empty, Ready, Error, Unavailable}`.
 - `card.rs` — `CardKey`, `CardState::{Queued, Probing, Ready, Offline, Failed{reason}}` (`is_usable()`), `CardEntry` (факты: key, name, kind, duration, state), `collect_cards(document, imports, tab, query, unresolved, out: &mut Vec<CardKey>)` (отбирает и **сортирует адреса**), `resolve_card(key, document, imports, unresolved) -> Option<CardEntry>`, `compare_names` (без учёта регистра и без копий).
 - `import.rs` — `ImportId`, `ImportStatus::{Queued, Probing{request}, Failed{reason}}`, `ImportJob` (`id`, `name`, `is_queued`, `is_probing`, `failure`, `request`), `ImportQueue`: `enqueue` (повтор и уже известный файл вторую строку не создают), `jobs`, `get`, `find_by_request`, `has_work` (**только Queued/Probing — отказ не крутит перерисовку**), `take_queued(limit, out)` (ничего не помечает), `mark_probing`, `mark_failed`, `retry` (только Failed), `requeue_after_probe` (только Probing; для отказавшей команды после удачного разбора), `remove`, `clear`.
 - `query.rs` — `CardFilter::{All, Video, Audio}` (`ALL`, `label`, `accepts`), `CardSort::{Added, Name, Duration}` (`ALL`, `label`), `CardView::{Grid, List}` (`toggled`), `LibraryQuery { search, filter, sort, view }` с `is_searching`, `accepts_kind`, `matches_name` (подстрока без учёта регистра, без выделения памяти), `compare(left, right)` (при равных ключах порядок задаёт адрес карточки — список не «дышит»).
@@ -31,7 +31,7 @@
 
 ## Пустые состояния (разные!)
 
-- вкладка без содержимого (эффекты, переходы, фильтры, настройка) — `LIBRARY_TAB_EMPTY`;
+- состояние creative provider (`Loading`, `Empty`, `Ready`, `Error`, `Unavailable`) — отдельный contract каждого каталога и не маскируется под список карточек;
 - пустая библиотека — `LIBRARY_EMPTY`;
 - пустой результат поиска или фильтра — `LIBRARY_NO_RESULTS`.
 
@@ -76,3 +76,10 @@
 - `ui::left_library::{LibraryVisual, LibraryVisuals}` — narrow boundary между app cache и UI. `CardRow` получает borrowed visual; `cards.rs` рисует настоящие texture mesh/waveform peaks. Import card без `MediaId` не показывает ложный loading.
 - Frame/waveform/terminal event принимается только pending owner. Late event удалённого source вызывает `discard_request`, не `unavailable`; это сохраняет retry после Undo. Для живого source `Failed`/`Cancelled` остаются честным unavailable marker.
 - Приёмка: `app::media_tests::{library_media_results_arrive_while_preview_is_idle, portrait_source_reaches_library_as_a_portrait_thumbnail, undo_restored_source_retries_thumbnail_after_absent_response, undo_restored_source_retries_thumbnail_after_absent_failure}`; import сохраняет report geometry в `app::library_tests::import_through_the_dialog_turns_a_file_into_a_source`; persistence — `project_file::tests::round_trip::source_frame_geometry_survives_round_trip`; fitting helper — `ui::left_library::cards::tests::portrait_thumbnail_is_letterboxed_without_stretching`.
+
+
+## Creative library (шаг 17)
+
+- `ui/left_library/creative.rs` рисует provider header/capabilities и возвращает typed `LibraryAction`; оно не меняет `Project`. Media/Audio затем используют существующие project-source cards, остальные вкладки имеют свои entries, а Graphics честно Empty.
+- Manual title/subtitle создают document clips через `app/creative_actions.rs`; Auto captions — только маркированный mock. Test effects/filters можно добавить лишь на выбранный visual clip, transition — лишь на выбранную допустимую boundary пары; выбранный transition получает duration/remove controls.
+- Не использовать закрытые CapCut resources и не повторно называть один набор demo cards под разными вкладками. `EffectRenderSupport` обязан быть показан: saved synthetic preview не равен renderer-applied.

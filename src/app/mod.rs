@@ -58,6 +58,8 @@ mod save_worker;
 mod layout;
 // Подмодуль потока импорта: от выбранного файла до источника документа.
 mod import_flow;
+// Маршрут creative provider actions к controller без разрастания центрального app-модуля.
+mod creative_actions;
 // Подмодуль app-owned preview pipeline: snapshot документа, transport и gate свежих кадров.
 mod preview;
 
@@ -920,6 +922,30 @@ impl EditorApp {
                     // Выделение библиотеки проверяется: строка могла быть выбрана.
                     self.resync_library_selection();
                 }
+                // Три текстовых provider entries создают разные document-owned виды текста.
+                LibraryAction::CreateManualText => self.create_manual_text(),
+                LibraryAction::CreateManualSubtitle => self.create_manual_subtitle(),
+                LibraryAction::CreateAutoCaptionMock => self.create_auto_caption_mock(),
+                // Effect provider передаёт typed params; target и lock повторно проверяет модель.
+                LibraryAction::AddClipEffect { kind } => self.add_selected_clip_effect(kind),
+                // Transition provider не угадывает boundary: Project выводит его по selected IDs.
+                LibraryAction::AddTransition { kind } => {
+                    self.add_selected_boundary_transition(kind)
+                }
+                LibraryAction::SetTransitionDuration {
+                    transition,
+                    duration,
+                } => self.apply_actions(vec![EditorAction::Command(
+                    EditorCommand::SetTransitionDuration {
+                        transition,
+                        duration,
+                    },
+                )]),
+                LibraryAction::RemoveTransition { transition } => {
+                    self.apply_actions(vec![EditorAction::Command(
+                        EditorCommand::RemoveTransition { transition },
+                    )])
+                }
             }
         }
     }
@@ -1303,3 +1329,6 @@ mod marker_tests;
 // Библиотека и импорт шага 12: файлы становятся источниками через разбор.
 #[cfg(test)]
 mod library_tests;
+// Сквозные creative-panel clicks: catalog → app action → controller document.
+#[cfg(test)]
+mod creative_tests;

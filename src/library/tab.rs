@@ -14,20 +14,18 @@ pub enum LibraryTab {
     Media,
     // Музыка и звуки.
     Audio,
-    // Заголовки и субтитры.
+    // Ручной текст.
     Text,
-    // Наклейки-фигурки без брендов.
-    Stickers,
+    // Стикеры и графика без чужих закрытых ресурсов.
+    Graphics,
     // Видеоэффекты-пресеты.
     Effects,
     // Переходы между клипами.
     Transitions,
-    // Подписи и субтитры.
-    Captions,
+    // Ручные и synthetic auto subtitles.
+    Subtitles,
     // Цветовые фильтры.
     Filters,
-    // Тонкая настройка изображения.
-    Adjustment,
 }
 
 // Реализация списка всех вкладок для верхней полосы.
@@ -35,25 +33,23 @@ impl LibraryTab {
     // Все вкладки в порядке слева направо: массив, а не вектор.
     //
     // Так список не выделяет память каждый кадр: полоса вкладок обходит его по ссылке.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 8] = [
         // Видео и картинки.
         Self::Media,
         // Музыка и звуки.
         Self::Audio,
-        // Заголовки и субтитры.
+        // Ручной текст.
         Self::Text,
-        // Наклейки.
-        Self::Stickers,
+        // Подписи.
+        Self::Subtitles,
+        // Наклейки и графика.
+        Self::Graphics,
         // Эффекты.
         Self::Effects,
         // Переходы.
         Self::Transitions,
-        // Подписи.
-        Self::Captions,
         // Фильтры.
         Self::Filters,
-        // Настройка изображения.
-        Self::Adjustment,
     ];
 
     // Подпись вкладки для кнопки верхней полосы.
@@ -67,17 +63,15 @@ impl LibraryTab {
             // Подпись для текста.
             Self::Text => "Text",
             // Подпись для наклеек.
-            Self::Stickers => "Stickers",
+            Self::Graphics => "Graphics",
             // Подпись для эффектов.
             Self::Effects => "Effects",
             // Подпись для переходов.
             Self::Transitions => "Transitions",
             // Подпись для подписей.
-            Self::Captions => "Captions",
+            Self::Subtitles => "Subtitles",
             // Подпись для фильтров.
             Self::Filters => "Filters",
-            // Подпись для настройки.
-            Self::Adjustment => "Adjustment",
         }
     }
 

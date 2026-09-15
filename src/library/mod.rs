@@ -16,6 +16,8 @@
 
 // Подмодуль карточек: адрес, состояние и сборка списка.
 pub(crate) mod card;
+// Открытый словарь typed creative providers без UI и без сторонних каталогов.
+pub(crate) mod creative;
 // Подмодуль переноса карточки на таймлайн.
 pub(crate) mod drag;
 // Подмодуль очереди импорта: файлы, которые ещё не стали источниками.
@@ -30,6 +32,10 @@ mod tests;
 
 // Отдаём наружу адрес и состояние карточки: ими пользуются панель и состояние интерфейса.
 pub use card::{CardEntry, CardKey, CardState, collect_cards, resolve_card};
+pub use creative::{
+    CreativeEntry, DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION, ProviderCapabilities,
+    ProviderStatus, catalog,
+};
 // Отдаём наружу то, что переносят из библиотеки на таймлайн.
 pub use drag::DraggedMedia;
 // Отдаём наружу очередь импорта и её строку.

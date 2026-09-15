@@ -4,7 +4,7 @@
 //! что сделать с выделением, а будущая история правок поймёт, что менять при отмене.
 
 // Импортируем устойчивые идентификаторы: описание называет объекты, которых коснулось изменение.
-use crate::model::ids::{ClipId, LinkGroupId, MarkerId, MediaId, TrackId};
+use crate::model::ids::{ClipId, LinkGroupId, MarkerId, MediaId, TrackId, TransitionId};
 // Импортируем край клипа: обрезка описывает, какой край сдвинулся.
 use crate::model::project::ClipEdge;
 
@@ -91,6 +91,26 @@ pub enum DocumentChange {
     ClipTextChanged {
         // Идентификатор клипа.
         clip: ClipId,
+    },
+    // Изменился минимальный style текста, но content/range/transform не были затронуты.
+    ClipTextStyleChanged {
+        clip: ClipId,
+    },
+    // Изменился ordered stack effects/filters одного клипа.
+    ClipEffectsChanged {
+        clip: ClipId,
+    },
+    // На конкретной границе появился transition.
+    TransitionAdded {
+        transition: TransitionId,
+    },
+    // Изменилась длительность перехода.
+    TransitionChanged {
+        transition: TransitionId,
+    },
+    // Переход удалён явно или вследствие удаления одного boundary-клипа.
+    TransitionRemoved {
+        transition: TransitionId,
     },
     // Изменилось состояние дорожки.
     TrackStateChanged {

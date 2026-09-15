@@ -102,6 +102,17 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::LinkedTrackLocked => "Unlock the linked track before editing the pair.",
         // Текст можно менять только у текстового клипа, не превращая медиа в другой тип.
         ClipOpError::TextContentExpected => "Only a text clip has editable text.",
+        // Audio и другие неподдерживаемые targets не получают ложный статус применения effect.
+        ClipOpError::EffectUnsupportedForClip => "This clip cannot use the selected visual effect.",
+        ClipOpError::EffectNotFound { .. } => "That effect instance no longer exists.",
+        ClipOpError::EffectPlacementNotFound { .. } => "The effect order target no longer exists.",
+        ClipOpError::TransitionNotFound { .. } => "That transition no longer exists.",
+        ClipOpError::TransitionBoundaryInvalid => {
+            "A transition needs two adjacent clips on the same track."
+        }
+        ClipOpError::TransitionDurationUnavailable => {
+            "The selected clips do not have enough material for that transition duration."
+        }
         ClipOpError::Keyframe(_) => "The keyframe position is unavailable or already occupied.",
     }
 }
@@ -178,11 +189,6 @@ pub const LIBRARY_IMPORT_LABEL: &str = "Import";
 // Подпись кнопки вида списка: она же доступное имя.
 pub const LIBRARY_VIEW_LABEL: &str = "Grid or list";
 
-// Пустое состояние вкладки без содержимого.
-//
-// Эффекты, переходы, фильтры и настройка приходят вместе со своими панелями (шаг 17).
-// Показывать в них файлы проекта нельзя: файл не является пресетом эффекта.
-pub const LIBRARY_TAB_EMPTY: &str = "This tab gets its own content with the effect panels (soon)";
 // Пустая библиотека: в проект ещё ничего не ввезли.
 pub const LIBRARY_EMPTY: &str = "No media in this project yet. Use Import to add files.";
 // Пустой результат поиска или фильтра: это не то же самое, что пустая библиотека.

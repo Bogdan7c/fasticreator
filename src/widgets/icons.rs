@@ -25,7 +25,6 @@ pub enum IconKind {
     Transitions,
     Captions,
     Filters,
-    Adjustment,
     Search,
     Plus,
     Grid,
@@ -80,14 +79,13 @@ impl IconKind {
             // Текст рисуем буквой.
             LibraryTab::Text => Self::Text,
             // Наклейки рисуем улыбкой.
-            LibraryTab::Stickers => Self::Stickers,
+            LibraryTab::Graphics => Self::Stickers,
             // Эффекты рисуем искрой.
             LibraryTab::Effects => Self::Effects,
             LibraryTab::Transitions => Self::Transitions,
-            LibraryTab::Captions => Self::Captions,
+            LibraryTab::Subtitles => Self::Captions,
             LibraryTab::Filters => Self::Filters,
             // Настройку рисуем ползунками.
-            LibraryTab::Adjustment => Self::Adjustment,
         }
     }
 }
@@ -311,25 +309,6 @@ pub fn draw_icon(
                 Pos2::new(center.x + 5.0, center.y + 2.5),
                 stroke,
             );
-        }
-        // Три ползунка для настройки.
-        IconKind::Adjustment => {
-            // Рисуем три горизонтальные линии ползунков.
-            for step in -1i32..=1 {
-                // Считаем вертикаль линии.
-                let y = center.y + (step as f32) * 5.0;
-                // Рисуем линию ползунка.
-                stroke_segment(
-                    painter,
-                    Pos2::new(area.left() + 1.0, y),
-                    Pos2::new(area.right() - 1.0, y),
-                    stroke,
-                );
-                // Считаем горизонталь ручки: чередуем стороны.
-                let x = center.x + (step as f32) * 3.0;
-                // Рисуем круглую ручку ползунка.
-                painter.circle_filled(Pos2::new(x, y), 2.2, color);
-            }
         }
         IconKind::Captions => {
             painter.rect_stroke(

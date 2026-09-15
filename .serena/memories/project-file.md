@@ -37,3 +37,10 @@
 
 - `ClipFile.keyframes` — defaulted legacy-compatible block с tracks `position_x/y`, `scale`, `rotation`, `opacity`, `volume`; track хранит exact `at_ticks`, f32 value и `linear|hold`.
 - Reader validates negative/duplicate/non-finite/outside-clip keys before document construction; writer round-trips all tracks. Формат остаётся version 1, поскольку отсутствие блока однозначно означает пустые tracks/постоянный style.
+
+
+## Project-file creative data (шаг 17)
+
+- Формат остаётся version 1: новые optional/defaulted поля однозначны для legacy документов. `ProjectFile.transitions: Vec<TransitionFile>` и `ClipFile.effects: Vec<EffectFile>` имеют `#[serde(default)]`; `ClipFile.text_presentation: Option<TextPresentationFile>` также optional/defaulted и не пишется у media clip.
+- Schema хранит tagged typed kinds: text title/subtitle+origin, text style/color/alignment, test tint/monochrome/vignette или unknown effect, test crossfade или unknown transition. Writer сохраняет stable IDs, order, enabled, parameters и duration ticks; reader собирает `EffectStack`/`TransitionRestore`, а `Project::restore` повторно проверяет всё, что зависит от документа.
+- Acceptance: `project_file::tests::round_trip::subtitle_and_test_effect_add_edit_save_open_and_undo`; schema key contract включает `project.transitions`. Отсутствие новых полей не меняет semantics старых text/media clip.

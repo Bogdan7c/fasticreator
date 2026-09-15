@@ -6,6 +6,7 @@
 
 use crate::editor::EditorCommand;
 use crate::model::clip_style::ClipStyle;
+use crate::model::creative::TextStyle;
 use crate::model::ids::ClipId;
 use crate::model::media::MediaKind;
 use crate::model::project::{Clip, ClipContent, Project, Speed};
@@ -174,6 +175,15 @@ impl<'project> InspectorSelection<'project> {
         )
     }
 
+    /// Минимальный style текста. Mixed не переносит style последнего выделенного клипа.
+    pub(crate) fn text_style_value(&self) -> PropertyValue<TextStyle> {
+        common_value(
+            self.items
+                .iter()
+                .filter_map(|item| item.clip.text_presentation().map(|value| value.style())),
+        )
+    }
+
     /// Собрать команду, меняющую ровно названную часть стиля у каждого выбранного клипа.
     ///
     /// Замена идёт через полную `ClipStyle` потому, что это текущая граница модели, но closure
@@ -223,6 +233,23 @@ impl<'project> InspectorSelection<'project> {
             .map(|item| EditorCommand::SetClipText {
                 clip: item.id,
                 text: text.clone(),
+            })
+            .collect();
+        pack_commands(parts)
+    }
+
+    /// Собрать typed style-команду для text selection; content, timeline и transform не меняются.
+    pub(crate) fn set_text_style(&self, style: TextStyle) -> Option<EditorCommand> {
+        if !self.capabilities.text {
+            return None;
+        }
+        let parts = self
+            .items
+            .iter()
+            .filter(|item| item.clip.text_presentation().map(|value| value.style()) != Some(style))
+            .map(|item| EditorCommand::SetClipTextStyle {
+                clip: item.id,
+                style,
             })
             .collect();
         pack_commands(parts)
