@@ -148,6 +148,19 @@ impl MediaSource {
         Ok(self)
     }
 
+    // Перепривязываем источник к выбранному файлу, не меняя его ID, потоки или монтаж.
+    // Доступность пути проверяет SaveFlow: модель хранит именно документный факт привязки.
+    pub(crate) fn relink_asset_path(&mut self, path: &str) -> Result<bool, ModelError> {
+        if path.trim().is_empty() {
+            return Err(ModelError::EmptyAssetPath);
+        }
+        if self.asset_path.as_deref() == Some(path) {
+            return Ok(false);
+        }
+        self.asset_path = Some(path.to_owned());
+        Ok(true)
+    }
+
     // Записываем подтверждённую геометрию видеопотока.
     pub fn with_frame_size(mut self, frame_size: FrameSize) -> Result<Self, ModelError> {
         // Звуковой источник не может владеть размером видеокадра.
@@ -308,6 +321,8 @@ pub enum MediaOpError {
     SourceNotFound,
     // На источник ссылаются клипы: политика удаления запретила его убирать.
     SourceInUse,
+    // Новый путь пуст: источник оставлен без изменений.
+    EmptyAssetPath,
 }
 
 // Политика удаления источника из библиотеки.
@@ -396,6 +411,11 @@ impl MediaLibrary {
     pub fn get(&self, id: MediaId) -> Option<&MediaSource> {
         // Линейный поиск достаточен: реестр небольшой, а порядок добавления сохраняется.
         self.sources.iter().find(|source| source.id() == id)
+    }
+
+    // Находим источник для document-owned операции; UI не получает mutable source напрямую.
+    pub(crate) fn get_mut(&mut self, id: MediaId) -> Option<&mut MediaSource> {
+        self.sources.iter_mut().find(|source| source.id() == id)
     }
 
     // Убираем источник из реестра и возвращаем его вызывающему коду.

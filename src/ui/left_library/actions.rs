@@ -26,6 +26,11 @@ pub enum LibraryAction {
         // Источник, который убирают.
         media: MediaId,
     },
+    // Попросить системный диалог выбрать replacement для offline source.
+    RelinkSource {
+        // Source сохраняет свой ID и клипы; меняется только document path.
+        media: MediaId,
+    },
     // Повторить разбор отказавшего файла.
     RetryImport {
         // Строка очереди, разбор которой повторяют.
@@ -40,8 +45,8 @@ pub enum LibraryAction {
     CreateManualText,
     // Создать ручной subtitle: он не смешивается с title catalog.
     CreateManualSubtitle,
-    // Добавить заранее маркированный synthetic результат auto-caption task contract.
-    CreateAutoCaptionMock,
+    // Запустить synthetic auto-caption task; текст появится только после completion executor-а.
+    StartAutoCaptionMock,
     // Добавить typed effect/filter выбранному visual-клипу.
     AddClipEffect {
         kind: EffectKind,

@@ -28,7 +28,7 @@ use crate::model::media::{
 // Импортируем вид дорожки: он решает, какой вид дорожки нужен новому клипу.
 use super::placement::track_kind_for;
 // Импортируем типы владельца документа из родительского модуля.
-use super::{ClipOpError, ClipSpec, Project, Track, TrackKind};
+use super::{ClipOpError, ClipSpec, EditOutcome, Project, Track, TrackKind};
 
 // Итог удаления источника: что ушло из документа.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +68,29 @@ impl Project {
         self.media.add(source)?;
         // Возвращаем идентификатор для привязки клипов.
         Ok(id)
+    }
+
+    // Перепривязываем отсутствующий (или перенесённый) source к новому выбранному файлу.
+    // Потоки, geometry и длительность не подменяются именем файла: эта команда честно меняет path.
+    pub fn relink_media_source(
+        &mut self,
+        media: MediaId,
+        path: &str,
+    ) -> Result<EditOutcome, MediaOpError> {
+        let source = self
+            .media
+            .get_mut(media)
+            .ok_or(MediaOpError::SourceNotFound)?;
+        source
+            .relink_asset_path(path)
+            .map(|changed| {
+                if changed {
+                    EditOutcome::Changed
+                } else {
+                    EditOutcome::Unchanged
+                }
+            })
+            .map_err(|_| MediaOpError::EmptyAssetPath)
     }
 
     // Перечисляем клипы, которые берут материал из этого источника.

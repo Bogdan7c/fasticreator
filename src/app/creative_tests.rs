@@ -9,7 +9,7 @@ use crate::model::fixtures::{Fixture, FixtureId};
 use crate::model::media::MediaKind;
 
 use super::EditorApp;
-use super::tests::{raw_input, run_frame_output, run_headless_click, text_center};
+use super::tests::{raw_input, run_frame, run_frame_output, run_headless_click, text_center};
 
 #[test]
 fn text_and_mock_subtitle_catalog_entries_create_distinct_document_data() {
@@ -40,7 +40,15 @@ fn text_and_mock_subtitle_catalog_entries_create_distinct_document_data() {
     let frame = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.2));
     let mock = text_center(&frame.shapes, "Auto captions (synthetic mock)")
         .expect("subtitle catalog exposes explicit mock result");
+    let clips_before_caption = app.document().clip_count();
     run_headless_click(&context, &mut app, mock);
+    assert_eq!(
+        app.document().clip_count(),
+        clips_before_caption,
+        "click only queues the synthetic task; it cannot claim completion immediately"
+    );
+    // Mock emits four progress events and TaskFinished without blocking a UI frame.
+    run_frame(&context, &mut app, Vec::new(), 0.25);
     let subtitle = app
         .state
         .selection()

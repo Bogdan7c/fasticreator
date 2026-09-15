@@ -4,7 +4,7 @@
 Он фиксирует завершённый шаг, текущие границы модулей, фактические результаты проверок и открытые ограничения.
 
 Дата последнего обновления: 2026-09-15.
-Ревизия на момент записи: `f590a4f` плюс незакоммиченное рабочее дерево шагов 16–17.
+Ревизия на момент записи: `f590a4f` плюс незакоммиченное рабочее дерево шагов 16–18.
 
 Окружение проверок:
 
@@ -46,8 +46,9 @@
 | Шаг 15 «Контекстный инспектор настоящих свойств» | Завершён: `InspectorSelection` строит read-only capability/mixed view из `Project` и selection; секции не показывают аудио видеосвойства, multi-edit собирается в атомарный `Group`, text имеет отдельную content-команду, reset секций изолирован, а требующие renderer advanced options честно unavailable (разделы 5.19, 24) |
 | Шаг 16 «Минимальная система keyframes» | Завершён: `ClipKeyframes` хранит независимые clip-local typed tracks `PositionX/Y`, `Scale`, `Rotation`, `Opacity`, `Volume`; `Clip::evaluated_style_at` — единственный hold/linear evaluator для inspector, canvas и preview snapshot. Inspector даёт outline/filled/current diamond и create/update/delete, timeline — раскрываемые lanes, selection, move и previous/next; split/trim/speed имеют детерминированную политику (разделы 5.20, 25) |
 | Шаг 17 «Панели текста, субтитров, эффектов и переходов» | Завершён: восемь отдельных provider-каталогов, типизированные текстовые presentation, effect/filter stacks и boundary-переходы; все изменения проходят controller/history/file, а synthetic/unavailable renderer-state показан явно (разделы 5.21, 26) |
-| Следующий шаг | 18 — определяется следующей задачей |
-| Сборка | `cargo check --all-targets` — без предупреждений; `cargo test --all-targets` — 534 теста проходят; `cargo fmt --check` — без отклонений. `cargo clippy --all-targets` показывает только прежний warning в неизменённом `state/ui_state.rs` |
+| Шаг 18 «Экспорт, фоновые задачи и системные диалоги» | Завершён: capability-driven export simulation без encoder-а, immutable snapshot проекта и ревизии, подтверждаемая executor-ом отмена, единый task surface import/captions/export, relink missing media и document-owned Project settings (разделы 5.22, 27) |
+| Следующий шаг | 19 — определяется следующей задачей |
+| Сборка | `cargo check --all-targets` — без предупреждений; `cargo test --all-targets` — 544 теста проходят; `cargo fmt --check` — без отклонений. `cargo clippy --all-targets` показывает только прежний warning в неизменённом `state/ui_state.rs` |
 | Приложение | Нативный smoke: `timeout 8s cargo run -- --fixture clips-with-gaps` запустил окно с этой сборкой и был намеренно остановлен через 8 s. Provider пока только mock, поэтому реальный decode/composite не проверен |
 | Документ проекта | Один владелец: `editor::EditorController`; интерфейс получает `document()` только на чтение и отправляет `EditorAction` |
 | История правок | `editor::history::History`: снимки состояний документа, курсор Undo/Redo, граница 64 записи |
@@ -66,6 +67,8 @@
 | Магнит главной дорожки | `model::project::ripple`: `RippleEdit` (move, trim, delete) и план шагов `EditStep`; и хвост дорожки, и места участников связи считаются по снимку документа на момент нажатия, поэтому живой предпросмотр не накапливает сдвиг |
 | Редакторский контроллер | `editor::EditorController`: применяет команды, ведёт ревизию `DocumentRevision`, историю правок и жест; группа атомарна |
 | Медиасервисы | Контракт `src/media/`: типизированные намерения и события, ограниченная очередь `MediaService`, отсев устаревших ответов; исполнитель — управляемый мок `MockMediaProvider` |
+| Экспорт и длительные задачи | `export::ExportQueue` владеет profiles, validation, immutable `Project` + `DocumentRevision` snapshot и lifecycle export jobs; `app::auto_caption::AutoCaptionQueue` хранит только caption snapshot. Обе очереди получают `MediaEvent` от общего `MediaService`, а `ui::export` рисует один task row для import, captions и export |
+| Relink missing media | `Project::relink_media_source` сохраняет тот же `MediaId` и клипы, `EditorCommand::RelinkMediaSource` делает операцию undoable; `SaveFlow` — единственный владелец признака offline/unresolved после выбора файла системным picker-ом |
 | Представление кадров | `app::presentation::FramePresentation` владеет текстурами egui; `app::preview::PreviewPipeline` строит snapshot документа по requested playhead, а `ui::preview` показывает кадр и отдельные состояния доставки |
 | Признаки контрола | `widgets::control`: `InteractionPhase` (мышь), `Selection` (состояние модели), `Availability` (доступность вместе с причиной), `Focus` (клавиатура) — независимые признаки, а не один перечень состояний |
 | Недоступность контрола | `widgets::control::allocate_control`: выключенный контрол живёт в дочерней панели без ввода, поэтому не принимает ни мышь, ни Tab с Enter; цвета выбирает `ControlStyle`, причина уходит в подсказку и доступное имя |
@@ -1072,7 +1075,45 @@ preview, а не применённые эффекты**. Для неизвес�
 который нужно отредактировать перед экспортом; ML-задачи и библиотека сторонних эффектов не
 добавлялись.
 
+### 5.22 Тесты приёмки шага 18
+
+`export` не является UI-обёрткой над кодировщиком: он владеет capabilities, проверкой параметров,
+неизменяемым `Project` + `DocumentRevision` snapshot и сопоставлением `MediaEvent` с job. egui
+получает только export draft и общий список задач, а `MediaService` получает лишь условный объём
+работы: так executor не знает document internals. `app::auto_caption` использует тот же event
+contract, но вставляет synthetic text только после `TaskFinished`.
+
+| Критерий приёмки | Тест |
+| --- | --- |
+| Dialog явно называет simulation, отключает production export без backend-а и строит container/codec/quality только из provider capabilities | `app::export_tests::export_modal_uses_a_snapshot_and_completes_only_after_media_events`; `ui::export::tests::draft_uses_provider_profiles_and_project_defaults` |
+| Пустой путь, выход диапазона за sequence и не объявленная provider-ом комбинация отвергаются до постановки job | `export::tests::validation_rejects_missing_output_and_unsupported_profile_before_queue`; `ui::export::tests::invalid_form_is_rejected_before_task_start` |
+| Экспорт держит исходный document snapshot при следующих правках, а late progress terminal job не оживляет | `export::tests::snapshot_survives_later_document_change_and_late_progress_is_ignored`; сквозной `app::export_tests::export_modal_uses_a_snapshot_and_completes_only_after_media_events` меняет settings после старта |
+| Cancel остаётся состоянием ожидания до `MediaEvent::Cancelled`; mock failure виден как failure и simulation не создаёт видеофайл | `export::tests::{cancellation_waits_for_executor_confirmation, mock_failure_reaches_the_job_without_creating_the_requested_video_file}` |
+| Неподдерживаемая long task не оставляет строку в ложном успехе; завершённая caption job не вставляет текст дважды от late event | `export::tests::unsupported_media_long_task_never_creates_a_successful_job`; `app::auto_caption::tests::completion_is_emitted_once_and_late_progress_is_ignored` |
+| Missing source relink не меняет ID/клип, проходит controller/history и полностью Undo | `editor::tests::relink_media_source_is_undoable_without_replacing_clips` |
+
+`ui::export::ExportUiState` — только несохранённый draft окна. Когда пользователь применяет
+Project settings, UI возвращает `EditorCommand::SetProjectSettings`, поэтому операция попадает в
+Undo/Redo и файл проекта. Размеры панелей и прочие настройки workspace по-прежнему принадлежат
+`workspace.toml`. Ошибка записи проекта остаётся точным `SaveFailed` с путём и причиной, а не
+ложным уведомлением об успехе.
+
 ## 6. Ограничения: что закрыто и что осталось
+
+Закрыто на шаге 18:
+
+| # | Было | Чем закрыто |
+| --- | --- | --- |
+| 64 | Экспорт мог бы предложить неподдерживаемый codec либо сообщить успех без encoder-а | `ExportCapabilities` — единственный источник profiles; production capability честно `EngineMissing`, simulation заметно названа и никогда не пишет output file |
+| 65 | Длинные работы имели бы несовместимые прогресс-бары и могли применить поздний event после завершения | Один `task_row` показывает import analysis, auto captions и export; очереди принимают event только по active request и terminal phase, Cancel завершается лишь confirmation executor-а |
+| 66 | Изменение проекта после старта export могло неявно попасть в результат, а missing media не имело восстановимого маршрута | `ExportSnapshot` хранит клон `Project` и revision при запуске; relink идёт системным picker → typed command → history, не меняя `MediaId` или клипы |
+
+Ограничения, зафиксированные на шаге 18:
+
+| # | Ограничение | Доказательство | Следующий владелец |
+| --- | --- | --- | --- |
+| 67 | Реального export backend/encoder-а нет: capabilities и mock проверяют только lifecycle, а не контейнер, кодек или созданный файл | Production action выключен с причиной `EngineMissing`; все проверки используют `MockMediaProvider` и явно доказывают отсутствие output file | Отдельный export provider, encoder contract и integration test с реальным media artifact |
+| 68 | Auto captions синтетические: это task lifecycle с placeholder text, не speech-to-text | `AutoCaptionQueue` вставляет тестовую подпись только на `TaskFinished`; provider не получает audio content | Speech model/provider и review workflow субтитров |
 
 Закрыто на шаге 17:
 
@@ -1336,7 +1377,7 @@ preview, а не применённые эффекты**. Для неизвес�
 | 15 | Контекстный инспектор | Выполнен: fresh read-only selection view, contextual capabilities, honest mixed values, transactional multi-edit и section-local reset; advanced options помечены unavailable до executor |
 | 16 | Keyframes | Выполнен: типизированные clip-local дорожки transform/opacity/volume, один evaluator `Clip::evaluated_style_at`, inspector diamonds, timeline lanes и navigation; hold/linear, persisted undoable ключи и детерминированные split/trim/speed |
 | 17 | Панели текста, субтитров, эффектов, переходов | Add→Edit→Save→Open→Undo для текста и тестового эффекта; нет висячих переходов |
-| 18 | Экспорт и фоновые задачи | Настройки из capabilities, снимок ревизии документа, отмена приходит от исполнителя |
+| 18 | Экспорт и фоновые задачи | Выполнен: capability-driven export simulation без encoder-а, до-старта validation, immutable document snapshot, executor-confirmed cancel/error/retry, общий task row import/captions/export, relink missing media и command-owned Project settings |
 | 19 | Shortcuts, контекстные меню, маршрутизация ввода | Один action из кнопки и клавиатуры; текст в поле ввода не удаляет клипы |
 | 20 | Виртуализация и нагрузка | Измерения UI-кадра до/после, зависимость работы от viewport, ограниченные кэши и очереди |
 | 21 | Финальная приёмка и контракт fastiplayer | Сквозной сценарий на синтетике; `docs/fastiplayer-ui-integration.md`; таблица ready/partial/blocked/simulated |
@@ -2516,3 +2557,16 @@ fastiplayer не собирался в этой задаче: таблица —
 | `src/app/{mod,creative_actions,creative_tests}.rs` | Тонкая маршрутизация действий в controller и headless UI-приёмка настоящих кнопок каталога. |
 | `src/project_file/tests/round_trip.rs`, `src/model/creative.rs`, `src/model/project/creative.rs`, `src/library/creative.rs` | Persist/undo, model и provider-тесты для текста, субтитров, effect IDs/порядка, unknown kinds и удаления transition. |
 | `docs/ui-readiness.md` | Статус шага 17, приёмка §5.21, ограничения и этот file-change ledger. |
+
+## 27. Изменения шага 18 по файлам
+
+| Файл | Изменение |
+| --- | --- |
+| `src/export.rs` (новый) | Capability-driven contract export simulation: profiles container/codec/quality, preflight validation, immutable `Project` + revision snapshot, queue, progress, confirmation cancel, failure/retry и защита от late events. Модуль не зависит от egui и не создаёт media artifact. |
+| `src/ui/export.rs` (новый), `src/ui/top_bar.rs`, `src/ui/mod.rs` | `egui::Modal` export draft с именем/путём, диапазоном, размером, rational FPS, capability selectors, audio и disabled production action; единый task surface для import/caption/export; Project settings возвращаются typed action, workspace не смешивается с документом. |
+| `src/app/{auto_caption,export_tests}.rs` (новые), `src/app/{mod,creative_actions,creative_tests}.rs` | Очередь synthetic auto captions и application routing `MediaEvent`; subtitle не появляется до executor completion. Top-bar action открывает modal, app владеет queues, repaint и lifecycle при смене документа; headless сквозная приёмка snapshot и completion. |
+| `src/media/{mod,request}.rs` | Внутренним владельцам long task доступны точный `CancelError` и `TaskWork`; generic `MediaService` намеренно не получает export/caption snapshot или параметры. |
+| `src/model/{media,project/sources}.rs`, `src/editor/{command,controller,outcome}.rs`, `src/app/save_flow.rs` | `Project::relink_media_source` сохраняет source identity и clips; typed undoable command меняет только путь, а `SaveFlow` снимает offline mark после успешного выбора. |
+| `src/ui/{left_library/actions,left_library/cards,left_library/creative,notices}.rs` | Offline media card получает relink action, а creative Auto captions становится задачей, а не мгновенным фиктивным результатом; сообщения объясняют relink failure/success. |
+| `src/editor/tests/mod.rs`, `src/export.rs`, `src/app/{auto_caption,creative_tests,export_tests}.rs`, `src/ui/export.rs` | Тесты проверяют relink+Undo, validation, snapshot, late events, cancel confirmation, mock success/error/no file, unsupported task, caption completion и живой modal route. |
+| `docs/ui-readiness.md` | Статус шага 18, приёмка §5.22, ограничения и этот file-change ledger. |

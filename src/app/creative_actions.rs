@@ -22,8 +22,27 @@ impl EditorApp {
         self.insert_creative_text(CreativeTextKind::ManualSubtitle);
     }
 
-    pub(super) fn create_auto_caption_mock(&mut self) {
-        self.insert_creative_text(CreativeTextKind::AutoCaptionMock);
+    pub(super) fn start_auto_caption_mock(&mut self) {
+        // Снимок playhead берём до постановки: последующий seek не перенесёт готовый текст.
+        let at = self.state.player.playhead.max(Time::ZERO);
+        match self.captions.start(
+            at,
+            self.controller.revision(),
+            &mut self.media,
+            self.media_clock,
+        ) {
+            Ok(_) => self
+                .state
+                .notify("Auto-caption simulation queued. Synthetic text will appear after completion."),
+            Err(_) => self.state.notify(
+                "Auto-caption simulation was not started because the background task service refused it.",
+            ),
+        }
+    }
+
+    // Completion очереди вызывает только этот путь: UI-click не может создать текст раньше task event.
+    pub(super) fn create_auto_caption_mock_at(&mut self, at: Time) {
+        self.insert_creative_text_at(CreativeTextKind::AutoCaptionMock, at);
     }
 
     pub(super) fn add_selected_clip_effect(&mut self, kind: EffectKind) {
@@ -67,6 +86,11 @@ impl EditorApp {
     fn insert_creative_text(&mut self, kind: CreativeTextKind) {
         // PlayerState уже держит единственный requested playhead; текст появляется ровно там.
         let start = self.state.player.playhead.max(Time::ZERO);
+        self.insert_creative_text_at(kind, start);
+    }
+
+    // Вставляем text у явно названной captured позиции; caller выбирает, current или task snapshot.
+    fn insert_creative_text_at(&mut self, kind: CreativeTextKind, start: Time) {
         let end = Time::from_ticks(start.ticks().saturating_add(DEFAULT_TEXT_DURATION.ticks()));
         let timeline = TimeRange::assume(start, end);
         let spec = match kind {

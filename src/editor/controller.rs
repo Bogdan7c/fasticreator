@@ -352,6 +352,11 @@ fn apply_one(
                 clips: outcome.clips,
             })
             .map_err(CommandError::Media),
+        // Relink меняет ровно path source; документ проверяет существование и пустой ввод.
+        EditorCommand::RelinkMediaSource { media, path } => document
+            .relink_media_source(media, &path)
+            .map(|outcome| edited(outcome, DocumentChange::MediaSourceRelinked { media }))
+            .map_err(CommandError::Media),
         // Удаление клипа: описание изменения помнит, какой именно клип исчез.
         EditorCommand::DeleteClip { clip } => document
             .delete_clip(clip)

@@ -127,6 +127,8 @@ fn media_error_text(error: MediaOpError) -> &'static str {
         // Оригинал в этом случае предупреждает, что материал используется; разрушительное
         // поведение по догадке не выбрано, поэтому отказ объясняется прямо.
         MediaOpError::SourceInUse => "This media is used on the timeline. Remove its clips first.",
+        // Пустой путь не может быть новой привязкой: источник остался без изменения.
+        MediaOpError::EmptyAssetPath => "Choose a non-empty file path before relinking media.",
     }
 }
 
@@ -168,6 +170,8 @@ pub fn change_notice(change: &DocumentChange) -> Option<&'static str> {
         DocumentChange::ClipsLinked { .. } => Some("Clips linked."),
         // Снятие связи.
         DocumentChange::ClipsUnlinked { .. } => Some("Clips unlinked."),
+        // Новый путь source важен: offline card станет доступной без пересоздания клипов.
+        DocumentChange::MediaSourceRelinked { .. } => Some("Media relinked."),
         // Правки свойств, скорости, переезд и обрезка видны на экране без подписи.
         _ => None,
     }
@@ -227,6 +231,7 @@ pub const CARD_RETRY_LABEL: &str = "Retry analysis";
 pub const CARD_CANCEL_LABEL: &str = "Cancel analysis";
 // Удаление источника из библиотеки.
 pub const CARD_REMOVE_LABEL: &str = "Remove from project";
+pub const CARD_RELINK_LABEL: &str = "Relink missing media";
 
 // Переводим причину отказа разбора в короткий текст для карточки.
 pub fn card_failure_text(reason: MediaFailure) -> &'static str {

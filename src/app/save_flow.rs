@@ -210,6 +210,12 @@ impl SaveFlow {
         &self.unresolved
     }
 
+    // Снимаем offline mark после выбора replacement системным диалогом.
+    // Проверка доступности окружения принадлежит потоку файла, а библиотека получает единый список.
+    pub fn mark_source_relinked(&mut self, media: MediaId) {
+        self.unresolved.retain(|candidate| *candidate != media);
+    }
+
     // Спрашиваем у пользователя файлы материала для импорта в библиотеку.
     //
     // Диалог открывает владелец выбора файла: панели системных окон не открывают,

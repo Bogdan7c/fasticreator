@@ -239,7 +239,7 @@ fn push_action(entry: CreativeEntry, actions: &mut Vec<LibraryAction>) {
     match entry {
         CreativeEntry::ManualText => actions.push(LibraryAction::CreateManualText),
         CreativeEntry::ManualSubtitle => actions.push(LibraryAction::CreateManualSubtitle),
-        CreativeEntry::AutoCaptionMock => actions.push(LibraryAction::CreateAutoCaptionMock),
+        CreativeEntry::AutoCaptionMock => actions.push(LibraryAction::StartAutoCaptionMock),
         CreativeEntry::TestTint | CreativeEntry::TestMonochrome | CreativeEntry::TestVignette => {
             actions.push(LibraryAction::AddClipEffect {
                 kind: entry

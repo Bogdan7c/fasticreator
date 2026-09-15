@@ -5,7 +5,7 @@ use super::*;
 // Импортируем стиль клипа: правка свойств идёт готовым значением.
 use crate::model::clip_style::ClipStyle;
 // Импортируем устойчивые идентификаторы документа.
-use crate::model::ids::{ClipId, MarkerId, TrackId};
+use crate::model::ids::{ClipId, MarkerId, MediaId, TrackId};
 // Импортируем вид материала: от него зависит, на какую дорожку встанет клип.
 use crate::model::media::MediaKind;
 // Импортируем типы документа, которыми собирается тестовый проект.
@@ -44,6 +44,8 @@ struct TestDocument {
     text_track: TrackId,
     // Видеоклип [0, 4) при обычной скорости.
     video_clip: ClipId,
+    // Исходный video source: relink проверяет источник, который уже используют клипы.
+    video_source: MediaId,
     // Аудиоклип [0, 4) при обычной скорости.
     audio_clip: ClipId,
 }
@@ -112,6 +114,8 @@ fn test_document() -> TestDocument {
         text_track,
         // Видеоклип теста.
         video_clip,
+        // Source сохраняет этот ID после relink, поэтому existing clip не меняется.
+        video_source,
         // Аудиоклип теста.
         audio_clip,
     }
@@ -595,5 +599,44 @@ fn project_settings_command_changes_document() {
     assert_eq!(
         test.controller.document().settings().label(),
         "1080×1920 25fps"
+    );
+}
+
+// Relink меняет только source path: прежние клипы и устойчивый MediaId остаются на месте.
+#[test]
+fn relink_media_source_is_undoable_without_replacing_clips() {
+    let mut test = test_document();
+    let clip_before = test.controller.document().clip(test.video_clip).cloned();
+    let outcome = test
+        .controller
+        .apply(EditorCommand::RelinkMediaSource {
+            media: test.video_source,
+            path: "/replacement/clip.mp4".to_owned(),
+        })
+        .expect("relink existing source must succeed");
+    assert_eq!(
+        outcome.change(),
+        &DocumentChange::MediaSourceRelinked {
+            media: test.video_source
+        }
+    );
+    assert_eq!(
+        test.controller
+            .document()
+            .media_source(test.video_source)
+            .and_then(|source| source.asset_path()),
+        Some("/replacement/clip.mp4")
+    );
+    assert_eq!(
+        test.controller.document().clip(test.video_clip).cloned(),
+        clip_before
+    );
+    assert!(test.controller.undo().is_ok());
+    assert_eq!(
+        test.controller
+            .document()
+            .media_source(test.video_source)
+            .and_then(|source| source.asset_path()),
+        None
     );
 }

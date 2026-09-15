@@ -464,8 +464,42 @@ fn card_actions(
                 actions.push(LibraryAction::CancelImport { import });
             }
         }
+        // Offline source сначала предлагает relink: clips и ID сохраняются, путь меняет команда.
+        CardState::Offline => {
+            if let Some(media) = row.entry.media() {
+                let relink = icon_button(
+                    ui,
+                    CARD_BUTTON_SIZE,
+                    IconKind::Reset,
+                    config.theme.text_primary,
+                    Selection::Normal,
+                    notices::CARD_RELINK_LABEL,
+                    config,
+                );
+                if relink.clicked() {
+                    actions.push(LibraryAction::RelinkSource { media });
+                }
+            }
+            // Удаление остаётся доступно только у выбранной карточки, как и у ready source.
+            if row.selected
+                && let Some(media) = row.entry.media()
+            {
+                let remove = icon_button(
+                    ui,
+                    CARD_BUTTON_SIZE,
+                    IconKind::Trash,
+                    config.theme.text_primary,
+                    Selection::Normal,
+                    notices::CARD_REMOVE_LABEL,
+                    config,
+                );
+                if remove.clicked() {
+                    actions.push(LibraryAction::DeleteSource { media });
+                }
+            }
+        }
         // Готовый источник можно убрать из библиотеки: политику решает приложение.
-        CardState::Ready | CardState::Offline => {
+        CardState::Ready => {
             // Удаление видно только у выбранной карточки.
             if row.selected
                 && let Some(media) = row.entry.media()
