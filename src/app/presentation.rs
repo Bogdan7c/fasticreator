@@ -6,17 +6,19 @@
 // Импортируем типы egui, которыми владеет адаптер.
 use eframe::egui::{ColorImage, Context, TextureHandle, TextureOptions};
 
-// Импортируем версию документа и кадр медиасервиса.
-use crate::media::{DocumentStamp, FrameImage};
+// Импортируем версию документа, пиксели и честное происхождение кадра медиасервиса.
+use crate::media::{DocumentStamp, FrameImage, FrameOrigin};
 // Импортируем точное время: кадр помнит, какое время он изображает.
 use crate::model::time::Time;
 
-// Показанный кадр: время, версия документа и ресурс отображения.
+// Показанный кадр: время, версия документа, происхождение и ресурс отображения.
 pub struct PresentedFrame {
     // Время, которое изображает кадр.
     at: Time,
     // Версия документа, на которой кадр получен: превью покажет по ней неактуальность.
     document: DocumentStamp,
+    // Источник пикселей: UI обязан маркировать синтетику, не угадывая provider.
+    origin: FrameOrigin,
     // Текстура egui: ресурс отображения, которым владеет только этот адаптер.
     texture: TextureHandle,
 }
@@ -35,6 +37,12 @@ impl PresentedFrame {
     pub const fn document(&self) -> DocumentStamp {
         // Возвращаем версию документа кадра.
         self.document
+    }
+
+    // Отдаём происхождение представленного кадра: эта метка не зависит от статуса запроса.
+    pub const fn origin(&self) -> FrameOrigin {
+        // Возвращаем категорию provider без доступа к RGBA-буферу.
+        self.origin
     }
 
     // Отдаём текстуру кадра: ею рисуется превью.
@@ -84,6 +92,8 @@ impl FramePresentation {
         document: DocumentStamp,
         frame: FrameImage,
     ) {
+        // Происхождение копируется как маленькое Copy-значение до передачи пикселей egui.
+        let origin = frame.origin();
         // Переводим доменные пиксели в изображение egui.
         // Число пикселей уже проверено при сборке кадра, поэтому проверка egui не сработает.
         let image = ColorImage::from_rgba_unmultiplied(
@@ -100,6 +110,8 @@ impl FramePresentation {
             at,
             // Версия документа, на которой кадр получен.
             document,
+            // Честное происхождение пикселей для поверхностной маркировки.
+            origin,
             // Ресурс отображения кадра.
             texture,
         });

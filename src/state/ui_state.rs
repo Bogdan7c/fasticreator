@@ -104,11 +104,6 @@ impl UiState {
         // Делегируем тик подсостоянию плеера.
         self.player.tick(instant_secs, duration)
     }
-    // Переключить воспроизведение плеера.
-    pub fn toggle_playback(&mut self) {
-        // Делегируем переключение подсостоянию плеера.
-        self.player.toggle_playback();
-    }
 }
 
 // Тесты корневого состояния: выделение и сохранение имени.

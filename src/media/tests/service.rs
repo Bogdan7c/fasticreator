@@ -21,10 +21,13 @@ fn unsupported_feature_is_refused_with_the_reason_the_provider_named() {
     )));
     // Просим недоступную форму волны.
     let refused = media_service.submit(
-        // Намерение запрашивает форму волны источника.
+        // Намерение запрашивает форму волны разрешённого audio source.
         MediaIntent::Waveform {
-            // Источник документа.
-            media: media(2),
+            // Provider получает путь source без доступа к Project.
+            source: ResolvedMediaSource::new(media(2)).with_asset_path(
+                MediaPath::new("/media/unsupported-waveform.wav")
+                    .expect("unsupported waveform test path is non-empty"),
+            ),
             // Диапазон источника.
             range: range(0.0, 1.0),
         },

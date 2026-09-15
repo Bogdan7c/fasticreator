@@ -1,8 +1,8 @@
 //! Управляемый мок медиасервиса: имитация вместо настоящего декодирования.
 //!
 //! Мок обозначен явно и не притворяется движком:
-//! - файлов он не читает и кадров не декодирует: его кадр — синтетическая заливка с меткой запроса;
-//! - отчёт об источнике и форма волны у него выдуманы и постоянны;
+//! - файлов он не читает и кадров не декодирует: его кадр — синтетическая заливка, детерминированная снимком композиции и временем;
+//! - служебный `RequestId` только коррелирует событие и никогда не влияет на пиксели;
 //! - ресурсов GPU у него нет, поэтому «zero-copy» и настоящий декодер здесь не проверяются.
 //!
 //! Задержки и перестановка ответов воспроизводятся расписанием по часам службы:
@@ -13,7 +13,7 @@ use std::time::Duration;
 
 // Импортируем вид содержимого источника.
 use crate::model::media::MediaKind;
-// Импортируем размер кадра.
+// Импортируем размер кадра и качество preview.
 use crate::model::settings::FrameSize;
 // Импортируем точное время, диапазон и длину секунды в тиках.
 use crate::model::time::{TICKS_PER_SECOND, Time, TimeRange};
@@ -22,14 +22,16 @@ use crate::model::time::{TICKS_PER_SECOND, Time, TimeRange};
 use super::capability::{MediaCapabilities, MediaFeature};
 // Импортируем события, причину отмены и причину отказа.
 use super::event::{CancelReason, MediaEvent, MediaFailure};
-// Импортируем кадр и причину отказа кадра.
-use super::frame::{FrameImage, FrameImageError};
+// Импортируем доменный кадр, его происхождение и причину отказа сборки.
+use super::frame::{FrameImage, FrameImageError, FrameOrigin};
 // Импортируем полезную нагрузку ответов, которая не является кадром.
 use super::payload::{SourceReport, Waveform, WaveformPeak};
 // Импортируем контракт исполнителя и часы, по которым он планирует работу.
 use super::provider::{MediaClock, MediaProvider};
-// Импортируем запрос, его виды, путь материала и раздел работы.
-use super::request::{MediaIntent, MediaPath, MediaRequest, RequestId};
+// Импортируем запрос, его снимок композиции и содержимое слоёв.
+use super::request::{
+    MediaIntent, MediaPath, MediaRequest, PreviewComposition, PreviewContent, RequestId,
+};
 
 // Задержка ответа по умолчанию: небольшая, но заметная — интерфейс не ждёт её.
 const DEFAULT_LATENCY: Duration = Duration::from_millis(30);
@@ -171,22 +173,40 @@ impl ScheduledResponse {
                     report: simulated_report(path),
                 }),
                 // Миниатюра отдаёт синтетический кадр запрошенного размера.
-                MediaIntent::Thumbnail { at, size, .. } => push_frame(out, request, *at, *size),
-                // Кадр превью отдаёт синтетический кадр размера проекта.
-                MediaIntent::PreviewFrame { at, frame_size } => {
-                    push_frame(out, request, *at, *frame_size)
+                // Миниатюра не несёт композицию проекта: ей нужен только запрошенный источник.
+                MediaIntent::Thumbnail { at, size, .. } => {
+                    push_frame(out, request, *at, *size, None)
+                }
+                // Кадр preview получает разрешённую композицию и качество проекта.
+                MediaIntent::PreviewFrame {
+                    at,
+                    frame_size,
+                    quality,
+                    composition,
+                } => {
+                    // Качество уменьшает реальный размер синтетического кадра тем же правилом,
+                    // по которому будущий провайдер уменьшит работу декодера.
+                    let size = quality.frame_size(*frame_size);
+                    // Мок получает слои, а не читает документ сам.
+                    push_frame(out, request, *at, size, Some(composition))
                 }
                 // Форма волны отдаёт выдуманный размах амплитуды.
-                MediaIntent::Waveform { media, range } => out.push(MediaEvent::WaveformReady {
+                MediaIntent::Waveform { source, range } => out.push(MediaEvent::WaveformReady {
                     request,
-                    media: *media,
+                    // Адрес берём из owned descriptor, а не из недоступного provider-у документа.
+                    media: source.media(),
                     waveform: simulated_waveform(*range),
                 }),
-                // Транспорт подтверждает позицию и состояние.
-                MediaIntent::Transport { at, state } => out.push(MediaEvent::TransportReady {
+                // Транспорт подтверждает команду, но приложение не использует это как второй clock.
+                MediaIntent::Transport {
+                    at,
+                    state,
+                    monitor_audio,
+                } => out.push(MediaEvent::TransportReady {
                     request,
                     at: *at,
                     state: *state,
+                    monitor_audio: *monitor_audio,
                 }),
                 // Длительная задача заканчивается завершением.
                 MediaIntent::LongTask { .. } => out.push(MediaEvent::TaskFinished { request }),
@@ -381,9 +401,22 @@ impl MediaProvider for MockMediaProvider {
 }
 
 // Отвечаем кадром или отказом, если кадр такого размера собрать не удалось.
-fn push_frame(out: &mut Vec<MediaEvent>, request: RequestId, at: Time, size: FrameSize) {
+fn push_frame(
+    // Буфер событий, куда уйдёт результат.
+    out: &mut Vec<MediaEvent>,
+    // Идентификатор запроса, который помечает результат.
+    request: RequestId,
+    // Время кадра на таймлайне.
+    at: Time,
+    // Фактический размер, выбранный качеством preview.
+    size: FrameSize,
+    // Композиция проекта у preview или отсутствие композиции у миниатюры.
+    composition: Option<&PreviewComposition>,
+) {
+    // Синтетическая метка композиции доказывает, что мок получил снимок от приложения.
+    let composition_marker = composition_marker(composition);
     // Разбираем результат сборки синтетического кадра.
-    match simulated_frame(request, at, size) {
+    match simulated_frame(at, size, composition_marker) {
         // Кадр собрался: ответ уходит с пикселями.
         Ok(frame) => out.push(MediaEvent::FrameReady { request, at, frame }),
         // Кадр такого размера не собрался: честный отказ вместо паники.
@@ -394,34 +427,97 @@ fn push_frame(out: &mut Vec<MediaEvent>, request: RequestId, at: Time, size: Fra
     }
 }
 
-// Собираем синтетический кадр мока: это не изображение медиа, а заливка с меткой запроса.
-// Красный канал помечает запрос, зелёный — секунду кадра: так тесты различают ответы.
+// Считаем короткую метку разрешённой композиции для синтетического кадра.
+fn composition_marker(composition: Option<&PreviewComposition>) -> u8 {
+    // Начинаем с постоянной метки управляемого мока.
+    let mut marker = MOCK_FRAME_BLUE;
+    // Миниатюра не несёт композицию: её метка остаётся постоянной.
+    let Some(composition) = composition else {
+        return marker;
+    };
+    // Каждый слой влияет на метку: split меняет `ClipId`, даже если источник один.
+    for layer in composition.layers() {
+        // Учитываем экземпляр клипа и точное вычисленное время слоя.
+        marker = marker
+            .wrapping_add(layer.clip().value() as u8)
+            .wrapping_add(layer.source_time().ticks() as u8);
+        // Визуальный transform тоже входит в document snapshot и влияет на синтетический результат.
+        let transform = layer.transform();
+        marker = marker
+            .wrapping_add(transform.scale.to_bits() as u8)
+            .wrapping_add(transform.pos_x.to_bits() as u8)
+            .wrapping_add(transform.pos_y.to_bits() as u8)
+            .wrapping_add(transform.rotation.to_bits() as u8)
+            .wrapping_add(transform.opacity.to_bits() as u8)
+            .wrapping_add(u8::from(transform.uniform_scale))
+            .wrapping_add(u8::from(transform.blend));
+        // Медиа и текст разрешаются приложением до отправки моку.
+        match layer.content() {
+            // Учитываем источник, поток, имя и optional path из snapshot, а не из документа.
+            PreviewContent::Media(source) => {
+                // Устойчивый адрес источника участвует в синтетической метке.
+                marker = marker.wrapping_add(source.media().value() as u8);
+                // Выбранный video/audio поток меняет изображение, как изменил бы будущий provider.
+                marker = marker.wrapping_add(match source.stream() {
+                    MediaKind::Video => 1,
+                    MediaKind::Audio => 2,
+                });
+                // Имя и путь доказывают, что provider читает исключительно собственный snapshot.
+                for byte in source
+                    .name()
+                    .bytes()
+                    .chain(source.asset_path().into_iter().flat_map(str::bytes))
+                {
+                    // Смешиваем каждый байт без создания конкатенированной строки.
+                    marker = marker.wrapping_add(byte);
+                }
+            }
+            // Текстовый слой влияет своими байтами.
+            PreviewContent::Text(text) => {
+                for byte in text.bytes() {
+                    // Смешиваем каждый байт текста без копирования строки.
+                    marker = marker.wrapping_add(byte);
+                }
+            }
+        }
+    }
+    // Возвращаем готовую метку композиции.
+    marker
+}
+
+// Собираем синтетический кадр мока: это не изображение медиа, а заливка из времени и композиции.
+// Результат не зависит от `RequestId`: одинаковые документ и время обязаны давать одинаковые пиксели.
 fn simulated_frame(
-    request: RequestId,
+    // Время кадра на таймлайне.
     at: Time,
+    // Размер синтетического изображения.
     size: FrameSize,
+    // Метка композиции, которую принёс запрос preview.
+    composition_marker: u8,
 ) -> Result<FrameImage, FrameImageError> {
     // Узнаём размер буфера пикселей: четыре байта на пиксель.
     let bytes = FrameImage::buffer_bytes(size.width(), size.height())?;
     // Готовим буфер под заливку.
     let mut pixels = vec![0u8; bytes];
-    // Метка запроса в красном канале.
-    let red = (request.value() & 0xFF) as u8;
-    // Метка секунды кадра в зелёном канале.
-    let green = (at.ticks().div_euclid(TICKS_PER_SECOND) & 0xFF) as u8;
+    // Точный момент кадра разносится по двум каналам, чтобы различать и субкадровое время.
+    let ticks = at.ticks() as u64;
+    // Младший байт времени.
+    let red = ticks as u8;
+    // Следующий байт времени.
+    let green = (ticks >> 8) as u8;
     // Красим пиксели: каждая четвёрка байт — один пиксель.
     for pixel in pixels.chunks_exact_mut(4) {
-        // Красный канал: номер запроса.
+        // Красный канал: младшая часть точного времени кадра.
         pixel[0] = red;
-        // Зелёный канал: секунда, к которой относится кадр.
+        // Зелёный канал: следующая часть точного времени кадра.
         pixel[1] = green;
-        // Синий канал: постоянная метка мока.
-        pixel[2] = MOCK_FRAME_BLUE;
+        // Синий канал: снимок композиции проекта.
+        pixel[2] = composition_marker;
         // Прозрачность: кадр непрозрачный.
         pixel[3] = 0xFF;
     }
-    // Собираем кадр из готовых пикселей.
-    FrameImage::new(size.width(), size.height(), pixels)
+    // Явно помечаем заливку как mock: UI не должен называть её декодированным медиа.
+    FrameImage::new(FrameOrigin::Simulated, size.width(), size.height(), pixels)
 }
 
 // Собираем выдуманный отчёт о файле: мок файл не читает, он придумывает ответ по имени.
@@ -481,4 +577,55 @@ fn simulated_waveform(range: TimeRange) -> Waveform {
         .collect();
     // Форма волны относится к запрошенному диапазону источника.
     Waveform::new(range, peaks)
+}
+
+// Проверки неизменности синтетических кадров для одинакового document snapshot и времени.
+#[cfg(test)]
+mod tests {
+    // Импортируем внутренние помощники и контракты этого модуля.
+    use super::*;
+
+    // Извлекаем кадр из единственного ожидаемого события.
+    fn ready_frame(events: Vec<MediaEvent>) -> FrameImage {
+        // Берём ровно первый ответ тестового мока.
+        let event = events.into_iter().next().expect("mock returned one event");
+        // Только готовый кадр допустим для корректного размера синтетики.
+        let MediaEvent::FrameReady { frame, .. } = event else {
+            panic!("mock returned a terminal failure instead of a frame");
+        };
+        // Возвращаем доменные RGBA-пиксели без обращения к egui.
+        frame
+    }
+
+    // RequestId не меняет пиксели одного и того же снимка и момента.
+    #[test]
+    fn request_identifier_does_not_change_synthetic_preview_pixels() {
+        // Строим валидный маленький размер, достаточный для одного RGBA-кадра.
+        let size = FrameSize::new(2, 2).expect("positive synthetic frame size");
+        // Один immutable snapshot соответствует одной ревизии документа.
+        let composition = PreviewComposition::empty();
+        // Первый request получает свой служебный идентификатор.
+        let mut first_events = Vec::new();
+        push_frame(
+            &mut first_events,
+            RequestId::of_test(1),
+            Time::from_ticks(42),
+            size,
+            Some(&composition),
+        );
+        // Второй request отличается только корреляционным идентификатором.
+        let mut second_events = Vec::new();
+        push_frame(
+            &mut second_events,
+            RequestId::of_test(2),
+            Time::from_ticks(42),
+            size,
+            Some(&composition),
+        );
+        // Сравниваем весь изображённый RGBA-буфер, а не один выбранный канал.
+        assert_eq!(
+            ready_frame(first_events).pixels(),
+            ready_frame(second_events).pixels()
+        );
+    }
 }

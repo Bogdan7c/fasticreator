@@ -38,12 +38,14 @@ pub enum FixtureId {
     MixedMedia,
     // Вертикальный проект: проверка геометрии кадра 1080×1920.
     Vertical,
+    // Точная телевизионная частота 30000/1001: окно проверяет 29.97 fps без float-округления.
+    FractionalFrameRate,
 }
 
 // Реализация списка, ключей и разбора набора.
 impl FixtureId {
     // Все доступные наборы в порядке показа разработчику.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         // Эталонный вид открывается первым как набор по умолчанию.
         Self::Demo,
         // Пустой проект.
@@ -56,6 +58,8 @@ impl FixtureId {
         Self::MixedMedia,
         // Вертикальный проект.
         Self::Vertical,
+        // Проект с вещательной дробной частотой.
+        Self::FractionalFrameRate,
     ];
 
     // Набор, который открывается без аргументов: он сохраняет текущий вид.
@@ -80,6 +84,8 @@ impl FixtureId {
             Self::MixedMedia => "mixed-media",
             // Ключ вертикального проекта.
             Self::Vertical => "vertical",
+            // Ключ точной телевизионной частоты.
+            Self::FractionalFrameRate => "fractional-fps",
         }
     }
 
@@ -99,6 +105,10 @@ impl FixtureId {
             Self::MixedMedia => "Video, two audio tracks and two text tracks with content",
             // Назначение вертикального проекта.
             Self::Vertical => "Vertical 1080x1920 project: frame-aware layout checks",
+            // Назначение дробной частоты: окно показывает timecode и transport 29.97 fps.
+            Self::FractionalFrameRate => {
+                "30000/1001 project: 29.97fps transport and timecode checks"
+            }
         }
     }
 
@@ -344,6 +354,8 @@ fn project_for(id: FixtureId) -> Project {
         FixtureId::MixedMedia => documents::mixed_media_project(),
         // Вертикальный проект 1080×1920.
         FixtureId::Vertical => documents::vertical_project(),
+        // Точная частота 30000/1001 без float-приближения.
+        FixtureId::FractionalFrameRate => documents::fractional_frame_rate_project(),
     }
 }
 
@@ -357,6 +369,8 @@ mod tests {
     use crate::model::media::MediaKind;
     // Импортируем тип дорожки для проверки состава смешанного набора.
     use crate::model::project::TrackKind;
+    // Импортируем нулевое точное время для проверки положительной длины набора.
+    use crate::model::time::Time;
 
     // Загружаем документ набора — так же, как это делает приложение.
     fn load(id: FixtureId) -> Project {
@@ -442,6 +456,23 @@ mod tests {
         assert_eq!(sources_of_kind(&vertical, MediaKind::Video), 1);
     }
 
+    // Проверяем, что набор 29.97 fps сохраняет точную дробь и положительную последовательность.
+    #[test]
+    fn fractional_frame_rate_fixture_keeps_its_exact_rate() {
+        // Загружаем named fixture тем же путём, что и окно.
+        let fractional = load(FixtureId::FractionalFrameRate);
+        // Частота не подменена близким целым числом 30.
+        assert_eq!(
+            fractional.settings().frame_rate().ratio(),
+            crate::model::rational::Rational::new(30_000, 1_001)
+                .expect("телевизионная дробь допустима")
+        );
+        // Пользовательская подпись открытого проекта честно называет 29.97 fps.
+        assert_eq!(fractional.settings().label(), "1920×1080 29.97fps");
+        // Набор содержит материал, поэтому transport реально может двигать playhead.
+        assert!(fractional.content_duration() > Time::ZERO);
+    }
+
     // Проверяем, что длительность последовательности считается по содержимому, а не хранится.
     #[test]
     // Тест длительности проектов наборов.
@@ -479,6 +510,11 @@ mod tests {
         assert_eq!(
             fixture_of(&["--fixture=vertical"]),
             Some(FixtureId::Vertical)
+        );
+        // Дробная частота выбирается тем же публичным CLI-маршрутом.
+        assert_eq!(
+            fixture_of(&["--fixture", "fractional-fps"]),
+            Some(FixtureId::FractionalFrameRate)
         );
         // Список наборов выводится без запуска окна.
         assert_eq!(

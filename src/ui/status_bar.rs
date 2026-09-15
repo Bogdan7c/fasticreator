@@ -11,12 +11,7 @@ use crate::state::{UiState, format_timecode};
 use crate::model::project::Project;
 
 // Рисуем нижний статус-бар.
-pub fn show(
-    ui: &mut Ui,
-    state: &UiState,
-    config: &AppConfig,
-    project: &Project,
-) {
+pub fn show(ui: &mut Ui, state: &UiState, config: &AppConfig, project: &Project) {
     // Раскладываем статус горизонтально.
     ui.horizontal(|row| {
         // Рисуем левую группу: формат и счётчики проекта.

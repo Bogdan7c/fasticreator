@@ -38,17 +38,18 @@ mod tests;
 // Остальное живёт внутри модуля и становится видимым вместе со своим потребителем:
 // превью и транспорт — шаг 13, панели возможностей — шаги 15 и 17.
 pub use event::{CancelReason, MediaEvent, MediaFailure};
-// Отдаём наружу кадр: его переводит в текстуру адаптер представления.
-pub use frame::FrameImage;
+// Отдаём наружу кадр и его явное происхождение: presentation честно маркирует mock.
+pub use frame::{FrameImage, FrameOrigin};
 // Отдаём наружу управляемый мок и его сценарий.
 pub use mock::{MockMediaProvider, MockScenario};
 // Отдаём наружу часы: по ним служба планирует сроки ответов.
 pub use provider::MediaClock;
-// Отдаём наружу путь материала и идентификатор запроса: библиотека адресует ими разбор файлов.
-pub use request::{MediaIntent, MediaPath, RequestId};
-// Отдаём наружу версию документа: по ней служба отличает свежий ответ от устаревшего.
-pub use request::DocumentStamp;
-// Отдаём наружу службу медиасервисов и причины отказа принять запрос.
-pub use service::MediaService;
+// Отдаём наружу запрос и его полноценный snapshot preview: приложение строит его из документа.
+pub use request::{
+    DocumentStamp, MediaIntent, MediaPath, PreviewComposition, PreviewContent, PreviewLayer,
+    PreviewSource, PreviewTransform, RequestId, ResolvedMediaSource, TransportState,
+};
+// Отдаём наружу службу и причины отказа принять запрос.
+pub use service::{MediaService, SubmitError};
 // Отдаём наружу отчёт о разборе источника: по нему библиотека собирает источник документа.
 pub use payload::SourceReport;

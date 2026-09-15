@@ -67,3 +67,12 @@
 - `src/library/tests.rs` — очередь и её состояния, карточки из документа, поиск, фильтр, порядок.
 - `src/app/library_tests.rs` — приёмка: импорт через диалог, разные файлы, отказ и повтор, отмена разбора подтверждением исполнителя (`cancelled_analysis_closes_the_row_without_a_source`), фильтр/поиск и выделение, длинный список, перенос карточки, политика удаления, внешний drop.
 - `src/app/import_flow.rs::tests` — порция разбора и повтор файла.
+
+## Preview assets карточек (шаг 13)
+
+- `src/app/library_media.rs` владеет transient `LibraryMediaPresentation`; это не часть `Project` и не каталог. Cache хранит texture thumbnail, waveform и ownership pending `RequestId` для `MediaId`.
+- `SourceReport::frame_size()` проходит через `MediaSourceSpec` в optional `MediaSource::frame_size()` и JSON `SourceFile.frame_size` (`#[serde(default)]` для старых проектов). Geometry допустима только у video source; audio source с ней отклоняется `ModelError::FrameSizeWithoutVideo`.
+- `EditorApp::sync_library_media` просит bounded thumbnail только для видео и waveform только для audio; thumbnail geometry берётся из `source.frame_size()`, а legacy/manual source без неё используют project `frame_size` как fallback. Верхняя сторона приходит из `LayoutConfig::library_thumbnail_long_edge`; UI сохраняет aspect actual texture.
+- `ui::left_library::{LibraryVisual, LibraryVisuals}` — narrow boundary между app cache и UI. `CardRow` получает borrowed visual; `cards.rs` рисует настоящие texture mesh/waveform peaks. Import card без `MediaId` не показывает ложный loading.
+- Frame/waveform/terminal event принимается только pending owner. Late event удалённого source вызывает `discard_request`, не `unavailable`; это сохраняет retry после Undo. Для живого source `Failed`/`Cancelled` остаются честным unavailable marker.
+- Приёмка: `app::media_tests::{library_media_results_arrive_while_preview_is_idle, portrait_source_reaches_library_as_a_portrait_thumbnail, undo_restored_source_retries_thumbnail_after_absent_response, undo_restored_source_retries_thumbnail_after_absent_failure}`; import сохраняет report geometry в `app::library_tests::import_through_the_dialog_turns_a_file_into_a_source`; persistence — `project_file::tests::round_trip::source_frame_geometry_survives_round_trip`; fitting helper — `ui::left_library::cards::tests::portrait_thumbnail_is_letterboxed_without_stretching`.

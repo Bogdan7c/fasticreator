@@ -9,7 +9,7 @@ use crate::model::media::MediaKind;
 // Импортируем типы документа, которые описывает файл.
 use crate::model::project::{Clip, ClipContent, Project, Track, TrackKind};
 // Импортируем настройки проекта: размер кадра, частота и звук.
-use crate::model::settings::ProjectSettings;
+use crate::model::settings::{PreviewQuality, ProjectSettings};
 // Импортируем полуоткрытые интервалы: в файл они попадают началом и концом в тиках.
 use crate::model::time::TimeRange;
 
@@ -18,10 +18,10 @@ use super::error::WriteError;
 // Импортируем структуры файла и его константы.
 use super::schema::{
     AnimationFile, AudioFile, ClipContentFile, ClipFile, FORMAT_NAME, FORMAT_VERSION, FileEnvelope,
-    FrameRateFile, FrameSizeFile, MarkerFile, MediaKindFile, MediaStreamsFile, ProjectFile,
-    RangeFile, RationalFile, SettingsFile, SourceFile, StyleFile, TrackFile, TrackKindFile,
+    FrameRateFile, FrameSizeFile, MarkerFile, MediaKindFile, MediaStreamsFile, PreviewQualityFile,
+    ProjectFile, RangeFile, RationalFile, SettingsFile, SourceFile, StyleFile, TrackFile,
+    TrackKindFile,
 };
-
 // Превращаем документ в текст файла проекта.
 pub fn encode(project: &Project) -> Result<Vec<u8>, WriteError> {
     // Собираем конверт: шапка с версией плюс описание документа.
@@ -63,7 +63,7 @@ fn settings_file(settings: ProjectSettings) -> SettingsFile {
     let frame_rate = settings.frame_rate().ratio();
     // Параметры звука проекта.
     let audio = settings.audio();
-    // Собираем три раздела настроек.
+    // Собираем четыре раздела настроек.
     SettingsFile {
         // Размер кадра проекта.
         frame_size: FrameSizeFile {
@@ -86,6 +86,19 @@ fn settings_file(settings: ProjectSettings) -> SettingsFile {
             // Число каналов звука.
             channels: audio.channels(),
         },
+        // Качество preview — настоящее свойство проекта, а не состояние панели.
+        preview_quality: preview_quality_file(settings.preview_quality()),
+    }
+}
+
+// Переводим качество preview модели в читаемое значение файла.
+fn preview_quality_file(quality: PreviewQuality) -> PreviewQualityFile {
+    // Выбираем вариант по точному режиму.
+    match quality {
+        // Черновой режим.
+        PreviewQuality::Draft => PreviewQualityFile::Draft,
+        // Полный режим.
+        PreviewQuality::Full => PreviewQualityFile::Full,
     }
 }
 
@@ -108,6 +121,13 @@ fn source_file(source: &crate::model::media::MediaSource) -> SourceFile {
         }),
         // Длительность материала в тиках: точное значение без округления.
         duration_ticks: source.duration().ticks(),
+        // Геометрия source сохраняется отдельно от frame size холста проекта.
+        frame_size: source.frame_size().map(|frame_size| FrameSizeFile {
+            // Ширина подтверждённого видеокадра.
+            width: frame_size.width(),
+            // Высота подтверждённого видеокадра.
+            height: frame_size.height(),
+        }),
         // Путь к файлу материала, если он записан в документе.
         path: source.asset_path().map(str::to_string),
     }
@@ -330,6 +350,8 @@ mod tests {
                 streams: Some(MediaStreams::only(MediaKind::Video)),
                 // Длительность материала.
                 duration: Time::try_from_secs_f64(20.0).unwrap(),
+                // Тестовый source не задаёт отдельную geometry видеопотока.
+                frame_size: None,
                 // Путь к файлу материала.
                 asset_path: Some("/media/clip.mp4".to_string()),
             }],

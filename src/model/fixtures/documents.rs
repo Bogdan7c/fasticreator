@@ -42,6 +42,12 @@ const VERTICAL_FRAME_HEIGHT: u32 = 1920;
 const VERTICAL_CLIP_SECS: f64 = 8.0;
 // Конец титра вертикального проекта.
 const VERTICAL_TITLE_END_SECS: f64 = 3.0;
+// Числитель телевизионной частоты 29.97 fps: дробь хранится без float-приближения.
+const FRACTIONAL_FRAME_RATE_NUMERATOR: u32 = 30_000;
+// Знаменатель телевизионной частоты 29.97 fps.
+const FRACTIONAL_FRAME_RATE_DENOMINATOR: u32 = 1_001;
+// Длительность ролика набора дробной частоты: положительная, чтобы transport мог шагать по кадрам.
+const FRACTIONAL_CLIP_SECS: f64 = 8.0;
 
 // Переводим секунды сценария в точное время документа.
 fn secs(value: f64) -> Time {
@@ -518,5 +524,46 @@ pub(super) fn vertical_project() -> Project {
     // Звук идёт вместе с вертикальным роликом.
     add_media_clip(&mut project, audio, bed, "Bed.wav", 0.0, VERTICAL_CLIP_SECS);
     // Возвращаем вертикальный документ.
+    project
+}
+
+// Документ с телевизионной частотой 30000/1001: окно показывает и использует 29.97 fps.
+pub(super) fn fractional_frame_rate_project() -> Project {
+    // Берём обычный размер и параметры звука, меняя только частоту кадров проекта.
+    let defaults = ProjectSettings::default();
+    // Настройки собираются из проверенных доменных частей без float-округления 29.97.
+    let settings = ProjectSettings::new(
+        // Размер кадра сохраняет обычную геометрию панели.
+        defaults.frame_size(),
+        // Точная вещательная частота.
+        FrameRate::new(
+            FRACTIONAL_FRAME_RATE_NUMERATOR,
+            FRACTIONAL_FRAME_RATE_DENOMINATOR,
+        )
+        .expect("частота дробного набора задана верно"),
+        // Параметры звука не являются предметом этого набора.
+        AudioSettings::default(),
+    );
+    // Создаём документ с точной частотой кадров.
+    let mut project = Project::new(settings);
+    // Одна видеодорожка достаточно показывает timecode и покадровый transport.
+    let video = project.add_track(TrackKind::Video, "V1");
+    // Источник ровно покрывает один ролик набора.
+    let source = add_source(
+        &mut project,
+        "Fractional frame rate.mp4",
+        MediaKind::Video,
+        FRACTIONAL_CLIP_SECS,
+    );
+    // Клип начинается с нуля и создаёт положительную последовательность.
+    add_media_clip(
+        &mut project,
+        video,
+        source,
+        "Fractional frame rate.mp4",
+        0.0,
+        FRACTIONAL_CLIP_SECS,
+    );
+    // Возвращаем готовый документ набора.
     project
 }

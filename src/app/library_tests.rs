@@ -28,7 +28,7 @@ use crate::media::{MediaService, MockMediaProvider, MockScenario};
 use crate::model::media::{MediaKind, MediaRemovalPolicy};
 // Импортируем типы документа: документы тестов собираются настоящими командами.
 use crate::model::project::{ClipSpec, Speed, TrackKind};
-use crate::model::settings::ProjectSettings;
+use crate::model::settings::{FrameSize, ProjectSettings};
 use crate::model::time::{Time, TimeRange};
 // Импортируем поток работы с файлом и выбор файла: диалог подменяется в тесте.
 use crate::app::picker::FilePicker;
@@ -231,6 +231,11 @@ fn import_through_the_dialog_turns_a_file_into_a_source() {
     assert_eq!(source.name(), "Interview.mp4");
     // Вид подтверждён разбором, а не расширением: мок объявил видеоматериал.
     assert_eq!(source.kind(), MediaKind::Video);
+    // Геометрия видеопотока из SourceReport пережила import boundary и сохранена в документе.
+    assert_eq!(
+        source.frame_size(),
+        Some(FrameSize::new(1920, 1080).expect("mock report has a valid frame size"))
+    );
     // Длительность тоже подтверждена разбором и ненулевая.
     assert!(source.duration().ticks() > 0);
     // Очередь импорта пуста: строка закрылась вместе с появлением источника.

@@ -24,25 +24,110 @@ pub mod drag;
 // Подмодуль работы с маркерами линейки: выбор и перетаскивание.
 pub mod marker;
 
-// Переводим время документа в строку ЧЧ:ММ:СС:Кадр с учётом частоты кадров проекта.
+// Причина, по которой строку таймкода нельзя превратить в позицию плейхеда.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// Различаем форму строки, число, диапазон поля и переполнение времени.
+pub enum TimecodeParseError {
+    // Строка не содержит ровно четыре поля `HH:MM:SS:FF`.
+    InvalidShape,
+    // Одно из полей не является неотрицательным целым числом.
+    InvalidNumber,
+    // Минуты, секунды или номер кадра не помещаются в свою единицу времени.
+    ValueOutOfRange,
+    // Получившееся время не помещается в точные тики документа.
+    TimeOutOfRange,
+}
+
+// Переводим времени документа в non-drop timecode ЧЧ:ММ:СС:Кадр с учётом частоты проекта.
+// Дробная частота использует номинальную шкалу кадров: 30000/1001 кодируется как 30 NDF.
 pub fn format_timecode(time: Time, frame_rate: FrameRate) -> String {
     // Отрицательное время считаем нулевым.
     let time = if time.is_negative() { Time::ZERO } else { time };
-    // Начало текущей секунды в тиках: отбрасываем всё, что меньше секунды.
-    let second_start_ticks = (time.ticks() / TICKS_PER_SECOND) * TICKS_PER_SECOND;
-    // Целое число секунд с начала документа для час-минутных полей.
-    let whole = (time.ticks() / TICKS_PER_SECOND) as u64;
+    // Находим номер начавшегося кадра, а не приближённое число секунд.
+    let frame_index = frame_rate.frame_index_at(time);
+    // Получаем номинальное число кадров в секунде для стабильного non-drop timecode.
+    let nominal_fps = timecode_nominal_fps(frame_rate);
+    // Считаем число timecode-секунд по номеру кадра.
+    let whole_seconds = frame_index / nominal_fps;
     // Считаем часы делением на 3600.
-    let hours = whole / 3600;
+    let hours = whole_seconds / 3_600;
     // Считаем минуты из остатка.
-    let minutes = (whole % 3600) / 60;
+    let minutes = (whole_seconds % 3_600) / 60;
     // Считаем секунды из остатка минуты.
-    let secs = whole % 60;
-    // Кадры внутри секунды считаем как разницу номеров кадров на границе и внутри неё.
-    let frames = frame_rate.frame_index_at(time)
-        - frame_rate.frame_index_at(Time::from_ticks(second_start_ticks));
+    let secs = whole_seconds % 60;
+    // Кадр внутри секунды — остаток от номинальной шкалы.
+    let frames = frame_index % nominal_fps;
     // Собираем строку с ведущими нулями.
-    format!("{:02}:{:02}:{:02}:{:02}", hours, minutes, secs, frames)
+    format!("{hours:02}:{minutes:02}:{secs:02}:{frames:02}")
+}
+
+// Разбираем полный non-drop timecode `HH:MM:SS:FF` в точную позицию начала кадра проекта.
+pub fn parse_timecode(
+    // Строка, введённая пользователем.
+    input: &str,
+    // Частота проекта: именно она определяет длительность каждого кадра.
+    frame_rate: FrameRate,
+) -> Result<Time, TimecodeParseError> {
+    // Отделяем поля без промежуточного выделения строк.
+    let mut fields = input.trim().split(':');
+    // Часы обязаны быть первым полем.
+    let hours = parse_timecode_field(fields.next())?;
+    // Минуты обязаны быть вторым полем.
+    let minutes = parse_timecode_field(fields.next())?;
+    // Секунды обязаны быть третьим полем.
+    let seconds = parse_timecode_field(fields.next())?;
+    // Кадр обязателен четвёртым полем.
+    let frames = parse_timecode_field(fields.next())?;
+    // Дополнительных полей таймкод не допускает.
+    if fields.next().is_some() {
+        return Err(TimecodeParseError::InvalidShape);
+    }
+    // Минуты и секунды принадлежат минуте, а не бесконечной шкале.
+    if minutes >= 60 || seconds >= 60 {
+        return Err(TimecodeParseError::ValueOutOfRange);
+    }
+    // Номер кадра валиден в номинальной NDF-секунде, в том числе при 30000/1001.
+    let nominal_fps = timecode_nominal_fps(frame_rate);
+    if frames >= nominal_fps {
+        return Err(TimecodeParseError::ValueOutOfRange);
+    }
+    // Считаем число timecode-секунд с проверкой переполнения.
+    let whole_seconds = hours
+        .checked_mul(3_600)
+        .and_then(|value| value.checked_add(minutes * 60))
+        .and_then(|value| value.checked_add(seconds))
+        .ok_or(TimecodeParseError::TimeOutOfRange)?;
+    // Переводим позицию NDF в глобальный номер кадра без промежуточных float.
+    let frame_index = whole_seconds
+        .checked_mul(nominal_fps)
+        .and_then(|value| value.checked_add(frames))
+        .ok_or(TimecodeParseError::TimeOutOfRange)?;
+    // Кадр начинается на точной длительности одного кадра, умноженной на его номер.
+    let frame_ticks = i128::from(frame_rate.frame_duration().ticks()) * i128::from(frame_index);
+    // Возвращаем проверенное время начала кадра.
+    Ok(Time::from_ticks(
+        i64::try_from(frame_ticks).map_err(|_| TimecodeParseError::TimeOutOfRange)?,
+    ))
+}
+
+// Находим номинальное число кадров в секунде для non-drop timecode.
+fn timecode_nominal_fps(frame_rate: FrameRate) -> u64 {
+    // Берём точную дробь FPS проекта.
+    let ratio = frame_rate.ratio();
+    // Округляем частоту вверх: 30000/1001 становится 30, целая 25 остаётся 25.
+    ratio.numerator().div_ceil(ratio.denominator())
+}
+
+// Разбираем одно неотрицательное поле таймкода.
+fn parse_timecode_field(field: Option<&str>) -> Result<u64, TimecodeParseError> {
+    // Пустое или отсутствующее поле нарушает форму полного таймкода.
+    let field = field
+        .filter(|value| !value.is_empty())
+        .ok_or(TimecodeParseError::InvalidShape)?;
+    // Число не принимает знак или нецифровые символы.
+    field
+        .parse::<u64>()
+        .map_err(|_| TimecodeParseError::InvalidNumber)
 }
 
 // Переводим время документа в короткую строку ММ:СС для тесных мест.
@@ -107,9 +192,10 @@ pub fn format_timecode_frames(time: Time, frame_rate: FrameRate) -> String {
 #[cfg(test)]
 // Модуль тестов собирается только для cargo test.
 mod tests {
-    use super::{format_timecode, format_timecode_short};
-    use crate::model::settings::FrameRate;
+    use super::{TimecodeParseError, format_timecode, format_timecode_short, parse_timecode};
     use crate::model::time::Time;
+    // Импортируем частоту кадров для проверок форматирования и разбора.
+    use crate::model::settings::FrameRate;
     // Проверяем полный формат строки времени на границе и внутри кадра.
     #[test]
     // Тест строки времени.
@@ -136,6 +222,53 @@ mod tests {
         let row = format_timecode(Time::try_from_secs_f64(-2.0).unwrap(), frame_rate);
         // Утверждаем, что отрицательное время показывается как ноль.
         assert_eq!(row, "00:00:00:00");
+    }
+
+    // Проверяем разбор таймкода с точностью одного кадра проекта.
+    #[test]
+    // Тест ввода таймкода на частоте, выбранной проектом.
+    fn timecode_parses_exact_project_frame() {
+        // Берём 25 fps: один кадр обязан быть ровно одной двадцать пятой секунды.
+        let frame_rate = FrameRate::whole(25).unwrap();
+        // Разбираем первый кадр после нуля.
+        let at = parse_timecode("00:00:00:01", frame_rate).unwrap();
+        // Утверждаем точную длительность кадра, а не приблизительные секунды.
+        assert_eq!(at, frame_rate.frame_duration());
+        // Разбираем кадр в следующей секунде и проверяем обратимый формат.
+        let at = parse_timecode("00:00:01:00", frame_rate).unwrap();
+        // Строка соответствует позиции, которую отдаёт форматтер.
+        assert_eq!(format_timecode(at, frame_rate), "00:00:01:00");
+        // Двадцать пятый кадр в секунде уже не существует.
+        assert_eq!(
+            parse_timecode("00:00:00:25", frame_rate),
+            Err(TimecodeParseError::ValueOutOfRange)
+        );
+    }
+
+    // Проверяем round-trip дробной частоты на границах секунд и минут NDF-шкалы.
+    #[test]
+    // Тест стандартной номинальной шкалы для 30000/1001.
+    fn fractional_timecode_round_trips_as_non_drop() {
+        // Берём точную вещательную частоту, не приближая её float-значением 29.97.
+        let frame_rate = FrameRate::new(30_000, 1_001).unwrap();
+        // Кадр 29 заканчивает нулевую NDF-секунду.
+        let final_frame = Time::from_ticks(frame_rate.frame_duration().ticks() * 29);
+        // Форматируем границу без потери кадра.
+        assert_eq!(format_timecode(final_frame, frame_rate), "00:00:00:29");
+        // Строка точно возвращает ту же границу.
+        assert_eq!(parse_timecode("00:00:00:29", frame_rate), Ok(final_frame));
+        // Первый кадр следующей NDF-секунды имеет номер 30.
+        let next_second = Time::from_ticks(frame_rate.frame_duration().ticks() * 30);
+        // Формат не опирается на фактическую секунду модели, поэтому остаётся обратимым.
+        assert_eq!(format_timecode(next_second, frame_rate), "00:00:01:00");
+        // Ввод снова даёт тот же точный кадр.
+        assert_eq!(parse_timecode("00:00:01:00", frame_rate), Ok(next_second));
+        // Проверяем границу минуты на том же контракте.
+        let minute = Time::from_ticks(frame_rate.frame_duration().ticks() * 1_800);
+        // Номинальные 30 fps дают ровно 1 800 кадров в NDF-минуте.
+        assert_eq!(format_timecode(minute, frame_rate), "00:01:00:00");
+        // И эта граница разбирается обратно в тот же кадр.
+        assert_eq!(parse_timecode("00:01:00:00", frame_rate), Ok(minute));
     }
     // Проверяем короткий формат строки времени.
     #[test]

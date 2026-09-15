@@ -18,6 +18,12 @@ use eframe::egui::{Align, Layout, Popup, ScrollArea, Sense, Ui, Vec2, WidgetInfo
 
 // Импортируем конфиг темы и размеров.
 use crate::config::AppConfig;
+// Импортируем честное происхождение кадра.
+use crate::media::FrameOrigin;
+// Импортируем waveform payload для read-only visual DTO.
+use crate::media::payload::Waveform;
+// Импортируем frame texture handle: панель рисует заимствованный ресурс, не владея им.
+use eframe::egui::TextureHandle;
 // Импортируем библиотеку: вкладки, запрос показа и адреса карточек.
 use crate::library::{
     CardFilter, CardSort, CardView, LibrarySection, LibraryTab, collect_cards, resolve_card,
@@ -68,6 +74,25 @@ const GRID_ROW_GAP: f32 = 10.0;
 const LIST_ROW_GAP: f32 = 4.0;
 
 // Всё, что панели нужно знать о внешнем мире помимо документа.
+// Один read-only visual result карточки: UI знает содержимое, но не знает владельца cache.
+pub(crate) struct LibraryVisual<'a> {
+    // Texture video thumbnail, если она готова.
+    pub thumbnail: Option<&'a TextureHandle>,
+    // Происхождение готовой текстуры для честной маркировки mock результата.
+    pub thumbnail_origin: Option<FrameOrigin>,
+    // Peaks audio waveform, если они готовы.
+    pub waveform: Option<&'a Waveform>,
+    // Provider завершился terminal failure: UI не рисует выдуманный placeholder.
+    pub unavailable: bool,
+}
+
+// Контракт read-only visual results: панель зависит от него, а не от app-owned cache.
+pub(crate) trait LibraryVisuals {
+    // Строим короткоживущий view для одного устойчивого source address.
+    fn visual_for(&self, media: MediaId) -> LibraryVisual<'_>;
+}
+
+// Всё, что панели нужно знать о внешнем мире помимо документа.
 pub struct LibraryInputs<'a> {
     // Очередь импорта: файлы, которые ещё не стали источниками.
     pub imports: &'a ImportQueue,
@@ -75,6 +100,8 @@ pub struct LibraryInputs<'a> {
     pub unresolved: &'a [MediaId],
     // Доступен ли разбор файлов: причину недоступности называет исполнитель.
     pub analysis: Availability,
+    // Read-only визуальные данные: конкретный cache owner остаётся за границей UI.
+    pub media: &'a dyn LibraryVisuals,
 }
 
 // Рисуем панель библиотеки и возвращаем намерения пользователя.
@@ -465,10 +492,26 @@ fn library_body(
                             // Адрес устарел: карточку пропускаем, а выделение проверит приложение.
                             continue;
                         };
+                        // Адрес source нужен для read-only результата в presentation contract.
+                        let source = entry.media();
+                        // Read-only visual view строится по устойчивому адресу source.
+                        let visual = source.map(|media| inputs.media.visual_for(media));
                         // Собираем данные ряда: факты, ширину, выделение и доступность повтора.
                         let card = CardRow {
                             // Факты карточки.
                             entry,
+                            // Texture готового video thumbnail остаётся во владении cache.
+                            thumbnail: visual.as_ref().and_then(|visual| visual.thumbnail),
+                            // Происхождение готовой текстуры необходимо для честной mock маркировки.
+                            thumbnail_origin: visual
+                                .as_ref()
+                                .and_then(|visual| visual.thumbnail_origin),
+                            // Import cards ещё не имеют source и не могут показать media loading state.
+                            has_media_source: source.is_some(),
+                            // Peaks готовой audio waveform остаются во владении cache.
+                            waveform: visual.as_ref().and_then(|visual| visual.waveform),
+                            // Terminal provider failure не подменяется старым силуэтом.
+                            media_unavailable: visual.is_some_and(|visual| visual.unavailable),
                             // Ширина, отведённая карточке.
                             width: cell_width,
                             // Выделение карточки приходит из состояния библиотеки.

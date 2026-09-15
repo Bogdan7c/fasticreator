@@ -10,8 +10,8 @@ use crate::model::ids::{ClipId, LinkGroupId, MarkerId, MediaId, TrackId};
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 // Импортируем документ: по нему сверяются связи клипов.
 use crate::model::project::{ClipSpec, Project, Speed, TrackKind};
-// Импортируем настройки проекта: документ теста создаётся с настройками по умолчанию.
-use crate::model::settings::ProjectSettings;
+// Импортируем настройки и source geometry: round-trip обязан сохранить разные размеры.
+use crate::model::settings::{FrameSize, ProjectSettings};
 // Импортируем точное время: маркеры ставятся на точное время.
 use crate::model::time::{Time, TimeRange};
 // Импортируем разбор файла: он живёт в подмодуле чтения.
@@ -214,6 +214,36 @@ fn asset_path_survives_round_trip() {
             .expect("источник должен быть в документе")
             .asset_path(),
         Some("/media/clips/concert.mp4")
+    );
+}
+
+// Проверяем круговой рейс подтверждённой геометрии видеопотока.
+#[test]
+fn source_frame_geometry_survives_round_trip() {
+    // Создаём документ без зависимости от fixture project frame size.
+    let mut project = Project::new(ProjectSettings::default());
+    // Вертикальный source отличается от обычного широкого холста проекта.
+    let portrait = FrameSize::new(1080, 1920).expect("valid portrait source geometry");
+    // Источник получает geometry через production specification boundary.
+    let media = project
+        .add_source(
+            MediaSourceSpec::new(
+                "portrait.mp4",
+                MediaStreams::only(MediaKind::Video),
+                Time::from_ticks(10),
+            )
+            .with_video_frame_size(portrait),
+        )
+        .expect("portrait source is valid");
+    let restored =
+        decode(&encode(&project).expect("project must encode")).expect("project must decode");
+    // Геометрия остаётся связанной со своим source, а не с настройками холста.
+    assert_eq!(
+        restored
+            .media_source(media)
+            .expect("portrait source is restored")
+            .frame_size(),
+        Some(portrait)
     );
 }
 

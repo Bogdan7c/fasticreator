@@ -38,13 +38,14 @@ pub use toolbar::HistoryButtons;
 
 // Намерение, которое панель таймлайна отдаёт слою приложения.
 //
-// Документ и настройки рабочего пространства меняются разными владельцами, поэтому панель
-// называет, к какому из них относится намерение, а не смешивает их в одном списке действий.
-// Плейхед сюда не входит: он состояние интерфейса и меняется напрямую.
+// Документ, transport и настройки рабочего пространства принадлежат разным владельцам,
+// поэтому панель называет область ответственности, а не меняет её напрямую.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TimelineAction {
     // Намерение над документом: команда монтажа или управление историей и жестом.
     Document(EditorAction),
+    // Намерение над единым PlayerState и media transport.
+    Transport(TransportAction),
     // Намерение над настройками рабочего пространства: их владелец — не документ.
     Workspace(WorkspaceAction),
 }
@@ -99,6 +100,7 @@ use crate::editor::EditorAction;
 use crate::model::project::Project;
 use crate::model::time::{Time, TimeSpan};
 use crate::state::UiState;
+use crate::state::player::TransportAction;
 use crate::timeline::layout::{PanelSections, TRACK_GUTTER_PX, TimelineFrame, TimelineLayout};
 use crate::workspace::WorkspaceAction;
 
@@ -184,9 +186,16 @@ pub fn show(
     ));
     // Колесо мыши над телом: горизонтальная прокрутка и зум вокруг курсора.
     handle_wheel(ui, state, frame, project, clips_width);
-    // Автопрокрутка: у краёв вида таймлайн сам везёт окно времени за курсором.
+    // Автопрокрутка: у краёв вида таймлайн сам везёт окно за курсором.
     follow_pointer_edges(ui, state, frame, project, clips_width);
-    // Пересобираем окно времени: колесо могло изменить и масштаб, и видимое начало.
+    // При воспроизведении playhead остаётся в viewport, не меняя ручной зум или document.
+    if state.player.is_playing {
+        // Граница состояния владеет началом окна и самостоятельно ограничивает его проектом.
+        state
+            .timeline
+            .scroll_time_into_view(state.player.playhead, project, clips_width);
+    }
+    // Пересобираем окно времени: ввод и follow-playhead могли изменить видимое начало.
     let view = state.timeline.view(project, clips_width);
     // Видимый диапазон нужен линейке и полосе прокрутки: он считается от готового окна.
     let visible = view.visible_range(clips_width);
@@ -201,18 +210,22 @@ pub fn show(
     let ruler_outcome = ruler::show(ui, frame, view, document, state, modes, config);
     // Намерения маркеров уходят тем же маршрутом, что и команды монтажа.
     actions.extend(ruler_outcome.actions);
-    // Клик и скраббинг по линейке переводят время в точное время документа и двигают плейхед.
-    if let Some(at) = ruler_outcome.seek {
-        // Длительность последовательности ограничивает плейхед снизу и сверху.
-        let duration = document.content_duration();
-        // Скраббинг во время воспроизведения: пауза ставится по настройке пользователя.
-        if options.pause_on_scrub {
-            // Воспроизведение останавливается: иначе часы плеера и мышь спорили бы за плейхед.
-            state.player.pause_for_scrub();
+    // Линейка не меняет плейхед: переводим фазы жеста в типизированные действия транспорта.
+    actions.extend(ruler_outcome.scrub.into_iter().map(|phase| match phase {
+        // Одиночный клик означает обычный seek с паузой.
+        ruler::ScrubPhase::Seek(at) => TimelineAction::Transport(TransportAction::Seek(at)),
+        // Начало drag передаёт настройку workspace о паузе скраббинга.
+        ruler::ScrubPhase::Begin(at) => TimelineAction::Transport(TransportAction::BeginScrub {
+            at,
+            pause_playback: options.pause_on_scrub,
+        }),
+        // Промежуточная точка обновляет requested time.
+        ruler::ScrubPhase::Update(at) => {
+            TimelineAction::Transport(TransportAction::UpdateScrub(at))
         }
-        // Плейхед не выходит за пределы длительности последовательности.
-        state.player.set_playhead(at, duration);
-    }
+        // Последняя точка закрывает фазу скраббинга.
+        ruler::ScrubPhase::End(at) => TimelineAction::Transport(TransportAction::EndScrub(at)),
+    }));
     // Полоса горизонтальной прокрутки: своё окно времени вместо встроенной прокрутки.
     scrollbar::show(
         ui,

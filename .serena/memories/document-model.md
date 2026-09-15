@@ -32,7 +32,10 @@
 - `content_duration` is the maximum clip end across **all** tracks; markers do not extend it.
 - Identifier allocation is `IdAllocator` inside `Project`; ids survive save/load (`after`).
 - Marker names are normalised (trim; empty = no name; too long refused).
-- `MediaSourceSpec` is the description a command carries; only the owner (`add_source`) turns it into a `MediaSource` and assigns the id.
+- `MediaSourceSpec` is the description a command carries; only the owner (`add_source`) turns it into a `MediaSource` and assigns the id. `MediaSource.frame_size: Option<FrameSize>` owns confirmed intrinsic video geometry; `MediaSourceSpec::with_video_frame_size(FrameSize)` expresses presence, while absence means the method was not called.
+- Import transfers `SourceReport::frame_size()` through `MediaSourceSpec` into `MediaSource`; `add_source` and `Project::restore` preserve absence for legacy/audio sources, but reject geometry on a source without video with `ModelError::FrameSizeWithoutVideo`.
+- Project files persist it as `SourceFile.frame_size: Option<FrameSizeFile>` with `#[serde(default)]`; `project_file::{read,write}` validate and round-trip it. Tests: `model::media::tests::source_frame_size_requires_a_video_stream`, `project_file::tests::round_trip::source_frame_geometry_survives_round_trip`, and `project_file::tests::validation::degenerate_source_frame_size_is_rejected`.
+- `app::library_media::resolved_media_source` turns document-owned `MediaSource` metadata into an owned provider snapshot, so the later media boundary does not read `Project`. A present model path has already passed `MediaSource::with_asset_path` validation and is converted with the explicit invariant check into `MediaPath`; the snapshot stores `Option<MediaPath>`, never a raw string. `app::provider_route_tests::library_thumbnail_request_carries_resolved_source_metadata_to_provider` proves the full UI sync → MediaService → MediaProvider request route.
 
 ## Tests
 - `project/tests.rs` — clip geometry, ids, speed, markers, duration, placement rules, new-track insertion rollback, plus the stream contract: `clip_stream_must_exist_in_the_source`, `insert_preview_respects_the_chosen_stream`.

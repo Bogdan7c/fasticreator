@@ -229,6 +229,23 @@ fn degenerate_frame_size_is_rejected() {
     );
 }
 
+// Проверяем, что вырожденная geometry исходного видеопотока отклоняется при чтении файла.
+#[test]
+fn degenerate_source_frame_size_is_rejected() {
+    // Берём готовый файл с хотя бы одним source.
+    let mut value = demo_file();
+    // Добавляем внешний source geometry с нулевой шириной.
+    value["project"]["sources"][0]["frame_size"] = json!({
+        "width": 0,
+        "height": 1920,
+    });
+    // Разбор обязан отказать той же типизированной причиной размера кадра.
+    assert_eq!(
+        decode_mutated(&value),
+        Err(LoadError::Value(ModelError::ZeroFrameSize))
+    );
+}
+
 // Проверяем, что нулевая скорость клипа отклоняется.
 #[test]
 // Тест нулевой скорости.

@@ -142,6 +142,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             ref imports,
             ref save,
             ref media,
+            ref library_media,
             ref config,
             ..
         } = *app;
@@ -153,6 +154,8 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             unresolved: save.unresolved_sources(),
             // Доступность разбора объявляет исполнитель медиасервиса.
             analysis: analysis_availability(media),
+            // Готовые library thumbnail и waveform для read-only отрисовки карточек.
+            media: library_media,
         };
         // Панель показана: рисуем библиотеку.
         Panel::left(PanelId::Library.panel_id())
@@ -226,24 +229,20 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
     // Применяем действия инспектора: документ меняется только здесь.
     app.apply_actions(inspector_actions);
     // Центральная зона рисуется последней: она занимает всё, что осталось от панелей.
-    eframe::egui::CentralPanel::default()
-        // Фон вокруг кадра превью.
+    let preview_actions = eframe::egui::CentralPanel::default()
+        // Фон вокруг кадра preview.
         .frame(eframe::egui::Frame::new().fill(app.config.theme.window_bg))
+        // Панель возвращает намерения после отрисовки, чтобы не менять app во время borrow текстуры.
         .show(ui, |ui| {
-            // Превью читает тот же выбранный клип без мутации.
-            let selected_clip = app
-                .state
-                .primary_clip()
-                .and_then(|clip_id| app.controller.document().clip(clip_id));
-            preview::show(
-                ui,
-                &mut app.state,
-                &app.config,
-                selected_clip,
-                settings,
-                duration,
-            );
-        });
+            // Поверхность берёт только представленную текстуру и её настоящее время.
+            let surface = app.preview_surface();
+            // Выделение остаётся входом инспектора и overlays, но не изображения preview.
+            preview::show(ui, &app.state, &app.config, settings, duration, surface)
+        })
+        // Действия транспорта и меню принадлежат приложению, а не layout.
+        .inner;
+    // Применяем действия после завершения borrow поверхности и UI-кадра.
+    app.apply_preview_actions(preview_actions);
     // Размеры панелей egui помнит сам: читаем их и запоминаем только настоящие правки пользователя.
     for panel in PanelId::ALL {
         // Скрытая панель размера не занимает: запоминать нечего.

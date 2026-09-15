@@ -39,14 +39,14 @@ fn a_later_request_with_a_shorter_latency_is_answered_first() {
     ));
 }
 
-// Синтетические кадры различимы: по пикселям видно, какой запрос получил ответ.
+// Синтетические кадры различимы, когда запросы задают разное пользовательское время.
 #[test]
-fn synthetic_frames_are_marked_with_the_request_they_answer() {
+fn synthetic_frames_reflect_the_requested_timeline_time() {
     // Собираем мок с обычным сценарием.
     let mut provider = MockMediaProvider::new(MockScenario::default());
-    // Подаём два разных запроса миниатюры.
+    // Подаём два preview запроса одной дорожки в разных позициях таймлайна.
     provider.submit(&request(thumbnail(2, 1.0), 0), clock(0.0));
-    provider.submit(&request(thumbnail(2, 1.0), 1), clock(0.0));
+    provider.submit(&request(thumbnail(2, 1.5), 1), clock(0.0));
     // Забираем оба готовых кадра.
     let mut events = Vec::new();
     provider.drain(clock(1.0), &mut events);
@@ -65,11 +65,11 @@ fn synthetic_frames_are_marked_with_the_request_they_answer() {
         .collect();
     // Оба ответа пришли готовыми кадрами.
     assert_eq!(frames.len(), 2, "оба запроса получили кадр");
-    // Пиксели кадров отличаются: ответы различимы, а не одинаковы.
+    // Разное пользовательское время даёт различимые синтетические пиксели.
     assert_ne!(
         frames[0].pixels(),
         frames[1].pixels(),
-        "кадр помечен запросом, который на него ответил"
+        "кадр должен отражать время, которое запросил пользователь"
     );
     // Размер кадра совпадает с запрошенным: миниатюра не подменяет размер проекта.
     assert_eq!(frames[0].width(), frame_size().width());
@@ -158,10 +158,13 @@ fn waveform_answer_describes_the_requested_range() {
     // Просим форму волны на диапазон источника.
     provider.submit(
         &request(
-            // Запрос называет источник и диапазон.
+            // Запрос несёт разрешённый audio source и диапазон.
             MediaIntent::Waveform {
-                // Источник документа.
-                media: media(4),
+                // Provider получает идентификатор и путь без доступа к Project.
+                source: ResolvedMediaSource::new(media(4)).with_asset_path(
+                    MediaPath::new("/media/waveform-4.wav")
+                        .expect("waveform test path is non-empty"),
+                ),
                 // Диапазон источника.
                 range: range(1.0, 3.0),
             },
@@ -175,12 +178,18 @@ fn waveform_answer_describes_the_requested_range() {
     let mut events = Vec::new();
     provider.drain(clock(1.0), &mut events);
     // Форма волны приходит одним ответом на своё время.
-    let waveform = match events.as_slice() {
-        // Ответ несёт форму волны запрошенного диапазона.
-        [MediaEvent::WaveformReady { waveform, .. }] => waveform,
+    let (returned_media, waveform) = match events.as_slice() {
+        // Ответ несёт форму волны и адрес запрошенного source.
+        [
+            MediaEvent::WaveformReady {
+                media, waveform, ..
+            },
+        ] => (*media, waveform),
         // Другой набор событий означает, что мок ответил не тем, чем просили.
         other => panic!("ожидалась форма волны, а пришло: {other:?}"),
     };
+    // Мок вернул адрес из descriptor, а не выдуманный или document-derived идентификатор.
+    assert_eq!(returned_media, media(4));
     // Диапазон ответа совпадает с запрошенным.
     assert_eq!(waveform.range(), range(1.0, 3.0));
     // Точки формы волны посчитаны, а не пусты.
@@ -205,6 +214,8 @@ fn transport_command_is_confirmed_with_its_position() {
                 at: at(4.0),
                 // Состояние воспроизведения.
                 state: TransportState::Playing,
+                // Первый запрос включает session audio monitoring.
+                monitor_audio: true,
             },
             // Идентификатор запроса.
             0,
@@ -221,6 +232,8 @@ fn transport_command_is_confirmed_with_its_position() {
                 at: at(1.0),
                 // Воспроизведение остановлено.
                 state: TransportState::Paused,
+                // Второй запрос выключает session audio monitoring.
+                monitor_audio: false,
             },
             // Идентификатор второго запроса.
             1,
@@ -239,6 +252,7 @@ fn transport_command_is_confirmed_with_its_position() {
         MediaEvent::TransportReady {
             at: confirmed,
             state: TransportState::Playing,
+            monitor_audio: true,
             ..
         } if confirmed == at(4.0)
     ));
@@ -248,6 +262,7 @@ fn transport_command_is_confirmed_with_its_position() {
         MediaEvent::TransportReady {
             at: confirmed,
             state: TransportState::Paused,
+            monitor_audio: false,
             ..
         } if confirmed == at(1.0)
     ));

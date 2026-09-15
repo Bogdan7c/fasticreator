@@ -1,5 +1,8 @@
 //! Владелец интерфейса: собирает панели и хранит состояние.
 
+// Импортируем задержку repaint для асинхронного ожидания свежего кадра preview.
+use std::time::Duration;
+
 use eframe::egui::{
     Color32, CornerRadius, Key, Margin, Modifiers, Shadow, Stroke, Theme, ViewportCommand, Visuals,
 };
@@ -38,8 +41,12 @@ use crate::workspace::{Workspace, WorkspaceStore};
 
 // Подмодуль адаптера представления: он владеет текстурами кадров, а не контракт.
 mod presentation;
+// Подмодуль результатов thumbnail и waveform для карточек библиотеки.
+pub(crate) mod library_media;
 // Импортируем адаптер представления кадров.
 use presentation::FramePresentation;
+// Импортируем кэш library media presentation.
+use library_media::LibraryMediaPresentation;
 // Подмодуль выбора файла проекта: системный диалог и подставной выбор в тестах.
 mod picker;
 // Подмодуль потока работы с файлом: путь, запись, чтение и вопросы пользователю.
@@ -51,6 +58,8 @@ mod save_worker;
 mod layout;
 // Подмодуль потока импорта: от выбранного файла до источника документа.
 mod import_flow;
+// Подмодуль app-owned preview pipeline: snapshot документа, transport и gate свежих кадров.
+mod preview;
 
 // Импортируем системный выбор файла: им пользуется приложение по умолчанию.
 use picker::SystemFilePicker;
@@ -62,6 +71,8 @@ use crate::project_file::AtomicProjectWriter;
 use crate::ui::{confirm, file_menu::FileMenuChoice};
 // Импортируем ответ пользователя в подтверждении.
 use confirm::UnsavedAnswer;
+// Импортируем pipeline, который владеет последним RequestId preview.
+use preview::PreviewPipeline;
 
 // Прозрачность ползунка прокрутки в покое: он виден, но не спорит с содержимым панели.
 const DORMANT_SCROLL_OPACITY: f32 = 0.35;
@@ -77,6 +88,10 @@ pub struct EditorApp {
     media: MediaService,
     // Адаптер представления: кадры сервиса становятся текстурами egui.
     frames: FramePresentation,
+    // Последний принятый запрос preview: только он вправе заменить текущую текстуру.
+    preview: PreviewPipeline,
+    // Результаты thumbnail и waveform живут отдельно от единственной текстуры preview.
+    library_media: LibraryMediaPresentation,
     // Буфер событий кадра: переиспользуется, чтобы не выделять память на каждый кадр.
     media_events: Vec<MediaEvent>,
     // Буфер порции импорта: пары «строка, путь» перед отправкой на разбор.
@@ -167,6 +182,10 @@ impl EditorApp {
             media: MediaService::new(Box::new(MockMediaProvider::new(MockScenario::default()))),
             // Кадра пока нет: адаптер представления пуст.
             frames: FramePresentation::new(),
+            // Pipeline preview ещё не отправлял запрос и не принимает ответы.
+            preview: PreviewPipeline::new(),
+            // Карточки библиотеки ещё не получили texture или форму волны.
+            library_media: LibraryMediaPresentation::new(),
             // Буфер событий кадра пока пуст.
             media_events: Vec::new(),
             // Буфер порции импорта пока пуст: очередь наполнится выбором файлов.
@@ -209,6 +228,12 @@ impl EditorApp {
         self.state.library.clear_card();
         // Показанный кадр относился к прежнему проекту и переживать его не должен.
         self.frames.clear();
+        // Старый идентификатор preview не может разрешить кадр нового документа.
+        self.preview.clear();
+        // Текстуры и peaks библиотеки принадлежат старому документу и не переживают его.
+        self.library_media.clear();
+        // Поверхность нового документа начинает без кадра и без старого жеста скраббинга.
+        self.state.player.reset_preview();
         // Выделение прежнего документа не переживает замену: номера клипов чужого проекта не наши.
         self.state.clear_selection();
         // Незавершённый жест таймлайна тоже не переживает замену: его стартовые значения чужие.
@@ -368,6 +393,15 @@ impl EditorApp {
         if self.state.tick_playback(frame_time, duration) {
             // Просим следующий кадр: без этого воспроизведение остановилось бы.
             ui.ctx().request_repaint();
+        }
+        // Requested playhead или документ могли измениться: pipeline подаст только отличающийся snapshot.
+        self.sync_preview();
+        // Каждый подтверждённый source получает ровно свой thumbnail или waveform request.
+        self.sync_library_media();
+        // Пока provider не ответил, egui продолжает качать media clock без busy loop.
+        if self.preview.has_pending() || self.library_media.has_pending() {
+            // Кадр мока приходит быстро, а реальный provider не требует постоянной перерисовки.
+            ui.ctx().request_repaint_after(Duration::from_millis(16));
         }
         // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
         layout::show_panels(self, ui);
@@ -608,21 +642,19 @@ impl EditorApp {
         context: &eframe::egui::Context,
     ) {
         // Разбираем намерения по владельцу, сохраняя порядок кадра.
-        let mut document_actions: Vec<EditorAction> = Vec::new();
-        // Перебираем намерения по одному.
         for action in actions {
             // Разбираем вид намерения.
             match action {
-                // Намерение над документом уходит владельцу документа.
-                timeline::TimelineAction::Document(action) => document_actions.push(action),
+                // Документальная команда применяется сразу, чтобы не обогнать соседний transport seek.
+                timeline::TimelineAction::Document(action) => self.apply_actions(vec![action]),
+                // Линейка и preview используют один маршрут к единственному PlayerState.
+                timeline::TimelineAction::Transport(action) => self.apply_transport_action(action),
                 // Намерение над рабочим пространством уходит владельцу настроек окна.
                 timeline::TimelineAction::Workspace(action) => {
                     self.workspace.apply(action, context, &self.config.layout)
                 }
             }
         }
-        // Действия документа идут одним маршрутом с остальными панелями.
-        self.apply_actions(document_actions);
     }
 
     // Применяем действия панелей к документу и объясняем результат в интерфейсе.
@@ -762,11 +794,18 @@ impl EditorApp {
                 report,
                 path,
             } => {
-                // Собираем описание источника: имя файла, вид и длительность от разбора.
+                // Собираем описание источника: имя, потоки, длительность и путь от разбора.
                 let spec =
                     MediaSourceSpec::new(path.file_name(), report.streams(), report.duration())
                         // Путь записывается в источник: по нему библиотека отличит доступный файл.
                         .with_path(path.as_str());
+                // Geometry приходит только от video report: отсутствие остаётся отсутствием intent.
+                let spec = match report.frame_size() {
+                    // Подтверждённый размер выражается именованным video intent-method.
+                    Some(frame_size) => spec.with_video_frame_size(frame_size),
+                    // Звук и legacy provider не выдумывают размер кадра.
+                    None => spec,
+                };
                 // Добавляем источник командой: документ меняется только через контроллер.
                 match self
                     .controller
@@ -970,19 +1009,56 @@ impl EditorApp {
         });
     }
 
-    // Применяем событие медиасервиса: кадр уходит адаптеру представления, остальное — в объяснения.
+    // Применяем события media service: каждый request приходит только к своему owner.
     fn follow_media_event(&mut self, context: &eframe::egui::Context, event: MediaEvent) {
-        // Разбираем событие по видам.
+        // Готовый кадр проходит app-owned gate библиотеки или preview по request identifier.
         match event {
-            // Готовый кадр становится текстурой: доменный кадр не знает про egui.
-            MediaEvent::FrameReady { at, frame, .. } => {
-                // Версия документа кадра — та, на которой он заказан: её же видит превью (шаг 13).
-                self.frames
-                    .present(context, at, self.document_stamp(), frame);
+            // Берём владение пикселями: их получит ровно один presentation owner.
+            MediaEvent::FrameReady { request, at, frame } => {
+                // Library flow возвращает frame только если request принадлежит preview или другому owner.
+                let Some(frame) = self.follow_library_frame(context, request, frame) else {
+                    return;
+                };
+                // Только свежий preview request получает stamp snapshot, сохранённый при submit.
+                if let Some(document) = self.accept_preview_frame(request, at) {
+                    // Полный путь кадра: provider pixels → FramePresentation texture → preview surface.
+                    self.frames.present(context, at, document, frame);
+                }
             }
-            // Остальные события ничего не показывают: неудачи и отмена объясняются словами.
+            // Peaks waveform принадлежат только ожидающей audio-карточке.
+            MediaEvent::WaveformReady {
+                request,
+                media,
+                waveform,
+            } => {
+                // Library flow проверяет owner, source liveness, kind и media payload.
+                let _ = self.follow_library_waveform(request, media, waveform);
+            }
+            // Отказ библиотеки закрывает только её pending request и становится состоянием карточки.
+            MediaEvent::Failed { request, error } => {
+                // Библиотека уже показывает честный terminal результат; preview этот request не владеет.
+                if self.follow_library_terminal(request) {
+                    return;
+                }
+                // Запоминаем, относился ли отказ к latest preview request.
+                let preview_failure = self.accept_preview_failure(request, error);
+                // Глобальное объяснение ошибки полезно и для preview, и для остальных consumers.
+                if let Some(text) =
+                    notices::media_event_text(&MediaEvent::Failed { request, error })
+                {
+                    // Причина остаётся в заметке интерфейса, а surface показывает состояние.
+                    self.state.notify(text);
+                }
+                // Явно используем признак: отсутствие preview owner не является ошибкой обработки.
+                let _ = preview_failure;
+            }
+            // Отмена закрывает library request без ложного generic notice.
+            MediaEvent::Cancelled { request, .. } if self.follow_library_terminal(request) => {}
+            // TransportReady намеренно ничего не меняет: UI PlayerState — единственные часы.
+            MediaEvent::TransportReady { .. } => {}
+            // Остальные события не относятся к поверхностям, но могут иметь системную заметку.
             other => {
-                // Молчание допустимо только для событий, о которых пользователю сообщать нечего.
+                // Готовые данные и фоновый прогресс молчат, заметные отказы уже разобраны выше.
                 if let Some(text) = notices::media_event_text(&other) {
                     // Объясняем итог в служебной полосе.
                     self.state.notify(text);
@@ -1184,6 +1260,12 @@ mod tests;
 // Тесты пути кадра медиасервиса: тот же headless-кадр, но с управляемым моком.
 #[cfg(test)]
 mod media_tests;
+// Сквозная provider boundary проверка: UI sync передаёт source metadata сервису без Project.
+#[cfg(test)]
+mod provider_route_tests;
+// Сквозная приёмка playback: часы пересекают split и доставляют кадр второй части.
+#[cfg(test)]
+mod preview_transport_tests;
 // Тесты компоновки окна: размеры панелей, прокрутка инспектора и масштаб интерфейса.
 #[cfg(test)]
 mod layout_tests;

@@ -68,14 +68,26 @@ const MARKER_HEAD_HEIGHT_PX: f32 = 7.0;
 // Отступ подписи имени маркера от его линии.
 const MARKER_LABEL_OFFSET_PX: f32 = 4.0;
 
+// Фаза скраббинга, которую линейка отдаёт владельцу транспорта.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrubPhase {
+    // Одиночный клик переходит к времени и останавливает воспроизведение.
+    Seek(Time),
+    // Начало drag фиксирует настройку паузы у владельца панели.
+    Begin(Time),
+    // Промежуточное движение указателя обновляет requested time.
+    Update(Time),
+    // Отпускание закрывает жест скраббинга на последней позиции.
+    End(Time),
+}
+
 // Что линейка отдаёт панели за кадр.
 //
-// Плейхед и действия разделены: плейхед — состояние интерфейса и меняется напрямую, а маркеры
-// принадлежат документу, поэтому их правки уходят тем же маршрутом, что и команды монтажа.
+// Линейка не меняет плейхед: transport принадлежит `PlayerState`, а маркеры — документу.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RulerOutcome {
-    // Время, куда просит встать плейхед: `None`, если клик попал по маркеру.
-    pub seek: Option<Time>,
+    // Фазы клика и скраббинга, которые панель переведёт в TransportAction.
+    pub scrub: Vec<ScrubPhase>,
     // Намерения по маркерам: сдвиг, переименование, удаление.
     pub actions: Vec<TimelineAction>,
     // Нужно ли подтвердить жест маркера этим кадром.
@@ -165,16 +177,43 @@ pub fn show(
     outcome
         .actions
         .extend(marker_editor::show(ui, frame, view, markers, state, config));
-    // Клик и скраббинг по линейке переводят время в точное время документа и двигают плейхед.
+    // Клик и скраббинг по линейке переводят время в точное время документа.
     // Попадание по маркеру забирает клик себе: иначе выбор маркера двигал бы плейхед.
     if !marker_takes_input {
-        // Позиция курсора при настоящем клике или перетаскивании.
-        let pointer = response
-            .interact_pointer_pos()
-            // Обработку ведут настоящий клик и скраббинг: наведение плейхед не двигает.
-            .filter(|_| response.clicked() || response.dragged());
-        // Перевод тот же, что у клипов и плейхеда: второй формулы в панели нет.
-        outcome.seek = pointer.map(|pos| frame.time_at_screen_x(view, pos.x));
+        // Текущая позиция нужна только для действительно начатого click/drag события.
+        let pointer = response.interact_pointer_pos();
+        // Начало drag объявляет фазу скраббинга до промежуточных обновлений.
+        if response.drag_started()
+            && let Some(position) = pointer
+        {
+            outcome
+                .scrub
+                .push(ScrubPhase::Begin(frame.time_at_screen_x(view, position.x)));
+        }
+        // Движение drag обновляет requested time без прямой записи в PlayerState.
+        if response.dragged()
+            && let Some(position) = pointer
+        {
+            outcome
+                .scrub
+                .push(ScrubPhase::Update(frame.time_at_screen_x(view, position.x)));
+        }
+        // Отпускание завершает жест на последней позиции.
+        if response.drag_stopped()
+            && let Some(position) = pointer
+        {
+            outcome
+                .scrub
+                .push(ScrubPhase::End(frame.time_at_screen_x(view, position.x)));
+        }
+        // Обычный клик не является drag и отдаёт одиночный seek.
+        if response.clicked()
+            && let Some(position) = pointer
+        {
+            outcome
+                .scrub
+                .push(ScrubPhase::Seek(frame.time_at_screen_x(view, position.x)));
+        }
     }
     // Отдаём итог кадра.
     outcome

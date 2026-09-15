@@ -41,9 +41,10 @@
 | Шаг 10 «Выделение, перемещение, обрезка и скраббинг» | Завершён: одиночное, множественное и рамочное выделение; перетаскивание клипа и группы по времени и дорожкам с перескоком на свободную дорожку; обрезка за края плашки с учётом материала и скорости; непрерывный скраббинг линейкой с настраиваемой паузой воспроизведения; автопрокрутка у краёв вида; конфликт размещения показывается до подтверждения (разделы 5.14, 19) |
 | Шаг 11 «Snapping, связанные клипы, магнитный монтаж» | Завершён: прилипание к границам клипов, плейхеду и маркерам с порогом в экранных точках и временным отключением по Alt; явная связь клипов по устойчивой метке группы (`LinkGroupId`) с общим выделением, переездом, разрезом, обрезкой и удалением пары; магнит главной дорожки для move, trim и delete со сдвигом хвоста; маркеры в документе с постановкой, выбором, перетаскиванием, именем и удалением; каждый переключатель режимов либо действует, либо честно выключен с причиной (`Preview axis` ждёт оверлеев холста) (разделы 5.15, 20) |
 | Шаг 12 «Библиотека медиа и путь импорта» | Завершён: карточки библиотеки — это источники документа и незавершённый импорт, а не отдельный каталог; ввоз идёт диалогом и внешним drop, разбор файла подтверждает вид и длительность до появления источника, есть поиск, фильтр по типу, порядок, сетка и список, состояния queued/probing/ready/offline/failed с повтором и отменой, перенос карточки на таймлайн с предпросмотром (разделы 5.16, 21) |
-| Следующий шаг | 13 «Preview и транспорт» |
-| Сборка | `cargo check --all-targets` — без предупреждений; `cargo clippy --all-targets` — 2 прежних предупреждения; `cargo test --all-targets` — 447 тестов проходят; `cargo fmt --check` — 3 прежних файла с отклонениями (§5.1) |
-| Приложение | Запускается как раньше; композиция окна и порядок кнопок шапки сохранены; снимки сняты при 1200×640, 1366×768 и масштабе 100/125/150 % (раздел 5.6) |
+| Шаг 13 «Preview и транспорт» | Завершён: preview строится только из снимка документа и времени, не из selection; `PlayerState` владеет единственным requested playhead, а `PreviewPipeline` — coalescing и gate устаревших ответов; UI различает loading/seeking/failed/offline/no-frame и явно удерживает последнюю texture в gap (раздел 5.17) |
+| Следующий шаг | 14 «Трансформации на холсте» |
+| Сборка | `cargo check --all-targets` — без предупреждений; `cargo test --all-targets` — 482 теста проходят; `cargo fmt --check` — без отклонений |
+| Приложение | Нативный smoke: `timeout 8s cargo run -- --fixture clips-with-gaps` успешно запустил окно; остановлен `timeout` через 8 s (код 124). Provider пока только mock, поэтому реальный decode/composite не проверен |
 | Документ проекта | Один владелец: `editor::EditorController`; интерфейс получает `document()` только на чтение и отправляет `EditorAction` |
 | История правок | `editor::history::History`: снимки состояний документа, курсор Undo/Redo, граница 64 записи |
 | Жест пользователя | Транзакция — у владельца документа (`editor::gesture::OpenGesture`: живой предпросмотр без записи, подтверждение даёт одну запись, отмена возвращает состояние до жеста); стартовые значения перетаскивания и рамка живут в таймлайне (`state::drag`) и никогда не попадают в файл проекта |
@@ -61,7 +62,7 @@
 | Магнит главной дорожки | `model::project::ripple`: `RippleEdit` (move, trim, delete) и план шагов `EditStep`; и хвост дорожки, и места участников связи считаются по снимку документа на момент нажатия, поэтому живой предпросмотр не накапливает сдвиг |
 | Редакторский контроллер | `editor::EditorController`: применяет команды, ведёт ревизию `DocumentRevision`, историю правок и жест; группа атомарна |
 | Медиасервисы | Контракт `src/media/`: типизированные намерения и события, ограниченная очередь `MediaService`, отсев устаревших ответов; исполнитель — управляемый мок `MockMediaProvider` |
-| Представление кадров | Адаптер `app::presentation::FramePresentation` владеет текстурами egui; панель превью пока рисует заглушку `widgets::scene::concert_frame` и перейдёт на кадры на шаге 13 |
+| Представление кадров | `app::presentation::FramePresentation` владеет текстурами egui; `app::preview::PreviewPipeline` строит snapshot документа по requested playhead, а `ui::preview` показывает кадр и отдельные состояния доставки |
 | Признаки контрола | `widgets::control`: `InteractionPhase` (мышь), `Selection` (состояние модели), `Availability` (доступность вместе с причиной), `Focus` (клавиатура) — независимые признаки, а не один перечень состояний |
 | Недоступность контрола | `widgets::control::allocate_control`: выключенный контрол живёт в дочерней панели без ввода, поэтому не принимает ни мышь, ни Tab с Enter; цвета выбирает `ControlStyle`, причина уходит в подсказку и доступное имя |
 | Числовое поле | `widgets::number_field`: ввод текстом, перетаскивание, стрелки, шаг, точность, единицы, диапазон и смешанное значение; Enter подтверждает, Escape возвращает, до подтверждения документ не меняется |
@@ -153,16 +154,18 @@
    у исполнителя с причиной `Superseded`. Поэтому поздний ответ seek A после seek B не применяется.
 5. Введён управляемый мок `MockMediaProvider`: сценарий задаёт исход раздела (`Ready`, `Failed`,
    `PendingForever`) и задержку ответа, поэтому задержки и перестановка ответов воспроизводятся точно,
-   а часы приходят снаружи (в тестах — виртуальные, в окне — часы egui). Мок обозначен явно:
-   его кадр — синтетическая заливка с меткой запроса, отчёт об источнике и форма волны выдуманы.
+   а часы приходят снаружи (в тестах — виртуальные, в окне — часы egui). Synthetic кадр
+   детерминирован immutable composition и временем, а не `RequestId`; `FrameOrigin::Simulated`
+   явно маркирует его на preview и library surfaces. Отчёт об источнике и форма волны имитируются.
 6. Кадр остаётся доменными пикселями: ни `egui::TextureId`, ни `wgpu::Texture` в контракт не попадают.
    Текстурами владеет отдельный адаптер `app::presentation::FramePresentation` (один текущий кадр,
    прежний освобождается при замене).
 7. `EditorApp` каждый кадр прокачивает службу: называет актуальную версию документа, забирает свежие
-   события, отдаёт кадры адаптеру представления, а отказы и отмену показывает словами в служебной полосе.
-   Запросов в живом окне пока никто не подаёт: их подадут библиотека и превью на шагах 12 и 13.
+   события и отдаёт кадры адаптеру представления. `PreviewPipeline` и `sync_library_media` подают
+   запросы preview, transport, thumbnail и waveform из app-owned flows.
 8. `EditorApp::replace_document` начинает новую сессию медиасервиса: расчёты прежнего проекта
-   отменяются у исполнителя, показанный кадр забывается. Файл проекта подключит этот путь на шаге 06.
+   отменяются у исполнителя, показанный кадр забывается; Save/Open применяют этот путь при замене
+   документа.
 
 Что сделано на шаге 06:
 
@@ -272,7 +275,7 @@
 | Фоновая запись файла | `app::save_worker::SaveWorker` | `submit(WriteJob)` и `poll() -> WriteOutcome`; исполнитель записи — `ProjectWriter` | Блокировать кадр ожиданием записи; решать за владельца документа, сохранён ли документ |
 | Выбор файла проекта | `app::picker::FilePicker` | `pick_project_to_open` / `pick_project_to_save`; системный выбор — `SystemFilePicker` (rfd) | Хранить путь проекта в UI-состоянии или в документе; открывать диалог из панели |
 | Состояние сохранности | `editor::savepoint::SavePoint` внутри контроллера | `save_state()`, `saved_at()`, `begin_save`, `complete_save`, `fail_save` | Помечать документ сохранённым из отрисовки; считать dirty сравнением ревизий; держать статус в UI-состоянии |
-| Представление кадров | `widgets::scene::concert_frame` (рисованная сцена) | Параметры `SceneParams` из стиля выбранного клипа | Называть эту сцену кадром реального медиа или zero-copy выводом |
+| Представление кадров | `app::presentation::FramePresentation` | `present()` принимает fresh `FrameImage` только через preview gate; `current()` — shown frame; `app::preview::PreviewPipeline` владеет pending target | Держать `egui::TextureId`/`TextureHandle` в контракте, модели или состоянии интерфейса; строить preview из selection или применять stale response |
 | Контролы ввода (доступность, фокус, нажатие) | `widgets::control` | `allocate_control`/`allocate_control_with_id` занимают место и решают вопрос ввода; `ControlState::of(response, selection, availability)` собирает признаки; `focus_stroke` рисует кольцо | Проверять доступность в панели вместо контрола; менять `Sense` между кадрами; рисовать недоступность общим полупрозрачным слоем |
 | Настройки рабочего пространства | `workspace::Workspace` (`src/workspace/`) | `settings()` — чтение; `plan(window, layout)` — пределы и размеры; `apply(WorkspaceAction, ctx, layout)` — единственный путь правки; `tick()`, `flush()` — запись; `take_new_complaint()` — причина отказа словами | Менять компоновку в обход `LayoutAction`; писать в файл проекта; читать и менять поля панелей из панелей же; повторять применение неизменного масштаба |
 | Геометрия компоновки | `workspace::limits::PanelPlan` | `for_window(window, layout, requested, visible)` — чистый расчёт; `sizes`, `range(panel)`, `center` | Считать пределы панелей внутри панелей; допускать нулевой или отрицательный размер центра |
@@ -386,14 +389,14 @@ cargo run -- --list-fixtures    # список наборов и правила 
 - Каждый медиаклип набора берёт материал из своего источника той же длительности: наборы не режут файлы.
 - Текстовые клипы идут через `ClipSpec::text` и не имеют медиаисточника.
 
-### 4.3 Чего в наборах ещё нет
+### 4.3 Особенности наборов
 
-- Начальная позиция плейхеда не берётся из набора: `PlayerState` стартует с `Time::ZERO`.
-  Привязка плейхеда к проекту и транспорту — шаг 13.
-- Длительность карточки библиотеки остаётся строкой (`"00:04"`), а не точным временем.
-  Связь карточки с `MediaId` и её длительностью — шаг 12.
-- Набор для проверки дробного fps (29.97) в окне не создан: дробная частота проверяется тестами настроек.
-  Витрину для неё добавит шаг 13, когда появится транспорт.
+- `PlayerState` стартует с `Time::ZERO`; `TransportAction` связывает его с transport intent на шаге 13,
+  не добавляя начальную позицию в данные набора.
+- Карточка библиотеки показывает длительность строкой, но адресуется `CardKey::Source(MediaId)` и читает
+  точную длительность из источника документа; отдельного demo-каталога нет.
+- Набор `fractional-fps` создан: точная частота `30000/1001`, один видеоклип и CLI-token для ручной проверки transport/timecode.
+- Дробная частота не округляется: форматирование и шаг кадра используют `FrameRate` как рациональное значение.
 
 ### 4.4 Как расширять
 
@@ -406,12 +409,12 @@ cargo run -- --list-fixtures    # список наборов и правила 
 
 ### 5.1 Команды и фактические результаты
 
-| Команда | До шага 01 (HEAD `23be744`) | После шага 01 | После шага 02 | После шага 03 | После шага 04 | После шага 05 | После шага 06 | После шага 07 | После шага 08 | После шага 09 | После шага 10 | После шага 11 | После шага 12 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `cargo test --all-targets` | 38 passed, 0 failed | 40 passed, 0 failed | 69 passed, 0 failed | 85 passed, 0 failed | 106 passed, 0 failed | 129 passed, 0 failed | 205 passed, 0 failed | 226 passed, 0 failed | 272 passed, 0 failed | 324 passed, 0 failed | 358 passed, 0 failed | 413 passed, 0 failed | 447 passed, 0 failed |
-| `cargo check --all-targets` | 0 warnings | 0 warnings | 0 warnings | 0 warnings | 0 warnings | 0 warnings | 0 warnings | 0 warnings | 0 warnings | 0 warnings | 0 warnings | 0 warnings | 0 warnings |
-| `cargo clippy --all-targets` | 3 warnings | 3 warnings | 3 warnings (те же места) | 3 warnings (те же места) | 3 warnings (те же места) | 3 warnings (те же места) | 3 warnings (те же места) | 3 warnings (те же места) | 2 warnings: `state/ui_state.rs:46` и `widgets/chrome.rs:258` (прежние места); третье (`left_library.rs`, `manual_clamp`) закрыто переписанной сеткой каталога | 2 warnings (те же места: `state/ui_state.rs:46`, `widgets/chrome.rs:274`); новый код шага чист, `ui/timeline.rs` заменён каталогом `ui/timeline/` | 2 warnings (те же места: `state/ui_state.rs:49`, `widgets/chrome.rs:274`); новый код шага 10 чист | 2 warnings (те же места: `state/ui_state.rs:53`, `widgets/chrome.rs:274`); новый код шага 11 чист | Шаг 12: 2 warnings (те же места: `state/ui_state.rs:53`, `widgets/chrome.rs:293`); новый код шага чист. |
-| `cargo fmt --check` | 19 файлов с отклонениями | 17 файлов | 15 файлов | 11 файлов | 11 файлов (те же) | 11 файлов (те же) | 10 файлов (переписанный `ui/top_bar.rs` стал чистым) | 5 файлов (переписанные и правленные файлы шага стали чистыми) | 4 файла (`ui/status_bar.rs`, `widgets/{icons,scene,timeline_icons}.rs` — они не менялись; правки шага форматированы, `ui/preview.rs` стал чистым) | 4 файла (те же: `ui/status_bar.rs`, `widgets/{icons,scene,timeline_icons}.rs`) | 3 файла (`ui/status_bar.rs`, `widgets/icons.rs`, `widgets/scene.rs`); `widgets/timeline_icons.rs` шаг 10 правил и отформатировал целиком | 3 файла (те же: `ui/status_bar.rs`, `widgets/icons.rs`, `widgets/scene.rs`); все файлы шага 11 отформатированы, отступлений не добавилось | Шаг 12: 3 файла (те же: `ui/status_bar.rs`, `widgets/{icons,scene}.rs`); новый код шага отформатирован. |
+| Команда | До шага 01 (HEAD `23be744`) | После шага 01 | После шага 02 | После шага 03 | После шага 04 | После шага 05 | После шага 06 | После шага 07 | После шага 08 | После шага 09 | После шага 10 | После шага 11 | После шага 12 | После шага 13 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `cargo test --all-targets` | 38 passed, 0 failed | 40 passed, 0 failed | 69 passed, 0 failed | 85 passed, 0 failed | 106 passed, 0 failed | 129 passed, 0 failed | 205 passed, 0 failed | 226 passed, 0 failed | 272 passed, 0 failed | 324 passed, 0 failed | 358 passed, 0 failed | 413 passed, 0 failed | 447 passed, 0 failed | 482 passed, 0 failed |
+| `cargo check --all-targets` | 0 warnings | 0 warnings | 0 warnings | 0 warnings | 0 warnings | 0 warnings | 0 warnings | 0 warnings | 0 warnings | 0 warnings | 0 warnings | 0 warnings | 0 warnings | 0 warnings |
+| `cargo clippy --all-targets` | 3 warnings | 3 warnings | 3 warnings (те же места) | 3 warnings (те же места) | 3 warnings (те же места) | 3 warnings (те же места) | 3 warnings (те же места) | 3 warnings (те же места) | 2 warnings: `state/ui_state.rs:46` и `widgets/chrome.rs:258` (прежние места); третье (`left_library.rs`, `manual_clamp`) закрыто переписанной сеткой каталога | 2 warnings (те же места: `state/ui_state.rs:46`, `widgets/chrome.rs:274`); новый код шага чист, `ui/timeline.rs` заменён каталогом `ui/timeline/` | 2 warnings (те же места: `state/ui_state.rs:49`, `widgets/chrome.rs:274`); новый код шага 10 чист | 2 warnings (те же места: `state/ui_state.rs:53`, `widgets/chrome.rs:274`); новый код шага 11 чист | Шаг 12: 2 warnings (те же места: `state/ui_state.rs:53`, `widgets/chrome.rs:293`); новый код шага чист. | 2 прежних warning: `state/ui_state.rs:53` и `widgets/chrome.rs:293`; новые `PreviewQualityFile` и ruler-cleanup чисты. |
+| `cargo fmt --check` | 19 файлов с отклонениями | 17 файлов | 15 файлов | 11 файлов | 11 файлов (те же) | 11 файлов (те же) | 10 файлов (переписанный `ui/top_bar.rs` стал чистым) | 5 файлов (переписанные и правленные файлы шага стали чистыми) | 4 файла (`ui/status_bar.rs`, `widgets/{icons,scene,timeline_icons}.rs` — они не менялись; правки шага форматированы, `ui/preview.rs` стал чистым) | 4 файла (те же: `ui/status_bar.rs`, `widgets/{icons,scene,timeline_icons}.rs`) | 3 файла (`ui/status_bar.rs`, `widgets/icons.rs`, `widgets/scene.rs`); `widgets/timeline_icons.rs` шаг 10 правил и отформатировал целиком | 3 файла (те же: `ui/status_bar.rs`, `widgets/icons.rs`, `widgets/scene.rs`); все файлы шага 11 отформатированы, отступлений не добавилось | Шаг 12: 3 файла (те же: `ui/status_bar.rs`, `widgets/{icons,scene}.rs`); новый код шага отформатирован. | Без отклонений. |
 
 Предупреждения clippy (существовали до шага 02 и не исправлялись):
 
@@ -450,6 +453,11 @@ cargo run -- --list-fixtures    # список наборов и правила 
 из списка отклоняющихся целиком: rustfmt в нём отсортировал два импорта и концы строк. Новый код шага 10
 (`model/project/placement.rs`, `state/{drag,selection}.rs`, `ui/timeline/{clips,gesture,grab,rows}.rs`,
 `app/gesture_tests.rs`) и правленные файлы отформатированы точечно.
+
+Шаг 13 удалил последний из исторически неформатированных файлов (`widgets/scene.rs`) и отформатировал
+затронутые UI и media-модули; `cargo fmt --check` впервые чист для всего дерева. Clippy сохраняет только
+два предупреждения, существовавшие до этой задачи; пять замечаний, появившихся при первоначальной
+проверке шага 13, устранены без изменения поведения транспорта.
 
 ### 5.2 Тесты приёмки шага 02
 
@@ -782,7 +790,7 @@ spectacle -b -n -a -o docs/baseline/ui-<name>-1360x780.png
 | Синтетический кадр проходит путь мок → служба → адаптер представления | `app::media_tests::mock_frame_reaches_the_presentation_adapter` (в отображение загружается изображение размера кадра, адаптер владеет текстурой, кадр помнит своё время) |
 | Смена проекта сбрасывает сессию и кадр | `app::media_tests::event_of_the_previous_project_does_not_change_the_new_one` |
 | Задержки и перестановка ответов воспроизводятся | `media::tests::mock::a_later_request_with_a_shorter_latency_is_answered_first` |
-| Синтетические кадры различимы | `media::tests::mock::synthetic_frames_are_marked_with_the_request_they_answer` |
+| Синтетические кадры отражают запрошенное время | `media::tests::mock::synthetic_frames_reflect_the_requested_timeline_time` |
 | Разбор источника, форма волны и транспорт отвечают своим содержимым | `media::tests::mock::{analysis_report_is_simulated_and_marks_video_and_audio_sources, waveform_answer_describes_the_requested_range, transport_command_is_confirmed_with_its_position}` |
 | Длительная задача отдаёт прогресс и завершается один раз | `media::tests::service::long_task_reports_progress_and_finishes_once` |
 | Запрос без ответа ждёт отмены, а не пропадает | `media::tests::service::a_request_without_an_answer_waits_until_it_is_cancelled` |
@@ -947,6 +955,33 @@ egui и снимки окна. Оверлейность и перескок св
 headless-тестами не проверяется: он помечен ручной проверкой (§5.6, окно снято). Внешнее
 перетаскивание файлов проверено подставными значениями оконной системы, а не рукой.
 
+### 5.17 Тесты приёмки шага 13
+
+| Критерий приёмки | Тест |
+| --- | --- |
+| Кадр проходит реальный путь preview до текстуры egui | `app::media_tests::mock_frame_reaches_the_presentation_adapter` — один UI-кадр ставит snapshot, второй принимает `FrameReady`; проверены время, размер и загрузка текстуры |
+| Одинаковый target не шлётся заново на каждом кадре | `app::media_tests::ready_preview_target_is_not_requeued` — после `Ready` нет in-flight дубля и второй загрузки |
+| Последний seek и второй клип после split побеждают, clearing selection не прячет изображение | `app::media_tests::split_second_clip_and_latest_seek_reach_preview_without_selection` — сравнивает RGBA-pixel фактически загруженной preview texture со **split** и у несрезанного control на одном `t=2`; меняется только marker второго `ClipId` |
+| Playback проходит split boundary без ручного seek и показывает кадр правой части | `app::preview_transport_tests::playback_crosses_split_boundary_and_presents_the_second_clip` — настоящий frame clock переводит playhead через split, сохраняет `is_playing` и принимает кадр snapshot после границы |
+| Одинаковый document snapshot и момент дают одинаковые пиксели при разных `RequestId` | `media::mock::tests::request_identifier_does_not_change_synthetic_preview_pixels` |
+| Draft и 9:16 сохраняются в проекте и меняют следующий кадр | `app::media_tests::project_preview_settings_control_the_rendered_frame`; round-trip настроек — `project_file::tests` |
+| Transport capability не портит независимо готовый preview | `app::media_tests::unavailable_transport_does_not_mark_ready_preview_offline` |
+| Pending, failure, unavailable capability и gap показаны настоящим preview surface | `app::preview_transport_tests::{pending_preview_states_are_drawn_in_the_real_surface, failed_and_offline_preview_states_are_drawn_in_the_real_surface, preview_gap_keeps_the_presented_texture_with_a_no_frame_label}` — `Loading`, `Seeking`, `Failed`, `Offline` и `NoFrame` доходят до текста UI; в gap последняя texture сохраняет прежнее shown time |
+| Ввод `HH:MM:SS:FF` с Enter меняет playhead на точную позицию 25 fps | `ui::preview::tests::timecode_enter_keeps_draft_until_seek_action`, `state::tests::timecode_parses_exact_project_frame` |
+| 29.97 использует честную NDF-шкалу и round-trip | `state::tests::fractional_timecode_round_trips_as_non_drop` |
+| Кнопки, timecode и ruler меняют один playhead; шаг кадра точный | `state::player::tests::transport_actions_keep_one_exact_playhead` |
+| Playhead остаётся видимым при playback | `ui::timeline::tests::playback_keeps_an_offscreen_playhead_in_the_timeline_view`, `state::timeline::tests::offscreen_playhead_is_scrolled_back_into_view` |
+| Mock frame явно отмечен на preview surface | `app::media_tests::mock_frame_reaches_the_presentation_adapter`, `ui::preview::tests::only_simulated_frames_receive_a_disclosure_label` |
+| Библиотека рендерит provider thumbnail mesh и waveform peaks без preview request | `app::media_tests::library_media_results_arrive_while_preview_is_idle`; cache protocol/size: `app::library_media::tests::{thumbnail_geometry_is_bounded_for_a_four_k_project, resolved_thumbnail_source_keeps_path_and_intrinsic_geometry, legacy_thumbnail_source_keeps_unknown_metadata_absent, wrong_terminal_kind_closes_library_pending_request, wrong_waveform_source_closes_the_expected_request}`; удалённый source не блокирует retry после Undo для позднего `FrameReady` или `Failed`: `app::media_tests::{undo_restored_source_retries_thumbnail_after_absent_response, undo_restored_source_retries_thumbnail_after_absent_failure}` |
+| Media provider получает snapshot source, а не доступ к документу | `MediaIntent::{Thumbnail, Waveform}` несут `ResolvedMediaSource { MediaId, Option<MediaPath>, intrinsic frame_size }`; пустой путь невозможно вложить в request. `app::provider_route_tests::library_thumbnail_request_carries_resolved_source_metadata_to_provider` запускает UI `sync_library_media`, захватывает фактически переданный `MediaRequest` recording provider-ом и проверяет path/geometry; `app::library_media::tests::{resolved_thumbnail_source_keeps_path_and_intrinsic_geometry, legacy_thumbnail_source_keeps_unknown_metadata_absent}` проверяют известную и отсутствующую metadata snapshot |
+| Геометрия видеопотока переживает import и project-file round-trip | `app::library_tests::import_through_the_dialog_turns_a_file_into_a_source`, `project_file::tests::round_trip::source_frame_geometry_survives_round_trip`, `model::media::tests::source_frame_size_requires_a_video_stream` |
+| Портретный source приходит в provider и карточку как ограниченная portrait texture; import-card не симулирует loading media | `app::media_tests::portrait_source_reaches_library_as_a_portrait_thumbnail`, `ui::left_library::cards::tests::portrait_thumbnail_is_letterboxed_without_stretching`, `app::media_tests::import_card_never_shows_a_media_loading_label` |
+
+Что эти тесты **не** доказывают: mock создаёт CPU RGBA заливку из snapshot, а не декодирует контейнер и
+не композитит реальные слои. Нативное окно с набором `clips-with-gaps` успешно запускалось под `timeout`
+на 8 s (код остановки 124); ручной визуальной проверки кадров настоящего движка нет, потому что такого
+provider в проекте пока нет.
+
 ## 6. Ограничения: что закрыто и что осталось
 
 Закрыто на шаге 12:
@@ -963,12 +998,22 @@ headless-тестами не проверяется: он помечен руч�
 | 43 (найдено на шаге 12) | Недоступность файла считалась по одному признаку в двух местах: `unresolved_sources` считал источник без пути недоступным, а библиотека — по своему правилу | Библиотека берёт недоступность готовым списком из потока работы с файлом (`SaveFlow::unresolved_sources`), а источник без пути (материал набора данных) считается доступным: правило одно и живёт у владельца |
 | 44 (найдено на шаге 12) | Содержимое библиотеки обрезалось по низу: `Ui::horizontal` отводил дочернему ряду высоту в одну строку | Ряд «колонка подразделов + содержимое» получает явный размер через `allocate_ui_with_layout`; проверено снимками `docs/baseline/*` |
 
+
+Закрыто на шаге 13:
+
+| # | Было | Чем закрыто |
+| --- | --- | --- |
+| 2 | Preview был рисованной сценой без media frame | `PreviewPipeline` строит snapshot документа, `FramePresentation` владеет texture; `widgets::scene::concert_frame` удалён |
+| 11 (preview часть) | Отложенный media result не был привязан к актуальному документу | `PreviewPipeline` хранит `(RequestId, DocumentStamp, Time)`, а library flow отдельно сопоставляет request→`MediaId`; чужой, stale и malformed terminal event не меняет другой owner |
+| 18 | Живое окно не подавало media intents | `PreviewFrame`, `Transport`, `Thumbnail`, `Waveform` отправляются из app-owned flows; анализ источника остался потоком импорта |
+| 20 | Синтетические pixels показывались без раскрытия | `FrameOrigin::Simulated` проходит до preview и library thumbnail, где рисуется видимая маркировка |
+| 28 | Playback мог увести playhead за край timeline view | `TimelineState::scroll_time_into_view` вызывается при playback и центрирует запаздывающий playhead |
+| 45 | Video card рисовала synthetic silhouette вместо media thumbnail | `MediaIntent::Thumbnail` → `LibraryMediaPresentation` → bounded `TextureHandle` → image mesh карточки |
+| 46 | Audio card рисовала synthetic waveform | `MediaIntent::Waveform` → `LibraryMediaPresentation` → peaks provider → line segments карточки |
 Ограничения, найденные на шаге 12:
 
 | # | Ограничение | Доказательство | Шаг |
 | --- | --- | --- | --- |
-| 45 | Библиотека работает с файлом, но не показывает миниатюру материала: карточка рисует синтетический силуэт по виду | `ui::left_library::cards::draw_placeholder`; настоящие миниатюры придут с `MediaIntent::Thumbnail` на шаге 13 | 13 |
-| 46 | Форма волны в библиотеке не рисуется: у звуковой карточки синтетическая зарисовка | `MediaIntent::Waveform` ждёт панель волны; карточка показывает только имя, длительность и состояние | 13 |
 | 47 | Импорт проверен на управляемом моке: настоящего чтения контейнеров нет, поэтому «разные результаты» — это разные ответы мока по именам файлов | `src/media/mock.rs`, правило синтетики описано в его шапке; приёмка списка — `app::library_tests` | 21 |
 | 48 | Системный диалог выбора файлов и внешнее перетаскивание в настоящем окне не проверялись рукой: инструмента ввода для Wayland нет | Диалог подменён в тестах (`FilePicker`), drop — подставными значениями `RawInput::dropped_files`; окно снималось без ввода | 21 |
 | 49 | Политика удаления источника выбрана безопасной, потому что поведение оригинала установить не удалось | Вторичные источники описывают предупреждение «материал используется» и подтверждение, но официальной страницы про удаление из библиотеки нет; принято «занятый источник не удаляется» (`MediaRemovalPolicy::RefuseWhenInUse`), политика вынесена в одно место | — |
@@ -1100,28 +1145,24 @@ headless-тестами не проверяется: он помечен руч�
 | # | Было | Чем закрыто |
 | --- | --- | --- |
 | 1 | Вертикальный проект не выражался: не было размеров кадра, fps и параметров звука | `ProjectSettings` + набор `vertical` |
-| 2 | Плейхед стартовал с 50.5 с независимо от проекта | `PlayerState::default()` = `Time::ZERO`; привязка к транспорту — шаг 13 |
+| 2 | Плейхед стартовал с 50.5 с независимо от проекта | `PlayerState::default()` = `Time::ZERO`; в шаге 13 `TransportAction` связывает единственный playhead с provider intent |
 | 3 | 30 fps был зашит в форматировании времени и шаге кадров | `format_timecode(Time, FrameRate)`, `PlayerState::step_frames(…, FrameRate, …)` |
-| 6 (часть) | Длительность карточки библиотеки — строка, а не время | Остаётся: длительность источника уже точная (`MediaSource::duration`), но карточка отделится от строки на шаге 12 |
+| 6 (часть) | Длительность карточки библиотеки — строка, а не время | Закрыто шагом 12: точная длительность остаётся в `MediaSource::duration`, карточка адресуется `CardKey::Source(MediaId)` и не хранит отдельную demo-длительность |
 | 8 (часть) | Подписи `1080p30`, `16:9` и координаты ±960/±540 были константами | Статус, превью (`aspect_label`), кадры плёнки и выравнивание инспектора берут данные из настроек проекта |
 
 Осталось (вход для следующих шагов):
 
 | # | Ограничение | Доказательство | Шаг |
 | --- | --- | --- | --- |
-| 2 | Превью — рисованная сцена, а не кадр медиа | `widgets::scene::concert_frame` | 13 |
 | 5 | Начальное состояние библиотеки (карточка, поиск, сетка) не связано с набором и с источниками документа | `LibraryState::default()`, `AssetCard::duration: String` | 12 |
 | 6 | Копирование/вставка и групповая связь клипов отсутствуют: у клипа нет group/link идентификатора | `ClipContent` не содержит групповых ссылок | 11, 19 |
 | 7 | Ключевые кадры отсутствуют: параметры клипа — постоянные значения | `ClipStyle` без дорожек ключей | 16 |
 | 8 | Декоративная подпись `Cover` под заголовком видеодорожки и кадры плёнки остаются оформлением | `ui/timeline/tracks.rs` (колонка заголовков) | 15 |
 | 10 | Команды `InsertClip`, `SetProjectSettings`, `MoveMarker`, `DeleteMarker`, `Group` ещё не вызываются из интерфейса: `MoveClip` и `TrimClip` подключены шагом 10 | `#[allow(dead_code)]` с указанием шага в `editor/command.rs` | 08, 11, 12, 15 |
-| 11 | Отложенное действие панели не проверяет, тот ли документ перед ним (для записи файла это уже сделано меткой записи) | `EditorController::apply`, `DocumentRevision`, `SaveTicket` | 13, 19 |
 | 13 | Маркеры не переименовываются и не перетаскиваются: команды есть, жестов нет | `EditorCommand::{MoveMarker, DeleteMarker}` | 11 |
 | 15 | Жест существует только у слайдеров инспектора: перетаскивание клипа, обрезка и скраббинг ещё не подключены | `ui/timeline.rs` без состояния перетаскивания; `state/timeline.rs` без флагов жеста | 10 |
 | 17 | Группа команд внутри жеста описывается множеством затронутых объектов, а не отдельной записью на каждую часть | `editor/gesture.rs::OpenGesture::note` | 11, 15 |
-| 18 | В живом окне никто не подаёт запросы к медиасервисам: служба только прокачивается каждый кадр | `EditorApp::pump_media` зовёт `set_document` и `pump_into`; `MediaIntent` из интерфейса не отправляется | 12, 13 |
 | 19 | Способ передачи кадров из настоящего движка не выбран: версии egui и wgpu в двух проектах несовместимы | Таблица совместимости (раздел 13) | 21 |
-| 20 | Мок отвечает синтетическими пикселями: при показе кадров имитацию придётся обозначить в интерфейсе | `src/media/mock.rs::simulated_frame`, `widgets::scene::concert_frame` | 13 |
 | 21 | Подтверждение блокирует ввод со следующего кадра: `egui::Modal` ставит модальный слой в том кадре, где окно показано (первый кадр у области — измерение) | `ui/confirm.rs`, `app::mod::show_unsaved_question` | 19 |
 
 Нумерация строк сохранена с шага 03: пункты 3 и 4 закрыты шагом 04 и перенесены в таблицу «Закрыто на шаге 04»,
@@ -1133,7 +1174,6 @@ headless-тестами не проверяется: он помечен руч�
 | --- | --- | --- | --- |
 | 26 | Нажатие на ползунок горизонтальной прокрутки в настоящем окне не проверялось: инструмента ввода для Wayland в окружении нет | Полоса проверена headless-событиями (`ui::timeline::tests::horizontal_scroll_shifts_clips_by_the_same_pixels`) и съёмкой окна, но мышью по ней не тянули | 21 |
 | 27 | Зум колесом проверен headless: настоящий `Event::MouseWheel` с модификатором масштаба, а не живое колесо | `ui::timeline::tests::ctrl_wheel_zooms_around_the_pointer`; повторного ручного прохода не было | 21 |
-| 28 | Автопрокрутка вида за плейхедом при воспроизведении не сделана: плейхед может уйти за край, пока играет плеер | `TimelineState` умеет показать заданное время (`scroll_time_into_view`), но транспортные пути приходят шагом 13 | 13 |
 | 29 | Видимое окно времени не сохраняется между запусками: зум и прокрутка живут в `UiState` до закрытия окна | `state::timeline::TimelineState` не входит в файл проекта и в `workspace.toml` (это представление, а не содержимое документа) | — |
 | 30 | Деления линейки рисуются от начала видимого диапазона, а не от нуля проекта: при прокрутке сетка считает первое деление заново | `RulerPlan::divisions` выравнивает первое деление вверх по сетке; на экране это незаметно, но нумерация не совпадает с абсолютной сеткой проекта | 20 |
 | 31 | Гладкая анимация прокрутки и зума отсутствует: масштаб и положение меняются в тот же кадр | `TimelineView` считает координаты мгновенно; у egui-колеса есть собственное сглаживание, у кнопок и перетаскивания — нет | — |
@@ -1163,7 +1203,7 @@ headless-тестами не проверяется: он помечен руч�
 | 10 | Выделение, перемещение, обрезка, скраббинг | Выполнен: перемещение и обрезка дают по одной записи Undo; обрезка при 2× пересчитывает точку входа вдвое; рамка и мультивыделение; скраббинг линейкой с настраиваемой паузой; конфликт размещения показывает план и перескок на свободную дорожку (разделы 5.14, 19) |
 | 11 | Snapping, связанные клипы, магнит | Выполнен: прилипание к границам клипов, плейхеду и маркерам с порогом в экранных точках и временным отключением по Alt; связанная пара едет, режется и удаляется вместе и не расходится по времени; магнит главной дорожки везёт хвост для move, trim и delete и отклоняет неподдерживаемое целиком; маркеры получили перетаскивание, имя и удаление (разделы 5.15, 20) |
 | 12 | Библиотека медиа и импорт | Выполнен: библиотека показывает источники документа и незавершённый импорт, ввоз идёт диалогом и внешним drop, вид и длительность подтверждает разбор файла, карточки адресуются `CardKey` (источник или строка импорта), перенос карточки создаёт клип (разделы 5.16, 21) |
-| 13 | Preview и транспорт | Изображение определяется временем и документом; 25 fps даёт шаг 1/25 с; устаревший seek игнорируется |
+| 13 | Preview и транспорт | Выполнен: preview запрашивается от времени и immutable document snapshot, а не от selection; `PlayerState` владеет playhead и transport intent; кадр остаётся видимым со статусом при pending/stale/failure; 25 fps даёт точный шаг 1/25 с; timecode `HH:MM:SS:FF` парсится до seek; качество и пропорции сохраняются в проекте; устаревший seek игнорируется |
 | 14 | Трансформации на холсте | Move/scale/rotate/crop при разных zoom и 16:9/9:16; Escape и Undo откатывают жест |
 | 15 | Контекстный инспектор | Секции зависят от типа и capabilities; mixed values; `Reset Position & Size` не сбрасывает звук и скорость |
 | 16 | Keyframes | Типизированные дорожки ключей, hold/linear, поведение при split/trim/speed |
@@ -1517,11 +1557,11 @@ headless-тестами не проверяется: он помечен руч�
 
 Приняты на шаге 05 (по согласованию с человеком):
 
-1. **Контракт живёт в приложении, но живых запросов в окне пока нет.** Служба медиасервисов
-   прокачивается каждый кадр, кадры доходят до адаптера представления, а отказы и отмена видны словами
-   в служебной полосе. Запросы подадут библиотека и превью на шагах 12 и 13. Отвергнуто: демонстрационный
-   флаг запуска с живыми запросами (приложение делало бы работу, результат которой пока не показан)
-   и немедленный показ кадров мока в превью (это приёмка шага 13 вместе с пересъёмкой всех снимков).
+1. **Контракт сначала был staged, а затем получил живых consumers.** `MediaService` прокачивается
+   каждый кадр; library/import подают свои запросы на шаге 12, а preview и transport — на шаге 13.
+   Кадры доходят до адаптера представления, отказы и отмена видны словами в служебной полосе. Отдельный
+   демонстрационный флаг не вводился: живые requests уже идут из настоящих app-owned flows, а synthetic
+   preview явно маркируется вместо выдачи за decode.
 2. **Мок — детерминированный симулятор в одном потоке с внешними часами.** Сценарий задаёт задержки,
    исходы и перестановку ответов, а часы приходят от кадра окна или от теста. Отвергнуто: настоящий
    рабочий поток с каналом (даёт тайминговые тесты ради имитации, которой ещё нечего исполнять).
@@ -1540,10 +1580,10 @@ headless-тестами не проверяется: он помечен руч�
 6. **Отмена подтверждается исполнителем.** `cancel` возвращает только «просьба принята»; событие
    `Cancelled` приходит от исполнителя, а вытеснение прежнего запроса и смена проекта отменяют работу
    с причинами `Superseded` и `SessionReplaced`, о которых пользователю сообщать нечего.
-7. **Мок обозначен явно.** Его кадр — синтетическая заливка с меткой запроса, отчёт об источнике
-   и форма волны выдуманы; тесты контракта названы проверками имитации и не выдаются за проверку
-   декодера, zero-copy или владения GPU-ресурсами. Когда шаг 13 начнёт рисовать эти кадры, имитацию
-   придётся обозначить и в интерфейсе.
+7. **Мок обозначен явно.** Его кадр — синтетическая RGBA-заливка, детерминированная immutable
+   composition и временем, но не `RequestId`; отчёт об источнике и форма волны также имитируются.
+   `FrameOrigin::Simulated` уже доходит до интерфейса и показывается на preview surface. Тесты
+   контракта не выдаются за проверку декодера, zero-copy или владения GPU-ресурсами.
 
 Приняты на шаге 04 (по согласованию с человеком):
 
@@ -2039,7 +2079,7 @@ fastiplayer не собирался в этой задаче: таблица —
 | `src/media/payload.rs` (новый) | `SourceReport`, `Waveform`, `WaveformPeak` — ответы, которые не являются кадром |
 | `src/media/provider.rs` (новый) | `MediaProvider` (`capabilities`, `submit`, `drain`, `cancel` — все вызовы неблокирующие) и часы `MediaClock` |
 | `src/media/service.rs` (новый) | `MediaService`: постановка запроса со служебными полями, вытеснение, отмена, прокачка событий с отсевом устаревших, `IN_FLIGHT_CAPACITY`, счётчики |
-| `src/media/mock.rs` (новый) | `MockMediaProvider`, `MockScenario`, `MockOutcome`: задержки, исходы и перестановка ответов; синтетический кадр помечен запросом |
+| `src/media/mock.rs` (новый) | `MockMediaProvider`, `MockScenario`, `MockOutcome`: задержки, исходы и перестановка ответов; synthetic frame детерминирован immutable composition и временем, а не `RequestId` |
 | `src/media/tests/mod.rs`, `tests/service.rs`, `tests/mock.rs` (новые) | Тесты контракта, службы и мока (раздел 5.9) |
 | `src/app/presentation.rs` (новый) | `FramePresentation`, `PresentedFrame`: единственный владелец текстур кадров |
 | `src/app/mod.rs` | Поля `media`, `frames`, `media_events`, `media_clock`; `pump_media`, `follow_media_event`, `document_stamp`; `replace_document` заменяет проект и начинает новую сессию |
@@ -2047,7 +2087,7 @@ fastiplayer не собирался в этой задаче: таблица —
 | `src/app/tests.rs` | Помощники кадровых тестов стали видимыми соседнему модулю тестов (`pub(super)`), логика не менялась |
 | `src/ui/notices.rs` | Тексты событий медиасервиса: причины отказа и отмена по просьбе пользователя |
 | `src/editor/controller.rs`, `src/editor/outcome.rs` | `revision()` и `DocumentRevision::value()` стали потребителем медиасервиса: метка `#[allow(dead_code)]` снята |
-| `src/main.rs` | Объявление модуля `media`; метка `#[cfg_attr(not(test), allow(dead_code))]` — контракт подготовлен целиком, а первый настоящий потребитель появится на шагах 12–13 |
+| `src/main.rs` | Объявление модуля `media`; `#[cfg_attr(not(test), allow(dead_code))]` остаётся для частей контракта без production consumer. Library/import уже потребляют модуль на шаге 12, preview/transport — на шаге 13 |
 
 ## 15. Изменения шага 06 по файлам
 
@@ -2282,3 +2322,16 @@ fastiplayer не собирался в этой задаче: таблица —
 | `src/app/library_tests.rs` (новый) | Приёмка шага 12: импорт, отказ и повтор, отмена разбора подтверждением исполнителя, фильтр и поиск, длинный список, перенос карточки, политика удаления, внешний drop |
 | `src/app/tests.rs` | Помощники `text_centers` и `pointer_events` для проверок, где подпись встречается в нескольких панелях |
 | `docs/baseline/*.png` | Пересняты все эталоны: зона библиотеки изменилась (карточки источников вместо демо-каталога) |
+
+## 22. Изменения шага 13 по файлам
+
+| Файл | Изменение |
+| --- | --- |
+| `src/app/preview.rs` | `PreviewPipeline` строит immutable composition по документу и requested playhead, coalesces preview requests, отсекает stale ответ и маршрутизирует transport intent |
+| `src/app/mod.rs` | `compose` двигает один playback clock, синхронизирует preview до отрисовки и передаёт media events владельцам presentation |
+| `src/state/player.rs`, `src/state/ui_state.rs` | `PlayerState` владеет playhead, playback, scrubbing, monitoring, status preview и точным frame-step; `UiState` делегирует кадр часов |
+| `src/ui/preview.rs` | Настоящие transport controls, timecode, fit/zoom и раздельное отображение requested/shown time и `Loading`/`Seeking`/`Failed`/`Offline`/`NoFrame` |
+| `src/app/presentation.rs`, `src/media/{frame,request,event,mock}.rs` | Путь synthetic `FrameImage` до texture, immutable preview snapshot, transport intent и явная метка simulated frame |
+| `src/app/media_tests.rs`, `src/app/preview_transport_tests.rs` (новый) | Сквозная приёмка provider→presentation→preview, split и stale seek, playback через split, видимые terminal states и сохранение последней texture в gap |
+| `src/app/provider_route_tests.rs` (новый) | Recording provider проверяет, что library media request несёт typed path и intrinsic geometry без доступа provider-а к документу |
+| `docs/ui-readiness.md` | Граница, приёмка §5.17, ограничения и file-change ledger приведены к завершённому шагу 13 |

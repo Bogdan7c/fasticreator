@@ -18,8 +18,8 @@ use crate::model::ids::{ClipId, IdAllocator, IdKind, LinkGroupId, MarkerId, Medi
 use crate::model::marker::{Marker, MarkerOpError, normalize_marker_name};
 // Импортируем источник и его реестр: уникальность источников держит реестр.
 use crate::model::media::{MediaKind, MediaLibrary, MediaSource, MediaStreams};
-// Импортируем настройки проекта: они приходят уже проверенными.
-use crate::model::settings::ProjectSettings;
+// Импортируем настройки и размер видеокадра: source geometry уже проверена при чтении файла.
+use crate::model::settings::{FrameSize, ProjectSettings};
 // Импортируем точное время и полуоткрытые интервалы документа.
 use crate::model::time::{Time, TimeRange};
 
@@ -41,6 +41,8 @@ pub struct SourceRestore {
     pub streams: Option<MediaStreams>,
     // Полная длительность материала.
     pub duration: Time,
+    // Собственная геометрия видеопотока, если она была в файле проекта.
+    pub frame_size: Option<FrameSize>,
     // Путь к файлу материала, если он записан в файле проекта.
     pub asset_path: Option<String>,
 }
@@ -167,6 +169,15 @@ impl Project {
             )
             // Отказ модели переносим в причину сборки.
             .map_err(RestoreError::SourceRejected)?;
+            // Геометрия видеопотока проверяется тем же конструктором, что и новая команда.
+            let built = match source.frame_size {
+                // Размер возможен только вместе с видеопотоком.
+                Some(frame_size) => built
+                    .with_frame_size(frame_size)
+                    .map_err(RestoreError::SourceRejected)?,
+                // Старый файл не обязан знать геометрию source.
+                None => built,
+            };
             // Путь записываем только тогда, когда он был в файле.
             let built = match source.asset_path.as_deref() {
                 // Пустой путь отклоняет сама модель источника.
@@ -399,6 +410,8 @@ mod tests {
             streams: Some(MediaStreams::only(MediaKind::Video)),
             // Длительность двадцать секунд.
             duration: Time::try_from_secs_f64(20.0).unwrap(),
+            // Тестовый source не притворяется, что разбор подтвердил размер кадра.
+            frame_size: None,
             // Путь запишем отдельным тестом.
             asset_path: None,
         }

@@ -48,6 +48,9 @@ pub struct SettingsFile {
     pub frame_rate: FrameRateFile,
     // Параметры звука проекта.
     pub audio: AudioFile,
+    // Качество preview: старые файлы получают Full через значение по умолчанию.
+    #[serde(default)]
+    pub preview_quality: PreviewQualityFile,
 }
 
 // Размер кадра проекта в файле.
@@ -77,6 +80,18 @@ pub struct AudioFile {
     pub channels: u16,
 }
 
+// Качество preview в файле проекта.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+// Записываем режим строчным именем, чтобы файл читался глазами.
+#[serde(rename_all = "lowercase")]
+pub enum PreviewQualityFile {
+    // Черновой кадр.
+    Draft,
+    // Полный кадр: старые файлы без поля `preview_quality` получают именно этот режим.
+    #[default]
+    Full,
+}
+
 // Медиаисточник в файле.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SourceFile {
@@ -91,6 +106,9 @@ pub struct SourceFile {
     pub streams: Option<MediaStreamsFile>,
     // Полная длительность материала в тиках.
     pub duration_ticks: i64,
+    // Геометрия видеопотока, если разбор её подтвердил; отсутствие совместимо со старым файлом.
+    #[serde(default)]
+    pub frame_size: Option<FrameSizeFile>,
     // Путь к файлу материала. Отсутствие пути — это тоже состояние документа.
     pub path: Option<String>,
 }
@@ -322,6 +340,8 @@ mod tests {
                         sample_rate_hz: 48_000,
                         channels: 2,
                     },
+                    // Сохраняем полное качество по умолчанию: старые файлы читаются тем же режимом.
+                    preview_quality: PreviewQualityFile::Full,
                 },
                 // Источников нет.
                 sources: Vec::new(),

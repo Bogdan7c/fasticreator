@@ -6,7 +6,11 @@ use super::*;
 // Импортируем команду монтажа: тесты жеста отправляют её тем же путём, что и панель.
 use crate::editor::EditorCommand;
 // Импортируем наборы данных для проверки выбора сценария.
-use crate::model::fixtures::FixtureId;
+use crate::model::fixtures::{Fixture, FixtureId};
+// Импортируем точное время: по тикам проверяется шаг именно 30000/1001.
+use crate::model::time::Time;
+// Импортируем единое действие транспорта: app применяет его как настоящая preview-панель.
+use crate::state::player::TransportAction;
 // Импортируем egui-типы, нужные headless-кадру и проверке клика.
 use eframe::egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Vec2};
 
@@ -907,6 +911,7 @@ fn every_fixture_renders_its_document() {
             // Подставляем число клипов набора.
             app.document().clip_count(),
         );
+
         // Утверждаем, что данные набора действительно попали в кадр.
         assert!(
             // Ищем подпись состава проекта в кадре.
@@ -916,6 +921,27 @@ fn every_fixture_renders_its_document() {
             id.token()
         );
     }
+}
+// Набор 29.97 fps проходит полное приложение: статус, transport action и точный кадр совпадают.
+#[test]
+fn fractional_fixture_uses_exact_transport_time_in_the_application() {
+    // Открываем приложение через тот же fixture route, что нативный запуск.
+    let mut app = EditorApp::for_tests_with_fixture(
+        AppConfig::default(),
+        Fixture::load(FixtureId::FractionalFrameRate),
+    );
+    // Первый настоящий кадр рисует полную подпись документа в служебной полосе.
+    let texts = run_headless_frame(&mut app);
+    // Пользователь видит честную частоту проекта в той же полной строке, что у реального окна.
+    assert!(
+        texts
+            .iter()
+            .any(|text| text == "1920×1080 29.97fps   Tracks: 1   Clips: 1")
+    );
+    // Кнопка покадрового шага идёт тем же transport boundary, что и preview UI.
+    app.apply_transport_action(TransportAction::StepFrames(1));
+    // Один 30000/1001 кадр занимает ровно 1_177_176 тиков и не равен 30fps шагу 1_176_000.
+    assert_eq!(app.state.player.playhead, Time::from_ticks(1_177_176));
 }
 
 // Собираем событие ввода текста: так набирается число в поле значения.

@@ -9,9 +9,10 @@ use super::capability::{Capability, MediaCapabilities, MediaFeature, Unavailable
 use super::mock::MockOutcome;
 // Импортируем полезную нагрузку ответов, которая не является кадром.
 use super::payload::SourceReport;
-// Импортируем запрос, намерения, путь материала и служебные типы: тесты мока подают запросы напрямую.
+// Импортируем запрос, намерения и source descriptor: тесты мока подают запросы напрямую.
 use super::request::{
-    MediaIntent, MediaPath, MediaRequest, RequestId, SessionGeneration, TaskWork, TransportState,
+    MediaIntent, MediaPath, MediaRequest, RequestId, ResolvedMediaSource, SessionGeneration,
+    TaskWork, TransportState,
 };
 // Импортируем контракт исполнителя: тесты мока зовут его методы напрямую.
 use super::provider::MediaProvider;
@@ -21,8 +22,8 @@ use super::service::{CancelError, IN_FLIGHT_CAPACITY, SubmitError};
 use crate::model::ids::MediaId;
 // Импортируем вид содержимого источника: отчёт о разборе называет его.
 use crate::model::media::MediaKind;
-// Импортируем размер кадра: намерения превью и миниатюр называют его.
-use crate::model::settings::FrameSize;
+// Импортируем размер кадра и качество preview: намерение обязано содержать оба значения проекта.
+use crate::model::settings::{FrameSize, PreviewQuality};
 // Импортируем точное время и диапазон источника для намерений.
 use crate::model::time::{Time, TimeRange};
 
@@ -65,7 +66,7 @@ fn media(value: u64) -> MediaId {
     MediaId::from_value(value)
 }
 
-// Намерение «кадр превью на это время».
+// Намерение «кадр превью на это время» с полным immutable snapshot.
 fn preview(at_seconds: f64) -> MediaIntent {
     // Размер кадра приходит из настроек проекта, в тесте он задан прямо.
     MediaIntent::PreviewFrame {
@@ -73,6 +74,10 @@ fn preview(at_seconds: f64) -> MediaIntent {
         at: at(at_seconds),
         // Размер кадра проекта.
         frame_size: frame_size(),
+        // Полное качество не уменьшает размер в общих тестах контракта.
+        quality: PreviewQuality::Full,
+        // Служба не читает документ: пустой snapshot достаточен для теста очереди.
+        composition: PreviewComposition::empty(),
     }
 }
 
@@ -94,10 +99,15 @@ fn analyze_named(file_name: &str) -> MediaIntent {
 
 // Намерение «миниатюра источника».
 fn thumbnail(media_value: u64, at_seconds: f64) -> MediaIntent {
-    // Миниатюра называет источник, время и размер.
+    // Миниатюра получает полный owned snapshot source для provider без доступа к Project.
     MediaIntent::Thumbnail {
-        // Источник документа.
-        media: media(media_value),
+        // Идентификатор, путь и intrinsic geometry не теряются на media boundary.
+        source: ResolvedMediaSource::new(media(media_value))
+            .with_asset_path(
+                MediaPath::new(&format!("/media/thumbnail-{media_value}.mp4"))
+                    .expect("thumbnail test path is non-empty"),
+            )
+            .with_video_frame_size(frame_size()),
         // Время внутри источника.
         at: at(at_seconds),
         // Размер миниатюры.

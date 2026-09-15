@@ -180,6 +180,8 @@ pub struct LayoutConfig {
     pub min_center_width: f32,
     // Жёсткий минимум высоты центральной зоны.
     pub min_center_height: f32,
+    // Максимальная сторона texture thumbnail в библиотеке: ограничивает CPU и GPU на source.
+    pub library_thumbnail_long_edge: u32,
 }
 
 // Реализация значений по умолчанию для геометрии.
@@ -215,6 +217,8 @@ impl Default for LayoutConfig {
             // Жёсткие минимумы центра: меньше превью уже не показывает кадр.
             min_center_width: 160.0,
             min_center_height: 160.0,
+            // Thumbnail остаётся достаточно чёткой для сетки, но не растёт до размера project output.
+            library_thumbnail_long_edge: 320,
         }
     }
 }

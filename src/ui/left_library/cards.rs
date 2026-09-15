@@ -16,12 +16,16 @@
 
 // Импортируем геометрию, живописца и отклик карточки.
 use eframe::egui::{
-    Align2, Color32, CornerRadius, FontId, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
-    Vec2,
+    Align2, Color32, CornerRadius, FontId, Pos2, Rect, Response, Sense, Stroke, StrokeKind,
+    TextureHandle, Ui, Vec2,
 };
 
 // Импортируем конфиг темы и размеров: цвета и отступы берутся из него.
 use crate::config::AppConfig;
+// Импортируем честное происхождение кадра.
+use crate::media::FrameOrigin;
+// Импортируем peaks формы волны.
+use crate::media::payload::Waveform;
 // Импортируем карточку и её состояние.
 use crate::library::{CardEntry, CardState, DraggedMedia};
 // Импортируем надписи состояний.
@@ -59,6 +63,16 @@ const CARD_BUTTON_GAP: f32 = 2.0;
 pub(super) struct CardRow<'a> {
     // Факты карточки: имя, вид, длительность и состояние.
     pub entry: CardEntry<'a>,
+    // Texture готовой миниатюры, если provider завершил video request.
+    pub thumbnail: Option<&'a TextureHandle>,
+    // Происхождение texture: synthetic результат получает видимую маркировку.
+    pub thumbnail_origin: Option<FrameOrigin>,
+    // Есть ли подтверждённый document source, для которого вообще существует visual request.
+    pub has_media_source: bool,
+    // Peaks готовой формы волны, если provider завершил audio request.
+    pub waveform: Option<&'a Waveform>,
+    // Terminal provider failure виден пользователю вместо выдуманного силуэта.
+    pub media_unavailable: bool,
     // Ширина, отведённая карточке.
     pub width: f32,
     // Выбрана ли карточка: рамка и разрушительное действие показываются выбранной.
@@ -254,8 +268,8 @@ fn paint_card(
     let painter = ui.painter_at(rect);
     // Фон миниатюры: почти чёрный, как в оригинале.
     painter.rect_filled(rect, CARD_CORNER, Color32::from_rgb(10, 12, 14));
-    // Силуэт кадра: заглушка, пока настоящие миниатюры не придут от медиасервиса (шаг 13).
-    draw_placeholder(&painter, rect, row.entry.kind);
+    // Результат media service рисуется как texture или waveform; силуэт не выдаётся за данные файла.
+    draw_media_visual(&painter, rect, row, config);
     // Тонкая внутренняя граница кадра.
     painter.rect_stroke(
         // Обводим прямоугольник миниатюры по кромке.
@@ -524,82 +538,179 @@ fn icon_button_with(
     }
 }
 
-// Рисуем заглушку кадра: силуэт сцены вместо настоящей миниатюры.
-fn draw_placeholder(
+// Рисуем реальный результат media service или честное состояние ожидания и отказа.
+fn draw_media_visual(
     // Живописец миниатюры.
     painter: &eframe::egui::Painter,
     // Прямоугольник миниатюры.
     rect: Rect,
-    // Вид материала: у звука силуэт другой.
-    kind: crate::model::media::MediaKind,
+    // Данные карточки и read-only visual result.
+    row: &CardRow<'_>,
+    // Тема называет цвета линии и подписи.
+    config: &AppConfig,
 ) {
-    // Разбираем вид материала: звук рисуется волной, видео — сценой.
-    match kind {
-        // Видеоматериал: две фигуры сцены и полоса переднего плана.
-        crate::model::media::MediaKind::Video => {
-            // Дальняя фигура сцены.
-            painter.circle_filled(
-                // Центр фигуры левее середины кадра.
-                Pos2::new(
-                    rect.left() + rect.width() * 0.35,
-                    rect.top() + rect.height() * 0.45,
-                ),
-                // Радиус от ширины миниатюры.
-                rect.width() * 0.14,
-                // Приглушённый зеленоватый цвет.
-                Color32::from_rgb(38, 52, 44),
-            );
-            // Ближняя фигура сцены.
-            painter.circle_filled(
-                // Центр второй фигуры правее середины.
-                Pos2::new(
-                    rect.left() + rect.width() * 0.65,
-                    rect.top() + rect.height() * 0.5,
-                ),
-                // Второй радиус поменьше.
-                rect.width() * 0.11,
-                // Второй оттенок силуэта.
-                Color32::from_rgb(52, 58, 52),
-            );
-            // Полоса переднего плана занимает нижнюю треть.
-            painter.rect_filled(
-                // Полоса идёт по нижней части миниатюры.
-                Rect::from_min_max(
-                    // Левый верхний угол полосы.
-                    Pos2::new(rect.left(), rect.top() + rect.height() * 0.68),
-                    // Правый нижний угол миниатюры.
-                    rect.right_bottom(),
-                ),
-                // Скругление снизу задаётся малой величиной.
-                2.0,
-                // Тёмный цвет переднего плана.
-                Color32::from_rgb(20, 24, 22),
-            );
-        }
-        // Звуковой материал: волна из вертикальных отрезков.
-        crate::model::media::MediaKind::Audio => {
-            // Число столбиков волны: по ширине миниатюры.
-            let columns = 9;
-            // Середина миниатюры: от неё растут столбики.
-            let middle = rect.center().y;
-            // Столбики идут по ширине с равным шагом.
-            for index in 0..columns {
-                // Доля столбика по ширине миниатюры.
-                let fraction = (index as f32 + 0.5) / columns as f32;
-                // Высота столбика меняется по синусу: волна выглядит волной.
-                let amplitude = 0.3 + 0.7 * (fraction * core::f32::consts::PI).sin();
-                // Горизонталь столбика внутри миниатюры.
-                let x = rect.left() + rect.width() * fraction;
-                // Полувысота столбика в точках.
-                let half = rect.height() * amplitude * 0.35;
-                // Рисуем столбик волны.
-                painter.line_segment(
-                    // Столбик идёт вверх и вниз от середины.
-                    [Pos2::new(x, middle - half), Pos2::new(x, middle + half)],
-                    // Обводка столбика.
-                    Stroke::new(1.4, Color32::from_rgb(70, 120, 110)),
+    // Очередь импорта ещё не создала document source: только CardState описывает её визуально.
+    if !row.has_media_source {
+        return;
+    }
+    // Первичный вид source определяет ожидаемый visual result.
+    match row.entry.kind {
+        // Видеокарточка показывает provider texture, а не нарисованный силуэт.
+        crate::model::media::MediaKind::Video => match row.thumbnail {
+            // Texture готова: painter использует handle без копирования пикселей.
+            Some(texture) => {
+                // Вписываем кадр без искажения: вертикальный source получает letterbox, не stretch.
+                painter.image(
+                    texture.id(),
+                    fitted_texture_rect(rect, texture.size_vec2()),
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    Color32::WHITE,
                 );
+                // Mock origin всегда виден: synthetic pixels не выдаются за decoded thumbnail.
+                if row.thumbnail_origin == Some(FrameOrigin::Simulated) {
+                    painter.text(
+                        rect.left_top() + Vec2::new(3.0, 3.0),
+                        Align2::LEFT_TOP,
+                        notices::LIBRARY_SIMULATED_THUMBNAIL,
+                        FontId::proportional(8.0),
+                        config.theme.accent,
+                    );
+                }
             }
-        }
+            // Provider дал terminal failure: карточка называет отсутствие результата словами.
+            None if row.media_unavailable => paint_media_notice(
+                painter,
+                rect,
+                notices::LIBRARY_THUMBNAIL_UNAVAILABLE,
+                config.theme.text_disabled,
+            ),
+            // Request ещё выполняется: ожидание не имитирует содержимое исходного файла.
+            None => paint_media_notice(
+                painter,
+                rect,
+                notices::LIBRARY_THUMBNAIL_LOADING,
+                config.theme.text_secondary,
+            ),
+        },
+        // Аудиокарточка показывает peaks provider, а не синусоидальную декорацию.
+        crate::model::media::MediaKind::Audio => match row.waveform {
+            // Peaks готовы: каждая точка задаёт реальный размах от provider.
+            Some(waveform) => draw_waveform(painter, rect, waveform, config.theme.accent),
+            // Provider дал terminal failure: карточка называет отсутствие результата словами.
+            None if row.media_unavailable => paint_media_notice(
+                painter,
+                rect,
+                notices::LIBRARY_WAVEFORM_UNAVAILABLE,
+                config.theme.text_disabled,
+            ),
+            // Request ещё выполняется: ожидание не имитирует amplitude данных.
+            None => paint_media_notice(
+                painter,
+                rect,
+                notices::LIBRARY_WAVEFORM_LOADING,
+                config.theme.text_secondary,
+            ),
+        },
+    }
+}
+
+// Вписываем текстуру в карточку без изменения её aspect ratio.
+fn fitted_texture_rect(
+    // Границы карточки.
+    bounds: Rect,
+    // Геометрия texture в пикселях.
+    texture_size: Vec2,
+) -> Rect {
+    // Texture с нулевой стороной невалидна, но защита не даёт painter получить NaN geometry.
+    if texture_size.x <= 0.0 || texture_size.y <= 0.0 {
+        return bounds;
+    }
+    // Единый scale вписывает весь кадр в обе стороны карточки.
+    let scale = (bounds.width() / texture_size.x).min(bounds.height() / texture_size.y);
+    // Центрирование образует честные полосы letterbox вокруг портретного или квадратного source.
+    Rect::from_center_size(bounds.center(), texture_size * scale)
+}
+
+// Рисуем сообщение вместо выдуманной визуализации, когда результат пока недоступен.
+fn paint_media_notice(
+    // Живописец миниатюры.
+    painter: &eframe::egui::Painter,
+    // Прямоугольник миниатюры.
+    rect: Rect,
+    // Честная подпись состояния.
+    label: &str,
+    // Цвет соответствует loading или terminal failure состоянию.
+    color: Color32,
+) {
+    // Подпись занимает центр и не маскируется под пиксели содержимого.
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(8.0),
+        color,
+    );
+}
+
+// Рисуем peaks настоящего waveform payload по всей ширине карточки.
+fn draw_waveform(
+    // Живописец миниатюры.
+    painter: &eframe::egui::Painter,
+    // Прямоугольник миниатюры.
+    rect: Rect,
+    // Peaks от provider, упорядоченные от начала source к концу.
+    waveform: &Waveform,
+    // Цвет waveform из темы приложения.
+    color: Color32,
+) {
+    // Пустой payload не пытаемся превратить в декоративную волну.
+    let peaks = waveform.peaks();
+    // Без точек provider не дал наблюдаемого waveform result.
+    if peaks.is_empty() {
+        paint_media_notice(painter, rect, notices::LIBRARY_WAVEFORM_EMPTY, color);
+        return;
+    }
+    // Центр карточки — нулевая амплитуда нормированного payload.
+    let middle = rect.center().y;
+    // Каждая точка получает равную долю ширины: peaks уже равномерны по contract.
+    let step = rect.width() / peaks.len() as f32;
+    // Рисуем отрезок min..max для каждой точки без промежуточных аллокаций.
+    for (index, peak) in peaks.iter().enumerate() {
+        // Центр столбика в своей доле карточки.
+        let x = rect.left() + (index as f32 + 0.5) * step;
+        // Нормированная отрицательная амплитуда ограничивается видимой областью.
+        let top = middle - peak.max().clamp(-1.0, 1.0) * rect.height() * 0.45;
+        // Нормированная положительная амплитуда ограничивается видимой областью.
+        let bottom = middle - peak.min().clamp(-1.0, 1.0) * rect.height() * 0.45;
+        // Один line segment сохраняет форму provider без synthetic interpolation.
+        painter.line_segment(
+            [Pos2::new(x, top), Pos2::new(x, bottom)],
+            Stroke::new(1.0, color),
+        );
+    }
+}
+
+// Проверяем pure geometry: portrait thumbnail не искажается в landscape карточке.
+#[cfg(test)]
+mod tests {
+    // Импортируем helper и egui geometry из родительского модуля.
+    use super::fitted_texture_rect;
+    use eframe::egui::{Pos2, Rect, Vec2};
+
+    // Портретный source сохраняет 9:16 и центрируется в 16:9 карточке.
+    #[test]
+    fn portrait_thumbnail_is_letterboxed_without_stretching() {
+        // Landscape bounds типичной карточки сетки.
+        let bounds = Rect::from_min_size(Pos2::ZERO, Vec2::new(160.0, 90.0));
+        // Вертикальная texture из fixture vertical project.
+        let texture_size = Vec2::new(90.0, 160.0);
+        // Вписываем texture в bounds.
+        let fitted = fitted_texture_rect(bounds, texture_size);
+        // Высота полностью использует карточку.
+        assert_eq!(fitted.height(), 90.0);
+        // Ширина сохраняет отношение сторон 9:16, не растягиваясь до 160.
+        assert_eq!(fitted.width(), 50.625);
+        // Поля по бокам симметричны относительно центра карточки.
+        assert_eq!(fitted.center(), bounds.center());
     }
 }

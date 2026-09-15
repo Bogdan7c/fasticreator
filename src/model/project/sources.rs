@@ -50,6 +50,13 @@ impl Project {
         let id = self.ids.media();
         // Собираем источник с проверкой имени и длительности.
         let built = MediaSource::new(id, spec.name(), spec.streams(), spec.duration())?;
+        // Геометрия разрешена только у источника с видеопотоком.
+        let built = match spec.frame_size() {
+            // Подтверждённый размер сохраняется вместе с источником.
+            Some(frame_size) => built.with_frame_size(frame_size)?,
+            // Старые и тестовые источники сохраняют неизвестную геометрию.
+            None => built,
+        };
         // Путь ставится отдельным шагом: он появляется только у источника из файла.
         let source = match spec.asset_path() {
             // Путь записан: он проверяется и попадает в документ вместе с источником.

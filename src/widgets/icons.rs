@@ -10,9 +10,9 @@ use eframe::egui::Color32;
 // Импортируем точку для концов отрезков.
 use eframe::egui::Pos2;
 // Импортируем обводку линий.
+use crate::library::LibraryTab;
 use eframe::egui::Stroke;
 use eframe::egui::Vec2;
-use crate::library::LibraryTab;
 
 // Вид значка: вкладки библиотеки и контролы шапки, плеера и инспектора.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,10 +39,20 @@ pub enum IconKind {
     Close,
     Minimize,
     Maximize,
+    // Обычное воспроизведение.
     Play,
+    // Пауза воспроизведения.
     Pause,
+    // Переход к началу последовательности.
+    JumpStart,
+    // Шаг на один кадр назад.
+    StepBack,
+    // Шаг на один кадр вперёд.
+    StepForward,
+    // Переход к концу последовательности.
+    JumpEnd,
+    // Отдельный переключатель мониторинга звука preview.
     Volume,
-    Fullscreen,
     FitFrame,
     Aspect,
     Menu,
@@ -343,7 +353,11 @@ pub fn draw_icon(
             );
         }
         IconKind::Search => {
-            painter.circle_stroke(Pos2::new(center.x - 1.2, center.y - 1.2), radius * 0.55, stroke);
+            painter.circle_stroke(
+                Pos2::new(center.x - 1.2, center.y - 1.2),
+                radius * 0.55,
+                stroke,
+            );
             stroke_segment(
                 painter,
                 Pos2::new(center.x + 2.0, center.y + 2.0),
@@ -568,7 +582,11 @@ pub fn draw_icon(
                 Pos2::new(center.x + 6.0, center.y),
                 Pos2::new(center.x - 3.5, center.y + 6.0),
             ];
-            painter.add(eframe::egui::Shape::convex_polygon(points, color, Stroke::NONE));
+            painter.add(eframe::egui::Shape::convex_polygon(
+                points,
+                color,
+                Stroke::NONE,
+            ));
         }
         IconKind::Pause => {
             painter.rect_filled(
@@ -582,6 +600,66 @@ pub fn draw_icon(
                 color,
             );
         }
+        IconKind::JumpStart => {
+            stroke_segment(
+                painter,
+                Pos2::new(center.x - 5.5, center.y - 6.0),
+                Pos2::new(center.x - 5.5, center.y + 6.0),
+                stroke,
+            );
+            let points = vec![
+                Pos2::new(center.x + 5.0, center.y - 6.0),
+                Pos2::new(center.x - 3.0, center.y),
+                Pos2::new(center.x + 5.0, center.y + 6.0),
+            ];
+            painter.add(eframe::egui::Shape::convex_polygon(
+                points,
+                color,
+                Stroke::NONE,
+            ));
+        }
+        IconKind::StepBack => {
+            let points = vec![
+                Pos2::new(center.x + 4.5, center.y - 6.0),
+                Pos2::new(center.x - 4.5, center.y),
+                Pos2::new(center.x + 4.5, center.y + 6.0),
+            ];
+            painter.add(eframe::egui::Shape::convex_polygon(
+                points,
+                color,
+                Stroke::NONE,
+            ));
+        }
+        IconKind::StepForward => {
+            let points = vec![
+                Pos2::new(center.x - 4.5, center.y - 6.0),
+                Pos2::new(center.x + 4.5, center.y),
+                Pos2::new(center.x - 4.5, center.y + 6.0),
+            ];
+            painter.add(eframe::egui::Shape::convex_polygon(
+                points,
+                color,
+                Stroke::NONE,
+            ));
+        }
+        IconKind::JumpEnd => {
+            stroke_segment(
+                painter,
+                Pos2::new(center.x + 5.5, center.y - 6.0),
+                Pos2::new(center.x + 5.5, center.y + 6.0),
+                stroke,
+            );
+            let points = vec![
+                Pos2::new(center.x - 5.0, center.y - 6.0),
+                Pos2::new(center.x + 3.0, center.y),
+                Pos2::new(center.x - 5.0, center.y + 6.0),
+            ];
+            painter.add(eframe::egui::Shape::convex_polygon(
+                points,
+                color,
+                Stroke::NONE,
+            ));
+        }
         IconKind::Volume => {
             for (index, height) in [4.0, 8.0, 6.0, 10.0].iter().enumerate() {
                 let x = center.x - 6.0 + index as f32 * 4.0;
@@ -589,24 +667,6 @@ pub fn draw_icon(
                     painter,
                     Pos2::new(x, center.y - height / 2.0),
                     Pos2::new(x, center.y + height / 2.0),
-                    stroke,
-                );
-            }
-        }
-        IconKind::Fullscreen => {
-            let offset = 4.5;
-            for (sign_x, sign_y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let corner = Pos2::new(center.x + sign_x * offset, center.y + sign_y * offset);
-                stroke_segment(
-                    painter,
-                    corner,
-                    Pos2::new(corner.x - sign_x * 3.5, corner.y),
-                    stroke,
-                );
-                stroke_segment(
-                    painter,
-                    corner,
-                    Pos2::new(corner.x, corner.y - sign_y * 3.5),
                     stroke,
                 );
             }
@@ -711,7 +771,10 @@ pub fn draw_icon(
                 stroke,
             );
             painter.rect_filled(
-                Rect::from_min_size(Pos2::new(center.x - 2.0, center.y - 4.0), Vec2::new(7.0, 8.0)),
+                Rect::from_min_size(
+                    Pos2::new(center.x - 2.0, center.y - 4.0),
+                    Vec2::new(7.0, 8.0),
+                ),
                 1.0,
                 color,
             );
@@ -737,7 +800,10 @@ pub fn draw_icon(
                 stroke,
             );
             painter.rect_filled(
-                Rect::from_min_size(Pos2::new(center.x - 5.0, center.y - 4.0), Vec2::new(7.0, 8.0)),
+                Rect::from_min_size(
+                    Pos2::new(center.x - 5.0, center.y - 4.0),
+                    Vec2::new(7.0, 8.0),
+                ),
                 1.0,
                 color,
             );
@@ -750,7 +816,10 @@ pub fn draw_icon(
                 stroke,
             );
             painter.rect_filled(
-                Rect::from_min_size(Pos2::new(center.x - 4.0, center.y - 2.0), Vec2::new(8.0, 7.0)),
+                Rect::from_min_size(
+                    Pos2::new(center.x - 4.0, center.y - 2.0),
+                    Vec2::new(8.0, 7.0),
+                ),
                 1.0,
                 color,
             );
@@ -776,7 +845,10 @@ pub fn draw_icon(
                 stroke,
             );
             painter.rect_filled(
-                Rect::from_min_size(Pos2::new(center.x - 4.0, center.y - 5.0), Vec2::new(8.0, 7.0)),
+                Rect::from_min_size(
+                    Pos2::new(center.x - 4.0, center.y - 5.0),
+                    Vec2::new(8.0, 7.0),
+                ),
                 1.0,
                 color,
             );

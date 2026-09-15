@@ -3,9 +3,11 @@
 //! а не вызывающий код: иначе устаревший ответ можно было бы принять за свежий.
 
 // Импортируем устойчивый идентификатор источника.
-use crate::model::ids::MediaId;
-// Импортируем размер кадра проекта.
-use crate::model::settings::FrameSize;
+use crate::model::ids::{ClipId, MediaId};
+// Импортируем вид потока: снимок называет, какой поток источника должен дать картинку.
+use crate::model::media::MediaKind;
+// Импортируем размер кадра и качество preview из настроек проекта.
+use crate::model::settings::{FrameSize, PreviewQuality};
 // Импортируем точное время и диапазон источника.
 use crate::model::time::{Time, TimeRange};
 // Импортируем раздел работы: по нему проверяются возможности исполнителя.
@@ -21,12 +23,6 @@ impl RequestId {
     pub(super) const fn of(number: u64) -> Self {
         // Запоминаем выданный номер.
         Self(number)
-    }
-
-    // Отдаём номер запроса для подписей и тестов.
-    pub const fn value(self) -> u64 {
-        // Возвращаем выданный номер.
-        self.0
     }
 
     // Собираем идентификатор прямо из номера: так его строят тесты, которым не нужна служба.
@@ -154,6 +150,249 @@ impl TaskWork {
     }
 }
 
+// Неизменяемый срез композиции проекта для одного кадра preview.
+//
+// Снимок передаётся вместо всего `Project`: медиаконтракт видит только активные слои,
+// поэтому не получает права менять документ и не зависит от выделения интерфейса.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreviewComposition {
+    // Видимые слои в порядке от нижнего к верхнему.
+    layers: Vec<PreviewLayer>,
+}
+
+// Реализация снимка композиции preview.
+impl PreviewComposition {
+    // Собираем снимок из уже отфильтрованных и разрешённых активных слоёв.
+    pub fn new(layers: Vec<PreviewLayer>) -> Self {
+        // Сохраняем список без дополнительного копирования.
+        Self { layers }
+    }
+
+    // Собираем пустую композицию для проекта без видимого видео.
+    pub fn empty() -> Self {
+        // Пустой список не выделяет память.
+        Self { layers: Vec::new() }
+    }
+
+    // Отдаём слои исполнителю только на чтение.
+    pub fn layers(&self) -> &[PreviewLayer] {
+        // Возвращаем срез без выделения памяти.
+        &self.layers
+    }
+}
+
+// Полностью разрешённый слой композиции preview.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreviewLayer {
+    // Идентификатор экземпляра сохраняется для диагностики и различимости split-клипов.
+    clip: ClipId,
+    // Полностью разрешённое содержимое слоя: медиа или текст.
+    content: PreviewContent,
+    // Время внутри источника с учётом trim и точной скорости клипа.
+    source_time: Time,
+    // Преобразование и смешивание слоя из стиля клипа.
+    transform: PreviewTransform,
+}
+
+// Реализация чтения слоя композиции preview.
+impl PreviewLayer {
+    // Собираем слой из уже разрешённых данных документа.
+    pub fn new(
+        // Идентификатор экземпляра на таймлайне.
+        clip: ClipId,
+        // Содержимое слоя, уже разрешённое из документа.
+        content: PreviewContent,
+        // Точка кадра внутри источника или момент появления текста.
+        source_time: Time,
+        // Преобразование слоя.
+        transform: PreviewTransform,
+    ) -> Self {
+        // Сохраняем снимок без обращения к документу.
+        Self {
+            // Адрес экземпляра нужен для кэша и диагностики.
+            clip,
+            // Медиа или текст не требуют доступа к `Project` у provider.
+            content,
+            // Точное вычисленное время остаётся частью снимка.
+            source_time,
+            // Визуальные параметры применяет будущий compositor.
+            transform,
+        }
+    }
+
+    // Отдаём идентификатор экземпляра клипа.
+    pub const fn clip(&self) -> ClipId {
+        // Возвращаем адрес слоя на таймлайне.
+        self.clip
+    }
+
+    // Отдаём разрешённое содержимое слоя.
+    pub fn content(&self) -> &PreviewContent {
+        // Возвращаем содержимое без копирования строки текста или пути.
+        &self.content
+    }
+
+    // Отдаём точное время чтения источника.
+    pub const fn source_time(&self) -> Time {
+        // Возвращаем время из снимка.
+        self.source_time
+    }
+
+    // Отдаём преобразование слоя.
+    pub const fn transform(&self) -> PreviewTransform {
+        // Возвращаем компактное copy-значение.
+        self.transform
+    }
+}
+
+// Содержимое полностью разрешённого слоя preview.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PreviewContent {
+    // Кадр из источника материала.
+    Media(PreviewSource),
+    // Текст, который будущий compositor нарисует поверх кадра.
+    Text(String),
+}
+// Разрешённый источник слоя preview.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewSource {
+    // Устойчивый адрес источника для диагностики и кэша декодера.
+    media: MediaId,
+    // Имя источника: полезно для понятной ошибки декодера.
+    name: String,
+    // Путь к материалу, если проект его знает.
+    asset_path: Option<String>,
+    // Выбранный клипом поток источника.
+    stream: MediaKind,
+}
+
+// Реализация разрешённого источника preview.
+impl PreviewSource {
+    // Собираем источник из данных документа.
+    pub fn new(
+        // Устойчивый адрес материала.
+        media: MediaId,
+        // Подпись материала из библиотеки.
+        name: String,
+        // Путь к материалу остаётся отсутствующим, если источник ещё не привязан.
+        asset_path: Option<String>,
+        // Поток, который выбрал клип.
+        stream: MediaKind,
+    ) -> Self {
+        // Сохраняем все данные, которые нужны провайдеру без доступа к документу.
+        Self {
+            media,
+            name,
+            asset_path,
+            stream,
+        }
+    }
+
+    // Отдаём устойчивый адрес материала.
+    pub const fn media(&self) -> MediaId {
+        // Возвращаем адрес источника.
+        self.media
+    }
+
+    // Отдаём имя материала.
+    pub fn name(&self) -> &str {
+        // Возвращаем строку без копирования.
+        &self.name
+    }
+
+    // Отдаём путь к материалу, если он известен.
+    pub fn asset_path(&self) -> Option<&str> {
+        // Отсутствие пути остаётся честным состоянием снимка.
+        self.asset_path.as_deref()
+    }
+
+    // Отдаём выбранный поток материала.
+    pub const fn stream(&self) -> MediaKind {
+        // Возвращаем поток из снимка.
+        self.stream
+    }
+}
+
+// Разрешённый source для работы с отдельным материалом вне контекста проекта.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedMediaSource {
+    // Устойчивый адрес остаётся ключом кэшей и событий библиотеки.
+    media: MediaId,
+    // Валидированный путь копируется в запрос, потому что provider не имеет права читать `Project`.
+    asset_path: Option<MediaPath>,
+    // Подтверждённая геометрия видеопотока, если она известна source.
+    frame_size: Option<FrameSize>,
+}
+
+// Реализация owned descriptor материала для thumbnail и waveform provider work.
+impl ResolvedMediaSource {
+    // Начинаем descriptor с устойчивого адреса без выдуманных path или geometry.
+    pub const fn new(media: MediaId) -> Self {
+        // Старый или вручную созданный source может не иметь дополнительной metadata.
+        Self {
+            // Адрес всегда известен документу.
+            media,
+            // Путь добавляется отдельно, когда source привязан к файлу.
+            asset_path: None,
+            // Геометрия добавляется только после подтверждённого video report.
+            frame_size: None,
+        }
+    }
+
+    // Приписываем descriptor валидированный путь, по которому настоящий provider откроет материал.
+    pub fn with_asset_path(mut self, asset_path: MediaPath) -> Self {
+        // Тип MediaPath уже исключил пустую или состоящую из пробелов строку.
+        self.asset_path = Some(asset_path);
+        // Возвращаем descriptor для намерения запроса.
+        self
+    }
+
+    // Приписываем descriptor intrinsic geometry видеопотока.
+    pub const fn with_video_frame_size(mut self, frame_size: FrameSize) -> Self {
+        // Отсутствие geometry выражается тем, что этот intent-method не вызван.
+        self.frame_size = Some(frame_size);
+        // Возвращаем descriptor для намерения запроса.
+        self
+    }
+
+    // Отдаём стабильный адрес source.
+    pub const fn media(&self) -> MediaId {
+        // Идентификатор нужен consumer-у результата и provider-кэшу.
+        self.media
+    }
+
+    // Отдаём валидированный путь к файлу, если документ им располагает.
+    pub const fn asset_path(&self) -> Option<&MediaPath> {
+        // Provider получает только owned snapshot, а не заимствование Project.
+        self.asset_path.as_ref()
+    }
+
+    // Отдаём подтверждённую geometry видеопотока, если она была в отчёте.
+    pub const fn frame_size(&self) -> Option<FrameSize> {
+        // Legacy source без metadata честно сохраняет отсутствие geometry.
+        self.frame_size
+    }
+}
+
+// Визуальные параметры слоя, перенесённые из стиля клипа.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PreviewTransform {
+    // Масштаб слоя в процентах.
+    pub scale: f32,
+    // Горизонтальное смещение в пикселях кадра.
+    pub pos_x: f32,
+    // Вертикальное смещение в пикселях кадра.
+    pub pos_y: f32,
+    // Поворот в градусах.
+    pub rotation: f32,
+    // Непрозрачность в процентах.
+    pub opacity: f32,
+    // Равномерное масштабирование.
+    pub uniform_scale: bool,
+    // Включено ли смешивание с нижними слоями.
+    pub blend: bool,
+}
+
 // Что просят у медиасервиса: только намерение, без служебных полей.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MediaIntent {
@@ -166,19 +405,19 @@ pub enum MediaIntent {
         // Путь к файлу материала, выбранному пользователем.
         path: MediaPath,
     },
-    // Отдать миниатюру источника на заданном времени.
+    // Отдать миниатюру разрешённого source на заданном времени.
     Thumbnail {
-        // Источник документа.
-        media: MediaId,
+        // Owned snapshot даёт provider-у путь и intrinsic geometry без доступа к Project.
+        source: ResolvedMediaSource,
         // Время внутри источника.
         at: Time,
         // Размер миниатюры, который просит вызывающий код.
         size: FrameSize,
     },
-    // Отдать форму волны по диапазону источника.
+    // Отдать форму волны разрешённого source по заданному диапазону.
     Waveform {
-        // Источник документа.
-        media: MediaId,
+        // Owned snapshot даёт provider-у путь без доступа к Project.
+        source: ResolvedMediaSource,
         // Диапазон источника, для которого нужна форма волны.
         range: TimeRange,
     },
@@ -188,13 +427,19 @@ pub enum MediaIntent {
         at: Time,
         // Размер кадра проекта: геометрия приходит из настроек, а не из константы.
         frame_size: FrameSize,
+        // Качество preview берётся из настроек проекта и реально влияет на работу исполнителя.
+        quality: PreviewQuality,
+        // Снимок активных слоёв: изображение определяется документом и временем, не выделением.
+        composition: PreviewComposition,
     },
-    // Передать транспорту состояние и позицию.
+    // Передать транспорту состояние, позицию и настройку аудиомониторинга preview.
     Transport {
         // Позиция, на которой сервис должен стоять.
         at: Time,
         // Воспроизведение идёт или остановлено.
         state: TransportState,
+        // Включён ли звук preview: это не громкость какого-либо клипа.
+        monitor_audio: bool,
     },
     // Запустить длительную задачу: прогресс, отмена и итог приходят событиями.
     LongTask {
@@ -243,14 +488,14 @@ impl MediaIntent {
         }
     }
 
-    // Вытесняет ли этот запрос прежний: кадр превью описывает «что показать сейчас»,
-    // поэтому ожидать прежний кадр незачем — его место занимает новый запрос.
+    // Вытесняет ли этот запрос прежний: кадр и транспорт описывают только последнее состояние.
     pub fn replaces(&self, older: &Self) -> bool {
-        // Вытеснение бывает только внутри одного вида запроса.
+        // Вытеснение бывает только внутри вида запроса с единственным актуальным состоянием.
         matches!(
-            // Новый кадр превью вытесняет прежний кадр превью.
+            // Новый кадр preview или новая команда транспорта вытесняет свою предшественницу.
             (older, self),
             (Self::PreviewFrame { .. }, Self::PreviewFrame { .. })
+                | (Self::Transport { .. }, Self::Transport { .. })
         )
     }
 }

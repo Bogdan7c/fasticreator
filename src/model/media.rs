@@ -6,6 +6,8 @@
 use crate::model::error::ModelError;
 // Импортируем устойчивые идентификаторы: реестр адресует источники, а план удаления — клипы.
 use crate::model::ids::{ClipId, MediaId};
+// Импортируем размер видеокадра: library thumbnail берёт пропорции из источника, не из проекта.
+use crate::model::settings::FrameSize;
 // Импортируем точное время: длительность источника — это время документа.
 use crate::model::time::Time;
 
@@ -82,6 +84,8 @@ pub struct MediaSource {
     streams: MediaStreams,
     // Длительность источника: сколько материала в нём есть вообще.
     duration: Time,
+    // Собственная геометрия видеопотока, если разбор её подтвердил.
+    frame_size: Option<FrameSize>,
     // Путь к файлу материала, записанный в документе.
     // Отсутствие пути значит «файл ещё не привязан»: это состояние документа, а не ошибка.
     asset_path: Option<String>,
@@ -123,6 +127,8 @@ impl MediaSource {
             streams,
             // Длительность источника сохраняем как точное время.
             duration,
+            // Геометрия появляется только из отчёта разбора или файла проекта.
+            frame_size: None,
             // Путь ставится отдельным шагом: он появляется, когда файл выбран и разобран.
             asset_path: None,
         })
@@ -139,6 +145,18 @@ impl MediaSource {
         // Сохраняем путь как есть: нормализует его тот, кто выбирал файл.
         self.asset_path = Some(path.to_string());
         // Возвращаем источник вместе с записанным путём.
+        Ok(self)
+    }
+
+    // Записываем подтверждённую геометрию видеопотока.
+    pub fn with_frame_size(mut self, frame_size: FrameSize) -> Result<Self, ModelError> {
+        // Звуковой источник не может владеть размером видеокадра.
+        if !self.streams.video {
+            return Err(ModelError::FrameSizeWithoutVideo);
+        }
+        // Сохраняем точную геометрию источника для preview assets и сериализации.
+        self.frame_size = Some(frame_size);
+        // Возвращаем источник с подтверждённой геометрией.
         Ok(self)
     }
 
@@ -172,6 +190,12 @@ impl MediaSource {
         self.streams
     }
 
+    // Отдаём подтверждённую геометрию видеопотока, если разбор её назвал.
+    pub const fn frame_size(&self) -> Option<FrameSize> {
+        // Optional значение сохраняет совместимость со старыми и вручную созданными источниками.
+        self.frame_size
+    }
+
     // Отдаём путь к файлу материала, если он записан.
     pub fn asset_path(&self) -> Option<&str> {
         // Отсутствие пути значит «источник ещё не привязан к файлу».
@@ -192,6 +216,8 @@ pub struct MediaSourceSpec {
     streams: MediaStreams,
     // Полная длительность материала: её подтвердил разбор, а не имя файла.
     duration: Time,
+    // Геометрия видеопотока, если её подтвердил разбор.
+    frame_size: Option<FrameSize>,
     // Путь к файлу материала, если источник пришёл из файла.
     asset_path: Option<String>,
 }
@@ -215,6 +241,8 @@ impl MediaSourceSpec {
             streams,
             // Длительность материала пришла от вызывающего кода.
             duration,
+            // Источник без отчёта не придумывает собственную геометрию.
+            frame_size: None,
             // Пути нет: источник не привязан к файлу.
             asset_path: None,
         }
@@ -228,6 +256,14 @@ impl MediaSourceSpec {
     ) -> Self {
         // Сохраняем путь как есть: он проверяется при сборке источника.
         self.asset_path = Some(path.to_string());
+        // Возвращаем описание для цепочки вызовов.
+        self
+    }
+
+    // Приписываем описанию подтверждённую геометрию видеопотока.
+    pub const fn with_video_frame_size(mut self, frame_size: FrameSize) -> Self {
+        // Отсутствие geometry выражается тем, что этот intent-method не вызван.
+        self.frame_size = Some(frame_size);
         // Возвращаем описание для цепочки вызовов.
         self
     }
@@ -248,6 +284,12 @@ impl MediaSourceSpec {
     pub const fn duration(&self) -> Time {
         // Возвращаем подтверждённую длительность, а не длину клипа.
         self.duration
+    }
+
+    // Отдаём геометрию видеопотока, если она пришла из разбора или файла проекта.
+    pub const fn frame_size(&self) -> Option<FrameSize> {
+        // Optional значение не заставляет старые документы выдумывать пропорции источника.
+        self.frame_size
     }
 
     // Отдаём путь к файлу материала, если он известен.
@@ -405,6 +447,34 @@ mod tests {
             ),
             Err(ModelError::ZeroMediaDuration)
         );
+    }
+
+    // Проверяем, что geometry сохраняется только у source с видеопотоком.
+    #[test]
+    fn source_frame_size_requires_a_video_stream() {
+        // Создаём валидный portrait размер видеокадра.
+        let portrait = FrameSize::new(1080, 1920).expect("positive source frame size");
+        // Видеоматериал сохраняет geometry для thumbnail requests.
+        let video = MediaSource::new(
+            MediaId::from_value(1),
+            "portrait.mp4",
+            MediaStreams::only(MediaKind::Video),
+            Time::from_ticks(1),
+        )
+        .expect("valid video source")
+        .with_frame_size(portrait)
+        .expect("video source accepts its geometry");
+        assert_eq!(video.frame_size(), Some(portrait));
+        // Звуковой source не может притворяться носителем video geometry.
+        let audio = MediaSource::new(
+            MediaId::from_value(2),
+            "sound.wav",
+            MediaStreams::only(MediaKind::Audio),
+            Time::from_ticks(1),
+        )
+        .expect("valid audio source")
+        .with_frame_size(portrait);
+        assert_eq!(audio, Err(ModelError::FrameSizeWithoutVideo));
     }
 
     // Проверяем, что реестр не принимает источник с занятым идентификатором.

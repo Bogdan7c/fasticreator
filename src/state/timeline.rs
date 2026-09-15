@@ -135,6 +135,24 @@ impl TimelineState {
         self.visible_start = view.visible_start();
     }
 
+    // Прокручиваем вид так, чтобы воспроизводимый плейхед не ушёл за его край.
+    pub fn scroll_time_into_view(&mut self, time: Time, project: TimeSpan, body_width: f32) {
+        // Текущее окно учитывает ручной зум, fit-режим и ограничения активного жеста.
+        let view = self.view(project, body_width);
+        // Правая граница включена для показа последнего кадра проекта у самого края панели.
+        let visible = view.visible_range(body_width);
+        // Время уже видно: ручная прокрутка не дёргается на каждом кадре воспроизведения.
+        if visible.start() <= time && time <= visible.end() {
+            return;
+        }
+        // Половина видимого диапазона ставит новый playhead в середину вида после одного перехода.
+        let half_span_ticks = view.visible_span(body_width).ticks() / 2;
+        // Насыщение защищает искусственно огромное время от переполнения до scroll_to.
+        let centered_start = Time::from_ticks(time.ticks().saturating_sub(half_span_ticks));
+        // Общая прокрутка ограничит начало рабочим диапазоном и не позволит показать пустоту за ним.
+        self.scroll_to(centered_start, project, body_width);
+    }
+
     // Сдвигаем видимое окно на пиксели: положительное значение двигает время вперёд.
     pub fn scroll_by_pixels(&mut self, delta_pixels: f32, project: TimeSpan, body_width: f32) {
         // Сдвиг считает окно времени: здесь состояние только запоминает результат.
@@ -469,6 +487,26 @@ mod tests {
         // Вид вернулся к началу проекта, а диапазон снова виден целиком.
         assert_eq!(state.view(project, WIDTH).visible_start(), Time::ZERO);
         assert!(state.view(project, WIDTH).visible_range(1200.0).end() >= secs(539.0));
+    }
+
+    // Проверяем путь воспроизведения: ушедший playhead возвращается в вид одним перемещением окна.
+    #[test]
+    fn offscreen_playhead_is_scrolled_back_into_view() {
+        // Длинный проект заметно шире отображаемого при ручном зуме.
+        let project = TimeSpan::of_project(secs(120.0));
+        // Состояние с обычным началом вида.
+        let mut state = state();
+        // Сто точек в секунду дают видимую часть примерно двенадцать секунд.
+        state.zoom = TimelineZoom::manual(100.0);
+        // Тридцатая секунда находится далеко за первым viewport.
+        let playhead = secs(30.0);
+        // Follow API должен сдвинуть вид вместо изменения времени или масштаба.
+        state.scroll_time_into_view(playhead, project, WIDTH);
+        // Новый вид включает точную позицию плейхеда; правая кромка считается видимой.
+        let visible = state.view(project, WIDTH).visible_range(WIDTH);
+        assert!(visible.start() <= playhead && playhead <= visible.end());
+        // Начало действительно сдвинулось вперёд от стартового нуля.
+        assert!(state.view(project, WIDTH).visible_start() > Time::ZERO);
     }
 
     // Проверяем выдуманный ввод: состояние остаётся согласованным.

@@ -1,0 +1,22 @@
+# Preview и transport (шаг 13)
+
+Статус и приёмка: `docs/ui-readiness.md` §5.17. Реализация: `src/app/preview.rs`, `src/ui/preview.rs`, `src/state/player.rs`, `src/media/request.rs`; UI-сквозные тесты — `src/app/media_tests.rs` и `src/app/preview_transport_tests.rs`.
+
+## Ownership и границы
+
+- `PlayerState` — единственный владелец requested playhead, `is_playing`, scrubbing, audio monitoring, viewport zoom и `PreviewStatus`. Любая кнопка, timecode и ruler возвращают `TransportAction`; `EditorApp::apply_transport_action` применяет его и при нужных командах отправляет `MediaIntent::Transport`.
+- `PreviewPipeline` в `EditorApp` владеет pending `(RequestId, DocumentStamp, Time)` и отдельно successful/terminal target `(DocumentStamp, Time)`. Последнее исключает submit кадра в каждом UI frame после `FrameReady`; другая версия документа или requested time создаёт новый request.
+- `preview_composition` читает проект снизу вверх (`tracks().iter().rev()`), включает только видимые Video/Text слои с активными полуоткрытыми клипами. Для медиа copy-ит `PreviewSource`, для текста — строку; `Clip::source_time_at` сохраняет speed/source offset. `selection` здесь запрещён.
+- `FramePresentation` остаётся владельцем `TextureHandle`; `PreviewSurface` только занимает texture и shown time. Requested playhead и shown time показываются раздельно. `FrameImage::origin` доходит до surface, поэтому mock frame показывает обязательную метку `Simulated preview`. Mock pixels детерминированы immutable composition и `Time`; `RequestId` только коррелирует событие. Приёмка split читает RGBA-пиксель фактической загрузки `textures_delta` текущей preview texture и сравнивает split с несрезанным control на одном `t=2`, поэтому различие доказывает именно второй `ClipId`, а не время. CPU RGBA upload — текущая правда; реального decoder/compositor/zero-copy пока нет.
+- При `is_playing` UI timeline вызывает `TimelineState::scroll_time_into_view`: playhead не уезжает за текущий видимый диапазон, не меняя время, zoom или ownership scroll viewport.
+
+## Проект и время
+
+- `ProjectSettings` хранит persisted `PreviewQuality::{Draft,Full}`; `FrameAspectPreset` задаёт размеры проекта. `project_file::{read,write,schema}` round-trip-ит quality.
+- `format_timecode`/`parse_timecode` используют exact frame rate и NDF nominal FPS: 30000/1001 показывает 30-frame scale. Timecode input сначала определяет Enter и разбирает неизменённый draft; только затем без submit синхронизирует draft с playhead.
+- Transport provider capability не изменяет `PreviewStatus`: submit error даёт transport-specific notice. `TransportReady` не перезаписывает UI playhead.
+
+## Проверка
+
+- `cargo test --all-targets`, `cargo check --all-targets`, `cargo fmt --check` — шаг 13: 482 tests, check/fmt clean. `app::preview_transport_tests` отдельно запускает реальный UI-frame для playback через split, `Loading`/`Seeking`, `Failed`/`Offline` и `NoFrame` с удержанием последней texture в gap.
+- Нативный smoke: `cargo run -- --fixture clips-with-gaps` и `cargo run -- --fixture fractional-fps` запущены под X11; mock-only, поэтому это не визуальная проверка настоящего декодера.

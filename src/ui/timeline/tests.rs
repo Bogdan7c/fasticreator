@@ -299,6 +299,45 @@ fn collect_ruler_ticks(
     }
 }
 
+// Проверяем production-путь панели: воспроизведение длинного проекта ведёт viewport за плейхедом.
+#[test]
+fn playback_keeps_an_offscreen_playhead_in_the_timeline_view() {
+    // Последовательность длиннее одного viewport при ручном зуме.
+    let project = sequential_clips(120, 1.0);
+    // Обычные цвета и размеры панели.
+    let config = AppConfig::default();
+    // Состояние UI задаёт тот же ручной зум, что пользователь выбирает тулбаром.
+    let mut state = UiState::default();
+    prepare(
+        &mut state,
+        &project,
+        TimelineZoom::manual(100.0),
+        PANEL_SIZE,
+        &config,
+    );
+    // Первый tick запоминает момент старта воспроизведения.
+    state.player.toggle_playback();
+    let duration = project.content_duration();
+    let _ = state.player.tick(0.0, duration);
+    // Второй tick уводит playhead далеко за первоначальный видимый диапазон.
+    assert!(state.player.tick(30.0, duration));
+    // Настоящая отрисовка панели применяет follow-playhead перед рисованием дорожек.
+    let _ = paint(
+        &mut state,
+        &project,
+        PANEL_SIZE,
+        &config,
+        vec![(Vec::new(), 30.0)],
+    );
+    // Геометрия viewport после панели действительно содержит playhead, включая правую кромку.
+    let span = TimeSpan::of_project(project.content_duration());
+    let visible = state
+        .timeline
+        .view(span, clips_width(PANEL_SIZE, &config))
+        .visible_range(clips_width(PANEL_SIZE, &config));
+    assert!(visible.start() <= state.player.playhead && state.player.playhead <= visible.end());
+}
+
 // Проверяем приёмку шага: десять секундных клипов при двух пикселях на секунду не растягиваются
 // до десяти плашек по шестьдесят точек и совпадают с координатами секунд.
 #[test]

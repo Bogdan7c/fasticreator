@@ -31,7 +31,9 @@ use crate::model::project::restore::{
 // Импортируем точную дробь: скорость и частота кадров читаются дробью.
 use crate::model::rational::Rational;
 // Импортируем настройки проекта.
-use crate::model::settings::{AudioSettings, FrameRate, FrameSize, ProjectSettings};
+use crate::model::settings::{
+    AudioSettings, FrameRate, FrameSize, PreviewQuality, ProjectSettings,
+};
 // Импортируем точное время и полуоткрытые интервалы.
 use crate::model::time::{Time, TimeRange};
 
@@ -40,8 +42,8 @@ use super::error::LoadError;
 // Импортируем структуры файла и его константы.
 use super::schema::{
     AnimationFile, ClipContentFile, ClipFile, FORMAT_NAME, FORMAT_VERSION, FileEnvelope,
-    FileHeader, MarkerFile, MediaKindFile, ProjectFile, RangeFile, RationalFile, SettingsFile,
-    SourceFile, StyleFile, TrackFile, TrackKindFile,
+    FileHeader, FrameSizeFile, MarkerFile, MediaKindFile, PreviewQualityFile, ProjectFile,
+    RangeFile, RationalFile, SettingsFile, SourceFile, StyleFile, TrackFile, TrackKindFile,
 };
 
 // Сколько знаков чужого имени формата попадает в сообщение об отказе.
@@ -147,7 +149,11 @@ fn restore_parts(file: ProjectFile) -> Result<ProjectRestore, LoadError> {
         // Настройки проекта читаются с проверкой значений.
         settings: settings_of(file.settings)?,
         // Источники документа.
-        sources: file.sources.iter().map(source_of).collect(),
+        sources: file
+            .sources
+            .iter()
+            .map(source_of)
+            .collect::<Result<_, _>>()?,
         // Дорожки документа.
         tracks: file.tracks.iter().map(track_of).collect::<Result<_, _>>()?,
         // Маркеры линейки.
@@ -170,13 +176,25 @@ fn settings_of(file: SettingsFile) -> Result<ProjectSettings, LoadError> {
         // Вырожденный звуковой формат отклоняется моделью.
         .map_err(LoadError::Value)?;
     // Собираем проверенные настройки.
-    Ok(ProjectSettings::new(frame_size, frame_rate, audio))
+    Ok(ProjectSettings::new(frame_size, frame_rate, audio)
+        .with_preview_quality(preview_quality_of(file.preview_quality)))
+}
+
+// Переводим качество preview файла в режим модели.
+fn preview_quality_of(quality: PreviewQualityFile) -> PreviewQuality {
+    // Выбираем точный вариант перечисления.
+    match quality {
+        // Черновое качество.
+        PreviewQualityFile::Draft => PreviewQuality::Draft,
+        // Полное качество.
+        PreviewQualityFile::Full => PreviewQuality::Full,
+    }
 }
 
 // Читаем медиаисточник.
-fn source_of(file: &SourceFile) -> SourceRestore {
+fn source_of(file: &SourceFile) -> Result<SourceRestore, LoadError> {
     // Собираем описание источника: значения проверит сборка документа.
-    SourceRestore {
+    Ok(SourceRestore {
         // Идентификатор источника заворачивается в тип вида.
         id: MediaId::from_value(file.id),
         // Имя источника для библиотеки.
@@ -187,9 +205,23 @@ fn source_of(file: &SourceFile) -> SourceRestore {
         streams: Some(streams_of(file)),
         // Длительность материала в тиках.
         duration: Time::from_ticks(file.duration_ticks),
+        // Геометрия проходит тот же конструктор, что и frame size холста.
+        frame_size: source_frame_size_of(file.frame_size.as_ref())?,
         // Путь к файлу материала, если он записан.
         asset_path: file.path.clone(),
-    }
+    })
+}
+
+// Читаем optional geometry видеопотока, не подменяя её настройками холста.
+fn source_frame_size_of(file: Option<&FrameSizeFile>) -> Result<Option<FrameSize>, LoadError> {
+    // Старый файл не обязан знать пропорции source.
+    let Some(file) = file else {
+        return Ok(None);
+    };
+    // Нулевой размер отклоняется типизированной ошибкой модели.
+    let frame_size = FrameSize::new(file.width, file.height).map_err(LoadError::Value)?;
+    // Возвращаем подтверждённую геометрию video source.
+    Ok(Some(frame_size))
 }
 
 // Читаем потоки материала: у файла без поля их выводит основной вид.

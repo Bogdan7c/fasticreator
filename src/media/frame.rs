@@ -21,9 +21,20 @@ pub enum FrameImageError {
     },
 }
 
-// Кадр: пиксели в порядке RGBA8 построчно и его размер.
+// Происхождение пикселей кадра: интерфейс не должен выдавать имитацию за декодированное медиа.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameOrigin {
+    // Кадр собрал настоящий декодер или compositor provider.
+    Decoded,
+    // Кадр создан управляемым mock без чтения медиаконтейнера.
+    Simulated,
+}
+
+// Кадр: пиксели в порядке RGBA8 построчно, размер и честное происхождение.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrameImage {
+    // Происхождение пикселей: presentation передаст его UI без догадок по provider.
+    origin: FrameOrigin,
     // Ширина кадра в пикселях.
     width: u32,
     // Высота кадра в пикселях.
@@ -43,8 +54,17 @@ impl FrameImage {
         usize::try_from(bytes).map_err(|_| FrameImageError::TooLarge { width, height })
     }
 
-    // Собираем кадр из готовых пикселей с проверкой их числа.
-    pub fn new(width: u32, height: u32, pixels: Vec<u8>) -> Result<Self, FrameImageError> {
+    // Собираем кадр из готовых пикселей с проверкой их числа и происхождением provider.
+    pub fn new(
+        // Откуда пришли пиксели: UI обязан различать mock и настоящий результат.
+        origin: FrameOrigin,
+        // Ширина проверяемого кадра.
+        width: u32,
+        // Высота проверяемого кадра.
+        height: u32,
+        // Буфер RGBA8, которым владеет кадр.
+        pixels: Vec<u8>,
+    ) -> Result<Self, FrameImageError> {
         // Узнаём, сколько байт обязан занимать кадр такого размера.
         let expected = Self::buffer_bytes(width, height)?;
         // Число пикселей обязано совпасть: иначе кадр описывал бы не то, что в нём лежит.
@@ -55,10 +75,15 @@ impl FrameImage {
                 actual: pixels.len(),
             });
         }
-        // Собираем проверенный кадр.
+        // Собираем проверенный кадр вместе с его явным происхождением.
         Ok(Self {
+            // Запоминаем provider-категорию для presentation/UI.
+            origin,
+            // Запоминаем проверенную ширину.
             width,
+            // Запоминаем проверенную высоту.
             height,
+            // Передаём владение проверенным RGBA-буфером кадру.
             pixels,
         })
     }
@@ -73,6 +98,11 @@ impl FrameImage {
     pub const fn height(&self) -> u32 {
         // Возвращаем сохранённую высоту.
         self.height
+    }
+    // Отдаём происхождение кадра: presentation сохраняет его до панели preview.
+    pub const fn origin(&self) -> FrameOrigin {
+        // Значение Copy: дополнительное владение или копирование буфера не требуется.
+        self.origin
     }
 
     // Отдаём пиксели без копирования: их читает адаптер представления.

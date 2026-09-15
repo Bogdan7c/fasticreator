@@ -199,6 +199,19 @@ pub const CARD_STATE_FAILED: &str = "Failed";
 // Материал готов к монтажу.
 pub const CARD_STATE_READY: &str = "Ready";
 
+// Миниатюра создана mock provider: её нельзя принять за decoded изображение файла.
+pub const LIBRARY_SIMULATED_THUMBNAIL: &str = "Simulated thumbnail";
+// Media service закончил thumbnail request отказом.
+pub const LIBRARY_THUMBNAIL_UNAVAILABLE: &str = "Media preview unavailable";
+// Thumbnail request ещё не вернул terminal result.
+pub const LIBRARY_THUMBNAIL_LOADING: &str = "Loading media preview…";
+// Media service закончил waveform request отказом.
+pub const LIBRARY_WAVEFORM_UNAVAILABLE: &str = "Waveform unavailable";
+// Waveform request ещё не вернул terminal result.
+pub const LIBRARY_WAVEFORM_LOADING: &str = "Loading waveform…";
+// Provider вернул waveform без точек: это данные, а не декоративная волна.
+pub const LIBRARY_WAVEFORM_EMPTY: &str = "Waveform has no peaks";
+
 // Подписи кнопок карточки.
 pub const CARD_RETRY_LABEL: &str = "Retry analysis";
 // Отмена разбора файла.
@@ -326,6 +339,24 @@ pub fn media_submit_text(error: SubmitError) -> &'static str {
             UnavailableReason::EngineMissing => "Media analysis needs the media engine (soon).",
             // Исполнитель не реализует разбор.
             UnavailableReason::NotImplemented => "This media service cannot analyze files.",
+        },
+    }
+}
+
+// Переводим отказ подачи команды транспорта без ложного диагноза для кадров preview.
+pub fn transport_submit_text(error: SubmitError) -> &'static str {
+    // Транспорт не обязан разделять capability и очередь с PreviewFrames.
+    match error {
+        // Очередь приняла более свежую команду или занята другой работой.
+        SubmitError::QueueFull { .. } => "The media service is busy. Transport was not updated.",
+        // Provider не поддерживает транспорт, но может поддерживать кадры preview.
+        SubmitError::Unsupported(reason) => match reason {
+            // Настоящий движок транспорта ещё не подключён.
+            UnavailableReason::EngineMissing => "Preview transport needs the media engine.",
+            // Этот provider не реализует только transport capability.
+            UnavailableReason::NotImplemented => {
+                "This media service cannot control preview transport."
+            }
         },
     }
 }
@@ -578,6 +609,8 @@ fn model_value_text(
         ModelError::RangeEmpty => "a range is empty",
         // Вырожденный размер кадра.
         ModelError::ZeroFrameSize => "the frame size is zero",
+        // Геометрия видео не может принадлежать источнику без видеопотока.
+        ModelError::FrameSizeWithoutVideo => "a source frame size requires a video stream",
         // Нулевая частота кадров.
         ModelError::ZeroFrameRate => "the frame rate is zero",
         // Вырожденный звуковой формат.
