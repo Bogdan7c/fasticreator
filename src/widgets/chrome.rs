@@ -73,6 +73,18 @@ pub fn panel_frame_with_margin(fill: Color32, margin: Margin) -> Frame {
         .stroke(Stroke::NONE)
 }
 
+/// Самодокументируемые входные параметры значковой кнопки.
+///
+/// Availability намеренно передаётся отдельно: она описывает доступ к действию, а эти поля —
+/// его внешний вид и смысл.
+pub struct IconButtonSpec<'label> {
+    pub size: f32,
+    pub kind: IconKind,
+    pub color: Color32,
+    pub selection: Selection,
+    pub tooltip: &'label str,
+}
+
 pub fn icon_button(
     ui: &mut Ui,
     size: f32,
@@ -82,18 +94,43 @@ pub fn icon_button(
     tooltip: &str,
     config: &AppConfig,
 ) -> Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    icon_button_with(
+        ui,
+        IconButtonSpec {
+            size,
+            kind,
+            color,
+            selection,
+            tooltip,
+        },
+        Availability::enabled(),
+        config,
+    )
+}
+
+/// Значковая кнопка с доступностью: недоступная сохраняет геометрию, но не получает ввод.
+pub fn icon_button_with(
+    ui: &mut Ui,
+    spec: IconButtonSpec<'_>,
+    availability: Availability,
+    config: &AppConfig,
+) -> Response {
+    let response = allocate_control(ui, Vec2::splat(spec.size), Sense::click(), availability);
+    let rect = response.rect;
     let painter = ui.painter_at(rect);
     // Значковая кнопка заливается только в живых состояниях: подсветка, нажатие, включённость.
-    let state = ControlState::of(&response, selection, Availability::enabled());
+    let state = ControlState::of(&response, spec.selection, availability);
     painter.rect_filled(rect, 4.0, ControlStyle::ghost(&config.theme).fill(state));
-    let square = Rect::from_center_size(rect.center(), Vec2::splat(size * 0.58));
-    draw_icon(&painter, square, kind, color);
+    let square = Rect::from_center_size(rect.center(), Vec2::splat(spec.size * 0.58));
+    draw_icon(&painter, square, spec.kind, spec.color);
     // Кольцо фокуса говорит, куда уйдёт ввод с клавиатуры.
     draw_focus_ring(ui, rect, 4.0, state, config);
     // Доступное имя берётся из подсказки: подпись кнопки видит и программа чтения с экрана.
-    report_button_accessibility(&response, Availability::enabled(), tooltip);
-    response.on_hover_text(tooltip)
+    report_button_accessibility(&response, availability, spec.tooltip);
+    match availability.reason() {
+        Some(reason) => response.on_disabled_hover_text(reason),
+        None => response.on_hover_text(spec.tooltip),
+    }
 }
 
 // Размер акцентной кнопки выгрузки: его же используют панели для расчёта ширины ряда.
@@ -221,11 +258,27 @@ pub fn cyan_button_with(
 /// Подпись нужна и рядом с тумблером, и программе чтения с экрана, поэтому она здесь:
 /// безымянный переключатель на слух неотличим от соседнего.
 pub fn toggle_switch(ui: &mut Ui, on: Selection, label: &str, config: &AppConfig) -> Response {
+    toggle_switch_with(ui, on, label, Availability::enabled(), config)
+}
+
+/// Тумблер с явной доступностью: выключенный контрол не получает мышь и клавиатуру.
+///
+/// В отличие от старого `toggle_switch`, этот вариант подходит контекстным свойствам: сам
+/// контрол объясняет замок дорожки, а не оставляет панели возможность принять клик и надеяться
+/// на отказ модели постфактум.
+pub fn toggle_switch_with(
+    ui: &mut Ui,
+    on: Selection,
+    label: &str,
+    availability: Availability,
+    config: &AppConfig,
+) -> Response {
     let size = Vec2::new(34.0, 18.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let response = allocate_control(ui, size, Sense::click(), availability);
+    let rect = response.rect;
     let painter = ui.painter_at(rect);
     // Включённое положение приходит из модели как отметка Selection::Selected.
-    let state = ControlState::of(&response, on, Availability::enabled());
+    let state = ControlState::of(&response, on, availability);
     let style = ControlStyle::switch(&config.theme);
     painter.rect_filled(rect, 9.0, style.fill(state));
     let x = if state.is_selected() {
@@ -237,39 +290,18 @@ pub fn toggle_switch(ui: &mut Ui, on: Selection, label: &str, config: &AppConfig
     // Кольцо фокуса рисуется по форме дорожки тумблера.
     draw_focus_ring(ui, rect, 9.0, state, config);
     // Доступное имя и положение: переключатель сообщает, включён он или нет.
-    // Доступность здесь полная: панели не выключают тумблеры, а выключенный контрол
-    // прошёл бы через allocate_control и объявил бы себя сам.
     response.widget_info(|| {
-        WidgetInfo::selected(WidgetType::Checkbox, true, state.is_selected(), label)
+        WidgetInfo::selected(
+            WidgetType::Checkbox,
+            availability.is_enabled(),
+            state.is_selected(),
+            label,
+        )
     });
-    response
-}
-
-pub fn keyframe_diamond(ui: &mut Ui, config: &AppConfig) -> Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
-    let painter = ui.painter_at(rect);
-    // Ромб ключевого кадра: серый в покое, бирюзовый под курсором.
-    let state = ControlState::of(&response, Selection::Normal, Availability::enabled());
-    let color = ControlStyle::accent_hint(&config.theme).text(state);
-    draw_icon(&painter, rect.shrink(2.0), IconKind::Diamond, color);
-    // Кольцо фокуса видно и на маленьком ромбе.
-    draw_focus_ring(ui, rect, 3.0, state, config);
-    // Доступное имя ромба: подсказка объясняет то же самое зрячему пользователю.
-    report_button_accessibility(&response, Availability::enabled(), "Keyframe");
-    response.on_hover_text("Keyframe")
-}
-
-pub fn reset_button(ui: &mut Ui, config: &AppConfig) -> Response {
-    icon_button(
-        ui,
-        18.0,
-        IconKind::Reset,
-        config.theme.text_secondary,
-        // Сброс включается кликом, отметки модели у него нет.
-        Selection::Normal,
-        "Reset",
-        config,
-    )
+    match availability.reason() {
+        Some(reason) => response.on_disabled_hover_text(reason),
+        None => response,
+    }
 }
 
 /// Дорожка ползунка с подписью: значение тянется мышью и меняет владелец значения.
@@ -283,18 +315,44 @@ pub fn track_slider(
     label: &str,
     config: &AppConfig,
 ) -> Response {
+    track_slider_with(
+        ui,
+        value,
+        range,
+        width,
+        label,
+        Availability::enabled(),
+        config,
+    )
+}
+
+/// Дорожка ползунка с доступностью свойства.
+///
+/// Путь ввода проходит через `allocate_control`, поэтому заблокированная дорожка не получает
+/// изменение даже на уровне UI. Модель всё равно повторно проверяет замок как последний барьер.
+pub fn track_slider_with(
+    ui: &mut Ui,
+    value: &mut f32,
+    range: core::ops::RangeInclusive<f32>,
+    width: f32,
+    label: &str,
+    availability: Availability,
+    config: &AppConfig,
+) -> Response {
     let size = Vec2::new(width, 18.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let response = allocate_control(ui, size, Sense::click_and_drag(), availability);
+    let rect = response.rect;
     let painter = ui.painter_at(rect);
     let track = Rect::from_center_size(rect.center(), Vec2::new(rect.width(), 3.0));
     painter.rect_filled(track, 2.0, config.theme.slider_track);
     let minimum = *range.start();
     let maximum = *range.end();
-    if response.dragged() || response.clicked() {
-        if let Some(pos) = response.interact_pointer_pos() {
-            let next = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
-            *value = minimum + next * (maximum - minimum);
-        }
+    if availability.is_enabled()
+        && (response.dragged() || response.clicked())
+        && let Some(pos) = response.interact_pointer_pos()
+    {
+        let next = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+        *value = minimum + next * (maximum - minimum);
     }
     let t = ((*value - minimum) / (maximum - minimum)).clamp(0.0, 1.0);
     let filled = Rect::from_min_max(
@@ -305,54 +363,15 @@ pub fn track_slider(
     let knob = Pos2::new(rect.left() + rect.width() * t, rect.center().y);
     painter.circle_filled(knob, 6.0, config.theme.slider_knob);
     // Кольцо фокуса обводит всю дорожку: по ней видно положение ползунка.
-    let state = ControlState::of(&response, Selection::Normal, Availability::enabled());
+    let state = ControlState::of(&response, Selection::Normal, availability);
     draw_focus_ring(ui, rect, 4.0, state, config);
     // Доступное имя и число: ползунок сообщает и название свойства, и текущее значение.
-    // Доступность здесь полная: панели рисуют только работающие ползунки.
-    response.widget_info(|| WidgetInfo::slider(true, f64::from(*value), label));
     response
-}
-
-pub fn pill_tab(ui: &mut Ui, label: &str, selection: Selection, config: &AppConfig) -> Response {
-    let width = (label.len() as f32 * 7.2 + 18.0).max(58.0);
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 24.0), Sense::click());
-    let painter = ui.painter_at(rect);
-    // Вкладка-плашка: заливка появляется под курсором, у нажатой и у выбранной.
-    let state = ControlState::of(&response, selection, Availability::enabled());
-    let style = ControlStyle::tab_pill(&config.theme);
-    painter.rect_filled(rect, 5.0, style.fill(state));
-    painter.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        label,
-        FontId::proportional(12.0),
-        style.text(state),
-    );
-    // Кольцо фокуса обводит плашку целиком.
-    draw_focus_ring(ui, rect, 5.0, state, config);
-    // Доступное имя вкладки и её выбранность.
-    report_option_accessibility(&response, selection, label);
-    response
-}
-
-pub fn text_tab(ui: &mut Ui, label: &str, selection: Selection, config: &AppConfig) -> Response {
-    let width = (label.len() as f32 * 7.4 + 12.0).max(44.0);
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::click());
-    let painter = ui.painter_at(rect);
-    // Вкладка одной подписью: заливки нет, цвет текста несёт всё состояние.
-    let state = ControlState::of(&response, selection, Availability::enabled());
-    painter.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        label,
-        FontId::proportional(13.0),
-        ControlStyle::tab_text(&config.theme).text(state),
-    );
-    // Кольцо фокуса обводит подпись вкладки.
-    draw_focus_ring(ui, rect, 4.0, state, config);
-    // Доступное имя вкладки и её выбранность.
-    report_option_accessibility(&response, selection, label);
-    response
+        .widget_info(|| WidgetInfo::slider(availability.is_enabled(), f64::from(*value), label));
+    match availability.reason() {
+        Some(reason) => response.on_disabled_hover_text(reason),
+        None => response,
+    }
 }
 
 pub fn search_field(ui: &mut Ui, text: &mut String, tooltip: &str, config: &AppConfig) {
@@ -422,20 +441,6 @@ pub fn report_button_accessibility(response: &Response, availability: Availabili
             WidgetType::Button,
             availability.is_enabled(),
             accessible_label(label, availability),
-        )
-    });
-}
-
-/// Объявить переключатель вкладки: роль и признак выбранности.
-fn report_option_accessibility(response: &Response, selection: Selection, label: &str) {
-    // Имя и выбранность нужны программе чтения с экрана, чтобы отличить активную вкладку.
-    // Доступность здесь полная: вкладки панелей не выключаются.
-    response.widget_info(|| {
-        WidgetInfo::selected(
-            WidgetType::SelectableLabel,
-            true,
-            selection.is_selected(),
-            label,
         )
     });
 }

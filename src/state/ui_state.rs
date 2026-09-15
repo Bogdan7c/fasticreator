@@ -3,8 +3,7 @@
 
 // Импортируем подсостояния зон окна.
 use super::{
-    canvas::CanvasState, inspector::InspectorState, library::LibraryState, player::PlayerState,
-    timeline::TimelineState,
+    canvas::CanvasState, library::LibraryState, player::PlayerState, timeline::TimelineState,
 };
 // Импортируем набор выделенных клипов: выделение — состояние интерфейса, а не документа.
 use super::selection::ClipSelection;
@@ -21,8 +20,6 @@ use crate::model::ids::ClipId;
 pub struct UiState {
     // Состояние библиотеки ассетов.
     pub library: LibraryState,
-    // Состояние правой панели свойств.
-    pub inspector: InspectorState,
     // Состояние нижнего таймлайна.
     pub timeline: TimelineState,
     // Состояние плеера и превью.

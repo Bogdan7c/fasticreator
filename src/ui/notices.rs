@@ -100,6 +100,8 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         }
         // Заблокированная дорожка не даёт паре поехать вместе.
         ClipOpError::LinkedTrackLocked => "Unlock the linked track before editing the pair.",
+        // Текст можно менять только у текстового клипа, не превращая медиа в другой тип.
+        ClipOpError::TextContentExpected => "Only a text clip has editable text.",
     }
 }
 

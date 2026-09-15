@@ -43,8 +43,9 @@
 | Шаг 12 «Библиотека медиа и путь импорта» | Завершён: карточки библиотеки — это источники документа и незавершённый импорт, а не отдельный каталог; ввоз идёт диалогом и внешним drop, разбор файла подтверждает вид и длительность до появления источника, есть поиск, фильтр по типу, порядок, сетка и список, состояния queued/probing/ready/offline/failed с повтором и отменой, перенос карточки на таймлайн с предпросмотром (разделы 5.16, 21) |
 | Шаг 13 «Preview и транспорт» | Завершён: preview строится только из снимка документа и времени, не из selection; `PlayerState` владеет единственным requested playhead, а `PreviewPipeline` — coalescing и gate устаревших ответов; UI различает loading/seeking/failed/offline/no-frame и явно удерживает последнюю texture в gap (раздел 5.17) |
 | Шаг 14 «Трансформации на холсте» | Завершён: `ViewportTransform` даёт общий project↔viewport mapping после aspect/fit/zoom; поверх preview texture рисуется clipped editor-overlay с synthetic transform probe, move/scale/rotate и отдельным crop mode; document style меняется только `EditorAction`/`EditorCommand` transaction, crop не трогает timeline range; locked, hidden, audio, multiple-selected и неактивные на playhead объекты не получают handles (раздел 5.18, 23) |
-| Следующий шаг | 15 «Контекстный инспектор настоящих свойств» |
-| Сборка | `cargo check --all-targets` — без предупреждений; `cargo test --all-targets` — 495 тестов проходят; `cargo fmt --check` — без отклонений |
+| Шаг 15 «Контекстный инспектор настоящих свойств» | Завершён: `InspectorSelection` строит read-only capability/mixed view из `Project` и selection; секции не показывают аудио видеосвойства, multi-edit собирается в атомарный `Group`, text имеет отдельную content-команду, reset секций изолирован, а требующие renderer advanced options честно unavailable (разделы 5.19, 24) |
+| Следующий шаг | 16 «Keyframes» |
+| Сборка | `cargo check --all-targets` — без предупреждений; `cargo test --all-targets` — 505 тестов проходят; `cargo fmt --check` — без отклонений |
 | Приложение | Нативный smoke: `timeout 8s cargo run -- --fixture clips-with-gaps` успешно запустил окно; остановлен `timeout` через 8 s (код 124). Provider пока только mock, поэтому реальный decode/composite не проверен |
 | Документ проекта | Один владелец: `editor::EditorController`; интерфейс получает `document()` только на чтение и отправляет `EditorAction` |
 | История правок | `editor::history::History`: снимки состояний документа, курсор Undo/Redo, граница 64 записи |
@@ -98,9 +99,10 @@
 2. Интерфейс больше не получает `&mut Project` и `&mut Clip`: `EditorBackend` лишился `project()`
    и `project_mut()` и отдаёт только каталог библиотеки; документ живёт у контроллера.
 3. Панели вернулись к роли «нарисовать и попросить»: `timeline::show` и `inspector::show` принимают
-   документ на чтение и возвращают `Vec<EditorCommand>`; применяет команды слой приложения (`EditorApp`).
-4. Инспектор работает с локальной копией `ClipStyle` и отправляет стиль целиком командой
-   `SetClipStyle`; сравнение с документом отсекает no-op. Скорость меняется командой `SetClipSpeed`.
+   документ на чтение и возвращают `Vec<EditorAction>`; применяет команды слой приложения (`EditorApp`).
+4. После шага 15 инспектор строит `InspectorSelection` из read-only `Project` и selection: он не хранит
+   копию документа, показывает только пересечение capabilities, передаёт ровно измененное style поле
+   через `SetClipStyle`, скорость — через `SetClipSpeed`, а текст — через `SetClipText`.
 5. Кнопки заголовка дорожки отправляют `SetTrackState { Visibility | Lock | Muted }` с целевым значением,
    а не с «переключить»: команда идемпотентна и пригодна для истории.
 6. Введены команды без потребителя в интерфейсе, помеченные `#[allow(dead_code)]` с указанием шага:
@@ -282,7 +284,7 @@
 | Геометрия компоновки | `workspace::limits::PanelPlan` | `for_window(window, layout, requested, visible)` — чистый расчёт; `sizes`, `range(panel)`, `center` | Считать пределы панелей внутри панелей; допускать нулевой или отрицательный размер центра |
 | Строка с переполнением | `widgets::overflow::{overflow_bar, bar_with_pinned_right}` | Занимает место в родительской раскладке и отдаёт закреплённый блок; ширина блока измеряется и запоминается между кадрами | Рисовать строку во вложенном `Ui`, не заняв место в родителе; считать ширину закреплённого блока формулой |
 | Рамка окна без системного оформления | `ui::window_frame` | `resize_edges(ui)` — полосы захвата кромок и углов; команды окна исполняет приложение по действиям шапки | Менять размер окна самостоятельно, помимо `BeginResize`; начинать перемещение окна с контрола шапки |
-| Значение свойства в панели | Строка свойства в `ui/inspector.rs` (слайдер + `NumberField`) | Слайдер правит `f32`, поле возвращает `NumberEdit`, строка приводит значение к шагу и точности (`NumberSpec::normalize_value`) | Показывать округлённое значение вместо хранимого; менять документ набором до подтверждения |
+| Контекстные свойства инспектора | `ui::inspector::selection_view::InspectorSelection` + `sections` | Свежий read-only view даёт capabilities/mixed values и строит `SetClipStyle`/`SetClipSpeed`/`SetClipText`; multi-edit упаковывается в staged `EditorCommand::Group` | Брать первый клип как неявный источник mixed значений; показывать audio crop; хранить draft вне selection-scoped widget ID; применять текст или стиль напрямую |
 
 Правила, которые действуют с этого шага:
 
@@ -1002,7 +1004,38 @@ provider в проекте пока нет.
 Wayland-окне. Preview provider всё ещё synthetic, поэтому overlay показывает отдельную контрастную
 `Transform probe`, а не обещает уже реализованный compositor transform/crop для будущего экспорта.
 
+### 5.19 Тесты приёмки шага 15
+
+| Критерий приёмки | Тест |
+| --- | --- |
+| Секции зависят от содержания, а audio не получает transform/crop | `ui::inspector::selection_view::tests::audio_selection_exposes_only_audio_and_speed_capabilities` строит view из настоящего mixed-media документа и проверяет capability intersection |
+| Mixed не подменяется primary-клипом; явная правка доходит до всех объектов одной Undo | `ui::inspector::selection_view::tests::mixed_property_is_not_replaced_by_the_primary_clip_value`; `app::inspector_tests::mixed_scale_edit_reaches_both_clips_and_undo_restores_them_together` вводит 80% в реальный `NumberField`, проходит panel → `EditorAction` → staged `Group` → controller и возвращает оба клипа одной Undo |
+| `Reset Position & Size` не сбрасывает скорость и clip volume | `app::inspector_tests::reset_position_and_size_preserves_speed_and_clip_volume` кликает настоящую кнопку секции и проверяет сохранность `Speed` и `ClipStyle::volume` |
+| `0.5x` хранится и рисуется без округления | `app::tests::speed_field_keeps_fractional_multiplier` прокручивает реальный inspector до `Constant speed`, вводит `0.5`, подтверждает Enter и находит текст `0.5x` |
+| Track lock нельзя обойти UI-инпутом, а модель сохраняет typed барьер | `app::inspector_tests::locked_track_blocks_the_inspector_before_a_style_command_is_created`; `editor::tests::locked_track_rejects_property_edits` |
+| Transform из inspector виден на тестовом canvas | `app::inspector_tests::inspector_transform_edit_changes_the_visible_canvas_geometry` вводит 80% в настоящий inspector, затем измеряет расстояние между реально нарисованными canvas handles; `app::overlay_tests::canvas_scale_and_rotate_change_the_same_style_seen_by_inspector` дополнительно проверяет обратный маршрут overlay → controller → `ClipStyle` |
+| Текст редактируется как document content, отменяется и переживает файл | `app::inspector_tests::text_field_change_is_saved_in_the_document_and_undo_restores_it`; `editor::tests::text_command_updates_content_and_undo_restores_it`; `project_file::tests::round_trip::edited_text_clip_survives_round_trip` |
+| Смена selection не применяет старый number draft к новому объекту | `app::inspector_tests::selection_change_discards_the_old_number_draft_before_enter` меняет selection между набором и Enter; `InspectorSelection::scope_key` меняет ID области egui |
+
+Что эти тесты **не** доказывают: базовая коррекция сохраняется в `ClipStyle`, но synthetic preview
+ещё не исполняет её. Blend, stabilization, denoise, auto reframe и animation не создают ложных
+переключателей: inspector показывает их как unavailable до появления renderer executor.
+
 ## 6. Ограничения: что закрыто и что осталось
+
+Закрыто на шаге 15:
+
+| # | Было | Чем закрыто |
+| --- | --- | --- |
+| 55 | Inspector смотрел только на primary clip, показывал video/audio tabs любому клипу и переносил стиль первого объекта на multi-selection | `InspectorSelection` заново строит view по устойчивым `ClipId`, пересекает capabilities и возвращает `PropertyValue::{Single, Mixed}`; multi property становится атомарным `EditorCommand::Group` |
+| 56 | Набор числа в старом inspector scope мог пережить смену объекта | Весь inspector вложен в `ui.push_id(("inspector-selection", selection.scope_key()))`; `NumberField` и text draft используют этот scope, поэтому старый focus/draft не совпадает с новым target |
+| 57 | Текст не имел отдельного документного intent, а reset стиля мог выглядеть как reset всего клипа | `Project::set_clip_text` + `EditorCommand::SetClipText` проверяют content-kind и track lock; локальные reset меняют только свою секцию, глобальный reset имеет отдельную подпись |
+
+Ограничения, зафиксированные на шаге 15:
+
+| # | Ограничение | Доказательство | Следующий владелец |
+| --- | --- | --- | --- |
+| 58 | Basic correction хранится в документе, но mock preview её не композитит; advanced effects/animation не имеют executor | Inspector прямо сообщает это и не даёт рабочих на вид toggle; значения legacy style сохраняются без подмены эффекта | Реальный compositor/render contract, не UI |
 
 Закрыто на шаге 14:
 
@@ -1234,7 +1267,7 @@ Wayland-окне. Preview provider всё ещё synthetic, поэтому overl
 | 12 | Библиотека медиа и импорт | Выполнен: библиотека показывает источники документа и незавершённый импорт, ввоз идёт диалогом и внешним drop, вид и длительность подтверждает разбор файла, карточки адресуются `CardKey` (источник или строка импорта), перенос карточки создаёт клип (разделы 5.16, 21) |
 | 13 | Preview и транспорт | Выполнен: preview запрашивается от времени и immutable document snapshot, а не от selection; `PlayerState` владеет playhead и transport intent; кадр остаётся видимым со статусом при pending/stale/failure; 25 fps даёт точный шаг 1/25 с; timecode `HH:MM:SS:FF` парсится до seek; качество и пропорции сохраняются в проекте; устаревший seek игнорируется |
 | 14 | Трансформации на холсте | Move/scale/rotate/crop при разных zoom и 16:9/9:16; Escape и Undo откатывают жест |
-| 15 | Контекстный инспектор | Секции зависят от типа и capabilities; mixed values; `Reset Position & Size` не сбрасывает звук и скорость |
+| 15 | Контекстный инспектор | Выполнен: fresh read-only selection view, contextual capabilities, honest mixed values, transactional multi-edit и section-local reset; advanced options помечены unavailable до executor |
 | 16 | Keyframes | Типизированные дорожки ключей, hold/linear, поведение при split/trim/speed |
 | 17 | Панели текста, субтитров, эффектов, переходов | Add→Edit→Save→Open→Undo для текста и тестового эффекта; нет висячих переходов |
 | 18 | Экспорт и фоновые задачи | Настройки из capabilities, снимок ревизии документа, отмена приходит от исполнителя |
@@ -2379,3 +2412,15 @@ fastiplayer не собирался в этой задаче: таблица —
 | `src/app/overlay_tests.rs` (новый) | Сквозные headless pointer tests для move+Undo, scale+rotate, crop Apply+Undo и Escape |
 | `src/project_file/tests/round_trip.rs` | Transform/crop persistence test с independent axes |
 | `docs/ui-readiness.md` | Статус, приёмка §5.18, ограничения и file-change ledger шага 14 |
+
+## 24. Изменения шага 15 по файлам
+
+| Файл | Изменение |
+| --- | --- |
+| `src/ui/inspector.rs`, `src/ui/inspector/{selection_view,sections}.rs` | Тонкий entry point и новые владельцы: immutable `InspectorSelection`, capability intersection, `PropertyValue::{Single, Mixed}`, selection-scoped widget IDs, динамические секции и локальные/global reset intent. |
+| `src/app/layout.rs`, `src/state/{mod,ui_state}.rs`, `src/state/inspector.rs` (удалён) | Layout передаёт document и selection, а устаревший state/tab-model inspector больше не хранит копию выбора. |
+| `src/model/project/{mod,editing}.rs`, `src/editor/{command,controller,outcome}.rs`, `src/ui/notices.rs` | Typed content boundary `Project::set_clip_text`, `EditorCommand::SetClipText`, outcome и понятная ошибка для не-текстового клипа. |
+| `src/widgets/{chrome,control,icons}.rs`, `src/config.rs`, `src/model/clip_style.rs` | Control availability действительно блокирует mouse/keyboard; удалены tab/keyframe-only виджеты и label legacy animation, который мог создать впечатление рабочего executor. |
+| `src/app/{inspector_tests,tests,mod}.rs` | Headless сквозная приёмка mixed atomic edit, canvas transform, stale draft, lock barrier, section reset, text save/undo и точной 0.5× скорости. |
+| `src/model/project/tests.rs`, `src/editor/tests/mod.rs`, `src/project_file/tests/round_trip.rs` | Модельная граница текста, command/history и сохранение текста в файл покрыты тестами. |
+| `docs/ui-readiness.md` | Статус шага 15, приёмка §5.19, ограничения и этот file-change ledger. |

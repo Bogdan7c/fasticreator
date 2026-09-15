@@ -404,23 +404,6 @@ impl ControlStyle {
         }
     }
 
-    /// Вкладка-плашка: выбранная получает заливку, под курсором мягкую подсветку.
-    pub fn tab_pill(theme: &AppTheme) -> Self {
-        Self {
-            fill_rest: Color32::TRANSPARENT,
-            fill_hovered: theme.surface_subtle_hover,
-            // Нажатие показывает, чем вкладка станет после клика.
-            fill_pressed: theme.surface_selected,
-            fill_selected: theme.surface_selected,
-            // Недоступная вкладка не выглядит ни выбранной, ни нажатой.
-            fill_disabled: Color32::TRANSPARENT,
-            text_rest: theme.text_secondary,
-            text_hovered: theme.text_secondary,
-            text_selected: theme.text_primary,
-            text_disabled: theme.text_disabled,
-        }
-    }
-
     /// Кнопка инструмента таймлайна: активный инструмент подсвечен тёмно-бирюзовым.
     pub fn tool(theme: &AppTheme) -> Self {
         Self {
@@ -447,21 +430,6 @@ impl ControlStyle {
             fill_disabled: Color32::TRANSPARENT,
             text_rest: theme.text_primary,
             text_hovered: theme.text_primary,
-            text_selected: theme.accent_teal,
-            text_disabled: theme.text_disabled,
-        }
-    }
-
-    /// Ромб ключевого кадра: серый в покое, бирюзовый под курсором и при выборе.
-    pub fn accent_hint(theme: &AppTheme) -> Self {
-        Self {
-            fill_rest: Color32::TRANSPARENT,
-            fill_hovered: Color32::TRANSPARENT,
-            fill_pressed: Color32::TRANSPARENT,
-            fill_selected: Color32::TRANSPARENT,
-            fill_disabled: Color32::TRANSPARENT,
-            text_rest: theme.text_secondary,
-            text_hovered: theme.accent_teal,
             text_selected: theme.accent_teal,
             text_disabled: theme.text_disabled,
         }
@@ -714,19 +682,19 @@ mod tests {
     #[test]
     // Проверяем приоритеты: выбор модели старше нажатия, нажатие старше наведения.
     fn selection_and_press_outrank_hover() {
-        // Берём семейство вкладок-плашек как показательное.
+        // Берём семейство инструментов таймлайна как показательное.
         let theme = AppTheme::default();
-        let style = ControlStyle::tab_pill(&theme);
+        let style = ControlStyle::tool(&theme);
         // Собираем три состояния одного контрола.
         let hovered = plain_state(InteractionPhase::Hovered, Selection::Normal);
         let pressed = plain_state(InteractionPhase::Pressed, Selection::Normal);
         let selected = plain_state(InteractionPhase::Pressed, Selection::Selected);
-        // Утверждаем, что нажатая плашка получает цвет выбора, а не подсветки.
-        assert_eq!(style.fill(selected), theme.surface_selected);
+        // Утверждаем, что нажатый инструмент получает активную заливку, а не подсветку.
+        assert_eq!(style.fill(selected), theme.tool_active_bg);
         // Утверждаем, что нажатие отличается от простого наведения.
         assert_ne!(style.fill(pressed), style.fill(hovered));
-        // Утверждаем, что выбранная подпись светлее обычной.
-        assert_eq!(style.text(selected), theme.text_primary);
+        // Утверждаем, что выбранная подпись получает акцент, а не обычный цвет.
+        assert_eq!(style.text(selected), theme.accent_teal);
         assert_eq!(style.text(hovered), theme.text_secondary);
     }
 

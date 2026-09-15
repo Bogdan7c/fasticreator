@@ -46,7 +46,6 @@ pub struct AppTheme {
     // Заливка выбранного контрола: активная вкладка, выбранная строка.
     pub surface_selected: Color32,
     // Мягкая подсветка вкладки под курсором.
-    pub surface_subtle_hover: Color32,
     // Рамка вторичных кнопок и полей ввода.
     pub border_control: Color32,
     // Акцент под курсором: чуть светлее спокойного.
@@ -108,7 +107,6 @@ impl Default for AppTheme {
             // Выбранная вкладка светлее подсветки.
             surface_selected: Color32::from_rgb(58, 58, 64),
             // Мягкая подсветка вкладки темнее обычной подсветки.
-            surface_subtle_hover: Color32::from_rgb(42, 42, 46),
             // Рамка контролов светлее их заливки.
             border_control: Color32::from_rgb(62, 62, 68),
             // Курсор осветляет акцент.

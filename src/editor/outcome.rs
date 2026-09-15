@@ -83,6 +83,11 @@ pub enum DocumentChange {
         // Идентификатор клипа.
         clip: ClipId,
     },
+    // Изменился собственный текст текстового клипа.
+    ClipTextChanged {
+        // Идентификатор клипа.
+        clip: ClipId,
+    },
     // Изменилось состояние дорожки.
     TrackStateChanged {
         // Идентификатор дорожки.

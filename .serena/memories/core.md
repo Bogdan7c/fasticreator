@@ -2,7 +2,7 @@
 
 Rust/egui desktop editor whose UI is a static visual copy of CapCut desktop (not a brand clone: app name stays OpenCut).
 
-Plan and current status live in `docs/ui-readiness.md` (21-step plan, boundaries, baseline commands/warnings, known limitations, open decisions). Update it after each step. Steps 01–14 are done; step 14 adds editor canvas transforms/crop as an egui-only preview overlay. Step 15 (contextual inspector) is next. Preview/transport boundaries and verification are in `mem:preview-transport`; canvas ownership, mapping and gesture semantics are in `mem:canvas-transforms`.
+Plan and current status live in `docs/ui-readiness.md` (21-step plan, boundaries, baseline commands/warnings, known limitations, open decisions). Update it after each step. Steps 01–15 are done. Step 14 adds editor canvas transforms/crop as an egui-only preview overlay; step 15 replaces the tab/primary-clip inspector with a fresh read-only contextual selection view, capability intersection, atomic mixed edits, section-local reset and a typed text-content command. Inspector ownership and limitations are in `mem:contextual-inspector`; preview/transport boundaries and verification are in `mem:preview-transport`; canvas ownership, mapping and gesture semantics are in `mem:canvas-transforms`.
 
 Document model details (types, invariants, per-module API): `mem:document-model`. History, gestures, savepoint and the UI action route: `mem:editor-history`. Control-layer contract and the numeric field: `mem:conventions` (section "Input control rules"). Workspace layout ownership: `mem:workspace-layout`. Timeline input, snapping, magnet, links and markers: `mem:timeline-interaction`, `mem:snapping-links-markers`. Library cards, import queue and the media drop receiver: `mem:library-media`. Media contract and mock: `mem:media-services`.
 
@@ -19,7 +19,7 @@ Source map:
 - `src/media/` — media service boundary (egui-free) + mock; `src/app/import_flow.rs` — import flow; `src/app/presentation.rs` owns egui textures.
 - `src/model/` — `project/` (`mod.rs` read API, `editing.rs` owner commands, `sources.rs` media sources, `placement.rs` placement plans, `link.rs`, `ripple.rs`, `restore.rs`, `tests.rs`), `ids`, `marker`, `time`, `rational`, `settings`, `media`, `clip_style`, `error`, `fixtures/`.
 - `src/config.rs` — theme colors, `LayoutConfig`, `TIMELINE_SNAP_THRESHOLD_PX`. Frame size and fps belong to `ProjectSettings`.
-- `src/ui/` — `top_bar`, `preview` (including `preview/canvas.rs` for project↔viewport mapping, hit testing and painter-only overlays), `inspector`, `timeline/`, `status_bar`, `layout_menu`, `window_frame`, `notices`.
+- `src/ui/` — `top_bar`, `preview` (including `preview/canvas.rs` for project↔viewport mapping, hit testing and painter-only overlays), `inspector.rs` (thin entry) plus `inspector/{selection_view,sections}.rs` (fresh contextual property view and UI actions), `timeline/`, `status_bar`, `layout_menu`, `window_frame`, `notices`.
 - `src/timeline/` — window-free timeline geometry: `view.rs`, `ruler.rs`, `layout.rs`, `scrollbar.rs`, `snap.rs`.
 - `src/widgets/` — `control`, `number_field`, `chrome`, `menu`, `overflow`, `clip`, `icons`, `timeline_icons`; obsolete selected-clip `scene` preview was removed in step 13.
 - `src/state/` — `UiState` sub-states per zone + `selection`, `drag`, `marker`, `library`, `canvas` (temporary transform/crop gesture state).
@@ -56,7 +56,7 @@ Invariants:
 - A linked group always spans different tracks; a malformed file with two members on one track is rejected by `Project::restore`.
 - With the magnet on, edits stay on one (main) track: a track change or a multi-track group move is refused, never half-applied.
 
-Tests: `#[cfg(test)] mod tests` at the bottom of each file (or a `tests.rs`/`tests/` submodule). Acceptance lists: step 04 §5.8 through step 14 §5.18. Current step-14 verification: 495 tests via `cargo test --all-targets`; `cargo check --all-targets` and `cargo fmt --check` clean. Native X11 smoke ran with `--fixture clips-with-gaps` and `--fixture fractional-fps`; the latter is the exact 30000/1001 fixture. Existing clippy baseline was not changed.
+Tests: `#[cfg(test)] mod tests` at the bottom of each file (or a `tests.rs`/`tests/` submodule). Acceptance lists: step 04 §5.8 through step 15 §5.19. Step 15 has 505 tests after adding contextual inspector acceptance; final `cargo test --all-targets`, `cargo check --all-targets` and `cargo fmt --check` must remain clean. Native X11 smoke ran through step 14 with `--fixture clips-with-gaps` and `--fixture fractional-fps`; the latter is the exact 30000/1001 fixture. Existing clippy baseline was not changed.
 
 Baseline visual references: `docs/baseline/ui-<fixture>-1360x780.png` plus named sizes/scales. Helper `/tmp/shot.sh` parks the cursor via KWin and captures with `spectacle -b -n -a` (its fixture keys are demo, empty, clips-with-gaps, short-clips, mixed-media, vertical). Screenshots are only reproducible with the pointer parked away from the window.
 

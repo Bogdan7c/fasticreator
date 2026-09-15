@@ -203,17 +203,14 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                     // Панель задаёт ширину, прокручивается только высота.
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        // Инспектор получает выбранный клип только для чтения: стиль он правит в копии.
-                        let selected_clip = app
-                            .state
-                            .primary_clip()
-                            .and_then(|clip_id| app.controller.document().clip(clip_id));
-                        // Размер кадра проекта приходит из настроек: инспектор не держит 1920×1080.
+                        // Инспектор получает документ и весь набор selection только для чтения.
+                        // Он сам строит capability-aware view и возвращает editor actions.
+                        // Размер кадра проекта приходит из настроек: панель не держит 1920×1080.
                         inspector::show(
                             ui,
-                            &mut app.state,
+                            &app.state,
                             &app.config,
-                            selected_clip,
+                            app.controller.document(),
                             settings.frame_size(),
                         )
                     })

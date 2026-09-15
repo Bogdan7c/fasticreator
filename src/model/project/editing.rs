@@ -545,6 +545,42 @@ impl Project {
         Ok(EditOutcome::Changed)
     }
 
+    // Заменяем собственный текст текстового клипа по устойчивому идентификатору.
+    //
+    // Текст — содержимое документа, а не временная строка панели. Поэтому проверка замка и
+    // принадлежности текстовому клипу живёт у модели, как и у остальных правок клипа.
+    pub fn set_clip_text(
+        &mut self,
+        clip_id: ClipId,
+        text: String,
+    ) -> Result<EditOutcome, ClipOpError> {
+        // Находим дорожку до обращения к клипу: блокировка проверяется до любой записи.
+        let track_index = self
+            .track_index_of_clip(clip_id)
+            .ok_or(ClipOpError::ClipNotFound)?;
+        // Инспектор и будущие команды не могут обойти замок дорожки.
+        if self.tracks[track_index].locked {
+            return Err(ClipOpError::TrackLocked);
+        }
+        // Находим сам клип в найденной дорожке.
+        let track = &mut self.tracks[track_index];
+        let position = track
+            .position_of(clip_id)
+            .ok_or(ClipOpError::ClipNotFound)?;
+        let clip = &mut track.clips[position];
+        // Медиа-клип не превращается в текстовый неявно: это другая монтажная операция.
+        let ClipContent::Text { text: current } = &mut clip.content else {
+            return Err(ClipOpError::TextContentExpected);
+        };
+        // Повтор уже сохранённого текста не меняет ревизию и не создаёт undo-запись.
+        if *current == text {
+            return Ok(EditOutcome::Unchanged);
+        }
+        // Заменяем только текст, не затрагивая стиль, скорость или геометрию клипа.
+        *current = text;
+        Ok(EditOutcome::Changed)
+    }
+
     // Заменяем внешний вид клипа целиком: инспектор правит свойства одним значением.
     pub fn set_clip_style(
         &mut self,

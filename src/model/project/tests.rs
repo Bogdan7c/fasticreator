@@ -424,6 +424,64 @@ fn text_clip_has_no_media_source() {
     assert_eq!(project.content_duration(), seconds(4.0));
 }
 
+// Текст меняет только text content, уважает замок и не превращает медиа-клип в другой тип.
+#[test]
+fn text_edit_has_its_own_typed_model_boundary() {
+    let mut project = Project::new(ProjectSettings::default());
+    let text_track = project.add_track(TrackKind::Text, "T1");
+    let text_clip = project
+        .add_clip(
+            text_track,
+            ClipSpec::text("Title", "Before", range(0.0, 4.0)),
+        )
+        .expect("text fixture must be valid");
+    let original_style = project.clip(text_clip).unwrap().style().clone();
+    let original_speed = project.clip(text_clip).unwrap().speed();
+
+    assert_eq!(
+        project
+            .set_clip_text(text_clip, "After".to_owned())
+            .expect("editable text clip accepts text"),
+        EditOutcome::Changed
+    );
+    assert_eq!(
+        project.clip(text_clip).unwrap().content(),
+        &ClipContent::Text {
+            text: "After".to_owned()
+        }
+    );
+    assert_eq!(project.clip(text_clip).unwrap().style(), &original_style);
+    assert_eq!(project.clip(text_clip).unwrap().speed(), original_speed);
+    assert_eq!(
+        project
+            .set_clip_text(text_clip, "After".to_owned())
+            .expect("repeated text is a no-op"),
+        EditOutcome::Unchanged
+    );
+
+    project
+        .set_track_state(text_track, TrackState::Lock(true))
+        .expect("text track can be locked");
+    assert_eq!(
+        project.set_clip_text(text_clip, "Blocked".to_owned()),
+        Err(ClipOpError::TrackLocked)
+    );
+
+    let (mut media_project, source, media_track) = project_with_source(10.0);
+    let media_clip = add_clip(
+        &mut media_project,
+        media_track,
+        source,
+        Time::ZERO,
+        range(0.0, 4.0),
+        Speed::NORMAL,
+    );
+    assert_eq!(
+        media_project.set_clip_text(media_clip, "Not media".to_owned()),
+        Err(ClipOpError::TextContentExpected)
+    );
+}
+
 // Проверяем отказ от клипа на несуществующий источник.
 #[test]
 // Тест проверки ссылки на источник.

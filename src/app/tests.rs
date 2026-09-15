@@ -12,7 +12,10 @@ use crate::model::time::Time;
 // Импортируем единое действие транспорта: app применяет его как настоящая preview-панель.
 use crate::state::player::TransportAction;
 // Импортируем egui-типы, нужные headless-кадру и проверке клика.
-use eframe::egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Vec2};
+use eframe::egui::{
+    Context, Event, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput, Rect, Shape,
+    TouchPhase, Vec2,
+};
 
 // Размер headless-окна совпадает со стартовым размером окна в main.rs.
 pub(super) const HEADLESS_WINDOW: Vec2 = Vec2::new(1360.0, 780.0);
@@ -139,7 +142,7 @@ pub(super) fn pointer_events(at: Pos2, pressed: bool) -> Vec<Event> {
 }
 
 // Собираем событие нажатия клавиши: так проверяется Escape во время жеста.
-fn key_press(key: Key) -> Vec<Event> {
+pub(super) fn key_press(key: Key) -> Vec<Event> {
     vec![
         // Клавиша нажата без модификаторов: Escape в жесте не требует Shift или Ctrl.
         Event::Key {
@@ -945,14 +948,14 @@ fn fractional_fixture_uses_exact_transport_time_in_the_application() {
 }
 
 // Собираем событие ввода текста: так набирается число в поле значения.
-fn text_input(text: &str) -> Vec<Event> {
+pub(super) fn text_input(text: &str) -> Vec<Event> {
     // Текстовое событие приходит от клавиатуры и вставки и попадает в поле с фокусом.
     vec![Event::Text(text.to_owned())]
 }
 
 // Ищем числовые поля кадра в порядке отрисовки: по ним тесты нажимают на значение свойства.
 // Поле рисует свой фон тем же цветом, что и остальные поля ввода, и имеет размер значения.
-fn number_field_centers(
+pub(super) fn number_field_centers(
     // Фигуры кадра.
     shapes: &[eframe::egui::epaint::ClippedShape],
     // Конфиг нужен для цвета поля и границ правой панели.
@@ -1008,7 +1011,7 @@ fn collect_field_rects(shape: &Shape, config: &AppConfig, out: &mut Vec<Rect>) {
 }
 
 // Открываем набор числа в поле: клик по полю, затем кадр с полем ввода.
-fn open_number_field(context: &Context, app: &mut EditorApp, at: Pos2, time: f64) {
+pub(super) fn open_number_field(context: &Context, app: &mut EditorApp, at: Pos2, time: f64) {
     // Клик по полю просит фокус: набор начинается со следующего кадра.
     run_headless_click(context, app, at);
     // Кадр набора рисует текстовый ввод вместо значения.
@@ -1192,23 +1195,37 @@ fn speed_field_keeps_fractional_multiplier() {
     app.state.select_clip(video_clip);
     // Контекст один на все кадры.
     let context = Context::default();
-    // Первый кадр раскладывает панели и рисует вкладки инспектора.
-    let first_frame = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
-    // Вкладка скорости открывается настоящим кликом по её подписи.
-    let speed_tab =
-        text_center(&first_frame.shapes, "Speed").expect("инспектор рисует вкладку скорости");
-    run_headless_click(&context, &mut app, speed_tab);
-    // Кадр рисует строку скорости и её числовое поле.
+    // Первый кадр раскладывает capability-aware секции inspector.
+    let _ = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
+    // Скорость идёт после visual-секций и достигается настоящей вертикальной прокруткой панели.
+    let over_inspector = Pos2::new(HEADLESS_WINDOW.x - 150.0, 220.0);
+    let wheel = vec![
+        Event::PointerMoved(over_inspector),
+        Event::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            delta: Vec2::new(0.0, -900.0),
+            phase: TouchPhase::Move,
+            modifiers: Modifiers::default(),
+        },
+    ];
+    let _ = run_frame(&context, &mut app, wheel, 0.1);
+    let _ = run_frame(&context, &mut app, Vec::new(), 0.15);
+    // Ищем поле рядом с реальной подписью секции, а не по позиции в списке всех контролов.
     let speed_frame = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.2));
-    // Во вкладке скорости поле одно: оно и есть множитель клипа.
+    let speed_label = text_center(&speed_frame.shapes, "Constant speed")
+        .expect("прокрутка открывает строку постоянной скорости");
     let speed_field = number_field_centers(&speed_frame.shapes, &app.config)
         .into_iter()
-        .next()
-        .expect("вкладка скорости рисует числовое поле");
+        .min_by(|left, right| {
+            (left.y - speed_label.y)
+                .abs()
+                .total_cmp(&(right.y - speed_label.y).abs())
+        })
+        .expect("строка скорости рисует числовое поле");
     // Открываем набор: клик по полю просит фокус, следующий кадр показывает текстовый ввод.
     open_number_field(&context, &mut app, speed_field, 0.3);
-    // Вводим четверть сверх единицы: 1.25x — точная дробь, а не 1.2 или 1.
-    let _ = run_frame(&context, &mut app, text_input("1.25"), 0.35);
+    // Вводим половинную скорость: 0.5x не должна округлиться до 0 или 1.
+    let _ = run_frame(&context, &mut app, text_input("0.5"), 0.35);
     let _ = run_frame(&context, &mut app, key_press(Key::Enter), 0.4);
     // Документ получил точный множитель.
     let multiplier = app
@@ -1217,11 +1234,11 @@ fn speed_field_keeps_fractional_multiplier() {
         .expect("клип остаётся в документе")
         .speed()
         .multiplier();
-    assert_eq!(multiplier, 1.25);
+    assert_eq!(multiplier, 0.5);
     // Кадр показывает значение с сотыми долями, а не округлённое до целого.
     let texts = run_frame(&context, &mut app, Vec::new(), 0.45);
     assert!(
-        texts.iter().any(|text| text == "1.25x"),
+        texts.iter().any(|text| text == "0.5x"),
         "кадр не показал дробную скорость: {texts:?}"
     );
     // Половина скорости показывается так же честно.

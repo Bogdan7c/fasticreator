@@ -11,8 +11,6 @@ pub mod ui_state;
 pub use ui_state::UiState;
 // Подмодуль состояния библиотеки ассетов.
 pub mod library;
-// Подмодуль состояния инспектора.
-pub mod inspector;
 // Подмодуль состояния таймлайна.
 pub mod timeline;
 // Подмодуль состояния плеера.

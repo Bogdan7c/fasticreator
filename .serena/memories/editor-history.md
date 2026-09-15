@@ -23,7 +23,7 @@
 - Панели возвращают `Vec<EditorAction>`; исполняет только `EditorApp::apply_actions`. Порядок в `compose`: `follow_gesture_input` (Escape + `ctx.stop_dragging()`) до панелей, `close_orphan_gesture` после них.
 - Инспектор: `DragLifecycle` следит за `drag_started`/`drag_stopped` слайдеров; действия кадра собираются как Begin -> команды -> Commit.
 - Кнопки Undo/Redo в тулбаре таймлайна (индексы 1 и 2) берут `timeline::HistoryButtons { undo, redo: Availability }`.
-- `Availability::{Enabled, Disabled}` в `widgets/control.rs` — только цвет и отказ панели выполнить действие. Смена `Sense` между кадрами ломает распознавание клика в egui 0.36 (проверено тестом): недоступную кнопку не отключают через `Sense`, а гасят и игнорируют её нажатие.
+- `Availability::{Enabled, Disabled}` в `widgets/control.rs` — граница ввода: control выделяется через стабильный `allocate_control` ID, недоступность блокирует и mouse, и keyboard, а причина видна в tooltip/accessibility. `chrome::{icon_button_with,toggle_switch_with,track_slider_with}` передаёт availability этому владельцу; панель не дублирует проверку lock.
 - Фиктивных подписей сохранения нет: шапка показывает `notices::save_state_label(save)`, служебная полоса — плейхед. Время сохранения придёт с файлом проекта (шаг 06).
 
 ## Тесты

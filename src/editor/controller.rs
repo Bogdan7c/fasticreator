@@ -402,6 +402,11 @@ fn apply_one(
             .set_clip_speed(clip, speed)
             .map(|outcome| edited(outcome, DocumentChange::ClipSpeedChanged { clip }))
             .map_err(CommandError::Clip),
+        // Текст редактирует только текстовый клип; модель проверяет и вид содержимого, и замок.
+        EditorCommand::SetClipText { clip, text } => document
+            .set_clip_text(clip, text)
+            .map(|outcome| edited(outcome, DocumentChange::ClipTextChanged { clip }))
+            .map_err(CommandError::Clip),
         // Правка состояния дорожки: видимость, блокировка или звук.
         EditorCommand::SetTrackState { track, state } => document
             .set_track_state(track, state)

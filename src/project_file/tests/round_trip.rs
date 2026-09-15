@@ -11,7 +11,7 @@ use crate::model::ids::{ClipId, LinkGroupId, MarkerId, MediaId, TrackId};
 // Импортируем вид материала, потоки и описание источника: тест потока собирает документ.
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 // Импортируем документ: по нему сверяются связи клипов.
-use crate::model::project::{ClipSpec, Project, Speed, TrackKind};
+use crate::model::project::{ClipContent, ClipSpec, Project, Speed, TrackKind};
 // Импортируем настройки и source geometry: round-trip обязан сохранить разные размеры.
 use crate::model::settings::{FrameSize, ProjectSettings};
 // Импортируем точное время: маркеры ставятся на точное время.
@@ -63,6 +63,29 @@ fn canvas_transform_and_crop_survive_round_trip() {
         restored.clip(clip).expect("clip survives").style(),
         &style,
         "canvas values use the same persisted style as inspector values"
+    );
+}
+
+// Проверяем, что отредактированный inspector text — содержимое файла, а не временная строка UI.
+#[test]
+fn edited_text_clip_survives_round_trip() {
+    let mut project = fixture_project(FixtureId::MixedMedia);
+    let text_clip = project.tracks()[0].clips()[0].id();
+    project
+        .set_clip_text(text_clip, "Saved title".to_owned())
+        .expect("fixture text track is editable");
+
+    let restored =
+        decode(&encode(&project).expect("edited text must encode")).expect("file must decode");
+
+    assert_eq!(
+        restored
+            .clip(text_clip)
+            .expect("text clip survives")
+            .content(),
+        &ClipContent::Text {
+            text: "Saved title".to_owned()
+        }
     );
 }
 

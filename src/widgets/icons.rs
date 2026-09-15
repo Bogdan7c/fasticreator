@@ -59,7 +59,6 @@ pub enum IconKind {
     Reset,
     // Корзина: удаление источника из библиотеки.
     Trash,
-    Diamond,
     AlignLeft,
     AlignCenter,
     AlignRight,
@@ -749,19 +748,6 @@ pub fn draw_icon(
                 Pos2::new(center.x + 3.0, center.y + 5.5),
                 stroke,
             );
-        }
-        IconKind::Diamond => {
-            let points = vec![
-                Pos2::new(center.x, center.y - 5.0),
-                Pos2::new(center.x + 5.0, center.y),
-                Pos2::new(center.x, center.y + 5.0),
-                Pos2::new(center.x - 5.0, center.y),
-            ];
-            painter.add(eframe::egui::Shape::convex_polygon(
-                points,
-                Color32::TRANSPARENT,
-                stroke,
-            ));
         }
         IconKind::AlignLeft => {
             stroke_segment(

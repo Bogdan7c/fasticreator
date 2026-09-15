@@ -1,0 +1,333 @@
+//! Read-only срез выделения для контекстного инспектора.
+//!
+//! Этот модуль намеренно не хранит состояние интерфейса и не меняет `Project`: он отвечает на
+//! вопросы «что именно выбрано», «какие свойства допустимы» и строит готовые editor-команды.
+//! Благодаря этому UI не читает внутренние поля модели и не может адресовать клип по позиции.
+
+use crate::editor::EditorCommand;
+use crate::model::clip_style::ClipStyle;
+use crate::model::ids::ClipId;
+use crate::model::media::MediaKind;
+use crate::model::project::{Clip, ClipContent, Project, Speed};
+use crate::state::selection::ClipSelection;
+
+/// Причина, почему секция свойств недоступна для редактирования.
+pub const TRACK_LOCKED_REASON: &str = "Unlock every selected track before editing.";
+
+/// Одно значение свойства либо честное смешанное состояние нескольких выбранных клипов.
+///
+/// `Mixed` не подменяется первым клипом: это не позволяет случайно перезаписать значение,
+/// которое пользователь ещё не редактировал явно.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum PropertyValue<T> {
+    /// У всех выбранных объектов совпадает одно значение.
+    Single(T),
+    /// Хотя бы два выбранных объекта хранят разные значения.
+    Mixed,
+}
+
+impl<T> PropertyValue<T> {
+    /// Возвращает общее значение, если его действительно можно показать без догадки.
+    pub(crate) fn single(&self) -> Option<&T> {
+        match self {
+            Self::Single(value) => Some(value),
+            Self::Mixed => None,
+        }
+    }
+
+    /// Сообщает, нужно ли контролу рисовать состояние `Mixed`.
+    pub(crate) const fn is_mixed(&self) -> bool {
+        matches!(self, Self::Mixed)
+    }
+}
+
+/// Capabilities, общие для всех выбранных объектов.
+///
+/// Секция появляется только если её можно применить к каждому объекту набора. Это исключает,
+/// например, показ crop аудиоклипу и не даёт multi-edit частично обработать выделение.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct SelectionCapabilities {
+    /// Любой визуальный объект: видеоклип (в том числе изображение в текущей модели) или текст.
+    pub(crate) visual: bool,
+    /// Видеопоток; текущая модель использует его и для импортированных изображений.
+    pub(crate) video: bool,
+    /// Аудиопоток.
+    pub(crate) audio: bool,
+    /// Собственный текст проекта.
+    pub(crate) text: bool,
+}
+
+/// Один выбранный клип вместе с тем, можно ли менять его дорожку.
+#[derive(Debug, Clone, Copy)]
+struct SelectionItem<'project> {
+    /// Устойчивый адрес клипа, а не позиция в дорожке.
+    id: ClipId,
+    /// Read-only клип, принадлежащий документу.
+    clip: &'project Clip,
+    /// Замок дорожки проверяется повторно моделью при исполнении команды.
+    track_locked: bool,
+}
+
+/// Read-only представление действующего выделения.
+///
+/// Набор собирается заново каждый кадр из `Project` и `ClipSelection`. Поэтому удаления,
+/// undo/redo и смена проекта не оставляют здесь stale ссылок или самостоятельной копии модели.
+#[derive(Debug, Clone)]
+pub(crate) struct InspectorSelection<'project> {
+    /// Выбранные существующие клипы в порядке выделения.
+    items: Vec<SelectionItem<'project>>,
+    /// Capabilities — пересечение возможностей всех объектов, а не объединение.
+    capabilities: SelectionCapabilities,
+}
+
+impl<'project> InspectorSelection<'project> {
+    /// Собрать read-only срез по устойчивым идентификаторам из UI selection.
+    pub(crate) fn from_project(project: &'project Project, selection: &ClipSelection) -> Self {
+        let mut items = Vec::new();
+        for clip_id in selection.clips() {
+            let Some((clip, track_locked)) = project
+                .tracks()
+                .iter()
+                .find_map(|track| track.clip(*clip_id).map(|clip| (clip, track.locked())))
+            else {
+                // Удалённый между кадрами клип не участвует в инспекторе и не получает команд.
+                continue;
+            };
+            items.push(SelectionItem {
+                id: *clip_id,
+                clip,
+                track_locked,
+            });
+        }
+        let capabilities = SelectionCapabilities {
+            visual: all_items(&items, is_visual),
+            video: all_items(&items, is_video),
+            audio: all_items(&items, is_audio),
+            text: all_items(&items, is_text),
+        };
+        Self {
+            items,
+            capabilities,
+        }
+    }
+
+    /// Есть ли хотя бы один существующий выбранный клип.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// Выделено ли несколько объектов.
+    pub(crate) fn is_multiple(&self) -> bool {
+        self.items.len() > 1
+    }
+
+    /// Число объектов, к которым применится команда.
+    pub(crate) fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    /// Общие способности текущего selection view.
+    pub(crate) const fn capabilities(&self) -> SelectionCapabilities {
+        self.capabilities
+    }
+
+    /// Стабильный ключ области egui.
+    ///
+    /// В него входит весь набор и порядок выделения. Смена выделения создаёт новый ID полей,
+    /// значит старый draft/focus физически не может примениться к новому клипу.
+    pub(crate) fn scope_key(&self) -> Vec<u64> {
+        self.items.iter().map(|item| item.id.value()).collect()
+    }
+
+    /// Все ли выбранные дорожки открыты для правок.
+    pub(crate) fn is_editable(&self) -> bool {
+        !self.items.is_empty() && self.items.iter().all(|item| !item.track_locked)
+    }
+
+    /// Значение части `ClipStyle`, общее для selection либо отмеченное как mixed.
+    pub(crate) fn style_value<T: Clone + PartialEq>(
+        &self,
+        read: impl Fn(&ClipStyle) -> T,
+    ) -> PropertyValue<T> {
+        common_value(self.items.iter().map(|item| read(item.clip.style())))
+    }
+
+    /// Множитель постоянной скорости без потери документной точности в самой команде.
+    pub(crate) fn speed_multiplier(&self) -> PropertyValue<f32> {
+        common_value(self.items.iter().map(|item| item.clip.speed().multiplier()))
+    }
+
+    /// Собственный текст текстовых клипов; медиаклипы никогда не притворяются текстом.
+    pub(crate) fn text_value(&self) -> PropertyValue<String> {
+        common_value(
+            self.items
+                .iter()
+                .filter_map(|item| match item.clip.content() {
+                    ClipContent::Text { text } => Some(text.clone()),
+                    ClipContent::Media(_) => None,
+                }),
+        )
+    }
+
+    /// Собрать команду, меняющую ровно названную часть стиля у каждого выбранного клипа.
+    ///
+    /// Замена идёт через полную `ClipStyle` потому, что это текущая граница модели, но closure
+    /// меняет только явно отредактированное поле. Для нескольких клипов используется `Group`,
+    /// который контроллер применяет атомарно на staged копии документа.
+    pub(crate) fn change_style(
+        &self,
+        mut change: impl FnMut(&mut ClipStyle),
+    ) -> Option<EditorCommand> {
+        let mut parts = Vec::new();
+        for item in &self.items {
+            let mut style = item.clip.style().clone();
+            change(&mut style);
+            if style != *item.clip.style() {
+                parts.push(EditorCommand::SetClipStyle {
+                    clip: item.id,
+                    style,
+                });
+            }
+        }
+        pack_commands(parts)
+    }
+
+    /// Собрать команду постоянной скорости для всех выбранных клипов.
+    pub(crate) fn set_speed(&self, speed: Speed) -> Option<EditorCommand> {
+        let parts = self
+            .items
+            .iter()
+            .filter(|item| item.clip.speed() != speed)
+            .map(|item| EditorCommand::SetClipSpeed {
+                clip: item.id,
+                speed,
+            })
+            .collect();
+        pack_commands(parts)
+    }
+
+    /// Собрать команду текста только для текстового выделения.
+    pub(crate) fn set_text(&self, text: String) -> Option<EditorCommand> {
+        if !self.capabilities.text {
+            return None;
+        }
+        let parts = self
+            .items
+            .iter()
+            .filter(|item| item.clip.content() != &ClipContent::Text { text: text.clone() })
+            .map(|item| EditorCommand::SetClipText {
+                clip: item.id,
+                text: text.clone(),
+            })
+            .collect();
+        pack_commands(parts)
+    }
+}
+
+/// Проверить, что предикат верен для каждого элемента непустого selection.
+fn all_items(items: &[SelectionItem<'_>], predicate: impl Fn(&Clip) -> bool) -> bool {
+    !items.is_empty() && items.iter().all(|item| predicate(item.clip))
+}
+
+/// Видеопоток — визуальный объект; отдельного ImageKind в модели пока нет.
+fn is_video(clip: &Clip) -> bool {
+    matches!(clip.content(), ClipContent::Media(_)) && clip.stream() == MediaKind::Video
+}
+
+/// Аудиопоток не получает видеосекции.
+fn is_audio(clip: &Clip) -> bool {
+    matches!(clip.content(), ClipContent::Media(_)) && clip.stream() == MediaKind::Audio
+}
+
+/// Текст проекта не ссылается на медиафайл.
+fn is_text(clip: &Clip) -> bool {
+    matches!(clip.content(), ClipContent::Text { .. })
+}
+
+/// Визуальные свойства применимы к видеоматериалу и тексту.
+fn is_visual(clip: &Clip) -> bool {
+    is_video(clip) || is_text(clip)
+}
+
+/// Свести набор по равенству, не подменяя mixed первым значением.
+fn common_value<T: Clone + PartialEq>(mut values: impl Iterator<Item = T>) -> PropertyValue<T> {
+    let Some(first) = values.next() else {
+        return PropertyValue::Mixed;
+    };
+    if values.all(|value| value == first) {
+        PropertyValue::Single(first)
+    } else {
+        PropertyValue::Mixed
+    }
+}
+
+/// Вернуть одну команду для одного клипа или атомарную группу для нескольких.
+fn pack_commands(mut parts: Vec<EditorCommand>) -> Option<EditorCommand> {
+    match parts.len() {
+        0 => None,
+        1 => parts.pop(),
+        _ => Some(EditorCommand::Group(parts)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::editor::EditorCommand;
+    use crate::model::fixtures::{Fixture, FixtureId};
+    use crate::state::UiState;
+
+    use super::*;
+
+    #[test]
+    fn audio_selection_exposes_only_audio_and_speed_capabilities() {
+        let project = Fixture::load(FixtureId::MixedMedia).into_project();
+        let audio = project.tracks()[3].clips()[0].id();
+        let mut state = UiState::default();
+        state.select_clip(audio);
+
+        let view = InspectorSelection::from_project(&project, state.selection());
+
+        assert_eq!(
+            view.capabilities(),
+            SelectionCapabilities {
+                audio: true,
+                ..SelectionCapabilities::default()
+            }
+        );
+    }
+
+    #[test]
+    fn mixed_property_is_not_replaced_by_the_primary_clip_value() {
+        let mut project = Fixture::load(FixtureId::ClipsWithGaps).into_project();
+        let first = project.tracks()[1].clips()[0].id();
+        let second = project.tracks()[1].clips()[1].id();
+        let mut second_style = project.clip(second).unwrap().style().clone();
+        second_style.opacity = 50.0;
+        project
+            .set_clip_style(second, second_style)
+            .expect("fixture video track is editable");
+        let mut state = UiState::default();
+        state.set_selection(&[first, second], false);
+
+        let view = InspectorSelection::from_project(&project, state.selection());
+
+        assert!(view.style_value(|style| style.opacity).is_mixed());
+        assert_eq!(view.len(), 2);
+    }
+
+    #[test]
+    fn multiple_style_edit_is_a_single_atomic_group() {
+        let project = Fixture::load(FixtureId::ClipsWithGaps).into_project();
+        let first = project.tracks()[1].clips()[0].id();
+        let second = project.tracks()[1].clips()[1].id();
+        let mut state = UiState::default();
+        state.set_selection(&[first, second], false);
+        let view = InspectorSelection::from_project(&project, state.selection());
+
+        let command = view
+            .change_style(|style| style.opacity = 50.0)
+            .expect("different opacity produces a command");
+
+        assert!(matches!(command, EditorCommand::Group(parts) if parts.len() == 2));
+    }
+}

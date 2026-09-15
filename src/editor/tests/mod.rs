@@ -10,7 +10,7 @@ use crate::model::ids::{ClipId, MarkerId, TrackId};
 use crate::model::media::MediaKind;
 // Импортируем типы документа, которыми собирается тестовый проект.
 use crate::model::project::{
-    ClipEdge, ClipOpError, ClipSpec, Project, Speed, TrackKind, TrackState,
+    ClipContent, ClipEdge, ClipOpError, ClipSpec, Project, Speed, TrackKind, TrackState,
 };
 // Импортируем настройки проекта для проверки команды настроек.
 use crate::model::settings::{FrameRate, FrameSize, ProjectSettings};
@@ -178,6 +178,58 @@ fn locked_track_rejects_property_edits() {
     assert_eq!(test.controller.document(), &document_before);
     // Ревизия не выросла: документ не менялся.
     assert_eq!(test.controller.revision(), revision_before);
+}
+
+// Текст проходит через ту же command/history границу, но не маскируется под изменение style.
+#[test]
+fn text_command_updates_content_and_undo_restores_it() {
+    let mut test = test_document();
+    let text_clip = test
+        .controller
+        .document()
+        .tracks()
+        .iter()
+        .find(|track| track.id() == test.text_track)
+        .expect("text track exists")
+        .clips()[0]
+        .id();
+
+    let outcome = test
+        .controller
+        .apply(EditorCommand::SetClipText {
+            clip: text_clip,
+            text: "Edited title".to_owned(),
+        })
+        .expect("text command must succeed");
+    assert_eq!(
+        outcome.change(),
+        &DocumentChange::ClipTextChanged { clip: text_clip }
+    );
+    assert_eq!(
+        test.controller
+            .document()
+            .clip(text_clip)
+            .unwrap()
+            .content(),
+        &ClipContent::Text {
+            text: "Edited title".to_owned()
+        }
+    );
+
+    assert!(matches!(
+        test.controller.undo().expect("text change can be undone"),
+        HistoryOutcome::Restored(_)
+    ));
+    assert_eq!(
+        test.controller
+            .document()
+            .clip(text_clip)
+            .unwrap()
+            .content(),
+        &ClipContent::Text {
+            text: "Title".to_owned()
+        }
+    );
 }
 
 // Проверяем, что отказ части группы не оставляет половину правок.

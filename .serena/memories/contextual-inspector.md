@@ -1,0 +1,20 @@
+# Контекстный инспектор (шаг 15)
+
+## Владение и поток данных
+- `src/ui/inspector.rs` — тонкий entry point: каждый кадр строит `InspectorSelection` из read-only `&Project` и `ClipSelection`, затем вызывает секции.
+- `src/ui/inspector/selection_view.rs` — immutable view выбранных клипов. Он хранит устойчивые `ClipId`, вычисляет пересечение `SelectionCapabilities`, возвращает `PropertyValue::{Single, Mixed}` и строит команды, не позволяя UI читать/менять поля модели напрямую.
+- `src/ui/inspector/sections.rs` — только представление и `Vec<EditorAction>`. Transform, crop, opacity, basic correction, audio, text, speed и reset отделены как секции. Все UI-изменения идут через `EditorAction` → `EditorController`.
+
+## Инварианты
+- Capability — пересечение, не объединение: audio selection не видит video/visual properties; mixed-type multi-selection получает лишь общее (например, speed).
+- `Mixed` никогда не подменяется значением primary clip. Command создаётся только в ответ на явную правку; multi-edit — один staged `EditorCommand::Group`, поэтому atomic и одна Undo.
+- Inspector вложен в `ui.push_id(("inspector-selection", selection.scope_key()))`, где key содержит все выбранные ClipId в порядке selection. Черновик/focus предыдущего объекта не может примениться после смены selection.
+- `change_style` копирует стиль каждого клипа, но closure меняет только намеренно выбранное поле. Локальный `Reset Position & Size` затрагивает только scale/position/rotation; speed, volume, crop, opacity и correction сохраняются. Глобальный reset имеет отдельную кнопку «Reset all clip properties».
+- Clip volume — свойство `ClipStyle`; это не monitoring volume. Speed — `Clip::speed`.
+- Advanced blend/stabilization/denoise/auto reframe/animation не имеют executor: UI показывает unavailable, не рабочие toggle. Basic correction хранится в legacy `ClipStyle`, но synthetic preview её ещё не композитит.
+- Text имеет свою document boundary: `Project::set_clip_text(ClipId, String)` требует text content и unlocked track, возвращает typed `ClipOpError::TextContentExpected` для media. Путь команды: `EditorCommand::SetClipText` → `DocumentChange::ClipTextChanged`.
+
+## Проверки
+- Acceptance и ограничения: `docs/ui-readiness.md` §5.19 и №55–58.
+- `src/app/inspector_tests.rs`: real headless frames для mixed group+Undo, visible canvas transform after inspector edit, stale draft on selection switch, locked track, local reset and text save/Undo.
+- `src/model/project/tests.rs`, `src/editor/tests/mod.rs`, `src/project_file/tests/round_trip.rs`: text owner, command/history and persistence.

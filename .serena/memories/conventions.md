@@ -5,7 +5,7 @@
 - Model mark is `Selection` (`Selection::of(bool)`), never a bare `bool` argument.
 - Control availability is `Availability` (enabled, or disabled with a reason): a disabled control paints its disabled fill, keeps phase `Idle`, receives neither mouse nor keyboard, and its reason lives in the tooltip and accessible name (reason texts from `ui/notices.rs`).
 - A control that can be unavailable is allocated through `widgets::control::{allocate_control, allocate_control_with_id}`; a panel must NOT re-check availability. `Sense` never changes between frames, and the widget id must not depend on availability.
-- Buttons with a label take availability through `chrome::cyan_button_with` (accent) / `chrome::icon_button`; a plain `cyan_button` no longer exists.
+- Accent buttons take availability through `chrome::cyan_button_with`. Icon buttons use `chrome::IconButtonSpec` (size/icon/color/selection/tooltip) plus `icon_button_with(ui, spec, availability, config)`; a plain `cyan_button` no longer exists.
 - Value widgets with their own state take an explicit widget id and keep their draft in egui temp data (`ui.data_mut`), never in `UiState`.
 - Numeric property values use `widgets::number_field` (`NumberSpec` + `NumberField`).
 - Every custom control reports role and name via `Response::widget_info`; `accessible_label(action, availability)` appends the reason.
