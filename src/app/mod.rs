@@ -34,7 +34,7 @@ use crate::model::ids::MediaId;
 use crate::ui::left_library::LibraryAction;
 // Импортируем наборы данных и модель проекта: документ замещается целиком.
 use crate::model::fixtures::{Fixture, RunRequest};
-use crate::model::project::Project;
+use crate::model::project::{ClipClipboard, Project};
 use crate::state::UiState;
 // Импортируем надписи: панели получают тексты отсюда, а не сочиняют их сами.
 use crate::ui::{export as export_ui, notices, timeline, top_bar};
@@ -68,6 +68,8 @@ mod creative_actions;
 pub(crate) mod auto_caption;
 // Подмодуль app-owned preview pipeline: snapshot документа, transport и gate свежих кадров.
 mod preview;
+// Общий маршрут кнопок, shortcut-ов и context menu к существующим владельцам состояния.
+pub(crate) mod editor_actions;
 
 // Импортируем системный выбор файла: им пользуется приложение по умолчанию.
 use picker::SystemFilePicker;
@@ -81,6 +83,7 @@ use crate::ui::{confirm, file_menu::FileMenuChoice};
 use confirm::UnsavedAnswer;
 // Импортируем pipeline, который владеет последним RequestId preview.
 use auto_caption::{AutoCaptionCompletion, AutoCaptionQueue};
+use editor_actions::EditorActionRequest;
 use export_ui::{ExportUiAction, ExportUiState};
 use preview::PreviewPipeline;
 
@@ -118,6 +121,8 @@ pub struct EditorApp {
     save: SaveFlow,
     // Буфер событий файла кадра: переиспользуется, чтобы не выделять память на каждый кадр.
     save_events: Vec<SaveEvent>,
+    // Копия клипов между Copy/Paste: это model fragment, а не системные media bytes.
+    clipboard: Option<ClipClipboard>,
     // Настройки рабочего пространства: размеры и видимость панелей, масштаб интерфейса.
     workspace: Workspace,
     // Применена ли тема к контексту: стиль ставится один раз, а не каждый кадр.
@@ -221,6 +226,8 @@ impl EditorApp {
             ),
             // Буфер событий файла пока пуст.
             save_events: Vec::new(),
+            // До Copy вставлять нечего; системный clipboard тяжёлых медиа не используется.
+            clipboard: None,
             // Настройки рабочего пространства прочитаны из файла.
             workspace,
             // Тема ещё не отдана контексту: это случится в первом кадре.
@@ -264,6 +271,9 @@ impl EditorApp {
         self.state.player.reset_preview();
         // Выделение прежнего документа не переживает замену: номера клипов чужого проекта не наши.
         self.state.clear_selection();
+        // Фрагмент мог ссылаться на источники прежнего документа, поэтому Paste не переносится
+        // между проектами и не создаёт dangling media references.
+        self.clipboard = None;
         // Незавершённый жест таймлайна тоже не переживает замену: его стартовые значения чужие.
         self.state.timeline.cancel_interaction();
         // Перетаскивание маркера и поле имени тоже относятся к прежнему документу.
@@ -413,6 +423,9 @@ impl EditorApp {
         }
         // Читаем ввод жеста до отрисовки панелей: Escape отменяет жест, начатый раньше.
         self.follow_gesture_input(ui);
+        // Shortcut-ы проходят после Escape жеста, но до панелей: они не создают второй
+        // монтажный путь и не получают события, удержанные TextEdit, modal или popup.
+        self.follow_editor_shortcuts(ui);
         // Время кадра нужно часам воспроизведения, автосохранению и записи настроек.
         let frame_time = ui.input(|input| input.time);
         // Длительность последовательности считается по содержимому всех дорожек документа.
@@ -441,6 +454,8 @@ impl EditorApp {
         self.show_unsaved_question(ui);
         // Export modal рисуется последним: он блокирует ввод в панели и показывает общий task list.
         self.show_export_dialog(ui);
+        // Справка shortcuts тоже является modal и потому рисуется выше обычных панелей.
+        self.show_shortcuts_dialog(ui);
         // После панелей закрываем жест, который никто не подтвердил: объект мог исчезнуть из кадра.
         self.close_orphan_gesture(ui);
         // Автоматическое сохранение срабатывает по часам кадра, но пишет настоящий файл.
@@ -482,13 +497,24 @@ impl EditorApp {
                 top_bar::TopBarAction::File(choice) => {
                     // Часы берём у контекста: шапка их не передаёт.
                     let frame_time = context.input(|input| input.time);
-                    // Исполняем выбранный пункт меню.
-                    self.apply_file_choice(choice, frame_time);
+                    // Save/Open из меню и с клавиатуры проходят один application action.
+                    // New/Save As/autosave имеют отдельную семантику File menu и остаются там.
+                    match choice {
+                        FileMenuChoice::Save => {
+                            self.invoke_editor_action(EditorActionRequest::SaveProject, context)
+                        }
+                        FileMenuChoice::Open => {
+                            self.invoke_editor_action(EditorActionRequest::OpenProject, context)
+                        }
+                        other => self.apply_file_choice(other, frame_time),
+                    }
                 }
                 // Диалог берёт current document defaults и provider capabilities только при открытии.
                 top_bar::TopBarAction::OpenExport => self
                     .export_ui
                     .open(self.controller.document(), self.exports.capabilities()),
+                // Справка не меняет документ и не живёт в проектном файле.
+                top_bar::TopBarAction::OpenShortcuts => self.state.set_shortcuts_open(true),
                 // Действие меню компоновки: панели, масштаб интерфейса и возврат компоновки.
                 top_bar::TopBarAction::Layout(action) => {
                     // Компоновка меняется только владельцем настроек рабочего пространства.
@@ -550,6 +576,16 @@ impl EditorApp {
             )
         };
         self.apply_export_actions(actions);
+    }
+
+    // Показываем shortcut table последним: modal перехватывает фокус и блокирует документный ввод.
+    fn show_shortcuts_dialog(&mut self, ui: &mut eframe::egui::Ui) {
+        if !self.state.shortcuts_open() {
+            return;
+        }
+        if crate::ui::shortcuts::show(ui, &self.config) {
+            self.state.set_shortcuts_open(false);
+        }
     }
 
     // Исполняем действия modal: UI не получает mutable Project и не вызывает provider напрямую.
@@ -1313,6 +1349,14 @@ impl EditorApp {
 
     // Читаем общий ввод кадра, важный для жеста: Escape отменяет редактирование.
     fn follow_gesture_input(&mut self, ui: &eframe::egui::Ui) {
+        // TextEdit, modal и popup имеют приоритет над Escape жеста: иначе закрытый диалог
+        // одновременно отменил бы скрытую правку под ним.
+        if self.modal_blocks_editor_input()
+            || ui.ctx().egui_wants_keyboard_input()
+            || eframe::egui::Popup::is_any_open(ui.ctx())
+        {
+            return;
+        }
         // Без открытого жеста Escape принадлежит другим слоям интерфейса (шаг 19).
         if !self.controller.gesture_active() {
             // Ничего не забираем у остальных обработчиков ввода.
@@ -1398,6 +1442,8 @@ impl EditorApp {
             DocumentChange::ClipSplit { right, .. } => self.state.select_clip(*right),
             // Новый клип сразу выделяется: он доступен инспектору без лишнего клика.
             DocumentChange::ClipInserted { clip, .. } => self.state.select_clip(*clip),
+            // Paste возвращает весь набор новых IDs: выбор не остаётся на исходных клипах.
+            DocumentChange::ClipsPasted { clips } => self.state.set_selection(clips, false),
             // Удалённый клип не должен остаться в выделении: снимаем его сразу.
             DocumentChange::ClipDeleted { clip } if self.state.is_clip_selected(*clip) => {
                 self.state.toggle_clip_selection(*clip);

@@ -66,6 +66,8 @@ pub enum TopBarAction {
     File(file_menu::FileMenuChoice),
     // Открыть диалог export: шапка не знает ни параметров, ни provider capabilities.
     OpenExport,
+    // Открыть модальную таблицу реально подключённых shortcut-ов.
+    OpenShortcuts,
     // Выбранное действие меню Layout: панели, масштаб интерфейса и возврат компоновки.
     Layout(WorkspaceAction),
     // Просьба закрыть окно: приложение сначала спросит про несохранённые правки.
@@ -213,6 +215,10 @@ pub fn show(
     // Export открывает только диалог параметров: запуск simulation решает app owner после валидации.
     if button_responses[3].clicked() {
         actions.push(TopBarAction::OpenExport);
+    }
+    // Справка — самостоятельный modal: шапка не хранит его состояние.
+    if button_responses[5].clicked() {
+        actions.push(TopBarAction::OpenShortcuts);
     }
     // Действие меню компоновки исполняет приложение.
     if let Some(action) = layout_choice {

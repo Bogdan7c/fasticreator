@@ -2,7 +2,7 @@
 
 Rust/egui desktop editor whose UI is a static visual copy of CapCut desktop (not a brand clone: app name stays OpenCut).
 
-Plan and current status live in `docs/ui-readiness.md` (21-step plan, boundaries, baseline commands/warnings, known limitations, open decisions). Update it after each step. Steps 01–18 are done. Step 18 export/background-task and relink boundaries live in `mem:export-background-tasks`. Step 14 adds editor canvas transforms/crop as an egui-only preview overlay; step 15 replaces the tab/primary-clip inspector with a fresh read-only contextual selection view, capability intersection, atomic mixed edits, section-local reset and a typed text-content command. Inspector ownership and limitations are in `mem:contextual-inspector`; preview/transport boundaries and verification are in `mem:preview-transport`; canvas ownership, mapping and gesture semantics are in `mem:canvas-transforms`.
+Plan and current status live in `docs/ui-readiness.md` (21-step plan, boundaries, baseline commands/warnings, known limitations, open decisions). Update it after each step. Steps 01–19 are done. Step 18 export/background-task and relink boundaries live in `mem:export-background-tasks`. Step 14 adds editor canvas transforms/crop as an egui-only preview overlay; step 15 replaces the tab/primary-clip inspector with a fresh read-only contextual selection view, capability intersection, atomic mixed edits, section-local reset and a typed text-content command. Inspector ownership and limitations are in `mem:contextual-inspector`; preview/transport boundaries and verification are in `mem:preview-transport`; canvas ownership, mapping and gesture semantics are in `mem:canvas-transforms`.
 
 Document model details (types, invariants, per-module API): `mem:document-model`. History, gestures, savepoint and the UI action route: `mem:editor-history`. Control-layer contract and the numeric field: `mem:conventions` (section "Input control rules"). Workspace layout ownership: `mem:workspace-layout`. Timeline input, snapping, magnet, links and markers: `mem:timeline-interaction`, `mem:snapping-links-markers`. Library cards, import queue and the media drop receiver: `mem:library-media`. Media contract and mock: `mem:media-services`.
 
@@ -60,7 +60,7 @@ Tests: `#[cfg(test)] mod tests` at the bottom of each file (or a `tests.rs`/`tes
 
 Baseline visual references: `docs/baseline/ui-<fixture>-1360x780.png` plus named sizes/scales. Helper `/tmp/shot.sh` parks the cursor via KWin and captures with `spectacle -b -n -a` (its fixture keys are demo, empty, clips-with-gaps, short-clips, mixed-media, vertical). Screenshots are only reproducible with the pointer parked away from the window.
 
-See `mem:document-model`, `mem:editor-history`, `mem:media-services`, `mem:library-media`, `mem:workspace-layout`, `mem:timeline-geometry`, `mem:timeline-interaction`, `mem:snapping-links-markers`, `mem:tech_stack`, `mem:conventions`, `mem:suggested_commands`, `mem:task_completion`.
+See `mem:document-model`, `mem:editor-history`, `mem:editor-actions`, `mem:media-services`, `mem:library-media`, `mem:workspace-layout`, `mem:timeline-geometry`, `mem:timeline-interaction`, `mem:snapping-links-markers`, `mem:tech_stack`, `mem:conventions`, `mem:suggested_commands`, `mem:task_completion`.
 
 
 ## Шаг 16: keyframes (2026-09-15)

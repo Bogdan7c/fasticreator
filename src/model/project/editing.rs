@@ -249,6 +249,20 @@ impl Project {
     ) -> Result<ClipId, ClipOpError> {
         // Собираем клип до изменения документа: отказ не оставит частичных правок.
         let clip = Clip::from_spec(self.ids.clip(), spec);
+        // Единый internal путь вставки сохраняет одинаковые проверки и для обычного клипа,
+        // и для полной копии, которую подготовил модельный clipboard.
+        self.insert_prepared_clip(track_id, clip)
+    }
+
+    /// Вставляет уже собранный клип, сохраняя его style, keyframes и effects.
+    ///
+    /// Метод намеренно виден только соседним модулям документа: UI не получает право собирать
+    /// или менять внутренности `Clip`, а clipboard переиспользует все обычные проверки трека.
+    pub(super) fn insert_prepared_clip(
+        &mut self,
+        track_id: TrackId,
+        clip: Clip,
+    ) -> Result<ClipId, ClipOpError> {
         // Проверяем содержимое: ссылку на источник и доступный диапазон материала.
         self.validate_clip_content(&clip)?;
         // Узнаём вид материала клипа: он обязан подойти виду дорожки.

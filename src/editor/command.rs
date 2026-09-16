@@ -14,7 +14,7 @@ use crate::model::ids::{ClipId, EffectId, MarkerId, MediaId, TrackId, Transition
 use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec};
 // Импортируем типы документа, которые команда несёт: край клипа, описание вставки,
 // скорость, состояние дорожки.
-use crate::model::project::{ClipEdge, ClipSpec, Speed, TrackState};
+use crate::model::project::{ClipClipboard, ClipEdge, ClipSpec, Speed, TrackState};
 // Импортируем настройки проекта: команда заменяет их целиком.
 use crate::model::settings::ProjectSettings;
 // Импортируем точное время: границы и позиции команд — время документа, а не пиксели.
@@ -74,6 +74,13 @@ pub enum EditorCommand {
         // Клип, который режут.
         clip: ClipId,
         // Точка разреза на таймлайне.
+        at: Time,
+    },
+    // Вставить ранее скопированный фрагмент: новые IDs выдаёт только Project.
+    PasteClipFragment {
+        // Непрозрачная полная копия клипов, созданная моделью при Copy.
+        fragment: ClipClipboard,
+        // Новое начало самого раннего клипа фрагмента.
         at: Time,
     },
     // Переместить клип на другую дорожку и/или другое время.

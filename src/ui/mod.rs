@@ -23,3 +23,5 @@ pub mod confirm;
 pub mod notices;
 // Модальный export simulation и общий список фоновых задач.
 pub mod export;
+// Модальная таблица реальных editor shortcuts.
+pub mod shortcuts;

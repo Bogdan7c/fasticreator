@@ -130,7 +130,7 @@ pub(crate) fn show(
         return Vec::new();
     }
     let mut actions = Vec::new();
-    Modal::new(Id::new("export_dialog"))
+    let modal = Modal::new(Id::new("export_dialog"))
         .backdrop_color(Color32::from_black_alpha(140))
         .frame(dialog_frame(config))
         .show(ui.ctx(), |dialog| {
@@ -195,6 +195,10 @@ pub(crate) fn show(
             show_caption_tasks(dialog, config, view.captions, &mut actions);
             show_export_tasks(dialog, config, view.exports, &mut actions);
         });
+    // Escape и click по backdrop закрывают верхний modal, не оставляя ввод под ним активным.
+    if modal.should_close() {
+        state.open = false;
+    }
     actions
 }
 

@@ -52,7 +52,7 @@ pub fn show(
     // Ответ пользователя забирает вызывающий код.
     let mut answer: Option<UnsavedAnswer> = None;
     // Модальное окно затемняет рабочую область и забирает ввод.
-    Modal::new(Id::new("unsaved_changes"))
+    let modal = Modal::new(Id::new("unsaved_changes"))
         // Затемнение под окном: видно, что работа приостановлена.
         .backdrop_color(Color32::from_black_alpha(140))
         // Оформление окна берём из темы проекта.
@@ -92,6 +92,10 @@ pub fn show(
                 },
             );
         });
+    // Верхний modal сам потребляет Escape; он означает тот же безопасный отказ, что Cancel.
+    if modal.should_close() && answer.is_none() {
+        answer = Some(UnsavedAnswer::Cancel);
+    }
     // Отдаём ответ наружу: решение принимает приложение, а не окно.
     answer
 }

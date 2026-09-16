@@ -1,0 +1,17 @@
+# Editor actions and input routing (step 19, 2026-09-15)
+
+## Ownership and routes
+- `src/app/editor_actions.rs` owns only high-level requests and raw egui shortcut collection. `EditorApp::invoke_editor_action` is the one application route for Save/Open, history, transport, selection clipboard and timeline scale; it checks one `Availability` before calling the existing state, save flow, controller or timeline planner. It must never mutate `Project` directly.
+- `EditorController` remains the only ordinary document mutation point. New `EditorCommand::PasteClipFragment` reports `DocumentChange::ClipsPasted`; app updates selection from the returned fresh IDs.
+- `ui/timeline/split.rs` owns the shared linked-split planner. Tool-click, Ctrl+B and the context-menu entry resolve their `ClipId` independently but receive the same atomic group or refusal. Delete likewise uses the ripple/link planner; context calls never form a second montage rule. `TimelineAction::Document` is unwrapped only at this UI boundary.
+- `UiState::EditorInputZone` records the last pointer-active Timeline or Preview zone. `EditorApp` drops document shortcuts while a modal, popup or `TextEdit` owns input. Escape first closes an egui popup, then modal code closes its own top modal/cancels, before gesture cancellation can run.
+
+## Clipboard model
+- `Project::copy_clip_fragment` / `paste_clip_fragment` in `model/project/clipboard.rs` own Copy/Paste semantics; the UI gets an opaque `ClipClipboard`, not mutable model clips.
+- Paste stages a cloned project and commits it only after all placement/lock checks pass. New clip IDs and effect IDs are allocated. A copied link group gets a fresh group only when at least two of its members were copied; an orphaned copied member becomes unlinked. No OS clipboard or media-payload copying is involved.
+- `ClipOpError::{ClipboardEmpty, TimelineOutOfRange}` preserve unavailable-paste and exact-time overflow errors rather than misreporting them as another condition.
+
+## UI and validation
+- `ui/shortcuts.rs` is a keyboard-reference modal; top-bar action opens it. Context/menu controls retain their accessibility labels through the existing control layer.
+- App acceptance tests cover a Delete action vs keyboard equivalence, paste after its source deletion, text/modal shortcut isolation, and right-click selection of an unselected clip. Model tests cover fresh IDs/link remap and atomic paste on a locked destination.
+- Current verification: `cargo test --all-targets -q` = 552 passed; `cargo check --all-targets`, `cargo fmt --check`, and `git diff --check` clean.

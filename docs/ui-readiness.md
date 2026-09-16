@@ -1378,7 +1378,7 @@ Undo/Redo и файл проекта. Размеры панелей и проч�
 | 16 | Keyframes | Выполнен: типизированные clip-local дорожки transform/opacity/volume, один evaluator `Clip::evaluated_style_at`, inspector diamonds, timeline lanes и navigation; hold/linear, persisted undoable ключи и детерминированные split/trim/speed |
 | 17 | Панели текста, субтитров, эффектов, переходов | Add→Edit→Save→Open→Undo для текста и тестового эффекта; нет висячих переходов |
 | 18 | Экспорт и фоновые задачи | Выполнен: capability-driven export simulation без encoder-а, до-старта validation, immutable document snapshot, executor-confirmed cancel/error/retry, общий task row import/captions/export, relink missing media и command-owned Project settings |
-| 19 | Shortcuts, контекстные меню, маршрутизация ввода | Один action из кнопки и клавиатуры; текст в поле ввода не удаляет клипы |
+| 19 | Shortcuts, контекстные меню, маршрутизация ввода | Выполнен: application-owned editor-actions маршрутизирует transport/file/history/монтаж/clipboard/zoom без второго mutable-пути к документу; TextEdit и modal получают приоритет ввода, контекстное меню адресует клип по ID, Copy/Paste создаёт свежие IDs и независимые link-группы |
 | 20 | Виртуализация и нагрузка | Измерения UI-кадра до/после, зависимость работы от viewport, ограниченные кэши и очереди |
 | 21 | Финальная приёмка и контракт fastiplayer | Сквозной сценарий на синтетике; `docs/fastiplayer-ui-integration.md`; таблица ready/partial/blocked/simulated |
 
@@ -2570,3 +2570,13 @@ fastiplayer не собирался в этой задаче: таблица —
 | `src/ui/{left_library/actions,left_library/cards,left_library/creative,notices}.rs` | Offline media card получает relink action, а creative Auto captions становится задачей, а не мгновенным фиктивным результатом; сообщения объясняют relink failure/success. |
 | `src/editor/tests/mod.rs`, `src/export.rs`, `src/app/{auto_caption,creative_tests,export_tests}.rs`, `src/ui/export.rs` | Тесты проверяют relink+Undo, validation, snapshot, late events, cancel confirmation, mock success/error/no file, unsupported task, caption completion и живой modal route. |
 | `docs/ui-readiness.md` | Статус шага 18, приёмка §5.22, ограничения и этот file-change ledger. |
+
+## 28. Изменения шага 19 по файлам
+
+| Файл | Изменение |
+| --- | --- |
+| `src/app/editor_actions.rs`, `src/app/mod.rs`, `src/state/ui_state.rs` | Единый application-route для keyboard intents: transport, save/open, Undo/Redo, delete/split, Copy/Paste/Duplicate, Select All и timeline zoom. Маршрут проверяет доступность до исполнения; `TextEdit`, popup и modal не пропускают document shortcuts. |
+| `src/model/project/{clipboard,editing,mod}.rs`, `src/model/creative.rs` | Непрозрачный model clipboard копирует полный clip state, генерирует новые clip/effect IDs, remap-ит только внутренние link-группы и вставляет фрагмент атомарно. |
+| `src/editor/{command,controller,outcome}.rs`, `src/ui/notices.rs` | Typed `PasteClipFragment` идёт через обычные controller/history snapshots; свежие pasted IDs становятся selection, а пустой clipboard получает понятный отказ. |
+| `src/ui/{shortcuts,confirm,export,top_bar,preview}.rs`, `src/ui/timeline/{mod,clips,split}.rs` | Modal-таблица Shortcuts, Escape закрывает верхний modal, контекстное меню выбирает клип под правой кнопкой по ID, а split planner единый для tool-click, shortcut и меню; preview/timeline явно называют активную document-зону. |
+| `src/app/tests.rs`, `src/model/project/clipboard.rs`, `src/ui/timeline/split.rs` | Сквозные проверки общего Delete/Split-route, Copy→Delete→Paste, TextEdit/modal keyboard isolation, правого клика и atomic/remapped model paste. |

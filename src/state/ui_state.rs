@@ -13,6 +13,22 @@ use super::marker::MarkerState;
 use crate::model::time::Time;
 // Импортируем устойчивый идентификатор клипа.
 use crate::model::ids::ClipId;
+// Маршрутизатор document shortcuts хранит только последнюю активную область, не layout и не ввод.
+
+/// Зона, которая последней получила document-фокус указателем.
+///
+/// Состояние принадлежит UI, а не маршрутизатору: маршрутизатор лишь читает его, чтобы
+/// опасный shortcut не угадал объект в другой области окна.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EditorInputZone {
+    /// Нет активной рабочей зоны: монтажная клавиша не выбирает цель сама.
+    #[default]
+    None,
+    /// Таймлайн: selection, Delete, Split, Copy/Paste и zoom относятся к нему.
+    Timeline,
+    /// Preview: transport и покадровый шаг доступны без выбора клипа.
+    Preview,
+}
 
 // Корневое состояние интерфейса.
 #[derive(Debug, Clone, Default)]
@@ -35,6 +51,10 @@ pub struct UiState {
     pub project_name: String,
     // Последнее объяснение команды монтажа для видимого UI-отклика.
     pub last_notice: Option<String>,
+    // Последняя зона, в которой пользователь работал с документом указателем.
+    input_zone: EditorInputZone,
+    // Открыта ли справка горячих клавиш: это временное окно, не часть проекта.
+    shortcuts_open: bool,
 }
 
 // Реализация начального состояния для первого кадра.
@@ -43,6 +63,26 @@ impl UiState {
     pub fn set_project_name(&mut self, name: impl Into<String>) {
         // Сохраняем готовую строку имени проекта.
         self.project_name = name.into();
+    }
+
+    // Пометить рабочую зону после прямого действия указателем.
+    pub fn activate_input_zone(&mut self, zone: EditorInputZone) {
+        self.input_zone = zone;
+    }
+
+    // Отдать активную зону маршрутизатору клавиатуры без доступа к внутреннему полю.
+    pub const fn input_zone(&self) -> EditorInputZone {
+        self.input_zone
+    }
+
+    // Открыть или закрыть справку shortcut-ов через явный API состояния окна.
+    pub fn set_shortcuts_open(&mut self, open: bool) {
+        self.shortcuts_open = open;
+    }
+
+    // Проверить, перекрывает ли справка документный ввод.
+    pub const fn shortcuts_open(&self) -> bool {
+        self.shortcuts_open
     }
 
     // Создать состояние и задать имя проекта данным заголовком.

@@ -66,6 +66,10 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::TrackNotFound => "The track no longer exists.",
         // Идентификатор клипа устарел после изменения проекта.
         ClipOpError::ClipNotFound => "The selected clip no longer exists.",
+        // Без скопированного фрагмента вставка не имеет цели.
+        ClipOpError::ClipboardEmpty => "Copy one or more clips before pasting.",
+        // Точное время не может представить позицию вставки.
+        ClipOpError::TimelineOutOfRange => "The pasted clips do not fit on the timeline.",
         // Пользователь пытается менять явно заблокированную дорожку.
         ClipOpError::TrackLocked => "Unlock the track before editing it.",
         // Клип ссылается на источник, которого нет в документе.

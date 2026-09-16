@@ -367,6 +367,12 @@ fn apply_one(
             .split_clip(clip, at)
             .map(|right| DocumentChange::ClipSplit { left: clip, right })
             .map_err(CommandError::Clip),
+        // Вставка clipboard остаётся одной документной командой: Project выдаёт IDs и делает
+        // проверку всех дорожек атомарно, поэтому history никогда не увидит половину вставки.
+        EditorCommand::PasteClipFragment { fragment, at } => document
+            .paste_clip_fragment(&fragment, at)
+            .map(|clips| DocumentChange::ClipsPasted { clips })
+            .map_err(CommandError::Clip),
         // Переезд клипа: описание называет клип и дорожку, на которой он оказался.
         EditorCommand::MoveClip {
             clip,

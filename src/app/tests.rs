@@ -10,6 +10,8 @@ use crate::model::fixtures::{Fixture, FixtureId};
 // Импортируем точное время: по тикам проверяется шаг именно 30000/1001.
 use crate::model::time::Time;
 // Импортируем единое действие транспорта: app применяет его как настоящая preview-панель.
+use super::editor_actions::EditorActionRequest;
+use crate::state::EditorInputZone;
 use crate::state::player::TransportAction;
 // Импортируем egui-типы, нужные headless-кадру и проверке клика.
 use eframe::egui::{
@@ -1095,6 +1097,147 @@ fn numeric_field_escape_keeps_the_previous_value() {
     assert_eq!(clip_position(&app.controller, video_clip), position_before);
     // История тоже пуста: отменять нечего.
     assert!(!app.controller.can_undo());
+}
+
+// Проверяем, что Delete с клавиатуры проходит тот же application route, что и действие редактора.
+#[test]
+fn delete_shortcut_matches_the_shared_editor_action_route() {
+    let mut routed = EditorApp::for_tests(AppConfig::default());
+    let mut shortcut = EditorApp::for_tests(AppConfig::default());
+    let clip = routed.document().tracks()[2].clips()[0].id();
+    routed.state.select_clip(clip);
+    shortcut.state.select_clip(clip);
+
+    let direct_context = Context::default();
+    routed.invoke_editor_action(EditorActionRequest::DeletePrimaryClip, &direct_context);
+
+    shortcut
+        .state
+        .activate_input_zone(EditorInputZone::Timeline);
+    let shortcut_context = Context::default();
+    let _ = run_frame(
+        &shortcut_context,
+        &mut shortcut,
+        key_press(Key::Delete),
+        0.0,
+    );
+
+    assert_eq!(shortcut.document(), routed.document());
+    assert!(shortcut.document().clip(clip).is_none());
+}
+
+// Проверяем путь Ctrl+B целиком: shortcut и вызов editor-action получают одинаковый linked plan.
+#[test]
+fn split_shortcut_matches_the_shared_editor_action_route() {
+    let mut routed = EditorApp::for_tests(AppConfig::default());
+    let mut shortcut = EditorApp::for_tests(AppConfig::default());
+    let clip = routed.document().tracks()[2].clips()[0].id();
+    let clips_before = routed.document().clip_count();
+    let split_at = Time::try_from_secs_f64(2.0).expect("время разреза представимо");
+    routed.state.select_clip(clip);
+    shortcut.state.select_clip(clip);
+    routed.state.player.playhead = split_at;
+    shortcut.state.player.playhead = split_at;
+
+    let direct_context = Context::default();
+    routed.invoke_editor_action(EditorActionRequest::SplitPrimaryClip, &direct_context);
+
+    shortcut
+        .state
+        .activate_input_zone(EditorInputZone::Timeline);
+    let shortcut_context = Context::default();
+    let _ = run_frame(
+        &shortcut_context,
+        &mut shortcut,
+        vec![Event::Key {
+            key: Key::B,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::CTRL,
+        }],
+        0.0,
+    );
+
+    assert_eq!(shortcut.document(), routed.document());
+    assert_eq!(shortcut.document().clip_count(), clips_before + 1);
+}
+
+// Проверяем полный Copy → Delete → Paste: clipboard не держит ссылку на удалённый исходный ID.
+#[test]
+fn paste_keeps_a_model_fragment_after_the_source_clip_was_deleted() {
+    let mut app = EditorApp::for_tests(AppConfig::default());
+    let clip = app.document().tracks()[2].clips()[0].id();
+    let count_before = app.document().clip_count();
+    app.state.select_clip(clip);
+    let context = Context::default();
+
+    app.invoke_editor_action(EditorActionRequest::CopySelection, &context);
+    app.state.player.playhead = app.document().clip(clip).unwrap().end();
+    app.invoke_editor_action(EditorActionRequest::DeletePrimaryClip, &context);
+    app.invoke_editor_action(EditorActionRequest::PasteAtPlayhead, &context);
+
+    assert_eq!(app.document().clip_count(), count_before);
+    assert!(app.document().clip(clip).is_none());
+    assert!(app.controller.can_undo());
+}
+
+// Проверяем, что text focus удерживает Delete, а modal удерживает Space и закрывается Escape.
+#[test]
+fn text_input_and_modal_block_document_shortcuts() {
+    let mut app = EditorApp::for_tests(AppConfig::default());
+    let clip = app.document().tracks()[2].clips()[0].id();
+    app.state.select_clip(clip);
+    let context = Context::default();
+    let first = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
+    let position_x = number_field_centers(&first.shapes, &app.config)[1];
+    open_number_field(&context, &mut app, position_x, 0.1);
+    let _ = run_frame(&context, &mut app, key_press(Key::Delete), 0.2);
+    assert!(app.document().clip(clip).is_some());
+
+    app.state.activate_input_zone(EditorInputZone::Preview);
+    app.state.set_shortcuts_open(true);
+    let _ = run_frame(&context, &mut app, key_press(Key::Space), 0.3);
+    assert!(!app.state.player.is_playing);
+    let _ = run_frame(&context, &mut app, key_press(Key::Escape), 0.4);
+    assert!(!app.state.shortcuts_open());
+}
+
+// Правый клик по невыбранному клипу обязан адресовать меню его ID, а не прежнему selection.
+#[test]
+fn context_click_selects_the_clip_under_the_pointer() {
+    let mut app = EditorApp::for_tests(AppConfig::default());
+    let target = app.document().tracks()[2].clips()[0].id();
+    let other = app.document().tracks()[3].clips()[0].id();
+    app.state.select_clip(other);
+    let context = Context::default();
+    let first = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
+    let point = clip_chip_center(&first.shapes, app.config.theme.clip_video)
+        .expect("плашка video clip нарисована");
+    let right_press = vec![
+        Event::PointerMoved(point),
+        Event::PointerButton {
+            pos: point,
+            button: PointerButton::Secondary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        },
+    ];
+    let _ = run_frame(&context, &mut app, right_press, 0.1);
+    let right_release = vec![
+        Event::PointerMoved(point),
+        Event::PointerButton {
+            pos: point,
+            button: PointerButton::Secondary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        },
+    ];
+    let _ = run_frame(&context, &mut app, right_release, 0.2);
+
+    assert_eq!(app.state.primary_clip(), Some(target));
+    assert!(app.document().clip(target).is_some());
+    assert!(app.document().clip(other).is_some());
 }
 
 // Проверяем, что недописанное число и повтор значения не меняют документ.

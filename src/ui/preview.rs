@@ -110,6 +110,10 @@ pub fn show(
 ) -> Vec<PreviewAction> {
     // Собираем все намерения за один UI-кадр.
     let mut actions = Vec::new();
+    // Клик по preview делает transport активной зоной для Space и покадрового шага.
+    if ui.rect_contains_pointer(ui.max_rect()) && ui.input(|input| input.pointer.any_pressed()) {
+        state.activate_input_zone(crate::state::EditorInputZone::Preview);
+    }
     // Заголовок Player и меню параметров preview.
     ui.horizontal(|row| {
         // Отделяем заголовок от края панели.

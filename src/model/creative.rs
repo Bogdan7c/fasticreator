@@ -6,7 +6,7 @@
 //! границей: документ хранит намерение редактора, а capability provider честно сообщает UI,
 //! может ли он показать лишь синтетический preview или вообще ничего не может выполнить.
 
-use crate::model::ids::{ClipId, EffectId, TransitionId};
+use crate::model::ids::{ClipId, EffectId, IdAllocator, TransitionId};
 use crate::model::time::Time;
 
 /// Минимальное выравнивание текста внутри его области.
@@ -332,6 +332,21 @@ impl EffectStack {
 
     pub(crate) fn from_instances(instances: Vec<EffectInstance>) -> Self {
         Self { instances }
+    }
+
+    /// Создаёт независимую копию эффектов для вставленного клипа.
+    ///
+    /// ID instance-ов адресуют конкретный стек клипа. Их нельзя переносить вместе с копией,
+    /// иначе команда редактирования эффекта могла бы обратиться сразу к двум разным клипам.
+    pub(crate) fn with_fresh_ids(&self, ids: &mut IdAllocator) -> Self {
+        Self::from_instances(
+            self.instances
+                .iter()
+                .map(|instance| {
+                    EffectInstance::restored(ids.effect(), instance.kind.clone(), instance.enabled)
+                })
+                .collect(),
+        )
     }
 }
 
