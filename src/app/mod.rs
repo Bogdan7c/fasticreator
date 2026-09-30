@@ -1606,6 +1606,9 @@ mod library_tests;
 // Сквозные creative-panel clicks: catalog → app action → controller document.
 #[cfg(test)]
 mod creative_tests;
+// Финальная приёмка пользовательского маршрута и отказов в настоящем UI-кадре.
+#[cfg(test)]
+mod acceptance_tests;
 // Сквозная export приёмка: шапка, modal, immutable snapshot и terminal media event.
 #[cfg(test)]
 mod export_tests;

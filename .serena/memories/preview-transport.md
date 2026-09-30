@@ -20,3 +20,8 @@
 
 - `cargo test --all-targets`, `cargo check --all-targets`, `cargo fmt --check` — шаг 13: 482 tests, check/fmt clean. `app::preview_transport_tests` отдельно запускает реальный UI-frame для playback через split, `Loading`/`Seeking`, `Failed`/`Offline` и `NoFrame` с удержанием последней texture в gap.
 - Нативный smoke: `cargo run -- --fixture clips-with-gaps` и `cargo run -- --fixture fractional-fps` запущены под X11; mock-only, поэтому это не визуальная проверка настоящего декодера.
+
+
+## Шаг 21: финальная регрессия
+
+`app::preview::sync_preview` перед submit сверяет каноническую active composition с `SaveFlow::unresolved_sources`. Missing visual source при Open даёт Offline, `PreviewPipeline::clear` снимает право pending response менять поверхность; gap/неактивный source не блокируется. Отсутствующий legacy path не признаётся offline сам по себе. UI transport в `ui/preview.rs` теперь existing `bar_with_pinned_right`: Fit/aspect pinned, остальное horizontal scroll; height ограничена available_height с нижним gap для timeline resize. `src/app/acceptance_tests/failures.rs` проверяет offline→gap→offline, rapid ruler seeks с late responses и wheel→Play→presentation на логических 800×426,67. Доказательства/ограничения и integration contract: `mem:final-ui-acceptance`.

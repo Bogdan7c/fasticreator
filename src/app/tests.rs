@@ -300,7 +300,7 @@ fn collect_knobs(shape: &Shape, config: &AppConfig, out: &mut Vec<Pos2>) {
 }
 
 // Рекурсивно собираем текст фигур кадра: панели вкладывают фигуры списком.
-fn collect_text(shape: &Shape, out: &mut Vec<String>) {
+pub(super) fn collect_text(shape: &Shape, out: &mut Vec<String>) {
     // Разбираем фигуру по видам, которые несут текст.
     match shape {
         // Текстовая фигура отдаёт нарисованную строку.

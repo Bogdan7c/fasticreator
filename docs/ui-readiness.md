@@ -3,7 +3,7 @@
 Документ ведёт шаг за шагом по плану `opencut_ui_preparation_prompts.md` (21 задача).
 Он фиксирует завершённый шаг, текущие границы модулей, фактические результаты проверок и открытые ограничения.
 
-Дата последнего обновления: 2026-09-15.
+Дата последнего обновления: 2026-09-30.
 Ревизия на момент записи: `f590a4f` плюс незакоммиченное рабочее дерево шагов 16–18.
 
 Окружение проверок:
@@ -47,8 +47,9 @@
 | Шаг 16 «Минимальная система keyframes» | Завершён: `ClipKeyframes` хранит независимые clip-local typed tracks `PositionX/Y`, `Scale`, `Rotation`, `Opacity`, `Volume`; `Clip::evaluated_style_at` — единственный hold/linear evaluator для inspector, canvas и preview snapshot. Inspector даёт outline/filled/current diamond и create/update/delete, timeline — раскрываемые lanes, selection, move и previous/next; split/trim/speed имеют детерминированную политику (разделы 5.20, 25) |
 | Шаг 17 «Панели текста, субтитров, эффектов и переходов» | Завершён: восемь отдельных provider-каталогов, типизированные текстовые presentation, effect/filter stacks и boundary-переходы; все изменения проходят controller/history/file, а synthetic/unavailable renderer-state показан явно (разделы 5.21, 26) |
 | Шаг 18 «Экспорт, фоновые задачи и системные диалоги» | Завершён: capability-driven export simulation без encoder-а, immutable snapshot проекта и ревизии, подтверждаемая executor-ом отмена, единый task surface import/captions/export, relink missing media и document-owned Project settings (разделы 5.22, 27) |
+| Шаг 21 «Финальная приёмка и контракт передачи fastiplayer» | Синтетический сквозной маршрут принят; 587 tests pass, два дефекта UI исправлены. Итоговая ready/partial/blocked/simulated таблица и native размеры/масштабы: `docs/ui-final-acceptance.md`; контракт: `docs/fastiplayer-ui-integration.md`. Получены интернет-референсы CapCut Desktop 9.2.0 для пустого экрана и About; строгий визуальный паритет, реальный GPU/zero-copy, decoder, encoder и полный compositing не заявляются. Полная нагрузочная приёмка шага 20 остаётся отдельной. |
 | Следующий шаг | 19 — определяется следующей задачей |
-| Сборка | После исправлений ревью шага 20: `cargo check --all-targets` — без предупреждений; `cargo test --all-targets` — 581 тест проходит; `cargo fmt --check` — без отклонений. `cargo clippy --all-targets` показывает только прежний warning в `state/ui_state.rs:93` (§29) |
+| Сборка | После шага 21: `cargo check --all-targets` — без предупреждений; `cargo test --all-targets` — 587 тестов проходит; `cargo fmt --check` и `git diff --check` — без отклонений. `cargo clippy --all-targets` показывает только прежний warning в `state/ui_state.rs:93` (§29, `docs/ui-final-acceptance.md`) |
 | Приложение | Нативный smoke: `timeout 8s cargo run -- --fixture clips-with-gaps` запустил окно с этой сборкой и был намеренно остановлен через 8 s. Provider пока только mock, поэтому реальный decode/composite не проверен |
 | Документ проекта | Один владелец: `editor::EditorController`; интерфейс получает `document()` только на чтение и отправляет `EditorAction` |
 | История правок | `editor::history::History`: снимки состояний документа, курсор Undo/Redo, граница 64 записи |

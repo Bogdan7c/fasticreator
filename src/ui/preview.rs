@@ -226,187 +226,199 @@ pub fn show(
     );
     actions.extend(canvas_actions.into_iter().map(PreviewAction::Editor));
     // Полоса транспорта использует requested time из PlayerState, а не shown_at текстуры.
-    ui.horizontal(|transport| {
-        // Расстояния между контролами задаются одной строкой.
-        transport.spacing_mut().item_spacing.x = 6.0;
-        // Отступаем от левого края.
-        transport.add_space(10.0);
-        // Таймкод показывает единственный авторитетный requested playhead.
-        transport.colored_label(
-            config.theme.accent,
-            format_timecode(state.player.playhead, settings.frame_rate()),
-        );
-        // Поле позволяет перейти к точному кадру частоты проекта.
-        if let Some(action) = timecode_input(transport, state, settings.frame_rate(), config) {
-            // Разбор успешен: приложение применит seek через общий транспорт.
-            actions.push(PreviewAction::Transport(action));
-        }
-        // Длительность — граница проекта, не отдельные часы preview.
-        transport.colored_label(
-            config.theme.text_secondary,
-            format_timecode(duration, settings.frame_rate()),
-        );
-        // Переключатель звука меняет session monitoring, а не громкость стиля выделенного клипа.
-        if icon_button(
-            transport,
-            22.0,
-            IconKind::Volume,
-            config.theme.text_secondary,
-            if state.player.monitor_audio {
-                Selection::Selected
-            } else {
-                Selection::Normal
-            },
-            "Monitor preview audio",
-            config,
-        )
-        .clicked()
-        {
-            // Владелец транспорта отправит отдельную команду provider.
-            actions.push(PreviewAction::Transport(
-                TransportAction::ToggleAudioMonitoring,
-            ));
-        }
-        // Переход к началу последовательности.
-        if icon_button(
-            transport,
-            22.0,
-            IconKind::JumpStart,
-            config.theme.text_secondary,
-            Selection::Normal,
-            "Go to beginning",
-            config,
-        )
-        .clicked()
-        {
-            // Начало обрабатывается PlayerState с ограничением проекта.
-            actions.push(PreviewAction::Transport(TransportAction::GoToStart));
-        }
-        // Покадровый шаг назад опирается на частоту проекта в PlayerState.
-        if icon_button(
-            transport,
-            22.0,
-            IconKind::StepBack,
-            config.theme.text_secondary,
-            Selection::Normal,
-            "Previous frame",
-            config,
-        )
-        .clicked()
-        {
-            // Передаём намерение, а не жёстко зашитую длительность 1/30.
-            actions.push(PreviewAction::Transport(TransportAction::StepFrames(-1)));
-        }
-        // Play и pause — две формы одной команды транспорта.
-        let play_kind = if state.player.is_playing {
-            IconKind::Pause
-        } else {
-            IconKind::Play
-        };
-        // Кнопка меняет состояние только после возврата действия владельцу приложения.
-        if icon_button(
-            transport,
-            24.0,
-            play_kind,
-            config.theme.text_primary,
-            Selection::Normal,
-            "Play / pause",
-            config,
-        )
-        .clicked()
-        {
-            // Используем один вариант действия для play и pause.
-            actions.push(PreviewAction::Transport(TransportAction::TogglePlayback));
-        }
-        // Покадровый шаг вперёд.
-        if icon_button(
-            transport,
-            22.0,
-            IconKind::StepForward,
-            config.theme.text_secondary,
-            Selection::Normal,
-            "Next frame",
-            config,
-        )
-        .clicked()
-        {
-            // Передаём точное намерение владельцу playhead.
-            actions.push(PreviewAction::Transport(TransportAction::StepFrames(1)));
-        }
-        // Переход к концу последовательности.
-        if icon_button(
-            transport,
-            22.0,
-            IconKind::JumpEnd,
-            config.theme.text_secondary,
-            Selection::Normal,
-            "Go to end",
-            config,
-        )
-        .clicked()
-        {
-            // Конец ограничивается длиной проекта в PlayerState.
-            actions.push(PreviewAction::Transport(TransportAction::GoToEnd));
-        }
-        // Правые controls не зависят от текущего selection.
-        transport.with_layout(Layout::right_to_left(Align::Center), |right| {
-            // Компактные расстояния не разрывают transport на узком окне.
-            right.spacing_mut().item_spacing.x = 6.0;
-            // Отступаем от правого края.
-            right.add_space(8.0);
-            // Fit возвращает viewport к 100 %, не меняя transform клипа.
-            if icon_button(
-                right,
-                22.0,
-                IconKind::FitFrame,
+    // На узком viewport/DPI строка сохраняет каждый control: переполнение прокручивается,
+    // а не обрезает Play и шаги по кадрам за границей панели. Владельцы действий прежние.
+    // Оставляем нижний layout-gap: hover полосы не должен перехватывать resize-кромку timeline.
+    let transport_height =
+        (ui.available_height().min(TRANSPORT_HEIGHT) - ui.spacing().item_spacing.y).max(0.0);
+    crate::widgets::overflow::bar_with_pinned_right(
+        ui,
+        "preview_transport",
+        Vec2::new(available.x, transport_height),
+        // Начальная ширина двух иконок, промежутков и подписи aspect; далее измеряет bar.
+        96.0,
+        |transport, pinned| {
+            // Расстояния между контролами задаются одной строкой.
+            transport.spacing_mut().item_spacing.x = 6.0;
+            // Отступаем от левого края.
+            transport.add_space(10.0);
+            // Таймкод показывает единственный авторитетный requested playhead.
+            transport.colored_label(
+                config.theme.accent,
+                format_timecode(state.player.playhead, settings.frame_rate()),
+            );
+            // Поле позволяет перейти к точному кадру частоты проекта.
+            if let Some(action) = timecode_input(transport, state, settings.frame_rate(), config) {
+                // Разбор успешен: приложение применит seek через общий транспорт.
+                actions.push(PreviewAction::Transport(action));
+            }
+            // Длительность — граница проекта, не отдельные часы preview.
+            transport.colored_label(
                 config.theme.text_secondary,
-                Selection::Normal,
-                "Fit to view",
+                format_timecode(duration, settings.frame_rate()),
+            );
+            // Переключатель звука меняет session monitoring, а не громкость стиля выделенного клипа.
+            if icon_button(
+                transport,
+                22.0,
+                IconKind::Volume,
+                config.theme.text_secondary,
+                if state.player.monitor_audio {
+                    Selection::Selected
+                } else {
+                    Selection::Normal
+                },
+                "Monitor preview audio",
                 config,
             )
             .clicked()
             {
-                // Сброс viewport проходит через того же владельца PlayerState.
-                actions.push(PreviewAction::Transport(TransportAction::FitToView));
+                // Владелец транспорта отправит отдельную команду provider.
+                actions.push(PreviewAction::Transport(
+                    TransportAction::ToggleAudioMonitoring,
+                ));
             }
-            // Кнопка показывает настоящее соотношение и открывает сохраняемые пресеты проекта.
-            let aspect_response = icon_button(
-                right,
+            // Переход к началу последовательности.
+            if icon_button(
+                transport,
                 22.0,
-                IconKind::Aspect,
+                IconKind::JumpStart,
                 config.theme.text_secondary,
                 Selection::Normal,
-                "Project frame aspect",
+                "Go to beginning",
                 config,
-            );
-            // Меню aspect меняет document setting, поэтому provider получит новую геометрию.
-            Popup::menu(&aspect_response).show(|menu| {
-                // Используем общее оформление меню.
-                menu_frame(config).show(menu, |menu| {
-                    // Каждый пресет имеет видимую пропорцию и настоящие размеры.
-                    for preset in FrameAspectPreset::ALL {
-                        // Отметка сверяет размер проекта, не локальную подпись UI.
-                        if menu_marked_row(
-                            menu,
-                            preset.label(),
-                            settings.frame_size() == preset.frame_size(),
-                            config,
-                        )
-                        .clicked()
-                        {
-                            // Владелец документа заменит только размер кадра.
-                            actions.push(PreviewAction::SetFrameAspect(preset));
-                        }
-                    }
-                });
-            });
-            // Видимая подпись всегда читается из настроек проекта.
-            right.colored_label(
+            )
+            .clicked()
+            {
+                // Начало обрабатывается PlayerState с ограничением проекта.
+                actions.push(PreviewAction::Transport(TransportAction::GoToStart));
+            }
+            // Покадровый шаг назад опирается на частоту проекта в PlayerState.
+            if icon_button(
+                transport,
+                22.0,
+                IconKind::StepBack,
                 config.theme.text_secondary,
-                settings.frame_size().aspect_label(),
-            );
-        });
-    });
+                Selection::Normal,
+                "Previous frame",
+                config,
+            )
+            .clicked()
+            {
+                // Передаём намерение, а не жёстко зашитую длительность 1/30.
+                actions.push(PreviewAction::Transport(TransportAction::StepFrames(-1)));
+            }
+            // Play и pause — две формы одной команды транспорта.
+            let play_kind = if state.player.is_playing {
+                IconKind::Pause
+            } else {
+                IconKind::Play
+            };
+            // Кнопка меняет состояние только после возврата действия владельцу приложения.
+            if icon_button(
+                transport,
+                24.0,
+                play_kind,
+                config.theme.text_primary,
+                Selection::Normal,
+                "Play / pause",
+                config,
+            )
+            .clicked()
+            {
+                // Используем один вариант действия для play и pause.
+                actions.push(PreviewAction::Transport(TransportAction::TogglePlayback));
+            }
+            // Покадровый шаг вперёд.
+            if icon_button(
+                transport,
+                22.0,
+                IconKind::StepForward,
+                config.theme.text_secondary,
+                Selection::Normal,
+                "Next frame",
+                config,
+            )
+            .clicked()
+            {
+                // Передаём точное намерение владельцу playhead.
+                actions.push(PreviewAction::Transport(TransportAction::StepFrames(1)));
+            }
+            // Переход к концу последовательности.
+            if icon_button(
+                transport,
+                22.0,
+                IconKind::JumpEnd,
+                config.theme.text_secondary,
+                Selection::Normal,
+                "Go to end",
+                config,
+            )
+            .clicked()
+            {
+                // Конец ограничивается длиной проекта в PlayerState.
+                actions.push(PreviewAction::Transport(TransportAction::GoToEnd));
+            }
+            // Правые controls не зависят от текущего selection.
+            pinned.with_layout(Layout::right_to_left(Align::Center), |right| {
+                // Компактные расстояния не разрывают transport на узком окне.
+                right.spacing_mut().item_spacing.x = 6.0;
+                // Отступаем от правого края.
+                right.add_space(8.0);
+                // Fit возвращает viewport к 100 %, не меняя transform клипа.
+                if icon_button(
+                    right,
+                    22.0,
+                    IconKind::FitFrame,
+                    config.theme.text_secondary,
+                    Selection::Normal,
+                    "Fit to view",
+                    config,
+                )
+                .clicked()
+                {
+                    // Сброс viewport проходит через того же владельца PlayerState.
+                    actions.push(PreviewAction::Transport(TransportAction::FitToView));
+                }
+                // Кнопка показывает настоящее соотношение и открывает сохраняемые пресеты проекта.
+                let aspect_response = icon_button(
+                    right,
+                    22.0,
+                    IconKind::Aspect,
+                    config.theme.text_secondary,
+                    Selection::Normal,
+                    "Project frame aspect",
+                    config,
+                );
+                // Меню aspect меняет document setting, поэтому provider получит новую геометрию.
+                Popup::menu(&aspect_response).show(|menu| {
+                    // Используем общее оформление меню.
+                    menu_frame(config).show(menu, |menu| {
+                        // Каждый пресет имеет видимую пропорцию и настоящие размеры.
+                        for preset in FrameAspectPreset::ALL {
+                            // Отметка сверяет размер проекта, не локальную подпись UI.
+                            if menu_marked_row(
+                                menu,
+                                preset.label(),
+                                settings.frame_size() == preset.frame_size(),
+                                config,
+                            )
+                            .clicked()
+                            {
+                                // Владелец документа заменит только размер кадра.
+                                actions.push(PreviewAction::SetFrameAspect(preset));
+                            }
+                        }
+                    });
+                });
+                // Видимая подпись всегда читается из настроек проекта.
+                right.colored_label(
+                    config.theme.text_secondary,
+                    settings.frame_size().aspect_label(),
+                );
+            });
+        },
+    );
     // Отдаём действия после полной отрисовки: виджет не имеет доступа к app/media.
     actions
 }

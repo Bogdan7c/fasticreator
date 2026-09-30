@@ -410,6 +410,24 @@ impl EditorApp {
         let has_presented_frame = self.frames.current().is_some();
         // Документ читается только на время синхронной сборки owned composition.
         let document = self.controller.document();
+        // Файл мог отсутствовать уже при Open. Статус библиотеки и preview обязаны
+        // согласоваться до submit: иначе mock рисовал бы «готовый» кадр offline-источника.
+        // Проверяем каноническую композицию, поэтому скрытый/неактивный источник не мешает
+        // остальным кадрам. Ошибку композиции ниже обработает сам pipeline как Failed.
+        let unresolved = self.save.unresolved_sources();
+        if !unresolved.is_empty()
+            && preview_composition(document, self.state.player.playhead).is_ok_and(|composition| {
+                composition.layers().iter().any(|layer| {
+                    matches!(layer.content(), PreviewContent::Media(source) if unresolved.contains(&source.media()))
+                })
+            })
+        {
+            // Снимаем право позднего ответа менять поверхность; последний кадр может остаться
+            // только под явной меткой Offline. Relink меняет document revision и разрешит retry.
+            self.preview.clear();
+            self.state.player.mark_preview_offline();
+            return;
+        }
         // Pipeline строит snapshot, подаёт его service и запоминает ровно последний RequestId.
         self.preview.sync(
             &mut self.media,

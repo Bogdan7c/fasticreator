@@ -1,0 +1,17 @@
+# Финальная приёмка UI и передача fastiplayer (шаг 21, 2026-09-30)
+
+Контракт: `docs/fastiplayer-ui-integration.md`; evidence/status table: `docs/ui-final-acceptance.md`; план обновлён в `docs/ui-readiness.md`. Синтетический New→Import→Drop→Move/Trim/Split→Inspector/Keyframes→реальный Save/Open→Undo/Redo→mock preview mesh→export simulation принят. Это не закрывает полную нагрузочную приёмку шага 20 и не доказывает CapCut/GPU/media parity.
+
+Tests: `src/app/acceptance_tests.rs` (общий маршрут, настоящий Cancel export control); child `src/app/acceptance_tests/failures.rs` (broken JSON + настоящий atomic write failure, offline Open, rapid ruler seek с provider, игнорирующим cancel и возвращающим old frames после latest, narrow transport wheel→Play→presentation). Interaction helper сохраняет Context и монотонные часы; FilePicker fake, AtomicProjectWriter real; label Import имеет два места, action выбирается справа, source drag берётся из thumbnail rect, не из подписи. После изменения history availability кадрам нужно settle перед очередным кликом. `tests::collect_text` теперь pub(super) для общего painted-label assertions.
+
+Root fixes:
+- `ui/preview.rs` transport использует existing `bar_with_pinned_right`; Fit/aspect pinned, requested time/input/play/steps доступны через horizontal scrolling. Высота строки ограничена available_height с нижним spacing-gap, чтобы hover не перехватывал resize-кромку timeline. Regression `narrow_high_scale_transport_scrolls_to_play_and_presents_playback` и existing timeline resize test проходят.
+- `app/preview.rs::sync_preview` сверяет canonical active composition с `SaveFlow::unresolved_sources` перед submit. Missing active visual source даёт Offline, pipeline.clear снимает pending acceptance; gap/inactive source не блокируется. Last old texture может оставаться только под Offline label. Эта проверка касается missing sources при Open; исчезновение после Open должен обрабатывать real provider.
+
+Существующие границы сохранены: document/controller единственный mutable owner; no new provider API. CPU FrameImage→egui texture путь проверен, GPU leases/fences/zero-copy отсутствуют. PreviewComposition не передаёт полный effect/transition/crop/ScaleY/text presentation graph. ExportSnapshot остаётся в ExportQueue; MediaProvider LongTask получает только units. Для production encoder нужен отдельный typed snapshot/artifact boundary, включение capability simulation как production запрещено.
+
+Проверки: 587 cargo tests pass (581 baseline + 6 interaction), check/fmt/build/diff clean. Нативные PNG в `docs/acceptance/`: empty1360×780100%, demo1200×640150%, vertical1366×768125%, demo1920×1080100%. Масштабы — UI zoom на текущем KDE/Wayland мониторе, не смена системного DPI. Нет native automated clicks/OS dialog validation или automated golden pixel regression.
+
+Интернет-референсы: `docs/references/capcut-9.2.0/` содержит исходные blank-editor.webp и about.webp с SHA256/provenance README. Independent capcutguide.com source заявляет English macOS Desktop9.2.0,2026-08-14; About показывает v9.2.0. Empty editor screenshot cropped893×423, window/DPI неизвестны. Качественное сравнение зафиксировало отличия; визуальный паритет не заявлять. Нужен ручной проход фиксированного build со всеми состояниями.
+
+Связанные memories: `mem:core`, `mem:preview-transport`, `mem:media-services`, `mem:export-background-tasks`, `mem:suggested_commands`.

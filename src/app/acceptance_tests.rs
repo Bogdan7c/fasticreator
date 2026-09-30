@@ -1,0 +1,336 @@
+//! Финальная приёмка: последовательные действия пользователя в настоящем egui-кадре.
+//! Подменяется только выбор файлов и медиаработа; сохранение пишет реальный JSON.
+
+use std::{path::PathBuf, time::Duration};
+
+use eframe::egui::{
+    Context, Event, FullOutput, Key, Modifiers, MouseWheelUnit, Pos2, TouchPhase, Vec2,
+};
+
+use super::tests::{
+    clip_chip_rects, collect_text, key_press, pointer_events, raw_input, run_frame_output,
+    text_center, text_centers, toolbar_button_center,
+};
+use super::{EditorApp, picker::FilePicker, save_flow::SaveFlow};
+use crate::config::AppConfig;
+use crate::editor::SaveState;
+use crate::export::ExportPhase;
+use crate::media::capability::MediaFeature;
+use crate::media::{MediaService, MockMediaProvider, MockScenario};
+use crate::project_file::{AtomicProjectWriter, load_document};
+use crate::test_support::TempDir;
+
+mod failures;
+
+struct AcceptancePicker {
+    project: PathBuf,
+    source: PathBuf,
+}
+
+impl FilePicker for AcceptancePicker {
+    fn pick_project_to_open(&self) -> Option<PathBuf> {
+        Some(self.project.clone())
+    }
+    fn pick_project_to_save(&self, _suggested_name: &str) -> Option<PathBuf> {
+        Some(self.project.clone())
+    }
+    fn pick_media_files(&self) -> Vec<PathBuf> {
+        vec![self.source.clone()]
+    }
+}
+
+/// Один контекст и монотонные часы на весь сценарий: egui сохраняет focus/drag между кадрами.
+struct Interaction {
+    context: Context,
+    seconds: f64,
+}
+
+impl Interaction {
+    fn new() -> Self {
+        Self {
+            context: Context::default(),
+            seconds: 0.0,
+        }
+    }
+
+    fn frame(&mut self, app: &mut EditorApp, events: Vec<Event>) -> FullOutput {
+        self.seconds += 0.05;
+        run_frame_output(&self.context, app, raw_input(events, self.seconds))
+    }
+
+    fn settle(&mut self, app: &mut EditorApp) -> FullOutput {
+        self.frame(app, Vec::new());
+        self.frame(app, Vec::new())
+    }
+
+    fn click(&mut self, app: &mut EditorApp, point: Pos2) {
+        self.frame(app, pointer_events(point, true));
+        self.frame(app, pointer_events(point, false));
+    }
+
+    fn label(&mut self, app: &mut EditorApp, label: &str) {
+        let output = self.settle(app);
+        let point = text_center(&output.shapes, label)
+            .unwrap_or_else(|| panic!("label absent: {label}; {:?}", labels(&output)));
+        self.click(app, point);
+    }
+
+    fn menu(&mut self, app: &mut EditorApp, label: &str) {
+        self.label(app, "File");
+        self.label(app, label);
+    }
+
+    fn drag(&mut self, app: &mut EditorApp, from: Pos2, to: Pos2) {
+        self.frame(app, pointer_events(from, true));
+        for step in 1..=4 {
+            self.frame(
+                app,
+                vec![Event::PointerMoved(from.lerp(to, step as f32 / 4.0))],
+            );
+        }
+        self.frame(app, pointer_events(to, false));
+    }
+
+    fn chip(&mut self, app: &mut EditorApp) -> eframe::egui::Rect {
+        let output = self.settle(app);
+        clip_chip_rects(&output.shapes, app.config.theme.clip_video)
+            .into_iter()
+            .max_by(|a, b| a.width().total_cmp(&b.width()))
+            .expect("video chip must be painted")
+    }
+
+    fn wait_saved(&mut self, app: &mut EditorApp) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while app.controller.save_state() == SaveState::Saving
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(1));
+            self.frame(app, Vec::new());
+        }
+        assert_eq!(app.controller.save_state(), SaveState::Saved);
+    }
+}
+
+fn labels(output: &FullOutput) -> Vec<String> {
+    let mut result = Vec::new();
+    for clipped in &output.shapes {
+        collect_text(&clipped.shape, &mut result);
+    }
+    result
+}
+
+#[test]
+fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
+    let directory = TempDir::new("final-ui-route");
+    let source = directory.file("acceptance.mp4");
+    // Файл существует для проверки offline при Open; mock не выдаётся за разбор этих байтов.
+    std::fs::write(&source, b"synthetic source").unwrap();
+    let project_path = directory.file("acceptance.ocut");
+    let mut app = EditorApp::for_tests(AppConfig::default());
+    app.attach_save_flow(SaveFlow::new(
+        Box::new(AtomicProjectWriter::new()),
+        Box::new(AcceptancePicker {
+            project: project_path.clone(),
+            source,
+        }),
+    ));
+    let mut input = Interaction::new();
+
+    input.menu(&mut app, "New Project");
+    assert_eq!(app.document().clip_count(), 0);
+    assert_eq!(app.document().media_sources().len(), 0);
+    let output = input.settle(&mut app);
+    let import = text_centers(&output.shapes, "Import")
+        .into_iter()
+        .max_by(|a, b| a.x.total_cmp(&b.x))
+        .expect("import action is painted to the right of the sidebar");
+    input.click(&mut app, import);
+    for _ in 0..8 {
+        input.frame(&mut app, Vec::new());
+    }
+    assert_eq!(app.document().media_sources().len(), 1);
+    let media = app.document().media_sources()[0].id();
+    let output = input.settle(&mut app);
+    assert!(
+        text_center(&output.shapes, "acceptance.mp4").is_some(),
+        "imported source is visible"
+    );
+    let card = clip_chip_rects(&output.shapes, eframe::egui::Color32::from_rgb(10, 12, 14))
+        .first()
+        .expect("source thumbnail is painted")
+        .center();
+    // Перенос на пустое поле создаёт дорожку через штатный receiver, без тестовой мутации.
+    input.drag(&mut app, card, Pos2::new(320.0, 650.0));
+    assert_eq!(app.document().clip_count(), 1);
+    let clip = app.document().tracks()[0].clips()[0].id();
+    assert_eq!(
+        app.document().clip(clip).unwrap().media_source(),
+        Some(media)
+    );
+    let chip = input.chip(&mut app);
+    let before_move = app.document().clip(clip).unwrap().timeline();
+    input.drag(
+        &mut app,
+        chip.center(),
+        chip.center() + Vec2::new(60.0, 0.0),
+    );
+    assert_ne!(app.document().clip(clip).unwrap().timeline(), before_move);
+    let chip = input.chip(&mut app);
+    let before_trim = app.document().clip(clip).unwrap().duration();
+    input.drag(
+        &mut app,
+        Pos2::new(chip.min.x + 2.0, chip.center().y),
+        Pos2::new(chip.min.x + 35.0, chip.center().y),
+    );
+    assert!(app.document().clip(clip).unwrap().duration() < before_trim);
+
+    let chip = input.chip(&mut app);
+    input.click(&mut app, chip.center());
+    let middle = app
+        .document()
+        .clip(clip)
+        .unwrap()
+        .timeline()
+        .start()
+        .checked_add(
+            app.document()
+                .clip(clip)
+                .unwrap()
+                .duration()
+                .divided(crate::model::rational::Rational::whole(2))
+                .unwrap(),
+        )
+        .unwrap();
+    // Requested playhead принадлежит player; split всё равно выполняется клавиатурным UI-route.
+    app.apply_transport_action(crate::state::player::TransportAction::Seek(middle));
+    let mut split = key_press(Key::B);
+    if let Event::Key { modifiers, .. } = &mut split[0] {
+        *modifiers = Modifiers::CTRL;
+    }
+    input.frame(&mut app, split);
+    assert_eq!(app.document().clip_count(), 2);
+    let chip = input.chip(&mut app);
+    input.click(&mut app, chip.center());
+    let selected = app
+        .state
+        .selection()
+        .primary()
+        .expect("pointer selects a clip");
+    let at = app.document().clip(selected).unwrap().timeline().start();
+    app.apply_transport_action(crate::state::player::TransportAction::Seek(at));
+    let inspector = Pos2::new(1210.0, 200.0);
+    for _ in 0..8 {
+        input.frame(
+            &mut app,
+            vec![
+                Event::PointerMoved(inspector),
+                Event::MouseWheel {
+                    unit: MouseWheelUnit::Point,
+                    delta: Vec2::new(0.0, -180.0),
+                    phase: TouchPhase::Move,
+                    modifiers: Modifiers::default(),
+                },
+            ],
+        );
+    }
+    let output = input.settle(&mut app);
+    assert!(labels(&output).iter().any(|label| label == "Keyframes"));
+    let diamond = text_centers(&output.shapes, "◇")
+        .into_iter()
+        .find(|at| at.x > 1000.0)
+        .expect("inspector diamond is visible");
+    input.click(&mut app, diamond);
+    assert!(
+        app.document()
+            .clip(selected)
+            .unwrap()
+            .keyframes()
+            .is_animated()
+    );
+
+    input.menu(&mut app, "Save");
+    input.wait_saved(&mut app);
+    let saved = app.document().clone();
+    assert_eq!(&load_document(&project_path).unwrap().document, &saved);
+    input.menu(&mut app, "New Project");
+    input.menu(&mut app, "Open Project…");
+    assert_eq!(app.document(), &saved);
+    assert_eq!(app.controller.save_state(), SaveState::Saved);
+    let chip = input.chip(&mut app);
+    input.click(&mut app, chip.center());
+    assert!(app.state.selection().primary().is_some());
+    let delete = toolbar_button_center(&app.config, super::tests::DELETE_BUTTON_INDEX);
+    input.click(&mut app, delete);
+    assert_eq!(app.document().clip_count(), 1);
+    let undo = toolbar_button_center(&app.config, 1);
+    assert!(app.controller.can_undo());
+    assert!(!app.controller.gesture_active());
+    input.settle(&mut app);
+    input.click(&mut app, undo);
+    assert_eq!(
+        app.document().clip_count(),
+        2,
+        "undo at {undo:?}, time {}",
+        input.seconds
+    );
+    assert_eq!(app.document(), &saved);
+    let redo = toolbar_button_center(&app.config, 2);
+    input.settle(&mut app);
+    input.click(&mut app, redo);
+    assert_eq!(app.document().clip_count(), 1);
+    input.settle(&mut app);
+    input.click(&mut app, undo);
+    app.apply_transport_action(crate::state::player::TransportAction::Seek(at));
+    for _ in 0..8 {
+        input.frame(&mut app, Vec::new());
+    }
+    let frame = app.frames.current().expect("mock reaches presentation");
+    assert_eq!(frame.at(), at);
+    assert_eq!(frame.origin(), crate::media::FrameOrigin::Simulated);
+    let texture = frame.texture().id();
+    let output = input.settle(&mut app);
+    assert!(input.context.tessellate(output.shapes, output.pixels_per_point).iter().any(|primitive| matches!(&primitive.primitive, eframe::egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == texture)), "preview must actually paint the delivered texture");
+    input.label(&mut app, "Export");
+    assert!(
+        labels(&input.settle(&mut app))
+            .iter()
+            .any(|label| label.contains("Simulation only"))
+    );
+    input.label(&mut app, "Run simulated export");
+    assert_eq!(app.exports.jobs().len(), 1);
+    assert_eq!(app.exports.jobs()[0].snapshot().project(), &saved);
+    for _ in 0..12 {
+        input.frame(&mut app, Vec::new());
+    }
+    assert_eq!(app.exports.jobs()[0].phase(), ExportPhase::Succeeded);
+    assert!(
+        labels(&input.settle(&mut app))
+            .iter()
+            .any(|label| label.contains("Completed (simulation; no file created)"))
+    );
+}
+
+#[test]
+fn export_cancel_button_waits_for_executor_confirmation() {
+    let mut app = EditorApp::for_tests(AppConfig::default());
+    app.media = MediaService::new(Box::new(MockMediaProvider::new(
+        MockScenario::default().with_latency(MediaFeature::LongTasks, Duration::from_secs(30)),
+    )));
+    let mut input = Interaction::new();
+    input.label(&mut app, "Export");
+    input.label(&mut app, "Run simulated export");
+    let document = app.document().clone();
+    assert_eq!(app.exports.jobs()[0].phase(), ExportPhase::Running);
+    input.label(&mut app, "Cancel");
+    assert_eq!(app.exports.jobs()[0].phase(), ExportPhase::Cancelling);
+    for _ in 0..8 {
+        input.frame(&mut app, Vec::new());
+    }
+    assert_eq!(app.exports.jobs()[0].phase(), ExportPhase::Cancelled);
+    assert_eq!(app.document(), &document);
+    assert!(
+        labels(&input.settle(&mut app))
+            .iter()
+            .any(|label| label == "Cancelled by executor")
+    );
+}
