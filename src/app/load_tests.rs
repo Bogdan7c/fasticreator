@@ -1,0 +1,265 @@
+//! Тесты нагрузки шага 20: стоимость кадра и объём работы следуют за видимой частью.
+//!
+//! Эти проверки идут тем же путём, что настоящее окно: полный кадр приложения, настоящий
+//! контроллер документа и управляемый мок медиасервиса. Поэтому они измеряют не отдельные
+//! структуры, а поведение интерфейса: сколько работы кадр действительно породил.
+//!
+//! Здесь проверяется четыре обещания шага:
+//!
+//! 1. Библиотека из тысяч источников не превращается в тысячи запросов: работа идёт по видимым
+//!    карточкам, а бюджет кадра ограничен.
+//! 2. Задержанные ответы мока не вызывают роста очереди без предела: одна карточка не просит
+//!    одно и то же дважды, пока ответ не пришёл.
+//! 3. Успокоившееся окно с большим документом не просит постоянной перерисовки.
+//! 4. Большой документ не теряет ни выделение, ни историю правок.
+//!
+//! Измерения времени кадра здесь не утверждаются числом FPS: они печатаются как факт конкретного
+//! прогона, а проверяется то, что от машины не зависит, — объём работы кадра.
+
+// Импортируем всё из родительского модуля приложения.
+use super::*;
+// Импортируем помощники кадровых тестов: путь кадра тот же, что у настоящего окна.
+use super::tests::{raw_input, run_frame, run_frame_output};
+// Импортируем egui-контекст headless-кадра.
+use eframe::egui::Context;
+// Импортируем задержку: ею настраивается сценарий мока.
+use core::time::Duration;
+// Импортируем исход сценария: он задаёт отсутствие ответа.
+use crate::media::mock::MockOutcome;
+// Импортируем разделы работы: сценарий адресует миниатюры и форму волны.
+use crate::media::capability::MediaFeature;
+// Импортируем границу очереди: по ней проверяется, что очередь не растёт без предела.
+use crate::media::service::IN_FLIGHT_CAPACITY;
+// Импортируем действие и команду документа: большой документ проверяется настоящей правкой.
+use crate::editor::{EditorAction, EditorCommand};
+// Импортируем наборы данных: нагрузочные документы собираются штатным механизмом наборов.
+use crate::model::fixtures::{Fixture, FixtureId};
+
+// Собираем приложение на синтетическом наборе заданного размера.
+fn load_app(id: FixtureId) -> EditorApp {
+    // Набор грузится тем же путём, что и в окне: наборы — данные, а не второй документ.
+    EditorApp::for_tests_with_fixture(AppConfig::default(), Fixture::load(id))
+}
+
+// Прогоняем заданное число кадров окна без ввода и отдаём время последнего кадра.
+fn run_frames(
+    // Контекст кадров: в нём живут состояние прокрутки и памяти виджетов.
+    context: &Context,
+    // Приложение, которому адресованы кадры.
+    app: &mut EditorApp,
+    // Сколько кадров нарисовать.
+    frames: u32,
+) -> f64 {
+    // Шаг кадра выбран по частоте окна: шестьдесят кадров в секунду.
+    let step = 1.0 / 60.0;
+    // Время последнего кадра нужно проверкам, которые идут сразу после прогона.
+    let mut time = 0.0;
+    for index in 0..frames {
+        // Время кадра растёт по шагу: часы мока отсчитывают сроки ответов по нему.
+        time = f64::from(index) * step;
+        // Кадр без ввода.
+        let _ = run_frame(context, app, Vec::new(), time);
+    }
+    // Отдаём время последнего кадра.
+    time
+}
+
+// Проверяем, что работа библиотеки идёт по видимым карточкам, а не по каталогу источников.
+#[test]
+fn library_work_follows_the_visible_cards() {
+    // Документ с тысячами источников и крошечным монтажом.
+    let mut app = load_app(FixtureId::BigLibrary);
+    // Контекст кадров один на весь прогон.
+    let context = Context::default();
+    // Каталог источника берём у документа: величина проверки не должна быть константой теста.
+    let catalog = app.document().media_sources().len();
+    // Прогоняем кадры, пока видимые карточки не получат свои результаты.
+    run_frames(&context, &mut app, 24);
+    // Видимая часть библиотеки — это адреса карточек, нарисованных панелью.
+    let visible = app.visible_library_media.len();
+    // Видимых карточек не может быть больше, чем помещается на экране.
+    assert!(visible > 0, "панель не назвала ни одной видимой карточки");
+    assert!(
+        visible * 10 < catalog,
+        "видимой части библиотеки оказалось {visible} карточек из {catalog}"
+    );
+    // Запросов отправлено не больше, чем по одному на каждый вид результата видимой карточки.
+    let submitted = app.media.statistics().submitted();
+    assert!(
+        submitted <= (visible * 2) as u64,
+        "на {visible} видимых карточек отправлено {submitted} запросов"
+    );
+    // Очередь службы не приблизилась к границе: работа идёт порциями по видимой части.
+    assert!(app.media.statistics().in_flight() <= IN_FLIGHT_CAPACITY);
+    // Удержанные ресурсы отображения ограничены ёмкостью кэша, а не числом источников.
+    assert!(app.library_media.thumbnail_count() <= super::library_media::THUMBNAIL_CAPACITY);
+    assert!(app.library_media.waveform_count() <= super::library_media::WAVEFORM_CAPACITY);
+    // Измерение для отчёта шага.
+    eprintln!(
+        "библиотека: {catalog} источников, {visible} видимых карточек, {submitted} запросов, \
+         {} миниатюр и {} форм волны в кэше",
+        app.library_media.thumbnail_count(),
+        app.library_media.waveform_count()
+    );
+}
+
+// Проверяем, что задержанные ответы мока не растут в бесконечный долг.
+//
+// Сценарий мока не отвечает на миниатюры и форму волны вообще: карточки обязаны остаться
+// в состоянии ожидания, а очередь — не пополняться одними и теми же запросами каждый кадр.
+#[test]
+fn delayed_library_answers_do_not_grow_the_queue() {
+    // Документ с тысячами источников.
+    let mut app = load_app(FixtureId::BigLibrary);
+    // Мок не отвечает на визуальные запросы: ответов не будет вовсе.
+    app.media = MediaService::new(Box::new(MockMediaProvider::new(
+        MockScenario::default()
+            .with_outcome(MediaFeature::Thumbnails, MockOutcome::PendingForever)
+            .with_outcome(MediaFeature::Waveform, MockOutcome::PendingForever),
+    )));
+    // Контекст кадров один на весь прогон.
+    let context = Context::default();
+    // Первый прогон: работа подаётся по видимым карточкам.
+    run_frames(&context, &mut app, 20);
+    // Счётчики после первой порции кадров.
+    let submitted_first = app.media.statistics().submitted();
+    // Очередь не превышает границу службы даже при полном отсутствии ответов.
+    assert!(app.media.statistics().in_flight() <= IN_FLIGHT_CAPACITY);
+    // Второй прогон: кадров столько же, а работы быть не должно.
+    run_frames(&context, &mut app, 20);
+    // Одна карточка не просит один результат дважды, пока ответ не пришёл.
+    assert_eq!(
+        app.media.statistics().submitted(),
+        submitted_first,
+        "работа накопилась: {submitted_first} запросов, потом ещё"
+    );
+    // Очередь осталась ограниченной.
+    assert!(app.media.statistics().in_flight() <= IN_FLIGHT_CAPACITY);
+    // Ожидание не переросло в терминальное состояние карточек.
+    assert!(app.library_media.has_pending());
+    // Измерение для отчёта шага.
+    eprintln!(
+        "задержанные ответы: {submitted_first} запросов и {} в очереди после сорока кадров",
+        app.media.statistics().in_flight()
+    );
+}
+
+// Проверяем, что успокоившееся окно с большим документом не просит постоянной перерисовки.
+#[test]
+fn idle_big_document_stops_asking_for_frames() {
+    // Документ с тысячами клипов и одним длинным звуковым клипом.
+    let mut app = load_app(FixtureId::ManyClips);
+    // Контекст кадров один на весь прогон.
+    let context = Context::default();
+    // Прогреваем окно: запросы кадра, миниатюр и формы волны должны завершиться.
+    let time = run_frames(&context, &mut app, 30);
+    // Ничего больше не ждём: ни кадр превью, ни результат библиотеки.
+    assert!(!app.preview.has_pending(), "кадр превью остался в ожидании");
+    assert!(
+        !app.library_media.has_pending(),
+        "результат библиотеки остался в ожидании"
+    );
+    // Кадр незанятого окна: он не должен порождать новую работу.
+    let output = run_frame_output(&context, &mut app, raw_input(Vec::new(), time + 1.0));
+    // Запроса следующего кадра нет: большая длительность сама по себе кадров не требует.
+    assert!(
+        !output
+            .viewport_output
+            .values()
+            .any(|viewport| { viewport.repaint_delay != Duration::MAX }),
+        "успокоившееся окно просит следующий кадр"
+    );
+}
+
+// Проверяем, что число запросов кадра не зависит от длительности документа.
+//
+// Сравниваются два документа с одинаковым числом источников и разной длительностью: кадр
+// запрашивается по запрошенному времени и ревизии документа, а не по содержимому целиком,
+// поэтому «пройти всю длительность» кадру нечем.
+#[test]
+fn frame_requests_do_not_follow_document_duration() {
+    // Большой документ: тысяча пятьсот секунд материалов.
+    let mut large = load_app(FixtureId::ManyClips);
+    // Короткий документ с тем же числом источников: сравнение идёт именно по длительности.
+    let mut brief = load_app(FixtureId::Demo);
+    // Разное число источников сделало бы сравнение бессмысленным.
+    assert_eq!(
+        large.document().media_sources().len(),
+        brief.document().media_sources().len()
+    );
+    // Контексты прогонов свои: состояние прокрутки у документов разное.
+    let large_context = Context::default();
+    let brief_context = Context::default();
+    // Прогоняем одинаковое число кадров у обоих документов.
+    let frames = 12;
+    run_frames(&large_context, &mut large, frames);
+    run_frames(&brief_context, &mut brief, frames);
+    // Считаем запросы обоих прогонов.
+    let large_requests = large.media.statistics().submitted();
+    let brief_requests = brief.media.statistics().submitted();
+    // Запросов кадра за горсть кадров — горсть, а не по одному на секунду длительности.
+    assert!(
+        large_requests <= 8,
+        "большой документ породил {large_requests} запросов за {frames} кадров"
+    );
+    // Длительность документа на число запросов не влияет.
+    assert_eq!(
+        large_requests, brief_requests,
+        "длительность документа изменила число запросов: {large_requests} против {brief_requests}"
+    );
+    // Прошло много кадров: новой работы у окна не появилось, потому что время идёт вхолостую.
+    run_frames(&large_context, &mut large, 100);
+    assert_eq!(large.media.statistics().submitted(), large_requests);
+    // Измерение для отчёта шага.
+    eprintln!(
+        "длительность: {large_requests} запросов у документа на {:.0} секунд против \
+         {brief_requests} у документа на {:.0} секунд, без роста за сто кадров вперёд",
+        large.document().content_duration().as_secs_f64(),
+        brief.document().content_duration().as_secs_f64()
+    );
+}
+
+// Проверяем, что большой документ не теряет ни выделение, ни историю правок.
+#[test]
+fn a_large_document_keeps_selection_and_history() {
+    // Документ с тысячами клипов.
+    let mut app = load_app(FixtureId::ManyClips);
+    // Контекст кадров.
+    let context = Context::default();
+    // Берём клип из середины документа: он далеко и от начала, и от конца последовательности.
+    let clip = app
+        .document()
+        .tracks()
+        .iter()
+        .flat_map(|track| track.clips())
+        .nth(1_500)
+        .expect("документ набора достаточно длинный")
+        .id();
+    // Клип выбран пользователем до правок.
+    app.state.select_clip(clip);
+    // Число клипов до правки: по нему проверяется отмена.
+    let before = app.document().clip_count();
+    // Отрисовка большого документа не меняет ни выделение, ни сам документ.
+    run_frames(&context, &mut app, 4);
+    assert!(app.state.is_clip_selected(clip));
+    assert_eq!(app.document().clip_count(), before);
+    // Удаляем выбранный клип настоящей командой владельца документа.
+    app.apply_actions(vec![EditorAction::Command(EditorCommand::DeleteClip {
+        clip,
+    })]);
+    assert_eq!(app.document().clip_count(), before - 1);
+    // Клипа больше нет в документе.
+    assert!(app.document().clip(clip).is_none());
+    // Выделение не осталось на исчезнувшем объекте: оно не указывает в пустоту.
+    assert!(!app.state.is_clip_selected(clip));
+    // Отменяем правку: документ обязан вернуться целиком, включая клип.
+    app.apply_actions(vec![EditorAction::Undo]);
+    assert_eq!(app.document().clip_count(), before);
+    assert!(app.document().clip(clip).is_some());
+    // Выделение восстанавливает пользователь, а не история: отмена возвращает документ, не выбор.
+    app.state.select_clip(clip);
+    // Отрисовка после отмены тоже ничего не меняет.
+    run_frames(&context, &mut app, 2);
+    assert_eq!(app.document().clip_count(), before);
+    assert!(app.state.is_clip_selected(clip));
+}

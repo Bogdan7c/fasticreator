@@ -30,6 +30,8 @@ use crate::library::{
 use crate::library::ImportQueue;
 // Импортируем идентификатор источника: по нему панель отмечает недоступные файлы.
 use crate::model::ids::MediaId;
+// Импортируем адрес содержимого источника: им адресуется результат расчёта по источнику.
+use crate::model::media::MediaContentKey;
 // Импортируем документ: карточки берутся из его источников.
 use crate::model::project::Project;
 use crate::state::UiState;
@@ -50,7 +52,19 @@ mod cards;
 // Импортируем намерения наружу: их применяет слой приложения.
 pub use actions::LibraryAction;
 // Импортируем данные карточки: панель собирает ряды по ним.
-use cards::{CardRow, grid_card, list_row};
+use cards::{CardRow, grid_card, grid_row_height, list_row, list_row_height};
+
+/// Что панель библиотеки сделала за кадр.
+///
+/// Панель не решает, какие расчёты по источникам нужны: она сообщает, что именно нарисовала,
+/// а запросы к медиасервису подаёт владелец кэша из видимой части. Так работа следует за экраном,
+/// а не за размером документа: тысяча источников не превращается в тысячу миниатюр.
+pub struct LibraryFrame {
+    // Намерения пользователя, собранные за кадр.
+    pub actions: Vec<LibraryAction>,
+    // Адреса содержимого источников, которые действительно были нарисованы в этом кадре.
+    pub visible: Vec<MediaContentKey>,
+}
 
 // Ключ прокрутки строки вкладок библиотеки.
 const LIBRARY_TABS_STRIP: &str = "library_tabs";
@@ -88,8 +102,11 @@ pub(crate) struct LibraryVisual<'a> {
 
 // Контракт read-only visual results: панель зависит от него, а не от app-owned cache.
 pub(crate) trait LibraryVisuals {
-    // Строим короткоживущий view для одного устойчивого source address.
-    fn visual_for(&self, media: MediaId) -> LibraryVisual<'_>;
+    // Строим короткоживущий view для адреса содержимого источника.
+    //
+    // Адрес включает ревизию привязки к файлу, поэтому результат прежнего файла того же
+    // источника не может быть показан как результат нового.
+    fn visual_for(&self, content: MediaContentKey) -> LibraryVisual<'_>;
 }
 
 // Всё, что панели нужно знать о внешнем мире помимо документа.
@@ -104,7 +121,7 @@ pub struct LibraryInputs<'a> {
     pub media: &'a dyn LibraryVisuals,
 }
 
-// Рисуем панель библиотеки и возвращаем намерения пользователя.
+// Рисуем панель библиотеки и возвращаем её итог за кадр.
 pub fn show(
     // Место отрисовки: полоса левой панели целиком.
     ui: &mut Ui,
@@ -116,9 +133,11 @@ pub fn show(
     document: &Project,
     // Данные библиотеки: очередь импорта, недоступные файлы и возможности разбора.
     inputs: LibraryInputs<'_>,
-) -> Vec<LibraryAction> {
+) -> LibraryFrame {
     // Намерения кадра: панель собирает их, а применяет приложение.
     let mut actions = Vec::new();
+    // Адреса содержимого нарисованных карточек: по ним владелец кэша подаёт запросы.
+    let mut visible = Vec::new();
     // Ширина строки вкладок: по ней вкладки делят место, а при нехватке строка прокручивается.
     let tabs_width = ui.available_width();
     // Вкладки делят ширину панели, но не становятся уже читаемой подписи.
@@ -201,12 +220,20 @@ pub fn show(
                 // Отступ перед списком карточек.
                 content.add_space(8.0);
                 // Список карточек занимает остаток высоты панели.
-                library_body(content, state, config, document, &inputs, &mut actions);
+                library_body(
+                    content,
+                    state,
+                    config,
+                    document,
+                    &inputs,
+                    &mut actions,
+                    &mut visible,
+                );
             });
         },
     );
-    // Отдаём намерения приложению.
-    actions
+    // Отдаём приложению и намерения, и то, что действительно было на экране.
+    LibraryFrame { actions, visible }
 }
 
 // Рисуем строку действий библиотеки: ввоз файлов, фильтр, порядок и вид списка.
@@ -403,6 +430,9 @@ fn labelled_icon_button(
 }
 
 // Рисуем список карточек или честное пустое состояние.
+//
+// Список виртуализирован по строкам: рисуются только строки, попавшие в видимую часть панели.
+// Иначе тысяча источников означала бы тысячу карточек в каждом кадре.
 fn library_body(
     // Место отрисовки содержимого.
     ui: &mut Ui,
@@ -416,6 +446,8 @@ fn library_body(
     inputs: &LibraryInputs<'_>,
     // Намерения, собранные за кадр.
     actions: &mut Vec<LibraryAction>,
+    // Адреса содержимого нарисованных карточек.
+    visible: &mut Vec<MediaContentKey>,
 ) {
     // Creative-вкладки имеют отдельные provider panels; они не подменяют друг друга демо-карточками.
     if creative::show(ui, state, config, document, actions) {
@@ -464,12 +496,35 @@ fn library_body(
         // Ширина строки списка: вся полоса панели.
         CardView::List => ui.available_width(),
     };
-    // Список карточек прокручивается: библиотека бывает длинной.
+    // Шаг строки и её высота: по ним считается, какие строки вообще видны.
+    let row_step = match state.library.view() {
+        // Высота карточки сетки зависит от ширины ячейки: картинка держит пропорции кадра.
+        CardView::Grid => grid_row_height(cell_width),
+        // Строка списка имеет постоянную высоту: миниатюра там низкая.
+        CardView::List => list_row_height(),
+    };
+    // Рядов ровно столько, сколько нужно раскладке по колонкам.
+    let row_count = keys.len().div_ceil(columns);
+    // Промежуток между рядами задаёт шаг виртуализации: он же виден на экране.
+    let row_gap = match state.library.view() {
+        // В сетке ряды разделены заметнее.
+        CardView::Grid => GRID_ROW_GAP,
+        // В списке строки идут плотно.
+        CardView::List => LIST_ROW_GAP,
+    };
+    // Виртуализация читает промежуток из стиля перед вызовом, поэтому ставим его здесь.
+    let previous_gap = ui.spacing().item_spacing.y;
+    ui.spacing_mut().item_spacing.y = row_gap;
+    // Список карточек прокручивается и рисует только видимые строки: библиотека бывает длинной.
     ScrollArea::vertical()
         .id_salt(LIBRARY_GRID_SCROLL)
-        .show(ui, |list| {
-            // Ряды карточек: у сетки несколько в ряду, у списка по одной.
-            for row_keys in keys.chunks(columns) {
+        .show_rows(ui, row_step, row_count, |list, rows| {
+            // Перебираем только те строки, которые попали в видимую часть панели.
+            for row_index in rows {
+                // Адреса карточек этой строки: у сетки несколько в ряду, у списка одна.
+                let first = row_index * columns;
+                let end = (first + columns).min(keys.len());
+                let row_keys = &keys[first..end];
                 // Ряд идёт слева направо.
                 list.horizontal(|row| {
                     // Расстояние между карточками ряда.
@@ -489,10 +544,15 @@ fn library_body(
                             // Адрес устарел: карточку пропускаем, а выделение проверит приложение.
                             continue;
                         };
-                        // Адрес source нужен для read-only результата в presentation contract.
-                        let source = entry.media();
-                        // Read-only visual view строится по устойчивому адресу source.
-                        let visual = source.map(|media| inputs.media.visual_for(media));
+                        // Адрес содержимого нужен и presentation contract, и владельцу кэша.
+                        let content = entry.content_key();
+                        // Read-only visual view строится по адресу содержимого источника.
+                        let visual = content.map(|content| inputs.media.visual_for(content));
+                        // Нарисованная карточка источника попадает в видимую часть библиотеки.
+                        if let Some(content) = content {
+                            // Адрес содержимого уходит приложению: по нему пойдут запросы.
+                            visible.push(content);
+                        }
                         // Собираем данные ряда: факты, ширину, выделение и доступность повтора.
                         let card = CardRow {
                             // Факты карточки.
@@ -504,7 +564,7 @@ fn library_body(
                                 .as_ref()
                                 .and_then(|visual| visual.thumbnail_origin),
                             // Import cards ещё не имеют source и не могут показать media loading state.
-                            has_media_source: source.is_some(),
+                            has_media_source: content.is_some(),
                             // Peaks готовой audio waveform остаются во владении cache.
                             waveform: visual.as_ref().and_then(|visual| visual.waveform),
                             // Terminal provider failure не подменяется старым силуэтом.
@@ -530,15 +590,10 @@ fn library_body(
                         }
                     }
                 });
-                // Отступ между рядами зависит от вида списка.
-                list.add_space(match state.library.view() {
-                    // В сетке ряды разделены заметнее.
-                    CardView::Grid => GRID_ROW_GAP,
-                    // В списке строки идут плотно.
-                    CardView::List => LIST_ROW_GAP,
-                });
             }
         });
+    // Раскладка возвращается к прежнему промежутку: список не влияет на соседей панели.
+    ui.spacing_mut().item_spacing.y = previous_gap;
     // Возвращаем буфер состояния на место: следующий кадр пересоберёт адреса сам.
     *state.library.card_keys_mut() = keys;
 }

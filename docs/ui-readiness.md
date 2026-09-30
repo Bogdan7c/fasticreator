@@ -48,7 +48,7 @@
 | Шаг 17 «Панели текста, субтитров, эффектов и переходов» | Завершён: восемь отдельных provider-каталогов, типизированные текстовые presentation, effect/filter stacks и boundary-переходы; все изменения проходят controller/history/file, а synthetic/unavailable renderer-state показан явно (разделы 5.21, 26) |
 | Шаг 18 «Экспорт, фоновые задачи и системные диалоги» | Завершён: capability-driven export simulation без encoder-а, immutable snapshot проекта и ревизии, подтверждаемая executor-ом отмена, единый task surface import/captions/export, relink missing media и document-owned Project settings (разделы 5.22, 27) |
 | Следующий шаг | 19 — определяется следующей задачей |
-| Сборка | `cargo check --all-targets` — без предупреждений; `cargo test --all-targets` — 544 теста проходят; `cargo fmt --check` — без отклонений. `cargo clippy --all-targets` показывает только прежний warning в неизменённом `state/ui_state.rs` |
+| Сборка | После исправлений ревью шага 20: `cargo check --all-targets` — без предупреждений; `cargo test --all-targets` — 581 тест проходит; `cargo fmt --check` — без отклонений. `cargo clippy --all-targets` показывает только прежний warning в `state/ui_state.rs:93` (§29) |
 | Приложение | Нативный smoke: `timeout 8s cargo run -- --fixture clips-with-gaps` запустил окно с этой сборкой и был намеренно остановлен через 8 s. Provider пока только mock, поэтому реальный decode/composite не проверен |
 | Документ проекта | Один владелец: `editor::EditorController`; интерфейс получает `document()` только на чтение и отправляет `EditorAction` |
 | История правок | `editor::history::History`: снимки состояний документа, курсор Undo/Redo, граница 64 записи |
@@ -417,6 +417,11 @@ cargo run -- --list-fixtures    # список наборов и правила 
 ## 5. Baseline проверок
 
 ### 5.1 Команды и фактические результаты
+
+Текущая проверка после исправлений ревью шага 20 (2026-09-30): 581 тест проходит;
+`cargo check --all-targets`, `cargo fmt --check` и `git diff --check` чисты.
+Исторические результаты этапов приведены ниже; это не отметка о завершении нагрузочной
+приёмки всего шага 20. Исправления и проверенные сценарии перечислены в §29.
 
 | Команда | До шага 01 (HEAD `23be744`) | После шага 01 | После шага 02 | После шага 03 | После шага 04 | После шага 05 | После шага 06 | После шага 07 | После шага 08 | После шага 09 | После шага 10 | После шага 11 | После шага 12 | После шага 13 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -2580,3 +2585,34 @@ fastiplayer не собирался в этой задаче: таблица —
 | `src/editor/{command,controller,outcome}.rs`, `src/ui/notices.rs` | Typed `PasteClipFragment` идёт через обычные controller/history snapshots; свежие pasted IDs становятся selection, а пустой clipboard получает понятный отказ. |
 | `src/ui/{shortcuts,confirm,export,top_bar,preview}.rs`, `src/ui/timeline/{mod,clips,split}.rs` | Modal-таблица Shortcuts, Escape закрывает верхний modal, контекстное меню выбирает клип под правой кнопкой по ID, а split planner единый для tool-click, shortcut и меню; preview/timeline явно называют активную document-зону. |
 | `src/app/tests.rs`, `src/model/project/clipboard.rs`, `src/ui/timeline/split.rs` | Сквозные проверки общего Delete/Split-route, Copy→Delete→Paste, TextEdit/modal keyboard isolation, правого клика и atomic/remapped model paste. |
+
+
+## 29. Исправления ревью шага 20 (2026-09-30)
+
+Это исправление регрессий текущего дифа «Виртуализация, кэши и нагрузочные сценарии»
+из `opencut_ui_preparation_prompts.md` §20, а не завершение полной приёмки этапа.
+
+| Проблема | Владелец и исправление | Приёмка |
+| --- | --- | --- |
+| Перенос клипа на другую дорожку менял widget ID и обрывал дальнейшее движение | `ui/timeline/clips.rs`: ID клипа независим от row UI/TrackId; ID заголовков остаётся адресом дорожки | `app/track_drag_tests.rs`: pointer frames, продолжение после смены дорожки, release и одна Undo |
+| Двоичный поиск по концам клипов пропускал видимый длинный оверлей | `model/project/clip_intervals.rs`: ленивый индекс максимальных концов поддеревьев, read API дорожки; insert/take/split/trim/speed сбрасывают индекс, split/trim сохраняют сортировку начал | Реально нарисованный клип после прокрутки в `ui/timeline/visibility_tests.rs`; монтажные команды и независимость снимка в `model/project/clip_intervals_tests.rs` |
+| Undo возвращал счётчик ревизии и позволял показать результат другого файла | `model/media/content.rs`: общий сессионный счётчик реестра разделяется снимками; новые source и relink получают уникальные номера, текущий адрес снимка возвращается при Undo/Redo | `app/media_identity_tests.rs`: новая texture после ветвления relink и после AddMediaSource с повторным MediaId; возвращение к сохранённому пути снимает Dirty |
+| Внутренний gap увеличивал карточку сверх рассчитанного шага show_rows | `ui/left_library/cards.rs`: внутри grid card item_spacing.y равен нулю; межстрочный gap остаётся у списка | `ui/left_library/cards_layout_tests.rs`: настоящая карточка при ширине 100 занимает 74,25 точки вместо прежних 84,25 |
+
+Индекс интервалов и сессионные адреса не входят в файл проекта и сравнение сохранённого
+содержимого. Готовый индекс разделяется снимками истории, но его сброс при правке одной
+дорожки не затрагивает старый снимок. Новые production-модули выделены отдельно от больших
+`project/mod.rs` и `app/mod.rs`.
+
+Проверено: `cargo test --all-targets` — 581 pass, `cargo check --all-targets` без предупреждений,
+`cargo fmt --check`, `git diff --check`, `cargo build`. Нативный `demo` при 1360×780 запущен,
+снимок `/tmp/opencut-review-demo.png` просмотрен: карточки и подписи не пересекаются,
+клипы и заголовки дорожек на месте. Нагрузочное сравнение времени UI-frame до/после
+остаётся отдельным критерием шага 20; этот ревью не заявляет конкретный FPS или полную
+совместимость всех размеров/масштабов.
+
+`cargo clippy --all-targets` оставляет только прежний `field_reassign_with_default`
+в `state/ui_state.rs:93`; новых предупреждений нет. Снимок исходного дифа
+`/tmp/opencut-review-before-demo.png` сравнен со снимком исправлений через ImageMagick
+(`compare -metric AE -fuzz 3%`): изменения ограничены карточками библиотеки,
+diff сохранён в `/tmp/opencut-review-demo-diff.png` и просмотрен.

@@ -87,6 +87,8 @@ impl Track {
     // Вставляем клип, сохраняя порядок дорожки по времени.
     // Сборка документа из файла пользуется тем же правилом порядка.
     pub(super) fn insert_clip(&mut self, clip: Clip) {
+        // Новая запись меняет номера листьев и максимальные концы интервалов.
+        self.invalidate_clip_intervals();
         // Ищем первый клип, который начинается позже нового.
         let later = self
             .clips
@@ -111,6 +113,7 @@ impl Track {
     fn take_clip(&mut self, clip_id: ClipId) -> Option<Clip> {
         // Находим позицию и извлекаем клип, чтобы не работать с двумя заимствованиями.
         let position = self.position_of(clip_id)?;
+        self.invalidate_clip_intervals();
         // Возвращаем извлечённый клип: вызывающий код решает, куда его положить.
         Some(self.clips.remove(position))
     }
@@ -426,8 +429,9 @@ impl Project {
         self.tracks[track_index].clips[position].keyframes = left_keyframes;
         // Запоминаем идентификатор правой части до вставки в список.
         let right_id = right.id();
-        // Правая часть встаёт сразу за левой, порядок дорожки по времени сохраняется.
-        self.tracks[track_index].clips.insert(position + 1, right);
+        // Между частями могут начинаться другие клипы оверлея: вставка сохраняет
+        // порядок начал и одновременно сбрасывает индекс изменённой дорожки.
+        self.tracks[track_index].insert_clip(right);
         // Старый клип мог быть одной из сторон transition. Разрез меняет его правую границу,
         // поэтому устаревшая связь удаляется вместо неявного переназначения на новую часть.
         self.remove_invalid_transitions();
@@ -579,6 +583,9 @@ impl Project {
         }
         // Записываем новую геометрию края.
         clip.set_geometry(timeline, source_start);
+        // На оверлее левый край может пересечь начала соседей. Список и индекс
+        // должны отражать новые интервалы до любого следующего чтения.
+        track.reorder_after_clip_geometry_change();
         // После trim прежняя соседняя граница может исчезнуть или стать короче transition.
         self.remove_invalid_transitions();
         // Край действительно сдвинулся.
@@ -613,6 +620,8 @@ impl Project {
         }
         // Меняем скорость: диапазон источника сохраняется, длина пересчитывается.
         clip.set_speed(speed);
+        // Скорость меняет конец интервала, хотя начало остаётся на месте.
+        track.invalidate_clip_intervals();
         // Новая длительность может лишить transition запаса материала, поэтому сразу проверяем её.
         self.remove_invalid_transitions();
         // Скорость действительно изменилась.

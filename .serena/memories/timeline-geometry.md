@@ -78,3 +78,9 @@ frame number via `format_timecode_frames`) is used when the labelled step is und
 
 - `PanelSections::split` получает `keyframes_expanded` и резервирует отдельную область между toolbar и ruler только при раскрытии. Скрытые lanes имеют высоту 0, поэтому старая геометрия дорожек не сдвигается.
 - `ui::timeline::keyframes` получает готовые `TimelineFrame` и `TimelineView`: преобразование local key time → global time → screen x проходит через те же APIs, что и clips/ruler/playhead.
+
+
+## Поиск видимой части при перекрытиях
+
+- Дорожка владеет ленивым max-end индексом `model/project/clip_intervals.rs`; read boundary `Track::clip_indices_in_window(first, last)` учитывает произвольные концы интервалов. `ui/timeline/visible.rs` получает список видимых индексов и добавляет только ведущий offscreen клип жеста. Не делать двоичный поиск по end и не расширять сплошной диапазон до ведущего клипа.
+- Вертикальная виртуализация использует `TrackRows` и show_viewport; widget ID клипа не зависит от row UI/TrackId, иначе live move на другую дорожку теряет ввод. Индекс, инвалидация, dirty/clone-инварианты и новые UI-тесты: `mem:viewport-caches`.

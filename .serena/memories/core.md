@@ -78,3 +78,8 @@ See `mem:document-model`, `mem:editor-history`, `mem:editor-actions`, `mem:media
 - Левые вкладки теперь ровно `Media, Audio, Text, Subtitles, Graphics, Effects, Transitions, Filters`. `library::creative` даёт отдельный typed provider catalog, capabilities и представимые Loading/Empty/Ready/Error/Unavailable; auto captions — лишь явно подписанный `AutoCaptionMock`.
 - Test tint/monochrome/vignette/crossfade — сохранённые настройки с synthetic preview, не renderer execution. Unknown kind получает explicit unavailable; UI не утверждает `Applied successfully`.
 - Проверки шага: `cargo test --all-targets` — 534 pass, `cargo check --all-targets` и `cargo fmt --check` clean; native `timeout 8s cargo run -- --fixture clips-with-gaps` запустил окно и был остановлен timeout.
+
+
+## Виртуализация и сессионные ключи (работа шага 20)
+
+Границы viewport, корректность интервалов при перекрытиях, ключи thumbnail/waveform при Undo/ветвлении истории и места регрессионных UI-тестов: `mem:viewport-caches`. Нагрузочная приёмка этапа целиком не считается завершённой только по исправлению этих регрессий.

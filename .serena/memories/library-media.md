@@ -70,7 +70,7 @@
 
 ## Preview assets карточек (шаг 13)
 
-- `src/app/library_media.rs` владеет transient `LibraryMediaPresentation`; это не часть `Project` и не каталог. Cache хранит texture thumbnail, waveform и ownership pending `RequestId` для `MediaId`.
+- `src/app/library_media.rs` владеет transient `LibraryMediaPresentation`; это не часть `Project` и не каталог. Cache хранит ограниченные LRU texture thumbnail, waveform и ownership pending `RequestId` для `MediaContentKey` (MediaId + сессионная ревизия); request routing следует за LibraryFrame.visible текущего UI-кадра. Undo/ветвление и жизненный цикл адресов описаны в `mem:viewport-caches`.
 - `SourceReport::frame_size()` проходит через `MediaSourceSpec` в optional `MediaSource::frame_size()` и JSON `SourceFile.frame_size` (`#[serde(default)]` для старых проектов). Geometry допустима только у video source; audio source с ней отклоняется `ModelError::FrameSizeWithoutVideo`.
 - `EditorApp::sync_library_media` просит bounded thumbnail только для видео и waveform только для audio; thumbnail geometry берётся из `source.frame_size()`, а legacy/manual source без неё используют project `frame_size` как fallback. Верхняя сторона приходит из `LayoutConfig::library_thumbnail_long_edge`; UI сохраняет aspect actual texture.
 - `ui::left_library::{LibraryVisual, LibraryVisuals}` — narrow boundary между app cache и UI. `CardRow` получает borrowed visual; `cards.rs` рисует настоящие texture mesh/waveform peaks. Import card без `MediaId` не показывает ложный loading.

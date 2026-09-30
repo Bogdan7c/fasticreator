@@ -48,6 +48,16 @@ const LIST_THUMBNAIL_WIDTH: f32 = 52.0;
 const LIST_THUMBNAIL_HEIGHT: f32 = 32.0;
 // Высота строки списка: миниатюра и две строки подписи.
 const LIST_ROW_HEIGHT: f32 = 46.0;
+// Высота подписи под миниатюрой сетки.
+//
+// Подпись не решает, сколько места занимает карточка: иначе высота строки зависела бы от шрифта,
+// а виртуализация списка не могла бы рассчитать шаг строки заранее.
+const GRID_LABEL_HEIGHT: f32 = 18.0;
+
+// Проверки измеряют настоящую карточку egui, а не повторяют формулу высоты.
+#[cfg(test)]
+#[path = "cards_layout_tests.rs"]
+mod layout_tests;
 // Скругление миниатюры и рамки.
 const CARD_CORNER: f32 = 4.0;
 // Отступ содержимого от кромки миниатюры.
@@ -58,6 +68,20 @@ const BADGE_HEIGHT: f32 = 14.0;
 const CARD_BUTTON_SIZE: f32 = 18.0;
 // Расстояние между кнопками карточки.
 const CARD_BUTTON_GAP: f32 = 2.0;
+
+// Высота карточки сетки при данной ширине ячейки: миниатюра в пропорциях кадра и подпись.
+//
+// Эту же высоту использует виртуализация списка, поэтому она считается одним местом.
+pub(super) fn grid_row_height(cell_width: f32) -> f32 {
+    // Миниатюра держит пропорции кадра проекта, подпись занимает остаток строки.
+    cell_width * THUMBNAIL_RATIO + GRID_LABEL_HEIGHT
+}
+
+// Высота строки списка: она постоянна и не зависит от ширины панели.
+pub(super) const fn list_row_height() -> f32 {
+    // Строка списка ниже карточки сетки: подпись идёт сбоку от маленькой миниатюры.
+    LIST_ROW_HEIGHT
+}
 
 // Данные одного ряда карточки: что рисуем и в каком виде.
 pub(super) struct CardRow<'a> {
@@ -94,31 +118,43 @@ pub(super) fn grid_card(
     // Намерения, собранные за кадр.
     actions: &mut Vec<LibraryAction>,
 ) -> Response {
-    // Карточка идёт сверху вниз: миниатюра, затем подпись.
-    let inner = ui.vertical(|cell| {
-        // Ширина карточки задана панелью: ряд не вылезает за край.
-        cell.set_width(row.width);
-        // Миниатюра с состояниями, перетаскиванием и действиями.
-        let card = thumbnail(
-            cell,
-            &row,
-            row.width,
-            row.width * THUMBNAIL_RATIO,
-            config,
-            actions,
-        );
-        // Подпись карточки: имя файла.
-        cell.add(
-            eframe::egui::Label::new(
-                eframe::egui::RichText::new(row.entry.name)
-                    .size(11.0)
-                    .color(config.theme.text_secondary),
-            )
-            .truncate(),
-        );
-        // Отклик миниатюры уходит вызывающему коду.
-        card
-    });
+    // Высота карточки известна заранее: по ней же считается шаг строки при виртуализации.
+    let height = grid_row_height(row.width);
+    // Карточка занимает ровно эту высоту: раскладка списка не зависит от содержимого.
+    let inner = ui.allocate_ui_with_layout(
+        // Ячейка ряда: ширина от панели, высота от пропорций кадра.
+        eframe::egui::vec2(row.width, height),
+        // Содержимое идёт сверху вниз: миниатюра, затем подпись.
+        eframe::egui::Layout::top_down(eframe::egui::Align::Min),
+        |cell| {
+            // Межстрочный промежуток принадлежит виртуализированному списку. Внутри
+            // карточки миниатюра и подпись занимают ровно сумму рассчитанных высот.
+            cell.spacing_mut().item_spacing.y = 0.0;
+            // Ширина карточки задана панелью: ряд не вылезает за край.
+            cell.set_width(row.width);
+            // Миниатюра с состояниями, перетаскиванием и действиями.
+            let card = thumbnail(
+                cell,
+                &row,
+                row.width,
+                row.width * THUMBNAIL_RATIO,
+                config,
+                actions,
+            );
+            // Подпись занимает остаток строки: её текст не меняет высоту карточки.
+            cell.add_sized(
+                eframe::egui::vec2(row.width, GRID_LABEL_HEIGHT),
+                eframe::egui::Label::new(
+                    eframe::egui::RichText::new(row.entry.name)
+                        .size(11.0)
+                        .color(config.theme.text_secondary),
+                )
+                .truncate(),
+            );
+            // Отклик миниатюры уходит вызывающему коду.
+            card
+        },
+    );
     // Отдаём отклик миниатюры.
     inner.inner
 }
@@ -137,45 +173,52 @@ pub(super) fn list_row(
     actions: &mut Vec<LibraryAction>,
 ) -> Response {
     // Строка идёт слева направо: миниатюра и подписи.
-    ui.horizontal(|line| {
-        // Строка занимает всю ширину панели.
-        line.set_width(row.width);
-        // Миниатюра списка узкая: имя и состояние важнее картинки.
-        let card = thumbnail(
-            line,
-            &row,
-            LIST_THUMBNAIL_WIDTH,
-            LIST_THUMBNAIL_HEIGHT,
-            config,
-            actions,
-        );
-        // Подписи занимают остаток строки и растягивают её на высоту ряда.
-        line.vertical(|text| {
-            // Высота ряда держится подписью: миниатюра в списке низкая.
-            text.set_min_height(LIST_ROW_HEIGHT - 8.0);
-            // Имя файла — первая строка подписи.
-            text.add(
-                eframe::egui::Label::new(
-                    eframe::egui::RichText::new(row.entry.name)
-                        .size(12.0)
-                        .color(config.theme.text_primary),
-                )
-                .truncate(),
+    let inner = ui.allocate_ui_with_layout(
+        // Строка занимает всю ширину панели и постоянную высоту.
+        eframe::egui::vec2(row.width, LIST_ROW_HEIGHT),
+        // Миниатюра и подписи выровнены по центру строки.
+        eframe::egui::Layout::left_to_right(eframe::egui::Align::Center),
+        |line| {
+            // Строка занимает всю ширину панели.
+            line.set_width(row.width);
+            // Миниатюра списка узкая: имя и состояние важнее картинки.
+            let card = thumbnail(
+                line,
+                &row,
+                LIST_THUMBNAIL_WIDTH,
+                LIST_THUMBNAIL_HEIGHT,
+                config,
+                actions,
             );
-            // Вторая строка: длительность и состояние словами.
-            text.add(
-                eframe::egui::Label::new(
-                    eframe::egui::RichText::new(detail_line(&row.entry))
-                        .size(10.5)
-                        .color(config.theme.text_secondary),
-                )
-                .truncate(),
-            );
-        });
-        // Отклик миниатюры уходит вызывающему коду.
-        card
-    })
-    .inner
+            // Подписи занимают остаток строки и растягивают её на высоту ряда.
+            line.vertical(|text| {
+                // Высота ряда держится подписью: миниатюра в списке низкая.
+                text.set_min_height(LIST_ROW_HEIGHT - 8.0);
+                // Имя файла — первая строка подписи.
+                text.add(
+                    eframe::egui::Label::new(
+                        eframe::egui::RichText::new(row.entry.name)
+                            .size(12.0)
+                            .color(config.theme.text_primary),
+                    )
+                    .truncate(),
+                );
+                // Вторая строка: длительность и состояние словами.
+                text.add(
+                    eframe::egui::Label::new(
+                        eframe::egui::RichText::new(detail_line(&row.entry))
+                            .size(10.5)
+                            .color(config.theme.text_secondary),
+                    )
+                    .truncate(),
+                );
+            });
+            // Отклик миниатюры уходит вызывающему коду.
+            card
+        },
+    );
+    // Отдаём отклик миниатюры строки.
+    inner.inner
 }
 
 // Собираем вторую строку подписи: длительность и состояние.

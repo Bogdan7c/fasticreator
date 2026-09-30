@@ -132,7 +132,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
     // Применяем намерения таймлайна до отрисовки инспектора: он увидит свежий документ.
     app.apply_timeline_actions(timeline_actions, ui.ctx());
     // Библиотека тянется за правую кромку и тоже может быть скрыта.
-    let library_actions = if library_slot.visible {
+    let mut library_frame = if library_slot.visible {
         // Разбираем приложение на независимые владельцы: панель читает документ и очередь,
         // а состояние интерфейса правится ею же. Разбор полей нужен потому, что панель
         // берёт документ у контроллера и состояние одновременно — целым `&mut app` это не выразить.
@@ -168,21 +168,29 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             // Фон панели библиотеки.
             .frame(panel_frame(config.theme.panel_bg))
             .show(ui, |ui| {
-                // Панель читает документ и возвращает намерения: менять документ она не может.
-                let actions = left_library::show(ui, state, config, controller.document(), inputs);
+                // Панель читает документ и возвращает намерения и видимую часть: менять документ она не может.
+                let frame = left_library::show(ui, state, config, controller.document(), inputs);
                 // Панель забирает отведённое ей место: так её ширина не зависит от содержимого.
                 ui.take_available_space();
-                // Отдаём намерения панели наружу.
-                actions
+                // Отдаём итог панели наружу.
+                frame
             })
-            // Намерения панели.
+            // Итог панели.
             .inner
     } else {
-        // Панель скрыта: намерений нет.
-        Vec::new()
+        // Панель скрыта: ни намерений, ни видимых карточек нет.
+        left_library::LibraryFrame {
+            // Скрытая панель ничего не просит.
+            actions: Vec::new(),
+            // Скрытая панель ничего не показывает.
+            visible: Vec::new(),
+        }
     };
+    // Видимая часть библиотеки уходит владельцу медиакэша: приложение подаст по ней запросы
+    // сразу после этого кадра панелей, не дожидаясь следующего.
+    app.visible_library_media = core::mem::take(&mut library_frame.visible);
     // Применяем намерения библиотеки: импорт, удаление источника и работа с очередью.
-    app.apply_library_actions(library_actions);
+    app.apply_library_actions(library_frame.actions);
     // Инспектор тянется за левую кромку; его содержимое прокручивается по вертикали.
     let inspector_actions = if inspector_slot.visible {
         // Панель показана: рисуем свойства и забираем действия.

@@ -26,8 +26,8 @@ use crate::library::{CardKey, ImportId, ImportQueue};
 use crate::editor::EditorCommand;
 // Импортируем owner export snapshots и intents его модального UI.
 use crate::export::{ExportCancelError, ExportQueue, ExportStartError};
-// Импортируем описание источника и политику его удаления: импорт и библиотека.
-use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec};
+// Импортируем описание источника, адрес его содержимого и политику удаления: импорт и библиотека.
+use crate::model::media::{MediaContentKey, MediaRemovalPolicy, MediaSourceSpec};
 // Идентификатор source нужен re-link маршруту: действие адресует источник, не карточку.
 use crate::model::ids::MediaId;
 // Импортируем намерения панели библиотеки: их исполняет приложение.
@@ -111,6 +111,13 @@ pub struct EditorApp {
     preview: PreviewPipeline,
     // Результаты thumbnail и waveform живут отдельно от единственной текстуры preview.
     library_media: LibraryMediaPresentation,
+    // Адреса содержимого карточек, которые панель нарисовала в предыдущем кадре.
+    //
+    // Именно по ним подаются запросы: работа следует за видимой частью библиотеки,
+    // а не за числом источников в документе.
+    visible_library_media: Vec<MediaContentKey>,
+    // Буфер запросов, ушедших из видимой части: переиспользуется между кадрами.
+    offscreen_library_requests: Vec<crate::media::RequestId>,
     // Буфер событий кадра: переиспользуется, чтобы не выделять память на каждый кадр.
     media_events: Vec<MediaEvent>,
     // Буфер порции импорта: пары «строка, путь» перед отправкой на разбор.
@@ -213,6 +220,10 @@ impl EditorApp {
             preview: PreviewPipeline::new(),
             // Карточки библиотеки ещё не получили texture или форму волны.
             library_media: LibraryMediaPresentation::new(),
+            // Видимой части библиотеки ещё нет: панель заполнит её первым же кадром.
+            visible_library_media: Vec::new(),
+            // Снимать пока нечего: незавершённых запросов нет.
+            offscreen_library_requests: Vec::new(),
             // Буфер событий кадра пока пуст.
             media_events: Vec::new(),
             // Буфер порции импорта пока пуст: очередь наполнится выбором файлов.
@@ -267,6 +278,10 @@ impl EditorApp {
         self.preview.clear();
         // Текстуры и peaks библиотеки принадлежат старому документу и не переживают его.
         self.library_media.clear();
+        // Видимая часть библиотеки относится к прежним адресам содержимого.
+        self.visible_library_media.clear();
+        // Буфер снятых запросов тоже относился к прежнему проекту.
+        self.offscreen_library_requests.clear();
         // Поверхность нового документа начинает без кадра и без старого жеста скраббинга.
         self.state.player.reset_preview();
         // Выделение прежнего документа не переживает замену: номера клипов чужого проекта не наши.
@@ -437,19 +452,25 @@ impl EditorApp {
         }
         // Requested playhead или документ могли измениться: pipeline подаст только отличающийся snapshot.
         self.sync_preview();
-        // Каждый подтверждённый source получает ровно свой thumbnail или waveform request.
-        self.sync_library_media();
+        // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
+        layout::show_panels(self, ui);
+        // Видимые карточки библиотеки получают каждый свою миниатюру или форму волны.
+        //
+        // Порядок обязателен именно такой: запросы подаются по той видимой части, которую панель
+        // нарисовала в этом же кадре. Поэтому прокрутка библиотеки сразу меняет набор работы,
+        // а не ждёт следующего кадра; бюджет кадра и снятие ушедших из вида запросов живут там же.
+        let library_work = self.sync_library_media();
         // Пока provider не ответил, egui продолжает качать media clock без busy loop.
         if self.preview.has_pending()
             || self.library_media.has_pending()
             || self.exports.has_work()
             || self.captions.has_work()
+            // Свежая работа этого кадра тоже требует следующего: иначе очередь встала бы.
+            || library_work
         {
             // Кадр мока приходит быстро, а реальный provider не требует постоянной перерисовки.
             ui.ctx().request_repaint_after(Duration::from_millis(16));
         }
-        // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
-        layout::show_panels(self, ui);
         // Поверх панелей показываем вопрос о несохранённых правках, если он есть.
         self.show_unsaved_question(ui);
         // Export modal рисуется последним: он блокирует ввод в панели и показывает общий task list.
@@ -1540,6 +1561,15 @@ mod tests;
 // Тесты пути кадра медиасервиса: тот же headless-кадр, но с управляемым моком.
 #[cfg(test)]
 mod media_tests;
+// Адреса содержимого переживают Undo и ветвление истории без коллизий кэша.
+#[cfg(test)]
+mod media_identity_tests;
+// Клип сохраняет ввод одного жеста после смены дорожки.
+#[cfg(test)]
+mod track_drag_tests;
+// Нагрузочные сценарии шага 20: работа кадра следует за видимой частью, а не за размером проекта.
+#[cfg(test)]
+mod load_tests;
 // Сквозная provider boundary проверка: UI sync передаёт source metadata сервису без Project.
 #[cfg(test)]
 mod provider_route_tests;

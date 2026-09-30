@@ -326,8 +326,11 @@ pub fn media_event_text(event: &MediaEvent) -> Option<&'static str> {
         MediaEvent::Cancelled { reason, .. } => match reason {
             // Пользователь попросил прекратить работу: подтверждаем это словами.
             CancelReason::RequestedByUser => Some("Media request cancelled."),
-            // Вытеснение запроса и смена проекта — не новость для пользователя.
-            CancelReason::Superseded | CancelReason::SessionReplaced => None,
+            // Вытеснение, уход за пределы видимой части и смена проекта — не новость
+            // для пользователя: он не просил эту отмену и заметил бы только лишний шум.
+            CancelReason::Superseded | CancelReason::OutOfView | CancelReason::SessionReplaced => {
+                None
+            }
         },
         // Готовые данные, прогресс и завершение задачи молчат: их покажет рабочая панель.
         _ => None,

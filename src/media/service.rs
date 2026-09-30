@@ -48,6 +48,8 @@ pub enum CancelError {
 pub struct MediaStatistics {
     // Сколько запросов сейчас в работе.
     in_flight: usize,
+    // Сколько запросов служба приняла за всё время: по этому числу видно объём запрошенной работы.
+    submitted: u64,
     // Сколько ответов отброшено как устаревшие: прежний проект или прежний монтаж.
     stale_responses: u64,
     // Сколько ответов отброшено как ненужные: вытесненные, снятые и чужие.
@@ -60,6 +62,12 @@ impl MediaStatistics {
     pub const fn in_flight(&self) -> usize {
         // Возвращаем размер очереди.
         self.in_flight
+    }
+
+    // Отдаём число принятых запросов.
+    pub const fn submitted(&self) -> u64 {
+        // Счётчик растёт на каждом принятом запросе.
+        self.submitted
     }
 
     // Отдаём число отброшенных устаревших ответов.
@@ -89,6 +97,8 @@ pub struct MediaService {
     next_number: u64,
     // Буфер дренажа: переиспользуется, чтобы не выделять память на каждый кадр.
     drained: Vec<MediaEvent>,
+    // Сколько запросов принято за всё время.
+    submitted: u64,
     // Сколько ответов отброшено как устаревшие.
     stale_responses: u64,
     // Сколько ответов отброшено как ненужные.
@@ -113,6 +123,8 @@ impl MediaService {
             next_number: 0,
             // Пустой буфер дренажа: память под него выделится при первом использовании.
             drained: Vec::new(),
+            // Принятых запросов пока нет.
+            submitted: 0,
             // Отброшенных ответов пока нет.
             stale_responses: 0,
             // Ненужных ответов пока нет.
@@ -184,6 +196,8 @@ impl MediaService {
         self.provider.submit(&request, now);
         // Запоминаем идентификатор до переноса запроса в очередь.
         let id = request.id();
+        // Считаем объём запрошенной работы: по этому числу измеряется нагрузка (шаг 20).
+        self.submitted += 1;
         // Запрос остаётся в очереди до закрывающего ответа.
         self.in_flight.push(request);
         // Отдаём вызывающему коду идентификатор для отмены и сопоставления.
@@ -192,15 +206,41 @@ impl MediaService {
 
     // Просим отменить запрос: подтверждение придёт от исполнителя, а не сразу по нажатию.
     pub fn cancel(&mut self, request: RequestId, now: MediaClock) -> Result<(), CancelError> {
+        // Отмена по просьбе пользователя отличается от прочих причин только поводом,
+        // а подтверждение приходит тем же событием.
+        self.cancel_with(request, CancelReason::RequestedByUser, now)
+    }
+
+    // Снимаем запрос, который перестал попадать в видимую часть интерфейса.
+    //
+    // Отдельный метод, а не общий `cancel`: причина отмены разная, и пользователь не должен
+    // видеть сообщение об отмене, которую он не просил. Запрос при этом не получает terminal
+    // состояния у своего владельца: при обратной прокрутке он будет подан заново.
+    pub fn cancel_out_of_view(
+        &mut self,
+        request: RequestId,
+        now: MediaClock,
+    ) -> Result<(), CancelError> {
+        // Отменяем ту же работу, что и по просьбе пользователя, но с честной причиной.
+        self.cancel_with(request, CancelReason::OutOfView, now)
+    }
+
+    // Отменяем запрос с названной причиной: причина уходит исполнителю и возвращается обратно.
+    fn cancel_with(
+        &mut self,
+        request: RequestId,
+        reason: CancelReason,
+        now: MediaClock,
+    ) -> Result<(), CancelError> {
         // Отменять можно только запрос, который ещё стоит в очереди.
         if self.position_of(request).is_none() {
             // Называем причину отказа вместо тихого «ничего не произошло».
             return Err(CancelError::UnknownRequest);
         }
         // Просьба об отмене уходит исполнителю вместе с причиной.
-        self.provider
-            .cancel(request, CancelReason::RequestedByUser, now);
-        // Подтверждение придёт событием `MediaEvent::Cancelled`.
+        self.provider.cancel(request, reason, now);
+        // Запрос остаётся в очереди до подтверждения от исполнителя: отменить и не успеть
+        // не одно и то же, а освобождать место до подтверждения значило бы обещать лишнее.
         Ok(())
     }
 
@@ -258,6 +298,8 @@ impl MediaService {
         MediaStatistics {
             // Размер очереди.
             in_flight: self.in_flight.len(),
+            // Принятые за всё время запросы.
+            submitted: self.submitted,
             // Отброшенные устаревшие ответы.
             stale_responses: self.stale_responses,
             // Отброшенные ненужные ответы.

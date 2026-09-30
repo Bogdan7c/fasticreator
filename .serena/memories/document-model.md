@@ -18,7 +18,7 @@
 
 ## Clip geometry
 - A clip stores `timeline: TimeRange`, `source_start: Time`, `speed: Speed`; `source_range()` is derived.
-- Clips on a track are kept sorted by start; `Track::insert_clip` places them.
+- Clips on a track are kept sorted by start; ends need not be sorted because overlays and restored documents can overlap. `Track::insert_clip`, split insertion and trim preserve start order. `Track::clip_indices_in_window(first, last)` uses a lazy owner-maintained max-end index in `project/clip_intervals.rs`; insert/take/split/trim/speed invalidate it. Index cache is excluded from document equality/persistence; details and tests: `mem:viewport-caches`.
 
 ## Owner commands
 - Clips/tracks/markers (editing.rs): `add_clip`, `delete_clip`, `split_clip`, `move_clip`, `move_clip_to_new_track`, `trim_clip`, `set_clip_speed`, `set_clip_style`, `set_clip_text`, `set_track_state`, `set_settings`, `add_marker`, `move_marker`, `delete_marker`, `rename_marker`, `link_clips`, `unlink_clips`, `next_track_name`, `track_mut`, `track_index_of_clip`, `media_kind_of`, `validate_clip_content`, plus `trimmed_geometry` / `track_accepts_media_kind` (`pub(super)`). `set_clip_text` accepts only `ClipContent::Text`, observes track lock, returns `EditOutcome`, and rejects media through `ClipOpError::TextContentExpected`.
@@ -57,3 +57,8 @@
 - `ClipSpec::text`, `ClipSpec::subtitle` и `ClipSpec::auto_caption_mock` создают actual text data. Text style принадлежит text clip; effect stack принадлежит любому visual clip (text/video), но не audio. Effect instance сохраняет ID, порядок, enabled и typed parameters.
 - `Project::transition_boundary_for` и add/set transition APIs проверяют: два существующих clip, один track, точное соприкосновение границ, ненулевую duration и наличие достаточного материала в обоих clip. Удаление clip обязано удалить все transitions с его ID; successful trim/split/move/speed очищают transitions, которые больше не проходят boundary validation; restore повторяет validation.
 - File boundary: `ClipRestore` несёт optional `text_presentation` и `EffectStack`, `ProjectRestore` — transitions. `#[serde(default)]` сохраняет чтение legacy JSON; read/write round-trip IDs/order/parameters. Проверки: `project_file::tests::round_trip::subtitle_and_test_effect_add_edit_save_open_and_undo`, `model::project::creative::tests::deleting_a_boundary_clip_removes_its_transition_and_long_duration_is_refused`.
+
+
+## Сессионные адреса источников
+
+- `MediaSource::content_key()` возвращает `MediaContentKey(MediaId, MediaRevision)`; общий счётчик `MediaLibrary` разделяется снимками Undo и выдаёт новые номера и для AddMediaSource, и для настоящего relink. Current key снимка возвращается при Undo/Redo, счётчик не откатывается. Сессионные поля не сериализуются и не влияют на PartialEq/Dirty. Реализация в `model/media/content.rs`, сквозная приёмка и инварианты — `mem:viewport-caches`.

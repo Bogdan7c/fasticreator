@@ -50,6 +50,18 @@ fn attach_scenario(app: &mut EditorApp, scenario: MockScenario) {
     app.media = MediaService::new(Box::new(MockMediaProvider::new(scenario)));
 }
 
+// Отдаём адрес содержимого источника: именно им адресуются миниатюра и форма волны.
+//
+// Адрес берётся у живого документа, а не собирается в тесте: ревизия привязки к файлу
+// принадлежит источнику, и её значение тест не должен угадывать.
+fn content_of(app: &EditorApp, media: MediaId) -> MediaContentKey {
+    // Источник обязан быть в документе: иначе тест проверял бы чужой адрес.
+    app.document()
+        .media_source(media)
+        .expect("источник теста присутствует в документе")
+        .content_key()
+}
+
 // Собираем время документа из секунд для запросов теста.
 fn at(seconds: f64) -> Time {
     // Тестовое время конечно, поэтому перевод не может отказать.
@@ -656,9 +668,17 @@ fn library_media_results_arrive_while_preview_is_idle() {
     // Следующий UI-кадр прокачивает mock events и фиксирует texture upload библиотеки.
     let uploaded = run_frame_with_textures(&context, &mut app, 0.5);
     // Video request дошёл до app-owned texture cache.
-    assert!(app.library_media.thumbnail(video).is_some());
+    assert!(
+        app.library_media
+            .thumbnail(content_of(&app, video))
+            .is_some()
+    );
     // Audio request дошёл до app-owned waveform cache.
-    assert!(app.library_media.waveform(audio).is_some());
+    assert!(
+        app.library_media
+            .waveform(content_of(&app, audio))
+            .is_some()
+    );
     // Ни одна uploaded library texture не превосходит лимит из config даже при большом project output.
     assert!(
         uploaded
@@ -669,13 +689,13 @@ fn library_media_results_arrive_while_preview_is_idle() {
     // Берём точный texture id и число provider peaks до следующей отрисовки карточек.
     let thumbnail_texture = app
         .library_media
-        .thumbnail(video)
+        .thumbnail(content_of(&app, video))
         .expect("video thumbnail cache is ready")
         .id();
     // Число столбиков определяется настоящим waveform payload, а не константой painter.
     let waveform_peaks = app
         .library_media
-        .waveform(audio)
+        .waveform(content_of(&app, audio))
         .expect("audio waveform cache is ready")
         .peaks()
         .len();
@@ -743,7 +763,7 @@ fn portrait_source_reaches_library_as_a_portrait_thumbnail() {
     // Cache получил ровно тот результат, который provider построил по request geometry.
     let texture = app
         .library_media
-        .thumbnail(media)
+        .thumbnail(content_of(&app, media))
         .expect("portrait thumbnail is cached");
     assert_eq!(texture.size(), expected_size);
     let texture_id = texture.id();
@@ -806,6 +826,8 @@ fn undo_restored_source_retries_thumbnail_after_absent_response() {
     // Первый кадр принимает thumbnail request.
     let context = Context::default();
     let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
+    // Адрес содержимого запоминается до удаления: ни удаление, ни Undo его не меняют.
+    let content = content_of(&app, media);
     // Удаляем source до terminal response: этот путь идёт через владельца документа и историю.
     app.controller
         .apply(EditorCommand::RemoveMediaSource {
@@ -816,7 +838,7 @@ fn undo_restored_source_retries_thumbnail_after_absent_response() {
     // Provider отвечает, пока source отсутствует: flow должен только discard request mapping.
     let _ = run_frame(&context, &mut app, Vec::new(), 0.5);
     // Удаление не превращает отсутствующий source в terminal provider failure.
-    assert!(!app.library_media.is_unavailable(media));
+    assert!(!app.library_media.is_unavailable(content));
     // Undo восстанавливает тот же устойчивый source identifier.
     app.controller.undo().expect("remove command can be undone");
     assert!(app.document().media_source(media).is_some());
@@ -825,9 +847,9 @@ fn undo_restored_source_retries_thumbnail_after_absent_response() {
     assert!(app.library_media.has_pending());
     // Следующий кадр принимает fresh FrameReady и возвращает texture карточке.
     let _ = run_frame(&context, &mut app, Vec::new(), 1.0);
-    assert!(app.library_media.thumbnail(media).is_some());
+    assert!(app.library_media.thumbnail(content).is_some());
     // Новая успешная texture не оставляет ложный unavailable marker.
-    assert!(!app.library_media.is_unavailable(media));
+    assert!(!app.library_media.is_unavailable(content));
 }
 
 // Поздний `Failed` удалённого source не ставит marker и Undo запускает свежий thumbnail request.
@@ -855,6 +877,8 @@ fn undo_restored_source_retries_thumbnail_after_absent_failure() {
     // Первый кадр ставит request, который provider завершит отказом.
     let context = Context::default();
     let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
+    // Адрес содержимого запоминается до удаления: Undo вернёт тот же адрес.
+    let content = content_of(&app, media);
     // Удаляем source до прихода `Failed`.
     app.controller
         .apply(EditorCommand::RemoveMediaSource {
@@ -864,12 +888,12 @@ fn undo_restored_source_retries_thumbnail_after_absent_failure() {
         .expect("free source can be removed");
     // Terminal event для absent source только стирает ownership request.
     let _ = run_frame(&context, &mut app, Vec::new(), 0.5);
-    assert!(!app.library_media.is_unavailable(media));
+    assert!(!app.library_media.is_unavailable(content));
     // Undo возвращает тот же `MediaId`, которому разрешён новый request.
     app.controller.undo().expect("remove command can be undone");
     let _ = run_frame(&context, &mut app, Vec::new(), 0.6);
     assert!(app.library_media.has_pending());
     // Новый request остаётся честно unavailable из-за уже живого source и нового Failed.
     let _ = run_frame(&context, &mut app, Vec::new(), 1.0);
-    assert!(app.library_media.is_unavailable(media));
+    assert!(app.library_media.is_unavailable(content));
 }

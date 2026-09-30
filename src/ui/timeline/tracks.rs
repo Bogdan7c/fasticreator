@@ -10,7 +10,7 @@
 //! понимает, на какую дорожку попадёт клип.
 
 // Импортируем прямоугольник, границы, прокрутку и контекст панели.
-use eframe::egui::{Align, Layout, Pos2, Rangef, Rect, ScrollArea, Sense, Ui, Vec2};
+use eframe::egui::{Align, Id, Layout, Pos2, Rangef, Rect, ScrollArea, Sense, Ui, Vec2};
 
 use crate::config::AppConfig;
 use crate::editor::EditorAction;
@@ -23,7 +23,7 @@ use crate::timeline::view::TimelineView;
 use crate::ui::timeline::clips::{self, ClipsContext};
 use crate::ui::timeline::drop_media;
 use crate::ui::timeline::gesture::{self, EditModes};
-use crate::ui::timeline::rows::TrackRows;
+use crate::ui::timeline::rows::{self, TrackRows};
 use crate::ui::timeline::toolbar::report_control_accessibility;
 use crate::widgets::control::{Availability, ControlState, Selection};
 use crate::widgets::timeline_icons::{TimelineIconKind, draw_timeline_icon};
@@ -32,6 +32,8 @@ use crate::widgets::timeline_icons::{TimelineIconKind, draw_timeline_icon};
 const TRACKS_SCROLL_ID: &str = "timeline_tracks";
 // Ключ фона под дорожками: за него берутся, когда рисуют рамку выделения.
 const TRACKS_BACKGROUND_ID: &str = "timeline_tracks_background";
+// Ключ строки дорожки: он вместе с идентификатором дорожки даёт устойчивый контекст строки.
+const TRACK_ROW_ID_SALT: &str = "timeline_track_row";
 // Высота мини-кнопок заголовка дорожки.
 const HEADER_BUTTON_SIZE_PX: f32 = 22.0;
 // Размер значка внутри мини-кнопки заголовка.
@@ -69,6 +71,9 @@ pub fn show(
     let mut actions: Vec<EditorAction> = Vec::new();
     // Ввод, собранный при обходе дорожек.
     let mut input = TracksInput::default();
+    // Буфер накопленных высот строк живёт между кадрами: панель переиспользует его,
+    // а не выделяет заново на каждой отрисовке большого документа.
+    let mut row_offsets: Vec<f32> = Vec::new();
     // Прокрутка живёт строго в области дорожек: полоса линейки в неё не входит.
     // Иначе первая дорожка уезжала бы под линейку, и её нельзя было бы вернуть прокруткой.
     ui.scope_builder(
@@ -80,13 +85,22 @@ pub fn show(
                 .id_salt(TRACKS_SCROLL_ID)
                 // Дорожки занимают отведённую область целиком: пустого места снизу не остаётся.
                 .auto_shrink([false, false])
-                .show(ui, |content| {
+                // Видимую часть прокрутки панель знает изнутри: по ней выбираются строки
+                // дорожек, попавшие в кадр. Дорожки за кадром не рисуются вовсе — иначе
+                // проект на тысячу дорожек стоил бы панели столько же, сколько все они вместе.
+                .show_viewport(ui, |content, viewport| {
                     // Дорожки идут вплотную: зазор задавали бы интервалы раскладки, и высота
                     // дорожки перестала бы совпадать с конфигом.
                     content.spacing_mut().item_spacing.y = 0.0;
+                    // Верх содержимого прокрутки в экранных координатах: с него начинаются строки.
+                    let top = content.cursor().top();
                     // Раскладку строк считает один владелец высот: строки, поиск строки под
-                    // курсором и предпросмотр перетаскивания пользуются ей же.
-                    let rows = TrackRows::new(document.tracks(), config, content.cursor().top());
+                    // курсором, видимые строки и предпросмотр перетаскивания пользуются ей же.
+                    rows::fill_row_offsets(document.tracks(), config, &mut row_offsets);
+                    let rows = TrackRows::new(document.tracks(), top, &row_offsets);
+                    // Высота содержимого прокрутки задаётся суммой строк: полоса прокрутки
+                    // обязана знать про весь документ, даже если нарисованы только видимые строки.
+                    content.set_height(rows.total_height());
                     // Всё, что нужно клипам: геометрия, документ и раскладка строк.
                     let ctx = ClipsContext {
                         // Области кадра.
@@ -106,11 +120,16 @@ pub fn show(
                     };
                     // Фон под дорожками принимает ввод рамки выделения.
                     marquee_background(content, ctx, state, &mut input);
-                    // Перебираем дорожки документа в порядке отображения.
-                    for (index, track) in document.tracks().iter().enumerate() {
-                        // Строка дорожки идёт вплотную за предыдущей.
+                    // Перебираем только видимые дорожки: остальные не рисуются и не обслуживают ввод.
+                    for index in rows.visible_rows(viewport.y_range()) {
+                        // Строка дорожки: границы берутся из раскладки высот.
                         let Some(span) = rows.span(index) else {
                             // Раскладка не знает такой строки: дальше дорожки нет.
+                            continue;
+                        };
+                        // Дорожка по номеру из документа.
+                        let Some(track) = document.tracks().get(index) else {
+                            // Номера расходятся с документом: рисовать нечего.
                             continue;
                         };
                         // Рисуем одну дорожку: заголовок слева и клипы по своим временам.
@@ -231,13 +250,29 @@ fn show_track(
     // Ввод, собранный при обходе дорожек.
     input: &mut TracksInput,
 ) {
-    // Занимаем строку дорожки целиком: заголовок и область времени делят её по горизонтали.
-    let (row, _) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), span.span()), Sense::hover());
+    // Строка дорожки занимает всю ширину содержимого: заголовок и область времени делят её
+    // по горизонтали. Место строки задаётся арифметикой раскладки, а не потоком раскладки egui:
+    // иначе невидимые строки занимали бы место в кадре и сдвигали видимые.
+    let row = Rect::from_x_y_ranges(ui.max_rect().x_range(), span);
+    // Свой контекст отрисовки на строку. Идентификатор берётся от дорожки, а не от места
+    // строки на экране: при прокрутке кнопки заголовка сохраняют фокус и своё состояние.
+    let mut row_ui = ui.new_child(
+        eframe::egui::UiBuilder::new()
+            .max_rect(row)
+            .id(Id::new((TRACK_ROW_ID_SALT, track.id()))),
+    );
     // Заголовок рисуется в колонке заголовков.
-    show_header(ui, ctx.config, ctx.frame, track, row, actions);
+    show_header(&mut row_ui, ctx.config, ctx.frame, track, row, actions);
     // Клипы дорожки рисуются в области времени по абсолютным координатам.
-    clips::show_clips(ui, ctx, state, track, row, actions, &mut input.marquee_hits);
+    clips::show_clips(
+        &mut row_ui,
+        ctx,
+        state,
+        track,
+        row,
+        actions,
+        &mut input.marquee_hits,
+    );
 }
 
 // Рисуем заголовок дорожки: ряд мини-кнопок и подпись под ним.

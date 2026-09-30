@@ -34,6 +34,10 @@ use crate::timeline::layout::TimelineFrame;
 use crate::timeline::view::TimelineView;
 // Импортируем разбор нажатия по плашке: он решает, за что взялся пользователь.
 use crate::ui::timeline::grab::{ClipGrab, edge_grab_width, grab_at};
+// Импортируем видимую часть дорожки: какие клипы попадают в кадр и где стоят их плашки.
+use crate::ui::timeline::visible::{
+    free_space_after, free_space_before, visible_clips, visual_range,
+};
 // Импортируем машину жеста: она решает, что отправить документу.
 use crate::ui::timeline::gesture::{self, DragEnd, DragStep, EditModes};
 // Импортируем раскладку дорожек: предпросмотр встаёт по строкам дорожек.
@@ -127,8 +131,13 @@ pub fn show_clips(
     let clips = track.clips();
     // Идентификатор клипа, за который тянет пользователь: он ведёт жест, даже уехав из вида.
     let dragged = state.timeline.drag().map(|drag| drag.primary());
-    // Рисуем и обслуживаем каждую плашку.
-    for (index, clip) in clips.iter().enumerate() {
+    // Индекс пропускает невидимые интервалы, включая короткие клипы под длинным оверлеем.
+    // Ведущий клип жеста добавляется отдельно, не расширяя окно на промежуточные плашки.
+    let window = visible_clips(track, ctx.frame, ctx.view, clip_area, dragged);
+    // Рисуем и обслуживаем каждую плашку видимого окна.
+    for index in window {
+        // Клип, чья плашка рисуется и обслуживается.
+        let clip = &clips[index];
         // Координаты плашки считаются тем же окном времени, что у линейки.
         let visual = visual_range(ctx.frame, ctx.view, clip, clip_area);
         // Плашка целиком за пределами вида: рисовать нечего. Ведущий жест клип остаётся
@@ -149,7 +158,9 @@ pub fn show_clips(
         // Отклик клипа: клик, перетаскивание, наведение и фокус приходят от egui.
         let response = ui.interact(
             Rect::from_x_y_ranges(hit, Rangef::new(top, bottom)),
-            ui.make_persistent_id(("timeline_clip", clip.id())),
+            // Клип может сменить дорожку в середине жеста. ID не зависит от row_ui,
+            // иначе egui потеряет dragged/drag_stopped после первой команды переезда.
+            eframe::egui::Id::new(("timeline_clip", clip.id())),
             // Клик и перетаскивание сразу: порог отличает перетаскивание от клика по движению.
             Sense::click_and_drag(),
         );
@@ -518,82 +529,6 @@ fn append_delete_commands(
             );
         }
     }
-}
-
-// Считаем координаты плашки клипа в экранных координатах.
-pub fn visual_range(
-    // Области кадра: область времени панели.
-    frame: TimelineFrame,
-    // Видимое окно времени.
-    view: TimelineView,
-    // Клип, чьи координаты нужны.
-    clip: &Clip,
-    // Область клипов дорожки.
-    area: Rect,
-) -> Rangef {
-    // Начало и конец клипа переводятся в координаты одним и тем же окном времени.
-    let start = frame.screen_x(view, clip.start());
-    let end = frame.screen_x(view, clip.end());
-    // Плашка не бывает нулевой ширины: клип нулевой длительности в документе не существует,
-    // но при очень мелком масштабе округление могло бы дать точку — оставляем минимальный штрих.
-    let end = if end <= start { start + 1.0 } else { end };
-    // Далеко уехавшие плашки не нужно тянуть через весь экран: обрезаем по видимой области.
-    Rangef::new(start.max(area.min.x - 1.0), end.min(area.max.x + 1.0))
-}
-
-// Считаем свободное место слева от плашки: до соседа или до края области времени.
-//
-// Сосед берётся прямо из списка клипов дорожки: клипы идут по времени, поэтому предыдущий
-// в списке и есть левый сосед. Промежуточный набор координат для этого не нужен.
-fn free_space_before(
-    // Номер клипа в списке дорожки.
-    index: usize,
-    // Клипы дорожки в порядке времени.
-    clips: &[Clip],
-    // Области кадра.
-    frame: TimelineFrame,
-    // Видимое окно времени.
-    view: TimelineView,
-    // Область клипов дорожки.
-    area: Rect,
-) -> f32 {
-    // Координата левого края плашки.
-    let left = visual_range(frame, view, &clips[index], area).min;
-    // Левый сосед: у первого клипа его нет, поэтому ограничением служит край области времени.
-    let limit = match index.checked_sub(1).and_then(|prev| clips.get(prev)) {
-        // Сосед есть: расширяться можно до его правого края.
-        Some(previous) => visual_range(frame, view, previous, area).max,
-        // Соседа нет: расширяться можно до левого края области времени.
-        None => area.min.x,
-    };
-    // Свободное место не бывает отрицательным: перекрытие клипов расширения не даёт.
-    (left - limit).max(0.0)
-}
-
-// Считаем свободное место справа от плашки: до соседа или до края области времени.
-fn free_space_after(
-    // Номер клипа в списке дорожки.
-    index: usize,
-    // Клипы дорожки в порядке времени.
-    clips: &[Clip],
-    // Области кадра.
-    frame: TimelineFrame,
-    // Видимое окно времени.
-    view: TimelineView,
-    // Область клипов дорожки.
-    area: Rect,
-) -> f32 {
-    // Координата правого края плашки.
-    let right = visual_range(frame, view, &clips[index], area).max;
-    // Правый сосед: у последнего клипа его нет, поэтому ограничением служит край области времени.
-    let limit = match clips.get(index + 1) {
-        // Сосед есть: расширяться можно до его левого края.
-        Some(next) => visual_range(frame, view, next, area).min,
-        // Соседа нет: расширяться можно до правого края области времени.
-        None => area.max.x,
-    };
-    // Свободное место не бывает отрицательным: перекрытие клипов расширения не даёт.
-    (limit - right).max(0.0)
 }
 
 // Рисуем полосы захвата у краёв плашки: за них клип обрезают.

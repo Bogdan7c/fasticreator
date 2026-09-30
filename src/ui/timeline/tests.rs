@@ -126,6 +126,23 @@ fn paint(
 ) -> Vec<Shape> {
     // Контекст один на все кадры: в нём живут нажатия и прокрутка.
     let context = Context::default();
+    // Рисуем кадры в этом контексте.
+    paint_in(&context, state, project, panel, config, frames)
+}
+
+// Рисуем последовательность кадров панели в готовом контексте.
+//
+// Отдельный вход с контекстом нужен измерениям: прогрев и измеряемые кадры обязаны идти
+// в одном контексте, иначе каждый кадр платит за создание шрифтов и памяти виджетов.
+fn paint_in(
+    // Контекст, в котором живут память виджетов и шрифты.
+    context: &Context,
+    state: &mut UiState,
+    project: &Project,
+    panel: Vec2,
+    config: &AppConfig,
+    frames: Vec<(Vec<Event>, f64)>,
+) -> Vec<Shape> {
     // Фигуры последнего кадра: их и проверяет тест.
     let mut shapes = Vec::new();
     for (events, time) in frames {
@@ -988,6 +1005,367 @@ fn collect_text_chips(shape: &Shape, config: &AppConfig, out: &mut Vec<Rect>) {
     }
 }
 
+// Собираем документ из одного медиаклипа заданной длительности на одной дорожке.
+//
+// Набор нужен там, где проверяется не раскладка, а стоимость кадра: одна длинная плашка
+// и тысяча коротких должны стоить панели одинаково, если занимают один и тот же вид.
+fn single_clip_project(
+    // Длительность клипа и его материала в секундах.
+    clip_secs: f64,
+    // Вид дорожки и материала: видео показывает кадры плёнки, звук — волну.
+    kind: TrackKind,
+) -> Project {
+    // Документ с настройками по умолчанию.
+    let mut project = Project::new(ProjectSettings::default());
+    // Дорожка несёт единственный клип.
+    let track = project.add_track(kind, "V1");
+    // Вид материала совпадает с видом дорожки.
+    let media_kind = match kind {
+        // Звуковая дорожка берёт звуковой материал.
+        TrackKind::Audio => MediaKind::Audio,
+        // Видео и текст: видео берёт кадры.
+        _ => MediaKind::Video,
+    };
+    // Источник материала длится столько же, сколько клип.
+    let source = project
+        .add_media_source("Long.mp4", media_kind, secs(clip_secs))
+        .expect("источник теста добавляется");
+    // Описание клипа занимает весь материал с начала таймлайна.
+    let spec = ClipSpec::media(
+        "Long.mp4",
+        source,
+        TimeRange::new(Time::ZERO, secs(clip_secs)).expect("интервал клипа верен"),
+        Time::ZERO,
+        Speed::NORMAL,
+    );
+    // Клип встаёт на дорожку настоящей командой документа.
+    project
+        .add_clip(track, spec)
+        .expect("клип теста добавляется");
+    // Возвращаем готовый документ.
+    project
+}
+
+// Измеряем время одного кадра панели: прогреваем кадр и считаем среднее по остальным.
+//
+// Первый кадр выбрасывается: в нём egui готовит шрифты и память виджетов, и он всегда дороже.
+// Наружу отдаётся среднее время отрисовки в микросекундах вместе с фигурами последнего кадра.
+fn measure_frames(
+    // Состояние интерфейса теста.
+    state: &mut UiState,
+    // Документ, который рисует панель.
+    project: &Project,
+    // Масштаб в пикселях на секунду.
+    pixels_per_second: f32,
+    // Конфиг панели.
+    config: &AppConfig,
+    // Сколько кадров измерить, не считая прогревочного.
+    frames: u32,
+) -> (u128, Vec<Shape>) {
+    // Масштаб и начало вида ставятся тем же путём, что и в остальных тестах.
+    prepare(
+        state,
+        project,
+        TimelineZoom::manual(pixels_per_second),
+        PANEL_SIZE,
+        config,
+    );
+    // Контекст один на прогрев и измерение: иначе каждый кадр платил бы за создание шрифтов.
+    let context = Context::default();
+    // Прогревочный кадр всего документа не входит в измерение, но его фигуры нужны дальше.
+    let warmup = paint_in(
+        &context,
+        state,
+        project,
+        PANEL_SIZE,
+        config,
+        vec![(Vec::new(), 0.0)],
+    );
+    // Фигуры последнего кадра: у измерения они всегда есть.
+    let mut shapes = warmup;
+    // Суммарное время измеренных кадров.
+    let mut total = core::time::Duration::ZERO;
+    for index in 0..frames {
+        // Время кадра растёт по шагу шестьдесят герц.
+        let time = f64::from(index + 1) / 60.0;
+        // Засекаем кадр панели.
+        let started = std::time::Instant::now();
+        // Кадр идёт в том же контексте, что прогрев.
+        shapes = paint_in(
+            &context,
+            state,
+            project,
+            PANEL_SIZE,
+            config,
+            vec![(Vec::new(), time)],
+        );
+        total += started.elapsed();
+    }
+    // Среднее время кадра в микросекундах и фигуры последнего кадра.
+    (total.as_micros() / u128::from(frames.max(1)), shapes)
+}
+
+// Считаем фигуры заданной заливки: так измеряется объём нарисованного.
+//
+// Кадры плёнки и силуэты внутри плашек рисуются фиксированными цветами виджета клипа,
+// поэтому их число — честное измерение того, сколько миниатюр панель действительно создала.
+fn count_filled(shapes: &[Shape], fill: eframe::egui::Color32) -> usize {
+    // Обходим фигуры кадра и вложенные списки.
+    fn walk(shape: &Shape, fill: eframe::egui::Color32, out: &mut usize) {
+        match shape {
+            // Прямоугольник или круг заданной заливки считается одним нарисованным элементом.
+            Shape::Rect(rect) if rect.fill == fill => *out += 1,
+            // Силуэты миниатюр рисуются кругами.
+            Shape::Circle(circle) if circle.fill == fill => *out += 1,
+            // Вложенные фигуры разбираются по порядку.
+            Shape::Vec(nested) => {
+                for shape in nested {
+                    walk(shape, fill, out);
+                }
+            }
+            // Остальные фигуры этими элементами не являются.
+            _ => {}
+        }
+    }
+    // Считаем фигуры по всему кадру.
+    let mut out = 0;
+    for shape in shapes {
+        walk(shape, fill, &mut out);
+    }
+    out
+}
+
+// Цвет подложки кадра плёнки внутри плашки видеоклипа.
+const FILM_FRAME_COLOR: eframe::egui::Color32 = eframe::egui::Color32::from_rgb(12, 14, 16);
+
+// Проверяем главное обещание шага 20: стоимость кадра следует за видимой частью,
+// а не за размером документа.
+//
+// Сравниваются два документа с одинаковым видом на начало таймлайна: документ из тысяч клипов
+// и документ из жалкой горстки. Нарисовано должно быть одинаково: иначе тысяча клипов стоила бы
+// панели тысячу плашек и тысячу миниатюр, которых никто не видит.
+#[test]
+fn frame_cost_follows_the_visible_part_not_the_document() {
+    // Конфиг панели.
+    let config = AppConfig::default();
+    // Документ из тысяч коротких клипов и документа из сотни таких же: масштаб один.
+    let many = Fixture::load(FixtureId::ManyClips).into_project();
+    // Маленький документ с тем же началом: сотня клипов по полсекунды.
+    let few = sequential_clips(100, 0.5);
+    // Состояние интерфейса у каждого документа своё.
+    let mut many_state = UiState::default();
+    let mut few_state = UiState::default();
+    // Масштаб выбирает около двенадцати секунд видимой части: это десятки клипов, а не тысячи.
+    let shapes_many = timeline_frame(&mut many_state, &many, 100.0, &config);
+    // Тот же масштаб для маленького документа.
+    let shapes_few = timeline_frame(&mut few_state, &few, 100.0, &config);
+    // Плашки обоих кадров.
+    let chips_many = clip_rects(&shapes_many, &config);
+    let chips_few = clip_rects(&shapes_few, &config);
+    // Видимая часть у обоих документов одинаковая: окно времени зависит только от масштаба.
+    assert_eq!(
+        chips_many.len(),
+        chips_few.len(),
+        "кадр документа из тысяч клипов нарисовал {} плашек вместо {}",
+        chips_many.len(),
+        chips_few.len()
+    );
+    // Миниатюр нарисовано тоже столько же: их число следует за шириной плашек, а не за материалом.
+    let frames_many = count_filled(&shapes_many, FILM_FRAME_COLOR);
+    let frames_few = count_filled(&shapes_few, FILM_FRAME_COLOR);
+    assert_eq!(frames_many, frames_few);
+    // Из трёх тысяч клипов документа в кадр попадают десятки.
+    assert!(
+        chips_many.len() < 100,
+        "кадр нарисовал {} плашек из {} клипов документа",
+        chips_many.len(),
+        many.clip_count()
+    );
+    // Измерение для отчёта шага: сколько фигур стоит один кадр при заданном масштабе.
+    eprintln!(
+        "видимая часть: {} плашек, {} миниатюр, {} фигур кадра",
+        chips_many.len(),
+        frames_many,
+        shapes_many.len()
+    );
+}
+
+// Проверяем, что длинный offscreen-клип рисует столько же, сколько короткий, покрывающий вид.
+//
+// Клип длиной в двадцать пять минут не имеет права превратиться в тысячи невидимых миниатюр:
+// кадры плёнки считаются от видимой ширины плашки, а не от длительности материала.
+#[test]
+fn a_long_offscreen_clip_draws_only_its_visible_part() {
+    // Конфиг панели.
+    let config = AppConfig::default();
+    // Длинный ролик: тысяча пятьсот секунд одним клипом.
+    let long = single_clip_project(1_500.0, TrackKind::Video);
+    // Короткий ролик, который целиком покрывает видимую часть того же вида.
+    let short = single_clip_project(12.0, TrackKind::Video);
+    // Один масштаб на оба документа.
+    let mut long_state = UiState::default();
+    let mut short_state = UiState::default();
+    // Сотня пикселей в секунду: короткий ролик занимает почти весь вид, длинный — малую его часть.
+    let long_shapes = timeline_frame(&mut long_state, &long, 100.0, &config);
+    let short_shapes = timeline_frame(&mut short_state, &short, 100.0, &config);
+    // Число нарисованных кадров плёнки зависит от видимой ширины плашки, а не от материала.
+    let long_frames = count_filled(&long_shapes, FILM_FRAME_COLOR);
+    let short_frames = count_filled(&short_shapes, FILM_FRAME_COLOR);
+    // Разница в один кадр — это округление ширины плашки, а не зависимость от длительности.
+    assert!(
+        long_frames.abs_diff(short_frames) <= 1,
+        "длинный клип нарисовал {long_frames} кадров вместо {short_frames}"
+    );
+    // Плашка длинного клипа обрезана по видимой части: она не тянется на тысячи пикселей.
+    let chips = clip_rects(&long_shapes, &config);
+    assert_eq!(chips.len(), 1, "длинный клип обязан быть одной плашкой");
+    assert!(
+        chips[0].width() <= PANEL_SIZE.x,
+        "плашка длинного клипа шире панели: {}",
+        chips[0].width()
+    );
+    // Кадров нарисовано ровно столько, сколько помещается в панель, а не тысяча.
+    assert!(
+        long_frames < 64,
+        "длинный клип нарисовал {long_frames} кадров плёнки"
+    );
+    // Измерение для отчёта шага.
+    eprintln!(
+        "длинный клип: {long_frames} кадров плёнки против {short_frames} у двенадцатисекундного, \
+         ширина плашки {} при 100 px/s",
+        chips[0].width()
+    );
+}
+
+// Проверяем, что панель рисует только видимые строки дорожек.
+//
+// Документ из двух сотен дорожек не имеет права обходить их все: в панель помещаются считанные
+// строки, и стоить кадр должен именно их.
+#[test]
+fn many_track_rows_draw_only_the_visible_rows() {
+    // Конфиг панели.
+    let config = AppConfig::default();
+    // Документ из множества дорожек: каждая несёт по три клипа.
+    let project = Fixture::load(FixtureId::ManyTracks).into_project();
+    // Состояние интерфейса.
+    let mut state = UiState::default();
+    // Масштаб подобран так, чтобы все клипы документа попадали в видимую часть времени:
+    // отсекаются тогда именно строки дорожек, а не клипы внутри строки.
+    let zoom = clips_width(PANEL_SIZE, &config) / project.content_duration().as_secs_f64() as f32;
+    let shapes = timeline_frame(&mut state, &project, zoom, &config);
+    // Плашки всех нарисованных клипов.
+    let chips = clip_rects(&shapes, &config);
+    // Сколько всего клипов в документе: их рисует панель без виртуализации строк.
+    let all_clips = project.clip_count();
+    assert!(
+        chips.len() < all_clips / 8,
+        "кадр нарисовал {} плашек из {all_clips} клипов документа",
+        chips.len()
+    );
+    // Видимых строк ровно столько, сколько помещается по высоте строки из конфига.
+    let visible_rows = (PANEL_SIZE.y / config.layout.track_height).ceil() as usize;
+    let per_row = all_clips / project.tracks().len();
+    assert!(
+        chips.len() <= (visible_rows + 2) * per_row,
+        "кадр нарисовал {} плашек при {visible_rows} видимых строках",
+        chips.len()
+    );
+    // Измерение для отчёта шага.
+    eprintln!(
+        "строки: {} дорожек, нарисовано {} плашек и {} фигур кадра",
+        project.tracks().len(),
+        chips.len(),
+        shapes.len()
+    );
+}
+
+// Измеряем стоимость кадра панели на синтетических документах.
+//
+// Проверка не обещает кадров в секунду: числа печатаются как факт конкретного прогона и сборки.
+// Утверждается только то, что от машины не зависит: кадр с видимой частью документа рисует
+// на порядок меньше фигур, чем кадр, в который попал весь документ целиком. Именно столько
+// стоил кадр до шага 20, потому что панель обходила все клипы и все строки каждый кадр.
+#[test]
+fn frame_cost_measurement_for_the_step_report() {
+    // Конфиг панели.
+    let config = AppConfig::default();
+    // Большой документ: тысячи клипов.
+    let clips = Fixture::load(FixtureId::ManyClips).into_project();
+    // Маленький документ: та же геометрия на десятой части клипов.
+    let small = sequential_clips(100, 0.5);
+    // Документ из множества дорожек.
+    let tracks = Fixture::load(FixtureId::ManyTracks).into_project();
+    // Вписанный масштаб большого документа: в кадр попадает тысяча пятьсот секунд.
+    let fit_zoom = clips_width(PANEL_SIZE, &config) / clips.content_duration().as_secs_f64() as f32;
+    // Число измеряемых кадров: больше прогрева и достаточно для устойчивой средней.
+    let frames = 5;
+    // Состояния тестов: каждому документу своё.
+    let mut fit_state = UiState::default();
+    let mut zoomed_state = UiState::default();
+    let mut small_state = UiState::default();
+    let mut rows_state = UiState::default(); // Вписанный кадр: виден весь документ, то есть столько же, сколько видела панель до шага 20.
+    let (fit_micros, fit_shapes) =
+        measure_frames(&mut fit_state, &clips, fit_zoom, &config, frames);
+    // Тот же документ при масштабе, где видна только его часть.
+    let (zoomed_micros, zoomed_shapes) =
+        measure_frames(&mut zoomed_state, &clips, 100.0, &config, frames);
+    // Маленький документ при том же масштабе: видимая часть времени такая же.
+    let (small_micros, small_shapes) =
+        measure_frames(&mut small_state, &small, 100.0, &config, frames); // Документ из множества дорожек при вписанном масштабе: клипы видны, строки — нет.
+    let rows_fit =
+        clips_width(PANEL_SIZE, &config) / tracks.content_duration().as_secs_f64() as f32;
+    let (rows_micros, rows_shapes) =
+        measure_frames(&mut rows_state, &tracks, rows_fit, &config, frames);
+    // Маленький документ с несколькими дорожками: с ним сравнивается стоимость строк.
+    let few_tracks = Fixture::load(FixtureId::MixedMedia).into_project();
+    let few_tracks_fit =
+        clips_width(PANEL_SIZE, &config) / few_tracks.content_duration().as_secs_f64() as f32;
+    let mut few_tracks_state = UiState::default();
+    let (few_rows_micros, few_rows_shapes) = measure_frames(
+        &mut few_tracks_state,
+        &few_tracks,
+        few_tracks_fit,
+        &config,
+        frames,
+    );
+    // Видимая часть большого документа и маленький документ рисуют одинаковое число плашек:
+    // стоимость кадра следует за видом, а не за размером документа.
+    let zoomed_chips = clip_rects(&zoomed_shapes, &config).len();
+    let small_chips = clip_rects(&small_shapes, &config).len();
+    assert_eq!(
+        zoomed_chips, small_chips,
+        "размер документа изменил число нарисованных плашек"
+    );
+    // Кадр видимой части рисует заметно меньше фигур, чем кадр всего документа целиком:
+    // ровно столько панель рисовала каждый кадр до виртуализации.
+    assert!(
+        zoomed_shapes.len() * 4 < fit_shapes.len(),
+        "видимая часть дала {} фигур против {} у всего документа",
+        zoomed_shapes.len(),
+        fit_shapes.len()
+    );
+    // Измерения шага: числа печатаются вместе с профилем сборки, а не выдаются за FPS.
+    eprintln!(
+        "измерение шага 20 ({}): весь документ {fit_micros} мкс / {} фигур; \
+         видимая часть {zoomed_micros} мкс / {} фигур; \
+         малый документ {small_micros} мкс / {} фигур; \
+         дорожек {} → {rows_micros} мкс / {} фигур; \
+         дорожек {} → {few_rows_micros} мкс / {} фигур",
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        },
+        fit_shapes.len(),
+        zoomed_shapes.len(),
+        small_shapes.len(),
+        tracks.tracks().len(),
+        rows_shapes.len(),
+        few_tracks.tracks().len(),
+        few_rows_shapes.len()
+    );
+}
+
 // Проверяем, что простая отрисовка не меняет ни документ, ни состояние интерфейса.
 #[test]
 fn painting_changes_neither_document_nor_ui_state() {
@@ -1018,3 +1396,7 @@ fn painting_changes_neither_document_nor_ui_state() {
         .expect("дорожка теста существует");
     assert!(project.tracks()[0].locked());
 }
+
+// Приёмка перекрывающихся интервалов использует те же кадры и сбор плашек.
+#[path = "visibility_tests.rs"]
+mod visibility_tests;

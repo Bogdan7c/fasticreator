@@ -8,6 +8,11 @@ use crate::model::error::ModelError;
 use crate::model::ids::{ClipId, MediaId};
 // Импортируем размер видеокадра: library thumbnail берёт пропорции из источника, не из проекта.
 use crate::model::settings::FrameSize;
+
+// Сессионные адреса содержимого отделены от данных источника.
+mod content;
+use content::{ContentRevision, RevisionSequence};
+pub use content::{MediaContentKey, MediaRevision};
 // Импортируем точное время: длительность источника — это время документа.
 use crate::model::time::Time;
 
@@ -89,6 +94,8 @@ pub struct MediaSource {
     // Путь к файлу материала, записанный в документе.
     // Отсутствие пути значит «файл ещё не привязан»: это состояние документа, а не ошибка.
     asset_path: Option<String>,
+    // Ревизия содержимого: отличает одну привязку к файлу от другой.
+    revision: ContentRevision,
 }
 
 // Реализация создания и чтения источника.
@@ -131,6 +138,8 @@ impl MediaSource {
             frame_size: None,
             // Путь ставится отдельным шагом: он появляется, когда файл выбран и разобран.
             asset_path: None,
+            // Новый источник начинает с исходной ревизии: содержимого ещё никто не менял.
+            revision: ContentRevision::new(),
         })
     }
 
@@ -150,6 +159,9 @@ impl MediaSource {
 
     // Перепривязываем источник к выбранному файлу, не меняя его ID, потоки или монтаж.
     // Доступность пути проверяет SaveFlow: модель хранит именно документный факт привязки.
+    //
+    // Ревизия содержимого растёт ровно тогда, когда привязка действительно изменилась:
+    // посчитанное по прежнему файлу перестаёт быть результатом этого источника.
     pub(crate) fn relink_asset_path(&mut self, path: &str) -> Result<bool, ModelError> {
         if path.trim().is_empty() {
             return Err(ModelError::EmptyAssetPath);
@@ -158,6 +170,8 @@ impl MediaSource {
             return Ok(false);
         }
         self.asset_path = Some(path.to_owned());
+        // Прежние миниатюра и форма волны относятся к другому файлу и больше не актуальны.
+        self.revision.advance();
         Ok(true)
     }
 
@@ -213,6 +227,13 @@ impl MediaSource {
     pub fn asset_path(&self) -> Option<&str> {
         // Отсутствие пути значит «источник ещё не привязан к файлу».
         self.asset_path.as_deref()
+    }
+
+    // Отдаём адрес содержимого: им подписывается результат расчёта по источнику.
+    pub const fn content_key(&self) -> MediaContentKey {
+        // Адрес складывается из устойчивого идентификатора и ревизии привязки.
+        let revision: MediaRevision = self.revision.current();
+        MediaContentKey::new(self.id, revision)
     }
 }
 
@@ -385,6 +406,9 @@ impl MediaRemovalPlan {
 pub struct MediaLibrary {
     // Источники в порядке добавления: порядок не влияет на адресацию, она идёт по идентификатору.
     sources: Vec<MediaSource>,
+    // Снимки реестра разделяют выдачу адресов: ни relink, ни новый source после Undo
+    // не переиспользуют ключ результата оставленной ветки истории.
+    content_revisions: RevisionSequence,
 }
 
 // Реализация наполнения и поиска по реестру.
@@ -396,11 +420,13 @@ impl MediaLibrary {
     }
 
     // Добавляем источник, не допуская повторного идентификатора.
-    pub fn add(&mut self, source: MediaSource) -> Result<(), ModelError> {
+    pub fn add(&mut self, mut source: MediaSource) -> Result<(), ModelError> {
         // Повторный идентификатор сломал бы адресацию клипов на источник.
         if self.get(source.id()).is_some() {
             return Err(ModelError::DuplicateMediaId);
         }
+        // Только принятый источник получает новый адрес содержимого текущей сессии.
+        source.revision = ContentRevision::allocated_by(&self.content_revisions);
         // Кладём источник в конец списка.
         self.sources.push(source);
         // Явно подтверждаем успешное добавление.
@@ -495,6 +521,44 @@ mod tests {
         .expect("valid audio source")
         .with_frame_size(portrait);
         assert_eq!(audio, Err(ModelError::FrameSizeWithoutVideo));
+    }
+
+    // Проверяем, что перепривязка к другому файлу меняет адрес содержимого источника.
+    #[test]
+    fn relink_changes_the_content_key_only_when_the_file_changes() {
+        // Источник с путём: так выглядит материал, пришедший из импорта.
+        let mut source = MediaSource::new(
+            MediaId::from_value(1),
+            "shot.mp4",
+            MediaStreams::only(MediaKind::Video),
+            Time::from_ticks(1),
+        )
+        .expect("valid video source")
+        .with_asset_path("/media/shot.mp4")
+        .expect("non-empty path is valid");
+        // Адрес содержимого до перепривязки.
+        let before = source.content_key();
+        // Идентификатор источника при перепривязке не меняется: клипы остаются на месте.
+        assert_eq!(before.revision(), MediaRevision::INITIAL);
+        // Перепривязка на тот же путь ничего не меняет: это не изменение документа.
+        assert_eq!(source.relink_asset_path("/media/shot.mp4"), Ok(false));
+        assert_eq!(source.content_key(), before);
+        // Перепривязка на другой файл даёт новый адрес: прежняя миниатюра не актуальна.
+        assert_eq!(
+            source.relink_asset_path("/media/shot-restored.mp4"),
+            Ok(true)
+        );
+        let after = source.content_key();
+        assert_ne!(after, before);
+        // Тот же идентификатор с новой ревизией: адресация клипов не пострадала.
+        assert_eq!(after.media(), before.media());
+        assert_eq!(after.revision().value(), MediaRevision::INITIAL.value() + 1);
+        // Пустой путь отклоняется: источник остаётся привязанным к прежнему файлу.
+        assert_eq!(
+            source.relink_asset_path("  "),
+            Err(ModelError::EmptyAssetPath)
+        );
+        assert_eq!(source.content_key(), after);
     }
 
     // Проверяем, что реестр не принимает источник с занятым идентификатором.

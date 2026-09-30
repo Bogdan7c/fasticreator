@@ -8,6 +8,8 @@
 
 // Подмодуль документов наборов: содержимое таймлайнов по сценарием.
 mod documents;
+// Подмодуль синтетических больших документов: по нему шаг 20 измеряет стоимость кадра.
+mod stress;
 
 // Импортируем путь: ключ разработчика может задать файл настроек компоновки.
 use std::path::PathBuf;
@@ -40,12 +42,18 @@ pub enum FixtureId {
     Vertical,
     // Точная телевизионная частота 30000/1001: окно проверяет 29.97 fps без float-округления.
     FractionalFrameRate,
+    // Много дорожек: строки таймлайна проверяются на виртуализацию.
+    ManyTracks,
+    // Тысячи коротких клипов и один длинный offscreen-клип: видимая часть вместо документа.
+    ManyClips,
+    // Тысячи источников документа: библиотека проверяется на виртуализацию запросов.
+    BigLibrary,
 }
 
 // Реализация списка, ключей и разбора набора.
 impl FixtureId {
     // Все доступные наборы в порядке показа разработчику.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 10] = [
         // Эталонный вид открывается первым как набор по умолчанию.
         Self::Demo,
         // Пустой проект.
@@ -60,6 +68,13 @@ impl FixtureId {
         Self::Vertical,
         // Проект с вещательной дробной частотой.
         Self::FractionalFrameRate,
+        // Синтетические большие документы шага 20 идут последними: они для измерений,
+        // а не для повседневного просмотра.
+        Self::ManyTracks,
+        // Тысячи клипов на одной дорожке.
+        Self::ManyClips,
+        // Тысячи источников в библиотеке.
+        Self::BigLibrary,
     ];
 
     // Набор, который открывается без аргументов: он сохраняет текущий вид.
@@ -86,6 +101,12 @@ impl FixtureId {
             Self::Vertical => "vertical",
             // Ключ точной телевизионной частоты.
             Self::FractionalFrameRate => "fractional-fps",
+            // Ключ набора с большим числом дорожек.
+            Self::ManyTracks => "many-tracks",
+            // Ключ набора с тысячами клипов.
+            Self::ManyClips => "many-clips",
+            // Ключ набора с большой библиотекой.
+            Self::BigLibrary => "big-library",
         }
     }
 
@@ -109,6 +130,14 @@ impl FixtureId {
             Self::FractionalFrameRate => {
                 "30000/1001 project: 29.97fps transport and timecode checks"
             }
+            // Назначение синтетического набора дорожек.
+            Self::ManyTracks => "Synthetic workload: 240 tracks with short clips",
+            // Назначение синтетического набора клипов.
+            Self::ManyClips => {
+                "Synthetic workload: thousands of clips plus one long offscreen clip"
+            }
+            // Назначение синтетической библиотеки.
+            Self::BigLibrary => "Synthetic workload: thousands of document sources",
         }
     }
 
@@ -356,6 +385,12 @@ fn project_for(id: FixtureId) -> Project {
         FixtureId::Vertical => documents::vertical_project(),
         // Точная частота 30000/1001 без float-приближения.
         FixtureId::FractionalFrameRate => documents::fractional_frame_rate_project(),
+        // Синтетический документ из множества дорожек.
+        FixtureId::ManyTracks => stress::many_tracks_project(),
+        // Синтетический документ из тысяч клипов.
+        FixtureId::ManyClips => stress::many_clips_project(),
+        // Синтетический документ с большой библиотекой.
+        FixtureId::BigLibrary => stress::big_library_project(),
     }
 }
 
@@ -471,6 +506,49 @@ mod tests {
         assert_eq!(fractional.settings().label(), "1920×1080 29.97fps");
         // Набор содержит материал, поэтому transport реально может двигать playhead.
         assert!(fractional.content_duration() > Time::ZERO);
+    }
+
+    // Проверяем синтетические наборы шага 20: они действительно большие, но собираются
+    // теми же командами документа, что и остальные наборы.
+    #[test]
+    fn stress_fixtures_are_large_and_reachable() {
+        // Набор дорожек несёт заметно больше строк, чем помещается в панель.
+        let tracks = load(FixtureId::ManyTracks);
+        assert_eq!(tracks.tracks().len(), stress::MANY_TRACKS_COUNT);
+        assert_eq!(
+            tracks.clip_count(),
+            stress::MANY_TRACKS_COUNT * stress::MANY_TRACKS_CLIPS
+        );
+        // Набор клипов держит тысячи коротких клипов и один длинный звуковой клип.
+        let clips = load(FixtureId::ManyClips);
+        assert_eq!(clips.clip_count(), stress::MANY_CLIPS_COUNT + 1);
+        // Длинный клип на месте и покрывает весь документ: он и есть offscreen-проверка.
+        let audio = clips
+            .tracks()
+            .iter()
+            .find(|track| track.kind() == TrackKind::Audio)
+            .expect("набор с клипами несёт звуковую дорожку");
+        assert_eq!(audio.clips().len(), 1);
+        assert!(audio.clips()[0].duration() > Time::from_ticks(1_000_000_000));
+        // Библиотека набора во много раз больше его монтажа и монтажа набора клипов.
+        let library = load(FixtureId::BigLibrary);
+        assert_eq!(library.media_sources().len(), stress::BIG_LIBRARY_SOURCES);
+        assert_eq!(library.clip_count(), 2);
+        // Клипы набора занимают один источник: документ и каталог источников — разные величины.
+        assert!(clips.media_sources().len() < 4);
+        // Синтетические наборы выбираются тем же ключом командной строки, что и остальные.
+        assert_eq!(
+            FixtureId::from_token("many-clips"),
+            Some(FixtureId::ManyClips)
+        );
+        assert_eq!(
+            FixtureId::from_token("many-tracks"),
+            Some(FixtureId::ManyTracks)
+        );
+        assert_eq!(
+            FixtureId::from_token("big-library"),
+            Some(FixtureId::BigLibrary)
+        );
     }
 
     // Проверяем, что длительность последовательности считается по содержимому, а не хранится.

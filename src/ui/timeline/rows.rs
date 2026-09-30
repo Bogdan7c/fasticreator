@@ -2,99 +2,147 @@
 //!
 //! Дорожки идут одна за другой без зазоров: зазор задавали бы интервалы раскладки, и высота
 //! строки перестала бы совпадать с конфигом. Поэтому положение строки считается арифметикой,
-//! а не измерением: верх содержимого прокрутки, дальше суммарная высота предыдущих дорожек.
+//! а не измерением: верх содержимого прокрутки, дальше накопленная высота предыдущих дорожек.
 //!
-//! Такой счёт нужен перетаскиванию: пока клип тянут, панель должна знать, на какую дорожку
-//! он попадёт, даже если строка ещё не нарисована. Здесь нет ни egui-виджетов, ни документа:
-//! только высоты и координаты, поэтому правила проверяются тестами без окна.
+//! Накопленные высоты лежат в одном массиве (`offsets`), где `offsets[i]` — верх строки `i`,
+//! а последний элемент — низ последней строки. Из него за O(log n) считается и место строки,
+//! и строка под курсором, и список строк, попавших в видимую часть прокрутки. Это и есть
+//! виртуализация: панель рисует столько дорожек, сколько видно, а не все дорожки документа,
+//! поэтому проект на тысячу дорожек стоит панели столько же, сколько проект на двадцать.
+//!
+//! Такой счёт нужен ещё и перетаскиванию: пока клип тянут, панель должна знать, на какую
+//! дорожку он попадёт, даже если строка ещё не нарисована. Здесь нет ни egui-виджетов,
+//! ни документа: только высоты и координаты, поэтому правила проверяются тестами без окна.
 
 // Импортируем границы по вертикали: строки дорожек выражаются ими.
 use eframe::egui::Rangef;
 
 // Импортируем конфиг: высоты дорожек берутся из него, а не из констант панели.
 use crate::config::AppConfig;
-// Импортируем дорожку и её вид.
+// Импортируем дорожку: её вид выбирает высоту строки.
 use crate::model::project::{Track, TrackKind};
 
+// Отдаём высоту строки дорожки по её виду: узкие дорожки текста ниже видео и аудио.
+pub fn row_height(track: &Track, config: &AppConfig) -> f32 {
+    // Разбираем вид дорожки.
+    if track.is_narrow() {
+        // Текстовые дорожки компактнее.
+        config.layout.narrow_track_height
+    } else {
+        // Видео и аудио занимают полную высоту дорожки.
+        config.layout.track_height
+    }
+}
+
+// Заполняем накопленные высоты строк: `offsets[i]` — верх строки `i` в координатах содержимого.
+//
+// Массив готовит тот, кто владеет прокруткой: буфер живёт у панели, а не у раскладки, потому
+// что раскладка обязана оставаться дешёвой копией и не выделять память под себя.
+pub fn fill_row_offsets(tracks: &[Track], config: &AppConfig, offsets: &mut Vec<f32>) {
+    // Переиспользуем буфер панели: содержимое прошлого кадра больше не нужно.
+    offsets.clear();
+    // Мест нужно на одно больше числа дорожек: у последней строки тоже есть низ.
+    offsets.reserve(tracks.len() + 1);
+    // Верх первой строки совпадает с верхом содержимого прокрутки.
+    offsets.push(0.0);
+    // Накапливаем высоту по порядку отображения дорожек.
+    let mut accumulated = 0.0;
+    for track in tracks {
+        // Следующая строка начинается ровно там, где кончилась предыдущая.
+        accumulated += row_height(track, config);
+        offsets.push(accumulated);
+    }
+}
+
 // Вертикальная раскладка дорожек внутри содержимого прокрутки.
+//
+// Копия раскладки ничего не владеет: и дорожки, и накопленные высоты живут у вызывающего кода.
 #[derive(Debug, Clone, Copy)]
 pub struct TrackRows<'a> {
     // Дорожки документа в порядке отображения.
     tracks: &'a [Track],
-    // Конфиг с высотами дорожек.
-    config: &'a AppConfig,
     // Верхняя координата содержимого прокрутки: с неё начинается первая дорожка.
     top: f32,
+    // Накопленные высоты строк в координатах содержимого прокрутки.
+    offsets: &'a [f32],
 }
 
-// Реализация раскладки: высоты, границы строк и поиск строки под курсором.
+// Реализация раскладки: высоты, границы строк, видимые строки и поиск строки под курсором.
 impl<'a> TrackRows<'a> {
-    // Собираем раскладку по дорожкам документа.
-    pub fn new(tracks: &'a [Track], config: &'a AppConfig, top: f32) -> Self {
+    // Собираем раскладку по дорожкам документа и готовым накопленным высотам.
+    pub fn new(
+        // Дорожки документа в порядке отображения.
+        tracks: &'a [Track],
+        // Верх содержимого прокрутки в экранных координатах.
+        top: f32,
+        // Накопленные высоты строк, подготовленные [`fill_row_offsets`].
+        offsets: &'a [f32],
+    ) -> Self {
         // Запоминаем всё, от чего считается вертикаль.
         Self {
             // Дорожки в порядке отображения.
             tracks,
-            // Конфиг с высотами.
-            config,
             // Верх содержимого прокрутки.
             top,
-        }
-    }
-
-    // Отдаём высоту дорожки по её виду: узкие дорожки текста ниже видео и аудио.
-    pub fn height_of(&self, track: &Track) -> f32 {
-        // Разбираем вид дорожки.
-        if track.is_narrow() {
-            // Текстовые дорожки компактнее.
-            self.config.layout.narrow_track_height
-        } else {
-            // Видео и аудио занимают полную высоту дорожки.
-            self.config.layout.track_height
+            // Накопленные высоты строк.
+            offsets,
         }
     }
 
     // Считаем суммарную высоту всех дорожек: ею задаётся содержимое прокрутки.
     pub fn total_height(&self) -> f32 {
-        // Складываем высоты всех дорожек.
-        self.tracks.iter().map(|track| self.height_of(track)).sum()
+        // Низ последней строки и есть высота содержимого.
+        self.offsets.last().copied().unwrap_or(0.0)
     }
 
     // Отдаём вертикальные границы строки дорожки по её номеру.
     pub fn span(&self, index: usize) -> Option<Rangef> {
-        // Дорожки с таким номером нет.
-        let track = self.tracks.get(index)?;
-        // Складываем высоты дорожек, стоящих выше.
-        let above: f32 = self
-            .tracks
-            .iter()
-            .take(index)
-            .map(|track| self.height_of(track))
-            .sum();
-        // Верх строки считается от верха содержимого прокрутки.
-        let top = self.top + above;
-        // Возвращаем вертикальные границы строки.
-        Some(Rangef::new(top, top + self.height_of(track)))
+        // Верх строки берётся из накопленных высот: складывать предыдущие строки не нужно.
+        let top = *self.offsets.get(index)?;
+        // Низ строки — следующий элемент массива.
+        let bottom = *self.offsets.get(index + 1)?;
+        // Переводим координаты содержимого в экранные.
+        Some(Rangef::new(self.top + top, self.top + bottom))
     }
 
     // Находим номер дорожки, на которую попадает координата по вертикали.
     pub fn index_at(&self, y: f32) -> Option<usize> {
-        // Считаем накопленную высоту, пока не дойдём до нужной строки.
-        let mut top = self.top;
-        // Перебираем дорожки в порядке отображения.
-        for (index, track) in self.tracks.iter().enumerate() {
-            // Низ текущей строки.
-            let bottom = top + self.height_of(track);
-            // Попадание внутрь строки означает, что курсор стоит на этой дорожке.
-            if y >= top && y < bottom {
-                // Возвращаем номер найденной дорожки.
-                return Some(index);
-            }
-            // Переходим к следующей строке.
-            top = bottom;
+        // Переводим экранную координату в координаты содержимого прокрутки.
+        let content = y - self.top;
+        // Строка — та, чей верх не выше координаты; граница строк принадлежит следующей дорожке.
+        let index = self
+            .offsets
+            .partition_point(|offset| *offset <= content)
+            .checked_sub(1)?;
+        // Координата ниже последней строки: дорожки под ней нет.
+        if index >= self.tracks.len() {
+            // Ниже содержимого дорожек не бывает.
+            return None;
         }
-        // Координата выше первой строки или ниже последней: дорожки под ней нет.
-        None
+        // Возвращаем номер найденной дорожки.
+        Some(index)
+    }
+
+    // Отдаём номера строк, попавших в видимую часть прокрутки: остальные не рисуются.
+    //
+    // `viewport` приходит от прокрутки в координатах содержимого, а не в экранных: прокрутка
+    // не знает про экранный верх панели.
+    pub fn visible_rows(&self, viewport: Rangef) -> core::ops::Range<usize> {
+        // Число дорожек: границей служит оно, а не длина буфера высот.
+        let count = self.tracks.len();
+        // Первая видимая строка — та, что пересекает верхнюю границу вида. Строка выше уже ушла.
+        let first = self
+            .offsets
+            .partition_point(|offset| *offset < viewport.min)
+            .saturating_sub(1)
+            .min(count);
+        // Строка, начинающаяся ниже вида, уже не рисуется; она и все следующие отсекаются.
+        let end = self
+            .offsets
+            .partition_point(|offset| *offset <= viewport.max)
+            .min(count);
+        // Пустой вид не должен давать перевёрнутый диапазон.
+        first..end.max(first)
     }
 
     // Отдаём вид дорожки по её номеру.
@@ -104,7 +152,8 @@ impl<'a> TrackRows<'a> {
     }
 }
 
-// Тесты раскладки: строки идут вплотную, а поиск строки под курсором видит границы.
+// Тесты раскладки: строки идут вплотную, поиск строки видит границы, вид строк отсекается
+// по видимой части прокрутки.
 #[cfg(test)]
 // Модуль тестов собирается только для cargo test.
 mod tests {
@@ -134,8 +183,11 @@ mod tests {
         // Документ и конфиг теста.
         let project = three_tracks();
         let config = AppConfig::default();
+        // Накопленные высоты строк считаются из документа.
+        let mut offsets = Vec::new();
+        fill_row_offsets(project.tracks(), &config, &mut offsets);
         // Верх содержимого прокрутки задан числом: раскладка не зависит от окна.
-        let rows = TrackRows::new(project.tracks(), &config, 100.0);
+        let rows = TrackRows::new(project.tracks(), 100.0, &offsets);
         // Первая строка начинается от верха содержимого.
         assert_eq!(
             rows.span(0),
@@ -150,6 +202,8 @@ mod tests {
         assert_eq!(third.min, second.max);
         // Суммарная высота равна низу последней строки минус верх содержимого.
         assert_eq!(rows.total_height(), third.max - 100.0);
+        // Высоты строк монотонны: на этом стоит двоичный поиск по ним.
+        assert!(offsets.windows(2).all(|pair| pair[0] <= pair[1]));
     }
 
     // Проверяем поиск дорожки под курсором и промах мимо списка.
@@ -158,8 +212,11 @@ mod tests {
         // Документ и конфиг теста.
         let project = three_tracks();
         let config = AppConfig::default();
+        // Накопленные высоты строк считаются из документа.
+        let mut offsets = Vec::new();
+        fill_row_offsets(project.tracks(), &config, &mut offsets);
         // Раскладка начинается с сотой точки.
-        let rows = TrackRows::new(project.tracks(), &config, 100.0);
+        let rows = TrackRows::new(project.tracks(), 100.0, &offsets);
         // Верх первой строки принадлежит первой дорожке.
         assert_eq!(rows.index_at(100.0), Some(0));
         // Середина первой строки — тоже первая дорожка.
@@ -174,5 +231,57 @@ mod tests {
         // Ниже последней строки дорожки тоже нет.
         let bottom = 100.0 + rows.total_height();
         assert_eq!(rows.index_at(bottom), None);
+    }
+
+    // Проверяем, что список видимых строк зависит от прокрутки, а не от числа дорожек.
+    #[test]
+    fn visible_rows_are_limited_by_viewport() {
+        // Документ с тремя дорожками: две полные и одна узкая.
+        let project = three_tracks();
+        let config = AppConfig::default();
+        // Накопленные высоты строк.
+        let mut offsets = Vec::new();
+        fill_row_offsets(project.tracks(), &config, &mut offsets);
+        // Раскладка начинается с нуля: видимая часть тоже задаётся в координатах содержимого.
+        let rows = TrackRows::new(project.tracks(), 0.0, &offsets);
+        // Высокий вид показывает все строки.
+        let all = Rangef::new(0.0, rows.total_height());
+        assert_eq!(rows.visible_rows(all), 0..3);
+        // Вид высотой в одну дорожку показывает первую строку и задевает вторую.
+        let first_row = Rangef::new(0.0, config.layout.track_height);
+        assert_eq!(rows.visible_rows(first_row), 0..2);
+        // Прокрутка вниз: верхние строки больше не рисуются.
+        let scrolled = Rangef::new(config.layout.track_height, config.layout.track_height + 1.0);
+        assert_eq!(rows.visible_rows(scrolled), 0..2);
+        // Вид ниже содержимого не рисует ничего.
+        let below = Rangef::new(rows.total_height() + 10.0, rows.total_height() + 50.0);
+        assert_eq!(rows.visible_rows(below), 3..3);
+        // Пустой документ не даёт ни одной видимой строки.
+        let empty = Project::new(ProjectSettings::default());
+        let mut empty_offsets = Vec::new();
+        fill_row_offsets(empty.tracks(), &config, &mut empty_offsets);
+        let empty_rows = TrackRows::new(empty.tracks(), 0.0, &empty_offsets);
+        assert_eq!(empty_rows.visible_rows(Rangef::new(0.0, 500.0)), 0..0);
+        assert_eq!(empty_rows.total_height(), 0.0);
+        assert_eq!(empty_rows.span(0), None);
+    }
+
+    // Проверяем, что буфер высот переиспользуется: панель не выделяет его заново каждый кадр.
+    #[test]
+    fn offsets_buffer_is_reused() {
+        // Документ и конфиг теста.
+        let project = three_tracks();
+        let config = AppConfig::default();
+        // Буфер заполняется дважды: состав строк между кадрами не меняется.
+        let mut offsets = Vec::new();
+        fill_row_offsets(project.tracks(), &config, &mut offsets);
+        // Запоминаем выделенную ёмкость после первого заполнения.
+        let capacity = offsets.capacity();
+        // Второе заполнение не должно менять ни числа элементов, ни ёмкости.
+        fill_row_offsets(project.tracks(), &config, &mut offsets);
+        assert_eq!(offsets.len(), project.tracks().len() + 1);
+        assert_eq!(offsets.capacity(), capacity);
+        // Первый элемент всегда ноль: он задаёт верх содержимого прокрутки.
+        assert_eq!(offsets.first().copied(), Some(0.0));
     }
 }
