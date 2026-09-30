@@ -374,10 +374,10 @@ impl EditorApp {
         visuals.panel_fill = self.config.theme.panel_bg;
         visuals.window_fill = self.config.theme.panel_bg;
         visuals.extreme_bg_color = self.config.theme.window_bg;
-        visuals.faint_bg_color = Color32::from_rgb(32, 32, 36);
+        visuals.faint_bg_color = self.config.theme.surface_raised;
         visuals.override_text_color = Some(self.config.theme.text_primary);
         visuals.hyperlink_color = self.config.theme.accent;
-        visuals.selection.bg_fill = Color32::from_rgb(0, 90, 92);
+        visuals.selection.bg_fill = self.config.theme.tool_active_bg;
         visuals.selection.stroke = Stroke::new(1.0, self.config.theme.accent);
         visuals.window_shadow = Shadow::NONE;
         visuals.popup_shadow = Shadow::NONE;
@@ -389,18 +389,18 @@ impl EditorApp {
         visuals.widgets.noninteractive.fg_stroke =
             Stroke::new(1.0, self.config.theme.text_secondary);
         visuals.widgets.noninteractive.corner_radius = CornerRadius::same(4);
-        visuals.widgets.inactive.bg_fill = Color32::from_rgb(40, 40, 44);
-        visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(40, 40, 44);
+        visuals.widgets.inactive.bg_fill = self.config.theme.surface_raised;
+        visuals.widgets.inactive.weak_bg_fill = self.config.theme.surface_raised;
         visuals.widgets.inactive.bg_stroke = Stroke::NONE;
         visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, self.config.theme.text_primary);
         visuals.widgets.inactive.corner_radius = CornerRadius::same(4);
-        visuals.widgets.hovered.bg_fill = Color32::from_rgb(52, 52, 56);
-        visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(52, 52, 56);
+        visuals.widgets.hovered.bg_fill = self.config.theme.surface_hover;
+        visuals.widgets.hovered.weak_bg_fill = self.config.theme.surface_hover;
         visuals.widgets.hovered.bg_stroke = Stroke::NONE;
         visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, Color32::WHITE);
         visuals.widgets.hovered.corner_radius = CornerRadius::same(4);
-        visuals.widgets.active.bg_fill = Color32::from_rgb(60, 60, 64);
-        visuals.widgets.active.weak_bg_fill = Color32::from_rgb(60, 60, 64);
+        visuals.widgets.active.bg_fill = self.config.theme.surface_pressed;
+        visuals.widgets.active.weak_bg_fill = self.config.theme.surface_pressed;
         visuals.widgets.active.bg_stroke = Stroke::NONE;
         visuals.widgets.active.corner_radius = CornerRadius::same(4);
         visuals.slider_trailing_fill = true;
@@ -1612,3 +1612,7 @@ mod acceptance_tests;
 // Сквозная export приёмка: шапка, modal, immutable snapshot и terminal media event.
 #[cfg(test)]
 mod export_tests;
+
+// Raster эталоны OpenCut и реальные interaction изменённых visual controls.
+#[cfg(test)]
+mod visual_tests;

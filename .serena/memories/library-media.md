@@ -83,3 +83,7 @@
 - `ui/left_library/creative.rs` рисует provider header/capabilities и возвращает typed `LibraryAction`; оно не меняет `Project`. Media/Audio затем используют существующие project-source cards, остальные вкладки имеют свои entries, а Graphics честно Empty.
 - Manual title/subtitle создают document clips через `app/creative_actions.rs`; Auto captions — только маркированный mock. Test effects/filters можно добавить лишь на выбранный visual clip, transition — лишь на выбранную допустимую boundary пары; выбранный transition получает duration/remove controls.
 - Не использовать закрытые CapCut resources и не повторно называть один набор demo cards под разными вкладками. `EffectRenderSupport` обязан быть показан: saved synthetic preview не равен renderer-applied.
+
+
+## Empty Media UI (2026-09-30)
+LibraryTab display/order: Media, Audio, Text, Stickers (Graphics), Effects, Transitions, Captions (Subtitles), Filters. Typed enums/providers unchanged. Only Media with no sources/import jobs/search and filter All routes to left_library/empty.rs; clears stale card_keys, shows true Import tile and simulation/unavailable copy. Pending/failed imports and search/filter no-results retain their distinct live card flows. Import tile adapter in src/widgets/import_tile.rs delegates passive painter/ImportTileMetrics to crates/opencut-ui; returns original LibraryAction::ImportFiles. visual_tests checks real click → source+rendered thumbnail, unavailable → unchanged document/savepoint, failure → real Retry → rendered source, each tab → own typed provider.

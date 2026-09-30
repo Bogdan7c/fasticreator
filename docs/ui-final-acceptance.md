@@ -7,7 +7,10 @@
 `partial` — проверена часть условий; `blocked` — отсутствует обязательный реальный компонент
 или достаточный эталон. Статусы ниже не являются обещанием функционального паритета CapCut.
 
-## Итоговая таблица
+## Таблица исходного шага 21
+
+Эта таблица фиксирует исходную функциональную приёмку. Последующее визуальное сравнение,
+полный native-набор и новые регрессии описаны в [visual-parity/README.md](visual-parity/README.md).
 
 | Область | Статус | Доказательства | Остаточный риск |
 | --- | --- | --- | --- |
@@ -39,7 +42,7 @@
    теряет право принять поздний ответ, surface показывает Offline. Неактивный source/gap не
    блокирует другие кадры. Нового document owner или provider API не введено.
 
-## Interaction и snapshot-подход
+## Interaction и snapshot-подход исходного шага 21
 
 Context7 проверен для egui и egui_kittest: `Context::run_ui`/RawInput для существующего egui 0.36
 подтверждены локальной компиляцией. EgUI-kittest поддерживает label interaction через AccessKit
@@ -49,7 +52,8 @@ Context7 проверен для egui и egui_kittest: `Context::run_ui`/RawInpu
 
 Стабильные assertions проверяют нарисованные status strings, control shapes, texture meshes и
 конечное состояние документа/файла; это interaction regressions, а не pixel snapshots.
-PNG нативного окна — ручные визуальные артефакты, **автоматической golden pixel regression нет**.
+На момент шага 21 PNG были ручными артефактами. Последующая visual-приёмка добавила
+34 зафиксированных OpenCut raster goldens: [visual-parity/README.md](visual-parity/README.md).
 `Context::load_texture` подтверждает CPU presentation; реальное окно использует eframe renderer
 по умолчанию (glow в этой сборке), а не fastiplayer GPU import.
 
@@ -72,7 +76,7 @@ workspace `version = 1`, `scale = "100" | "125" | "150"`. Захват Spectacle
 При тесном размере длинные labels намеренно обрезаются/прокручиваются. Native smoke не
 автоматизирует системные диалоги или монтаж мышью; эти маршруты проверены RawInput.
 
-## Проверки и следующий ручной проход
+## Проверки исходного шага 21 и следующий ручной проход
 
 - `RUSTUP_TOOLCHAIN=stable cargo test --all-targets`: **587 passed, 0 failed** (581 исходный + 6 новых).
 - `cargo check --all-targets`, `cargo fmt --check`, `git diff --check`, `cargo build` — проходят; check без предупреждений.
@@ -90,3 +94,24 @@ link/ripple, offline, ошибки, export modal. Отдельно пройти 
 UI готов к подключению реальных source/CPU-preview services через описанные границы с их
 capabilities. Encoder, полный creative composition и zero-copy требуют явно описанных расширений.
 Контракт: [fastiplayer-ui-integration.md](fastiplayer-ui-integration.md).
+
+## Последующая visual-приёмка Desktop 9.2.0
+
+Подтверждённые empty-editor расхождения исправлены: вкладки/порядок/подписи, neutral surfaces,
+Import hierarchy и passive timeline hint. Painter primitives выделены в egui-only `opencut-ui`,
+новые widgets не дублируют layout/контроллер. Получены четыре дополнительных реальных
+референса с provenance; filled timeline/selected inspector/keyframes/export settings остаются
+blocked для CapCut parity. Полный паритет не заявлен.
+
+Новая [таблица по состояниям](visual-parity/README.md) содержит reference/OpenCut links,
+остаточные отличия, 24 native before + 24 after, diffs/overlays, 34 принятых raster goldens
+и точный протокол UI zoom отдельно от system DPI. Собственные OpenCut interaction/raster
+проверки verified; это не снимает CapCut blockers. Экспорт и preview остаются simulated.
+
+## Настоящий reference editor в Wine
+
+По уточнению владельца актуальный CapCut Desktop 9.5.0.4050 работает в проектном
+gitignored prefix: настоящий import → timeline → playback → H.264/AAC MP4 export
+проверен повторно в свежем окружении. [Снимки, версия, DPI, матрица и доказательства](references/capcut-local/README.md).
+Это отдельный reference setup: медиадвижок/capabilities OpenCut не изменились,
+исторические 9.2 blockers и полный визуальный/функциональный паритет не сняты.

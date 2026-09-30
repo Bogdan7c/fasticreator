@@ -114,6 +114,16 @@ pub fn show(
     if ui.rect_contains_pointer(ui.max_rect()) && ui.input(|input| input.pointer.any_pressed()) {
         state.activate_input_zone(crate::state::EditorInputZone::Preview);
     }
+    // Поднятый фон отделяет заголовок от viewport, не меняя геометрию транспорта.
+    let header = Rect::from_min_size(
+        ui.min_rect().min,
+        Vec2::new(
+            ui.available_width(),
+            config.widget_layout.panel_header_height,
+        ),
+    );
+    ui.painter()
+        .rect_filled(header, 0.0, config.theme.panel_header_bg);
     // Заголовок Player и меню параметров preview.
     ui.horizontal(|row| {
         // Отделяем заголовок от края панели.
@@ -199,7 +209,7 @@ pub fn show(
     ui.painter().with_clip_rect(frame_area_rect).rect_filled(
         frame_rect,
         4.0,
-        config.theme.window_bg,
+        config.theme.panel_bg,
     );
     // Текстура появляется только через presentation adapter, никакого zero-copy GPU ресурса.
     if let Some(texture) = surface.texture {

@@ -1,0 +1,170 @@
+[
+  {
+    "file": "demo-1200x640-100.png",
+    "pixels": "1200x640",
+    "ae_metric": "21303.2 (0.0277385)",
+    "diff": "demo-1200x640-100.png",
+    "overlay": "demo-1200x640-100-overlay.png"
+  },
+  {
+    "file": "demo-1200x640-125.png",
+    "pixels": "1200x640",
+    "ae_metric": "22500.8 (0.0292979)",
+    "diff": "demo-1200x640-125.png",
+    "overlay": "demo-1200x640-125-overlay.png"
+  },
+  {
+    "file": "demo-1200x640-150.png",
+    "pixels": "1200x640",
+    "ae_metric": "22186 (0.028888)",
+    "diff": "demo-1200x640-150.png",
+    "overlay": "demo-1200x640-150-overlay.png"
+  },
+  {
+    "file": "demo-1360x780-100.png",
+    "pixels": "1360x780",
+    "ae_metric": "29292.7 (0.0276138)",
+    "diff": "demo-1360x780-100.png",
+    "overlay": "demo-1360x780-100-overlay.png"
+  },
+  {
+    "file": "demo-1360x780-125.png",
+    "pixels": "1360x780",
+    "ae_metric": "29547 (0.0278535)",
+    "diff": "demo-1360x780-125.png",
+    "overlay": "demo-1360x780-125-overlay.png"
+  },
+  {
+    "file": "demo-1360x780-150.png",
+    "pixels": "1360x780",
+    "ae_metric": "30626.4 (0.028871)",
+    "diff": "demo-1360x780-150.png",
+    "overlay": "demo-1360x780-150-overlay.png"
+  },
+  {
+    "file": "demo-1366x768-100.png",
+    "pixels": "1366x768",
+    "ae_metric": "28592.9 (0.027255)",
+    "diff": "demo-1366x768-100.png",
+    "overlay": "demo-1366x768-100-overlay.png"
+  },
+  {
+    "file": "demo-1366x768-125.png",
+    "pixels": "1366x768",
+    "ae_metric": "29013.6 (0.027656)",
+    "diff": "demo-1366x768-125.png",
+    "overlay": "demo-1366x768-125-overlay.png"
+  },
+  {
+    "file": "demo-1366x768-150.png",
+    "pixels": "1366x768",
+    "ae_metric": "30596.4 (0.0291648)",
+    "diff": "demo-1366x768-150.png",
+    "overlay": "demo-1366x768-150-overlay.png"
+  },
+  {
+    "file": "demo-1920x1080-100.png",
+    "pixels": "1920x1080",
+    "ae_metric": "47381.8 (0.02285)",
+    "diff": "demo-1920x1080-100.png",
+    "overlay": "demo-1920x1080-100-overlay.png"
+  },
+  {
+    "file": "demo-1920x1080-125.png",
+    "pixels": "1920x1080",
+    "ae_metric": "53763.5 (0.0259276)",
+    "diff": "demo-1920x1080-125.png",
+    "overlay": "demo-1920x1080-125-overlay.png"
+  },
+  {
+    "file": "demo-1920x1080-150.png",
+    "pixels": "1920x1080",
+    "ae_metric": "57902.7 (0.0279237)",
+    "diff": "demo-1920x1080-150.png",
+    "overlay": "demo-1920x1080-150-overlay.png"
+  },
+  {
+    "file": "empty-1200x640-100.png",
+    "pixels": "1200x640",
+    "ae_metric": "34611.4 (0.0450669)",
+    "diff": "empty-1200x640-100.png",
+    "overlay": "empty-1200x640-100-overlay.png"
+  },
+  {
+    "file": "empty-1200x640-125.png",
+    "pixels": "1200x640",
+    "ae_metric": "35759.4 (0.0465617)",
+    "diff": "empty-1200x640-125.png",
+    "overlay": "empty-1200x640-125-overlay.png"
+  },
+  {
+    "file": "empty-1200x640-150.png",
+    "pixels": "1200x640",
+    "ae_metric": "35123.5 (0.0457338)",
+    "diff": "empty-1200x640-150.png",
+    "overlay": "empty-1200x640-150-overlay.png"
+  },
+  {
+    "file": "empty-1360x780-100.png",
+    "pixels": "1360x780",
+    "ae_metric": "47727.5 (0.044992)",
+    "diff": "empty-1360x780-100.png",
+    "overlay": "empty-1360x780-100-overlay.png"
+  },
+  {
+    "file": "empty-1360x780-125.png",
+    "pixels": "1360x780",
+    "ae_metric": "48306.2 (0.0455375)",
+    "diff": "empty-1360x780-125.png",
+    "overlay": "empty-1360x780-125-overlay.png"
+  },
+  {
+    "file": "empty-1360x780-150.png",
+    "pixels": "1360x780",
+    "ae_metric": "49487.2 (0.0466508)",
+    "diff": "empty-1360x780-150.png",
+    "overlay": "empty-1360x780-150-overlay.png"
+  },
+  {
+    "file": "empty-1366x768-100.png",
+    "pixels": "1366x768",
+    "ae_metric": "47270.5 (0.0450587)",
+    "diff": "empty-1366x768-100.png",
+    "overlay": "empty-1366x768-100-overlay.png"
+  },
+  {
+    "file": "empty-1366x768-125.png",
+    "pixels": "1366x768",
+    "ae_metric": "47833.7 (0.0455955)",
+    "diff": "empty-1366x768-125.png",
+    "overlay": "empty-1366x768-125-overlay.png"
+  },
+  {
+    "file": "empty-1366x768-150.png",
+    "pixels": "1366x768",
+    "ae_metric": "48900.3 (0.0466122)",
+    "diff": "empty-1366x768-150.png",
+    "overlay": "empty-1366x768-150-overlay.png"
+  },
+  {
+    "file": "empty-1920x1080-100.png",
+    "pixels": "1920x1080",
+    "ae_metric": "96762.4 (0.046664)",
+    "diff": "empty-1920x1080-100.png",
+    "overlay": "empty-1920x1080-100-overlay.png"
+  },
+  {
+    "file": "empty-1920x1080-125.png",
+    "pixels": "1920x1080",
+    "ae_metric": "94191.4 (0.0454241)",
+    "diff": "empty-1920x1080-125.png",
+    "overlay": "empty-1920x1080-125-overlay.png"
+  },
+  {
+    "file": "empty-1920x1080-150.png",
+    "pixels": "1920x1080",
+    "ae_metric": "92770.3 (0.0447388)",
+    "diff": "empty-1920x1080-150.png",
+    "overlay": "empty-1920x1080-150-overlay.png"
+  }
+]

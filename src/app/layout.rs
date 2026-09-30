@@ -45,7 +45,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
         .exact_size(app.config.layout.top_bar_height)
         // Фон панели без дополнительных отступов.
         .frame(panel_frame_with_margin(
-            app.config.theme.panel_bg,
+            app.config.theme.window_bg,
             eframe::egui::Margin::ZERO,
         ))
         .show(ui, |ui| {
@@ -236,7 +236,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
     // Центральная зона рисуется последней: она занимает всё, что осталось от панелей.
     let preview_actions = eframe::egui::CentralPanel::default()
         // Фон вокруг кадра preview.
-        .frame(eframe::egui::Frame::new().fill(app.config.theme.window_bg))
+        .frame(eframe::egui::Frame::new().fill(app.config.theme.panel_bg))
         // Панель возвращает намерения после отрисовки, чтобы не менять app во время borrow текстуры.
         .show(ui, |ui| {
             // Разбираем независимых владельцев, чтобы texture могла жить рядом с изменяемым canvas-state.

@@ -4,7 +4,8 @@
 Он фиксирует завершённый шаг, текущие границы модулей, фактические результаты проверок и открытые ограничения.
 
 Дата последнего обновления: 2026-09-30.
-Ревизия на момент записи: `f590a4f` плюс незакоммиченное рабочее дерево шагов 16–18.
+Ревизия последующей visual-приёмки: `9a51115` плюс незакоммиченные изменения
+подтверждённой UI-области; исторические baseline ниже относятся к своим этапам.
 
 Окружение проверок:
 
@@ -26,6 +27,15 @@
   графического стека с fastiplayer и путь кадров.
 
 ## 2. Текущий статус
+
+Последующая visual-приёмка Desktop 9.2.0: [visual-parity/README.md](visual-parity/README.md).
+Исправлены подтверждённые empty-editor иерархия/поверхности/навигация; добавлены 24 native
+before + 24 after (все 4 размера × 3 UI zoom × empty/demo), 34 fixed OpenCut raster goldens
+и interaction Import/Retry/disabled/provider tests. Общие painter primitives живут в
+`crates/opencut-ui`; общие tokens — в AppTheme/WidgetLayout/ImportTileMetrics.
+Полный CapCut visual parity blocked: нет равномасштабных filled/selected/keyframes/export
+reference pairs. Media readiness и controller/history/savepoint boundaries не расширены.
+
 
 | Область | Состояние |
 | --- | --- |
@@ -2617,3 +2627,40 @@ fastiplayer не собирался в этой задаче: таблица —
 `/tmp/opencut-review-before-demo.png` сравнен со снимком исправлений через ImageMagick
 (`compare -metric AE -fuzz 3%`): изменения ограничены карточками библиотеки,
 diff сохранён в `/tmp/opencut-review-demo-diff.png` и просмотрен.
+
+## 30. Подтверждённая visual-область и regression workflow
+
+| Владелец | Изменение | Проверка |
+| --- | --- | --- |
+| `crates/opencut-ui` | egui-only painter icons/timeline_icons/empty_hint/import_tile, отдельные модули без domain knowledge | Видимые widgets в 34 raster goldens |
+| `src/widgets/icons.rs`, `timeline_icons.rs`, `import_tile.rs` | Тонкие adapter boundaries; LibraryTab mapping остаётся в приложении; input/Availability/focus не попадают в primitive | Click каждой вкладки → свой provider; primary Import → document → texture |
+| `config.rs`, `app/mod.rs`, `app/layout.rs` | Единая нейтральная палитра; egui dark_visuals читает те же tokens; raised Player header | Native before/after, raster gate с max_failed_pixels=0 |
+| `ui/left_library/empty.rs`, `left_library/mod.rs` | Главное Import действие; separate empty/no-results/pending/failed, stale card key cleanup | Disabled no mutation, real failure → Retry → source card |
+| `library/tab.rs` | Видимые Stickers/Captions и порядок соответствуют подтверждённому crop; typed Graphics/Subtitles сохранены | Provider interaction |
+| `ui/timeline/mod.rs` | Только passive empty hint; Time/View/Frame/Rows не менялись | Existing drop/seek/drag/history/resize tests |
+| `src/app/visual_tests.rs` | eframe-harness без 8-point вложенного margin, fixed zoom/time/state, 34 initial goldens | Обычный прогон сравнивает; отдельный negative test требует Diff после изменения control |
+| `tools/capture-ui.py`, `compare-ui.py` | Последовательный native capture с isolated workspace; dimension checks; raw diff/overlay | 24 before + 24 after, metadata/manifest |
+
+`cargo test --all-targets visual_tests` — обычное сравнение зафиксированных эталонов.
+Единственный ignored test `capture_visual_candidates` — **ручной генератор**, не пропущенная
+регрессия. Он пишет только /tmp; ни normal tests, ни UPDATE_SNAPSHOTS не обновляют goldens.
+Все эталоны просмотрены до принятия; references не растягивались и не генерировались.
+
+Итог текущей визуальной итерации: 594 tests passed, 0 failed, 1 ignored (только явный
+генератор кандидатов). Check/all-targets, fmt/check, diff/check и build проходят.
+Подробная таблица partial/blocked и ограничения сравнения: `docs/visual-parity/README.md`.
+Итоговая таблица verified/partial/blocked и остаточные отличия — в visual-parity README.
+
+## Настоящий reference editor в Wine
+
+По уточнению владельца актуальный CapCut Desktop 9.5.0.4050 работает в проектном
+gitignored prefix: настоящий import → timeline → playback → H.264/AAC MP4 export
+проверен повторно в свежем окружении. [Снимки, версия, DPI, матрица и доказательства](references/capcut-local/README.md).
+Это отдельный reference setup: медиадвижок/capabilities OpenCut не изменились,
+исторические 9.2 blockers и полный визуальный/функциональный паритет не сняты.
+
+## План следующей итерации визуального паритета 1:1
+
+[ui-parity-plan.md](ui-parity-plan.md) фиксирует эталон Desktop 9.5.0.4050, этапы A–I,
+владельцев геометрии/painters, протокол сравнения, interaction/golden gates и критерии
+завершения. Это план будущей работы; текущий статус паритета остаётся partial.

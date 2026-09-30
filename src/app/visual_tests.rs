@@ -1,0 +1,517 @@
+//! Raster-регрессии настоящего compose и interaction изменённых controls.
+//! Golden-файлы — эталон OpenCut; они не доказывают паритет неизвестного CapCut build/DPI.
+
+use super::EditorApp;
+use crate::config::AppConfig;
+use crate::model::fixtures::{Fixture, FixtureId};
+use crate::workspace::{UiScale, Workspace, WorkspaceStore};
+use eframe::egui::{Event, PointerButton, Pos2, Vec2};
+use egui_kittest::{Harness, SnapshotOptions, kittest::Queryable};
+use std::path::{Path, PathBuf};
+
+const SIZES: [(u32, u32); 4] = [(1360, 780), (1366, 768), (1200, 640), (1920, 1080)];
+const SCALES: [(u32, UiScale); 3] = [
+    (100, UiScale::Percent100),
+    (125, UiScale::Percent125),
+    (150, UiScale::Percent150),
+];
+const GOLDENS: &str = "docs/visual-parity/goldens";
+
+#[derive(Clone, Copy)]
+enum Evidence {
+    Compare,
+    // Отдельный ручной генератор пишет только кандидаты /tmp, никогда принятые goldens.
+    CaptureCandidates,
+}
+
+fn harness(fixture: FixtureId, size: Vec2, scale: UiScale) -> Harness<'static, EditorApp> {
+    let mut app = EditorApp::for_tests_with_fixture(AppConfig::default(), Fixture::load(fixture));
+    // Загружаем начальную workspace конфигурацию, как native CLI. SetScale во время
+    // setup создал бы dirty layout и ложную ошибку сохранения в long-running gallery.
+    let directory = crate::test_support::TempDir::new("visual-workspace");
+    let path = directory.path().join("workspace.toml");
+    let percent = (scale.factor() * 100.0) as u32;
+    std::fs::write(&path, format!("version = 1\nscale = \"{percent}\"\n")).unwrap();
+    app.workspace = Workspace::load(WorkspaceStore::at(path), &app.config.layout);
+    let mut harness = Harness::builder()
+        .with_size(size)
+        // Это системная плотность. UI zoom задаётся workspace config, как в настоящем окне.
+        .with_pixels_per_point(1.0)
+        .with_step_dt(1.0 / 60.0)
+        // eframe route не добавляет 8-point outer margin обычного build_ui_state.
+        .build_eframe(move |_cc| app);
+    settle(&mut harness);
+    harness
+}
+
+fn settle(harness: &mut Harness<'_, EditorApp>) {
+    // Фиксированное время позволяет mock thumbnails и preview дойти до presentation.
+    for _ in 0..16 {
+        harness.step();
+    }
+}
+
+fn evidence(harness: &mut Harness<'_, EditorApp>, name: &str, mode: Evidence) {
+    match mode {
+        Evidence::CaptureCandidates => {
+            let directory = Path::new("/tmp/opencut-golden-candidates");
+            std::fs::create_dir_all(directory).unwrap();
+            let image = harness
+                .render()
+                .expect("raster renderer must render actual compose");
+            image.save(directory.join(format!("{name}.png"))).unwrap();
+        }
+        Evidence::Compare => {
+            assert!(
+                std::env::var_os("UPDATE_SNAPSHOTS").is_none(),
+                "Do not update accepted goldens from a test run; render candidates and review them first"
+            );
+            assert!(
+                Path::new(GOLDENS).join(format!("{name}.png")).is_file(),
+                "Missing accepted OpenCut golden: {name}"
+            );
+            harness
+                .try_snapshot_options(
+                    name,
+                    &SnapshotOptions::new()
+                        .output_path(GOLDENS)
+                        .threshold(0.6)
+                        .max_failed_pixels(0),
+                )
+                .unwrap();
+        }
+    }
+}
+
+fn size_matrix(mode: Evidence) {
+    for (fixture, label) in [
+        (FixtureId::EmptyProject, "empty"),
+        (FixtureId::Demo, "demo"),
+    ] {
+        for (width, height) in SIZES {
+            for (percent, scale) in SCALES {
+                let mut ui = harness(fixture, Vec2::new(width as f32, height as f32), scale);
+                let name = format!("{label}-{width}x{height}-{percent}");
+                evidence(&mut ui, &name, mode);
+            }
+        }
+    }
+}
+
+fn selected_video(ui: &mut Harness<'_, EditorApp>) -> crate::model::ids::ClipId {
+    let clip = ui
+        .state()
+        .document()
+        .tracks()
+        .iter()
+        .flat_map(|track| track.clips())
+        .find(|clip| clip.stream() == crate::model::media::MediaKind::Video)
+        .unwrap()
+        .id();
+    ui.state_mut().state.select_clip(clip);
+    settle(ui);
+    clip
+}
+
+fn state_gallery(mode: Evidence) {
+    use crate::library::LibraryTab;
+    let mut ui = harness(
+        FixtureId::Demo,
+        Vec2::new(1360.0, 780.0),
+        UiScale::Percent100,
+    );
+    let video = selected_video(&mut ui);
+    evidence(&mut ui, "selected-video", mode);
+    // Данные состояния идут через controller, а UI использует тот же keyframe evaluator.
+    ui.state_mut()
+        .controller
+        .apply(crate::editor::EditorCommand::SetClipKeyframe {
+            clip: video,
+            parameter: crate::model::keyframe::KeyframeParameter::Scale,
+            at: crate::model::time::Time::ZERO,
+            // Scale в контракте clip/keyframe измеряется в процентах, не в множителях.
+            value: 100.0,
+        })
+        .unwrap();
+    ui.state_mut().state.timeline.toggle_keyframe_lanes();
+    settle(&mut ui);
+    evidence(&mut ui, "keyframes", mode);
+    // Каждое editing-состояние имеет отдельный document/context: соседний snapshot
+    // не наследует открытые lanes, selection, hover или историю предыдущего сценария.
+    let mut ui = harness(
+        FixtureId::EmptyProject,
+        Vec2::new(1360.0, 780.0),
+        UiScale::Percent100,
+    );
+    ui.state_mut().state.library.select_tab(LibraryTab::Text);
+    settle(&mut ui);
+    ui.get_by_label("Manual title").click();
+    ui.remove_cursor();
+    settle(&mut ui);
+    assert!(
+        ui.state()
+            .state
+            .selection()
+            .primary()
+            .and_then(|id| ui.state().document().clip(id))
+            .unwrap()
+            .text_presentation()
+            .is_some()
+    );
+    evidence(&mut ui, "text", mode);
+
+    let mut ui = harness(
+        FixtureId::Demo,
+        Vec2::new(1360.0, 780.0),
+        UiScale::Percent100,
+    );
+    let video = selected_video(&mut ui);
+    ui.state_mut().state.library.select_tab(LibraryTab::Effects);
+    settle(&mut ui);
+    ui.get_by_label("Test tint").click();
+    ui.remove_cursor();
+    settle(&mut ui);
+    assert!(
+        !ui.state()
+            .document()
+            .clip(video)
+            .unwrap()
+            .effects()
+            .instances()
+            .is_empty()
+    );
+    evidence(&mut ui, "effects", mode);
+
+    let mut ui = harness(
+        FixtureId::Demo,
+        Vec2::new(1360.0, 780.0),
+        UiScale::Percent100,
+    );
+    let video = selected_video(&mut ui);
+    ui.state_mut()
+        .controller
+        .apply(crate::editor::EditorCommand::SplitClip {
+            clip: video,
+            at: crate::model::time::Time::from_ticks(crate::model::time::TICKS_PER_SECOND),
+        })
+        .unwrap();
+    let clips: Vec<_> = ui
+        .state()
+        .document()
+        .tracks()
+        .iter()
+        .flat_map(|track| track.clips())
+        .filter(|clip| clip.stream() == crate::model::media::MediaKind::Video)
+        .take(2)
+        .map(|clip| clip.id())
+        .collect();
+    ui.state_mut().state.set_selection(&clips, false);
+    ui.state_mut()
+        .state
+        .library
+        .select_tab(LibraryTab::Transitions);
+    settle(&mut ui);
+    ui.get_by_label("Test crossfade").click();
+    ui.remove_cursor();
+    settle(&mut ui);
+    assert_eq!(ui.state().document().transitions().len(), 1);
+    evidence(&mut ui, "transitions", mode);
+
+    let mut ui = harness(
+        FixtureId::Demo,
+        Vec2::new(1360.0, 780.0),
+        UiScale::Percent100,
+    );
+    // Настоящий верхний control, modal route и production unavailable остаются проверяемыми.
+    ui.get_by_label("Export").click();
+    ui.remove_cursor();
+    settle(&mut ui);
+    evidence(&mut ui, "export-simulation", mode);
+}
+
+#[test]
+fn fixed_size_and_zoom_raster_regressions() {
+    size_matrix(Evidence::Compare);
+}
+
+#[test]
+fn editing_states_raster_regressions() {
+    state_gallery(Evidence::Compare);
+}
+
+#[test]
+#[ignore = "Explicit candidate generator; inspect images before copying any accepted golden"]
+fn capture_visual_candidates() {
+    size_matrix(Evidence::CaptureCandidates);
+    state_gallery(Evidence::CaptureCandidates);
+    interaction_gallery(Evidence::CaptureCandidates);
+}
+
+struct ImportPicker;
+impl super::picker::FilePicker for ImportPicker {
+    fn pick_project_to_open(&self) -> Option<PathBuf> {
+        None
+    }
+    fn pick_project_to_save(&self, _: &str) -> Option<PathBuf> {
+        None
+    }
+    fn pick_media_files(&self) -> Vec<PathBuf> {
+        vec![PathBuf::from("visual-import.mp4")]
+    }
+}
+
+#[test]
+fn empty_primary_import_reaches_document_and_rendered_thumbnail() {
+    use super::tests::{collect_text, text_centers};
+    let mut ui = harness(
+        FixtureId::EmptyProject,
+        Vec2::new(1360.0, 780.0),
+        UiScale::Percent100,
+    );
+    ui.state_mut().save = super::save_flow::SaveFlow::new(
+        Box::new(crate::project_file::AtomicProjectWriter),
+        Box::new(ImportPicker),
+    );
+    let position = text_centers(&ui.output().shapes, "Import")
+        .into_iter()
+        .max_by(|a, b| a.x.total_cmp(&b.x))
+        .unwrap();
+    // Настоящие pointer press/release; sidebar Import имеет другую семантику и не выбирается.
+    ui.input_mut().events.extend([
+        Event::PointerMoved(position),
+        Event::PointerButton {
+            pos: position,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        },
+    ]);
+    ui.step();
+    ui.input_mut().events.push(Event::PointerButton {
+        pos: position,
+        button: PointerButton::Primary,
+        pressed: false,
+        modifiers: Default::default(),
+    });
+    ui.step();
+    ui.input_mut().events.push(Event::PointerMoved(Pos2::ZERO));
+    settle(&mut ui);
+    assert_eq!(ui.state().document().media_sources().len(), 1);
+    let mut labels = Vec::new();
+    for shape in &ui.output().shapes {
+        collect_text(&shape.shape, &mut labels);
+    }
+    assert!(
+        labels.iter().any(|label| label == "visual-import.mp4"),
+        "import must become a painted card"
+    );
+    assert!(ui.output().shapes.iter().any(|shape| matches!(&shape.shape, eframe::egui::Shape::Mesh(mesh) if mesh.texture_id != eframe::egui::TextureId::default())), "import must reach thumbnail presentation");
+}
+
+#[test]
+fn reference_tab_labels_select_their_own_typed_provider() {
+    for tab in crate::library::LibraryTab::ALL {
+        let mut ui = harness(
+            FixtureId::Demo,
+            Vec2::new(1920.0, 1080.0),
+            UiScale::Percent100,
+        );
+        ui.get_by_label(tab.label()).click();
+        settle(&mut ui);
+        assert_eq!(ui.state().state.library.tab, tab);
+        let provider = crate::library::catalog(tab).unwrap().provider_label;
+        assert!(
+            super::tests::text_center(&ui.output().shapes, provider).is_some(),
+            "selected tab must paint its own provider"
+        );
+    }
+}
+
+fn disable_analysis(ui: &mut Harness<'_, EditorApp>) {
+    use crate::media::capability::MediaCapabilities;
+    use crate::media::capability::{Capability, MediaFeature, UnavailableReason};
+    use crate::media::{MediaService, MockMediaProvider, MockScenario};
+    let capabilities = MediaCapabilities::all_supported().with(
+        MediaFeature::SourceAnalysis,
+        Capability::Unsupported(UnavailableReason::NotImplemented),
+    );
+    ui.state_mut().media = MediaService::new(Box::new(MockMediaProvider::with_capabilities(
+        capabilities,
+        MockScenario::default(),
+    )));
+    settle(ui);
+}
+
+fn interaction_gallery(mode: Evidence) {
+    let mut ui = harness(
+        FixtureId::EmptyProject,
+        Vec2::new(1360.0, 780.0),
+        UiScale::Percent100,
+    );
+    let position = super::tests::text_centers(&ui.output().shapes, "Import")
+        .into_iter()
+        .max_by(|a, b| a.x.total_cmp(&b.x))
+        .unwrap();
+    ui.hover_at(position);
+    ui.step();
+    evidence(&mut ui, "import-hover", mode);
+    ui.event(Event::PointerButton {
+        pos: position,
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Default::default(),
+    });
+    ui.step();
+    evidence(&mut ui, "import-pressed", mode);
+    // Новый context: held pointer не переносится в состояние unavailable.
+    let mut ui = harness(
+        FixtureId::EmptyProject,
+        Vec2::new(1360.0, 780.0),
+        UiScale::Percent100,
+    );
+    disable_analysis(&mut ui);
+    evidence(&mut ui, "import-disabled", mode);
+    let mut ui = harness(
+        FixtureId::Demo,
+        Vec2::new(1360.0, 780.0),
+        UiScale::Percent100,
+    );
+    ui.get_by_label("Captions").click();
+    ui.remove_cursor();
+    settle(&mut ui);
+    evidence(&mut ui, "captions-selected", mode);
+}
+
+#[test]
+fn control_states_raster_regressions() {
+    interaction_gallery(Evidence::Compare);
+}
+
+#[test]
+fn unavailable_primary_import_preserves_document_and_history() {
+    let mut ui = harness(
+        FixtureId::EmptyProject,
+        Vec2::new(1200.0, 640.0),
+        UiScale::Percent150,
+    );
+    ui.state_mut().save = super::save_flow::SaveFlow::new(
+        Box::new(crate::project_file::AtomicProjectWriter),
+        Box::new(ImportPicker),
+    );
+    disable_analysis(&mut ui);
+    let document = ui.state().document().clone();
+    let saved = ui.state().controller.save_state();
+    let position = super::tests::text_centers(&ui.output().shapes, "Import")
+        .into_iter()
+        .max_by(|a, b| a.x.total_cmp(&b.x))
+        .unwrap();
+    ui.hover_at(position);
+    ui.event(Event::PointerButton {
+        pos: position,
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Default::default(),
+    });
+    ui.step();
+    ui.event(Event::PointerButton {
+        pos: position,
+        button: PointerButton::Primary,
+        pressed: false,
+        modifiers: Default::default(),
+    });
+    settle(&mut ui);
+    assert_eq!(ui.state().document(), &document);
+    assert_eq!(ui.state().controller.save_state(), saved);
+    assert!(
+        ui.state().imports.jobs().is_empty(),
+        "disabled tile must not open the picker and queue analysis"
+    );
+}
+
+#[test]
+fn failed_primary_import_keeps_a_live_retry_control() {
+    use crate::media::capability::MediaFeature;
+    use crate::media::mock::MockOutcome;
+    use crate::media::{MediaFailure, MediaService, MockMediaProvider, MockScenario};
+    let mut ui = harness(
+        FixtureId::EmptyProject,
+        Vec2::new(1360.0, 780.0),
+        UiScale::Percent100,
+    );
+    ui.state_mut().save = super::save_flow::SaveFlow::new(
+        Box::new(crate::project_file::AtomicProjectWriter),
+        Box::new(ImportPicker),
+    );
+    ui.state_mut().media = MediaService::new(Box::new(MockMediaProvider::new(
+        MockScenario::default().with_outcome(
+            MediaFeature::SourceAnalysis,
+            MockOutcome::Failed(MediaFailure::DecodeFailed),
+        ),
+    )));
+    let position = super::tests::text_centers(&ui.output().shapes, "Import")
+        .into_iter()
+        .max_by(|a, b| a.x.total_cmp(&b.x))
+        .unwrap();
+    ui.hover_at(position);
+    ui.event(Event::PointerButton {
+        pos: position,
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Default::default(),
+    });
+    ui.step();
+    ui.event(Event::PointerButton {
+        pos: position,
+        button: PointerButton::Primary,
+        pressed: false,
+        modifiers: Default::default(),
+    });
+    settle(&mut ui);
+    let failed = ui.state().imports.jobs().first().unwrap().id();
+    assert!(ui.state().imports.jobs()[0].failure().is_some());
+    assert!(ui.state().document().media_sources().is_empty());
+    // Failed import не считается empty library: Retry остаётся настоящим, не скрытым за tile.
+    // Новый управляемый executor отвечает успешно; повтор должен дойти до painted source.
+    ui.state_mut().media =
+        MediaService::new(Box::new(MockMediaProvider::new(MockScenario::default())));
+    ui.get_by_label(crate::ui::notices::CARD_RETRY_LABEL)
+        .click();
+    settle(&mut ui);
+    assert!(ui.state().imports.get(failed).is_none());
+    assert_eq!(ui.state().document().media_sources().len(), 1);
+    assert!(super::tests::text_center(&ui.output().shapes, "visual-import.mp4").is_some());
+}
+
+#[test]
+fn raster_gate_rejects_a_changed_import_control() {
+    let directory = crate::test_support::TempDir::new("visual-negative");
+    let name = "empty-1360x780-100";
+    std::fs::copy(
+        Path::new(GOLDENS).join(format!("{name}.png")),
+        directory.path().join(format!("{name}.png")),
+    )
+    .unwrap();
+    let mut ui = harness(
+        FixtureId::EmptyProject,
+        Vec2::new(1360.0, 780.0),
+        UiScale::Percent100,
+    );
+    // Меняем настоящий control, а не test helper: его размер должен нарушить raster baseline.
+    ui.state_mut()
+        .config
+        .widget_layout
+        .import_tile
+        .expanded_height += 8.0;
+    settle(&mut ui);
+    let result = ui.try_snapshot_options(
+        name,
+        &SnapshotOptions::new()
+            .output_path(directory.path())
+            .threshold(0.6)
+            .max_failed_pixels(0),
+    );
+    assert!(
+        matches!(result, Err(egui_kittest::SnapshotError::Diff { .. })),
+        "a changed control must fail with a pixel diff, not update the golden or fail to render: {result:?}"
+    );
+}

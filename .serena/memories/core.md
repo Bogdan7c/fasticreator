@@ -83,3 +83,8 @@ See `mem:document-model`, `mem:editor-history`, `mem:editor-actions`, `mem:media
 ## Виртуализация и сессионные ключи (работа шага 20)
 
 Границы viewport, корректность интервалов при перекрытиях, ключи thumbnail/waveform при Undo/ветвлении истории и места регрессионных UI-тестов: `mem:viewport-caches`. Нагрузочная приёмка этапа целиком не считается завершённой только по исправлению этих регрессий.
+
+
+## Визуальная итерация после шага 21 (2026-09-30)
+Подтверждённая область CapCut Desktop 9.2.0 улучшена, но полный визуальный паритет не подтверждён. Текущая таблица состояний: docs/visual-parity/README.md; discrepancy matrix: discrepancies.md. Shared painter primitives теперь в egui-only workspace crate crates/opencut-ui. App config owns WidgetLayout/AppTheme; панели возвращают прежние typed actions, EditorController остаётся document/history/savepoint owner. 594 tests passed, 0 failed, 1 ignored (ручной генератор кандидатов), check/fmt/diff/build проходят. Native before/after: empty/demo × 4 размера × 3 UI zoom; системный scale 1. Decode/GPU/zero-copy/encoder отсутствуют.
+

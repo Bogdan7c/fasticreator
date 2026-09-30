@@ -268,6 +268,20 @@ pub fn show(
         &mut state.timeline,
         config,
     );
+    // Подсказка не создаёт дорожку или hitbox: drop receiver и точное время остаются прежними.
+    if document.tracks().is_empty() {
+        opencut_ui::empty_hint::paint(
+            ui.painter(),
+            frame.clips(),
+            opencut_ui::empty_hint::EmptyHint {
+                label: crate::ui::notices::TIMELINE_EMPTY_HINT,
+                color: config.theme.text_secondary,
+                font: eframe::egui::FontId::proportional(config.widget_layout.empty_hint_font_size),
+                icon_size: config.widget_layout.empty_hint_icon_size,
+                gap: config.widget_layout.empty_hint_gap,
+            },
+        );
+    }
     // Плейхед рисуется последним: он лежит поверх линейки, дорожек и полосы прокрутки.
     tracks::draw_playhead(ui, frame, view, state.player.playhead);
     // Заголовок колонки линейки показывает время плейхеда: он рисуется поверх линейки.

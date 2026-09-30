@@ -15,6 +15,8 @@ pub struct AppTheme {
     pub window_bg: Color32,
     // Фон боковых и верхних панелей, тёмно-серый.
     pub panel_bg: Color32,
+    // Поднятый заголовок панели, отделённый от её содержимого.
+    pub panel_header_bg: Color32,
     // Фон нижнего таймлайна, чуть светлее общего фона.
     pub timeline_bg: Color32,
     // Фон карточек библиотеки и клипов, серый посветлее.
@@ -82,11 +84,12 @@ impl Default for AppTheme {
         // Создаём структуру с подобранными нейтральными цветами.
         Self {
             // Фон рабочей области повторяет почти чёрный холст референса.
-            window_bg: Color32::from_rgb(18, 18, 20),
-            panel_bg: Color32::from_rgb(26, 26, 28),
-            // Таймлайн темнее панелей, как на эталонной компоновке.
-            timeline_bg: Color32::from_rgb(22, 22, 24),
-            card_bg: Color32::from_rgb(40, 40, 44),
+            window_bg: Color32::from_rgb(20, 20, 20),
+            panel_bg: Color32::from_rgb(38, 38, 38),
+            panel_header_bg: Color32::from_rgb(49, 49, 49),
+            // Подтверждённая empty surface timeline имеет тот же нейтральный тон, что панели.
+            timeline_bg: Color32::from_rgb(38, 38, 38),
+            card_bg: Color32::from_rgb(56, 56, 56),
             text_primary: Color32::from_rgb(242, 242, 245),
             text_secondary: Color32::from_rgb(138, 138, 144),
             // Недоступный контрол виден, но заведомо тусклее: его нельзя спутать с рабочим.
@@ -99,11 +102,11 @@ impl Default for AppTheme {
             clip_audio: Color32::from_rgb(24, 58, 72),
             clip_text: Color32::from_rgb(122, 62, 58),
             // Вторичная кнопка светлее панели, но темнее подсветки.
-            surface_raised: Color32::from_rgb(36, 36, 40),
+            surface_raised: Color32::from_rgb(56, 56, 56),
             // Подсветка под курсором одна для всех серых контролов.
-            surface_hover: Color32::from_rgb(48, 48, 52),
+            surface_hover: Color32::from_rgb(65, 65, 65),
             // Нажатие темнее покоя: кнопка выглядит вдавленной.
-            surface_pressed: Color32::from_rgb(30, 30, 34),
+            surface_pressed: Color32::from_rgb(44, 44, 44),
             // Выбранная вкладка светлее подсветки.
             surface_selected: Color32::from_rgb(58, 58, 64),
             // Мягкая подсветка вкладки темнее обычной подсветки.
@@ -180,6 +183,30 @@ pub struct LayoutConfig {
     pub min_center_height: f32,
     // Максимальная сторона texture thumbnail в библиотеке: ограничивает CPU и GPU на source.
     pub library_thumbnail_long_edge: u32,
+}
+
+/// Геометрия общих рисованных элементов, в egui points (не системных пикселях).
+#[derive(Debug, Clone)]
+pub struct WidgetLayout {
+    pub panel_header_height: f32,
+    pub empty_hint_icon_size: f32,
+    pub empty_hint_gap: f32,
+    pub empty_hint_font_size: f32,
+    pub import_tile: opencut_ui::import_tile::ImportTileMetrics,
+    pub content_gap: f32,
+}
+
+impl Default for WidgetLayout {
+    fn default() -> Self {
+        Self {
+            panel_header_height: 28.0,
+            empty_hint_icon_size: 14.0,
+            empty_hint_gap: 10.0,
+            empty_hint_font_size: 12.0,
+            import_tile: opencut_ui::import_tile::ImportTileMetrics::default(),
+            content_gap: 8.0,
+        }
+    }
 }
 
 // Реализация значений по умолчанию для геометрии.
@@ -269,6 +296,8 @@ impl Default for UiCopy {
 #[derive(Debug, Clone, Default)]
 // Объявляем публичную структуру всего конфига.
 pub struct AppConfig {
+    // Общие widget tokens не дублируются в панели и painter-крейте.
+    pub widget_layout: WidgetLayout,
     // Вложенная тёмная тема оформления.
     pub theme: AppTheme,
     // Вложенная геометрия панелей.

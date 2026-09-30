@@ -16,4 +16,13 @@
 - To attribute differences to a change, build the previous revision in a separate worktree (`git worktree add /tmp/oc-base HEAD`, `CARGO_TARGET_DIR=/tmp/oc-base-target cargo build`) and capture both revisions in the same session.
 - `ui-demo-1200x640-selected-clip.png` needs a selection: a temporary probe in `EditorApp::start` selecting the first clip of track index 2, capture, then revert the probe (grep for `ВРЕМЕННЫЙ ЩУП` afterwards).
 - To localise a screenshot difference, threshold it and count changed pixels per row: `magick a.png b.png -compose difference -composite -colorspace gray -threshold 5% -depth 8 gray:/tmp/mask.raw`, then scan `/tmp/mask.raw` in Python (the vision model is unreliable on thin UI details).
-- No Wayland input-injection tool in this environment (`wtype`, `ydotool`, `dotool` are absent): real-window clicks cannot be automated; use the headless input path instead.
+- No Wayland input-injection tool in this environment (`wtype`, `ydotool`, `dotool` are absent): native Wayland clicks remain unautomated; Wine/XWayland clicks were automated separately with ctypes libX11/libXtst XTest and KWin activation. Requery window IDs after screen changes; clipboard paste avoids Wine keyboard-layout ambiguity.
+
+
+## Визуальные проверки после шага 21
+cargo test --all-targets visual_tests — сравнивает 34 committed PNG; требует совместимый wgpu backend, не обновляет baseline. cargo test --all-targets visual_tests::capture_visual_candidates -- --ignored --nocapture — явная генерация только /tmp/opencut-golden-candidates; просмотреть перед отдельным принятием. UPDATE_SNAPSHOTS не допускается. cargo build; python tools/capture-ui.py /tmp/opencut-native-after — KDE/Wayland KWin/Spectacle, монитор1920×1080 scale1; 24 exact-size native screenshots. python tools/compare-ui.py docs/visual-parity — равные размеры before/after, overlay+diff, не CapCut score. Текущий полный прогон:594pass/0fail/1ignored. Отчёт docs/visual-parity/README.md.
+
+
+## Настоящий CapCut через Wine (2026-09-30)
+Реальные9.5 RussianWindows снимки: empty/selected video/text/keyframe diamond/catalog effects/transitions/playback/export. Native1360×780/1366×768/1920×1080 сняты; request1200×640 clamped1268×650 — blocked equal viewport. Monitor scale1/WineDPI96/CEF1, CapCut UIzoom default independently unverified; 125/150UIzoom pairs blocked. Applied effects/transitions/curve editor не сняты. Visual comparison partial, видимые widths/heights/tile/margins ещё расходятся. Не смешивать9.5 с historical9.2. Full parity/GPUzero-copy/allformats/hardwareencoder не заявлять. Authenticode chain verify неполная (unsupportedOID), embedded signer/digest confirmed.
+594 Rust tests pass/1ignored в native graphics environment; sandbox gave 2/9pixels differences в двух snapshots, тот же native run passed безgolden/threshold updates. Дляbaseline нужен matched graphics environment; точная причина tiny raster diff не установлена.

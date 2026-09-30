@@ -18,3 +18,13 @@ rfd = "0.15"
 # Язык написан для ручной правки человеком, поэтому берём готовый разборщик TOML,
 # а не пишем свой: битый файл настроек должен давать понятную причину, а не тихо ломаться.
 toml = "0.9"
+
+# Независимые painter-примитивы: без доступа к модели и контроллеру.
+opencut-ui = { path = "crates/opencut-ui" }
+
+[workspace]
+members = ["crates/opencut-ui"]
+
+[dev-dependencies]
+# Версия совпадает с pinned egui; golden raster + AccessKit/RawInput interaction.
+egui_kittest = { version = "=0.36.2", features = ["eframe", "wgpu", "snapshot"] }

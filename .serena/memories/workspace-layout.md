@@ -30,3 +30,7 @@ Owner: `workspace::Workspace` in `src/workspace/` — app-level layout state, NO
 
 ## Verification (step 08)
 `docs/ui-readiness.md` §5.12 lists the acceptance tests; §17 lists files; §5.6 holds the size/scale screenshots (incl. `ui-demo-1200x640-selected-clip.png`, taken with a temporary startup patch that selects a clip, removed afterwards). Real window checks: `--window 1200x640 --workspace <toml with scale>` + `spectacle -b -n -a`. Headless: `cargo test --all-targets layout_tests`, `workspace`, `overflow`, `window_frame`, `left_library`, `preview`.
+
+
+## UI painters / визуальные регрессии (2026-09-30)
+crates/opencut-ui — отдельный workspace crate, depends only egui =0.36.2. Modules icons, timeline_icons, import_tile, empty_hint: passive painters, no domain/controller/media/input ownership. src/widgets icons/timeline_icons reexport shared shapes, LibraryTab mapping stays app-side. ImportTileMetrics owns reusable tile geometry; AppConfig::widget_layout owns common widget tokens, theme owns palette. src/widgets/import_tile.rs owns Availability/focus/AccessKit/input; src/ui/left_library/empty.rs returns ImportFiles. tools/capture-ui.py native KDE capture; tools/compare-ui.py equal-size before/after overlays. docs/visual-parity contains references matrix/report/native evidence/goldens; src/app/visual_tests.rs owns reproducible raster harness.

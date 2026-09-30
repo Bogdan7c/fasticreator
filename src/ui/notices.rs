@@ -813,3 +813,9 @@ pub fn io_error_text(
         _ => "input/output error",
     }
 }
+
+// Empty-state copy не обещает отсутствующий внешний каталог или настоящий decoder.
+pub const LIBRARY_IMPORT_HINT: &str = "Choose videos, photos, and audio files";
+pub const LIBRARY_EMPTY_CAPABILITIES: &str =
+    "Project media only · analysis and previews are simulated. External catalogs unavailable.";
+pub const TIMELINE_EMPTY_HINT: &str = "Drag material here and start to create";

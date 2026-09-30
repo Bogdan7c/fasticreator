@@ -1,5 +1,5 @@
 - English identifiers; comments in Russian; visible UI copy is English (Media, Import, Export, Player).
-- AGENTS.md (user rule) requires documenting new code in Russian, including per-line comments.
+- AGENTS.md requires Russian comments for key production logic, non-obvious decisions and invariants; do not comment every line or merely restate syntax. Identifiers remain English.
 - New chrome goes in `src/widgets/chrome.rs` + `icons.rs` / `timeline_icons.rs`; do not drop raw `ui.button("+")` into panels.
 - Control widgets take a typed state: `ControlState::of(&response, selection, availability)` (or `ControlState::new` / `from_marks`); colors come from `ControlStyle` families.
 - Model mark is `Selection` (`Selection::of(bool)`), never a bare `bool` argument.

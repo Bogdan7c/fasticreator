@@ -44,6 +44,7 @@ use crate::widgets::overflow::overflow_bar;
 
 // Подмодуль намерений панели: что библиотека просит у приложения.
 pub(crate) mod actions;
+mod empty;
 // Отдельные панели текста, subtitles, graphics, effects, transitions и filters.
 mod creative;
 // Подмодуль карточек: сетка, список и действия на карточке.
@@ -206,6 +207,19 @@ pub fn show(
             row.vertical(|content| {
                 // Отступ сверху совпадает с колонкой подразделов.
                 content.add_space(6.0);
+                // Пустой документ — отдельное состояние, а не пустой результат фильтра.
+                // Pending/failed imports остаются карточками: нельзя скрыть retry/cancel за tile.
+                if state.library.tab == LibraryTab::Media
+                    && document.media_sources().is_empty()
+                    && inputs.imports.jobs().is_empty()
+                    && !state.library.is_searching()
+                    && state.library.query.filter == CardFilter::All
+                {
+                    // Ранее заполненный view не должен удерживать устаревшие card keys после Undo/New.
+                    state.library.card_keys_mut().clear();
+                    empty::show(content, inputs.analysis, config, &mut actions);
+                    return;
+                }
                 // Поиск по имени файла: строка поиска живёт в состоянии библиотеки.
                 search_field(
                     content,
@@ -658,7 +672,7 @@ fn tab_button(
         Vec2::new(18.0, 18.0),
     );
     // Рисуем значок вкладки.
-    draw_icon(&painter, square, IconKind::for_tab(tab), color);
+    draw_icon(&painter, square, crate::widgets::icons::for_tab(tab), color);
     // Подпись вкладки.
     painter.text(
         eframe::egui::Pos2::new(rect.center().x, rect.top() + 30.0),

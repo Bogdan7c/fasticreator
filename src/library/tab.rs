@@ -40,14 +40,11 @@ impl LibraryTab {
         Self::Audio,
         // Ручной текст.
         Self::Text,
-        // Подписи.
-        Self::Subtitles,
-        // Наклейки и графика.
+        // Порядок видимых вкладок соответствует подтверждённой Desktop-компоновке.
         Self::Graphics,
-        // Эффекты.
         Self::Effects,
-        // Переходы.
         Self::Transitions,
+        Self::Subtitles,
         // Фильтры.
         Self::Filters,
     ];
@@ -63,13 +60,13 @@ impl LibraryTab {
             // Подпись для текста.
             Self::Text => "Text",
             // Подпись для наклеек.
-            Self::Graphics => "Graphics",
+            Self::Graphics => "Stickers",
             // Подпись для эффектов.
             Self::Effects => "Effects",
             // Подпись для переходов.
             Self::Transitions => "Transitions",
             // Подпись для подписей.
-            Self::Subtitles => "Subtitles",
+            Self::Subtitles => "Captions",
             // Подпись для фильтров.
             Self::Filters => "Filters",
         }

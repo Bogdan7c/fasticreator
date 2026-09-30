@@ -18,3 +18,5 @@ pub mod number_field;
 pub mod menu;
 // Полоса фиксированной высоты с горизонтальной прокруткой при нехватке ширины.
 pub mod overflow;
+// Первичное действие пустой библиотеки с общей Availability/focus семантикой.
+pub mod import_tile;
