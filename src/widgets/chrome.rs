@@ -66,6 +66,19 @@ pub fn panel_frame(fill: Color32) -> Frame {
         .stroke(Stroke::NONE)
 }
 
+/// Рамка поверхности панели: цвет внутри, зазор до соседей снаружи.
+///
+/// Зазор задаётся внешним отступом рамки, а не внутренним: egui измеряет размер панели вместе
+/// с внешним отступом, поэтому ручка изменения размера лежит в зазоре, а содержимое панели
+/// занимает всю поверхность без собственных отступов.
+pub fn panel_surface_frame(fill: Color32, outer_margin: Margin) -> Frame {
+    Frame::new()
+        .fill(fill)
+        .inner_margin(Margin::ZERO)
+        .outer_margin(outer_margin)
+        .stroke(Stroke::NONE)
+}
+
 pub fn panel_frame_with_margin(fill: Color32, margin: Margin) -> Frame {
     Frame::new()
         .fill(fill)

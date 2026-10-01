@@ -20,7 +20,7 @@ def capture(binary, output, fixture, width, height, scale):
     with tempfile.TemporaryDirectory(prefix='opencut-capture-') as temporary:
         root = Path(temporary)
         workspace = root / 'workspace.toml'
-        workspace.write_text(f'version = 1\nscale = "{scale}"\n')
+        workspace.write_text(f'version = 2\nscale = "{scale}"\n')
         script = root / 'activate.js'
         script.write_text('''for (const window of workspace.windowList()) {
     if (window.caption === "OpenCut") {

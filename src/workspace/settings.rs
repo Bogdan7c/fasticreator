@@ -10,11 +10,21 @@
 // Импортируем разбор и запись TOML: файл настроек читает и правит человек.
 use serde::{Deserialize, Serialize};
 
-// Импортируем геометрию окна: стартовые размеры панелей приходят оттуда.
+// Импортируем геометрию окна: стартовая компоновка строится для неё.
 use crate::config::LayoutConfig;
 
+// Импортируем запросы размеров: настройки отдают их расчёту компоновки.
+use super::limits::{PanelRequest, PanelRequests};
+
 // Версия формата файла настроек: чужая версия отвергается, а не читается наугад.
-pub const WORKSPACE_FORMAT_VERSION: u32 = 1;
+//
+// Версия 2: размер панели хранится только если пользователь сам двигал кромку; отсутствие
+// ключа означает авто-режим (доли окна, как у эталона). В версии 1 хранились фиксированные
+// пиксели, которые нельзя отличить от «пользователь их не менял».
+pub const WORKSPACE_FORMAT_VERSION: u32 = 2;
+
+// Версия с фиксированными размерами панелей: читается и один раз сбрасывается в авто-режим.
+pub const LEGACY_PIXEL_SIZES_VERSION: u32 = 1;
 
 // Масштаб интерфейса: насколько крупно рисуется всё окно.
 // Системный масштаб оставляет решение операционной системе, остальные значения его увеличивают.
@@ -126,21 +136,21 @@ pub struct WorkspaceSettings {
     // Масштаб интерфейса; без ключа берётся системный.
     #[serde(default)]
     pub scale: UiScale,
-    // Ширина левой библиотеки в точках интерфейса.
-    #[serde(default = "default_library_width")]
-    pub library_width: f32,
+    // Внешняя ширина левой библиотеки в точках; `None` — пользователь кромку не двигал (авто-режим).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_width: Option<f32>,
     // Показана ли левая библиотека.
     #[serde(default = "default_visible")]
     pub library_visible: bool,
-    // Ширина правой панели свойств в точках интерфейса.
-    #[serde(default = "default_inspector_width")]
-    pub inspector_width: f32,
+    // Внешняя ширина правой панели свойств в точках; `None` — авто-режим.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspector_width: Option<f32>,
     // Показана ли правая панель свойств.
     #[serde(default = "default_visible")]
     pub inspector_visible: bool,
-    // Высота таймлайна в точках интерфейса.
-    #[serde(default = "default_timeline_height")]
-    pub timeline_height: f32,
+    // Внешняя высота таймлайна в точках; `None` — авто-режим.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline_height: Option<f32>,
     // Показан ли таймлайн.
     #[serde(default = "default_visible")]
     pub timeline_visible: bool,
@@ -163,24 +173,28 @@ impl Default for WorkspaceSettings {
 
 // Реализация чтения и правки отдельных значений.
 impl WorkspaceSettings {
-    // Собираем стартовую компоновку из геометрии окна.
-    pub fn from_layout(layout: &LayoutConfig) -> Self {
-        // Заполняем каждое поле стартовым значением из конфига.
+    // Собираем стартовую компоновку: размеры панелей не заданы, их считает авто-режим.
+    //
+    // Конкретные доли окна живут в `LayoutConfig::auto_layout` и применяются при расчёте плана,
+    // поэтому здесь геометрия не читается; параметр оставлен, чтобы вызовы «стартовая
+    // компоновка для этой геометрии» не менялись и стартовые значения не читались из другого места.
+    pub fn from_layout(_layout: &LayoutConfig) -> Self {
+        // Заполняем каждое поле стартовым значением.
         Self {
             // Текущая версия формата.
             version: WORKSPACE_FORMAT_VERSION,
             // Масштаб по умолчанию системный.
             scale: UiScale::default(),
-            // Стартовая ширина библиотеки.
-            library_width: layout.left_width,
+            // Размер библиотеки не задан пользователем.
+            library_width: None,
             // Панели по умолчанию показаны.
             library_visible: true,
-            // Стартовая ширина панели свойств.
-            inspector_width: layout.right_width,
+            // Размер панели свойств не задан пользователем.
+            inspector_width: None,
             // Панель свойств по умолчанию показана.
             inspector_visible: true,
-            // Стартовая высота таймлайна.
-            timeline_height: layout.timeline_height,
+            // Высота таймлайна не задана пользователем.
+            timeline_height: None,
             // Таймлайн по умолчанию показан.
             timeline_visible: true,
             // Пауза при скраббинге включена: так ведут себя настольные редакторы.
@@ -200,30 +214,46 @@ impl WorkspaceSettings {
         self.pause_on_scrub = pause;
     }
 
-    // Размер панели по её оси: ширина для боковых панелей, высота для таймлайна.
-    pub fn panel_size(&self, panel: PanelId) -> f32 {
+    // Что просят для панели: авто-режим или размер, который пользователь задал вручную.
+    pub fn panel_request(&self, panel: PanelId) -> PanelRequest {
         // Выбираем поле нужной панели.
-        match panel {
+        let stored = match panel {
             // Ширина библиотеки.
             PanelId::Library => self.library_width,
             // Ширина панели свойств.
             PanelId::Inspector => self.inspector_width,
             // Высота таймлайна.
             PanelId::Timeline => self.timeline_height,
-        }
+        };
+        // Отсутствующее значение — это авто-режим, а не размер «ноль».
+        stored.map_or(PanelRequest::Auto, PanelRequest::Fixed)
     }
 
-    // Записываем размер панели.
+    // Запоминаем размер, который пользователь задал вручную: с этого момента панель не авто.
     pub fn set_panel_size(&mut self, panel: PanelId, size: f32) {
         // Пишем в поле нужной панели.
         match panel {
             // Ширина библиотеки.
-            PanelId::Library => self.library_width = size,
+            PanelId::Library => self.library_width = Some(size),
             // Ширина панели свойств.
-            PanelId::Inspector => self.inspector_width = size,
+            PanelId::Inspector => self.inspector_width = Some(size),
             // Высота таймлайна.
-            PanelId::Timeline => self.timeline_height = size,
+            PanelId::Timeline => self.timeline_height = Some(size),
         }
+    }
+
+    // Переводим настройки из версии 1: фиксированные пиксели сбрасываются в авто-режим.
+    //
+    // Старый файл не отличал «пользователь двигал кромку» от «размер по умолчанию», поэтому
+    // сохранить из него можно только видимость панелей, масштаб и паузу при скраббинге.
+    // Новая геометрия по умолчанию совпадает с эталоном, и сброс даёт пользователю её один раз.
+    pub fn migrate_from_pixel_sizes(&mut self) {
+        // Размеры панелей возвращаются к авто-режиму.
+        self.library_width = None;
+        self.inspector_width = None;
+        self.timeline_height = None;
+        // Файл теперь в текущем формате: при следующей записи версия уже новая.
+        self.version = WORKSPACE_FORMAT_VERSION;
     }
 
     // Показана ли панель.
@@ -265,34 +295,35 @@ impl WorkspaceSettings {
         }
     }
 
-    // Отдаём запрошенные размеры панелей: их пределы считает геометрия окна.
-    pub fn requested_sizes(&self) -> crate::workspace::limits::PanelSizes {
-        // Собираем три размера в одну структуру для расчёта пределов.
-        crate::workspace::limits::PanelSizes {
-            // Ширина библиотеки.
-            library: self.library_width,
-            // Ширина панели свойств.
-            inspector: self.inspector_width,
-            // Высота таймлайна.
-            timeline: self.timeline_height,
+    // Отдаём запросы размеров панелей: их пределы считает геометрия окна.
+    pub fn requested_panels(&self) -> PanelRequests {
+        // Собираем три запроса в одну структуру для расчёта пределов.
+        PanelRequests {
+            // Запрос ширины библиотеки.
+            library: self.panel_request(PanelId::Library),
+            // Запрос ширины панели свойств.
+            inspector: self.panel_request(PanelId::Inspector),
+            // Запрос высоты таймлайна.
+            timeline: self.panel_request(PanelId::Timeline),
         }
     }
 
     // Имя поля с недопустимым значением: разбор такого файла отвергается.
-    // Размер панели обязан быть конечным и положительным: ноль и «не число» компоновку ломают.
+    // Размер панели, если он задан, обязан быть конечным и положительным: ноль и «не число»
+    // компоновку ломают. Отсутствующий размер допустим: это авто-режим.
     pub fn invalid_key(&self) -> Option<&'static str> {
         // Проверяем каждое числовое поле по очереди.
-        if !is_valid_size(self.library_width) {
+        if !is_valid_optional_size(self.library_width) {
             // Ширина библиотеки не годится.
             return Some("library_width");
         }
         // Проверяем ширину панели свойств.
-        if !is_valid_size(self.inspector_width) {
+        if !is_valid_optional_size(self.inspector_width) {
             // Ширина панели свойств не годится.
             return Some("inspector_width");
         }
         // Проверяем высоту таймлайна.
-        if !is_valid_size(self.timeline_height) {
+        if !is_valid_optional_size(self.timeline_height) {
             // Высота таймлайна не годится.
             return Some("timeline_height");
         }
@@ -301,28 +332,10 @@ impl WorkspaceSettings {
     }
 }
 
-// Проверяем размер панели: конечное положительное число.
-fn is_valid_size(size: f32) -> bool {
+// Проверяем заданный размер панели: отсутствие допустимо, присутствующее — конечное положительное.
+fn is_valid_optional_size(size: Option<f32>) -> bool {
     // Нечисловые значения и бесконечность отвергаются: они ломают расчёт пределов.
-    size.is_finite() && size > 0.0
-}
-
-// Стартовая ширина библиотеки из геометрии окна.
-fn default_library_width() -> f32 {
-    // Берём значение из единственного источника геометрии.
-    LayoutConfig::default().left_width
-}
-
-// Стартовая ширина панели свойств из геометрии окна.
-fn default_inspector_width() -> f32 {
-    // Берём значение из единственного источника геометрии.
-    LayoutConfig::default().right_width
-}
-
-// Стартовая высота таймлайна из геометрии окна.
-fn default_timeline_height() -> f32 {
-    // Берём значение из единственного источника геометрии.
-    LayoutConfig::default().timeline_height
+    size.is_none_or(|value| value.is_finite() && value > 0.0)
 }
 
 // Панель по умолчанию показана: скрытой панели пользователь не ожидает.

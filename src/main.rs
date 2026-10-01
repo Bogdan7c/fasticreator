@@ -88,7 +88,7 @@ fn main() -> eframe::Result<()> {
         // Геометрия окна.
         &config.layout,
         // Стартовые размеры панелей из настроек рабочего пространства.
-        workspace::WorkspaceSettings::from_layout(&config.layout).requested_sizes(),
+        workspace::WorkspaceSettings::from_layout(&config.layout).requested_panels(),
         // Стартовая компоновка показывает все панели.
         workspace::PanelVisibility::default(),
     );

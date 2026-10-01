@@ -14,8 +14,11 @@ use eframe::egui::Rangef;
 // Импортируем вектор: размер окна приходит парой чисел.
 use eframe::egui::Vec2;
 
-// Импортируем геометрию окна: стартовые размеры, минимумы и целевые размеры центра.
+// Импортируем геометрию окна: оправу панелей, минимумы и целевые размеры центра.
 use crate::config::LayoutConfig;
+
+// Импортируем расчёт авто-режима: он даёт размер панели, которую пользователь не настраивал.
+use super::auto_layout::auto_panel_sizes;
 
 // Какие панели показаны: скрытая панель не отнимает места у центра и соседей.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -55,6 +58,61 @@ pub struct PanelSizes {
     pub timeline: f32,
 }
 
+// Что просят для одной панели: поделить окно автоматически или держать размер пользователя.
+//
+// Это не `Option<f32>`: на месте вызова `Auto` и `Fixed(px)` читаются без пояснений, а
+// «ничего не просили» и «просили ноль» не сливаются в одно значение.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PanelRequest {
+    // Пользователь кромку не двигал: размер считает авто-режим по долям окна.
+    Auto,
+    // Пользователь задал внешний размер панели в точках; он приводится к пределам.
+    Fixed(f32),
+}
+
+// Запросы размеров всех панелей: ширина у боковых, высота у таймлайна.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PanelRequests {
+    // Запрос ширины левой панели библиотеки.
+    pub library: PanelRequest,
+    // Запрос ширины правой панели свойств.
+    pub inspector: PanelRequest,
+    // Запрос высоты нижней панели таймлайна.
+    pub timeline: PanelRequest,
+}
+
+// Реализация значения по умолчанию: ничего не настроено, всё считает авто-режим.
+impl Default for PanelRequests {
+    // Возвращаем запросы «везде авто».
+    fn default() -> Self {
+        // Ни одна панель не настраивалась пользователем.
+        Self {
+            // Библиотека считается по доле окна.
+            library: PanelRequest::Auto,
+            // Инспектор получает остаток ширины.
+            inspector: PanelRequest::Auto,
+            // Таймлайн получает остаток высоты.
+            timeline: PanelRequest::Auto,
+        }
+    }
+}
+
+// Реализация разбора запросов в конкретные размеры.
+impl PanelRequests {
+    // Превращаем запросы в размеры: `Auto` берёт значение авто-режима, `Fixed` — своё.
+    fn resolve(self, auto: PanelSizes) -> PanelSizes {
+        // Каждая ось решается независимо: пользователь мог двигать только одну кромку.
+        PanelSizes {
+            // Ширина библиотеки.
+            library: resolve_axis(self.library, auto.library),
+            // Ширина панели свойств.
+            inspector: resolve_axis(self.inspector, auto.inspector),
+            // Высота таймлайна.
+            timeline: resolve_axis(self.timeline, auto.timeline),
+        }
+    }
+}
+
 // Готовый план компоновки: что просить у панелей и что они не смогут отнять у центра.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PanelPlan {
@@ -73,14 +131,17 @@ pub struct PanelPlan {
 // Реализация расчёта плана компоновки.
 impl PanelPlan {
     // Считаем план для текущего размера окна.
-    // `requested` — размеры, которые пользователь задал раньше; они приводятся к пределам.
+    // `requested` — что просили для панелей: авто-режим или размер, заданный пользователем раньше;
+    // оба варианта приводятся к пределам.
     // `visible` — какие панели показаны: скрытая панель места не занимает.
     pub fn for_window(
         window: Vec2,
         layout: &LayoutConfig,
-        requested: PanelSizes,
+        requested: PanelRequests,
         visible: PanelVisibility,
     ) -> Self {
+        // Авто-режим считается до пределов: правило эталона отдельно от защиты центра.
+        let requested = requested.resolve(auto_panel_sizes(window, layout));
         // Считаем, сколько места центр получает по горизонтали.
         let center_width = center_width_for(window.x, layout);
         // Считаем, сколько места центр получает по вертикали.
@@ -220,6 +281,17 @@ impl PanelPlan {
             // Высота таймлайна.
             crate::workspace::settings::PanelId::Timeline => self.sizes.timeline,
         }
+    }
+}
+
+// Берём размер оси: пользовательский, если он есть, иначе значение авто-режима.
+fn resolve_axis(request: PanelRequest, auto: f32) -> f32 {
+    // Разбираем запрос по смыслу, а не по «магическому» числу.
+    match request {
+        // Пользователь кромку не двигал.
+        PanelRequest::Auto => auto,
+        // Пользователь задал размер: он и остаётся.
+        PanelRequest::Fixed(size) => size,
     }
 }
 

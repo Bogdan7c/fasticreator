@@ -21,7 +21,7 @@ use crate::atomic_file;
 use crate::config::LayoutConfig;
 
 // Импортируем настройки рабочего пространства и их версию формата.
-use super::settings::{WORKSPACE_FORMAT_VERSION, WorkspaceSettings};
+use super::settings::{LEGACY_PIXEL_SIZES_VERSION, WORKSPACE_FORMAT_VERSION, WorkspaceSettings};
 
 // Имя файла настроек рабочего пространства.
 pub const FILE_NAME: &str = "workspace.toml";
@@ -231,7 +231,7 @@ pub fn encode(settings: &WorkspaceSettings) -> Result<String, WorkspaceError> {
 // Проверки идут до применения: неверный файл не меняет компоновку частично.
 pub fn decode(text: &str) -> Result<WorkspaceSettings, WorkspaceError> {
     // Разбираем TOML целиком: незнакомые ключи отвергаются структурой.
-    let settings: WorkspaceSettings = toml::from_str(text).map_err(|error| {
+    let mut settings: WorkspaceSettings = toml::from_str(text).map_err(|error| {
         // Находим место повреждения по диапазону из ошибки разбора.
         let (line, column) = locate(text, error.span());
         // Отдаём причину отказа с местом остановки.
@@ -244,6 +244,13 @@ pub fn decode(text: &str) -> Result<WorkspaceSettings, WorkspaceError> {
             message: error.message().to_string(),
         }
     })?;
+    // Файл версии 1 хранил фиксированные пиксели: один раз сбрасываем их в авто-режим, а остальные
+    // настройки пользователя (масштаб, видимость панелей, пауза при скраббинге) сохраняем.
+    // Делаем это до проверки значений: отброшенные размеры уже не могут быть «недопустимыми».
+    if settings.version == LEGACY_PIXEL_SIZES_VERSION {
+        // Переводим настройки в текущий формат.
+        settings.migrate_from_pixel_sizes();
+    }
     // Версия формата проверяется раньше значений: чужой файл отвергается отдельной причиной.
     if settings.version != WORKSPACE_FORMAT_VERSION {
         // Сообщаем, какая версия записана и какую понимает приложение.

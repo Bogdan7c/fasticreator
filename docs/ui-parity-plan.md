@@ -1,6 +1,6 @@
 # План достижения визуального паритета OpenCut с CapCut Desktop 1:1
 
-Дата: 2026-10-01. Статус: план; реализация перечисленных ниже этапов ещё не принята.
+Дата: 2026-10-01. Статус: этапы A (частично) и B выполнены, этап C реализован в коде; golden-снимки новой геометрии ждут ручного принятия. Этапы D–I не начаты. Замеры: [ui-parity-measurements.md](ui-parity-measurements.md).
 
 ## 1. Цель и эталон
 
@@ -110,7 +110,7 @@ Context7 для используемых egui/eframe 0.36 и egui_kittest 0.36.2
 ### Этап A. Зафиксировать измеряемый эталон
 
 - [ ] Проверить установленный build и создать отдельный reference project без аккаунтных данных.
-- [ ] Подтвердить язык, шрифты, default/reset layout, системный DPI и доступный UI zoom.
+- [x] Подтвердить язык, шрифты, системный DPI и доступный UI zoom. Язык: английский через `LC_ALL` launcher (сохраняется после перезапуска); UI zoom в CapCut отсутствует. Default/reset layout при resize — по замерам четырёх размеров, fresh launch не повторялся.
 - [ ] Снять reset layout при последовательном resize и после fresh launch: отделить
       responsive rule от сохранённых вручную размеров панелей.
 - [ ] Собрать одинаковый набор материалов: короткое видео, audio, image, text; зафиксировать
@@ -128,7 +128,7 @@ Context7 для используемых egui/eframe 0.36 и egui_kittest 0.36.2
 
 ### Этап B. Измерить расхождения и зафиксировать tokens
 
-- [ ] Для каждой пары измерить panel bounds, gutters, corner radii, sidebar/header/toolbar,
+- [~] Для каждой пары измерить panel bounds, gutters, corner radii, sidebar/header/toolbar,
       baseline текста, line height, padding, icon bounds/stroke, control/hitbox размеры.
 - [ ] Добавить rows/ruler/chips/cards, inspector sections, transport, menus и modals.
 - [ ] Отделить paint bounds от hitbox и logical points от физических pixels.
@@ -147,10 +147,10 @@ inspector x983–1352, нижняя граница верхних панелей
 
 ### Этап C. Исправить каркас и иерархию панелей
 
-- [ ] Разделить outer panel bounds, inset surface и resize hitbox; добавить общие gutters,
+- [x] Разделить outer panel bounds, inset surface и resize hitbox; добавить общие gutters,
       фон, скругления и headers через reusable primitives/config.
-- [ ] Исправить стартовые предпочтения и responsive limits в workspace plan.
-- [ ] Сохранить явные пользовательские размеры, show/hide, reset layout, debounce persistence;
+- [x] Исправить стартовые предпочтения и responsive limits в workspace plan (авто-режим по долям окна, формат workspace.toml v2 со сбросом размеров один раз).
+- [x] Сохранить явные пользовательские размеры, show/hide, reset layout, debounce persistence;
       не перезаписывать сохранённый workspace новыми defaults без описанной миграции.
 - [ ] Проверить порядок верхнего chrome, library, player, inspector и timeline.
 - [ ] Проверить минимальный центр, клиппинг и доступность controls на узком окне/150%.
@@ -163,7 +163,7 @@ reset/show/hide/zoom и повторное открытие работают; д
 - [ ] Исправить sidebar width, вкладки, toolbar, Import tile и empty-state hierarchy.
 - [ ] Сохранить разные empty/no-results/loading/error/offline/unavailable состояния.
 - [ ] Согласовать list/grid cards, filmstrip area, label truncation и selection marks.
-- [ ] Довести palette, typography, outline/filled icons, borders и control sizes по tokens.
+- [~] Довести palette, typography, outline/filled icons, borders и control sizes по tokens. Значки: 49 измерены и подключены (среднее RMSE 0.043), статус и пробелы — [icon-parity.md](icon-parity.md); palette, borders и размеры кнопок остаются.
 - [ ] Вынести новые painter shapes в opencut-ui, input оставить в соответствующем widget.
 - [ ] Проверить hover/pressed/selected/disabled/focus, tooltip и pointer/keyboard hitbox.
 

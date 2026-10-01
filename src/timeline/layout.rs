@@ -264,7 +264,16 @@ mod tests {
     // Панель теста: ширина окна приёмки и высота таймлайна из конфига.
     fn panel() -> Rect {
         // Положение панели в окне для чистой геометрии не важно: важны её размеры.
-        let height = AppConfig::default().layout.timeline_height;
+        let config = AppConfig::default();
+        // Высота — внешняя высота таймлайна из плана компоновки окна 1360×780 без ручных правок.
+        let height = crate::workspace::PanelPlan::for_window(
+            Vec2::new(1360.0, 780.0),
+            &config.layout,
+            crate::workspace::limits::PanelRequests::default(),
+            crate::workspace::PanelVisibility::default(),
+        )
+        .sizes
+        .timeline;
         // Панель шириной как окно 1360 точек.
         Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(1360.0, height))
     }

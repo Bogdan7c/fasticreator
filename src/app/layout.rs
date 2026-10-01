@@ -13,9 +13,14 @@ use eframe::egui::{Panel, ScrollArea, Ui};
 // Импортируем панели окна: каждая рисует свою зону.
 use crate::ui::{inspector, left_library, preview, status_bar, timeline, top_bar, window_frame};
 // Импортируем помощники рамок панелей.
-use crate::widgets::chrome::{panel_frame, panel_frame_with_margin};
-// Импортируем имена панелей: они же ключи их состояния в egui.
-use crate::workspace::PanelId;
+use crate::widgets::chrome::{panel_frame, panel_frame_with_margin, panel_surface_frame};
+// Импортируем имена панелей (они же ключи их состояния в egui) и измерение размера по оси.
+use crate::workspace::{PanelId, panel_axis_size};
+
+// Импортируем оправу панелей: отступы рамок, подложку окна и скруглённые углы.
+use super::panel_chrome::{
+    PanelMargins, paint_surface_corners, paint_window_background, surface_rect,
+};
 
 // Импортируем владельца интерфейса: компоновка работает с его полями.
 use super::EditorApp;
@@ -31,6 +36,14 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
     let window = ui.max_rect().size();
     // Считаем план компоновки для текущего размера окна.
     let plan = app.workspace.plan(window, &app.config.layout);
+    // Авто-панели должны следовать за планом: egui помнит их прошлый размер и иначе не менял бы его.
+    app.workspace.sync_auto_panels(&plan, ui.ctx());
+    // Отступы рамок выводятся из токенов оправы: зазоры принадлежат панелям, а не этому файлу.
+    let margins = PanelMargins::from_chrome(&app.config.layout.panel_chrome);
+    // Подложка окна заливается первой: отступы и зазоры панелей прозрачны для их рамок.
+    paint_window_background(ui, app.config.theme.window_bg);
+    // Поверхности панелей, чьи углы нужно скруглить после отрисовки содержимого.
+    let mut rounded_surfaces: Vec<eframe::egui::Rect> = Vec::with_capacity(4);
     // Заранее берём размеры, пределы и видимость панелей: их задаёт владелец настроек.
     let library_slot = app.workspace.slot(PanelId::Library, &plan);
     let inspector_slot = app.workspace.slot(PanelId::Inspector, &plan);
@@ -95,8 +108,13 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             .default_size(timeline_slot.size)
             // Кромку можно тянуть мышью.
             .resizable(true)
-            // Фон панели таймлайна.
-            .frame(panel_frame(app.config.theme.timeline_bg))
+            // Рамка поверхности: зазор сверху и отступы окна по бокам принадлежат таймлайну.
+            .frame(panel_surface_frame(
+                app.config.theme.timeline_bg,
+                margins.timeline,
+            ))
+            // Разделитель резервирует лишнюю полоску в отступе: зазор у нас уже задан токенами.
+            .show_separator_line(false)
             .show(ui, |ui| {
                 // Доступность кнопок истории считает владелец документа, а не панель.
                 let history = app.history_buttons();
@@ -165,8 +183,10 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             .default_size(library_slot.size)
             // Кромку можно тянуть мышью.
             .resizable(true)
-            // Фон панели библиотеки.
-            .frame(panel_frame(config.theme.panel_bg))
+            // Рамка поверхности: отступ окна слева и зазор до превью справа принадлежат библиотеке.
+            .frame(panel_surface_frame(config.theme.panel_bg, margins.library))
+            // Разделитель резервирует лишнюю полоску в отступе: зазор у нас уже задан токенами.
+            .show_separator_line(false)
             .show(ui, |ui| {
                 // Панель читает документ и возвращает намерения и видимую часть: менять документ она не может.
                 let frame = left_library::show(ui, state, config, controller.document(), inputs);
@@ -201,8 +221,13 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             .default_size(inspector_slot.size)
             // Кромку можно тянуть мышью.
             .resizable(true)
-            // Фон панели свойств.
-            .frame(panel_frame(app.config.theme.panel_bg))
+            // Рамка поверхности: зазор до превью слева и отступ окна справа принадлежат инспектору.
+            .frame(panel_surface_frame(
+                app.config.theme.panel_bg,
+                margins.inspector,
+            ))
+            // Разделитель резервирует лишнюю полоску в отступе: зазор у нас уже задан токенами.
+            .show_separator_line(false)
             .show(ui, |ui| {
                 // Содержимое длиннее панели прокручивается: иначе свойства обрезались бы молча.
                 ScrollArea::vertical()
@@ -234,7 +259,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
     // Применяем действия инспектора: документ меняется только здесь.
     app.apply_actions(inspector_actions);
     // Центральная зона рисуется последней: она занимает всё, что осталось от панелей.
-    let preview_actions = eframe::egui::CentralPanel::default()
+    let central = eframe::egui::CentralPanel::default()
         // Фон вокруг кадра preview.
         .frame(eframe::egui::Frame::new().fill(app.config.theme.panel_bg))
         // Панель возвращает намерения после отрисовки, чтобы не менять app во время borrow текстуры.
@@ -266,8 +291,12 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                 surface,
             )
         })
-        // Действия транспорта и меню принадлежат приложению, а не layout.
-        .inner;
+        // Поверхность превью нужна для скругления углов, поэтому берём и ответ панели целиком.
+        ;
+    // Центральная панель не имеет отступов: её прямоугольник и есть поверхность.
+    rounded_surfaces.push(central.response.rect);
+    // Действия транспорта и меню принадлежат приложению, а не layout.
+    let preview_actions = central.inner;
     // Применяем действия после завершения borrow поверхности и UI-кадра.
     app.apply_preview_actions(preview_actions);
     // Размеры панелей egui помнит сам: читаем их и запоминаем только настоящие правки пользователя.
@@ -281,20 +310,27 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
         if let Some(state) = eframe::egui::PanelState::load(ui.ctx(), panel.panel_id()) {
             // Отдаём владельцу настроек измеренный размер панели по её оси.
             app.workspace
-                .observe_size(panel, panel_size(&state, panel), &plan, ui.ctx());
+                .observe_size(panel, panel_axis_size(&state, panel), &plan, ui.ctx());
+            // Поверхность панели — её внешний прямоугольник без отступов рамки.
+            let margin = match panel {
+                // Отступы библиотеки.
+                PanelId::Library => margins.library,
+                // Отступы инспектора.
+                PanelId::Inspector => margins.inspector,
+                // Отступы таймлайна.
+                PanelId::Timeline => margins.timeline,
+            };
+            // Запоминаем поверхность для скругления углов.
+            rounded_surfaces.push(surface_rect(state.outer_rect, margin));
         }
     }
+    // Скругляем углы поверхностей после отрисовки содержимого: оно о скруглении не знает.
+    paint_surface_corners(
+        ui,
+        &app.config.layout.panel_chrome,
+        app.config.theme.window_bg,
+        rounded_surfaces,
+    );
     // Полосы захвата кромок окна рисуются последними: они должны получать ввод раньше панелей.
     window_frame::resize_edges(ui);
-}
-
-// Считаем размер панели по её оси: ширина у боковых панелей, высота у таймлайна.
-fn panel_size(state: &eframe::egui::PanelState, panel: PanelId) -> f32 {
-    // Размер панели по её оси берётся из внешнего прямоугольника панели.
-    match panel {
-        // Боковые панели измеряются по ширине.
-        PanelId::Library | PanelId::Inspector => state.size().x,
-        // Таймлайн измеряется по высоте.
-        PanelId::Timeline => state.size().y,
-    }
 }

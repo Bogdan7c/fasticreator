@@ -7,7 +7,7 @@
 // Импортируем всё из родительского модуля рабочего пространства.
 use super::*;
 // Импортируем размеры панелей: их считает геометрия компоновки.
-use super::limits::PanelSizes;
+use super::limits::{PanelRequest, PanelRequests, PanelSizes};
 // Импортируем геометрию окна: с ней сверяются посчитанные пределы.
 use crate::config::LayoutConfig;
 // Импортируем временный каталог тестов.
@@ -29,7 +29,7 @@ fn input_with_window(size: Vec2) -> RawInput {
 }
 
 // Считаем план компоновки для окна и запрошенных размеров панелей.
-fn plan_for(window: Vec2, requested: PanelSizes) -> PanelPlan {
+fn plan_for(window: Vec2, requested: PanelRequests) -> PanelPlan {
     // Берём геометрию по умолчанию: она же используется приложением.
     plan_with_visibility(window, requested, PanelVisibility::default())
 }
@@ -37,17 +37,27 @@ fn plan_for(window: Vec2, requested: PanelSizes) -> PanelPlan {
 // Считаем план компоновки с явной видимостью панелей.
 fn plan_with_visibility(
     window: Vec2,
-    requested: PanelSizes,
+    requested: PanelRequests,
     visible: PanelVisibility,
 ) -> PanelPlan {
     // Берём геометрию по умолчанию: она же используется приложением.
     PanelPlan::for_window(window, &LayoutConfig::default(), requested, visible)
 }
 
-// Отдаём запрошенные размеры панелей по умолчанию.
-fn default_sizes() -> PanelSizes {
-    // Стартовые размеры приходят из конфига вместе с настройками по умолчанию.
-    WorkspaceSettings::default().requested_sizes()
+// Отдаём запросы размеров панелей по умолчанию: пользователь ничего не двигал, везде авто-режим.
+fn default_requests() -> PanelRequests {
+    // Стартовые запросы приходят из настроек по умолчанию.
+    WorkspaceSettings::default().requested_panels()
+}
+
+// Превращаем готовые размеры в запросы «ровно столько»: так тест имитирует выбор пользователя.
+fn fixed(sizes: PanelSizes) -> PanelRequests {
+    // Каждая панель просит свой размер явно.
+    PanelRequests {
+        library: PanelRequest::Fixed(sizes.library),
+        inspector: PanelRequest::Fixed(sizes.inspector),
+        timeline: PanelRequest::Fixed(sizes.timeline),
+    }
 }
 
 // Проверяем три размера окна из приёмки шага: центр обязан получить читаемое место.
@@ -63,7 +73,7 @@ fn center_keeps_its_target_at_acceptance_windows() {
         Vec2::new(1920.0, 1080.0),
     ] {
         // Считаем план для стартовых размеров панелей.
-        let plan = plan_for(window, default_sizes());
+        let plan = plan_for(window, default_requests());
         // Центр обязан получить не меньше целевой ширины.
         assert!(
             plan.center.x >= LayoutConfig::TARGET_CENTER_WIDTH,
@@ -85,13 +95,18 @@ fn center_keeps_its_target_at_acceptance_windows() {
     }
 }
 
-// Проверяем, что при большом окне стартовые размеры панелей не меняются.
+// Проверяем, что при большом окне авто-размеры панелей не урезаются пределами.
 #[test]
-fn wide_window_keeps_requested_panel_sizes() {
-    // Считаем план для полного окна монитора.
-    let plan = plan_for(Vec2::new(1920.0, 1080.0), default_sizes());
-    // Панели сохраняют ровно те размеры, которые запросил пользователь.
-    assert_eq!(plan.sizes, default_sizes());
+fn wide_window_keeps_auto_panel_sizes() {
+    // Окно полного монитора.
+    let window = Vec2::new(1920.0, 1080.0);
+    // Считаем план без ручных правок.
+    let plan = plan_for(window, default_requests());
+    // Панели получают ровно те размеры, которые назвал авто-режим, без урезания пределами.
+    assert_eq!(
+        plan.sizes,
+        auto_layout::auto_panel_sizes(window, &LayoutConfig::default())
+    );
 }
 
 // Проверяем узкое окно: панели уступают центру, но не исчезают.
@@ -100,7 +115,7 @@ fn narrow_window_squeezes_panels_but_keeps_center() {
     // Берём наименьшее логическое окно из приёмки: минимум окна при масштабе 150 %.
     let window = Vec2::new(800.0, 427.0);
     // Считаем план для стартовых размеров панелей.
-    let plan = plan_for(window, default_sizes());
+    let plan = plan_for(window, default_requests());
     // Центр получает не меньше четверти ширины окна: превью остаётся читаемым.
     assert!(plan.center.x >= window.x * 0.25, "{plan:?}");
     // Высота центра не опускается ниже жёсткого минимума.
@@ -123,14 +138,14 @@ fn narrow_window_squeezes_panels_but_keeps_center() {
 #[test]
 fn huge_requested_sizes_do_not_starve_center() {
     // Просим панели шириной в несколько окон.
-    let requested = PanelSizes {
+    let requested = fixed(PanelSizes {
         // Библиотека просит неразумно много.
         library: 5000.0,
         // Панель свойств тоже просит неразумно много.
         inspector: 5000.0,
         // Таймлайн просит неразумно много.
         timeline: 5000.0,
-    };
+    });
     // Считаем план для типового окна.
     let window = Vec2::new(1366.0, 768.0);
     let plan = plan_for(window, requested);
@@ -160,14 +175,14 @@ fn tiny_window_never_gives_center_a_zero_size() {
         // Считаем план для запредельных запросов: проверяем именно инвариант центра.
         let plan = plan_for(
             window,
-            PanelSizes {
+            fixed(PanelSizes {
                 // Библиотека просит максимум.
                 library: 4000.0,
                 // Панель свойств просит максимум.
                 inspector: 4000.0,
                 // Таймлайн просит максимум.
                 timeline: 4000.0,
-            },
+            }),
         );
         // Центр не получает нулевой или отрицательный размер.
         assert!(plan.center.x > 0.0, "окно {window:?}: {plan:?}");
@@ -189,19 +204,19 @@ fn panel_sizes_stay_inside_their_ranges() {
     // Просим разные размеры панелей, в том числе меньше минимума.
     for requested in [
         // Панели просят минимум.
-        PanelSizes {
+        fixed(PanelSizes {
             library: 10.0,
             inspector: 10.0,
             timeline: 10.0,
-        },
+        }),
         // Панели просят ровно стартовые размеры.
-        default_sizes(),
+        default_requests(),
         // Панели просят больше, чем есть в окне.
-        PanelSizes {
+        fixed(PanelSizes {
             library: 1500.0,
             inspector: 1500.0,
             timeline: 1000.0,
-        },
+        }),
     ] {
         // Считаем план для этих запросов.
         let plan = plan_for(window, requested);
@@ -220,13 +235,13 @@ fn hidden_panel_gives_its_place_to_the_center() {
     // Берём типовое окно.
     let window = Vec2::new(1366.0, 768.0);
     // Считаем план со всеми панелями.
-    let shown = plan_for(window, default_sizes());
+    let shown = plan_for(window, default_requests());
     // Скрываем библиотеку так же, как это делает пункт меню Layout.
     let hidden = plan_with_visibility(
         // Размер окна.
         window,
         // Запрошенные размеры панелей.
-        default_sizes(),
+        default_requests(),
         // Видимость: библиотеки нет.
         PanelVisibility {
             // Библиотека скрыта.
@@ -259,14 +274,14 @@ fn both_side_panels_at_maximum_keep_center() {
     let window = Vec2::new(1200.0, 640.0);
     let plan = plan_for(
         window,
-        PanelSizes {
+        fixed(PanelSizes {
             // Библиотека просит свой максимум.
-            library: plan_for(window, default_sizes()).library.max,
+            library: plan_for(window, default_requests()).library.max,
             // Панель свойств просит свой максимум.
-            inspector: plan_for(window, default_sizes()).inspector.max,
+            inspector: plan_for(window, default_requests()).inspector.max,
             // Таймлайн не участвует в этом расчёте.
             timeline: 200.0,
-        },
+        }),
     );
     // Центр обязан сохранить целевую ширину.
     assert!(
@@ -275,28 +290,17 @@ fn both_side_panels_at_maximum_keep_center() {
     );
 }
 
-// Проверяем, что настройки по умолчанию берутся из геометрии окна, а не пишутся повторно.
+// Проверяем, что стартовые настройки не хранят размеров: панели считает авто-режим по долям окна.
 #[test]
-fn settings_defaults_come_from_layout() {
-    // Готовим геометрию с нестандартными размерами панелей.
-    let layout = LayoutConfig {
-        // Ширина библиотеки.
-        left_width: 444.0,
-        // Ширина панели свойств.
-        right_width: 222.0,
-        // Высота таймлайна.
-        timeline_height: 333.0,
-        // Остальная геометрия остаётся стартовой.
-        ..LayoutConfig::default()
-    };
-    // Собираем настройки по умолчанию из этой геометрии.
-    let settings = WorkspaceSettings::from_layout(&layout);
-    // Размеры повторяют геометрию окна.
-    assert_eq!(settings.library_width, 444.0);
-    // Ширина панели свойств тоже повторяет геометрию.
-    assert_eq!(settings.inspector_width, 222.0);
-    // Высота таймлайна повторяет геометрию.
-    assert_eq!(settings.timeline_height, 333.0);
+fn settings_defaults_leave_panel_sizes_to_auto_mode() {
+    // Собираем настройки по умолчанию.
+    let settings = WorkspaceSettings::from_layout(&LayoutConfig::default());
+    // Ни один размер не записан: пользователь кромки не двигал.
+    assert_eq!(settings.library_width, None);
+    assert_eq!(settings.inspector_width, None);
+    assert_eq!(settings.timeline_height, None);
+    // Расчёт компоновки получает явное «авто», а не число.
+    assert_eq!(settings.requested_panels(), PanelRequests::default());
     // Панели по умолчанию показаны.
     assert!(
         PanelId::ALL
@@ -315,11 +319,11 @@ fn settings_survive_a_round_trip() {
     // Берём изменённые настройки: их и проверяем после чтения.
     let expected = WorkspaceSettings {
         // Размеры панелей и таймлайн изменены пользователем.
-        library_width: 404.0,
+        library_width: Some(404.0),
         // Ширина панели свойств.
-        inspector_width: 288.0,
+        inspector_width: Some(288.0),
         // Высота таймлайна.
-        timeline_height: 210.0,
+        timeline_height: Some(210.0),
         // Библиотека скрыта.
         library_visible: false,
         // Выбран увеличенный масштаб.
@@ -345,7 +349,11 @@ fn written_file_is_readable_for_a_human() {
     // Заголовок объясняет, что это за файл.
     assert!(text.starts_with("# Настройки рабочего пространства OpenCut"));
     // Версия формата записана отдельным ключом.
-    assert!(text.contains("version = 1"));
+    assert!(text.contains("version = 2"));
+    // Авто-режим ничего не пишет: иначе чужая геометрия снова стала бы «выбором пользователя».
+    assert!(!text.contains("library_width"));
+    assert!(!text.contains("inspector_width"));
+    assert!(!text.contains("timeline_height"));
     // Масштаб по умолчанию записан словом.
     assert!(text.contains("scale = \"system\""));
 }
@@ -369,7 +377,7 @@ fn future_version_is_rejected() {
 #[test]
 fn unknown_key_is_rejected() {
     // Текст файла с лишним ключом вместо настоящего.
-    let text = "version = 1\nlibrary_widht = 500.0\n";
+    let text = "version = 2\nlibrary_widht = 500.0\n";
     // Разбор обязан отказать.
     let error = store::decode(text).expect_err("незнакомый ключ обязан отвергаться");
     // Причина отказа — повреждённый текст.
@@ -380,7 +388,7 @@ fn unknown_key_is_rejected() {
 #[test]
 fn impossible_size_is_rejected() {
     // Текст файла с нулевой шириной панели свойств.
-    let text = "version = 1\ninspector_width = 0.0\n";
+    let text = "version = 2\ninspector_width = 0.0\n";
     // Разбор обязан назвать именно это поле.
     assert_eq!(
         store::decode(text),
@@ -555,16 +563,16 @@ fn sizes_clamped_by_limits_are_not_saved() {
     // Отдаём владельцу размер, который получился после нашего предела.
     let ctx = Context::default();
     workspace.observe_size(PanelId::Library, plan.sizes.library, &plan, &ctx);
-    // Размер панели остаётся прежним: пользователь его не менял.
+    // Размер панели остаётся незаданным: пользователь его не менял.
     assert_eq!(
         workspace.settings().library_width,
-        layout.left_width,
+        None,
         "предел окна не должен затирать выбор пользователя",
     );
     // Настоящее перетаскивание кромки запоминается.
     workspace.observe_size(PanelId::Library, 300.0, &plan, &ctx);
     // Новый размер записан.
-    assert_eq!(workspace.settings().library_width, 300.0);
+    assert_eq!(workspace.settings().library_width, Some(300.0));
 }
 
 // Проверяем, что сброс компоновки возвращает стартовые значения и забывает размеры панелей.
