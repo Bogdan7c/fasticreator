@@ -149,7 +149,11 @@ fn timeline_stretches_and_remembers_its_size() {
     // Верхняя кромка таймлайна: от низа окна отнимаем служебную полосу и высоту таймлайна.
     let layout = AppConfig::default().layout;
     // Высота таймлайна до перетаскивания.
-    let before = app.workspace().settings().timeline_height;
+    // До правки размер авто: берём тот, что панель получила от плана, а не из настроек.
+    let before = eframe::egui::PanelState::load(&context, PanelId::Timeline.panel_id())
+        .expect("таймлайн обязан помнить свой размер")
+        .size()
+        .y;
     // Положение верхней кромки таймлайна по вертикали.
     let edge_y = size.y - layout.status_bar_height - before;
     // Точка на кромке: по горизонтали берём середину окна.
@@ -181,7 +185,11 @@ fn timeline_stretches_and_remembers_its_size() {
         "высота таймлайна не выросла: {before} → {after}"
     );
     // Новый размер попал в настройки рабочего пространства: следующий запуск начнётся с него.
-    let remembered = app.workspace().settings().timeline_height;
+    let remembered = app
+        .workspace()
+        .settings()
+        .timeline_height
+        .expect("правка пользователя переводит таймлайн из авто-режима в заданный размер");
     // Сверяем запомненный размер с настоящим.
     assert!(
         (remembered - after).abs() < 1.0,

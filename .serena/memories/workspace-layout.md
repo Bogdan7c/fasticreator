@@ -1,5 +1,14 @@
 # Workspace layout and settings (step 08)
 
+> **Обновление 2026-10-01 (этап C плана паритета) — имеет приоритет над текстом ниже, где они расходятся:**
+> - Размеры панелей в `workspace.toml` — **`Option<f32>`**: отсутствие ключа = авто-режим. Формат **v2** (`WORKSPACE_FORMAT_VERSION = 2`); v1 (фиксированные пиксели) читается и один раз сбрасывается (`migrate_from_pixel_sizes` в `store::decode` до проверки значений), масштаб/видимость/`pause_on_scrub` сохраняются. Авто-размеры в файл не пишутся.
+> - `limits.rs`: `PanelRequest::{Auto, Fixed(f32)}` и `PanelRequests`; `PanelPlan::for_window(window, layout, requests, visible)`. Авто-размер считает чистая `workspace/auto_layout.rs::auto_panel_sizes` (доли из `LayoutConfig.auto_layout`: library 0.2994, preview 0.4229 от свободной ширины, inspector = остаток, top zone 0.5427 свободной высоты; min поверхностей 398/368). Затем применяется прежняя защита центра. Все размеры — **внешние** (с оправой).
+> - `LayoutConfig.left_width/right_width/timeline_height` удалены; вместо них `panel_chrome: PanelChrome {window_inset 9, gutter_x 7, gutter_y 6, corner_radius 6}` и `auto_layout`. Значения измерены на CapCut 9.5.0.4050 (`docs/ui-parity-measurements.md`), не подбирались.
+> - egui помнит `PanelState` и игнорирует `default_size`, поэтому `Workspace::sync_auto_panels(plan, ctx)` ДО показа панелей сбрасывает запомненный размер у авто-панелей при смене плана; иначе `observe_size` принял бы старый размер за выбор пользователя. `observe_size` для `Auto` записывает любое отличие от плана (внутри пределов) как `Fixed`. `workspace::panel_axis_size` — единственное измерение размера по оси.
+> - Оправа: `app/panel_chrome.rs` (`PanelMargins` из токенов → `Frame::outer_margin`; `panel_surface_frame` в `widgets/chrome.rs`; `show_separator_line(false)` обязателен — иначе egui резервирует лишнюю полоску). Скругление — `opencut_ui::panel_surface::paint_corner_masks` поверх готовых панелей (маска цветом фона окна), подложка окна заливается первой. Зазор принадлежит рамке панели; ручка ресайза лежит на внешней кромке и частично перекрыта превью, поэтому в тестах кромку хватают в **середине зазора**.
+> - Служебная полоса (status bar) в эталоне отсутствует — намеренное отличие: её 20px платит только таймлайн, верхняя зона совпадает с эталоном пиксель в пиксель на 1360×780.
+> - Тесты: `app/panel_geometry_tests.rs` (реальные кадры), `workspace/migration_tests.rs`, `workspace/auto_layout.rs` (inline), `app/panel_chrome.rs` (inline), `opencut-ui/panel_surface.rs`. Тестовый помощник `app::tests::headless_panel_sizes`.
+
 Owner: `workspace::Workspace` in `src/workspace/` — app-level layout state, NOT document content.
 
 ## Files and types

@@ -6,8 +6,8 @@
 // Импортируем private production owner и headless frame helpers из соседнего app test-модуля.
 use super::EditorApp;
 use super::tests::{
-    HEADLESS_WINDOW, pointer_events, raw_input, run_frame, run_frame_output, text_center,
-    text_centers,
+    HEADLESS_WINDOW, headless_panel_sizes, pointer_events, raw_input, run_frame, run_frame_output,
+    text_center, text_centers,
 };
 // Импортируем production config, документные действия и цвет фигур для поиска handles.
 use crate::config::AppConfig;
@@ -67,7 +67,7 @@ fn rotation_handle(output: &eframe::egui::FullOutput, app: &EditorApp) -> Pos2 {
     }
     handles
         .into_iter()
-        .find(|point| point.x > app.config.layout.left_width)
+        .find(|point| point.x > headless_panel_sizes(&app.config).library)
         .expect("preview draws the rotation handle for the selected active clip")
 }
 
@@ -259,7 +259,7 @@ fn canvas_crop_apply_is_separate_from_timeline_and_undo_restores_it() {
     let output = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
     let crop_button = text_centers(&output.shapes, "Crop")
         .into_iter()
-        .find(|point| point.x < HEADLESS_WINDOW.x - app.config.layout.right_width)
+        .find(|point| point.x < HEADLESS_WINDOW.x - headless_panel_sizes(&app.config).inspector)
         .expect("video overlay exposes Crop mode");
     let _ = run_frame(&context, &mut app, pointer_events(crop_button, true), 0.05);
     let _ = run_frame(&context, &mut app, pointer_events(crop_button, false), 0.10);

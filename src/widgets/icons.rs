@@ -2,7 +2,7 @@
 //! UI-крейт не знает о каталогах, источниках или документе редактора.
 
 use crate::library::LibraryTab;
-pub use opencut_ui::icons::{IconKind, draw_icon};
+pub use opencut_ui::icons::{IconKind, IconState, draw_icon, draw_icon_state};
 
 // Возвращаем значок для вкладки библиотеки.
 pub fn for_tab(tab: LibraryTab) -> IconKind {

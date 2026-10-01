@@ -22,6 +22,23 @@ use eframe::egui::{
 // Размер headless-окна совпадает со стартовым размером окна в main.rs.
 pub(super) const HEADLESS_WINDOW: Vec2 = Vec2::new(1360.0, 780.0);
 
+// Внешние размеры панелей в headless-окне, пока пользователь кромки не двигал.
+//
+// Тесты ищут элементы «внутри инспектора» или «под таймлайном» по координатам; эти границы
+// берутся из того же плана, по которому компонуется окно, а не из чисел, которые могли устареть.
+pub(super) fn headless_panel_sizes(
+    config: &crate::config::AppConfig,
+) -> crate::workspace::limits::PanelSizes {
+    // Авто-режим без скрытых панелей: именно так стартует чистое окно.
+    crate::workspace::PanelPlan::for_window(
+        HEADLESS_WINDOW,
+        &config.layout,
+        crate::workspace::limits::PanelRequests::default(),
+        crate::workspace::PanelVisibility::default(),
+    )
+    .sizes
+}
+
 // Подписи по одной на каждую из шести зон: они доказывают охват полного кадра.
 const PANEL_MARKERS: [&str; 6] = [
     // Верхняя шапка: имя проекта по умолчанию.
@@ -172,8 +189,9 @@ pub(super) fn toolbar_button_center(config: &AppConfig, index: usize) -> Pos2 {
     // Зазор между кнопками строки.
     const BUTTON_SPACING: f32 = 2.0;
     // Верх панели таймлайна: окно минус служебная полоса и сама панель.
-    let panel_top =
-        HEADLESS_WINDOW.y - config.layout.status_bar_height - config.layout.timeline_height;
+    let panel_top = HEADLESS_WINDOW.y
+        - config.layout.status_bar_height
+        - headless_panel_sizes(&config).timeline;
     // Середина строки тулбара по вертикали: кнопки выровнены по центру строки.
     let y = panel_top + config.layout.timeline_toolbar_height / 2.0;
     // Центр кнопки по горизонтали: тулбар рисует кнопки слева направо.
@@ -259,10 +277,11 @@ fn inspector_slider_knob(
         collect_knobs(&clipped.shape, config, &mut knobs);
     }
     // Правая панель свойств занимает полосу у правого края окна.
-    let inspector_left = HEADLESS_WINDOW.x - config.layout.right_width;
+    let inspector_left = HEADLESS_WINDOW.x - headless_panel_sizes(&config).inspector;
     // Панель заканчивается там, где начинается таймлайн со служебной полосой.
-    let inspector_bottom =
-        HEADLESS_WINDOW.y - config.layout.status_bar_height - config.layout.timeline_height;
+    let inspector_bottom = HEADLESS_WINDOW.y
+        - config.layout.status_bar_height
+        - headless_panel_sizes(&config).timeline;
     // Оставляем ручки, стоящие внутри полосы инспектора.
     let mut in_panel = knobs
         .into_iter()
@@ -975,7 +994,7 @@ pub(super) fn number_field_centers(
         collect_field_rects(&clipped.shape, config, &mut centers);
     }
     // Правая панель свойств занимает полосу у правого края окна.
-    let inspector_left = HEADLESS_WINDOW.x - config.layout.right_width;
+    let inspector_left = HEADLESS_WINDOW.x - headless_panel_sizes(&config).inspector;
     // Оставляем поля, стоящие внутри полосы инспектора: так исключается строка поиска библиотеки.
     centers
         .into_iter()

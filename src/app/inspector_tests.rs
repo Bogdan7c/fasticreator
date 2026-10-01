@@ -12,8 +12,9 @@ use crate::model::project::{ClipContent, TrackState};
 
 use super::EditorApp;
 use super::tests::{
-    HEADLESS_WINDOW, key_press, number_field_centers, open_number_field, raw_input, run_frame,
-    run_frame_output, run_headless_click, text_center, text_centers, text_input,
+    HEADLESS_WINDOW, headless_panel_sizes, key_press, number_field_centers, open_number_field,
+    raw_input, run_frame, run_frame_output, run_headless_click, text_center, text_centers,
+    text_input,
 };
 
 /// Находим настоящие белые scale handles canvas, а не рисуем модельную геометрию в тесте заново.
@@ -139,7 +140,7 @@ fn keyframe_diamond_adds_and_removes_a_track_on_the_selected_clip() {
     let frame = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.8));
     let diamond = text_centers(&frame.shapes, "◇")
         .into_iter()
-        .find(|point| point.x > HEADLESS_WINDOW.x - app.config.layout.right_width)
+        .find(|point| point.x > HEADLESS_WINDOW.x - headless_panel_sizes(&app.config).inspector)
         .expect("selected clip exposes an unanimated keyframe diamond");
 
     run_headless_click(&context, &mut app, diamond);
@@ -153,7 +154,7 @@ fn keyframe_diamond_adds_and_removes_a_track_on_the_selected_clip() {
     let after_add = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.9));
     let active_diamond = text_centers(&after_add.shapes, "◆")
         .into_iter()
-        .find(|point| point.x > HEADLESS_WINDOW.x - app.config.layout.right_width)
+        .find(|point| point.x > HEADLESS_WINDOW.x - headless_panel_sizes(&app.config).inspector)
         .expect("added keyframe draws a filled diamond");
     run_headless_click(&context, &mut app, active_diamond);
     assert!(
@@ -268,8 +269,16 @@ fn text_field_change_is_saved_in_the_document_and_undo_restores_it() {
     let frame = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
     let text_label =
         text_center(&frame.shapes, "Text content").expect("text clip must expose the text section");
-    let field = Pos2::new(HEADLESS_WINDOW.x - 92.0, text_label.y);
+    // Кликаем туда, где инспектор рисует текущий текст поля: это точно внутри поля при любой
+    // ширине панели, а смещение от края окна устаревает вместе с геометрией.
+    let inspector_left = HEADLESS_WINDOW.x - headless_panel_sizes(&app.config).inspector;
+    let field = text_centers(&frame.shapes, "Title")
+        .into_iter()
+        .find(|point| point.x > inspector_left && (point.y - text_label.y).abs() < 4.0)
+        .expect("inspector draws the current text inside the text field");
     run_headless_click(&context, &mut app, field);
+    // Клик ставит курсор в слово: как пользователь, переносим его в конец перед дописыванием.
+    let _ = run_frame(&context, &mut app, key_press(Key::End), 0.15);
     let _ = run_frame(&context, &mut app, text_input(" revised"), 0.2);
     let _ = run_frame(&context, &mut app, key_press(Key::Enter), 0.3);
 

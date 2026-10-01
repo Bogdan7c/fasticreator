@@ -169,24 +169,25 @@ fn offline_source_open_draws_offline_preview_without_dropping_clips() {
     assert!(app.frames.current().is_none());
 }
 
-/// Координаты берутся из реально нарисованного треугольника Play и его clip rect.
+/// Координаты берутся из реально нарисованного значка Play и его clip rect.
+///
+/// Значок выводится картинкой размера маски таблицы штрихов, поэтому он ищется по этому размеру:
+/// так тест не зависит от того, как именно значок рисуется.
 fn visible_play(output: &FullOutput) -> Option<Pos2> {
+    let expected =
+        opencut_ui::glyphs::window_chrome::PLAY.mask_size_points(output.pixels_per_point);
     output.shapes.iter().find_map(|clipped| {
-        let eframe::egui::Shape::Path(path) = &clipped.shape else {
+        let eframe::egui::Shape::Mesh(mesh) = &clipped.shape else {
             return None;
         };
-        if path.points.len() != 3 {
+        // Шрифтовой атлас — управляемая текстура с номером 0: это текст, а не значок.
+        if mesh.texture_id == eframe::egui::TextureId::default() {
             return None;
         }
-        let rect = eframe::egui::Rect::from_points(&path.points);
-        if (rect.width() - 9.5).abs() < 0.1
-            && (rect.height() - 12.0).abs() < 0.1
-            && clipped.clip_rect.contains_rect(rect)
-        {
-            Some(rect.center())
-        } else {
-            None
-        }
+        let points: Vec<Pos2> = mesh.vertices.iter().map(|vertex| vertex.pos).collect();
+        let rect = eframe::egui::Rect::from_points(&points);
+        let matches_size = (rect.size() - expected).abs().max_elem() < 0.1;
+        (matches_size && clipped.clip_rect.contains_rect(rect)).then(|| rect.center())
     })
 }
 

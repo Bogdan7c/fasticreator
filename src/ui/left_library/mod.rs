@@ -39,7 +39,7 @@ use crate::state::UiState;
 use crate::ui::notices;
 use crate::widgets::chrome::{cyan_button_with, draw_focus_ring, icon_button, search_field};
 use crate::widgets::control::{Availability, ControlState, ControlStyle, Selection};
-use crate::widgets::icons::{IconKind, draw_icon};
+use crate::widgets::icons::{IconKind, IconState, draw_icon, draw_icon_state};
 use crate::widgets::overflow::overflow_bar;
 
 // Подмодуль намерений панели: что библиотека просит у приложения.
@@ -671,8 +671,19 @@ fn tab_button(
         eframe::egui::Pos2::new(rect.center().x, rect.top() + 16.0),
         Vec2::new(18.0, 18.0),
     );
+    // Выбранная вкладка рисуется залитым значком, остальные — контурным.
+    let icon_state = match selection {
+        Selection::Selected => IconState::Active,
+        Selection::Normal => IconState::Rest,
+    };
     // Рисуем значок вкладки.
-    draw_icon(&painter, square, crate::widgets::icons::for_tab(tab), color);
+    draw_icon_state(
+        &painter,
+        square,
+        crate::widgets::icons::for_tab(tab),
+        icon_state,
+        color,
+    );
     // Подпись вкладки.
     painter.text(
         eframe::egui::Pos2::new(rect.center().x, rect.top() + 30.0),

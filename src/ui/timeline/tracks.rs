@@ -303,7 +303,7 @@ fn show_header(
         // Иконка типа дорожки показывает, что за материал на ней лежит.
         let kind_icon = match track.kind() {
             TrackKind::Video => TimelineIconKind::Film,
-            TrackKind::Text => TimelineIconKind::Transcript,
+            TrackKind::Text => TimelineIconKind::TextTrack,
             TrackKind::Audio => TimelineIconKind::Volume,
         };
         let _ = header_button(row, kind_icon, Selection::Normal, track.name(), config);
