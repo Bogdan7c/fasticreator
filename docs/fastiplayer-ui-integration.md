@@ -4,6 +4,11 @@
 Документ описывает существующий контракт и явно отмечает необходимые расширения. Он не
 подтверждает готовность декодирования, композитинга, encoder-а или полного паритета CapCut.
 
+Архитектурный чекап текущих Fasticut/Fastiplayer от 2026-10-04:
+[готовность PlaybackPipeline](playback-pipeline-readiness.md). Он уточняет блокеры
+continuous playback, actual PTS, session lifecycle и GPU ownership. Версии egui/wgpu
+теперь совпадают; это не означает готового адаптера.
+
 ## Владельцы состояния
 
 | Состояние | Единственный владелец | Граница |
@@ -106,8 +111,9 @@ worker с owned bytes/snapshot; результат записи применяе
 
 **Реальный GPU/zero-copy путь не проверен и не реализован этим контрактом.** Здесь нет GPU
 frame lease, native texture import, shared device contract, fence/synchronization, generation-aware
-release, NV12/P010 planes, color/HDR conversion или device-loss recovery. Eframe/OpenGL отображает
-UI и CPU-upload mock-текстуры; это не доказательство аппаратного decode или zero-copy. Для
+release, NV12/P010 planes, color/HDR conversion или device-loss recovery. Eframe отображает
+UI и CPU-upload mock-текстуры; pinned eframe 0.36.2 по умолчанию использует wgpu.
+Это не доказательство аппаратного decode или zero-copy. Для
 fastiplayer GPU frame потребуется отдельный явный контракт владения и release после завершения
 использования renderer-ом, с tests stale/cancel/device-loss, до объявления поддержки этой capability.
 
