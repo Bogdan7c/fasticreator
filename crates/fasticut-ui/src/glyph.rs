@@ -162,7 +162,7 @@ impl Glyph {
 
     /// Достаёт маску значка из памяти контекста или строит её при первом обращении.
     fn mask(&self, context: &Context, pixels_per_point: f32) -> CachedMask {
-        let id = Id::new(("opencut-glyph", self.name, pixels_per_point.to_bits()));
+        let id = Id::new(("fasticut-glyph", self.name, pixels_per_point.to_bits()));
         if let Some(cached) = context.data_mut(|data| data.get_temp::<CachedMask>(id)) {
             return cached;
         }

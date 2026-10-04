@@ -12,7 +12,7 @@ use eframe::egui::{Color32, Margin, Rect, Ui};
 // Импортируем токены оправы: числа эталона живут в конфиге, а не здесь.
 use crate::config::PanelChrome;
 // Импортируем painter углов: он общий для всех панелей.
-use opencut_ui::panel_surface::paint_corner_masks;
+use fasticut_ui::panel_surface::paint_corner_masks;
 
 /// Внешние отступы рамок трёх панелей, выведенные из токенов оправы.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

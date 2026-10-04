@@ -23,36 +23,36 @@ YouTube 9.2.0 2023 года — mobile, не принят. Новые рефер
 Crop 893×423 нельзя растянуть до 1360×780 и объявить одинаковым viewport.
 [Исходное сопоставление](reference-native-size-juxtaposition.png) сохраняет оба растра 1:1,
 без ресайза; это качественное наблюдение, **не pixel benchmark**.
-Diff и overlay ниже сравнивают только одинаковые OpenCut before/after.
+Diff и overlay ниже сравнивают только одинаковые Fasticut before/after.
 Матрица до правок: [discrepancies.md](discrepancies.md).
 
 ## По каждому состоянию
 
 Статусы этой таблицы относятся к **сопоставлению с CapCut**, а не к работоспособности mock.
 `verified` допустим только при одинаковом подтверждённом состоянии/размере/масштабе.
-Таких CapCut-пар пока нет. Своё поведение OpenCut проверено отдельно.
+Таких CapCut-пар пока нет. Своё поведение Fasticut проверено отдельно.
 
-| Состояние | Статус | Реальный референс | OpenCut | Оставшиеся отличия / доказательства |
+| Состояние | Статус | Реальный референс | Fasticut | Оставшиеся отличия / доказательства |
 | --- | --- | --- | --- | --- |
 | Пустой проект | partial | [blank](../references/capcut-9.2.0/blank-editor.webp), [About](../references/capcut-9.2.0/about.webp) | [native after](after/empty-1360x780-100.png), [before](before/empty-1360x780-100.png), [overlay](comparisons/empty-1360x780-100-overlay.png), [diff](comparisons/empty-1360x780-100.png) | Исправлены порядок/подписи вкладок, neutral surfaces, главное Import действие, empty timeline hint. Размеры панелей и typography точь-в-точь не доказаны; Details, AI tools, header и transport отличаются |
-| Imported materials / filled timeline | blocked | Версия+полный растр не получены | [native demo](after/demo-1360x780-100.png), [golden](goldens/demo-1360x780-100.png) | Library cards/rows/ruler/chips проверены OpenCut-regressions; CapCut geometry неизвестна. Import → источник → нарисованная thumbnail проверен |
+| Imported materials / filled timeline | blocked | Версия+полный растр не получены | [native demo](after/demo-1360x780-100.png), [golden](goldens/demo-1360x780-100.png) | Library cards/rows/ruler/chips проверены Fasticut-regressions; CapCut geometry неизвестна. Import → источник → нарисованная thumbnail проверен |
 | Выбранный video + inspector | blocked | Достаточный референс не получен | [selected-video](goldens/selected-video.png) | Read-only inspector/canvas сохранены; own raster принят. Нельзя сравнить секции, отступы и controls CapCut |
 | Keyframes | blocked | Достаточный референс не получен | [keyframes](goldens/keyframes.png) | Controller SetClipKeyframe Scale=100%, настоящий evaluator и expanded lane; фиксирован собственный raster. Inspector diamond/Undo проверяет прежний interaction test; lanes занимают большую часть тесного timeline, rows прокручиваются |
 | Text | blocked | Captions crop не является выбранным text clip | [text](goldens/text.png) | Настоящий Manual title click создаёт selected document text; content/inspector/chip нарисованы. Нет CapCut text/inspector пары |
 | Effects | blocked | Достаточный референс не получен | [effects](goldens/effects.png) | Test tint click создаёт saved effect instance; synthetic/renderer-unavailable остаются явными. Нет реального effect compositor |
 | Transitions | blocked | Достаточный референс не получен | [transitions](goldens/transitions.png) | Split длинного demo → выделение соседней пары → настоящий Test crossfade click → сохранённый transition 0.50s. Набор ShortClips по 0.4s не подходит для default 0.5s transition и не использован как пример успеха |
 | Captions catalog | partial | [auto captions](../references/capcut-9.2.0/auto-captions.webp), [import captions](../references/capcut-9.2.0/import-captions.webp) | [captions-selected](goldens/captions-selected.png) | Совпадают подпись/место вкладки. Содержимое намеренно task contract с mock; языки/Pro/ASS/LRC/ML не изображены рабочими |
-| Preview controls | partial | Нижняя часть Player в blank crop | [native demo](after/demo-1920x1080-100.png), [narrow 150%](after/demo-1200x640-150.png) | OpenCut сохраняет requested/shown time, audio monitoring и steps; narrow wheel→Play→presented frame test проходит. Не получен равномасштабный transport reference |
+| Preview controls | partial | Нижняя часть Player в blank crop | [native demo](after/demo-1920x1080-100.png), [narrow 150%](after/demo-1200x640-150.png) | Fasticut сохраняет requested/shown time, audio monitoring и steps; narrow wheel→Play→presented frame test проходит. Не получен равномасштабный transport reference |
 | Export settings | blocked | [Empty warning](../references/capcut-9.2.0/export-empty-timeline.webp) — другое состояние, не settings | [export-simulation](goldens/export-simulation.png) | Modal открывается настоящим Export control; production disabled, simulation не создаёт файл. Настройки CapCut не сопоставлены |
-| Hover / pressed / selected / disabled | blocked для CapCut | Статичные crop не подтверждают эти состояния | [hover](goldens/import-hover.png), [pressed](goldens/import-pressed.png), [disabled](goldens/import-disabled.png), [selected](goldens/captions-selected.png) | OpenCut raster/interaction verified; unavailable Import не меняет document/history/savepoint, failure сохраняет настоящий Retry |
+| Hover / pressed / selected / disabled | blocked для CapCut | Статичные crop не подтверждают эти состояния | [hover](goldens/import-hover.png), [pressed](goldens/import-pressed.png), [disabled](goldens/import-disabled.png), [selected](goldens/captions-selected.png) | Fasticut raster/interaction verified; unavailable Import не меняет document/history/savepoint, failure сохраняет настоящий Retry |
 
-Намеренные отличия учитываются отдельно: OpenCut, Linux window controls, simulation/unavailable,
+Намеренные отличия учитываются отдельно: Fasticut, Linux window controls, simulation/unavailable,
 capability-driven creative providers, requested/shown timestamps и сохранённые рабочие controls.
 Generate/AI avatars/Record/Templates не добавлены как ложные действия.
 
 ## Архитектура
 
-- `crates/opencut-ui` зависит только от egui 0.36.2. Отдельные `icons`, `timeline_icons`,
+- `crates/fasticut-ui` зависит только от egui 0.36.2. Отдельные `icons`, `timeline_icons`,
   `import_tile`, `empty_hint` владеют painter-примитивами. Domain→icon mapping остался
   в `src/widgets/icons.rs`; UI-крейт не получает Project, controller, media service или state.
 - `ImportTileMetrics` — единственный владелец размеров tile; config может переопределить их.
@@ -86,16 +86,16 @@ editing/control snapshots. Contact sheets уменьшаются только д
 
 ```bash
 cargo build
-python tools/capture-ui.py /tmp/opencut-native-after
+python tools/capture-ui.py /tmp/fasticut-native-after
 python tools/compare-ui.py docs/visual-parity
 ```
 
 Capture последователен, использует отдельный temporary workspace, активирует только
-окно OpenCut, убирает pointer, проверяет PNG dimensions и завершает только свой процесс.
+окно Fasticut, убирает pointer, проверяет PNG dimensions и завершает только свой процесс.
 Diff требует одинаковые dimensions; ImageMagick AE сохраняется как исходная метрика,
 не процент совпадения с CapCut.
 
-## Принятые OpenCut goldens
+## Принятые Fasticut goldens
 
 34 PNG: 24 size/zoom baseline + 6 editing states + 4 control states.
 `src/app/visual_tests.rs`: egui_kittest **0.36.2**, eframe route → настоящий `EditorApp::compose`,
@@ -115,7 +115,7 @@ cargo test --all-targets visual_tests
 cargo test --all-targets visual_tests::capture_visual_candidates -- --ignored --nocapture
 ```
 
-Генератор пишет только `/tmp/opencut-golden-candidates`. Перед изменением baseline просмотреть
+Генератор пишет только `/tmp/fasticut-golden-candidates`. Перед изменением baseline просмотреть
 кандидаты, изменения и причины, затем отдельно скопировать одобренные файлы. Здесь
 первый baseline принят после просмотра, обычный повторный прогон прошёл без update.
 GPU/backend/OS могут влиять на raster: новый backend требует проверки расхождений,

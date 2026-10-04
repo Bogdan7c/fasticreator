@@ -190,7 +190,7 @@ pub struct WidgetLayout {
     pub empty_hint_icon_size: f32,
     pub empty_hint_gap: f32,
     pub empty_hint_font_size: f32,
-    pub import_tile: opencut_ui::import_tile::ImportTileMetrics,
+    pub import_tile: fasticut_ui::import_tile::ImportTileMetrics,
     pub content_gap: f32,
 }
 
@@ -200,7 +200,7 @@ pub struct WidgetLayout {
 /// границы по целым физическим пикселям. Числа измерены на настоящем окне (см.
 /// `docs/ui-parity-measurements.md`), а не подобраны «на глаз».
 ///
-/// Отступ окна включает 1px рамку окна эталона: у OpenCut собственной рамки нет, поэтому
+/// Отступ окна включает 1px рамку окна эталона: у Fasticut собственной рамки нет, поэтому
 /// 8px отступа и 1px рамки сливаются в один отступ одного цвета с фоном окна.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PanelChrome {
@@ -274,7 +274,7 @@ impl Default for WidgetLayout {
             empty_hint_icon_size: 14.0,
             empty_hint_gap: 10.0,
             empty_hint_font_size: 12.0,
-            import_tile: opencut_ui::import_tile::ImportTileMetrics::default(),
+            import_tile: fasticut_ui::import_tile::ImportTileMetrics::default(),
             content_gap: 8.0,
         }
     }
@@ -355,8 +355,8 @@ impl Default for UiCopy {
     fn default() -> Self {
         // Создаём структуру с безопасными названиями.
         Self {
-            // Используем OpenCut вместо чужого бренда.
-            app_name: String::from("OpenCut"),
+            // Используем Fasticut вместо чужого бренда.
+            app_name: String::from("Fasticut"),
             // Проект без названия, пользователь переименует сам.
             project_name: String::from("Untitled"),
         }

@@ -1,6 +1,6 @@
-# OpenCut
+# Fasticut
 
-Rust/egui desktop editor whose UI is a static visual copy of CapCut desktop (not a brand clone: app name stays OpenCut).
+Rust/egui desktop editor whose UI is a static visual copy of CapCut desktop (not a brand clone: app name stays Fasticut).
 
 Plan and current status live in `docs/ui-readiness.md` (21-step plan, boundaries, baseline commands/warnings, known limitations, open decisions). Update it after each step. Steps 01–19 are done. Step 21 synthetic UI acceptance is recorded in `mem:final-ui-acceptance`, `docs/ui-final-acceptance.md` and `docs/fastiplayer-ui-integration.md` (587 tests, native size/UI-zoom snapshots, fixed missing-source preview and narrow transport overflow). Full step-20 performance acceptance remains separate; real GPU/zero-copy/decode/compositing/encoding and full CapCut parity are not claimed. Step 18 export/background-task and relink boundaries live in `mem:export-background-tasks`. Step 14 adds editor canvas transforms/crop as an egui-only preview overlay; step 15 replaces the tab/primary-clip inspector with a fresh read-only contextual selection view, capability intersection, atomic mixed edits, section-local reset and a typed text-content command. Inspector ownership and limitations are in `mem:contextual-inspector`; preview/transport boundaries and verification are in `mem:preview-transport`; canvas ownership, mapping and gesture semantics are in `mem:canvas-transforms`.
 
@@ -33,7 +33,7 @@ Boundaries:
 - `MediaIntent::{Thumbnail, Waveform}` receive `ResolvedMediaSource` — an owned `MediaId`/`Option<MediaPath>`/intrinsic video geometry snapshot — so a real provider has opening metadata but never reads `Project`; a present path is type-checked before entering the request, while `library_media` preserves absent legacy metadata without inventing a path or geometry. `app::provider_route_tests::library_thumbnail_request_carries_resolved_source_metadata_to_provider` observes the actual UI sync → service → recording provider `MediaRequest`, preventing a regression to `ResolvedMediaSource::new(media)`.
 - Source removal policy is typed (`MediaRemovalPolicy::RefuseWhenInUse`) and checked by `Project::plan_media_removal`; the command carries the policy.
 - History, savepoint and the active gesture live inside the controller, never in UI state or in the project file.
-- Save status lives in the controller (`SaveState`), the project path in `app::save_flow::SaveFlow`; layout state lives in `workspace::Workspace` and `~/.config/opencut/workspace.toml`.
+- Save status lives in the controller (`SaveState`), the project path in `app::save_flow::SaveFlow`; layout state lives in `workspace::Workspace` and `~/.config/fasticut/workspace.toml`.
 - Media services are a contract plus controllable mock. `app::preview::PreviewPipeline` resolves an immutable visual composition from project/time only; `FramePresentation` owns the resulting egui texture. `selection` never determines the preview frame; real decode/composite/zero-copy remain absent.
 - Control availability and keyboard focus belong to the control layer: a panel passes `Availability` (with reason) and the control blocks input itself.
 - Layout changes go only through `LayoutAction`/`WorkspaceAction`.
@@ -86,10 +86,17 @@ See `mem:document-model`, `mem:editor-history`, `mem:editor-actions`, `mem:media
 
 
 ## Значки (2026-10-01)
-Значки с эталоном — таблицы штрихов в `crates/opencut-ui/src/glyphs/`, рисуются маской покрытия; инструмент подгонки `tools/icon-fit`, статус по каждому значку `docs/icon-parity.md`, детали `mem:icon-glyphs`.
+Значки с эталоном — таблицы штрихов в `crates/fasticut-ui/src/glyphs/`, рисуются маской покрытия; инструмент подгонки `tools/icon-fit`, статус по каждому значку `docs/icon-parity.md`, детали `mem:icon-glyphs`.
 
 ## Паритет CapCut 9.5: этап C (2026-10-01)
 
 ## Визуальная итерация после шага 21 (2026-09-30)
-Подтверждённая область CapCut Desktop 9.2.0 улучшена, но полный визуальный паритет не подтверждён. Текущая таблица состояний: docs/visual-parity/README.md; discrepancy matrix: discrepancies.md. Shared painter primitives теперь в egui-only workspace crate crates/opencut-ui. App config owns WidgetLayout/AppTheme; панели возвращают прежние typed actions, EditorController остаётся document/history/savepoint owner. 594 tests passed, 0 failed, 1 ignored (ручной генератор кандидатов), check/fmt/diff/build проходят. Native before/after: empty/demo × 4 размера × 3 UI zoom; системный scale 1. Decode/GPU/zero-copy/encoder отсутствуют.
+Подтверждённая область CapCut Desktop 9.2.0 улучшена, но полный визуальный паритет не подтверждён. Текущая таблица состояний: docs/visual-parity/README.md; discrepancy matrix: discrepancies.md. Shared painter primitives теперь в egui-only workspace crate crates/fasticut-ui. App config owns WidgetLayout/AppTheme; панели возвращают прежние typed actions, EditorController остаётся document/history/savepoint owner. 594 tests passed, 0 failed, 1 ignored (ручной генератор кандидатов), check/fmt/diff/build проходят. Native before/after: empty/demo × 4 размера × 3 UI zoom; системный scale 1. Decode/GPU/zero-copy/encoder отсутствуют.
 
+
+
+## Название Fasticut (2026-10-04)
+- Проект и GitHub: `Bogdan7c/fasticut`; локальная папка `/home/bogdan/projects/fasticut`. Cargo package/bin `fasticut`; egui-only crate `fasticut-ui` в `crates/fasticut-ui`, Rust imports `fasticut_ui`. Fastiplayer — отдельный будущий медиадвижок, не переименован.
+- Новые проекты `.fcut`, header `fasticut-project`, version 1. Reader принимает также `opencut-project`, Open filter показывает `.ocut`; проверки версии/документа прежние. Workspace читает прежний `opencut/workspace.toml` только если нового файла `fasticut/workspace.toml` нет; пишет только новый. Подробнее `mem:project-file`, `mem:workspace-layout`.
+- Проверять весь workspace: `cargo test --workspace --all-targets` (638 passed, 2 ignored), `cargo check --workspace --all-targets`, `cargo fmt --all --check`, `cargo build --workspace`. Raster suite проходит в native graphics environment; sandbox дал 1/7 pixel differences, пороги не менялись. UI crate tests теперь тоже компилируются (исправлены два отсутствовавших imports в glyphs tests).
+- 34 raster goldens обновлены с новым branding после сравнения с pre-rename HEAD в одинаковом окружении: при 3% pixel tolerance изменения только в status footer. Исторические screenshots сохраняют своё старое содержимое; новые native demo/empty — `docs/branding/`. Правила генерации и запрет UPDATE_SNAPSHOTS прежние.

@@ -60,4 +60,4 @@ pub fn for_kind(kind: TimelineIconKind) -> Option<&'static Glyph> {
 /// Все значки этого модуля по именам: по ним строится лист сверки с эталоном.
 pub const ALL: &[(&str, &Glyph)] = &[
 '''+''.join(f'    ("{c.lower()}", &{c}),\n' for c,doc,e,k in E)+'];\n'
-open(REPO+'/crates/opencut-ui/src/glyphs/timeline_toolbar.rs','w').write(head+body+match)
+open(REPO+'/crates/fasticut-ui/src/glyphs/timeline_toolbar.rs','w').write(head+body+match)

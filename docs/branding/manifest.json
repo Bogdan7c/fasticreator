@@ -1,0 +1,26 @@
+[
+  {
+    "file": "empty-1360x780-100.png",
+    "fixture": "empty",
+    "pixels": [
+      1360,
+      780
+    ],
+    "ui_zoom": 100,
+    "system_scale": 1,
+    "os": "Linux KDE/Wayland",
+    "capture": "Spectacle active window"
+  },
+  {
+    "file": "demo-1360x780-100.png",
+    "fixture": "demo",
+    "pixels": [
+      1360,
+      780
+    ],
+    "ui_zoom": 100,
+    "system_scale": 1,
+    "os": "Linux KDE/Wayland",
+    "capture": "Spectacle active window"
+  }
+]

@@ -39,7 +39,7 @@ fn export_modal_uses_a_snapshot_and_completes_only_after_media_events() {
     let project_before_later_edit = app.document().clone();
     let settings = app.document().settings();
     let request = ExportRequest::new(
-        "/tmp/opencut-export-ui-never-writes.mp4".to_owned(),
+        "/tmp/fasticut-export-ui-never-writes.mp4".to_owned(),
         TimeRange::new(Time::ZERO, app.document().content_duration()).unwrap(),
         settings.frame_size(),
         settings.frame_rate(),
@@ -70,7 +70,7 @@ fn export_modal_uses_a_snapshot_and_completes_only_after_media_events() {
     run_frame(&context, &mut app, Vec::new(), 1.0);
     assert_eq!(app.exports.jobs()[0].phase(), ExportPhase::Succeeded);
     assert!(
-        !std::path::Path::new("/tmp/opencut-export-ui-never-writes.mp4").exists(),
+        !std::path::Path::new("/tmp/fasticut-export-ui-never-writes.mp4").exists(),
         "simulation must not claim an encoded video file"
     );
 }

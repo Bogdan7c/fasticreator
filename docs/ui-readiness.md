@@ -1,6 +1,6 @@
-# OpenCut: готовность UI к функциональному наполнению
+# Fasticut: готовность UI к функциональному наполнению
 
-Документ ведёт шаг за шагом по плану `opencut_ui_preparation_prompts.md` (21 задача).
+Документ ведёт шаг за шагом по плану `fasticut_ui_preparation_prompts.md` (21 задача).
 Он фиксирует завершённый шаг, текущие границы модулей, фактические результаты проверок и открытые ограничения.
 
 Дата последнего обновления: 2026-09-30.
@@ -30,9 +30,9 @@
 
 Последующая visual-приёмка Desktop 9.2.0: [visual-parity/README.md](visual-parity/README.md).
 Исправлены подтверждённые empty-editor иерархия/поверхности/навигация; добавлены 24 native
-before + 24 after (все 4 размера × 3 UI zoom × empty/demo), 34 fixed OpenCut raster goldens
+before + 24 after (все 4 размера × 3 UI zoom × empty/demo), 34 fixed Fasticut raster goldens
 и interaction Import/Retry/disabled/provider tests. Общие painter primitives живут в
-`crates/opencut-ui`; общие tokens — в AppTheme/WidgetLayout/ImportTileMetrics.
+`crates/fasticut-ui`; общие tokens — в AppTheme/WidgetLayout/ImportTileMetrics.
 Полный CapCut visual parity blocked: нет равномасштабных filled/selected/keyframes/export
 reference pairs. Media readiness и controller/history/savepoint boundaries не расширены.
 
@@ -85,7 +85,7 @@ reference pairs. Media readiness и controller/history/savepoint boundaries не
 | Недоступность контрола | `widgets::control::allocate_control`: выключенный контрол живёт в дочерней панели без ввода, поэтому не принимает ни мышь, ни Tab с Enter; цвета выбирает `ControlStyle`, причина уходит в подсказку и доступное имя |
 | Числовое поле | `widgets::number_field`: ввод текстом, перетаскивание, стрелки, шаг, точность, единицы, диапазон и смешанное значение; Enter подтверждает, Escape возвращает, до подтверждения документ не меняется |
 | Keyframes | `model::keyframe::{ClipKeyframes, KeyframeTrack}` принадлежат одному `Clip`; ключи выражены в clip-local `Time`, упорядочены и не дублируются. `Clip::evaluated_style_at` вычисляет единственный style snapshot, а `EditorCommand::{Set,Delete,Move}ClipKeyframe` и `SetClipKeyframeInterpolation` — единственные мутации |
-| Настройки рабочего пространства | `workspace::Workspace`: размеры и видимость панелей, масштаб интерфейса; файл `~/.config/opencut/workspace.toml`, запись с задержкой 1 с, путь переопределяется ключом `--workspace` |
+| Настройки рабочего пространства | `workspace::Workspace`: размеры и видимость панелей, масштаб интерфейса; файл `~/.config/fasticut/workspace.toml`, запись с задержкой 1 с, путь переопределяется ключом `--workspace` |
 | Геометрия компоновки | `workspace::limits::PanelPlan`: чистый расчёт пределов панелей и места центра; инвариант «центр не получает нулевого размера» проверяется тестами без окна |
 | Полоса с прокруткой | `widgets::overflow`: строка фиксированной высоты с закреплённым правым блоком; занимает место в раскладке, прокручивается при переполнении |
 | Рамка окна без системной рамы | `ui::window_frame`: полосы захвата по кромкам и углам окна, изменение размера через `ViewportCommand::BeginResize`; перемещение и разворот — действия шапки |
@@ -535,7 +535,7 @@ cargo run -- --list-fixtures    # список наборов и правила 
 Проверяется:
 
 1. Кадр рисует подписи всех шести зон: `Untitled` (шапка), `Import` (библиотека), `Player` (превью),
-   `Select a clip to edit its properties.` (инспектор), `Cover` (таймлайн), `OpenCut 0.1` (статус).
+   `Select a clip to edit its properties.` (инспектор), `Cover` (таймлайн), `Fasticut 0.1` (статус).
 2. Документ до и после двух кадров равен по значению (`Project: PartialEq`) — отрисовка не меняет проект.
 3. Подписи зон повторяются во втором кадре — вид не «плывёт».
 4. Для каждого из шести наборов подпись статуса (`<настройки>   Tracks: N   Clips: M`) собирается
@@ -555,7 +555,7 @@ cargo run -- --list-fixtures    # список наборов и правила 
 
 ```bash
 cargo build
-./target/debug/opencut --fixture <name> &
+./target/debug/fasticut --fixture <name> &
 spectacle -b -n -a -o docs/baseline/ui-<name>-1360x780.png
 ```
 
@@ -1619,7 +1619,7 @@ Undo/Redo и файл проекта. Размеры панелей и проч�
 
 Приняты на шаге 08 (по согласованию с человеком — формат файла, способ масштаба и способ переполнения):
 
-1. **Настройки рабочего пространства — свой файл `~/.config/opencut/workspace.toml`.** Отдельный JSON
+1. **Настройки рабочего пространства — свой файл `~/.config/fasticut/workspace.toml`.** Отдельный JSON
    файл проекта для этого не годится: компоновка не входит в документ. Встроенное хранилище eframe
    (feature `persistence`) отвергнуто: оно тянет скрытые зависимости, хранит память egui целиком и
    подменяло бы наши значения своими. Формат — TOML, потому что файл правит человек; пишем его
@@ -1849,10 +1849,10 @@ Undo/Redo и файл проекта. Размеры панелей и проч�
 2. **Способ сериализации проекта** — решён на шаге 06: JSON через `serde`/`serde_json` и слой схемы
    отдельно от модели (решение 1 раздела 8). Диалоги выбора файла идут через `rfd` за типажом `FilePicker`.
 3. **Путь кадров из настоящего движка** (шаг 21). Через границу сегодня ходят пиксели; GPU-путь
-   невозможен без выравнивания версий: `opencut` стоит на `egui`/`eframe` 0.36.2 и `wgpu` 30.0.1,
+   невозможен без выравнивания версий: `fasticut` стоит на `egui`/`eframe` 0.36.2 и `wgpu` 30.0.1,
    а `fastiplayer` — на `egui` 0.34.2 и `wgpu` 29.0.3 без `eframe` вовсе (раздел 13). Массовое
    обновление версий в этой задаче не делалось; решение о том, что двигать (поднимать fastiplayer,
-   опускать opencut или держать CPU-путь), принимается на шаге 21 вместе с проверкой сборки fastiplayer.
+   опускать fasticut или держать CPU-путь), принимается на шаге 21 вместе с проверкой сборки fastiplayer.
 
 Принято на шаге 12:
 
@@ -2210,12 +2210,12 @@ Undo/Redo и файл проекта. Размеры панелей и проч�
 
 ## 13. Совместимость графического стека и путь кадров
 
-Версии взяты из `Cargo.lock` обоих проектов (`opencut/Cargo.lock`, `fastiplayer/Cargo.lock`).
+Версии взяты из `Cargo.lock` обоих проектов (`fasticut/Cargo.lock`, `fastiplayer/Cargo.lock`).
 fastiplayer не собирался в этой задаче: таблица — результат чтения файлов, а не прогона.
 
-| Крейт | opencut (locked) | fastiplayer (locked) | Совместимость |
+| Крейт | fasticut (locked) | fastiplayer (locked) | Совместимость |
 | --- | --- | --- | --- |
-| `eframe` | 0.36.2 (прямая зависимость) | отсутствует вовсе | Приложения идут разными путями: у opencut `eframe`, у fastiplayer свой shell на `winit` 0.30 + `egui-wgpu` |
+| `eframe` | 0.36.2 (прямая зависимость) | отсутствует вовсе | Приложения идут разными путями: у fasticut `eframe`, у fastiplayer свой shell на `winit` 0.30 + `egui-wgpu` |
 | `egui` | 0.36.2 | 0.34.2 | Несовместимы: у разных версий свои `TextureId`/`TextureHandle`, переносить их через границу нельзя |
 | `epaint` | 0.36.2 | 0.34.2 | Несовместимы по той же причине |
 | `egui-wgpu` | 0.36.2 (транзитивно через `eframe`) | 0.34.2 | Несовместимы: рендерер egui одной версии не примет ресурсы другой |
@@ -2231,13 +2231,13 @@ fastiplayer не собирался в этой задаче: таблица —
    (device) у двух приложений тоже нет — fastiplayer владеет своим в своём shell.
 2. **Сегодняшний путь — пиксели.** Контракт `src/media/` возит `FrameImage` (RGBA8 + размер): это
    единственный способ, работающий без выравнивания версий, и именно так отвечает мок. Адаптер
-   `app::presentation::FramePresentation` переводит пиксели в текстуру egui opencut и владеет ею.
+   `app::presentation::FramePresentation` переводит пиксели в текстуру egui fasticut и владеет ею.
 3. **GPU-путь остаётся открытым вопросом шага 21.** По образцу fastiplayer кадр может пересекать границу
    как непрозрачный дескриптор ресурса плюс обязанность освобождения (RAII-lease с release-sink),
    а не как текстура. Но чтобы это заработало, нужно сначала выровнять версии графического стека и
    договориться об общем устройстве; массовое обновление версий в этой задаче не делалось.
 4. **Не проверено:** сборка и запуск fastiplayer, обмен с реальным движком, zero-copy вывод и владение
-   GPU-ресурсами. Контракт opencut подготовлен так, чтобы настоящий исполнитель встал на место мока
+   GPU-ресурсами. Контракт fasticut подготовлен так, чтобы настоящий исполнитель встал на место мока
    (`MediaProvider`), но это утверждение проверяется только на шаге 21.
 
 ## 13.1 Что изменил шаг 12 в медиаконтракте
@@ -2601,7 +2601,7 @@ fastiplayer не собирался в этой задаче: таблица —
 ## 29. Исправления ревью шага 20 (2026-09-30)
 
 Это исправление регрессий текущего дифа «Виртуализация, кэши и нагрузочные сценарии»
-из `opencut_ui_preparation_prompts.md` §20, а не завершение полной приёмки этапа.
+из `fasticut_ui_preparation_prompts.md` §20, а не завершение полной приёмки этапа.
 
 | Проблема | Владелец и исправление | Приёмка |
 | --- | --- | --- |
@@ -2617,22 +2617,22 @@ fastiplayer не собирался в этой задаче: таблица —
 
 Проверено: `cargo test --all-targets` — 581 pass, `cargo check --all-targets` без предупреждений,
 `cargo fmt --check`, `git diff --check`, `cargo build`. Нативный `demo` при 1360×780 запущен,
-снимок `/tmp/opencut-review-demo.png` просмотрен: карточки и подписи не пересекаются,
+снимок `/tmp/fasticut-review-demo.png` просмотрен: карточки и подписи не пересекаются,
 клипы и заголовки дорожек на месте. Нагрузочное сравнение времени UI-frame до/после
 остаётся отдельным критерием шага 20; этот ревью не заявляет конкретный FPS или полную
 совместимость всех размеров/масштабов.
 
 `cargo clippy --all-targets` оставляет только прежний `field_reassign_with_default`
 в `state/ui_state.rs:93`; новых предупреждений нет. Снимок исходного дифа
-`/tmp/opencut-review-before-demo.png` сравнен со снимком исправлений через ImageMagick
+`/tmp/fasticut-review-before-demo.png` сравнен со снимком исправлений через ImageMagick
 (`compare -metric AE -fuzz 3%`): изменения ограничены карточками библиотеки,
-diff сохранён в `/tmp/opencut-review-demo-diff.png` и просмотрен.
+diff сохранён в `/tmp/fasticut-review-demo-diff.png` и просмотрен.
 
 ## 30. Подтверждённая visual-область и regression workflow
 
 | Владелец | Изменение | Проверка |
 | --- | --- | --- |
-| `crates/opencut-ui` | egui-only painter icons/timeline_icons/empty_hint/import_tile, отдельные модули без domain knowledge | Видимые widgets в 34 raster goldens |
+| `crates/fasticut-ui` | egui-only painter icons/timeline_icons/empty_hint/import_tile, отдельные модули без domain knowledge | Видимые widgets в 34 raster goldens |
 | `src/widgets/icons.rs`, `timeline_icons.rs`, `import_tile.rs` | Тонкие adapter boundaries; LibraryTab mapping остаётся в приложении; input/Availability/focus не попадают в primitive | Click каждой вкладки → свой provider; primary Import → document → texture |
 | `config.rs`, `app/mod.rs`, `app/layout.rs` | Единая нейтральная палитра; egui dark_visuals читает те же tokens; raised Player header | Native before/after, raster gate с max_failed_pixels=0 |
 | `ui/left_library/empty.rs`, `left_library/mod.rs` | Главное Import действие; separate empty/no-results/pending/failed, stale card key cleanup | Disabled no mutation, real failure → Retry → source card |
@@ -2656,7 +2656,7 @@ diff сохранён в `/tmp/opencut-review-demo-diff.png` и просмотр
 По уточнению владельца актуальный CapCut Desktop 9.5.0.4050 работает в проектном
 gitignored prefix: настоящий import → timeline → playback → H.264/AAC MP4 export
 проверен повторно в свежем окружении. [Снимки, версия, DPI, матрица и доказательства](references/capcut-local/README.md).
-Это отдельный reference setup: медиадвижок/capabilities OpenCut не изменились,
+Это отдельный reference setup: медиадвижок/capabilities Fasticut не изменились,
 исторические 9.2 blockers и полный визуальный/функциональный паритет не сняты.
 
 ## План следующей итерации визуального паритета 1:1
@@ -2664,3 +2664,31 @@ gitignored prefix: настоящий import → timeline → playback → H.264
 [ui-parity-plan.md](ui-parity-plan.md) фиксирует эталон Desktop 9.5.0.4050, этапы A–I,
 владельцев геометрии/painters, протокол сравнения, interaction/golden gates и критерии
 завершения. Это план будущей работы; текущий статус паритета остаётся partial.
+
+## Переименование в Fasticut — 2026-10-04
+
+Пакет/бинарник `fasticut`, независимый UI-крейт `crates/fasticut-ui`, репозиторий
+[Bogdan7c/fasticut](https://github.com/Bogdan7c/fasticut), корень `/home/bogdan/projects/fasticut`.
+Обновлены UI, CLI, конфиги, инструменты, документация и память Serena. Fastiplayer остаётся
+именем отдельного будущего медиадвижка.
+
+Новые проекты `.fcut` / `fasticut-project`, версия 1; прежняя подпись `opencut-project`
+и расширение `.ocut` читаются без ослабления проверок. Workspace пишет новый каталог
+`fasticut`, читает прежний `opencut` только при отсутствии нового файла; явный `--workspace`
+не включает резервное чтение. Прежние файлы не меняются при Save As/записи настроек.
+Функциональные регрессии: `src/project_file/tests/branding.rs`, `src/workspace/branding_tests.rs`,
+`src/app/save_tests/branding.rs` (настоящие клики Open → отрисованный документ → Save As → диск).
+
+Проверено: 638 passed (617 приложение + 21 UI-крейт), 2 ignored — явные генераторы снимков;
+`cargo check --workspace --all-targets`, `cargo fmt --all --check`, `cargo build --workspace`,
+CLI `--list-fixtures`, синтаксис Python/Bash tooling. Полный raster gate прошёл в нативном
+графическом окружении; sandbox-прогон дал расхождения 1/7 пикселей в двух snapshots. Пороги
+не менялись. Проверка всего workspace выявила и исправила отсутствовавшие imports
+`controls`/`library_bar` в тестах UI-крейта.
+
+34 raster goldens обновлены с новым названием и SHA-256. Перед принятием сравнение
+с pre-rename HEAD, отрисованным в том же окружении, подтвердило: при 3% pixel tolerance
+различия только в нижней статусной полосе. Исторические snapshots сохраняют содержимое
+на дату съёмки; новые нативные окна: [empty](branding/empty-1360x780-100.png),
+[demo](branding/demo-1360x780-100.png). Переименование не заявляет новый визуальный
+паритет или настоящий медиадвижок.

@@ -178,8 +178,8 @@ pub fn usage() -> String {
     // Начинаем с названия приложения и строки запуска.
     let mut text = String::from(
         // Строка запуска перечисляет ключи разработки и справку.
-        "OpenCut\nUsage: opencut [--fixture <name>] [--window <WxH>] [--workspace <file>]\n\
-         \x20      opencut --list-fixtures\n\
+        "Fasticut\nUsage: fasticut [--fixture <name>] [--window <WxH>] [--workspace <file>]\n\
+         \x20      fasticut --list-fixtures\n\
          Fixtures:\n",
     );
     // Перечисляем все наборы с ключом и назначением.

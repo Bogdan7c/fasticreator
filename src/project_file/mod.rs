@@ -32,4 +32,4 @@ pub use error::{LoadError, WriteError};
 // Отдаём наружу чтение проекта с диска.
 pub use read::load_document;
 // Отдаём наружу имя файла по умолчанию и расширение файла проекта.
-pub use schema::{DEFAULT_FILE_NAME, FILE_EXTENSION};
+pub use schema::{DEFAULT_FILE_NAME, FILE_EXTENSION, LEGACY_FILE_EXTENSION};

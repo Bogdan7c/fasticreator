@@ -27,7 +27,8 @@ pub fn for_icon(kind: IconKind, state: IconState) -> Option<&'static Glyph> {
 #[cfg(test)]
 mod tests {
     use super::{
-        for_icon, for_timeline_icon, library_tabs, timeline_toolbar, track_header, window_chrome,
+        controls, for_icon, for_timeline_icon, library_bar, library_tabs, timeline_toolbar,
+        track_header, window_chrome,
     };
     use crate::icons::{IconKind, IconState};
     use crate::timeline_icons::TimelineIconKind as Kind;

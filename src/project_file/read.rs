@@ -48,9 +48,10 @@ use super::error::LoadError;
 use super::schema::{
     AnimationFile, ClipContentFile, ClipFile, EffectFile, EffectKindFile, FORMAT_NAME,
     FORMAT_VERSION, FileEnvelope, FileHeader, FrameSizeFile, KeyframeInterpolationFile,
-    KeyframeTrackFile, KeyframesFile, MarkerFile, MediaKindFile, PreviewQualityFile, ProjectFile,
-    RangeFile, RationalFile, SettingsFile, SourceFile, StyleFile, TextAlignmentFile, TextKindFile,
-    TextPresentationFile, TrackFile, TrackKindFile, TransitionFile, TransitionKindFile,
+    KeyframeTrackFile, KeyframesFile, LEGACY_FORMAT_NAME, MarkerFile, MediaKindFile,
+    PreviewQualityFile, ProjectFile, RangeFile, RationalFile, SettingsFile, SourceFile, StyleFile,
+    TextAlignmentFile, TextKindFile, TextPresentationFile, TrackFile, TrackKindFile,
+    TransitionFile, TransitionKindFile,
 };
 
 // Сколько знаков чужого имени формата попадает в сообщение об отказе.
@@ -108,7 +109,8 @@ pub fn decode(bytes: &[u8]) -> Result<Project, LoadError> {
         // Повреждённый текст сообщается с позицией.
         .map_err(malformed)?;
     // Чужой файл должен быть узнан, а не разобран наугад.
-    if header.format != FORMAT_NAME {
+    // Принимаем прежнюю подпись без изменения версии и проверок содержимого документа.
+    if header.format != FORMAT_NAME && header.format != LEGACY_FORMAT_NAME {
         return Err(LoadError::NotAProjectFile {
             // В сообщение попадает только начало строки из файла.
             found: shorten_format(&header.format),
@@ -619,6 +621,6 @@ mod tests {
         // Длина ограничена разумным числом знаков.
         assert_eq!(shortened.chars().count(), MAX_REPORTED_FORMAT_LENGTH + 1);
         // Короткое имя остаётся как есть.
-        assert_eq!(shorten_format("opencut-project"), FORMAT_NAME);
+        assert_eq!(shorten_format("fasticut-project"), FORMAT_NAME);
     }
 }

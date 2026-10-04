@@ -25,6 +25,9 @@ mod tests;
 // Переход со старого формата с фиксированными пикселями на авто-режим.
 #[cfg(test)]
 mod migration_tests;
+// Переименование каталога настроек не должно потерять прежнюю компоновку пользователя.
+#[cfg(test)]
+mod branding_tests;
 
 // Отдаём наружу геометрию компоновки: её применяют панели окна.
 pub use limits::{PanelPlan, PanelRequest, PanelVisibility};

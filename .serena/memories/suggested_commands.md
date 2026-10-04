@@ -1,6 +1,6 @@
 # Commands
 
-- Build/run/test: prefix `RUSTUP_TOOLCHAIN=stable` if rustup has no default (it does not: plain `rustfmt`/`cargo` fail without it).
+- Build/run/test: plain `cargo` works with the configured stable toolchain; `RUSTUP_TOOLCHAIN=stable` can be used explicitly.
 - `cargo test --all-targets` — после шага 21: 587 тестов; финальный маршрут `cargo test acceptance_tests`. Evidence: `docs/ui-final-acceptance.md`, `mem:final-ui-acceptance`. Headless helpers в `src/app/tests.rs`: `run_frame`, `run_frame_output`, `raw_input`, `HEADLESS_WINDOW`, `run_headless_click`, `text_center`, `clip_chip_rects`. Кадры используют `Context::run_ui` (egui 0.36), очищают `FullOutput.textures_delta`; жестовые helpers — `src/app/gesture_tests.rs`.
 - Step-11 routes: `cargo test --all-targets edit_modes_tests` (snapping on/off, Alt, guide line, no drift, magnet, linkage toggle), `link_tests` (including `extending_the_first_pair_pushes_the_second_pair_and_undo_restores_everything` — live-preview accumulation guard), `marker_tests`, `snap`, `project::link`, `project::ripple`, `trim_step`, `delete`, `project::restore`.
 - Step-10 routes: `cargo test --all-targets gesture_tests`, `timeline::`, `ui::timeline`.
@@ -20,9 +20,16 @@
 
 
 ## Визуальные проверки после шага 21
-cargo test --all-targets visual_tests — сравнивает 34 committed PNG; требует совместимый wgpu backend, не обновляет baseline. cargo test --all-targets visual_tests::capture_visual_candidates -- --ignored --nocapture — явная генерация только /tmp/opencut-golden-candidates; просмотреть перед отдельным принятием. UPDATE_SNAPSHOTS не допускается. cargo build; python tools/capture-ui.py /tmp/opencut-native-after — KDE/Wayland KWin/Spectacle, монитор1920×1080 scale1; 24 exact-size native screenshots. python tools/compare-ui.py docs/visual-parity — равные размеры before/after, overlay+diff, не CapCut score. Текущий полный прогон:594pass/0fail/1ignored. Отчёт docs/visual-parity/README.md.
+cargo test --all-targets visual_tests — сравнивает 34 committed PNG; требует совместимый wgpu backend, не обновляет baseline. cargo test --all-targets visual_tests::capture_visual_candidates -- --ignored --nocapture — явная генерация только /tmp/fasticut-golden-candidates; просмотреть перед отдельным принятием. UPDATE_SNAPSHOTS не допускается. cargo build; python tools/capture-ui.py /tmp/fasticut-native-after — KDE/Wayland KWin/Spectacle, монитор1920×1080 scale1; 24 exact-size native screenshots. python tools/compare-ui.py docs/visual-parity — равные размеры before/after, overlay+diff, не CapCut score. Текущий полный прогон:594pass/0fail/1ignored. Отчёт docs/visual-parity/README.md.
 
 
 ## Настоящий CapCut через Wine (2026-09-30)
 Реальные9.5 RussianWindows снимки: empty/selected video/text/keyframe diamond/catalog effects/transitions/playback/export. Native1360×780/1366×768/1920×1080 сняты; request1200×640 clamped1268×650 — blocked equal viewport. Monitor scale1/WineDPI96/CEF1, CapCut UIzoom default independently unverified; 125/150UIzoom pairs blocked. Applied effects/transitions/curve editor не сняты. Visual comparison partial, видимые widths/heights/tile/margins ещё расходятся. Не смешивать9.5 с historical9.2. Full parity/GPUzero-copy/allformats/hardwareencoder не заявлять. Authenticode chain verify неполная (unsupportedOID), embedded signer/digest confirmed.
 594 Rust tests pass/1ignored в native graphics environment; sandbox gave 2/9pixels differences в двух snapshots, тот же native run passed безgolden/threshold updates. Дляbaseline нужен matched graphics environment; точная причина tiny raster diff не установлена.
+
+
+## Текущий rename/workspace validation (2026-10-04)
+- Корень `/home/bogdan/projects/fasticut`, binary `target/debug/fasticut`, package `fasticut-ui`. GitHub origin `git@github.com:Bogdan7c/fasticut.git`.
+- Полный актуальный gate: `cargo test --workspace --all-targets` — 617 app + 21 UI crate tests pass, 2 ignored explicit capture generators; `cargo check --workspace --all-targets`, `cargo fmt --all --check`, `cargo build --workspace`.
+- Raster gate выполнять в matched native graphics environment: sandbox run может дать tiny 1/7 pixel diffs, native run passed без threshold changes. Brand-only baseline review описан в `docs/visual-parity/goldens/manifest.json`; native snapshots `docs/branding/`.
+- Rename compatibility: `cargo test --workspace --all-targets branding` — 10 functional tests, включая real file-menu open/save-as.

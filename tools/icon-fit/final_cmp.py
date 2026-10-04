@@ -22,12 +22,12 @@ add(g4,[(n,n) for n in ['layout','keyboard','minimize','maximize','close','menu_
 add(g5,[('track_film','film'),('track_lock','lock'),('track_eye','eye'),('track_volume','volume'),('track_more','more')])
 add(g7,[('track_text','text_track'),('lib_sort','sort'),('lib_filter','filter'),('lib_search','search')])
 add(g8,[('pause','pause'),('reset','reset')])
-cells={c['name']:c for c in json.load(open('/tmp/opencut-icon-sheet/cells.json'))}
+cells={c['name']:c for c in json.load(open('/tmp/fasticut-icon-sheet/cells.json'))}
 rows={}
 for name,(spec,sname) in MAP.items():
     c=cells[name]; bx,by,bw,bh=spec['bbox']; pad=2
     a=alpha(spec['file'],bx-pad,by-pad,bw+2*pad,bh+2*pad,spec.get('bg',38),spec.get('fg',200))
-    b=alpha('/tmp/opencut-icon-sheet/sheet.png',c['x']-pad,c['y']-pad,bw+2*pad,bh+2*pad,38,200)
+    b=alpha('/tmp/fasticut-icon-sheet/sheet.png',c['x']-pad,c['y']-pad,bw+2*pad,bh+2*pad,38,200)
     rows[name]=dict(rmse=float(np.sqrt(((a-b)**2).mean())),file=spec['file'],bbox=spec['bbox'])
 pickle.dump(rows,open(OUT+'/final_rmse.pkl','wb'))
 if __name__=='__main__':

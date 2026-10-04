@@ -44,3 +44,9 @@
 - Формат остаётся version 1: новые optional/defaulted поля однозначны для legacy документов. `ProjectFile.transitions: Vec<TransitionFile>` и `ClipFile.effects: Vec<EffectFile>` имеют `#[serde(default)]`; `ClipFile.text_presentation: Option<TextPresentationFile>` также optional/defaulted и не пишется у media clip.
 - Schema хранит tagged typed kinds: text title/subtitle+origin, text style/color/alignment, test tint/monochrome/vignette или unknown effect, test crossfade или unknown transition. Writer сохраняет stable IDs, order, enabled, parameters и duration ticks; reader собирает `EffectStack`/`TransitionRestore`, а `Project::restore` повторно проверяет всё, что зависит от документа.
 - Acceptance: `project_file::tests::round_trip::subtitle_and_test_effect_add_edit_save_open_and_undo`; schema key contract включает `project.transitions`. Отсутствие новых полей не меняет semantics старых text/media clip.
+
+
+## Переименование формата (2026-10-04)
+- Schema owns FORMAT_NAME=`fasticut-project`, FILE_EXTENSION=`fcut`, DEFAULT_FILE_NAME=`Untitled.fcut`; version остаётся 1, содержимое не менялось. LEGACY_FORMAT_NAME=`opencut-project` разрешён только reader; LEGACY_FILE_EXTENSION=`ocut` реэкспортируется в picker для Open filter. Save filter/предлагаемое имя — только новый бренд.
+- Legacy чтение сохраняет прежний порядок header→version→body→model; не ослабляет foreign/version/value/restore проверки. Existing Save обновляет подпись по текущему пути; Save As создаёт `.fcut`, исходный файл остаётся неизменным.
+- Tests: `src/project_file/tests/branding.rs` (все fixtures: старый реальный файл→load→save new→reload, original preserved, future version и foreign format); `src/app/save_tests/branding.rs` (actual File Open→rendered document/status/name→Save As→background AtomicProjectWriter→reload). Кадры UI сценария имеют монотонное время.

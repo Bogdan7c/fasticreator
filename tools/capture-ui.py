@@ -17,13 +17,13 @@ def run(*args):
 
 def capture(binary, output, fixture, width, height, scale):
     name = f'{fixture}-{width}x{height}-{scale}'
-    with tempfile.TemporaryDirectory(prefix='opencut-capture-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='fasticut-capture-') as temporary:
         root = Path(temporary)
         workspace = root / 'workspace.toml'
         workspace.write_text(f'version = 2\nscale = "{scale}"\n')
         script = root / 'activate.js'
         script.write_text('''for (const window of workspace.windowList()) {
-    if (window.caption === "OpenCut") {
+    if (window.caption === "Fasticut") {
         workspace.activeWindow = window;
         window.frameGeometry = {x: 0, y: 0, width: WIDTH, height: HEIGHT};
     }
@@ -38,7 +38,7 @@ workspace.cursorPos = {x: 1919, y: 1079};
                 time.sleep(2)
                 if process.poll() is not None:
                     raise RuntimeError((root / 'process.log').read_text())
-                plugin = 'opencut-evidence'
+                plugin = 'fasticut-evidence'
                 run('qdbus6', 'org.kde.KWin', '/Scripting', 'loadScript', str(script), plugin)
                 try:
                     run('qdbus6', 'org.kde.KWin', '/Scripting', 'start')
@@ -64,7 +64,7 @@ workspace.cursorPos = {x: 1919, y: 1079};
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('output', type=Path)
-    parser.add_argument('--binary', type=Path, default=Path('target/debug/opencut'))
+    parser.add_argument('--binary', type=Path, default=Path('target/debug/fasticut'))
     parser.add_argument('--fixtures', nargs='+', default=['empty', 'demo'])
     args = parser.parse_args()
     output = args.output.resolve()

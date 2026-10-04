@@ -7,13 +7,17 @@
 use serde::{Deserialize, Serialize};
 
 // Имя формата в файле: по нему мы отличаем наш файл от чужого.
-pub const FORMAT_NAME: &str = "opencut-project";
+pub const FORMAT_NAME: &str = "fasticut-project";
+// Прежняя подпись принимается только при чтении: переименование не теряет проекты владельца.
+pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 // Текущая версия формата. Растёт, когда меняется смысл полей, а не когда добавляется поле.
 pub const FORMAT_VERSION: u32 = 1;
 // Расширение файла проекта.
-pub const FILE_EXTENSION: &str = "ocut";
+pub const FILE_EXTENSION: &str = "fcut";
+// Старое расширение остаётся в фильтре открытия, новые файлы предлагаются только как .fcut.
+pub const LEGACY_FILE_EXTENSION: &str = "ocut";
 // Имя файла, которое предлагается для проекта без имени.
-pub const DEFAULT_FILE_NAME: &str = "Untitled.ocut";
+pub const DEFAULT_FILE_NAME: &str = "Untitled.fcut";
 
 // Шапка файла: читается отдельно от тела, чтобы версия проверялась раньше разбора проекта.
 // Поля шапки читаются с значением по умолчанию: чужой или неполный файл должен получить

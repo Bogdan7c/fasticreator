@@ -787,7 +787,7 @@ mod tests {
         let mut service = MediaService::new(Box::new(MockMediaProvider::new(scenario)));
         let mut queue = ExportQueue::default();
         let mut request = valid_request(&project);
-        request.output_path = "/tmp/opencut-simulation-never-writes-video.mp4".to_owned();
+        request.output_path = "/tmp/fasticut-simulation-never-writes-video.mp4".to_owned();
         let id = queue
             .start_simulation(
                 request,
@@ -808,7 +808,7 @@ mod tests {
             "id={id:?}"
         );
         assert!(
-            !std::path::Path::new("/tmp/opencut-simulation-never-writes-video.mp4").exists(),
+            !std::path::Path::new("/tmp/fasticut-simulation-never-writes-video.mp4").exists(),
             "simulation must not create an encoded file"
         );
     }

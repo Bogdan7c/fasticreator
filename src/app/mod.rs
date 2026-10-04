@@ -1621,6 +1621,6 @@ mod acceptance_tests;
 #[cfg(test)]
 mod export_tests;
 
-// Raster эталоны OpenCut и реальные interaction изменённых visual controls.
+// Raster эталоны Fasticut и реальные interaction изменённых visual controls.
 #[cfg(test)]
 mod visual_tests;

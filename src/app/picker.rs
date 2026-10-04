@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 // Импортируем константы файла проекта: имя файла по умолчанию и его расширение.
-use crate::project_file::{DEFAULT_FILE_NAME, FILE_EXTENSION};
+use crate::project_file::{DEFAULT_FILE_NAME, FILE_EXTENSION, LEGACY_FILE_EXTENSION};
 
 // Выбор файла проекта пользователем.
 pub trait FilePicker {
@@ -45,7 +45,7 @@ impl FilePicker for SystemFilePicker {
         // Собираем диалог с фильтром по расширению проекта.
         rfd::FileDialog::new()
             // Фильтр показывает файлы проектов, но не запрещает остальные: файл проверит разбор.
-            .add_filter("OpenCut project", &[FILE_EXTENSION])
+            .add_filter("Fasticut project", &[FILE_EXTENSION, LEGACY_FILE_EXTENSION])
             // Диалог ждёт выбора пользователя: это системное окно, а не наш кадр.
             .pick_file()
     }
@@ -55,7 +55,7 @@ impl FilePicker for SystemFilePicker {
         // Собираем диалог с предложенным именем файла.
         rfd::FileDialog::new()
             // Фильтр по расширению проекта.
-            .add_filter("OpenCut project", &[FILE_EXTENSION])
+            .add_filter("Fasticut project", &[FILE_EXTENSION])
             // Предлагаем имя: пользователю остаётся выбрать каталог.
             .set_file_name(suggested_name)
             // Диалог ждёт выбора пользователя.
@@ -128,7 +128,7 @@ mod tests {
     fn project_name_follows_the_file() {
         // Обычный файл даёт своё имя без расширения.
         assert_eq!(
-            project_name_from_path(Path::new("/media/My Clip.ocut")),
+            project_name_from_path(Path::new("/media/My Clip.fcut")),
             "My Clip"
         );
         // Путь без имени файла даёт имя по умолчанию.
@@ -140,10 +140,10 @@ mod tests {
     // Тест имени файла по имени проекта.
     fn project_name_becomes_file_name() {
         // Обычное имя проекта получает расширение проекта.
-        assert_eq!(suggested_file_name("Clip 12"), "Clip 12.ocut");
+        assert_eq!(suggested_file_name("Clip 12"), "Clip 12.fcut");
         // Пустое имя заменяется именем по умолчанию.
         assert_eq!(suggested_file_name("   "), DEFAULT_FILE_NAME);
-        // Имя по умолчанию не превращается в «Untitled.ocut.ocut».
+        // Имя по умолчанию не превращается в «Untitled.fcut.fcut».
         assert_eq!(
             suggested_file_name(DEFAULT_FILE_NAME),
             DEFAULT_FILE_NAME.to_string()

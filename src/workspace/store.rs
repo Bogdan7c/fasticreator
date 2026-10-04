@@ -26,11 +26,11 @@ use super::settings::{LEGACY_PIXEL_SIZES_VERSION, WORKSPACE_FORMAT_VERSION, Work
 // Имя файла настроек рабочего пространства.
 pub const FILE_NAME: &str = "workspace.toml";
 // Имя каталога настроек приложения внутри системного каталога настроек.
-pub const DIRECTORY_NAME: &str = "opencut";
+pub const DIRECTORY_NAME: &str = "fasticut";
 
 // Заголовок файла: он объясняет человеку, что это за файл и что с ним можно делать.
 const FILE_HEADER: &str = "\
-# Настройки рабочего пространства OpenCut: размеры и видимость панелей, масштаб интерфейса.
+# Настройки рабочего пространства Fasticut: размеры и видимость панелей, масштаб интерфейса.
 # Файл не входит в проект: тот же проект можно открыть в другой компоновке.
 # Пункт Reset layout в меню Layout возвращает значения по умолчанию.
 ";
@@ -105,6 +105,8 @@ pub enum LoadOutcome {
 pub struct WorkspaceStore {
     // Путь файла; `None` означает, что системного каталога настроек нет.
     path: Option<PathBuf>,
+    // Резервный путь прежнего бренда: читаем только при отсутствии нового файла, никогда не пишем.
+    legacy_path: Option<PathBuf>,
 }
 
 // Реализация чтения и записи настроек.
@@ -123,16 +125,28 @@ impl WorkspaceStore {
         // Собираем путь файла настроек внутри каталога приложения.
         match base {
             // Каталог известен: файл лежит в подкаталоге приложения.
-            Some(base) => Self::at(base.join(DIRECTORY_NAME).join(FILE_NAME)),
+            Some(base) => Self::in_config_directory(base),
             // Каталога нет: приложение работает без сохранения компоновки и скажет об этом.
             None => Self::without_location(),
+        }
+    }
+
+    // Выбираем системные пути отдельно от чтения окружения: тесты используют свой каталог.
+    // Старые настройки доступны до первой записи под новым брендом и остаются нетронутыми.
+    pub(super) fn in_config_directory(base: PathBuf) -> Self {
+        Self {
+            path: Some(base.join(DIRECTORY_NAME).join(FILE_NAME)),
+            legacy_path: Some(base.join("opencut").join(FILE_NAME)),
         }
     }
 
     // Берём заранее известный путь: так тесты и проверки не трогают настройки пользователя.
     pub fn at(path: PathBuf) -> Self {
         // Запоминаем путь к файлу настроек.
-        Self { path: Some(path) }
+        Self {
+            path: Some(path),
+            legacy_path: None,
+        }
     }
 
     // Работаем без файла настроек: компоновка живёт только до закрытия окна.
@@ -140,7 +154,10 @@ impl WorkspaceStore {
     // а о невозможности записать интерфейс скажет тогда, когда запись действительно понадобится.
     pub fn without_location() -> Self {
         // Пустого пути нет: чтение вернёт значения по умолчанию.
-        Self { path: None }
+        Self {
+            path: None,
+            legacy_path: None,
+        }
     }
 
     // Читаем настройки из файла.
@@ -153,7 +170,17 @@ impl WorkspaceStore {
             return LoadOutcome::Missing(defaults);
         };
         // Читаем файл целиком: настройки маленькие, потоковое чтение здесь ни к чему.
-        match fs::read_to_string(path) {
+        // Только NotFound разрешает переход к старому файлу. Ошибка доступа или битый новый
+        // файл должны остаться видимой ошибкой, а не незаметно подменить настройки старыми.
+        let mut read_path = path;
+        let mut contents = fs::read_to_string(read_path);
+        if matches!(&contents, Err(error) if error.kind() == io::ErrorKind::NotFound)
+            && let Some(legacy_path) = &self.legacy_path
+        {
+            read_path = legacy_path;
+            contents = fs::read_to_string(read_path);
+        }
+        match contents {
             // Текст прочитан: разбираем и проверяем его.
             Ok(text) => match decode(&text) {
                 // Файл принят: работаем на прочитанных настройках.
@@ -175,7 +202,7 @@ impl WorkspaceStore {
                 // Причина отказа чтения.
                 error: WorkspaceError::Read {
                     // Путь, по которому читали.
-                    path: path.clone(),
+                    path: read_path.clone(),
                     // Вид отказа ввода-вывода.
                     kind: error.kind(),
                 },

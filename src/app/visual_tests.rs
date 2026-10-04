@@ -1,5 +1,5 @@
 //! Raster-регрессии настоящего compose и interaction изменённых controls.
-//! Golden-файлы — эталон OpenCut; они не доказывают паритет неизвестного CapCut build/DPI.
+//! Golden-файлы — эталон Fasticut; они не доказывают паритет неизвестного CapCut build/DPI.
 
 use super::EditorApp;
 use crate::config::AppConfig;
@@ -54,7 +54,7 @@ fn settle(harness: &mut Harness<'_, EditorApp>) {
 fn evidence(harness: &mut Harness<'_, EditorApp>, name: &str, mode: Evidence) {
     match mode {
         Evidence::CaptureCandidates => {
-            let directory = Path::new("/tmp/opencut-golden-candidates");
+            let directory = Path::new("/tmp/fasticut-golden-candidates");
             std::fs::create_dir_all(directory).unwrap();
             let image = harness
                 .render()
@@ -68,7 +68,7 @@ fn evidence(harness: &mut Harness<'_, EditorApp>, name: &str, mode: Evidence) {
             );
             assert!(
                 Path::new(GOLDENS).join(format!("{name}.png")).is_file(),
-                "Missing accepted OpenCut golden: {name}"
+                "Missing accepted Fasticut golden: {name}"
             );
             harness
                 .try_snapshot_options(

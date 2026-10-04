@@ -1130,6 +1130,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "fasticut"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "egui_kittest",
+ "fasticut-ui",
+ "rfd",
+ "serde",
+ "serde_json",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "fasticut-ui"
+version = "0.1.0"
+dependencies = [
+ "egui",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2366,26 +2386,6 @@ checksum = "aa576c76302b7b808eecc68061e67336c47833ef9d22caa74dda10fa9675eebc"
 dependencies = [
  "is-wsl",
  "libc",
-]
-
-[[package]]
-name = "opencut"
-version = "0.1.0"
-dependencies = [
- "eframe",
- "egui_kittest",
- "opencut-ui",
- "rfd",
- "serde",
- "serde_json",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "opencut-ui"
-version = "0.1.0"
-dependencies = [
- "egui",
 ]
 
 [[package]]

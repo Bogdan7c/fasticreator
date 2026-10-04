@@ -9,12 +9,12 @@ use egui_kittest::Harness;
 // Импортируем геометрию и цвета egui.
 use eframe::egui::{Color32, Pos2, Vec2};
 // Импортируем таблицы значков.
-use opencut_ui::glyph::Glyph;
-use opencut_ui::glyphs;
+use fasticut_ui::glyph::Glyph;
+use fasticut_ui::glyphs;
 use std::path::Path;
 
 // Куда пишется лист: отдельная папка, принятые эталоны проекта он не трогает.
-const SHEET_DIR: &str = "/tmp/opencut-icon-sheet";
+const SHEET_DIR: &str = "/tmp/fasticut-icon-sheet";
 // Размер клетки листа в пикселях: вмещает самый большой значок с запасом на сглаживание.
 const CELL: u32 = 48;
 // Отступ значка от левого верхнего угла клетки: совпадает с отступом области сравнения.

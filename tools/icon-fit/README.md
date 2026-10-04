@@ -2,7 +2,7 @@
 
 Инструмент измеряет значки настоящего окна по пикселям и подбирает для них штрихи, которые
 рисует приложение. Он живёт отдельно от приложения: приложение зависит только от готовых
-таблиц `crates/opencut-ui/src/glyphs/*.rs`, а этот каталог нужен, чтобы таблицы можно было
+таблиц `crates/fasticut-ui/src/glyphs/*.rs`, а этот каталог нужен, чтобы таблицы можно было
 пересчитать и проверить.
 
 ## Как это устроено
@@ -17,7 +17,7 @@
 3. **Генераторы** (`gen_*.py`) переводят результат в Rust-таблицы `Part::…` в координатах рамки
    значка. Оформление в таблицах не руками: правки делаются в `g*.py`, затем перегенерация.
 4. **Сверка реального рендера** (`final_cmp.py`): `cargo test capture_icon_sheet --
-   --include-ignored` рисует лист значков настоящим egui в `/tmp/opencut-icon-sheet`, а скрипт
+   --include-ignored` рисует лист значков настоящим egui в `/tmp/fasticut-icon-sheet`, а скрипт
    считает RMSE карты покрытия против эталона. Эти числа — в `docs/icon-parity.md`.
 
 ## Порядок запуска (из корня репозитория)
@@ -32,7 +32,7 @@ python3 tools/icon-fit/g6.py --restarts 8    # контурный Media и ак�
 python3 tools/icon-fit/g7.py            # поиск, сортировка, фильтр, дорожка текста
 python3 tools/icon-fit/g8.py            # пауза, сброс, ключевые кадры
 for g in toolbar tabs chrome track bar controls; do python3 tools/icon-fit/gen_$g.py; done
-cargo fmt -p opencut-ui && cargo test capture_icon_sheet -- --include-ignored
+cargo fmt -p fasticut-ui && cargo test capture_icon_sheet -- --include-ignored
 python3 tools/icon-fit/final_cmp.py
 ```
 

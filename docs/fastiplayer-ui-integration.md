@@ -1,6 +1,6 @@
 # Передача UI fastiplayer
 
-Дата приёмки: 2026-09-30. Область: OpenCut 0.1.0, egui/eframe 0.36, синтетические медиасервисы.
+Дата приёмки: 2026-09-30. Область: Fasticut 0.1.0, egui/eframe 0.36, синтетические медиасервисы.
 Документ описывает существующий контракт и явно отмечает необходимые расширения. Он не
 подтверждает готовность декодирования, композитинга, encoder-а или полного паритета CapCut.
 
@@ -150,12 +150,12 @@ Interaction tests: `src/app/acceptance_tests.rs`, `src/app/acceptance_tests/fail
 
 ## Общий UI-крейт и visual regressions
 
-`crates/opencut-ui` зависит только от egui и содержит отдельные painter-модули icons,
+`crates/fasticut-ui` зависит только от egui и содержит отдельные painter-модули icons,
 timeline_icons, import_tile, empty_hint. Его API принимает геометрию/подписи/разрешённые цвета,
 не Project или media service. Input/focus/Availability остаются у app widgets; ImportFiles
 идёт прежним маршрутом в app/controller. Границы CPU media/preview/export не менялись.
 
-`src/app/visual_tests.rs` рисует настоящий eframe root UI и имеет 34 fixed OpenCut raster
+`src/app/visual_tests.rs` рисует настоящий eframe root UI и имеет 34 fixed Fasticut raster
 baselines плюс pointer/AccessKit Import/Retry/provider tests. Это UI renderer testing,
 не тестирование fastiplayer GPU leases, decode, zero-copy или encoder. Происхождение
 референсов и CapCut blockers: [visual-parity/README.md](visual-parity/README.md).
@@ -167,5 +167,5 @@ baselines плюс pointer/AccessKit Import/Retry/provider tests. Это UI rend
 По уточнению владельца актуальный CapCut Desktop 9.5.0.4050 работает в проектном
 gitignored prefix: настоящий import → timeline → playback → H.264/AAC MP4 export
 проверен повторно в свежем окружении. [Снимки, версия, DPI, матрица и доказательства](references/capcut-local/README.md).
-Это отдельный reference setup: медиадвижок/capabilities OpenCut не изменились,
+Это отдельный reference setup: медиадвижок/capabilities Fasticut не изменились,
 исторические 9.2 blockers и полный визуальный/функциональный паритет не сняты.

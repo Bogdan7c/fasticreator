@@ -1,4 +1,4 @@
-//! Input/focus адаптер Import tile; общие метрики и painter живут в opencut-ui.
+//! Input/focus адаптер Import tile; общие метрики и painter живут в fasticut-ui.
 
 use crate::config::AppConfig;
 use crate::widgets::chrome::draw_focus_ring;
@@ -6,7 +6,7 @@ use crate::widgets::control::{
     Availability, ControlState, ControlStyle, Selection, accessible_label, allocate_control,
 };
 use eframe::egui::{Response, Sense, Ui, Vec2, WidgetInfo, WidgetType};
-use opencut_ui::import_tile::{ImportTileAppearance, paint};
+use fasticut_ui::import_tile::{ImportTileAppearance, paint};
 
 /// Выделяем один настоящий control; компактный режим сохраняет тот же import intent.
 pub fn import_tile(ui: &mut Ui, availability: Availability, config: &AppConfig) -> Response {
