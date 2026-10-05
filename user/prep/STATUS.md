@@ -1,11 +1,11 @@
 # Статус подготовки движка
 
-Обновлено 2026-10-05. Выполнен только S01; production не менялся.
+Обновлено 2026-10-05. Выполнены S01 и S02; исходники перенесены pristine, runtime ещё не подключён.
 
 | Этап | Статус | Зависимости | Handoff |
 | --- | --- | --- | --- |
 | S01 | done | — | [S01](sessions/S01.md) |
-| S02 | pending | S01 | — |
+| S02 | done | S01 | [S02](sessions/S02.md) |
 | S03 | pending | S02 | — |
 | S04 | pending | S03 | — |
 | S05 | pending | S04 | — |
@@ -40,6 +40,7 @@
 - [Карта переноса](../../docs/engine-preparation/import-manifest.md): 24 first-party crates + 7 patches; pinned commit подтверждён.
 - [Baseline](../../docs/engine-preparation/baseline.md): native 638 pass / 0 fail / 2 ignored; check/build/fmt проходят.
 - cros-libva upstream LICENSE восстановлен с точной revision/hash; blocker отсутствует.
+- [Pristine provenance](../../docs/engine-preparation/evidence/S02-pristine-provenance.json): 1002 donor blobs + отдельная recovered LICENSE; bytes/modes/file set проверены.
 - Independent build, real backend runtime, native input smoke: not-verified; будущие соответствующие этапы.
 - Утверждённые scope/toolchain/clock/shell решения сохраняются. Следующий этап автоматически не начат.
 - Handoff для новых этапов: [шаблон](sessions/TEMPLATE.md).

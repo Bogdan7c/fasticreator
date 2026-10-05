@@ -1,0 +1,33 @@
+[package]
+name = "player-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "player_core"
+path = "src/lib.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+audio-core = { workspace = true }
+bytes = { workspace = true }
+capability-core = { workspace = true }
+codec-core = { workspace = true }
+crossbeam-channel = { workspace = true }
+frame-server-core = { workspace = true }
+media-core = { workspace = true }
+fastiplayer-config = { workspace = true }
+tracing = { workspace = true }
+video-backend-api = { workspace = true }
+video-core = { workspace = true }
+video-frame-contract = { workspace = true }
+video-present-core = { workspace = true }
+
+[dev-dependencies]
+render-core = { workspace = true }
+video-frame-contract.workspace = true
+
+[lints]
+workspace = true
