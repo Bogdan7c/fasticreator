@@ -543,3 +543,9 @@ fn transitions_reach_consumer_in_insertion_order_including_audio_boundaries() {
     assert_eq!(consumer.plan().transitions()[0].outgoing(), clips[1]);
     assert_eq!(consumer.plan().transitions()[1].incoming(), clips[1]);
 }
+
+#[path = "tests/active.rs"]
+mod active;
+
+#[path = "tests/capabilities.rs"]
+mod capabilities;

@@ -4,6 +4,7 @@
 //! scale, crop, все ключи и единственный evaluator Hold/Linear. Наружу доступны
 //! только shared references, команд редактирования и interval-cache здесь нет.
 
+pub mod active;
 mod source;
 
 pub use source::{PlaybackSource, SnapshotError};
@@ -28,7 +29,7 @@ pub struct PlaybackPlan {
 }
 
 /// Отдельная visual/audio ветвь, включая выключенные и пустые дорожки.
-/// Фильтрация активных instances принадлежит следующему этапу, не snapshot.
+/// Активные queries фильтруют output, но сам snapshot сохраняет все дорожки.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlaybackBranch {
     tracks: Vec<PlaybackTrack>,

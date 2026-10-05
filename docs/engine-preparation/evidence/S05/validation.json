@@ -1,0 +1,53 @@
+{
+  "stage": "S05",
+  "date": "2026-10-05",
+  "base_head": "ad79a09312f92695cbfce2dd32cfd8f9228ff93e",
+  "toolchain": "1.99.0",
+  "gates": {
+    "focused": {
+      "command": "cargo +1.99.0 test -p fasticut playback:: --locked",
+      "exit": 0,
+      "passed": 13,
+      "failed": 0,
+      "log": "focused.log"
+    },
+    "native_editor_tests": {
+      "command": "cargo +1.99.0 test -p fasticut --all-targets --locked",
+      "exit": 0,
+      "passed": 630,
+      "failed": 0,
+      "ignored": 2,
+      "log": "native-tests.log"
+    },
+    "check": {
+      "command": "cargo +1.99.0 check -p fasticut --all-targets --locked",
+      "exit": 0,
+      "log": "check.log"
+    },
+    "fmt": {
+      "command": "cargo +1.99.0 fmt --all --check",
+      "exit": 0
+    },
+    "diff": {
+      "command": "git diff --check",
+      "exit": 0
+    },
+    "serena_diagnostics": {
+      "files": [
+        "src/playback/capabilities.rs",
+        "src/playback/plan/active.rs",
+        "src/playback/plan/track.rs"
+      ],
+      "errors": 0
+    }
+  },
+  "scope": "Active plan instances and typed capability report; recording consumer/fake proves data contract only, not GPU rendering. Unchanged engine workspace not rerun per S05 protocol.",
+  "approved_semantics": "Audio visibility does not affect audio eligibility; only mute disables audio.",
+  "limitations": [
+    "Runtime decoder/compositor/mixer not connected",
+    "Transition execution/windows not defined",
+    "GPU/zero-copy/hardware acceptance not verified by S05",
+    "Existing fetch_update deprecation warning unchanged",
+    "Ignored raster candidate/performance generators not run"
+  ]
+}

@@ -75,6 +75,16 @@ impl PlaybackTrack {
     pub fn muted(&self) -> bool {
         self.muted
     }
+
+    /// Единое правило участия в output: visible управляет video/text,
+    /// mute управляет audio. «Глаз» звуковой дорожки не выключает её звук.
+    /// Queries и capability report используют одну и ту же семантику.
+    pub fn contributes_to_output(&self) -> bool {
+        match self.kind {
+            TrackKind::Video | TrackKind::Text => self.visible,
+            TrackKind::Audio => !self.muted,
+        }
+    }
     /// Все экземпляры, включая overlaps; одинаковый MediaId не объединяет clips.
     pub fn clips(&self) -> &[PlaybackClip] {
         &self.clips
