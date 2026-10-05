@@ -1,0 +1,668 @@
+{
+  "source_commit": "a6d0c0d2d876c7916e6346c79fd7be9684d45b67",
+  "method": "pinned git manifests; normal/dev/build/target/optional plus workspace inheritance",
+  "packages": {
+    "audio": {
+      "manifest": "crates/audio/Cargo.toml",
+      "sha256": "1c941180f474142ccb25ea12b7c02c8dfe0c723ba9e75ed14a030c0b445346fc",
+      "seed": false,
+      "edges": [
+        {
+          "package": "audio-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        }
+      ],
+      "features": {}
+    },
+    "audio-core": {
+      "manifest": "crates/audio-core/Cargo.toml",
+      "sha256": "56c0a98fb4658563689ee9678d4975b1a343d77c06adea1c3c577625cb781706",
+      "seed": false,
+      "edges": [],
+      "features": {}
+    },
+    "capability-core": {
+      "manifest": "crates/capability-core/Cargo.toml",
+      "sha256": "ecbca94a326584e1959e2b11c9fff9be2f60b1639735836a156b3a9ff3773104",
+      "seed": false,
+      "edges": [
+        {
+          "package": "codec-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "render-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "video-frame-contract",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        }
+      ],
+      "features": {}
+    },
+    "codec-core": {
+      "manifest": "crates/codec-core/Cargo.toml",
+      "sha256": "17f2b7826a72b143decd6a22efd2e465832f63167cfb0e8a958a2bd3f382bf47",
+      "seed": false,
+      "edges": [
+        {
+          "package": "video-frame-contract",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "vp9-parser",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        }
+      ],
+      "features": {}
+    },
+    "demux-api": {
+      "manifest": "crates/demux-api/Cargo.toml",
+      "sha256": "07fe722d611d61e95a5bf6591e5e896c98127fffcae85eacd77f96424154c69c",
+      "seed": false,
+      "edges": [
+        {
+          "package": "media-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "source-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        }
+      ],
+      "features": {}
+    },
+    "fastiplayer-config": {
+      "manifest": "crates/config/Cargo.toml",
+      "sha256": "9c838c6c8bad240d849136b7824e5376a1c5bddda8e6fde6f47b4248a855f6d2",
+      "seed": false,
+      "edges": [
+        {
+          "package": "settings-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "settings-derive",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        }
+      ],
+      "features": {}
+    },
+    "frame-server-core": {
+      "manifest": "crates/frame-server-core/Cargo.toml",
+      "sha256": "4294442011314e81997a67ae353019b59d5940ad92f9bc06377b0df7e06be9b2",
+      "seed": false,
+      "edges": [
+        {
+          "package": "media-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "video-present-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "codec-core",
+          "kind": "dev-dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "video-core",
+          "kind": "dev-dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "video-frame-contract",
+          "kind": "dev-dependencies",
+          "optional": false,
+          "workspace": true
+        }
+      ],
+      "features": {}
+    },
+    "media-core": {
+      "manifest": "crates/media-core/Cargo.toml",
+      "sha256": "997366967903c5dc94738bbd716517aac0aaab0767a299d36c46b1259226cdfd",
+      "seed": false,
+      "edges": [
+        {
+          "package": "codec-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        }
+      ],
+      "features": {}
+    },
+    "mpeg-ts-demux": {
+      "manifest": "crates/mpeg-ts-demux/Cargo.toml",
+      "sha256": "6cb2e1123be93c1e800497ff3dbe339340738fda0ba04fbe69323e4284f682b4",
+      "seed": false,
+      "edges": [
+        {
+          "package": "codec-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "demux-api",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "media-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "source-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        }
+      ],
+      "features": {}
+    },
+    "player-core": {
+      "manifest": "crates/player-core/Cargo.toml",
+      "sha256": "600f63f8d36491a7d7b378960a53dd8783602f57cf0a7a19fa3bd8ccd32855eb",
+      "seed": true,
+      "edges": [
+        {
+          "package": "audio-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "capability-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "codec-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "frame-server-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "media-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "fastiplayer-config",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "video-backend-api",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "video-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "video-frame-contract",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "video-present-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "render-core",
+          "kind": "dev-dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "video-frame-contract",
+          "kind": "dev-dependencies",
+          "optional": false,
+          "workspace": true
+        }
+      ],
+      "features": {}
+    },
+    "render-core": {
+      "manifest": "crates/render-core/Cargo.toml",
+      "sha256": "0d1c21a7ff8c2b5ca416cb3427632db43e73ca06315843fa495be42071d7a751",
+      "seed": false,
+      "edges": [
+        {
+          "package": "codec-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "video-frame-contract",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        }
+      ],
+      "features": {}
+    },
+    "render-wgpu-shell": {
+      "manifest": "crates/render-wgpu-shell/Cargo.toml",
+      "sha256": "450e6267db365bd3653f4cd9a314005528fb8a071b70350b23aef40c528ce871",
+      "seed": true,
+      "edges": [
+        {
+          "package": "render-wgpu-video",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "render-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        }
+      ],
+      "features": {}
+    },
+    "render-wgpu-video": {
+      "manifest": "crates/render-wgpu-video/Cargo.toml",
+      "sha256": "0d9cac6a8a53dc5da3906ca96712076181943563e80606a595efa659ddf00fc1",
+      "seed": true,
+      "edges": [
+        {
+          "package": "codec-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "render-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "video-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "video-backend-api",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "video-frame-contract",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "video-present-core",
+          "kind": "dev-dependencies",
+          "optional": false,
+          "workspace": true
+        }
+      ],
+      "features": {}
+    },
+    "settings-core": {
+      "manifest": "crates/settings-core/Cargo.toml",
+      "sha256": "e598c8a52d7b9a8b3a2b2ddb6b9954c517f9e3a9902d2b4a9e3fdd750a608404",
+      "seed": false,
+      "edges": [],
+      "features": {}
+    },
+    "settings-derive": {
+      "manifest": "crates/settings-derive/Cargo.toml",
+      "sha256": "fc190d62bb16f4c37908d106cb973a8e629af0870231b992cc286dd5c1a66bde",
+      "seed": false,
+      "edges": [
+        {
+          "package": "settings-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        }
+      ],
+      "features": {}
+    },
+    "source-core": {
+      "manifest": "crates/source-core/Cargo.toml",
+      "sha256": "069e7d694871c6124313bf888206977925712df4dcec8d01e672a66c9671b787",
+      "seed": false,
+      "edges": [
+        {
+          "package": "fastiplayer-config",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        }
+      ],
+      "features": {}
+    },
+    "symphonia-demux": {
+      "manifest": "crates/symphonia-demux/Cargo.toml",
+      "sha256": "ff3270bde948d0ca48a64f3981bda1e7d488866415b98d991b1985e5bbe33db9",
+      "seed": false,
+      "edges": [
+        {
+          "package": "media-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "demux-api",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "codec-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "source-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "audio",
+          "kind": "dev-dependencies",
+          "optional": false,
+          "workspace": true
+        }
+      ],
+      "features": {}
+    },
+    "video-backend-api": {
+      "manifest": "crates/video-backend-api/Cargo.toml",
+      "sha256": "07b0703b000b4bc52d5d2c5c9241e8e1343655a2b1320010ba48bed77367b1d4",
+      "seed": true,
+      "edges": [
+        {
+          "package": "video-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "video-frame-contract",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "codec-core",
+          "kind": "dev-dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "media-core",
+          "kind": "dev-dependencies",
+          "optional": false,
+          "workspace": true
+        }
+      ],
+      "features": {}
+    },
+    "video-core": {
+      "manifest": "crates/video-core/Cargo.toml",
+      "sha256": "d2d20cefff134c42629c71b6c84c7ca9ef43cd7dbc9ae8a029d2c989224f5751",
+      "seed": false,
+      "edges": [
+        {
+          "package": "codec-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "media-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "video-frame-contract",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        }
+      ],
+      "features": {}
+    },
+    "video-ffmpeg": {
+      "manifest": "crates/video-ffmpeg/Cargo.toml",
+      "sha256": "330b69254a5df8ca7e99104c45bef8de5a68b63c369a9d81785596b275677f22",
+      "seed": true,
+      "edges": [
+        {
+          "package": "capability-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "codec-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "video-backend-api",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "video-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "video-frame-contract",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "demux-api",
+          "kind": "dev-dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "media-core",
+          "kind": "dev-dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "mpeg-ts-demux",
+          "kind": "dev-dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "render-core",
+          "kind": "dev-dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "render-wgpu-video",
+          "kind": "dev-dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "source-core",
+          "kind": "dev-dependencies",
+          "optional": false,
+          "workspace": true
+        }
+      ],
+      "features": {
+        "default": [],
+        "ffmpeg": [
+          "dep:ffmpeg-sys-next",
+          "dep:libloading"
+        ]
+      }
+    },
+    "video-frame-contract": {
+      "manifest": "crates/video-frame-contract/Cargo.toml",
+      "sha256": "33ed2d8e989f5c17de0b953dcc08ae835f71a2fb4bd39d904371c21522691373",
+      "seed": true,
+      "edges": [],
+      "features": {}
+    },
+    "video-present-core": {
+      "manifest": "crates/video-present-core/Cargo.toml",
+      "sha256": "2b37b5bfaea7e640fad48bf401b39dc1f392f9d464df9553299199058bd292ce",
+      "seed": true,
+      "edges": [
+        {
+          "package": "video-backend-api",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "video-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "codec-core",
+          "kind": "dev-dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "video-frame-contract",
+          "kind": "dev-dependencies",
+          "optional": false,
+          "workspace": true
+        }
+      ],
+      "features": {}
+    },
+    "video-vaapi": {
+      "manifest": "crates/video-vaapi/Cargo.toml",
+      "sha256": "012c738f7cef509fd82a17706523faf4dac00a2049c35182548198a5983d5b8c",
+      "seed": true,
+      "edges": [
+        {
+          "package": "media-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "codec-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "capability-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "video-core",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "video-backend-api",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "video-frame-contract",
+          "kind": "dependencies",
+          "optional": false,
+          "workspace": true
+        },
+        {
+          "package": "symphonia-demux",
+          "kind": "dev-dependencies",
+          "optional": false,
+          "workspace": true
+        }
+      ],
+      "features": {}
+    },
+    "vp9-parser": {
+      "manifest": "crates/vp9-parser/Cargo.toml",
+      "sha256": "23821132e446c35deb3be797e1a6d5ea13fc111c0aacce15f87403a9f272426d",
+      "seed": false,
+      "edges": [],
+      "features": {}
+    }
+  }
+}

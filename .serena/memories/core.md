@@ -104,3 +104,7 @@ See `mem:document-model`, `mem:editor-history`, `mem:editor-actions`, `mem:media
 
 ## Архитектурный чекап PlaybackPipeline (2026-10-04)
 Текущая готовность, ограничения времени/PTS, lifecycle, backpressure и GPU, а также тесты приёмки: `mem:playback-pipeline-readiness`, `docs/playback-pipeline-readiness.md`. Замена mock не считается интеграцией полноценного playback. Версии graphics теперь совпадают: egui 0.36.2 / wgpu 30.0.1; исторический версионный блокер снят. Default rustc 1.97.1 ниже engine MSRV 1.99, но toolchain 1.99.0 уже установлен. Только аудит: 629 тестов без raster passed, check/fmt clean; production-код и Fastiplayer не менялись.
+
+
+## Подготовка движка (2026-10-05)
+S01 baseline/карта переноса завершён, production не менялся. Текущий progress: user/prep/STATUS.md; карта docs/engine-preparation/import-manifest.md; workflow/решения/evidence в `mem:engine-preparation`. S02–S30 pending. Исторический playback audit не означает реализацию утверждённой подготовки.
