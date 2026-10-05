@@ -107,7 +107,7 @@ See `mem:document-model`, `mem:editor-history`, `mem:editor-actions`, `mem:media
 
 
 ## Подготовка движка (2026-10-05)
-S01 baseline/карта переноса завершён, production не менялся. Текущий progress: user/prep/STATUS.md; карта docs/engine-preparation/import-manifest.md; workflow/решения/evidence в `mem:engine-preparation`. S02–S03 и S03-fix/S03-fix-backend done; S04 owned PlaybackPlan done; S05 done; S06 done; S07–S30 pending (см. STATUS и mem:playback-plan). Исторический playback audit не означает реализацию утверждённой подготовки.
+S01 baseline/карта переноса завершён, production не менялся. Текущий progress: user/prep/STATUS.md; карта docs/engine-preparation/import-manifest.md; workflow/решения/evidence в `mem:engine-preparation`. S02–S03 и S03-fix/S03-fix-backend done; S04 owned PlaybackPlan done; S05 done; S06–S07 done; S08–S30 pending (см. STATUS и mem:playback-plan). Исторический playback audit не означает реализацию утверждённой подготовки.
 
 
 ## Самостоятельный engine workspace — S03 (2026-10-05)
@@ -119,4 +119,4 @@ S05 done: owned PlaybackPlan active visual/audio instances и typed capability r
 
 
 ## S06 — typed time и seek (2026-10-05)
-S06 done. Общие ProjectTime/SourceTime/ClipTimeMapping находятся в model::time::mapping; Clip::source_time_at делегирует единственную checked формулу, PlaybackClip::time_mapping отдаёт immutable mapping. FrameTimestamp/FrameCoverage и checked реальный media_core timebase — playback::time. SeekAcceptance — playback::seek; ownership/rounding/coverage/key/refusal/payload contracts см. `mem:playback-time-seek`. Spec docs/engine-preparation/time-and-seek.md, handoff user/prep/sessions/S06.md. Native editor638pass/2ignored, playback21pass; check/build/fmt/diff pass. Recording delivery не GPU proof; runtime/UI route не переключён. S07 следующий, не начат.
+S06 done. Общие ProjectTime/SourceTime/ClipTimeMapping находятся в model::time::mapping; Clip::source_time_at делегирует единственную checked формулу, PlaybackClip::time_mapping отдаёт immutable mapping. FrameTimestamp/FrameCoverage и checked реальный media_core timebase — playback::time. SeekAcceptance — playback::seek; ownership/rounding/coverage/key/refusal/payload contracts см. `mem:playback-time-seek`. Spec docs/engine-preparation/time-and-seek.md, handoff user/prep/sessions/S06.md. Native editor638pass/2ignored, playback21pass; check/build/fmt/diff pass. Recording delivery не GPU proof; runtime/UI route не переключён. S07 выполнен: отдельный ProjectClock с monotonic transport/buffering/deadline, legacy UI пока не переключён. API/tests/evidence в `mem:playback-clock`, user/prep/sessions/S07.md. S08 следующий, не начат.

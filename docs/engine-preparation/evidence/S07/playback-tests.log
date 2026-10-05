@@ -1,0 +1,53 @@
+   Compiling fasticut v0.1.0 (/home/bogdan/projects/fasticut)
+warning: use of deprecated method `std::sync::atomic::Atomic::<u64>::fetch_update`: renamed to `try_update` for consistency
+   --> src/model/media/content.rs:101:14
+    |
+101 |             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+    |              ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+101 -             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+101 +             .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+    |
+
+warning: `fasticut` (bin "fasticut" test) generated 1 warning (run `cargo fix --bin "fasticut" -p fasticut --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.94s
+     Running unittests src/main.rs (target/debug/deps/fasticut-62e25dda669ecb2a)
+
+running 31 tests
+test playback::clock::tests::deadlines_describe_presentation_without_mutating_seek_or_transport ... ok
+test playback::clock::tests::seek_after_eof_is_independent_of_prior_polling ... ok
+test playback::clock::tests::system_source_provides_non_decreasing_monotonic_samples ... ok
+test playback::clock::tests::transport_seek_buffering_and_eof_work_through_owner ... ok
+test playback::clock::tests::huge_elapsed_and_maximum_project_duration_reach_eof_without_overflow ... ok
+test playback::clock::tests::empty_range_and_invalid_commands_are_explicit_and_atomic ... ok
+test playback::clock::tests::source_errors_and_regression_preserve_transport ... ok
+test playback::clock::tests::two_source_consumers_follow_one_snapshot_without_changing_clock ... ok
+test playback::clock::tests::redundant_buffering_completion_observes_current_position_and_eof ... ok
+test playback::plan::tests::active::boundaries_gaps_negative_time_and_project_end_reach_empty_consumer_set ... ok
+test playback::plan::tests::active::hidden_and_muted_filters_are_branch_specific_and_keep_full_plan ... ok
+test playback::clock::tests::polling_and_repeated_play_do_not_lose_fractional_ticks ... ok
+test playback::plan::tests::active::full_active_instances_reach_consumer_in_compositor_order_without_media_dedup ... ok
+test playback::plan::tests::active::overlapping_audio_instances_reach_consumer_in_track_order_with_independent_trim_speed_and_volume ... ok
+test playback::plan::tests::active::unavailable_elements_reach_consumer_and_cannot_become_success_by_simulation ... ok
+test playback::plan::tests::capabilities::audio_only_full_plan_reaches_capability_provider_and_preserves_missing_path_error ... ok
+test playback::plan::tests::empty_and_audio_only_plans_preserve_absent_metadata_and_gaps ... ok
+test playback::plan::tests::refused_edit_keeps_consumer_snapshot_and_document_unchanged ... ok
+test playback::plan::tests::relink_changes_content_identity_without_mutating_installed_source ... ok
+test playback::plan::tests::mixed_plan_reaches_consumer_with_all_values_and_order ... ok
+test playback::seek::tests::absent_resource_and_each_terminal_refusal_clear_only_matching_pending_request ... ok
+test playback::plan::tests::transitions_reach_consumer_in_insertion_order_including_audio_boundaries ... ok
+test playback::plan::tests::capabilities::queries_and_reports_ignore_selection_viewport_and_do_not_change_document ... ok
+test playback::seek::tests::exact_coverage_end_and_clip_end_are_exclusive ... ok
+test playback::seek::tests::fractional_seek_between_frames_delivers_actual_frame_and_truthful_shown_time ... ok
+test playback::seek::tests::generation_errors_preserve_existing_pending_and_return_payload_ownership ... ok
+test playback::plan::tests::document_edit_and_selection_do_not_change_installed_snapshot_or_history ... ok
+test playback::seek::tests::mapping_preserves_model_rounding_signed_preroll_and_checked_extremes ... ok
+test playback::seek::tests::negative_pts_crossing_target_is_truthful_but_projection_failure_is_terminal ... ok
+test playback::seek::tests::signed_engine_units_invalid_bases_and_overflow_are_observable ... ok
+test playback::seek::tests::stale_unknown_and_uncovered_frames_cannot_change_surface_or_complete_new_seek ... ok
+
+test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 619 filtered out; finished in 0.00s
+

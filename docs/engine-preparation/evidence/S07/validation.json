@@ -1,0 +1,57 @@
+{
+  "stage": "S07",
+  "date": "2026-10-05",
+  "base_head": "1d6313f5308f0c6b3e645e0c44b73c4eeba5ce54",
+  "checks": [
+    {
+      "command": "cargo test -p fasticut playback:: --locked --offline",
+      "exit_code": 0,
+      "passed": 31,
+      "log": "playback-tests.log"
+    },
+    {
+      "command": "cargo test -p fasticut --all-targets --locked --offline",
+      "environment": "native GPU",
+      "exit_code": 0,
+      "passed": 648,
+      "ignored": 2,
+      "log": "editor-native-tests.log"
+    },
+    {
+      "command": "cargo test -p fasticut --all-targets --locked --offline",
+      "environment": "sandbox before final review fixes",
+      "exit_code": 101,
+      "passed": 644,
+      "failed": 2,
+      "ignored": 2,
+      "reason": "Known raster environment differences, 7 and 1 pixels; native rerun passes unchanged goldens",
+      "log": "editor-sandbox-tests.log"
+    },
+    {
+      "command": "cargo check -p fasticut --all-targets --locked --offline",
+      "exit_code": 0,
+      "log": "check.log"
+    },
+    {
+      "command": "cargo build -p fasticut --locked --offline",
+      "exit_code": 0,
+      "log": "build.log"
+    },
+    {
+      "command": "cargo fmt --all --check",
+      "exit_code": 0,
+      "log": "fmt.log"
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0
+    }
+  ],
+  "diagnostics": "Serena: clock/mod.rs and clock/monotonic.rs, no errors/warnings",
+  "limitations": [
+    "Legacy UI transport unchanged until S16",
+    "No audio, worker integration, GPU or real file playback proof",
+    "Full workspace gate reserved for S09 per protocol"
+  ],
+  "baseline_warning": "AtomicU64::fetch_update deprecated in model/media/content.rs"
+}

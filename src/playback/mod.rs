@@ -5,6 +5,7 @@
 #![allow(dead_code)] // Подключение runtime-потребителей выполняется в следующих этапах.
 
 pub mod capabilities;
+pub mod clock;
 pub mod plan;
 pub mod seek;
 pub mod time;
