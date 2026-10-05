@@ -1,0 +1,40 @@
+   Compiling proc-macro2 v1.0.106
+   Compiling quote v1.0.46
+   Compiling unicode-ident v1.0.24
+   Compiling memchr v2.8.3
+   Compiling glob v0.3.3
+   Compiling prettyplease v0.2.37
+   Compiling cfg-if v1.0.4
+   Compiling libc v0.2.186
+   Compiling minimal-lexical v0.2.1
+   Compiling regex-syntax v0.8.11
+   Compiling either v1.16.0
+   Compiling bindgen v0.70.1
+   Compiling rustc-hash v1.1.0
+   Compiling bitflags v2.13.0
+   Compiling log v0.4.33
+   Compiling shlex v1.3.0
+   Compiling libloading v0.8.9
+   Compiling crc32fast v1.5.0
+   Compiling pkg-config v0.3.33
+   Compiling thiserror v1.0.69
+   Compiling itertools v0.13.0
+   Compiling clang-sys v1.8.1
+   Compiling aho-corasick v1.1.4
+   Compiling nom v7.1.3
+   Compiling syn v2.0.118
+   Compiling regex-automata v0.4.15
+   Compiling cexpr v0.6.0
+   Compiling regex v1.13.0
+   Compiling thiserror-impl v1.0.69
+   Compiling cros-libva v0.0.12 (/tmp/fasticut-s03-independent/crates/cros-libva-patch)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.62s
+     Running unittests src/lib.rs (/tmp/fasticut-s03-patch-target/debug/deps/cros_libva-7ea00131e8ce7595)
+
+running 3 tests
+test tests::enc_h264_demo ... ignored
+test tests::libva_utils_mpeg2vldemo ... ignored
+test buffer::vp9::tests::encode_picture_constructor_zeroes_reserved_storage_for_detected_headers ... ok
+
+test result: ok. 1 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

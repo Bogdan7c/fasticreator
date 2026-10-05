@@ -1,0 +1,18 @@
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling memchr v2.8.3
+   Compiling similar v2.7.0
+   Compiling quick-xml v0.41.0
+   Compiling wayland-scanner v0.31.10 (/tmp/fasticut-s03-independent/crates/wayland-scanner-patch)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.05s
+     Running unittests src/lib.rs (/tmp/fasticut-s03-patch-target/debug/deps/wayland_scanner-cc1d33734e365c95)
+
+running 5 tests
+test parse::tests::headerless_xml_parse ... ok
+test parse::tests::xml_parse ... ok
+test interfaces::tests::interface_gen ... ok
+test server_gen::tests::server_gen ... ok
+test client_gen::tests::client_gen ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+

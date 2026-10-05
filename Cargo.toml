@@ -3,10 +3,11 @@
 name = "fasticut"
 version = "0.1.0"
 edition = "2024"
+rust-version.workspace = true
 
 [dependencies]
 # Каркас окна + egui: панели, кнопки, слайдеры, холст превью.
-eframe = "0.36"
+eframe = "=0.36.2"
 # Формат файла проекта: разбор и запись версионированного описания документа.
 serde = { version = "1", features = ["derive"] }
 # Текстовый JSON как формат файла проекта: файл читается глазами, ошибки разбора дают позицию.
@@ -22,9 +23,157 @@ toml = "0.9"
 # Независимые painter-примитивы: без доступа к модели и контроллеру.
 fasticut-ui = { path = "crates/fasticut-ui" }
 
-[workspace]
-members = ["crates/fasticut-ui"]
-
 [dev-dependencies]
 # Версия совпадает с pinned egui; golden raster + AccessKit/RawInput interaction.
 egui_kittest = { version = "=0.36.2", features = ["eframe", "wgpu", "snapshot"] }
+
+# Самостоятельное замыкание движка: все локальные зависимости находятся в Fasticut.
+[workspace]
+members = [
+    "crates/fasticut-ui",
+    "crates/audio-core",
+    "crates/capability-core",
+    "crates/codec-core",
+    "crates/config",
+    "crates/frame-server-core",
+    "crates/source-core",
+    "crates/settings-core",
+    "crates/settings-derive",
+    "crates/player-core",
+    "crates/media-core",
+    "crates/demux-api",
+    "crates/mpeg-ts-demux",
+    "crates/symphonia-demux",
+    "crates/audio",
+    "crates/vp9-parser",
+    "crates/video-frame-contract",
+    "crates/video-core",
+    "crates/video-backend-api",
+    "crates/video-present-core",
+    "crates/video-ffmpeg",
+    "crates/render-core",
+    "crates/render-wgpu-video",
+    "crates/render-wgpu-shell",
+    "crates/video-vaapi",
+]
+# Upstream patches сохраняют собственные версии, metadata и лицензии.
+exclude = [
+    "crates/cros-codecs-patch",
+    "crates/cros-libva-patch",
+    "crates/symphonia-codec-aac-patch",
+    "crates/symphonia-format-caf-patch",
+    "crates/symphonia-format-isomp4-patch",
+    "crates/symphonia-format-mkv-patch",
+    "crates/wayland-scanner-patch",
+]
+resolver = "2"
+
+[replace]
+# cros-libva: совместимость с более новыми системными libva headers, VP9 encoder
+# ABI fields и VA surface readiness/query_status, которые нужны video-vaapi.
+"cros-libva:0.0.12" = { path = "crates/cros-libva-patch" }
+# cros-codecs: owned VA-API codec layer для AV1/VP9/H.264/H.265, включая AV1
+# one-OBU-per-decode contract, H.265 seek/Dolby Vision/WPP и fallible readiness.
+"cros-codecs:0.0.6" = { path = "crates/cros-codecs-patch" }
+# Symphonia MP4: composition offsets, stss seek sync samples, display orientation,
+# MP4 color/HDR raw tags и QuickTime/iOS LPCM packet coalescing.
+"symphonia-format-isomp4:0.6.0" = { path = "crates/symphonia-format-isomp4-patch" }
+# Symphonia CAF: forward-only scan останавливается перед data payload и сохраняет
+# structural truncation errors без изменения общего MediaSourceStream EOF contract.
+"symphonia-format-caf:0.6.0" = { path = "crates/symphonia-format-caf-patch" }
+# Symphonia Matroska/WebM: единственный packet/container parser владеет CodecState
+# lifecycle и structural truncation. Bounded metadata/cue indexer в adapter-е не
+# разбирает Cluster/Block/lacing и не является вторым packet parser-ом.
+"symphonia-format-mkv:0.6.0" = { path = "crates/symphonia-format-mkv-patch" }
+# Patch для Symphonia AAC: upstream 0.6.0 отклоняет AAC-LC с >2 каналов
+# ("aac: aac too complex"), хотя декодер многоканален. Сняли guard, чтобы играл 5.1 AAC.
+# Можно удалить когда upstream снимет ограничение по числу каналов.
+"symphonia-codec-aac:0.6.0" = { path = "crates/symphonia-codec-aac-patch" }
+# wayland-scanner: узкий backport официального dependency bump на quick-xml 0.41,
+# закрывающий RUSTSEC-2026-0194/0195 без миграции window/Wayland stack.
+"wayland-scanner:0.31.10" = { path = "crates/wayland-scanner-patch" }
+
+[workspace.package]
+version = "0.1.0-alpha.1"
+edition = "2024"
+rust-version = "1.99.0"
+license = "MIT"
+
+# Production-инварианты проверяются lint-ами; assert-стиль тестов разрешён в clippy.toml.
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+
+[workspace.dependencies]
+wgpu = { version = "=30.0.1", features = ["vulkan"] }
+winit = "=0.30.13"
+egui = "=0.36.2"
+egui-winit = "=0.36.2"
+egui-wgpu = "=0.36.2"
+pollster = "0.4"
+anyhow = "1.0"
+etcetera = "0.11"
+fastiplayer-config = { version = "0.1.0-alpha.1", path = "crates/config" }
+audio-core = { version = "0.1.0-alpha.1", path = "crates/audio-core" }
+audio = { version = "0.1.0-alpha.1", path = "crates/audio" }
+capability-core = { version = "0.1.0-alpha.1", path = "crates/capability-core" }
+codec-core = { version = "0.1.0-alpha.1", path = "crates/codec-core" }
+serde = { version = "1.0", features = ["derive"] }
+libc = "0.2"
+thiserror = "2.0"
+toml = "0.9"
+tracing = "0.1"
+tokio = { version = "1.49", default-features = false }
+time = { version = "0.3.53", default-features = false, features = ["parsing"] }
+symphonia = { version = "0.6", features = ["all-formats", "all-codecs", "all-meta"] }
+bytes = "1.0"
+cookie = "0.18"
+crossbeam-channel = "0.5"
+libloading = "0.8"
+vp9-parser = { version = "0.1.0-alpha.1", path = "crates/vp9-parser" }
+video-frame-contract = { version = "0.1.0-alpha.1", path = "crates/video-frame-contract" }
+video-core = { version = "0.1.0-alpha.1", path = "crates/video-core" }
+video-backend-api = { version = "0.1.0-alpha.1", path = "crates/video-backend-api" }
+video-present-core = { version = "0.1.0-alpha.1", path = "crates/video-present-core" }
+render-core = { version = "0.1.0-alpha.1", path = "crates/render-core" }
+render-wgpu-video = { version = "0.1.0-alpha.1", path = "crates/render-wgpu-video" }
+frame-server-core = { version = "0.1.0-alpha.1", path = "crates/frame-server-core" }
+media-core = { version = "0.1.0-alpha.1", path = "crates/media-core" }
+demux-api = { version = "0.1.0-alpha.1", path = "crates/demux-api" }
+mpeg-ts-demux = { version = "0.1.0-alpha.1", path = "crates/mpeg-ts-demux" }
+symphonia-demux = { version = "0.1.0-alpha.1", path = "crates/symphonia-demux" }
+source-core = { version = "0.1.0-alpha.1", path = "crates/source-core" }
+symphonia-format-isomp4 = "0.6"
+settings-core = { version = "0.1.0-alpha.1", path = "crates/settings-core" }
+settings-derive = { version = "0.1.0-alpha.1", path = "crates/settings-derive" }
+proc-macro2 = "1.0"
+quote = "1.0"
+syn = "2.0"
+url = "2.5"
+percent-encoding = "2"
+
+# Горячие зависимости оптимизированы; редактор сохраняет быструю инкрементальную сборку.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev.package.codec-core]
+opt-level = 3
+
+[profile.dev.package.video-vaapi]
+opt-level = 3
+
+[profile.dev.package.cros-codecs]
+opt-level = 3
+
+[profile.dev.package.cros-libva]
+opt-level = 3
+
+[profile.dev.package.vp9-parser]
+opt-level = 3
+
+[profile.dev.package.symphonia-demux]
+opt-level = 3
+
+[profile.dev.package.audio]
+opt-level = 3

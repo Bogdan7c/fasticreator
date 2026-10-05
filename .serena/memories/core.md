@@ -108,3 +108,7 @@ See `mem:document-model`, `mem:editor-history`, `mem:editor-actions`, `mem:media
 
 ## Подготовка движка (2026-10-05)
 S01 baseline/карта переноса завершён, production не менялся. Текущий progress: user/prep/STATUS.md; карта docs/engine-preparation/import-manifest.md; workflow/решения/evidence в `mem:engine-preparation`. S02–S30 pending. Исторический playback audit не означает реализацию утверждённой подготовки.
+
+
+## Самостоятельный engine workspace — S03 (2026-10-05)
+Root workspace26 members,7 excluded local replacements; Rust1.99.0 pinned toolchain и согласованная graphics matrix0.36.2/30.0.1/0.30.13. Default/all-features check/test/build/fmt pass, tests2696/2727. Independent cold-target offline gate с hidden original/donor pass. Runtime factories/shell/clock/lease интеграция ещё не сделана. Дополнительный standalone cros-codecs VAAPI test harness имеет35 stale test-only Rust errors; выделен S03-fix, S04 ждёт его. Текущий статус mem:engine-preparation, user/prep/STATUS.md; handoff user/prep/sessions/S03.md. Исторические counts/двухчленный workspace выше не описывают текущую сборку.

@@ -1,0 +1,23 @@
+    Blocking waiting for file lock on build directory
+   Compiling bindgen v0.70.1
+   Compiling bindgen v0.72.1
+warning: use of deprecated method `std::sync::atomic::Atomic::<u64>::fetch_update`: renamed to `try_update` for consistency
+   --> src/model/media/content.rs:101:14
+    |
+101 |             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+    |              ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+101 -             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+101 +             .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+    |
+
+warning: `fasticut` (bin "fasticut") generated 1 warning (run `cargo fix --bin "fasticut" -p fasticut` to apply 1 suggestion)
+   Compiling cros-libva v0.0.12 (/home/bogdan/projects/fasticut/crates/cros-libva-patch)
+   Compiling ffmpeg-sys-next v8.1.0
+   Compiling cros-codecs v0.0.6 (/home/bogdan/projects/fasticut/crates/cros-codecs-patch)
+   Compiling video-ffmpeg v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-ffmpeg)
+   Compiling video-vaapi v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-vaapi)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 09s

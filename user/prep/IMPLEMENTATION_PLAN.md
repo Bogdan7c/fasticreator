@@ -219,9 +219,25 @@ git diff --check
 Готовность: библиотеки и copied tests работают внутри самостоятельного workspace, prerequisites/blockers честно отмечены. Обнови build memories и handoff; S04 не начинай.
 ~~~
 
+### S03-fix. Обновление перенесённого test harness cros-codecs
+
+Выделен 2026-10-05 по требованию S03 выносить Rust-дефекты вне paths отдельно.
+Самостоятельный workspace и production backend matrix собираются; дополнительный
+standalone VAAPI patch suite обнаружил устаревшие test-only API pinned исходников.
+Это отдельное исправление тестов, не изменение production clock/frame/lease границ.
+
+**Зависимости:** S03. **Область:** `crates/cros-codecs-patch` test harness.
+**До S04:** этот fix должен завершить backend/VAAPI focused gate.
+
+**Промпт:**
+
+~~~text
+Выполни только S03-fix по общему протоколу. Читай STATUS, sessions/S03.md и docs/engine-preparation/S03-fix.md. Обнови test-only dummy decoder, codec adapters и общий decode-stream harness под текущие frame/allocation/reset контракты cros-codecs. Не возвращай удалённые production API ради старых тестов. Сохрани функциональные проверки числа/порядка выходных кадров и CRC; hardware ignore не превращать в pass. Отдельный manifest исключён из корневого workspace: focused VAAPI gate должен использовать локальный cros-libva patch через временный Cargo config, не registry libva. Сохрани pristine provenance, изменения тестов описывай как адаптацию. Проверь default, backend и vaapi suites, root workspace all-features tests/check/fmt. Обнови handoff/status/memories; S04 автоматически не начинай.
+~~~
+
 ### S04. Полный owned PlaybackPlan
 
-**Зависимости:** S03. **Область:** src/playback/plan и snapshot boundary.
+**Зависимости:** S03 и S03-fix. **Область:** src/playback/plan и snapshot boundary.
 
 **Промпт:**
 

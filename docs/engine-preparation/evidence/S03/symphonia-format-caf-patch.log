@@ -1,0 +1,22 @@
+   Compiling autocfg v1.5.1
+   Compiling log v0.4.33
+   Compiling smallvec v1.15.2
+   Compiling num-traits v0.2.19
+   Compiling num-complex v0.4.6
+   Compiling symphonia-core v0.6.0
+   Compiling symphonia-metadata v0.6.0
+   Compiling symphonia-common v0.6.0
+   Compiling symphonia-format-caf v0.6.0 (/tmp/fasticut-s03-independent/crates/symphonia-format-caf-patch)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.55s
+     Running unittests src/lib.rs (/tmp/fasticut-s03-patch-target/debug/deps/symphonia_format_caf-c99b8aa06f7bc5b5)
+
+running 6 tests
+test chunks::tests::unterminated_variable_length_integer ... ok
+test chunks::tests::variable_length_integers ... ok
+test demuxer::tests::streaming_caf_opens_reads_packet_and_reaches_clean_eos ... ok
+test demuxer::tests::streaming_caf_rejects_truncated_chunk_header ... ok
+test demuxer::tests::seekable_caf_scan_and_packet_regression ... ok
+test demuxer::tests::streaming_caf_rejects_truncated_declared_data ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

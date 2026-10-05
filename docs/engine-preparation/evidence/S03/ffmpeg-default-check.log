@@ -1,0 +1,96 @@
+    Blocking waiting for file lock on build directory
+   Compiling proc-macro2 v1.0.107
+    Checking log v0.4.34
+   Compiling quote v1.0.47
+   Compiling num-traits v0.2.19
+    Checking bitflags v2.13.1
+   Compiling crossbeam-utils v0.8.23
+    Checking futures-io v0.3.34
+    Checking slab v0.4.12
+   Compiling memchr v2.8.3
+   Compiling wayland-sys v0.31.11
+   Compiling wgpu-hal v30.0.1
+    Checking winnow v1.0.4
+   Compiling wgpu-core v30.0.1
+   Compiling nix v0.29.0
+   Compiling wgpu v30.0.1
+   Compiling video-ffmpeg v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-ffmpeg)
+    Checking rustls v0.23.43
+    Checking spirv v0.4.0+sdk-1.4.341.0
+    Checking futures-util v0.3.34
+    Checking toml_parser v1.1.3+spec-1.1.0
+   Compiling aho-corasick v1.1.5
+    Checking crossbeam-channel v0.5.16
+    Checking toml v0.9.12+spec-1.1.0
+   Compiling syn v2.0.119
+   Compiling syn v3.0.5
+    Checking ordered-float v5.5.0
+    Checking chrono v0.4.45
+   Compiling regex-automata v0.4.18
+   Compiling regex v1.13.1
+   Compiling thiserror-impl v2.0.20
+   Compiling zerovec-derive v0.11.6
+   Compiling serde_derive v1.0.229
+   Compiling displaydoc v0.2.7
+   Compiling bytemuck_derive v1.12.0
+   Compiling synstructure v0.13.2
+    Checking bytemuck v1.25.2
+    Checking thiserror v2.0.20
+    Checking vp9-parser v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/vp9-parser)
+    Checking naga-types v30.0.1
+    Checking wgpu-types v30.0.1
+    Checking gpu-allocator v0.28.0
+    Checking serde v1.0.229
+   Compiling zerofrom-derive v0.1.7
+   Compiling yoke-derive v0.8.2
+   Compiling tracing-attributes v0.1.31
+   Compiling tokio-macros v2.7.0
+   Compiling zerocopy-derive v0.8.57
+   Compiling lazy-regex-proc_macros v3.6.1
+   Compiling settings-derive v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/settings-derive)
+    Checking video-frame-contract v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-frame-contract)
+    Checking serde_urlencoded v0.7.1
+    Checking codec-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/codec-core)
+    Checking media-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/media-core)
+    Checking tokio v1.53.1
+    Checking lazy-regex v3.6.1
+    Checking render-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/render-core)
+    Checking suppaftp v10.0.2
+    Checking zerofrom v0.1.8
+    Checking yoke v0.8.3
+    Checking zerocopy v0.8.57
+    Checking zerovec v0.11.8
+    Checking zerotrie v0.2.5
+    Checking hyper v1.11.0
+    Checking tower v0.5.3
+    Checking tokio-rustls v0.26.4
+    Checking tinystr v0.8.4
+    Checking potential_utf v0.1.6
+    Checking icu_collections v2.3.0
+    Checking icu_locale_core v2.3.0
+    Checking tracing v0.1.44
+    Checking video-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-core)
+    Checking fastiplayer-config v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/config)
+    Checking capability-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/capability-core)
+    Checking hyper-util v0.1.20
+    Checking video-backend-api v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-backend-api)
+    Checking icu_provider v2.3.1
+    Checking icu_properties v2.3.0
+    Checking icu_normalizer v2.3.0
+    Checking hyper-rustls v0.27.9
+    Checking idna_adapter v1.2.2
+    Checking idna v1.1.0
+    Checking url v2.5.8
+    Checking publicsuffix v2.3.0
+    Checking half v2.7.1
+    Checking tower-http v0.6.11
+    Checking cookie_store v0.22.1
+    Checking naga v30.0.1
+    Checking reqwest v0.12.28
+    Checking source-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/source-core)
+    Checking demux-api v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/demux-api)
+    Checking mpeg-ts-demux v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/mpeg-ts-demux)
+    Checking wgpu-naga-bridge v30.0.1
+    Checking wgpu-core-deps-windows-linux-android v30.0.1
+    Checking render-wgpu-video v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/render-wgpu-video)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 26.85s

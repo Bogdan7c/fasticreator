@@ -1,0 +1,337 @@
+{
+  "date": "2026-10-05",
+  "starting_head": "50ffa835853218321e5106b3ca2013d908c115da",
+  "toolchain": "1.99.0",
+  "metadata_invariants": {
+    "workspace": {
+      "workspace_members": 26,
+      "local_packages": 33,
+      "graphics": {
+        "egui": "0.36.2",
+        "egui-wgpu": "0.36.2",
+        "egui-winit": "0.36.2",
+        "wgpu": "30.0.1",
+        "winit": "0.30.13"
+      },
+      "patch_licenses": {
+        "cros-codecs": "BSD-3-Clause",
+        "cros-libva": "BSD-3-Clause",
+        "symphonia-codec-aac": "MPL-2.0",
+        "symphonia-format-caf": "MPL-2.0",
+        "symphonia-format-isomp4": "MPL-2.0",
+        "symphonia-format-mkv": "MPL-2.0",
+        "wayland-scanner": "MIT"
+      },
+      "all_local_paths_within_copy": true
+    },
+    "isolated": {
+      "workspace_members": 26,
+      "local_packages": 33,
+      "graphics": {
+        "egui": "0.36.2",
+        "egui-wgpu": "0.36.2",
+        "egui-winit": "0.36.2",
+        "wgpu": "30.0.1",
+        "winit": "0.30.13"
+      },
+      "patch_licenses": {
+        "cros-codecs": "BSD-3-Clause",
+        "cros-libva": "BSD-3-Clause",
+        "symphonia-codec-aac": "MPL-2.0",
+        "symphonia-format-caf": "MPL-2.0",
+        "symphonia-format-isomp4": "MPL-2.0",
+        "symphonia-format-mkv": "MPL-2.0",
+        "wayland-scanner": "MIT"
+      },
+      "all_local_paths_within_copy": true
+    }
+  },
+  "pristine_blobs_unchanged": 1002,
+  "gates": {
+    "check": {
+      "exit_code": 0,
+      "log": "docs/engine-preparation/evidence/S03/check.log",
+      "sha256": "fb6368e484b56ccd8dd4e1ac13e00f56c489261ffd3f6bed56de6ae7518d6a90"
+    },
+    "test": {
+      "exit_code": 0,
+      "log": "docs/engine-preparation/evidence/S03/test.log",
+      "sha256": "f5909d0a623d72e61dd9986de9b74c615b5832da5d1cf1fb65465fe345a894d6",
+      "tests": {
+        "passed": 2696,
+        "failed": 0,
+        "ignored": 23
+      }
+    },
+    "build": {
+      "exit_code": 0,
+      "log": "docs/engine-preparation/evidence/S03/build.log",
+      "sha256": "3c8f3cd900791e023bfa7ff44544437c1500fbf8a74d21b244db780167cbc35b"
+    },
+    "all-check": {
+      "exit_code": 0,
+      "log": "docs/engine-preparation/evidence/S03/all-check.log",
+      "sha256": "345bee417d2c3aa6ec0102c3aa0f2883bb69bdfda2ab92e7d77e5571cff406eb"
+    },
+    "all-test": {
+      "exit_code": 0,
+      "log": "docs/engine-preparation/evidence/S03/all-test.log",
+      "sha256": "885dc5288c7c97ef9205fcad9322cac411565108e0114a4d8b00715ae6533ff8",
+      "tests": {
+        "passed": 2727,
+        "failed": 0,
+        "ignored": 26
+      }
+    },
+    "all-build": {
+      "exit_code": 0,
+      "log": "docs/engine-preparation/evidence/S03/all-build.log",
+      "sha256": "96795c680ec4ccb299dba4d3b98cccc6f2ace50ff163c37792b20d60c599d80e"
+    },
+    "ffmpeg-default-check": {
+      "exit_code": 0,
+      "log": "docs/engine-preparation/evidence/S03/ffmpeg-default-check.log",
+      "sha256": "f4a8646902a4990bcd7ae1e76f4f7442c7a5fd47934135e71259f03d34157a59"
+    },
+    "ffmpeg-default-test": {
+      "exit_code": 0,
+      "log": "docs/engine-preparation/evidence/S03/ffmpeg-default-test.log",
+      "sha256": "25b12a08de79a56ea830616ebe28e10c0e1dbd7b14588d8c39e7944074e53ea3",
+      "tests": {
+        "passed": 60,
+        "failed": 0,
+        "ignored": 1
+      }
+    },
+    "ffmpeg-check": {
+      "exit_code": 0,
+      "log": "docs/engine-preparation/evidence/S03/ffmpeg-check.log",
+      "sha256": "673aa6ac9d46722e9ed9d1f15a36885bdf1dae77bc6659289196d49073bf4b81"
+    },
+    "ffmpeg-test": {
+      "exit_code": 0,
+      "log": "docs/engine-preparation/evidence/S03/ffmpeg-test.log",
+      "sha256": "abb6ee7db2937b128d391d84fcf7870e7641e800264818186d5fed31b5e7b2f7",
+      "tests": {
+        "passed": 91,
+        "failed": 0,
+        "ignored": 4
+      }
+    },
+    "fmt": {
+      "exit_code": 0,
+      "log": "docs/engine-preparation/evidence/S03/fmt.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "tree": {
+      "exit_code": 0,
+      "log": "docs/engine-preparation/evidence/S03/tree.txt",
+      "sha256": "a5f204339b4432820cb9bf2eedb1762f4364f886e272bf00d3d40e04563da4b8"
+    },
+    "cros-codecs-patch": {
+      "exit_code": 0,
+      "log": "docs/engine-preparation/evidence/S03/cros-codecs-patch.log",
+      "sha256": "580f9c30a24b46530b3e24bf224911ae6d9e824179452e856a781d090bcc2738",
+      "tests": {
+        "passed": 62,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    "cros-libva-patch": {
+      "exit_code": 0,
+      "log": "docs/engine-preparation/evidence/S03/cros-libva-patch.log",
+      "sha256": "26cc9b60be93495509ef7c7609ddc23b207d575f86cf2dc5b3665f1073da7d49",
+      "tests": {
+        "passed": 1,
+        "failed": 0,
+        "ignored": 2
+      }
+    },
+    "symphonia-codec-aac-patch": {
+      "exit_code": 0,
+      "log": "docs/engine-preparation/evidence/S03/symphonia-codec-aac-patch.log",
+      "sha256": "339a27066d30e08b0090bf565ccb5080aac9841e2cfebd14f7cf49812f455fc4",
+      "tests": {
+        "passed": 5,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    "symphonia-format-caf-patch": {
+      "exit_code": 0,
+      "log": "docs/engine-preparation/evidence/S03/symphonia-format-caf-patch.log",
+      "sha256": "20842a228f5ff78185f680ed178b184226977987a6c01bebfc89b24d931291db",
+      "tests": {
+        "passed": 6,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    "symphonia-format-isomp4-patch": {
+      "exit_code": 0,
+      "log": "docs/engine-preparation/evidence/S03/symphonia-format-isomp4-patch.log",
+      "sha256": "672f2fa9280ff6e8aea65911111ddb54d59343643ad51aa40323692477bbe594",
+      "tests": {
+        "passed": 92,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    "symphonia-format-mkv-patch": {
+      "exit_code": 0,
+      "log": "docs/engine-preparation/evidence/S03/symphonia-format-mkv-patch.log",
+      "sha256": "22529a5229b8030594856b9943b3d5b916a22b5ea6323372fd29049a1d4f7cb9",
+      "tests": {
+        "passed": 7,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    "wayland-scanner-patch": {
+      "exit_code": 0,
+      "log": "docs/engine-preparation/evidence/S03/wayland-scanner-patch.log",
+      "sha256": "252e5ab192fcd22252ff9b1df6f63d9007cd48b3e50f79009632043c30b5d605",
+      "tests": {
+        "passed": 5,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    "cros-vaapi-test": {
+      "exit_code": 101,
+      "log": "docs/engine-preparation/evidence/S03/cros-vaapi-test.log",
+      "sha256": "7e0dc55d88d9c9b868887bf2fb955328d3fb532a8286863762b07af42ebafab0"
+    },
+    "isolated-check": {
+      "name": "check",
+      "command": [
+        "cargo",
+        "+1.99.0",
+        "check",
+        "--workspace",
+        "--all-targets",
+        "--locked",
+        "--offline"
+      ],
+      "exit_code": 0,
+      "log": "docs/engine-preparation/evidence/S03/isolated-check.log"
+    },
+    "isolated-test": {
+      "name": "test",
+      "command": [
+        "cargo",
+        "+1.99.0",
+        "test",
+        "--workspace",
+        "--all-targets",
+        "--locked",
+        "--offline"
+      ],
+      "exit_code": 0,
+      "log": "docs/engine-preparation/evidence/S03/isolated-test.log",
+      "tests": {
+        "passed": 2696,
+        "failed": 0,
+        "ignored": 23
+      }
+    },
+    "isolated-build": {
+      "name": "build",
+      "command": [
+        "cargo",
+        "+1.99.0",
+        "build",
+        "--workspace",
+        "--locked",
+        "--offline"
+      ],
+      "exit_code": 0,
+      "log": "docs/engine-preparation/evidence/S03/isolated-build.log"
+    },
+    "isolated-all-check": {
+      "name": "all-check",
+      "command": [
+        "cargo",
+        "+1.99.0",
+        "check",
+        "--workspace",
+        "--all-targets",
+        "--all-features",
+        "--locked",
+        "--offline"
+      ],
+      "exit_code": 0,
+      "log": "docs/engine-preparation/evidence/S03/isolated-all-check.log"
+    },
+    "isolated-all-test": {
+      "name": "all-test",
+      "command": [
+        "cargo",
+        "+1.99.0",
+        "test",
+        "--workspace",
+        "--all-targets",
+        "--all-features",
+        "--locked",
+        "--offline"
+      ],
+      "exit_code": 0,
+      "log": "docs/engine-preparation/evidence/S03/isolated-all-test.log",
+      "tests": {
+        "passed": 2727,
+        "failed": 0,
+        "ignored": 26
+      }
+    },
+    "isolated-all-build": {
+      "name": "all-build",
+      "command": [
+        "cargo",
+        "+1.99.0",
+        "build",
+        "--workspace",
+        "--all-features",
+        "--locked",
+        "--offline"
+      ],
+      "exit_code": 0,
+      "log": "docs/engine-preparation/evidence/S03/isolated-all-build.log"
+    }
+  },
+  "isolation": {
+    "source_copy": "/tmp/fasticut-s03-independent",
+    "target_initially_empty": "/tmp/fasticut-s03-independent-target",
+    "hidden_checkouts": [
+      "/home/bogdan/projects/fasticut",
+      "/home/bogdan/projects/fastiplayer"
+    ],
+    "network": "unshare-net; offline",
+    "registry_cache": "prepopulated; read-only",
+    "shared_target_attempt": "rejected: cached binary retained original CARGO_MANIFEST_DIR; superseded by fresh target gates"
+  },
+  "build_file_hashes": {
+    "Cargo.toml": "dae7bfa466d3b35cd46e3e821b0211e0bee440e42ea95ab187b4ddf43c4c0f4e",
+    "Cargo.lock": "6505d6bd9313692a4f869b53bdddeb0e9a334646046ac1c3b362b4d612a3a238",
+    "rust-toolchain.toml": "0526a585f6941940428aad38e8c12017f480dfd1c57080e48d2055f8dda28fe9",
+    "clippy.toml": "c9855a46242ee6067f3ec62d8f6b759864e95ff20cbb175440bce47908394898",
+    "LICENSE": "4c59de56b4a005ac83e7bab5cf25563ffca71893d643581ca831ddbece93b187",
+    "crates/fasticut-ui/Cargo.toml": "c10c28a558ee32707e40ba2f2eb6550b467984c96e91678edb2d5587d1dc84ef"
+  },
+  "native_prerequisites": {
+    "libva": "1.24.0",
+    "libva-drm": "1.24.0",
+    "gbm": "26.2.4-arch3.1",
+    "libdrm": "2.4.134",
+    "alsa": "1.2.16.1",
+    "opus": "1.6.1",
+    "libavcodec": "63.1.102",
+    "libavutil": "61.1.102",
+    "clang": "23.1.1",
+    "devices_native": [
+      "/dev/dri/renderD128",
+      "/dev/udmabuf"
+    ]
+  },
+  "known_followup": "S03-fix: stale cros-codecs backend lib-test harness; 35 Rust errors, not a path/library defect; production builds pass"
+}

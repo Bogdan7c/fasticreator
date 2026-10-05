@@ -1,0 +1,1485 @@
+audio v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/audio)
+├── anyhow v1.0.104
+├── audio-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/audio-core)
+│   ├── anyhow v1.0.104
+│   └── thiserror v2.0.20
+│       └── thiserror-impl v2.0.20 (proc-macro)
+│           ├── proc-macro2 v1.0.107
+│           │   └── unicode-ident v1.0.24
+│           ├── quote v1.0.47
+│           │   └── proc-macro2 v1.0.107 (*)
+│           └── syn v3.0.5
+│               ├── proc-macro2 v1.0.107 (*)
+│               ├── quote v1.0.47 (*)
+│               └── unicode-ident v1.0.24
+├── cpal v0.15.3
+│   ├── alsa v0.9.1
+│   │   ├── alsa-sys v0.3.1
+│   │   │   └── libc v0.2.189
+│   │   │   [build-dependencies]
+│   │   │   └── pkg-config v0.3.34
+│   │   ├── bitflags v2.13.1
+│   │   ├── cfg-if v1.0.4
+│   │   └── libc v0.2.189
+│   ├── dasp_sample v0.11.0
+│   └── libc v0.2.189
+├── opus v0.3.1
+│   └── audiopus_sys v0.2.2
+│       [build-dependencies]
+│       ├── cmake v0.1.58
+│       │   └── cc v1.4.5
+│       │       ├── find-msvc-tools v0.1.12
+│       │       └── shlex v2.0.1
+│       ├── log v0.4.34
+│       └── pkg-config v0.3.34
+├── ringbuf v0.4.8
+│   └── crossbeam-utils v0.8.23
+├── symphonia v0.6.0
+│   ├── lazy_static v1.5.0
+│   ├── symphonia-bundle-flac v0.6.0
+│   │   ├── log v0.4.34
+│   │   ├── symphonia-common v0.6.0
+│   │   │   ├── log v0.4.34
+│   │   │   ├── symphonia-core v0.6.0
+│   │   │   │   ├── bitflags v2.13.1
+│   │   │   │   ├── bytemuck v1.25.2
+│   │   │   │   │   └── bytemuck_derive v1.12.0 (proc-macro)
+│   │   │   │   │       ├── proc-macro2 v1.0.107 (*)
+│   │   │   │   │       ├── quote v1.0.47 (*)
+│   │   │   │   │       └── syn v3.0.5 (*)
+│   │   │   │   ├── lazy_static v1.5.0
+│   │   │   │   ├── log v0.4.34
+│   │   │   │   ├── num-complex v0.4.6
+│   │   │   │   │   └── num-traits v0.2.19
+│   │   │   │   │       └── libm v0.2.16
+│   │   │   │   │       [build-dependencies]
+│   │   │   │   │       └── autocfg v1.5.1
+│   │   │   │   ├── rustfft v6.4.1
+│   │   │   │   │   ├── num-complex v0.4.6 (*)
+│   │   │   │   │   ├── num-integer v0.1.46
+│   │   │   │   │   │   └── num-traits v0.2.19 (*)
+│   │   │   │   │   ├── num-traits v0.2.19 (*)
+│   │   │   │   │   ├── primal-check v0.3.4
+│   │   │   │   │   │   └── num-integer v0.1.46 (*)
+│   │   │   │   │   ├── strength_reduce v0.2.4
+│   │   │   │   │   └── transpose v0.2.3
+│   │   │   │   │       ├── num-integer v0.1.46 (*)
+│   │   │   │   │       └── strength_reduce v0.2.4
+│   │   │   │   └── smallvec v1.16.0
+│   │   │   └── symphonia-metadata v0.6.0
+│   │   │       ├── lazy_static v1.5.0
+│   │   │       ├── log v0.4.34
+│   │   │       ├── regex-lite v0.1.9
+│   │   │       ├── smallvec v1.16.0
+│   │   │       └── symphonia-core v0.6.0 (*)
+│   │   ├── symphonia-core v0.6.0 (*)
+│   │   └── symphonia-metadata v0.6.0 (*)
+│   ├── symphonia-bundle-mp3 v0.6.0
+│   │   ├── lazy_static v1.5.0
+│   │   ├── log v0.4.34
+│   │   └── symphonia-core v0.6.0 (*)
+│   ├── symphonia-codec-aac v0.6.0 (/home/bogdan/projects/fasticut/crates/symphonia-codec-aac-patch)
+│   │   ├── lazy_static v1.5.0
+│   │   ├── log v0.4.34
+│   │   ├── symphonia-common v0.6.0 (*)
+│   │   └── symphonia-core v0.6.0 (*)
+│   ├── symphonia-codec-adpcm v0.6.0
+│   │   ├── log v0.4.34
+│   │   └── symphonia-core v0.6.0 (*)
+│   ├── symphonia-codec-alac v0.6.0
+│   │   ├── log v0.4.34
+│   │   ├── symphonia-common v0.6.0 (*)
+│   │   └── symphonia-core v0.6.0 (*)
+│   ├── symphonia-codec-pcm v0.6.0
+│   │   ├── log v0.4.34
+│   │   └── symphonia-core v0.6.0 (*)
+│   ├── symphonia-codec-vorbis v0.6.0
+│   │   ├── log v0.4.34
+│   │   ├── symphonia-common v0.6.0 (*)
+│   │   └── symphonia-core v0.6.0 (*)
+│   ├── symphonia-core v0.6.0 (*)
+│   ├── symphonia-format-caf v0.6.0 (/home/bogdan/projects/fasticut/crates/symphonia-format-caf-patch)
+│   │   ├── log v0.4.34
+│   │   ├── symphonia-common v0.6.0 (*)
+│   │   └── symphonia-core v0.6.0 (*)
+│   ├── symphonia-format-isomp4 v0.6.0 (/home/bogdan/projects/fasticut/crates/symphonia-format-isomp4-patch)
+│   │   ├── log v0.4.34
+│   │   ├── symphonia-common v0.6.0 (*)
+│   │   ├── symphonia-core v0.6.0 (*)
+│   │   └── symphonia-metadata v0.6.0 (*)
+│   ├── symphonia-format-mkv v0.6.0 (/home/bogdan/projects/fasticut/crates/symphonia-format-mkv-patch)
+│   │   ├── lazy_static v1.5.0
+│   │   ├── log v0.4.34
+│   │   ├── symphonia-common v0.6.0 (*)
+│   │   └── symphonia-core v0.6.0 (*)
+│   ├── symphonia-format-ogg v0.6.0
+│   │   ├── log v0.4.34
+│   │   ├── symphonia-common v0.6.0 (*)
+│   │   ├── symphonia-core v0.6.0 (*)
+│   │   └── symphonia-metadata v0.6.0 (*)
+│   ├── symphonia-format-riff v0.6.0
+│   │   ├── extended v0.1.0
+│   │   ├── log v0.4.34
+│   │   ├── symphonia-core v0.6.0 (*)
+│   │   └── symphonia-metadata v0.6.0 (*)
+│   └── symphonia-metadata v0.6.0 (*)
+├── thiserror v2.0.20 (*)
+└── tracing v0.1.44
+    ├── log v0.4.34
+    ├── pin-project-lite v0.2.17
+    ├── tracing-attributes v0.1.31 (proc-macro)
+    │   ├── proc-macro2 v1.0.107 (*)
+    │   ├── quote v1.0.47 (*)
+    │   └── syn v2.0.119
+    │       ├── proc-macro2 v1.0.107 (*)
+    │       ├── quote v1.0.47 (*)
+    │       └── unicode-ident v1.0.24
+    └── tracing-core v0.1.36
+        └── once_cell v1.21.4
+
+audio-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/audio-core) (*)
+
+capability-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/capability-core)
+├── codec-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/codec-core)
+│   ├── serde v1.0.229
+│   │   ├── serde_core v1.0.229
+│   │   └── serde_derive v1.0.229 (proc-macro)
+│   │       ├── proc-macro2 v1.0.107 (*)
+│   │       ├── quote v1.0.47 (*)
+│   │       └── syn v3.0.5 (*)
+│   ├── thiserror v2.0.20 (*)
+│   ├── video-frame-contract v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-frame-contract)
+│   │   └── serde v1.0.229 (*)
+│   └── vp9-parser v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/vp9-parser)
+│       └── thiserror v2.0.20 (*)
+│   [dev-dependencies]
+│   └── serde_json v1.0.151
+│       ├── itoa v1.0.18
+│       ├── memchr v2.8.3
+│       ├── serde_core v1.0.229
+│       └── zmij v1.0.23
+├── render-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/render-core)
+│   ├── codec-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/codec-core) (*)
+│   ├── serde v1.0.229 (*)
+│   └── video-frame-contract v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-frame-contract) (*)
+├── serde v1.0.229 (*)
+├── thiserror v2.0.20 (*)
+├── tracing v0.1.44 (*)
+└── video-frame-contract v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-frame-contract) (*)
+
+codec-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/codec-core) (*)
+
+demux-api v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/demux-api)
+├── anyhow v1.0.104
+├── bytes v1.12.1
+├── media-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/media-core)
+│   ├── anyhow v1.0.104
+│   ├── bytes v1.12.1
+│   ├── codec-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/codec-core) (*)
+│   ├── crossbeam-channel v0.5.16
+│   │   └── crossbeam-utils v0.8.23
+│   └── thiserror v2.0.20 (*)
+├── source-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/source-core)
+│   ├── bytes v1.12.1
+│   ├── cookie v0.18.1
+│   │   ├── percent-encoding v2.3.2
+│   │   └── time v0.3.55
+│   │       ├── deranged v0.5.8
+│   │       ├── num-conv v0.2.2
+│   │       ├── powerfmt v0.2.0
+│   │       ├── time-core v0.1.9
+│   │       └── time-macros v0.2.32 (proc-macro)
+│   │           ├── num-conv v0.2.2
+│   │           └── time-core v0.1.9
+│   │   [build-dependencies]
+│   │   └── version_check v0.9.5
+│   ├── fastiplayer-config v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/config)
+│   │   ├── etcetera v0.11.0
+│   │   │   └── cfg-if v1.0.4
+│   │   ├── serde v1.0.229 (*)
+│   │   ├── settings-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/settings-core)
+│   │   ├── settings-derive v0.1.0-alpha.1 (proc-macro) (/home/bogdan/projects/fasticut/crates/settings-derive)
+│   │   │   ├── proc-macro2 v1.0.107 (*)
+│   │   │   ├── quote v1.0.47 (*)
+│   │   │   ├── settings-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/settings-core)
+│   │   │   └── syn v2.0.119 (*)
+│   │   │   [dev-dependencies]
+│   │   │   └── trybuild v1.0.116
+│   │   │       ├── glob v0.3.3
+│   │   │       ├── serde v1.0.229 (*)
+│   │   │       ├── serde_derive v1.0.229 (proc-macro) (*)
+│   │   │       ├── serde_json v1.0.151 (*)
+│   │   │       ├── target-triple v1.0.0
+│   │   │       ├── termcolor v1.4.1
+│   │   │       └── toml v1.1.6+spec-1.1.0
+│   │   │           ├── serde_core v1.0.229
+│   │   │           ├── serde_spanned v1.1.1
+│   │   │           │   └── serde_core v1.0.229
+│   │   │           ├── toml_datetime v1.1.1+spec-1.1.0
+│   │   │           │   └── serde_core v1.0.229
+│   │   │           ├── toml_parser v1.1.3+spec-1.1.0
+│   │   │           │   └── winnow v1.0.4
+│   │   │           ├── toml_writer v1.1.2+spec-1.1.0
+│   │   │           └── winnow v1.0.4
+│   │   ├── thiserror v2.0.20 (*)
+│   │   ├── toml v0.9.12+spec-1.1.0
+│   │   │   ├── serde_core v1.0.229
+│   │   │   ├── serde_spanned v1.1.1 (*)
+│   │   │   ├── toml_datetime v0.7.5+spec-1.1.0
+│   │   │   │   └── serde_core v1.0.229
+│   │   │   ├── toml_parser v1.1.3+spec-1.1.0
+│   │   │   │   └── winnow v1.0.4
+│   │   │   ├── toml_writer v1.1.2+spec-1.1.0
+│   │   │   └── winnow v0.7.15
+│   │   └── tracing v0.1.44 (*)
+│   │   [dev-dependencies]
+│   │   └── tempfile v3.27.0
+│   │       ├── fastrand v2.5.0
+│   │       ├── getrandom v0.4.3
+│   │       │   ├── cfg-if v1.0.4
+│   │       │   └── libc v0.2.189
+│   │       ├── once_cell v1.21.4
+│   │       └── rustix v1.1.4
+│   │           ├── bitflags v2.13.1
+│   │           └── linux-raw-sys v0.12.1
+│   ├── percent-encoding v2.3.2
+│   ├── reqwest v0.12.28
+│   │   ├── base64 v0.22.1
+│   │   ├── bytes v1.12.1
+│   │   ├── cookie v0.18.1 (*)
+│   │   ├── cookie_store v0.22.1
+│   │   │   ├── cookie v0.18.1 (*)
+│   │   │   ├── document-features v0.2.12 (proc-macro)
+│   │   │   │   └── litrs v1.0.0
+│   │   │   ├── idna v1.1.0
+│   │   │   │   ├── idna_adapter v1.2.2
+│   │   │   │   │   ├── icu_normalizer v2.3.0
+│   │   │   │   │   │   ├── icu_collections v2.3.0
+│   │   │   │   │   │   │   ├── displaydoc v0.2.7 (proc-macro)
+│   │   │   │   │   │   │   │   ├── proc-macro2 v1.0.107 (*)
+│   │   │   │   │   │   │   │   ├── quote v1.0.47 (*)
+│   │   │   │   │   │   │   │   └── syn v3.0.5 (*)
+│   │   │   │   │   │   │   ├── potential_utf v0.1.6
+│   │   │   │   │   │   │   │   └── zerovec v0.11.8
+│   │   │   │   │   │   │   │       ├── yoke v0.8.3
+│   │   │   │   │   │   │   │       │   ├── stable_deref_trait v1.2.1
+│   │   │   │   │   │   │   │       │   ├── yoke-derive v0.8.2 (proc-macro)
+│   │   │   │   │   │   │   │       │   │   ├── proc-macro2 v1.0.107 (*)
+│   │   │   │   │   │   │   │       │   │   ├── quote v1.0.47 (*)
+│   │   │   │   │   │   │   │       │   │   ├── syn v2.0.119 (*)
+│   │   │   │   │   │   │   │       │   │   └── synstructure v0.13.2
+│   │   │   │   │   │   │   │       │   │       ├── proc-macro2 v1.0.107 (*)
+│   │   │   │   │   │   │   │       │   │       ├── quote v1.0.47 (*)
+│   │   │   │   │   │   │   │       │   │       └── syn v2.0.119 (*)
+│   │   │   │   │   │   │   │       │   └── zerofrom v0.1.8
+│   │   │   │   │   │   │   │       │       └── zerofrom-derive v0.1.7 (proc-macro)
+│   │   │   │   │   │   │   │       │           ├── proc-macro2 v1.0.107 (*)
+│   │   │   │   │   │   │   │       │           ├── quote v1.0.47 (*)
+│   │   │   │   │   │   │   │       │           ├── syn v2.0.119 (*)
+│   │   │   │   │   │   │   │       │           └── synstructure v0.13.2 (*)
+│   │   │   │   │   │   │   │       ├── zerofrom v0.1.8 (*)
+│   │   │   │   │   │   │   │       └── zerovec-derive v0.11.6 (proc-macro)
+│   │   │   │   │   │   │   │           ├── proc-macro2 v1.0.107 (*)
+│   │   │   │   │   │   │   │           ├── quote v1.0.47 (*)
+│   │   │   │   │   │   │   │           └── syn v3.0.5 (*)
+│   │   │   │   │   │   │   ├── utf8_iter v1.0.4
+│   │   │   │   │   │   │   ├── yoke v0.8.3 (*)
+│   │   │   │   │   │   │   ├── zerofrom v0.1.8 (*)
+│   │   │   │   │   │   │   └── zerovec v0.11.8 (*)
+│   │   │   │   │   │   ├── icu_normalizer_data v2.3.0
+│   │   │   │   │   │   ├── icu_provider v2.3.1
+│   │   │   │   │   │   │   ├── displaydoc v0.2.7 (proc-macro) (*)
+│   │   │   │   │   │   │   ├── icu_locale_core v2.3.0
+│   │   │   │   │   │   │   │   ├── displaydoc v0.2.7 (proc-macro) (*)
+│   │   │   │   │   │   │   │   ├── litemap v0.8.3
+│   │   │   │   │   │   │   │   ├── tinystr v0.8.4
+│   │   │   │   │   │   │   │   │   ├── displaydoc v0.2.7 (proc-macro) (*)
+│   │   │   │   │   │   │   │   │   └── zerovec v0.11.8 (*)
+│   │   │   │   │   │   │   │   ├── writeable v0.6.4
+│   │   │   │   │   │   │   │   └── zerovec v0.11.8 (*)
+│   │   │   │   │   │   │   ├── writeable v0.6.4
+│   │   │   │   │   │   │   ├── yoke v0.8.3 (*)
+│   │   │   │   │   │   │   ├── zerofrom v0.1.8 (*)
+│   │   │   │   │   │   │   ├── zerotrie v0.2.5
+│   │   │   │   │   │   │   │   ├── displaydoc v0.2.7 (proc-macro) (*)
+│   │   │   │   │   │   │   │   ├── yoke v0.8.3 (*)
+│   │   │   │   │   │   │   │   └── zerofrom v0.1.8 (*)
+│   │   │   │   │   │   │   └── zerovec v0.11.8 (*)
+│   │   │   │   │   │   ├── smallvec v1.16.0
+│   │   │   │   │   │   └── zerovec v0.11.8 (*)
+│   │   │   │   │   └── icu_properties v2.3.0
+│   │   │   │   │       ├── displaydoc v0.2.7 (proc-macro) (*)
+│   │   │   │   │       ├── icu_collections v2.3.0 (*)
+│   │   │   │   │       ├── icu_locale_core v2.3.0 (*)
+│   │   │   │   │       ├── icu_properties_data v2.3.0
+│   │   │   │   │       ├── icu_provider v2.3.1 (*)
+│   │   │   │   │       ├── zerotrie v0.2.5 (*)
+│   │   │   │   │       └── zerovec v0.11.8 (*)
+│   │   │   │   ├── smallvec v1.16.0
+│   │   │   │   └── utf8_iter v1.0.4
+│   │   │   ├── log v0.4.34
+│   │   │   ├── publicsuffix v2.3.0
+│   │   │   │   ├── idna v1.1.0 (*)
+│   │   │   │   └── psl-types v2.0.11
+│   │   │   ├── serde v1.0.229 (*)
+│   │   │   ├── serde_derive v1.0.229 (proc-macro) (*)
+│   │   │   ├── serde_json v1.0.151 (*)
+│   │   │   ├── time v0.3.55 (*)
+│   │   │   └── url v2.5.8
+│   │   │       ├── form_urlencoded v1.2.2
+│   │   │       │   └── percent-encoding v2.3.2
+│   │   │       ├── idna v1.1.0 (*)
+│   │   │       ├── percent-encoding v2.3.2
+│   │   │       ├── serde v1.0.229 (*)
+│   │   │       └── serde_derive v1.0.229 (proc-macro) (*)
+│   │   ├── futures-channel v0.3.34
+│   │   │   ├── futures-core v0.3.34
+│   │   │   └── futures-sink v0.3.34
+│   │   ├── futures-core v0.3.34
+│   │   ├── futures-util v0.3.34
+│   │   │   ├── futures-core v0.3.34
+│   │   │   ├── futures-io v0.3.34
+│   │   │   ├── futures-macro v0.3.34 (proc-macro)
+│   │   │   │   ├── proc-macro2 v1.0.107 (*)
+│   │   │   │   ├── quote v1.0.47 (*)
+│   │   │   │   └── syn v3.0.5 (*)
+│   │   │   ├── futures-sink v0.3.34
+│   │   │   ├── futures-task v0.3.34
+│   │   │   ├── memchr v2.8.3
+│   │   │   ├── pin-project-lite v0.2.17
+│   │   │   └── slab v0.4.12
+│   │   ├── http v1.5.0
+│   │   │   ├── bytes v1.12.1
+│   │   │   └── itoa v1.0.18
+│   │   ├── http-body v1.1.0
+│   │   │   ├── bytes v1.12.1
+│   │   │   └── http v1.5.0 (*)
+│   │   ├── http-body-util v0.1.4
+│   │   │   ├── bytes v1.12.1
+│   │   │   ├── futures-core v0.3.34
+│   │   │   ├── http v1.5.0 (*)
+│   │   │   ├── http-body v1.1.0 (*)
+│   │   │   └── pin-project-lite v0.2.17
+│   │   ├── hyper v1.11.0
+│   │   │   ├── atomic-waker v1.1.2
+│   │   │   ├── bytes v1.12.1
+│   │   │   ├── futures-channel v0.3.34 (*)
+│   │   │   ├── futures-core v0.3.34
+│   │   │   ├── http v1.5.0 (*)
+│   │   │   ├── http-body v1.1.0 (*)
+│   │   │   ├── httparse v1.10.1
+│   │   │   ├── itoa v1.0.18
+│   │   │   ├── pin-project-lite v0.2.17
+│   │   │   ├── smallvec v1.16.0
+│   │   │   ├── tokio v1.53.1
+│   │   │   │   ├── bytes v1.12.1
+│   │   │   │   ├── libc v0.2.189
+│   │   │   │   ├── mio v1.2.2
+│   │   │   │   │   └── libc v0.2.189
+│   │   │   │   ├── pin-project-lite v0.2.17
+│   │   │   │   ├── socket2 v0.6.5
+│   │   │   │   │   └── libc v0.2.189
+│   │   │   │   └── tokio-macros v2.7.0 (proc-macro)
+│   │   │   │       ├── proc-macro2 v1.0.107 (*)
+│   │   │   │       ├── quote v1.0.47 (*)
+│   │   │   │       └── syn v2.0.119 (*)
+│   │   │   └── want v0.3.1
+│   │   │       └── try-lock v0.2.5
+│   │   ├── hyper-rustls v0.27.9
+│   │   │   ├── http v1.5.0 (*)
+│   │   │   ├── hyper v1.11.0 (*)
+│   │   │   ├── hyper-util v0.1.20
+│   │   │   │   ├── base64 v0.22.1
+│   │   │   │   ├── bytes v1.12.1
+│   │   │   │   ├── futures-channel v0.3.34 (*)
+│   │   │   │   ├── futures-util v0.3.34 (*)
+│   │   │   │   ├── http v1.5.0 (*)
+│   │   │   │   ├── http-body v1.1.0 (*)
+│   │   │   │   ├── hyper v1.11.0 (*)
+│   │   │   │   ├── ipnet v2.12.1
+│   │   │   │   ├── libc v0.2.189
+│   │   │   │   ├── percent-encoding v2.3.2
+│   │   │   │   ├── pin-project-lite v0.2.17
+│   │   │   │   ├── socket2 v0.6.5 (*)
+│   │   │   │   ├── tokio v1.53.1 (*)
+│   │   │   │   ├── tower-service v0.3.3
+│   │   │   │   └── tracing v0.1.44 (*)
+│   │   │   ├── rustls v0.23.43
+│   │   │   │   ├── log v0.4.34
+│   │   │   │   ├── once_cell v1.21.4
+│   │   │   │   ├── ring v0.17.14
+│   │   │   │   │   ├── cfg-if v1.0.4
+│   │   │   │   │   ├── getrandom v0.2.17
+│   │   │   │   │   │   ├── cfg-if v1.0.4
+│   │   │   │   │   │   └── libc v0.2.189
+│   │   │   │   │   └── untrusted v0.9.0
+│   │   │   │   │   [build-dependencies]
+│   │   │   │   │   └── cc v1.4.5 (*)
+│   │   │   │   ├── rustls-pki-types v1.15.1
+│   │   │   │   │   └── zeroize v1.9.0
+│   │   │   │   ├── rustls-webpki v0.103.13
+│   │   │   │   │   ├── ring v0.17.14 (*)
+│   │   │   │   │   ├── rustls-pki-types v1.15.1 (*)
+│   │   │   │   │   └── untrusted v0.9.0
+│   │   │   │   ├── subtle v2.6.1
+│   │   │   │   └── zeroize v1.9.0
+│   │   │   ├── tokio v1.53.1 (*)
+│   │   │   ├── tokio-rustls v0.26.4
+│   │   │   │   ├── rustls v0.23.43 (*)
+│   │   │   │   └── tokio v1.53.1 (*)
+│   │   │   ├── tower-service v0.3.3
+│   │   │   └── webpki-roots v1.0.9
+│   │   │       └── rustls-pki-types v1.15.1 (*)
+│   │   ├── hyper-util v0.1.20 (*)
+│   │   ├── log v0.4.34
+│   │   ├── percent-encoding v2.3.2
+│   │   ├── pin-project-lite v0.2.17
+│   │   ├── rustls v0.23.43 (*)
+│   │   ├── rustls-pki-types v1.15.1 (*)
+│   │   ├── serde v1.0.229 (*)
+│   │   ├── serde_urlencoded v0.7.1
+│   │   │   ├── form_urlencoded v1.2.2 (*)
+│   │   │   ├── itoa v1.0.18
+│   │   │   ├── ryu v1.0.23
+│   │   │   └── serde v1.0.229 (*)
+│   │   ├── sync_wrapper v1.0.2
+│   │   │   └── futures-core v0.3.34
+│   │   ├── tokio v1.53.1 (*)
+│   │   ├── tokio-rustls v0.26.4 (*)
+│   │   ├── tower v0.5.3
+│   │   │   ├── futures-core v0.3.34
+│   │   │   ├── futures-util v0.3.34 (*)
+│   │   │   ├── pin-project-lite v0.2.17
+│   │   │   ├── sync_wrapper v1.0.2 (*)
+│   │   │   ├── tokio v1.53.1 (*)
+│   │   │   ├── tower-layer v0.3.3
+│   │   │   └── tower-service v0.3.3
+│   │   ├── tower-http v0.6.11
+│   │   │   ├── bitflags v2.13.1
+│   │   │   ├── bytes v1.12.1
+│   │   │   ├── futures-util v0.3.34 (*)
+│   │   │   ├── http v1.5.0 (*)
+│   │   │   ├── http-body v1.1.0 (*)
+│   │   │   ├── pin-project-lite v0.2.17
+│   │   │   ├── tower v0.5.3 (*)
+│   │   │   ├── tower-layer v0.3.3
+│   │   │   ├── tower-service v0.3.3
+│   │   │   └── url v2.5.8 (*)
+│   │   ├── tower-service v0.3.3
+│   │   ├── url v2.5.8 (*)
+│   │   └── webpki-roots v1.0.9 (*)
+│   ├── rustls v0.23.43 (*)
+│   ├── suppaftp v10.0.2
+│   │   ├── chrono v0.4.45
+│   │   │   ├── iana-time-zone v0.1.65
+│   │   │   └── num-traits v0.2.19 (*)
+│   │   ├── lazy-regex v3.6.1
+│   │   │   ├── lazy-regex-proc_macros v3.6.1 (proc-macro)
+│   │   │   │   ├── proc-macro2 v1.0.107 (*)
+│   │   │   │   ├── quote v1.0.47 (*)
+│   │   │   │   ├── regex v1.13.1
+│   │   │   │   │   ├── aho-corasick v1.1.5
+│   │   │   │   │   │   └── memchr v2.8.3
+│   │   │   │   │   ├── memchr v2.8.3
+│   │   │   │   │   ├── regex-automata v0.4.18
+│   │   │   │   │   │   ├── aho-corasick v1.1.5 (*)
+│   │   │   │   │   │   ├── memchr v2.8.3
+│   │   │   │   │   │   └── regex-syntax v0.8.11
+│   │   │   │   │   └── regex-syntax v0.8.11
+│   │   │   │   └── syn v2.0.119 (*)
+│   │   │   ├── once_cell v1.21.4
+│   │   │   └── regex v1.13.1 (*)
+│   │   ├── log v0.4.34
+│   │   ├── rustls v0.23.43 (*)
+│   │   └── thiserror v2.0.20 (*)
+│   ├── thiserror v2.0.20 (*)
+│   ├── time v0.3.55 (*)
+│   ├── tokio v1.53.1 (*)
+│   ├── tracing v0.1.44 (*)
+│   ├── url v2.5.8 (*)
+│   └── webpki-roots v1.0.9 (*)
+│   [dev-dependencies]
+│   ├── rcgen v0.13.2
+│   │   ├── pem v3.0.6
+│   │   │   └── base64 v0.22.1
+│   │   ├── ring v0.17.14 (*)
+│   │   ├── rustls-pki-types v1.15.1 (*)
+│   │   ├── time v0.3.55 (*)
+│   │   └── yasna v0.5.2
+│   │       └── time v0.3.55 (*)
+│   └── tempfile v3.27.0 (*)
+├── thiserror v2.0.20 (*)
+└── tracing v0.1.44 (*)
+
+fasticut v0.1.0 (/home/bogdan/projects/fasticut)
+├── eframe v0.36.2
+│   ├── ahash v0.8.12
+│   │   ├── cfg-if v1.0.4
+│   │   ├── getrandom v0.3.4
+│   │   │   ├── cfg-if v1.0.4
+│   │   │   └── libc v0.2.189
+│   │   ├── once_cell v1.21.4
+│   │   └── zerocopy v0.8.57
+│   │       └── zerocopy-derive v0.8.57 (proc-macro)
+│   │           ├── proc-macro2 v1.0.107 (*)
+│   │           ├── quote v1.0.47 (*)
+│   │           └── syn v2.0.119 (*)
+│   │   [build-dependencies]
+│   │   └── version_check v0.9.5
+│   ├── document-features v0.2.12 (proc-macro) (*)
+│   ├── egui v0.36.2
+│   │   ├── accesskit v0.24.1
+│   │   │   └── uuid v1.26.0
+│   │   │       └── serde_core v1.0.229
+│   │   ├── ahash v0.8.12 (*)
+│   │   ├── bitflags v2.13.1
+│   │   ├── emath v0.36.2
+│   │   │   └── bytemuck v1.25.2 (*)
+│   │   ├── epaint v0.36.2
+│   │   │   ├── ahash v0.8.12 (*)
+│   │   │   ├── bytemuck v1.25.2 (*)
+│   │   │   ├── ecolor v0.36.2
+│   │   │   │   ├── bytemuck v1.25.2 (*)
+│   │   │   │   └── emath v0.36.2 (*)
+│   │   │   ├── emath v0.36.2 (*)
+│   │   │   ├── epaint_default_fonts v0.36.2
+│   │   │   ├── font-types v0.12.5
+│   │   │   │   └── bytemuck v1.25.2 (*)
+│   │   │   ├── harfrust v0.12.0
+│   │   │   │   ├── bitflags v2.13.1
+│   │   │   │   ├── bytemuck v1.25.2 (*)
+│   │   │   │   ├── read-fonts v0.41.0
+│   │   │   │   │   ├── bytemuck v1.25.2 (*)
+│   │   │   │   │   ├── font-types v0.12.5 (*)
+│   │   │   │   │   └── once_cell v1.21.4
+│   │   │   │   └── smallvec v1.16.0
+│   │   │   ├── log v0.4.34
+│   │   │   ├── nohash-hasher v0.2.0
+│   │   │   ├── parking_lot v0.12.5
+│   │   │   │   ├── lock_api v0.4.14
+│   │   │   │   │   └── scopeguard v1.2.0
+│   │   │   │   └── parking_lot_core v0.9.12
+│   │   │   │       ├── cfg-if v1.0.4
+│   │   │   │       ├── libc v0.2.189
+│   │   │   │       └── smallvec v1.16.0
+│   │   │   ├── profiling v1.0.18
+│   │   │   ├── self_cell v1.3.0
+│   │   │   ├── skrifa v0.44.0
+│   │   │   │   ├── bytemuck v1.25.2 (*)
+│   │   │   │   └── read-fonts v0.41.0 (*)
+│   │   │   ├── smallvec v1.16.0
+│   │   │   ├── unicode-general-category v1.1.0
+│   │   │   ├── unicode-segmentation v1.13.3
+│   │   │   └── vello_cpu v0.1.0
+│   │   │       ├── bytemuck v1.25.2 (*)
+│   │   │       ├── hashbrown v0.17.1
+│   │   │       │   └── foldhash v0.2.0
+│   │   │       └── vello_common v0.1.0
+│   │   │           ├── bytemuck v1.25.2 (*)
+│   │   │           ├── fearless_simd v0.4.1
+│   │   │           ├── guillotiere v0.7.0
+│   │   │           │   └── euclid v0.22.14
+│   │   │           │       └── num-traits v0.2.19 (*)
+│   │   │           ├── log v0.4.34
+│   │   │           ├── peniko v0.6.1
+│   │   │           │   ├── bytemuck v1.25.2 (*)
+│   │   │           │   ├── color v0.3.3
+│   │   │           │   │   └── bytemuck v1.25.2 (*)
+│   │   │           │   ├── kurbo v0.13.1
+│   │   │           │   │   ├── arrayvec v0.7.8
+│   │   │           │   │   ├── polycool v0.4.0
+│   │   │           │   │   │   └── arrayvec v0.7.8
+│   │   │           │   │   └── smallvec v1.16.0
+│   │   │           │   ├── linebender_resource_handle v0.1.1
+│   │   │           │   └── smallvec v1.16.0
+│   │   │           ├── smallvec v1.16.0
+│   │   │           └── thiserror v2.0.20 (*)
+│   │   ├── itertools v0.15.0
+│   │   │   └── either v1.18.0
+│   │   ├── log v0.4.34
+│   │   ├── nohash-hasher v0.2.0
+│   │   ├── profiling v1.0.18
+│   │   ├── smallvec v1.16.0
+│   │   └── unicode-segmentation v1.13.3
+│   ├── egui-wgpu v0.36.2
+│   │   ├── ahash v0.8.12 (*)
+│   │   ├── bytemuck v1.25.2 (*)
+│   │   ├── document-features v0.2.12 (proc-macro) (*)
+│   │   ├── egui v0.36.2 (*)
+│   │   ├── epaint v0.36.2 (*)
+│   │   ├── log v0.4.34
+│   │   ├── profiling v1.0.18
+│   │   ├── thiserror v2.0.20 (*)
+│   │   ├── type-map v0.5.1
+│   │   │   └── rustc-hash v2.1.3
+│   │   ├── web-time v1.1.0
+│   │   ├── wgpu v30.0.1
+│   │   │   ├── arrayvec v0.7.8
+│   │   │   ├── bitflags v2.13.1
+│   │   │   ├── bytemuck v1.25.2 (*)
+│   │   │   ├── cfg-if v1.0.4
+│   │   │   ├── document-features v0.2.12 (proc-macro) (*)
+│   │   │   ├── hashbrown v0.17.1 (*)
+│   │   │   ├── log v0.4.34
+│   │   │   ├── parking_lot v0.12.5 (*)
+│   │   │   ├── profiling v1.0.18
+│   │   │   ├── raw-window-handle v0.6.2
+│   │   │   ├── smallvec v1.16.0
+│   │   │   ├── static_assertions v1.1.0
+│   │   │   ├── wgpu-core v30.0.1
+│   │   │   │   ├── arrayvec v0.7.8
+│   │   │   │   ├── bit-set v0.10.0
+│   │   │   │   │   └── bit-vec v0.9.1
+│   │   │   │   ├── bit-vec v0.9.1
+│   │   │   │   ├── bitflags v2.13.1
+│   │   │   │   ├── bytemuck v1.25.2 (*)
+│   │   │   │   ├── document-features v0.2.12 (proc-macro) (*)
+│   │   │   │   ├── hashbrown v0.17.1 (*)
+│   │   │   │   ├── indexmap v2.14.2
+│   │   │   │   │   ├── equivalent v1.0.2
+│   │   │   │   │   └── hashbrown v0.17.1 (*)
+│   │   │   │   ├── log v0.4.34
+│   │   │   │   ├── naga v30.0.1
+│   │   │   │   │   ├── arrayvec v0.7.8
+│   │   │   │   │   ├── bit-set v0.10.0 (*)
+│   │   │   │   │   ├── bitflags v2.13.1
+│   │   │   │   │   ├── cfg-if v1.0.4
+│   │   │   │   │   ├── codespan-reporting v0.13.1
+│   │   │   │   │   │   └── unicode-width v0.2.2
+│   │   │   │   │   ├── half v2.7.1
+│   │   │   │   │   │   ├── cfg-if v1.0.4
+│   │   │   │   │   │   ├── num-traits v0.2.19 (*)
+│   │   │   │   │   │   └── zerocopy v0.8.57 (*)
+│   │   │   │   │   ├── hashbrown v0.17.1 (*)
+│   │   │   │   │   ├── indexmap v2.14.2 (*)
+│   │   │   │   │   ├── libm v0.2.16
+│   │   │   │   │   ├── log v0.4.34
+│   │   │   │   │   ├── naga-types v30.0.1
+│   │   │   │   │   │   ├── hashbrown v0.17.1 (*)
+│   │   │   │   │   │   ├── indexmap v2.14.2 (*)
+│   │   │   │   │   │   ├── rustc-hash v1.1.0
+│   │   │   │   │   │   └── thiserror v2.0.20 (*)
+│   │   │   │   │   ├── num-traits v0.2.19 (*)
+│   │   │   │   │   ├── once_cell v1.21.4
+│   │   │   │   │   ├── rustc-hash v1.1.0
+│   │   │   │   │   ├── spirv v0.4.0+sdk-1.4.341.0
+│   │   │   │   │   │   └── bitflags v2.13.1
+│   │   │   │   │   ├── thiserror v2.0.20 (*)
+│   │   │   │   │   └── unicode-ident v1.0.24
+│   │   │   │   │   [build-dependencies]
+│   │   │   │   │   └── cfg_aliases v0.2.2
+│   │   │   │   ├── naga-types v30.0.1 (*)
+│   │   │   │   ├── once_cell v1.21.4
+│   │   │   │   ├── parking_lot v0.12.5 (*)
+│   │   │   │   ├── profiling v1.0.18
+│   │   │   │   ├── raw-window-handle v0.6.2
+│   │   │   │   ├── rustc-hash v1.1.0
+│   │   │   │   ├── smallvec v1.16.0
+│   │   │   │   ├── thiserror v2.0.20 (*)
+│   │   │   │   ├── wgpu-core-deps-windows-linux-android v30.0.1
+│   │   │   │   │   └── wgpu-hal v30.0.1
+│   │   │   │   │       ├── arrayvec v0.7.8
+│   │   │   │   │       ├── ash v0.38.0+1.3.281
+│   │   │   │   │       │   └── libloading v0.8.9
+│   │   │   │   │       │       └── cfg-if v1.0.4
+│   │   │   │   │       ├── bitflags v2.13.1
+│   │   │   │   │       ├── bytemuck v1.25.2 (*)
+│   │   │   │   │       ├── cfg-if v1.0.4
+│   │   │   │   │       ├── glow v0.17.0
+│   │   │   │   │       ├── gpu-allocator v0.28.0
+│   │   │   │   │       │   ├── ash v0.38.0+1.3.281 (*)
+│   │   │   │   │       │   ├── hashbrown v0.16.1
+│   │   │   │   │       │   │   ├── allocator-api2 v0.2.21
+│   │   │   │   │       │   │   ├── equivalent v1.0.2
+│   │   │   │   │       │   │   └── foldhash v0.2.0
+│   │   │   │   │       │   ├── log v0.4.34
+│   │   │   │   │       │   ├── presser v0.3.1
+│   │   │   │   │       │   └── thiserror v2.0.20 (*)
+│   │   │   │   │       ├── hashbrown v0.17.1 (*)
+│   │   │   │   │       ├── khronos-egl v6.0.0
+│   │   │   │   │       │   ├── libc v0.2.189
+│   │   │   │   │       │   └── libloading v0.8.9 (*)
+│   │   │   │   │       ├── libc v0.2.189
+│   │   │   │   │       ├── libloading v0.8.9 (*)
+│   │   │   │   │       ├── log v0.4.34
+│   │   │   │   │       ├── naga v30.0.1 (*)
+│   │   │   │   │       ├── naga-types v30.0.1 (*)
+│   │   │   │   │       ├── ordered-float v5.5.0
+│   │   │   │   │       │   └── num-traits v0.2.19 (*)
+│   │   │   │   │       ├── parking_lot v0.12.5 (*)
+│   │   │   │   │       ├── profiling v1.0.18
+│   │   │   │   │       ├── raw-window-handle v0.6.2
+│   │   │   │   │       ├── renderdoc-sys v1.1.0
+│   │   │   │   │       ├── smallvec v1.16.0
+│   │   │   │   │       ├── static_assertions v1.1.0
+│   │   │   │   │       ├── thiserror v2.0.20 (*)
+│   │   │   │   │       ├── wayland-sys v0.31.11
+│   │   │   │   │       │   ├── dlib v0.5.3
+│   │   │   │   │       │   │   └── libloading v0.8.9 (*)
+│   │   │   │   │       │   ├── libc v0.2.189
+│   │   │   │   │       │   ├── log v0.4.34
+│   │   │   │   │       │   ├── memoffset v0.9.1
+│   │   │   │   │       │   │   [build-dependencies]
+│   │   │   │   │       │   │   └── autocfg v1.5.1
+│   │   │   │   │       │   └── once_cell v1.21.4
+│   │   │   │   │       │   [build-dependencies]
+│   │   │   │   │       │   └── pkg-config v0.3.34
+│   │   │   │   │       ├── wgpu-naga-bridge v30.0.1
+│   │   │   │   │       │   ├── naga v30.0.1 (*)
+│   │   │   │   │       │   └── wgpu-types v30.0.1
+│   │   │   │   │       │       ├── bitflags v2.13.1
+│   │   │   │   │       │       ├── bytemuck v1.25.2 (*)
+│   │   │   │   │       │       ├── log v0.4.34
+│   │   │   │   │       │       ├── naga-types v30.0.1 (*)
+│   │   │   │   │       │       ├── raw-window-handle v0.6.2
+│   │   │   │   │       │       └── static_assertions v1.1.0
+│   │   │   │   │       └── wgpu-types v30.0.1 (*)
+│   │   │   │   │       [build-dependencies]
+│   │   │   │   │       └── cfg_aliases v0.2.2
+│   │   │   │   ├── wgpu-hal v30.0.1 (*)
+│   │   │   │   ├── wgpu-naga-bridge v30.0.1 (*)
+│   │   │   │   └── wgpu-types v30.0.1 (*)
+│   │   │   │   [build-dependencies]
+│   │   │   │   └── cfg_aliases v0.2.2
+│   │   │   ├── wgpu-hal v30.0.1 (*)
+│   │   │   └── wgpu-types v30.0.1 (*)
+│   │   │   [build-dependencies]
+│   │   │   └── cfg_aliases v0.2.2
+│   │   └── winit v0.30.13
+│   │       ├── ahash v0.8.12 (*)
+│   │       ├── bitflags v2.13.1
+│   │       ├── bytemuck v1.25.2 (*)
+│   │       ├── calloop v0.13.0
+│   │       │   ├── bitflags v2.13.1
+│   │       │   ├── log v0.4.34
+│   │       │   ├── polling v3.11.0
+│   │       │   │   ├── cfg-if v1.0.4
+│   │       │   │   └── rustix v1.1.4 (*)
+│   │       │   ├── rustix v0.38.44
+│   │       │   │   ├── bitflags v2.13.1
+│   │       │   │   └── linux-raw-sys v0.4.15
+│   │       │   ├── slab v0.4.12
+│   │       │   └── thiserror v1.0.69
+│   │       │       └── thiserror-impl v1.0.69 (proc-macro)
+│   │       │           ├── proc-macro2 v1.0.107 (*)
+│   │       │           ├── quote v1.0.47 (*)
+│   │       │           └── syn v2.0.119 (*)
+│   │       ├── cursor-icon v1.2.0
+│   │       ├── dpi v0.1.2
+│   │       ├── libc v0.2.189
+│   │       ├── memmap2 v0.9.11
+│   │       │   └── libc v0.2.189
+│   │       ├── percent-encoding v2.3.2
+│   │       ├── raw-window-handle v0.6.2
+│   │       ├── rustix v0.38.44 (*)
+│   │       ├── sctk-adwaita v0.10.1
+│   │       │   ├── ab_glyph v0.2.32
+│   │       │   │   ├── ab_glyph_rasterizer v0.1.10
+│   │       │   │   └── owned_ttf_parser v0.25.1
+│   │       │   │       └── ttf-parser v0.25.1
+│   │       │   ├── log v0.4.34
+│   │       │   ├── memmap2 v0.9.11 (*)
+│   │       │   ├── smithay-client-toolkit v0.19.2
+│   │       │   │   ├── bitflags v2.13.1
+│   │       │   │   ├── calloop v0.13.0 (*)
+│   │       │   │   ├── calloop-wayland-source v0.3.0
+│   │       │   │   │   ├── calloop v0.13.0 (*)
+│   │       │   │   │   ├── rustix v0.38.44 (*)
+│   │       │   │   │   ├── wayland-backend v0.3.17
+│   │       │   │   │   │   ├── downcast-rs v1.2.1
+│   │       │   │   │   │   ├── rustix v1.1.4 (*)
+│   │       │   │   │   │   ├── scoped-tls v1.0.1
+│   │       │   │   │   │   ├── smallvec v1.16.0
+│   │       │   │   │   │   └── wayland-sys v0.31.11 (*)
+│   │       │   │   │   │   [build-dependencies]
+│   │       │   │   │   │   └── cc v1.4.5 (*)
+│   │       │   │   │   └── wayland-client v0.31.15
+│   │       │   │   │       ├── bitflags v2.13.1
+│   │       │   │   │       ├── rustix v1.1.4 (*)
+│   │       │   │   │       ├── wayland-backend v0.3.17 (*)
+│   │       │   │   │       └── wayland-scanner v0.31.10 (proc-macro) (/home/bogdan/projects/fasticut/crates/wayland-scanner-patch)
+│   │       │   │   │           ├── proc-macro2 v1.0.107 (*)
+│   │       │   │   │           ├── quick-xml v0.41.0
+│   │       │   │   │           │   └── memchr v2.8.3
+│   │       │   │   │           └── quote v1.0.47 (*)
+│   │       │   │   ├── cursor-icon v1.2.0
+│   │       │   │   ├── libc v0.2.189
+│   │       │   │   ├── log v0.4.34
+│   │       │   │   ├── memmap2 v0.9.11 (*)
+│   │       │   │   ├── rustix v0.38.44 (*)
+│   │       │   │   ├── thiserror v1.0.69 (*)
+│   │       │   │   ├── wayland-backend v0.3.17 (*)
+│   │       │   │   ├── wayland-client v0.31.15 (*)
+│   │       │   │   ├── wayland-csd-frame v0.3.0
+│   │       │   │   │   ├── bitflags v2.13.1
+│   │       │   │   │   ├── cursor-icon v1.2.0
+│   │       │   │   │   └── wayland-backend v0.3.17 (*)
+│   │       │   │   ├── wayland-cursor v0.31.14
+│   │       │   │   │   ├── rustix v1.1.4 (*)
+│   │       │   │   │   ├── wayland-client v0.31.15 (*)
+│   │       │   │   │   └── xcursor v0.3.11
+│   │       │   │   ├── wayland-protocols v0.32.13
+│   │       │   │   │   ├── bitflags v2.13.1
+│   │       │   │   │   ├── wayland-backend v0.3.17 (*)
+│   │       │   │   │   ├── wayland-client v0.31.15 (*)
+│   │       │   │   │   └── wayland-scanner v0.31.10 (proc-macro) (/home/bogdan/projects/fasticut/crates/wayland-scanner-patch) (*)
+│   │       │   │   ├── wayland-protocols-wlr v0.3.12
+│   │       │   │   │   ├── bitflags v2.13.1
+│   │       │   │   │   ├── wayland-backend v0.3.17 (*)
+│   │       │   │   │   ├── wayland-client v0.31.15 (*)
+│   │       │   │   │   ├── wayland-protocols v0.32.13 (*)
+│   │       │   │   │   └── wayland-scanner v0.31.10 (proc-macro) (/home/bogdan/projects/fasticut/crates/wayland-scanner-patch) (*)
+│   │       │   │   ├── wayland-scanner v0.31.10 (proc-macro) (/home/bogdan/projects/fasticut/crates/wayland-scanner-patch) (*)
+│   │       │   │   └── xkeysym v0.2.1
+│   │       │   └── tiny-skia v0.11.4
+│   │       │       ├── arrayref v0.3.9
+│   │       │       ├── arrayvec v0.7.8
+│   │       │       ├── bytemuck v1.25.2 (*)
+│   │       │       ├── cfg-if v1.0.4
+│   │       │       ├── log v0.4.34
+│   │       │       └── tiny-skia-path v0.11.4
+│   │       │           ├── arrayref v0.3.9
+│   │       │           ├── bytemuck v1.25.2 (*)
+│   │       │           └── strict-num v0.1.1
+│   │       ├── smithay-client-toolkit v0.19.2 (*)
+│   │       ├── smol_str v0.2.2
+│   │       ├── tracing v0.1.44 (*)
+│   │       ├── wayland-backend v0.3.17 (*)
+│   │       ├── wayland-client v0.31.15 (*)
+│   │       ├── wayland-protocols v0.32.13 (*)
+│   │       ├── wayland-protocols-plasma v0.3.12
+│   │       │   ├── bitflags v2.13.1
+│   │       │   ├── wayland-backend v0.3.17 (*)
+│   │       │   ├── wayland-client v0.31.15 (*)
+│   │       │   ├── wayland-protocols v0.32.13 (*)
+│   │       │   └── wayland-scanner v0.31.10 (proc-macro) (/home/bogdan/projects/fasticut/crates/wayland-scanner-patch) (*)
+│   │       ├── x11-dl v2.21.0
+│   │       │   ├── libc v0.2.189
+│   │       │   └── once_cell v1.21.4
+│   │       │   [build-dependencies]
+│   │       │   └── pkg-config v0.3.34
+│   │       ├── x11rb v0.13.2
+│   │       │   ├── as-raw-xcb-connection v1.0.1
+│   │       │   ├── gethostname v1.1.0
+│   │       │   │   └── rustix v1.1.4 (*)
+│   │       │   ├── libc v0.2.189
+│   │       │   ├── libloading v0.8.9 (*)
+│   │       │   ├── once_cell v1.21.4
+│   │       │   ├── rustix v1.1.4 (*)
+│   │       │   └── x11rb-protocol v0.13.2
+│   │       └── xkbcommon-dl v0.4.2
+│   │           ├── bitflags v2.13.1
+│   │           ├── dlib v0.5.3 (*)
+│   │           ├── log v0.4.34
+│   │           ├── once_cell v1.21.4
+│   │           └── xkeysym v0.2.1
+│   │       [build-dependencies]
+│   │       └── cfg_aliases v0.2.2
+│   ├── egui-winit v0.36.2
+│   │   ├── accesskit_winit v0.32.2
+│   │   │   ├── accesskit v0.24.1 (*)
+│   │   │   ├── accesskit_unix v0.21.1
+│   │   │   │   ├── accesskit v0.24.1 (*)
+│   │   │   │   ├── accesskit_atspi_common v0.18.1
+│   │   │   │   │   ├── accesskit v0.24.1 (*)
+│   │   │   │   │   ├── accesskit_consumer v0.36.0
+│   │   │   │   │   │   ├── accesskit v0.24.1 (*)
+│   │   │   │   │   │   └── hashbrown v0.16.1 (*)
+│   │   │   │   │   ├── atspi-common v0.13.0
+│   │   │   │   │   │   ├── enumflags2 v0.7.12
+│   │   │   │   │   │   │   ├── enumflags2_derive v0.7.12 (proc-macro)
+│   │   │   │   │   │   │   │   ├── proc-macro2 v1.0.107 (*)
+│   │   │   │   │   │   │   │   ├── quote v1.0.47 (*)
+│   │   │   │   │   │   │   │   └── syn v2.0.119 (*)
+│   │   │   │   │   │   │   └── serde v1.0.229 (*)
+│   │   │   │   │   │   ├── serde v1.0.229 (*)
+│   │   │   │   │   │   ├── static_assertions v1.1.0
+│   │   │   │   │   │   ├── zbus v5.19.0
+│   │   │   │   │   │   │   ├── async-broadcast v0.7.2
+│   │   │   │   │   │   │   │   ├── event-listener v5.4.2
+│   │   │   │   │   │   │   │   │   ├── parking v2.2.1
+│   │   │   │   │   │   │   │   │   └── pin-project-lite v0.2.17
+│   │   │   │   │   │   │   │   ├── event-listener-strategy v0.5.4
+│   │   │   │   │   │   │   │   │   ├── event-listener v5.4.2 (*)
+│   │   │   │   │   │   │   │   │   └── pin-project-lite v0.2.17
+│   │   │   │   │   │   │   │   ├── futures-core v0.3.34
+│   │   │   │   │   │   │   │   └── pin-project-lite v0.2.17
+│   │   │   │   │   │   │   ├── async-executor v1.14.0
+│   │   │   │   │   │   │   │   ├── async-task v4.7.1
+│   │   │   │   │   │   │   │   ├── concurrent-queue v2.5.0
+│   │   │   │   │   │   │   │   │   └── crossbeam-utils v0.8.23
+│   │   │   │   │   │   │   │   ├── fastrand v2.5.0
+│   │   │   │   │   │   │   │   ├── futures-lite v2.6.1
+│   │   │   │   │   │   │   │   │   ├── fastrand v2.5.0
+│   │   │   │   │   │   │   │   │   ├── futures-core v0.3.34
+│   │   │   │   │   │   │   │   │   ├── futures-io v0.3.34
+│   │   │   │   │   │   │   │   │   ├── parking v2.2.1
+│   │   │   │   │   │   │   │   │   └── pin-project-lite v0.2.17
+│   │   │   │   │   │   │   │   ├── pin-project-lite v0.2.17
+│   │   │   │   │   │   │   │   └── slab v0.4.12
+│   │   │   │   │   │   │   ├── async-io v2.6.0
+│   │   │   │   │   │   │   │   ├── cfg-if v1.0.4
+│   │   │   │   │   │   │   │   ├── concurrent-queue v2.5.0 (*)
+│   │   │   │   │   │   │   │   ├── futures-io v0.3.34
+│   │   │   │   │   │   │   │   ├── futures-lite v2.6.1 (*)
+│   │   │   │   │   │   │   │   ├── parking v2.2.1
+│   │   │   │   │   │   │   │   ├── polling v3.11.0 (*)
+│   │   │   │   │   │   │   │   ├── rustix v1.1.4 (*)
+│   │   │   │   │   │   │   │   └── slab v0.4.12
+│   │   │   │   │   │   │   │   [build-dependencies]
+│   │   │   │   │   │   │   │   └── autocfg v1.5.1
+│   │   │   │   │   │   │   ├── async-lock v3.4.2
+│   │   │   │   │   │   │   │   ├── event-listener v5.4.2 (*)
+│   │   │   │   │   │   │   │   ├── event-listener-strategy v0.5.4 (*)
+│   │   │   │   │   │   │   │   └── pin-project-lite v0.2.17
+│   │   │   │   │   │   │   ├── async-process v2.5.0
+│   │   │   │   │   │   │   │   ├── async-channel v2.5.0
+│   │   │   │   │   │   │   │   │   ├── concurrent-queue v2.5.0 (*)
+│   │   │   │   │   │   │   │   │   ├── event-listener-strategy v0.5.4 (*)
+│   │   │   │   │   │   │   │   │   ├── futures-core v0.3.34
+│   │   │   │   │   │   │   │   │   └── pin-project-lite v0.2.17
+│   │   │   │   │   │   │   │   ├── async-io v2.6.0 (*)
+│   │   │   │   │   │   │   │   ├── async-lock v3.4.2 (*)
+│   │   │   │   │   │   │   │   ├── async-signal v0.2.14
+│   │   │   │   │   │   │   │   │   ├── async-io v2.6.0 (*)
+│   │   │   │   │   │   │   │   │   ├── cfg-if v1.0.4
+│   │   │   │   │   │   │   │   │   ├── futures-core v0.3.34
+│   │   │   │   │   │   │   │   │   ├── futures-io v0.3.34
+│   │   │   │   │   │   │   │   │   ├── rustix v1.1.4 (*)
+│   │   │   │   │   │   │   │   │   └── signal-hook-registry v1.4.8
+│   │   │   │   │   │   │   │   │       ├── errno v0.3.14
+│   │   │   │   │   │   │   │   │       │   └── libc v0.2.189
+│   │   │   │   │   │   │   │   │       └── libc v0.2.189
+│   │   │   │   │   │   │   │   ├── async-task v4.7.1
+│   │   │   │   │   │   │   │   ├── cfg-if v1.0.4
+│   │   │   │   │   │   │   │   ├── event-listener v5.4.2 (*)
+│   │   │   │   │   │   │   │   ├── futures-lite v2.6.1 (*)
+│   │   │   │   │   │   │   │   └── rustix v1.1.4 (*)
+│   │   │   │   │   │   │   ├── async-recursion v1.1.1 (proc-macro)
+│   │   │   │   │   │   │   │   ├── proc-macro2 v1.0.107 (*)
+│   │   │   │   │   │   │   │   ├── quote v1.0.47 (*)
+│   │   │   │   │   │   │   │   └── syn v2.0.119 (*)
+│   │   │   │   │   │   │   ├── async-task v4.7.1
+│   │   │   │   │   │   │   ├── async-trait v0.1.92 (proc-macro)
+│   │   │   │   │   │   │   │   ├── proc-macro2 v1.0.107 (*)
+│   │   │   │   │   │   │   │   ├── quote v1.0.47 (*)
+│   │   │   │   │   │   │   │   └── syn v3.0.5 (*)
+│   │   │   │   │   │   │   ├── blocking v1.7.0
+│   │   │   │   │   │   │   │   ├── async-channel v2.5.0 (*)
+│   │   │   │   │   │   │   │   ├── async-task v4.7.1
+│   │   │   │   │   │   │   │   ├── futures-io v0.3.34
+│   │   │   │   │   │   │   │   ├── futures-lite v2.6.1 (*)
+│   │   │   │   │   │   │   │   └── piper v0.2.5
+│   │   │   │   │   │   │   │       ├── atomic-waker v1.1.2
+│   │   │   │   │   │   │   │       ├── fastrand v2.5.0
+│   │   │   │   │   │   │   │       └── futures-io v0.3.34
+│   │   │   │   │   │   │   ├── enumflags2 v0.7.12 (*)
+│   │   │   │   │   │   │   ├── event-listener v5.4.2 (*)
+│   │   │   │   │   │   │   ├── futures-core v0.3.34
+│   │   │   │   │   │   │   ├── futures-lite v2.6.1 (*)
+│   │   │   │   │   │   │   ├── hex v0.4.3
+│   │   │   │   │   │   │   ├── libc v0.2.189
+│   │   │   │   │   │   │   ├── ordered-stream v0.2.0
+│   │   │   │   │   │   │   │   ├── futures-core v0.3.34
+│   │   │   │   │   │   │   │   └── pin-project-lite v0.2.17
+│   │   │   │   │   │   │   ├── rustix v1.1.4 (*)
+│   │   │   │   │   │   │   ├── serde v1.0.229 (*)
+│   │   │   │   │   │   │   ├── serde_repr v0.1.21 (proc-macro)
+│   │   │   │   │   │   │   │   ├── proc-macro2 v1.0.107 (*)
+│   │   │   │   │   │   │   │   ├── quote v1.0.47 (*)
+│   │   │   │   │   │   │   │   └── syn v3.0.5 (*)
+│   │   │   │   │   │   │   ├── tracing v0.1.44 (*)
+│   │   │   │   │   │   │   ├── uuid v1.26.0 (*)
+│   │   │   │   │   │   │   ├── winnow v1.0.4
+│   │   │   │   │   │   │   ├── zbus_macros v5.19.0 (proc-macro)
+│   │   │   │   │   │   │   │   ├── proc-macro-crate v3.5.0
+│   │   │   │   │   │   │   │   │   └── toml_edit v0.25.13+spec-1.1.0
+│   │   │   │   │   │   │   │   │       ├── indexmap v2.14.2
+│   │   │   │   │   │   │   │   │       │   ├── equivalent v1.0.2
+│   │   │   │   │   │   │   │   │       │   └── hashbrown v0.17.1
+│   │   │   │   │   │   │   │   │       ├── toml_datetime v1.1.1+spec-1.1.0 (*)
+│   │   │   │   │   │   │   │   │       ├── toml_parser v1.1.3+spec-1.1.0 (*)
+│   │   │   │   │   │   │   │   │       └── winnow v1.0.4
+│   │   │   │   │   │   │   │   ├── proc-macro2 v1.0.107 (*)
+│   │   │   │   │   │   │   │   ├── quote v1.0.47 (*)
+│   │   │   │   │   │   │   │   ├── syn v3.0.5 (*)
+│   │   │   │   │   │   │   │   ├── zbus_names v4.3.4
+│   │   │   │   │   │   │   │   │   ├── serde v1.0.229 (*)
+│   │   │   │   │   │   │   │   │   ├── winnow v1.0.4
+│   │   │   │   │   │   │   │   │   └── zvariant v5.15.0
+│   │   │   │   │   │   │   │   │       ├── endi v1.1.1
+│   │   │   │   │   │   │   │   │       ├── enumflags2 v0.7.12 (*)
+│   │   │   │   │   │   │   │   │       ├── serde v1.0.229 (*)
+│   │   │   │   │   │   │   │   │       ├── winnow v1.0.4
+│   │   │   │   │   │   │   │   │       ├── zcheapstr v1.1.0
+│   │   │   │   │   │   │   │   │       │   └── serde v1.0.229 (*)
+│   │   │   │   │   │   │   │   │       ├── zvariant_derive v5.15.0 (proc-macro)
+│   │   │   │   │   │   │   │   │       │   ├── proc-macro-crate v3.5.0 (*)
+│   │   │   │   │   │   │   │   │       │   ├── proc-macro2 v1.0.107 (*)
+│   │   │   │   │   │   │   │   │       │   ├── quote v1.0.47 (*)
+│   │   │   │   │   │   │   │   │       │   ├── syn v3.0.5 (*)
+│   │   │   │   │   │   │   │   │       │   └── zvariant_utils v4.2.0
+│   │   │   │   │   │   │   │   │       │       ├── proc-macro2 v1.0.107 (*)
+│   │   │   │   │   │   │   │   │       │       ├── quote v1.0.47 (*)
+│   │   │   │   │   │   │   │   │       │       ├── serde v1.0.229 (*)
+│   │   │   │   │   │   │   │   │       │       ├── syn v3.0.5 (*)
+│   │   │   │   │   │   │   │   │       │       └── winnow v1.0.4
+│   │   │   │   │   │   │   │   │       └── zvariant_utils v4.2.0 (*)
+│   │   │   │   │   │   │   │   ├── zvariant v5.15.0 (*)
+│   │   │   │   │   │   │   │   └── zvariant_utils v4.2.0 (*)
+│   │   │   │   │   │   │   ├── zbus_names v4.3.4 (*)
+│   │   │   │   │   │   │   └── zvariant v5.15.0
+│   │   │   │   │   │   │       ├── endi v1.1.1
+│   │   │   │   │   │   │       ├── enumflags2 v0.7.12 (*)
+│   │   │   │   │   │   │       ├── serde v1.0.229 (*)
+│   │   │   │   │   │   │       ├── url v2.5.8 (*)
+│   │   │   │   │   │   │       ├── winnow v1.0.4
+│   │   │   │   │   │   │       ├── zcheapstr v1.1.0 (*)
+│   │   │   │   │   │   │       ├── zvariant_derive v5.15.0 (proc-macro) (*)
+│   │   │   │   │   │   │       └── zvariant_utils v4.2.0 (*)
+│   │   │   │   │   │   ├── zbus-lockstep v0.5.2
+│   │   │   │   │   │   │   ├── zbus_xml v5.2.1
+│   │   │   │   │   │   │   │   ├── serde v1.0.229 (*)
+│   │   │   │   │   │   │   │   ├── winnow v1.0.4
+│   │   │   │   │   │   │   │   ├── zbus_names v4.3.4 (*)
+│   │   │   │   │   │   │   │   └── zvariant v5.15.0 (*)
+│   │   │   │   │   │   │   └── zvariant v5.15.0 (*)
+│   │   │   │   │   │   ├── zbus-lockstep-macros v0.5.2 (proc-macro)
+│   │   │   │   │   │   │   ├── proc-macro2 v1.0.107 (*)
+│   │   │   │   │   │   │   ├── quote v1.0.47 (*)
+│   │   │   │   │   │   │   ├── syn v2.0.119 (*)
+│   │   │   │   │   │   │   ├── zbus-lockstep v0.5.2 (*)
+│   │   │   │   │   │   │   ├── zbus_xml v5.2.1 (*)
+│   │   │   │   │   │   │   └── zvariant v5.15.0 (*)
+│   │   │   │   │   │   ├── zbus_names v4.3.4 (*)
+│   │   │   │   │   │   └── zvariant v5.15.0 (*)
+│   │   │   │   │   ├── phf v0.13.1
+│   │   │   │   │   │   ├── phf_macros v0.13.1 (proc-macro)
+│   │   │   │   │   │   │   ├── phf_generator v0.13.1
+│   │   │   │   │   │   │   │   ├── fastrand v2.5.0
+│   │   │   │   │   │   │   │   └── phf_shared v0.13.1
+│   │   │   │   │   │   │   │       └── siphasher v1.0.3
+│   │   │   │   │   │   │   ├── phf_shared v0.13.1 (*)
+│   │   │   │   │   │   │   ├── proc-macro2 v1.0.107 (*)
+│   │   │   │   │   │   │   ├── quote v1.0.47 (*)
+│   │   │   │   │   │   │   └── syn v2.0.119 (*)
+│   │   │   │   │   │   └── phf_shared v0.13.1
+│   │   │   │   │   │       └── siphasher v1.0.3
+│   │   │   │   │   ├── serde v1.0.229 (*)
+│   │   │   │   │   └── zvariant v5.15.0 (*)
+│   │   │   │   ├── async-channel v2.5.0 (*)
+│   │   │   │   ├── async-executor v1.14.0 (*)
+│   │   │   │   ├── async-task v4.7.1
+│   │   │   │   ├── atspi v0.29.0
+│   │   │   │   │   ├── atspi-common v0.13.0 (*)
+│   │   │   │   │   └── atspi-proxies v0.13.0
+│   │   │   │   │       ├── atspi-common v0.13.0 (*)
+│   │   │   │   │       ├── serde v1.0.229 (*)
+│   │   │   │   │       └── zbus v5.19.0 (*)
+│   │   │   │   ├── futures-lite v2.6.1 (*)
+│   │   │   │   ├── futures-util v0.3.34 (*)
+│   │   │   │   ├── serde v1.0.229 (*)
+│   │   │   │   └── zbus v5.19.0 (*)
+│   │   │   ├── raw-window-handle v0.6.2
+│   │   │   └── winit v0.30.13 (*)
+│   │   ├── arboard v3.6.1
+│   │   │   ├── image v0.25.10
+│   │   │   │   ├── bytemuck v1.25.2 (*)
+│   │   │   │   ├── byteorder-lite v0.1.0
+│   │   │   │   ├── moxcms v0.8.1
+│   │   │   │   │   ├── num-traits v0.2.19 (*)
+│   │   │   │   │   └── pxfm v0.1.30
+│   │   │   │   ├── num-traits v0.2.19 (*)
+│   │   │   │   └── png v0.18.1
+│   │   │   │       ├── bitflags v2.13.1
+│   │   │   │       ├── crc32fast v1.5.1
+│   │   │   │       │   └── cfg-if v1.0.4
+│   │   │   │       ├── fdeflate v0.3.7
+│   │   │   │       │   └── simd-adler32 v0.3.10
+│   │   │   │       ├── flate2 v1.1.10
+│   │   │   │       │   ├── crc32fast v1.5.1 (*)
+│   │   │   │       │   └── miniz_oxide v0.9.1
+│   │   │   │       │       ├── adler2 v2.0.1
+│   │   │   │       │       └── simd-adler32 v0.3.10
+│   │   │   │       └── miniz_oxide v0.8.9
+│   │   │   │           ├── adler2 v2.0.1
+│   │   │   │           └── simd-adler32 v0.3.10
+│   │   │   ├── log v0.4.34
+│   │   │   ├── parking_lot v0.12.5 (*)
+│   │   │   ├── percent-encoding v2.3.2
+│   │   │   └── x11rb v0.13.2 (*)
+│   │   ├── bytemuck v1.25.2 (*)
+│   │   ├── egui v0.36.2 (*)
+│   │   ├── log v0.4.34
+│   │   ├── profiling v1.0.18
+│   │   ├── raw-window-handle v0.6.2
+│   │   ├── smithay-clipboard v0.7.3
+│   │   │   ├── libc v0.2.189
+│   │   │   ├── smithay-client-toolkit v0.20.0
+│   │   │   │   ├── bitflags v2.13.1
+│   │   │   │   ├── calloop v0.14.4
+│   │   │   │   │   ├── bitflags v2.13.1
+│   │   │   │   │   ├── polling v3.11.0 (*)
+│   │   │   │   │   ├── rustix v1.1.4 (*)
+│   │   │   │   │   ├── slab v0.4.12
+│   │   │   │   │   └── tracing v0.1.44 (*)
+│   │   │   │   ├── calloop-wayland-source v0.4.1
+│   │   │   │   │   ├── calloop v0.14.4 (*)
+│   │   │   │   │   ├── rustix v1.1.4 (*)
+│   │   │   │   │   ├── wayland-backend v0.3.17 (*)
+│   │   │   │   │   └── wayland-client v0.31.15 (*)
+│   │   │   │   ├── cursor-icon v1.2.0
+│   │   │   │   ├── libc v0.2.189
+│   │   │   │   ├── log v0.4.34
+│   │   │   │   ├── memmap2 v0.9.11 (*)
+│   │   │   │   ├── rustix v1.1.4 (*)
+│   │   │   │   ├── thiserror v2.0.20 (*)
+│   │   │   │   ├── wayland-backend v0.3.17 (*)
+│   │   │   │   ├── wayland-client v0.31.15 (*)
+│   │   │   │   ├── wayland-csd-frame v0.3.0 (*)
+│   │   │   │   ├── wayland-cursor v0.31.14 (*)
+│   │   │   │   ├── wayland-protocols v0.32.13 (*)
+│   │   │   │   ├── wayland-protocols-experimental v20250721.0.1
+│   │   │   │   │   ├── bitflags v2.13.1
+│   │   │   │   │   ├── wayland-backend v0.3.17 (*)
+│   │   │   │   │   ├── wayland-client v0.31.15 (*)
+│   │   │   │   │   ├── wayland-protocols v0.32.13 (*)
+│   │   │   │   │   └── wayland-scanner v0.31.10 (proc-macro) (/home/bogdan/projects/fasticut/crates/wayland-scanner-patch) (*)
+│   │   │   │   ├── wayland-protocols-misc v0.3.12
+│   │   │   │   │   ├── bitflags v2.13.1
+│   │   │   │   │   ├── wayland-backend v0.3.17 (*)
+│   │   │   │   │   ├── wayland-client v0.31.15 (*)
+│   │   │   │   │   ├── wayland-protocols v0.32.13 (*)
+│   │   │   │   │   └── wayland-scanner v0.31.10 (proc-macro) (/home/bogdan/projects/fasticut/crates/wayland-scanner-patch) (*)
+│   │   │   │   ├── wayland-protocols-wlr v0.3.12 (*)
+│   │   │   │   ├── wayland-scanner v0.31.10 (proc-macro) (/home/bogdan/projects/fasticut/crates/wayland-scanner-patch) (*)
+│   │   │   │   └── xkeysym v0.2.1
+│   │   │   └── wayland-backend v0.3.17 (*)
+│   │   ├── web-time v1.1.0
+│   │   ├── webbrowser v1.2.4
+│   │   │   ├── log v0.4.34
+│   │   │   └── url v2.5.8 (*)
+│   │   └── winit v0.30.13 (*)
+│   ├── image v0.25.10 (*)
+│   ├── log v0.4.34
+│   ├── parking_lot v0.12.5 (*)
+│   ├── pollster v1.0.1
+│   ├── profiling v1.0.18
+│   ├── raw-window-handle v0.6.2
+│   ├── static_assertions v1.1.0
+│   ├── web-time v1.1.0
+│   └── winit v0.30.13 (*)
+├── fasticut-ui v0.1.0 (/home/bogdan/projects/fasticut/crates/fasticut-ui)
+│   └── egui v0.36.2 (*)
+├── rfd v0.15.4
+│   ├── ashpd v0.11.1
+│   │   ├── async-fs v2.2.0
+│   │   │   ├── async-lock v3.4.2 (*)
+│   │   │   ├── blocking v1.7.0 (*)
+│   │   │   └── futures-lite v2.6.1 (*)
+│   │   ├── async-net v2.0.0
+│   │   │   ├── async-io v2.6.0 (*)
+│   │   │   ├── blocking v1.7.0 (*)
+│   │   │   └── futures-lite v2.6.1 (*)
+│   │   ├── enumflags2 v0.7.12 (*)
+│   │   ├── futures-channel v0.3.34 (*)
+│   │   ├── futures-util v0.3.34 (*)
+│   │   ├── rand v0.9.5
+│   │   │   ├── rand_chacha v0.9.0
+│   │   │   │   ├── ppv-lite86 v0.2.21
+│   │   │   │   │   └── zerocopy v0.8.57 (*)
+│   │   │   │   └── rand_core v0.9.5
+│   │   │   │       └── getrandom v0.3.4 (*)
+│   │   │   └── rand_core v0.9.5 (*)
+│   │   ├── raw-window-handle v0.6.2
+│   │   ├── serde v1.0.229 (*)
+│   │   ├── serde_repr v0.1.21 (proc-macro) (*)
+│   │   ├── url v2.5.8 (*)
+│   │   ├── wayland-backend v0.3.17 (*)
+│   │   ├── wayland-client v0.31.15 (*)
+│   │   ├── wayland-protocols v0.32.13 (*)
+│   │   └── zbus v5.19.0 (*)
+│   ├── log v0.4.34
+│   ├── pollster v0.4.0
+│   ├── raw-window-handle v0.6.2
+│   └── urlencoding v2.1.3
+├── serde v1.0.229 (*)
+├── serde_json v1.0.151 (*)
+└── toml v0.9.12+spec-1.1.0 (*)
+[dev-dependencies]
+└── egui_kittest v0.36.2
+    ├── dify v0.8.0
+    │   ├── anyhow v1.0.104
+    │   ├── colored v2.2.0
+    │   │   └── lazy_static v1.5.0
+    │   ├── getopts v0.2.24
+    │   │   └── unicode-width v0.2.2
+    │   ├── image v0.25.10 (*)
+    │   └── rayon v1.12.0
+    │       ├── either v1.18.0
+    │       └── rayon-core v1.13.0
+    │           ├── crossbeam-deque v0.8.8
+    │           │   ├── crossbeam-epoch v0.9.21
+    │           │   │   └── crossbeam-utils v0.8.23
+    │           │   └── crossbeam-utils v0.8.23
+    │           └── crossbeam-utils v0.8.23
+    ├── eframe v0.36.2 (*)
+    ├── egui v0.36.2 (*)
+    ├── egui-wgpu v0.36.2 (*)
+    ├── image v0.25.10 (*)
+    ├── kittest v0.4.0
+    │   ├── accesskit v0.24.1 (*)
+    │   └── accesskit_consumer v0.35.0
+    │       ├── accesskit v0.24.1 (*)
+    │       └── hashbrown v0.16.1 (*)
+    ├── log v0.4.34
+    ├── open v5.4.4
+    │   ├── is-wsl v0.4.0
+    │   │   ├── is-docker v0.2.0
+    │   │   │   └── once_cell v1.21.4
+    │   │   └── once_cell v1.21.4
+    │   └── libc v0.2.189
+    ├── pollster v1.0.1
+    ├── serde v1.0.229 (*)
+    ├── tempfile v3.27.0 (*)
+    ├── toml v1.1.6+spec-1.1.0 (*)
+    └── wgpu v30.0.1 (*)
+
+fasticut-ui v0.1.0 (/home/bogdan/projects/fasticut/crates/fasticut-ui) (*)
+
+fastiplayer-config v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/config) (*)
+
+frame-server-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/frame-server-core)
+├── media-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/media-core) (*)
+└── video-present-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-present-core)
+    ├── video-backend-api v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-backend-api)
+    │   ├── anyhow v1.0.104
+    │   ├── video-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-core)
+    │   │   ├── anyhow v1.0.104
+    │   │   ├── bytes v1.12.1
+    │   │   ├── codec-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/codec-core) (*)
+    │   │   ├── crossbeam-channel v0.5.16 (*)
+    │   │   ├── media-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/media-core) (*)
+    │   │   ├── tracing v0.1.44 (*)
+    │   │   └── video-frame-contract v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-frame-contract) (*)
+    │   └── video-frame-contract v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-frame-contract) (*)
+    │   [dev-dependencies]
+    │   ├── codec-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/codec-core) (*)
+    │   └── media-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/media-core) (*)
+    └── video-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-core) (*)
+    [dev-dependencies]
+    ├── codec-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/codec-core) (*)
+    └── video-frame-contract v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-frame-contract) (*)
+[dev-dependencies]
+├── codec-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/codec-core) (*)
+├── video-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-core) (*)
+└── video-frame-contract v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-frame-contract) (*)
+
+media-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/media-core) (*)
+
+mpeg-ts-demux v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/mpeg-ts-demux)
+├── anyhow v1.0.104
+├── bytes v1.12.1
+├── codec-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/codec-core) (*)
+├── demux-api v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/demux-api) (*)
+├── media-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/media-core) (*)
+├── source-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/source-core) (*)
+└── thiserror v2.0.20 (*)
+[dev-dependencies]
+└── tempfile v3.27.0 (*)
+
+player-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/player-core)
+├── anyhow v1.0.104
+├── audio-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/audio-core) (*)
+├── bytes v1.12.1
+├── capability-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/capability-core) (*)
+├── codec-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/codec-core) (*)
+├── crossbeam-channel v0.5.16 (*)
+├── fastiplayer-config v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/config) (*)
+├── frame-server-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/frame-server-core) (*)
+├── media-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/media-core) (*)
+├── tracing v0.1.44 (*)
+├── video-backend-api v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-backend-api) (*)
+├── video-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-core) (*)
+├── video-frame-contract v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-frame-contract) (*)
+└── video-present-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-present-core) (*)
+[dev-dependencies]
+├── render-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/render-core) (*)
+└── video-frame-contract v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-frame-contract) (*)
+
+render-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/render-core) (*)
+
+render-wgpu-shell v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/render-wgpu-shell)
+├── anyhow v1.0.104
+├── egui v0.36.2 (*)
+├── egui-wgpu v0.36.2 (*)
+├── pollster v0.4.0
+├── render-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/render-core) (*)
+├── render-wgpu-video v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/render-wgpu-video)
+│   ├── anyhow v1.0.104
+│   ├── ash v0.38.0+1.3.281 (*)
+│   ├── bytemuck v1.25.2 (*)
+│   ├── codec-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/codec-core) (*)
+│   ├── nix v0.29.0
+│   │   ├── bitflags v2.13.1
+│   │   ├── cfg-if v1.0.4
+│   │   └── libc v0.2.189
+│   │   [build-dependencies]
+│   │   └── cfg_aliases v0.2.2
+│   ├── render-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/render-core) (*)
+│   ├── tracing v0.1.44 (*)
+│   ├── video-backend-api v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-backend-api) (*)
+│   ├── video-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-core) (*)
+│   ├── video-frame-contract v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-frame-contract) (*)
+│   ├── wgpu v30.0.1 (*)
+│   └── wgpu-types v30.0.1 (*)
+│   [dev-dependencies]
+│   ├── libc v0.2.189
+│   ├── naga v30.0.1 (*)
+│   ├── pollster v0.4.0
+│   └── video-present-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-present-core) (*)
+├── tracing v0.1.44 (*)
+├── wgpu v30.0.1 (*)
+└── winit v0.30.13 (*)
+
+render-wgpu-video v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/render-wgpu-video) (*)
+
+settings-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/settings-core)
+
+settings-derive v0.1.0-alpha.1 (proc-macro) (/home/bogdan/projects/fasticut/crates/settings-derive) (*)
+
+source-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/source-core) (*)
+
+symphonia-demux v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/symphonia-demux)
+├── anyhow v1.0.104
+├── bytes v1.12.1
+├── codec-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/codec-core) (*)
+├── demux-api v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/demux-api) (*)
+├── media-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/media-core) (*)
+├── source-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/source-core) (*)
+├── symphonia v0.6.0 (*)
+├── symphonia-format-isomp4 v0.6.0 (/home/bogdan/projects/fasticut/crates/symphonia-format-isomp4-patch) (*)
+├── thiserror v2.0.20 (*)
+└── tracing v0.1.44 (*)
+[dev-dependencies]
+└── audio v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/audio) (*)
+
+video-backend-api v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-backend-api) (*)
+
+video-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-core) (*)
+
+video-ffmpeg v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-ffmpeg)
+├── anyhow v1.0.104
+├── capability-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/capability-core) (*)
+├── codec-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/codec-core) (*)
+├── crossbeam-channel v0.5.16 (*)
+├── thiserror v2.0.20 (*)
+├── video-backend-api v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-backend-api) (*)
+├── video-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-core) (*)
+└── video-frame-contract v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-frame-contract) (*)
+[build-dependencies]
+└── pkg-config v0.3.34
+[dev-dependencies]
+├── bytes v1.12.1
+├── demux-api v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/demux-api) (*)
+├── media-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/media-core) (*)
+├── mpeg-ts-demux v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/mpeg-ts-demux) (*)
+├── pollster v0.4.0
+├── render-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/render-core) (*)
+├── render-wgpu-video v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/render-wgpu-video) (*)
+├── source-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/source-core) (*)
+├── static_assertions v1.1.0
+└── wgpu v30.0.1 (*)
+
+video-frame-contract v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-frame-contract) (*)
+
+video-present-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-present-core) (*)
+
+video-vaapi v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-vaapi)
+├── anyhow v1.0.104
+├── bytes v1.12.1
+├── capability-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/capability-core) (*)
+├── codec-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/codec-core) (*)
+├── cros-codecs v0.0.6 (/home/bogdan/projects/fasticut/crates/cros-codecs-patch)
+│   ├── anyhow v1.0.104
+│   ├── byteorder v1.5.0
+│   ├── crc32fast v1.5.1 (*)
+│   ├── cros-libva v0.0.12 (/home/bogdan/projects/fasticut/crates/cros-libva-patch)
+│   │   ├── bitflags v2.13.1
+│   │   ├── log v0.4.34
+│   │   └── thiserror v1.0.69 (*)
+│   │   [build-dependencies]
+│   │   ├── bindgen v0.70.1
+│   │   │   ├── bitflags v2.13.1
+│   │   │   ├── cexpr v0.6.0
+│   │   │   │   └── nom v7.1.3
+│   │   │   │       ├── memchr v2.8.3
+│   │   │   │       └── minimal-lexical v0.2.1
+│   │   │   ├── clang-sys v1.8.1
+│   │   │   │   ├── glob v0.3.3
+│   │   │   │   ├── libc v0.2.189
+│   │   │   │   └── libloading v0.8.9 (*)
+│   │   │   │   [build-dependencies]
+│   │   │   │   └── glob v0.3.3
+│   │   │   ├── itertools v0.13.0
+│   │   │   │   └── either v1.18.0
+│   │   │   ├── log v0.4.34
+│   │   │   ├── prettyplease v0.2.37
+│   │   │   │   ├── proc-macro2 v1.0.107 (*)
+│   │   │   │   └── syn v2.0.119 (*)
+│   │   │   ├── proc-macro2 v1.0.107 (*)
+│   │   │   ├── quote v1.0.47 (*)
+│   │   │   ├── regex v1.13.1 (*)
+│   │   │   ├── rustc-hash v1.1.0
+│   │   │   ├── shlex v1.3.0
+│   │   │   └── syn v2.0.119 (*)
+│   │   ├── pkg-config v0.3.34
+│   │   └── regex v1.13.1 (*)
+│   ├── drm v0.12.0
+│   │   ├── bitflags v2.13.1
+│   │   ├── bytemuck v1.25.2 (*)
+│   │   ├── drm-ffi v0.8.0
+│   │   │   ├── drm-sys v0.7.0
+│   │   │   │   └── linux-raw-sys v0.6.5
+│   │   │   └── rustix v0.38.44 (*)
+│   │   ├── drm-fourcc v2.2.0
+│   │   └── rustix v0.38.44 (*)
+│   ├── drm-fourcc v2.2.0
+│   ├── gbm v0.15.0
+│   │   ├── bitflags v2.13.1
+│   │   ├── drm v0.12.0 (*)
+│   │   ├── drm-fourcc v2.2.0
+│   │   ├── gbm-sys v0.3.1
+│   │   │   └── libc v0.2.189
+│   │   ├── libc v0.2.189
+│   │   ├── wayland-backend v0.3.17 (*)
+│   │   └── wayland-server v0.31.13
+│   │       ├── bitflags v2.13.1
+│   │       ├── downcast-rs v1.2.1
+│   │       ├── rustix v1.1.4 (*)
+│   │       ├── wayland-backend v0.3.17 (*)
+│   │       └── wayland-scanner v0.31.10 (proc-macro) (/home/bogdan/projects/fasticut/crates/wayland-scanner-patch) (*)
+│   ├── gbm-sys v0.3.1 (*)
+│   ├── log v0.4.34
+│   ├── nix v0.28.0
+│   │   ├── bitflags v2.13.1
+│   │   ├── cfg-if v1.0.4
+│   │   └── libc v0.2.189
+│   │   [build-dependencies]
+│   │   └── cfg_aliases v0.1.1
+│   ├── thiserror v1.0.69 (*)
+│   └── zerocopy v0.8.57 (*)
+├── crossbeam-channel v0.5.16 (*)
+├── gbm v0.15.0 (*)
+├── gbm-sys v0.3.1 (*)
+├── media-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/media-core) (*)
+├── nix v0.29.0 (*)
+├── tracing v0.1.44 (*)
+├── video-backend-api v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-backend-api) (*)
+├── video-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-core) (*)
+└── video-frame-contract v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-frame-contract) (*)
+[dev-dependencies]
+├── static_assertions v1.1.0
+└── symphonia-demux v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/symphonia-demux) (*)
+
+vp9-parser v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/vp9-parser) (*)

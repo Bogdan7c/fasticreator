@@ -1,0 +1,370 @@
+   Compiling memchr v2.8.3
+   Compiling syn v2.0.119
+   Compiling syn v3.0.6
+   Compiling libc v0.2.189
+   Compiling bitflags v2.13.2
+   Compiling either v1.18.0
+   Compiling rustix v0.38.44
+   Compiling drm-sys v0.7.0
+   Compiling serde_core v1.0.229
+   Compiling log v0.4.34
+   Compiling linux-raw-sys v0.4.15
+   Compiling linux-raw-sys v0.6.5
+   Compiling drm-fourcc v2.2.0
+   Compiling gbm-sys v0.3.1
+   Compiling pkg-config v0.3.34
+   Compiling serde v1.0.229
+   Compiling cfg_aliases v0.1.1
+   Compiling nix v0.28.0
+   Compiling crc32fast v1.5.1
+   Compiling regex-syntax v0.8.11
+   Compiling itertools v0.13.0
+   Compiling anyhow v1.0.104
+   Compiling zmij v1.0.23
+   Compiling zerocopy v0.8.57
+   Compiling argh_shared v0.1.19
+   Compiling aho-corasick v1.1.5
+   Compiling nom v7.1.3
+   Compiling serde_json v1.0.151
+   Compiling byteorder v1.5.0
+   Compiling humantime v2.3.0
+   Compiling itoa v1.0.18
+   Compiling clang-sys v1.8.1
+   Compiling regex-automata v0.4.18
+   Compiling atty v0.2.14
+   Compiling bytemuck_derive v1.12.0
+   Compiling serde_derive v1.0.229
+   Compiling cexpr v0.6.0
+   Compiling drm-ffi v0.8.0
+   Compiling bytemuck v1.25.2
+   Compiling drm v0.12.0
+   Compiling regex v1.13.1
+   Compiling prettyplease v0.2.37
+   Compiling gbm v0.15.0
+   Compiling thiserror-impl v1.0.69
+   Compiling zerocopy-derive v0.8.57
+   Compiling argh_derive v0.1.19
+   Compiling env_logger v0.9.3
+   Compiling bindgen v0.70.1
+   Compiling thiserror v1.0.69
+   Compiling argh v0.1.19
+   Compiling cros-libva v0.0.12 (/tmp/fasticut-s03-independent/crates/cros-libva-patch)
+   Compiling cros-codecs v0.0.6 (/tmp/fasticut-s03-independent/crates/cros-codecs-patch)
+error[E0432]: unresolved import `crate::decoder::stateless::PoolLayer`
+  --> src/backend/dummy/decoder.rs:11:5
+   |
+11 | use crate::decoder::stateless::PoolLayer;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^---------
+   |                                |
+   |                                no `PoolLayer` in `decoder::stateless`
+
+error[E0432]: unresolved import `crate::decoder::stateless::TryFormat`
+  --> src/backend/dummy/decoder.rs:15:5
+   |
+15 | use crate::decoder::stateless::TryFormat;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^---------
+   |                                |
+   |                                no `TryFormat` in `decoder::stateless`
+
+error[E0432]: unresolved import `crate::decoder::DynHandle`
+  --> src/backend/dummy/decoder.rs:17:5
+   |
+17 | use crate::decoder::DynHandle;
+   |     ^^^^^^^^^^^^^^^^---------
+   |                     |
+   |                     no `DynHandle` in `decoder`
+
+error[E0432]: unresolved import `crate::decoder::MappableHandle`
+  --> src/backend/dummy/decoder.rs:19:5
+   |
+19 | use crate::decoder::MappableHandle;
+   |     ^^^^^^^^^^^^^^^^--------------
+   |                     |
+   |                     no `MappableHandle` in `decoder`
+
+error[E0432]: unresolved import `crate::utils::simple_playback_loop`
+   --> src/decoder/stateless/av1/vaapi.rs:581:9
+    |
+581 |     use crate::utils::simple_playback_loop;
+    |         ^^^^^^^^^^^^^^--------------------
+    |                       |
+    |                       no `simple_playback_loop` in `utils`
+
+error[E0432]: unresolved import `crate::utils::simple_playback_loop_owned_frames`
+   --> src/decoder/stateless/av1/vaapi.rs:582:9
+    |
+582 |     use crate::utils::simple_playback_loop_owned_frames;
+    |         ^^^^^^^^^^^^^^---------------------------------
+    |                       |
+    |                       no `simple_playback_loop_owned_frames` in `utils`
+
+error[E0432]: unresolved import `crate::utils::simple_playback_loop`
+   --> src/decoder/stateless/av1.rs:524:9
+    |
+524 |     use crate::utils::simple_playback_loop;
+    |         ^^^^^^^^^^^^^^--------------------
+    |                       |
+    |                       no `simple_playback_loop` in `utils`
+
+error[E0432]: unresolved import `crate::utils::simple_playback_loop_owned_frames`
+   --> src/decoder/stateless/av1.rs:525:9
+    |
+525 |     use crate::utils::simple_playback_loop_owned_frames;
+    |         ^^^^^^^^^^^^^^---------------------------------
+    |                       |
+    |                       no `simple_playback_loop_owned_frames` in `utils`
+
+error[E0432]: unresolved import `crate::utils::simple_playback_loop`
+   --> src/decoder/stateless/h264/vaapi.rs:571:9
+    |
+571 |     use crate::utils::simple_playback_loop;
+    |         ^^^^^^^^^^^^^^--------------------
+    |                       |
+    |                       no `simple_playback_loop` in `utils`
+
+error[E0432]: unresolved import `crate::utils::simple_playback_loop_owned_frames`
+   --> src/decoder/stateless/h264/vaapi.rs:572:9
+    |
+572 |     use crate::utils::simple_playback_loop_owned_frames;
+    |         ^^^^^^^^^^^^^^---------------------------------
+    |                       |
+    |                       no `simple_playback_loop_owned_frames` in `utils`
+
+error[E0432]: unresolved import `crate::utils::simple_playback_loop`
+    --> src/decoder/stateless/h264.rs:1357:9
+     |
+1357 |     use crate::utils::simple_playback_loop;
+     |         ^^^^^^^^^^^^^^--------------------
+     |                       |
+     |                       no `simple_playback_loop` in `utils`
+
+error[E0432]: unresolved import `crate::utils::simple_playback_loop_owned_frames`
+    --> src/decoder/stateless/h264.rs:1358:9
+     |
+1358 |     use crate::utils::simple_playback_loop_owned_frames;
+     |         ^^^^^^^^^^^^^^---------------------------------
+     |                       |
+     |                       no `simple_playback_loop_owned_frames` in `utils`
+
+error[E0432]: unresolved import `crate::utils::simple_playback_loop`
+   --> src/decoder/stateless/h265/vaapi.rs:880:9
+    |
+880 |     use crate::utils::simple_playback_loop;
+    |         ^^^^^^^^^^^^^^--------------------
+    |                       |
+    |                       no `simple_playback_loop` in `utils`
+
+error[E0432]: unresolved import `crate::utils::simple_playback_loop_owned_frames`
+   --> src/decoder/stateless/h265/vaapi.rs:881:9
+    |
+881 |     use crate::utils::simple_playback_loop_owned_frames;
+    |         ^^^^^^^^^^^^^^---------------------------------
+    |                       |
+    |                       no `simple_playback_loop_owned_frames` in `utils`
+
+error[E0432]: unresolved import `crate::utils::simple_playback_loop`
+    --> src/decoder/stateless/h265.rs:1260:9
+     |
+1260 |     use crate::utils::simple_playback_loop;
+     |         ^^^^^^^^^^^^^^--------------------
+     |                       |
+     |                       no `simple_playback_loop` in `utils`
+
+error[E0432]: unresolved import `crate::utils::simple_playback_loop_owned_frames`
+    --> src/decoder/stateless/h265.rs:1261:9
+     |
+1261 |     use crate::utils::simple_playback_loop_owned_frames;
+     |         ^^^^^^^^^^^^^^---------------------------------
+     |                       |
+     |                       no `simple_playback_loop_owned_frames` in `utils`
+
+error[E0432]: unresolved import `crate::utils::simple_playback_loop`
+   --> src/decoder/stateless/vp8/vaapi.rs:316:9
+    |
+316 |     use crate::utils::simple_playback_loop;
+    |         ^^^^^^^^^^^^^^--------------------
+    |                       |
+    |                       no `simple_playback_loop` in `utils`
+
+error[E0432]: unresolved import `crate::utils::simple_playback_loop_owned_frames`
+   --> src/decoder/stateless/vp8/vaapi.rs:317:9
+    |
+317 |     use crate::utils::simple_playback_loop_owned_frames;
+    |         ^^^^^^^^^^^^^^---------------------------------
+    |                       |
+    |                       no `simple_playback_loop_owned_frames` in `utils`
+
+error[E0432]: unresolved import `crate::utils::simple_playback_loop`
+   --> src/decoder/stateless/vp8.rs:323:9
+    |
+323 |     use crate::utils::simple_playback_loop;
+    |         ^^^^^^^^^^^^^^--------------------
+    |                       |
+    |                       no `simple_playback_loop` in `utils`
+
+error[E0432]: unresolved import `crate::utils::simple_playback_loop_owned_frames`
+   --> src/decoder/stateless/vp8.rs:324:9
+    |
+324 |     use crate::utils::simple_playback_loop_owned_frames;
+    |         ^^^^^^^^^^^^^^---------------------------------
+    |                       |
+    |                       no `simple_playback_loop_owned_frames` in `utils`
+
+error[E0432]: unresolved import `crate::utils::simple_playback_loop`
+   --> src/decoder/stateless/vp9/vaapi.rs:315:9
+    |
+315 |     use crate::utils::simple_playback_loop;
+    |         ^^^^^^^^^^^^^^--------------------
+    |                       |
+    |                       no `simple_playback_loop` in `utils`
+
+error[E0432]: unresolved import `crate::utils::simple_playback_loop_owned_frames`
+   --> src/decoder/stateless/vp9/vaapi.rs:316:9
+    |
+316 |     use crate::utils::simple_playback_loop_owned_frames;
+    |         ^^^^^^^^^^^^^^---------------------------------
+    |                       |
+    |                       no `simple_playback_loop_owned_frames` in `utils`
+
+error[E0432]: unresolved import `crate::utils::simple_playback_loop`
+   --> src/decoder/stateless/vp9.rs:368:9
+    |
+368 |     use crate::utils::simple_playback_loop;
+    |         ^^^^^^^^^^^^^^--------------------
+    |                       |
+    |                       no `simple_playback_loop` in `utils`
+
+error[E0432]: unresolved import `crate::utils::simple_playback_loop_owned_frames`
+   --> src/decoder/stateless/vp9.rs:369:9
+    |
+369 |     use crate::utils::simple_playback_loop_owned_frames;
+    |         ^^^^^^^^^^^^^^---------------------------------
+    |                       |
+    |                       no `simple_playback_loop_owned_frames` in `utils`
+
+error[E0437]: type `Descriptor` is not a member of trait `DecodedHandle`
+  --> src/backend/dummy/decoder.rs:54:5
+   |
+54 |     type Descriptor = ();
+   |     ^^^^^^^^^^^^^^^^^^^^^ not a member of trait `DecodedHandle`
+
+error[E0407]: method `dyn_picture` is not a member of trait `DecodedHandle`
+  --> src/backend/dummy/decoder.rs:68:5
+   |
+68 | /     fn dyn_picture<'a>(&'a self) -> Box<dyn DynHandle + 'a> {
+69 | |         Box::new(self.handle.borrow())
+70 | |     }
+   | |_____^ not a member of trait `DecodedHandle`
+
+error[E0407]: method `resource` is not a member of trait `DecodedHandle`
+  --> src/backend/dummy/decoder.rs:80:5
+   |
+80 | /     fn resource(&self) -> std::cell::Ref<()> {
+81 | |         std::cell::Ref::map(self.handle.borrow(), |h| &h.0)
+82 | |     }
+   | |_____^ not a member of trait `DecodedHandle`
+
+error[E0437]: type `FramePool` is not a member of trait `StatelessDecoderBackend`
+   --> src/backend/dummy/decoder.rs:140:5
+    |
+140 |     type FramePool = Self;
+    |     ^^^^^^^^^^^^^^^^^^^^^^ not a member of trait `StatelessDecoderBackend`
+
+error[E0407]: method `frame_pool` is not a member of trait `StatelessDecoderBackend`
+   --> src/backend/dummy/decoder.rs:146:5
+    |
+146 | /     fn frame_pool(&mut self, _: PoolLayer) -> Vec<&mut Self::FramePool> {
+147 | |         vec![self]
+148 | |     }
+    | |_____^ not a member of trait `StatelessDecoderBackend`
+
+error[E0407]: method `new_sequence` is not a member of trait `StatelessAV1DecoderBackend`
+  --> src/decoder/stateless/av1/dummy.rs:21:5
+   |
+21 | /     fn new_sequence(
+22 | |         &mut self,
+23 | |         _: &std::rc::Rc<crate::codec::av1::parser::SequenceHeaderObu>,
+24 | |         _: Option<u32>,
+25 | |     ) -> crate::decoder::stateless::StatelessBackendResult<()> {
+26 | |         Ok(())
+27 | |     }
+   | |_____^ not a member of trait `StatelessAV1DecoderBackend`
+
+error[E0046]: not all trait items implemented, missing: `Frame`, `video_frame`
+   --> src/backend/dummy/decoder.rs:53:1
+    |
+ 53 | impl DecodedHandle for Handle {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `Frame`, `video_frame` in implementation
+    |
+   ::: src/decoder.rs:164:5
+    |
+164 |     type Frame: VideoFrame;
+    |     ---------------------- `Frame` from trait
+165 |
+166 |     fn video_frame(&self) -> Arc<Self::Frame>;
+    |     ------------------------------------------ `video_frame` from trait
+
+error[E0046]: not all trait items implemented, missing: `reset_backend`
+   --> src/backend/dummy/decoder.rs:137:1
+    |
+137 | impl StatelessDecoderBackend for Backend {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `reset_backend` in implementation
+    |
+   ::: src/decoder/stateless.rs:146:5
+    |
+146 |     fn reset_backend(&mut self) -> anyhow::Result<()>;
+    |     -------------------------------------------------- `reset_backend` from trait
+
+error[E0053]: method `begin_picture` has an incompatible type for trait
+  --> src/decoder/stateless/av1/dummy.rs:41:12
+   |
+41 |         _: &crate::codec::av1::parser::SequenceHeaderObu,
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `codec::av1::parser::StreamInfo`, found `codec::av1::parser::SequenceHeaderObu`
+   |
+note: type in trait
+  --> src/decoder/stateless/av1.rs:65:22
+   |
+65 |         stream_info: &StreamInfo,
+   |                      ^^^^^^^^^^^
+   = note: expected signature `fn(&mut Backend, &mut (), &codec::av1::parser::StreamInfo, &FrameHeaderObu, &_) -> Result<_, _>`
+              found signature `fn(&mut Backend, &mut (), &codec::av1::parser::SequenceHeaderObu, &FrameHeaderObu, &_) -> Result<_, _>`
+help: change the parameter type to match the trait
+   |
+41 -         _: &crate::codec::av1::parser::SequenceHeaderObu,
+41 +         _: &codec::av1::parser::StreamInfo,
+   |
+
+error[E0050]: method `new_picture` has 2 parameters but the declaration in trait `StatelessVp8DecoderBackend::new_picture` has 3
+  --> src/decoder/stateless/vp8/dummy.rs:29:20
+   |
+29 |       fn new_picture(&mut self, _: u64) -> NewPictureResult<Self::Picture> {
+   |                      ^^^^^^^^^^^^^^^^^ expected 3 parameters, found 2
+   |
+  ::: src/decoder/stateless/vp8.rs:44:9
+   |
+44 | /         &mut self,
+45 | |         timestamp: u64,
+46 | |         alloc_cb: &mut dyn FnMut() -> Option<
+47 | |             <<Self as StatelessDecoderBackend>::Handle as DecodedHandle>::Frame,
+48 | |         >,
+   | |_________- trait requires 3 parameters
+
+error[E0050]: method `new_picture` has 2 parameters but the declaration in trait `StatelessVp9DecoderBackend::new_picture` has 3
+  --> src/decoder/stateless/vp9/dummy.rs:30:20
+   |
+30 |       fn new_picture(&mut self, _: u64) -> NewPictureResult<Self::Picture> {
+   |                      ^^^^^^^^^^^^^^^^^ expected 3 parameters, found 2
+   |
+  ::: src/decoder/stateless/vp9.rs:50:9
+   |
+50 | /         &mut self,
+51 | |         timestamp: u64,
+52 | |         alloc_cb: &mut dyn FnMut() -> Option<
+53 | |             <<Self as StatelessDecoderBackend>::Handle as DecodedHandle>::Frame,
+54 | |         >,
+   | |_________- trait requires 3 parameters
+
+Some errors have detailed explanations: E0046, E0050, E0053, E0407, E0432, E0437.
+For more information about an error, try `rustc --explain E0046`.
+error: could not compile `cros-codecs` (lib test) due to 35 previous errors
+warning: build failed, waiting for other jobs to finish...

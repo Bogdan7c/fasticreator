@@ -1,0 +1,31 @@
+   Compiling autocfg v1.5.0
+   Compiling bytemuck v1.25.0
+   Compiling bitflags v2.11.1
+   Compiling log v0.4.29
+   Compiling lazy_static v1.5.0
+   Compiling smallvec v1.15.1
+   Compiling regex-lite v0.1.9
+   Compiling num-traits v0.2.19
+   Compiling num-complex v0.4.6
+   Compiling symphonia-core v0.6.0
+   Compiling symphonia-metadata v0.6.0
+   Compiling symphonia-common v0.6.0
+   Compiling symphonia-codec-aac v0.6.0 (/tmp/fasticut-s03-independent/crates/symphonia-codec-aac-patch)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.74s
+     Running unittests src/lib.rs (/tmp/fasticut-s03-patch-target/debug/deps/symphonia_codec_aac-07264100446af953)
+
+running 4 tests
+test aac::tests::duplicate_type_tag_is_rejected_before_synthesis ... ok
+test aac::tests::five_point_one_accepts_arbitrary_unique_tags_without_changing_destinations ... ok
+test aac::tests::indexed_layout_rejects_wrong_order_missing_and_extra_elements ... ok
+test aac::tests::standard_multichannel_configs_map_coded_order_to_canonical_planes ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/tests.rs (/tmp/fasticut-s03-patch-target/debug/deps/tests-2d5ca5e0a3e4d720)
+
+running 1 test
+test invalid_channels_aac ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

@@ -1,0 +1,74 @@
+    Blocking waiting for file lock on build directory
+   Compiling serde_core v1.0.229
+   Compiling toml_datetime v1.1.1+spec-1.1.0
+   Compiling concurrent-queue v2.5.0
+   Compiling media-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/media-core)
+   Compiling clang-sys v1.8.1
+   Compiling settings-derive v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/settings-derive)
+   Compiling ringbuf v0.4.8
+   Compiling toml_edit v0.25.13+spec-1.1.0
+   Compiling async-channel v2.5.0
+   Compiling async-io v2.6.0
+   Compiling async-executor v1.14.0
+   Compiling audio v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/audio)
+   Compiling video-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-core)
+   Compiling blocking v1.7.0
+   Compiling async-fs v2.2.0
+   Compiling async-signal v0.2.14
+   Compiling async-net v2.0.0
+   Compiling async-process v2.5.0
+   Compiling proc-macro-crate v3.5.0
+   Compiling video-backend-api v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-backend-api)
+   Compiling video-present-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-present-core)
+   Compiling render-wgpu-video v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/render-wgpu-video)
+   Compiling video-ffmpeg v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-ffmpeg)
+   Compiling bindgen v0.70.1
+   Compiling frame-server-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/frame-server-core)
+   Compiling fastiplayer-config v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/config)
+   Compiling serde v1.0.229
+   Compiling render-wgpu-shell v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/render-wgpu-shell)
+   Compiling zvariant_utils v4.2.0
+   Compiling enumflags2 v0.7.12
+   Compiling zcheapstr v1.1.0
+   Compiling source-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/source-core)
+   Compiling player-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/player-core)
+   Compiling demux-api v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/demux-api)
+   Compiling mpeg-ts-demux v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/mpeg-ts-demux)
+   Compiling symphonia-demux v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/symphonia-demux)
+   Compiling zvariant_derive v5.15.0
+   Compiling cros-libva v0.0.12 (/home/bogdan/projects/fasticut/crates/cros-libva-patch)
+   Compiling zvariant v5.15.0
+   Compiling zbus_names v4.3.4
+   Compiling zbus_xml v5.2.1
+   Compiling zbus_macros v5.19.0
+   Compiling cros-codecs v0.0.6 (/home/bogdan/projects/fasticut/crates/cros-codecs-patch)
+   Compiling zbus-lockstep v0.5.2
+   Compiling zbus-lockstep-macros v0.5.2
+   Compiling video-vaapi v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-vaapi)
+   Compiling zbus v5.19.0
+   Compiling atspi-common v0.13.0
+   Compiling ashpd v0.11.1
+   Compiling atspi-proxies v0.13.0
+   Compiling accesskit_atspi_common v0.18.1
+   Compiling rfd v0.15.4
+   Compiling atspi v0.29.0
+   Compiling accesskit_unix v0.21.1
+   Compiling accesskit_winit v0.32.2
+   Compiling egui-winit v0.36.2
+   Compiling eframe v0.36.2
+   Compiling fasticut v0.1.0 (/home/bogdan/projects/fasticut)
+warning: use of deprecated method `std::sync::atomic::Atomic::<u64>::fetch_update`: renamed to `try_update` for consistency
+   --> src/model/media/content.rs:101:14
+    |
+101 |             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+    |              ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+101 -             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+101 +             .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+    |
+
+warning: `fasticut` (bin "fasticut") generated 1 warning (run `cargo fix --bin "fasticut" -p fasticut` to apply 1 suggestion)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 07s

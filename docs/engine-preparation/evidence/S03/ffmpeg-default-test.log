@@ -1,0 +1,192 @@
+    Blocking waiting for file lock on build directory
+   Compiling log v0.4.34
+   Compiling proc-macro2 v1.0.107
+   Compiling bitflags v2.13.1
+   Compiling num-traits v0.2.19
+   Compiling futures-io v0.3.34
+   Compiling slab v0.4.12
+   Compiling aho-corasick v1.1.5
+   Compiling crossbeam-utils v0.8.23
+   Compiling winnow v1.0.4
+   Compiling rustls v0.23.43
+   Compiling wayland-sys v0.31.11
+   Compiling spirv v0.4.0+sdk-1.4.341.0
+   Compiling nix v0.29.0
+   Compiling futures-util v0.3.34
+   Compiling toml_parser v1.1.3+spec-1.1.0
+   Compiling quote v1.0.47
+   Compiling crossbeam-channel v0.5.16
+   Compiling syn v2.0.119
+   Compiling syn v3.0.5
+   Compiling ordered-float v5.5.0
+   Compiling chrono v0.4.45
+   Compiling toml v0.9.12+spec-1.1.0
+   Compiling regex-automata v0.4.18
+   Compiling regex v1.13.1
+   Compiling synstructure v0.13.2
+   Compiling thiserror-impl v2.0.20
+   Compiling zerovec-derive v0.11.6
+   Compiling displaydoc v0.2.7
+   Compiling serde_derive v1.0.229
+   Compiling bytemuck_derive v1.12.0
+   Compiling bytemuck v1.25.2
+   Compiling thiserror v2.0.20
+   Compiling vp9-parser v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/vp9-parser)
+   Compiling naga-types v30.0.1
+   Compiling wgpu-types v30.0.1
+   Compiling gpu-allocator v0.28.0
+   Compiling zerofrom-derive v0.1.7
+   Compiling yoke-derive v0.8.2
+   Compiling tracing-attributes v0.1.31
+   Compiling tokio-macros v2.7.0
+   Compiling zerocopy-derive v0.8.57
+   Compiling lazy-regex-proc_macros v3.6.1
+   Compiling settings-derive v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/settings-derive)
+   Compiling serde v1.0.229
+   Compiling video-frame-contract v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-frame-contract)
+   Compiling serde_urlencoded v0.7.1
+   Compiling codec-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/codec-core)
+   Compiling tokio v1.53.1
+   Compiling lazy-regex v3.6.1
+   Compiling media-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/media-core)
+   Compiling render-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/render-core)
+   Compiling suppaftp v10.0.2
+   Compiling tracing v0.1.44
+   Compiling video-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-core)
+   Compiling fastiplayer-config v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/config)
+   Compiling capability-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/capability-core)
+   Compiling video-backend-api v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-backend-api)
+   Compiling zerocopy v0.8.57
+   Compiling zerofrom v0.1.8
+   Compiling yoke v0.8.3
+   Compiling video-ffmpeg v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/video-ffmpeg)
+   Compiling zerovec v0.11.8
+   Compiling zerotrie v0.2.5
+   Compiling tinystr v0.8.4
+   Compiling potential_utf v0.1.6
+   Compiling icu_collections v2.3.0
+   Compiling icu_locale_core v2.3.0
+   Compiling hyper v1.11.0
+   Compiling tower v0.5.3
+   Compiling tokio-rustls v0.26.4
+   Compiling icu_provider v2.3.1
+   Compiling hyper-util v0.1.20
+   Compiling icu_normalizer v2.3.0
+   Compiling icu_properties v2.3.0
+   Compiling hyper-rustls v0.27.9
+   Compiling idna_adapter v1.2.2
+   Compiling idna v1.1.0
+   Compiling half v2.7.1
+   Compiling url v2.5.8
+   Compiling publicsuffix v2.3.0
+   Compiling naga v30.0.1
+   Compiling cookie_store v0.22.1
+   Compiling tower-http v0.6.11
+   Compiling reqwest v0.12.28
+   Compiling source-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/source-core)
+   Compiling demux-api v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/demux-api)
+   Compiling mpeg-ts-demux v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/mpeg-ts-demux)
+   Compiling wgpu-naga-bridge v30.0.1
+   Compiling wgpu-hal v30.0.1
+   Compiling wgpu-core-deps-windows-linux-android v30.0.1
+   Compiling wgpu-core v30.0.1
+   Compiling wgpu v30.0.1
+   Compiling render-wgpu-video v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/render-wgpu-video)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 59.98s
+     Running unittests src/lib.rs (target/debug/deps/video_ffmpeg-33b7000329dec0af)
+
+running 59 tests
+test backend_factory::tests::backend_factory_reports_unavailable_instead_of_creating_fake_backend ... ok
+test capability_provider::tests::missing_ffmpeg_registers_unavailable_diagnostics ... ok
+test capability_provider::tests::too_old_ffmpeg_registers_unavailable_diagnostics ... ok
+test capability_provider::tests::probe_success_registers_exact_h264_baseline_software_output ... ok
+test capability_provider::tests::probe_success_registers_raw_software_outputs ... ok
+test codec_adapter::tests::frame_color_metadata_maps_bt2020_pq_hdr_side_data ... ok
+test codec_adapter::tests::frame_color_metadata_maps_bt2020_hlg_hdr_side_data ... ok
+test codec_adapter::tests::frame_color_metadata_maps_bt709_limited_and_full_range ... ok
+test codec_adapter::tests::bit_depth_mismatch_gets_typed_rejection ... ok
+test codec_adapter::tests::hdr_side_data_without_core_colorimetry_is_not_silently_promoted_to_hdr ... ok
+test codec_adapter::tests::profile_from_another_codec_gets_typed_rejection ... ok
+test codec_adapter::tests::profile_layout_mismatch_gets_typed_rejection ... ok
+test codec_adapter::tests::software_contract_plan_accepts_host_upload_contract ... ok
+test codec_adapter::tests::software_contract_plan_rejects_dma_buf_contract ... ok
+test codec_adapter::tests::stream_plan_accepts_h264_baseline_with_exact_planar_8bit_contract ... ok
+test codec_adapter::tests::stream_plan_maps_supported_codec_profile_to_decoder_and_exact_pixel_format ... ok
+test codec_adapter::tests::unknown_frame_color_metadata_does_not_create_fake_metadata ... ok
+test codec_adapter::tests::unsupported_codec_profile_gets_typed_rejection ... ok
+test codec_adapter::tests::unsupported_v1_layout_combination_gets_typed_rejection ... ok
+test decoder_thread::tests::accepted_ffmpeg_eof_rejects_receive_eagain_instead_of_spinning ... ok
+test decoder_thread::tests::eof_drain_with_budget_reports_draining_when_capped ... ok
+test decoder_thread::tests::eof_from_normal_packet_send_is_protocol_violation ... ok
+test decoder_thread::tests::fatal_receive_error_propagates_without_packet_completion ... ok
+test decoder_thread::tests::frame_hdr_side_data_merges_with_packet_core_colorimetry ... ok
+test decoder_thread::tests::flush_and_eof_drain_have_distinct_lifecycle_effects ... ok
+test decoder_thread::tests::pts_only_packet_time_base_resolves_materialized_frame_timestamp ... ok
+test decoder_thread::tests::pts_policy_uses_best_effort_then_pts_then_interpolation ... ok
+test decoder_thread::tests::receive_budget_caps_frames_and_marks_resource_budget_reached ... ok
+test decoder_thread::tests::receive_loop_allows_zero_one_or_many_frames_per_packet ... ok
+test decoder_thread::tests::receive_loop_uses_packet_color_when_frame_metadata_is_missing ... ok
+test decoder_thread::tests::release_driven_eof_continuation_preserves_last_coalesced_release_edge ... ok
+test decoder_thread::tests::send_packet_defers_when_pool_budget_is_zero_and_ffmpeg_needs_drain ... ok
+test decoder_thread::tests::send_packet_retries_same_padded_packet_after_eagain ... ok
+test decoder_thread::tests::start_decoder_thread_reports_feature_disabled_without_ffmpeg ... ok
+test ffi::codec_context::tests::codec_context_reports_feature_disabled_without_ffmpeg ... ok
+test ffi::codec_context::tests::codec_context_request_keeps_codec_only_constructor_as_compatibility_path ... ok
+test ffi::codec_context::tests::codec_context_request_preserves_adapter_pixel_format_policy ... ok
+test ffi::codec_context::tests::codec_context_request_preserves_max_frame_delay_option ... ok
+test ffi::codec_context::tests::codec_context_request_preserves_software_decode_thread_budget ... ok
+test ffi::error::tests::averror_mapping_keeps_distinct_decoder_states ... ok
+test ffi::error::tests::averror_status_preserves_operation_code_and_kind ... ok
+test ffi::frame::tests::frame_allocation_reports_feature_disabled_without_ffmpeg ... ok
+test ffi::packet::tests::owned_packet_reports_feature_disabled_without_ffmpeg ... ok
+test ffi::packet::tests::packet_time_base_rejects_values_outside_ffmpeg_rational_contract ... ok
+test ffi::packet::tests::padded_packet_keeps_payload_and_zero_padding_separate ... ok
+test ffi::pixel_format::tests::allowlist_deduplicates_without_losing_order ... ok
+test ffi::pixel_format::tests::allowlist_rejects_empty_adapter_policy ... ok
+test ffi::pixel_format::tests::neutral_layout_mapping_accepts_only_explicit_host_planar_yuv ... ok
+test probe::tests::compile_time_probe_reports_backend_id_without_runtime_calls ... ok
+test probe::tests::failure_diagnostic_codes_distinguish_required_outcomes ... ok
+test probe::tests::packed_ffmpeg_version_splits_into_major_minor_micro ... ok
+test probe::tests::report_mapping_preserves_missing_runtime_failure ... ok
+test probe::tests::report_mapping_preserves_probe_failed_failure ... ok
+test probe::tests::runtime_probe_without_feature_reports_no_build ... ok
+test probe::tests::runtime_version_mapping_accepts_minimum_supported_versions ... ok
+test probe::tests::runtime_version_mapping_rejects_too_old_avcodec ... ok
+test probe::tests::runtime_version_mapping_rejects_too_old_avutil ... ok
+test software_frame::tests::software_frame_plan_uses_neutral_contract_without_allocating_frame ... ok
+test tests::backend_id_matches_planned_public_diagnostic_name ... ok
+
+test result: ok. 59 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/aud005_packet_ack_loss.rs (target/debug/deps/aud005_packet_ack_loss-72a82909c264680a)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ffmpeg_runtime_probe.rs (target/debug/deps/ffmpeg_runtime_probe-5b3c65f23f37a5a5)
+
+running 1 test
+test installed_ffmpeg_runtime_probe_reports_available_runtime ... ignored, requires video-ffmpeg --features ffmpeg and installed FFmpeg runtime libraries
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/pts_only_mpeg_ts.rs (target/debug/deps/pts_only_mpeg_ts-3b2f8ebf8a013271)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/raw_ffi_boundary.rs (target/debug/deps/raw_ffi_boundary-5651ca6eb0e93b15)
+
+running 1 test
+test raw_ffmpeg_types_stay_inside_ffi_module ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/vertical_seek_wgpu.rs (target/debug/deps/vertical_seek_wgpu-b739d4eb1a54007e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

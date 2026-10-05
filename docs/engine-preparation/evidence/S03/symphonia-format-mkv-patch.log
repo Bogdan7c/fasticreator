@@ -1,0 +1,15 @@
+   Compiling symphonia-format-mkv v0.6.0 (/tmp/fasticut-s03-independent/crates/symphonia-format-mkv-patch)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.37s
+     Running unittests src/lib.rs (/tmp/fasticut-s03-patch-target/debug/deps/symphonia_format_mkv-26f12c6f056a57c7)
+
+running 7 tests
+test codecs::tests::codec_state_replaces_codec_private_without_dropping_other_video_extra_data ... ok
+test ebml::tests::verify_read_element_id ... ok
+test ebml::tests::verify_read_signed_vint ... ok
+test ebml::tests::verify_read_unsigned_vint ... ok
+test ebml::tests::declared_payload_beyond_document_end_is_structural_truncation ... ok
+test ebml::tests::streaming_eof_inside_declared_parent_is_structural_truncation ... ok
+test ebml::tests::exact_document_end_is_clean_but_partial_header_is_truncation ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
