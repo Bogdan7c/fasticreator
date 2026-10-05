@@ -1,7 +1,7 @@
 # Статус подготовки движка
 
 Обновлено 2026-10-05. Выполнены S01–S03 в границах переноса/самостоятельной сборки; runtime ещё не подключён.
-S03-fix и согласованный S03-fix-backend выполнены; все focused gates проходят. S04 не начат.
+S03-fix и согласованный S03-fix-backend выполнены; все focused gates проходят. S04 выполнен: owned runtime plan и snapshot boundary; S05 не начат.
 
 | Этап | Статус | Зависимости | Handoff |
 | --- | --- | --- | --- |
@@ -10,7 +10,7 @@ S03-fix и согласованный S03-fix-backend выполнены; все
 | S03 | done | S02 | [S03](sessions/S03.md) |
 | S03-fix | done | S03 | [S03-fix](sessions/S03-fix.md) |
 | S03-fix-backend | done (approved production fix) | S03-fix test adaptation | [S03-fix-backend](sessions/S03-fix-backend.md) |
-| S04 | pending | S03 + S03-fix | — |
+| S04 | done | S03 + S03-fix | [S04](sessions/S04.md) |
 | S05 | pending | S04 | — |
 | S06 | pending | S05 | — |
 | S07 | pending | S06 | — |
@@ -50,3 +50,5 @@ S03-fix и согласованный S03-fix-backend выполнены; все
 - Real backend runtime, actual DMA-BUF acceptance и native input smoke: not-verified; будущие соответствующие этапы. Native GPU устройства доступны, не путать с ограниченным sandbox.
 - Утверждённые scope/toolchain/clock/shell решения сохраняются. Следующий этап автоматически не начат.
 - Handoff для новых этапов: [шаблон](sessions/TEMPLATE.md).
+
+- [S04 evidence](../../docs/engine-preparation/evidence/S04/validation.json): editor native tests623 pass/2 ignored, check/fmt/diff pass. Полный owned plan до recording consumer; runtime execution не заявлено.

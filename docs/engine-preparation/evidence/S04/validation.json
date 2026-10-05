@@ -1,0 +1,38 @@
+{
+  "stage": "S04",
+  "date": "2026-10-05",
+  "base_head": "518055b9c65f8c2c187f1457731d0b6ea6182584",
+  "toolchain": "1.99.0",
+  "gates": {
+    "native_editor_tests": {
+      "command": "cargo +1.99.0 test -p fasticut --all-targets --locked",
+      "exit": 0,
+      "passed": 623,
+      "failed": 0,
+      "ignored": 2,
+      "log": "native-tests.log"
+    },
+    "sandbox_editor_tests": {
+      "exit": 101,
+      "passed": 621,
+      "failed": 2,
+      "ignored": 2,
+      "reason": "Raster environment mismatch: selected-video 7 pixels; empty-1360x780-125 1 pixel. Unchanged tests pass in native environment.",
+      "log": "sandbox-tests.log"
+    },
+    "check": {
+      "command": "cargo +1.99.0 check -p fasticut --all-targets --locked",
+      "exit": 0,
+      "log": "check.log"
+    },
+    "fmt": {
+      "command": "cargo +1.99.0 fmt --all --check",
+      "exit": 0
+    },
+    "diff": {
+      "command": "git diff --check",
+      "exit": 0
+    }
+  },
+  "scope": "Owned plan contract only; recording consumer is not playback/GPU execution; workspace-wide engine gates not repeated for unchanged crates."
+}

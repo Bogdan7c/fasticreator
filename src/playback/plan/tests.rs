@@ -1,0 +1,545 @@
+//! Проверяем принятый consumer-ом plan, включая жизнь после уничтожения документа.
+use super::track::SelectedStream;
+use super::*;
+use crate::editor::{EditorCommand, EditorController};
+use crate::model::clip_style::CropInsets;
+use crate::model::creative::{
+    EffectKind, EffectPlacement, TextAlignment, TextColor, TextStyle, TransitionKind,
+};
+use crate::model::keyframe::{KeyframeInterpolation, KeyframeParameter};
+use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
+use crate::model::project::{ClipContent, ClipSpec, Speed, TrackState};
+use crate::model::settings::{AudioSettings, FrameRate, FrameSize, PreviewQuality};
+use crate::model::time::TimeRange;
+use crate::state::selection::ClipSelection;
+
+#[derive(Default)]
+struct RecordingConsumer {
+    received: Option<PlaybackPlan>,
+}
+impl RecordingConsumer {
+    fn install(&mut self, plan: PlaybackPlan) {
+        self.received = Some(plan);
+    }
+    fn plan(&self) -> &PlaybackPlan {
+        self.received.as_ref().unwrap()
+    }
+}
+fn saved_bytes(project: &Project) -> Vec<u8> {
+    struct RecordingWriter(std::cell::RefCell<Vec<u8>>);
+    impl crate::project_file::ProjectWriter for RecordingWriter {
+        fn write(
+            &self,
+            _: &std::path::Path,
+            bytes: &[u8],
+        ) -> Result<std::time::SystemTime, crate::project_file::WriteError> {
+            self.0.replace(bytes.to_vec());
+            Ok(std::time::SystemTime::UNIX_EPOCH)
+        }
+    }
+    let writer = RecordingWriter(std::cell::RefCell::new(Vec::new()));
+    crate::project_file::save_document(project, std::path::Path::new("snapshot.fcut"), &writer)
+        .unwrap();
+    writer.0.into_inner()
+}
+fn secs(value: f64) -> Time {
+    Time::try_from_secs_f64(value).unwrap()
+}
+fn interval(start: f64, end: f64) -> TimeRange {
+    TimeRange::new(secs(start), secs(end)).unwrap()
+}
+fn receive(project: &Project) -> RecordingConsumer {
+    let mut consumer = RecordingConsumer::default();
+    consumer.install(PlaybackPlan::snapshot(project).unwrap());
+    consumer
+}
+
+#[test]
+fn mixed_plan_reaches_consumer_with_all_values_and_order() {
+    let settings = ProjectSettings::new(
+        FrameSize::new(1080, 1920).unwrap(),
+        FrameRate::new(30000, 1001).unwrap(),
+        AudioSettings::new(44100, 6).unwrap(),
+    )
+    .with_preview_quality(PreviewQuality::Draft);
+    let mut project = Project::new(settings);
+    let source = project
+        .add_source(
+            MediaSourceSpec::new(
+                "dual",
+                MediaStreams {
+                    video: true,
+                    audio: true,
+                },
+                secs(100.0),
+            )
+            .with_path("/media/dual.mp4")
+            .with_video_frame_size(FrameSize::new(1280, 720).unwrap()),
+        )
+        .unwrap();
+    let video = project.add_track(TrackKind::Video, "bottom");
+    let audio = project.add_track(TrackKind::Audio, "sound");
+    let text = project.add_track(TrackKind::Text, "titles");
+    let empty = project.add_track(TrackKind::Video, "empty overlay");
+    let speed = Speed::from_multiplier(1.25).unwrap();
+    let first = project
+        .add_clip(
+            video,
+            ClipSpec::media_stream(
+                "first",
+                source,
+                MediaKind::Video,
+                interval(2.0, 6.0),
+                secs(10.0),
+                speed,
+            ),
+        )
+        .unwrap();
+    let second = project
+        .add_clip(
+            video,
+            ClipSpec::media_stream(
+                "second",
+                source,
+                MediaKind::Video,
+                interval(6.0, 10.0),
+                secs(20.0),
+                Speed::NORMAL,
+            ),
+        )
+        .unwrap();
+    project
+        .add_clip(
+            audio,
+            ClipSpec::media_stream(
+                "audio",
+                source,
+                MediaKind::Audio,
+                interval(0.0, 12.0),
+                secs(30.0),
+                Speed::NORMAL,
+            ),
+        )
+        .unwrap();
+    let subtitle = project
+        .add_clip(
+            text,
+            ClipSpec::subtitle("subtitle", "Full text", interval(1.0, 9.0)),
+        )
+        .unwrap();
+    project
+        .set_clip_text_style(
+            subtitle,
+            TextStyle::new(73, TextColor::rgba(10, 30, 90, 180), TextAlignment::Left),
+        )
+        .unwrap();
+    let mut style = project.clip(first).unwrap().style().clone();
+    style.set_uniform_scale(false); // Значение старого API: независимые оси.
+    style.set_scale_axes(1.4, 0.6);
+    style.set_crop(CropInsets::new(0.1, 0.2, 0.05, 0.15));
+    style.pos_x = 23.0;
+    style.pos_y = -17.0;
+    style.rotation = 13.0;
+    style.volume = 0.7;
+    style.exposure = 0.3;
+    style.saturation = 0.8;
+    project.set_clip_style(first, style).unwrap();
+    for (index, parameter) in [
+        KeyframeParameter::PositionX,
+        KeyframeParameter::PositionY,
+        KeyframeParameter::Scale,
+        KeyframeParameter::Rotation,
+        KeyframeParameter::Opacity,
+        KeyframeParameter::Volume,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        project
+            .set_clip_keyframe(first, parameter, Time::ZERO, 0.2 + index as f32)
+            .unwrap();
+        project
+            .set_clip_keyframe(first, parameter, secs(4.0), 0.8 + index as f32)
+            .unwrap();
+    }
+    project
+        .set_clip_keyframe_interpolation(
+            first,
+            KeyframeParameter::PositionX,
+            KeyframeInterpolation::Hold,
+        )
+        .unwrap();
+    let tint = project
+        .add_clip_effect(
+            first,
+            EffectKind::TestTint {
+                strength_percent: 37,
+            },
+        )
+        .unwrap();
+    let unknown = project
+        .add_clip_effect(
+            first,
+            EffectKind::Unknown {
+                provider_id: "external".into(),
+                kind_id: "retained".into(),
+            },
+        )
+        .unwrap();
+    project
+        .move_clip_effect(first, unknown, EffectPlacement::Before(tint))
+        .unwrap();
+    project.set_clip_effect_enabled(first, tint, false).unwrap(); // enabled-state старого API.
+    project
+        .add_transition(
+            first,
+            second,
+            secs(0.5),
+            TransitionKind::Unknown {
+                provider_id: "external".into(),
+                kind_id: "transition".into(),
+            },
+        )
+        .unwrap();
+    project
+        .set_track_state(video, TrackState::Visibility(false))
+        .unwrap();
+    project
+        .set_track_state(audio, TrackState::Muted(true))
+        .unwrap();
+
+    let consumer = receive(&project);
+    let plan = consumer.plan();
+    assert_eq!(plan.settings(), settings);
+    assert_eq!(plan.duration(), secs(12.0));
+    assert_eq!(
+        plan.visual()
+            .tracks()
+            .iter()
+            .map(|t| (t.id(), t.layer_order()))
+            .collect::<Vec<_>>(),
+        vec![(video, 0), (text, 2), (empty, 3)]
+    );
+    assert_eq!(plan.audio().tracks()[0].id(), audio);
+    assert_eq!(plan.audio().tracks()[0].layer_order(), 1);
+    assert!(plan.audio().tracks()[0].muted());
+    assert!(!plan.visual().tracks()[0].visible());
+    assert!(plan.visual().tracks()[2].clips().is_empty());
+    let original_source = project.media_source(source).unwrap();
+    let received_source = &plan.sources()[0];
+    assert_eq!(received_source.content_key(), original_source.content_key());
+    assert_eq!(received_source.name(), original_source.name());
+    assert_eq!(received_source.streams(), original_source.streams());
+    assert_eq!(received_source.duration(), original_source.duration());
+    assert_eq!(received_source.resolved().media(), source);
+    assert_eq!(
+        received_source.resolved().asset_path().unwrap().as_str(),
+        "/media/dual.mp4"
+    );
+    assert_eq!(
+        received_source.resolved().frame_size(),
+        original_source.frame_size()
+    );
+    assert_eq!(plan.transitions(), project.transitions());
+    for track in plan.visual().tracks().iter().chain(plan.audio().tracks()) {
+        let original_track = project
+            .tracks()
+            .iter()
+            .find(|t| t.id() == track.id())
+            .unwrap();
+        assert_eq!(track.kind(), original_track.kind());
+        assert_eq!(track.name(), original_track.name());
+        assert_eq!(track.clips().len(), original_track.clips().len());
+        for (received, original) in track.clips().iter().zip(original_track.clips()) {
+            assert_eq!(received.id(), original.id());
+            assert_eq!(received.name(), original.name());
+            assert_eq!(received.content(), original.content());
+            assert_eq!(received.timeline(), original.timeline());
+            assert_eq!(received.source_start(), original.source_start());
+            assert_eq!(received.speed(), original.speed());
+            assert_eq!(received.style(), original.style());
+            assert_eq!(received.keyframes(), original.keyframes());
+            assert_eq!(received.text_presentation(), original.text_presentation());
+            assert_eq!(received.effects(), original.effects());
+            for at in [secs(1.0), secs(2.0), secs(3.5), secs(6.0), secs(20.0)] {
+                assert_eq!(
+                    received.evaluated_style_at(at),
+                    original.evaluated_style_at(at)
+                );
+            }
+        }
+    }
+    assert_eq!(
+        plan.audio().tracks()[0].clips()[0].selected_stream(),
+        SelectedStream::Media(MediaKind::Audio)
+    );
+    assert_eq!(
+        plan.visual().tracks()[0].clips()[0].selected_stream(),
+        SelectedStream::Media(MediaKind::Video)
+    );
+    assert_eq!(
+        plan.visual().tracks()[1].clips()[0].selected_stream(),
+        SelectedStream::GeneratedText
+    );
+    // Исполнитель переживает уничтожение всех владельцев изменяемого документа.
+    drop(project);
+    assert_eq!(
+        consumer.plan().visual().tracks()[0].clips()[0]
+            .effects()
+            .instances()[0]
+            .id(),
+        unknown
+    );
+}
+
+#[test]
+fn document_edit_and_selection_do_not_change_installed_snapshot_or_history() {
+    let mut project = Project::new(ProjectSettings::default());
+    let track = project.add_track(TrackKind::Text, "text");
+    let clip = project
+        .add_clip(track, ClipSpec::text("title", "before", interval(0.0, 4.0)))
+        .unwrap();
+    let mut controller = EditorController::new(project);
+    let revision = controller.revision();
+    let saved = controller.save_state();
+    let bytes = saved_bytes(controller.document());
+    let consumer = receive(controller.document());
+    let mut selection = ClipSelection::default();
+    selection.select_only(clip);
+    assert_eq!(
+        consumer.plan(),
+        &PlaybackPlan::snapshot(controller.document()).unwrap()
+    );
+    selection.clear();
+    assert_eq!(
+        consumer.plan(),
+        &PlaybackPlan::snapshot(controller.document()).unwrap()
+    );
+    assert_eq!(controller.revision(), revision);
+    assert_eq!(controller.save_state(), saved);
+    assert!(!controller.can_undo());
+    assert_eq!(saved_bytes(controller.document()), bytes);
+    controller
+        .apply(EditorCommand::SetClipText {
+            clip,
+            text: "after".into(),
+        })
+        .unwrap();
+    assert_eq!(
+        consumer.plan().visual().tracks()[0].clips()[0].content(),
+        &ClipContent::Text {
+            text: "before".into()
+        }
+    );
+    assert_ne!(
+        consumer.plan(),
+        &PlaybackPlan::snapshot(controller.document()).unwrap()
+    );
+    drop(controller);
+    assert_eq!(consumer.plan().duration(), secs(4.0));
+}
+
+#[test]
+fn empty_and_audio_only_plans_preserve_absent_metadata_and_gaps() {
+    let mut project = Project::new(ProjectSettings::default());
+    let empty = receive(&project);
+    assert!(empty.plan().visual().tracks().is_empty());
+    assert!(empty.plan().audio().tracks().is_empty());
+    assert!(empty.plan().sources().is_empty());
+    assert!(empty.plan().transitions().is_empty());
+    assert_eq!(empty.plan().duration(), Time::ZERO);
+    let source = project
+        .add_media_source("no invented path", MediaKind::Audio, secs(10.0))
+        .unwrap();
+    let track = project.add_track(TrackKind::Audio, "audio only");
+    project
+        .add_clip(
+            track,
+            ClipSpec::media_stream(
+                "sound",
+                source,
+                MediaKind::Audio,
+                interval(5.0, 7.0),
+                secs(1.0),
+                Speed::NORMAL,
+            ),
+        )
+        .unwrap();
+    let consumer = receive(&project);
+    assert!(consumer.plan().visual().tracks().is_empty());
+    assert_eq!(consumer.plan().duration(), secs(7.0));
+    assert_eq!(
+        consumer.plan().audio().tracks()[0].clips()[0].timeline(),
+        interval(5.0, 7.0)
+    );
+    assert!(
+        consumer.plan().sources()[0]
+            .resolved()
+            .asset_path()
+            .is_none()
+    );
+    assert!(
+        consumer.plan().sources()[0]
+            .resolved()
+            .frame_size()
+            .is_none()
+    );
+    assert_eq!(
+        consumer.plan().sources()[0].streams(),
+        MediaStreams::only(MediaKind::Audio)
+    );
+}
+
+#[test]
+fn refused_edit_keeps_consumer_snapshot_and_document_unchanged() {
+    let mut project = Project::new(ProjectSettings::default());
+    let source = project
+        .add_media_source("video", MediaKind::Video, secs(5.0))
+        .unwrap();
+    let track = project.add_track(TrackKind::Video, "video");
+    let clip = project
+        .add_clip(
+            track,
+            ClipSpec::media(
+                "clip",
+                source,
+                interval(0.0, 2.0),
+                Time::ZERO,
+                Speed::NORMAL,
+            ),
+        )
+        .unwrap();
+    let mut controller = EditorController::new(project);
+    let consumer = receive(controller.document());
+    let revision = controller.revision();
+    assert!(
+        consumer.plan().sources()[0]
+            .resolved()
+            .asset_path()
+            .is_none()
+    );
+    assert!(
+        consumer.plan().sources()[0]
+            .resolved()
+            .frame_size()
+            .is_none()
+    );
+    assert!(
+        controller
+            .apply(EditorCommand::SetClipText {
+                clip,
+                text: "invalid".into()
+            })
+            .is_err()
+    );
+    assert_eq!(controller.revision(), revision);
+    assert!(!controller.can_undo());
+    assert_eq!(
+        consumer.plan(),
+        &PlaybackPlan::snapshot(controller.document()).unwrap()
+    );
+}
+
+#[test]
+fn relink_changes_content_identity_without_mutating_installed_source() {
+    let mut project = Project::new(ProjectSettings::default());
+    let media = project
+        .add_source(
+            MediaSourceSpec::new("material", MediaStreams::only(MediaKind::Video), secs(5.0))
+                .with_path("/old.mp4"),
+        )
+        .unwrap();
+    let mut controller = EditorController::new(project);
+    let consumer = receive(controller.document());
+    let old_key = consumer.plan().sources()[0].content_key();
+    let revision = controller.revision();
+    assert!(
+        controller
+            .apply(EditorCommand::RelinkMediaSource {
+                media,
+                path: "   ".into(),
+            })
+            .is_err()
+    );
+    assert_eq!(controller.revision(), revision);
+    assert_eq!(
+        consumer.plan(),
+        &PlaybackPlan::snapshot(controller.document()).unwrap()
+    );
+    controller
+        .apply(EditorCommand::RelinkMediaSource {
+            media,
+            path: "/new.mp4".into(),
+        })
+        .unwrap();
+    let new_plan = PlaybackPlan::snapshot(controller.document()).unwrap();
+    assert_eq!(new_plan.sources()[0].content_key().media(), old_key.media());
+    assert_ne!(new_plan.sources()[0].content_key(), old_key);
+    assert_ne!(new_plan, *consumer.plan());
+    assert_eq!(
+        consumer.plan().sources()[0]
+            .resolved()
+            .asset_path()
+            .unwrap()
+            .as_str(),
+        "/old.mp4"
+    );
+    assert_eq!(
+        new_plan.sources()[0]
+            .resolved()
+            .asset_path()
+            .unwrap()
+            .as_str(),
+        "/new.mp4"
+    );
+}
+
+#[test]
+fn transitions_reach_consumer_in_insertion_order_including_audio_boundaries() {
+    let mut project = Project::new(ProjectSettings::default());
+    let media = project
+        .add_media_source("sound", MediaKind::Audio, secs(10.0))
+        .unwrap();
+    let track = project.add_track(TrackKind::Audio, "audio");
+    let clips: Vec<_> = (0..3)
+        .map(|index| {
+            project
+                .add_clip(
+                    track,
+                    ClipSpec::media_stream(
+                        "audio",
+                        media,
+                        MediaKind::Audio,
+                        interval(index as f64 * 2.0, (index + 1) as f64 * 2.0),
+                        Time::ZERO,
+                        Speed::NORMAL,
+                    ),
+                )
+                .unwrap()
+        })
+        .collect();
+    let later = project
+        .add_transition(clips[1], clips[2], secs(0.5), TransitionKind::TestCrossfade)
+        .unwrap();
+    let earlier = project
+        .add_transition(
+            clips[0],
+            clips[1],
+            secs(0.25),
+            TransitionKind::TestCrossfade,
+        )
+        .unwrap();
+    let consumer = receive(&project);
+    drop(project);
+    assert_eq!(
+        consumer
+            .plan()
+            .transitions()
+            .iter()
+            .map(|t| t.id())
+            .collect::<Vec<_>>(),
+        vec![later, earlier]
+    );
+    assert_eq!(consumer.plan().transitions()[0].outgoing(), clips[1]);
+    assert_eq!(consumer.plan().transitions()[1].incoming(), clips[1]);
+}
