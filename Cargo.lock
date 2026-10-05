@@ -1529,6 +1529,7 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "fasticut-ui",
+ "media-core",
  "rfd",
  "serde",
  "serde_json",

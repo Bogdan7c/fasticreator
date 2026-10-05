@@ -115,6 +115,14 @@ impl PlaybackClip {
     pub fn timeline(&self) -> TimeRange {
         self.clip.timeline()
     }
+    /// Общая с моделью граница project/source time; не читает изменяемый документ.
+    pub fn time_mapping(&self) -> crate::model::time::mapping::ClipTimeMapping {
+        crate::model::time::mapping::ClipTimeMapping::new(
+            self.timeline(),
+            crate::model::time::mapping::SourceTime::new(self.source_start()),
+            self.speed(),
+        )
+    }
     /// Начало trim в исходном материале.
     pub fn source_start(&self) -> Time {
         self.clip.source_start()

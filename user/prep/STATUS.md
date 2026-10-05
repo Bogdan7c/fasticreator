@@ -1,7 +1,7 @@
 # Статус подготовки движка
 
 Обновлено 2026-10-05. Выполнены S01–S03 в границах переноса/самостоятельной сборки; runtime ещё не подключён.
-S03-fix и согласованный S03-fix-backend выполнены; все focused gates проходят. S04–S05 выполнены: owned runtime plan, active instances и typed capability report; S06 не начат.
+S03-fix и согласованный S03-fix-backend выполнены; все focused gates проходят. S04–S06 выполнены: owned plan, active instances/capabilities, typed time mapping и seek acceptance; S07 не начат.
 
 | Этап | Статус | Зависимости | Handoff |
 | --- | --- | --- | --- |
@@ -12,7 +12,7 @@ S03-fix и согласованный S03-fix-backend выполнены; все
 | S03-fix-backend | done (approved production fix) | S03-fix test adaptation | [S03-fix-backend](sessions/S03-fix-backend.md) |
 | S04 | done | S03 + S03-fix | [S04](sessions/S04.md) |
 | S05 | done | S04 | [S05](sessions/S05.md) |
-| S06 | pending | S05 | — |
+| S06 | done | S05 | [S06](sessions/S06.md) |
 | S07 | pending | S06 | — |
 | S08 | pending | S07 | — |
 | S09 | pending | S08 | — |
@@ -54,3 +54,5 @@ S03-fix и согласованный S03-fix-backend выполнены; все
 - [S04 evidence](../../docs/engine-preparation/evidence/S04/validation.json): editor native tests623 pass/2 ignored, check/fmt/diff pass. Полный owned plan до recording consumer; runtime execution не заявлено.
 
 - [S05 evidence](../../docs/engine-preparation/evidence/S05/validation.json): native editor630 pass/2 ignored, focused playback13 pass, check/fmt/diff pass. [Capability matrix](../../docs/engine-preparation/capability-matrix.md): active queries/evaluation supported; runtime execution unavailable, simulation и output origin разделены. Audio visibility не выключает звук (правило подтверждено владельцем).
+
+- [S06 evidence](../../docs/engine-preparation/evidence/S06/validation.json): playback21 pass, native editor638 pass/2 ignored (включая raster), check/build/fmt/diff pass. [Time/seek contract](../../docs/engine-preparation/time-and-seek.md): fractional FPS+trim+speed до recording consumer, truthful actual PTS, checked overflow и terminal refusal. Доставка не означает GPU render; S07 не начат.

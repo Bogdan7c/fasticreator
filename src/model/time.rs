@@ -7,6 +7,8 @@ use crate::model::error::ModelError;
 // Импортируем точную дробь для умножения и деления времени.
 use crate::model::rational::Rational;
 
+pub mod mapping;
+
 // Число тиков в одной секунде: один тик равен 1/35 280 000 секунды.
 //
 // Константа выбрана как наименьшее общее кратное знаменателей типовых частот:
@@ -146,25 +148,22 @@ impl Time {
         Ok(Self { ticks })
     }
 
-    // Делим целое на целое с округлением половины от нуля.
-    // Единое правило округления документа: половина тика уходит от нуля,
-    // а ненулевая величина никогда не превращается в ноль.
+    // Округляем половину от нуля и сохраняем ненулевой минимум модели.
     fn rounded_division(numerator: i128, denominator: i128) -> Result<Self, ModelError> {
-        // Удваиваем числитель, чтобы решить судьбу половины тика.
-        let doubled = numerator * 2;
-        // Считаем модуль результата: floor((2·|числитель| + знаменатель) / (2·знаменатель)).
-        let magnitude = (doubled.abs() + denominator) / (denominator * 2);
-        // Возвращаем знак исходного числителя.
-        let rounded = if numerator < 0 { -magnitude } else { magnitude };
-        // Ненулевая величина не должна исчезать из-за округления.
-        let rounded = if rounded == 0 && numerator != 0 {
-            // Оставляем минимальный ненулевой тик с тем же знаком.
-            if numerator < 0 { -1 } else { 1 }
+        // Деление на частное и остаток не удваивает потенциально огромный числитель.
+        let quotient = numerator / denominator;
+        let remainder = numerator % denominator;
+        let round_away = remainder.abs() >= (denominator + 1) / 2;
+        let rounded = if round_away {
+            quotient + numerator.signum()
         } else {
-            // Иначе оставляем честно округлённое значение.
+            quotient
+        };
+        let rounded = if rounded == 0 && numerator != 0 {
+            numerator.signum()
+        } else {
             rounded
         };
-        // Переводим результат в представимый диапазон времени.
         Self::from_extended(rounded)
     }
 }

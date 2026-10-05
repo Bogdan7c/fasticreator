@@ -513,14 +513,16 @@ impl Clip {
         self.source_start
     }
 
-    // Считаем точную позицию источника для момента на таймлайне с учётом скорости клипа.
+    // Общая с playback формула; caller по-прежнему проверяет активный диапазон.
     pub fn source_time_at(&self, at: Time) -> Result<Time, ModelError> {
-        // Находим точный офсет внутри клипа: caller уже проверяет полуоткрытый диапазон.
-        let timeline_offset = at.checked_sub(self.start())?;
-        // Переводим офсет таймлайна в офсет источника через точную дробь скорости.
-        let source_offset = timeline_offset.multiplied(self.speed.ratio())?;
-        // Прибавляем офсет к trim-start без переполнения.
-        self.source_start.checked_add(source_offset)
+        use crate::model::time::mapping::{ClipTimeMapping, ProjectTime, SourceTime};
+        ClipTimeMapping::new(
+            self.timeline(),
+            SourceTime::new(self.source_start),
+            self.speed,
+        )
+        .source_at(ProjectTime::new(at))
+        .map(SourceTime::time)
     }
 
     // Отдаём диапазон источника: он выведен из длины клипа и скорости.

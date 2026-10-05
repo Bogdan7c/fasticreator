@@ -1,0 +1,60 @@
+{
+  "stage": "S06",
+  "date": "2026-10-05",
+  "base_head": "2ff7fd536ff144cc41fb6afeeb040b4e0492ad85",
+  "toolchain": "1.99.0",
+  "gates": {
+    "focused": {
+      "command": "cargo test -p fasticut playback:: --locked --offline",
+      "exit": 0,
+      "passed": 21,
+      "failed": 0,
+      "log": "focused.log"
+    },
+    "native_editor_tests": {
+      "command": "cargo test -p fasticut --all-targets --locked --offline",
+      "exit": 0,
+      "passed": 638,
+      "failed": 0,
+      "ignored": 2,
+      "log": "native-tests.log",
+      "environment": "Native GPU access outside filesystem sandbox; existing raster suite passed"
+    },
+    "check": {
+      "command": "cargo check -p fasticut --all-targets --locked --offline",
+      "exit": 0,
+      "log": "check.log"
+    },
+    "build": {
+      "command": "cargo build -p fasticut --locked --offline",
+      "exit": 0,
+      "log": "build.log"
+    },
+    "fmt": {
+      "command": "cargo fmt --all --check",
+      "exit": 0
+    },
+    "diff": {
+      "command": "git diff --check",
+      "exit": 0
+    },
+    "serena_diagnostics": {
+      "files": [
+        "src/model/time/mapping.rs",
+        "src/playback/time.rs",
+        "src/playback/seek.rs"
+      ],
+      "errors": 0
+    }
+  },
+  "scope": "Typed shared project/source mapping, checked signed engine timebase, frame coverage and seek acceptance. Eight new tests; fractional source FPS 30000/1001 with trim/speed reaches recording presentation. Engine crates unchanged; full workspace gate not repeated per S06 protocol.",
+  "rounding": "Existing model nearest, ties away from zero, nonzero minimum +/-1 tick preserved. Quotient/remainder removes intermediate i128 doubling overflow.",
+  "limitations": [
+    "Recording presentation is delivery proof, not GPU rendering",
+    "Runtime workers, UI transport and real files are not connected in S06",
+    "S10 must filter full document/plan/session/media/stream identities upstream of local seek key",
+    "GPU readback scenario belongs to S29",
+    "Existing fetch_update deprecation warning unchanged",
+    "Two existing ignored candidate/performance generators not run"
+  ]
+}
