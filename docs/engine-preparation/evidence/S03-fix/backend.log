@@ -1,0 +1,252 @@
+   Compiling cros-codecs v0.0.6 (/home/bogdan/projects/fasticut/crates/cros-codecs-patch)
+warning: unused import: `gbm_bo_import`
+  --> src/video_frame/gbm_video_frame.rs:40:5
+   |
+40 |     gbm_bo_import, gbm_bo_map, gbm_bo_transfer_flags, gbm_bo_unmap, gbm_create_device, gbm_device,
+   |     ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `bitrate_target` is never used
+  --> src/encoder.rs:39:19
+   |
+33 | impl RateControl {
+   | ---------------- method in this implementation
+...
+39 |     pub(crate) fn bitrate_target(&self) -> Option<u64> {
+   |                   ^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `get_test_frame_t` is never used
+   --> src/encoder.rs:224:12
+    |
+224 |     pub fn get_test_frame_t(ts: u64, max_ts: u64) -> f32 {
+    |            ^^^^^^^^^^^^^^^^
+
+warning: function `gen_test_frame` is never used
+   --> src/encoder.rs:228:12
+    |
+228 |     pub fn gen_test_frame<F>(frame_width: usize, frame_height: usize, t: f32, mut set_pix: F)
+    |            ^^^^^^^^^^^^^^
+
+warning: function `fill_test_frame_nm12` is never used
+   --> src/encoder.rs:264:12
+    |
+264 |     pub fn fill_test_frame_nm12(
+    |            ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `fill_test_frame_nv12` is never used
+   --> src/encoder.rs:296:12
+    |
+296 |     pub fn fill_test_frame_nv12(
+    |            ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `fill_test_frame_p010` is never used
+   --> src/encoder.rs:310:12
+    |
+310 |     pub fn fill_test_frame_p010(
+    |            ^^^^^^^^^^^^^^^^^^^^
+
+warning: `cros-codecs` (lib) generated 2 warnings (run `cargo fix --lib -p cros-codecs` to apply 1 suggestion)
+warning: unused import: `std::ptr`
+ --> examples/perf_test.rs:6:5
+  |
+6 | use std::ptr;
+  |     ^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `Duration`
+ --> examples/perf_test.rs:7:17
+  |
+7 | use std::time::{Duration, Instant};
+  |                 ^^^^^^^^
+
+warning: struct `MD5Context` is never constructed
+   --> examples/ccdec/md5.rs:140:12
+    |
+140 | pub struct MD5Context {
+    |            ^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: associated items `new`, `consume`, and `flush` are never used
+   --> examples/ccdec/md5.rs:150:12
+    |
+149 | impl MD5Context {
+    | --------------- associated items in this implementation
+150 |     pub fn new() -> Self {
+    |            ^^^
+...
+161 |     pub fn consume(&mut self, input: &[u8]) {
+    |            ^^^^^^^
+...
+171 |     pub fn flush(&mut self) -> String {
+    |            ^^^^^
+
+warning: constant `K_ADDR_ALIGN` is never used
+  --> examples/perf_test.rs:10:7
+   |
+10 | const K_ADDR_ALIGN: usize = 16;
+   |       ^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `K_DATA_LEN` is never used
+  --> examples/perf_test.rs:11:7
+   |
+11 | const K_DATA_LEN: usize = 480 * 288 * 3 / 2;
+   |       ^^^^^^^^^^
+
+warning: `cros-codecs` (example "ccdec" test) generated 2 warnings
+warning: `cros-codecs` (example "perf_test" test) generated 4 warnings (run `cargo fix --example "perf_test" -p cros-codecs --tests` to apply 2 suggestions)
+warning: `cros-codecs` (lib test) generated 7 warnings (2 duplicates)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.86s
+     Running unittests src/lib.rs (crates/cros-codecs-patch/target/debug/deps/cros_codecs-e06869814674373c)
+
+running 122 tests
+test bitstream_utils::tests::read_signed_bits ... ok
+test bitstream_utils::tests::read_stream_without_escape_and_trailing_zero_bytes ... ok
+test bitstream_utils::tests::read_ue ... ok
+test bitstream_utils::tests::skip_epb_when_enabled ... ok
+test backend::dummy::decoder::tests::allocation_failure_and_reset_preserve_output_frame_and_field_ownership ... ok
+test bitstream_utils::tests::single_byte_stream ... ok
+test bitstream_utils::tests::stop_bit_occupy_full_byte ... ok
+test bitstream_utils::tests::test_bitwriter_f1 ... ok
+test bitstream_utils::tests::test_bitwriter_f3 ... ok
+test bitstream_utils::tests::test_bitwriter_f4 ... ok
+test bitstream_utils::tests::test_ivf_file_header ... ok
+test bitstream_utils::tests::test_ivf_frame_header ... ok
+test c2_wrapper::feature_tests::decoder::backend_creation_errors_do_not_mutate_client_state ... ok
+test c2_wrapper::feature_tests::decoder::unavailable_conversion_is_rejected_without_allocation_or_output ... ok
+test c2_wrapper::feature_tests::decoder::direct_decoder_delivers_allocated_pixels_to_client ... ok
+test c2_wrapper::feature_tests::encoder::backend_creation_errors_do_not_mutate_client_state ... ok
+test c2_wrapper::feature_tests::encoder::missing_encoder_returns_error_before_client_side_effects ... ok
+test c2_wrapper::feature_tests::encoder::generic_encoder_delivers_input_pixels_as_fake_coded_output ... ok
+test c2_wrapper::feature_tests::encoder::rejected_encoder_keeps_preexisting_job_in_client_queue ... ok
+test c2_wrapper::feature_tests::generic_pool_keeps_old_frame_alive_without_returning_it_to_resized_pool ... ok
+test codec::av1::parser::tests::global_motion_translation_keeps_subexp_offset_for_large_values ... ok
+test codec::av1::parser::tests::global_motion_without_primary_ref_uses_identity_for_altref ... ok
+test codec::av1::parser::tests::parse_annexb ... ok
+test codec::av1::parser::tests::setup_shear_keeps_wide_global_motion_products ... ok
+test codec::av1::parser::tests::setup_shear_rejects_invalid_transform_after_wide_rounding ... ok
+test codec::av1::synthesizer::tests::sequence_header_obu_av1_annexb ... ok
+test codec::av1::synthesizer::tests::frame_header_obu ... ok
+test codec::av1::synthesizer::tests::sequence_header_obu_test25fps ... ok
+test codec::av1::synthesizer::tests::temporal_delim_obu ... ok
+test codec::av1::writer::tests::test_leb128 ... ok
+test codec::av1::writer::tests::test_su ... ok
+test codec::av1::writer::tests::test_uvlc ... ok
+test codec::h264::nalu_writer::tests::simple_bits ... ok
+test codec::h264::nalu_writer::tests::simple_first_few_ue ... ok
+test codec::h264::nalu_writer::tests::writer_emulation_prevention ... ok
+test codec::h264::nalu_writer::tests::writer_reader ... ok
+test codec::h264::parser::tests::max_long_term_frame_idx ... ok
+test codec::h264::parser::tests::invalid_sps_crop_width ... ok
+test codec::av1::parser::tests::parse_test25fps ... ok
+test codec::av1::parser::tests::parse_annexb_full ... ok
+test codec::h264::synthesizer::tests::synthesize_pps ... ok
+test codec::h264::synthesizer::tests::synthesize_sps ... ok
+test codec::h265::parser::tests::chromium_sps_parsing ... ok
+test codec::h265::parser::tests::chromium_pps_parsing ... ok
+test codec::h265::parser::tests::chromium_vps_parsing ... ok
+test codec::h264::synthesizer::tests::synthesize_sps_scaling_lists ... ok
+test codec::h265::parser::tests::nalu_header_accepts_unspecified_type_62_for_dolby_vision_rpu ... ok
+test codec::h265::parser::tests::test25fps_pps_header_parsing ... ok
+test codec::h265::parser::tests::test25fps_sps_header_parsing ... ok
+test codec::h265::parser::tests::slice_header_parses_more_than_32_entry_point_offsets ... ok
+test codec::h265::parser::tests::test25fps_vps_header_parsing ... ok
+test codec::vp8::bool_decoder::tests::decode_bools_with_ones_and_even_probabilities ... ok
+test codec::vp8::bool_decoder::tests::decode_bools_with_parities_and_increasing_probabilities ... ok
+test codec::vp8::bool_decoder::tests::decode_bools_with_zeros_and_even_probabilities ... ok
+test codec::vp8::bool_decoder::tests::decode_literals_with_ones_and_even_probabilities ... ok
+test codec::vp8::bool_decoder::tests::decode_literals_with_zeros_and_even_probabilities ... ok
+test codec::vp9::parser::tests::test_parse_superframe ... ok
+test codec::vp8::parser::tests::gst_intra ... ok
+test codec::vp8::parser::tests::gst_inter ... ok
+test codec::h265::parser::tests::chromium_slice_header_parsing ... ok
+test decoder::stateless::h264::tests::test_64x64_progressive_i_block ... ok
+test codec::vp9::parser::tests::test_parse_test25fps ... ok
+test decoder::stateless::h264::tests::test_64x64_progressive_i_p_b_p_high_block ... ok
+test decoder::stateless::h264::tests::test_64x64_progressive_i_p_b_p_block ... ok
+test decoder::stateless::h264::tests::test_64x64_progressive_i_nonblock ... ok
+test decoder::stateless::h264::tests::test_64x64_progressive_i_p_b_p_high_nonblock ... ok
+test decoder::stateless::h264::tests::test_64x64_progressive_i_p_b_p_nonblock ... ok
+test decoder::stateless::h265::tests::rps_duplicate_check_detects_same_picture_in_two_lists ... ok
+test decoder::stateless::h265::tests::rps_duplicate_check_accepts_unique_resolved_pictures ... ok
+test decoder::stateless::h264::tests::test_64x64_progressive_i_p_block ... ok
+test decoder::stateless::h265::tests::rps_duplicate_check_ignores_missing_references ... ok
+test decoder::stateless::h264::tests::test_64x64_progressive_i_p_nonblock ... ok
+test codec::h265::parser::tests::test25fps_slice_header_parsing ... ok
+test decoder::stateless::h265::tests::test_64x64_progressive_i_block ... ok
+test decoder::stateless::h265::tests::test_64x64_progressive_i_nonblock ... ok
+test codec::av1::parser::tests::parse_test25fps_obus ... ok
+test decoder::stateless::h265::tests::test_64x64_progressive_i_p_b_p_block ... ok
+test decoder::stateless::h265::tests::test_64x64_progressive_i_p_b_p_nonblock ... ok
+test decoder::stateless::h265::tests::test_64x64_progressive_i_p_block ... ok
+test decoder::stateless::h265::tests::test_64x64_progressive_i_p_nonblock ... ok
+test decoder::stateless::h265::tests::test_bear_nonblock ... ok
+test decoder::stateless::av1::tests::test_25fps_block ... ok
+test decoder::stateless::tests::harness::decode_sync_flush_and_allocation_failures_are_reported ... ok
+test decoder::stateless::av1::tests::test_25fps_nonblock ... ok
+test decoder::stateless::tests::harness::extra_output_is_rejected_even_when_crc_is_disabled - should panic ... ok
+test decoder::stateless::tests::harness::missing_output_is_rejected_even_when_crc_is_disabled - should panic ... ok
+test decoder::stateless::h265::tests::test_bbb_nonblock ... ok
+test decoder::stateless::tests::harness::native_decoded_surface_reaches_crc_consumer ... ok
+test decoder::stateless::h265::tests::test_bbb_block ... ok
+test decoder::stateless::tests::harness::packets_reach_consumer_in_order_including_partial_input_and_flush ... ok
+test decoder::stateless::tests::harness::repeated_empty_control_transition_fails_without_delivering_a_frame ... ok
+test decoder::stateless::tests::harness::one_empty_control_transition_still_delivers_the_frame ... ok
+test decoder::stateless::tests::harness::packet_outputs_pass_ordered_crc_without_coded_padding ... ok
+test decoder::stateless::tests::harness::swapped_output_is_rejected_by_crc - should panic ... ok
+test decoder::stateless::h265::tests::test_bear_block ... ok
+test decoder::stateless::vp9::tests::show_existing_frame2_block ... ok
+test decoder::stateless::vp9::tests::show_existing_frame2_nonblock ... ok
+test decoder::stateless::vp9::tests::show_existing_frame_block ... ok
+test codec::h265::parser::tests::parse_nalus_from_stream_file ... ok
+test decoder::stateless::vp9::tests::show_existing_frame_nonblock ... ok
+test codec::h264::parser::tests::parse_nalus_from_stream_file ... ok
+test decoder::tests::test_ready_frame_queue_poll ... ok
+test image_processing::tests::test_i420_to_nv12 ... ok
+test tests::fourcc_debug ... ok
+test image_processing::tests::test_nv12_to_i420 ... ok
+test tests::fourcc_display ... ok
+test tests::fourcc_u32 ... ok
+test tests::fourcc_u8_4 ... ok
+test codec::h265::parser::tests::parse_syntax_from_nals ... ok
+test codec::h264::parser::tests::parse_test25fps ... ok
+test decoder::stateless::vp9::tests::test_25fps_block ... ok
+test decoder::stateless::vp9::tests::test_25fps_nonblock ... ok
+test decoder::stateless::h264::tests::test_25fps_interlaced_block ... ok
+test decoder::stateless::h264::tests::test_25fps_interlaced_nonblock ... ok
+test decoder::stateless::h265::tests::test_25fps_nonblock ... ok
+test decoder::stateless::h264::tests::test_25fps_block ... ok
+test decoder::stateless::h265::tests::test_25fps_block ... ok
+test decoder::stateless::h264::tests::test_25fps_nonblock ... ok
+test decoder::stateless::vp9::tests::test_resolution_change_500frames_block ... ok
+test decoder::stateless::vp9::tests::test_resolution_change_500frames_nonblock ... ok
+test decoder::stateless::vp8::tests::test_25fps_nonblock ... ok
+test decoder::stateless::vp8::tests::test_25fps_block ... ok
+
+test result: ok. 122 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running unittests examples/ccdec/main.rs (crates/cros-codecs-patch/target/debug/examples/ccdec-5e38d6f93968cd9e)
+
+running 1 test
+test md5::tests::digest_simple_strings ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/ccenc/main.rs (crates/cros-codecs-patch/target/debug/examples/ccenc-5e88cbe053614039)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/perf_test.rs (crates/cros-codecs-patch/target/debug/examples/perf_test-2f3728906ba26448)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

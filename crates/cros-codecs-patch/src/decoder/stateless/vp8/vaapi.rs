@@ -301,6 +301,8 @@ impl<V: VideoFrame> StatelessDecoder<Vp8, VaapiBackend<V>> {
 
 #[cfg(test)]
 mod tests {
+    use crate::backend::dummy::decoder::TestFrame;
+    use crate::backend::vaapi::decoder::VaapiBackend;
     use libva::BufferType;
     use libva::Display;
     use libva::IQMatrix;
@@ -309,12 +311,11 @@ mod tests {
 
     use crate::bitstream_utils::IvfIterator;
     use crate::codec::vp8::parser::Parser;
+    use crate::decoder::stateless::tests::decode_packets;
     use crate::decoder::stateless::tests::test_decode_stream;
     use crate::decoder::stateless::tests::TestStream;
     use crate::decoder::stateless::StatelessDecoder;
     use crate::decoder::BlockingMode;
-    use crate::utils::simple_playback_loop;
-    use crate::utils::simple_playback_loop_owned_frames;
     use crate::DecodedFormat;
     use crate::Resolution;
 
@@ -327,18 +328,14 @@ mod tests {
         blocking_mode: BlockingMode,
     ) {
         let display = Display::open().unwrap();
-        let decoder = StatelessDecoder::<Vp8, _>::new_vaapi::<()>(display, blocking_mode).unwrap();
+        let decoder =
+            StatelessDecoder::<Vp8, VaapiBackend<TestFrame>>::new_vaapi(display, blocking_mode)
+                .unwrap();
 
         test_decode_stream(
             |d, s, c| {
-                simple_playback_loop(
-                    d,
-                    IvfIterator::new(s),
-                    c,
-                    &mut simple_playback_loop_owned_frames,
-                    output_format,
-                    blocking_mode,
-                )
+                assert_eq!(output_format, DecodedFormat::NV12, "harness supports NV12 output");
+                decode_packets(d, IvfIterator::new(s), c)
             },
             decoder,
             test,

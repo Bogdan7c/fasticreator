@@ -1,0 +1,133 @@
+{
+  "schema_version": 1,
+  "date": "2026-10-05",
+  "status": "done",
+  "stages": [
+    "S03-fix",
+    "S03-fix-backend"
+  ],
+  "starting_head": "9103d209c125636e6a53adda52fb2d5b6e2e3180",
+  "toolchain": "1.99.0",
+  "gates": [
+    {
+      "name": "default",
+      "command": "cargo +1.99.0 test --manifest-path crates/cros-codecs-patch/Cargo.toml --all-targets --locked",
+      "exit_code": 0,
+      "expected_exit_code": 0,
+      "status": "pass",
+      "log": "default.log",
+      "log_sha256": "c723ce474ba6fd3f61451168d1a07a31b3aa5e26cfad166eb6930db66b59e288",
+      "tests": {
+        "passed": 62,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "name": "backend",
+      "command": "cargo +1.99.0 test --manifest-path crates/cros-codecs-patch/Cargo.toml --all-targets --features backend --locked",
+      "exit_code": 0,
+      "expected_exit_code": 0,
+      "status": "pass",
+      "log": "backend.log",
+      "log_sha256": "d86a9b6ce0a67f258ddb34de2befc380a5084e1163b8659547b0a2a88af3e9bf",
+      "tests": {
+        "passed": 123,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "name": "vaapi",
+      "command": "CARGO_TARGET_DIR=/tmp/fasticut-s03-patch-target cargo +1.99.0 test --offline --manifest-path /tmp/fasticut-s03-fix/crates/cros-codecs-patch/Cargo.toml --all-targets --features vaapi --locked --config 'patch.crates-io.cros-libva.path=\"/tmp/fasticut-s03-fix/crates/cros-libva-patch\"'",
+      "exit_code": 0,
+      "expected_exit_code": 0,
+      "status": "pass",
+      "log": "vaapi.log",
+      "log_sha256": "fdd3636cf12e1b1bc4434360e13bc2052f91815ff4869309d8f92bf3ee9d70d8",
+      "tests": {
+        "passed": 126,
+        "failed": 0,
+        "ignored": 38
+      }
+    },
+    {
+      "name": "workspace-all-features-test",
+      "command": "cargo +1.99.0 test --workspace --all-targets --all-features --locked",
+      "exit_code": 0,
+      "expected_exit_code": 0,
+      "status": "pass",
+      "log": "workspace-all-features-test.log",
+      "log_sha256": "7e29356de018ccca161ac23ff7f19a2c2850bf328728da6f7fbb0aa55e027591",
+      "tests": {
+        "passed": 2727,
+        "failed": 0,
+        "ignored": 26
+      }
+    },
+    {
+      "name": "workspace-all-features-check",
+      "command": "cargo +1.99.0 check --workspace --all-targets --all-features --locked",
+      "exit_code": 0,
+      "expected_exit_code": 0,
+      "status": "pass",
+      "log": "workspace-all-features-check.log",
+      "log_sha256": "b0d4c93e6e9a241fb61f73e2e4d3953c7ab5c217f0b4205cbbca7dbe33a8726a"
+    },
+    {
+      "name": "workspace-fmt",
+      "command": "cargo +1.99.0 fmt --all --check",
+      "exit_code": 0,
+      "expected_exit_code": 0,
+      "status": "pass",
+      "log": "workspace-fmt.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "ccdec-unavailable",
+      "command": "cargo +1.99.0 run --manifest-path crates/cros-codecs-patch/Cargo.toml --example ccdec --features backend --locked",
+      "exit_code": 1,
+      "expected_exit_code": 1,
+      "status": "pass",
+      "log": "ccdec-unavailable.log",
+      "log_sha256": "aa296b1e4137fca10239e4f89af36287818233a7a81393368ee39a0a14a66109"
+    },
+    {
+      "name": "ccenc-unavailable",
+      "command": "cargo +1.99.0 run --manifest-path crates/cros-codecs-patch/Cargo.toml --example ccenc --features backend --locked",
+      "exit_code": 1,
+      "expected_exit_code": 1,
+      "status": "pass",
+      "log": "ccenc-unavailable.log",
+      "log_sha256": "895e2a32b1859c68809d4c21f4c9b09d9e3d01fdca083d25e9e8cd58d559b1dc"
+    }
+  ],
+  "temporary_lock_generation": "cargo +1.99.0 generate-lockfile --offline --manifest-path /tmp/fasticut-s03-fix/crates/cros-codecs-patch/Cargo.toml --config 'patch.crates-io.cros-libva.path=\"/tmp/fasticut-s03-fix/crates/cros-libva-patch\"'",
+  "temporary_lock_sha256": "43e6cbf8113e6d9f416485241784eb4e214f37e583e3bd38ef04a76144e1230f",
+  "local_libva_selection": {
+    "name": "cros-libva",
+    "version": "0.0.12",
+    "source": null,
+    "manifest_path": "/tmp/fasticut-s03-fix/crates/cros-libva-patch/Cargo.toml"
+  },
+  "adaptation_manifest": "adaptation.json",
+  "adaptation_manifest_sha256": "7926a119a420dc03a41450a38fdbbcb71e9c49303bd4d45051db35ea4bbeae89",
+  "historical_backend_only_failure": {
+    "status": "resolved in user-approved S03-fix-backend",
+    "exit_code": 101,
+    "production_compile_errors": 11,
+    "log": "backend-before.log",
+    "log_sha256": "d0d2a5c1f7f27aeee538b865b15a0559757e357025cfb015ea7aaad013bf13a5"
+  },
+  "regressions_added": {
+    "harness": 10,
+    "backend_feature_contract": 8
+  },
+  "limitations": [
+    "Hardware ignored tests not executed; no real GPU playback/encode proof",
+    "V4L2 and simultaneous vaapi+v4l2 configurations not verified",
+    "Offline focused gate uses prepopulated registry cache",
+    "Root workspace does not run excluded patch dependency tests; standalone gates remain necessary"
+  ],
+  "next_stage": "S04 not started"
+}

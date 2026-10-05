@@ -518,16 +518,26 @@ mod tests {
     fn test_nv12_to_i420() {
         let test_input = include_bytes!("test_data/puppets-480x270_20230825.nv12.yuv");
         let test_expected_output = include_bytes!("test_data/puppets-480x270_20230825.i420.yuv");
-
-        let mut test_output = [0u8; 480 * 288 * 3 / 2];
-        let (test_y_output, test_uv_output) = test_output.split_at_mut(480 * 288);
-        let (test_u_output, test_v_output) = test_uv_output.split_at_mut(480 * 288 / 4);
+        // Fixtures содержат полную coded область 480×288, включая нижний padding.
+        const WIDTH: usize = 480;
+        const HEIGHT: usize = 288;
+        let luma_size = WIDTH * HEIGHT;
+        let mut test_output = vec![0; luma_size * 3 / 2];
+        let (test_y_output, test_uv_output) = test_output.split_at_mut(luma_size);
+        let (test_u_output, test_v_output) = test_uv_output.split_at_mut(luma_size / 4);
         nv12_to_i420(
-            &test_input[0..480 * 288],
+            &test_input[..luma_size],
+            WIDTH, // src_y_stride
             test_y_output,
-            &test_input[480 * 288..480 * 288 * 3 / 2],
+            WIDTH, // dst_y_stride
+            &test_input[luma_size..],
+            WIDTH, // src_uv_stride
             test_u_output,
+            WIDTH / 2, // dst_u_stride
             test_v_output,
+            WIDTH / 2, // dst_v_stride
+            WIDTH,
+            HEIGHT,
         );
         assert_eq!(test_output, *test_expected_output);
     }

@@ -56,6 +56,19 @@ pub trait C2EncoderBackend {
         input_format: DecodedFormat,
         output_format: EncodedFormat,
     ) -> Result<(Box<dyn VideoEncoder<V>>, Resolution, Resolution), String>;
+    /// Без hardware feature backend обязан предоставить generic encoder явно.
+    /// Default сохраняет причину отказа и не создаёт пустой успешный worker.
+    #[cfg(not(any(feature = "vaapi", feature = "v4l2")))]
+    fn get_encoder<V: VideoFrame>(
+        &mut self,
+        input_format: DecodedFormat,
+        output_format: EncodedFormat,
+    ) -> Result<(Box<dyn VideoEncoder<V>>, Resolution, Resolution), String> {
+        Err(format!(
+            "C2 encoder for {input_format:?} -> {output_format:?} is unavailable without a backend implementation"
+        ))
+    }
+
     #[cfg(feature = "v4l2")]
     fn get_encoder<V: VideoFrame>(
         &mut self,
@@ -71,7 +84,8 @@ where
     V: VideoFrame + Send,
     B: C2EncoderBackend,
 {
-    #[cfg(feature = "vaapi")]
+    // VAAPI и generic implementations принимают V; V4L2 требует свой wrapper.
+    #[cfg(any(feature = "vaapi", not(feature = "v4l2")))]
     encoder: Box<dyn VideoEncoder<V>>,
     #[cfg(feature = "v4l2")]
     encoder: Box<dyn VideoEncoder<V4l2VideoFrame<V>>>,
@@ -253,7 +267,7 @@ where
                     layout: Default::default(),
                     force_keyframe: false,
                 };
-                #[cfg(feature = "vaapi")]
+                #[cfg(any(feature = "vaapi", not(feature = "v4l2")))]
                 let encode_result = self.encoder.encode(meta, frame);
                 #[cfg(feature = "v4l2")]
                 let encode_result = self.encoder.encode(meta, V4l2VideoFrame(frame));

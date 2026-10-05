@@ -559,17 +559,18 @@ impl<V: VideoFrame> StatelessDecoder<H264, VaapiBackend<V>> {
 mod tests {
     use std::rc::Rc;
 
+    use crate::backend::dummy::decoder::TestFrame;
+    use crate::backend::vaapi::decoder::VaapiBackend;
     use libva::Display;
 
     use crate::bitstream_utils::NalIterator;
     use crate::codec::h264::parser::{Nalu, Sps};
     use crate::decoder::stateless::h264::H264;
+    use crate::decoder::stateless::tests::decode_packets;
     use crate::decoder::stateless::tests::test_decode_stream;
     use crate::decoder::stateless::tests::TestStream;
     use crate::decoder::stateless::StatelessDecoder;
     use crate::decoder::BlockingMode;
-    use crate::utils::simple_playback_loop;
-    use crate::utils::simple_playback_loop_owned_frames;
     use crate::DecodedFormat;
 
     use super::VaStreamInfo;
@@ -611,18 +612,14 @@ mod tests {
         blocking_mode: BlockingMode,
     ) {
         let display = Display::open().unwrap();
-        let decoder = StatelessDecoder::<H264, _>::new_vaapi::<()>(display, blocking_mode).unwrap();
+        let decoder =
+            StatelessDecoder::<H264, VaapiBackend<TestFrame>>::new_vaapi(display, blocking_mode)
+                .unwrap();
 
         test_decode_stream(
             |d, s, f| {
-                simple_playback_loop(
-                    d,
-                    NalIterator::<Nalu>::new(s),
-                    f,
-                    &mut simple_playback_loop_owned_frames,
-                    output_format,
-                    blocking_mode,
-                )
+                assert_eq!(output_format, DecodedFormat::NV12, "harness supports NV12 output");
+                decode_packets(d, NalIterator::<Nalu>::new(s), f)
             },
             decoder,
             test,

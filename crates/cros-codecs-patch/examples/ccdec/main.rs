@@ -5,20 +5,33 @@
 //! ccdec, a simple decoder program using cros-codecs. Capable of computing MD5 checksums from the
 //! input and writing the raw decoded frames to a file.
 
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use std::borrow::Cow;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use std::fs::File;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use std::io::Read;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use std::io::Write;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use std::path::PathBuf;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use std::sync::Arc;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use std::sync::Mutex;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use std::thread;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use std::time::Duration;
 
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::bitstream_utils::IvfIterator;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::bitstream_utils::NalIterator;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::c2_wrapper::c2_decoder::C2DecoderWorker;
 #[cfg(feature = "v4l2")]
 use cros_codecs::c2_wrapper::c2_v4l2_decoder::C2V4L2Decoder;
@@ -28,42 +41,72 @@ use cros_codecs::c2_wrapper::c2_v4l2_decoder::C2V4L2DecoderOptions;
 use cros_codecs::c2_wrapper::c2_vaapi_decoder::C2VaapiDecoder;
 #[cfg(feature = "vaapi")]
 use cros_codecs::c2_wrapper::c2_vaapi_decoder::C2VaapiDecoderOptions;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::c2_wrapper::C2DecodeJob;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::c2_wrapper::C2Status;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::c2_wrapper::C2Wrapper;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::c2_wrapper::DrainMode;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::codec::h264::parser::Nalu as H264Nalu;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::codec::h265::parser::Nalu as H265Nalu;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::decoder::StreamInfo;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::image_processing::nv12_to_i420;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::utils::align_up;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::video_frame::frame_pool::FramePool;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::video_frame::frame_pool::PooledVideoFrame;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::video_frame::gbm_video_frame::GbmDevice;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::video_frame::gbm_video_frame::GbmUsage;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::video_frame::generic_dma_video_frame::GenericDmaVideoFrame;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::video_frame::VideoFrame;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::video_frame::UV_PLANE;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::video_frame::Y_PLANE;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::DecodedFormat;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::EncodedFormat;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::Fourcc;
 
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use crate::md5::md5_digest;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use crate::md5::MD5Context;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use crate::util::decide_output_file_name;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use crate::util::golden_md5s;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use crate::util::Args;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use crate::util::Md5Computation;
 
+#[cfg(any(test, feature = "vaapi", feature = "v4l2"))]
 mod md5;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 mod util;
 
 // Returns the frame iterator for IVF file.
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 fn create_vpx_frame_iterator(input: &[u8]) -> Box<dyn Iterator<Item = Cow<[u8]>> + '_> {
     Box::new(IvfIterator::new(input).map(Cow::Borrowed))
 }
 
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 fn main() {
     env_logger::init();
 
@@ -241,4 +284,11 @@ fn main() {
     if stream_mode {
         println!("{}", (*_md5_context.lock().unwrap()).flush());
     }
+}
+
+// Examples сохраняют required-features=[backend] для обоих hardware вариантов.
+// Backend-only executable честно завершается ошибкой до файлов/device I/O.
+#[cfg(not(any(feature = "vaapi", feature = "v4l2")))]
+fn main() -> Result<(), &'static str> {
+    Err("This example requires a VAAPI or V4L2 backend; enable --features vaapi or --features v4l2")
 }

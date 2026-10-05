@@ -37,6 +37,8 @@ impl<V: VideoFrame> VideoFrame for PooledVideoFrame<V> {
     #[cfg(feature = "vaapi")]
     type MemDescriptor = V::MemDescriptor;
 
+    // Native handle существует только в hardware-specific VideoFrame contract.
+    #[cfg(any(feature = "vaapi", feature = "v4l2"))]
     type NativeHandle = V::NativeHandle;
 
     fn fourcc(&self) -> Fourcc {

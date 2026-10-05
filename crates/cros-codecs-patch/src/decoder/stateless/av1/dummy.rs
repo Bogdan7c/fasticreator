@@ -5,11 +5,8 @@
 //! This file contains a dummy backend whose only purpose is to let the decoder
 //! run so we can test it in isolation.
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use crate::backend::dummy::decoder::Backend;
-use crate::backend::dummy::decoder::Handle;
+use crate::backend::dummy::decoder::{Handle, TestFrame};
 
 use crate::decoder::stateless::av1::Av1;
 use crate::decoder::stateless::av1::StatelessAV1DecoderBackend;
@@ -18,27 +15,33 @@ use crate::decoder::stateless::StatelessDecoder;
 use crate::decoder::BlockingMode;
 
 impl StatelessAV1DecoderBackend for Backend {
-    fn new_sequence(
+    fn change_stream_info(
         &mut self,
-        _: &std::rc::Rc<crate::codec::av1::parser::SequenceHeaderObu>,
-        _: Option<u32>,
+        stream_info: &crate::codec::av1::parser::StreamInfo,
     ) -> crate::decoder::stateless::StatelessBackendResult<()> {
+        self.set_resolution(
+            crate::Resolution::from((
+                u32::from(stream_info.seq_header.max_frame_width_minus_1) + 1,
+                u32::from(stream_info.seq_header.max_frame_height_minus_1) + 1,
+            )),
+            crate::Resolution::from((stream_info.render_width, stream_info.render_height)),
+        );
         Ok(())
     }
 
     fn new_picture(
         &mut self,
         _: &crate::codec::av1::parser::FrameHeaderObu,
-        _: u64,
-        _: Option<u32>,
+        timestamp: u64,
+        alloc_cb: &mut dyn FnMut() -> Option<TestFrame>,
     ) -> crate::decoder::stateless::NewPictureResult<Self::Picture> {
-        Ok(())
+        Handle::allocate(timestamp, alloc_cb)
     }
 
     fn begin_picture(
         &mut self,
         _: &mut Self::Picture,
-        _: &crate::codec::av1::parser::SequenceHeaderObu,
+        _: &crate::codec::av1::parser::StreamInfo,
         _: &crate::codec::av1::parser::FrameHeaderObu,
         _: &[Option<Self::Handle>; crate::codec::av1::parser::NUM_REF_FRAMES],
     ) -> crate::decoder::stateless::StatelessBackendResult<()> {
@@ -55,9 +58,9 @@ impl StatelessAV1DecoderBackend for Backend {
 
     fn submit_picture(
         &mut self,
-        _: Self::Picture,
+        picture: Self::Picture,
     ) -> crate::decoder::stateless::StatelessBackendResult<Self::Handle> {
-        Ok(Handle { handle: Rc::new(RefCell::new(Default::default())) })
+        Ok(picture)
     }
 }
 

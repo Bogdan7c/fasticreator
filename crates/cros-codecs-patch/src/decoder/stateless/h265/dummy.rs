@@ -5,11 +5,8 @@
 //! This file contains a dummy backend whose only purpose is to let the decoder
 //! run so we can test it in isolation.
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use crate::backend::dummy::decoder::Backend;
-use crate::backend::dummy::decoder::Handle;
+use crate::backend::dummy::decoder::{Handle, TestFrame};
 use crate::decoder::stateless::h265::H265;
 use crate::decoder::stateless::NewStatelessDecoderError;
 use crate::decoder::stateless::StatelessDecoder;
@@ -21,17 +18,24 @@ use crate::Resolution;
 impl StatelessH265DecoderBackend for Backend {
     fn new_sequence(
         &mut self,
-        _: &crate::codec::h265::parser::Sps,
+        sps: &crate::codec::h265::parser::Sps,
     ) -> crate::decoder::stateless::StatelessBackendResult<()> {
+        self.set_resolution(
+            Resolution::from((u32::from(sps.width()), u32::from(sps.height()))),
+            Resolution::from((
+                sps.visible_rectangle().max.x - sps.visible_rectangle().min.x,
+                sps.visible_rectangle().max.y - sps.visible_rectangle().min.y,
+            )),
+        );
         Ok(())
     }
 
     fn new_picture(
         &mut self,
-        _: Resolution,
-        _: u64,
+        timestamp: u64,
+        alloc_cb: &mut dyn FnMut() -> Option<TestFrame>,
     ) -> crate::decoder::stateless::NewPictureResult<Self::Picture> {
-        Ok(())
+        Handle::allocate(timestamp, alloc_cb)
     }
 
     fn begin_picture(
@@ -61,9 +65,9 @@ impl StatelessH265DecoderBackend for Backend {
 
     fn submit_picture(
         &mut self,
-        _: Self::Picture,
+        picture: Self::Picture,
     ) -> crate::decoder::stateless::StatelessBackendResult<Self::Handle> {
-        Ok(Handle { handle: Rc::new(RefCell::new(Default::default())) })
+        Ok(picture)
     }
 }
 impl StatelessDecoder<H265, Backend> {

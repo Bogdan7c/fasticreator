@@ -235,6 +235,24 @@ standalone VAAPI patch suite обнаружил устаревшие test-only A
 Выполни только S03-fix по общему протоколу. Читай STATUS, sessions/S03.md и docs/engine-preparation/S03-fix.md. Обнови test-only dummy decoder, codec adapters и общий decode-stream harness под текущие frame/allocation/reset контракты cros-codecs. Не возвращай удалённые production API ради старых тестов. Сохрани функциональные проверки числа/порядка выходных кадров и CRC; hardware ignore не превращать в pass. Отдельный manifest исключён из корневого workspace: focused VAAPI gate должен использовать локальный cros-libva patch через временный Cargo config, не registry libva. Сохрани pristine provenance, изменения тестов описывай как адаптацию. Проверь default, backend и vaapi suites, root workspace all-features tests/check/fmt. Обнови handoff/status/memories; S04 автоматически не начинай.
 ~~~
 
+### S03-fix-backend. Backend-only feature contract
+
+Выделен 2026-10-05 после test-only адаптации S03-fix: standalone
+`--features backend` обнаружил 11 production compile errors без vaapi/v4l2.
+Область расширяет test-only scope; владелец явно согласовал реализацию.
+Статус done: [handoff](sessions/S03-fix-backend.md). S03-fix gates закрыты; S04 не начат.
+
+**Зависимости:** S03-fix test adaptation. **Область:** cfg/feature contract
+`video_frame/frame_pool.rs`, `c2_wrapper/c2_decoder.rs`, `c2_wrapper/c2_encoder.rs` и backend-only examples.
+
+**Промпт:**
+
+~~~text
+После согласования с владельцем выполни только S03-fix-backend по общему протоколу. Прочитай STATUS, sessions/S03-fix.md и docs/engine-preparation/S03-fix.md. Устрани root cause backend-only production compile defects: NativeHandle существует только с hardware feature, AuxiliaryVideoFrame/conversion branch и C2 encoder field/get_encoder/encode_result используют hardware реализации без соответствующих cfg.
+Сначала объясни feature contract: generic backend contracts доступны без hardware backend; недоступная hardware операция явно отклоняется, а не превращается в pass/no-op. Не отключай backend tests/examples, не включай vaapi тайно, не возвращай старые API и не меняй clock/frame/lease ownership. Добавь функциональные проверки error/available fake boundary там, где новая ветка меняет поведение.
+Проверь standalone default/backend/vaapi --all-targets --locked; VAAPI только с local cros-libva через временный config/lock. Проверь root workspace all-features check/test/fmt, сохрани hardware ignores и pristine provenance. Обнови handoff/status/memories, закрой S03-fix только после всех gates. S04 автоматически не начинай.
+~~~
+
 ### S04. Полный owned PlaybackPlan
 
 **Зависимости:** S03 и S03-fix. **Область:** src/playback/plan и snapshot boundary.

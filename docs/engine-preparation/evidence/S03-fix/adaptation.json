@@ -1,0 +1,325 @@
+{
+  "schema_version": 1,
+  "source_commit": "a6d0c0d2d876c7916e6346c79fd7be9684d45b67",
+  "starting_head": "9103d209c125636e6a53adda52fb2d5b6e2e3180",
+  "baseline_provenance_path": "docs/engine-preparation/evidence/S02-pristine-provenance.json",
+  "baseline_provenance_sha256": "ab3dd2e21b4e37c9989d684b176efa9c9cf07bb4c8cbfb5ad4538eec3ff296ae",
+  "description": "Post-pristine test harness adaptation plus separately user-approved backend-only production feature-contract fix; no provenance overwrite.",
+  "production_scope_approved": true,
+  "files": [
+    {
+      "path": "crates/cros-codecs-patch/examples/ccdec/main.rs",
+      "stage": "S03-fix-backend",
+      "kind": "production-feature-contract",
+      "before_sha256": "2f275e8cf927b0706e1fd8a0d0d1bd1ca9b7f4f55843d77df02605a2e3112bfd",
+      "after_sha256": "87043333da7505b4deeb5f8b004e6ec2376a70876da740b8b3c3c47e53759bb2",
+      "size_bytes": 11529,
+      "pristine_sha256": "2f275e8cf927b0706e1fd8a0d0d1bd1ca9b7f4f55843d77df02605a2e3112bfd"
+    },
+    {
+      "path": "crates/cros-codecs-patch/examples/ccenc/main.rs",
+      "stage": "S03-fix-backend",
+      "kind": "production-feature-contract",
+      "before_sha256": "b5de938fd5df1c167149721442d8c350a9507dec2743a3edbf6d4c5a0b700f61",
+      "after_sha256": "e6051f3920eb2680facb4e8ce789eeb538bfef3857b03adb05eba4d46d9d8b91",
+      "size_bytes": 13187,
+      "pristine_sha256": "b5de938fd5df1c167149721442d8c350a9507dec2743a3edbf6d4c5a0b700f61"
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/backend/dummy/decoder.rs",
+      "stage": "S03-fix",
+      "kind": "test-only-adaptation",
+      "before_sha256": "6f626e62458b1471c6128e3b90aebaa82c4de66a36bec9964439101189fd902a",
+      "after_sha256": "4f36f5065b42f6fc1d2c52c6bab983e9c545c19d7e927da5a04aa1f055ed30d4",
+      "size_bytes": 3011,
+      "pristine_sha256": "6f626e62458b1471c6128e3b90aebaa82c4de66a36bec9964439101189fd902a"
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/backend/dummy/decoder/frame.rs",
+      "stage": "S03-fix",
+      "kind": "test-only-adaptation",
+      "before_sha256": null,
+      "after_sha256": "cb5112d9ac61dedbc3c949a7a6f8ceeb428a67c594e38fa88553f00b3aadd99c",
+      "size_bytes": 4037
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/backend/dummy/decoder/tests.rs",
+      "stage": "S03-fix",
+      "kind": "test-only-adaptation",
+      "before_sha256": null,
+      "after_sha256": "b546b54838df8abd873c40ac248c45a6d447058b9518868a34448f510de3dd2a",
+      "size_bytes": 1670
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/c2_wrapper.rs",
+      "stage": "S03-fix-backend",
+      "kind": "test-only-adaptation",
+      "before_sha256": "552eebe8308f6d7d328dec4ef317715436ab58f97eb0dea17a471a804bac434b",
+      "after_sha256": "d129156678cac23dc4811d7d68a7f53506a149813cc49032e4a48b81475790fb",
+      "size_bytes": 12065,
+      "pristine_sha256": "552eebe8308f6d7d328dec4ef317715436ab58f97eb0dea17a471a804bac434b"
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/c2_wrapper/c2_decoder.rs",
+      "stage": "S03-fix-backend",
+      "kind": "production-feature-contract",
+      "before_sha256": "388e60e716305507665a5102f13c395f27294f79587c91956dc41a08e95deb8c",
+      "after_sha256": "d6391e8f0eec84870492496e061382df80bdd78ad82defa5f41677d585021c35",
+      "size_bytes": 15825,
+      "pristine_sha256": "388e60e716305507665a5102f13c395f27294f79587c91956dc41a08e95deb8c"
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/c2_wrapper/c2_encoder.rs",
+      "stage": "S03-fix-backend",
+      "kind": "production-feature-contract",
+      "before_sha256": "9be10dbb754ab5982966f236a1038d719de7bf23b4b1e62ba0d1fa1be49f96c3",
+      "after_sha256": "f17aba7743835536865e381237a9afec35d124db76cd005f3916fcb2f4a28249",
+      "size_bytes": 12215,
+      "pristine_sha256": "9be10dbb754ab5982966f236a1038d719de7bf23b4b1e62ba0d1fa1be49f96c3"
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/c2_wrapper/feature_tests.rs",
+      "stage": "S03-fix-backend",
+      "kind": "test-only-adaptation",
+      "before_sha256": null,
+      "after_sha256": "80372aa88801ccf5cd239ccd89bc4bbd08ffc25926c533eafad0c797173e0a70",
+      "size_bytes": 4283
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/c2_wrapper/feature_tests/decoder.rs",
+      "stage": "S03-fix-backend",
+      "kind": "test-only-adaptation",
+      "before_sha256": null,
+      "after_sha256": "cf355247c05c4896e5a3d64ec1b5a26b87e205688ed278e91bbfa55961deb1bc",
+      "size_bytes": 4782
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/c2_wrapper/feature_tests/encoder.rs",
+      "stage": "S03-fix-backend",
+      "kind": "test-only-adaptation",
+      "before_sha256": null,
+      "after_sha256": "5df6e941f93b4f37ce0a28082958d3127be32be72bfd403c2340ab1a85f5adf6",
+      "size_bytes": 4981
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/decoder/stateless.rs",
+      "stage": "S03-fix",
+      "kind": "test-only-adaptation",
+      "before_sha256": "f09108f620e2414ff3cb51f15be51d61b87b37a8df2898c45d590ccc34695aad",
+      "after_sha256": "bb5dfbdee3591712541eb0392832c8fc1e58e8c8ea2b3e945870b72cd09b0738",
+      "size_bytes": 17375,
+      "pristine_sha256": "f09108f620e2414ff3cb51f15be51d61b87b37a8df2898c45d590ccc34695aad"
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/decoder/stateless/av1.rs",
+      "stage": "S03-fix",
+      "kind": "test-only-adaptation",
+      "before_sha256": "ffeca04619d2de96b2b4e6ed6919b8d5394fcaff595d0f10f13c610e773249a0",
+      "after_sha256": "02d6a47cc2e6efbc632f9115ca513b20345f97ce08b0cdb5ed6ba886d6e4f23d",
+      "size_bytes": 21270,
+      "pristine_sha256": "ffeca04619d2de96b2b4e6ed6919b8d5394fcaff595d0f10f13c610e773249a0"
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/decoder/stateless/av1/dummy.rs",
+      "stage": "S03-fix",
+      "kind": "test-only-adaptation",
+      "before_sha256": "82e5f40c523878523571ad2dd53d4afdad98fd2eb98bc8c07a90cb14a8f0bffb",
+      "after_sha256": "90de5ce10dd5c8adbcd95e773a55dcb93b47ec3329359f1276199f3b22b1b36a",
+      "size_bytes": 2495,
+      "pristine_sha256": "82e5f40c523878523571ad2dd53d4afdad98fd2eb98bc8c07a90cb14a8f0bffb"
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/decoder/stateless/av1/vaapi.rs",
+      "stage": "S03-fix",
+      "kind": "test-only-adaptation",
+      "before_sha256": "63c19ffc36285989f5136c179ccc055e71507c4844e297133410eb742b2903fd",
+      "after_sha256": "7f1ebda4288f6e130978fb539a7ab041b668708d382427896a10c11c18d2d6cd",
+      "size_bytes": 22904,
+      "pristine_sha256": "63c19ffc36285989f5136c179ccc055e71507c4844e297133410eb742b2903fd"
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/decoder/stateless/h264.rs",
+      "stage": "S03-fix",
+      "kind": "test-only-adaptation",
+      "before_sha256": "cad983f9dee28cb11cb37d6af69cba77f31781499c6d497600b1e67991a71c2c",
+      "after_sha256": "086ae88e639a0b88d64dcb835e995ccb876e2fbc77bd1e6914b3ec0b0ae5e66d",
+      "size_bytes": 55819,
+      "pristine_sha256": "cad983f9dee28cb11cb37d6af69cba77f31781499c6d497600b1e67991a71c2c"
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/decoder/stateless/h264/dummy.rs",
+      "stage": "S03-fix",
+      "kind": "test-only-adaptation",
+      "before_sha256": "268d7f3a0a8e9a3350f042319c29922b4c7efd7359ffdab6d64420946be99356",
+      "after_sha256": "d65e5df6f0b35b0533ce14fc56d35b47477d0aeddd20626d12e0fb571db94ea1",
+      "size_bytes": 2808,
+      "pristine_sha256": "268d7f3a0a8e9a3350f042319c29922b4c7efd7359ffdab6d64420946be99356"
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/decoder/stateless/h264/vaapi.rs",
+      "stage": "S03-fix",
+      "kind": "test-only-adaptation",
+      "before_sha256": "ab19c65f92c5cc572d5eb726e1be9ccb0bbc05306f49a7cf77c330b16d54c330",
+      "after_sha256": "b5157408c1f37410d001790acd30d0fc80e86370ccec945a3c0e9350d27812d3",
+      "size_bytes": 25764,
+      "pristine_sha256": "ab19c65f92c5cc572d5eb726e1be9ccb0bbc05306f49a7cf77c330b16d54c330"
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/decoder/stateless/h265.rs",
+      "stage": "S03-fix",
+      "kind": "test-only-adaptation",
+      "before_sha256": "97fa368aa5a29b131e7df51181535177aefc8b8cb75fbc8011fea0626929b734",
+      "after_sha256": "a5ef13ed35776554bb9c20bdb9b7db16efbff0dbadd8825b15e085d7c711a6ec",
+      "size_bytes": 52651,
+      "pristine_sha256": "97fa368aa5a29b131e7df51181535177aefc8b8cb75fbc8011fea0626929b734"
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/decoder/stateless/h265/dummy.rs",
+      "stage": "S03-fix",
+      "kind": "test-only-adaptation",
+      "before_sha256": "98318daa68a2f20da8af68b3f0ff8043897bf15c3613547d557929784d9af65f",
+      "after_sha256": "a6843a4ce6b3406188cd0f271c09b136f6e8e9f91a0e41045e0fe645501a27ff",
+      "size_bytes": 2769,
+      "pristine_sha256": "98318daa68a2f20da8af68b3f0ff8043897bf15c3613547d557929784d9af65f"
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/decoder/stateless/h265/vaapi.rs",
+      "stage": "S03-fix",
+      "kind": "test-only-adaptation",
+      "before_sha256": "3e28b10ef76402f1c069404230da4ef0fc3eaa47da422a28686217a60182d7b1",
+      "after_sha256": "03c771f253a171d986036e2864021f649d3dd6871bae78061a80cd221d0bf96f",
+      "size_bytes": 35030,
+      "pristine_sha256": "3e28b10ef76402f1c069404230da4ef0fc3eaa47da422a28686217a60182d7b1"
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/decoder/stateless/tests.rs",
+      "stage": "S03-fix",
+      "kind": "test-only-adaptation",
+      "before_sha256": null,
+      "after_sha256": "a7413790c55c952d85c25a0431bdb6bde2a1eebb770ac01c2cfd74c350cad941",
+      "size_bytes": 7913
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/decoder/stateless/tests/harness.rs",
+      "stage": "S03-fix",
+      "kind": "test-only-adaptation",
+      "before_sha256": null,
+      "after_sha256": "dd2125b3485a157d51b3f12ff4558fc799bdd955cf2144c690fc70dc48f0b7ec",
+      "size_bytes": 9645
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/decoder/stateless/vp8.rs",
+      "stage": "S03-fix",
+      "kind": "test-only-adaptation",
+      "before_sha256": "0a795f6420dd2539a56d86ab17b0db14e026d6e0b4199448bbe3f99f022e48f3",
+      "after_sha256": "c7d029ae12f6513b836bf6c10e70afdd1a55c89b54670e5d5948506adea4e079",
+      "size_bytes": 12185,
+      "pristine_sha256": "0a795f6420dd2539a56d86ab17b0db14e026d6e0b4199448bbe3f99f022e48f3"
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/decoder/stateless/vp8/dummy.rs",
+      "stage": "S03-fix",
+      "kind": "test-only-adaptation",
+      "before_sha256": "512938d2806d5bff56cf3f9fc750d0fcd6b852728ef9e284f85482105a026c02",
+      "after_sha256": "f71ccd8b3ff9d3580da8bd4e80d65ecf96e40ec177f0a4869585868742c20159",
+      "size_bytes": 1959,
+      "pristine_sha256": "512938d2806d5bff56cf3f9fc750d0fcd6b852728ef9e284f85482105a026c02"
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/decoder/stateless/vp8/vaapi.rs",
+      "stage": "S03-fix",
+      "kind": "test-only-adaptation",
+      "before_sha256": "7fc5687ff5109d4c78c6e42681ba45c33ede0fc97309c1fcd71be0ea4eb9dace",
+      "after_sha256": "6e9a881105dd96dd7cc7d2e5b0286b51fe8177513ae778d25e7ca706a4fe15fe",
+      "size_bytes": 26115,
+      "pristine_sha256": "7fc5687ff5109d4c78c6e42681ba45c33ede0fc97309c1fcd71be0ea4eb9dace"
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/decoder/stateless/vp9.rs",
+      "stage": "S03-fix",
+      "kind": "test-only-adaptation",
+      "before_sha256": "74725ac002b34eb9965fe8f12c25c2b62dd3d1a7cdd11184fcbb2c7a4cecaa7d",
+      "after_sha256": "5344aa6fec42d18b0d65977415ea29ce8e5919ff422716424940fb4116ec10c4",
+      "size_bytes": 16415,
+      "pristine_sha256": "74725ac002b34eb9965fe8f12c25c2b62dd3d1a7cdd11184fcbb2c7a4cecaa7d"
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/decoder/stateless/vp9/dummy.rs",
+      "stage": "S03-fix",
+      "kind": "test-only-adaptation",
+      "before_sha256": "90e46192890942fd41da8f00490d5bd9ca2c8a25d6f687742259422105f0f8c7",
+      "after_sha256": "2e3e571d342258c0de718b6371244e5cc7aa922d45a97fc4861f9a9da70ea19f",
+      "size_bytes": 1947,
+      "pristine_sha256": "90e46192890942fd41da8f00490d5bd9ca2c8a25d6f687742259422105f0f8c7"
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/decoder/stateless/vp9/vaapi.rs",
+      "stage": "S03-fix",
+      "kind": "test-only-adaptation",
+      "before_sha256": "0f7eaa98028400e6fc5b7107d945b185c475626eea3541e7e5b916cad7908c7b",
+      "after_sha256": "ee5a3e40bf1279d68a75c06f80411afc0d0a6749aa27d3be62c0bd117ae43e98",
+      "size_bytes": 24310,
+      "pristine_sha256": "0f7eaa98028400e6fc5b7107d945b185c475626eea3541e7e5b916cad7908c7b"
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/encoder/stateless/av1/vaapi.rs",
+      "stage": "S03-fix",
+      "kind": "test-only-adaptation",
+      "before_sha256": "03f571dd0ee95ddabfd6559f44652dfd1a195977b90c4c29b7a64e92d38106d1",
+      "after_sha256": "ed46d3f84d7b1e2674f8a2ce1c8960628351efc3bd6ebb5c616ab06cbcb148ae",
+      "size_bytes": 37775,
+      "pristine_sha256": "03f571dd0ee95ddabfd6559f44652dfd1a195977b90c4c29b7a64e92d38106d1"
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/encoder/stateless/h264/vaapi.rs",
+      "stage": "S03-fix",
+      "kind": "test-only-adaptation",
+      "before_sha256": "7efd8700489b8705c85e66b25bfc4590ab46939b4667d89b6b909f4513c9c4e5",
+      "after_sha256": "2a3bd53ce95a4600528a96e40919ef8634495a99a2814611439a71c5203c5494",
+      "size_bytes": 26422,
+      "pristine_sha256": "7efd8700489b8705c85e66b25bfc4590ab46939b4667d89b6b909f4513c9c4e5"
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/encoder/stateless/vp9/vaapi.rs",
+      "stage": "S03-fix",
+      "kind": "test-only-adaptation",
+      "before_sha256": "20ff052efbfe84ec0807ef870456e000c420071540f2dfd14518985d2a772b14",
+      "after_sha256": "ebf6dbff174033c0351b04d98ca13de0b1cb3440eec0a7c0ba4342f41647644e",
+      "size_bytes": 22373,
+      "pristine_sha256": "20ff052efbfe84ec0807ef870456e000c420071540f2dfd14518985d2a772b14"
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/image_processing.rs",
+      "stage": "S03-fix",
+      "kind": "test-only-adaptation",
+      "before_sha256": "5cfff4ec9a7f9a6e3bdf0f61ff8ab41c8043e7630cb7f4483b2ee80a5806d6f8",
+      "after_sha256": "584931b389513206fe4b0b8e05989ee3c98ab2ac4f8c47b6cc5a39a9d29a7728",
+      "size_bytes": 18803,
+      "pristine_sha256": "5cfff4ec9a7f9a6e3bdf0f61ff8ab41c8043e7630cb7f4483b2ee80a5806d6f8"
+    },
+    {
+      "path": "crates/cros-codecs-patch/src/video_frame/frame_pool.rs",
+      "stage": "S03-fix-backend",
+      "kind": "production-feature-contract",
+      "before_sha256": "5666cdc524e032244def75ce4c4acb6d0af9b3670447036b7b09247512795c7b",
+      "after_sha256": "837779b79f9a2e3c8d72bfda798fd21abef6dcd2c40c36848fd9b278594544fe",
+      "size_bytes": 3537,
+      "pristine_sha256": "5666cdc524e032244def75ce4c4acb6d0af9b3670447036b7b09247512795c7b"
+    }
+  ],
+  "pristine_files_total": 1002,
+  "pristine_files_unchanged": 975,
+  "pristine_files_adapted": 27,
+  "hardware_ignore_attributes_unchanged": true,
+  "existing_test_attributes_unchanged": true,
+  "fixtures_unchanged": true,
+  "unchanged_manifest_toolchain_lock_sha256": {
+    "Cargo.lock": "6505d6bd9313692a4f869b53bdddeb0e9a334646046ac1c3b362b4d612a3a238",
+    "Cargo.toml": "dae7bfa466d3b35cd46e3e821b0211e0bee440e42ea95ab187b4ddf43c4c0f4e",
+    "rust-toolchain.toml": "0526a585f6941940428aad38e8c12017f480dfd1c57080e48d2055f8dda28fe9",
+    "crates/cros-codecs-patch/Cargo.toml": "1ee5892efa1a62b8d72069fe03b2341a910b903420d35cda5276349a5f94f21f",
+    "crates/cros-codecs-patch/Cargo.lock": "126fcc6393fcbef4a1e661c00a08badcea60b552f8a6f37a041ec067dd5071ad",
+    "crates/cros-libva-patch/Cargo.toml": "0dfc17db1b7244c1337c534eb94d17e453ea7fa9edd79b98142168c5f4ae7199",
+    "crates/cros-libva-patch/Cargo.lock": "bc0b8ee7f3f0f3673a5a8f7e2b950e77d9db646a712d72858024a74e10429992"
+  }
+}

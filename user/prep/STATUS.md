@@ -1,14 +1,15 @@
 # Статус подготовки движка
 
 Обновлено 2026-10-05. Выполнены S01–S03 в границах переноса/самостоятельной сборки; runtime ещё не подключён.
-Дополнительный VAAPI patch test gate требует S03-fix; S04 ждёт его завершения.
+S03-fix и согласованный S03-fix-backend выполнены; все focused gates проходят. S04 не начат.
 
 | Этап | Статус | Зависимости | Handoff |
 | --- | --- | --- | --- |
 | S01 | done | — | [S01](sessions/S01.md) |
 | S02 | done | S01 | [S02](sessions/S02.md) |
-| S03 | done (workspace/build); fix pending | S02 | [S03](sessions/S03.md) |
-| S03-fix | pending | S03 | [Причина и критерии](../../docs/engine-preparation/S03-fix.md) |
+| S03 | done | S02 | [S03](sessions/S03.md) |
+| S03-fix | done | S03 | [S03-fix](sessions/S03-fix.md) |
+| S03-fix-backend | done (approved production fix) | S03-fix test adaptation | [S03-fix-backend](sessions/S03-fix-backend.md) |
 | S04 | pending | S03 + S03-fix | — |
 | S05 | pending | S04 | — |
 | S06 | pending | S05 | — |
@@ -44,7 +45,8 @@
 - cros-libva upstream LICENSE восстановлен с точной revision/hash; blocker отсутствует.
 - [Pristine provenance](../../docs/engine-preparation/evidence/S02-pristine-provenance.json): 1002 donor blobs + отдельная recovered LICENSE; bytes/modes/file set проверены.
 - [S03 evidence](../../docs/engine-preparation/evidence/S03/validation.json): workspace default 2696 pass / all-features 2727 pass, check/build/fmt pass. Independent fresh-target offline default/all-features check/test/build pass; original checkout и donor скрыты.
-- Standalone seven patch suites: 178 pass; дополнительный cros-codecs VAAPI test harness не компилируется (35 errors), вынесен в S03-fix.
+- Standalone seven patch suites S03: 178 pass. После S03-fix/S03-fix-backend: cros-codecs default62 pass, backend123 pass, VAAPI с local cros-libva126 pass / 38 ignored. Production backend-only blocker закрыт отдельным согласованным feature-contract fix.
+- [S03-fix evidence](../../docs/engine-preparation/evidence/S03-fix/validation.json): root all-features test 2727 pass / 26 ignored; check/fmt pass; pristine provenance сохранён, adaptations отдельно.
 - Real backend runtime, actual DMA-BUF acceptance и native input smoke: not-verified; будущие соответствующие этапы. Native GPU устройства доступны, не путать с ограниченным sandbox.
 - Утверждённые scope/toolchain/clock/shell решения сохраняются. Следующий этап автоматически не начат.
 - Handoff для новых этапов: [шаблон](sessions/TEMPLATE.md).

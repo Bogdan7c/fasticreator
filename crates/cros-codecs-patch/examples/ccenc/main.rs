@@ -2,19 +2,32 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use std::fs::File;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use std::io::ErrorKind;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use std::io::Read;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use std::io::Write;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use std::path::PathBuf;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use std::sync::atomic::AtomicU32;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use std::sync::Arc;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use std::sync::Mutex;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use std::thread;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use std::time::Duration;
 
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::bitstream_utils::IvfFileHeader;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::bitstream_utils::IvfFrameHeader;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::c2_wrapper::c2_encoder::C2EncoderWorker;
 #[cfg(feature = "v4l2")]
 use cros_codecs::c2_wrapper::c2_v4l2_encoder::C2V4L2Encoder;
@@ -24,36 +37,61 @@ use cros_codecs::c2_wrapper::c2_v4l2_encoder::C2V4L2EncoderOptions;
 use cros_codecs::c2_wrapper::c2_vaapi_encoder::C2VaapiEncoder;
 #[cfg(feature = "vaapi")]
 use cros_codecs::c2_wrapper::c2_vaapi_encoder::C2VaapiEncoderOptions;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::c2_wrapper::C2EncodeJob;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::c2_wrapper::C2Status;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::c2_wrapper::C2Worker;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::c2_wrapper::C2Wrapper;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::c2_wrapper::DrainMode;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::decoder::StreamInfo;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::image_processing::extend_border_nv12;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::image_processing::i420_to_nv12_chroma;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::image_processing::nv12_copy;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::video_frame::frame_pool::FramePool;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::video_frame::frame_pool::PooledVideoFrame;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::video_frame::gbm_video_frame::GbmDevice;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::video_frame::gbm_video_frame::GbmUsage;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::video_frame::generic_dma_video_frame::GenericDmaVideoFrame;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::video_frame::VideoFrame;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::video_frame::UV_PLANE;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::video_frame::Y_PLANE;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::DecodedFormat;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::Fourcc;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use cros_codecs::Resolution;
 
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 mod util;
 
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use crate::util::Args;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use crate::util::Codec;
 
 // We use pooled video frames here because it prevents us from exhausting the FD limit on the
 // machine. Unfortunately this does require us to cap the pipeline depth to the frame pool size.
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 const PIPELINE_DEPTH: usize = 64;
 
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 fn codec_to_fourcc(codec: &Codec) -> Fourcc {
     match codec {
         Codec::H264 => Fourcc::from(b"H264"),
@@ -63,6 +101,7 @@ fn codec_to_fourcc(codec: &Codec) -> Fourcc {
     }
 }
 
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 fn codec_to_ivf_magic(codec: &Codec) -> [u8; 4] {
     match codec {
         // Note that H264 does not generally use IVF containers.
@@ -72,6 +111,7 @@ fn codec_to_ivf_magic(codec: &Codec) -> [u8; 4] {
     }
 }
 
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 fn enqueue_work<W>(
     encoder: &mut C2Wrapper<C2EncodeJob<PooledVideoFrame<GenericDmaVideoFrame>>, W>,
     file: &mut File,
@@ -183,6 +223,7 @@ where
     true
 }
 
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 fn main() {
     env_logger::init();
 
@@ -311,4 +352,11 @@ fn main() {
 
     // Shut down the encoder
     encoder.stop();
+}
+
+// Examples сохраняют required-features=[backend] для обоих hardware вариантов.
+// Backend-only executable честно завершается ошибкой до файлов/device I/O.
+#[cfg(not(any(feature = "vaapi", feature = "v4l2")))]
+fn main() -> Result<(), &'static str> {
+    Err("This example requires a VAAPI or V4L2 backend; enable --features vaapi or --features v4l2")
 }

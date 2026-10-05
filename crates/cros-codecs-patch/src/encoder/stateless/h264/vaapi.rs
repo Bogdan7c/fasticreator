@@ -656,15 +656,19 @@ pub(super) mod tests {
             ],
         };
 
-        let mut encoder = VaapiH264Encoder::new_vaapi(
+        // Генератор уже владеет pooled VA surfaces; текущий import contract
+        // принимает их напрямую, без возврата удалённого encoder constructor.
+        let backend = VaapiBackend::new(
             Rc::clone(&display),
-            config,
+            libva::VAProfile::VAProfileH264Main,
             frame_layout.format.0,
             frame_layout.size,
-            low_power,
-            BlockingMode::Blocking,
+            libva::VA_RC_CBR,
+            low_power, // low_power
         )
         .unwrap();
+        let mut encoder =
+            VaapiH264Encoder::new_h264(backend, config, BlockingMode::Blocking).unwrap();
 
         let mut pool = VaSurfacePool::new(
             Rc::clone(&display),

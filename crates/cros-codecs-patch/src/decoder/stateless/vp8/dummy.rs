@@ -5,11 +5,8 @@
 // This file contains a dummy backend whose only purpose is to let the decoder
 // run so we can test it in isolation.
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use crate::backend::dummy::decoder::Backend;
-use crate::backend::dummy::decoder::Handle;
+use crate::backend::dummy::decoder::{Handle, TestFrame};
 use crate::codec::vp8::parser::Header;
 use crate::codec::vp8::parser::MbLfAdjustments;
 use crate::codec::vp8::parser::Segmentation;
@@ -22,17 +19,23 @@ use crate::decoder::stateless::StatelessDecoder;
 use crate::decoder::BlockingMode;
 
 impl StatelessVp8DecoderBackend for Backend {
-    fn new_sequence(&mut self, _: &Header) -> StatelessBackendResult<()> {
+    fn new_sequence(&mut self, header: &Header) -> StatelessBackendResult<()> {
+        let coded = crate::Resolution::from((u32::from(header.width), u32::from(header.height)));
+        self.set_resolution(coded, coded);
         Ok(())
     }
 
-    fn new_picture(&mut self, _: u64) -> NewPictureResult<Self::Picture> {
-        Ok(())
+    fn new_picture(
+        &mut self,
+        timestamp: u64,
+        alloc_cb: &mut dyn FnMut() -> Option<TestFrame>,
+    ) -> NewPictureResult<Self::Picture> {
+        Handle::allocate(timestamp, alloc_cb)
     }
 
     fn submit_picture(
         &mut self,
-        _: Self::Picture,
+        picture: Self::Picture,
         _: &Header,
         _: &Option<Self::Handle>,
         _: &Option<Self::Handle>,
@@ -41,7 +44,7 @@ impl StatelessVp8DecoderBackend for Backend {
         _: &Segmentation,
         _: &MbLfAdjustments,
     ) -> StatelessBackendResult<Self::Handle> {
-        Ok(Handle { handle: Rc::new(RefCell::new(Default::default())) })
+        Ok(picture)
     }
 }
 

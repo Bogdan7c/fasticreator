@@ -1,0 +1,131 @@
+   Compiling cros-codecs v0.0.6 (/home/bogdan/projects/fasticut/crates/cros-codecs-patch)
+error[E0437]: type `NativeHandle` is not a member of trait `VideoFrame`
+  --> src/video_frame/frame_pool.rs:40:5
+   |
+40 |     type NativeHandle = V::NativeHandle;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not a member of trait `VideoFrame`
+
+error[E0425]: cannot find type `AuxiliaryVideoFrame` in this scope
+  --> src/c2_wrapper/c2_decoder.rs:76:65
+   |
+76 |     ConvertingDecoder(DynStatelessVideoDecoder<PooledVideoFrame<AuxiliaryVideoFrame>>),
+   |                                                                 ^^^^^^^^^^^^^^^^^^^ not found in this scope
+   |
+help: you might be missing a type parameter
+   |
+74 | enum C2Decoder<V: VideoFrame, AuxiliaryVideoFrame> {
+   |                             +++++++++++++++++++++
+
+error[E0425]: cannot find type `AuxiliaryVideoFrame` in this scope
+  --> src/c2_wrapper/c2_decoder.rs:89:44
+   |
+89 |     auxiliary_frame_pool: Option<FramePool<AuxiliaryVideoFrame>>,
+   |                                            ^^^^^^^^^^^^^^^^^^^ not found in this scope
+   |
+help: you might be missing a type parameter
+   |
+79 | pub struct C2DecoderWorker<V, B, AuxiliaryVideoFrame>
+   |                                +++++++++++++++++++++
+
+error[E0425]: cannot find value `encode_result` in this scope
+   --> src/c2_wrapper/c2_encoder.rs:260:23
+    |
+260 |                 match encode_result {
+    |                       ^^^^^^^^^^^^^ not found in this scope
+
+warning: unused import: `gbm_bo_import`
+  --> src/video_frame/gbm_video_frame.rs:40:5
+   |
+40 |     gbm_bo_import, gbm_bo_map, gbm_bo_transfer_flags, gbm_bo_unmap, gbm_create_device, gbm_device,
+   |     ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+error[E0220]: associated type `NativeHandle` not found for `V`
+  --> src/video_frame/frame_pool.rs:40:28
+   |
+40 |     type NativeHandle = V::NativeHandle;
+   |                            ^^^^^^^^^^^^ associated type `NativeHandle` not found
+
+error[E0308]: `if` and `else` have incompatible types
+   --> src/c2_wrapper/c2_decoder.rs:193:16
+    |
+186 |           let (auxiliary_frame_pool, decoder) = if backend_fourccs.contains(&output_fourcc) {
+    |                                                 ------------------------------------------- `if` and `else` have incompatible types
+187 | /             (
+188 | |                 None,
+189 | |                 C2Decoder::ImportingDecoder(
+190 | |                     backend.get_decoder(EncodedFormat::from(input_fourcc))?,
+191 | |                 ),
+192 | |             )
+    | |_____________- expected because of this
+193 |           } else {
+    |  ________________^
+194 | |             #[cfg(feature = "vaapi")]
+195 | |             {
+196 | |                 let gbm_device = Arc::new(
+...   |
+233 | |         };
+    | |_________^ expected `(Option<_>, C2Decoder<_>)`, found `()`
+    |
+    = note:  expected tuple `(Option<_>, C2Decoder<_>)`
+            found unit type `()`
+
+error[E0609]: no field `encoder` on type `&mut C2EncoderWorker<V, B>`
+  --> src/c2_wrapper/c2_encoder.rs:98:24
+   |
+98 |             match self.encoder.poll() {
+   |                        ^^^^^^^ unknown field
+   |
+   = note: available fields are: `awaiting_job_event`, `error_cb`, `work_done_cb`, `alloc_cb`, `work_queue` ... and 6 others
+
+error[E0599]: no method named `get_encoder` found for type parameter `B` in the current scope
+   --> src/c2_wrapper/c2_encoder.rs:137:14
+    |
+116 |   impl<V, B> C2Worker<C2EncodeJob<V>> for C2EncoderWorker<V, B>
+    |           - method `get_encoder` not found for this type parameter
+...
+136 |           let (encoder, visible_resolution, coded_resolution) = backend
+    |  _______________________________________________________________-
+137 | |             .get_encoder(DecodedFormat::from(input_fourcc), EncodedFormat::from(output_fourcc))?;
+    | |             -^^^^^^^^^^^ method not found in `B`
+    | |_____________|
+    |
+    |
+    = help: items from traits can only be used if the type parameter is bounded by the trait
+help: the following trait defines an item `get_encoder`, perhaps you need to restrict type parameter `B` with it:
+    |
+119 |     B: C2EncoderBackend + drm::control::Device,
+    |                         ++++++++++++++++++++++
+
+error[E0560]: struct `C2EncoderWorker<V, B>` has no field named `encoder`
+   --> src/c2_wrapper/c2_encoder.rs:148:13
+    |
+148 |             encoder: encoder,
+    |             ^^^^^^^ `C2EncoderWorker<V, B>` does not have this field
+    |
+    = note: all struct fields are already assigned
+
+error[E0609]: no field `encoder` on type `&mut C2EncoderWorker<V, B>`
+   --> src/c2_wrapper/c2_encoder.rs:189:40
+    |
+189 |                 if let Err(err) = self.encoder.drain() {
+    |                                        ^^^^^^^ unknown field
+    |
+    = note: available fields are: `awaiting_job_event`, `error_cb`, `work_done_cb`, `alloc_cb`, `work_queue` ... and 6 others
+
+error[E0609]: no field `encoder` on type `&mut C2EncoderWorker<V, B>`
+   --> src/c2_wrapper/c2_encoder.rs:243:44
+    |
+243 |                     if let Err(err) = self.encoder.tune(self.current_tunings.clone()) {
+    |                                            ^^^^^^^ unknown field
+    |
+    = note: available fields are: `awaiting_job_event`, `error_cb`, `work_done_cb`, `alloc_cb`, `work_queue` ... and 6 others
+
+Some errors have detailed explanations: E0220, E0308, E0425, E0437, E0560, E0599, E0609.
+For more information about an error, try `rustc --explain E0220`.
+warning: `cros-codecs` (lib) generated 1 warning
+error: could not compile `cros-codecs` (lib) due to 11 previous errors; 1 warning emitted
+warning: build failed, waiting for other jobs to finish...
+warning: `cros-codecs` (lib test) generated 1 warning (1 duplicate)
+error: could not compile `cros-codecs` (lib test) due to 11 previous errors; 1 warning emitted

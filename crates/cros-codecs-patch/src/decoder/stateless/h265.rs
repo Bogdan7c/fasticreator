@@ -1247,25 +1247,21 @@ pub mod tests {
     use std::rc::Rc;
 
     use super::RefPicSet;
-    use crate::codec::h265::dpb::DpbEntry;
     use crate::bitstream_utils::NalIterator;
+    use crate::codec::h265::dpb::DpbEntry;
     use crate::codec::h265::parser::Nalu;
     use crate::codec::h265::picture::PictureData;
     use crate::codec::h265::picture::Reference;
     use crate::decoder::stateless::h265::H265;
+    use crate::decoder::stateless::tests::decode_packets;
     use crate::decoder::stateless::tests::test_decode_stream;
     use crate::decoder::stateless::tests::TestStream;
     use crate::decoder::stateless::StatelessDecoder;
     use crate::decoder::BlockingMode;
-    use crate::utils::simple_playback_loop;
-    use crate::utils::simple_playback_loop_owned_frames;
-    use crate::DecodedFormat;
 
     fn test_ref_pic_set_entry(pic_order_cnt_val: i32) -> DpbEntry<()> {
-        let mut picture = PictureData {
-            pic_order_cnt_val,
-            ..Default::default()
-        };
+        let mut picture = PictureData::default();
+        picture.pic_order_cnt_val = pic_order_cnt_val;
         picture.set_reference(Reference::ShortTerm);
 
         DpbEntry(Rc::new(RefCell::new(picture)), ())
@@ -1310,16 +1306,7 @@ pub mod tests {
         let decoder = StatelessDecoder::<H265, _>::new_dummy(blocking_mode).unwrap();
 
         test_decode_stream(
-            |d, s, f| {
-                simple_playback_loop(
-                    d,
-                    NalIterator::<Nalu>::new(s),
-                    f,
-                    &mut simple_playback_loop_owned_frames,
-                    DecodedFormat::NV12,
-                    blocking_mode,
-                )
-            },
+            |d, s, f| decode_packets(d, NalIterator::<Nalu>::new(s), f),
             decoder,
             test,
             false,

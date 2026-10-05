@@ -360,30 +360,19 @@ where
 #[cfg(test)]
 pub mod tests {
     use crate::bitstream_utils::IvfIterator;
+    use crate::decoder::stateless::tests::decode_packets;
     use crate::decoder::stateless::tests::test_decode_stream;
     use crate::decoder::stateless::tests::TestStream;
     use crate::decoder::stateless::vp9::Vp9;
     use crate::decoder::stateless::StatelessDecoder;
     use crate::decoder::BlockingMode;
-    use crate::utils::simple_playback_loop;
-    use crate::utils::simple_playback_loop_owned_frames;
-    use crate::DecodedFormat;
 
     /// Run `test` using the dummy decoder, in both blocking and non-blocking modes.
     fn test_decoder_dummy(test: &TestStream, blocking_mode: BlockingMode) {
         let decoder = StatelessDecoder::<Vp9, _>::new_dummy(blocking_mode).unwrap();
 
         test_decode_stream(
-            |d, s, c| {
-                simple_playback_loop(
-                    d,
-                    IvfIterator::new(s),
-                    c,
-                    &mut simple_playback_loop_owned_frames,
-                    DecodedFormat::NV12,
-                    blocking_mode,
-                )
-            },
+            |d, s, c| decode_packets(d, IvfIterator::new(s), c),
             decoder,
             test,
             false,
@@ -456,6 +445,6 @@ pub mod tests {
 
     #[test]
     fn test_resolution_change_500frames_nonblock() {
-        test_decoder_dummy(&DECODE_RESOLUTION_CHANGE_500FRAMES, BlockingMode::Blocking);
+        test_decoder_dummy(&DECODE_RESOLUTION_CHANGE_500FRAMES, BlockingMode::NonBlocking);
     }
 }

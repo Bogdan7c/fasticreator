@@ -299,6 +299,8 @@ impl<V: VideoFrame> StatelessDecoder<Vp9, VaapiBackend<V>> {
 
 #[cfg(test)]
 mod tests {
+    use crate::backend::dummy::decoder::TestFrame;
+    use crate::backend::vaapi::decoder::VaapiBackend;
     use libva::BufferType;
     use libva::Display;
     use libva::PictureParameter;
@@ -308,12 +310,11 @@ mod tests {
     use crate::codec::vp9::parser::Parser;
     use crate::codec::vp9::parser::MAX_SEGMENTS;
     use crate::codec::vp9::parser::NUM_REF_FRAMES;
+    use crate::decoder::stateless::tests::decode_packets;
     use crate::decoder::stateless::tests::test_decode_stream;
     use crate::decoder::stateless::tests::TestStream;
     use crate::decoder::stateless::vp9::Segmentation;
     use crate::decoder::BlockingMode;
-    use crate::utils::simple_playback_loop;
-    use crate::utils::simple_playback_loop_owned_frames;
     use crate::DecodedFormat;
 
     use super::*;
@@ -325,18 +326,14 @@ mod tests {
         blocking_mode: BlockingMode,
     ) {
         let display = Display::open().unwrap();
-        let decoder = StatelessDecoder::<Vp9, _>::new_vaapi::<()>(display, blocking_mode).unwrap();
+        let decoder =
+            StatelessDecoder::<Vp9, VaapiBackend<TestFrame>>::new_vaapi(display, blocking_mode)
+                .unwrap();
 
         test_decode_stream(
             |d, s, c| {
-                simple_playback_loop(
-                    d,
-                    IvfIterator::new(s),
-                    c,
-                    &mut simple_playback_loop_owned_frames,
-                    output_format,
-                    blocking_mode,
-                )
+                assert_eq!(output_format, DecodedFormat::NV12, "harness supports NV12 output");
+                decode_packets(d, IvfIterator::new(s), c)
             },
             decoder,
             test,
@@ -415,21 +412,15 @@ mod tests {
     fn test_resolution_change_500frames_block() {
         use crate::decoder::stateless::vp9::tests::DECODE_RESOLUTION_CHANGE_500FRAMES;
         let display = Display::open().unwrap();
-        let decoder =
-            StatelessDecoder::<Vp9, _>::new_vaapi::<()>(display, BlockingMode::Blocking).unwrap();
+        let decoder = StatelessDecoder::<Vp9, VaapiBackend<TestFrame>>::new_vaapi(
+            display,
+            BlockingMode::Blocking,
+        )
+        .unwrap();
 
         // Skip CRC checking as they have not been generated properly?
         test_decode_stream(
-            |d, s, c| {
-                simple_playback_loop(
-                    d,
-                    IvfIterator::new(s),
-                    c,
-                    &mut simple_playback_loop_owned_frames,
-                    DecodedFormat::NV12,
-                    BlockingMode::Blocking,
-                )
-            },
+            |d, s, c| decode_packets(d, IvfIterator::new(s), c),
             decoder,
             &DECODE_RESOLUTION_CHANGE_500FRAMES,
             false,
@@ -443,21 +434,15 @@ mod tests {
     fn test_resolution_change_500frames_nonblock() {
         use crate::decoder::stateless::vp9::tests::DECODE_RESOLUTION_CHANGE_500FRAMES;
         let display = Display::open().unwrap();
-        let decoder =
-            StatelessDecoder::<Vp9, _>::new_vaapi::<()>(display, BlockingMode::Blocking).unwrap();
+        let decoder = StatelessDecoder::<Vp9, VaapiBackend<TestFrame>>::new_vaapi(
+            display,
+            BlockingMode::NonBlocking,
+        )
+        .unwrap();
 
         // Skip CRC checking as they have not been generated properly?
         test_decode_stream(
-            |d, s, c| {
-                simple_playback_loop(
-                    d,
-                    IvfIterator::new(s),
-                    c,
-                    &mut simple_playback_loop_owned_frames,
-                    DecodedFormat::NV12,
-                    BlockingMode::NonBlocking,
-                )
-            },
+            |d, s, c| decode_packets(d, IvfIterator::new(s), c),
             decoder,
             &DECODE_RESOLUTION_CHANGE_500FRAMES,
             false,

@@ -29,8 +29,11 @@ use crate::decoder::stateless::DecodeError;
 use crate::decoder::stateless::DynStatelessVideoDecoder;
 use crate::decoder::DecoderEvent;
 use crate::decoder::StreamInfo;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use crate::image_processing::convert_video_frame;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use crate::video_frame::frame_pool::FramePool;
+#[cfg(any(feature = "vaapi", feature = "v4l2"))]
 use crate::video_frame::frame_pool::PooledVideoFrame;
 #[cfg(feature = "vaapi")]
 use crate::video_frame::gbm_video_frame::{GbmDevice, GbmUsage, GbmVideoFrame};
@@ -73,6 +76,7 @@ type AuxiliaryVideoFrame = V4l2MmapVideoFrame;
 // TODO: Come up with a better name for these?
 enum C2Decoder<V: VideoFrame> {
     ImportingDecoder(DynStatelessVideoDecoder<V>),
+    #[cfg(any(feature = "vaapi", feature = "v4l2"))]
     ConvertingDecoder(DynStatelessVideoDecoder<PooledVideoFrame<AuxiliaryVideoFrame>>),
 }
 
@@ -86,6 +90,7 @@ where
     decoder: C2Decoder<V>,
     epoll_fd: Epoll,
     awaiting_job_event: Arc<EventFd>,
+    #[cfg(any(feature = "vaapi", feature = "v4l2"))]
     auxiliary_frame_pool: Option<FramePool<AuxiliaryVideoFrame>>,
     error_cb: Arc<Mutex<dyn FnMut(C2Status) + Send + 'static>>,
     work_done_cb: Arc<Mutex<dyn FnMut(C2DecodeJob<V>) + Send + 'static>>,
@@ -107,6 +112,7 @@ where
         loop {
             let stream_info = match &self.decoder {
                 C2Decoder::ImportingDecoder(decoder) => decoder.stream_info().map(|x| x.clone()),
+                #[cfg(any(feature = "vaapi", feature = "v4l2"))]
                 C2Decoder::ConvertingDecoder(decoder) => decoder.stream_info().map(|x| x.clone()),
             };
             match &mut self.decoder {
@@ -129,6 +135,7 @@ where
                     },
                     _ => break,
                 },
+                #[cfg(any(feature = "vaapi", feature = "v4l2"))]
                 C2Decoder::ConvertingDecoder(decoder) => match decoder.next_event() {
                     Some(DecoderEvent::FrameReady(frame)) => {
                         frame.sync().unwrap();
@@ -183,13 +190,10 @@ where
     ) -> Result<Self, String> {
         let mut backend = B::new(options)?;
         let backend_fourccs = backend.supported_output_formats();
-        let (auxiliary_frame_pool, decoder) = if backend_fourccs.contains(&output_fourcc) {
-            (
-                None,
-                C2Decoder::ImportingDecoder(
-                    backend.get_decoder(EncodedFormat::from(input_fourcc))?,
-                ),
-            )
+        #[cfg(any(feature = "vaapi", feature = "v4l2"))]
+        let mut auxiliary_frame_pool = None;
+        let decoder = if backend_fourccs.contains(&output_fourcc) {
+            C2Decoder::ImportingDecoder(backend.get_decoder(EncodedFormat::from(input_fourcc))?)
         } else {
             #[cfg(feature = "vaapi")]
             {
@@ -208,11 +212,9 @@ where
                         )
                         .expect("Could not allocate frame for auxiliary frame pool!")
                 });
-                (
-                    Some(framepool),
-                    C2Decoder::ConvertingDecoder(
-                        backend.get_decoder(EncodedFormat::from(input_fourcc))?,
-                    ),
+                auxiliary_frame_pool = Some(framepool);
+                C2Decoder::ConvertingDecoder(
+                    backend.get_decoder(EncodedFormat::from(input_fourcc))?,
                 )
             }
             #[cfg(feature = "v4l2")]
@@ -223,16 +225,24 @@ where
                         stream_info.display_resolution.clone(),
                     )
                 });
-                (
-                    Some(framepool),
-                    C2Decoder::ConvertingDecoder(
-                        backend.get_decoder(EncodedFormat::from(input_fourcc))?,
-                    ),
+                auxiliary_frame_pool = Some(framepool);
+                C2Decoder::ConvertingDecoder(
+                    backend.get_decoder(EncodedFormat::from(input_fourcc))?,
                 )
+            }
+            #[cfg(not(any(feature = "vaapi", feature = "v4l2")))]
+            {
+                // Generic backend может отдавать кадры напрямую, но auxiliary
+                // conversion требует конкретного hardware allocator. Не создаём
+                // фиктивный pool и не подменяем запрошенный output format.
+                return Err(format!(
+                    "C2 output conversion to {output_fourcc:?} requires a VAAPI or V4L2 backend"
+                ));
             }
         };
         Ok(Self {
             decoder: decoder,
+            #[cfg(any(feature = "vaapi", feature = "v4l2"))]
             auxiliary_frame_pool: auxiliary_frame_pool,
             epoll_fd: Epoll::new(EpollCreateFlags::empty())
                 .map_err(C2DecoderPollErrorWrapper::Epoll)
@@ -258,6 +268,7 @@ where
             .add(
                 match &self.decoder {
                     C2Decoder::ImportingDecoder(decoder) => decoder.poll_fd(),
+                    #[cfg(any(feature = "vaapi", feature = "v4l2"))]
                     C2Decoder::ConvertingDecoder(decoder) => decoder.poll_fd(),
                 },
                 EpollEvent::new(EpollFlags::EPOLLIN, 1),
@@ -285,6 +296,7 @@ where
                 if job.get_drain() != DrainMode::NoDrain {
                     let flush_result = match &mut self.decoder {
                         C2Decoder::ImportingDecoder(decoder) => decoder.flush(),
+                        #[cfg(any(feature = "vaapi", feature = "v4l2"))]
                         C2Decoder::ConvertingDecoder(decoder) => decoder.flush(),
                     };
                     if let Err(_) = flush_result {
@@ -306,6 +318,7 @@ where
                             bitstream,
                             &mut *self.alloc_cb.lock().unwrap(),
                         ),
+                        #[cfg(any(feature = "vaapi", feature = "v4l2"))]
                         C2Decoder::ConvertingDecoder(decoder) => {
                             decoder.decode(self.frame_num, bitstream, &mut || {
                                 self.auxiliary_frame_pool.as_mut().unwrap().alloc()

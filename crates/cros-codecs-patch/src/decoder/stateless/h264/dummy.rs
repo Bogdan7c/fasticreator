@@ -5,11 +5,10 @@
 //! This file contains a dummy backend whose only purpose is to let the decoder
 //! run so we can test it in isolation.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::backend::dummy::decoder::Backend;
-use crate::backend::dummy::decoder::Handle;
+use crate::backend::dummy::decoder::{Handle, TestFrame};
 use crate::codec::h264::dpb::Dpb;
 use crate::codec::h264::dpb::DpbEntry;
 use crate::codec::h264::parser::Pps;
@@ -24,9 +23,17 @@ use crate::decoder::stateless::NewStatelessDecoderError;
 use crate::decoder::stateless::StatelessBackendResult;
 use crate::decoder::stateless::StatelessDecoder;
 use crate::decoder::BlockingMode;
+use crate::Resolution;
 
 impl StatelessH264DecoderBackend for Backend {
-    fn new_sequence(&mut self, _: &Rc<Sps>) -> StatelessBackendResult<()> {
+    fn new_sequence(&mut self, sps: &Rc<Sps>) -> StatelessBackendResult<()> {
+        self.set_resolution(
+            Resolution::from((sps.width(), sps.height())),
+            Resolution::from((
+                sps.visible_rectangle().max.x - sps.visible_rectangle().min.x,
+                sps.visible_rectangle().max.y - sps.visible_rectangle().min.y,
+            )),
+        );
         Ok(())
     }
 
@@ -42,8 +49,12 @@ impl StatelessH264DecoderBackend for Backend {
         Ok(())
     }
 
-    fn new_field_picture(&mut self, _: u64, _: &Self::Handle) -> NewPictureResult<()> {
-        Ok(())
+    fn new_field_picture(
+        &mut self,
+        timestamp: u64,
+        first_field: &Self::Handle,
+    ) -> NewPictureResult<Self::Picture> {
+        Ok(first_field.second_field(timestamp))
     }
 
     fn decode_slice(
@@ -58,12 +69,16 @@ impl StatelessH264DecoderBackend for Backend {
         Ok(())
     }
 
-    fn submit_picture(&mut self, _: Self::Picture) -> StatelessBackendResult<Self::Handle> {
-        Ok(Handle { handle: Rc::new(RefCell::new(Default::default())) })
+    fn submit_picture(&mut self, picture: Self::Picture) -> StatelessBackendResult<Self::Handle> {
+        Ok(picture)
     }
 
-    fn new_picture(&mut self, _: u64) -> NewPictureResult<()> {
-        Ok(())
+    fn new_picture(
+        &mut self,
+        timestamp: u64,
+        alloc_cb: &mut dyn FnMut() -> Option<TestFrame>,
+    ) -> NewPictureResult<Self::Picture> {
+        Handle::allocate(timestamp, alloc_cb)
     }
 }
 

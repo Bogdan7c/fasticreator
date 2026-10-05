@@ -379,3 +379,6 @@ where
         self.stop();
     }
 }
+
+#[cfg(all(test, not(feature = "v4l2")))]
+mod feature_tests;

@@ -2,87 +2,65 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-//! This file contains a dummy backend whose only purpose is to let the decoder
-//! run so we can test it in isolation.
+//! Тестовый backend: сохраняет выделенный кадр и его метаданные, но не декодирует пиксели.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::Arc;
 
-use crate::decoder::stateless::PoolLayer;
-use crate::decoder::stateless::StatelessCodec;
-use crate::decoder::stateless::StatelessDecoderBackend;
-use crate::decoder::stateless::StatelessDecoderBackendPicture;
-use crate::decoder::stateless::TryFormat;
-use crate::decoder::DecodedHandle;
-use crate::decoder::DynHandle;
-use crate::decoder::FramePool;
-use crate::decoder::MappableHandle;
-use crate::decoder::StreamInfo;
-use crate::DecodedFormat;
-use crate::Resolution;
+use crate::decoder::stateless::{
+    NewPictureError, NewPictureResult, StatelessCodec, StatelessDecoderBackend,
+    StatelessDecoderBackendPicture,
+};
+use crate::decoder::{DecodedHandle, StreamInfo};
+use crate::{DecodedFormat, Resolution};
 
-#[derive(Default)]
-pub struct BackendHandle(());
+mod frame;
+pub(crate) use frame::TestFrame;
 
-impl MappableHandle for BackendHandle {
-    fn read(&mut self, _: &mut [u8]) -> anyhow::Result<()> {
-        Ok(())
-    }
-
-    fn image_size(&mut self) -> usize {
-        1
-    }
-}
-
-impl<'a> DynHandle for std::cell::RefMut<'a, BackendHandle> {
-    fn dyn_mappable_handle<'b>(&'b mut self) -> anyhow::Result<Box<dyn MappableHandle + 'b>> {
-        Ok(Box::<BackendHandle>::default())
-    }
-}
-
+/// Picture и выходной handle удерживают один кадр, в том числе для двух полей H.264.
+#[derive(Clone)]
 pub struct Handle {
-    pub handle: Rc<RefCell<BackendHandle>>,
+    frame: Arc<TestFrame>,
+    timestamp: u64,
 }
 
-impl Clone for Handle {
-    fn clone(&self) -> Self {
-        Self { handle: Rc::clone(&self.handle) }
+impl Handle {
+    pub(crate) fn allocate(
+        timestamp: u64,
+        alloc_cb: &mut dyn FnMut() -> Option<TestFrame>,
+    ) -> NewPictureResult<Self> {
+        let frame = alloc_cb().ok_or(NewPictureError::OutOfOutputBuffers)?;
+        Ok(Self { frame: Arc::new(frame), timestamp })
+    }
+
+    pub(crate) fn second_field(&self, timestamp: u64) -> Self {
+        Self { frame: Arc::clone(&self.frame), timestamp }
     }
 }
 
 impl DecodedHandle for Handle {
-    type Descriptor = ();
+    type Frame = TestFrame;
 
+    fn video_frame(&self) -> Arc<Self::Frame> {
+        Arc::clone(&self.frame)
+    }
     fn coded_resolution(&self) -> Resolution {
-        Default::default()
+        self.frame.coded_resolution()
     }
-
     fn display_resolution(&self) -> Resolution {
-        Default::default()
+        self.frame.display_resolution()
     }
-
     fn timestamp(&self) -> u64 {
-        0
+        self.timestamp
     }
-
-    fn dyn_picture<'a>(&'a self) -> Box<dyn DynHandle + 'a> {
-        Box::new(self.handle.borrow())
-    }
-
     fn sync(&self) -> anyhow::Result<()> {
         Ok(())
     }
-
     fn is_ready(&self) -> bool {
         true
     }
-
-    fn resource(&self) -> std::cell::Ref<()> {
-        std::cell::Ref::map(self.handle.borrow(), |h| &h.0)
-    }
 }
 
-/// Dummy backend that can be used for any codec.
+/// StreamInfo принадлежит backend; reset не освобождает кадры, принадлежащие handles.
 pub struct Backend {
     stream_info: StreamInfo,
 }
@@ -91,59 +69,36 @@ impl Backend {
     pub(crate) fn new() -> Self {
         Self {
             stream_info: StreamInfo {
-                format: DecodedFormat::I420,
+                format: DecodedFormat::NV12,
                 min_num_frames: 4,
                 coded_resolution: Resolution::from((320, 200)),
                 display_resolution: Resolution::from((320, 200)),
             },
         }
     }
-}
 
-impl FramePool for Backend {
-    type Descriptor = ();
-
-    fn coded_resolution(&self) -> Resolution {
-        Resolution::from((320, 200))
+    pub(crate) fn set_resolution(&mut self, coded: Resolution, display: Resolution) {
+        self.stream_info.coded_resolution = coded;
+        self.stream_info.display_resolution = display;
     }
-
-    fn set_coded_resolution(&mut self, _resolution: Resolution) {}
-
-    fn add_frames(&mut self, _descriptors: Vec<Self::Descriptor>) -> Result<(), anyhow::Error> {
-        Ok(())
-    }
-
-    fn num_free_frames(&self) -> usize {
-        4
-    }
-
-    fn num_managed_frames(&self) -> usize {
-        4
-    }
-
-    fn clear(&mut self) {}
 }
 
 impl<Codec: StatelessCodec> StatelessDecoderBackendPicture<Codec> for Backend {
-    type Picture = ();
-}
-
-impl<Codec: StatelessCodec> TryFormat<Codec> for Backend {
-    fn try_format(&mut self, _: &Codec::FormatInfo, _: DecodedFormat) -> anyhow::Result<()> {
-        Ok(())
-    }
+    type Picture = Handle;
 }
 
 impl StatelessDecoderBackend for Backend {
     type Handle = Handle;
 
-    type FramePool = Self;
-
     fn stream_info(&self) -> Option<&StreamInfo> {
         Some(&self.stream_info)
     }
 
-    fn frame_pool(&mut self, _: PoolLayer) -> Vec<&mut Self::FramePool> {
-        vec![self]
+    fn reset_backend(&mut self) -> anyhow::Result<()> {
+        // У dummy нет очереди аппаратных заданий; параметры потока сохраняются.
+        Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;
