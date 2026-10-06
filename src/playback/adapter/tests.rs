@@ -21,6 +21,7 @@ use std::{
 };
 mod fake;
 use fake::*;
+mod capacity_tests;
 mod core;
 mod lifecycle_tests;
 

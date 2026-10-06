@@ -19,7 +19,7 @@ S03-fix и согласованный S03-fix-backend выполнены; все
 | S10 | done | S09 | [S10](sessions/S10.md) |
 | S11 | done | S10 | [S11](sessions/S11.md) |
 | S12 | done | S11 | [S12](sessions/S12.md) |
-| S13 | pending | S12 | — |
+| S13 | done | S12 | [S13](sessions/S13.md) |
 | S14 | pending | S13 | — |
 | S15 | pending | S14 | — |
 | S16 | pending | S15 | — |
@@ -67,4 +67,6 @@ S03-fix и согласованный S03-fix-backend выполнены; все
 
 - S11: [staged install](../../docs/engine-preparation/staged-install.md), [handoff](sessions/S11.md), [evidence](../../docs/engine-preparation/evidence/S11/validation.json). Playback83 pass (23 новых S11), native editor700 pass/2 ignored; workspace check/package build/fmt/diff pass. Explicit authorization и matching Installed, failure/cancellation/replacement/receipt races проверены. Prepared candidates освобождаются; replaced/retired installed owners передаются для lifecycle S12. Real factories/GPU render/actual-work capacity не заявлены. S12 выполнен отдельно ниже.
 
-- S12: [lifecycle contract](../../docs/engine-preparation/lifecycle.md), [handoff](sessions/S12.md), [evidence](../../docs/engine-preparation/evidence/S12/validation.json). Playback97 pass (14 новых S12), native editor714 pass/2 ignored; workspace check/package build/fmt/diff pass. Empty replacement после Play ack останавливает output/clock/session; retained owners, delayed shutdown/leases/late frames и source/project EOF проверены. Настоящий worker exact release и physical join доказаны; GPU ledger/rendering и UI integration не заявлены. S13 не начат.
+- S12: [lifecycle contract](../../docs/engine-preparation/lifecycle.md), [handoff](sessions/S12.md), [evidence](../../docs/engine-preparation/evidence/S12/validation.json). Playback97 pass (14 новых S12), native editor714 pass/2 ignored; workspace check/package build/fmt/diff pass. Empty replacement после Play ack останавливает output/clock/session; retained owners, delayed shutdown/leases/late frames и source/project EOF проверены. Настоящий worker exact release и physical join доказаны; GPU ledger/rendering и UI integration не заявлены. S13 выполнен отдельно ниже.
+
+- S13: [physical capacity/retry](../../docs/engine-preparation/physical-capacity.md), [handoff](sessions/S13.md), [evidence](../../docs/engine-preparation/evidence/S13/validation.json). Playback109 pass (12 новых); native editor726 pass/2ignored, workspace check/package build/fmt/diff pass. Source-work permits удерживают cancelling/installed/retiring/external owners до physical cleanup; latest source/transport/paused seek retry без input достигает recording consumer. Runtime budget минимум2; actual empty-demux worker join+permit проверен. GPU rendering/real factories/unified shell wake не заявлены. S14 не начат.

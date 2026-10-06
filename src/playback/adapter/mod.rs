@@ -1,6 +1,8 @@
 //! Host staged install: current меняется только по разрешённому owner Installed.
 //! Clock, документ и presentation не принадлежат этому модулю.
+pub mod capacity;
 mod contracts;
+use capacity::{PhysicalCapacity, PhysicalWorkPermit};
 pub mod core_install;
 pub mod lifecycle;
 pub use contracts::*;
@@ -46,6 +48,7 @@ pub struct InstalledSource<E: PlaybackExecutor> {
     install_request: MediaInstallRequestId,
     executor: E,
     receiver: StreamReceiver,
+    _work: PhysicalWorkPermit,
 }
 impl<E: PlaybackExecutor> InstalledSource<E> {
     /// Strong request исходной установки нужен для exact release у её owner.
@@ -65,7 +68,18 @@ impl<E: PlaybackExecutor> InstalledSource<E> {
             }
         };
         if matching {
-            self.executor.try_submit(command)
+            let outcome = self.executor.try_submit(command);
+            if matches!(outcome, SubmitOutcome::Accepted) {
+                if let PlaybackCommand::Seek { target, .. } = command.command {
+                    // Только admitted seek меняет эпоху: QueueFull оставляет
+                    // действующий stream до успешного latest retry.
+                    self.receiver.replace_stream(StreamIdentity {
+                        source: self.identity,
+                        seek: SeekEpoch::Seek(target.key),
+                    });
+                }
+            }
+            outcome
         } else {
             SubmitOutcome::Absent
         }
@@ -155,6 +169,7 @@ struct Candidate<E: PlaybackExecutor> {
     authorized: bool,
     cancellation: Option<MediaInstallCancellationCause>,
     cancel_sent: bool,
+    work: PhysicalWorkPermit,
 }
 impl<E: PlaybackExecutor> Candidate<E> {
     fn key(&self) -> InstallKey {
@@ -165,12 +180,12 @@ impl<E: PlaybackExecutor> Candidate<E> {
         }
     }
 }
-/// Bounded installation slots — только host candidates, не decoder accounting.
-/// Реальная capacity/cancelling/retiring работа добавляется отдельно в S13.
+/// Shared physical budget сохраняется во всех ownership handoffs.
+/// Внутренний packet budget decoder остаётся обязанностью engine.
 pub struct PlaybackAdapter<F: SourceFactory> {
     factory: F,
     wake: WakeHook,
-    capacity: usize,
+    capacity: PhysicalCapacity,
     sessions: IdentitySequence<WorkerSession>,
     desired: Option<PlanIdentity>,
     desired_install: Option<InstallKey>,
@@ -201,11 +216,11 @@ impl<F: SourceFactory> PlaybackAdapter<F> {
         }
     }
     /// Budgets задаёт composition root, счётчик sessions живёт вместе с host.
-    pub fn new(factory: F, candidate_capacity: NonZeroUsize, wake: WakeHook) -> Self {
+    pub fn new(factory: F, physical_source_capacity: NonZeroUsize, wake: WakeHook) -> Self {
         Self {
             factory,
+            capacity: PhysicalCapacity::new(physical_source_capacity, wake.clone()),
             wake,
-            capacity: candidate_capacity.get(),
             sessions: IdentitySequence::default(),
             desired: None,
             desired_install: None,
@@ -213,6 +228,9 @@ impl<F: SourceFactory> PlaybackAdapter<F> {
             current: None,
             poll_cursor: 0,
         }
+    }
+    pub fn physical_capacity(&self) -> PhysicalCapacity {
+        self.capacity.clone()
     }
     pub fn current_source(&self) -> Option<SourceIdentity> {
         self.current.as_ref().map(InstalledSource::identity)
@@ -252,9 +270,6 @@ impl<F: SourceFactory> PlaybackAdapter<F> {
         if self.desired != Some(plan) {
             return Err(InstallError::Protocol("plan is not selected"));
         }
-        if self.candidates.len() >= self.capacity {
-            return Err(InstallError::QueueFull);
-        }
         let exists = snapshot
             .visual()
             .tracks()
@@ -265,6 +280,7 @@ impl<F: SourceFactory> PlaybackAdapter<F> {
         if !exists {
             return Err(InstallError::AbsentResource);
         }
+        let work = self.capacity.try_reserve().ok_or(InstallError::QueueFull)?;
         let session = self
             .sessions
             .issue()
@@ -276,8 +292,11 @@ impl<F: SourceFactory> PlaybackAdapter<F> {
             session,
             install: MediaInstallRequestId::new_unique(),
         };
-        let state =
-            CandidateState::Preparing(self.factory.prepare(request.clone(), self.wake.clone())?);
+        let state = CandidateState::Preparing(self.factory.prepare(
+            request.clone(),
+            work.clone(),
+            self.wake.clone(),
+        )?);
         let candidate = Candidate {
             request,
             state,
@@ -285,6 +304,7 @@ impl<F: SourceFactory> PlaybackAdapter<F> {
             authorized: false,
             cancellation: None,
             cancel_sent: false,
+            work,
         };
         let key = candidate.key();
         // Один host владеет одной current session. Новое admitted намерение
@@ -465,6 +485,7 @@ impl<F: SourceFactory> PlaybackAdapter<F> {
                     identity: source,
                     install_request: key.request,
                     executor: install.into_executor(source),
+                    _work: candidate.work,
                     receiver: StreamReceiver::new(StreamIdentity {
                         source,
                         seek: SeekEpoch::Initial,

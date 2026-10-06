@@ -22,3 +22,7 @@ Playback60pass; native editor677pass/0fail/2ignored including unchanged raster; 
 
 ## S11 consumer (2026-10-06)
 Staged-install host now implemented in src/playback/adapter; ownership/contracts/tests in `mem:playback-install`. InstalledSource wraps S10 executor/receiver and filters command/worker scope. Actual MediaInstanceId comes from donor matching Installed after explicit authorization. Replaced/retired owners handed to S12 lifecycle; recording frames do not prove GPU. S11 has23new tests, playback83pass/editor700pass/2ignored. S10 history/limits above describe original S10 scope; S11 no longer pending.
+
+
+## S13 physical capacity/retry (2026-10-06)
+S13 done; current ownership/API/tests in `mem:playback-capacity`, docs/engine-preparation/physical-capacity.md and user/prep/sessions/S13.md. SourceFactory::prepare now requires PhysicalWorkPermit held by actual owners until cleanup; Candidate/Installed/retiring preserve slot, receipt is not physical termination. Lifecycle::new returns Result and needs>=2 source-work slots. Latest source/transport/seek retry bounded, foreign/fatal handling explicit; Accepted seek changes stream epoch. snapshot.active includes noncancelling candidates; physical counters and terminal require actual permits drained. Playback109/native editor726pass2ignored; check/build/fmt/diff green, unchanged goldens. Real factories/GPU/unified wake not claimed. Earlier S13-pending notes describe historical handoffs; S14 next, not begun.

@@ -16,6 +16,9 @@ pub(super) struct Controls {
     pub delay_cancel: bool,
     pub events: VecDeque<PollEvent<u8>>,
     pub commands: Vec<CommandEnvelope>,
+    pub submit_outcomes: VecDeque<SubmitOutcome>,
+    pub retain_work: bool,
+    pub physical_owners: Vec<PhysicalWorkPermit>,
     pub releases: Vec<player_core::InstalledMediaRelease>,
     pub release_polls: VecDeque<super::super::lifecycle::ReleasePoll>,
     pub shutdown_ready: bool,
@@ -60,6 +63,14 @@ impl PlaybackExecutor for Executor {
     type Frame = u8;
     fn set_wake_hook(&mut self, _: WakeHook) {}
     fn try_submit(&mut self, command: CommandEnvelope) -> SubmitOutcome {
+        if let Some(outcome) = self.shared.borrow_mut().submit_outcomes.pop_front() {
+            if !matches!(outcome, SubmitOutcome::Accepted) {
+                return outcome;
+            }
+        }
+        if self.shared.borrow().commands.last() == Some(&command) {
+            return SubmitOutcome::NoOp;
+        }
         if matches!(
             command.command,
             PlaybackCommand::Transport {
@@ -131,9 +142,13 @@ impl SourceFactory for Factory {
     fn prepare(
         &mut self,
         request: SourceRequest,
+        work: PhysicalWorkPermit,
         _: WakeHook,
     ) -> Result<Box<dyn SourcePreparation<Executor>>, InstallError> {
         self.0.borrow_mut().requests.push(request.clone());
+        if self.0.borrow().retain_work {
+            self.0.borrow_mut().physical_owners.push(work);
+        }
         if let Some(error) = self.0.borrow_mut().prepare_error.take() {
             return Err(error);
         }

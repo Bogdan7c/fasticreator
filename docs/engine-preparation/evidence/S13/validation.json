@@ -1,0 +1,66 @@
+{
+  "session": "S13",
+  "date": "2026-10-06",
+  "base_head": "38cd9a4f33290dd9f79222f541a53d747e89801f",
+  "toolchain": "1.99.0",
+  "scope": "shared physical source-work permits across preparation/installed/cancelling/retiring/external owners; bounded latest source/transport/seek retry; engine internal decode unchanged",
+  "checks": [
+    {
+      "command": "cargo test -p fasticut playback:: --locked",
+      "exit_code": 0,
+      "passed": 109,
+      "failed": 0,
+      "ignored": 0,
+      "s13_new_tests": 12,
+      "log": "playback.log"
+    },
+    {
+      "command": "cargo test -p fasticut --all-targets --locked",
+      "environment": "native graphics via approved sandbox escalation",
+      "exit_code": 0,
+      "passed": 726,
+      "failed": 0,
+      "ignored": 2,
+      "log": "editor-native.log"
+    },
+    {
+      "command": "cargo check --workspace --all-targets --locked",
+      "exit_code": 0,
+      "log": "workspace-check.log"
+    },
+    {
+      "command": "cargo build -p fasticut --locked",
+      "exit_code": 0,
+      "log": "build.log"
+    },
+    {
+      "command": "cargo fmt --all --check",
+      "exit_code": 0
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0
+    }
+  ],
+  "self_review": "Root candidate-count escape fixed with physical permits. Reviews fixed foreign seek erasing latest, budget1 staged-replacement deadlock, lost release race, repeated-full spinning, fatal stream retry, and missing accepted-seek stream epoch.",
+  "diagnostics": "Serena capacity.rs/retry.rs clean. adapter/mod.rs and lifecycle/mod.rs retain stale E0583 new-module and E0061 factory-signature diagnostics despite green compiler gates; not reported clean.",
+  "warning": "Existing AtomicU64 fetch_update deprecation unchanged; no new warning",
+  "raster_goldens_changed": false,
+  "copied_engine_changed": false,
+  "gpu_rendering_verified": false,
+  "actual_worker_join_and_retained_permit_verified": true,
+  "functional_observations": [
+    "200 paused seek commands under Full retain exactly one latest target; capacity event causes accepted retry and payload99 reaches recording presentation consumer",
+    "100 source targets under delayed cancellation/external physical cleanup remain within2 slots; final capacity release admits latest, explicit commit followed by payload73 reaches consumer",
+    "Retiring worker leases and external owner permits preserve occupied budget beyond transaction terminal; actual controlled empty-demux worker retains external reservation until proven join",
+    "Independent transport/seek retry, repeated Full/no-spin, foreign command non-interference, fatal/disconnect/absent/no-op and zero/one config behavior deterministic without sleeps",
+    "Urgent release/shutdown advances independently of full ordinary command queue using existing lifecycle/donor terminal contract"
+  ],
+  "limits": [
+    "SourceFactory must retain cloned permit in actual owner until cleanup; no real opener/decode/audio factories connected",
+    "Source-work slots bound resource groups/worker pipelines, not GPU memory bytes; donor internal packet budgets retained",
+    "Recording consumer is not GPU-rendering proof; actual video decode/PCM/device not verified",
+    "UI/new shell producer wake/idle integration remains S27; owner poll/drain and explicit capacity notification tested",
+    "Full workspace test/build not repeated: engine/graphics unchanged; S09 evidence separate, next mandatory full gate S17"
+  ]
+}

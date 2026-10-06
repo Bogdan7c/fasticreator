@@ -11,7 +11,7 @@ use crate::playback::{
 use player_core::{InstalledMediaReleaseOutcome, PlayerWorkerSendError};
 use std::num::NonZeroU32;
 
-fn clock_output() -> (ProjectClock<SystemMonotonicTime>, FakeAudioOutput) {
+pub(super) fn clock_output() -> (ProjectClock<SystemMonotonicTime>, FakeAudioOutput) {
     let clock =
         ProjectClock::new(Time::from_ticks(1_000_000), SystemMonotonicTime::default()).unwrap();
     let output = FakeAudioOutput::new(
@@ -23,7 +23,7 @@ fn clock_output() -> (ProjectClock<SystemMonotonicTime>, FakeAudioOutput) {
     );
     (clock, output)
 }
-fn running() -> (
+pub(super) fn running() -> (
     PlaybackLifecycle<Factory>,
     Shared,
     SourceIdentity,
@@ -38,7 +38,7 @@ fn running() -> (
         HostEvent::Installed { source, .. } => source,
         _ => panic!("installed expected"),
     };
-    (PlaybackLifecycle::new(host), controls, source, key)
+    (PlaybackLifecycle::new(host).unwrap(), controls, source, key)
 }
 fn next_plan(source: SourceIdentity) -> PlanIdentity {
     let mut generations = IdentitySequence::<PlanGeneration>::default();
@@ -60,7 +60,7 @@ fn terminal(source: SourceIdentity, body: StreamTerminal) -> PollEvent<u8> {
         body: WorkerEventBody::Terminal(body),
     })
 }
-fn late_frame(source: SourceIdentity, payload: u8) -> PollEvent<u8> {
+pub(super) fn late_frame(source: SourceIdentity, payload: u8) -> PollEvent<u8> {
     PollEvent::Event(PlaybackEvent {
         identity: StreamIdentity {
             source,
@@ -191,7 +191,7 @@ fn replacement_before_commit_cancels_candidate_and_delayed_authorized_commit_ret
             assert_eq!(host.authorize_install(key), ControlResult::Accepted);
         }
         controls.borrow_mut().delay_cancel = true;
-        let mut lifecycle = PlaybackLifecycle::new(host);
+        let mut lifecycle = PlaybackLifecycle::new(host).unwrap();
         let (mut clock, mut output) = clock_output();
         let mut generations = IdentitySequence::<PlanGeneration>::default();
         generations.issue().unwrap();
@@ -227,7 +227,7 @@ fn replacement_before_commit_cancels_candidate_and_delayed_authorized_commit_ret
 #[test]
 fn absent_shutdown_is_terminal_and_rejects_new_install() {
     let (host, controls, plan, snapshot, clip) = make_host();
-    let mut lifecycle = PlaybackLifecycle::new(host);
+    let mut lifecycle = PlaybackLifecycle::new(host).unwrap();
     let (mut clock, mut output) = clock_output();
     lifecycle.shutdown(&mut clock, &mut output);
     assert!(lifecycle.snapshot().terminal);
@@ -368,7 +368,7 @@ fn successful_new_install_retires_replaced_owner_without_mutating_new_session_or
 #[test]
 fn shutdown_cannot_be_terminal_while_audio_stop_failed() {
     let (host, _, _, _, _) = make_host();
-    let mut lifecycle = PlaybackLifecycle::new(host);
+    let mut lifecycle = PlaybackLifecycle::new(host).unwrap();
     let (mut clock, mut output) = clock_output();
     output.set_transport(OutputTransport::Playing).unwrap();
     output.fail(crate::playback::audio::AudioError::Disconnected);

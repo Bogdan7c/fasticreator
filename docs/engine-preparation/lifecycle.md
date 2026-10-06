@@ -84,3 +84,10 @@ workspace test/build gate остаётся S09/S17; copied engine/graphics не 
 
 Handoff: [S12](../../user/prep/sessions/S12.md),
 [evidence](evidence/S12/validation.json).
+
+## S13 physical capacity/retry
+
+Текущий runtime contract дополнен [S13](physical-capacity.md): shared source-work
+permit передаётся SourceFactory и сохраняется actual owners до cleanup; lifecycle
+constructor fallible (минимум2 слота), physical terminal и latest target retry
+независимы от logical receipts. Историческое ограничение S11/S12 закрыто S13.

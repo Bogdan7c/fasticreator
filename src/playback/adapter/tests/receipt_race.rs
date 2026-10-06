@@ -142,6 +142,7 @@ impl SourceFactory for ControlledFactory {
     fn prepare(
         &mut self,
         request: SourceRequest,
+        _: PhysicalWorkPermit,
         _: WakeHook,
     ) -> Result<Box<dyn SourcePreparation<RecordingExecutor>>, InstallError> {
         Ok(Box::new(Preparation(RefCell::new(Some(Prepared {

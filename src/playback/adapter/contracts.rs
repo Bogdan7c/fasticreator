@@ -1,4 +1,5 @@
 //! Нейтральные фабрики: открытие, decoder и renderer остаются у своих владельцев.
+use super::capacity::PhysicalWorkPermit;
 use crate::model::ids::ClipId;
 use crate::playback::{plan::PlaybackPlan, protocol::*};
 use player_core::{
@@ -42,12 +43,16 @@ pub trait SourcePreparation<E: PlaybackExecutor> {
 }
 /// Одна worker identity на prepared source. Фабрика получает все source/clip
 /// metadata через snapshot; не читает controller, selection или UI clock.
+/// `work` удерживается физическим owner до join/cleanup, включая ошибки и cancel.
+/// Если работа переживает handle, owner сохраняет клон permit и освобождает его
+/// только после фактического завершения. Один вызов не запускает несколько workers.
 /// Метод только принимает работу, не выполняет блокирующий opener на UI thread.
 pub trait SourceFactory {
     type Executor: PlaybackExecutor + 'static;
     fn prepare(
         &mut self,
         request: SourceRequest,
+        work: PhysicalWorkPermit,
         wake: WakeHook,
     ) -> Result<Box<dyn SourcePreparation<Self::Executor>>, InstallError>;
 }

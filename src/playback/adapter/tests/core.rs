@@ -48,12 +48,15 @@ fn real_lifecycle_releases_playing_installed_owner_and_joins_worker_once() {
     let sender = worker.command_sender();
     let factory = CoreFactory {
         sender: sender.clone(),
+        work: Rc::default(),
         commits: Rc::new(Cell::new(0)),
         drops: Rc::new(Cell::new(0)),
         readiness: Rc::new(Cell::new(ResourceReadiness::Ready)),
         fail_resources: Rc::new(Cell::new(false)),
     };
+    let physical_owner = factory.work.clone();
     let mut host = PlaybackAdapter::new(factory, NonZeroUsize::MIN, Arc::new(Wake::default()));
+    let capacity = host.physical_capacity();
     let plan = plan(&mut IdentitySequence::default());
     host.replace_plan(plan);
     let (snapshot, clip) = snapshot();
@@ -126,6 +129,9 @@ fn real_lifecycle_releases_playing_installed_owner_and_joins_worker_once() {
             ..
         }
     ));
+    // Drop logical host ДО join не должен освободить живой worker slot.
+    drop(host);
+    assert_eq!(capacity.occupied(), 1);
     loop {
         match lifecycle.poll_shutdown() {
             PlayerWorkerShutdownOutcome::Completed { .. }
@@ -140,6 +146,9 @@ fn real_lifecycle_releases_playing_installed_owner_and_joins_worker_once() {
         lifecycle.poll_shutdown(),
         PlayerWorkerShutdownOutcome::AlreadyCompleted
     );
+    assert_eq!(capacity.occupied(), 1);
+    physical_owner.borrow_mut().clear(); // join уже доказан выше
+    assert_eq!(capacity.occupied(), 0);
     assert!(matches!(
         sender.exact_media_transport(play),
         Err(PlayerWorkerSendError::Disconnected)
@@ -213,6 +222,7 @@ impl CandidateResourceOwner<EmptyExecutor> for Resources {
 }
 struct CoreFactory {
     sender: PlayerCommandSender,
+    work: Rc<std::cell::RefCell<Vec<PhysicalWorkPermit>>>,
     commits: Rc<Cell<usize>>,
     drops: Rc<Cell<usize>>,
     readiness: Rc<Cell<ResourceReadiness>>,
@@ -243,8 +253,10 @@ impl SourceFactory for CoreFactory {
     fn prepare(
         &mut self,
         request: SourceRequest,
+        work: PhysicalWorkPermit,
         _: WakeHook,
     ) -> Result<Box<dyn SourcePreparation<EmptyExecutor>>, InstallError> {
+        self.work.borrow_mut().push(work);
         Ok(Box::new(PreparedOnce {
             prepared: Some(CorePreparedSource {
                 request: request.install,
@@ -293,6 +305,7 @@ fn real_staged_worker_requires_both_resource_ready_and_explicit_authorization() 
     let readiness = Rc::new(Cell::new(ResourceReadiness::Pending));
     let factory = CoreFactory {
         sender: worker.command_sender(),
+        work: Rc::default(),
         commits: commits.clone(),
         drops: drops.clone(),
         readiness: readiness.clone(),
@@ -359,6 +372,7 @@ fn real_worker_cancellation_drops_detached_app_resources_without_promotion() {
     let drops = Rc::new(Cell::new(0));
     let factory = CoreFactory {
         sender: worker.command_sender(),
+        work: Rc::default(),
         commits: commits.clone(),
         drops: drops.clone(),
         readiness: Rc::new(Cell::new(ResourceReadiness::Ready)),
@@ -400,6 +414,7 @@ fn real_resource_preflight_failure_waits_for_owner_cancel_and_never_promotes() {
     let drops = Rc::new(Cell::new(0));
     let factory = CoreFactory {
         sender: worker.command_sender(),
+        work: Rc::default(),
         commits: commits.clone(),
         drops: drops.clone(),
         readiness: Rc::new(Cell::new(ResourceReadiness::Ready)),

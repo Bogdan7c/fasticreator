@@ -107,3 +107,10 @@ commit. Не используются тестовые constructors донорс
 менялись. Copied engine API, clock, MediaService, UI и file format не менялись.
 Реальный video pairing, DMA-BUF/GPU, decoder/audio factories, lifecycle S12,
 actual-work capacity S13 и wake integration будущих этапов не проверены S11.
+
+## S13 physical capacity/retry
+
+Текущий runtime contract дополнен [S13](physical-capacity.md): shared source-work
+permit передаётся SourceFactory и сохраняется actual owners до cleanup; lifecycle
+constructor fallible (минимум2 слота), physical terminal и latest target retry
+независимы от logical receipts. Историческое ограничение S11/S12 закрыто S13.

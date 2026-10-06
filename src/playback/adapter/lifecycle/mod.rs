@@ -1,8 +1,10 @@
 //! Lifecycle живёт независимо от transport requests. Retiring owner остаётся
 //! здесь до physical shutdown и возврата всех выданных им leases.
 mod core;
+mod retry;
 #[allow(unused_imports)] // Реальные factories подключат этот building block позже.
 pub use core::CoreWorkerLifecycle;
+use retry::{DesiredSource, LatestCommands};
 
 use super::*;
 use crate::playback::{
@@ -52,6 +54,8 @@ pub struct LifecycleSnapshot {
     pub active: usize,
     pub cancelling: usize,
     pub retiring: usize,
+    pub physical_occupied: usize,
+    pub physical_limit: usize,
     pub shutdown_requested: bool,
     pub stop_pending: bool,
     pub terminal: bool,
@@ -76,6 +80,11 @@ pub enum ProjectEndError {
 }
 pub enum LifecycleEvent<E: RetirementOwner> {
     Install(HostEvent<E>),
+    SourceRetry(Result<InstallKey, InstallError>),
+    CommandRetry {
+        command: CommandEnvelope,
+        outcome: SubmitOutcome,
+    },
     Release {
         source: SourceIdentity,
         outcome: ReleasePoll,
@@ -115,34 +124,54 @@ where
     shutting_down: bool,
     retire_turn: bool,
     stop_pending: bool,
+    latest_source: Option<DesiredSource>,
+    latest_commands: LatestCommands,
+}
+/// Staged replacement требует одновременно old и new source-work slots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapacityConfigError {
+    StagedReplacementNeedsTwoSlots,
 }
 impl<F: SourceFactory> PlaybackLifecycle<F>
 where
     F::Executor: RetirementOwner,
 {
-    pub fn new(adapter: PlaybackAdapter<F>) -> Self {
-        Self {
+    pub fn new(adapter: PlaybackAdapter<F>) -> Result<Self, CapacityConfigError> {
+        if adapter.physical_capacity().limit() < 2 {
+            return Err(CapacityConfigError::StagedReplacementNeedsTwoSlots);
+        }
+        Ok(Self {
             adapter,
             retiring: Vec::new(),
             cursor: 0,
             shutting_down: false,
             retire_turn: false,
             stop_pending: false,
-        }
+            latest_source: None,
+            latest_commands: LatestCommands::default(),
+        })
     }
     pub fn snapshot(&self) -> LifecycleSnapshot {
         LifecycleSnapshot {
-            active: usize::from(self.adapter.current_source().is_some()),
+            active: usize::from(self.adapter.current_source().is_some())
+                + self.adapter.candidate_count()
+                - self.adapter.cancelling_count(),
             cancelling: self.adapter.cancelling_count(),
             retiring: self.retiring.len(),
+            physical_occupied: self.adapter.physical_capacity().occupied(),
+            physical_limit: self.adapter.physical_capacity().limit(),
             shutdown_requested: self.shutting_down,
             stop_pending: self.stop_pending,
             terminal: self.shutting_down
                 && !self.stop_pending
                 && self.adapter.candidate_count() == 0
                 && self.retiring.is_empty()
-                && self.adapter.current_source().is_none(),
+                && self.adapter.current_source().is_none()
+                && self.adapter.physical_capacity().occupied() == 0,
         }
+    }
+    pub fn physical_capacity(&self) -> PhysicalCapacity {
+        self.adapter.physical_capacity()
     }
     pub fn current_source(&self) -> Option<SourceIdentity> {
         self.adapter.current_source()
@@ -162,7 +191,41 @@ where
         if self.shutting_down {
             return Err(InstallError::Protocol("lifecycle is shutting down"));
         }
-        self.adapter.prepare_source(plan, snapshot, clip)
+        // Ошибочное намерение не отменяет работающий candidate.
+        if !self.adapter.is_selected_plan(plan) {
+            return Err(InstallError::Protocol("plan is not selected"));
+        }
+        if !snapshot
+            .visual()
+            .tracks()
+            .iter()
+            .chain(snapshot.audio().tracks())
+            .flat_map(|track| track.clips())
+            .any(|item| item.id() == clip)
+        {
+            return Err(InstallError::AbsentResource);
+        }
+        self.adapter
+            .cancel_pending_installs(MediaInstallCancellationCause::Superseded);
+        self.latest_source = None;
+        // Только этот owner резервирует слоты; внешние owners могут лишь
+        // освобождать их. Снимок ДО admission закрывает race release/wake.
+        let capacity = self.adapter.physical_capacity();
+        let occupied_before = capacity.occupied();
+        let outcome = self.adapter.prepare_source(plan, snapshot.clone(), clip);
+        if outcome == Err(InstallError::QueueFull) {
+            self.latest_source = Some(DesiredSource {
+                plan,
+                snapshot,
+                clip,
+                occupied_when_full: if occupied_before >= capacity.limit() {
+                    capacity.limit()
+                } else {
+                    0
+                }, // factory QueueFull ждёт её capacity event
+            });
+        }
+        outcome
     }
     pub fn authorize_install(&mut self, key: InstallKey) -> ControlResult {
         if self.shutting_down {
@@ -171,12 +234,40 @@ where
         self.adapter.authorize_install(key)
     }
     pub fn try_submit_current(&mut self, command: CommandEnvelope) -> SubmitOutcome {
-        self.adapter.try_submit_current(command)
+        let matching_source = match command.command {
+            PlaybackCommand::Transport { source, .. } | PlaybackCommand::Seek { source, .. } => {
+                self.current_source() == Some(source)
+            }
+            _ => false,
+        };
+        let outcome = self.adapter.try_submit_current(command);
+        if matching_source {
+            self.latest_commands.remember(command, &outcome);
+        }
+        outcome
     }
     pub fn try_next_source_event(
         &mut self,
     ) -> SourcePoll<<F::Executor as PlaybackExecutor>::Frame> {
-        self.adapter.try_next_source_event()
+        let event = self.adapter.try_next_source_event();
+        match &event {
+            SourcePoll::Worker(WorkerEvent {
+                body: WorkerEventBody::CapacityAvailable,
+                ..
+            }) => self.notify_capacity_available(),
+            SourcePoll::Disconnected
+            | SourcePoll::Fatal(_)
+            | SourcePoll::Worker(WorkerEvent {
+                body: WorkerEventBody::Terminal(StreamTerminal::Failed(_)),
+                ..
+            })
+            | SourcePoll::Stream(EventAcceptance::Accepted(PlaybackEvent {
+                body: EventBody::Terminal(StreamTerminal::Failed(_)),
+                ..
+            })) => self.latest_commands = LatestCommands::default(),
+            _ => {}
+        }
+        event
     }
     /// New/Open/rebuild, включая Empty. Никаких pending frame requests не требуется.
     /// Новый clock duration/snapshot создаёт project owner после этой остановки.
@@ -188,6 +279,7 @@ where
     ) -> StopReport {
         let report = self.retry_stop(clock, output);
         if !self.shutting_down && !self.adapter.is_selected_plan(plan) {
+            self.latest_source = None;
             self.release_installed();
             self.adapter.replace_plan(plan);
         }
@@ -196,6 +288,7 @@ where
     /// Отделяет installed session немедленно; physical release делает drain.
     /// Повторный вызов при absent source не создаёт новую cleanup операцию.
     pub fn release_installed(&mut self) -> Option<SourceIdentity> {
+        self.latest_commands = LatestCommands::default();
         let source = self.adapter.detach_current_for_retirement()?;
         let identity = source.identity();
         self.retire(source);
@@ -207,6 +300,8 @@ where
         output: &mut impl CommonAudioOutput,
     ) -> StopReport {
         self.shutting_down = true;
+        self.latest_source = None;
+        self.latest_commands = LatestCommands::default();
         self.adapter
             .cancel_pending_installs(MediaInstallCancellationCause::LifecycleShutdown);
         self.release_installed();
@@ -275,6 +370,9 @@ where
     /// Install и retiring получают чередующиеся bounded turns. Отдельное
     /// чередование event/control drain защищает cleanup от непрерывных кадров.
     pub fn poll(&mut self) -> LifecycleEvent<F::Executor> {
+        if let Some(event) = self.poll_retry() {
+            return event;
+        }
         let install_signal = if self.retire_turn && !self.retiring.is_empty() {
             HostEvent::Idle
         } else {
@@ -283,6 +381,7 @@ where
         self.retire_turn = !self.retire_turn;
         let install = match install_signal {
             HostEvent::Installed { source, replaced } => {
+                self.latest_commands = LatestCommands::default();
                 if let Some(old) = replaced {
                     self.retire(old);
                 }
