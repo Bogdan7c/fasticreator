@@ -1,0 +1,88 @@
+{
+  "stage": "S16",
+  "date": "2026-10-06",
+  "baseline_head": "626d0a3b7b55096a1688c2feb02218d7f5746257",
+  "scope": "observed UI and continuous synthetic playback; S17 not started",
+  "validation": [
+    {
+      "command": "cargo test -p fasticut --all-targets --locked",
+      "result": "pass",
+      "passed": 772,
+      "ignored": 2,
+      "failed": 0,
+      "raster_goldens_changed": false,
+      "log": "tests.log"
+    },
+    {
+      "command": "cargo check --workspace --all-targets --locked",
+      "result": "pass",
+      "log": "check.log"
+    },
+    {
+      "command": "cargo build -p fasticut --locked",
+      "result": "pass",
+      "log": "build.log"
+    },
+    {
+      "command": "cargo fmt --all --check",
+      "result": "pass",
+      "log": "fmt.log"
+    },
+    {
+      "command": "git diff --check",
+      "result": "pass",
+      "log": "diff-check.log"
+    }
+  ],
+  "native_smoke": {
+    "result": "pass",
+    "fixture": "fractional-fps",
+    "play": "clicked Play; different texture, timecode and playhead in two screenshots without further input",
+    "play_changed_pixels": 179145,
+    "pause": "keyboard Space after preview activation; Play glyph shown, timecode 00:00:05:17 held",
+    "pause_changed_pixels": 0,
+    "script": "native-smoke.py",
+    "window_selection": "X11 PID and window ID; direct ImageMagick window capture",
+    "limitations": "Debug full-size synthetic RGBA synthesis is slow; capture waits accommodate it. This does not measure production performance."
+  },
+  "diagnostics": {
+    "serena": "production bridge, worker/install, PlayerState and preview diagnostics clean at boundary review",
+    "warning": "pre-existing AtomicU64::fetch_update deprecation"
+  },
+  "limits": [
+    "synthetic texture/egui mesh, no real decode/compositor or GPU zero-copy proof",
+    "conservative revision rebuild, semantic invalidation deferred to S17",
+    "full workspace test/build next required gate S17"
+  ],
+  "source_sha256": {
+    "src/app/acceptance_tests.rs": "05b0c4f0bd27a915849a18a9fb5050cdea2392c03542d8a9443aa97603d1e14c",
+    "src/app/acceptance_tests/failures.rs": "1556fef22bc920df5a3c1cbb9152aebfde45c969a02256dd4258a2e2292956f8",
+    "src/app/gesture_tests.rs": "7a8daa7df6ab1285f387db430d61e0067121c7ed2821cf2523602e950fbe8fe3",
+    "src/app/link_tests.rs": "5ac0638babf9d6981963696a98c8bf269259c398436b54db73dd40cc95a8bb50",
+    "src/app/load_tests.rs": "b2786c23c954f947becb70f60f97753abdea0562a2c69a5626600c7df5d119fc",
+    "src/app/marker_tests.rs": "12aba8fc546369e72ad3a3cdb75e3354df4b7f8618381a50344d468e13937e86",
+    "src/app/media_tests.rs": "18b0be4e544826fe8cbaab149e53eb9abbefec37cb148941db5e35b22cd0accc",
+    "src/app/mod.rs": "a5c979dd422c9cf3333b8b5b1ac435fe7d8335f7f77d83b58a5fdbf20ea706e3",
+    "src/app/presentation.rs": "721c70c6027190fa9122bc4db73f2f13a938aaed6e21cbd962fb999a9684d02a",
+    "src/app/preview.rs": "60b4d1802c70523c67a5d0b7efbecfa61478ed7849c6340a6a41bb03368d8629",
+    "src/app/preview_transport_tests.rs": "c029ad94bfe9da03424c830da0077a1b0abd702fed86d514043c0780c1b3f6d7",
+    "src/config.rs": "aacad6f2d8ff6600ee09b41e60ee3ba381ae68406bdd28b280bfdc968b10dda9",
+    "src/media/mock.rs": "4746076645faf783eb51c8cccf2ff9514c2dd387da44ffd30e2f09f53d9e82a3",
+    "src/media/mod.rs": "5b25163057130b06881db22d3a08c4a5e0ce22d063c3d47919f997d3fa918f5f",
+    "src/model/project/mod.rs": "d22d833805aa767895051089cea7a5e2236fbfcc903eec18cc95d7b686d5ce4e",
+    "src/playback/audio/fake.rs": "29f9b88bf435f39a6c397e07b810350aaba210c029dd9d78023edcc16b58946a",
+    "src/playback/mod.rs": "afdcf9e2747c458b3ee3b6ab4d3cd25402adb600a48bf13b99ce40d615e2bb33",
+    "src/state/player.rs": "39e153d814bce67d3c72cf5aa08689269646f7d603bdf3acb7b82eb4f07df29b",
+    "src/state/ui_state.rs": "ddc4de3c2d76614cb3e8e96e6c81bd5637446ed72c8f938401d90f895d5557ef",
+    "src/ui/notices.rs": "f639b037bbe87be316cdb4acc275b371477ebee22557be3b9705b47b80935963",
+    "src/ui/preview.rs": "2b290d65c0fdbd76f7f3e90779c92e65e8cbcce9b9acbdbfea148af9a7554ee2",
+    "src/ui/timeline/tests.rs": "38f5245d0e34deb65ff91754d701e3dc6bdfda481575596e208718afe52b1b20",
+    "src/app/playback_bridge/mod.rs": "8385a9ad9ae752a2e30a927980cf8b2b667f6d89d11a22a4a169f64cc7bc377b",
+    "src/app/playback_bridge/observation.rs": "21f630996d230a0e84b24df0b8e8e2b1e77a80a386087d0710ec8a73eb0107bf",
+    "src/app/playback_bridge/time.rs": "289ff52090cd9135c065e4b30085840d1218ddfa9c243acf3efb8c68f6dde461",
+    "src/playback/simulated/image.rs": "0009f0a55be36539415c05565478333221d8fae7fe90c85b0c9d4498528f85cb",
+    "src/playback/simulated/install.rs": "1b8909222c2e56d5592ae75dedab49cab941321406c0a7e012581a7bc31c99fe",
+    "src/playback/simulated/mod.rs": "15568c57fb60df587531958385eb7a7c85830e6685565130c6bbcf4e0214a97b",
+    "src/playback/simulated/worker.rs": "8d3a1da139777746731fcb8507de11aa3a80881867df46865d46ea802788ced3"
+  }
+}

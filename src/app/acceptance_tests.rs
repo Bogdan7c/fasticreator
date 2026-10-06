@@ -285,7 +285,12 @@ fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
         input.frame(&mut app, Vec::new());
     }
     let frame = app.frames.current().expect("mock reaches presentation");
-    assert_eq!(frame.at(), at);
+    assert_eq!(app.state.player.playhead, at);
+    assert!(frame.at() <= at);
+    assert!(
+        at.checked_sub(frame.at()).unwrap()
+            < app.document().settings().frame_rate().frame_duration()
+    );
     assert_eq!(frame.origin(), crate::media::FrameOrigin::Simulated);
     let texture = frame.texture().id();
     let output = input.settle(&mut app);

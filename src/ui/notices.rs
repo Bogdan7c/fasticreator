@@ -364,24 +364,6 @@ pub fn media_submit_text(error: SubmitError) -> &'static str {
     }
 }
 
-// Переводим отказ подачи команды транспорта без ложного диагноза для кадров preview.
-pub fn transport_submit_text(error: SubmitError) -> &'static str {
-    // Транспорт не обязан разделять capability и очередь с PreviewFrames.
-    match error {
-        // Очередь приняла более свежую команду или занята другой работой.
-        SubmitError::QueueFull { .. } => "The media service is busy. Transport was not updated.",
-        // Provider не поддерживает транспорт, но может поддерживать кадры preview.
-        SubmitError::Unsupported(reason) => match reason {
-            // Настоящий движок транспорта ещё не подключён.
-            UnavailableReason::EngineMissing => "Preview transport needs the media engine.",
-            // Этот provider не реализует только transport capability.
-            UnavailableReason::NotImplemented => {
-                "This media service cannot control preview transport."
-            }
-        },
-    }
-}
-
 // Переводим причину отказа медиасервиса в короткий текст.
 fn media_failure_text(error: MediaFailure) -> &'static str {
     // Не сливаем разные причины в одно общее «не получилось».

@@ -73,6 +73,11 @@ impl FakeAudioOutput {
     pub fn transport(&self) -> OutputTransport {
         self.transport
     }
+    /// Диагностика намерения monitor; не влияет на consumption.
+    #[cfg(test)]
+    pub fn monitor(&self) -> Monitor {
+        self.monitor
+    }
 }
 impl CommonAudioOutput for FakeAudioOutput {
     fn start_epoch(&mut self, epoch: AudioEpoch, format: AudioFormat) -> Result<(), AudioError> {

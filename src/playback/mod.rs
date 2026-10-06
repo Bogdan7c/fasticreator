@@ -12,6 +12,7 @@ pub mod plan;
 pub mod protocol;
 pub mod scheduler;
 pub mod seek;
+pub mod simulated;
 pub mod source_clock;
 pub mod streaming;
 pub mod time;

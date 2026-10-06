@@ -428,7 +428,7 @@ fn push_frame(
 }
 
 // Считаем короткую метку разрешённой композиции для синтетического кадра.
-fn composition_marker(composition: Option<&PreviewComposition>) -> u8 {
+pub(crate) fn composition_marker(composition: Option<&PreviewComposition>) -> u8 {
     // Начинаем с постоянной метки управляемого мока.
     let mut marker = MOCK_FRAME_BLUE;
     // Миниатюра не несёт композицию: её метка остаётся постоянной.
@@ -487,7 +487,7 @@ fn composition_marker(composition: Option<&PreviewComposition>) -> u8 {
 
 // Собираем синтетический кадр мока: это не изображение медиа, а заливка из времени и композиции.
 // Результат не зависит от `RequestId`: одинаковые документ и время обязаны давать одинаковые пиксели.
-fn simulated_frame(
+pub(crate) fn simulated_frame(
     // Время кадра на таймлайне.
     at: Time,
     // Размер синтетического изображения.

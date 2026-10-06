@@ -119,9 +119,7 @@ fn linked_video_and_audio_move_and_split_together() {
         "переезд пары записался несколькими записями истории"
     );
     // Плейхед встаёт внутрь обоих клипов пары.
-    app.state
-        .player
-        .set_playhead(secs(2.0), app.document().content_duration());
+    app.apply_transport_action(crate::state::player::TransportAction::Seek(secs(2.0)));
     // Инструмент разреза срабатывает по клику на ролик.
     app.state.timeline.select_tool(TimelineTool::Split);
     // Клик по ролику режет пару в позиции плейхеда.

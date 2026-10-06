@@ -14,3 +14,7 @@ Done. Neutral ExternalPresentationClock/mode in copied player-core, SourceClockB
 
 ## S15 integration — 2026-10-06
 Clock remains sole master; no competing presentation/UI clock. `mem:playback-streaming` documents StreamingPlayback/Scheduler transport integration. Video coverage compared in source domain, future wake uses presentation_deadline; aggregate Due dominates After. Audio underrun freezes two sources; no wall-time resume jump. Audio seek commits common target and generation, scheduler defers epoch/format/transport reset until before next tick consumption. start_epoch/set_transport faults freeze via observe_audio(error), preserve reset intent and truthful new seek pending; recovery resets consumed samples to zero. Pause while reset pending overrides auto-resume. Scheduler retires/recreates old epoch workers/ports under S14 budget. Normal clock errors preserve held payloads, independent poll_cleanup allows release/join. Gate evidence S15: playback152/native769pass2ignored, unchanged raster, check/build/fmt/diff clean; real output/mixer/UI absent.
+
+
+## S16 актуальное дополнение
+S16: PlayerState только observe_clock projection + UI view settings, UiState.tick_playback удалён. Native monotonic Instant, headless absolute injected time задаётся до shortcuts. Simulated audio consumption используется как common clock при audio tracks; monitor Off не останавливает время, underrun замораживает. Intent после pump требует post-panel repaint: app compose проверяет playback.has_work и has_pending.

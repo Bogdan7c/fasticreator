@@ -1,214 +1,434 @@
-//! Сквозная приёмка playback и preview transport шага 13.
-//!
-//! Проверки запускают настоящий UI-кадр приложения: `PlayerState` двигает единственный
-//! requested playhead, `PreviewPipeline` строит новый snapshot, а `FramePresentation` получает
-//! кадр через `MediaService`. Это не подменяет playback ручным `Seek`.
-
-// Импортируем владельца приложения: test module проверяет его private production route.
-use super::EditorApp;
-// Импортируем headless UI-кадр: тот же `compose` исполняет нативное окно.
-use super::tests::run_frame;
-// Импортируем production config приложения.
-use crate::config::AppConfig;
-// Импортируем command split: монтаж меняется единственным owner route.
-use crate::editor::{EditorAction, EditorCommand};
-// Импортируем capabilities provider-а: offline должен отличаться от decode failure.
-use crate::media::capability::{Capability, MediaCapabilities, MediaFeature, UnavailableReason};
-// Импортируем исходы mock: сценарии воспроизводят pending и terminal decode failure.
-use crate::media::mock::MockOutcome;
-// Импортируем mock provider и service: они доставляют события в production pipeline.
-use crate::media::{MediaFailure, MediaService, MockMediaProvider, MockScenario};
-// Импортируем fixtures: набор с пробелом проверяет честное состояние NoFrame.
-use crate::model::fixtures::{Fixture, FixtureId};
-// Импортируем точное время границы split и фактически показанного кадра.
-use crate::model::time::Time;
-// Импортируем transport actions и состояния, видимые preview surface.
-use crate::state::player::{PreviewStatus, TransportAction};
-// Импортируем egui context: он поставляет frame clock для playback.
-use eframe::egui::Context;
-
-// Собираем точное документное время из секунд test-сценария.
+//! S16: настоящий UI frame -> intent -> observed clock -> continuous texture.
+//! Texture upload/egui mesh доказывают synthetic presentation, не GPU submit.
+use super::{
+    EditorApp,
+    tests::{pointer_events, raw_input, run_frame, run_frame_output},
+};
+use crate::{
+    config::AppConfig,
+    editor::DocumentOrigin,
+    model::{
+        fixtures::{Fixture, FixtureId},
+        time::Time,
+    },
+    playback::{clock::ClockState, simulated::Scenario},
+    state::player::{PreviewStatus, TransportAction},
+};
+use eframe::egui::{Context, Event, Key, Modifiers, Pos2};
 fn at(seconds: f64) -> Time {
-    // Конечные секунды сценария всегда переводятся в точные document ticks.
-    Time::try_from_secs_f64(seconds).expect("test seconds are finite")
+    Time::try_from_secs_f64(seconds).unwrap()
 }
-
-// Playback проходит split boundary и показывает кадр правой части без ручного seek.
+fn settle(context: &Context, app: &mut EditorApp, time: f64) {
+    for _ in 0..3 {
+        run_frame(context, app, Vec::new(), time);
+    }
+}
+fn play_position(output: &eframe::egui::FullOutput) -> Pos2 {
+    let expected =
+        fasticut_ui::glyphs::window_chrome::PLAY.mask_size_points(output.pixels_per_point);
+    output
+        .shapes
+        .iter()
+        .find_map(|clipped| {
+            let eframe::egui::Shape::Mesh(mesh) = &clipped.shape else {
+                return None;
+            };
+            if mesh.texture_id == eframe::egui::TextureId::default() {
+                return None;
+            }
+            let points: Vec<_> = mesh.vertices.iter().map(|v| v.pos).collect();
+            let rect = eframe::egui::Rect::from_points(&points);
+            ((rect.size() - expected).abs().max_elem() < 0.1
+                && clipped.clip_rect.contains_rect(rect))
+            .then(|| rect.center())
+        })
+        .expect("actual Play glyph")
+}
 #[test]
-fn playback_crosses_split_boundary_and_presents_the_second_clip() {
-    // Собираем приложение на production fixture с video clip длиннее точки split.
+fn actual_play_button_streams_multiple_frames_pause_and_observation_never_seek() {
     let mut app = EditorApp::for_tests(AppConfig::default());
-    // Устанавливаем обычный mock: ответ идёт тем же service→presentation route, что и в окне.
-    app.media = MediaService::new(Box::new(MockMediaProvider::new(MockScenario::default())));
-    // Берём исходный video clip из fixture для реального editor command.
-    let clip = app.document().tracks()[2].clips()[0].id();
-    // Разрезаем последовательность на границе двух секунд.
-    app.apply_actions(vec![EditorAction::Command(EditorCommand::SplitClip {
-        clip,
-        at: at(2.0),
-    })]);
-    // Play меняет единственный owner playhead и отправляет transport provider-у.
-    app.apply_transport_action(TransportAction::TogglePlayback);
-    // Контекст даёт playback реальное frame time, как нативное окно.
+    let original = app.document().clone();
     let context = Context::default();
-    // Первый кадр только запоминает старт часов и ставит initial preview request.
-    let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
-    // Второй кадр продвигает playhead в первую часть разделённой последовательности.
-    let _ = run_frame(&context, &mut app, Vec::new(), 1.0);
-    // Третий кадр пересекает границу split и ставит snapshot второй части.
-    let _ = run_frame(&context, &mut app, Vec::new(), 2.1);
-    // Следующий кадр получает ответ на snapshot, запрошенный после границы.
-    let _ = run_frame(&context, &mut app, Vec::new(), 2.6);
-    // Playback не остановился на split: authoritative requested playhead ушёл во вторую часть.
-    assert!(
-        app.state.player.playhead > at(2.0),
-        "playback must advance past the split boundary"
+    settle(&context, &mut app, 0.0);
+    let output = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
+    let play = play_position(&output);
+    run_frame(&context, &mut app, pointer_events(play, true), 0.01);
+    let released = run_frame_output(
+        &context,
+        &mut app,
+        raw_input(pointer_events(play, false), 0.02),
     );
-    // Часы продолжают идти: split не превратил последовательность в terminal state.
     assert!(
-        app.state.player.is_playing,
-        "playback must remain active after entering the second clip"
+        released
+            .viewport_output
+            .values()
+            .any(|viewport| { viewport.repaint_delay <= app.config.playback.progress_interval })
     );
-    // Presentation получил кадр snapshot, созданного уже во второй части sequence.
+    assert!(app.state.player.is_playing);
+    run_frame(&context, &mut app, Vec::new(), 0.1);
+    let commands = app.playback.simulation().commands();
+    let first = app.frames.current().unwrap().at();
+    let uploads = app.frames.uploaded_frames();
+    let mut output = context.run_ui(raw_input(Vec::new(), 0.3), |ui| app.compose(ui));
+    assert!(app.frames.current().unwrap().at() > first);
+    assert!(app.frames.uploaded_frames() > uploads);
+    let texture = app.frames.current().unwrap().texture().id();
+    assert!(output.textures_delta.set.contains_key(&texture));
+    assert!(context.tessellate(output.shapes.clone(), output.pixels_per_point).iter().any(|primitive| matches!(&primitive.primitive, eframe::egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == texture)));
+    output.textures_delta.clear();
     assert_eq!(
-        app.frames.current().map(|frame| frame.at()),
-        Some(at(2.1)),
-        "preview must present the frame requested after the split boundary"
+        app.playback.simulation().commands(),
+        commands,
+        "clock projection must not send seek or transport again"
     );
+    assert_eq!(
+        app.frames.current().unwrap().origin(),
+        crate::media::FrameOrigin::Simulated
+    );
+    // Keyboard использует тот же transport route и останавливает common clock.
+    run_frame(
+        &context,
+        &mut app,
+        vec![Event::Key {
+            key: Key::Space,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::default(),
+        }],
+        0.4,
+    );
+    assert_eq!(app.state.player.playback_state, ClockState::Paused);
+    let paused = app.state.player.playhead;
+    let uploads = app.frames.uploaded_frames();
+    run_frame(&context, &mut app, Vec::new(), 50.0);
+    assert_eq!(app.state.player.playhead, paused);
+    assert_eq!(app.frames.uploaded_frames(), uploads);
+    assert_eq!(app.document(), &original);
 }
-
-// Pending preview сообщает Loading и Seeking через нарисованный surface, а не только поле state.
 #[test]
-fn pending_preview_states_are_drawn_in_the_real_surface() {
-    // Loading-сценарий оставляет PreviewFrame в service без terminal event.
-    let loading_scenario = MockScenario::default()
-        .with_outcome(MediaFeature::PreviewFrames, MockOutcome::PendingForever);
-    // Собираем приложение с provider-ом, который никогда не отдаст первый кадр.
-    let mut loading_app = EditorApp::for_tests(AppConfig::default());
-    loading_app.media = MediaService::new(Box::new(MockMediaProvider::new(loading_scenario)));
-    // Обычный UI-кадр запускает request и рисует его фактический status label.
-    let loading_context = Context::default();
-    let loading_text = run_frame(&loading_context, &mut loading_app, Vec::new(), 0.0);
-    // Pipeline оставляет начальный pending request в отдельном Loading state.
-    assert_eq!(
-        loading_app.state.player.preview_status,
-        PreviewStatus::Loading
-    );
-    // Surface видимо объясняет отсутствие первого кадра пользователю.
-    assert!(
-        loading_text.iter().any(|text| text == "Loading preview…"),
-        "pending initial preview must draw the Loading label: {loading_text:?}"
-    );
-    // BeginScrub переводит ту же pending работу в более точную фазу Seeking.
-    let mut seeking_app = EditorApp::for_tests(AppConfig::default());
-    seeking_app.media = MediaService::new(Box::new(MockMediaProvider::new(
-        MockScenario::default()
-            .with_outcome(MediaFeature::PreviewFrames, MockOutcome::PendingForever),
-    )));
-    // Реальное намерение линейки ставит запрошенное время и phase скраббинга.
-    seeking_app.apply_transport_action(TransportAction::BeginScrub {
-        at: at(1.0),
-        pause_playback: true,
-    });
-    // UI-кадр рисует surface после service submit без подмены status в test.
-    let seeking_context = Context::default();
-    let seeking_text = run_frame(&seeking_context, &mut seeking_app, Vec::new(), 0.0);
-    // Scrub сохраняет pending request, но маркирует его точной фазой Seeking.
-    assert_eq!(
-        seeking_app.state.player.preview_status,
-        PreviewStatus::Seeking
-    );
-    // Пользователь видит именно состояние скраббинга, а не общий Loading.
-    assert!(
-        seeking_text.iter().any(|text| text == "Seeking…"),
-        "pending scrub preview must draw the Seeking label: {seeking_text:?}"
-    );
+fn pending_failure_offline_and_unsupported_are_drawn_without_finite_provider() {
+    for (scenario, expected, label) in [
+        (
+            Scenario::Pending,
+            PreviewStatus::Loading,
+            "Loading preview…",
+        ),
+        (Scenario::Failed, PreviewStatus::Failed, "Preview failed"),
+        (Scenario::Offline, PreviewStatus::Offline, "Preview offline"),
+        (
+            Scenario::Unsupported,
+            PreviewStatus::Unsupported,
+            "Preview unsupported",
+        ),
+    ] {
+        let mut app = EditorApp::for_tests(AppConfig::default());
+        app.playback.simulation().set_scenario(scenario);
+        let context = Context::default();
+        settle(&context, &mut app, 0.0);
+        let labels = run_frame(&context, &mut app, Vec::new(), 0.5);
+        assert_eq!(app.state.player.preview_status, expected);
+        assert!(labels.iter().any(|text| text == label), "{labels:?}");
+        assert!(app.frames.current().is_none());
+        if scenario == Scenario::Pending {
+            app.apply_transport_action(TransportAction::BeginScrub {
+                at: at(1.0),
+                pause_playback: true,
+            });
+            let labels = run_frame(&context, &mut app, Vec::new(), 0.6);
+            assert_eq!(app.state.player.preview_status, PreviewStatus::Seeking);
+            assert!(labels.iter().any(|text| text == "Seeking…"));
+        }
+    }
 }
-
-// Decode failure и unavailable provider доходят до нарисованного surface разными состояниями.
 #[test]
-fn failed_and_offline_preview_states_are_drawn_in_the_real_surface() {
-    // Provider планирует настоящий terminal failure для PreviewFrame.
-    let failed_scenario = MockScenario::default().with_outcome(
-        MediaFeature::PreviewFrames,
-        MockOutcome::Failed(MediaFailure::DecodeFailed),
+fn fractional_seek_separates_requested_and_shown_and_frame_step_uses_project_fps() {
+    let mut app = EditorApp::for_tests_with_fixture(
+        AppConfig::default(),
+        Fixture::load(FixtureId::FractionalFrameRate),
     );
-    // Собираем приложение над сценарным provider-ом.
-    let mut failed_app = EditorApp::for_tests(AppConfig::default());
-    failed_app.media = MediaService::new(Box::new(MockMediaProvider::new(failed_scenario)));
-    // Первый кадр ставит работу в service.
-    let failed_context = Context::default();
-    let _ = run_frame(&failed_context, &mut failed_app, Vec::new(), 0.0);
-    // Второй кадр принимает terminal event и рисует failure поверх surface.
-    let failed_text = run_frame(&failed_context, &mut failed_app, Vec::new(), 0.5);
-    // Decode failure не сливается с offline.
-    assert_eq!(
-        failed_app.state.player.preview_status,
-        PreviewStatus::Failed
-    );
-    assert!(
-        failed_text.iter().any(|text| text == "Preview failed"),
-        "decode failure must draw the Failed label: {failed_text:?}"
-    );
-    // Второй provider отказывает capability до постановки request в очередь.
-    let offline_capabilities = MediaCapabilities::all_supported().with(
-        MediaFeature::PreviewFrames,
-        Capability::Unsupported(UnavailableReason::EngineMissing),
-    );
-    // Собираем приложение с недоступной capability preview.
-    let mut offline_app = EditorApp::for_tests(AppConfig::default());
-    offline_app.media = MediaService::new(Box::new(MockMediaProvider::with_capabilities(
-        offline_capabilities,
-        MockScenario::default(),
-    )));
-    // Обычный UI-кадр видит submit refusal и рисует offline surface.
-    let offline_context = Context::default();
-    let offline_text = run_frame(&offline_context, &mut offline_app, Vec::new(), 0.0);
-    // Capability refusal остаётся отличимой от decode failure.
-    assert_eq!(
-        offline_app.state.player.preview_status,
-        PreviewStatus::Offline
-    );
-    assert!(
-        offline_text.iter().any(|text| text == "Preview offline"),
-        "unsupported preview must draw the Offline label: {offline_text:?}"
-    );
+    let context = Context::default();
+    settle(&context, &mut app, 0.0);
+    let target = at(1.017);
+    app.apply_transport_action(TransportAction::Seek(target));
+    settle(&context, &mut app, 0.1);
+    let shown = app.frames.current().unwrap().at();
+    assert_eq!(app.state.player.playhead, target);
+    assert_ne!(shown, target);
+    assert!(shown <= target);
+    let step = app.document().settings().frame_rate().frame_duration();
+    assert!(target.checked_sub(shown).unwrap() < step);
+    app.apply_transport_action(TransportAction::StepFrames(1));
+    settle(&context, &mut app, 0.2);
+    assert_eq!(app.state.player.playhead, target.checked_add(step).unwrap());
+    assert_eq!(app.state.player.playback_state, ClockState::Paused);
 }
-
-// Переход из активного клипа в gap удерживает старую texture и честно называет отсутствие кадра.
 #[test]
-fn preview_gap_keeps_the_presented_texture_with_a_no_frame_label() {
-    // Fixture содержит первый video clip до 4 s и gap от 4 s до 6 s.
+fn monitor_off_keeps_time_buffering_freezes_without_jump_and_preserves_texture() {
+    let mut app = EditorApp::for_tests(AppConfig::default());
+    let context = Context::default();
+    settle(&context, &mut app, 0.0);
+    app.apply_transport_action(TransportAction::ToggleAudioMonitoring);
+    app.apply_transport_action(TransportAction::TogglePlayback);
+    settle(&context, &mut app, 0.4);
+    assert!(!app.state.player.monitor_audio);
+    assert_eq!(app.state.player.playhead, at(0.4));
+    let shown = app.frames.current().unwrap().at();
+    app.playback.set_buffering(true);
+    let labels = run_frame(&context, &mut app, Vec::new(), 0.5);
+    assert!(labels.iter().any(|text| text == "Buffering…"));
+    assert_eq!(app.state.player.playback_state, ClockState::Buffering);
+    run_frame(&context, &mut app, Vec::new(), 100.0);
+    assert_eq!(app.state.player.playhead, at(0.4));
+    assert_eq!(app.frames.current().unwrap().at(), shown);
+    app.playback.set_buffering(false);
+    // Recovery устанавливает baseline на последнем frozen poll, а не в начале underrun.
+    run_frame(&context, &mut app, Vec::new(), 100.0);
+    run_frame(&context, &mut app, Vec::new(), 100.2);
+    assert_eq!(app.state.player.playhead, at(0.6));
+}
+#[test]
+fn gap_retains_texture_and_new_empty_drains_old_playing_runtime() {
     let mut app = EditorApp::for_tests_with_fixture(
         AppConfig::default(),
         Fixture::load(FixtureId::ClipsWithGaps),
     );
-    // Обычный mock готовит первый кадр через production media route.
-    app.media = MediaService::new(Box::new(MockMediaProvider::new(MockScenario::default())));
-    // Первый активный клип доходит до presentation adapter.
     let context = Context::default();
-    let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
-    let _ = run_frame(&context, &mut app, Vec::new(), 0.5);
-    // Запоминаем точное время текущей texture до перехода в gap.
-    let shown_before_gap = app
-        .frames
-        .current()
-        .expect("active first clip must present a preview frame")
-        .at();
-    // Seek в пробел не просит synthetic пустой кадр у provider-а.
-    app.apply_transport_action(TransportAction::Seek(at(5.0)));
-    // Следующий UI-кадр рисует прежнюю texture с честным NoFrame status.
-    let gap_text = run_frame(&context, &mut app, Vec::new(), 1.0);
-    // Pipeline называет gap отдельным состоянием, не ошибкой provider-а.
+    settle(&context, &mut app, 0.0);
+    let shown = app.frames.current().unwrap().at();
+    app.apply_transport_action(TransportAction::Seek(at(4.0)));
+    settle(&context, &mut app, 0.1);
     assert_eq!(app.state.player.preview_status, PreviewStatus::NoFrame);
-    // Текст в surface объясняет, почему кадр не соответствует requested time.
-    assert!(
-        gap_text.iter().any(|text| text == "No frame at this time"),
-        "gap preview must draw the NoFrame label: {gap_text:?}"
+    assert_eq!(app.frames.current().unwrap().at(), shown);
+    app.apply_transport_action(TransportAction::GoToStart);
+    settle(&context, &mut app, 0.2);
+    app.apply_transport_action(TransportAction::TogglePlayback);
+    settle(&context, &mut app, 0.4);
+    let frames = app.playback.simulation().frames();
+    app.replace_document(
+        Fixture::load(FixtureId::EmptyProject).into_project(),
+        DocumentOrigin::New,
     );
-    // Последняя texture не исчезает и остаётся явно связаной со старым показанным временем.
+    settle(&context, &mut app, 10.0);
+    assert!(app.frames.current().is_none());
+    assert_eq!(app.state.player.playhead, Time::ZERO);
+    assert!(!app.state.player.is_playing);
+    assert_eq!(app.playback.retiring_count(), 0);
+    assert_eq!(app.playback.simulation().frames(), frames);
+}
+#[test]
+fn invalid_capacity_is_an_explicit_failure_not_an_alternative_ui_clock() {
+    let mut config = AppConfig::default();
+    config.playback.source_limit = std::num::NonZeroUsize::new(1).unwrap();
+    let mut app = EditorApp::for_tests(config);
+    let context = Context::default();
+    run_frame(&context, &mut app, Vec::new(), 0.0);
+    assert_eq!(app.state.player.preview_status, PreviewStatus::Failed);
+    assert!(
+        app.state
+            .last_notice
+            .as_ref()
+            .is_some_and(|s| s.contains("InvalidCapacity"))
+    );
+    assert!(app.frames.current().is_none());
+    app.state.last_notice = None;
+    app.apply_transport_action(TransportAction::SetPreviewZoom(150));
+    run_frame(&context, &mut app, Vec::new(), 0.5);
+    assert_eq!(app.state.player.preview_zoom, 150.0);
     assert_eq!(
-        app.frames.current().map(|frame| frame.at()),
-        Some(shown_before_gap)
+        app.state.last_notice, None,
+        "failed initialization must not retry each UI frame"
+    );
+}
+
+#[test]
+fn actual_timecode_input_seeks_fractional_stream_and_monitor_survives_rebuild() {
+    let mut app = EditorApp::for_tests_with_fixture(
+        AppConfig::default(),
+        Fixture::load(FixtureId::FractionalFrameRate),
+    );
+    let context = Context::default();
+    settle(&context, &mut app, 0.0);
+    let output = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
+    let position = super::tests::text_centers(&output.shapes, "00:00:00:00")
+        .into_iter()
+        .min_by(|a, b| a.y.total_cmp(&b.y))
+        .expect("painted timecode");
+    run_frame(&context, &mut app, pointer_events(position, true), 0.01);
+    run_frame(&context, &mut app, pointer_events(position, false), 0.02);
+    let id = context.memory(|m| m.focused()).expect("clicked TextEdit");
+    let mut edit = eframe::egui::TextEdit::load_state(&context, id).unwrap();
+    edit.cursor
+        .set_char_range(Some(eframe::egui::text::CCursorRange::two(
+            eframe::egui::text::CCursor::new(0),
+            eframe::egui::text::CCursor::new(11),
+        )));
+    eframe::egui::TextEdit::store_state(&context, id, edit);
+    run_frame(
+        &context,
+        &mut app,
+        vec![
+            Event::Text("00:00:01:15".into()),
+            Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            },
+        ],
+        0.03,
+    );
+    settle(&context, &mut app, 0.04);
+    let target =
+        crate::state::parse_timecode("00:00:01:15", app.document().settings().frame_rate())
+            .unwrap();
+    assert_eq!(app.state.player.playhead, target);
+    assert_eq!(app.frames.current().unwrap().at(), target);
+    app.apply_transport_action(TransportAction::ToggleAudioMonitoring);
+    assert_eq!(
+        app.playback.output_monitor(),
+        crate::playback::audio::Monitor::Off
+    );
+    app.apply_preview_actions(vec![crate::ui::preview::PreviewAction::SetPreviewQuality(
+        crate::model::settings::PreviewQuality::Draft,
+    )]);
+    settle(&context, &mut app, 0.05);
+    assert!(!app.state.player.monitor_audio);
+    assert_eq!(
+        app.playback.output_monitor(),
+        crate::playback::audio::Monitor::Off
+    );
+    assert_eq!(app.frames.current().unwrap().texture().size(), [960, 540]);
+}
+
+#[test]
+fn continuous_playback_crosses_split_and_auto_follows_observed_position() {
+    let mut app = EditorApp::for_tests(AppConfig::default());
+    let clip = app.document().tracks()[2].clips()[0].id();
+    app.apply_actions(vec![crate::editor::EditorAction::Command(
+        crate::editor::EditorCommand::SplitClip { clip, at: at(2.0) },
+    )]);
+    let context = Context::default();
+    settle(&context, &mut app, 0.0);
+    let output = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
+    let play = play_position(&output);
+    run_frame(&context, &mut app, pointer_events(play, true), 0.01);
+    run_frame(&context, &mut app, pointer_events(play, false), 0.02);
+    run_frame(&context, &mut app, Vec::new(), 1.0);
+    let before = app.frames.current().unwrap().at();
+    run_frame(&context, &mut app, Vec::new(), 2.6);
+    assert!(app.state.player.playhead > at(2.0));
+    assert!(app.frames.current().unwrap().at() > at(2.0));
+    assert!(app.frames.current().unwrap().at() > before);
+    assert!(app.state.player.is_playing);
+    let span = crate::model::time::TimeSpan::of_project(app.document().content_duration());
+    let width = 900.0;
+    app.state.timeline.zoom_to(200.0, 0.0, span, width);
+    let before = app.state.timeline.view(span, width).visible_start();
+    run_frame(&context, &mut app, Vec::new(), 30.0);
+    let view = app.state.timeline.view(span, width);
+    assert!(view.visible_start() > before);
+    assert!(app.state.player.playhead >= view.visible_start());
+    assert!(app.state.player.playhead <= view.visible_range(width).end());
+}
+
+fn video_project(trim: Time) -> crate::model::project::Project {
+    use crate::model::{
+        media::{MediaKind, MediaSourceSpec, MediaStreams},
+        project::{ClipSpec, Project, Speed, TrackKind},
+        settings::{FrameRate, ProjectSettings},
+        time::TimeRange,
+    };
+    let settings = ProjectSettings::new(
+        ProjectSettings::default().frame_size(),
+        FrameRate::new(30_000, 1001).unwrap(),
+        ProjectSettings::default().audio(),
+    );
+    let mut project = Project::new(settings);
+    let media = project
+        .add_source(MediaSourceSpec::new(
+            "source",
+            MediaStreams {
+                video: true,
+                audio: false,
+            },
+            at(10.0),
+        ))
+        .unwrap();
+    let track = project.add_track(TrackKind::Video, "video");
+    project
+        .add_clip(
+            track,
+            ClipSpec::media_stream(
+                "trimmed",
+                media,
+                MediaKind::Video,
+                TimeRange::new(Time::ZERO, at(5.0)).unwrap(),
+                trim,
+                Speed::NORMAL,
+            ),
+        )
+        .unwrap();
+    project
+}
+#[test]
+fn fractional_trim_preroll_still_uploads_the_active_composition() {
+    let trim = Time::from_ticks(
+        crate::model::settings::FrameRate::new(30_000, 1001)
+            .unwrap()
+            .frame_duration()
+            .ticks()
+            / 2,
+    );
+    let mut app = EditorApp::for_tests_with_project(AppConfig::default(), video_project(trim));
+    let context = Context::default();
+    run_frame(&context, &mut app, Vec::new(), 0.0);
+    let mut output = context.run_ui(raw_input(Vec::new(), 0.1), |ui| app.compose(ui));
+    let shown = app.frames.current().unwrap();
+    assert!(
+        shown.at() < Time::ZERO,
+        "actual PTS projects before trimmed clip entry"
+    );
+    assert_eq!(app.state.player.playhead, Time::ZERO);
+    assert_eq!(app.state.player.preview_status, PreviewStatus::Ready);
+    let deltas = &output.textures_delta.set[&shown.texture().id()];
+    let eframe::egui::ImageData::Color(image) = &deltas.last().unwrap().image;
+    let empty_marker =
+        crate::media::mock::composition_marker(Some(&crate::media::PreviewComposition::empty()));
+    assert_ne!(
+        image.pixels[0].b(),
+        empty_marker,
+        "trimmed source must contribute pixels, not a blank composition"
+    );
+    assert!(context.tessellate(output.shapes.clone(), output.pixels_per_point).iter().any(|p| matches!(&p.primitive, eframe::egui::epaint::Primitive::Mesh(m) if m.texture_id == shown.texture().id())));
+    output.textures_delta.clear();
+}
+#[test]
+fn bounded_command_queue_retries_latest_seek_and_renders_it_without_more_input() {
+    let mut config = AppConfig::default();
+    config.playback.command_capacity = std::num::NonZeroUsize::new(1).unwrap();
+    let mut app = EditorApp::for_tests_with_project(config, video_project(Time::ZERO));
+    let context = Context::default();
+    settle(&context, &mut app, 0.0);
+    let commands = app.playback.simulation().commands();
+    for index in 0..100 {
+        app.apply_transport_action(TransportAction::Seek(at(1.0 + f64::from(index) / 1000.0)));
+    }
+    let target = at(1.099);
+    assert_eq!(app.state.player.playhead, target);
+    for _ in 0..8 {
+        run_frame(&context, &mut app, Vec::new(), 0.1);
+    }
+    assert_eq!(app.state.player.preview_status, PreviewStatus::Ready);
+    let shown = app.frames.current().unwrap().at();
+    assert!(shown <= target);
+    assert!(
+        target.checked_sub(shown).unwrap()
+            < app.document().settings().frame_rate().frame_duration()
+    );
+    assert!(
+        app.playback.simulation().commands() - commands < 10,
+        "Full preserves latest intent rather than enqueueing the flood"
     );
 }

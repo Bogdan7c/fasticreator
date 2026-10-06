@@ -514,6 +514,7 @@ impl Clip {
     }
 
     // Общая с playback формула; caller по-прежнему проверяет активный диапазон.
+    #[allow(dead_code)] // Публичная model boundary; runtime использует ту же формулу через time_mapping.
     pub fn source_time_at(&self, at: Time) -> Result<Time, ModelError> {
         use crate::model::time::mapping::{ClipTimeMapping, ProjectTime, SourceTime};
         ClipTimeMapping::new(

@@ -107,26 +107,35 @@ fn rapid_ruler_seeks_reject_late_frames_and_paint_only_latest_texture() {
         input.click(&mut app, Pos2::new(left + (right - left) * ratio, y));
         input.settle(&mut app);
     }
-    let requests = requests.borrow();
-    assert!(requests.len() >= 4, "pointer seek must reach provider");
-    let latest = requests.last().unwrap();
-    let MediaIntent::PreviewFrame { at: latest_at, .. } = latest.intent() else {
-        unreachable!()
-    };
-    assert_eq!(*latest_at, app.state.player.playhead);
-    // Новый кадр приходит первым; старые следуют за ним и не должны его заменить.
-    replies.borrow_mut().push(reply(latest));
+    // UI не отправлял legacy preview при ruler seek.
+    assert!(requests.borrow().is_empty());
+    let shown = app.frames.current().unwrap().at();
+    let target = app.state.player.playhead;
+    assert!(shown <= target);
+    assert!(
+        target.checked_sub(shown).unwrap()
+            < app.document().settings().frame_rate().frame_duration()
+    );
+    let before = app.frames.uploaded_frames();
+    // Подписанный finite request намеренно приходит поздно: ему нет surface owner.
+    let settings = app.document().settings();
+    app.media
+        .submit(
+            MediaIntent::PreviewFrame {
+                at: crate::model::time::Time::ZERO,
+                frame_size: settings.frame_size(),
+                quality: settings.preview_quality(),
+                composition: crate::media::PreviewComposition::empty(),
+            },
+            app.media_clock,
+        )
+        .unwrap();
     replies
         .borrow_mut()
-        .extend(requests[..requests.len() - 1].iter().rev().map(reply));
-    drop(requests);
+        .push(reply(requests.borrow().last().unwrap()));
     input.frame(&mut app, Vec::new());
-    assert_eq!(
-        app.frames.current().unwrap().at(),
-        app.state.player.playhead
-    );
-    assert_eq!(app.frames.uploaded_frames(), 1);
-    assert!(app.media.statistics().discarded_responses() >= 3);
+    assert_eq!(app.frames.current().unwrap().at(), shown);
+    assert_eq!(app.frames.uploaded_frames(), before);
     let texture = app.frames.current().unwrap().texture().id();
     let output = input.settle(&mut app);
     assert!(input.context.tessellate(output.shapes, output.pixels_per_point).iter().any(|primitive| matches!(&primitive.primitive, eframe::egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == texture)));

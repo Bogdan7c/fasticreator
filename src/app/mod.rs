@@ -3,6 +3,8 @@
 // Импортируем задержку repaint для асинхронного ожидания свежего кадра preview.
 use std::time::Duration;
 
+mod playback_bridge;
+
 use eframe::egui::{
     Color32, CornerRadius, Key, Margin, Modifiers, Shadow, Stroke, Theme, ViewportCommand, Visuals,
 };
@@ -87,12 +89,13 @@ use confirm::UnsavedAnswer;
 use auto_caption::{AutoCaptionCompletion, AutoCaptionQueue};
 use editor_actions::EditorActionRequest;
 use export_ui::{ExportUiAction, ExportUiState};
-use preview::PreviewPipeline;
 
 // Прозрачность ползунка прокрутки в покое: он виден, но не спорит с содержимым панели.
 const DORMANT_SCROLL_OPACITY: f32 = 0.35;
 
 pub struct EditorApp {
+    /// Composition root continuous playback; UI хранит только его проекцию.
+    playback: playback_bridge::PlaybackBridge,
     config: AppConfig,
     state: UiState,
     // Единственный владелец документа монтажа: панели получают его только на чтение.
@@ -109,8 +112,6 @@ pub struct EditorApp {
     captions: AutoCaptionQueue,
     // Адаптер представления: кадры сервиса становятся текстурами egui.
     frames: FramePresentation,
-    // Последний принятый запрос preview: только он вправе заменить текущую текстуру.
-    preview: PreviewPipeline,
     // Результаты thumbnail и waveform живут отдельно от единственной текстуры preview.
     library_media: LibraryMediaPresentation,
     // Адреса содержимого карточек, которые панель нарисовала в предыдущем кадре.
@@ -200,6 +201,7 @@ impl EditorApp {
         let workspace = Workspace::load(store, &config.layout);
         // Собираем приложение из конфига, состояния, контроллера и начинки.
         Self {
+            playback: playback_bridge::PlaybackBridge::new(config.playback.clone()),
             // Конфиг темы, геометрии и подписей.
             config,
             // Начальное состояние интерфейса.
@@ -218,8 +220,6 @@ impl EditorApp {
             captions: AutoCaptionQueue::default(),
             // Кадра пока нет: адаптер представления пуст.
             frames: FramePresentation::new(),
-            // Pipeline preview ещё не отправлял запрос и не принимает ответы.
-            preview: PreviewPipeline::new(),
             // Карточки библиотеки ещё не получили texture или форму волны.
             library_media: LibraryMediaPresentation::new(),
             // Видимой части библиотеки ещё нет: панель заполнит её первым же кадром.
@@ -256,6 +256,7 @@ impl EditorApp {
         // Откуда документ пришёл: у нового проекта файла нет.
         origin: DocumentOrigin,
     ) {
+        self.playback.replace_document();
         // Документ, история и контрольная точка заменяются владельцем документа.
         self.controller.replace_document(document, origin);
         // Старый pointer snapshot и crop mode относятся к прежним ClipId и не переживают проект.
@@ -276,8 +277,6 @@ impl EditorApp {
         self.state.library.clear_card();
         // Показанный кадр относился к прежнему проекту и переживать его не должен.
         self.frames.clear();
-        // Старый идентификатор preview не может разрешить кадр нового документа.
-        self.preview.clear();
         // Текстуры и peaks библиотеки принадлежат старому документу и не переживают его.
         self.library_media.clear();
         // Видимая часть библиотеки относится к прежним адресам содержимого.
@@ -423,6 +422,8 @@ impl eframe::App for EditorApp {
 impl EditorApp {
     // Рисуем кадр в переданный корневой Ui: окно и тест идут одним путём.
     fn compose(&mut self, ui: &mut eframe::egui::Ui) {
+        #[cfg(test)]
+        self.observe_playback_time(ui.input(|input| input.time));
         // Отдаём контексту тему и шаг раскладки: повторять их каждый кадр незачем.
         self.ensure_theme(ui.ctx());
         // Отдаём egui масштаб интерфейса: он же согласует минимальный размер окна.
@@ -445,15 +446,8 @@ impl EditorApp {
         self.follow_editor_shortcuts(ui);
         // Время кадра нужно часам воспроизведения, автосохранению и записи настроек.
         let frame_time = ui.input(|input| input.time);
-        // Длительность последовательности считается по содержимому всех дорожек документа.
-        let duration = self.controller.document().content_duration();
-        // Воспроизведение двигается по часам кадра.
-        if self.state.tick_playback(frame_time, duration) {
-            // Просим следующий кадр: без этого воспроизведение остановилось бы.
-            ui.ctx().request_repaint();
-        }
-        // Requested playhead или документ могли измениться: pipeline подаст только отличающийся snapshot.
-        self.sync_preview();
+        // Позиция и режим приходят от common clock; observation не создаёт seek.
+        self.pump_playback(ui.ctx());
         // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
         layout::show_panels(self, ui);
         // Видимые карточки библиотеки получают каждый свою миниатюру или форму волны.
@@ -463,8 +457,13 @@ impl EditorApp {
         // а не ждёт следующего кадра; бюджет кадра и снятие ушедших из вида запросов живут там же.
         let library_work = self.sync_library_media();
         // Пока provider не ответил, egui продолжает качать media clock без busy loop.
-        if self.preview.has_pending()
-            || self.library_media.has_pending()
+        // Панели могут запустить transport после pump_playback: следующий кадр
+        // нужен уже здесь, иначе native окно останется ждать внешнего ввода.
+        if self.playback.has_work() || self.playback.has_pending() {
+            ui.ctx()
+                .request_repaint_after(self.config.playback.progress_interval);
+        }
+        if self.library_media.has_pending()
             || self.exports.has_work()
             || self.captions.has_work()
             // Свежая работа этого кадра тоже требует следующего: иначе очередь встала бы.
@@ -1283,11 +1282,8 @@ impl EditorApp {
                 let Some(frame) = self.follow_library_frame(context, request, frame) else {
                     return;
                 };
-                // Только свежий preview request получает stamp snapshot, сохранённый при submit.
-                if let Some(document) = self.accept_preview_frame(request, at) {
-                    // Полный путь кадра: provider pixels → FramePresentation texture → preview surface.
-                    self.frames.present(context, at, document, frame);
-                }
+                // Неприсвоенный finite frame не имеет права писать в continuous surface.
+                let _ = (at, frame);
             }
             // Peaks waveform принадлежат только ожидающей audio-карточке.
             MediaEvent::WaveformReady {
@@ -1304,8 +1300,6 @@ impl EditorApp {
                 if self.follow_library_terminal(request) {
                     return;
                 }
-                // Запоминаем, относился ли отказ к latest preview request.
-                let preview_failure = self.accept_preview_failure(request, error);
                 // Глобальное объяснение ошибки полезно и для preview, и для остальных consumers.
                 if let Some(text) =
                     notices::media_event_text(&MediaEvent::Failed { request, error })
@@ -1314,11 +1308,10 @@ impl EditorApp {
                     self.state.notify(text);
                 }
                 // Явно используем признак: отсутствие preview owner не является ошибкой обработки.
-                let _ = preview_failure;
             }
             // Отмена закрывает library request без ложного generic notice.
             MediaEvent::Cancelled { request, .. } if self.follow_library_terminal(request) => {}
-            // TransportReady намеренно ничего не меняет: UI PlayerState — единственные часы.
+            // Legacy transport event не является observation continuous playback.
             MediaEvent::TransportReady { .. } => {}
             // Остальные события не относятся к поверхностям, но могут иметь системную заметку.
             other => {

@@ -595,7 +595,7 @@ fn scrubbing_the_ruler_moves_the_playhead_and_pauses_playback() {
     // Горизонтальные границы линейки и её середина по вертикали.
     let (left, right, middle) = ruler_band(&shapes, &app.config).expect("кадр нарисовал линейку");
     // Включаем воспроизведение: скраббинг должен его остановить.
-    app.state.player.is_playing = true;
+    app.apply_transport_action(crate::state::player::TransportAction::TogglePlayback);
     // Ведём плейхед по линейке от четверти её ширины к трём четвертям.
     let press = Pos2::new(left + (right - left) * 0.25, middle);
     let release = Pos2::new(left + (right - left) * 0.75, middle);
@@ -651,7 +651,7 @@ fn scrubbing_keeps_playing_when_the_pause_setting_is_off() {
     // Горизонтальные границы линейки и её середина по вертикали.
     let (left, right, middle) = ruler_band(&shapes, &app.config).expect("кадр нарисовал линейку");
     // Включаем воспроизведение и тянем плейхед по линейке.
-    app.state.player.is_playing = true;
+    app.apply_transport_action(crate::state::player::TransportAction::TogglePlayback);
     let press = Pos2::new(left + (right - left) * 0.25, middle);
     let release = Pos2::new(left + (right - left) * 0.5, middle);
     run_frame(&context, &mut app, pointer_events(press, true), 1.0);

@@ -10,7 +10,6 @@ use super::selection::ClipSelection;
 // Импортируем состояние работы с маркерами линейки.
 use super::marker::MarkerState;
 // Импортируем точное время документа.
-use crate::model::time::Time;
 // Импортируем устойчивый идентификатор клипа.
 use crate::model::ids::ClipId;
 // Маршрутизатор document shortcuts хранит только последнюю активную область, не layout и не ввод.
@@ -138,11 +137,6 @@ impl UiState {
     pub fn notify(&mut self, text: impl Into<String>) {
         // Заменяем прошлое сообщение актуальным результатом последнего действия.
         self.last_notice = Some(text.into());
-    }
-    // Продвинуть плейхед плеера и вернуть необходимость перерисовки.
-    pub fn tick_playback(&mut self, instant_secs: f64, duration: Time) -> bool {
-        // Делегируем тик подсостоянию плеера.
-        self.player.tick(instant_secs, duration)
     }
 }
 

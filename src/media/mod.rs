@@ -47,7 +47,7 @@ pub use provider::MediaClock;
 // Отдаём наружу запрос и его полноценный snapshot preview: приложение строит его из документа.
 pub use request::{
     DocumentStamp, MediaIntent, MediaPath, PreviewComposition, PreviewContent, PreviewLayer,
-    PreviewSource, PreviewTransform, RequestId, ResolvedMediaSource, TransportState,
+    PreviewSource, PreviewTransform, RequestId, ResolvedMediaSource,
 };
 // Внутренние consumers очереди длительных задач получают точные причины отмены и объём работы.
 pub(crate) use request::TaskWork;

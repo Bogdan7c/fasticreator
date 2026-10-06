@@ -419,8 +419,8 @@ fn ui_keeps_working_while_requests_are_pending() {
     click_toolbar(&context, &mut app, DELETE_BUTTON_INDEX, 1.1);
     // Документ изменился, пока запросы висели без ответа.
     assert!(app.document().clip(video_clip).is_none());
-    // Ни один кадр не показан: PreviewFrames и разборы остаются без ответов.
-    assert!(app.frames.current().is_none());
+    // Finite анализ не блокирует отдельный continuous stream.
+    assert!(app.frames.current().is_some());
     // Очередь не превышает contract capacity; смена документа могла отменить устаревший preview request.
     assert!(app.media.statistics().in_flight() <= IN_FLIGHT_CAPACITY);
 }
@@ -530,10 +530,11 @@ fn split_second_clip_and_latest_seek_reach_preview_without_selection() {
     app.apply_transport_action(TransportAction::Seek(at(1.0)));
     // Второй seek приходит до следующей прокачки provider и обязан вытеснить первый request.
     app.apply_transport_action(TransportAction::Seek(at(2.0)));
-    // Единственный requested playhead уже указывает на последнюю позицию жеста.
-    assert_eq!(app.state.player.playhead, at(2.0));
+    // Latest seek ждёт physical drain прежнего plan, а не создаёт второй scheduler.
     // Следующий кадр принимает только актуальный snapshot правого клипа после split.
+    let _ = run_frame(&context, &mut app, Vec::new(), 1.0);
     let split_uploads = run_frame_with_texture_pixels(&context, &mut app, 1.0);
+    assert_eq!(app.state.player.playhead, at(2.0));
     // Извлекаем pixel текущей preview texture из фактического renderer upload.
     let split_pixel = current_preview_upload_pixel(&app, &split_uploads);
     // Presented frame относится к последнему, а не первому requested времени.
@@ -580,11 +581,9 @@ fn unavailable_transport_does_not_mark_ready_preview_offline() {
     app.apply_transport_action(TransportAction::TogglePlayback);
     // Состояние кадра не превращается в offline из-за независимой ошибки транспорта.
     assert_eq!(app.state.player.preview_status, PreviewStatus::Ready);
-    // Пользователь получает корректное объяснение именно transport отказа.
-    assert_eq!(
-        app.state.last_notice.as_deref(),
-        Some("This media service cannot control preview transport.")
-    );
+    // Finite provider больше не управляет playback: отказ его legacy capability не мешает Play.
+    assert!(app.state.player.is_playing);
+    assert_eq!(app.state.last_notice, None);
 }
 
 // Качество и пропорции живут в документе и влияют на следующий настоящий запрос preview.
@@ -641,7 +640,7 @@ fn library_media_results_arrive_while_preview_is_idle() {
     // Собираем приложение с явным набором, чтобы источники сценария не были неявным fixture default.
     let mut app = EditorApp::for_tests_with_fixture(config, Fixture::load(FixtureId::Demo));
     // Конец документа не входит ни в один video clip: preview pipeline останется без pending frame.
-    app.state.player.playhead = app.document().content_duration();
+    app.apply_transport_action(TransportAction::GoToEnd);
     // Находим стабильные source addresses до прогона UI.
     let video = app
         .document()
@@ -662,7 +661,7 @@ fn library_media_results_arrive_while_preview_is_idle() {
     let context = Context::default();
     let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
     // Отсутствие preview pending закрепляет idle-app path этого теста.
-    assert!(!app.preview.has_pending());
+    assert!(!app.playback.has_pending());
     // Только library cache держит работу, поэтому compose обязан запросить следующий repaint.
     assert!(app.library_media.has_pending());
     // Следующий UI-кадр прокачивает mock events и фиксирует texture upload библиотеки.
@@ -747,7 +746,7 @@ fn portrait_source_reaches_library_as_a_portrait_thumbnail() {
     let context = Context::default();
     // Первый кадр принимает thumbnail request без preview clip.
     let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
-    assert!(!app.preview.has_pending());
+    assert!(!app.playback.has_pending());
     // Второй кадр принимает mock response и загружает его в texture cache.
     let uploads = run_frame_with_textures(&context, &mut app, 0.5);
     // Bounded box сохраняет portrait aspect: длинная сторона равна limit.

@@ -367,6 +367,8 @@ impl Default for UiCopy {
 #[derive(Debug, Clone, Default)]
 // Объявляем публичную структуру всего конфига.
 pub struct AppConfig {
+    /// Бюджеты continuous mock playback; UI не выбирает их по частоте перерисовки.
+    pub playback: crate::playback::simulated::PlaybackConfig,
     // Общие widget tokens не дублируются в панели и painter-крейте.
     pub widget_layout: WidgetLayout,
     // Вложенная тёмная тема оформления.

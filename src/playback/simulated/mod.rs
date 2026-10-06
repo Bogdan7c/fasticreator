@@ -1,0 +1,111 @@
+//! Явно синтетический continuous producer. Файлы, decoder и GPU здесь отсутствуют.
+mod image;
+mod install;
+mod worker;
+
+use crate::model::ids::{ClipId, MediaId};
+use crate::playback::{adapter::InstallError, audio::InputPort, scheduler::InstanceFactories};
+pub use install::Factory;
+use player_core::ExternalPresentationClock;
+use std::{
+    collections::BTreeSet,
+    num::NonZeroUsize,
+    sync::{Arc, Mutex},
+};
+pub use worker::{SyntheticFrame, Worker};
+
+/// Конфигурация work/poll бюджетов принадлежит composition root приложения.
+#[derive(Debug, Clone)]
+pub struct PlaybackConfig {
+    pub source_limit: NonZeroUsize,
+    pub polls_per_source: NonZeroUsize,
+    pub turns_per_frame: NonZeroUsize,
+    pub command_capacity: NonZeroUsize,
+    pub cleanup_turn_limit: NonZeroUsize,
+    pub audio_capacity_frames: u64,
+    pub progress_interval: std::time::Duration,
+}
+impl Default for PlaybackConfig {
+    fn default() -> Self {
+        Self {
+            source_limit: NonZeroUsize::new(16).unwrap(),
+            polls_per_source: NonZeroUsize::new(8).unwrap(),
+            turns_per_frame: NonZeroUsize::new(8).unwrap(),
+            command_capacity: NonZeroUsize::new(16).unwrap(),
+            cleanup_turn_limit: NonZeroUsize::new(32).unwrap(),
+            audio_capacity_frames: 48_000,
+            progress_interval: std::time::Duration::from_millis(16),
+        }
+    }
+}
+/// Сценарий producer отличается от finite MediaService provider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Scenario {
+    #[default]
+    Ready,
+    Pending,
+    Offline,
+    Unsupported,
+    Failed,
+}
+#[derive(Default)]
+struct Controls {
+    scenario: Scenario,
+    offline: BTreeSet<MediaId>,
+    commands: u64,
+    frames: u64,
+}
+#[derive(Clone, Default)]
+pub struct SimulationControl(Arc<Mutex<Controls>>);
+impl SimulationControl {
+    pub fn set_scenario(&self, scenario: Scenario) {
+        self.0.lock().expect("simulation control").scenario = scenario;
+    }
+    pub fn scenario(&self) -> Scenario {
+        self.0.lock().expect("simulation control").scenario
+    }
+    pub fn set_offline(&self, media: impl IntoIterator<Item = MediaId>) {
+        self.0.lock().expect("simulation control").offline = media.into_iter().collect();
+    }
+    pub fn commands(&self) -> u64 {
+        self.0.lock().expect("simulation control").commands
+    }
+    pub fn frames(&self) -> u64 {
+        self.0.lock().expect("simulation control").frames
+    }
+    pub fn is_offline(&self, media: MediaId) -> bool {
+        self.0
+            .lock()
+            .expect("simulation control")
+            .offline
+            .contains(&media)
+    }
+}
+pub struct Factories {
+    control: SimulationControl,
+    command_capacity: NonZeroUsize,
+}
+impl Factories {
+    pub fn new(control: SimulationControl, command_capacity: NonZeroUsize) -> Self {
+        Self {
+            control,
+            command_capacity,
+        }
+    }
+}
+impl InstanceFactories for Factories {
+    type Factory = Factory;
+    fn create(
+        &mut self,
+        clip: ClipId,
+        clock: Arc<dyn ExternalPresentationClock>,
+        _: Option<InputPort>,
+    ) -> Result<Factory, InstallError> {
+        Ok(Factory {
+            clip,
+            clock,
+            control: self.control.clone(),
+            command_capacity: self.command_capacity,
+        })
+    }
+}

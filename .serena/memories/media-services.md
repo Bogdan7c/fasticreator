@@ -64,3 +64,7 @@
 - `app::provider_route_tests::library_thumbnail_request_carries_resolved_source_metadata_to_provider` запускает UI `sync_library_media` с recording `MediaProvider`, захватывает переданный `MediaRequest` и проверяет `Thumbnail.source` path/geometry. Он вынесен из большого `media_tests.rs`, потому что provider boundary — самостоятельный invariant. `app::library_media::tests::{resolved_thumbnail_source_keeps_path_and_intrinsic_geometry, legacy_thumbnail_source_keeps_unknown_metadata_absent}` дополнительно закрепляют чистое преобразование для подтверждённой и отсутствующей metadata.
 - Terminal mismatch вида/payload, `Failed` и `Cancelled` закрывают request как unavailable; ответ source, удалённого до прихода события, только `discard_request` без unavailable. Поэтому Undo с тем же `MediaId` отправляет свежий request.
 - UI потребляет только `ui::left_library::{LibraryVisual, LibraryVisuals}`; cache adapter реализует этот narrow contract, а панель не зависит от `app` типа. Tests cover actual texture mesh, waveform line segments, portrait fitting, malformed terminal events and delete→response absent→Undo retry.
+
+
+## S16 актуальное дополнение
+S16: app больше не отправляет finite PreviewPipeline/transport задачи. Finite MediaService остаётся для library/media tasks; FrameReady может обновлять только library, TransportReady legacy игнорируется. Continuous surface принадлежит app/playback_bridge и borrowed streaming consumer. Late finite preview не может overwrite surface; acceptance ruler regression проверяет это.

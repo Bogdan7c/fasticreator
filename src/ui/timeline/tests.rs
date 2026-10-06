@@ -333,12 +333,14 @@ fn playback_keeps_an_offscreen_playhead_in_the_timeline_view() {
         PANEL_SIZE,
         &config,
     );
-    // Первый tick запоминает момент старта воспроизведения.
-    state.player.toggle_playback();
-    let duration = project.content_duration();
-    let _ = state.player.tick(0.0, duration);
-    // Второй tick уводит playhead далеко за первоначальный видимый диапазон.
-    assert!(state.player.tick(30.0, duration));
+    state
+        .player
+        .observe_clock(crate::playback::clock::ClockSnapshot {
+            position: crate::playback::time::ProjectTime::new(
+                Time::try_from_secs_f64(30.0).unwrap(),
+            ),
+            state: crate::playback::clock::ClockState::Playing,
+        });
     // Настоящая отрисовка панели применяет follow-playhead перед рисованием дорожек.
     let _ = paint(
         &mut state,

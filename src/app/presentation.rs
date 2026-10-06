@@ -82,15 +82,14 @@ impl FramePresentation {
         }
     }
 
-    // Показываем кадр: пиксели становятся текстурой, прежний кадр освобождается.
-    // Версия документа помечает кадр той ревизией, на которой он получен: служба уже проверила,
-    // что ревизия актуальна, а превью покажет по этой метке возраст удержанного кадра (шаг 13).
-    pub fn present(
+    /// Synthetic borrowed upload: lease остаётся у streaming owner до return.
+    /// Это загрузка RGBA simulation, не conversion реального YUV и не GPU proof.
+    pub fn present_borrowed(
         &mut self,
         context: &Context,
         at: Time,
         document: DocumentStamp,
-        frame: FrameImage,
+        frame: &FrameImage,
     ) {
         // Происхождение копируется как маленькое Copy-значение до передачи пикселей egui.
         let origin = frame.origin();

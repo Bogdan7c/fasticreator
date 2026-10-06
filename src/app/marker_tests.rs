@@ -222,13 +222,12 @@ fn marker_drag_does_not_snap_back_to_its_own_place() {
     // Первый кадр нужен, чтобы клик попал в кнопку тулбара.
     let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
     // Маркер ставится не в начале проекта: там же стоит плейхед, а он — законная цель прилипания.
-    let duration = app.document().content_duration();
-    app.state.player.set_playhead(secs(4.0), duration);
+    app.apply_transport_action(crate::state::player::TransportAction::Seek(secs(4.0)));
     // Ставим маркер кнопкой тулбара: он окажется на четвёртой секунде.
     let add_button = toolbar_button_center(&app.config, MARKER_BUTTON_INDEX);
     run_headless_click(&context, &mut app, add_button);
     // Уводим плейхед в начало: рядом с маркером не остаётся ни одной цели прилипания.
-    app.state.player.set_playhead(Time::ZERO, duration);
+    app.apply_transport_action(crate::state::player::TransportAction::GoToStart);
     // Кадр после команды: панель обновляется и запоминает состояние.
     settle_frame(&context, &mut app, 0.1);
     // Маркер выбран постановкой: его время запоминаем до жеста.

@@ -1,6 +1,6 @@
 # Статус подготовки движка
 
-Обновлено 2026-10-06. Выполнены S01–S15 в границах подготовки. UI остаётся на прежнем preview до S16; реальный media runtime ещё не подключён.
+Обновлено 2026-10-06. Выполнены S01–S16 в границах подготовки. UI следует observed ProjectClock/StreamingPlayback через отдельный simulation bridge; реальный media runtime ещё не подключён.
 S03-fix и согласованный S03-fix-backend выполнены; все focused gates проходят. S04–S07 выполнены: owned plan, active instances/capabilities, typed time mapping/seek acceptance и отдельные общие часы без аудио; S08 выполнен: общий fake audio output, input ports, consumed sample clock и buffering. S09 выполнен: neutral external clock boundary в core, source bridge и worker wake без seek. S10 выполнен: continuous protocol/identities, nonblocking executor/receipts, controllable fake и recording delivery. S11 выполнен: staged-install host, injected preparation/resource assembly, production receipts и confirmed install до recording consumer. S12 выполнен: lifecycle без pending requests, Empty Stop, retained retirement и production exact release/physical join.
 
 | Этап | Статус | Зависимости | Handoff |
@@ -22,7 +22,7 @@ S03-fix и согласованный S03-fix-backend выполнены; все
 | S13 | done | S12 | [S13](sessions/S13.md) |
 | S14 | done | S13 | [S14](sessions/S14.md) |
 | S15 | done | S14 | [S15](sessions/S15.md) |
-| S16 | pending | S15 | — |
+| S16 | done | S15 | [S16](sessions/S16.md) |
 | S17 | pending | S16 | — |
 | S18 | pending | S17 | — |
 | S19 | pending | S18 | — |
@@ -73,4 +73,6 @@ S03-fix и согласованный S03-fix-backend выполнены; все
 
 - S14: [multi-source scheduler](../../docs/engine-preparation/multi-source-scheduler.md), [handoff](sessions/S14.md), [evidence](../../docs/engine-preparation/evidence/S14/validation.json).18 новых functional tests: independent per-clip lifecycle/common clock, ordered creative contributions/audio ports, shared physical budget и unique worker sessions, boundaries/gaps/EOF/retirement/one-shot Ready+Full retry. Playback127pass; native editor744pass/2ignored; workspace check/package build/fmt/diff pass. Goldens unchanged. Real factories/mix/composite/GPU/UI integration не заявлены. S15 выполнен отдельным этапом ниже.
 
-- S15: [streaming/deadlines](../../docs/engine-preparation/streaming-deadlines.md), [handoff](sessions/S15.md), [evidence](../../docs/engine-preparation/evidence/S15/validation.json).24 новых functional recording-consumer + 1 focused gate; playback152pass/native editor769pass2ignored; workspace check/package build/fmt/diff pass. Continuous Play stream, bounded future/last selection, late coverage skip, fractional paused seek, latest Full retry, audio freeze/reset recovery, exact audio-only seek control outcomes и original-owner release/clock-fault cleanup проверены. Actual GPU/PCM/real factories/UI integration не заявлены; goldens unchanged. S16 pending.
+- S15: [streaming/deadlines](../../docs/engine-preparation/streaming-deadlines.md), [handoff](sessions/S15.md), [evidence](../../docs/engine-preparation/evidence/S15/validation.json).24 новых functional recording-consumer + 1 focused gate; playback152pass/native editor769pass2ignored; workspace check/package build/fmt/diff pass. Continuous Play stream, bounded future/last selection, late coverage skip, fractional paused seek, latest Full retry, audio freeze/reset recovery, exact audio-only seek control outcomes и original-owner release/clock-fault cleanup проверены. Actual GPU/PCM/real factories/UI integration не заявлены; goldens unchanged. S16 выполнен отдельно ниже.
+
+- S16: [observed UI](../../docs/engine-preparation/observed-ui.md), [handoff](sessions/S16.md), [evidence](../../docs/engine-preparation/evidence/S16/validation.json). Native package772pass/2ignored, workspace check/package build/fmt/diff pass. Real UI Play/Pause/timecode/ruler, continuous textures/mesh, split/auto-follow, fractional requested/shown/trim, buffering/monitor/offline/unsupported, latest Full seek и New Empty cleanup проверены. Legacy app preview/transport и PlayerState clocks удалены; finite tasks сохранены. Goldens unchanged. Real factories/PCM/mixer/compositor/engine GPU/zero-copy не заявлены. S17 pending.

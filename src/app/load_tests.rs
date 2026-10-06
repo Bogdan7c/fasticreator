@@ -154,7 +154,10 @@ fn idle_big_document_stops_asking_for_frames() {
     // Прогреваем окно: запросы кадра, миниатюр и формы волны должны завершиться.
     let time = run_frames(&context, &mut app, 30);
     // Ничего больше не ждём: ни кадр превью, ни результат библиотеки.
-    assert!(!app.preview.has_pending(), "кадр превью остался в ожидании");
+    assert!(
+        !app.playback.has_pending(),
+        "кадр превью остался в ожидании"
+    );
     assert!(
         !app.library_media.has_pending(),
         "результат библиотеки остался в ожидании"

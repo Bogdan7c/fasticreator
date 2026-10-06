@@ -224,7 +224,14 @@ pub fn show(
         );
     }
     // Добавляем наблюдаемое состояние поверх рамки, не стирая последний готовый кадр.
-    draw_surface_status(ui, frame_rect, surface, settings.frame_rate(), config);
+    draw_surface_status(
+        ui,
+        frame_rect,
+        surface,
+        state.player.playhead,
+        settings.frame_rate(),
+        config,
+    );
     // Overlay рисуется после surface, но его painter и input остаются строго в preview-area.
     let canvas_actions = canvas::show(
         ui,
@@ -452,6 +459,8 @@ fn draw_surface_status(
     frame_rect: Rect,
     // Фактическая текстура и состояние её доставки.
     surface: PreviewSurface<'_>,
+    // Запрошенная позиция общих часов не является actual PTS кадра.
+    requested_at: Time,
     // Частота проекта для shown timecode.
     frame_rate: crate::model::settings::FrameRate,
     // Тема приложения.
@@ -477,7 +486,12 @@ fn draw_surface_status(
 
     let label = match surface.status {
         // Показанный кадр уже самодостаточен.
-        PreviewStatus::Ready => None,
+        PreviewStatus::Ready => surface
+            .shown_at
+            .filter(|shown| *shown != requested_at)
+            .map(|shown| format!("Showing {}", format_timecode(shown, frame_rate))),
+        PreviewStatus::Buffering => Some("Buffering…".to_string()),
+        PreviewStatus::Unsupported => Some("Preview unsupported".to_string()),
         // Первый запрос ожидается без какого-либо старого изображения.
         PreviewStatus::Loading => Some("Loading preview…".to_string()),
         // Линейку тянут: requested time меняется чаще кадров.
@@ -742,14 +756,12 @@ mod tests {
         );
         // Второй headless-кадр также мог обновить атлас шрифтов без GPU-получателя.
         submitted_output.textures_delta.clear();
-        // Владелец playhead применяет именно intent, выданный виджетом.
-        let mut resulting_state = UiState::default();
-        let action = submitted_action.expect("Enter обязан собрать seek из черновика");
-        resulting_state
-            .player
-            .apply_action(action, settings.frame_rate(), at_from_seconds(10.0));
-        // 00:00:02:12 при 25 fps — начало кадра 62, то есть 2.48 секунды.
-        assert_eq!(resulting_state.player.playhead, at_from_seconds(2.48));
+        assert_eq!(
+            submitted_action,
+            Some(crate::state::player::TransportAction::Seek(
+                at_from_seconds(2.48)
+            ))
+        );
     }
 
     // Строим точное тестовое время, чтобы не прятать ошибку округления во float.

@@ -61,3 +61,7 @@ S14 final self-review: audio epoch change (including audio-clock seek) retires p
 
 ## S15 done — 2026-10-06
 Streaming/deadlines contract implemented in `mem:playback-streaming`; docs/engine-preparation/streaming-deadlines.md, user/prep/sessions/S15.md, S15/validation.json. Fixed-plan StreamingPlayback connects common transport and source stream with borrowed consumer, keeps earliest future/last, skips expired coverage, desired-epoch gates Full/stale events, reports truthful origin/timestamps and independent pending/retained/gap/control states. Audio reset recovery retained in scheduler, exact audio control outcome distinct from video frame wait. Original active/retiring owner return and clock-independent cleanup. 24functional +1gate; playback152/native769pass2ignored; check/package build/fmt/diff pass, diagnostics clean, raster unchanged. UI switch S16 and plan replacement S17 remain pending, no actual GPU/decode/PCM/mixer/compositor proof. Next mandatory full workspace gate S17; earlier S15-pending references are historical.
+
+
+## S16 актуальное дополнение
+S16 done (2026-10-06), S17 pending. UI observed clock, continuous synthetic presentation, one transport route, finite preview disconnected. 772 package tests passed, 2 ignored включая raster; workspace all-targets check/package build/fmt/diff pass. Evidence docs/engine-preparation/evidence/S16/validation.json; handoff user/prep/sessions/S16.md. Native smoke нашёл missing post-panel repaint, исправлено и регрессионно проверено.
