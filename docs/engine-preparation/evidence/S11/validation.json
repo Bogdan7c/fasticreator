@@ -1,0 +1,60 @@
+{
+  "session": "S11",
+  "date": "2026-10-06",
+  "base_head": "b87525701809c4207d0c85c40b2535466d9f9ffa",
+  "toolchain": "1.99.0",
+  "scope": "staged-install adapter host, injected factories and neutral resource assembly, production donor worker receipt bridge; copied engine unchanged",
+  "checks": [
+    {
+      "command": "cargo test -p fasticut playback:: --locked",
+      "exit_code": 0,
+      "passed": 83,
+      "failed": 0,
+      "ignored": 0,
+      "s11_new_tests": 23,
+      "log": "playback.log"
+    },
+    {
+      "command": "cargo test -p fasticut --all-targets --locked",
+      "environment": "native graphics via approved sandbox escalation",
+      "exit_code": 0,
+      "passed": 700,
+      "failed": 0,
+      "ignored": 2,
+      "log": "editor-native.log"
+    },
+    {
+      "command": "cargo check --workspace --all-targets --locked",
+      "exit_code": 0,
+      "log": "workspace-check.log"
+    },
+    {
+      "command": "cargo build -p fasticut --locked",
+      "exit_code": 0,
+      "log": "build.log"
+    },
+    {
+      "command": "cargo fmt --all --check",
+      "exit_code": 0
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0
+    }
+  ],
+  "warning": "Existing AtomicU64::fetch_update deprecation in src/model/media/content.rs; unchanged",
+  "diagnostics": "Serena no errors/warnings; some new files have unlinked-file hints; cargo checks registered modules",
+  "self_review": "Read-only review and self-review fixed failure stage loss, hidden Installed on control disconnect, terminal/control polling race, readiness invalidation and same-plan supersession. Tests verify delayed cancellation accounting and cancel backpressure retry.",
+  "raster_goldens_changed": false,
+  "donor_changed": false,
+  "copied_engine_changed": false,
+  "gpu_rendering_verified": false,
+  "limits": [
+    "Recording frame delivery, not GPU rendering or real video decode/pairing",
+    "Real opener/decode/audio/WGPU factories not connected",
+    "Replaced/retired installed owners handed to caller, automatic release/shutdown begins S12",
+    "Host candidate handles bounded, actual decoder/GPU/retiring work capacity begins S13",
+    "Legacy UI/MediaService/clock/file format unchanged; native new shell and wake integration later",
+    "Full workspace test/build not repeated; engine/graphics unchanged, S09 evidence separate"
+  ]
+}

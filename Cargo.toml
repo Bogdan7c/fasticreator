@@ -28,6 +28,9 @@ media-core.workspace = true
 player-core = { path = "crates/player-core" }
 
 [dev-dependencies]
+# Управляемые detached ports и demux для production staged-install tests.
+video-backend-api.workspace = true
+anyhow.workspace = true
 # Версия совпадает с pinned egui; golden raster + AccessKit/RawInput interaction.
 egui_kittest = { version = "=0.36.2", features = ["eframe", "wgpu", "snapshot"] }
 

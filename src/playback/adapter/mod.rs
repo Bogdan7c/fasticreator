@@ -1,0 +1,456 @@
+//! Host staged install: current меняется только по разрешённому owner Installed.
+//! Clock, документ и presentation не принадлежат этому модулю.
+mod contracts;
+pub mod core_install;
+pub use contracts::*;
+
+use crate::model::ids::ClipId;
+use crate::playback::{
+    plan::PlaybackPlan,
+    protocol::{
+        stream::{EventAcceptance, StreamReceiver},
+        *,
+    },
+};
+use player_core::{MediaInstallCancellationCause, MediaInstallCompletion, MediaInstallRequestId};
+use std::{num::NonZeroUsize, sync::Arc};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InstallKey {
+    pub plan: PlanIdentity,
+    pub session: WorkerSession,
+    pub request: MediaInstallRequestId,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallStage {
+    Preparing,
+    AwaitingReady,
+    ReadyToCommit,
+    AwaitingInstalled,
+    Cancelling,
+    Faulted,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub enum ControlResult {
+    Accepted,
+    AlreadyAuthorized,
+    StaleRequest,
+    NotReady,
+    Error(InstallError),
+}
+/// Переданный retired source сохраняет все обязательства executor/resource owner.
+/// Это ownership handoff, а не обещание завершённого shutdown (S12).
+pub struct InstalledSource<E: PlaybackExecutor> {
+    identity: SourceIdentity,
+    executor: E,
+    receiver: StreamReceiver,
+}
+impl<E: PlaybackExecutor> InstalledSource<E> {
+    pub fn identity(&self) -> SourceIdentity {
+        self.identity
+    }
+    pub fn try_submit(&mut self, command: CommandEnvelope) -> SubmitOutcome {
+        let matching = match command.command {
+            PlaybackCommand::Transport { source, .. }
+            | PlaybackCommand::Seek { source, .. }
+            | PlaybackCommand::ReleaseInstalled { source } => source == self.identity,
+            PlaybackCommand::Shutdown { plan, session } => {
+                plan == self.identity.plan && session == self.identity.session
+            }
+        };
+        if matching {
+            self.executor.try_submit(command)
+        } else {
+            SubmitOutcome::Absent
+        }
+    }
+    /// Никакой смены clock/seek generation по получению кадра. Rejected payload
+    /// возвращается caller-у, которому принадлежит release/render решение.
+    pub fn try_next_event(&mut self) -> SourcePoll<E::Frame> {
+        match self.executor.try_next_event() {
+            PollEvent::Event(event) => SourcePoll::Stream(self.receiver.accept(event)),
+            PollEvent::Worker(event)
+                if event.plan == self.identity.plan && event.session == self.identity.session =>
+            {
+                SourcePoll::Worker(event)
+            }
+            PollEvent::Worker(event) => SourcePoll::RejectedWorker(event),
+            PollEvent::Idle => SourcePoll::Idle,
+            PollEvent::Disconnected => SourcePoll::Disconnected,
+            PollEvent::Fatal(error) => SourcePoll::Fatal(error),
+        }
+    }
+}
+pub enum SourcePoll<F> {
+    Stream(EventAcceptance<F>),
+    Worker(WorkerEvent),
+    RejectedWorker(WorkerEvent),
+    Idle,
+    Disconnected,
+    Fatal(player_core::PlayerError),
+}
+pub enum HostEvent<E: PlaybackExecutor> {
+    Progress {
+        key: InstallKey,
+        stage: InstallStage,
+    },
+    Installed {
+        source: SourceIdentity,
+        replaced: Option<InstalledSource<E>>,
+    },
+    /// Authorization могла выиграть cancellation. Старый plan не активируется;
+    /// exact installed instance передаётся вызывающему для lifecycle release.
+    RetiredInstalled(InstalledSource<E>),
+    /// Ошибка без terminal: candidate сохраняет outstanding ownership.
+    Error {
+        key: InstallKey,
+        error: InstallError,
+    },
+    Failed {
+        key: InstallKey,
+        error: InstallError,
+    },
+    Cancelled {
+        key: InstallKey,
+        cause: MediaInstallCancellationCause,
+    },
+    Idle,
+}
+enum CandidateState<E: PlaybackExecutor> {
+    Preparing(Box<dyn SourcePreparation<E>>),
+    Staged(Box<dyn StagedInstall<E>>),
+}
+struct Candidate<E: PlaybackExecutor> {
+    request: SourceRequest,
+    state: CandidateState<E>,
+    stage: InstallStage,
+    authorized: bool,
+    cancellation: Option<MediaInstallCancellationCause>,
+    cancel_sent: bool,
+}
+impl<E: PlaybackExecutor> Candidate<E> {
+    fn key(&self) -> InstallKey {
+        InstallKey {
+            plan: self.request.plan,
+            session: self.request.session,
+            request: self.request.install,
+        }
+    }
+}
+/// Bounded installation slots — только host candidates, не decoder accounting.
+/// Реальная capacity/cancelling/retiring работа добавляется отдельно в S13.
+pub struct PlaybackAdapter<F: SourceFactory> {
+    factory: F,
+    wake: WakeHook,
+    capacity: usize,
+    sessions: IdentitySequence<WorkerSession>,
+    desired: Option<PlanIdentity>,
+    desired_install: Option<InstallKey>,
+    candidates: Vec<Candidate<F::Executor>>,
+    current: Option<InstalledSource<F::Executor>>,
+    poll_cursor: usize,
+}
+impl<F: SourceFactory> PlaybackAdapter<F> {
+    /// Budgets задаёт composition root, счётчик sessions живёт вместе с host.
+    pub fn new(factory: F, candidate_capacity: NonZeroUsize, wake: WakeHook) -> Self {
+        Self {
+            factory,
+            wake,
+            capacity: candidate_capacity.get(),
+            sessions: IdentitySequence::default(),
+            desired: None,
+            desired_install: None,
+            candidates: Vec::new(),
+            current: None,
+            poll_cursor: 0,
+        }
+    }
+    pub fn current_source(&self) -> Option<SourceIdentity> {
+        self.current.as_ref().map(InstalledSource::identity)
+    }
+    pub fn candidate_count(&self) -> usize {
+        self.candidates.len()
+    }
+    pub fn stage(&self, key: InstallKey) -> Option<InstallStage> {
+        self.candidates
+            .iter()
+            .find(|c| c.key() == key)
+            .map(|c| c.stage)
+    }
+    /// Вызывается и для пустого плана. Текущая installed сессия сохраняется до
+    /// отдельного lifecycle release, но кандидат прежнего плана не оживает.
+    pub fn replace_plan(&mut self, plan: PlanIdentity) {
+        if self.desired != Some(plan) {
+            self.desired_install = None;
+        }
+        self.desired = Some(plan);
+        for candidate in &mut self.candidates {
+            if candidate.request.plan != plan {
+                candidate
+                    .cancellation
+                    .get_or_insert(MediaInstallCancellationCause::Superseded);
+                candidate.stage = InstallStage::Cancelling;
+            }
+        }
+    }
+    /// Admission не меняет current и не разрешает commit автоматически.
+    pub fn prepare_source(
+        &mut self,
+        plan: PlanIdentity,
+        snapshot: Arc<PlaybackPlan>,
+        clip: ClipId,
+    ) -> Result<InstallKey, InstallError> {
+        if self.desired != Some(plan) {
+            return Err(InstallError::Protocol("plan is not selected"));
+        }
+        if self.candidates.len() >= self.capacity {
+            return Err(InstallError::QueueFull);
+        }
+        let exists = snapshot
+            .visual()
+            .tracks()
+            .iter()
+            .chain(snapshot.audio().tracks())
+            .flat_map(|track| track.clips())
+            .any(|item| item.id() == clip);
+        if !exists {
+            return Err(InstallError::AbsentResource);
+        }
+        let session = self
+            .sessions
+            .issue()
+            .map_err(|_| InstallError::Protocol("worker session identity exhausted"))?;
+        let request = SourceRequest {
+            plan,
+            snapshot,
+            clip,
+            session,
+            install: MediaInstallRequestId::new_unique(),
+        };
+        let state =
+            CandidateState::Preparing(self.factory.prepare(request.clone(), self.wake.clone())?);
+        let candidate = Candidate {
+            request,
+            state,
+            stage: InstallStage::Preparing,
+            authorized: false,
+            cancellation: None,
+            cancel_sent: false,
+        };
+        let key = candidate.key();
+        // Один host владеет одной current session. Новое admitted намерение
+        // заменяет прежний candidate даже внутри того же plan/clip.
+        for previous in &mut self.candidates {
+            previous
+                .cancellation
+                .get_or_insert(MediaInstallCancellationCause::Superseded);
+            previous.stage = InstallStage::Cancelling;
+        }
+        self.desired_install = Some(key);
+        self.candidates.push(candidate);
+        Ok(key)
+    }
+    /// Явное разрешение адресовано exact latest candidate. Повторное разрешение
+    /// не создаёт новую команду; QueueFull сохраняет readiness для retry.
+    pub fn authorize_install(&mut self, key: InstallKey) -> ControlResult {
+        let Some(candidate) = self.candidates.iter_mut().find(|c| c.key() == key) else {
+            return ControlResult::StaleRequest;
+        };
+        if self.desired != Some(key.plan)
+            || self.desired_install != Some(key)
+            || candidate.cancellation.is_some()
+        {
+            return ControlResult::StaleRequest;
+        }
+        if candidate.authorized {
+            return ControlResult::AlreadyAuthorized;
+        }
+        if candidate.stage != InstallStage::ReadyToCommit {
+            return ControlResult::NotReady;
+        }
+        let CandidateState::Staged(install) = &mut candidate.state else {
+            return ControlResult::NotReady;
+        };
+        match install.authorize() {
+            Ok(()) => {
+                candidate.authorized = true;
+                candidate.stage = InstallStage::AwaitingInstalled;
+                ControlResult::Accepted
+            }
+            Err(error) => ControlResult::Error(error),
+        }
+    }
+    /// Записывает намерение отмены; Accepted ещё не подтверждает остановку.
+    /// Authorization-winning terminal передаст retired installed owner caller-у.
+    pub fn cancel_install(
+        &mut self,
+        key: InstallKey,
+        cause: MediaInstallCancellationCause,
+    ) -> ControlResult {
+        let Some(candidate) = self.candidates.iter_mut().find(|c| c.key() == key) else {
+            return ControlResult::StaleRequest;
+        };
+        candidate.cancellation.get_or_insert(cause);
+        candidate.stage = InstallStage::Cancelling;
+        ControlResult::Accepted
+    }
+    /// Один bounded owner шаг. Round-robin не позволяет delayed preparation
+    /// скрыть готовый ответ другого кандидата. Receipt terminal потребляется один раз.
+    pub fn try_next_install(&mut self) -> HostEvent<F::Executor> {
+        if self.candidates.is_empty() {
+            return HostEvent::Idle;
+        }
+        let index = self.poll_cursor % self.candidates.len();
+        self.poll_cursor = index + 1;
+        let mut candidate = self.candidates.remove(index);
+        let key = candidate.key();
+        if let CandidateState::Preparing(preparation) = &mut candidate.state {
+            if let Some(cause) = candidate.cancellation {
+                if !candidate.cancel_sent {
+                    preparation.cancel(cause);
+                    candidate.cancel_sent = true;
+                }
+            }
+            match preparation.try_prepare() {
+                PreparationPoll::Pending => {
+                    self.candidates.insert(index, candidate);
+                    return HostEvent::Idle;
+                }
+                PreparationPoll::Cancelled(cause) => {
+                    return HostEvent::Cancelled { key, cause };
+                }
+                PreparationPoll::Failed(error) => return HostEvent::Failed { key, error },
+                PreparationPoll::Prepared(prepared) => {
+                    if let Some(cause) = candidate.cancellation {
+                        drop(prepared);
+                        return HostEvent::Cancelled { key, cause };
+                    }
+                    match prepared.assemble() {
+                        Ok(install) => {
+                            candidate.state = CandidateState::Staged(install);
+                            candidate.stage = InstallStage::AwaitingReady;
+                            self.candidates.insert(index, candidate);
+                            return HostEvent::Progress {
+                                key,
+                                stage: InstallStage::AwaitingReady,
+                            };
+                        }
+                        Err(error) => return HostEvent::Failed { key, error },
+                    }
+                }
+            }
+        }
+        let CandidateState::Staged(install) = &mut candidate.state else {
+            unreachable!()
+        };
+        // Сначала terminal: cancel после accepted authorization уже не может
+        // отменить install, а matching Installed должен сохранить ownership.
+        match install.try_next_install() {
+            InstallPoll::Completed(completion) => self.complete(candidate, completion),
+            InstallPoll::Aborted(error) => HostEvent::Failed { key, error },
+            InstallPoll::Failed(error) => {
+                candidate.stage = InstallStage::Faulted;
+                self.candidates.insert(index, candidate);
+                HostEvent::Error { key, error }
+            }
+            signal => {
+                if let Some(cause) = candidate.cancellation {
+                    if !candidate.cancel_sent {
+                        match install.cancel(cause) {
+                            Ok(()) => candidate.cancel_sent = true,
+                            Err(error) => {
+                                self.candidates.insert(index, candidate);
+                                return HostEvent::Error { key, error };
+                            }
+                        }
+                    }
+                } else if signal == InstallPoll::ReadyToCommit && !candidate.authorized {
+                    candidate.stage = InstallStage::ReadyToCommit;
+                    self.candidates.insert(index, candidate);
+                    return HostEvent::Progress {
+                        key,
+                        stage: InstallStage::ReadyToCommit,
+                    };
+                }
+                self.candidates.insert(index, candidate);
+                HostEvent::Idle
+            }
+        }
+    }
+    fn complete(
+        &mut self,
+        candidate: Candidate<F::Executor>,
+        completion: MediaInstallCompletion,
+    ) -> HostEvent<F::Executor> {
+        let key = candidate.key();
+        if completion.request_id() != key.request {
+            // Transport обязан сохранять receipt identity. Не теряем candidate
+            // при чужом terminal: он ещё владеет настоящей незавершённой операцией.
+            self.candidates.push(candidate);
+            return HostEvent::Error {
+                key,
+                error: InstallError::Protocol("wrong install receipt identity"),
+            };
+        }
+        match completion {
+            MediaInstallCompletion::Installed {
+                media_instance_id, ..
+            } => {
+                if !candidate.authorized {
+                    self.candidates.push(candidate);
+                    return HostEvent::Error {
+                        key,
+                        error: InstallError::Protocol("Installed without explicit authorization"),
+                    };
+                }
+                let source = SourceIdentity {
+                    plan: key.plan,
+                    session: key.session,
+                    clip: candidate.request.clip,
+                    media: media_instance_id,
+                };
+                let CandidateState::Staged(install) = candidate.state else {
+                    unreachable!()
+                };
+                let installed = InstalledSource {
+                    identity: source,
+                    executor: install.into_executor(source),
+                    receiver: StreamReceiver::new(StreamIdentity {
+                        source,
+                        seek: SeekEpoch::Initial,
+                    }),
+                };
+                if self.desired != Some(key.plan)
+                    || self.desired_install != Some(key)
+                    || candidate.cancellation.is_some()
+                {
+                    HostEvent::RetiredInstalled(installed)
+                } else {
+                    HostEvent::Installed {
+                        source,
+                        replaced: self.current.replace(installed),
+                    }
+                }
+            }
+            MediaInstallCompletion::Failed { failure, .. } => HostEvent::Failed {
+                key,
+                error: InstallError::MediaInstall(failure),
+            },
+            MediaInstallCompletion::Cancelled { cause, .. } => HostEvent::Cancelled { key, cause },
+        }
+    }
+    pub fn try_submit_current(&mut self, command: CommandEnvelope) -> SubmitOutcome {
+        self.current
+            .as_mut()
+            .map_or(SubmitOutcome::Absent, |source| source.try_submit(command))
+    }
+    pub fn try_next_source_event(
+        &mut self,
+    ) -> SourcePoll<<F::Executor as PlaybackExecutor>::Frame> {
+        self.current
+            .as_mut()
+            .map_or(SourcePoll::Idle, InstalledSource::try_next_event)
+    }
+}
+#[cfg(test)]
+mod tests;

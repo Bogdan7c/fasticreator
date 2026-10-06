@@ -1,7 +1,7 @@
 # Статус подготовки движка
 
 Обновлено 2026-10-06. Выполнены S01–S03 в границах переноса/самостоятельной сборки; runtime ещё не подключён.
-S03-fix и согласованный S03-fix-backend выполнены; все focused gates проходят. S04–S07 выполнены: owned plan, active instances/capabilities, typed time mapping/seek acceptance и отдельные общие часы без аудио; S08 выполнен: общий fake audio output, input ports, consumed sample clock и buffering. S09 выполнен: neutral external clock boundary в core, source bridge и worker wake без seek. S10 выполнен: continuous protocol/identities, nonblocking executor/receipts, controllable fake и recording delivery.
+S03-fix и согласованный S03-fix-backend выполнены; все focused gates проходят. S04–S07 выполнены: owned plan, active instances/capabilities, typed time mapping/seek acceptance и отдельные общие часы без аудио; S08 выполнен: общий fake audio output, input ports, consumed sample clock и buffering. S09 выполнен: neutral external clock boundary в core, source bridge и worker wake без seek. S10 выполнен: continuous protocol/identities, nonblocking executor/receipts, controllable fake и recording delivery. S11 выполнен: staged-install host, injected preparation/resource assembly, production receipts и confirmed install до recording consumer.
 
 | Этап | Статус | Зависимости | Handoff |
 | --- | --- | --- | --- |
@@ -17,7 +17,7 @@ S03-fix и согласованный S03-fix-backend выполнены; все
 | S08 | done | S07 | [S08](sessions/S08.md) |
 | S09 | done | S08 | [S09](sessions/S09.md) |
 | S10 | done | S09 | [S10](sessions/S10.md) |
-| S11 | pending | S10 | — |
+| S11 | done | S10 | [S11](sessions/S11.md) |
 | S12 | pending | S11 | — |
 | S13 | pending | S12 | — |
 | S14 | pending | S13 | — |
@@ -63,4 +63,6 @@ S03-fix и согласованный S03-fix-backend выполнены; все
 
 - S09: [external clock contract](../../docs/engine-preparation/external-clock.md), [handoff](sessions/S09.md), [evidence](../../docs/engine-preparation/evidence/S09/validation.json), [local engine divergence](../../docs/engine-preparation/evidence/S09/adaptation.json). Native workspace default2748 pass/23 ignored; all-features2779 pass/26 ignored; check/build/fmt и FFmpeg feature gates pass. Два управляемых worker цикла доставляют несколько кадров в render lease observer без seek/flush; настоящий worker будится clock notification. GPU rendering/PCM routing/UI migration не заявлены. S10 выполнен отдельным этапом ниже.
 
-- S10: [continuous protocol](../../docs/engine-preparation/continuous-protocol.md), [handoff](sessions/S10.md), [evidence](../../docs/engine-preparation/evidence/S10/validation.json). Playback60 pass (15 новых S10); native editor677 pass/2 ignored; workspace check, package build, fmt/diff pass. Ack Play не закрывает stream; stale/duplicate/unknown PTS и EOF→late ack проверены. Real donor receipts переиспользованы; MediaService/UI/clock/engine не менялись. Recording delivery не означает GPU render. S11 не начат.
+- S10: [continuous protocol](../../docs/engine-preparation/continuous-protocol.md), [handoff](sessions/S10.md), [evidence](../../docs/engine-preparation/evidence/S10/validation.json). Playback60 pass (15 новых S10); native editor677 pass/2 ignored; workspace check, package build, fmt/diff pass. Ack Play не закрывает stream; stale/duplicate/unknown PTS и EOF→late ack проверены. Real donor receipts переиспользованы; MediaService/UI/clock/engine не менялись. Recording delivery не означает GPU render. S11 выполнен отдельно ниже.
+
+- S11: [staged install](../../docs/engine-preparation/staged-install.md), [handoff](sessions/S11.md), [evidence](../../docs/engine-preparation/evidence/S11/validation.json). Playback83 pass (23 новых S11), native editor700 pass/2 ignored; workspace check/package build/fmt/diff pass. Explicit authorization и matching Installed, failure/cancellation/replacement/receipt races проверены. Prepared candidates освобождаются; replaced/retired installed owners передаются для lifecycle S12. Real factories/GPU render/actual-work capacity не заявлены. S12 не начат.

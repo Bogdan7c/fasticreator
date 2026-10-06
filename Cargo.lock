@@ -1526,6 +1526,7 @@ checksum = "af9673d8203fcb076b19dfd17e38b3d4ae9f44959416ea532ce72415a6020365"
 name = "fasticut"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "eframe",
  "egui_kittest",
  "fasticut-ui",
@@ -1535,6 +1536,7 @@ dependencies = [
  "serde",
  "serde_json",
  "toml 0.9.12+spec-1.1.0",
+ "video-backend-api",
 ]
 
 [[package]]

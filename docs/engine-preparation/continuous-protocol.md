@@ -2,7 +2,8 @@
 
 Реализовано 2026-10-06 в `src/playback/protocol`. Это контракт adapter/host и
 управляемый исполнитель, отдельно от конечных задач `MediaService`.
-Реальные factories, staged install, lifecycle accounting и UI ещё не подключены.
+Staged install/host реализован отдельно в [S11](staged-install.md).
+Реальные factories, lifecycle accounting и UI ещё не подключены.
 
 ## Владельцы и корреляция
 
@@ -113,6 +114,6 @@ shutdown/capacity без installed media; wake; counter exhaustion; настоя
 2 ignored; workspace check, package build, fmt и diff checks. Эталоны не менялись.
 Recording presentation — доказательство доставки, **не GPU rendering**.
 
-S11 использует эти identities, executor и receipts для staged install/assembly.
-Проверка worker lifecycle identity и реальная дедупликация запросов принадлежат
-будущему host; S10 не объявляет их реализованными. Следующий этап не начат.
+S11 использует эти identities, executor и receipts для [staged install/assembly](staged-install.md).
+InstalledSource проверяет scope worker событий; lifecycle и request deduplication
+будущих этапов не объявляются выполненными S10/S11.
