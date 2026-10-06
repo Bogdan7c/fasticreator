@@ -4,6 +4,7 @@
 //! снимок, поэтому последующие команды редактора не меняют уже принятый монтаж.
 #![allow(dead_code)] // Подключение runtime-потребителей выполняется в следующих этапах.
 
+pub mod audio;
 pub mod capabilities;
 pub mod clock;
 pub mod plan;

@@ -1,0 +1,36 @@
+{
+  "stage": "S08",
+  "date": "2026-10-06",
+  "focused": {
+    "passed": 41,
+    "failed": 0,
+    "new_audio_tests": 10
+  },
+  "editor_native": {
+    "passed": 658,
+    "failed": 0,
+    "ignored": 2,
+    "note": "Final state including epoch exhaustion case; unchanged raster goldens."
+  },
+  "editor_sandbox": {
+    "passed": 654,
+    "failed": 2,
+    "ignored": 2,
+    "note": "Known raster environment differences, native raster passed unchanged goldens."
+  },
+  "check": "pass",
+  "build": "pass",
+  "fmt": "pass",
+  "diff_check": "pass",
+  "limitations": [
+    "No PCM/device/mixer",
+    "No UI route migration",
+    "No actual audio synchronization claim"
+  ],
+  "self_review": [
+    "Repeated monotonic switch preserves elapsed time",
+    "Epoch serial survives mode switches",
+    "Seek epoch exhaustion atomic",
+    "Pause observes final consumption"
+  ]
+}

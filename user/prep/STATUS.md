@@ -1,7 +1,7 @@
 # Статус подготовки движка
 
-Обновлено 2026-10-05. Выполнены S01–S03 в границах переноса/самостоятельной сборки; runtime ещё не подключён.
-S03-fix и согласованный S03-fix-backend выполнены; все focused gates проходят. S04–S07 выполнены: owned plan, active instances/capabilities, typed time mapping/seek acceptance и отдельные общие часы без аудио; S08 не начат.
+Обновлено 2026-10-06. Выполнены S01–S03 в границах переноса/самостоятельной сборки; runtime ещё не подключён.
+S03-fix и согласованный S03-fix-backend выполнены; все focused gates проходят. S04–S07 выполнены: owned plan, active instances/capabilities, typed time mapping/seek acceptance и отдельные общие часы без аудио; S08 выполнен: общий fake audio output, input ports, consumed sample clock и buffering.
 
 | Этап | Статус | Зависимости | Handoff |
 | --- | --- | --- | --- |
@@ -14,7 +14,7 @@ S03-fix и согласованный S03-fix-backend выполнены; все
 | S05 | done | S04 | [S05](sessions/S05.md) |
 | S06 | done | S05 | [S06](sessions/S06.md) |
 | S07 | done | S06 | [S07](sessions/S07.md) |
-| S08 | pending | S07 | — |
+| S08 | done | S07 | [S08](sessions/S08.md) |
 | S09 | pending | S08 | — |
 | S10 | pending | S09 | — |
 | S11 | pending | S10 | — |
@@ -58,3 +58,5 @@ S03-fix и согласованный S03-fix-backend выполнены; все
 - [S06 evidence](../../docs/engine-preparation/evidence/S06/validation.json): playback21 pass, native editor638 pass/2 ignored (включая raster), check/build/fmt/diff pass. [Time/seek contract](../../docs/engine-preparation/time-and-seek.md): fractional FPS+trim+speed до recording consumer, truthful actual PTS, checked overflow и terminal refusal. Доставка не означает GPU render; S07 выполнен отдельно.
 
 - [S07 evidence](../../docs/engine-preparation/evidence/S07/validation.json): playback31 pass, native editor648 pass/2 ignored, check/build/fmt/diff pass. [Project clock](../../docs/engine-preparation/project-clock.md): monotonic transport/buffering/deadlines, cadence-independent EOF и два source mappings. Legacy UI остаётся на PlayerState до S16; audio/worker integration не заявлена.
+
+- S08: [audio contract](../../docs/engine-preparation/audio-output.md), [handoff](sessions/S08.md), [evidence](../../docs/engine-preparation/evidence/S08/validation.json). Общий consumption/epochs/ports/buffering проверен fake; device/mixer/PCM и UI integration не заявлены.

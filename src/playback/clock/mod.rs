@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use crate::model::time::{TICKS_PER_SECOND, Time, mapping::ProjectTime};
 
+mod audio;
 mod monotonic;
 #[allow(unused_imports)] // Системный источник подключается к новому UI route в S16.
 pub use monotonic::{MonotonicTime, SystemMonotonicTime};
@@ -34,6 +35,7 @@ pub enum ClockError {
     TimeSourceUnavailable,
     /// Источник вернулся назад относительно последнего успешного наблюдения.
     MonotonicRegression,
+    Audio(crate::playback::audio::AudioError),
 }
 
 /// Намерение presentation: опоздавший кадр не получает искусственную задержку.
@@ -57,6 +59,8 @@ pub struct ProjectClock<T> {
     anchor_time: Duration,
     anchor_position: ProjectTime,
     last_observed: Duration,
+    audio: Option<audio::AudioAnchor>,
+    audio_epoch_serial: u64,
 }
 
 impl<T: MonotonicTime> ProjectClock<T> {
@@ -80,6 +84,8 @@ impl<T: MonotonicTime> ProjectClock<T> {
             anchor_time: now,
             anchor_position: position,
             last_observed: now,
+            audio: None,
+            audio_epoch_serial: 0,
         })
     }
 
@@ -122,6 +128,17 @@ impl<T: MonotonicTime> ProjectClock<T> {
         if target.time().is_negative() || target.time() > self.duration {
             return Err(ClockError::PositionOutOfRange);
         }
+        let next_epoch = if self.audio.is_some() {
+            Some(
+                self.audio_epoch_serial
+                    .checked_add(1)
+                    .ok_or(ClockError::Audio(
+                        crate::playback::audio::AudioError::CounterOverflow,
+                    ))?,
+            )
+        } else {
+            None
+        };
         let now = self.observe_time()?;
         self.advance(now);
         let state = if target.time() == self.duration {
@@ -132,6 +149,10 @@ impl<T: MonotonicTime> ProjectClock<T> {
             self.snapshot.state
         };
         self.snapshot.position = target;
+        if let Some(audio) = &mut self.audio {
+            audio.reset_after_seek(target, next_epoch.expect("audio epoch validated"));
+            self.audio_epoch_serial = next_epoch.expect("audio epoch validated");
+        }
         self.reanchor(now, state);
         Ok(self.snapshot)
     }
@@ -150,6 +171,10 @@ impl<T: MonotonicTime> ProjectClock<T> {
             return Ok(PresentationDeadline::Due);
         }
         if snapshot.state != ClockState::Playing {
+            return Ok(PresentationDeadline::Frozen);
+        }
+        if self.audio.is_some() {
+            // Будущее потребление неизвестно; scheduler ждёт следующего отчёта.
             return Ok(PresentationDeadline::Frozen);
         }
         // Целимся в anchor, а не в округлённый snapshot: polling не сдвигает deadline.
@@ -184,6 +209,9 @@ impl<T: MonotonicTime> ProjectClock<T> {
         Ok(now)
     }
     fn advance(&mut self, now: Duration) {
+        if self.audio.is_some() {
+            return;
+        }
         if self.snapshot.state != ClockState::Playing {
             return;
         }
