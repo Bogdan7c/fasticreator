@@ -1,4 +1,5 @@
-//! Приёмка paused seek одного instance. Не владеет worker, часами или GPU leases.
+//! Приёмка seek одного instance. Video ждёт coverage кадра; audio — exact owner
+//! outcome команды. Здесь нет worker, часов или GPU leases.
 use super::{
     plan::track::PlaybackClip,
     time::{ClipTimeMapping, FrameCoverage, FrameTimestamp, ProjectTime, SourceTime, TimeError},
@@ -11,6 +12,12 @@ use crate::model::ids::ClipId;
 pub struct SeekKey {
     clip: ClipId,
     generation: u64,
+}
+impl SeekKey {
+    /// Клип определяется ключом цели: caller не может направить её другому worker.
+    pub fn clip(self) -> ClipId {
+        self.clip
+    }
 }
 
 /// Запрошенная позиция и её source projection сохраняются отдельно от кадра.
@@ -46,6 +53,7 @@ pub enum IgnoredFrame {
     InconsistentCoverage,
     BeforeTarget,
     AfterTarget,
+    AwaitingAudioOutcome,
 }
 
 /// Единственный payload, который разрешено передать presentation consumer.
@@ -76,6 +84,12 @@ pub enum FrameAcceptance<Frame> {
 struct PendingSeek {
     target: SeekTarget,
     mapping: ClipTimeMapping,
+    completion: CompletionGate,
+}
+#[derive(Debug, Clone, Copy)]
+enum CompletionGate {
+    VideoFrame,
+    AudioCommand,
 }
 
 /// Владеет только поколениями запросов и ожиданием подходящего кадра.
@@ -116,8 +130,30 @@ impl SeekAcceptance {
             source,
         };
         self.generation = generation;
-        self.pending = Some(PendingSeek { target, mapping });
+        let completion = match clip.selected_stream() {
+            super::plan::track::SelectedStream::Media(crate::model::media::MediaKind::Audio) => {
+                CompletionGate::AudioCommand
+            }
+            _ => CompletionGate::VideoFrame,
+        };
+        self.pending = Some(PendingSeek {
+            target,
+            mapping,
+            completion,
+        });
         Ok(target)
+    }
+    /// Только audio может завершить контрольный seek по Applied owner outcome.
+    /// Video ack не доказывает показ кадра и не снимает pending. Caller сначала
+    /// проверяет полные stream identities и сам authoritative outcome.
+    pub fn acknowledge_audio(&mut self, key: SeekKey) -> Option<SeekTarget> {
+        let pending = self.pending?;
+        if pending.target.key != key || !matches!(pending.completion, CompletionGate::AudioCommand)
+        {
+            return None;
+        }
+        self.pending = None;
+        Some(pending.target)
     }
 
     /// Early/stale/unknown не доходят до consumer и оставляют текущий запрос pending.
@@ -138,6 +174,12 @@ impl SeekAcceptance {
         if key != pending.target.key {
             return FrameAcceptance::Ignored {
                 reason: IgnoredFrame::Stale,
+                frame,
+            };
+        }
+        if matches!(pending.completion, CompletionGate::AudioCommand) {
+            return FrameAcceptance::Ignored {
+                reason: IgnoredFrame::AwaitingAudioOutcome,
                 frame,
             };
         }

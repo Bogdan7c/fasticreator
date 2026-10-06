@@ -1,6 +1,7 @@
 //! Orchestration монтажных instances. Здесь нет decoder queues, mixer или compositor.
 //! Каждый clip получает отдельный lifecycle; повторное использование workers запрещено.
 mod orchestration;
+mod transport;
 use crate::playback::adapter::{ClockNotification, ExternalClockObserver};
 use crate::{
     model::ids::ClipId,
@@ -123,6 +124,7 @@ where
     output_stopped: bool,
     retire_requested: bool,
     audio_epoch: Option<crate::playback::audio::AudioEpoch>,
+    pending_audio_reset: Option<transport::AudioReset>,
 }
 impl<B: InstanceFactories, T: MonotonicTime + Send + 'static> ProjectScheduler<B, T>
 where
@@ -154,6 +156,7 @@ where
             output_stopped: false,
             retire_requested: false,
             audio_epoch: None,
+            pending_audio_reset: None,
         })
     }
     /// Остановка instances при замене fixed plan/shutdown. Общие часы и output
@@ -161,6 +164,9 @@ where
     /// Caller сохраняет scheduler и вызывает tick/poll_cleanup до is_drained.
     pub fn retire_all_sources(&mut self) {
         self.retire_requested = true;
+        // Retired scheduler не должен восстановить Playing выход отложенным reset.
+        // Общий stop по-прежнему выполняет project owner.
+        self.pending_audio_reset = None;
         let clips: Vec<_> = self.instances.keys().copied().collect();
         for clip in clips {
             self.retire_instance(clip);
@@ -188,6 +194,7 @@ where
         &mut self,
         audio: &mut (impl SourceAudioInputs + CommonAudioOutput),
     ) -> Result<Vec<SchedulerEvent<Executor<B>>>, SchedulerError> {
+        self.reset_audio_if_needed(audio)?;
         let (snapshot, audio_epoch) = {
             let mut clock = self
                 .clock

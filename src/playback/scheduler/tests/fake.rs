@@ -22,9 +22,13 @@ pub(super) struct Control {
     pub(super) authorize_full: bool,
     pub(super) authorizations: usize,
     pub(super) leases: usize,
+    pub(super) track_frame_leases: bool,
     pub(super) notifications: usize,
     pub(super) notification_full: bool,
     pub(super) notification_disconnected: bool,
+    pub(super) seek_full: bool,
+    pub(super) seek_disconnected: bool,
+    pub(super) discard_failure: bool,
 }
 pub(super) type Controls = Rc<RefCell<BTreeMap<ClipId, Rc<RefCell<Control>>>>>;
 pub(super) struct Factories {
@@ -170,7 +174,16 @@ impl PlaybackExecutor for Worker {
     type Frame = u64;
     fn set_wake_hook(&mut self, _: WakeHook) {}
     fn try_submit(&mut self, command: CommandEnvelope) -> SubmitOutcome {
-        self.control.borrow_mut().commands.push(command);
+        let mut control = self.control.borrow_mut();
+        control.commands.push(command);
+        if matches!(command.command, PlaybackCommand::Seek { .. }) {
+            if control.seek_full {
+                return SubmitOutcome::QueueFull(command);
+            }
+            if control.seek_disconnected {
+                return SubmitOutcome::Disconnected(command);
+            }
+        }
         SubmitOutcome::Accepted
     }
     fn try_next_event(&mut self) -> PollEvent<u64> {
@@ -231,7 +244,18 @@ impl RetirementOwner for Worker {
         self.control.borrow().leases
     }
     fn discard_frame(&mut self, frame: u64) -> Result<(), player_core::PlayerError> {
-        self.control.borrow_mut().discarded.push(frame);
-        Ok(())
+        let mut control = self.control.borrow_mut();
+        control.discarded.push(frame);
+        if control.track_frame_leases {
+            control.leases = control.leases.checked_sub(1).expect("выданный frame lease");
+        }
+        if control.discard_failure {
+            Err(player_core::PlayerError::new(
+                player_core::PlayerErrorKind::RuntimeError,
+                "controlled release failure",
+            ))
+        } else {
+            Ok(())
+        }
     }
 }

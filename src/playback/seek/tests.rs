@@ -467,3 +467,17 @@ fn generation_errors_preserve_existing_pending_and_return_payload_ownership() {
     assert_eq!(releases.get(), 1);
     assert_eq!(seek.pending(), Some(target));
 }
+
+#[test]
+fn audio_ack_cannot_complete_video_seek_or_change_an_absent_pending() {
+    let (_, plan, _) = fixture();
+    let mut seek = SeekAcceptance::default();
+    let target = seek
+        .request(clip(&plan), project_at(2 * TICKS_PER_SECOND))
+        .unwrap();
+    assert_eq!(seek.acknowledge_audio(target.key), None);
+    assert_eq!(seek.pending(), Some(target));
+    seek.refuse(target.key, SeekRefusal::Cancelled).unwrap();
+    assert_eq!(seek.acknowledge_audio(target.key), None);
+    assert_eq!(seek.pending(), None);
+}

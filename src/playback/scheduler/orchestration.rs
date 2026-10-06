@@ -146,6 +146,19 @@ where
         for (&clip, instance) in &mut self.instances {
             let event = instance.lifecycle.poll();
             if !instance.retiring {
+                if matches!(
+                    &event,
+                    LifecycleEvent::CommandRetry {
+                        command: CommandEnvelope {
+                            command: PlaybackCommand::Seek { .. },
+                            ..
+                        },
+                        outcome: SubmitOutcome::Accepted
+                    }
+                ) {
+                    instance.eof = false;
+                    instance.transport = None;
+                }
                 if let LifecycleEvent::Install(
                     HostEvent::Error { error, .. } | HostEvent::Failed { error, .. },
                 ) = &event

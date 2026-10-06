@@ -32,6 +32,14 @@ pub trait RetirementOwner: PlaybackExecutor {
     fn discard_frame(&mut self, frame: Self::Frame) -> Result<(), PlayerError>;
 }
 
+/// UnknownOwner возвращает payload вызывающему: отсутствие маршрута не разрешает
+/// уничтожить чужой lease. Returned означает принятую executor-ом обязанность
+/// cleanup даже при ошибке; повторно отдавать этот payload запрещено.
+pub enum FrameReturn<F> {
+    Returned(Result<(), PlayerError>),
+    UnknownOwner(F),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReleasePoll {
     Pending,
@@ -172,6 +180,25 @@ where
     }
     pub fn physical_capacity(&self) -> PhysicalCapacity {
         self.adapter.physical_capacity()
+    }
+    /// Presentation возвращает кадр по полной identity, включая retiring session.
+    pub fn return_frame(
+        &mut self,
+        source: SourceIdentity,
+        frame: <F::Executor as PlaybackExecutor>::Frame,
+    ) -> FrameReturn<<F::Executor as PlaybackExecutor>::Frame> {
+        let frame = match self.adapter.return_frame(source, frame) {
+            FrameReturn::Returned(result) => return FrameReturn::Returned(result),
+            FrameReturn::UnknownOwner(frame) => frame,
+        };
+        if let Some(owner) = self
+            .retiring
+            .iter_mut()
+            .find(|o| o.source.identity() == source)
+        {
+            return FrameReturn::Returned(owner.source.discard_frame(frame));
+        }
+        FrameReturn::UnknownOwner(frame)
     }
     /// Dedicated wake относится только к current owner; retirement не оживает.
     pub fn notify_clock_changed(&mut self) -> ClockNotification

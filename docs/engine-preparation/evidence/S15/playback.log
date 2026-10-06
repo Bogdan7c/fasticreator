@@ -1,0 +1,174 @@
+   Compiling fasticut v0.1.0 (/home/bogdan/projects/fasticut)
+warning: use of deprecated method `std::sync::atomic::Atomic::<u64>::fetch_update`: renamed to `try_update` for consistency
+   --> src/model/media/content.rs:101:14
+    |
+101 |             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+    |              ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+101 -             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+101 +             .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+    |
+
+warning: `fasticut` (bin "fasticut" test) generated 1 warning (run `cargo fix --bin "fasticut" -p fasticut --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.04s
+     Running unittests src/main.rs (target/debug/deps/fasticut-3d9e30284ac650be)
+
+running 152 tests
+test playback::adapter::tests::capacity_tests::factory_queue_full_waits_for_notification_and_terminal_retry_error_stays_terminal ... ok
+test playback::adapter::core_install::receipt_race::accepted_authorization_without_terminal_is_fatal_and_retains_candidate ... ok
+test playback::adapter::core_install::receipt_race::resource_generation_invalidation_between_ready_and_authorize_blocks_commit ... ok
+test playback::adapter::tests::cancel_backpressure_keeps_candidate_until_confirmed_terminal_and_retries ... ok
+test playback::adapter::tests::absent_current_and_wrong_source_commands_do_not_reach_executor ... ok
+test playback::adapter::core_install::receipt_race::accepted_authorization_rechecks_terminal_written_between_receipt_polls ... ok
+test playback::adapter::tests::cancellation_after_authorization_cannot_activate_stale_installed_source ... ok
+test playback::adapter::core_install::receipt_race::control_disconnect_cannot_hide_written_installed_or_usable_frame ... ok
+test playback::adapter::tests::absent_factory_does_not_replace_current_or_admit_candidate ... ok
+test playback::adapter::tests::capacity_absent_resource_and_authorization_retry_are_distinct ... ok
+test playback::adapter::tests::capacity_tests::installed_replacement_retirement_and_outstanding_leases_do_not_free_capacity ... ok
+test playback::adapter::tests::capacity_tests::invalid_zero_budget_and_shared_permit_accounting_preserve_owner_state ... ok
+test playback::adapter::tests::capacity_tests::foreign_seek_cannot_erase_current_latest_target ... ok
+test playback::adapter::tests::capacity_tests::fatal_disconnect_absent_and_noop_do_not_create_infinite_retry ... ok
+test playback::adapter::tests::cancel_prepare_awaiting_ready_and_ready_are_terminal_once ... ok
+test playback::adapter::tests::capacity_tests::cancelling_preparation_and_retiring_leases_share_physical_budget_until_cleanup ... ok
+test playback::adapter::tests::capacity_tests::matching_fatal_stream_clears_latest_commands_before_any_capacity_retry ... ok
+test playback::adapter::tests::capacity_tests::runtime_rejects_one_slot_without_mutating_installed_or_starting_work ... ok
+test playback::adapter::tests::capacity_tests::repeated_queue_full_requires_another_capacity_event_and_keeps_both_intents ... ok
+test playback::adapter::tests::capacity_tests::shutdown_and_release_progress_despite_full_command_queue_and_clear_latest ... ok
+test playback::adapter::tests::confirmed_install_delivers_multiple_distinct_frames_and_preserves_owned_plan ... ok
+test playback::adapter::tests::capacity_tests::external_physical_owner_survives_cancel_receipt_and_wakes_only_on_final_drop ... ok
+test playback::adapter::tests::capacity_tests::paused_seek_flood_keeps_latest_and_capacity_event_delivers_frame_without_input ... ok
+test playback::adapter::tests::delayed_cancel_occupies_install_capacity_until_preparation_really_stops ... ok
+test playback::adapter::tests::lifecycle_tests::absent_shutdown_is_terminal_and_rejects_new_install ... ok
+test playback::adapter::tests::lifecycle_tests::audio_error_is_visible_without_hiding_worker_cleanup_and_repeated_stop_retries ... ok
+test playback::adapter::tests::lifecycle_tests::pending_release_receipt_does_not_block_physical_shutdown ... ok
+test playback::adapter::tests::lifecycle_tests::endless_old_frames_do_not_starve_release_and_shutdown ... ok
+test playback::adapter::tests::lifecycle_tests::play_ack_then_empty_stops_output_and_original_session_without_frame_requests ... ok
+test playback::adapter::tests::lifecycle_tests::release_backpressure_retries_but_disconnect_and_fatal_are_not_shutdown_confirmation ... ok
+test playback::adapter::tests::lifecycle_tests::release_outcomes_preserve_absent_stale_and_failed_without_false_terminal ... ok
+test playback::adapter::tests::lifecycle_tests::replacement_accounts_final_audio_consumption_and_stopped_output_consumes_nothing ... ok
+test playback::adapter::tests::lifecycle_tests::replacement_before_commit_cancels_candidate_and_delayed_authorized_commit_retires ... ok
+test playback::adapter::tests::lifecycle_tests::shutdown_ack_timeout_late_frames_and_leases_do_not_release_owner_early ... ok
+test playback::adapter::tests::lifecycle_tests::shutdown_cannot_be_terminal_while_audio_stop_failed ... ok
+test playback::adapter::tests::new_candidate_in_same_plan_supersedes_old_authorized_intent ... ok
+test playback::adapter::tests::lifecycle_tests::source_eof_does_not_stop_project_and_project_eof_does ... ok
+test playback::adapter::tests::precommit_failure_does_not_replace_current_and_releases_prepared_resources ... ok
+test playback::adapter::tests::replacement_after_authorization_returns_exact_retired_owner_and_keeps_current ... ok
+test playback::adapter::tests::prepare_and_assembly_failures_leave_current_untouched_and_release_candidate ... ok
+test playback::adapter::tests::replacement_during_prepare_retains_delayed_work_and_rejects_old_ready ... ok
+test playback::adapter::tests::lifecycle_tests::successful_new_install_retires_replaced_owner_without_mutating_new_session_or_plan ... ok
+test playback::adapter::tests::stale_ready_and_installed_never_restore_previous_plan ... ok
+test playback::adapter::tests::wrong_receipt_and_fatal_error_preserve_outstanding_ownership ... ok
+test playback::adapter::tests::successful_replacement_preserves_old_executor_until_explicit_owner_handoff ... ok
+test playback::clock::audio::tests::absent_audio_and_epoch_exhaustion_preserve_position ... ok
+test playback::clock::audio::tests::absent_disconnect_failure_and_invalid_reports_are_explicit ... ok
+test playback::clock::audio::tests::extreme_counter_clamps_eof_and_stops_output ... ok
+test playback::clock::audio::tests::input_errors_preserve_other_ports_and_seek_clears_queues ... ok
+test playback::clock::audio::tests::mode_switch_preserves_position_and_never_reuses_epoch ... ok
+test playback::clock::audio::tests::redundant_monotonic_switch_observes_elapsed_and_audio_transport_accounts_final_samples ... ok
+test playback::adapter::tests::core::real_resource_preflight_failure_waits_for_owner_cancel_and_never_promotes ... ok
+test playback::adapter::tests::core::real_worker_cancellation_drops_detached_app_resources_without_promotion ... ok
+test playback::clock::audio::tests::silence_monitor_off_and_long_underrun_resume ... ok
+test playback::adapter::tests::core::real_staged_worker_requires_both_resource_ready_and_explicit_authorization ... ok
+test playback::clock::tests::deadlines_describe_presentation_without_mutating_seek_or_transport ... ok
+test playback::clock::tests::empty_range_and_invalid_commands_are_explicit_and_atomic ... ok
+test playback::clock::tests::huge_elapsed_and_maximum_project_duration_reach_eof_without_overflow ... ok
+test playback::clock::tests::redundant_buffering_completion_observes_current_position_and_eof ... ok
+test playback::clock::tests::seek_after_eof_is_independent_of_prior_polling ... ok
+test playback::clock::tests::source_errors_and_regression_preserve_transport ... ok
+test playback::clock::audio::tests::repeated_poll_preserves_fractional_frames_and_pause_cancels_resume ... ok
+test playback::clock::audio::tests::seek_epoch_rejects_stale_reports_and_reanchors_position ... ok
+test playback::clock::tests::system_source_provides_non_decreasing_monotonic_samples ... ok
+test playback::adapter::tests::core::real_lifecycle_releases_playing_installed_owner_and_joins_worker_once ... ok
+test playback::clock::tests::transport_seek_buffering_and_eof_work_through_owner ... ok
+test playback::clock::audio::tests::two_ports_queued_frames_do_not_move_common_clock ... ok
+test playback::clock::tests::polling_and_repeated_play_do_not_lose_fractional_ticks ... ok
+test playback::clock::tests::two_source_consumers_follow_one_snapshot_without_changing_clock ... ok
+test playback::plan::tests::active::boundaries_gaps_negative_time_and_project_end_reach_empty_consumer_set ... ok
+test playback::plan::tests::active::full_active_instances_reach_consumer_in_compositor_order_without_media_dedup ... ok
+test playback::plan::tests::active::hidden_and_muted_filters_are_branch_specific_and_keep_full_plan ... ok
+test playback::plan::tests::active::overlapping_audio_instances_reach_consumer_in_track_order_with_independent_trim_speed_and_volume ... ok
+test playback::plan::tests::active::unavailable_elements_reach_consumer_and_cannot_become_success_by_simulation ... ok
+test playback::plan::tests::capabilities::audio_only_full_plan_reaches_capability_provider_and_preserves_missing_path_error ... ok
+test playback::plan::tests::empty_and_audio_only_plans_preserve_absent_metadata_and_gaps ... ok
+test playback::plan::tests::refused_edit_keeps_consumer_snapshot_and_document_unchanged ... ok
+test playback::plan::tests::mixed_plan_reaches_consumer_with_all_values_and_order ... ok
+test playback::plan::tests::relink_changes_content_identity_without_mutating_installed_source ... ok
+test playback::plan::tests::transitions_reach_consumer_in_insertion_order_including_audio_boundaries ... ok
+test playback::protocol::identity::tests::exhaustion_preserves_identity_instead_of_wrapping ... ok
+test playback::protocol::tests::admission_capacity_absent_disconnect_fatal_and_noop_stay_distinct ... ok
+test playback::protocol::tests::attaching_wake_hook_reports_already_published_work ... ok
+test playback::plan::tests::document_edit_and_selection_do_not_change_installed_snapshot_or_history ... ok
+test playback::plan::tests::capabilities::queries_and_reports_ignore_selection_viewport_and_do_not_change_document ... ok
+test playback::protocol::tests::delayed_reordered_duplicate_frames_are_returned_without_second_presentation ... ok
+test playback::protocol::tests::lifecycle_and_capacity_events_work_without_a_media_instance ... ok
+test playback::protocol::tests::play_ack_keeps_one_session_stream_open_for_multiple_presented_frames ... ok
+test playback::protocol::tests::rejected_payload_is_released_once_by_original_owner_and_eof_keeps_shown_payload ... ok
+test playback::protocol::tests::reordered_eof_does_not_hide_late_command_ack_or_seek_refusal ... ok
+test playback::protocol::tests::scheduled_plus_ready_events_share_one_bound_and_preserve_overflow_payload ... ok
+test playback::protocol::tests::shutdown_can_be_requested_without_installed_media_or_pending_transport ... ok
+test playback::protocol::tests::snapshots_have_independent_order_and_do_not_confirm_seek_or_close_stream ... ok
+test playback::protocol::tests::unknown_pts_refusal_and_terminal_have_separate_meanings ... ok
+test playback::protocol::tests::wrong_document_plan_session_instance_and_seek_cannot_replace_surface ... ok
+test playback::scheduler::tests::audio_close_failure_keeps_cleanup_obligation_until_recovery ... ok
+test playback::scheduler::tests::audio_epoch_change_recreates_ports_and_instances_without_rewinding_master ... ok
+test playback::scheduler::tests::adjacent_split_is_exclusive_and_reentry_issues_new_worker_identity ... ok
+test playback::scheduler::tests::clock_error_preserves_instances_and_cleanup_can_drain_without_clock ... ok
+test playback::scheduler::tests::empty_and_factory_failure_are_explicit_and_do_not_change_document_or_clock ... ok
+test playback::scheduler::tests::creative_contributions_keep_full_plan_and_report_unsupported_execution ... ok
+test playback::scheduler::tests::invalid_budget_does_not_start_factories_or_change_shared_clock ... ok
+test playback::protocol::tests::real_donor_transport_receipt_is_correlated_and_drained_once ... ok
+test playback::scheduler::tests::boundaries_retire_late_frames_and_shared_budget_waits_for_cleanup ... ok
+test playback::scheduler::tests::disconnected_clock_notification_is_visible_and_not_retried_as_full ... ok
+test playback::protocol::tests::real_donor_seek_receipt_preserves_terminal_refusal_and_instance_check ... ok
+test playback::scheduler::tests::failed_audio_factory_closes_only_its_port_and_recovers_from_explicit_capacity_event ... ok
+test playback::scheduler::tests::audio_only_ports_follow_consumed_output_and_underrun_without_local_master ... ok
+test playback::scheduler::tests::one_shot_ready_and_full_authorization_retry_reach_frame_after_capacity_wake ... ok
+test playback::scheduler::tests::global_budget_waiting_contribution_is_preserved_and_activates_after_retirement ... ok
+test playback::scheduler::tests::retire_all_and_absent_notifications_preserve_master_and_cleanup_without_requests ... ok
+test playback::scheduler::tests::same_media_instances_render_distinct_trim_speed_from_common_clock_without_tick_seek ... ok
+test playback::scheduler::tests::streaming::absent_resource_empty_plan_and_unknown_return_preserve_payload ... ok
+test playback::scheduler::tests::clock_notifications_are_bounded_and_full_waits_for_explicit_capacity ... ok
+test playback::scheduler::tests::retiring_leases_keep_global_slot_until_original_owner_is_drained ... ok
+test playback::scheduler::tests::streaming::bounded_poll_turn_keeps_work_and_payload_accounting_limited ... ok
+test playback::scheduler::tests::streaming::factory_failure_removes_waiting_seek_without_touching_document ... ok
+test playback::scheduler::tests::source_eof_does_not_stop_other_instance_or_project_clock ... ok
+test playback::scheduler::tests::streaming::expired_coverage_is_dropped_at_half_open_end_then_current_frame_renders ... ok
+test playback::scheduler::tests::streaming::disconnect_ends_seek_and_release_error_is_visible_without_second_return ... ok
+test playback::scheduler::tests::streaming::faults::audio_only_source_receives_exact_seek_without_video_presentation ... ok
+test playback::scheduler::tests::streaming::faults::clear_does_not_reuse_seek_key_or_allow_old_target_on_new_surface ... ok
+test playback::scheduler::tests::streaming::faults::pause_during_failed_audio_reset_overrides_auto_resume ... ok
+test playback::scheduler::tests::streaming::faults::clock_fault_does_not_prevent_retained_frame_release_and_physical_shutdown ... ok
+test playback::scheduler::tests::streaming::faults::due_deadline_of_second_source_dominates_first_sources_future_delay ... ok
+test playback::scheduler::tests::streaming::fractional_paused_seek_preserves_actual_pts_trim_speed_and_project_position ... ok
+test playback::scheduler::tests::streaming::faults::successful_seek_ack_still_waits_for_frame_and_failed_ack_ends_wait ... ok
+test playback::scheduler::tests::streaming::future_frame_waits_for_clock_deadline_and_later_future_does_not_starve_it ... ok
+test playback::scheduler::tests::streaming::faults::terminal_failure_of_full_seek_retry_clears_pending_target ... ok
+test playback::scheduler::tests::streaming::invalid_seek_does_not_modify_last_frame_or_shared_position ... ok
+test playback::scheduler::tests::streaming::seek_refusal_is_terminal_but_stale_refusal_does_not_cancel_new_seek ... ok
+test playback::seek::tests::absent_resource_and_each_terminal_refusal_clear_only_matching_pending_request ... ok
+test playback::seek::tests::audio_ack_cannot_complete_video_seek_or_change_an_absent_pending ... ok
+test playback::seek::tests::exact_coverage_end_and_clip_end_are_exclusive ... ok
+test playback::scheduler::tests::streaming::several_distinct_frames_after_play_ack_reach_same_session_consumer ... ok
+test playback::seek::tests::fractional_seek_between_frames_delivers_actual_frame_and_truthful_shown_time ... ok
+test playback::seek::tests::generation_errors_preserve_existing_pending_and_return_payload_ownership ... ok
+test playback::scheduler::tests::streaming::unknown_pts_does_not_complete_seek_and_no_frame_is_distinct_from_pending ... ok
+test playback::seek::tests::mapping_preserves_model_rounding_signed_preroll_and_checked_extremes ... ok
+test playback::scheduler::tests::streaming::gap_retains_last_but_reentry_requires_new_session_frames ... ok
+test playback::scheduler::tests::streaming::last_frame_survives_project_eof_then_clear_returns_to_retiring_owner_once ... ok
+test playback::seek::tests::negative_pts_crossing_target_is_truthful_but_projection_failure_is_terminal ... ok
+test playback::seek::tests::signed_engine_units_invalid_bases_and_overflow_are_observable ... ok
+test playback::scheduler::tests::streaming::paused_seek_full_blocks_old_surface_update_and_latest_target_retries ... ok
+test playback::seek::tests::stale_unknown_and_uncovered_frames_cannot_change_surface_or_complete_new_seek ... ok
+test playback::source_clock::tests::bridge_follows_consumed_audio_and_freezes_through_underrun ... ok
+test playback::source_clock::tests::projections_clamp_at_eof_without_ending_transport_or_rounding_early ... ok
+test playback::scheduler::tests::streaming::faults::committed_audio_seek_survives_epoch_and_transport_reset_failures_to_consumer ... ok
+test playback::source_clock::tests::bridge_reports_negative_overflow_and_lock_failure_without_changing_transport ... ok
+test playback::source_clock::tests::two_engine_sessions_follow_shared_clock_without_position_commands ... ok
+test playback::scheduler::tests::streaming::slow_producer_survives_many_ui_turns_without_per_tick_seek ... ok
+test playback::scheduler::tests::streaming::two_sources_freeze_on_audio_underrun_and_resume_without_wall_time_jump ... ok
+
+test result: ok. 152 passed; 0 failed; 0 ignored; 0 measured; 619 filtered out; finished in 0.00s
+

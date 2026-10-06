@@ -147,3 +147,7 @@ S14 done. Fixed-plan ProjectScheduler in src/playback/scheduler/{mod,orchestrati
 
 
 S14 final self-review: audio epoch change (including audio-clock seek) retires prior instances and recreates ports/workers after cleanup, because start_epoch destroys previous ports and no safe rebind contract exists. Master target preserved; shared physical budget includes old retiring owners. Added epoch regression test; final18new tests, playback127/native editor744pass2ignored. Final logs and source hashes in S14/validation.json.
+
+
+## S15 — continuous streaming/deadlines (2026-10-06)
+S15 выполнен. Реализован `StreamingPlayback` в src/playback/streaming и transport/return границы scheduler; документация и актуальные owners/API/invariants/tests — `mem:playback-streaming`, docs/engine-preparation/streaming-deadlines.md, user/prep/sessions/S15.md. Common clock -> continuous stream -> recording consumer: late/future selection, paused fractional seek, Full latest retry, truthful PTS/origin, audio freeze/reset recovery, audio-only control seek и original-owner release/clock-fault cleanup. 24new functional +1 gate; playback152/native editor769pass2ignored, check/build/fmt/diff green, unchanged goldens. UI остаётся legacy до S16, GPU/decode/device/mixer/compositor не заявлены. Следующий этап S16; автоматически не начинался. Исторические S15-pending handoff notes выше описывают состояние до реализации.

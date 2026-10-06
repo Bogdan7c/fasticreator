@@ -32,6 +32,7 @@ use std::{
     time::{Duration, Instant},
 };
 mod fake;
+mod streaming;
 use fake::*;
 
 fn secs(at: f64) -> Time {

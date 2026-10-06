@@ -13,4 +13,5 @@ pub mod protocol;
 pub mod scheduler;
 pub mod seek;
 pub mod source_clock;
+pub mod streaming;
 pub mod time;

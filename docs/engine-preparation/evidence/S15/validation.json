@@ -1,0 +1,71 @@
+{
+  "stage": "S15",
+  "date": "2026-10-06",
+  "base_head": "b7397cf1dc388b75b76bbbc1984866153ff75884",
+  "toolchain": "1.99.0",
+  "gates": [
+    {
+      "command": "cargo test -p fasticut playback:: --locked",
+      "exit_code": 0,
+      "passed": 152,
+      "failed": 0,
+      "ignored": 0,
+      "log": "playback.log"
+    },
+    {
+      "command": "cargo test -p fasticut --all-targets --locked",
+      "exit_code": 0,
+      "passed": 769,
+      "failed": 0,
+      "ignored": 2,
+      "log": "native-editor-tests.log",
+      "environment": "native graphics (sandbox escalation)"
+    },
+    {
+      "command": "cargo check --workspace --all-targets --locked",
+      "exit_code": 0,
+      "log": "workspace-check.log"
+    },
+    {
+      "command": "cargo build -p fasticut --locked",
+      "exit_code": 0,
+      "log": "package-build.log"
+    },
+    {
+      "command": "cargo fmt --all --check",
+      "exit_code": 0
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0
+    }
+  ],
+  "new_functional_streaming_tests": 24,
+  "new_seek_boundary_tests": 1,
+  "serena_production_diagnostics": "clean: streaming/mod.rs, selection.rs, scheduler/transport.rs, mod.rs, orchestration.rs, adapter/mod.rs, lifecycle/mod.rs, seek.rs",
+  "goldens_changed": false,
+  "existing_warning": "AtomicU64::fetch_update deprecation in src/model/media/content.rs unchanged",
+  "source_sha256": {
+    "src/playback/streaming/mod.rs": "94164b10da1cd88de89c7081350768c594a217b458d7a97c3bfe09a75cbab08d",
+    "src/playback/streaming/selection.rs": "d538b685822c94cedd7e635875d5e7b1ebcd2150d1ee1734ced2ca29feec2750",
+    "src/playback/scheduler/transport.rs": "981bbeb6d6d5f32f9964f28310b564cd718d5797e4c7e870995bc8baf1ff74a8",
+    "src/playback/scheduler/mod.rs": "a9cdf96e432100487ae5c7ea1a65375fce461461e8d7efe24ed7cd1fe5d51ccf",
+    "src/playback/scheduler/orchestration.rs": "d6e25d5bf7a48636b4910a5825a13a23764b991f5550234e33df91f5d406264b",
+    "src/playback/adapter/mod.rs": "0294c1960e188d6d920673abd4596d22c0572724c6b7a9f832c1fd71e9a31ecc",
+    "src/playback/adapter/lifecycle/mod.rs": "4272d39e0ce053c34dcc16c0fafe6fce51edfa54efec0ccce49078924347f5e3",
+    "src/playback/seek.rs": "2422f9ea1ddd40bf587308bef40c6606e8b55e4ad057e969a748df922342da09",
+    "src/playback/seek/tests.rs": "cf8aa217c71d7f1915d88950dd1a3c79688498217215d171ad462b6b2c202cf1",
+    "src/playback/scheduler/tests/streaming.rs": "1489dc8f76e58e25b544c1c94edf6d425b9a315916a3181a82af185aa2fd11ee",
+    "src/playback/scheduler/tests/streaming/faults.rs": "1902195c381aceeeccd1103bdf6e3fdc48f05be0f4a4fb34b6aed9d0042ba870",
+    "src/playback/scheduler/tests/fake.rs": "1c7f92641e7d2c114efb62df71e02a2b2ee13cc3b4f351d99223dfa27064e614",
+    "src/playback/scheduler/tests.rs": "998da2e9b1cc93065d63bab1660dd4fb96633aaad0f60ce0a14b0f3c6eff3922",
+    "src/playback/mod.rs": "6fd2ddd716eebfb71f9b45f07e3fe398e399c229b6d05383859ce398a3b07a9e"
+  },
+  "limitations": [
+    "Recording consumer routing is not actual GPU rendering/submit/zero-copy proof",
+    "No real opener/decode/device factories, PCM mixer, compositor or creative execution",
+    "Legacy UI route unchanged until S16; fixed-plan replacement coordinator S17",
+    "Source-only retirement requires project owner to stop common clock/output, then retain root and poll until drained",
+    "Full workspace test/build not repeated for unchanged imported engine/graphics; next mandatory full gate S17"
+  ]
+}

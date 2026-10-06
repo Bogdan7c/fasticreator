@@ -552,6 +552,24 @@ impl<F: SourceFactory> PlaybackAdapter<F> {
             .as_mut()
             .map_or(SubmitOutcome::Absent, |source| source.try_submit(command))
     }
+    /// Возврат только установленному исходному owner; отсутствие сохраняет payload.
+    pub(super) fn return_frame(
+        &mut self,
+        identity: SourceIdentity,
+        frame: <F::Executor as PlaybackExecutor>::Frame,
+    ) -> lifecycle::FrameReturn<<F::Executor as PlaybackExecutor>::Frame>
+    where
+        F::Executor: lifecycle::RetirementOwner,
+    {
+        match self
+            .current
+            .as_mut()
+            .filter(|owner| owner.identity() == identity)
+        {
+            Some(owner) => lifecycle::FrameReturn::Returned(owner.discard_frame(frame)),
+            None => lifecycle::FrameReturn::UnknownOwner(frame),
+        }
+    }
     pub fn try_next_source_event(
         &mut self,
     ) -> SourcePoll<<F::Executor as PlaybackExecutor>::Frame> {
