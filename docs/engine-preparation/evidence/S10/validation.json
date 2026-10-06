@@ -1,0 +1,56 @@
+{
+  "session": "S10",
+  "date": "2026-10-06",
+  "base_head": "75017eb90753a79f75452cc758f783d09ef74364",
+  "toolchain": "1.99.0",
+  "scope": "continuous adapter/host contracts and controllable fake; copied engine unchanged",
+  "checks": [
+    {
+      "command": "cargo test -p fasticut playback:: --locked",
+      "exit_code": 0,
+      "passed": 60,
+      "failed": 0,
+      "ignored": 0,
+      "s10_new_tests": 15,
+      "log": "playback.log"
+    },
+    {
+      "command": "cargo test -p fasticut --all-targets --locked",
+      "environment": "native graphics via approved sandbox escalation",
+      "exit_code": 0,
+      "passed": 677,
+      "failed": 0,
+      "ignored": 2,
+      "log": "editor-native.log"
+    },
+    {
+      "command": "cargo check --workspace --all-targets --locked",
+      "exit_code": 0,
+      "log": "workspace-check.log"
+    },
+    {
+      "command": "cargo build -p fasticut --locked",
+      "exit_code": 0,
+      "log": "build.log"
+    },
+    {
+      "command": "cargo fmt --all --check",
+      "exit_code": 0
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0
+    }
+  ],
+  "warning": "Existing AtomicU64::fetch_update deprecation in src/model/media/content.rs; unchanged",
+  "self_review": "fixed seek refusal vs stream termination, media-free shutdown, lost hook wake, reordered EOF before Ack; bounded read-only agent review completed",
+  "raster_goldens_changed": false,
+  "donor_changed": false,
+  "gpu_rendering_verified": false,
+  "limits": [
+    "Recording frame delivery, not GPU rendering",
+    "Real factories/staged install/host implementation begin S11",
+    "Actual retiring/work capacity begins S13",
+    "Legacy UI transport unchanged"
+  ]
+}

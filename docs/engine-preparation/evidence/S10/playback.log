@@ -1,0 +1,82 @@
+   Compiling fasticut v0.1.0 (/home/bogdan/projects/fasticut)
+warning: use of deprecated method `std::sync::atomic::Atomic::<u64>::fetch_update`: renamed to `try_update` for consistency
+   --> src/model/media/content.rs:101:14
+    |
+101 |             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+    |              ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+101 -             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+101 +             .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+    |
+
+warning: `fasticut` (bin "fasticut" test) generated 1 warning (run `cargo fix --bin "fasticut" -p fasticut --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.68s
+     Running unittests src/main.rs (target/debug/deps/fasticut-6109a3f657e5edc9)
+
+running 60 tests
+test playback::clock::audio::tests::absent_audio_and_epoch_exhaustion_preserve_position ... ok
+test playback::clock::audio::tests::extreme_counter_clamps_eof_and_stops_output ... ok
+test playback::clock::audio::tests::absent_disconnect_failure_and_invalid_reports_are_explicit ... ok
+test playback::clock::audio::tests::redundant_monotonic_switch_observes_elapsed_and_audio_transport_accounts_final_samples ... ok
+test playback::clock::audio::tests::mode_switch_preserves_position_and_never_reuses_epoch ... ok
+test playback::clock::audio::tests::seek_epoch_rejects_stale_reports_and_reanchors_position ... ok
+test playback::clock::audio::tests::repeated_poll_preserves_fractional_frames_and_pause_cancels_resume ... ok
+test playback::clock::audio::tests::silence_monitor_off_and_long_underrun_resume ... ok
+test playback::clock::audio::tests::input_errors_preserve_other_ports_and_seek_clears_queues ... ok
+test playback::clock::tests::deadlines_describe_presentation_without_mutating_seek_or_transport ... ok
+test playback::clock::audio::tests::two_ports_queued_frames_do_not_move_common_clock ... ok
+test playback::clock::tests::empty_range_and_invalid_commands_are_explicit_and_atomic ... ok
+test playback::clock::tests::huge_elapsed_and_maximum_project_duration_reach_eof_without_overflow ... ok
+test playback::clock::tests::redundant_buffering_completion_observes_current_position_and_eof ... ok
+test playback::clock::tests::seek_after_eof_is_independent_of_prior_polling ... ok
+test playback::clock::tests::source_errors_and_regression_preserve_transport ... ok
+test playback::clock::tests::system_source_provides_non_decreasing_monotonic_samples ... ok
+test playback::clock::tests::polling_and_repeated_play_do_not_lose_fractional_ticks ... ok
+test playback::clock::tests::transport_seek_buffering_and_eof_work_through_owner ... ok
+test playback::clock::tests::two_source_consumers_follow_one_snapshot_without_changing_clock ... ok
+test playback::plan::tests::active::boundaries_gaps_negative_time_and_project_end_reach_empty_consumer_set ... ok
+test playback::plan::tests::active::full_active_instances_reach_consumer_in_compositor_order_without_media_dedup ... ok
+test playback::plan::tests::active::hidden_and_muted_filters_are_branch_specific_and_keep_full_plan ... ok
+test playback::plan::tests::active::overlapping_audio_instances_reach_consumer_in_track_order_with_independent_trim_speed_and_volume ... ok
+test playback::plan::tests::capabilities::audio_only_full_plan_reaches_capability_provider_and_preserves_missing_path_error ... ok
+test playback::plan::tests::active::unavailable_elements_reach_consumer_and_cannot_become_success_by_simulation ... ok
+test playback::plan::tests::empty_and_audio_only_plans_preserve_absent_metadata_and_gaps ... ok
+test playback::plan::tests::refused_edit_keeps_consumer_snapshot_and_document_unchanged ... ok
+test playback::plan::tests::mixed_plan_reaches_consumer_with_all_values_and_order ... ok
+test playback::plan::tests::relink_changes_content_identity_without_mutating_installed_source ... ok
+test playback::plan::tests::transitions_reach_consumer_in_insertion_order_including_audio_boundaries ... ok
+test playback::protocol::identity::tests::exhaustion_preserves_identity_instead_of_wrapping ... ok
+test playback::protocol::tests::attaching_wake_hook_reports_already_published_work ... ok
+test playback::protocol::tests::admission_capacity_absent_disconnect_fatal_and_noop_stay_distinct ... ok
+test playback::protocol::tests::delayed_reordered_duplicate_frames_are_returned_without_second_presentation ... ok
+test playback::protocol::tests::lifecycle_and_capacity_events_work_without_a_media_instance ... ok
+test playback::plan::tests::capabilities::queries_and_reports_ignore_selection_viewport_and_do_not_change_document ... ok
+test playback::protocol::tests::play_ack_keeps_one_session_stream_open_for_multiple_presented_frames ... ok
+test playback::plan::tests::document_edit_and_selection_do_not_change_installed_snapshot_or_history ... ok
+test playback::protocol::tests::rejected_payload_is_released_once_by_original_owner_and_eof_keeps_shown_payload ... ok
+test playback::protocol::tests::reordered_eof_does_not_hide_late_command_ack_or_seek_refusal ... ok
+test playback::protocol::tests::scheduled_plus_ready_events_share_one_bound_and_preserve_overflow_payload ... ok
+test playback::protocol::tests::shutdown_can_be_requested_without_installed_media_or_pending_transport ... ok
+test playback::protocol::tests::snapshots_have_independent_order_and_do_not_confirm_seek_or_close_stream ... ok
+test playback::protocol::tests::unknown_pts_refusal_and_terminal_have_separate_meanings ... ok
+test playback::seek::tests::absent_resource_and_each_terminal_refusal_clear_only_matching_pending_request ... ok
+test playback::protocol::tests::wrong_document_plan_session_instance_and_seek_cannot_replace_surface ... ok
+test playback::seek::tests::exact_coverage_end_and_clip_end_are_exclusive ... ok
+test playback::seek::tests::fractional_seek_between_frames_delivers_actual_frame_and_truthful_shown_time ... ok
+test playback::seek::tests::mapping_preserves_model_rounding_signed_preroll_and_checked_extremes ... ok
+test playback::seek::tests::generation_errors_preserve_existing_pending_and_return_payload_ownership ... ok
+test playback::seek::tests::negative_pts_crossing_target_is_truthful_but_projection_failure_is_terminal ... ok
+test playback::seek::tests::signed_engine_units_invalid_bases_and_overflow_are_observable ... ok
+test playback::seek::tests::stale_unknown_and_uncovered_frames_cannot_change_surface_or_complete_new_seek ... ok
+test playback::source_clock::tests::bridge_follows_consumed_audio_and_freezes_through_underrun ... ok
+test playback::source_clock::tests::projections_clamp_at_eof_without_ending_transport_or_rounding_early ... ok
+test playback::source_clock::tests::bridge_reports_negative_overflow_and_lock_failure_without_changing_transport ... ok
+test playback::source_clock::tests::two_engine_sessions_follow_shared_clock_without_position_commands ... ok
+test playback::protocol::tests::real_donor_transport_receipt_is_correlated_and_drained_once ... ok
+test playback::protocol::tests::real_donor_seek_receipt_preserves_terminal_refusal_and_instance_check ... ok
+
+test result: ok. 60 passed; 0 failed; 0 ignored; 0 measured; 619 filtered out; finished in 0.00s
+

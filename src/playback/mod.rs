@@ -8,6 +8,7 @@ pub mod audio;
 pub mod capabilities;
 pub mod clock;
 pub mod plan;
+pub mod protocol;
 pub mod seek;
 pub mod source_clock;
 pub mod time;

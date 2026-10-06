@@ -1,0 +1,16 @@
+   Compiling fasticut v0.1.0 (/home/bogdan/projects/fasticut)
+warning: use of deprecated method `std::sync::atomic::Atomic::<u64>::fetch_update`: renamed to `try_update` for consistency
+   --> src/model/media/content.rs:101:14
+    |
+101 |             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+    |              ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+101 -             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+101 +             .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+    |
+
+warning: `fasticut` (bin "fasticut") generated 1 warning (run `cargo fix --bin "fasticut" -p fasticut` to apply 1 suggestion)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.65s

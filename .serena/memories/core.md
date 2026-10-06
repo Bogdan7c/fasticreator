@@ -107,7 +107,7 @@ See `mem:document-model`, `mem:editor-history`, `mem:editor-actions`, `mem:media
 
 
 ## Подготовка движка (2026-10-05)
-S01 baseline/карта переноса завершён, production не менялся. Текущий progress: user/prep/STATUS.md; карта docs/engine-preparation/import-manifest.md; workflow/решения/evidence в `mem:engine-preparation`. S02–S03 и S03-fix/S03-fix-backend done; S04 owned PlaybackPlan done; S05 done; S06–S07 done; S09 done; S10–S30 pending (см. STATUS и mem:playback-plan). Исторический playback audit не означает реализацию утверждённой подготовки.
+S01 baseline/карта переноса завершён, production не менялся. Текущий progress: user/prep/STATUS.md; карта docs/engine-preparation/import-manifest.md; workflow/решения/evidence в `mem:engine-preparation`. S02–S03 и S03-fix/S03-fix-backend done; S04 owned PlaybackPlan done; S05 done; S06–S07 done; S09–S10 done; S11–S30 pending (см. STATUS и mem:playback-plan). Исторический playback audit не означает реализацию утверждённой подготовки.
 
 
 ## Самостоятельный engine workspace — S03 (2026-10-05)
@@ -124,3 +124,7 @@ S06 done. Общие ProjectTime/SourceTime/ClipTimeMapping находятся �
 
 ## S09 — external clock (2026-10-06)
 Done. Neutral ExternalPresentationClock/mode in copied player-core, SourceClockBridge uses shared ProjectClock+canonical ClipTimeMapping. Selected position/projection/deadline/decode-ahead/wake; no competing standalone audio/monotonic master in editor mode. Dedicated bounded clock notification wakes worker without seek; external local rate rejected, EOF keeps source position, frozen/fatal clocks do not spin. API/invariants/tests/limitations in `mem:playback-external-clock`, docs/engine-preparation/external-clock.md, user/prep/sessions/S09.md. Native workspace default2748pass/23ignored and all-features2779pass/26ignored; checks/build/fmt/backend feature gates green. Engine703pass, new focused7+bridge4; unchanged raster goldens. Local divergence evidence S09/adaptation.json separate from immutable S02 provenance. No PCM routing/real factories/GPU render proof/UI migration; S10 not begun.
+
+
+## S10 — continuous protocol (2026-10-06)
+Done. src/playback/protocol owns typed commands/admission/events/snapshots/continuous frame correlation and controllable fake. Document identity/revision, plan generation, worker session, clip/media instance, S06 seek epoch distinct. Donor exact transport/seek receipts reused nonblocking and one-shot. Play ack/request refusal independent from frame EOF; stale/duplicate/unknown PTS rejected with payload returned. Worker lifecycle/capacity/shutdown contracts work without installed media. API/invariants/tests/limits in `mem:playback-protocol`, docs/engine-preparation/continuous-protocol.md, user/prep/sessions/S10.md. Playback60pass (15new); native editor677pass/2ignored; workspace check/package build/fmt/diff green, goldens unchanged. Recording delivery is not GPU rendering. Copied engine/MediaService/UI/clock unchanged; host staged install S11 next, not begun.
