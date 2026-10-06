@@ -1,0 +1,59 @@
+{
+  "session": "S12",
+  "date": "2026-10-06",
+  "base_head": "7c1cba8c16012d0e7ccdf106f56110caa0aa3015",
+  "toolchain": "1.99.0",
+  "scope": "request-independent installed lifecycle, replacement/Empty Stop, retained retirement, donor exact release and physical worker join; copied engine unchanged",
+  "checks": [
+    {
+      "command": "cargo test -p fasticut playback:: --locked",
+      "exit_code": 0,
+      "passed": 97,
+      "failed": 0,
+      "ignored": 0,
+      "s12_new_tests": 14,
+      "log": "playback.log"
+    },
+    {
+      "command": "cargo test -p fasticut --all-targets --locked",
+      "environment": "native graphics via approved sandbox escalation",
+      "exit_code": 0,
+      "passed": 714,
+      "failed": 0,
+      "ignored": 2,
+      "log": "editor-native.log"
+    },
+    {
+      "command": "cargo check --workspace --all-targets --locked",
+      "exit_code": 0,
+      "log": "workspace-check.log"
+    },
+    {
+      "command": "cargo build -p fasticut --locked",
+      "exit_code": 0,
+      "log": "build.log"
+    },
+    {
+      "command": "cargo fmt --all --check",
+      "exit_code": 0
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0
+    }
+  ],
+  "self_review": "Self-review + read-only review corrected event/install starvation, pending-release shutdown dependency, false terminal after failed Stop, and direct adapter/executor internals access. Intent boundaries and functional tests added.",
+  "diagnostics": "Final Serena adapter/mod.rs and lifecycle/core.rs clean. lifecycle/mod.rs retains a stale E0583 unresolved core module diagnostic despite core.rs existing and compiler check/test/build passing; not reported as clean.",
+  "warning": "Existing fetch_update deprecation unchanged",
+  "raster_goldens_changed": false,
+  "copied_engine_changed": false,
+  "gpu_rendering_verified": false,
+  "actual_worker_lifecycle_verified": true,
+  "limits": [
+    "Actual worker fixture uses controlled empty demux; no real video decode or PCM/device/mixer proof",
+    "RetirementOwner must preserve original lease-release owner across reset/join until outstanding leases zero; S12 contract, S22 ledger later",
+    "Physical capacity accounting S13 pending",
+    "Legacy UI/new shell/wake unchanged; New/Open UI wiring S16-S17 and unified wake S27 pending",
+    "Full workspace test/build not repeated; unchanged engine/graphics S09 evidence separate"
+  ]
+}

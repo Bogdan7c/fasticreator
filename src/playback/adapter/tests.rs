@@ -22,6 +22,7 @@ use std::{
 mod fake;
 use fake::*;
 mod core;
+mod lifecycle_tests;
 
 #[derive(Default)]
 struct Wake(AtomicUsize);

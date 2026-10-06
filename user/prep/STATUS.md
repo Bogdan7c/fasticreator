@@ -1,7 +1,7 @@
 # Статус подготовки движка
 
 Обновлено 2026-10-06. Выполнены S01–S03 в границах переноса/самостоятельной сборки; runtime ещё не подключён.
-S03-fix и согласованный S03-fix-backend выполнены; все focused gates проходят. S04–S07 выполнены: owned plan, active instances/capabilities, typed time mapping/seek acceptance и отдельные общие часы без аудио; S08 выполнен: общий fake audio output, input ports, consumed sample clock и buffering. S09 выполнен: neutral external clock boundary в core, source bridge и worker wake без seek. S10 выполнен: continuous protocol/identities, nonblocking executor/receipts, controllable fake и recording delivery. S11 выполнен: staged-install host, injected preparation/resource assembly, production receipts и confirmed install до recording consumer.
+S03-fix и согласованный S03-fix-backend выполнены; все focused gates проходят. S04–S07 выполнены: owned plan, active instances/capabilities, typed time mapping/seek acceptance и отдельные общие часы без аудио; S08 выполнен: общий fake audio output, input ports, consumed sample clock и buffering. S09 выполнен: neutral external clock boundary в core, source bridge и worker wake без seek. S10 выполнен: continuous protocol/identities, nonblocking executor/receipts, controllable fake и recording delivery. S11 выполнен: staged-install host, injected preparation/resource assembly, production receipts и confirmed install до recording consumer. S12 выполнен: lifecycle без pending requests, Empty Stop, retained retirement и production exact release/physical join.
 
 | Этап | Статус | Зависимости | Handoff |
 | --- | --- | --- | --- |
@@ -18,7 +18,7 @@ S03-fix и согласованный S03-fix-backend выполнены; все
 | S09 | done | S08 | [S09](sessions/S09.md) |
 | S10 | done | S09 | [S10](sessions/S10.md) |
 | S11 | done | S10 | [S11](sessions/S11.md) |
-| S12 | pending | S11 | — |
+| S12 | done | S11 | [S12](sessions/S12.md) |
 | S13 | pending | S12 | — |
 | S14 | pending | S13 | — |
 | S15 | pending | S14 | — |
@@ -65,4 +65,6 @@ S03-fix и согласованный S03-fix-backend выполнены; все
 
 - S10: [continuous protocol](../../docs/engine-preparation/continuous-protocol.md), [handoff](sessions/S10.md), [evidence](../../docs/engine-preparation/evidence/S10/validation.json). Playback60 pass (15 новых S10); native editor677 pass/2 ignored; workspace check, package build, fmt/diff pass. Ack Play не закрывает stream; stale/duplicate/unknown PTS и EOF→late ack проверены. Real donor receipts переиспользованы; MediaService/UI/clock/engine не менялись. Recording delivery не означает GPU render. S11 выполнен отдельно ниже.
 
-- S11: [staged install](../../docs/engine-preparation/staged-install.md), [handoff](sessions/S11.md), [evidence](../../docs/engine-preparation/evidence/S11/validation.json). Playback83 pass (23 новых S11), native editor700 pass/2 ignored; workspace check/package build/fmt/diff pass. Explicit authorization и matching Installed, failure/cancellation/replacement/receipt races проверены. Prepared candidates освобождаются; replaced/retired installed owners передаются для lifecycle S12. Real factories/GPU render/actual-work capacity не заявлены. S12 не начат.
+- S11: [staged install](../../docs/engine-preparation/staged-install.md), [handoff](sessions/S11.md), [evidence](../../docs/engine-preparation/evidence/S11/validation.json). Playback83 pass (23 новых S11), native editor700 pass/2 ignored; workspace check/package build/fmt/diff pass. Explicit authorization и matching Installed, failure/cancellation/replacement/receipt races проверены. Prepared candidates освобождаются; replaced/retired installed owners передаются для lifecycle S12. Real factories/GPU render/actual-work capacity не заявлены. S12 выполнен отдельно ниже.
+
+- S12: [lifecycle contract](../../docs/engine-preparation/lifecycle.md), [handoff](sessions/S12.md), [evidence](../../docs/engine-preparation/evidence/S12/validation.json). Playback97 pass (14 новых S12), native editor714 pass/2 ignored; workspace check/package build/fmt/diff pass. Empty replacement после Play ack останавливает output/clock/session; retained owners, delayed shutdown/leases/late frames и source/project EOF проверены. Настоящий worker exact release и physical join доказаны; GPU ledger/rendering и UI integration не заявлены. S13 не начат.

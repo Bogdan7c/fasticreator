@@ -16,6 +16,13 @@ pub(super) struct Controls {
     pub delay_cancel: bool,
     pub events: VecDeque<PollEvent<u8>>,
     pub commands: Vec<CommandEnvelope>,
+    pub releases: Vec<player_core::InstalledMediaRelease>,
+    pub release_polls: VecDeque<super::super::lifecycle::ReleasePoll>,
+    pub shutdown_ready: bool,
+    pub shutdown_requests: usize,
+    pub leases: usize,
+    pub discarded: Vec<u8>,
+    pub playing: bool,
 }
 pub(super) enum PreparationAction {
     Pending,
@@ -53,6 +60,17 @@ impl PlaybackExecutor for Executor {
     type Frame = u8;
     fn set_wake_hook(&mut self, _: WakeHook) {}
     fn try_submit(&mut self, command: CommandEnvelope) -> SubmitOutcome {
+        if matches!(
+            command.command,
+            PlaybackCommand::Transport {
+                action: player_core::ExactMediaTransportAction::SetPlaybackIntent {
+                    intent: PlaybackIntent::StartPlaying
+                },
+                ..
+            }
+        ) {
+            self.shared.borrow_mut().playing = true;
+        }
         self.shared.borrow_mut().commands.push(command);
         SubmitOutcome::Accepted
     }
@@ -62,6 +80,50 @@ impl PlaybackExecutor for Executor {
             .events
             .pop_front()
             .unwrap_or(PollEvent::Idle)
+    }
+}
+impl super::super::lifecycle::RetirementOwner for Executor {
+    fn poll_release(
+        &mut self,
+        release: player_core::InstalledMediaRelease,
+    ) -> super::super::lifecycle::ReleasePoll {
+        use super::super::lifecycle::ReleasePoll;
+        let mut controls = self.shared.borrow_mut();
+        controls.releases.push(release);
+        let outcome = controls
+            .release_polls
+            .pop_front()
+            .unwrap_or(ReleasePoll::Outcome(
+                player_core::InstalledMediaReleaseOutcome::Applied {
+                    media_instance_id: release.media_instance_id,
+                },
+            ));
+        if matches!(
+            outcome,
+            ReleasePoll::Outcome(player_core::InstalledMediaReleaseOutcome::Applied { .. })
+        ) {
+            controls.playing = false;
+        }
+        outcome
+    }
+    fn poll_shutdown(&mut self) -> player_core::PlayerWorkerShutdownOutcome {
+        let mut controls = self.shared.borrow_mut();
+        controls.shutdown_requests = 1;
+        let request =
+            player_core::PlayerWorkerShutdownRequestOutcome::CommandAndCancellationAccepted;
+        if controls.shutdown_ready {
+            controls.playing = false;
+            player_core::PlayerWorkerShutdownOutcome::Completed { request }
+        } else {
+            player_core::PlayerWorkerShutdownOutcome::TimedOut { request }
+        }
+    }
+    fn outstanding_leases(&self) -> usize {
+        self.shared.borrow().leases
+    }
+    fn discard_frame(&mut self, frame: u8) -> Result<(), player_core::PlayerError> {
+        self.shared.borrow_mut().discarded.push(frame);
+        Ok(())
     }
 }
 impl SourceFactory for Factory {

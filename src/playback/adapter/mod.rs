@@ -2,6 +2,7 @@
 //! Clock, документ и presentation не принадлежат этому модулю.
 mod contracts;
 pub mod core_install;
+pub mod lifecycle;
 pub use contracts::*;
 
 use crate::model::ids::ClipId;
@@ -42,10 +43,15 @@ pub enum ControlResult {
 /// Это ownership handoff, а не обещание завершённого shutdown (S12).
 pub struct InstalledSource<E: PlaybackExecutor> {
     identity: SourceIdentity,
+    install_request: MediaInstallRequestId,
     executor: E,
     receiver: StreamReceiver,
 }
 impl<E: PlaybackExecutor> InstalledSource<E> {
+    /// Strong request исходной установки нужен для exact release у её owner.
+    pub fn install_request(&self) -> MediaInstallRequestId {
+        self.install_request
+    }
     pub fn identity(&self) -> SourceIdentity {
         self.identity
     }
@@ -79,6 +85,28 @@ impl<E: PlaybackExecutor> InstalledSource<E> {
             PollEvent::Disconnected => SourcePoll::Disconnected,
             PollEvent::Fatal(error) => SourcePoll::Fatal(error),
         }
+    }
+}
+impl<E: lifecycle::RetirementOwner> InstalledSource<E> {
+    /// Retirement сохраняет executor, которому принадлежат release и leases.
+    pub(super) fn poll_release(&mut self) -> lifecycle::ReleasePoll {
+        self.executor
+            .poll_release(player_core::InstalledMediaRelease {
+                request_id: self.install_request,
+                media_instance_id: self.identity.media,
+            })
+    }
+    pub(super) fn poll_shutdown(&mut self) -> player_core::PlayerWorkerShutdownOutcome {
+        self.executor.poll_shutdown()
+    }
+    pub(super) fn outstanding_leases(&self) -> usize {
+        self.executor.outstanding_leases()
+    }
+    pub(super) fn discard_frame(
+        &mut self,
+        frame: E::Frame,
+    ) -> Result<(), player_core::PlayerError> {
+        self.executor.discard_frame(frame)
     }
 }
 pub enum SourcePoll<F> {
@@ -151,6 +179,27 @@ pub struct PlaybackAdapter<F: SourceFactory> {
     poll_cursor: usize,
 }
 impl<F: SourceFactory> PlaybackAdapter<F> {
+    pub(super) fn is_selected_plan(&self, plan: PlanIdentity) -> bool {
+        self.desired == Some(plan)
+    }
+    pub(super) fn cancelling_count(&self) -> usize {
+        self.candidates
+            .iter()
+            .filter(|candidate| candidate.cancellation.is_some())
+            .count()
+    }
+    /// Ownership transfer отключает transport routing до physical retirement.
+    pub(super) fn detach_current_for_retirement(&mut self) -> Option<InstalledSource<F::Executor>> {
+        self.current.take()
+    }
+    /// Не освобождает candidate capacity: только terminal drain завершает работу.
+    pub(super) fn cancel_pending_installs(&mut self, cause: MediaInstallCancellationCause) {
+        self.desired_install = None;
+        for candidate in &mut self.candidates {
+            candidate.cancellation.get_or_insert(cause);
+            candidate.stage = InstallStage::Cancelling;
+        }
+    }
     /// Budgets задаёт composition root, счётчик sessions живёт вместе с host.
     pub fn new(factory: F, candidate_capacity: NonZeroUsize, wake: WakeHook) -> Self {
         Self {
@@ -414,6 +463,7 @@ impl<F: SourceFactory> PlaybackAdapter<F> {
                 };
                 let installed = InstalledSource {
                     identity: source,
+                    install_request: key.request,
                     executor: install.into_executor(source),
                     receiver: StreamReceiver::new(StreamIdentity {
                         source,

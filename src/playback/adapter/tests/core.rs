@@ -35,6 +35,116 @@ impl Demuxer for EmptyDemux {
         })
     }
 }
+
+#[test]
+fn real_lifecycle_releases_playing_installed_owner_and_joins_worker_once() {
+    use super::super::lifecycle::{CoreWorkerLifecycle, ReleasePoll};
+    use player_core::{
+        ExactMediaTransportAction, ExactMediaTransportOutcome, ExactMediaTransportRequest,
+        InstalledMediaRelease, InstalledMediaReleaseOutcome, PlayerWorkerSendError,
+        PlayerWorkerShutdownOutcome,
+    };
+    let worker = PlayerWorker::spawn(PlayerWorkerConfig::default()).unwrap();
+    let sender = worker.command_sender();
+    let factory = CoreFactory {
+        sender: sender.clone(),
+        commits: Rc::new(Cell::new(0)),
+        drops: Rc::new(Cell::new(0)),
+        readiness: Rc::new(Cell::new(ResourceReadiness::Ready)),
+        fail_resources: Rc::new(Cell::new(false)),
+    };
+    let mut host = PlaybackAdapter::new(factory, NonZeroUsize::MIN, Arc::new(Wake::default()));
+    let plan = plan(&mut IdentitySequence::default());
+    host.replace_plan(plan);
+    let (snapshot, clip) = snapshot();
+    let key = host.prepare_source(plan, snapshot, clip).unwrap();
+    wait_for(
+        || host.try_next_install(),
+        |event| {
+            matches!(
+                event,
+                HostEvent::Progress {
+                    stage: InstallStage::ReadyToCommit,
+                    ..
+                }
+            )
+        },
+    );
+    assert_eq!(host.authorize_install(key), ControlResult::Accepted);
+    let source = match wait_for(
+        || host.try_next_install(),
+        |event| matches!(event, HostEvent::Installed { .. }),
+    ) {
+        HostEvent::Installed { source, .. } => source,
+        _ => unreachable!(),
+    };
+    let play = ExactMediaTransportRequest {
+        media_instance_id: source.media,
+        action: ExactMediaTransportAction::SetPlaybackIntent {
+            intent: PlaybackIntent::StartPlaying,
+        },
+    };
+    let receipt = sender.exact_media_transport(play).unwrap();
+    assert!(
+        matches!(receipt.wait_for_outcome().unwrap(), ExactMediaTransportOutcome::Applied { media_instance_id } if media_instance_id == source.media)
+    );
+    let mut lifecycle = CoreWorkerLifecycle::new(worker);
+    let release = InstalledMediaRelease {
+        request_id: key.request,
+        media_instance_id: source.media,
+    };
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let released = loop {
+        let outcome = lifecycle.poll_release(release);
+        if outcome != ReleasePoll::Pending {
+            break outcome;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    };
+    assert_eq!(
+        released,
+        ReleasePoll::Outcome(InstalledMediaReleaseOutcome::Applied {
+            media_instance_id: source.media
+        })
+    );
+    assert_eq!(lifecycle.poll_release(release), released); // receipt consumed once
+    let other = InstalledMediaRelease {
+        request_id: MediaInstallRequestId::new_unique(),
+        ..release
+    };
+    assert!(matches!(
+        lifecycle.poll_release(other),
+        ReleasePoll::IdentityMismatch { .. }
+    ));
+    // Проверяем фактическое отсутствие installed owner, а не только release receipt.
+    let receipt = sender.exact_media_transport(play).unwrap();
+    assert!(matches!(
+        receipt.wait_for_outcome().unwrap(),
+        ExactMediaTransportOutcome::StaleInstance {
+            current_media_instance_id: None,
+            ..
+        }
+    ));
+    loop {
+        match lifecycle.poll_shutdown() {
+            PlayerWorkerShutdownOutcome::Completed { .. }
+            | PlayerWorkerShutdownOutcome::AlreadyCompleted => break,
+            PlayerWorkerShutdownOutcome::TimedOut { .. } => {}
+            unexpected => panic!("unexpected physical shutdown: {unexpected:?}"),
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert_eq!(
+        lifecycle.poll_shutdown(),
+        PlayerWorkerShutdownOutcome::AlreadyCompleted
+    );
+    assert!(matches!(
+        sender.exact_media_transport(play),
+        Err(PlayerWorkerSendError::Disconnected)
+    ));
+}
 struct NoVideoPort;
 impl DetachedVideoBackendResourcePort for NoVideoPort {
     type RequestId = MediaInstallRequestId;
