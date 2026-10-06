@@ -38,9 +38,10 @@ impl PlayerWorker {
         let join_handle = thread::Builder::new()
             .name("player-worker".into())
             .spawn(move || {
-                let mut session = PlayerSession::with_audio_factories(
+                let mut session = PlayerSession::with_audio_factories_and_presentation_clock(
                     audio_decoder_factory,
                     audio_output_factory,
+                    config.presentation_clock.clone(),
                 )
                 .with_audio_tempo_processor_factory(audio_tempo_processor_factory)
                 .with_playback_intent_control(Arc::clone(&playback_intent_control))

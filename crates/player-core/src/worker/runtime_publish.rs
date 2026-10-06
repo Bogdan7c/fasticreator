@@ -251,7 +251,7 @@ impl PlayerWorkerRuntime {
     }
 
     /// Публикует tick telemetry без блокировки worker-а.
-    fn publish_tick_result(&self, tick_result: PlayerTickResult) {
+    pub(super) fn publish_tick_result(&self, tick_result: PlayerTickResult) {
         self.publish_worker_event(PlayerWorkerEvent::Tick(tick_result));
     }
 

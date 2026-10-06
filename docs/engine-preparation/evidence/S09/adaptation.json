@@ -1,0 +1,244 @@
+{
+  "schema_version": 1,
+  "source_commit": "a6d0c0d2d876c7916e6346c79fd7be9684d45b67",
+  "starting_head": "0b6daa57e6aa4ccaa331202d4e7775f98c2e0b54",
+  "baseline_provenance_path": "docs/engine-preparation/evidence/S02-pristine-provenance.json",
+  "baseline_provenance_sha256": "ab3dd2e21b4e37c9989d684b176efa9c9cf07bb4c8cbfb5ad4538eec3ff296ae",
+  "description": "S09 neutral external presentation clock in copied player-core; donor and immutable S02 provenance unchanged. Editor bridge documented separately.",
+  "files": [
+    {
+      "path": "crates/player-core/src/command.rs",
+      "stage": "S09",
+      "kind": "production-external-clock",
+      "before_sha256": "98dd45d7eb9356264dd3ff791a611b9ebb44cff3349e6d9b85d5bc9aae2ca9ae",
+      "after_sha256": "ce7f4ed17bdf5a2779f8acbf310323357469377102eb470e8611f6d241a37e46",
+      "pristine_sha256": "98dd45d7eb9356264dd3ff791a611b9ebb44cff3349e6d9b85d5bc9aae2ca9ae",
+      "size_bytes": 18859
+    },
+    {
+      "path": "crates/player-core/src/error.rs",
+      "stage": "S09",
+      "kind": "production-external-clock",
+      "before_sha256": "ebf04dc1795b1c19ac8f7f81e30c235c26c04f1435ce5c2c10fb0b2257d5f692",
+      "after_sha256": "c743bfc70c1f398c9995b611976b9ec9e60079305edaed79b69be93487b809fd",
+      "pristine_sha256": "ebf04dc1795b1c19ac8f7f81e30c235c26c04f1435ce5c2c10fb0b2257d5f692",
+      "size_bytes": 3838
+    },
+    {
+      "path": "crates/player-core/src/lib.rs",
+      "stage": "S09",
+      "kind": "production-external-clock",
+      "before_sha256": "a8192e3e1bb9eb4c303aef284b7ebbeaf7fd4f66da2d1184e74cc51d69666ec3",
+      "after_sha256": "b72a5810e4419b8dbdc7fb902c4bae6365312f54f58c3ce7bd58623a21f6f007",
+      "pristine_sha256": "a8192e3e1bb9eb4c303aef284b7ebbeaf7fd4f66da2d1184e74cc51d69666ec3",
+      "size_bytes": 8367
+    },
+    {
+      "path": "crates/player-core/src/presentation_clock.rs",
+      "stage": "S09",
+      "kind": "production-external-clock",
+      "before_sha256": null,
+      "after_sha256": "cbb32ac6dc01f59f32736e9542220e79d4cf0ac94db6b48a5206649e31c3141c",
+      "pristine_sha256": null,
+      "size_bytes": 3204
+    },
+    {
+      "path": "crates/player-core/src/session.rs",
+      "stage": "S09",
+      "kind": "production-external-clock",
+      "before_sha256": "233eda0c94eb5f155892ec6ddf984b52c308731d08a7ce9f9b7766f361def3f4",
+      "after_sha256": "68e8ac94cf161ef07f86937d798cc0706e2292867446bba819a277a0207b573e",
+      "pristine_sha256": "233eda0c94eb5f155892ec6ddf984b52c308731d08a7ce9f9b7766f361def3f4",
+      "size_bytes": 32654
+    },
+    {
+      "path": "crates/player-core/src/session/audio_runtime.rs",
+      "stage": "S09",
+      "kind": "production-external-clock",
+      "before_sha256": "90a44654a0381b26fd42196475e9c741c4e9a212eb5673217aec096bb4d03c57",
+      "after_sha256": "182236831101fab56c73f2f6e5f55b990b28536b6528c95e1ee696dafdc216ab",
+      "pristine_sha256": "90a44654a0381b26fd42196475e9c741c4e9a212eb5673217aec096bb4d03c57",
+      "size_bytes": 29545
+    },
+    {
+      "path": "crates/player-core/src/session/eof_drain.rs",
+      "stage": "S09",
+      "kind": "production-external-clock",
+      "before_sha256": "79025a74b4003eadd14d635572413ab12fc6ce3700efd8524480cf2b5a700a8d",
+      "after_sha256": "0c6a131f8ed778a64b477ec007921493de664cadedf0489b9ea3a82aaf950aba",
+      "pristine_sha256": "79025a74b4003eadd14d635572413ab12fc6ce3700efd8524480cf2b5a700a8d",
+      "size_bytes": 19868
+    },
+    {
+      "path": "crates/player-core/src/session/external_clock.rs",
+      "stage": "S09",
+      "kind": "production-external-clock",
+      "before_sha256": null,
+      "after_sha256": "3712ea3068e6d202a8bd17627e327c53154418d7f19ed1496273ecd860ccf3f9",
+      "pristine_sha256": null,
+      "size_bytes": 3922
+    },
+    {
+      "path": "crates/player-core/src/session/playback_rate.rs",
+      "stage": "S09",
+      "kind": "production-external-clock",
+      "before_sha256": "e3a4cde6d3c9271c4e49f9c4ec5bb8b54e64f3cf5dced19feebd85eefbf61183",
+      "after_sha256": "c4252771cbd27bbbb622ae3612eb9e337b08c0eb7bddf24ad587e677df1c251e",
+      "pristine_sha256": "e3a4cde6d3c9271c4e49f9c4ec5bb8b54e64f3cf5dced19feebd85eefbf61183",
+      "size_bytes": 9037
+    },
+    {
+      "path": "crates/player-core/src/session/position_clock.rs",
+      "stage": "S09",
+      "kind": "production-external-clock",
+      "before_sha256": "66a566688dfd0a3f86fd090eed004cca9bda6e120bbebf3d69ea2f672ea7b367",
+      "after_sha256": "f5aa71ec1a801b5b59cb3a7a3f110f269591b9eee1cc0b6ebcd146121f2dde62",
+      "pristine_sha256": "66a566688dfd0a3f86fd090eed004cca9bda6e120bbebf3d69ea2f672ea7b367",
+      "size_bytes": 14467
+    },
+    {
+      "path": "crates/player-core/src/session/runtime_control.rs",
+      "stage": "S09",
+      "kind": "production-external-clock",
+      "before_sha256": "fd684e27d23e783a907e40d971242b15d9bd2315d783f73e99555546f911651b",
+      "after_sha256": "728426d720ae3ea9af7549d7f05a487d97bf9143010db0fb495dda91c018014e",
+      "pristine_sha256": "fd684e27d23e783a907e40d971242b15d9bd2315d783f73e99555546f911651b",
+      "size_bytes": 18236
+    },
+    {
+      "path": "crates/player-core/src/session/tests/external_clock.rs",
+      "stage": "S09",
+      "kind": "test",
+      "before_sha256": null,
+      "after_sha256": "d19c1854dd0dd8194f1e495d44a88cc1fb1dc86664d887a508d90cea68e08c73",
+      "pristine_sha256": null,
+      "size_bytes": 13209
+    },
+    {
+      "path": "crates/player-core/src/session/tests/mod.rs",
+      "stage": "S09",
+      "kind": "test",
+      "before_sha256": "c67fc3a3489e0be314d80412c02e4683e30ddf5f55af8d46d04b549c398e54da",
+      "after_sha256": "a93c30ab5e97fd9f6553eb88a0e4b9ef61c589c68b9e9a8a3d008bf0fd853470",
+      "pristine_sha256": "c67fc3a3489e0be314d80412c02e4683e30ddf5f55af8d46d04b549c398e54da",
+      "size_bytes": 2708
+    },
+    {
+      "path": "crates/player-core/src/session/tests/test_support.rs",
+      "stage": "S09",
+      "kind": "test",
+      "before_sha256": "40732b62f5f279dc98f376760cf807656b9056dac60a1554a33b4dc10c55ad70",
+      "after_sha256": "5241ff08357c7efaf04c558144e54c9cce8c5fe9e27d7df14281be7db1972ea5",
+      "pristine_sha256": "40732b62f5f279dc98f376760cf807656b9056dac60a1554a33b4dc10c55ad70",
+      "size_bytes": 83244
+    },
+    {
+      "path": "crates/player-core/src/session/tick/mod.rs",
+      "stage": "S09",
+      "kind": "production-external-clock",
+      "before_sha256": "2c4f231bca07d55a55f486ca844afbcc89df3c69f75f2d182171a38115c89c95",
+      "after_sha256": "71288a3a91564ce1a972add55cb517d1f7f9947731b41f67987e084045d24e1f",
+      "pristine_sha256": "2c4f231bca07d55a55f486ca844afbcc89df3c69f75f2d182171a38115c89c95",
+      "size_bytes": 7780
+    },
+    {
+      "path": "crates/player-core/src/session/tick/presentation_scheduler.rs",
+      "stage": "S09",
+      "kind": "production-external-clock",
+      "before_sha256": "c5b674615d26a3926c953ccec322b6ad6cb217e867bd27b2bd0f8e032cd2f54b",
+      "after_sha256": "e19c8ddf9bb836734c642c01c27fed57110e5b064e2f0cccc7445f6a14baaf8b",
+      "pristine_sha256": "c5b674615d26a3926c953ccec322b6ad6cb217e867bd27b2bd0f8e032cd2f54b",
+      "size_bytes": 27838
+    },
+    {
+      "path": "crates/player-core/src/session/tick/presentation_scheduler/timing.rs",
+      "stage": "S09",
+      "kind": "production-external-clock",
+      "before_sha256": "0ca224c38f0fdd2286c282571694db6223cad1fbd179247cc565bd20c6a4d564",
+      "after_sha256": "60b1e4cd581992fcbf5f7b27f651bada33a4fcee29f7fbceba8a4caad95f4ec6",
+      "pristine_sha256": "0ca224c38f0fdd2286c282571694db6223cad1fbd179247cc565bd20c6a4d564",
+      "size_bytes": 19883
+    },
+    {
+      "path": "crates/player-core/src/session/tick/video_decoder_io.rs",
+      "stage": "S09",
+      "kind": "production-external-clock",
+      "before_sha256": "06094a487d4653b9443416cc8aa931be725e1a8e9409e42abfcd77350feb74ec",
+      "after_sha256": "4ecf77bfd6e5c3d7d0e278e2ee398a227c2e1601829ecb76660522effdcdad4c",
+      "pristine_sha256": "06094a487d4653b9443416cc8aa931be725e1a8e9409e42abfcd77350feb74ec",
+      "size_bytes": 32176
+    },
+    {
+      "path": "crates/player-core/src/session/tick/wakeup.rs",
+      "stage": "S09",
+      "kind": "production-external-clock",
+      "before_sha256": "e61bd3a6223f700955564e3de15f1b1332b6e1c8eb8894f6c4df4dcc394f9e2b",
+      "after_sha256": "7a1b124061048343417ef7f55dec377b4399127c930551227f2926f145821dca",
+      "pristine_sha256": "e61bd3a6223f700955564e3de15f1b1332b6e1c8eb8894f6c4df4dcc394f9e2b",
+      "size_bytes": 24868
+    },
+    {
+      "path": "crates/player-core/src/worker.rs",
+      "stage": "S09",
+      "kind": "production-external-clock",
+      "before_sha256": "335e2fe4e6fa66cca260118560132b0c54148314d89ed97f9132cf97743e37a2",
+      "after_sha256": "6929e25aef0c00373584271b5b0d6403b399599be149c8404f5669f4528787f1",
+      "pristine_sha256": "335e2fe4e6fa66cca260118560132b0c54148314d89ed97f9132cf97743e37a2",
+      "size_bytes": 35476
+    },
+    {
+      "path": "crates/player-core/src/worker/handle.rs",
+      "stage": "S09",
+      "kind": "production-external-clock",
+      "before_sha256": "58239d9a38b32815648a498322308f434c042b35d42b6919104ac787f3a81021",
+      "after_sha256": "3162dcf1e483939eef33894732f0e59459dd84aed65b11169384529cdb16d331",
+      "pristine_sha256": "58239d9a38b32815648a498322308f434c042b35d42b6919104ac787f3a81021",
+      "size_bytes": 14984
+    },
+    {
+      "path": "crates/player-core/src/worker/runtime_commands.rs",
+      "stage": "S09",
+      "kind": "production-external-clock",
+      "before_sha256": "2ebf32a013e95c053b44d9cfa35098b68d3dd322d275c077d66471a6bc524089",
+      "after_sha256": "a80b65176f50c274a2318e012acce65d680070d5dff1ffa78b5a7df998acd00e",
+      "pristine_sha256": "2ebf32a013e95c053b44d9cfa35098b68d3dd322d275c077d66471a6bc524089",
+      "size_bytes": 20409
+    },
+    {
+      "path": "crates/player-core/src/worker/runtime_publish.rs",
+      "stage": "S09",
+      "kind": "production-external-clock",
+      "before_sha256": "a5ba5b986d73870635f3d1afbd0315d2468f3070d0f1fd5b75fc8e7302d23b25",
+      "after_sha256": "69b933304669e98c34d2f1dd4f6e5ff7be260511740ecf7b0c56c6f824dc6ea7",
+      "pristine_sha256": "a5ba5b986d73870635f3d1afbd0315d2468f3070d0f1fd5b75fc8e7302d23b25",
+      "size_bytes": 20280
+    },
+    {
+      "path": "crates/player-core/src/worker/sender.rs",
+      "stage": "S09",
+      "kind": "production-external-clock",
+      "before_sha256": "84f2b86e3e83b5b81d56e476ea304f711fc2520777974067d3fdcd60cb1143ff",
+      "after_sha256": "6ca6be7ee10c692dae1a29dc649f4bfb27575d064e35213826959a3be504c546",
+      "pristine_sha256": "84f2b86e3e83b5b81d56e476ea304f711fc2520777974067d3fdcd60cb1143ff",
+      "size_bytes": 14345
+    },
+    {
+      "path": "crates/player-core/src/worker/tests.rs",
+      "stage": "S09",
+      "kind": "test",
+      "before_sha256": "217da267d81bd4953ee818b4f1e03fa6a2683ade8a42c4e0d1ad3c2079bd73ca",
+      "after_sha256": "12e297a1b9c1fb80c0d8de57fbd464c8a569e07670da7dcfa5225aa34811764e",
+      "pristine_sha256": "217da267d81bd4953ee818b4f1e03fa6a2683ade8a42c4e0d1ad3c2079bd73ca",
+      "size_bytes": 19069
+    },
+    {
+      "path": "crates/player-core/src/worker/tests/external_clock.rs",
+      "stage": "S09",
+      "kind": "test",
+      "before_sha256": null,
+      "after_sha256": "4dc4a2da74886d3c82e5e6cdb08bac1e32d9bcdd6c439911ecfb01851cb18534",
+      "pristine_sha256": null,
+      "size_bytes": 3202
+    }
+  ]
+}

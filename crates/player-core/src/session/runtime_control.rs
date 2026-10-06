@@ -98,7 +98,11 @@ impl PlayerSession {
         }
 
         let publishes_audio_resume = self.pipeline.audio_output_needs_play_request();
-        if let Some(play_result) = self.pipeline.play_audio_output() {
+        if let Some(play_result) = if self.uses_external_presentation_clock() {
+            None
+        } else {
+            self.pipeline.play_audio_output()
+        } {
             if let Err(error) = play_result {
                 let player_error = PlayerError::new(
                     PlayerErrorKind::RuntimeError,

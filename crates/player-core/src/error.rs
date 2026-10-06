@@ -64,6 +64,9 @@ pub enum PlayerErrorKind {
     /// Runtime-ошибка, которую старый app layer пока хранит только строкой.
     RuntimeError,
 
+    /// Внешние часы отсутствуют или отказали; standalone fallback запрещён.
+    PresentationClockUnavailable,
+
     /// Некорректная команда для текущего состояния session.
     InvalidCommand,
 }

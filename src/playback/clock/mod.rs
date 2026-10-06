@@ -188,6 +188,28 @@ impl<T: MonotonicTime> ProjectClock<T> {
         )))
     }
 
+    /// Read-only прогноз для presentation; transport/EOF не меняются от будущего времени.
+    /// Audio consumption не предсказывается, даже при Playing.
+    pub fn position_after_wall_delay(
+        &mut self,
+        delay: Duration,
+    ) -> Result<ProjectTime, ClockError> {
+        let now = self.observe_time()?;
+        self.advance(now);
+        if self.audio.is_some() || self.snapshot.state != ClockState::Playing {
+            return Ok(self.snapshot.position);
+        }
+        // Clamp до преобразования в i64; Duration::MAX не требует float/saturation.
+        let elapsed = (now - self.anchor_time).as_nanos() + delay.as_nanos();
+        let ticks = elapsed * TICKS_PER_SECOND as u128 / 1_000_000_000;
+        let remaining = (self.duration.ticks() - self.anchor_position.time().ticks()) as u128;
+        Ok(ProjectTime::new(if ticks >= remaining {
+            self.duration
+        } else {
+            Time::from_ticks(self.anchor_position.time().ticks() + ticks as i64)
+        }))
+    }
+
     fn transition(&mut self, state: ClockState) -> Result<ClockSnapshot, ClockError> {
         let now = self.observe_time()?;
         self.advance(now);

@@ -17,6 +17,11 @@ impl PlayerSession {
         &mut self,
         playback_rate: PlaybackRate,
     ) -> PlayerCommandOutcome {
+        if self.uses_external_presentation_clock() && self.snapshot.playback_rate != playback_rate {
+            return PlayerCommandOutcome::Rejected(
+                PlayerCommandReject::PlaybackRateOwnedByExternalClock,
+            );
+        }
         if self.snapshot.playback_rate == playback_rate {
             if self.pipeline.has_selected_audio_track()
                 && (!self.pipeline.has_audio_output() || !self.pipeline.has_audio_clock())

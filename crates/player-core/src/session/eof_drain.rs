@@ -206,17 +206,26 @@ impl PlayerSession {
             return false;
         }
 
-        let end_position = self
-            .snapshot
-            .duration
-            .unwrap_or_else(|| self.presentation_clock_position_at(now));
+        // EOF одного source не передвигает общие часы и не подменяет source-time
+        // относительной длительностью standalone timeline.
+        let end_position = if self.uses_external_presentation_clock() {
+            self.presentation_clock_position_at(now)
+        } else {
+            self.snapshot
+                .duration
+                .unwrap_or_else(|| self.presentation_clock_position_at(now))
+        };
         debug!(
             end_position_ms = end_position.as_secs_f64() * 1000.0,
             previous_position_ms = self.snapshot.current_position.as_secs_f64() * 1000.0,
             audio_eof_drain_state = ?self.pipeline.audio_eof_drain_state(),
             "EOF drain finished; entering Ended"
         );
-        self.update_current_position(end_position);
+        if self.uses_external_presentation_clock() {
+            self.publish_clock_sample(end_position);
+        } else {
+            self.update_current_position(end_position);
+        }
         self.set_playback_state(PlaybackState::Ended);
         true
     }

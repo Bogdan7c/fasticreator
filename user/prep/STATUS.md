@@ -1,7 +1,7 @@
 # Статус подготовки движка
 
 Обновлено 2026-10-06. Выполнены S01–S03 в границах переноса/самостоятельной сборки; runtime ещё не подключён.
-S03-fix и согласованный S03-fix-backend выполнены; все focused gates проходят. S04–S07 выполнены: owned plan, active instances/capabilities, typed time mapping/seek acceptance и отдельные общие часы без аудио; S08 выполнен: общий fake audio output, input ports, consumed sample clock и buffering.
+S03-fix и согласованный S03-fix-backend выполнены; все focused gates проходят. S04–S07 выполнены: owned plan, active instances/capabilities, typed time mapping/seek acceptance и отдельные общие часы без аудио; S08 выполнен: общий fake audio output, input ports, consumed sample clock и buffering. S09 выполнен: neutral external clock boundary в core, source bridge и worker wake без seek.
 
 | Этап | Статус | Зависимости | Handoff |
 | --- | --- | --- | --- |
@@ -15,7 +15,7 @@ S03-fix и согласованный S03-fix-backend выполнены; все
 | S06 | done | S05 | [S06](sessions/S06.md) |
 | S07 | done | S06 | [S07](sessions/S07.md) |
 | S08 | done | S07 | [S08](sessions/S08.md) |
-| S09 | pending | S08 | — |
+| S09 | done | S08 | [S09](sessions/S09.md) |
 | S10 | pending | S09 | — |
 | S11 | pending | S10 | — |
 | S12 | pending | S11 | — |
@@ -60,3 +60,5 @@ S03-fix и согласованный S03-fix-backend выполнены; все
 - [S07 evidence](../../docs/engine-preparation/evidence/S07/validation.json): playback31 pass, native editor648 pass/2 ignored, check/build/fmt/diff pass. [Project clock](../../docs/engine-preparation/project-clock.md): monotonic transport/buffering/deadlines, cadence-independent EOF и два source mappings. Legacy UI остаётся на PlayerState до S16; audio/worker integration не заявлена.
 
 - S08: [audio contract](../../docs/engine-preparation/audio-output.md), [handoff](sessions/S08.md), [evidence](../../docs/engine-preparation/evidence/S08/validation.json). Общий consumption/epochs/ports/buffering проверен fake; device/mixer/PCM и UI integration не заявлены.
+
+- S09: [external clock contract](../../docs/engine-preparation/external-clock.md), [handoff](sessions/S09.md), [evidence](../../docs/engine-preparation/evidence/S09/validation.json), [local engine divergence](../../docs/engine-preparation/evidence/S09/adaptation.json). Native workspace default2748 pass/23 ignored; all-features2779 pass/26 ignored; check/build/fmt и FFmpeg feature gates pass. Два управляемых worker цикла доставляют несколько кадров в render lease observer без seek/flush; настоящий worker будится clock notification. GPU rendering/PCM routing/UI migration не заявлены. S10 не начат.

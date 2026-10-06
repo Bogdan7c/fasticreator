@@ -110,6 +110,9 @@ impl SeekAudioGateStatus {
 impl PlayerSession {
     /// Запускает output и публикует generic resume ровно один раз на pause/install transition.
     pub(super) fn play_audio_output_with_resume_event(&mut self) -> Option<anyhow::Result<()>> {
+        if self.uses_external_presentation_clock() {
+            return None;
+        }
         let publishes_resume = self.pipeline.audio_output_needs_play_request();
         let play_result = self.pipeline.play_audio_output();
         if publishes_resume && matches!(play_result, Some(Ok(()))) {
@@ -295,6 +298,12 @@ impl PlayerSession {
         &mut self,
         output_spec: AudioOutputSpec,
     ) -> PlayerResult<()> {
+        if self.uses_external_presentation_clock() {
+            return Err(PlayerError::new(
+                PlayerErrorKind::InvalidCommand,
+                "External clock mode uses the host common audio output",
+            ));
+        }
         let sample_rate = output_spec.sample_rate;
         let channels = output_spec.channels();
         if self.pipeline.has_audio_output() {
@@ -374,6 +383,9 @@ impl PlayerSession {
     pub(crate) fn recreate_active_audio_output(
         &mut self,
     ) -> PlayerResult<PlayerRuntimeAcceptedChange> {
+        if self.uses_external_presentation_clock() {
+            return Ok(PlayerRuntimeAcceptedChange::Unchanged);
+        }
         let Some(output_spec) = self.pipeline.audio_output_input_spec() else {
             return Ok(PlayerRuntimeAcceptedChange::Unchanged);
         };
@@ -513,6 +525,11 @@ impl PlayerSession {
 
     /// Выбирает audio track и откладывает decoder/output init до первого packet-а.
     pub(super) fn init_audio_pipeline(&mut self, tracks: &[TrackInfo]) {
+        // В editor mode общий audio output и source ports принадлежат host.
+        // Local standalone decoder/output не собираются; routing PCM — отдельный этап.
+        if self.uses_external_presentation_clock() {
+            return;
+        }
         let init_spec = match audio_decoder_init_spec_from_tracks(tracks) {
             Ok(Some(init_spec)) => init_spec,
             Ok(None) => {

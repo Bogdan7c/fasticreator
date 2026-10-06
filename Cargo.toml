@@ -24,6 +24,8 @@ toml = "0.9"
 fasticut-ui = { path = "crates/fasticut-ui" }
 # Signed PTS и timebase движка: без нормализации отрицательного времени в ноль.
 media-core.workspace = true
+# Нейтральная external-clock boundary скопированного core.
+player-core = { path = "crates/player-core" }
 
 [dev-dependencies]
 # Версия совпадает с pinned egui; golden raster + AccessKit/RawInput interaction.

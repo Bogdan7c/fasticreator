@@ -1530,6 +1530,7 @@ dependencies = [
  "egui_kittest",
  "fasticut-ui",
  "media-core",
+ "player-core",
  "rfd",
  "serde",
  "serde_json",

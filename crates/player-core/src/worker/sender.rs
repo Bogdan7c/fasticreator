@@ -1,6 +1,12 @@
 use super::*;
 
 impl PlayerCommandSender {
+    /// Пробуждает frozen worker после изменения общих часов.
+    /// QueueFull требует повторить уведомление; disconnect/shutdown остаются отдельными ошибками.
+    pub fn notify_presentation_clock_changed(&self) -> Result<(), PlayerWorkerSendError> {
+        self.try_send_worker_command(WorkerCommand::PresentationClockChanged)
+    }
+
     /// Проверяет общий terminal gate до любой новой owner mutation/admission.
     fn ensure_admission_open(&self) -> Result<(), PlayerWorkerSendError> {
         if self.admission_closed.load(Ordering::Acquire) {

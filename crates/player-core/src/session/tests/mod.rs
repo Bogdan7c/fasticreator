@@ -42,6 +42,7 @@ use render_core::RenderCapabilities;
 use video_core::{HostUploadResourceSnapshot, HostUploadResourceSnapshotStatus};
 use video_frame_contract::{DmaBufImageLayout, VideoFrameContract};
 
+mod external_clock;
 mod test_support;
 mod tracing_capture;
 

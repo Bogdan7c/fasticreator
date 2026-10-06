@@ -66,6 +66,17 @@ impl PlayerWorkerRuntime {
     /// Обрабатывает одну worker command.
     pub(super) fn handle_worker_command(&mut self, command: WorkerCommand) {
         match command {
+            WorkerCommand::PresentationClockChanged => {
+                if self.session.uses_external_presentation_clock() {
+                    let now = Instant::now();
+                    let result = self
+                        .session
+                        .tick(PlayerTickContext::with_config(now, self.config.tick_config));
+                    self.last_tick_at = now;
+                    self.publish_tick_result(result);
+                    self.publish_session_outputs();
+                }
+            }
             WorkerCommand::Player(player_command) => self.handle_player_command(player_command),
             WorkerCommand::LoadPreparedMedia {
                 request_id,

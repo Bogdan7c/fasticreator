@@ -954,6 +954,8 @@ pub(super) fn install_ready_audio_runtime(
 /// Shared fake decoder для seek/tick тестов без production decoder и renderer resources.
 #[derive(Clone)]
 pub(super) struct SharedFakeVideoDecoderThread {
+    /// Optional observer provider: тест может пройти настоящий render-lease handoff.
+    pub(super) present_resource_provider: Option<PresentFrameResourceProviderHandle>,
     /// Очередь decoded frames, которые fake decoder отдаёт через `try_recv_frame`.
     pub(super) decoded_frames: Arc<Mutex<VecDeque<video_core::DecodedFrame>>>,
 
@@ -1038,6 +1040,7 @@ impl SharedFakeVideoDecoderThread {
             sent_packets: Arc::new(Mutex::new(Vec::new())),
             completed_packet_count: Arc::new(Mutex::new(0)),
             decode_on_send_frames: Arc::new(Mutex::new(VecDeque::new())),
+            present_resource_provider: None,
             diagnostic_events: Arc::new(Mutex::new(VecDeque::new())),
             flush_error_message: Arc::new(Mutex::new(None)),
             flush_count: Arc::new(Mutex::new(0)),
@@ -1574,7 +1577,9 @@ impl video_core::VideoDecoderThreadHandle for SharedFakeVideoDecoderThread {
     }
 
     fn resource_provider(&self) -> PresentFrameResourceProviderHandle {
-        panic!("shared fake decoder does not provide renderer resources")
+        self.present_resource_provider
+            .clone()
+            .expect("shared fake decoder observer provider must be configured")
     }
 
     fn decoder_resource_snapshot(&self) -> Option<DecoderResourceSnapshot> {

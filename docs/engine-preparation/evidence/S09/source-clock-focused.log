@@ -1,0 +1,26 @@
+   Compiling fasticut v0.1.0 (/home/bogdan/projects/fasticut)
+warning: use of deprecated method `std::sync::atomic::Atomic::<u64>::fetch_update`: renamed to `try_update` for consistency
+   --> src/model/media/content.rs:101:14
+    |
+101 |             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+    |              ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+101 -             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+101 +             .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+    |
+
+warning: `fasticut` (bin "fasticut" test) generated 1 warning (run `cargo fix --bin "fasticut" -p fasticut --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.07s
+     Running unittests src/main.rs (target/debug/deps/fasticut-6109a3f657e5edc9)
+
+running 4 tests
+test playback::source_clock::tests::bridge_follows_consumed_audio_and_freezes_through_underrun ... ok
+test playback::source_clock::tests::projections_clamp_at_eof_without_ending_transport_or_rounding_early ... ok
+test playback::source_clock::tests::two_engine_sessions_follow_shared_clock_without_position_commands ... ok
+test playback::source_clock::tests::bridge_reports_negative_overflow_and_lock_failure_without_changing_transport ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 660 filtered out; finished in 0.00s
+

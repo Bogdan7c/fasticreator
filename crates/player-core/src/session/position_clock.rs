@@ -35,7 +35,8 @@ impl PlayerSession {
 
     /// Явно перепривязывает только no-audio clock на lifecycle boundary.
     pub(super) fn reanchor_no_audio_clock(&mut self, position: Duration, observed_at: Instant) {
-        if self.snapshot.playback_state == PlaybackState::Playing
+        if !self.uses_external_presentation_clock()
+            && self.snapshot.playback_state == PlaybackState::Playing
             && !self.pipeline.has_audio_clock()
         {
             self.pipeline.start_monotonic_media_clock(
@@ -52,6 +53,9 @@ impl PlayerSession {
     /// Playing/EOF-drain без audio используют внутренний monotonic anchor, а не частоту worker tick-а.
     #[must_use]
     pub(crate) fn presentation_clock_position_at(&self, now: Instant) -> Duration {
+        if self.uses_external_presentation_clock() {
+            return self.external_clock_position(now).source_position;
+        }
         if self.pipeline.has_audio_clock() {
             return self.audio_media_clock_position();
         }
@@ -76,6 +80,9 @@ impl PlayerSession {
         now: Instant,
         wall_delay: Duration,
     ) -> Duration {
+        if self.uses_external_presentation_clock() {
+            return self.external_clock_projection(now, wall_delay);
+        }
         if self.pipeline.has_audio_clock() {
             return self
                 .pipeline
@@ -107,11 +114,20 @@ impl PlayerSession {
         &self,
         now: Instant,
         media_deadline: Duration,
-    ) -> Duration {
+    ) -> Option<Duration> {
+        if self.uses_external_presentation_clock() {
+            return match self.external_clock_deadline(now, media_deadline) {
+                crate::SourcePresentationDeadline::Due => Some(Duration::ZERO),
+                crate::SourcePresentationDeadline::After(delay) => Some(delay),
+                crate::SourcePresentationDeadline::Frozen
+                | crate::SourcePresentationDeadline::OutsideClockRange => None,
+            };
+        }
         if self.pipeline.has_audio_clock() {
-            return self
-                .pipeline
-                .audio_output_delay_until_media_deadline(media_deadline);
+            return Some(
+                self.pipeline
+                    .audio_output_delay_until_media_deadline(media_deadline),
+            );
         }
 
         if self.seek_presentation_clock_override().is_none()
@@ -120,19 +136,23 @@ impl PlayerSession {
                 .pipeline
                 .monotonic_wall_delay_until_media_deadline(now, media_deadline)
         {
-            return wall_delay;
+            return Some(wall_delay);
         }
 
         let current_media_position = self.presentation_clock_position_at(now);
         let media_delta = media_deadline.saturating_sub(current_media_position);
-        self.snapshot
-            .playback_rate
-            .scale_media_delta_to_wall_delay(media_delta)
+        Some(
+            self.snapshot
+                .playback_rate
+                .scale_media_delta_to_wall_delay(media_delta),
+        )
     }
 
     /// Проверяет, может ли no-audio monotonic clock сейчас двигать user-visible position.
     pub(super) fn monotonic_media_clock_drives_position(&self) -> bool {
-        self.snapshot.playback_state == PlaybackState::Playing || self.eof_drain_needs_progress()
+        !self.uses_external_presentation_clock()
+            && (self.snapshot.playback_state == PlaybackState::Playing
+                || self.eof_drain_needs_progress())
     }
 
     /// Синхронизирует snapshot position с monotonic fallback clock без изменения playback state.
@@ -147,7 +167,7 @@ impl PlayerSession {
 
     /// Запускает или перезапускает no-audio media clock от текущей snapshot position.
     pub(super) fn anchor_monotonic_media_clock_if_needed(&mut self, now: Instant) {
-        if self.pipeline.has_audio_clock() {
+        if self.uses_external_presentation_clock() || self.pipeline.has_audio_clock() {
             self.pipeline.clear_monotonic_media_clock();
             return;
         }

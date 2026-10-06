@@ -243,6 +243,9 @@ pub(in crate::session::tick) fn video_present_lead(
     session: &PlayerSession,
     tick_config: &PlayerTickConfig,
 ) -> Duration {
+    if session.uses_external_presentation_clock() {
+        return Duration::ZERO;
+    }
     let lead_frames = finite_non_negative_factor(
         tick_config.video_present_lead_frames,
         PlayerTickConfig::default().video_present_lead_frames,
@@ -305,7 +308,7 @@ pub(in crate::session::tick) fn front_frame_scheduler_delay(
     now: Instant,
 ) -> Option<Duration> {
     let front_frame = session.pipeline.front_queued_video_frame()?;
-    let wall_delay_until_pts = session.wall_delay_until_media_deadline(now, front_frame.pts);
+    let wall_delay_until_pts = session.wall_delay_until_media_deadline(now, front_frame.pts)?;
 
     Some(wall_delay_until_pts.saturating_sub(video_present_lead(session, tick_config)))
 }
@@ -315,6 +318,10 @@ pub(in crate::session::tick) fn video_present_window(
     session: &PlayerSession,
     tick_config: &PlayerTickConfig,
 ) -> Duration {
+    // External owner задаёт точную цель: frozen clock не разрешает ранний показ.
+    if session.uses_external_presentation_clock() {
+        return Duration::ZERO;
+    }
     let window_frames = finite_non_negative_factor(
         tick_config.video_present_window_frames,
         PlayerTickConfig::default().video_present_window_frames,

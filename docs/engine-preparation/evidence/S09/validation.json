@@ -1,0 +1,125 @@
+{
+  "stage": "S09",
+  "environment": "native (sandbox escalation for unchanged raster goldens)",
+  "date": "2026-10-06",
+  "checks": [
+    {
+      "name": "workspace-default-test",
+      "command": "cargo +1.99.0 test --workspace --all-targets --locked",
+      "exit_code": 0,
+      "seconds": 18.35,
+      "log": "docs/engine-preparation/evidence/S09/workspace-default-test.log",
+      "tests": {
+        "passed": 2748,
+        "failed": 0,
+        "ignored": 23
+      }
+    },
+    {
+      "name": "workspace-default-check",
+      "command": "cargo +1.99.0 check --workspace --all-targets --locked",
+      "exit_code": 0,
+      "seconds": 1.81,
+      "log": "docs/engine-preparation/evidence/S09/workspace-default-check.log"
+    },
+    {
+      "name": "workspace-default-build",
+      "command": "cargo +1.99.0 build --workspace --locked",
+      "exit_code": 0,
+      "seconds": 2.66,
+      "log": "docs/engine-preparation/evidence/S09/workspace-default-build.log"
+    },
+    {
+      "name": "workspace-all-features-test",
+      "command": "cargo +1.99.0 test --workspace --all-targets --all-features --locked",
+      "exit_code": 0,
+      "seconds": 15.12,
+      "log": "docs/engine-preparation/evidence/S09/workspace-all-features-test.log",
+      "tests": {
+        "passed": 2779,
+        "failed": 0,
+        "ignored": 26
+      }
+    },
+    {
+      "name": "workspace-all-features-check",
+      "command": "cargo +1.99.0 check --workspace --all-targets --all-features --locked",
+      "exit_code": 0,
+      "seconds": 0.18,
+      "log": "docs/engine-preparation/evidence/S09/workspace-all-features-check.log"
+    },
+    {
+      "name": "workspace-all-features-build",
+      "command": "cargo +1.99.0 build --workspace --all-features --locked",
+      "exit_code": 0,
+      "seconds": 0.17,
+      "log": "docs/engine-preparation/evidence/S09/workspace-all-features-build.log"
+    },
+    {
+      "name": "video-ffmpeg-no-default-test",
+      "command": "cargo +1.99.0 test -p video-ffmpeg --all-targets --no-default-features --locked",
+      "exit_code": 0,
+      "seconds": 0.12,
+      "log": "docs/engine-preparation/evidence/S09/video-ffmpeg-no-default-test.log",
+      "tests": {
+        "passed": 60,
+        "failed": 0,
+        "ignored": 1
+      }
+    },
+    {
+      "name": "video-ffmpeg-no-default-check",
+      "command": "cargo +1.99.0 check -p video-ffmpeg --all-targets --no-default-features --locked",
+      "exit_code": 0,
+      "seconds": 0.11,
+      "log": "docs/engine-preparation/evidence/S09/video-ffmpeg-no-default-check.log"
+    },
+    {
+      "name": "video-ffmpeg-feature-test",
+      "command": "cargo +1.99.0 test -p video-ffmpeg --all-targets --features ffmpeg --locked",
+      "exit_code": 0,
+      "seconds": 0.17,
+      "log": "docs/engine-preparation/evidence/S09/video-ffmpeg-feature-test.log",
+      "tests": {
+        "passed": 91,
+        "failed": 0,
+        "ignored": 4
+      }
+    },
+    {
+      "name": "video-ffmpeg-feature-check",
+      "command": "cargo +1.99.0 check -p video-ffmpeg --all-targets --features ffmpeg --locked",
+      "exit_code": 0,
+      "seconds": 0.12,
+      "log": "docs/engine-preparation/evidence/S09/video-ffmpeg-feature-check.log"
+    },
+    {
+      "name": "fmt",
+      "command": "cargo +1.99.0 fmt --all --check",
+      "exit_code": 0,
+      "seconds": 1.27,
+      "log": "docs/engine-preparation/evidence/S09/fmt.log"
+    },
+    {
+      "name": "diff-check",
+      "command": "git diff --check",
+      "exit_code": 0,
+      "seconds": 0.01,
+      "log": "docs/engine-preparation/evidence/S09/diff-check.log"
+    }
+  ],
+  "starting_head": "0b6daa57e6aa4ccaa331202d4e7775f98c2e0b54",
+  "source_commit": "a6d0c0d2d876c7916e6346c79fd7be9684d45b67",
+  "focused": {
+    "player_core_all_passed": 703,
+    "external_clock_passed": 7,
+    "source_clock_passed": 4
+  },
+  "limitations": [
+    "No GPU image/render or hardware DMA-BUF proof",
+    "No real PCM source routing/mixer/device",
+    "Legacy UI PlayerState remains until S16"
+  ],
+  "baseline_warning": "Existing deprecated AtomicU64::fetch_update in src/model/media/content.rs",
+  "raster_goldens_changed": false
+}

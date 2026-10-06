@@ -17,6 +17,7 @@ mod pipeline;
 mod playback_rate;
 mod playback_window;
 mod prepared_demux_seek;
+mod presentation_clock;
 mod render_lease_bridge;
 mod runtime_settings;
 mod seek_acceptance_telemetry;
@@ -120,6 +121,10 @@ pub use prepared_demux_seek::{
     PreparedDemuxSeekEnqueueError, PreparedDemuxSeekLandingPolicy, PreparedDemuxSeekMode,
     PreparedDemuxSeekOutcome, PreparedDemuxSeekPort, PreparedDemuxSeekReceipt,
     PreparedDemuxSeekRequestId,
+};
+pub use presentation_clock::{
+    ExternalPresentationClock, PresentationClockMode, PresentationClockPosition,
+    PresentationClockState, SourcePresentationDeadline,
 };
 pub use runtime_settings::{
     PlayerRuntimeAcceptedChange, PlayerRuntimeApplyError, PlayerRuntimeApplyGroup,

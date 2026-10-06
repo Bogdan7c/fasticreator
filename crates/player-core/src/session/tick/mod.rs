@@ -41,6 +41,13 @@ impl PlayerSession {
     #[must_use]
     pub fn tick(&mut self, tick_context: PlayerTickContext) -> PlayerTickResult {
         let mut tick_result = PlayerTickResult::default();
+        if self.uses_external_presentation_clock() {
+            self.external_clock_position(tick_context.now);
+            if let Some(error) = self.take_external_clock_fault() {
+                self.mark_fatal_error(error);
+                return tick_result;
+            }
+        }
 
         self.service_pending_staged_preflight(tick_context.now);
         self.update_position_for_tick(tick_context.now);
@@ -99,12 +106,18 @@ impl PlayerSession {
         }
         self.finish_eof_drain_if_ready(tick_context.now, tick_context.config.audio_stall_timeout);
 
+        if let Some(error) = self.take_external_clock_fault() {
+            self.mark_fatal_error(error);
+        }
         tick_result
     }
 
     /// Обновляет playback position один раз за tick.
     fn update_position_for_tick(&mut self, now: Instant) {
-        if self.playback_state() != PlaybackState::Playing && !self.eof_drain_needs_progress() {
+        if !self.uses_external_presentation_clock()
+            && self.playback_state() != PlaybackState::Playing
+            && !self.eof_drain_needs_progress()
+        {
             return;
         }
 

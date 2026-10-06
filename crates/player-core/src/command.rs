@@ -283,6 +283,8 @@ pub enum PlayerCommandOutcome {
 /// Typed semantic reject для public player command-ов.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerCommandReject {
+    /// Скорость instance задаёт внешний clock mapping; standalone rate её не меняет.
+    PlaybackRateOwnedByExternalClock,
     /// Playback rate V1 можно менять только во время `Playing` или `Paused`.
     PlaybackRateUnavailableForState {
         /// Public state, из-за которого команда не была применена.

@@ -49,6 +49,7 @@ mod diagnostics_sink;
 mod dynamic_timeline;
 mod eof_drain;
 mod exact_media_transport;
+mod external_clock;
 mod installed_media_restore;
 mod media_lifecycle;
 mod playback_rate;
@@ -109,6 +110,7 @@ pub struct PlayerSession {
 
     /// Абсолютная clock position текущего source-а; наружу публикуется relative position.
     current_source_position: Duration,
+    presentation_clock: external_clock::PresentationClockRuntime,
 
     /// Физическая duration source-а до применения optional playback window.
     source_duration: Option<Duration>,
@@ -701,6 +703,7 @@ impl Default for PlayerSession {
         Self {
             snapshot: PlayerSnapshot::default(),
             current_source_position: Duration::ZERO,
+            presentation_clock: external_clock::PresentationClockRuntime::default(),
             source_duration: None,
             playback_window: None,
             dynamic_timeline: DynamicTimelineRuntime::default(),

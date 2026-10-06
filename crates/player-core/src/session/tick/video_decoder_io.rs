@@ -221,11 +221,13 @@ pub(super) fn can_send_video_packet_to_decoder(
         return true;
     }
 
-    if !session.pipeline.has_selected_audio_track() || !session.pipeline.has_audio_clock() {
+    if !session.uses_external_presentation_clock()
+        && (!session.pipeline.has_selected_audio_track() || !session.pipeline.has_audio_clock())
+    {
         return true;
     }
 
-    let media_audio_now = session.pipeline.media_position_from_audio_clock();
+    let media_audio_now = session.presentation_clock_position_at(Instant::now());
     let packet_lead = packet_pts.saturating_sub(media_audio_now);
 
     packet_lead <= decode_ahead_limits.effective_limit()

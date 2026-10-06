@@ -141,6 +141,9 @@ pub struct PlayerWorkerConfig {
 
     /// App-owned bridge, который будит UI после player-visible live revision.
     pub timeline_activity_wake: Option<Arc<dyn PlayerWorkerTimelineWake>>,
+
+    /// Единственный presentation master; standalone сохраняется по умолчанию.
+    pub presentation_clock: crate::PresentationClockMode,
 }
 
 /// Минимальный bridge: payload и policy остаются в player snapshot.
@@ -162,6 +165,7 @@ impl fmt::Debug for PlayerWorkerConfig {
             .field("tick_config", &self.tick_config)
             .field("decoder_thread_config", &self.decoder_thread_config)
             .field("default_volume", &self.default_volume)
+            .field("presentation_clock", &self.presentation_clock)
             .field("audio_decoder_factory", &"<dyn AudioDecoderFactory>")
             .field("audio_output_factory", &"<dyn AudioOutputFactory>")
             .field(
@@ -195,6 +199,7 @@ impl PlayerWorkerConfig {
                 .validate()
                 .expect("default frame-server config must validate"),
             timeline_activity_wake: None,
+            presentation_clock: crate::PresentationClockMode::InternalStandalone,
         }
     }
 
@@ -212,6 +217,7 @@ impl PlayerWorkerConfig {
             audio_tempo_processor_factory: missing_audio_tempo_processor_factory(),
             frame_server_config: Self::frame_server_config_from_app_config(config),
             timeline_activity_wake: None,
+            presentation_clock: crate::PresentationClockMode::InternalStandalone,
         }
     }
 
@@ -555,6 +561,8 @@ pub struct PlayerWorker {
 
 /// Внутренние команды worker boundary.
 enum WorkerCommand {
+    /// Внешние часы сменили state/consumption; повторно читаем boundary, без seek.
+    PresentationClockChanged,
     /// Обычная public-команда, которую worker передаст в `PlayerSession`.
     Player(PlayerCommand),
 

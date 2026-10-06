@@ -143,6 +143,22 @@ impl PlayerSession {
         coarse_progress_interval: Duration,
         decoder_activity_status: &VideoDecoderActivityStatus,
     ) -> PlayerWorkerWakeupPlan {
+        // Fatal clock failure уже опубликован: повторный poll не должен создавать
+        // вечный цикл Failed → tick → Failed. Новый install/host command будит owner.
+        if self.playback_state() == PlaybackState::Failed {
+            return prefer_earlier_staged_preflight(self, now, PlayerWorkerWakeupPlan::idle());
+        }
+        // Read-only ошибки доставляются bounded tick-ом даже при frozen clock.
+        if self.uses_external_presentation_clock() {
+            self.external_clock_position(now);
+            if self.external_clock_fault_pending() {
+                return PlayerWorkerWakeupPlan::after(
+                    coarse_progress_interval,
+                    WorkerWakeupReason::CoarseProgress,
+                    None,
+                );
+            }
+        }
         if !self.playback_state().is_playback_active() && !self.seek_landing_decode_active() {
             return prefer_earlier_staged_preflight(self, now, PlayerWorkerWakeupPlan::idle());
         }
@@ -222,7 +238,10 @@ impl PlayerSession {
             return prefer_earlier_demux_retry(self, tick_config, now, existing_plan);
         }
 
-        if self.eof_drain_needs_progress() {
+        if self.eof_drain_needs_progress()
+            && (!self.uses_external_presentation_clock()
+                || active_pipeline_needs_coarse_progress(self))
+        {
             let existing_plan = PlayerWorkerWakeupPlan::after(
                 coarse_progress_interval,
                 WorkerWakeupReason::CoarseProgress,
@@ -595,6 +614,11 @@ pub(super) fn seek_transition_needs_progress(session: &PlayerSession) -> bool {
 
 /// Проверяет, нужен ли редкий progress wakeup без точного PTS deadline-а.
 pub(super) fn active_pipeline_needs_coarse_progress(session: &PlayerSession) -> bool {
+    if session.uses_external_presentation_clock() {
+        return session.external_clock_fault_pending()
+            || session.external_clock_position(Instant::now()).state
+                == crate::PresentationClockState::Advancing;
+    }
     matches!(
         session.playback_state(),
         PlaybackState::Playing | PlaybackState::Buffering | PlaybackState::Seeking

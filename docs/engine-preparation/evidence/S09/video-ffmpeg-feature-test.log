@@ -1,0 +1,132 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.10s
+     Running unittests src/lib.rs (target/debug/deps/video_ffmpeg-050b1af7fa5b70d0)
+
+running 90 tests
+test capability_provider::tests::missing_ffmpeg_registers_unavailable_diagnostics ... ok
+test capability_provider::tests::too_old_ffmpeg_registers_unavailable_diagnostics ... ok
+test capability_provider::tests::probe_success_registers_exact_h264_baseline_software_output ... ok
+test capability_provider::tests::probe_success_registers_raw_software_outputs ... ok
+test codec_adapter::tests::frame_color_metadata_maps_bt2020_hlg_hdr_side_data ... ok
+test codec_adapter::tests::bit_depth_mismatch_gets_typed_rejection ... ok
+test codec_adapter::tests::frame_color_metadata_maps_bt2020_pq_hdr_side_data ... ok
+test codec_adapter::tests::frame_color_metadata_maps_bt709_limited_and_full_range ... ok
+test codec_adapter::tests::hdr_side_data_without_core_colorimetry_is_not_silently_promoted_to_hdr ... ok
+test backend_factory::tests::backend_factory_reports_unavailable_instead_of_creating_fake_backend ... ok
+test codec_adapter::tests::profile_from_another_codec_gets_typed_rejection ... ok
+test codec_adapter::tests::profile_layout_mismatch_gets_typed_rejection ... ok
+test codec_adapter::tests::software_contract_plan_rejects_dma_buf_contract ... ok
+test codec_adapter::tests::software_contract_plan_accepts_host_upload_contract ... ok
+test codec_adapter::tests::stream_plan_accepts_h264_baseline_with_exact_planar_8bit_contract ... ok
+test codec_adapter::tests::stream_plan_maps_supported_codec_profile_to_decoder_and_exact_pixel_format ... ok
+test codec_adapter::tests::unknown_frame_color_metadata_does_not_create_fake_metadata ... ok
+test codec_adapter::tests::unsupported_codec_profile_gets_typed_rejection ... ok
+test codec_adapter::tests::unsupported_v1_layout_combination_gets_typed_rejection ... ok
+test decoder_thread::tests::accepted_ffmpeg_eof_rejects_receive_eagain_instead_of_spinning ... ok
+test decoder_thread::tests::descriptor_clone_keeps_avframe_owner_without_copying_planes ... ok
+test decoder_thread::tests::avframe_resource_remains_readable_until_release ... ok
+test decoder_thread::tests::eof_drain_with_budget_reports_draining_when_capped ... ok
+test decoder_thread::tests::eof_from_normal_packet_send_is_protocol_violation ... ok
+test decoder_thread::tests::fatal_receive_error_propagates_without_packet_completion ... ok
+test decoder_thread::tests::frame_hdr_side_data_merges_with_packet_core_colorimetry ... ok
+test decoder_thread::tests::flush_and_eof_drain_have_distinct_lifecycle_effects ... ok
+test decoder_thread::tests::disconnected_frontend_terminates_worker_with_full_pool_and_queued_packet ... ok
+test decoder_thread::tests::h264_annexb_config_does_not_pass_extradata ... ok
+test decoder_thread::tests::h264_avc3_config_passes_minimal_codec_private_as_extradata ... ok
+test decoder_thread::tests::h264_avcc_config_passes_codec_private_as_extradata ... ok
+test decoder_thread::tests::h265_hvcc_config_passes_codec_private_as_extradata ... ok
+test decoder_thread::tests::invalid_linesize_and_data_are_rejected ... ok
+test decoder_thread::tests::length_prefixed_with_empty_codec_private_is_typed_invalid ... ok
+test decoder_thread::tests::length_prefixed_without_codec_private_is_typed_invalid ... ok
+test decoder_thread::tests::packet_completion_counter_accumulates_and_drains_exactly_once ... ok
+test decoder_thread::tests::padded_avframe_linesize_reads_visible_bytes_and_validates_descriptor ... ok
+test decoder_thread::tests::pts_only_packet_time_base_resolves_materialized_frame_timestamp ... ok
+test decoder_thread::tests::pts_policy_uses_best_effort_then_pts_then_interpolation ... ok
+test decoder_thread::tests::receive_budget_caps_frames_and_marks_resource_budget_reached ... ok
+test decoder_thread::tests::receive_loop_allows_zero_one_or_many_frames_per_packet ... ok
+test decoder_thread::tests::receive_loop_uses_packet_color_when_frame_metadata_is_missing ... ok
+test decoder_thread::tests::release_driven_eof_continuation_preserves_last_coalesced_release_edge ... ok
+test decoder_thread::tests::release_drops_resource_entry_and_stale_release_is_noop ... ok
+test decoder_thread::tests::send_packet_defers_when_pool_budget_is_zero_and_ffmpeg_needs_drain ... ok
+test decoder_thread::tests::send_packet_retries_same_padded_packet_after_eagain ... ok
+test decoder_thread::tests::shutdown_priority::disconnected_shutdown_preempts_packet_processing_and_releases_worker_publishers ... ok
+test decoder_thread::tests::unsupported_avframe_format_is_rejected_with_diagnostic_context ... ok
+test ffi::codec_context::tests::codec_context_reports_feature_disabled_without_ffmpeg ... ok
+test decoder_thread::tests::start_decoder_thread_reports_feature_disabled_without_ffmpeg ... ok
+test ffi::codec_context::tests::codec_context_request_keeps_codec_only_constructor_as_compatibility_path ... ok
+test decoder_thread::tests::shutdown_priority::queued_shutdown_preempts_packet_processing_and_releases_worker_publishers ... ok
+test ffi::codec_context::tests::codec_context_request_preserves_adapter_pixel_format_policy ... ok
+test ffi::codec_context::tests::codec_context_request_preserves_max_frame_delay_option ... ok
+test ffi::codec_context::tests::codec_context_request_preserves_software_decode_thread_budget ... ok
+test ffi::codec_context::tests::get_format_chooses_only_adapter_accepted_software_format ... ok
+test ffi::codec_context::tests::get_format_returns_none_when_adapter_accepts_no_offered_software_format ... ok
+test ffi::codec_context::tests::post_allocation_validation_error_releases_codec_context_and_extradata ... ok
+test ffi::error::tests::averror_mapping_keeps_distinct_decoder_states ... ok
+test ffi::error::tests::averror_status_preserves_operation_code_and_kind ... ok
+test ffi::error::tests::local_averror_constants_match_ffmpeg_sys ... ok
+test ffi::frame::tests::frame_allocation_reports_feature_disabled_without_ffmpeg ... ok
+test ffi::frame::tests::frame_color_metadata_reads_hdr_side_data ... ok
+test ffi::frame::tests::frame_ref_keeps_refcounted_data_alive_after_source_unref ... ok
+test ffi::codec_context::tests::software_decode_thread_budget_maps_to_ffmpeg_thread_count_values ... ok
+test ffi::frame::tests::frame_unref_releases_plane_addresses ... ok
+test ffi::packet::tests::owned_packet_allocates_zero_padding_for_ffmpeg_readers ... ok
+test ffi::packet::tests::owned_packet_preserves_validated_time_base_and_timestamps ... ok
+test ffi::packet::tests::owned_packet_reports_feature_disabled_without_ffmpeg ... ok
+test ffi::packet::tests::owned_packet_unref_releases_payload_without_freeing_packet_owner ... ok
+test ffi::packet::tests::packet_time_base_rejects_values_outside_ffmpeg_rational_contract ... ok
+test ffi::packet::tests::padded_packet_keeps_payload_and_zero_padding_separate ... ok
+test ffi::pixel_format::tests::allowlist_deduplicates_without_losing_order ... ok
+test ffi::pixel_format::tests::allowlist_rejects_empty_adapter_policy ... ok
+test ffi::pixel_format::tests::ffmpeg_pix_fmt_maps_supported_formats_to_expected_layouts ... ok
+test ffi::pixel_format::tests::ffmpeg_pix_fmt_rejects_big_endian_alpha_float_and_bitstream_formats ... ok
+test ffi::pixel_format::tests::ffmpeg_pix_fmt_rejects_hardware_rgb_and_unsupported_yuv_formats ... ok
+test ffi::pixel_format::tests::neutral_layout_mapping_accepts_only_explicit_host_planar_yuv ... ok
+test decoder_thread::tests::eof_pool_continuation::full_pool_release_resumes_real_eof_frame_then_reaches_terminal_drain ... ok
+test probe::tests::compile_time_probe_reports_backend_id_without_runtime_calls ... ok
+test probe::runtime_loader::tests::missing_runtime_library_maps_to_typed_failure_without_panic ... ok
+test probe::tests::failure_diagnostic_codes_distinguish_required_outcomes ... ok
+test probe::tests::packed_ffmpeg_version_splits_into_major_minor_micro ... ok
+test probe::tests::report_mapping_preserves_missing_runtime_failure ... ok
+test probe::tests::report_mapping_preserves_probe_failed_failure ... ok
+test probe::tests::runtime_version_mapping_accepts_minimum_supported_versions ... ok
+test probe::tests::runtime_version_mapping_rejects_too_old_avcodec ... ok
+test probe::tests::runtime_version_mapping_rejects_too_old_avutil ... ok
+test software_frame::tests::software_frame_plan_uses_neutral_contract_without_allocating_frame ... ok
+test tests::backend_id_matches_planned_public_diagnostic_name ... ok
+
+test result: ok. 90 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/aud005_packet_ack_loss.rs (target/debug/deps/aud005_packet_ack_loss-94e3c3b9e7451220)
+
+running 1 test
+test accurate_seek_eof_preserves_all_packet_completions ... ignored, requires explicit generated MPEG-TS fixture and system FFmpeg libraries
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ffmpeg_runtime_probe.rs (target/debug/deps/ffmpeg_runtime_probe-0c270ac55ca1c0fa)
+
+running 1 test
+test installed_ffmpeg_runtime_probe_reports_available_runtime ... ignored, requires video-ffmpeg --features ffmpeg and installed FFmpeg runtime libraries
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/pts_only_mpeg_ts.rs (target/debug/deps/pts_only_mpeg_ts-36f73f746dcc96a8)
+
+running 1 test
+test pts_only_mpeg_ts_materializes_increasing_frames_after_start_and_seek ... ignored, requires explicit generated PTS-only MPEG-TS and system FFmpeg libraries
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/raw_ffi_boundary.rs (target/debug/deps/raw_ffi_boundary-5f3e933109883b0e)
+
+running 1 test
+test raw_ffmpeg_types_stay_inside_ffi_module ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/vertical_seek_wgpu.rs (target/debug/deps/vertical_seek_wgpu-5b50d59ab387484e)
+
+running 1 test
+test h264_mpeg_ts_reaches_wgpu_submit_and_release_before_and_after_seek ... ignored, requires explicit generated MPEG-TS, system FFmpeg libraries and Vulkan adapter
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

@@ -1,0 +1,15 @@
+   Compiling player-core v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/player-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.54s
+     Running unittests src/lib.rs (target/debug/deps/player_core-9db4392151fc61dc)
+
+running 7 tests
+test session::tests::external_clock::external_rate_command_cannot_create_competing_clock_or_change_mapping ... ok
+test session::tests::external_clock::external_mode_does_not_construct_or_start_local_audio_master ... ok
+test session::tests::external_clock::unavailable_and_failed_external_clock_never_fall_back_to_internal_time ... ok
+test session::tests::external_clock::late_video_is_skipped_and_frozen_future_frame_does_not_spin ... ok
+test session::tests::external_clock::two_controllable_workers_deliver_frames_at_shared_time_without_seek_flood ... ok
+test worker::tests::external_clock::clock_notifications_preserve_queue_full_disconnect_and_standalone_state ... ok
+test worker::tests::external_clock::clock_notification_wakes_real_worker_and_publishes_position_without_seek ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 696 filtered out; finished in 0.01s
+
