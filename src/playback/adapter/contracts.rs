@@ -86,3 +86,17 @@ pub trait StagedInstall<E: PlaybackExecutor> {
     /// Нельзя выполнять allocation/startup или вводить новый fallible шаг.
     fn into_executor(self: Box<Self>, source: SourceIdentity) -> E;
 }
+
+/// External clock update не является seek/transport command и не сбрасывает decode.
+/// Реальный executor использует dedicated notify_presentation_clock_changed sender.
+/// Full требует нового capacity notification; standalone master здесь недопустим.
+pub trait ExternalClockObserver: PlaybackExecutor {
+    fn notify_clock_changed(&mut self) -> ClockNotification;
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClockNotification {
+    Accepted,
+    Absent,
+    Full,
+    Disconnected,
+}

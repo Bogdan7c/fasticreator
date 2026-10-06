@@ -16,7 +16,23 @@ use crate::playback::{
     },
 };
 use player_core::{MediaInstallCancellationCause, MediaInstallCompletion, MediaInstallRequestId};
-use std::{num::NonZeroUsize, sync::Arc};
+use std::{
+    num::NonZeroUsize,
+    sync::{Arc, Mutex},
+};
+
+/// Общий allocator не допускает повторения worker identity между adapters.
+#[derive(Clone, Default)]
+pub struct WorkerSessions(Arc<Mutex<IdentitySequence<WorkerSession>>>);
+impl WorkerSessions {
+    fn issue(&self) -> Result<WorkerSession, InstallError> {
+        self.0
+            .lock()
+            .map_err(|_| InstallError::Protocol("session allocator poisoned"))?
+            .issue()
+            .map_err(|_| InstallError::Protocol("worker session identity exhausted"))
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InstallKey {
@@ -186,7 +202,7 @@ pub struct PlaybackAdapter<F: SourceFactory> {
     factory: F,
     wake: WakeHook,
     capacity: PhysicalCapacity,
-    sessions: IdentitySequence<WorkerSession>,
+    sessions: WorkerSessions,
     desired: Option<PlanIdentity>,
     desired_install: Option<InstallKey>,
     candidates: Vec<Candidate<F::Executor>>,
@@ -217,16 +233,40 @@ impl<F: SourceFactory> PlaybackAdapter<F> {
     }
     /// Budgets задаёт composition root, счётчик sessions живёт вместе с host.
     pub fn new(factory: F, physical_source_capacity: NonZeroUsize, wake: WakeHook) -> Self {
+        Self::with_shared_resources(
+            factory,
+            PhysicalCapacity::new(physical_source_capacity, wake.clone()),
+            WorkerSessions::default(),
+            wake,
+        )
+    }
+    /// Независимый transport instance, общий physical budget и session allocator.
+    /// Клоны capacity считают также отменяемые и retiring owners других adapters.
+    pub fn with_shared_resources(
+        factory: F,
+        capacity: PhysicalCapacity,
+        sessions: WorkerSessions,
+        wake: WakeHook,
+    ) -> Self {
         Self {
             factory,
-            capacity: PhysicalCapacity::new(physical_source_capacity, wake.clone()),
+            capacity,
             wake,
-            sessions: IdentitySequence::default(),
+            sessions,
             desired: None,
             desired_install: None,
             candidates: Vec::new(),
             current: None,
             poll_cursor: 0,
+        }
+    }
+    pub(super) fn notify_clock_changed(&mut self) -> ClockNotification
+    where
+        F::Executor: ExternalClockObserver,
+    {
+        match &mut self.current {
+            Some(source) => source.executor.notify_clock_changed(),
+            None => ClockNotification::Absent,
         }
     }
     pub fn physical_capacity(&self) -> PhysicalCapacity {
@@ -281,10 +321,7 @@ impl<F: SourceFactory> PlaybackAdapter<F> {
             return Err(InstallError::AbsentResource);
         }
         let work = self.capacity.try_reserve().ok_or(InstallError::QueueFull)?;
-        let session = self
-            .sessions
-            .issue()
-            .map_err(|_| InstallError::Protocol("worker session identity exhausted"))?;
+        let session = self.sessions.issue()?;
         let request = SourceRequest {
             plan,
             snapshot,

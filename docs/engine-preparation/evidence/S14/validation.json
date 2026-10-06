@@ -1,0 +1,73 @@
+{
+  "stage": "S14",
+  "date": "2026-10-06",
+  "base_head": "a26b3fa2c3bde8aea561abbe3115b6862113d416",
+  "toolchain": "1.99.0",
+  "gates": [
+    {
+      "command": "cargo test -p fasticut playback:: --locked",
+      "exit_code": 0,
+      "passed": 127,
+      "failed": 0,
+      "log": "playback.log"
+    },
+    {
+      "command": "cargo test -p fasticut --all-targets --locked",
+      "environment": "native graphics (sandbox escalation)",
+      "exit_code": 0,
+      "passed": 744,
+      "failed": 0,
+      "ignored": 2,
+      "log": "native-editor-tests.log"
+    },
+    {
+      "command": "cargo check --workspace --all-targets --locked",
+      "exit_code": 0,
+      "log": "workspace-check.log"
+    },
+    {
+      "command": "cargo build -p fasticut --locked",
+      "exit_code": 0,
+      "log": "package-build.log"
+    },
+    {
+      "command": "cargo fmt --all --check",
+      "exit_code": 0
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0
+    }
+  ],
+  "scheduler_new_tests": 18,
+  "serena_production_diagnostics": "clean: scheduler/mod.rs, orchestration.rs, adapter/mod.rs, contracts.rs, lifecycle/mod.rs",
+  "intermediate_sandbox_raster": {
+    "passed": 738,
+    "failed": 2,
+    "ignored": 2,
+    "pixel_differences": [
+      7,
+      1
+    ],
+    "goldens_changed": false,
+    "log": "sandbox-editor-tests-intermediate.log"
+  },
+  "existing_warning": "AtomicU64::fetch_update deprecation in src/model/media/content.rs unchanged",
+  "source_sha256": {
+    "src/playback/scheduler/mod.rs": "da0911b1c0d5ea0e11a5d46bd66543ac863130451c6b28dddad78db6bb296841",
+    "src/playback/scheduler/orchestration.rs": "83fc7685fc649fc650b997b951a06fa2288966e2d67d657f20f1f4d7daa0ab1b",
+    "src/playback/scheduler/tests/fake.rs": "a594a3b422831ee808cfdd0752b472ea4b5ceb2cf82cb8d9d17041c01123bbb2",
+    "src/playback/scheduler/tests.rs": "ba6e1c0aea6fae86288ad57913c84a5156b76e5c5a92b7999b702d0c0e8b1e8d",
+    "src/playback/adapter/mod.rs": "a35265c2fcace4b2912d8bedddb27fac59bc974da7437a1aae81c2772ef12574",
+    "src/playback/adapter/contracts.rs": "bbb7656fd4fb93b9fded3c16991ebc9020fedaed701eaaa050f1ccafb6d11241",
+    "src/playback/adapter/lifecycle/mod.rs": "d37c3464ff754e06ac3fb2e7ac260f4a834ad425509b289ca2c6816958215204",
+    "src/playback/mod.rs": "17fba8b79ef4dd15d3dee0aa1aefc030626d902d7741dc3118f9a50af3f1ffba"
+  },
+  "limitations": [
+    "Frames reach recording surface consumer, not GPU renderer",
+    "No real opener/decoder/device factories, PCM mixer, compositor, GPU submit/zero-copy proof",
+    "Legacy UI route unchanged; fixed-plan replacement coordinated in later UI stages",
+    "Physical work bound depends on factory holding permits through real cleanup",
+    "No full workspace test/build repeat for unchanged engine/graphics; next mandatory gate S17"
+  ]
+}

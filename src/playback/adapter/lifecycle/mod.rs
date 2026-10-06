@@ -173,6 +173,13 @@ where
     pub fn physical_capacity(&self) -> PhysicalCapacity {
         self.adapter.physical_capacity()
     }
+    /// Dedicated wake относится только к current owner; retirement не оживает.
+    pub fn notify_clock_changed(&mut self) -> ClockNotification
+    where
+        F::Executor: ExternalClockObserver,
+    {
+        self.adapter.notify_clock_changed()
+    }
     pub fn current_source(&self) -> Option<SourceIdentity> {
         self.adapter.current_source()
     }
@@ -293,6 +300,16 @@ where
         let identity = source.identity();
         self.retire(source);
         Some(identity)
+    }
+    /// Retire одного instance не останавливает общие часы и соседние источники.
+    /// Cancellation не освобождает physical permit; poll продолжает cleanup.
+    pub fn retire_sources(&mut self) {
+        self.shutting_down = true;
+        self.latest_source = None;
+        self.latest_commands = LatestCommands::default();
+        self.adapter
+            .cancel_pending_installs(MediaInstallCancellationCause::LifecycleShutdown);
+        self.release_installed();
     }
     pub fn shutdown<T: MonotonicTime>(
         &mut self,
