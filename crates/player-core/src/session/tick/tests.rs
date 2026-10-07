@@ -1446,7 +1446,11 @@ fn software_host_backpressure_does_not_schedule_immediate_video_work() {
         true,
     );
 
-    assert!(!pending_video_work_available(&session, &tick_config));
+    assert!(!pending_video_work_available(
+        &session,
+        &tick_config,
+        Instant::now()
+    ));
 }
 
 #[test]
@@ -1481,7 +1485,11 @@ fn h264_bootstrap_drop_bypasses_decoder_backpressure_and_keeps_immediate_work() 
         PacketKeyframe::NotKeyframe,
     );
 
-    assert!(pending_video_work_available(&session, &tick_config));
+    assert!(pending_video_work_available(
+        &session,
+        &tick_config,
+        Instant::now()
+    ));
     let wakeup = session.worker_wakeup_plan(
         Instant::now(),
         &tick_config,
@@ -1497,6 +1505,7 @@ fn h264_bootstrap_drop_bypasses_decoder_backpressure_and_keeps_immediate_work() 
         &mut tick_result,
         decoder_io_limits_for_tests(0, 1),
         None,
+        Instant::now(),
     );
 
     assert_eq!(sent_packets, 0);
@@ -3287,6 +3296,7 @@ fn absent_decoder_send_is_noop_and_drain_drops_pending_packets() {
         &mut tick_result,
         decoder_io_limits_for_tests(0, 1),
         None,
+        Instant::now(),
     );
 
     assert_eq!(sent_packets, 0);
@@ -3377,6 +3387,7 @@ fn pending_video_packet_preserves_track_timestamps_through_decode_boundary() {
         &mut tick_result,
         decoder_io_limits_for_tests(0, 1),
         None,
+        Instant::now(),
     );
 
     assert_eq!(sent_packets, 1);
@@ -3418,6 +3429,7 @@ fn pending_video_packet_from_unselected_track_is_dropped_before_decoder_send() {
         &mut tick_result,
         decoder_io_limits_for_tests(0, 1),
         None,
+        Instant::now(),
     );
 
     assert_eq!(sent_packets, 0);
@@ -3456,6 +3468,7 @@ fn stale_pending_video_packet_is_dropped_as_stale_generation_before_decoder_send
         &mut tick_result,
         decoder_io_limits_for_tests(0, 1),
         None,
+        Instant::now(),
     );
 
     assert_eq!(sent_packets, 0);
@@ -3501,6 +3514,7 @@ fn decoder_packet_send_backpressure_records_typed_pause_reason() {
         &mut tick_result,
         decoder_io_limits_for_tests(0, 1),
         None,
+        Instant::now(),
     );
 
     assert_eq!(sent_packets, 0);
@@ -3550,6 +3564,7 @@ fn software_host_ready_queue_backpressure_stops_packet_send() {
         &mut tick_result,
         decoder_io_limits_for_tests(0, 1),
         None,
+        Instant::now(),
     );
 
     assert_eq!(sent_packets, 0);
@@ -3599,6 +3614,7 @@ fn software_upload_slots_freed_resume_packet_send() {
         &mut blocked_tick,
         decoder_io_limits_for_tests(0, 1),
         None,
+        Instant::now(),
     );
 
     assert_eq!(blocked_packets, 0);
@@ -3627,6 +3643,7 @@ fn software_upload_slots_freed_resume_packet_send() {
         &mut resumed_tick,
         decoder_io_limits_for_tests(0, 1),
         None,
+        Instant::now(),
     );
 
     assert_eq!(resumed_packets, 1);
@@ -3678,6 +3695,7 @@ fn software_decoder_control_backpressure_stops_packet_send() {
         &mut tick_result,
         decoder_io_limits_for_tests(0, 1),
         None,
+        Instant::now(),
     );
 
     assert_eq!(sent_packets, 0);
@@ -3716,6 +3734,7 @@ fn applied_output_floor_bypasses_texture_gate_only_for_pre_target_preroll_packet
         &mut tick_result,
         decoder_io_limits_for_tests(0, 1),
         None,
+        Instant::now(),
     );
 
     assert_eq!(preroll_sent, 1);
@@ -3736,6 +3755,7 @@ fn applied_output_floor_bypasses_texture_gate_only_for_pre_target_preroll_packet
         &mut tick_result,
         decoder_io_limits_for_tests(0, 1),
         None,
+        Instant::now(),
     );
 
     assert_eq!(target_sent, 0);
@@ -3779,6 +3799,7 @@ fn applied_output_floor_does_not_bypass_decoder_packet_queue_backpressure() {
         &mut tick_result,
         decoder_io_limits_for_tests(0, 1),
         None,
+        Instant::now(),
     );
 
     assert_eq!(sent_packets, 0);
@@ -3865,6 +3886,7 @@ fn decoder_packet_send_fatal_error_marks_session_failed() {
         &mut tick_result,
         decoder_io_limits_for_tests(0, 1),
         None,
+        Instant::now(),
     );
 
     assert_eq!(sent_packets, 0);
@@ -4084,6 +4106,7 @@ fn unknown_keyframe_bootstrap_packet_is_sent_as_decoder_decode_start() {
         &mut tick_result,
         decoder_io_limits_for_tests(0, 1),
         None,
+        Instant::now(),
     );
     let decoder_packets = decoder_thread.sent_packets();
 
@@ -4131,6 +4154,7 @@ fn h264_unknown_keyframe_bootstrap_packet_waits_for_codec_proof() {
         &mut tick_result,
         decoder_io_limits_for_tests(0, 1),
         None,
+        Instant::now(),
     );
 
     assert_eq!(sent_packets, 0);
@@ -4159,6 +4183,7 @@ fn h264_unknown_keyframe_bootstrap_packet_waits_for_codec_proof() {
         &mut tick_result,
         decoder_io_limits_for_tests(0, 1),
         None,
+        Instant::now(),
     );
     let decoder_packets = decoder_thread.sent_packets();
 
@@ -4197,6 +4222,7 @@ fn h265_unknown_keyframe_bootstrap_packet_waits_for_codec_proof() {
         &mut tick_result,
         decoder_io_limits_for_tests(0, 1),
         None,
+        Instant::now(),
     );
 
     assert_eq!(sent_packets, 0);
@@ -4218,6 +4244,7 @@ fn h265_unknown_keyframe_bootstrap_packet_waits_for_codec_proof() {
         &mut tick_result,
         decoder_io_limits_for_tests(0, 1),
         None,
+        Instant::now(),
     );
     let decoder_packets = decoder_thread.sent_packets();
 
@@ -4256,6 +4283,7 @@ fn packet_refinement_rejection_stops_before_decoder_send() {
         &mut tick_result,
         decoder_io_limits_for_tests(0, 1),
         None,
+        Instant::now(),
     );
 
     assert_eq!(sent_packets, 0);
@@ -4303,6 +4331,7 @@ fn packet_refinement_waits_for_backend_reselection_without_old_decoder_send() {
             &mut tick_result,
             decoder_io_limits_for_tests(0, 1),
             None,
+            Instant::now(),
         );
 
         assert_eq!(sent_packets, 0);
@@ -4367,4 +4396,72 @@ fn decoder_bootstrap_accepts_unknown_keyframe_as_decode_start() {
         Duration::from_millis(10)
     ));
     assert!(!session.pipeline.video_decoder_needs_keyframe());
+}
+
+/// Часы external-режима запоминают момент, для которого их спросили.
+struct ObservedAtRecordingClock {
+    observed: Mutex<Vec<Instant>>,
+}
+impl crate::ExternalPresentationClock for ObservedAtRecordingClock {
+    fn position_at(
+        &self,
+        observed_at: Instant,
+    ) -> crate::PlayerResult<crate::PresentationClockPosition> {
+        self.observed.lock().unwrap().push(observed_at);
+        Ok(crate::PresentationClockPosition {
+            source_position: Duration::ZERO,
+            state: crate::PresentationClockState::Advancing,
+        })
+    }
+    fn position_after_wall_delay(
+        &self,
+        _observed_at: Instant,
+        delay: Duration,
+    ) -> crate::PlayerResult<Duration> {
+        Ok(delay)
+    }
+    fn deadline(
+        &self,
+        _observed_at: Instant,
+        _target: Duration,
+    ) -> crate::PlayerResult<crate::SourcePresentationDeadline> {
+        Ok(crate::SourcePresentationDeadline::Due)
+    }
+}
+
+/// Решение о decode-ahead принимается на моменте tick-а, а не на свежем Instant::now().
+#[test]
+fn decode_ahead_admission_asks_external_clock_at_the_tick_instant() {
+    let tick_config = PlayerTickConfig::default();
+    let clock = Arc::new(ObservedAtRecordingClock {
+        observed: Mutex::new(Vec::new()),
+    });
+    let mut session = PlayerSession::with_presentation_clock(
+        crate::PresentationClockMode::External(clock.clone()),
+    );
+    session
+        .pipeline
+        .set_video_decoder_thread(RecordingVideoDecoderThread::new());
+    session.pipeline.select_video_track(
+        TrackId::new(1),
+        VideoDecodeRequirement::new(VideoCodec::Vp9),
+    );
+    // Момент tick-а заведомо отличается от Instant::now().
+    let tick_now = Instant::now() + Duration::from_secs(3600);
+
+    let admitted = super::video_decoder_io::can_send_video_packet_to_decoder(
+        &session,
+        presentation_scheduler::video_decoder_texture_limits(&tick_config),
+        presentation_scheduler::video_decoder_decode_ahead_limits(
+            &tick_config,
+            presentation_scheduler::video_decode_ahead_target(&tick_config),
+        ),
+        presentation_scheduler::host_upload_ready_queue_capacity(&tick_config),
+        true, // bypass_texture_capacity: проверяем только decode-ahead.
+        Duration::ZERO,
+        tick_now,
+    );
+
+    assert!(admitted);
+    assert_eq!(*clock.observed.lock().unwrap(), vec![tick_now]);
 }

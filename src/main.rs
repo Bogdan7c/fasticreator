@@ -98,7 +98,7 @@ fn main() -> anyhow::Result<()> {
         "Default layout does not keep the center readable in the minimum window",
     );
     shell::validate_host_environment()?;
-    let shell_settings = shell::WindowSettings::from_request(&config, &run);
+    let shell_settings = shell::WindowSettings::from_request(&config, &run)?;
     // Единственный native host получает готовые настройки и владельцев редактора.
     let app = EditorApp::start(config, run);
     shell::run(app, shell_settings)

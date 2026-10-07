@@ -12,6 +12,12 @@ Spec docs/engine-preparation/native-shell.md; handoff user/prep/sessions/S19.md;
 
 Limitations: strict donor NV12 requirement preserved; adapters without NV12 can fail startup, software-only not claimed. UI demo still simulation, no actual decode/PCM/video completion/DMA-BUF proof. Complete input/platform/save-close S20, placement S21, wake/idle S27; multi-viewport/accessibility/platform actions not fully integrated. Background request_repaint callbacks not unified yet. Legacy deletion S20/S21. See `mem:egui-boundary`, `mem:engine-preparation`.
 
+## Ревью качества (2026-10-07)
+- `config.shell: ShellConfig` (start_window_size, surface_retry_delay, max_consecutive_surface_failures=300, gpu_drain_timeout) + `validate()`; `WindowSettings::from_request` теперь возвращает `Result` и читает только config.
+- `src/shell/frame_policy.rs::DroppedFramePolicy` решает по `RenderFrameDropReason`: Occluded/ZeroSized -> WaitForWindowEvent (без таймера, redraw по `WindowEvent::Occluded(false)`/Resized), Timeout/Lost/Validation/OutdatedRecoveryFailed -> RetryAfter до лимита, затем Fatal; причина логируется один раз за серию.
+- `RenderEncodeOutcome::Encoded(Box<EncodedFrame>)`; `EncodedFrame` без Option-texture: abort-ресурсы в `PendingFrameResources` с Drop, `submit` разбирает кадр по полям (без expect).
+- Фоновый repaint библиотеки/export использует `config.background.poll_interval`.
+
 ## S20 current update
 
 S20 (2026-10-07) completed: native-only runtime; legacy/HostKind and eframe runtime removed. See docs/engine-preparation/input-close.md and user/prep/sessions/S20.md. Shell owns egui-winit event/platform output, viewport clipboard semantic events, cursor/window actions and GPU. Editor CloseState Open/Draining/Complete consumes SaveFlow approval before new input; bridge poll_confirmed_shutdown waits physical retirement/orphans, then workspace flush + one Close. Teardown remains in exiting before Wayland display destruction. Native Wayland render and forced X11 input/GPU+reported scale1.5 pass; actual XWayland clipboard/picker/Cancel/Discard/Save/titlebar/resize/zoom125/150 pass. IME candidate absent services, physical mixed-monitor and genuine Wayland OS input not verified. Screenshot unsupported unused. Unknown-owner orphans may retain close (recovery S26). Polling configurable16ms until S27.

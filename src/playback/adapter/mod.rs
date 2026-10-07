@@ -85,15 +85,15 @@ impl<E: PlaybackExecutor> InstalledSource<E> {
         };
         if matching {
             let outcome = self.executor.try_submit(command);
-            if matches!(outcome, SubmitOutcome::Accepted) {
-                if let PlaybackCommand::Seek { target, .. } = command.command {
-                    // Только admitted seek меняет эпоху: QueueFull оставляет
-                    // действующий stream до успешного latest retry.
-                    self.receiver.replace_stream(StreamIdentity {
-                        source: self.identity,
-                        seek: SeekEpoch::Seek(target.key),
-                    });
-                }
+            if matches!(outcome, SubmitOutcome::Accepted)
+                && let PlaybackCommand::Seek { target, .. } = command.command
+            {
+                // Только admitted seek меняет эпоху: QueueFull оставляет
+                // действующий stream до успешного latest retry.
+                self.receiver.replace_stream(StreamIdentity {
+                    source: self.identity,
+                    seek: SeekEpoch::Seek(target.key),
+                });
             }
             outcome
         } else {
@@ -411,11 +411,11 @@ impl<F: SourceFactory> PlaybackAdapter<F> {
         let mut candidate = self.candidates.remove(index);
         let key = candidate.key();
         if let CandidateState::Preparing(preparation) = &mut candidate.state {
-            if let Some(cause) = candidate.cancellation {
-                if !candidate.cancel_sent {
-                    preparation.cancel(cause);
-                    candidate.cancel_sent = true;
-                }
+            if let Some(cause) = candidate.cancellation
+                && !candidate.cancel_sent
+            {
+                preparation.cancel(cause);
+                candidate.cancel_sent = true;
             }
             match preparation.try_prepare() {
                 PreparationPoll::Pending => {
@@ -446,8 +446,13 @@ impl<F: SourceFactory> PlaybackAdapter<F> {
                 }
             }
         }
+        // Preparing-ветка выше всегда возвращает управление, поэтому здесь Staged.
+        // Нарушение инварианта — typed terminal failure, а не panic.
         let CandidateState::Staged(install) = &mut candidate.state else {
-            unreachable!()
+            return HostEvent::Failed {
+                key,
+                error: InstallError::Protocol("candidate is not staged"),
+            };
         };
         // Сначала terminal: cancel после accepted authorization уже не может
         // отменить install, а matching Installed должен сохранить ownership.
@@ -464,6 +469,9 @@ impl<F: SourceFactory> PlaybackAdapter<F> {
                     if !candidate.cancel_sent {
                         match install.cancel(cause) {
                             Ok(()) => candidate.cancel_sent = true,
+                            // Предыдущий control ждёт outcome: это не ошибка, cancel
+                            // будет отправлен позже, когда его receipt освободится.
+                            Err(InstallError::ControlPending) => {}
                             Err(error) => {
                                 self.candidates.insert(index, candidate);
                                 return HostEvent::Error { key, error };
@@ -516,7 +524,10 @@ impl<F: SourceFactory> PlaybackAdapter<F> {
                     media: media_instance_id,
                 };
                 let CandidateState::Staged(install) = candidate.state else {
-                    unreachable!()
+                    return HostEvent::Failed {
+                        key,
+                        error: InstallError::Protocol("installed candidate is not staged"),
+                    };
                 };
                 let installed = InstalledSource {
                     identity: source,

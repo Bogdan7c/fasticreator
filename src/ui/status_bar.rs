@@ -35,7 +35,7 @@ pub fn show(ui: &mut Ui, state: &UiState, config: &AppConfig, project: &Project)
         // честный статус записи файла придёт вместе с самим файлом проекта на шаге 06.
         let center = state.last_notice.clone().unwrap_or_else(|| {
             // Запасной текст, когда команд ещё не было: текущая позиция плейхеда.
-            format_timecode(state.player.playhead, project.settings().frame_rate())
+            format_timecode(state.player.playhead(), project.settings().frame_rate())
         });
         row.colored_label(config.theme.text_secondary, center);
         // Прижимаем правую группу к краю.

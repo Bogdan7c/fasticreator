@@ -317,7 +317,7 @@ fn draw_navigation(
     let local = Time::from_ticks(
         state
             .player
-            .playhead
+            .playhead()
             .ticks()
             .saturating_sub(clip.start().ticks()),
     );

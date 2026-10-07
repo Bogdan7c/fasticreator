@@ -1,6 +1,7 @@
 //! S15 functional routing: source session -> deadlines/seek -> recording consumer.
 //! Recording не подменяет GPU submit, который проверяют последующие этапы.
 mod faults;
+mod seek_edges;
 use super::*;
 use crate::{
     media::FrameOrigin,

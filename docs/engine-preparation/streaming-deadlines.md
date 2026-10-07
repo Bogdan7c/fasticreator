@@ -96,3 +96,9 @@ opener/decode/device factories, PCM mixer, compositor/creative execution отс�
 Итоговые команды/счётчики: [validation](evidence/S15/validation.json).
 EOF/clear/reentry проверяют exactly-once возврат к original owner; это не GPU proof.
 EOF/UI boundary и полный workspace gate продолжаются по плану в S16/S17.
+
+## Исправления по ревью (2026-10-07)
+
+- Late/future проверяются до приёмки seek: seek завершается только реально показанным кадром; опоздавший кадр не снимает pending, `SurfaceState::Retained` не отдаёт pre-seek кадр за ответ на новую цель. Исключение — paused seek, где первый подходящий кадр показывается сразу.
+- `SourceEof` снимает pending seek без сбоя (нет `SeekFailed`, поверхность не `Failed`); terminal фильтруется по identity источника. Остальные terminal завершают seek как `EndOfStream`.
+- `StreamingPlayback::seek` обходит все clips; ошибки отдельных clip приходят событиями `PresentationEvent::Error` ближайшего turn/clear.

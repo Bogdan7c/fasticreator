@@ -63,10 +63,10 @@ impl PlaybackExecutor for Executor {
     type Frame = u8;
     fn set_wake_hook(&mut self, _: WakeHook) {}
     fn try_submit(&mut self, command: CommandEnvelope) -> SubmitOutcome {
-        if let Some(outcome) = self.shared.borrow_mut().submit_outcomes.pop_front() {
-            if !matches!(outcome, SubmitOutcome::Accepted) {
-                return outcome;
-            }
+        if let Some(outcome) = self.shared.borrow_mut().submit_outcomes.pop_front()
+            && !matches!(outcome, SubmitOutcome::Accepted)
+        {
+            return outcome;
         }
         if self.shared.borrow().commands.last() == Some(&command) {
             return SubmitOutcome::NoOp;

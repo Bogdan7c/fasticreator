@@ -41,7 +41,7 @@ fn cli_and_config_reach_undecorated_window_without_mutating_request() {
     };
     let original = request.clone();
     let config = AppConfig::default();
-    let settings = WindowSettings::from_request(&config, &request);
+    let settings = WindowSettings::from_request(&config, &request).unwrap();
     let attributes = settings.attributes();
     assert!(!attributes.decorations);
     assert_eq!(attributes.title, config.copy.app_name);

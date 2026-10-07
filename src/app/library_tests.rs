@@ -707,6 +707,36 @@ fn files_dropped_into_the_window_join_the_queue() {
     assert_eq!(super::tests::HEADLESS_WINDOW, Vec2::new(1360.0, 780.0));
 }
 
+// Брошенный файл с пустым путём не пропадает молча: пользователь получает объяснение,
+// а валидный файл из того же переноса всё равно встаёт в очередь.
+#[test]
+fn dropped_file_with_empty_path_is_reported_and_valid_one_still_queues() {
+    let mut app =
+        EditorApp::for_tests_with_project(AppConfig::default(), empty_project_with_track());
+    let context = Context::default();
+    let mut input = raw_input(Vec::new(), 0.1);
+    input.dropped_files = vec![
+        std::sync::Arc::new(DroppedTestFile {
+            path: std::path::PathBuf::from("   "),
+        }),
+        std::sync::Arc::new(DroppedTestFile {
+            path: std::path::PathBuf::from("/media/valid.wav"),
+        }),
+    ];
+    let mut output = context.run_ui(input, |ui| app.compose(ui));
+    output.textures_delta.clear();
+    assert_eq!(app.imports().jobs().len(), 1, "valid file still queued");
+    let notice = app
+        .state
+        .last_notice
+        .clone()
+        .expect("invalid path explained");
+    assert!(
+        notice.contains("empty path"),
+        "notice must name the skipped file: {notice}"
+    );
+}
+
 // Подпись кнопки ввоза файлов: она же ищется в фигурах кадра.
 fn notices_label() -> &'static str {
     // Подпись живёт в notices: панель и тест берут её из одного места.

@@ -28,6 +28,7 @@ pub(super) struct Control {
     pub(super) notification_disconnected: bool,
     pub(super) seek_full: bool,
     pub(super) seek_disconnected: bool,
+    pub(super) transport_disconnected: bool,
     pub(super) discard_failure: bool,
 }
 pub(super) type Controls = Rc<RefCell<BTreeMap<ClipId, Rc<RefCell<Control>>>>>;
@@ -176,6 +177,11 @@ impl PlaybackExecutor for Worker {
     fn try_submit(&mut self, command: CommandEnvelope) -> SubmitOutcome {
         let mut control = self.control.borrow_mut();
         control.commands.push(command);
+        if matches!(command.command, PlaybackCommand::Transport { .. })
+            && control.transport_disconnected
+        {
+            return SubmitOutcome::Disconnected(command);
+        }
         if matches!(command.command, PlaybackCommand::Seek { .. }) {
             if control.seek_full {
                 return SubmitOutcome::QueueFull(command);

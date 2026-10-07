@@ -285,6 +285,8 @@ pub enum PlayerCommandOutcome {
 pub enum PlayerCommandReject {
     /// Скорость instance задаёт внешний clock mapping; standalone rate её не меняет.
     PlaybackRateOwnedByExternalClock,
+    /// Позицию instance публикует внешний clock; caller не может задать её напрямую.
+    PositionOwnedByExternalClock,
     /// Playback rate V1 можно менять только во время `Playing` или `Paused`.
     PlaybackRateUnavailableForState {
         /// Public state, из-за которого команда не была применена.

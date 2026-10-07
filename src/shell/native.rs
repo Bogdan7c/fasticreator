@@ -1,11 +1,15 @@
 //! Bounded ApplicationHandler из pinned app_shell: startup, resize, compose, submit.
 //! egui-winit переводит ввод один раз; app разрешает close лишь после save/drain.
-use super::WindowSettings;
+use super::{
+    WindowSettings,
+    frame_policy::{DropAction, DroppedFramePolicy},
+};
 use crate::app::EditorApp;
 
 /// Actual submit receipt отличается от кадра, пропущенного до отправки.
 enum NativeFrameOutcome {
-    Submitted(render_wgpu_shell::RenderSubmission),
+    // Receipt в Box: он заметно крупнее маркера Skipped (clippy::large_enum_variant).
+    Submitted(Box<render_wgpu_shell::RenderSubmission>),
     Skipped,
 }
 
@@ -44,7 +48,8 @@ struct WindowRuntime {
     renderer: Renderer,
     window: Arc<Window>,
     repaint_at: Option<Instant>,
-    surface_retry_delay: Duration,
+    /// Решает, ждать событие окна, повторять кадр или считать отказ фатальным.
+    drop_policy: DroppedFramePolicy,
 }
 
 pub(crate) fn run(editor: EditorApp, settings: WindowSettings) -> Result<()> {
@@ -90,7 +95,10 @@ impl WindowRuntime {
             context,
             input,
             repaint_at: None,
-            surface_retry_delay: settings.surface_retry_delay,
+            drop_policy: DroppedFramePolicy::new(
+                settings.surface_retry_delay,
+                settings.max_consecutive_surface_failures,
+            ),
         })
     }
 
@@ -182,12 +190,27 @@ impl WindowRuntime {
                 if let Some(error) = &receipt.poll_error {
                     anyhow::bail!("GPU poll failed after submitted frame: {error}");
                 }
-                NativeFrameOutcome::Submitted(receipt)
+                self.drop_policy.on_submitted();
+                NativeFrameOutcome::Submitted(Box::new(receipt))
             }
             RenderEncodeOutcome::Dropped(reason) => {
-                eprintln!("Native frame skipped before submit: {reason:?}");
-                // Basic recovery повторяет redraw; полная idle/wake policy принадлежит S27.
-                repaint_delay = repaint_delay.min(self.surface_retry_delay);
+                let decision = self.drop_policy.on_dropped(reason);
+                // Причину сообщаем один раз за серию: повтор каждые 16 мс засорял бы stderr.
+                if decision.should_report {
+                    eprintln!("Native frame skipped before submit: {reason:?}");
+                }
+                match decision.action {
+                    // Окно скрыто/свёрнуто: таймер не нужен, redraw придёт от события окна.
+                    DropAction::WaitForWindowEvent => {}
+                    // Basic recovery; полная idle/wake policy принадлежит S27.
+                    DropAction::RetryAfter(delay) => repaint_delay = repaint_delay.min(delay),
+                    DropAction::Fatal {
+                        reason,
+                        consecutive_failures,
+                    } => anyhow::bail!(
+                        "GPU surface не восстановилась: {consecutive_failures} кадров подряд пропущено, последняя причина {reason:?}"
+                    ),
+                }
                 NativeFrameOutcome::Skipped
             }
             RenderEncodeOutcome::Failed(error) => {
@@ -299,6 +322,8 @@ impl ApplicationHandler for NativeHost {
                     .push(egui::ViewportEvent::Close);
                 runtime.window.request_redraw();
             }
+            // Окно снова видно: кадры, пропущенные из-за Occluded, ждали именно этого.
+            WindowEvent::Occluded(false) => runtime.window.request_redraw(),
             WindowEvent::Resized(size) => {
                 runtime.renderer.resize(size.width, size.height);
                 runtime.window.request_redraw();

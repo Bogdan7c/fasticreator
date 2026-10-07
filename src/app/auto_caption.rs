@@ -225,8 +225,12 @@ impl AutoCaptionQueue {
             // Поздний progress после terminal state не оживляет и не завершает работу повторно.
             _ => false,
         };
-        if closed {
-            let _ = self.dispatch_next(media, now);
+        if closed && self.dispatch_next(media, now).is_err() {
+            // Executor отказал следующей queued работе (очередь полна/раздел недоступен).
+            // Оставить её Queued нельзя: без request она бы никогда не продвинулась,
+            // а `has_work()` держал бы перерисовку бесконечно. Failed виден в task row
+            // и повторяется кнопкой Retry.
+            self.fail_next_queued(MediaFailure::ProviderUnavailable);
         }
         completion
     }
@@ -250,6 +254,17 @@ impl AutoCaptionQueue {
                 job.phase = AutoCaptionPhase::Cancelled;
                 job.request = None;
             }
+        }
+    }
+
+    /// Переводит первую queued работу в Failed: её отправка была отклонена сервисом.
+    fn fail_next_queued(&mut self, failure: MediaFailure) {
+        if let Some(job) = self
+            .jobs
+            .iter_mut()
+            .find(|job| matches!(job.phase, AutoCaptionPhase::Queued))
+        {
+            job.phase = AutoCaptionPhase::Failed(failure);
         }
     }
 
@@ -291,6 +306,52 @@ mod tests {
     use crate::model::time::Time;
 
     use super::*;
+
+    /// Отказ сервиса на отправке следующей queued работы не должен оставлять её вечно Queued.
+    #[test]
+    fn refused_next_job_fails_visibly_instead_of_staying_queued_forever() {
+        let mut service =
+            MediaService::new(Box::new(MockMediaProvider::new(MockScenario::default())));
+        let mut captions = AutoCaptionQueue::default();
+        let revision = DocumentRevision::INITIAL;
+        captions
+            .start(Time::ZERO, revision, &mut service, MediaClock::ZERO)
+            .unwrap();
+        // Вторая работа ждёт в очереди, пока первая Running.
+        captions
+            .start(
+                Time::from_ticks(1),
+                revision,
+                &mut service,
+                MediaClock::ZERO,
+            )
+            .unwrap();
+        assert_eq!(captions.jobs()[1].phase(), AutoCaptionPhase::Queued);
+        // Забиваем очередь сервиса посторонней работой до QueueFull.
+        while service
+            .submit(
+                MediaIntent::LongTask {
+                    work: TaskWork::of_units(1),
+                },
+                MediaClock::ZERO,
+            )
+            .is_ok()
+        {}
+        let request = captions.jobs()[0].request.unwrap();
+        captions.follow_event(
+            &MediaEvent::TaskFinished { request },
+            &mut service,
+            MediaClock::ZERO,
+        );
+        assert_eq!(
+            captions.jobs()[1].phase(),
+            AutoCaptionPhase::Failed(MediaFailure::ProviderUnavailable)
+        );
+        assert!(
+            !captions.has_work(),
+            "refused job must not keep repaint loop alive"
+        );
+    }
 
     #[test]
     fn completion_is_emitted_once_and_late_progress_is_ignored() {

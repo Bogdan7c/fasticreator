@@ -51,3 +51,9 @@ deadline semantics, два различающихся trim/speed source consumer
 повторное buffering completion и cadence-independent Seek после EOF.
 Consumer проверяет переданное source time; GPU-render не заявлен.
 Evidence: [S07](evidence/S07/validation.json).
+
+## Исправления по ревью (2026-10-07)
+
+- `begin_buffering` запоминает причину (`Requested`); хороший audio-отчёт не снимает такой Buffering (потребление за это время становится baseline), его снимает только `end_buffering`/`pause`. Buffering от underrun/ошибки выхода по-прежнему снимается audio-отчётом.
+- Чтения не из владельца (worker thread) — чистая проекция `peek_snapshot`/`peek_presentation_deadline`/`peek_position_after_wall_delay`: не двигают `last_observed`, не фиксируют Ended. Переходы остаются за владельцем (`snapshot()`).
+- `SystemMonotonicTime` доступен только тестам; production-источник времени даёт host.

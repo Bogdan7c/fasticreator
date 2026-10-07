@@ -110,7 +110,7 @@ fn rapid_ruler_seeks_reject_late_frames_and_paint_only_latest_texture() {
     // UI не отправлял legacy preview при ruler seek.
     assert!(requests.borrow().is_empty());
     let shown = app.frames.current().unwrap().at();
-    let target = app.state.player.playhead;
+    let target = app.state.player.playhead();
     assert!(shown <= target);
     assert!(
         target.checked_sub(shown).unwrap()
@@ -244,8 +244,8 @@ fn narrow_high_scale_transport_scrolls_to_play_and_presents_playback() {
     for _ in 0..8 {
         frame(Vec::new());
     }
-    assert!(app.state.player.is_playing);
-    assert!(app.state.player.playhead > crate::model::time::Time::ZERO);
+    assert!(app.state.player.is_playing());
+    assert!(app.state.player.playhead() > crate::model::time::Time::ZERO);
     assert!(
         app.frames.current().is_some(),
         "playback must reach presentation"

@@ -405,7 +405,7 @@ pub(super) fn immediate_pipeline_work_available(
         return false;
     }
 
-    if pending_video_work_available(session, tick_config) {
+    if pending_video_work_available(session, tick_config, now) {
         return true;
     }
 
@@ -429,6 +429,7 @@ pub(super) fn pending_audio_work_available(
 pub(super) fn pending_video_work_available(
     session: &PlayerSession,
     tick_config: &PlayerTickConfig,
+    now: Instant,
 ) -> bool {
     let Some(packet) = session.pipeline.front_pending_video_packet() else {
         return false;
@@ -466,6 +467,7 @@ pub(super) fn pending_video_work_available(
         host_upload_ready_queue_capacity(tick_config),
         session.decoder_output_floor_applies_to_seek_preroll_packet(packet.pts, packet.generation),
         packet.pts,
+        now,
     )
 }
 

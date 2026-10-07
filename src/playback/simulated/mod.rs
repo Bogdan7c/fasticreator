@@ -1,15 +1,17 @@
 //! Явно синтетический continuous producer. Файлы, decoder и GPU здесь отсутствуют.
 mod image;
 mod install;
+#[cfg(test)]
+mod tests;
 mod worker;
 
 use crate::model::ids::{ClipId, MediaId};
 use crate::playback::{adapter::InstallError, audio::InputPort, scheduler::InstanceFactories};
 pub use install::Factory;
-use player_core::ExternalPresentationClock;
+use player_core::{ExternalPresentationClock, MediaInstanceId};
 use std::{
     collections::BTreeSet,
-    num::NonZeroUsize,
+    num::{NonZeroU64, NonZeroUsize},
     sync::{Arc, Mutex},
 };
 pub use worker::{SyntheticFrame, Worker};
@@ -50,6 +52,8 @@ pub enum Scenario {
 }
 #[derive(Default)]
 struct Controls {
+    /// Сколько media instance id уже выдано; следующий id — это значение плюс один.
+    issued_media_instances: u64,
     scenario: Scenario,
     offline: BTreeSet<MediaId>,
     commands: u64,
@@ -75,6 +79,21 @@ impl SimulationControl {
     #[cfg(test)]
     pub fn late_frame_count(&self) -> u64 {
         self.0.lock().expect("simulation control").late_queued
+    }
+    /// Выдаёт уникальный в рамках симуляции `MediaInstanceId`: два instance одного
+    /// проекта не должны делить identity (раньше он был зашит как 1).
+    pub(super) fn issue_media_instance(&self) -> Result<MediaInstanceId, InstallError> {
+        let mut controls = self
+            .0
+            .lock()
+            .map_err(|_| InstallError::Protocol("simulation control is poisoned"))?;
+        let next = controls
+            .issued_media_instances
+            .checked_add(1)
+            .and_then(NonZeroU64::new)
+            .ok_or(InstallError::Protocol("media instance ids are exhausted"))?;
+        controls.issued_media_instances = next.get();
+        Ok(MediaInstanceId::from_non_zero(next))
     }
     pub fn set_scenario(&self, scenario: Scenario) {
         self.0.lock().expect("simulation control").scenario = scenario;

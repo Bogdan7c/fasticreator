@@ -87,11 +87,11 @@ impl UiState {
     // Создать состояние и задать имя проекта данным заголовком.
     pub fn with_project_name(project_name: String) -> Self {
         // Собираем обычное состояние со всеми корректными значениями зон.
-        let mut state = Self::default();
         // Заменяем только заданное при создании имя проекта.
-        state.project_name = project_name;
-        // Возвращаем согласованное состояние интерфейса.
-        state
+        Self {
+            project_name,
+            ..Self::default()
+        }
     }
     // Выделить клип по устойчивому идентификатору документа: одиночное выделение.
     pub fn select_clip(&mut self, clip_id: ClipId) {
@@ -185,7 +185,7 @@ mod tests {
         // Утверждаем, что имя сохранилось.
         assert_eq!(state.project_name, "My Project");
         // Утверждаем, что подсостояния собраны по умолчанию.
-        assert!(!state.player.is_playing);
+        assert!(!state.player.is_playing());
         assert!(state.timeline.snapping);
     }
 }

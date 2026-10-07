@@ -604,19 +604,19 @@ fn scrubbing_the_ruler_moves_the_playhead_and_pauses_playback() {
     // Первый кадр движения начинает скраббинг.
     let mid = Pos2::new((press.x + release.x) / 2.0, middle);
     run_frame(&context, &mut app, vec![Event::PointerMoved(mid)], 1.01);
-    let after_mid = app.state.player.playhead;
+    let after_mid = app.state.player.playhead();
     assert!(
         after_mid > secs(0.0),
         "скраббинг не сдвинул плейхед: {after_mid:?}"
     );
     // Воспроизведение остановлено: мышь и часы плеера не спорят за плейхед.
     assert!(
-        !app.state.player.is_playing,
+        !app.state.player.is_playing(),
         "скраббинг не остановил воспроизведение"
     );
     // Ведём курсор дальше: плейхед следует за ним, а не ждёт отпускания.
     run_frame(&context, &mut app, vec![Event::PointerMoved(release)], 1.02);
-    let after_drag = app.state.player.playhead;
+    let after_drag = app.state.player.playhead();
     assert!(
         after_drag > after_mid,
         "плейхед не пошёл за курсором: {after_mid:?} → {after_drag:?}"
@@ -624,7 +624,8 @@ fn scrubbing_the_ruler_moves_the_playhead_and_pauses_playback() {
     // Отпускание ничего не отменяет: плейхед остаётся на последнем месте.
     run_frame(&context, &mut app, pointer_events(release, false), 1.03);
     assert_eq!(
-        app.state.player.playhead, after_drag,
+        app.state.player.playhead(),
+        after_drag,
         "отпускание сдвинуло плейхед прочь от курсора"
     );
     // Документ от скраббинга не меняется: плейхед — состояние интерфейса.
@@ -658,9 +659,9 @@ fn scrubbing_keeps_playing_when_the_pause_setting_is_off() {
     run_frame(&context, &mut app, vec![Event::PointerMoved(release)], 1.01);
     // Воспроизведение продолжается: настройка выключена.
     assert!(
-        app.state.player.is_playing,
+        app.state.player.is_playing(),
         "выключенная настройка всё равно поставила паузу"
     );
     // Плейхед всё равно встал туда, куда его повели.
-    assert!(app.state.player.playhead > secs(0.0));
+    assert!(app.state.player.playhead() > secs(0.0));
 }

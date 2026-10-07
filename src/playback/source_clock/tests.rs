@@ -227,3 +227,59 @@ fn bridge_follows_consumed_audio_and_freezes_through_underrun() {
         Duration::from_secs(14)
     );
 }
+
+/// Чтения worker-а — чистая проекция: они не двигают last_observed и не фиксируют Ended.
+/// Доказательство: после чтения «в будущем» владелец ещё может опросить более раннее время.
+#[test]
+fn worker_reads_do_not_mutate_project_clock_state() {
+    let time = ControlledTime(Arc::new(AtomicU64::new(0)));
+    let clock = Arc::new(Mutex::new(
+        ProjectClock::new(seconds(100), time.clone()).unwrap(),
+    ));
+    clock.lock().unwrap().play().unwrap();
+    let bridge = SourceClockBridge::new(clock.clone(), mapping(0, 0, 1.0));
+    // Время ушло за конец проекта: проекция Ended, но владелец ничего не фиксировал.
+    time.0.store(200_000_000_000, Ordering::SeqCst);
+    assert_eq!(
+        bridge.position_at(Instant::now()).unwrap().state,
+        PresentationClockState::Frozen
+    );
+    bridge
+        .position_after_wall_delay(Instant::now(), Duration::from_secs(1))
+        .unwrap();
+    bridge
+        .deadline(Instant::now(), Duration::from_secs(1))
+        .unwrap();
+    // Прежние чтения записали бы last_observed=200s, и owner получил бы MonotonicRegression.
+    time.0.store(50_000_000_000, Ordering::SeqCst);
+    assert_eq!(
+        clock.lock().unwrap().snapshot().unwrap(),
+        crate::playback::clock::ClockSnapshot {
+            position: ProjectTime::new(seconds(50)),
+            state: ClockState::Playing,
+        }
+    );
+}
+
+/// Source-цель вне области mapping и позиция часов до окна клипа — не авария часов.
+#[test]
+fn deadline_for_out_of_domain_targets_is_not_a_clock_fault() {
+    let clock = Arc::new(Mutex::new(
+        ProjectClock::new(seconds(100), ControlledTime(Arc::new(AtomicU64::new(0)))).unwrap(),
+    ));
+    // Позиция часов 0 < старта клипа 2s: source отрицательный (preroll), цель в будущем.
+    let before_clip = SourceClockBridge::new(clock.clone(), mapping(2, 0, 1.0));
+    assert_eq!(
+        before_clip
+            .deadline(Instant::now(), Duration::from_secs(3))
+            .unwrap(),
+        SourcePresentationDeadline::Frozen
+    );
+    // Обратная проекция цели переполняет i64: вне диапазона, а не PresentationClockUnavailable.
+    let slow = SourceClockBridge::new(clock, mapping(0, 0, 0.01));
+    assert_eq!(
+        slow.deadline(Instant::now(), Duration::from_secs(10_000_000_000))
+            .unwrap(),
+        SourcePresentationDeadline::OutsideClockRange
+    );
+}

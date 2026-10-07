@@ -1,10 +1,10 @@
 //! Приёмка seek одного instance. Video ждёт coverage кадра; audio — exact owner
 //! outcome команды. Здесь нет worker, часов или GPU leases.
 use super::{
-    plan::track::PlaybackClip,
+    plan::track::{PlaybackClip, SelectedStream},
     time::{ClipTimeMapping, FrameCoverage, FrameTimestamp, ProjectTime, SourceTime, TimeError},
 };
-use crate::model::ids::ClipId;
+use crate::model::{ids::ClipId, media::MediaKind};
 
 /// Ключ принадлежит одному долгоживущему владельцу приёмки; не сбрасывается при замене plan.
 /// Полные document/session/media identities добавляет protocol S10 перед вызовом этой границы.
@@ -52,7 +52,6 @@ pub enum IgnoredFrame {
     MissingCoverage,
     InconsistentCoverage,
     BeforeTarget,
-    AfterTarget,
     AwaitingAudioOutcome,
 }
 
@@ -80,6 +79,33 @@ pub enum FrameAcceptance<Frame> {
     },
 }
 
+/// Результат подтверждения audio-команды: причины отказа не сливаются в один `None`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioAckOutcome {
+    /// Ключ совпал с pending audio seek; ожидание снято.
+    Completed(SeekTarget),
+    /// Ожидающего seek нет вообще.
+    NoPending,
+    /// Ключ принадлежит прежнему поколению; актуальный pending не тронут.
+    Stale,
+    /// Ключ актуален, но завершение этой цели идёт через video frame.
+    NotAudioGate,
+}
+
+/// Результат терминального отказа исполнителя.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RefusalOutcome {
+    /// Ключ совпал; ожидание снято, причина возвращена владельцу состояния.
+    Cleared {
+        target: SeekTarget,
+        reason: SeekRefusal,
+    },
+    /// Ожидающего seek нет.
+    NoPending,
+    /// Отказ относится к прежнему поколению; актуальный pending не тронут.
+    Stale,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct PendingSeek {
     target: SeekTarget,
@@ -92,6 +118,19 @@ enum CompletionGate {
     AudioCommand,
 }
 
+impl CompletionGate {
+    /// Явное соответствие без wildcard: новый вид stream обязан получить осознанный gate.
+    fn for_stream(stream: SelectedStream) -> Self {
+        match stream {
+            SelectedStream::Media(MediaKind::Video) => Self::VideoFrame,
+            SelectedStream::Media(MediaKind::Audio) => Self::AudioCommand,
+            // Сгенерированный текст не декодируется, но его кадры выдаёт worker
+            // (RenderText), поэтому seek подтверждается кадром, как у video.
+            SelectedStream::GeneratedText => Self::VideoFrame,
+        }
+    }
+}
+
 /// Владеет только поколениями запросов и ожиданием подходящего кадра.
 #[derive(Debug, Default)]
 pub struct SeekAcceptance {
@@ -100,6 +139,12 @@ pub struct SeekAcceptance {
 }
 
 impl SeekAcceptance {
+    /// Тестовый хук: следующий `request` вернёт `GenerationExhausted`.
+    #[cfg(test)]
+    pub(crate) fn exhaust_generation_for_tests(&mut self) {
+        self.generation = u64::MAX;
+    }
+
     pub fn pending(&self) -> Option<SeekTarget> {
         self.pending.map(|pending| pending.target)
     }
@@ -130,30 +175,28 @@ impl SeekAcceptance {
             source,
         };
         self.generation = generation;
-        let completion = match clip.selected_stream() {
-            super::plan::track::SelectedStream::Media(crate::model::media::MediaKind::Audio) => {
-                CompletionGate::AudioCommand
-            }
-            _ => CompletionGate::VideoFrame,
-        };
         self.pending = Some(PendingSeek {
             target,
             mapping,
-            completion,
+            completion: CompletionGate::for_stream(clip.selected_stream()),
         });
         Ok(target)
     }
     /// Только audio может завершить контрольный seek по Applied owner outcome.
     /// Video ack не доказывает показ кадра и не снимает pending. Caller сначала
     /// проверяет полные stream identities и сам authoritative outcome.
-    pub fn acknowledge_audio(&mut self, key: SeekKey) -> Option<SeekTarget> {
-        let pending = self.pending?;
-        if pending.target.key != key || !matches!(pending.completion, CompletionGate::AudioCommand)
-        {
-            return None;
+    pub fn acknowledge_audio(&mut self, key: SeekKey) -> AudioAckOutcome {
+        let Some(pending) = self.pending else {
+            return AudioAckOutcome::NoPending;
+        };
+        if pending.target.key != key {
+            return AudioAckOutcome::Stale;
+        }
+        if !matches!(pending.completion, CompletionGate::AudioCommand) {
+            return AudioAckOutcome::NotAudioGate;
         }
         self.pending = None;
-        Some(pending.target)
+        AudioAckOutcome::Completed(pending.target)
     }
 
     /// Early/stale/unknown не доходят до consumer и оставляют текущий запрос pending.
@@ -201,13 +244,15 @@ impl SeekAcceptance {
                 frame,
             };
         }
-        if !coverage.contains(pending.target.source) {
-            let reason = if coverage.end() <= pending.target.source {
-                IgnoredFrame::BeforeTarget
-            } else {
-                IgnoredFrame::AfterTarget
+        // Кадр целиком раньше цели — preroll, ждём следующий. Кадр, начавшийся ПОСЛЕ
+        // цели, завершает seek: decode стартует с keyframe <= цели (или с начала
+        // stream), поэтому ничего более раннего уже не придёт. Иначе seek в
+        // точку до первого PTS источника не завершился бы никогда.
+        if coverage.end() <= pending.target.source {
+            return FrameAcceptance::Ignored {
+                reason: IgnoredFrame::BeforeTarget,
+                frame,
             };
-            return FrameAcceptance::Ignored { reason, frame };
         }
         // Ошибка проекции терминальна: не оставляем ожидание, которое уже не может завершиться.
         self.pending = None;
@@ -227,17 +272,18 @@ impl SeekAcceptance {
     }
 
     /// Stale отказ не снимает новый seek. Причина возвращается владельцу наблюдаемого состояния.
-    pub fn refuse(
-        &mut self,
-        key: SeekKey,
-        reason: SeekRefusal,
-    ) -> Option<(SeekTarget, SeekRefusal)> {
-        let pending = self.pending?;
+    pub fn refuse(&mut self, key: SeekKey, reason: SeekRefusal) -> RefusalOutcome {
+        let Some(pending) = self.pending else {
+            return RefusalOutcome::NoPending;
+        };
         if pending.target.key != key {
-            return None;
+            return RefusalOutcome::Stale;
         }
         self.pending = None;
-        Some((pending.target, reason))
+        RefusalOutcome::Cleared {
+            target: pending.target,
+            reason,
+        }
     }
 }
 

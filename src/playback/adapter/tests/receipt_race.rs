@@ -23,6 +23,10 @@ enum Race {
     ControlDisconnected,
     TerminalWrittenDuringControl,
     AcceptedWithoutTerminal,
+    /// Authorization отвергнута до commit; terminal Failed записан вместе с control outcome.
+    RejectedTerminalDuringControl,
+    /// Нарушение контракта donor: Rejected без terminal record.
+    RejectedWithoutTerminal,
 }
 struct Owner {
     request: MediaInstallRequestId,
@@ -33,6 +37,18 @@ struct Owner {
 }
 impl Owner {
     fn completion(&self) -> MediaInstallCompletion {
+        if matches!(self.race, Race::RejectedTerminalDuringControl) {
+            return MediaInstallCompletion::Failed {
+                request_id: self.request,
+                failure: player_core::MediaInstallFailure::new(
+                    player_core::MediaInstallFailureStage::OpenTransition,
+                    player_core::PlayerError::new(
+                        player_core::PlayerErrorKind::RuntimeError,
+                        "authorization rejected before commit",
+                    ),
+                ),
+            };
+        }
         MediaInstallCompletion::Installed {
             request_id: self.request,
             media_instance_id: MediaInstanceId::from_non_zero(NonZeroU64::new(88).unwrap()),
@@ -53,11 +69,18 @@ impl InstallOwner for Owner {
     fn take_completion(&mut self) -> Option<MediaInstallCompletion> {
         if !self.authorized
             || self.terminal_drained
-            || matches!(self.race, Race::AcceptedWithoutTerminal)
+            || matches!(
+                self.race,
+                Race::AcceptedWithoutTerminal | Race::RejectedWithoutTerminal
+            )
         {
             return None;
         }
-        if matches!(self.race, Race::TerminalWrittenDuringControl) && !self.control_drained {
+        if matches!(
+            self.race,
+            Race::TerminalWrittenDuringControl | Race::RejectedTerminalDuringControl
+        ) && !self.control_drained
+        {
             return None;
         }
         self.terminal_drained = true;
@@ -70,6 +93,9 @@ impl InstallOwner for Owner {
         self.control_drained = true;
         match self.race {
             Race::ControlDisconnected => ControlPoll::Failed(InstallError::Disconnected),
+            Race::RejectedTerminalDuringControl | Race::RejectedWithoutTerminal => {
+                ControlPoll::Outcome(MediaInstallControlOutcome::AuthorizationRejectedBeforeCommit)
+            }
             _ => ControlPoll::Outcome(MediaInstallControlOutcome::AuthorizationAccepted),
         }
     }
@@ -189,14 +215,14 @@ struct NoWake;
 impl PlaybackWake for NoWake {
     fn wake(&self) {}
 }
-fn setup(
-    race: Race,
-) -> (
+/// Host, ключ candidate, счётчик commit и флаг валидности resource generation.
+type RaceSetup = (
     PlaybackAdapter<ControlledFactory>,
     InstallKey,
     Rc<Cell<usize>>,
     Rc<Cell<bool>>,
-) {
+);
+fn setup(race: Race) -> RaceSetup {
     let commits = Rc::new(Cell::new(0));
     let valid = Rc::new(Cell::new(true));
     let mut host = PlaybackAdapter::new(
@@ -308,4 +334,34 @@ fn resource_generation_invalidation_between_ready_and_authorize_blocks_commit() 
     assert_eq!(commits.get(), 0);
     assert!(host.current_source().is_none());
     assert_eq!(host.stage(key), Some(InstallStage::ReadyToCommit));
+}
+#[test]
+fn rejected_authorization_delivers_its_terminal_in_the_same_poll() {
+    let (mut host, key, commits, _) = setup(Race::RejectedTerminalDuringControl);
+    assert_eq!(host.authorize_install(key), ControlResult::Accepted);
+    // Terminal Failed записан вместе с outcome: ждать второго poll не нужно.
+    assert!(matches!(
+        host.try_next_install(),
+        HostEvent::Failed {
+            error: InstallError::MediaInstall(_),
+            ..
+        }
+    ));
+    assert_eq!(commits.get(), 0);
+    assert_eq!(host.candidate_count(), 0);
+    assert!(host.current_source().is_none());
+}
+#[test]
+fn rejected_authorization_without_terminal_is_a_visible_protocol_error() {
+    let (mut host, key, commits, _) = setup(Race::RejectedWithoutTerminal);
+    host.authorize_install(key);
+    assert!(matches!(
+        host.try_next_install(),
+        HostEvent::Error {
+            error: InstallError::Protocol("control outcome without terminal record"),
+            ..
+        }
+    ));
+    assert_eq!(commits.get(), 0);
+    assert_eq!(host.candidate_count(), 1);
 }

@@ -114,3 +114,9 @@ actual-work capacity S13 и wake integration будущих этапов не п
 permit передаётся SourceFactory и сохраняется actual owners до cleanup; lifecycle
 constructor fallible (минимум2 слота), physical terminal и latest target retry
 независимы от logical receipts. Историческое ограничение S11/S12 закрыто S13.
+
+## Исправления по ревью (2026-10-07)
+
+- `ControlPoll::Outcome` обрабатывается явно: `AuthorizationRejectedBeforeCommit`/`CancellationAccepted`/`AlreadyTerminal` означают, что donor уже записал terminal, и он забирается в том же poll; отсутствие terminal — видимая `Protocol` ошибка, а не зависание.
+- Занятый control (`authorize`/`cancel` до outcome предыдущего) возвращает отдельный `InstallError::ControlPending`, не `QueueFull`: capacity wake здесь не поможет, cancel не порождает Error-события.
+- Не изменено (нужно решение владельца): судьба candidate при `InstallPoll::Failed` (не `QueueFull`), cancel-ошибках и неверной identity receipt — контракт S11 сохраняет ownership и повторяет Error (тесты `control_disconnect_cannot_hide_written_installed_or_usable_frame`, `wrong_receipt_and_fatal_error_preserve_outstanding_ownership`).

@@ -189,7 +189,7 @@ pub fn show(
         // Данные кадра для тулбара: рабочий диапазон, плейхед, ширина области времени.
         toolbar::ToolbarFrame {
             project,
-            playhead: state.player.playhead,
+            playhead: state.player.playhead(),
             clips_width,
             history,
             // Пауза при скраббинге: её включает переключатель режимов.
@@ -210,11 +210,11 @@ pub fn show(
     // Автопрокрутка: у краёв вида таймлайн сам везёт окно за курсором.
     follow_pointer_edges(ui, state, frame, project, clips_width);
     // При воспроизведении playhead остаётся в viewport, не меняя ручной зум или document.
-    if state.player.is_playing {
+    if state.player.is_playing() {
         // Граница состояния владеет началом окна и самостоятельно ограничивает его проектом.
         state
             .timeline
-            .scroll_time_into_view(state.player.playhead, project, clips_width);
+            .scroll_time_into_view(state.player.playhead(), project, clips_width);
     }
     // Пересобираем окно времени: ввод и follow-playhead могли изменить видимое начало.
     let view = state.timeline.view(project, clips_width);
@@ -283,12 +283,12 @@ pub fn show(
         );
     }
     // Плейхед рисуется последним: он лежит поверх линейки, дорожек и полосы прокрутки.
-    tracks::draw_playhead(ui, frame, view, state.player.playhead);
+    tracks::draw_playhead(ui, frame, view, state.player.playhead());
     // Заголовок колонки линейки показывает время плейхеда: он рисуется поверх линейки.
     draw_playhead_time(
         ui,
         frame,
-        state.player.playhead,
+        state.player.playhead(),
         document.settings().frame_rate(),
         config,
     );

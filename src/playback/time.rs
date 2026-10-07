@@ -7,6 +7,13 @@ use crate::model::{
 };
 use media_core::{TimeBase, TrackTimestamp, TrackTimestampUnits};
 
+/// Тики в секунде как u64. Положительность проверяется при компиляции, поэтому
+/// приведение знакового типа заведомо без потери знака.
+const TICKS_PER_SECOND_U64: u64 = {
+    assert!(TICKS_PER_SECOND > 0);
+    TICKS_PER_SECOND as u64
+};
+
 /// Ошибка преобразования остаётся наблюдаемой; overflow никогда не становится нулём.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TimeError {
@@ -36,7 +43,7 @@ impl EngineTimebase {
         }
         // u32 × 35_280_000 помещается в u64; дальнейший продукт вычисляет Time в i128.
         let ticks_per_unit = Rational::new(
-            TICKS_PER_SECOND as u64 * u64::from(base.numer),
+            TICKS_PER_SECOND_U64 * u64::from(base.numer),
             u64::from(base.denom),
         )
         .ok_or(TimeError::InvalidTimeBase)?;

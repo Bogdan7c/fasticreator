@@ -3,20 +3,30 @@ use std::time::{Duration, Instant};
 use media_core::{MediaDuration, MediaTime};
 
 use crate::{
-    MediaPlaybackWindow, PlaybackState, PlayerError, PlayerErrorKind, PlayerResult, SeekRequest,
+    MediaPlaybackWindow, PlaybackState, PlayerCommandOutcome, PlayerCommandReject, PlayerError,
+    PlayerErrorKind, PlayerResult, SeekRequest,
 };
 
 use super::PlayerSession;
 
 impl PlayerSession {
     /// Обновляет позицию playback из clock/UI без накопления high-frequency событий.
-    pub fn update_current_position(&mut self, position: Duration) {
+    ///
+    /// При внешнем presentation clock позицию владеет он: публикация извне отвергается
+    /// typed reject-ом и не меняет snapshot и anchor.
+    pub fn update_current_position(&mut self, position: Duration) -> PlayerCommandOutcome {
+        if self.uses_external_presentation_clock() {
+            return PlayerCommandOutcome::Rejected(
+                PlayerCommandReject::PositionOwnedByExternalClock,
+            );
+        }
         // Публичный setter остаётся явной lifecycle-операцией: caller меняет
         // позицию и тем самым создаёт новый no-audio anchor в одной точке времени.
         let observed_at = Instant::now();
         let source_position = self.absolute_position_for_relative(position.into());
         self.publish_clock_sample(source_position.as_duration());
         self.reanchor_no_audio_clock(source_position.as_duration(), observed_at);
+        PlayerCommandOutcome::Applied
     }
 
     /// Публикует измеренную absolute source position как relative public position.
@@ -197,13 +207,13 @@ impl PlayerSession {
     }
 
     /// Добавляет delta к текущей позиции без panic при переполнении.
-    pub fn advance_position(&mut self, delta: Duration) {
+    pub fn advance_position(&mut self, delta: Duration) -> PlayerCommandOutcome {
         let next_position = self
             .snapshot
             .current_position
             .checked_add(delta)
             .unwrap_or(Duration::MAX);
-        self.update_current_position(next_position);
+        self.update_current_position(next_position)
     }
 
     /// Разрешает seek target в абсолютную media-позицию без изменения runtime seek policy.

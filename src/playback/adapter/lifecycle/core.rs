@@ -42,7 +42,10 @@ impl CoreWorkerLifecycle {
                 Err(error) => return ReleasePoll::SendError(error),
             }
         }
-        let receipt = &self.release.as_ref().expect("receipt admitted above").1;
+        // Receipt сохранён выше; отсутствие трактуем как «ещё не готово», а не panic.
+        let Some((_, receipt)) = &self.release else {
+            return ReleasePoll::Pending;
+        };
         let outcome = match receipt.try_take_outcome() {
             Ok(None) => return ReleasePoll::Pending,
             Ok(Some(outcome)) => ReleasePoll::Outcome(outcome),

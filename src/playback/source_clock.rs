@@ -32,7 +32,8 @@ impl<T: MonotonicTime> SourceClockBridge<T> {
 impl<T: MonotonicTime + Send> ExternalPresentationClock for SourceClockBridge<T> {
     fn position_at(&self, _observed_at: Instant) -> PlayerResult<PresentationClockPosition> {
         // ProjectClock использует свой неизменный monotonic origin, а не cadence worker-а.
-        let snapshot = self.clock()?.snapshot().map_err(clock_error)?;
+        // Worker только проецирует время (peek): переходы Ended/anchor делает владелец.
+        let snapshot = self.clock()?.peek_snapshot().map_err(clock_error)?;
         let source = self
             .mapping
             .source_at(snapshot.position)
@@ -53,7 +54,7 @@ impl<T: MonotonicTime + Send> ExternalPresentationClock for SourceClockBridge<T>
     ) -> PlayerResult<Duration> {
         let project = self
             .clock()?
-            .position_after_wall_delay(delay)
+            .peek_position_after_wall_delay(delay)
             .map_err(clock_error)?;
         source_duration(self.mapping.source_at(project).map_err(clock_error)?)
     }
@@ -63,29 +64,39 @@ impl<T: MonotonicTime + Send> ExternalPresentationClock for SourceClockBridge<T>
         target: Duration,
     ) -> PlayerResult<SourcePresentationDeadline> {
         let source = source_time(target)?;
-        let mut project = self.mapping.project_at(source).map_err(clock_error)?;
+        // Цель вне области значений mapping (overflow обратной проекции) — это «вне
+        // диапазона часов», а не авария часов: worker не должен считать её фатальной.
+        let Ok(mut project) = self.mapping.project_at(source) else {
+            return Ok(SourcePresentationDeadline::OutsideClockRange);
+        };
         // Inverse nearest rounding не должен назначить показ до source target.
-        if self.mapping.source_at(project).map_err(clock_error)? < source {
-            project = crate::model::time::mapping::ProjectTime::new(
-                project
-                    .time()
-                    .checked_add(Time::from_ticks(1))
-                    .map_err(clock_error)?,
-            );
+        match self.mapping.source_at(project) {
+            Ok(back) if back < source => {
+                let Ok(shifted) = project.time().checked_add(Time::from_ticks(1)) else {
+                    return Ok(SourcePresentationDeadline::OutsideClockRange);
+                };
+                project = crate::model::time::mapping::ProjectTime::new(shifted);
+            }
+            Ok(_) => {}
+            Err(_) => return Ok(SourcePresentationDeadline::OutsideClockRange),
         }
-        let mut clock = self.clock()?;
+        let clock = self.clock()?;
         // Сравниваем source target до inverse rounding: уже наступивший PTS всегда Due.
-        let current = clock.snapshot().map_err(clock_error)?;
-        if target
-            <= source_duration(
-                self.mapping
-                    .source_at(current.position)
-                    .map_err(clock_error)?,
-            )?
-        {
+        let current = clock.peek_snapshot().map_err(clock_error)?;
+        // Позиция часов может лежать до начала source-окна клипа (отрицательный
+        // source, preroll): тогда сравнивать нечего, цель заведомо в будущем.
+        let current_source = self
+            .mapping
+            .source_at(current.position)
+            .ok()
+            .and_then(|source| source_duration(source).ok());
+        if current_source.is_some_and(|current_source| target <= current_source) {
             return Ok(SourcePresentationDeadline::Due);
         }
-        match clock.presentation_deadline(project).map_err(clock_error)? {
+        match clock
+            .peek_presentation_deadline(project)
+            .map_err(clock_error)?
+        {
             PresentationDeadline::Due => Ok(SourcePresentationDeadline::Due),
             PresentationDeadline::After(delay) => Ok(SourcePresentationDeadline::After(delay)),
             PresentationDeadline::Frozen => Ok(SourcePresentationDeadline::Frozen),

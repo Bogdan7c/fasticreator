@@ -186,12 +186,6 @@ fn stale_unknown_and_uncovered_frames_cannot_change_surface_or_complete_new_seek
             Some(coverage(engine_pts(-2), engine_pts(-1))),
             IgnoredFrame::BeforeTarget,
         ),
-        (
-            target.key,
-            engine_pts(101),
-            Some(coverage(engine_pts(101), engine_pts(102))),
-            IgnoredFrame::AfterTarget,
-        ),
     ];
     let mut presenter = RecordingPresentation::default();
     for (key, pts, interval, reason) in cases {
@@ -201,7 +195,10 @@ fn stale_unknown_and_uncovered_frames_cannot_change_surface_or_complete_new_seek
         assert!(presenter.shown.is_empty());
         assert_eq!(seek.pending(), Some(target));
     }
-    assert_eq!(seek.refuse(old.key, SeekRefusal::EndOfStream), None);
+    assert_eq!(
+        seek.refuse(old.key, SeekRefusal::EndOfStream),
+        RefusalOutcome::Stale
+    );
     assert_eq!(seek.pending(), Some(target));
     presenter.deliver(seek.accept(target.key, engine_pts(100), Some(accepted_coverage), 8));
     assert_eq!(presenter.shown[0].frame, 8);
@@ -270,7 +267,7 @@ fn absent_resource_and_each_terminal_refusal_clear_only_matching_pending_request
         let target = seek.request(clip(&plan), target.project).unwrap();
         assert_eq!(
             seek.refuse(target.key, reason.clone()),
-            Some((target, reason))
+            RefusalOutcome::Cleared { target, reason }
         );
         assert!(seek.pending().is_none());
         assert_eq!(
@@ -280,7 +277,10 @@ fn absent_resource_and_each_terminal_refusal_clear_only_matching_pending_request
                 frame: 4
             }
         );
-        assert_eq!(seek.refuse(target.key, SeekRefusal::Cancelled), None);
+        assert_eq!(
+            seek.refuse(target.key, SeekRefusal::Cancelled),
+            RefusalOutcome::NoPending
+        );
     }
     assert!(
         PlaybackPlan::snapshot(&Project::new(ProjectSettings::default()))
@@ -472,12 +472,161 @@ fn generation_errors_preserve_existing_pending_and_return_payload_ownership() {
 fn audio_ack_cannot_complete_video_seek_or_change_an_absent_pending() {
     let (_, plan, _) = fixture();
     let mut seek = SeekAcceptance::default();
+    assert_eq!(
+        seek.acknowledge_audio(SeekKey {
+            clip: clip(&plan).id(),
+            generation: 1
+        }),
+        AudioAckOutcome::NoPending
+    );
+    let old = seek
+        .request(clip(&plan), project_at(2 * TICKS_PER_SECOND))
+        .unwrap();
     let target = seek
         .request(clip(&plan), project_at(2 * TICKS_PER_SECOND))
         .unwrap();
-    assert_eq!(seek.acknowledge_audio(target.key), None);
+    assert_eq!(seek.acknowledge_audio(old.key), AudioAckOutcome::Stale);
+    assert_eq!(
+        seek.acknowledge_audio(target.key),
+        AudioAckOutcome::NotAudioGate
+    );
     assert_eq!(seek.pending(), Some(target));
-    seek.refuse(target.key, SeekRefusal::Cancelled).unwrap();
-    assert_eq!(seek.acknowledge_audio(target.key), None);
+    assert!(matches!(
+        seek.refuse(target.key, SeekRefusal::Cancelled),
+        RefusalOutcome::Cleared { .. }
+    ));
+    assert_eq!(
+        seek.acknowledge_audio(target.key),
+        AudioAckOutcome::NoPending
+    );
     assert_eq!(seek.pending(), None);
+}
+
+/// Seek в точку до первого PTS источника: первый кадр потока начинается после цели
+/// и обязан завершить seek, иначе pending висит вечно (кадров раньше не будет).
+#[test]
+fn target_before_first_source_pts_settles_on_first_frame_after_target() {
+    let (_, plan, _) = fixture();
+    let mut seek = SeekAcceptance::default();
+    let target = seek
+        .request(clip(&plan), project_at(2 * TICKS_PER_SECOND))
+        .unwrap();
+    // Первый кадр источника начинается строго после цели (target.source = 100 кадров).
+    let first = engine_pts(105);
+    assert!(coverage(first, engine_pts(106)).start() > target.source);
+    let accepted = seek.accept(target.key, first, Some(coverage(first, engine_pts(106))), 5);
+    let FrameAcceptance::Ready(accepted) = accepted else {
+        panic!("кадр после цели должен завершить seek: {accepted:?}");
+    };
+    assert_eq!(accepted.target, target);
+    assert_eq!(accepted.frame, 5);
+    assert!(accepted.actual_source > target.source);
+    assert!(seek.pending().is_none());
+}
+
+/// Preroll-кадры раньше цели игнорируются, а кадр после разрыва всё равно завершает seek.
+#[test]
+fn frame_after_target_settles_even_after_ignored_preroll_frames() {
+    let (_, plan, _) = fixture();
+    let mut seek = SeekAcceptance::default();
+    let target = seek
+        .request(clip(&plan), project_at(2 * TICKS_PER_SECOND + 10))
+        .unwrap();
+    let early = seek.accept(
+        target.key,
+        engine_pts(98),
+        Some(coverage(engine_pts(98), engine_pts(99))),
+        1,
+    );
+    assert!(matches!(
+        early,
+        FrameAcceptance::Ignored {
+            reason: IgnoredFrame::BeforeTarget,
+            ..
+        }
+    ));
+    assert_eq!(seek.pending(), Some(target));
+    assert!(matches!(
+        seek.accept(
+            target.key,
+            engine_pts(103),
+            Some(coverage(engine_pts(103), engine_pts(104))),
+            2
+        ),
+        FrameAcceptance::Ready(_)
+    ));
+}
+
+/// Сгенерированный текст подтверждает seek кадром worker-а (как video), а не audio-ack:
+/// выбор gate явный для каждого вида stream.
+#[test]
+fn generated_text_seek_completes_by_a_frame_and_not_by_audio_ack() {
+    let mut project = Project::new(ProjectSettings::default());
+    let track = project.add_track(TrackKind::Text, "text");
+    project
+        .add_clip(
+            track,
+            ClipSpec::text(
+                "Title",
+                "One",
+                TimeRange::new(Time::ZERO, Time::from_ticks(3 * TICKS_PER_SECOND)).unwrap(),
+            ),
+        )
+        .unwrap();
+    let plan = PlaybackPlan::snapshot(&project).unwrap();
+    let text_clip = plan
+        .visual()
+        .tracks()
+        .iter()
+        .flat_map(|track| track.clips())
+        .next()
+        .unwrap();
+    let mut seek = SeekAcceptance::default();
+    let target = seek.request(text_clip, project_at(1)).unwrap();
+    assert_eq!(seek.pending(), Some(target));
+    assert_eq!(
+        seek.acknowledge_audio(target.key),
+        AudioAckOutcome::NotAudioGate
+    );
+    let first = SourceTime::new(Time::ZERO);
+    let accepted = seek.accept(
+        target.key,
+        FrameTimestamp::Known(first),
+        Some(FrameCoverage::new(first, source_at(2)).unwrap()),
+        1,
+    );
+    assert!(matches!(accepted, FrameAcceptance::Ready(_)));
+    assert_eq!(seek.pending(), None);
+}
+
+/// Контракт S3: кадр, чей coverage.start() не равен его PTS, не принимается —
+/// owner coverage обязан строить его из того же timestamp, что и PTS.
+#[test]
+fn coverage_start_must_equal_frame_pts_exactly() {
+    let (_, plan, _) = fixture();
+    let mut seek = SeekAcceptance::default();
+    let target = seek
+        .request(clip(&plan), project_at(2 * TICKS_PER_SECOND))
+        .unwrap();
+    let pts = engine_pts(100);
+    let FrameTimestamp::Known(pts_time) = pts else {
+        unreachable!()
+    };
+    let shifted_start = SourceTime::new(pts_time.time().checked_add(Time::from_ticks(1)).unwrap());
+    let skewed = FrameCoverage::new(shifted_start, engine_end(101)).unwrap();
+    assert!(matches!(
+        seek.accept(target.key, pts, Some(skewed), 1),
+        FrameAcceptance::Ignored {
+            reason: IgnoredFrame::InconsistentCoverage,
+            ..
+        }
+    ));
+    assert_eq!(seek.pending(), Some(target));
+}
+
+fn engine_end(units: i64) -> SourceTime {
+    let FrameTimestamp::Known(time) = engine_pts(units) else {
+        unreachable!()
+    };
+    time
 }

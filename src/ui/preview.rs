@@ -228,7 +228,7 @@ pub fn show(
         ui,
         frame_rect,
         surface,
-        state.player.playhead,
+        state.player.playhead(),
         settings.frame_rate(),
         config,
     );
@@ -262,7 +262,7 @@ pub fn show(
             // Таймкод показывает единственный авторитетный requested playhead.
             transport.colored_label(
                 config.theme.accent,
-                format_timecode(state.player.playhead, settings.frame_rate()),
+                format_timecode(state.player.playhead(), settings.frame_rate()),
             );
             // Поле позволяет перейти к точному кадру частоты проекта.
             if let Some(action) = timecode_input(transport, state, settings.frame_rate(), config) {
@@ -326,7 +326,7 @@ pub fn show(
                 actions.push(PreviewAction::Transport(TransportAction::StepFrames(-1)));
             }
             // Play и pause — две формы одной команды транспорта.
-            let play_kind = if state.player.is_playing {
+            let play_kind = if state.player.is_playing() {
                 IconKind::Pause
             } else {
                 IconKind::Play
@@ -555,7 +555,7 @@ fn timecode_input(
     // Берём черновик предыдущего кадра, если пользователь уже печатает.
     let stored = ui.data_mut(|data| data.get_temp::<String>(draft_id));
     // При первом показе начинаем с настоящего requested playhead.
-    let mut draft = stored.unwrap_or_else(|| format_timecode(state.player.playhead, frame_rate));
+    let mut draft = stored.unwrap_or_else(|| format_timecode(state.player.playhead(), frame_rate));
     // Ввод готовится в маленьком поле транспорта.
     let response = ui.add_sized(
         Vec2::new(92.0, 22.0),
@@ -581,7 +581,7 @@ fn timecode_input(
     } else {
         // Пока поле не в фокусе и нет submit, подпись честно следует за transport playhead.
         if !response.has_focus() {
-            draft = format_timecode(state.player.playhead, frame_rate);
+            draft = format_timecode(state.player.playhead(), frame_rate);
         }
         // Без Enter состояние транспорта не меняется.
         None

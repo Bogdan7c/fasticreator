@@ -11,9 +11,9 @@
       "stage": "S09",
       "kind": "production-external-clock",
       "before_sha256": "98dd45d7eb9356264dd3ff791a611b9ebb44cff3349e6d9b85d5bc9aae2ca9ae",
-      "after_sha256": "ce7f4ed17bdf5a2779f8acbf310323357469377102eb470e8611f6d241a37e46",
+      "after_sha256": "a4d77cec4368af23d89d2f153d6a95537a11977d2d0c57704b5823367b4cd37c",
       "pristine_sha256": "98dd45d7eb9356264dd3ff791a611b9ebb44cff3349e6d9b85d5bc9aae2ca9ae",
-      "size_bytes": 18859
+      "size_bytes": 19025
     },
     {
       "path": "crates/player-core/src/error.rs",
@@ -92,9 +92,9 @@
       "stage": "S09",
       "kind": "production-external-clock",
       "before_sha256": "66a566688dfd0a3f86fd090eed004cca9bda6e120bbebf3d69ea2f672ea7b367",
-      "after_sha256": "f5aa71ec1a801b5b59cb3a7a3f110f269591b9eee1cc0b6ebcd146121f2dde62",
+      "after_sha256": "a2222abbd2657ec2d50fa146060455814976e2d3871766433152acef9623013a",
       "pristine_sha256": "66a566688dfd0a3f86fd090eed004cca9bda6e120bbebf3d69ea2f672ea7b367",
-      "size_bytes": 14467
+      "size_bytes": 15010
     },
     {
       "path": "crates/player-core/src/session/runtime_control.rs",
@@ -110,9 +110,9 @@
       "stage": "S09",
       "kind": "test",
       "before_sha256": null,
-      "after_sha256": "d19c1854dd0dd8194f1e495d44a88cc1fb1dc86664d887a508d90cea68e08c73",
+      "after_sha256": "70a035519e824b310c59106d071f3754a017909818e25c035be608f06ad9315f",
       "pristine_sha256": null,
-      "size_bytes": 13209
+      "size_bytes": 14482
     },
     {
       "path": "crates/player-core/src/session/tests/mod.rs",
@@ -146,9 +146,9 @@
       "stage": "S09",
       "kind": "production-external-clock",
       "before_sha256": "c5b674615d26a3926c953ccec322b6ad6cb217e867bd27b2bd0f8e032cd2f54b",
-      "after_sha256": "e19c8ddf9bb836734c642c01c27fed57110e5b064e2f0cccc7445f6a14baaf8b",
+      "after_sha256": "789da93e0edcd8d758954b758756a24c24eb46b8d43766710c6d8ede481190e0",
       "pristine_sha256": "c5b674615d26a3926c953ccec322b6ad6cb217e867bd27b2bd0f8e032cd2f54b",
-      "size_bytes": 27838
+      "size_bytes": 28004
     },
     {
       "path": "crates/player-core/src/session/tick/presentation_scheduler/timing.rs",
@@ -164,18 +164,18 @@
       "stage": "S09",
       "kind": "production-external-clock",
       "before_sha256": "06094a487d4653b9443416cc8aa931be725e1a8e9409e42abfcd77350feb74ec",
-      "after_sha256": "4ecf77bfd6e5c3d7d0e278e2ee398a227c2e1601829ecb76660522effdcdad4c",
+      "after_sha256": "b03aa4d0d90b28623080ffb57438486f07dfbf620090417499483201711e32db",
       "pristine_sha256": "06094a487d4653b9443416cc8aa931be725e1a8e9409e42abfcd77350feb74ec",
-      "size_bytes": 32176
+      "size_bytes": 32451
     },
     {
       "path": "crates/player-core/src/session/tick/wakeup.rs",
       "stage": "S09",
       "kind": "production-external-clock",
       "before_sha256": "e61bd3a6223f700955564e3de15f1b1332b6e1c8eb8894f6c4df4dcc394f9e2b",
-      "after_sha256": "7a1b124061048343417ef7f55dec377b4399127c930551227f2926f145821dca",
+      "after_sha256": "74659157fb68ab15f11d27b7a3f03b85cf2a6bcbed605e3eaf05f1e95496fb38",
       "pristine_sha256": "e61bd3a6223f700955564e3de15f1b1332b6e1c8eb8894f6c4df4dcc394f9e2b",
-      "size_bytes": 24868
+      "size_bytes": 24904
     },
     {
       "path": "crates/player-core/src/worker.rs",
@@ -239,6 +239,19 @@
       "after_sha256": "4dc4a2da74886d3c82e5e6cdb08bac1e32d9bcdd6c439911ecfb01851cb18534",
       "pristine_sha256": null,
       "size_bytes": 3202
+    },
+    {
+      "path": "crates/player-core/src/session/tick/tests.rs",
+      "stage": "review-fix",
+      "kind": "test",
+      "before_sha256": "24a31a804354f664c7f6c5d4d513ef95fe3da960278bc40a382b553fb21b9062",
+      "after_sha256": "2ac57d47fc0923cb99aa650bccfe9b3ed510b13274e51f83f14e64448522ce2c",
+      "pristine_sha256": "24a31a804354f664c7f6c5d4d513ef95fe3da960278bc40a382b553fb21b9062",
+      "size_bytes": 154184
     }
-  ]
+  ],
+  "review_fix": {
+    "date": "2026-10-07",
+    "description": "Quality review fixes in copied player-core: decode-ahead admission uses the tick instant (can_send_video_packet_to_decoder, VideoDecoderIoContext.now, pending_video_work_available); update_current_position/advance_position return PlayerCommandOutcome and reject with PositionOwnedByExternalClock under an external presentation clock. Hashes of the affected files updated."
+  }
 }

@@ -46,6 +46,9 @@ pub const AUDIO: Glyph = Glyph {
 };
 
 /// Вкладка Text: буквы «TI» с засечками.
+// 3.14 в траектории ниже — измеренная координата глифа, а не число π; менять её нельзя:
+// это сдвинет отрисовку и золотые снимки, поэтому подавляем lint только на этом glyph.
+#[allow(clippy::approx_constant)]
 pub const TEXT: Glyph = Glyph {
     name: "text",
     width: 16.0,

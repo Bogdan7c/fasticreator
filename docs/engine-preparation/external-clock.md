@@ -87,3 +87,9 @@ Observer fixture выдаёт настоящий render lease, но не GPU ima
 доставки presentation, не аппаратного rendering. Полные результаты gates:
 [evidence](evidence/S09/validation.json). Local divergence:
 [adaptation](evidence/S09/adaptation.json).
+
+## Исправления по ревью (2026-10-07)
+
+- `SourceClockBridge` читает через `peek_*` (без записи в `ProjectClock`). `deadline`: цель вне области mapping (overflow обратной проекции) даёт `OutsideClockRange`, а не `PresentationClockUnavailable`; позиция часов до окна клипа (отрицательный source/preroll) не ошибка — цель считается будущей. Слишком большой `Duration` цели по-прежнему ошибка преобразования.
+- Decode-ahead admission (`can_send_video_packet_to_decoder`, `pending_video_work_available`) использует момент tick-а, а не новый `Instant::now()`.
+- `update_current_position`/`advance_position` возвращают `PlayerCommandOutcome` и при external clock отвергают вызов `PlayerCommandReject::PositionOwnedByExternalClock` (snapshot и anchor не меняются). Расхождение с pristine: `evidence/S09/adaptation.json` (`review_fix`).

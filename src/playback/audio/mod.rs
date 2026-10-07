@@ -16,14 +16,6 @@ pub struct AudioFormat {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AudioEpoch(pub u64);
-impl AudioEpoch {
-    pub fn next(self) -> Result<Self, AudioError> {
-        self.0
-            .checked_add(1)
-            .map(Self)
-            .ok_or(AudioError::CounterOverflow)
-    }
-}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputHealth {
     Ready,

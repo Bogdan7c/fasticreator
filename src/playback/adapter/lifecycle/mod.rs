@@ -4,7 +4,7 @@ mod core;
 mod retry;
 #[allow(unused_imports)] // Реальные factories подключат этот building block позже.
 pub use core::CoreWorkerLifecycle;
-use retry::{DesiredSource, LatestCommands};
+use retry::{DesiredSource, LatestCommands, RetryGate};
 
 use super::*;
 use crate::playback::{
@@ -74,6 +74,19 @@ pub struct StopReport {
     pub clock: Result<(), ClockError>,
     pub audio: Result<(), AudioError>,
     pub consumption: Result<(), ClockError>,
+}
+impl StopReport {
+    /// Stop не завершён, пока clock, выход или финальное consumption ещё в ошибке.
+    /// Отсутствие выхода (`Absent`) — не сбой: останавливать нечего.
+    fn is_incomplete(&self) -> bool {
+        let consumption_failed = !matches!(
+            self.consumption,
+            Ok(()) | Err(ClockError::Audio(AudioError::Absent))
+        );
+        self.clock.is_err()
+            || !matches!(self.audio, Ok(()) | Err(AudioError::Absent))
+            || consumption_failed
+    }
 }
 #[derive(Debug, Clone, PartialEq)]
 pub enum SourceFailure {
@@ -252,11 +265,8 @@ where
                 plan,
                 snapshot,
                 clip,
-                occupied_when_full: if occupied_before >= capacity.limit() {
-                    capacity.limit()
-                } else {
-                    0
-                }, // factory QueueFull ждёт её capacity event
+                // Если слоты не заняты, QueueFull вернула factory: ждём её capacity event.
+                gate: RetryGate::after_queue_full(occupied_before, capacity.limit()),
             });
         }
         outcome
@@ -366,6 +376,9 @@ where
         if snapshot.state != ClockState::Ended || snapshot.position != ended.position {
             return Err(ProjectEndError::NotEnded);
         }
+        // Отложенная установка (QueueFull) относится к плану, который закончился:
+        // после capacity wake она не должна создать source для завершённого проекта.
+        self.latest_source = None;
         self.adapter
             .cancel_pending_installs(MediaInstallCancellationCause::TransportStop);
         self.release_installed();
@@ -379,8 +392,7 @@ where
         output: &mut impl CommonAudioOutput,
     ) -> StopReport {
         let report = Self::stop_output(clock, output);
-        self.stop_pending =
-            report.clock.is_err() || !matches!(report.audio, Ok(()) | Err(AudioError::Absent));
+        self.stop_pending = report.is_incomplete();
         report
     }
     fn stop_output<T: MonotonicTime>(

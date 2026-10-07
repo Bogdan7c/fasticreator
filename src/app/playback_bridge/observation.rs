@@ -110,7 +110,7 @@ impl PlaybackBridge {
                 active.observed = turn.clock.state;
                 let scenario = self.control.scenario();
                 let active_offline = active.plan.active_visual_at(turn.clock.position.time()).any(|i| matches!(i.clip().content(), crate::model::project::ClipContent::Media(media) if self.control.is_offline(*media)));
-                player.preview_status = if turn.gap {
+                let observed_status = if turn.gap {
                     PreviewStatus::NoFrame
                 } else if scenario == Scenario::Offline || active_offline {
                     PreviewStatus::Offline
@@ -147,8 +147,9 @@ impl PlaybackBridge {
                         PreviewFramePresence::Missing
                     })
                 };
+                player.observe_preview_status(observed_status);
                 active.pending = matches!(
-                    player.preview_status,
+                    player.preview_status(),
                     PreviewStatus::Loading | PreviewStatus::Seeking | PreviewStatus::Stale
                 );
                 if let Some(PresentationDeadline::After(delay)) = turn.deadline {

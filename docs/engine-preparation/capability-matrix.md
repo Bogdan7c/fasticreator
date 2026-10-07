@@ -42,3 +42,7 @@ synthetic panel support не переносится автоматически �
 
 Тесты: `src/playback/plan/tests/{active,capabilities}.rs` и S04 `tests.rs`.
 Evidence: [S05 validation](evidence/S05/validation.json).
+
+## Исправления по ревью (2026-10-07)
+
+- Transition без исходящего клипа в плане получает `CapabilityReason::MissingOutgoingClip` (usage Required) вместо молчаливого Required; source и дорожки клипов ищутся по индексам, построенным один раз.

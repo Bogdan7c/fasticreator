@@ -18,3 +18,6 @@ Clock remains sole master; no competing presentation/UI clock. `mem:playback-str
 
 ## S16 актуальное дополнение
 S16: PlayerState только observe_clock projection + UI view settings, UiState.tick_playback удалён. Native monotonic Instant, headless absolute injected time задаётся до shortcuts. Simulated audio consumption используется как common clock при audio tracks; monitor Off не останавливает время, underrun замораживает. Intent после pump требует post-panel repaint: app compose проверяет playback.has_work и has_pending.
+
+## Review fixes 2026-10-07
+BufferingReason{Requested,AudioHealth}: audio reports clear only AudioHealth buffering. peek_snapshot/peek_presentation_deadline/peek_position_after_wall_delay are pure worker-side projections (SourceClockBridge uses them; owner snapshot() commits transitions). SystemMonotonicTime is cfg(test) export only. Bridge deadline: out-of-mapping target -> OutsideClockRange; pre-clip negative source is not a fault.

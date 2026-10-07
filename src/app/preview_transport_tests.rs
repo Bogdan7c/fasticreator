@@ -64,7 +64,7 @@ fn actual_play_button_streams_multiple_frames_pause_and_observation_never_seek()
             .values()
             .any(|viewport| { viewport.repaint_delay <= app.config.playback.progress_interval })
     );
-    assert!(app.state.player.is_playing);
+    assert!(app.state.player.is_playing());
     run_frame(&context, &mut app, Vec::new(), 0.1);
     let commands = app.playback.simulation().commands();
     let first = app.frames.current().unwrap().at();
@@ -98,11 +98,11 @@ fn actual_play_button_streams_multiple_frames_pause_and_observation_never_seek()
         }],
         0.4,
     );
-    assert_eq!(app.state.player.playback_state, ClockState::Paused);
-    let paused = app.state.player.playhead;
+    assert_eq!(app.state.player.playback_state(), ClockState::Paused);
+    let paused = app.state.player.playhead();
     let uploads = app.frames.uploaded_frames();
     run_frame(&context, &mut app, Vec::new(), 50.0);
-    assert_eq!(app.state.player.playhead, paused);
+    assert_eq!(app.state.player.playhead(), paused);
     assert_eq!(app.frames.uploaded_frames(), uploads);
     assert_eq!(app.document(), &original);
 }
@@ -127,7 +127,7 @@ fn pending_failure_offline_and_unsupported_are_drawn_without_finite_provider() {
         let context = Context::default();
         settle(&context, &mut app, 0.0);
         let labels = run_frame(&context, &mut app, Vec::new(), 0.5);
-        assert_eq!(app.state.player.preview_status, expected);
+        assert_eq!(app.state.player.preview_status(), expected);
         assert!(labels.iter().any(|text| text == label), "{labels:?}");
         assert!(app.frames.current().is_none());
         if scenario == Scenario::Pending {
@@ -136,7 +136,7 @@ fn pending_failure_offline_and_unsupported_are_drawn_without_finite_provider() {
                 pause_playback: true,
             });
             let labels = run_frame(&context, &mut app, Vec::new(), 0.6);
-            assert_eq!(app.state.player.preview_status, PreviewStatus::Seeking);
+            assert_eq!(app.state.player.preview_status(), PreviewStatus::Seeking);
             assert!(labels.iter().any(|text| text == "Seeking…"));
         }
     }
@@ -153,15 +153,18 @@ fn fractional_seek_separates_requested_and_shown_and_frame_step_uses_project_fps
     app.apply_transport_action(TransportAction::Seek(target));
     settle(&context, &mut app, 0.1);
     let shown = app.frames.current().unwrap().at();
-    assert_eq!(app.state.player.playhead, target);
+    assert_eq!(app.state.player.playhead(), target);
     assert_ne!(shown, target);
     assert!(shown <= target);
     let step = app.document().settings().frame_rate().frame_duration();
     assert!(target.checked_sub(shown).unwrap() < step);
     app.apply_transport_action(TransportAction::StepFrames(1));
     settle(&context, &mut app, 0.2);
-    assert_eq!(app.state.player.playhead, target.checked_add(step).unwrap());
-    assert_eq!(app.state.player.playback_state, ClockState::Paused);
+    assert_eq!(
+        app.state.player.playhead(),
+        target.checked_add(step).unwrap()
+    );
+    assert_eq!(app.state.player.playback_state(), ClockState::Paused);
 }
 #[test]
 fn monitor_off_keeps_time_buffering_freezes_without_jump_and_preserves_texture() {
@@ -172,20 +175,20 @@ fn monitor_off_keeps_time_buffering_freezes_without_jump_and_preserves_texture()
     app.apply_transport_action(TransportAction::TogglePlayback);
     settle(&context, &mut app, 0.4);
     assert!(!app.state.player.monitor_audio);
-    assert_eq!(app.state.player.playhead, at(0.4));
+    assert_eq!(app.state.player.playhead(), at(0.4));
     let shown = app.frames.current().unwrap().at();
     app.playback.set_buffering(true);
     let labels = run_frame(&context, &mut app, Vec::new(), 0.5);
     assert!(labels.iter().any(|text| text == "Buffering…"));
-    assert_eq!(app.state.player.playback_state, ClockState::Buffering);
+    assert_eq!(app.state.player.playback_state(), ClockState::Buffering);
     run_frame(&context, &mut app, Vec::new(), 100.0);
-    assert_eq!(app.state.player.playhead, at(0.4));
+    assert_eq!(app.state.player.playhead(), at(0.4));
     assert_eq!(app.frames.current().unwrap().at(), shown);
     app.playback.set_buffering(false);
     // Recovery устанавливает baseline на последнем frozen poll, а не в начале underrun.
     run_frame(&context, &mut app, Vec::new(), 100.0);
     run_frame(&context, &mut app, Vec::new(), 100.2);
-    assert_eq!(app.state.player.playhead, at(0.6));
+    assert_eq!(app.state.player.playhead(), at(0.6));
 }
 #[test]
 fn gap_retains_texture_and_new_empty_drains_old_playing_runtime() {
@@ -198,7 +201,7 @@ fn gap_retains_texture_and_new_empty_drains_old_playing_runtime() {
     let shown = app.frames.current().unwrap().at();
     app.apply_transport_action(TransportAction::Seek(at(4.0)));
     settle(&context, &mut app, 0.1);
-    assert_eq!(app.state.player.preview_status, PreviewStatus::NoFrame);
+    assert_eq!(app.state.player.preview_status(), PreviewStatus::NoFrame);
     assert_eq!(app.frames.current().unwrap().at(), shown);
     app.apply_transport_action(TransportAction::GoToStart);
     settle(&context, &mut app, 0.2);
@@ -211,8 +214,8 @@ fn gap_retains_texture_and_new_empty_drains_old_playing_runtime() {
     );
     settle(&context, &mut app, 10.0);
     assert!(app.frames.current().is_none());
-    assert_eq!(app.state.player.playhead, Time::ZERO);
-    assert!(!app.state.player.is_playing);
+    assert_eq!(app.state.player.playhead(), Time::ZERO);
+    assert!(!app.state.player.is_playing());
     assert_eq!(app.playback.retiring_count(), 0);
     assert_eq!(app.playback.simulation().frames(), frames);
 }
@@ -223,7 +226,7 @@ fn invalid_capacity_is_an_explicit_failure_not_an_alternative_ui_clock() {
     let mut app = EditorApp::for_tests(config);
     let context = Context::default();
     run_frame(&context, &mut app, Vec::new(), 0.0);
-    assert_eq!(app.state.player.preview_status, PreviewStatus::Failed);
+    assert_eq!(app.state.player.preview_status(), PreviewStatus::Failed);
     assert!(
         app.state
             .last_notice
@@ -283,7 +286,7 @@ fn actual_timecode_input_seeks_fractional_stream_and_monitor_survives_rebuild() 
     let target =
         crate::state::parse_timecode("00:00:01:15", app.document().settings().frame_rate())
             .unwrap();
-    assert_eq!(app.state.player.playhead, target);
+    assert_eq!(app.state.player.playhead(), target);
     assert_eq!(app.frames.current().unwrap().at(), target);
     app.apply_transport_action(TransportAction::ToggleAudioMonitoring);
     assert_eq!(
@@ -318,10 +321,10 @@ fn continuous_playback_crosses_split_and_auto_follows_observed_position() {
     run_frame(&context, &mut app, Vec::new(), 1.0);
     let before = app.frames.current().unwrap().at();
     run_frame(&context, &mut app, Vec::new(), 2.6);
-    assert!(app.state.player.playhead > at(2.0));
+    assert!(app.state.player.playhead() > at(2.0));
     assert!(app.frames.current().unwrap().at() > at(2.0));
     assert!(app.frames.current().unwrap().at() > before);
-    assert!(app.state.player.is_playing);
+    assert!(app.state.player.is_playing());
     let span = crate::model::time::TimeSpan::of_project(app.document().content_duration());
     let width = 900.0;
     app.state.timeline.zoom_to(200.0, 0.0, span, width);
@@ -329,8 +332,8 @@ fn continuous_playback_crosses_split_and_auto_follows_observed_position() {
     run_frame(&context, &mut app, Vec::new(), 30.0);
     let view = app.state.timeline.view(span, width);
     assert!(view.visible_start() > before);
-    assert!(app.state.player.playhead >= view.visible_start());
-    assert!(app.state.player.playhead <= view.visible_range(width).end());
+    assert!(app.state.player.playhead() >= view.visible_start());
+    assert!(app.state.player.playhead() <= view.visible_range(width).end());
 }
 
 pub(super) fn video_project(trim: Time) -> crate::model::project::Project {
@@ -390,8 +393,8 @@ fn fractional_trim_preroll_still_uploads_the_active_composition() {
         shown.at() < Time::ZERO,
         "actual PTS projects before trimmed clip entry"
     );
-    assert_eq!(app.state.player.playhead, Time::ZERO);
-    assert_eq!(app.state.player.preview_status, PreviewStatus::Ready);
+    assert_eq!(app.state.player.playhead(), Time::ZERO);
+    assert_eq!(app.state.player.preview_status(), PreviewStatus::Ready);
     let deltas = &output.textures_delta.set[&shown.texture().id()];
     let egui::ImageData::Color(image) = &deltas.last().unwrap().image;
     let empty_marker =
@@ -416,11 +419,11 @@ fn bounded_command_queue_retries_latest_seek_and_renders_it_without_more_input()
         app.apply_transport_action(TransportAction::Seek(at(1.0 + f64::from(index) / 1000.0)));
     }
     let target = at(1.099);
-    assert_eq!(app.state.player.playhead, target);
+    assert_eq!(app.state.player.playhead(), target);
     for _ in 0..8 {
         run_frame(&context, &mut app, Vec::new(), 0.1);
     }
-    assert_eq!(app.state.player.preview_status, PreviewStatus::Ready);
+    assert_eq!(app.state.player.preview_status(), PreviewStatus::Ready);
     let shown = app.frames.current().unwrap().at();
     assert!(shown <= target);
     assert!(

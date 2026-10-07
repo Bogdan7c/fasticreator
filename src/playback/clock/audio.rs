@@ -104,6 +104,7 @@ impl<T: MonotonicTime> ProjectClock<T> {
             Err(error) => {
                 if self.audio.is_some() && self.snapshot.state == ClockState::Playing {
                     self.snapshot.state = ClockState::Buffering;
+                    self.buffering_reason = BufferingReason::AudioHealth;
                 }
                 return Err(ClockError::Audio(error));
             }
@@ -123,7 +124,12 @@ impl<T: MonotonicTime> ProjectClock<T> {
         }
         // Pause/seek отделяют новый anchor, чтобы чужие или накопленные samples
         // не прибавились при следующем Play. Дробный остаток при polling сохраняется.
-        if matches!(self.snapshot.state, ClockState::Paused | ClockState::Ended) {
+        // Явно запрошенный Buffering ведёт себя как пауза: хороший отчёт не снимает его,
+        // а накопленное потребление становится новым baseline (без скачка после resume).
+        let held_by_request = self.snapshot.state == ClockState::Buffering
+            && self.buffering_reason == BufferingReason::Requested;
+        if held_by_request || matches!(self.snapshot.state, ClockState::Paused | ClockState::Ended)
+        {
             anchor.origin_frames = report.consumed_frames;
             anchor.origin_position = self.snapshot.position;
         } else {
@@ -137,6 +143,7 @@ impl<T: MonotonicTime> ProjectClock<T> {
             self.snapshot.state = if ticks >= remaining {
                 ClockState::Ended
             } else if report.health == OutputHealth::Underrun {
+                self.buffering_reason = BufferingReason::AudioHealth;
                 ClockState::Buffering
             } else {
                 ClockState::Playing

@@ -35,3 +35,6 @@ S14 done. Fixed-plan ProjectScheduler in src/playback/scheduler/{mod,orchestrati
 
 
 S14 final self-review: audio epoch change (including audio-clock seek) retires prior instances and recreates ports/workers after cleanup, because start_epoch destroys previous ports and no safe rebind contract exists. Master target preserved; shared physical budget includes old retiring owners. Added epoch regression test; final18new tests, playback127/native editor744pass2ignored. Final logs and source hashes in S14/validation.json.
+
+## Review fixes 2026-10-07
+InstallError::ControlPending (control awaiting outcome) distinct from QueueFull. Rejected/CancellationAccepted/AlreadyTerminal control outcomes collect donor terminal in same poll; missing terminal -> Protocol error.

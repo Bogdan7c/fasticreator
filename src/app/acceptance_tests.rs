@@ -283,7 +283,7 @@ fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
         input.frame(&mut app, Vec::new());
     }
     let frame = app.frames.current().expect("mock reaches presentation");
-    assert_eq!(app.state.player.playhead, at);
+    assert_eq!(app.state.player.playhead(), at);
     assert!(frame.at() <= at);
     assert!(
         at.checked_sub(frame.at()).unwrap()

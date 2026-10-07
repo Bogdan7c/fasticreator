@@ -6,8 +6,10 @@ use crate::model::time::{TICKS_PER_SECOND, Time, mapping::ProjectTime};
 
 mod audio;
 mod monotonic;
-#[allow(unused_imports)] // Системный источник подключается к новому UI route в S16.
-pub use monotonic::{MonotonicTime, SystemMonotonicTime};
+pub use monotonic::MonotonicTime;
+// Production-источник времени предоставляет host (app/shell); системные часы нужны только тестам.
+#[cfg(test)]
+pub use monotonic::SystemMonotonicTime;
 
 /// Состояние транспорта. Buffering сохраняет намерение Play, но замораживает время.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +53,16 @@ pub enum PresentationDeadline {
     OutsideProject,
 }
 
+/// Кто перевёл транспорт в Buffering. От этого зависит, кто вправе снять паузу:
+/// audio-отчёт может выйти только из «своего» буферинга, но не из запрошенного host-ом.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BufferingReason {
+    /// Явный `begin_buffering`: снимается только `end_buffering`/`pause`.
+    Requested,
+    /// Underrun либо ошибка выхода: снимается следующим хорошим audio-отчётом.
+    AudioHealth,
+}
+
 /// Владелец транспорта и anchor. Duration::ZERO означает пустой диапазон проекта.
 pub struct ProjectClock<T> {
     time_source: T,
@@ -61,6 +73,8 @@ pub struct ProjectClock<T> {
     last_observed: Duration,
     audio: Option<audio::AudioAnchor>,
     audio_epoch_serial: u64,
+    /// Осмысленно только пока `snapshot.state == Buffering`.
+    buffering_reason: BufferingReason,
 }
 
 impl<T: MonotonicTime> ProjectClock<T> {
@@ -86,6 +100,7 @@ impl<T: MonotonicTime> ProjectClock<T> {
             last_observed: now,
             audio: None,
             audio_epoch_serial: 0,
+            buffering_reason: BufferingReason::Requested,
         })
     }
 
@@ -94,6 +109,14 @@ impl<T: MonotonicTime> ProjectClock<T> {
         let now = self.observe_time()?;
         self.advance(now);
         Ok(self.snapshot)
+    }
+
+    /// Чистая проекция на текущий момент для чтений вне владельца (worker thread):
+    /// не двигает `last_observed`, не переводит transport в Ended и не пишет snapshot.
+    /// Переходы состояния остаются за владельцем, который вызывает `snapshot()`.
+    pub fn peek_snapshot(&self) -> Result<ClockSnapshot, ClockError> {
+        let now = self.sample_time()?;
+        Ok(self.projected_snapshot(now))
     }
 
     /// На EOF Play не перематывает неявно: для повторного запуска требуется Seek.
@@ -110,6 +133,7 @@ impl<T: MonotonicTime> ProjectClock<T> {
         self.advance(now);
         if self.snapshot.state == ClockState::Playing {
             self.reanchor(now, ClockState::Buffering);
+            self.buffering_reason = BufferingReason::Requested;
         }
         Ok(self.snapshot)
     }
@@ -149,9 +173,10 @@ impl<T: MonotonicTime> ProjectClock<T> {
             self.snapshot.state
         };
         self.snapshot.position = target;
-        if let Some(audio) = &mut self.audio {
-            audio.reset_after_seek(target, next_epoch.expect("audio epoch validated"));
-            self.audio_epoch_serial = next_epoch.expect("audio epoch validated");
+        // next_epoch заранее проверен выше и есть ровно тогда, когда включён audio-режим.
+        if let (Some(audio), Some(epoch)) = (&mut self.audio, next_epoch) {
+            audio.reset_after_seek(target, epoch);
+            self.audio_epoch_serial = epoch;
         }
         self.reanchor(now, state);
         Ok(self.snapshot)
@@ -163,29 +188,18 @@ impl<T: MonotonicTime> ProjectClock<T> {
         &mut self,
         target: ProjectTime,
     ) -> Result<PresentationDeadline, ClockError> {
-        if target.time().is_negative() || target.time() >= self.duration {
-            return Ok(PresentationDeadline::OutsideProject);
-        }
-        let snapshot = self.snapshot()?;
-        if target <= snapshot.position {
-            return Ok(PresentationDeadline::Due);
-        }
-        if snapshot.state != ClockState::Playing {
-            return Ok(PresentationDeadline::Frozen);
-        }
-        if self.audio.is_some() {
-            // Будущее потребление неизвестно; scheduler ждёт следующего отчёта.
-            return Ok(PresentationDeadline::Frozen);
-        }
-        // Целимся в anchor, а не в округлённый snapshot: polling не сдвигает deadline.
-        let ticks = (target.time().ticks() - self.anchor_position.time().ticks()) as u128;
-        let nanos = (ticks * 1_000_000_000).div_ceil(TICKS_PER_SECOND as u128);
-        let elapsed = (self.last_observed - self.anchor_time).as_nanos();
-        let remaining = nanos.saturating_sub(elapsed);
-        Ok(PresentationDeadline::After(Duration::new(
-            (remaining / 1_000_000_000) as u64,
-            (remaining % 1_000_000_000) as u32,
-        )))
+        let now = self.observe_time()?;
+        self.advance(now);
+        Ok(self.deadline_at(now, target))
+    }
+
+    /// То же, что `presentation_deadline`, но без записи состояния (см. `peek_snapshot`).
+    pub fn peek_presentation_deadline(
+        &self,
+        target: ProjectTime,
+    ) -> Result<PresentationDeadline, ClockError> {
+        let now = self.sample_time()?;
+        Ok(self.deadline_at(now, target))
     }
 
     /// Read-only прогноз для presentation; transport/EOF не меняются от будущего времени.
@@ -196,18 +210,58 @@ impl<T: MonotonicTime> ProjectClock<T> {
     ) -> Result<ProjectTime, ClockError> {
         let now = self.observe_time()?;
         self.advance(now);
-        if self.audio.is_some() || self.snapshot.state != ClockState::Playing {
-            return Ok(self.snapshot.position);
+        Ok(self.position_after_delay_at(now, delay))
+    }
+
+    /// То же, что `position_after_wall_delay`, но без записи состояния (см. `peek_snapshot`).
+    pub fn peek_position_after_wall_delay(
+        &self,
+        delay: Duration,
+    ) -> Result<ProjectTime, ClockError> {
+        let now = self.sample_time()?;
+        Ok(self.position_after_delay_at(now, delay))
+    }
+
+    fn deadline_at(&self, now: Duration, target: ProjectTime) -> PresentationDeadline {
+        if target.time().is_negative() || target.time() >= self.duration {
+            return PresentationDeadline::OutsideProject;
+        }
+        let snapshot = self.projected_snapshot(now);
+        if target <= snapshot.position {
+            return PresentationDeadline::Due;
+        }
+        if snapshot.state != ClockState::Playing {
+            return PresentationDeadline::Frozen;
+        }
+        if self.audio.is_some() {
+            // Будущее потребление неизвестно; scheduler ждёт следующего отчёта.
+            return PresentationDeadline::Frozen;
+        }
+        // Целимся в anchor, а не в округлённый snapshot: polling не сдвигает deadline.
+        let ticks = (target.time().ticks() - self.anchor_position.time().ticks()) as u128;
+        let nanos = (ticks * 1_000_000_000).div_ceil(TICKS_PER_SECOND as u128);
+        let elapsed = (now - self.anchor_time).as_nanos();
+        let remaining = nanos.saturating_sub(elapsed);
+        PresentationDeadline::After(Duration::new(
+            (remaining / 1_000_000_000) as u64,
+            (remaining % 1_000_000_000) as u32,
+        ))
+    }
+
+    fn position_after_delay_at(&self, now: Duration, delay: Duration) -> ProjectTime {
+        let snapshot = self.projected_snapshot(now);
+        if self.audio.is_some() || snapshot.state != ClockState::Playing {
+            return snapshot.position;
         }
         // Clamp до преобразования в i64; Duration::MAX не требует float/saturation.
         let elapsed = (now - self.anchor_time).as_nanos() + delay.as_nanos();
         let ticks = elapsed * TICKS_PER_SECOND as u128 / 1_000_000_000;
         let remaining = (self.duration.ticks() - self.anchor_position.time().ticks()) as u128;
-        Ok(ProjectTime::new(if ticks >= remaining {
+        ProjectTime::new(if ticks >= remaining {
             self.duration
         } else {
             Time::from_ticks(self.anchor_position.time().ticks() + ticks as i64)
-        }))
+        })
     }
 
     fn transition(&mut self, state: ClockState) -> Result<ClockSnapshot, ClockError> {
@@ -222,31 +276,43 @@ impl<T: MonotonicTime> ProjectClock<T> {
         }
         Ok(self.snapshot)
     }
-    fn observe_time(&mut self) -> Result<Duration, ClockError> {
+    /// Читает источник времени и проверяет монотонность, ничего не записывая.
+    fn sample_time(&self) -> Result<Duration, ClockError> {
         let now = self.time_source.now()?;
         if now < self.last_observed {
             return Err(ClockError::MonotonicRegression);
         }
+        Ok(now)
+    }
+    fn observe_time(&mut self) -> Result<Duration, ClockError> {
+        let now = self.sample_time()?;
         self.last_observed = now;
         Ok(now)
     }
     fn advance(&mut self, now: Duration) {
-        if self.audio.is_some() {
-            return;
-        }
-        if self.snapshot.state != ClockState::Playing {
-            return;
+        self.snapshot = self.projected_snapshot(now);
+    }
+    /// Чистая функция «каким был бы snapshot в момент `now`»; единственная формула
+    /// продвижения, общая для владельца (`advance`) и worker-чтений (`peek_*`).
+    fn projected_snapshot(&self, now: Duration) -> ClockSnapshot {
+        if self.audio.is_some() || self.snapshot.state != ClockState::Playing {
+            return self.snapshot;
         }
         // u128 вмещает весь Duration×tick-rate; clamp до i64 исключает overflow.
         let ticks = (now - self.anchor_time).as_nanos() * TICKS_PER_SECOND as u128 / 1_000_000_000;
         let remaining = (self.duration.ticks() - self.anchor_position.time().ticks()) as u128;
         if ticks >= remaining {
-            self.snapshot.position = ProjectTime::new(self.duration);
-            self.snapshot.state = ClockState::Ended;
+            ClockSnapshot {
+                position: ProjectTime::new(self.duration),
+                state: ClockState::Ended,
+            }
         } else {
-            self.snapshot.position = ProjectTime::new(Time::from_ticks(
-                self.anchor_position.time().ticks() + ticks as i64,
-            ));
+            ClockSnapshot {
+                position: ProjectTime::new(Time::from_ticks(
+                    self.anchor_position.time().ticks() + ticks as i64,
+                )),
+                state: ClockState::Playing,
+            }
         }
     }
     fn reanchor(&mut self, now: Duration, state: ClockState) {

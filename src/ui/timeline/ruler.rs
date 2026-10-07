@@ -426,7 +426,7 @@ fn snap_marker(
     }
     // Своих границ у маркера нет, а другие маркеры целью не считаются: прежнее место
     // притягивало бы сам жест, а чужой маркер в том же кадре команда отклоняет.
-    let targets = snap::targets_without_markers(document, state.player.playhead, &[]);
+    let targets = snap::targets_without_markers(document, state.player.playhead(), &[]);
     // Прилипаем время маркера.
     let snapped = snap_time(view, requested, &targets, modes.snap_threshold_px);
     // Направляющая линия показывает, к чему притянулся маркер.

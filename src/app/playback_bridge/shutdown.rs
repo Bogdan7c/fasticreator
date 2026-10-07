@@ -11,7 +11,7 @@ impl PlaybackBridge {
     /// Вызывать только после close approval. Повторный poll не создаёт сессий,
     /// не повторяет release и не считает timeout/пустую очередь доказательством drain.
     pub(in crate::app) fn poll_confirmed_shutdown(&mut self) -> ShutdownProgress {
-        self.deferred = None;
+        self.deferred.clear();
         self.invalidation = super::invalidation::PlanInvalidation::default();
         self.retire();
         self.cleanup();

@@ -119,7 +119,7 @@ impl InstallOwner for CoreInstallOwner {
     }
     fn authorize(&mut self) -> Result<(), InstallError> {
         if self.control.is_some() {
-            return Err(InstallError::QueueFull);
+            return Err(InstallError::ControlPending);
         }
         self.control = Some(
             self.sender
@@ -132,7 +132,7 @@ impl InstallOwner for CoreInstallOwner {
     }
     fn cancel(&mut self, cause: MediaInstallCancellationCause) -> Result<(), InstallError> {
         if self.control.is_some() {
-            return Err(InstallError::QueueFull);
+            return Err(InstallError::ControlPending);
         }
         self.control = Some(
             self.sender
@@ -178,20 +178,38 @@ impl<E: PlaybackExecutor> StagedInstall<E> for CoreStagedInstall<E> {
         if self.terminal.is_none() {
             self.terminal = self.owner.take_completion();
         }
+        // Donor записывает terminal record ДО возврата этих outcome: после них terminal
+        // обязан быть доступен, и ждать следующего poll нельзя.
+        let mut control_wrote_terminal = false;
         match self.owner.take_control() {
             ControlPoll::Failed(error) => return InstallPoll::Failed(error),
             ControlPoll::Outcome(MediaInstallControlOutcome::AuthorizationAccepted) => {
-                self.authorization_accepted = true
+                self.authorization_accepted = true;
+                control_wrote_terminal = true;
             }
+            // Candidate отвергнут до commit (Failed) либо cancellation выиграла (Cancelled):
+            // terminal тоже уже записан. AlreadyTerminal — дубликат control без эффекта.
+            ControlPoll::Outcome(
+                MediaInstallControlOutcome::AuthorizationRejectedBeforeCommit
+                | MediaInstallControlOutcome::CancellationAccepted
+                | MediaInstallControlOutcome::AlreadyTerminal,
+            ) => control_wrote_terminal = true,
             ControlPoll::Outcome(
                 outcome @ (MediaInstallControlOutcome::NotReady
                 | MediaInstallControlOutcome::StaleRequest),
             ) => return InstallPoll::Failed(InstallError::ControlRejected(outcome)),
-            ControlPoll::Outcome(_) | ControlPoll::Absent | ControlPoll::Pending => {}
+            ControlPoll::Absent | ControlPoll::Pending => {}
         }
-        // Ack мог появиться между первым terminal poll и control poll.
-        if self.authorization_accepted && self.terminal.is_none() {
+        // Terminal мог появиться между первым poll и control poll.
+        if control_wrote_terminal && self.terminal.is_none() {
             self.terminal = self.owner.take_completion();
+        }
+        // Rejected/Cancelled/AlreadyTerminal без terminal нарушают контракт donor:
+        // молча ждать нельзя (candidate завис бы), ошибка видна caller-у.
+        if control_wrote_terminal && !self.authorization_accepted && self.terminal.is_none() {
+            return InstallPoll::Failed(InstallError::Protocol(
+                "control outcome without terminal record",
+            ));
         }
         if self.authorization_accepted
             && !matches!(
@@ -222,7 +240,9 @@ impl<E: PlaybackExecutor> StagedInstall<E> for CoreStagedInstall<E> {
             if !self.failure_cancel_sent {
                 match self.cancel(MediaInstallCancellationCause::LifecycleSuspended) {
                     Ok(()) => self.failure_cancel_sent = true,
-                    Err(InstallError::QueueFull) => return InstallPoll::Pending,
+                    Err(InstallError::QueueFull | InstallError::ControlPending) => {
+                        return InstallPoll::Pending;
+                    }
                     Err(_) => return InstallPoll::Failed(saved_error),
                 }
             }

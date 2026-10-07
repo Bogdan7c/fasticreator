@@ -65,6 +65,7 @@ where
                 .clock
                 .lock()
                 .map_err(|_| SchedulerError::PoisonedClock)?;
+            // Формат читается до seek: ошибка выхода не должна оставить clock сдвинутым.
             let format = if clock.audio_epoch().is_some() {
                 Some(
                     audio
@@ -76,15 +77,20 @@ where
                 None
             };
             let snapshot = clock.seek(at).map_err(SchedulerError::Clock)?;
-            self.pending_audio_reset = clock.audio_epoch().map(|epoch| AudioReset {
-                epoch,
-                format: format.expect("audio format validated before seek"),
-                transport: match snapshot.state {
-                    ClockState::Playing | ClockState::Buffering => OutputTransport::Playing,
-                    ClockState::Ended => OutputTransport::Stopped,
-                    ClockState::Paused => OutputTransport::Paused,
-                },
-            });
+            // Эпоха и формат существуют вместе: audio-режим даёт оба, monotonic — ни одного.
+            self.pending_audio_reset =
+                clock
+                    .audio_epoch()
+                    .zip(format)
+                    .map(|(epoch, format)| AudioReset {
+                        epoch,
+                        format,
+                        transport: match snapshot.state {
+                            ClockState::Playing | ClockState::Buffering => OutputTransport::Playing,
+                            ClockState::Ended => OutputTransport::Stopped,
+                            ClockState::Paused => OutputTransport::Paused,
+                        },
+                    });
             snapshot
         };
         self.notify_clock_changed();
@@ -142,9 +148,15 @@ where
                 .map_err(|_| SchedulerError::IdentityExhausted)?,
             command: PlaybackCommand::Seek { source, target },
         };
-        // EOF старой seek эпохи не закрывает новую цель в том же clip.
-        instance.eof = false;
         let outcome = instance.lifecycle.try_submit_current(command);
+        // EOF старой seek эпохи не закрывает новую цель в том же clip, но сбрасывается
+        // только когда цель реально принята (Accepted) либо удержана lifecycle (QueueFull).
+        if matches!(
+            outcome,
+            SubmitOutcome::Accepted | SubmitOutcome::QueueFull(_)
+        ) {
+            instance.eof = false;
+        }
         if matches!(outcome, SubmitOutcome::Accepted) {
             instance.transport = None;
         }

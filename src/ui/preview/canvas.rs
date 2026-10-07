@@ -215,7 +215,7 @@ pub(super) fn show(
     // Painter явно режется областью preview: увеличенный zoom не рисует handles на соседних панелях.
     let painter = ui.painter().with_clip_rect(frame_area);
     // Актуальный style вычисляет домен в playhead: overlay не заводит вторую интерполяцию.
-    let evaluated_style = target.clip.evaluated_style_at(state.player.playhead);
+    let evaluated_style = target.clip.evaluated_style_at(state.player.playhead());
     let geometry = ObjectGeometry::from_style(&evaluated_style, viewport.frame_size());
     // Сначала рисуем synthetic-probe и контур, затем handles: handles остаются самыми читаемыми.
     draw_overlay(
@@ -303,7 +303,7 @@ fn editable_target<'a>(document: &'a Project, state: &UiState) -> Option<Editabl
     // Клип существует на найденной дорожке: адрес нельзя подменить индексом.
     let clip = track.clip(selected)?;
     // Неактивный в текущем preview-кадре объект не может быть случайно сдвинут или обрезан.
-    if !clip.timeline().contains(state.player.playhead) {
+    if !clip.timeline().contains(state.player.playhead()) {
         return None;
     }
     // Crop поддерживается только для video stream; transform text остаётся допустимым.
@@ -611,7 +611,8 @@ fn update_drag(
         return;
     };
     // Объект мог быть удалён, скрыт, заблокирован или перестать быть активным после начала capture.
-    let Some(target) = editable_target_by_id(document, gesture.clip, state.player.playhead) else {
+    let Some(target) = editable_target_by_id(document, gesture.clip, state.player.playhead())
+    else {
         state.canvas.finish_pointer_gesture();
         return;
     };
@@ -634,7 +635,7 @@ fn update_drag(
     actions.extend(
         commands_for_transform_drag(
             target.clip,
-            state.player.playhead,
+            state.player.playhead(),
             gesture.operation,
             &next_style,
         )

@@ -189,9 +189,8 @@ pub(super) fn toolbar_button_center(config: &AppConfig, index: usize) -> Pos2 {
     // Зазор между кнопками строки.
     const BUTTON_SPACING: f32 = 2.0;
     // Верх панели таймлайна: окно минус служебная полоса и сама панель.
-    let panel_top = HEADLESS_WINDOW.y
-        - config.layout.status_bar_height
-        - headless_panel_sizes(&config).timeline;
+    let panel_top =
+        HEADLESS_WINDOW.y - config.layout.status_bar_height - headless_panel_sizes(config).timeline;
     // Середина строки тулбара по вертикали: кнопки выровнены по центру строки.
     let y = panel_top + config.layout.timeline_toolbar_height / 2.0;
     // Центр кнопки по горизонтали: тулбар рисует кнопки слева направо.
@@ -274,11 +273,10 @@ fn inspector_slider_knob(shapes: &[egui::epaint::ClippedShape], config: &AppConf
         collect_knobs(&clipped.shape, config, &mut knobs);
     }
     // Правая панель свойств занимает полосу у правого края окна.
-    let inspector_left = HEADLESS_WINDOW.x - headless_panel_sizes(&config).inspector;
+    let inspector_left = HEADLESS_WINDOW.x - headless_panel_sizes(config).inspector;
     // Панель заканчивается там, где начинается таймлайн со служебной полосой.
-    let inspector_bottom = HEADLESS_WINDOW.y
-        - config.layout.status_bar_height
-        - headless_panel_sizes(&config).timeline;
+    let inspector_bottom =
+        HEADLESS_WINDOW.y - config.layout.status_bar_height - headless_panel_sizes(config).timeline;
     // Оставляем ручки, стоящие внутри полосы инспектора.
     let mut in_panel = knobs
         .into_iter()
@@ -432,7 +430,7 @@ fn timeline_clicks_reach_the_document_and_the_playhead() {
     let ruler_click = Pos2::new(ruler.0 + (ruler.1 - ruler.0) * 0.5, ruler.2);
     run_headless_click(&context, &mut app, ruler_click);
     // Плейхед встал в середину проекта: время считает та же геометрия, что и для клипов.
-    let playhead = app.state.player.playhead;
+    let playhead = app.state.player.playhead();
     let duration = app.document().content_duration();
     // Допуск один процент длительности: клик считается по пикселям панели.
     let half = duration.ticks() / 2;
@@ -958,7 +956,7 @@ fn fractional_fixture_uses_exact_transport_time_in_the_application() {
     // Кнопка покадрового шага идёт тем же transport boundary, что и preview UI.
     app.apply_transport_action(TransportAction::StepFrames(1));
     // Один 30000/1001 кадр занимает ровно 1_177_176 тиков и не равен 30fps шагу 1_176_000.
-    assert_eq!(app.state.player.playhead, Time::from_ticks(1_177_176));
+    assert_eq!(app.state.player.playhead(), Time::from_ticks(1_177_176));
 }
 
 // Собираем событие ввода текста: так набирается число в поле значения.
@@ -987,7 +985,7 @@ pub(super) fn number_field_centers(
         collect_field_rects(&clipped.shape, config, &mut centers);
     }
     // Правая панель свойств занимает полосу у правого края окна.
-    let inspector_left = HEADLESS_WINDOW.x - headless_panel_sizes(&config).inspector;
+    let inspector_left = HEADLESS_WINDOW.x - headless_panel_sizes(config).inspector;
     // Оставляем поля, стоящие внутри полосы инспектора: так исключается строка поиска библиотеки.
     centers
         .into_iter()
@@ -1148,8 +1146,8 @@ fn split_shortcut_matches_the_shared_editor_action_route() {
     let split_at = Time::try_from_secs_f64(2.0).expect("время разреза представимо");
     routed.state.select_clip(clip);
     shortcut.state.select_clip(clip);
-    routed.state.player.playhead = split_at;
-    shortcut.state.player.playhead = split_at;
+    routed.state.player.place_playhead_for_tests(split_at);
+    shortcut.state.player.place_playhead_for_tests(split_at);
 
     let direct_context = Context::default();
     routed.invoke_editor_action(EditorActionRequest::SplitPrimaryClip, &direct_context);
@@ -1185,7 +1183,9 @@ fn paste_keeps_a_model_fragment_after_the_source_clip_was_deleted() {
     let context = Context::default();
 
     app.invoke_editor_action(EditorActionRequest::CopySelection, &context);
-    app.state.player.playhead = app.document().clip(clip).unwrap().end();
+    app.state
+        .player
+        .place_playhead_for_tests(app.document().clip(clip).unwrap().end());
     app.invoke_editor_action(EditorActionRequest::DeletePrimaryClip, &context);
     app.invoke_editor_action(EditorActionRequest::PasteAtPlayhead, &context);
 
@@ -1210,7 +1210,7 @@ fn text_input_and_modal_block_document_shortcuts() {
     app.state.activate_input_zone(EditorInputZone::Preview);
     app.state.set_shortcuts_open(true);
     let _ = run_frame(&context, &mut app, key_press(Key::Space), 0.3);
-    assert!(!app.state.player.is_playing);
+    assert!(!app.state.player.is_playing());
     let _ = run_frame(&context, &mut app, key_press(Key::Escape), 0.4);
     assert!(!app.state.shortcuts_open());
 }

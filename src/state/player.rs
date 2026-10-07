@@ -74,17 +74,17 @@ pub enum TransportAction {
 // Объявляем публичную структуру состояния плеера.
 pub struct PlayerState {
     /// Наблюдение единственного clock owner, а не самостоятельный transport.
-    pub playback_state: crate::playback::clock::ClockState,
+    playback_state: crate::playback::clock::ClockState,
     // Playing/Buffering требуют доступной кнопки Pause; это observation clock.
-    pub is_playing: bool,
+    is_playing: bool,
     // Позиция плейхеда в тиках документа.
-    pub playhead: Time,
+    playhead: Time,
     // Масштаб холста превью в процентах.
     pub preview_zoom: f32,
     // Включён ли мониторинг звука preview: это не громкость клипов документа.
     pub monitor_audio: bool,
     // Состояние последнего запроса и показанного кадра preview.
-    pub preview_status: PreviewStatus,
+    preview_status: PreviewStatus,
     // Идёт ли жест скраббинга: он отличает `Seeking` от обычной загрузки.
     scrubbing: bool,
 }
@@ -114,6 +114,34 @@ impl Default for PlayerState {
 
 // Реализация намеренных действий плеера.
 impl PlayerState {
+    /// Позиция плейхеда, как её наблюдает UI от единственного clock owner.
+    pub fn playhead(&self) -> Time {
+        self.playhead
+    }
+    /// Playing/Buffering: кнопка Pause доступна. Это observation, не команда.
+    pub fn is_playing(&self) -> bool {
+        self.is_playing
+    }
+    // Читают только тесты: UI различает состояния через `is_playing`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    /// Последнее наблюдённое состояние часов.
+    pub fn playback_state(&self) -> crate::playback::clock::ClockState {
+        self.playback_state
+    }
+    /// Состояние последнего запроса и показанного кадра preview.
+    pub fn preview_status(&self) -> PreviewStatus {
+        self.preview_status
+    }
+    /// Записывает итог наблюдения preview за ход; единственный путь записи, кроме
+    /// `mark_preview_*`/`reset_preview`, чтобы владелец контролировал переходы статуса.
+    pub fn observe_preview_status(&mut self, status: PreviewStatus) {
+        self.preview_status = status;
+    }
+    /// Только для тестов: ставит плейхед, как если бы clock owner его сообщил.
+    #[cfg(test)]
+    pub fn place_playhead_for_tests(&mut self, at: Time) {
+        self.playhead = at;
+    }
     /// Копирует observation без команды и без изменения viewport/monitor/scrub.
     pub fn observe_clock(&mut self, snapshot: crate::playback::clock::ClockSnapshot) {
         self.playhead = snapshot.position.time();
@@ -187,9 +215,9 @@ mod tests {
             position: ProjectTime::new(Time::from_ticks(123)),
             state: ClockState::Buffering,
         });
-        assert_eq!(player.playhead, Time::from_ticks(123));
-        assert!(player.is_playing);
-        assert_eq!(player.playback_state, ClockState::Buffering);
+        assert_eq!(player.playhead(), Time::from_ticks(123));
+        assert!(player.is_playing());
+        assert_eq!(player.playback_state(), ClockState::Buffering);
         assert_eq!(player.preview_zoom, 150.0);
         assert!(!player.monitor_audio);
         assert_eq!(
@@ -197,7 +225,7 @@ mod tests {
             PreviewStatus::Seeking
         );
         player.apply_view_action(TransportAction::EndScrub(Time::ZERO));
-        assert_eq!(player.playhead, Time::from_ticks(123));
+        assert_eq!(player.playhead(), Time::from_ticks(123));
         assert_eq!(
             player.pending_status(PreviewFramePresence::Retained),
             PreviewStatus::Stale

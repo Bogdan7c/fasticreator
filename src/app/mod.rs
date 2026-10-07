@@ -1,8 +1,5 @@
 //! Владелец интерфейса: собирает панели и хранит состояние.
 
-// Импортируем задержку repaint для асинхронного ожидания свежего кадра preview.
-use std::time::Duration;
-
 mod playback_bridge;
 
 use egui::{
@@ -420,7 +417,7 @@ impl EditorApp {
 
 impl EditorApp {
     /// Собираем кадр в полном viewport независимо от рамки, добавленной host.
-    /// Вызывать внутри `Context::run_ui`; UI не требует `eframe::Frame`.
+    /// Вызывать внутри `Context::run_ui` native host-а или headless harness.
     /// Host исполняет весь `FullOutput`: platform/viewport effects, repaint,
     /// textures и shapes. Headless caller явно обрабатывает или очищает deltas.
     pub(crate) fn compose(&mut self, ui: &mut egui::Ui) {
@@ -491,7 +488,8 @@ impl EditorApp {
             || library_work
         {
             // Кадр мока приходит быстро, а реальный provider не требует постоянной перерисовки.
-            ui.ctx().request_repaint_after(Duration::from_millis(16));
+            ui.ctx()
+                .request_repaint_after(self.config.background.poll_interval);
         }
         // Поверх панелей показываем вопрос о несохранённых правках, если он есть.
         self.show_unsaved_question(ui);
@@ -1042,7 +1040,9 @@ impl EditorApp {
                     // Источник не добавился: строка возвращается в очередь, а причина видна словами.
                     Err(error) => {
                         // Возвращаем файл в очередь: разбор уже закрыт службой, повторить можно.
-                        let _ = self.imports.requeue_after_probe(import);
+                        // `false` значит, что строки уже нет (её убрал пользователь) или она не
+                        // в разборе: возвращать нечего, и это не ошибка, поэтому причина не нужна.
+                        let _row_was_requeued = self.imports.requeue_after_probe(import);
                         // Объясняем отказ в служебной полосе.
                         self.state.notify(notices::command_error_text(&error));
                     }
@@ -1166,23 +1166,32 @@ impl EditorApp {
     // нет отдельной ветки правки документа, только другой источник путей.
     fn follow_dropped_files(&mut self, ui: &egui::Ui) {
         // Забираем пути брошенных файлов: ввод приходит от оконной системы.
-        let dropped: Vec<MediaPath> = ui.input(|input| {
+        let raw_paths: Vec<String> = ui.input(|input| {
             // Перебираем брошенные файлы кадра.
             input
                 .raw
                 .dropped_files
                 .iter()
                 // Путь файла приходит от интеграции окна.
-                .filter_map(|file| MediaPath::new(&file.path().to_string_lossy()).ok())
+                .map(|file| file.path().to_string_lossy().into_owned())
                 .collect()
         });
-        // Ничего не бросили: очередь не меняется.
-        if dropped.is_empty() {
-            // Дальше делать нечего.
-            return;
-        }
+        let (dropped, rejected) = split_media_paths(raw_paths);
         // Ставим файлы в очередь импорта: повтор уже известного файла второй строки не создаёт.
-        self.enqueue_imports(&dropped);
+        if !dropped.is_empty() {
+            self.enqueue_imports(&dropped);
+        }
+        // Пути, не ставшие MediaPath, объясняются после постановки в очередь: иначе заметка
+        // «queued» затёрла бы объяснение. Молча терять брошенный файл нельзя.
+        self.report_rejected_paths(rejected);
+    }
+
+    // Сообщаем словами, что часть путей не импортирована: иначе файл выглядел бы потерянным.
+    fn report_rejected_paths(&mut self, rejected: usize) {
+        if rejected > 0 {
+            self.state
+                .notify(notices::import_invalid_path_notice(rejected));
+        }
     }
 
     // Ставим файлы в очередь импорта и сообщаем об этом словами.
@@ -1196,6 +1205,8 @@ impl EditorApp {
             .media_sources()
             .iter()
             .filter_map(|source| source.asset_path())
+            // Сохранённый путь, который не разбирается, не может совпасть ни с каким новым
+            // файлом, поэтому для проверки «уже в проекте» его пропуск корректен и не теряет данных.
             .filter_map(|path| MediaPath::new(path).ok())
             .collect();
         // Очередь принимает файлы: повторный выбор того же файла вторую строку не создаёт.
@@ -1226,12 +1237,17 @@ impl EditorApp {
             return;
         }
         // Переводим пути в пути материала: пустой путь файлом не является.
-        let paths: Vec<MediaPath> = picked
-            .iter()
-            .filter_map(|path| MediaPath::new(&path.to_string_lossy()).ok())
-            .collect();
+        let (paths, rejected) = split_media_paths(
+            picked
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect(),
+        );
         // Дальше файлы идут тем же путём, что и брошенные в окно.
-        self.enqueue_imports(&paths);
+        if !paths.is_empty() {
+            self.enqueue_imports(&paths);
+        }
+        self.report_rejected_paths(rejected);
     }
 
     // Просим системный диалог выбрать replacement для одного offline source.
@@ -1309,7 +1325,9 @@ impl EditorApp {
                 waveform,
             } => {
                 // Library flow проверяет owner, source liveness, kind и media payload.
-                let _ = self.follow_library_waveform(request, media, waveform);
+                // Результат `false` значит «этот request библиотека уже закрыла или не владеет им»
+                // (поздний/дублированный ответ): другого владельца у waveform нет, показывать нечего.
+                let _library_took_waveform = self.follow_library_waveform(request, media, waveform);
             }
             // Отказ библиотеки закрывает только её pending request и становится состоянием карточки.
             MediaEvent::Failed { request, error } => {
@@ -1519,6 +1537,20 @@ pub(super) fn analysis_availability(media: &MediaService) -> Availability {
             Availability::disabled(notices::media_unavailable_text(reason))
         }
     }
+}
+
+// Делит сырые пути окна/диалога на пригодные пути материала и число отклонённых (пустых).
+fn split_media_paths(raw_paths: Vec<String>) -> (Vec<MediaPath>, usize) {
+    let mut valid = Vec::with_capacity(raw_paths.len());
+    let mut rejected = 0usize;
+    for raw in &raw_paths {
+        match MediaPath::new(raw) {
+            Ok(path) => valid.push(path),
+            // Единственная причина отказа сейчас — пустой путь; счётчика достаточно для заметки.
+            Err(_) => rejected += 1,
+        }
+    }
+    (valid, rejected)
 }
 
 // Переводим отказ постановки export в честную user-visible причину.

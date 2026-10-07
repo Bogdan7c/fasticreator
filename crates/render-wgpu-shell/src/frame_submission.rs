@@ -5,7 +5,7 @@ use super::*;
 /// Результат записи; ни один вариант ещё не подтверждает GPU submit.
 pub enum RenderEncodeOutcome<'frame> {
     /// Команды готовы, но GPU ещё не получил submit этого кадра.
-    Encoded(EncodedFrame<'frame>),
+    Encoded(Box<EncodedFrame<'frame>>),
     /// Surface/target не готов; video lease остаётся pre-submit.
     Dropped(RenderFrameDropReason),
     /// Ошибка записи до submit; вызывающий сохраняет cause и отменяет pending lease.
@@ -15,13 +15,23 @@ pub enum RenderEncodeOutcome<'frame> {
 /// Подготовленный кадр. Drop означает abort, а не submitted lease.
 #[must_use = "Кадр нужно отправить через submit либо явно отбросить"]
 pub struct EncodedFrame<'frame> {
-    renderer: &'frame mut Renderer,
     window: &'frame Window,
-    surface_texture: Option<wgpu::SurfaceTexture>,
-    command_buffers: Vec<wgpu::CommandBuffer>,
-    textures_delta: Option<egui::TexturesDelta>,
+    /// Acquired texture принадлежит кадру по построению: `submit` забирает его
+    /// деструктуризацией, поэтому состояния «texture уже отдан» не существует.
+    surface_texture: wgpu::SurfaceTexture,
+    /// Ресурсы, которые обязан освободить abort; сам несёт `Drop`.
+    pending: PendingFrameResources<'frame>,
     stages: RenderFrameStageTimings,
     renderer_started_at: Instant,
+}
+
+/// Renderer + неотправленные команды + atlas delta. Отдельный тип с `Drop`
+/// нужен, чтобы `EncodedFrame` можно было разобрать по полям в `submit`
+/// (тип с собственным `Drop` разбирать нельзя).
+struct PendingFrameResources<'frame> {
+    renderer: &'frame mut Renderer,
+    command_buffers: Vec<wgpu::CommandBuffer>,
+    textures_delta: Option<egui::TexturesDelta>,
 }
 
 /// Receipt выдаётся только после реального queue.submit; это ещё не completion.
@@ -36,50 +46,54 @@ pub struct RenderSubmission {
 
 impl EncodedFrame<'_> {
     /// Единственная точка actual submit/present. Token потребляется ровно один раз.
-    pub fn submit(mut self) -> RenderSubmission {
-        // Private token создаётся только с acquired surface и потребляется один раз.
-        // Проверяем этот инвариант до submit, чтобы ошибка не стала ложным receipt.
-        let surface_texture = self
-            .surface_texture
-            .take()
-            .expect("EncodedFrame owns its surface until its only submit");
+    pub fn submit(self) -> RenderSubmission {
+        let Self {
+            window,
+            surface_texture,
+            mut pending,
+            mut stages,
+            renderer_started_at,
+        } = self;
         let started = Instant::now();
-        let submission_index = self
+        let submission_index = pending
             .renderer
             .gpu
             .queue
-            .submit(self.command_buffers.drain(..));
-        self.stages.queue_submit = started.elapsed();
-        if let Some(delta) = self.textures_delta.take() {
-            self.renderer.egui_compositor.free_retired_textures(delta);
+            .submit(pending.command_buffers.drain(..));
+        stages.queue_submit = started.elapsed();
+        if let Some(delta) = pending.textures_delta.take() {
+            pending
+                .renderer
+                .egui_compositor
+                .free_retired_textures(delta);
         }
         let started = Instant::now();
-        let poll_error = self
+        let poll_error = pending
             .renderer
             .gpu
             .device
             .poll(wgpu::PollType::Poll)
             .err()
             .map(|error| error.to_string());
-        self.stages.device_poll = started.elapsed();
+        stages.device_poll = started.elapsed();
         let started = Instant::now();
-        self.window.pre_present_notify();
-        self.stages.pre_present_notify = started.elapsed();
+        window.pre_present_notify();
+        stages.pre_present_notify = started.elapsed();
         let started = Instant::now();
-        // Texture принадлежит token и извлекается только здесь; Drop отменяет unused frame.
-        self.renderer.gpu.queue.present(surface_texture);
-        self.stages.surface_present = started.elapsed();
+        pending.renderer.gpu.queue.present(surface_texture);
+        stages.surface_present = started.elapsed();
         RenderSubmission {
             submission_index,
-            timing: RenderFrameTiming::new(self.stages, self.renderer_started_at.elapsed()),
+            timing: RenderFrameTiming::new(stages, renderer_started_at.elapsed()),
             poll_error,
         }
     }
 }
 
-impl Drop for EncodedFrame<'_> {
+impl Drop for PendingFrameResources<'_> {
     fn drop(&mut self) {
         // При abort сначала уничтожаем команды, затем освобождаем retired atlas entries.
+        // После submit оба поля уже пусты, поэтому Drop там ничего не делает.
         self.command_buffers.clear();
         if let Some(delta) = self.textures_delta.take() {
             self.renderer.egui_compositor.free_retired_textures(delta);
@@ -323,17 +337,19 @@ impl Renderer {
             window_corner_mask: window_corner_mask_elapsed,
             ..Default::default()
         };
-        RenderEncodeOutcome::Encoded(EncodedFrame {
-            renderer: self,
+        RenderEncodeOutcome::Encoded(Box::new(EncodedFrame {
             window,
-            surface_texture: Some(surface_texture),
-            command_buffers: egui_callback_command_buffers
-                .into_iter()
-                .chain(std::iter::once(encoder.finish()))
-                .collect(),
-            textures_delta: Some(egui_textures_delta),
+            surface_texture,
+            pending: PendingFrameResources {
+                renderer: self,
+                command_buffers: egui_callback_command_buffers
+                    .into_iter()
+                    .chain(std::iter::once(encoder.finish()))
+                    .collect(),
+                textures_delta: Some(egui_textures_delta),
+            },
             stages,
             renderer_started_at,
-        })
+        }))
     }
 }

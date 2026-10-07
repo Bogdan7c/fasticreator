@@ -5,9 +5,9 @@ use crate::playback::{
     protocol::*,
 };
 use player_core::{
-    MediaInstallCancellationCause, MediaInstallCompletion, PlaybackIntent, PlaybackIntentRevision,
+    MediaInstallCancellationCause, MediaInstallCompletion, MediaInstanceId, PlaybackIntent,
+    PlaybackIntentRevision,
 };
-use std::num::NonZeroU64;
 pub struct Factory {
     pub(super) clip: ClipId,
     pub(super) clock: Arc<dyn ExternalPresentationClock>,
@@ -21,6 +21,8 @@ struct Candidate {
     authorized: bool,
     ready: bool,
     cancellation: Option<MediaInstallCancellationCause>,
+    /// Identity выдаётся один раз и остаётся неизменной при повторных poll.
+    media_instance: Option<MediaInstanceId>,
 }
 impl SourceFactory for Factory {
     type Executor = Worker;
@@ -45,6 +47,7 @@ impl SourceFactory for Factory {
             authorized: false,
             ready: false,
             cancellation: None,
+            media_instance: None,
         }))
     }
 }
@@ -65,6 +68,7 @@ impl SourcePreparation<Worker> for Candidate {
             authorized: false,
             ready: false,
             cancellation: None,
+            media_instance: None,
         }))
     }
     fn cancel(&mut self, cause: MediaInstallCancellationCause) {
@@ -91,9 +95,16 @@ impl StagedInstall<Worker> for Candidate {
             self.ready = true;
             return InstallPoll::ReadyToCommit;
         }
+        let media_instance_id = match self.media_instance {
+            Some(id) => id,
+            None => match self.factory.control.issue_media_instance() {
+                Ok(id) => *self.media_instance.insert(id),
+                Err(error) => return InstallPoll::Failed(error),
+            },
+        };
         InstallPoll::Completed(MediaInstallCompletion::Installed {
             request_id: self.request.install,
-            media_instance_id: MediaInstanceId::from_non_zero(NonZeroU64::new(1).unwrap()),
+            media_instance_id,
             applied_intent_revision: PlaybackIntentRevision::INITIAL,
             applied_intent: PlaybackIntent::StartPaused,
         })

@@ -28,5 +28,5 @@ pub fn show(
     // Read-only view пересобирается на каждый кадр из ID, поэтому не держит stale ссылки.
     let selection = selection_view::InspectorSelection::from_project(project, state.selection());
     // Секции возвращают намерения, а не меняют Project во время рисования.
-    sections::show(ui, config, &selection, frame, state.player.playhead)
+    sections::show(ui, config, &selection, frame, state.player.playhead())
 }

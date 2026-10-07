@@ -6,9 +6,10 @@
 use super::plan::track::{PlaybackClip, SelectedStream};
 use super::plan::{PlaybackPlan, PlaybackSource};
 use crate::model::creative::{EffectInstance, EffectKind, Transition, TransitionKind};
-use crate::model::ids::{ClipId, EffectId, TransitionId};
+use crate::model::ids::{ClipId, EffectId, MediaId, TransitionId};
 use crate::model::media::MediaKind;
 use crate::model::project::ClipContent;
+use std::collections::HashMap;
 
 /// Конкретный объект отчёта; эффекты адресуются внутри собственного экземпляра.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +43,9 @@ pub enum CapabilityReason {
     MissingAssetPath,
     UnknownEffect,
     UnknownTransition,
+    /// Исходящий клип transition отсутствует в плане: нарушение инварианта плана,
+    /// а не «обычное» требование. Такой элемент нельзя молча считать Required.
+    MissingOutgoingClip,
     UnsupportedOperation,
     /// Объяснение конкретного provider-а (без sensitive locator).
     Provider(String),
@@ -132,6 +136,8 @@ impl PlaybackPlan {
     /// Не добавляет временные окна transitions: anchor semantics ещё не определены.
     pub fn capability_report(&self, executor: &impl ExecutionCapabilities) -> CapabilityReport {
         let mut entries = Vec::new();
+        // Индексы строятся один раз: иначе поиск source/дорожки был бы O(n) на каждый клип.
+        let sources = self.sources_by_media();
         for operation in [
             CapabilityOperation::ActiveQueries,
             CapabilityOperation::KeyframeEvaluation,
@@ -168,30 +174,18 @@ impl PlaybackPlan {
                     CapabilityUse::InactiveTrack
                 };
                 for clip in track.clips() {
-                    self.report_clip(executor, clip, usage, &mut entries);
+                    self.report_clip(executor, clip, usage, &sources, &mut entries);
                 }
             }
         }
+        let clip_usage = self.clip_usage_index();
         for transition in self.transitions() {
-            let usage = self
-                .visual()
-                .tracks()
-                .iter()
-                .chain(self.audio().tracks())
-                .find(|track| {
-                    track
-                        .clips()
-                        .iter()
-                        .any(|clip| clip.id() == transition.outgoing())
-                })
-                .map(|track| {
-                    if track.contributes_to_output() {
-                        CapabilityUse::Required
-                    } else {
-                        CapabilityUse::InactiveTrack
-                    }
-                })
-                .unwrap_or(CapabilityUse::Required);
+            // Dangling outgoing не прячется под Required по умолчанию: он получает
+            // собственную причину и остаётся видимым в required_unavailable.
+            let Some(&usage) = clip_usage.get(&transition.outgoing()) else {
+                entries.push(Self::missing_outgoing_entry(transition));
+                continue;
+            };
             let support = match transition.kind() {
                 TransitionKind::Unknown { .. } => CapabilitySupport::Unavailable {
                     reason: CapabilityReason::UnknownTransition,
@@ -211,18 +205,52 @@ impl PlaybackPlan {
         CapabilityReport { entries }
     }
 
+    /// Первый source каждого media id (как и прежний линейный `find`).
+    fn sources_by_media(&self) -> HashMap<MediaId, &PlaybackSource> {
+        let mut index = HashMap::new();
+        for source in self.sources() {
+            index.entry(source.content_key().media()).or_insert(source);
+        }
+        index
+    }
+
+    /// Использование каждого клипа определяется его дорожкой.
+    fn clip_usage_index(&self) -> HashMap<ClipId, CapabilityUse> {
+        let mut index = HashMap::new();
+        for track in self.visual().tracks().iter().chain(self.audio().tracks()) {
+            let usage = if track.contributes_to_output() {
+                CapabilityUse::Required
+            } else {
+                CapabilityUse::InactiveTrack
+            };
+            for clip in track.clips() {
+                index.entry(clip.id()).or_insert(usage);
+            }
+        }
+        index
+    }
+
+    fn missing_outgoing_entry(transition: &Transition) -> CapabilityEntry {
+        CapabilityEntry {
+            element: CapabilityElement::Transition(transition.id()),
+            operation: CapabilityOperation::ApplyTransition,
+            usage: CapabilityUse::Required,
+            support: CapabilitySupport::Unavailable {
+                reason: CapabilityReason::MissingOutgoingClip,
+            },
+        }
+    }
+
     fn report_clip(
         &self,
         executor: &impl ExecutionCapabilities,
         clip: &PlaybackClip,
         usage: CapabilityUse,
+        sources: &HashMap<MediaId, &PlaybackSource>,
         entries: &mut Vec<CapabilityEntry>,
     ) {
         let source = match clip.content() {
-            ClipContent::Media(media) => self
-                .sources()
-                .iter()
-                .find(|source| source.content_key().media() == *media),
+            ClipContent::Media(media) => sources.get(media).copied(),
             ClipContent::Text { .. } => None,
         };
         let (content_operation, style_operation) = match clip.selected_stream() {
@@ -295,5 +323,80 @@ impl PlaybackPlan {
                 support,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{
+        creative::TransitionKind,
+        media::MediaStreams,
+        project::{ClipSpec, Project, Speed, TrackKind},
+        settings::ProjectSettings,
+        time::{TICKS_PER_SECOND, Time, TimeRange},
+    };
+
+    /// Transition без исходящего клипа в плане попадает в required_unavailable
+    /// со своей причиной, а не маскируется под обычный Required.
+    #[test]
+    fn dangling_transition_is_reported_as_required_unavailable_with_own_reason() {
+        let mut project = Project::new(ProjectSettings::default());
+        let source = project
+            .add_source(crate::model::media::MediaSourceSpec::new(
+                "sound",
+                MediaStreams {
+                    video: false,
+                    audio: true,
+                },
+                Time::from_ticks(10 * TICKS_PER_SECOND),
+            ))
+            .unwrap();
+        let track = project.add_track(TrackKind::Audio, "audio");
+        let clips: Vec<_> = (0..2)
+            .map(|index| {
+                project
+                    .add_clip(
+                        track,
+                        ClipSpec::media_stream(
+                            "audio",
+                            source,
+                            MediaKind::Audio,
+                            TimeRange::new(
+                                Time::from_ticks(index * 2 * TICKS_PER_SECOND),
+                                Time::from_ticks((index + 1) * 2 * TICKS_PER_SECOND),
+                            )
+                            .unwrap(),
+                            Time::ZERO,
+                            Speed::NORMAL,
+                        ),
+                    )
+                    .unwrap()
+            })
+            .collect();
+        project
+            .add_transition(
+                clips[0],
+                clips[1],
+                Time::from_ticks(TICKS_PER_SECOND / 2),
+                TransitionKind::TestCrossfade,
+            )
+            .unwrap();
+        let plan = PlaybackPlan::snapshot(&project).unwrap();
+        let transition = &plan.transitions()[0];
+        // Обычный путь: исходящий клип найден в индексе дорожек.
+        assert_eq!(
+            plan.clip_usage_index().get(&transition.outgoing()),
+            Some(&CapabilityUse::Required)
+        );
+        // Dangling-путь: запись формируется отдельной причиной.
+        let entry = PlaybackPlan::missing_outgoing_entry(transition);
+        assert_eq!(entry.usage, CapabilityUse::Required);
+        assert_eq!(
+            entry.support,
+            CapabilitySupport::Unavailable {
+                reason: CapabilityReason::MissingOutgoingClip
+            }
+        );
     }
 }

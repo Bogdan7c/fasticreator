@@ -18,3 +18,6 @@ Limits: recording routing only. UI migration S16, rebuild/plan replacement S17, 
 
 ## S16 актуальное дополнение
 S16 добавил app/playback_bridge consumer и playback/simulated host factory. Bridge держит original owner leases, выбирает preferred top visual frame и Ready лишь после совпадения presented identity/PTS. Staged mock install/worker с bounded commands и release/shutdown; owned immutable plan. Revision rebuild ждёт physical drain предыдущего поколения. Лимиты конфигурируемы PlaybackConfig, не production decoder.
+
+## Review fixes 2026-10-07
+select(): late/future checked before seek accept (seek settles only on a presentable frame; paused seek exempt). SourceEof clears pending without failed/SeekFailed (seek_end/SeekEnd); terminals identity-filtered. seek() visits all clips, errors deferred as PresentationEvent::Error on next turn/clear. route takes RouteTarget. Scheduler: transport/eof flags change only on Accepted/QueueFull.

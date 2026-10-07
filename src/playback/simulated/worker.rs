@@ -172,7 +172,8 @@ impl PlaybackExecutor for Worker {
         self.control.0.lock().expect("simulation control").commands += 1;
         let outcome = match command.command {
             PlaybackCommand::Seek { source, target } if source == self.source => {
-                self.epoch = SeekEpoch::Seek(target.key);
+                // Сначала валидация цели: отвергнутый seek не должен менять эпоху worker-а,
+                // иначе его кадры получили бы identity seek, которого adapter не принимал.
                 let ticks = target.source.time().ticks();
                 if ticks < 0 {
                     return SubmitOutcome::Fatal {
@@ -187,6 +188,7 @@ impl PlaybackExecutor for Worker {
                         error: error("seek overflow"),
                     };
                 };
+                self.epoch = SeekEpoch::Seek(target.key);
                 CommandOutcome::Seek(ExactTimelineSeekOutcome::Applied {
                     request_id: TimelineSeekRequestId::new(NonZeroU64::MIN),
                     media_instance_id: self.source.media,

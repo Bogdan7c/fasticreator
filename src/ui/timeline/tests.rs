@@ -354,7 +354,7 @@ fn playback_keeps_an_offscreen_playhead_in_the_timeline_view() {
         .timeline
         .view(span, clips_width(PANEL_SIZE, &config))
         .visible_range(clips_width(PANEL_SIZE, &config));
-    assert!(visible.start() <= state.player.playhead && state.player.playhead <= visible.end());
+    assert!(visible.start() <= state.player.playhead() && state.player.playhead() <= visible.end());
 }
 
 // Проверяем приёмку шага: десять секундных клипов при двух пикселях на секунду не растягиваются

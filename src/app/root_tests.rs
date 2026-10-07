@@ -38,7 +38,7 @@ fn shell_independent_compose_keeps_legacy_panel_bounds_and_zoom() {
             for size in [Vec2::new(1360.0, 780.0), Vec2::new(1920.0, 1080.0)] {
                 let context = Context::default();
                 let mut legacy = app(fixture, percent);
-                // Прежний eframe отдавал compose непосредственно корневой Ui run_ui.
+                // Эталонный путь: compose_content напрямую в корневом Ui run_ui, без общей root-обёртки.
                 for _ in 0..6 {
                     let mut output = context.run_ui(
                         RawInput {

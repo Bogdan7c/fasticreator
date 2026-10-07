@@ -487,7 +487,7 @@ fn request_split_at_playhead(
     let outcome = split_clip(
         ctx.document,
         clip.id(),
-        state.player.playhead,
+        state.player.playhead(),
         ctx.modes.linked,
     );
     match (outcome.refusal, outcome.blocked) {

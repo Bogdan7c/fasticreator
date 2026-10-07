@@ -278,7 +278,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                 texture: presented.map(|frame| frame.texture()),
                 shown_at: presented.map(|frame| frame.at()),
                 origin: presented.map(|frame| frame.origin()),
-                status: state.player.preview_status,
+                status: state.player.preview_status(),
             };
             // Выделение остаётся входом inspector и overlays, но не изображения preview.
             preview::show(

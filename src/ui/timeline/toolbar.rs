@@ -235,7 +235,7 @@ fn show_tools(
         actions.push(TimelineAction::Document(EditorAction::Command(
             EditorCommand::AddMarker {
                 // Позиция маркера — текущий плейхед.
-                at: state.player.playhead,
+                at: state.player.playhead(),
             },
         )));
     }
@@ -699,7 +699,7 @@ mod tests {
         // Данные кадра: рабочий диапазон проекта, плейхед и ширина области времени.
         let frame = ToolbarFrame {
             project: TimeSpan::of_project(project.content_duration()),
-            playhead: state.player.playhead,
+            playhead: state.player.playhead(),
             clips_width: 800.0,
             history: HistoryButtons { undo, redo: undo },
             // Пауза при скраббинге включена: переключатель режимов показывает это состояние.

@@ -293,10 +293,9 @@ where
                 body: WorkerEventBody::CapacityAvailable,
                 ..
             })
-        ) {
-            if instance.clock_blocked == Some(ClockNotification::Full) {
-                instance.clock_blocked = None;
-            }
+        ) && instance.clock_blocked == Some(ClockNotification::Full)
+        {
+            instance.clock_blocked = None;
         }
         if matches!(
             &event,

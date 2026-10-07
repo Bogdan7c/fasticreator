@@ -22,6 +22,7 @@ use crate::{
         time::{ClipTimeMapping, FrameTimestamp, ProjectTime, SourceTime},
     },
 };
+use selection::RouteTarget;
 use std::{
     collections::{BTreeMap, BTreeSet},
     num::NonZeroUsize,
@@ -199,6 +200,8 @@ where
     scheduler: ProjectScheduler<B, T>,
     surfaces: BTreeMap<ClipId, Surface<Payload<B>>>,
     polls_per_source: NonZeroUsize,
+    /// События, возникшие вне turn (ошибки частичного seek); уходят в ближайший turn.
+    deferred_events: Vec<PresentationEvent<Payload<B>>>,
 }
 impl<B: InstanceFactories, T: MonotonicTime + Send + 'static> StreamingPlayback<B, T>
 where
@@ -210,6 +213,7 @@ where
             scheduler,
             surfaces: BTreeMap::new(),
             polls_per_source,
+            deferred_events: Vec::new(),
         }
     }
     pub fn play(
@@ -234,24 +238,49 @@ where
     ) -> Result<ClockSnapshot, StreamingError> {
         let snapshot = self.scheduler.seek_position(at, audio)?;
         let schedule = self.scheduler.schedule()?;
+        // Часы уже сдвинуты, поэтому ошибка одного clip не должна оставить остальные
+        // без pending seek: обходим все, а ошибки отдаём событиями следующего turn.
         for contribution in schedule.visual.iter().chain(&schedule.audio) {
             let clip = contribution.instance.clip();
-            self.surfaces
+            let requested = self
+                .surfaces
                 .entry(clip.id())
                 .or_insert_with(|| Surface::new(clip))
-                .request(clip, snapshot.position)
-                .map_err(StreamingError::Seek)?;
+                .request(clip, snapshot.position);
+            if let Err(error) = requested {
+                self.deferred_events
+                    .push(PresentationEvent::Error(StreamingError::Seek(error)));
+            }
         }
         Ok(snapshot)
+    }
+    /// Тестовый хук: следующий seek этого clip завершится `SeekError::GenerationExhausted`.
+    #[cfg(test)]
+    pub(crate) fn exhaust_seek_generation_for_tests(&mut self, clip_id: ClipId) {
+        let Ok(schedule) = self.scheduler.schedule() else {
+            return;
+        };
+        for contribution in schedule.visual.iter().chain(&schedule.audio) {
+            let clip = contribution.instance.clip();
+            if clip.id() == clip_id {
+                self.surfaces
+                    .entry(clip_id)
+                    .or_insert_with(|| Surface::new(clip))
+                    .seek
+                    .exhaust_generation_for_tests();
+            }
+        }
     }
     /// Явный clear возвращает last/future до lifecycle shutdown. После retire
     /// root сохраняют и вызывают turn до is_drained; Drop не является proof.
     pub fn clear(&mut self) -> Vec<PresentationEvent<Payload<B>>> {
-        let mut events = Vec::new();
+        let mut events = std::mem::take(&mut self.deferred_events);
         for (clip, mut surface) in std::mem::take(&mut self.surfaces) {
             self.release_surface(clip, &mut surface, &mut events);
             if let Some(target) = surface.seek.pending() {
-                surface.seek.refuse(target.key, SeekRefusal::Cancelled);
+                // Ключ взят из самого pending, поэтому исход всегда Cleared.
+                let _cleared_by_construction =
+                    surface.seek.refuse(target.key, SeekRefusal::Cancelled);
             }
             surface.submit = false;
             surface.failed = false;
@@ -304,7 +333,7 @@ where
             })
             .collect();
         let active_ids: BTreeSet<_> = active.iter().map(|c| c.clip.id()).collect();
-        let mut events = Vec::new();
+        let mut events = std::mem::take(&mut self.deferred_events);
         // Сохраняем last на EOF/gap, но future вне clip уже не может быть показан.
         // Его owner ещё удерживается lifecycle outstanding leases до возврата.
         let inactive: Vec<_> = self
@@ -314,7 +343,10 @@ where
             .copied()
             .collect();
         for clip in inactive {
-            let mut surface = self.surfaces.remove(&clip).expect("known surface");
+            // Ключ взят из self.surfaces строкой выше; отсутствие — пропуск, не panic.
+            let Some(mut surface) = self.surfaces.remove(&clip) else {
+                continue;
+            };
             if let Some(queued) = surface.future.take() {
                 self.release(queued.identity.source, queued.frame.payload, &mut events);
             }
@@ -353,18 +385,21 @@ where
                     break;
                 }
                 self.route(
-                    id,
-                    source,
+                    RouteTarget {
+                        clip: id,
+                        source,
+                        clock,
+                    },
                     &mut surface,
                     event,
-                    clock,
                     consumer,
                     &mut events,
                 );
             }
-            if let Some(queued) = &surface.future {
-                if let FrameTimestamp::Known(pts) = queued.frame.timestamp {
-                    if let Ok(at) = surface.mapping.project_at(pts) {
+            let future_pts = surface.future.as_ref().map(|queued| queued.frame.timestamp);
+            if let Some(FrameTimestamp::Known(pts)) = future_pts {
+                match surface.mapping.project_at(pts) {
+                    Ok(at) => {
                         let next = match self.scheduler.presentation_deadline(at) {
                             Ok(next) => next,
                             Err(error) => {
@@ -385,6 +420,13 @@ where
                             }
                             (_, next) => next,
                         });
+                    }
+                    // PTS не проецируется в project time, значит кадр никогда не станет
+                    // Due: молча держать его нельзя. Явный drop возвращает payload owner-у.
+                    Err(_) => {
+                        if let Some(queued) = surface.future.take() {
+                            self.drop_frame(id, queued, DropReason::InvalidTime, &mut events);
+                        }
                     }
                 }
             }
@@ -407,7 +449,9 @@ where
                 .copied()
                 .collect();
             for clip in inactive {
-                let mut surface = self.surfaces.remove(&clip).expect("known surface");
+                let Some(mut surface) = self.surfaces.remove(&clip) else {
+                    continue;
+                };
                 self.release_surface(clip, &mut surface, &mut events);
                 self.surfaces.insert(clip, surface);
             }

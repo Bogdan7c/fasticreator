@@ -239,7 +239,7 @@ fn mock_frame_reaches_the_presentation_adapter() {
         "mock-кадр обязан быть явно помечен в preview"
     );
     // Показано ровно requested время UI-транспорта, а не clock provider.
-    assert_eq!(presented.at(), app.state.player.playhead);
+    assert_eq!(presented.at(), app.state.player.playhead());
     // Текстура действительно загружена: её размер совпадает с полным качеством проекта.
     assert_eq!(
         presented.texture().size(),
@@ -488,7 +488,7 @@ fn ready_preview_target_is_not_requeued() {
     // Очередь не держит дубликат уже представленного target.
     assert_eq!(app.media.statistics().in_flight(), 0);
     // Surface остаётся готовой, а не возвращается к stale/loading.
-    assert_eq!(app.state.player.preview_status, PreviewStatus::Ready);
+    assert_eq!(app.state.player.preview_status(), PreviewStatus::Ready);
 }
 
 // Новый seek вытесняет старый, а split даёт кадр второго клипа без зависимости от selection.
@@ -534,7 +534,7 @@ fn split_second_clip_and_latest_seek_reach_preview_without_selection() {
     // Следующий кадр принимает только актуальный snapshot правого клипа после split.
     let _ = run_frame(&context, &mut app, Vec::new(), 1.0);
     let split_uploads = run_frame_with_texture_pixels(&context, &mut app, 1.0);
-    assert_eq!(app.state.player.playhead, at(2.0));
+    assert_eq!(app.state.player.playhead(), at(2.0));
     // Извлекаем pixel текущей preview texture из фактического renderer upload.
     let split_pixel = current_preview_upload_pixel(&app, &split_uploads);
     // Presented frame относится к последнему, а не первому requested времени.
@@ -576,13 +576,13 @@ fn unavailable_transport_does_not_mark_ready_preview_offline() {
     let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
     let _ = run_frame(&context, &mut app, Vec::new(), 0.5);
     // Preview действительно готов до команды play.
-    assert_eq!(app.state.player.preview_status, PreviewStatus::Ready);
+    assert_eq!(app.state.player.preview_status(), PreviewStatus::Ready);
     // Play пытается отправить transport и получает отказ только этого capability.
     app.apply_transport_action(TransportAction::TogglePlayback);
     // Состояние кадра не превращается в offline из-за независимой ошибки транспорта.
-    assert_eq!(app.state.player.preview_status, PreviewStatus::Ready);
+    assert_eq!(app.state.player.preview_status(), PreviewStatus::Ready);
     // Finite provider больше не управляет playback: отказ его legacy capability не мешает Play.
-    assert!(app.state.player.is_playing);
+    assert!(app.state.player.is_playing());
     assert_eq!(app.state.last_notice, None);
 }
 

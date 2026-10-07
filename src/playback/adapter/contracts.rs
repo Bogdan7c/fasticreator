@@ -20,6 +20,9 @@ pub struct SourceRequest {
 pub enum InstallError {
     AbsentResource,
     QueueFull,
+    /// Предыдущий control (authorize/cancel) ещё ждёт outcome: новый не отправляется.
+    /// Это не нехватка capacity, поэтому capacity wake тут не поможет.
+    ControlPending,
     Disconnected,
     Player(PlayerError),
     MediaInstall(player_core::MediaInstallFailure),

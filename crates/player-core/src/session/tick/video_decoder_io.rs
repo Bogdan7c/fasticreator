@@ -133,6 +133,9 @@ pub(super) struct VideoDecoderIoContext {
 
     /// Нужно ли после drain попытаться отправить pending video packets.
     send_pending_packets: bool,
+
+    /// Момент текущего tick-а: все решения прохода используют его, а не новый `Instant::now()`.
+    now: Instant,
 }
 
 impl VideoDecoderIoContext {
@@ -141,11 +144,13 @@ impl VideoDecoderIoContext {
         catch_up_deadline: Option<Instant>,
         release_stale_final_seek_frame: bool,
         send_pending_packets: bool,
+        now: Instant,
     ) -> Self {
         Self {
             catch_up_deadline,
             release_stale_final_seek_frame,
             send_pending_packets,
+            now,
         }
     }
 }
@@ -185,6 +190,7 @@ pub(super) fn run_video_decoder_io(
             tick_result,
             limits,
             context.catch_up_deadline,
+            context.now,
         )
     } else {
         0
@@ -204,6 +210,7 @@ pub(super) fn can_send_video_packet_to_decoder(
     host_upload_ready_queue_capacity: usize,
     bypass_texture_capacity: bool,
     packet_pts: Duration,
+    now: Instant,
 ) -> bool {
     if session
         .pipeline
@@ -227,7 +234,7 @@ pub(super) fn can_send_video_packet_to_decoder(
         return true;
     }
 
-    let media_audio_now = session.presentation_clock_position_at(Instant::now());
+    let media_audio_now = session.presentation_clock_position_at(now);
     let packet_lead = packet_pts.saturating_sub(media_audio_now);
 
     packet_lead <= decode_ahead_limits.effective_limit()
@@ -506,6 +513,7 @@ pub(super) fn send_pending_video_packets_to_decoder(
     tick_result: &mut PlayerTickResult,
     limits: VideoDecoderIoLimits,
     catch_up_deadline: Option<Instant>,
+    now: Instant,
 ) -> usize {
     let mut sent_packets = 0usize;
     let mut seek_preroll_packets_sent = 0usize;
@@ -638,6 +646,7 @@ pub(super) fn send_pending_video_packets_to_decoder(
             limits.host_upload_ready_queue_capacity,
             packet_bypasses_texture_capacity,
             packet_pts,
+            now,
         ) {
             session.note_decoder_backpressure_for_seek_preroll_diagnostics();
             trace!(

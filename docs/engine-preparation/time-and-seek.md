@@ -86,3 +86,10 @@ preroll через ноль, payload release ownership и plan/document non-inte
 [Evidence S06](evidence/S06/validation.json), [handoff](../../user/prep/sessions/S06.md).
 Recording consumer доказывает доставку, а не рендер. GPU readback усилит сценарий
 в S29; clock S07 использует эти типы/mapping, не копирует формулы.
+
+## Исправления по ревью (2026-10-07)
+
+- Кадр, который начинается после цели seek, завершает seek (`AfterTarget` удалён): decode стартует с keyframe не позже цели либо с начала stream, поэтому раньше уже ничего не придёт; seek до первого PTS источника больше не зависает.
+- Для `FrameCoverage` контракт прежний: `coverage.start()` обязан равняться PTS кадра (`InconsistentCoverage` иначе); owner coverage строит его из того же timestamp.
+- `acknowledge_audio` возвращает `AudioAckOutcome` (`Completed`/`NoPending`/`Stale`/`NotAudioGate`), `refuse` — `RefusalOutcome` (`Cleared`/`NoPending`/`Stale`); выбор completion gate — явный `match` по `SelectedStream` без wildcard (сгенерированный текст, как и video, подтверждается кадром worker-а).
+- `EngineTimebase` использует const-проверенный `TICKS_PER_SECOND_U64`.

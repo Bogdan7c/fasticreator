@@ -91,3 +91,10 @@ Handoff: [S12](../../user/prep/sessions/S12.md),
 permit передаётся SourceFactory и сохраняется actual owners до cleanup; lifecycle
 constructor fallible (минимум2 слота), physical terminal и latest target retry
 независимы от logical receipts. Историческое ограничение S11/S12 закрыто S13.
+
+## Исправления по ревью (2026-10-07)
+
+- Retry команд сохраняет порядок отправки (Seek(QueueFull) затем Play(QueueFull) повторяются как seek -> play).
+- `project_ended` сбрасывает отложенную установку (`latest_source`).
+- `stop_pending` учитывает ошибку финального consumption (кроме `Absent`).
+- Отложенная установка управляется `RetryGate` (`UntilSlotFrees`/`UntilCapacityEvent`/`Open`) вместо магических `limit`/`0`/`usize::MAX`.

@@ -94,3 +94,8 @@ Production modules scheduler/mod.rs и orchestration.rs разделяют outpu
 и admission/lifecycle turns. Adapter/lifecycle получили только небольшие owner methods;
 copied engine, UI, MediaService, документ, file format и raster goldens не менялись.
 Real factories/decode/device/mixer/compositor/GPU submit/zero-copy не заявлены.
+
+## Исправления по ревью (2026-10-07)
+
+- Transport помечается доставленным только при `Accepted`/`QueueFull`; `seek_source` сбрасывает `eof` только при тех же исходах.
+- Нарушения инвариантов admission (клип вне плана, capacity) — typed `InstallError::Protocol`, без panic.

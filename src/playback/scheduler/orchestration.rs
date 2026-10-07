@@ -74,7 +74,9 @@ where
             } else {
                 None
             };
-            let playback_clip = self
+            // Active query строится из этого же плана, поэтому клип обязан найтись.
+            // Нарушение инварианта — явная ошибка admission, а не panic.
+            let Some(playback_clip) = self
                 .plan
                 .visual()
                 .tracks()
@@ -82,7 +84,18 @@ where
                 .chain(self.plan.audio().tracks())
                 .flat_map(|track| track.clips())
                 .find(|item| item.id() == clip)
-                .expect("active query ссылается на собственный план");
+            else {
+                let error = InstallError::Protocol("active clip is absent from the owned plan");
+                if let Some(port) = port {
+                    self.closing_ports.insert(clip, port);
+                }
+                self.failures.insert(clip, error.clone());
+                events.push(SchedulerEvent::Admission {
+                    clip,
+                    result: Err(error),
+                });
+                continue;
+            };
             let bridge = Arc::new(SourceClockBridge::new(
                 self.clock.clone(),
                 playback_clip.time_mapping(),
@@ -98,12 +111,17 @@ where
                         self.wake.clone(),
                     );
                     adapter.replace_plan(self.identity);
-                    let mut lifecycle =
-                        PlaybackLifecycle::new(adapter).expect("capacity проверена constructor-ом");
-                    let admitted = lifecycle.prepare_source(self.identity, self.plan.clone(), clip);
+                    // Constructor проверил capacity >= 2; отказ всё равно становится
+                    // типизированной ошибкой admission, а не panic.
+                    let mut lifecycle = PlaybackLifecycle::new(adapter).map_err(|_| {
+                        InstallError::Protocol("physical capacity cannot stage a replacement")
+                    })?;
                     // QueueFull сохранён lifecycle как latest intent, не factory error.
-                    if admitted.is_err() && admitted != Err(InstallError::QueueFull) {
-                        return Err(admitted.err().expect("проверен Err"));
+                    if let Err(error) =
+                        lifecycle.prepare_source(self.identity, self.plan.clone(), clip)
+                        && error != InstallError::QueueFull
+                    {
+                        return Err(error);
                     }
                     Ok(Instance {
                         lifecycle,
@@ -179,51 +197,64 @@ where
             if let Some(key) = ready {
                 instance.authorization = Some(key);
             }
-            if !instance.retiring && !instance.authorization_blocked {
-                if let Some(key) = instance.authorization {
-                    let outcome = instance.lifecycle.authorize_install(key);
-                    // Ready может быть one-shot. Full не должен терять intent
-                    // или повторяться без capacity wake; остальные ошибки явные.
-                    match &outcome {
-                        crate::playback::adapter::ControlResult::Error(InstallError::QueueFull) => {
-                            instance.authorization_blocked = true
-                        }
-                        crate::playback::adapter::ControlResult::Error(error) => {
-                            self.failures.insert(clip, error.clone());
-                            instance.authorization = None;
-                        }
-                        _ => instance.authorization = None,
+            if !instance.retiring
+                && !instance.authorization_blocked
+                && let Some(key) = instance.authorization
+            {
+                let outcome = instance.lifecycle.authorize_install(key);
+                // Ready может быть one-shot. Full не должен терять intent
+                // или повторяться без capacity wake; остальные ошибки явные.
+                match &outcome {
+                    crate::playback::adapter::ControlResult::Error(InstallError::QueueFull) => {
+                        instance.authorization_blocked = true
                     }
-                    events.push(SchedulerEvent::Control { clip, outcome });
+                    // Прежний control ждёт outcome: authorization остаётся, повтор на
+                    // следующем turn; это не отказ установки и не нехватка capacity.
+                    crate::playback::adapter::ControlResult::Error(
+                        InstallError::ControlPending,
+                    ) => {}
+                    crate::playback::adapter::ControlResult::Error(error) => {
+                        self.failures.insert(clip, error.clone());
+                        instance.authorization = None;
+                    }
+                    _ => instance.authorization = None,
                 }
+                events.push(SchedulerEvent::Control { clip, outcome });
             }
             events.push(SchedulerEvent::Lifecycle { clip, event });
             if !instance.retiring
                 && !instance.eof
                 && state.is_some_and(|state| instance.transport != Some(state))
+                && let Some(source) = instance.lifecycle.current_source()
             {
-                if let Some(source) = instance.lifecycle.current_source() {
-                    let command = CommandEnvelope {
-                        id: self
-                            .commands
-                            .issue()
-                            .map_err(|_| SchedulerError::IdentityExhausted)?,
-                        command: PlaybackCommand::Transport {
-                            source,
-                            action: ExactMediaTransportAction::SetPlaybackIntent {
-                                intent: if state == Some(ClockState::Playing) {
-                                    PlaybackIntent::StartPlaying
-                                } else {
-                                    PlaybackIntent::StartPaused
-                                },
+                let command = CommandEnvelope {
+                    id: self
+                        .commands
+                        .issue()
+                        .map_err(|_| SchedulerError::IdentityExhausted)?,
+                    command: PlaybackCommand::Transport {
+                        source,
+                        action: ExactMediaTransportAction::SetPlaybackIntent {
+                            intent: if state == Some(ClockState::Playing) {
+                                PlaybackIntent::StartPlaying
+                            } else {
+                                PlaybackIntent::StartPaused
                             },
                         },
-                    };
-                    let outcome = instance.lifecycle.try_submit_current(command);
-                    // Lifecycle владеет latest retry: не порождаем новую команду при full.
+                    },
+                };
+                let outcome = instance.lifecycle.try_submit_current(command);
+                // Целевое состояние считается доставленным только при Accepted либо
+                // QueueFull (latest retry тогда принадлежит lifecycle и новую команду
+                // порождать не нужно). Absent/NoOp/Disconnected/Fatal ничего не доставили:
+                // transport остаётся прежним, и следующий turn попробует снова.
+                if matches!(
+                    outcome,
+                    SubmitOutcome::Accepted | SubmitOutcome::QueueFull(_)
+                ) {
                     instance.transport = state;
-                    events.push(SchedulerEvent::Transport { clip, outcome });
                 }
+                events.push(SchedulerEvent::Transport { clip, outcome });
             }
         }
         self.instances.retain(|_, instance| {

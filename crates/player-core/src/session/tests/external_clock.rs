@@ -159,18 +159,18 @@ fn two_controllable_workers_deliver_frames_at_shared_time_without_seek_flood() {
     for elapsed in [0, 40, 80] {
         shared.lock().unwrap().source_position = Duration::from_millis(elapsed);
         for _ in 0..4 {
-            if let Some(frame) = first.tick(now) {
-                if first_observed.last() != Some(&frame) {
-                    first_observed.push(frame);
-                }
+            if let Some(frame) = first.tick(now)
+                && first_observed.last() != Some(&frame)
+            {
+                first_observed.push(frame);
             }
         }
         // Cadence второго worker-а и его monotonic context намеренно отличаются.
         for _ in 0..2 {
-            if let Some(frame) = second.tick(now + Duration::from_secs(99)) {
-                if second_observed.last() != Some(&frame) {
-                    second_observed.push(frame);
-                }
+            if let Some(frame) = second.tick(now + Duration::from_secs(99))
+                && second_observed.last() != Some(&frame)
+            {
+                second_observed.push(frame);
             }
         }
     }
@@ -379,4 +379,40 @@ fn external_rate_command_cannot_create_competing_clock_or_change_mapping() {
             .monotonic_media_position(Instant::now())
             .is_none()
     );
+}
+
+#[test]
+fn external_mode_rejects_direct_position_publication_without_touching_snapshot_or_anchor() {
+    let mut session =
+        PlayerSession::with_presentation_clock(PresentationClockMode::ExternalUnavailable);
+    session.set_playback_state(PlaybackState::Playing);
+    let position_before = session.snapshot().current_position;
+    let rejected = crate::PlayerCommandOutcome::Rejected(
+        crate::PlayerCommandReject::PositionOwnedByExternalClock,
+    );
+
+    assert_eq!(
+        session.update_current_position(Duration::from_secs(7)),
+        rejected
+    );
+    assert_eq!(session.advance_position(Duration::from_secs(1)), rejected);
+
+    assert_eq!(session.snapshot().current_position, position_before);
+    assert!(
+        session
+            .pipeline
+            .monotonic_media_position(Instant::now())
+            .is_none(),
+        "внешняя позиция не должна создавать конкурирующий monotonic anchor"
+    );
+}
+
+#[test]
+fn standalone_mode_still_accepts_position_updates() {
+    let mut session = PlayerSession::new();
+    assert_eq!(
+        session.update_current_position(Duration::from_secs(3)),
+        crate::PlayerCommandOutcome::Applied
+    );
+    assert_eq!(session.snapshot().current_position, Duration::from_secs(3));
 }

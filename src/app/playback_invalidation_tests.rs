@@ -19,16 +19,16 @@ use crate::{
 };
 use egui::{Context, FullOutput};
 
-fn at(seconds: f64) -> Time {
+pub(super) fn at(seconds: f64) -> Time {
     Time::try_from_secs_f64(seconds).unwrap()
 }
-fn settle(context: &Context, app: &mut EditorApp, time: f64) -> FullOutput {
+pub(super) fn settle(context: &Context, app: &mut EditorApp, time: f64) -> FullOutput {
     for _ in 0..3 {
         run_frame(context, app, Vec::new(), time);
     }
     run_frame_output(context, app, raw_input(Vec::new(), time))
 }
-fn playing() -> (EditorApp, Context, ClipId) {
+pub(super) fn playing() -> (EditorApp, Context, ClipId) {
     let mut app =
         EditorApp::for_tests_with_project(AppConfig::default(), video_project(Time::ZERO));
     let clip = app.document().tracks()[0].clips()[0].id();
@@ -38,10 +38,10 @@ fn playing() -> (EditorApp, Context, ClipId) {
     settle(&context, &mut app, 0.0);
     app.apply_transport_action(TransportAction::TogglePlayback);
     settle(&context, &mut app, 0.2);
-    assert!(app.state.player.is_playing);
+    assert!(app.state.player.is_playing());
     (app, context, clip)
 }
-fn command(app: &mut EditorApp, command: EditorCommand) {
+pub(super) fn command(app: &mut EditorApp, command: EditorCommand) {
     app.apply_actions(vec![EditorAction::Command(command)]);
 }
 fn assert_drawn(context: &Context, app: &EditorApp, output: FullOutput) {
@@ -58,7 +58,7 @@ fn assert_drawn(context: &Context, app: &EditorApp, output: FullOutput) {
 fn split_trim_speed_crop_and_keyframe_pause_and_draw_new_generation_at_current_position() {
     for edit in 0..5 {
         let (mut app, context, clip) = playing();
-        let position = app.state.player.playhead;
+        let position = app.state.player.playhead();
         let old_stamp = app.frames.current().unwrap().document();
         let old_texture = app.frames.current().unwrap().texture().id();
         let mut style = app.document().clip(clip).unwrap().style().clone();
@@ -84,19 +84,19 @@ fn split_trim_speed_crop_and_keyframe_pause_and_draw_new_generation_at_current_p
         };
         command(&mut app, change);
         assert_eq!(
-            app.state.player.playback_state,
+            app.state.player.playback_state(),
             ClockState::Paused,
             "edit {edit} must pause immediately"
         );
-        assert_eq!(app.state.player.playhead, position);
+        assert_eq!(app.state.player.playhead(), position);
         let output = settle(&context, &mut app, 0.3);
-        assert_eq!(app.state.player.preview_status, PreviewStatus::Ready);
+        assert_eq!(app.state.player.preview_status(), PreviewStatus::Ready);
         assert_ne!(app.frames.current().unwrap().document(), old_stamp);
         assert_ne!(app.frames.current().unwrap().texture().id(), old_texture);
-        assert_eq!(app.state.player.playhead, position);
+        assert_eq!(app.state.player.playhead(), position);
         assert_drawn(&context, &app, output);
         settle(&context, &mut app, 100.0);
-        assert_eq!(app.state.player.playhead, position);
+        assert_eq!(app.state.player.playhead(), position);
     }
 }
 
@@ -124,15 +124,15 @@ fn marker_lock_selection_save_and_noop_keep_playing_without_reinstall_or_command
             .complete_save(save.ticket, std::time::SystemTime::now())
     );
     let output = settle(&context, &mut app, 0.4);
-    assert!(app.state.player.is_playing);
+    assert!(app.state.player.is_playing());
     assert_eq!(app.frames.current().unwrap().document(), stamp);
     assert_eq!(app.playback.simulation().commands(), commands);
-    assert!(app.state.player.playhead > at(1.2));
+    assert!(app.state.player.playhead() > at(1.2));
     assert_drawn(&context, &app, output);
     app.apply_actions(vec![EditorAction::Undo]);
     settle(&context, &mut app, 0.5);
     assert!(
-        app.state.player.is_playing,
+        app.state.player.is_playing(),
         "undo lock also preserves playback"
     );
     assert_eq!(app.frames.current().unwrap().document(), stamp);
@@ -162,7 +162,7 @@ fn gesture_apply_cancel_and_commit_preserve_history_and_refresh_before_commit() 
         },
     );
     let output = settle(&context, &mut app, 0.3);
-    assert!(!app.state.player.is_playing);
+    assert!(!app.state.player.is_playing());
     assert_ne!(app.frames.current().unwrap().document(), old_stamp);
     assert!(app.controller.gesture_active());
     assert_drawn(&context, &app, output);
@@ -201,7 +201,7 @@ fn gesture_apply_cancel_and_commit_preserve_history_and_refresh_before_commit() 
     app.apply_actions(vec![EditorAction::Redo]);
     let output = settle(&context, &mut app, 0.8);
     assert_eq!(app.document().clip(clip).unwrap().style().pos_x, 160.0);
-    assert_eq!(app.state.player.playback_state, ClockState::Paused);
+    assert_eq!(app.state.player.playback_state(), ClockState::Paused);
     assert_drawn(&context, &app, output);
 }
 
@@ -220,23 +220,23 @@ fn shrink_clamps_position_and_delete_last_clip_stops_output_and_clears_surface()
         },
     );
     settle(&context, &mut app, 0.4);
-    assert_eq!(app.state.player.playhead, at(2.0));
-    assert!(!app.state.player.is_playing);
+    assert_eq!(app.state.player.playhead(), at(2.0));
+    assert!(!app.state.player.is_playing());
     app.apply_transport_action(TransportAction::Seek(at(0.5)));
     settle(&context, &mut app, 0.4);
     app.apply_transport_action(TransportAction::TogglePlayback);
-    assert!(app.state.player.is_playing);
+    assert!(app.state.player.is_playing());
     command(&mut app, EditorCommand::DeleteClip { clip });
     assert!(
-        !app.state.player.is_playing,
+        !app.state.player.is_playing(),
         "delete during Play pauses immediately"
     );
     settle(&context, &mut app, 0.5);
-    assert_eq!(app.state.player.playhead, Time::ZERO);
-    assert!(!app.state.player.is_playing);
+    assert_eq!(app.state.player.playhead(), Time::ZERO);
+    assert!(!app.state.player.is_playing());
     assert_eq!(app.playback.retiring_count(), 0);
     assert!(app.frames.current().is_none());
-    assert_eq!(app.state.player.preview_status, PreviewStatus::NoFrame);
+    assert_eq!(app.state.player.preview_status(), PreviewStatus::NoFrame);
 }
 
 #[test]
@@ -252,8 +252,8 @@ fn changed_plan_unsupported_failure_is_visible_and_does_not_resume_old_output() 
         } else {
             PreviewStatus::Failed
         };
-        assert_eq!(app.state.player.preview_status, expected);
-        assert!(!app.state.player.is_playing);
+        assert_eq!(app.state.player.preview_status(), expected);
+        assert!(!app.state.player.is_playing());
         assert!(labels.iter().any(
             |label| label.contains(if scenario == Scenario::Unsupported {
                 "Preview unsupported"
@@ -333,7 +333,7 @@ fn unused_library_change_preserves_play_but_used_relink_draws_new_paused_frame()
         },
     );
     settle(&context, &mut app, 0.3);
-    assert!(app.state.player.is_playing);
+    assert!(app.state.player.is_playing());
     assert_eq!(app.frames.current().unwrap().document(), stamp);
     assert_eq!(app.playback.simulation().commands(), commands);
     let media = match app.document().clip(clip).unwrap().content() {
@@ -347,7 +347,7 @@ fn unused_library_change_preserves_play_but_used_relink_draws_new_paused_frame()
             path: "/review/relinked.mp4".into(),
         },
     );
-    assert!(!app.state.player.is_playing);
+    assert!(!app.state.player.is_playing());
     let output = settle(&context, &mut app, 0.4);
     assert_ne!(app.frames.current().unwrap().document(), stamp);
     assert_drawn(&context, &app, output);
@@ -372,8 +372,8 @@ fn visibility_and_audio_mute_pause_but_lock_uses_same_command_without_pause() {
         },
     );
     settle(&context, &mut app, 0.3);
-    assert!(!app.state.player.is_playing);
-    assert_eq!(app.state.player.preview_status, PreviewStatus::NoFrame);
+    assert!(!app.state.player.is_playing());
+    assert_eq!(app.state.player.preview_status(), PreviewStatus::NoFrame);
     app.apply_actions(vec![EditorAction::Undo]);
     let output = settle(&context, &mut app, 0.4);
     assert_drawn(&context, &app, output);
@@ -397,9 +397,9 @@ fn visibility_and_audio_mute_pause_but_lock_uses_same_command_without_pause() {
             state: TrackState::Muted(true),
         },
     );
-    assert!(!app.state.player.is_playing);
+    assert!(!app.state.player.is_playing());
     let output = settle(&context, &mut app, 0.3);
-    assert_eq!(app.state.player.preview_status, PreviewStatus::Ready);
+    assert_eq!(app.state.player.preview_status(), PreviewStatus::Ready);
     assert_ne!(app.frames.current().unwrap().document(), stamp);
     assert_drawn(&context, &app, output);
 }
@@ -408,7 +408,7 @@ fn visibility_and_audio_mute_pause_but_lock_uses_same_command_without_pause() {
 fn rebuild_error_is_cached_until_document_changes_and_undo_restores_drawn_frame() {
     use crate::model::settings::{AudioSettings, ProjectSettings};
     let (mut app, context, _) = playing();
-    let position = app.state.player.playhead;
+    let position = app.state.player.playhead();
     let original = app.document().clone();
     let settings = app.document().settings();
     let unsupported = ProjectSettings::new(
@@ -423,9 +423,9 @@ fn rebuild_error_is_cached_until_document_changes_and_undo_restores_drawn_frame(
         },
     );
     let labels = run_frame(&context, &mut app, Vec::new(), 0.3);
-    assert_eq!(app.state.player.preview_status, PreviewStatus::Failed);
-    assert!(!app.state.player.is_playing);
-    assert_eq!(app.state.player.playhead, position);
+    assert_eq!(app.state.player.preview_status(), PreviewStatus::Failed);
+    assert!(!app.state.player.is_playing());
+    assert_eq!(app.state.player.playhead(), position);
     assert!(labels.iter().any(|label| label == "Preview failed"));
     assert!(
         app.state
@@ -442,8 +442,8 @@ fn rebuild_error_is_cached_until_document_changes_and_undo_restores_drawn_frame(
     app.apply_actions(vec![EditorAction::Undo]);
     let output = settle(&context, &mut app, 0.5);
     assert_eq!(app.document(), &original);
-    assert_eq!(app.state.player.preview_status, PreviewStatus::Ready);
-    assert_eq!(app.state.player.playhead, position);
+    assert_eq!(app.state.player.preview_status(), PreviewStatus::Ready);
+    assert_eq!(app.state.player.playhead(), position);
     assert_drawn(&context, &app, output);
 }
 
@@ -459,7 +459,7 @@ fn semantic_boundary_handles_absent_sources_and_is_readonly_for_active_runtime()
     let revision = app.controller.revision();
     let commands = app.playback.simulation().commands();
     let returns = app.playback.simulation().return_count();
-    let position = app.state.player.playhead;
+    let position = app.state.player.playhead();
     let plan = PlaybackPlan::snapshot(app.document()).unwrap();
     assert!(plan.has_same_playback_as(&plan.clone()));
     assert!(!plan.has_same_playback_as(&empty_plan));
@@ -473,8 +473,8 @@ fn semantic_boundary_handles_absent_sources_and_is_readonly_for_active_runtime()
     assert!(!changed.has_same_playback_as(&plan));
     assert_eq!(app.document(), &document);
     assert_eq!(app.controller.revision(), revision);
-    assert_eq!(app.state.player.playhead, position);
-    assert!(app.state.player.is_playing);
+    assert_eq!(app.state.player.playhead(), position);
+    assert!(app.state.player.is_playing());
     assert_eq!(app.playback.simulation().commands(), commands);
     assert_eq!(app.playback.simulation().return_count(), returns);
 }
@@ -493,11 +493,11 @@ fn open_empty_after_play_ack_stops_and_drains_even_a_late_old_frame() {
     settle(&context, &mut app, 0.3);
     assert_eq!(control.late_frame_count(), 1);
     assert_eq!(control.return_count(), control.frames());
-    assert_eq!(app.state.player.playhead, Time::ZERO);
-    assert!(!app.state.player.is_playing);
+    assert_eq!(app.state.player.playhead(), Time::ZERO);
+    assert!(!app.state.player.is_playing());
     assert!(!app.playback.has_pending());
     assert!(!app.playback.has_work());
     assert_eq!(app.playback.retiring_count(), 0);
     assert!(app.frames.current().is_none());
-    assert_eq!(app.state.player.preview_status, PreviewStatus::NoFrame);
+    assert_eq!(app.state.player.preview_status(), PreviewStatus::NoFrame);
 }

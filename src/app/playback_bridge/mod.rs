@@ -1,5 +1,7 @@
 //! App связывает UI intentions с runtime. Только ProjectClock владеет позицией.
 //! Legacy finite preview никогда не пишет в эту поверхность.
+#[cfg(test)]
+mod deferred_tests;
 mod invalidation;
 mod observation;
 mod shutdown;
@@ -23,10 +25,15 @@ use crate::{
 };
 pub(super) use shutdown::ShutdownProgress;
 use std::{
+    collections::VecDeque,
     sync::{Arc, Mutex},
     time::Duration,
 };
 use time::HostTime;
+/// Верхняя граница очереди интентов на время смены runtime. Смена занимает считанные кадры,
+/// а человек за это время успевает нажать несколько кнопок; 32 с запасом покрывает drag-скраббинг
+/// по кадрам, но не даёт очереди расти без предела. Переполнение — видимая ошибка.
+pub(super) const MAX_DEFERRED_TRANSPORT_INTENTS: usize = 32;
 type Runtime = StreamingPlayback<Factories, HostTime>;
 struct Wake;
 impl PlaybackWake for Wake {
@@ -54,7 +61,9 @@ pub(super) struct PlaybackBridge {
     generations: IdentitySequence<PlanGeneration>,
     document: Option<DocumentIdentity>,
     invalidation: invalidation::PlanInvalidation,
-    deferred: Option<TransportAction>,
+    /// Интенты, пришедшие пока старый owner физически освобождается (нового active ещё нет).
+    /// Порядок сохраняется: Seek, затем Play не должны слиться в один слот.
+    deferred: VecDeque<TransportAction>,
     active: Option<Active>,
     retiring: Vec<Active>,
     errors: Vec<String>,
@@ -70,7 +79,7 @@ impl PlaybackBridge {
             generations: IdentitySequence::default(),
             document: None,
             invalidation: invalidation::PlanInvalidation::default(),
-            deferred: None,
+            deferred: VecDeque::new(),
             active: None,
             retiring: Vec::new(),
             errors: Vec::new(),
@@ -132,7 +141,7 @@ impl PlaybackBridge {
         self.retire();
         self.document = None;
         self.invalidation = invalidation::PlanInvalidation::default();
-        self.deferred = None;
+        self.deferred.clear();
     }
     fn build(
         &mut self,
@@ -252,8 +261,23 @@ impl PlaybackBridge {
         }
     }
     /// Intent не меняет observed поля PlayerState. Seek вызывается только здесь.
+    /// View-часть (zoom, фаза scrub, monitor) применяется здесь ровно один раз,
+    /// а доставка до runtime — в `route_transport`, которую повторяет и replay отложенных.
     fn transport(&mut self, action: TransportAction, player: &mut PlayerState) {
         player.apply_view_action(action);
+        self.route_transport(action, player);
+    }
+    /// Откладывает интент до установки нового runtime, сохраняя порядок.
+    /// Переполнение — видимая ошибка: молча терять или бесконечно копить нельзя.
+    fn defer_transport(&mut self, action: TransportAction) {
+        if self.deferred.len() >= MAX_DEFERRED_TRANSPORT_INTENTS {
+            self.fail("deferred transport queue is full; intent dropped");
+            return;
+        }
+        self.deferred.push_back(action);
+    }
+    /// Доставка интента в active runtime без повторного применения view-действий.
+    fn route_transport(&mut self, action: TransportAction, player: &mut PlayerState) {
         if matches!(
             action,
             TransportAction::FitToView | TransportAction::SetPreviewZoom(_)
@@ -266,7 +290,7 @@ impl PlaybackBridge {
                 return;
             }
             if !self.retiring.is_empty() {
-                self.deferred = Some(action);
+                self.defer_transport(action);
             } else {
                 self.fail("playback unavailable");
             }
@@ -400,7 +424,7 @@ impl EditorApp {
         }
         if self.playback.has_work()
             || matches!(
-                self.state.player.preview_status,
+                self.state.player.preview_status(),
                 PreviewStatus::Loading | PreviewStatus::Seeking | PreviewStatus::Stale
             )
         {

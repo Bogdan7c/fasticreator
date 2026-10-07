@@ -66,7 +66,7 @@ fn start_playing(context: &Context, app: &mut EditorApp) {
     }
     app.apply_transport_action(TransportAction::TogglePlayback);
     let output = frame(context, app, 0.1);
-    assert!(app.state.player.is_playing);
+    assert!(app.state.player.is_playing());
     let texture = app
         .frames
         .current()
@@ -95,7 +95,7 @@ fn cancel_close_and_cancel_save_picker_keep_document_and_playback_alive() {
         assert_eq!(app.playback.retiring_count(), 0);
         let frames = control.frames();
         frame(&context, &mut app, 0.8);
-        assert!(app.state.player.is_playing);
+        assert!(app.state.player.is_playing());
         assert!(
             control.frames() > frames,
             "rejected close did not stop the stream"
@@ -140,7 +140,7 @@ fn failed_close_save_returns_the_question_and_retry_writes_before_shutdown() {
     assert_eq!(app.controller.save_state(), SaveState::SaveFailed);
     assert_eq!(app.save.question(), Some(PendingIntent::CloseWindow));
     assert_eq!(app.close, CloseState::Open);
-    assert!(app.state.player.is_playing);
+    assert!(app.state.player.is_playing());
     assert!(!path.exists());
     app.apply_unsaved_answer(UnsavedAnswer::Save);
     // Отсутствие внешнего input: только запрошенные кадры прогоняют настоящий file worker.

@@ -98,7 +98,7 @@ impl RevisionSequence {
         // документа, поэтому счётчику не нужна синхронизация чтения остальных полей.
         let number = self
             .0
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
                 next.checked_add(1)
             })
             .expect("исчерпаны номера ревизий содержимого источника");

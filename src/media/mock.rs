@@ -506,7 +506,8 @@ pub(crate) fn simulated_frame(
     // Следующий байт времени.
     let green = (ticks >> 8) as u8;
     // Красим пиксели: каждая четвёрка байт — один пиксель.
-    for pixel in pixels.chunks_exact_mut(4) {
+    let (rgba_pixels, _) = pixels.as_chunks_mut::<4>();
+    for pixel in rgba_pixels {
         // Красный канал: младшая часть точного времени кадра.
         pixel[0] = red;
         // Зелёный канал: следующая часть точного времени кадра.

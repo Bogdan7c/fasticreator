@@ -295,7 +295,7 @@ impl EditorApp {
                     self.apply_actions(vec![EditorAction::Command(
                         EditorCommand::PasteClipFragment {
                             fragment,
-                            at: self.state.player.playhead,
+                            at: self.state.player.playhead(),
                         },
                     )]);
                 }
@@ -304,7 +304,7 @@ impl EditorApp {
                 let selected = self.state.selection().clips();
                 match self.controller.document().copy_clip_fragment(selected) {
                     Ok(fragment) => {
-                        let at = selected
+                        let latest_end = selected
                             .iter()
                             .filter_map(|clip| {
                                 self.controller
@@ -312,8 +312,15 @@ impl EditorApp {
                                     .clip(*clip)
                                     .map(|clip| clip.end())
                             })
-                            .max()
-                            .expect("доступное выделение обязано содержать клип");
+                            .max();
+                        // Fragment собран, значит выделение непусто; но состояние не доверяем
+                        // слепо: исчезнувший клип — видимый отказ, а не panic в UI-пути.
+                        let Some(at) = latest_end else {
+                            self.state.notify(notices::clip_error_text(
+                                crate::model::project::ClipOpError::ClipNotFound,
+                            ));
+                            return;
+                        };
                         self.clipboard = Some(fragment.clone());
                         self.apply_actions(vec![EditorAction::Command(
                             EditorCommand::PasteClipFragment { fragment, at },
@@ -396,7 +403,7 @@ impl EditorApp {
         let outcome = crate::ui::timeline::split::split_clip(
             self.controller.document(),
             clip,
-            self.state.player.playhead,
+            self.state.player.playhead(),
             self.state.timeline.linked_tracks,
         );
         match (outcome.refusal, outcome.blocked) {

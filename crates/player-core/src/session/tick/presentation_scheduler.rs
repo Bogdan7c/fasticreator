@@ -90,6 +90,7 @@ pub(super) fn run_seek_fast_preroll_catch_up(
             tick_config,
             decoder_io_budget,
             deadline,
+            tick_context.now,
         );
         decoded_frames_drained =
             decoded_frames_drained.saturating_add(pre_demux_progress.decoded_frames_drained);
@@ -131,6 +132,7 @@ pub(super) fn run_seek_fast_preroll_catch_up(
             tick_config,
             decoder_io_budget,
             deadline,
+            tick_context.now,
         );
         decoded_frames_drained =
             decoded_frames_drained.saturating_add(post_demux_progress.decoded_frames_drained);
@@ -177,6 +179,7 @@ fn run_seek_fast_preroll_decoder_io_pass(
     tick_config: &PlayerTickConfig,
     decoder_io_budget: usize,
     deadline: Instant,
+    now: Instant,
 ) -> super::video_decoder_io::VideoDecoderIoProgress {
     let decoder_io_limits = video_decoder_io_limits(
         tick_config,
@@ -189,7 +192,7 @@ fn run_seek_fast_preroll_decoder_io_pass(
         session,
         tick_result,
         decoder_io_limits,
-        VideoDecoderIoContext::new(Some(deadline), true, true),
+        VideoDecoderIoContext::new(Some(deadline), true, true, now),
     )
 }
 
@@ -450,6 +453,7 @@ pub(super) fn run_adaptive_catch_up_pass(
     tick_result: &mut PlayerTickResult,
     budget: &mut AdaptiveCatchUpBudget,
     deadline: Instant,
+    now: Instant,
 ) -> bool {
     let mut made_progress = false;
 
@@ -490,6 +494,7 @@ pub(super) fn run_adaptive_catch_up_pass(
             tick_result,
             send_limits,
             Some(deadline),
+            now,
         );
         budget.video_packets = budget.video_packets.saturating_sub(sent_packets);
         made_progress |= sent_packets > 0;
@@ -546,6 +551,7 @@ pub(super) fn run_adaptive_catch_up(
             tick_result,
             &mut budget,
             deadline,
+            tick_context.now,
         );
 
         if !made_progress {
@@ -594,7 +600,7 @@ pub(super) fn process_pending_video_packets(
         session,
         tick_result,
         decoder_io_limits,
-        VideoDecoderIoContext::new(None, true, true),
+        VideoDecoderIoContext::new(None, true, true, tick_context.now),
     );
     trace!(
         decoded_frames_drained = decoder_io_progress.decoded_frames_drained,

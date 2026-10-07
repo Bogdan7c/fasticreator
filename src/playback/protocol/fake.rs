@@ -16,6 +16,7 @@ pub enum PublishError {
     UnknownScheduledEvent,
 }
 /// Ошибка публикации возвращает payload: fake тоже не теряет release obligation.
+/// Отдаётся в `Box`, чтобы `Err`-ветка `Result` не раздувала возвращаемое значение.
 pub struct PublishFailure<Event> {
     pub reason: PublishError,
     pub event: Event,
@@ -58,12 +59,12 @@ impl<Frame> ControllableExecutor<Frame> {
     pub fn schedule(
         &mut self,
         event: PlaybackEvent<Frame>,
-    ) -> Result<(), PublishFailure<PlaybackEvent<Frame>>> {
+    ) -> Result<(), Box<PublishFailure<PlaybackEvent<Frame>>>> {
         if self.scheduled.len() + self.ready.len() >= self.capacity {
-            return Err(PublishFailure {
+            return Err(Box::new(PublishFailure {
                 reason: PublishError::QueueFull,
                 event,
-            });
+            }));
         }
         self.scheduled.push(Publication::Stream(event));
         Ok(())
@@ -72,12 +73,12 @@ impl<Frame> ControllableExecutor<Frame> {
     pub fn schedule_worker_event(
         &mut self,
         event: WorkerEvent,
-    ) -> Result<(), PublishFailure<WorkerEvent>> {
+    ) -> Result<(), Box<PublishFailure<WorkerEvent>>> {
         if self.scheduled.len() + self.ready.len() >= self.capacity {
-            return Err(PublishFailure {
+            return Err(Box::new(PublishFailure {
                 reason: PublishError::QueueFull,
                 event,
-            });
+            }));
         }
         self.scheduled.push(Publication::Worker(event));
         Ok(())

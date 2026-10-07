@@ -254,6 +254,14 @@ pub fn import_queued_notice(count: usize) -> String {
     }
 }
 
+// Путь файла пустой и не может быть импортирован.
+pub fn import_invalid_path_notice(count: usize) -> String {
+    match count {
+        1 => "1 dropped or picked file has an empty path and was skipped.".to_string(),
+        other => format!("{other} dropped or picked files have empty paths and were skipped."),
+    }
+}
+
 // Файлы уже в проекте или уже разбираются: очередь не изменилась.
 pub const IMPORT_ALREADY_KNOWN: &str = "Those files are already in the project or in the queue.";
 

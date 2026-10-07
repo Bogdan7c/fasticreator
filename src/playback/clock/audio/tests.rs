@@ -268,3 +268,48 @@ fn absent_audio_and_epoch_exhaustion_preserve_position() {
         Err(ClockError::Audio(AudioError::CounterOverflow))
     );
 }
+/// Явный begin_buffering не снимается хорошим audio-отчётом; снять его может
+/// только end_buffering, а накопленное за время буферизации потребление не прибавляется.
+#[test]
+fn explicit_buffering_survives_good_audio_reports_until_end_buffering() {
+    let (mut clock, mut output, _) = setup();
+    output.consume_output(48_000).unwrap();
+    assert_eq!(clock.poll_audio(&mut output).unwrap().position, position(1));
+    assert_eq!(
+        clock.begin_buffering().unwrap().state,
+        ClockState::Buffering
+    );
+    output.consume_output(48_000).unwrap();
+    assert_eq!(
+        clock.poll_audio(&mut output).unwrap(),
+        ClockSnapshot {
+            position: position(1),
+            state: ClockState::Buffering
+        }
+    );
+    assert_eq!(
+        clock.end_buffering().unwrap(),
+        ClockSnapshot {
+            position: position(1),
+            state: ClockState::Playing
+        }
+    );
+    output.consume_output(48_000).unwrap();
+    assert_eq!(clock.poll_audio(&mut output).unwrap().position, position(2));
+}
+
+/// Буферизация от underrun по-прежнему снимается самим audio-отчётом.
+#[test]
+fn audio_caused_buffering_is_still_cleared_by_audio_health() {
+    let (mut clock, mut output, _) = setup();
+    output.underrun().unwrap();
+    assert_eq!(
+        clock.poll_audio(&mut output).unwrap().state,
+        ClockState::Buffering
+    );
+    output.resume().unwrap();
+    assert_eq!(
+        clock.poll_audio(&mut output).unwrap().state,
+        ClockState::Playing
+    );
+}

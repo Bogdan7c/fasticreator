@@ -24,7 +24,7 @@ impl EditorApp {
 
     pub(super) fn start_auto_caption_mock(&mut self) {
         // Снимок playhead берём до постановки: последующий seek не перенесёт готовый текст.
-        let at = self.state.player.playhead.max(Time::ZERO);
+        let at = self.state.player.playhead().max(Time::ZERO);
         match self.captions.start(
             at,
             self.controller.revision(),
@@ -85,7 +85,7 @@ impl EditorApp {
 
     fn insert_creative_text(&mut self, kind: CreativeTextKind) {
         // PlayerState уже держит единственный requested playhead; текст появляется ровно там.
-        let start = self.state.player.playhead.max(Time::ZERO);
+        let start = self.state.player.playhead().max(Time::ZERO);
         self.insert_creative_text_at(kind, start);
     }
 

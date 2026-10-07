@@ -188,7 +188,7 @@ fn run_probe(kind: NativeProbeKind) {
             panic!("run expected")
         };
         let config = AppConfig::default();
-        settings = Some(WindowSettings::from_request(&config, &request));
+        settings = Some(WindowSettings::from_request(&config, &request).unwrap());
         // Тест не читает и не пишет системные workspace settings владельца.
         let fixture = crate::model::fixtures::Fixture::load(request.fixture.unwrap());
         editors.push(EditorApp::for_tests_with_fixture(config, fixture));

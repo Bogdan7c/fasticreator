@@ -40,7 +40,7 @@ impl PlaybackBridge {
                         let plan = Arc::new(plan);
                         self.invalidation.semantic = Some(plan.clone());
                         self.invalidation.pending = Some(PlanRequest {
-                            at: player.playhead.max(Time::ZERO).min(plan.duration()),
+                            at: player.playhead().max(Time::ZERO).min(plan.duration()),
                             plan,
                             revision,
                         });
@@ -77,7 +77,7 @@ impl PlaybackBridge {
             }
         }
         // Старый deferred Play/Seek не принадлежит новой монтажной версии.
-        self.deferred = None;
+        self.deferred.clear();
         player.mark_preview_pending(PreviewFramePresence::Retained);
     }
 
@@ -113,13 +113,16 @@ impl PlaybackBridge {
                 self.active = Some(active);
             }
             Err(error) => {
+                // Runtime не появился: отложенные интенты некому исполнять.
+                self.deferred.clear();
                 player.mark_preview_failed();
                 self.fail(error);
             }
         }
         if self.active.is_some() {
-            if let Some(action) = self.deferred.take() {
-                self.transport(action, player);
+            // Replay в порядке поступления; view-часть уже применена при первом приёме.
+            while let Some(action) = self.deferred.pop_front() {
+                self.route_transport(action, player);
             }
         }
     }

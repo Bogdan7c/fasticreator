@@ -59,7 +59,7 @@ pub(super) fn advance(
     modes: EditModes,
 ) -> DragStep {
     // Плейхед — тоже цель прилипания, а живёт он в состоянии плеера, а не в документе.
-    let playhead = state.player.playhead;
+    let playhead = state.player.playhead();
     // Читаем жест: он держит стартовые значения жеста и не меняется на этом шаге.
     let Some(drag) = state.timeline.drag() else {
         // Жеста нет: считать нечего.

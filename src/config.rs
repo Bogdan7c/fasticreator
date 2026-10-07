@@ -378,11 +378,94 @@ impl Default for BackgroundProgressConfig {
     }
 }
 
+/// Параметры native-окна и восстановления поверхности. Живут в конфиге, а не в
+/// shell-коде, чтобы владелец мог менять бюджеты в одном месте и проверять их.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShellConfig {
+    /// Логический размер окна при старте, если CLI не задал `--window`.
+    pub start_window_size: Vec2,
+    /// Через сколько повторять кадр, пропущенный из-за временного отказа surface.
+    /// Полную wake/idle политику вводит S27.
+    pub surface_retry_delay: std::time::Duration,
+    /// Сколько подряд кадров можно потерять из-за отказа surface (Lost/Timeout/
+    /// Validation/неудачный reconfigure), прежде чем это станет фатальной ошибкой.
+    /// Окклюзия окна сюда не входит: она ждёт события окна, а не повторов.
+    pub max_consecutive_surface_failures: u32,
+    /// Предел ожидания уже отправленных GPU-команд перед разрушением устройства.
+    pub gpu_drain_timeout: std::time::Duration,
+}
+
+impl Default for ShellConfig {
+    fn default() -> Self {
+        Self {
+            start_window_size: Vec2::new(1360.0, 780.0),
+            surface_retry_delay: std::time::Duration::from_millis(16),
+            // 300 повторов по 16 мс ~ 5 секунд непрерывного отказа: дольше это уже не сбой кадра.
+            max_consecutive_surface_failures: 300,
+            gpu_drain_timeout: std::time::Duration::from_secs(5),
+        }
+    }
+}
+
+/// Причина, по которой значения [`ShellConfig`] нельзя использовать.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ShellConfigError {
+    /// Стартовый размер окна не конечен или не положителен.
+    InvalidStartWindowSize(Vec2),
+    /// Нулевая задержка превратила бы повтор кадра в busy loop.
+    ZeroSurfaceRetryDelay,
+    /// Нулевой лимит сделал бы фатальным первый же пропущенный кадр.
+    ZeroSurfaceFailureLimit,
+    /// Нулевое ожидание GPU не даёт отправленным командам завершиться.
+    ZeroGpuDrainTimeout,
+}
+
+impl std::fmt::Display for ShellConfigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidStartWindowSize(size) => write!(
+                f,
+                "shell.start_window_size must be finite and positive, got {size:?}"
+            ),
+            Self::ZeroSurfaceRetryDelay => write!(f, "shell.surface_retry_delay must be > 0"),
+            Self::ZeroSurfaceFailureLimit => {
+                write!(f, "shell.max_consecutive_surface_failures must be > 0")
+            }
+            Self::ZeroGpuDrainTimeout => write!(f, "shell.gpu_drain_timeout must be > 0"),
+        }
+    }
+}
+
+impl std::error::Error for ShellConfigError {}
+
+impl ShellConfig {
+    /// Проверяет значения до создания окна: ошибка конфигурации не должна всплыть
+    /// позже как зависание или мгновенный fatal.
+    pub fn validate(&self) -> Result<(), ShellConfigError> {
+        let size = self.start_window_size;
+        if !(size.x.is_finite() && size.y.is_finite() && size.x > 0.0 && size.y > 0.0) {
+            return Err(ShellConfigError::InvalidStartWindowSize(size));
+        }
+        if self.surface_retry_delay.is_zero() {
+            return Err(ShellConfigError::ZeroSurfaceRetryDelay);
+        }
+        if self.max_consecutive_surface_failures == 0 {
+            return Err(ShellConfigError::ZeroSurfaceFailureLimit);
+        }
+        if self.gpu_drain_timeout.is_zero() {
+            return Err(ShellConfigError::ZeroGpuDrainTimeout);
+        }
+        Ok(())
+    }
+}
+
 // Корневой конфиг: собирает тему, геометрию и тексты вместе.
 #[derive(Debug, Clone, Default)]
 // Объявляем публичную структуру всего конфига.
 pub struct AppConfig {
     pub background: BackgroundProgressConfig,
+    /// Native-окно и восстановление surface; проверяется `ShellConfig::validate`.
+    pub shell: ShellConfig,
     /// Бюджеты continuous mock playback; UI не выбирает их по частоте перерисовки.
     pub playback: crate::playback::simulated::PlaybackConfig,
     // Общие widget tokens не дублируются в панели и painter-крейте.
@@ -429,6 +512,62 @@ mod tests {
         // Утверждаем, что минимум окна выдерживает эту сумму.
         assert!(used_height <= layout.min_window_size.y);
     }
+    // Defaults совпадают с прежними жёстко зашитыми значениями и проходят проверку.
+    #[test]
+    fn shell_defaults_keep_previous_values_and_validate() {
+        let shell = ShellConfig::default();
+        assert_eq!(shell.start_window_size, Vec2::new(1360.0, 780.0));
+        assert_eq!(
+            shell.surface_retry_delay,
+            std::time::Duration::from_millis(16)
+        );
+        assert_eq!(shell.gpu_drain_timeout, std::time::Duration::from_secs(5));
+        assert_eq!(shell.validate(), Ok(()));
+    }
+
+    // Каждое недопустимое значение даёт своё типизированное отклонение.
+    #[test]
+    fn shell_config_rejects_invalid_values() {
+        let base = ShellConfig::default();
+        let bad_size = ShellConfig {
+            start_window_size: Vec2::new(f32::NAN, 780.0),
+            ..base.clone()
+        };
+        assert!(matches!(
+            bad_size.validate(),
+            Err(ShellConfigError::InvalidStartWindowSize(_))
+        ));
+        let negative = ShellConfig {
+            start_window_size: Vec2::new(-1.0, 780.0),
+            ..base.clone()
+        };
+        assert!(matches!(
+            negative.validate(),
+            Err(ShellConfigError::InvalidStartWindowSize(_))
+        ));
+        let delay = ShellConfig {
+            surface_retry_delay: std::time::Duration::ZERO,
+            ..base.clone()
+        };
+        assert_eq!(
+            delay.validate(),
+            Err(ShellConfigError::ZeroSurfaceRetryDelay)
+        );
+        let limit = ShellConfig {
+            max_consecutive_surface_failures: 0,
+            ..base.clone()
+        };
+        assert_eq!(
+            limit.validate(),
+            Err(ShellConfigError::ZeroSurfaceFailureLimit)
+        );
+        let drain = ShellConfig {
+            gpu_drain_timeout: std::time::Duration::ZERO,
+            ..base
+        };
+        assert_eq!(drain.validate(), Err(ShellConfigError::ZeroGpuDrainTimeout));
+    }
+
     // Проверяем, что название не содержит чужую марку.
     #[test]
     // Тест нейтральности названия приложения.

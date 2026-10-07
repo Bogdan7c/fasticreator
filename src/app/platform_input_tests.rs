@@ -50,7 +50,9 @@ fn native_semantic_copy_paste_reaches_timeline_once_and_draws_the_new_clip() {
         before,
         "Copy is not a document edit"
     );
-    app.state.player.playhead = app.document().clip(clip).unwrap().end();
+    app.state
+        .player
+        .place_playhead_for_tests(app.document().clip(clip).unwrap().end());
     frame(
         &context,
         &mut app,
