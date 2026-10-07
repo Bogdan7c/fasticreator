@@ -241,6 +241,26 @@ impl ExternalClockObserver for Worker {
 }
 impl RetirementOwner for Worker {
     fn poll_release(&mut self, release: InstalledMediaRelease) -> ReleasePoll {
+        #[cfg(test)]
+        {
+            let inject = {
+                let mut control = self.control.0.lock().expect("simulation control");
+                self.visual && std::mem::take(&mut control.late_on_release)
+            };
+            if inject {
+                // Настоящий payload старого owner приходит после clear/retire.
+                // Счётчик leases проходит обычный produce/discard, без подделки.
+                self.last = None;
+                if let Some(event) = self.produce().expect("late test frame") {
+                    self.events.push_back(event);
+                    self.control
+                        .0
+                        .lock()
+                        .expect("simulation control")
+                        .late_queued += 1;
+                }
+            }
+        }
         self.stopped = true;
         ReleasePoll::Outcome(InstalledMediaReleaseOutcome::Applied {
             media_instance_id: release.media_instance_id,
@@ -260,6 +280,10 @@ impl RetirementOwner for Worker {
             .leases
             .checked_sub(1)
             .ok_or_else(|| error("unissued lease"))?;
+        #[cfg(test)]
+        {
+            self.control.0.lock().expect("simulation control").returned += 1;
+        }
         Ok(())
     }
 }

@@ -333,7 +333,7 @@ fn continuous_playback_crosses_split_and_auto_follows_observed_position() {
     assert!(app.state.player.playhead <= view.visible_range(width).end());
 }
 
-fn video_project(trim: Time) -> crate::model::project::Project {
+pub(super) fn video_project(trim: Time) -> crate::model::project::Project {
     use crate::model::{
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::{ClipSpec, Project, Speed, TrackKind},

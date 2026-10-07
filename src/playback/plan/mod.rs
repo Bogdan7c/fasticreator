@@ -5,6 +5,7 @@
 //! только shared references, команд редактирования и interval-cache здесь нет.
 
 pub mod active;
+mod equivalence;
 mod source;
 
 pub use source::{PlaybackSource, SnapshotError};

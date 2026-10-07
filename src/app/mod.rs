@@ -912,6 +912,9 @@ impl EditorApp {
                     Err(error) => self.state.notify(notices::history_error_text(error)),
                 },
             }
+            // Apply внутри жеста и Cancel rollback — полноценные переходы документа.
+            // Сверяем смысл сразу, чтобы следующий intent не оживил старый plan.
+            self.sync_playback_plan();
         }
     }
 
@@ -1481,6 +1484,8 @@ impl EditorApp {
         if let Some(text) = notices::change_notice(change) {
             self.state.notify(text);
         }
+        // Import/delete source и relink также приходят сюда без apply_actions.
+        self.sync_playback_plan();
     }
 }
 
@@ -1569,6 +1574,8 @@ mod load_tests;
 #[cfg(test)]
 mod provider_route_tests;
 // Сквозная приёмка playback: часы пересекают split и доставляют кадр второй части.
+#[cfg(test)]
+mod playback_invalidation_tests;
 #[cfg(test)]
 mod preview_transport_tests;
 // Сквозная приёмка editor-overlay: реальные pointer events проходят до controller/history.

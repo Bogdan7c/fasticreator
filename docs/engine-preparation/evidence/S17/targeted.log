@@ -1,0 +1,33 @@
+   Compiling fasticut v0.1.0 (/home/bogdan/projects/fasticut)
+warning: use of deprecated method `std::sync::atomic::Atomic::<u64>::fetch_update`: renamed to `try_update` for consistency
+   --> src/model/media/content.rs:101:14
+    |
+101 |             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+    |              ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+101 -             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+101 +             .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+    |
+
+warning: `fasticut` (bin "fasticut" test) generated 1 warning (run `cargo fix --bin "fasticut" -p fasticut --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.54s
+     Running unittests src/main.rs (target/debug/deps/fasticut-3d9e30284ac650be)
+
+running 11 tests
+test app::playback_invalidation_tests::rebuild_error_is_cached_until_document_changes_and_undo_restores_drawn_frame ... ok
+test app::playback_invalidation_tests::shrink_clamps_position_and_delete_last_clip_stops_output_and_clears_surface ... ok
+test app::playback_invalidation_tests::unused_library_change_preserves_play_but_used_relink_draws_new_paused_frame ... ok
+test app::playback_invalidation_tests::semantic_boundary_handles_absent_sources_and_is_readonly_for_active_runtime ... ok
+test app::playback_invalidation_tests::open_empty_after_play_ack_stops_and_drains_even_a_late_old_frame ... ok
+test app::playback_invalidation_tests::marker_lock_selection_save_and_noop_keep_playing_without_reinstall_or_commands ... ok
+test app::playback_invalidation_tests::late_old_frame_is_returned_once_without_upload_then_empty_drains_every_lease ... ok
+test app::playback_invalidation_tests::changed_plan_unsupported_failure_is_visible_and_does_not_resume_old_output ... ok
+test app::playback_invalidation_tests::gesture_apply_cancel_and_commit_preserve_history_and_refresh_before_commit ... ok
+test app::playback_invalidation_tests::visibility_and_audio_mute_pause_but_lock_uses_same_command_without_pause ... ok
+test app::playback_invalidation_tests::split_trim_speed_crop_and_keyframe_pause_and_draw_new_generation_at_current_position ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 774 filtered out; finished in 1.65s
+

@@ -1,0 +1,101 @@
+{
+  "stage": "S17",
+  "date": "2026-10-07",
+  "baseline_head": "87d4c612e884166f9ac3208dcec92ebb041f5238",
+  "scope": "Semantic invalidation on document transitions; paused rebuild and synthetic UI frame; S18 not started",
+  "environment": {
+    "platform": "Linux 7.2.9-1-cachyos",
+    "rust": "rustc 1.99.0 (b940084d7 2026-09-28)",
+    "native_tests": "Approved native execution outside restricted sandbox; raster goldens unchanged"
+  },
+  "validation": [
+    {
+      "command": "cargo +1.99.0 test -p fasticut playback_invalidation_tests --locked",
+      "result": "pass",
+      "passed": 11,
+      "failed": 0,
+      "log": "targeted.log"
+    },
+    {
+      "command": "cargo +1.99.0 test --workspace --all-targets --locked",
+      "environment": "native",
+      "result": "pass",
+      "passed": 2869,
+      "failed": 0,
+      "ignored": 23,
+      "result_suites": 44,
+      "editor_passed": 783,
+      "editor_ignored": 2,
+      "log": "native-tests.log"
+    },
+    {
+      "command": "cargo +1.99.0 check --workspace --all-targets --locked",
+      "result": "pass",
+      "log": "check.log"
+    },
+    {
+      "command": "cargo +1.99.0 build --workspace --locked",
+      "result": "pass",
+      "log": "build.log"
+    },
+    {
+      "command": "cargo +1.99.0 fmt --all --check",
+      "result": "pass",
+      "log": "fmt.log"
+    },
+    {
+      "command": "git diff --check",
+      "result": "pass"
+    },
+    {
+      "tool": "Serena diagnostics",
+      "files": [
+        "src/app/playback_bridge/invalidation.rs",
+        "src/playback/plan/equivalence.rs",
+        "src/app/mod.rs (action route)",
+        "src/playback/simulated/worker.rs"
+      ],
+      "result": "clean"
+    }
+  ],
+  "sandbox_observation": {
+    "command": "cargo +1.99.0 test --workspace --all-targets --locked",
+    "result": "two raster mismatches, native rerun passed",
+    "editor_passed": 780,
+    "failed": 2,
+    "ignored": 2,
+    "mismatches": {
+      "selected-video": 7,
+      "empty-1360x780-125": 1
+    },
+    "log": "tests.log",
+    "baseline_changed": false
+  },
+  "functional_evidence": [
+    "split/trim/speed/crop/keyframe while Play -> immediate Pause -> new stamped texture drawn in preview mesh",
+    "visibility and audio mute pause; lock/marker/selection/save/no-op/unused import keep Play without new commands",
+    "gesture Apply refreshes before Commit; Cancel rollback, Undo/Redo and one history entry preserved",
+    "used source relink installs new paused frame; Undo restores metadata and frame",
+    "duration shrink clamps target; delete during Play and New/Open Empty stop and drain",
+    "genuine late old-owner frame queued during release, no old upload, original-owner return exactly once; issued==returned after Empty, repeated cleanup idempotent",
+    "unsupported/runtime errors visible; rebuild refusal cached until semantic document change and Undo recovers",
+    "read-only semantic comparison covers absent sources and preserves document/revision/clock/leases"
+  ],
+  "limitations": [
+    "Synthetic texture/mesh presentation is not actual decoder/GPU/compositor/PCM/zero-copy proof",
+    "Hardware/backend feature matrix unchanged and not repeated in this stage; prior gates remain historical evidence",
+    "Native new-shell/input smoke belongs S18+; unified wake belongs S27",
+    "Existing AtomicU64::fetch_update deprecation warning unchanged"
+  ],
+  "source_sha256": {
+    "src/app/playback_bridge/mod.rs": "30bbe1cbee2d9efea5d550bfc949c4f962adc9e43a0789f9e11eab9517220491",
+    "src/app/playback_bridge/invalidation.rs": "867b2594ae85bafb3e250003578fa56b47bd0786bb9e707c25e5ad41662f67bb",
+    "src/app/mod.rs": "dd9aec2c606072366e1998bbae230ed369155f5741c2677e521c4210abcc2613",
+    "src/playback/plan/mod.rs": "4ac76275d3b89c22e11456b7d5414c0879407f9df4654da15d5ebbec7aba155f",
+    "src/playback/plan/equivalence.rs": "d0521ef1f5650163bd4bdbac557e8a515edc196642b920d08b9fcec5f16d77d5",
+    "src/playback/simulated/mod.rs": "86e49f3cbd77d7101507bbeacdc16b53ef1873b88e2d8aa91f31f698ba360fc3",
+    "src/playback/simulated/worker.rs": "b4bf7f580c13323cb8a34329b87d15ff185f01adea2d2e21ac2950ae22bd6e68",
+    "src/app/playback_invalidation_tests.rs": "81da6f201ea77483ef2efe343492c51d89ac8c8d09bd45e419189855e68f5bdb",
+    "src/app/preview_transport_tests.rs": "a04496a4008865db36ba1501b5378f0577bd3239b955d5c05db3b68b51769d20"
+  }
+}

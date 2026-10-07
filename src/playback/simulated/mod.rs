@@ -54,10 +54,28 @@ struct Controls {
     offline: BTreeSet<MediaId>,
     commands: u64,
     frames: u64,
+    #[cfg(test)]
+    returned: u64,
+    #[cfg(test)]
+    late_on_release: bool,
+    #[cfg(test)]
+    late_queued: u64,
 }
 #[derive(Clone, Default)]
 pub struct SimulationControl(Arc<Mutex<Controls>>);
 impl SimulationControl {
+    #[cfg(test)]
+    pub fn return_count(&self) -> u64 {
+        self.0.lock().expect("simulation control").returned
+    }
+    #[cfg(test)]
+    pub fn queue_late_frame_on_release(&self) {
+        self.0.lock().expect("simulation control").late_on_release = true;
+    }
+    #[cfg(test)]
+    pub fn late_frame_count(&self) -> u64 {
+        self.0.lock().expect("simulation control").late_queued
+    }
     pub fn set_scenario(&self, scenario: Scenario) {
         self.0.lock().expect("simulation control").scenario = scenario;
     }

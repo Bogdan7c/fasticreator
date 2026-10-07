@@ -1,5 +1,6 @@
 //! App связывает UI intentions с runtime. Только ProjectClock владеет позицией.
 //! Legacy finite preview никогда не пишет в эту поверхность.
+mod invalidation;
 mod observation;
 mod time;
 use super::{EditorApp, presentation::FramePresentation};
@@ -50,7 +51,7 @@ pub(super) struct PlaybackBridge {
     documents: IdentitySequence<DocumentIdentity>,
     generations: IdentitySequence<PlanGeneration>,
     document: Option<DocumentIdentity>,
-    attempted_stamp: Option<DocumentStamp>,
+    invalidation: invalidation::PlanInvalidation,
     deferred: Option<TransportAction>,
     active: Option<Active>,
     retiring: Vec<Active>,
@@ -66,7 +67,7 @@ impl PlaybackBridge {
             documents: IdentitySequence::default(),
             generations: IdentitySequence::default(),
             document: None,
-            attempted_stamp: None,
+            invalidation: invalidation::PlanInvalidation::default(),
             deferred: None,
             active: None,
             retiring: Vec::new(),
@@ -128,48 +129,17 @@ impl PlaybackBridge {
     pub(super) fn replace_document(&mut self) {
         self.retire();
         self.document = None;
-        self.attempted_stamp = None;
+        self.invalidation = invalidation::PlanInvalidation::default();
         self.deferred = None;
-    }
-    /// S16 conservative revision coherence. S17 отдельно уточняет semantic invalidation.
-    fn sync(&mut self, project: &Project, revision: DocumentRevision, player: &mut PlayerState) {
-        let stamp = DocumentStamp::of(revision.value());
-        if self.attempted_stamp == Some(stamp) {
-            return;
-        }
-        self.retire();
-        self.cleanup();
-        // Пока original owners не drained, новый scheduler не получает свой budget.
-        // Между поколениями всего один active/retiring graph, без скрытого oversubscription.
-        if !self.retiring.is_empty() {
-            return;
-        }
-        self.attempted_stamp = Some(stamp);
-        let monitor = if player.monitor_audio {
-            Monitor::Audible
-        } else {
-            Monitor::Off
-        };
-        let result = self.build(project, revision, stamp, player.playhead, monitor);
-        match result {
-            Ok(active) => self.active = Some(active),
-            Err(error) => self.fail(error),
-        }
-        if self.active.is_some() {
-            if let Some(action) = self.deferred.take() {
-                self.transport(action, player);
-            }
-        }
     }
     fn build(
         &mut self,
-        project: &Project,
+        plan: Arc<PlaybackPlan>,
         revision: DocumentRevision,
         stamp: DocumentStamp,
         at: Time,
         monitor: Monitor,
     ) -> Result<Active, String> {
-        let plan = Arc::new(PlaybackPlan::snapshot(project).map_err(|e| format!("{e:?}"))?);
         let document = match self.document {
             Some(id) => id,
             None => {
@@ -448,5 +418,9 @@ impl EditorApp {
             self.controller.revision(),
             &mut self.state.player,
         );
+        if self.controller.document().content_duration() == Time::ZERO {
+            // Empty — отсутствие output, а не gap с удержанием старого кадра.
+            self.frames.clear();
+        }
     }
 }

@@ -155,3 +155,7 @@ S15 выполнен. Реализован `StreamingPlayback` в src/playback/s
 
 ## S16 актуальное дополнение
 S16 (2026-10-06) завершён: UI получает observed ProjectClock/StreamingPlayback через src/app/playback_bridge; самостоятельный UI tick удалён. Native/headless simulated frames доходят до texture/mesh; не real decoder/compositor. Подробности docs/engine-preparation/observed-ui.md, user/prep/sessions/S16.md, mem:playback-ui. S17 ещё pending.
+
+
+## Актуальный playback route — S17 (2026-10-07)
+S01–S17 engine preparation done; STATUS user/prep/STATUS.md. Historical PreviewPipeline/finite MediaService/PlayerState clocks выше не являются active app route: src/app/playback_bridge -> StreamingPlayback/ProjectClock -> continuous synthetic FramePresentation. Semantic invalidation после montage/Undo/Redo/gesture Apply+Cancel/relink: Pause/output stop, original-owner retire/drain, new generation/paused clock и frame на clamped позиции. Marker/lock/selection/save/no-op/unused library не прерывают Play; snapshots только на document transitions. Public comparison API и hooks — `mem:playback-invalidation`, `mem:playback-ui`, `mem:playback-plan`. One gesture one history entry сохранён. Native workspace2869pass/23ignored/editor783pass2ignored, check/build/fmt/diff pass; unchanged raster goldens pass native. Actual decoder/GPU/PCM/mixer/compositor/zero-copy не заявлены. S18 следующий, автоматически не начат.
