@@ -163,10 +163,28 @@ pub(crate) fn collect_shortcuts(
             if input.consume_key(ctrl, Key::B) {
                 actions.push(EditorActionRequest::SplitPrimaryClip);
             }
-            if input.consume_key(ctrl, Key::C) {
+            // egui-winit заменяет native clipboard keys на semantic events.
+            // Headless Key и native Copy/Paste сходятся здесь ровно в одно действие.
+            if input.consume_key(ctrl, Key::C)
+                || input
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, egui::Event::Copy))
+            {
+                input
+                    .events
+                    .retain(|event| !matches!(event, egui::Event::Copy));
                 actions.push(EditorActionRequest::CopySelection);
             }
-            if input.consume_key(ctrl, Key::V) {
+            if input.consume_key(ctrl, Key::V)
+                || input
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, egui::Event::Paste(_)))
+            {
+                input
+                    .events
+                    .retain(|event| !matches!(event, egui::Event::Paste(_)));
                 actions.push(EditorActionRequest::PasteAtPlayhead);
             }
             if input.consume_key(ctrl, Key::D) {
@@ -263,6 +281,10 @@ impl EditorApp {
                 match self.controller.document().copy_clip_fragment(selected) {
                     Ok(fragment) => {
                         self.clipboard = Some(fragment);
+                        // Fragment остаётся у editor, а текстовая подпись обеспечивает native
+                        // Paste event даже при ранее пустом системном clipboard. Это не формат
+                        // межпроцессного обмена монтажом; TextEdit получает обычный текст.
+                        context.copy_text("Fasticut clip selection".to_owned());
                         self.state.notify("Copied selected clips.");
                     }
                     Err(error) => self.state.notify(notices::clip_error_text(error)),

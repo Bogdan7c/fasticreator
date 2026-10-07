@@ -49,3 +49,15 @@ fn invalid_host_is_rejected_before_native_startup() {
     assert!(error.contains("unknown-host"), "{error}");
     assert!(!error.contains("Linux event loop"), "{error}");
 }
+
+#[test]
+fn removed_legacy_host_returns_a_clear_error_before_native_startup() {
+    let output = without_desktop()
+        .env("FASTICUT_HOST", "legacy")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("legacy host removed"), "{error}");
+    assert!(!error.contains("Linux event loop"), "{error}");
+}

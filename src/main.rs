@@ -40,8 +40,6 @@ mod workspace;
 // Декларируем переиспользуемые виджеты.
 mod widgets;
 
-// Импортируем опции нативного окна eframe.
-use eframe::NativeOptions;
 // Импортируем конфиг по умолчанию.
 use config::AppConfig;
 // Импортируем структуру приложения.
@@ -99,41 +97,9 @@ fn main() -> anyhow::Result<()> {
         // Сообщаем о битой стартовой компоновке.
         "Default layout does not keep the center readable in the minimum window",
     );
-    // Оба host используют единственный источник startup geometry/config.
+    shell::validate_host_environment()?;
     let shell_settings = shell::WindowSettings::from_request(&config, &run);
-    let host = shell::HostKind::from_environment()?;
-    let minimum = shell_settings.minimum_size;
-    let start_size = shell_settings.start_size;
-    // Копируем название приложения для заголовка окна.
-    let title = shell_settings.title.clone();
-    // Собираем опции нативного окна.
-    let options = NativeOptions {
-        // Задаём стартовый размер, совпадающий с предоставленным референсом.
-        viewport: egui::ViewportBuilder::default()
-            // Устанавливаем заголовок окна без чужой марки.
-            .with_title(title)
-            // Убираем системную рамку, которой нет на целевом макете.
-            .with_decorations(false)
-            // Устанавливаем стартовый размер окна из запроса запуска.
-            .with_inner_size(start_size)
-            // Устанавливаем минимальный размер из конфига.
-            .with_min_inner_size(minimum),
-        // Оставляем остальные опции по умолчанию.
-        ..Default::default()
-    };
-    // Собираем приложение до окна: набор данных и место настроек уже выбраны аргументами.
+    // Единственный native host получает готовые настройки и владельцев редактора.
     let app = EditorApp::start(config, run);
-    if host == shell::HostKind::Native {
-        return shell::run(app, shell_settings);
-    }
-    // Запускаем цикл eframe с готовым приложением.
-    eframe::run_native(
-        // Передаём название приложения для идентификации.
-        "Fasticut",
-        // Передаём собранные опции окна.
-        options,
-        // Передаём фабрику, которая отдаёт уже собранное приложение.
-        Box::new(move |_cc| Ok(Box::new(app))),
-    )
-    .map_err(|error| anyhow::anyhow!("Legacy eframe host: {error}"))
+    shell::run(app, shell_settings)
 }

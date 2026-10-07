@@ -1,0 +1,223 @@
+{
+  "format": "fasticut-project",
+  "version": 1,
+  "project": {
+    "settings": {
+      "frame_size": {
+        "width": 1920,
+        "height": 1080
+      },
+      "frame_rate": {
+        "numerator": 30,
+        "denominator": 1
+      },
+      "audio": {
+        "sample_rate_hz": 48000,
+        "channels": 2
+      },
+      "preview_quality": "full"
+    },
+    "sources": [
+      {
+        "id": 4,
+        "name": "Charlie Puth & Selena Gomez - We Don't Talk Anymore [Official Live Performance].mp4",
+        "kind": "video",
+        "streams": {
+          "video": true,
+          "audio": false
+        },
+        "duration_ticks": 6491520000,
+        "frame_size": null,
+        "path": null
+      },
+      {
+        "id": 7,
+        "name": "[Non Copyrighted Music] @JoakimKarud - Great Days [R&B].mp3",
+        "kind": "audio",
+        "streams": {
+          "video": false,
+          "audio": true
+        },
+        "duration_ticks": 6491520000,
+        "frame_size": null,
+        "path": null
+      }
+    ],
+    "tracks": [
+      {
+        "id": 1,
+        "kind": "text",
+        "name": "",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": []
+      },
+      {
+        "id": 2,
+        "kind": "text",
+        "name": "",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": []
+      },
+      {
+        "id": 3,
+        "kind": "video",
+        "name": "Cover",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": [
+          {
+            "id": 9,
+            "name": "Charlie Puth & Selena Gomez - We Don't Talk Anymore [Official Live Performance].mp4",
+            "content": {
+              "kind": "media",
+              "source": 4
+            },
+            "stream": "video",
+            "timeline": {
+              "start_ticks": 0,
+              "end_ticks": 6491520000
+            },
+            "source_start_ticks": 0,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "exposure": 0.0,
+              "saturation": 0.0,
+              "blend": true,
+              "stabilize": false,
+              "denoise": false,
+              "auto_reframe": false,
+              "animation": null
+            },
+            "keyframes": {
+              "position_x": {
+                "interpolation": "linear",
+                "keys": []
+              },
+              "position_y": {
+                "interpolation": "linear",
+                "keys": []
+              },
+              "scale": {
+                "interpolation": "linear",
+                "keys": []
+              },
+              "rotation": {
+                "interpolation": "linear",
+                "keys": []
+              },
+              "opacity": {
+                "interpolation": "linear",
+                "keys": []
+              },
+              "volume": {
+                "interpolation": "linear",
+                "keys": []
+              }
+            },
+            "effects": [],
+            "link": null
+          }
+        ]
+      },
+      {
+        "id": 6,
+        "kind": "audio",
+        "name": "",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": [
+          {
+            "id": 8,
+            "name": "[Non Copyrighted Music] @JoakimKarud - Great Days [R&B].mp3",
+            "content": {
+              "kind": "media",
+              "source": 7
+            },
+            "stream": "audio",
+            "timeline": {
+              "start_ticks": 0,
+              "end_ticks": 6491520000
+            },
+            "source_start_ticks": 0,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "exposure": 0.0,
+              "saturation": 0.0,
+              "blend": true,
+              "stabilize": false,
+              "denoise": false,
+              "auto_reframe": false,
+              "animation": null
+            },
+            "keyframes": {
+              "position_x": {
+                "interpolation": "linear",
+                "keys": []
+              },
+              "position_y": {
+                "interpolation": "linear",
+                "keys": []
+              },
+              "scale": {
+                "interpolation": "linear",
+                "keys": []
+              },
+              "rotation": {
+                "interpolation": "linear",
+                "keys": []
+              },
+              "opacity": {
+                "interpolation": "linear",
+                "keys": []
+              },
+              "volume": {
+                "interpolation": "linear",
+                "keys": []
+              }
+            },
+            "effects": [],
+            "link": null
+          }
+        ]
+      }
+    ],
+    "markers": [],
+    "transitions": []
+  }
+}

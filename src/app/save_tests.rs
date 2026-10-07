@@ -40,6 +40,7 @@ const SAVE_WAIT_STEPS: usize = 2_000;
 
 // Путь старого проекта через меню открытия, отрисовку и Save As под новым брендом.
 mod branding;
+mod close;
 
 // Подставной выбор файла: тест заранее решает, какой путь вернёт диалог.
 struct ScriptedPicker {
@@ -490,7 +491,7 @@ fn close_waits_for_the_answer() {
     // Пользователь соглашается потерять правки.
     app.apply_unsaved_answer(UnsavedAnswer::Discard);
     // Следующий кадр закрывает окно: разрешение выдал поток файла.
-    let final_output = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.1));
+    let final_output = close::wait_for_close(&context, &mut app, 0.1);
     // Приложение просит закрыть окно.
     assert!(viewport_commands(&final_output).contains(&ViewportCommand::Close));
 }
@@ -507,7 +508,12 @@ fn clean_close_does_not_ask() {
     // Вопроса нет.
     assert_eq!(app.save_flow().question(), None);
     // Приложение просит закрыть окно.
-    assert!(viewport_commands(&output).contains(&ViewportCommand::Close));
+    let final_output = if viewport_commands(&output).contains(&ViewportCommand::Close) {
+        output
+    } else {
+        close::wait_for_close(&context, &mut app, 0.1)
+    };
+    assert!(viewport_commands(&final_output).contains(&ViewportCommand::Close));
 }
 
 // Собираем ввод кадра с просьбой закрыть окно.

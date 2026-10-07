@@ -363,10 +363,26 @@ impl Default for UiCopy {
     }
 }
 
+/// До общего producer wake (S27) незавершённая фоновая работа получает
+/// bounded следующий кадр. Интервал не является таймером playback или timeout.
+#[derive(Debug, Clone)]
+pub struct BackgroundProgressConfig {
+    pub poll_interval: std::time::Duration,
+}
+
+impl Default for BackgroundProgressConfig {
+    fn default() -> Self {
+        Self {
+            poll_interval: std::time::Duration::from_millis(16),
+        }
+    }
+}
+
 // Корневой конфиг: собирает тему, геометрию и тексты вместе.
 #[derive(Debug, Clone, Default)]
 // Объявляем публичную структуру всего конфига.
 pub struct AppConfig {
+    pub background: BackgroundProgressConfig,
     /// Бюджеты continuous mock playback; UI не выбирает их по частоте перерисовки.
     pub playback: crate::playback::simulated::PlaybackConfig,
     // Общие widget tokens не дублируются в панели и painter-крейте.

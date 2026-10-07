@@ -8,11 +8,17 @@ use crate::{
 
 #[test]
 fn native_selection_is_explicit_and_unknown_host_keeps_cause() {
-    assert_eq!(HostKind::parse(Some("native")).unwrap(), HostKind::Native);
-    assert_eq!(HostKind::parse(None).unwrap(), HostKind::Native);
-    assert_eq!(HostKind::parse(Some("legacy")).unwrap(), HostKind::Legacy);
+    use super::settings::validate_host_override;
+    validate_host_override(Some("native")).unwrap();
+    validate_host_override(None).unwrap();
     assert!(
-        HostKind::parse(Some("bad-host"))
+        validate_host_override(Some("legacy"))
+            .unwrap_err()
+            .to_string()
+            .contains("legacy host removed")
+    );
+    assert!(
+        validate_host_override(Some("bad-host"))
             .unwrap_err()
             .to_string()
             .contains("bad-host")

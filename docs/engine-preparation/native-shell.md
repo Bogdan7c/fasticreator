@@ -1,9 +1,9 @@
 # S19 — Linux native window и GPU loop
 
 Обычный запуск использует `src/shell`; `FASTICUT_HOST=native` выбирает его явно.
-Временный `FASTICUT_HOST=legacy` сохраняет eframe для сравнения/отката до S20/S21.
+S20 удалил legacy route и runtime eframe; `FASTICUT_HOST=legacy` возвращает ошибку.
 CLI fixture/window/workspace/list-fixtures сохранён. `WindowSettings` — единый
-источник startup geometry/config для обоих host.
+источник startup geometry/config native host.
 
 ## Владельцы и APIs
 
@@ -58,7 +58,7 @@ absent video, zero target, invalid scale, actual UI atlas/mesh encode-abort,
 empty/demo × 1360×780 → 1280×720 в одном процессе, clean close. Снимки
 просмотрены: панели, simulation preview и timeline видны после resize.
 
-Полный input/platform/save-close acceptance — S20, placement — S21,
+Input/platform/save-close выполнен в [S20](input-close.md); placement — S21,
 complete wake/idle — S27. Сейчас подключены базовые egui-winit effects и
 repaint deadlines; callbacks фоновых владельцев ещё не объединены.
 Donor NV12 requirement сохранён: adapters без NV12 могут отказать при startup;

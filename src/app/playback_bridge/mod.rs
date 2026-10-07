@@ -2,6 +2,7 @@
 //! Legacy finite preview никогда не пишет в эту поверхность.
 mod invalidation;
 mod observation;
+mod shutdown;
 mod time;
 use super::{EditorApp, presentation::FramePresentation};
 use crate::{
@@ -20,6 +21,7 @@ use crate::{
     },
     state::player::{PlayerState, PreviewFramePresence, PreviewStatus, TransportAction},
 };
+pub(super) use shutdown::ShutdownProgress;
 use std::{
     sync::{Arc, Mutex},
     time::Duration,

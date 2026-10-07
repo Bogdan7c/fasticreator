@@ -1,5 +1,5 @@
 //! Bounded ApplicationHandler из pinned app_shell: startup, resize, compose, submit.
-//! Input/output здесь подключены базово; полная проверка platform/save-close — S20.
+//! egui-winit переводит ввод один раз; app разрешает close лишь после save/drain.
 use super::WindowSettings;
 use crate::app::EditorApp;
 
@@ -156,10 +156,7 @@ impl WindowRuntime {
                 &self.window,
                 &mut actions,
             );
-            // Screenshot/cut/copy viewport actions требуют отдельного контракта S20.
-            if !actions.is_empty() {
-                eprintln!("Native viewport actions awaiting S20 support: {actions:?}");
-            }
+            self.apply_viewport_actions(actions);
         }
         let screen = RenderScreenDescriptor {
             size_in_pixels: [size.width, size.height],
@@ -199,6 +196,44 @@ impl WindowRuntime {
         };
         self.repaint_at = Instant::now().checked_add(repaint_delay);
         Ok(frame_outcome)
+    }
+
+    /// Clipboard viewport actions возвращаются во ввод следующего кадра:
+    /// TextEdit и editor сами решают, кто имеет фокус и кому принадлежит событие.
+    /// Shell не вызывает монтажные команды и не дублирует keyboard translator.
+    fn apply_viewport_actions(&mut self, actions: Vec<egui_winit::ActionRequested>) {
+        let previous = self.input.egui_input().events.len();
+        for action in actions {
+            match action {
+                egui_winit::ActionRequested::Cut => {
+                    self.input.egui_input_mut().events.push(egui::Event::Cut);
+                }
+                egui_winit::ActionRequested::Copy => {
+                    self.input.egui_input_mut().events.push(egui::Event::Copy);
+                }
+                egui_winit::ActionRequested::Paste => {
+                    if let Some(contents) = self.input.clipboard_text() {
+                        let contents = contents.replace("\r\n", "\n");
+                        if !contents.is_empty() {
+                            self.input
+                                .egui_input_mut()
+                                .events
+                                .push(egui::Event::Paste(contents));
+                        }
+                    }
+                }
+                egui_winit::ActionRequested::Screenshot(_) => {
+                    // Editor не запрашивает screenshots. Не выдаём отсутствие readback
+                    // контракта за исполненный native action или пустой снимок.
+                    eprintln!(
+                        "Native viewport screenshot unsupported: GPU readback is not configured"
+                    );
+                }
+            }
+        }
+        if self.input.egui_input().events.len() > previous {
+            self.window.request_redraw();
+        }
     }
 }
 

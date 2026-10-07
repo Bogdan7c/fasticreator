@@ -1,6 +1,6 @@
 # Статус подготовки движка
 
-Обновлено 2026-10-07. Выполнены S01–S19 в границах подготовки. UI следует observed ProjectClock/StreamingPlayback через отдельный simulation bridge; реальный media runtime ещё не подключён.
+Обновлено 2026-10-07. Выполнены S01–S20 в границах подготовки. UI следует observed ProjectClock/StreamingPlayback через отдельный simulation bridge; реальный media runtime ещё не подключён.
 S03-fix и согласованный S03-fix-backend выполнены; все focused gates проходят. S04–S07 выполнены: owned plan, active instances/capabilities, typed time mapping/seek acceptance и отдельные общие часы без аудио; S08 выполнен: общий fake audio output, input ports, consumed sample clock и buffering. S09 выполнен: neutral external clock boundary в core, source bridge и worker wake без seek. S10 выполнен: continuous protocol/identities, nonblocking executor/receipts, controllable fake и recording delivery. S11 выполнен: staged-install host, injected preparation/resource assembly, production receipts и confirmed install до recording consumer. S12 выполнен: lifecycle без pending requests, Empty Stop, retained retirement и production exact release/physical join.
 
 | Этап | Статус | Зависимости | Handoff |
@@ -26,7 +26,7 @@ S03-fix и согласованный S03-fix-backend выполнены; все
 | S17 | done | S16 | [S17](sessions/S17.md) |
 | S18 | done | S17 | [S18](sessions/S18.md) |
 | S19 | done | S18 | [S19](sessions/S19.md) |
-| S20 | pending | S19 | — |
+| S20 | done | S19 | [S20](sessions/S20.md) |
 | S21 | pending | S20 | — |
 | S22 | pending | S21 | — |
 | S23 | pending | S22 | — |
@@ -47,7 +47,7 @@ S03-fix и согласованный S03-fix-backend выполнены; все
 - [S03 evidence](../../docs/engine-preparation/evidence/S03/validation.json): workspace default 2696 pass / all-features 2727 pass, check/build/fmt pass. Independent fresh-target offline default/all-features check/test/build pass; original checkout и donor скрыты.
 - Standalone seven patch suites S03: 178 pass. После S03-fix/S03-fix-backend: cros-codecs default62 pass, backend123 pass, VAAPI с local cros-libva126 pass / 38 ignored. Production backend-only blocker закрыт отдельным согласованным feature-contract fix.
 - [S03-fix evidence](../../docs/engine-preparation/evidence/S03-fix/validation.json): root all-features test 2727 pass / 26 ignored; check/fmt pass; pristine provenance сохранён, adaptations отдельно.
-- Real backend runtime, actual DMA-BUF acceptance и native input smoke: not-verified; будущие соответствующие этапы. Native GPU устройства доступны, не путать с ограниченным sandbox.
+- Real backend runtime, actual DMA-BUF acceptance и native input smoke на момент S03: not-verified; текущий результат S20 ниже. Native GPU устройства доступны, не путать с ограниченным sandbox.
 - Утверждённые scope/toolchain/clock/shell решения сохраняются. Следующий этап автоматически не начат.
 - Handoff для новых этапов: [шаблон](sessions/TEMPLATE.md).
 
@@ -82,3 +82,5 @@ S03-fix и согласованный S03-fix-backend выполнены; все
 - S18: прямой pinned egui, общий viewport root и shell-independent raster harness; legacy eframe сохранён отдельно. Native editor785 pass/0 fail/2 ignored, raster эталоны неизменны; root matrix empty/demo/mixed-media × 2 размера × 3 zoom совпала с прежней геометрией. Workspace check, package build, fmt/diff pass. [Handoff](sessions/S18.md), [evidence](../../docs/engine-preparation/evidence/S18/validation.json). S19 не начат.
 
 - S19: [native shell](../../docs/engine-preparation/native-shell.md), [handoff](sessions/S19.md), [evidence](../../docs/engine-preparation/evidence/S19/validation.json). Новый default Linux host рисует empty/demo, same-process resize и clean close подтверждены. Editor788+3process tests, explicit native GPU1, renderer19 pass; check/build/fmt/diff pass, raster unchanged. Typed encode/actual submit receipt; shared GPU один. Runtime Drop в exiting до разрушения Wayland display. S20 pending; полный input/save-close/wake/lease completion и video decode не заявлены.
+
+- S20: [input/close contract](../../docs/engine-preparation/input-close.md), [handoff](sessions/S20.md), [evidence](../../docs/engine-preparation/evidence/S20/validation.json). Native-only host; semantic clipboard и confirmed physical close. Editor797+4integration pass, workspace check/build/fmt pass; Wayland render/X11 input/DPI1.5 pass. Actual clipboard/picker/Cancel/Discard/Save/window actions/zoom125/150 smoke pass. IME candidate, physical mixed-DPI и genuine Wayland OS input not-verified; ограничения описаны в контракте. S21 pending.

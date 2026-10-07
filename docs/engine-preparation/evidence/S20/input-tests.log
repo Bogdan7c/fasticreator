@@ -1,0 +1,32 @@
+warning: use of deprecated method `std::sync::atomic::Atomic::<u64>::fetch_update`: renamed to `try_update` for consistency
+   --> src/model/media/content.rs:101:14
+    |
+101 |             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+    |              ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+101 -             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+101 +             .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+    |
+
+warning: `fasticut` (bin "fasticut") generated 1 warning (run `cargo fix --bin "fasticut" -p fasticut` to apply 1 suggestion)
+   Compiling fasticut v0.1.0 (/home/bogdan/projects/fasticut)
+warning: `fasticut` (bin "fasticut" test) generated 1 warning (1 duplicate)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.45s
+     Running unittests src/main.rs (target/debug/deps/fasticut-6e7184b61107b110)
+
+running 3 tests
+test app::platform_input_tests::ime_text_copy_cut_paste_edit_the_search_field_without_editing_the_project ... ok
+test app::platform_input_tests::native_semantic_copy_paste_reaches_timeline_once_and_draws_the_new_clip ... ok
+test app::platform_input_tests::modal_and_non_timeline_zone_do_not_consume_semantic_clipboard_as_montage ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 798 filtered out; finished in 0.29s
+
+     Running tests/native_startup.rs (target/debug/deps/native_startup-232af182542f2a64)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+

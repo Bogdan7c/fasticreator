@@ -77,3 +77,8 @@ Direct pinned egui imports replace eframe::egui. EditorApp::compose is pub(crate
 
 ## S19 done — native Linux host (2026-10-07)
 Default main uses src/shell; FASTICUT_HOST=legacy temporary until S20/S21. Shared GPU created once; sole compose retained. Renderer::encode_frame / EncodedFrame::submit separates ready commands from actual SubmissionIndex receipt, no lease completion claim. Native resources MUST drop in ApplicationHandler::exiting before run_app destroys Wayland display: fixed confirmed clipboard shutdown SIGSEGV. Default native empty/demo UI + same-process1360x780->1280x720 resize + clean close proved; editor788unit+3process pass/3ignored, explicit native GPU1pass, renderer19pass; check/build/fmt/diff/diagnostics and unchanged raster pass. Current owners/APIs/tests/limitations `mem:native-shell`, docs/engine-preparation/native-shell.md, user/prep/sessions/S19.md, evidence/S19/validation.json. S20 pending, no automatic continuation. Full input/platform/save-close/wake/leases/media decode/PCM/zero-copy not claimed; strict donor NV12 startup requirement retained.
+
+
+## S20 current update
+
+S20 done 2026-10-07, S21 not started. Current contract docs/engine-preparation/input-close.md; handoff user/prep/sessions/S20.md; evidence/S20/validation.json. Native-only route, semantic clipboard and SaveFlow approval -> physical drain -> Close. 797unit+4integration, workspace check/build, Wayland render/X11 input/reportedDPI1.5, actual native clipboard/picker/Cancel/Discard/Save/window/zoom pass. IME candidate/physical mixed-monitor/genuine Wayland OS input not verified; synthetic drop mock only. Real video/PCM/completion remains later stages; wake S27, orphan recovery S26. Earlier S20 pending statements historical.

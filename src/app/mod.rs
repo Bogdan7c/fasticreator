@@ -61,8 +61,10 @@ pub(crate) mod save_flow;
 // Подмодуль фоновой записи файла проекта.
 mod save_worker;
 // Подмодуль компоновки окна: панели собираются по плану настроек рабочего пространства.
+mod close;
 mod layout;
-mod legacy_host;
+#[cfg(test)]
+mod platform_input_tests;
 mod root;
 #[cfg(test)]
 mod root_tests;
@@ -98,6 +100,7 @@ use export_ui::{ExportUiAction, ExportUiState};
 const DORMANT_SCROLL_OPACITY: f32 = 0.35;
 
 pub struct EditorApp {
+    close: close::CloseState,
     /// Composition root continuous playback; UI хранит только его проекцию.
     playback: playback_bridge::PlaybackBridge,
     config: AppConfig,
@@ -205,6 +208,7 @@ impl EditorApp {
         let workspace = Workspace::load(store, &config.layout);
         // Собираем приложение из конфига, состояния, контроллера и начинки.
         Self {
+            close: close::CloseState::Open,
             playback: playback_bridge::PlaybackBridge::new(config.playback.clone()),
             // Конфиг темы, геометрии и подписей.
             config,
@@ -425,6 +429,12 @@ impl EditorApp {
 
     // Только эта функция собирает UI; host и harness не дублируют её логику.
     fn compose_content(&mut self, ui: &mut egui::Ui) {
+        // После approval документ больше не принимает ввод и не создаёт новый runtime.
+        // GPU/window остаются живы до возврата всех текущих playback ресурсов.
+        if self.close != close::CloseState::Open {
+            self.progress_confirmed_close(ui.ctx());
+            return;
+        }
         #[cfg(test)]
         self.observe_playback_time(ui.input(|input| input.time));
         // Отдаём контексту тему и шаг раскладки: повторять их каждый кадр незачем.
@@ -437,6 +447,14 @@ impl EditorApp {
         self.follow_dropped_files(ui);
         // Применяем ответы фоновой записи до панелей: подпись сохранения уже свежая.
         self.pump_save();
+        // System close должен открыть modal в этом же кадре, а не после его отрисовки.
+        if ui.input(|input| input.viewport().close_requested()) {
+            self.save.request_close(&mut self.controller);
+            ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
+        }
+        if self.follow_close_approval(ui.ctx()) {
+            return;
+        }
         // Причину отказа настроек компоновки показываем словами, а не прячем.
         if let Some(error) = self.workspace.take_new_complaint() {
             // Тексты живут в notices: владелец настроек их не сочиняет.
@@ -490,20 +508,13 @@ impl EditorApp {
         self.flush_save_events();
         // Настройки компоновки уходят на диск, когда правки устоялись.
         self.workspace.tick(frame_time);
-        // Просьба закрыть окно приходит и от системы, и от кнопки шапки.
-        if ui.ctx().input(|input| input.viewport().close_requested()) {
-            // При несохранённых правках закрытие сначала требует ответа пользователя.
-            self.save.request_close(&mut self.controller);
-            // Отменяем закрытие: приложение само решит, когда закрывать окно.
-            ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
+        // Результат file worker должен дойти до UI без нового пользовательского ввода.
+        if self.controller.save_in_progress() {
+            ui.ctx()
+                .request_repaint_after(self.config.background.poll_interval);
         }
-        // Разрешение закрыть окно выдаёт поток файла: без правок или после ответа пользователя.
-        if self.save.take_close_approval() {
-            // Компоновку записываем перед закрытием: ждать задержку некому.
-            self.workspace.flush();
-            // Закрываем окно только по этому разрешению.
-            ui.ctx().send_viewport_cmd(ViewportCommand::Close);
-        }
+        // Только approval начинает teardown; Cancel и failed save сюда не попадают.
+        self.follow_close_approval(ui.ctx());
     }
 
     // Исполняем действия шапки: меню файла, меню компоновки и кнопки окна.

@@ -10,3 +10,8 @@ src/app/root_tests.rs: full viewport bounds/clip including nonzero origin; real 
 
 ## S19 done — native Linux host (2026-10-07)
 Default main uses src/shell; FASTICUT_HOST=legacy temporary until S20/S21. Shared GPU created once; sole compose retained. Renderer::encode_frame / EncodedFrame::submit separates ready commands from actual SubmissionIndex receipt, no lease completion claim. Native resources MUST drop in ApplicationHandler::exiting before run_app destroys Wayland display: fixed confirmed clipboard shutdown SIGSEGV. Default native empty/demo UI + same-process1360x780->1280x720 resize + clean close proved; editor788unit+3process pass/3ignored, explicit native GPU1pass, renderer19pass; check/build/fmt/diff/diagnostics and unchanged raster pass. Current owners/APIs/tests/limitations `mem:native-shell`, docs/engine-preparation/native-shell.md, user/prep/sessions/S19.md, evidence/S19/validation.json. S20 pending, no automatic continuation. Full input/platform/save-close/wake/leases/media decode/PCM/zero-copy not claimed; strict donor NV12 startup requirement retained.
+
+
+## S20 current update
+
+S20 removes runtime eframe/legacy_host; dev optional eframe is not runtime host. egui-winit handles native input once. Montage accepts semantic Copy/Paste with raw key deduplication and modal/focus gates. Copy emits nonempty clipboard marker while owned montage fragment remains internal. Shell handles viewport Copy/Cut/Paste into next-frame egui events (CRLF normalized); unused Screenshot explicitly unsupported. CloseRequested enters SaveFlow before input, viewport Close only after approval AND bridge physical drain. Tests platform_input_tests/close and actual native GPU probe. Contract docs/engine-preparation/input-close.md.

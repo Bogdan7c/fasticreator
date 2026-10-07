@@ -50,3 +50,8 @@
 - Schema owns FORMAT_NAME=`fasticut-project`, FILE_EXTENSION=`fcut`, DEFAULT_FILE_NAME=`Untitled.fcut`; version остаётся 1, содержимое не менялось. LEGACY_FORMAT_NAME=`opencut-project` разрешён только reader; LEGACY_FILE_EXTENSION=`ocut` реэкспортируется в picker для Open filter. Save filter/предлагаемое имя — только новый бренд.
 - Legacy чтение сохраняет прежний порядок header→version→body→model; не ослабляет foreign/version/value/restore проверки. Existing Save обновляет подпись по текущему пути; Save As создаёт `.fcut`, исходный файл остаётся неизменным.
 - Tests: `src/project_file/tests/branding.rs` (все fixtures: старый реальный файл→load→save new→reload, original preserved, future version и foreign format); `src/app/save_tests/branding.rs` (actual File Open→rendered document/status/name→Save As→background AtomicProjectWriter→reload). Кадры UI сценария имеют монотонное время.
+
+
+## S20 current update
+
+S20: save-close request is idempotent while after_write CloseWindow pending. Cancel/failed save leave playback running; edits during write require latest snapshot retry. Editor consumes approval immediately after pump_save before input, then physical shutdown drains before workspace flush and Close once. BackgroundProgressConfig poll16ms progresses worker/close without user input. Functional tests src/app/save_tests/close.rs cover actual rendered playback, picker cancellation, failure/retry/actual AtomicProjectWriter, latest snapshot, late frame exact release, missing owner and cleanup error. See docs/engine-preparation/input-close.md.

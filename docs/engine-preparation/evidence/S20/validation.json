@@ -1,0 +1,121 @@
+{
+  "stage": "S20",
+  "status": "done",
+  "baseline_head": "7a4aeed168c4c80c5fbeb72fb56cb16d00726d61",
+  "toolchain": "rustc 1.99.0 (b940084d7 2026-09-28)",
+  "environment": "Linux KDE Wayland; XWayland/X11 native input; desktop GPU",
+  "validation": {
+    "cargo test -p fasticut --all-targets --locked": {
+      "unit_pass": 797,
+      "integration_pass": 4,
+      "ignored": 4,
+      "log": "package-tests.log"
+    },
+    "cargo test -p fasticut platform_input_tests --locked": {
+      "pass": 3,
+      "log": "input-tests.log",
+      "reason": "final test-only rendering assertion strengthening"
+    },
+    "cargo check --workspace --all-targets --locked": "pass; workspace-check.log",
+    "cargo build --workspace --locked": "pass; workspace-build.log",
+    "native_gates": {
+      "wayland_render": "pass; native-wayland-render.log",
+      "x11_input": "pass; native-x11-input.log",
+      "reported_scale_1_5": "pass; native-x11-dpi.log"
+    },
+    "native_smoke": {
+      "backend": "X11/XWayland",
+      "text_clipboard": "pass",
+      "timeline_copy_delete_paste": "pass",
+      "unsaved_cancel": "pass",
+      "system_save_picker": "pass",
+      "save_close": "pass",
+      "actual_file_clips": 2,
+      "exit_code": 0,
+      "window_actions": {
+        "initial": [
+          0,
+          0,
+          1360,
+          780
+        ],
+        "moved": [
+          60,
+          42,
+          1360,
+          780
+        ],
+        "maximized": [
+          0,
+          0,
+          1920,
+          1046
+        ],
+        "resized": [
+          0,
+          0,
+          1280,
+          780
+        ]
+      },
+      "unsaved_discard": "pass",
+      "independent_ui_zoom": [
+        {
+          "ui_zoom": "125",
+          "system_scale": 1,
+          "physical_pixels": [
+            1360,
+            780
+          ],
+          "exit_code": 0
+        },
+        {
+          "ui_zoom": "150",
+          "system_scale": 1,
+          "physical_pixels": [
+            1360,
+            780
+          ],
+          "exit_code": 0
+        }
+      ]
+    },
+    "raster": "unchanged goldens pass",
+    "fmt_diff": "pass"
+  },
+  "not_verified": [
+    "Native IME candidate UI: ibus/fcitx absent",
+    "Physical mixed-monitor DPI/hotplug",
+    "Genuine Wayland OS clipboard/IME automation",
+    "External drag/drop and actual decode: synthetic drop uses mock analysis",
+    "Real decoder/PCM/YUV/video leases/completion/zero-copy"
+  ],
+  "known_limitations": [
+    "Unused viewport Screenshot explicitly unsupported",
+    "Unknown-owner orphans may retain close until recovery policy S26",
+    "Save/close bounded polling until unified wake S27"
+  ],
+  "source_sha256": {
+    "Cargo.lock": "7c332f13e891fa08208c395bf6fd82618567b4bab435c1cb94b68a22d02abe3e",
+    "Cargo.toml": "7123c19543632bc02f2e9b3ff26eb0b2d28616dc6c871714e387affbe35fc622",
+    "src/app/editor_actions.rs": "f62306d0882499a2c02b69df2b2393f08940a020d2caa2681559bbc5c117f813",
+    "src/app/mod.rs": "f2cded096aee6099c4b39f3d2baf30f27d1e5b821c483bfbd3e4caa54ddfeffa",
+    "src/app/playback_bridge/mod.rs": "94bc10b620983409e85570f7b19f22435d6f68f63e995a661c852a6f27a9cf93",
+    "src/app/save_flow.rs": "3e08d5f51e6730e122669bd8f1e055acb18e459e95bdce8b9b5a33bf06187f3f",
+    "src/app/save_tests.rs": "8b581dfc12ede0b067d12daee221ad3aaec4df204340de19007e2d3539951362",
+    "src/config.rs": "1826841b85fe1156e383c08c70c77f16bf20221629b9c965570c61eac6181369",
+    "src/main.rs": "a1d64a79e4a31ba540e78ee56c1a3a3a08e84308716c0ed868af4b370991b6f7",
+    "src/shell/gpu_tests.rs": "c5ec5a2b72a84031e44214c1f302910ffee6dfb32db94d5b2ff574177a6640fa",
+    "src/shell/mod.rs": "ad4d253101b8a4ac4be58a7ca31197fcb4fe9a2bb9b8e20274b3dd4ab8677d7f",
+    "src/shell/native.rs": "23c3b52dfe256fb704a8cd6fd3031f9cbb8b82e57c947f031a1df1da25e403d8",
+    "src/shell/settings.rs": "4a10d8757279c69380702b4385bc20886fc1f372d27316332571c933ef3cb276",
+    "src/shell/tests.rs": "43a06cccc8386308df26351d0948063afcafb12b25e98f724747b31b0a007063",
+    "tests/native_startup.rs": "a7d7590e1b726a4b7900df46fd4381d89021fc03165b8094822f088b269a1aba",
+    "src/app/close.rs": "7e041dd43b3311004bbd1b2542218e787529e4278d6802ffae4969469eaf1dc8",
+    "src/app/platform_input_tests.rs": "8121a21ed9a9f0199e69e99ce6f7cc6fa84b8d5bbca0c45cfdb00da3a9c6b0bb",
+    "src/app/playback_bridge/shutdown.rs": "62bea28e38422922ceea4acaa8adfb0fd1147f1ed0091cc6bc417115d95a4759",
+    "src/app/save_tests/close.rs": "d5ab81bbebbd72381ea0cc48ec1f409f52e87f0faf8cd03776f75fec525b62ef",
+    "src/shell/input_probe.rs": "d53180c23d2e521a9569103fd2da6c01b6fcd99e27e9ff7e1aee53e074fad2be",
+    "tools/engine-preparation/native_input_smoke.py": "3dffed84046c62df8979a98bee0311fb422d3934f15b167a4af556f41b0e0ebe"
+  }
+}

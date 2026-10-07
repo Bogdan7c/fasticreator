@@ -2,30 +2,24 @@
 use crate::{config::AppConfig, model::fixtures::RunRequest};
 use winit::{dpi::LogicalSize, window::WindowAttributes};
 
-/// Временный выбор host для smoke и отката; legacy удаляется в S20/S21.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum HostKind {
-    Native,
-    Legacy,
-}
-
-impl HostKind {
-    pub(crate) fn parse(value: Option<&str>) -> anyhow::Result<Self> {
-        match value {
-            None | Some("native") => Ok(Self::Native),
-            Some("legacy") => Ok(Self::Legacy),
-            Some(other) => {
-                anyhow::bail!("Unknown FASTICUT_HOST={other:?}; expected native or legacy")
-            }
+/// Старый override не игнорируем: владелец должен увидеть удаление legacy host,
+/// а не получить другой runtime с молчаливо изменённой конфигурацией запуска.
+pub(super) fn validate_host_override(value: Option<&str>) -> anyhow::Result<()> {
+    match value {
+        None | Some("native") => Ok(()),
+        Some(other) => {
+            anyhow::bail!(
+                "Unsupported FASTICUT_HOST={other:?}; only native is available (legacy host removed)"
+            )
         }
     }
+}
 
-    pub(crate) fn from_environment() -> anyhow::Result<Self> {
-        match std::env::var("FASTICUT_HOST") {
-            Ok(value) => Self::parse(Some(&value)),
-            Err(std::env::VarError::NotPresent) => Self::parse(None),
-            Err(error) => Err(anyhow::anyhow!("Invalid FASTICUT_HOST: {error}")),
-        }
+pub(crate) fn validate_host_environment() -> anyhow::Result<()> {
+    match std::env::var("FASTICUT_HOST") {
+        Ok(value) => validate_host_override(Some(&value)),
+        Err(std::env::VarError::NotPresent) => validate_host_override(None),
+        Err(error) => Err(anyhow::anyhow!("Invalid FASTICUT_HOST: {error}")),
     }
 }
 

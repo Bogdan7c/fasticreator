@@ -167,3 +167,8 @@ Direct pinned egui imports replace eframe::egui. EditorApp::compose is pub(crate
 
 ## S19 done — native Linux host (2026-10-07)
 Default main uses src/shell; FASTICUT_HOST=legacy temporary until S20/S21. Shared GPU created once; sole compose retained. Renderer::encode_frame / EncodedFrame::submit separates ready commands from actual SubmissionIndex receipt, no lease completion claim. Native resources MUST drop in ApplicationHandler::exiting before run_app destroys Wayland display: fixed confirmed clipboard shutdown SIGSEGV. Default native empty/demo UI + same-process1360x780->1280x720 resize + clean close proved; editor788unit+3process pass/3ignored, explicit native GPU1pass, renderer19pass; check/build/fmt/diff/diagnostics and unchanged raster pass. Current owners/APIs/tests/limitations `mem:native-shell`, docs/engine-preparation/native-shell.md, user/prep/sessions/S19.md, evidence/S19/validation.json. S20 pending, no automatic continuation. Full input/platform/save-close/wake/leases/media decode/PCM/zero-copy not claimed; strict donor NV12 startup requirement retained.
+
+
+## S20 current update
+
+Current S20 (2026-10-07) is done; S21 remains pending. Native-only host, semantic clipboard and save-close physical retirement implemented. Editor797 unit+4 integration pass; unchanged raster; workspace check/build pass; native clipboard/picker/window/close/zoom smoke pass. Read mem:native-shell, mem:project-file and user/prep/sessions/S20.md. Earlier S20-pending/legacy notes are historical.

@@ -344,6 +344,11 @@ impl SaveFlow {
         // Владелец документа.
         controller: &mut EditorController,
     ) {
+        // Повторный OS close не создаёт второй вопрос во время Save-before-close:
+        // иначе Cancel второго вопроса оставил бы скрытое after_write=Close.
+        if self.after_write == Some(PendingIntent::CloseWindow) {
+            return;
+        }
         // Несохранённые правки сначала требуют ответа пользователя.
         if Self::needs_warning(controller.save_state()) {
             self.question = Some(PendingIntent::CloseWindow);

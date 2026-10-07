@@ -5,4 +5,4 @@ mod settings;
 #[cfg(test)]
 mod tests;
 pub(crate) use native::run;
-pub(crate) use settings::{HostKind, WindowSettings};
+pub(crate) use settings::{WindowSettings, validate_host_environment};

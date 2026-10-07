@@ -49,3 +49,8 @@ crates/fasticut-ui — отдельный workspace crate, depends only egui =0.
 - `WorkspaceStore` владеет primary/legacy paths; `from_system()` использует `in_config_directory(base)`. Новый путь `$XDG_CONFIG_HOME|$HOME/.config` + `fasticut/workspace.toml`; резервный `opencut/workspace.toml` используется ТОЛЬКО при NotFound нового файла. `at(explicit_path)` и `without_location()` fallback не имеют.
 - `load` ничего не пишет/не создаёт; текущий файл всегда приоритетен, malformed/access failures не заменяются старыми настройками. Read error на резервном пути сообщает именно резервный путь. `save` пишет только primary, старый файл не изменяет; debounce/ошибки/владелец layout прежние.
 - Реальные дисковые проверки: `src/workspace/branding_tests.rs` (legacy load→new save, current priority, broken current, old read failure path, absence/no directories, explicit path isolation).
+
+
+## S20 current update
+
+S20 native-only shell preserves independent system DPI and UI zoom. Native UI zoom125/150 captures at unchanged1360x780/system scale1 passed; reported WINIT_X11_SCALE_FACTOR=1.5 input/GPU gate passed. Physical mixed-monitor/hotplug not verified. Native smoke actual move/maximize/custom-edge resize verified; workspace flush occurs after approved close physical drain. See evidence/S20/native-input.json and input-close.md.
