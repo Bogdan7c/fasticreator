@@ -15,7 +15,7 @@
 
 use core::ops::RangeInclusive;
 
-use eframe::egui::{
+use egui::{
     Align, Align2, CursorIcon, FontId, Frame, Id, Key, Margin, Modifiers, Pos2, Rect, Response,
     Sense, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType,
     text::{CCursor, CCursorRange},
@@ -679,8 +679,8 @@ fn select_all(ui: &Ui, id: Id, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eframe::egui::epaint::ClippedShape;
-    use eframe::egui::{Color32, Context, RawInput, Shape};
+    use egui::epaint::ClippedShape;
+    use egui::{Color32, Context, RawInput, Shape};
 
     // Рисуем поле в отдельном кадре без окна и собираем его фигуры.
     // Фокус можно запросить до кадра: так проверяется видимый клавиатурный фокус.

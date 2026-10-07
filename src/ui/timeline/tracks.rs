@@ -10,7 +10,7 @@
 //! понимает, на какую дорожку попадёт клип.
 
 // Импортируем прямоугольник, границы, прокрутку и контекст панели.
-use eframe::egui::{Align, Id, Layout, Pos2, Rangef, Rect, ScrollArea, Sense, Ui, Vec2};
+use egui::{Align, Id, Layout, Pos2, Rangef, Rect, ScrollArea, Sense, Ui, Vec2};
 
 use crate::config::AppConfig;
 use crate::editor::EditorAction;
@@ -76,87 +76,84 @@ pub fn show(
     let mut row_offsets: Vec<f32> = Vec::new();
     // Прокрутка живёт строго в области дорожек: полоса линейки в неё не входит.
     // Иначе первая дорожка уезжала бы под линейку, и её нельзя было бы вернуть прокруткой.
-    ui.scope_builder(
-        eframe::egui::UiBuilder::new().max_rect(frame.tracks()),
-        |ui| {
-            // Дорожки прокручиваются только по вертикали: горизонталь задаёт окно времени.
-            ScrollArea::vertical()
-                // Постоянный ключ: положение прокрутки помнится между кадрами.
-                .id_salt(TRACKS_SCROLL_ID)
-                // Дорожки занимают отведённую область целиком: пустого места снизу не остаётся.
-                .auto_shrink([false, false])
-                // Видимую часть прокрутки панель знает изнутри: по ней выбираются строки
-                // дорожек, попавшие в кадр. Дорожки за кадром не рисуются вовсе — иначе
-                // проект на тысячу дорожек стоил бы панели столько же, сколько все они вместе.
-                .show_viewport(ui, |content, viewport| {
-                    // Дорожки идут вплотную: зазор задавали бы интервалы раскладки, и высота
-                    // дорожки перестала бы совпадать с конфигом.
-                    content.spacing_mut().item_spacing.y = 0.0;
-                    // Верх содержимого прокрутки в экранных координатах: с него начинаются строки.
-                    let top = content.cursor().top();
-                    // Раскладку строк считает один владелец высот: строки, поиск строки под
-                    // курсором, видимые строки и предпросмотр перетаскивания пользуются ей же.
-                    rows::fill_row_offsets(document.tracks(), config, &mut row_offsets);
-                    let rows = TrackRows::new(document.tracks(), top, &row_offsets);
-                    // Высота содержимого прокрутки задаётся суммой строк: полоса прокрутки
-                    // обязана знать про весь документ, даже если нарисованы только видимые строки.
-                    content.set_height(rows.total_height());
-                    // Всё, что нужно клипам: геометрия, документ и раскладка строк.
-                    let ctx = ClipsContext {
+    ui.scope_builder(egui::UiBuilder::new().max_rect(frame.tracks()), |ui| {
+        // Дорожки прокручиваются только по вертикали: горизонталь задаёт окно времени.
+        ScrollArea::vertical()
+            // Постоянный ключ: положение прокрутки помнится между кадрами.
+            .id_salt(TRACKS_SCROLL_ID)
+            // Дорожки занимают отведённую область целиком: пустого места снизу не остаётся.
+            .auto_shrink([false, false])
+            // Видимую часть прокрутки панель знает изнутри: по ней выбираются строки
+            // дорожек, попавшие в кадр. Дорожки за кадром не рисуются вовсе — иначе
+            // проект на тысячу дорожек стоил бы панели столько же, сколько все они вместе.
+            .show_viewport(ui, |content, viewport| {
+                // Дорожки идут вплотную: зазор задавали бы интервалы раскладки, и высота
+                // дорожки перестала бы совпадать с конфигом.
+                content.spacing_mut().item_spacing.y = 0.0;
+                // Верх содержимого прокрутки в экранных координатах: с него начинаются строки.
+                let top = content.cursor().top();
+                // Раскладку строк считает один владелец высот: строки, поиск строки под
+                // курсором, видимые строки и предпросмотр перетаскивания пользуются ей же.
+                rows::fill_row_offsets(document.tracks(), config, &mut row_offsets);
+                let rows = TrackRows::new(document.tracks(), top, &row_offsets);
+                // Высота содержимого прокрутки задаётся суммой строк: полоса прокрутки
+                // обязана знать про весь документ, даже если нарисованы только видимые строки.
+                content.set_height(rows.total_height());
+                // Всё, что нужно клипам: геометрия, документ и раскладка строк.
+                let ctx = ClipsContext {
+                    // Области кадра.
+                    frame,
+                    // Видимое окно времени.
+                    view,
+                    // Вертикальная раскладка дорожек.
+                    rows,
+                    // Соотношение сторон кадра проекта для кадров плёнки.
+                    frame_aspect: document.settings().frame_size().aspect_ratio(),
+                    // Конфиг с высотами и цветами.
+                    config,
+                    // Документ проекта: только чтение.
+                    document,
+                    // Режимы монтажа: прилипание, магнит и связь действуют на жест.
+                    modes,
+                };
+                // Фон под дорожками принимает ввод рамки выделения.
+                marquee_background(content, ctx, state, &mut input);
+                // Перебираем только видимые дорожки: остальные не рисуются и не обслуживают ввод.
+                for index in rows.visible_rows(viewport.y_range()) {
+                    // Строка дорожки: границы берутся из раскладки высот.
+                    let Some(span) = rows.span(index) else {
+                        // Раскладка не знает такой строки: дальше дорожки нет.
+                        continue;
+                    };
+                    // Дорожка по номеру из документа.
+                    let Some(track) = document.tracks().get(index) else {
+                        // Номера расходятся с документом: рисовать нечего.
+                        continue;
+                    };
+                    // Рисуем одну дорожку: заголовок слева и клипы по своим временам.
+                    show_track(content, ctx, state, track, span, &mut actions, &mut input);
+                }
+                // Предпросмотр жеста рисуется поверх плашек, но под рамкой выделения.
+                clips::draw_preview(&content.painter_at(frame.tracks()), ctx, state);
+                // Перенос карточки библиотеки: предпросмотр на кадре и команда на отпускании.
+                drop_media::show(
+                    content,
+                    drop_media::DropContext {
                         // Области кадра.
                         frame,
                         // Видимое окно времени.
                         view,
                         // Вертикальная раскладка дорожек.
                         rows,
-                        // Соотношение сторон кадра проекта для кадров плёнки.
-                        frame_aspect: document.settings().frame_size().aspect_ratio(),
-                        // Конфиг с высотами и цветами.
-                        config,
                         // Документ проекта: только чтение.
-                        document,
-                        // Режимы монтажа: прилипание, магнит и связь действуют на жест.
-                        modes,
-                    };
-                    // Фон под дорожками принимает ввод рамки выделения.
-                    marquee_background(content, ctx, state, &mut input);
-                    // Перебираем только видимые дорожки: остальные не рисуются и не обслуживают ввод.
-                    for index in rows.visible_rows(viewport.y_range()) {
-                        // Строка дорожки: границы берутся из раскладки высот.
-                        let Some(span) = rows.span(index) else {
-                            // Раскладка не знает такой строки: дальше дорожки нет.
-                            continue;
-                        };
-                        // Дорожка по номеру из документа.
-                        let Some(track) = document.tracks().get(index) else {
-                            // Номера расходятся с документом: рисовать нечего.
-                            continue;
-                        };
-                        // Рисуем одну дорожку: заголовок слева и клипы по своим временам.
-                        show_track(content, ctx, state, track, span, &mut actions, &mut input);
-                    }
-                    // Предпросмотр жеста рисуется поверх плашек, но под рамкой выделения.
-                    clips::draw_preview(&content.painter_at(frame.tracks()), ctx, state);
-                    // Перенос карточки библиотеки: предпросмотр на кадре и команда на отпускании.
-                    drop_media::show(
-                        content,
-                        drop_media::DropContext {
-                            // Области кадра.
-                            frame,
-                            // Видимое окно времени.
-                            view,
-                            // Вертикальная раскладка дорожек.
-                            rows,
-                            // Документ проекта: только чтение.
-                            document: ctx.document,
-                        },
-                        &mut actions,
-                    );
-                    // Рамка выделения рисуется последней: она не часть документа.
-                    clips::draw_marquee(&content.painter_at(frame.tracks()), config, state);
-                });
-        },
-    );
+                        document: ctx.document,
+                    },
+                    &mut actions,
+                );
+                // Рамка выделения рисуется последней: она не часть документа.
+                clips::draw_marquee(&content.painter_at(frame.tracks()), config, state);
+            });
+    });
     // Рамка применяется к выделению каждый кадр: пользователь видит, что попадёт в набор.
     if input.marquee_dragging {
         // Выделение получает клипы, которых коснулась рамка.
@@ -257,7 +254,7 @@ fn show_track(
     // Свой контекст отрисовки на строку. Идентификатор берётся от дорожки, а не от места
     // строки на экране: при прокрутке кнопки заголовка сохраняют фокус и своё состояние.
     let mut row_ui = ui.new_child(
-        eframe::egui::UiBuilder::new()
+        egui::UiBuilder::new()
             .max_rect(row)
             .id(Id::new((TRACK_ROW_ID_SALT, track.id()))),
     );
@@ -292,7 +289,7 @@ fn show_header(
     }
     // Заголовок идёт сверху вниз: сначала ряд кнопок, под ним подпись дорожки.
     let mut title = ui.new_child(
-        eframe::egui::UiBuilder::new()
+        egui::UiBuilder::new()
             .max_rect(header)
             .layout(Layout::top_down(Align::Min)),
     );
@@ -378,17 +375,17 @@ pub fn draw_playhead(ui: &Ui, frame: TimelineFrame, view: TimelineView, playhead
     let painter = ui.painter();
     painter.line_segment(
         [Pos2::new(x, span.min), Pos2::new(x, span.max)],
-        eframe::egui::Stroke::new(1.5, eframe::egui::Color32::WHITE),
+        egui::Stroke::new(1.5, egui::Color32::WHITE),
     );
     // Ручка плейхеда — треугольник у линейки: за неё плейхед тянут по линейке.
-    painter.add(eframe::egui::Shape::convex_polygon(
+    painter.add(egui::Shape::convex_polygon(
         vec![
             Pos2::new(x - 6.0, span.min),
             Pos2::new(x + 6.0, span.min),
             Pos2::new(x, span.min + 10.0),
         ],
-        eframe::egui::Color32::WHITE,
-        eframe::egui::Stroke::NONE,
+        egui::Color32::WHITE,
+        egui::Stroke::NONE,
     ));
 }
 
@@ -418,7 +415,7 @@ fn header_button(
         rect,
         HEADER_BUTTON_CORNER_PX,
         crate::widgets::control::focus_stroke(&config.theme, state, 1.5),
-        eframe::egui::StrokeKind::Inside,
+        egui::StrokeKind::Inside,
     );
     // Готовим квадрат под значок по центру кнопки.
     let square = Rect::from_center_size(rect.center(), Vec2::splat(HEADER_ICON_SIZE_PX));

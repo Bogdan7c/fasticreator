@@ -13,7 +13,7 @@ use crate::config::LayoutConfig;
 // Импортируем временный каталог тестов.
 use crate::test_support::TempDir;
 // Импортируем типы egui, нужные кадру без окна и проверке команд окна.
-use eframe::egui::{Context, Pos2, RawInput, Rect, Vec2, ViewportId};
+use egui::{Context, Pos2, RawInput, Rect, Vec2, ViewportId};
 
 // Собираем ввод кадра без окна: размер экрана задаёт тест.
 fn input_with_window(size: Vec2) -> RawInput {
@@ -255,7 +255,7 @@ fn hidden_panel_gives_its_place_to_the_center() {
     // Скрытая панель не занимает места.
     assert_eq!(hidden.sizes.library, 0.0);
     // Пределы скрытой панели пусты: тянуть её некому.
-    assert_eq!(hidden.library, eframe::egui::Rangef::new(0.0, 0.0));
+    assert_eq!(hidden.library, egui::Rangef::new(0.0, 0.0));
     // Центр получил освободившееся место.
     assert!(
         hidden.center.x > shown.center.x,
@@ -653,7 +653,7 @@ fn scale_reaches_egui_and_fixes_minimum_window() {
     assert!(
         commands.iter().any(|command| matches!(
             command,
-            eframe::egui::ViewportCommand::MinInnerSize(size) if (*size - expected).length() < 0.01
+            egui::ViewportCommand::MinInnerSize(size) if (*size - expected).length() < 0.01
         )),
         "команды окна: {commands:?}",
     );

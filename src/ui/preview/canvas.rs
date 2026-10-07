@@ -4,7 +4,7 @@
 //! фигуры в `PreviewPipeline`, поэтому сетка, handles и synthetic-probe никогда не попадают в export.
 
 // Импортируем геометрию, painter и lifecycle pointer-жеста из egui.
-use eframe::egui::{
+use egui::{
     Align2, Color32, CursorIcon, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2,
     WidgetInfo, WidgetType,
 };
@@ -359,7 +359,7 @@ fn overlay_button(
     accessible_name: &str,
     accent: bool,
     config: &AppConfig,
-) -> eframe::egui::Response {
+) -> egui::Response {
     let response = ui.interact(
         rect,
         ui.make_persistent_id(("preview_overlay_button", accessible_name)),
@@ -576,7 +576,7 @@ fn crop_operation(index: usize) -> CanvasOperation {
 
 // Ставим понятный курсор только над реальной операцией; pointer мимо неё не меняет transform.
 fn set_cursor_for_hit(
-    response: &eframe::egui::Response,
+    response: &egui::Response,
     interaction_rect: Rect,
     viewport: ViewportTransform,
     geometry: ObjectGeometry,

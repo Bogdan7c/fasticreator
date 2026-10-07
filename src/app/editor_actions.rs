@@ -9,7 +9,7 @@ use crate::model::time::TimeSpan;
 use crate::state::EditorInputZone;
 use crate::ui::{file_menu::FileMenuChoice, notices};
 use crate::widgets::control::Availability;
-use eframe::egui::{Context, Key, Modifiers};
+use egui::{Context, Key, Modifiers};
 
 /// Намерение, единое для кнопки, shortcut и контекстного меню.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -207,16 +207,16 @@ impl EditorApp {
     }
 
     // Читаем document shortcuts только когда egui не отдал клавиатуру TextEdit или верхнему popup.
-    pub(super) fn follow_editor_shortcuts(&mut self, ui: &eframe::egui::Ui) {
+    pub(super) fn follow_editor_shortcuts(&mut self, ui: &egui::Ui) {
         let context = ui.ctx();
         if self.modal_blocks_editor_input() || context.egui_wants_keyboard_input() {
             return;
         }
         // Escape после жеста принадлежит верхнему popup: он не запускает монтаж под меню.
-        if eframe::egui::Popup::is_any_open(context)
+        if egui::Popup::is_any_open(context)
             && context.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
         {
-            eframe::egui::Popup::close_all(context);
+            egui::Popup::close_all(context);
             return;
         }
         for action in collect_shortcuts(context, self.state.input_zone()) {

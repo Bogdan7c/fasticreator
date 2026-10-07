@@ -4,7 +4,7 @@ use super::LibraryAction;
 use crate::config::AppConfig;
 use crate::widgets::control::Availability;
 use crate::widgets::import_tile::import_tile;
-use eframe::egui::{ScrollArea, Ui};
+use egui::{ScrollArea, Ui};
 
 /// Возвращаем тот же typed import intent, который использует populated-library toolbar.
 pub(super) fn show(

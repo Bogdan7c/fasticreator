@@ -14,9 +14,7 @@ use super::panel_chrome::{PanelMargins, surface_rect};
 // Импортируем владельца настроек: имена панелей и измерение размера по оси.
 use crate::workspace::{PanelId, WorkspaceAction, panel_axis_size};
 // Импортируем типы кадра без окна и события ввода.
-use eframe::egui::{
-    Context, Event, Modifiers, PanelState, PointerButton, Pos2, RawInput, Rect, Vec2,
-};
+use egui::{Context, Event, Modifiers, PanelState, PointerButton, Pos2, RawInput, Rect, Vec2};
 
 // Размер окна эталонного снимка: на нём измерена геометрия CapCut.
 const REFERENCE_WINDOW: Vec2 = Vec2::new(1360.0, 780.0);

@@ -7,7 +7,7 @@
 // Импортируем harness для рендера без окна: он тот же, что у растровых регрессий.
 use egui_kittest::Harness;
 // Импортируем геометрию и цвета egui.
-use eframe::egui::{Color32, Pos2, Vec2};
+use egui::{Color32, Pos2, Vec2};
 // Импортируем таблицы значков.
 use fasticut_ui::glyph::Glyph;
 use fasticut_ui::glyphs;

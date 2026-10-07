@@ -39,9 +39,9 @@ pub use store::{LoadOutcome, WorkspaceError, WorkspaceStore};
 // Импортируем геометрию окна: минимальный размер окна зависит от масштаба интерфейса.
 use crate::config::LayoutConfig;
 // Импортируем контекст egui: владелец отдаёт ему масштаб и забывает размеры панелей.
-use eframe::egui::{Context, Vec2, ViewportCommand};
+use egui::{Context, Vec2, ViewportCommand};
 // Импортируем состояние панели egui: в нём лежит размер, который пользователь натянул мышью.
-use eframe::egui::PanelState;
+use egui::PanelState;
 
 // Задержка перед записью настроек: быстрые правки склеиваются в одну запись.
 const WRITE_DELAY_SECONDS: f64 = 1.0;
@@ -67,7 +67,7 @@ pub struct PanelSlot {
     // Размер панели, который она просит у egui при первом показе.
     pub size: f32,
     // Пределы, за которые панель не пустит перетаскивание кромки.
-    pub range: eframe::egui::Rangef,
+    pub range: egui::Rangef,
     // Показана ли панель: скрытая панель освобождает место соседям.
     pub visible: bool,
 }

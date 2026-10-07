@@ -3,7 +3,7 @@
 use super::*;
 use crate::library::{CardKey, ImportQueue, resolve_card};
 use crate::model::fixtures::{Fixture, FixtureId};
-use eframe::egui::{Context, RawInput};
+use egui::{Context, RawInput};
 
 #[test]
 fn rendered_grid_height_matches_the_virtualized_row_height() {

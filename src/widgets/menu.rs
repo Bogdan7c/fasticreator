@@ -4,9 +4,7 @@
 //! а не два похожих набора констант. Панели меню описывают только свои пункты.
 
 // Импортируем геометрию всплывающей панели и рисование.
-use eframe::egui::{
-    Align2, CornerRadius, FontId, Frame, Margin, Pos2, Response, Sense, Stroke, Ui, Vec2,
-};
+use egui::{Align2, CornerRadius, FontId, Frame, Margin, Pos2, Response, Sense, Stroke, Ui, Vec2};
 
 // Импортируем конфиг темы: цвета и размеры берутся оттуда.
 use crate::config::AppConfig;
@@ -201,7 +199,7 @@ pub fn menu_switch_row(
     // Строка рисуется так же, как обычный пункт: нажатие распознаётся по всей ширине.
     let response = menu_row(ui, label, config);
     // Переключатель ставим у правого края строки.
-    let switch_rect = eframe::egui::Rect::from_min_size(
+    let switch_rect = egui::Rect::from_min_size(
         // Правый край строки минус отступ и ширина переключателя.
         Pos2::new(
             response.rect.right() - ROW_TEXT_INSET - SWITCH_SIZE.x,
@@ -211,7 +209,7 @@ pub fn menu_switch_row(
         SWITCH_SIZE,
     );
     // Отводим место под переключатель и рисуем его состояние.
-    let mut switch_ui = ui.new_child(eframe::egui::UiBuilder::new().max_rect(switch_rect));
+    let mut switch_ui = ui.new_child(egui::UiBuilder::new().max_rect(switch_rect));
     // Переключатель ничего не запоминает: состояние приходит от владельца настроек.
     // Подпись переключателя та же, что у строки: её читает и программа чтения с экрана.
     let _ = toggle_switch(&mut switch_ui, Selection::of(on), label, config);
@@ -225,7 +223,7 @@ mod tests {
     // Импортируем всё из родительского модуля.
     use super::*;
     // Импортируем контекст egui: кадр рисуется без настоящего окна.
-    use eframe::egui::Context;
+    use egui::Context;
 
     // Проверяем, что строка меню занимает всю ширину: геометрия не зависит от подписи.
     #[test]

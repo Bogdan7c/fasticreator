@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 // Импортируем egui-типы: кадр рисуется без окна, а закрытие окна приходит событием.
-use eframe::egui::{Context, ViewportCommand, ViewportEvent, ViewportId};
+use egui::{Context, ViewportCommand, ViewportEvent, ViewportId};
 
 // Импортируем всё из родительского модуля приложения.
 use super::*;
@@ -514,7 +514,7 @@ fn clean_close_does_not_ask() {
 fn close_request_input(
     // Время кадра в секундах.
     time: f64,
-) -> eframe::egui::RawInput {
+) -> egui::RawInput {
     // Начинаем с обычного ввода кадра.
     let mut input = raw_input(Vec::new(), time);
     // Добавляем окну событие закрытия: так система сообщает о нажатии крестика.
@@ -531,7 +531,7 @@ fn close_request_input(
 // Собираем команды, которые приложение отправило окну за кадр.
 fn viewport_commands(
     // Кадр интерфейса.
-    output: &eframe::egui::FullOutput,
+    output: &egui::FullOutput,
 ) -> Vec<ViewportCommand> {
     // Команды окна лежат в выводе кадра по идентификатору окна.
     output

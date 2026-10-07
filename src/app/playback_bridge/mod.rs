@@ -389,7 +389,7 @@ impl EditorApp {
     pub(super) fn observe_playback_time(&self, time: f64) {
         self.playback.time.observe(time);
     }
-    pub(super) fn pump_playback(&mut self, context: &eframe::egui::Context) {
+    pub(super) fn pump_playback(&mut self, context: &egui::Context) {
         self.sync_preview();
         self.playback
             .turn(context, &mut self.frames, &mut self.state.player);

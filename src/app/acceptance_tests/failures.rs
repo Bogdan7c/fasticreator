@@ -138,7 +138,7 @@ fn rapid_ruler_seeks_reject_late_frames_and_paint_only_latest_texture() {
     assert_eq!(app.frames.uploaded_frames(), before);
     let texture = app.frames.current().unwrap().texture().id();
     let output = input.settle(&mut app);
-    assert!(input.context.tessellate(output.shapes, output.pixels_per_point).iter().any(|primitive| matches!(&primitive.primitive, eframe::egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == texture)));
+    assert!(input.context.tessellate(output.shapes, output.pixels_per_point).iter().any(|primitive| matches!(&primitive.primitive, egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == texture)));
 }
 
 #[test]
@@ -186,15 +186,15 @@ fn visible_play(output: &FullOutput) -> Option<Pos2> {
     let expected =
         fasticut_ui::glyphs::window_chrome::PLAY.mask_size_points(output.pixels_per_point);
     output.shapes.iter().find_map(|clipped| {
-        let eframe::egui::Shape::Mesh(mesh) = &clipped.shape else {
+        let egui::Shape::Mesh(mesh) = &clipped.shape else {
             return None;
         };
         // Шрифтовой атлас — управляемая текстура с номером 0: это текст, а не значок.
-        if mesh.texture_id == eframe::egui::TextureId::default() {
+        if mesh.texture_id == egui::TextureId::default() {
             return None;
         }
         let points: Vec<Pos2> = mesh.vertices.iter().map(|vertex| vertex.pos).collect();
-        let rect = eframe::egui::Rect::from_points(&points);
+        let rect = egui::Rect::from_points(&points);
         let matches_size = (rect.size() - expected).abs().max_elem() < 0.1;
         (matches_size && clipped.clip_rect.contains_rect(rect)).then(|| rect.center())
     })
@@ -209,7 +209,7 @@ fn narrow_high_scale_transport_scrolls_to_play_and_presents_playback() {
     let mut frame = |events| {
         input.seconds += 0.05;
         let mut raw = raw_input(events, input.seconds);
-        raw.screen_rect = Some(eframe::egui::Rect::from_min_size(Pos2::ZERO, size));
+        raw.screen_rect = Some(egui::Rect::from_min_size(Pos2::ZERO, size));
         run_frame_output(&input.context, &mut app, raw)
     };
     frame(Vec::new());

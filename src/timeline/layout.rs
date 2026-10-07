@@ -8,7 +8,7 @@
 //! только по вертикали, а горизонтальное положение задаёт видимое окно времени. Линейка закреплена
 //! по вертикали: она стоит отдельной полосой над дорожками и не уезжает вместе с прокруткой.
 
-use eframe::egui::{Pos2, Rangef, Rect, Vec2};
+use egui::{Pos2, Rangef, Rect, Vec2};
 
 use crate::config::AppConfig;
 use crate::model::time::Time;

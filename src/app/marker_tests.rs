@@ -21,13 +21,13 @@ use crate::config::AppConfig;
 use crate::model::marker::Marker;
 // Импортируем точное время: время маркера сравнивается точно.
 use crate::model::time::Time;
-use eframe::egui::{Context, Event, Key, Modifiers, Pos2};
+use egui::{Context, Event, Key, Modifiers, Pos2};
 
 // Открываем приложение с эталонным набором и ставим маркер кнопкой тулбара.
 //
 // Возвращаем приложение, контекст кадров и плашку клипа: по ней считается шкала времени панели,
 // потому что клип эталонного набора начинается в нуле проекта.
-fn app_with_marker() -> (EditorApp, Context, eframe::egui::Rect) {
+fn app_with_marker() -> (EditorApp, Context, egui::Rect) {
     // Открываем приложение с эталонным набором данных.
     let mut app = EditorApp::for_tests(AppConfig::default());
     // Контекст один на все кадры: состояние нажатия живёт в нём.
@@ -258,7 +258,7 @@ fn marker_drag_does_not_snap_back_to_its_own_place() {
     run_frame(
         &context,
         &mut app,
-        vec![eframe::egui::Event::PointerMoved(near)],
+        vec![egui::Event::PointerMoved(near)],
         1.05,
     );
     // Отпускание подтверждает жест.

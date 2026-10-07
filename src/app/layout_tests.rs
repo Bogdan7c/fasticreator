@@ -9,7 +9,7 @@ use super::*;
 // Импортируем настройки рабочего пространства и их действия.
 use crate::workspace::{PanelId, UiScale, WorkspaceAction};
 // Импортируем типы кадра без окна и события ввода.
-use eframe::egui::{
+use egui::{
     Context, Event, Modifiers, MouseWheelUnit, Pos2, RawInput, Rect, TouchPhase, Vec2,
     ViewportCommand, ViewportId,
 };
@@ -69,7 +69,7 @@ fn frame_texts(
     // Панели вкладывают свои фигуры в общий список кадра.
     for clipped in &output.shapes {
         // Разбираем фигуру: текстовые фигуры несут подпись и точку начала.
-        if let eframe::egui::Shape::Text(text) = &clipped.shape {
+        if let egui::Shape::Text(text) = &clipped.shape {
             // Запоминаем подпись и место её начала.
             texts.push((text.galley.text().to_string(), text.pos));
         }
@@ -150,7 +150,7 @@ fn timeline_stretches_and_remembers_its_size() {
     let layout = AppConfig::default().layout;
     // Высота таймлайна до перетаскивания.
     // До правки размер авто: берём тот, что панель получила от плана, а не из настроек.
-    let before = eframe::egui::PanelState::load(&context, PanelId::Timeline.panel_id())
+    let before = egui::PanelState::load(&context, PanelId::Timeline.panel_id())
         .expect("таймлайн обязан помнить свой размер")
         .size()
         .y;
@@ -175,7 +175,7 @@ fn timeline_stretches_and_remembers_its_size() {
     // Кадр после перетаскивания: владелец настроек замечает новый размер.
     let after_frame = frame_texts(&context, &mut app, size, Vec::new(), 0.2);
     // Размер панели вырос: кромку действительно тянули.
-    let after = eframe::egui::PanelState::load(&context, PanelId::Timeline.panel_id())
+    let after = egui::PanelState::load(&context, PanelId::Timeline.panel_id())
         .expect("таймлайн обязан помнить свой размер")
         .size()
         .y;
@@ -220,7 +220,7 @@ fn pointer(at: Pos2, pressed: bool) -> Vec<Event> {
             // Точка нажатия и отпускания.
             pos: at,
             // Основная кнопка мыши.
-            button: eframe::egui::PointerButton::Primary,
+            button: egui::PointerButton::Primary,
             // Нажатие или отпускание.
             pressed,
             // Модификаторы не участвуют.
@@ -373,7 +373,7 @@ fn frame_texts_toggled(
     // Обходим фигуры кадра.
     for clipped in &output.shapes {
         // Разбираем текстовые фигуры.
-        if let eframe::egui::Shape::Text(text) = &clipped.shape {
+        if let egui::Shape::Text(text) = &clipped.shape {
             // Запоминаем подпись и место её начала.
             texts.push((text.galley.text().to_string(), text.pos));
         }
@@ -454,12 +454,12 @@ fn panel_content_does_not_widen_the_panels() {
     // Считаем план компоновки для этого окна.
     let plan = app.workspace().plan(size, &AppConfig::default().layout);
     // Размер библиотеки из памяти egui.
-    let library = eframe::egui::PanelState::load(&context, PanelId::Library.panel_id())
+    let library = egui::PanelState::load(&context, PanelId::Library.panel_id())
         .expect("библиотека помнит свой размер")
         .size()
         .x;
     // Размер панели свойств из памяти egui.
-    let inspector = eframe::egui::PanelState::load(&context, PanelId::Inspector.panel_id())
+    let inspector = egui::PanelState::load(&context, PanelId::Inspector.panel_id())
         .expect("инспектор помнит свой размер")
         .size()
         .x;

@@ -3,9 +3,7 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use eframe::egui::{
-    Context, Event, FullOutput, Key, Modifiers, MouseWheelUnit, Pos2, TouchPhase, Vec2,
-};
+use egui::{Context, Event, FullOutput, Key, Modifiers, MouseWheelUnit, Pos2, TouchPhase, Vec2};
 
 use super::tests::{
     HEADLESS_WINDOW, clip_chip_rects, collect_text, headless_panel_sizes, key_press,
@@ -91,7 +89,7 @@ impl Interaction {
         self.frame(app, pointer_events(to, false));
     }
 
-    fn chip(&mut self, app: &mut EditorApp) -> eframe::egui::Rect {
+    fn chip(&mut self, app: &mut EditorApp) -> egui::Rect {
         let output = self.settle(app);
         clip_chip_rects(&output.shapes, app.config.theme.clip_video)
             .into_iter()
@@ -155,7 +153,7 @@ fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
         text_center(&output.shapes, "acceptance.mp4").is_some(),
         "imported source is visible"
     );
-    let card = clip_chip_rects(&output.shapes, eframe::egui::Color32::from_rgb(10, 12, 14))
+    let card = clip_chip_rects(&output.shapes, egui::Color32::from_rgb(10, 12, 14))
         .first()
         .expect("source thumbnail is painted")
         .center();
@@ -294,7 +292,7 @@ fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
     assert_eq!(frame.origin(), crate::media::FrameOrigin::Simulated);
     let texture = frame.texture().id();
     let output = input.settle(&mut app);
-    assert!(input.context.tessellate(output.shapes, output.pixels_per_point).iter().any(|primitive| matches!(&primitive.primitive, eframe::egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == texture)), "preview must actually paint the delivered texture");
+    assert!(input.context.tessellate(output.shapes, output.pixels_per_point).iter().any(|primitive| matches!(&primitive.primitive, egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == texture)), "preview must actually paint the delivered texture");
     input.label(&mut app, "Export");
     assert!(
         labels(&input.settle(&mut app))

@@ -30,7 +30,7 @@ use crate::model::media::MediaKind;
 use crate::model::project::{ClipSpec, Project, Speed, TrackKind};
 use crate::model::settings::ProjectSettings;
 use crate::model::time::{Time, TimeRange};
-use eframe::egui::{Context, Modifiers, Pos2, RawInput, Rect};
+use egui::{Context, Modifiers, Pos2, RawInput, Rect};
 
 // Проверяем приёмку прилипания: границы клипа тянутся к цели, а отключение меняет результат.
 //
@@ -473,7 +473,7 @@ fn snapping_draws_a_guide_line_at_the_target() {
         &context,
         &mut app,
         raw_input(
-            vec![eframe::egui::Event::PointerMoved(Pos2::new(
+            vec![egui::Event::PointerMoved(Pos2::new(
                 target_x + grab_offset + 3.0,
                 chips[1].center().y,
             ))],
@@ -582,7 +582,7 @@ fn dragging_keeps_the_clip_still_when_the_pointer_stands_still() {
     run_frame(
         &context,
         &mut app,
-        vec![eframe::egui::Event::PointerMoved(Pos2::new(
+        vec![egui::Event::PointerMoved(Pos2::new(
             chips[0].max.x + grab_offset + 3.0,
             chips[1].center().y,
         ))],
@@ -679,7 +679,7 @@ fn alt_temporarily_disables_snapping_without_touching_the_toggle() {
         run_frame_with_alt(
             &context,
             &mut app,
-            vec![eframe::egui::Event::PointerMoved(at)],
+            vec![egui::Event::PointerMoved(at)],
             1.0 + 0.01 * step as f64,
         );
     }
@@ -715,12 +715,12 @@ fn run_frame_with_alt(
     // Приложение под тестом.
     app: &mut EditorApp,
     // События кадра: курсор и кнопка мыши.
-    mut events: Vec<eframe::egui::Event>,
+    mut events: Vec<egui::Event>,
     // Время кадра.
     time: f64,
 ) {
     // Событие модификатора идёт первым: остальные события кадра его видят.
-    events.insert(0, eframe::egui::Event::ModifiersChanged(Modifiers::ALT));
+    events.insert(0, egui::Event::ModifiersChanged(Modifiers::ALT));
     // Экран как у окна теста, фокус у окна.
     let input = RawInput {
         // Экран совпадает со стартовым окном теста: раскладка панелей должна быть той же.
@@ -746,17 +746,17 @@ fn pointer_events_alt(
     at: Pos2,
     // Нажата ли кнопка.
     pressed: bool,
-) -> Vec<eframe::egui::Event> {
+) -> Vec<egui::Event> {
     // Курсор встаёт в точку, затем нажимается или отпускается кнопка.
     vec![
         // Курсор встаёт в точку события.
-        eframe::egui::Event::PointerMoved(at),
+        egui::Event::PointerMoved(at),
         // Кнопка мыши нажимается или отпускается.
-        eframe::egui::Event::PointerButton {
+        egui::Event::PointerButton {
             // Точка нажатия.
             pos: at,
             // Левая кнопка.
-            button: eframe::egui::PointerButton::Primary,
+            button: egui::PointerButton::Primary,
             // Нажатие или отпускание.
             pressed,
             // Модификатор события: Alt зажат.

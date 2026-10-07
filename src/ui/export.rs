@@ -4,7 +4,7 @@
 //! показывает capabilities и возвращает действия владельцу приложения; запуск, snapshot и
 //! обработка `MediaEvent` остаются в `export::ExportQueue`.
 
-use eframe::egui::{
+use egui::{
     Color32, ComboBox, CornerRadius, Frame, Id, Margin, Modal, ProgressBar, RichText, Stroke,
     TextEdit, Ui,
 };
@@ -159,26 +159,23 @@ pub(crate) fn show(
                 if secondary_button(row, "Close", config).clicked() {
                     state.open = false;
                 }
-                row.with_layout(
-                    eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
-                    |right| {
-                        let enabled = view.capabilities.simulation().is_supported();
-                        let start = primary_button(right, "Run simulated export", enabled, config);
-                        if start.clicked() {
-                            match request_from_draft(
-                                state,
-                                view.capabilities,
-                                view.project.content_duration(),
-                            ) {
-                                Ok(request) => {
-                                    state.validation_error = None;
-                                    actions.push(ExportUiAction::StartSimulation(request));
-                                }
-                                Err(error) => state.validation_error = Some(error),
+                row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |right| {
+                    let enabled = view.capabilities.simulation().is_supported();
+                    let start = primary_button(right, "Run simulated export", enabled, config);
+                    if start.clicked() {
+                        match request_from_draft(
+                            state,
+                            view.capabilities,
+                            view.project.content_duration(),
+                        ) {
+                            Ok(request) => {
+                                state.validation_error = None;
+                                actions.push(ExportUiAction::StartSimulation(request));
                             }
+                            Err(error) => state.validation_error = Some(error),
                         }
-                    },
-                );
+                    }
+                });
             });
             dialog.add_space(14.0);
             project_settings(dialog, state, config, view.project, &mut actions);
@@ -465,10 +462,7 @@ fn task_row(
                     copy.colored_label(config.theme.text_secondary, detail);
                     copy.colored_label(config.theme.text_secondary, phase);
                 });
-                line.with_layout(
-                    eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
-                    actions,
-                );
+                line.with_layout(egui::Layout::right_to_left(egui::Align::Center), actions);
             });
             if let Some(fraction) = progress {
                 row.add(ProgressBar::new(fraction).desired_width(row.available_width()));
@@ -677,21 +671,16 @@ fn dialog_frame(config: &AppConfig) -> Frame {
         .inner_margin(Margin::same(16))
 }
 
-fn primary_button(
-    ui: &mut Ui,
-    label: &str,
-    enabled: bool,
-    config: &AppConfig,
-) -> eframe::egui::Response {
-    let button = eframe::egui::Button::new(RichText::new(label).color(config.theme.on_accent))
+fn primary_button(ui: &mut Ui, label: &str, enabled: bool, config: &AppConfig) -> egui::Response {
+    let button = egui::Button::new(RichText::new(label).color(config.theme.on_accent))
         .fill(config.theme.accent)
         .stroke(Stroke::new(1.0, config.theme.accent_pressed));
     ui.add_enabled(enabled, button)
 }
 
-fn secondary_button(ui: &mut Ui, label: &str, config: &AppConfig) -> eframe::egui::Response {
+fn secondary_button(ui: &mut Ui, label: &str, config: &AppConfig) -> egui::Response {
     ui.add(
-        eframe::egui::Button::new(RichText::new(label).color(config.theme.text_primary))
+        egui::Button::new(RichText::new(label).color(config.theme.text_primary))
             .fill(config.theme.surface_raised)
             .stroke(Stroke::new(1.0, config.theme.border_control)),
     )

@@ -24,7 +24,7 @@
 //! начатый клик. Живописец родителя при этом не приглушается: цвета недоступного контрола
 //! выбирает [`ControlStyle`], а не общий полупрозрачный слой egui, иначе цвета складывались бы.
 
-use eframe::egui::{Color32, Id, Response, Sense, Stroke, Ui, UiBuilder, Vec2};
+use egui::{Color32, Id, Response, Sense, Stroke, Ui, UiBuilder, Vec2};
 
 use crate::config::AppTheme;
 
@@ -520,7 +520,7 @@ pub fn focus_stroke(theme: &AppTheme, state: ControlState, width: f32) -> Stroke
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eframe::egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput};
+    use egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput};
 
     // Состояние контрола без отклика egui: доступное и без клавиатурного фокуса.
     fn plain_state(phase: InteractionPhase, selection: Selection) -> ControlState {

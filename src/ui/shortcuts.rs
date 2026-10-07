@@ -1,6 +1,6 @@
 //! Модальная справка реально подключённых горячих клавиш.
 
-use eframe::egui::{Color32, Frame, Id, Modal, RichText, Ui};
+use egui::{Color32, Frame, Id, Modal, RichText, Ui};
 
 use crate::app::editor_actions::SHORTCUTS;
 use crate::config::AppConfig;
@@ -17,12 +17,9 @@ pub fn show(ui: &mut Ui, config: &AppConfig) -> bool {
             for shortcut in SHORTCUTS {
                 dialog.horizontal(|row| {
                     row.colored_label(config.theme.text_primary, shortcut.label);
-                    row.with_layout(
-                        eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
-                        |right| {
-                            right.colored_label(config.theme.accent, shortcut.keys);
-                        },
-                    );
+                    row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |right| {
+                        right.colored_label(config.theme.accent, shortcut.keys);
+                    });
                 });
             }
             dialog.add_space(6.0);

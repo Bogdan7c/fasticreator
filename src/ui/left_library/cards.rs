@@ -15,7 +15,7 @@
 //! Тексты живут в `ui::notices`; здесь их нет.
 
 // Импортируем геометрию, живописца и отклик карточки.
-use eframe::egui::{
+use egui::{
     Align2, Color32, CornerRadius, FontId, Pos2, Rect, Response, Sense, Stroke, StrokeKind,
     TextureHandle, Ui, Vec2,
 };
@@ -123,9 +123,9 @@ pub(super) fn grid_card(
     // Карточка занимает ровно эту высоту: раскладка списка не зависит от содержимого.
     let inner = ui.allocate_ui_with_layout(
         // Ячейка ряда: ширина от панели, высота от пропорций кадра.
-        eframe::egui::vec2(row.width, height),
+        egui::vec2(row.width, height),
         // Содержимое идёт сверху вниз: миниатюра, затем подпись.
-        eframe::egui::Layout::top_down(eframe::egui::Align::Min),
+        egui::Layout::top_down(egui::Align::Min),
         |cell| {
             // Межстрочный промежуток принадлежит виртуализированному списку. Внутри
             // карточки миниатюра и подпись занимают ровно сумму рассчитанных высот.
@@ -143,9 +143,9 @@ pub(super) fn grid_card(
             );
             // Подпись занимает остаток строки: её текст не меняет высоту карточки.
             cell.add_sized(
-                eframe::egui::vec2(row.width, GRID_LABEL_HEIGHT),
-                eframe::egui::Label::new(
-                    eframe::egui::RichText::new(row.entry.name)
+                egui::vec2(row.width, GRID_LABEL_HEIGHT),
+                egui::Label::new(
+                    egui::RichText::new(row.entry.name)
                         .size(11.0)
                         .color(config.theme.text_secondary),
                 )
@@ -175,9 +175,9 @@ pub(super) fn list_row(
     // Строка идёт слева направо: миниатюра и подписи.
     let inner = ui.allocate_ui_with_layout(
         // Строка занимает всю ширину панели и постоянную высоту.
-        eframe::egui::vec2(row.width, LIST_ROW_HEIGHT),
+        egui::vec2(row.width, LIST_ROW_HEIGHT),
         // Миниатюра и подписи выровнены по центру строки.
-        eframe::egui::Layout::left_to_right(eframe::egui::Align::Center),
+        egui::Layout::left_to_right(egui::Align::Center),
         |line| {
             // Строка занимает всю ширину панели.
             line.set_width(row.width);
@@ -196,8 +196,8 @@ pub(super) fn list_row(
                 text.set_min_height(LIST_ROW_HEIGHT - 8.0);
                 // Имя файла — первая строка подписи.
                 text.add(
-                    eframe::egui::Label::new(
-                        eframe::egui::RichText::new(row.entry.name)
+                    egui::Label::new(
+                        egui::RichText::new(row.entry.name)
                             .size(12.0)
                             .color(config.theme.text_primary),
                     )
@@ -205,8 +205,8 @@ pub(super) fn list_row(
                 );
                 // Вторая строка: длительность и состояние словами.
                 text.add(
-                    eframe::egui::Label::new(
-                        eframe::egui::RichText::new(detail_line(&row.entry))
+                    egui::Label::new(
+                        egui::RichText::new(detail_line(&row.entry))
                             .size(10.5)
                             .color(config.theme.text_secondary),
                     )
@@ -349,8 +349,8 @@ fn paint_card(
     let caption = row.entry.name;
     let detail = detail_line(&row.entry);
     response.widget_info(|| {
-        eframe::egui::WidgetInfo::selected(
-            eframe::egui::WidgetType::Button,
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Button,
             true,
             row.selected,
             format!("{caption}. {detail}"),
@@ -365,7 +365,7 @@ fn paint_card(
 // Рисуем плашку состояния на миниатюре.
 fn paint_state_badge(
     // Живописец миниатюры.
-    painter: &eframe::egui::Painter,
+    painter: &egui::Painter,
     // Прямоугольник миниатюры.
     rect: Rect,
     // Состояние карточки.
@@ -439,17 +439,14 @@ fn card_actions_over(
         Vec2::splat(CARD_BUTTON_SIZE),
     );
     // Действия рисуются отдельным слоем поверх миниатюры.
-    let mut buttons = ui.new_child(eframe::egui::UiBuilder::new().max_rect(bar));
+    let mut buttons = ui.new_child(egui::UiBuilder::new().max_rect(bar));
     // Кнопки идут справа налево: удаление у кромки, отмена и повтор левее.
-    buttons.with_layout(
-        eframe::egui::Layout::right_to_left(eframe::egui::Align::TOP),
-        |strip| {
-            // Расстояние между кнопками.
-            strip.spacing_mut().item_spacing.x = CARD_BUTTON_GAP;
-            // Рисуем действия карточки.
-            card_actions(strip, row, config, actions);
-        },
-    );
+    buttons.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |strip| {
+        // Расстояние между кнопками.
+        strip.spacing_mut().item_spacing.x = CARD_BUTTON_GAP;
+        // Рисуем действия карточки.
+        card_actions(strip, row, config, actions);
+    });
 }
 
 // Рисуем действия карточки: повтор отказавшего разбора, отмена работы и удаление источника.
@@ -618,7 +615,7 @@ fn icon_button_with(
 // Рисуем реальный результат media service или честное состояние ожидания и отказа.
 fn draw_media_visual(
     // Живописец миниатюры.
-    painter: &eframe::egui::Painter,
+    painter: &egui::Painter,
     // Прямоугольник миниатюры.
     rect: Rect,
     // Данные карточки и read-only visual result.
@@ -711,7 +708,7 @@ fn fitted_texture_rect(
 // Рисуем сообщение вместо выдуманной визуализации, когда результат пока недоступен.
 fn paint_media_notice(
     // Живописец миниатюры.
-    painter: &eframe::egui::Painter,
+    painter: &egui::Painter,
     // Прямоугольник миниатюры.
     rect: Rect,
     // Честная подпись состояния.
@@ -732,7 +729,7 @@ fn paint_media_notice(
 // Рисуем peaks настоящего waveform payload по всей ширине карточки.
 fn draw_waveform(
     // Живописец миниатюры.
-    painter: &eframe::egui::Painter,
+    painter: &egui::Painter,
     // Прямоугольник миниатюры.
     rect: Rect,
     // Peaks от provider, упорядоченные от начала source к концу.
@@ -772,7 +769,7 @@ fn draw_waveform(
 mod tests {
     // Импортируем helper и egui geometry из родительского модуля.
     use super::fitted_texture_rect;
-    use eframe::egui::{Pos2, Rect, Vec2};
+    use egui::{Pos2, Rect, Vec2};
 
     // Портретный source сохраняет 9:16 и центрируется в 16:9 карточке.
     #[test]

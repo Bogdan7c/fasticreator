@@ -14,7 +14,7 @@ use crate::{
     playback::{clock::ClockState, simulated::Scenario},
     state::player::{PreviewStatus, TransportAction},
 };
-use eframe::egui::{Context, Event, Key, Modifiers, Pos2};
+use egui::{Context, Event, Key, Modifiers, Pos2};
 fn at(seconds: f64) -> Time {
     Time::try_from_secs_f64(seconds).unwrap()
 }
@@ -23,21 +23,21 @@ fn settle(context: &Context, app: &mut EditorApp, time: f64) {
         run_frame(context, app, Vec::new(), time);
     }
 }
-fn play_position(output: &eframe::egui::FullOutput) -> Pos2 {
+fn play_position(output: &egui::FullOutput) -> Pos2 {
     let expected =
         fasticut_ui::glyphs::window_chrome::PLAY.mask_size_points(output.pixels_per_point);
     output
         .shapes
         .iter()
         .find_map(|clipped| {
-            let eframe::egui::Shape::Mesh(mesh) = &clipped.shape else {
+            let egui::Shape::Mesh(mesh) = &clipped.shape else {
                 return None;
             };
-            if mesh.texture_id == eframe::egui::TextureId::default() {
+            if mesh.texture_id == egui::TextureId::default() {
                 return None;
             }
             let points: Vec<_> = mesh.vertices.iter().map(|v| v.pos).collect();
-            let rect = eframe::egui::Rect::from_points(&points);
+            let rect = egui::Rect::from_points(&points);
             ((rect.size() - expected).abs().max_elem() < 0.1
                 && clipped.clip_rect.contains_rect(rect))
             .then(|| rect.center())
@@ -74,7 +74,7 @@ fn actual_play_button_streams_multiple_frames_pause_and_observation_never_seek()
     assert!(app.frames.uploaded_frames() > uploads);
     let texture = app.frames.current().unwrap().texture().id();
     assert!(output.textures_delta.set.contains_key(&texture));
-    assert!(context.tessellate(output.shapes.clone(), output.pixels_per_point).iter().any(|primitive| matches!(&primitive.primitive, eframe::egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == texture)));
+    assert!(context.tessellate(output.shapes.clone(), output.pixels_per_point).iter().any(|primitive| matches!(&primitive.primitive, egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == texture)));
     output.textures_delta.clear();
     assert_eq!(
         app.playback.simulation().commands(),
@@ -257,13 +257,13 @@ fn actual_timecode_input_seeks_fractional_stream_and_monitor_survives_rebuild() 
     run_frame(&context, &mut app, pointer_events(position, true), 0.01);
     run_frame(&context, &mut app, pointer_events(position, false), 0.02);
     let id = context.memory(|m| m.focused()).expect("clicked TextEdit");
-    let mut edit = eframe::egui::TextEdit::load_state(&context, id).unwrap();
+    let mut edit = egui::TextEdit::load_state(&context, id).unwrap();
     edit.cursor
-        .set_char_range(Some(eframe::egui::text::CCursorRange::two(
-            eframe::egui::text::CCursor::new(0),
-            eframe::egui::text::CCursor::new(11),
+        .set_char_range(Some(egui::text::CCursorRange::two(
+            egui::text::CCursor::new(0),
+            egui::text::CCursor::new(11),
         )));
-    eframe::egui::TextEdit::store_state(&context, id, edit);
+    egui::TextEdit::store_state(&context, id, edit);
     run_frame(
         &context,
         &mut app,
@@ -393,7 +393,7 @@ fn fractional_trim_preroll_still_uploads_the_active_composition() {
     assert_eq!(app.state.player.playhead, Time::ZERO);
     assert_eq!(app.state.player.preview_status, PreviewStatus::Ready);
     let deltas = &output.textures_delta.set[&shown.texture().id()];
-    let eframe::egui::ImageData::Color(image) = &deltas.last().unwrap().image;
+    let egui::ImageData::Color(image) = &deltas.last().unwrap().image;
     let empty_marker =
         crate::media::mock::composition_marker(Some(&crate::media::PreviewComposition::empty()));
     assert_ne!(
@@ -401,7 +401,7 @@ fn fractional_trim_preroll_still_uploads_the_active_composition() {
         empty_marker,
         "trimmed source must contribute pixels, not a blank composition"
     );
-    assert!(context.tessellate(output.shapes.clone(), output.pixels_per_point).iter().any(|p| matches!(&p.primitive, eframe::egui::epaint::Primitive::Mesh(m) if m.texture_id == shown.texture().id())));
+    assert!(context.tessellate(output.shapes.clone(), output.pixels_per_point).iter().any(|p| matches!(&p.primitive, egui::epaint::Primitive::Mesh(m) if m.texture_id == shown.texture().id())));
     output.textures_delta.clear();
 }
 #[test]

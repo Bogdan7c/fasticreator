@@ -4,7 +4,7 @@ use super::*;
 use crate::app::tests::pointer_events;
 use crate::model::fixtures::FixtureId;
 use crate::test_support::fixture_project;
-use eframe::egui::{Event, FullOutput, Pos2};
+use egui::{Event, FullOutput, Pos2};
 
 // Одна шкала времени на весь сценарий: историю pointer в egui нельзя откатывать назад.
 fn frame(

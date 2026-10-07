@@ -9,7 +9,7 @@ mod canvas;
 mod transform_commands;
 
 // Импортируем базовую раскладку, геометрию, ввод и текстуру egui.
-use eframe::egui::{
+use egui::{
     Align, Align2, FontId, Key, Layout, Popup, Pos2, Rect, Sense, TextEdit, TextureHandle, Ui, Vec2,
 };
 
@@ -673,7 +673,7 @@ mod tests {
     #[test]
     fn timecode_enter_keeps_draft_until_seek_action() {
         // Контекст сохраняет настоящий state TextEdit между двумя кадрами.
-        let context = eframe::egui::Context::default();
+        let context = egui::Context::default();
         // Начальное состояние имеет playhead ноль.
         let state = UiState::default();
         // Настраиваем проект на 25 fps: один кадр равен точной одной двадцать пятой секунды.
@@ -684,7 +684,7 @@ mod tests {
             crate::model::settings::AudioSettings::default(),
         );
         // Первый кадр создаёт TextEdit и передаёт ему клавиатурный фокус.
-        let mut initial_output = context.run_ui(eframe::egui::RawInput::default(), |ui| {
+        let mut initial_output = context.run_ui(egui::RawInput::default(), |ui| {
             // Persistent ID должен совпасть с ID поля в timecode_input.
             let draft_id = ui.make_persistent_id(TIMECODE_DRAFT_KEY);
             // Фокус имитирует клик пользователя по timecode.
@@ -698,7 +698,7 @@ mod tests {
         // Headless-контекст не применяет шрифт к GPU: явно освобождаем созданную дельту.
         initial_output.textures_delta.clear();
         // Следующий кадр применяет запрос фокуса до обработки клавиш ввода.
-        let mut focused_output = context.run_ui(eframe::egui::RawInput::default(), |ui| {
+        let mut focused_output = context.run_ui(egui::RawInput::default(), |ui| {
             // Поле уже существует, поэтому egui передаёт ему ранее запрошенный фокус.
             let draft_id = ui.make_persistent_id(TIMECODE_DRAFT_KEY);
             // Убеждаемся, что следующий input frame действительно адресован этому TextEdit.
@@ -716,18 +716,18 @@ mod tests {
         let mut submitted_action = None;
         // Второй кадр выделяет прежний текст, печатает точное время и подтверждает Enter.
         let mut submitted_output = context.run_ui(
-            eframe::egui::RawInput {
+            egui::RawInput {
                 events: vec![
                     // TextEdit получает заранее выделенный исходный timecode.
                     // Набор заменяет выделение реальным значением пользователя.
-                    eframe::egui::Event::Text("00:00:02:12".into()),
+                    egui::Event::Text("00:00:02:12".into()),
                     // Enter отдаёт intent даже когда TextEdit сразу теряет фокус.
-                    eframe::egui::Event::Key {
+                    egui::Event::Key {
                         key: Key::Enter,
                         physical_key: None,
                         pressed: true,
                         repeat: false,
-                        modifiers: eframe::egui::Modifiers::NONE,
+                        modifiers: egui::Modifiers::NONE,
                     },
                 ],
                 // Окно активно: иначе egui игнорирует keyboard events как пришедшие фоновому окну.
@@ -738,17 +738,17 @@ mod tests {
                 // Берём именно editor state реального TextEdit, созданного предыдущим кадром.
                 let draft_id = ui.make_persistent_id(TIMECODE_DRAFT_KEY);
                 // Без созданного в подготовительном кадре состояния тест некорректен.
-                let mut text_state = eframe::egui::TextEdit::load_state(ui.ctx(), draft_id)
+                let mut text_state = egui::TextEdit::load_state(ui.ctx(), draft_id)
                     .expect("сфокусированный timecode обязан иметь состояние редактора");
                 // Выделяем все двенадцать ASCII-символов, как это сделал бы Ctrl+A.
                 text_state
                     .cursor
-                    .set_char_range(Some(eframe::egui::text::CCursorRange::two(
-                        eframe::egui::text::CCursor::new(0),
-                        eframe::egui::text::CCursor::new("00:00:00:00".chars().count()),
+                    .set_char_range(Some(egui::text::CCursorRange::two(
+                        egui::text::CCursor::new(0),
+                        egui::text::CCursor::new("00:00:00:00".chars().count()),
                     )));
                 // Возвращаем выделение в egui перед событием Text.
-                eframe::egui::TextEdit::store_state(ui.ctx(), draft_id, text_state);
+                egui::TextEdit::store_state(ui.ctx(), draft_id, text_state);
                 // Собираем действие, которое preview-панель передаст владельцу транспорта.
                 submitted_action =
                     timecode_input(ui, &state, settings.frame_rate(), &AppConfig::default());

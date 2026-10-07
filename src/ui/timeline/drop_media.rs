@@ -17,7 +17,7 @@
 //!   что перенос возможен.
 
 // Импортируем геометрию, живописца и отклик приёмника.
-use eframe::egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
+use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
 
 // Импортируем переносимый материал библиотеки.
 use crate::library::DraggedMedia;
@@ -187,7 +187,7 @@ fn drop_area(frame: TimelineFrame, rows: TrackRows<'_>) -> Rect {
     // Низ не короче видимой части панели: перенос работает и ниже последней дорожки.
     let bottom = (frame.tracks().min.y + rows.total_height()).max(frame.tracks().max.y);
     // Область времени идёт от верхней кромки до нижней.
-    Rect::from_x_y_ranges(frame.clips_x(), eframe::egui::Rangef::new(top, bottom))
+    Rect::from_x_y_ranges(frame.clips_x(), egui::Rangef::new(top, bottom))
 }
 
 // Считаем цель переноса по положению курсора.
@@ -373,7 +373,7 @@ fn draw_preview(
     painter.text(
         // Текст идёт от левого верхнего угла плашки.
         Pos2::new(rect.left() + LABEL_INSET, rect.top() + LABEL_INSET),
-        eframe::egui::Align2::LEFT_TOP,
+        egui::Align2::LEFT_TOP,
         // Слова подписи: время и дорожка, либо причина отказа.
         preview_label(ctx, at, row_index, source, target),
         // Размер подписи предпросмотра.
@@ -445,14 +445,14 @@ fn preview_rect(
     // Считаем границы клипа по времени.
     let (timeline, _) = clip_geometry(source, at);
     // Переводим время в координаты тем же окном, что у клипов.
-    let x = eframe::egui::Rangef::new(
+    let x = egui::Rangef::new(
         ctx.frame.screen_x(ctx.view, timeline.start()),
         ctx.frame.screen_x(ctx.view, timeline.end()),
     );
     // Ширина плашки не нулевая: у очень короткого материала остаётся читаемая полоска.
     let x = if x.span() < 3.0 {
         // Расширяем плашку вправо на три точки.
-        eframe::egui::Rangef::new(x.min, x.min + 3.0)
+        egui::Rangef::new(x.min, x.min + 3.0)
     } else {
         // Настоящие границы клипа.
         x
@@ -474,10 +474,10 @@ fn preview_rect(
             // Отступ сверху и снизу делает плашку похожей на клип.
             let inset = span.span() * (1.0 - PREVIEW_HEIGHT_RATIO) / 2.0;
             // Границы плашки внутри строки.
-            eframe::egui::Rangef::new(span.min + inset, span.max - inset)
+            egui::Rangef::new(span.min + inset, span.max - inset)
         }
         // Строки нет: плашка рисуется у курсора узкой полосой.
-        None => eframe::egui::Rangef::new(pointer.y - 12.0, pointer.y + 12.0),
+        None => egui::Rangef::new(pointer.y - 12.0, pointer.y + 12.0),
     };
     // Собираем прямоугольник плашки предпросмотра.
     Some(Rect::from_x_y_ranges(x, y))

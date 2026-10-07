@@ -14,7 +14,7 @@ use super::editor_actions::EditorActionRequest;
 use crate::state::EditorInputZone;
 use crate::state::player::TransportAction;
 // Импортируем egui-типы, нужные headless-кадру и проверке клика.
-use eframe::egui::{
+use egui::{
     Context, Event, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput, Rect, Shape,
     TouchPhase, Vec2,
 };
@@ -100,7 +100,7 @@ pub(super) fn run_frame_output(
     context: &Context,
     app: &mut EditorApp,
     input: RawInput,
-) -> eframe::egui::FullOutput {
+) -> egui::FullOutput {
     // Рисуем полный кадр тем же путём, что и настоящее окно приложения.
     let mut output = context.run_ui(input, |ui| app.compose(ui));
     // Текстуры шрифтов в тесте не загружаются: подтверждаем их, как требует egui.
@@ -204,7 +204,7 @@ pub(super) fn toolbar_button_center(config: &AppConfig, index: usize) -> Pos2 {
 // Так тесты нажимают на контролы шапки и меню, не угадывая координаты.
 pub(super) fn text_center(
     // Фигуры кадра.
-    shapes: &[eframe::egui::epaint::ClippedShape],
+    shapes: &[egui::epaint::ClippedShape],
     // Текст подписи.
     label: &str,
 ) -> Option<Pos2> {
@@ -219,7 +219,7 @@ pub(super) fn text_center(
 // нужную по положению, а не по порядку обхода фигур.
 pub(super) fn text_centers(
     // Фигуры кадра.
-    shapes: &[eframe::egui::epaint::ClippedShape],
+    shapes: &[egui::epaint::ClippedShape],
     // Текст подписи.
     label: &str,
 ) -> Vec<Pos2> {
@@ -265,10 +265,7 @@ fn collect_text_centers(
 
 // Ищем ручку слайдера инспектора по нарисованным фигурам кадра.
 // Ручка — круг радиуса 6 цвета `slider_knob`; в правой панели их рисуют слайдеры свойств.
-fn inspector_slider_knob(
-    shapes: &[eframe::egui::epaint::ClippedShape],
-    config: &AppConfig,
-) -> Pos2 {
+fn inspector_slider_knob(shapes: &[egui::epaint::ClippedShape], config: &AppConfig) -> Pos2 {
     // Собираем центры всех ручек кадра.
     let mut knobs = Vec::new();
     // Обходим фигуры верхнего уровня.
@@ -452,9 +449,9 @@ fn timeline_clicks_reach_the_document_and_the_playhead() {
 // Ищем центр плашки клипа по цвету её заливки: та же заливка отличает клип от фона дорожки.
 pub(super) fn clip_chip_center(
     // Фигуры кадра.
-    shapes: &[eframe::egui::epaint::ClippedShape],
+    shapes: &[egui::epaint::ClippedShape],
     // Цвет заливки искомой плашки.
-    fill: eframe::egui::Color32,
+    fill: egui::Color32,
 ) -> Option<Pos2> {
     // Собираем прямоугольники плашек нужного цвета.
     let mut found = Vec::new();
@@ -475,9 +472,9 @@ pub(super) fn clip_chip_center(
 // знать самую широкую плашку — нужен именно тот, чьи координаты проверяются.
 pub(super) fn clip_chip_rects(
     // Фигуры кадра.
-    shapes: &[eframe::egui::epaint::ClippedShape],
+    shapes: &[egui::epaint::ClippedShape],
     // Цвет заливки искомых плашек.
-    fill: eframe::egui::Color32,
+    fill: egui::Color32,
 ) -> Vec<Rect> {
     // Собираем прямоугольники плашек нужного цвета.
     let mut found = Vec::new();
@@ -491,11 +488,7 @@ pub(super) fn clip_chip_rects(
 }
 
 // Рекурсивно собираем прямоугольники заданной заливки.
-pub(super) fn collect_filled_rects(
-    shape: &Shape,
-    fill: eframe::egui::Color32,
-    out: &mut Vec<Rect>,
-) {
+pub(super) fn collect_filled_rects(shape: &Shape, fill: egui::Color32, out: &mut Vec<Rect>) {
     match shape {
         // Заливка узнаётся по цвету темы.
         Shape::Rect(rect) if rect.fill == fill => out.push(rect.rect),
@@ -518,7 +511,7 @@ type TickShape = (f32, f32, f32);
 // Риски линейки узнаются не только по цвету, но и по общей нижней границе: они стоят
 // в один ряд, а отрезки того же цвета в других панелях общего ряда не образуют.
 pub(super) fn ruler_band(
-    shapes: &[eframe::egui::epaint::ClippedShape],
+    shapes: &[egui::epaint::ClippedShape],
     config: &AppConfig,
 ) -> Option<(f32, f32, f32)> {
     // Риски всех панелей: вертикальные отрезки цвета риски.
@@ -605,7 +598,7 @@ pub(super) fn collect_vertical_lines(
     // Фигура кадра для обхода.
     shape: &Shape,
     // Цвет искомой линии.
-    color: eframe::egui::Color32,
+    color: egui::Color32,
     // Найденные координаты: `x`, верх и низ отрезка.
     out: &mut Vec<(f32, f32, f32)>,
 ) {
@@ -978,7 +971,7 @@ pub(super) fn text_input(text: &str) -> Vec<Event> {
 // Поле рисует свой фон тем же цветом, что и остальные поля ввода, и имеет размер значения.
 pub(super) fn number_field_centers(
     // Фигуры кадра.
-    shapes: &[eframe::egui::epaint::ClippedShape],
+    shapes: &[egui::epaint::ClippedShape],
     // Конфиг нужен для цвета поля и границ правой панели.
     config: &AppConfig,
 ) -> Vec<Pos2> {

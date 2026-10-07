@@ -21,7 +21,7 @@ use super::*;
 // Импортируем помощники кадровых тестов: путь кадра тот же, что у настоящего окна.
 use super::tests::{raw_input, run_frame, run_frame_output};
 // Импортируем egui-контекст headless-кадра.
-use eframe::egui::Context;
+use egui::Context;
 // Импортируем задержку: ею настраивается сценарий мока.
 use core::time::Duration;
 // Импортируем исход сценария: он задаёт отсутствие ответа.

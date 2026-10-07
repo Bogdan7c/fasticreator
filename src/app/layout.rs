@@ -8,7 +8,7 @@
 //! полоса, таймлайн, библиотека, инспектор и центральное превью.
 
 // Импортируем панели egui и прокрутку содержимого инспектора.
-use eframe::egui::{Panel, ScrollArea, Ui};
+use egui::{Panel, ScrollArea, Ui};
 
 // Импортируем панели окна: каждая рисует свою зону.
 use crate::ui::{inspector, left_library, preview, status_bar, timeline, top_bar, window_frame};
@@ -43,7 +43,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
     // Подложка окна заливается первой: отступы и зазоры панелей прозрачны для их рамок.
     paint_window_background(ui, app.config.theme.window_bg);
     // Поверхности панелей, чьи углы нужно скруглить после отрисовки содержимого.
-    let mut rounded_surfaces: Vec<eframe::egui::Rect> = Vec::with_capacity(4);
+    let mut rounded_surfaces: Vec<egui::Rect> = Vec::with_capacity(4);
     // Заранее берём размеры, пределы и видимость панелей: их задаёт владелец настроек.
     let library_slot = app.workspace.slot(PanelId::Library, &plan);
     let inspector_slot = app.workspace.slot(PanelId::Inspector, &plan);
@@ -59,7 +59,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
         // Фон панели без дополнительных отступов.
         .frame(panel_frame_with_margin(
             app.config.theme.window_bg,
-            eframe::egui::Margin::ZERO,
+            egui::Margin::ZERO,
         ))
         .show(ui, |ui| {
             // Шапка получает состояние файла проекта: подпись и содержимое меню File.
@@ -259,9 +259,9 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
     // Применяем действия инспектора: документ меняется только здесь.
     app.apply_actions(inspector_actions);
     // Центральная зона рисуется последней: она занимает всё, что осталось от панелей.
-    let central = eframe::egui::CentralPanel::default()
+    let central = egui::CentralPanel::default()
         // Фон вокруг кадра preview.
-        .frame(eframe::egui::Frame::new().fill(app.config.theme.panel_bg))
+        .frame(egui::Frame::new().fill(app.config.theme.panel_bg))
         // Панель возвращает намерения после отрисовки, чтобы не менять app во время borrow текстуры.
         .show(ui, |ui| {
             // Разбираем независимых владельцев, чтобы texture могла жить рядом с изменяемым canvas-state.
@@ -307,7 +307,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             continue;
         }
         // Размер панели из памяти egui: он уже приведён к пределам плана.
-        if let Some(state) = eframe::egui::PanelState::load(ui.ctx(), panel.panel_id()) {
+        if let Some(state) = egui::PanelState::load(ui.ctx(), panel.panel_id()) {
             // Отдаём владельцу настроек измеренный размер панели по её оси.
             app.workspace
                 .observe_size(panel, panel_axis_size(&state, panel), &plan, ui.ctx());

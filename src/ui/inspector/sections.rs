@@ -5,7 +5,7 @@
 
 use core::ops::RangeInclusive;
 
-use eframe::egui::{Align2, FontId, Key, Label, Response, Sense, TextEdit, Ui, Vec2};
+use egui::{Align2, FontId, Key, Label, Response, Sense, TextEdit, Ui, Vec2};
 
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};

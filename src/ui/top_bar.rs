@@ -18,7 +18,7 @@ use std::path::Path;
 // Импортируем системное время: подсказка показывает, когда проект был записан.
 use std::time::SystemTime;
 
-use eframe::egui::{Align2, FontId, Id, PointerButton, Response, Sense, Ui};
+use egui::{Align2, FontId, Id, PointerButton, Response, Sense, Ui};
 
 use crate::config::AppConfig;
 // Импортируем состояние сохранности: шапка показывает его словами из notices.
@@ -251,7 +251,7 @@ mod tests {
     // Импортируем всё из родительского модуля.
     use super::*;
     // Импортируем типы кадра без окна и события мыши.
-    use eframe::egui::{
+    use egui::{
         Align, Context, Event, Layout, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2,
         ViewportCommand, ViewportId,
     };

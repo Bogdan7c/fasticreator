@@ -3,7 +3,7 @@
 //! Этот модуль владеет только painting и pointer-вводом. Позиции ключей читаются из
 //! `ClipKeyframes`, а любая правка возвращается как `EditorCommand`: UI не меняет документ.
 
-use eframe::egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
@@ -259,8 +259,8 @@ fn show_lane(
 }
 
 /// Рисует diamond независимо от hit-rect, чтобы короткие клипы не давали огромный знак.
-fn draw_diamond(painter: &eframe::egui::Painter, center: Pos2, color: Color32) {
-    painter.add(eframe::egui::Shape::convex_polygon(
+fn draw_diamond(painter: &egui::Painter, center: Pos2, color: Color32) {
+    painter.add(egui::Shape::convex_polygon(
         vec![
             Pos2::new(center.x, center.y - KEY_HALF_SIZE),
             Pos2::new(center.x + KEY_HALF_SIZE, center.y),

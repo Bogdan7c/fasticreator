@@ -1,6 +1,6 @@
 //! Сквозные проверки contextual inspector через настоящий headless egui-кадр.
 
-use eframe::egui::{
+use egui::{
     Color32, Context, Event, Key, Modifiers, MouseWheelUnit, Pos2, Shape, TouchPhase, Vec2,
 };
 
@@ -18,7 +18,7 @@ use super::tests::{
 };
 
 /// Находим настоящие белые scale handles canvas, а не рисуем модельную геометрию в тесте заново.
-fn canvas_scale_handle_span(output: &eframe::egui::FullOutput) -> f32 {
+fn canvas_scale_handle_span(output: &egui::FullOutput) -> f32 {
     let mut centers = Vec::new();
     for clipped in &output.shapes {
         collect_canvas_scale_handle_centers(&clipped.shape, &mut centers);

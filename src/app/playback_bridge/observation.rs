@@ -8,7 +8,7 @@ use crate::playback::{
     scheduler::SchedulerEvent,
 };
 struct Consumer<'a> {
-    context: &'a eframe::egui::Context,
+    context: &'a egui::Context,
     frames: &'a mut FramePresentation,
     stamp: DocumentStamp,
     preferred: Option<crate::model::ids::ClipId>,
@@ -39,7 +39,7 @@ impl PresentationConsumer<SyntheticFrame> for Consumer<'_> {
 impl PlaybackBridge {
     pub(super) fn turn(
         &mut self,
-        context: &eframe::egui::Context,
+        context: &egui::Context,
         frames: &mut FramePresentation,
         player: &mut PlayerState,
     ) {
@@ -61,7 +61,7 @@ impl PlaybackBridge {
     }
     fn turn_once(
         &mut self,
-        context: &eframe::egui::Context,
+        context: &egui::Context,
         frames: &mut FramePresentation,
         player: &mut PlayerState,
     ) {

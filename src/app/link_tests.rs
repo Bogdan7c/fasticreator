@@ -25,7 +25,7 @@ use crate::config::AppConfig;
 use crate::model::fixtures::{Fixture, FixtureId};
 // Импортируем инструмент таймлайна: разрез идёт инструментом, а не кнопкой.
 use crate::state::timeline::TimelineTool;
-use eframe::egui::{Context, Pos2};
+use egui::{Context, Pos2};
 
 // Открываем приложение на наборе со связанной парой и отдаём идентификаторы пары.
 //

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 mod playback_bridge;
 
-use eframe::egui::{
+use egui::{
     Color32, CornerRadius, Key, Margin, Modifiers, Shadow, Stroke, Theme, ViewportCommand, Visuals,
 };
 
@@ -62,6 +62,10 @@ pub(crate) mod save_flow;
 mod save_worker;
 // Подмодуль компоновки окна: панели собираются по плану настроек рабочего пространства.
 mod layout;
+mod legacy_host;
+mod root;
+#[cfg(test)]
+mod root_tests;
 // Оправа панелей: зазоры, отступы окна и скруглённые углы; размеры панелей считает workspace.
 mod panel_chrome;
 // Подмодуль потока импорта: от выбранного файла до источника документа.
@@ -339,7 +343,7 @@ impl EditorApp {
     // Отдаём контексту тему и шаг раскладки один раз, а не каждый кадр.
     // Стиль egui живёт в опциях контекста: там же его берут всплывающие меню и подсказки,
     // поэтому переустановка темы на каждом кадре ничего не добавляла, кроме работы.
-    fn ensure_theme(&mut self, context: &eframe::egui::Context) {
+    fn ensure_theme(&mut self, context: &egui::Context) {
         // Тема уже отдана контексту: повторять нечего.
         if self.theme_ready {
             // Выходим, не трогая стиль.
@@ -354,9 +358,9 @@ impl EditorApp {
         // Шаг раскладки и отступы тоже живут в стиле контекста.
         context.all_styles_mut(|style| {
             // Расстояние между элементами панелей.
-            style.spacing.item_spacing = eframe::egui::vec2(6.0, 4.0);
+            style.spacing.item_spacing = egui::vec2(6.0, 4.0);
             // Внутренние отступы кнопок.
-            style.spacing.button_padding = eframe::egui::vec2(8.0, 4.0);
+            style.spacing.button_padding = egui::vec2(8.0, 4.0);
             // Окна без внешних полей: рамка рисуется своей темой.
             style.spacing.window_margin = Margin::ZERO;
             // Небольшой отступ всплывающих меню.
@@ -410,18 +414,17 @@ impl EditorApp {
     }
 }
 
-// Реализация кадра eframe: отдаём кадр общей сборке панелей.
-impl eframe::App for EditorApp {
-    fn ui(&mut self, ui: &mut eframe::egui::Ui, _frame: &mut eframe::Frame) {
-        // Вся отрисовка живёт в compose: её же вызывает headless-тест полного кадра.
-        self.compose(ui);
-    }
-}
-
-// Сборка полного кадра интерфейса из панелей.
 impl EditorApp {
-    // Рисуем кадр в переданный корневой Ui: окно и тест идут одним путём.
-    fn compose(&mut self, ui: &mut eframe::egui::Ui) {
+    /// Собираем кадр в полном viewport независимо от рамки, добавленной host.
+    /// Вызывать внутри `Context::run_ui`; UI не требует `eframe::Frame`.
+    /// Host исполняет весь `FullOutput`: platform/viewport effects, repaint,
+    /// textures и shapes. Headless caller явно обрабатывает или очищает deltas.
+    pub(crate) fn compose(&mut self, ui: &mut egui::Ui) {
+        root::show(ui.ctx(), |root| self.compose_content(root));
+    }
+
+    // Только эта функция собирает UI; host и harness не дублируют её логику.
+    fn compose_content(&mut self, ui: &mut egui::Ui) {
         #[cfg(test)]
         self.observe_playback_time(ui.input(|input| input.time));
         // Отдаём контексту тему и шаг раскладки: повторять их каждый кадр незачем.
@@ -509,7 +512,7 @@ impl EditorApp {
         // Действия, собранные шапкой за кадр.
         actions: Vec<top_bar::TopBarAction>,
         // Контекст окна: им выполняются команды окна и читается его состояние.
-        context: &eframe::egui::Context,
+        context: &egui::Context,
     ) {
         // Действия идут в порядке, в котором их собрала шапка.
         for action in actions {
@@ -572,7 +575,7 @@ impl EditorApp {
     }
 
     // Рисуем export modal после всех обычных панелей и исполняем собранные typed intents.
-    fn show_export_dialog(&mut self, ui: &mut eframe::egui::Ui) {
+    fn show_export_dialog(&mut self, ui: &mut egui::Ui) {
         // Разделяем владельцев: modal видит документ и очереди только на чтение, а draft меняет сам.
         let actions = {
             let Self {
@@ -601,7 +604,7 @@ impl EditorApp {
     }
 
     // Показываем shortcut table последним: modal перехватывает фокус и блокирует документный ввод.
-    fn show_shortcuts_dialog(&mut self, ui: &mut eframe::egui::Ui) {
+    fn show_shortcuts_dialog(&mut self, ui: &mut egui::Ui) {
         if !self.state.shortcuts_open() {
             return;
         }
@@ -712,7 +715,7 @@ impl EditorApp {
     }
 
     // Показываем вопрос о несохранённых правках и исполняем ответ пользователя.
-    fn show_unsaved_question(&mut self, ui: &mut eframe::egui::Ui) {
+    fn show_unsaved_question(&mut self, ui: &mut egui::Ui) {
         // Рисование и решение разделены: тесты проверяют решение без окна.
         let Some(answer) = self.draw_unsaved_question(ui) else {
             // Пользователь ещё не ответил.
@@ -723,7 +726,7 @@ impl EditorApp {
     }
 
     // Рисуем вопрос о несохранённых правках, если он ждёт ответа.
-    fn draw_unsaved_question(&self, ui: &mut eframe::egui::Ui) -> Option<UnsavedAnswer> {
+    fn draw_unsaved_question(&self, ui: &mut egui::Ui) -> Option<UnsavedAnswer> {
         // Вопроса нет: рисовать нечего.
         let intent = self.save.question()?;
         // Тексты вопроса живут в notices: панель их не сочиняет.
@@ -833,7 +836,7 @@ impl EditorApp {
         // Намерения, собранные панелью за кадр.
         actions: Vec<timeline::TimelineAction>,
         // Контекст окна: настройки рабочего пространства применяются к нему.
-        context: &eframe::egui::Context,
+        context: &egui::Context,
     ) {
         // Разбираем намерения по владельцу, сохраняя порядок кадра.
         for action in actions {
@@ -919,7 +922,7 @@ impl EditorApp {
     }
 
     // Прокачиваем медиасервис: часы, актуальность документа и применение свежих событий.
-    fn pump_media(&mut self, ui: &eframe::egui::Ui) {
+    fn pump_media(&mut self, ui: &egui::Ui) {
         // Часы окна двигают сроки ответов: настоящий исполнитель пользуется своими, мок — этими.
         self.media_clock = MediaClock::from_secs(ui.input(|input| input.time));
         // Владелец документа называет актуальную версию: по ней отсеиваются устаревшие ответы.
@@ -1150,7 +1153,7 @@ impl EditorApp {
     // Внешний перенос приносит путь файла так же, как системный диалог: дальше он идёт
     // обычным путём импорта — очередь, разбор, источник документа. Поэтому у внешнего переноса
     // нет отдельной ветки правки документа, только другой источник путей.
-    fn follow_dropped_files(&mut self, ui: &eframe::egui::Ui) {
+    fn follow_dropped_files(&mut self, ui: &egui::Ui) {
         // Забираем пути брошенных файлов: ввод приходит от оконной системы.
         let dropped: Vec<MediaPath> = ui.input(|input| {
             // Перебираем брошенные файлы кадра.
@@ -1257,7 +1260,7 @@ impl EditorApp {
     }
 
     // Применяем события media service: каждый request приходит только к своему owner.
-    fn follow_media_event(&mut self, context: &eframe::egui::Context, event: MediaEvent) {
+    fn follow_media_event(&mut self, context: &egui::Context, event: MediaEvent) {
         // Export queue владеет только своими request IDs и сама игнорирует поздний progress.
         if self
             .exports
@@ -1367,12 +1370,12 @@ impl EditorApp {
     }
 
     // Читаем общий ввод кадра, важный для жеста: Escape отменяет редактирование.
-    fn follow_gesture_input(&mut self, ui: &eframe::egui::Ui) {
+    fn follow_gesture_input(&mut self, ui: &egui::Ui) {
         // TextEdit, modal и popup имеют приоритет над Escape жеста: иначе закрытый диалог
         // одновременно отменил бы скрытую правку под ним.
         if self.modal_blocks_editor_input()
             || ui.ctx().egui_wants_keyboard_input()
-            || eframe::egui::Popup::is_any_open(ui.ctx())
+            || egui::Popup::is_any_open(ui.ctx())
         {
             return;
         }
@@ -1391,7 +1394,7 @@ impl EditorApp {
     }
 
     // Закрываем жест, который панель не подтвердила: подтверждение важнее зависшего предпросмотра.
-    fn close_orphan_gesture(&mut self, ui: &eframe::egui::Ui) {
+    fn close_orphan_gesture(&mut self, ui: &egui::Ui) {
         // Закрывать нечего, если жест уже подтверждён или отменён панелью.
         if !self.controller.gesture_active() {
             // Панель распорядилась жестом сама.

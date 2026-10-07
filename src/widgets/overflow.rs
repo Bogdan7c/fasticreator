@@ -13,11 +13,11 @@
 //! место у кнопок, а появляется она только при настоящем переполнении.
 
 // Импортируем прокрутку, стиль полосы, раскладку и геометрию.
-use eframe::egui::scroll_area::ScrollBarVisibility;
+use egui::scroll_area::ScrollBarVisibility;
 // Импортируем стиль полосы прокрутки: тонкая плавающая полоса не отнимает место у кнопок.
-use eframe::egui::style::ScrollStyle;
+use egui::style::ScrollStyle;
 // Импортируем раскладку, геометрию и прокрутку.
-use eframe::egui::{Align, Id, Layout, Pos2, Rect, ScrollArea, Sense, Ui, UiBuilder, Vec2};
+use egui::{Align, Id, Layout, Pos2, Rect, ScrollArea, Sense, Ui, UiBuilder, Vec2};
 
 // Показывать ли полосу только при переполнении: иначе она занимала бы место всегда.
 const BAR_VISIBILITY: ScrollBarVisibility = ScrollBarVisibility::VisibleWhenNeeded;
@@ -161,7 +161,7 @@ mod tests {
     // Импортируем всё из родительского модуля.
     use super::*;
     // Импортируем контекст и ввод: кадр рисуется без окна.
-    use eframe::egui::{Context, RawInput};
+    use egui::{Context, RawInput};
 
     // Собираем ввод кадра с заданным размером окна.
     fn input_with_window(size: Vec2) -> RawInput {

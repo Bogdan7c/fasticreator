@@ -17,7 +17,7 @@ use crate::{
     playback::{clock::ClockState, simulated::Scenario},
     state::player::{PreviewStatus, TransportAction},
 };
-use eframe::egui::{Context, FullOutput};
+use egui::{Context, FullOutput};
 
 fn at(seconds: f64) -> Time {
     Time::try_from_secs_f64(seconds).unwrap()
@@ -51,7 +51,7 @@ fn assert_drawn(context: &Context, app: &EditorApp, output: FullOutput) {
         .expect("new frame reached surface")
         .texture()
         .id();
-    assert!(context.tessellate(output.shapes, output.pixels_per_point).iter().any(|primitive| matches!(&primitive.primitive, eframe::egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == texture)));
+    assert!(context.tessellate(output.shapes, output.pixels_per_point).iter().any(|primitive| matches!(&primitive.primitive, egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == texture)));
 }
 
 #[test]
@@ -150,7 +150,7 @@ fn gesture_apply_cancel_and_commit_preserve_history_and_refresh_before_commit() 
     run_frame(
         &context,
         &mut app,
-        super::tests::pointer_events(eframe::egui::pos2(-100.0, -100.0), true),
+        super::tests::pointer_events(egui::pos2(-100.0, -100.0), true),
         0.2,
     );
     app.apply_actions(vec![EditorAction::BeginGesture]);

@@ -5,7 +5,7 @@ use crate::widgets::chrome::draw_focus_ring;
 use crate::widgets::control::{
     Availability, ControlState, ControlStyle, Selection, accessible_label, allocate_control,
 };
-use eframe::egui::{Response, Sense, Ui, Vec2, WidgetInfo, WidgetType};
+use egui::{Response, Sense, Ui, Vec2, WidgetInfo, WidgetType};
 use fasticut_ui::import_tile::{ImportTileAppearance, paint};
 
 /// Выделяем один настоящий control; компактный режим сохраняет тот же import intent.

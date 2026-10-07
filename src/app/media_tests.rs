@@ -10,7 +10,7 @@ use super::tests::{
     toolbar_button_center,
 };
 // Импортируем egui-контекст headless-кадра.
-use eframe::egui::{Context, ImageData, Shape, TextureId};
+use egui::{Context, ImageData, Shape, TextureId};
 // Импортируем происхождение кадра: visible mock label идёт из контракта, не UI-догадки.
 use crate::media::FrameOrigin;
 // Импортируем capabilities: transport и preview frames проверяются как независимые разделы.
@@ -186,7 +186,7 @@ fn contains_texture_mesh(shape: &Shape, texture: TextureId) -> bool {
 }
 
 // Считаем line segments waveform с точной темовой обводкой.
-fn count_waveform_segments(shape: &Shape, color: eframe::egui::Color32) -> usize {
+fn count_waveform_segments(shape: &Shape, color: egui::Color32) -> usize {
     // Разбираем фигуру и вложенные списки, которыми egui группирует painter output.
     match shape {
         // Peaks рисуются тонкими акцентными line segments.

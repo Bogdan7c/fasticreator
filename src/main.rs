@@ -42,7 +42,7 @@ mod widgets;
 // Импортируем опции нативного окна eframe.
 use eframe::NativeOptions;
 // Импортируем вектор размера окна.
-use eframe::egui::Vec2;
+use egui::Vec2;
 // Импортируем конфиг по умолчанию.
 use config::AppConfig;
 // Импортируем структуру приложения.
@@ -112,7 +112,7 @@ fn main() -> eframe::Result<()> {
     // Собираем опции нативного окна.
     let options = NativeOptions {
         // Задаём стартовый размер, совпадающий с предоставленным референсом.
-        viewport: eframe::egui::ViewportBuilder::default()
+        viewport: egui::ViewportBuilder::default()
             // Устанавливаем заголовок окна без чужой марки.
             .with_title(title)
             // Убираем системную рамку, которой нет на целевом макете.

@@ -4,7 +4,7 @@ use super::gesture_tests::{project_with_clip, secs, video_chips, without_step_el
 use super::tests::{pointer_events, run_frame};
 use super::*;
 use crate::model::project::TrackKind;
-use eframe::egui::{Context, Event, Pos2};
+use egui::{Context, Event, Pos2};
 
 // ID клипа остаётся прежним после переезда: последующие кадры движения и отпускание
 // обслуживают тот же жест, а Undo возвращает и дорожку, и время одной записью.

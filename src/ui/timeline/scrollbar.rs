@@ -8,7 +8,7 @@
 //! Полоса нарисована в стиле панели: тёмная дорожка и светлый ползунок. Когда проект виден
 //! целиком, прокручивать нечего и ползунок занимает всю дорожку.
 
-use eframe::egui::{Rangef, Rect, Sense, StrokeKind, Ui};
+use egui::{Rangef, Rect, Sense, StrokeKind, Ui};
 
 use crate::config::AppConfig;
 use crate::model::time::TimeSpan;

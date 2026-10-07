@@ -4,7 +4,7 @@
 //! Поэтому ни контракт, ни модель, ни состояние интерфейса не держат `egui::TextureId`.
 
 // Импортируем типы egui, которыми владеет адаптер.
-use eframe::egui::{ColorImage, Context, TextureHandle, TextureOptions};
+use egui::{ColorImage, Context, TextureHandle, TextureOptions};
 
 // Импортируем версию документа, пиксели и честное происхождение кадра медиасервиса.
 use crate::media::{DocumentStamp, FrameImage, FrameOrigin};

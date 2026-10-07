@@ -5,7 +5,7 @@ use super::EditorApp;
 use crate::config::AppConfig;
 use crate::model::fixtures::{Fixture, FixtureId};
 use crate::workspace::{UiScale, Workspace, WorkspaceStore};
-use eframe::egui::{Event, PointerButton, Pos2, Vec2};
+use egui::{Event, PointerButton, Pos2, Vec2};
 use egui_kittest::{Harness, SnapshotOptions, kittest::Queryable};
 use std::path::{Path, PathBuf};
 
@@ -38,8 +38,8 @@ fn harness(fixture: FixtureId, size: Vec2, scale: UiScale) -> Harness<'static, E
         // Это системная плотность. UI zoom задаётся workspace config, как в настоящем окне.
         .with_pixels_per_point(1.0)
         .with_step_dt(1.0 / 60.0)
-        // eframe route не добавляет 8-point outer margin обычного build_ui_state.
-        .build_eframe(move |_cc| app);
+        // Общий root восстанавливает viewport bounds поверх 8-point margin harness.
+        .build_ui_state(|ui, app| app.compose(ui), app);
     settle(&mut harness);
     harness
 }
@@ -305,7 +305,7 @@ fn empty_primary_import_reaches_document_and_rendered_thumbnail() {
         labels.iter().any(|label| label == "visual-import.mp4"),
         "import must become a painted card"
     );
-    assert!(ui.output().shapes.iter().any(|shape| matches!(&shape.shape, eframe::egui::Shape::Mesh(mesh) if mesh.texture_id != eframe::egui::TextureId::default())), "import must reach thumbnail presentation");
+    assert!(ui.output().shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default())), "import must reach thumbnail presentation");
 }
 
 #[test]

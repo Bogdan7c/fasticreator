@@ -5,7 +5,7 @@
 //! а надписи приходят из `notices`: панель не сочиняет текст по месту.
 
 // Импортируем геометрию окна и модальный слой egui.
-use eframe::egui::{
+use egui::{
     Align2, Color32, CornerRadius, FontId, Frame, Id, Margin, Modal, Response, Sense, Stroke, Ui,
     Vec2, pos2,
 };
@@ -69,28 +69,25 @@ pub fn show(
             // Отступ перед кнопками.
             ui.add_space(14.0);
             // Кнопки стоят справа: главное действие ближе к правому краю.
-            ui.with_layout(
-                eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
-                |row| {
-                    // Расстояние между кнопками.
-                    row.spacing_mut().item_spacing.x = 8.0;
-                    // Сохранение: главное действие подтверждения.
-                    if dialog_button(row, notices::UNSAVED_SAVE, true, config).clicked() {
-                        // Запоминаем ответ.
-                        answer = Some(UnsavedAnswer::Save);
-                    }
-                    // Отказ от действия.
-                    if dialog_button(row, notices::UNSAVED_CANCEL, false, config).clicked() {
-                        // Запоминаем ответ.
-                        answer = Some(UnsavedAnswer::Cancel);
-                    }
-                    // Потеря правок: действие выполняется без записи.
-                    if dialog_button(row, notices::UNSAVED_DISCARD, false, config).clicked() {
-                        // Запоминаем ответ.
-                        answer = Some(UnsavedAnswer::Discard);
-                    }
-                },
-            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |row| {
+                // Расстояние между кнопками.
+                row.spacing_mut().item_spacing.x = 8.0;
+                // Сохранение: главное действие подтверждения.
+                if dialog_button(row, notices::UNSAVED_SAVE, true, config).clicked() {
+                    // Запоминаем ответ.
+                    answer = Some(UnsavedAnswer::Save);
+                }
+                // Отказ от действия.
+                if dialog_button(row, notices::UNSAVED_CANCEL, false, config).clicked() {
+                    // Запоминаем ответ.
+                    answer = Some(UnsavedAnswer::Cancel);
+                }
+                // Потеря правок: действие выполняется без записи.
+                if dialog_button(row, notices::UNSAVED_DISCARD, false, config).clicked() {
+                    // Запоминаем ответ.
+                    answer = Some(UnsavedAnswer::Discard);
+                }
+            });
         });
     // Верхний modal сам потребляет Escape; он означает тот же безопасный отказ, что Cancel.
     if modal.should_close() && answer.is_none() {
@@ -101,9 +98,9 @@ pub fn show(
 }
 
 // Собираем заголовок вопроса в виде текста нужного размера.
-fn egui_title_text(title: &str) -> eframe::egui::RichText {
+fn egui_title_text(title: &str) -> egui::RichText {
     // Заголовок чуть крупнее обычной подписи.
-    eframe::egui::RichText::new(title).size(14.0)
+    egui::RichText::new(title).size(14.0)
 }
 
 // Собираем рамку модального окна.
@@ -205,7 +202,7 @@ mod tests {
     // Импортируем всё из родительского модуля.
     use super::*;
     // Импортируем контекст egui: кадр рисуется без окна.
-    use eframe::egui::{Context, Pos2, RawInput, Rect, Shape};
+    use egui::{Context, Pos2, RawInput, Rect, Shape};
 
     // Собираем все подписи кадра: тест проверяет, что вопрос и кнопки нарисованы.
     fn collect_texts(

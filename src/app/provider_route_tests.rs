@@ -30,7 +30,7 @@ use crate::model::settings::FrameSize;
 // Импортируем точную длительность source.
 use crate::model::time::Time;
 // Импортируем egui context, в котором приложение проходит обычный compose path.
-use eframe::egui::Context;
+use egui::Context;
 // Импортируем shared ownership: test читает request после передачи provider-у.
 use std::cell::RefCell;
 // Импортируем счётчик ссылок: service владеет provider-ом, а test — журналом request-ов.

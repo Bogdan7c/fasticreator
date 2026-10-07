@@ -34,12 +34,12 @@ use crate::model::time::{Time, TimeRange};
 use crate::app::picker::FilePicker;
 use crate::app::save_flow::SaveFlow;
 use crate::project_file::AtomicProjectWriter;
-use eframe::egui::{Context, Event, Pos2, Rect, Vec2};
+use egui::{Context, Event, Pos2, Rect, Vec2};
 // Импортируем владельца документа для сборки документов теста.
 use crate::model::project::Project;
 
 // Фалика цвета фона карточки: по ней карточка находится среди фигур кадра.
-const CARD_FILL: eframe::egui::Color32 = eframe::egui::Color32::from_rgb(10, 12, 14);
+const CARD_FILL: egui::Color32 = egui::Color32::from_rgb(10, 12, 14);
 // Сколько кадров даётся разбору файла: задержка мока плюс запас.
 const PROBE_FRAMES: usize = 6;
 // Сколько файлов ставится в очередь в проверке длинного списка.
@@ -80,7 +80,7 @@ struct DroppedTestFile {
 }
 
 // Реализация брошенного файла для headless-кадра.
-impl eframe::egui::DroppedFile for DroppedTestFile {
+impl egui::DroppedFile for DroppedTestFile {
     // Отдаём путь файла: оконная интеграция сообщает абсолютный путь.
     fn path(&self) -> &std::path::Path {
         // Путь принадлежит тесту.
@@ -184,7 +184,7 @@ fn time_of(seconds: f64) -> Time {
 }
 
 // Ищем кнопку ввоза файлов: её подпись совпадает с подписью подраздела, поэтому берём правую.
-fn import_button(shapes: &[eframe::egui::epaint::ClippedShape]) -> Pos2 {
+fn import_button(shapes: &[egui::epaint::ClippedShape]) -> Pos2 {
     // Собираем все подписи «Import» кадра.
     let mut centers = text_centers(shapes, notices_label());
     // Кнопка стоит в строке действий содержимого, то есть правее подраздела левой колонки.

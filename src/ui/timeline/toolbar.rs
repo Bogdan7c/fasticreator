@@ -4,7 +4,7 @@
 //! Масштаб меняет владелец состояния таймлайна ([`TimelineState`]) — тулбар передаёт ему
 //! точку якоря, посчитанную по видимому окну времени.
 
-use eframe::egui::{Rect, Response, Sense, Ui, Vec2, WidgetInfo, WidgetType};
+use egui::{Rect, Response, Sense, Ui, Vec2, WidgetInfo, WidgetType};
 
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
@@ -601,7 +601,7 @@ pub fn toolbar_button(
         response.rect,
         4.0,
         focus_stroke(&config.theme, state, 1.5),
-        eframe::egui::StrokeKind::Inside,
+        egui::StrokeKind::Inside,
     );
     let square = Rect::from_center_size(response.rect.center(), Vec2::new(15.0, 15.0));
     draw_timeline_icon(&painter, square, kind, style.text(state));
@@ -640,7 +640,7 @@ pub fn report_control_accessibility(response: &Response, availability: Availabil
 mod tests {
     use super::*;
     use crate::model::fixtures::{Fixture, FixtureId};
-    use eframe::egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect};
+    use egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect};
 
     // Кнопка отмены стоит второй: сразу после выбора курсора.
     const UNDO_BUTTON_INDEX: usize = 1;
@@ -724,8 +724,7 @@ mod tests {
             let mut output = context.run_ui(input, |ui| {
                 // Тулбар занимает верх кадра теста.
                 let mut toolbar = ui.new_child(
-                    eframe::egui::UiBuilder::new()
-                        .max_rect(Rect::from_min_size(Pos2::ZERO, FRAME_SIZE)),
+                    egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::ZERO, FRAME_SIZE)),
                 );
                 // Тулбар занимает полосу своей высоты: кнопки выровнены по её центру.
                 let size = Vec2::new(FRAME_SIZE.x, config.layout.timeline_toolbar_height);

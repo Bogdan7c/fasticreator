@@ -9,7 +9,7 @@ mod sections;
 mod creative;
 mod selection_view;
 
-use eframe::egui::Ui;
+use egui::Ui;
 
 use crate::config::AppConfig;
 use crate::editor::EditorAction;

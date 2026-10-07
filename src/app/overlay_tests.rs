@@ -15,7 +15,7 @@ use crate::editor::{EditorAction, EditorCommand};
 use crate::model::keyframe::KeyframeParameter;
 use crate::model::time::Time;
 use crate::state::canvas::CanvasMode;
-use eframe::egui::{Color32, Context, Event, Key, Pos2, Rect, Shape, Vec2};
+use egui::{Color32, Context, Event, Key, Pos2, Rect, Shape, Vec2};
 
 // Собираем приложение с одним выбранным активным видеоклипом fixture.
 fn selected_preview_app() -> (EditorApp, crate::model::ids::ClipId) {
@@ -26,7 +26,7 @@ fn selected_preview_app() -> (EditorApp, crate::model::ids::ClipId) {
 }
 
 // Ищем реальные белые квадратные scale handles в центральной preview-area.
-fn scale_handles(output: &eframe::egui::FullOutput, app: &EditorApp) -> Vec<Rect> {
+fn scale_handles(output: &egui::FullOutput, app: &EditorApp) -> Vec<Rect> {
     let mut handles = Vec::new();
     for clipped in &output.shapes {
         collect_scale_handles(&clipped.shape, &app.config, &mut handles);
@@ -60,7 +60,7 @@ fn collect_scale_handles(shape: &Shape, _config: &AppConfig, out: &mut Vec<Rect>
 }
 
 // Ищем единственную orange rotation handle transform-mode.
-fn rotation_handle(output: &eframe::egui::FullOutput, app: &EditorApp) -> Pos2 {
+fn rotation_handle(output: &egui::FullOutput, app: &EditorApp) -> Pos2 {
     let mut handles = Vec::new();
     for clipped in &output.shapes {
         collect_orange_circles(&clipped.shape, &app.config, &mut handles);
@@ -342,7 +342,7 @@ fn canvas_escape_restores_the_start_style_without_history() {
             physical_key: None,
             pressed: true,
             repeat: false,
-            modifiers: eframe::egui::Modifiers::default(),
+            modifiers: egui::Modifiers::default(),
         }],
         0.15,
     );

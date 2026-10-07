@@ -1,6 +1,6 @@
 //! Сквозная приёмка export: действие шапки → modal → app owner → media events → task state.
 
-use eframe::egui::Context;
+use egui::Context;
 
 use crate::config::AppConfig;
 use crate::export::{

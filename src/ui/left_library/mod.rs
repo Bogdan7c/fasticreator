@@ -12,7 +12,7 @@
 //! Тексты для пользователя живут в `ui::notices`.
 
 // Импортируем геометрию и прокрутку содержимого панели.
-use eframe::egui::{Align, Layout, Popup, ScrollArea, Sense, Ui, Vec2, WidgetInfo, WidgetType};
+use egui::{Align, Layout, Popup, ScrollArea, Sense, Ui, Vec2, WidgetInfo, WidgetType};
 
 // Импортируем конфиг темы и размеров.
 use crate::config::AppConfig;
@@ -21,7 +21,7 @@ use crate::media::FrameOrigin;
 // Импортируем waveform payload для read-only visual DTO.
 use crate::media::payload::Waveform;
 // Импортируем frame texture handle: панель рисует заимствованный ресурс, не владея им.
-use eframe::egui::TextureHandle;
+use egui::TextureHandle;
 // Импортируем библиотеку: вкладки, запрос показа и адреса карточек.
 use crate::library::{
     CardFilter, CardSort, CardView, LibrarySection, LibraryTab, collect_cards, resolve_card,
@@ -396,7 +396,7 @@ fn labelled_icon_button(
     label: &str,
     // Конфиг темы.
     config: &AppConfig,
-) -> eframe::egui::Response {
+) -> egui::Response {
     // Ширина кнопки складывается из значка и подписи.
     let width = 22.0 + label.len() as f32 * 6.2;
     // Место занимает слой контролов: кнопка всегда доступна.
@@ -415,8 +415,8 @@ fn labelled_icon_button(
     // Значок слева.
     draw_icon(
         &painter,
-        eframe::egui::Rect::from_min_size(
-            eframe::egui::Pos2::new(response.rect.left(), response.rect.center().y - 6.0),
+        egui::Rect::from_min_size(
+            egui::Pos2::new(response.rect.left(), response.rect.center().y - 6.0),
             Vec2::splat(12.0),
         ),
         kind,
@@ -425,13 +425,13 @@ fn labelled_icon_button(
     // Подпись справа от значка.
     painter.text(
         // Точка начала текста внутри кнопки.
-        eframe::egui::Pos2::new(response.rect.left() + 16.0, response.rect.center().y),
+        egui::Pos2::new(response.rect.left() + 16.0, response.rect.center().y),
         // Текст идёт влево от точки.
-        eframe::egui::Align2::LEFT_CENTER,
+        egui::Align2::LEFT_CENTER,
         // Подпись кнопки.
         label,
         // Размер текста строки действий.
-        eframe::egui::FontId::proportional(11.0),
+        egui::FontId::proportional(11.0),
         // Цвет подписи: приглушённый, как у настроек списка.
         style.text(state),
     );
@@ -667,8 +667,8 @@ fn tab_button(
     // Цвет подписи и значка выбирает семейство вкладки.
     let color = ControlStyle::tab_text(&config.theme).text(state);
     // Значок вкладки стоит над подписью.
-    let square = eframe::egui::Rect::from_center_size(
-        eframe::egui::Pos2::new(rect.center().x, rect.top() + 16.0),
+    let square = egui::Rect::from_center_size(
+        egui::Pos2::new(rect.center().x, rect.top() + 16.0),
         Vec2::new(18.0, 18.0),
     );
     // Выбранная вкладка рисуется залитым значком, остальные — контурным.
@@ -686,10 +686,10 @@ fn tab_button(
     );
     // Подпись вкладки.
     painter.text(
-        eframe::egui::Pos2::new(rect.center().x, rect.top() + 30.0),
-        eframe::egui::Align2::CENTER_TOP,
+        egui::Pos2::new(rect.center().x, rect.top() + 30.0),
+        egui::Align2::CENTER_TOP,
         tab.label(),
-        eframe::egui::FontId::proportional(10.0),
+        egui::FontId::proportional(10.0),
         color,
     );
     // Кольцо клавиатурного фокуса: видно, на какую вкладку уйдёт ввод.
@@ -733,10 +733,10 @@ fn section_button(
     painter.rect_filled(rect.shrink(2.0), 4.0, style.fill(state));
     // Подпись подраздела с отступом от левого края.
     painter.text(
-        eframe::egui::Pos2::new(rect.left() + 10.0, rect.center().y),
-        eframe::egui::Align2::LEFT_CENTER,
+        egui::Pos2::new(rect.left() + 10.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
         section.label(),
-        eframe::egui::FontId::proportional(12.0),
+        egui::FontId::proportional(12.0),
         style.text(state),
     );
     // Кольцо клавиатурного фокуса обводит строку подраздела.

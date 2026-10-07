@@ -13,7 +13,7 @@
 //! Линейка не меняет документ и не хранит плейхед: она отправляет намерения.
 
 // Импортируем прямоугольник, живописец, отклик и текст: линейка только рисует и слушает ввод.
-use eframe::egui::{Align2, FontId, Painter, Pos2, Rect, Sense, Stroke, Ui};
+use egui::{Align2, FontId, Painter, Pos2, Rect, Sense, Stroke, Ui};
 
 // Импортируем конфиг: цвета делений и маркеров берутся из него.
 use crate::config::AppConfig;
@@ -225,7 +225,7 @@ pub fn show(
 // состояние, конфиг), и по списку параметров уже не видно, что чему принадлежит.
 struct MarkersInput<'a> {
     // Отклик полосы линейки: место курсора и события ввода.
-    response: &'a eframe::egui::Response,
+    response: &'a egui::Response,
     // Живописец полосы: на нём рисуется направляющая линия прилипания.
     painter: &'a Painter,
     // Области кадра: перевод координаты в точное время документа.
@@ -374,7 +374,7 @@ fn handle_markers(
 //
 // Цвета берутся из темы, а не из литералов: притягивание к плейхеду должно быть отличимо
 // от притягивания к границам клипов, но в той же палитре, что и остальное окно.
-fn snap_guide_color(guide: SnapGuide, config: &AppConfig) -> eframe::egui::Color32 {
+fn snap_guide_color(guide: SnapGuide, config: &AppConfig) -> egui::Color32 {
     // Разбираем вид цели прилипания.
     match guide.kind {
         // Плейхед подсвечивается акцентным цветом окна.
@@ -525,7 +525,7 @@ fn draw_markers(
         // Головка маркера рисуется у верхней кромки: за неё удобно браться мышью.
         let head = Rect::from_center_size(
             Pos2::new(x, area.top() + MARKER_HEAD_HEIGHT_PX / 2.0),
-            eframe::egui::Vec2::new(MARKER_HEAD_WIDTH_PX, MARKER_HEAD_HEIGHT_PX),
+            egui::Vec2::new(MARKER_HEAD_WIDTH_PX, MARKER_HEAD_HEIGHT_PX),
         );
         // Головка заливается тем же цветом, что и линия.
         painter.rect_filled(head, 1.0, color);
@@ -572,7 +572,7 @@ mod tests {
         // Окно времени: 100 пикселей на секунду, начало проекта с нуля.
         let view = TimelineView::new(Time::ZERO, 100.0);
         // Полоса времени начинается на сотой точке экрана.
-        let area = Rect::from_min_size(Pos2::new(100.0, 0.0), eframe::egui::Vec2::new(600.0, 22.0));
+        let area = Rect::from_min_size(Pos2::new(100.0, 0.0), egui::Vec2::new(600.0, 22.0));
         // Маркер стоит на 600 точке: 100 + 5 секунд по 100 точек.
         let line_x = 600.0;
         // Курсор рядом с линией попадает по маркеру.

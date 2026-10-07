@@ -72,8 +72,8 @@ fn loading_a_legacy_file_then_saving_writes_the_current_format() {
     assert_eq!(workspace.settings().library_width, None);
     assert_eq!(workspace.settings().scale, UiScale::Percent125);
     // Пользователь двигает таймлайн: с этого момента размер явный и попадает в файл.
-    let ctx = eframe::egui::Context::default();
-    let plan = workspace.plan(eframe::egui::Vec2::new(1360.0, 780.0), &layout);
+    let ctx = egui::Context::default();
+    let plan = workspace.plan(egui::Vec2::new(1360.0, 780.0), &layout);
     workspace.observe_size(PanelId::Timeline, plan.sizes.timeline + 40.0, &plan, &ctx);
     workspace.flush();
     // Файл переписан в текущем формате: версия 2, без размеров, которых пользователь не задавал.

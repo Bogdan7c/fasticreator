@@ -115,9 +115,9 @@ impl PanelId {
 
     // Номер панели в egui: он же ключ её состояния и её тянущейся кромки.
     // Один источник номера: сброс компоновки и построение панели пользуются им же.
-    pub fn panel_id(self) -> eframe::egui::Id {
+    pub fn panel_id(self) -> egui::Id {
         // Номера совпадают с теми, что стояли у панелей раньше: состояние окна не теряется.
-        eframe::egui::Id::new(match self {
+        egui::Id::new(match self {
             Self::Library => "library",
             Self::Inspector => "inspector",
             Self::Timeline => "timeline",

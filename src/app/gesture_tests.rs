@@ -19,7 +19,7 @@ use crate::model::media::MediaKind;
 use crate::model::project::{ClipSpec, Project, Speed, TrackKind};
 use crate::model::settings::ProjectSettings;
 use crate::model::time::{Time, TimeRange};
-use eframe::egui::{Context, Event, Key, Modifiers, Pos2};
+use egui::{Context, Event, Key, Modifiers, Pos2};
 
 // Выключаем режимы шага 11: без прилипания и магнита жест ведёт себя ровно как на шаге 10.
 //
@@ -196,7 +196,7 @@ pub(super) fn video_chips(
     context: &Context,
     // Приложение под тестом.
     app: &mut EditorApp,
-) -> Vec<eframe::egui::Rect> {
+) -> Vec<egui::Rect> {
     // Первый кадр раскладывает панели: по его фигурам считаются точки жестов.
     let shapes = run_frame_output(context, app, raw_input(Vec::new(), 0.0)).shapes;
     // Возвращаем плашки видеоклипов в порядке времени.

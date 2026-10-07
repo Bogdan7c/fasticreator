@@ -8,7 +8,7 @@
 //! а не часть модели приложения.
 
 // Импортируем область, поле ввода и прямоугольник: поле рисуется у линии маркера.
-use eframe::egui::{Area, Key, Order, TextEdit, Ui, Vec2};
+use egui::{Area, Key, Order, TextEdit, Ui, Vec2};
 
 // Импортируем конфиг: размеры и цвета поля берутся из него.
 use crate::config::AppConfig;
@@ -80,7 +80,7 @@ pub fn show(
     // Горизонтальная координата линии маркера в экранных точках.
     let marker_x = ruler_clips.min.x + view.x_for_time(marker.at());
     // Место поля: над линейкой, остриём у линии маркера.
-    let anchor = eframe::egui::Pos2::new(
+    let anchor = egui::Pos2::new(
         marker_x,
         ruler_clips.top() - EDITOR_HEIGHT_PX - EDITOR_OFFSET_PX,
     );

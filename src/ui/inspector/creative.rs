@@ -4,7 +4,7 @@
 //! модель и не должны превратить `sections.rs` в ещё один центральный owner. Все controls
 //! формируют `EditorCommand`; synthetic preview означает UI-маркировку, не compositor.
 
-use eframe::egui::Ui;
+use egui::Ui;
 
 use crate::config::AppConfig;
 use crate::editor::EditorCommand;

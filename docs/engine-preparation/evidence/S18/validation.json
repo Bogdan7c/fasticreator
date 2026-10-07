@@ -1,0 +1,47 @@
+{
+  "stage": "S18",
+  "date": "2026-10-07",
+  "scope": "Direct egui dependency, shared compose root, shell-independent raster harness; legacy eframe retained",
+  "validation": [
+    {
+      "command": "cargo +1.99.0 test -p fasticut --all-targets --locked",
+      "environment": "native outside restricted sandbox",
+      "result": "pass",
+      "passed": 785,
+      "failed": 0,
+      "ignored": 2,
+      "log": "native-tests.log"
+    },
+    {
+      "command": "cargo +1.99.0 test -p fasticut root_tests --locked",
+      "result": "pass",
+      "passed": 2,
+      "log": "root-tests.log"
+    },
+    {
+      "command": "cargo +1.99.0 check --workspace --all-targets --locked",
+      "result": "pass",
+      "log": "check.log"
+    },
+    {
+      "command": "cargo +1.99.0 build -p fasticut --locked",
+      "result": "pass",
+      "log": "build.log"
+    },
+    {
+      "command": "cargo +1.99.0 fmt --all --check",
+      "result": "pass"
+    },
+    {
+      "command": "git diff --check",
+      "result": "pass"
+    }
+  ],
+  "raster": "All existing comparisons passed in native environment; no goldens or tolerance changes",
+  "limitations": [
+    "Native input/new shell smoke belongs later stages",
+    "No actual GPU playback/decoder/zero-copy acceptance",
+    "Existing AtomicU64 fetch_update deprecation warning unchanged"
+  ],
+  "baseline_head": "32e74a7112bd59f34305d058eb2e4d6e689abc78"
+}

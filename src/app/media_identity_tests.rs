@@ -6,7 +6,7 @@ use crate::model::media::{MediaKind, MediaStreams};
 use crate::model::project::Project;
 use crate::model::settings::ProjectSettings;
 use crate::model::time::Time;
-use eframe::egui::Context;
+use egui::Context;
 use std::time::SystemTime;
 
 fn content_of(app: &EditorApp, media: MediaId) -> MediaContentKey {
@@ -21,7 +21,7 @@ fn adding_a_source_after_undo_does_not_reuse_another_files_thumbnail() {
         Project::new(ProjectSettings::default()),
     );
     let context = Context::default();
-    let mut previous: Option<(MediaContentKey, eframe::egui::TextureId)> = None;
+    let mut previous: Option<(MediaContentKey, egui::TextureId)> = None;
     for (index, name) in ["first.mp4", "second.mp4"].into_iter().enumerate() {
         let spec = MediaSourceSpec::new(
             name,

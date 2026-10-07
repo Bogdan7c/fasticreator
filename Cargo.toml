@@ -6,8 +6,9 @@ edition = "2024"
 rust-version.workspace = true
 
 [dependencies]
-# Каркас окна + egui: панели, кнопки, слайдеры, холст превью.
+# Временный native host; UI использует прямую согласованную egui boundary.
 eframe = "=0.36.2"
+egui.workspace = true
 # Формат файла проекта: разбор и запись версионированного описания документа.
 serde = { version = "1", features = ["derive"] }
 # Текстовый JSON как формат файла проекта: файл читается глазами, ошибки разбора дают позицию.
@@ -32,7 +33,7 @@ player-core = { path = "crates/player-core" }
 video-backend-api.workspace = true
 anyhow.workspace = true
 # Версия совпадает с pinned egui; golden raster + AccessKit/RawInput interaction.
-egui_kittest = { version = "=0.36.2", features = ["eframe", "wgpu", "snapshot"] }
+egui_kittest = { version = "=0.36.2", features = ["wgpu", "snapshot"] }
 
 # Самостоятельное замыкание движка: все локальные зависимости находятся в Fasticut.
 [workspace]

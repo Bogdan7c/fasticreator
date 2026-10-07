@@ -1,0 +1,9 @@
+# S18 — shared egui compose boundary (2026-10-07)
+
+UI/presentation/workspace/test code imports direct `egui`, root Cargo dependency egui.workspace=true pinned 0.36.2 matching eframe/fasticut-ui/graphics. Remaining eframe usage only main native startup and src/app/legacy_host.rs App implementation. Legacy host retained until S19–S20; egui_kittest eframe feature removed.
+
+EditorApp::compose(&mut egui::Ui) is pub(crate), called inside Context::run_ui by native/headless/build_ui_state. src/app/root.rs builds Ui with viewport_rect max/clip, background layer and stable (viewport_id,"fasticut_editor_root") ID, bypassing kittest fixed outer_margin8. Do not reuse egui __top_ui ID: outer root is still registered/alive. compose_content stays private single behavior implementation. Icon-sheet harness retains own previous build_ui geometry.
+
+Host owns RawInput and handling complete FullOutput: platform clipboard/cursor/IME, viewport commands CancelClose/Close etc, repaint deadlines, textures_delta and shapes. Compose emits effects; SaveFlow owns close approval, ProjectClock owns playback. Headless callers observe effects and clear intentionally unapplied texture deltas. No second renderer/clock, no new OS input adapter in S18.
+
+src/app/root_tests.rs: full viewport bounds/clip including nonzero origin; real editor empty/demo/mixed-media×2sizes×3UIzoom vs legacy direct root PanelState bounds, drawn labels/document/scale non-interference. Old comparison RawInput adjusts logical viewport for zoom. Existing input/save/close/transport/import regressions and native raster suite pass unchanged goldens. Native package785pass0fail2ignored; workspace check/package build/fmt/diff/Serena diagnostics pass. Evidence docs/engine-preparation/evidence/S18/validation.json, handoff user/prep/sessions/S18.md. New shell/native input smoke/actual GPU playback belongs later stages. See `mem:engine-preparation`, `mem:workspace-layout`, `mem:playback-ui`.

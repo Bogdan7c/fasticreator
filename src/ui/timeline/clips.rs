@@ -10,11 +10,9 @@
 //! документ и не решает, что попадёт в историю правок.
 
 // Импортируем прямоугольник, границы, живописец и отклик: плашка рисуется по готовому месту.
-use eframe::egui::{
-    Color32, Painter, PointerButton, Pos2, Rangef, Rect, Response, Sense, Stroke, Ui,
-};
+use egui::{Color32, Painter, PointerButton, Pos2, Rangef, Rect, Response, Sense, Stroke, Ui};
 // Импортируем вид курсора: за край плашки тянут обрезку, за тело — перемещение.
-use eframe::egui::CursorIcon;
+use egui::CursorIcon;
 
 // Импортируем конфиг: высоты дорожек, цвета и подписи берутся из него.
 use crate::config::AppConfig;
@@ -160,7 +158,7 @@ pub fn show_clips(
             Rect::from_x_y_ranges(hit, Rangef::new(top, bottom)),
             // Клип может сменить дорожку в середине жеста. ID не зависит от row_ui,
             // иначе egui потеряет dragged/drag_stopped после первой команды переезда.
-            eframe::egui::Id::new(("timeline_clip", clip.id())),
+            egui::Id::new(("timeline_clip", clip.id())),
             // Клик и перетаскивание сразу: порог отличает перетаскивание от клика по движению.
             Sense::click_and_drag(),
         );
@@ -417,7 +415,7 @@ pub fn draw_marquee(
         rect,
         0.0,
         Stroke::new(MARQUEE_STROKE_WIDTH, config.theme.accent_teal),
-        eframe::egui::StrokeKind::Inside,
+        egui::StrokeKind::Inside,
     );
 }
 
@@ -630,7 +628,7 @@ fn draw_ghost(
     config: &AppConfig,
 ) {
     // Тень сдвинута от плашки: видно, что это предпросмотр, а не сам клип.
-    let shadow = rect.translate(eframe::egui::vec2(0.0, DRAG_SHADOW_OFFSET_PX));
+    let shadow = rect.translate(egui::vec2(0.0, DRAG_SHADOW_OFFSET_PX));
     // Заливка полупрозрачная: под тенью видно, что стоит на этом месте сейчас.
     painter.rect_filled(shadow, 6.0, fill.gamma_multiply(DRAG_SHADOW_ALPHA));
     // Обводка тени называет конфликт: красная у занятого места, светлая у свободного.
@@ -645,7 +643,7 @@ fn draw_ghost(
         shadow,
         6.0,
         Stroke::new(1.5, color),
-        eframe::egui::StrokeKind::Inside,
+        egui::StrokeKind::Inside,
     );
 }
 

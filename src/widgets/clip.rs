@@ -6,21 +6,21 @@
 //! до декоративной минимальной ширины — из-за этого клипы расходились с линейкой.
 
 // Импортируем живописец: плашка рисуется в области дорожки, а не в своём элементе раскладки.
-use eframe::egui::Painter;
+use egui::Painter;
 // Импортируем прямоугольник: размер плашки приходит снаружи.
-use eframe::egui::Rect;
+use egui::Rect;
 // Импортируем точку для фигур кадров.
-use eframe::egui::Pos2;
+use egui::Pos2;
 // Импортируем вектор размера кадра плёнки.
-use eframe::egui::Vec2;
+use egui::Vec2;
 // Импортируем цвет заливок.
-use eframe::egui::Color32;
+use egui::Color32;
 // Импортируем обводку рамки выделения.
-use eframe::egui::Stroke;
+use egui::Stroke;
 // Импортируем якорь текста названия.
-use eframe::egui::Align2;
+use egui::Align2;
 // Импортируем шрифт названия.
-use eframe::egui::FontId;
+use egui::FontId;
 // Импортируем конфиг для бирюзовой рамки.
 use crate::config::AppConfig;
 // Импортируем тип клипа, тип дорожки и состояние признаков контрола.
@@ -208,7 +208,7 @@ pub fn clip_chip(
         // Рамка 2 пикселя цветом выбора.
         selection_stroke(&params.config.theme, state, 2.0),
         // Линия строго по краю.
-        eframe::egui::StrokeKind::Inside,
+        egui::StrokeKind::Inside,
     );
     // Кольцо клавиатурного фокуса обводит плашку целиком.
     draw_focus_ring_in(painter.clone(), rect.shrink(1.0), 6.0, state, params.config);
@@ -217,7 +217,7 @@ pub fn clip_chip(
 // Описываем плашку для программы чтения с экрана: имя клипа и его выбранность.
 pub fn announce_clip_chip(
     // Отклик плашки: он несёт признак выбранности и право на подсказку.
-    response: &eframe::egui::Response,
+    response: &egui::Response,
     // Данные клипа для подписи и подсказки.
     clip: &Clip,
     // Отметка выбора клипа.
@@ -225,8 +225,8 @@ pub fn announce_clip_chip(
 ) {
     // Имя клипа и его выбранность нужны программе чтения с экрана.
     response.widget_info(|| {
-        eframe::egui::WidgetInfo::selected(
-            eframe::egui::WidgetType::Button,
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Button,
             true,
             selection.is_selected(),
             clip.name(),
@@ -245,7 +245,7 @@ pub fn announce_clip_chip(
 // Признаки плашки: мышь и фокус приходят от отклика, выделение — от модели.
 pub fn clip_chip_state(
     // Отклик плашки из области дорожки.
-    response: &eframe::egui::Response,
+    response: &egui::Response,
     // Отметка выбора клипа.
     selection: Selection,
 ) -> ControlState {

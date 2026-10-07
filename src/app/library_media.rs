@@ -25,7 +25,7 @@ use std::collections::{HashMap, HashSet};
 use crate::model::ids::MediaId;
 
 // Импортируем типы egui: текстуры принадлежат presentation, а не карточкам.
-use eframe::egui::{ColorImage, Context, TextureHandle, TextureOptions};
+use egui::{ColorImage, Context, TextureHandle, TextureOptions};
 
 // Импортируем происхождение, пиксели и request идентификатор медиасервиса.
 use crate::media::{FrameImage, FrameOrigin, RequestId};
@@ -780,7 +780,7 @@ mod tests {
     // Импортируем cache, source snapshot builder и pure helper из родительского модуля.
     use super::{LibraryMediaPresentation, resolved_media_source, thumbnail_request_size};
     // Импортируем egui context для terminal frame mismatch без настоящего окна.
-    use eframe::egui::Context;
+    use egui::Context;
     // Импортируем frame payload, типизированный путь и request id для media boundary tests.
     use crate::media::{FrameImage, FrameOrigin, MediaPath, RequestId};
     // Импортируем waveform payload для проверки неверного source.

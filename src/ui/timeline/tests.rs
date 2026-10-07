@@ -17,7 +17,7 @@ use crate::state::timeline::TimelineTool;
 use crate::timeline::layout::TimelineLayout;
 use crate::timeline::view::TimelineZoom;
 use crate::widgets::control::Availability;
-use eframe::egui::{
+use egui::{
     Context, Event, Modifiers, MouseWheelUnit, Pos2, RawInput, Rect, Shape, TouchPhase, Vec2,
 };
 
@@ -157,9 +157,8 @@ fn paint_in(
         // Рисуем кадр панели тем же путём, что и настоящее окно.
         let mut output = context.run_ui(input, |ui| {
             // Панель занимает весь кадр теста.
-            let mut panel_ui = ui.new_child(
-                eframe::egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::ZERO, panel)),
-            );
+            let mut panel_ui = ui
+                .new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::ZERO, panel)));
             // Доступность истории полная: тест проверяет геометрию, а не кнопки.
             let actions = show(
                 &mut panel_ui,
@@ -1111,9 +1110,9 @@ fn measure_frames(
 //
 // Кадры плёнки и силуэты внутри плашек рисуются фиксированными цветами виджета клипа,
 // поэтому их число — честное измерение того, сколько миниатюр панель действительно создала.
-fn count_filled(shapes: &[Shape], fill: eframe::egui::Color32) -> usize {
+fn count_filled(shapes: &[Shape], fill: egui::Color32) -> usize {
     // Обходим фигуры кадра и вложенные списки.
-    fn walk(shape: &Shape, fill: eframe::egui::Color32, out: &mut usize) {
+    fn walk(shape: &Shape, fill: egui::Color32, out: &mut usize) {
         match shape {
             // Прямоугольник или круг заданной заливки считается одним нарисованным элементом.
             Shape::Rect(rect) if rect.fill == fill => *out += 1,
@@ -1138,7 +1137,7 @@ fn count_filled(shapes: &[Shape], fill: eframe::egui::Color32) -> usize {
 }
 
 // Цвет подложки кадра плёнки внутри плашки видеоклипа.
-const FILM_FRAME_COLOR: eframe::egui::Color32 = eframe::egui::Color32::from_rgb(12, 14, 16);
+const FILM_FRAME_COLOR: egui::Color32 = egui::Color32::from_rgb(12, 14, 16);
 
 // Проверяем главное обещание шага 20: стоимость кадра следует за видимой частью,
 // а не за размером документа.

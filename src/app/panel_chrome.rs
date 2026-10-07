@@ -7,7 +7,7 @@
 //! внутри зазора, а не на поверхности панели.
 
 // Импортируем прямоугольник, отступ, цвет и интерфейс egui.
-use eframe::egui::{Color32, Margin, Rect, Ui};
+use egui::{Color32, Margin, Rect, Ui};
 
 // Импортируем токены оправы: числа эталона живут в конфиге, а не здесь.
 use crate::config::PanelChrome;
@@ -60,8 +60,8 @@ impl PanelMargins {
 /// относятся только к поверхности внутри них.
 pub fn surface_rect(outer: Rect, margin: Margin) -> Rect {
     Rect::from_min_max(
-        outer.min + eframe::egui::vec2(f32::from(margin.left), f32::from(margin.top)),
-        outer.max - eframe::egui::vec2(f32::from(margin.right), f32::from(margin.bottom)),
+        outer.min + egui::vec2(f32::from(margin.left), f32::from(margin.top)),
+        outer.max - egui::vec2(f32::from(margin.right), f32::from(margin.bottom)),
     )
 }
 
@@ -95,7 +95,7 @@ fn margin_units(points: f32) -> i8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eframe::egui::{pos2, vec2};
+    use egui::{pos2, vec2};
 
     /// Отступы повторяют измеренные зазоры эталона и не выдают лишних.
     #[test]

@@ -6,7 +6,7 @@
 //! уходит программе чтения с экрана через `Response::widget_info`. Поэтому фокус виден, а
 //! недоступный контрол молчит для мыши и клавиатуры без отдельных проверок в каждой панели.
 
-use eframe::egui::{
+use egui::{
     Align2, Color32, FontId, Frame, Margin, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
     Vec2, WidgetInfo, WidgetType,
 };
@@ -44,7 +44,7 @@ pub fn draw_focus_ring(
 /// клипы и заголовки дорожек рисуются одной областью, и взять для каждого отдельный `Ui`
 /// значило бы завести лишние дочерние области. Реализация одна на оба пути.
 pub fn draw_focus_ring_in(
-    painter: eframe::egui::Painter,
+    painter: egui::Painter,
     rect: Rect,
     corner_radius: f32,
     state: ControlState,
@@ -415,9 +415,9 @@ pub fn search_field(ui: &mut Ui, text: &mut String, tooltip: &str, config: &AppC
             Pos2::new(rect.left() + 26.0, rect.top() + 3.0),
             Pos2::new(rect.right() - 6.0, rect.bottom() - 3.0),
         );
-        row.scope_builder(eframe::egui::UiBuilder::new().max_rect(field), |inner| {
+        row.scope_builder(egui::UiBuilder::new().max_rect(field), |inner| {
             inner.add(
-                eframe::egui::TextEdit::singleline(text)
+                egui::TextEdit::singleline(text)
                     .frame(Frame::NONE)
                     .hint_text(tooltip)
                     .desired_width(field.width()),
@@ -435,7 +435,7 @@ pub fn logo(ui: &mut Ui, config: &AppConfig) {
         Pos2::new(rect.right() - 5.5, rect.center().y),
         Pos2::new(rect.left() + 7.0, rect.bottom() - 5.5),
     ];
-    painter.add(eframe::egui::Shape::convex_polygon(
+    painter.add(egui::Shape::convex_polygon(
         triangle,
         config.theme.on_accent,
         Stroke::NONE,

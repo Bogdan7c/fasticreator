@@ -10,7 +10,7 @@
 //! самодельная отрисовка. Развёрнутому окну кромки не отдаются: его размером распоряжается система.
 
 // Импортируем рисование, курсор и команду изменения размера окна.
-use eframe::egui::{CursorIcon, Id, Rect, ResizeDirection, Sense, Ui, ViewportCommand};
+use egui::{CursorIcon, Id, Rect, ResizeDirection, Sense, Ui, ViewportCommand};
 
 // Ширина полосы захвата у кромки окна: она же сторона углового квадрата.
 const EDGE_BAND: f32 = 6.0;
@@ -139,12 +139,12 @@ fn edge_zone(
             // Левый верхний угол полосы.
             area.left_top(),
             // Правый нижний угол полосы.
-            eframe::egui::pos2(area.right(), area.top() + band),
+            egui::pos2(area.right(), area.top() + band),
         ),
         // Нижняя сторона: полоса прижата к нижнему краю.
         ResizeDirection::South => Rect::from_min_max(
             // Левый верхний угол полосы.
-            eframe::egui::pos2(area.left(), area.bottom() - band),
+            egui::pos2(area.left(), area.bottom() - band),
             // Правый нижний угол полосы.
             area.right_bottom(),
         ),
@@ -153,12 +153,12 @@ fn edge_zone(
             // Левый верхний угол полосы.
             area.left_top(),
             // Правый нижний угол полосы.
-            eframe::egui::pos2(area.left() + band, area.bottom()),
+            egui::pos2(area.left() + band, area.bottom()),
         ),
         // Остаётся правая сторона: у стороны других направлений нет.
         _ => Rect::from_min_max(
             // Левый верхний угол полосы.
-            eframe::egui::pos2(area.right() - band, area.top()),
+            egui::pos2(area.right() - band, area.top()),
             // Правый нижний угол полосы.
             area.right_bottom(),
         ),
@@ -192,26 +192,26 @@ fn corner_zone(
             // Начало квадрата.
             area.left_top(),
             // Конец квадрата.
-            eframe::egui::pos2(area.left() + band, area.top() + band),
+            egui::pos2(area.left() + band, area.top() + band),
         ),
         // Правый верхний угол.
         ResizeDirection::NorthEast => Rect::from_min_max(
             // Начало квадрата.
-            eframe::egui::pos2(area.right() - band, area.top()),
+            egui::pos2(area.right() - band, area.top()),
             // Конец квадрата.
-            eframe::egui::pos2(area.right(), area.top() + band),
+            egui::pos2(area.right(), area.top() + band),
         ),
         // Левый нижний угол.
         ResizeDirection::SouthWest => Rect::from_min_max(
             // Начало квадрата.
-            eframe::egui::pos2(area.left(), area.bottom() - band),
+            egui::pos2(area.left(), area.bottom() - band),
             // Конец квадрата.
-            eframe::egui::pos2(area.left() + band, area.bottom()),
+            egui::pos2(area.left() + band, area.bottom()),
         ),
         // Остаётся правый нижний угол.
         _ => Rect::from_min_max(
             // Начало квадрата.
-            eframe::egui::pos2(area.right() - band, area.bottom() - band),
+            egui::pos2(area.right() - band, area.bottom() - band),
             // Конец квадрата.
             area.right_bottom(),
         ),
@@ -256,9 +256,7 @@ mod tests {
     // Импортируем всё из родительского модуля.
     use super::*;
     // Импортируем типы для кадра без окна.
-    use eframe::egui::{
-        Context, Event, Modifiers, PointerButton, Pos2, RawInput, Vec2, ViewportId,
-    };
+    use egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, Vec2, ViewportId};
 
     // Размер проверяемого окна совпадает с типовым окном редактора.
     const WINDOW: Vec2 = Vec2::new(1200.0, 640.0);

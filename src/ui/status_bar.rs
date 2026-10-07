@@ -2,7 +2,7 @@
 //! Справочные подписи и последний отклик команд, никаких действий.
 
 // Импортируем контекст панели для рисования.
-use eframe::egui::Ui;
+use egui::Ui;
 // Импортируем конфиг для приглушённого цвета.
 use crate::config::AppConfig;
 // Импортируем корневое состояние и формат таймкодов.
@@ -41,7 +41,7 @@ pub fn show(ui: &mut Ui, state: &UiState, config: &AppConfig, project: &Project)
         // Прижимаем правую группу к краю.
         row.with_layout(
             // Выравниваем остаток вправо.
-            eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
+            egui::Layout::right_to_left(egui::Align::Center),
             // Рисуем правые служебные подписи.
             |right| {
                 // Рисуем версию макета.

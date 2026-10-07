@@ -99,7 +99,7 @@ impl DocumentGesture {
     }
 }
 
-use eframe::egui::{Rect, Ui, Vec2};
+use egui::{Rect, Ui, Vec2};
 
 use crate::config::AppConfig;
 use crate::editor::EditorAction;
@@ -165,7 +165,7 @@ pub fn show(
     let project = TimeSpan::of_project(document.content_duration());
     // Область дорожек занимает тело под линейкой.
     let tracks_area = Rect::from_min_max(
-        eframe::egui::Pos2::new(
+        egui::Pos2::new(
             sections.body.min.x,
             sections.body.min.y + layout.ruler_height,
         ),
@@ -276,7 +276,7 @@ pub fn show(
             fasticut_ui::empty_hint::EmptyHint {
                 label: crate::ui::notices::TIMELINE_EMPTY_HINT,
                 color: config.theme.text_secondary,
-                font: eframe::egui::FontId::proportional(config.widget_layout.empty_hint_font_size),
+                font: egui::FontId::proportional(config.widget_layout.empty_hint_font_size),
                 icon_size: config.widget_layout.empty_hint_icon_size,
                 gap: config.widget_layout.empty_hint_gap,
             },
@@ -445,7 +445,7 @@ fn draw_playhead_time(
     // Колонка заголовков линейки идёт от левого края дорожек до начала области времени.
     let header = Rect::from_min_max(
         frame.ruler().min,
-        eframe::egui::Pos2::new(
+        egui::Pos2::new(
             (frame.ruler().min.x + frame.header().width() + TRACK_GUTTER_PX)
                 .min(frame.ruler().max.x),
             frame.ruler().max.y,
@@ -461,12 +461,12 @@ fn draw_playhead_time(
         // Подпись стоит по центру колонки.
         header.center(),
         // Якорь подписи по центру.
-        eframe::egui::Align2::CENTER_CENTER,
+        egui::Align2::CENTER_CENTER,
         // Время плейхеда с кадрами: по нему видно, где стоит монтажный курсор.
         // У проекта короче часа часы не показываются: колонка заголовков узкая.
         crate::state::format_timecode_frames(playhead, frame_rate),
         // Шрифт подписи линейки.
-        eframe::egui::FontId::proportional(10.0),
+        egui::FontId::proportional(10.0),
         // Цвет основного текста панели.
         config.theme.text_primary,
     );

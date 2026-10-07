@@ -1,6 +1,6 @@
 //! Сквозные проверки creative panels: настоящий egui click → app route → controller document.
 
-use eframe::egui::Context;
+use egui::Context;
 
 use crate::config::AppConfig;
 use crate::library::LibraryTab;

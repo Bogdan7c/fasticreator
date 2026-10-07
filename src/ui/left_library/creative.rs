@@ -4,7 +4,7 @@
 //! и отправляет `EditorCommand` владельцу документа. Поэтому кнопка никогда не сообщает
 //! «Applied successfully», пока renderer в проекте отсутствует.
 
-use eframe::egui::Ui;
+use egui::Ui;
 
 use crate::config::AppConfig;
 use crate::library::{
