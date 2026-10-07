@@ -1,0 +1,300 @@
+//! Bounded ApplicationHandler из pinned app_shell: startup, resize, compose, submit.
+//! Input/output здесь подключены базово; полная проверка platform/save-close — S20.
+use super::WindowSettings;
+use crate::app::EditorApp;
+
+/// Actual submit receipt отличается от кадра, пропущенного до отправки.
+enum NativeFrameOutcome {
+    Submitted(render_wgpu_shell::RenderSubmission),
+    Skipped,
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "gpu_tests.rs"]
+mod gpu_tests;
+use anyhow::{Context, Result};
+use render_wgpu_shell::{
+    RenderEncodeOutcome, RenderFrameInput, RenderScreenDescriptor, Renderer,
+    SurfacePresentSettings, WindowCornerMask,
+};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use winit::{
+    application::ApplicationHandler,
+    event::WindowEvent,
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    window::{Window, WindowId},
+};
+
+/// Ошибка сохраняется до возврата run_app: callback не может вернуть Result наружу.
+struct NativeHost {
+    editor: EditorApp,
+    settings: WindowSettings,
+    runtime: Option<WindowRuntime>,
+    failure: Option<anyhow::Error>,
+}
+
+/// Все объекты одной GPU-сессии живут вместе; повторный resumed их не создаёт.
+struct WindowRuntime {
+    // Clipboard использует borrowed Wayland display: уничтожается раньше окна/GPU.
+    input: egui_winit::State,
+    context: egui::Context,
+    renderer: Renderer,
+    window: Arc<Window>,
+    repaint_at: Option<Instant>,
+    surface_retry_delay: Duration,
+}
+
+pub(crate) fn run(editor: EditorApp, settings: WindowSettings) -> Result<()> {
+    let event_loop = EventLoop::new().context("Не удалось создать Linux event loop")?;
+    let mut host = NativeHost {
+        editor,
+        settings,
+        runtime: None,
+        failure: None,
+    };
+    event_loop
+        .run_app(&mut host)
+        .context("Linux event loop завершился с ошибкой")?;
+    match host.failure {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+impl WindowRuntime {
+    fn new(event_loop: &ActiveEventLoop, settings: &WindowSettings) -> Result<Self> {
+        let window = Arc::new(
+            event_loop
+                .create_window(settings.attributes())
+                .context("Не удалось создать native окно Fasticut")?,
+        );
+        // Единственное создание device/queue; UI и будущий video используют эту пару.
+        let renderer = Renderer::new(window.clone(), SurfacePresentSettings::default())
+            .context("Не удалось запустить shared GPU renderer")?;
+        let context = egui::Context::default();
+        let input = egui_winit::State::new(
+            context.clone(),
+            egui::ViewportId::ROOT,
+            window.as_ref(),
+            Some(window.scale_factor() as f32),
+            window.theme(),
+            Some(renderer.device().limits().max_texture_dimension_2d as usize),
+        );
+        window.request_redraw();
+        Ok(Self {
+            window,
+            renderer,
+            context,
+            input,
+            repaint_at: None,
+            surface_retry_delay: settings.surface_retry_delay,
+        })
+    }
+
+    fn draw(
+        &mut self,
+        editor: &mut EditorApp,
+        event_loop: &ActiveEventLoop,
+    ) -> Result<NativeFrameOutcome> {
+        let size = self.window.inner_size();
+        // Minimized surface не acquire/submit; не потребляем atlas deltas без кадра.
+        if size.width == 0 || size.height == 0 {
+            return Ok(NativeFrameOutcome::Skipped);
+        }
+        if let Some(lost) = self.renderer.device_lost_state()? {
+            anyhow::bail!("GPU device lost: {:?}: {}", lost.reason, lost.message);
+        }
+        let mut input = self.input.take_egui_input(&self.window);
+        let viewport = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        egui_winit::update_viewport_info(
+            viewport,
+            &self.context,
+            &self.window,
+            false, /* is_init: окно уже создано */
+        );
+        let output = self.context.run_ui(input, |ui| editor.compose(ui));
+        self.input.handle_platform_output_with_event_loop(
+            &self.window,
+            event_loop,
+            output.platform_output,
+        );
+        let mut repaint_delay = Duration::MAX;
+        if let Some(viewport) = output.viewport_output.get(&egui::ViewportId::ROOT) {
+            repaint_delay = viewport.repaint_delay;
+            // Только SaveFlow выдаёт Close; CancelClose не является разрешением.
+            if viewport
+                .commands
+                .iter()
+                .any(|cmd| matches!(cmd, egui::ViewportCommand::Close))
+            {
+                event_loop.exit();
+            }
+            let commands = viewport
+                .commands
+                .iter()
+                .filter(|cmd| {
+                    !matches!(
+                        cmd,
+                        egui::ViewportCommand::Close | egui::ViewportCommand::CancelClose
+                    )
+                })
+                .cloned();
+            let info = self
+                .input
+                .egui_input_mut()
+                .viewports
+                .entry(egui::ViewportId::ROOT)
+                .or_default();
+            let mut actions = Vec::new();
+            egui_winit::process_viewport_commands(
+                &self.context,
+                info,
+                commands,
+                &self.window,
+                &mut actions,
+            );
+            // Screenshot/cut/copy viewport actions требуют отдельного контракта S20.
+            if !actions.is_empty() {
+                eprintln!("Native viewport actions awaiting S20 support: {actions:?}");
+            }
+        }
+        let screen = RenderScreenDescriptor {
+            size_in_pixels: [size.width, size.height],
+            pixels_per_point: output.pixels_per_point,
+        };
+        let paint_jobs = self
+            .context
+            .tessellate(output.shapes, output.pixels_per_point);
+        let outcome = self.renderer.encode_frame(RenderFrameInput {
+            window: &self.window,
+            video_frame: None,
+            egui_paint_jobs: paint_jobs,
+            egui_textures_delta: output.textures_delta,
+            screen,
+            video_viewport: render_core::RenderViewport::full_surface(size.width, size.height),
+            video_exclusion_rects: Vec::new(),
+            window_corner_mask: WindowCornerMask::square(),
+        });
+        let frame_outcome = match outcome {
+            RenderEncodeOutcome::Encoded(frame) => {
+                // Готовые команды ещё не submitted: receipt появляется только здесь.
+                let receipt = frame.submit();
+                if let Some(error) = &receipt.poll_error {
+                    anyhow::bail!("GPU poll failed after submitted frame: {error}");
+                }
+                NativeFrameOutcome::Submitted(receipt)
+            }
+            RenderEncodeOutcome::Dropped(reason) => {
+                eprintln!("Native frame skipped before submit: {reason:?}");
+                // Basic recovery повторяет redraw; полная idle/wake policy принадлежит S27.
+                repaint_delay = repaint_delay.min(self.surface_retry_delay);
+                NativeFrameOutcome::Skipped
+            }
+            RenderEncodeOutcome::Failed(error) => {
+                anyhow::bail!("GPU encode failed: {}", error.message)
+            }
+        };
+        self.repaint_at = Instant::now().checked_add(repaint_delay);
+        Ok(frame_outcome)
+    }
+}
+
+impl NativeHost {
+    fn fail(&mut self, event_loop: &ActiveEventLoop, error: anyhow::Error) {
+        self.failure = Some(error);
+        event_loop.exit();
+    }
+}
+
+impl ApplicationHandler for NativeHost {
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        // run_app потребляет EventLoop. Его Wayland display ещё жив только в callback.
+        // Нельзя оставлять egui-winit clipboard до возврата из run_app.
+        if let Some(runtime) = self.runtime.take() {
+            if let Err(error) = runtime
+                .renderer
+                .wait_for_gpu_idle(self.settings.gpu_drain_timeout)
+            {
+                let cleanup_error = anyhow::anyhow!("Native GPU shutdown: {error}");
+                self.failure = Some(match self.failure.take() {
+                    Some(original) => original.context(cleanup_error),
+                    None => cleanup_error,
+                });
+            }
+            drop(runtime);
+        }
+    }
+
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.runtime.is_some() || self.failure.is_some() {
+            return;
+        }
+        match WindowRuntime::new(event_loop, &self.settings) {
+            Ok(runtime) => self.runtime = Some(runtime),
+            Err(error) => self.fail(event_loop, error),
+        }
+    }
+
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        let Some(runtime) = &mut self.runtime else {
+            return;
+        };
+        if runtime.window.id() != window_id {
+            return;
+        }
+        let response = runtime.input.on_window_event(&runtime.window, &event);
+        match event {
+            WindowEvent::CloseRequested => {
+                // System close проходит через compose/SaveFlow, никогда напрямую exit.
+                runtime
+                    .input
+                    .egui_input_mut()
+                    .viewports
+                    .entry(egui::ViewportId::ROOT)
+                    .or_default()
+                    .events
+                    .push(egui::ViewportEvent::Close);
+                runtime.window.request_redraw();
+            }
+            WindowEvent::Resized(size) => {
+                runtime.renderer.resize(size.width, size.height);
+                runtime.window.request_redraw();
+            }
+            WindowEvent::RedrawRequested => {
+                match runtime.draw(&mut self.editor, event_loop) {
+                    Ok(NativeFrameOutcome::Submitted(receipt)) => {
+                        // S19 не владеет video leases; ledger подключается отдельно в S25.
+                        drop(receipt);
+                    }
+                    Ok(NativeFrameOutcome::Skipped) => {}
+                    Err(error) => self.fail(event_loop, error),
+                }
+            }
+            _ if response.repaint => runtime.window.request_redraw(),
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(runtime) = &mut self.runtime else {
+            return;
+        };
+        match runtime.repaint_at {
+            Some(deadline) if deadline <= Instant::now() => {
+                runtime.repaint_at = None;
+                runtime.window.request_redraw();
+                event_loop.set_control_flow(ControlFlow::Wait);
+            }
+            Some(deadline) => event_loop.set_control_flow(ControlFlow::WaitUntil(deadline)),
+            None => event_loop.set_control_flow(ControlFlow::Wait),
+        }
+    }
+}

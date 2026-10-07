@@ -9,6 +9,12 @@ rust-version.workspace = true
 # Временный native host; UI использует прямую согласованную egui boundary.
 eframe = "=0.36.2"
 egui.workspace = true
+egui-winit.workspace = true
+winit.workspace = true
+wgpu.workspace = true
+render-wgpu-shell = { path = "crates/render-wgpu-shell" }
+render-core.workspace = true
+anyhow.workspace = true
 # Формат файла проекта: разбор и запись версионированного описания документа.
 serde = { version = "1", features = ["derive"] }
 # Текстовый JSON как формат файла проекта: файл читается глазами, ошибки разбора дают позицию.
@@ -31,7 +37,6 @@ player-core = { path = "crates/player-core" }
 [dev-dependencies]
 # Управляемые detached ports и demux для production staged-install tests.
 video-backend-api.workspace = true
-anyhow.workspace = true
 # Версия совпадает с pinned egui; golden raster + AccessKit/RawInput interaction.
 egui_kittest = { version = "=0.36.2", features = ["wgpu", "snapshot"] }
 

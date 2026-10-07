@@ -1529,15 +1529,20 @@ dependencies = [
  "anyhow",
  "eframe",
  "egui",
+ "egui-winit",
  "egui_kittest",
  "fasticut-ui",
  "media-core",
  "player-core",
+ "render-core",
+ "render-wgpu-shell",
  "rfd",
  "serde",
  "serde_json",
  "toml 0.9.12+spec-1.1.0",
  "video-backend-api",
+ "wgpu",
+ "winit",
 ]
 
 [[package]]

@@ -1,0 +1,122 @@
+{
+  "session": "S19",
+  "status": "done",
+  "baseline_head": "1cc720b70855c1d2ab442836e73ecbcb547fda29",
+  "utc": "2026-10-07T09:27:42.044911+00:00",
+  "checks": [
+    {
+      "command": "cargo test -p fasticut --all-targets --locked",
+      "result": "pass",
+      "unit_passed": 788,
+      "integration_passed": 3,
+      "ignored": 3,
+      "log": "package-tests.log",
+      "environment": "native graphics; unchanged raster goldens"
+    },
+    {
+      "command": "cargo test -p fasticut native_empty_demo_encode_abort_and_submit --locked -- --ignored --nocapture",
+      "result": "pass",
+      "passed": 1,
+      "log": "native-gpu-test.log"
+    },
+    {
+      "command": "cargo test -p render-wgpu-shell --locked",
+      "result": "pass",
+      "passed": 19,
+      "log": "renderer-tests.log"
+    },
+    {
+      "command": "cargo check --workspace --all-targets --locked",
+      "result": "pass",
+      "log": "workspace-check.log"
+    },
+    {
+      "command": "cargo build --workspace --locked",
+      "result": "pass",
+      "log": "workspace-build.log"
+    },
+    {
+      "command": "cargo fmt --all --check",
+      "result": "pass"
+    },
+    {
+      "command": "git diff --check",
+      "result": "pass"
+    },
+    {
+      "command": "Serena diagnostics: main/native/frame_submission/shell",
+      "result": "pass"
+    },
+    {
+      "command": "python tools/engine-preparation/native_shell_smoke.py",
+      "result": "pass",
+      "log": "native-smoke.log",
+      "captures": 4,
+      "host": "native-default",
+      "fixtures": [
+        "empty",
+        "demo"
+      ],
+      "same_process_resize": [
+        [
+          1360,
+          780
+        ],
+        [
+          1280,
+          720
+        ]
+      ],
+      "orderly_close_exit_codes": [
+        0,
+        0
+      ],
+      "system_scale": 1,
+      "ui_zoom": 100,
+      "visual_review": "UI panels, timeline, simulation preview visible before/after resize"
+    },
+    {
+      "command": "cargo test -p fasticut shell:: --locked",
+      "result": "pass",
+      "passed": 3,
+      "ignored": 1,
+      "log": "focused-shell-tests.log",
+      "purpose": "Final test-only workspace isolation; production unchanged after full package gate"
+    },
+    {
+      "command": "python ast.parse native_shell_smoke.py; desktop.txt scale check",
+      "result": "pass"
+    }
+  ],
+  "source_sha256": {
+    "Cargo.lock": "5b87f13e635b942b27502e3848241d99669b3701cd679b4bf1ec146161a33618",
+    "Cargo.toml": "9567fa9ac2d130c31f8b8a1caf9d8eeb6b653a8516dddef3a40edad06a7c4498",
+    "crates/render-wgpu-shell/src/frame.rs": "078fd2e5e773ef5c7fbf364db0701d255d0d33fd0b118e7278832762c06c85cf",
+    "crates/render-wgpu-shell/src/frame_submission.rs": "e5068510d2b4aae646fe9edd364158975fa57e723aa3cefcf2d58a1b614556a7",
+    "crates/render-wgpu-shell/src/lib.rs": "799565dd497314a5536ebb421da1e37222f58cadb444ae9af895c6af2ed97aa9",
+    "crates/render-wgpu-shell/src/shell.rs": "cf8493a259c15795fde410af3b28cef43b6aeff356e4aa3e8c42cbb1d9426056",
+    "src/main.rs": "49df797e3805a895f283a8dbcc69257d32790c0916d9e800e0d6ce9f21d1a07c",
+    "src/shell/gpu_tests.rs": "4d1fe83976d54ce104e5efff685dfc964d87bd39413bf2fabd8655721b67453e",
+    "src/shell/mod.rs": "6c1166ab421e4e4eb8ff6172855cfec7886bb1156ac19c487954ed692ab7809a",
+    "src/shell/native.rs": "0d3b6aeb002cd849a7f754a9466ac6c1cbf11aa17f569540b1c83a4ebd25ea4f",
+    "src/shell/settings.rs": "b3551cca44ab50339fddd63bbff7b5c9c78d3f172258c23cd7281b63bac56fdc",
+    "src/shell/tests.rs": "45773b9c55a6516e1e0fc47844f5e94deaf9c8964a7b504114e7e85a26d24008",
+    "tests/native_startup.rs": "be59de194e130c2dfea1281e8ec1329878d6d77020e9a290e085fd52ae55e4e8",
+    "tools/engine-preparation/native_shell_smoke.py": "d077b623cf761ecec252c7e6e3289d8a3df4d64b635825a222b5bcb986bf7155"
+  },
+  "root_cause_fixed": "egui-winit clipboard borrowed Wayland display outlived EventLoop; resources now dropped in exiting before display destruction",
+  "unchanged": [
+    "raster goldens and tolerances",
+    "graphics dependency versions",
+    "strict donor NV12 feature policy",
+    "S02 immutable provenance",
+    "playback clock/document/worker contracts"
+  ],
+  "limitations": [
+    "S20 complete native input/platform/save-close not verified",
+    "S27 unified background wake/idle not implemented",
+    "Video lease ledger/completion S22-S25 not integrated",
+    "real media decode/PCM/zero-copy/software-only adapter not claimed"
+  ],
+  "existing_warning": "model/media/content.rs AtomicU64::fetch_update deprecation"
+}

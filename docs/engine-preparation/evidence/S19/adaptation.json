@@ -1,0 +1,39 @@
+{
+  "session": "S19",
+  "pinned_donor": "a6d0c0d2d876c7916e6346c79fd7be9684d45b67",
+  "immutable_provenance": "../S02-pristine-provenance.json",
+  "modified_imported_sources": [
+    {
+      "path": "crates/render-wgpu-shell/src/shell.rs",
+      "baseline_head_sha256": "ea581465cdcbf9f460774f62e567773a6ff643c9595520213767ec4f58f8c3f0",
+      "s19_sha256": "cf8493a259c15795fde410af3b28cef43b6aeff356e4aa3e8c42cbb1d9426056"
+    },
+    {
+      "path": "crates/render-wgpu-shell/src/frame.rs",
+      "baseline_head_sha256": "d6362ac48f239864a0dacca746830afafdc65362b9b7fe8d69b7596c1d167114",
+      "s19_sha256": "078fd2e5e773ef5c7fbf364db0701d255d0d33fd0b118e7278832762c06c85cf"
+    },
+    {
+      "path": "crates/render-wgpu-shell/src/lib.rs",
+      "baseline_head_sha256": "f979ab8390c0610bda0b408541876780b0010370d1057a4c0266ecd48509dd22",
+      "s19_sha256": "799565dd497314a5536ebb421da1e37222f58cadb444ae9af895c6af2ed97aa9"
+    }
+  ],
+  "new_local_renderer_module": "crates/render-wgpu-shell/src/frame_submission.rs",
+  "source_sha256": {
+    "Cargo.lock": "5b87f13e635b942b27502e3848241d99669b3701cd679b4bf1ec146161a33618",
+    "Cargo.toml": "9567fa9ac2d130c31f8b8a1caf9d8eeb6b653a8516dddef3a40edad06a7c4498",
+    "crates/render-wgpu-shell/src/frame.rs": "078fd2e5e773ef5c7fbf364db0701d255d0d33fd0b118e7278832762c06c85cf",
+    "crates/render-wgpu-shell/src/frame_submission.rs": "e5068510d2b4aae646fe9edd364158975fa57e723aa3cefcf2d58a1b614556a7",
+    "crates/render-wgpu-shell/src/lib.rs": "799565dd497314a5536ebb421da1e37222f58cadb444ae9af895c6af2ed97aa9",
+    "crates/render-wgpu-shell/src/shell.rs": "cf8493a259c15795fde410af3b28cef43b6aeff356e4aa3e8c42cbb1d9426056",
+    "src/main.rs": "49df797e3805a895f283a8dbcc69257d32790c0916d9e800e0d6ce9f21d1a07c",
+    "src/shell/gpu_tests.rs": "4d1fe83976d54ce104e5efff685dfc964d87bd39413bf2fabd8655721b67453e",
+    "src/shell/mod.rs": "6c1166ab421e4e4eb8ff6172855cfec7886bb1156ac19c487954ed692ab7809a",
+    "src/shell/native.rs": "0d3b6aeb002cd849a7f754a9466ac6c1cbf11aa17f569540b1c83a4ebd25ea4f",
+    "src/shell/settings.rs": "b3551cca44ab50339fddd63bbff7b5c9c78d3f172258c23cd7281b63bac56fdc",
+    "src/shell/tests.rs": "45773b9c55a6516e1e0fc47844f5e94deaf9c8964a7b504114e7e85a26d24008",
+    "tests/native_startup.rs": "be59de194e130c2dfea1281e8ec1329878d6d77020e9a290e085fd52ae55e4e8",
+    "tools/engine-preparation/native_shell_smoke.py": "d077b623cf761ecec252c7e6e3289d8a3df4d64b635825a222b5bcb986bf7155"
+  }
+}

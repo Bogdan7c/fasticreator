@@ -221,6 +221,8 @@ impl RenderFrameFailure {
 /// Причина пропуска кадра renderer backend-ом.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RenderFrameDropReason {
+    /// Нулевой target у свёрнутого окна: atlas updates применены, submit не было.
+    ZeroSizedTarget,
     /// Surface acquisition не успел завершиться.
     SurfaceTimeout,
 

@@ -1,6 +1,6 @@
 # Статус подготовки движка
 
-Обновлено 2026-10-07. Выполнены S01–S18 в границах подготовки. UI следует observed ProjectClock/StreamingPlayback через отдельный simulation bridge; реальный media runtime ещё не подключён.
+Обновлено 2026-10-07. Выполнены S01–S19 в границах подготовки. UI следует observed ProjectClock/StreamingPlayback через отдельный simulation bridge; реальный media runtime ещё не подключён.
 S03-fix и согласованный S03-fix-backend выполнены; все focused gates проходят. S04–S07 выполнены: owned plan, active instances/capabilities, typed time mapping/seek acceptance и отдельные общие часы без аудио; S08 выполнен: общий fake audio output, input ports, consumed sample clock и buffering. S09 выполнен: neutral external clock boundary в core, source bridge и worker wake без seek. S10 выполнен: continuous protocol/identities, nonblocking executor/receipts, controllable fake и recording delivery. S11 выполнен: staged-install host, injected preparation/resource assembly, production receipts и confirmed install до recording consumer. S12 выполнен: lifecycle без pending requests, Empty Stop, retained retirement и production exact release/physical join.
 
 | Этап | Статус | Зависимости | Handoff |
@@ -25,7 +25,7 @@ S03-fix и согласованный S03-fix-backend выполнены; все
 | S16 | done | S15 | [S16](sessions/S16.md) |
 | S17 | done | S16 | [S17](sessions/S17.md) |
 | S18 | done | S17 | [S18](sessions/S18.md) |
-| S19 | pending | S18 | — |
+| S19 | done | S18 | [S19](sessions/S19.md) |
 | S20 | pending | S19 | — |
 | S21 | pending | S20 | — |
 | S22 | pending | S21 | — |
@@ -80,3 +80,5 @@ S03-fix и согласованный S03-fix-backend выполнены; все
 - S17: [invalidation contract](../../docs/engine-preparation/playback-invalidation.md), [handoff](sessions/S17.md), [evidence](../../docs/engine-preparation/evidence/S17/validation.json). 11 новых functional tests; native workspace2869pass/23ignored, editor783pass/2ignored; check/build/fmt/diff и boundary diagnostics pass. Монтаж/Undo/Redo/gesture rollback/relink: Pause/new plan/new texture/mesh на clamped позиции; marker/lock/selection/save/no-op/unused import не прерывают Play. Late old-owner frame returned exactly once, New/Open Empty drained. Failed rebuild кешируется; goldens unchanged. Sandbox raster7/1 mismatch, native pass. Actual decode/GPU/PCM/zero-copy не заявлены; S18 pending.
 
 - S18: прямой pinned egui, общий viewport root и shell-independent raster harness; legacy eframe сохранён отдельно. Native editor785 pass/0 fail/2 ignored, raster эталоны неизменны; root matrix empty/demo/mixed-media × 2 размера × 3 zoom совпала с прежней геометрией. Workspace check, package build, fmt/diff pass. [Handoff](sessions/S18.md), [evidence](../../docs/engine-preparation/evidence/S18/validation.json). S19 не начат.
+
+- S19: [native shell](../../docs/engine-preparation/native-shell.md), [handoff](sessions/S19.md), [evidence](../../docs/engine-preparation/evidence/S19/validation.json). Новый default Linux host рисует empty/demo, same-process resize и clean close подтверждены. Editor788+3process tests, explicit native GPU1, renderer19 pass; check/build/fmt/diff pass, raster unchanged. Typed encode/actual submit receipt; shared GPU один. Runtime Drop в exiting до разрушения Wayland display. S20 pending; полный input/save-close/wake/lease completion и video decode не заявлены.

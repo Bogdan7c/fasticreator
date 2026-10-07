@@ -3,6 +3,7 @@
 
 // Декларируем модуль приложения с панелями.
 mod app;
+mod shell;
 // Декларируем безопасную замену файла: ею пользуются файл проекта и настройки компоновки.
 mod atomic_file;
 // Декларируем модуль конфига темы и размеров.
@@ -41,8 +42,6 @@ mod widgets;
 
 // Импортируем опции нативного окна eframe.
 use eframe::NativeOptions;
-// Импортируем вектор размера окна.
-use egui::Vec2;
 // Импортируем конфиг по умолчанию.
 use config::AppConfig;
 // Импортируем структуру приложения.
@@ -50,11 +49,8 @@ use app::EditorApp;
 // Импортируем разбор аргументов, запрос запуска и текст справки.
 use model::fixtures::{CliRequest, parse_args, usage};
 
-// Стартовый размер окна по умолчанию: он совпадает с референсным макетом.
-const DEFAULT_WINDOW_SIZE: Vec2 = Vec2::new(1360.0, 780.0);
-
 // Запускаем нативное окно редактора.
-fn main() -> eframe::Result<()> {
+fn main() -> anyhow::Result<()> {
     // Собираем аргументы запуска без имени программы.
     let args: Vec<String> = std::env::args().skip(1).collect();
     // Разбираем аргументы до открытия окна: неизвестный флаг не должен открывать окно молча.
@@ -103,12 +99,13 @@ fn main() -> eframe::Result<()> {
         // Сообщаем о битой стартовой компоновке.
         "Default layout does not keep the center readable in the minimum window",
     );
-    // Копируем минимальный размер окна для опций.
-    let minimum = config.layout.min_window_size;
-    // Стартовый размер окна: разработчик может задать его ключом, иначе берём размер макета.
-    let start_size = run.window_size.unwrap_or(DEFAULT_WINDOW_SIZE);
+    // Оба host используют единственный источник startup geometry/config.
+    let shell_settings = shell::WindowSettings::from_request(&config, &run);
+    let host = shell::HostKind::from_environment()?;
+    let minimum = shell_settings.minimum_size;
+    let start_size = shell_settings.start_size;
     // Копируем название приложения для заголовка окна.
-    let title = config.copy.app_name.clone();
+    let title = shell_settings.title.clone();
     // Собираем опции нативного окна.
     let options = NativeOptions {
         // Задаём стартовый размер, совпадающий с предоставленным референсом.
@@ -126,6 +123,9 @@ fn main() -> eframe::Result<()> {
     };
     // Собираем приложение до окна: набор данных и место настроек уже выбраны аргументами.
     let app = EditorApp::start(config, run);
+    if host == shell::HostKind::Native {
+        return shell::run(app, shell_settings);
+    }
     // Запускаем цикл eframe с готовым приложением.
     eframe::run_native(
         // Передаём название приложения для идентификации.
@@ -135,4 +135,5 @@ fn main() -> eframe::Result<()> {
         // Передаём фабрику, которая отдаёт уже собранное приложение.
         Box::new(move |_cc| Ok(Box::new(app))),
     )
+    .map_err(|error| anyhow::anyhow!("Legacy eframe host: {error}"))
 }

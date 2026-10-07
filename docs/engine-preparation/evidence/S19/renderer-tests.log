@@ -1,0 +1,33 @@
+   Compiling render-wgpu-shell v0.1.0-alpha.1 (/home/bogdan/projects/fasticut/crates/render-wgpu-shell)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.48s
+     Running unittests src/lib.rs (target/debug/deps/render_wgpu_shell-ba0abdf3c23c2b40)
+
+running 19 tests
+test frame::tests::invalid_video_viewport_clamp_defaults_to_full_screen ... ok
+test frame::tests::render_stage_timing_reports_slowest_stage ... ok
+test frame::tests::video_exclusion_clamp_intersects_screen_without_fullscreen_fallback ... ok
+test frame::tests::render_timing_keeps_submit_present_aggregate ... ok
+test frame::tests::video_viewport_clamp_uses_screen_descriptor_without_touching_egui_contract ... ok
+test shell::tests::empty_surface_format_list_is_reported_as_error ... ok
+test shell::tests::surface_format_prefers_current_unorm_path_before_srgb ... ok
+test surface_alpha::tests::empty_alpha_mode_list_is_reported_as_error ... ok
+test surface_alpha::tests::opaque_alpha_policy_never_selects_transparent_mode ... ok
+test surface_alpha::tests::transparent_alpha_falls_back_to_square_opaque_surface ... ok
+test surface_alpha::tests::transparent_alpha_prefers_premultiplied_over_postmultiplied ... ok
+test surface_alpha::tests::transparent_alpha_uses_inherit_when_opaque_is_unavailable ... ok
+test surface_alpha::tests::transparent_alpha_uses_postmultiplied_when_needed ... ok
+test surface_settings::tests::empty_present_mode_list_is_reported_as_error ... ok
+test surface_settings::tests::present_mode_auto_prefers_fifo_when_available ... ok
+test surface_settings::tests::present_mode_falls_back_to_fifo_when_requested_unsupported ... ok
+test surface_settings::tests::present_mode_uses_requested_when_supported ... ok
+test window_corner_mask::tests::invalid_radius_becomes_square_without_leaking_nan_to_gpu ... ok
+test window_corner_mask::tests::gpu_mask_preserves_alpha_encoding_and_square_path ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+   Doc-tests render_wgpu_shell
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
