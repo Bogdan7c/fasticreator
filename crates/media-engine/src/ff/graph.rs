@@ -198,6 +198,25 @@ impl FilterGraph {
         })
     }
 
+    /// Описание кадров видеопамяти на выходе настроенного графа; ссылкой владеет получатель.
+    /// Нужно кодеру: он открывается раньше, чем придёт первый кадр.
+    pub(crate) fn output_hw_frames(&self, output: Node) -> Result<*mut AVBufferRef> {
+        // SAFETY: узел принадлежит этому графу; функция возвращает заимствованную ссылку,
+        // поэтому получателю создаётся собственная.
+        unsafe {
+            let borrowed = av_buffersink_get_hw_frames_ctx(output.0);
+            let owned = if borrowed.is_null() {
+                ptr::null_mut()
+            } else {
+                av_buffer_ref(borrowed)
+            };
+            if owned.is_null() {
+                return Err(EngineError::filter("buffersink", "кадры не в видеопамяти"));
+            }
+            Ok(owned)
+        }
+    }
+
     /// Меняет параметр работающего фильтра без пересборки графа.
     pub(crate) fn command(&mut self, node: Node, command: &str, value: &str) -> Result<()> {
         let command_c = c_string(command, command)?;

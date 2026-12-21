@@ -53,7 +53,7 @@ fn project() -> Timeline {
 }
 
 #[test]
-#[ignore = "кодер VAAPI подвешивает видеоблок Radeon 780M, причина не найдена"]
+#[ignore = "подвешивает видеоблок Radeon 780M, см. модуль export"]
 fn exported_file_plays_back_with_same_picture_and_sound() {
     let folder = folder("formats");
     for (codec, container, name) in [
@@ -123,7 +123,7 @@ fn exported_file_plays_back_with_same_picture_and_sound() {
 }
 
 #[test]
-#[ignore = "кодер VAAPI подвешивает видеоблок Radeon 780M, причина не найдена"]
+#[ignore = "подвешивает видеоблок Radeon 780M, см. модуль export"]
 fn every_exported_frame_is_its_own_moment() {
     let folder = folder("frames");
     let mut long = clip(
@@ -163,7 +163,7 @@ fn every_exported_frame_is_its_own_moment() {
 }
 
 #[test]
-#[ignore = "кодер VAAPI подвешивает видеоблок Radeon 780M, причина не найдена"]
+#[ignore = "подвешивает видеоблок Radeon 780M, см. модуль export"]
 fn cancel_and_failure_keep_the_previous_file() {
     let folder = folder("cancel");
     let path = folder.join("movie.mp4");
