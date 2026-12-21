@@ -5,245 +5,13 @@
 
 use super::EditorApp;
 use crate::editor::{EditorAction, EditorCommand};
+use crate::model::project::GapPolicy;
 use crate::model::time::TimeSpan;
-use crate::state::EditorInputZone;
-use crate::state::player::ShuttleDirection;
+pub(crate) use crate::ui::editor_request::EditorActionRequest;
+use crate::ui::editor_request::collect_shortcuts;
 use crate::ui::{file_menu::FileMenuChoice, notices};
 use crate::widgets::control::Availability;
 use egui::{Context, Key, Modifiers};
-
-/// Намерение, единое для кнопки, shortcut и контекстного меню.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum EditorActionRequest {
-    TogglePlayback,
-    SaveProject,
-    OpenProject,
-    Undo,
-    Redo,
-    DeletePrimaryClip,
-    SplitPrimaryClip,
-    CopySelection,
-    PasteAtPlayhead,
-    DuplicateSelection,
-    SelectAllClips,
-    StepFrames(i32),
-    // Перемотка клавишами J/K/L: повторное нажатие ускоряет.
-    Shuttle(ShuttleDirection),
-    ZoomIn,
-    ZoomOut,
-    ZoomToFit,
-}
-
-/// Строка видимой таблицы и единственный источник подписей shortcut-ов.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ShortcutDescription {
-    pub action: EditorActionRequest,
-    pub keys: &'static str,
-    pub label: &'static str,
-}
-
-/// Полный список реально подключённых сочетаний, а не декоративная справка.
-pub(crate) const SHORTCUTS: &[ShortcutDescription] = &[
-    ShortcutDescription {
-        action: EditorActionRequest::TogglePlayback,
-        keys: "Space",
-        label: "Play / pause",
-    },
-    ShortcutDescription {
-        action: EditorActionRequest::SaveProject,
-        keys: "Ctrl+S",
-        label: "Save project",
-    },
-    ShortcutDescription {
-        action: EditorActionRequest::OpenProject,
-        keys: "Ctrl+O",
-        label: "Open project",
-    },
-    ShortcutDescription {
-        action: EditorActionRequest::Undo,
-        keys: "Ctrl+Z",
-        label: "Undo",
-    },
-    ShortcutDescription {
-        action: EditorActionRequest::Redo,
-        keys: "Ctrl+Shift+Z / Ctrl+Y",
-        label: "Redo",
-    },
-    ShortcutDescription {
-        action: EditorActionRequest::DeletePrimaryClip,
-        keys: "Delete",
-        label: "Delete selected clip",
-    },
-    ShortcutDescription {
-        action: EditorActionRequest::SplitPrimaryClip,
-        keys: "Ctrl+B",
-        label: "Split at playhead",
-    },
-    ShortcutDescription {
-        action: EditorActionRequest::CopySelection,
-        keys: "Ctrl+C",
-        label: "Copy selected clips",
-    },
-    ShortcutDescription {
-        action: EditorActionRequest::PasteAtPlayhead,
-        keys: "Ctrl+V",
-        label: "Paste at playhead",
-    },
-    ShortcutDescription {
-        action: EditorActionRequest::DuplicateSelection,
-        keys: "Ctrl+D",
-        label: "Duplicate selected clips",
-    },
-    ShortcutDescription {
-        action: EditorActionRequest::SelectAllClips,
-        keys: "Ctrl+A",
-        label: "Select all clips",
-    },
-    ShortcutDescription {
-        action: EditorActionRequest::StepFrames(-1),
-        keys: "Left",
-        label: "Previous frame",
-    },
-    ShortcutDescription {
-        action: EditorActionRequest::StepFrames(1),
-        keys: "Right",
-        label: "Next frame",
-    },
-    ShortcutDescription {
-        action: EditorActionRequest::Shuttle(ShuttleDirection::Backward),
-        keys: "J",
-        label: "Play backward, again: faster",
-    },
-    ShortcutDescription {
-        action: EditorActionRequest::Shuttle(ShuttleDirection::Stop),
-        keys: "K",
-        label: "Stop",
-    },
-    ShortcutDescription {
-        action: EditorActionRequest::Shuttle(ShuttleDirection::Forward),
-        keys: "L",
-        label: "Play forward, again: faster",
-    },
-    ShortcutDescription {
-        action: EditorActionRequest::ZoomIn,
-        keys: "Ctrl++",
-        label: "Timeline zoom in",
-    },
-    ShortcutDescription {
-        action: EditorActionRequest::ZoomOut,
-        keys: "Ctrl+-",
-        label: "Timeline zoom out",
-    },
-    ShortcutDescription {
-        action: EditorActionRequest::ZoomToFit,
-        keys: "Ctrl+0",
-        label: "Fit timeline",
-    },
-];
-
-/// Снимает shortcut-ы документа из текущего кадра.
-///
-/// Вызывающий уже проверил text-focus, modal и popup. Мы потребляем каждую клавишу ровно здесь,
-/// поэтому она не запускает второе действие у нижележащей панели.
-pub(crate) fn collect_shortcuts(
-    context: &Context,
-    zone: EditorInputZone,
-) -> Vec<EditorActionRequest> {
-    context.input_mut(|input| {
-        let mut actions = Vec::new();
-        let ctrl = Modifiers::CTRL;
-        if input.consume_key(ctrl, Key::S) {
-            actions.push(EditorActionRequest::SaveProject);
-        }
-        if input.consume_key(ctrl, Key::O) {
-            actions.push(EditorActionRequest::OpenProject);
-        }
-        if input.consume_key(ctrl, Key::Z) {
-            actions.push(EditorActionRequest::Undo);
-        }
-        if input.consume_key(
-            Modifiers {
-                shift: true,
-                ..ctrl
-            },
-            Key::Z,
-        ) || input.consume_key(ctrl, Key::Y)
-        {
-            actions.push(EditorActionRequest::Redo);
-        }
-
-        // Монтажные команды требуют конкретной document zone: ни один shortcut не выбирает
-        // «похожий» объект сам и не подменяет текстовый Ctrl+A своим выделением.
-        if zone == EditorInputZone::Timeline {
-            if input.consume_key(Modifiers::NONE, Key::Delete) {
-                actions.push(EditorActionRequest::DeletePrimaryClip);
-            }
-            if input.consume_key(ctrl, Key::B) {
-                actions.push(EditorActionRequest::SplitPrimaryClip);
-            }
-            // egui-winit заменяет native clipboard keys на semantic events.
-            // Headless Key и native Copy/Paste сходятся здесь ровно в одно действие.
-            if input.consume_key(ctrl, Key::C)
-                || input
-                    .events
-                    .iter()
-                    .any(|event| matches!(event, egui::Event::Copy))
-            {
-                input
-                    .events
-                    .retain(|event| !matches!(event, egui::Event::Copy));
-                actions.push(EditorActionRequest::CopySelection);
-            }
-            if input.consume_key(ctrl, Key::V)
-                || input
-                    .events
-                    .iter()
-                    .any(|event| matches!(event, egui::Event::Paste(_)))
-            {
-                input
-                    .events
-                    .retain(|event| !matches!(event, egui::Event::Paste(_)));
-                actions.push(EditorActionRequest::PasteAtPlayhead);
-            }
-            if input.consume_key(ctrl, Key::D) {
-                actions.push(EditorActionRequest::DuplicateSelection);
-            }
-            if input.consume_key(ctrl, Key::A) {
-                actions.push(EditorActionRequest::SelectAllClips);
-            }
-            if input.consume_key(ctrl, Key::Plus) {
-                actions.push(EditorActionRequest::ZoomIn);
-            }
-            if input.consume_key(ctrl, Key::Minus) {
-                actions.push(EditorActionRequest::ZoomOut);
-            }
-            if input.consume_key(ctrl, Key::Num0) {
-                actions.push(EditorActionRequest::ZoomToFit);
-            }
-        }
-        if matches!(zone, EditorInputZone::Timeline | EditorInputZone::Preview) {
-            if input.consume_key(Modifiers::NONE, Key::Space) {
-                actions.push(EditorActionRequest::TogglePlayback);
-            }
-            if input.consume_key(Modifiers::NONE, Key::ArrowLeft) {
-                actions.push(EditorActionRequest::StepFrames(-1));
-            }
-            if input.consume_key(Modifiers::NONE, Key::ArrowRight) {
-                actions.push(EditorActionRequest::StepFrames(1));
-            }
-            for (key, direction) in [
-                (Key::J, ShuttleDirection::Backward),
-                (Key::K, ShuttleDirection::Stop),
-                (Key::L, ShuttleDirection::Forward),
-            ] {
-                if input.consume_key(Modifiers::NONE, key) {
-                    actions.push(EditorActionRequest::Shuttle(direction));
-                }
-            }
-        }
-        actions
-    })
-}
 
 impl EditorApp {
     // Проверяем, перекрывает ли верхний слой документные shortcuts и Escape жеста.
@@ -295,14 +63,25 @@ impl EditorApp {
             }
             EditorActionRequest::Undo => self.apply_actions(vec![EditorAction::Undo]),
             EditorActionRequest::Redo => self.apply_actions(vec![EditorAction::Redo]),
-            EditorActionRequest::DeletePrimaryClip => {
-                self.delete_primary_from_editor_action(context)
+            EditorActionRequest::SelectTool(tool) => self.state.timeline.select_tool(tool),
+            EditorActionRequest::DeleteSelection => self.delete_selection(self.gap_policy()),
+            EditorActionRequest::RippleDeleteSelection => self.delete_selection(GapPolicy::Close),
+            EditorActionRequest::SplitAtPlayhead => self.split_at_playhead(),
+            EditorActionRequest::SplitAllAtPlayhead => self.split_all_at_playhead(),
+            EditorActionRequest::TrimToPlayhead(edge) => self.trim_to_playhead(edge),
+            EditorActionRequest::PasteAttributes => self.paste_attributes(),
+            EditorActionRequest::LinkSelection => self.link_selection(),
+            EditorActionRequest::DetachAudio => self.detach_audio(),
+            EditorActionRequest::SelectClipAtPlayhead => self.select_clip_at_playhead(),
+            EditorActionRequest::MirrorSelection => self.mirror_selection(),
+            EditorActionRequest::RotateSelection => self.rotate_selection(),
+            EditorActionRequest::CropSelection => self.crop_selection(),
+            EditorActionRequest::AddMarker => {
+                self.apply_actions(vec![EditorAction::Command(EditorCommand::AddMarker {
+                    at: self.state.player.playhead(),
+                })])
             }
-            EditorActionRequest::SplitPrimaryClip => {
-                if let Some(clip) = self.state.primary_clip() {
-                    self.split_primary_from_editor_action(clip);
-                }
-            }
+            EditorActionRequest::GoToEdit(target) => self.go_to_edit(target),
             EditorActionRequest::CopySelection => {
                 let selected = self.state.selection().clips();
                 match self.controller.document().copy_clip_fragment(selected) {
@@ -385,8 +164,23 @@ impl EditorApp {
         match action {
             EditorActionRequest::Undo => self.history_buttons().undo,
             EditorActionRequest::Redo => self.history_buttons().redo,
-            EditorActionRequest::DeletePrimaryClip
-            | EditorActionRequest::SplitPrimaryClip
+            EditorActionRequest::PasteAttributes if self.clipboard.is_none() => {
+                Availability::disabled(EMPTY_CLIPBOARD)
+            }
+            EditorActionRequest::DeleteSelection
+                if self.state.selection().clips().is_empty()
+                    && self.state.marker.selected().is_some() =>
+            {
+                Availability::enabled()
+            }
+            EditorActionRequest::DeleteSelection
+            | EditorActionRequest::RippleDeleteSelection
+            | EditorActionRequest::PasteAttributes
+            | EditorActionRequest::LinkSelection
+            | EditorActionRequest::DetachAudio
+            | EditorActionRequest::MirrorSelection
+            | EditorActionRequest::RotateSelection
+            | EditorActionRequest::CropSelection
             | EditorActionRequest::CopySelection
             | EditorActionRequest::DuplicateSelection => {
                 let selected = self.state.selection().clips();
@@ -404,41 +198,6 @@ impl EditorApp {
                 Availability::disabled(EMPTY_CLIPBOARD)
             }
             _ => Availability::enabled(),
-        }
-    }
-
-    // Удаление делегирует существующему planner-у магнита и link-групп, а не изобретает его заново.
-    fn delete_primary_from_editor_action(&mut self, context: &Context) {
-        let Some(clip) = self.state.primary_clip() else {
-            return;
-        };
-        let modes = crate::ui::timeline::gesture::EditModes {
-            snapping: false,
-            magnet: self.state.timeline.main_magnet,
-            linked: self.state.timeline.linked_tracks,
-            snap_threshold_px: 0.0,
-        };
-        let outcome =
-            crate::ui::timeline::delete::delete_clip(self.controller.document(), clip, modes);
-        match (outcome.refusal, outcome.blocked) {
-            (Some(error), _) => self.state.notify(notices::clip_error_text(error)),
-            (None, true) => self.state.notify(notices::LINKED_EDIT_BLOCKED),
-            (None, false) => self.apply_timeline_actions(outcome.actions, context),
-        }
-    }
-
-    // Разрез shortcut-ом использует тот же linked planner, что инструмент и контекстное меню.
-    fn split_primary_from_editor_action(&mut self, clip: crate::model::ids::ClipId) {
-        let outcome = crate::ui::timeline::split::split_clip(
-            self.controller.document(),
-            clip,
-            self.state.player.playhead(),
-            self.state.timeline.linked_tracks,
-        );
-        match (outcome.refusal, outcome.blocked) {
-            (Some(error), _) => self.state.notify(notices::clip_error_text(error)),
-            (None, true) => self.state.notify(notices::LINKED_EDIT_BLOCKED),
-            (None, false) => self.apply_actions(outcome.actions),
         }
     }
 

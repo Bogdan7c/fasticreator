@@ -3,6 +3,7 @@
 
 // Импортируем всё из родительского модуля приложения.
 use super::*;
+use crate::widgets::timeline_icons::TimelineIconKind;
 // Импортируем команду монтажа: тесты жеста отправляют её тем же путём, что и панель.
 use crate::editor::EditorCommand;
 // Импортируем наборы данных для проверки выбора сценария.
@@ -54,17 +55,6 @@ const PANEL_MARKERS: [&str; 6] = [
     // Служебная полоса статуса: версия макета.
     "Fasticut 0.1",
 ];
-
-// Номера кнопок тулбара таймлайна в порядке отрисовки: панель рисует их слева направо.
-pub(super) const DELETE_BUTTON_INDEX: usize = 6;
-// Кнопка маркера идёт сразу за удалением.
-pub(super) const MARKER_BUTTON_INDEX: usize = 7;
-// Кнопка удаления выбранного маркера идёт сразу за кнопкой постановки маркера.
-pub(super) const DELETE_MARKER_BUTTON_INDEX: usize = 8;
-// Кнопка отмены стоит второй в тулбаре: сразу после курсора.
-const UNDO_BUTTON_INDEX: usize = 1;
-// Кнопка повтора идёт сразу за отменой.
-const REDO_BUTTON_INDEX: usize = 2;
 
 // Прогоняем кадр интерфейса без окна и возвращаем подписи, которые кадр нарисовал.
 fn run_headless_frame(app: &mut EditorApp) -> Vec<String> {
@@ -179,24 +169,13 @@ pub(super) fn key_press(key: Key) -> Vec<Event> {
     ]
 }
 
-// Считаем центр кнопки тулбара таймлайна по её номеру.
-// Размеры кнопок заданы в панели таймлайна; если они изменятся, эта проверка изменится вместе с ними.
-pub(super) fn toolbar_button_center(config: &AppConfig, index: usize) -> Pos2 {
-    // Отступ строки тулбара от левого края панели.
-    const ROW_PADDING: f32 = 6.0;
-    // Размер квадратной кнопки тулбара.
-    const BUTTON_SIZE: f32 = 26.0;
-    // Зазор между кнопками строки.
-    const BUTTON_SPACING: f32 = 2.0;
-    // Верх панели таймлайна: окно минус служебная полоса и сама панель.
-    let panel_top =
-        HEADLESS_WINDOW.y - config.layout.status_bar_height - headless_panel_sizes(config).timeline;
-    // Середина строки тулбара по вертикали: кнопки выровнены по центру строки.
-    let y = panel_top + config.layout.timeline_toolbar_height / 2.0;
-    // Центр кнопки по горизонтали: тулбар рисует кнопки слева направо.
-    let x = ROW_PADDING + index as f32 * (BUTTON_SIZE + BUTTON_SPACING) + BUTTON_SIZE / 2.0;
-    // Возвращаем точку клика по кнопке.
-    Pos2::new(x, y)
+/// Центр кнопки тулбара таймлайна, нарисованной в последнем кадре.
+pub(super) fn toolbar_button_center(context: &Context, icon: TimelineIconKind) -> Pos2 {
+    let id = crate::ui::timeline::toolbar::drawn_button_id(icon);
+    context
+        .data(|memory| memory.get_temp::<egui::Rect>(id))
+        .unwrap_or_else(|| panic!("кнопка {icon:?} не нарисована"))
+        .center()
 }
 
 // Ищем рисованную подпись по её тексту и отдаём точку её центра.
@@ -381,7 +360,7 @@ fn toolbar_click_changes_document_through_controller() {
     // Первый кадр раскладывает панели и запоминает геометрию тулбара.
     let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
     // Точку клика считаем до заимствования приложения: конфиг остаётся доступен по чтению.
-    let delete_button = toolbar_button_center(&app.config, DELETE_BUTTON_INDEX);
+    let delete_button = toolbar_button_center(&context, TimelineIconKind::Delete);
     // Клик по кнопке удаления проходит путь панель → команда → документ.
     run_headless_click(&context, &mut app, delete_button);
     // Клип исчез из документа: команда дошла до владельца документа.
@@ -391,7 +370,7 @@ fn toolbar_click_changes_document_through_controller() {
     // Выделение снято: интерфейс не держит идентификатор удалённого клипа.
     assert!(app.state.primary_clip().is_none());
     // Точку клика по кнопке маркера считаем так же заранее.
-    let marker_button = toolbar_button_center(&app.config, MARKER_BUTTON_INDEX);
+    let marker_button = toolbar_button_center(&context, TimelineIconKind::Marker);
     // Клик по кнопке маркера ставит маркер в документ, а не в UI-состояние.
     run_headless_click(&context, &mut app, marker_button);
     // Маркер оказался содержимым проекта: его видит документ, а не панель.
@@ -642,14 +621,14 @@ fn history_buttons_restore_and_delete_the_clip_again() {
     // Первый кадр раскладывает панели и запоминает геометрию тулбара.
     let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
     // Удаляем клип настоящим кликом по кнопке тулбара.
-    let delete_button = toolbar_button_center(&app.config, DELETE_BUTTON_INDEX);
+    let delete_button = toolbar_button_center(&context, TimelineIconKind::Delete);
     run_headless_click(&context, &mut app, delete_button);
     // Клип исчез из документа.
     assert!(app.document().clip(video_clip).is_none());
     // Даём кадру устояться: кнопка отмены стала доступной только сейчас.
     settle_frame(&context, &mut app, 0.1);
     // Клик по кнопке отмены возвращает клип с прежним идентификатором.
-    let undo_button = toolbar_button_center(&app.config, UNDO_BUTTON_INDEX);
+    let undo_button = toolbar_button_center(&context, TimelineIconKind::Undo);
     run_headless_click(&context, &mut app, undo_button);
     // Вернувшийся клип сохранил идентификатор и диапазон: история хранит снимок состояния.
     assert_eq!(
@@ -664,7 +643,7 @@ fn history_buttons_restore_and_delete_the_clip_again() {
     // Даём кадру устояться: кнопка повтора стала доступной после отмены.
     settle_frame(&context, &mut app, 0.3);
     // Клик по кнопке повтора снова удаляет клип: повтор идёт тем же путём.
-    let redo_button = toolbar_button_center(&app.config, REDO_BUTTON_INDEX);
+    let redo_button = toolbar_button_center(&context, TimelineIconKind::Redo);
     run_headless_click(&context, &mut app, redo_button);
     // Клип снова исчез из документа.
     assert!(app.document().clip(video_clip).is_none());
@@ -682,7 +661,7 @@ fn undo_button_is_inert_while_history_is_empty() {
     // Первый кадр раскладывает панели и запоминает геометрию тулбара.
     let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
     // Клик по недоступной кнопке отмены не доходит до панели.
-    let undo_button = toolbar_button_center(&app.config, UNDO_BUTTON_INDEX);
+    let undo_button = toolbar_button_center(&context, TimelineIconKind::Undo);
     run_headless_click(&context, &mut app, undo_button);
     // Ни документа, ни подписи кнопка не тронула: она недоступна, а не «сделала no-op».
     assert_eq!(app.document(), &document_before);
@@ -1119,7 +1098,7 @@ fn delete_shortcut_matches_the_shared_editor_action_route() {
     shortcut.state.select_clip(clip);
 
     let direct_context = Context::default();
-    routed.invoke_editor_action(EditorActionRequest::DeletePrimaryClip, &direct_context);
+    routed.invoke_editor_action(EditorActionRequest::DeleteSelection, &direct_context);
 
     shortcut
         .state
@@ -1150,7 +1129,7 @@ fn split_shortcut_matches_the_shared_editor_action_route() {
     shortcut.state.player.place_playhead_for_tests(split_at);
 
     let direct_context = Context::default();
-    routed.invoke_editor_action(EditorActionRequest::SplitPrimaryClip, &direct_context);
+    routed.invoke_editor_action(EditorActionRequest::SplitAtPlayhead, &direct_context);
 
     shortcut
         .state
@@ -1186,7 +1165,7 @@ fn paste_keeps_a_model_fragment_after_the_source_clip_was_deleted() {
     app.state
         .player
         .place_playhead_for_tests(app.document().clip(clip).unwrap().end());
-    app.invoke_editor_action(EditorActionRequest::DeletePrimaryClip, &context);
+    app.invoke_editor_action(EditorActionRequest::DeleteSelection, &context);
     app.invoke_editor_action(EditorActionRequest::PasteAtPlayhead, &context);
 
     assert_eq!(app.document().clip_count(), count_before);

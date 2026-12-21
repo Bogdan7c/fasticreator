@@ -46,13 +46,11 @@ use crate::widgets::clip::{ClipChipParams, announce_clip_chip, clip_chip, clip_c
 use crate::widgets::control::Selection;
 // Импортируем подписи доступности и инструмент таймлайна.
 use crate::state::timeline::TimelineTool;
-// Импортируем единый planner разреза: его используют tool-click, shortcut и context menu.
-use crate::ui::timeline::split::split_clip;
 // Импортируем оболочку намерений панели: контекстное меню берёт готовый план удаления,
 // но этому модулю нужно вернуть только документные действия.
+use super::{blade, clip_menu};
 use crate::ui::timeline::TimelineAction;
 use crate::ui::timeline::clip_body::{ClipBody, ClipVisuals};
-use crate::widgets::menu::{menu_frame, menu_row};
 
 // Отступ плашки клипа от кромок дорожки сверху и снизу.
 pub(super) const CLIP_VERTICAL_INSET_PX: f32 = 4.0;
@@ -88,15 +86,6 @@ pub struct ClipsContext<'a> {
     pub modes: EditModes,
 }
 
-// Источник команды разреза определяет только судьбу активного инструмента, но не правила
-// монтажа. Поэтому клик инструментом и контекстное меню всегда используют один planner.
-enum SplitRequestOrigin {
-    // Разрез сделан активным инструментом: после него возвращаемся к безопасному выбору.
-    ToolClick,
-    // Контекстное меню не меняет выбранный инструмент пользователя.
-    ContextMenu,
-}
-
 // Рисуем и обслуживаем клипы одной дорожки.
 pub fn show_clips(
     // Контекст содержимого прокрутки: строки дорожек уже разложены.
@@ -110,7 +99,7 @@ pub fn show_clips(
     // Строка дорожки в координатах содержимого прокрутки.
     row: Rect,
     // Действия кадра: панель собирает их, а применяет владелец документа.
-    actions: &mut Vec<EditorAction>,
+    actions: &mut Vec<TimelineAction>,
     // Клипы, которых коснулась рамка выделения.
     marquee_hits: &mut Vec<ClipId>,
 ) {
@@ -209,7 +198,7 @@ pub fn show_clips(
                 ctx.modes,
             ) {
                 // Открываем транзакцию: все команды жеста войдут в одну запись истории.
-                actions.push(EditorAction::BeginGesture);
+                actions.push(EditorAction::BeginGesture.into());
             }
         }
         // Ведём жест, пока он открыт и тянется именно эта плашка.
@@ -233,7 +222,9 @@ pub fn show_clips(
                 ctx.modes,
             ) {
                 // Движение изменило положение: документ получает команды жеста.
-                DragStep::Commands(commands) => actions.extend(commands),
+                DragStep::Commands(commands) => {
+                    actions.extend(commands.into_iter().map(TimelineAction::from))
+                }
                 // Место занято: команд нет, плашка покажет конфликт.
                 DragStep::Blocked | DragStep::Idle => {}
             }
@@ -252,7 +243,7 @@ pub fn show_clips(
             // Применяем решение и объясняем причину отказа, если она есть.
             let finished = gesture::finish(state, end);
             // Действия жеста уходят владельцу документа.
-            actions.extend(finished.actions);
+            actions.extend(finished.actions.into_iter().map(TimelineAction::from));
             // Причина отказа модели объясняется словами: молчание здесь было бы потерей ввода.
             if let Some(error) = finished.refusal {
                 // Текст причины сочиняет слой надписей, а не панель.
@@ -263,29 +254,13 @@ pub fn show_clips(
         }
         // Обычный клик меняет выделение; разрез инструментом остаётся на месте.
         handle_clip_click(&ctx, state, actions, clip, &response);
+        blade::show_guide(ui, &ctx, state, &response, rect);
         // Правый клик сначала адресует конкретный ClipId, а уже затем открывает меню. Поэтому
         // действие не попадает в старое выделение, даже если меню показывается на другом клипе.
-        if response.clicked_by(PointerButton::Secondary) {
-            state.select_clip(clip.id());
+        if response.clicked_by(PointerButton::Secondary) && !state.is_clip_selected(clip.id()) {
+            gesture::select_with_links(state, ctx.document, clip.id(), ctx.modes.linked);
         }
-        response.context_menu(|menu| {
-            menu_frame(ctx.config).show(menu, |menu| {
-                if menu_row(menu, "Split at playhead", ctx.config).clicked() {
-                    request_split_at_playhead(
-                        &ctx,
-                        state,
-                        actions,
-                        clip,
-                        SplitRequestOrigin::ContextMenu,
-                    );
-                    menu.close();
-                }
-                if menu_row(menu, "Delete clip", ctx.config).clicked() {
-                    append_delete_commands(&ctx, state, actions, clip.id());
-                    menu.close();
-                }
-            });
-        });
+        clip_menu::show(&response, ctx, clip, actions);
     }
 }
 
@@ -426,7 +401,7 @@ fn handle_clip_click(
     // Состояние интерфейса: выделение и инструмент.
     state: &mut UiState,
     // Действия кадра.
-    actions: &mut Vec<EditorAction>,
+    actions: &mut Vec<TimelineAction>,
     // Клип, по которому кликнули.
     clip: &Clip,
     // Отклик плашки.
@@ -442,7 +417,10 @@ fn handle_clip_click(
     }
     // Инструмент разреза срабатывает по конкретному клипу в позиции плейхеда.
     if state.timeline.tool == TimelineTool::Split {
-        request_split_at_playhead(ctx, state, actions, clip, SplitRequestOrigin::ToolClick);
+        // Лезвие режет там, куда нажали, и остаётся в руке; с Shift — сквозь все дорожки.
+        if let Some(cut) = blade::cut_under(ctx, state, response) {
+            actions.push(EditorAction::Command(cut.command(ctx, clip)).into());
+        }
         return;
     }
     // Модификаторы клавиатуры включают режим добавления к выделению.
@@ -471,62 +449,6 @@ fn handle_clip_click(
     let linked = ctx.modes.linked;
     // Связь расширяет выделение всей группой клипа.
     gesture::select_with_links(state, ctx.document, clip.id(), linked);
-}
-
-// Собираем разрез по playhead одинаково для инструмента и контекстного меню.
-//
-// Важный инвариант: одна и та же пара клипов либо режется целиком одной групповой командой,
-// либо не режется вовсе. Меняется только UI-эффект от клика активным инструментом.
-fn request_split_at_playhead(
-    ctx: &ClipsContext<'_>,
-    state: &mut UiState,
-    actions: &mut Vec<EditorAction>,
-    clip: &Clip,
-    origin: SplitRequestOrigin,
-) {
-    let outcome = split_clip(
-        ctx.document,
-        clip.id(),
-        state.player.playhead(),
-        ctx.modes.linked,
-    );
-    match (outcome.refusal, outcome.blocked) {
-        (Some(error), _) => state.notify(crate::ui::notices::command_error_text(
-            &crate::editor::CommandError::Clip(error),
-        )),
-        (None, true) => state.notify(crate::ui::notices::LINKED_EDIT_BLOCKED),
-        (None, false) => {}
-    }
-    actions.extend(outcome.actions);
-    if matches!(origin, SplitRequestOrigin::ToolClick) {
-        state.timeline.select_tool(TimelineTool::Select);
-    }
-}
-
-// Используем тот же planner удаления, что и кнопка и shortcut: магнит и связанная пара
-// остаются одной атомарной исторической операцией независимо от места вызова.
-fn append_delete_commands(
-    ctx: &ClipsContext<'_>,
-    state: &mut UiState,
-    actions: &mut Vec<EditorAction>,
-    clip: ClipId,
-) {
-    let outcome = crate::ui::timeline::delete::delete_clip(ctx.document, clip, ctx.modes);
-    match (outcome.refusal, outcome.blocked) {
-        (Some(error), _) => state.notify(crate::ui::notices::clip_error_text(error)),
-        (None, true) => state.notify(crate::ui::notices::LINKED_EDIT_BLOCKED),
-        (None, false) => {
-            actions.extend(
-                outcome
-                    .actions
-                    .into_iter()
-                    .filter_map(|action| match action {
-                        TimelineAction::Document(action) => Some(action),
-                        TimelineAction::Transport(_) | TimelineAction::Workspace(_) => None,
-                    }),
-            );
-        }
-    }
 }
 
 // Рисуем полосы захвата у краёв плашки: за них клип обрезают.

@@ -82,7 +82,7 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         // Точка входа в источник отрицательная.
         ClipOpError::NegativeSourceStart => "The source start cannot be negative.",
         // Плейхед находится за пределами выбранного клипа.
-        ClipOpError::SplitPointOutsideClip => "Move the playhead inside the clip before splitting.",
+        ClipOpError::SplitPointOutsideClip => "No clip under this point to cut.",
         // Клип не подходит дорожке по виду содержимого.
         ClipOpError::TrackKindMismatch => "This track cannot hold that kind of clip.",
         // Клип ссылается на поток, которого нет в источнике: файл описывает невозможный монтаж.
@@ -97,8 +97,7 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::LinkNeedsTwoClips => "Select two clips on different tracks to link them.",
         // Связь внутри одной дорожки не выражает пару видео и звука.
         ClipOpError::LinkSameTrack => "Linked clips must stay on different tracks.",
-        // Разрез должен попадать в оба клипа связанной пары.
-        ClipOpError::LinkedSplitOutsideClip => "The linked clip does not cover this split point.",
+        ClipOpError::NoGapHere => "There is no gap here.",
         // Обрезка пары с разной скоростью развела бы материал.
         ClipOpError::LinkedTrimUnsupported => {
             "Linked clips with different speeds cannot be trimmed together."
@@ -158,9 +157,9 @@ pub fn change_notice(change: &DocumentChange) -> Option<&'static str> {
     // Разбираем описание изменения: подтверждение есть только у заметных команд.
     match change {
         // Удаление клипа меняет состав таймлайна.
-        DocumentChange::ClipDeleted { .. } => Some("Clip deleted."),
+        DocumentChange::ClipsDeleted { .. } => Some("Deleted."),
         // Разрез создаёт новый клип и выделяет его.
-        DocumentChange::ClipsSplit { .. } => Some("Clip split at the playhead."),
+        DocumentChange::ClipsSplit { .. } => Some("Clip split."),
         // Состояние дорожки видно в заголовке, но подтверждение полезно.
         DocumentChange::TrackStateChanged { .. } => Some("Track setting updated."),
         // Маркеры линейки объявляем словами: они маленькие на экране.
@@ -181,15 +180,6 @@ pub fn change_notice(change: &DocumentChange) -> Option<&'static str> {
         _ => None,
     }
 }
-
-// Причина недоступности кнопки оси предпросмотра.
-//
-// Ось — часть оверлеев холста: она появится вместе с трансформациями кадра (шаг 14).
-// Пока исполнителя нет, кнопка не притворяется работающей, а объясняет, когда она оживёт.
-pub const PREVIEW_AXIS_UNAVAILABLE: &str = "The preview axis arrives with canvas overlays (soon)";
-
-// Причина недоступности кнопки удаления маркера.
-pub const MARKER_REMOVE_EMPTY_REASON: &str = "Select a marker line on the ruler first";
 
 // Подсказка строки поиска библиотеки.
 pub const LIBRARY_SEARCH_HINT: &str = "Search for file names, scenes, or dialogs";
@@ -273,15 +263,6 @@ pub const IMPORT_CANCEL_REQUESTED: &str = "Cancelling the analysis…";
 pub const MARKER_NAME_HINT: &str = "Marker name";
 // Подпись кнопки удаления маркера.
 pub const DELETE_MARKER: &str = "Delete marker";
-// Подпись кнопки удаления маркера в тулбаре таймлайна.
-pub const DELETE_MARKER_TOOLTIP: &str = "Delete selected marker";
-
-// Правка связанной пары отклонена из-за занятого места.
-//
-// Причина не приходит из модели отдельным значением: место — это состояние документа,
-// а не ошибка команды. Поэтому текст живёт здесь и объясняет пользователю, что случилось.
-pub const LINKED_EDIT_BLOCKED: &str = "The linked clip has no room for this edit.";
-
 // Переводим причину отказа начала жеста в короткий текст.
 pub fn gesture_error_text(error: GestureError) -> &'static str {
     // Единственная причина: второй жест начался поверх открытого.

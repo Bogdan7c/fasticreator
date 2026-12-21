@@ -1,0 +1,263 @@
+//! Исполнение монтажных запросов: какие клипы они касаются и что происходит с курсором.
+//!
+//! Последствия правки считает документ. Здесь выбираются цели — выделение либо клип под
+//! курсором — и режимы таймлайна переводятся в политики документа.
+
+use super::EditorApp;
+use crate::editor::{EditorAction, EditorCommand};
+use crate::model::creative::EffectKind;
+use crate::model::effects::{BuiltInEffect, EffectSettings, EffectTarget};
+use crate::model::ids::ClipId;
+use crate::model::project::{Clip, ClipEdge, GapPolicy, LinkPolicy};
+use crate::model::time::Time;
+use crate::state::player::TransportAction;
+use crate::ui::editor_request::EditPoint;
+
+const NO_CLIP_HERE: &str = "Select a clip or move the playhead over one.";
+const NOT_A_PICTURE: &str = "Select a video or text clip first.";
+
+impl EditorApp {
+    /// Удаляет выделенные клипы, а если их нет — выбранный маркер.
+    pub(super) fn delete_selection(&mut self, gap: GapPolicy) {
+        if self.state.selection().clips().is_empty()
+            && let Some(marker) = self.state.marker.selected()
+        {
+            self.apply_command(EditorCommand::DeleteMarker { marker });
+            return;
+        }
+        self.apply_command(EditorCommand::DeleteClips {
+            clips: self.state.selection().clips().to_vec(),
+            gap,
+            links: self.link_policy(),
+        });
+    }
+
+    pub(super) fn split_at_playhead(&mut self) {
+        let clips = self.clips_at_playhead();
+        self.split(clips);
+    }
+
+    pub(super) fn split_all_at_playhead(&mut self) {
+        let clips = self.crossing_playhead().map(Clip::id).collect();
+        self.split(clips);
+    }
+
+    fn split(&mut self, clips: Vec<ClipId>) {
+        if clips.is_empty() {
+            self.state.notify(NO_CLIP_HERE);
+            return;
+        }
+        self.apply_command(EditorCommand::SplitClips {
+            clips,
+            at: self.state.player.playhead(),
+            links: self.link_policy(),
+        });
+    }
+
+    pub(super) fn trim_to_playhead(&mut self, edge: ClipEdge) {
+        let clips = self.clips_at_playhead();
+        let Some(first) = clips.first().copied() else {
+            self.state.notify(NO_CLIP_HERE);
+            return;
+        };
+        let at = self.state.player.playhead();
+        self.apply_command(EditorCommand::TrimClipsTo {
+            clips,
+            edge,
+            at,
+            gap: self.gap_policy(),
+            links: self.link_policy(),
+        });
+        // Клип подъехал на место отрезанного: курсор едет с ним, и кадр под ним прежний.
+        let start = self.controller.document().clip(first).map(Clip::start);
+        if let Some(start) = start.filter(|start| edge == ClipEdge::Start && *start < at) {
+            self.apply_transport_action(TransportAction::Seek(start));
+        }
+    }
+
+    pub(super) fn paste_attributes(&mut self) {
+        if let Some(fragment) = self.clipboard.clone() {
+            self.apply_command(EditorCommand::PasteClipAttributes {
+                fragment,
+                clips: self.state.selection().clips().to_vec(),
+            });
+        }
+    }
+
+    pub(super) fn link_selection(&mut self) {
+        self.apply_command(EditorCommand::LinkClips {
+            clips: self.state.selection().clips().to_vec(),
+        });
+    }
+
+    /// Звук перестаёт ходить за картинкой и остаётся выделенным: дальше обычно правят его.
+    pub(super) fn detach_audio(&mut self) {
+        let document = self.controller.document();
+        let mut pair: Vec<ClipId> = Vec::new();
+        for clip in self.state.selection().clips() {
+            pair.push(*clip);
+            pair.extend(document.linked_partners(*clip));
+        }
+        pair.sort();
+        pair.dedup();
+        pair.retain(|clip| document.has_link(*clip));
+        if pair.is_empty() {
+            self.state.notify("This clip has no linked audio.");
+            return;
+        }
+        let sounds: Vec<ClipId> = pair
+            .iter()
+            .copied()
+            .filter(|clip| {
+                document
+                    .clip(*clip)
+                    .is_some_and(|clip| clip.accepts_effects_on(EffectTarget::Sound))
+            })
+            .collect();
+        self.apply_command(EditorCommand::UnlinkClips { clips: pair });
+        if !sounds.is_empty() {
+            self.state.set_selection(&sounds, false);
+        }
+    }
+
+    pub(super) fn select_clip_at_playhead(&mut self) {
+        let clip = self.crossing_playhead().map(Clip::id).next();
+        let linked = self.state.timeline.linked_tracks;
+        match clip {
+            Some(clip) => crate::ui::timeline::gesture::select_with_links(
+                &mut self.state,
+                self.controller.document(),
+                clip,
+                linked,
+            ),
+            None => self.state.notify(NO_CLIP_HERE),
+        }
+    }
+
+    pub(super) fn go_to_edit(&mut self, target: EditPoint) {
+        let playhead = self.state.player.playhead();
+        let edits = self
+            .controller
+            .document()
+            .tracks()
+            .iter()
+            .flat_map(|track| track.clips())
+            .flat_map(|clip| [clip.start(), clip.end()]);
+        let found = match target {
+            EditPoint::Previous => edits.filter(|at| *at < playhead).max(),
+            EditPoint::Next => edits.filter(|at| *at > playhead).min(),
+        };
+        if let Some(at) = found {
+            self.apply_transport_action(TransportAction::Seek(at));
+        }
+    }
+
+    /// Повторное нажатие возвращает картинку: отражение — эффект, и его видно в инспекторе.
+    pub(super) fn mirror_selection(&mut self) {
+        let flip = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::FlipHorizontal));
+        self.edit_pictures(|clip| {
+            let applied = clip
+                .effects()
+                .instances()
+                .iter()
+                .find(|effect| *effect.kind() == flip);
+            match applied {
+                Some(effect) => EditorCommand::RemoveClipEffect {
+                    clip: clip.id(),
+                    effect: effect.id(),
+                },
+                None => EditorCommand::AddClipEffect {
+                    clip: clip.id(),
+                    kind: flip.clone(),
+                },
+            }
+        });
+    }
+
+    pub(super) fn rotate_selection(&mut self) {
+        self.edit_pictures(|clip| {
+            let mut style = clip.style().clone();
+            // Инспектор показывает угол от -180 до 180.
+            style.rotation = (style.rotation + 90.0 + 180.0).rem_euclid(360.0) - 180.0;
+            EditorCommand::SetClipStyle {
+                clip: clip.id(),
+                style,
+            }
+        });
+    }
+
+    fn edit_pictures(&mut self, edit: impl Fn(&Clip) -> EditorCommand) {
+        let document = self.controller.document();
+        let commands: Vec<EditorCommand> = self
+            .state
+            .selection()
+            .clips()
+            .iter()
+            .filter_map(|clip| document.clip(*clip))
+            .filter(|clip| clip.accepts_effects_on(EffectTarget::Picture))
+            .map(edit)
+            .collect();
+        if commands.is_empty() {
+            self.state.notify(NOT_A_PICTURE);
+            return;
+        }
+        self.apply_command(EditorCommand::Group(commands));
+    }
+
+    pub(super) fn crop_selection(&mut self) {
+        let subject = self
+            .controller
+            .document()
+            .sole_subject(self.state.selection().clips())
+            .filter(|clip| clip.media_source().is_some())
+            .filter(|clip| clip.accepts_effects_on(EffectTarget::Picture))
+            .map(Clip::id);
+        match subject {
+            Some(_) => self.state.canvas.enter_crop_mode(),
+            None => self.state.notify("Select one video clip to crop."),
+        }
+    }
+
+    pub(super) fn gap_policy(&self) -> GapPolicy {
+        if self.state.timeline.main_magnet {
+            GapPolicy::CloseOnMainTrack
+        } else {
+            GapPolicy::Keep
+        }
+    }
+
+    pub(super) fn link_policy(&self) -> LinkPolicy {
+        LinkPolicy::of(self.state.timeline.linked_tracks)
+    }
+
+    fn apply_command(&mut self, command: EditorCommand) {
+        self.apply_actions(vec![EditorAction::Command(command)]);
+    }
+
+    /// Выделенные клипы под курсором; если таких нет — верхний клип под ним.
+    fn clips_at_playhead(&self) -> Vec<ClipId> {
+        let crossing: Vec<ClipId> = self.crossing_playhead().map(Clip::id).collect();
+        let selected: Vec<ClipId> = crossing
+            .iter()
+            .copied()
+            .filter(|clip| self.state.is_clip_selected(*clip))
+            .collect();
+        if selected.is_empty() {
+            crossing.into_iter().take(1).collect()
+        } else {
+            selected
+        }
+    }
+
+    /// Клипы незапертых дорожек, внутри которых стоит курсор, сверху вниз.
+    fn crossing_playhead(&self) -> impl Iterator<Item = &Clip> {
+        let at: Time = self.state.player.playhead();
+        self.controller
+            .document()
+            .tracks()
+            .iter()
+            .filter(|track| !track.locked())
+            .flat_map(|track| track.clips())
+            .filter(move |clip| clip.start() < at && at < clip.end())
+    }
+}

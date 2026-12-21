@@ -4,7 +4,10 @@
 //! а не два похожих набора констант. Панели меню описывают только свои пункты.
 
 // Импортируем геометрию всплывающей панели и рисование.
-use egui::{Align2, CornerRadius, FontId, Frame, Margin, Pos2, Response, Sense, Stroke, Ui, Vec2};
+use egui::{
+    Align2, CornerRadius, FontId, Frame, Margin, Pos2, Response, Sense, Stroke, Ui, Vec2,
+    WidgetInfo, WidgetType,
+};
 
 // Импортируем конфиг темы: цвета и размеры берутся оттуда.
 use crate::config::AppConfig;
@@ -83,7 +86,22 @@ pub fn menu_row(
         // Цвет основного текста.
         config.theme.text_primary,
     );
+    // Имя пункта нужно программам чтения с экрана: сам текст нарисован поверх.
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
     // Отдаём отклик строки: по нему вызывающий код узнаёт о нажатии.
+    response
+}
+
+/// Пункт с подсказкой у правого края: туда меню пишет горячую клавишу.
+pub fn menu_hint_row(ui: &mut Ui, label: &str, hint: &str, config: &AppConfig) -> Response {
+    let response = menu_row(ui, label, config);
+    ui.painter().text(
+        response.rect.right_center() - Vec2::new(ROW_TEXT_INSET, 0.0),
+        Align2::RIGHT_CENTER,
+        hint,
+        FontId::proportional(11.0),
+        config.theme.text_secondary,
+    );
     response
 }
 

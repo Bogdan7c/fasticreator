@@ -14,7 +14,7 @@
 use std::time::SystemTime;
 
 // Импортируем типы документа, которые нужны применению команд.
-use crate::model::project::{EditOutcome, InsertedClip, Project};
+use crate::model::project::{ClipOpError, EditOutcome, InsertedClip, Project};
 
 // Импортируем типизированные команды монтажа.
 use super::command::EditorCommand;
@@ -315,6 +315,17 @@ fn placement_changes(placed: InsertedClip) -> impl Iterator<Item = DocumentChang
 
 // Применяем одну команду к документу.
 // Функция не знает про ревизию, историю и жесты: их ведёт владелец документа.
+/// Выполняет многошаговую операцию над копией: отказ на полпути не трогает документ.
+fn staged(
+    document: &mut Project,
+    operation: impl FnOnce(&mut Project) -> Result<DocumentChange, ClipOpError>,
+) -> Result<DocumentChange, CommandError> {
+    let mut attempt = document.clone();
+    let change = operation(&mut attempt).map_err(CommandError::Clip)?;
+    *document = attempt;
+    Ok(change)
+}
+
 fn apply_one(
     // Документ, к которому применяется команда: живой или временная копия группы.
     document: &mut Project,
@@ -370,15 +381,37 @@ fn apply_one(
             .relink_media_source(media, &path)
             .map(|outcome| edited(outcome, DocumentChange::MediaSourceRelinked { media }))
             .map_err(CommandError::Media),
-        // Удаление клипа: описание изменения помнит, какой именно клип исчез.
-        EditorCommand::DeleteClip { clip } => document
-            .delete_clip(clip)
-            .map(|removed| DocumentChange::ClipDeleted { clip: removed.id() })
-            .map_err(CommandError::Clip),
-        EditorCommand::SplitClips { clips, at } => document
-            .split_clips(&clips, at)
-            .map(|rights| DocumentChange::ClipsSplit { rights })
-            .map_err(CommandError::Clip),
+        EditorCommand::DeleteClips { clips, gap, links } => staged(document, |document| {
+            document
+                .delete_clips(&clips, gap, links)
+                .map(|clips| DocumentChange::ClipsDeleted { clips })
+        }),
+        EditorCommand::SplitClips { clips, at, links } => staged(document, |document| {
+            document
+                .split_clips(&clips, at, links)
+                .map(|rights| DocumentChange::ClipsSplit { rights })
+        }),
+        EditorCommand::TrimClipsTo {
+            clips,
+            edge,
+            at,
+            gap,
+            links,
+        } => staged(document, |document| {
+            document
+                .trim_clips_to(&clips, edge, at, gap, links)
+                .map(|()| DocumentChange::ClipsRearranged)
+        }),
+        EditorCommand::CloseGap { track, at, links } => staged(document, |document| {
+            document
+                .close_gap(track, at, links)
+                .map(|()| DocumentChange::ClipsRearranged)
+        }),
+        EditorCommand::PasteClipAttributes { fragment, clips } => staged(document, |document| {
+            document
+                .paste_clip_attributes(&fragment, &clips)
+                .map(|outcome| edited(outcome, DocumentChange::AttributesPasted))
+        }),
         // Вставка clipboard остаётся одной документной командой: Project выдаёт IDs и делает
         // проверку всех дорожек атомарно, поэтому history никогда не увидит половину вставки.
         EditorCommand::PasteClipFragment { fragment, at } => document
@@ -592,6 +625,12 @@ fn apply_parts(
     // Копия документа отделяет попытку группы от настоящего документа.
     // Копия делается на явную групповую команду, а не на каждый кадр отрисовки.
     let mut staged = document.clone();
+    // Пока клипы группы переезжают по одному, склейки расходятся и переходы пропадают;
+    // правке одной геометрии их можно вернуть в конце.
+    let transitions = parts
+        .iter()
+        .all(EditorCommand::only_moves_clips)
+        .then(|| staged.transitions().to_vec());
     // Собираем описания изменений частей в порядке команд.
     let mut changes = Vec::with_capacity(parts.len());
     // Применяем части по порядку к копии документа.
@@ -608,6 +647,9 @@ fn apply_parts(
                 });
             }
         }
+    }
+    if let Some(transitions) = transitions {
+        staged.revive_transitions(transitions);
     }
     // Схлопываем изменения частей в одно описание.
     let change = DocumentChange::group(changes);

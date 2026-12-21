@@ -105,8 +105,10 @@ fn edits_update_the_montage_without_stopping_and_marks_do_not_touch_it() {
     run_frame(&context, &mut app, Vec::new(), 0.5);
     assert_eq!(app.fake_playback().state().updated, updated);
     let clip = app.document().tracks()[2].clips()[0].id();
-    app.apply_actions(vec![EditorAction::Command(EditorCommand::DeleteClip {
-        clip,
+    app.apply_actions(vec![EditorAction::Command(EditorCommand::DeleteClips {
+        clips: vec![clip],
+        gap: crate::model::project::GapPolicy::Keep,
+        links: crate::model::project::LinkPolicy::IgnoreLinks,
     })]);
     run_frame(&context, &mut app, Vec::new(), 1.0);
     assert_eq!(app.fake_playback().state().updated, updated + 1);

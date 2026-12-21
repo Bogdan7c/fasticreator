@@ -21,32 +21,6 @@ use super::{Clip, ClipEdge, ClipId, ClipOpError, EditPlan, EditStep, Placement, 
 use crate::model::effects::EffectTarget;
 use crate::model::time::Time;
 
-// Правка одного клипа, у которой есть последствия для его связанных партнёров.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LinkedEdit {
-    // Край клипа двигают обрезкой: пара обрезается тем же краем на ту же величину.
-    Trim {
-        // Клип, у которого двигают край.
-        clip: ClipId,
-        // Какой край обрезают.
-        edge: ClipEdge,
-        // Новая позиция края на таймлайне.
-        at: Time,
-    },
-    // Клип разрезают: пара режется в той же точке времени.
-    Split {
-        // Клип, который режут.
-        clip: ClipId,
-        // Точка разреза на таймлайне.
-        at: Time,
-    },
-    // Клип удаляют: пара уходит с дорожек целиком.
-    Delete {
-        // Клип, который удаляют.
-        clip: ClipId,
-    },
-}
-
 // Реализация плана последствий связи.
 impl Project {
     // Отдаём участников связи, кроме самого клипа.
@@ -95,23 +69,8 @@ impl Project {
         !self.linked_partners(clip).is_empty()
     }
 
-    // Планируем правки участников связи, вызванные правкой одного клипа.
-    //
-    // Пустой план означает «у клипа нет связи»: это нормальный случай, а не ошибка.
-    pub fn plan_partner_edits(&self, edit: LinkedEdit) -> EditPlan {
-        // Разбираем вид правки: у каждого своя связь между клипом и его партнёрами.
-        match edit {
-            // Обрезка: партнёры двигают тот же край на ту же величину таймлайна.
-            LinkedEdit::Trim { clip, edge, at } => self.plan_partner_trims(clip, edge, at),
-            // Разрез: партнёры режутся в той же точке времени.
-            LinkedEdit::Split { clip, at } => self.plan_partner_splits(clip, at),
-            // Удаление: пара уходит с дорожек целиком.
-            LinkedEdit::Delete { clip } => self.plan_partner_deletes(clip),
-        }
-    }
-
     // Планируем обрезку связанных клипов вместе с клипом, за который взялся пользователь.
-    fn plan_partner_trims(
+    pub fn plan_partner_trims(
         &self,
         // Клип, у которого двигают край.
         clip: ClipId,
@@ -176,77 +135,6 @@ impl Project {
             }
         }
         // Отдаём шаги обрезки участников связи.
-        EditPlan::Steps(steps)
-    }
-
-    // Планируем разрез связанных клипов вместе с клипом под курсором.
-    fn plan_partner_splits(&self, clip: ClipId, at: Time) -> EditPlan {
-        // Клип под курсором нужен как точка отсчёта общего времени.
-        let Some(anchor) = self.clip(clip) else {
-            // Клипа нет: правка адресует несуществующий объект.
-            return EditPlan::Refused(ClipOpError::ClipNotFound);
-        };
-        // Сдвиг точки разреза внутрь клипа: у пары он один и тот же по таймлайну.
-        let offset = Time::from_ticks(at.ticks().saturating_sub(anchor.start().ticks()));
-        // Собираем шаги разреза участников связи.
-        let mut steps = Vec::new();
-        // Перебираем участников связи.
-        for partner in self.linked_partners(clip) {
-            // Участник обязан существовать и лежать на дорожке документа.
-            let Some(track) = self.track_of_clip(partner) else {
-                // Клипа нет: правка адресует несуществующий объект.
-                return EditPlan::Refused(ClipOpError::ClipNotFound);
-            };
-            // Запертая дорожка участника запрещает правку: пара разъехалась бы молча.
-            if track.locked() {
-                // Причина отказа называет именно связь.
-                return EditPlan::Refused(ClipOpError::LinkedTrackLocked);
-            }
-            // Участник нужен для проверки его собственных границ.
-            let Some(partner_clip) = track.clip(partner) else {
-                // Клип исчез между поиском дорожки и чтением.
-                return EditPlan::Refused(ClipOpError::ClipNotFound);
-            };
-            // Точка разреза участника: та же позиция внутри пары.
-            let partner_at =
-                Time::from_ticks(partner_clip.start().ticks().saturating_add(offset.ticks()));
-            // Точка разреза обязана лежать строго внутри клипа участника: иначе он остался бы целым.
-            if !partner_clip.timeline().contains(partner_at) || partner_at == partner_clip.start() {
-                // Второй клип пары не покрывает эту часть материала: разрез невозможен.
-                return EditPlan::Refused(ClipOpError::LinkedSplitOutsideClip);
-            }
-            // Запоминаем шаг разреза.
-            steps.push(EditStep::Split {
-                // Клип, который режется вместе с парой.
-                clip: partner,
-                // Точка разреза на таймлайне участника.
-                at: partner_at,
-            });
-        }
-        // Отдаём шаги разреза участников связи.
-        EditPlan::Steps(steps)
-    }
-
-    // Планируем удаление связанных клипов вместе с клипом под курсором.
-    fn plan_partner_deletes(&self, clip: ClipId) -> EditPlan {
-        // Собираем шаги удаления участников связи.
-        let mut steps = Vec::new();
-        // Перебираем участников связи.
-        for partner in self.linked_partners(clip) {
-            // Участник обязан лежать на дорожке документа.
-            let Some(track) = self.track_of_clip(partner) else {
-                // Клипа нет: правка адресует несуществующий объект.
-                return EditPlan::Refused(ClipOpError::ClipNotFound);
-            };
-            // Запертая дорожка участника запрещает правку: половина пары осталась бы на дорожке.
-            if track.locked() {
-                // Причина отказа называет именно связь.
-                return EditPlan::Refused(ClipOpError::LinkedTrackLocked);
-            }
-            // Запоминаем шаг удаления.
-            steps.push(EditStep::Delete { clip: partner });
-        }
-        // Отдаём шаги удаления участников связи.
         EditPlan::Steps(steps)
     }
 }
@@ -429,86 +317,6 @@ mod tests {
         assert_eq!(
             project.unlink_clips(&[audio_clip]),
             Ok(crate::model::project::EditOutcome::Unchanged)
-        );
-    }
-
-    // Проверяем разрез связанной пары: обе части режутся в одной точке времени.
-    #[test]
-    fn linked_split_cuts_both_clips_at_the_same_time() {
-        // Документ с двумя дорожками.
-        let (mut project, video_clip, audio_clip) = project_with_two_tracks();
-        // Связываем пару.
-        project
-            .link_clips(&[video_clip, audio_clip])
-            .expect("пара связывается");
-        // Считаем шаги правки пары: ролик режется на третьей секунде.
-        let plan = project.plan_partner_edits(LinkedEdit::Split {
-            clip: video_clip,
-            at: secs(3.0),
-        });
-        // Голос должен разрезаться там же.
-        let steps = match plan {
-            EditPlan::Steps(steps) => steps,
-            other => panic!("ожидался план разреза пары, получено {other:?}"),
-        };
-        assert_eq!(
-            steps,
-            vec![EditStep::Split {
-                clip: audio_clip,
-                at: secs(3.0),
-            }]
-        );
-        // Точка разреза вне голоса отклоняет всю правку.
-        assert_eq!(
-            project.plan_partner_edits(LinkedEdit::Split {
-                clip: video_clip,
-                at: secs(1.0),
-            }),
-            EditPlan::Steps(vec![EditStep::Split {
-                clip: audio_clip,
-                at: secs(1.0),
-            }])
-        );
-        // Клип короче: точка разреза вне второго клипа пары.
-        let mut shorter = project.clone();
-        shorter
-            .trim_clip(audio_clip, ClipEdge::End, secs(2.0))
-            .expect("обрезка голоса проходит");
-        assert_eq!(
-            shorter.plan_partner_edits(LinkedEdit::Split {
-                clip: video_clip,
-                at: secs(3.0),
-            }),
-            EditPlan::Refused(ClipOpError::LinkedSplitOutsideClip)
-        );
-    }
-
-    // Проверяем удаление связанной пары: уходит и второй экземпляр материала.
-    #[test]
-    fn linked_delete_takes_the_whole_pair() {
-        // Документ с двумя дорожками.
-        let (mut project, video_clip, audio_clip) = project_with_two_tracks();
-        // Связываем пару.
-        project
-            .link_clips(&[video_clip, audio_clip])
-            .expect("пара связывается");
-        // Считаем шаги удаления.
-        let plan = project.plan_partner_edits(LinkedEdit::Delete { clip: video_clip });
-        assert_eq!(
-            plan,
-            EditPlan::Steps(vec![EditStep::Delete { clip: audio_clip }])
-        );
-        // Запертая дорожка второго экземпляра отклоняет удаление пары целиком.
-        let audio_track = project
-            .track_of_clip(audio_clip)
-            .expect("дорожка клипа есть")
-            .id();
-        project
-            .set_track_state(audio_track, crate::model::project::TrackState::Lock(true))
-            .expect("состояние дорожки меняется");
-        assert_eq!(
-            project.plan_partner_edits(LinkedEdit::Delete { clip: video_clip }),
-            EditPlan::Refused(ClipOpError::LinkedTrackLocked)
         );
     }
 }

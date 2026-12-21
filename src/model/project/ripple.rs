@@ -17,8 +17,8 @@
 
 // Импортируем клип, дорожку и сам документ: план читает их, но не меняет.
 use super::{
-    Clip, ClipEdge, ClipId, ClipOpError, EditPlan, EditStep, LinkedEdit, Placement, PlannedClip,
-    Project, Track, TrackId,
+    Clip, ClipEdge, ClipId, ClipOpError, EditPlan, EditStep, Placement, PlannedClip, Project,
+    Track, TrackId,
 };
 // Импортируем точное время и полуоткрытые интервалы: сдвиг считается в тиках.
 use crate::model::time::{Time, TimeRange};
@@ -90,11 +90,6 @@ pub enum RippleEdit<'a> {
         // Положения всех клипов документа на момент начала жеста.
         snapshot: &'a [PlannedClip],
     },
-    // Клип удаляют с дорожки.
-    Delete {
-        // Клип, который удаляют.
-        clip: ClipId,
-    },
 }
 
 // Ответ магнита на правку.
@@ -137,8 +132,6 @@ impl Project {
                 edge_before,
                 snapshot,
             } => self.ripple_trim(clip, edge, at, edge_before, snapshot, links),
-            // Удаление: хвост закрывает образовавшуюся дыру.
-            RippleEdit::Delete { clip } => self.ripple_delete(clip, links),
         }
     }
 
@@ -421,14 +414,7 @@ impl Project {
         // свободен, поэтому хвост главной дорожки им не помеха.
         if links.keeps_partners() {
             // Спрашиваем план пары.
-            match self.plan_partner_edits(LinkedEdit::Trim {
-                // Клип, у которого двигают край.
-                clip: clip_id,
-                // Край тот, за который потянули.
-                edge,
-                // Позиция края на таймлайне.
-                at,
-            }) {
+            match self.plan_partner_trims(clip_id, edge, at) {
                 // Участник связи не может поехать: правка отклоняется целиком.
                 EditPlan::Blocked { by } => {
                     return RipplePlan::Applied(EditPlan::Blocked { by });
@@ -547,100 +533,6 @@ impl Project {
             // Клипы самого жеста в хвост не попадают.
             .filter(|anchor| !excluded.contains(&anchor.clip))
             .collect()
-    }
-
-    // Планируем удаление клипа на главной дорожке вместе с закрытием дыры.
-    //
-    // Удаление выполняется одной командой в момент подтверждения, а не живым предпросмотром,
-    // поэтому снимок берётся прямо здесь: он описывает документ в момент расчёта.
-    fn ripple_delete(
-        // Документ: по нему считаются хвост и участники связи.
-        &self,
-        // Клип, который удаляют.
-        clip_id: ClipId,
-        // Политика связи: едут ли партнёры вместе с хвостом.
-        links: LinkPolicy,
-    ) -> RipplePlan {
-        // Клип обязан лежать на дорожке документа.
-        let Some(track) = self.track_of_clip(clip_id) else {
-            // Клипа нет: правка адресует несуществующий объект.
-            return RipplePlan::Applied(EditPlan::Refused(ClipOpError::ClipNotFound));
-        };
-        // Магнит работает только на главной видеодорожке.
-        if !self.is_main_track(track.id()) {
-            // Правка проходит обычным порядком.
-            return RipplePlan::NotApplicable;
-        }
-        // Заблокированную дорожку не двигают ни правкой, ни её хвостом.
-        if track.locked() {
-            // Причина та же, что у команды удаления на запертой дорожке.
-            return RipplePlan::Applied(EditPlan::Refused(ClipOpError::TrackLocked));
-        }
-        // Клип нужен для его длины и конца.
-        let Some(clip) = track.clip(clip_id) else {
-            // Клип исчез между поиском дорожки и чтением.
-            return RipplePlan::Applied(EditPlan::Refused(ClipOpError::ClipNotFound));
-        };
-        // Хвост закрывает дыру: он едет назад на длину удалённого клипа.
-        let delta = Time::from_ticks(clip.duration().ticks().saturating_neg());
-        // Положения клипов в момент расчёта: по ним считаются места хвоста и участников связи.
-        let snapshot = self.clip_snapshot();
-        // Хвост — это клипы дорожки, стоящие не раньше конца удаляемого клипа.
-        let tail = self.tail_of_snapshot(&snapshot, track.id(), clip.end(), &[clip_id]);
-        // Собираем идентификаторы клипов, которые меняют место: удаляемый клип и хвост.
-        let mut moved = vec![clip_id];
-        // Клипы хвоста тоже уезжают, поэтому местами не мешают.
-        moved.extend(tail.iter().map(|anchor| anchor.clip));
-        // Собираем шаги: сначала удаление, затем сдвиг хвоста на освободившееся место.
-        let mut steps = Vec::with_capacity(tail.len() + 1);
-        // Удаление идёт первым: документ не должен держать клип и хвост одновременно.
-        steps.push(EditStep::Delete { clip: clip_id });
-        // Хвост едет на освободившееся место.
-        for anchor in tail {
-            // Новое начало клипа хвоста.
-            let start = Time::from_ticks(anchor.start.ticks().saturating_add(delta.ticks()));
-            // Документ не знает отрицательного времени.
-            if start.is_negative() {
-                // Магнит отказывается уводить хвост за начало проекта.
-                return RipplePlan::Applied(EditPlan::Refused(ClipOpError::NegativeTimelineStart));
-            }
-            // Клип хвоста нужен для длины: длину правка не меняет.
-            let Some(neighbour) = self.clip(anchor.clip) else {
-                // Клип исчез между поиском дорожки и чтением.
-                return RipplePlan::Applied(EditPlan::Refused(ClipOpError::ClipNotFound));
-            };
-            // Новый конец клипа хвоста.
-            let end = Time::from_ticks(start.ticks().saturating_add(neighbour.duration().ticks()));
-            // Сдвинутый хвост не должен наехать на клип, который остался на месте.
-            if let Some(blocker) = tail_blocker(track, start, end, &moved) {
-                // Называем помеху точно.
-                return RipplePlan::Applied(EditPlan::Blocked { by: blocker });
-            }
-            // Запоминаем шаг сдвига.
-            steps.push(EditStep::Move {
-                // Клип, который едет вместе с правкой.
-                clip: anchor.clip,
-                // Дорожка остаётся прежней.
-                to_track: track.id(),
-                // Новое начало клипа.
-                start,
-            });
-            // Участники связи клипа хвоста едут на тот же сдвиг: пара не должна разъехаться.
-            if let Err(error) = self.push_linked_moves(
-                &mut steps,
-                &mut moved,
-                anchor.clip,
-                // Хвост удаляемого клипа едет назад на его длину: это и есть сдвиг пары.
-                delta,
-                &snapshot,
-                links,
-            ) {
-                // Пара не может поехать вместе: правка отклоняется целиком.
-                return RipplePlan::Applied(EditPlan::Refused(error));
-            }
-        }
-        // Отдаём готовый план.
-        RipplePlan::Applied(EditPlan::Steps(steps))
     }
 }
 
@@ -944,33 +836,6 @@ mod tests {
         }
     }
 
-    // Проверяем удаление: хвост закрывает образовавшуюся дыру.
-    #[test]
-    fn delete_closes_the_gap() {
-        // Документ с тремя клипами.
-        let (project, clips) = project_with_three_clips();
-        // Удаляем первый клип: хвост едет назад на его длину.
-        let plan = project.ripple_plan(
-            // Магнит закрывает дыру от удалённого клипа.
-            RippleEdit::Delete { clip: clips[0] },
-            // Связь включена: партнёры едут вместе с хвостом.
-            LinkPolicy::PreserveLinks,
-        );
-        // Разбираем план.
-        let steps = match plan {
-            RipplePlan::Applied(EditPlan::Steps(steps)) => steps,
-            other => panic!("ожидался план магнита, получено {other:?}"),
-        };
-        assert_eq!(steps.first(), Some(&EditStep::Delete { clip: clips[0] }));
-        match steps[1] {
-            EditStep::Move { clip, start, .. } => {
-                assert_eq!(clip, clips[1]);
-                assert_eq!(start, secs(0.0));
-            }
-            ref other => panic!("ожидался переезд хвоста, получено {other:?}"),
-        }
-    }
-
     // Документ с двумя связанными парами: ролики на главной дорожке, голоса на звуковой.
     //
     // Такая раскладка и есть источник риска: хвост едет по главной дорожке, а партнёры живут
@@ -1182,58 +1047,6 @@ mod tests {
             other => panic!("ожидался план магнита, получено {other:?}"),
         };
         // Хвост поехал, а голос хвоста остался на месте.
-        assert!(
-            steps.iter().any(|step| matches!(
-                step,
-                EditStep::Move { clip, .. } if *clip == videos[1]
-            )),
-            "при выключенной связи перестал ехать хвост дорожки: {steps:?}"
-        );
-        assert!(
-            !steps.iter().any(|step| matches!(
-                step,
-                EditStep::Move { clip, .. } if *clip == voices[1]
-            )),
-            "выключенная связь всё равно повела партнёра хвоста: {steps:?}"
-        );
-    }
-
-    // Проверяем, что удаление везёт участников связи хвоста.
-    #[test]
-    fn delete_carries_linked_partners_of_the_tail() {
-        // Документ с двумя связанными парами.
-        let (project, videos, voices) = project_with_two_linked_pairs();
-        // Удаляем первый ролик: хвост закрывает дыру, а его голос едет вместе с ним.
-        let plan = project.ripple_plan(
-            // Магнит закрывает дыру от удалённого клипа.
-            RippleEdit::Delete { clip: videos[0] },
-            // Связь включена: партнёры едут вместе с хвостом.
-            LinkPolicy::PreserveLinks,
-        );
-        // Разбираем шаги плана.
-        let steps = match plan {
-            RipplePlan::Applied(EditPlan::Steps(steps)) => steps,
-            other => panic!("ожидался план магнита, получено {other:?}"),
-        };
-        // Второй голос поехал на освободившееся место вместе со своим роликом.
-        assert!(
-            steps.iter().any(|step| matches!(
-                step,
-                EditStep::Move { clip, start, .. }
-                    if *clip == voices[1] && *start == secs(0.0)
-            )),
-            "голос хвоста остался на месте после удаления: {steps:?}"
-        );
-        // Выключенная связь: хвост закрывает дыру, партнёр хвоста остаётся.
-        let plan = project.ripple_plan(
-            RippleEdit::Delete { clip: videos[0] },
-            LinkPolicy::IgnoreLinks,
-        );
-        // Разбираем шаги плана без связи.
-        let steps = match plan {
-            RipplePlan::Applied(EditPlan::Steps(steps)) => steps,
-            other => panic!("ожидался план магнита, получено {other:?}"),
-        };
         assert!(
             steps.iter().any(|step| matches!(
                 step,

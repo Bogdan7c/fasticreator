@@ -7,11 +7,11 @@
 
 // Импортируем приложение под тестом.
 use super::EditorApp;
+use crate::widgets::timeline_icons::TimelineIconKind;
 // Импортируем помощники кадров: тесты идут тем же путём, что окно.
 use super::tests::{
-    DELETE_MARKER_BUTTON_INDEX, MARKER_BUTTON_INDEX, clip_chip_rects, collect_vertical_lines,
-    pointer_events, raw_input, ruler_band, run_frame, run_frame_output, run_headless_click,
-    settle_frame, toolbar_button_center,
+    clip_chip_rects, collect_vertical_lines, pointer_events, raw_input, ruler_band, run_frame,
+    run_frame_output, run_headless_click, settle_frame, toolbar_button_center,
 };
 // Импортируем общий помощник перетаскивания: жест идёт настоящими событиями egui.
 use super::gesture_tests::{drag_from_to, secs};
@@ -35,7 +35,7 @@ fn app_with_marker() -> (EditorApp, Context, egui::Rect) {
     // Первый кадр раскладывает панели: по нему клик попадает в кнопку тулбара.
     let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
     // Маркер ставится кнопкой тулбара: плейхед стоит в начале проекта.
-    let add_button = toolbar_button_center(&app.config, MARKER_BUTTON_INDEX);
+    let add_button = toolbar_button_center(&context, TimelineIconKind::Marker);
     run_headless_click(&context, &mut app, add_button);
     // Кадр после команды: панель обновляется и запоминает новое состояние.
     settle_frame(&context, &mut app, 0.1);
@@ -101,13 +101,14 @@ fn marker_is_selected_on_creation_and_moves_with_one_undo() {
 
 // Проверяем кнопку удаления маркера: она стирает выбранный маркер и отменяется одной записью.
 #[test]
-fn delete_marker_button_removes_the_selected_marker() {
+fn delete_removes_the_selected_marker_when_no_clip_is_selected() {
     // Приложение с уже поставленным маркером.
     let (mut app, context, _chip) = app_with_marker();
     // Маркер есть в документе.
     assert_eq!(app.document().markers().len(), 1);
-    // Кнопка удаления маркера стоит рядом с кнопкой постановки.
-    let delete_button = toolbar_button_center(&app.config, DELETE_MARKER_BUTTON_INDEX);
+    // Клипы не выделены: удаление относится к маркеру.
+    app.state.clear_selection();
+    let delete_button = toolbar_button_center(&context, TimelineIconKind::Delete);
     run_headless_click(&context, &mut app, delete_button);
     // Маркер исчез из документа: команда дошла до владельца.
     assert!(
@@ -224,7 +225,7 @@ fn marker_drag_does_not_snap_back_to_its_own_place() {
     // Маркер ставится не в начале проекта: там же стоит плейхед, а он — законная цель прилипания.
     app.apply_transport_action(crate::state::player::TransportAction::Seek(secs(4.0)));
     // Ставим маркер кнопкой тулбара: он окажется на четвёртой секунде.
-    let add_button = toolbar_button_center(&app.config, MARKER_BUTTON_INDEX);
+    let add_button = toolbar_button_center(&context, TimelineIconKind::Marker);
     run_headless_click(&context, &mut app, add_button);
     // Уводим плейхед в начало: рядом с маркером не остаётся ни одной цели прилипания.
     app.apply_transport_action(crate::state::player::TransportAction::GoToStart);

@@ -1,0 +1,279 @@
+//! Монтажные операции над несколькими клипами сразу: удаление, обрезка до точки, закрытие дыр.
+//!
+//! Владелец правила о дыре — этот модуль. Интерфейс называет намерение ([`GapPolicy`]), а
+//! кто и на сколько сдвинется, решает документ. Операция, не удавшаяся на половине, оставляет
+//! документ изменённым частично, поэтому вызывается только через контроллер: он применяет
+//! команду к копии.
+
+use super::{Clip, ClipEdge, ClipOpError, LinkPolicy, Project};
+use crate::model::creative::Transition;
+use crate::model::ids::{ClipId, TrackId};
+use crate::model::time::{Time, TimeRange};
+use std::collections::HashMap;
+
+/// Что делать с пустым местом, которое осталось после правки.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GapPolicy {
+    /// Оставить пустым: остальной монтаж стоит на месте.
+    Keep,
+    /// Сомкнуть главную дорожку, остальные оставить: так работает магнит.
+    CloseOnMainTrack,
+    /// Сомкнуть любую затронутую дорожку.
+    Close,
+}
+
+/// Кусок времени дорожки, освобождённый правкой.
+#[derive(Debug, Clone, Copy)]
+struct Freed {
+    track: TrackId,
+    range: TimeRange,
+}
+
+impl Project {
+    /// Удаляет клипы (со связью — вместе с их парами) и отдаёт всё, что исчезло.
+    pub fn delete_clips(
+        &mut self,
+        clips: &[ClipId],
+        gap: GapPolicy,
+        links: LinkPolicy,
+    ) -> Result<Vec<ClipId>, ClipOpError> {
+        let clips = self.with_partners(clips, links);
+        let transitions = self.transitions.clone();
+        let mut freed = Vec::with_capacity(clips.len());
+        for clip in &clips {
+            let track = self.editable_track_of(*clip)?;
+            let range = self.delete_clip(*clip)?.timeline();
+            freed.push(Freed { track, range });
+        }
+        self.close_freed(&freed, gap, links)?;
+        self.revive_transitions(transitions);
+        Ok(clips)
+    }
+
+    /// Отрезает у клипов всё до точки `at` (край `Start`) или после неё (край `End`).
+    ///
+    /// Клипы, которых точка не касается, остаются как есть; если не коснулась ни одного — отказ.
+    pub fn trim_clips_to(
+        &mut self,
+        clips: &[ClipId],
+        edge: ClipEdge,
+        at: Time,
+        gap: GapPolicy,
+        links: LinkPolicy,
+    ) -> Result<(), ClipOpError> {
+        let transitions = self.transitions.clone();
+        let mut freed = Vec::new();
+        for clip in self.with_partners(clips, links) {
+            let track = self.editable_track_of(clip)?;
+            let before = self.clip(clip).ok_or(ClipOpError::ClipNotFound)?.timeline();
+            if at <= before.start() || at >= before.end() {
+                continue;
+            }
+            self.trim_clip(clip, edge, at)?;
+            let range = match edge {
+                ClipEdge::Start => TimeRange::assume(before.start(), at),
+                ClipEdge::End => TimeRange::assume(at, before.end()),
+            };
+            freed.push(Freed { track, range });
+        }
+        if freed.is_empty() {
+            return Err(ClipOpError::SplitPointOutsideClip);
+        }
+        self.close_freed(&freed, gap, links)?;
+        self.revive_transitions(transitions);
+        Ok(())
+    }
+
+    /// Пустое место дорожки вокруг точки: между двумя клипами или перед первым.
+    /// После последнего клипа дыры нет — там просто конец дорожки.
+    pub fn gap_at(&self, track: TrackId, at: Time) -> Option<TimeRange> {
+        let clips = self.track(track)?.clips();
+        if clips.iter().any(|clip| clip.timeline().contains(at)) {
+            return None;
+        }
+        let end = clips.iter().map(Clip::start).filter(|start| *start > at);
+        let start = clips.iter().map(Clip::end).filter(|end| *end <= at);
+        TimeRange::new(start.max().unwrap_or(Time::ZERO), end.min()?).ok()
+    }
+
+    /// Смыкает дыру вокруг точки: всё, что стоит на дорожке правее, подъезжает к ней.
+    pub fn close_gap(
+        &mut self,
+        track: TrackId,
+        at: Time,
+        links: LinkPolicy,
+    ) -> Result<(), ClipOpError> {
+        if self
+            .track(track)
+            .ok_or(ClipOpError::TrackNotFound)?
+            .locked()
+        {
+            return Err(ClipOpError::TrackLocked);
+        }
+        let range = self.gap_at(track, at).ok_or(ClipOpError::NoGapHere)?;
+        let transitions = self.transitions.clone();
+        self.close_freed(&[Freed { track, range }], GapPolicy::Close, links)?;
+        self.revive_transitions(transitions);
+        Ok(())
+    }
+
+    /// Возвращает переходы, пропавшие посреди многошаговой правки.
+    ///
+    /// Пока клипы переезжают по одному, склейка между ними на миг расходится и переход
+    /// исчезает, хотя в конце правки оба клипа снова стоят встык.
+    pub fn revive_transitions(&mut self, before: Vec<Transition>) {
+        for transition in before {
+            if !self
+                .transitions
+                .iter()
+                .any(|kept| kept.id() == transition.id())
+            {
+                self.transitions.push(transition);
+            }
+        }
+        self.remove_invalid_transitions();
+        self.transitions.sort_by_key(|transition| transition.id());
+    }
+
+    pub(super) fn with_partners(&self, clips: &[ClipId], links: LinkPolicy) -> Vec<ClipId> {
+        let mut all: Vec<ClipId> = Vec::with_capacity(clips.len());
+        for clip in clips {
+            let partners = match links {
+                LinkPolicy::PreserveLinks => self.linked_partners(*clip),
+                LinkPolicy::IgnoreLinks => Vec::new(),
+            };
+            for id in std::iter::once(*clip).chain(partners) {
+                if !all.contains(&id) {
+                    all.push(id);
+                }
+            }
+        }
+        all
+    }
+
+    fn editable_track_of(&self, clip: ClipId) -> Result<TrackId, ClipOpError> {
+        let track = self.track_of_clip(clip).ok_or(ClipOpError::ClipNotFound)?;
+        if track.locked() {
+            return Err(ClipOpError::TrackLocked);
+        }
+        Ok(track.id())
+    }
+
+    fn close_freed(
+        &mut self,
+        freed: &[Freed],
+        gap: GapPolicy,
+        links: LinkPolicy,
+    ) -> Result<(), ClipOpError> {
+        let closing: Vec<Freed> = freed
+            .iter()
+            .filter(|freed| match gap {
+                GapPolicy::Keep => false,
+                GapPolicy::CloseOnMainTrack => self.is_main_track(freed.track),
+                GapPolicy::Close => true,
+            })
+            .copied()
+            .collect();
+        let shifts = self.closing_shifts(&closing, links);
+        self.shift_left(&shifts)
+    }
+
+    /// На сколько тиков подъедет каждый клип. Связанные клипы едут вместе — на больший из
+    /// своих сдвигов, иначе картинка разошлась бы со звуком.
+    fn closing_shifts(&self, freed: &[Freed], links: LinkPolicy) -> HashMap<ClipId, i64> {
+        let mut shifts: HashMap<ClipId, i64> = HashMap::new();
+        for track in self.tracks() {
+            let gaps = empty_parts(
+                freed
+                    .iter()
+                    .filter(|freed| freed.track == track.id())
+                    .map(|freed| freed.range),
+                track.clips(),
+            );
+            for clip in track.clips() {
+                let shift: i64 = gaps
+                    .iter()
+                    .filter(|gap| gap.end() <= clip.start())
+                    .map(|gap| gap.duration().ticks())
+                    .sum();
+                if shift > 0 {
+                    shifts.insert(clip.id(), shift);
+                }
+            }
+        }
+        if links == LinkPolicy::PreserveLinks {
+            for (clip, shift) in shifts.clone() {
+                for partner in self.linked_partners(clip) {
+                    let together = shifts.entry(partner).or_default();
+                    *together = shift.max(*together);
+                }
+            }
+        }
+        shifts
+    }
+
+    /// Сдвигает клипы влево разом: промежуточных состояний с наездами не возникает.
+    fn shift_left(&mut self, shifts: &HashMap<ClipId, i64>) -> Result<(), ClipOpError> {
+        let main = self.main_track();
+        for track in &mut self.tracks {
+            let locked = track.locked;
+            let mut changed = false;
+            for clip in &mut track.clips {
+                let Some(shift) = shifts.get(&clip.id()) else {
+                    continue;
+                };
+                if locked {
+                    return Err(ClipOpError::LinkedTrackLocked);
+                }
+                let start = Time::from_ticks(clip.start().ticks() - shift);
+                if start.is_negative() {
+                    return Err(ClipOpError::NegativeTimelineStart);
+                }
+                let end = Time::from_ticks(clip.end().ticks() - shift);
+                clip.set_geometry(TimeRange::assume(start, end), clip.source_start());
+                changed = true;
+            }
+            if !changed {
+                continue;
+            }
+            track.reorder_after_clip_geometry_change();
+            // Наложение запрещено только на главной дорожке, как и при перетаскивании.
+            if main == Some(track.id)
+                && let Some(pair) = track
+                    .clips
+                    .windows(2)
+                    .find(|pair| pair[0].end() > pair[1].start())
+            {
+                return Err(ClipOpError::SpotTaken { by: pair[0].id() });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Части освобождённого времени, где после правки действительно пусто: без повторов и без
+/// мест, занятых другими клипами той же дорожки.
+fn empty_parts(freed: impl Iterator<Item = TimeRange>, clips: &[Clip]) -> Vec<TimeRange> {
+    let mut parts: Vec<TimeRange> = Vec::new();
+    let mut sorted: Vec<TimeRange> = freed.collect();
+    sorted.sort_by_key(|range| range.start());
+    for range in sorted {
+        // Время до конца предыдущей части уже учтено.
+        let mut from = parts
+            .last()
+            .map_or(range.start(), |last| last.end().max(range.start()));
+        for clip in clips {
+            if clip.end() <= from || clip.start() >= range.end() {
+                continue;
+            }
+            parts.extend(TimeRange::new(from, clip.start()).ok());
+            from = clip.end();
+        }
+        parts.extend(TimeRange::new(from, range.end()).ok());
+    }
+    parts
+}
+
+#[cfg(test)]
+#[path = "operations_tests.rs"]
+mod tests;

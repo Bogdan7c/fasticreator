@@ -1,19 +1,33 @@
 //! Разрез нескольких клипов в одной точке с сохранением связей и переходов.
 
-use super::{ClipOpError, Project};
+use super::{ClipOpError, LinkPolicy, Project};
 use crate::model::ids::{ClipId, LinkGroupId};
 use crate::model::time::Time;
 
 impl Project {
-    /// Режет клипы в точке `at` и отдаёт правые половины в том же порядке.
+    /// Режет те из названных клипов (со связью — и их пары), внутри которых лежит точка `at`,
+    /// и отдаёт правые половины.
     ///
     /// Связанные клипы, разрезанные вместе, остаются связаны по обе стороны разреза, но левая
     /// и правая пары между собой независимы: их можно двигать и удалять отдельно.
-    pub fn split_clips(&mut self, clips: &[ClipId], at: Time) -> Result<Vec<ClipId>, ClipOpError> {
-        let mut right_parts: Vec<(Option<LinkGroupId>, ClipId)> = Vec::with_capacity(clips.len());
-        for clip in clips {
-            let group = self.clip(*clip).and_then(super::Clip::link);
-            right_parts.push((group, self.split_clip(*clip, at)?));
+    pub fn split_clips(
+        &mut self,
+        clips: &[ClipId],
+        at: Time,
+        links: LinkPolicy,
+    ) -> Result<Vec<ClipId>, ClipOpError> {
+        let mut crossed = self.with_partners(clips, links);
+        crossed.retain(|clip| {
+            self.clip(*clip)
+                .is_some_and(|clip| clip.start() < at && at < clip.end())
+        });
+        if crossed.is_empty() {
+            return Err(ClipOpError::SplitPointOutsideClip);
+        }
+        let mut right_parts: Vec<(Option<LinkGroupId>, ClipId)> = Vec::with_capacity(crossed.len());
+        for clip in crossed {
+            let group = self.clip(clip).and_then(super::Clip::link);
+            right_parts.push((group, self.split_clip(clip, at)?));
         }
         let mut relinked: Vec<LinkGroupId> = Vec::new();
         for (group, _) in &right_parts {
@@ -71,17 +85,23 @@ mod tests {
     #[test]
     fn halves_become_two_independent_pairs() {
         let (mut project, [video, sound]) = linked_pair();
-        let rights = project.split_clips(&[video, sound], seconds(3.0)).unwrap();
+        let rights = project
+            .split_clips(&[video], seconds(3.0), LinkPolicy::PreserveLinks)
+            .unwrap();
         assert_eq!(project.linked_partners(video), [sound]);
         assert_eq!(project.linked_partners(rights[0]), [rights[1]]);
-        let mut again = project.split_clips(&rights, seconds(5.0)).unwrap();
+        let mut again = project
+            .split_clips(&rights, seconds(5.0), LinkPolicy::IgnoreLinks)
+            .unwrap();
         assert_eq!(project.linked_partners(again.remove(0)), again);
     }
 
     #[test]
     fn splitting_only_the_picture_leaves_its_new_half_unlinked() {
         let (mut project, [video, sound]) = linked_pair();
-        let rights = project.split_clips(&[video], seconds(3.0)).unwrap();
+        let rights = project
+            .split_clips(&[video], seconds(3.0), LinkPolicy::IgnoreLinks)
+            .unwrap();
         assert_eq!(project.linked_partners(video), [sound]);
         assert!(!project.has_link(rights[0]));
     }
@@ -91,7 +111,9 @@ mod tests {
         let (mut project, [video, sound]) = linked_pair();
         let blur = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::GaussianBlur));
         project.add_clip_effect(video, blur).unwrap();
-        project.split_clips(&[video, sound], seconds(3.0)).unwrap();
+        project
+            .split_clips(&[video, sound], seconds(3.0), LinkPolicy::IgnoreLinks)
+            .unwrap();
         let saved = crate::project_file::encode(&project).unwrap();
         assert_eq!(crate::project_file::decode(&saved).unwrap(), project);
     }
@@ -99,12 +121,16 @@ mod tests {
     #[test]
     fn transition_stays_at_its_cut_when_the_clip_before_it_is_split() {
         let (mut project, [video, _]) = linked_pair();
-        let next = project.split_clips(&[video], seconds(6.0)).unwrap()[0];
+        let next = project
+            .split_clips(&[video], seconds(6.0), LinkPolicy::IgnoreLinks)
+            .unwrap()[0];
         let fade = TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve);
         project
             .add_transition(video, next, seconds(1.0), fade)
             .unwrap();
-        let middle = project.split_clips(&[video], seconds(3.0)).unwrap()[0];
+        let middle = project
+            .split_clips(&[video], seconds(3.0), LinkPolicy::IgnoreLinks)
+            .unwrap()[0];
         let [transition] = project.transitions() else {
             panic!("transition is lost");
         };

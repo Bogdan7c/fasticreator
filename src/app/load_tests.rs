@@ -249,8 +249,10 @@ fn a_large_document_keeps_selection_and_history() {
     assert!(app.state.is_clip_selected(clip));
     assert_eq!(app.document().clip_count(), before);
     // Удаляем выбранный клип настоящей командой владельца документа.
-    app.apply_actions(vec![EditorAction::Command(EditorCommand::DeleteClip {
-        clip,
+    app.apply_actions(vec![EditorAction::Command(EditorCommand::DeleteClips {
+        clips: vec![clip],
+        gap: crate::model::project::GapPolicy::Keep,
+        links: crate::model::project::LinkPolicy::IgnoreLinks,
     })]);
     assert_eq!(app.document().clip_count(), before - 1);
     // Клипа больше нет в документе.

@@ -9,7 +9,7 @@ use crate::model::creative::{EffectKind, TextKind, TransitionKind};
 use crate::model::effects::{BuiltInEffect, BuiltInTransition, EffectSettings, EffectTarget};
 use crate::model::ids::ClipId;
 use crate::model::media::{MediaSourceSpec, MediaStreams};
-use crate::model::project::{ClipSpec, MediaPlace, Speed};
+use crate::model::project::{ClipSpec, LinkPolicy, MediaPlace, Speed};
 use crate::model::time::{Time, TimeRange};
 use egui::{Context, Event, Modifiers, PointerButton, Pos2, Vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
@@ -49,9 +49,11 @@ fn cut_video_app() -> (EditorApp, Vec<ClipId>) {
         place: MediaPlace::NewTrack { below: None },
     })]);
     let video = clips(&app, EffectTarget::Picture)[0];
-    let split =
-        crate::ui::timeline::split::split_clip(app.document(), video, seconds(4.0), true).actions;
-    app.apply_actions(split);
+    app.apply_actions(vec![EditorAction::Command(EditorCommand::SplitClips {
+        clips: vec![video],
+        at: seconds(4.0),
+        links: LinkPolicy::PreserveLinks,
+    })]);
     let pictures = clips(&app, EffectTarget::Picture);
     assert_eq!(pictures.len(), 2);
     (app, pictures)

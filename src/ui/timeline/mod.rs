@@ -8,12 +8,16 @@
 //! Масштаб, видимое окно и выделение живут в `state::timeline` и `state::UiState`.
 
 // Тулбар с инструментами, зумом и режимами.
-mod toolbar;
+pub(crate) mod toolbar;
 // Линейка времени: деления, подписи, маркеры проекта и скраббинг.
 mod ruler;
 // Дорожки: прокрутка, заголовки дорожек и линия плейхеда.
 mod tracks;
 // Переходы на склейках.
+/// Лезвие: разрез в точке нажатия.
+mod blade;
+/// Меню клипа и пустого места дорожки.
+mod clip_menu;
 mod transitions;
 // Клипы дорожки: отрисовка плашек, выбор, перемещение, обрезка и предпросмотр жеста.
 mod clips;
@@ -29,10 +33,6 @@ mod rows;
 mod scrollbar;
 // Маленькое поле имени маркера: переименование и удаление у его линии.
 mod marker_editor;
-// Планирование удаления клипа: связанная пара и магнит главной дорожки.
-pub(crate) mod delete;
-// Планирование разреза: linked-группа рассчитывается одинаково для всех источников ввода.
-pub(crate) mod split;
 // Приём переноса материала из библиотеки: предпросмотр и команда вставки.
 mod drop_media;
 // Раскрываемые keyframe-lanes и их pointer-ввод.
@@ -55,6 +55,8 @@ mod clip_body;
 pub enum TimelineAction {
     // Намерение над документом: команда монтажа или управление историей и жестом.
     Document(EditorAction),
+    /// Запрос монтажа, общий с клавиатурой: его исполняет приложение.
+    Editor(EditorActionRequest),
     // Намерение над единым PlayerState и media transport.
     Transport(TransportAction),
     // Намерение над настройками рабочего пространства: их владелец — не документ.
@@ -113,6 +115,7 @@ use crate::model::time::{Time, TimeSpan};
 use crate::state::UiState;
 use crate::state::player::TransportAction;
 use crate::timeline::layout::{PanelSections, TRACK_GUTTER_PX, TimelineFrame, TimelineLayout};
+use crate::ui::editor_request::EditorActionRequest;
 use crate::workspace::WorkspaceAction;
 
 // Рисуем нижнюю зону таймлайна и собираем действия, которые запросил пользователь.
@@ -184,8 +187,6 @@ pub fn show(
     let clips_width = frame.clips_width();
     // Режимы монтажа кадра: прилипание снимается модификатором Alt на время жеста.
     let modes = edit_modes(ui, state);
-    // Планирование удаления нужно тулбару: кнопка удаления считается вместе с парой и хвостом.
-    let delete_plan = delete::delete_clip;
     // Тулбар: инструменты, зум и режимы.
     actions.extend(toolbar::show(
         // Место отрисовки: полоса тулбара с отступом в один пиксель под разделитель.
@@ -201,16 +202,8 @@ pub fn show(
             history,
             // Пауза при скраббинге: её включает переключатель режимов.
             pause_on_scrub: options.pause_on_scrub,
-            // Магнит главной дорожки: он же участвует в удалении клипа.
-            magnet: modes.magnet,
-            // Связь клипов: пара уходит вместе с удалённым клипом.
-            linked: modes.linked,
         },
         config,
-        // Документ: по нему считаются последствия удаления.
-        document,
-        // Планирование удаления: тулбар не знает про документ сам.
-        delete_plan,
     ));
     // Колесо мыши над телом: горизонтальная прокрутка и зум вокруг курсора.
     handle_wheel(ui, state, frame, project, clips_width);
@@ -239,11 +232,15 @@ pub fn show(
         document,
     ));
     // Прокручиваемые дорожки: заголовки, клипы, линия плейхеда и действия пользователя.
-    actions.extend(
-        tracks::show(ui, (frame, view), state, config, document, modes, visuals)
-            .into_iter()
-            .map(TimelineAction::from),
-    );
+    actions.extend(tracks::show(
+        ui,
+        (frame, view),
+        state,
+        config,
+        document,
+        modes,
+        visuals,
+    ));
     // Линейка рисуется поверх дорожек: она закреплена по вертикали и не уезжает с прокруткой.
     // Она же обслуживает маркеры: попадание по маркеру забирает клик себе.
     let ruler_outcome = ruler::show(ui, frame, view, document, state, modes, config);

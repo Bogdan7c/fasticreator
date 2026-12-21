@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 use crate::model::ids::{ClipId, LinkGroupId, TrackId};
 use crate::model::time::{Time, TimeRange};
 
-use super::{Clip, ClipOpError, Project};
+use super::{Clip, ClipOpError, EditOutcome, Project};
+use crate::model::effects::EffectTarget;
 
 /// Независимый фрагмент таймлайна, доступный только через API `Project`.
 ///
@@ -82,6 +83,62 @@ impl Project {
         let pasted = staged.paste_fragment_staged(fragment, at)?;
         *self = staged;
         Ok(pasted)
+    }
+
+    /// Делает клипы похожими на скопированный: вид, ключевые кадры, эффекты и стиль текста.
+    ///
+    /// Картинка перенимает у картинки, звук — у звука. Содержимое, время и скорость не меняются.
+    pub fn paste_clip_attributes(
+        &mut self,
+        fragment: &ClipClipboard,
+        clips: &[ClipId],
+    ) -> Result<EditOutcome, ClipOpError> {
+        let mut outcome = EditOutcome::Unchanged;
+        for clip_id in clips {
+            let track = self
+                .track_of_clip(*clip_id)
+                .ok_or(ClipOpError::ClipNotFound)?;
+            let target = track.clip(*clip_id).ok_or(ClipOpError::ClipNotFound)?;
+            let Some(sample) = fragment
+                .clips
+                .iter()
+                .map(|copied| &copied.clip)
+                .find(|sample| {
+                    [EffectTarget::Picture, EffectTarget::Sound]
+                        .iter()
+                        .all(|part| {
+                            sample.accepts_effects_on(*part) == target.accepts_effects_on(*part)
+                        })
+                })
+            else {
+                continue;
+            };
+            if track.locked() {
+                return Err(ClipOpError::TrackLocked);
+            }
+            let effects = sample.effects.with_fresh_ids(&mut self.ids);
+            let target = self
+                .tracks
+                .iter_mut()
+                .flat_map(|track| &mut track.clips)
+                .find(|clip| clip.id == *clip_id)
+                .ok_or(ClipOpError::ClipNotFound)?;
+            target.style = sample.style.clone();
+            target.keyframes = sample.keyframes.clone();
+            if target.duration() < sample.duration() {
+                target
+                    .keyframes
+                    .trim_end(target.timeline.duration(), &sample.style);
+            }
+            target.effects = effects;
+            if let (Some(own), Some(copied)) =
+                (&mut target.text_presentation, &sample.text_presentation)
+            {
+                *own = *copied;
+            }
+            outcome = EditOutcome::Changed;
+        }
+        Ok(outcome)
     }
 
     fn paste_fragment_staged(

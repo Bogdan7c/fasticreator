@@ -1,0 +1,130 @@
+//! Контекстные меню дорожек: операции над клипом и над пустым местом.
+
+use super::TimelineAction;
+use super::clips::ClipsContext;
+use crate::editor::{EditorAction, EditorCommand};
+use crate::model::ids::TrackId;
+use crate::model::project::{Clip, ClipEdge, LinkPolicy};
+use crate::model::time::Time;
+use crate::ui::editor_request::{EditorActionRequest, hint_of};
+use crate::widgets::menu::{menu_frame, menu_hint_row, menu_row};
+use egui::{Response, Ui};
+
+pub(super) fn show(
+    response: &Response,
+    ctx: ClipsContext<'_>,
+    clip: &Clip,
+    actions: &mut Vec<TimelineAction>,
+) {
+    use EditorActionRequest as Do;
+    let link = if ctx.document.has_link(clip.id()) {
+        ("Detach audio", Do::DetachAudio)
+    } else {
+        ("Link clips", Do::LinkSelection)
+    };
+    let groups: [&[(&str, EditorActionRequest)]; 4] = [
+        &[
+            ("Split at playhead", Do::SplitAtPlayhead),
+            (
+                "Trim start to playhead",
+                Do::TrimToPlayhead(ClipEdge::Start),
+            ),
+            ("Trim end to playhead", Do::TrimToPlayhead(ClipEdge::End)),
+        ],
+        &[
+            ("Copy", Do::CopySelection),
+            ("Duplicate", Do::DuplicateSelection),
+            ("Paste attributes", Do::PasteAttributes),
+        ],
+        &[link],
+        &[
+            ("Delete", Do::DeleteSelection),
+            ("Delete and close gap", Do::RippleDeleteSelection),
+        ],
+    ];
+    response.context_menu(|menu| {
+        menu_frame(ctx.config).show(menu, |menu| {
+            for (index, group) in groups.into_iter().enumerate() {
+                if index > 0 {
+                    menu.separator();
+                }
+                for item in group {
+                    request_row(menu, ctx, *item, actions);
+                }
+            }
+        });
+    });
+}
+
+/// Точка, на которой открыли меню пустого места: указатель с тех пор уехал к пунктам.
+#[derive(Debug, Clone, Copy)]
+struct ClickedGap {
+    track: TrackId,
+    at: Time,
+}
+
+/// Меню пустого места дорожек: сомкнуть дыру под указателем, вставить скопированное.
+pub(super) fn show_background(
+    response: &Response,
+    ctx: ClipsContext<'_>,
+    actions: &mut Vec<TimelineAction>,
+) {
+    let memory = response.id.with("clicked_gap");
+    if response.secondary_clicked()
+        && let Some(pointer) = response.interact_pointer_pos()
+    {
+        let at = ctx.frame.time_at_screen_x(ctx.view, pointer.x);
+        let gap = ctx
+            .rows
+            .index_at(pointer.y)
+            .and_then(|index| ctx.document.tracks().get(index))
+            .map(|track| track.id())
+            .filter(|track| ctx.document.gap_at(*track, at).is_some())
+            .map(|track| ClickedGap { track, at });
+        response
+            .ctx
+            .data_mut(|data| data.insert_temp::<Option<ClickedGap>>(memory, gap));
+    }
+    let gap = response
+        .ctx
+        .data(|data| data.get_temp::<Option<ClickedGap>>(memory))
+        .flatten();
+    response.context_menu(|menu| {
+        menu_frame(ctx.config).show(menu, |menu| {
+            if let Some(ClickedGap { track, at }) = gap {
+                if menu_row(menu, "Close gap", ctx.config).clicked() {
+                    let links = LinkPolicy::of(ctx.modes.linked);
+                    let command = EditorCommand::CloseGap { track, at, links };
+                    actions.push(EditorAction::Command(command).into());
+                    menu.close();
+                }
+                menu.separator();
+            }
+            request_row(
+                menu,
+                ctx,
+                ("Paste at playhead", EditorActionRequest::PasteAtPlayhead),
+                actions,
+            );
+            request_row(
+                menu,
+                ctx,
+                ("Select all", EditorActionRequest::SelectAllClips),
+                actions,
+            );
+        });
+    });
+}
+
+fn request_row(
+    menu: &mut Ui,
+    ctx: ClipsContext<'_>,
+    (label, request): (&str, EditorActionRequest),
+    actions: &mut Vec<TimelineAction>,
+) {
+    let hint = hint_of(request).unwrap_or_default();
+    if menu_hint_row(menu, label, &hint, ctx.config).clicked() {
+        actions.push(TimelineAction::Editor(request));
+        menu.close();
+    }
+}

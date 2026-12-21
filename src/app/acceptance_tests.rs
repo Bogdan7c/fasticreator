@@ -1,6 +1,7 @@
 //! Финальная приёмка: последовательные действия пользователя в настоящем egui-кадре.
 //! Подменяется только выбор файлов и медиаработа; сохранение пишет реальный JSON.
 
+use crate::widgets::timeline_icons::TimelineIconKind;
 use std::{path::PathBuf, time::Duration};
 
 use egui::{Context, Event, FullOutput, Key, Modifiers, MouseWheelUnit, Pos2, TouchPhase, Vec2};
@@ -261,10 +262,10 @@ fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
     let chip = input.chip(&mut app);
     input.click(&mut app, chip.center());
     assert!(app.state.selection().primary().is_some());
-    let delete = toolbar_button_center(&app.config, super::tests::DELETE_BUTTON_INDEX);
+    let delete = toolbar_button_center(&input.context, TimelineIconKind::Delete);
     input.click(&mut app, delete);
     assert_eq!(app.document().clip_count(), 1);
-    let undo = toolbar_button_center(&app.config, 1);
+    let undo = toolbar_button_center(&input.context, TimelineIconKind::Undo);
     assert!(app.controller.can_undo());
     assert!(!app.controller.gesture_active());
     input.settle(&mut app);
@@ -276,7 +277,7 @@ fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
         input.seconds
     );
     assert_eq!(app.document(), &saved);
-    let redo = toolbar_button_center(&app.config, 2);
+    let redo = toolbar_button_center(&input.context, TimelineIconKind::Redo);
     input.settle(&mut app);
     input.click(&mut app, redo);
     assert_eq!(app.document().clip_count(), 1);

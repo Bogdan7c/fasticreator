@@ -110,6 +110,7 @@ fn split_undo_redo_keeps_identifiers_and_ranges() {
         EditorCommand::SplitClips {
             clips: vec![test.video_clip],
             at: seconds(2.0),
+            links: crate::model::project::LinkPolicy::IgnoreLinks,
         },
     );
     // Забираем идентификатор правой части из описания изменения.
@@ -609,8 +610,10 @@ fn deletion_inside_gesture_is_undone_with_it() {
     // Внутри жеста удаляют клип: правило одно — команда становится частью жеста.
     apply_ok(
         &mut test.controller,
-        EditorCommand::DeleteClip {
-            clip: test.video_clip,
+        EditorCommand::DeleteClips {
+            clips: vec![test.video_clip],
+            gap: crate::model::project::GapPolicy::Keep,
+            links: crate::model::project::LinkPolicy::IgnoreLinks,
         },
     );
     // Клип действительно исчез из документа.
@@ -635,8 +638,10 @@ fn gesture_update_after_object_deletion_reports_reason() {
     // Удаление входит в жест.
     apply_ok(
         &mut test.controller,
-        EditorCommand::DeleteClip {
-            clip: test.video_clip,
+        EditorCommand::DeleteClips {
+            clips: vec![test.video_clip],
+            gap: crate::model::project::GapPolicy::Keep,
+            links: crate::model::project::LinkPolicy::IgnoreLinks,
         },
     );
     // Следующее обновление жеста получает доменную причину, а не тихий no-op.

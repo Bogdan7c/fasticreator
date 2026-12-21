@@ -28,6 +28,7 @@ impl ClipSelection {
     }
 
     // Отдаём главный клип: его свойства показывает инспектор.
+    #[cfg(test)]
     pub fn primary(&self) -> Option<ClipId> {
         // Главный — последний выделенный клип.
         self.clips.last().copied()

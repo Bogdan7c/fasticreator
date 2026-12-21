@@ -1,0 +1,245 @@
+//! Правки нескольких клипов: дыры, связь, переходы и отказы.
+
+use super::*;
+use crate::model::creative::TransitionKind;
+use crate::model::effects::BuiltInTransition;
+use crate::model::media::{MediaSourceSpec, MediaStreams};
+use crate::model::project::{ClipSpec, MediaPlace, Speed, TrackKind};
+use LinkPolicy::{IgnoreLinks, PreserveLinks};
+
+fn seconds(value: f64) -> Time {
+    Time::try_from_secs_f64(value).unwrap()
+}
+
+/// Видео со звуком, разрезанное на пары `[0,2) [2,5) [5,9)`.
+struct Montage {
+    project: Project,
+    videos: Vec<ClipId>,
+    sounds: Vec<ClipId>,
+}
+
+fn montage() -> Montage {
+    let mut project = Project::new(Default::default());
+    let streams = MediaStreams {
+        video: true,
+        audio: true,
+    };
+    let media = project
+        .add_source(
+            MediaSourceSpec::new("talk.mp4", streams, seconds(30.0)).with_path("/tmp/talk.mp4"),
+        )
+        .unwrap();
+    let range = TimeRange::new(Time::ZERO, seconds(9.0)).unwrap();
+    let spec = ClipSpec::media("talk.mp4", media, range, Time::ZERO, Speed::NORMAL);
+    let inserted = project
+        .insert_media(spec, MediaPlace::NewTrack { below: None })
+        .unwrap();
+    let mut videos = vec![inserted.main.clip];
+    let mut sounds = vec![inserted.sound.unwrap().clip];
+    for (index, at) in [2.0, 5.0].into_iter().enumerate() {
+        let rights = project
+            .split_clips(&[videos[index]], seconds(at), PreserveLinks)
+            .unwrap();
+        videos.push(rights[0]);
+        sounds.push(rights[1]);
+    }
+    Montage {
+        project,
+        videos,
+        sounds,
+    }
+}
+
+impl Montage {
+    fn spans(&self, clips: &[ClipId]) -> Vec<(f64, f64)> {
+        clips
+            .iter()
+            .filter_map(|clip| self.project.clip(*clip))
+            .map(|clip| (clip.start().as_secs_f64(), clip.end().as_secs_f64()))
+            .collect()
+    }
+
+    /// Картинка и её звук стоят одинаково.
+    fn assert_pairs_at(&self, expected: &[(f64, f64)]) {
+        assert_eq!(self.spans(&self.videos), expected, "картинка");
+        assert_eq!(self.spans(&self.sounds), expected, "звук");
+    }
+
+    fn dissolve(&mut self, left: usize) {
+        let kind = TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve);
+        self.project
+            .add_transition(self.videos[left], self.videos[left + 1], seconds(1.0), kind)
+            .unwrap();
+    }
+}
+
+#[test]
+fn deleting_closes_or_keeps_the_gap_as_asked() {
+    for (gap, after) in [
+        (GapPolicy::Keep, [(0.0, 2.0), (5.0, 9.0)]),
+        (GapPolicy::CloseOnMainTrack, [(0.0, 2.0), (2.0, 6.0)]),
+        (GapPolicy::Close, [(0.0, 2.0), (2.0, 6.0)]),
+    ] {
+        let mut montage = montage();
+        let deleted = montage
+            .project
+            .delete_clips(&[montage.videos[1]], gap, PreserveLinks)
+            .unwrap();
+        assert_eq!(deleted, [montage.videos[1], montage.sounds[1]]);
+        montage.assert_pairs_at(&after);
+    }
+}
+
+#[test]
+fn deleting_several_clips_shifts_the_rest_once() {
+    let mut montage = montage();
+    let both = [montage.videos[0], montage.videos[1]];
+    montage
+        .project
+        .delete_clips(&both, GapPolicy::Close, PreserveLinks)
+        .unwrap();
+    montage.assert_pairs_at(&[(0.0, 4.0)]);
+}
+
+#[test]
+fn unlinked_delete_touches_only_its_own_track() {
+    let mut montage = montage();
+    montage
+        .project
+        .delete_clips(&[montage.videos[0]], GapPolicy::Close, IgnoreLinks)
+        .unwrap();
+    assert_eq!(montage.spans(&montage.videos), [(0.0, 3.0), (3.0, 7.0)]);
+    assert_eq!(
+        montage.spans(&montage.sounds),
+        [(0.0, 2.0), (2.0, 5.0), (5.0, 9.0)]
+    );
+}
+
+#[test]
+fn transition_survives_when_its_clips_move_together() {
+    let mut montage = montage();
+    montage.dissolve(1);
+    let kept = montage.project.transitions().to_vec();
+    montage
+        .project
+        .delete_clips(&[montage.videos[0]], GapPolicy::Close, PreserveLinks)
+        .unwrap();
+    assert_eq!(montage.project.transitions(), kept);
+    montage
+        .project
+        .delete_clips(&[montage.videos[2]], GapPolicy::Close, PreserveLinks)
+        .unwrap();
+    assert!(montage.project.transitions().is_empty());
+}
+
+#[test]
+fn trimming_to_a_point_closes_the_gap_on_either_side() {
+    for (edge, after, source_start) in [
+        (ClipEdge::Start, [(0.0, 2.0), (2.0, 4.0), (4.0, 8.0)], 3.0),
+        (ClipEdge::End, [(0.0, 2.0), (2.0, 3.0), (3.0, 7.0)], 2.0),
+    ] {
+        let mut montage = montage();
+        montage
+            .project
+            .trim_clips_to(
+                &[montage.videos[1]],
+                edge,
+                seconds(3.0),
+                GapPolicy::CloseOnMainTrack,
+                PreserveLinks,
+            )
+            .unwrap();
+        montage.assert_pairs_at(&after);
+        let clip = montage.project.clip(montage.videos[1]).unwrap();
+        assert_eq!(clip.source_start(), seconds(source_start));
+    }
+}
+
+#[test]
+fn trimming_away_from_the_point_is_refused() {
+    let mut montage = montage();
+    let result = montage.project.trim_clips_to(
+        &[montage.videos[0]],
+        ClipEdge::End,
+        seconds(7.0),
+        GapPolicy::Close,
+        PreserveLinks,
+    );
+    assert_eq!(result, Err(ClipOpError::SplitPointOutsideClip));
+}
+
+#[test]
+fn gap_is_found_and_closed_only_between_clips() {
+    let mut montage = montage();
+    let track = montage
+        .project
+        .track_of_clip(montage.videos[0])
+        .unwrap()
+        .id();
+    montage
+        .project
+        .delete_clips(&[montage.videos[1]], GapPolicy::Keep, PreserveLinks)
+        .unwrap();
+    let gap = montage.project.gap_at(track, seconds(3.0)).unwrap();
+    assert_eq!((gap.start(), gap.end()), (seconds(2.0), seconds(5.0)));
+    assert_eq!(montage.project.gap_at(track, seconds(1.0)), None);
+    assert_eq!(montage.project.gap_at(track, seconds(20.0)), None);
+    assert_eq!(
+        montage
+            .project
+            .close_gap(track, seconds(20.0), PreserveLinks),
+        Err(ClipOpError::NoGapHere)
+    );
+    montage
+        .project
+        .close_gap(track, seconds(3.0), PreserveLinks)
+        .unwrap();
+    montage.assert_pairs_at(&[(0.0, 2.0), (2.0, 6.0)]);
+}
+
+#[test]
+fn covered_part_of_an_overlay_track_is_not_a_gap() {
+    let mut project = Project::new(Default::default());
+    let track = project.add_track(TrackKind::Text, "T1");
+    let [first, _, last] = [(0.0, 4.0), (3.0, 6.0), (6.0, 8.0)].map(|(start, end)| {
+        let range = TimeRange::new(seconds(start), seconds(end)).unwrap();
+        project
+            .add_clip(track, ClipSpec::text("Title", "Text", range))
+            .unwrap()
+    });
+    project
+        .delete_clips(&[first], GapPolicy::Close, PreserveLinks)
+        .unwrap();
+    // Свободны только три секунды: четвёртую закрывает соседний титр.
+    assert_eq!(project.clip(last).unwrap().start(), seconds(3.0));
+}
+
+#[test]
+fn locked_partner_refuses_the_whole_edit() {
+    let mut montage = montage();
+    let sounds = montage
+        .project
+        .track_of_clip(montage.sounds[0])
+        .unwrap()
+        .id();
+    montage
+        .project
+        .set_track_state(sounds, crate::model::project::TrackState::Lock(true))
+        .unwrap();
+    for result in [
+        montage
+            .project
+            .clone()
+            .delete_clips(&[montage.videos[0]], GapPolicy::Close, PreserveLinks)
+            .map(|_| ()),
+        montage.project.clone().trim_clips_to(
+            &[montage.videos[0]],
+            ClipEdge::End,
+            seconds(1.0),
+            GapPolicy::Close,
+            PreserveLinks,
+        ),
+    ] {
+        assert_eq!(result, Err(ClipOpError::TrackLocked));
+    }
+}

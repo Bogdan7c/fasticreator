@@ -22,6 +22,7 @@ use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
 // Импортируем переносимый материал библиотеки.
 use crate::library::DraggedMedia;
 // Импортируем команду монтажа и действие интерфейса.
+use super::TimelineAction;
 use crate::editor::{EditorAction, EditorCommand};
 // Импортируем типы документа: описание клипа, скорость, проект и вид дорожки.
 use crate::model::project::{ClipOpError, ClipSpec, MediaPlace, Placement, Project, Speed};
@@ -82,7 +83,7 @@ pub(super) fn show(
     // Всё, что нужно приёму.
     ctx: DropContext<'_>,
     // Действия кадра: панель собирает их, а применяет владелец документа.
-    actions: &mut Vec<EditorAction>,
+    actions: &mut Vec<TimelineAction>,
 ) {
     // Область приёма: область времени по всей высоте содержимого прокрутки.
     let area = drop_area(ctx.frame, ctx.rows);
@@ -128,18 +129,24 @@ pub(super) fn show(
         // Клип встаёт на существующую дорожку.
         DropTarget::Existing { track, .. } => {
             // Вставка идёт командой: она же проверит место ещё раз перед записью.
-            actions.push(EditorAction::Command(EditorCommand::InsertMedia {
-                spec,
-                place: MediaPlace::Track(track),
-            }));
+            actions.push(
+                EditorAction::Command(EditorCommand::InsertMedia {
+                    spec,
+                    place: MediaPlace::Track(track),
+                })
+                .into(),
+            );
         }
         // Клип встаёт на новую дорожку: дорожка и клип — одна правка.
         DropTarget::NewTrack { below, .. } => {
             // Вставка на новую дорожку идёт той же командой монтажа.
-            actions.push(EditorAction::Command(EditorCommand::InsertMedia {
-                spec,
-                place: MediaPlace::NewTrack { below },
-            }));
+            actions.push(
+                EditorAction::Command(EditorCommand::InsertMedia {
+                    spec,
+                    place: MediaPlace::NewTrack { below },
+                })
+                .into(),
+            );
         }
         // Перенос отклонён: панель уже показала причину, а документ не меняется.
         DropTarget::Refused(_) => {}

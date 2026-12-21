@@ -14,7 +14,9 @@ use crate::model::ids::{ClipId, EffectId, MarkerId, MediaId, TrackId, Transition
 use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec};
 // Импортируем типы документа, которые команда несёт: край клипа, описание вставки,
 // скорость, состояние дорожки.
-use crate::model::project::{ClipClipboard, ClipEdge, ClipSpec, MediaPlace, Speed, TrackState};
+use crate::model::project::{
+    ClipClipboard, ClipEdge, ClipSpec, GapPolicy, LinkPolicy, MediaPlace, Speed, TrackState,
+};
 // Импортируем настройки проекта: команда заменяет их целиком.
 use crate::model::settings::ProjectSettings;
 // Импортируем точное время: границы и позиции команд — время документа, а не пиксели.
@@ -64,15 +66,36 @@ pub enum EditorCommand {
         // Новый путь, проверяемый owner-ом source.
         path: String,
     },
-    // Удалить клип по идентификатору.
-    DeleteClip {
-        // Клип, который удаляют.
-        clip: ClipId,
+    /// Удалить клипы: `gap` решает судьбу освободившегося места, `links` — судьбу пар.
+    DeleteClips {
+        clips: Vec<ClipId>,
+        gap: GapPolicy,
+        links: LinkPolicy,
     },
-    // Разрезать клипы в одной точке: связанные половины останутся парами.
+    /// Разрезать клипы в одной точке: связанные половины останутся парами.
     SplitClips {
         clips: Vec<ClipId>,
         at: Time,
+        links: LinkPolicy,
+    },
+    /// Отрезать у клипов всё до точки (`Start`) или после неё (`End`).
+    TrimClipsTo {
+        clips: Vec<ClipId>,
+        edge: ClipEdge,
+        at: Time,
+        gap: GapPolicy,
+        links: LinkPolicy,
+    },
+    /// Сомкнуть пустое место дорожки, в котором лежит точка.
+    CloseGap {
+        track: TrackId,
+        at: Time,
+        links: LinkPolicy,
+    },
+    /// Перенести на клипы вид, эффекты и ключевые кадры скопированного клипа.
+    PasteClipAttributes {
+        fragment: ClipClipboard,
+        clips: Vec<ClipId>,
     },
     // Вставить ранее скопированный фрагмент: новые IDs выдаёт только Project.
     PasteClipFragment {
@@ -289,4 +312,11 @@ pub enum EditorCommand {
         // Части группы в порядке применения.
         Vec<EditorCommand>,
     ),
+}
+
+impl EditorCommand {
+    /// Меняет ли команда только положение и края клипов.
+    pub(super) fn only_moves_clips(&self) -> bool {
+        matches!(self, Self::MoveClip { .. } | Self::TrimClip { .. })
+    }
 }

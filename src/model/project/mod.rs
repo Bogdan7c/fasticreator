@@ -45,6 +45,7 @@ mod creative;
 pub(crate) mod sources;
 // Подмодуль проверки места под правку: влезет ли клип сюда и кто ему мешает.
 mod media_insert;
+mod operations;
 mod placement;
 // Подмодуль связанных клипов: последствия правки одного экземпляра для его пары.
 mod link;
@@ -60,11 +61,10 @@ mod tests;
 
 // Отдаём наружу план правки и его шаги: их читают интерфейс и жест таймлайна.
 pub use media_insert::{InsertedClip, MediaPlace};
+pub use operations::GapPolicy;
 pub use placement::{EditPlan, EditStep, PlacedClip, Placement, PlannedClip, ShiftPlan};
 // Буфер clipboard остаётся модельным значением: UI хранит его, но не видит внутренности клипов.
 pub use clipboard::ClipClipboard;
-// Отдаём наружу правку, у которой есть последствия для связанных клипов.
-pub use link::LinkedEdit;
 // Отдаём наружу правку главной дорожки, политику связи и ответ магнита на неё.
 pub use ripple::{LinkPolicy, RippleEdit, RipplePlan};
 
@@ -615,8 +615,8 @@ pub enum ClipOpError {
     LinkNeedsTwoClips,
     // Связь внутри одной дорожки не описывает пару видео и звука и мешала бы сдвигу группы.
     LinkSameTrack,
-    // Точка разреза не попадает в связанный клип: вторая половина пары осталась бы целой.
-    LinkedSplitOutsideClip,
+    /// Под указанной точкой дорожки нет пустого места между клипами.
+    NoGapHere,
     // Скорости связанных клипов разные: один сдвиг на таймлайне означал бы разный сдвиг материала.
     LinkedTrimUnsupported,
     // Связанный клип лежит на заблокированной дорожке: правка развела бы пару молча.

@@ -55,7 +55,7 @@ impl Clip {
     }
 
     // Заменяем геометрию клипа после обрезки края: диапазон и точка входа меняются вместе.
-    fn set_geometry(&mut self, timeline: TimeRange, source_start: Time) {
+    pub(super) fn set_geometry(&mut self, timeline: TimeRange, source_start: Time) {
         // Новый диапазон на таймлайне уже проверен вызывающей командой.
         self.timeline = timeline;
         // Точка входа в материал сдвинулась вместе с границей клипа.

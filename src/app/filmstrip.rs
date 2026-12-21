@@ -292,7 +292,11 @@ mod tests {
         assert!(app.filmstrips.has_pending());
         let clip = app.document().tracks()[2].clips()[0].id();
         app.apply_actions(vec![crate::editor::EditorAction::Command(
-            crate::editor::EditorCommand::DeleteClip { clip },
+            crate::editor::EditorCommand::DeleteClips {
+                clips: vec![clip],
+                gap: crate::model::project::GapPolicy::Keep,
+                links: crate::model::project::LinkPolicy::IgnoreLinks,
+            },
         )]);
         run_frame(&context, &mut app, Vec::new(), 0.1);
         assert!(!app.filmstrips.has_pending());

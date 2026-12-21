@@ -1,0 +1,318 @@
+//! Монтажные операции так, как их вызывает человек: клавишей, кнопкой, щелчком и меню.
+
+use super::EditorApp;
+use crate::config::AppConfig;
+use crate::editor::{DocumentOrigin, EditorAction, EditorCommand};
+use crate::model::creative::EffectKind;
+use crate::model::effects::BuiltInEffect;
+use crate::model::ids::ClipId;
+use crate::model::media::{MediaSourceSpec, MediaStreams};
+use crate::model::project::{Clip, ClipSpec, MediaPlace, Project, Speed, TrackKind};
+use crate::model::time::{Time, TimeRange};
+use crate::state::EditorInputZone;
+use crate::state::player::TransportAction;
+use crate::state::timeline::TimelineTool;
+use egui::{Key, Modifiers, Pos2, Vec2};
+use egui_kittest::{Harness, kittest::Queryable as _};
+
+fn seconds(value: f64) -> Time {
+    Time::try_from_secs_f64(value).unwrap()
+}
+
+struct Window {
+    harness: Harness<'static, EditorApp>,
+}
+
+impl Window {
+    /// Видео со звуком от нуля до восьмой секунды.
+    fn new() -> Self {
+        let mut app = EditorApp::for_tests(AppConfig::default());
+        let mut document = Project::new(Default::default());
+        let streams = MediaStreams {
+            video: true,
+            audio: true,
+        };
+        let media = document
+            .add_source(
+                MediaSourceSpec::new("talk.mp4", streams, seconds(20.0)).with_path("/tmp/talk.mp4"),
+            )
+            .unwrap();
+        let range = TimeRange::new(Time::ZERO, seconds(8.0)).unwrap();
+        let spec = ClipSpec::media("talk.mp4", media, range, Time::ZERO, Speed::NORMAL);
+        document
+            .insert_media(spec, MediaPlace::NewTrack { below: None })
+            .unwrap();
+        app.replace_document(document, DocumentOrigin::New);
+        app.state.activate_input_zone(EditorInputZone::Timeline);
+        let harness = Harness::builder()
+            .with_size(Vec2::new(1360.0, 780.0))
+            .build_ui_state(|ui, app: &mut EditorApp| app.compose(ui), app);
+        let mut window = Self { harness };
+        window.settle();
+        window
+    }
+
+    fn settle(&mut self) {
+        for _ in 0..3 {
+            self.harness.step();
+        }
+    }
+
+    fn app(&mut self) -> &mut EditorApp {
+        self.harness.state_mut()
+    }
+
+    fn press(&mut self, modifiers: Modifiers, key: Key) {
+        self.harness.key_press_modifiers(modifiers, key);
+        self.settle();
+    }
+
+    fn click(&mut self, label: &str) {
+        self.harness.get_by_label(label).click();
+        self.settle();
+    }
+
+    fn seek(&mut self, at: f64) {
+        self.app()
+            .apply_transport_action(TransportAction::Seek(seconds(at)));
+        self.settle();
+    }
+
+    fn clips(&self, kind: TrackKind) -> Vec<&Clip> {
+        self.harness
+            .state()
+            .document()
+            .tracks()
+            .iter()
+            .filter(|track| track.kind() == kind)
+            .flat_map(|track| track.clips())
+            .collect()
+    }
+
+    fn spans(&self, kind: TrackKind) -> Vec<(f64, f64)> {
+        self.clips(kind)
+            .iter()
+            .map(|clip| (clip.start().as_secs_f64(), clip.end().as_secs_f64()))
+            .collect()
+    }
+
+    /// Картинка и звук стоят одинаково.
+    fn assert_pairs(&self, expected: &[(f64, f64)]) {
+        assert_eq!(self.spans(TrackKind::Video), expected, "картинка");
+        assert_eq!(self.spans(TrackKind::Audio), expected, "звук");
+    }
+
+    fn video(&self, index: usize) -> ClipId {
+        self.clips(TrackKind::Video)[index].id()
+    }
+
+    /// Точка дорожки видео в момент проекта: по краям нарисованных клипов.
+    fn point_at(&self, at: f64) -> Pos2 {
+        let chips: Vec<egui::Rect> = self
+            .harness
+            .get_all_by_label_contains("talk.mp4")
+            .map(|node| node.rect())
+            // Имя файла есть и в библиотеке, и в инспекторе — они в верхней половине окна.
+            .filter(|rect| rect.top() > 440.0)
+            .collect();
+        let top = chips.iter().map(|rect| rect.top()).fold(f32::MAX, f32::min);
+        let row: Vec<_> = chips.iter().filter(|rect| rect.top() == top).collect();
+        let left = row.iter().map(|rect| rect.left()).fold(f32::MAX, f32::min);
+        let right = row.iter().map(|rect| rect.right()).fold(0.0, f32::max);
+        let spans = self.spans(TrackKind::Video);
+        let (start, end) = (spans[0].0, spans[spans.len() - 1].1);
+        let x = left + (right - left) * ((at - start) / (end - start)) as f32;
+        Pos2::new(x, row[0].center().y)
+    }
+
+    fn click_at(&mut self, at: Pos2, button: egui::PointerButton, modifiers: Modifiers) {
+        self.harness.event(egui::Event::ModifiersChanged(modifiers));
+        self.harness.event(egui::Event::PointerMoved(at));
+        self.harness.step();
+        for pressed in [true, false] {
+            self.harness.event(egui::Event::PointerButton {
+                pos: at,
+                button,
+                pressed,
+                modifiers,
+            });
+            self.harness.step();
+        }
+        self.harness
+            .event(egui::Event::ModifiersChanged(Modifiers::NONE));
+        self.settle();
+    }
+}
+
+const PRIMARY: egui::PointerButton = egui::PointerButton::Primary;
+const SECONDARY: egui::PointerButton = egui::PointerButton::Secondary;
+
+#[test]
+fn trimming_keys_cut_to_the_playhead_and_close_the_gap() {
+    let mut window = Window::new();
+    window.seek(4.0);
+    window.press(Modifiers::CTRL, Key::B);
+    window.assert_pairs(&[(0.0, 4.0), (4.0, 8.0)]);
+
+    window.seek(5.0);
+    window.press(Modifiers::ALT, Key::OpenBracket);
+    window.assert_pairs(&[(0.0, 4.0), (4.0, 7.0)]);
+    let playhead = window.app().state.player.playhead();
+    assert_eq!(playhead, seconds(4.0), "кадр под курсором остался тем же");
+
+    window.seek(3.0);
+    window.app().state.clear_selection();
+    window.press(Modifiers::ALT, Key::CloseBracket);
+    window.assert_pairs(&[(0.0, 3.0), (3.0, 6.0)]);
+}
+
+#[test]
+fn redo_key_repeats_instead_of_undoing_again() {
+    let mut window = Window::new();
+    window.seek(4.0);
+    window.press(Modifiers::CTRL, Key::B);
+    window.press(Modifiers::CTRL, Key::Z);
+    window.assert_pairs(&[(0.0, 8.0)]);
+    window.press(Modifiers::CTRL | Modifiers::SHIFT, Key::Z);
+    window.assert_pairs(&[(0.0, 4.0), (4.0, 8.0)]);
+}
+
+#[test]
+fn blade_cuts_where_clicked_and_stays_in_hand() {
+    let mut window = Window::new();
+    window.press(Modifiers::NONE, Key::B);
+    for at in [2.0, 6.0] {
+        let point = window.point_at(at);
+        window.click_at(point, PRIMARY, Modifiers::NONE);
+    }
+    assert_eq!(window.app().state.timeline.tool, TimelineTool::Split);
+    let spans = window.spans(TrackKind::Video);
+    assert_eq!(spans.len(), 3);
+    assert_eq!(spans, window.spans(TrackKind::Audio));
+    let frame = 1.0 / 30.0;
+    for (cut, expected) in [(spans[0].1, 2.0), (spans[1].1, 6.0)] {
+        assert!((cut - expected).abs() < 2.0 * frame, "{cut} ≠ {expected}");
+        let frames = cut / frame;
+        assert!((frames - frames.round()).abs() < 1e-6, "разрез вне кадра");
+    }
+    window.press(Modifiers::NONE, Key::A);
+    assert_eq!(window.app().state.timeline.tool, TimelineTool::Select);
+}
+
+#[test]
+fn delete_key_removes_every_selected_clip_and_the_gap_menu_closes_the_hole() {
+    let mut window = Window::new();
+    for at in [2.0, 4.0, 6.0] {
+        window.seek(at);
+        window.press(Modifiers::CTRL, Key::B);
+    }
+    // Без магнита дыра остаётся.
+    window.app().state.timeline.toggle_main_magnet();
+    let selected = [window.video(1), window.video(2)];
+    window.app().state.set_selection(&selected, false);
+    window.press(Modifiers::NONE, Key::Delete);
+    window.assert_pairs(&[(0.0, 2.0), (6.0, 8.0)]);
+
+    let hole = window.point_at(4.0);
+    window.click_at(hole, SECONDARY, Modifiers::NONE);
+    window.click("Close gap");
+    window.assert_pairs(&[(0.0, 2.0), (2.0, 4.0)]);
+
+    window.press(Modifiers::CTRL, Key::Z);
+    window.press(Modifiers::CTRL, Key::Z);
+    window.assert_pairs(&[(0.0, 2.0), (2.0, 4.0), (4.0, 6.0), (6.0, 8.0)]);
+}
+
+#[test]
+fn shift_delete_closes_the_gap_even_without_the_magnet() {
+    let mut window = Window::new();
+    window.seek(3.0);
+    window.press(Modifiers::CTRL, Key::B);
+    window.app().state.timeline.toggle_main_magnet();
+    let first = window.video(0);
+    window.app().state.select_clip(first);
+    window.press(Modifiers::SHIFT, Key::Delete);
+    window.assert_pairs(&[(0.0, 5.0)]);
+}
+
+#[test]
+fn detached_audio_is_edited_alone_and_can_be_linked_back() {
+    let mut window = Window::new();
+    let video = window.video(0);
+    window.app().state.select_clip(video);
+    window.press(Modifiers::CTRL | Modifiers::SHIFT, Key::S);
+    let sound = window.clips(TrackKind::Audio)[0].id();
+    assert_eq!(window.app().state.selection().clips(), [sound]);
+    assert!(!window.app().document().has_link(video));
+
+    window.app().state.set_selection(&[video, sound], false);
+    window.press(Modifiers::CTRL, Key::L);
+    assert_eq!(window.app().document().linked_partners(video), [sound]);
+}
+
+#[test]
+fn mirror_button_toggles_and_rotation_wraps_around() {
+    let mut window = Window::new();
+    let video = window.video(0);
+    window.app().state.select_clip(video);
+    let effects = |window: &Window| -> Vec<EffectKind> {
+        let clip = window.clips(TrackKind::Video)[0];
+        let instances = clip.effects().instances();
+        instances
+            .iter()
+            .map(|effect| effect.kind().clone())
+            .collect()
+    };
+    window.click("Mirror");
+    assert!(matches!(
+        &effects(&window)[..],
+        [EffectKind::BuiltIn(settings)] if settings.effect() == BuiltInEffect::FlipHorizontal
+    ));
+    window.click("Mirror");
+    assert!(effects(&window).is_empty());
+
+    let mut angles = Vec::new();
+    for _ in 0..4 {
+        window.click("Rotate 90°");
+        angles.push(window.clips(TrackKind::Video)[0].style().rotation);
+    }
+    assert_eq!(angles, [90.0, -180.0, -90.0, 0.0]);
+}
+
+#[test]
+fn pasted_attributes_change_the_look_but_not_the_cut() {
+    let mut window = Window::new();
+    window.seek(4.0);
+    window.press(Modifiers::CTRL, Key::B);
+    let [first, second] = [window.video(0), window.video(1)];
+    let mut style = window.app().document().clip(first).unwrap().style().clone();
+    style.opacity = 40.0;
+    window
+        .app()
+        .apply_actions(vec![EditorAction::Command(EditorCommand::SetClipStyle {
+            clip: first,
+            style: style.clone(),
+        })]);
+    window.app().state.select_clip(first);
+    window.press(Modifiers::CTRL, Key::C);
+    window.app().state.select_clip(second);
+    window.press(Modifiers::CTRL | Modifiers::SHIFT, Key::V);
+    assert_eq!(
+        window.app().document().clip(second).unwrap().style(),
+        &style
+    );
+    window.assert_pairs(&[(0.0, 4.0), (4.0, 8.0)]);
+}
+
+#[test]
+fn arrows_walk_over_the_cuts() {
+    let mut window = Window::new();
+    window.seek(3.0);
+    window.press(Modifiers::CTRL, Key::B);
+    let mut visited = Vec::new();
+    for key in [Key::ArrowDown, Key::ArrowUp, Key::ArrowUp] {
+        window.press(Modifiers::NONE, key);
+        visited.push(window.app().state.player.playhead().as_secs_f64());
+    }
+    assert_eq!(visited, [8.0, 3.0, 0.0]);
+}

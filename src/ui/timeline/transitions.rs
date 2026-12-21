@@ -1,7 +1,7 @@
 //! Переходы на дорожке: полоска поверх склейки, которую можно выделить, растянуть и удалить.
 
 use super::clips::{CLIP_VERTICAL_INSET_PX, ClipsContext};
-use super::gesture;
+use super::{TimelineAction, gesture};
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::creative::Transition;
 use crate::model::project::{Project, Track};
@@ -32,7 +32,7 @@ pub(super) fn show(
     state: &mut UiState,
     track: &Track,
     row: Rect,
-    actions: &mut Vec<EditorAction>,
+    actions: &mut Vec<TimelineAction>,
 ) {
     let area = ctx.frame.clips_at(row);
     if !area.is_positive() {
@@ -80,7 +80,7 @@ fn show_bar(
     (transition, cut): (&Transition, Time),
     visible: Rect,
     rect: Rect,
-    actions: &mut Vec<EditorAction>,
+    actions: &mut Vec<TimelineAction>,
 ) {
     let response = ui.interact(
         visible,
@@ -107,7 +107,7 @@ fn show_bar(
             .is_some_and(near_edge)
     {
         ui.data_mut(|memory| memory.insert_temp(response.id, EdgeGrab));
-        actions.push(EditorAction::BeginGesture);
+        actions.push(EditorAction::BeginGesture.into());
     }
     let grabbed = ui
         .data(|memory| memory.get_temp::<EdgeGrab>(response.id))
@@ -124,16 +124,15 @@ fn show_bar(
         && let Some(pointer) = response.interact_pointer_pos()
     {
         let at = ctx.frame.time_at_screen_x(ctx.view, pointer.x);
-        actions.push(EditorAction::Command(
-            EditorCommand::SetTransitionDuration {
-                transition: transition.id(),
-                duration: dragged_duration(ctx.document, transition, cut, at),
-            },
-        ));
+        let command = EditorCommand::SetTransitionDuration {
+            transition: transition.id(),
+            duration: dragged_duration(ctx.document, transition, cut, at),
+        };
+        actions.push(EditorAction::Command(command).into());
     }
     if grabbed && response.drag_stopped() {
         ui.data_mut(|memory| memory.remove_temp::<EdgeGrab>(response.id));
-        actions.push(EditorAction::CommitGesture);
+        actions.push(EditorAction::CommitGesture.into());
     }
     let label = transition.kind().label();
     response.widget_info(|| {
@@ -142,9 +141,10 @@ fn show_bar(
     response.context_menu(|menu| {
         menu_frame(ctx.config).show(menu, |menu| {
             if menu_row(menu, "Remove transition", ctx.config).clicked() {
-                actions.push(EditorAction::Command(EditorCommand::RemoveTransition {
+                let command = EditorCommand::RemoveTransition {
                     transition: transition.id(),
-                }));
+                };
+                actions.push(EditorAction::Command(command).into());
                 menu.close();
             }
         });

@@ -114,6 +114,7 @@ impl UiState {
         &self.selection
     }
     // Отдать главный выделенный клип: его свойства показывает инспектор.
+    #[cfg(test)]
     pub fn primary_clip(&self) -> Option<ClipId> {
         // Главный клип — последний выделенный.
         self.selection.primary()

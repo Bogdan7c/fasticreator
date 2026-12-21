@@ -12,172 +12,172 @@
   "images": [
     {
       "file": "captions-selected.png",
-      "sha256": "23e796a2423e6c16db4242026d564d892b9588957efb62ea120d4dcd3ddf196b",
+      "sha256": "aed558c4e73b17b5576ed494b37857c4c6a4a882216e340e51e247cddc470870",
       "pixels": "1360x780"
     },
     {
       "file": "demo-1200x640-100.png",
-      "sha256": "4240a3ab8ec1fe42ce9fc4069fa143ec5cefae6865c2db0fa94791365a1a3eec",
+      "sha256": "267c5ef678ddc623203379a8084434941241245c42ed70cbde05692166551bf8",
       "pixels": "1200x640"
     },
     {
       "file": "demo-1200x640-125.png",
-      "sha256": "0d738e0225f7e61bc25eb7dd98574c9c5b9f84f40dd9565bc3e02df4b5ef413d",
+      "sha256": "8812f6c1150eca127e93ebe48c98c8cc9555a599d14935929a312182c80760a2",
       "pixels": "1200x640"
     },
     {
       "file": "demo-1200x640-150.png",
-      "sha256": "a7c078f083eb4c6a88f247493c4e9469b37d4b754a45b2ffb99772c29ed16a5b",
+      "sha256": "28bc91430a696fa8c44354e3281fc3f1286bd0ba127fb3e33e1ac4717ae3043a",
       "pixels": "1200x640"
     },
     {
       "file": "demo-1360x780-100.png",
-      "sha256": "19630db74a6a3d267adfe142addd54c4c3fdbfb82a659dd064812660ec9ae186",
+      "sha256": "5dd4fbb732113b69645fa0060119d2143df4882c5d3f0b54557d93c60c33f67a",
       "pixels": "1360x780"
     },
     {
       "file": "demo-1360x780-125.png",
-      "sha256": "5b6f38287993ecae703a711b20d49c1fa90cbe09b38debc4336ec1adf08297b0",
+      "sha256": "343e7e7297005ff645d434ce488521b618474d8937591fd89630bf8f7e145fb6",
       "pixels": "1360x780"
     },
     {
       "file": "demo-1360x780-150.png",
-      "sha256": "44021fd7bbe26f1956a9cea5afd0b1ddef25a24b1c032f01eae159ff3bef7e41",
+      "sha256": "6f16695d3768bedfd2002706f8d6a9717c1914ac11a2efb147ecaa2a70428472",
       "pixels": "1360x780"
     },
     {
       "file": "demo-1366x768-100.png",
-      "sha256": "2c0242dbb6f8f9baf77a20c4828bf5ae70ad91254fea0497b3f8a044dfd808bc",
+      "sha256": "1cf5f28922442266e53777fb5f5a86c78181c94aa60a15cadf1d7a3df07b9e5f",
       "pixels": "1366x768"
     },
     {
       "file": "demo-1366x768-125.png",
-      "sha256": "4ff5bf4ef691fbcfaca4f20b6c88487cd053e145c436cfbce8993783e8bc56c3",
+      "sha256": "d8c194225f66f328fa70428665e71c50e9e393a229ab6bd26038e9cd60defb09",
       "pixels": "1366x768"
     },
     {
       "file": "demo-1366x768-150.png",
-      "sha256": "8045ac1228b69d9ed7259d5e7cc1aac0968ed0eaaae6b09258ef659774c36e30",
+      "sha256": "b71ee0ee075518e161b6f5f24f4ff909d0bf343a0791faffb9d18738e1b66714",
       "pixels": "1366x768"
     },
     {
       "file": "demo-1920x1080-100.png",
-      "sha256": "bf68f21f624f17ff1ee7b3a594702a8d108691861ec9c428593726ce58ccc947",
+      "sha256": "fa9e5507c3d04b95aa2e55d1943df09a28af83aca3d62973329008246708caea",
       "pixels": "1920x1080"
     },
     {
       "file": "demo-1920x1080-125.png",
-      "sha256": "a2613eebc59c04b1b8f31e8ebef31b6fc7a959438fb0d048d4e414a8b46fadc7",
+      "sha256": "8d78eebe025c360452a28436bbd095069330744862c728488df5fd603e958ec9",
       "pixels": "1920x1080"
     },
     {
       "file": "demo-1920x1080-150.png",
-      "sha256": "209e92b2e3a6da31faa384884372aba67251dcd6c4b045d09056c018da9789b5",
+      "sha256": "3d8f84395fb7bca4fd33edb2af2848115588e658f01f1d3e57729811a3dada7b",
       "pixels": "1920x1080"
     },
     {
       "file": "effects.png",
-      "sha256": "70763edeb3586478242442b1ae89e4f44a4f8e7a41045f51389ca6254f68d867",
+      "sha256": "e3fe7d07f7742d4fe2263b75cc86432f44ee74baa11e332e126dbfb56e02a915",
       "pixels": "1360x780"
     },
     {
       "file": "empty-1200x640-100.png",
-      "sha256": "ae7ca96bbca6108d0392fe16d7eec64f77a98989210bcd5872c0577441fe2f15",
+      "sha256": "4ce1bbaf427d403ce8d1463efbbd050100af0c6f67e06ea39e5c48f8d287bd1c",
       "pixels": "1200x640"
     },
     {
       "file": "empty-1200x640-125.png",
-      "sha256": "09af5226acce18e33b6f82a3398c6d49c144de647628eb03e61c3b8472bc70a5",
+      "sha256": "5382ad7892df03f70dcbe75d2f7ac0e1e8f277dc6132fe3131ac221d49cefb39",
       "pixels": "1200x640"
     },
     {
       "file": "empty-1200x640-150.png",
-      "sha256": "863334b371b0336c4ac1f3048ef38f1ea1e1963da7b49a8a29607492965337fa",
+      "sha256": "4e516e41d17586345de79171953bc22ae2c4c2881b009be422a63dfbe5b56e7e",
       "pixels": "1200x640"
     },
     {
       "file": "empty-1360x780-100.png",
-      "sha256": "3ecebd09f245bb6b5f5b97b3934781a2b39c6dc6f8c50222e7761e1905e713ab",
+      "sha256": "4a14336cea97b466d5541cd6f9e41172a32f0bf7c66520249f59601176e269a2",
       "pixels": "1360x780"
     },
     {
       "file": "empty-1360x780-125.png",
-      "sha256": "7454421e1c35c1943163c41b0941dd246e696cd870a985779a675b80ffbab78a",
+      "sha256": "47f36cf3df2a09b57279c1e682b35ddb24173f8dee52ad6ae6f2c515c0d36859",
       "pixels": "1360x780"
     },
     {
       "file": "empty-1360x780-150.png",
-      "sha256": "4a3bddf321b7448c878621e2dfa31c9468b5e27f4c64c37d11905a801887a0ac",
+      "sha256": "05c5cfb01d1c73a0d2401332d03cc04aa23125eb5d44ecfb9c9792f31f5ba657",
       "pixels": "1360x780"
     },
     {
       "file": "empty-1366x768-100.png",
-      "sha256": "cd9a8118c852c61abbb02e649d8f796b4155875906e8b649dda1fe9e6808bebb",
+      "sha256": "cbc115bb9e3a338bdcf094652add159b9d2829545a451a2681f7b0212a9e8c24",
       "pixels": "1366x768"
     },
     {
       "file": "empty-1366x768-125.png",
-      "sha256": "8555d15e7703445e11f0c87e85455d8b535038dfca2e940bd1ed84edb2c06d28",
+      "sha256": "5fb7dbcdaa62acf50e0b9f5b634776641559eec4e742f2bddf4a8c4b6e267a04",
       "pixels": "1366x768"
     },
     {
       "file": "empty-1366x768-150.png",
-      "sha256": "b242bb907c5a4c18fe2fea9775345a45f8e48e4b75475c239022714928dabdeb",
+      "sha256": "11f900eb82a416031e0c63e16487850b28c153787a407118050e94fa20c51094",
       "pixels": "1366x768"
     },
     {
       "file": "empty-1920x1080-100.png",
-      "sha256": "3d7b6bef394de93420a57f7176f8763bf0c2ecacae57cb4bb2c4a2abb19f413c",
+      "sha256": "925c2640569ed7a49487944b8c41de2ebdd40b24369c22a068a14e85a0f04cf0",
       "pixels": "1920x1080"
     },
     {
       "file": "empty-1920x1080-125.png",
-      "sha256": "3ee1690e4143ccb763c6d155058aee44f4e2dec8885fa9acb364f671790e7dc2",
+      "sha256": "39631d5ae61a7349dad8a9c8410eb510fa3946d7f0bc9158181cd3953ebd7269",
       "pixels": "1920x1080"
     },
     {
       "file": "empty-1920x1080-150.png",
-      "sha256": "3d4d70d1bd16496f523811fc9c3d259ed53af677185879e19f452542a940414f",
+      "sha256": "f121d39617325660cc3690be08f4ed430479620e6dc3de4256f42294038e567d",
       "pixels": "1920x1080"
     },
     {
       "file": "export-simulation.png",
-      "sha256": "c9b998a5d9a88caa75d0a20bbf5e84b0c25791ed8feffc4c4e0b8e7fe1a9811d",
+      "sha256": "08711c326c936e41ef76223e12ff1bbe511355875a832e010ee51e55b362d8ee",
       "pixels": "1360x780"
     },
     {
       "file": "import-disabled.png",
-      "sha256": "c746bfc60001f5c23dec8b0ba7320be2dbeeab2c1a253f48fc5044c1ce143119",
+      "sha256": "e701694c2b86dccd986abf0b32509f3aa7eef015a588a89bb0a3b1ac91e88720",
       "pixels": "1360x780"
     },
     {
       "file": "import-hover.png",
-      "sha256": "f5ce0e0d160fdb979c41b4a1f28e030cc91474e3a25fde4145d238c85664ccd5",
+      "sha256": "8651b7c1734154265683a4cceed0e542eea75e2ed3b5512cdcef3d555939daee",
       "pixels": "1360x780"
     },
     {
       "file": "import-pressed.png",
-      "sha256": "c651cca7e9ce50ec161b2ce4fa9894c1a9d66d13e73f6a020a04dc16820c11a6",
+      "sha256": "10cd5e0302a88dbf4a072c2e8478d8121854b7db04a6decb9614dd0e042d544c",
       "pixels": "1360x780"
     },
     {
       "file": "keyframes.png",
-      "sha256": "dfb730644143c57e3953fae0416fc108acb6e8755d34f789a682944fba51d783",
+      "sha256": "2020118eec464aa74ca513bab3254ee1fd4c56f3039f75d06b921464bea3fc9a",
       "pixels": "1360x780"
     },
     {
       "file": "selected-video.png",
-      "sha256": "6b483f78cba94321c1975e48ac1e33f5983c1875bef2d9788021904f64a7ba2f",
+      "sha256": "989fb7672ac53c3a3ef518f271657c223fcdb1d79e0bfa86003fa007bf07147d",
       "pixels": "1360x780"
     },
     {
       "file": "text.png",
-      "sha256": "ec9085fef1a96e2694aa7657e2718953f3a2704a63a5b47b5f8efa8e80dd5b90",
+      "sha256": "361008b5c4be1b7f7496477f0437ccb74f1e7482141d58034deead5deeec5efc",
       "pixels": "1360x780"
     },
     {
       "file": "transitions.png",
-      "sha256": "cecf0f209d5b1986aa530e7bae7580986b9ad066dd70d8ea0682662de23eaf89",
+      "sha256": "88dbeaab0e1f1450f8dffb2f1ce08907800283eb02b2399a9c975127c61ee2f1",
       "pixels": "1360x780"
     }
   ],

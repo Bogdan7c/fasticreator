@@ -247,8 +247,10 @@ fn failed_group_leaves_no_partial_changes() {
     // Собираем группу: удаление аудиоклипа и невозможная обрезка видеоклипа.
     let group = EditorCommand::Group(vec![
         // Первая часть сама по себе прошла бы: проверяем, что группа её не применила.
-        EditorCommand::DeleteClip {
-            clip: test.audio_clip,
+        EditorCommand::DeleteClips {
+            clips: vec![test.audio_clip],
+            gap: crate::model::project::GapPolicy::Keep,
+            links: crate::model::project::LinkPolicy::IgnoreLinks,
         },
         // Вторая часть обрезает клип за его правым краем: такая обрезка невозможна.
         EditorCommand::TrimClip {
@@ -383,15 +385,17 @@ fn stale_identifier_reports_reason() {
     // Удаляем видеоклип допустимой командой.
     let deleted = apply_ok(
         &mut test.controller,
-        EditorCommand::DeleteClip {
-            clip: test.video_clip,
+        EditorCommand::DeleteClips {
+            clips: vec![test.video_clip],
+            gap: crate::model::project::GapPolicy::Keep,
+            links: crate::model::project::LinkPolicy::IgnoreLinks,
         },
     );
     // Описание изменения называет именно удалённый клип.
     assert_eq!(
         deleted,
-        DocumentChange::ClipDeleted {
-            clip: test.video_clip
+        DocumentChange::ClipsDeleted {
+            clips: vec![test.video_clip]
         }
     );
     // Команда по удалённому клипу получает точную причину, а не тихий пропуск.

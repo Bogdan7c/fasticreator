@@ -20,6 +20,7 @@ use crate::model::time::Time;
 use crate::state::UiState;
 use crate::timeline::layout::TimelineFrame;
 use crate::timeline::view::TimelineView;
+use crate::ui::timeline::TimelineAction;
 use crate::ui::timeline::clip_body::ClipVisuals;
 use crate::ui::timeline::clips::{self, ClipsContext};
 use crate::ui::timeline::drop_media;
@@ -68,9 +69,9 @@ pub fn show(
     modes: EditModes,
     // Кадры и волны клипов.
     visuals: &dyn ClipVisuals,
-) -> Vec<EditorAction> {
+) -> Vec<TimelineAction> {
     // Действия кадра: дорожки собирают их, а применяет владелец документа.
-    let mut actions: Vec<EditorAction> = Vec::new();
+    let mut actions: Vec<TimelineAction> = Vec::new();
     // Ввод, собранный при обходе дорожек.
     let mut input = TracksInput::default();
     // Буфер накопленных высот строк живёт между кадрами: панель переиспользует его,
@@ -118,7 +119,7 @@ pub fn show(
                     modes,
                 };
                 // Фон под дорожками принимает ввод рамки выделения.
-                marquee_background(content, ctx, state, &mut input);
+                marquee_background(content, ctx, state, &mut input, &mut actions);
                 // Перебираем только видимые дорожки: остальные не рисуются и не обслуживают ввод.
                 for index in rows.visible_rows(viewport.y_range()) {
                     // Строка дорожки: границы берутся из раскладки высот.
@@ -174,6 +175,7 @@ fn marquee_background(
     state: &mut UiState,
     // Ввод, собранный при обходе дорожек.
     input: &mut TracksInput,
+    actions: &mut Vec<TimelineAction>,
 ) {
     // Фон занимает область времени по всей высоте содержимого прокрутки.
     let area = Rect::from_x_y_ranges(
@@ -195,6 +197,7 @@ fn marquee_background(
         Sense::click_and_drag(),
     );
     // Клик по пустому месту снимает выделение: другого способа снять его мышью нет.
+    super::clip_menu::show_background(&response, ctx, actions);
     if response.clicked() {
         // Снимаем выделение полностью.
         state.clear_selection();
@@ -244,7 +247,7 @@ fn show_track(
     // Вертикальные границы строки дорожки.
     span: Rangef,
     // Действия кадра.
-    actions: &mut Vec<EditorAction>,
+    actions: &mut Vec<TimelineAction>,
     // Ввод, собранный при обходе дорожек.
     input: &mut TracksInput,
 ) {
@@ -281,7 +284,7 @@ fn show_header(
     frame: TimelineFrame,
     track: &Track,
     row: Rect,
-    actions: &mut Vec<EditorAction>,
+    actions: &mut Vec<TimelineAction>,
 ) {
     // Заголовок рисуется в колонке заголовков: она прокручивается вместе с дорожками.
     let header = frame.header().intersect(row);
@@ -435,15 +438,16 @@ fn header_button(
 
 // Просим изменить состояние дорожки одной командой.
 fn request_track_state(
-    actions: &mut Vec<EditorAction>,
+    actions: &mut Vec<TimelineAction>,
     track_id: TrackId,
     track_state: TrackState,
 ) {
     // Отправляем команду состояния дорожки по устойчивому идентификатору.
-    actions.push(EditorAction::Command(
-        crate::editor::EditorCommand::SetTrackState {
+    actions.push(
+        EditorAction::Command(crate::editor::EditorCommand::SetTrackState {
             track: track_id,
             state: track_state,
-        },
-    ));
+        })
+        .into(),
+    );
 }

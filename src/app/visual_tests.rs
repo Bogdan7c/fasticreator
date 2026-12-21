@@ -193,6 +193,7 @@ fn state_gallery(mode: Evidence) {
         .apply(crate::editor::EditorCommand::SplitClips {
             clips: vec![video],
             at: crate::model::time::Time::from_ticks(crate::model::time::TICKS_PER_SECOND),
+            links: crate::model::project::LinkPolicy::IgnoreLinks,
         })
         .unwrap();
     let clips: Vec<_> = ui

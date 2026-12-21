@@ -11,7 +11,7 @@
 // Импортируем край клипа: обрезка бывает только у двух границ.
 use crate::model::project::ClipEdge;
 // Импортируем план правки и правку связанной пары.
-use crate::model::project::{EditPlan, LinkPolicy, LinkedEdit, RippleEdit, RipplePlan};
+use crate::model::project::{EditPlan, LinkPolicy, RippleEdit, RipplePlan};
 // Импортируем план размещения: по нему видно, свободен ли край.
 use crate::model::project::Placement;
 // Импортируем документ: по нему проверяется край.
@@ -168,7 +168,7 @@ fn plan_trim(
     // план пары не спрашивается вовсе: выключенный переключатель обязан менять поведение.
     let partner_steps = if modes.linked {
         // Считаем обрезку участников связи: ничего, кроме пары, не двигается.
-        match project.plan_partner_edits(LinkedEdit::Trim { clip, edge, at }) {
+        match project.plan_partner_trims(clip, edge, at) {
             // Участник связи не может поехать: вся правка отклоняется.
             EditPlan::Blocked { by } => return TrimPlan::Blocked { by },
             // Участник связи отказал по причине модели: причина та же, что у команды.

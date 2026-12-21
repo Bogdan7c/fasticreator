@@ -7,8 +7,9 @@
 
 // Импортируем приложение под тестом.
 use super::EditorApp;
+use crate::widgets::timeline_icons::TimelineIconKind;
 // Импортируем помощники кадров: тесты идут тем же путём, что окно.
-use super::tests::{DELETE_BUTTON_INDEX, run_headless_click, settle_frame, toolbar_button_center};
+use super::tests::{run_headless_click, settle_frame, toolbar_button_center};
 // Импортируем общий помощник перетаскивания: жест идёт настоящими событиями egui.
 use super::gesture_tests::{drag_from_to, secs, video_chips};
 // Импортируем идентификатор клипа: он называет половины связанной пары.
@@ -175,7 +176,7 @@ fn deleting_a_linked_clip_removes_the_pair_and_undo_returns_both() {
     // Кадр нужен панели, чтобы обновиться после смены выделения.
     settle_frame(&context, &mut app, 0.1);
     // Кнопка удаления клипа стирает пару целиком.
-    let delete_button = toolbar_button_center(&app.config, DELETE_BUTTON_INDEX);
+    let delete_button = toolbar_button_center(&context, TimelineIconKind::Delete);
     run_headless_click(&context, &mut app, delete_button);
     // Оба клипа пары исчезли из документа.
     assert!(
@@ -220,7 +221,7 @@ fn linkage_off_deletes_only_the_clicked_clip() {
     // Кадр нужен панели, чтобы обновиться после смены выделения.
     settle_frame(&context, &mut app, 0.1);
     // Кнопка удаления стирает только выбранный клип.
-    let delete_button = toolbar_button_center(&app.config, DELETE_BUTTON_INDEX);
+    let delete_button = toolbar_button_center(&context, TimelineIconKind::Delete);
     run_headless_click(&context, &mut app, delete_button);
     // Ролик удалён, а его голос остался: связь выключена пользователем.
     assert!(

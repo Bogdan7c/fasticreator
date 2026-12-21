@@ -285,6 +285,8 @@ fn handle_markers(
     {
         // Маркер под курсором становится выбранным: с ним работают кнопки.
         state.marker.select(marker.id());
+        // Delete относится к тому, что выбрано последним.
+        state.clear_selection();
         // Жест помнит стартовые значения: время маркера и место нажатия.
         state
             .marker
@@ -341,7 +343,10 @@ fn handle_markers(
         // Разбираем попадание клика.
         match hovered {
             // Маркер под курсором становится выбранным.
-            Some(marker) => state.marker.select(marker.id()),
+            Some(marker) => {
+                state.marker.select(marker.id());
+                state.clear_selection();
+            }
             // Клик по пустому месту линейки снимает выбор маркера.
             None => state.marker.clear(),
         }

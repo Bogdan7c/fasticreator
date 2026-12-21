@@ -72,6 +72,7 @@ mod creative_actions;
 // Подмодуль app-owned preview pipeline: snapshot документа, transport и gate свежих кадров.
 mod preview;
 // Общий маршрут кнопок, shortcut-ов и context menu к существующим владельцам состояния.
+mod edit_operations;
 pub(crate) mod editor_actions;
 mod filmstrip;
 
@@ -871,6 +872,9 @@ impl EditorApp {
                 // Линейка и preview используют один маршрут к единственному PlayerState.
                 timeline::TimelineAction::Transport(action) => self.apply_transport_action(action),
                 // Намерение над рабочим пространством уходит владельцу настроек окна.
+                timeline::TimelineAction::Editor(request) => {
+                    self.invoke_editor_action(request, context)
+                }
                 timeline::TimelineAction::Workspace(action) => {
                     self.workspace.apply(action, context, &self.config.layout)
                 }
@@ -1471,8 +1475,8 @@ impl EditorApp {
             // Paste возвращает весь набор новых IDs: выбор не остаётся на исходных клипах.
             DocumentChange::ClipsPasted { clips } => self.state.set_selection(clips, false),
             // Удалённый клип не должен остаться в выделении: снимаем его сразу.
-            DocumentChange::ClipDeleted { clip } if self.state.is_clip_selected(*clip) => {
-                self.state.toggle_clip_selection(*clip);
+            DocumentChange::ClipsDeleted { clips } => {
+                self.state.retain_selection(|clip| !clips.contains(&clip));
             }
             // Новый маркер сразу выбирается: кнопки удаления и переименования готовы к работе.
             DocumentChange::MarkerAdded { marker } => self.state.marker.select(*marker),
@@ -1631,6 +1635,9 @@ mod library_tests;
 // Сквозные creative-panel clicks: catalog → app action → controller document.
 #[cfg(test)]
 mod creative_tests;
+// Монтажные операции через клавиши, кнопки и меню.
+#[cfg(test)]
+mod editing_tests;
 // Финальная приёмка пользовательского маршрута и отказов в настоящем UI-кадре.
 #[cfg(test)]
 mod acceptance_tests;

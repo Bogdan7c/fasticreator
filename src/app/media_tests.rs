@@ -5,11 +5,9 @@
 // Импортируем всё из родительского модуля приложения.
 use super::*;
 use crate::media::{MockMediaProvider, MockScenario};
+use crate::widgets::timeline_icons::TimelineIconKind;
 // Импортируем помощники кадровых тестов: путь кадра тот же, что у настоящего окна.
-use super::tests::{
-    DELETE_BUTTON_INDEX, pointer_events, raw_input, run_frame, run_frame_output,
-    toolbar_button_center,
-};
+use super::tests::{pointer_events, raw_input, run_frame, run_frame_output, toolbar_button_center};
 // Импортируем egui-контекст headless-кадра.
 use egui::{Context, Shape, TextureId};
 // Импортируем capabilities: transport и preview frames проверяются как независимые разделы.
@@ -129,9 +127,9 @@ fn contains_texture_mesh(shape: &Shape, texture: TextureId) -> bool {
 }
 
 // Нажимаем кнопку тулбара на этом времени: часы кадра идут вперёд, как в окне.
-fn click_toolbar(context: &Context, app: &mut EditorApp, index: usize, seconds: f64) {
+fn click_toolbar(context: &Context, app: &mut EditorApp, icon: TimelineIconKind, seconds: f64) {
     // Точку клика считаем по геометрии тулбара.
-    let at = toolbar_button_center(&app.config, index);
+    let at = toolbar_button_center(context, icon);
     // Кадр с нажатием: egui запоминает кнопку под курсором.
     run_frame(context, app, pointer_events(at, true), seconds);
     // Кадр с отпусканием: клик доходит до панели и превращается в команду.
@@ -279,7 +277,7 @@ fn ui_keeps_working_while_requests_are_pending() {
     // Выделение нужно кнопке удаления: без него команда отклоняется.
     app.state.select_clip(video_clip);
     // Клик по кнопке удаления идёт обычным путём панель → команда → документ.
-    click_toolbar(&context, &mut app, DELETE_BUTTON_INDEX, 1.1);
+    click_toolbar(&context, &mut app, TimelineIconKind::Delete, 1.1);
     // Документ изменился, пока запросы висели без ответа.
     assert!(app.document().clip(video_clip).is_none());
     // Finite анализ не блокирует отдельный continuous stream.

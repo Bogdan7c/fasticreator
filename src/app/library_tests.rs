@@ -629,9 +629,10 @@ fn deleting_a_source_follows_the_removal_policy() {
     let notice = app.state.last_notice.clone().expect("отказ объяснён");
     assert!(notice.contains("used on the timeline"), "подпись: {notice}");
     // Убираем клип, который держал материал.
-    app.apply_actions(vec![EditorAction::Command(EditorCommand::DeleteClip {
-        // Клип, который убирают из монтажа.
-        clip: app.document().tracks()[0].clips()[0].id(),
+    app.apply_actions(vec![EditorAction::Command(EditorCommand::DeleteClips {
+        clips: vec![app.document().tracks()[0].clips()[0].id()],
+        gap: crate::model::project::GapPolicy::Keep,
+        links: crate::model::project::LinkPolicy::IgnoreLinks,
     })]);
     // Теперь источник свободен: удаление проходит.
     app.apply_library_actions(vec![LibraryAction::DeleteSource { media: source }]);
