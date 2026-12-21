@@ -178,6 +178,16 @@ impl EncoderSurfaces {
         }
     }
 
+    /// Новая ссылка на пул; ею владеет получатель.
+    pub(crate) fn new_reference(&self) -> Result<*mut AVBufferRef> {
+        // SAFETY: исходная ссылка жива вместе со значением.
+        let reference = unsafe { av_buffer_ref(self.0) };
+        if reference.is_null() {
+            return Err(EngineError::Gpu("не хватило памяти".into()));
+        }
+        Ok(reference)
+    }
+
     /// Свободная поверхность. Занятая возвращается в пул, когда её отпустит кодер.
     pub(crate) fn acquire(&self) -> Result<ffmpeg_next::frame::Video> {
         let mut surface = ffmpeg_next::frame::Video::empty();

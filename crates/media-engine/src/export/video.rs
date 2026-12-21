@@ -1,12 +1,8 @@
-//! Видеодорожка файла. Шейдер рисует кадр в общую видеопамять, FFmpeg перекладывает его
-//! в поверхность кодера Vulkan. Процессор пикселей не видит.
+//! Видеодорожка файла: кадр рисуется шейдером прямо в видеопамяти кодера.
 use super::{ExportSettings, Muxer, VideoCodec, drain, encode_error};
 use crate::{
     error::{EngineError, Result},
-    ff::{
-        graph::{FilterGraph, Node, Pulled},
-        hardware::{EncoderSurfaces, GpuDevice},
-    },
+    ff::hardware::{EncoderSurfaces, GpuDevice},
     gpu::dma_buf::{SharedSurface, SurfaceAccess},
     render::{FrameRenderer, LayerIssue},
     time::MediaTime,
@@ -17,51 +13,8 @@ use ffmpeg_next::{Dictionary, Packet, Rational, codec, color, encoder, format, f
 /// Ключевой кадр не реже раза в две секунды: по файлу удобно перематывать.
 const KEYFRAME_SECONDS: u32 = 2;
 
-/// Перекладывает нарисованную поверхность в память кодера Vulkan. Раскладка пикселей
-/// у них разная, поэтому нужен один проход внутри видеокарты.
-struct ToVulkan {
-    graph: FilterGraph,
-    input: Node,
-    output: Node,
-}
-
-impl ToVulkan {
-    fn new(sample: &frame::Video, time_base: Rational) -> Result<Self> {
-        let mut graph = FilterGraph::new()?;
-        let input = graph.add_video_input(sample, time_base, time_base.invert())?;
-        let map = graph.add(
-            "hwmap",
-            &[("derive_device", "vulkan".into()), ("mode", "read".into())],
-        )?;
-        let copy = graph.add("scale_vulkan", &[("format", "nv12".into())])?;
-        let output = graph.add("buffersink", &[])?;
-        graph.link(input, map, 0)?;
-        graph.link(map, copy, 0)?;
-        graph.link(copy, output, 0)?;
-        graph.configure()?;
-        Ok(Self {
-            graph,
-            input,
-            output,
-        })
-    }
-
-    fn convert(&mut self, surface: &frame::Video) -> Result<frame::Video> {
-        self.graph.push(self.input, surface)?;
-        match self.graph.pull_video(self.output)? {
-            Pulled::Frame(frame) => Ok(frame),
-            Pulled::NeedsInput | Pulled::Finished => Err(EngineError::filter(
-                "scale_vulkan",
-                "кадр не вышел из графа",
-            )),
-        }
-    }
-}
-
 pub(super) struct VideoTrack {
-    // Порядок полей важен: кодер закрывается раньше, чем исчезнет память его кадров.
     encoder: encoder::Video,
-    to_vulkan: ToVulkan,
     surfaces: EncoderSurfaces,
     stream: usize,
     time_base: Rational,
@@ -72,8 +25,8 @@ pub(super) struct VideoTrack {
 impl VideoCodec {
     const fn encoder_name(self) -> &'static str {
         match self {
-            Self::H264 => "h264_vulkan",
-            Self::Hevc => "hevc_vulkan",
+            Self::H264 => "h264_vaapi",
+            Self::Hevc => "hevc_vaapi",
         }
     }
 }
@@ -90,14 +43,13 @@ impl VideoTrack {
         let rate = settings.frame_rate;
         let time_base = Rational::new(rate.denominator as i32, rate.numerator as i32);
         let surfaces = EncoderSurfaces::new(GpuDevice::shared()?, settings.size)?;
-        let to_vulkan = ToVulkan::new(&surfaces.acquire()?, time_base)?;
         let mut context = codec::context::Context::new_with_codec(codec)
             .encoder()
             .video()
             .map_err(encode_error)?;
         context.set_width(settings.size.width);
         context.set_height(settings.size.height);
-        context.set_format(format::Pixel::VULKAN);
+        context.set_format(format::Pixel::VAAPI);
         context.set_time_base(time_base);
         context.set_frame_rate(Some(time_base.invert()));
         context.set_aspect_ratio(Rational::new(1, 1));
@@ -112,13 +64,13 @@ impl VideoTrack {
             let raw = context.as_mut_ptr();
             (*raw).color_primaries = color::Primaries::BT709.into();
             (*raw).color_trc = color::TransferCharacteristic::BT709.into();
-            (*raw).hw_frames_ctx = to_vulkan.graph.output_hw_frames(to_vulkan.output)?;
+            (*raw).hw_frames_ctx = surfaces.new_reference()?;
         }
         if global_header {
             context.set_flags(codec::flag::Flags::GLOBAL_HEADER);
         }
         let mut options = Dictionary::new();
-        options.set("rc_mode", "vbr");
+        options.set("rc_mode", "VBR");
         let encoder = context
             .open_as_with(codec, options)
             .map_err(|error| EngineError::Encode(format!("{name}: {error}")))?;
@@ -129,7 +81,6 @@ impl VideoTrack {
         let stream = stream.index();
         Ok(Self {
             encoder,
-            to_vulkan,
             surfaces,
             stream,
             time_base,
@@ -163,8 +114,7 @@ impl VideoTrack {
         surface.set_color_range(color::Range::MPEG);
         surface.set_color_primaries(color::Primaries::BT709);
         surface.set_color_transfer_characteristic(color::TransferCharacteristic::BT709);
-        let picture = self.to_vulkan.convert(&surface)?;
-        self.encoder.send_frame(&picture).map_err(encode_error)?;
+        self.encoder.send_frame(&surface).map_err(encode_error)?;
         drain(muxer, &mut self.encoder, self.stream, self.time_base)
     }
 

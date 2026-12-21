@@ -1,7 +1,7 @@
 //! Граф фильтров FFmpeg. Параметры задаются по именам, а не строкой описания:
 //! текст титра или путь с двоеточием не нужно экранировать.
 use crate::error::{EngineError, Result};
-use ffmpeg_next::{Error, Rational, ffi::*, frame};
+use ffmpeg_next::{Error, ffi::*, frame};
 use std::{ffi::CString, ptr};
 
 /// Узел графа. Указателем владеет сам граф, поэтому узел живёт не дольше него.
@@ -95,44 +95,11 @@ impl FilterGraph {
         check(filter, unsafe { avfilter_init_str(node.0, ptr::null()) })
     }
 
-    /// Вход графа под кадры такого же вида, как `sample`.
-    pub(crate) fn add_video_input(
-        &mut self,
-        sample: &frame::Video,
-        time_base: Rational,
-        frame_rate: Rational,
-    ) -> Result<Node> {
-        let node = self.allocate("buffer")?;
-        // SAFETY: кадр жив на время вызова; FFmpeg делает собственную ссылку на контекст
-        // аппаратных кадров, а выделенную здесь структуру параметров освобождаем сами.
-        unsafe {
-            let source = sample.as_ptr();
-            let parameters = av_buffersrc_parameters_alloc();
-            if parameters.is_null() {
-                return Err(EngineError::filter("buffer", "не хватило памяти"));
-            }
-            (*parameters).format = (*source).format;
-            (*parameters).width = (*source).width;
-            (*parameters).height = (*source).height;
-            (*parameters).time_base = time_base.into();
-            (*parameters).frame_rate = frame_rate.into();
-            (*parameters).sample_aspect_ratio = AVRational { num: 1, den: 1 };
-            (*parameters).hw_frames_ctx = (*source).hw_frames_ctx;
-            (*parameters).color_space = (*source).colorspace;
-            (*parameters).color_range = (*source).color_range;
-            (*parameters).alpha_mode = (*source).alpha_mode;
-            let status = av_buffersrc_parameters_set(node.0, parameters);
-            av_free(parameters.cast());
-            check("buffer", status)?;
-            check("buffer", avfilter_init_str(node.0, ptr::null()))?;
-        }
-        Ok(node)
-    }
-
     /// Вход графа под звук такого же вида, как `sample`.
     pub(crate) fn add_audio_input(&mut self, sample: &frame::Audio) -> Result<Node> {
         let node = self.allocate("abuffer")?;
-        // SAFETY: см. `add_video_input`; раскладку каналов FFmpeg копирует.
+        // SAFETY: кадр жив на время вызова; раскладку каналов FFmpeg копирует, а выделенную здесь
+        // структуру параметров освобождаем сами.
         unsafe {
             let source = sample.as_ptr();
             let parameters = av_buffersrc_parameters_alloc();
@@ -181,25 +148,6 @@ impl FilterGraph {
         check("graph", unsafe {
             avfilter_graph_config(self.raw, ptr::null_mut())
         })
-    }
-
-    /// Описание кадров видеопамяти на выходе настроенного графа; ссылкой владеет получатель.
-    /// Нужно кодеру: он открывается раньше, чем придёт первый кадр.
-    pub(crate) fn output_hw_frames(&self, output: Node) -> Result<*mut AVBufferRef> {
-        // SAFETY: узел принадлежит этому графу; функция возвращает заимствованную ссылку,
-        // поэтому получателю создаётся собственная.
-        unsafe {
-            let borrowed = av_buffersink_get_hw_frames_ctx(output.0);
-            let owned = if borrowed.is_null() {
-                ptr::null_mut()
-            } else {
-                av_buffer_ref(borrowed)
-            };
-            if owned.is_null() {
-                return Err(EngineError::filter("buffersink", "кадры не в видеопамяти"));
-            }
-            Ok(owned)
-        }
     }
 
     /// Подаёт кадр; сам кадр остаётся у вызывающего и может быть подан снова.
