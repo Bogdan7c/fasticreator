@@ -23,11 +23,11 @@ use crate::timeline::view::TimelineView;
 use crate::ui::timeline::TimelineAction;
 use crate::ui::timeline::clip_body::ClipVisuals;
 use crate::ui::timeline::clips::{self, ClipsContext};
-use crate::ui::timeline::drop_media;
 use crate::ui::timeline::gesture::{self, EditModes};
 use crate::ui::timeline::rows::{self, TrackRows};
 use crate::ui::timeline::toolbar::report_control_accessibility;
 use crate::ui::timeline::transitions;
+use crate::ui::timeline::{drop_creative, drop_media};
 use crate::widgets::control::{Availability, ControlState, Selection};
 use crate::widgets::timeline_icons::{TimelineIconKind, draw_timeline_icon};
 
@@ -138,6 +138,7 @@ pub fn show(
                 // Предпросмотр жеста рисуется поверх плашек, но под рамкой выделения.
                 clips::draw_preview(&content.painter_at(frame.tracks()), ctx, state);
                 // Перенос карточки библиотеки: предпросмотр на кадре и команда на отпускании.
+                drop_creative::show(content, ctx, &mut actions);
                 drop_media::show(
                     content,
                     drop_media::DropContext {

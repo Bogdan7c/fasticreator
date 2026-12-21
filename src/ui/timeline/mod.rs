@@ -35,7 +35,9 @@ mod scrollbar;
 // Маленькое поле имени маркера: переименование и удаление у его линии.
 mod marker_editor;
 // Приём переноса материала из библиотеки: предпросмотр и команда вставки.
+mod drop_creative;
 mod drop_media;
+mod fade_handles;
 // Раскрываемые keyframe-lanes и их pointer-ввод.
 mod keyframes;
 // Тесты геометрии панели: настоящий кадр таймлайна без окна.
@@ -58,6 +60,8 @@ pub enum TimelineAction {
     Document(EditorAction),
     /// Запрос монтажа, общий с клавиатурой: его исполняет приложение.
     Editor(EditorActionRequest),
+    /// Плитка библиотеки, отпущенная на дорожках.
+    Creative(CreativeDrop),
     // Намерение над единым PlayerState и media transport.
     Transport(TransportAction),
     // Намерение над настройками рабочего пространства: их владелец — не документ.
@@ -118,6 +122,7 @@ use crate::state::player::TransportAction;
 use crate::timeline::layout::{PanelSections, TRACK_GUTTER_PX, TimelineFrame, TimelineLayout};
 use crate::ui::editor_request::EditorActionRequest;
 use crate::workspace::WorkspaceAction;
+pub use drop_creative::CreativeDrop;
 
 // Рисуем нижнюю зону таймлайна и собираем действия, которые запросил пользователь.
 pub fn show(

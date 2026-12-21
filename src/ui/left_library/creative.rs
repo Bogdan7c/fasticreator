@@ -10,12 +10,14 @@ use crate::model::effects::EffectSettings;
 use crate::state::UiState;
 use crate::widgets::chrome::report_button_accessibility;
 use crate::widgets::control::{Availability, allocate_control};
-use egui::{Align2, FontId, Rect, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2};
+use egui::{Align2, FontId, LayerId, Order, Rect, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2};
 
 const TILE: Vec2 = Vec2::new(92.0, 74.0);
 /// Высота картинки плитки; остальное занимает подпись.
 const ART_HEIGHT: f32 = 54.0;
 const GAP: f32 = 8.0;
+const GHOST_OFFSET: Vec2 = Vec2::new(12.0, 12.0);
+const GHOST_SCALE: f32 = 0.7;
 
 /// Рисует каталог вкладки. `false` — у вкладки каталога нет, её рисуют карточки файлов.
 pub(super) fn show(
@@ -65,11 +67,20 @@ pub(super) fn show(
 
 /// Рисует плитку и сообщает о нажатии.
 fn tile(ui: &mut Ui, entry: CreativeEntry, config: &AppConfig) -> bool {
-    let response = allocate_control(ui, TILE, Sense::click(), Availability::enabled());
+    let response = allocate_control(ui, TILE, Sense::click_and_drag(), Availability::enabled());
     let rect = response.rect;
     let art = Rect::from_min_size(rect.min, Vec2::new(TILE.x, ART_HEIGHT));
     let painter = ui.painter_at(rect);
     tile_art::paint(&painter, art, entry, config);
+    response.dnd_set_drag_payload(entry);
+    if response.dragged()
+        && let Some(pointer) = ui.ctx().pointer_latest_pos()
+    {
+        // Копия плитки едет под указателем, чуть в стороне: место броска остаётся видно.
+        let layer = LayerId::new(Order::Tooltip, response.id);
+        let ghost = Rect::from_min_size(pointer + GHOST_OFFSET, art.size() * GHOST_SCALE);
+        tile_art::paint(&ui.ctx().layer_painter(layer), ghost, entry, config);
+    }
     if response.hovered() || response.has_focus() {
         painter.rect_stroke(
             art,
@@ -91,10 +102,14 @@ fn tile(ui: &mut Ui, entry: CreativeEntry, config: &AppConfig) -> bool {
 
 const fn hint(entry: CreativeEntry) -> &'static str {
     match entry {
-        CreativeEntry::Title | CreativeEntry::Subtitle => "Add at the playhead",
-        CreativeEntry::Effect(_) | CreativeEntry::LutFile => "Apply to the selected clip",
+        CreativeEntry::Title | CreativeEntry::Subtitle => {
+            "Click to add at the playhead or drag to the timeline"
+        }
+        CreativeEntry::Effect(_) | CreativeEntry::LutFile => {
+            "Click to apply to the selected clip or drag onto a clip"
+        }
         CreativeEntry::Transition(_) => {
-            "Apply to the edit point next to the selected clip, nearest to the playhead"
+            "Click to apply to the selected clip's cut nearest to the playhead or drag onto a cut"
         }
     }
 }

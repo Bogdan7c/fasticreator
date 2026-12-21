@@ -12,6 +12,8 @@ Owners in `src/model/project`:
 - `presence.rs` — enabled/disabled, fades.
 - `creative.rs` — effects, transitions, titles. `link.rs` — linked clips. `clipboard.rs` — copy, paste, attributes.
 
+Mouse on tracks (`src/ui/timeline`): `drop_creative.rs` receives `CreativeEntry` payload from library tiles and reports `CreativeDrop` (the app applies it with the same rules as a click), `fade_handles.rs` (Select tool only), `transitions.rs` edge drag, `drop_media.rs` media cards.
+
 Rules:
 - Linked picture and sound move together under `LinkPolicy::PreserveLinks`.
 - Insert/Append/Overwrite act on the main track and refuse if it is locked; a sound-only file never moves the picture.

@@ -157,7 +157,7 @@ fn effect_without_a_suitable_clip_explains_itself() {
     app.add_effect_to_selection(effect(BuiltInEffect::Equalizer));
     assert_eq!(
         app.state.last_notice.as_deref(),
-        Some("The selected clip has no sound.")
+        Some("This clip has no sound.")
     );
     assert_ne!(before, with_title);
     assert_eq!(app.document(), &with_title);
@@ -273,4 +273,124 @@ fn linked_video_and_sound_are_edited_on_their_own_inspector_tabs() {
     window.step();
     window.step();
     assert!(window.query_by_label("Reset Position & Size").is_none());
+}
+
+/// Плашка клипа на дорожке: сверху вниз, слева направо.
+fn chips(window: &Harness<'_, EditorApp>, name: &str) -> Vec<egui::Rect> {
+    let mut chips: Vec<_> = window
+        .get_all_by_label_contains(name)
+        .map(|node| node.rect())
+        // Имя файла есть и в библиотеке, и в инспекторе — они в верхней половине окна.
+        .filter(|rect| rect.top() > 440.0)
+        .collect();
+    chips.sort_by_key(|rect| (rect.top() as i32, rect.left() as i32));
+    chips
+}
+
+fn window_on_tab(app: EditorApp, tab: LibraryTab) -> Harness<'static, EditorApp> {
+    let mut app = app;
+    app.state.library.tab = tab;
+    window(app)
+}
+
+#[test]
+fn effect_dragged_from_the_library_lands_on_the_clip_under_the_pointer() {
+    let (app, pictures) = cut_video_app();
+    let mut window = window_on_tab(app, LibraryTab::Effects);
+    let tile = window.get_by_label("Vignette").rect().center();
+    let second = chips(&window, "talk.mp4")[1].center();
+    drag(&mut window, tile, second);
+    let effects = |window: &Harness<'_, EditorApp>, clip| {
+        let clip = window.state().document().clip(clip).unwrap();
+        clip.effects().instances().len()
+    };
+    assert_eq!(effects(&window, pictures[1]), 1);
+    assert_eq!(effects(&window, pictures[0]), 0);
+
+    // Мимо клипов: ничего не изменилось, причина названа.
+    let clips = window.state().document().clip_count();
+    drag(&mut window, tile, second + Vec2::new(0.0, 160.0));
+    assert_eq!(effects(&window, pictures[1]), 1);
+    assert_eq!(window.state().document().clip_count(), clips);
+    assert!(window.state().state.last_notice.is_some());
+}
+
+#[test]
+fn transition_dragged_to_a_cut_joins_picture_and_sound() {
+    let (app, _) = cut_video_app();
+    let mut window = window_on_tab(app, LibraryTab::Transitions);
+    let tile = window.get_by_label("Wipe left").rect().center();
+    let first = chips(&window, "talk.mp4")[0];
+    drag(
+        &mut window,
+        tile,
+        first.right_center() - Vec2::new(12.0, 0.0),
+    );
+    let transitions = window.state().document().transitions();
+    assert_eq!(transitions.len(), 2, "картинка и её звук");
+    let wipe = TransitionKind::BuiltIn(BuiltInTransition::WipeLeft);
+    assert!(transitions.iter().all(|item| *item.kind() == wipe));
+}
+
+#[test]
+fn title_dragged_from_the_library_starts_where_it_was_dropped() {
+    let (app, _) = cut_video_app();
+    let mut window = window_on_tab(app, LibraryTab::Text);
+    let tile = window.get_by_label("Title").rect().center();
+    let second = chips(&window, "talk.mp4")[1];
+    drag(
+        &mut window,
+        tile,
+        second.left_center() + Vec2::new(1.0, 0.0),
+    );
+    let top = &window.state().document().tracks()[0];
+    let start = top.clips()[0].start().as_secs_f64();
+    assert_eq!(top.kind(), crate::model::project::TrackKind::Text);
+    assert!((start - 4.0).abs() < 0.1, "титр встал на {start}");
+}
+
+#[test]
+fn fade_handles_shape_the_clip_by_mouse_in_one_undo_step() {
+    let (app, pictures) = cut_video_app();
+    let mut window = window(app);
+    let chip = chips(&window, "talk.mp4")[0];
+    let per_second = chip.width() / 4.0;
+    window.event(Event::PointerMoved(chip.center()));
+    window.step();
+    window.step();
+    let fades = |window: &Harness<'_, EditorApp>| {
+        let clip = window.state().document().clip(pictures[0]).unwrap();
+        let fades = clip.fades();
+        (
+            fades.fade_in().as_secs_f64(),
+            fades.fade_out().as_secs_f64(),
+        )
+    };
+    let handle = window
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Fade in")
+        .rect()
+        .center();
+    drag(&mut window, handle, handle + Vec2::new(per_second, 0.0));
+    let (fade_in, fade_out) = fades(&window);
+    assert!((fade_in - 1.0).abs() < 0.05, "нарастание {fade_in}");
+    assert_eq!(fade_out, 0.0);
+
+    // Длиннее клипа затухание не станет и на нарастание не зайдёт.
+    let handle = window
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Fade out")
+        .rect()
+        .center();
+    drag(
+        &mut window,
+        handle,
+        handle - Vec2::new(per_second * 3.8, 0.0),
+    );
+    let (kept, fade_out) = fades(&window);
+    assert_eq!(kept, fade_in);
+    assert!((fade_out - (4.0 - fade_in)).abs() < 1e-6);
+    let spans = window.state().document().clip(pictures[0]).unwrap();
+    assert_eq!(spans.duration(), seconds(4.0), "клип подрезался");
+
+    window.state_mut().apply_actions(vec![EditorAction::Undo]);
+    assert_eq!(fades(&window), (fade_in, 0.0), "весь жест — одна отмена");
 }

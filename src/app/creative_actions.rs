@@ -2,32 +2,52 @@
 
 use super::EditorApp;
 use crate::editor::{EditorAction, EditorCommand};
-use crate::library::{DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION};
+use crate::library::{CreativeEntry, DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION};
 use crate::model::creative::{EffectKind, TransitionKind};
-use crate::model::effects::EffectTarget;
+use crate::model::effects::{EffectSettings, EffectTarget};
 use crate::model::ids::ClipId;
 use crate::model::project::{ClipSpec, Project};
 use crate::model::time::{Time, TimeRange};
 use crate::ui::notices;
+use crate::ui::timeline::CreativeDrop;
 
 impl EditorApp {
+    /// Новый текст появляется под курсором.
     pub(super) fn create_title(&mut self) {
-        let range = self.new_text_range();
-        self.insert_text(ClipSpec::text("Title", "Title", range));
+        self.create_text(CreativeEntry::Title, self.state.player.playhead());
     }
 
     pub(super) fn create_subtitle(&mut self) {
-        let range = self.new_text_range();
-        self.insert_text(ClipSpec::subtitle("Subtitle", "Subtitle", range));
+        self.create_text(CreativeEntry::Subtitle, self.state.player.playhead());
     }
 
-    /// Новый текст появляется под плейхедом.
-    fn new_text_range(&self) -> TimeRange {
-        let start = self.state.player.playhead().max(Time::ZERO);
-        TimeRange::assume(
-            start,
-            Time::from_ticks(start.ticks().saturating_add(DEFAULT_TEXT_DURATION.ticks())),
-        )
+    fn create_text(&mut self, entry: CreativeEntry, at: Time) {
+        let start = at.max(Time::ZERO);
+        let end = start.ticks().saturating_add(DEFAULT_TEXT_DURATION.ticks());
+        let range = TimeRange::assume(start, Time::from_ticks(end));
+        self.insert_text(match entry {
+            CreativeEntry::Subtitle => ClipSpec::subtitle("Subtitle", "Subtitle", range),
+            _ => ClipSpec::text("Title", "Title", range),
+        });
+    }
+
+    /// Плитку отпустили на дорожках: те же правки, что и по щелчку, но место назвал указатель.
+    pub(super) fn apply_creative_drop(&mut self, drop: CreativeDrop) {
+        match drop {
+            CreativeDrop::Text { entry, at } => self.create_text(entry, at),
+            CreativeDrop::OnClip { entry, clip, at } => match entry {
+                CreativeEntry::Effect(effect) => {
+                    let kind = EffectKind::BuiltIn(EffectSettings::new(effect));
+                    self.add_effect(&[clip], kind);
+                }
+                CreativeEntry::LutFile => self.add_lut(&[clip]),
+                CreativeEntry::Transition(kind) => {
+                    self.add_transition(&[clip], at, TransitionKind::BuiltIn(kind));
+                }
+                CreativeEntry::Title | CreativeEntry::Subtitle => self.create_text(entry, at),
+            },
+            CreativeDrop::Missed => self.state.notify("Drop it on a clip."),
+        }
     }
 
     fn insert_text(&mut self, spec: ClipSpec) {
@@ -36,15 +56,19 @@ impl EditorApp {
         })]);
     }
 
-    /// Назначает эффект выделенному клипу или связанному с ним звуку.
     pub(super) fn add_effect_to_selection(&mut self, kind: EffectKind) {
+        let selected = self.state.selection().clips().to_vec();
+        self.add_effect(&selected, kind);
+    }
+
+    /// Назначает эффект первому подходящему из клипов или связанному с ним звуку.
+    fn add_effect(&mut self, selected: &[ClipId], kind: EffectKind) {
         let target = kind.target().unwrap_or(EffectTarget::Picture);
-        let selected = self.state.selection().clips();
         let Some(clip) = self.controller.document().effect_receiver(selected, target) else {
             self.state.notify(match (selected.is_empty(), target) {
                 (true, _) => "Select a clip first.",
-                (false, EffectTarget::Picture) => "The selected clip has no picture.",
-                (false, EffectTarget::Sound) => "The selected clip has no sound.",
+                (false, EffectTarget::Picture) => "This clip has no picture.",
+                (false, EffectTarget::Sound) => "This clip has no sound.",
             });
             return;
         };
@@ -55,18 +79,26 @@ impl EditorApp {
     }
 
     pub(super) fn add_lut_to_selection(&mut self) {
+        let selected = self.state.selection().clips().to_vec();
+        self.add_lut(&selected);
+    }
+
+    fn add_lut(&mut self, clips: &[ClipId]) {
         if let Some(file) = self.save.pick_lut_file() {
-            self.add_effect_to_selection(EffectKind::Lut { file });
+            self.add_effect(clips, EffectKind::Lut { file });
         }
     }
 
-    /// Ставит переход на склейку у выделенного клипа. Повторный выбор меняет вид перехода,
-    /// а связанный звук двух клипов сводится той же длительностью.
     pub(super) fn add_transition_to_selection(&mut self, kind: TransitionKind) {
+        let selected = self.state.selection().clips().to_vec();
+        self.add_transition(&selected, self.state.player.playhead(), kind);
+    }
+
+    /// Ставит переход на склейку клипа, ближайшую к `near`. Повторный выбор меняет вид
+    /// перехода, а связанный звук двух клипов сводится той же длительностью.
+    fn add_transition(&mut self, clips: &[ClipId], near: Time, kind: TransitionKind) {
         let document = self.controller.document();
-        let playhead = self.state.player.playhead();
-        let selected = self.state.selection().clips();
-        let cut = match document.transition_cut(selected, playhead) {
+        let cut = match document.transition_cut(clips, near) {
             Ok(cut) => cut,
             Err(error) => {
                 self.state.notify(notices::clip_error_text(error));

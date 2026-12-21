@@ -875,6 +875,7 @@ impl EditorApp {
                 timeline::TimelineAction::Editor(request) => {
                     self.invoke_editor_action(request, context)
                 }
+                timeline::TimelineAction::Creative(drop) => self.apply_creative_drop(drop),
                 timeline::TimelineAction::Workspace(action) => {
                     self.workspace.apply(action, context, &self.config.layout)
                 }

@@ -48,7 +48,7 @@ use crate::widgets::control::Selection;
 use crate::state::timeline::TimelineTool;
 // Импортируем оболочку намерений панели: контекстное меню берёт готовый план удаления,
 // но этому модулю нужно вернуть только документные действия.
-use super::{blade, clip_menu, fine_trim};
+use super::{blade, clip_menu, fade_handles, fine_trim};
 use crate::ui::timeline::TimelineAction;
 use crate::ui::timeline::clip_body::{ClipBody, ClipVisuals};
 
@@ -259,6 +259,9 @@ pub fn show_clips(
         // Обычный клик меняет выделение; разрез инструментом остаётся на месте.
         handle_clip_click(&ctx, state, actions, clip, &response);
         blade::show_guide(ui, &ctx, state, &response, rect);
+        if state.timeline.tool == TimelineTool::Select && !track.locked() {
+            fade_handles::show(ui, &ctx, clip, rect, actions);
+        }
         fine_trim::show_cursor(&ctx, state, clip, hit, &response);
         // Правый клик сначала адресует конкретный ClipId, а уже затем открывает меню. Поэтому
         // действие не попадает в старое выделение, даже если меню показывается на другом клипе.
