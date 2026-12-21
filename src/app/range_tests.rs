@@ -102,14 +102,13 @@ fn x_marks_the_clip_and_alt_x_clears() {
     assert_eq!(range(&mut window), None);
 }
 
-#[test]
-fn shift_drag_on_the_ruler_marks_a_range_and_keeps_the_playhead() {
-    let mut window = Window::new();
+/// Тянет по линейке с Shift от одного момента до другого.
+fn shift_drag(window: &mut Window, from: f64, to: f64) {
     let ruler = |window: &Window, at| {
         let clip = window.point_at(at);
         Pos2::new(clip.x, clip.y - 50.0)
     };
-    let (from, to) = (ruler(&window, 6.0), ruler(&window, 2.0));
+    let (from, to) = (ruler(window, from), ruler(window, to));
     let modifiers = Modifiers::SHIFT;
     let button = |pos, pressed| Event::PointerButton {
         pos,
@@ -131,6 +130,12 @@ fn shift_drag_on_the_ruler_marks_a_range_and_keeps_the_playhead() {
         window.harness.step();
     }
     window.settle();
+}
+
+#[test]
+fn shift_drag_on_the_ruler_marks_a_range_and_keeps_the_playhead() {
+    let mut window = Window::new();
+    shift_drag(&mut window, 6.0, 2.0);
     let marked = range(&mut window).expect("отрезок не выделен");
     let near = |at: crate::model::time::Time, wanted: f64| (at.as_secs_f64() - wanted).abs() < 0.1;
     assert!(
@@ -138,4 +143,18 @@ fn shift_drag_on_the_ruler_marks_a_range_and_keeps_the_playhead() {
         "{marked:?}"
     );
     assert_eq!(window.app().state.player.playhead(), seconds(0.0));
+}
+
+#[test]
+fn delete_after_marking_with_the_mouse_spares_the_marker() {
+    let mut window = Window::new();
+    window.press(Modifiers::NONE, Key::M);
+    shift_drag(&mut window, 6.0, 2.0);
+    window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(window.app().document().markers().len(), 1);
+    assert_eq!(
+        window.clips(TrackKind::Video).len(),
+        2,
+        "отрезок не вырезан"
+    );
 }

@@ -190,3 +190,31 @@ fn locked_main_track_refuses_and_empty_project_starts_a_track() {
         .unwrap();
     assert_eq!(empty.clip(placed.main.clip).unwrap().start(), seconds(3.0));
 }
+
+#[test]
+fn appended_song_skips_a_locked_track_and_overlapped_ends() {
+    let mut library = library();
+    // Песня поверх длинного звука фильма: начинается позже, кончается раньше.
+    let film_sound = library.project.tracks()[1].id();
+    let range = TimeRange::new(seconds(2.0), seconds(5.0)).unwrap();
+    let song = ClipSpec::media("song", library.song, range, Time::ZERO, Speed::NORMAL)
+        .with_stream(MediaKind::Audio);
+    library
+        .project
+        .insert_media(song, MediaPlace::Track(film_sound))
+        .unwrap();
+    library.place(library.song, SourceEdit::Append, 0.0);
+    assert_eq!(library.rows()[1].1.last(), Some(&("song", 10.0, 13.0)));
+
+    library.place(library.song, SourceEdit::Connect, 0.0);
+    library
+        .project
+        .set_track_state(film_sound, crate::model::project::TrackState::Lock(true))
+        .unwrap();
+    library.place(library.song, SourceEdit::Append, 0.0);
+    assert_eq!(
+        library.rows()[2].1.len(),
+        2,
+        "песня не нашла свободную дорожку"
+    );
+}

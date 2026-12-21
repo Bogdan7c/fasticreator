@@ -223,3 +223,41 @@ fn unlinked_sound_stays_where_it_was() {
 fn crossfade() -> TransitionKind {
     TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve)
 }
+
+#[test]
+fn titles_have_no_material_and_give_way_in_both_directions() {
+    let mut project = Project::new(Default::default());
+    let title = |start| {
+        let range = TimeRange::new(seconds(start), seconds(start + 4.0)).unwrap();
+        crate::model::project::ClipSpec::text("Title", "Title", range)
+    };
+    let left = project.connect_clip(title(0.0)).unwrap().main.clip;
+    let right = project.connect_clip(title(4.0)).unwrap().main.clip;
+    trim(&mut project, Roll { left, right }, -2.0);
+    assert_eq!(
+        spans(&project, TrackKind::Text),
+        [(0.0, 2.0, 0.0), (2.0, 8.0, 0.0)]
+    );
+    trim(&mut project, Roll { left, right }, 3.0);
+    assert_eq!(
+        spans(&project, TrackKind::Text),
+        [(0.0, 5.0, 0.0), (5.0, 8.0, 0.0)]
+    );
+    // И обычная обрезка: начало титра тянется влево.
+    project
+        .trim_clip(right, ClipEdge::Start, seconds(4.5))
+        .unwrap();
+}
+
+#[test]
+fn sliding_by_the_sound_moves_the_neighbour_of_the_picture() {
+    let (mut project, [first, second, _]) = three_shots();
+    // Первый кадр немой: рядом со звуком второго клипа никого нет.
+    let silent = project.linked_partners(first);
+    project.delete_clip(silent[0]).unwrap();
+    let sound = project.linked_partners(second)[0];
+    trim(&mut project, Slide { clip: sound }, -1.0);
+    let pictures = spans(&project, TrackKind::Video);
+    assert_eq!(pictures[..2], [(0.0, 3.0, 3.0), (3.0, 7.0, 3.0)]);
+    assert_eq!(spans(&project, TrackKind::Audio)[0], (3.0, 7.0, 3.0));
+}

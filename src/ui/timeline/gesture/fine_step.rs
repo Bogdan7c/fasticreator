@@ -86,6 +86,12 @@ pub(super) fn advance(
     if step == Time::ZERO {
         return DragStep::Idle;
     }
+    // Шаги относительные: отвергнутый, но засчитанный шаг навсегда сдвинул бы правку от руки.
+    if let Err(error) = project.clone().fine_trim(&trim, step) {
+        drag.set_refusal(Some(error));
+        return DragStep::Blocked;
+    }
+    drag.set_refusal(None);
     drag.set_preview(plus(done, step), 0, Vec::new(), None);
     drag.mark_sent();
     DragStep::Commands(vec![EditorAction::Command(EditorCommand::FineTrim {

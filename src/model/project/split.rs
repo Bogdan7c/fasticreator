@@ -9,7 +9,8 @@ impl Project {
     /// и отдаёт правые половины.
     ///
     /// Связанные клипы, разрезанные вместе, остаются связаны по обе стороны разреза, но левая
-    /// и правая пары между собой независимы: их можно двигать и удалять отдельно.
+    /// и правая пары между собой независимы: их можно двигать и удалять отдельно. Пара, которая
+    /// целиком стоит правее разреза, остаётся с правой половиной.
     pub fn split_clips(
         &mut self,
         clips: &[ClipId],
@@ -35,11 +36,16 @@ impl Project {
                 continue;
             };
             relinked.push(group);
-            let together: Vec<ClipId> = right_parts
+            let mut together: Vec<ClipId> = right_parts
                 .iter()
                 .filter(|(other, _)| *other == Some(group))
                 .map(|(_, right)| *right)
                 .collect();
+            if links == LinkPolicy::PreserveLinks {
+                let clips = self.tracks().iter().flat_map(|track| track.clips());
+                let beside = clips.filter(|clip| clip.link() == Some(group) && clip.start() >= at);
+                together.extend(beside.map(super::Clip::id));
+            }
             if together.len() > 1 {
                 self.link_clips(&together)?;
             }
@@ -94,6 +100,20 @@ mod tests {
             .split_clips(&rights, seconds(5.0), LinkPolicy::IgnoreLinks)
             .unwrap();
         assert_eq!(project.linked_partners(again.remove(0)), again);
+    }
+
+    #[test]
+    fn partner_right_of_the_cut_stays_with_the_right_half() {
+        let (mut project, [video, sound]) = linked_pair();
+        // Звук начинается раньше картинки, и разрез картинку не задевает.
+        project
+            .trim_clip(video, crate::model::project::ClipEdge::Start, seconds(2.0))
+            .unwrap();
+        let rights = project
+            .split_clips(&[sound], seconds(1.0), LinkPolicy::PreserveLinks)
+            .unwrap();
+        assert_eq!(project.linked_partners(video), rights);
+        assert!(!project.has_link(sound));
     }
 
     #[test]

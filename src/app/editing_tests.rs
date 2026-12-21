@@ -534,6 +534,15 @@ fn rolled_cut_sticks_to_the_playhead() {
 }
 
 #[test]
+fn clip_slid_with_alt_sticks_to_the_playhead() {
+    let mut window = window_with_trim_tool();
+    window.app().state.timeline.snapping = true;
+    window.seek(3.0);
+    drag_between(&mut window, 4.0, 4.96, Modifiers::ALT);
+    window.assert_pairs(&[(0.0, 3.0), (3.0, 7.0), (7.0, 8.0)]);
+}
+
+#[test]
 fn comma_and_period_nudge_the_clip_or_its_footage() {
     let mut window = window_with_trim_tool();
     let middle = window.video(1);

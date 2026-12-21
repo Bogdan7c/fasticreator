@@ -14,7 +14,7 @@ Owners in `src/model/project`:
 
 Mouse on tracks (`src/ui/timeline`): `drop_creative.rs` receives `CreativeEntry` payload from library tiles and reports `CreativeDrop` (the app applies it with the same rules as a click), `fade_handles.rs` (Select tool only), `transitions.rs` edge drag, `drop_media.rs` media cards.
 
-Time range (I/O): `state/time_selection.rs` (UI state, not in the document), `app/range_actions.rs`, `ui/timeline/range_band.rs`, `Project::remove_range` ripples all unlocked tracks by the same length; `TransportAction::PlayRange` stops at the end in `playback_bridge.rs`.
+Time range (I/O): `state/time_selection.rs` (UI state, not in the document), `app/range_actions.rs`, `ui/timeline/range_band.rs`, `Project::remove_range` ripples all unlocked tracks by the same length and refuses (`LinkedTrackLocked`) if a partner of an affected clip is on a locked track; `TransportAction::PlayRange` stops at the end in `playback_bridge.rs`.
 
 Rules:
 - Linked picture and sound move together under `LinkPolicy::PreserveLinks`.
@@ -22,3 +22,5 @@ Rules:
 - After placing material the playhead goes to the end of the inserted clip.
 - UI drop on an occupied place creates a track above (video).
 - `consume_key`: most specific chord first, otherwise a shorter chord eats it.
+- `split_clips` with `PreserveLinks`: a partner lying entirely right of the cut stays linked to the right half.
+- Text clips have no source material: `trimmed_geometry` never limits them by source start.

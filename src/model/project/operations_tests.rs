@@ -287,3 +287,53 @@ fn removed_range_moves_every_free_track_and_leaves_locked_ones() {
         .remove_range(range(20.0, 21.0), GapPolicy::Close);
     assert_eq!(nothing, Err(ClipOpError::NothingInRange));
 }
+
+#[test]
+fn range_is_not_cut_when_a_locked_partner_would_fall_behind() {
+    let mut montage = montage();
+    let sounds = montage.project.track_of_clip(montage.sounds[0]).unwrap();
+    let lock = crate::model::project::TrackState::Lock(true);
+    let sounds = sounds.id();
+    montage.project.set_track_state(sounds, lock).unwrap();
+    // Границы отрезка совпадают со склейками: резать нечего, но звук остался бы на месте.
+    let first = TimeRange::new(Time::ZERO, seconds(2.0)).unwrap();
+    for gap in [GapPolicy::Close, GapPolicy::Keep] {
+        let result = montage.project.clone().remove_range(first, gap);
+        assert_eq!(result, Err(ClipOpError::LinkedTrackLocked));
+    }
+}
+
+#[test]
+fn removed_range_keeps_offset_picture_and_sound_linked() {
+    let mut montage = montage();
+    let (video, sound) = (montage.videos[2], montage.sounds[2]);
+    // Звук клипа [5, 9) начинается на секунду раньше картинки.
+    montage
+        .project
+        .trim_clip(video, ClipEdge::Start, seconds(6.0))
+        .unwrap();
+    let range = TimeRange::new(seconds(5.5), seconds(7.0)).unwrap();
+    montage
+        .project
+        .remove_range(range, GapPolicy::Close)
+        .unwrap();
+    let last = |kind| {
+        let mut tracks = montage.project.tracks().iter();
+        let track = tracks.find(|track| track.kind() == kind).unwrap();
+        track.clips().last().unwrap()
+    };
+    let (picture, voice) = (last(TrackKind::Video), last(TrackKind::Audio));
+    assert_eq!(picture.timeline(), voice.timeline());
+    assert_eq!(picture.source_start(), voice.source_start());
+    assert_eq!(montage.project.linked_partners(picture.id()), [voice.id()]);
+    assert!(!montage.project.has_link(sound), "остаток звука без пары");
+}
+
+#[test]
+fn unlinked_clip_joins_an_existing_pair() {
+    let mut montage = montage();
+    let (video, sound) = (montage.videos[0], montage.sounds[0]);
+    montage.project.unlink_clips(&[video]).unwrap();
+    montage.project.link_clips(&[video, sound]).unwrap();
+    assert_eq!(montage.project.linked_partners(video), [sound]);
+}

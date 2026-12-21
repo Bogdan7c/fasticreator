@@ -87,6 +87,7 @@ impl Project {
     /// Вырезает отрезок времени на всех незаблокированных дорожках и отдаёт исчезнувшие клипы.
     ///
     /// Смыкаются все дорожки сразу на одну и ту же длину: картинка, звук и титры не разъезжаются.
+    /// Если пара затронутого клипа лежит на запертой дорожке, правка отклоняется целиком.
     pub fn remove_range(
         &mut self,
         range: TimeRange,
@@ -113,12 +114,23 @@ impl Project {
         if inside.is_empty() && shifts.is_empty() {
             return Err(ClipOpError::NothingInRange);
         }
+        let mut affected = inside.iter().chain(shifts.keys());
+        if affected.any(|clip| self.has_locked_partner(*clip)) {
+            return Err(ClipOpError::LinkedTrackLocked);
+        }
         for clip in &inside {
             self.delete_clip(*clip)?;
         }
         self.shift_clips(&shifts)?;
         self.revive_transitions(transitions);
         Ok(inside)
+    }
+
+    fn has_locked_partner(&self, clip: ClipId) -> bool {
+        self.linked_partners(clip)
+            .into_iter()
+            .filter_map(|partner| self.track_of_clip(partner))
+            .any(super::Track::locked)
     }
 
     /// Клипы незаблокированных дорожек, подходящие под условие.

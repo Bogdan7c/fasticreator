@@ -494,6 +494,7 @@ pub fn collect_shortcuts(context: &Context, zone: EditorInputZone) -> Vec<Editor
         std::cmp::Reverse(u8::from(modifiers.shift) + u8::from(modifiers.alt))
     });
     context.input_mut(|input| {
+        input.events.iter_mut().for_each(restore_slash);
         let mut actions: Vec<EditorActionRequest> = chords
             .into_iter()
             .filter(|(modifiers, key, _)| input.consume_key(*modifiers, *key))
@@ -518,6 +519,19 @@ pub fn collect_shortcuts(context: &Context, zone: EditorInputZone) -> Vec<Editor
         }
         actions
     })
+}
+
+/// В русской и украинской раскладках клавиша `/` печатает точку, а с Shift — запятую. Команды
+/// привязаны к месту клавиши, иначе вместо проигрывания отрезка сдвинулся бы клип.
+fn restore_slash(event: &mut Event) {
+    if let Event::Key {
+        key: key @ (Key::Period | Key::Comma),
+        physical_key: Some(Key::Slash),
+        ..
+    } = event
+    {
+        *key = Key::Slash;
+    }
 }
 
 #[cfg(test)]
@@ -555,6 +569,41 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn slash_plays_the_range_in_the_russian_layout_too() {
+        let mut event = Event::Key {
+            key: Key::Period,
+            physical_key: Some(Key::Slash),
+            pressed: true,
+            repeat: false,
+            modifiers: NONE,
+        };
+        restore_slash(&mut event);
+        assert!(matches!(
+            event,
+            Event::Key {
+                key: Key::Slash,
+                ..
+            }
+        ));
+        // Настоящая точка остаётся точкой.
+        let mut dot = Event::Key {
+            key: Key::Period,
+            physical_key: Some(Key::Period),
+            pressed: true,
+            repeat: false,
+            modifiers: NONE,
+        };
+        restore_slash(&mut dot);
+        assert!(matches!(
+            dot,
+            Event::Key {
+                key: Key::Period,
+                ..
+            }
+        ));
     }
 
     #[test]

@@ -115,7 +115,15 @@ impl Project {
                 }
             }
             FineTrimKind::Slide { clip } => {
-                trim.add(self.with_partners(&[clip], links), Part::Whole);
+                let moving = self.with_partners(&[clip], links);
+                // Соседей ищем у картинки на главной дорожке, даже если взялись за её звук:
+                // только там клипу некуда ехать, пока сосед не уступит.
+                let on_main = |id: &ClipId| {
+                    self.track_of_clip(*id)
+                        .is_some_and(|track| self.is_main_track(track.id()))
+                };
+                let clip = moving.iter().copied().find(on_main).unwrap_or(clip);
+                trim.add(moving, Part::Whole);
                 if let Some(before) = self.neighbour(clip, ClipEdge::Start) {
                     trim.add(self.aligned(before, ClipEdge::End, links), END);
                 }

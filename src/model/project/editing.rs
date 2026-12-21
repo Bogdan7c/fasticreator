@@ -1000,7 +1000,11 @@ impl Project {
                     already_linked = false;
                 }
                 // Метку запоминаем только у первого клипа.
-                None => existing_group = link,
+                None => {
+                    // Первый клип задаёт метку; дальше сюда попадают только после клипа без связи.
+                    already_linked &= unique.first() == Some(clip_id);
+                    existing_group = link;
+                }
                 // Метка совпала: ничего не меняем.
                 Some(_) => {}
             }
@@ -1196,6 +1200,10 @@ pub(super) fn trimmed_geometry(
         return Err(ClipOpError::TrimPointOutsideClip);
     }
     let timeline = TimeRange::assume(start, end);
+    // У титра нет материала: растягивать его можно в обе стороны без ограничений.
+    if clip.media_source().is_none() {
+        return Ok((timeline, clip.source_start()));
+    }
     let source_start = clip.source_start_of(timeline);
     if source_start.is_negative() {
         return Err(ClipOpError::NegativeSourceStart);

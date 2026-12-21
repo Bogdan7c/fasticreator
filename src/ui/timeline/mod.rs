@@ -116,9 +116,10 @@ use egui::{Rect, Ui, Vec2};
 
 use crate::config::AppConfig;
 use crate::editor::EditorAction;
-use crate::model::project::Project;
+use crate::model::project::{FineTrimKind, Project};
 use crate::model::time::{Time, TimeSpan};
 use crate::state::UiState;
+use crate::state::drag::DragKind;
 use crate::state::player::TransportAction;
 use crate::timeline::layout::{PanelSections, TRACK_GUTTER_PX, TimelineFrame, TimelineLayout};
 use crate::ui::editor_request::EditorActionRequest;
@@ -328,8 +329,12 @@ fn edit_modes(
     // Состояние интерфейса: переключатели режимов таймлайна.
     state: &UiState,
 ) -> gesture::EditModes {
+    // Клип между соседями двигают с зажатым Alt: там он выбирает правку, а не снимает прилипание.
+    let alt_selects_slide = state.timeline.drag().is_some_and(|drag| {
+        matches!(drag.kind(), DragKind::Fine(trim) if matches!(trim.kind(), FineTrimKind::Slide { .. }))
+    });
     // Модификатор временного отключения прилипания.
-    let snap_disabled = ui.input(|input| input.modifiers.alt);
+    let snap_disabled = !alt_selects_slide && ui.input(|input| input.modifiers.alt);
     // Собираем режимы: прилипание действует, если кнопка включена и модификатор не снял его.
     gesture::EditModes {
         // Кнопка прилипания и модификатор вместе решают, работает ли прилипание.

@@ -45,7 +45,7 @@ impl Project {
             Ok(spec.with_stream(kind))
         };
         let home = match Self::track_kind_for_media(kind) {
-            TrackKind::Audio => self.first_track(&[TrackKind::Audio]),
+            TrackKind::Audio => self.audio_home(),
             TrackKind::Video | TrackKind::Text => self.main_track(),
         };
         // Пустому монтажу сдвигать и перекрывать нечего: первый клип заводит дорожку сам.
@@ -57,8 +57,9 @@ impl Project {
             return self.connect_clip(spec_at(start)?);
         };
         if edit == SourceEdit::Append {
-            let end = self.track(home).and_then(|track| track.clips().last());
-            let spec = spec_at(end.map_or(Time::ZERO, Clip::end))?;
+            // Звуки одной дорожки накладываются: последним кончается не всегда последний.
+            let clips = self.track(home).into_iter().flat_map(Track::clips);
+            let spec = spec_at(clips.map(Clip::end).max().unwrap_or(Time::ZERO))?;
             return self.insert_media(spec, MediaPlace::Track(home));
         }
         let spec = spec_at(at)?;
@@ -113,6 +114,20 @@ impl Project {
             })
             .filter(|track| track.kind() == kind && !track.locked() && Some(track.id()) != main)
             .last()
+            .map(Track::id)
+    }
+
+    /// Дорожка, в конец которой встаёт звуковой файл: первая незапертая. Если заперты все,
+    /// отдаёт первую — вставка объяснит отказ.
+    fn audio_home(&self) -> Option<TrackId> {
+        let mut audio = self
+            .tracks()
+            .iter()
+            .filter(|track| track.kind() == TrackKind::Audio);
+        audio
+            .clone()
+            .find(|track| !track.locked())
+            .or_else(|| audio.next())
             .map(Track::id)
     }
 

@@ -246,7 +246,9 @@ fn drag_range(
         && !marker_takes_input
         && let Some(origin) = origin
     {
+        // Delete после этого относится к отрезку, а не к выбранным раньше клипу или маркеру.
         state.clear_selection();
+        state.marker.clear();
         state.timeline.range.begin_drag(frame_edge(origin));
     }
     if !state.timeline.range.is_dragging() {
