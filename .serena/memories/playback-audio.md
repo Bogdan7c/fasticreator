@@ -1,3 +1,5 @@
+> HISTORICAL (before the December 2026 FFmpeg engine). The code described here was removed; current state: `mem:media-engine`, `mem:core`.
+
 
 
 ## S08 — общий audio output (2026-10-06)

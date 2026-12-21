@@ -1,5 +1,7 @@
 # S06 — время проекта, источника и приёмка seek
 
+> **Исторический документ.** Описывает этап до перехода на FFmpeg (декабрь 2026). Сейчас: [media-engine.md](../media-engine.md), [editing.md](../editing.md).
+
 Реализовано 2026-10-05. Это контракт подготовки; runtime workers/UI transport
 и GPU rendering ещё не подключены.
 

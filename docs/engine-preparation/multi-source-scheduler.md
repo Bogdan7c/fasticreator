@@ -1,5 +1,7 @@
 # S14 — Scheduler нескольких source instances
 
+> **Исторический документ.** Описывает этап до перехода на FFmpeg (декабрь 2026). Сейчас: [media-engine.md](../media-engine.md), [editing.md](../editing.md).
+
 `src/playback/scheduler` связывает immutable PlaybackPlan, editor-owned ProjectClock
 и отдельный PlaybackLifecycle для каждого ClipId. План scheduler фиксирован на его
 lifetime. New/Open/rebuild и UI transport остаются последующими этапами.

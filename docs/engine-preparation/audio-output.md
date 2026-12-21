@@ -1,5 +1,7 @@
 # S08 — общий audio output
 
+> **Исторический документ.** Описывает этап до перехода на FFmpeg (декабрь 2026). Сейчас: [media-engine.md](../media-engine.md), [editing.md](../editing.md).
+
 `ProjectClock` остаётся единственным владельцем позиции/transport. Audio mode
 отключает monotonic advance; `observe_audio` принимает cumulative consumed
 **sample frames** общего выхода (один frame содержит все каналы). Формат:

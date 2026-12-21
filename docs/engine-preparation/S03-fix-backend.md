@@ -1,5 +1,7 @@
 # S03-fix-backend: generic backend-only feature contract
 
+> **Исторический документ.** Описывает этап до перехода на FFmpeg (декабрь 2026). Сейчас: [media-engine.md](../media-engine.md), [editing.md](../editing.md).
+
 Дата: 2026-10-05. Статус **done**. Отдельная production правка согласована
 владельцем после обнаружения 11 ошибок вне test-only S03-fix.
 [Handoff](../../user/prep/sessions/S03-fix-backend.md).

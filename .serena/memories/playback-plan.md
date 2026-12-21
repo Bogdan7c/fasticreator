@@ -1,3 +1,5 @@
+> HISTORICAL (before the December 2026 FFmpeg engine). The code described here was removed; current state: `mem:media-engine`, `mem:core`.
+
 # Полный owned PlaybackPlan — S04 (2026-10-05)
 
 Implemented src/playback/plan/{mod,source,track}.rs; module registered src/main.rs. PlaybackPlan::snapshot(&Project)->Result<PlaybackPlan,SnapshotError> accepts controller.document() existing read boundary. No controller/model boundary edits, no IO, no selection, no serde/project-file/history changes. Private owned fields, Clone/PartialEq/read-only getters; never returns mutable Project/Clip/Track or allocator/cache. PlaybackPlan settings()/duration()/sources()/visual()/audio()/transitions(). PlaybackBranch::tracks(). PlaybackTrack id/kind/name/layer_order/visible/muted/clips; layer_order is original document track index (not reversed z-index). All tracks/clips retained including empty/hidden/muted/overlaps. Lock/narrow UI state excluded.

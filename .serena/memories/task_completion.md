@@ -1,12 +1,10 @@
 # Done checks
 
-- `cargo test --workspace --all-targets` must pass (638 passed, 2 ignored after the 2026-10-04 rename); `cargo check --workspace --all-targets` and `cargo fmt --all --check` must stay clean. Refer to `docs/ui-readiness.md` for the current validation baseline and any known warnings. The default toolchain is `stable` (1.97.1, set 2026-09-14): plain `cargo` works in fasticut; the `RUSTUP_TOOLCHAIN=stable` prefix remains harmless.
-- Anything that touches the document must be verified through the real path, not helpers: file saving/opening goes through `project_file` + `SaveFlow` + the real `AtomicProjectWriter` on a temp directory, and the UI route is driven by real clicks on the File menu and the confirm dialog (two headless frames, because egui `Area`s measure on the first frame). Control input is verified by real events: mouse press/release, `Event::Key`, `Event::Text` in `egui::Context::run_ui` frames (`app::tests`, `ui::timeline::tests`, `widgets::control::tests`).
-- Timeline geometry (step 09) is provable without a window: `cargo test --all-targets ui::timeline timeline::` drives the real panel through `egui::Context::run_ui` and inspects painted shapes (chip fills, ruler tick colours). Prefer that over a screenshot for geometry; screenshots only prove the look.
-- Screenshots are only reproducible if the pointer is parked away from the window: egui draws tooltips wherever the cursor is. Park it with `busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting loadScript s <file>` where the file is `KWin.Cursor.setPos(3, 3);` (helper `/tmp/shot.sh` does this before and after launching the binary). Without it a repeat capture of the same revision differs by a tooltip box.
-- Visual changes: `cargo build`, run the binary, screenshot with `spectacle -b -n -a -o /tmp/shot.png`, compare with the reference with `compare -metric AE -fuzz 3% docs/baseline/ui-demo-1360x780.png /tmp/shot.png null:`. When a label or button state changes, re-capture `docs/baseline/*.png` and record the pixel difference in `docs/ui-readiness.md` §5.6. Since step 07 there is no input-injection tool for the Wayland session, so a screen that needs a selection must be produced with a temporary selection probe in `EditorApp::new` (revert it afterwards) or compared against a worktree build of the previous revision.
-- Do not leave CapCut in the product name.
-- Do not leave fake state in the UI: if a feature is not implemented yet, the label must say so.
-- Do not leave temporary probes or debug prints in the tree (`grep -rn "eprintln!\|ВРЕМЕННЫЙ ЩУП\|DEBUG" src/`).
-- Headless UI tests that only exercise helpers are not enough: prove the route end to end (panel → `EditorAction` → controller → document), like `app::tests::{slider_drag_previews_live_and_records_one_entry, numeric_field_drag_previews_live_and_records_one_entry}` do for gestures and `ui::timeline::tests::available_undo_answers_mouse_and_keyboard` does for the keyboard route.
-- After each step update `docs/ui-readiness.md` (status table, §5.1 baseline numbers, acceptance table §5.x, §6 limitations, per-step file changes §21 for step 12) and the relevant Serena memories.
+- All suites from `mem:suggested_commands` pass; clippy without warnings; fmt clean.
+- A feature has a test through its real path: key or click -> document -> what is shown. Engine features check pixels/samples of generated files, UI features use `egui_kittest` windows with `src/engine/fake.rs`.
+- Interface changes: look at the golden candidates before accepting; run the app once on a live project.
+- Text that never fits or controls that do nothing are defects.
+- Shortcut changed -> `docs/editing.md`; engine behaviour changed -> `docs/media-engine.md`.
+- Commit locally on the working branch; do not push without the owner.
+
+Older notes: `mem:history/task_completion-until-2026-10`.

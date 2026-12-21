@@ -1,3 +1,5 @@
+> HISTORICAL (before the December 2026 FFmpeg engine). The code described here was removed; current state: `mem:media-engine`, `mem:core`.
+
 # S17 — semantic invalidation (2026-10-07)
 
 S17 done; S18 pending. Contract docs/engine-preparation/playback-invalidation.md; handoff user/prep/sessions/S17.md; evidence docs/engine-preparation/evidence/S17/validation.json.

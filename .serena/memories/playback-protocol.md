@@ -1,3 +1,5 @@
+> HISTORICAL (before the December 2026 FFmpeg engine). The code described here was removed; current state: `mem:media-engine`, `mem:core`.
+
 # S10 — Continuous protocol и identities (2026-10-06)
 
 Done. Contract docs/engine-preparation/continuous-protocol.md; handoff user/prep/sessions/S10.md; evidence docs/engine-preparation/evidence/S10/validation.json. Only new src/playback/protocol + registration; MediaService, UI, engine, clock, document/history/file format unchanged.

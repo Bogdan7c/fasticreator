@@ -1,3 +1,5 @@
+> HISTORICAL (before the December 2026 FFmpeg engine). The code described here was removed; current state: `mem:media-engine`, `mem:core`.
+
 # S06 — project/source/frame time и приёмка seek
 Реализовано 2026-10-05; только подготовка контракта, UI transport/runtime/GPU не подключены. Долгоживущая спецификация docs/engine-preparation/time-and-seek.md; handoff user/prep/sessions/S06.md; evidence docs/engine-preparation/evidence/S06/validation.json.
 

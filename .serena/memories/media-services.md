@@ -1,3 +1,5 @@
+> Partly outdated: real provider is `src/engine/provider.rs`; the mock is test-only except simulated export. PreviewFrames/Transport no longer go through this boundary (see `mem:media-engine`).
+
 # Медиасервисы (шаг 05; правки шага 12)
 
 План/статус: `docs/ui-readiness.md` (разделы 2, 3, 5.9, 5.16, 6, 8, 13, 13.1, 21). Код: `src/media/`, адаптер представления `src/app/presentation.rs`, первый настоящий потребитель — `src/app/import_flow.rs` и `src/library/` (`mem:library-media`).

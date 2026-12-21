@@ -1,5 +1,7 @@
 # S11 — staged install и host assembly
 
+> **Исторический документ.** Описывает этап до перехода на FFmpeg (декабрь 2026). Сейчас: [media-engine.md](../media-engine.md), [editing.md](../editing.md).
+
 Реализовано 2026-10-06. `src/playback/adapter` связывает owned монтажный план,
 инъецируемую подготовку, neutral resource assembly и production staged API
 `player-core`. Реальные opener/decode/audio factories и UI ещё не подключены.

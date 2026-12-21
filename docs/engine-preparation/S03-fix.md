@@ -1,5 +1,7 @@
 # S03-fix: адаптация test harness cros-codecs
 
+> **Исторический документ.** Описывает этап до перехода на FFmpeg (декабрь 2026). Сейчас: [media-engine.md](../media-engine.md), [editing.md](../editing.md).
+
 Дата: 2026-10-05. Статус **done**, включая согласованный с владельцем отдельный
 [S03-fix-backend](S03-fix-backend.md). S04 не начат.
 [Handoff](../../user/prep/sessions/S03-fix.md).

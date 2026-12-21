@@ -1,5 +1,7 @@
 # S10 — continuous protocol и идентичности
 
+> **Исторический документ.** Описывает этап до перехода на FFmpeg (декабрь 2026). Сейчас: [media-engine.md](../media-engine.md), [editing.md](../editing.md).
+
 Реализовано 2026-10-06 в `src/playback/protocol`. Это контракт adapter/host и
 управляемый исполнитель, отдельно от конечных задач `MediaService`.
 Staged install/host реализован отдельно в [S11](staged-install.md).

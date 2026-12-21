@@ -1,3 +1,5 @@
+> HISTORICAL (before the December 2026 FFmpeg engine). The code described here was removed; current state: `mem:media-engine`, `mem:core`.
+
 # S09 — external presentation clock (2026-10-06)
 Done. Contract docs/engine-preparation/external-clock.md; handoff user/prep/sessions/S09.md; STATUS marks S09 done/S10 pending. SourceClockBridge in src/playback/source_clock.rs; neutral external API crates/player-core/src/presentation_clock.rs. Read mem:playback-clock, mem:playback-audio, mem:playback-time-seek for owner/mapping/audio contracts.
 

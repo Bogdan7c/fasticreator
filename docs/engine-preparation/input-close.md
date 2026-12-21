@@ -1,5 +1,7 @@
 # S20 — Input/platform effects и save-close
 
+> **Исторический документ.** Описывает этап до перехода на FFmpeg (декабрь 2026). Сейчас: [media-engine.md](../media-engine.md), [editing.md](../editing.md).
+
 Результат: done в границах S20; единственный runtime host — native shell.
 `FASTICUT_HOST=legacy` возвращает понятную ошибку. Runtime dependency eframe
 удалена; optional dev dependency через egui_kittest не является host.

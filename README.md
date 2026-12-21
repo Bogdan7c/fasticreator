@@ -2,9 +2,12 @@
 
 Настольный видеоредактор на Rust и egui. Репозиторий: [Bogdan7c/fasticut](https://github.com/Bogdan7c/fasticut).
 
-Работают модель документа, команды и история правок, монтажные операции, сохранение проектов
-и интерфейс. Медиасервисы пока синтетические: настоящий декодер, GPU-композитинг и кодирование
-видео ещё не подключены. Экспорт в интерфейсе явно обозначен как симуляция.
+Видео и звук открывает, проигрывает и собирает собственный движок на FFmpeg 9.1
+(`crates/media-engine`). Кадры не покидают видеопамять: видеокарта их декодирует, накладывает
+эффекты и показывает. Экспорт видеофайла ещё не подключён, кнопка Export запускает симуляцию
+и честно об этом предупреждает.
+
+Нужны Linux, видеокарта с Vulkan и VAAPI, установленные библиотеки FFmpeg 9.1.
 
 ```sh
 cargo run -- --fixture demo
@@ -13,7 +16,7 @@ cargo run -- --list-fixtures
 ```
 
 Пакет приложения и исполняемый файл — `fasticut`; независимые painter-примитивы находятся
-в `crates/fasticut-ui`. Общие проверки:
+в `crates/fasticut-ui`, медиадвижок — в `crates/media-engine`. Общие проверки:
 
 ```sh
 cargo test --workspace --all-targets
@@ -32,10 +35,11 @@ cargo build --workspace
 использует только указанный файл. Ошибки чтения и повреждённые настройки не скрываются
 резервным чтением.
 
-План и ограничения: [docs/ui-readiness.md](docs/ui-readiness.md).
+Как устроен движок: [docs/media-engine.md](docs/media-engine.md).
+Монтажные функции и клавиши: [docs/editing.md](docs/editing.md).
 Визуальные проверки: [docs/visual-parity/README.md](docs/visual-parity/README.md).
-Будущий медиадвижок Fastiplayer — отдельный проект:
-[контракт интеграции](docs/fastiplayer-ui-integration.md).
+Документы `ui-readiness`, `playback-pipeline-readiness`, `fastiplayer-ui-integration` и каталог
+`engine-preparation` описывают прежние этапы, до перехода на FFmpeg.
 
 Исторические снимки в документации показывают состояние на дату съёмки и могут содержать
 прежнее название. Текущие raster goldens используют Fasticut.

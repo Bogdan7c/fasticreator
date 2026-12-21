@@ -1,5 +1,7 @@
 # S12 — lifecycle независимо от requests
 
+> **Исторический документ.** Описывает этап до перехода на FFmpeg (декабрь 2026). Сейчас: [media-engine.md](../media-engine.md), [editing.md](../editing.md).
+
 2026-10-06. Runtime boundary подготовлена; UI подключается в S16–S17.
 
 ## Владельцы и маршрут

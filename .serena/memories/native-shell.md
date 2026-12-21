@@ -1,3 +1,5 @@
+> Legacy eframe host and `crates/render-wgpu-shell` are gone; the only host is `src/shell`. GPU device is shared with `mem:media-engine`.
+
 # S19 — Linux native shell (2026-10-07)
 
 Done. Default main -> src/shell::run; FASTICUT_HOST=native explicit, legacy temporary override until S20/S21. CLI fixture/window/workspace/list-fixtures retained; WindowSettings owns common geometry/config and surface retry/drain budgets. src/shell/native.rs NativeHost/WindowRuntime owns single window/input/context/Renderer; resumed creates shared device/queue once, redraw calls only EditorApp::compose through Context::run_ui. Renderer owns surface/egui compositor/video backend. Document, SaveFlow, ProjectClock unchanged.

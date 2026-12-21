@@ -1,3 +1,5 @@
+> HISTORICAL (before the December 2026 FFmpeg engine). The code described here was removed; current state: `mem:media-engine`, `mem:core`.
+
 # Preview и transport (шаг 13)
 
 Исторический legacy contract ниже описывает UI до S16. S15 уже реализовал ProjectClock/StreamingPlayback (`mem:playback-streaming`); S16 в работе переключает active app route. Старые утверждения о PlayerState как единственном clock owner не являются архитектурой нового route.

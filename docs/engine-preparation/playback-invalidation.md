@@ -1,5 +1,7 @@
 # S17: монтажная invalidation
 
+> **Исторический документ.** Описывает этап до перехода на FFmpeg (декабрь 2026). Сейчас: [media-engine.md](../media-engine.md), [editing.md](../editing.md).
+
 ## Владельцы и переход
 
 `EditorController` остаётся владельцем документа, истории и жестов. Revision —

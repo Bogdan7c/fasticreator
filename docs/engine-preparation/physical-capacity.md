@@ -1,5 +1,7 @@
 # S13 — Physical capacity и latest target retry
 
+> **Исторический документ.** Описывает этап до перехода на FFmpeg (декабрь 2026). Сейчас: [media-engine.md](../media-engine.md), [editing.md](../editing.md).
+
 Единица лимита — **source-work slot**: одна подготовка, её worker с bounded
 внутренним decode и связанные ресурсы. Composition root передаёт
 `NonZeroUsize` в `PlaybackAdapter::new`. Runtime `PlaybackLifecycle::new`

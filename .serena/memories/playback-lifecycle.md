@@ -1,3 +1,5 @@
+> HISTORICAL (before the December 2026 FFmpeg engine). The code described here was removed; current state: `mem:media-engine`, `mem:core`.
+
 # S12 — lifecycle независимо от requests (2026-10-06)
 
 Implemented: src/playback/adapter/lifecycle/{mod,core}.rs; contract docs/engine-preparation/lifecycle.md; handoff user/prep/sessions/S12.md; evidence docs/engine-preparation/evidence/S12/validation.json. Copied engine/graphics/UI/document unchanged.

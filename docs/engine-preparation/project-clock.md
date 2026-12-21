@@ -1,5 +1,7 @@
 # S07 — общие часы без аудио
 
+> **Исторический документ.** Описывает этап до перехода на FFmpeg (декабрь 2026). Сейчас: [media-engine.md](../media-engine.md), [editing.md](../editing.md).
+
 `playback::clock::ProjectClock<T: MonotonicTime>` владеет project position,
 transport state и монотонным anchor. Диапазон проекта задаётся неотрицательной
 `Time`-длительностью при создании. Источник времени инъецируется; системный

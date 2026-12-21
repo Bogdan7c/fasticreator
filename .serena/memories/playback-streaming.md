@@ -1,3 +1,5 @@
+> HISTORICAL (before the December 2026 FFmpeg engine). The code described here was removed; current state: `mem:media-engine`, `mem:core`.
+
 # S15 — Streaming/deadlines (2026-10-06)
 
 Implemented fixed-plan StreamingPlayback in src/playback/streaming/{mod,selection}.rs, scheduler transport boundary in scheduler/transport.rs. Contract docs/engine-preparation/streaming-deadlines.md; handoff user/prep/sessions/S15.md; evidence docs/engine-preparation/evidence/S15/validation.json. S16 next, not begun.

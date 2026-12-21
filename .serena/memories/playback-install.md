@@ -1,3 +1,5 @@
+> HISTORICAL (before the December 2026 FFmpeg engine). The code described here was removed; current state: `mem:media-engine`, `mem:core`.
+
 # S11 — staged install / host assembly (2026-10-06)
 
 Done. Contract docs/engine-preparation/staged-install.md; handoff user/prep/sessions/S11.md; evidence docs/engine-preparation/evidence/S11/validation.json. Source src/playback/adapter/{mod,contracts,core_install}.rs; tests.rs + tests/{fake,core,receipt_race}.rs. Copied engine, clock, UI, MediaService, document/history/file format unchanged. Root dev deps anyhow/video-backend-api only; versions unchanged.

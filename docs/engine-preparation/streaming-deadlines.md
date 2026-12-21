@@ -1,5 +1,7 @@
 # S15 — Continuous streaming, deadlines и позднее видео
 
+> **Исторический документ.** Описывает этап до перехода на FFmpeg (декабрь 2026). Сейчас: [media-engine.md](../media-engine.md), [editing.md](../editing.md).
+
 2026-10-06. Реализовано для fixed owned плана и управляемых executors.
 Recording consumer доказывает routing; фактический GPU render здесь не заявлен.
 

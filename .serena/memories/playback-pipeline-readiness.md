@@ -1,3 +1,5 @@
+> HISTORICAL (before the December 2026 FFmpeg engine). The code described here was removed; current state: `mem:media-engine`, `mem:core`.
+
 # Архитектурный чекап PlaybackPipeline — 2026-10-04
 
 Подробный отчёт: `docs/playback-pipeline-readiness.md`. Проверены Fasticut HEAD 4207c4a и Fastiplayer HEAD 3345d3b, исходники Fastiplayer read-only. Реальная интеграция не реализована; Fastiplayer/общая сборка, native playback/audio/GPU tests в аудите не запускались.

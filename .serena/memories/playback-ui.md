@@ -1,3 +1,5 @@
+> HISTORICAL (before the December 2026 FFmpeg engine). The code described here was removed; current state: `mem:media-engine`, `mem:core`.
+
 # Observed UI S16
 
 App composition root: src/app/playback_bridge/{mod,observation,time}. Mock host: src/playback/simulated/{mod,install,worker,image}. ProjectClock владеет временем; PlayerState проецирует snapshot. Intent маршрутизируется единожды; texture upload получает borrowed image без передачи lease. Presented metadata хранит actual source PTS отдельно requested position. Ready требует matching preferred top retained frame. Simulation подпись обязательна; real decode/GPU submit не заявлены.

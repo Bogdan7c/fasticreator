@@ -1,5 +1,7 @@
 # S16 — UI от наблюдаемого playback
 
+> **Исторический документ.** Описывает этап до перехода на FFmpeg (декабрь 2026). Сейчас: [media-engine.md](../media-engine.md), [editing.md](../editing.md).
+
 `EditorApp` подключает `PlaybackBridge` (`src/app/playback_bridge/`). Это composition
 root конкретной simulation, а не второй clock или generic decoder adapter.
 

@@ -1,5 +1,7 @@
 # External presentation clock — S09
 
+> **Исторический документ.** Описывает этап до перехода на FFmpeg (декабрь 2026). Сейчас: [media-engine.md](../media-engine.md), [editing.md](../editing.md).
+
 Дата: 2026-10-06. Граница реализована в локальной копии `player-core`.
 Донор Fastiplayer и pristine evidence S02 не изменены.
 

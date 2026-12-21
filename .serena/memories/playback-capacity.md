@@ -1,3 +1,5 @@
+> HISTORICAL (before the December 2026 FFmpeg engine). The code described here was removed; current state: `mem:media-engine`, `mem:core`.
+
 # S13 physical capacity / latest target retry (2026-10-06)
 Done. Contract docs/engine-preparation/physical-capacity.md; handoff user/prep/sessions/S13.md; evidence S13/validation.json.
 

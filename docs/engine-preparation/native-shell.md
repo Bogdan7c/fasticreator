@@ -1,5 +1,7 @@
 # S19 — Linux native window и GPU loop
 
+> **Исторический документ.** Описывает этап до перехода на FFmpeg (декабрь 2026). Сейчас: [media-engine.md](../media-engine.md), [editing.md](../editing.md).
+
 Обычный запуск использует `src/shell`; `FASTICUT_HOST=native` выбирает его явно.
 S20 удалил legacy route и runtime eframe; `FASTICUT_HOST=legacy` возвращает ошибку.
 CLI fixture/window/workspace/list-fixtures сохранён. `WindowSettings` — единый

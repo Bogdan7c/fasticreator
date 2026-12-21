@@ -1,3 +1,5 @@
+> HISTORICAL (before the December 2026 FFmpeg engine). The code described here was removed; current state: `mem:media-engine`, `mem:core`.
+
 # Финальная приёмка UI и передача fastiplayer (шаг 21, 2026-09-30)
 
 Контракт: `docs/fastiplayer-ui-integration.md`; evidence/status table: `docs/ui-final-acceptance.md`; план обновлён в `docs/ui-readiness.md`. Синтетический New→Import→Drop→Move/Trim/Split→Inspector/Keyframes→реальный Save/Open→Undo/Redo→mock preview mesh→export simulation принят. Это не закрывает полную нагрузочную приёмку шага 20 и не доказывает CapCut/GPU/media parity.
