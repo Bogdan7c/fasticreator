@@ -151,8 +151,6 @@ pub struct LayoutConfig {
     pub panel_chrome: PanelChrome,
     // Авто-режим размеров: пока пользователь не двигал кромку, панели считаются по долям окна.
     pub auto_layout: AutoLayoutShares,
-    // Ширина колонки источников внутри левой панели.
-    pub icon_rail_width: f32,
     // Высота строки тулбара над дорожками таймлайна.
     pub timeline_toolbar_height: f32,
     // Высота полосы горизонтальной прокрутки таймлайна.
@@ -294,7 +292,6 @@ impl Default for LayoutConfig {
             panel_chrome: PanelChrome::default(),
             // Доли авто-режима выведены из замеров эталона на четырёх размерах окна.
             auto_layout: AutoLayoutShares::default(),
-            icon_rail_width: 92.0,
             timeline_toolbar_height: 36.0,
             // Полоса прокрутки тонкая: она не должна отнимать место у дорожек.
             timeline_scrollbar_height: 12.0,

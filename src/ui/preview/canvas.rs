@@ -281,12 +281,8 @@ pub(super) fn show(
 
 // Находим ровно один выбранный клип, совместимый с overlay и доступный на current playhead.
 fn editable_target<'a>(document: &'a Project, state: &UiState) -> Option<EditableTarget<'a>> {
-    // Несколько выделений не получают обманчивый один bounding box, пока нет группового transform API.
-    if state.selection().clips().len() != 1 {
-        return None;
-    }
-    // Главный selection адресуется устойчивым ClipId.
-    let selected = state.primary_clip()?;
+    // Видео выделяется вместе со своим звуком: рамку получает картинка этой пары.
+    let selected = document.sole_subject(state.selection().clips())?.id();
     // Находим одновременно клип и дорожку, чтобы замок нельзя было обойти прямой командой UI.
     let track = document
         .tracks()

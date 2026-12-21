@@ -3,26 +3,26 @@
 //! Здесь живёт только представление и сбор `EditorAction`. Значения, capabilities и адресация
 //! клипов приходят из `selection_view`, а единственной точкой мутации остаётся контроллер.
 
-use core::ops::RangeInclusive;
-
-use egui::{Align2, FontId, Key, Label, Response, Sense, TextEdit, Ui, Vec2};
+use egui::{Align2, FontId, Key, Sense, TextEdit, Ui, Vec2};
 
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::clip_style::{ClipStyle, CropInsets, ObjectAlignment};
+use crate::model::effects::EffectTarget;
 use crate::model::keyframe::{KeyframeInterpolation, KeyframeParameter};
 use crate::model::media::MediaKind;
-use crate::model::project::Speed;
+use crate::model::project::{Project, Speed};
 use crate::model::settings::FrameSize;
 use crate::model::time::Time;
 use crate::widgets::chrome::{
-    IconButtonSpec, cyan_button_with, icon_button_with, toggle_switch_with, track_slider_with,
+    IconButtonSpec, cyan_button_with, icon_button_with, toggle_switch_with,
 };
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberValue};
 
 use super::creative;
+use super::rows::{DragLifecycle, FIELD_WIDTH, NumberRowSpec, number_row, section_header};
 use super::selection_view::{InspectorSelection, PropertyValue, TRACK_LOCKED_REASON};
 
 /// Границы постоянной скорости: вне них монтажная модель не принимает значение.
@@ -31,10 +31,6 @@ const SPEED_MAX: f32 = 4.0;
 /// Скорость отображается и редактируется с точностью до сотых, поэтому `0.5x` не теряется.
 const SPEED_STEP: f64 = 0.01;
 const SPEED_DECIMALS: u8 = 2;
-/// Ширина дорожки слайдера внутри правой панели.
-const SLIDER_WIDTH: f32 = 104.0;
-/// Ширина числового поля свойства.
-const FIELD_WIDTH: f32 = 58.0;
 /// Ограничение позиции определяется размером проекта, а не магической константой панели.
 const POSITION_STEP: f64 = 1.0;
 /// Допустимый диапазон вращения в градусах.
@@ -71,29 +67,6 @@ impl Default for TextDraft {
     }
 }
 
-/// События gesture из всех числовых контролов текущего кадра.
-#[derive(Debug, Default)]
-struct DragLifecycle {
-    /// Начало drag должно быть отправлено контроллеру раньше живой правки.
-    started: bool,
-    /// Конец drag подтверждает одну запись истории после всех правок кадра.
-    finished: bool,
-}
-
-impl DragLifecycle {
-    /// Прочитать границы перетаскивания одного контрола.
-    fn follow(&mut self, response: &Response) {
-        self.started |= response.drag_started();
-        self.finished |= response.drag_stopped();
-    }
-}
-
-/// Результат числовой строки: только явно подтверждённое или перетянутое значение.
-struct NumberRow {
-    /// Значение, которое пользователь действительно попросил установить.
-    value: Option<f32>,
-}
-
 /// Изменяемые части keyframe-секции, сгруппированные по одному UI-кадру.
 ///
 /// Секция не владеет history и документом: она только собирает команды и сообщает lifecycle
@@ -104,28 +77,13 @@ struct KeyframeControls<'a> {
     commands: &'a mut Vec<EditorCommand>,
 }
 
-/// Описание строки: единицы, границы и точность находятся рядом с использованием свойства.
-struct NumberRowSpec {
-    /// Видимая и доступная подпись свойства.
-    label: &'static str,
-    /// Постоянная часть egui ID; selection добавляется внешней `push_id` областью.
-    id_salt: &'static str,
-    /// Допустимые документные значения.
-    range: RangeInclusive<f32>,
-    /// Единица рядом с числом.
-    suffix: &'static str,
-    /// Точность отображения и нормализации.
-    decimals: u8,
-    /// Шаг drag и стрелок.
-    step: f64,
-}
-
 /// Нарисовать контекстный инспектор поверх свежего selection view.
 pub(crate) fn show(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
-    frame: FrameSize,
+    // Документ нужен переходам: они принадлежат паре клипов, а не одному.
+    document: &Project,
     // Текущий playhead определяет local time diamond и вычисленные значения полей.
     playhead: Time,
 ) -> Vec<EditorAction> {
@@ -149,63 +107,33 @@ pub(crate) fn show(
         let mut drag = DragLifecycle::default();
 
         selection_summary(ui, config, selection);
-        let capabilities = selection.capabilities();
-        if capabilities.visual {
-            show_transform(
+        let tab = choose_tab(ui, selection);
+        let part = selection.part(tab);
+        ui.push_id(tab_label(tab), |ui| match tab {
+            EffectTarget::Picture => show_picture(
                 ui,
                 config,
-                selection,
-                frame,
+                &part,
+                document,
                 availability,
                 &mut drag,
                 &mut commands,
-            );
-            show_opacity(
-                ui,
-                config,
-                selection,
-                availability,
-                &mut drag,
-                &mut commands,
-            );
-        }
-        if capabilities.video {
-            show_crop(
-                ui,
-                config,
-                selection,
-                availability,
-                &mut drag,
-                &mut commands,
-            );
-            show_basic_correction(
-                ui,
-                config,
-                selection,
-                availability,
-                &mut drag,
-                &mut commands,
-            );
-        }
-        if capabilities.audio {
-            show_audio(
-                ui,
-                config,
-                selection,
-                availability,
-                &mut drag,
-                &mut commands,
-            );
-        }
-        if capabilities.text {
-            show_text(ui, config, selection, availability, &mut commands);
-            creative::show_text_style(ui, config, selection, availability, &mut commands);
-        }
-        if capabilities.visual {
-            creative::show_effect_stack(ui, config, selection, availability, &mut commands);
-        }
-        // Скорость принадлежит самому `Clip`, а не visual/audio style, поэтому доступна всем
-        // однородным и смешанным наборам клипов.
+            ),
+            EffectTarget::Sound => {
+                show_audio(ui, config, &part, availability, &mut drag, &mut commands)
+            }
+        });
+        creative::show_effect_stack(ui, config, &part, availability, &mut drag, &mut commands);
+        creative::show_transitions(
+            ui,
+            config,
+            &part,
+            document,
+            availability,
+            &mut drag,
+            &mut commands,
+        );
+        // Скорость и общий сброс действуют на всё выделение: иначе звук разошёлся бы с видео.
         show_speed(
             ui,
             config,
@@ -214,13 +142,8 @@ pub(crate) fn show(
             &mut drag,
             &mut commands,
         );
-        if capabilities.visual {
-            show_unavailable_advanced(ui, config);
-        }
         show_global_reset(ui, config, selection, availability, &mut commands);
-        // Keyframes сознательно доступны только одному клипу: смешанный selection не должен
-        // незаметно переносить ключи в другой объект с другой локальной шкалой времени.
-        // Секция стоит последней, поэтому не меняет порядок привычных inspector controls.
+        // Ключевые кадры доступны одному клипу: у нескольких разные шкалы времени.
         let mut keyframe_controls = KeyframeControls {
             availability,
             drag: &mut drag,
@@ -229,8 +152,8 @@ pub(crate) fn show(
         show_keyframes(
             ui,
             config,
-            selection,
-            frame,
+            &part,
+            document.settings().frame_size(),
             playhead,
             &mut keyframe_controls,
         );
@@ -246,6 +169,62 @@ pub(crate) fn show(
         actions
     })
     .inner
+}
+
+/// Вкладки «Video» и «Audio». Переключатель виден, только когда выделено и то и другое.
+fn choose_tab(ui: &mut Ui, selection: &InspectorSelection<'_>) -> EffectTarget {
+    let has = |target| !selection.part(target).is_empty();
+    if !(has(EffectTarget::Picture) && has(EffectTarget::Sound)) {
+        return if has(EffectTarget::Sound) {
+            EffectTarget::Sound
+        } else {
+            EffectTarget::Picture
+        };
+    }
+    // Вкладка общая для всех клипов: сменив выделение, пользователь остаётся на ней.
+    let id = egui::Id::new("inspector-tab");
+    let mut tab = ui
+        .data(|data| data.get_temp::<EffectTarget>(id))
+        .unwrap_or(EffectTarget::Picture);
+    ui.add_space(6.0);
+    ui.horizontal(|row| {
+        for target in [EffectTarget::Picture, EffectTarget::Sound] {
+            row.selectable_value(&mut tab, target, tab_label(target));
+        }
+    });
+    ui.data_mut(|data| data.insert_temp(id, tab));
+    tab
+}
+
+const fn tab_label(target: EffectTarget) -> &'static str {
+    match target {
+        EffectTarget::Picture => "Video",
+        EffectTarget::Sound => "Audio",
+    }
+}
+
+/// Свойства картинки: текст, положение, прозрачность, а у видео ещё обрезка и коррекция.
+fn show_picture(
+    ui: &mut Ui,
+    config: &AppConfig,
+    part: &InspectorSelection<'_>,
+    document: &Project,
+    availability: Availability,
+    drag: &mut DragLifecycle,
+    commands: &mut Vec<EditorCommand>,
+) {
+    let capabilities = part.capabilities();
+    if capabilities.text {
+        show_text(ui, config, part, availability, commands);
+        creative::show_text_style(ui, config, part, availability, drag, commands);
+    }
+    let frame = document.settings().frame_size();
+    show_transform(ui, config, part, frame, availability, drag, commands);
+    show_opacity(ui, config, part, availability, drag, commands);
+    if capabilities.video {
+        show_crop(ui, config, part, availability, drag, commands);
+        show_basic_correction(ui, config, part, availability, drag, commands);
+    }
 }
 
 /// Рисуем минимальный keyframe-editor: diamond, add/update/delete и hold/linear.
@@ -459,35 +438,22 @@ fn keyframe_number_spec(parameter: KeyframeParameter, frame: FrameSize) -> Numbe
 /// Показать, относится ли панель к одному объекту или к атомарной multi-edit операции.
 fn selection_summary(ui: &mut Ui, config: &AppConfig, selection: &InspectorSelection<'_>) {
     ui.add_space(8.0);
-    let label = if selection.is_multiple() {
-        format!("{} clips selected", selection.len())
+    // У пары «видео и его звук» имя общее, поэтому считаем только клипы одной природы.
+    let part = selection.part(if selection.part(EffectTarget::Picture).is_empty() {
+        EffectTarget::Sound
     } else {
-        "Clip properties".to_owned()
-    };
-    ui.colored_label(config.theme.text_primary, label);
+        EffectTarget::Picture
+    });
+    let label = part.single_clip().map_or_else(
+        || format!("{} clips selected", selection.len()),
+        |clip| clip.name().to_owned(),
+    );
+    ui.add(
+        egui::Label::new(egui::RichText::new(label).color(config.theme.text_primary)).truncate(),
+    );
     if !selection.is_editable() {
         ui.colored_label(config.theme.text_secondary, TRACK_LOCKED_REASON);
     }
-}
-
-/// Заголовок секции и отдельная, однозначно подписанная кнопка её локального reset.
-fn section_header(
-    ui: &mut Ui,
-    config: &AppConfig,
-    title: &str,
-    reset_label: Option<&str>,
-    availability: Availability,
-) -> bool {
-    ui.add_space(12.0);
-    ui.horizontal_wrapped(|row| {
-        row.colored_label(config.theme.text_primary, title);
-        reset_label
-            .map(|reset_label| {
-                cyan_button_with(row, IconKind::Reset, reset_label, availability, config).clicked()
-            })
-            .unwrap_or(false)
-    })
-    .inner
 }
 
 /// Секция transform: reset меняет только scale/position/rotation, без audio и speed.
@@ -920,10 +886,6 @@ fn show_basic_correction(
             style.saturation = default.saturation;
         });
     }
-    ui.colored_label(
-        config.theme.text_secondary,
-        "Saved on the clip; the current preview mock does not render correction yet.",
-    );
     for (spec, read, write) in [
         (
             NumberRowSpec {
@@ -979,10 +941,6 @@ fn show_audio(
             style.volume = ClipStyle::default().volume;
         });
     }
-    ui.colored_label(
-        config.theme.text_secondary,
-        "Clip volume — monitoring volume is a separate player setting.",
-    );
     if let Some(value) = number_row(
         ui,
         config,
@@ -1103,19 +1061,6 @@ fn show_speed(
     }
 }
 
-/// Честно показать существующие legacy advanced settings без притворства работающими эффектами.
-fn show_unavailable_advanced(ui: &mut Ui, config: &AppConfig) {
-    let _ = section_header(ui, config, "Advanced", None, Availability::enabled());
-    ui.colored_label(
-        config.theme.text_secondary,
-        "Unavailable: blend, stabilization, denoise, auto reframe and animation need a renderer executor.",
-    );
-    ui.colored_label(
-        config.theme.text_secondary,
-        "Existing project values are preserved but this build does not present them as working effects.",
-    );
-}
-
 /// Глобальный reset остаётся отдельным, явно названным действием.
 fn show_global_reset(
     ui: &mut Ui,
@@ -1165,70 +1110,4 @@ fn reset_transform(style: &mut ClipStyle) {
     style.pos_x = default.pos_x;
     style.pos_y = default.pos_y;
     style.rotation = default.rotation;
-}
-
-/// Нарисовать одну строку «название, slider, number field» и вернуть только настоящее изменение.
-fn number_row(
-    ui: &mut Ui,
-    config: &AppConfig,
-    row: NumberRowSpec,
-    value: PropertyValue<f32>,
-    availability: Availability,
-    drag: &mut DragLifecycle,
-) -> NumberRow {
-    ui.horizontal(|line| {
-        line.set_width(line.available_width());
-        line.colored_label(config.theme.text_secondary, row.label);
-        line.add_space(6.0);
-        let number_spec = NumberSpec::new(row.id_salt, row.label)
-            .suffix(row.suffix)
-            .range(f64::from(*row.range.start())..=f64::from(*row.range.end()))
-            .step(row.step)
-            .decimals(row.decimals)
-            .width(FIELD_WIDTH);
-        let original = value.single().copied();
-        let mut current = match value {
-            PropertyValue::Single(mut value) => {
-                let response = track_slider_with(
-                    line,
-                    &mut value,
-                    row.range,
-                    SLIDER_WIDTH,
-                    row.label,
-                    availability,
-                    config,
-                );
-                drag.follow(&response);
-                NumberValue::Single(f64::from(value))
-            }
-            PropertyValue::Mixed => {
-                // У mixed нет честной позиции ручки: оставляем место и показываем явно `Mixed` в поле.
-                line.add_sized(Vec2::new(SLIDER_WIDTH, 18.0), Label::new("Mixed"));
-                NumberValue::Mixed
-            }
-        };
-        let field = NumberField::new(number_spec.clone(), current, config).show(line, availability);
-        drag.follow(&field.response);
-        if let NumberEdit::Changed(value) = field.edit {
-            current = NumberValue::Single(value);
-        }
-        let next = number_value(&current).map(|value| number_spec.normalize_value(value) as f32);
-        // Slider без движения возвращает исходное число. Mixed даёт команду только после
-        // явного NumberEdit, потому что у него нет выдуманной отправной точки.
-        let value = match (original, next, field.edit) {
-            (Some(original), Some(next), _) if original != next => Some(next),
-            (None, Some(next), NumberEdit::Changed(_)) => Some(next),
-            _ => None,
-        };
-        NumberRow { value }
-    })
-    .inner
-}
-
-/// Извлечь число для локального сравнения строки.
-fn number_value(value: &NumberValue) -> Option<f64> {
-    match value {
-        NumberValue::Single(value) => Some(*value),
-        NumberValue::Mixed => None,
-    }
 }

@@ -69,11 +69,9 @@ pub enum EditorCommand {
         // Клип, который удаляют.
         clip: ClipId,
     },
-    // Разрезать клип в указанный момент времени.
-    SplitClip {
-        // Клип, который режут.
-        clip: ClipId,
-        // Точка разреза на таймлайне.
+    // Разрезать клипы в одной точке: связанные половины останутся парами.
+    SplitClips {
+        clips: Vec<ClipId>,
         at: Time,
     },
     // Вставить ранее скопированный фрагмент: новые IDs выдаёт только Project.
@@ -208,6 +206,11 @@ pub enum EditorCommand {
         outgoing: ClipId,
         incoming: ClipId,
         duration: Time,
+        kind: TransitionKind,
+    },
+    // Сменить вид перехода, не трогая место и длительность.
+    SetTransitionKind {
+        transition: TransitionId,
         kind: TransitionKind,
     },
     // Править длительность transition с повторной проверкой доступного материала.

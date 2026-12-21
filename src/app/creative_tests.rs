@@ -1,103 +1,274 @@
-//! Сквозные проверки creative panels: настоящий egui click → app route → controller document.
-
-use egui::Context;
-
-use crate::config::AppConfig;
-use crate::library::LibraryTab;
-use crate::model::creative::{EffectKind, SubtitleOrigin, TextKind};
-use crate::model::fixtures::{Fixture, FixtureId};
-use crate::model::media::MediaKind;
+//! Плитки каталога целиком: нажатие в библиотеке → команда → клип документа → движок.
 
 use super::EditorApp;
-use super::tests::{raw_input, run_frame, run_frame_output, run_headless_click, text_center};
+use super::tests::{raw_input, run_frame_output, run_headless_click, text_center};
+use crate::config::AppConfig;
+use crate::editor::{EditorAction, EditorCommand};
+use crate::library::LibraryTab;
+use crate::model::creative::{EffectKind, TextKind, TransitionKind};
+use crate::model::effects::{BuiltInEffect, BuiltInTransition, EffectSettings, EffectTarget};
+use crate::model::ids::ClipId;
+use crate::model::media::{MediaSourceSpec, MediaStreams};
+use crate::model::project::{ClipSpec, MediaPlace, Speed};
+use crate::model::time::{Time, TimeRange};
+use egui::{Context, Event, Modifiers, PointerButton, Pos2, Vec2};
+use egui_kittest::{Harness, kittest::Queryable as _};
+use media_engine::timeline::{AudioEffect, TransitionKind as EngineTransition, VideoEffect};
+
+fn seconds(value: f64) -> Time {
+    Time::try_from_secs_f64(value).unwrap()
+}
+
+/// Видео со звуком, разрезанное посередине: две связанные пары клипов встык.
+fn cut_video_app() -> (EditorApp, Vec<ClipId>) {
+    let mut app = EditorApp::for_tests(AppConfig::default());
+    let mut document =
+        crate::model::project::Project::new(crate::model::settings::ProjectSettings::default());
+    let media = document
+        .add_source(
+            MediaSourceSpec::new(
+                "talk.mp4",
+                MediaStreams {
+                    video: true,
+                    audio: true,
+                },
+                seconds(10.0),
+            )
+            .with_path("/tmp/talk.mp4"),
+        )
+        .unwrap();
+    app.replace_document(document, crate::editor::DocumentOrigin::New);
+    app.apply_actions(vec![EditorAction::Command(EditorCommand::InsertMedia {
+        spec: ClipSpec::media(
+            "talk.mp4",
+            media,
+            TimeRange::new(Time::ZERO, seconds(8.0)).unwrap(),
+            Time::ZERO,
+            Speed::NORMAL,
+        ),
+        place: MediaPlace::NewTrack { below: None },
+    })]);
+    let video = clips(&app, EffectTarget::Picture)[0];
+    let split =
+        crate::ui::timeline::split::split_clip(app.document(), video, seconds(4.0), true).actions;
+    app.apply_actions(split);
+    let pictures = clips(&app, EffectTarget::Picture);
+    assert_eq!(pictures.len(), 2);
+    (app, pictures)
+}
+
+fn clips(app: &EditorApp, target: EffectTarget) -> Vec<ClipId> {
+    app.document()
+        .tracks()
+        .iter()
+        .flat_map(|track| track.clips())
+        .filter(|clip| clip.accepts_effects_on(target))
+        .map(|clip| clip.id())
+        .collect()
+}
+
+fn click_tile(app: &mut EditorApp, tab: LibraryTab, label: &str) {
+    app.state.library.select_tab(tab);
+    let context = Context::default();
+    let frame = run_frame_output(&context, app, raw_input(Vec::new(), 0.0));
+    let at = text_center(&frame.shapes, label).unwrap_or_else(|| panic!("no tile {label}"));
+    run_headless_click(&context, app, at);
+}
 
 #[test]
-fn text_and_mock_subtitle_catalog_entries_create_distinct_document_data() {
-    let mut app =
-        EditorApp::for_tests_with_fixture(AppConfig::default(), Fixture::load(FixtureId::Demo));
-    let context = Context::default();
-
-    app.state.library.select_tab(LibraryTab::Text);
-    let frame = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
-    let title = text_center(&frame.shapes, "Manual title").expect("text catalog entry is drawn");
-    run_headless_click(&context, &mut app, title);
-    let title_clip = app
-        .state
-        .selection()
-        .primary()
-        .expect("new title is selected");
-    assert!(matches!(
-        app.document()
-            .clip(title_clip)
+fn title_and_subtitle_tiles_create_text_of_their_kind() {
+    let mut app = EditorApp::for_tests(AppConfig::default());
+    for (tab, label, subtitle) in [
+        (LibraryTab::Text, "Title", false),
+        (LibraryTab::Subtitles, "Subtitle", true),
+    ] {
+        click_tile(&mut app, tab, label);
+        let clip = app
+            .state
+            .selection()
+            .primary()
+            .expect("new text is selected");
+        let kind = app
+            .document()
+            .clip(clip)
             .unwrap()
             .text_presentation()
             .unwrap()
-            .kind(),
-        TextKind::Title
-    ));
+            .kind();
+        assert_eq!(matches!(kind, TextKind::Subtitle { .. }), subtitle);
+    }
+}
 
-    app.state.library.select_tab(LibraryTab::Subtitles);
-    let frame = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.2));
-    let mock = text_center(&frame.shapes, "Auto captions (synthetic mock)")
-        .expect("subtitle catalog exposes explicit mock result");
-    let clips_before_caption = app.document().clip_count();
-    run_headless_click(&context, &mut app, mock);
-    assert_eq!(
-        app.document().clip_count(),
-        clips_before_caption,
-        "click only queues the synthetic task; it cannot claim completion immediately"
-    );
-    // Mock emits four progress events and TaskFinished without blocking a UI frame.
-    run_frame(&context, &mut app, Vec::new(), 0.25);
-    let subtitle = app
-        .state
-        .selection()
-        .primary()
-        .expect("new subtitle is selected");
-    assert_eq!(
+#[test]
+fn picture_and_sound_effects_find_their_half_of_a_linked_pair_and_reach_the_engine() {
+    let (mut app, pictures) = cut_video_app();
+    app.state.select_clip(pictures[0]);
+    click_tile(&mut app, LibraryTab::Effects, "Gaussian blur");
+    app.state.select_clip(pictures[0]);
+    app.add_effect_to_selection(EffectKind::BuiltIn(EffectSettings::new(
+        BuiltInEffect::Compressor,
+    )));
+    let sound = app.document().linked_partners(pictures[0])[0];
+    let kinds = |id| {
         app.document()
-            .clip(subtitle)
+            .clip(id)
             .unwrap()
-            .text_presentation()
-            .unwrap()
-            .kind(),
-        TextKind::Subtitle {
-            origin: SubtitleOrigin::AutoCaptionMock
-        }
+            .effects()
+            .instances()
+            .iter()
+            .map(|effect| effect.kind().label().into_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(kinds(pictures[0]), ["Gaussian blur"]);
+    assert_eq!(kinds(sound), ["Compressor"]);
+
+    let timeline = app.fake_playback().state().timeline.clone();
+    let clip = timeline.visual_clip(pictures[0].value()).unwrap();
+    assert_eq!(clip.effects, [VideoEffect::GaussianBlur { radius: 20.0 }]);
+    let audio = timeline
+        .audio_clips
+        .iter()
+        .find(|clip| clip.id == sound.value())
+        .unwrap();
+    assert_eq!(
+        audio.effects,
+        [AudioEffect::Compressor {
+            threshold_db: -20.0,
+            ratio: 4.0
+        }]
     );
 }
 
 #[test]
-fn effect_catalog_click_reaches_the_saved_instance_not_a_fake_applied_notice() {
-    let mut app =
-        EditorApp::for_tests_with_fixture(AppConfig::default(), Fixture::load(FixtureId::Demo));
-    let video = app
-        .document()
-        .tracks()
-        .iter()
-        .flat_map(|track| track.clips())
-        .find(|clip| {
-            matches!(clip.content(), crate::model::project::ClipContent::Media(_))
-                && clip.stream() == MediaKind::Video
-        })
-        .expect("fixture has a visual clip")
-        .id();
-    app.state.select_clip(video);
-    app.state.library.select_tab(LibraryTab::Effects);
-    let context = Context::default();
-    let frame = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
-    let effect = text_center(&frame.shapes, "Test tint").expect("effect provider entry is drawn");
-    run_headless_click(&context, &mut app, effect);
-
+fn effect_without_a_suitable_clip_explains_itself() {
+    let mut app = EditorApp::for_tests(AppConfig::default());
+    app.state.clear_selection();
+    let before = app.document().clone();
+    let effect = |effect| EffectKind::BuiltIn(EffectSettings::new(effect));
+    app.add_effect_to_selection(effect(BuiltInEffect::Tint));
     assert_eq!(
-        app.document().clip(video).unwrap().effects().instances()[0].kind(),
-        &EffectKind::TestTint {
-            strength_percent: 35
-        }
-    );
-    assert_ne!(
         app.state.last_notice.as_deref(),
-        Some("Applied successfully"),
-        "renderer is absent, so UI must not claim a rendered result"
+        Some("Select a clip first.")
     );
+    click_tile(&mut app, LibraryTab::Text, "Title");
+    let with_title = app.document().clone();
+    app.add_effect_to_selection(effect(BuiltInEffect::Equalizer));
+    assert_eq!(
+        app.state.last_notice.as_deref(),
+        Some("The selected clip has no sound.")
+    );
+    assert_ne!(before, with_title);
+    assert_eq!(app.document(), &with_title);
+}
+
+#[test]
+fn transition_joins_picture_and_sound_and_choosing_another_replaces_it() {
+    let (mut app, pictures) = cut_video_app();
+    // Выделен один клип: склейку приложение находит само.
+    app.state.select_clip(pictures[1]);
+    click_tile(&mut app, LibraryTab::Transitions, "Circle");
+    assert_eq!(app.document().transitions().len(), 2, "картинка и её звук");
+
+    app.state.select_clip(pictures[0]);
+    app.add_transition_to_selection(TransitionKind::BuiltIn(BuiltInTransition::WipeLeft));
+    assert_eq!(app.document().transitions().len(), 2);
+    let timeline = app.fake_playback().state().timeline.clone();
+    let shown: Vec<_> = timeline
+        .visual_tracks
+        .iter()
+        .flat_map(|track| &track.transitions)
+        .collect();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].kind, EngineTransition::WipeLeft);
+    assert_eq!(shown[0].range.start.as_secs_f64(), 3.5);
+    assert_eq!(shown[0].range.end.as_secs_f64(), 4.5);
+    app.apply_actions(vec![EditorAction::Undo, EditorAction::Undo]);
+    assert!(app.document().transitions().is_empty());
+}
+
+fn window(app: EditorApp) -> Harness<'static, EditorApp> {
+    let mut window = Harness::builder()
+        .with_size(Vec2::new(1360.0, 780.0))
+        .build_ui_state(|ui, app: &mut EditorApp| app.compose(ui), app);
+    window.step();
+    window.step();
+    window
+}
+
+fn drag(window: &mut Harness<'_, EditorApp>, from: Pos2, to: Pos2) {
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    for event in [
+        Event::PointerMoved(from),
+        button(from, true),
+        Event::PointerMoved(from.lerp(to, 0.5)),
+        Event::PointerMoved(to),
+        button(to, false),
+    ] {
+        window.event(event);
+        window.step();
+    }
+    window.step();
+}
+
+#[test]
+fn transition_edge_changes_its_length_and_the_middle_does_not() {
+    let (mut app, pictures) = cut_video_app();
+    app.state.select_clip(pictures[0]);
+    app.add_transition_to_selection(TransitionKind::BuiltIn(BuiltInTransition::CircleOpen));
+    let before = app.document().transitions()[0].duration();
+    let mut window = window(app);
+    let bar = window
+        .get_all_by_label("Transition: Circle")
+        .next()
+        .unwrap()
+        .rect();
+    let duration =
+        |window: &Harness<'_, EditorApp>| window.state().document().transitions()[0].duration();
+
+    drag(
+        &mut window,
+        bar.center(),
+        bar.center() + Vec2::new(60.0, 0.0),
+    );
+    assert_eq!(
+        duration(&window),
+        before,
+        "середина полоски длину не меняет"
+    );
+
+    let edge = bar.right_center() - Vec2::new(1.0, 0.0);
+    drag(&mut window, edge, edge + Vec2::new(bar.width() / 2.0, 0.0));
+    let longer = duration(&window);
+    let growth = longer.as_secs_f64() / before.as_secs_f64();
+    assert!((1.8..2.2).contains(&growth), "выросло в {growth} раз");
+
+    window.state_mut().apply_actions(vec![EditorAction::Undo]);
+    assert_eq!(duration(&window), before, "весь жест — одна отмена");
+}
+
+#[test]
+fn linked_video_and_sound_are_edited_on_their_own_inspector_tabs() {
+    let (mut app, pictures) = cut_video_app();
+    let sound = app.document().linked_partners(pictures[0])[0];
+    app.state.set_selection(&[pictures[0], sound], false);
+    let subject = app.document().sole_subject(&[pictures[0], sound]).unwrap();
+    assert_eq!(subject.id(), pictures[0], "пара отвечает своей картинкой");
+    assert!(app.document().sole_subject(&pictures).is_none());
+
+    let mut window = window(app);
+    window.get_by_label("Reset Position & Size");
+    // Вкладка библиотеки тоже зовётся Audio, вкладка инспектора правее всех.
+    let tab = window
+        .get_all_by_label("Audio")
+        .max_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
+        .unwrap();
+    tab.click();
+    window.step();
+    window.step();
+    assert!(window.query_by_label("Reset Position & Size").is_none());
 }

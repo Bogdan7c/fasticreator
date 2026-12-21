@@ -74,7 +74,7 @@ pub(super) fn show(
         state.timeline.toggle_keyframe_lanes();
     }
 
-    let Some(clip) = single_selected_clip(state, document) else {
+    let Some(clip) = document.sole_subject(state.selection().clips()) else {
         ui.painter().text(
             Pos2::new(toggle.right() + 8.0, header.center().y),
             Align2::LEFT_CENTER,
@@ -126,14 +126,6 @@ pub(super) fn show(
         show_lane(ui, lane, parameter, state, &mut actions, &context);
     }
     actions
-}
-
-/// Находит одиночный selection, не пытаясь присвоить keyframe-lanes многим клипам сразу.
-fn single_selected_clip<'a>(state: &UiState, document: &'a Project) -> Option<&'a Clip> {
-    if state.selection().clips().len() != 1 {
-        return None;
-    }
-    document.clip(state.primary_clip()?)
 }
 
 /// Неизменяемая геометрия и данные одного кадра ключевых lanes.

@@ -33,3 +33,5 @@ pub use error::{LoadError, WriteError};
 pub use read::load_document;
 // Отдаём наружу имя файла по умолчанию и расширение файла проекта.
 pub use schema::{DEFAULT_FILE_NAME, FILE_EXTENSION, LEGACY_FILE_EXTENSION};
+#[cfg(test)]
+pub(crate) use {read::decode, write::encode};

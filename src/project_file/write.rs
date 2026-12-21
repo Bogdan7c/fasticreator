@@ -236,8 +236,8 @@ fn text_presentation_file(presentation: TextPresentation) -> TextPresentationFil
                     crate::model::creative::SubtitleOrigin::Manual => {
                         super::schema::SubtitleOriginFile::Manual
                     }
-                    crate::model::creative::SubtitleOrigin::AutoCaptionMock => {
-                        super::schema::SubtitleOriginFile::AutoCaptionMock
+                    crate::model::creative::SubtitleOrigin::Automatic => {
+                        super::schema::SubtitleOriginFile::Automatic
                     }
                 },
             },
@@ -271,13 +271,14 @@ fn effect_file(instance: &EffectInstance) -> EffectFile {
     EffectFile {
         id: instance.id().value(),
         kind: match instance.kind() {
-            EffectKind::TestTint { strength_percent } => EffectKindFile::TestTint {
-                strength_percent: *strength_percent,
+            EffectKind::BuiltIn(settings) => EffectKindFile::BuiltIn {
+                effect: settings.effect().key().to_owned(),
+                values: settings
+                    .values()
+                    .map(|(parameter, value)| (parameter.key.to_owned(), value))
+                    .collect(),
             },
-            EffectKind::TestMonochrome => EffectKindFile::TestMonochrome,
-            EffectKind::TestVignette { strength_percent } => EffectKindFile::TestVignette {
-                strength_percent: *strength_percent,
-            },
+            EffectKind::Lut { file } => EffectKindFile::Lut { file: file.clone() },
             EffectKind::Unknown {
                 provider_id,
                 kind_id,
@@ -297,7 +298,9 @@ fn transition_file(transition: &Transition) -> TransitionFile {
         incoming: transition.incoming().value(),
         duration_ticks: transition.duration().ticks(),
         kind: match transition.kind() {
-            TransitionKind::TestCrossfade => TransitionKindFile::TestCrossfade,
+            TransitionKind::BuiltIn(transition) => TransitionKindFile::BuiltIn {
+                transition: transition.key().to_owned(),
+            },
             TransitionKind::Unknown {
                 provider_id,
                 kind_id,

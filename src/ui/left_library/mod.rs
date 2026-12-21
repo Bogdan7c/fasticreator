@@ -21,9 +21,7 @@ use crate::media::payload::Waveform;
 // Импортируем frame texture handle: панель рисует заимствованный ресурс, не владея им.
 use egui::load::SizedTexture;
 // Импортируем библиотеку: вкладки, запрос показа и адреса карточек.
-use crate::library::{
-    CardFilter, CardSort, CardView, LibrarySection, LibraryTab, collect_cards, resolve_card,
-};
+use crate::library::{CardFilter, CardSort, CardView, LibraryTab, collect_cards, resolve_card};
 // Импортируем очередь импорта и путь материала: файлы ждут разбора в ней.
 use crate::library::ImportQueue;
 // Импортируем идентификатор источника: по нему панель отмечает недоступные файлы.
@@ -43,8 +41,9 @@ use crate::widgets::overflow::overflow_bar;
 // Подмодуль намерений панели: что библиотека просит у приложения.
 pub(crate) mod actions;
 mod empty;
-// Отдельные панели текста, subtitles, graphics, effects, transitions и filters.
+// Плитки титров, эффектов и переходов.
 mod creative;
+mod tile_art;
 // Подмодуль карточек: сетка, список и действия на карточке.
 mod cards;
 
@@ -72,7 +71,6 @@ const TAB_HEIGHT: f32 = 52.0;
 // Наименьшая ширина вкладки: уже этого подпись не читается.
 const MIN_TAB_WIDTH: f32 = 44.0;
 // Высота строки подразделов левой колонки.
-const SECTION_HEIGHT: f32 = 28.0;
 // Ключ прокрутки списка карточек.
 const LIBRARY_GRID_SCROLL: &str = "library_grid";
 // Наименьшая ширина карточки в сетке.
@@ -175,29 +173,6 @@ pub fn show(
         |row| {
             // Колонка и содержимое стоят вплотную к своим краям.
             row.spacing_mut().item_spacing.x = 0.0;
-            // Колонка подразделов: откуда берём материал.
-            row.vertical(|column| {
-                // Ширина колонки задана геометрией окна.
-                column.set_width(config.layout.icon_rail_width);
-                // Отступ сверху совпадает с отступом содержимого.
-                column.add_space(6.0);
-                // Перебираем подразделы сверху вниз.
-                for section in LibrarySection::ALL {
-                    // Отметка подраздела приходит из состояния библиотеки.
-                    let selection = Selection::of(state.library.section == section);
-                    // Нажатие меняет подраздел, не трогая выделение карточки.
-                    if section_button(
-                        column,
-                        section,
-                        config.layout.icon_rail_width,
-                        selection,
-                        config,
-                    ) {
-                        state.library.select_section(section);
-                    }
-                }
-            });
-            // Небольшой промежуток между колонкой и содержимым.
             row.add_space(8.0);
             // Содержимое: поиск, строка действий и список карточек.
             row.vertical(|content| {
@@ -225,10 +200,11 @@ pub fn show(
                 );
                 // Отступ перед строкой действий.
                 content.add_space(8.0);
-                // Строка действий: ввоз файлов, фильтр, порядок и вид списка.
-                library_actions_row(content, state, config, inputs.analysis, &mut actions);
-                // Отступ перед списком карточек.
-                content.add_space(8.0);
+                // Ввоз файлов, фильтр и порядок относятся только к файлам проекта.
+                if state.library.tab.shows_sources() {
+                    library_actions_row(content, state, config, inputs.analysis, &mut actions);
+                    content.add_space(8.0);
+                }
                 // Список карточек занимает остаток высоты панели.
                 library_body(
                     content,
@@ -459,8 +435,8 @@ fn library_body(
     // Адреса содержимого нарисованных карточек.
     visible: &mut Vec<MediaContentKey>,
 ) {
-    // Creative-вкладки имеют отдельные provider panels; они не подменяют друг друга демо-карточками.
-    if creative::show(ui, state, config, document, actions) {
+    // У титров, эффектов и переходов свой каталог плиток.
+    if creative::show(ui, state, config, actions) {
         return;
     }
     // Собираем адреса карточек в буфер состояния: память берётся один раз.
@@ -697,51 +673,4 @@ fn tab_button(
     });
     // Отдаём признак нажатия.
     response.on_hover_text(tab.label()).clicked()
-}
-
-// Рисуем строку подраздела левой колонки.
-fn section_button(
-    // Место отрисовки строки.
-    ui: &mut Ui,
-    // Подраздел, который рисуем.
-    section: LibrarySection,
-    // Ширина колонки.
-    width: f32,
-    // Отметка выбранного подраздела.
-    selection: Selection,
-    // Конфиг темы и размеров.
-    config: &AppConfig,
-) -> bool {
-    // Строка занимает отведённое место и ловит клик.
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, SECTION_HEIGHT), Sense::click());
-    // Живописец строки: заливка и подпись не выходят за её пределы.
-    let painter = ui.painter_at(rect);
-    // Строка списка: заливка и цвет подписи считаются из одного состояния.
-    // Доступность полная: строки подразделов панель не выключает.
-    let state = ControlState::of(&response, selection, Availability::enabled());
-    // Семейство строки: мягкая заливка выбранной строки.
-    let style = ControlStyle::row(&config.theme);
-    // Заливаем строку с небольшим отступом.
-    painter.rect_filled(rect.shrink(2.0), 4.0, style.fill(state));
-    // Подпись подраздела с отступом от левого края.
-    painter.text(
-        egui::Pos2::new(rect.left() + 10.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        section.label(),
-        egui::FontId::proportional(12.0),
-        style.text(state),
-    );
-    // Кольцо клавиатурного фокуса обводит строку подраздела.
-    draw_focus_ring(ui, rect.shrink(2.0), 4.0, state, config);
-    // Имя строки нужно программе чтения с экрана: рядом с ней нет значков.
-    response.widget_info(|| {
-        WidgetInfo::selected(
-            WidgetType::SelectableLabel,
-            true,
-            selection.is_selected(),
-            section.label(),
-        )
-    });
-    // Отдаём признак нажатия.
-    response.clicked()
 }

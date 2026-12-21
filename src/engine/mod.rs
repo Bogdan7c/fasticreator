@@ -2,6 +2,7 @@
 //!
 //! Движок (`media-engine`) не знает про документ и интерфейс, а документ — про FFmpeg.
 //! Весь перевод одного в другое живёт здесь.
+mod effects;
 #[cfg(test)]
 pub(crate) mod fake;
 pub(crate) mod plan;

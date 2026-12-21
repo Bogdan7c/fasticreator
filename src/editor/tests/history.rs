@@ -107,15 +107,15 @@ fn split_undo_redo_keeps_identifiers_and_ranges() {
     // Разрезаем видеоклип [0, 4) ровно по середине.
     let change = apply_ok(
         &mut test.controller,
-        EditorCommand::SplitClip {
-            clip: test.video_clip,
+        EditorCommand::SplitClips {
+            clips: vec![test.video_clip],
             at: seconds(2.0),
         },
     );
     // Забираем идентификатор правой части из описания изменения.
     let right = match change {
         // Разрез всегда описывает обе части.
-        DocumentChange::ClipSplit { right, .. } => right,
+        DocumentChange::ClipsSplit { rights } => rights[0],
         // Любое другое изменение означает ошибку теста.
         other => panic!("ожидался разрез, получено {other:?}"),
     };

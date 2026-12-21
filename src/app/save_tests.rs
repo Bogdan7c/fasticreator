@@ -73,6 +73,10 @@ impl FilePicker for ScriptedPicker {
         None
     }
 
+    fn pick_lut_file(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
     // Отдаём заранее заданный список файлов материала.
     fn pick_media_files(&self) -> Vec<PathBuf> {
         // Пустой список означает закрытый диалог.

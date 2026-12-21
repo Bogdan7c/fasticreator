@@ -69,8 +69,6 @@ mod panel_chrome;
 mod import_flow;
 // Маршрут creative provider actions к controller без разрастания центрального app-модуля.
 mod creative_actions;
-// Очередь synthetic auto-caption: результат появляется только после task completion.
-pub(crate) mod auto_caption;
 // Подмодуль app-owned preview pipeline: snapshot документа, transport и gate свежих кадров.
 mod preview;
 // Общий маршрут кнопок, shortcut-ов и context menu к существующим владельцам состояния.
@@ -89,7 +87,6 @@ use crate::ui::{confirm, file_menu::FileMenuChoice};
 use confirm::UnsavedAnswer;
 // Импортируем pipeline, который владеет последним RequestId preview.
 use crate::gpu_textures::GpuSession;
-use auto_caption::{AutoCaptionCompletion, AutoCaptionQueue};
 use editor_actions::EditorActionRequest;
 use export_ui::{ExportUiAction, ExportUiState};
 use services::EngineServices;
@@ -116,8 +113,6 @@ pub struct EditorApp {
     exports: ExportQueue,
     // Draft modal относится к окну, а не к документу и не к export job.
     export_ui: ExportUiState,
-    // Auto-caption mock хранит отдельные snapshot-ы playhead и request mapping, не текст сразу.
-    captions: AutoCaptionQueue,
     // Адаптер представления: кадры сервиса становятся текстурами egui.
     frames: FramePresentation,
     // Результаты thumbnail и waveform живут отдельно от единственной текстуры preview.
@@ -250,8 +245,6 @@ impl EditorApp {
             exports: ExportQueue::default(),
             // Диалог закрыт до явного нажатия Export.
             export_ui: ExportUiState::default(),
-            // Synthetic captions ещё не запущены.
-            captions: AutoCaptionQueue::default(),
             // Кадра пока нет: адаптер представления пуст.
             frames: FramePresentation::new(services.pictures.clone()),
             // Карточки библиотеки ещё не получили texture или форму волны.
@@ -302,7 +295,6 @@ impl EditorApp {
         // Service отбросит stale terminal events старого поколения, поэтому task owners закрывают
         // свои request mappings явно и не оставляют бесконечный progress в новом документе.
         self.exports.cancel_for_session_replacement();
-        self.captions.cancel_for_session_replacement();
         // Незавершённые импорты прежнего проекта к новому не относятся: их строки закрываются.
         //
         // Иначе ожидающие файлы встали бы в источники нового проекта, а строки в разборе
@@ -529,7 +521,6 @@ impl EditorApp {
         if self.library_media.has_pending()
             || self.filmstrips.has_pending()
             || self.exports.has_work()
-            || self.captions.has_work()
             // Свежая работа этого кадра тоже требует следующего: иначе очередь встала бы.
             || library_work
         {
@@ -638,7 +629,6 @@ impl EditorApp {
                 config,
                 controller,
                 exports,
-                captions,
                 imports,
                 ..
             } = self;
@@ -650,7 +640,6 @@ impl EditorApp {
                     controller.document(),
                     exports.capabilities(),
                     exports,
-                    captions,
                     imports,
                 ),
             )
@@ -698,26 +687,6 @@ impl EditorApp {
                             .request_cancel(id, &mut self.media, self.media_clock)
                     {
                         self.state.notify(export_cancel_error_text(error));
-                    }
-                }
-                ExportUiAction::RetryAutoCaption(id) => {
-                    if self
-                        .captions
-                        .retry(id, &mut self.media, self.media_clock)
-                        .is_err()
-                    {
-                        self.state
-                            .notify("Auto-caption mock was not restarted by the task service.");
-                    }
-                }
-                ExportUiAction::CancelAutoCaption(id) => {
-                    if self
-                        .captions
-                        .request_cancel(id, &mut self.media, self.media_clock)
-                        .is_err()
-                    {
-                        self.state
-                            .notify("This auto-caption task is no longer running.");
                     }
                 }
                 // Import пользуется тем же task list, но его lifecycle остаётся владельцем ImportQueue.
@@ -1176,29 +1145,13 @@ impl EditorApp {
                     self.resync_library_selection();
                 }
                 // Три текстовых provider entries создают разные document-owned виды текста.
-                LibraryAction::CreateManualText => self.create_manual_text(),
-                LibraryAction::CreateManualSubtitle => self.create_manual_subtitle(),
-                LibraryAction::StartAutoCaptionMock => self.start_auto_caption_mock(),
+                LibraryAction::CreateTitle => self.create_title(),
+                LibraryAction::CreateSubtitle => self.create_subtitle(),
+                LibraryAction::PickLutFile => self.add_lut_to_selection(),
                 // Effect provider передаёт typed params; target и lock повторно проверяет модель.
-                LibraryAction::AddClipEffect { kind } => self.add_selected_clip_effect(kind),
+                LibraryAction::AddClipEffect { kind } => self.add_effect_to_selection(kind),
                 // Transition provider не угадывает boundary: Project выводит его по selected IDs.
-                LibraryAction::AddTransition { kind } => {
-                    self.add_selected_boundary_transition(kind)
-                }
-                LibraryAction::SetTransitionDuration {
-                    transition,
-                    duration,
-                } => self.apply_actions(vec![EditorAction::Command(
-                    EditorCommand::SetTransitionDuration {
-                        transition,
-                        duration,
-                    },
-                )]),
-                LibraryAction::RemoveTransition { transition } => {
-                    self.apply_actions(vec![EditorAction::Command(
-                        EditorCommand::RemoveTransition { transition },
-                    )])
-                }
+                LibraryAction::AddTransition { kind } => self.add_transition_to_selection(kind),
             }
         }
     }
@@ -1337,18 +1290,6 @@ impl EditorApp {
             .exports
             .follow_event(&event, &mut self.media, self.media_clock)
         {
-            return;
-        }
-        // Caption completion creates synthetic text only after the executor confirmed TaskFinished.
-        if let Some(completion) =
-            self.captions
-                .follow_event(&event, &mut self.media, self.media_clock)
-        {
-            match completion {
-                AutoCaptionCompletion::InsertSyntheticCaption { at } => {
-                    self.create_auto_caption_mock_at(at);
-                }
-            }
             return;
         }
         // Готовый кадр проходит app-owned gate библиотеки или preview по request identifier.
@@ -1523,8 +1464,8 @@ impl EditorApp {
                     self.follow_change(part);
                 }
             }
-            // Разрез выделяет правую часть: следующая команда остаётся предсказуемой.
-            DocumentChange::ClipSplit { right, .. } => self.state.select_clip(*right),
+            // Разрез выделяет правые части: следующая команда остаётся предсказуемой.
+            DocumentChange::ClipsSplit { rights } => self.state.set_selection(rights, false),
             // Новый клип сразу выделяется: он доступен инспектору без лишнего клика.
             DocumentChange::ClipInserted { clip, .. } => self.state.select_clip(*clip),
             // Paste возвращает весь набор новых IDs: выбор не остаётся на исходных клипах.

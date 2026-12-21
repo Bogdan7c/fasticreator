@@ -5,12 +5,10 @@
 //! ни активный инструмент, ни сам `Project`.
 
 use crate::editor::EditorAction;
-#[cfg(test)]
 use crate::editor::EditorCommand;
 use crate::model::ids::ClipId;
 use crate::model::project::{ClipOpError, EditPlan, EditStep, LinkedEdit, Project};
 use crate::model::time::Time;
-use crate::ui::timeline::gesture::{actions_for_steps, group_command_for_steps};
 
 /// Результат расчёта разреза: либо одна атомарная команда, либо точная причина отказа.
 #[derive(Debug, Clone, PartialEq)]
@@ -23,57 +21,40 @@ pub(crate) struct SplitOutcome {
     pub blocked: bool,
 }
 
-/// Планирует разрез одного клипа или всей его linked-группы в точке playhead.
-///
-/// При включённой связи все участники должны пройти расчёт до выдачи команды. Поэтому ни
-/// shortcut, ни меню не могут разрезать только половину пары, когда второй клип заблокирован.
+/// Режет клип, а при включённой связи — вместе с его парой.
 pub(crate) fn split_clip(document: &Project, clip: ClipId, at: Time, linked: bool) -> SplitOutcome {
-    let edit = LinkedEdit::Split { clip, at };
+    let mut clips = vec![clip];
     if linked && document.has_link(clip) {
-        return linked_edit(document, edit);
-    }
-    SplitOutcome {
-        actions: actions_for_steps(&[own_step(edit)]),
-        refusal: None,
-        blocked: false,
-    }
-}
-
-// Собираем одну групповой команду с участниками связи.
-fn linked_edit(document: &Project, edit: LinkedEdit) -> SplitOutcome {
-    let own = own_step(edit);
-    match document.plan_partner_edits(edit) {
-        EditPlan::Steps(partner_steps) => {
-            let mut steps = Vec::with_capacity(partner_steps.len() + 1);
-            steps.push(own);
-            steps.extend(partner_steps);
-            SplitOutcome {
-                actions: vec![EditorAction::Command(group_command_for_steps(&steps))],
-                refusal: None,
-                blocked: false,
+        match document.plan_partner_edits(LinkedEdit::Split { clip, at }) {
+            EditPlan::Steps(partners) => {
+                clips.extend(partners.iter().filter_map(|step| match step {
+                    EditStep::Split { clip, .. } => Some(*clip),
+                    _ => None,
+                }))
+            }
+            EditPlan::Blocked { .. } => {
+                return SplitOutcome {
+                    actions: Vec::new(),
+                    refusal: None,
+                    blocked: true,
+                };
+            }
+            EditPlan::Refused(error) => {
+                return SplitOutcome {
+                    actions: Vec::new(),
+                    refusal: Some(error),
+                    blocked: false,
+                };
             }
         }
-        EditPlan::Blocked { .. } => SplitOutcome {
-            actions: Vec::new(),
-            refusal: None,
-            blocked: true,
-        },
-        EditPlan::Refused(error) => SplitOutcome {
-            actions: Vec::new(),
-            refusal: Some(error),
-            blocked: false,
-        },
     }
-}
-
-// Разрез — единственный публичный сценарий этого модуля, но шаг всё равно типизирован:
-// `group_command_for_steps` сохраняет одну запись истории и для одного, и для двух клипов.
-fn own_step(edit: LinkedEdit) -> EditStep {
-    match edit {
-        LinkedEdit::Split { clip, at } => EditStep::Split { clip, at },
-        LinkedEdit::Trim { .. } | LinkedEdit::Delete { .. } => {
-            unreachable!("planner разреза получает только LinkedEdit::Split")
-        }
+    SplitOutcome {
+        actions: vec![EditorAction::Command(EditorCommand::SplitClips {
+            clips,
+            at,
+        })],
+        refusal: None,
+        blocked: false,
     }
 }
 
@@ -120,11 +101,13 @@ mod tests {
 
         let outcome = split_clip(&project, video_clip, seconds(2.0), true);
 
-        assert_eq!(outcome.actions.len(), 1);
-        assert!(matches!(
-            outcome.actions.as_slice(),
-            [EditorAction::Command(EditorCommand::Group { .. })]
-        ));
+        assert_eq!(
+            outcome.actions,
+            [EditorAction::Command(EditorCommand::SplitClips {
+                clips: vec![video_clip, audio_clip],
+                at: seconds(2.0),
+            })]
+        );
         assert_eq!(outcome.refusal, None);
         assert!(!outcome.blocked);
     }

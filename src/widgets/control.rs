@@ -420,21 +420,6 @@ impl ControlStyle {
         }
     }
 
-    /// Строка списка: выбранная залита карточкой, под курсором мягко подсвечена.
-    pub fn row(theme: &AppTheme) -> Self {
-        Self {
-            fill_rest: Color32::TRANSPARENT,
-            fill_hovered: theme.window_bg,
-            fill_pressed: theme.surface_selected,
-            fill_selected: theme.card_bg,
-            fill_disabled: Color32::TRANSPARENT,
-            text_rest: theme.text_primary,
-            text_hovered: theme.text_primary,
-            text_selected: theme.accent_teal,
-            text_disabled: theme.text_disabled,
-        }
-    }
-
     /// Тумблер: включённый залит акцентом, выключенный серой дорожкой.
     pub fn switch(theme: &AppTheme) -> Self {
         Self {

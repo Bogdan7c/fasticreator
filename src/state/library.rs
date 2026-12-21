@@ -10,17 +10,13 @@
 //! «третий прямоугольник» после смены фильтра указывал бы на другой файл.
 
 // Импортируем типы библиотеки: вкладки, запрос показа и адрес карточки.
-use crate::library::{
-    CardFilter, CardKey, CardSort, CardView, LibraryQuery, LibrarySection, LibraryTab,
-};
+use crate::library::{CardFilter, CardKey, CardSort, CardView, LibraryQuery, LibraryTab};
 
 // Состояние библиотеки как единая область ответственности.
 #[derive(Debug, Clone)]
 pub struct LibraryState {
     // Выбранная вкладка верхней полосы библиотеки.
     pub tab: LibraryTab,
-    // Выбранный подраздел левой колонки библиотеки.
-    pub section: LibrarySection,
     // Запрос показа: поиск, фильтр по типу, порядок и вид списка.
     pub query: LibraryQuery,
     // Выбранная карточка: адрес устойчив к смене фильтра и сортировки.
@@ -41,8 +37,6 @@ impl Default for LibraryState {
         Self {
             // Библиотека открывается вкладкой медиа.
             tab: LibraryTab::Media,
-            // Левая колонка открывается локальными файлами.
-            section: LibrarySection::Local,
             // Запрос показа ничего не ищет и не фильтрует.
             query: LibraryQuery::default(),
             // Карточка изначально не выбрана.
@@ -64,12 +58,6 @@ impl LibraryState {
         self.tab = tab;
         // Снимаем выделение: карточки другой вкладки — другой набор.
         self.selected = None;
-    }
-
-    // Выбрать подраздел левой колонки.
-    pub fn select_section(&mut self, section: LibrarySection) {
-        // Подраздел не меняет набор карточек, поэтому выделение остаётся.
-        self.section = section;
     }
 
     // Выбрать карточку по её адресу.
@@ -178,17 +166,14 @@ mod tests {
         assert!(!state.is_card_selected(CardKey::Source(MediaId::from_value(8))));
     }
 
-    // Проверяем, что смена вкладки снимает выделение, а смена подраздела — нет.
+    // Проверяем, что смена вкладки снимает выделение, .
     #[test]
-    fn tab_change_clears_the_card_and_section_does_not() {
+    fn tab_change_clears_the_card() {
         // Состояние библиотеки с выбранной карточкой.
         let mut state = LibraryState::default();
         // Выбираем карточку источника.
         let key = CardKey::Source(MediaId::from_value(3));
         state.select_card(key);
-        // Смена подраздела оставляет выделение: набор карточек тот же.
-        state.select_section(LibrarySection::Library);
-        assert!(state.is_card_selected(key));
         // Смена вкладки снимает выделение: карточки другой вкладки — другой набор.
         state.select_tab(LibraryTab::Audio);
         assert!(!state.is_card_selected(key));

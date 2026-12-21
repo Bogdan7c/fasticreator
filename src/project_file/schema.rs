@@ -5,6 +5,7 @@
 
 // Импортируем вывод и разбор: схему читает и пишет serde.
 use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, path::PathBuf};
 
 // Имя формата в файле: по нему мы отличаем наш файл от чужого.
 pub const FORMAT_NAME: &str = "fasticut-project";
@@ -286,7 +287,9 @@ pub enum TextKindFile {
 #[serde(rename_all = "snake_case")]
 pub enum SubtitleOriginFile {
     Manual,
-    AutoCaptionMock,
+    // Прежнее имя осталось в файлах старых версий.
+    #[serde(alias = "auto_caption_mock")]
+    Automatic,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -312,7 +315,7 @@ pub enum TextAlignmentFile {
     Right,
 }
 
-/// Один typed effect instance; у модели нет универсального map параметров.
+/// Один назначенный клипу эффект.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EffectFile {
     pub id: u64,
@@ -323,6 +326,16 @@ pub struct EffectFile {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EffectKindFile {
+    /// Эффект каталога: значения ручек по их ключам.
+    BuiltIn {
+        effect: String,
+        #[serde(default)]
+        values: BTreeMap<String, i32>,
+    },
+    Lut {
+        file: PathBuf,
+    },
+    // Три вида из версий без видеодвижка: читаются как настоящие эффекты, больше не пишутся.
     TestTint {
         strength_percent: u8,
     },
@@ -349,6 +362,10 @@ pub struct TransitionFile {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TransitionKindFile {
+    BuiltIn {
+        transition: String,
+    },
+    // Вид из версий без видеодвижка: читается как растворение, больше не пишется.
     TestCrossfade,
     Unknown {
         provider_id: String,

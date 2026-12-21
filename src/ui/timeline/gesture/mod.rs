@@ -569,10 +569,8 @@ pub fn command_for_step(
             at,
         },
         // Клип разрезается в указанный момент.
-        EditStep::Split { clip, at } => EditorCommand::SplitClip {
-            // Клип, который режут.
-            clip,
-            // Точка разреза на таймлайне.
+        EditStep::Split { clip, at } => EditorCommand::SplitClips {
+            clips: vec![clip],
             at,
         },
         // Клип удаляется с дорожки.

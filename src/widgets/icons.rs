@@ -14,13 +14,11 @@ pub fn for_tab(tab: LibraryTab) -> IconKind {
         LibraryTab::Audio => IconKind::Audio,
         // Текст рисуем буквой.
         LibraryTab::Text => IconKind::Text,
-        // Наклейки рисуем улыбкой.
-        LibraryTab::Graphics => IconKind::Stickers,
         // Эффекты рисуем искрой.
         LibraryTab::Effects => IconKind::Effects,
         LibraryTab::Transitions => IconKind::Transitions,
         LibraryTab::Subtitles => IconKind::Captions,
-        LibraryTab::Filters => IconKind::Filters,
+        LibraryTab::Color => IconKind::Filters,
         // Настройку рисуем ползунками.
     }
 }

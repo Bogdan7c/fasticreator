@@ -145,7 +145,7 @@ fn state_gallery(mode: Evidence) {
     );
     ui.state_mut().state.library.select_tab(LibraryTab::Text);
     settle(&mut ui);
-    ui.get_by_label("Manual title").click();
+    ui.get_by_label("Title").click();
     ui.remove_cursor();
     settle(&mut ui);
     assert!(
@@ -168,7 +168,7 @@ fn state_gallery(mode: Evidence) {
     let video = selected_video(&mut ui);
     ui.state_mut().state.library.select_tab(LibraryTab::Effects);
     settle(&mut ui);
-    ui.get_by_label("Test tint").click();
+    ui.get_by_label("Vignette").click();
     ui.remove_cursor();
     settle(&mut ui);
     assert!(
@@ -190,8 +190,8 @@ fn state_gallery(mode: Evidence) {
     let video = selected_video(&mut ui);
     ui.state_mut()
         .controller
-        .apply(crate::editor::EditorCommand::SplitClip {
-            clip: video,
+        .apply(crate::editor::EditorCommand::SplitClips {
+            clips: vec![video],
             at: crate::model::time::Time::from_ticks(crate::model::time::TICKS_PER_SECOND),
         })
         .unwrap();
@@ -211,7 +211,7 @@ fn state_gallery(mode: Evidence) {
         .library
         .select_tab(LibraryTab::Transitions);
     settle(&mut ui);
-    ui.get_by_label("Test crossfade").click();
+    ui.get_by_label("Circle").click();
     ui.remove_cursor();
     settle(&mut ui);
     assert_eq!(ui.state().document().transitions().len(), 1);
@@ -255,6 +255,10 @@ impl super::picker::FilePicker for ImportPicker {
     fn pick_project_to_save(&self, _: &str) -> Option<PathBuf> {
         None
     }
+    fn pick_lut_file(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
     fn pick_media_files(&self) -> Vec<PathBuf> {
         vec![PathBuf::from("visual-import.mp4")]
     }
@@ -309,7 +313,7 @@ fn empty_primary_import_reaches_document_and_rendered_thumbnail() {
 }
 
 #[test]
-fn reference_tab_labels_select_their_own_typed_provider() {
+fn every_tab_shows_its_whole_catalogue() {
     for tab in crate::library::LibraryTab::ALL {
         let mut ui = harness(
             FixtureId::Demo,
@@ -319,11 +323,11 @@ fn reference_tab_labels_select_their_own_typed_provider() {
         ui.get_by_label(tab.label()).click();
         settle(&mut ui);
         assert_eq!(ui.state().state.library.tab, tab);
-        let provider = crate::library::catalog(tab).unwrap().provider_label;
-        assert!(
-            super::tests::text_center(&ui.output().shapes, provider).is_some(),
-            "selected tab must paint its own provider"
-        );
+        for group in crate::library::catalog(tab) {
+            for entry in group.entries {
+                ui.get_by_label(entry.label());
+            }
+        }
     }
 }
 

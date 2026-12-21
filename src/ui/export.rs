@@ -9,7 +9,6 @@ use egui::{
     TextEdit, Ui,
 };
 
-use crate::app::auto_caption::{AutoCaptionJobId, AutoCaptionPhase, AutoCaptionQueue};
 use crate::config::AppConfig;
 use crate::export::{
     ExportAudio, ExportCapabilities, ExportContainer, ExportJobId, ExportPhase, ExportQuality,
@@ -76,10 +75,6 @@ pub enum ExportUiAction {
     RetryExport(ExportJobId),
     /// Попросить executor отменить export.
     CancelExport(ExportJobId),
-    /// Повторить synthetic caption с уже captured playhead.
-    RetryAutoCaption(AutoCaptionJobId),
-    /// Попросить executor отменить synthetic caption.
-    CancelAutoCaption(AutoCaptionJobId),
     /// Общий task list передал отмену уже существующему import flow.
     CancelImport(ImportId),
     /// Общий task list передал повтор уже существующему import flow.
@@ -96,7 +91,6 @@ pub(crate) struct ExportUiView<'a> {
     project: &'a Project,
     capabilities: &'a ExportCapabilities,
     exports: &'a ExportQueue,
-    captions: &'a AutoCaptionQueue,
     imports: &'a ImportQueue,
 }
 
@@ -106,14 +100,12 @@ impl<'a> ExportUiView<'a> {
         project: &'a Project,
         capabilities: &'a ExportCapabilities,
         exports: &'a ExportQueue,
-        captions: &'a AutoCaptionQueue,
         imports: &'a ImportQueue,
     ) -> Self {
         Self {
             project,
             capabilities,
             exports,
-            captions,
             imports,
         }
     }
@@ -185,11 +177,10 @@ pub(crate) fn show(
             dialog.colored_label(config.theme.text_primary, "Background tasks");
             dialog.colored_label(
                 config.theme.text_secondary,
-                "Import analysis, auto captions and export share this task surface.",
+                "Import analysis and export run here.",
             );
             dialog.add_space(6.0);
             show_import_tasks(dialog, config, view.imports, &mut actions);
-            show_caption_tasks(dialog, config, view.captions, &mut actions);
             show_export_tasks(dialog, config, view.exports, &mut actions);
         });
     // Escape и click по backdrop закрывают верхний modal, не оставляя ввод под ним активным.
@@ -398,48 +389,6 @@ fn show_export_tasks(
     }
 }
 
-/// Auto-caption использует тот же task-row, phase и progress semantics, что import/export.
-fn show_caption_tasks(
-    ui: &mut Ui,
-    config: &AppConfig,
-    captions: &AutoCaptionQueue,
-    actions: &mut Vec<ExportUiAction>,
-) {
-    for job in captions.jobs() {
-        let detail = format!(
-            "#{} · captured at {} · revision {}",
-            job.id().value(),
-            format_seconds(job.snapshot().at()),
-            job.snapshot().revision().value(),
-        );
-        let progress = job
-            .progress()
-            .map(|(done, total)| (done as f32 / total.max(1) as f32).clamp(0.0, 1.0));
-        task_row(
-            ui,
-            config,
-            "Auto captions (synthetic mock)",
-            &detail,
-            auto_caption_phase(job.phase()),
-            progress,
-            |row| {
-                if matches!(job.phase(), AutoCaptionPhase::Running)
-                    && secondary_button(row, "Cancel", config).clicked()
-                {
-                    actions.push(ExportUiAction::CancelAutoCaption(job.id()));
-                }
-                if matches!(
-                    job.phase(),
-                    AutoCaptionPhase::Failed(_) | AutoCaptionPhase::Cancelled
-                ) && secondary_button(row, "Retry", config).clicked()
-                {
-                    actions.push(ExportUiAction::RetryAutoCaption(job.id()));
-                }
-            },
-        );
-    }
-}
-
 /// Единое представление всех длительных задач: title, detail, phase, один progress format и actions.
 fn task_row(
     ui: &mut Ui,
@@ -491,17 +440,6 @@ fn export_phase(phase: ExportPhase) -> &'static str {
         ExportPhase::Succeeded => "Completed (simulation; no file created)",
         ExportPhase::Failed(_) => "Failed",
         ExportPhase::Cancelled => "Cancelled by executor",
-    }
-}
-
-fn auto_caption_phase(phase: AutoCaptionPhase) -> &'static str {
-    match phase {
-        AutoCaptionPhase::Queued => "Queued",
-        AutoCaptionPhase::Running => "Running",
-        AutoCaptionPhase::Cancelling => "Cancelling — waiting for executor",
-        AutoCaptionPhase::Succeeded => "Completed (synthetic text inserted)",
-        AutoCaptionPhase::Failed(_) => "Failed",
-        AutoCaptionPhase::Cancelled => "Cancelled by executor",
     }
 }
 

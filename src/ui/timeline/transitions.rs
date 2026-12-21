@@ -1,0 +1,189 @@
+//! Переходы на дорожке: полоска поверх склейки, которую можно выделить, растянуть и удалить.
+
+use super::clips::{CLIP_VERTICAL_INSET_PX, ClipsContext};
+use super::gesture;
+use crate::editor::{EditorAction, EditorCommand};
+use crate::model::creative::Transition;
+use crate::model::project::{Project, Track};
+use crate::model::time::Time;
+use crate::state::UiState;
+use crate::widgets::menu::{menu_frame, menu_row};
+use egui::{
+    Color32, CursorIcon, Painter, PointerButton, Pos2, Rangef, Rect, Sense, Shape, Stroke,
+    StrokeKind, Ui, WidgetInfo, WidgetType,
+};
+
+/// Уже этого полоску не видно и не поймать мышью.
+const MIN_WIDTH: f32 = 10.0;
+/// Полоска занимает нижнюю часть клипа, чтобы имя осталось видно.
+const HEIGHT_SHARE: f32 = 0.55;
+/// Зона у края, за которую тянут длительность.
+const EDGE: f32 = 5.0;
+const FILL: Color32 = Color32::from_rgba_premultiplied(60, 60, 66, 225);
+
+/// Отметка в памяти egui: этот жест начат с края полоски.
+#[derive(Debug, Clone, Copy, Default)]
+struct EdgeGrab;
+
+/// Рисует переходы дорожки и принимает их правку. Вызывается после клипов: полоска лежит сверху.
+pub(super) fn show(
+    ui: &mut Ui,
+    ctx: ClipsContext<'_>,
+    state: &mut UiState,
+    track: &Track,
+    row: Rect,
+    actions: &mut Vec<EditorAction>,
+) {
+    let area = ctx.frame.clips_at(row);
+    if !area.is_positive() {
+        return;
+    }
+    for transition in ctx.document.transitions() {
+        let Some(outgoing) = track.clip(transition.outgoing()) else {
+            continue;
+        };
+        let cut = outgoing.end();
+        let Some(rect) = bar_rect(ctx, transition, cut, row) else {
+            continue;
+        };
+        show_bar(
+            ui,
+            ctx,
+            state,
+            (transition, cut),
+            rect.intersect(area),
+            rect,
+            actions,
+        );
+    }
+}
+
+fn bar_rect(ctx: ClipsContext<'_>, transition: &Transition, cut: Time, row: Rect) -> Option<Rect> {
+    let half = transition.duration().ticks() / 2;
+    let at = |ticks: i64| ctx.frame.screen_x(ctx.view, Time::from_ticks(ticks));
+    let (left, right) = (at(cut.ticks() - half), at(cut.ticks() + half));
+    let center = (left + right) / 2.0;
+    let width = (right - left).max(MIN_WIDTH);
+    let bottom = row.max.y - CLIP_VERTICAL_INSET_PX;
+    let height = (row.height() - 2.0 * CLIP_VERTICAL_INSET_PX) * HEIGHT_SHARE;
+    let rect = Rect::from_x_y_ranges(
+        Rangef::new(center - width / 2.0, center + width / 2.0),
+        Rangef::new(bottom - height, bottom),
+    );
+    rect.intersects(ctx.frame.clips_at(row)).then_some(rect)
+}
+
+fn show_bar(
+    ui: &mut Ui,
+    ctx: ClipsContext<'_>,
+    state: &mut UiState,
+    (transition, cut): (&Transition, Time),
+    visible: Rect,
+    rect: Rect,
+    actions: &mut Vec<EditorAction>,
+) {
+    let response = ui.interact(
+        visible,
+        egui::Id::new(("timeline_transition", transition.id())),
+        Sense::click_and_drag(),
+    );
+    let selected = state.is_clip_selected(transition.outgoing())
+        && state.is_clip_selected(transition.incoming());
+    paint_bar(
+        &ui.painter_at(visible),
+        rect,
+        if selected || response.hovered() {
+            ctx.config.theme.accent
+        } else {
+            ctx.config.theme.text_secondary
+        },
+    );
+    let near_edge = |at: Pos2| (at.x - rect.left()).min(rect.right() - at.x) < EDGE;
+    // Длину меняет только край: нажатие в середину полоски не должно её схлопывать.
+    // Полоска меняется под указателем, поэтому захват решается один раз, в начале жеста.
+    if response.drag_started()
+        && ui
+            .input(|input| input.pointer.press_origin())
+            .is_some_and(near_edge)
+    {
+        ui.data_mut(|memory| memory.insert_temp(response.id, EdgeGrab));
+        actions.push(EditorAction::BeginGesture);
+    }
+    let grabbed = ui
+        .data(|memory| memory.get_temp::<EdgeGrab>(response.id))
+        .is_some();
+    if grabbed || response.hover_pos().is_some_and(near_edge) {
+        ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+    }
+    if response.clicked() || response.clicked_by(PointerButton::Secondary) {
+        // Инспектор показывает переход у клипа, которому тот принадлежит.
+        gesture::select_with_links(state, ctx.document, transition.outgoing(), ctx.modes.linked);
+    }
+    if grabbed
+        && response.dragged()
+        && let Some(pointer) = response.interact_pointer_pos()
+    {
+        let at = ctx.frame.time_at_screen_x(ctx.view, pointer.x);
+        actions.push(EditorAction::Command(
+            EditorCommand::SetTransitionDuration {
+                transition: transition.id(),
+                duration: dragged_duration(ctx.document, transition, cut, at),
+            },
+        ));
+    }
+    if grabbed && response.drag_stopped() {
+        ui.data_mut(|memory| memory.remove_temp::<EdgeGrab>(response.id));
+        actions.push(EditorAction::CommitGesture);
+    }
+    let label = transition.kind().label();
+    response.widget_info(|| {
+        WidgetInfo::labeled(WidgetType::Button, true, format!("Transition: {label}"))
+    });
+    response.context_menu(|menu| {
+        menu_frame(ctx.config).show(menu, |menu| {
+            if menu_row(menu, "Remove transition", ctx.config).clicked() {
+                actions.push(EditorAction::Command(EditorCommand::RemoveTransition {
+                    transition: transition.id(),
+                }));
+                menu.close();
+            }
+        });
+    });
+    response.on_hover_text(format!(
+        "{label}, {:.2} s. Drag to change the length.",
+        transition.duration().as_secs_f64()
+    ));
+}
+
+/// Переход растёт в обе стороны от склейки: указатель показывает его половину. Длительность
+/// кратна кадру, не короче двух кадров и не длиннее любого из двух клипов.
+fn dragged_duration(document: &Project, transition: &Transition, cut: Time, at: Time) -> Time {
+    let frame = document.settings().frame_rate().frame_duration().ticks();
+    let longest = [transition.outgoing(), transition.incoming()]
+        .into_iter()
+        .filter_map(|clip| document.clip(clip))
+        .map(|clip| clip.duration().ticks())
+        .min()
+        .unwrap_or(frame);
+    let frames = (at.ticks() - cut.ticks()).abs() / frame;
+    Time::from_ticks((frames.max(1) * 2 * frame).min(longest))
+}
+
+/// Полоска с «бабочкой»: общепринятый знак перехода в монтажных программах.
+fn paint_bar(painter: &Painter, rect: Rect, color: Color32) {
+    painter.rect_filled(rect, 3.0, FILL);
+    let (center, half_height) = (rect.center(), rect.height() * 0.28);
+    let half_width = (rect.width() * 0.4).min(half_height * 1.6);
+    for side in [-half_width, half_width] {
+        painter.add(Shape::convex_polygon(
+            vec![
+                center,
+                center + egui::vec2(side, -half_height),
+                center + egui::vec2(side, half_height),
+            ],
+            color,
+            Stroke::NONE,
+        ));
+    }
+    painter.rect_stroke(rect, 3.0, Stroke::new(1.0, color), StrokeKind::Inside);
+}

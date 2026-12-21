@@ -5,6 +5,7 @@
 //! а документ приложения остаётся прежним: частично разобранный файл документом не становится.
 
 // Импортируем работу с файлами: чтение байтов и время последней записи.
+use std::collections::BTreeMap;
 use std::fs;
 // Импортируем путь: причины отказа называют файл.
 use std::path::Path;
@@ -21,6 +22,7 @@ use crate::model::keyframe::{ClipKeyframes, Keyframe, KeyframeInterpolation, Key
 // Импортируем причину отказа модели.
 use crate::model::error::ModelError;
 // Импортируем виды идентификаторов: значение из файла заворачивается в тип вида.
+use crate::model::effects::{BuiltInEffect, BuiltInTransition, EffectSettings};
 use crate::model::ids::{ClipId, EffectId, LinkGroupId, MarkerId, MediaId, TrackId, TransitionId};
 // Импортируем маркер и его реестр в документе.
 use crate::model::media::MediaSource;
@@ -352,9 +354,7 @@ fn text_presentation_of(file: TextPresentationFile) -> TextPresentation {
         TextKindFile::Subtitle { origin } => TextKind::Subtitle {
             origin: match origin {
                 super::schema::SubtitleOriginFile::Manual => SubtitleOrigin::Manual,
-                super::schema::SubtitleOriginFile::AutoCaptionMock => {
-                    SubtitleOrigin::AutoCaptionMock
-                }
+                super::schema::SubtitleOriginFile::Automatic => SubtitleOrigin::Automatic,
             },
         },
     };
@@ -375,17 +375,39 @@ fn text_presentation_of(file: TextPresentationFile) -> TextPresentation {
     TextPresentation::new(kind, style)
 }
 
+/// Под этим именем хранится эффект нашей более новой версии, которого эта ещё не знает.
+const BUILT_IN_PROVIDER: &str = "fasticut";
+
+fn built_in_effect(key: &str, values: &BTreeMap<String, i32>) -> EffectKind {
+    BuiltInEffect::from_key(key).map_or_else(
+        || EffectKind::Unknown {
+            provider_id: BUILT_IN_PROVIDER.to_owned(),
+            kind_id: key.to_owned(),
+        },
+        |effect| EffectKind::BuiltIn(EffectSettings::restored(effect, values)),
+    )
+}
+
+/// Эффект старого файла, у которого хранилась только сила.
+fn with_strength(effect: BuiltInEffect, percent: u8) -> EffectKind {
+    EffectKind::BuiltIn(EffectSettings::new(effect).with_value("strength", percent.into()))
+}
+
 fn effect_of(file: &EffectFile) -> Result<EffectInstance, LoadError> {
     Ok(EffectInstance::restored(
         EffectId::from_value(file.id),
         match &file.kind {
-            EffectKindFile::TestTint { strength_percent } => EffectKind::TestTint {
-                strength_percent: *strength_percent,
-            },
-            EffectKindFile::TestMonochrome => EffectKind::TestMonochrome,
-            EffectKindFile::TestVignette { strength_percent } => EffectKind::TestVignette {
-                strength_percent: *strength_percent,
-            },
+            EffectKindFile::BuiltIn { effect, values } => built_in_effect(effect, values),
+            EffectKindFile::Lut { file } => EffectKind::Lut { file: file.clone() },
+            EffectKindFile::TestTint { strength_percent } => {
+                with_strength(BuiltInEffect::Tint, *strength_percent)
+            }
+            EffectKindFile::TestMonochrome => {
+                EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::Monochrome))
+            }
+            EffectKindFile::TestVignette { strength_percent } => {
+                with_strength(BuiltInEffect::Vignette, *strength_percent)
+            }
             EffectKindFile::Unknown {
                 provider_id,
                 kind_id,
@@ -405,7 +427,17 @@ fn transition_of(file: &TransitionFile) -> Result<TransitionRestore, LoadError> 
         incoming: ClipId::from_value(file.incoming),
         duration: Time::from_ticks(file.duration_ticks),
         kind: match &file.kind {
-            TransitionKindFile::TestCrossfade => TransitionKind::TestCrossfade,
+            TransitionKindFile::TestCrossfade => {
+                TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve)
+            }
+            TransitionKindFile::BuiltIn { transition } => BuiltInTransition::from_key(transition)
+                .map_or_else(
+                    || TransitionKind::Unknown {
+                        provider_id: BUILT_IN_PROVIDER.to_owned(),
+                        kind_id: transition.clone(),
+                    },
+                    TransitionKind::BuiltIn,
+                ),
             TransitionKindFile::Unknown {
                 provider_id,
                 kind_id,

@@ -32,6 +32,10 @@ impl FilePicker for AcceptancePicker {
     fn pick_project_to_save(&self, _suggested_name: &str) -> Option<PathBuf> {
         Some(self.project.clone())
     }
+    fn pick_lut_file(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
     fn pick_media_files(&self) -> Vec<PathBuf> {
         vec![self.source.clone()]
     }

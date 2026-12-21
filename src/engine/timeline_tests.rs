@@ -182,7 +182,9 @@ fn transition_is_centred_on_the_cut_and_overlaps_the_sound() {
                 first,
                 second,
                 seconds(0.5),
-                DocumentTransition::TestCrossfade,
+                DocumentTransition::BuiltIn(
+                    crate::model::effects::BuiltInTransition::CrossDissolve,
+                ),
             )
             .unwrap();
     }
@@ -210,7 +212,7 @@ fn sound_without_spare_material_does_not_read_before_the_file() {
             first,
             second,
             seconds(0.5),
-            DocumentTransition::TestCrossfade,
+            DocumentTransition::BuiltIn(crate::model::effects::BuiltInTransition::CrossDissolve),
         )
         .unwrap();
     let timeline = montage.build();

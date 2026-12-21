@@ -21,6 +21,8 @@ pub trait FilePicker {
     // Список, а не один файл: в оригинале материал ввозят пачкой. Пустой список означает,
     // что пользователь закрыл диалог, а не выбрал пустой набор.
     fn pick_media_files(&self) -> Vec<PathBuf>;
+    // Спрашиваем файл таблицы цвета. `None` — диалог закрыт.
+    fn pick_lut_file(&self) -> Option<PathBuf>;
 }
 
 // Расширения материала, которые предлагает диалог импорта.
@@ -29,9 +31,10 @@ pub trait FilePicker {
 // разбор, поэтому список расширений ничего не решает и лежит рядом с диалогом.
 const MEDIA_FILTER_NAME: &str = "Media files";
 // Расширения, которые диалог показывает по умолчанию.
-const MEDIA_EXTENSIONS: [&str; 13] = [
+const MEDIA_EXTENSIONS: [&str; 20] = [
     "mp4", "mov", "mkv", "webm", "avi", "m4v", // видео
     "wav", "mp3", "m4a", "aac", "flac", "ogg", "opus", // звук
+    "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", // картинки
 ];
 
 // Системный диалог рабочего стола: на Linux он работает через xdg-desktop-portal.
@@ -72,6 +75,12 @@ impl FilePicker for SystemFilePicker {
             .pick_files()
             // Закрытый диалог не приносит файлов.
             .unwrap_or_default()
+    }
+
+    fn pick_lut_file(&self) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .add_filter("Color lookup table", &["cube"])
+            .pick_file()
     }
 }
 

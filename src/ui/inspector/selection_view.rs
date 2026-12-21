@@ -7,6 +7,7 @@
 use crate::editor::EditorCommand;
 use crate::model::clip_style::ClipStyle;
 use crate::model::creative::TextStyle;
+use crate::model::effects::EffectTarget;
 use crate::model::ids::ClipId;
 use crate::model::media::MediaKind;
 use crate::model::project::{Clip, ClipContent, Project, Speed};
@@ -100,6 +101,10 @@ impl<'project> InspectorSelection<'project> {
                 track_locked,
             });
         }
+        Self::from_items(items)
+    }
+
+    fn from_items(items: Vec<SelectionItem<'project>>) -> Self {
         let capabilities = SelectionCapabilities {
             visual: all_items(&items, is_visual),
             video: all_items(&items, is_video),
@@ -112,14 +117,21 @@ impl<'project> InspectorSelection<'project> {
         }
     }
 
+    /// Только картинка или только звук выделения: видео и его звук лежат на таймлайне
+    /// связанной парой, а правятся на разных вкладках инспектора.
+    pub(crate) fn part(&self, target: EffectTarget) -> Self {
+        Self::from_items(
+            self.items
+                .iter()
+                .filter(|item| item.clip.accepts_effects_on(target))
+                .copied()
+                .collect(),
+        )
+    }
+
     /// Есть ли хотя бы один существующий выбранный клип.
     pub(crate) fn is_empty(&self) -> bool {
         self.items.is_empty()
-    }
-
-    /// Выделено ли несколько объектов.
-    pub(crate) fn is_multiple(&self) -> bool {
-        self.items.len() > 1
     }
 
     /// Число объектов, к которым применится команда.

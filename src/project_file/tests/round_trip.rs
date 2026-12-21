@@ -18,6 +18,7 @@ use crate::model::ids::{ClipId, LinkGroupId, MarkerId, MediaId, TrackId};
 // Импортируем вид материала, потоки и описание источника: тест потока собирает документ.
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 // Импортируем документ: по нему сверяются связи клипов.
+use crate::model::effects::{BuiltInEffect, EffectSettings};
 use crate::model::project::{ClipContent, ClipSpec, MediaPlace, Project, Speed, TrackKind};
 // Импортируем настройки и source geometry: round-trip обязан сохранить разные размеры.
 use crate::model::settings::{FrameSize, ProjectSettings};
@@ -32,6 +33,10 @@ use crate::project_file::write::encode;
 use crate::test_support::{fixture_project, project_with_asset_path};
 
 // Проверяем, что каждый набор данных возвращается из файла без изменений.
+fn tint(percent: i32) -> EffectKind {
+    EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::Tint).with_value("strength", percent))
+}
+
 #[test]
 // Тест кругового рейса всех наборов.
 fn every_fixture_survives_round_trip() {
@@ -176,9 +181,7 @@ fn subtitle_and_test_effect_add_edit_save_open_and_undo() {
     controller
         .apply(EditorCommand::AddClipEffect {
             clip: subtitle,
-            kind: EffectKind::TestTint {
-                strength_percent: 35,
-            },
+            kind: tint(35),
         })
         .expect("test effect is added through the controller");
     let effect = controller
@@ -192,9 +195,7 @@ fn subtitle_and_test_effect_add_edit_save_open_and_undo() {
         .apply(EditorCommand::SetClipEffectKind {
             clip: subtitle,
             effect,
-            kind: EffectKind::TestTint {
-                strength_percent: 70,
-            },
+            kind: tint(70),
         })
         .expect("typed effect parameter edits through the controller");
 
@@ -216,9 +217,7 @@ fn subtitle_and_test_effect_add_edit_save_open_and_undo() {
     assert_eq!(opened_clip.text_presentation().unwrap().style(), text_style);
     assert_eq!(
         opened_clip.effects().instance(effect).unwrap().kind(),
-        &EffectKind::TestTint {
-            strength_percent: 70
-        }
+        &tint(70)
     );
 
     // Open заменяет документ controller и корректно начинает отдельную history файла.
@@ -236,9 +235,7 @@ fn subtitle_and_test_effect_add_edit_save_open_and_undo() {
         .apply(EditorCommand::SetClipEffectKind {
             clip: subtitle,
             effect,
-            kind: EffectKind::TestTint {
-                strength_percent: 80,
-            },
+            kind: tint(80),
         })
         .expect("opened project remains editable through the controller");
     controller
@@ -253,9 +250,7 @@ fn subtitle_and_test_effect_add_edit_save_open_and_undo() {
             .instance(effect)
             .unwrap()
             .kind(),
-        &EffectKind::TestTint {
-            strength_percent: 70
-        }
+        &tint(70)
     );
 }
 
@@ -576,4 +571,67 @@ fn legacy_file_without_clip_streams_reads_the_source_kind() {
     // Поток выведен из вида источника: документ совпал целиком.
     assert_eq!(restored, project);
     assert_eq!(restored.tracks()[0].clips()[0].stream(), MediaKind::Audio);
+}
+
+/// Проекты версий без видеодвижка хранят «пробные» эффекты: они открываются как настоящие.
+#[test]
+fn trial_effects_and_transition_of_old_files_become_real_ones() {
+    use crate::model::creative::TransitionKind;
+    use crate::model::effects::BuiltInTransition;
+    let seconds = |value| Time::try_from_secs_f64(value).unwrap();
+    let mut project = Project::new(ProjectSettings::default());
+    let track = project.add_track(TrackKind::Text, "T1");
+    let [first, second] = [0.0, 3.0].map(|start| {
+        let range = TimeRange::new(seconds(start), seconds(start + 3.0)).unwrap();
+        project
+            .add_clip(track, ClipSpec::subtitle("Subtitle", "Text", range))
+            .unwrap()
+    });
+    for _ in 0..3 {
+        project.add_clip_effect(first, tint(10)).unwrap();
+    }
+    project
+        .add_transition(
+            first,
+            second,
+            seconds(1.0),
+            TransitionKind::BuiltIn(BuiltInTransition::CircleOpen),
+        )
+        .unwrap();
+    let mut file: serde_json::Value = serde_json::from_slice(&encode(&project).unwrap()).unwrap();
+    let old_kinds = [
+        serde_json::json!({"kind": "test_tint", "strength_percent": 35}),
+        serde_json::json!({"kind": "test_monochrome"}),
+        serde_json::json!({"kind": "test_vignette", "strength_percent": 60}),
+    ];
+    let effects = file["project"]["tracks"][0]["clips"][0]["effects"]
+        .as_array_mut()
+        .unwrap();
+    for (effect, old_kind) in effects.iter_mut().zip(old_kinds) {
+        effect["kind"] = old_kind;
+    }
+    file["project"]["transitions"][0]["kind"] = serde_json::json!({"kind": "test_crossfade"});
+
+    let opened = decode(&serde_json::to_vec(&file).unwrap()).unwrap();
+    let kinds: Vec<_> = opened
+        .clip(first)
+        .unwrap()
+        .effects()
+        .instances()
+        .iter()
+        .map(|effect| effect.kind().clone())
+        .collect();
+    let vignette = EffectSettings::new(BuiltInEffect::Vignette).with_value("strength", 60);
+    assert_eq!(
+        kinds,
+        [
+            tint(35),
+            EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::Monochrome)),
+            EffectKind::BuiltIn(vignette),
+        ]
+    );
+    assert_eq!(
+        opened.transitions()[0].kind(),
+        &TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve)
+    );
 }

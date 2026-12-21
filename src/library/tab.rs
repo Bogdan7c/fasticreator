@@ -16,16 +16,14 @@ pub enum LibraryTab {
     Audio,
     // Ручной текст.
     Text,
-    // Стикеры и графика без чужих закрытых ресурсов.
-    Graphics,
     // Видеоэффекты-пресеты.
     Effects,
     // Переходы между клипами.
     Transitions,
-    // Ручные и synthetic auto subtitles.
+    // Субтитры.
     Subtitles,
     // Цветовые фильтры.
-    Filters,
+    Color,
 }
 
 // Реализация списка всех вкладок для верхней полосы.
@@ -33,20 +31,18 @@ impl LibraryTab {
     // Все вкладки в порядке слева направо: массив, а не вектор.
     //
     // Так список не выделяет память каждый кадр: полоса вкладок обходит его по ссылке.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 7] = [
         // Видео и картинки.
         Self::Media,
         // Музыка и звуки.
         Self::Audio,
         // Ручной текст.
         Self::Text,
-        // Порядок видимых вкладок соответствует подтверждённой Desktop-компоновке.
-        Self::Graphics,
         Self::Effects,
         Self::Transitions,
         Self::Subtitles,
         // Фильтры.
-        Self::Filters,
+        Self::Color,
     ];
 
     // Подпись вкладки для кнопки верхней полосы.
@@ -59,8 +55,6 @@ impl LibraryTab {
             Self::Audio => "Audio",
             // Подпись для текста.
             Self::Text => "Text",
-            // Подпись для наклеек.
-            Self::Graphics => "Stickers",
             // Подпись для эффектов.
             Self::Effects => "Effects",
             // Подпись для переходов.
@@ -68,7 +62,7 @@ impl LibraryTab {
             // Подпись для подписей.
             Self::Subtitles => "Captions",
             // Подпись для фильтров.
-            Self::Filters => "Filters",
+            Self::Color => "Color",
         }
     }
 
@@ -95,49 +89,6 @@ impl LibraryTab {
             Self::Audio => matches!(kind, MediaKind::Audio),
             // Остальные вкладки ждут своего содержимого.
             _ => false,
-        }
-    }
-}
-
-// Подраздел левой колонки библиотеки: откуда берём материал.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LibrarySection {
-    // Файлы пользователя на диске.
-    Local,
-    // Кнопка ввоза новых файлов.
-    Import,
-    // Материалы, созданные помощником.
-    Spaces,
-    // Общая полка заготовок.
-    Library,
-}
-
-// Реализация списка подразделов для левой колонки.
-impl LibrarySection {
-    // Все подразделы сверху вниз: массив по той же причине, что и у вкладок.
-    pub const ALL: [Self; 4] = [
-        // Локальные файлы.
-        Self::Local,
-        // Ввоз файлов.
-        Self::Import,
-        // Созданные помощником.
-        Self::Spaces,
-        // Общая полка.
-        Self::Library,
-    ];
-
-    // Подпись подраздела.
-    pub fn label(&self) -> &'static str {
-        // Выбираем строку по варианту.
-        match self {
-            // Подпись локальных.
-            Self::Local => "Local",
-            // Подпись ввоза файлов.
-            Self::Import => "Import",
-            // Подпись пространств.
-            Self::Spaces => "Spaces",
-            // Подпись полки.
-            Self::Library => "Library",
         }
     }
 }

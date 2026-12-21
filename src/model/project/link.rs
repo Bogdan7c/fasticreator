@@ -18,6 +18,7 @@
 // Импортируем клип, дорожку, документ и типы плана правки.
 use super::{Clip, ClipEdge, ClipId, ClipOpError, EditPlan, EditStep, Placement, Project, Track};
 // Импортируем точное время: общий сдвиг пары считается в тиках.
+use crate::model::effects::EffectTarget;
 use crate::model::time::Time;
 
 // Правка одного клипа, у которой есть последствия для его связанных партнёров.
@@ -68,6 +69,24 @@ impl Project {
             // Отдаём устойчивые идентификаторы участников.
             .map(Clip::id)
             .collect()
+    }
+
+    /// Клип, о котором говорит выделение: единственный выделенный либо картинка из пары
+    /// «видео и его звук». Несколько независимых клипов одного ответа не дают.
+    pub fn sole_subject(&self, selected: &[ClipId]) -> Option<&Clip> {
+        if let [only] = selected {
+            return self.clip(*only);
+        }
+        let mut pictures = selected
+            .iter()
+            .filter_map(|id| self.clip(*id))
+            .filter(|clip| clip.accepts_effects_on(EffectTarget::Picture));
+        let picture = pictures.next()?;
+        let partners = self.linked_partners(picture.id());
+        let is_pair = selected
+            .iter()
+            .all(|id| *id == picture.id() || partners.contains(id));
+        (pictures.next().is_none() && is_pair).then_some(picture)
     }
 
     // Проверяем, связан ли клип с другим клипом.

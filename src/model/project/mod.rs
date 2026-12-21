@@ -50,6 +50,8 @@ mod placement;
 mod link;
 // Подмодуль магнита главной дорожки: сдвиг следующих клипов вместе с правкой.
 mod ripple;
+// Разрез нескольких клипов в одной точке.
+mod split;
 // Подмодуль сборки документа из внешнего описания: сюда приходит файл проекта.
 pub mod restore;
 // Подмодуль тестов документа: собирается только для cargo test.
@@ -338,16 +340,6 @@ impl ClipSpec {
             text,
             timeline,
             TextPresentation::subtitle(crate::model::creative::SubtitleOrigin::Manual),
-        )
-    }
-
-    // Описываем синтетический результат auto-caption контракта. Он не заявляет ML-обработку.
-    pub fn auto_caption_mock(name: &str, text: &str, timeline: TimeRange) -> Self {
-        Self::text_with_presentation(
-            name,
-            text,
-            timeline,
-            TextPresentation::subtitle(crate::model::creative::SubtitleOrigin::AutoCaptionMock),
         )
     }
 

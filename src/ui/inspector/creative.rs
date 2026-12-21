@@ -1,66 +1,120 @@
-//! Контекстные controls сохранённого text style и effect stack.
+//! Инспектор титров, эффектов и переходов.
 //!
-//! Секция отделена от transform inspector: text style и stack instances имеют собственную
-//! модель и не должны превратить `sections.rs` в ещё один центральный owner. Все controls
-//! формируют `EditorCommand`; synthetic preview означает UI-маркировку, не compositor.
+//! Ручки эффектов рисуются по каталогу [`crate::model::effects`]: отдельной вёрстки под
+//! каждый эффект нет.
 
-use egui::Ui;
-
+use super::rows::{DragLifecycle, NumberRowSpec, label_column, number_row, section_header};
+use super::selection_view::{InspectorSelection, PropertyValue};
 use crate::config::AppConfig;
 use crate::editor::EditorCommand;
-use crate::model::creative::{EffectKind, EffectPlacement, EffectRenderSupport, TextStyle};
-use crate::widgets::chrome::{cyan_button_with, toggle_switch_with};
+use crate::model::creative::{
+    EffectInstance, EffectKind, EffectPlacement, TextAlignment, TextColor, TextStyle, Transition,
+    TransitionKind,
+};
+use crate::model::effects::BuiltInTransition;
+use crate::model::ids::ClipId;
+use crate::model::project::Project;
+use crate::model::time::Time;
+use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_with};
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
+use crate::widgets::menu::menu_marked_row;
+use egui::{Color32, Popup, Ui, Vec2};
 
-use super::selection_view::InspectorSelection;
+const FONT_SIZE: std::ops::RangeInclusive<f32> = 8.0..=400.0;
+/// Самый длинный переход, который предлагает ползунок.
+const MAX_TRANSITION_SECONDS: f64 = 5.0;
+const ICON_BUTTON: f32 = 20.0;
 
-/// Рисуем минимальный text style для одного text clip. Multi-selection не подменяется первым style.
-pub(crate) fn show_text_style(
+/// Размер, цвет и выравнивание текста; правка действует на все выделенные титры.
+pub(super) fn show_text_style(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
     availability: Availability,
+    drag: &mut DragLifecycle,
     commands: &mut Vec<EditorCommand>,
 ) {
-    let Some(clip) = selection.single_clip() else {
-        ui.colored_label(
-            config.theme.text_secondary,
-            "Text style: select one text clip to edit.",
-        );
-        return;
+    let value = selection.text_style_value();
+    // При разных стилях ползунок честно показывает «Mixed», а правка задаёт общий стиль.
+    let style = value.single().copied().unwrap_or_default();
+    let mut next = style;
+    let size = match value.single() {
+        Some(style) => PropertyValue::Single(f32::from(style.font_size_points())),
+        None => PropertyValue::Mixed,
     };
-    let Some(presentation) = clip.text_presentation() else {
-        return;
+    let row = NumberRowSpec {
+        label: "Font size",
+        id_salt: "font-size",
+        range: FONT_SIZE,
+        suffix: "",
+        decimals: 0,
+        step: 1.0,
     };
-    let Some(style) = selection.text_style_value().single().copied() else {
-        return;
-    };
-    ui.colored_label(
-        config.theme.text_secondary,
-        format!(
-            "Text style · {} pt · {:?} · {:?}",
-            style.font_size_points(),
-            presentation.kind(),
-            style.alignment()
-        ),
-    );
+    if let Some(size) = number_row(ui, config, row, size, availability, drag).value {
+        next = TextStyle::new(size as u16, next.color(), next.alignment());
+    }
     ui.horizontal(|row| {
-        if cyan_button_with(row, IconKind::Text, "Smaller", availability, config).clicked() {
-            push_text_style(selection, style_with_font_delta(style, -2), commands);
-        }
-        if cyan_button_with(row, IconKind::Text, "Larger", availability, config).clicked() {
-            push_text_style(selection, style_with_font_delta(style, 2), commands);
+        label_column(row, "Text color", config);
+        if let Some(color) = color_button(row, style.color(), availability, drag) {
+            next = TextStyle::new(next.font_size_points(), color, next.alignment());
         }
     });
+    ui.horizontal(|row| {
+        label_column(row, "Alignment", config);
+        for (alignment, label) in [
+            (TextAlignment::Left, "Left"),
+            (TextAlignment::Center, "Center"),
+            (TextAlignment::Right, "Right"),
+        ] {
+            let button = egui::Button::selectable(style.alignment() == alignment, label);
+            if row.add_enabled(availability.is_enabled(), button).clicked() {
+                next = TextStyle::new(next.font_size_points(), next.color(), alignment);
+            }
+        }
+    });
+    if next != style
+        && let Some(command) = selection.set_text_style(next)
+    {
+        commands.push(command);
+    }
 }
 
-/// Рисуем ordered stack c enable, typed parameter edit, remove и reorder.
-pub(crate) fn show_effect_stack(
+/// Кнопка с палитрой. Всё, что меняется одним движением мыши, станет одной записью истории.
+fn color_button(
+    ui: &mut Ui,
+    color: TextColor,
+    availability: Availability,
+    drag: &mut DragLifecycle,
+) -> Option<TextColor> {
+    let editing_id = ui.make_persistent_id("text-color-editing");
+    let mut picked =
+        Color32::from_rgba_unmultiplied(color.red(), color.green(), color.blue(), color.alpha());
+    let before = picked;
+    ui.add_enabled_ui(availability.is_enabled(), |ui| {
+        ui.color_edit_button_srgba(&mut picked)
+            .on_hover_text("Text color");
+    });
+    let changed = picked != before;
+    let editing = ui.data(|data| data.get_temp::<bool>(editing_id)) == Some(true);
+    if changed && !editing {
+        drag.started = true;
+        ui.data_mut(|data| data.insert_temp(editing_id, true));
+    } else if editing && !ui.input(|input| input.pointer.any_down()) {
+        drag.finished = true;
+        ui.data_mut(|data| data.remove_temp::<bool>(editing_id));
+    }
+    let [red, green, blue, alpha] = picked.to_srgba_unmultiplied();
+    changed.then(|| TextColor::rgba(red, green, blue, alpha))
+}
+
+/// Эффекты одного клипа в порядке применения.
+pub(super) fn show_effect_stack(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
     availability: Availability,
+    drag: &mut DragLifecycle,
     commands: &mut Vec<EditorCommand>,
 ) {
     let Some(clip) = selection.single_clip() else {
@@ -70,120 +124,246 @@ pub(crate) fn show_effect_stack(
     if instances.is_empty() {
         return;
     }
-    ui.add_space(8.0);
-    ui.colored_label(config.theme.text_primary, "Effects & filters");
-    ui.colored_label(
-        config.theme.text_secondary,
-        "Saved stack · synthetic preview only · no renderer applies these settings.",
-    );
+    let _ = section_header(ui, config, "Effects", None, availability);
     for (index, instance) in instances.iter().enumerate() {
-        ui.horizontal(|row| {
-            let label = instance.kind().label();
-            if toggle_switch_with(
-                row,
-                Selection::of(instance.enabled()),
-                label,
-                availability,
-                config,
-            )
-            .clicked()
-            {
-                commands.push(EditorCommand::SetClipEffectEnabled {
-                    clip: clip.id(),
-                    effect: instance.id(),
-                    enabled: !instance.enabled(),
-                });
-            }
-            row.colored_label(config.theme.text_primary, label);
-            row.colored_label(
-                config.theme.text_secondary,
-                format!("{:?}", instance.kind().category()),
-            );
-            let support = match instance.kind().render_support() {
-                EffectRenderSupport::SyntheticPreview => "Synthetic preview",
-                EffectRenderSupport::Unavailable => "Renderer unavailable",
+        ui.push_id(("effect", instance.id().value()), |ui| {
+            let neighbours = Neighbours {
+                earlier: index
+                    .checked_sub(1)
+                    .map(|before| EffectPlacement::Before(instances[before].id())),
+                later: (index + 1 < instances.len()).then(|| {
+                    instances
+                        .get(index + 2)
+                        .map_or(EffectPlacement::Last, |next| {
+                            EffectPlacement::Before(next.id())
+                        })
+                }),
             };
-            row.colored_label(config.theme.text_secondary, support);
+            effect_header(
+                ui,
+                config,
+                clip.id(),
+                instance,
+                &neighbours,
+                availability,
+                commands,
+            );
+            effect_parameters(
+                ui,
+                config,
+                clip.id(),
+                instance,
+                availability,
+                drag,
+                commands,
+            );
         });
-        ui.horizontal(|row| {
-            if let Some(kind) = adjusted_kind(instance.kind(), -5)
-                && cyan_button_with(row, IconKind::StepBack, "Less", availability, config).clicked()
-            {
-                commands.push(EditorCommand::SetClipEffectKind {
-                    clip: clip.id(),
-                    effect: instance.id(),
-                    kind,
-                });
-            }
-            if let Some(kind) = adjusted_kind(instance.kind(), 5)
-                && cyan_button_with(row, IconKind::StepForward, "More", availability, config)
-                    .clicked()
-            {
-                commands.push(EditorCommand::SetClipEffectKind {
-                    clip: clip.id(),
-                    effect: instance.id(),
-                    kind,
-                });
-            }
-            if index > 0
-                && cyan_button_with(row, IconKind::StepBack, "Earlier", availability, config)
-                    .clicked()
+        ui.add_space(6.0);
+    }
+}
+
+/// Куда эффект можно передвинуть; `None` — он уже с краю.
+struct Neighbours {
+    earlier: Option<EffectPlacement>,
+    later: Option<EffectPlacement>,
+}
+
+fn effect_header(
+    ui: &mut Ui,
+    config: &AppConfig,
+    clip: ClipId,
+    instance: &EffectInstance,
+    neighbours: &Neighbours,
+    availability: Availability,
+    commands: &mut Vec<EditorCommand>,
+) {
+    let effect = instance.id();
+    let label = instance.kind().label();
+    ui.horizontal(|row| {
+        let state = Selection::of(instance.enabled());
+        if toggle_switch_with(row, state, &label, availability, config).clicked() {
+            commands.push(EditorCommand::SetClipEffectEnabled {
+                clip,
+                effect,
+                enabled: !instance.enabled(),
+            });
+        }
+        row.colored_label(config.theme.text_primary, &*label);
+        for (placement, icon, hint) in [
+            (neighbours.earlier, IconKind::StepBack, "Apply earlier"),
+            (neighbours.later, IconKind::StepForward, "Apply later"),
+        ] {
+            if let Some(placement) = placement
+                && small_button(row, icon, hint, availability, config)
             {
                 commands.push(EditorCommand::MoveClipEffect {
-                    clip: clip.id(),
-                    effect: instance.id(),
-                    placement: EffectPlacement::Before(instances[index - 1].id()),
-                });
-            }
-            if index + 1 < instances.len()
-                && cyan_button_with(row, IconKind::StepForward, "Later", availability, config)
-                    .clicked()
-            {
-                let placement = instances
-                    .get(index + 2)
-                    .map(|next| EffectPlacement::Before(next.id()))
-                    .unwrap_or(EffectPlacement::Last);
-                commands.push(EditorCommand::MoveClipEffect {
-                    clip: clip.id(),
-                    effect: instance.id(),
+                    clip,
+                    effect,
                     placement,
                 });
             }
-            if cyan_button_with(row, IconKind::Trash, "Remove", availability, config).clicked() {
-                commands.push(EditorCommand::RemoveClipEffect {
-                    clip: clip.id(),
-                    effect: instance.id(),
-                });
-            }
+        }
+        if small_button(row, IconKind::Trash, "Remove effect", availability, config) {
+            commands.push(EditorCommand::RemoveClipEffect { clip, effect });
+        }
+    });
+    if matches!(instance.kind(), EffectKind::Unknown { .. }) {
+        ui.colored_label(
+            config.theme.text_secondary,
+            "Made in a newer version: kept in the project, but not shown.",
+        );
+    }
+}
+
+fn effect_parameters(
+    ui: &mut Ui,
+    config: &AppConfig,
+    clip: ClipId,
+    instance: &EffectInstance,
+    availability: Availability,
+    drag: &mut DragLifecycle,
+    commands: &mut Vec<EditorCommand>,
+) {
+    let EffectKind::BuiltIn(settings) = instance.kind() else {
+        return;
+    };
+    for (parameter, value) in settings.values() {
+        let row = NumberRowSpec {
+            label: parameter.label,
+            id_salt: parameter.key,
+            range: parameter.min as f32..=parameter.max as f32,
+            suffix: parameter.unit.suffix(),
+            decimals: 0,
+            step: 1.0,
+        };
+        let value = PropertyValue::Single(value as f32);
+        if let Some(value) = number_row(ui, config, row, value, availability, drag).value {
+            commands.push(EditorCommand::SetClipEffectKind {
+                clip,
+                effect: instance.id(),
+                kind: EffectKind::BuiltIn(settings.with_value(parameter.key, value as i32)),
+            });
+        }
+    }
+}
+
+/// Переходы на обоих краях выделенного клипа.
+pub(super) fn show_transitions(
+    ui: &mut Ui,
+    config: &AppConfig,
+    selection: &InspectorSelection<'_>,
+    document: &Project,
+    availability: Availability,
+    drag: &mut DragLifecycle,
+    commands: &mut Vec<EditorCommand>,
+) {
+    let Some(clip) = selection.single_clip().map(|clip| clip.id()) else {
+        return;
+    };
+    let edges = [
+        (
+            "Transition in",
+            Transition::incoming as fn(&Transition) -> ClipId,
+        ),
+        ("Transition out", Transition::outgoing),
+    ];
+    for (title, side) in edges {
+        let Some(transition) = document
+            .transitions()
+            .iter()
+            .find(|item| side(item) == clip)
+        else {
+            continue;
+        };
+        let _ = section_header(ui, config, title, None, availability);
+        ui.push_id(("transition", transition.id().value()), |ui| {
+            transition_rows(
+                ui,
+                config,
+                document,
+                transition,
+                availability,
+                drag,
+                commands,
+            );
         });
     }
 }
 
-fn style_with_font_delta(style: TextStyle, delta: i16) -> TextStyle {
-    let current = i32::from(style.font_size_points());
-    let next = (current + i32::from(delta)).clamp(8, 200) as u16;
-    TextStyle::new(next, style.color(), style.alignment())
-}
-
-fn push_text_style(
-    selection: &InspectorSelection<'_>,
-    style: TextStyle,
+fn transition_rows(
+    ui: &mut Ui,
+    config: &AppConfig,
+    document: &Project,
+    transition: &Transition,
+    availability: Availability,
+    drag: &mut DragLifecycle,
     commands: &mut Vec<EditorCommand>,
 ) {
-    if let Some(command) = selection.set_text_style(style) {
-        commands.push(command);
+    let id = transition.id();
+    ui.horizontal(|row| {
+        label_column(row, "Style", config);
+        let button = egui::Button::new(transition.kind().label());
+        let button = row.add_enabled(availability.is_enabled(), button);
+        Popup::menu(&button).show(|menu| {
+            for kind in BuiltInTransition::ALL.map(TransitionKind::BuiltIn) {
+                let current = *transition.kind() == kind;
+                if menu_marked_row(menu, kind.label(), current, config).clicked() {
+                    commands.push(EditorCommand::SetTransitionKind {
+                        transition: id,
+                        kind,
+                    });
+                }
+            }
+        });
+        if small_button(
+            row,
+            IconKind::Trash,
+            "Remove transition",
+            availability,
+            config,
+        ) {
+            commands.push(EditorCommand::RemoveTransition { transition: id });
+        }
+    });
+    // Переход не длиннее ни одного из двух клипов.
+    let longest = [transition.outgoing(), transition.incoming()]
+        .into_iter()
+        .filter_map(|clip| document.clip(clip))
+        .map(|clip| clip.duration().as_secs_f64())
+        .fold(MAX_TRANSITION_SECONDS, f64::min);
+    let frame = document.settings().frame_rate().frame_duration();
+    let row = NumberRowSpec {
+        label: "Duration",
+        id_salt: "transition-duration",
+        range: frame.as_secs_f64() as f32..=longest as f32,
+        suffix: "s",
+        decimals: 2,
+        step: 0.05,
+    };
+    let seconds = PropertyValue::Single(transition.duration().as_secs_f64() as f32);
+    if let Some(seconds) = number_row(ui, config, row, seconds, availability, drag).value
+        && let Ok(duration) = Time::try_from_secs_f64(f64::from(seconds).min(longest))
+    {
+        commands.push(EditorCommand::SetTransitionDuration {
+            transition: id,
+            duration,
+        });
     }
 }
 
-fn adjusted_kind(kind: &EffectKind, delta: i16) -> Option<EffectKind> {
-    let adjust = |value: u8| (i16::from(value) + delta).clamp(0, 100) as u8;
-    match kind {
-        EffectKind::TestTint { strength_percent } => Some(EffectKind::TestTint {
-            strength_percent: adjust(*strength_percent),
-        }),
-        EffectKind::TestVignette { strength_percent } => Some(EffectKind::TestVignette {
-            strength_percent: adjust(*strength_percent),
-        }),
-        EffectKind::TestMonochrome | EffectKind::Unknown { .. } => None,
-    }
+fn small_button(
+    ui: &mut Ui,
+    kind: IconKind,
+    hint: &'static str,
+    availability: Availability,
+    config: &AppConfig,
+) -> bool {
+    let spec = IconButtonSpec {
+        size: Vec2::splat(ICON_BUTTON).x,
+        kind,
+        color: config.theme.text_secondary,
+        selection: Selection::Normal,
+        tooltip: hint,
+    };
+    icon_button_with(ui, spec, availability, config).clicked()
 }

@@ -160,7 +160,7 @@ pub fn change_notice(change: &DocumentChange) -> Option<&'static str> {
         // Удаление клипа меняет состав таймлайна.
         DocumentChange::ClipDeleted { .. } => Some("Clip deleted."),
         // Разрез создаёт новый клип и выделяет его.
-        DocumentChange::ClipSplit { .. } => Some("Clip split at the playhead."),
+        DocumentChange::ClipsSplit { .. } => Some("Clip split at the playhead."),
         // Состояние дорожки видно в заголовке, но подтверждение полезно.
         DocumentChange::TrackStateChanged { .. } => Some("Track setting updated."),
         // Маркеры линейки объявляем словами: они маленькие на экране.

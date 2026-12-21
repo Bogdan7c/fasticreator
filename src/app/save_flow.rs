@@ -225,6 +225,11 @@ impl SaveFlow {
         self.picker.pick_media_files()
     }
 
+    /// Спрашивает файл таблицы цвета; `None` — диалог закрыт.
+    pub fn pick_lut_file(&self) -> Option<std::path::PathBuf> {
+        self.picker.pick_lut_file()
+    }
+
     // Вопрос о несохранённых правках, ожидающий ответа: его показывает окно.
     pub fn question(&self) -> Option<PendingIntent> {
         // Пока вопрос не снят, окно показывает подтверждение.

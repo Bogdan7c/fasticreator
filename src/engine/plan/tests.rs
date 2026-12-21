@@ -172,9 +172,12 @@ fn mixed_plan_reaches_consumer_with_all_values_and_order() {
     let tint = project
         .add_clip_effect(
             first,
-            EffectKind::TestTint {
-                strength_percent: 37,
-            },
+            EffectKind::BuiltIn(
+                crate::model::effects::EffectSettings::new(
+                    crate::model::effects::BuiltInEffect::Tint,
+                )
+                .with_value("strength", 37),
+            ),
         )
         .unwrap();
     let unknown = project
@@ -516,14 +519,19 @@ fn transitions_reach_consumer_in_insertion_order_including_audio_boundaries() {
         })
         .collect();
     let later = project
-        .add_transition(clips[1], clips[2], secs(0.5), TransitionKind::TestCrossfade)
+        .add_transition(
+            clips[1],
+            clips[2],
+            secs(0.5),
+            TransitionKind::BuiltIn(crate::model::effects::BuiltInTransition::CrossDissolve),
+        )
         .unwrap();
     let earlier = project
         .add_transition(
             clips[0],
             clips[1],
             secs(0.25),
-            TransitionKind::TestCrossfade,
+            TransitionKind::BuiltIn(crate::model::effects::BuiltInTransition::CrossDissolve),
         )
         .unwrap();
     let consumer = receive(&project);

@@ -65,6 +65,10 @@ impl FilePicker for MediaPicker {
         None
     }
 
+    fn pick_lut_file(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
     // Отдаём заранее заданный список файлов материала.
     fn pick_media_files(&self) -> Vec<std::path::PathBuf> {
         // Список копируется: подставной диалог можно звать несколько раз.

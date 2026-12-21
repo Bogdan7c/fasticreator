@@ -32,10 +32,7 @@ mod tests;
 
 // Отдаём наружу адрес и состояние карточки: ими пользуются панель и состояние интерфейса.
 pub use card::{CardEntry, CardKey, CardState, collect_cards, resolve_card};
-pub use creative::{
-    CreativeEntry, DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION, ProviderCapabilities,
-    ProviderStatus, catalog,
-};
+pub use creative::{CreativeEntry, DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION, catalog};
 // Отдаём наружу то, что переносят из библиотеки на таймлайн.
 pub use drag::DraggedMedia;
 // Отдаём наружу очередь импорта и её строку.
@@ -43,4 +40,4 @@ pub use import::{ImportId, ImportQueue};
 // Отдаём наружу запрос показа: панель хранит его в состоянии интерфейса.
 pub use query::{CardFilter, CardSort, CardView, LibraryQuery};
 // Отдаём наружу вкладки и подразделы панели.
-pub use tab::{LibrarySection, LibraryTab};
+pub use tab::LibraryTab;

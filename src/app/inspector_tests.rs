@@ -3,6 +3,7 @@
 use egui::{
     Color32, Context, Event, Key, Modifiers, MouseWheelUnit, Pos2, Shape, TouchPhase, Vec2,
 };
+use egui_kittest::{Harness, kittest::Queryable as _};
 
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
@@ -238,13 +239,15 @@ fn reset_position_and_size_preserves_speed_and_clip_volume() {
         }),
     ]);
     app.state.select_clip(clip);
-    let context = Context::default();
+    // У кнопки нет надписи: пользователь видит стрелку, а имя достаётся подсказке.
+    let mut window = Harness::builder()
+        .with_size(HEADLESS_WINDOW)
+        .build_ui_state(|ui, app: &mut EditorApp| app.compose(ui), app);
+    window.step();
+    window.get_by_label("Reset Position & Size").click();
+    window.step();
 
-    let frame = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
-    let reset = text_center(&frame.shapes, "Reset Position & Size")
-        .expect("transform section must expose its local reset");
-    run_headless_click(&context, &mut app, reset);
-
+    let app = window.state();
     let clip = app.document().clip(clip).unwrap();
     assert_eq!(clip.style().scale_x(), 100.0);
     assert_eq!(clip.style().scale_y(), 100.0);

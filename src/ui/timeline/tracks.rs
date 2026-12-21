@@ -26,6 +26,7 @@ use crate::ui::timeline::drop_media;
 use crate::ui::timeline::gesture::{self, EditModes};
 use crate::ui::timeline::rows::{self, TrackRows};
 use crate::ui::timeline::toolbar::report_control_accessibility;
+use crate::ui::timeline::transitions;
 use crate::widgets::control::{Availability, ControlState, Selection};
 use crate::widgets::timeline_icons::{TimelineIconKind, draw_timeline_icon};
 
@@ -270,6 +271,7 @@ fn show_track(
         actions,
         &mut input.marquee_hits,
     );
+    transitions::show(&mut row_ui, ctx, state, track, row, actions);
 }
 
 // Рисуем заголовок дорожки: ряд мини-кнопок и подпись под ним.

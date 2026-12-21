@@ -247,13 +247,17 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                         // Инспектор получает документ и весь набор selection только для чтения.
                         // Он сам строит capability-aware view и возвращает editor actions.
                         // Размер кадра проекта приходит из настроек: панель не держит 1920×1080.
-                        inspector::show(
-                            ui,
-                            &app.state,
-                            &app.config,
-                            app.controller.document(),
-                            settings.frame_size(),
-                        )
+                        egui::Frame::new()
+                            .inner_margin(egui::Margin::symmetric(12, 4))
+                            .show(ui, |ui| {
+                                inspector::show(
+                                    ui,
+                                    &app.state,
+                                    &app.config,
+                                    app.controller.document(),
+                                )
+                            })
+                            .inner
                     })
                     // Действия панели выходят из прокрутки наружу.
                     .inner

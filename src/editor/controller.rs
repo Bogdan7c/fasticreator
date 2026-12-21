@@ -375,10 +375,9 @@ fn apply_one(
             .delete_clip(clip)
             .map(|removed| DocumentChange::ClipDeleted { clip: removed.id() })
             .map_err(CommandError::Clip),
-        // Разрез клипа: левая часть сохраняет идентификатор, правая получает новый.
-        EditorCommand::SplitClip { clip, at } => document
-            .split_clip(clip, at)
-            .map(|right| DocumentChange::ClipSplit { left: clip, right })
+        EditorCommand::SplitClips { clips, at } => document
+            .split_clips(&clips, at)
+            .map(|rights| DocumentChange::ClipsSplit { rights })
             .map_err(CommandError::Clip),
         // Вставка clipboard остаётся одной документной командой: Project выдаёт IDs и делает
         // проверку всех дорожек атомарно, поэтому history никогда не увидит половину вставки.
@@ -511,6 +510,10 @@ fn apply_one(
         } => document
             .add_transition(outgoing, incoming, duration, kind)
             .map(|transition| DocumentChange::TransitionAdded { transition })
+            .map_err(CommandError::Clip),
+        EditorCommand::SetTransitionKind { transition, kind } => document
+            .set_transition_kind(transition, kind)
+            .map(|outcome| edited(outcome, DocumentChange::TransitionChanged { transition }))
             .map_err(CommandError::Clip),
         EditorCommand::SetTransitionDuration {
             transition,

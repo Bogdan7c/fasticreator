@@ -6,10 +6,27 @@
 //! устойчивые IDs и доступный материал.
 
 use crate::model::creative::{EffectKind, EffectPlacement, TextStyle, Transition, TransitionKind};
+use crate::model::effects::EffectTarget;
 use crate::model::ids::{ClipId, EffectId, TransitionId};
+use crate::model::media::MediaKind;
 use crate::model::time::Time;
 
 use super::{Clip, ClipContent, ClipOpError, EditOutcome, Project};
+
+impl Clip {
+    /// Есть ли у клипа то, что меняет эффект: картинка или звук.
+    pub fn accepts_effects_on(&self, target: EffectTarget) -> bool {
+        match target {
+            EffectTarget::Picture => {
+                matches!(self.content(), ClipContent::Text { .. })
+                    || self.stream() == MediaKind::Video
+            }
+            EffectTarget::Sound => {
+                matches!(self.content(), ClipContent::Media(_)) && self.stream() == MediaKind::Audio
+            }
+        }
+    }
+}
 
 impl Project {
     /// Меняем минимальный text style, не трогая text content, timeline или общий transform клипа.
@@ -36,7 +53,7 @@ impl Project {
         clip_id: ClipId,
         kind: EffectKind,
     ) -> Result<EffectId, ClipOpError> {
-        self.ensure_effect_target(clip_id)?;
+        self.ensure_effect_target(clip_id, &kind)?;
         let effect = self.ids.effect();
         self.editable_clip_mut(clip_id)?.effects.add(effect, kind);
         Ok(effect)
@@ -49,7 +66,6 @@ impl Project {
         effect: EffectId,
         enabled: bool,
     ) -> Result<EditOutcome, ClipOpError> {
-        self.ensure_effect_target(clip_id)?;
         let changed = self
             .editable_clip_mut(clip_id)?
             .effects
@@ -69,7 +85,7 @@ impl Project {
         effect: EffectId,
         kind: EffectKind,
     ) -> Result<EditOutcome, ClipOpError> {
-        self.ensure_effect_target(clip_id)?;
+        self.ensure_effect_target(clip_id, &kind)?;
         let changed = self
             .editable_clip_mut(clip_id)?
             .effects
@@ -88,7 +104,6 @@ impl Project {
         clip_id: ClipId,
         effect: EffectId,
     ) -> Result<EditOutcome, ClipOpError> {
-        self.ensure_effect_target(clip_id)?;
         self.editable_clip_mut(clip_id)?
             .effects
             .remove(effect)
@@ -103,7 +118,6 @@ impl Project {
         effect: EffectId,
         placement: EffectPlacement,
     ) -> Result<EditOutcome, ClipOpError> {
-        self.ensure_effect_target(clip_id)?;
         let stack = &mut self.editable_clip_mut(clip_id)?.effects;
         if stack.instance(effect).is_none() {
             return Err(ClipOpError::EffectNotFound { effect });
@@ -262,24 +276,81 @@ impl Project {
         Ok(&mut self.tracks[track_index].clips[clip_index])
     }
 
-    /// Effect provider работает лишь с visual clips; аудио не получает ложный «applied» статус.
-    fn ensure_effect_target(&self, clip_id: ClipId) -> Result<(), ClipOpError> {
-        let (track, clip) = self
+    /// Клип должен уметь то, что меняет эффект: картинку или звук. Неизвестный эффект
+    /// принимается любым клипом: он только хранится.
+    fn ensure_effect_target(&self, clip_id: ClipId, kind: &EffectKind) -> Result<(), ClipOpError> {
+        let clip = self.clip(clip_id).ok_or(ClipOpError::ClipNotFound)?;
+        match kind.target() {
+            Some(target) if !clip.accepts_effects_on(target) => {
+                Err(ClipOpError::EffectUnsupportedForClip)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Клип, который примет эффект, если выделены `selected`: сам выделенный или его пара.
+    /// Так звуковой эффект, назначенный видео, попадает на связанный с ним звук.
+    pub fn effect_receiver(&self, selected: &[ClipId], target: EffectTarget) -> Option<ClipId> {
+        let accepts = |id: &ClipId| {
+            self.clip(*id)
+                .is_some_and(|clip| clip.accepts_effects_on(target))
+        };
+        selected.iter().copied().find(accepts).or_else(|| {
+            selected
+                .iter()
+                .flat_map(|id| self.linked_partners(*id))
+                .find(accepts)
+        })
+    }
+
+    /// Склейка, к которой относится переход при таком выделении. Два соседних клипа называют
+    /// её сами; у одного клипа берётся его склейка, ближайшая к моменту `near`.
+    pub fn transition_cut(
+        &self,
+        selected: &[ClipId],
+        near: Time,
+    ) -> Result<(ClipId, ClipId), ClipOpError> {
+        if let [first, second] = selected
+            && let Ok(boundary) = self.transition_boundary_for(*first, *second)
+        {
+            return Ok(boundary);
+        }
+        self.tracks
+            .iter()
+            .flat_map(|track| track.clips.windows(2))
+            .filter(|pair| pair[0].end() == pair[1].start())
+            .filter(|pair| pair.iter().any(|clip| selected.contains(&clip.id())))
+            .min_by_key(|pair| pair[0].end().ticks().abs_diff(near.ticks()))
+            .map(|pair| (pair[0].id(), pair[1].id()))
+            .ok_or(ClipOpError::TransitionBoundaryInvalid)
+    }
+
+    /// Меняет вид перехода, сохраняя его место и длительность.
+    pub fn set_transition_kind(
+        &mut self,
+        transition_id: TransitionId,
+        kind: TransitionKind,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let index = self
+            .transitions
+            .iter()
+            .position(|item| item.id() == transition_id)
+            .ok_or(ClipOpError::TransitionNotFound {
+                transition: transition_id,
+            })?;
+        let outgoing = self.transitions[index].outgoing();
+        if self
             .tracks
             .iter()
-            .find_map(|track| track.clip(clip_id).map(|clip| (track, clip)))
-            .ok_or(ClipOpError::ClipNotFound)?;
-        if track.locked {
+            .any(|track| track.locked && track.clip(outgoing).is_some())
+        {
             return Err(ClipOpError::TrackLocked);
         }
-        let visual = matches!(clip.content(), ClipContent::Text { .. })
-            || matches!(clip.content(), ClipContent::Media(_))
-                && clip.stream() == crate::model::media::MediaKind::Video;
-        if visual {
-            Ok(())
-        } else {
-            Err(ClipOpError::EffectUnsupportedForClip)
+        if *self.transitions[index].kind() == kind {
+            return Ok(EditOutcome::Unchanged);
         }
+        self.transitions[index].set_kind(kind);
+        Ok(EditOutcome::Changed)
     }
 
     /// Проверяем именно boundary: два клипа рядом, та же unlocked дорожка и честный запас длины.
@@ -334,9 +405,16 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::effects::{BuiltInEffect, BuiltInTransition, EffectSettings};
     use crate::model::project::{ClipSpec, Project, TrackKind};
     use crate::model::settings::ProjectSettings;
     use crate::model::time::TimeRange;
+
+    fn tint(percent: i32) -> EffectKind {
+        EffectKind::BuiltIn(
+            EffectSettings::new(BuiltInEffect::Tint).with_value("strength", percent),
+        )
+    }
 
     fn time(seconds: f64) -> Time {
         Time::try_from_secs_f64(seconds).expect("корректное время теста")
@@ -366,23 +444,12 @@ mod tests {
         let (mut project, clip, _) = project_with_two_text_clips();
         let before = project.clip(clip).expect("клип").timeline();
         let effect = project
-            .add_clip_effect(
-                clip,
-                EffectKind::TestTint {
-                    strength_percent: 20,
-                },
-            )
+            .add_clip_effect(clip, tint(20))
             .expect("effect добавлен");
 
         assert_eq!(
             project
-                .set_clip_effect_kind(
-                    clip,
-                    effect,
-                    EffectKind::TestTint {
-                        strength_percent: 70
-                    }
-                )
+                .set_clip_effect_kind(clip, effect, tint(70))
                 .expect("настройка effect"),
             EditOutcome::Changed
         );
@@ -393,12 +460,7 @@ mod tests {
             .instance(effect)
             .unwrap();
         assert_eq!(instance.id(), effect);
-        assert_eq!(
-            instance.kind(),
-            &EffectKind::TestTint {
-                strength_percent: 70
-            }
-        );
+        assert_eq!(instance.kind(), &tint(70));
         assert_eq!(project.clip(clip).unwrap().timeline(), before);
         assert_eq!(
             project.set_clip_effect_enabled(clip, effect, true).unwrap(),
@@ -421,12 +483,22 @@ mod tests {
         let (mut project, left, right) = project_with_two_text_clips();
         assert_eq!(
             project
-                .add_transition(left, right, time(4.0), TransitionKind::TestCrossfade)
+                .add_transition(
+                    left,
+                    right,
+                    time(4.0),
+                    TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve)
+                )
                 .unwrap_err(),
             ClipOpError::TransitionDurationUnavailable
         );
         let transition = project
-            .add_transition(left, right, time(2.0), TransitionKind::TestCrossfade)
+            .add_transition(
+                left,
+                right,
+                time(2.0),
+                TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve),
+            )
             .expect("переход на границе");
         assert_eq!(project.transitions()[0].id(), transition);
         project.delete_clip(left).expect("удаляем исходящий клип");
@@ -437,7 +509,12 @@ mod tests {
     fn geometry_edit_removes_a_transition_that_stops_being_a_boundary() {
         let (mut project, left, right) = project_with_two_text_clips();
         project
-            .add_transition(left, right, time(1.0), TransitionKind::TestCrossfade)
+            .add_transition(
+                left,
+                right,
+                time(1.0),
+                TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve),
+            )
             .expect("переход на исходной границе");
 
         project
@@ -451,19 +528,32 @@ mod tests {
     }
 
     #[test]
-    fn split_and_move_also_remove_invalid_transition_boundaries() {
+    fn short_split_and_move_remove_invalid_transition_boundaries() {
         let (mut split_project, left, right) = project_with_two_text_clips();
         split_project
-            .add_transition(left, right, time(1.0), TransitionKind::TestCrossfade)
+            .add_transition(
+                left,
+                right,
+                time(1.0),
+                TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve),
+            )
             .expect("переход до разреза");
         split_project
-            .split_clip(left, time(1.0))
+            .split_clip(left, time(2.5))
             .expect("разрез исходящего клипа");
-        assert!(split_project.transitions().is_empty());
+        assert!(
+            split_project.transitions().is_empty(),
+            "оставшиеся полсекунды короче перехода"
+        );
 
         let (mut move_project, left, right) = project_with_two_text_clips();
         move_project
-            .add_transition(left, right, time(1.0), TransitionKind::TestCrossfade)
+            .add_transition(
+                left,
+                right,
+                time(1.0),
+                TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve),
+            )
             .expect("переход до переезда");
         let track = move_project.tracks()[0].id();
         move_project

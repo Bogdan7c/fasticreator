@@ -1,0 +1,169 @@
+//! Общие строки инспектора: заголовок секции и «название, ползунок, число».
+
+use super::selection_view::PropertyValue;
+use crate::config::AppConfig;
+use crate::widgets::chrome::{IconButtonSpec, icon_button_with, track_slider_with};
+use crate::widgets::control::{Availability, Selection};
+use crate::widgets::icons::IconKind;
+use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberValue};
+use egui::{Align, Label, Layout, Response, RichText, Ui, Vec2};
+use std::ops::RangeInclusive;
+
+/// Подписи занимают столбец одной ширины: ползунки соседних строк стоят друг под другом.
+const LABEL_WIDTH: f32 = 86.0;
+const ROW_HEIGHT: f32 = 18.0;
+/// Кнопка сброса секции у правого края её заголовка.
+const RESET_BUTTON: f32 = 18.0;
+/// Ширина дорожки ползунка внутри правой панели.
+pub(super) const SLIDER_WIDTH: f32 = 104.0;
+/// Ширина числового поля свойства.
+pub(super) const FIELD_WIDTH: f32 = 58.0;
+
+/// Подпись строки в общем столбце; длинная обрезается многоточием.
+pub(super) fn label_column(ui: &mut Ui, label: &str, config: &AppConfig) {
+    let text = RichText::new(label).color(config.theme.text_secondary);
+    ui.allocate_ui_with_layout(
+        Vec2::new(LABEL_WIDTH, ROW_HEIGHT),
+        Layout::left_to_right(Align::Center),
+        |column| {
+            column.set_min_width(LABEL_WIDTH);
+            column.add(Label::new(text).truncate());
+        },
+    );
+}
+
+/// События gesture из всех числовых контролов текущего кадра.
+#[derive(Debug, Default)]
+pub(super) struct DragLifecycle {
+    /// Начало drag должно быть отправлено контроллеру раньше живой правки.
+    pub(super) started: bool,
+    /// Конец drag подтверждает одну запись истории после всех правок кадра.
+    pub(super) finished: bool,
+}
+
+impl DragLifecycle {
+    /// Прочитать границы перетаскивания одного контрола.
+    pub(super) fn follow(&mut self, response: &Response) {
+        self.started |= response.drag_started();
+        self.finished |= response.drag_stopped();
+    }
+}
+
+/// Результат числовой строки: только явно подтверждённое или перетянутое значение.
+pub(super) struct NumberRow {
+    /// Значение, которое пользователь действительно попросил установить.
+    pub(super) value: Option<f32>,
+}
+
+/// Описание строки: единицы, границы и точность находятся рядом с использованием свойства.
+pub(super) struct NumberRowSpec {
+    /// Видимая и доступная подпись свойства.
+    pub(super) label: &'static str,
+    /// Постоянная часть egui ID; selection добавляется внешней `push_id` областью.
+    pub(super) id_salt: &'static str,
+    /// Допустимые документные значения.
+    pub(super) range: RangeInclusive<f32>,
+    /// Единица рядом с числом.
+    pub(super) suffix: &'static str,
+    /// Точность отображения и нормализации.
+    pub(super) decimals: u8,
+    /// Шаг drag и стрелок.
+    pub(super) step: f64,
+}
+
+/// Заголовок секции и отдельная, однозначно подписанная кнопка её локального reset.
+pub(super) fn section_header(
+    ui: &mut Ui,
+    config: &AppConfig,
+    title: &str,
+    reset_label: Option<&str>,
+    availability: Availability,
+) -> bool {
+    ui.add_space(10.0);
+    let clicked = ui
+        .horizontal(|row| {
+            row.strong(title);
+            row.with_layout(Layout::right_to_left(Align::Center), |end| {
+                end.add_space(4.0);
+                reset_label.is_some_and(|label| {
+                    let spec = IconButtonSpec {
+                        size: RESET_BUTTON,
+                        kind: IconKind::Reset,
+                        color: config.theme.text_secondary,
+                        selection: Selection::Normal,
+                        tooltip: label,
+                    };
+                    icon_button_with(end, spec, availability, config).clicked()
+                })
+            })
+            .inner
+        })
+        .inner;
+    ui.add_space(2.0);
+    clicked
+}
+
+/// Нарисовать одну строку «название, slider, number field» и вернуть только настоящее изменение.
+pub(super) fn number_row(
+    ui: &mut Ui,
+    config: &AppConfig,
+    row: NumberRowSpec,
+    value: PropertyValue<f32>,
+    availability: Availability,
+    drag: &mut DragLifecycle,
+) -> NumberRow {
+    ui.horizontal(|line| {
+        line.set_width(line.available_width());
+        label_column(line, row.label, config);
+        let number_spec = NumberSpec::new(row.id_salt, row.label)
+            .suffix(row.suffix)
+            .range(f64::from(*row.range.start())..=f64::from(*row.range.end()))
+            .step(row.step)
+            .decimals(row.decimals)
+            .width(FIELD_WIDTH);
+        let original = value.single().copied();
+        let mut current = match value {
+            PropertyValue::Single(mut value) => {
+                let response = track_slider_with(
+                    line,
+                    &mut value,
+                    row.range,
+                    SLIDER_WIDTH,
+                    row.label,
+                    availability,
+                    config,
+                );
+                drag.follow(&response);
+                NumberValue::Single(f64::from(value))
+            }
+            PropertyValue::Mixed => {
+                // У mixed нет честной позиции ручки: оставляем место и показываем явно `Mixed` в поле.
+                line.add_sized(Vec2::new(SLIDER_WIDTH, 18.0), Label::new("Mixed"));
+                NumberValue::Mixed
+            }
+        };
+        let field = NumberField::new(number_spec.clone(), current, config).show(line, availability);
+        drag.follow(&field.response);
+        if let NumberEdit::Changed(value) = field.edit {
+            current = NumberValue::Single(value);
+        }
+        let next = number_value(&current).map(|value| number_spec.normalize_value(value) as f32);
+        // Slider без движения возвращает исходное число. Mixed даёт команду только после
+        // явного NumberEdit, потому что у него нет выдуманной отправной точки.
+        let value = match (original, next, field.edit) {
+            (Some(original), Some(next), _) if original != next => Some(next),
+            (None, Some(next), NumberEdit::Changed(_)) => Some(next),
+            _ => None,
+        };
+        NumberRow { value }
+    })
+    .inner
+}
+
+/// Извлечь число для локального сравнения строки.
+fn number_value(value: &NumberValue) -> Option<f64> {
+    match value {
+        NumberValue::Single(value) => Some(*value),
+        NumberValue::Mixed => None,
+    }
+}

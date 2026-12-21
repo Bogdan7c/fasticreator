@@ -55,7 +55,7 @@ use crate::ui::timeline::clip_body::{ClipBody, ClipVisuals};
 use crate::widgets::menu::{menu_frame, menu_row};
 
 // Отступ плашки клипа от кромок дорожки сверху и снизу.
-const CLIP_VERTICAL_INSET_PX: f32 = 4.0;
+pub(super) const CLIP_VERTICAL_INSET_PX: f32 = 4.0;
 // Величина, на которую тень перемещения смещена от плашки.
 const DRAG_SHADOW_OFFSET_PX: f32 = 3.0;
 // Прозрачность заливки тени перемещения.

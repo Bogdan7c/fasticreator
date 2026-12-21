@@ -1,10 +1,11 @@
 //! Перевод снимка документа в таймлайн движка: единицы, порядок слоёв, эффекты, переходы.
+use super::effects;
 use super::plan::{
     PlaybackPlan, PlaybackTrack,
     track::{PlaybackClip, SelectedStream},
 };
 use crate::model::{
-    creative::{self, EffectKind, TextKind},
+    creative::{self, TextKind},
     ids::{ClipId, MediaId},
     media::MediaKind,
     project::ClipContent,
@@ -164,7 +165,7 @@ fn visual_track(
 
 fn visual_transition(transition: &creative::Transition, cut: MediaTime) -> Option<Transition> {
     let kind = match transition.kind() {
-        creative::TransitionKind::TestCrossfade => TransitionKind::CrossDissolve,
+        creative::TransitionKind::BuiltIn(kind) => effects::transition(*kind),
         // Чужой переход сохраняется в файле, но здесь остаётся обычной склейкой.
         creative::TransitionKind::Unknown { .. } => return None,
     };
@@ -200,7 +201,7 @@ fn visual_clip(clip: &PlaybackClip, files: &SourceFiles) -> Option<VisualClip> {
             .instances()
             .iter()
             .filter(|effect| effect.enabled())
-            .filter_map(|effect| video_effect(effect.kind()))
+            .filter_map(|effect| effects::video_effect(effect.kind()))
             .collect(),
     })
 }
@@ -231,21 +232,6 @@ fn text_content(text: &str, clip: &PlaybackClip) -> VisualContent {
     })
 }
 
-fn video_effect(kind: &EffectKind) -> Option<VideoEffect> {
-    let strength = |percent: u8| f64::from(percent) / 100.0;
-    match kind {
-        EffectKind::TestTint { strength_percent } => Some(VideoEffect::Tint {
-            strength: strength(*strength_percent),
-        }),
-        EffectKind::TestMonochrome => Some(VideoEffect::Monochrome),
-        EffectKind::TestVignette { strength_percent } => Some(VideoEffect::Vignette {
-            strength: strength(*strength_percent),
-        }),
-        // Неизвестный эффект из чужого файла хранится, но рисовать его нечем.
-        EffectKind::Unknown { .. } => None,
-    }
-}
-
 /// Звуковой клип. Переход на звуковой дорожке — это наложение: оба клипа заходят
 /// друг на друга на половину перехода, один затихает, другой нарастает.
 fn audio_clip(
@@ -274,7 +260,13 @@ fn audio_clip(
         range,
         segment,
         style: Arc::new(ClipLook(clip.clone())),
-        effects: Vec::new(),
+        effects: clip
+            .effects()
+            .instances()
+            .iter()
+            .filter(|effect| effect.enabled())
+            .filter_map(|effect| effects::audio_effect(effect.kind()))
+            .collect(),
         fade_in: before.saturating_add(before),
         fade_out: after.saturating_add(after),
     })

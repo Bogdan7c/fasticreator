@@ -1,13 +1,12 @@
-//! Типизированные творческие данные проекта: текст, эффекты и переходы.
+//! Творческие данные проекта: текст, эффекты и переходы клипов.
 //!
-//! Здесь намеренно нет «мешка параметров» или JSON внутри модели. Каждый тестовый provider
-//! описан отдельным вариантом enum, поэтому неизвестная настройка сохраняется безопасно, но
-//! не выглядит применённой рендерером. Реальные ML-задачи и GPU-compositor остаются за этой
-//! границей: документ хранит намерение редактора, а capability provider честно сообщает UI,
-//! может ли он показать лишь синтетический preview или вообще ничего не может выполнить.
+//! Набор встроенных эффектов и переходов описан в [`crate::model::effects`]; здесь — то, что
+//! хранит документ: какой эффект назначен клипу, с какими значениями и в каком порядке.
 
+use crate::model::effects::{BuiltInTransition, EffectSettings, EffectTarget};
 use crate::model::ids::{ClipId, EffectId, IdAllocator, TransitionId};
 use crate::model::time::Time;
+use std::{borrow::Cow, ffi::OsStr, path::PathBuf};
 
 /// Минимальное выравнивание текста внутри его области.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,8 +104,8 @@ impl TextStyle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SubtitleOrigin {
     Manual,
-    /// Результат контракта auto-caption без ML: UI обязан помечать его как synthetic mock.
-    AutoCaptionMock,
+    /// Распознан автоматически.
+    Automatic,
 }
 
 /// Назначение текстового клипа. Manual text и subtitles больше не смешиваются в одном шаблоне.
@@ -155,32 +154,15 @@ impl TextPresentation {
     }
 }
 
-/// Вкладка, к которой относится instance. Порядок всех instances остаётся единым у клипа.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EffectCategory {
-    Effect,
-    Filter,
-}
-
-/// Честный статус рендеринга сохранённого instance.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EffectRenderSupport {
-    /// Панель может показать только синтетический swatch/preview; compositor настройку не применял.
-    SyntheticPreview,
-    /// Настройка сохранена для совместимости, но в этом приложении отсутствует renderer.
-    Unavailable,
-}
-
-/// Небольшой типизированный набор тестовых effects вместо универсальной схемы параметров.
+/// Что именно назначено клипу.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EffectKind {
-    /// Тестовый effect с явно названной силой тонирования от 0 до 100 процентов.
-    TestTint { strength_percent: u8 },
-    /// Тестовый чёрно-белый filter без произвольного набора ключей.
-    TestMonochrome,
-    /// Тестовый filter с явно названной силой виньетки.
-    TestVignette { strength_percent: u8 },
-    /// Неизвестный вид из старого/чужого файла. Он сохраняется и выключается безопасно.
+    BuiltIn(EffectSettings),
+    /// Таблица цвета из файла .cube.
+    Lut {
+        file: PathBuf,
+    },
+    /// Эффект из чужого или более нового файла: хранится, но не рисуется.
     Unknown {
         provider_id: String,
         kind_id: String,
@@ -188,29 +170,23 @@ pub enum EffectKind {
 }
 
 impl EffectKind {
-    pub const fn category(&self) -> EffectCategory {
+    /// На что действует эффект; для неизвестного ответа нет.
+    pub const fn target(&self) -> Option<EffectTarget> {
         match self {
-            Self::TestTint { .. } => EffectCategory::Effect,
-            Self::TestMonochrome | Self::TestVignette { .. } => EffectCategory::Filter,
-            Self::Unknown { .. } => EffectCategory::Effect,
+            Self::BuiltIn(settings) => Some(settings.effect().target()),
+            Self::Lut { .. } => Some(EffectTarget::Picture),
+            Self::Unknown { .. } => None,
         }
     }
 
-    pub const fn render_support(&self) -> EffectRenderSupport {
+    /// Подпись для пользователя: таблицу цвета называем именем её файла.
+    pub fn label(&self) -> Cow<'_, str> {
         match self {
-            Self::TestTint { .. } | Self::TestMonochrome | Self::TestVignette { .. } => {
-                EffectRenderSupport::SyntheticPreview
-            }
-            Self::Unknown { .. } => EffectRenderSupport::Unavailable,
-        }
-    }
-
-    pub fn label(&self) -> &str {
-        match self {
-            Self::TestTint { .. } => "Test tint",
-            Self::TestMonochrome => "Test monochrome",
-            Self::TestVignette { .. } => "Test vignette",
-            Self::Unknown { kind_id, .. } => kind_id,
+            Self::BuiltIn(settings) => settings.effect().label().into(),
+            Self::Lut { file } => file
+                .file_stem()
+                .map_or(Cow::Borrowed("LUT"), OsStr::to_string_lossy),
+            Self::Unknown { kind_id, .. } => kind_id.as_str().into(),
         }
     }
 }
@@ -350,10 +326,11 @@ impl EffectStack {
     }
 }
 
-/// Типизированный тестовый transition. Unknown не притворяется результатом compositor.
+/// Вид перехода.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TransitionKind {
-    TestCrossfade,
+    BuiltIn(BuiltInTransition),
+    /// Переход из чужого или более нового файла: хранится, но показывается как склейка.
     Unknown {
         provider_id: String,
         kind_id: String,
@@ -361,16 +338,9 @@ pub enum TransitionKind {
 }
 
 impl TransitionKind {
-    pub const fn render_support(&self) -> EffectRenderSupport {
-        match self {
-            Self::TestCrossfade => EffectRenderSupport::SyntheticPreview,
-            Self::Unknown { .. } => EffectRenderSupport::Unavailable,
-        }
-    }
-
     pub fn label(&self) -> &str {
         match self {
-            Self::TestCrossfade => "Test crossfade",
+            Self::BuiltIn(transition) => transition.label(),
             Self::Unknown { kind_id, .. } => kind_id,
         }
     }
@@ -423,6 +393,14 @@ impl Transition {
         &self.kind
     }
 
+    pub(crate) fn set_outgoing(&mut self, clip: ClipId) {
+        self.outgoing = clip;
+    }
+
+    pub(crate) fn set_kind(&mut self, kind: TransitionKind) {
+        self.kind = kind;
+    }
+
     pub(crate) fn set_duration(&mut self, duration: Time) {
         self.duration = duration;
     }
@@ -431,7 +409,12 @@ impl Transition {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::effects::BuiltInEffect;
     use crate::model::ids::IdAllocator;
+
+    fn built_in(effect: BuiltInEffect) -> EffectKind {
+        EffectKind::BuiltIn(EffectSettings::new(effect))
+    }
 
     #[test]
     fn moving_an_effect_keeps_its_identity_and_all_other_instances() {
@@ -440,19 +423,9 @@ mod tests {
         let second = ids.effect();
         let third = ids.effect();
         let mut stack = EffectStack::default();
-        stack.add(first, EffectKind::TestMonochrome);
-        stack.add(
-            second,
-            EffectKind::TestTint {
-                strength_percent: 25,
-            },
-        );
-        stack.add(
-            third,
-            EffectKind::TestVignette {
-                strength_percent: 30,
-            },
-        );
+        stack.add(first, built_in(BuiltInEffect::Monochrome));
+        stack.add(second, built_in(BuiltInEffect::Tint));
+        stack.add(third, built_in(BuiltInEffect::Vignette));
 
         assert_eq!(
             stack.move_to(third, EffectPlacement::Before(first)),
@@ -466,15 +439,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![third, first, second]
         );
-        assert_eq!(stack.instance(second).unwrap().kind().label(), "Test tint");
-    }
-
-    #[test]
-    fn unknown_effect_is_explicitly_unavailable_instead_of_claiming_rendering() {
-        let unknown = EffectKind::Unknown {
-            provider_id: "third-party".to_string(),
-            kind_id: "future-glow".to_string(),
-        };
-        assert_eq!(unknown.render_support(), EffectRenderSupport::Unavailable);
+        assert_eq!(stack.instance(second).unwrap().kind().label(), "Tint");
     }
 }
