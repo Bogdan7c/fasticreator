@@ -175,8 +175,6 @@ pub fn show(
             pinned.add_space(GROUP_GAP);
             // Кнопка выгрузки результата.
             let export = export_button(pinned, config);
-            // Кнопка общего доступа.
-            let share = outline_button(pinned, IconKind::Share, "Share", config);
             // Кнопка списка сочетаний клавиш.
             let shortcuts = outline_button(pinned, IconKind::Keyboard, "Shortcuts", config);
             // Меню компоновки: видимость панелей, масштаб интерфейса и возврат компоновки.
@@ -185,10 +183,7 @@ pub fn show(
             // Отдаём выбор меню File, отклики кнопок и выбор меню компоновки.
             (
                 menu,
-                (
-                    vec![close, maximize, minimize, export, share, shortcuts],
-                    layout,
-                ),
+                ([close, maximize, minimize, export, shortcuts], layout),
             )
         },
     );
@@ -198,26 +193,27 @@ pub fn show(
         actions.push(TopBarAction::File(choice));
     }
     // Закрытие окна проходит через приложение: оно спросит про несохранённые правки.
-    if button_responses[0].clicked() {
+    let [close, maximize, minimize, export, shortcuts] = &button_responses;
+    if close.clicked() {
         // Просьба закрыть окно.
         actions.push(TopBarAction::RequestClose);
     }
     // Разворот окна выполняет приложение: панель не знает состояния окна.
-    if button_responses[1].clicked() {
+    if maximize.clicked() {
         // Просьба развернуть или вернуть окно.
         actions.push(TopBarAction::ToggleMaximize);
     }
     // Сворачивание окна выполняет приложение.
-    if button_responses[2].clicked() {
+    if minimize.clicked() {
         // Просьба свернуть окно.
         actions.push(TopBarAction::Minimize);
     }
     // Export открывает только диалог параметров: запуск simulation решает app owner после валидации.
-    if button_responses[3].clicked() {
+    if export.clicked() {
         actions.push(TopBarAction::OpenExport);
     }
     // Справка — самостоятельный modal: шапка не хранит его состояние.
-    if button_responses[5].clicked() {
+    if shortcuts.clicked() {
         actions.push(TopBarAction::OpenShortcuts);
     }
     // Действие меню компоновки исполняет приложение.

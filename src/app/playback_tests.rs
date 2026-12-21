@@ -7,7 +7,7 @@ use crate::{
     engine::playback::EnginePlayback,
     model::{
         media::{MediaKind, MediaSourceSpec, MediaStreams},
-        project::{ClipFades, ClipSpec, LinkPolicy, MediaPlace, Speed},
+        project::{ClipFades, ClipSpec, LinkPolicy, MediaPlace, NewTrackPlace, Speed},
         time::TimeRange,
     },
     state::player::TransportAction as Action,
@@ -246,7 +246,7 @@ fn project_with(path: &std::path::Path, streams: MediaStreams, length: f64) -> P
         Speed::NORMAL,
     );
     project
-        .insert_media(clip, MediaPlace::NewTrack { below: None })
+        .insert_media(clip, MediaPlace::NewTrack(NewTrackPlace::Bottom))
         .unwrap();
     project
 }
@@ -335,7 +335,7 @@ fn write_live_project() {
         "Fasticut",
         TimeRange::new(Time::ZERO, seconds(5.0)).unwrap(),
     );
-    project.insert_clip_on_new_track(title, None).unwrap();
+    project.connect_clip(title).unwrap();
     crate::project_file::save_document(
         &project,
         std::path::Path::new(&target),

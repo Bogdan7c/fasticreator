@@ -48,6 +48,7 @@ mod tile_art;
 mod cards;
 
 // Импортируем намерения наружу: их применяет слой приложения.
+mod source_menu;
 pub use actions::LibraryAction;
 // Импортируем данные карточки: панель собирает ряды по ним.
 use cards::{CardRow, grid_card, grid_row_height, list_row, list_row_height};
@@ -566,7 +567,8 @@ fn library_body(
                             CardView::List => list_row(row, card, config, actions),
                         };
                         // Клик по карточке выбирает её: адрес устойчив к смене фильтра.
-                        if card.clicked() {
+                        source_menu::show(&card, *key, config, actions);
+                        if card.clicked() || card.secondary_clicked() {
                             // Выделение живёт в состоянии библиотеки, а не в документе.
                             state.library.select_card(*key);
                         }

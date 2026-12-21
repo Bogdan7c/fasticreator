@@ -13,10 +13,14 @@ use crate::model::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaPlace {
     Track(TrackId),
-    /// Новая дорожка под названной; `None` — в конец списка.
-    NewTrack {
-        below: Option<TrackId>,
-    },
+    NewTrack(NewTrackPlace),
+}
+
+/// Место новой дорожки в списке: он идёт сверху вниз, верхняя картинка закрывает нижнюю.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewTrackPlace {
+    Above(TrackId),
+    Bottom,
 }
 
 /// Клип и дорожка, на которую он встал.
@@ -50,8 +54,8 @@ impl Project {
                 track,
                 track_is_new: false,
             },
-            MediaPlace::NewTrack { below } => {
-                let (track, clip) = self.insert_clip_on_new_track(spec, below)?;
+            MediaPlace::NewTrack(place) => {
+                let (track, clip) = self.insert_clip_on_new_track(spec, place)?;
                 InsertedClip {
                     clip,
                     track,
@@ -87,7 +91,7 @@ impl Project {
                 track_is_new: false,
             },
             None => {
-                let (track, clip) = self.insert_clip_on_new_track(spec, None)?;
+                let (track, clip) = self.insert_clip_on_new_track(spec, NewTrackPlace::Bottom)?;
                 InsertedClip {
                     clip,
                     track,
@@ -100,16 +104,11 @@ impl Project {
     }
 
     /// Первая звуковая дорожка, где на это время ничего не лежит.
-    fn free_audio_track(&self, range: TimeRange) -> Option<TrackId> {
+    pub(super) fn free_audio_track(&self, range: TimeRange) -> Option<TrackId> {
         self.tracks()
             .iter()
             .filter(|track| track.kind() == TrackKind::Audio && !track.locked())
-            .find(|track| {
-                track.clips().iter().all(|clip| {
-                    let taken = clip.timeline();
-                    taken.end() <= range.start() || range.end() <= taken.start()
-                })
-            })
+            .find(|track| track.is_free_at(range))
             .map(|track| track.id())
     }
 }
@@ -141,7 +140,7 @@ mod tests {
             Speed::NORMAL,
         );
         project
-            .insert_media(spec, MediaPlace::NewTrack { below: None })
+            .insert_media(spec, MediaPlace::NewTrack(NewTrackPlace::Bottom))
             .unwrap()
     }
 

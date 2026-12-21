@@ -54,7 +54,7 @@ mod tests {
     use crate::model::creative::{EffectKind, TransitionKind};
     use crate::model::effects::{BuiltInEffect, BuiltInTransition, EffectSettings};
     use crate::model::media::{MediaSourceSpec, MediaStreams};
-    use crate::model::project::{ClipSpec, MediaPlace, Speed};
+    use crate::model::project::{ClipSpec, MediaPlace, NewTrackPlace, Speed};
     use crate::model::time::TimeRange;
 
     fn seconds(value: f64) -> Time {
@@ -76,7 +76,7 @@ mod tests {
         let range = TimeRange::new(Time::ZERO, seconds(8.0)).unwrap();
         let spec = ClipSpec::media("talk.mp4", media, range, Time::ZERO, Speed::NORMAL);
         let inserted = project
-            .insert_media(spec, MediaPlace::NewTrack { below: None })
+            .insert_media(spec, MediaPlace::NewTrack(NewTrackPlace::Bottom))
             .unwrap();
         let pair = [inserted.main.clip, inserted.sound.unwrap().clip];
         (project, pair)

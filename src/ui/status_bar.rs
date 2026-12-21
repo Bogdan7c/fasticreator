@@ -46,10 +46,6 @@ pub fn show(ui: &mut Ui, state: &UiState, config: &AppConfig, project: &Project)
             |right| {
                 // Рисуем версию макета.
                 right.colored_label(config.theme.text_secondary, "Fasticut 0.1");
-                // Рисуем подсказку про горячие клавиши.
-                right.colored_label(config.theme.text_secondary, "? Shortcuts");
-                // Рисуем состояние превью.
-                right.colored_label(config.theme.text_secondary, "Preview: smooth");
             },
         );
     });

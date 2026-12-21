@@ -15,8 +15,8 @@ use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec};
 // Импортируем типы документа, которые команда несёт: край клипа, описание вставки,
 // скорость, состояние дорожки.
 use crate::model::project::{
-    ClipClipboard, ClipEdge, ClipFades, ClipSpec, GapPolicy, LinkPolicy, MediaPlace, Speed,
-    TrackState,
+    ClipClipboard, ClipEdge, ClipFades, ClipSpec, GapPolicy, LinkPolicy, MediaPlace, SourceEdit,
+    Speed, TrackState,
 };
 // Импортируем настройки проекта: команда заменяет их целиком.
 use crate::model::settings::ProjectSettings;
@@ -27,15 +27,16 @@ use crate::model::time::Time;
 // Команды пригодны для истории правок: они сравнимы, клонируемы и не зависят от состояния UI.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EditorCommand {
-    // Вставить клип на новую дорожку: так карточка библиотеки встаёт на пустое место таймлайна.
-    //
-    // Дорожка и клип — одна правка, поэтому в истории остаётся одна запись, а отмена убирает
-    // и клип, и созданную под него дорожку.
-    InsertClipOnNewTrack {
-        // Описание клипа, который ищет себе дорожку.
+    /// Положить клип поверх монтажа: на свободную верхнюю дорожку либо на новую.
+    ConnectClip {
         spec: ClipSpec,
-        // Дорожка, под которой встанет новая; `None` значит «в конец списка дорожек».
-        below: Option<TrackId>,
+    },
+    /// Поставить материал библиотеки: вставить, перезаписать, добавить в конец, подсоединить.
+    PlaceSource {
+        media: MediaId,
+        edit: SourceEdit,
+        at: Time,
+        links: LinkPolicy,
     },
     /// Поставить материал библиотеки вместе с его звуком: видео со звуком встаёт
     /// связанной парой клипов, остальное — одним клипом. В истории это одна правка.

@@ -1154,6 +1154,7 @@ impl EditorApp {
                     self.resync_library_selection();
                 }
                 // Три текстовых provider entries создают разные document-owned виды текста.
+                LibraryAction::PlaceSource { media, edit } => self.place_source(media, edit),
                 LibraryAction::CreateTitle => self.create_title(),
                 LibraryAction::CreateSubtitle => self.create_subtitle(),
                 LibraryAction::PickLutFile => self.add_lut_to_selection(),

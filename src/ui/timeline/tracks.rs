@@ -308,7 +308,7 @@ fn show_header(
             TrackKind::Text => TimelineIconKind::TextTrack,
             TrackKind::Audio => TimelineIconKind::Volume,
         };
-        let _ = header_button(row, kind_icon, Selection::Normal, track.name(), config);
+        kind_mark(row, kind_icon, track.name(), config);
         // Замок: правки клипов дорожки проверяет владелец документа.
         if header_button(
             row,
@@ -321,13 +321,16 @@ fn show_header(
             request_track_state(actions, track.id(), TrackState::Lock(!track.locked()));
         }
         // Глаз: показывать или скрыть дорожку.
-        if header_button(
-            row,
-            TimelineIconKind::Eye,
-            Selection::of(track.visible()),
-            "Show / hide track",
-            config,
-        ) {
+        // У звука глаза нет: его выключает динамик.
+        if track.kind() != TrackKind::Audio
+            && header_button(
+                row,
+                TimelineIconKind::Eye,
+                Selection::of(track.visible()),
+                "Show / hide track",
+                config,
+            )
+        {
             // Глаз просит обратное текущей видимости.
             request_track_state(
                 actions,
@@ -348,18 +351,11 @@ fn show_header(
             // Динамик просит обратное текущему приглушению.
             request_track_state(actions, track.id(), TrackState::Muted(!track.muted()));
         }
-        // Кнопка дополнительных действий дорожки: пока без исполнителя.
-        let _ = header_button(
-            row,
-            TimelineIconKind::More,
-            Selection::Normal,
-            "More",
-            config,
-        );
     });
-    // Подпись под кнопками есть у видеодорожки: так выглядит эталонный макет.
-    if track.kind() == TrackKind::Video {
-        title.colored_label(config.theme.text_secondary, "Cover");
+    // На узкой строке титров под кнопками места нет.
+    if row.height() >= HEADER_BUTTON_SIZE_PX * 2.0 {
+        let name = egui::RichText::new(track.name()).color(config.theme.text_secondary);
+        title.add(egui::Label::new(name).truncate());
     }
 }
 
@@ -392,6 +388,15 @@ pub fn draw_playhead(ui: &Ui, frame: TimelineFrame, view: TimelineView, playhead
         egui::Color32::WHITE,
         egui::Stroke::NONE,
     ));
+}
+
+/// Знак вида дорожки: не кнопка, поэтому и не отзывается на щелчок.
+fn kind_mark(ui: &mut Ui, kind: TimelineIconKind, track_name: &str, config: &AppConfig) {
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::splat(HEADER_BUTTON_SIZE_PX), Sense::hover());
+    let square = Rect::from_center_size(rect.center(), Vec2::splat(HEADER_ICON_SIZE_PX));
+    draw_timeline_icon(ui.painter(), square, kind, config.theme.text_secondary);
+    response.on_hover_text(track_name);
 }
 
 // Рисуем мини-кнопку заголовка дорожки с иконкой 12 пикселей.

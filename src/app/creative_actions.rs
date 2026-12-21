@@ -31,9 +31,9 @@ impl EditorApp {
     }
 
     fn insert_text(&mut self, spec: ClipSpec) {
-        self.apply_actions(vec![EditorAction::Command(
-            EditorCommand::InsertClipOnNewTrack { spec, below: None },
-        )]);
+        self.apply_actions(vec![EditorAction::Command(EditorCommand::ConnectClip {
+            spec,
+        })]);
     }
 
     /// Назначает эффект выделенному клипу или связанному с ним звуку.

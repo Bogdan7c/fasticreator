@@ -10,6 +10,7 @@
 // Импортируем устойчивые идентификаторы: намерения адресуются значениями.
 use crate::model::creative::{EffectKind, TransitionKind};
 use crate::model::ids::MediaId;
+use crate::model::project::SourceEdit;
 
 // Импортируем строку очереди импорта.
 use crate::library::ImportId;
@@ -17,6 +18,11 @@ use crate::library::ImportId;
 // Намерение панели библиотеки.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LibraryAction {
+    /// Поставить материал в монтаж.
+    PlaceSource {
+        media: MediaId,
+        edit: SourceEdit,
+    },
     // Открыть диалог выбора файлов и поставить выбранные файлы в очередь импорта.
     ImportFiles,
     // Убрать источник из библиотеки: политика удаления решается приложением.

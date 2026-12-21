@@ -4,7 +4,7 @@ use super::*;
 use crate::model::creative::TransitionKind;
 use crate::model::effects::BuiltInTransition;
 use crate::model::media::{MediaSourceSpec, MediaStreams};
-use crate::model::project::{ClipSpec, MediaPlace, Speed, TrackKind};
+use crate::model::project::{ClipSpec, MediaPlace, NewTrackPlace, Speed, TrackKind};
 use LinkPolicy::{IgnoreLinks, PreserveLinks};
 
 fn seconds(value: f64) -> Time {
@@ -32,7 +32,7 @@ fn montage() -> Montage {
     let range = TimeRange::new(Time::ZERO, seconds(9.0)).unwrap();
     let spec = ClipSpec::media("talk.mp4", media, range, Time::ZERO, Speed::NORMAL);
     let inserted = project
-        .insert_media(spec, MediaPlace::NewTrack { below: None })
+        .insert_media(spec, MediaPlace::NewTrack(NewTrackPlace::Bottom))
         .unwrap();
     let mut videos = vec![inserted.main.clip];
     let mut sounds = vec![inserted.sound.unwrap().clip];

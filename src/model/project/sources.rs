@@ -28,7 +28,7 @@ use crate::model::media::{
 // Импортируем вид дорожки: он решает, какой вид дорожки нужен новому клипу.
 use super::placement::track_kind_for;
 // Импортируем типы владельца документа из родительского модуля.
-use super::{ClipOpError, ClipSpec, EditOutcome, Project, Track, TrackKind};
+use super::{ClipOpError, ClipSpec, EditOutcome, NewTrackPlace, Project, Track, TrackKind};
 
 // Итог удаления источника: что ушло из документа.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,8 +170,7 @@ impl Project {
         &mut self,
         // Описание нового клипа: содержимое, диапазон и скорость.
         spec: ClipSpec,
-        // Дорожка, под которой встанет новая; `None` значит «в конец списка дорожек».
-        below: Option<TrackId>,
+        place: NewTrackPlace,
     ) -> Result<(TrackId, ClipId), ClipOpError> {
         // Вид материала задаёт вид дорожки: видео, звук и текст живут на разных дорожках.
         let kind = self.track_kind_for_spec(&spec)?;
@@ -179,21 +178,13 @@ impl Project {
         let name = self.next_track_name(kind);
         // Выдаём идентификатор новой дорожке.
         let track_id = self.ids.track();
-        // Считаем место вставки: новая дорожка встаёт под названной, иначе в конец.
-        let position = match below {
-            // Дорожка названа: новую ставим сразу за ней.
-            Some(anchor) => {
-                // Якорная дорожка обязана существовать.
-                let index = self
-                    .tracks()
-                    .iter()
-                    .position(|track| track.id() == anchor)
-                    .ok_or(ClipOpError::TrackNotFound)?;
-                // Вставляем сразу за якорной строкой.
-                index + 1
-            }
-            // Якоря нет: новая дорожка замыкает список.
-            None => self.tracks().len(),
+        let position = match place {
+            NewTrackPlace::Above(neighbour) => self
+                .tracks()
+                .iter()
+                .position(|track| track.id() == neighbour)
+                .ok_or(ClipOpError::TrackNotFound)?,
+            NewTrackPlace::Bottom => self.tracks().len(),
         };
         // Собираем дорожку и вставляем её в список отображения.
         self.tracks
@@ -215,7 +206,7 @@ impl Project {
     // Узнаём вид дорожки, которая примет клип по описанию.
     //
     // Текстовое содержимое живёт на текстовой дорожке, материал — на дорожке своего вида.
-    fn track_kind_for_spec(&self, spec: &ClipSpec) -> Result<TrackKind, ClipOpError> {
+    pub(super) fn track_kind_for_spec(&self, spec: &ClipSpec) -> Result<TrackKind, ClipOpError> {
         // Вид материала описания: у медиа это выбранный поток, у текста материала нет.
         match self.media_kind_for_spec(spec)? {
             // Медиаклип встаёт на дорожку своего потока тем же правилом, что и переезд.

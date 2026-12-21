@@ -3,7 +3,7 @@
 //! Панель называет намерение, исполняет его `app`. Сочетание, подсказка в справке и разбор
 //! клавиатуры берутся из одной таблицы, поэтому разойтись не могут.
 
-use crate::model::project::ClipEdge;
+use crate::model::project::{ClipEdge, SourceEdit};
 use crate::state::EditorInputZone;
 use crate::state::player::ShuttleDirection;
 use crate::state::timeline::TimelineTool;
@@ -32,6 +32,8 @@ pub enum EditorActionRequest {
     SplitAllAtPlayhead,
     /// Отрезать у клипа под курсором всё до курсора (`Start`) или после него (`End`).
     TrimToPlayhead(ClipEdge),
+    /// Поставить в монтаж материал, выбранный в библиотеке.
+    PlaceSource(SourceEdit),
     CopySelection,
     PasteAtPlayhead,
     PasteAttributes,
@@ -176,6 +178,7 @@ const CTRL_SHIFT: Modifiers = Modifiers::CTRL.plus(Modifiers::SHIFT);
 pub const SHORTCUTS: &[Shortcut] = {
     use EditorActionRequest as Do;
     const PROJECT: (ShortcutGroup, Scope) = (ShortcutGroup::Project, Scope::Anywhere);
+    const LIBRARY: (ShortcutGroup, Scope) = (ShortcutGroup::Editing, Scope::Anywhere);
     const PLAYBACK: (ShortcutGroup, Scope) = (ShortcutGroup::Playback, Scope::Playback);
     const EDITING: (ShortcutGroup, Scope) = (ShortcutGroup::Editing, Scope::Timeline);
     const TOOLS: (ShortcutGroup, Scope) = (ShortcutGroup::Tools, Scope::Timeline);
@@ -189,6 +192,30 @@ pub const SHORTCUTS: &[Shortcut] = {
             "Redo",
             PROJECT,
             &[(CTRL_SHIFT, Key::Z), (CTRL, Key::Y)],
+        ),
+        Shortcut::new(
+            Do::PlaceSource(SourceEdit::Append),
+            "Append to timeline",
+            LIBRARY,
+            &[(NONE, Key::E)],
+        ),
+        Shortcut::new(
+            Do::PlaceSource(SourceEdit::Insert),
+            "Insert at playhead",
+            LIBRARY,
+            &[(NONE, Key::W)],
+        ),
+        Shortcut::new(
+            Do::PlaceSource(SourceEdit::Connect),
+            "Connect above",
+            LIBRARY,
+            &[(NONE, Key::Q)],
+        ),
+        Shortcut::new(
+            Do::PlaceSource(SourceEdit::Overwrite),
+            "Overwrite at playhead",
+            LIBRARY,
+            &[(NONE, Key::D)],
         ),
         Shortcut::new(
             Do::SplitAtPlayhead,

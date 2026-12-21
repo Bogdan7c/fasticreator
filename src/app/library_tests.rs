@@ -533,7 +533,8 @@ fn a_long_import_keeps_the_window_alive() {
     let texts = run_frame(&context, &mut app, Vec::new(), 0.2);
     // Панели нарисованы: окно не ждёт медиасервиса.
     assert!(texts.iter().any(|text| text == "Player"));
-    assert!(texts.iter().any(|text| text == "Cover"));
+    let track = app.document().tracks()[0].name();
+    assert!(texts.iter().any(|text| text == track));
     // Разбор идёт порциями: часть файлов разбирается, остальные ждут очереди.
     assert!(app.imports().has_work());
     // Документ не изменился: ожидание ответа не создаёт источников.
@@ -559,8 +560,9 @@ fn dragging_a_card_onto_the_timeline_creates_one_clip() {
         .first()
         .expect("карточка источника нарисована")
         .center();
-    // Дорожка находится по подписи её заголовка: у видеодорожки это «Cover».
-    let track_row = text_center(&shapes, "Cover").expect("заголовок дорожки нарисован");
+    // Дорожка находится по имени в её заголовке.
+    let track = app.document().tracks()[0].name();
+    let track_row = text_center(&shapes, track).expect("заголовок дорожки нарисован");
     // Точка переноса: правее колонки заголовков и на строке дорожки.
     let target = Pos2::new(track_row.x + 220.0, track_row.y);
     // Нажатие на карточке начинает перенос.

@@ -7,8 +7,8 @@ use super::EditorApp;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::creative::EffectKind;
 use crate::model::effects::{BuiltInEffect, EffectSettings, EffectTarget};
-use crate::model::ids::ClipId;
-use crate::model::project::{Clip, ClipEdge, ClipMotion, GapPolicy, LinkPolicy};
+use crate::model::ids::{ClipId, MediaId};
+use crate::model::project::{Clip, ClipEdge, ClipMotion, GapPolicy, LinkPolicy, SourceEdit};
 use crate::model::time::Time;
 use crate::state::player::TransportAction;
 use crate::ui::editor_request::EditPoint;
@@ -74,6 +74,32 @@ impl EditorApp {
         let start = self.controller.document().clip(first).map(Clip::start);
         if let Some(start) = start.filter(|start| edge == ClipEdge::Start && *start < at) {
             self.apply_transport_action(TransportAction::Seek(start));
+        }
+    }
+
+    pub(super) fn place_selected_source(&mut self, edit: SourceEdit) {
+        match self.state.library.selected_source() {
+            Some(media) => self.place_source(media, edit),
+            None => self.state.notify("Select a clip in the library first."),
+        }
+    }
+
+    /// После вставки курсор встаёт в её конец: следующий материал ляжет встык.
+    pub(super) fn place_source(&mut self, media: MediaId, edit: SourceEdit) {
+        let before = self.controller.revision();
+        self.apply_command(EditorCommand::PlaceSource {
+            media,
+            edit,
+            at: self.state.player.playhead(),
+            links: self.link_policy(),
+        });
+        if self.controller.revision() == before {
+            return;
+        }
+        let placed = self.state.selection().clips().first().copied();
+        let end = placed.and_then(|clip| self.controller.document().clip(clip).map(Clip::end));
+        if let Some(end) = end {
+            self.apply_transport_action(TransportAction::Seek(end));
         }
     }
 

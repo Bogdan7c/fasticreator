@@ -69,6 +69,7 @@ impl EditorApp {
             EditorActionRequest::SplitAtPlayhead => self.split_at_playhead(),
             EditorActionRequest::SplitAllAtPlayhead => self.split_all_at_playhead(),
             EditorActionRequest::TrimToPlayhead(edge) => self.trim_to_playhead(edge),
+            EditorActionRequest::PlaceSource(edit) => self.place_selected_source(edit),
             EditorActionRequest::PasteAttributes => self.paste_attributes(),
             EditorActionRequest::LinkSelection => self.link_selection(),
             EditorActionRequest::DetachAudio => self.detach_audio(),

@@ -6,7 +6,6 @@ use crate::model::effects::EffectTarget;
 use crate::model::ids::ClipId;
 use crate::model::keyframe::ClipKeyframes;
 use crate::model::time::{Time, TimeRange, TimeSpan};
-use std::collections::HashMap;
 
 /// Как клип проходит по своему материалу.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -125,25 +124,7 @@ impl Project {
         frozen.effects = frozen.effects.with_fresh_ids(&mut self.ids);
 
         let transitions = self.transitions.clone();
-        if at > self.clip(clip).ok_or(ClipOpError::ClipNotFound)?.start() {
-            self.split_clips(&[clip], at, links)?;
-        }
-        let mut shifts: HashMap<ClipId, i64> = self
-            .track(track)
-            .ok_or(ClipOpError::TrackNotFound)?
-            .clips()
-            .iter()
-            .filter(|clip| clip.start() >= at)
-            .map(|clip| (clip.id(), duration.ticks()))
-            .collect();
-        if links == LinkPolicy::PreserveLinks {
-            for clip in shifts.keys().copied().collect::<Vec<_>>() {
-                for partner in self.linked_partners(clip) {
-                    shifts.insert(partner, duration.ticks());
-                }
-            }
-        }
-        self.shift_clips(&shifts)?;
+        self.open_space(track, at, duration, links)?;
         let id = frozen.id;
         let track = self
             .tracks

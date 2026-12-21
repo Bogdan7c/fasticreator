@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::model::media::{MediaSourceSpec, MediaStreams};
-use crate::model::project::{ClipContent, ClipEdge, ClipFades, ClipSpec, MediaPlace, Speed};
+use crate::model::project::{
+    ClipContent, ClipEdge, ClipFades, ClipSpec, MediaPlace, NewTrackPlace, Speed,
+};
 use LinkPolicy::PreserveLinks;
 
 fn seconds(value: f64) -> Time {
@@ -22,7 +24,7 @@ fn talk() -> (Project, ClipId, ClipId) {
     let range = TimeRange::new(seconds(1.0), seconds(7.0)).unwrap();
     let spec = ClipSpec::media("talk", media, range, seconds(2.0), Speed::NORMAL);
     let inserted = project
-        .insert_media(spec, MediaPlace::NewTrack { below: None })
+        .insert_media(spec, MediaPlace::NewTrack(NewTrackPlace::Bottom))
         .unwrap();
     (project, inserted.main.clip, inserted.sound.unwrap().clip)
 }
@@ -188,7 +190,7 @@ fn still_image_is_a_freeze_frame_of_any_length() {
     let range = TimeRange::new(Time::ZERO, seconds(5.0)).unwrap();
     let spec = ClipSpec::media("photo.png", media, range, Time::ZERO, Speed::NORMAL);
     let clip = project
-        .insert_media(spec, MediaPlace::NewTrack { below: None })
+        .insert_media(spec, MediaPlace::NewTrack(NewTrackPlace::Bottom))
         .unwrap()
         .main
         .clip;

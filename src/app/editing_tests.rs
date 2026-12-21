@@ -3,11 +3,14 @@
 use super::EditorApp;
 use crate::config::AppConfig;
 use crate::editor::{DocumentOrigin, EditorAction, EditorCommand};
+use crate::library::CardKey;
 use crate::model::creative::EffectKind;
 use crate::model::effects::BuiltInEffect;
 use crate::model::ids::ClipId;
 use crate::model::media::{MediaSourceSpec, MediaStreams};
-use crate::model::project::{Clip, ClipMotion, ClipSpec, MediaPlace, Project, Speed, TrackKind};
+use crate::model::project::{
+    Clip, ClipMotion, ClipSpec, MediaPlace, NewTrackPlace, Project, Speed, TrackKind,
+};
 use crate::model::time::{Time, TimeRange};
 use crate::state::EditorInputZone;
 use crate::state::player::TransportAction;
@@ -40,7 +43,7 @@ impl Window {
         let range = TimeRange::new(Time::ZERO, seconds(8.0)).unwrap();
         let spec = ClipSpec::media("talk.mp4", media, range, Time::ZERO, Speed::NORMAL);
         document
-            .insert_media(spec, MediaPlace::NewTrack { below: None })
+            .insert_media(spec, MediaPlace::NewTrack(NewTrackPlace::Bottom))
             .unwrap();
         app.replace_document(document, DocumentOrigin::New);
         app.state.activate_input_zone(EditorInputZone::Timeline);
@@ -393,4 +396,50 @@ fn inspector_switch_plays_the_clip_backward() {
     window.settle();
     let clip = window.clips(TrackKind::Video)[0];
     assert_eq!(clip.motion(), ClipMotion::Reverse);
+}
+
+#[test]
+fn library_material_is_placed_by_keys_and_the_playhead_follows() {
+    let mut window = Window::new();
+    let media = window.app().document().media_sources()[0].id();
+    window.press(Modifiers::NONE, Key::E);
+    window.assert_pairs(&[(0.0, 8.0)]);
+    assert!(
+        window.app().state.last_notice.is_some(),
+        "отказ без причины"
+    );
+
+    window
+        .app()
+        .state
+        .library
+        .select_card(CardKey::Source(media));
+    window.press(Modifiers::NONE, Key::E);
+    window.assert_pairs(&[(0.0, 8.0), (8.0, 28.0)]);
+    assert_eq!(window.app().state.player.playhead(), seconds(28.0));
+
+    window.seek(2.0);
+    window.press(Modifiers::NONE, Key::W);
+    window.assert_pairs(&[(0.0, 2.0), (2.0, 22.0), (22.0, 28.0), (28.0, 48.0)]);
+    window.press(Modifiers::CTRL, Key::Z);
+    window.assert_pairs(&[(0.0, 8.0), (8.0, 28.0)]);
+}
+
+#[test]
+fn card_menu_connects_the_material_above() {
+    let mut window = Window::new();
+    let card = window
+        .harness
+        .get_all_by_label_contains("talk.mp4")
+        .map(|node| node.rect())
+        .find(|rect| rect.top() < 440.0)
+        .expect("карточка не нарисована");
+    window.click_at(
+        card.center(),
+        egui::PointerButton::Secondary,
+        Modifiers::NONE,
+    );
+    window.click("Connect above");
+    let pictures = window.spans(TrackKind::Video);
+    assert_eq!(pictures, [(0.0, 20.0), (0.0, 8.0)], "новое видео не сверху");
 }

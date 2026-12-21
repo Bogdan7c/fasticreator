@@ -11,6 +11,7 @@
 
 // Импортируем типы библиотеки: вкладки, запрос показа и адрес карточки.
 use crate::library::{CardFilter, CardKey, CardSort, CardView, LibraryQuery, LibraryTab};
+use crate::model::ids::MediaId;
 
 // Состояние библиотеки как единая область ответственности.
 #[derive(Debug, Clone)]
@@ -64,6 +65,14 @@ impl LibraryState {
     pub fn select_card(&mut self, key: CardKey) {
         // Запоминаем адрес, а не место в списке.
         self.selected = Some(key);
+    }
+
+    /// Материал выбранной карточки; у незавершённого импорта его ещё нет.
+    pub fn selected_source(&self) -> Option<MediaId> {
+        match self.selected? {
+            CardKey::Source(media) => Some(media),
+            CardKey::Import(_) => None,
+        }
     }
 
     // Проверить, выбрана ли карточка с таким адресом.

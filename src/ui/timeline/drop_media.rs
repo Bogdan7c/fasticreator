@@ -25,7 +25,10 @@ use crate::library::DraggedMedia;
 use super::TimelineAction;
 use crate::editor::{EditorAction, EditorCommand};
 // Импортируем типы документа: описание клипа, скорость, проект и вид дорожки.
-use crate::model::project::{ClipOpError, ClipSpec, MediaPlace, Placement, Project, Speed};
+use crate::model::media::MediaKind;
+use crate::model::project::{
+    ClipOpError, ClipSpec, MediaPlace, NewTrackPlace, Placement, Project, Speed,
+};
 // Импортируем точное время и полуоткрытые интервалы.
 use crate::model::time::{Time, TimeRange};
 // Импортируем форматирование времени: подпись предпросмотра та же, что у линейки.
@@ -69,8 +72,8 @@ enum DropTarget {
     NewTrack {
         // Начало клипа на таймлайне.
         at: Time,
-        // Дорожка, под которой встанет новая; `None` значит «в конец списка дорожек».
-        below: Option<crate::model::ids::TrackId>,
+        /// Место новой дорожки среди остальных.
+        place: NewTrackPlace,
     },
     // Перенос невозможен: причина объясняется словами.
     Refused(ClipOpError),
@@ -138,12 +141,12 @@ pub(super) fn show(
             );
         }
         // Клип встаёт на новую дорожку: дорожка и клип — одна правка.
-        DropTarget::NewTrack { below, .. } => {
+        DropTarget::NewTrack { place, .. } => {
             // Вставка на новую дорожку идёт той же командой монтажа.
             actions.push(
                 EditorAction::Command(EditorCommand::InsertMedia {
                     spec,
-                    place: MediaPlace::NewTrack { below },
+                    place: MediaPlace::NewTrack(place),
                 })
                 .into(),
             );
@@ -204,14 +207,16 @@ fn resolve_target(
 ) -> DropTarget {
     // Время на таймлайне: считает то же окно времени, что у линейки.
     let at = ctx.frame.time_at_screen_x(ctx.view, pointer.x);
+    let new_track = ctx
+        .document
+        .place_for_new_track(Project::track_kind_for_media(source.kind()));
     // Дорожка под курсором: строки дорожек знают свои границы.
     let Some(index) = ctx.rows.index_at(pointer.y) else {
         // Дорожки под курсором нет: клип встанет на новую дорожку.
         return DropTarget::NewTrack {
             // Время берётся у курсора, а не у начала проекта.
             at,
-            // Новая дорожка встанет под последней существующей.
-            below: ctx.document.tracks().last().map(|track| track.id()),
+            place: new_track,
         };
     };
     // Дорожка под курсором.
@@ -220,8 +225,7 @@ fn resolve_target(
         return DropTarget::NewTrack {
             // Время берётся у курсора.
             at,
-            // Новая дорожка замыкает список.
-            below: None,
+            place: new_track,
         };
     };
     // Считаем время клипа: длительность материала делится на обычную скорость.
@@ -242,8 +246,11 @@ fn resolve_target(
         Placement::Blocked { .. } => DropTarget::NewTrack {
             // Время берётся у курсора.
             at: clamp_start(target.start()),
-            // Новая дорожка встанет под дорожкой под курсором: так оверлей появляется рядом.
-            below: Some(track.id()),
+            // Занятый клип остаётся под новым, а не закрывает его.
+            place: match source.kind() {
+                MediaKind::Video => NewTrackPlace::Above(track.id()),
+                MediaKind::Audio => new_track,
+            },
         },
         // Правка не описывает монтаж: причина объясняется словами.
         Placement::Refused(error) => match error {
@@ -251,8 +258,7 @@ fn resolve_target(
             ClipOpError::TrackKindMismatch => DropTarget::NewTrack {
                 // Время берётся у курсора.
                 at: clamp_start(target.start()),
-                // Новая дорожка встанет под дорожкой под курсором.
-                below: Some(track.id()),
+                place: new_track,
             },
             // Остальные причины — отказ: дорожка заперта, время отрицательное и так далее.
             other => DropTarget::Refused(other),

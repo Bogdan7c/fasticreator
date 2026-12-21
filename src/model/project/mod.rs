@@ -42,6 +42,7 @@ mod clipboard;
 // Подмодуль типизированных текстовых свойств, effect stack и переходов.
 mod creative;
 // Подмодуль работы с источниками: кто их использует и как они уходят из проекта.
+mod source_edits;
 pub(crate) mod sources;
 // Подмодуль проверки места под правку: влезет ли клип сюда и кто ему мешает.
 mod media_insert;
@@ -62,11 +63,12 @@ pub mod restore;
 mod tests;
 
 // Отдаём наружу план правки и его шаги: их читают интерфейс и жест таймлайна.
-pub use media_insert::{InsertedClip, MediaPlace};
+pub use media_insert::{InsertedClip, InsertedMedia, MediaPlace, NewTrackPlace};
 pub use motion::ClipMotion;
 pub use operations::GapPolicy;
 pub use placement::{EditPlan, EditStep, PlacedClip, Placement, PlannedClip, ShiftPlan};
 pub use presence::ClipFades;
+pub use source_edits::SourceEdit;
 // Буфер clipboard остаётся модельным значением: UI хранит его, но не видит внутренности клипов.
 pub use clipboard::ClipClipboard;
 // Отдаём наружу правку главной дорожки, политику связи и ответ магнита на неё.

@@ -1,0 +1,201 @@
+//! Монтаж из библиотеки одной командой: вставить, перезаписать, добавить в конец, подсоединить.
+//!
+//! Картинка идёт на главную дорожку или поверх неё, её звук — следом на свободную звуковую.
+//! Звуковой файл всегда ложится на свободную звуковую дорожку: главной у звука нет.
+
+use super::{
+    Clip, ClipOpError, ClipSpec, GapPolicy, InsertedMedia, LinkPolicy, MediaPlace, NewTrackPlace,
+    Project, Speed, Track, TrackKind,
+};
+use crate::model::ids::{ClipId, MediaId, TrackId};
+use crate::model::time::{Time, TimeRange};
+use std::collections::HashMap;
+
+/// Как материал библиотеки входит в монтаж.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceEdit {
+    /// Поверх монтажа в этой точке: ничего не сдвигается.
+    Connect,
+    /// Внутрь главной дорожки: всё, что правее точки, отъезжает.
+    Insert,
+    /// В конец главной дорожки.
+    Append,
+    /// На главную дорожку вместо того, что там лежит: длина монтажа не меняется.
+    Overwrite,
+}
+
+impl Project {
+    /// Ставит материал целиком. `at` не важен для [`SourceEdit::Append`].
+    pub fn place_source(
+        &mut self,
+        media: MediaId,
+        edit: SourceEdit,
+        at: Time,
+        links: LinkPolicy,
+    ) -> Result<InsertedMedia, ClipOpError> {
+        let source = self
+            .media_source(media)
+            .ok_or(ClipOpError::MediaSourceNotFound)?;
+        let (name, kind) = (source.name().to_owned(), source.kind());
+        let duration = source.duration();
+        let spec_at = |start: Time| {
+            let end = Time::from_ticks(start.ticks().saturating_add(duration.ticks()));
+            let range = TimeRange::new(start, end).map_err(|_| ClipOpError::TimelineOutOfRange)?;
+            let spec = ClipSpec::media(&name, media, range, Time::ZERO, Speed::NORMAL);
+            Ok(spec.with_stream(kind))
+        };
+        let home = match Self::track_kind_for_media(kind) {
+            TrackKind::Audio => self.first_track(&[TrackKind::Audio]),
+            TrackKind::Video | TrackKind::Text => self.main_track(),
+        };
+        // Пустому монтажу сдвигать и перекрывать нечего: первый клип заводит дорожку сам.
+        let Some(home) = home else {
+            let start = match edit {
+                SourceEdit::Append => Time::ZERO,
+                SourceEdit::Connect | SourceEdit::Insert | SourceEdit::Overwrite => at,
+            };
+            return self.connect_clip(spec_at(start)?);
+        };
+        if edit == SourceEdit::Append {
+            let end = self.track(home).and_then(|track| track.clips().last());
+            let spec = spec_at(end.map_or(Time::ZERO, Clip::end))?;
+            return self.insert_media(spec, MediaPlace::Track(home));
+        }
+        let spec = spec_at(at)?;
+        if self.main_track() != Some(home) {
+            return self.connect_clip(spec);
+        }
+        let transitions = self.transitions.clone();
+        match edit {
+            SourceEdit::Connect | SourceEdit::Append => return self.connect_clip(spec),
+            SourceEdit::Insert => self.open_space(home, at, duration, links)?,
+            SourceEdit::Overwrite => self.clear_range(home, spec.timeline, links)?,
+        }
+        let inserted = self.insert_media(spec, MediaPlace::Track(home))?;
+        self.revive_transitions(transitions);
+        Ok(inserted)
+    }
+
+    /// Ставит клип поверх всего, что есть в его время: картинка не прячется под чужой.
+    /// Звук ищет свободную звуковую дорожку.
+    pub fn connect_clip(&mut self, spec: ClipSpec) -> Result<InsertedMedia, ClipOpError> {
+        let kind = self.track_kind_for_spec(&spec)?;
+        let place = match kind {
+            TrackKind::Audio => self.free_audio_track(spec.timeline),
+            TrackKind::Video | TrackKind::Text => self.free_track_on_top(kind, spec.timeline),
+        }
+        .map_or_else(
+            || MediaPlace::NewTrack(self.place_for_new_track(kind)),
+            MediaPlace::Track,
+        );
+        self.insert_media(spec, place)
+    }
+
+    /// Место новой дорожки: титры выше всего, видео выше прочего видео, звук внизу.
+    pub fn place_for_new_track(&self, kind: TrackKind) -> NewTrackPlace {
+        let below_it = match kind {
+            TrackKind::Text => self.tracks().first().map(Track::id),
+            TrackKind::Video => self.first_track(&[TrackKind::Video, TrackKind::Audio]),
+            TrackKind::Audio => None,
+        };
+        below_it.map_or(NewTrackPlace::Bottom, NewTrackPlace::Above)
+    }
+
+    /// Самая нижняя дорожка вида `kind`, которая в это время выше любой занятой картинкой.
+    fn free_track_on_top(&self, kind: TrackKind, range: TimeRange) -> Option<TrackId> {
+        let main = self.main_track();
+        self.tracks()
+            .iter()
+            .take_while(|track| match (kind, track.kind()) {
+                // Звук ничего не закрывает, а титры лежат выше видео намеренно.
+                (_, TrackKind::Audio) | (TrackKind::Video, TrackKind::Text) => true,
+                _ => track.is_free_at(range),
+            })
+            .filter(|track| track.kind() == kind && !track.locked() && Some(track.id()) != main)
+            .last()
+            .map(Track::id)
+    }
+
+    fn first_track(&self, kinds: &[TrackKind]) -> Option<TrackId> {
+        let mut tracks = self.tracks().iter();
+        tracks
+            .find(|track| kinds.contains(&track.kind()))
+            .map(Track::id)
+    }
+
+    /// Раздвигает дорожку: клип под точкой разрезается, всё правее отъезжает на `duration`.
+    pub(super) fn open_space(
+        &mut self,
+        track: TrackId,
+        at: Time,
+        duration: Time,
+        links: LinkPolicy,
+    ) -> Result<(), ClipOpError> {
+        self.cut_track_at(track, at, links)?;
+        let clips = self.track(track).ok_or(ClipOpError::TrackNotFound)?.clips();
+        let moving: Vec<ClipId> = clips
+            .iter()
+            .filter(|clip| clip.start() >= at)
+            .map(Clip::id)
+            .collect();
+        let shifts: HashMap<ClipId, i64> = self
+            .with_partners(&moving, links)
+            .into_iter()
+            .map(|clip| (clip, duration.ticks()))
+            .collect();
+        self.shift_clips(&shifts)
+    }
+
+    /// Убирает с дорожки всё, что попадает в промежуток; остальное стоит на месте.
+    fn clear_range(
+        &mut self,
+        track: TrackId,
+        range: TimeRange,
+        links: LinkPolicy,
+    ) -> Result<(), ClipOpError> {
+        self.cut_track_at(track, range.start(), links)?;
+        self.cut_track_at(track, range.end(), links)?;
+        let clips = self.track(track).ok_or(ClipOpError::TrackNotFound)?.clips();
+        let covered: Vec<ClipId> = clips
+            .iter()
+            .filter(|clip| range.contains(clip.start()))
+            .map(Clip::id)
+            .collect();
+        self.delete_clips(&covered, GapPolicy::Keep, links)?;
+        Ok(())
+    }
+
+    fn cut_track_at(
+        &mut self,
+        track: TrackId,
+        at: Time,
+        links: LinkPolicy,
+    ) -> Result<(), ClipOpError> {
+        let track = self.track(track).ok_or(ClipOpError::TrackNotFound)?;
+        if track.locked() {
+            return Err(ClipOpError::TrackLocked);
+        }
+        let crossing: Vec<ClipId> = track
+            .clips()
+            .iter()
+            .filter(|clip| clip.start() < at && at < clip.end())
+            .map(Clip::id)
+            .collect();
+        if !crossing.is_empty() {
+            self.split_clips(&crossing, at, links)?;
+        }
+        Ok(())
+    }
+}
+
+impl Track {
+    pub(super) fn is_free_at(&self, range: TimeRange) -> bool {
+        self.clips()
+            .iter()
+            .all(|clip| clip.end() <= range.start() || range.end() <= clip.start())
+    }
+}
+
+#[cfg(test)]
+#[path = "source_edits_tests.rs"]
+mod tests;
