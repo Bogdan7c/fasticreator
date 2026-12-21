@@ -12,6 +12,7 @@ pub use ui_state::{EditorInputZone, UiState};
 // Подмодуль состояния библиотеки ассетов.
 pub mod library;
 // Подмодуль состояния таймлайна.
+pub mod time_selection;
 pub mod timeline;
 // Подмодуль состояния плеера.
 pub mod player;

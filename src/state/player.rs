@@ -3,7 +3,7 @@
 
 // Импортируем точное время документа.
 // Импортируем тип времени документа.
-use crate::model::time::Time;
+use crate::model::time::{Time, TimeRange};
 
 /// Состояние часов проигрывателя.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +72,8 @@ pub enum TransportAction {
     Shuttle(ShuttleDirection),
     // Перейти к введённому таймкоду или к одиночному клику.
     Seek(Time),
+    /// Проиграть отрезок один раз и встать на его конце.
+    PlayRange(TimeRange),
     // Перейти к началу последовательности.
     GoToStart,
     // Перейти к концу последовательности.

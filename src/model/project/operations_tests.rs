@@ -243,3 +243,47 @@ fn locked_partner_refuses_the_whole_edit() {
         assert_eq!(result, Err(ClipOpError::TrackLocked));
     }
 }
+
+#[test]
+fn removed_range_moves_every_free_track_and_leaves_locked_ones() {
+    let mut montage = montage();
+    let music = {
+        let streams = MediaStreams::only(crate::model::media::MediaKind::Audio);
+        let spec = MediaSourceSpec::new("song", streams, seconds(9.0));
+        let media = montage.project.add_source(spec).unwrap();
+        let placed = montage.project.place_source(
+            media,
+            super::super::SourceEdit::Connect,
+            Time::ZERO,
+            PreserveLinks,
+        );
+        placed.unwrap().main.clip
+    };
+    let track = montage.project.track_of_clip(music).unwrap().id();
+    montage
+        .project
+        .set_track_state(track, crate::model::project::TrackState::Lock(true))
+        .unwrap();
+    montage.dissolve(1);
+    let range = |start, end| TimeRange::new(seconds(start), seconds(end)).unwrap();
+    // Отрезок накрывает конец первого клипа и начало второго.
+    let gone = montage
+        .project
+        .remove_range(range(1.0, 3.0), GapPolicy::Close)
+        .unwrap();
+    assert_eq!(gone.len(), 4, "по куску от двух клипов и их звука");
+    assert_eq!(montage.spans(&[music]), [(0.0, 9.0)]);
+    let ends: Vec<f64> = montage
+        .project
+        .tracks()
+        .iter()
+        .filter(|other| other.id() != track)
+        .map(|track| track.clips().last().unwrap().end().as_secs_f64())
+        .collect();
+    assert_eq!(ends, [7.0, 7.0]);
+    assert_eq!(montage.project.transitions().len(), 1, "переход потерян");
+    let nothing = montage
+        .project
+        .remove_range(range(20.0, 21.0), GapPolicy::Close);
+    assert_eq!(nothing, Err(ClipOpError::NothingInRange));
+}

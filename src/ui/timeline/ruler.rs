@@ -49,7 +49,7 @@ use crate::state::{format_timecode_compact, format_timecode_frames};
 // Импортируем намерения панели таймлайна.
 use crate::ui::timeline::TimelineAction;
 // Импортируем маленькое поле имени маркера.
-use crate::ui::timeline::marker_editor;
+use crate::ui::timeline::{marker_editor, range_band};
 
 // Отступ подписи деления от его риски по горизонтали.
 const LABEL_OFFSET_PX: f32 = 3.0;
@@ -179,6 +179,10 @@ pub fn show(
         .extend(marker_editor::show(ui, frame, view, markers, state, config));
     // Клик и скраббинг по линейке переводят время в точное время документа.
     // Попадание по маркеру забирает клик себе: иначе выбор маркера двигал бы плейхед.
+    range_band::show_menu(&response, config, &mut outcome.actions);
+    if drag_range(&response, frame, view, document, state, marker_takes_input) {
+        return outcome;
+    }
     if !marker_takes_input {
         // Текущая позиция нужна только для действительно начатого click/drag события.
         let pointer = response.interact_pointer_pos();
@@ -217,6 +221,44 @@ pub fn show(
     }
     // Отдаём итог кадра.
     outcome
+}
+
+/// Отрезок времени тянут по линейке с Shift. Возвращает `true`, пока указатель занят им.
+fn drag_range(
+    response: &egui::Response,
+    frame: TimelineFrame,
+    view: TimelineView,
+    document: &Project,
+    state: &mut UiState,
+    marker_takes_input: bool,
+) -> bool {
+    let (origin, shift) = response
+        .ctx
+        .input(|input| (input.pointer.press_origin(), input.modifiers.shift));
+    let frame_edge = |position: Pos2| {
+        let at = frame.time_at_screen_x(view, position.x).max(Time::ZERO);
+        let length = document.settings().frame_rate().frame_duration().ticks();
+        let frames = (at.ticks() as f64 / length as f64).round() as i64;
+        Time::from_ticks(frames.saturating_mul(length))
+    };
+    if response.drag_started()
+        && shift
+        && !marker_takes_input
+        && let Some(origin) = origin
+    {
+        state.clear_selection();
+        state.timeline.range.begin_drag(frame_edge(origin));
+    }
+    if !state.timeline.range.is_dragging() {
+        return false;
+    }
+    if let Some(pointer) = response.interact_pointer_pos() {
+        state.timeline.range.drag_to(frame_edge(pointer));
+    }
+    if !response.dragged() {
+        state.timeline.range.end_drag();
+    }
+    true
 }
 
 // Всё, что нужно работе с маркерами за кадр: ввод, геометрия и режимы.

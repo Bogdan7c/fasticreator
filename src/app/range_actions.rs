@@ -1,0 +1,89 @@
+//! Выделенный отрезок времени: установка краёв, переходы, проигрывание и вырезание.
+
+use super::EditorApp;
+use crate::editor::{EditorAction, EditorCommand};
+use crate::model::project::GapPolicy;
+use crate::model::time::TimeRange;
+use crate::state::player::TransportAction;
+use crate::ui::editor_request::RangeEdit;
+
+const NO_RANGE: &str = "Set the range first: I for the start, O for the end.";
+const NO_CLIP_FOR_RANGE: &str = "Select a clip or move the playhead over one.";
+
+impl EditorApp {
+    /// Отрезок, который сейчас виден на таймлайне.
+    pub(super) fn selected_range(&self) -> Option<TimeRange> {
+        let content = self.controller.document().content_duration();
+        self.state.timeline.range.within(content)
+    }
+
+    pub(super) fn edit_range(&mut self, edit: RangeEdit) {
+        let playhead = self.state.player.playhead();
+        match edit {
+            RangeEdit::SetStart => {
+                self.state.timeline.range.set_start(playhead);
+                self.focus_range();
+            }
+            RangeEdit::SetEnd => {
+                self.state.timeline.range.set_end(playhead);
+                self.focus_range();
+            }
+            RangeEdit::AroundClip => self.range_around_clip(),
+            RangeEdit::Clear => self.state.timeline.range.clear(),
+            RangeEdit::GoToStart | RangeEdit::GoToEnd | RangeEdit::Play => {
+                let Some(range) = self.selected_range() else {
+                    self.state.notify(NO_RANGE);
+                    return;
+                };
+                self.apply_transport_action(match edit {
+                    RangeEdit::GoToStart => TransportAction::Seek(range.start()),
+                    RangeEdit::GoToEnd => TransportAction::Seek(range.end()),
+                    _ => TransportAction::PlayRange(range),
+                });
+            }
+        }
+    }
+
+    fn range_around_clip(&mut self) {
+        let document = self.controller.document();
+        let selected = self.state.selection().clips();
+        let clips = if selected.is_empty() {
+            self.clips_at_playhead()
+        } else {
+            selected.to_vec()
+        };
+        let covered = clips
+            .into_iter()
+            .filter_map(|clip| document.clip(clip))
+            .map(|clip| clip.timeline())
+            .reduce(|left, right| {
+                TimeRange::assume(left.start().min(right.start()), left.end().max(right.end()))
+            });
+        match covered {
+            Some(range) => {
+                self.state.timeline.range.set(range);
+                self.focus_range();
+            }
+            None => self.state.notify(NO_CLIP_FOR_RANGE),
+        }
+    }
+
+    /// Delete относится к тому, что выделено последним: клипы и маркер уступают отрезку.
+    fn focus_range(&mut self) {
+        self.state.clear_selection();
+        self.state.marker.clear();
+    }
+
+    pub(super) fn remove_range(&mut self, range: TimeRange, gap: GapPolicy) {
+        let before = self.controller.revision();
+        self.apply_actions(vec![EditorAction::Command(EditorCommand::RemoveRange {
+            range,
+            gap,
+        })]);
+        if self.controller.revision() == before {
+            return;
+        }
+        self.state.timeline.range.clear();
+        self.apply_transport_action(TransportAction::Seek(range.start()));
+    }
+}

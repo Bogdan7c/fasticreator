@@ -2,6 +2,7 @@
 
 use super::TimelineAction;
 use super::clips::ClipsContext;
+use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::ids::TrackId;
 use crate::model::project::{Clip, ClipEdge, ClipMotion, LinkPolicy};
@@ -133,11 +134,21 @@ pub(super) fn show_background(
 fn request_row(
     menu: &mut Ui,
     ctx: ClipsContext<'_>,
+    row: (&str, EditorActionRequest),
+    actions: &mut Vec<TimelineAction>,
+) {
+    editor_row(menu, ctx.config, row, actions);
+}
+
+/// Строка меню с запросом монтажа и его клавишами.
+pub(super) fn editor_row(
+    menu: &mut Ui,
+    config: &AppConfig,
     (label, request): (&str, EditorActionRequest),
     actions: &mut Vec<TimelineAction>,
 ) {
     let hint = hint_of(request).unwrap_or_default();
-    if menu_hint_row(menu, label, &hint, ctx.config).clicked() {
+    if menu_hint_row(menu, label, &hint, config).clicked() {
         actions.push(TimelineAction::Editor(request));
         menu.close();
     }

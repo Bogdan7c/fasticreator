@@ -84,6 +84,54 @@ impl Project {
         Ok(())
     }
 
+    /// Вырезает отрезок времени на всех незаблокированных дорожках и отдаёт исчезнувшие клипы.
+    ///
+    /// Смыкаются все дорожки сразу на одну и ту же длину: картинка, звук и титры не разъезжаются.
+    pub fn remove_range(
+        &mut self,
+        range: TimeRange,
+        gap: GapPolicy,
+    ) -> Result<Vec<ClipId>, ClipOpError> {
+        let transitions = self.transitions.clone();
+        for at in [range.start(), range.end()] {
+            let crossing = self.free_clips(|clip| clip.start() < at && at < clip.end());
+            if !crossing.is_empty() {
+                self.split_clips(&crossing, at, LinkPolicy::PreserveLinks)?;
+            }
+        }
+        let inside =
+            self.free_clips(|clip| clip.start() >= range.start() && clip.end() <= range.end());
+        let shift = -range.duration().ticks();
+        let shifts: HashMap<ClipId, i64> = match gap {
+            GapPolicy::Keep => HashMap::new(),
+            GapPolicy::CloseOnMainTrack | GapPolicy::Close => self
+                .free_clips(|clip| clip.start() >= range.end())
+                .into_iter()
+                .map(|clip| (clip, shift))
+                .collect(),
+        };
+        if inside.is_empty() && shifts.is_empty() {
+            return Err(ClipOpError::NothingInRange);
+        }
+        for clip in &inside {
+            self.delete_clip(*clip)?;
+        }
+        self.shift_clips(&shifts)?;
+        self.revive_transitions(transitions);
+        Ok(inside)
+    }
+
+    /// Клипы незаблокированных дорожек, подходящие под условие.
+    fn free_clips(&self, fits: impl Fn(&Clip) -> bool) -> Vec<ClipId> {
+        self.tracks()
+            .iter()
+            .filter(|track| !track.locked())
+            .flat_map(|track| track.clips())
+            .filter(|clip| fits(clip))
+            .map(Clip::id)
+            .collect()
+    }
+
     /// Пустое место дорожки вокруг точки: между двумя клипами или перед первым.
     /// После последнего клипа дыры нет — там просто конец дорожки.
     pub fn gap_at(&self, track: TrackId, at: Time) -> Option<TimeRange> {

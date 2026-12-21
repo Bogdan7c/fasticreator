@@ -60,6 +60,7 @@ mod close;
 mod layout;
 #[cfg(test)]
 mod platform_input_tests;
+mod range_actions;
 mod root;
 #[cfg(test)]
 mod root_tests;
@@ -290,6 +291,7 @@ impl EditorApp {
         self.controller.replace_document(document, origin);
         // Старый pointer snapshot и crop mode относятся к прежним ClipId и не переживают проект.
         self.state.canvas.reset();
+        self.state.timeline.range.clear();
         // Расчёты прежнего проекта к новому не относятся: очередь начинается с нового поколения.
         // Часы берём последние известные: по ним исполнитель назначит подтверждения отмены.
         self.media.begin_session(self.media_clock);
@@ -1646,6 +1648,8 @@ mod creative_tests;
 // Монтажные операции через клавиши, кнопки и меню.
 #[cfg(test)]
 mod editing_tests;
+#[cfg(test)]
+mod range_tests;
 // Финальная приёмка пользовательского маршрута и отказов в настоящем UI-кадре.
 #[cfg(test)]
 mod acceptance_tests;

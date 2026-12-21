@@ -77,6 +77,7 @@ impl EditorApp {
             EditorActionRequest::ToggleClipsEnabled => self.toggle_clips_enabled(),
             EditorActionRequest::FreezeFrame => self.freeze_frame(),
             EditorActionRequest::ReverseSelection => self.reverse_selection(),
+            EditorActionRequest::Range(edit) => self.edit_range(edit),
             EditorActionRequest::NudgeFrames(frames) => self.nudge_selection(frames),
             EditorActionRequest::MirrorSelection => self.mirror_selection(),
             EditorActionRequest::RotateSelection => self.rotate_selection(),
@@ -172,9 +173,10 @@ impl EditorApp {
             EditorActionRequest::PasteAttributes if self.clipboard.is_none() => {
                 Availability::disabled(EMPTY_CLIPBOARD)
             }
-            EditorActionRequest::DeleteSelection
+            EditorActionRequest::DeleteSelection | EditorActionRequest::RippleDeleteSelection
                 if self.state.selection().clips().is_empty()
-                    && self.state.marker.selected().is_some() =>
+                    && (self.state.marker.selected().is_some()
+                        || self.selected_range().is_some()) =>
             {
                 Availability::enabled()
             }

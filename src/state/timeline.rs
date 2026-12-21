@@ -3,6 +3,7 @@
 //! Геометрия (перевод время↔пиксели) живёт рядом в `timeline::view`; здесь только состояние.
 
 // Импортируем точное время документа и отрезок времени, который может быть пустым.
+use super::time_selection::TimeSelection;
 use crate::model::ids::ClipId;
 use crate::model::keyframe::KeyframeParameter;
 use crate::model::time::{Time, TimeSpan};
@@ -69,6 +70,8 @@ pub struct TimelineState {
     pub main_magnet: bool,
     // Ось предпросмотра на таймлайне.
     pub preview_axis: bool,
+    /// Отрезок времени, выделенный для правки или проигрывания.
+    pub range: TimeSelection,
     // Направляющая линия прилипания текущего кадра.
     snap_guide: Option<SnapGuide>,
     // Масштаб, замороженный на время жеста: пока правка идёт, вид не пересчитывается.
@@ -109,6 +112,7 @@ impl Default for TimelineState {
             main_magnet: true,
             // Ось предпросмотра включена.
             preview_axis: true,
+            range: TimeSelection::default(),
             // Направляющей линии в покое нет.
             snap_guide: None,
             // Жеста в покое нет: вид считается обычным порядком.

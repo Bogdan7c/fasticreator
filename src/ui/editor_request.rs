@@ -16,6 +16,20 @@ pub enum EditPoint {
     Next,
 }
 
+/// Работа с выделенным отрезком времени.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RangeEdit {
+    /// Начало отрезка — на курсоре.
+    SetStart,
+    SetEnd,
+    /// Отрезок по границам выделенных клипов, а без них — клипа под курсором.
+    AroundClip,
+    Clear,
+    GoToStart,
+    GoToEnd,
+    Play,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditorActionRequest {
     TogglePlayback,
@@ -55,6 +69,7 @@ pub enum EditorActionRequest {
     RotateSelection,
     CropSelection,
     AddMarker,
+    Range(RangeEdit),
     GoToEdit(EditPoint),
     StepFrames(i32),
     /// Клавиши J, K, L: перемотка назад, стоп, перемотка вперёд.
@@ -182,6 +197,7 @@ pub const SHORTCUTS: &[Shortcut] = {
     const PROJECT: (ShortcutGroup, Scope) = (ShortcutGroup::Project, Scope::Anywhere);
     const LIBRARY: (ShortcutGroup, Scope) = (ShortcutGroup::Editing, Scope::Anywhere);
     const PLAYBACK: (ShortcutGroup, Scope) = (ShortcutGroup::Playback, Scope::Playback);
+    const RANGE: (ShortcutGroup, Scope) = (ShortcutGroup::Editing, Scope::Playback);
     const EDITING: (ShortcutGroup, Scope) = (ShortcutGroup::Editing, Scope::Timeline);
     const TOOLS: (ShortcutGroup, Scope) = (ShortcutGroup::Tools, Scope::Timeline);
     const VIEW: (ShortcutGroup, Scope) = (ShortcutGroup::View, Scope::Timeline);
@@ -392,6 +408,48 @@ pub const SHORTCUTS: &[Shortcut] = {
             "10 frames forward",
             PLAYBACK,
             &[(SHIFT, Key::ArrowRight)],
+        ),
+        Shortcut::new(
+            Do::Range(RangeEdit::GoToStart),
+            "Go to range start",
+            PLAYBACK,
+            &[(SHIFT, Key::I)],
+        ),
+        Shortcut::new(
+            Do::Range(RangeEdit::GoToEnd),
+            "Go to range end",
+            PLAYBACK,
+            &[(SHIFT, Key::O)],
+        ),
+        Shortcut::new(
+            Do::Range(RangeEdit::Play),
+            "Play range",
+            PLAYBACK,
+            &[(NONE, Key::Slash)],
+        ),
+        Shortcut::new(
+            Do::Range(RangeEdit::SetStart),
+            "Range start at playhead",
+            RANGE,
+            &[(NONE, Key::I)],
+        ),
+        Shortcut::new(
+            Do::Range(RangeEdit::SetEnd),
+            "Range end at playhead",
+            RANGE,
+            &[(NONE, Key::O)],
+        ),
+        Shortcut::new(
+            Do::Range(RangeEdit::Clear),
+            "Clear range",
+            RANGE,
+            &[(ALT, Key::X)],
+        ),
+        Shortcut::new(
+            Do::Range(RangeEdit::AroundClip),
+            "Range around clip",
+            RANGE,
+            &[(NONE, Key::X)],
         ),
         Shortcut::new(
             Do::GoToEdit(EditPoint::Previous),

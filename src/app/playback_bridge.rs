@@ -42,6 +42,8 @@ pub(super) struct PlaybackBridge {
     phase: PlaybackPhase,
     rate: f64,
     position: MediaTime,
+    /// Где остановиться, если проигрывается выделенный отрезок.
+    stop_at: Option<MediaTime>,
     /// Момент последнего кадра текущей версии монтажа.
     shown_at: Option<MediaTime>,
     /// Кадр получен, но ещё не показан: команда пришла посреди рисования панелей.
@@ -59,6 +61,7 @@ impl PlaybackBridge {
             phase: PlaybackPhase::Paused,
             rate: 1.0,
             position: MediaTime::ZERO,
+            stop_at: None,
             shown_at: None,
             arrived: None,
             reported: Vec::new(),
@@ -196,6 +199,20 @@ impl PlaybackBridge {
             self.collect_issues(&frame.issues);
             self.arrived = Some(frame);
         }
+        self.stop_at_range_end(player);
+    }
+
+    fn stop_at_range_end(&mut self, player: &mut PlayerState) {
+        let Some(stop) = self.stop_at.filter(|stop| self.position >= *stop) else {
+            return;
+        };
+        self.stop_at = None;
+        if let Some(device) = &mut self.device {
+            // Между опросами часы успевают уйти чуть дальше: возвращаемся ровно на край.
+            device.pause();
+            device.seek(stop);
+            self.observe(player);
+        }
     }
 
     fn collect_issues(&mut self, issues: &[LayerIssue]) {
@@ -266,9 +283,27 @@ impl PlaybackBridge {
         let (Some(device), Some(loaded)) = (&mut self.device, &self.loaded) else {
             return;
         };
+        // Любая другая команда проигрывания отменяет остановку на краю отрезка.
+        let keeps_range = matches!(
+            action,
+            TransportAction::FitToView
+                | TransportAction::SetPreviewZoom(_)
+                | TransportAction::ToggleAudioMonitoring
+        );
+        if !keeps_range {
+            self.stop_at = None;
+        }
         match action {
             TransportAction::FitToView | TransportAction::SetPreviewZoom(_) => return,
             TransportAction::ToggleAudioMonitoring => device.set_muted(!player.monitor_audio),
+            TransportAction::PlayRange(range) => {
+                self.rate = 1.0;
+                device.seek(to_media_time(range.start()));
+                device.play(self.rate);
+                self.position = to_media_time(range.start());
+                self.stop_at = Some(to_media_time(range.end()));
+                return;
+            }
             TransportAction::TogglePlayback => {
                 if matches!(
                     self.phase,

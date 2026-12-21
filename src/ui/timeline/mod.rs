@@ -29,6 +29,7 @@ pub(crate) mod gesture;
 // Разбор нажатия по плашке: за что именно взялся пользователь.
 mod grab;
 // Вертикальная раскладка дорожек: где стоит строка и что под курсором.
+mod range_band;
 mod rows;
 // Полоса горизонтальной прокрутки.
 mod scrollbar;
@@ -249,6 +250,9 @@ pub fn show(
     ));
     // Линейка рисуется поверх дорожек: она закреплена по вертикали и не уезжает с прокруткой.
     // Она же обслуживает маркеры: попадание по маркеру забирает клик себе.
+    if let Some(range) = state.timeline.range.within(document.content_duration()) {
+        range_band::paint(ui, frame, view, range, config);
+    }
     let ruler_outcome = ruler::show(ui, frame, view, document, state, modes, config);
     // Намерения маркеров уходят тем же маршрутом, что и команды монтажа.
     actions.extend(ruler_outcome.actions);

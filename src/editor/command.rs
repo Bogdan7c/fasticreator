@@ -21,7 +21,7 @@ use crate::model::project::{
 // Импортируем настройки проекта: команда заменяет их целиком.
 use crate::model::settings::ProjectSettings;
 // Импортируем точное время: границы и позиции команд — время документа, а не пиксели.
-use crate::model::time::Time;
+use crate::model::time::{Time, TimeRange};
 
 // Команда монтажа: одно осмысленное изменение документа.
 // Команды пригодны для истории правок: они сравнимы, клонируемы и не зависят от состояния UI.
@@ -106,6 +106,11 @@ pub enum EditorCommand {
         at: Time,
         duration: Time,
         links: LinkPolicy,
+    },
+    /// Вырезать отрезок времени на всех незаблокированных дорожках.
+    RemoveRange {
+        range: TimeRange,
+        gap: GapPolicy,
     },
     /// Сдвинуть склейку, материал внутри клипа или клип между соседями.
     FineTrim {

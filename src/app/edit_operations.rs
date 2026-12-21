@@ -32,6 +32,12 @@ impl EditorApp {
             self.apply_command(EditorCommand::DeleteMarker { marker });
             return;
         }
+        if self.state.selection().clips().is_empty()
+            && let Some(range) = self.selected_range()
+        {
+            self.remove_range(range, gap);
+            return;
+        }
         self.apply_command(EditorCommand::DeleteClips {
             clips: self.state.selection().clips().to_vec(),
             gap,
@@ -371,7 +377,7 @@ impl EditorApp {
     }
 
     /// Выделенные клипы под курсором; если таких нет — верхний клип под ним.
-    fn clips_at_playhead(&self) -> Vec<ClipId> {
+    pub(super) fn clips_at_playhead(&self) -> Vec<ClipId> {
         let crossing: Vec<ClipId> = self.crossing_playhead().map(Clip::id).collect();
         let selected: Vec<ClipId> = crossing
             .iter()

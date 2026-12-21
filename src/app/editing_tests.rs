@@ -18,17 +18,17 @@ use crate::state::timeline::TimelineTool;
 use egui::{Key, Modifiers, Pos2, Vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
 
-fn seconds(value: f64) -> Time {
+pub(super) fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()
 }
 
-struct Window {
-    harness: Harness<'static, EditorApp>,
+pub(super) struct Window {
+    pub(super) harness: Harness<'static, EditorApp>,
 }
 
 impl Window {
     /// Видео со звуком от нуля до восьмой секунды.
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let mut app = EditorApp::for_tests(AppConfig::default());
         let mut document = Project::new(Default::default());
         let streams = MediaStreams {
@@ -55,33 +55,33 @@ impl Window {
         window
     }
 
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         for _ in 0..3 {
             self.harness.step();
         }
     }
 
-    fn app(&mut self) -> &mut EditorApp {
+    pub(super) fn app(&mut self) -> &mut EditorApp {
         self.harness.state_mut()
     }
 
-    fn press(&mut self, modifiers: Modifiers, key: Key) {
+    pub(super) fn press(&mut self, modifiers: Modifiers, key: Key) {
         self.harness.key_press_modifiers(modifiers, key);
         self.settle();
     }
 
-    fn click(&mut self, label: &str) {
+    pub(super) fn click(&mut self, label: &str) {
         self.harness.get_by_label(label).click();
         self.settle();
     }
 
-    fn seek(&mut self, at: f64) {
+    pub(super) fn seek(&mut self, at: f64) {
         self.app()
             .apply_transport_action(TransportAction::Seek(seconds(at)));
         self.settle();
     }
 
-    fn clips(&self, kind: TrackKind) -> Vec<&Clip> {
+    pub(super) fn clips(&self, kind: TrackKind) -> Vec<&Clip> {
         self.harness
             .state()
             .document()
@@ -92,7 +92,7 @@ impl Window {
             .collect()
     }
 
-    fn spans(&self, kind: TrackKind) -> Vec<(f64, f64)> {
+    pub(super) fn spans(&self, kind: TrackKind) -> Vec<(f64, f64)> {
         self.clips(kind)
             .iter()
             .map(|clip| (clip.start().as_secs_f64(), clip.end().as_secs_f64()))
@@ -100,17 +100,17 @@ impl Window {
     }
 
     /// Картинка и звук стоят одинаково.
-    fn assert_pairs(&self, expected: &[(f64, f64)]) {
+    pub(super) fn assert_pairs(&self, expected: &[(f64, f64)]) {
         assert_eq!(self.spans(TrackKind::Video), expected, "картинка");
         assert_eq!(self.spans(TrackKind::Audio), expected, "звук");
     }
 
-    fn video(&self, index: usize) -> ClipId {
+    pub(super) fn video(&self, index: usize) -> ClipId {
         self.clips(TrackKind::Video)[index].id()
     }
 
     /// Точка дорожки видео в момент проекта: по краям нарисованных клипов.
-    fn point_at(&self, at: f64) -> Pos2 {
+    pub(super) fn point_at(&self, at: f64) -> Pos2 {
         let chips: Vec<egui::Rect> = self
             .harness
             .get_all_by_label_contains("talk.mp4")
@@ -128,7 +128,7 @@ impl Window {
         Pos2::new(x, row[0].center().y)
     }
 
-    fn click_at(&mut self, at: Pos2, button: egui::PointerButton, modifiers: Modifiers) {
+    pub(super) fn click_at(&mut self, at: Pos2, button: egui::PointerButton, modifiers: Modifiers) {
         self.harness.event(egui::Event::ModifiersChanged(modifiers));
         self.harness.event(egui::Event::PointerMoved(at));
         self.harness.step();
@@ -147,7 +147,7 @@ impl Window {
     }
 }
 
-const PRIMARY: egui::PointerButton = egui::PointerButton::Primary;
+pub(super) const PRIMARY: egui::PointerButton = egui::PointerButton::Primary;
 const SECONDARY: egui::PointerButton = egui::PointerButton::Secondary;
 
 #[test]
