@@ -12,7 +12,7 @@
   "images": [
     {
       "file": "captions-selected.png",
-      "sha256": "5d577160bc582353efebf943b001a379df39445b83606c7d156d5ac84e80e5b7",
+      "sha256": "ff9acd0867054f04ab323ef696e868e64fb3f19acc40285db9ba374dc3cf5d4f",
       "pixels": "1360x780"
     },
     {
@@ -77,7 +77,7 @@
     },
     {
       "file": "effects.png",
-      "sha256": "901c9d1951e35a138e8b28b3dce546ff1981ccc9504cdc5c03ffbc62bd571136",
+      "sha256": "29837285b0feefa621b95deb341948000080a1692e7c522c2add33cf84540bca",
       "pixels": "1360x780"
     },
     {
@@ -172,12 +172,12 @@
     },
     {
       "file": "text.png",
-      "sha256": "8d59f8cfb5dcdd3faac19749b1642b4e1bf1f031f110329a86d1c2a393febd95",
+      "sha256": "f923a0c2c82cc6bbfd459419462408c8626fbf51b470b9f519c4c12f4744b67a",
       "pixels": "1360x780"
     },
     {
       "file": "transitions.png",
-      "sha256": "dbc82be53e075635c40c14dd1fd2ea8ddf22c24846f97c059db364f65d0d9a3d",
+      "sha256": "4e2f563a40d85a130cc4f5b771a269f46ef4be7ab48aa488ffdac54f31204a5a",
       "pixels": "1360x780"
     }
   ],

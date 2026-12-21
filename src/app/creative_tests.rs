@@ -168,7 +168,7 @@ fn transition_joins_picture_and_sound_and_choosing_another_replaces_it() {
     let (mut app, pictures) = cut_video_app();
     // Выделен один клип: склейку приложение находит само.
     app.state.select_clip(pictures[1]);
-    click_tile(&mut app, LibraryTab::Transitions, "Circle");
+    click_tile(&mut app, LibraryTab::Transitions, "Slide left");
     assert_eq!(app.document().transitions().len(), 2, "картинка и её звук");
 
     app.state.select_clip(pictures[0]);

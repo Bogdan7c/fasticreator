@@ -12,9 +12,10 @@ use crate::widgets::chrome::report_button_accessibility;
 use crate::widgets::control::{Availability, allocate_control};
 use egui::{Align2, FontId, LayerId, Order, Rect, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2};
 
-const TILE: Vec2 = Vec2::new(92.0, 74.0);
-/// Высота картинки плитки; остальное занимает подпись.
-const ART_HEIGHT: f32 = 54.0;
+/// Уже плитка не бывает; лишняя ширина панели делится между плитками поровну.
+const MIN_TILE_WIDTH: f32 = 92.0;
+const ART_RATIO: f32 = 54.0 / 92.0;
+const LABEL_HEIGHT: f32 = 20.0;
 const GAP: f32 = 8.0;
 const GHOST_OFFSET: Vec2 = Vec2::new(12.0, 12.0);
 const GHOST_SCALE: f32 = 0.7;
@@ -35,6 +36,7 @@ pub(super) fn show(
         .id_salt("creative_catalog")
         .auto_shrink([false, false])
         .show(ui, |list| {
+            let width = tile_width(list.available_width());
             let mut found = false;
             for group in groups {
                 let entries: Vec<_> = group
@@ -51,7 +53,7 @@ pub(super) fn show(
                 list.horizontal_wrapped(|row| {
                     row.spacing_mut().item_spacing = Vec2::splat(GAP);
                     for entry in entries {
-                        if tile(row, entry, config) {
+                        if tile(row, entry, width, config) {
                             actions.push(action_for(entry));
                         }
                     }
@@ -65,11 +67,22 @@ pub(super) fn show(
     true
 }
 
+/// Ширина, при которой ряд плиток занимает панель целиком.
+fn tile_width(panel: f32) -> f32 {
+    let columns = ((panel + GAP) / (MIN_TILE_WIDTH + GAP)).floor().max(1.0);
+    // Округление вниз: иначе последняя плитка ряда переносится на следующий.
+    ((panel - GAP * (columns - 1.0)) / columns)
+        .floor()
+        .max(MIN_TILE_WIDTH)
+}
+
 /// Рисует плитку и сообщает о нажатии.
-fn tile(ui: &mut Ui, entry: CreativeEntry, config: &AppConfig) -> bool {
-    let response = allocate_control(ui, TILE, Sense::click_and_drag(), Availability::enabled());
+fn tile(ui: &mut Ui, entry: CreativeEntry, width: f32, config: &AppConfig) -> bool {
+    let art_size = Vec2::new(width, (width * ART_RATIO).round());
+    let size = art_size + Vec2::new(0.0, LABEL_HEIGHT);
+    let response = allocate_control(ui, size, Sense::click_and_drag(), Availability::enabled());
     let rect = response.rect;
-    let art = Rect::from_min_size(rect.min, Vec2::new(TILE.x, ART_HEIGHT));
+    let art = Rect::from_min_size(rect.min, art_size);
     let painter = ui.painter_at(rect);
     tile_art::paint(&painter, art, entry, config);
     response.dnd_set_drag_payload(entry);
@@ -125,5 +138,21 @@ fn action_for(entry: CreativeEntry) -> LibraryAction {
         CreativeEntry::Transition(transition) => LibraryAction::AddTransition {
             kind: TransitionKind::BuiltIn(transition),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tiles_fill_the_panel_without_wrapping_early() {
+        for panel in [60.0, 92.0, 250.0, 392.0, 455.5, 900.0_f32] {
+            let width = tile_width(panel);
+            assert!(width >= MIN_TILE_WIDTH);
+            let columns = ((panel + GAP) / (width + GAP)).floor().max(1.0);
+            let used = columns * width + (columns - 1.0) * GAP;
+            assert!(panel - used < columns, "{panel}: пусто {}", panel - used);
+        }
     }
 }
