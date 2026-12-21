@@ -35,8 +35,6 @@ use super::request::{MediaIntent, MediaPath, MediaRequest, RequestId};
 const DEFAULT_LATENCY: Duration = Duration::from_millis(30);
 // Задержка подтверждения отмены: нажатие отмены не равно мгновенному успеху.
 const DEFAULT_CANCEL_LATENCY: Duration = Duration::from_millis(10);
-// Сколько шагов прогресса отдаёт длительная задача: по ним видно, что задача идёт.
-const TASK_STEPS: u32 = 4;
 // Число точек выдуманной формы волны.
 const WAVEFORM_PEAKS: usize = 16;
 // Размер кадра, который мок объявляет видеопотоку: величина сценария, а не измерение файла.
@@ -118,15 +116,8 @@ impl MockScenario {
 // Заготовленный ответ мока: что именно он отдаст, когда срок наступит.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MockAnswer {
-    // Ответ по виду запроса: кадр, отчёт, форма волны, состояние транспорта или завершение задачи.
+    // Ответ по виду запроса: кадр, отчёт, форма волны.
     Ready,
-    // Промежуточный прогресс длительной задачи.
-    Progress {
-        // Сколько единиц работы сделано к этому шагу.
-        done: u32,
-        // Сколько единиц работы объявлено всего.
-        total: u32,
-    },
     // Отказ с причиной.
     Failed(MediaFailure),
     // Подтверждение отмены.
@@ -156,12 +147,6 @@ impl ScheduledResponse {
             MockAnswer::Cancelled(reason) => out.push(MediaEvent::Cancelled { request, reason }),
             // Отказ приходит с причиной.
             MockAnswer::Failed(error) => out.push(MediaEvent::Failed { request, error }),
-            // Прогресс длительной задачи работу не заканчивает.
-            MockAnswer::Progress { done, total } => out.push(MediaEvent::Progress {
-                request,
-                done,
-                total,
-            }),
             // Готовый ответ зависит от вида запроса.
             MockAnswer::Ready => match self.request.intent() {
                 // Разбор файла отдаёт выдуманный отчёт по имени файла.
@@ -180,8 +165,6 @@ impl ScheduledResponse {
                     media: source.media(),
                     waveform: simulated_waveform(*range),
                 }),
-                // Длительная задача заканчивается завершением.
-                MediaIntent::LongTask { .. } => out.push(MediaEvent::TaskFinished { request }),
             },
         }
     }
@@ -241,56 +224,18 @@ impl MockMediaProvider {
             }),
             // Запрос остаётся в работе: ответа не будет, пока его не отменят.
             MockOutcome::PendingForever => self.unanswered.push(request.clone()),
-            // Готовый ответ: у длительной задачи он расписан шагами прогресса.
-            MockOutcome::Ready => match request.intent() {
-                // Длительная задача отвечает не одним событием, а ходом работы.
-                MediaIntent::LongTask { work } => self.schedule_task(request, now, work.units()),
-                // Остальные запросы отвечают одним событием.
-                _ => self.scheduled.push(ScheduledResponse {
-                    // Срок ответа раздела.
-                    due,
-                    // Запрос, к которому относится ответ.
-                    request: request.clone(),
-                    // Ответ по виду запроса.
-                    answer: MockAnswer::Ready,
-                }),
-            },
-        }
-    }
-
-    // Раскладываем ход длительной задачи: шаги прогресса и завершение.
-    fn schedule_task(&mut self, request: &MediaRequest, now: MediaClock, units: u32) {
-        // Шаг прогресса идёт через задержку раздела после предыдущего шага.
-        let step_latency = self.scenario.latency(request.intent().feature());
-        // Объявляем ход работы по шагам.
-        for step in 1..=TASK_STEPS {
-            // Сколько работы сделано к этому шагу: последний шаг закрывает объявленный объём.
-            let done = units.saturating_mul(step) / TASK_STEPS;
-            // Срок шага: задержка, умноженная на номер шага.
-            let step_due = now.advanced(step_latency * step);
-            // Записываем шаг прогресса в расписание.
-            self.scheduled.push(ScheduledResponse {
-                // Срок шага.
-                due: step_due,
-                // Запрос длительной задачи.
+            MockOutcome::Ready => self.scheduled.push(ScheduledResponse {
+                // Срок ответа раздела.
+                due,
+                // Запрос, к которому относится ответ.
                 request: request.clone(),
-                // Сколько работы сделано на шаге.
-                answer: MockAnswer::Progress { done, total: units },
-            });
+                // Ответ по виду запроса.
+                answer: MockAnswer::Ready,
+            }),
         }
-        // Завершение приходит следом за последним шагом.
-        self.scheduled.push(ScheduledResponse {
-            // Срок завершения отстоит на одну задержку дальше последнего шага.
-            due: now.advanced(step_latency * (TASK_STEPS + 1)),
-            // Запрос длительной задачи.
-            request: request.clone(),
-            // Задача завершена.
-            answer: MockAnswer::Ready,
-        });
     }
 
     // Забираем запрос из расписания вместе со всеми его ответами.
-    // У длительной задачи ответов несколько, поэтому снимаются все.
     fn take_request(&mut self, request: RequestId) -> Option<MediaRequest> {
         // Запоминаем снятый запрос: он нужен для подтверждения отмены.
         let mut taken = None;

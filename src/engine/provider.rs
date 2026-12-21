@@ -6,7 +6,7 @@ use crate::{
     media::{
         CancelReason, FramePicture, MediaClock, MediaEvent, MediaFailure, MediaIntent, MediaPath,
         RequestId, ResolvedMediaSource, SourceReport,
-        capability::{Capability, MediaCapabilities, MediaFeature, UnavailableReason},
+        capability::MediaCapabilities,
         payload::{Waveform, WaveformPeak},
         provider::MediaProvider,
         request::MediaRequest,
@@ -105,11 +105,7 @@ impl EngineMediaProvider {
 
 impl MediaProvider for EngineMediaProvider {
     fn capabilities(&self) -> MediaCapabilities {
-        // Фоновых задач (экспорт, распознавание речи) у движка пока нет — говорим об этом прямо.
-        MediaCapabilities::all_supported().with(
-            MediaFeature::LongTasks,
-            Capability::Unsupported(UnavailableReason::NotImplemented),
-        )
+        MediaCapabilities::all_supported()
     }
 
     fn submit(&mut self, request: &MediaRequest, _now: MediaClock) {
@@ -117,13 +113,6 @@ impl MediaProvider for EngineMediaProvider {
             MediaIntent::AnalyzeSource { .. } => &self.analysis,
             MediaIntent::Thumbnail { .. } => &self.thumbnails,
             MediaIntent::Waveform { .. } => &self.waveforms,
-            MediaIntent::LongTask { .. } => {
-                self.immediate.push(MediaEvent::Failed {
-                    request: request.id(),
-                    error: MediaFailure::ProviderUnavailable,
-                });
-                return;
-            }
         };
         let cancelled = Arc::new(AtomicBool::new(false));
         let job = Job {

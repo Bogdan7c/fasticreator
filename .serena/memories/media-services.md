@@ -1,4 +1,4 @@
-> Partly outdated: real provider is `src/engine/provider.rs`; the mock is test-only except simulated export. PreviewFrames/Transport no longer go through this boundary (see `mem:media-engine`).
+> Partly outdated: real provider is `src/engine/provider.rs`; the mock is test-only. `LongTasks`/`LongTask`/`Progress` are gone (export has its own process). PreviewFrames/Transport no longer go through this boundary (see `mem:media-engine`).
 
 # Медиасервисы (шаг 05; правки шага 12)
 

@@ -3,7 +3,7 @@ use super::{
     backward::BackwardReader,
     stream::{DecodePath, FrameStream, Presentation, TimedFrame},
 };
-use crate::{error::Result, ff::video_block, time::MediaTime};
+use crate::{error::Result, time::MediaTime};
 use ffmpeg_next::frame;
 use std::{collections::VecDeque, path::Path};
 
@@ -34,7 +34,6 @@ pub(crate) enum VideoReader {
 
 impl VideoReader {
     pub(crate) fn open(path: &Path, direction: Direction) -> Result<Self> {
-        let _permit = video_block::decode_permit();
         Ok(match direction {
             Direction::Forward => Self::Forward(ForwardReader::open(path)?),
             Direction::Backward => Self::Backward(BackwardReader::open(path)?),
@@ -58,7 +57,6 @@ impl VideoReader {
     /// Кадр, видимый в момент `at`. За концом файла удерживается последний кадр,
     /// до начала — первый. `None` означает, что в потоке нет ни одного кадра.
     pub(crate) fn frame_at(&mut self, at: MediaTime) -> Result<Option<DecodedFrame<'_>>> {
-        let _permit = video_block::decode_permit();
         let visible = match self {
             Self::Forward(reader) => reader.frame_at(at)?,
             Self::Backward(reader) => reader.frame_at(at)?,

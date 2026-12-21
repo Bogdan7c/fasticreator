@@ -196,52 +196,6 @@ fn failure_names_the_reason_the_provider_reported() {
     ));
 }
 
-// Длительная задача отдаёт ход работы и завершается ровно один раз.
-#[test]
-fn long_task_reports_progress_and_finishes_once() {
-    // Собираем службу с обычным сценарием.
-    let mut media_service = service(MockScenario::default());
-    // Запускаем длительную задачу объёмом сто единиц работы.
-    let _ = media_service
-        .submit(
-            // Задача объявляет свой объём.
-            MediaIntent::LongTask {
-                // Объём работы.
-                work: TaskWork::of_units(100),
-            },
-            // Задача запускается сразу.
-            clock(0.0),
-        )
-        .expect("задача помещается в очередь");
-    // Забираем события после того, как задача обязана закончиться.
-    let events = pump(&mut media_service, 10.0);
-    // Собираем ход работы: сколько сделано из всего объёма.
-    let progress: Vec<(u32, u32)> = events
-        // Разбираем события по видам.
-        .iter()
-        // Нас интересует только прогресс.
-        .filter_map(|event| match event {
-            // Прогресс называет сделанное и объявленное.
-            MediaEvent::Progress { done, total, .. } => Some((*done, *total)),
-            // Остальные события к ходу работы отношения не имеют.
-            _ => None,
-        })
-        // Собираем ход работы в список.
-        .collect();
-    // Работа идёт по шагам и доходит до объявленного объёма.
-    assert_eq!(progress, vec![(25, 100), (50, 100), (75, 100), (100, 100)]);
-    // Завершение приходит ровно один раз.
-    let finishes = events
-        // Считаем только завершения задачи.
-        .iter()
-        .filter(|event| matches!(event, MediaEvent::TaskFinished { .. }))
-        .count();
-    // Задача закрывается одним событием.
-    assert_eq!(finishes, 1);
-    // Задача закрыта и очередь пуста.
-    assert_eq!(media_service.statistics().in_flight(), 0);
-}
-
 // Запрос без ответа остаётся в очереди, пока его не отменят.
 #[test]
 fn a_request_without_an_answer_waits_until_it_is_cancelled() {

@@ -92,27 +92,6 @@ pub enum MediaPathError {
     Empty,
 }
 
-// Объём длительной задачи в условных единицах: по нему считается прогресс.
-// Снимок и параметры конкретной работы остаются у её владельца (`export`), чтобы общий
-// media service не получил доступ к документу.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TaskWork(u32);
-// Реализация чтения объёма задачи.
-impl TaskWork {
-    // Собираем объём задачи из числа единиц работы.
-    pub const fn of_units(units: u32) -> Self {
-        // Запоминаем объявленный объём работы.
-        Self(units)
-    }
-
-    // Отдаём число единиц работы.
-    #[cfg(test)]
-    pub const fn units(self) -> u32 {
-        // Возвращаем объявленный объём.
-        self.0
-    }
-}
-
 // Разрешённый source для работы с отдельным материалом вне контекста проекта.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedMediaSource {
@@ -203,11 +182,6 @@ pub enum MediaIntent {
         // Диапазон источника, для которого нужна форма волны.
         range: TimeRange,
     },
-    // Запустить длительную задачу: прогресс, отмена и итог приходят событиями.
-    LongTask {
-        // Объявленный объём работы.
-        work: TaskWork,
-    },
 }
 
 // Реализация свойств намерения.
@@ -222,8 +196,6 @@ impl MediaIntent {
             Self::Thumbnail { .. } => MediaFeature::Thumbnails,
             // Форма волны.
             Self::Waveform { .. } => MediaFeature::Waveform,
-            // Длительные задачи.
-            Self::LongTask { .. } => MediaFeature::LongTasks,
         }
     }
 }

@@ -3,7 +3,7 @@
 - Fast check: `cargo check -p fasticut --all-targets`; one area: `cargo test -p fasticut --bins <filter>`.
 - Suites (independent, can run in parallel after one build): `cargo test -p media-engine`, `cargo test -p fasticut --bins`, `cargo test -p fasticut-ui`, native window tests in `tests/`.
 - Lint/format: `cargo clippy --workspace --all-targets`, `cargo fmt --all --check`.
-- NEVER `cargo test -- --ignored` for the whole workspace or `--ignored export`: encoder tests hang the GPU.
+- NEVER `cargo test -- --ignored` for the whole workspace or `--ignored export`: encoder tests can hang the GPU. With consent: one at a time, `cargo test -p fasticut --test export_helper -- --ignored --exact <name>`.
 - Visual goldens: `cargo test -p fasticut --bins capture_visual_candidates -- --ignored` writes `/tmp/fasticut-golden-candidates`; look at the images, then copy to `docs/visual-parity/goldens` with the manifest. Do not use UPDATE_SNAPSHOTS.
 - Run: `cargo run -- --fixture demo`, `cargo run -- <project.fcut> --window 1600x900 --workspace <file>`, `--list-fixtures`.
 - Project with real generated media: `FASTICUT_LIVE_PROJECT=<path> cargo test -p fasticut --bins write_live_project -- --ignored`.

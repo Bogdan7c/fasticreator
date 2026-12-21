@@ -10,7 +10,7 @@ mod atomic_file;
 mod config;
 // Декларируем единую точку монтажных изменений: команды и владельца документа.
 mod editor;
-// Контракт export simulation: параметры, capabilities и снимки фоновых задач.
+// Экспорт в видеофайл: очередь задач и отдельный процесс, который кодирует.
 mod export;
 // Декларируем доменную модель проекта.
 mod model;
@@ -45,10 +45,14 @@ use app::EditorApp;
 // Импортируем разбор аргументов, запрос запуска и текст справки.
 use model::fixtures::{CliRequest, parse_args, usage};
 
-// Запускаем нативное окно редактора.
-fn main() -> anyhow::Result<()> {
+// Запускаем нативное окно редактора или, по особому ключу, экспорт без окна.
+fn main() -> anyhow::Result<std::process::ExitCode> {
     // Собираем аргументы запуска без имени программы.
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Этот ключ передаёт только сам редактор: человеку он не нужен, поэтому в справке его нет.
+    if args.first().is_some_and(|flag| flag == export::HELPER_FLAG) {
+        return Ok(export::run_helper());
+    }
     // Разбираем аргументы до открытия окна: неизвестный флаг не должен открывать окно молча.
     let request = match parse_args(&args) {
         // Аргументы понятны: продолжаем запуск.
@@ -68,7 +72,7 @@ fn main() -> anyhow::Result<()> {
             // Выводим список наборов и правила запуска.
             print!("{}", usage());
             // Завершаем запуск успешно: окно для справки не нужно.
-            return Ok(());
+            return Ok(std::process::ExitCode::SUCCESS);
         }
         // Разработчик просит окно: набор и условия показа приходят в запросе.
         CliRequest::Run(run) => run,
@@ -101,5 +105,6 @@ fn main() -> anyhow::Result<()> {
     shell::run(
         move |gpu| EditorApp::start(config, run, gpu),
         shell_settings,
-    )
+    )?;
+    Ok(std::process::ExitCode::SUCCESS)
 }

@@ -2,7 +2,7 @@
 //! Весь `unsafe` движка собран в этом каталоге и в `decode`.
 pub(crate) mod graph;
 pub(crate) mod hardware;
-pub(crate) mod video_block;
+pub(crate) mod stream_header;
 
 use std::sync::OnceLock;
 

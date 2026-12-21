@@ -21,7 +21,7 @@ pub mod window_frame;
 pub mod confirm;
 // Тексты о командах монтажа: причины отказа и подтверждения изменений.
 pub mod notices;
-// Модальный export simulation и общий список фоновых задач.
+// Окно экспорта и общий список фоновых задач.
 pub mod export;
 // Модальная таблица реальных editor shortcuts.
 pub mod shortcuts;

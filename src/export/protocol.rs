@@ -1,0 +1,82 @@
+//! Сообщения между редактором и помощником: по одной строке JSON.
+//!
+//! Редактор пишет задание первой строкой stdin и держит канал открытым. Закрытый канал значит
+//! «отмена»: так помощник узнаёт и о кнопке Cancel, и о том, что редактора больше нет.
+use super::queue::ExportSnapshot;
+use super::request::ExportFormat;
+use crate::model::project::Project;
+use crate::project_file;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+/// Ключ запуска программы в роли помощника.
+pub(crate) const HELPER_FLAG: &str = "--export-helper";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct ExportTask {
+    /// Монтаж в формате файла проекта: помощник читает его тем же кодом, что и сохранённый проект.
+    project: String,
+    pub(super) output: PathBuf,
+    pub(super) start_ticks: i64,
+    pub(super) end_ticks: i64,
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) frame_rate_numerator: u32,
+    pub(super) frame_rate_denominator: u32,
+    pub(super) format: ExportFormat,
+    pub(super) video_bit_rate: u64,
+    /// `None` — файл без звука.
+    pub(super) audio_bit_rate: Option<u32>,
+}
+
+impl ExportTask {
+    pub(super) fn new(snapshot: &ExportSnapshot) -> Result<Self, String> {
+        let request = snapshot.request();
+        let project = project_file::encode(snapshot.project())
+            .map_err(|error| format!("The project cannot be handed over: {error:?}"))?;
+        let rate = request.frame_rate.ratio();
+        let rate_part = |value: u64| u32::try_from(value).map_err(|error| error.to_string());
+        Ok(Self {
+            project: String::from_utf8(project).map_err(|error| error.to_string())?,
+            output: request.output.clone(),
+            start_ticks: request.range.start().ticks(),
+            end_ticks: request.range.end().ticks(),
+            width: request.frame_size.width(),
+            height: request.frame_size.height(),
+            frame_rate_numerator: rate_part(rate.numerator())?,
+            frame_rate_denominator: rate_part(rate.denominator())?,
+            format: request.format,
+            video_bit_rate: request.video_bit_rate(),
+            audio_bit_rate: request.audio_bit_rate(),
+        })
+    }
+
+    pub(super) fn project(&self) -> Result<Project, String> {
+        project_file::decode(self.project.as_bytes())
+            .map_err(|error| format!("The project cannot be read: {error:?}"))
+    }
+}
+
+/// Что помощник сообщает в stdout. Всё, кроме `Progress`, — последнее сообщение.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum HelperMessage {
+    /// Доля готового от 0 до 1.
+    Progress(f64),
+    Finished,
+    Cancelled,
+    Failed(String),
+}
+
+impl HelperMessage {
+    pub(super) const fn is_last(&self) -> bool {
+        !matches!(self, Self::Progress(_))
+    }
+}
+
+/// Одна строка канала. Перевод строки внутри JSON всегда экранирован.
+pub(super) fn to_line(message: &impl Serialize) -> Result<String, String> {
+    serde_json::to_string(message)
+        .map(|text| text + "\n")
+        .map_err(|error| error.to_string())
+}

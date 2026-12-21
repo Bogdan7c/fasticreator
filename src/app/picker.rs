@@ -23,6 +23,8 @@ pub trait FilePicker {
     fn pick_media_files(&self) -> Vec<PathBuf>;
     // Спрашиваем файл таблицы цвета. `None` — диалог закрыт.
     fn pick_lut_file(&self) -> Option<PathBuf>;
+    /// Куда записать готовое видео; системный диалог сам спросит о замене файла.
+    fn pick_video_to_save(&self, suggested: &Path) -> Option<PathBuf>;
 }
 
 // Расширения материала, которые предлагает диалог импорта.
@@ -81,6 +83,17 @@ impl FilePicker for SystemFilePicker {
         rfd::FileDialog::new()
             .add_filter("Color lookup table", &["cube"])
             .pick_file()
+    }
+
+    fn pick_video_to_save(&self, suggested: &Path) -> Option<PathBuf> {
+        let mut dialog = rfd::FileDialog::new();
+        if let Some(folder) = suggested.parent().filter(|folder| folder.is_dir()) {
+            dialog = dialog.set_directory(folder);
+        }
+        if let Some(name) = suggested.file_name() {
+            dialog = dialog.set_file_name(name.to_string_lossy());
+        }
+        dialog.save_file()
     }
 }
 

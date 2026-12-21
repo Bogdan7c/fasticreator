@@ -12,15 +12,13 @@ pub enum MediaFeature {
     Thumbnails,
     // Форма волны звука по диапазону источника.
     Waveform,
-    // Длительные задачи: анализ, автосубтитры и экспорт.
-    LongTasks,
 }
 
 // Нумерация разделов: ей пользуется только тестовый исполнитель для таблиц «раздел → значение».
 #[cfg(test)]
 impl MediaFeature {
     // Число разделов: размер таблиц.
-    pub const COUNT: usize = 4;
+    pub const COUNT: usize = 3;
 
     // Номер раздела совпадает с порядком в перечислении.
     pub const fn index(self) -> usize {
@@ -28,13 +26,19 @@ impl MediaFeature {
             Self::SourceAnalysis => 0,
             Self::Thumbnails => 1,
             Self::Waveform => 2,
-            Self::LongTasks => 3,
         }
     }
 }
 
 // Причина недоступности раздела: интерфейс объясняет ей отказ, а не молчаливым запретом.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "движок умеет всё; отказы изображает исполнитель тестов"
+    )
+)]
 pub enum UnavailableReason {
     // Раздел требует настоящего медиадвижка, который пока не подключён.
     EngineMissing,
@@ -48,12 +52,20 @@ pub enum Capability {
     // Раздел доступен: запросы этого вида исполнитель принимает.
     Supported,
     // Раздел недоступен: причина обязательна, иначе интерфейс не сможет её объяснить.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "движок умеет всё; отказы изображает исполнитель тестов"
+        )
+    )]
     Unsupported(UnavailableReason),
 }
 
 // Реализация чтения возможности.
 impl Capability {
     // Проверяем доступность раздела.
+    #[cfg(test)]
     pub const fn is_supported(self) -> bool {
         // Доступен только явно поддержанный раздел.
         matches!(self, Self::Supported)
@@ -70,8 +82,6 @@ pub struct MediaCapabilities {
     thumbnails: Capability,
     // Форма волны.
     waveform: Capability,
-    // Длительные задачи.
-    long_tasks: Capability,
 }
 
 // Реализация сборки и чтения таблицы возможностей.
@@ -86,8 +96,6 @@ impl MediaCapabilities {
             thumbnails: Capability::Supported,
             // Форма волны.
             waveform: Capability::Supported,
-            // Длительные задачи.
-            long_tasks: Capability::Supported,
         }
     }
 
@@ -101,13 +109,12 @@ impl MediaCapabilities {
             MediaFeature::Thumbnails => self.thumbnails,
             // Форма волны.
             MediaFeature::Waveform => self.waveform,
-            // Длительные задачи.
-            MediaFeature::LongTasks => self.long_tasks,
         }
     }
 
     // Объявляем возможность одного раздела, не меняя остальные.
     // Так сценарий мока и настоящий исполнитель называют недоступное с причиной.
+    #[cfg(test)]
     pub fn with(self, feature: MediaFeature, capability: Capability) -> Self {
         // Копируем таблицу и подменяем одно поле: остальные возможности остаются прежними.
         match feature {
@@ -124,11 +131,6 @@ impl MediaCapabilities {
             // Форма волны.
             MediaFeature::Waveform => Self {
                 waveform: capability,
-                ..self
-            },
-            // Длительные задачи.
-            MediaFeature::LongTasks => Self {
-                long_tasks: capability,
                 ..self
             },
         }

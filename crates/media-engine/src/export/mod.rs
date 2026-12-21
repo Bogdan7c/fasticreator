@@ -8,11 +8,12 @@
 //! обрыва на ходу. Кадр VAAPI, отданный кодеру Vulkan (`hwmap` + `h264_vulkan`), подвешивает
 //! видеоблок и в консоли, поэтому такой связки здесь быть не должно.
 //!
-//! ВНИМАНИЕ: в свежем процессе экспорт проходит (15 запусков из 15), а в процессе, который до этого
-//! уже открывал и закрывал декодеры, подвешивает видеоблок даже без параллельной работы. Причина
-//! внутри процесса ещё не найдена. После сброса видеоблока Mesa завершает весь процесс (`abort`),
-//! поэтому запускать экспорт внутри редактора нельзя: пропали бы несохранённые правки.
+//! ВНИМАНИЕ: вызывать [`export`] только в отдельном свежем процессе. В процессе, который до этого
+//! открывал и закрывал декодеры, кодер подвешивает видеоблок даже без параллельной работы.
+//! Причина внутри процесса не найдена. После сброса видеоблока Mesa завершает весь процесс
+//! (`abort`), а вместе с редактором пропали бы несохранённые правки.
 mod audio;
+mod muxer;
 mod video;
 
 #[cfg(test)]
@@ -21,13 +22,12 @@ mod tests;
 use crate::{
     audio::AudioMixer,
     error::{EngineError, Result},
-    ff::video_block,
     gpu::GpuContext,
     render::{FrameRenderer, LayerIssue},
     time::{FrameRate, MediaRange, MediaTime},
     timeline::{PixelSize, Timeline, VisualContent},
 };
-use ffmpeg_next::{Dictionary, Packet, Rational, encoder, ffi, format};
+use muxer::{Muxer, drain};
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
@@ -86,16 +86,21 @@ struct UnfinishedFile {
     target: PathBuf,
 }
 
+/// Куда процесс `process_id` пишет, пока файл `target` не готов. Нужно и тому, кто убирает
+/// за упавшим процессом. `None` — в пути нет имени файла.
+pub fn unfinished_path(target: &Path, process_id: u32) -> Option<PathBuf> {
+    let mut hidden = std::ffi::OsString::from(".");
+    hidden.push(target.file_name()?);
+    hidden.push(format!(".{process_id}.part"));
+    Some(target.with_file_name(hidden))
+}
+
 impl UnfinishedFile {
     fn new(target: &Path) -> Result<Self> {
-        let name = target
-            .file_name()
+        let temporary = unfinished_path(target, std::process::id())
             .ok_or_else(|| EngineError::InvalidRequest("в пути экспорта нет имени файла".into()))?;
-        let mut hidden = std::ffi::OsString::from(".");
-        hidden.push(name);
-        hidden.push(format!(".{}.part", std::process::id()));
         Ok(Self {
-            temporary: target.with_file_name(hidden),
+            temporary,
             target: target.to_owned(),
         })
     }
@@ -115,38 +120,6 @@ impl Drop for UnfinishedFile {
     }
 }
 
-/// Открытый файл и правило пересчёта времени пакетов.
-struct Muxer {
-    output: format::context::Output,
-    path: PathBuf,
-}
-
-impl Muxer {
-    fn write(&mut self, mut packet: Packet, stream: usize, time_base: Rational) -> Result<()> {
-        let stream_base = self
-            .output
-            .stream(stream)
-            .map_or(time_base, |stream| stream.time_base());
-        packet.set_stream(stream);
-        packet.rescale_ts(time_base, stream_base);
-        packet
-            .write_interleaved(&mut self.output)
-            .map_err(|error| self.failure(error))
-    }
-
-    fn failure(&self, reason: impl std::fmt::Display) -> EngineError {
-        EngineError::Output {
-            path: self.path.clone(),
-            reason: reason.to_string(),
-        }
-    }
-}
-
-/// Идёт ли сейчас экспорт. Превью в это время не обновляется, см. `ff::video_block`.
-pub fn is_running() -> bool {
-    video_block::is_exclusive()
-}
-
 /// Записывает кусок монтажа в файл. `progress` получает долю готового от 0 до 1.
 /// Любой слой со сбоем останавливает экспорт: тихо потерянный клип хуже ошибки.
 pub fn export(
@@ -159,7 +132,6 @@ pub fn export(
     validate(timeline, settings)?;
     crate::ff::ensure_initialized()?;
     let unfinished = UnfinishedFile::new(&settings.path)?;
-    let _video_block = video_block::take_exclusive();
     write_file(
         gpu,
         timeline,
@@ -205,41 +177,16 @@ fn write_file(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(f64),
 ) -> Result<()> {
-    let output = format::output_as(path, settings.container.muxer()).map_err(|error| {
-        EngineError::Output {
-            path: settings.path.clone(),
-            reason: error.to_string(),
-        }
-    })?;
-    let mut muxer = Muxer {
-        output,
-        path: settings.path.clone(),
-    };
-    // Контейнеры MP4 и MKV хранят заголовок кодека отдельно от кадров.
-    let global_header = muxer
-        .output
-        .format()
-        .flags()
-        .contains(format::flag::Flags::GLOBAL_HEADER);
-    let mut picture = video::VideoTrack::open(&mut muxer, settings, global_header)?;
+    let mut muxer = Muxer::create(path, settings.container, &settings.path)?;
+    let mut picture = video::VideoTrack::open(&mut muxer, settings)?;
     let mut sound = match settings.sound {
         SoundTrack::Aac { bit_rate } => Some(audio::SoundWriter::open(
             &mut muxer,
             timeline.audio,
             bit_rate,
-            global_header,
         )?),
         SoundTrack::None => None,
     };
-    let mut options = Dictionary::new();
-    if settings.container != Container::Mkv {
-        // Оглавление в начале файла: ролик из сети начинает играть сразу.
-        options.set("movflags", "+faststart");
-    }
-    // Неизвестные контейнеру параметры FFmpeg возвращает обратно: здесь их не бывает.
-    let header = muxer.output.write_header_with(options).map(|_| ());
-    header.map_err(|error| muxer.failure(error))?;
-
     let mut renderer = FrameRenderer::new(gpu.clone());
     let mut mixer = AudioMixer::new();
     let frames = frame_count(settings);
@@ -270,10 +217,7 @@ fn write_file(
     if let Some(sound) = &mut sound {
         sound.finish(&mut muxer)?;
     }
-    muxer
-        .output
-        .write_trailer()
-        .map_err(|error| muxer.failure(error))
+    muxer.finish()
 }
 
 /// Число кадров с округлением вверх: последний неполный кадр тоже виден.
@@ -296,22 +240,4 @@ fn reject_issues(issues: Vec<LayerIssue>) -> Result<()> {
 
 fn encode_error(error: ffmpeg_next::Error) -> EngineError {
     EngineError::Encode(error.to_string())
-}
-
-/// Забирает у кодера всё готовое и пишет в файл.
-fn drain(
-    muxer: &mut Muxer,
-    encoder: &mut encoder::Encoder,
-    stream: usize,
-    time_base: Rational,
-) -> Result<()> {
-    loop {
-        let mut packet = Packet::empty();
-        match encoder.receive_packet(&mut packet) {
-            Ok(()) => muxer.write(packet, stream, time_base)?,
-            Err(ffmpeg_next::Error::Eof) => return Ok(()),
-            Err(ffmpeg_next::Error::Other { errno }) if errno == ffi::EAGAIN => return Ok(()),
-            Err(error) => return Err(encode_error(error)),
-        }
-    }
 }

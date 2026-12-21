@@ -225,9 +225,14 @@ fn state_gallery(mode: Evidence) {
     );
     // Настоящий верхний control, modal route и production unavailable остаются проверяемыми.
     ui.get_by_label("Export").click();
+    settle(&mut ui);
+    // Домашняя папка у каждой машины своя.
+    ui.state_mut()
+        .export_ui
+        .set_output(std::path::Path::new("/videos/Untitled.mp4"));
     ui.remove_cursor();
     settle(&mut ui);
-    evidence(&mut ui, "export-simulation", mode);
+    evidence(&mut ui, "export-dialog", mode);
 }
 
 #[test]
@@ -254,6 +259,9 @@ impl super::picker::FilePicker for ImportPicker {
         None
     }
     fn pick_project_to_save(&self, _: &str) -> Option<PathBuf> {
+        None
+    }
+    fn pick_video_to_save(&self, _: &std::path::Path) -> Option<std::path::PathBuf> {
         None
     }
     fn pick_lut_file(&self) -> Option<std::path::PathBuf> {

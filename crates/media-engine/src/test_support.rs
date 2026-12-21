@@ -2,7 +2,7 @@
 //! Чтение видеопамяти процессором существует только здесь; рабочий код его не делает.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::{
-    gpu::{GpuContext, required_features},
+    gpu::GpuContext,
     render::RenderedFrame,
     time::{FrameRate, MediaRange, MediaTime},
     timeline::*,
@@ -21,18 +21,8 @@ pub const CANVAS: PixelSize = PixelSize {
 
 pub fn gpu() -> GpuContext {
     static GPU: OnceLock<GpuContext> = OnceLock::new();
-    GPU.get_or_init(|| {
-        let instance = wgpu::Instance::default();
-        let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
-            .expect("для тестов движка нужна видеокарта");
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            required_features: required_features(),
-            ..Default::default()
-        }))
-        .expect("видеокарта должна уметь общую память с декодером");
-        GpuContext::new(device, queue)
-    })
-    .clone()
+    GPU.get_or_init(|| GpuContext::headless().expect("для тестов движка нужна видеокарта"))
+        .clone()
 }
 
 /// Создаёт файл командой `ffmpeg`. Готовый файл лежит в `target` и служит следующим

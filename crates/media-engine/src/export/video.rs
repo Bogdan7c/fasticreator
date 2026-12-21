@@ -1,5 +1,5 @@
 //! Видеодорожка файла: кадр рисуется шейдером прямо в видеопамяти кодера.
-use super::{ExportSettings, Muxer, VideoCodec, drain, encode_error};
+use super::{Container, ExportSettings, Muxer, VideoCodec, drain, encode_error};
 use crate::{
     error::{EngineError, Result},
     ff::hardware::{EncoderSurfaces, GpuDevice},
@@ -32,11 +32,7 @@ impl VideoCodec {
 }
 
 impl VideoTrack {
-    pub(super) fn open(
-        muxer: &mut Muxer,
-        settings: &ExportSettings,
-        global_header: bool,
-    ) -> Result<Self> {
+    pub(super) fn open(muxer: &mut Muxer, settings: &ExportSettings) -> Result<Self> {
         let name = settings.codec.encoder_name();
         let codec = encoder::find_by_name(name)
             .ok_or_else(|| EngineError::Encode(format!("нет кодера {name}")))?;
@@ -66,7 +62,7 @@ impl VideoTrack {
             (*raw).color_trc = color::TransferCharacteristic::BT709.into();
             (*raw).hw_frames_ctx = surfaces.new_reference()?;
         }
-        if global_header {
+        if muxer.needs_global_header() {
             context.set_flags(codec::flag::Flags::GLOBAL_HEADER);
         }
         let mut options = Dictionary::new();
@@ -74,8 +70,13 @@ impl VideoTrack {
         let encoder = context
             .open_as_with(codec, options)
             .map_err(|error| EngineError::Encode(format!("{name}: {error}")))?;
-        let mut stream = muxer.output.add_stream(codec).map_err(encode_error)?;
+        let mut stream = muxer.add_stream(codec).map_err(encode_error)?;
         stream.set_parameters(&encoder);
+        if settings.codec == VideoCodec::Hevc && settings.container != Container::Mkv {
+            // С обычной для FFmpeg меткой `hev1` файл не открывают проигрыватели Apple.
+            // SAFETY: описание дорожки живо, пока открыт файл; поле — простое число.
+            unsafe { (*(*stream.as_mut_ptr()).codecpar).codec_tag = u32::from_le_bytes(*b"hvc1") }
+        }
         stream.set_time_base(time_base);
         stream.set_avg_frame_rate(time_base.invert());
         let stream = stream.index();
@@ -115,14 +116,20 @@ impl VideoTrack {
         surface.set_color_primaries(color::Primaries::BT709);
         surface.set_color_transfer_characteristic(color::TransferCharacteristic::BT709);
         self.encoder.send_frame(&surface).map_err(encode_error)?;
-        drain(muxer, &mut self.encoder, self.stream, self.time_base)
+        self.drain(muxer)
     }
 
     pub(super) fn finish(&mut self, muxer: &mut Muxer) -> Result<()> {
         self.encoder.send_eof().map_err(encode_error)?;
-        drain(muxer, &mut self.encoder, self.stream, self.time_base)?;
+        self.drain(muxer)?;
         self.drained = true;
         Ok(())
+    }
+
+    fn drain(&mut self, muxer: &mut Muxer) -> Result<()> {
+        drain(&mut self.encoder, |packet| {
+            muxer.write_picture(packet, self.stream, self.time_base)
+        })
     }
 }
 

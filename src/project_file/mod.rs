@@ -30,8 +30,8 @@ pub use atomic::{AtomicProjectWriter, ProjectWriter, save_document};
 // Отдаём наружу причины отказа при работе с файлом.
 pub use error::{LoadError, WriteError};
 // Отдаём наружу чтение проекта с диска.
-pub use read::load_document;
+pub use read::{load_document, unresolved_sources};
 // Отдаём наружу имя файла по умолчанию и расширение файла проекта.
 pub use schema::{DEFAULT_FILE_NAME, FILE_EXTENSION, LEGACY_FILE_EXTENSION};
-#[cfg(test)]
+// Экспорт передаёт монтаж своему процессу в том же формате, что и файл проекта.
 pub(crate) use {read::decode, write::encode};

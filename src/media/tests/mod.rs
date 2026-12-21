@@ -12,7 +12,6 @@ use super::payload::SourceReport;
 // Импортируем запрос, намерения и source descriptor: тесты мока подают запросы напрямую.
 use super::request::{
     MediaIntent, MediaPath, MediaRequest, RequestId, ResolvedMediaSource, SessionGeneration,
-    TaskWork,
 };
 // Импортируем контракт исполнителя: тесты мока зовут его методы напрямую.
 use super::provider::MediaProvider;

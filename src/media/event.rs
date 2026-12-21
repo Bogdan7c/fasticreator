@@ -69,28 +69,6 @@ pub enum MediaEvent {
         // Размах амплитуды по диапазону источника.
         waveform: Waveform,
     },
-    // Промежуточный прогресс длительной задачи: запрос остаётся в работе.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "долгие задачи движка появятся с экспортом")
-    )]
-    Progress {
-        // Запрос длительной задачи.
-        request: RequestId,
-        // Сколько единиц работы уже сделано.
-        done: u32,
-        // Сколько единиц работы объявлено всего.
-        total: u32,
-    },
-    // Длительная задача завершена.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "долгие задачи движка появятся с экспортом")
-    )]
-    TaskFinished {
-        // Запрос длительной задачи.
-        request: RequestId,
-    },
     // Запрос отклонён с причиной.
     Failed {
         // Запрос, который не удалось выполнить.
@@ -119,25 +97,10 @@ impl MediaEvent {
             Self::SourceAnalyzed { request, .. } => *request,
             // Форма волны.
             Self::WaveformReady { request, .. } => *request,
-            // Прогресс длительной задачи.
-            Self::Progress { request, .. } => *request,
-            // Завершение длительной задачи.
-            Self::TaskFinished { request } => *request,
             // Отказ.
             Self::Failed { request, .. } => *request,
             // Отмена.
             Self::Cancelled { request, .. } => *request,
-        }
-    }
-
-    // Проверяем, закрывает ли событие запрос: прогресс работу не заканчивает.
-    pub const fn is_final(&self) -> bool {
-        // Разбираем событие по видам: промежуточным бывает только прогресс.
-        match self {
-            // Прогресс оставляет запрос в работе.
-            Self::Progress { .. } => false,
-            // Остальные события работу над запросом заканчивают.
-            _ => true,
         }
     }
 }

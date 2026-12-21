@@ -22,12 +22,7 @@ pub(super) struct SoundWriter {
 }
 
 impl SoundWriter {
-    pub(super) fn open(
-        muxer: &mut Muxer,
-        format: AudioFormat,
-        bit_rate: u32,
-        global_header: bool,
-    ) -> Result<Self> {
+    pub(super) fn open(muxer: &mut Muxer, format: AudioFormat, bit_rate: u32) -> Result<Self> {
         let codec = encoder::find(codec::Id::AAC)
             .ok_or_else(|| EngineError::Encode("нет кодера AAC".into()))?;
         let layout = channel_layout(format.channels);
@@ -41,11 +36,11 @@ impl SoundWriter {
         context.set_format(SAMPLE_FORMAT);
         context.set_bit_rate(bit_rate as usize);
         context.set_time_base(time_base);
-        if global_header {
+        if muxer.needs_global_header() {
             context.set_flags(codec::flag::Flags::GLOBAL_HEADER);
         }
         let encoder = context.open_as(codec).map_err(encode_error)?;
-        let mut stream = muxer.output.add_stream(codec).map_err(encode_error)?;
+        let mut stream = muxer.add_stream(codec).map_err(encode_error)?;
         stream.set_parameters(&encoder);
         stream.set_time_base(time_base);
         let stream = stream.index();
@@ -103,6 +98,8 @@ impl SoundWriter {
 
     fn drain(&mut self, muxer: &mut Muxer) -> Result<()> {
         let time_base = Rational::new(1, self.format.sample_rate as i32);
-        drain(muxer, &mut self.encoder, self.stream, time_base)
+        drain(&mut self.encoder, |packet| {
+            muxer.write_sound(packet, self.stream, time_base)
+        })
     }
 }

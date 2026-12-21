@@ -65,6 +65,9 @@ impl FilePicker for MediaPicker {
         None
     }
 
+    fn pick_video_to_save(&self, _: &std::path::Path) -> Option<std::path::PathBuf> {
+        None
+    }
     fn pick_lut_file(&self) -> Option<std::path::PathBuf> {
         None
     }

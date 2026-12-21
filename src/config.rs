@@ -365,12 +365,15 @@ impl Default for UiCopy {
 #[derive(Debug, Clone)]
 pub struct BackgroundProgressConfig {
     pub poll_interval: std::time::Duration,
+    /// Помощник экспорта будит окно сам. Этот редкий кадр нужен, чтобы заметить зависшего.
+    pub export_check_interval: std::time::Duration,
 }
 
 impl Default for BackgroundProgressConfig {
     fn default() -> Self {
         Self {
             poll_interval: std::time::Duration::from_millis(16),
+            export_check_interval: std::time::Duration::from_millis(500),
         }
     }
 }

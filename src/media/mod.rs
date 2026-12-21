@@ -45,10 +45,7 @@ pub use request::{MediaIntent, MediaPath, RequestId, ResolvedMediaSource};
 pub(crate) mod mock;
 #[cfg(test)]
 pub(crate) use mock::{MockMediaProvider, MockScenario};
-// Внутренние consumers очереди длительных задач получают точные причины отмены и объём работы.
-pub(crate) use request::TaskWork;
 // Отдаём наружу службу и причины отказа принять запрос.
-pub(crate) use service::CancelError;
 pub use service::{MediaService, SubmitError};
 // Отдаём наружу отчёт о разборе источника: по нему библиотека собирает источник документа.
 pub use payload::SourceReport;

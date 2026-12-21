@@ -208,7 +208,7 @@ pub fn show(
         // Просьба свернуть окно.
         actions.push(TopBarAction::Minimize);
     }
-    // Export открывает только диалог параметров: запуск simulation решает app owner после валидации.
+    // Export открывает только диалог параметров: запуск решает владелец приложения после проверки.
     if export.clicked() {
         actions.push(TopBarAction::OpenExport);
     }

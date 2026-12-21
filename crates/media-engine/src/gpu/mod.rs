@@ -1,8 +1,11 @@
 //! Видеокарта движка: общее с интерфейсом устройство wgpu.
 //!
-//! Движок не создаёт своего устройства. Поэтому собранный кадр — обычная текстура
-//! интерфейса, и копировать её для показа не нужно.
+//! В редакторе движок не создаёт своего устройства. Поэтому собранный кадр — обычная текстура
+//! интерфейса, и копировать её для показа не нужно. Своё устройство нужно только процессу
+//! без окна: экспорту и проверкам.
 pub(crate) mod dma_buf;
+
+use crate::error::{EngineError, Result};
 
 /// Возможности видеокарты, без которых кадры нельзя держать в видеопамяти.
 /// Приложение запрашивает их при открытии устройства.
@@ -21,5 +24,35 @@ pub struct GpuContext {
 impl GpuContext {
     pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
         Self { device, queue }
+    }
+
+    /// Открывает видеокарту без окна.
+    pub fn headless() -> Result<Self> {
+        pollster::block_on(async {
+            let gpu_error = |reason: String| EngineError::Gpu(reason);
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::VULKAN,
+                ..wgpu::InstanceDescriptor::new_without_display_handle()
+            });
+            let adapter = instance
+                .request_adapter(&wgpu::RequestAdapterOptions {
+                    // Как у окна редактора: обе программы должны выбрать одну видеокарту.
+                    power_preference: wgpu::PowerPreference::LowPower,
+                    ..Default::default()
+                })
+                .await
+                .map_err(|error| gpu_error(error.to_string()))?;
+            let (device, queue) = adapter
+                .request_device(&wgpu::DeviceDescriptor {
+                    label: Some("fasticut headless device"),
+                    required_features: required_features(),
+                    // Кадр экспорта может быть больше экрана.
+                    required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
+                    ..Default::default()
+                })
+                .await
+                .map_err(|error| gpu_error(error.to_string()))?;
+            Ok(Self::new(device, queue))
+        })
     }
 }

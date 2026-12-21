@@ -22,7 +22,7 @@ use crate::library::{CardKey, ImportId, ImportQueue};
 // Импортируем команду монтажа: импорт и удаление источника идут через владельца документа.
 use crate::editor::EditorCommand;
 // Импортируем owner export snapshots и intents его модального UI.
-use crate::export::{ExportCancelError, ExportQueue, ExportStartError};
+use crate::export::{ExportNews, ExportQueue, ExportRequest};
 // Импортируем описание источника, адрес его содержимого и политику удаления: импорт и библиотека.
 use crate::model::media::{MediaContentKey, MediaRemovalPolicy, MediaSourceSpec};
 // Идентификатор source нужен re-link маршруту: действие адресует источник, не карточку.
@@ -111,8 +111,10 @@ pub struct EditorApp {
     imports: ImportQueue,
     // Медиасервисы: очередь запросов, их актуальность и ограничение очереди.
     media: MediaService,
-    // Export simulation владеет immutable snapshot-ами, фазами и request mapping своих задач.
+    // Экспорт: снимки монтажа, ход задач и порядок запуска.
     exports: ExportQueue,
+    #[cfg(test)]
+    fake_exports: crate::export::fake::FakeRunner,
     // Draft modal относится к окну, а не к документу и не к export job.
     export_ui: ExportUiState,
     // Адаптер представления: кадры сервиса становятся текстурами egui.
@@ -243,8 +245,9 @@ impl EditorApp {
             imports: ImportQueue::default(),
             // Файлы разбирает и рисует медиадвижок.
             media: MediaService::new(services.media),
-            // Mock capabilities объявляют только simulation; production encoder отсутствует честно.
-            exports: ExportQueue::default(),
+            exports: ExportQueue::new(services.exports),
+            #[cfg(test)]
+            fake_exports: services.fake_exports,
             // Диалог закрыт до явного нажатия Export.
             export_ui: ExportUiState::default(),
             // Кадра пока нет: адаптер представления пуст.
@@ -295,9 +298,6 @@ impl EditorApp {
         // Расчёты прежнего проекта к новому не относятся: очередь начинается с нового поколения.
         // Часы берём последние известные: по ним исполнитель назначит подтверждения отмены.
         self.media.begin_session(self.media_clock);
-        // Service отбросит stale terminal events старого поколения, поэтому task owners закрывают
-        // свои request mappings явно и не оставляют бесконечный progress в новом документе.
-        self.exports.cancel_for_session_replacement();
         // Незавершённые импорты прежнего проекта к новому не относятся: их строки закрываются.
         //
         // Иначе ожидающие файлы встали бы в источники нового проекта, а строки в разборе
@@ -479,6 +479,8 @@ impl EditorApp {
         self.follow_dropped_files(ui);
         // Применяем ответы фоновой записи до панелей: подпись сохранения уже свежая.
         self.pump_save();
+        // Ход экспорта и сообщение о готовом файле.
+        self.pump_exports();
         // System close должен открыть modal в этом же кадре, а не после его отрисовки.
         if ui.input(|input| input.viewport().close_requested()) {
             self.save.request_close(&mut self.controller);
@@ -523,13 +525,16 @@ impl EditorApp {
         }
         if self.library_media.has_pending()
             || self.filmstrips.has_pending()
-            || self.exports.has_work()
             // Свежая работа этого кадра тоже требует следующего: иначе очередь встала бы.
             || library_work
         {
             // Кадр мока приходит быстро, а реальный provider не требует постоянной перерисовки.
             ui.ctx()
                 .request_repaint_after(self.config.background.poll_interval);
+        }
+        if self.exports.has_work() {
+            ui.ctx()
+                .request_repaint_after(self.config.background.export_check_interval);
         }
         // Поверх панелей показываем вопрос о несохранённых правках, если он есть.
         self.show_unsaved_question(ui);
@@ -584,9 +589,7 @@ impl EditorApp {
                     }
                 }
                 // Диалог берёт current document defaults и provider capabilities только при открытии.
-                top_bar::TopBarAction::OpenExport => self
-                    .export_ui
-                    .open(self.controller.document(), self.exports.capabilities()),
+                top_bar::TopBarAction::OpenExport => self.open_export(),
                 // Справка не меняет документ и не живёт в проектном файле.
                 top_bar::TopBarAction::OpenShortcuts => self.state.set_shortcuts_open(true),
                 // Действие меню компоновки: панели, масштаб интерфейса и возврат компоновки.
@@ -623,6 +626,49 @@ impl EditorApp {
         self.flush_save_events();
     }
 
+    /// Открывает окно экспорта с настройками документа и выделенным отрезком.
+    fn open_export(&mut self) {
+        let folder = self
+            .save
+            .location()
+            .and_then(std::path::Path::parent)
+            .map(std::path::Path::to_owned)
+            .or_else(std::env::home_dir)
+            .unwrap_or_default();
+        self.export_ui.open(
+            self.controller.document(),
+            // Косая черта в названии проекта не должна превратиться в папку.
+            &folder.join(self.state.project_name.trim().replace('/', "-")),
+            self.selected_range(),
+        );
+    }
+
+    fn start_export(&mut self, request: ExportRequest) {
+        if request.output.exists() && !self.export_ui.may_replace(&request.output) {
+            self.export_ui.ask_to_replace(request.output);
+            return;
+        }
+        match self.exports.submit(request, self.controller.document()) {
+            Ok(_) => {
+                self.export_ui.accept();
+                self.state.notify("Export started.");
+                // Сразу, не дожидаясь следующего кадра: без событий окна его может и не быть.
+                self.pump_exports();
+            }
+            Err(error) => self.export_ui.refuse(error),
+        }
+    }
+
+    /// Двигает очередь экспорта и рассказывает, чем закончились задачи.
+    fn pump_exports(&mut self) {
+        for news in self.exports.poll() {
+            self.state.notify(match news {
+                ExportNews::Finished { file } => format!("Exported {file}"),
+                ExportNews::Failed { file, reason } => format!("Export of {file} failed. {reason}"),
+            });
+        }
+    }
+
     // Рисуем export modal после всех обычных панелей и исполняем собранные typed intents.
     fn show_export_dialog(&mut self, ui: &mut egui::Ui) {
         // Разделяем владельцев: modal видит документ и очереди только на чтение, а draft меняет сам.
@@ -639,12 +685,11 @@ impl EditorApp {
                 ui,
                 export_ui,
                 config,
-                export_ui::ExportUiView::new(
-                    controller.document(),
-                    exports.capabilities(),
+                export_ui::ExportUiView {
+                    project: controller.document(),
                     exports,
                     imports,
-                ),
+                },
             )
         };
         self.apply_export_actions(actions);
@@ -664,34 +709,20 @@ impl EditorApp {
     fn apply_export_actions(&mut self, actions: Vec<ExportUiAction>) {
         for action in actions {
             match action {
-                ExportUiAction::StartSimulation(request) => {
-                    match self.exports.start_simulation(
-                        request,
-                        self.controller.document(),
-                        self.controller.revision(),
-                        &mut self.media,
-                        self.media_clock,
-                    ) {
-                        // Это только постановка в очередь, а не выдуманный успех кодирования.
-                        Ok(_) => self
-                            .state
-                            .notify("Export simulation queued. No video file will be created."),
-                        Err(error) => self.state.notify(export_start_error_text(error)),
+                ExportUiAction::Start(request) => self.start_export(request),
+                ExportUiAction::ChooseFile { suggested } => {
+                    if let Some(file) = self.save.pick_video_to_save(&suggested) {
+                        self.export_ui.set_output(&file);
                     }
                 }
-                ExportUiAction::RetryExport(id) => {
-                    if let Err(error) = self.exports.retry(id, &mut self.media, self.media_clock) {
-                        self.state.notify(export_start_error_text(error));
+                ExportUiAction::RetryExport(id) => match self.exports.retry(id) {
+                    Ok(()) => {
+                        self.export_ui.accept();
+                        self.pump_exports();
                     }
-                }
-                ExportUiAction::CancelExport(id) => {
-                    if let Err(error) =
-                        self.exports
-                            .request_cancel(id, &mut self.media, self.media_clock)
-                    {
-                        self.state.notify(export_cancel_error_text(error));
-                    }
-                }
+                    Err(error) => self.export_ui.refuse(error),
+                },
+                ExportUiAction::CancelExport(id) => self.exports.cancel(id),
                 // Import пользуется тем же task list, но его lifecycle остаётся владельцем ImportQueue.
                 ExportUiAction::CancelImport(import) => {
                     self.apply_library_actions(vec![LibraryAction::CancelImport { import }]);
@@ -1298,13 +1329,6 @@ impl EditorApp {
 
     // Применяем события media service: каждый request приходит только к своему owner.
     fn follow_media_event(&mut self, context: &egui::Context, event: MediaEvent) {
-        // Export queue владеет только своими request IDs и сама игнорирует поздний progress.
-        if self
-            .exports
-            .follow_event(&event, &mut self.media, self.media_clock)
-        {
-            return;
-        }
         // Готовый кадр проходит app-owned gate библиотеки или preview по request identifier.
         match event {
             // Берём владение пикселями: их получит ровно один presentation owner.
@@ -1540,31 +1564,6 @@ fn split_media_paths(raw_paths: Vec<String>) -> (Vec<MediaPath>, usize) {
         }
     }
     (valid, rejected)
-}
-
-// Переводим отказ постановки export в честную user-visible причину.
-fn export_start_error_text(error: ExportStartError) -> &'static str {
-    match error {
-        ExportStartError::Validation(_) => {
-            "Export parameters are invalid; simulation was not started."
-        }
-        ExportStartError::SimulationUnavailable(_) => {
-            "Export simulation is unavailable because its mock provider is disabled."
-        }
-        ExportStartError::Submit(_) => {
-            "Export simulation was not started because the background task service refused it."
-        }
-    }
-}
-
-// Отмена — отдельный запрос executor-у; это сообщение никогда не выдаёт отмену за completion.
-fn export_cancel_error_text(error: ExportCancelError) -> &'static str {
-    match error {
-        ExportCancelError::NotRunning => "This export task is no longer running.",
-        ExportCancelError::Service(_) => {
-            "The executor could not accept the export cancellation request."
-        }
-    }
 }
 
 // Доступность кнопки истории вместе с причиной недоступности.

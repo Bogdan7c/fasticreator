@@ -13,9 +13,7 @@ use super::tests::{
 use super::{EditorApp, picker::FilePicker, save_flow::SaveFlow};
 use crate::config::AppConfig;
 use crate::editor::SaveState;
-use crate::export::ExportPhase;
-use crate::media::capability::MediaFeature;
-use crate::media::{MediaService, MockMediaProvider, MockScenario};
+use crate::export::{ExportPhase, RunEvent};
 use crate::project_file::{AtomicProjectWriter, load_document};
 use crate::test_support::TempDir;
 
@@ -33,6 +31,9 @@ impl FilePicker for AcceptancePicker {
     fn pick_project_to_save(&self, _suggested_name: &str) -> Option<PathBuf> {
         Some(self.project.clone())
     }
+    fn pick_video_to_save(&self, _: &std::path::Path) -> Option<std::path::PathBuf> {
+        None
+    }
     fn pick_lut_file(&self) -> Option<std::path::PathBuf> {
         None
     }
@@ -43,25 +44,25 @@ impl FilePicker for AcceptancePicker {
 }
 
 /// Один контекст и монотонные часы на весь сценарий: egui сохраняет focus/drag между кадрами.
-struct Interaction {
+pub(super) struct Interaction {
     context: Context,
     seconds: f64,
 }
 
 impl Interaction {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             context: Context::default(),
             seconds: 0.0,
         }
     }
 
-    fn frame(&mut self, app: &mut EditorApp, events: Vec<Event>) -> FullOutput {
+    pub(super) fn frame(&mut self, app: &mut EditorApp, events: Vec<Event>) -> FullOutput {
         self.seconds += 0.05;
         run_frame_output(&self.context, app, raw_input(events, self.seconds))
     }
 
-    fn settle(&mut self, app: &mut EditorApp) -> FullOutput {
+    pub(super) fn settle(&mut self, app: &mut EditorApp) -> FullOutput {
         self.frame(app, Vec::new());
         self.frame(app, Vec::new())
     }
@@ -71,7 +72,7 @@ impl Interaction {
         self.frame(app, pointer_events(point, false));
     }
 
-    fn label(&mut self, app: &mut EditorApp, label: &str) {
+    pub(super) fn label(&mut self, app: &mut EditorApp, label: &str) {
         let output = self.settle(app);
         let point = text_center(&output.shapes, label)
             .unwrap_or_else(|| panic!("label absent: {label}; {:?}", labels(&output)));
@@ -114,7 +115,7 @@ impl Interaction {
     }
 }
 
-fn labels(output: &FullOutput) -> Vec<String> {
+pub(super) fn labels(output: &FullOutput) -> Vec<String> {
     let mut result = Vec::new();
     for clipped in &output.shapes {
         collect_text(&clipped.shape, &mut result);
@@ -298,46 +299,33 @@ fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
     let output = input.settle(&mut app);
     assert!(input.context.tessellate(output.shapes, output.pixels_per_point).iter().any(|primitive| matches!(&primitive.primitive, egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == texture)), "preview must actually paint the delivered texture");
     input.label(&mut app, "Export");
-    assert!(
-        labels(&input.settle(&mut app))
-            .iter()
-            .any(|label| label.contains("Simulation only"))
-    );
-    input.label(&mut app, "Run simulated export");
-    assert_eq!(app.exports.jobs().len(), 1);
+    app.export_ui.set_output(&directory.path().join("film.mp4"));
+    input.label(&mut app, "Export video");
     assert_eq!(app.exports.jobs()[0].snapshot().project(), &saved);
-    for _ in 0..12 {
-        input.frame(&mut app, Vec::new());
-    }
-    assert_eq!(app.exports.jobs()[0].phase(), ExportPhase::Succeeded);
-    assert!(
-        labels(&input.settle(&mut app))
-            .iter()
-            .any(|label| label.contains("Completed (simulation; no file created)"))
-    );
+    app.fake_exports.send(RunEvent::Progress(0.5));
+    app.fake_exports.send(RunEvent::Finished);
+    let shown = labels(&input.settle(&mut app));
+    assert_eq!(*app.exports.jobs()[0].phase(), ExportPhase::Succeeded);
+    assert!(shown.iter().any(|label| label == "Exported"), "{shown:?}");
 }
 
 #[test]
 fn export_cancel_button_waits_for_executor_confirmation() {
     let mut app = EditorApp::for_tests(AppConfig::default());
-    app.media = MediaService::new(Box::new(MockMediaProvider::new(
-        MockScenario::default().with_latency(MediaFeature::LongTasks, Duration::from_secs(30)),
-    )));
+    let home = TempDir::new("export-cancel");
     let mut input = Interaction::new();
     input.label(&mut app, "Export");
-    input.label(&mut app, "Run simulated export");
+    app.export_ui.set_output(&home.path().join("film.mp4"));
+    input.label(&mut app, "Export video");
     let document = app.document().clone();
-    assert_eq!(app.exports.jobs()[0].phase(), ExportPhase::Running);
+    app.fake_exports.send(RunEvent::Progress(0.2));
+    input.settle(&mut app);
     input.label(&mut app, "Cancel");
-    assert_eq!(app.exports.jobs()[0].phase(), ExportPhase::Cancelling);
-    for _ in 0..8 {
-        input.frame(&mut app, Vec::new());
-    }
-    assert_eq!(app.exports.jobs()[0].phase(), ExportPhase::Cancelled);
+    input.settle(&mut app);
+    assert_eq!(*app.exports.jobs()[0].phase(), ExportPhase::Cancelling);
+    app.fake_exports.send(RunEvent::Cancelled);
+    let shown = labels(&input.settle(&mut app));
+    assert_eq!(*app.exports.jobs()[0].phase(), ExportPhase::Cancelled);
     assert_eq!(app.document(), &document);
-    assert!(
-        labels(&input.settle(&mut app))
-            .iter()
-            .any(|label| label == "Cancelled by executor")
-    );
+    assert!(shown.iter().any(|label| label == "Cancelled"), "{shown:?}");
 }

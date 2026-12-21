@@ -1,10 +1,19 @@
-# Export, background tasks и relink — шаг 18 (2026-09-15)
+# Export, background tasks, relink
 
-- `src/export.rs` — egui-free owner export simulation. `ExportCapabilities` является единственным источником container/codec/quality profiles; production export сейчас `Capability::Unsupported(EngineMissing)`, а simulation доступна только у mock. Не добавлять в UI фиксированный «универсальный» список кодеков.
-- `ExportQueue` владеет validated `ExportRequest`, `ExportSnapshot { Project, DocumentRevision, request }`, request↔job mapping и phase `Queued/Running/Cancelling/Succeeded/Failed/Cancelled`. Снимок создаётся до dispatch и больше не меняется от document edits. Terminal job игнорирует late events. Cancel переводит только в `Cancelling`; `Cancelled` разрешён только после `MediaEvent::Cancelled`. При отказе submit новая job удаляется, retry восстанавливает прошлую terminal phase при отказе dispatch.
-- `MediaService` остаётся generic: получает только `MediaIntent::LongTask { TaskWork }`, без доступа к проекту, output path или export params. При `begin_session` `ExportQueue::cancel_for_session_replacement` и `AutoCaptionQueue::cancel_for_session_replacement` закрывают старые строки, потому что service намеренно не доставляет terminal event прошлой сессии.
-- `src/app/auto_caption.rs` владеет только captured `Time + DocumentRevision` synthetic-caption job. `app::creative_actions` ставит task; `create_auto_caption_mock_at` вызывается исключительно после `TaskFinished`. Нельзя возвращать caption как немедленный результат клика.
-- `src/ui/export.rs` — `egui::Modal`, transient `ExportUiState` и read-only `ExportUiView` (собирает document/capabilities/queues в один именованный UI boundary): путь, range, size, rational FPS, profile, quality, audio. Профили берутся из capabilities. Панель явно пишет «Simulation only — no video file will be created» и рисует отключённый production action. Она использует один `task_row` для import analysis, captions и export, но lifecycle import по-прежнему принадлежит `ImportQueue`.
-- Project settings в modal возвращают `ExportUiAction::SetProjectSettings` → `EditorCommand::SetProjectSettings` → controller/history. Это document data; layout/workspace не смешивать с ними.
-- Missing media: `Project::relink_media_source` меняет только asset path существующего `MediaId`, не заменяя clips/source metadata; `EditorCommand::RelinkMediaSource` делает это undoable. UI action открывает системный picker, а `SaveFlow::mark_source_relinked` — единственный владелец снятия unresolved/offline mark.
-- Ключевые проверки: `export::tests` (preflight, snapshot/late events, executor-confirmed cancel, failure/no artifact, unsupported task); `app::export_tests::export_modal_uses_a_snapshot_and_completes_only_after_media_events`; `app::auto_caption::tests::completion_is_emitted_once_and_late_progress_is_ignored`; `editor::tests::relink_media_source_is_undoable_without_replacing_clips`. Baseline после шага: `cargo test --all-targets` — 544 pass; `cargo check --all-targets` и `cargo fmt --check` clean.
+Human-readable: `docs/media-engine.md`, section "Экспорт".
+
+## Export
+- Encoding runs in a helper process: the same binary with `--export-helper` (`src/main.rs` checks the flag before argument parsing). Never call `media_engine::export::export` inside the editor process, see `mem:media-engine`.
+- `src/export/request.rs`: formats, quality -> bit rate, `validate` (document only) and `check_destination` (disk; refuses to replace a project source, also through a symlink).
+- `src/export/queue.rs`: `ExportQueue`, one active job, each with its own `ExportSnapshot`. Knows only the `ExportRunner`/`ExportRun` traits; tests use `export::fake::FakeRunner` (`app.fake_exports`). Survives opening another project.
+- `src/export/process.rs`: parent side. Closing the child's stdin = cancel; killed 8 s after an unanswered cancel; a crash becomes `Failed` and the leftover `.name.<pid>.part` is removed.
+- `src/export/helper.rs`: child side; same `PlaybackPlan` + `build_timeline` as the preview. `protocol.rs`: JSON lines, the project travels in the project-file format.
+- `src/ui/export.rs` modal and task list, `src/ui/export/draft.rs` form text -> request. Replacing an existing file needs a second press unless the system dialog already asked.
+- `MediaService` no longer has `LongTask`/`Progress`.
+
+## Other
+- Project settings in the modal go through `EditorCommand::SetProjectSettings` (document data, undoable), never into the workspace file.
+- Relink: `Project::relink_media_source` changes only the path of the existing `MediaId`; `SaveFlow::mark_source_relinked` is the only owner of clearing the offline mark.
+
+## Tests
+- `export::*::tests`, `src/export/process_tests.rs` (shell scripts act as the helper), `app::export_tests`, `tests/export_helper.rs` (whole program; encoder cases are `#[ignore]`, one per process, only with the owner's consent).

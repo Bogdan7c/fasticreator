@@ -230,6 +230,11 @@ impl SaveFlow {
         self.picker.pick_lut_file()
     }
 
+    /// Спрашивает, куда записать готовое видео; `None` — диалог закрыт.
+    pub fn pick_video_to_save(&self, suggested: &std::path::Path) -> Option<std::path::PathBuf> {
+        self.picker.pick_video_to_save(suggested)
+    }
+
     // Вопрос о несохранённых правках, ожидающий ответа: его показывает окно.
     pub fn question(&self) -> Option<PendingIntent> {
         // Пока вопрос не снят, окно показывает подтверждение.

@@ -1,76 +1,142 @@
-//! Сквозная приёмка export: действие шапки → modal → app owner → media events → task state.
-
-use egui::Context;
-
-use crate::config::AppConfig;
-use crate::export::{
-    ExportAudio, ExportContainer, ExportFormat, ExportPhase, ExportQuality, ExportRequest,
-};
-use crate::model::time::{Time, TimeRange};
-use crate::ui::export::ExportUiAction;
-use crate::ui::top_bar::TopBarAction;
-
-use super::tests::run_frame;
+//! Экспорт от кнопки в шапке до сообщения о готовом файле. Кодирует управляемый исполнитель.
+use super::acceptance_tests::{Interaction, labels};
 use super::*;
+use crate::config::AppConfig;
+use crate::export::{ExportPhase, RunEvent};
+use crate::test_support::TempDir;
+use crate::ui::editor_request::RangeEdit;
+use crate::ui::top_bar::TopBarAction;
+use egui::Context;
+use std::path::{Path, PathBuf};
+
+/// Приложение с открытым окном экспорта, которое предлагает файл в своей папке.
+struct Stage {
+    app: EditorApp,
+    input: Interaction,
+    folder: TempDir,
+}
+
+impl Stage {
+    fn new() -> Self {
+        let mut stage = Self {
+            app: EditorApp::for_tests(AppConfig::default()),
+            input: Interaction::new(),
+            folder: TempDir::new("export-dialog"),
+        };
+        stage.input.label(&mut stage.app, "Export");
+        stage.app.export_ui.set_output(&stage.file());
+        stage.app.export_ui.accept();
+        stage
+    }
+
+    fn file(&self) -> PathBuf {
+        self.folder.path().join("film.mp4")
+    }
+
+    fn press(&mut self, label: &str) {
+        self.input.label(&mut self.app, label);
+    }
+
+    fn sees(&mut self, text: &str) -> bool {
+        let output = self.input.settle(&mut self.app);
+        labels(&output).iter().any(|label| label.contains(text))
+    }
+
+    fn send(&mut self, event: RunEvent) {
+        self.app.fake_exports.send(event);
+        self.input.settle(&mut self.app);
+    }
+
+    fn started(&self) -> usize {
+        self.app.fake_exports.0.borrow().started.len()
+    }
+
+    fn phase(&self) -> &ExportPhase {
+        self.app.exports.jobs()[0].phase()
+    }
+}
 
 #[test]
-fn export_modal_uses_a_snapshot_and_completes_only_after_media_events() {
+fn export_button_writes_the_montage_of_that_moment_and_reports_the_file() {
+    let mut stage = Stage::new();
+    let montage = stage.app.document().clone();
+    stage.press("Export video");
+    stage.send(RunEvent::Progress(0.42));
+    assert!(stage.sees("Exporting · 42%"));
+    // Правка после старта в файл не попадёт: у задачи свой снимок.
+    let vertical = crate::model::settings::FrameSize::new(1080, 1920).unwrap();
+    let settings = stage.app.document().settings().with_frame_size(vertical);
+    stage
+        .app
+        .apply_export_actions(vec![ExportUiAction::SetProjectSettings(settings)]);
+    assert_ne!(*stage.app.document(), montage);
+    {
+        let script = stage.app.fake_exports.0.borrow();
+        assert_eq!(script.started.len(), 1);
+        assert_eq!(*script.started[0].project(), montage);
+        let request = script.started[0].request();
+        assert_eq!(request.output, stage.file());
+        assert_eq!(request.range.end(), montage.content_duration());
+    }
+    stage.send(RunEvent::Finished);
+    assert_eq!(*stage.phase(), ExportPhase::Succeeded);
+    assert_eq!(
+        stage.app.state.last_notice.as_deref(),
+        Some("Exported film.mp4")
+    );
+}
+
+#[test]
+fn existing_file_is_replaced_only_after_the_second_press() {
+    let mut stage = Stage::new();
+    std::fs::write(stage.file(), "прежний ролик").unwrap();
+    stage.press("Export video");
+    assert!(stage.sees("already exists"));
+    assert_eq!(stage.started(), 0);
+    stage.press("Export video");
+    assert_eq!(stage.started(), 1);
+}
+
+#[test]
+fn failure_shows_the_reason_and_retry_starts_again() {
+    let mut stage = Stage::new();
+    stage.press("Export video");
+    stage.send(RunEvent::Failed("The disk is full.".to_owned()));
+    assert!(stage.sees("Failed. The disk is full."));
+    stage.press("Retry");
+    assert_eq!(stage.started(), 2);
+    assert_eq!(*stage.phase(), ExportPhase::Running { progress: 0.0 });
+}
+
+#[test]
+fn export_survives_opening_another_project() {
+    let mut stage = Stage::new();
+    stage.press("Export video");
+    stage.app.replace_document(
+        crate::model::project::Project::new(Default::default()),
+        crate::editor::DocumentOrigin::New,
+    );
+    stage.send(RunEvent::Finished);
+    assert_eq!(*stage.phase(), ExportPhase::Succeeded);
+}
+
+#[test]
+fn selected_range_is_offered_for_export() {
     let mut app = EditorApp::for_tests(AppConfig::default());
-    let context = Context::default();
-    // Шапка только просит открыть export; app owner подставляет document defaults и capabilities.
-    app.apply_top_bar_actions(vec![TopBarAction::OpenExport], &context);
-    // Area-based modal measures on the first frame and paints its content on the next one.
-    run_frame(&context, &mut app, Vec::new(), 0.0);
-    let texts = run_frame(&context, &mut app, Vec::new(), 0.01);
-    assert!(texts.iter().any(|text| text == "Export"), "texts={texts:?}");
+    let second = |value| crate::model::time::Time::try_from_secs_f64(value).unwrap();
+    for (at, edit) in [(1.0, RangeEdit::SetStart), (2.5, RangeEdit::SetEnd)] {
+        app.apply_transport_action(crate::state::player::TransportAction::Seek(second(at)));
+        app.edit_range(edit);
+    }
+    let selected = app.selected_range().unwrap();
+    app.apply_top_bar_actions(vec![TopBarAction::OpenExport], &Context::default());
+    app.export_ui.set_output(Path::new("/tmp/film.mp4"));
+    let mut input = Interaction::new();
+    let shown = labels(&input.settle(&mut app));
+    let start = format!("{:.3}", selected.start().as_secs_f64());
+    let end = format!("{:.3}", selected.end().as_secs_f64());
     assert!(
-        texts
-            .iter()
-            .any(|text| text.contains("Simulation only — no video file will be created.")),
-        "texts={texts:?}"
-    );
-    assert!(
-        texts
-            .iter()
-            .any(|text| text.contains("Production export unavailable")),
-        "texts={texts:?}"
-    );
-
-    let project_before_later_edit = app.document().clone();
-    let settings = app.document().settings();
-    let request = ExportRequest::new(
-        "/tmp/fasticut-export-ui-never-writes.mp4".to_owned(),
-        TimeRange::new(Time::ZERO, app.document().content_duration()).unwrap(),
-        settings.frame_size(),
-        settings.frame_rate(),
-        ExportFormat::new(ExportContainer::Mp4, crate::export::ExportCodec::H264),
-        ExportQuality::Standard,
-        ExportAudio::Include,
-    );
-    // Та же app-action граница, которую возвращает modal после локальной проверки формы.
-    app.apply_export_actions(vec![ExportUiAction::StartSimulation(request)]);
-    assert_eq!(app.exports.jobs().len(), 1);
-    assert_eq!(app.exports.jobs()[0].phase(), ExportPhase::Running);
-    assert_eq!(
-        app.exports.jobs()[0].snapshot().project(),
-        &project_before_later_edit
-    );
-
-    // Обычная command-перемена документа не может изменить уже созданный export snapshot.
-    let changed =
-        settings.with_frame_size(crate::model::settings::FrameSize::new(1080, 1920).unwrap());
-    app.apply_export_actions(vec![ExportUiAction::SetProjectSettings(changed)]);
-    assert_ne!(app.document(), &project_before_later_edit);
-    assert_eq!(
-        app.exports.jobs()[0].snapshot().project(),
-        &project_before_later_edit
-    );
-
-    // Мок присылает progress и terminal result во время обычного UI frame, без блокировки.
-    run_frame(&context, &mut app, Vec::new(), 1.0);
-    assert_eq!(app.exports.jobs()[0].phase(), ExportPhase::Succeeded);
-    assert!(
-        !std::path::Path::new("/tmp/fasticut-export-ui-never-writes.mp4").exists(),
-        "simulation must not claim an encoded video file"
+        shown.contains(&start) && shown.contains(&end),
+        "нет {start} и {end}: {shown:?}"
     );
 }
