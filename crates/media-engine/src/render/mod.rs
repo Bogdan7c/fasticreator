@@ -3,6 +3,7 @@
 mod effects;
 mod geometry;
 mod lut;
+mod output;
 mod passes;
 mod source;
 mod text;
@@ -115,6 +116,36 @@ impl FrameRenderer {
             issues,
             software_decoded,
         })
+    }
+
+    /// То же, но результат сразу ложится в поверхность кодера двумя плоскостями YUV BT.709.
+    pub(crate) fn render_for_encoder(
+        &mut self,
+        timeline: &Timeline,
+        at: MediaTime,
+        output: PixelSize,
+        surface: &SharedSurface,
+    ) -> Result<Vec<LayerIssue>> {
+        let (canvas, mut assembly) = self.compose(timeline, at, output);
+        let slots = output::yuv_slots();
+        for (shader, plane) in [Shader::LumaPlane, Shader::ChromaPlane]
+            .into_iter()
+            .zip(&surface.planes)
+        {
+            self.passes.run(
+                &mut assembly.encoder,
+                shader,
+                plane,
+                Target::Clear,
+                (&canvas, None),
+                &slots,
+            );
+        }
+        self.submit(assembly).map(|(issues, _)| issues)
+    }
+
+    pub(crate) fn gpu(&self) -> &GpuContext {
+        self.passes.gpu()
     }
 
     /// Заранее открывает файлы клипов, которые понадобятся в момент `at`,

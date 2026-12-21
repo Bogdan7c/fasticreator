@@ -140,3 +140,68 @@ pub(crate) unsafe fn attach_decoder(
     }
     Ok(())
 }
+
+/// Запас поверхностей кодера: кадры для B-кадров плюс тот, что рисуется сейчас.
+const ENCODER_POOL_SIZE: i32 = 20;
+
+/// Поверхности в видеопамяти, в которые шейдер рисует кадры для кодера.
+pub(crate) struct EncoderSurfaces(*mut AVBufferRef);
+
+// SAFETY: AVBufferRef считает ссылки атомарно, а выдача поверхностей идёт через `&self`
+// под собственной блокировкой пула FFmpeg.
+unsafe impl Send for EncoderSurfaces {}
+
+impl EncoderSurfaces {
+    pub(crate) fn new(device: &GpuDevice, size: crate::timeline::PixelSize) -> Result<Self> {
+        // SAFETY: устройство живо; контекст создаётся, заполняется и открывается по порядку,
+        // которого требует FFmpeg.
+        unsafe {
+            let reference = av_hwframe_ctx_alloc(device.0);
+            if reference.is_null() {
+                return Err(EngineError::Gpu("не хватило памяти".into()));
+            }
+            let surfaces = Self(reference);
+            let context = (*reference).data.cast::<AVHWFramesContext>();
+            (*context).format = AVPixelFormat::AV_PIX_FMT_VAAPI;
+            (*context).sw_format = AVPixelFormat::AV_PIX_FMT_NV12;
+            (*context).width = size.width as i32;
+            (*context).height = size.height as i32;
+            (*context).initial_pool_size = ENCODER_POOL_SIZE;
+            let status = av_hwframe_ctx_init(reference);
+            if status < 0 {
+                return Err(EngineError::Gpu(Error::from(status).to_string()));
+            }
+            Ok(surfaces)
+        }
+    }
+
+    /// Новая ссылка на пул; ею владеет получатель.
+    pub(crate) fn new_reference(&self) -> Result<*mut AVBufferRef> {
+        // SAFETY: исходная ссылка жива вместе со значением.
+        let reference = unsafe { av_buffer_ref(self.0) };
+        if reference.is_null() {
+            return Err(EngineError::Gpu("не хватило памяти".into()));
+        }
+        Ok(reference)
+    }
+
+    /// Свободная поверхность. Занятая возвращается в пул, когда её отпустит кодер.
+    pub(crate) fn acquire(&self) -> Result<ffmpeg_next::frame::Video> {
+        let mut surface = ffmpeg_next::frame::Video::empty();
+        // SAFETY: пул открыт, кадр пуст.
+        let status = unsafe {
+            av_hwframe_get_buffer(self.0, surface.as_mut_ptr(), 0 /* flags */)
+        };
+        if status < 0 {
+            return Err(EngineError::Gpu(Error::from(status).to_string()));
+        }
+        Ok(surface)
+    }
+}
+
+impl Drop for EncoderSurfaces {
+    fn drop(&mut self) {
+        // SAFETY: собственная ссылка освобождается ровно один раз.
+        unsafe { av_buffer_unref(&mut self.0) }
+    }
+}

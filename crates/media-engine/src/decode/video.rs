@@ -4,7 +4,10 @@
 //! Кадр остаётся в видеопамяти, если видеокарта умеет этот кодек.
 use crate::{
     error::{EngineError, Result, StreamKind},
-    ff::hardware::{self, GpuDevice},
+    ff::{
+        hardware::{self, GpuDevice},
+        video_block,
+    },
     time::MediaTime,
 };
 use ffmpeg_next::{Error, Packet, Rational, codec, ffi, format, frame, media};
@@ -52,7 +55,7 @@ pub(crate) struct VideoReader {
     decoder: codec::decoder::Video,
     stream_index: usize,
     time_base: Rational,
-    /// PTS первого кадра: многие файлы начинаются не с нуля.
+    /// Начало файла в единицах потока, см. [`super::stream_origin`].
     start_pts: i64,
     /// Кадр, показанный последним.
     current: Option<TimedFrame>,
@@ -69,6 +72,7 @@ unsafe impl Send for VideoReader {}
 impl VideoReader {
     pub(crate) fn open(path: &Path) -> Result<Self> {
         crate::ff::ensure_initialized()?;
+        let _permit = video_block::decode_permit();
         let input = format::input(path).map_err(|error| EngineError::open(path, error))?;
         let stream =
             input
@@ -80,10 +84,7 @@ impl VideoReader {
                 })?;
         let stream_index = stream.index();
         let time_base = stream.time_base();
-        let start_pts = match stream.start_time() {
-            ffi::AV_NOPTS_VALUE => 0,
-            start => start,
-        };
+        let start_pts = super::stream_origin(&input, time_base);
         let presentation = read_presentation(&stream);
         let decoder = open_decoder(path, stream.parameters(), time_base)?;
         Ok(Self {
@@ -108,6 +109,7 @@ impl VideoReader {
     /// Кадр, видимый в момент `at`. За концом файла удерживается последний кадр,
     /// до начала — первый. `None` означает, что в потоке нет ни одного кадра.
     pub(crate) fn frame_at(&mut self, at: MediaTime) -> Result<Option<DecodedFrame<'_>>> {
+        let _permit = video_block::decode_permit();
         if self.needs_seek(at) {
             self.seek_before(at)?;
         }
@@ -290,7 +292,7 @@ fn open_decoder(
         .map_err(|error| EngineError::open(path, error))
 }
 
-fn read_presentation(stream: &format::stream::Stream<'_>) -> Presentation {
+pub(crate) fn read_presentation(stream: &format::stream::Stream<'_>) -> Presentation {
     // SAFETY: параметры потока живы вместе с открытым файлом; матрица поворота по
     // контракту FFmpeg содержит девять 32-битных чисел.
     unsafe {
