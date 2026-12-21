@@ -77,6 +77,7 @@ impl EditorApp {
             EditorActionRequest::ToggleClipsEnabled => self.toggle_clips_enabled(),
             EditorActionRequest::FreezeFrame => self.freeze_frame(),
             EditorActionRequest::ReverseSelection => self.reverse_selection(),
+            EditorActionRequest::NudgeFrames(frames) => self.nudge_selection(frames),
             EditorActionRequest::MirrorSelection => self.mirror_selection(),
             EditorActionRequest::RotateSelection => self.rotate_selection(),
             EditorActionRequest::CropSelection => self.crop_selection(),
@@ -184,6 +185,7 @@ impl EditorApp {
             | EditorActionRequest::DetachAudio
             | EditorActionRequest::ToggleClipsEnabled
             | EditorActionRequest::ReverseSelection
+            | EditorActionRequest::NudgeFrames(_)
             | EditorActionRequest::MirrorSelection
             | EditorActionRequest::RotateSelection
             | EditorActionRequest::CropSelection

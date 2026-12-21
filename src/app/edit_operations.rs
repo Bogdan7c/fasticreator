@@ -8,14 +8,19 @@ use crate::editor::{EditorAction, EditorCommand};
 use crate::model::creative::EffectKind;
 use crate::model::effects::{BuiltInEffect, EffectSettings, EffectTarget};
 use crate::model::ids::{ClipId, MediaId};
-use crate::model::project::{Clip, ClipEdge, ClipMotion, GapPolicy, LinkPolicy, SourceEdit};
+use crate::model::project::{
+    Clip, ClipEdge, ClipMotion, ClipOpError, FineTrimKind, GapPolicy, LinkPolicy, SourceEdit,
+};
 use crate::model::time::Time;
 use crate::state::player::TransportAction;
+use crate::state::timeline::TimelineTool;
 use crate::ui::editor_request::EditPoint;
+use crate::ui::notices::clip_error_text;
 
 const NO_CLIP_HERE: &str = "Select a clip or move the playhead over one.";
 const NO_PICTURE_HERE: &str = "Move the playhead over a video clip.";
 const NOTHING_TO_REVERSE: &str = "Only video and audio clips can play backward.";
+const ONE_CLIP_TO_NUDGE: &str = "Select one clip to nudge it.";
 const NOT_A_PICTURE: &str = "Select a video or text clip first.";
 
 impl EditorApp {
@@ -235,6 +240,43 @@ impl EditorApp {
             duration,
             links: self.link_policy(),
         });
+    }
+
+    /// Двигает клип на кадры: с инструментом подрезки едет материал внутри него.
+    pub(super) fn nudge_selection(&mut self, frames: i32) {
+        let document = self.controller.document();
+        let selected = self.state.selection().clips();
+        let Some(clip) = selected.last().copied() else {
+            self.state.notify(ONE_CLIP_TO_NUDGE);
+            return;
+        };
+        let partners = document.linked_partners(clip);
+        if selected
+            .iter()
+            .any(|other| *other != clip && !partners.contains(other))
+        {
+            self.state.notify(ONE_CLIP_TO_NUDGE);
+            return;
+        }
+        let kind = match self.state.timeline.tool {
+            TimelineTool::Trim => FineTrimKind::Slip { clip },
+            TimelineTool::Select | TimelineTool::Split => FineTrimKind::Slide { clip },
+        };
+        let frame = document.settings().frame_rate().frame_duration();
+        let wanted = Time::from_ticks(frame.ticks().saturating_mul(i64::from(frames)));
+        let planned = document
+            .plan_fine_trim(kind, self.link_policy())
+            .and_then(|trim| {
+                let by = document.fine_trim_room(&trim)?.clamp(wanted);
+                if by == Time::ZERO {
+                    return Err(ClipOpError::NoRoomToTrim);
+                }
+                Ok(EditorCommand::FineTrim { trim, by })
+            });
+        match planned {
+            Ok(command) => self.apply_command(command),
+            Err(error) => self.state.notify(clip_error_text(error)),
+        }
     }
 
     fn selected_clips(&self) -> impl Iterator<Item = &Clip> {

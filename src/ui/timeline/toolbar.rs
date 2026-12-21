@@ -111,6 +111,17 @@ pub fn show(
     actions
 }
 
+/// Инструменты в порядке кнопок: значок, подсказка, выбор.
+const TOOLS: [(TimelineIconKind, &str, TimelineTool); 3] = [
+    (TimelineIconKind::Cursor, "Select", TimelineTool::Select),
+    (TimelineIconKind::Split, "Blade", TimelineTool::Split),
+    (
+        TimelineIconKind::Trim,
+        "Trim: drag a cut to roll, a clip to slip, Alt to slide",
+        TimelineTool::Trim,
+    ),
+];
+
 // Инструменты монтажа: левая сторона тулбара. Разделители собирают кнопки по смыслу.
 fn show_tools(
     row: &mut Ui,
@@ -128,10 +139,7 @@ fn show_tools(
             actions.push(TimelineAction::Editor(request));
         }
     };
-    for (icon, label, choice) in [
-        (TimelineIconKind::Cursor, "Select", TimelineTool::Select),
-        (TimelineIconKind::Split, "Blade", TimelineTool::Split),
-    ] {
+    for (icon, label, choice) in TOOLS {
         let selection = Selection::of(tool == choice);
         let request = Do::SelectTool(choice);
         button(
@@ -424,7 +432,7 @@ mod tests {
     use egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect};
 
     // Отмена стоит третьей: после выбора, лезвия и черты между группами.
-    const UNDO_BUTTON_INDEX: usize = 2;
+    const UNDO_BUTTON_INDEX: usize = TOOLS.len();
     // Отступ строки тулбара от левого края панели.
     const ROW_PADDING: f32 = 6.0;
     // Размер квадратной кнопки тулбара.
@@ -520,6 +528,14 @@ mod tests {
         collected
     }
 
+    // Фокус проходит все инструменты и встаёт на отмену.
+    fn focus_undo_and_press_enter() -> Vec<Vec<Event>> {
+        let mut frames = vec![Vec::new()];
+        frames.extend((0..=UNDO_BUTTON_INDEX).map(|_| key_press(Key::Tab)));
+        frames.push(key_press(Key::Enter));
+        frames
+    }
+
     // Проверяем, что клик по недоступной кнопке отмены не доходит до панели.
     #[test]
     fn unavailable_undo_ignores_mouse_click() {
@@ -545,14 +561,7 @@ mod tests {
         // Tab переводит фокус на выбор курсора, второй Tab — на кнопку отмены, Enter её нажимает.
         let actions = run_toolbar(
             Availability::disabled("Nothing to undo"),
-            vec![
-                Vec::new(),
-                // Фокус проходит выбор и лезвие, третьей стоит отмена.
-                key_press(Key::Tab),
-                key_press(Key::Tab),
-                key_press(Key::Tab),
-                key_press(Key::Enter),
-            ],
+            focus_undo_and_press_enter(),
         );
         // Клавиатура не получила действия: недоступная кнопка выключена и в обходе фокуса.
         assert!(
@@ -579,17 +588,7 @@ mod tests {
             "клик не дал отмены: {mouse:?}"
         );
         // Tab переводит фокус, Enter нажимает кнопку с клавиатуры.
-        let keys = run_toolbar(
-            Availability::enabled(),
-            vec![
-                Vec::new(),
-                // Фокус проходит выбор и лезвие, третьей стоит отмена.
-                key_press(Key::Tab),
-                key_press(Key::Tab),
-                key_press(Key::Tab),
-                key_press(Key::Enter),
-            ],
-        );
+        let keys = run_toolbar(Availability::enabled(), focus_undo_and_press_enter());
         // Клавиатура даёт тот же результат, что и мышь: маршрут действия один.
         assert!(
             keys.contains(&TimelineAction::Editor(EditorActionRequest::Undo)),

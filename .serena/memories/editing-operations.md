@@ -7,6 +7,7 @@ Route: key/menu/button -> `ui/editor_request.rs` (one table of shortcuts, scope 
 Owners in `src/model/project`:
 - `source_edits.rs` — library to timeline: `place_source(media, SourceEdit::{Connect,Insert,Append,Overwrite}, at, links)`, `connect_clip`, `place_for_new_track`, `open_space`, `clear_range`.
 - `operations.rs`, `split.rs`, `ripple.rs`, `placement.rs` — trim to playhead, blade, gaps, moves.
+- `fine_trim.rs` — roll, slip, slide: `plan_fine_trim` fixes the participants once (never re-plan mid-drag, cuts passing each other would stick), `fine_trim_room` gives remaining shift, `fine_trim` refuses beyond it. UI: `ui/timeline/fine_trim.rs`, `gesture/fine_step.rs`.
 - `motion.rs` — the ONLY place for clip time <-> source time (`ClipMotion::{Forward,Reverse,Hold}`), reverse, freeze frame.
 - `presence.rs` — enabled/disabled, fades.
 - `creative.rs` — effects, transitions, titles. `link.rs` — linked clips. `clipboard.rs` — copy, paste, attributes.

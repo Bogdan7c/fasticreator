@@ -426,6 +426,11 @@ fn apply_one(
                 .freeze_frame(clip, at, duration, links)
                 .map(|clip| DocumentChange::FrameFrozen { clip })
         }),
+        EditorCommand::FineTrim { trim, by } => staged(document, |document| {
+            document
+                .fine_trim(&trim, by)
+                .map(|outcome| edited(outcome, DocumentChange::ClipsRearranged))
+        }),
         EditorCommand::SetClipsEnabled {
             clips,
             enabled,

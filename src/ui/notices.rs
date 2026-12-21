@@ -98,6 +98,9 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         // Связь внутри одной дорожки не выражает пару видео и звука.
         ClipOpError::LinkSameTrack => "Linked clips must stay on different tracks.",
         ClipOpError::NoGapHere => "There is no gap here.",
+        ClipOpError::ClipsNotAdjacent => "These clips do not share a cut.",
+        ClipOpError::NothingToSlip => "This clip has no footage to slip.",
+        ClipOpError::NoRoomToTrim => "There is no more footage or room in this direction.",
         // Обрезка пары с разной скоростью развела бы материал.
         ClipOpError::LinkedTrimUnsupported => {
             "Linked clips with different speeds cannot be trimmed together."

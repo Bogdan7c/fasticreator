@@ -34,9 +34,12 @@ use crate::state::timeline::SnapGuide;
 use crate::ui::timeline::grab::ClipGrab;
 
 // Подмодуль перемещения клипов: план размещения, прилипание и магнит.
+mod fine_step;
 mod move_step;
 // Подмодуль обрезки края: геометрия края, прилипание и связанная пара.
 mod trim_step;
+
+pub use fine_step::{begin_fine_trim, moving_edges};
 // Подмодуль тестов машины жеста: собирается только для cargo test.
 #[cfg(test)]
 mod tests;
@@ -291,7 +294,7 @@ pub fn advance(
     modes: EditModes,
 ) -> DragStep {
     // Без активного жеста расчёт не нужен.
-    let Some(kind) = state.timeline.drag().map(|drag| drag.kind()) else {
+    let Some(kind) = state.timeline.drag().map(|drag| drag.kind().clone()) else {
         // Отправлять нечего.
         return DragStep::Idle;
     };
@@ -309,6 +312,9 @@ pub fn advance(
         // Обрезка: сдвиг по дорожкам не участвует, тянется один край.
         crate::state::drag::DragKind::Trim { edge } => {
             trim_step::advance(state, project, view, pointer_time, edge, modes)
+        }
+        crate::state::drag::DragKind::Fine(_) => {
+            fine_step::advance(state, project, view, pointer_time, modes)
         }
     }
 }

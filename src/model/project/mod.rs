@@ -45,6 +45,7 @@ mod creative;
 mod source_edits;
 pub(crate) mod sources;
 // Подмодуль проверки места под правку: влезет ли клип сюда и кто ему мешает.
+mod fine_trim;
 mod media_insert;
 mod motion;
 mod operations;
@@ -63,6 +64,7 @@ pub mod restore;
 mod tests;
 
 // Отдаём наружу план правки и его шаги: их читают интерфейс и жест таймлайна.
+pub use fine_trim::{FineTrim, FineTrimKind};
 pub use media_insert::{InsertedClip, InsertedMedia, MediaPlace, NewTrackPlace};
 pub use motion::ClipMotion;
 pub use operations::GapPolicy;
@@ -613,6 +615,12 @@ pub enum ClipOpError {
     LinkSameTrack,
     /// Под указанной точкой дорожки нет пустого места между клипами.
     NoGapHere,
+    /// Клипы не стоят встык: общей склейки у них нет.
+    ClipsNotAdjacent,
+    /// У клипа нет материала, который можно сдвинуть: титр, фото или стоп-кадр.
+    NothingToSlip,
+    /// Точная подрезка упёрлась: кончился материал или место.
+    NoRoomToTrim,
     // Скорости связанных клипов разные: один сдвиг на таймлайне означал бы разный сдвиг материала.
     LinkedTrimUnsupported,
     // Связанный клип лежит на заблокированной дорожке: правка развела бы пару молча.

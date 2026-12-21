@@ -443,3 +443,112 @@ fn card_menu_connects_the_material_above() {
     let pictures = window.spans(TrackKind::Video);
     assert_eq!(pictures, [(0.0, 20.0), (0.0, 8.0)], "новое видео не сверху");
 }
+
+/// Тянет мышью от одного момента дорожки до другого и отпускает.
+fn drag_between(window: &mut Window, from: f64, to: f64, modifiers: Modifiers) {
+    let (start, end) = (window.point_at(from), window.point_at(to));
+    let event = |window: &mut Window, event| {
+        window.harness.event(event);
+        window.harness.step();
+    };
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: PRIMARY,
+        pressed,
+        modifiers,
+    };
+    event(window, egui::Event::ModifiersChanged(modifiers));
+    event(window, egui::Event::PointerMoved(start));
+    event(window, button(start, true));
+    for step in 1..=4 {
+        let at = start + (end - start) * (step as f32 / 4.0);
+        event(window, egui::Event::PointerMoved(at));
+    }
+    event(window, button(end, false));
+    event(window, egui::Event::ModifiersChanged(Modifiers::NONE));
+    window.settle();
+}
+
+/// Склейки на второй и шестой секунде, инструмент подрезки в руке.
+fn window_with_trim_tool() -> Window {
+    let mut window = Window::new();
+    for at in [2.0, 6.0] {
+        window.seek(at);
+        window.press(Modifiers::CTRL, Key::B);
+    }
+    window.press(Modifiers::NONE, Key::T);
+    // Курсор и склейки не притягивают: проверяется само движение.
+    window.app().state.timeline.snapping = false;
+    window
+}
+
+fn assert_near(actual: &[(f64, f64)], expected: &[(f64, f64)]) {
+    assert_eq!(actual.len(), expected.len(), "{actual:?}");
+    for (actual, expected) in actual.iter().zip(expected) {
+        let gap = (actual.0 - expected.0)
+            .abs()
+            .max((actual.1 - expected.1).abs());
+        assert!(gap < 0.1, "{actual:?} вместо {expected:?}");
+    }
+}
+
+#[test]
+fn trim_tool_rolls_the_cut_with_the_mouse_as_one_undo_step() {
+    let mut window = window_with_trim_tool();
+    drag_between(&mut window, 2.0, 3.5, Modifiers::NONE);
+    let spans = window.spans(TrackKind::Video);
+    assert_near(&spans, &[(0.0, 3.5), (3.5, 6.0), (6.0, 8.0)]);
+    assert_eq!(spans, window.spans(TrackKind::Audio));
+    let frames = spans[0].1 * 30.0;
+    assert!((frames - frames.round()).abs() < 1e-6, "склейка вне кадра");
+    window.press(Modifiers::CTRL, Key::Z);
+    window.assert_pairs(&[(0.0, 2.0), (2.0, 6.0), (6.0, 8.0)]);
+}
+
+#[test]
+fn trim_tool_slips_the_footage_and_alt_slides_the_clip() {
+    let mut window = window_with_trim_tool();
+    drag_between(&mut window, 3.0, 4.0, Modifiers::NONE);
+    window.assert_pairs(&[(0.0, 2.0), (2.0, 6.0), (6.0, 8.0)]);
+    for kind in [TrackKind::Video, TrackKind::Audio] {
+        let start = window.clips(kind)[1].source_start().as_secs_f64();
+        assert!((start - 1.0).abs() < 0.1, "{kind:?}: {start}");
+    }
+    // До упора: в начале материала ничего не осталось.
+    drag_between(&mut window, 2.5, 5.5, Modifiers::NONE);
+    assert_eq!(window.clips(TrackKind::Video)[1].source_start(), Time::ZERO);
+
+    drag_between(&mut window, 4.0, 5.0, Modifiers::ALT);
+    let spans = window.spans(TrackKind::Video);
+    assert_near(&spans, &[(0.0, 3.0), (3.0, 7.0), (7.0, 8.0)]);
+    assert_eq!(spans, window.spans(TrackKind::Audio));
+}
+
+#[test]
+fn rolled_cut_sticks_to_the_playhead() {
+    let mut window = window_with_trim_tool();
+    window.app().state.timeline.snapping = true;
+    window.seek(4.0);
+    drag_between(&mut window, 2.0, 3.97, Modifiers::NONE);
+    window.assert_pairs(&[(0.0, 4.0), (4.0, 6.0), (6.0, 8.0)]);
+}
+
+#[test]
+fn comma_and_period_nudge_the_clip_or_its_footage() {
+    let mut window = window_with_trim_tool();
+    let middle = window.video(1);
+    window.app().state.select_clip(middle);
+    window.press(Modifiers::SHIFT, Key::Comma);
+    let start = window.clips(TrackKind::Video)[1].source_start();
+    assert_eq!(
+        start.as_secs_f64(),
+        2.0 + 10.0 / 30.0,
+        "материал не сдвинулся"
+    );
+    window.press(Modifiers::NONE, Key::A);
+    window.press(Modifiers::NONE, Key::Period);
+    let frame = 1.0 / 30.0;
+    let spans = window.spans(TrackKind::Video);
+    assert_eq!(spans[1], (2.0 + frame, 6.0 + frame));
+    assert_eq!(spans, window.spans(TrackKind::Audio));
+}

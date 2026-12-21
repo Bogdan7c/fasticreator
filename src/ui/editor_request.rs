@@ -49,6 +49,8 @@ pub enum EditorActionRequest {
     FreezeFrame,
     /// Пустить клипы назад или снова вперёд.
     ReverseSelection,
+    /// Подвинуть клип между соседями, а с инструментом подрезки — материал внутри него.
+    NudgeFrames(i32),
     MirrorSelection,
     RotateSelection,
     CropSelection,
@@ -311,6 +313,36 @@ pub const SHORTCUTS: &[Shortcut] = {
             "Blade",
             TOOLS,
             &[(NONE, Key::B)],
+        ),
+        Shortcut::new(
+            Do::SelectTool(TimelineTool::Trim),
+            "Trim: roll, slip, Alt+drag to slide",
+            TOOLS,
+            &[(NONE, Key::T)],
+        ),
+        Shortcut::new(
+            Do::NudgeFrames(-10),
+            "Nudge 10 frames left",
+            EDITING,
+            &[(SHIFT, Key::Comma)],
+        ),
+        Shortcut::new(
+            Do::NudgeFrames(10),
+            "Nudge 10 frames right",
+            EDITING,
+            &[(SHIFT, Key::Period)],
+        ),
+        Shortcut::new(
+            Do::NudgeFrames(-1),
+            "Nudge one frame left",
+            EDITING,
+            &[(NONE, Key::Comma)],
+        ),
+        Shortcut::new(
+            Do::NudgeFrames(1),
+            "Nudge one frame right",
+            EDITING,
+            &[(NONE, Key::Period)],
         ),
         Shortcut::new(Do::CropSelection, "Crop", TOOLS, &[(SHIFT, Key::C)]),
         Shortcut::new(

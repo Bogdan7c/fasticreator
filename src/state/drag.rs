@@ -10,7 +10,7 @@
 //! координаты приходят обычными числами, поэтому его проверяют тесты без окна.
 
 // Импортируем край клипа: обрезка бывает только у двух границ.
-use crate::model::project::ClipEdge;
+use crate::model::project::{ClipEdge, FineTrim};
 // Импортируем вход и выход плана размещения: жест считает предпросмотр теми же типами.
 use crate::model::project::{PlacedClip, PlannedClip};
 // Импортируем устойчивые идентификаторы: жест адресует клипы и дорожки значениями.
@@ -19,7 +19,7 @@ use crate::model::ids::{ClipId, TrackId};
 use crate::model::time::Time;
 
 // Что именно тянет пользователь: от этого зависит расчёт предпросмотра.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DragKind {
     // Перемещение выделенных клипов по времени и по дорожкам.
     Move,
@@ -28,6 +28,8 @@ pub enum DragKind {
         // Какой край клипа двигают.
         edge: ClipEdge,
     },
+    /// Точная подрезка: склейка, материал внутри клипа или клип между соседями.
+    Fine(FineTrim),
 }
 
 // Активный жест перетаскивания на таймлайне.
@@ -155,10 +157,18 @@ impl TimelineDrag {
         }
     }
 
+    /// Начинает точную подрезку: соседи подстраиваются, общая длина монтажа не меняется.
+    pub fn begin_fine_trim(grab_time: Time, primary: ClipId, trim: FineTrim) -> Self {
+        Self {
+            kind: DragKind::Fine(trim),
+            ..Self::begin_move(grab_time, primary, Vec::new(), Vec::new())
+        }
+    }
+
     // Отдаём вид жеста.
-    pub const fn kind(&self) -> DragKind {
+    pub const fn kind(&self) -> &DragKind {
         // Возвращаем то, что тянет пользователь.
-        self.kind
+        &self.kind
     }
 
     // Отдаём положения клипов на момент нажатия.

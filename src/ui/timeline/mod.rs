@@ -18,6 +18,7 @@ mod tracks;
 mod blade;
 /// Меню клипа и пустого места дорожки.
 mod clip_menu;
+mod fine_trim;
 mod transitions;
 // Клипы дорожки: отрисовка плашек, выбор, перемещение, обрезка и предпросмотр жеста.
 mod clips;

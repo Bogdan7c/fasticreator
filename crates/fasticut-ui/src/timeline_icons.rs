@@ -44,6 +44,8 @@ pub enum TimelineIconKind {
     Redo,
     SplitLeft,
     SplitRight,
+    /// Склейка, которую тянут в обе стороны.
+    Trim,
     Freeze,
     Reverse,
     Mirror,
@@ -171,6 +173,24 @@ pub fn draw_timeline_icon(
             stroke_segment(painter, left, top, stroke);
         }
         // Снежинка: три оси с зубцами на концах.
+        TimelineIconKind::Trim => {
+            let vertical = |x: f32| [Pos2::new(x, center.y - 6.0), Pos2::new(x, center.y + 6.0)];
+            let [top, bottom] = vertical(center.x);
+            stroke_segment(painter, top, bottom, stroke);
+            for side in [-1.0, 1.0] {
+                let tip = Pos2::new(center.x + side * 7.0, center.y);
+                let base = center.x + side * 3.0;
+                painter.add(egui::Shape::convex_polygon(
+                    vec![
+                        tip,
+                        Pos2::new(base, center.y - 3.5),
+                        Pos2::new(base, center.y + 3.5),
+                    ],
+                    color,
+                    Stroke::NONE,
+                ));
+            }
+        }
         TimelineIconKind::Freeze => {
             for turn in 0..3 {
                 let axis = egui::Vec2::angled(

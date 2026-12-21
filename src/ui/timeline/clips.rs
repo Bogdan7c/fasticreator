@@ -48,7 +48,7 @@ use crate::widgets::control::Selection;
 use crate::state::timeline::TimelineTool;
 // Импортируем оболочку намерений панели: контекстное меню берёт готовый план удаления,
 // но этому модулю нужно вернуть только документные действия.
-use super::{blade, clip_menu};
+use super::{blade, clip_menu, fine_trim};
 use crate::ui::timeline::TimelineAction;
 use crate::ui::timeline::clip_body::{ClipBody, ClipVisuals};
 
@@ -188,15 +188,19 @@ pub fn show_clips(
             // Время под курсором считает общее окно времени.
             let pointer_time = ctx.frame.time_at_screen_x(ctx.view, origin.x);
             // Жест начинается только по настоящему вводу.
-            if gesture::begin_move(
-                state,
-                ctx.view,
-                ctx.document,
-                clip.id(),
-                grab,
-                pointer_time,
-                ctx.modes,
-            ) {
+            let started = match fine_trim::kind_at(&ctx, state, clip, grab, &response) {
+                Some(kind) => fine_trim::begin(&ctx, state, clip.id(), kind, pointer_time),
+                None => gesture::begin_move(
+                    state,
+                    ctx.view,
+                    ctx.document,
+                    clip.id(),
+                    grab,
+                    pointer_time,
+                    ctx.modes,
+                ),
+            };
+            if started {
                 // Открываем транзакцию: все команды жеста войдут в одну запись истории.
                 actions.push(EditorAction::BeginGesture.into());
             }
@@ -255,6 +259,7 @@ pub fn show_clips(
         // Обычный клик меняет выделение; разрез инструментом остаётся на месте.
         handle_clip_click(&ctx, state, actions, clip, &response);
         blade::show_guide(ui, &ctx, state, &response, rect);
+        fine_trim::show_cursor(&ctx, state, clip, hit, &response);
         // Правый клик сначала адресует конкретный ClipId, а уже затем открывает меню. Поэтому
         // действие не попадает в старое выделение, даже если меню показывается на другом клипе.
         if response.clicked_by(PointerButton::Secondary) && !state.is_clip_selected(clip.id()) {
@@ -328,6 +333,7 @@ pub fn draw_preview(
             }
         }
         // Обрезка: направляющая показывает новое положение края.
+        DragKind::Fine(trim) => fine_trim::draw(painter, &ctx, drag, trim),
         DragKind::Trim { .. } => {
             // Положение края считает жест: он помнит точку нажатия и сдвиг.
             let shift = drag.time_shift();

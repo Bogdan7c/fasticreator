@@ -15,8 +15,8 @@ use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec};
 // Импортируем типы документа, которые команда несёт: край клипа, описание вставки,
 // скорость, состояние дорожки.
 use crate::model::project::{
-    ClipClipboard, ClipEdge, ClipFades, ClipSpec, GapPolicy, LinkPolicy, MediaPlace, SourceEdit,
-    Speed, TrackState,
+    ClipClipboard, ClipEdge, ClipFades, ClipSpec, FineTrim, GapPolicy, LinkPolicy, MediaPlace,
+    SourceEdit, Speed, TrackState,
 };
 // Импортируем настройки проекта: команда заменяет их целиком.
 use crate::model::settings::ProjectSettings;
@@ -106,6 +106,11 @@ pub enum EditorCommand {
         at: Time,
         duration: Time,
         links: LinkPolicy,
+    },
+    /// Сдвинуть склейку, материал внутри клипа или клип между соседями.
+    FineTrim {
+        trim: FineTrim,
+        by: Time,
     },
     /// Выключить клипы, не убирая их с дорожек, или включить обратно.
     SetClipsEnabled {
