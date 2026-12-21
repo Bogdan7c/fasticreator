@@ -17,6 +17,8 @@ wgpu.workspace = true
 ash = "0.38"
 # Плотная укладка параметров шейдера в байты.
 bytemuck = { version = "1", features = ["derive"] }
+cpal = "0.18"
+rtrb = "0.4.1"
 
 [dev-dependencies]
 pollster = "0.4"

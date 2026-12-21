@@ -29,8 +29,8 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 /// Формат готового кадра: такой требует egui для чужих текстур.
 pub const SCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-/// Сколько файлов держать открытыми. Каждый занимает десяток кадров видеопамяти.
-const OPEN_READER_LIMIT: usize = 10;
+/// Сколько файлов держать открытыми. Каждый 4K-файл занимает около 300 МБ видеопамяти.
+const OPEN_READER_LIMIT: usize = 6;
 
 /// Слой, который не удалось показать. Остальные слои кадра при этом нарисованы.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,6 +116,22 @@ impl FrameRenderer {
             issues,
             software_decoded,
         })
+    }
+
+    /// Чёрный кадр с причиной вместо картинки. Номер клипа 0 означает сбой всего кадра.
+    pub(crate) fn failed_frame(
+        &self,
+        at: MediaTime,
+        size: PixelSize,
+        error: crate::error::EngineError,
+    ) -> RenderedFrame {
+        RenderedFrame {
+            texture: create_target(self.passes.gpu(), size, SCREEN_FORMAT),
+            size,
+            at,
+            issues: vec![LayerIssue { clip: 0, error }],
+            software_decoded: Vec::new(),
+        }
     }
 
     /// То же, но результат сразу ложится в поверхность кодера двумя плоскостями YUV BT.709.

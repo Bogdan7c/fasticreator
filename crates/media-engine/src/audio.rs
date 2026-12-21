@@ -33,15 +33,22 @@ impl AudioMixer {
     }
 
     /// Записывает в `target` общий звук, начиная с отсчёта `start` от начала проекта.
+    /// `format` задаёт получатель: у звуковой карты частота может быть своя.
     /// Клип со сбоем молчит, остальные продолжают звучать.
-    pub fn mix(&mut self, timeline: &Timeline, start: i64, target: &mut [f32]) -> Vec<LayerIssue> {
+    pub fn mix(
+        &mut self,
+        timeline: &Timeline,
+        format: AudioFormat,
+        start: i64,
+        target: &mut [f32],
+    ) -> Vec<LayerIssue> {
         target.fill(0.0);
-        let channels = usize::from(timeline.audio.channels.max(1));
+        let channels = usize::from(format.channels.max(1));
         let end = start + (target.len() / channels) as i64;
         let mut issues = Vec::new();
         for clip in &timeline.audio_clips {
-            let from = clip.range.start.to_samples(timeline.audio.sample_rate);
-            let to = clip.range.end.to_samples(timeline.audio.sample_rate);
+            let from = clip.range.start.to_samples(format.sample_rate);
+            let to = clip.range.end.to_samples(format.sample_rate);
             if to <= start || from >= end || self.broken.contains_key(&clip.id) {
                 continue;
             }
@@ -50,7 +57,7 @@ impl AudioMixer {
             let offset = (first - start) as usize * channels;
             let length = (end.min(to) - first) as usize * channels;
             let block = &mut target[offset..offset + length];
-            if let Err(error) = self.add_clip(timeline.audio, clip, first - from, block) {
+            if let Err(error) = self.add_clip(format, clip, first - from, block) {
                 self.broken.insert(clip.id, error.clone());
                 issues.push(LayerIssue {
                     clip: clip.id,
@@ -60,9 +67,10 @@ impl AudioMixer {
         }
         // Закрываем файлы, которые этому снимку монтажа больше не нужны рядом.
         self.clips.retain(|id, _| {
-            timeline.audio_clips.iter().any(|clip| {
-                clip.id == *id && clip.range.end.to_samples(timeline.audio.sample_rate) > start
-            })
+            timeline
+                .audio_clips
+                .iter()
+                .any(|clip| clip.id == *id && clip.range.end.to_samples(format.sample_rate) > start)
         });
         for sample in target {
             *sample = sample.clamp(-1.0, 1.0);
@@ -203,7 +211,12 @@ mod tests {
         let mut heard = Vec::new();
         let mut block = vec![0.0; BLOCK * 2];
         for index in 0..((length * RATE as f64) as usize / BLOCK) {
-            let issues = mixer.mix(timeline, first + (index * BLOCK) as i64, &mut block);
+            let issues = mixer.mix(
+                timeline,
+                timeline.audio,
+                first + (index * BLOCK) as i64,
+                &mut block,
+            );
             assert_eq!(issues, vec![]);
             heard.extend(block.iter().step_by(2));
         }
@@ -336,7 +349,7 @@ mod tests {
         ]);
         let mut mixer = AudioMixer::new();
         let mut block = [0.0; 512];
-        let issues = mixer.mix(&timeline, 0, &mut block);
+        let issues = mixer.mix(&timeline, timeline.audio, 0, &mut block);
         assert_eq!(
             issues,
             vec![LayerIssue {
@@ -345,8 +358,14 @@ mod tests {
             }]
         );
         assert!(block[0] > 0.29);
-        assert_eq!(mixer.mix(&timeline, 256, &mut block), vec![]);
+        assert_eq!(
+            mixer.mix(&timeline, timeline.audio, 256, &mut block),
+            vec![]
+        );
         mixer.retry_broken();
-        assert_eq!(mixer.mix(&timeline, 512, &mut block).len(), 1);
+        assert_eq!(
+            mixer.mix(&timeline, timeline.audio, 512, &mut block).len(),
+            1
+        );
     }
 }

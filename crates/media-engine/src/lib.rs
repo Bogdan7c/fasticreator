@@ -10,6 +10,7 @@ pub mod error;
 pub mod export;
 mod ff;
 pub mod gpu;
+pub mod playback;
 pub mod render;
 #[cfg(test)]
 mod test_support;

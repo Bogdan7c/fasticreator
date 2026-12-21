@@ -105,7 +105,10 @@ fn exported_file_plays_back_with_same_picture_and_sound() {
         result.audio_clips[0].segment = segment(settings.path.clone(), 0.0);
         result.audio_clips[0].range = range(0.0, 1.0);
         let mut heard = vec![0.0; 48_000 * 2];
-        assert_eq!(AudioMixer::new().mix(&result, 0, &mut heard), vec![]);
+        assert_eq!(
+            AudioMixer::new().mix(&result, result.audio, 0, &mut heard),
+            vec![]
+        );
         let onset = heard
             .iter()
             .step_by(2)

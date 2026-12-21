@@ -78,7 +78,12 @@ impl SoundWriter {
         let block = self.encoder.frame_size().max(1) as usize;
         while self.written < end {
             let mut mixed = vec![0.0; block * channels];
-            super::reject_issues(mixer.mix(timeline, first + self.written, &mut mixed))?;
+            super::reject_issues(mixer.mix(
+                timeline,
+                self.format,
+                first + self.written,
+                &mut mixed,
+            ))?;
             let mut samples = frame::Audio::new(SAMPLE_FORMAT, block, self.layout.clone());
             samples.set_rate(self.format.sample_rate);
             samples.set_pts(Some(self.written));

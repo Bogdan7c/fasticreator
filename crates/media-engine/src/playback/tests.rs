@@ -1,0 +1,204 @@
+//! Проигрыватель целиком: команды → потоки → кадры, готовые к показу.
+use super::*;
+use crate::{test_support::*, timeline::*};
+
+fn player(timeline: Timeline) -> Player {
+    Player::new(gpu(), Arc::new(timeline), CANVAS, Arc::new(|| {})).unwrap()
+}
+
+fn counter_timeline() -> Timeline {
+    let mut long = clip(
+        1,
+        VisualContent::Media(segment(counter(), 0.0)),
+        VisualStyle::default(),
+    );
+    long.range = range(0.0, 6.0);
+    timeline(vec![vec![long]])
+}
+
+/// Опрашивает проигрыватель, как это делает окно, пока условие не выполнится.
+#[track_caller]
+fn wait_for<T>(player: &Player, mut done: impl FnMut(&PlayerStatus) -> Option<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let status = player.poll();
+        if let Some(result) = done(&status) {
+            return result;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "не дождались, последнее: {status:?}"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn frame_number(frame: &RenderedFrame) -> i64 {
+    (frame.at.as_secs_f64() * 30.0).round() as i64
+}
+
+#[track_caller]
+fn assert_shows(frame: &RenderedFrame, index: i64) {
+    assert_eq!(frame.issues, vec![]);
+    let actual = f64::from(read_pixels(frame).at(0.5, 0.5)[0]);
+    let expected = counter_gray(index as u32);
+    assert!(
+        (actual - expected).abs() < 5.0,
+        "кадр {index}: {actual} вместо {expected}"
+    );
+}
+
+#[test]
+fn seek_on_pause_shows_the_exact_frame() {
+    let player = player(counter_timeline());
+    for index in [0, 100, 99, 98, 97, 150] {
+        let at = seconds((index as f64 + 0.5) / 30.0);
+        player.seek(at);
+        let frame = wait_for(&player, |status| {
+            status.frame.clone().filter(|frame| frame.at == at)
+        });
+        assert_shows(&frame, index);
+        assert_eq!(player.poll().phase, PlaybackPhase::Paused);
+    }
+}
+
+#[test]
+fn playback_shows_frames_in_order_on_time_and_stops_at_the_end() {
+    let player = player(counter_timeline());
+    player.seek(seconds(4.0));
+    player.play(1.0);
+    let started = wait_for(&player, |status| {
+        (status.phase == PlaybackPhase::Playing).then(Instant::now)
+    });
+    let mut seen = Vec::new();
+    wait_for(&player, |status| {
+        if let Some(frame) = &status.frame {
+            let late = status.position.as_secs_f64() - frame.at.as_secs_f64();
+            seen.push((frame_number(frame), late));
+            if frame_number(frame) == 150 {
+                assert_shows(frame, 150);
+            }
+        }
+        (status.phase == PlaybackPhase::Ended).then_some(())
+    });
+    let took = started.elapsed().as_secs_f64();
+    assert!((1.8..2.6).contains(&took), "две секунды монтажа шли {took}");
+    let playing: Vec<_> = seen.iter().filter(|(index, _)| *index < 179).collect();
+    assert!(
+        playing.len() > 50,
+        "показано всего {} кадров из 60",
+        playing.len()
+    );
+    assert!(
+        playing.windows(2).all(|pair| pair[0].0 < pair[1].0),
+        "порядок нарушен: {seen:?}"
+    );
+    let last = wait_for(&player, |_| Some(player.shared.lock().still_position()));
+    assert_eq!(last, seconds(6.0));
+}
+
+#[test]
+fn edits_and_seeks_during_playback_do_not_stop_it() {
+    let player = player(counter_timeline());
+    player.play(1.0);
+    wait_for(&player, |status| {
+        (status.phase == PlaybackPhase::Playing).then_some(())
+    });
+    player.set_content(Arc::new(counter_timeline()), CANVAS);
+    assert_eq!(player.poll().phase, PlaybackPhase::Playing);
+    player.seek(seconds(3.0));
+    let frame = wait_for(&player, |status| {
+        let after_seek = status.position >= seconds(3.0);
+        status
+            .frame
+            .clone()
+            .filter(|_| after_seek && status.phase == PlaybackPhase::Playing)
+    });
+    assert!(frame_number(&frame) >= 90, "{}", frame_number(&frame));
+    player.pause();
+    let paused = player.poll();
+    std::thread::sleep(Duration::from_millis(60));
+    assert_eq!(player.poll().position, paused.position);
+    // Пауза встаёт ровно на границу кадра.
+    let frames = paused.position.as_secs_f64() * 30.0;
+    assert!((frames - frames.round()).abs() < 1e-6, "{frames}");
+}
+
+#[test]
+fn shuttle_runs_backwards_and_fast() {
+    let player = player(counter_timeline());
+    player.seek(seconds(2.0));
+    player.play(-1.0);
+    let numbers = std::cell::RefCell::new(Vec::new());
+    wait_for(&player, |status| {
+        if status.phase == PlaybackPhase::Playing {
+            numbers
+                .borrow_mut()
+                .extend(status.frame.as_ref().map(frame_number));
+        }
+        (status.position < seconds(1.5)).then_some(())
+    });
+    let numbers = numbers.into_inner();
+    assert!(
+        numbers.len() > 3 && numbers.windows(2).all(|pair| pair[0] > pair[1]),
+        "{numbers:?}"
+    );
+    player.play(4.0);
+    let begun = Instant::now();
+    wait_for(&player, |status| {
+        (status.phase == PlaybackPhase::Ended).then_some(())
+    });
+    assert!(begun.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+fn empty_timeline_is_black_and_play_does_nothing() {
+    let mut empty = timeline(Vec::new());
+    empty.duration = MediaTime::ZERO;
+    let player = player(empty);
+    let frame = wait_for(&player, |status| status.frame.clone());
+    assert!(read_pixels(&frame).brightest() == 0);
+    player.play(1.0);
+    assert_eq!(player.poll().phase, PlaybackPhase::Paused);
+}
+
+/// Один звук без картинки: играет, экран чёрный, индикатор громкости живой.
+/// Видео без звука проверяют остальные тесты: у `counter` звуковой дорожки нет.
+#[test]
+fn sound_without_video_plays_over_black() {
+    let tone = media(
+        "quiet.wav",
+        "-f lavfi -i sine=frequency=300:sample_rate=44100:duration=3",
+    );
+    let mut only_sound = timeline(Vec::new());
+    only_sound.duration = seconds(1.0);
+    only_sound.audio_clips = vec![AudioClip {
+        id: 1,
+        range: range(0.0, 1.0),
+        segment: segment(tone, 0.0),
+        // Почти тишина: тест не должен пищать в колонки.
+        style: Arc::new(FixedStyle(VisualStyle::default(), 0.002)),
+        effects: Vec::new(),
+        fade_in: MediaTime::ZERO,
+        fade_out: MediaTime::ZERO,
+    }];
+    let player = player(only_sound);
+    player.play(1.0);
+    let mut loudest = 0f32;
+    let mut black = 0;
+    let device_error = wait_for(&player, |status| {
+        loudest = loudest.max(status.levels[0]);
+        assert_eq!(status.sound_issues, vec![]);
+        if let Some(frame) = &status.frame {
+            assert_eq!(read_pixels(frame).brightest(), 0);
+            black += 1;
+        }
+        (status.phase == PlaybackPhase::Ended).then(|| status.device_error.clone())
+    });
+    assert!(black > 0);
+    // Без звуковой карты проигрывание тоже доходит до конца, только молча.
+    assert!(
+        device_error.is_some() || loudest > 0.0,
+        "звук не дошёл до карты"
+    );
+}

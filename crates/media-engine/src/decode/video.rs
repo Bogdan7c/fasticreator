@@ -10,12 +10,18 @@ use crate::{
     },
     time::MediaTime,
 };
-use ffmpeg_next::{Error, Packet, Rational, codec, ffi, format, frame, media};
-use std::path::{Path, PathBuf};
+use ffmpeg_next::{Error, Packet, Rational, codec, ffi, format, frame};
+use std::{
+    collections::VecDeque,
+    path::{Path, PathBuf},
+};
 
 /// На столько вперёд дешевле дочитать подряд, чем искать ключевой кадр заново.
 const SEQUENTIAL_READ_LIMIT: MediaTime = MediaTime::from_ticks(crate::time::TICKS_PER_SECOND * 2);
 /// Отступы назад, если контейнер после seek вернул кадр позже нужного.
+/// Сколько показанных кадров помнить. Пауза и шаг назад не ищут ключевой кадр заново;
+/// больше держать нельзя: поверхностей у декодера ограниченное число.
+const HISTORY_FRAMES: usize = 4;
 const SEEK_BACKOFF_SECONDS: [i64; 4] = [0, 2, 10, 60];
 
 /// Где декодировано видео: интерфейс честно показывает программный путь.
@@ -57,6 +63,8 @@ pub(crate) struct VideoReader {
     time_base: Rational,
     /// Начало файла в единицах потока, см. [`super::stream_origin`].
     start_pts: i64,
+    /// Кадры прямо перед `current`, от старого к новому.
+    history: VecDeque<TimedFrame>,
     /// Кадр, показанный последним.
     current: Option<TimedFrame>,
     /// Следующий кадр: без него нельзя узнать, что текущий ещё виден.
@@ -74,14 +82,10 @@ impl VideoReader {
         crate::ff::ensure_initialized()?;
         let _permit = video_block::decode_permit();
         let input = format::input(path).map_err(|error| EngineError::open(path, error))?;
-        let stream =
-            input
-                .streams()
-                .best(media::Type::Video)
-                .ok_or_else(|| EngineError::NoStream {
-                    path: path.to_owned(),
-                    kind: StreamKind::Video,
-                })?;
+        let stream = super::video_stream(&input).ok_or_else(|| EngineError::NoStream {
+            path: path.to_owned(),
+            kind: StreamKind::Video,
+        })?;
         let stream_index = stream.index();
         let time_base = stream.time_base();
         let start_pts = super::stream_origin(&input, time_base);
@@ -94,6 +98,7 @@ impl VideoReader {
             stream_index,
             time_base,
             start_pts,
+            history: VecDeque::new(),
             current: None,
             upcoming: None,
             packets_finished: false,
@@ -114,14 +119,20 @@ impl VideoReader {
             self.seek_before(at)?;
         }
         self.advance_to(at)?;
-        Ok(self
-            .current
-            .as_ref()
+        Ok(self.visible_at(at).map(|timed| DecodedFrame {
+            frame: &timed.frame,
+            serial: timed.serial,
+        }))
+    }
+
+    /// Уже прочитанный кадр, который виден в момент `at`.
+    fn visible_at(&self, at: MediaTime) -> Option<&TimedFrame> {
+        self.current
+            .iter()
+            .chain(self.history.iter().rev())
+            .find(|timed| timed.at <= at)
+            .or(self.current.as_ref())
             .or(self.upcoming.as_ref())
-            .map(|timed| DecodedFrame {
-                frame: &timed.frame,
-                serial: timed.serial,
-            }))
     }
 
     /// Каким путём декодирован последний отданный кадр.
@@ -136,8 +147,10 @@ impl VideoReader {
 
     fn needs_seek(&self, at: MediaTime) -> bool {
         match (&self.current, &self.upcoming) {
-            // Нужный момент раньше уже прочитанного.
-            (Some(current), _) if at < current.at => true,
+            // Нужный момент раньше всего, что ещё помним.
+            (Some(current), _) if at < current.at => {
+                self.history.front().is_none_or(|oldest| at < oldest.at)
+            }
             (None, Some(upcoming)) if at < upcoming.at => false,
             (_, Some(upcoming)) => at > upcoming.at.saturating_add(SEQUENTIAL_READ_LIMIT),
             // Конец файла: последний кадр уже у нас, искать дальше нечего.
@@ -185,6 +198,7 @@ impl VideoReader {
             return Err(EngineError::decode(&self.path, Error::from(status)));
         }
         self.decoder.flush();
+        self.history.clear();
         self.current = None;
         self.upcoming = None;
         self.packets_finished = false;
@@ -198,7 +212,13 @@ impl VideoReader {
                 self.upcoming = self.decode_next()?;
             }
             match &self.upcoming {
-                Some(upcoming) if upcoming.at <= at => self.current = self.upcoming.take(),
+                Some(upcoming) if upcoming.at <= at => {
+                    if self.history.len() == HISTORY_FRAMES {
+                        self.history.pop_front();
+                    }
+                    self.history.extend(self.current.take());
+                    self.current = self.upcoming.take();
+                }
                 _ => return Ok(()),
             }
         }

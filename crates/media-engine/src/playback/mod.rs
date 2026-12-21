@@ -1,0 +1,210 @@
+//! Проигрыватель таймлайна. Интерфейс отдаёт команды и забирает готовое, никогда не ожидая:
+//! кадры рисует один поток, звук готовит другой.
+mod clock;
+mod session;
+mod sound;
+
+#[cfg(test)]
+mod tests;
+
+pub use session::PlaybackPhase;
+
+use crate::{
+    gpu::GpuContext,
+    render::{FrameRenderer, LayerIssue, RenderedFrame},
+    time::MediaTime,
+    timeline::{PixelSize, Timeline},
+};
+use session::{PictureWork, Session};
+use std::{
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
+    thread::JoinHandle,
+    time::{Duration, Instant},
+};
+
+/// Как часто проверять часы, когда кадры готовы заранее.
+const PICTURE_POLL: Duration = Duration::from_millis(4);
+
+/// Просьба перерисовать окно; вызывается из рабочих потоков.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// Состояние между потоками проигрывателя.
+struct Shared {
+    session: Mutex<Session>,
+    changed: Condvar,
+}
+
+impl Shared {
+    /// Паника соседнего потока не должна уносить с собой весь редактор.
+    fn lock(&self) -> MutexGuard<'_, Session> {
+        self.session.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn notify(&self) {
+        self.changed.notify_all();
+    }
+
+    fn wait<'a>(
+        &self,
+        session: MutexGuard<'a, Session>,
+        limit: Option<Duration>,
+    ) -> MutexGuard<'a, Session> {
+        match limit {
+            Some(limit) => {
+                self.changed
+                    .wait_timeout(session, limit)
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0
+            }
+            None => self
+                .changed
+                .wait(session)
+                .unwrap_or_else(PoisonError::into_inner),
+        }
+    }
+}
+
+/// Что изменилось к этому моменту.
+#[derive(Debug)]
+pub struct PlayerStatus {
+    pub position: MediaTime,
+    pub phase: PlaybackPhase,
+    /// Новый кадр для показа; `None` — прежний ещё верен.
+    pub frame: Option<RenderedFrame>,
+    /// Пиковая громкость левого и правого каналов, 0..1.
+    pub levels: [f32; 2],
+    pub sound_issues: Vec<LayerIssue>,
+    /// Почему нет звука: карта не найдена или отключена.
+    pub device_error: Option<String>,
+}
+
+pub struct Player {
+    shared: Arc<Shared>,
+    levels: Arc<sound::Levels>,
+    threads: Vec<JoinHandle<()>>,
+}
+
+impl Player {
+    pub fn new(
+        gpu: GpuContext,
+        timeline: Arc<Timeline>,
+        output: PixelSize,
+        wake: Wake,
+    ) -> std::io::Result<Self> {
+        let shared = Arc::new(Shared {
+            session: Mutex::new(Session::new(timeline, output)),
+            changed: Condvar::new(),
+        });
+        let mut player = Self {
+            shared: shared.clone(),
+            levels: Arc::default(),
+            threads: Vec::new(),
+        };
+        let picture = shared.clone();
+        player.threads.push(
+            std::thread::Builder::new()
+                .name("fasticut-picture".into())
+                .spawn(move || run_picture(&picture, gpu, &wake))?,
+        );
+        let levels = player.levels.clone();
+        player.threads.push(
+            std::thread::Builder::new()
+                .name("fasticut-sound".into())
+                .spawn(move || sound::run(&shared, levels))?,
+        );
+        Ok(player)
+    }
+
+    fn change(&self, change: impl FnOnce(&mut Session, Instant)) {
+        let now = Instant::now();
+        let mut session = self.shared.lock();
+        session.settle(now);
+        change(&mut session, now);
+        drop(session);
+        self.shared.notify();
+    }
+
+    /// Новая версия монтажа; проигрывание продолжается с того же места.
+    pub fn set_content(&self, timeline: Arc<Timeline>, output: PixelSize) {
+        self.change(|session, _| session.replace_content(timeline, output));
+    }
+
+    /// `rate` — скорость: 1 обычная, 2 вдвое быстрее, отрицательная — назад.
+    /// Звук есть только на обычной скорости.
+    pub fn play(&self, rate: f64) {
+        self.change(|session, now| session.play(rate, now));
+    }
+
+    pub fn pause(&self) {
+        self.change(|session, now| session.pause(now));
+    }
+
+    pub fn seek(&self, at: MediaTime) {
+        self.change(|session, _| session.seek(at));
+    }
+
+    pub fn poll(&self) -> PlayerStatus {
+        let now = Instant::now();
+        let mut session = self.shared.lock();
+        session.settle(now);
+        PlayerStatus {
+            position: session.position(now),
+            phase: session.phase(),
+            frame: session.take_picture(now),
+            levels: self.levels.read(),
+            sound_issues: session.sound_issues.clone(),
+            device_error: session.device_error.clone(),
+        }
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.shared.lock().shutdown = true;
+        self.shared.notify();
+        for thread in self.threads.drain(..) {
+            // Паника потока уже напечатана; при закрытии с ней ничего не сделать.
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Тело потока картинки.
+fn run_picture(shared: &Shared, gpu: GpuContext, wake: &Wake) {
+    let mut renderer = FrameRenderer::new(gpu);
+    let mut prepared = MediaTime::ZERO;
+    loop {
+        let mut session = shared.lock();
+        if session.shutdown {
+            return;
+        }
+        let now = Instant::now();
+        session.settle(now);
+        match session.picture_work(now) {
+            PictureWork::Render(job) => {
+                drop(session);
+                let frame = match renderer.render(&job.timeline, job.at, job.output) {
+                    Ok(frame) => frame,
+                    // Сбой самой видеокарты: показываем его как проблему кадра, а не молчим.
+                    Err(error) => renderer.failed_frame(job.at, job.output, error),
+                };
+                shared.lock().picture_done(&job, frame, Instant::now());
+                shared.notify();
+                wake();
+            }
+            PictureWork::Prepare(timeline, at) => {
+                drop(session);
+                // Четверть секунды — достаточный шаг, чтобы не перебирать клипы каждый раз.
+                if (at.as_secs_f64() - prepared.as_secs_f64()).abs() > 0.25 {
+                    prepared = at;
+                    renderer.prepare(&timeline, at);
+                }
+                drop(shared.wait(shared.lock(), Some(PICTURE_POLL)));
+            }
+            PictureWork::Wait => {
+                let limit = (session.phase() == PlaybackPhase::Playing).then_some(PICTURE_POLL);
+                drop(shared.wait(session, limit));
+            }
+        }
+    }
+}

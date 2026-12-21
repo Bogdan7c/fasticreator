@@ -42,9 +42,7 @@ pub struct AudioInfo {
 pub fn probe(path: &Path) -> Result<MediaInfo> {
     crate::ff::ensure_initialized()?;
     let input = format::input(path).map_err(|error| EngineError::open(path, error))?;
-    let video = input
-        .streams()
-        .best(media::Type::Video)
+    let video = crate::decode::video_stream(&input)
         .map(|stream| read_video(path, &stream))
         .transpose()?;
     let audio = input
@@ -168,6 +166,13 @@ mod tests {
     use super::*;
     use crate::test_support::*;
 
+    fn image_path() -> std::path::PathBuf {
+        media(
+            "one.png",
+            "-f lavfi -i color=red:s=64x36 -frames:v 1 -update 1",
+        )
+    }
+
     #[test]
     fn probe_reports_what_the_viewer_will_see() {
         let info = probe(&quadrants()).unwrap();
@@ -187,11 +192,7 @@ mod tests {
         assert!((info.duration.unwrap().as_secs_f64() - 2.0).abs() < 0.05);
         assert_eq!(info.audio, None);
 
-        let image = media(
-            "one.png",
-            "-f lavfi -i color=red:s=64x36 -frames:v 1 -update 1",
-        );
-        let image = probe(&image).unwrap();
+        let image = probe(&image_path()).unwrap();
         assert_eq!(image.duration, None);
         assert!(image.video.is_some());
 
@@ -199,6 +200,18 @@ mod tests {
         let sound = probe(&sound).unwrap();
         assert!(sound.video.is_none());
         assert_eq!(sound.audio.unwrap().sample_rate, 44_100);
+
+        // Песня с обложкой — это звук, а не видео.
+        let cover = image_path();
+        let song = media(
+            "song.mp3",
+            &format!(
+                "-f lavfi -i sine=duration=1 -i {} -map 0 -map 1 -c:v mjpeg -disposition:v attached_pic",
+                cover.display()
+            ),
+        );
+        let song = probe(&song).unwrap();
+        assert!(song.video.is_none() && song.audio.is_some());
 
         assert!(matches!(
             probe(Path::new("/nonexistent.mp4")),

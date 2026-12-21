@@ -1,0 +1,347 @@
+//! Состояние проигрывания без потоков и устройств: что показывать и что готовить дальше.
+use super::clock::{AudioClock, Clock};
+use crate::{
+    render::{LayerIssue, RenderedFrame},
+    time::MediaTime,
+    timeline::{PixelSize, Timeline},
+};
+use std::{collections::VecDeque, sync::Arc, time::Instant};
+
+/// Сколько кадров готовить заранее: переживают короткую заминку, но не копят задержку.
+const LOOKAHEAD_FRAMES: usize = 3;
+/// На сколько вперёд открывать файлы следующих клипов.
+const PREPARE_AHEAD: MediaTime = MediaTime::from_ticks(crate::time::TICKS_PER_SECOND);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaybackPhase {
+    Paused,
+    /// Воспроизведение запрошено, но первый кадр или звук ещё не готов.
+    Buffering,
+    Playing,
+    /// Доиграли до конца монтажа.
+    Ended,
+}
+
+/// Что рисовать следующим.
+#[derive(Clone, Debug)]
+pub(super) struct PictureJob {
+    pub(super) timeline: Arc<Timeline>,
+    pub(super) at: MediaTime,
+    pub(super) output: PixelSize,
+    content: u64,
+    start: u64,
+    /// Номер кадра в проигрывании; пусто для кадра на паузе.
+    index: Option<i64>,
+}
+
+pub(super) enum PictureWork {
+    Render(PictureJob),
+    /// Кадры готовы, есть время открыть файлы будущих клипов.
+    Prepare(Arc<Timeline>, MediaTime),
+    Wait,
+}
+
+pub(super) struct Session {
+    pub(super) timeline: Arc<Timeline>,
+    output: PixelSize,
+    phase: PlaybackPhase,
+    /// Позиция, пока часы стоят.
+    position: MediaTime,
+    rate: f64,
+    clock: Option<Clock>,
+    /// Меняется вместе с монтажом или размером: готовые кадры устаревают.
+    content: u64,
+    /// Меняется с каждым запуском: звук по нему узнаёт, откуда играть.
+    start: u64,
+    ready: VecDeque<RenderedFrame>,
+    /// Номер кадра, готовившегося последним.
+    last_index: Option<i64>,
+    /// Что показано последним: содержимое и момент.
+    shown: Option<(u64, MediaTime)>,
+    fresh: Option<RenderedFrame>,
+    sound: SoundReadiness,
+    pub(super) sound_issues: Vec<LayerIssue>,
+    pub(super) device_error: Option<String>,
+    pub(super) shutdown: bool,
+}
+
+pub(super) enum SoundReadiness {
+    Pending,
+    /// Буфер карты полон, время ведёт она.
+    Device(Arc<AudioClock>),
+    /// Карты нет или скорость не обычная: идём по системным часам.
+    Silent,
+}
+
+impl Session {
+    pub(super) fn new(timeline: Arc<Timeline>, output: PixelSize) -> Self {
+        Self {
+            timeline,
+            output,
+            phase: PlaybackPhase::Paused,
+            position: MediaTime::ZERO,
+            rate: 1.0,
+            clock: None,
+            content: 0,
+            start: 0,
+            ready: VecDeque::new(),
+            last_index: None,
+            shown: None,
+            fresh: None,
+            sound: SoundReadiness::Pending,
+            sound_issues: Vec::new(),
+            device_error: None,
+            shutdown: false,
+        }
+    }
+
+    pub(super) fn phase(&self) -> PlaybackPhase {
+        self.phase
+    }
+
+    #[cfg(test)]
+    pub(super) fn still_position(&self) -> MediaTime {
+        self.position
+    }
+
+    pub(super) fn rate(&self) -> f64 {
+        self.rate
+    }
+
+    pub(super) fn start_number(&self) -> u64 {
+        self.start
+    }
+
+    pub(super) fn content_number(&self) -> u64 {
+        self.content
+    }
+
+    pub(super) fn position(&self, now: Instant) -> MediaTime {
+        let at = self
+            .clock
+            .as_ref()
+            .map_or(self.position, |clock| clock.position(now));
+        at.clamp(MediaTime::ZERO, self.timeline.duration.max(MediaTime::ZERO))
+    }
+
+    /// Новый монтаж или размер. Проигрывание не прерывается: звук и кадры
+    /// продолжаются с текущего места уже по новой версии.
+    pub(super) fn replace_content(&mut self, timeline: Arc<Timeline>, output: PixelSize) {
+        self.timeline = timeline;
+        self.output = output;
+        self.content += 1;
+        self.sound_issues.clear();
+        self.drop_ready();
+        self.position = self.position.min(self.timeline.duration);
+        if self.phase == PlaybackPhase::Ended {
+            self.phase = PlaybackPhase::Paused;
+        }
+    }
+
+    pub(super) fn play(&mut self, rate: f64, now: Instant) {
+        self.position = self.position(now);
+        let at_the_edge = if rate > 0.0 {
+            self.position >= self.timeline.duration
+        } else {
+            self.position <= MediaTime::ZERO
+        };
+        if at_the_edge || rate == 0.0 {
+            return;
+        }
+        self.rate = rate;
+        self.restart();
+    }
+
+    /// Останавливает на границе кадра, который виден сейчас.
+    pub(super) fn pause(&mut self, now: Instant) {
+        if self.clock.is_some() {
+            let frame_rate = self.timeline.frame_rate;
+            self.position = frame_rate.frame_start(frame_rate.frame_index(self.position(now)));
+        }
+        if self.phase != PlaybackPhase::Ended {
+            self.phase = PlaybackPhase::Paused;
+        }
+        self.clock = None;
+        self.drop_ready();
+    }
+
+    pub(super) fn seek(&mut self, at: MediaTime) {
+        self.position = at.clamp(MediaTime::ZERO, self.timeline.duration.max(MediaTime::ZERO));
+        match self.phase {
+            PlaybackPhase::Playing | PlaybackPhase::Buffering => self.restart(),
+            PlaybackPhase::Paused | PlaybackPhase::Ended => {
+                self.phase = PlaybackPhase::Paused;
+                self.drop_ready();
+            }
+        }
+    }
+
+    fn restart(&mut self) {
+        self.phase = PlaybackPhase::Buffering;
+        self.clock = None;
+        self.start += 1;
+        self.sound = SoundReadiness::Pending;
+        self.drop_ready();
+    }
+
+    fn drop_ready(&mut self) {
+        self.ready.clear();
+        self.last_index = None;
+    }
+
+    /// Звук готов (или его не будет) для запуска номер `start`.
+    pub(super) fn sound_ready(&mut self, start: u64, sound: SoundReadiness, now: Instant) {
+        if start == self.start {
+            self.sound = sound;
+            self.start_clock_if_ready(now);
+        }
+    }
+
+    /// Часы пускаем, только когда готовы и звук, и первый кадр.
+    fn start_clock_if_ready(&mut self, now: Instant) {
+        let nothing_to_draw = self.next_index(self.position).is_none();
+        if self.phase != PlaybackPhase::Buffering || (self.ready.is_empty() && !nothing_to_draw) {
+            return;
+        }
+        let from = self.position;
+        self.clock = Some(match &self.sound {
+            SoundReadiness::Pending => return,
+            SoundReadiness::Device(clock) => Clock::Sound {
+                from,
+                clock: clock.clone(),
+            },
+            SoundReadiness::Silent => Clock::System {
+                from,
+                started: now,
+                rate: self.rate,
+            },
+        });
+        self.phase = PlaybackPhase::Playing;
+    }
+
+    /// Останавливает часы на краю монтажа.
+    pub(super) fn settle(&mut self, now: Instant) {
+        if self.phase != PlaybackPhase::Playing {
+            return;
+        }
+        let at = self.position(now);
+        if self.rate > 0.0 && at >= self.timeline.duration {
+            self.position = self.timeline.duration;
+            self.phase = PlaybackPhase::Ended;
+        } else if self.rate < 0.0 && at <= MediaTime::ZERO {
+            self.position = MediaTime::ZERO;
+            self.phase = PlaybackPhase::Paused;
+        } else {
+            return;
+        }
+        self.clock = None;
+        self.drop_ready();
+    }
+
+    /// Номер кадра, который пора готовить, или `None` за краем монтажа.
+    fn next_index(&self, at: MediaTime) -> Option<i64> {
+        let frame_rate = self.timeline.frame_rate;
+        let now = frame_rate.frame_index(at);
+        // На двойной скорости готовится каждый второй кадр.
+        let step = (self.rate.abs().round() as i64).max(1);
+        let index = match (self.last_index, self.rate > 0.0) {
+            (None, _) => now,
+            // Отстали — пропускаем кадры, которые всё равно уже поздно показывать.
+            (Some(last), true) => (last + step).max(now),
+            (Some(last), false) => (last - step).min(now),
+        };
+        (index >= 0 && frame_rate.frame_start(index) < self.timeline.duration).then_some(index)
+    }
+
+    pub(super) fn picture_work(&self, now: Instant) -> PictureWork {
+        let job = |at, index| {
+            PictureWork::Render(PictureJob {
+                timeline: self.timeline.clone(),
+                at,
+                output: self.output,
+                content: self.content,
+                start: self.start,
+                index,
+            })
+        };
+        match self.phase {
+            PlaybackPhase::Paused | PlaybackPhase::Ended => {
+                let at = self.still_moment();
+                if self.shown == Some((self.content, at)) {
+                    PictureWork::Wait
+                } else {
+                    job(at, None)
+                }
+            }
+            PlaybackPhase::Buffering | PlaybackPhase::Playing => {
+                let at = self.position(now);
+                if self.ready.len() < LOOKAHEAD_FRAMES {
+                    match self.next_index(at) {
+                        Some(index) => {
+                            job(self.timeline.frame_rate.frame_start(index), Some(index))
+                        }
+                        None => PictureWork::Wait,
+                    }
+                } else {
+                    PictureWork::Prepare(self.timeline.clone(), at.saturating_add(PREPARE_AHEAD))
+                }
+            }
+        }
+    }
+
+    /// Кадр для паузы. В самом конце монтажа показываем последний кадр, а не пустоту.
+    fn still_moment(&self) -> MediaTime {
+        let frame_rate = self.timeline.frame_rate;
+        if self.position < self.timeline.duration || self.timeline.duration <= MediaTime::ZERO {
+            return self.position;
+        }
+        let one_tick = MediaTime::from_ticks(1);
+        frame_rate
+            .frame_start(frame_rate.frame_index(self.timeline.duration.saturating_sub(one_tick)))
+    }
+
+    pub(super) fn picture_done(&mut self, job: &PictureJob, frame: RenderedFrame, now: Instant) {
+        match job.index {
+            None => {
+                // При быстрой перемотке показываем и слегка устаревший кадр: лучше он,
+                // чем застывшая картинка. Актуальный будет нарисован следом.
+                if matches!(self.phase, PlaybackPhase::Paused | PlaybackPhase::Ended) {
+                    self.shown = Some((job.content, job.at));
+                    self.fresh = Some(frame);
+                }
+            }
+            Some(index) => {
+                let actual = job.content == self.content && job.start == self.start;
+                if actual
+                    && matches!(
+                        self.phase,
+                        PlaybackPhase::Buffering | PlaybackPhase::Playing
+                    )
+                {
+                    self.last_index = Some(index);
+                    self.ready.push_back(frame);
+                    self.start_clock_if_ready(now);
+                }
+            }
+        }
+    }
+
+    /// Кадр, который пора показать, если он сменился.
+    pub(super) fn take_picture(&mut self, now: Instant) -> Option<RenderedFrame> {
+        if self.phase == PlaybackPhase::Playing {
+            let at = self.position(now);
+            let due = |frame: &RenderedFrame| {
+                if self.rate > 0.0 {
+                    frame.at <= at
+                } else {
+                    frame.at >= at
+                }
+            };
+            while self.ready.front().is_some_and(due) {
+                self.fresh = self.ready.pop_front();
+                self.shown = self.fresh.as_ref().map(|frame| (self.content, frame.at));
+            }
+        }
+        self.fresh.take()
+    }
+}
