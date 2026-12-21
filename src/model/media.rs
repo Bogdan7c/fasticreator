@@ -91,6 +91,8 @@ pub struct MediaSource {
     duration: Time,
     // Собственная геометрия видеопотока, если разбор её подтвердил.
     frame_size: Option<FrameSize>,
+    /// Неподвижная картинка: `duration` — лишь привычная длина её клипа, а не предел.
+    still: bool,
     // Путь к файлу материала, записанный в документе.
     // Отсутствие пути значит «файл ещё не привязан»: это состояние документа, а не ошибка.
     asset_path: Option<String>,
@@ -136,6 +138,7 @@ impl MediaSource {
             duration,
             // Геометрия появляется только из отчёта разбора или файла проекта.
             frame_size: None,
+            still: false,
             // Путь ставится отдельным шагом: он появляется, когда файл выбран и разобран.
             asset_path: None,
             // Новый источник начинает с исходной ревизии: содержимого ещё никто не менял.
@@ -173,6 +176,17 @@ impl MediaSource {
         // Прежние миниатюра и форма волны относятся к другому файлу и больше не актуальны.
         self.revision.advance();
         Ok(true)
+    }
+
+    /// Помечает источник неподвижной картинкой.
+    pub const fn into_still_image(mut self) -> Self {
+        self.still = true;
+        self
+    }
+
+    /// Неподвижная картинка: её клипы — стоп-кадры любой длины.
+    pub const fn is_still(&self) -> bool {
+        self.still
     }
 
     // Записываем подтверждённую геометрию видеопотока.
@@ -252,6 +266,8 @@ pub struct MediaSourceSpec {
     duration: Time,
     // Геометрия видеопотока, если её подтвердил разбор.
     frame_size: Option<FrameSize>,
+    /// Неподвижная картинка.
+    still: bool,
     // Путь к файлу материала, если источник пришёл из файла.
     asset_path: Option<String>,
 }
@@ -277,6 +293,7 @@ impl MediaSourceSpec {
             duration,
             // Источник без отчёта не придумывает собственную геометрию.
             frame_size: None,
+            still: false,
             // Пути нет: источник не привязан к файлу.
             asset_path: None,
         }
@@ -300,6 +317,16 @@ impl MediaSourceSpec {
         self.frame_size = Some(frame_size);
         // Возвращаем описание для цепочки вызовов.
         self
+    }
+
+    /// Помечает материал неподвижной картинкой.
+    pub const fn into_still_image(mut self) -> Self {
+        self.still = true;
+        self
+    }
+
+    pub const fn is_still(&self) -> bool {
+        self.still
     }
 
     // Отдаём имя источника.

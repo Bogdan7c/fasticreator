@@ -15,7 +15,8 @@ use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec};
 // Импортируем типы документа, которые команда несёт: край клипа, описание вставки,
 // скорость, состояние дорожки.
 use crate::model::project::{
-    ClipClipboard, ClipEdge, ClipSpec, GapPolicy, LinkPolicy, MediaPlace, Speed, TrackState,
+    ClipClipboard, ClipEdge, ClipFades, ClipSpec, GapPolicy, LinkPolicy, MediaPlace, Speed,
+    TrackState,
 };
 // Импортируем настройки проекта: команда заменяет их целиком.
 use crate::model::settings::ProjectSettings;
@@ -91,6 +92,30 @@ pub enum EditorCommand {
         track: TrackId,
         at: Time,
         links: LinkPolicy,
+    },
+    /// Пустить клипы назад или снова вперёд.
+    SetClipsReversed {
+        clips: Vec<ClipId>,
+        reversed: bool,
+        links: LinkPolicy,
+    },
+    /// Вставить стоп-кадр картинки и раздвинуть монтаж на его длину.
+    FreezeFrame {
+        clip: ClipId,
+        at: Time,
+        duration: Time,
+        links: LinkPolicy,
+    },
+    /// Выключить клипы, не убирая их с дорожек, или включить обратно.
+    SetClipsEnabled {
+        clips: Vec<ClipId>,
+        enabled: bool,
+        links: LinkPolicy,
+    },
+    /// Задать плавное появление и исчезновение клипа.
+    SetClipFades {
+        clip: ClipId,
+        fades: ClipFades,
     },
     /// Перенести на клипы вид, эффекты и ключевые кадры скопированного клипа.
     PasteClipAttributes {

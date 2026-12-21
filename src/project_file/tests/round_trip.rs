@@ -635,3 +635,46 @@ fn trial_effects_and_transition_of_old_files_become_real_ones() {
         &TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve)
     );
 }
+
+/// Ход клипа, выключатель, нарастания и пометка картинки возвращаются из файла, а у обычного
+/// клипа новых полей нет: файл остаётся понятен прежней версии.
+#[test]
+fn retimed_disabled_and_faded_clips_survive_round_trip() {
+    use crate::model::project::{ClipFades, ClipMotion, LinkPolicy::IgnoreLinks};
+    let seconds = |value| Time::try_from_secs_f64(value).unwrap();
+    let mut project = Project::new(ProjectSettings::default());
+    let track = project.add_track(TrackKind::Video, "V1");
+    let picture = MediaStreams::only(MediaKind::Video);
+    let film = MediaSourceSpec::new("film.mp4", picture, seconds(20.0));
+    let photo = MediaSourceSpec::new("photo.png", picture, seconds(5.0)).into_still_image();
+    let film = project.add_source(film).unwrap();
+    let photo = project.add_source(photo).unwrap();
+    let mut add = |source, start, end| {
+        let range = TimeRange::new(seconds(start), seconds(end)).unwrap();
+        let spec = ClipSpec::media("clip", source, range, Time::ZERO, Speed::NORMAL);
+        project.add_clip(track, spec).unwrap()
+    };
+    let reversed = add(film, 0.0, 4.0);
+    // Картинка длиннее своей условной длительности.
+    let still = add(photo, 4.0, 60.0);
+    let plain = String::from_utf8(encode(&project).unwrap()).unwrap();
+    assert!(!plain.contains("reverse") && !plain.contains("fades") && !plain.contains("disabled"));
+
+    project
+        .set_clips_reversed(&[reversed], true, IgnoreLinks)
+        .unwrap();
+    project
+        .set_clips_enabled(&[reversed], false, IgnoreLinks)
+        .unwrap();
+    let fades = ClipFades::new(seconds(0.5), seconds(1.0));
+    project.set_clip_fades(reversed, fades).unwrap();
+
+    let restored = decode(&encode(&project).unwrap()).unwrap();
+    assert_eq!(restored, project);
+    let clip = restored.clip(reversed).unwrap();
+    assert_eq!(
+        (clip.motion(), clip.enabled(), clip.fades()),
+        (ClipMotion::Reverse, false, fades)
+    );
+    assert_eq!(restored.clip(still).unwrap().motion(), ClipMotion::Hold);
+}

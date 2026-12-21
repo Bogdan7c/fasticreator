@@ -257,7 +257,7 @@ impl Project {
     }
 
     /// Находим изменяемый clip и проверяем замок его дорожки до выдачи mutable reference.
-    fn editable_clip_mut(&mut self, clip_id: ClipId) -> Result<&mut Clip, ClipOpError> {
+    pub(super) fn editable_clip_mut(&mut self, clip_id: ClipId) -> Result<&mut Clip, ClipOpError> {
         let (track_index, clip_index) = self
             .tracks
             .iter()

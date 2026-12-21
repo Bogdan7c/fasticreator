@@ -17,4 +17,4 @@ pub mod test_support;
 pub mod time;
 pub mod timeline;
 
-pub use decode::video::DecodePath;
+pub use decode::stream::DecodePath;

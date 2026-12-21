@@ -45,8 +45,10 @@ mod creative;
 pub(crate) mod sources;
 // Подмодуль проверки места под правку: влезет ли клип сюда и кто ему мешает.
 mod media_insert;
+mod motion;
 mod operations;
 mod placement;
+mod presence;
 // Подмодуль связанных клипов: последствия правки одного экземпляра для его пары.
 mod link;
 // Подмодуль магнита главной дорожки: сдвиг следующих клипов вместе с правкой.
@@ -61,8 +63,10 @@ mod tests;
 
 // Отдаём наружу план правки и его шаги: их читают интерфейс и жест таймлайна.
 pub use media_insert::{InsertedClip, MediaPlace};
+pub use motion::ClipMotion;
 pub use operations::GapPolicy;
 pub use placement::{EditPlan, EditStep, PlacedClip, Placement, PlannedClip, ShiftPlan};
+pub use presence::ClipFades;
 // Буфер clipboard остаётся модельным значением: UI хранит его, но не видит внутренности клипов.
 pub use clipboard::ClipClipboard;
 // Отдаём наружу правку главной дорожки, политику связи и ответ магнита на неё.
@@ -384,6 +388,12 @@ pub struct Clip {
     source_start: Time,
     // Постоянная положительная скорость.
     speed: Speed,
+    /// Направление хода по материалу.
+    motion: ClipMotion,
+    /// Участвует ли клип в готовом монтаже.
+    enabled: bool,
+    /// Плавное появление и исчезновение.
+    fades: ClipFades,
     // Внешний вид клипа, который крутит инспектор.
     style: ClipStyle,
     // Анимируемые значения поверх постоянного style; время ключей всегда clip-local.
@@ -419,6 +429,9 @@ impl Clip {
             source_start: spec.source_start,
             // Постоянная скорость.
             speed: spec.speed,
+            motion: ClipMotion::Forward,
+            enabled: true,
+            fades: ClipFades::default(),
             // Новый клип стартует с нейтральным видом.
             style: ClipStyle::default(),
             // Без ключей style остаётся постоянным значением нового клипа.
@@ -505,25 +518,6 @@ impl Clip {
     pub const fn source_start(&self) -> Time {
         // Возвращаем сохранённую точку входа.
         self.source_start
-    }
-
-    // Общая с playback формула; caller по-прежнему проверяет активный диапазон.
-    #[allow(dead_code)] // Публичная model boundary; runtime использует ту же формулу через time_mapping.
-    pub fn source_time_at(&self, at: Time) -> Result<Time, ModelError> {
-        use crate::model::time::mapping::{ClipTimeMapping, ProjectTime, SourceTime};
-        ClipTimeMapping::new(
-            self.timeline(),
-            SourceTime::new(self.source_start),
-            self.speed,
-        )
-        .source_at(ProjectTime::new(at))
-        .map(SourceTime::time)
-    }
-
-    // Отдаём диапазон источника: он выведен из длины клипа и скорости.
-    pub fn source_range(&self) -> TimeRange {
-        // Начало и конец согласованы по построению: длина всегда не меньше одного тика.
-        TimeRange::assume(self.source_start, self.source_end())
     }
 
     // Отдаём постоянную скорость клипа.

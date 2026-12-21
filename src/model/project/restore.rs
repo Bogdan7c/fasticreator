@@ -28,7 +28,9 @@ use crate::model::settings::{FrameSize, ProjectSettings};
 use crate::model::time::{Time, TimeRange};
 
 // Импортируем типы документа, которые собираются из описания.
-use super::{Clip, ClipContent, ClipOpError, Project, Speed, Track, TrackKind};
+use super::{
+    Clip, ClipContent, ClipFades, ClipMotion, ClipOpError, Project, Speed, Track, TrackKind,
+};
 // Импортируем правило совместимости дорожки и материала: им пользуется и команда вставки клипа.
 use super::editing::track_accepts_media_kind;
 
@@ -47,6 +49,8 @@ pub struct SourceRestore {
     pub duration: Time,
     // Собственная геометрия видеопотока, если она была в файле проекта.
     pub frame_size: Option<FrameSize>,
+    /// Неподвижная картинка.
+    pub still: bool,
     // Путь к файлу материала, если он записан в файле проекта.
     pub asset_path: Option<String>,
 }
@@ -72,6 +76,12 @@ pub struct ClipRestore {
     pub source_start: Time,
     // Постоянная положительная скорость клипа.
     pub speed: Speed,
+    /// Направление хода по материалу.
+    pub motion: ClipMotion,
+    /// Виден и слышен ли клип в готовом монтаже.
+    pub enabled: bool,
+    /// Плавное появление и исчезновение.
+    pub fades: ClipFades,
     // Внешний вид клипа: свойства инспектора.
     pub style: ClipStyle,
     // Проверенные keyframe-дорожки клипа.
@@ -191,6 +201,11 @@ impl Project {
             )
             // Отказ модели переносим в причину сборки.
             .map_err(RestoreError::SourceRejected)?;
+            let built = if source.still {
+                built.into_still_image()
+            } else {
+                built
+            };
             // Геометрия видеопотока проверяется тем же конструктором, что и новая команда.
             let built = match source.frame_size {
                 // Размер возможен только вместе с видеопотоком.
@@ -314,6 +329,9 @@ impl Project {
                     source_start: clip.source_start,
                     // Постоянная скорость клипа.
                     speed: clip.speed,
+                    motion: clip.motion,
+                    enabled: clip.enabled,
+                    fades: clip.fades,
                     // Свойства inspector.
                     style: clip.style,
                     // Ключи были проверены файловым слоем до сборки документа.
@@ -475,6 +493,7 @@ mod tests {
             duration: Time::try_from_secs_f64(20.0).unwrap(),
             // Тестовый source не притворяется, что разбор подтвердил размер кадра.
             frame_size: None,
+            still: false,
             // Путь запишем отдельным тестом.
             asset_path: None,
         }
@@ -504,6 +523,9 @@ mod tests {
             source_start: Time::ZERO,
             // Обычная скорость.
             speed: Speed::from_multiplier(1.0).unwrap(),
+            motion: Default::default(),
+            enabled: true,
+            fades: Default::default(),
             // Свойства по умолчанию.
             style: ClipStyle::default(),
             // Тестовый клип без анимации хранит только постоянный style.

@@ -166,6 +166,12 @@ fn show_tools(
             (TimelineIconKind::Marker, "Add marker", Do::AddMarker),
         ],
         &[
+            (TimelineIconKind::Freeze, "Freeze frame", Do::FreezeFrame),
+            (
+                TimelineIconKind::Reverse,
+                "Play clip backward",
+                Do::ReverseSelection,
+            ),
             (TimelineIconKind::Mirror, "Mirror", Do::MirrorSelection),
             (TimelineIconKind::Rotate, "Rotate 90°", Do::RotateSelection),
             (TimelineIconKind::Crop, "Crop", Do::CropSelection),

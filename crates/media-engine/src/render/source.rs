@@ -1,7 +1,7 @@
 //! Исходная картинка слоя: кадр декодера или титр в виде текстур.
 use super::passes::{EMPTY_SLOTS, Slots};
 use crate::{
-    decode::video::Presentation,
+    decode::stream::Presentation,
     error::{EngineError, Result},
     gpu::{
         GpuContext,

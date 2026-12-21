@@ -4,7 +4,7 @@ use super::TimelineAction;
 use super::clips::ClipsContext;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::ids::TrackId;
-use crate::model::project::{Clip, ClipEdge, LinkPolicy};
+use crate::model::project::{Clip, ClipEdge, ClipMotion, LinkPolicy};
 use crate::model::time::Time;
 use crate::ui::editor_request::{EditorActionRequest, hint_of};
 use crate::widgets::menu::{menu_frame, menu_hint_row, menu_row};
@@ -22,7 +22,17 @@ pub(super) fn show(
     } else {
         ("Link clips", Do::LinkSelection)
     };
-    let groups: [&[(&str, EditorActionRequest)]; 4] = [
+    let presence = if clip.enabled() {
+        "Disable clip"
+    } else {
+        "Enable clip"
+    };
+    let direction = if clip.motion() == ClipMotion::Reverse {
+        "Play forward"
+    } else {
+        "Play backward"
+    };
+    let groups: [&[(&str, EditorActionRequest)]; 5] = [
         &[
             ("Split at playhead", Do::SplitAtPlayhead),
             (
@@ -36,7 +46,11 @@ pub(super) fn show(
             ("Duplicate", Do::DuplicateSelection),
             ("Paste attributes", Do::PasteAttributes),
         ],
-        &[link],
+        &[
+            (direction, Do::ReverseSelection),
+            ("Freeze frame", Do::FreezeFrame),
+        ],
+        &[(presence, Do::ToggleClipsEnabled), link],
         &[
             ("Delete", Do::DeleteSelection),
             ("Delete and close gap", Do::RippleDeleteSelection),

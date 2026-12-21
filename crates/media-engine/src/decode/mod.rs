@@ -1,5 +1,8 @@
 //! Чтение исходных файлов.
 pub(crate) mod audio;
+mod audio_source;
+mod backward;
+pub(crate) mod stream;
 pub(crate) mod video;
 
 use crate::time::MediaTime;

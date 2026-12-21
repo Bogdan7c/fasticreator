@@ -1,6 +1,7 @@
 //! Тесты документа монтажа: идентификаторы, диапазоны, скорость, маркеры и длительность.
 
 use super::*;
+use crate::model::time::TimeSpan;
 // Импортируем маркер линейки и его причины отказа: они проверяются вместе с документом.
 use crate::model::marker::MarkerOpError;
 // Импортируем причину отказа модели: источник без потоков отклоняется при сборке.
@@ -213,7 +214,10 @@ fn changing_speed_keeps_source_range() {
     // Читаем клип после изменения скорости.
     let clip = project.clip(clip_id).unwrap();
     // Диапазон источника не изменился: скорость не режет материал.
-    assert_eq!(clip.source_range(), range(10.0, 20.0));
+    assert_eq!(
+        clip.source_range(),
+        TimeSpan::new(seconds(10.0), seconds(20.0))
+    );
     // Длина на таймлайне сократилась вдвое.
     assert_eq!(clip.timeline(), range(0.0, 5.0));
     // Идентификатор клипа остался прежним.
@@ -716,7 +720,10 @@ fn trim_left_edge_at_double_speed_shifts_source_by_two_seconds() {
     // Правый край не двигался: конец клипа прежний.
     assert_eq!(clip.end(), seconds(5.0));
     // Материал за клипом остался внутри источника: [12, 20).
-    assert_eq!(clip.source_range(), range(12.0, 20.0));
+    assert_eq!(
+        clip.source_range(),
+        TimeSpan::new(seconds(12.0), seconds(20.0))
+    );
 }
 
 // Проверяем, что правый край не выходит за конец материала.

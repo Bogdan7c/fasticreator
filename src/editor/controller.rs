@@ -407,6 +407,38 @@ fn apply_one(
                 .close_gap(track, at, links)
                 .map(|()| DocumentChange::ClipsRearranged)
         }),
+        EditorCommand::SetClipsReversed {
+            clips,
+            reversed,
+            links,
+        } => staged(document, |document| {
+            document
+                .set_clips_reversed(&clips, reversed, links)
+                .map(|outcome| edited(outcome, DocumentChange::ClipsReversed))
+        }),
+        EditorCommand::FreezeFrame {
+            clip,
+            at,
+            duration,
+            links,
+        } => staged(document, |document| {
+            document
+                .freeze_frame(clip, at, duration, links)
+                .map(|clip| DocumentChange::FrameFrozen { clip })
+        }),
+        EditorCommand::SetClipsEnabled {
+            clips,
+            enabled,
+            links,
+        } => staged(document, |document| {
+            document
+                .set_clips_enabled(&clips, enabled, links)
+                .map(|outcome| edited(outcome, DocumentChange::ClipsEnabledChanged))
+        }),
+        EditorCommand::SetClipFades { clip, fades } => document
+            .set_clip_fades(clip, fades)
+            .map(|outcome| edited(outcome, DocumentChange::ClipFadesChanged))
+            .map_err(CommandError::Clip),
         EditorCommand::PasteClipAttributes { fragment, clips } => staged(document, |document| {
             document
                 .paste_clip_attributes(&fragment, &clips)

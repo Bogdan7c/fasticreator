@@ -170,34 +170,34 @@ pub fn draw_timeline_icon(
             stroke_segment(painter, bottom, left, stroke);
             stroke_segment(painter, left, top, stroke);
         }
+        // Снежинка: три оси с зубцами на концах.
         TimelineIconKind::Freeze => {
-            painter.circle_stroke(center, 5.5, stroke);
-            stroke_segment(
-                painter,
-                Pos2::new(center.x, center.y - 5.5),
-                Pos2::new(center.x, center.y + 5.5),
-                stroke,
-            );
-            stroke_segment(
-                painter,
-                Pos2::new(center.x - 5.5, center.y),
-                Pos2::new(center.x + 5.5, center.y),
-                stroke,
-            );
+            for turn in 0..3 {
+                let axis = egui::Vec2::angled(
+                    std::f32::consts::FRAC_PI_3 * turn as f32 + std::f32::consts::FRAC_PI_2,
+                );
+                for arm in [axis, -axis] {
+                    let fork = center + arm * 3.2;
+                    stroke_segment(painter, center, center + arm * 6.0, stroke);
+                    for side in [arm.rot90(), -arm.rot90()] {
+                        stroke_segment(painter, fork, fork + arm * 1.8 + side * 1.8, stroke);
+                    }
+                }
+            }
         }
+        // Две стрелки назад, как на кнопке перемотки.
         TimelineIconKind::Reverse => {
-            stroke_segment(
-                painter,
-                Pos2::new(center.x + 5.0, center.y - 4.5),
-                Pos2::new(center.x - 5.0, center.y),
-                stroke,
-            );
-            stroke_segment(
-                painter,
-                Pos2::new(center.x - 5.0, center.y),
-                Pos2::new(center.x + 5.0, center.y + 4.5),
-                stroke,
-            );
+            for tip in [center.x - 6.0, center.x] {
+                painter.add(egui::Shape::convex_polygon(
+                    vec![
+                        Pos2::new(tip, center.y),
+                        Pos2::new(tip + 5.5, center.y - 4.5),
+                        Pos2::new(tip + 5.5, center.y + 4.5),
+                    ],
+                    color,
+                    egui::Stroke::NONE,
+                ));
+            }
         }
         TimelineIconKind::Mirror => {
             stroke_segment(

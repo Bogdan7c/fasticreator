@@ -2,17 +2,16 @@
 //!
 //! Цепочка FFmpeg начинается ровно с нужного отсчёта, поэтому куски, прочитанные подряд
 //! и после прыжка, совпадают до отсчёта.
+use super::audio_source::{BackwardSound, SoundSource, SoundStream};
 use crate::{
-    error::{EngineError, Result, StreamKind},
+    error::Result,
     ff::graph::{FilterGraph, Node, Pulled},
     time::MediaTime,
     timeline::{AudioEffect, AudioFormat, PlaybackSpeed},
 };
-use ffmpeg_next::{Error, Packet, Rational, codec, ffi, format, frame, media};
-use std::path::{Path, PathBuf};
+use ffmpeg_next::{ChannelLayout, frame};
+use std::path::Path;
 
-/// Декодеру с перекрытием блоков (AAC, Opus) нужен разгон до точки старта.
-const DECODER_PREROLL: MediaTime = MediaTime::from_ticks(crate::time::TICKS_PER_SECOND / 5);
 /// Пределы одного узла `atempo`; за ними узлы ставятся цепочкой.
 const TEMPO_STEP: std::ops::RangeInclusive<f64> = 0.5..=8.0;
 
@@ -31,15 +30,8 @@ struct Chain {
 }
 
 pub(crate) struct AudioReader {
-    path: PathBuf,
     shape: AudioShape,
-    input: format::context::Input,
-    decoder: codec::decoder::Audio,
-    stream_index: usize,
-    time_base: Rational,
-    origin_pts: i64,
-    /// Момент исходника, с которого начинается выход цепочки.
-    chain_start: MediaTime,
+    source: SoundSource,
     chain: Option<Chain>,
     /// Обработанные, но ещё не отданные отсчёты всех каналов вперемежку.
     ready: Vec<f32>,
@@ -48,40 +40,16 @@ pub(crate) struct AudioReader {
     finished: bool,
 }
 
-// SAFETY: контексты FFmpeg не привязаны к потоку создания, а доступ идёт только через `&mut`.
-unsafe impl Send for AudioReader {}
-
 impl AudioReader {
     pub(crate) fn open(path: &Path, shape: AudioShape) -> Result<Self> {
-        crate::ff::ensure_initialized()?;
-        let input = format::input(path).map_err(|error| EngineError::open(path, error))?;
-        let stream =
-            input
-                .streams()
-                .best(media::Type::Audio)
-                .ok_or_else(|| EngineError::NoStream {
-                    path: path.to_owned(),
-                    kind: StreamKind::Audio,
-                })?;
-        let stream_index = stream.index();
-        let time_base = stream.time_base();
-        let mut decoder = codec::context::Context::from_parameters(stream.parameters())
-            .map_err(|error| EngineError::open(path, error))?
-            .decoder();
-        decoder.set_packet_time_base(time_base);
-        let decoder = decoder
-            .audio()
-            .map_err(|error| EngineError::open(path, error))?;
-        let origin_pts = super::stream_origin(&input, time_base);
+        let source = if shape.speed.is_backward() {
+            SoundSource::Backward(BackwardSound::open(path, shape.format)?)
+        } else {
+            SoundSource::Forward(SoundStream::open(path)?)
+        };
         Ok(Self {
-            path: path.to_owned(),
             shape,
-            input,
-            decoder,
-            stream_index,
-            time_base,
-            origin_pts,
-            chain_start: MediaTime::ZERO,
+            source,
             chain: None,
             ready: Vec::new(),
             consumed: 0,
@@ -93,29 +61,10 @@ impl AudioReader {
         &self.shape
     }
 
-    /// Ставит чтение на момент исходника `at`.
+    /// Ставит чтение на момент исходника `at`; обратный ход пойдёт от него к началу файла.
     pub(crate) fn seek(&mut self, at: MediaTime) -> Result<()> {
-        let from = at.saturating_sub(DECODER_PREROLL).max(MediaTime::ZERO);
-        let pts = self
-            .origin_pts
-            .saturating_add(from.to_stream_units(self.time_base));
-        // SAFETY: контекст открыт, номер потока получен из него же.
-        let status = unsafe {
-            ffi::avformat_seek_file(
-                self.input.as_mut_ptr(),
-                self.stream_index as i32,
-                i64::MIN,
-                pts,
-                pts,
-                ffi::AVSEEK_FLAG_BACKWARD,
-            )
-        };
-        if status < 0 {
-            return Err(EngineError::decode(&self.path, Error::from(status)));
-        }
-        self.decoder.flush();
+        self.source.start_at(at)?;
         self.chain = None;
-        self.chain_start = at;
         self.ready.clear();
         self.consumed = 0;
         self.finished = false;
@@ -164,7 +113,7 @@ impl AudioReader {
                 Pulled::NeedsInput => {}
             }
         }
-        match self.decode_next()? {
+        match self.source.next()? {
             Some(decoded) => self.feed(decoded),
             None => {
                 match &mut self.chain {
@@ -177,48 +126,21 @@ impl AudioReader {
         }
     }
 
-    fn feed(&mut self, mut decoded: frame::Audio) -> Result<()> {
-        let sample_rate = decoded.rate();
-        let at = MediaTime::from_stream_units(
-            decoded
-                .timestamp()
-                .unwrap_or(self.origin_pts)
-                .saturating_sub(self.origin_pts),
-            self.time_base,
-        );
-        // Ноль цепочки — точка старта; разгон получает отрицательное время и отрезается.
-        decoded.set_pts(Some(
-            at.saturating_sub(self.chain_start).to_samples(sample_rate),
-        ));
+    fn feed(&mut self, decoded: frame::Audio) -> Result<()> {
         let chain = match &mut self.chain {
             Some(chain) => chain,
             None => self.chain.insert(build_chain(&decoded, &self.shape)?),
         };
         chain.graph.push(chain.input, &decoded)
     }
+}
 
-    fn decode_next(&mut self) -> Result<Option<frame::Audio>> {
-        let mut decoded = frame::Audio::empty();
-        loop {
-            match self.decoder.receive_frame(&mut decoded) {
-                Ok(()) => return Ok(Some(decoded)),
-                Err(Error::Eof) => return Ok(None),
-                Err(Error::Other { errno }) if errno == ffi::EAGAIN => {}
-                Err(error) => return Err(EngineError::decode(&self.path, error)),
-            }
-            let mut packet = Packet::empty();
-            let sent = match packet.read(&mut self.input) {
-                Ok(()) if packet.stream() != self.stream_index => continue,
-                Ok(()) => self.decoder.send_packet(&packet),
-                Err(Error::Eof) => self.decoder.send_eof(),
-                Err(error) => return Err(EngineError::decode(&self.path, error)),
-            };
-            match sent {
-                // Один битый пакет не должен обрывать весь клип.
-                Ok(()) | Err(Error::InvalidData | Error::Eof) => {}
-                Err(error) => return Err(EngineError::decode(&self.path, error)),
-            }
-        }
+/// Раскладка каналов общего звука: моно или стерео.
+pub(crate) fn channel_layout(channels: u16) -> ChannelLayout {
+    if channels == 1 {
+        ChannelLayout::MONO
+    } else {
+        ChannelLayout::STEREO
     }
 }
 
@@ -260,7 +182,7 @@ fn build_chain(sample: &frame::Audio, shape: &AudioShape) -> Result<Chain> {
     for effect in &shape.effects {
         append_effect(effect, &mut append)?;
     }
-    for tempo in tempo_steps(shape.speed.as_f64()) {
+    for tempo in tempo_steps(shape.speed.as_f64().abs()) {
         append("atempo", &[("tempo", format!("{tempo:.6}"))])?;
     }
     // Эффекты вправе сменить формат отсчётов; выход всегда один и тот же.

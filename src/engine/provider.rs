@@ -276,6 +276,9 @@ fn source_report(
         )?;
         report = report.with_video(size);
     }
+    if info.duration.is_none() {
+        report = report.into_still_image();
+    }
     if info.audio.is_some() {
         report = report.with_audio();
     }

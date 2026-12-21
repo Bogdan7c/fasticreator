@@ -7,7 +7,7 @@ use crate::model::creative::EffectKind;
 use crate::model::effects::BuiltInEffect;
 use crate::model::ids::ClipId;
 use crate::model::media::{MediaSourceSpec, MediaStreams};
-use crate::model::project::{Clip, ClipSpec, MediaPlace, Project, Speed, TrackKind};
+use crate::model::project::{Clip, ClipMotion, ClipSpec, MediaPlace, Project, Speed, TrackKind};
 use crate::model::time::{Time, TimeRange};
 use crate::state::EditorInputZone;
 use crate::state::player::TransportAction;
@@ -315,4 +315,82 @@ fn arrows_walk_over_the_cuts() {
         visited.push(window.app().state.player.playhead().as_secs_f64());
     }
     assert_eq!(visited, [8.0, 3.0, 0.0]);
+}
+
+#[test]
+fn clip_is_switched_off_reversed_and_frozen_from_the_keyboard() {
+    let mut window = Window::new();
+    let video = window.video(0);
+    window.app().state.select_clip(video);
+    window.press(Modifiers::NONE, Key::V);
+    assert!(
+        window
+            .clips(TrackKind::Video)
+            .iter()
+            .all(|clip| !clip.enabled())
+    );
+    assert!(
+        window
+            .clips(TrackKind::Audio)
+            .iter()
+            .all(|clip| !clip.enabled())
+    );
+    let playing = window.app().fake_playback().state().timeline.clone();
+    let shown: usize = playing
+        .visual_tracks
+        .iter()
+        .map(|track| track.clips.len())
+        .sum();
+    assert_eq!(
+        (shown, playing.audio_clips.len()),
+        (0, 0),
+        "клип ещё играет"
+    );
+    window.press(Modifiers::NONE, Key::V);
+
+    window.press(Modifiers::CTRL, Key::R);
+    let motions = |window: &Window, kind| -> Vec<ClipMotion> {
+        window
+            .clips(kind)
+            .iter()
+            .map(|clip| clip.motion())
+            .collect()
+    };
+    assert_eq!(motions(&window, TrackKind::Video), [ClipMotion::Reverse]);
+    assert_eq!(motions(&window, TrackKind::Audio), [ClipMotion::Reverse]);
+
+    window.seek(3.0);
+    window.press(Modifiers::ALT, Key::F);
+    assert_eq!(
+        window.spans(TrackKind::Video),
+        [(0.0, 3.0), (3.0, 5.0), (5.0, 10.0)]
+    );
+    assert_eq!(window.spans(TrackKind::Audio), [(0.0, 3.0), (5.0, 10.0)]);
+    assert_eq!(motions(&window, TrackKind::Video)[1], ClipMotion::Hold);
+    let frozen = window.video(1);
+    assert!(window.app().state.is_clip_selected(frozen));
+
+    window.press(Modifiers::CTRL, Key::Z);
+    window.press(Modifiers::CTRL, Key::Z);
+    window.assert_pairs(&[(0.0, 8.0)]);
+    assert_eq!(motions(&window, TrackKind::Video), [ClipMotion::Forward]);
+}
+
+#[test]
+fn inspector_switch_plays_the_clip_backward() {
+    let mut window = Window::new();
+    let video = window.video(0);
+    window.app().state.select_clip(video);
+    window.settle();
+    // Подпись строки называется так же, как сам переключатель за ней.
+    let switch = |window: &Window, act: fn(&egui_kittest::Node<'_>)| {
+        let found = window.harness.get_all_by_label("Play backward").last();
+        act(&found.expect("в инспекторе нет переключателя"));
+    };
+    switch(&window, |node| node.scroll_to_me());
+    window.settle();
+    switch(&window, |node| node.click());
+    window.settle();
+    let clip = window.clips(TrackKind::Video)[0];
+    assert_eq!(clip.motion(), ClipMotion::Reverse);
 }

@@ -22,8 +22,8 @@ use crate::model::time::{Time, TimeRange};
 
 // Импортируем типы владельца документа из родительского модуля.
 use super::{
-    Clip, ClipContent, ClipEdge, ClipOpError, ClipSpec, EditOutcome, Placement, Project, Speed,
-    Track, TrackKind, TrackState,
+    Clip, ClipContent, ClipEdge, ClipFades, ClipMotion, ClipOpError, ClipSpec, EditOutcome,
+    Placement, Project, Speed, Track, TrackKind, TrackState,
 };
 
 // Реализация правок клипа: их зовёт только владелец документа.
@@ -60,25 +60,6 @@ impl Clip {
         self.timeline = timeline;
         // Точка входа в материал сдвинулась вместе с границей клипа.
         self.source_start = source_start;
-    }
-
-    // Считаем конец потребованной части источника.
-    // Видимость для родительского модуля нужна чтению диапазона источника (`Clip::source_range`).
-    pub(super) fn source_end(&self) -> Time {
-        // Длительность материала — длина клипа на таймлайне, умноженная на скорость.
-        let consumed = self.duration().multiplied_saturating(self.speed.ratio());
-        // Складываем тики с насыщением: у границы i64 документ не хранит значений.
-        Time::from_ticks(self.source_start.ticks().saturating_add(consumed.ticks()))
-    }
-
-    // Считаем точку входа в источник для правой части разреза в момент `at`.
-    fn source_start_after(&self, at: Time) -> Time {
-        // Офсет точки разреза внутри клипа: обе границы неотрицательны, вычитание безопасно.
-        let offset = Time::from_ticks(at.ticks() - self.start().ticks());
-        // Переводим офсет таймлайна в офсет источника через скорость клипа.
-        let consumed = offset.multiplied_saturating(self.speed.ratio());
-        // Складываем тики с насыщением: значения у границы i64 в документе недостижимы.
-        Time::from_ticks(self.source_start.ticks().saturating_add(consumed.ticks()))
     }
 }
 
@@ -264,8 +245,17 @@ impl Project {
     pub(super) fn insert_prepared_clip(
         &mut self,
         track_id: TrackId,
-        clip: Clip,
+        mut clip: Clip,
     ) -> Result<ClipId, ClipOpError> {
+        // Неподвижная картинка — всегда стоп-кадр: её клип тянется на любую длину.
+        let is_still = clip
+            .media_source()
+            .and_then(|source| self.media_source(source))
+            .is_some_and(crate::model::media::MediaSource::is_still);
+        if is_still {
+            clip.motion = ClipMotion::Hold;
+            clip.source_start = Time::ZERO;
+        }
         // Проверяем содержимое: ссылку на источник и доступный диапазон материала.
         self.validate_clip_content(&clip)?;
         // Узнаём вид материала клипа: он обязан подойти виду дорожки.
@@ -426,12 +416,18 @@ impl Project {
         // Правая часть занимает время от точки разреза до прежнего конца.
         right.timeline = TimeRange::assume(at, original.end());
         // Вход в источник продолжается там, где остановилась левая часть.
-        right.source_start = original.source_start_after(at);
+        right.source_start = original.source_start_of(right.timeline);
+        right.fades = ClipFades::new(Time::ZERO, original.fades().fade_out());
+        let left_timeline = TimeRange::assume(original.start(), at);
+        let left_source_start = original.source_start_of(left_timeline);
+        let left_fades = ClipFades::new(original.fades().fade_in(), Time::ZERO);
         // Правая часть начинает локальную шкалу с нуля и уже содержит сохранённый boundary key.
         right.keyframes = right_keyframes;
         // Левая часть заканчивается ровно в точке разреза.
-        self.tracks[track_index].clips[position].timeline = TimeRange::assume(original.start(), at);
-        self.tracks[track_index].clips[position].keyframes = left_keyframes;
+        let left = &mut self.tracks[track_index].clips[position];
+        left.set_geometry(left_timeline, left_source_start);
+        left.fades = left_fades;
+        left.keyframes = left_keyframes;
         // Запоминаем идентификатор правой части до вставки в список.
         let right_id = right.id();
         // Между частями могут начинаться другие клипы оверлея: вставка сохраняет
@@ -625,7 +621,8 @@ impl Project {
         // Читаем клип для изменения.
         let clip = &mut track.clips[position];
         // Та же скорость не меняет документ и не тратит ревизию.
-        if clip.speed == speed {
+        // Стоп-кадру скорость не нужна: время в нём стоит.
+        if clip.speed == speed || clip.motion() == ClipMotion::Hold {
             return Ok(EditOutcome::Unchanged);
         }
         // Меняем скорость: диапазон источника сохраняется, длина пересчитывается.
@@ -1182,67 +1179,33 @@ impl Project {
     }
 }
 
-// Считаем новую геометрию клипа после обрезки края.
-// Функция ничего не меняет: она только проверяет запрос и возвращает согласованные значения.
-// Видимость для родительского модуля нужна плану обрезки: он считает ту же геометрию
-// до команды, чтобы интерфейс показал конфликт размещения ещё во время жеста.
+/// Новые границы клипа на монтаже и начало его материала после обрезки края.
+///
+/// Стоп-кадр материала не расходует, поэтому растягивается на любую длину.
 pub(super) fn trimmed_geometry(
-    // Клип, у которого двигают край.
     clip: &Clip,
-    // Какой край обрезают.
     edge: ClipEdge,
-    // Новая позиция края на таймлайне.
     at: Time,
-    // Длительность материала источника: у текстового клипа её нет.
     source_duration: Option<Time>,
 ) -> Result<(TimeRange, Time), ClipOpError> {
-    // Разбираем край клипа: у левого и правого разные правила материала.
-    match edge {
-        // Левая граница задаёт новую точку входа в материал.
-        ClipEdge::Start => {
-            // Пустая или вывернутая часть клипа не описывает монтаж.
-            if at >= clip.end() {
-                return Err(ClipOpError::TrimPointOutsideClip);
-            }
-            // Сдвиг границы на таймлайне переводим в сдвиг точки входа через скорость.
-            let shift = Time::from_ticks(at.ticks() - clip.start().ticks());
-            // Материал расходуется быстрее при ускорении клипа.
-            let consumed = shift.multiplied_saturating(clip.speed().ratio());
-            // Новая точка входа сдвигается вместе с границей.
-            let source_start =
-                Time::from_ticks(clip.source_start().ticks().saturating_add(consumed.ticks()));
-            // Материал не начинается раньше нуля: левее источника взять нечего.
-            if source_start.is_negative() {
-                return Err(ClipOpError::NegativeSourceStart);
-            }
-            // Правый край остаётся на месте: меняется только точка входа и начало.
-            Ok((TimeRange::assume(at, clip.end()), source_start))
-        }
-        // Правая граница задаёт новую длительность клипа.
-        ClipEdge::End => {
-            // Пустая или вывернутая часть клипа не описывает монтаж.
-            if at <= clip.start() {
-                return Err(ClipOpError::TrimPointOutsideClip);
-            }
-            // Точка входа не меняется, длина клипа становится короче или длиннее.
-            let timeline = TimeRange::assume(clip.start(), at);
-            // Материал за новой длиной при текущей скорости.
-            let consumed = timeline
-                .duration()
-                .multiplied_saturating(clip.speed().ratio());
-            // Конец потребованной части материала.
-            let source_end =
-                Time::from_ticks(clip.source_start().ticks().saturating_add(consumed.ticks()));
-            // Медиаклип не может выйти за конец источника.
-            if let Some(duration) = source_duration
-                && source_end > duration
-            {
-                return Err(ClipOpError::SourceRangeExceedsMedia);
-            }
-            // Точка входа сохраняется: правый край не трогает начало материала.
-            Ok((timeline, clip.source_start()))
-        }
+    let (start, end) = match edge {
+        ClipEdge::Start => (at, clip.end()),
+        ClipEdge::End => (clip.start(), at),
+    };
+    if start >= end {
+        return Err(ClipOpError::TrimPointOutsideClip);
     }
+    let timeline = TimeRange::assume(start, end);
+    let source_start = clip.source_start_of(timeline);
+    if source_start.is_negative() {
+        return Err(ClipOpError::NegativeSourceStart);
+    }
+    let consumed = clip.consumed(timeline.duration());
+    let source_end = source_start.ticks().saturating_add(consumed.ticks());
+    if source_duration.is_some_and(|duration| source_end > duration.ticks()) {
+        return Err(ClipOpError::SourceRangeExceedsMedia);
+    }
+    Ok((timeline, source_start))
 }
 
 // Проверяем, принимает ли дорожка материал этого вида.

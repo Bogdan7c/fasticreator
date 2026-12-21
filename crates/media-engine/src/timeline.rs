@@ -63,12 +63,13 @@ pub enum VisualContent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MediaSegment {
     pub path: PathBuf,
-    /// Момент исходника, с которого начинается клип.
+    /// Момент исходника, с которого начинается клип; назад клип идёт от него к началу файла.
     pub source_start: MediaTime,
     pub speed: PlaybackSpeed,
 }
 
-/// Секунд исходника на секунду монтажа, точной дробью.
+/// Секунд исходника на секунду монтажа, точной дробью. Отрицательная скорость — обратный
+/// ход, нулевая — стоп-кадр.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlaybackSpeed {
     pub numerator: i64,
@@ -83,6 +84,14 @@ impl PlaybackSpeed {
 
     pub fn as_f64(self) -> f64 {
         self.numerator as f64 / self.denominator.max(1) as f64
+    }
+
+    pub fn is_backward(self) -> bool {
+        self.numerator < 0
+    }
+
+    pub fn is_frozen(self) -> bool {
+        self.numerator == 0
     }
 }
 

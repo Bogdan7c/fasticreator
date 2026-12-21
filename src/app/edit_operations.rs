@@ -8,12 +8,14 @@ use crate::editor::{EditorAction, EditorCommand};
 use crate::model::creative::EffectKind;
 use crate::model::effects::{BuiltInEffect, EffectSettings, EffectTarget};
 use crate::model::ids::ClipId;
-use crate::model::project::{Clip, ClipEdge, GapPolicy, LinkPolicy};
+use crate::model::project::{Clip, ClipEdge, ClipMotion, GapPolicy, LinkPolicy};
 use crate::model::time::Time;
 use crate::state::player::TransportAction;
 use crate::ui::editor_request::EditPoint;
 
 const NO_CLIP_HERE: &str = "Select a clip or move the playhead over one.";
+const NO_PICTURE_HERE: &str = "Move the playhead over a video clip.";
+const NOTHING_TO_REVERSE: &str = "Only video and audio clips can play backward.";
 const NOT_A_PICTURE: &str = "Select a video or text clip first.";
 
 impl EditorApp {
@@ -150,6 +152,72 @@ impl EditorApp {
         if let Some(at) = found {
             self.apply_transport_action(TransportAction::Seek(at));
         }
+    }
+
+    /// Пока включён хоть один выделенный клип, выключаются все: так набор не «мигает» вразнобой.
+    pub(super) fn toggle_clips_enabled(&mut self) {
+        let clips = self.state.selection().clips().to_vec();
+        let any_enabled = self.selected_clips().any(Clip::enabled);
+        self.apply_command(EditorCommand::SetClipsEnabled {
+            clips,
+            enabled: !any_enabled,
+            links: self.link_policy(),
+        });
+    }
+
+    pub(super) fn reverse_selection(&mut self) {
+        let turning: Vec<&Clip> = self
+            .selected_clips()
+            .filter(|clip| clip.media_source().is_some() && clip.motion() != ClipMotion::Hold)
+            .collect();
+        if turning.is_empty() {
+            self.state.notify(NOTHING_TO_REVERSE);
+            return;
+        }
+        let reversed = turning
+            .iter()
+            .any(|clip| clip.motion() == ClipMotion::Forward);
+        let clips = turning.into_iter().map(Clip::id).collect();
+        self.apply_command(EditorCommand::SetClipsReversed {
+            clips,
+            reversed,
+            links: self.link_policy(),
+        });
+    }
+
+    /// Стоп-кадр берётся у клипа под курсором: выделенного, а если таких нет — верхнего.
+    pub(super) fn freeze_frame(&mut self) {
+        let document = self.controller.document();
+        let picture = self.clips_at_playhead().into_iter().find(|clip| {
+            document.clip(*clip).is_some_and(|clip| {
+                clip.media_source().is_some() && clip.accepts_effects_on(EffectTarget::Picture)
+            })
+        });
+        let Some(clip) = picture else {
+            self.state.notify(NO_PICTURE_HERE);
+            return;
+        };
+        let rate = document.settings().frame_rate();
+        // Целое число кадров: иначе всё, что правее, сошло бы с сетки.
+        let wanted = self.config.media.freeze_duration.as_secs_f64();
+        let frame = rate.frame_duration();
+        let frames = (wanted / frame.as_secs_f64()).round().max(1.0) as i64;
+        let duration = Time::from_ticks(frame.ticks().saturating_mul(frames));
+        self.apply_command(EditorCommand::FreezeFrame {
+            clip,
+            at: self.state.player.playhead(),
+            duration,
+            links: self.link_policy(),
+        });
+    }
+
+    fn selected_clips(&self) -> impl Iterator<Item = &Clip> {
+        let document = self.controller.document();
+        self.state
+            .selection()
+            .clips()
+            .iter()
+            .filter_map(|clip| document.clip(*clip))
     }
 
     /// Повторное нажатие возвращает картинку: отражение — эффект, и его видно в инспекторе.

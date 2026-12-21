@@ -7,7 +7,7 @@ use crate::{
     engine::playback::EnginePlayback,
     model::{
         media::{MediaKind, MediaSourceSpec, MediaStreams},
-        project::{ClipSpec, MediaPlace, Speed},
+        project::{ClipFades, ClipSpec, LinkPolicy, MediaPlace, Speed},
         time::TimeRange,
     },
     state::player::TransportAction as Action,
@@ -316,8 +316,19 @@ fn write_live_project() {
     let after = TimeRange::new(seconds(20.0), seconds(26.0)).unwrap();
     let clip = ClipSpec::media("silent.mp4", silent, after, Time::ZERO, Speed::NORMAL);
     let track = project.tracks()[0].id();
-    project
+    let counted = project
         .insert_media(clip, MediaPlace::Track(track))
+        .unwrap()
+        .main
+        .clip;
+    let speech = project.tracks()[0].clips()[0].id();
+    let links = LinkPolicy::PreserveLinks;
+    project.set_clips_reversed(&[counted], true, links).unwrap();
+    project
+        .set_clip_fades(speech, ClipFades::new(seconds(1.0), seconds(1.0)))
+        .unwrap();
+    project
+        .freeze_frame(speech, seconds(8.0), seconds(2.0), links)
         .unwrap();
     let title = ClipSpec::text(
         "Title",

@@ -5,6 +5,8 @@
 //! а документ приложения остаётся прежним: частично разобранный файл документом не становится.
 
 // Импортируем работу с файлами: чтение байтов и время последней записи.
+use super::schema::ClipMotionFile;
+use crate::model::project::{ClipFades, ClipMotion};
 use std::collections::BTreeMap;
 use std::fs;
 // Импортируем путь: причины отказа называют файл.
@@ -224,6 +226,7 @@ fn source_of(file: &SourceFile) -> Result<SourceRestore, LoadError> {
         duration: Time::from_ticks(file.duration_ticks),
         // Геометрия проходит тот же конструктор, что и frame size холста.
         frame_size: source_frame_size_of(file.frame_size.as_ref())?,
+        still: file.still,
         // Путь к файлу материала, если он записан.
         asset_path: file.path.clone(),
     })
@@ -332,6 +335,16 @@ fn clip_of(file: &ClipFile) -> Result<ClipRestore, LoadError> {
         speed: Speed::from_ratio(rational_of(file.speed)?)
             // Нулевая скорость отклоняется моделью.
             .map_err(LoadError::Value)?,
+        motion: match file.motion {
+            ClipMotionFile::Forward => ClipMotion::Forward,
+            ClipMotionFile::Reverse => ClipMotion::Reverse,
+            ClipMotionFile::Hold => ClipMotion::Hold,
+        },
+        enabled: !file.disabled,
+        fades: ClipFades::new(
+            Time::from_ticks(file.fades.in_ticks),
+            Time::from_ticks(file.fades.out_ticks),
+        ),
         // Свойства клипа из инспектора.
         style: style_of(&file.style),
         // Ключи проверяются отдельно: отрицательное время и дубликаты не становятся документом.

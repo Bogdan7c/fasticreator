@@ -5,7 +5,7 @@ use crate::{
         creative::TransitionKind as DocumentTransition,
         ids::TrackId,
         media::{MediaSourceSpec, MediaStreams},
-        project::{ClipSpec, Project, Speed, TrackKind, TrackState},
+        project::{ClipFades, ClipSpec, LinkPolicy, Project, Speed, TrackKind, TrackState},
         settings::ProjectSettings,
     },
 };
@@ -136,12 +136,7 @@ fn speed_and_trim_point_at_the_same_source_moment_as_the_document() {
     );
     let at = seconds(4.0);
     let local = to_media_time(at).saturating_sub(built.range.start);
-    let expected = montage
-        .project
-        .clip(clip)
-        .unwrap()
-        .source_time_at(at)
-        .unwrap();
+    let expected = montage.project.clip(clip).unwrap().source_time_at(at);
     assert_eq!(segment.source_time(local), to_media_time(expected));
 }
 
@@ -224,4 +219,73 @@ fn sound_without_spare_material_does_not_read_before_the_file() {
         timeline.audio_clips[1].range.start,
         to_media_time(seconds(1.9))
     );
+}
+
+#[test]
+fn reversed_frozen_disabled_and_faded_clips_reach_the_engine() {
+    let mut montage = montage();
+    let clip = montage.add(MediaKind::Video, range(2.0, 6.0), 10.0);
+    let project = &mut montage.project;
+    let start = project.clip(clip).unwrap().start();
+    let at = |offset: f64| Time::from_ticks(start.ticks() + seconds(offset).ticks());
+    project
+        .set_clip_fades(clip, ClipFades::new(seconds(1.0), Time::ZERO))
+        .unwrap();
+    project
+        .set_clips_reversed(&[clip], true, LinkPolicy::IgnoreLinks)
+        .unwrap();
+    let material = project.clip(clip).unwrap().source_range();
+    let shown = |montage: &Montage, offset: f64| {
+        let timeline = montage.build();
+        let built = &timeline.visual_tracks[0].clips[0];
+        let VisualContent::Media(segment) = &built.content else {
+            panic!("ожидался файл");
+        };
+        let style = built.style.visual_at(to_media_time(at(offset)));
+        let source = segment.source_time(to_media_time(seconds(offset)));
+        (source.ticks(), style.opacity)
+    };
+    // Обратный клип начинается с последнего мгновения своего материала.
+    assert_eq!(shown(&montage, 0.0), (material.end().ticks() - 1, 0.0));
+    let (source, opacity) = shown(&montage, 0.5);
+    assert_eq!(source, material.end().ticks() - seconds(0.5).ticks() - 1);
+    assert_eq!(opacity, 0.5);
+    assert_eq!(shown(&montage, 1.5).1, 1.0);
+
+    let links = LinkPolicy::IgnoreLinks;
+    montage
+        .project
+        .set_clips_enabled(&[clip], false, links)
+        .unwrap();
+    let drawn = &montage.build().visual_tracks[0].clips;
+    assert!(drawn.is_empty(), "выключенный клип остался в кадре");
+}
+
+#[test]
+fn sound_fades_unless_a_transition_already_does_it_and_stills_are_silent() {
+    let mut montage = montage();
+    let left = montage.add(MediaKind::Audio, range(0.0, 4.0), 10.0);
+    let right = montage.add(MediaKind::Audio, range(4.0, 8.0), 20.0);
+    let project = &mut montage.project;
+    for clip in [left, right] {
+        let fades = ClipFades::new(seconds(1.0), seconds(0.5));
+        project.set_clip_fades(clip, fades).unwrap();
+    }
+    let kind = DocumentTransition::BuiltIn(crate::model::effects::BuiltInTransition::CrossDissolve);
+    project
+        .add_transition(left, right, seconds(2.0), kind)
+        .unwrap();
+    let fades: Vec<_> = montage
+        .build()
+        .audio_clips
+        .iter()
+        .map(|clip| (clip.fade_in.as_secs_f64(), clip.fade_out.as_secs_f64()))
+        .collect();
+    assert_eq!(fades, [(1.0, 2.0), (2.0, 0.5)]);
+
+    montage
+        .project
+        .set_clips_enabled(&[right], false, LinkPolicy::IgnoreLinks)
+        .unwrap();
+    assert_eq!(montage.build().audio_clips.len(), 1);
 }

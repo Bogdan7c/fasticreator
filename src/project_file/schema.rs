@@ -114,6 +114,9 @@ pub struct SourceFile {
     // Геометрия видеопотока, если разбор её подтвердил; отсутствие совместимо со старым файлом.
     #[serde(default)]
     pub frame_size: Option<FrameSizeFile>,
+    /// Неподвижная картинка: её клипы не ограничены длительностью источника.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub still: bool,
     // Путь к файлу материала. Отсутствие пути — это тоже состояние документа.
     pub path: Option<String>,
 }
@@ -194,6 +197,14 @@ pub struct ClipFile {
     pub source_start_ticks: i64,
     // Постоянная скорость клипа точной дробью.
     pub speed: RationalFile,
+    // Три свойства ниже пишутся, только когда отличаются от обычных: файлы прежних версий
+    // читаются без них.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub motion: ClipMotionFile,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub disabled: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub fades: FadesFile,
     // Свойства клипа из инспектора.
     pub style: StyleFile,
     // Keyframe-дорожки; отсутствие означает постоянные legacy-свойства без анимации.
@@ -552,4 +563,26 @@ mod tests {
         // Версия в файле — текущая.
         assert_eq!(value["version"].as_u64(), Some(u64::from(FORMAT_VERSION)));
     }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipMotionFile {
+    #[default]
+    Forward,
+    Reverse,
+    Hold,
+}
+
+/// Длины плавного появления и исчезновения клипа в тиках.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FadesFile {
+    #[serde(default)]
+    pub in_ticks: i64,
+    #[serde(default)]
+    pub out_ticks: i64,
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }

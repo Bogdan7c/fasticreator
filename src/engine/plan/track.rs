@@ -4,7 +4,7 @@ use crate::model::creative::{EffectStack, TextPresentation};
 use crate::model::ids::{ClipId, TrackId};
 use crate::model::keyframe::ClipKeyframes;
 use crate::model::media::MediaKind;
-use crate::model::project::{Clip, ClipContent, Speed, Track, TrackKind};
+use crate::model::project::{Clip, ClipContent, ClipFades, ClipMotion, Speed, Track, TrackKind};
 use crate::model::time::{Time, TimeRange};
 
 /// Текст не заявляет несуществующий video stream, в отличие от legacy Clip::stream.
@@ -105,6 +105,23 @@ impl PlaybackClip {
         self.clip.speed()
     }
     /// Обе оси scale, crop и все базовые visual/audio параметры модели.
+    pub fn motion(&self) -> ClipMotion {
+        self.clip.motion()
+    }
+
+    /// Момент исходника, который виден в момент монтажа.
+    pub fn source_time_at(&self, project_time: Time) -> Time {
+        self.clip.source_time_at(project_time)
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.clip.enabled()
+    }
+
+    pub fn fades(&self) -> ClipFades {
+        self.clip.fades()
+    }
+
     pub fn style(&self) -> &ClipStyle {
         self.clip.style()
     }

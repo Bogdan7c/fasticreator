@@ -2,7 +2,7 @@
 use super::{Muxer, drain, encode_error};
 use crate::{
     audio::AudioMixer,
-    decode::audio::channel_layout_name,
+    decode::audio::channel_layout,
     error::{EngineError, Result},
     time::MediaTime,
     timeline::{AudioFormat, Timeline},
@@ -30,11 +30,7 @@ impl SoundWriter {
     ) -> Result<Self> {
         let codec = encoder::find(codec::Id::AAC)
             .ok_or_else(|| EngineError::Encode("нет кодера AAC".into()))?;
-        let layout = if channel_layout_name(format.channels) == "mono" {
-            ChannelLayout::MONO
-        } else {
-            ChannelLayout::STEREO
-        };
+        let layout = channel_layout(format.channels);
         let time_base = Rational::new(1, format.sample_rate as i32);
         let mut context = codec::context::Context::new_with_codec(codec)
             .encoder()

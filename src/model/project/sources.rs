@@ -50,6 +50,11 @@ impl Project {
         let id = self.ids.media();
         // Собираем источник с проверкой имени и длительности.
         let built = MediaSource::new(id, spec.name(), spec.streams(), spec.duration())?;
+        let built = if spec.is_still() {
+            built.into_still_image()
+        } else {
+            built
+        };
         // Геометрия разрешена только у источника с видеопотоком.
         let built = match spec.frame_size() {
             // Подтверждённый размер сохраняется вместе с источником.

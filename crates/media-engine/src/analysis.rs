@@ -76,7 +76,7 @@ fn read_video(path: &Path, stream: &format::stream::Stream<'_>) -> Result<VideoI
     let decoder = codec::context::Context::from_parameters(stream.parameters())
         .and_then(|context| context.decoder().video())
         .map_err(|error| EngineError::open(path, error))?;
-    let presentation = crate::decode::video::read_presentation(stream);
+    let presentation = crate::decode::stream::read_presentation(stream);
     let width = (f64::from(decoder.width()) * presentation.pixel_aspect).round() as u32;
     let height = decoder.height();
     if width == 0 || height == 0 {

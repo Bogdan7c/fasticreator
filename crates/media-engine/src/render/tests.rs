@@ -64,6 +64,44 @@ fn every_moment_shows_exactly_its_own_frame() {
 }
 
 #[test]
+fn reversed_clip_and_freeze_frame_show_their_own_frames_from_video_memory() {
+    let mut source = segment(counter(), 5.0);
+    source.source_start = source.source_start.saturating_sub(MediaTime::from_ticks(1));
+    source.speed.numerator = -1;
+    let clip_of = |source: MediaSegment| {
+        let mut clip = clip(1, VisualContent::Media(source), VisualStyle::default());
+        clip.range = range(0.0, 5.0);
+        timeline(vec![vec![clip]])
+    };
+    let mut renderer = FrameRenderer::new(gpu());
+    let mut check = |timeline: &Timeline, shown_at: u32, expected: u32| {
+        let at = seconds((f64::from(shown_at) + 0.5) / 30.0);
+        let frame = renderer.render(timeline, at, CANVAS).unwrap();
+        assert_eq!(frame.issues, vec![]);
+        assert!(
+            frame.software_decoded.is_empty(),
+            "кадр прошёл через процессор"
+        );
+        let actual = f64::from(read_pixels(&frame).at(0.5, 0.5)[0]);
+        assert!(
+            (actual - counter_gray(expected)).abs() <= 4.0,
+            "момент {shown_at}: {actual}, нужен кадр {expected}"
+        );
+    };
+    let reversed = clip_of(source.clone());
+    for shown_at in (0..150).step_by(3).chain([40, 41, 7]) {
+        check(&reversed, shown_at, 149 - shown_at);
+    }
+    // Тот же клип развернули и остановили: читатель обязан это заметить.
+    let mut frozen = segment(counter(), 2.0);
+    check(&clip_of(frozen.clone()), 0, 60);
+    frozen.speed.numerator = 0;
+    for shown_at in [0, 70, 149] {
+        check(&clip_of(frozen.clone()), shown_at, 60);
+    }
+}
+
+#[test]
 fn layers_respect_position_rotation_crop_and_opacity() {
     let small = VisualStyle {
         scale_x: 0.5,

@@ -8,7 +8,7 @@ use crate::model::{
     creative::{self, TextKind},
     ids::{ClipId, MediaId},
     media::MediaKind,
-    project::ClipContent,
+    project::{ClipContent, ClipMotion},
     time::{Time, TimeRange},
 };
 use media_engine::{
@@ -72,6 +72,8 @@ pub(crate) fn build_timeline(plan: &PlaybackPlan, offline: &HashSet<MediaId>) ->
             .iter()
             .filter(|track| track.contributes_to_output())
             .flat_map(PlaybackTrack::clips)
+            // У стоп-кадра звука нет: время в нём стоит.
+            .filter(|clip| clip.enabled() && clip.motion() != ClipMotion::Hold)
             .filter_map(|clip| audio_clip(clip, &files, &transitions))
             .collect(),
     }
@@ -96,11 +98,19 @@ impl SourceFiles {
 
     fn segment(&self, media: MediaId, clip: &PlaybackClip) -> Option<MediaSegment> {
         let speed = clip.speed().ratio();
+        let forward = signed(speed.numerator());
+        let start = to_media_time(clip.source_time_at(clip.timeline().start()));
+        let (numerator, source_start) = match clip.motion() {
+            ClipMotion::Forward => (forward, start),
+            // Клип начинается с конца своего материала; сам конец ему уже не принадлежит.
+            ClipMotion::Reverse => (-forward, start.saturating_sub(MediaTime::from_ticks(1))),
+            ClipMotion::Hold => (0, start),
+        };
         Some(MediaSegment {
             path: self.0.get(&media)?.clone(),
-            source_start: to_media_time(clip.source_start()),
+            source_start,
             speed: PlaybackSpeed {
-                numerator: signed(speed.numerator()),
+                numerator,
                 denominator: signed(speed.denominator()),
             },
         })
@@ -147,16 +157,22 @@ fn visual_track(
         clips: track
             .clips()
             .iter()
+            .filter(|clip| clip.enabled())
             .filter_map(|clip| visual_clip(clip, files))
             .collect(),
         transitions: transitions
             .all
             .iter()
             .filter_map(|transition| {
-                let outgoing = track
-                    .clips()
-                    .iter()
-                    .find(|clip| clip.id() == transition.outgoing())?;
+                // Без одной из сторон соединять нечего: остаётся обычная склейка.
+                let shown = |id| {
+                    track
+                        .clips()
+                        .iter()
+                        .find(|clip| clip.id() == id && clip.enabled())
+                };
+                shown(transition.incoming())?;
+                let outgoing = shown(transition.outgoing())?;
                 visual_transition(transition, to_media_time(outgoing.timeline().end()))
             })
             .collect(),
@@ -250,8 +266,14 @@ fn audio_clip(
     let mut range = to_media_range(clip.timeline());
     let (before, after) = transitions.halves(clip.id());
     // Раньше начала файла заглянуть нельзя: наложение укорачивается до запаса материала.
-    let handle = segment.source_start.as_secs_f64() / segment.speed.as_f64();
-    let before = before.min(MediaTime::from_secs_f64(handle));
+    // Перед началом клипа материала может не хватить; у обратного хода он с другого края,
+    // и там движок сам отдаёт тишину.
+    let before = if segment.speed.numerator > 0 {
+        let handle = segment.source_start.as_secs_f64() / segment.speed.as_f64();
+        before.min(MediaTime::from_secs_f64(handle))
+    } else {
+        before
+    };
     segment.source_start = segment.source_time(MediaTime::ZERO.saturating_sub(before));
     range.start = range.start.saturating_sub(before);
     range.end = range.end.saturating_add(after);
@@ -267,14 +289,35 @@ fn audio_clip(
             .filter(|effect| effect.enabled())
             .filter_map(|effect| effects::audio_effect(effect.kind()))
             .collect(),
-        fade_in: before.saturating_add(before),
-        fade_out: after.saturating_add(after),
+        // На склейке с переходом громкостью управляет он.
+        fade_in: fade_length(before, clip.fades().fade_in()),
+        fade_out: fade_length(after, clip.fades().fade_out()),
     })
+}
+
+/// Переход занимает по половине длины с каждой стороны склейки.
+fn fade_length(transition_half: MediaTime, own: Time) -> MediaTime {
+    if transition_half > MediaTime::ZERO {
+        transition_half.saturating_add(transition_half)
+    } else {
+        to_media_time(own)
+    }
 }
 
 /// Отвечает движку, как клип выглядит в нужный момент. Ключевые кадры считает модель.
 #[derive(Debug)]
 struct ClipLook(PlaybackClip);
+
+impl ClipLook {
+    /// Нарастание картинки. Звук ту же длину получает отдельно: громкость растёт по синусу.
+    fn fade_at(&self, at: MediaTime) -> f32 {
+        let timeline = self.0.timeline();
+        let inside = to_project_time(at).ticks() - timeline.start().ticks();
+        self.0
+            .fades()
+            .level_at(Time::from_ticks(inside), timeline.duration())
+    }
+}
 
 impl StyleSource for ClipLook {
     fn visual_at(&self, at: MediaTime) -> VisualStyle {
@@ -286,7 +329,7 @@ impl StyleSource for ClipLook {
             offset_x: f64::from(style.pos_x),
             offset_y: f64::from(style.pos_y),
             rotation_degrees: f64::from(style.rotation),
-            opacity: f64::from(style.opacity) / 100.0,
+            opacity: f64::from(style.opacity) / 100.0 * f64::from(self.fade_at(at)),
             crop: Crop {
                 left: f64::from(crop.left()),
                 top: f64::from(crop.top()),

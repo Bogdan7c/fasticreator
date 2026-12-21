@@ -21,6 +21,8 @@ pub struct SourceReport {
     has_audio: bool,
     // Размер кадра видеопотока: у звукового файла его нет.
     frame_size: Option<FrameSize>,
+    /// Неподвижная картинка.
+    still: bool,
 }
 
 // Реализация сборки и чтения отчёта об источнике.
@@ -40,6 +42,7 @@ impl SourceReport {
             has_audio: false,
             // Размер кадра появится вместе с видеопотоком.
             frame_size: None,
+            still: false,
         }
     }
 
@@ -68,6 +71,18 @@ impl SourceReport {
     }
 
     // Отдаём вид содержимого.
+    /// Неподвижная картинка: длительность в отчёте условная.
+    pub const fn into_still_image(self) -> Self {
+        Self {
+            still: true,
+            ..self
+        }
+    }
+
+    pub const fn is_still(&self) -> bool {
+        self.still
+    }
+
     #[cfg(test)]
     pub const fn kind(&self) -> MediaKind {
         // Возвращаем вид, названный сервисом.

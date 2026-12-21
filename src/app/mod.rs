@@ -1036,6 +1036,11 @@ impl EditorApp {
                     // Звук и legacy provider не выдумывают размер кадра.
                     None => spec,
                 };
+                let spec = if report.is_still() {
+                    spec.into_still_image()
+                } else {
+                    spec
+                };
                 // Добавляем источник командой: документ меняется только через контроллер.
                 match self
                     .controller
@@ -1475,6 +1480,7 @@ impl EditorApp {
             // Paste возвращает весь набор новых IDs: выбор не остаётся на исходных клипах.
             DocumentChange::ClipsPasted { clips } => self.state.set_selection(clips, false),
             // Удалённый клип не должен остаться в выделении: снимаем его сразу.
+            DocumentChange::FrameFrozen { clip } => self.state.select_clip(*clip),
             DocumentChange::ClipsDeleted { clips } => {
                 self.state.retain_selection(|clip| !clips.contains(&clip));
             }

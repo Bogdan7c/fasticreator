@@ -10,7 +10,8 @@ use crate::model::creative::TextStyle;
 use crate::model::effects::EffectTarget;
 use crate::model::ids::ClipId;
 use crate::model::media::MediaKind;
-use crate::model::project::{Clip, ClipContent, Project, Speed};
+use crate::model::project::{Clip, ClipContent, ClipFades, ClipMotion, LinkPolicy, Project, Speed};
+use crate::model::time::Time;
 use crate::state::selection::ClipSelection;
 
 /// Причина, почему секция свойств недоступна для редактирования.
@@ -168,6 +169,56 @@ impl<'project> InspectorSelection<'project> {
         read: impl Fn(&ClipStyle) -> T,
     ) -> PropertyValue<T> {
         common_value(self.items.iter().map(|item| read(item.clip.style())))
+    }
+
+    /// Свойство самих клипов, общее для выделения либо смешанное.
+    pub(crate) fn clip_value<T: Clone + PartialEq>(
+        &self,
+        read: impl Fn(&Clip) -> T,
+    ) -> PropertyValue<T> {
+        common_value(self.items.iter().map(|item| read(item.clip)))
+    }
+
+    /// Самый короткий выбранный клип.
+    pub(crate) fn shortest_duration(&self) -> Time {
+        let durations = self.items.iter().map(|item| item.clip.duration());
+        durations.min().unwrap_or(Time::ZERO)
+    }
+
+    /// Меняет нарастание и затухание каждого клипа, не трогая остальное.
+    pub(crate) fn change_fades(
+        &self,
+        change: impl Fn(ClipFades) -> ClipFades,
+    ) -> Option<EditorCommand> {
+        let parts = self.items.iter().filter_map(|item| {
+            let fades = change(item.clip.fades());
+            (fades != item.clip.fades()).then_some(EditorCommand::SetClipFades {
+                clip: item.id,
+                fades,
+            })
+        });
+        pack_commands(parts.collect())
+    }
+
+    /// Разворачивает клипы, у которых есть ход: стоп-кадры и текст остаются как есть.
+    pub(crate) fn set_reversed(&self, reversed: bool) -> Option<EditorCommand> {
+        let clips: Vec<ClipId> = self
+            .items
+            .iter()
+            .filter(|item| item.clip.media_source().is_some())
+            .filter(|item| match item.clip.motion() {
+                ClipMotion::Forward => reversed,
+                ClipMotion::Reverse => !reversed,
+                ClipMotion::Hold => false,
+            })
+            .map(|item| item.id)
+            .collect();
+        (!clips.is_empty()).then_some(EditorCommand::SetClipsReversed {
+            clips,
+            reversed,
+            // Инспектор правит ровно то, что выделено; связанный звук выделяется вместе с картинкой.
+            links: LinkPolicy::IgnoreLinks,
+        })
     }
 
     /// Множитель постоянной скорости без потери документной точности в самой команде.

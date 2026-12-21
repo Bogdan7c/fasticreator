@@ -49,7 +49,9 @@ impl AudioMixer {
         for clip in &timeline.audio_clips {
             let from = clip.range.start.to_samples(format.sample_rate);
             let to = clip.range.end.to_samples(format.sample_rate);
-            if to <= start || from >= end || self.broken.contains_key(&clip.id) {
+            // У стоп-кадра звука нет: время в нём стоит.
+            let silent = clip.segment.speed.is_frozen();
+            if silent || to <= start || from >= end || self.broken.contains_key(&clip.id) {
                 continue;
             }
             // Часть блока, которую занимает клип.
@@ -299,6 +301,35 @@ mod tests {
         let heard = listen(&mut AudioMixer::new(), &with_clips(vec![fast]), 0.0, 2.0);
         // Через секунду на двойной скорости звучит вторая секунда файла.
         close(heard[RATE], 0.2, 0.01);
+    }
+
+    #[test]
+    fn backward_sound_is_sample_accurate_and_keeps_the_channels() {
+        let path = media(
+            "stereo-ramp.wav",
+            "-f lavfi -i aevalsrc=t/10|-t/10:s=48000:d=8 -c:a pcm_f32le",
+        );
+        let mut clip = audio_clip(1, path, 0.0, 6.0, 4.0);
+        clip.segment.speed.numerator = -1;
+        let timeline = with_clips(vec![clip.clone()]);
+        let mut mixer = AudioMixer::new();
+        // Подряд через стыки кусков, прыжок и начало файла, за которым тишина.
+        for (start, length) in [(0.0, 1.5), (2.3, 0.6), (3.5, 1.0)] {
+            for (index, sample) in listen(&mut mixer, &timeline, start, length)
+                .iter()
+                .enumerate()
+            {
+                let at = start + (index + 1) as f64 / RATE as f64;
+                close(*sample, (4.0 - at).max(0.0) / 10.0, 1e-5);
+            }
+        }
+        let mut block = [0.0; 4];
+        mixer.mix(&timeline, timeline.audio, 0, &mut block);
+        assert!(block[0] > 0.0 && block[1] < 0.0, "{block:?}");
+
+        clip.segment.speed.numerator = 0;
+        let frozen = listen(&mut AudioMixer::new(), &with_clips(vec![clip]), 0.0, 0.5);
+        assert!(frozen.iter().all(|sample| *sample == 0.0));
     }
 
     #[test]

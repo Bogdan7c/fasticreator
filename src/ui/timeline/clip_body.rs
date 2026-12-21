@@ -62,11 +62,13 @@ impl ClipBody<'_> {
         }
     }
 
+    /// Материал клипа слева направо; у обратного хода начало позже конца.
     fn span(&self) -> SourceSpan {
-        let range = self.clip.source_range();
+        let range = self.clip.timeline();
+        let at = |time| self.clip.source_time_at(time).as_secs_f64();
         SourceSpan {
-            start: range.start().as_secs_f64(),
-            end: range.end().as_secs_f64(),
+            start: at(range.start()),
+            end: at(range.end()),
         }
     }
 
@@ -78,7 +80,7 @@ impl ClipBody<'_> {
         }
         let span = self.span();
         let seconds_per_point = (span.end - span.start) / f64::from(rect.width());
-        let step = frame_step(seconds_per_point * f64::from(width));
+        let step = frame_step(seconds_per_point.abs() * f64::from(width));
         // Кадры привязаны к началу клипа: при прокрутке они едут вместе с ним.
         let first = ((visible.left() - rect.left()) / width).floor() as usize;
         let last = ((visible.right() - rect.left()) / width).ceil() as usize;

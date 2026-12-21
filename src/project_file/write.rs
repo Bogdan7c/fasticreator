@@ -3,12 +3,14 @@
 //! сериализации не может испортить уже записанный файл.
 
 // Импортируем вид анимации и свойства клипа: их записывает инспектор.
+use super::schema::{ClipMotionFile, FadesFile};
 use crate::model::clip_style::{AnimationPreset, ClipStyle};
 use crate::model::creative::{
     EffectInstance, EffectKind, TextAlignment, TextColor, TextKind, TextPresentation, TextStyle,
     Transition, TransitionKind,
 };
 use crate::model::keyframe::{ClipKeyframes, KeyframeInterpolation, KeyframeTrack};
+use crate::model::project::ClipMotion;
 // Импортируем типы дорожек: вид дорожки записывается словом.
 use crate::model::media::MediaKind;
 // Импортируем типы документа, которые описывает файл.
@@ -137,6 +139,7 @@ fn source_file(source: &crate::model::media::MediaSource) -> SourceFile {
             // Высота подтверждённого видеокадра.
             height: frame_size.height(),
         }),
+        still: source.is_still(),
         // Путь к файлу материала, если он записан в документе.
         path: source.asset_path().map(str::to_string),
     }
@@ -215,6 +218,16 @@ fn clip_file(clip: &Clip) -> ClipFile {
         source_start_ticks: clip.source_start().ticks(),
         // Постоянная скорость клипа точной дробью.
         speed: rational_file(clip.speed().ratio()),
+        motion: match clip.motion() {
+            ClipMotion::Forward => ClipMotionFile::Forward,
+            ClipMotion::Reverse => ClipMotionFile::Reverse,
+            ClipMotion::Hold => ClipMotionFile::Hold,
+        },
+        disabled: !clip.enabled(),
+        fades: FadesFile {
+            in_ticks: clip.fades().fade_in().ticks(),
+            out_ticks: clip.fades().fade_out().ticks(),
+        },
         // Свойства клипа из инспектора.
         style: style_file(clip.style()),
         // Дорожки пишутся отдельно от постоянного style и сохраняют точные тики.
@@ -494,6 +507,7 @@ mod tests {
                 duration: Time::try_from_secs_f64(20.0).unwrap(),
                 // Тестовый source не задаёт отдельную geometry видеопотока.
                 frame_size: None,
+                still: false,
                 // Путь к файлу материала.
                 asset_path: Some("/media/clip.mp4".to_string()),
             }],
@@ -533,6 +547,9 @@ mod tests {
                     source_start: Time::try_from_secs_f64(0.5).unwrap(),
                     // Скорость 1.25 записана тысячными долями.
                     speed: Speed::from_multiplier(1.25).unwrap(),
+                    motion: Default::default(),
+                    enabled: true,
+                    fades: Default::default(),
                     // Свойства по умолчанию.
                     style: ClipStyle::default(),
                     // В тесте нет анимируемых дорожек.

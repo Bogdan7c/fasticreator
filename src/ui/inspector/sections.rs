@@ -11,7 +11,7 @@ use crate::model::clip_style::{ClipStyle, CropInsets, ObjectAlignment};
 use crate::model::effects::EffectTarget;
 use crate::model::keyframe::{KeyframeInterpolation, KeyframeParameter};
 use crate::model::media::MediaKind;
-use crate::model::project::{Project, Speed};
+use crate::model::project::{ClipFades, Project, Speed};
 use crate::model::settings::FrameSize;
 use crate::model::time::Time;
 use crate::widgets::chrome::{
@@ -24,13 +24,8 @@ use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberVa
 use super::creative;
 use super::rows::{DragLifecycle, FIELD_WIDTH, NumberRowSpec, number_row, section_header};
 use super::selection_view::{InspectorSelection, PropertyValue, TRACK_LOCKED_REASON};
+use super::timing;
 
-/// Границы постоянной скорости: вне них монтажная модель не принимает значение.
-const SPEED_MIN: f32 = 0.1;
-const SPEED_MAX: f32 = 4.0;
-/// Скорость отображается и редактируется с точностью до сотых, поэтому `0.5x` не теряется.
-const SPEED_STEP: f64 = 0.01;
-const SPEED_DECIMALS: u8 = 2;
 /// Ограничение позиции определяется размером проекта, а не магической константой панели.
 const POSITION_STEP: f64 = 1.0;
 /// Допустимый диапазон вращения в градусах.
@@ -134,7 +129,8 @@ pub(crate) fn show(
             &mut commands,
         );
         // Скорость и общий сброс действуют на всё выделение: иначе звук разошёлся бы с видео.
-        show_speed(
+        timing::show_fades(ui, config, &part, availability, &mut drag, &mut commands);
+        timing::show_speed(
             ui,
             config,
             selection,
@@ -1021,46 +1017,6 @@ fn text_editor(
     None
 }
 
-/// Скорость хранится точно в `Speed`, UI преобразует только явно подтверждённый множитель.
-fn show_speed(
-    ui: &mut Ui,
-    config: &AppConfig,
-    selection: &InspectorSelection<'_>,
-    availability: Availability,
-    drag: &mut DragLifecycle,
-    commands: &mut Vec<EditorCommand>,
-) {
-    if section_header(ui, config, "Speed", Some("Reset speed"), availability)
-        && let Some(command) = selection.set_speed(Speed::NORMAL)
-    {
-        commands.push(command);
-    }
-    if let Some(multiplier) = number_row(
-        ui,
-        config,
-        NumberRowSpec {
-            label: "Constant speed",
-            id_salt: "speed",
-            range: SPEED_MIN..=SPEED_MAX,
-            suffix: "x",
-            decimals: SPEED_DECIMALS,
-            step: SPEED_STEP,
-        },
-        selection.speed_multiplier(),
-        availability,
-        drag,
-    )
-    .value
-    {
-        // NumberRow нормализует значение в документный диапазон 0.1..=4.0 до этой границы.
-        let speed = Speed::from_multiplier(multiplier)
-            .expect("speed NumberRow range must remain valid for the document model");
-        if let Some(command) = selection.set_speed(speed) {
-            commands.push(command);
-        }
-    }
-}
-
 /// Глобальный reset остаётся отдельным, явно названным действием.
 fn show_global_reset(
     ui: &mut Ui,
@@ -1079,14 +1035,18 @@ fn show_global_reset(
     )
     .clicked()
     {
-        let style = selection.change_style(|current| *current = ClipStyle::default());
-        let speed = selection.set_speed(Speed::NORMAL);
-        match (style, speed) {
-            // Вложенная группа тоже stage-применяется контроллером: style и speed не расходятся.
-            (Some(style), Some(speed)) => commands.push(EditorCommand::Group(vec![style, speed])),
-            (Some(style), None) => commands.push(style),
-            (None, Some(speed)) => commands.push(speed),
-            (None, None) => {}
+        // Группа применяется целиком: вид, скорость и нарастания не расходятся.
+        let parts: Vec<EditorCommand> = [
+            selection.change_style(|current| *current = ClipStyle::default()),
+            selection.set_reversed(false),
+            selection.set_speed(Speed::NORMAL),
+            selection.change_fades(|_| ClipFades::default()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if !parts.is_empty() {
+            commands.push(EditorCommand::Group(parts));
         }
     }
 }

@@ -5,8 +5,8 @@ use crate::error::{EngineError, Result};
 use ffmpeg_next::{Error, ffi::*};
 use std::{ptr, sync::OnceLock};
 
-/// Сколько кадров читатель и очередь показа могут удерживать сверх нужд декодера.
-const EXTRA_DECODER_FRAMES: i32 = 12;
+/// Сколько кадров очередь показа может удерживать сверх нужд декодера и читателя.
+const FRAMES_IN_FLIGHT: usize = 8;
 
 /// Устройство VAAPI со счётчиком ссылок FFmpeg.
 pub(crate) struct GpuDevice(*mut AVBufferRef);
@@ -130,13 +130,16 @@ fn supports_vaapi(codec: *const AVCodec) -> bool {
 pub(crate) unsafe fn attach_decoder(
     context: *mut AVCodecContext,
     device: &GpuDevice,
+    kept_frames: usize,
 ) -> Result<()> {
+    let extra_frames = i32::try_from(FRAMES_IN_FLIGHT + kept_frames)
+        .map_err(|_| EngineError::InvalidRequest("слишком большой запас кадров".into()))?;
     let reference = device.new_reference()?;
     // SAFETY: контекст действителен по условию; ссылкой дальше владеет libavcodec.
     unsafe {
         (*context).hw_device_ctx = reference;
         (*context).get_format = Some(prefer_vaapi);
-        (*context).extra_hw_frames = EXTRA_DECODER_FRAMES;
+        (*context).extra_hw_frames = extra_frames;
     }
     Ok(())
 }

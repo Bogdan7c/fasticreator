@@ -20,7 +20,7 @@ use egui::FontId;
 // Импортируем конфиг для бирюзовой рамки.
 use crate::config::AppConfig;
 // Импортируем тип клипа, тип дорожки и состояние признаков контрола.
-use crate::model::project::Clip;
+use crate::model::project::{Clip, ClipMotion, Speed};
 // Импортируем короткую строку времени для подписи.
 use crate::state::format_timecode_short;
 use crate::widgets::chrome::draw_focus_ring_in;
@@ -30,6 +30,47 @@ use crate::widgets::control::{Availability, ControlState, Selection, selection_s
 const CLIP_TITLE_HEIGHT: f32 = 17.0;
 /// Отступ начинки от нижней кромки клипа.
 const CLIP_BODY_MARGIN: f32 = 2.0;
+/// Выключенный клип затемнён целиком, но его содержимое ещё узнаётся.
+const DISABLED_VEIL: Color32 = Color32::from_rgba_premultiplied(16, 17, 20, 178);
+const FADE_SHADE: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 130);
+const FADE_LINE: Color32 = Color32::from_rgba_premultiplied(170, 170, 170, 170);
+
+/// Как изменён ход времени клипа; у обычного клипа пусто.
+fn retime_note(clip: &Clip) -> String {
+    let speed = if clip.speed() == Speed::NORMAL {
+        String::new()
+    } else {
+        format!("{}x ", (clip.speed().multiplier() * 100.0).round() / 100.0)
+    };
+    match clip.motion() {
+        ClipMotion::Forward => speed,
+        ClipMotion::Reverse => format!("Reverse {speed}"),
+        ClipMotion::Hold => "Still ".to_owned(),
+    }
+}
+
+/// Затенённые углы показывают, где клип ещё нарастает или уже затухает.
+fn paint_fades(painter: &Painter, body: Rect, clip: &Clip) {
+    let points_per_tick = body.width() / clip.duration().ticks().max(1) as f32;
+    let fades = clip.fades();
+    for (length, corner, inward) in [
+        (fades.fade_in(), body.left_top(), 1.0),
+        (fades.fade_out(), body.right_top(), -1.0),
+    ] {
+        let width = length.ticks() as f32 * points_per_tick;
+        if width <= 0.0 {
+            continue;
+        }
+        let bottom = Pos2::new(corner.x, body.bottom());
+        let full = Pos2::new(corner.x + width * inward, corner.y);
+        painter.add(egui::Shape::convex_polygon(
+            vec![corner, full, bottom],
+            FADE_SHADE,
+            egui::Stroke::NONE,
+        ));
+        painter.line_segment([bottom, full], egui::Stroke::new(1.0, FADE_LINE));
+    }
+}
 
 // Обрезаем длинное имя под ширину с троеточием из точек.
 fn shorten_name(
@@ -84,6 +125,7 @@ pub fn clip_chip(
         Pos2::new(rect.right(), rect.bottom() - CLIP_BODY_MARGIN),
     );
     paint_body(painter, body);
+    paint_fades(painter, body, params.clip);
     // Считаем, сколько символов имени влезает в ширину плашки.
     let maximum = ((rect.width() - 70.0) / 6.0).floor().max(3.0) as usize;
     // Рисуем имя клипа слева вверху шапки.
@@ -108,7 +150,7 @@ pub fn clip_chip(
             // Якорим текст по правому верху.
             Align2::RIGHT_TOP,
             // Форматируем длительность короткой строкой.
-            format_timecode_short(params.clip.duration()),
+            retime_note(params.clip) + &format_timecode_short(params.clip.duration()),
             // Шрифт 10 пунктов.
             FontId::proportional(10.0),
             // Приглушённый текст длительности.
@@ -116,6 +158,9 @@ pub fn clip_chip(
         );
     }
     // Рамка выделения: бирюзовая у выбранного клипа, прозрачная у остальных.
+    if !params.clip.enabled() {
+        painter.rect_filled(rect, 6.0, DISABLED_VEIL);
+    }
     painter.rect_stroke(
         // Обводим прямоугольник клипа по краю.
         rect.shrink(1.0),

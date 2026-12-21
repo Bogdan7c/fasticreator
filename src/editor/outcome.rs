@@ -53,6 +53,15 @@ pub enum DocumentChange {
     },
     /// Изменились края или положение нескольких клипов сразу.
     ClipsRearranged,
+    /// Клипы пошли в другую сторону.
+    ClipsReversed,
+    /// Вставлен стоп-кадр: интерфейс выделяет его.
+    FrameFrozen {
+        clip: ClipId,
+    },
+    /// Клипы включены или выключены.
+    ClipsEnabledChanged,
+    ClipFadesChanged,
     /// Клипы переняли вид скопированного.
     AttributesPasted,
     // Клипы разрезаны: правые половины получили новые идентификаторы.

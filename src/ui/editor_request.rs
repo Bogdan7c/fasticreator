@@ -41,6 +41,12 @@ pub enum EditorActionRequest {
     LinkSelection,
     /// Отвязать звук от картинки, чтобы править их порознь.
     DetachAudio,
+    /// Выключить клипы, оставив их на дорожках, или включить обратно.
+    ToggleClipsEnabled,
+    /// Вставить стоп-кадр на месте курсора.
+    FreezeFrame,
+    /// Пустить клипы назад или снова вперёд.
+    ReverseSelection,
     MirrorSelection,
     RotateSelection,
     CropSelection,
@@ -246,6 +252,19 @@ pub const SHORTCUTS: &[Shortcut] = {
             &[(CTRL_SHIFT, Key::S)],
         ),
         Shortcut::new(Do::LinkSelection, "Link clips", EDITING, &[(CTRL, Key::L)]),
+        Shortcut::new(
+            Do::ToggleClipsEnabled,
+            "Enable / disable clip",
+            EDITING,
+            &[(NONE, Key::V)],
+        ),
+        Shortcut::new(Do::FreezeFrame, "Freeze frame", EDITING, &[(ALT, Key::F)]),
+        Shortcut::new(
+            Do::ReverseSelection,
+            "Play clip backward",
+            EDITING,
+            &[(CTRL, Key::R)],
+        ),
         Shortcut::new(Do::SelectAllClips, "Select all", EDITING, &[(CTRL, Key::A)]),
         Shortcut::new(
             Do::SelectClipAtPlayhead,

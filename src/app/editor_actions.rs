@@ -73,6 +73,9 @@ impl EditorApp {
             EditorActionRequest::LinkSelection => self.link_selection(),
             EditorActionRequest::DetachAudio => self.detach_audio(),
             EditorActionRequest::SelectClipAtPlayhead => self.select_clip_at_playhead(),
+            EditorActionRequest::ToggleClipsEnabled => self.toggle_clips_enabled(),
+            EditorActionRequest::FreezeFrame => self.freeze_frame(),
+            EditorActionRequest::ReverseSelection => self.reverse_selection(),
             EditorActionRequest::MirrorSelection => self.mirror_selection(),
             EditorActionRequest::RotateSelection => self.rotate_selection(),
             EditorActionRequest::CropSelection => self.crop_selection(),
@@ -178,6 +181,8 @@ impl EditorApp {
             | EditorActionRequest::PasteAttributes
             | EditorActionRequest::LinkSelection
             | EditorActionRequest::DetachAudio
+            | EditorActionRequest::ToggleClipsEnabled
+            | EditorActionRequest::ReverseSelection
             | EditorActionRequest::MirrorSelection
             | EditorActionRequest::RotateSelection
             | EditorActionRequest::CropSelection

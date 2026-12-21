@@ -12,7 +12,10 @@ mod text;
 mod tests;
 
 use crate::{
-    decode::video::{DecodePath, VideoReader},
+    decode::{
+        stream::DecodePath,
+        video::{Direction, VideoReader},
+    },
     error::Result,
     gpu::{GpuContext, dma_buf::SharedSurface},
     time::MediaTime,
@@ -344,13 +347,18 @@ impl FrameRenderer {
         segment: &MediaSegment,
         offset: MediaTime,
     ) -> Result<Option<(SourcePicture, DecodePath)>> {
-        // Клипу могли заменить файл: старый читатель тогда не годится.
+        let direction = if segment.speed.is_backward() {
+            Direction::Backward
+        } else {
+            Direction::Forward
+        };
+        // Клипу могли заменить файл или развернуть его: старый читатель тогда не годится.
         if self
             .readers
             .get(&clip)
-            .is_none_or(|open| open.path != segment.path)
+            .is_none_or(|open| open.path != segment.path || open.reader.direction() != direction)
         {
-            let reader = VideoReader::open(&segment.path)?;
+            let reader = VideoReader::open(&segment.path, direction)?;
             self.readers.insert(
                 clip,
                 OpenReader {
@@ -370,6 +378,7 @@ impl FrameRenderer {
         let Some(decoded) = open.reader.frame_at(at)? else {
             return Ok(None);
         };
+        let decode_path = decoded.decode_path;
         let picture = match &open.picture {
             Some((serial, picture)) if *serial == decoded.serial => picture.clone(),
             _ => {
@@ -379,7 +388,7 @@ impl FrameRenderer {
                 picture
             }
         };
-        Ok(open.reader.decode_path().map(|path| (picture, path)))
+        Ok(Some((picture, decode_path)))
     }
 
     fn develop(

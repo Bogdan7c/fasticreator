@@ -6,6 +6,7 @@
 
 mod rows;
 mod sections;
+mod timing;
 // Титры, эффекты и переходы.
 mod creative;
 mod selection_view;

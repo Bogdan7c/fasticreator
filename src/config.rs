@@ -380,12 +380,15 @@ impl Default for BackgroundProgressConfig {
 pub struct MediaConfig {
     /// У картинки нет своей длительности: столько она занимает на таймлайне.
     pub still_duration: std::time::Duration,
+    /// Длина стоп-кадра, вставленного на месте курсора.
+    pub freeze_duration: std::time::Duration,
 }
 
 impl Default for MediaConfig {
     fn default() -> Self {
         Self {
             still_duration: std::time::Duration::from_secs(5),
+            freeze_duration: std::time::Duration::from_secs(2),
         }
     }
 }

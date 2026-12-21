@@ -151,7 +151,7 @@ impl Project {
         all
     }
 
-    fn editable_track_of(&self, clip: ClipId) -> Result<TrackId, ClipOpError> {
+    pub(super) fn editable_track_of(&self, clip: ClipId) -> Result<TrackId, ClipOpError> {
         let track = self.track_of_clip(clip).ok_or(ClipOpError::ClipNotFound)?;
         if track.locked() {
             return Err(ClipOpError::TrackLocked);
@@ -175,10 +175,10 @@ impl Project {
             .copied()
             .collect();
         let shifts = self.closing_shifts(&closing, links);
-        self.shift_left(&shifts)
+        self.shift_clips(&shifts)
     }
 
-    /// На сколько тиков подъедет каждый клип. Связанные клипы едут вместе — на больший из
+    /// На сколько тиков сдвинется каждый клип; сдвиг влево отрицательный. Связанные клипы едут вместе — на больший из
     /// своих сдвигов, иначе картинка разошлась бы со звуком.
     fn closing_shifts(&self, freed: &[Freed], links: LinkPolicy) -> HashMap<ClipId, i64> {
         let mut shifts: HashMap<ClipId, i64> = HashMap::new();
@@ -209,11 +209,13 @@ impl Project {
                 }
             }
         }
+        shifts.values_mut().for_each(|shift| *shift = -*shift);
         shifts
     }
 
-    /// Сдвигает клипы влево разом: промежуточных состояний с наездами не возникает.
-    fn shift_left(&mut self, shifts: &HashMap<ClipId, i64>) -> Result<(), ClipOpError> {
+    /// Сдвигает клипы разом (вправо — положительный сдвиг): промежуточных состояний с
+    /// наездами не возникает.
+    pub(super) fn shift_clips(&mut self, shifts: &HashMap<ClipId, i64>) -> Result<(), ClipOpError> {
         let main = self.main_track();
         for track in &mut self.tracks {
             let locked = track.locked;
@@ -225,11 +227,11 @@ impl Project {
                 if locked {
                     return Err(ClipOpError::LinkedTrackLocked);
                 }
-                let start = Time::from_ticks(clip.start().ticks() - shift);
+                let start = Time::from_ticks(clip.start().ticks() + shift);
                 if start.is_negative() {
                     return Err(ClipOpError::NegativeTimelineStart);
                 }
-                let end = Time::from_ticks(clip.end().ticks() - shift);
+                let end = Time::from_ticks(clip.end().ticks() + shift);
                 clip.set_geometry(TimeRange::assume(start, end), clip.source_start());
                 changed = true;
             }

@@ -8,6 +8,7 @@ const LOUDEST_SHARE: f32 = 0.92;
 const SILENCE_HEIGHT: f32 = 1.0;
 
 /// Какой кусок файла изображает прямоугольник, в секундах источника.
+/// У клипа, который идёт назад, начало позже конца.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct SourceSpan {
     pub(super) start: f64,
@@ -34,7 +35,7 @@ pub(super) fn paint(
     color: Color32,
 ) {
     let visible = rect.intersect(painter.clip_rect());
-    if !visible.is_positive() || span.end <= span.start {
+    if !visible.is_positive() || span.end == span.start {
         return;
     }
     let step = 1.0 / painter.pixels_per_point();
@@ -46,7 +47,8 @@ pub(super) fn paint(
     for column in 0..columns {
         let left = visible.left() + column as f32 * step;
         let start = span.start + f64::from(left - rect.left()) * seconds_per_point;
-        let loudness = peak_between(waveform, start, start + f64::from(step) * seconds_per_point);
+        let end = start + f64::from(step) * seconds_per_point;
+        let loudness = peak_between(waveform, start.min(end), start.max(end));
         let half =
             ((loudness * gain).min(1.0) * rect.height() * LOUDEST_SHARE).max(SILENCE_HEIGHT) / 2.0;
         mesh.add_colored_rect(
