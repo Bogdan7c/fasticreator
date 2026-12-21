@@ -1,0 +1,375 @@
+//! Проверки пути целиком: файл → декодер на видеокарте → слои → готовый кадр.
+use super::*;
+use crate::{error::EngineError, test_support::*, timeline::*};
+
+const RED: [u8; 3] = [255, 0, 0];
+const GREEN: [u8; 3] = [0, 255, 0];
+const BLUE: [u8; 3] = [0, 0, 255];
+const WHITE: [u8; 3] = [255, 255, 255];
+const BLACK: [u8; 3] = [0, 0, 0];
+
+fn quadrant_clip(id: u64, style: VisualStyle) -> VisualClip {
+    clip(id, VisualContent::Media(segment(quadrants(), 0.0)), style)
+}
+
+fn draw(timeline: &Timeline, at: f64) -> (RenderedFrame, Pixels) {
+    let mut renderer = FrameRenderer::new(gpu());
+    let frame = renderer.render(timeline, seconds(at), CANVAS).unwrap();
+    let pixels = read_pixels(&frame);
+    (frame, pixels)
+}
+
+fn draw_clean(clips: Vec<Vec<VisualClip>>, at: f64) -> Pixels {
+    let (frame, pixels) = draw(&timeline(clips), at);
+    assert_eq!(frame.issues, vec![]);
+    pixels
+}
+
+#[test]
+fn video_is_decoded_on_the_gpu_and_keeps_its_colors() {
+    let (frame, pixels) = draw(
+        &timeline(vec![vec![quadrant_clip(1, VisualStyle::default())]]),
+        0.5,
+    );
+    assert_eq!(frame.issues, vec![]);
+    assert!(
+        frame.software_decoded.is_empty(),
+        "кадр прошёл через процессор"
+    );
+    assert_color(pixels.at(0.25, 0.25), RED);
+    assert_color(pixels.at(0.75, 0.25), GREEN);
+    assert_color(pixels.at(0.25, 0.75), BLUE);
+    assert_color(pixels.at(0.75, 0.75), WHITE);
+}
+
+#[test]
+fn every_moment_shows_exactly_its_own_frame() {
+    let content = VisualContent::Media(segment(counter(), 0.0));
+    let mut long_clip = clip(1, content, VisualStyle::default());
+    long_clip.range = range(0.0, 6.0);
+    let timeline = timeline(vec![vec![long_clip]]);
+    let mut renderer = FrameRenderer::new(gpu());
+    // Подряд, прыжок вперёд, назад, внутрь группы кадров и к самому концу.
+    for index in [0u32, 1, 2, 3, 100, 99, 101, 7, 44, 45, 46, 179, 12] {
+        let at = seconds((f64::from(index) + 0.5) / 30.0);
+        let frame = renderer.render(&timeline, at, CANVAS).unwrap();
+        assert_eq!(frame.issues, vec![]);
+        let expected = counter_gray(index);
+        let actual = f64::from(read_pixels(&frame).at(0.5, 0.5)[0]);
+        assert!(
+            (actual - expected).abs() <= 4.0,
+            "кадр {index}: {actual} вместо {expected}"
+        );
+    }
+}
+
+#[test]
+fn layers_respect_position_rotation_crop_and_opacity() {
+    let small = VisualStyle {
+        scale_x: 0.5,
+        scale_y: 0.5,
+        offset_x: 160.0,
+        offset_y: 90.0,
+        ..VisualStyle::default()
+    };
+    let pixels = draw_clean(vec![vec![quadrant_clip(1, small)]], 0.5);
+    assert_color(pixels.at(0.25, 0.25), BLACK);
+    assert_color(pixels.at(0.6, 0.6), RED);
+    assert_color(pixels.at(0.9, 0.9), WHITE);
+
+    let turned = VisualStyle {
+        rotation_degrees: 180.0,
+        ..VisualStyle::default()
+    };
+    let pixels = draw_clean(vec![vec![quadrant_clip(1, turned)]], 0.5);
+    assert_color(pixels.at(0.25, 0.25), WHITE);
+    assert_color(pixels.at(0.75, 0.75), RED);
+
+    let cropped = VisualStyle {
+        crop: Crop {
+            left: 0.5,
+            ..Crop::default()
+        },
+        opacity: 0.5,
+        ..VisualStyle::default()
+    };
+    let pixels = draw_clean(
+        vec![
+            vec![quadrant_clip(
+                1,
+                VisualStyle {
+                    rotation_degrees: 180.0,
+                    ..VisualStyle::default()
+                },
+            )],
+            vec![quadrant_clip(2, cropped)],
+        ],
+        0.5,
+    );
+    // Слева верхний слой срезан, справа смешан пополам: зелёный с синим.
+    assert_color(pixels.at(0.25, 0.25), WHITE);
+    assert_color(pixels.at(0.75, 0.25), [0, 128, 128]);
+}
+
+#[test]
+fn text_is_drawn_over_video_without_dark_box() {
+    let title = VisualContent::Text(TextContent {
+        text: "HИH".into(),
+        font_size: 80.0,
+        color: Rgba {
+            red: 255,
+            green: 255,
+            blue: 0,
+            alpha: 255,
+        },
+        alignment: TextAlignment::Center,
+        placement: TextPlacement::Middle,
+    });
+    let pixels = draw_clean(
+        vec![
+            vec![quadrant_clip(1, VisualStyle::default())],
+            vec![clip(2, title, VisualStyle::default())],
+        ],
+        0.5,
+    );
+    let yellow = pixels.count([255, 255, 0]);
+    assert!((1000..8000).contains(&yellow), "жёлтых пикселей {yellow}");
+    assert_color(pixels.at(0.05, 0.1), RED);
+    assert_color(pixels.at(0.95, 0.1), GREEN);
+}
+
+#[test]
+fn effects_change_the_picture_as_named() {
+    let with = |effect: VideoEffect| {
+        let mut clip = quadrant_clip(1, VisualStyle::default());
+        clip.effects = vec![effect];
+        draw_clean(vec![vec![clip]], 0.5)
+    };
+    assert_color(with(VideoEffect::FlipHorizontal).at(0.25, 0.25), GREEN);
+    assert_color(with(VideoEffect::FlipVertical).at(0.25, 0.25), BLUE);
+    let gray = with(VideoEffect::Monochrome).at(0.25, 0.25);
+    assert!(
+        gray[0] == gray[1] && gray[1] == gray[2] && gray[0] > 20,
+        "{gray:?}"
+    );
+    let green = Rgba {
+        red: 0,
+        green: 255,
+        blue: 0,
+        alpha: 255,
+    };
+    let keyed = with(VideoEffect::ChromaKey {
+        color: green,
+        similarity: 0.2,
+        softness: 0.1,
+    });
+    assert_color(keyed.at(0.75, 0.25), BLACK);
+    assert_color(keyed.at(0.25, 0.25), RED);
+    let blurred = with(VideoEffect::GaussianBlur { radius: 40.0 });
+    let edge = blurred.at(0.5, 0.25);
+    assert!(edge[0] > 90 && edge[1] > 90, "граница не размыта: {edge:?}");
+    let vignette = with(VideoEffect::Vignette { strength: 1.0 });
+    assert!(vignette.at(0.99, 0.99)[0] < 120);
+    assert_color(vignette.at(0.55, 0.55), WHITE);
+}
+
+#[test]
+fn color_table_is_read_from_the_file() {
+    let folder = std::env::temp_dir().join(format!("fasticut-lut-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("swap.cube");
+    // Таблица меняет местами красный и синий.
+    let mut text = String::from("LUT_3D_SIZE 2\n");
+    for index in 0..8 {
+        text += &format!("{} {} {}\n", index / 4 % 2, index / 2 % 2, index % 2);
+    }
+    std::fs::write(&path, text).unwrap();
+    let mut colored = quadrant_clip(1, VisualStyle::default());
+    colored.effects = vec![VideoEffect::Lut { path }];
+    let pixels = draw_clean(vec![vec![colored]], 0.5);
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert_color(pixels.at(0.25, 0.25), BLUE);
+    assert_color(pixels.at(0.25, 0.75), RED);
+    assert_color(pixels.at(0.75, 0.75), WHITE);
+}
+
+#[test]
+fn transition_mixes_both_clips_and_ends_on_the_incoming_one() {
+    let mut first = quadrant_clip(1, VisualStyle::default());
+    first.range = range(0.0, 1.0);
+    let mut second = quadrant_clip(
+        2,
+        VisualStyle {
+            rotation_degrees: 180.0,
+            ..VisualStyle::default()
+        },
+    );
+    second.range = range(1.0, 2.0);
+    let mut timeline = timeline(vec![vec![first, second]]);
+    let mut transition = Transition {
+        outgoing: 1,
+        incoming: 2,
+        range: range(0.5, 1.5),
+        kind: TransitionKind::CrossDissolve,
+    };
+    timeline.visual_tracks[0].transitions = vec![transition];
+    assert_color(draw(&timeline, 0.4).1.at(0.25, 0.25), RED);
+    // Середина перехода: красный пополам с белым.
+    assert_color(draw(&timeline, 1.0).1.at(0.25, 0.25), [255, 128, 128]);
+    assert_color(draw(&timeline, 1.6).1.at(0.25, 0.25), WHITE);
+    transition.kind = TransitionKind::FadeThroughBlack;
+    timeline.visual_tracks[0].transitions = vec![transition];
+    assert!(draw(&timeline, 1.0).1.brightest() < 8);
+    transition.kind = TransitionKind::WipeLeft;
+    timeline.visual_tracks[0].transitions = vec![transition];
+    let wipe = draw(&timeline, 1.0).1;
+    assert_color(wipe.at(0.25, 0.25), RED);
+    assert_color(wipe.at(0.75, 0.25), BLUE);
+}
+
+#[test]
+fn missing_file_is_reported_and_other_layers_stay() {
+    let lost = std::path::PathBuf::from("/nonexistent/lost.mp4");
+    let timeline = timeline(vec![
+        vec![quadrant_clip(1, VisualStyle::default())],
+        vec![clip(
+            2,
+            VisualContent::Media(segment(lost.clone(), 0.0)),
+            VisualStyle::default(),
+        )],
+    ]);
+    let (frame, pixels) = draw(&timeline, 0.5);
+    assert_eq!(
+        frame.issues,
+        vec![LayerIssue {
+            clip: 2,
+            error: EngineError::SourceMissing(lost)
+        }]
+    );
+    assert_color(pixels.at(0.25, 0.25), RED);
+}
+
+#[test]
+fn phone_rotation_mark_and_transparent_images_are_respected() {
+    let source = quadrants();
+    let turned = media(
+        "turned.mp4",
+        &format!("-display_rotation 90 -i {} -c copy", source.display()),
+    );
+    let (frame, pixels) = draw(
+        &timeline(vec![vec![clip(
+            1,
+            VisualContent::Media(segment(turned, 0.0)),
+            VisualStyle::default(),
+        )]]),
+        0.5,
+    );
+    assert_eq!(frame.issues, vec![]);
+    // Поворот на 90° против часовой: зелёная четверть уходит влево вверх, по бокам — поля.
+    assert_color(pixels.at(0.42, 0.25), GREEN);
+    assert_color(pixels.at(0.58, 0.25), WHITE);
+    assert_color(pixels.at(0.1, 0.5), BLACK);
+
+    let image = media(
+        "half.png",
+        "-f lavfi -i color=blue@0.5:s=64x36,format=rgba -frames:v 1 -update 1",
+    );
+    let pixels = draw_clean(
+        vec![
+            vec![quadrant_clip(1, VisualStyle::default())],
+            vec![clip(
+                2,
+                VisualContent::Media(segment(image, 0.0)),
+                VisualStyle::default(),
+            )],
+        ],
+        1.5,
+    );
+    assert_color(pixels.at(0.25, 0.25), [128, 0, 128]);
+}
+
+#[test]
+fn hdr_video_becomes_neutral_and_not_clipped() {
+    let hdr = media(
+        "hdr.mp4",
+        "-f lavfi -i color=gray:s=640x360:r=30:d=1,format=yuv420p10le,geq=lum=64+876*X/W:cb=512:cr=512 \
+-c:v libx265 -x265-params log-level=error:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc \
+-color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -color_range tv",
+    );
+    let (frame, pixels) = draw(
+        &timeline(vec![vec![clip(
+            1,
+            VisualContent::Media(segment(hdr, 0.0)),
+            VisualStyle::default(),
+        )]]),
+        0.5,
+    );
+    assert_eq!(frame.issues, vec![]);
+    assert!(
+        frame.software_decoded.is_empty(),
+        "HDR прошёл через процессор"
+    );
+    let mut previous = 0;
+    for step in 1..8 {
+        let color = pixels.at(f64::from(step) / 10.0, 0.5);
+        assert!(
+            color[0].abs_diff(color[2]) <= 3,
+            "серый окрасился: {color:?}"
+        );
+        assert!(color[0] > previous, "яркость не растёт: {color:?}");
+        previous = color[0];
+    }
+    // Белый лист HDR (58% сигнала PQ) остаётся ярким, но не выбитым.
+    let white = pixels.at(0.58, 0.5)[0];
+    assert!((200..250).contains(&white), "{white}");
+}
+
+/// Ручной замер: FASTICUT_BENCH_VIDEO=файл cargo test -p media-engine --release -- --ignored bench
+#[test]
+#[ignore = "замер скорости на своём файле"]
+fn bench_two_animated_layers() {
+    let path =
+        std::path::PathBuf::from(std::env::var_os("FASTICUT_BENCH_VIDEO").expect("нужен файл"));
+    let style = VisualStyle {
+        scale_x: 0.5,
+        scale_y: 0.5,
+        rotation_degrees: 12.0,
+        opacity: 0.8,
+        ..VisualStyle::default()
+    };
+    let make = |id, style| {
+        let mut layer = clip(id, VisualContent::Media(segment(path.clone(), 0.0)), style);
+        layer.range = range(0.0, 1000.0);
+        layer.effects = vec![VideoEffect::GaussianBlur { radius: 8.0 }];
+        layer
+    };
+    let mut timeline = timeline(vec![
+        vec![make(1, VisualStyle::default())],
+        vec![make(2, style)],
+    ]);
+    timeline.canvas = PixelSize {
+        width: 1920,
+        height: 1080,
+    };
+    let mut renderer = FrameRenderer::new(gpu());
+    renderer
+        .render(&timeline, seconds(0.0), timeline.canvas)
+        .unwrap();
+    const FRAMES: u32 = 180;
+    let started = std::time::Instant::now();
+    for index in 1..=FRAMES {
+        let frame = renderer
+            .render(&timeline, seconds(f64::from(index) / 60.0), timeline.canvas)
+            .unwrap();
+        assert_eq!(frame.issues, vec![]);
+        // Экспорт и превью ждут каждый кадр, поэтому замер тоже ждёт.
+        gpu()
+            .device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+    }
+    println!(
+        "{:.0} кадров/с",
+        f64::from(FRAMES) / started.elapsed().as_secs_f64()
+    );
+}

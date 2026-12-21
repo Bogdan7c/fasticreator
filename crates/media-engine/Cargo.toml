@@ -1,0 +1,25 @@
+# Медиадвижок Fasticut: вся работа с видео и звуком идёт через библиотеки FFmpeg.
+# Крейт не знает про egui и документ монтажа: на вход получает готовое описание таймлайна.
+[package]
+name = "media-engine"
+version = "0.1.0"
+edition = "2024"
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+# Привязки к системным библиотекам FFmpeg 9.1 (libavcodec, libavformat, libavfilter и другие).
+ffmpeg-next = "9.1"
+thiserror.workspace = true
+# Сборка слоёв идёт на той же видеокарте и том же устройстве, что и интерфейс.
+wgpu.workspace = true
+# Передача владения кадром между декодером и шейдером; версия та же, что внутри wgpu.
+ash = "0.38"
+# Плотная укладка параметров шейдера в байты.
+bytemuck = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+pollster = "0.4"
+
+[lints]
+workspace = true

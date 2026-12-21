@@ -1,0 +1,296 @@
+//! Описание таймлайна, которое движок получает целиком и не меняет.
+//!
+//! Документ монтажа сюда не попадает: приложение переводит его в эти типы. Значения
+//! с ключевыми кадрами движок спрашивает через [`StyleSource`], поэтому правило
+//! интерполяции остаётся в одном месте — в модели документа.
+use crate::time::{FrameRate, MediaRange, MediaTime};
+use std::{path::PathBuf, sync::Arc};
+
+/// Размер в пикселях.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PixelSize {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Формат общего звука проекта.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AudioFormat {
+    pub sample_rate: u32,
+    pub channels: u16,
+}
+
+/// Полный неизменяемый снимок монтажа.
+#[derive(Clone, Debug)]
+pub struct Timeline {
+    pub canvas: PixelSize,
+    pub frame_rate: FrameRate,
+    pub audio: AudioFormat,
+    pub duration: MediaTime,
+    /// Видимые дорожки снизу вверх: следующая рисуется поверх предыдущей.
+    pub visual_tracks: Vec<VisualTrack>,
+    /// Звучащие клипы; порядок на результат не влияет.
+    pub audio_clips: Vec<AudioClip>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct VisualTrack {
+    pub clips: Vec<VisualClip>,
+    pub transitions: Vec<Transition>,
+}
+
+/// Клип на видимой дорожке.
+#[derive(Clone, Debug)]
+pub struct VisualClip {
+    /// Устойчивый номер: по нему движок узнаёт уже открытый файл.
+    pub id: u64,
+    pub range: MediaRange,
+    pub content: VisualContent,
+    pub style: Arc<dyn StyleSource>,
+    /// Эффекты в порядке применения.
+    pub effects: Vec<VideoEffect>,
+}
+
+#[derive(Clone, Debug)]
+pub enum VisualContent {
+    Media(MediaSegment),
+    Text(TextContent),
+    /// Файл недоступен: слой пропускается, остальной монтаж продолжает работать.
+    Missing,
+}
+
+/// Кусок исходного файла.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MediaSegment {
+    pub path: PathBuf,
+    /// Момент исходника, с которого начинается клип.
+    pub source_start: MediaTime,
+    pub speed: PlaybackSpeed,
+}
+
+/// Секунд исходника на секунду монтажа, точной дробью.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlaybackSpeed {
+    pub numerator: i64,
+    pub denominator: i64,
+}
+
+impl PlaybackSpeed {
+    pub const NORMAL: Self = Self {
+        numerator: 1,
+        denominator: 1,
+    };
+
+    pub fn as_f64(self) -> f64 {
+        self.numerator as f64 / self.denominator.max(1) as f64
+    }
+}
+
+impl MediaSegment {
+    /// Момент исходника для сдвига от начала клипа. Сдвиг бывает отрицательным:
+    /// переход заглядывает в материал до начала клипа.
+    pub fn source_time(&self, offset: MediaTime) -> MediaTime {
+        let scaled = i128::from(offset.ticks()) * i128::from(self.speed.numerator)
+            / i128::from(self.speed.denominator.max(1));
+        self.source_start
+            .saturating_add(MediaTime::from_ticks(scaled as i64))
+    }
+}
+
+/// Отвечает, как выглядит клип в конкретный момент проекта.
+pub trait StyleSource: Send + Sync + std::fmt::Debug {
+    fn visual_at(&self, at: MediaTime) -> VisualStyle;
+    /// Громкость множителем: 1.0 — без изменений.
+    fn gain_at(&self, at: MediaTime) -> f32;
+}
+
+/// Положение и вид слоя. Рамка объекта при масштабе 1.0 равна кадру проекта, видео
+/// вписано в неё с сохранением пропорций; масштаб растягивает рамку вместе с видео.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VisualStyle {
+    pub scale_x: f64,
+    pub scale_y: f64,
+    /// Смещение центра от центра кадра в пикселях проекта; ось Y направлена вниз.
+    pub offset_x: f64,
+    pub offset_y: f64,
+    pub rotation_degrees: f64,
+    /// 0.0 — невидим, 1.0 — непрозрачен.
+    pub opacity: f64,
+    pub crop: Crop,
+    /// Экспозиция в ступенях: +1 вдвое ярче.
+    pub exposure_stops: f64,
+    /// 1.0 — без изменений, 0.0 — чёрно-белое.
+    pub saturation: f64,
+}
+
+impl Default for VisualStyle {
+    fn default() -> Self {
+        Self {
+            scale_x: 1.0,
+            scale_y: 1.0,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            rotation_degrees: 0.0,
+            opacity: 1.0,
+            crop: Crop::default(),
+            exposure_stops: 0.0,
+            saturation: 1.0,
+        }
+    }
+}
+
+/// Доли рамки объекта, срезанные с каждой стороны.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Crop {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rgba {
+    pub red: u8,
+    pub green: u8,
+    pub blue: u8,
+    pub alpha: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextAlignment {
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextPlacement {
+    /// Заголовок по центру рамки.
+    Middle,
+    /// Субтитр у нижнего края рамки.
+    Bottom,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextContent {
+    pub text: String,
+    /// Высота шрифта в пикселях проекта.
+    pub font_size: f64,
+    pub color: Rgba,
+    pub alignment: TextAlignment,
+    pub placement: TextPlacement,
+}
+
+/// Эффекты изображения. Каждый превращается в проходы видеокарты в `render::effects`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum VideoEffect {
+    /// Цветокоррекция; все поля от -1.0 до 1.0, ноль ничего не меняет.
+    ColorAdjust(ColorAdjust),
+    Tint {
+        strength: f64,
+    },
+    Monochrome,
+    Vignette {
+        strength: f64,
+    },
+    /// Радиус в пикселях проекта.
+    GaussianBlur {
+        radius: f64,
+    },
+    Sharpen {
+        amount: f64,
+    },
+    Denoise {
+        strength: f64,
+    },
+    ChromaKey {
+        color: Rgba,
+        similarity: f64,
+        softness: f64,
+    },
+    /// Трёхмерная таблица цвета в файле .cube.
+    Lut {
+        path: PathBuf,
+    },
+    FlipHorizontal,
+    FlipVertical,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ColorAdjust {
+    pub contrast: f64,
+    pub highlights: f64,
+    pub shadows: f64,
+    pub temperature: f64,
+    pub tint: f64,
+}
+
+/// Переход между двумя соседними клипами одной дорожки, центр — на склейке.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Transition {
+    pub outgoing: u64,
+    pub incoming: u64,
+    /// Интервал перехода на таймлайне.
+    pub range: MediaRange,
+    pub kind: TransitionKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransitionKind {
+    CrossDissolve,
+    FadeThroughBlack,
+    FadeThroughWhite,
+    WipeLeft,
+    WipeRight,
+    SlideLeft,
+    SlideRight,
+    PushUp,
+    CircleOpen,
+    ZoomIn,
+    Blur,
+}
+
+/// Клип на звуковой дорожке.
+#[derive(Clone, Debug)]
+pub struct AudioClip {
+    pub id: u64,
+    pub range: MediaRange,
+    pub segment: MediaSegment,
+    pub style: Arc<dyn StyleSource>,
+    pub effects: Vec<AudioEffect>,
+    pub fade_in: MediaTime,
+    pub fade_out: MediaTime,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum AudioEffect {
+    /// Усиление полос в децибелах.
+    Equalizer {
+        low_db: f64,
+        mid_db: f64,
+        high_db: f64,
+    },
+    Compressor {
+        threshold_db: f64,
+        ratio: f64,
+    },
+    NoiseReduction {
+        strength: f64,
+    },
+    HighPass {
+        frequency_hz: f64,
+    },
+    LowPass {
+        frequency_hz: f64,
+    },
+}
+
+impl Timeline {
+    /// Клип по номеру: нужен переходу, чтобы найти обе стороны.
+    pub fn visual_clip(&self, id: u64) -> Option<&VisualClip> {
+        self.visual_tracks
+            .iter()
+            .flat_map(|track| &track.clips)
+            .find(|clip| clip.id == id)
+    }
+}

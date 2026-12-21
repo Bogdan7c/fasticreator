@@ -1,0 +1,66 @@
+//! Ошибки движка. Причина от FFmpeg сохраняется словами: её показывает интерфейс.
+use std::path::{Path, PathBuf};
+
+/// Вид потока, которого не хватило в файле.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StreamKind {
+    Video,
+    Audio,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum EngineError {
+    #[error("файл не найден: {0}")]
+    SourceMissing(PathBuf),
+    #[error("не удалось открыть {path}: {reason}")]
+    Open { path: PathBuf, reason: String },
+    #[error("в файле {path} нет нужного потока: {kind:?}")]
+    NoStream { path: PathBuf, kind: StreamKind },
+    #[error("ошибка декодирования {path}: {reason}")]
+    Decode { path: PathBuf, reason: String },
+    #[error("ошибка фильтра {filter}: {reason}")]
+    Filter { filter: String, reason: String },
+    #[error("ошибка кодирования: {0}")]
+    Encode(String),
+    #[error("не удалось записать {path}: {reason}")]
+    Output { path: PathBuf, reason: String },
+    #[error("видеокарта: {0}")]
+    Gpu(String),
+    #[error("звуковое устройство: {0}")]
+    AudioDevice(String),
+    #[error("недопустимые параметры: {0}")]
+    InvalidRequest(String),
+    /// Работу остановил пользователь: это не сбой.
+    #[error("работа отменена")]
+    Cancelled,
+}
+
+impl EngineError {
+    /// Отсутствие файла отделяем от повреждённого содержимого: пользователь чинит их по-разному.
+    pub(crate) fn open(path: &Path, reason: impl std::fmt::Display) -> Self {
+        if path.exists() {
+            Self::Open {
+                path: path.to_owned(),
+                reason: reason.to_string(),
+            }
+        } else {
+            Self::SourceMissing(path.to_owned())
+        }
+    }
+
+    pub(crate) fn decode(path: &Path, reason: impl std::fmt::Display) -> Self {
+        Self::Decode {
+            path: path.to_owned(),
+            reason: reason.to_string(),
+        }
+    }
+
+    pub(crate) fn filter(filter: &str, reason: impl std::fmt::Display) -> Self {
+        Self::Filter {
+            filter: filter.to_owned(),
+            reason: reason.to_string(),
+        }
+    }
+}
+
+pub type Result<T> = std::result::Result<T, EngineError>;
