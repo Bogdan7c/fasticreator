@@ -18,5 +18,5 @@ Human-readable overview: `docs/media-engine.md`.
 - Reverse sound is flipped before effects and speed (`decode/audio_source.rs`).
 
 ## Export
-- `export/` exists, is not wired to the app, encoder is VAAPI. Console FFmpeg 9.1 on Radeon 780M: VAAPI H.264/HEVC/AV1 is stable (with decode, after Vulkan drawing, killed midway); VAAPI frame -> `hwmap` -> `h264_vulkan` hangs the video block even in the console, never use it. Our own VAAPI export used to hang next to other tests, cause unknown. Tests are `#[ignore]`: do NOT run without the owner's explicit consent.
+- `export/` exists, is not wired to the app, encoder is VAAPI. Console FFmpeg 9.1 on Radeon 780M: VAAPI H.264/HEVC/AV1 is stable (with decode, after Vulkan drawing, killed midway); VAAPI frame -> `hwmap` -> `h264_vulkan` hangs the video block even in the console, never use it. Our own VAAPI export: 15/15 clean when each test runs in a fresh process; hangs at the first export in a process that has already opened and closed decoders, even single-threaded (cause unknown). Mesa then abort()s the whole process, so never export inside the editor process. Tests are `#[ignore]`: do NOT run without the owner's explicit consent.
 - `src/export.rs` and `src/ui/export.rs` are still a simulation.
