@@ -1,6 +1,6 @@
 //! Политика реакции на кадр, пропущенный до submit. Чистая логика без GPU:
 //! renderer сообщает причину, а решение «ждать/повторять/падать» принимает host.
-use render_wgpu_shell::RenderFrameDropReason;
+use super::gpu::FrameDropReason;
 use std::time::Duration;
 
 /// Что host делает после пропущенного кадра.
@@ -13,7 +13,7 @@ pub(super) enum DropAction {
     RetryAfter(Duration),
     /// Отказ держится дольше бюджета: восстановление не удалось.
     Fatal {
-        reason: RenderFrameDropReason,
+        reason: FrameDropReason,
         consecutive_failures: u32,
     },
 }
@@ -33,7 +33,7 @@ pub(super) struct DroppedFramePolicy {
     retry_delay: Duration,
     max_consecutive_failures: u32,
     consecutive_failures: u32,
-    last_reported: Option<RenderFrameDropReason>,
+    last_reported: Option<FrameDropReason>,
 }
 
 impl DroppedFramePolicy {
@@ -47,20 +47,20 @@ impl DroppedFramePolicy {
     }
 
     /// Учитывает пропущенный кадр и возвращает решение.
-    pub(super) fn on_dropped(&mut self, reason: RenderFrameDropReason) -> DropDecision {
+    pub(super) fn on_dropped(&mut self, reason: FrameDropReason) -> DropDecision {
         let should_report = self.last_reported != Some(reason);
         self.last_reported = Some(reason);
         let action = match reason {
             // Ожидаемые состояния окна, а не отказ GPU: счётчик отказов сбрасывается.
-            RenderFrameDropReason::ZeroSizedTarget | RenderFrameDropReason::SurfaceOccluded => {
+            FrameDropReason::ZeroSizedTarget | FrameDropReason::SurfaceOccluded => {
                 self.consecutive_failures = 0;
                 DropAction::WaitForWindowEvent
             }
             // Остальное — отказ получения surface; терпим ограниченное число подряд.
-            RenderFrameDropReason::SurfaceTimeout
-            | RenderFrameDropReason::SurfaceLost
-            | RenderFrameDropReason::SurfaceValidation
-            | RenderFrameDropReason::SurfaceOutdatedRecoveryFailed => {
+            FrameDropReason::SurfaceTimeout
+            | FrameDropReason::SurfaceLost
+            | FrameDropReason::SurfaceValidation
+            | FrameDropReason::SurfaceOutdatedRecoveryFailed => {
                 self.consecutive_failures = self.consecutive_failures.saturating_add(1);
                 if self.consecutive_failures >= self.max_consecutive_failures {
                     DropAction::Fatal {
@@ -100,7 +100,7 @@ mod tests {
     fn occluded_waits_for_event_without_retry_timer_or_failure_budget() {
         let mut policy = policy(2);
         for _ in 0..10 {
-            let decision = policy.on_dropped(RenderFrameDropReason::SurfaceOccluded);
+            let decision = policy.on_dropped(FrameDropReason::SurfaceOccluded);
             assert_eq!(decision.action, DropAction::WaitForWindowEvent);
         }
     }
@@ -109,17 +109,17 @@ mod tests {
     fn transient_failure_retries_then_escalates_to_fatal_at_limit() {
         let mut policy = policy(3);
         assert_eq!(
-            policy.on_dropped(RenderFrameDropReason::SurfaceLost).action,
+            policy.on_dropped(FrameDropReason::SurfaceLost).action,
             DropAction::RetryAfter(DELAY)
         );
         assert_eq!(
-            policy.on_dropped(RenderFrameDropReason::SurfaceLost).action,
+            policy.on_dropped(FrameDropReason::SurfaceLost).action,
             DropAction::RetryAfter(DELAY)
         );
         assert_eq!(
-            policy.on_dropped(RenderFrameDropReason::SurfaceLost).action,
+            policy.on_dropped(FrameDropReason::SurfaceLost).action,
             DropAction::Fatal {
-                reason: RenderFrameDropReason::SurfaceLost,
+                reason: FrameDropReason::SurfaceLost,
                 consecutive_failures: 3
             }
         );
@@ -130,17 +130,17 @@ mod tests {
         let mut policy = policy(100);
         assert!(
             policy
-                .on_dropped(RenderFrameDropReason::SurfaceTimeout)
+                .on_dropped(FrameDropReason::SurfaceTimeout)
                 .should_report
         );
         assert!(
             !policy
-                .on_dropped(RenderFrameDropReason::SurfaceTimeout)
+                .on_dropped(FrameDropReason::SurfaceTimeout)
                 .should_report
         );
         assert!(
             policy
-                .on_dropped(RenderFrameDropReason::SurfaceLost)
+                .on_dropped(FrameDropReason::SurfaceLost)
                 .should_report
         );
     }
@@ -148,16 +148,16 @@ mod tests {
     #[test]
     fn submit_and_occlusion_reset_the_failure_budget() {
         let mut policy = policy(2);
-        policy.on_dropped(RenderFrameDropReason::SurfaceLost);
+        policy.on_dropped(FrameDropReason::SurfaceLost);
         policy.on_submitted();
         // После успешного кадра отказ снова первый, а причина сообщается заново.
-        let decision = policy.on_dropped(RenderFrameDropReason::SurfaceLost);
+        let decision = policy.on_dropped(FrameDropReason::SurfaceLost);
         assert_eq!(decision.action, DropAction::RetryAfter(DELAY));
         assert!(decision.should_report);
         // Окклюзия между отказами тоже обнуляет серию.
-        policy.on_dropped(RenderFrameDropReason::SurfaceOccluded);
+        policy.on_dropped(FrameDropReason::SurfaceOccluded);
         assert_eq!(
-            policy.on_dropped(RenderFrameDropReason::SurfaceLost).action,
+            policy.on_dropped(FrameDropReason::SurfaceLost).action,
             DropAction::RetryAfter(DELAY)
         );
     }
@@ -166,9 +166,7 @@ mod tests {
     fn zero_sized_target_waits_for_resize() {
         let mut policy = policy(1);
         assert_eq!(
-            policy
-                .on_dropped(RenderFrameDropReason::ZeroSizedTarget)
-                .action,
+            policy.on_dropped(FrameDropReason::ZeroSizedTarget).action,
             DropAction::WaitForWindowEvent
         );
     }

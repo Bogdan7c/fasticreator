@@ -12,35 +12,23 @@ pub enum MediaFeature {
     Thumbnails,
     // Форма волны звука по диапазону источника.
     Waveform,
-    // Кадры превью: изображение проекта на заданное время.
-    PreviewFrames,
-    // Транспорт: воспроизведение, пауза и позиция.
-    Transport,
     // Длительные задачи: анализ, автосубтитры и экспорт.
     LongTasks,
 }
 
-// Реализация нумерации разделов.
+// Нумерация разделов: ей пользуется только тестовый исполнитель для таблиц «раздел → значение».
+#[cfg(test)]
 impl MediaFeature {
-    // Число разделов: размер таблиц вида «раздел → значение».
-    pub const COUNT: usize = 6;
+    // Число разделов: размер таблиц.
+    pub const COUNT: usize = 4;
 
-    // Номер раздела: им адресуются массивы вида «раздел → значение».
+    // Номер раздела совпадает с порядком в перечислении.
     pub const fn index(self) -> usize {
-        // Номер совпадает с порядком в списке `ALL`.
         match self {
-            // Разбор источника.
             Self::SourceAnalysis => 0,
-            // Миниатюры.
             Self::Thumbnails => 1,
-            // Форма волны.
             Self::Waveform => 2,
-            // Кадры превью.
-            Self::PreviewFrames => 3,
-            // Транспорт.
-            Self::Transport => 4,
-            // Длительные задачи.
-            Self::LongTasks => 5,
+            Self::LongTasks => 3,
         }
     }
 }
@@ -82,10 +70,6 @@ pub struct MediaCapabilities {
     thumbnails: Capability,
     // Форма волны.
     waveform: Capability,
-    // Кадры превью.
-    preview_frames: Capability,
-    // Транспорт.
-    transport: Capability,
     // Длительные задачи.
     long_tasks: Capability,
 }
@@ -102,10 +86,6 @@ impl MediaCapabilities {
             thumbnails: Capability::Supported,
             // Форма волны.
             waveform: Capability::Supported,
-            // Кадры превью.
-            preview_frames: Capability::Supported,
-            // Транспорт.
-            transport: Capability::Supported,
             // Длительные задачи.
             long_tasks: Capability::Supported,
         }
@@ -121,10 +101,6 @@ impl MediaCapabilities {
             MediaFeature::Thumbnails => self.thumbnails,
             // Форма волны.
             MediaFeature::Waveform => self.waveform,
-            // Кадры превью.
-            MediaFeature::PreviewFrames => self.preview_frames,
-            // Транспорт.
-            MediaFeature::Transport => self.transport,
             // Длительные задачи.
             MediaFeature::LongTasks => self.long_tasks,
         }
@@ -148,16 +124,6 @@ impl MediaCapabilities {
             // Форма волны.
             MediaFeature::Waveform => Self {
                 waveform: capability,
-                ..self
-            },
-            // Кадры превью.
-            MediaFeature::PreviewFrames => Self {
-                preview_frames: capability,
-                ..self
-            },
-            // Транспорт.
-            MediaFeature::Transport => Self {
-                transport: capability,
                 ..self
             },
             // Длительные задачи.

@@ -191,7 +191,7 @@ impl VideoReader {
                 i64::MIN,
                 pts,
                 pts,
-                ffi::AVSEEK_FLAG_BACKWARD as i32,
+                ffi::AVSEEK_FLAG_BACKWARD,
             )
         };
         if status < 0 {

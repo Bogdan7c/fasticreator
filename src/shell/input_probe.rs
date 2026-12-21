@@ -123,7 +123,7 @@ impl InputProbe {
             }
         }
         match runtime.draw(&mut self.editor, event_loop)? {
-            NativeFrameOutcome::Submitted(_) => self.phase += 1,
+            NativeFrameOutcome::Submitted => self.phase += 1,
             NativeFrameOutcome::Skipped => {
                 anyhow::bail!("input probe requires actual submitted UI frame")
             }

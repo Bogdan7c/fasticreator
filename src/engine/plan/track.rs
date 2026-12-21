@@ -27,7 +27,6 @@ pub struct PlaybackClip {
 pub struct PlaybackTrack {
     id: TrackId,
     kind: TrackKind,
-    name: String,
     layer_order: usize,
     visible: bool,
     muted: bool,
@@ -39,7 +38,6 @@ impl PlaybackTrack {
         Self {
             id: track.id(),
             kind: track.kind(),
-            name: track.name().to_owned(),
             layer_order,
             visible: track.visible(),
             muted: track.muted(),
@@ -59,23 +57,10 @@ impl PlaybackTrack {
     pub fn kind(&self) -> TrackKind {
         self.kind
     }
-    /// Подпись для диагностики исполнителя.
-    pub fn name(&self) -> &str {
-        &self.name
-    }
     /// Исходный порядок, совпадающий с порядком документа, а не обратный z-index.
     pub fn layer_order(&self) -> usize {
         self.layer_order
     }
-    /// Состояние показа дорожки.
-    pub fn visible(&self) -> bool {
-        self.visible
-    }
-    /// Состояние отключения звука дорожки.
-    pub fn muted(&self) -> bool {
-        self.muted
-    }
-
     /// Единое правило участия в output: visible управляет video/text,
     /// mute управляет audio. «Глаз» звуковой дорожки не выключает её звук.
     /// Queries и capability report используют одну и ту же семантику.
@@ -96,10 +81,6 @@ impl PlaybackClip {
     pub fn id(&self) -> ClipId {
         self.clip.id()
     }
-    /// Подпись экземпляра.
-    pub fn name(&self) -> &str {
-        self.clip.name()
-    }
     /// Ссылка на source либо полный текст без потерь.
     pub fn content(&self) -> &ClipContent {
         self.clip.content()
@@ -114,14 +95,6 @@ impl PlaybackClip {
     /// Полуоткрытый монтажный интервал.
     pub fn timeline(&self) -> TimeRange {
         self.clip.timeline()
-    }
-    /// Общая с моделью граница project/source time; не читает изменяемый документ.
-    pub fn time_mapping(&self) -> crate::model::time::mapping::ClipTimeMapping {
-        crate::model::time::mapping::ClipTimeMapping::new(
-            self.timeline(),
-            crate::model::time::mapping::SourceTime::new(self.source_start()),
-            self.speed(),
-        )
     }
     /// Начало trim в исходном материале.
     pub fn source_start(&self) -> Time {

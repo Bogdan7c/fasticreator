@@ -3,13 +3,13 @@
 use super::{
     WindowSettings,
     frame_policy::{DropAction, DroppedFramePolicy},
+    gpu::{EncodeOutcome, Renderer, UiFrame},
 };
-use crate::app::EditorApp;
+use crate::{app::EditorApp, gpu_textures::GpuSession};
 
-/// Actual submit receipt отличается от кадра, пропущенного до отправки.
+/// Дошёл ли кадр до видеокарты.
 enum NativeFrameOutcome {
-    // Receipt в Box: он заметно крупнее маркера Skipped (clippy::large_enum_variant).
-    Submitted(Box<render_wgpu_shell::RenderSubmission>),
+    Submitted,
     Skipped,
 }
 
@@ -17,10 +17,6 @@ enum NativeFrameOutcome {
 #[path = "gpu_tests.rs"]
 mod gpu_tests;
 use anyhow::{Context, Result};
-use render_wgpu_shell::{
-    RenderEncodeOutcome, RenderFrameInput, RenderScreenDescriptor, Renderer,
-    SurfacePresentSettings, WindowCornerMask,
-};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -28,13 +24,23 @@ use std::{
 use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
     window::{Window, WindowId},
 };
 
+/// Просьба перерисовать окно к этому моменту: приходит от egui и из рабочих потоков движка.
+#[derive(Clone, Copy, Debug)]
+struct RepaintAt(Instant);
+
+/// Редактору нужна видеокарта, а она появляется только вместе с окном.
+type BuildEditor = Box<dyn FnOnce(GpuSession) -> Result<EditorApp>>;
+
 /// Ошибка сохраняется до возврата run_app: callback не может вернуть Result наружу.
 struct NativeHost {
-    editor: EditorApp,
+    /// Заполнен до появления окна, затем превращается в `editor`.
+    build_editor: Option<BuildEditor>,
+    editor: Option<EditorApp>,
+    repaint: EventLoopProxy<RepaintAt>,
     settings: WindowSettings,
     runtime: Option<WindowRuntime>,
     failure: Option<anyhow::Error>,
@@ -52,10 +58,17 @@ struct WindowRuntime {
     drop_policy: DroppedFramePolicy,
 }
 
-pub(crate) fn run(editor: EditorApp, settings: WindowSettings) -> Result<()> {
-    let event_loop = EventLoop::new().context("Не удалось создать Linux event loop")?;
+pub(crate) fn run(
+    build_editor: impl FnOnce(GpuSession) -> Result<EditorApp> + 'static,
+    settings: WindowSettings,
+) -> Result<()> {
+    let event_loop = EventLoop::with_user_event()
+        .build()
+        .context("Не удалось создать Linux event loop")?;
     let mut host = NativeHost {
-        editor,
+        build_editor: Some(Box::new(build_editor)),
+        editor: None,
+        repaint: event_loop.create_proxy(),
         settings,
         runtime: None,
         failure: None,
@@ -70,23 +83,34 @@ pub(crate) fn run(editor: EditorApp, settings: WindowSettings) -> Result<()> {
 }
 
 impl WindowRuntime {
-    fn new(event_loop: &ActiveEventLoop, settings: &WindowSettings) -> Result<Self> {
+    fn new(
+        event_loop: &ActiveEventLoop,
+        settings: &WindowSettings,
+        repaint: EventLoopProxy<RepaintAt>,
+    ) -> Result<Self> {
         let window = Arc::new(
             event_loop
                 .create_window(settings.attributes())
                 .context("Не удалось создать native окно Fasticut")?,
         );
         // Единственное создание device/queue; UI и будущий video используют эту пару.
-        let renderer = Renderer::new(window.clone(), SurfacePresentSettings::default())
-            .context("Не удалось запустить shared GPU renderer")?;
+        let renderer =
+            Renderer::new(window.clone()).context("Не удалось запустить shared GPU renderer")?;
         let context = egui::Context::default();
+        // Без этого спящее окно не узнало бы, что рабочий поток приготовил кадр.
+        context.set_request_repaint_callback(move |request| {
+            if let Some(at) = Instant::now().checked_add(request.delay) {
+                // Цикла событий уже нет только при закрытии: перерисовывать нечего.
+                let _ = repaint.send_event(RepaintAt(at));
+            }
+        });
         let input = egui_winit::State::new(
             context.clone(),
             egui::ViewportId::ROOT,
             window.as_ref(),
             Some(window.scale_factor() as f32),
             window.theme(),
-            Some(renderer.device().limits().max_texture_dimension_2d as usize),
+            Some(renderer.max_texture_side()),
         );
         window.request_redraw();
         Ok(Self {
@@ -100,6 +124,21 @@ impl WindowRuntime {
                 settings.max_consecutive_surface_failures,
             ),
         })
+    }
+
+    /// Доступ движка к видеокарте окна.
+    fn gpu_session(&self) -> GpuSession {
+        let context = self.context.clone();
+        GpuSession {
+            context: self.renderer.engine_context(),
+            textures: self.renderer.textures(),
+            wake: Arc::new(move || context.request_repaint()),
+        }
+    }
+
+    /// Оставляет ближайший из сроков перерисовки.
+    fn repaint_by(&mut self, at: Instant) {
+        self.repaint_at = Some(self.repaint_at.map_or(at, |planned| planned.min(at)));
     }
 
     fn draw(
@@ -166,34 +205,25 @@ impl WindowRuntime {
             );
             self.apply_viewport_actions(actions);
         }
-        let screen = RenderScreenDescriptor {
-            size_in_pixels: [size.width, size.height],
-            pixels_per_point: output.pixels_per_point,
-        };
         let paint_jobs = self
             .context
             .tessellate(output.shapes, output.pixels_per_point);
-        let outcome = self.renderer.encode_frame(RenderFrameInput {
-            window: &self.window,
-            video_frame: None,
-            egui_paint_jobs: paint_jobs,
-            egui_textures_delta: output.textures_delta,
-            screen,
-            video_viewport: render_core::RenderViewport::full_surface(size.width, size.height),
-            video_exclusion_rects: Vec::new(),
-            window_corner_mask: WindowCornerMask::square(),
-        });
+        let outcome = self.renderer.encode_frame(
+            &self.window,
+            UiFrame {
+                paint_jobs,
+                textures_delta: output.textures_delta,
+                size_in_pixels: [size.width, size.height],
+                pixels_per_point: output.pixels_per_point,
+            },
+        );
         let frame_outcome = match outcome {
-            RenderEncodeOutcome::Encoded(frame) => {
-                // Готовые команды ещё не submitted: receipt появляется только здесь.
-                let receipt = frame.submit();
-                if let Some(error) = &receipt.poll_error {
-                    anyhow::bail!("GPU poll failed after submitted frame: {error}");
-                }
+            EncodeOutcome::Encoded(frame) => {
+                frame.submit()?;
                 self.drop_policy.on_submitted();
-                NativeFrameOutcome::Submitted(Box::new(receipt))
+                NativeFrameOutcome::Submitted
             }
-            RenderEncodeOutcome::Dropped(reason) => {
+            EncodeOutcome::Dropped(reason) => {
                 let decision = self.drop_policy.on_dropped(reason);
                 // Причину сообщаем один раз за серию: повтор каждые 16 мс засорял бы stderr.
                 if decision.should_report {
@@ -213,9 +243,7 @@ impl WindowRuntime {
                 }
                 NativeFrameOutcome::Skipped
             }
-            RenderEncodeOutcome::Failed(error) => {
-                anyhow::bail!("GPU encode failed: {}", error.message)
-            }
+            EncodeOutcome::Failed(error) => anyhow::bail!("GPU encode failed: {error}"),
         };
         self.repaint_at = Instant::now().checked_add(repaint_delay);
         Ok(frame_outcome)
@@ -261,16 +289,27 @@ impl WindowRuntime {
 }
 
 impl NativeHost {
+    fn start(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+        let runtime = WindowRuntime::new(event_loop, &self.settings, self.repaint.clone())?;
+        if let Some(build_editor) = self.build_editor.take() {
+            self.editor = Some(build_editor(runtime.gpu_session())?);
+        }
+        self.runtime = Some(runtime);
+        Ok(())
+    }
+
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: anyhow::Error) {
         self.failure = Some(error);
         event_loop.exit();
     }
 }
 
-impl ApplicationHandler for NativeHost {
+impl ApplicationHandler<RepaintAt> for NativeHost {
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         // run_app потребляет EventLoop. Его Wayland display ещё жив только в callback.
         // Нельзя оставлять egui-winit clipboard до возврата из run_app.
+        // Редактор держит потоки движка и текстуры: закрываем его раньше видеокарты.
+        drop(self.editor.take());
         if let Some(runtime) = self.runtime.take() {
             if let Err(error) = runtime
                 .renderer
@@ -290,9 +329,14 @@ impl ApplicationHandler for NativeHost {
         if self.runtime.is_some() || self.failure.is_some() {
             return;
         }
-        match WindowRuntime::new(event_loop, &self.settings) {
-            Ok(runtime) => self.runtime = Some(runtime),
-            Err(error) => self.fail(event_loop, error),
+        if let Err(error) = self.start(event_loop) {
+            self.fail(event_loop, error);
+        }
+    }
+
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, RepaintAt(at): RepaintAt) {
+        if let Some(runtime) = &mut self.runtime {
+            runtime.repaint_by(at);
         }
     }
 
@@ -329,13 +373,10 @@ impl ApplicationHandler for NativeHost {
                 runtime.window.request_redraw();
             }
             WindowEvent::RedrawRequested => {
-                match runtime.draw(&mut self.editor, event_loop) {
-                    Ok(NativeFrameOutcome::Submitted(receipt)) => {
-                        // S19 не владеет video leases; ledger подключается отдельно в S25.
-                        drop(receipt);
-                    }
-                    Ok(NativeFrameOutcome::Skipped) => {}
-                    Err(error) => self.fail(event_loop, error),
+                if let Some(editor) = &mut self.editor
+                    && let Err(error) = runtime.draw(editor, event_loop)
+                {
+                    self.fail(event_loop, error);
                 }
             }
             _ if response.repaint => runtime.window.request_redraw(),

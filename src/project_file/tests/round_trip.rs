@@ -18,7 +18,7 @@ use crate::model::ids::{ClipId, LinkGroupId, MarkerId, MediaId, TrackId};
 // Импортируем вид материала, потоки и описание источника: тест потока собирает документ.
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 // Импортируем документ: по нему сверяются связи клипов.
-use crate::model::project::{ClipContent, ClipSpec, Project, Speed, TrackKind};
+use crate::model::project::{ClipContent, ClipSpec, MediaPlace, Project, Speed, TrackKind};
 // Импортируем настройки и source geometry: round-trip обязан сохранить разные размеры.
 use crate::model::settings::{FrameSize, ProjectSettings};
 // Импортируем точное время: маркеры ставятся на точное время.
@@ -143,8 +143,8 @@ fn subtitle_and_test_effect_add_edit_save_open_and_undo() {
     let text_track = project.add_track(TrackKind::Text, "T1");
     let mut controller = EditorController::new(project);
     let subtitle = match controller
-        .apply(EditorCommand::InsertClip {
-            track: text_track,
+        .apply(EditorCommand::InsertMedia {
+            place: MediaPlace::Track(text_track),
             spec: ClipSpec::subtitle(
                 "Subtitle",
                 "First subtitle",
@@ -154,7 +154,10 @@ fn subtitle_and_test_effect_add_edit_save_open_and_undo() {
         .expect("manual subtitle is added through the controller")
         .change()
     {
-        crate::editor::DocumentChange::ClipInserted { clip, .. } => *clip,
+        crate::editor::DocumentChange::Group(parts) => match parts[..] {
+            [crate::editor::DocumentChange::ClipInserted { clip, .. }] => clip,
+            _ => panic!("expected one insertion, got {parts:?}"),
+        },
         other => panic!("expected insertion, got {other:?}"),
     };
     let text_style = TextStyle::new(56, TextColor::rgba(255, 230, 128, 255), TextAlignment::Left);

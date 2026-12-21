@@ -11,12 +11,8 @@ use egui::Painter;
 use egui::Rect;
 // Импортируем точку для фигур кадров.
 use egui::Pos2;
-// Импортируем вектор размера кадра плёнки.
-use egui::Vec2;
 // Импортируем цвет заливок.
 use egui::Color32;
-// Импортируем обводку рамки выделения.
-use egui::Stroke;
 // Импортируем якорь текста названия.
 use egui::Align2;
 // Импортируем шрифт названия.
@@ -24,11 +20,16 @@ use egui::FontId;
 // Импортируем конфиг для бирюзовой рамки.
 use crate::config::AppConfig;
 // Импортируем тип клипа, тип дорожки и состояние признаков контрола.
-use crate::model::project::{Clip, TrackKind};
+use crate::model::project::Clip;
 // Импортируем короткую строку времени для подписи.
 use crate::state::format_timecode_short;
 use crate::widgets::chrome::draw_focus_ring_in;
 use crate::widgets::control::{Availability, ControlState, Selection, selection_stroke};
+
+/// Высота строки с названием и длительностью.
+const CLIP_TITLE_HEIGHT: f32 = 17.0;
+/// Отступ начинки от нижней кромки клипа.
+const CLIP_BODY_MARGIN: f32 = 2.0;
 
 // Обрезаем длинное имя под ширину с троеточием из точек.
 fn shorten_name(
@@ -50,92 +51,14 @@ fn shorten_name(
     format!("{}...", trimmed)
 }
 
-// Рисуем ряд кадров киноплёнки внутри клипа.
-fn filmstrip_row(
-    // Живописец плашки: он уже ограничен областью клипа.
-    painter: &Painter,
-    // Прямоугольник клипа для кадров.
-    area: Rect,
-    // Номер клипа для сдвига силуэтов.
-    offset: usize,
-    // Соотношение сторон кадра проекта: кадры плёнки не притворяются шестнадцать к девяти.
-    frame_aspect: f32,
-) {
-    // Считаем высоту кадра с отступами сверху и снизу.
-    let frame_height = area.height() - 22.0;
-    // Считаем ширину кадра по соотношению сторон проекта.
-    let frame_width = frame_height * frame_aspect;
-    // Считаем, сколько кадров влезает в ширину.
-    let count = ((area.width() - 8.0) / (frame_width + 3.0)).floor() as usize;
-    // Рисуем кадры слева направо с зазорами.
-    for n in 0..count.max(1) {
-        // Считаем левый край кадра.
-        let left = area.left() + 4.0 + n as f32 * (frame_width + 3.0);
-        // Готовим прямоугольник кадра.
-        let frame = Rect::from_min_size(
-            // Левый верхний угол кадра под шапкой.
-            Pos2::new(left, area.top() + 18.0),
-            // Размер кадра 16:9.
-            Vec2::new(frame_width, frame_height),
-        );
-        // Заливаем кадр тёмным цветом плёнки.
-        painter.rect_filled(frame, 2.0, Color32::from_rgb(12, 14, 16));
-        // Считаем сдвиг силуэта по номеру кадра.
-        let phase = ((n + offset) % 3) as f32;
-        // Рисуем силуэт в кадре кругом.
-        painter.circle_filled(
-            // Центр силуэта со сдвигом по фазе.
-            Pos2::new(frame.center().x - 4.0 + phase * 4.0, frame.center().y - 2.0),
-            // Радиус силуэта от высоты кадра.
-            frame_height * 0.22,
-            // Приглушённый серо-зелёный цвет.
-            Color32::from_rgb(52, 62, 56),
-        );
-    }
-}
-
-// Рисуем волну аудиоклипа вертикальными чёрточками.
-fn audio_waveform(
-    // Живописец плашки: он уже ограничен областью клипа.
-    painter: &Painter,
-    // Прямоугольник клипа для волны.
-    area: Rect,
-) {
-    // Считаем, сколько чёрточек влезает по ширине.
-    let count = ((area.width() - 8.0) / 4.0).floor() as usize;
-    // Рисуем чёрточки слева направо.
-    for n in 0..count.max(1) {
-        // Считаем высоту чёрточки псевдослучайно по номеру.
-        let height = 4.0 + ((n * 37) % 17) as f32;
-        // Считаем горизонталь чёрточки.
-        let x = area.left() + 4.0 + n as f32 * 4.0;
-        // Рисуем одну вертикальную чёрточку.
-        painter.line_segment(
-            // Точки чёрточки вокруг центра клипа.
-            [
-                Pos2::new(x, area.center().y - height / 2.0),
-                Pos2::new(x, area.center().y + height / 2.0),
-            ],
-            // Тонкая светлая линия волны.
-            Stroke::new(1.2, Color32::from_rgb(140, 180, 150)),
-        );
-    }
-}
-
 // Пакет параметров плашки клипа вместо восьми отдельных аргументов.
 #[derive(Debug, Clone, Copy)]
 // Объявляем публичную структуру параметров.
 pub struct ClipChipParams<'a> {
     // Данные клипа для имени и длительности.
     pub clip: &'a Clip,
-    // Тип дорожки для выбора начинки.
-    pub kind: TrackKind,
     // Заливка плашки из темы.
     pub fill: Color32,
-    // Номер клипа для сдвига кадров плёнки.
-    pub offset: usize,
-    // Соотношение сторон кадра проекта для кадров плёнки.
-    pub frame_aspect: f32,
     // Конфиг с бирюзовым цветом рамки.
     pub config: &'a AppConfig,
 }
@@ -150,24 +73,17 @@ pub fn clip_chip(
     params: ClipChipParams<'_>,
     // Состояние признаков плашки: выделение по модели, мышь и фокус от egui.
     state: ControlState,
+    // Рисует содержимое материала: виджет не знает, откуда берутся кадры и волна.
+    paint_body: impl FnOnce(&Painter, Rect),
 ) {
     // Заливаем плашку цветом типа дорожки.
     painter.rect_filled(rect, 6.0, params.fill);
-    // Рисуем начинку по типу дорожки.
-    match params.kind {
-        // Видео показывает киноплёнку.
-        TrackKind::Video => {
-            // Рисуем ряд кадров внутри плашки.
-            filmstrip_row(painter, rect, params.offset, params.frame_aspect);
-        }
-        // Аудио показывает волну звука.
-        TrackKind::Audio => {
-            // Рисуем волну внутри плашки.
-            audio_waveform(painter, rect);
-        }
-        // Текст и эффекты остаются простой плашкой.
-        _ => {}
-    }
+    // Начинка занимает всё под строкой названия и не заходит на скруглённую рамку.
+    let body = Rect::from_min_max(
+        Pos2::new(rect.left(), rect.top() + CLIP_TITLE_HEIGHT),
+        Pos2::new(rect.right(), rect.bottom() - CLIP_BODY_MARGIN),
+    );
+    paint_body(painter, body);
     // Считаем, сколько символов имени влезает в ширину плашки.
     let maximum = ((rect.width() - 70.0) / 6.0).floor().max(3.0) as usize;
     // Рисуем имя клипа слева вверху шапки.

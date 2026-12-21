@@ -1,5 +1,6 @@
 //! Общая оснастка тестов: видеокарта, сгенерированные файлы и чтение готовых пикселей.
 //! Чтение видеопамяти процессором существует только здесь; рабочий код его не делает.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::{
     gpu::{GpuContext, required_features},
     render::RenderedFrame,
@@ -13,12 +14,12 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
-pub(crate) const CANVAS: PixelSize = PixelSize {
+pub const CANVAS: PixelSize = PixelSize {
     width: 640,
     height: 360,
 };
 
-pub(crate) fn gpu() -> GpuContext {
+pub fn gpu() -> GpuContext {
     static GPU: OnceLock<GpuContext> = OnceLock::new();
     GPU.get_or_init(|| {
         let instance = wgpu::Instance::default();
@@ -36,7 +37,7 @@ pub(crate) fn gpu() -> GpuContext {
 
 /// Создаёт файл командой `ffmpeg`. Готовый файл лежит в `target` и служит следующим
 /// прогонам; при смене команды меняется и имя.
-pub(crate) fn media(name: &str, arguments: &str) -> PathBuf {
+pub fn media(name: &str, arguments: &str) -> PathBuf {
     static CREATION: Mutex<()> = Mutex::new(());
     let mut hasher = DefaultHasher::new();
     arguments.hash(&mut hasher);
@@ -67,7 +68,7 @@ pub(crate) fn media(name: &str, arguments: &str) -> PathBuf {
 
 /// Четыре цветных четверти: по ним видны поворот, отражение и кадрирование.
 /// Красная слева вверху, зелёная справа вверху, синяя слева внизу, белая справа внизу.
-pub(crate) fn quadrants() -> PathBuf {
+pub fn quadrants() -> PathBuf {
     media(
         "quadrants.mp4",
         "-f lavfi -i color=red:s=640x360:r=30:d=2,\
@@ -81,12 +82,12 @@ scale=out_color_matrix=bt709:out_range=tv,format=yuv420p \
 
 /// Ожидаемый серый цвет кадра `index` файла [`counter`]. Соседние кадры отличаются
 /// сильно, поэтому сжатие не мешает узнать номер.
-pub(crate) fn counter_gray(index: u32) -> f64 {
+pub fn counter_gray(index: u32) -> f64 {
     f64::from(index * 37 % 219) * 255.0 / 219.0
 }
 
 /// По яркости кадра видно его номер, см. [`counter_gray`].
-pub(crate) fn counter() -> PathBuf {
+pub fn counter() -> PathBuf {
     media(
         "counter.mp4",
         "-f lavfi -i color=black:s=640x360:r=30:d=6,format=yuv420p,geq=lum=16+mod(N*37\\,219):cb=128:cr=128 \
@@ -95,7 +96,7 @@ pub(crate) fn counter() -> PathBuf {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct FixedStyle(pub(crate) VisualStyle, pub(crate) f32);
+pub struct FixedStyle(pub VisualStyle, pub f32);
 
 impl StyleSource for FixedStyle {
     fn visual_at(&self, _at: MediaTime) -> VisualStyle {
@@ -106,15 +107,15 @@ impl StyleSource for FixedStyle {
     }
 }
 
-pub(crate) fn seconds(value: f64) -> MediaTime {
+pub fn seconds(value: f64) -> MediaTime {
     MediaTime::from_secs_f64(value)
 }
 
-pub(crate) fn range(start: f64, end: f64) -> MediaRange {
+pub fn range(start: f64, end: f64) -> MediaRange {
     MediaRange::new(seconds(start), seconds(end))
 }
 
-pub(crate) fn segment(path: PathBuf, start: f64) -> MediaSegment {
+pub fn segment(path: PathBuf, start: f64) -> MediaSegment {
     MediaSegment {
         path,
         source_start: seconds(start),
@@ -122,7 +123,7 @@ pub(crate) fn segment(path: PathBuf, start: f64) -> MediaSegment {
     }
 }
 
-pub(crate) fn clip(id: u64, content: VisualContent, style: VisualStyle) -> VisualClip {
+pub fn clip(id: u64, content: VisualContent, style: VisualStyle) -> VisualClip {
     VisualClip {
         id,
         range: range(0.0, 2.0),
@@ -132,7 +133,7 @@ pub(crate) fn clip(id: u64, content: VisualContent, style: VisualStyle) -> Visua
     }
 }
 
-pub(crate) fn timeline(tracks: Vec<Vec<VisualClip>>) -> Timeline {
+pub fn timeline(tracks: Vec<Vec<VisualClip>>) -> Timeline {
     Timeline {
         canvas: CANVAS,
         frame_rate: FrameRate {
@@ -156,7 +157,7 @@ pub(crate) fn timeline(tracks: Vec<Vec<VisualClip>>) -> Timeline {
 }
 
 /// Пиксели готового кадра, прочитанные из видеопамяти.
-pub(crate) struct Pixels {
+pub struct Pixels {
     bytes: Vec<u8>,
     size: PixelSize,
     stride: usize,
@@ -164,7 +165,7 @@ pub(crate) struct Pixels {
 
 impl Pixels {
     /// Цвет в точке, заданной долями ширины и высоты.
-    pub(crate) fn at(&self, x: f64, y: f64) -> [u8; 3] {
+    pub fn at(&self, x: f64, y: f64) -> [u8; 3] {
         let column = (x * f64::from(self.size.width)) as usize;
         let row = (y * f64::from(self.size.height)) as usize;
         let offset = row * self.stride + column * 4;
@@ -172,9 +173,11 @@ impl Pixels {
     }
 
     /// Сколько пикселей почти точно совпадает с цветом.
-    pub(crate) fn count(&self, color: [u8; 3]) -> usize {
+    pub fn count(&self, color: [u8; 3]) -> usize {
         self.bytes
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|pixel| {
                 pixel
                     .iter()
@@ -184,27 +187,37 @@ impl Pixels {
             .count()
     }
 
-    pub(crate) fn brightest(&self) -> u8 {
+    pub fn brightest(&self) -> u8 {
         self.bytes
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|pixel| pixel[..3].iter().copied().max().unwrap_or(0))
             .max()
             .unwrap_or(0)
     }
 }
 
-pub(crate) fn read_pixels(frame: &RenderedFrame) -> Pixels {
+pub fn read_pixels(frame: &RenderedFrame) -> Pixels {
+    read_texture(&frame.texture)
+}
+
+pub fn read_texture(texture: &wgpu::Texture) -> Pixels {
+    let size = PixelSize {
+        width: texture.width(),
+        height: texture.height(),
+    };
     let gpu = gpu();
-    let stride = (frame.size.width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+    let stride = (size.width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
     let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("test readback"),
-        size: u64::from(stride * frame.size.height),
+        size: u64::from(stride * size.height),
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     encoder.copy_texture_to_buffer(
-        frame.texture.as_image_copy(),
+        texture.as_image_copy(),
         wgpu::TexelCopyBufferInfo {
             buffer: &buffer,
             layout: wgpu::TexelCopyBufferLayout {
@@ -213,7 +226,7 @@ pub(crate) fn read_pixels(frame: &RenderedFrame) -> Pixels {
                 rows_per_image: None,
             },
         },
-        frame.texture.size(),
+        texture.size(),
     );
     gpu.queue.submit([encoder.finish()]);
     buffer
@@ -225,13 +238,13 @@ pub(crate) fn read_pixels(frame: &RenderedFrame) -> Pixels {
     let bytes = buffer.slice(..).get_mapped_range().unwrap().to_vec();
     Pixels {
         bytes,
-        size: frame.size,
+        size,
         stride: stride as usize,
     }
 }
 
 #[track_caller]
-pub(crate) fn assert_color(actual: [u8; 3], expected: [u8; 3]) {
+pub fn assert_color(actual: [u8; 3], expected: [u8; 3]) {
     const TOLERANCE: u8 = 6;
     let close = actual
         .iter()

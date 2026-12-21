@@ -57,7 +57,10 @@ fn synthetic_frames_reflect_the_requested_timeline_time() {
         // Нас интересуют только готовые кадры.
         .filter_map(|event| match event {
             // Кадр приходит с пикселями.
-            MediaEvent::FrameReady { frame, .. } => Some(frame),
+            MediaEvent::FrameReady {
+                frame: FramePicture::Pixels(frame),
+                ..
+            } => Some(frame),
             // Остальные события кадра не несут.
             _ => None,
         })
@@ -83,7 +86,7 @@ fn declared_capabilities_are_reported_with_their_reason() {
     // Исполнитель объявляет кадры превью недоступными: настоящего движка нет.
     let capabilities = MediaCapabilities::all_supported().with(
         // Раздел, который недоступен.
-        MediaFeature::PreviewFrames,
+        MediaFeature::Waveform,
         // Причина недоступности.
         Capability::Unsupported(UnavailableReason::EngineMissing),
     );
@@ -91,7 +94,7 @@ fn declared_capabilities_are_reported_with_their_reason() {
     let provider = MockMediaProvider::with_capabilities(capabilities, MockScenario::default());
     // Недоступный раздел отвечает своей причиной.
     assert_eq!(
-        provider.capabilities().of(MediaFeature::PreviewFrames),
+        provider.capabilities().of(MediaFeature::Waveform),
         Capability::Unsupported(UnavailableReason::EngineMissing)
     );
     // Остальные разделы остались доступными.
@@ -198,72 +201,4 @@ fn waveform_answer_describes_the_requested_range() {
     assert!(!peaks.is_empty());
     // Ни одна точка не вывернута: нижняя граница меньше верхней.
     assert!(peaks.iter().all(|peak| peak.min() < peak.max()));
-}
-
-// Транспорт принимает позицию и состояние: подтверждение возвращает их же.
-#[test]
-fn transport_command_is_confirmed_with_its_position() {
-    // Собираем мок с обычным сценарием.
-    let mut provider = MockMediaProvider::new(MockScenario::default());
-    // Просим транспорт встать на четвёртую секунду и играть.
-    provider.submit(
-        &request(
-            // Запрос называет позицию и состояние.
-            MediaIntent::Transport {
-                // Позиция на таймлайне проекта.
-                at: at(4.0),
-                // Состояние воспроизведения.
-                state: TransportState::Playing,
-                // Первый запрос включает session audio monitoring.
-                monitor_audio: true,
-            },
-            // Идентификатор запроса.
-            0,
-        ),
-        // Запрос подаётся сразу.
-        clock(0.0),
-    );
-    // Просим транспорт остановиться на первой секунде.
-    provider.submit(
-        &request(
-            // Запрос называет другую позицию и состояние.
-            MediaIntent::Transport {
-                // Позиция на таймлайне проекта.
-                at: at(1.0),
-                // Воспроизведение остановлено.
-                state: TransportState::Paused,
-                // Второй запрос выключает session audio monitoring.
-                monitor_audio: false,
-            },
-            // Идентификатор второго запроса.
-            1,
-        ),
-        // Оба запроса подаются сразу.
-        clock(0.0),
-    );
-    // Забираем подтверждения.
-    let mut events = Vec::new();
-    provider.drain(clock(1.0), &mut events);
-    // Подтверждения приходят в порядке подачи и с теми же состояниями.
-    assert_eq!(events.len(), 2, "на каждую команду приходит подтверждение");
-    // Первое подтверждение — воспроизведение с четвёртой секунды.
-    assert!(matches!(
-        events[0],
-        MediaEvent::TransportReady {
-            at: confirmed,
-            state: TransportState::Playing,
-            monitor_audio: true,
-            ..
-        } if confirmed == at(4.0)
-    ));
-    // Второе подтверждение — пауза на первой секунде.
-    assert!(matches!(
-        events[1],
-        MediaEvent::TransportReady {
-            at: confirmed,
-            state: TransportState::Paused,
-            monitor_audio: false,
-            ..
-        } if confirmed == at(1.0)
-    ));
 }

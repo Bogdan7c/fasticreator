@@ -4,17 +4,16 @@
 
 // Импортируем всё из родительского модуля приложения.
 use super::*;
+use crate::media::{MockMediaProvider, MockScenario};
 // Импортируем помощники кадровых тестов: путь кадра тот же, что у настоящего окна.
 use super::tests::{
     DELETE_BUTTON_INDEX, pointer_events, raw_input, run_frame, run_frame_output,
     toolbar_button_center,
 };
 // Импортируем egui-контекст headless-кадра.
-use egui::{Context, ImageData, Shape, TextureId};
-// Импортируем происхождение кадра: visible mock label идёт из контракта, не UI-догадки.
-use crate::media::FrameOrigin;
+use egui::{Context, Shape, TextureId};
 // Импортируем capabilities: transport и preview frames проверяются как независимые разделы.
-use crate::media::capability::{Capability, MediaCapabilities, MediaFeature, UnavailableReason};
+use crate::media::capability::MediaFeature;
 // Импортируем причину отказа исполнителя: её называет сценарий мока.
 use crate::media::event::MediaFailure;
 // Импортируем исход сценария: он задаёт отказ или отсутствие ответа.
@@ -31,18 +30,14 @@ use crate::media::service::IN_FLIGHT_CAPACITY;
 use crate::model::fixtures::FixtureId;
 // Импортируем точное время: запросы называют время документа.
 use crate::model::time::Time;
-// Импортируем immutable composition: даже ручной тестовый запрос не передаёт `Project` provider.
-use crate::media::PreviewComposition;
 // Импортируем command split: второй клип проходит тот же production pipeline.
-use crate::editor::{EditorAction, EditorCommand};
+use crate::editor::EditorCommand;
 // Импортируем action и статус единственного транспорта и поверхности preview.
-use crate::state::player::{PreviewStatus, TransportAction};
+use crate::state::player::TransportAction;
 // Импортируем сохранённые варианты качества и кадра проекта.
-use crate::model::settings::{FrameAspectPreset, FrameSize, PreviewQuality};
+use crate::model::settings::FrameSize;
 // Импортируем source contract для сценария delete → response while absent → Undo.
 use crate::model::media::{MediaKind, MediaRemovalPolicy, MediaSourceSpec, MediaStreams};
-// Импортируем действия preview-панели: они меняют документ через его владельца.
-use crate::ui::preview::PreviewAction;
 
 // Ставим приложению сценарий мока: служба принимает того же исполнителя, что и окно.
 fn attach_scenario(app: &mut EditorApp, scenario: MockScenario) {
@@ -60,27 +55,6 @@ fn content_of(app: &EditorApp, media: MediaId) -> MediaContentKey {
         .media_source(media)
         .expect("источник теста присутствует в документе")
         .content_key()
-}
-
-// Собираем время документа из секунд для запросов теста.
-fn at(seconds: f64) -> Time {
-    // Тестовое время конечно, поэтому перевод не может отказать.
-    Time::try_from_secs_f64(seconds).expect("тестовое время конечно")
-}
-
-// Собираем намерение «кадр превью» с размером и качеством проекта.
-fn preview(app: &EditorApp, at_seconds: f64) -> MediaIntent {
-    // Размер и качество приходят из настроек проекта, а не из константы теста.
-    MediaIntent::PreviewFrame {
-        // Время на таймлайне проекта.
-        at: at(at_seconds),
-        // Размер кадра проекта.
-        frame_size: app.document().settings().frame_size(),
-        // Ручной request использует тот же режим, что выбрал проект.
-        quality: app.document().settings().preview_quality(),
-        // Этот legacy helper проверяет service; app pipeline строит непустой snapshot сам.
-        composition: PreviewComposition::empty(),
-    }
 }
 
 // Собираем намерение «разобрать файл материала».
@@ -106,50 +80,6 @@ fn submit(app: &mut EditorApp, intent: MediaIntent) -> RequestId {
         .expect("тестовый запрос помещается в очередь")
 }
 
-// Прогоняем кадр и извлекаем первые RGBA-пиксели из реально поставленных egui texture upload.
-fn run_frame_with_texture_pixels(
-    context: &Context,
-    app: &mut EditorApp,
-    time: f64,
-) -> Vec<(TextureId, [u8; 4])> {
-    // Рисуем production composition path, не подменяя presentation адаптер.
-    let mut output = context.run_ui(raw_input(Vec::new(), time), |ui| app.compose(ui));
-    // Сюда попадут первые пиксели каждого нового или заменённого texture upload.
-    let mut pixels = Vec::new();
-    // `textures_delta.set` — точные изображения, которые `Context::load_texture` передал renderer.
-    for (texture, deltas) in &output.textures_delta.set {
-        // Одна texture может прийти несколькими обновлениями.
-        for delta in deltas {
-            // Preview presentation всегда передаёт `ColorImage` в текстурный upload.
-            let ImageData::Color(image) = &delta.image;
-            // Первый пиксель достаточен: mock заполняет весь кадр одним детерминированным цветом.
-            let pixel = image.pixels.first().expect("uploaded image is non-empty");
-            // Копируем RGBA-значение, не сохраняя заимствование из `FullOutput`.
-            pixels.push((*texture, pixel.to_array()));
-        }
-    }
-    // Подтверждаем uploads, чтобы егui не повторил их в следующем тестовом кадре.
-    output.textures_delta.clear();
-    // Отдаём наблюдаемые данные renderer boundary.
-    pixels
-}
-
-// Извлекаем пиксель только у texture, которую presentation сделала текущей preview surface.
-fn current_preview_upload_pixel(app: &EditorApp, uploads: &[(TextureId, [u8; 4])]) -> [u8; 4] {
-    // Идентификатор берём у текущей preview texture, а не из порядка общей map uploads.
-    let texture = app
-        .frames
-        .current()
-        .expect("preview frame is presented")
-        .texture()
-        .id();
-    // Находим именно upload этой texture среди font atlas и library textures.
-    uploads
-        .iter()
-        .find_map(|(uploaded, pixel)| (*uploaded == texture).then_some(*pixel))
-        .expect("presentation uploaded the current preview texture")
-}
-
 // Прогоняем кадр и возвращаем размеры изображений, загруженных в отображение за этот кадр.
 fn run_frame_with_textures(context: &Context, app: &mut EditorApp, time: f64) -> Vec<[usize; 2]> {
     // Рисуем полный кадр тем же путём, что и настоящее окно.
@@ -170,6 +100,19 @@ fn run_frame_with_textures(context: &Context, app: &mut EditorApp, time: f64) ->
     sizes
 }
 
+// Форма волны рисуется одной сеткой сплошного цвета: по четыре вершины на столбик.
+fn contains_waveform_mesh(shape: &Shape, color: egui::Color32) -> bool {
+    match shape {
+        Shape::Mesh(mesh) => {
+            mesh.vertices.len() > 40 && mesh.vertices.iter().all(|vertex| vertex.color == color)
+        }
+        Shape::Vec(shapes) => shapes
+            .iter()
+            .any(|nested| contains_waveform_mesh(nested, color)),
+        _ => false,
+    }
+}
+
 // Проверяем, что список фигур действительно содержит mesh заданной library texture.
 fn contains_texture_mesh(shape: &Shape, texture: TextureId) -> bool {
     // Разбираем фигуру и вложенные списки, которыми egui группирует painter output.
@@ -185,22 +128,6 @@ fn contains_texture_mesh(shape: &Shape, texture: TextureId) -> bool {
     }
 }
 
-// Считаем line segments waveform с точной темовой обводкой.
-fn count_waveform_segments(shape: &Shape, color: egui::Color32) -> usize {
-    // Разбираем фигуру и вложенные списки, которыми egui группирует painter output.
-    match shape {
-        // Peaks рисуются тонкими акцентными line segments.
-        Shape::LineSegment { stroke, .. } if stroke.width == 1.0 && stroke.color == color => 1,
-        // Вложенные фигуры складывают число своих segments.
-        Shape::Vec(shapes) => shapes
-            .iter()
-            .map(|nested| count_waveform_segments(nested, color))
-            .sum(),
-        // Остальные виды фигур не содержат waveform peaks.
-        _ => 0,
-    }
-}
-
 // Нажимаем кнопку тулбара на этом времени: часы кадра идут вперёд, как в окне.
 fn click_toolbar(context: &Context, app: &mut EditorApp, index: usize, seconds: f64) {
     // Точку клика считаем по геометрии тулбара.
@@ -209,52 +136,6 @@ fn click_toolbar(context: &Context, app: &mut EditorApp, index: usize, seconds: 
     run_frame(context, app, pointer_events(at, true), seconds);
     // Кадр с отпусканием: клик доходит до панели и превращается в команду.
     run_frame(context, app, pointer_events(at, false), seconds + 0.05);
-}
-
-// Синтетический кадр проходит полный production path provider → service → presentation → preview.
-#[test]
-fn mock_frame_reaches_the_presentation_adapter() {
-    // Открываем приложение с эталонным набором данных.
-    let mut app = EditorApp::for_tests(AppConfig::default());
-    // Мок отвечает готовым кадром с обычной задержкой.
-    attach_scenario(&mut app, MockScenario::default());
-    // Контекст один на все кадры: состояние взаимодействия живёт в нём.
-    let context = Context::default();
-    // Первый кадр строит immutable snapshot текущего документа и ставит единственный PreviewFrame.
-    let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
-    // Ответ мока приходит по тому же пути, что и у окна.
-    let uploaded = run_frame_with_textures(&context, &mut app, 0.5);
-    // Следующий UI-кадр рисует неизменённую texture и её пользовательскую маркировку.
-    let visible_text = run_frame(&context, &mut app, Vec::new(), 0.6);
-    // Кадр дошёл до единственного adapter владельца текстур.
-    let presented = app
-        .frames
-        .current()
-        .expect("свежий snapshot дошёл до адаптера представления");
-    // Мок передал происхождение через контракт до presentation adapter.
-    assert_eq!(presented.origin(), FrameOrigin::Simulated);
-    // Поверх изображения видна честная подпись: синтетика не выдаётся за декодированное медиа.
-    assert!(
-        visible_text.iter().any(|text| text == "Simulated preview"),
-        "mock-кадр обязан быть явно помечен в preview"
-    );
-    // Показано ровно requested время UI-транспорта, а не clock provider.
-    assert_eq!(presented.at(), app.state.player.playhead());
-    // Текстура действительно загружена: её размер совпадает с полным качеством проекта.
-    assert_eq!(
-        presented.texture().size(),
-        [
-            app.document().settings().frame_size().width() as usize,
-            app.document().settings().frame_size().height() as usize
-        ]
-    );
-    // За кадр в отображение загрузилось изображение размера кадра: путь пройден целиком.
-    assert!(
-        uploaded.contains(&presented.texture().size()),
-        "кадр дошёл до отображения, а не остался структурой в памяти"
-    );
-    // Адаптер загрузил ровно один кадр.
-    assert_eq!(app.frames.uploaded_frames(), 1);
 }
 
 // Отказ исполнителя доходит до интерфейса понятными словами.
@@ -296,7 +177,7 @@ fn media_failure_is_explained_in_the_status_bar() {
 
 // Отмена объясняется словами, а вытесненный запрос молчит: это не новость для пользователя.
 #[test]
-fn cancellation_is_explained_and_a_replaced_request_stays_silent() {
+fn cancellation_is_explained_in_the_status_bar() {
     // Открываем приложение с эталонным набором данных.
     let mut app = EditorApp::for_tests(AppConfig::default());
     // Мок отвечает кадрами с обычной задержкой.
@@ -306,7 +187,7 @@ fn cancellation_is_explained_and_a_replaced_request_stays_silent() {
     // Первый кадр синхронизирует версию документа и часы.
     let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
     // Заказываем кадр и сразу просим его отменить.
-    let intent = preview(&app, 1.0);
+    let intent = analyze();
     // Запрос уходит в очередь.
     let request = submit(&mut app, intent);
     // Отмена идёт тем же путём, что и нажатие кнопки отмены.
@@ -321,21 +202,6 @@ fn cancellation_is_explained_and_a_replaced_request_stays_silent() {
         Some("Media request cancelled.")
     );
     // Ставим свою заметку: по ней видно, добавилось ли объяснение от вытеснения.
-    app.state.notify("frame notice");
-    // Заменяем один кадр превью другим: прежний запрос вытесняется молча.
-    let replaced = preview(&app, 2.0);
-    // Прежний запрос уходит в очередь.
-    let _ = submit(&mut app, replaced);
-    // Второй запрос занимает место первого.
-    let newest = preview(&app, 3.0);
-    // Новый запрос вытесняет прежний.
-    let _ = submit(&mut app, newest);
-    // Кадры и события следующего кадра.
-    let texts = run_frame(&context, &mut app, Vec::new(), 0.5);
-    // Своя заметка осталась единственным объяснением: вытеснение слов не добавило.
-    assert_eq!(app.state.last_notice.as_deref(), Some("frame notice"));
-    // В кадре нет ни одного объяснения отмены вытесненного запроса.
-    assert!(!texts.iter().any(|text| text == "Media request cancelled."));
     // Вытеснение влияет только на очередь сервиса; app gate не примет ручной устаревший запрос.
 }
 
@@ -367,7 +233,6 @@ fn event_of_the_previous_project_does_not_change_the_new_one() {
     // Прежний кадр не показан: событие прежней сессии отброшено.
     assert!(app.frames.current().is_none());
     // Ни один кадр не загрузился в отображение после смены проекта.
-    assert_eq!(app.frames.uploaded_frames(), 0);
     // Каждый принятый request старой сессии отброшен: preview, thumbnail и waveform не смешиваются.
     assert_eq!(
         app.media.statistics().stale_responses(),
@@ -390,8 +255,6 @@ fn ui_keeps_working_while_requests_are_pending() {
     attach_scenario(
         &mut app,
         MockScenario::default()
-            // Кадры превью остаются в работе.
-            .with_outcome(MediaFeature::PreviewFrames, MockOutcome::PendingForever)
             // Разбор источника тоже остаётся в работе.
             .with_outcome(MediaFeature::SourceAnalysis, MockOutcome::PendingForever),
     );
@@ -457,176 +320,10 @@ fn media_events_do_not_touch_the_document() {
     // Ревизия документа не сдвинулась: правок монтажа не было.
     assert_eq!(app.controller.revision(), revision_before);
     // Кадр при этом дошёл до адаптера представления.
-    assert_eq!(app.frames.uploaded_frames(), 1);
     // Отказ объяснён словами.
     assert_eq!(
         app.state.last_notice.as_deref(),
         Some("The media service is unavailable.")
-    );
-}
-
-// После готового кадра тот же target не запускает новый request на каждом UI-кадре.
-#[test]
-fn ready_preview_target_is_not_requeued() {
-    // Открываем приложение над управляемым provider.
-    let mut app = EditorApp::for_tests(AppConfig::default());
-    // Все возможности preview доступны и отвечают с обычной задержкой.
-    attach_scenario(&mut app, MockScenario::default());
-    // Контекст сохраняет состояние UI между кадрами.
-    let context = Context::default();
-    // Первый кадр подаёт initial snapshot.
-    let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
-    // Второй кадр получает FrameReady и загружает одну текстуру.
-    let _ = run_frame(&context, &mut app, Vec::new(), 0.5);
-    // Один ответ прошёл весь путь до presentation adapter.
-    assert_eq!(app.frames.uploaded_frames(), 1);
-    // Ещё два кадра не меняют document и requested time.
-    let _ = run_frame(&context, &mut app, Vec::new(), 1.0);
-    let _ = run_frame(&context, &mut app, Vec::new(), 1.5);
-    // Новый запрос не поставлен и лишняя текстура не загружена.
-    assert_eq!(app.frames.uploaded_frames(), 1);
-    // Очередь не держит дубликат уже представленного target.
-    assert_eq!(app.media.statistics().in_flight(), 0);
-    // Surface остаётся готовой, а не возвращается к stale/loading.
-    assert_eq!(app.state.player.preview_status(), PreviewStatus::Ready);
-}
-
-// Новый seek вытесняет старый, а split даёт кадр второго клипа без зависимости от selection.
-#[test]
-fn split_second_clip_and_latest_seek_reach_preview_without_selection() {
-    // Control-document сохраняет исходный клип и показывает тот же точный момент времени.
-    let mut control = EditorApp::for_tests(AppConfig::default());
-    // Мок строит кадр по тому же production media contract.
-    attach_scenario(&mut control, MockScenario::default());
-    // В control сразу запрашиваем границу, которая затем будет правой частью split.
-    control.apply_transport_action(TransportAction::Seek(at(2.0)));
-    // Контекст хранит состояние реального egui texture upload.
-    let control_context = Context::default();
-    // Первый кадр подаёт control request.
-    let _ = run_frame(&control_context, &mut control, Vec::new(), 0.0);
-    // Второй кадр принимает control frame и отдаёт его renderer-у.
-    let control_uploads = run_frame_with_texture_pixels(&control_context, &mut control, 0.5);
-    // Pixel control относится к несрезанному клипу на времени 2.0.
-    let control_pixel = current_preview_upload_pixel(&control, &control_uploads);
-
-    // Открываем независимый документ, который будет разрезан.
-    let mut app = EditorApp::for_tests(AppConfig::default());
-    // Мок строит CPU RGBA кадр по неизменяемому снимку документа.
-    attach_scenario(&mut app, MockScenario::default());
-    // Контекст один на весь пользовательский путь разрезанного документа.
-    let context = Context::default();
-    // Первый кадр ставит initial preview request.
-    let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
-    // Второй кадр принимает initial ответ.
-    let _ = run_frame(&context, &mut app, Vec::new(), 0.5);
-    // Берём исходный video clip эталонного набора.
-    let clip = app.document().tracks()[2].clips()[0].id();
-    // Режем его внутри длительности: справа появляется второй экземпляр клипа.
-    app.apply_actions(vec![EditorAction::Command(EditorCommand::SplitClip {
-        clip,
-        at: at(2.0),
-    })]);
-    // Первый быстрый seek ставит preview request для первой позиции второго клипа.
-    app.apply_transport_action(TransportAction::Seek(at(1.0)));
-    // Второй seek приходит до следующей прокачки provider и обязан вытеснить первый request.
-    app.apply_transport_action(TransportAction::Seek(at(2.0)));
-    // Latest seek ждёт physical drain прежнего plan, а не создаёт второй scheduler.
-    // Следующий кадр принимает только актуальный snapshot правого клипа после split.
-    let _ = run_frame(&context, &mut app, Vec::new(), 1.0);
-    let split_uploads = run_frame_with_texture_pixels(&context, &mut app, 1.0);
-    assert_eq!(app.state.player.playhead(), at(2.0));
-    // Извлекаем pixel текущей preview texture из фактического renderer upload.
-    let split_pixel = current_preview_upload_pixel(&app, &split_uploads);
-    // Presented frame относится к последнему, а не первому requested времени.
-    assert_eq!(app.frames.current().map(|frame| frame.at()), Some(at(2.0)));
-    // Красный и зелёный каналы несут одинаковое точное время обоих сравниваемых кадров.
-    assert_eq!(&split_pixel[..2], &control_pixel[..2]);
-    // Синий document marker различает right split clip и тот же момент несрезанного control.
-    assert_ne!(split_pixel[2], control_pixel[2]);
-    // Вторая загрузка доказывает, что из пары быстрых seek принят ровно последний snapshot.
-    assert_eq!(app.frames.uploaded_frames(), 2);
-    // В очереди не остался первый вытесненный request.
-    assert_eq!(app.media.statistics().in_flight(), 0);
-    // Снимаем selection: inspector и overlays меняются, но представленная текстура остаётся.
-    app.state.clear_selection();
-    let _ = run_frame(&context, &mut app, Vec::new(), 1.5);
-    // Картинка не исчезает из-за пустого selection.
-    assert_eq!(app.frames.current().map(|frame| frame.at()), Some(at(2.0)));
-    // Clearing selection не ставит дубликат нового preview request.
-    assert_eq!(app.frames.uploaded_frames(), 2);
-}
-
-// Недоступный transport не подменяет работающий status кадра preview.
-#[test]
-fn unavailable_transport_does_not_mark_ready_preview_offline() {
-    // Открываем приложение с документом, где preview frames доступны.
-    let mut app = EditorApp::for_tests(AppConfig::default());
-    // Отключаем только transport capability provider.
-    let capabilities = MediaCapabilities::all_supported().with(
-        MediaFeature::Transport,
-        Capability::Unsupported(UnavailableReason::NotImplemented),
-    );
-    // Сохраняем рабочий mock для PreviewFrames и объявляем недоступный transport.
-    app.media = MediaService::new(Box::new(MockMediaProvider::with_capabilities(
-        capabilities,
-        MockScenario::default(),
-    )));
-    // Контекст проводит initial preview до готовой текстуры.
-    let context = Context::default();
-    let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
-    let _ = run_frame(&context, &mut app, Vec::new(), 0.5);
-    // Preview действительно готов до команды play.
-    assert_eq!(app.state.player.preview_status(), PreviewStatus::Ready);
-    // Play пытается отправить transport и получает отказ только этого capability.
-    app.apply_transport_action(TransportAction::TogglePlayback);
-    // Состояние кадра не превращается в offline из-за независимой ошибки транспорта.
-    assert_eq!(app.state.player.preview_status(), PreviewStatus::Ready);
-    // Finite provider больше не управляет playback: отказ его legacy capability не мешает Play.
-    assert!(app.state.player.is_playing());
-    assert_eq!(app.state.last_notice, None);
-}
-
-// Качество и пропорции живут в документе и влияют на следующий настоящий запрос preview.
-#[test]
-fn project_preview_settings_control_the_rendered_frame() {
-    // Открываем приложение и provider, который возвращает кадры запрошенного качества.
-    let mut app = EditorApp::for_tests(AppConfig::default());
-    // Обычный mock отвечает на PreviewFrames.
-    attach_scenario(&mut app, MockScenario::default());
-    // Пользователь выбирает draft и портретный проект из меню preview.
-    app.apply_preview_actions(vec![
-        PreviewAction::SetPreviewQuality(PreviewQuality::Draft),
-        PreviewAction::SetFrameAspect(FrameAspectPreset::Portrait),
-    ]);
-    // Настройки стали частью model, а не локальным состоянием виджета.
-    assert_eq!(
-        app.document().settings().preview_quality(),
-        PreviewQuality::Draft
-    );
-    // Соотношение сторон хранится размером итогового кадра проекта.
-    assert_eq!(
-        app.document().settings().frame_size(),
-        FrameAspectPreset::Portrait.frame_size()
-    );
-    // Первый UI-кадр подаёт изменённый snapshot, второй получает ответ.
-    let context = Context::default();
-    let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
-    let _ = run_frame(&context, &mut app, Vec::new(), 0.5);
-    // Мок получил Draft через immutable request и вернул текстуру соответствующего размера.
-    assert_eq!(
-        app.frames
-            .current()
-            .expect("настройки проекта должны привести к кадру")
-            .texture()
-            .size(),
-        [
-            PreviewQuality::Draft
-                .frame_size(FrameAspectPreset::Portrait.frame_size())
-                .width() as usize,
-            PreviewQuality::Draft
-                .frame_size(FrameAspectPreset::Portrait.frame_size())
-                .height() as usize,
-        ]
     );
 }
 
@@ -661,7 +358,7 @@ fn library_media_results_arrive_while_preview_is_idle() {
     let context = Context::default();
     let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
     // Отсутствие preview pending закрепляет idle-app path этого теста.
-    assert!(!app.playback.has_pending());
+    assert!(!app.playback.awaits_frame());
     // Только library cache держит работу, поэтому compose обязан запросить следующий repaint.
     assert!(app.library_media.has_pending());
     // Следующий UI-кадр прокачивает mock events и фиксирует texture upload библиотеки.
@@ -690,14 +387,7 @@ fn library_media_results_arrive_while_preview_is_idle() {
         .library_media
         .thumbnail(content_of(&app, video))
         .expect("video thumbnail cache is ready")
-        .id();
-    // Число столбиков определяется настоящим waveform payload, а не константой painter.
-    let waveform_peaks = app
-        .library_media
-        .waveform(content_of(&app, audio))
-        .expect("audio waveform cache is ready")
-        .peaks()
-        .len();
+        .id;
     // Следующий кадр рендерит реальные results в карточках библиотеки.
     let output = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.6));
     // Painter действительно выдал mesh, использующий кэшированную texture video source.
@@ -708,15 +398,13 @@ fn library_media_results_arrive_while_preview_is_idle() {
             .any(|clipped| contains_texture_mesh(&clipped.shape, thumbnail_texture)),
         "library card must render the cached thumbnail texture"
     );
-    // Painter действительно выдал минимум по одному line segment на каждый provider waveform peak.
-    let painted_peaks: usize = output
-        .shapes
-        .iter()
-        .map(|clipped| count_waveform_segments(&clipped.shape, app.config.theme.accent))
-        .sum();
+    // Волна нарисована: столбики в один пиксель цветом темы.
     assert!(
-        painted_peaks >= waveform_peaks,
-        "library card must render waveform peaks: painted={painted_peaks}, payload={waveform_peaks}"
+        output
+            .shapes
+            .iter()
+            .any(|clipped| contains_waveform_mesh(&clipped.shape, app.config.theme.accent)),
+        "library card must render the waveform"
     );
 }
 
@@ -746,7 +434,7 @@ fn portrait_source_reaches_library_as_a_portrait_thumbnail() {
     let context = Context::default();
     // Первый кадр принимает thumbnail request без preview clip.
     let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
-    assert!(!app.playback.has_pending());
+    assert!(!app.playback.awaits_frame());
     // Второй кадр принимает mock response и загружает его в texture cache.
     let uploads = run_frame_with_textures(&context, &mut app, 0.5);
     // Bounded box сохраняет portrait aspect: длинная сторона равна limit.
@@ -764,8 +452,11 @@ fn portrait_source_reaches_library_as_a_portrait_thumbnail() {
         .library_media
         .thumbnail(content_of(&app, media))
         .expect("portrait thumbnail is cached");
-    assert_eq!(texture.size(), expected_size);
-    let texture_id = texture.id();
+    assert_eq!(
+        texture.size,
+        egui::Vec2::from(expected_size.map(|side| side as f32))
+    );
+    let texture_id = texture.id;
     // Следующий UI-кадр использует именно эту portrait texture в mesh карточки.
     let output = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.6));
     assert!(

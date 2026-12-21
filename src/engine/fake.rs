@@ -1,0 +1,154 @@
+//! Проигрыватель для проверок интерфейса: время двигает тест, картинка — один цвет.
+use super::playback::{DeviceFrame, DeviceStatus, PlaybackDevice, empty_timeline};
+use crate::media::{FrameImage, FramePicture};
+use media_engine::{
+    playback::PlaybackPhase,
+    render::LayerIssue,
+    time::MediaTime,
+    timeline::{PixelSize, Timeline},
+};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+/// Что проигрыватель получил и чем тест управляет.
+pub(crate) struct FakeState {
+    pub(crate) timeline: Arc<Timeline>,
+    pub(crate) output: PixelSize,
+    pub(crate) phase: PlaybackPhase,
+    pub(crate) position: MediaTime,
+    pub(crate) rate: f64,
+    pub(crate) muted: bool,
+    /// Счётчики команд: по ним видно лишнюю работу.
+    pub(crate) opened: usize,
+    pub(crate) updated: usize,
+    pub(crate) seeks: usize,
+    /// `false` — кадры не приходят, как при медленном диске.
+    pub(crate) delivers_frames: bool,
+    pub(crate) issues: Vec<LayerIssue>,
+    pub(crate) device_error: Option<String>,
+    now: f64,
+    dirty: bool,
+}
+
+/// Копия указывает на тот же проигрыватель: одна у приложения, другая у теста.
+#[derive(Clone)]
+pub(crate) struct FakePlayback(Arc<Mutex<FakeState>>);
+
+impl FakePlayback {
+    pub(crate) fn new() -> Self {
+        let timeline = empty_timeline();
+        Self(Arc::new(Mutex::new(FakeState {
+            output: timeline.canvas,
+            timeline: Arc::new(timeline),
+            phase: PlaybackPhase::Paused,
+            position: MediaTime::ZERO,
+            rate: 1.0,
+            muted: false,
+            opened: 0,
+            updated: 0,
+            seeks: 0,
+            delivers_frames: true,
+            issues: Vec::new(),
+            device_error: None,
+            now: 0.0,
+            dirty: true,
+        })))
+    }
+
+    pub(crate) fn state(&self) -> MutexGuard<'_, FakeState> {
+        self.0.lock().unwrap()
+    }
+
+    /// Двигает часы к моменту `now` в секундах.
+    pub(crate) fn advance_to(&self, now: f64) {
+        let mut state = self.state();
+        let elapsed = (now - state.now).max(0.0);
+        state.now = now;
+        if state.phase != PlaybackPhase::Playing || elapsed == 0.0 {
+            return;
+        }
+        let at = state.position.as_secs_f64() + elapsed * state.rate;
+        let end = state.timeline.duration;
+        state.position = MediaTime::from_secs_f64(at).clamp(MediaTime::ZERO, end);
+        if state.rate > 0.0 && state.position >= end {
+            state.phase = PlaybackPhase::Ended;
+        } else if state.rate < 0.0 && state.position <= MediaTime::ZERO {
+            state.phase = PlaybackPhase::Paused;
+        }
+        state.dirty = true;
+    }
+}
+
+impl PlaybackDevice for FakePlayback {
+    fn open(&mut self, timeline: Arc<Timeline>, output: PixelSize) {
+        let mut state = self.state();
+        state.timeline = timeline;
+        state.output = output;
+        state.phase = PlaybackPhase::Paused;
+        state.position = MediaTime::ZERO;
+        state.opened += 1;
+        state.dirty = true;
+    }
+
+    fn update(&mut self, timeline: Arc<Timeline>, output: PixelSize) {
+        let mut state = self.state();
+        state.position = state.position.min(timeline.duration);
+        state.timeline = timeline;
+        state.output = output;
+        state.updated += 1;
+        state.dirty = true;
+    }
+
+    fn play(&mut self, rate: f64) {
+        let mut state = self.state();
+        if rate > 0.0 && state.position >= state.timeline.duration {
+            return;
+        }
+        state.rate = rate;
+        state.phase = PlaybackPhase::Playing;
+    }
+
+    fn pause(&mut self) {
+        self.state().phase = PlaybackPhase::Paused;
+    }
+
+    fn seek(&mut self, at: MediaTime) {
+        let mut state = self.state();
+        state.position = at.clamp(MediaTime::ZERO, state.timeline.duration);
+        state.seeks += 1;
+        state.dirty = true;
+        if state.phase == PlaybackPhase::Ended {
+            state.phase = PlaybackPhase::Paused;
+        }
+    }
+
+    fn set_muted(&mut self, muted: bool) {
+        self.state().muted = muted;
+    }
+
+    fn poll_position(&mut self) -> MediaTime {
+        self.state().position
+    }
+
+    fn poll(&mut self) -> DeviceStatus {
+        let mut state = self.state();
+        let deliver = state.dirty && state.delivers_frames;
+        if deliver {
+            state.dirty = false;
+        }
+        DeviceStatus {
+            position: state.position,
+            phase: state.phase,
+            frame: deliver.then(|| DeviceFrame {
+                picture: FramePicture::Pixels(
+                    FrameImage::new(2, 2, vec![90; 16]).expect("размер совпадает"),
+                ),
+                at: state.position,
+                issues: state.issues.clone(),
+                software_decoded: Vec::new(),
+            }),
+            levels: [0.0; 2],
+            sound_issues: Vec::new(),
+            device_error: state.device_error.clone(),
+        }
+    }
+}

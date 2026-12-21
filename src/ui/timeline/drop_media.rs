@@ -24,7 +24,7 @@ use crate::library::DraggedMedia;
 // Импортируем команду монтажа и действие интерфейса.
 use crate::editor::{EditorAction, EditorCommand};
 // Импортируем типы документа: описание клипа, скорость, проект и вид дорожки.
-use crate::model::project::{ClipOpError, ClipSpec, Placement, Project, Speed};
+use crate::model::project::{ClipOpError, ClipSpec, MediaPlace, Placement, Project, Speed};
 // Импортируем точное время и полуоткрытые интервалы.
 use crate::model::time::{Time, TimeRange};
 // Импортируем форматирование времени: подпись предпросмотра та же, что у линейки.
@@ -128,21 +128,17 @@ pub(super) fn show(
         // Клип встаёт на существующую дорожку.
         DropTarget::Existing { track, .. } => {
             // Вставка идёт командой: она же проверит место ещё раз перед записью.
-            actions.push(EditorAction::Command(EditorCommand::InsertClip {
-                // Дорожка, на которую встаёт клип.
-                track,
-                // Описание клипа.
+            actions.push(EditorAction::Command(EditorCommand::InsertMedia {
                 spec,
+                place: MediaPlace::Track(track),
             }));
         }
         // Клип встаёт на новую дорожку: дорожка и клип — одна правка.
         DropTarget::NewTrack { below, .. } => {
             // Вставка на новую дорожку идёт той же командой монтажа.
-            actions.push(EditorAction::Command(EditorCommand::InsertClipOnNewTrack {
-                // Описание клипа.
+            actions.push(EditorAction::Command(EditorCommand::InsertMedia {
                 spec,
-                // Место новой дорожки в списке отображения.
-                below,
+                place: MediaPlace::NewTrack { below },
             }));
         }
         // Перенос отклонён: панель уже показала причину, а документ не меняется.

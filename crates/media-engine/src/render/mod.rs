@@ -179,6 +179,11 @@ impl FrameRenderer {
         }
     }
 
+    /// Закрывает все файлы. Следующий кадр откроет нужные заново.
+    pub fn close_sources(&mut self) {
+        self.readers.clear();
+    }
+
     /// Складывает слои на прозрачный холст.
     fn compose<'timeline>(
         &mut self,

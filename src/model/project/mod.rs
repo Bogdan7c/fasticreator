@@ -44,6 +44,7 @@ mod creative;
 // Подмодуль работы с источниками: кто их использует и как они уходят из проекта.
 pub(crate) mod sources;
 // Подмодуль проверки места под правку: влезет ли клип сюда и кто ему мешает.
+mod media_insert;
 mod placement;
 // Подмодуль связанных клипов: последствия правки одного экземпляра для его пары.
 mod link;
@@ -56,6 +57,7 @@ pub mod restore;
 mod tests;
 
 // Отдаём наружу план правки и его шаги: их читают интерфейс и жест таймлайна.
+pub use media_insert::{InsertedClip, MediaPlace};
 pub use placement::{EditPlan, EditStep, PlacedClip, Placement, PlannedClip, ShiftPlan};
 // Буфер clipboard остаётся модельным значением: UI хранит его, но не видит внутренности клипов.
 pub use clipboard::ClipClipboard;

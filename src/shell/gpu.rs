@@ -3,6 +3,7 @@
 //! Видео сюда приходит обычной текстурой egui, поэтому отдельного видеопрохода нет.
 //! Кадр двухфазный: сначала записываем команды, затем отправляем. Незавершённый кадр
 //! можно отбросить, и рендер останется в рабочем состоянии.
+use crate::gpu_textures::GpuTextures;
 use anyhow::{Context, Result};
 use std::{
     sync::{Arc, Mutex},
@@ -70,7 +71,8 @@ pub(super) struct Renderer {
     surface_config: wgpu::SurfaceConfiguration,
     device: wgpu::Device,
     queue: wgpu::Queue,
-    egui: egui_wgpu::Renderer,
+    /// Рендер интерфейса общий с приложением: оно регистрирует в нём кадры видео.
+    textures: Arc<GpuTextures>,
     /// Сюда драйвер пишет из своего потока, поэтому нужен общий замок.
     device_lost: Arc<Mutex<Option<GpuDeviceLost>>>,
 }
@@ -116,14 +118,15 @@ impl Renderer {
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("fasticut device"),
-                required_features: wgpu::Features::empty(),
+                // Без них кадры декодера пришлось бы гонять через процессор.
+                required_features: media_engine::gpu::required_features(),
                 required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
                 memory_hints: wgpu::MemoryHints::MemoryUsage,
                 trace: wgpu::Trace::Off,
                 experimental_features: wgpu::ExperimentalFeatures::disabled(),
             })
             .await
-            .context("Не удалось открыть видеокарту")?;
+            .context("Видеокарта не подходит: нужен Vulkan с передачей кадров через DMA-BUF")?;
         let device_lost = Arc::new(Mutex::new(None));
         let lost_state = device_lost.clone();
         device.set_device_lost_callback(move |reason, message| match lost_state.lock() {
@@ -161,14 +164,24 @@ impl Renderer {
                 ..Default::default()
             },
         );
+        let textures = Arc::new(GpuTextures::new(device.clone(), egui));
         Ok(Self {
             surface,
             surface_config,
             device,
             queue,
-            egui,
+            textures,
             device_lost,
         })
+    }
+
+    /// Видеокарта для движка: та же, что рисует окно, поэтому кадры не копируются.
+    pub(super) fn engine_context(&self) -> media_engine::gpu::GpuContext {
+        media_engine::gpu::GpuContext::new(self.device.clone(), self.queue.clone())
+    }
+
+    pub(super) fn textures(&self) -> Arc<GpuTextures> {
+        self.textures.clone()
     }
 
     /// Наибольшая сторона текстуры: egui по ней ограничивает атлас шрифтов.
@@ -209,11 +222,23 @@ impl Renderer {
 
     /// Освобождает текстуры, которые egui больше не использует.
     fn free_textures(&mut self, mut delta: egui::TexturesDelta) {
+        let mut egui = self.textures.renderer();
         for id in &delta.free {
-            self.egui.free_texture(id);
+            egui.free_texture(id);
         }
+        drop(egui);
         // Обе части уже применены; egui в отладочной сборке требует явной очистки.
         delta.clear();
+    }
+
+    /// Шрифты и значки интерфейса; кадры видео этим путём не ходят.
+    fn upload_textures(&self, delta: &egui::TexturesDelta) {
+        let mut egui = self.textures.renderer();
+        for (id, deltas) in &delta.set {
+            for delta in deltas {
+                egui.update_texture(&self.device, &self.queue, *id, delta);
+            }
+        }
     }
 
     /// Записывает команды кадра. Изменения текстур применяются даже при отказе:
@@ -223,11 +248,7 @@ impl Renderer {
         window: &'frame Window,
         frame: UiFrame,
     ) -> EncodeOutcome<'frame> {
-        for (id, deltas) in &frame.textures_delta.set {
-            for delta in deltas {
-                self.egui.update_texture(&self.device, &self.queue, *id, delta);
-            }
-        }
+        self.upload_textures(&frame.textures_delta);
         if frame.size_in_pixels.contains(&0) {
             self.free_textures(frame.textures_delta);
             return EncodeOutcome::Dropped(FrameDropReason::ZeroSizedTarget);
@@ -296,7 +317,8 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("ui frame encoder"),
             });
-        let mut command_buffers = self.egui.update_buffers(
+        let mut egui = self.textures.renderer();
+        let mut command_buffers = egui.update_buffers(
             &self.device,
             &self.queue,
             &mut encoder,
@@ -323,8 +345,7 @@ impl Renderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        self.egui
-            .render(&mut pass.forget_lifetime(), &frame.paint_jobs, &screen);
+        egui.render(&mut pass.forget_lifetime(), &frame.paint_jobs, &screen);
         command_buffers.push(encoder.finish());
         command_buffers
     }
@@ -345,6 +366,7 @@ impl EncodedFrame<'_> {
         if let Some(delta) = pending.textures_delta.take() {
             pending.renderer.free_textures(delta);
         }
+        pending.renderer.textures.release_retired();
         let polled = pending.renderer.device.poll(wgpu::PollType::Poll);
         window.pre_present_notify();
         pending.renderer.queue.present(surface_texture);

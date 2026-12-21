@@ -1,140 +1,153 @@
-//! Адаптер представления кадров: единственный владелец ресурсов отображения.
+//! Показ готовых картинок: превращает ответ движка в текстуру интерфейса.
 //!
-//! Доменные кадры медиасервиса не знают про egui: перевод пикселей в текстуру живёт здесь.
-//! Поэтому ни контракт, ни модель, ни состояние интерфейса не держат `egui::TextureId`.
+//! Контракт медиасервиса, модель и состояние не знают про `egui`: перевод живёт здесь.
+use crate::{
+    engine::playback::DeviceFrame,
+    gpu_textures::{GpuTextures, NativeTexture},
+    media::FramePicture,
+    model::time::Time,
+};
+use media_engine::render::LayerIssue;
+use std::sync::Arc;
 
-// Импортируем типы egui, которыми владеет адаптер.
-use egui::{ColorImage, Context, TextureHandle, TextureOptions};
-
-// Импортируем версию документа, пиксели и честное происхождение кадра медиасервиса.
-use crate::media::{DocumentStamp, FrameImage, FrameOrigin};
-// Импортируем точное время: кадр помнит, какое время он изображает.
-use crate::model::time::Time;
-
-// Показанный кадр: время, версия документа, происхождение и ресурс отображения.
-pub struct PresentedFrame {
-    // Время, которое изображает кадр.
-    at: Time,
-    // Версия документа, на которой кадр получен: превью покажет по ней неактуальность.
-    document: DocumentStamp,
-    // Источник пикселей: UI обязан маркировать синтетику, не угадывая provider.
-    origin: FrameOrigin,
-    // Текстура egui: ресурс отображения, которым владеет только этот адаптер.
-    texture: TextureHandle,
+/// Картинка, готовая к рисованию в панели.
+pub(crate) enum Picture {
+    /// Кадр остаётся в видеопамяти, панель рисует его напрямую.
+    Native(NativeTexture),
+    /// Пиксели управляемого исполнителя из проверок.
+    #[cfg(test)]
+    Uploaded(egui::TextureHandle),
 }
 
-// Реализация чтения показанного кадра.
-impl PresentedFrame {
-    // Отдаём время, которое изображает кадр.
-    #[allow(dead_code)] // шаг 13: превью сравнит это время с плейхедом
-    pub const fn at(&self) -> Time {
-        // Возвращаем время кадра.
-        self.at
-    }
-
-    // Отдаём версию документа, на которой кадр получен.
-    #[allow(dead_code)] // шаг 13: по ней превью отметит неактуальный кадр
-    pub const fn document(&self) -> DocumentStamp {
-        // Возвращаем версию документа кадра.
-        self.document
-    }
-
-    // Отдаём происхождение представленного кадра: эта метка не зависит от статуса запроса.
-    pub const fn origin(&self) -> FrameOrigin {
-        // Возвращаем категорию provider без доступа к RGBA-буферу.
-        self.origin
-    }
-
-    // Отдаём текстуру кадра: ею рисуется превью.
-    #[allow(dead_code)] // шаг 13: панель превью нарисует эту текстуру
-    pub const fn texture(&self) -> &TextureHandle {
-        // Возвращаем ресурс отображения без копирования.
-        &self.texture
+impl Picture {
+    pub(crate) fn texture(&self) -> egui::load::SizedTexture {
+        match self {
+            Self::Native(texture) => texture.sized(),
+            #[cfg(test)]
+            Self::Uploaded(texture) => egui::load::SizedTexture::from_handle(texture),
+        }
     }
 }
 
-// Адаптер представления: превращает доменные кадры в текстуры egui и владеет ими.
-pub struct FramePresentation {
-    // Текущий кадр: при замене прежний освобождается вместе со своей текстурой.
-    current: Option<PresentedFrame>,
-    // Сколько кадров адаптер загрузил: по числу видно, что путь кадра действительно пройден.
-    uploaded: u64,
+/// Создаёт текстуры интерфейса из ответов движка.
+#[derive(Clone, Default)]
+pub(crate) struct PictureLoader {
+    /// Нет только в проверках без видеокарты.
+    textures: Option<Arc<GpuTextures>>,
 }
 
-// Реализация пустого адаптера: пустой кадр — это отсутствие кадра, а не чёрное изображение.
-impl Default for FramePresentation {
-    fn default() -> Self {
-        // Собираем адаптер без показанного кадра.
-        Self::new()
-    }
-}
-
-// Реализация показа и освобождения кадров.
-impl FramePresentation {
-    // Собираем пустой адаптер: кадра ещё нет.
-    pub const fn new() -> Self {
-        // Текущего кадра нет, загруженных кадров пока ноль.
+impl PictureLoader {
+    pub(crate) fn new(textures: Arc<GpuTextures>) -> Self {
         Self {
-            // Показанного кадра нет.
-            current: None,
-            // Загруженных кадров пока ноль.
-            uploaded: 0,
+            textures: Some(textures),
         }
     }
 
-    /// Synthetic borrowed upload: lease остаётся у streaming owner до return.
-    /// Это загрузка RGBA simulation, не conversion реального YUV и не GPU proof.
-    pub fn present_borrowed(
-        &mut self,
-        context: &Context,
-        at: Time,
-        document: DocumentStamp,
-        frame: &FrameImage,
-    ) {
-        // Происхождение копируется как маленькое Copy-значение до передачи пикселей egui.
-        let origin = frame.origin();
-        // Переводим доменные пиксели в изображение egui.
-        // Число пикселей уже проверено при сборке кадра, поэтому проверка egui не сработает.
-        let image = ColorImage::from_rgba_unmultiplied(
-            // Размер изображения: ширина и высота в пикселях.
-            [frame.width() as usize, frame.height() as usize],
-            // Пиксели в порядке RGBA8.
-            frame.pixels(),
-        );
-        // Загружаем изображение как текстуру: прежний кадр освободится при замене текущего.
-        let texture = context.load_texture("preview-frame", image, TextureOptions::LINEAR);
-        // Новый кадр становится текущим вместе со своей актуальностью.
-        self.current = Some(PresentedFrame {
-            // Время, которое изображает кадр.
-            at,
-            // Версия документа, на которой кадр получен.
-            document,
-            // Честное происхождение пикселей для поверхностной маркировки.
-            origin,
-            // Ресурс отображения кадра.
-            texture,
-        });
-        // Считаем загруженный кадр.
-        self.uploaded += 1;
+    /// `None` означает кадр видеокарты без самой видеокарты: показать его негде.
+    pub(crate) fn load(
+        &self,
+        #[cfg_attr(
+            not(test),
+            expect(unused_variables, reason = "нужен пикселям проверок")
+        )]
+        context: &egui::Context,
+        picture: &FramePicture,
+    ) -> Option<Picture> {
+        match picture {
+            FramePicture::Gpu(texture) => self
+                .textures
+                .as_ref()
+                .map(|textures| Picture::Native(textures.register(texture))),
+            #[cfg(test)]
+            FramePicture::Pixels(image) => {
+                let pixels = egui::ColorImage::from_rgba_unmultiplied(
+                    [image.width() as usize, image.height() as usize],
+                    image.pixels(),
+                );
+                Some(Picture::Uploaded(context.load_texture(
+                    "test-picture",
+                    pixels,
+                    egui::TextureOptions::LINEAR,
+                )))
+            }
+        }
+    }
+}
+
+/// Кадр, который сейчас виден в превью.
+pub(crate) struct PresentedFrame {
+    at: Time,
+    picture: Picture,
+    issues: Vec<LayerIssue>,
+    software_decoded: bool,
+}
+
+impl PresentedFrame {
+    /// Момент монтажа, который изображает кадр.
+    pub(crate) const fn at(&self) -> Time {
+        self.at
     }
 
-    // Отдаём текущий кадр: его нарисует превью (шаг 13).
-    #[allow(dead_code)] // шаг 13: панель превью возьмёт текущий кадр отсюда
-    pub const fn current(&self) -> Option<&PresentedFrame> {
-        // Возвращаем показанный кадр или его отсутствие.
+    pub(crate) fn texture(&self) -> egui::load::SizedTexture {
+        self.picture.texture()
+    }
+
+    /// Слои, которые не удалось нарисовать.
+    pub(crate) fn issues(&self) -> &[LayerIssue] {
+        &self.issues
+    }
+
+    /// Часть кадра декодировал процессор: видеокарта не знает этот формат.
+    pub(crate) const fn software_decoded(&self) -> bool {
+        self.software_decoded
+    }
+}
+
+/// Владелец кадра превью.
+#[derive(Default)]
+pub(crate) struct FramePresentation {
+    loader: PictureLoader,
+    current: Option<PresentedFrame>,
+    /// Сколько кадров показано: по числу видно, что путь кадра действительно пройден.
+    #[cfg(test)]
+    shown: u64,
+}
+
+impl FramePresentation {
+    pub(crate) fn new(loader: PictureLoader) -> Self {
+        Self {
+            loader,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn present(&mut self, context: &egui::Context, frame: DeviceFrame) {
+        let Some(picture) = self.loader.load(context, &frame.picture) else {
+            return;
+        };
+        self.current = Some(PresentedFrame {
+            at: crate::engine::to_project_time(frame.at),
+            picture,
+            issues: frame.issues,
+            software_decoded: !frame.software_decoded.is_empty(),
+        });
+        #[cfg(test)]
+        {
+            self.shown += 1;
+        }
+    }
+
+    pub(crate) const fn current(&self) -> Option<&PresentedFrame> {
         self.current.as_ref()
     }
 
-    // Забываем показанный кадр: смена проекта не должна оставлять чужое изображение.
-    pub fn clear(&mut self) {
-        // Прежний кадр освобождается вместе со своей текстурой.
+    /// Смена проекта не должна оставлять чужое изображение.
+    pub(crate) fn clear(&mut self) {
         self.current = None;
     }
 
-    // Отдаём число загруженных кадров.
-    #[allow(dead_code)] // шаг 20: по счётчику видно, сколько кадров прошло через адаптер
-    pub const fn uploaded_frames(&self) -> u64 {
-        // Возвращаем счётчик загруженных кадров.
-        self.uploaded
+    #[cfg(test)]
+    pub(crate) const fn shown_frames(&self) -> u64 {
+        self.shown
     }
 }

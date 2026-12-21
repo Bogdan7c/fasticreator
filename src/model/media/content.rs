@@ -14,6 +14,7 @@ impl MediaRevision {
     pub const INITIAL: Self = Self(0);
 
     /// Номер ревизии для диагностики и имён ресурсов.
+    #[cfg(test)]
     pub const fn value(self) -> u64 {
         self.0
     }
@@ -38,6 +39,7 @@ impl MediaContentKey {
     }
 
     /// Ревизия содержимого, к которому относится результат.
+    #[cfg(test)]
     pub const fn revision(self) -> MediaRevision {
         self.revision
     }

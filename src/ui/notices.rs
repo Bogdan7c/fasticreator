@@ -3,6 +3,7 @@
 //! так модель не знает про надписи, а интерфейс не разбирает строки причин.
 
 // Импортируем путь и время: подсказка сохранения называет файл и время записи.
+use media_engine::error::{EngineError, StreamKind};
 use std::path::Path;
 // Импортируем системное время: подсказка считает, сколько прошло с успешной записи.
 use std::time::SystemTime;
@@ -216,8 +217,6 @@ pub const CARD_STATE_FAILED: &str = "Failed";
 // Материал готов к монтажу.
 pub const CARD_STATE_READY: &str = "Ready";
 
-// Миниатюра создана mock provider: её нельзя принять за decoded изображение файла.
-pub const LIBRARY_SIMULATED_THUMBNAIL: &str = "Simulated thumbnail";
 // Media service закончил thumbnail request отказом.
 pub const LIBRARY_THUMBNAIL_UNAVAILABLE: &str = "Media preview unavailable";
 // Thumbnail request ещё не вернул terminal result.
@@ -323,6 +322,31 @@ pub fn redo_notice(outcome: &HistoryOutcome) -> &'static str {
     }
 }
 
+/// Что пошло не так при показе или звуке. Подробности FFmpeg остаются в журнале.
+pub fn engine_error_text(error: &EngineError) -> String {
+    let name = |path: &std::path::Path| {
+        path.file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy()
+            .into_owned()
+    };
+    match error {
+        EngineError::SourceMissing(path) => format!("File not found: {}", name(path)),
+        EngineError::Open { path, .. } => format!("Cannot open {}", name(path)),
+        EngineError::NoStream { path, kind } => match kind {
+            StreamKind::Video => format!("No picture in {}", name(path)),
+            StreamKind::Audio => format!("No sound in {}", name(path)),
+        },
+        EngineError::Decode { path, .. } => format!("Cannot decode {}", name(path)),
+        EngineError::AudioDevice(_) => "No sound output: check the audio device.".to_owned(),
+        EngineError::Gpu(_) => "The graphics card could not draw this frame.".to_owned(),
+        EngineError::Filter { .. } => "An effect could not be applied.".to_owned(),
+        EngineError::Encode(_) | EngineError::Output { .. } => "Export failed.".to_owned(),
+        EngineError::InvalidRequest(_) => "This project cannot be played.".to_owned(),
+        EngineError::Cancelled => "Cancelled.".to_owned(),
+    }
+}
+
 // Переводим событие медиасервиса в короткий текст для служебной полосы.
 // Готовые данные подтверждать словами не нужно: объясняются неудачи и отмена.
 pub fn media_event_text(event: &MediaEvent) -> Option<&'static str> {
@@ -336,9 +360,7 @@ pub fn media_event_text(event: &MediaEvent) -> Option<&'static str> {
             CancelReason::RequestedByUser => Some("Media request cancelled."),
             // Вытеснение, уход за пределы видимой части и смена проекта — не новость
             // для пользователя: он не просил эту отмену и заметил бы только лишний шум.
-            CancelReason::Superseded | CancelReason::OutOfView | CancelReason::SessionReplaced => {
-                None
-            }
+            CancelReason::OutOfView | CancelReason::SessionReplaced => None,
         },
         // Готовые данные, прогресс и завершение задачи молчат: их покажет рабочая панель.
         _ => None,

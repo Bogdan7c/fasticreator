@@ -16,14 +16,12 @@
 
 // Импортируем геометрию, живописца и отклик карточки.
 use egui::{
-    Align2, Color32, CornerRadius, FontId, Pos2, Rect, Response, Sense, Stroke, StrokeKind,
-    TextureHandle, Ui, Vec2,
+    Align2, Color32, CornerRadius, FontId, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
+    Vec2, load::SizedTexture,
 };
 
 // Импортируем конфиг темы и размеров: цвета и отступы берутся из него.
 use crate::config::AppConfig;
-// Импортируем честное происхождение кадра.
-use crate::media::FrameOrigin;
 // Импортируем peaks формы волны.
 use crate::media::payload::Waveform;
 // Импортируем карточку и её состояние.
@@ -88,9 +86,7 @@ pub(super) struct CardRow<'a> {
     // Факты карточки: имя, вид, длительность и состояние.
     pub entry: CardEntry<'a>,
     // Texture готовой миниатюры, если provider завершил video request.
-    pub thumbnail: Option<&'a TextureHandle>,
-    // Происхождение texture: synthetic результат получает видимую маркировку.
-    pub thumbnail_origin: Option<FrameOrigin>,
+    pub thumbnail: Option<SizedTexture>,
     // Есть ли подтверждённый document source, для которого вообще существует visual request.
     pub has_media_source: bool,
     // Peaks готовой формы волны, если provider завершил audio request.
@@ -635,21 +631,11 @@ fn draw_media_visual(
             Some(texture) => {
                 // Вписываем кадр без искажения: вертикальный source получает letterbox, не stretch.
                 painter.image(
-                    texture.id(),
-                    fitted_texture_rect(rect, texture.size_vec2()),
+                    texture.id,
+                    fitted_texture_rect(rect, texture.size),
                     Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                     Color32::WHITE,
                 );
-                // Mock origin всегда виден: synthetic pixels не выдаются за decoded thumbnail.
-                if row.thumbnail_origin == Some(FrameOrigin::Simulated) {
-                    painter.text(
-                        rect.left_top() + Vec2::new(3.0, 3.0),
-                        Align2::LEFT_TOP,
-                        notices::LIBRARY_SIMULATED_THUMBNAIL,
-                        FontId::proportional(8.0),
-                        config.theme.accent,
-                    );
-                }
             }
             // Provider дал terminal failure: карточка называет отсутствие результата словами.
             None if row.media_unavailable => paint_media_notice(
@@ -738,30 +724,14 @@ fn draw_waveform(
     color: Color32,
 ) {
     // Пустой payload не пытаемся превратить в декоративную волну.
-    let peaks = waveform.peaks();
     // Без точек provider не дал наблюдаемого waveform result.
-    if peaks.is_empty() {
+    if waveform.peaks().is_empty() {
         paint_media_notice(painter, rect, notices::LIBRARY_WAVEFORM_EMPTY, color);
         return;
     }
-    // Центр карточки — нулевая амплитуда нормированного payload.
-    let middle = rect.center().y;
-    // Каждая точка получает равную долю ширины: peaks уже равномерны по contract.
-    let step = rect.width() / peaks.len() as f32;
-    // Рисуем отрезок min..max для каждой точки без промежуточных аллокаций.
-    for (index, peak) in peaks.iter().enumerate() {
-        // Центр столбика в своей доле карточки.
-        let x = rect.left() + (index as f32 + 0.5) * step;
-        // Нормированная отрицательная амплитуда ограничивается видимой областью.
-        let top = middle - peak.max().clamp(-1.0, 1.0) * rect.height() * 0.45;
-        // Нормированная положительная амплитуда ограничивается видимой областью.
-        let bottom = middle - peak.min().clamp(-1.0, 1.0) * rect.height() * 0.45;
-        // Один line segment сохраняет форму provider без synthetic interpolation.
-        painter.line_segment(
-            [Pos2::new(x, top), Pos2::new(x, bottom)],
-            Stroke::new(1.0, color),
-        );
-    }
+    // Волну рисует общий для карточек и клипов таймлайна код.
+    let span = crate::ui::waveform::SourceSpan::whole(waveform);
+    crate::ui::waveform::paint(painter, rect, waveform, span, 1.0, color);
 }
 
 // Проверяем pure geometry: portrait thumbnail не искажается в landscape карточке.

@@ -1,7 +1,7 @@
 //! Редакторский overlay поверх preview: project↔viewport mapping, hit-test и pointer-жесты.
 //!
 //! Этот модуль рисует только egui-слой после уже представленной preview texture. Он не передаёт
-//! фигуры в `PreviewPipeline`, поэтому сетка, handles и synthetic-probe никогда не попадают в export.
+//! фигуры в `PreviewPipeline`, поэтому рамка и ручки никогда не попадают в экспорт.
 
 // Импортируем геометрию, painter и lifecycle pointer-жеста из egui.
 use egui::{
@@ -31,8 +31,8 @@ use super::transform_commands::commands_for_transform_drag;
 const HANDLE_SIZE: f32 = 12.0;
 // Экранное расстояние rotation-handle над верхней гранью объекта.
 const ROTATION_HANDLE_OFFSET: f32 = 28.0;
-// Экранный размер цветной synthetic-пробы в центре объекта.
-const PROBE_MARK_SIZE: f32 = 18.0;
+/// Кружок в центре объекта: за него удобно целиться при перетаскивании.
+const CENTER_MARK_RADIUS: f32 = 6.0;
 
 // Общая геометрическая связь трёх пространств: project → viewport и обратно.
 //
@@ -217,7 +217,7 @@ pub(super) fn show(
     // Актуальный style вычисляет домен в playhead: overlay не заводит вторую интерполяцию.
     let evaluated_style = target.clip.evaluated_style_at(state.player.playhead());
     let geometry = ObjectGeometry::from_style(&evaluated_style, viewport.frame_size());
-    // Сначала рисуем synthetic-probe и контур, затем handles: handles остаются самыми читаемыми.
+    // Сначала рисуем контур, затем handles: handles остаются самыми читаемыми.
     draw_overlay(
         &painter,
         frame_area,
@@ -394,41 +394,13 @@ fn draw_overlay(
     config: &AppConfig,
 ) {
     let outer = project_polygon(viewport, geometry.outer_corners());
-    // Полупрозрачная cyan-фигура — проверяемая synthetic-проба, а не декоративная рамка.
-    painter.add(Shape::convex_polygon(
+    // Только контур и центр: сама картинка под рамкой должна оставаться видна.
+    painter.add(Shape::closed_line(
         outer.clone(),
-        Color32::from_rgba_premultiplied(20, 220, 255, 36),
         Stroke::new(1.5, config.theme.accent),
     ));
-    // Диагонали дают контрастную текстуру и сразу показывают move, scale и rotation.
-    painter.line_segment([outer[0], outer[2]], Stroke::new(1.0, Color32::WHITE));
-    painter.line_segment(
-        [outer[1], outer[3]],
-        Stroke::new(1.0, Color32::from_rgb(255, 172, 48)),
-    );
-    // Центральный crosshair двигается по точному center объекта, а не по центру viewport.
     let center = viewport.project_to_viewport(geometry.center);
-    painter.line_segment(
-        [
-            center - Vec2::new(PROBE_MARK_SIZE, 0.0),
-            center + Vec2::new(PROBE_MARK_SIZE, 0.0),
-        ],
-        Stroke::new(2.0, Color32::WHITE),
-    );
-    painter.line_segment(
-        [
-            center - Vec2::new(0.0, PROBE_MARK_SIZE),
-            center + Vec2::new(0.0, PROBE_MARK_SIZE),
-        ],
-        Stroke::new(2.0, Color32::WHITE),
-    );
-    painter.text(
-        center + Vec2::new(0.0, PROBE_MARK_SIZE + 5.0),
-        Align2::CENTER_TOP,
-        "Transform probe",
-        FontId::proportional(10.0),
-        Color32::WHITE,
-    );
+    painter.circle_stroke(center, CENTER_MARK_RADIUS, Stroke::new(1.5, Color32::WHITE));
     match mode {
         CanvasMode::Transform => {
             draw_transform_handles(painter, interaction_rect, &outer, center, config)

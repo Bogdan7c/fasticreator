@@ -17,7 +17,6 @@ pub(super) fn wait_for_close(
         );
         if viewport_commands(&output).contains(&ViewportCommand::Close) {
             assert_eq!(app.close, CloseState::Complete);
-            assert_eq!(app.playback.retiring_count(), 0);
             assert!(app.frames.current().is_none());
             return output;
         }
@@ -72,7 +71,7 @@ fn start_playing(context: &Context, app: &mut EditorApp) {
         .current()
         .expect("playback frame is retained")
         .texture()
-        .id();
+        .id;
     assert!(context.tessellate(output.shapes, output.pixels_per_point).iter().any(|primitive|
         matches!(&primitive.primitive, egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == texture)));
 }
@@ -85,19 +84,17 @@ fn cancel_close_and_cancel_save_picker_keep_document_and_playback_alive() {
         start_playing(&context, &mut app);
         edit_document(&mut app, 1.0);
         let document = app.document().clone();
-        let control = app.playback.simulation().clone();
         let output = run_frame_output(&context, &mut app, close_request_input(0.2));
         assert!(viewport_commands(&output).contains(&ViewportCommand::CancelClose));
         let output = answer_button(&context, &mut app, choice, 0.3);
         assert!(!viewport_commands(&output).contains(&ViewportCommand::Close));
         assert_eq!(app.close, CloseState::Open);
         assert_eq!(app.document(), &document);
-        assert_eq!(app.playback.retiring_count(), 0);
-        let frames = control.frames();
+        let position = app.state.player.playhead();
         frame(&context, &mut app, 0.8);
         assert!(app.state.player.is_playing());
         assert!(
-            control.frames() > frames,
+            app.state.player.playhead() > position,
             "rejected close did not stop the stream"
         );
         assert_eq!(
@@ -157,7 +154,6 @@ fn failed_close_save_returns_the_question_and_retry_writes_before_shutdown() {
     }
     assert!(viewport_commands(&output).contains(&ViewportCommand::Close));
     assert_eq!(load_document(&path).unwrap().document, *app.document());
-    assert_eq!(app.playback.retiring_count(), 0);
     assert!(app.frames.current().is_none());
 }
 
@@ -249,25 +245,22 @@ fn close_save_waits_for_the_latest_document_not_the_first_written_snapshot() {
 }
 
 #[test]
-fn discard_drains_late_frames_once_and_close_is_not_reissued() {
+fn discard_stops_playback_and_close_is_not_reissued() {
     let mut app = app_with_files(None, None, Box::new(AtomicProjectWriter::new()));
     let context = Context::default();
     start_playing(&context, &mut app);
     edit_document(&mut app, 1.0);
-    let control = app.playback.simulation().clone();
-    control.queue_late_frame_on_release();
+    let playback = app.fake_playback().clone();
     run_frame_output(&context, &mut app, close_request_input(0.2));
     app.apply_unsaved_answer(UnsavedAnswer::Discard);
     wait_for_close(&context, &mut app, 0.3);
-    assert!(control.late_frame_count() > 0);
-    assert_eq!(control.return_count(), control.frames());
-    let returns = control.return_count();
-    let commands = control.commands();
+    // Проигрыватель уничтожен вместе с потоками: вторая ссылка только у этой проверки и приложения.
+    let seeks = playback.state().seeks;
+    app.apply_transport_action(TransportAction::GoToStart);
+    assert_eq!(playback.state().seeks, seeks);
     let document = app.document().clone();
     let output = frame(&context, &mut app, 2.0);
     assert!(!viewport_commands(&output).contains(&ViewportCommand::Close));
-    assert_eq!(control.return_count(), returns);
-    assert_eq!(control.commands(), commands);
     assert_eq!(app.document(), &document);
 }
 
@@ -281,21 +274,4 @@ fn empty_project_close_has_no_playback_resource_to_wait_for() {
     let output = run_frame_output(&context, &mut app, close_request_input(0.0));
     assert!(viewport_commands(&output).contains(&ViewportCommand::Close));
     assert_eq!(app.close, CloseState::Complete);
-}
-
-#[test]
-fn failed_playback_still_returns_owners_before_confirmed_close() {
-    let mut app = app_with_files(None, None, Box::new(AtomicProjectWriter::new()));
-    let context = Context::default();
-    start_playing(&context, &mut app);
-    let control = app.playback.simulation().clone();
-    control.set_scenario(crate::playback::simulated::Scenario::Failed);
-    frame(&context, &mut app, 0.2);
-    let output = run_frame_output(&context, &mut app, close_request_input(0.3));
-    if !viewport_commands(&output).contains(&ViewportCommand::Close) {
-        wait_for_close(&context, &mut app, 0.4);
-    }
-    assert_eq!(app.close, CloseState::Complete);
-    assert_eq!(control.return_count(), control.frames());
-    assert_eq!(app.playback.retiring_count(), 0);
 }

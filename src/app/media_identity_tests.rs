@@ -51,7 +51,7 @@ fn adding_a_source_after_undo_does_not_reuse_another_files_thumbnail() {
                 index as f64 * 2.0 + frame as f64 * 0.1,
             );
         }
-        let texture = app.library_media.thumbnail(content).unwrap().id();
+        let texture = app.library_media.thumbnail(content).unwrap().id;
         if let Some((_, old_texture)) = previous {
             assert_ne!(texture, old_texture);
         }
@@ -108,7 +108,7 @@ fn relink_after_undo_requests_and_presents_the_new_file_thumbnail() {
         let _ = run_frame(&context, &mut app, Vec::new(), index as f64 * 0.1);
     }
     let old_content = content_of(&app, media);
-    let old_texture = app.library_media.thumbnail(old_content).unwrap().id();
+    let old_texture = app.library_media.thumbnail(old_content).unwrap().id;
     assert!(app.library_media.thumbnail(old_content).is_some());
     // Undo возвращает прежний снимок, а новая ветка не переиспользует адрес файла B.
     app.apply_actions(vec![EditorAction::Undo]);
@@ -126,7 +126,7 @@ fn relink_after_undo_requests_and_presents_the_new_file_thumbnail() {
         let _ = run_frame(&context, &mut app, Vec::new(), 2.0 + index as f64 * 0.1);
     }
     assert_ne!(
-        app.library_media.thumbnail(new_content).unwrap().id(),
+        app.library_media.thumbnail(new_content).unwrap().id,
         old_texture
     );
     // Redo восстанавливает адрес той же привязки, не выдавая ей новый номер.

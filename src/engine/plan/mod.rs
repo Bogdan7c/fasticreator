@@ -4,7 +4,6 @@
 //! scale, crop, все ключи и единственный evaluator Hold/Linear. Наружу доступны
 //! только shared references, команд редактирования и interval-cache здесь нет.
 
-pub mod active;
 mod equivalence;
 mod source;
 
@@ -13,9 +12,11 @@ pub use track::PlaybackTrack;
 pub mod track;
 
 use crate::model::creative::Transition;
-use crate::model::project::{Project, TrackKind};
+use crate::model::ids::MediaId;
+use crate::model::project::{ClipContent, Project, TrackKind};
 use crate::model::settings::ProjectSettings;
 use crate::model::time::Time;
+use std::collections::HashSet;
 
 /// Owned runtime-план. Порядок дорожек внутри каждой ветви сохраняет порядок
 /// документа; original layer order остаётся доступен даже после разделения ветвей.
@@ -87,6 +88,16 @@ impl PlaybackPlan {
     /// Звуковые экземпляры, независимые от visual transport.
     pub fn audio(&self) -> &PlaybackBranch {
         &self.audio
+    }
+    /// Виден ли в момент `at` хоть один из материалов `media`.
+    pub fn shows_any_of(&self, media: &HashSet<MediaId>, at: Time) -> bool {
+        self.visual
+            .tracks
+            .iter()
+            .filter(|track| track.contributes_to_output())
+            .flat_map(PlaybackTrack::clips)
+            .filter(|clip| clip.timeline().contains(at))
+            .any(|clip| matches!(clip.content(), ClipContent::Media(id) if media.contains(id)))
     }
     /// Переходы с устойчивыми IDs, параметрами и исходным порядком.
     pub fn transitions(&self) -> &[Transition] {

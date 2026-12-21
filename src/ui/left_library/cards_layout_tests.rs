@@ -20,7 +20,6 @@ fn rendered_grid_height_matches_the_virtualized_row_height() {
         let row = CardRow {
             entry,
             thumbnail: None,
-            thumbnail_origin: None,
             has_media_source: true,
             waveform: None,
             media_unavailable: false,

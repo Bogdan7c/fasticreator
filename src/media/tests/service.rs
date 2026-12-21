@@ -81,82 +81,17 @@ fn queue_limit_refuses_requests_beyond_its_capacity() {
     assert_eq!(media_service.statistics().in_flight(), IN_FLIGHT_CAPACITY);
 }
 
-// Новый кадр превью вытесняет прежний: ответ на прежний запрос не применяется.
-#[test]
-fn the_newest_preview_request_replaces_the_previous_one() {
-    // Собираем службу с обычным сценарием: кадры приходят готовыми.
-    let mut media_service = service(MockScenario::default());
-    // Называем актуальную версию документа.
-    media_service.set_document(DocumentStamp::of(1));
-    // Первый seek: кадр на первую секунду.
-    let first = media_service
-        .submit(preview(1.0), clock(0.0))
-        .expect("первый запрос кадра помещается в очередь");
-    // Второй seek приходит следом: он описывает то, что нужно показать сейчас.
-    let second = media_service
-        .submit(preview(2.0), clock(0.1))
-        .expect("второй запрос кадра помещается в очередь");
-    // Идентификаторы запросов разные: отменять прежний можно по нему.
-    assert_ne!(first, second);
-    // Забираем события после того, как оба ответа были бы готовы.
-    let events = pump(&mut media_service, 1.0);
-    // Собираем времена кадров, которые дошли до интерфейса.
-    let frames: Vec<Time> = events
-        // Разбираем события по видам.
-        .iter()
-        // Нас интересуют только готовые кадры.
-        .filter_map(|event| match event {
-            // Кадр помнит своё время внутри проекта.
-            MediaEvent::FrameReady { at, .. } => Some(*at),
-            // Остальные события к времени кадра отношения не имеют.
-            _ => None,
-        })
-        // Собираем времена в список.
-        .collect();
-    // До интерфейса дошёл только кадр последнего запроса.
-    assert_eq!(frames, vec![at(2.0)]);
-    // Ответ на вытесненный запрос отброшен, а не показан как свежий.
-    assert!(media_service.statistics().discarded_responses() >= 1);
-    // Очередь пуста: оба запроса закрыты.
-    assert_eq!(media_service.statistics().in_flight(), 0);
-}
-
-// Поздний кадр прежней версии документа не применяется: изображение уже другое.
-#[test]
-fn frame_of_an_older_document_revision_is_not_applied() {
-    // Собираем службу с обычным сценарием.
-    let mut media_service = service(MockScenario::default());
-    // Называем версию документа на момент запроса.
-    media_service.set_document(DocumentStamp::of(7));
-    // Заказываем кадр превью.
-    let _ = media_service
-        .submit(preview(1.0), clock(0.0))
-        .expect("запрос кадра помещается в очередь");
-    // Документ изменился прежде, чем кадр был готов.
-    media_service.set_document(DocumentStamp::of(8));
-    // Забираем события: кадр к этому моменту уже готов у исполнителя.
-    let events = pump(&mut media_service, 1.0);
-    // До интерфейса не дошло ничего: кадр описывает прежний монтаж.
-    assert!(events.is_empty(), "устаревший кадр не показывается");
-    // Служба назвала причину: версия документа устарела.
-    assert_eq!(media_service.statistics().stale_responses(), 1);
-    // Запрос снят с очереди: ждать его больше нечего.
-    assert_eq!(media_service.statistics().in_flight(), 0);
-}
-
 // Разбор источника не зависит от монтажа: смена документа его не отменяет.
 #[test]
-fn analysis_of_a_source_survives_a_document_change() {
+fn analysis_reports_the_source() {
     // Собираем службу с обычным сценарием.
     let mut media_service = service(MockScenario::default());
     // Называем версию документа на момент запроса.
-    media_service.set_document(DocumentStamp::of(7));
     // Заказываем разбор источника.
     let _ = media_service
         .submit(analyze(), clock(0.0))
         .expect("запрос разбора помещается в очередь");
     // Документ изменился: монтаж поменялся, а материал источника — нет.
-    media_service.set_document(DocumentStamp::of(8));
     // Забираем события.
     let events = pump(&mut media_service, 1.0);
     // Отчёт об источнике дошёл до интерфейса.
@@ -175,7 +110,7 @@ fn response_of_the_previous_session_never_reaches_the_new_project() {
     let mut media_service = service(MockScenario::default());
     // Заказываем кадр превью у прежнего проекта.
     let _ = media_service
-        .submit(preview(1.0), clock(0.0))
+        .submit(thumbnail(2, 1.0), clock(0.0))
         .expect("запрос кадра помещается в очередь");
     // Проект заменён целиком: очередь начинается с нового поколения.
     media_service.begin_session(clock(0.05));
@@ -199,7 +134,7 @@ fn cancellation_is_confirmed_by_the_provider_not_by_the_button() {
     let mut media_service = service(MockScenario::default());
     // Заказываем кадр превью.
     let request = media_service
-        .submit(preview(1.0), clock(0.0))
+        .submit(thumbnail(2, 1.0), clock(0.0))
         .expect("запрос кадра помещается в очередь");
     // Просим отменить запрос.
     media_service
@@ -313,7 +248,7 @@ fn a_request_without_an_answer_waits_until_it_is_cancelled() {
     // Исполнитель объявляет, что кадры превью отвечать не будет.
     let scenario = MockScenario::default().with_outcome(
         // Раздел, который отвечать не будет.
-        MediaFeature::PreviewFrames,
+        MediaFeature::Thumbnails,
         // Запрос остаётся в работе до отмены.
         MockOutcome::PendingForever,
     );
@@ -321,7 +256,7 @@ fn a_request_without_an_answer_waits_until_it_is_cancelled() {
     let mut media_service = service(scenario);
     // Заказываем кадр превью.
     let request = media_service
-        .submit(preview(1.0), clock(0.0))
+        .submit(thumbnail(2, 1.0), clock(0.0))
         .expect("запрос кадра помещается в очередь");
     // Проходит много времени, но ответа нет.
     assert!(pump(&mut media_service, 100.0).is_empty());

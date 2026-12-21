@@ -646,6 +646,11 @@ impl SaveFlow {
             // Пользователь отказался от выбора файла.
             return;
         };
+        self.open_file(path, events);
+    }
+
+    /// Читает проект по известному пути: из диалога или из командной строки.
+    pub fn open_file(&mut self, path: std::path::PathBuf, events: &mut Vec<SaveEvent>) {
         // Читаем и проверяем файл целиком: документ меняется только при полном успехе.
         match load_document(&path) {
             // Файл прочитан: приложение заменит документ целиком.

@@ -33,6 +33,8 @@ fasticut-ui = { path = "crates/fasticut-ui" }
 media-engine = { path = "crates/media-engine" }
 
 [dev-dependencies]
+# Проверки с настоящей видеокартой и настоящими файлами.
+media-engine = { path = "crates/media-engine", features = ["test-support"] }
 # Версия совпадает с pinned egui; golden raster + AccessKit/RawInput interaction.
 egui_kittest = { version = "=0.36.2", features = ["wgpu", "snapshot"] }
 

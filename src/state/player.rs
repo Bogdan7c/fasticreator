@@ -5,14 +5,40 @@
 // Импортируем тип времени документа.
 use crate::model::time::Time;
 
+/// Состояние часов проигрывателя.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClockState {
+    Paused,
+    /// Воспроизведение запрошено, первый кадр или звук ещё готовится.
+    Buffering,
+    Playing,
+    /// Доиграли до конца.
+    Ended,
+}
+
+/// Что проигрыватель сообщил о времени.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClockSnapshot {
+    pub position: Time,
+    pub state: ClockState,
+    /// Скорость: 1 — обычная, отрицательная — назад.
+    pub rate: f64,
+}
+
+/// Клавиши J, K, L: перемотка с ускорением.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShuttleDirection {
+    Backward,
+    Stop,
+    Forward,
+}
+
 // Состояние доставки кадра в preview: оно отдельно от запрошенного плейхеда.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 // Объявляем наблюдаемые состояния поверхности preview.
 pub enum PreviewStatus {
     /// Общий audio output временно не потребляет samples; позиция заморожена.
     Buffering,
-    /// Исполнитель явно не поддерживает запрошенный output.
-    Unsupported,
     // В проекте ещё нет кадра, который можно показать.
     NoFrame,
     // Первый кадр запрошен и ожидается.
@@ -42,6 +68,8 @@ pub enum PreviewFramePresence {
 pub enum TransportAction {
     // Переключить play/pause.
     TogglePlayback,
+    // Перемотка: повторное нажатие в ту же сторону ускоряет её.
+    Shuttle(ShuttleDirection),
     // Перейти к введённому таймкоду или к одиночному клику.
     Seek(Time),
     // Перейти к началу последовательности.
@@ -74,11 +102,15 @@ pub enum TransportAction {
 // Объявляем публичную структуру состояния плеера.
 pub struct PlayerState {
     /// Наблюдение единственного clock owner, а не самостоятельный transport.
-    playback_state: crate::playback::clock::ClockState,
+    playback_state: ClockState,
     // Playing/Buffering требуют доступной кнопки Pause; это observation clock.
     is_playing: bool,
     // Позиция плейхеда в тиках документа.
     playhead: Time,
+    // Скорость последнего запуска: превью подписывает её при перемотке.
+    rate: f64,
+    // Пиковая громкость левого и правого каналов для индикатора.
+    levels: [f32; 2],
     // Масштаб холста превью в процентах.
     pub preview_zoom: f32,
     // Включён ли мониторинг звука preview: это не громкость клипов документа.
@@ -95,11 +127,13 @@ impl Default for PlayerState {
     fn default() -> Self {
         // Собираем структуру с нейтральными значениями.
         Self {
-            playback_state: crate::playback::clock::ClockState::Paused,
+            playback_state: ClockState::Paused,
             // Воспроизведение выключено.
             is_playing: false,
             // Плейхед стоит в начале документа: стартовая позиция зависит от проекта.
             playhead: Time::ZERO,
+            rate: 1.0,
+            levels: [0.0; 2],
             // Масштаб холста 100 процентов (по размеру).
             preview_zoom: 100.0,
             // Мониторинг включён для нового сеанса, но не меняет данные клипов.
@@ -125,7 +159,7 @@ impl PlayerState {
     // Читают только тесты: UI различает состояния через `is_playing`.
     #[cfg_attr(not(test), allow(dead_code))]
     /// Последнее наблюдённое состояние часов.
-    pub fn playback_state(&self) -> crate::playback::clock::ClockState {
+    pub fn playback_state(&self) -> ClockState {
         self.playback_state
     }
     /// Состояние последнего запроса и показанного кадра preview.
@@ -143,14 +177,27 @@ impl PlayerState {
         self.playhead = at;
     }
     /// Копирует observation без команды и без изменения viewport/monitor/scrub.
-    pub fn observe_clock(&mut self, snapshot: crate::playback::clock::ClockSnapshot) {
-        self.playhead = snapshot.position.time();
+    pub fn observe_clock(&mut self, snapshot: ClockSnapshot) {
+        self.playhead = snapshot.position;
         self.playback_state = snapshot.state;
-        self.is_playing = matches!(
-            snapshot.state,
-            crate::playback::clock::ClockState::Playing
-                | crate::playback::clock::ClockState::Buffering
-        );
+        self.rate = snapshot.rate;
+        self.is_playing = matches!(snapshot.state, ClockState::Playing | ClockState::Buffering);
+    }
+    /// Скорость воспроизведения; отрицательная — назад.
+    pub fn rate(&self) -> f64 {
+        self.rate
+    }
+    /// Громкость левого и правого каналов, 0..1. На паузе — тишина: последнее измерение
+    /// могло прийти уже после остановки и застыло бы на экране.
+    pub fn levels(&self) -> [f32; 2] {
+        if self.is_playing {
+            self.levels
+        } else {
+            [0.0; 2]
+        }
+    }
+    pub fn observe_levels(&mut self, levels: [f32; 2]) {
+        self.levels = levels;
     }
     /// UI владеет только локальными настройками и фазой жеста.
     pub fn apply_view_action(&mut self, action: TransportAction) {
@@ -174,11 +221,6 @@ impl PlayerState {
             PreviewStatus::Loading
         }
     }
-    // Помечаем preview ожидающим кадр, сохраняя последний кадр видимым при seek.
-    pub fn mark_preview_pending(&mut self, presence: PreviewFramePresence) {
-        self.preview_status = self.pending_status(presence);
-    }
-
     // Помечаем отказ декодирования без скрытия последнего кадра.
     pub fn mark_preview_failed(&mut self) {
         // Ошибка остаётся видимой, пока следующий запрос не начнёт загрузку.
@@ -198,10 +240,6 @@ impl PlayerState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::playback::{
-        clock::{ClockSnapshot, ClockState},
-        time::ProjectTime,
-    };
     #[test]
     fn observation_preserves_view_intentions_and_buffering_transport() {
         let mut player = PlayerState::default();
@@ -212,8 +250,9 @@ mod tests {
             pause_playback: true,
         });
         player.observe_clock(ClockSnapshot {
-            position: ProjectTime::new(Time::from_ticks(123)),
+            position: Time::from_ticks(123),
             state: ClockState::Buffering,
+            rate: 1.0,
         });
         assert_eq!(player.playhead(), Time::from_ticks(123));
         assert!(player.is_playing());

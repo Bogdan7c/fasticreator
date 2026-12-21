@@ -40,7 +40,10 @@ mod keyframes;
 mod tests;
 
 // Реэкспорт доступности кнопок истории: её считает владелец документа.
+pub use clip_body::ClipVisuals;
 pub use toolbar::HistoryButtons;
+// Начинка клипов: полоска кадров и форма волны.
+mod clip_body;
 
 // Намерение, которое панель таймлайна отдаёт слою приложения.
 //
@@ -120,13 +123,15 @@ pub fn show(
     config: &AppConfig,
     // Документ проекта: только чтение.
     document: &Project,
-    // Доступность кнопок истории правок: её считает владелец документа.
-    history: HistoryButtons,
-    // Открыт ли жест владельца документа: панель сверяет с ним свой жест.
-    document_gesture: DocumentGesture,
-    // Настройки рабочего пространства, которые панель показывает и меняет.
-    options: TimelineOptions,
+    // Что панели сообщает приложение.
+    inputs: TimelineInputs<'_>,
 ) -> Vec<TimelineAction> {
+    let TimelineInputs {
+        history,
+        document_gesture,
+        options,
+        visuals,
+    } = inputs;
     // Действия кадра: панель собирает их, а применяет слой приложения.
     let mut actions: Vec<TimelineAction> = Vec::new();
     // Указатель на таймлайне выбирает document-зону для последующих shortcut-ов. Само
@@ -233,7 +238,7 @@ pub fn show(
     ));
     // Прокручиваемые дорожки: заголовки, клипы, линия плейхеда и действия пользователя.
     actions.extend(
-        tracks::show(ui, frame, view, state, config, document, modes)
+        tracks::show(ui, (frame, view), state, config, document, modes, visuals)
             .into_iter()
             .map(TimelineAction::from),
     );
@@ -327,6 +332,18 @@ fn edit_modes(
         // Порог прилипания в экранных точках берётся из конфига.
         snap_threshold_px: crate::config::LayoutConfig::TIMELINE_SNAP_THRESHOLD_PX,
     }
+}
+
+/// Состояние приложения, которое панель показывает, но не хранит.
+pub struct TimelineInputs<'a> {
+    /// Доступность кнопок истории правок.
+    pub history: HistoryButtons,
+    /// Открыт ли жест владельца документа: панель сверяет с ним свой жест.
+    pub document_gesture: DocumentGesture,
+    /// Настройки рабочего пространства, которые панель показывает и меняет.
+    pub options: TimelineOptions,
+    /// Кадры и волны клипов.
+    pub visuals: &'a dyn ClipVisuals,
 }
 
 // Настройки рабочего пространства, которые показывает и меняет панель таймлайна.

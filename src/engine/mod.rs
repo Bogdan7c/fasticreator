@@ -1,0 +1,12 @@
+//! Мост между документом монтажа и медиадвижком.
+//!
+//! Движок (`media-engine`) не знает про документ и интерфейс, а документ — про FFmpeg.
+//! Весь перевод одного в другое живёт здесь.
+#[cfg(test)]
+pub(crate) mod fake;
+pub(crate) mod plan;
+pub(crate) mod playback;
+pub(crate) mod provider;
+mod timeline;
+
+pub(crate) use timeline::{build_timeline, to_media_time, to_project_time};

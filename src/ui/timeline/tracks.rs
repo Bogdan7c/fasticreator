@@ -20,6 +20,7 @@ use crate::model::time::Time;
 use crate::state::UiState;
 use crate::timeline::layout::TimelineFrame;
 use crate::timeline::view::TimelineView;
+use crate::ui::timeline::clip_body::ClipVisuals;
 use crate::ui::timeline::clips::{self, ClipsContext};
 use crate::ui::timeline::drop_media;
 use crate::ui::timeline::gesture::{self, EditModes};
@@ -54,10 +55,8 @@ struct TracksInput {
 pub fn show(
     // Место отрисовки: полоса тела целиком.
     ui: &mut Ui,
-    // Области кадра: колонка заголовков, область времени, линейка и дорожки.
-    frame: TimelineFrame,
-    // Видимое окно времени.
-    view: TimelineView,
+    // Области кадра и видимое окно времени: вместе они переводят время в пиксели.
+    (frame, view): (TimelineFrame, TimelineView),
     // Состояние интерфейса: выделение, инструмент и активный жест.
     state: &mut UiState,
     // Конфиг с высотами дорожек и цветами клипов.
@@ -66,6 +65,8 @@ pub fn show(
     document: &Project,
     // Режимы монтажа кадра: прилипание, магнит и связь клипов.
     modes: EditModes,
+    // Кадры и волны клипов.
+    visuals: &dyn ClipVisuals,
 ) -> Vec<EditorAction> {
     // Действия кадра: дорожки собирают их, а применяет владелец документа.
     let mut actions: Vec<EditorAction> = Vec::new();
@@ -107,8 +108,7 @@ pub fn show(
                     view,
                     // Вертикальная раскладка дорожек.
                     rows,
-                    // Соотношение сторон кадра проекта для кадров плёнки.
-                    frame_aspect: document.settings().frame_size().aspect_ratio(),
+                    visuals,
                     // Конфиг с высотами и цветами.
                     config,
                     // Документ проекта: только чтение.

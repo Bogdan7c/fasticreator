@@ -10,15 +10,14 @@ mod transform_commands;
 
 // Импортируем базовую раскладку, геометрию, ввод и текстуру egui.
 use egui::{
-    Align, Align2, FontId, Key, Layout, Popup, Pos2, Rect, Sense, TextEdit, TextureHandle, Ui, Vec2,
+    Align, Align2, FontId, Key, Layout, Popup, Pos2, Rect, Sense, TextEdit, Ui, Vec2,
+    load::SizedTexture,
 };
 
 // Импортируем конфиг темы окна.
 use crate::config::AppConfig;
 // Импортируем документное действие: canvas возвращает транзакции через тот же маршрут, что inspector.
 use crate::editor::EditorAction;
-// Импортируем явное происхождение кадра: synthetic provider отмечается без UI-эвристики.
-use crate::media::FrameOrigin;
 // Импортируем настройки качества и настоящего соотношения сторон проекта.
 use crate::model::settings::{FrameAspectPreset, PreviewQuality, ProjectSettings};
 // Импортируем документ только для read-only проверки selection, active frame и locked track.
@@ -26,7 +25,7 @@ use crate::model::project::Project;
 // Импортируем точное время документа.
 use crate::model::time::Time;
 // Импортируем статус картинки и намерения единственного транспорта.
-use crate::state::player::{PreviewStatus, TransportAction};
+use crate::state::player::{PlayerState, PreviewStatus, TransportAction};
 // Импортируем формат и строгий разбор non-drop timecode.
 use crate::state::{UiState, format_timecode, parse_timecode};
 // Импортируем кнопку в общем chrome окна.
@@ -35,6 +34,7 @@ use crate::widgets::chrome::icon_button;
 use crate::widgets::control::Selection;
 // Импортируем рисованные иконки транспорта.
 use crate::widgets::icons::IconKind;
+use crate::widgets::level_meter::level_meter;
 // Импортируем общее оформление и строки всплывающих меню.
 use crate::widgets::menu::{menu_frame, menu_header, menu_marked_row, menu_separator};
 
@@ -46,13 +46,13 @@ const MIN_FRAME_AREA_HEIGHT: f32 = 80.0;
 const TIMECODE_DRAFT_KEY: &str = "preview_timecode_draft";
 
 // Текстура, её фактическое время и происхождение: это представленная картинка, не желаемая позиция.
-pub struct PreviewSurface<'a> {
+pub struct PreviewSurface {
     // Текстура RGBA, которую адаптер представления загрузил из FrameImage.
-    pub texture: Option<&'a TextureHandle>,
+    pub texture: Option<SizedTexture>,
     // Время кадра, нарисованного этой текстурой.
     pub shown_at: Option<Time>,
     // Явная категория provider: UI не выдаёт синтетику за декодированное медиа.
-    pub origin: Option<FrameOrigin>,
+    pub software_decoded: bool,
     // Состояние запроса, которое объясняет отсутствие или устаревание кадра.
     pub status: PreviewStatus,
 }
@@ -106,7 +106,7 @@ pub fn show(
     // Длина последовательности для подписи транспорта.
     duration: Time,
     // Текущая текстура, её настоящее время и состояние доставки.
-    surface: PreviewSurface<'_>,
+    surface: PreviewSurface,
 ) -> Vec<PreviewAction> {
     // Собираем все намерения за один UI-кадр.
     let mut actions = Vec::new();
@@ -217,7 +217,7 @@ pub fn show(
         let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
         // Рисуем кадр ровно в рамке fit/zoom.
         ui.painter().with_clip_rect(frame_area_rect).image(
-            texture.id(),
+            texture.id,
             frame_rect,
             uv,
             config.theme.text_primary,
@@ -259,12 +259,11 @@ pub fn show(
             transport.spacing_mut().item_spacing.x = 6.0;
             // Отступаем от левого края.
             transport.add_space(10.0);
-            // Таймкод показывает единственный авторитетный requested playhead.
-            transport.colored_label(
-                config.theme.accent,
-                format_timecode(state.player.playhead(), settings.frame_rate()),
-            );
-            // Поле позволяет перейти к точному кадру частоты проекта.
+            // Ускоренный или обратный ход подписываем: обычная скорость очевидна и так.
+            if let Some(label) = shuttle_label(&state.player) {
+                transport.colored_label(config.theme.accent, label);
+            }
+            // Поле показывает текущее время и позволяет перейти к точному кадру частоты проекта.
             if let Some(action) = timecode_input(transport, state, settings.frame_rate(), config) {
                 // Разбор успешен: приложение применит seek через общий транспорт.
                 actions.push(PreviewAction::Transport(action));
@@ -295,6 +294,8 @@ pub fn show(
                     TransportAction::ToggleAudioMonitoring,
                 ));
             }
+            // Громкость того, что звучит прямо сейчас.
+            level_meter(transport, state.player.levels(), config);
             // Переход к началу последовательности.
             if icon_button(
                 transport,
@@ -440,15 +441,9 @@ pub fn show(
     actions
 }
 
-// Возвращаем постоянную метку симулятора: настоящий provider не получает ложной маркировки.
-fn simulation_label(origin: Option<FrameOrigin>) -> Option<&'static str> {
-    // Только управляемый mock обязан честно подписывать свой результат.
-    match origin {
-        // Мок не декодировал контейнер, поэтому это видно прямо на поверхности.
-        Some(FrameOrigin::Simulated) => Some("Simulated preview"),
-        // Настоящий декодированный кадр и отсутствие текстуры не получают эту подпись.
-        Some(FrameOrigin::Decoded) | None => None,
-    }
+/// Подпись о цене формата: такой файл декодирует процессор, и он может играть рывками.
+fn decode_label(software_decoded: bool) -> Option<&'static str> {
+    software_decoded.then_some("CPU decoding: this format is not supported by the graphics card")
 }
 
 // Рисуем честную подпись состояния: stale кадр остаётся изображением, а не скрытой заглушкой.
@@ -458,7 +453,7 @@ fn draw_surface_status(
     // Прямоугольник кадра.
     frame_rect: Rect,
     // Фактическая текстура и состояние её доставки.
-    surface: PreviewSurface<'_>,
+    surface: PreviewSurface,
     // Запрошенная позиция общих часов не является actual PTS кадра.
     requested_at: Time,
     // Частота проекта для shown timecode.
@@ -468,7 +463,7 @@ fn draw_surface_status(
 ) {
     // Строим подпись только когда статус требует объяснения или кадра нет.
     // Происхождение кадра рисуется независимо от Ready/Stale/Failed: это свойство пикселей.
-    if let Some(label) = simulation_label(surface.origin) {
+    if let Some(label) = decode_label(surface.software_decoded) {
         // Метка живёт у верхнего края и не спорит с нижней подписью статуса.
         ui.painter().text(
             // Сдвиг удерживает буквы внутри видимой области кадра.
@@ -491,7 +486,6 @@ fn draw_surface_status(
             .filter(|shown| *shown != requested_at)
             .map(|shown| format!("Showing {}", format_timecode(shown, frame_rate))),
         PreviewStatus::Buffering => Some("Buffering…".to_string()),
-        PreviewStatus::Unsupported => Some("Preview unsupported".to_string()),
         // Первый запрос ожидается без какого-либо старого изображения.
         PreviewStatus::Loading => Some("Loading preview…".to_string()),
         // Линейку тянут: requested time меняется чаще кадров.
@@ -561,6 +555,7 @@ fn timecode_input(
         Vec2::new(92.0, 22.0),
         TextEdit::singleline(&mut draft)
             .hint_text("HH:MM:SS:FF")
+            .text_color(config.theme.accent)
             .id(draft_id),
     );
     // Enter подтверждает ввод независимо от того, успел ли TextEdit потерять фокус.
@@ -593,6 +588,12 @@ fn timecode_input(
 }
 
 // Тесты геометрии превью: пропорции кадра берутся из проекта, а не из константы.
+/// Подпись перемотки: «4×», «−2×»; у остановленного и обычного хода её нет.
+fn shuttle_label(player: &PlayerState) -> Option<String> {
+    let rate = player.rate();
+    (player.is_playing() && rate != 1.0).then(|| format!("{rate}×").replace('-', "−"))
+}
+
 #[cfg(test)]
 mod tests {
     // Импортируем всё из родительского модуля.
@@ -654,19 +655,6 @@ mod tests {
         assert!(frame.y >= MIN_FRAME_AREA_HEIGHT * 0.0, "{frame:?}");
         // Кадр не шире отведённой полосы.
         assert!(frame.x <= 300.0 + 0.01, "{frame:?}");
-    }
-    // Проверяем правило маркировки отдельно от painter: decoded provider не получает ложный badge.
-    #[test]
-    fn only_simulated_frames_receive_a_disclosure_label() {
-        // Управляемый mock обязан быть видимым пользователю.
-        assert_eq!(
-            simulation_label(Some(FrameOrigin::Simulated)),
-            Some("Simulated preview")
-        );
-        // Декодированный кадр не помечается имитацией.
-        assert_eq!(simulation_label(Some(FrameOrigin::Decoded)), None);
-        // Без представленного кадра подписи происхождения тоже нет.
-        assert_eq!(simulation_label(None), None);
     }
 
     // Проверяем весь headless-путь поля: фокус, замена текста, Enter и изменение playhead.

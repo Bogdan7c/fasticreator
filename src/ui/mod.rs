@@ -25,3 +25,5 @@ pub mod notices;
 pub mod export;
 // Модальная таблица реальных editor shortcuts.
 pub mod shortcuts;
+// Рисование формы волны для карточек и клипов.
+mod waveform;

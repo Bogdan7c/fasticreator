@@ -7,6 +7,7 @@ use super::EditorApp;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::time::TimeSpan;
 use crate::state::EditorInputZone;
+use crate::state::player::ShuttleDirection;
 use crate::ui::{file_menu::FileMenuChoice, notices};
 use crate::widgets::control::Availability;
 use egui::{Context, Key, Modifiers};
@@ -26,6 +27,8 @@ pub(crate) enum EditorActionRequest {
     DuplicateSelection,
     SelectAllClips,
     StepFrames(i32),
+    // Перемотка клавишами J/K/L: повторное нажатие ускоряет.
+    Shuttle(ShuttleDirection),
     ZoomIn,
     ZoomOut,
     ZoomToFit,
@@ -105,6 +108,21 @@ pub(crate) const SHORTCUTS: &[ShortcutDescription] = &[
         action: EditorActionRequest::StepFrames(1),
         keys: "Right",
         label: "Next frame",
+    },
+    ShortcutDescription {
+        action: EditorActionRequest::Shuttle(ShuttleDirection::Backward),
+        keys: "J",
+        label: "Play backward, again: faster",
+    },
+    ShortcutDescription {
+        action: EditorActionRequest::Shuttle(ShuttleDirection::Stop),
+        keys: "K",
+        label: "Stop",
+    },
+    ShortcutDescription {
+        action: EditorActionRequest::Shuttle(ShuttleDirection::Forward),
+        keys: "L",
+        label: "Play forward, again: faster",
     },
     ShortcutDescription {
         action: EditorActionRequest::ZoomIn,
@@ -212,6 +230,15 @@ pub(crate) fn collect_shortcuts(
             }
             if input.consume_key(Modifiers::NONE, Key::ArrowRight) {
                 actions.push(EditorActionRequest::StepFrames(1));
+            }
+            for (key, direction) in [
+                (Key::J, ShuttleDirection::Backward),
+                (Key::K, ShuttleDirection::Stop),
+                (Key::L, ShuttleDirection::Forward),
+            ] {
+                if input.consume_key(Modifiers::NONE, key) {
+                    actions.push(EditorActionRequest::Shuttle(direction));
+                }
             }
         }
         actions
@@ -340,6 +367,8 @@ impl EditorApp {
                 self.state.set_selection(&clips, false);
                 self.state.notify("Selected all clips.");
             }
+            EditorActionRequest::Shuttle(direction) => self
+                .apply_transport_action(crate::state::player::TransportAction::Shuttle(direction)),
             EditorActionRequest::StepFrames(direction) => self.apply_transport_action(
                 crate::state::player::TransportAction::StepFrames(direction),
             ),

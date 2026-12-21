@@ -1,0 +1,225 @@
+use super::*;
+use crate::{
+    media::MediaPath,
+    model::{
+        creative::TransitionKind as DocumentTransition,
+        ids::TrackId,
+        media::{MediaSourceSpec, MediaStreams},
+        project::{ClipSpec, Project, Speed, TrackKind, TrackState},
+        settings::ProjectSettings,
+    },
+};
+
+fn seconds(value: f64) -> Time {
+    Time::try_from_secs_f64(value).unwrap()
+}
+
+fn range(start: f64, end: f64) -> TimeRange {
+    TimeRange::new(seconds(start), seconds(end)).unwrap()
+}
+
+struct Montage {
+    project: Project,
+    media: MediaId,
+    video: TrackId,
+    audio: TrackId,
+}
+
+/// Проект с роликом, где есть и картинка, и звук, и по одной дорожке каждого вида.
+fn montage() -> Montage {
+    let mut project = Project::new(ProjectSettings::default());
+    let streams = MediaStreams {
+        video: true,
+        audio: true,
+    };
+    let media = project
+        .add_source(
+            MediaSourceSpec::new("clip.mp4", streams, seconds(60.0)).with_path("/media/clip.mp4"),
+        )
+        .unwrap();
+    Montage {
+        video: project.add_track(TrackKind::Video, "V1"),
+        audio: project.add_track(TrackKind::Audio, "A1"),
+        media,
+        project,
+    }
+}
+
+impl Montage {
+    fn add(&mut self, stream: MediaKind, at: TimeRange, source_start: f64) -> ClipId {
+        let track = match stream {
+            MediaKind::Video => self.video,
+            MediaKind::Audio => self.audio,
+        };
+        let spec = ClipSpec::media_stream(
+            "clip",
+            self.media,
+            stream,
+            at,
+            seconds(source_start),
+            Speed::NORMAL,
+        );
+        self.project.add_clip(track, spec).unwrap()
+    }
+
+    fn build(&self) -> Timeline {
+        self.build_offline(&HashSet::new())
+    }
+
+    fn build_offline(&self, offline: &HashSet<MediaId>) -> Timeline {
+        build_timeline(&PlaybackPlan::snapshot(&self.project).unwrap(), offline)
+    }
+}
+
+#[test]
+fn upper_document_track_is_drawn_last() {
+    let mut montage = montage();
+    montage.add(MediaKind::Video, range(0.0, 2.0), 0.0);
+    let upper = montage.project.add_track(TrackKind::Text, "T1");
+    let title = montage
+        .project
+        .add_clip(upper, ClipSpec::text("title", "Hello", range(0.0, 1.0)))
+        .unwrap();
+    // Порядок дорожек в документе — сверху вниз: последняя лежит под остальными.
+    let timeline = montage.build();
+    let bottom = &timeline.visual_tracks[0].clips[0];
+    assert_eq!(bottom.id, title.value());
+    assert!(matches!(&bottom.content, VisualContent::Text(text) if text.text == "Hello"));
+}
+
+#[test]
+fn hidden_and_muted_tracks_contribute_nothing() {
+    let mut montage = montage();
+    montage.add(MediaKind::Video, range(0.0, 2.0), 0.0);
+    montage.add(MediaKind::Audio, range(0.0, 2.0), 0.0);
+    assert_eq!(montage.build().visual_tracks.len(), 1);
+    assert_eq!(montage.build().audio_clips.len(), 1);
+    montage
+        .project
+        .set_track_state(montage.video, TrackState::Visibility(false))
+        .unwrap();
+    montage
+        .project
+        .set_track_state(montage.audio, TrackState::Muted(true))
+        .unwrap();
+    assert!(montage.build().visual_tracks.is_empty());
+    assert!(montage.build().audio_clips.is_empty());
+}
+
+#[test]
+fn offline_media_is_a_marked_hole_and_silence() {
+    let mut montage = montage();
+    montage.add(MediaKind::Video, range(0.0, 2.0), 0.0);
+    montage.add(MediaKind::Audio, range(0.0, 2.0), 0.0);
+    let timeline = montage.build_offline(&HashSet::from([montage.media]));
+    let clip = &timeline.visual_tracks[0].clips[0];
+    assert!(matches!(clip.content, VisualContent::Missing));
+    assert!(timeline.audio_clips.is_empty());
+}
+
+#[test]
+fn speed_and_trim_point_at_the_same_source_moment_as_the_document() {
+    let mut montage = montage();
+    let clip = montage.add(MediaKind::Video, range(3.0, 7.0), 10.0);
+    montage
+        .project
+        .set_clip_speed(clip, Speed::from_multiplier(2.0).unwrap())
+        .unwrap();
+    let timeline = montage.build();
+    let built = &timeline.visual_tracks[0].clips[0];
+    let VisualContent::Media(segment) = &built.content else {
+        panic!("ожидался файл");
+    };
+    assert_eq!(
+        segment.path,
+        PathBuf::from(MediaPath::new("/media/clip.mp4").unwrap().as_str())
+    );
+    let at = seconds(4.0);
+    let local = to_media_time(at).saturating_sub(built.range.start);
+    let expected = montage
+        .project
+        .clip(clip)
+        .unwrap()
+        .source_time_at(at)
+        .unwrap();
+    assert_eq!(segment.source_time(local), to_media_time(expected));
+}
+
+#[test]
+fn style_reaches_the_engine_in_its_units_and_follows_keyframes() {
+    use crate::model::keyframe::KeyframeParameter;
+    let mut montage = montage();
+    let clip = montage.add(MediaKind::Video, range(0.0, 4.0), 0.0);
+    let mut style = montage.project.clip(clip).unwrap().style().clone();
+    style.pos_x = 120.0;
+    style.exposure = 50.0;
+    style.saturation = -100.0;
+    montage.project.set_clip_style(clip, style).unwrap();
+    for (at, opacity) in [(0.0, 0.0), (2.0, 100.0)] {
+        montage
+            .project
+            .set_clip_keyframe(clip, KeyframeParameter::Opacity, seconds(at), opacity)
+            .unwrap();
+    }
+    let timeline = montage.build();
+    let style = &timeline.visual_tracks[0].clips[0].style;
+    let middle = style.visual_at(to_media_time(seconds(1.0)));
+    assert!((middle.opacity - 0.5).abs() < 1e-3, "{}", middle.opacity);
+    assert_eq!(middle.offset_x, 120.0);
+    assert_eq!(middle.exposure_stops, 1.0);
+    assert_eq!(middle.saturation, 0.0);
+}
+
+#[test]
+fn transition_is_centred_on_the_cut_and_overlaps_the_sound() {
+    let mut montage = montage();
+    for stream in [MediaKind::Video, MediaKind::Audio] {
+        let first = montage.add(stream, range(0.0, 2.0), 5.0);
+        let second = montage.add(stream, range(2.0, 4.0), 20.0);
+        montage
+            .project
+            .add_transition(
+                first,
+                second,
+                seconds(0.5),
+                DocumentTransition::TestCrossfade,
+            )
+            .unwrap();
+    }
+    let timeline = montage.build();
+    let transition = &timeline.visual_tracks[0].transitions[0];
+    assert_eq!(transition.range, to_media_range(range(1.75, 2.25)));
+    let [first, second] = &timeline.audio_clips[..] else {
+        panic!("ожидались два звуковых клипа");
+    };
+    assert_eq!(first.range, to_media_range(range(0.0, 2.25)));
+    assert_eq!(first.fade_out, to_media_time(seconds(0.5)));
+    assert_eq!(second.range, to_media_range(range(1.75, 4.0)));
+    assert_eq!(second.fade_in, to_media_time(seconds(0.5)));
+    assert_eq!(second.segment.source_start, to_media_time(seconds(19.75)));
+}
+
+#[test]
+fn sound_without_spare_material_does_not_read_before_the_file() {
+    let mut montage = montage();
+    let first = montage.add(MediaKind::Audio, range(0.0, 2.0), 0.0);
+    let second = montage.add(MediaKind::Audio, range(2.0, 4.0), 0.1);
+    montage
+        .project
+        .add_transition(
+            first,
+            second,
+            seconds(0.5),
+            DocumentTransition::TestCrossfade,
+        )
+        .unwrap();
+    let timeline = montage.build();
+    assert_eq!(
+        timeline.audio_clips[1].segment.source_start,
+        MediaTime::ZERO
+    );
+    assert_eq!(
+        timeline.audio_clips[1].range.start,
+        to_media_time(seconds(1.9))
+    );
+}

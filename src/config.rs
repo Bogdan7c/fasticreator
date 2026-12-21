@@ -378,6 +378,21 @@ impl Default for BackgroundProgressConfig {
     }
 }
 
+/// Правила, по которым файлы становятся материалом монтажа.
+#[derive(Debug, Clone)]
+pub struct MediaConfig {
+    /// У картинки нет своей длительности: столько она занимает на таймлайне.
+    pub still_duration: std::time::Duration,
+}
+
+impl Default for MediaConfig {
+    fn default() -> Self {
+        Self {
+            still_duration: std::time::Duration::from_secs(5),
+        }
+    }
+}
+
 /// Параметры native-окна и восстановления поверхности. Живут в конфиге, а не в
 /// shell-коде, чтобы владелец мог менять бюджеты в одном месте и проверять их.
 #[derive(Debug, Clone, PartialEq)]
@@ -466,8 +481,8 @@ pub struct AppConfig {
     pub background: BackgroundProgressConfig,
     /// Native-окно и восстановление surface; проверяется `ShellConfig::validate`.
     pub shell: ShellConfig,
-    /// Бюджеты continuous mock playback; UI не выбирает их по частоте перерисовки.
-    pub playback: crate::playback::simulated::PlaybackConfig,
+    /// Правила вставки материала в монтаж.
+    pub media: MediaConfig,
     // Общие widget tokens не дублируются в панели и painter-крейте.
     pub widget_layout: WidgetLayout,
     // Вложенная тёмная тема оформления.

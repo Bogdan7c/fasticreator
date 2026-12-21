@@ -1,6 +1,7 @@
 //! Владелец интерфейса: собирает панели и хранит состояние.
 
 mod playback_bridge;
+mod services;
 
 use egui::{
     Color32, CornerRadius, Key, Margin, Modifiers, Shadow, Stroke, Theme, ViewportCommand, Visuals,
@@ -13,10 +14,7 @@ use crate::editor::{
     DocumentChange, DocumentOrigin, EditorAction, EditorController, GestureOutcome, HistoryOutcome,
 };
 // Импортируем контракт медиасервисов: службу очереди, события, часы и управляемый мок.
-use crate::media::{
-    DocumentStamp, MediaClock, MediaEvent, MediaIntent, MediaPath, MediaService, MockMediaProvider,
-    MockScenario,
-};
+use crate::media::{MediaClock, MediaEvent, MediaIntent, MediaPath, MediaService};
 // Импортируем возможности медиасервиса: по ним интерфейс показывает доступность разбора.
 use crate::media::capability::{Capability, MediaFeature};
 // Импортируем библиотеку: очередь импорта, её строку и адрес карточки.
@@ -32,7 +30,7 @@ use crate::model::ids::MediaId;
 // Импортируем намерения панели библиотеки: их исполняет приложение.
 use crate::ui::left_library::LibraryAction;
 // Импортируем наборы данных и модель проекта: документ замещается целиком.
-use crate::model::fixtures::{Fixture, RunRequest};
+use crate::model::fixtures::{Fixture, FixtureId, RunRequest};
 use crate::model::project::{ClipClipboard, Project};
 use crate::state::UiState;
 // Импортируем надписи: панели получают тексты отсюда, а не сочиняют их сами.
@@ -77,6 +75,7 @@ pub(crate) mod auto_caption;
 mod preview;
 // Общий маршрут кнопок, shortcut-ов и context menu к существующим владельцам состояния.
 pub(crate) mod editor_actions;
+mod filmstrip;
 
 // Импортируем системный выбор файла: им пользуется приложение по умолчанию.
 use picker::SystemFilePicker;
@@ -89,16 +88,21 @@ use crate::ui::{confirm, file_menu::FileMenuChoice};
 // Импортируем ответ пользователя в подтверждении.
 use confirm::UnsavedAnswer;
 // Импортируем pipeline, который владеет последним RequestId preview.
+use crate::gpu_textures::GpuSession;
 use auto_caption::{AutoCaptionCompletion, AutoCaptionQueue};
 use editor_actions::EditorActionRequest;
 use export_ui::{ExportUiAction, ExportUiState};
+use services::EngineServices;
 
 // Прозрачность ползунка прокрутки в покое: он виден, но не спорит с содержимым панели.
 const DORMANT_SCROLL_OPACITY: f32 = 0.35;
 
 pub struct EditorApp {
     close: close::CloseState,
-    /// Composition root continuous playback; UI хранит только его проекцию.
+    /// Проигрыватель проверок: тест двигает его часы временем кадра.
+    #[cfg(test)]
+    fake_playback: Option<crate::engine::fake::FakePlayback>,
+    /// Владелец проигрывателя; панели видят только его отражение в состоянии.
     playback: playback_bridge::PlaybackBridge,
     config: AppConfig,
     state: UiState,
@@ -118,6 +122,8 @@ pub struct EditorApp {
     frames: FramePresentation,
     // Результаты thumbnail и waveform живут отдельно от единственной текстуры preview.
     library_media: LibraryMediaPresentation,
+    /// Полоски кадров на клипах таймлайна.
+    filmstrips: filmstrip::Filmstrips,
     // Адреса содержимого карточек, которые панель нарисовала в предыдущем кадре.
     //
     // Именно по ним подаются запросы: работа следует за видимой частью библиотеки,
@@ -147,14 +153,9 @@ impl EditorApp {
     // Собираем приложение по запросу запуска: набор данных и место настроек компоновки.
     // Ключи запуска — механизм разработки: ими снимают окно при заданном размере,
     // и тогда файл настроек указывают отдельно, чтобы не менять настройки пользователя.
-    pub fn start(config: AppConfig, run: RunRequest) -> Self {
-        // Набор данных: явный ключ разработчика или набор по умолчанию.
-        let fixture = match run.fixture {
-            // Разработчик назвал набор.
-            Some(id) => Fixture::load(id),
-            // Ключа не было: открывается набор по умолчанию.
-            None => Fixture::default_fixture(),
-        };
+    pub fn start(config: AppConfig, run: RunRequest, gpu: GpuSession) -> anyhow::Result<Self> {
+        // Без ключей открывается пустой проект; наборы данных нужны только разработке.
+        let fixture = Fixture::load(run.fixture.unwrap_or(FixtureId::EmptyProject));
         // Место настроек компоновки: заданный файл или системный каталог настроек.
         let store = match run.workspace_path {
             // Разработчик указал файл настроек: приложение работает с ним.
@@ -164,8 +165,14 @@ impl EditorApp {
         };
         // Набор отдаёт документ: источники материала лежат в нём же.
         let document = fixture.into_project();
-        // Собираем приложение из выбранного документа и места настроек.
-        Self::build(config, document, store)
+        // Собираем приложение из выбранного документа, места настроек и движка.
+        let services = EngineServices::on_gpu(gpu, &config)?;
+        let mut app = Self::build(config, document, store, services);
+        if let Some(path) = run.project_path {
+            // Событие разберёт первый кадр окна — тем же путём, что и выбор в диалоге.
+            app.save.open_file(path, &mut app.save_events);
+        }
+        Ok(app)
     }
 
     // Создаём приложение для тестов: набор по умолчанию и компоновка только в памяти.
@@ -175,7 +182,12 @@ impl EditorApp {
         // Набор по умолчанию отдаёт документ целиком.
         let document = Fixture::default_fixture().into_project();
         // Собираем приложение с набором по умолчанию и местом настроек без файла.
-        Self::build(config, document, WorkspaceStore::without_location())
+        Self::build(
+            config,
+            document,
+            WorkspaceStore::without_location(),
+            EngineServices::for_tests(),
+        )
     }
 
     // Создаём приложение для тестов с выбранным набором данных.
@@ -184,7 +196,12 @@ impl EditorApp {
         // Набор теста отдаёт документ целиком.
         let document = fixture.into_project();
         // Собираем приложение с набором теста и местом настроек без файла.
-        Self::build(config, document, WorkspaceStore::without_location())
+        Self::build(
+            config,
+            document,
+            WorkspaceStore::without_location(),
+            EngineServices::for_tests(),
+        )
     }
 
     // Создаём приложение для тестов из готового документа.
@@ -194,11 +211,21 @@ impl EditorApp {
     #[cfg(test)]
     pub fn for_tests_with_project(config: AppConfig, document: Project) -> Self {
         // Документ пришёл целиком: источники уже лежат в нём.
-        Self::build(config, document, WorkspaceStore::without_location())
+        Self::build(
+            config,
+            document,
+            WorkspaceStore::without_location(),
+            EngineServices::for_tests(),
+        )
     }
 
     // Собираем приложение из конфига, документа и места настроек окна.
-    fn build(config: AppConfig, document: Project, store: WorkspaceStore) -> Self {
+    fn build(
+        config: AppConfig,
+        document: Project,
+        store: WorkspaceStore,
+        services: EngineServices,
+    ) -> Self {
         // Копируем имя проекта из конфига в начальное состояние.
         let name = config.copy.project_name.clone();
         // Читаем настройки рабочего пространства до сборки интерфейса: панели строятся по ним.
@@ -206,7 +233,9 @@ impl EditorApp {
         // Собираем приложение из конфига, состояния, контроллера и начинки.
         Self {
             close: close::CloseState::Open,
-            playback: playback_bridge::PlaybackBridge::new(config.playback.clone()),
+            #[cfg(test)]
+            fake_playback: services.fake_playback,
+            playback: playback_bridge::PlaybackBridge::new(services.playback),
             // Конфиг темы, геометрии и подписей.
             config,
             // Начальное состояние интерфейса.
@@ -215,8 +244,8 @@ impl EditorApp {
             controller: EditorController::new(document),
             // Незавершённых импортов нет: очередь наполнится, когда пользователь выберет файлы.
             imports: ImportQueue::default(),
-            // Медиасервисы сегодня обслуживает управляемый мок: настоящего декодирования нет.
-            media: MediaService::new(Box::new(MockMediaProvider::new(MockScenario::default()))),
+            // Файлы разбирает и рисует медиадвижок.
+            media: MediaService::new(services.media),
             // Mock capabilities объявляют только simulation; production encoder отсутствует честно.
             exports: ExportQueue::default(),
             // Диалог закрыт до явного нажатия Export.
@@ -224,9 +253,10 @@ impl EditorApp {
             // Synthetic captions ещё не запущены.
             captions: AutoCaptionQueue::default(),
             // Кадра пока нет: адаптер представления пуст.
-            frames: FramePresentation::new(),
+            frames: FramePresentation::new(services.pictures.clone()),
             // Карточки библиотеки ещё не получили texture или форму волны.
-            library_media: LibraryMediaPresentation::new(),
+            library_media: LibraryMediaPresentation::new(services.pictures.clone()),
+            filmstrips: filmstrip::Filmstrips::new(services.pictures),
             // Видимой части библиотеки ещё нет: панель заполнит её первым же кадром.
             visible_library_media: Vec::new(),
             // Снимать пока нечего: незавершённых запросов нет.
@@ -284,6 +314,7 @@ impl EditorApp {
         self.frames.clear();
         // Текстуры и peaks библиотеки принадлежат старому документу и не переживают его.
         self.library_media.clear();
+        self.filmstrips.clear();
         // Видимая часть библиотеки относится к прежним адресам содержимого.
         self.visible_library_media.clear();
         // Буфер снятых запросов тоже относился к прежнему проекту.
@@ -306,6 +337,14 @@ impl EditorApp {
     pub fn attach_save_flow(&mut self, flow: SaveFlow) {
         // Заменяем поток целиком: выбор файла и исполнитель записи приходят из теста.
         self.save = flow;
+    }
+
+    // Отдаём проигрыватель проверок: по нему видно команды и время.
+    #[cfg(test)]
+    pub(crate) fn fake_playback(&self) -> &crate::engine::fake::FakePlayback {
+        self.fake_playback
+            .as_ref()
+            .expect("приложение собрано для проверок")
     }
 
     // Отдаём поток работы с файлом: тесты проверяют его состояние и вопросы пользователю.
@@ -427,13 +466,14 @@ impl EditorApp {
     // Только эта функция собирает UI; host и harness не дублируют её логику.
     fn compose_content(&mut self, ui: &mut egui::Ui) {
         // После approval документ больше не принимает ввод и не создаёт новый runtime.
-        // GPU/window остаются живы до возврата всех текущих playback ресурсов.
+        // Окно закроется, как только исполнит уже отправленную команду.
         if self.close != close::CloseState::Open {
-            self.progress_confirmed_close(ui.ctx());
             return;
         }
         #[cfg(test)]
-        self.observe_playback_time(ui.input(|input| input.time));
+        if let Some(fake) = &self.fake_playback {
+            fake.advance_to(ui.input(|input| input.time));
+        }
         // Отдаём контексту тему и шаг раскладки: повторять их каждый кадр незачем.
         self.ensure_theme(ui.ctx());
         // Отдаём egui масштаб интерфейса: он же согласует минимальный размер окна.
@@ -474,14 +514,20 @@ impl EditorApp {
         // нарисовала в этом же кадре. Поэтому прокрутка библиотеки сразу меняет набор работы,
         // а не ждёт следующего кадра; бюджет кадра и снятие ушедших из вида запросов живут там же.
         let library_work = self.sync_library_media();
+        self.sync_filmstrips();
         // Пока provider не ответил, egui продолжает качать media clock без busy loop.
         // Панели могут запустить transport после pump_playback: следующий кадр
         // нужен уже здесь, иначе native окно останется ждать внешнего ввода.
-        if self.playback.has_work() || self.playback.has_pending() {
+        if self.playback.is_running() {
+            // Плейхед и кадр меняются вместе с обновлением экрана.
+            ui.ctx().request_repaint();
+        } else if self.playback.awaits_frame() {
+            // Готовый кадр сам разбудит окно; этот срок — страховка.
             ui.ctx()
-                .request_repaint_after(self.config.playback.progress_interval);
+                .request_repaint_after(self.config.background.poll_interval);
         }
         if self.library_media.has_pending()
+            || self.filmstrips.has_pending()
             || self.exports.has_work()
             || self.captions.has_work()
             // Свежая работа этого кадра тоже требует следующего: иначе очередь встала бы.
@@ -934,8 +980,6 @@ impl EditorApp {
     fn pump_media(&mut self, ui: &egui::Ui) {
         // Часы окна двигают сроки ответов: настоящий исполнитель пользуется своими, мок — этими.
         self.media_clock = MediaClock::from_secs(ui.input(|input| input.time));
-        // Владелец документа называет актуальную версию: по ней отсеиваются устаревшие ответы.
-        self.media.set_document(self.document_stamp());
         // Начинаем разбор файлов, до которых дошла очередь: длинный список идёт порциями.
         self.start_queued_probes();
         // Забираем буфер событий у приложения: так обработка событий не спорит с заимствованием.
@@ -1310,13 +1354,11 @@ impl EditorApp {
         // Готовый кадр проходит app-owned gate библиотеки или preview по request identifier.
         match event {
             // Берём владение пикселями: их получит ровно один presentation owner.
-            MediaEvent::FrameReady { request, at, frame } => {
-                // Library flow возвращает frame только если request принадлежит preview или другому owner.
-                let Some(frame) = self.follow_library_frame(context, request, frame) else {
-                    return;
-                };
-                // Неприсвоенный finite frame не имеет права писать в continuous surface.
-                let _ = (at, frame);
+            MediaEvent::FrameReady { request, frame, .. } => {
+                // Каждый владелец узнаёт свой запрос; кадр без владельца показывать негде.
+                if let Some(frame) = self.follow_library_frame(context, request, frame) {
+                    self.follow_filmstrip_frame(context, request, frame);
+                }
             }
             // Peaks waveform принадлежат только ожидающей audio-карточке.
             MediaEvent::WaveformReady {
@@ -1332,7 +1374,7 @@ impl EditorApp {
             // Отказ библиотеки закрывает только её pending request и становится состоянием карточки.
             MediaEvent::Failed { request, error } => {
                 // Библиотека уже показывает честный terminal результат; preview этот request не владеет.
-                if self.follow_library_terminal(request) {
+                if self.follow_library_terminal(request) || self.follow_filmstrip_failure(request) {
                     return;
                 }
                 // Глобальное объяснение ошибки полезно и для preview, и для остальных consumers.
@@ -1346,8 +1388,6 @@ impl EditorApp {
             }
             // Отмена закрывает library request без ложного generic notice.
             MediaEvent::Cancelled { request, .. } if self.follow_library_terminal(request) => {}
-            // Legacy transport event не является observation continuous playback.
-            MediaEvent::TransportReady { .. } => {}
             // Остальные события не относятся к поверхностям, но могут иметь системную заметку.
             other => {
                 // Готовые данные и фоновый прогресс молчат, заметные отказы уже разобраны выше.
@@ -1357,12 +1397,6 @@ impl EditorApp {
                 }
             }
         }
-    }
-
-    // Отдаём актуальную версию документа: ревизия принадлежит владельцу документа.
-    fn document_stamp(&self) -> DocumentStamp {
-        // Значение ревизии переводится в версию документа для медиасервиса.
-        DocumentStamp::of(self.controller.revision().value())
     }
 
     // Открыт ли жест владельца документа: панель сверяет с этим свой жест.
@@ -1620,10 +1654,6 @@ mod load_tests;
 #[cfg(test)]
 mod provider_route_tests;
 // Сквозная приёмка playback: часы пересекают split и доставляют кадр второй части.
-#[cfg(test)]
-mod playback_invalidation_tests;
-#[cfg(test)]
-mod preview_transport_tests;
 // Сквозная приёмка editor-overlay: реальные pointer events проходят до controller/history.
 #[cfg(test)]
 mod overlay_tests;

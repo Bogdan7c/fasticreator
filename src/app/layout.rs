@@ -24,6 +24,7 @@ use super::panel_chrome::{
 
 // Импортируем владельца интерфейса: компоновка работает с его полями.
 use super::EditorApp;
+use super::filmstrip::TimelineVisuals;
 // Импортируем счёт доступности разбора: библиотека показывает по нему кнопку ввоза файлов.
 use super::analysis_availability;
 
@@ -126,14 +127,21 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                     pause_on_scrub: app.workspace.settings().pause_on_scrub(),
                 };
                 // Таймлайн получает документ только на чтение и возвращает намерения.
+                let visuals = TimelineVisuals {
+                    filmstrips: &app.filmstrips,
+                    library: &app.library_media,
+                };
                 let actions = timeline::show(
                     ui,
                     &mut app.state,
                     &app.config,
                     app.controller.document(),
-                    history,
-                    document_gesture,
-                    options,
+                    timeline::TimelineInputs {
+                        history,
+                        document_gesture,
+                        options,
+                        visuals: &visuals,
+                    },
                 );
                 // Панель забирает отведённое ей место: иначе egui измерил бы её по содержимому,
                 // и таймлайн оказался бы короче, а остаток места ушёл бы центру.
@@ -277,7 +285,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             let surface = preview::PreviewSurface {
                 texture: presented.map(|frame| frame.texture()),
                 shown_at: presented.map(|frame| frame.at()),
-                origin: presented.map(|frame| frame.origin()),
+                software_decoded: presented.is_some_and(|frame| frame.software_decoded()),
                 status: state.player.preview_status(),
             };
             // Выделение остаётся входом inspector и overlays, но не изображения preview.

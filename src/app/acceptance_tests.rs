@@ -120,7 +120,7 @@ fn labels(output: &FullOutput) -> Vec<String> {
 #[test]
 fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
     let directory = TempDir::new("final-ui-route");
-    let source = directory.file("acceptance.mp4");
+    let source = directory.file("acceptance-silent.mp4");
     // Файл существует для проверки offline при Open; mock не выдаётся за разбор этих байтов.
     std::fs::write(&source, b"synthetic source").unwrap();
     let project_path = directory.file("acceptance.fcut");
@@ -150,7 +150,7 @@ fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
     let media = app.document().media_sources()[0].id();
     let output = input.settle(&mut app);
     assert!(
-        text_center(&output.shapes, "acceptance.mp4").is_some(),
+        text_center(&output.shapes, "acceptance-silent.mp4").is_some(),
         "imported source is visible"
     );
     let card = clip_chip_rects(&output.shapes, egui::Color32::from_rgb(10, 12, 14))
@@ -289,8 +289,7 @@ fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
         at.checked_sub(frame.at()).unwrap()
             < app.document().settings().frame_rate().frame_duration()
     );
-    assert_eq!(frame.origin(), crate::media::FrameOrigin::Simulated);
-    let texture = frame.texture().id();
+    let texture = frame.texture().id;
     let output = input.settle(&mut app);
     assert!(input.context.tessellate(output.shapes, output.pixels_per_point).iter().any(|primitive| matches!(&primitive.primitive, egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == texture)), "preview must actually paint the delivered texture");
     input.label(&mut app, "Export");

@@ -107,7 +107,7 @@ impl AudioReader {
                 i64::MIN,
                 pts,
                 pts,
-                ffi::AVSEEK_FLAG_BACKWARD as i32,
+                ffi::AVSEEK_FLAG_BACKWARD,
             )
         };
         if status < 0 {
@@ -149,9 +149,11 @@ impl AudioReader {
                     let count = processed.samples() * usize::from(self.shape.format.channels);
                     let bytes = &processed.data(0)[..count * size_of::<f32>()];
                     self.ready.extend(
-                        bytes.chunks_exact(size_of::<f32>()).map(|sample| {
-                            f32::from_ne_bytes(sample.try_into().unwrap_or_default())
-                        }),
+                        bytes
+                            .as_chunks()
+                            .0
+                            .iter()
+                            .map(|sample| f32::from_ne_bytes(*sample)),
                     );
                     return Ok(());
                 }

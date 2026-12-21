@@ -15,9 +15,7 @@ use super::event::{CancelReason, MediaEvent};
 // Импортируем контракт исполнителя и часы, по которым он планирует работу.
 use super::provider::{MediaClock, MediaProvider};
 // Импортируем запрос, его служебные типы и актуальность расчёта.
-use super::request::{
-    Actuality, DocumentStamp, MediaIntent, MediaRequest, RequestId, SessionGeneration,
-};
+use super::request::{MediaIntent, MediaRequest, RequestId, SessionGeneration};
 
 // Граница очереди: сколько запросов служба держит в работе одновременно.
 // Ограничение защищает и интерфейс, и сервис: медленный исполнитель не соберёт бесконечный долг.
@@ -44,6 +42,7 @@ pub enum CancelError {
 
 // Счётчики работы службы: по ним видно, сколько ответов до интерфейса не дошло и почему.
 // Числа нужны проверкам и отчёту о нагрузке (шаг 20), а не интерфейсу.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MediaStatistics {
     // Сколько запросов сейчас в работе.
@@ -57,6 +56,7 @@ pub struct MediaStatistics {
 }
 
 // Реализация чтения счётчиков работы службы.
+#[cfg(test)]
 impl MediaStatistics {
     // Отдаём число запросов в работе.
     pub const fn in_flight(&self) -> usize {
@@ -75,12 +75,6 @@ impl MediaStatistics {
         // Возвращаем счётчик устаревших ответов.
         self.stale_responses
     }
-
-    // Отдаём число отброшенных ненужных ответов.
-    pub const fn discarded_responses(&self) -> u64 {
-        // Возвращаем счётчик ненужных ответов.
-        self.discarded_responses
-    }
 }
 
 // Служба медиасервисов: владелец очереди запросов и актуальности ответов.
@@ -89,8 +83,6 @@ pub struct MediaService {
     provider: Box<dyn MediaProvider>,
     // Поколение сессии: растёт, когда проект заменён целиком.
     session: SessionGeneration,
-    // Версия документа, которую владелец назвал актуальной.
-    document: DocumentStamp,
     // Запросы в работе: по ним проверяется актуальность ответов и граница очереди.
     in_flight: Vec<MediaRequest>,
     // Номер следующего запроса: идентификаторы не повторяются внутри сессии приложения.
@@ -115,8 +107,6 @@ impl MediaService {
             provider,
             // Первое поколение сессии.
             session: SessionGeneration::FIRST,
-            // Начальная версия документа: владелец назовёт настоящую на первом кадре.
-            document: DocumentStamp::INITIAL,
             // Пустая очередь запросов.
             in_flight: Vec::new(),
             // Первый запрос получит номер ноль.
@@ -136,12 +126,6 @@ impl MediaService {
     pub fn capabilities(&self) -> MediaCapabilities {
         // Возможности объявляет исполнитель, а не служба.
         self.provider.capabilities()
-    }
-
-    // Называем актуальную версию документа: по ней отсеиваются устаревшие ответы.
-    pub fn set_document(&mut self, document: DocumentStamp) {
-        // Версия документа нужна только для проверки актуальности ответов.
-        self.document = document;
     }
 
     // Начинаем новое поколение: проект заменён целиком.
@@ -170,8 +154,6 @@ impl MediaService {
             // Отказ называет причину, названную исполнителем.
             return Err(SubmitError::Unsupported(reason));
         }
-        // Новый запрос вытесняет прежние, у которых актуален только последний.
-        self.retire_replaced(&intent, now);
         // Очередь ограничена: бесконечный долг перед сервисом недопустим.
         if self.in_flight.len() >= IN_FLIGHT_CAPACITY {
             // Называем границу очереди: вызывающий код решает, ждать или отменять.
@@ -186,7 +168,6 @@ impl MediaService {
             // Поколение текущей сессии.
             self.session,
             // Актуальная версия документа.
-            self.document,
             // Намерение вызывающего кода.
             intent,
         );
@@ -268,18 +249,6 @@ impl MediaService {
                 // Такой ответ до интерфейса не доходит.
                 continue;
             }
-            // Сверяем версию документа у расчётов, которые зависят от монтажа.
-            let depends_on_document =
-                self.in_flight[position].actuality() == Actuality::SessionAndDocument;
-            // Документ успел измениться: изображение проекта на это время уже другое.
-            if depends_on_document && self.in_flight[position].document() != self.document {
-                // Запрос ждать больше нечего: применяться он не будет.
-                self.in_flight.remove(position);
-                // Считаем ответ устаревшим: причина в смене монтажа.
-                self.stale_responses += 1;
-                // Такой ответ до интерфейса не доходит.
-                continue;
-            }
             // Закрывающее событие убирает запрос из очереди: прогресс оставляет его в работе.
             if event.is_final() {
                 // Запрос выполнен, отклонён или отменён.
@@ -293,6 +262,7 @@ impl MediaService {
     }
 
     // Отдаём счётчики работы службы: сколько запросов в работе и сколько ответов отброшено.
+    #[cfg(test)]
     pub const fn statistics(&self) -> MediaStatistics {
         // Собираем снимок счётчиков на текущий момент.
         MediaStatistics {
@@ -304,29 +274,6 @@ impl MediaService {
             stale_responses: self.stale_responses,
             // Отброшенные ненужные ответы.
             discarded_responses: self.discarded_responses,
-        }
-    }
-
-    // Вытесняем прежние запросы, которые заменяет новый.
-    fn retire_replaced(&mut self, intent: &MediaIntent, now: MediaClock) {
-        // Идём с конца очереди: удаление не сдвигает ещё не проверенные записи.
-        let mut index = self.in_flight.len();
-        // Перебираем очередь от последнего запроса к первому.
-        while index > 0 {
-            // Переходим к предыдущему запросу.
-            index -= 1;
-            // Прежний запрос вытесняется, только если новый его заменяет.
-            if !intent.replaces(self.in_flight[index].intent()) {
-                // Остальные запросы продолжают работу.
-                continue;
-            }
-            // Забираем вытесненный запрос из очереди: его ответ больше никому не нужен.
-            let replaced = self.in_flight.remove(index);
-            // Просим исполнителя прекратить работу над вытесненным запросом.
-            self.provider
-                .cancel(replaced.id(), CancelReason::Superseded, now);
-            // Вытесненный ответ до интерфейса не дойдёт.
-            self.discarded_responses += 1;
         }
     }
 

@@ -222,13 +222,12 @@ fn mixed_plan_reaches_consumer_with_all_values_and_order() {
     );
     assert_eq!(plan.audio().tracks()[0].id(), audio);
     assert_eq!(plan.audio().tracks()[0].layer_order(), 1);
-    assert!(plan.audio().tracks()[0].muted());
-    assert!(!plan.visual().tracks()[0].visible());
+    assert!(!plan.audio().tracks()[0].contributes_to_output());
+    assert!(!plan.visual().tracks()[0].contributes_to_output());
     assert!(plan.visual().tracks()[2].clips().is_empty());
     let original_source = project.media_source(source).unwrap();
     let received_source = &plan.sources()[0];
     assert_eq!(received_source.content_key(), original_source.content_key());
-    assert_eq!(received_source.name(), original_source.name());
     assert_eq!(received_source.streams(), original_source.streams());
     assert_eq!(received_source.duration(), original_source.duration());
     assert_eq!(received_source.resolved().media(), source);
@@ -248,11 +247,9 @@ fn mixed_plan_reaches_consumer_with_all_values_and_order() {
             .find(|t| t.id() == track.id())
             .unwrap();
         assert_eq!(track.kind(), original_track.kind());
-        assert_eq!(track.name(), original_track.name());
         assert_eq!(track.clips().len(), original_track.clips().len());
         for (received, original) in track.clips().iter().zip(original_track.clips()) {
             assert_eq!(received.id(), original.id());
-            assert_eq!(received.name(), original.name());
             assert_eq!(received.content(), original.content());
             assert_eq!(received.timeline(), original.timeline());
             assert_eq!(received.source_start(), original.source_start());
@@ -543,9 +540,3 @@ fn transitions_reach_consumer_in_insertion_order_including_audio_boundaries() {
     assert_eq!(consumer.plan().transitions()[0].outgoing(), clips[1]);
     assert_eq!(consumer.plan().transitions()[1].incoming(), clips[1]);
 }
-
-#[path = "tests/active.rs"]
-mod active;
-
-#[path = "tests/capabilities.rs"]
-mod capabilities;

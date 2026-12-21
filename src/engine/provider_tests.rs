@@ -1,0 +1,154 @@
+//! Настоящие файлы проходят настоящий разбор: от запроса службы до события с результатом.
+use super::*;
+use crate::{media::MediaService, model::ids::MediaId};
+use media_engine::test_support::{assert_color, counter, gpu, media, quadrants, read_texture};
+use std::time::Instant;
+
+fn seconds(value: f64) -> Time {
+    Time::try_from_secs_f64(value).unwrap()
+}
+
+const PATIENCE: Duration = Duration::from_secs(20);
+
+fn service() -> MediaService {
+    let settings = ProviderSettings {
+        still_duration: seconds(5.0),
+    };
+    let provider = EngineMediaProvider::new(gpu(), Arc::new(|| {}), settings).unwrap();
+    MediaService::new(Box::new(provider))
+}
+
+fn ask(service: &mut MediaService, intent: MediaIntent) -> MediaEvent {
+    let clock = MediaClock::ZERO;
+    let request = service.submit(intent, clock).unwrap();
+    let deadline = Instant::now() + PATIENCE;
+    let mut events = Vec::new();
+    while Instant::now() < deadline {
+        service.pump_into(clock, &mut events);
+        if let Some(index) = events.iter().position(|event| event.request() == request) {
+            return events.swap_remove(index);
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    panic!("движок не ответил");
+}
+
+fn media_path(path: &Path) -> MediaPath {
+    MediaPath::new(path.to_str().unwrap()).unwrap()
+}
+
+fn source(path: &Path) -> ResolvedMediaSource {
+    ResolvedMediaSource::new(MediaId::from_value(1)).with_asset_path(media_path(path))
+}
+
+fn report(path: &Path) -> SourceReport {
+    let intent = MediaIntent::AnalyzeSource {
+        path: media_path(path),
+    };
+    match ask(&mut service(), intent) {
+        MediaEvent::SourceAnalyzed { report, .. } => report,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn silent_video_is_reported_without_sound() {
+    let report = report(&counter());
+    assert!(report.has_video() && !report.has_audio());
+    assert_eq!(report.frame_size(), FrameSize::new(640, 360).ok());
+    assert!((report.duration().as_secs_f64() - 6.0).abs() < 0.05);
+}
+
+#[test]
+fn song_with_cover_art_is_sound_only() {
+    let song = media(
+        "song-with-cover.mp3",
+        "-f lavfi -i sine=duration=1 -f lavfi -i color=red:s=64x64:d=0.04 -map 0 -map 1 \
+-c:v mjpeg -disposition:v attached_pic",
+    );
+    let report = report(&song);
+    assert!(report.has_audio() && !report.has_video());
+    assert_eq!(report.frame_size(), None);
+}
+
+#[test]
+fn still_picture_gets_the_configured_duration() {
+    let picture = media(
+        "still.png",
+        "-f lavfi -i color=blue:s=80x60 -frames:v 1 -update 1",
+    );
+    let report = report(&picture);
+    assert!(report.has_video() && !report.has_audio());
+    assert_eq!(report.duration(), seconds(5.0));
+}
+
+#[test]
+fn thumbnail_arrives_as_a_texture_of_the_requested_size() {
+    let intent = MediaIntent::Thumbnail {
+        source: source(&quadrants()),
+        at: Time::ZERO,
+        size: FrameSize::new(160, 90).unwrap(),
+    };
+    let MediaEvent::FrameReady {
+        frame: FramePicture::Gpu(texture),
+        ..
+    } = ask(&mut service(), intent)
+    else {
+        panic!("миниатюра должна остаться в видеопамяти");
+    };
+    assert_eq!((texture.width(), texture.height()), (160, 90));
+    let pixels = read_texture(&texture);
+    assert_color(pixels.at(0.25, 0.25), [255, 0, 0]);
+    assert_color(pixels.at(0.75, 0.25), [0, 255, 0]);
+}
+
+#[test]
+fn waveform_follows_the_loudness_and_silent_video_has_none() {
+    let steps = media(
+        "loudness-steps.wav",
+        "-f lavfi -i aevalsrc=if(lt(t\\,1)\\,0.1\\,0.8)*sin(2*PI*440*t):s=48000:d=2",
+    );
+    let range = TimeRange::new(Time::ZERO, seconds(2.0)).unwrap();
+    let mut service = service();
+    let intent = |path: &Path| MediaIntent::Waveform {
+        source: source(path),
+        range,
+    };
+    let MediaEvent::WaveformReady { waveform, .. } = ask(&mut service, intent(&steps)) else {
+        panic!("ожидалась форма волны");
+    };
+    let peaks = waveform.peaks();
+    assert!((peaks[50].max() - 0.1).abs() < 0.02 && (peaks[150].max() - 0.8).abs() < 0.02);
+    assert!(matches!(
+        ask(&mut service, intent(&counter())),
+        MediaEvent::Failed { .. }
+    ));
+}
+
+#[test]
+fn missing_and_broken_files_name_the_reason() {
+    let mut service = service();
+    let missing = MediaIntent::AnalyzeSource {
+        path: MediaPath::new("/no/such/file.mp4").unwrap(),
+    };
+    assert!(matches!(
+        ask(&mut service, missing),
+        MediaEvent::Failed {
+            error: MediaFailure::SourceMissing,
+            ..
+        }
+    ));
+    let broken = MediaIntent::AnalyzeSource {
+        path: media_path(Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/Cargo.toml"
+        ))),
+    };
+    assert!(matches!(
+        ask(&mut service, broken),
+        MediaEvent::Failed {
+            error: MediaFailure::DecodeFailed,
+            ..
+        }
+    ));
+}

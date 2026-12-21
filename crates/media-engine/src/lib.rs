@@ -12,8 +12,8 @@ mod ff;
 pub mod gpu;
 pub mod playback;
 pub mod render;
-#[cfg(test)]
-mod test_support;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 pub mod time;
 pub mod timeline;
 

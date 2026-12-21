@@ -1,0 +1,209 @@
+//! Начинка клипов: кадры видео и форма волны вместо декоративных рисунков.
+//!
+//! Рисуется только видимая часть клипа. Чего ещё нет в кэше, панель запоминает
+//! как пожелание, а запросы движку отправляет владелец кэша после отрисовки.
+use crate::{
+    media::payload::Waveform,
+    model::{
+        media::{MediaContentKey, MediaKind},
+        project::{Clip, ClipContent, Project},
+        time::Time,
+    },
+    ui::waveform::{self, SourceSpan},
+};
+use egui::{Color32, Painter, Pos2, Rect, load::SizedTexture};
+
+/// Кадры берутся на сетке с шагом в степень двойки: соседние масштабы таймлайна
+/// пользуются одними и теми же картинками. Мельче этого шага полоска не бывает.
+const FINEST_FRAME_STEP: f64 = 1.0 / 32.0;
+const WAVEFORM_COLOR: Color32 = Color32::from_rgb(120, 196, 220);
+
+/// Картинки и волны, которые видит таймлайн.
+pub trait ClipVisuals {
+    /// Кадр источника или ближайший уже готовый, пока нужный рисуется.
+    fn frame(&self, content: MediaContentKey, at: Time) -> Option<SizedTexture>;
+    fn waveform(&self, content: MediaContentKey) -> Option<&Waveform>;
+}
+
+/// Клип на экране.
+pub(super) struct ClipBody<'a> {
+    pub(super) clip: &'a Clip,
+    pub(super) document: &'a Project,
+    pub(super) visuals: &'a dyn ClipVisuals,
+}
+
+impl ClipBody<'_> {
+    /// `rect` — место начинки во всю длину клипа, даже если часть за краем панели.
+    pub(super) fn paint(&self, painter: &Painter, rect: Rect) {
+        let ClipContent::Media(media) = self.clip.content() else {
+            return;
+        };
+        let Some(source) = self.document.media_source(*media) else {
+            return;
+        };
+        if !rect.is_positive() {
+            return;
+        }
+        let content = source.content_key();
+        match self.clip.stream() {
+            MediaKind::Video => {
+                let aspect = source
+                    .frame_size()
+                    .unwrap_or(self.document.settings().frame_size())
+                    .aspect_ratio();
+                self.paint_frames(painter, rect, content, aspect);
+            }
+            MediaKind::Audio => {
+                if let Some(wave) = self.visuals.waveform(content) {
+                    let gain = (self.clip.style().volume / 100.0).max(0.0);
+                    waveform::paint(painter, rect, wave, self.span(), gain, WAVEFORM_COLOR);
+                }
+            }
+        }
+    }
+
+    fn span(&self) -> SourceSpan {
+        let range = self.clip.source_range();
+        SourceSpan {
+            start: range.start().as_secs_f64(),
+            end: range.end().as_secs_f64(),
+        }
+    }
+
+    fn paint_frames(&self, painter: &Painter, rect: Rect, content: MediaContentKey, aspect: f32) {
+        let visible = rect.intersect(painter.clip_rect());
+        let width = rect.height() * aspect;
+        if !visible.is_positive() || width < 1.0 {
+            return;
+        }
+        let span = self.span();
+        let seconds_per_point = (span.end - span.start) / f64::from(rect.width());
+        let step = frame_step(seconds_per_point * f64::from(width));
+        // Кадры привязаны к началу клипа: при прокрутке они едут вместе с ним.
+        let first = ((visible.left() - rect.left()) / width).floor() as usize;
+        let last = ((visible.right() - rect.left()) / width).ceil() as usize;
+        for index in first..last {
+            let left = rect.left() + index as f32 * width;
+            let at = span.start + f64::from(left - rect.left()) * seconds_per_point;
+            let Ok(at) = Time::try_from_secs_f64((at / step).floor() * step) else {
+                continue;
+            };
+            let Some(texture) = self.visuals.frame(content, at.max(Time::ZERO)) else {
+                continue;
+            };
+            // Последний кадр обрезается краем клипа, а не вылезает за него.
+            let right = (left + width).min(rect.right());
+            painter.image(
+                texture.id,
+                Rect::from_x_y_ranges(left..=right, rect.y_range()),
+                Rect::from_min_max(Pos2::ZERO, Pos2::new((right - left) / width, 1.0)),
+                Color32::WHITE,
+            );
+        }
+    }
+}
+
+/// Самый крупный шаг сетки, при котором соседние кадры полоски ещё различаются.
+fn frame_step(seconds_per_frame: f64) -> f64 {
+    let step = 2.0_f64.powf(seconds_per_frame.max(FINEST_FRAME_STEP).log2().floor());
+    step.max(FINEST_FRAME_STEP)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{
+        media::{MediaSourceSpec, MediaStreams},
+        project::{ClipSpec, Speed, TrackKind},
+        time::TimeRange,
+    };
+    use egui::vec2;
+    use std::cell::RefCell;
+
+    fn seconds(value: f64) -> Time {
+        Time::try_from_secs_f64(value).unwrap()
+    }
+
+    #[derive(Default)]
+    struct Recorder(RefCell<Vec<f64>>);
+
+    impl ClipVisuals for Recorder {
+        fn frame(&self, _content: MediaContentKey, at: Time) -> Option<SizedTexture> {
+            self.0.borrow_mut().push(at.as_secs_f64());
+            None
+        }
+        fn waveform(&self, _content: MediaContentKey) -> Option<&Waveform> {
+            None
+        }
+    }
+
+    /// Какие моменты файла просит клип с 10-й по 30-ю секунду на двойной скорости.
+    fn requested(rect: Rect, window: Rect) -> Vec<f64> {
+        let mut project = Project::new(Default::default());
+        let track = project.add_track(TrackKind::Video, "V1");
+        let source = project
+            .add_source(MediaSourceSpec::new(
+                "clip",
+                MediaStreams::only(MediaKind::Video),
+                seconds(60.0),
+            ))
+            .unwrap();
+        let clip = project
+            .add_clip(
+                track,
+                ClipSpec::media(
+                    "clip",
+                    source,
+                    TimeRange::new(Time::ZERO, seconds(10.0)).unwrap(),
+                    seconds(10.0),
+                    Speed::from_multiplier(2.0).unwrap(),
+                ),
+            )
+            .unwrap();
+        let visuals = Recorder::default();
+        let context = egui::Context::default();
+        let mut output = context.run_ui(egui::RawInput::default(), |ui| {
+            let body = ClipBody {
+                clip: project.clip(clip).unwrap(),
+                document: &project,
+                visuals: &visuals,
+            };
+            body.paint(&ui.ctx().debug_painter().with_clip_rect(window), rect);
+        });
+        output.textures_delta.clear();
+        visuals.0.into_inner()
+    }
+
+    #[test]
+    fn strip_follows_trim_and_speed_on_a_shared_grid() {
+        // Кадр 16:9 высотой 45 точек шириной 80: на 800 точек приходится десять кадров.
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 45.0));
+        let times = requested(rect, rect);
+        assert_eq!(
+            times,
+            (0..10)
+                .map(|n| 10.0 + 2.0 * f64::from(n))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn only_visible_frames_are_requested() {
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(80_000.0, 45.0));
+        let window = Rect::from_min_size(Pos2::new(40_000.0, 0.0), vec2(400.0, 45.0));
+        let times = requested(rect, window);
+        assert!(times.len() <= 6, "{times:?}");
+        assert!(
+            times.iter().all(|at| (19.9..20.2).contains(at)),
+            "{times:?}"
+        );
+    }
+
+    #[test]
+    fn neighbouring_zoom_levels_share_frames() {
+        assert_eq!(frame_step(3.0), 2.0);
+        assert_eq!(frame_step(2.1), 2.0);
+        assert_eq!(frame_step(0.3), 0.25);
+        assert_eq!(frame_step(0.0001), FINEST_FRAME_STEP);
+    }
+}

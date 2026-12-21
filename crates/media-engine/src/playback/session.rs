@@ -28,6 +28,7 @@ pub(super) struct PictureJob {
     pub(super) timeline: Arc<Timeline>,
     pub(super) at: MediaTime,
     pub(super) output: PixelSize,
+    document: u64,
     content: u64,
     start: u64,
     /// Номер кадра в проигрывании; пусто для кадра на паузе.
@@ -49,6 +50,8 @@ pub(super) struct Session {
     position: MediaTime,
     rate: f64,
     clock: Option<Clock>,
+    /// Меняется, когда открыли другой проект: его кадры чужие и показывать их нельзя.
+    document: u64,
     /// Меняется вместе с монтажом или размером: готовые кадры устаревают.
     content: u64,
     /// Меняется с каждым запуском: звук по нему узнаёт, откуда играть.
@@ -82,6 +85,7 @@ impl Session {
             position: MediaTime::ZERO,
             rate: 1.0,
             clock: None,
+            document: 0,
             content: 0,
             start: 0,
             ready: VecDeque::new(),
@@ -136,6 +140,17 @@ impl Session {
         if self.phase == PlaybackPhase::Ended {
             self.phase = PlaybackPhase::Paused;
         }
+    }
+
+    /// Другой проект: начинаем с нуля и забываем всё, что нарисовано для прежнего.
+    pub(super) fn open(&mut self, timeline: Arc<Timeline>, output: PixelSize) {
+        self.document += 1;
+        self.phase = PlaybackPhase::Paused;
+        self.clock = None;
+        self.position = MediaTime::ZERO;
+        self.shown = None;
+        self.fresh = None;
+        self.replace_content(timeline, output);
     }
 
     pub(super) fn play(&mut self, rate: f64, now: Instant) {
@@ -259,6 +274,7 @@ impl Session {
                 timeline: self.timeline.clone(),
                 at,
                 output: self.output,
+                document: self.document,
                 content: self.content,
                 start: self.start,
                 index,
@@ -301,6 +317,9 @@ impl Session {
     }
 
     pub(super) fn picture_done(&mut self, job: &PictureJob, frame: RenderedFrame, now: Instant) {
+        if job.document != self.document {
+            return;
+        }
         match job.index {
             None => {
                 // При быстрой перемотке показываем и слегка устаревший кадр: лучше он,

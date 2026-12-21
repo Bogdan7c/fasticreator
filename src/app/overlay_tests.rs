@@ -89,6 +89,40 @@ fn collect_orange_circles(shape: &Shape, _config: &AppConfig, out: &mut Vec<Pos2
     }
 }
 
+/// Кружок в центре выбранного объекта.
+fn canvas_center(shapes: &[egui::epaint::ClippedShape]) -> Option<Pos2> {
+    shapes.iter().find_map(|clipped| match &clipped.shape {
+        egui::Shape::Circle(circle)
+            if circle.stroke.color == egui::Color32::WHITE
+                && circle.fill == egui::Color32::TRANSPARENT =>
+        {
+            Some(circle.center)
+        }
+        _ => None,
+    })
+}
+
+/// Рамка выбранного клипа не закрашивает видео под собой.
+#[test]
+fn selection_outline_leaves_the_picture_visible() {
+    let (mut app, _) = selected_preview_app();
+    let context = Context::default();
+    let output = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
+    let center = canvas_center(&output.shapes).expect("selected clip has a centre mark");
+    let covers = |shape: &egui::Shape| match shape {
+        egui::Shape::Path(path) => path.closed && path.fill != egui::Color32::TRANSPARENT,
+        _ => false,
+    };
+    assert!(
+        !output.shapes.iter().any(|clipped| {
+            clipped.clip_rect.contains(center)
+                && clipped.shape.visual_bounding_rect().contains(center)
+                && covers(&clipped.shape)
+        }),
+        "the overlay must not be filled"
+    );
+}
+
 // Move проходит полный маршрут и Undo возвращает один законченный gesture.
 #[test]
 fn canvas_move_reaches_controller_and_one_undo_restores_it() {
@@ -101,7 +135,7 @@ fn canvas_move_reaches_controller_and_one_undo_restores_it() {
         .clone();
     let context = Context::default();
     let output = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
-    let center = text_center(&output.shapes, "Transform probe")
+    let center = canvas_center(&output.shapes)
         .expect("selected active clip draws a synthetic transform probe");
     let moved = center + Vec2::new(42.0, 19.0);
     let _ = run_frame(&context, &mut app, pointer_events(center, true), 0.05);
@@ -154,8 +188,7 @@ fn canvas_move_updates_an_existing_position_keyframe_at_the_playhead() {
     )]);
     let context = Context::default();
     let output = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
-    let center = text_center(&output.shapes, "Transform probe")
-        .expect("keyed transform probe is visible on canvas");
+    let center = canvas_center(&output.shapes).expect("keyed transform probe is visible on canvas");
     let moved = center + Vec2::new(42.0, 0.0);
 
     let _ = run_frame(&context, &mut app, pointer_events(center, true), 0.05);
@@ -323,7 +356,7 @@ fn canvas_escape_restores_the_start_style_without_history() {
         .clone();
     let context = Context::default();
     let output = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
-    let center = text_center(&output.shapes, "Transform probe").expect("overlay is visible");
+    let center = canvas_center(&output.shapes).expect("overlay is visible");
     let moved = center + Vec2::new(55.0, -16.0);
     let _ = run_frame(&context, &mut app, pointer_events(center, true), 0.05);
     let _ = run_frame(&context, &mut app, vec![Event::PointerMoved(moved)], 0.10);

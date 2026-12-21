@@ -12,7 +12,7 @@ use super::payload::SourceReport;
 // Импортируем запрос, намерения и source descriptor: тесты мока подают запросы напрямую.
 use super::request::{
     MediaIntent, MediaPath, MediaRequest, RequestId, ResolvedMediaSource, SessionGeneration,
-    TaskWork, TransportState,
+    TaskWork,
 };
 // Импортируем контракт исполнителя: тесты мока зовут его методы напрямую.
 use super::provider::MediaProvider;
@@ -23,7 +23,7 @@ use crate::model::ids::MediaId;
 // Импортируем вид содержимого источника: отчёт о разборе называет его.
 use crate::model::media::MediaKind;
 // Импортируем размер кадра и качество preview: намерение обязано содержать оба значения проекта.
-use crate::model::settings::{FrameSize, PreviewQuality};
+use crate::model::settings::FrameSize;
 // Импортируем точное время и диапазон источника для намерений.
 use crate::model::time::{Time, TimeRange};
 
@@ -64,21 +64,6 @@ fn clock(seconds: f64) -> MediaClock {
 fn media(value: u64) -> MediaId {
     // Значение выдал бы владелец документа; в тесте оно задаётся прямо.
     MediaId::from_value(value)
-}
-
-// Намерение «кадр превью на это время» с полным immutable snapshot.
-fn preview(at_seconds: f64) -> MediaIntent {
-    // Размер кадра приходит из настроек проекта, в тесте он задан прямо.
-    MediaIntent::PreviewFrame {
-        // Время на таймлайне проекта.
-        at: at(at_seconds),
-        // Размер кадра проекта.
-        frame_size: frame_size(),
-        // Полное качество не уменьшает размер в общих тестах контракта.
-        quality: PreviewQuality::Full,
-        // Служба не читает документ: пустой snapshot достаточен для теста очереди.
-        composition: PreviewComposition::empty(),
-    }
 }
 
 // Намерение «разобрать файл материала».
@@ -140,7 +125,6 @@ fn request(intent: MediaIntent, number: u64) -> MediaRequest {
         // Первое поколение сессии.
         SessionGeneration::FIRST,
         // Начальная версия документа.
-        DocumentStamp::INITIAL,
         // Намерение теста.
         intent,
     )

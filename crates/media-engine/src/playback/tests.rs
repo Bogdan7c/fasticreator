@@ -63,6 +63,38 @@ fn seek_on_pause_shows_the_exact_frame() {
 }
 
 #[test]
+fn opening_another_project_never_shows_the_previous_one() {
+    let player = player(counter_timeline());
+    player.seek(seconds(4.0));
+    player.play(1.0);
+    wait_for(&player, |status| {
+        status
+            .frame
+            .as_ref()
+            .filter(|frame| frame.at > seconds(4.1))?;
+        Some(())
+    });
+    let mut other = clip(
+        1,
+        VisualContent::Media(segment(quadrants(), 0.0)),
+        VisualStyle::default(),
+    );
+    other.range = range(0.0, 1.0);
+    player.open(Arc::new(timeline(vec![vec![other]])), CANVAS);
+    let first = wait_for(&player, |status| status.frame.clone());
+    assert_eq!(
+        first.at,
+        MediaTime::ZERO,
+        "новый проект открывается с начала"
+    );
+    // Красная четверть: у счётчика все кадры серые.
+    assert_color(read_pixels(&first).at(0.25, 0.25), [255, 0, 0]);
+    let status = player.poll();
+    assert_eq!(status.phase, PlaybackPhase::Paused);
+    assert_eq!(status.position, MediaTime::ZERO);
+}
+
+#[test]
 fn playback_shows_frames_in_order_on_time_and_stops_at_the_end() {
     let player = player(counter_timeline());
     player.seek(seconds(4.0));

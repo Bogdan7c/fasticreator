@@ -1,13 +1,6 @@
 //! Ошибки и поздние ответы проверяются после пользовательского ввода, до нарисованного результата.
 
-use std::{cell::RefCell, rc::Rc};
-
 use super::*;
-use crate::media::capability::MediaCapabilities;
-use crate::media::event::CancelReason;
-use crate::media::provider::MediaProvider;
-use crate::media::request::{MediaRequest, RequestId};
-use crate::media::{FrameImage, FrameOrigin, MediaClock, MediaEvent, MediaIntent};
 
 #[test]
 fn corrupt_open_and_real_save_failure_keep_document_and_draw_errors() {
@@ -57,90 +50,6 @@ fn corrupt_open_and_real_save_failure_keep_document_and_draw_errors() {
     );
 }
 
-/// Исполнитель намеренно не подтверждает отмену и отдаёт старые кадры позже нового.
-/// Это проверяет защиту UI от реального race, а не послушность стандартного mock-а.
-#[derive(Default)]
-struct LateFrames {
-    requests: Rc<RefCell<Vec<MediaRequest>>>,
-    replies: Rc<RefCell<Vec<MediaEvent>>>,
-}
-
-impl MediaProvider for LateFrames {
-    fn capabilities(&self) -> MediaCapabilities {
-        MediaCapabilities::all_supported()
-    }
-    fn submit(&mut self, request: &MediaRequest, _now: MediaClock) {
-        if matches!(request.intent(), MediaIntent::PreviewFrame { .. }) {
-            self.requests.borrow_mut().push(request.clone());
-        }
-    }
-    fn drain(&mut self, _now: MediaClock, out: &mut Vec<MediaEvent>) {
-        out.extend(self.replies.borrow_mut().drain(..));
-    }
-    fn cancel(&mut self, _request: RequestId, _reason: CancelReason, _now: MediaClock) {
-        // Отменённая работа уже закончилась на worker: ответ всё равно придёт.
-    }
-}
-
-fn reply(request: &MediaRequest) -> MediaEvent {
-    let MediaIntent::PreviewFrame { at, .. } = request.intent() else {
-        panic!("preview request required")
-    };
-    MediaEvent::FrameReady {
-        request: request.id(),
-        at: *at,
-        frame: FrameImage::new(FrameOrigin::Simulated, 1, 1, vec![30, 80, 120, 255]).unwrap(),
-    }
-}
-
-#[test]
-fn rapid_ruler_seeks_reject_late_frames_and_paint_only_latest_texture() {
-    let provider = LateFrames::default();
-    let requests = provider.requests.clone();
-    let replies = provider.replies.clone();
-    let mut app = EditorApp::for_tests(AppConfig::default());
-    app.media = MediaService::new(Box::new(provider));
-    let mut input = Interaction::new();
-    let output = input.settle(&mut app);
-    let (left, right, y) = super::super::tests::ruler_band(&output.shapes, &app.config).unwrap();
-    for ratio in [0.10, 0.25, 0.40] {
-        input.click(&mut app, Pos2::new(left + (right - left) * ratio, y));
-        input.settle(&mut app);
-    }
-    // UI не отправлял legacy preview при ruler seek.
-    assert!(requests.borrow().is_empty());
-    let shown = app.frames.current().unwrap().at();
-    let target = app.state.player.playhead();
-    assert!(shown <= target);
-    assert!(
-        target.checked_sub(shown).unwrap()
-            < app.document().settings().frame_rate().frame_duration()
-    );
-    let before = app.frames.uploaded_frames();
-    // Подписанный finite request намеренно приходит поздно: ему нет surface owner.
-    let settings = app.document().settings();
-    app.media
-        .submit(
-            MediaIntent::PreviewFrame {
-                at: crate::model::time::Time::ZERO,
-                frame_size: settings.frame_size(),
-                quality: settings.preview_quality(),
-                composition: crate::media::PreviewComposition::empty(),
-            },
-            app.media_clock,
-        )
-        .unwrap();
-    replies
-        .borrow_mut()
-        .push(reply(requests.borrow().last().unwrap()));
-    input.frame(&mut app, Vec::new());
-    assert_eq!(app.frames.current().unwrap().at(), shown);
-    assert_eq!(app.frames.uploaded_frames(), before);
-    let texture = app.frames.current().unwrap().texture().id();
-    let output = input.settle(&mut app);
-    assert!(input.context.tessellate(output.shapes, output.pixels_per_point).iter().any(|primitive| matches!(&primitive.primitive, egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == texture)));
-}
-
 #[test]
 fn offline_source_open_draws_offline_preview_without_dropping_clips() {
     let directory = TempDir::new("acceptance-offline");
@@ -167,15 +76,22 @@ fn offline_source_open_draws_offline_preview_without_dropping_clips() {
         texts.iter().any(|text| text.contains("Offline")),
         "{texts:?}"
     );
-    assert!(app.frames.current().is_none());
-    // Offline действует только на активный media layer: после клипа это валидный gap.
+    // Движок получил пропажу как пустой слой и не пытается открыть файл.
+    assert!(matches!(
+        app.fake_playback().state().timeline.visual_tracks[0].clips[0].content,
+        media_engine::timeline::VisualContent::Missing
+    ));
+    // Недоступен только клип: за его концом превью снова работает.
     app.apply_transport_action(crate::state::player::TransportAction::GoToEnd);
     let texts = labels(&input.settle(&mut app));
-    assert!(texts.iter().any(|text| text == "No frame at this time"));
-    // Возвращение к началу снова блокирует missing source; никаких «успешных» кадров нет.
+    assert!(
+        !texts.iter().any(|text| text == "Preview offline"),
+        "{texts:?}"
+    );
+    // Возвращение к началу снова честно показывает пропажу.
     app.apply_transport_action(crate::state::player::TransportAction::GoToStart);
-    input.settle(&mut app);
-    assert!(app.frames.current().is_none());
+    let texts = labels(&input.settle(&mut app));
+    assert!(texts.iter().any(|text| text == "Preview offline"));
 }
 
 /// Координаты берутся из реально нарисованного значка Play и его clip rect.

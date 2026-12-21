@@ -9,7 +9,6 @@ use crate::model::time::Time;
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlaybackSource {
     content_key: MediaContentKey,
-    name: String,
     streams: MediaStreams,
     duration: Time,
     resolved: ResolvedMediaSource,
@@ -41,7 +40,6 @@ impl PlaybackSource {
         }
         Ok(Self {
             content_key: source.content_key(),
-            name: source.name().to_owned(),
             streams: source.streams(),
             duration: source.duration(),
             resolved,
@@ -51,10 +49,6 @@ impl PlaybackSource {
     /// Адрес конкретного содержимого, а не только библиотечного MediaId.
     pub fn content_key(&self) -> MediaContentKey {
         self.content_key
-    }
-    /// Подпись не используется как путь или codec metadata.
-    pub fn name(&self) -> &str {
-        &self.name
     }
     /// Только действительно подтверждённые виды потоков; codec/index модель не хранит.
     pub fn streams(&self) -> MediaStreams {

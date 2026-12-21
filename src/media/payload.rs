@@ -68,6 +68,7 @@ impl SourceReport {
     }
 
     // Отдаём вид содержимого.
+    #[cfg(test)]
     pub const fn kind(&self) -> MediaKind {
         // Возвращаем вид, названный сервисом.
         self.kind
@@ -80,12 +81,14 @@ impl SourceReport {
     }
 
     // Отдаём признак видеопотока.
+    #[cfg(test)]
     pub const fn has_video(&self) -> bool {
         // Возвращаем признак наличия видео.
         self.has_video
     }
 
     // Отдаём признак звукового потока.
+    #[cfg(test)]
     pub const fn has_audio(&self) -> bool {
         // Возвращаем признак наличия звука.
         self.has_audio

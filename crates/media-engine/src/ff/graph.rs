@@ -1,6 +1,5 @@
 //! Граф фильтров FFmpeg. Параметры задаются по именам, а не строкой описания:
 //! текст титра или путь с двоеточием не нужно экранировать.
-use super::hardware::GpuDevice;
 use crate::error::{EngineError, Result};
 use ffmpeg_next::{Error, Rational, ffi::*, frame};
 use std::{ffi::CString, ptr};
@@ -77,20 +76,6 @@ impl FilterGraph {
         Ok(node)
     }
 
-    /// То же для фильтра, который работает на видеокарте.
-    pub(crate) fn add_on_gpu(
-        &mut self,
-        filter: &str,
-        options: &[(&str, String)],
-        device: &GpuDevice,
-    ) -> Result<Node> {
-        let node = self.allocate(filter)?;
-        // SAFETY: узел ещё не инициализирован; ссылкой дальше владеет libavfilter.
-        unsafe { (*node.0).hw_device_ctx = device.new_reference()? };
-        self.set_options(filter, node, options)?;
-        Ok(node)
-    }
-
     fn set_options(&mut self, filter: &str, node: Node, options: &[(&str, String)]) -> Result<()> {
         for (key, value) in options {
             let key_c = c_string(filter, key)?;
@@ -101,7 +86,7 @@ impl FilterGraph {
                     node.0.cast(),
                     key_c.as_ptr(),
                     value_c.as_ptr(),
-                    AV_OPT_SEARCH_CHILDREN as i32,
+                    AV_OPT_SEARCH_CHILDREN,
                 )
             };
             check(&format!("{filter}: {key}={value}"), status)?;
@@ -215,24 +200,6 @@ impl FilterGraph {
             }
             Ok(owned)
         }
-    }
-
-    /// Меняет параметр работающего фильтра без пересборки графа.
-    pub(crate) fn command(&mut self, node: Node, command: &str, value: &str) -> Result<()> {
-        let command_c = c_string(command, command)?;
-        let value_c = c_string(command, value)?;
-        // SAFETY: узел принадлежит этому графу; буфер ответа не нужен.
-        let status = unsafe {
-            avfilter_process_command(
-                node.0,
-                command_c.as_ptr(),
-                value_c.as_ptr(),
-                ptr::null_mut(),
-                0, // длина буфера ответа
-                0, // flags
-            )
-        };
-        check(&format!("{command}={value}"), status)
     }
 
     /// Подаёт кадр; сам кадр остаётся у вызывающего и может быть подан снова.

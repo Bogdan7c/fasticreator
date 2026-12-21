@@ -41,7 +41,7 @@ impl SoundWriter {
             .audio()
             .map_err(encode_error)?;
         context.set_rate(format.sample_rate as i32);
-        context.set_channel_layout(layout.clone());
+        context.set_channel_layout(layout);
         context.set_format(SAMPLE_FORMAT);
         context.set_bit_rate(bit_rate as usize);
         context.set_time_base(time_base);
@@ -84,7 +84,7 @@ impl SoundWriter {
                 first + self.written,
                 &mut mixed,
             ))?;
-            let mut samples = frame::Audio::new(SAMPLE_FORMAT, block, self.layout.clone());
+            let mut samples = frame::Audio::new(SAMPLE_FORMAT, block, self.layout);
             samples.set_rate(self.format.sample_rate);
             samples.set_pts(Some(self.written));
             for channel in 0..channels {

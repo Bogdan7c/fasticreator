@@ -130,6 +130,25 @@ fn paint(
     paint_in(&context, state, project, panel, config, frames)
 }
 
+/// Панель проверяется без движка: кадров и волн нет.
+struct NoVisuals;
+
+impl ClipVisuals for NoVisuals {
+    fn frame(
+        &self,
+        _content: crate::model::media::MediaContentKey,
+        _at: Time,
+    ) -> Option<egui::load::SizedTexture> {
+        None
+    }
+    fn waveform(
+        &self,
+        _content: crate::model::media::MediaContentKey,
+    ) -> Option<&crate::media::payload::Waveform> {
+        None
+    }
+}
+
 // Рисуем последовательность кадров панели в готовом контексте.
 //
 // Отдельный вход с контекстом нужен измерениям: прогрев и измеряемые кадры обязаны идти
@@ -165,15 +184,17 @@ fn paint_in(
                 state,
                 config,
                 project,
-                HistoryButtons {
-                    undo: Availability::enabled(),
-                    redo: Availability::enabled(),
-                },
-                // Жест владельца документа закрыт: панель его не открывает в этом тесте.
-                DocumentGesture::Idle,
-                // Настройки рабочего пространства: пауза при скраббинге включена.
-                TimelineOptions {
-                    pause_on_scrub: true,
+                TimelineInputs {
+                    history: HistoryButtons {
+                        undo: Availability::enabled(),
+                        redo: Availability::enabled(),
+                    },
+                    // Жест владельца документа закрыт: панель его не открывает в этом тесте.
+                    document_gesture: DocumentGesture::Idle,
+                    options: TimelineOptions {
+                        pause_on_scrub: true,
+                    },
+                    visuals: &NoVisuals,
                 },
             );
             // Панель не должна порождать действий от одной отрисовки.
@@ -334,11 +355,10 @@ fn playback_keeps_an_offscreen_playhead_in_the_timeline_view() {
     );
     state
         .player
-        .observe_clock(crate::playback::clock::ClockSnapshot {
-            position: crate::playback::time::ProjectTime::new(
-                Time::try_from_secs_f64(30.0).unwrap(),
-            ),
-            state: crate::playback::clock::ClockState::Playing,
+        .observe_clock(crate::state::player::ClockSnapshot {
+            position: Time::try_from_secs_f64(30.0).unwrap(),
+            state: crate::state::player::ClockState::Playing,
+            rate: 1.0,
         });
     // Настоящая отрисовка панели применяет follow-playhead перед рисованием дорожек.
     let _ = paint(

@@ -6,11 +6,11 @@ use crate::model::ids::MediaId;
 // Импортируем точное время и диапазон источника.
 use crate::model::time::Time;
 // Импортируем кадр: он приходит как пиксели, а не как ресурс отображения.
-use super::frame::FrameImage;
+use super::frame::FramePicture;
 // Импортируем полезную нагрузку ответов, которая не является кадром.
 use super::payload::{SourceReport, Waveform};
 // Импортируем идентификатор запроса, путь материала и состояние транспорта.
-use super::request::{MediaPath, RequestId, TransportState};
+use super::request::{MediaPath, RequestId};
 
 // Причина отказа исполнителя: интерфейс объясняет отказ словами, а не общим «не получилось».
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,8 +28,6 @@ pub enum MediaFailure {
 pub enum CancelReason {
     // Отмену попросил пользователь.
     RequestedByUser,
-    // Запрос вытеснен более новым: у кадра превью актуален только последний.
-    Superseded,
     // Расчёт по источнику перестал попадать в видимую часть интерфейса: он ещё может
     // понадобиться при обратной прокрутке, поэтому отменяется без terminal-состояния.
     OutOfView,
@@ -47,7 +45,7 @@ pub enum MediaEvent {
         // Время, которое изображает кадр.
         at: Time,
         // Пиксели кадра.
-        frame: FrameImage,
+        frame: FramePicture,
     },
     // Файл материала разобран.
     //
@@ -71,18 +69,11 @@ pub enum MediaEvent {
         // Размах амплитуды по диапазону источника.
         waveform: Waveform,
     },
-    // Транспорт принял команду: это подтверждение, а не второй источник времени для UI.
-    TransportReady {
-        // Запрос, на который отвечает подтверждение.
-        request: RequestId,
-        // Позиция, которую принял provider.
-        at: Time,
-        // Состояние воспроизведения, которое принял provider.
-        state: TransportState,
-        // Состояние отдельного мониторинга audio preview.
-        monitor_audio: bool,
-    },
     // Промежуточный прогресс длительной задачи: запрос остаётся в работе.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "долгие задачи движка появятся с экспортом")
+    )]
     Progress {
         // Запрос длительной задачи.
         request: RequestId,
@@ -92,6 +83,10 @@ pub enum MediaEvent {
         total: u32,
     },
     // Длительная задача завершена.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "долгие задачи движка появятся с экспортом")
+    )]
     TaskFinished {
         // Запрос длительной задачи.
         request: RequestId,
@@ -124,8 +119,6 @@ impl MediaEvent {
             Self::SourceAnalyzed { request, .. } => *request,
             // Форма волны.
             Self::WaveformReady { request, .. } => *request,
-            // Подтверждение транспорта.
-            Self::TransportReady { request, .. } => *request,
             // Прогресс длительной задачи.
             Self::Progress { request, .. } => *request,
             // Завершение длительной задачи.

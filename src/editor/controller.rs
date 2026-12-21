@@ -14,7 +14,7 @@
 use std::time::SystemTime;
 
 // Импортируем типы документа, которые нужны применению команд.
-use crate::model::project::{EditOutcome, Project};
+use crate::model::project::{EditOutcome, InsertedClip, Project};
 
 // Импортируем типизированные команды монтажа.
 use super::command::EditorCommand;
@@ -300,6 +300,19 @@ impl EditorController {
     }
 }
 
+/// Описание клипа, вставшего на свою или на новую дорожку.
+fn placement_changes(placed: InsertedClip) -> impl Iterator<Item = DocumentChange> {
+    let InsertedClip {
+        clip,
+        track,
+        track_is_new,
+    } = placed;
+    track_is_new
+        .then_some(DocumentChange::TrackInserted { track })
+        .into_iter()
+        .chain([DocumentChange::ClipInserted { track, clip }])
+}
+
 // Применяем одну команду к документу.
 // Функция не знает про ревизию, историю и жесты: их ведёт владелец документа.
 fn apply_one(
@@ -312,15 +325,6 @@ fn apply_one(
     match command {
         // Группу применяем на копии документа: части не должны расходиться.
         EditorCommand::Group(parts) => apply_parts(document, parts),
-        // Вставка клипа: дорожка, источник и время проверяются владельцем документа.
-        //
-        // Место проверяется здесь же: вставка из интерфейса не накладывает клипы на главной
-        // дорожке. Наборы данных и файл проекта собираются через `add_clip` и правила места
-        // не касаются: документ читается таким, каким был записан.
-        EditorCommand::InsertClip { track, spec } => document
-            .insert_clip_checked(track, spec)
-            .map(|clip| DocumentChange::ClipInserted { track, clip })
-            .map_err(CommandError::Clip),
         // Вставка клипа на новую дорожку: дорожка и клип — одна правка.
         //
         // Описание группы то же, что у переезда на новую дорожку: сначала дорожка,
@@ -335,6 +339,15 @@ fn apply_one(
                     // Затем сам клип: выделение встанет на него.
                     DocumentChange::ClipInserted { track, clip },
                 ])
+            })
+            .map_err(CommandError::Clip),
+        // Материал со своим звуком: описание перечисляет всё появившееся по порядку,
+        // основной клип последним — на нём и останется выделение.
+        EditorCommand::InsertMedia { spec, place } => document
+            .insert_media(spec, place)
+            .map(|inserted| {
+                let placed = inserted.sound.into_iter().chain([inserted.main]);
+                DocumentChange::Group(placed.flat_map(placement_changes).collect())
             })
             .map_err(CommandError::Clip),
         // Добавление медиаисточника: идентификатор выдаёт владелец документа.

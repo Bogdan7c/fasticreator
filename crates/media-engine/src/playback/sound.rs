@@ -32,19 +32,28 @@ const REFILL_INTERVAL: Duration = Duration::from_millis(10);
 /// Сколько ждать, пока карта заметит новый запуск.
 const FLUSH_TIMEOUT: Duration = Duration::from_millis(300);
 
-/// Пиковая громкость последнего куска, для индикатора.
+/// Общее между интерфейсом и вызовом карты: индикатор громкости и выключатель звука.
 #[derive(Debug, Default)]
-pub(super) struct Levels([AtomicU32; CHANNELS]);
+pub(super) struct Levels {
+    /// Пиковая громкость последнего куска.
+    peaks: [AtomicU32; CHANNELS],
+    /// Не слышно, но индикатор и часы продолжают работать.
+    muted: AtomicBool,
+}
 
 impl Levels {
     pub(super) fn read(&self) -> [f32; CHANNELS] {
-        self.0
+        self.peaks
             .each_ref()
             .map(|level| f32::from_bits(level.load(Ordering::Relaxed)))
     }
 
+    pub(super) fn set_muted(&self, muted: bool) {
+        self.muted.store(muted, Ordering::Relaxed);
+    }
+
     fn write(&self, peaks: [f32; CHANNELS]) {
-        for (level, peak) in self.0.iter().zip(peaks) {
+        for (level, peak) in self.peaks.iter().zip(peaks) {
             level.store(peak.to_bits(), Ordering::Relaxed);
         }
     }
@@ -118,6 +127,9 @@ impl Callback {
                         sample
                     };
                 }
+            }
+            if self.levels.muted.load(Ordering::Relaxed) {
+                output.fill(0.0);
             }
             self.played += frames as u64;
         }
@@ -381,6 +393,19 @@ mod tests {
         callback.fill(&mut output, Duration::ZERO);
         assert_eq!(output, [0.0; 6]);
         assert_eq!(callback.control.acknowledged.load(Ordering::Acquire), 1);
+    }
+
+    #[test]
+    fn muted_card_is_silent_but_time_and_meter_go_on() {
+        let (mut producer, mut callback) = callback(2);
+        callback.levels.set_muted(true);
+        producer.push(0.5).unwrap();
+        producer.push(0.6).unwrap();
+        let mut output = [9.0; 2];
+        callback.fill(&mut output, Duration::ZERO);
+        assert_eq!(output, [0.0; 2]);
+        assert_eq!(callback.levels.read(), [0.5, 0.6]);
+        assert_eq!(callback.played, 1);
     }
 
     #[test]

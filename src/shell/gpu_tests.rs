@@ -1,11 +1,11 @@
 //! Native contract gate: настоящий window -> compose -> encode -> submit -> present.
 //! Один ignored gate запускается явно на рабочем столе, а не выдаёт headless за GPU.
 use super::*;
+use crate::shell::gpu::FrameDropReason;
 use crate::{
     config::AppConfig,
     model::fixtures::{CliRequest, parse_args},
 };
-use render_wgpu_shell::RenderFrameDropReason;
 #[path = "input_probe.rs"]
 mod input_probe;
 
@@ -13,6 +13,7 @@ struct Probe {
     runtime: Option<WindowRuntime>,
     editors: Vec<EditorApp>,
     settings: WindowSettings,
+    repaint: EventLoopProxy<RepaintAt>,
     phase: usize,
     error: Option<anyhow::Error>,
     input_probe: input_probe::InputProbe,
@@ -22,26 +23,24 @@ struct Probe {
 impl Probe {
     fn verify_encode_boundary(&mut self) -> Result<()> {
         let runtime = self.runtime.as_mut().context("native window must exist")?;
-        let packet = |size, scale| RenderFrameInput {
-            window: runtime.window.as_ref(),
-            video_frame: None,
-            egui_paint_jobs: Vec::new(),
-            egui_textures_delta: egui::TexturesDelta::default(),
-            screen: RenderScreenDescriptor {
-                size_in_pixels: size,
-                pixels_per_point: scale,
-            },
-            video_viewport: render_core::RenderViewport::full_surface(size[0], size[1]),
-            video_exclusion_rects: Vec::new(),
-            window_corner_mask: WindowCornerMask::square(),
+        let packet = |size, scale| UiFrame {
+            paint_jobs: Vec::new(),
+            textures_delta: egui::TexturesDelta::default(),
+            size_in_pixels: size,
+            pixels_per_point: scale,
         };
+        let window = runtime.window.clone();
         assert!(matches!(
-            runtime.renderer.encode_frame(packet([0, 780], 1.0)),
-            RenderEncodeOutcome::Dropped(RenderFrameDropReason::ZeroSizedTarget)
+            runtime
+                .renderer
+                .encode_frame(&window, packet([0, 780], 1.0)),
+            EncodeOutcome::Dropped(FrameDropReason::ZeroSizedTarget)
         ));
         assert!(matches!(
-            runtime.renderer.encode_frame(packet([1360, 780], f32::NAN)),
-            RenderEncodeOutcome::Failed(_)
+            runtime
+                .renderer
+                .encode_frame(&window, packet([1360, 780], f32::NAN)),
+            EncodeOutcome::Failed(_)
         ));
         // Реальный atlas/mesh проходит encode+abort; следующий draw использует тот же atlas.
         let output = runtime.context.run_ui(
@@ -59,14 +58,14 @@ impl Probe {
             .tessellate(output.shapes, output.pixels_per_point);
         assert!(!paint_jobs.is_empty());
         assert!(!output.textures_delta.set.is_empty());
-        let abort_packet = RenderFrameInput {
-            egui_paint_jobs: paint_jobs,
-            egui_textures_delta: output.textures_delta,
+        let abort_packet = UiFrame {
+            paint_jobs,
+            textures_delta: output.textures_delta,
             ..packet([1360, 780], output.pixels_per_point)
         };
         // Abort не выдаёт receipt; renderer снова доступен после drop.
-        match runtime.renderer.encode_frame(abort_packet) {
-            RenderEncodeOutcome::Encoded(frame) => drop(frame),
+        match runtime.renderer.encode_frame(&window, abort_packet) {
+            EncodeOutcome::Encoded(frame) => drop(frame),
             _ => anyhow::bail!("Expected encoded abort probe"),
         }
         assert!(runtime.renderer.device_lost_state()?.is_none());
@@ -74,7 +73,7 @@ impl Probe {
     }
 }
 
-impl ApplicationHandler for Probe {
+impl ApplicationHandler<RepaintAt> for Probe {
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(mut runtime) = self.runtime.take() {
             self.input_probe.restore_clipboard(&mut runtime);
@@ -91,7 +90,7 @@ impl ApplicationHandler for Probe {
         if self.runtime.is_some() {
             return;
         }
-        match WindowRuntime::new(event_loop, &self.settings) {
+        match WindowRuntime::new(event_loop, &self.settings, self.repaint.clone()) {
             Ok(runtime) => {
                 self.runtime = Some(runtime);
                 if let Err(error) = self.verify_encode_boundary() {
@@ -136,10 +135,7 @@ impl ApplicationHandler for Probe {
                 }
                 let editor = &mut self.editors[self.phase];
                 match runtime.draw(editor, event_loop) {
-                    Ok(NativeFrameOutcome::Submitted(receipt)) => {
-                        assert!(receipt.poll_error.is_none());
-                        assert!(receipt.timing.renderer_elapsed > Duration::ZERO);
-                    }
+                    Ok(NativeFrameOutcome::Submitted) => {}
                     Ok(NativeFrameOutcome::Skipped) => {
                         runtime.window.request_redraw();
                         return;
@@ -193,7 +189,7 @@ fn run_probe(kind: NativeProbeKind) {
         let fixture = crate::model::fixtures::Fixture::load(request.fixture.unwrap());
         editors.push(EditorApp::for_tests_with_fixture(config, fixture));
     }
-    let mut builder = EventLoop::builder();
+    let mut builder = EventLoop::with_user_event();
     winit::platform::wayland::EventLoopBuilderExtWayland::with_any_thread(
         &mut builder,
         true, /* any_thread: test harness thread */
@@ -212,6 +208,7 @@ fn run_probe(kind: NativeProbeKind) {
         runtime: None,
         editors,
         settings: settings.unwrap(),
+        repaint: event_loop.create_proxy(),
         phase: 0,
         error: None,
         input_probe: input_probe::InputProbe::new(),

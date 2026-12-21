@@ -53,7 +53,7 @@ pub fn probe(path: &Path) -> Result<MediaInfo> {
     if video.is_none() && audio.is_none() {
         return Err(EngineError::open(path, "в файле нет ни видео, ни звука"));
     }
-    let microseconds = Rational::new(1, ffi::AV_TIME_BASE as i32);
+    let microseconds = Rational::new(1, ffi::AV_TIME_BASE);
     let duration = (!is_still_image(&input) && input.duration() > 0)
         .then(|| MediaTime::from_stream_units(input.duration(), microseconds));
     if duration.is_none() && !is_still_image(&input) {

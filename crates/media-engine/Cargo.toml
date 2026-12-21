@@ -20,6 +20,13 @@ bytemuck = { version = "1", features = ["derive"] }
 cpal = "0.18"
 rtrb = "0.4.1"
 
+# Нужен только тестовой оснастке.
+pollster = { version = "0.4", optional = true }
+
+[features]
+# Видеокарта, сгенерированные файлы и чтение пикселей для проверок других крейтов.
+test-support = ["dep:pollster"]
+
 [dev-dependencies]
 pollster = "0.4"
 

@@ -78,6 +78,7 @@ impl FixtureId {
     ];
 
     // Набор, который открывается без аргументов: он сохраняет текущий вид.
+    #[cfg(test)]
     pub fn default_id() -> Self {
         // Эталонный вид остаётся поведением по умолчанию.
         Self::Demo
@@ -161,6 +162,8 @@ pub struct RunRequest {
     pub window_size: Option<Vec2>,
     // Путь файла настроек рабочего пространства: так проверка не трогает настройки пользователя.
     pub workspace_path: Option<PathBuf>,
+    /// Файл проекта, который открывается сразу после запуска.
+    pub project_path: Option<PathBuf>,
 }
 
 // Что просит командная строка при запуске приложения.
@@ -178,7 +181,7 @@ pub fn usage() -> String {
     // Начинаем с названия приложения и строки запуска.
     let mut text = String::from(
         // Строка запуска перечисляет ключи разработки и справку.
-        "Fasticut\nUsage: fasticut [--fixture <name>] [--window <WxH>] [--workspace <file>]\n\
+        "Fasticut\nUsage: fasticut [<project file>] [--fixture <name>] [--window <WxH>] [--workspace <file>]\n\
          \x20      fasticut --list-fixtures\n\
          Fixtures:\n",
     );
@@ -201,6 +204,8 @@ pub fn parse_args(args: &[String]) -> Result<CliRequest, String> {
     let mut window_size: Option<Vec2> = None;
     // Путь настроек компоновки: его называют, чтобы проверка не меняла настройки пользователя.
     let mut workspace_path: Option<PathBuf> = None;
+    // Файл проекта указывают без ключа: так его передаёт и файловый менеджер.
+    let mut project_path: Option<PathBuf> = None;
     // Пока аргументы не закончились, разбираем текущий.
     while index < args.len() {
         // Берём очередной аргумент по индексу.
@@ -279,6 +284,11 @@ pub fn parse_args(args: &[String]) -> Result<CliRequest, String> {
             // Продолжаем разбор остальных аргументов.
             continue;
         }
+        if !arg.starts_with('-') && project_path.is_none() {
+            project_path = Some(PathBuf::from(arg));
+            index += 1;
+            continue;
+        }
         // Любой незнакомый аргумент отвергаем с подсказкой.
         return Err(format!("Unknown argument {arg:?}.\n{}", usage()));
     }
@@ -290,6 +300,7 @@ pub fn parse_args(args: &[String]) -> Result<CliRequest, String> {
         window_size,
         // Путь настроек компоновки, если его назвали.
         workspace_path,
+        project_path,
     }))
 }
 
@@ -355,6 +366,7 @@ impl Fixture {
     }
 
     // Набор по умолчанию: то, что открывается без аргументов запуска.
+    #[cfg(test)]
     pub fn default_fixture() -> Self {
         // Делегируем загрузку набору по умолчанию.
         Self::load(FixtureId::default_id())
@@ -474,6 +486,24 @@ mod tests {
     }
 
     // Проверяем, что вертикальный набор действительно вертикальный.
+    #[test]
+    fn plain_argument_is_the_project_to_open() {
+        let parse = |args: &[&str]| {
+            parse_args(&args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>())
+        };
+        let Ok(CliRequest::Run(run)) = parse(&["/tmp/film.fcut", "--workspace", "/tmp/ws.toml"])
+        else {
+            panic!("project path must be accepted");
+        };
+        assert_eq!(run.project_path, Some(PathBuf::from("/tmp/film.fcut")));
+        assert_eq!(run.workspace_path, Some(PathBuf::from("/tmp/ws.toml")));
+        assert!(
+            parse(&["a.fcut", "b.fcut"]).is_err(),
+            "one window — one project"
+        );
+        assert!(parse(&["--film.fcut"]).is_err());
+    }
+
     #[test]
     // Тест вертикального проекта.
     fn vertical_fixture_is_vertical() {

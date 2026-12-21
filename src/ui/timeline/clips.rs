@@ -51,6 +51,7 @@ use crate::ui::timeline::split::split_clip;
 // Импортируем оболочку намерений панели: контекстное меню берёт готовый план удаления,
 // но этому модулю нужно вернуть только документные действия.
 use crate::ui::timeline::TimelineAction;
+use crate::ui::timeline::clip_body::{ClipBody, ClipVisuals};
 use crate::widgets::menu::{menu_frame, menu_row};
 
 // Отступ плашки клипа от кромок дорожки сверху и снизу.
@@ -69,7 +70,7 @@ const MARQUEE_FILL_ALPHA: f32 = 0.18;
 const EDGE_HANDLE_WIDTH_PX: f32 = 2.0;
 
 // Всё, что нужно отрисовке и вводу клипов: геометрия, документ и раскладка строк.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct ClipsContext<'a> {
     // Области кадра: колонка заголовков, область времени, линейка и дорожки.
     pub frame: TimelineFrame,
@@ -77,8 +78,8 @@ pub struct ClipsContext<'a> {
     pub view: TimelineView,
     // Вертикальная раскладка дорожек: по ней предпросмотр встаёт на нужную строку.
     pub rows: TrackRows<'a>,
-    // Соотношение сторон кадра проекта для кадров плёнки.
-    pub frame_aspect: f32,
+    /// Кадры и волны клипов.
+    pub visuals: &'a dyn ClipVisuals,
     // Конфиг с высотами дорожек, цветами клипов и размерами заголовка.
     pub config: &'a AppConfig,
     // Документ проекта: только чтение.
@@ -169,21 +170,20 @@ pub fn show_clips(
             &painter,
             rect,
             ClipChipParams {
-                // Данные клипа для имени и длительности.
                 clip,
-                // Тип дорожки выбирает начинку плашки.
-                kind: track.kind(),
-                // Заливка зависит от типа дорожки.
+                // Цвет плашки по типу дорожки: видео, текст или звук.
                 fill: clip_color(track.kind(), ctx.config),
-                // Сдвиг силуэтов кадров идёт от идентификатора, а не от позиции в списке.
-                offset: clip.id().value() as usize,
-                // Кадры плёнки повторяют соотношение сторон кадра проекта.
-                frame_aspect: ctx.frame_aspect,
-                // Конфиг для рамки и кольца фокуса.
                 config: ctx.config,
             },
-            // Признаки плашки собираются из отклика и отметки выбора.
             clip_chip_state(&response, selection),
+            |painter, body| {
+                let content = ClipBody {
+                    clip,
+                    document: ctx.document,
+                    visuals: ctx.visuals,
+                };
+                content.paint(painter, body);
+            },
         );
         // Полосы захвата видны там, где пользователь может взяться за край.
         draw_edge_handles(&painter, rect, &response, ctx.config);

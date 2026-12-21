@@ -129,6 +129,16 @@ impl Player {
         self.change(|session, _| session.replace_content(timeline, output));
     }
 
+    /// Другой проект: проигрывание останавливается в начале, прежний кадр уже не придёт.
+    pub fn open(&self, timeline: Arc<Timeline>, output: PixelSize) {
+        self.change(|session, _| session.open(timeline, output));
+    }
+
+    /// Выключает звук в колонках. Часы, индикатор и громкость в проекте не меняются.
+    pub fn set_muted(&self, muted: bool) {
+        self.levels.set_muted(muted);
+    }
+
     /// `rate` — скорость: 1 обычная, 2 вдвое быстрее, отрицательная — назад.
     /// Звук есть только на обычной скорости.
     pub fn play(&self, rate: f64) {
@@ -141,6 +151,10 @@ impl Player {
 
     pub fn seek(&self, at: MediaTime) {
         self.change(|session, _| session.seek(at));
+    }
+
+    pub fn position(&self) -> MediaTime {
+        self.shared.lock().position(Instant::now())
     }
 
     pub fn poll(&self) -> PlayerStatus {

@@ -16,12 +16,10 @@ use egui::{Align, Layout, Popup, ScrollArea, Sense, Ui, Vec2, WidgetInfo, Widget
 
 // Импортируем конфиг темы и размеров.
 use crate::config::AppConfig;
-// Импортируем честное происхождение кадра.
-use crate::media::FrameOrigin;
 // Импортируем waveform payload для read-only visual DTO.
 use crate::media::payload::Waveform;
 // Импортируем frame texture handle: панель рисует заимствованный ресурс, не владея им.
-use egui::TextureHandle;
+use egui::load::SizedTexture;
 // Импортируем библиотеку: вкладки, запрос показа и адреса карточек.
 use crate::library::{
     CardFilter, CardSort, CardView, LibrarySection, LibraryTab, collect_cards, resolve_card,
@@ -92,9 +90,7 @@ const LIST_ROW_GAP: f32 = 4.0;
 // Один read-only visual result карточки: UI знает содержимое, но не знает владельца cache.
 pub(crate) struct LibraryVisual<'a> {
     // Texture video thumbnail, если она готова.
-    pub thumbnail: Option<&'a TextureHandle>,
-    // Происхождение готовой текстуры для честной маркировки mock результата.
-    pub thumbnail_origin: Option<FrameOrigin>,
+    pub thumbnail: Option<SizedTexture>,
     // Peaks audio waveform, если они готовы.
     pub waveform: Option<&'a Waveform>,
     // Provider завершился terminal failure: UI не рисует выдуманный placeholder.
@@ -573,10 +569,6 @@ fn library_body(
                             entry,
                             // Texture готового video thumbnail остаётся во владении cache.
                             thumbnail: visual.as_ref().and_then(|visual| visual.thumbnail),
-                            // Происхождение готовой текстуры необходимо для честной mock маркировки.
-                            thumbnail_origin: visual
-                                .as_ref()
-                                .and_then(|visual| visual.thumbnail_origin),
                             // Import cards ещё не имеют source и не могут показать media loading state.
                             has_media_source: content.is_some(),
                             // Peaks готовой audio waveform остаются во владении cache.

@@ -14,7 +14,7 @@ fn stream_origin(input: &format::context::Input, time_base: Rational) -> i64 {
         return 0;
     }
     // Время контейнера FFmpeg измеряет в микросекундах.
-    let microseconds = Rational::new(1, ffi::AV_TIME_BASE as i32);
+    let microseconds = Rational::new(1, ffi::AV_TIME_BASE);
     MediaTime::from_stream_units(start, microseconds).to_stream_units(time_base)
 }
 

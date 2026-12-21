@@ -45,11 +45,6 @@ impl ClipTimeMapping {
         }
     }
 
-    /// Активность полуоткрытая: конец клипа уже принадлежит следующему instance.
-    pub fn contains(self, at: ProjectTime) -> bool {
-        self.timeline.contains(at.time())
-    }
-
     /// Экстраполяция допустима для preroll; проверка активности принадлежит caller.
     /// Округление модели: ближайший тик, половина от нуля, ненулевой минимум ±1.
     pub fn source_at(self, at: ProjectTime) -> Result<SourceTime, ModelError> {
@@ -59,16 +54,5 @@ impl ClipTimeMapping {
             .time()
             .checked_add(offset)
             .map(SourceTime::new)
-    }
-
-    /// Проекция фактического PTS, а не requested target. Не зажимает preroll в ноль.
-    /// После округления обратимость ограничена разрешением тика; равенства не требуем.
-    pub fn project_at(self, at: SourceTime) -> Result<ProjectTime, ModelError> {
-        let local = at.time().checked_sub(self.source_start.time())?;
-        let offset = local.divided(self.speed.ratio())?;
-        self.timeline
-            .start()
-            .checked_add(offset)
-            .map(ProjectTime::new)
     }
 }
