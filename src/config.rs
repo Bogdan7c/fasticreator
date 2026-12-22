@@ -297,7 +297,7 @@ impl Default for LayoutConfig {
             timeline_scrollbar_height: 12.0,
             ruler_height: 22.0,
             track_height: 52.0,
-            narrow_track_height: 24.0,
+            narrow_track_height: 32.0,
             track_header_width: 112.0,
             // Минимум совпадает с суммой стартовых панелей и центра, иначе макет развалится.
             min_window_size: Vec2::new(1200.0, 640.0),

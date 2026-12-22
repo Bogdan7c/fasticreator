@@ -29,7 +29,7 @@ use crate::model::media::{MediaKind, MediaLibrary, MediaSource};
 // Импортируем точную дробь для скорости клипа.
 use crate::model::rational::Rational;
 // Импортируем настройки проекта: размер кадра, частоту кадров и звук.
-use crate::model::settings::ProjectSettings;
+use crate::model::settings::{FrameSize, ProjectSettings};
 // Импортируем точную модель времени и полуоткрытые интервалы.
 use crate::model::time::{Time, TimeRange};
 
@@ -352,6 +352,12 @@ impl ClipSpec {
             // Текст идёт с обычной скоростью.
             speed: Speed::NORMAL,
         }
+    }
+
+    /// Подбирает размер букв нового титра под кадр проекта. Остальные клипы не меняются.
+    pub fn with_text_fitted_to(mut self, frame: FrameSize) -> Self {
+        self.text_presentation = self.text_presentation.map(|text| text.fitted_to(frame));
+        self
     }
 
     // Описываем вручную введённый subtitle: диапазон живёт в клипе, а не в панели.

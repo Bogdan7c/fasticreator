@@ -7,6 +7,7 @@ mod output;
 mod passes;
 mod source;
 mod text;
+mod text_wrap;
 
 #[cfg(test)]
 mod tests;

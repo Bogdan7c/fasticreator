@@ -150,6 +150,24 @@ impl FilterGraph {
         })
     }
 
+    /// Меняет параметр работающего фильтра: действует со следующего кадра.
+    /// Годится только для параметров, которые FFmpeg помечает изменяемыми на ходу.
+    pub(crate) fn change_option(&mut self, node: Node, key: &str, value: &str) -> Result<()> {
+        let key_c = c_string(key, key)?;
+        let value_c = c_string(key, value)?;
+        // SAFETY: узел принадлежит этому графу, строки живы на время вызова, ответ не нужен.
+        check(key, unsafe {
+            avfilter_process_command(
+                node.0,
+                key_c.as_ptr(),
+                value_c.as_ptr(),
+                ptr::null_mut(),
+                0, /* res_len */
+                0, /* flags */
+            )
+        })
+    }
+
     /// Подаёт кадр; сам кадр остаётся у вызывающего и может быть подан снова.
     pub(crate) fn push(&mut self, input: Node, frame: &ffmpeg_next::Frame) -> Result<()> {
         // SAFETY: флаг KEEP_REF велит FFmpeg создать собственную ссылку на данные.

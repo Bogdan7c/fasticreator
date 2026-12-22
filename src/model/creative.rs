@@ -5,6 +5,7 @@
 
 use crate::model::effects::{BuiltInTransition, EffectSettings, EffectTarget};
 use crate::model::ids::{ClipId, EffectId, IdAllocator, TransitionId};
+use crate::model::settings::FrameSize;
 use crate::model::time::Time;
 use std::{borrow::Cow, ffi::OsStr, path::PathBuf};
 
@@ -122,7 +123,26 @@ pub struct TextPresentation {
     style: TextStyle,
 }
 
+/// Во сколько раз буквы нового титра меньше короткой стороны кадра.
+const TITLE_SHARE: u32 = 10;
+/// Субтитр мельче титра: он лежит поверх картинки и не должен её закрывать.
+const SUBTITLE_SHARE: u32 = 18;
+
 impl TextPresentation {
+    /// Размер букв под кадр проекта: в 4K и в вертикальном видео титр выглядит так же, как в 1080p.
+    pub fn fitted_to(self, frame: FrameSize) -> Self {
+        let share = match self.kind {
+            TextKind::Title => TITLE_SHARE,
+            TextKind::Subtitle { .. } => SUBTITLE_SHARE,
+        };
+        let size = frame.width().min(frame.height()) / share;
+        let size = u16::try_from(size).unwrap_or(u16::MAX);
+        Self {
+            style: TextStyle::new(size, self.style.color, self.style.alignment),
+            ..self
+        }
+    }
+
     pub fn title() -> Self {
         Self {
             kind: TextKind::Title,
@@ -440,5 +460,20 @@ mod tests {
             vec![third, first, second]
         );
         assert_eq!(stack.instance(second).unwrap().kind().label(), "Tint");
+    }
+
+    #[test]
+    fn new_text_keeps_its_share_of_any_frame() {
+        let size = |text: TextPresentation, width, height| {
+            let frame = FrameSize::new(width, height).unwrap();
+            text.fitted_to(frame).style().font_size_points()
+        };
+        let title = TextPresentation::title();
+        assert_eq!(size(title, 1920, 1080), 108);
+        assert_eq!(size(title, 3840, 2160), 216);
+        // У вертикального кадра строка короче, поэтому считаем от ширины.
+        assert_eq!(size(title, 1080, 1920), 108);
+        let subtitle = TextPresentation::subtitle(SubtitleOrigin::Manual);
+        assert_eq!(size(subtitle, 1920, 1080), 60);
     }
 }

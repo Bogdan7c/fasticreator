@@ -1,6 +1,6 @@
 //! Титры. FFmpeg (`drawtext`) рисует буквы один раз, дальше титр живёт в видеопамяти
 //! и двигается, вращается и тает так же, как видео.
-use super::source::SourcePicture;
+use super::{source::SourcePicture, text_wrap::LineWrapper};
 use crate::{
     error::{EngineError, Result},
     ff::graph::{FilterGraph, Pulled},
@@ -26,7 +26,10 @@ struct TextKey {
 }
 
 #[derive(Default)]
-pub(super) struct TextCache(HashMap<TextKey, SourcePicture>);
+pub(super) struct TextCache {
+    pictures: HashMap<TextKey, SourcePicture>,
+    wrapper: LineWrapper,
+}
 
 impl TextCache {
     /// Картинка титра размера `size`; `pixels_per_unit` переводит кегль проекта в пиксели.
@@ -50,19 +53,27 @@ impl TextCache {
             at_bottom: content.placement == TextPlacement::Bottom,
             size,
         };
-        if let Some(picture) = self.0.get(&key) {
+        if let Some(picture) = self.pictures.get(&key) {
             return Ok(picture.clone());
         }
-        let picture = SourcePicture::from_rgba(gpu, &rasterize(&key)?);
-        if self.0.len() >= CACHE_LIMIT {
-            self.0.clear();
+        // Меряем в единицах проекта, а не в пикселях картинки: в уменьшенном предпросмотре
+        // и в готовом файле строки обязаны переноситься в одних и тех же местах.
+        let line_width = f64::from(size.width) / pixels_per_unit * (1.0 - 2.0 * SAFE_MARGIN);
+        let lines = self.wrapper.wrap(
+            &content.text,
+            content.font_size,
+            (line_width.round() as u32).max(1),
+        )?;
+        let picture = SourcePicture::from_rgba(gpu, &rasterize(&key, &lines)?);
+        if self.pictures.len() >= CACHE_LIMIT {
+            self.pictures.clear();
         }
-        self.0.insert(key, picture.clone());
+        self.pictures.insert(key, picture.clone());
         Ok(picture)
     }
 }
 
-fn rasterize(key: &TextKey) -> Result<ffmpeg_next::frame::Video> {
+fn rasterize(key: &TextKey, lines: &str) -> Result<ffmpeg_next::frame::Video> {
     let PixelSize { width, height } = key.size;
     let [red, green, blue, alpha] = key.color;
     let rgb = format!("0x{red:02x}{green:02x}{blue:02x}");
@@ -80,7 +91,7 @@ fn rasterize(key: &TextKey) -> Result<ffmpeg_next::frame::Video> {
     let letters = graph.add(
         "drawtext",
         &[
-            ("text", key.text.clone()),
+            ("text", lines.to_owned()),
             // Текст пользователя выводится как есть, без подстановок FFmpeg.
             ("expansion", "none".into()),
             ("fontsize", format!("{:.2}", key.font_size as f64 / 100.0)),

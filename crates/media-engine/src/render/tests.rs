@@ -176,6 +176,31 @@ fn text_is_drawn_over_video_without_dark_box() {
     assert_color(pixels.at(0.95, 0.1), GREEN);
 }
 
+/// Строка, которая не влезает в кадр, переносится: видно все слова, а не только середину.
+#[test]
+fn a_long_title_is_wrapped_instead_of_cut() {
+    let lit = |words: usize| {
+        let title = VisualContent::Text(TextContent {
+            text: ["WWWW"; 8][..words].join(" "),
+            font_size: 40.0,
+            color: Rgba {
+                red: 255,
+                green: 255,
+                blue: 255,
+                alpha: 255,
+            },
+            alignment: TextAlignment::Center,
+            placement: TextPlacement::Middle,
+        });
+        let title = clip(1, title, VisualStyle::default());
+        draw_clean(vec![vec![title]], 0.5).count(WHITE) as f64
+    };
+    let one = lit(1);
+    assert!(one > 0.0);
+    let ratio = lit(8) / one;
+    assert!((7.0..9.0).contains(&ratio), "слов видно: {ratio}");
+}
+
 #[test]
 fn effects_change_the_picture_as_named() {
     let with = |effect: VideoEffect| {

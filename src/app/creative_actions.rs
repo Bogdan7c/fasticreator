@@ -26,10 +26,12 @@ impl EditorApp {
         let start = at.max(Time::ZERO);
         let end = start.ticks().saturating_add(DEFAULT_TEXT_DURATION.ticks());
         let range = TimeRange::assume(start, Time::from_ticks(end));
-        self.insert_text(match entry {
+        let spec = match entry {
             CreativeEntry::Subtitle => ClipSpec::subtitle("Subtitle", "Subtitle", range),
             _ => ClipSpec::text("Title", "Title", range),
-        });
+        };
+        let frame = self.controller.document().settings().frame_size();
+        self.insert_text(spec.with_text_fitted_to(frame));
     }
 
     /// Плитку отпустили на дорожках: те же правки, что и по щелчку, но место назвал указатель.

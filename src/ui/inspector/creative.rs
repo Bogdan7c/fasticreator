@@ -20,6 +20,7 @@ use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_wit
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::menu::menu_marked_row;
+use egui::widgets::color_picker::{Alpha, color_edit_button_srgba};
 use egui::{Color32, Popup, Ui, Vec2};
 
 const FONT_SIZE: std::ops::RangeInclusive<f32> = 8.0..=400.0;
@@ -93,8 +94,8 @@ fn color_button(
         Color32::from_rgba_unmultiplied(color.red(), color.green(), color.blue(), color.alpha());
     let before = picked;
     ui.add_enabled_ui(availability.is_enabled(), |ui| {
-        ui.color_edit_button_srgba(&mut picked)
-            .on_hover_text("Text color");
+        // Сложение цветов (`Additive`) титру не подходит: у него обычная непрозрачность.
+        color_edit_button_srgba(ui, &mut picked, Alpha::OnlyBlend).on_hover_text("Text color");
     });
     let changed = picked != before;
     let editing = ui.data(|data| data.get_temp::<bool>(editing_id)) == Some(true);
