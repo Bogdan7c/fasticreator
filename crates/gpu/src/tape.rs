@@ -1,0 +1,449 @@
+//! Общая часть любой записи: буфер команд, удержание ресурсов, порядок доступа к буферам
+//! и вычисления. Рисование ([`crate::Recorder`]) и чистые вычисления
+//! ([`crate::Computation`]) добавляют к ней своё.
+use crate::{
+    buffer::Buffer,
+    compute::{BufferUse, Dispatch},
+    device::Device,
+    error::{GpuError, Result, Stage},
+    lane::Lane,
+    queue::{Departure, Gpu, Resources, Submission, WindowSignals},
+    timing::Stopwatch,
+};
+use ash::vk;
+use std::{any::Any, collections::HashMap, sync::Arc};
+
+/// Буфер команд со своим запасом памяти: записи разных потоков не мешают друг другу.
+/// Брошенная запись освобождается сама: видеокарта её не видела.
+pub(crate) struct Commands {
+    pool: vk::CommandPool,
+    pub(crate) buffer: vk::CommandBuffer,
+    /// Буфер команд годится только для очереди, под которую заведён.
+    pub(crate) lane: Lane,
+    device: Arc<Device>,
+}
+
+impl Commands {
+    pub(crate) fn create(device: &Arc<Device>, lane: Lane) -> Result<Self> {
+        let info = vk::CommandPoolCreateInfo::default()
+            .flags(vk::CommandPoolCreateFlags::TRANSIENT)
+            .queue_family_index(device.queues.of(lane).family);
+        // SAFETY: устройство живо; освобождает `destroy`.
+        let pool = unsafe { device.raw.create_command_pool(&info, None) }.stage("запись команд")?;
+        let info = vk::CommandBufferAllocateInfo::default()
+            .command_pool(pool)
+            .command_buffer_count(1);
+        // SAFETY: запас создан строкой выше.
+        let buffers = unsafe { device.raw.allocate_command_buffers(&info) }.stage("запись команд");
+        match buffers.map(|buffers| buffers.first().copied()) {
+            Ok(Some(buffer)) => Ok(Self {
+                pool,
+                buffer,
+                lane,
+                device: device.clone(),
+            }),
+            other => {
+                // SAFETY: из запаса ничего не взято.
+                unsafe { device.raw.destroy_command_pool(pool, None) };
+                Err(other
+                    .err()
+                    .unwrap_or_else(|| GpuError::failed("запись команд", "пустой ответ")))
+            }
+        }
+    }
+
+    /// Очищает запись после того, как видеокарта её выполнила.
+    pub(crate) fn reset(&self) -> Result<()> {
+        // SAFETY: вызывающий убедился, что видеокарта закончила.
+        unsafe {
+            self.device
+                .raw
+                .reset_command_pool(self.pool, vk::CommandPoolResetFlags::empty())
+        }
+        .stage("запись команд")
+    }
+}
+
+impl Drop for Commands {
+    fn drop(&mut self) {
+        // SAFETY: владелец отпускает запись, только когда видеокарта её закончила
+        // или так и не получила.
+        unsafe { self.device.raw.destroy_command_pool(self.pool, None) };
+    }
+}
+
+/// Кто сейчас работает с буфером.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Access {
+    ShaderReads,
+    ShaderWrites,
+    CopyFrom,
+    CopyTo,
+    /// Копирование из одной части буфера в другую.
+    CopyWithin,
+}
+
+impl Access {
+    const fn stage(self) -> vk::PipelineStageFlags2 {
+        match self {
+            Self::ShaderReads | Self::ShaderWrites => vk::PipelineStageFlags2::COMPUTE_SHADER,
+            // Заливка нулями и копирование — разные ступени, но обе относятся к пересылке.
+            Self::CopyFrom | Self::CopyTo | Self::CopyWithin => {
+                vk::PipelineStageFlags2::ALL_TRANSFER
+            }
+        }
+    }
+
+    fn access(self) -> vk::AccessFlags2 {
+        match self {
+            Self::ShaderReads => vk::AccessFlags2::SHADER_STORAGE_READ,
+            Self::ShaderWrites => {
+                vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::SHADER_STORAGE_WRITE
+            }
+            Self::CopyFrom => vk::AccessFlags2::TRANSFER_READ,
+            Self::CopyTo => vk::AccessFlags2::TRANSFER_WRITE,
+            Self::CopyWithin => vk::AccessFlags2::TRANSFER_READ | vk::AccessFlags2::TRANSFER_WRITE,
+        }
+    }
+
+    const fn only_reads(self) -> bool {
+        matches!(self, Self::ShaderReads | Self::CopyFrom)
+    }
+}
+
+/// Начатый замер времени.
+#[must_use = "замер надо закончить через end_span"]
+pub struct OpenSpan(Option<u32>);
+
+/// Незаконченная запись. Если её бросить, видеокарта ничего не получит.
+pub(crate) struct Tape {
+    /// `None` только после отправки.
+    commands: Option<Commands>,
+    /// Буферы этой записи и последняя работа с каждым.
+    buffers: HashMap<vk::Buffer, (Buffer, Access)>,
+    resources: Resources,
+    /// Чью работу надо дождаться до начала этой.
+    after: Vec<Submission>,
+    /// Только при включённом профайлере.
+    stopwatch: Option<Stopwatch>,
+    gpu: Gpu,
+}
+
+impl Tape {
+    pub(crate) fn begin(gpu: Gpu, commands: Commands) -> Result<Self> {
+        let info = vk::CommandBufferBeginInfo::default()
+            .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+        // SAFETY: буфер команд новый или очищен, пользуется им только эта запись.
+        unsafe {
+            gpu.device()
+                .raw
+                .begin_command_buffer(commands.buffer, &info)
+        }
+        .stage("запись команд")?;
+        let stopwatch = gpu
+            .is_profiling()
+            .then(|| Stopwatch::start(gpu.device(), commands.buffer))
+            .transpose()?;
+        Ok(Self {
+            commands: Some(commands),
+            buffers: HashMap::new(),
+            resources: Vec::new(),
+            after: Vec::new(),
+            stopwatch,
+            gpu,
+        })
+    }
+
+    pub(crate) fn gpu(&self) -> &Gpu {
+        &self.gpu
+    }
+
+    pub(crate) fn commands(&self) -> vk::CommandBuffer {
+        self.commands
+            .as_ref()
+            .map_or(vk::CommandBuffer::null(), |commands| commands.buffer)
+    }
+
+    pub(crate) fn keep(&mut self, resource: impl Any + Send) {
+        self.resources.push(Box::new(resource));
+    }
+
+    pub(crate) fn after(&mut self, submission: Submission) {
+        self.after.push(submission);
+    }
+
+    pub(crate) fn begin_span(&mut self, label: &str) -> OpenSpan {
+        let buffer = self.commands();
+        OpenSpan(
+            self.stopwatch
+                .as_mut()
+                .and_then(|stopwatch| stopwatch.begin(buffer, label)),
+        )
+    }
+
+    pub(crate) fn end_span(&mut self, span: OpenSpan) {
+        if let (Some(stopwatch), OpenSpan(Some(number))) = (&self.stopwatch, span) {
+            stopwatch.end(self.commands(), number);
+        }
+    }
+
+    /// Ставит работу с буферами после прежней работы с ними же.
+    fn prepare(&mut self, wanted: &[(&Buffer, Access)]) {
+        let mut barriers = Vec::with_capacity(wanted.len());
+        for (buffer, next) in wanted {
+            let known = self
+                .buffers
+                .insert(buffer.raw(), ((*buffer).clone(), *next))
+                .map(|(_, access)| access);
+            if known == Some(*next) && next.only_reads() {
+                continue;
+            }
+            // Впервые встреченный буфер могла писать прошлая запись той же очереди.
+            let (stage, access) = known.map_or(
+                (
+                    vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::ALL_TRANSFER,
+                    vk::AccessFlags2::SHADER_STORAGE_WRITE | vk::AccessFlags2::TRANSFER_WRITE,
+                ),
+                |previous| (previous.stage(), previous.access()),
+            );
+            barriers.push(
+                vk::BufferMemoryBarrier2::default()
+                    .buffer(buffer.raw())
+                    .size(vk::WHOLE_SIZE)
+                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                    .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                    .src_stage_mask(stage)
+                    .src_access_mask(access)
+                    .dst_stage_mask(next.stage())
+                    .dst_access_mask(next.access()),
+            );
+        }
+        if barriers.is_empty() {
+            return;
+        }
+        let info = vk::DependencyInfo::default().buffer_memory_barriers(&barriers);
+        // SAFETY: запись открыта, буферы живут в `buffers` до конца её выполнения.
+        unsafe {
+            self.gpu
+                .device()
+                .raw
+                .cmd_pipeline_barrier2(self.commands(), &info);
+        }
+    }
+
+    /// Готовит буфер к копированию в текстуру.
+    pub(crate) fn prepare_copy_from(&mut self, buffer: &Buffer) {
+        self.prepare(&[(buffer, Access::CopyFrom)]);
+    }
+
+    /// Записывает вычисление. Текстуры к этому моменту уже готовы к чтению.
+    pub(crate) fn dispatch(&mut self, work: &Dispatch<'_>) -> Result<()> {
+        let interface = work.pipeline.interface();
+        let fits = work.textures.len() == interface.textures as usize
+            && work.buffers.len() == interface.buffers.len()
+            && work.parameters.len() == interface.parameter_bytes as usize;
+        if !fits {
+            return Err(GpuError::failed(
+                "вычисление",
+                format!(
+                    "{}: шейдер ждёт {interface:?}, а получил текстур {}, буферов {}, байтов {}",
+                    work.pipeline.label(),
+                    work.textures.len(),
+                    work.buffers.len(),
+                    work.parameters.len()
+                ),
+            ));
+        }
+        let wanted: Vec<_> = work
+            .buffers
+            .iter()
+            .zip(&interface.buffers)
+            .map(|(buffer, usage)| {
+                let access = match usage {
+                    BufferUse::Reads => Access::ShaderReads,
+                    BufferUse::Writes => Access::ShaderWrites,
+                };
+                (*buffer, access)
+            })
+            .collect();
+        // Один буфер на вход и на выход сразу: порядок внутри вычисления не определён.
+        let clash = wanted.iter().enumerate().any(|(index, (buffer, access))| {
+            wanted[..index].iter().any(|(other, usage)| {
+                other.raw() == buffer.raw() && !(access.only_reads() && usage.only_reads())
+            })
+        });
+        if clash {
+            return Err(GpuError::failed(
+                "вычисление",
+                format!("{}: вход и выход — один буфер", work.pipeline.label()),
+            ));
+        }
+        self.prepare(&wanted);
+        self.bind(work);
+        let [x, y, z] = work.groups;
+        // SAFETY: конвейер и входы записаны строкой выше и живут до конца выполнения.
+        unsafe { self.gpu.device().raw.cmd_dispatch(self.commands(), x, y, z) };
+        self.keep(work.pipeline.clone());
+        Ok(())
+    }
+
+    fn bind(&self, work: &Dispatch<'_>) {
+        let images: Vec<_> = work
+            .textures
+            .iter()
+            .map(|texture| {
+                [vk::DescriptorImageInfo::default()
+                    .image_view(texture.view())
+                    .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)]
+            })
+            .collect();
+        let ranges: Vec<_> = work
+            .buffers
+            .iter()
+            .map(|buffer| {
+                [vk::DescriptorBufferInfo::default()
+                    .buffer(buffer.raw())
+                    .range(vk::WHOLE_SIZE)]
+            })
+            .collect();
+        let textures = images.iter().map(|image| {
+            vk::WriteDescriptorSet::default()
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .image_info(image)
+        });
+        let buffers = ranges.iter().map(|range| {
+            vk::WriteDescriptorSet::default()
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .buffer_info(range)
+        });
+        let writes: Vec<_> = (0u32..)
+            .zip(textures.chain(buffers))
+            .map(|(number, write)| write.dst_binding(number))
+            .collect();
+        let device = self.gpu.device();
+        let point = vk::PipelineBindPoint::COMPUTE;
+        let layout = work.pipeline.layout();
+        // SAFETY: число и вид входов сверены с шейдером, запись открыта.
+        unsafe {
+            device
+                .raw
+                .cmd_bind_pipeline(self.commands(), point, work.pipeline.raw());
+            if !writes.is_empty() {
+                device.push_descriptor.cmd_push_descriptor_set(
+                    self.commands(),
+                    point,
+                    layout,
+                    0,
+                    &writes,
+                );
+            }
+            if !work.parameters.is_empty() {
+                device.raw.cmd_push_constants(
+                    self.commands(),
+                    layout,
+                    vk::ShaderStageFlags::COMPUTE,
+                    0,
+                    work.parameters,
+                );
+            }
+        }
+    }
+
+    /// Копирует байты из буфера в другой буфер или в другую часть того же.
+    pub(crate) fn copy(&mut self, from: Slice<'_>, to: Slice<'_>, bytes: u64) -> Result<()> {
+        let within = from.buffer.raw() == to.buffer.raw();
+        let inside =
+            from.offset + bytes <= from.buffer.size() && to.offset + bytes <= to.buffer.size();
+        let overlaps = within && from.offset.abs_diff(to.offset) < bytes;
+        if !inside || overlaps {
+            return Err(GpuError::failed(
+                "копирование",
+                format!("{bytes} байт не помещаются или ложатся сами на себя"),
+            ));
+        }
+        if bytes == 0 {
+            return Ok(());
+        }
+        if within {
+            self.prepare(&[(from.buffer, Access::CopyWithin)]);
+        } else {
+            self.prepare(&[(from.buffer, Access::CopyFrom), (to.buffer, Access::CopyTo)]);
+        }
+        let regions = [vk::BufferCopy::default()
+            .src_offset(from.offset)
+            .dst_offset(to.offset)
+            .size(bytes)];
+        // SAFETY: границы проверены выше, буферы живут в `buffers`.
+        unsafe {
+            self.gpu.device().raw.cmd_copy_buffer(
+                self.commands(),
+                from.buffer.raw(),
+                to.buffer.raw(),
+                &regions,
+            );
+        }
+        Ok(())
+    }
+
+    /// Заполняет буфер нулями.
+    pub(crate) fn clear(&mut self, buffer: &Buffer) {
+        self.prepare(&[(buffer, Access::CopyTo)]);
+        // SAFETY: буфер живёт в `buffers`, размер всегда кратен четырём.
+        unsafe {
+            self.gpu.device().raw.cmd_fill_buffer(
+                self.commands(),
+                buffer.raw(),
+                0,
+                vk::WHOLE_SIZE,
+                0,
+            );
+        }
+    }
+
+    /// Готовит скопированное к чтению процессором.
+    pub(crate) fn show_to_processor(&mut self) {
+        let written = [vk::MemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER)
+            .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+            .dst_stage_mask(vk::PipelineStageFlags2::HOST)
+            .dst_access_mask(vk::AccessFlags2::HOST_READ)];
+        let info = vk::DependencyInfo::default().memory_barriers(&written);
+        // SAFETY: запись открыта.
+        unsafe {
+            self.gpu
+                .device()
+                .raw
+                .cmd_pipeline_barrier2(self.commands(), &info);
+        }
+    }
+
+    pub(crate) fn submit(mut self, window: Option<WindowSignals>) -> Result<Submission> {
+        // SAFETY: запись открыта, незаконченных проходов в ней нет: они держат её занятой.
+        unsafe { self.gpu.device().raw.end_command_buffer(self.commands()) }
+            .stage("запись команд")?;
+        let Some(commands) = self.commands.take() else {
+            return Err(GpuError::failed("запись команд", "запись уже отправлена"));
+        };
+        let buffers: Vec<Buffer> = self
+            .buffers
+            .into_values()
+            .map(|(buffer, _)| buffer)
+            .collect();
+        self.resources.push(Box::new(buffers));
+        self.gpu.submit(Departure {
+            commands,
+            stopwatch: self.stopwatch,
+            resources: self.resources,
+            after: self.after,
+            window,
+        })
+    }
+}
+
+/// Место внутри буфера.
+#[derive(Clone, Copy)]
+pub struct Slice<'a> {
+    pub buffer: &'a Buffer,
+    /// В байтах от начала.
+    pub offset: u64,
+}

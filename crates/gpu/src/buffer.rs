@@ -1,4 +1,4 @@
-//! Буфер, который пишет процессор, а читает видеокарта (или наоборот, в проверках).
+//! Буферы: от процессора к видеокарте, обратно и целиком в видеопамяти.
 use crate::{
     device::{Device, Resource},
     error::{GpuError, Result, Stage},
@@ -16,6 +16,8 @@ struct Inner {
     raw: vk::Buffer,
     /// `None` только внутри `Drop`.
     allocation: Option<Allocation>,
+    size: u64,
+    purpose: Purpose,
     device: Arc<Device>,
 }
 
@@ -28,7 +30,13 @@ impl Buffer {
             | vk::BufferUsageFlags::VERTEX_BUFFER
             | vk::BufferUsageFlags::INDEX_BUFFER
             | vk::BufferUsageFlags::STORAGE_BUFFER;
-        let mut inner = Inner::create(device, size, usage, MemoryLocation::CpuToGpu)?;
+        let mut inner = Inner::create(
+            device,
+            Purpose::Transfer,
+            size as u64,
+            usage,
+            MemoryLocation::CpuToGpu,
+        )?;
         let memory = inner
             .allocation
             .as_mut()
@@ -42,21 +50,39 @@ impl Buffer {
         Ok(Self(Arc::new(inner)))
     }
 
-    /// Буфер, в который видеокарта складывает пиксели для процессора.
-    #[cfg(feature = "readback")]
-    pub(crate) fn for_reading(device: &Arc<Device>, size: usize) -> Result<Self> {
-        let usage = vk::BufferUsageFlags::TRANSFER_DST;
-        Inner::create(device, size, usage, MemoryLocation::GpuToCpu)
+    /// Буфер в видеопамяти: процессор его не видит.
+    pub(crate) fn storage(device: &Arc<Device>, purpose: Purpose, bytes: u64) -> Result<Self> {
+        let usage = vk::BufferUsageFlags::STORAGE_BUFFER
+            | vk::BufferUsageFlags::TRANSFER_SRC
+            | vk::BufferUsageFlags::TRANSFER_DST;
+        Inner::create(device, purpose, bytes, usage, MemoryLocation::GpuOnly)
             .map(|inner| Self(Arc::new(inner)))
     }
 
-    #[cfg(feature = "readback")]
+    /// Буфер, в который видеокарта складывает данные для процессора.
+    pub(crate) fn for_reading(device: &Arc<Device>, size: usize) -> Result<Self> {
+        let usage = vk::BufferUsageFlags::TRANSFER_DST;
+        Inner::create(
+            device,
+            Purpose::Transfer,
+            size as u64,
+            usage,
+            MemoryLocation::GpuToCpu,
+        )
+        .map(|inner| Self(Arc::new(inner)))
+    }
+
     pub(crate) fn bytes(&self) -> Result<&[u8]> {
         self.0
             .allocation
             .as_ref()
             .and_then(Allocation::mapped_slice)
             .ok_or_else(|| GpuError::failed("буфер", "память недоступна процессору"))
+    }
+
+    /// Размер в байтах.
+    pub fn size(&self) -> u64 {
+        self.0.size
     }
 
     pub(crate) fn raw(&self) -> vk::Buffer {
@@ -67,25 +93,34 @@ impl Buffer {
 impl Inner {
     fn create(
         device: &Arc<Device>,
-        size: usize,
+        purpose: Purpose,
+        bytes: u64,
         usage: vk::BufferUsageFlags,
         location: MemoryLocation,
     ) -> Result<Self> {
-        let info = vk::BufferCreateInfo::default()
-            // Нулевой размер Vulkan запрещает, а пустой интерфейс — обычное дело.
-            .size(size.max(4) as u64)
-            .usage(usage);
+        // Нулевой размер Vulkan запрещает, а пустой интерфейс — обычное дело. Заливка нулями
+        // работает целыми четвёрками байтов.
+        let size = bytes.max(4).next_multiple_of(4);
+        let families = device.queues.families();
+        let mut info = vk::BufferCreateInfo::default().size(size).usage(usage);
+        if families.len() > 1 && location == MemoryLocation::GpuOnly {
+            // Буфером пользуются обе полосы: передавать его из рук в руки не нужно.
+            info = info
+                .sharing_mode(vk::SharingMode::CONCURRENT)
+                .queue_family_indices(&families);
+        }
         // SAFETY: устройство живо; буфер освобождает `Drop`.
         let raw = unsafe { device.raw.create_buffer(&info, None) }.stage("создание буфера")?;
         let mut inner = Self {
             raw,
             allocation: None,
+            size,
+            purpose,
             device: device.clone(),
         };
         // SAFETY: буфер только что создан этим устройством.
         let requirements = unsafe { device.raw.get_buffer_memory_requirements(raw) };
-        let allocation =
-            device.allocate(Purpose::Transfer, requirements, location, Resource::Buffer)?;
+        let allocation = device.allocate(purpose, requirements, location, Resource::Buffer)?;
         // SAFETY: память подобрана по требованиям этого буфера и больше никому не отдана.
         unsafe {
             device
@@ -104,7 +139,7 @@ impl Drop for Inner {
         // поэтому последний владелец уходит уже после неё.
         unsafe { self.device.raw.destroy_buffer(self.raw, None) };
         if let Some(allocation) = self.allocation.take() {
-            self.device.free(Purpose::Transfer, allocation);
+            self.device.free(self.purpose, allocation);
         }
     }
 }

@@ -2,11 +2,14 @@
 
 Human-readable overview: `docs/gpu.md`.
 
-- `crates/gpu` is the only code that knows Vulkan. `Gpu` is cheap to clone and usable from any thread; one queue under a mutex, timeline semaphore for progress, finished resources are dropped in `collect()`.
+- `crates/gpu` is the only code that knows Vulkan. `Gpu` is cheap to clone and usable from any thread; two lanes (`Lane::Picture`, `Lane::Background`), each with its queue, timeline semaphore and in-flight list (`lane.rs`); on a one-queue GPU both share the queue mutex; finished resources are dropped in `collect()`.
 - Invariant: between recordings every texture rests in the "sampled" state. `Recorder` inserts barriers itself; imported DMA-BUF planes are acquired automatically and given back with `release`.
 - A new texture has undefined content (wgpu used to zero it): the first pass must clear it.
 - `Graph` = list of draws; culls unused ones, reuses canvases of the same size and format; `CanvasPool` lives in `FrameRenderer` between frames.
 - Shader contract: group 0, textures from binding 0, sampler after them, parameters `var<immediate>` up to 128 bytes OR `var<storage, read>` at the binding after the sampler (any size). `Pass::set_parameters` picks the place from reflection; nested fields are named `step_1.gain`.
+- Compute: `Gpu::computation()` records the background lane (buffers only); `Recorder::dispatch` is a short compute inside a picture recording and the only one that may read textures; `after(submission)` waits across lanes. Contract: group 0, textures from 0, then buffers; buffer barriers come from reflection (`tape.rs`). `spirv.rs` strips ArrayStride that naga puts on workgroup arrays (invalid for spirv-val).
+- Memory budget: `Gpu::add_evictable(Weak<dyn Evictable>)`; a failed allocation asks evictables and retries; background work calls `make_room` first (leaves 1/8 of the budget to the picture). `release_unused` must never wait for a lock.
+- Neural networks on top of it: `mem:neural`.
 - Effects and pass fusion: `mem:effects-fusion`.
 - Hot reload: `FASTICUT_SHADERS=<folder>`; a broken shader keeps the previous pipeline. The player polls the folder on pause (`SHADER_POLL`).
 - `Purpose` names every allocation for `Gpu::memory()`; decoder memory is an estimate (`DECODER_SURFACES` in `render/mod.rs`).
@@ -14,4 +17,4 @@ Human-readable overview: `docs/gpu.md`.
 - `src/painter`: egui meshes -> one pass. `Finish::Screen` dithers, `Finish::Repeatable` (snapshots) filters textures by hand so goldens do not depend on the driver. Paint callbacks are not supported.
 - New Vulkan code runs first on lavapipe with validation, then on the Radeon with a kernel log check.
 
-Not done yet: timings and memory in the UI, labels per clip, eviction rules, linear colour/ACES.
+Not done yet: timings and memory in the UI, labels per clip, eviction of picture caches, linear colour/ACES.

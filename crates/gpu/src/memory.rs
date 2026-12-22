@@ -1,9 +1,13 @@
 //! Учёт видеопамяти по назначению. Декодеры, холсты и кеши делят одну память, поэтому и
 //! считаются в одном месте: только так можно решить, что освободить первым.
-use crate::{device::Device, queue::Gpu};
+use crate::{
+    device::Device,
+    error::{GpuError, Result},
+    queue::Gpu,
+};
 use ash::{ext, vk};
 use std::sync::{
-    Arc,
+    Arc, Mutex, PoisonError, Weak,
     atomic::{AtomicU64, Ordering},
 };
 
@@ -22,18 +26,24 @@ pub enum Purpose {
     Interface,
     /// Вершины, индексы и загрузка картинок.
     Transfer,
+    /// Веса нейросетей.
+    Model,
+    /// Рабочие буферы нейросетей и их состояние между кусками.
+    Tensor,
     /// Поверхности декодеров. Их выделяет не Vulkan, поэтому размер сообщает владелец.
     Decoder,
 }
 
 impl Purpose {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Canvas,
         Self::Picture,
         Self::Source,
         Self::Table,
         Self::Interface,
         Self::Transfer,
+        Self::Model,
+        Self::Tensor,
         Self::Decoder,
     ];
 
@@ -45,6 +55,8 @@ impl Purpose {
             Self::Table => "Tables",
             Self::Interface => "Interface",
             Self::Transfer => "Transfers",
+            Self::Model => "Neural models",
+            Self::Tensor => "Neural workspace",
             Self::Decoder => "Decoders",
         }
     }
@@ -123,6 +135,86 @@ impl Gpu {
     }
 }
 
+/// Запас, который можно освободить, если память нужнее другим: например, веса моделей,
+/// которыми сейчас никто не пользуется.
+pub trait Evictable: Send + Sync {
+    /// Освобождает не меньше `wanted` байт, если есть что, и говорит, сколько вышло. То, что
+    /// сейчас в работе, трогать нельзя. Зовут из любого потока, в том числе из середины
+    /// выделения памяти, поэтому ждать чужие замки здесь тоже нельзя.
+    fn release_unused(&self, wanted: u64) -> u64;
+}
+
+/// Все, кого можно попросить освободить память.
+#[derive(Default)]
+pub(crate) struct Evictors(Mutex<Vec<Weak<dyn Evictable>>>);
+
+impl Evictors {
+    fn add(&self, evictable: Weak<dyn Evictable>) {
+        let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        known.retain(|other| other.strong_count() > 0);
+        known.push(evictable);
+    }
+
+    /// Просит по очереди, пока не наберётся `wanted`. Говорит, сколько освободилось.
+    pub(crate) fn release(&self, wanted: u64) -> u64 {
+        // Замок отпускаем до просьбы: освобождение само доходит до учёта памяти.
+        let known: Vec<_> = self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter_map(Weak::upgrade)
+            .collect();
+        let mut released = 0;
+        for evictable in known {
+            if released >= wanted {
+                break;
+            }
+            released += evictable.release_unused(wanted - released);
+        }
+        released
+    }
+}
+
+/// Какую долю дозволенной памяти фоновая работа оставляет кадру и декодерам: одна восьмая.
+const PICTURE_SHARE: u64 = 8;
+
+/// Сколько байт не хватает фоновой работе, чтобы занять `wanted` и не потеснить кадр.
+fn shortage(allowance: Allowance, wanted: u64) -> u64 {
+    let ceiling = allowance.budget - allowance.budget / PICTURE_SHARE;
+    (allowance.used + wanted).saturating_sub(ceiling)
+}
+
+impl Gpu {
+    /// Запоминает запас, который можно вытеснить. Держит слабую ссылку.
+    pub fn add_evictable(&self, evictable: Weak<dyn Evictable>) {
+        self.device().evictors.add(evictable);
+    }
+
+    /// Готовит место для фоновой работы в общем бюджете. Если свободного мало, вытесняет
+    /// ненужные запасы; если не вышло, отказывает заранее, не доводя до нехватки кадр.
+    pub fn make_room(&self, wanted: u64) -> Result<()> {
+        let Some(allowance) = self.memory().allowance else {
+            // Драйвер о бюджете молчит: нехватку покажет само выделение.
+            return Ok(());
+        };
+        let missing = shortage(allowance, wanted);
+        if missing == 0 {
+            return Ok(());
+        }
+        // Куски освобождённой памяти распределитель отдаёт системе не сразу, поэтому верим
+        // счёту освобождённого, а не новому ответу драйвера.
+        let released = self.device().evictors.release(missing);
+        if released >= missing {
+            return Ok(());
+        }
+        Err(GpuError::OutOfMemory(format!(
+            "нужно ещё {} МБ, а остаток занят кадром и декодерами",
+            (missing - released).div_ceil(1 << 20)
+        )))
+    }
+}
+
 fn read_allowance(device: &Device) -> Allowance {
     let mut budget = vk::PhysicalDeviceMemoryBudgetPropertiesEXT::default();
     let mut properties = vk::PhysicalDeviceMemoryProperties2::default().push_next(&mut budget);
@@ -140,3 +232,58 @@ fn read_allowance(device: &Device) -> Allowance {
 }
 
 pub(crate) const BUDGET_EXTENSION: &std::ffi::CStr = ext::memory_budget::NAME;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicU64;
+
+    /// Запас известного размера.
+    struct Shelf(AtomicU64);
+
+    impl Evictable for Shelf {
+        fn release_unused(&self, wanted: u64) -> u64 {
+            let taken = self.0.load(Ordering::Relaxed).min(wanted);
+            self.0.fetch_sub(taken, Ordering::Relaxed);
+            taken
+        }
+    }
+
+    fn weak(shelf: &Arc<Shelf>) -> Weak<dyn Evictable> {
+        let shared: Arc<dyn Evictable> = shelf.clone();
+        Arc::downgrade(&shared)
+    }
+
+    #[test]
+    fn background_work_leaves_room_for_the_picture() {
+        let allowance = Allowance {
+            budget: 800,
+            used: 600,
+        };
+        assert_eq!(shortage(allowance, 100), 0);
+        assert_eq!(shortage(allowance, 150), 50);
+    }
+
+    #[test]
+    fn eviction_asks_only_as_many_as_needed() {
+        let (first, second) = (
+            Arc::new(Shelf(AtomicU64::new(100))),
+            Arc::new(Shelf(AtomicU64::new(100))),
+        );
+        let evictors = Evictors::default();
+        evictors.add(weak(&first));
+        evictors.add(weak(&second));
+        assert_eq!(evictors.release(60), 60);
+        assert_eq!(second.0.load(Ordering::Relaxed), 100);
+        assert_eq!(evictors.release(100), 100);
+        assert_eq!(second.0.load(Ordering::Relaxed), 40);
+        assert_eq!(evictors.release(1000), 40);
+    }
+
+    #[test]
+    fn gone_shelves_are_forgotten() {
+        let evictors = Evictors::default();
+        evictors.add(weak(&Arc::new(Shelf(AtomicU64::new(100)))));
+        assert_eq!(evictors.release(10), 0);
+    }
+}

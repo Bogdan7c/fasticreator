@@ -1,7 +1,8 @@
 //! Устройство Vulkan и видеопамять. Живёт, пока жива хоть одна текстура.
 use crate::{
     error::{GpuError, Result, Stage},
-    memory::{BUDGET_EXTENSION, Ledger, Purpose},
+    lane::QueuePlaces,
+    memory::{BUDGET_EXTENSION, Evictors, Ledger, Purpose},
     validation::{Complaints, LAYER, Validation},
 };
 use ash::{ext, khr, vk};
@@ -59,11 +60,13 @@ pub(crate) struct Device {
     /// `None`: видеокарта не умеет принимать кадры декодера.
     pub(crate) shared_memory: Option<khr::external_memory_fd::Device>,
     pub(crate) physical: vk::PhysicalDevice,
-    pub(crate) family: u32,
+    pub(crate) queues: QueuePlaces,
     pub(crate) limits: vk::PhysicalDeviceLimits,
     pub(crate) name: String,
     /// Занятая память по назначению.
     pub(crate) ledger: Ledger,
+    /// Кого просить освободить память, когда её не хватает.
+    pub(crate) evictors: Evictors,
     pub(crate) reports_budget: bool,
     pub(crate) instance: ash::Instance,
     messenger: Option<(ext::debug_utils::Instance, vk::DebugUtilsMessengerEXT)>,
@@ -74,11 +77,12 @@ pub(crate) struct Device {
 
 struct Candidate {
     physical: vk::PhysicalDevice,
-    family: u32,
+    queues: QueuePlaces,
     properties: vk::PhysicalDeviceProperties,
     extensions: Vec<&'static CStr>,
     shares_memory: bool,
     reports_budget: bool,
+    ranks_queues: bool,
 }
 
 impl Device {
@@ -146,10 +150,11 @@ impl Device {
                 .then(|| khr::external_memory_fd::Device::new(&instance, &raw)),
             raw,
             physical: candidate.physical,
-            family: candidate.family,
+            queues: candidate.queues,
             limits: candidate.properties.limits,
             name,
             ledger: Ledger::default(),
+            evictors: Evictors::default(),
             reports_budget: candidate.reports_budget,
             instance,
             messenger: guard.messenger.take(),
@@ -167,16 +172,25 @@ impl Device {
         location: MemoryLocation,
         resource: Resource,
     ) -> Result<Allocation> {
-        let allocation = self
-            .allocator
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .allocate(&AllocationCreateDesc {
-                name: purpose.label(),
-                requirements,
-                location,
-                linear: resource == Resource::Buffer,
-                allocation_scheme: AllocationScheme::GpuAllocatorManaged,
+        let attempt = || {
+            self.allocator
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .allocate(&AllocationCreateDesc {
+                    name: purpose.label(),
+                    requirements,
+                    location,
+                    linear: resource == Resource::Buffer,
+                    allocation_scheme: AllocationScheme::GpuAllocatorManaged,
+                })
+        };
+        let allocation = attempt()
+            .or_else(|error| {
+                // Запасы, которыми сейчас никто не пользуется, уступают место живой работе.
+                if self.evictors.release(requirements.size) == 0 {
+                    return Err(error);
+                }
+                attempt()
             })
             .map_err(|error| GpuError::OutOfMemory(format!("{}: {error}", purpose.label())))?;
         self.ledger.add(purpose, allocation.size());
@@ -364,6 +378,10 @@ fn examine(
     if reports_budget {
         extensions.push(BUDGET_EXTENSION);
     }
+    let ranks_queues = has(khr::global_priority::NAME);
+    if ranks_queues {
+        extensions.push(khr::global_priority::NAME);
+    }
     // SAFETY: то же.
     let families = unsafe { instance.get_physical_device_queue_family_properties(physical) };
     let family = (0u32..)
@@ -389,19 +407,62 @@ fn examine(
         .ok_or_else(|| format!("{name}: не умеет рисовать в это окно"))?;
     Ok(Candidate {
         physical,
-        family,
+        queues: QueuePlaces::choose(&families, family),
         properties,
         extensions,
         shares_memory,
         reports_budget,
+        ranks_queues,
     })
 }
 
 fn create_device(instance: &ash::Instance, candidate: &Candidate) -> Result<ash::Device> {
-    let priorities = [1.0];
-    let queues = [vk::DeviceQueueCreateInfo::default()
-        .queue_family_index(candidate.family)
-        .queue_priorities(&priorities)];
+    if candidate.ranks_queues {
+        match open_with_queues(instance, candidate, BackgroundRank::Low) {
+            // Система вправе не дать менять старшинство очередей: тогда они равны.
+            Err(vk::Result::ERROR_NOT_PERMITTED_KHR | vk::Result::ERROR_INITIALIZATION_FAILED) => {}
+            opened => return opened.stage("открытие видеокарты"),
+        }
+    }
+    open_with_queues(instance, candidate, BackgroundRank::Equal).stage("открытие видеокарты")
+}
+
+/// Старшинство фоновой очереди перед очередью кадра.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BackgroundRank {
+    Low,
+    Equal,
+}
+
+fn open_with_queues(
+    instance: &ash::Instance,
+    candidate: &Candidate,
+    rank: BackgroundRank,
+) -> std::result::Result<ash::Device, vk::Result> {
+    let QueuePlaces {
+        picture,
+        background,
+    } = candidate.queues;
+    // Первая очередь семейства рисует, вторая, если она есть, считает.
+    let priorities = [1.0, 0.0];
+    let same_family = picture.family == background.family;
+    let picture_queues = if same_family { background.index + 1 } else { 1 };
+    let mut low = vk::DeviceQueueGlobalPriorityCreateInfoKHR::default()
+        .global_priority(vk::QueueGlobalPriorityKHR::LOW);
+    let mut queues = vec![
+        vk::DeviceQueueCreateInfo::default()
+            .queue_family_index(picture.family)
+            .queue_priorities(&priorities[..picture_queues as usize]),
+    ];
+    if !same_family {
+        let mut queue = vk::DeviceQueueCreateInfo::default()
+            .queue_family_index(background.family)
+            .queue_priorities(&priorities[1..]);
+        if rank == BackgroundRank::Low {
+            queue = queue.push_next(&mut low);
+        }
+        queues.push(queue);
+    }
     let extensions: Vec<*const c_char> = candidate
         .extensions
         .iter()
@@ -417,5 +478,5 @@ fn create_device(instance: &ash::Instance, candidate: &Candidate) -> Result<ash:
         .push_next(&mut vulkan12)
         .push_next(&mut vulkan13);
     // SAFETY: расширения проверены в `examine`, возможности обязательны для Vulkan 1.3.
-    unsafe { instance.create_device(candidate.physical, &info, None) }.stage("открытие видеокарты")
+    unsafe { instance.create_device(candidate.physical, &info, None) }
 }

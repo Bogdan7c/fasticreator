@@ -1,11 +1,13 @@
-//! [`Gpu`]: единственный путь к видеокарте. Отправляет записи и помнит, что ещё не дорисовано.
+//! [`Gpu`]: единственный путь к видеокарте. Отправляет записи и помнит, что ещё не готово.
 use crate::{
     buffer::Buffer,
     device::{Device, SurfaceParts, WindowHandles},
     error::{GpuError, Result, Stage},
+    lane::{Lane, LaneState},
     memory::Purpose,
     pipeline::{Pipeline, PipelineSpec},
-    recorder::{Commands, Recorder},
+    recorder::Recorder,
+    tape::{Commands, Tape},
     texture::{Format, Region, Sampler, Size, Texture},
     timing::{Stopwatch, Timing},
     validation::Validation,
@@ -21,23 +23,23 @@ use std::{
     time::Duration,
 };
 
-/// Номер отправленной работы: по нему можно дождаться её конца.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Submission(pub(crate) u64);
+/// Отправленная работа: по ней можно дождаться конца.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Submission {
+    pub(crate) lane: Lane,
+    /// Номера растут отдельно в каждой полосе.
+    pub(crate) number: u64,
+}
 
-/// Копия дешёвая: устройство и очередь одни на всех. Работать можно из любого потока.
+/// Копия дешёвая: устройство и очереди одни на всех. Работать можно из любого потока.
 #[derive(Clone)]
 pub struct Gpu(Arc<Inner>);
 
 struct Inner {
-    /// Работа, которую видеокарта ещё читает. Опустошается раньше остальных полей.
-    in_flight: Mutex<VecDeque<InFlight>>,
-    /// Отработавшие буферы команд для следующих записей.
-    idle: Mutex<Vec<Commands>>,
+    /// Опустошаются раньше остальных полей: в них лежат ресурсы незаконченной работы.
+    picture: LaneState,
+    background: LaneState,
     samplers: Mutex<HashMap<Sampler, vk::Sampler>>,
-    queue: Mutex<Queue>,
-    /// Счётчик, который видеокарта поднимает до номера каждой законченной отправки.
-    progress: vk::Semaphore,
     lost: Mutex<Option<String>>,
     profiling: AtomicBool,
     /// Готовые замеры, которые ещё никто не забрал.
@@ -45,13 +47,16 @@ struct Inner {
     device: Arc<Device>,
 }
 
-/// Vulkan разрешает работать с очередью только одному потоку за раз.
-struct Queue {
-    raw: vk::Queue,
-    last: u64,
+impl Inner {
+    fn lane(&self, lane: Lane) -> &LaneState {
+        match lane {
+            Lane::Picture => &self.picture,
+            Lane::Background => &self.background,
+        }
+    }
 }
 
-struct InFlight {
+pub(crate) struct InFlight {
     submission: Submission,
     commands: Commands,
     stopwatch: Option<Stopwatch>,
@@ -60,6 +65,16 @@ struct InFlight {
 
 /// Всё, что обязано дожить до конца работы видеокарты.
 pub(crate) type Resources = Vec<Box<dyn Any + Send>>;
+
+/// Законченная запись, готовая к отправке.
+pub(crate) struct Departure {
+    pub(crate) commands: Commands,
+    pub(crate) stopwatch: Option<Stopwatch>,
+    pub(crate) resources: Resources,
+    /// Чью работу дождаться сначала.
+    pub(crate) after: Vec<Submission>,
+    pub(crate) window: Option<WindowSignals>,
+}
 
 /// Больше замеров не копим: забытый профайлер не должен съедать память.
 const MAX_TIMINGS: usize = 120;
@@ -89,20 +104,22 @@ impl Gpu {
         window: Option<&WindowHandles>,
     ) -> Result<(Self, Option<SurfaceParts>)> {
         let (device, surface) = Device::open(validation, window)?;
-        let mut kind =
-            vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
-        let info = vk::SemaphoreCreateInfo::default().push_next(&mut kind);
-        // SAFETY: устройство живо; освобождает `Inner::drop`.
-        let progress =
-            unsafe { device.raw.create_semaphore(&info, None) }.stage("счётчик готовности")?;
-        // SAFETY: очередь с этим номером запрошена при открытии устройства.
-        let raw = unsafe { device.raw.get_device_queue(device.family, 0) };
+        let places = device.queues;
+        // SAFETY: обе очереди запрошены при открытии устройства.
+        let queue = |lane| unsafe {
+            let place = places.of(lane);
+            device.raw.get_device_queue(place.family, place.index)
+        };
+        let shared = Arc::new(Mutex::new(queue(Lane::Picture)));
+        let background = if places.background == places.picture {
+            shared.clone()
+        } else {
+            Arc::new(Mutex::new(queue(Lane::Background)))
+        };
         let inner = Inner {
-            in_flight: Mutex::default(),
-            idle: Mutex::default(),
+            picture: LaneState::open(&device, shared)?,
+            background: LaneState::open(&device, background)?,
             samplers: Mutex::default(),
-            queue: Mutex::new(Queue { raw, last: 0 }),
-            progress,
             lost: Mutex::new(None),
             profiling: AtomicBool::new(false),
             timings: Mutex::default(),
@@ -166,14 +183,18 @@ impl Gpu {
         Ok(texture)
     }
 
-    /// Начинает запись команд.
+    /// Начинает запись кадра.
     pub fn recorder(&self) -> Result<Recorder> {
-        let reused = lock(&self.0.idle).pop();
+        self.tape(Lane::Picture).map(Recorder::new)
+    }
+
+    pub(crate) fn tape(&self, lane: Lane) -> Result<Tape> {
+        let reused = lock(&self.0.lane(lane).idle).pop();
         let commands = match reused {
             Some(commands) => commands,
-            None => Commands::create(&self.0.device)?,
+            None => Commands::create(&self.0.device, lane)?,
         };
-        Recorder::begin(self.clone(), commands)
+        Tape::begin(self.clone(), commands)
     }
 
     pub(crate) fn sampler(&self, sampler: Sampler) -> Result<vk::Sampler> {
@@ -187,31 +208,33 @@ impl Gpu {
     }
 
     /// Отправляет законченную запись. Ресурсы живут, пока видеокарта не закончит.
-    pub(crate) fn submit(
-        &self,
-        commands: Commands,
-        stopwatch: Option<Stopwatch>,
-        resources: Resources,
-        window: Option<WindowSignals>,
-    ) -> Result<Submission> {
+    pub(crate) fn submit(&self, departure: Departure) -> Result<Submission> {
+        let Departure {
+            commands,
+            stopwatch,
+            resources,
+            after,
+            window,
+        } = departure;
+        let lane = commands.lane;
+        let state = self.0.lane(lane);
         let buffers = [vk::CommandBufferSubmitInfo::default().command_buffer(commands.buffer)];
-        let waits: Vec<_> = window
+        let mut waits: Vec<_> = after
             .iter()
-            .map(|signals| {
-                vk::SemaphoreSubmitInfo::default()
-                    .semaphore(signals.acquired)
-                    .stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-            })
+            .map(|earlier| self.0.lane(earlier.lane).wait_info(*earlier))
             .collect();
+        waits.extend(window.iter().map(|signals| {
+            vk::SemaphoreSubmitInfo::default()
+                .semaphore(signals.acquired)
+                .stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+        }));
         let submission = {
-            let mut queue = lock(&self.0.queue);
-            let submission = Submission(queue.last + 1);
-            let mut signals = vec![
-                vk::SemaphoreSubmitInfo::default()
-                    .semaphore(self.0.progress)
-                    .value(submission.0)
-                    .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS),
-            ];
+            let mut last = lock(&state.last);
+            let submission = Submission {
+                lane,
+                number: *last + 1,
+            };
+            let mut signals = vec![state.wait_info(submission)];
             signals.extend(window.iter().map(|window| {
                 vk::SemaphoreSubmitInfo::default()
                     .semaphore(window.rendered)
@@ -221,18 +244,20 @@ impl Gpu {
                 .wait_semaphore_infos(&waits)
                 .command_buffer_infos(&buffers)
                 .signal_semaphore_infos(&signals)];
+            let queue = lock(&state.queue);
             // SAFETY: очередь под замком; запись закончена, её ресурсы сохраняются ниже.
             unsafe {
                 self.0
                     .device
                     .raw
-                    .queue_submit2(queue.raw, &info, vk::Fence::null())
+                    .queue_submit2(*queue, &info, vk::Fence::null())
             }
             .stage("отправка работы")
             .inspect_err(|error| self.note_loss(error))?;
-            queue.last = submission.0;
-            // Под тем же замком: список обязан идти по порядку номеров.
-            lock(&self.0.in_flight).push_back(InFlight {
+            drop(queue);
+            *last = submission.number;
+            // Под замком номера: список обязан идти по порядку.
+            lock(&state.in_flight).push_back(InFlight {
                 submission,
                 commands,
                 stopwatch,
@@ -246,21 +271,22 @@ impl Gpu {
 
     /// Освобождает ресурсы законченной работы. Не ждёт.
     pub fn collect(&self) -> Result<()> {
-        // SAFETY: счётчик живёт вместе с `Inner`.
-        let done = unsafe {
-            self.0
-                .device
-                .raw
-                .get_semaphore_counter_value(self.0.progress)
+        for lane in Lane::ALL {
+            self.collect_lane(self.0.lane(lane))?;
         }
-        .stage("проверка готовности")
-        .inspect_err(|error| self.note_loss(error))?;
+        Ok(())
+    }
+
+    fn collect_lane(&self, state: &LaneState) -> Result<()> {
+        let done = state
+            .done(&self.0.device)
+            .inspect_err(|error| self.note_loss(error))?;
         let mut finished = Vec::new();
         {
-            let mut in_flight = lock(&self.0.in_flight);
+            let mut in_flight = lock(&state.in_flight);
             while in_flight
                 .front()
-                .is_some_and(|work| work.submission.0 <= done)
+                .is_some_and(|work| work.submission.number <= done)
             {
                 finished.extend(in_flight.pop_front());
             }
@@ -283,7 +309,7 @@ impl Gpu {
                 timings.push_back(timing);
             }
             commands.reset()?;
-            lock(&self.0.idle).push(commands);
+            lock(&state.idle).push(commands);
         }
         Ok(())
     }
@@ -304,29 +330,32 @@ impl Gpu {
 
     /// Ждёт конца работы и освобождает её ресурсы.
     pub fn wait(&self, submission: Submission, timeout: Duration) -> Result<()> {
-        let semaphores = [self.0.progress];
-        let values = [submission.0];
+        let semaphores = [self.0.lane(submission.lane).progress];
+        let values = [submission.number];
         let info = vk::SemaphoreWaitInfo::default()
             .semaphores(&semaphores)
             .values(&values);
         let nanoseconds = u64::try_from(timeout.as_nanos()).unwrap_or(u64::MAX);
-        // SAFETY: счётчик живёт вместе с `Inner`.
+        // SAFETY: счётчик живёт вместе с полосой.
         unsafe { self.0.device.raw.wait_semaphores(&info, nanoseconds) }
             .stage("ожидание видеокарты")
             .inspect_err(|error| self.note_loss(error))?;
         self.collect()
     }
 
-    /// Ждёт всю отправленную работу.
+    /// Ждёт всю отправленную работу обеих полос.
     pub fn wait_idle(&self, timeout: Duration) -> Result<()> {
-        let last = Submission(lock(&self.0.queue).last);
-        self.wait(last, timeout)
+        for lane in Lane::ALL {
+            let number = *lock(&self.0.lane(lane).last);
+            self.wait(Submission { lane, number }, timeout)?;
+        }
+        Ok(())
     }
 
-    /// Даёт очередь одному потоку: показ кадра идёт через неё же.
+    /// Даёт очередь кадра одному потоку: показ окна идёт через неё же.
     pub(crate) fn with_queue<T>(&self, action: impl FnOnce(vk::Queue) -> T) -> T {
-        let queue = lock(&self.0.queue);
-        action(queue.raw)
+        let queue = lock(&self.0.picture.queue);
+        action(*queue)
     }
 
     pub(crate) fn note_loss(&self, error: &GpuError) {
@@ -350,14 +379,21 @@ impl Drop for Inner {
         if let Err(code) = idle {
             eprintln!("Видеокарта закрыта с ошибкой: {code}");
         }
-        lock(&self.in_flight).clear();
-        lock(&self.idle).clear();
+        for lane in Lane::ALL {
+            let state = self.lane(lane);
+            lock(&state.in_flight).clear();
+            lock(&state.idle).clear();
+        }
         // SAFETY: видеокарта закончила, эти объекты больше никто не читает.
         unsafe {
             for (_, sampler) in lock(&self.samplers).drain() {
                 self.device.raw.destroy_sampler(sampler, None);
             }
-            self.device.raw.destroy_semaphore(self.progress, None);
+            for lane in Lane::ALL {
+                self.device
+                    .raw
+                    .destroy_semaphore(self.lane(lane).progress, None);
+            }
         }
     }
 }

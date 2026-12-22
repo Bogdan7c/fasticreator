@@ -17,6 +17,7 @@ Owner decisions (binding):
 - `src/app` composes everything: `services.rs` builds the engine, `playback_bridge.rs` playback, `presentation.rs`/`filmstrip.rs` textures, `edit_operations.rs`/`creative_actions.rs` execute requests, `save_flow.rs` files (`mem:project-file`).
 - `src/ui` panels return typed actions, never mutate the document. Control rules: `mem:conventions`. Inspector `mem:contextual-inspector`, canvas `mem:canvas-transforms`, layout `mem:workspace-layout`, timeline `mem:timeline-geometry`, `mem:timeline-interaction`, `mem:snapping-links-markers`, viewport caches `mem:viewport-caches`.
 - `crates/gpu` Vulkan device, frame graph, canvas pool, window output; `src/painter` draws egui with it: `mem:gpu`. Picture effects and pass fusion: `mem:effects-fusion`.
+- `crates/neural` neural networks on `crates/gpu` (voice cleanup first): `mem:neural`.
 - Compound clips (nested montages, `SequenceId`, `Material`): `mem:compound-clips`.
 - Titles (letters, fonts, styles, typing on the frame): `mem:titles`.
 - Sound mix (volume line, tracks, mixer, limiter, meters) and the sound plan: `mem:sound`.

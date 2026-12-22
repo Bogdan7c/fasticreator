@@ -2,72 +2,17 @@
 //! расставляется сам, поэтому забыть барьер нельзя.
 use crate::{
     buffer::Buffer,
+    compute::Dispatch,
     device::Device,
-    error::{GpuError, Result, Stage},
+    error::{GpuError, Result},
     pipeline::{CONSTANT_STAGES, Pipeline},
-    queue::{Gpu, Resources, Submission, WindowSignals},
+    queue::{Gpu, Submission, WindowSignals},
     reflection::ParameterSource,
+    tape::{OpenSpan, Slice, Tape},
     texture::{Origin, Region, Sampler, Texture, WHOLE},
-    timing::Stopwatch,
 };
 use ash::vk;
-use std::{any::Any, collections::HashMap, sync::Arc};
-
-/// Буфер команд со своим запасом памяти: записи разных потоков не мешают друг другу.
-/// Брошенная запись освобождается сама: видеокарта её не видела.
-pub(crate) struct Commands {
-    pool: vk::CommandPool,
-    pub(crate) buffer: vk::CommandBuffer,
-    device: Arc<Device>,
-}
-
-impl Commands {
-    pub(crate) fn create(device: &Arc<Device>) -> Result<Self> {
-        let info = vk::CommandPoolCreateInfo::default()
-            .flags(vk::CommandPoolCreateFlags::TRANSIENT)
-            .queue_family_index(device.family);
-        // SAFETY: устройство живо; освобождает `destroy`.
-        let pool = unsafe { device.raw.create_command_pool(&info, None) }.stage("запись команд")?;
-        let info = vk::CommandBufferAllocateInfo::default()
-            .command_pool(pool)
-            .command_buffer_count(1);
-        // SAFETY: запас создан строкой выше.
-        let buffers = unsafe { device.raw.allocate_command_buffers(&info) }.stage("запись команд");
-        match buffers.map(|buffers| buffers.first().copied()) {
-            Ok(Some(buffer)) => Ok(Self {
-                pool,
-                buffer,
-                device: device.clone(),
-            }),
-            other => {
-                // SAFETY: из запаса ничего не взято.
-                unsafe { device.raw.destroy_command_pool(pool, None) };
-                Err(other
-                    .err()
-                    .unwrap_or_else(|| GpuError::failed("запись команд", "пустой ответ")))
-            }
-        }
-    }
-
-    /// Очищает запись после того, как видеокарта её выполнила.
-    pub(crate) fn reset(&self) -> Result<()> {
-        // SAFETY: вызывающий убедился, что видеокарта закончила.
-        unsafe {
-            self.device
-                .raw
-                .reset_command_pool(self.pool, vk::CommandPoolResetFlags::empty())
-        }
-        .stage("запись команд")
-    }
-}
-
-impl Drop for Commands {
-    fn drop(&mut self) {
-        // SAFETY: владелец отпускает запись, только когда видеокарта её закончила
-        // или так и не получила.
-        unsafe { self.device.raw.destroy_command_pool(self.pool, None) };
-    }
-}
+use std::{any::Any, collections::HashMap};
 
 /// Кто сейчас работает с текстурой.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,7 +46,10 @@ impl Access {
 
     const fn stage(self) -> vk::PipelineStageFlags2 {
         match self {
-            Self::Sampled => vk::PipelineStageFlags2::FRAGMENT_SHADER,
+            Self::Sampled => vk::PipelineStageFlags2::from_raw(
+                vk::PipelineStageFlags2::FRAGMENT_SHADER.as_raw()
+                    | vk::PipelineStageFlags2::COMPUTE_SHADER.as_raw(),
+            ),
             Self::Target => vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
             Self::CopyFrom | Self::CopyTo => vk::PipelineStageFlags2::COPY,
             // Дальше порядок держат сигналы и ожидание, а не этот барьер.
@@ -145,82 +93,94 @@ pub struct Scissor {
     pub height: u32,
 }
 
-/// Незаконченная запись. Если её бросить, видеокарта ничего не получит.
+/// Незаконченная запись кадра. Если её бросить, видеокарта ничего не получит.
 #[must_use = "без submit видеокарта ничего не нарисует"]
 pub struct Recorder {
-    /// `None` только после отправки.
-    commands: Option<Commands>,
+    tape: Tape,
     /// Текстуры этой записи и их нынешнее состояние.
     touched: HashMap<vk::Image, (Texture, Access)>,
-    resources: Resources,
-    /// Только при включённом профайлере.
-    stopwatch: Option<Stopwatch>,
-    gpu: Gpu,
 }
 
-/// Начатый замер времени.
-#[must_use = "замер надо закончить через end_span"]
-pub struct OpenSpan(Option<u32>);
-
 impl Recorder {
-    pub(crate) fn begin(gpu: Gpu, commands: Commands) -> Result<Self> {
-        let info = vk::CommandBufferBeginInfo::default()
-            .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
-        // SAFETY: буфер команд новый или очищен, пользуется им только эта запись.
-        let begun = unsafe {
-            gpu.device()
-                .raw
-                .begin_command_buffer(commands.buffer, &info)
-        }
-        .stage("запись команд");
-        begun?;
-        let stopwatch = gpu
-            .is_profiling()
-            .then(|| Stopwatch::start(gpu.device(), commands.buffer))
-            .transpose()?;
-        Ok(Self {
-            commands: Some(commands),
+    pub(crate) fn new(tape: Tape) -> Self {
+        Self {
+            tape,
             touched: HashMap::new(),
-            resources: Vec::new(),
-            stopwatch,
-            gpu,
-        })
+        }
     }
 
     pub fn gpu(&self) -> &Gpu {
-        &self.gpu
+        self.tape.gpu()
     }
 
     fn buffer(&self) -> vk::CommandBuffer {
-        self.commands
-            .as_ref()
-            .map_or(vk::CommandBuffer::null(), |commands| commands.buffer)
+        self.tape.commands()
     }
 
     /// Держит `resource` до тех пор, пока видеокарта не выполнит запись.
     pub fn keep(&mut self, resource: impl Any + Send) {
-        self.resources.push(Box::new(resource));
+        self.tape.keep(resource);
+    }
+
+    /// Начать только после этой работы, даже если она идёт фоновой полосой.
+    pub fn after(&mut self, submission: Submission) {
+        self.tape.after(submission);
     }
 
     /// Начинает замер времени. Без профайлера не делает ничего.
     pub fn begin_span(&mut self, label: &str) -> OpenSpan {
-        let buffer = self.buffer();
-        OpenSpan(
-            self.stopwatch
-                .as_mut()
-                .and_then(|stopwatch| stopwatch.begin(buffer, label)),
-        )
+        self.tape.begin_span(label)
     }
 
     pub fn end_span(&mut self, span: OpenSpan) {
-        if let (Some(stopwatch), OpenSpan(Some(number))) = (&self.stopwatch, span) {
-            stopwatch.end(self.buffer(), number);
+        self.tape.end_span(span);
+    }
+
+    /// Короткое вычисление прямо в записи кадра: например, перекладывает картинку в буфер
+    /// для нейросети. Долгие вычисления идут через [`Gpu::computation`].
+    pub fn dispatch(&mut self, work: &Dispatch<'_>) -> Result<()> {
+        let inputs: Vec<_> = work
+            .textures
+            .iter()
+            .map(|texture| (*texture, Access::Sampled))
+            .collect();
+        self.prepare(&inputs);
+        self.tape.dispatch(work)
+    }
+
+    /// Заполняет текстуру из буфера видеокарты: строки лежат вплотную, сверху вниз.
+    pub fn fill_from(&mut self, texture: &Texture, from: Slice<'_>) -> Result<()> {
+        let bytes = u64::from(texture.width())
+            * u64::from(texture.height())
+            * texture.format().bytes_per_pixel() as u64;
+        if from.offset + bytes > from.buffer.size() {
+            return Err(GpuError::failed(
+                "картинка из буфера",
+                format!("в буфере нет {bytes} байт"),
+            ));
         }
+        self.prepare(&[(texture, Access::CopyTo)]);
+        self.tape.prepare_copy_from(from.buffer);
+        let copies = [vk::BufferImageCopy::default()
+            .buffer_offset(from.offset)
+            .image_subresource(LAYER)
+            .image_extent(texture.size().extent().into())];
+        // SAFETY: буфер вмещает всю картинку, оба живут до конца выполнения записи.
+        unsafe {
+            self.gpu().device().raw.cmd_copy_buffer_to_image(
+                self.buffer(),
+                from.buffer.raw(),
+                texture.image(),
+                Access::CopyTo.layout(),
+                &copies,
+            );
+        }
+        Ok(())
     }
 
     /// Готовит текстуры к проходу одним общим барьером.
     fn prepare(&mut self, wanted: &[(&Texture, Access)]) {
-        let own = self.gpu.device().family;
+        let own = self.gpu().device().queues.picture.family;
         let mut barriers = Vec::with_capacity(wanted.len());
         for (texture, next) in wanted {
             let known = self
@@ -246,7 +206,7 @@ impl Recorder {
         let info = vk::DependencyInfo::default().image_memory_barriers(&barriers);
         // SAFETY: запись открыта, а текстуры живут в `touched` до конца её выполнения.
         unsafe {
-            self.gpu
+            self.gpu()
                 .device()
                 .raw
                 .cmd_pipeline_barrier2(self.buffer(), &info);
@@ -288,7 +248,7 @@ impl Recorder {
             max_depth: 1.0,
         };
         let buffer = self.buffer();
-        let device = &self.gpu.device().raw;
+        let device = &self.gpu().device().raw;
         // SAFETY: запись открыта, цель приведена в нужное состояние и живёт в `touched`.
         unsafe {
             device.cmd_begin_rendering(buffer, &info);
@@ -336,7 +296,7 @@ impl Recorder {
             .take(rows)
             .map(|line| &line[..row])
             .collect();
-        let source = Buffer::filled(self.gpu.device(), &packed)?;
+        let source = Buffer::filled(self.gpu().device(), &packed)?;
         self.prepare(&[(texture, Access::CopyTo)]);
         let copies = [vk::BufferImageCopy::default()
             .image_subresource(LAYER)
@@ -348,7 +308,7 @@ impl Recorder {
             .image_extent(region.size.extent().into())];
         // SAFETY: размеры проверены выше, буфер живёт в `resources` до конца выполнения.
         unsafe {
-            self.gpu.device().raw.cmd_copy_buffer_to_image(
+            self.gpu().device().raw.cmd_copy_buffer_to_image(
                 self.buffer(),
                 source.raw(),
                 texture.image(),
@@ -372,7 +332,7 @@ impl Recorder {
             .dst_stage_mask(vk::PipelineStageFlags2::HOST)
             .dst_access_mask(vk::AccessFlags2::HOST_READ)];
         let to_processor = vk::DependencyInfo::default().memory_barriers(&written);
-        let device = &self.gpu.device().raw;
+        let device = &self.gpu().device().raw;
         // SAFETY: буфер вмещает всю картинку, это обеспечивает вызывающий модуль.
         unsafe {
             device.cmd_copy_image_to_buffer(
@@ -419,15 +379,8 @@ impl Recorder {
             .map(|(texture, access)| (texture, *access))
             .collect();
         self.prepare(&resting);
-        // SAFETY: запись открыта, и проходов внутри неё не осталось: `Pass` держит `&mut self`.
-        unsafe { self.gpu.device().raw.end_command_buffer(self.buffer()) }
-            .stage("запись команд")?;
-        let Some(commands) = self.commands.take() else {
-            return Err(GpuError::failed("запись команд", "запись уже отправлена"));
-        };
-        let touched = std::mem::take(&mut self.touched);
-        let mut resources = std::mem::take(&mut self.resources);
-        let textures: Vec<Texture> = touched
+        let textures: Vec<Texture> = self
+            .touched
             .into_values()
             .map(|(texture, access)| {
                 // Отданную чужим поверхность и показанный кадр снова начинаем с нуля.
@@ -435,9 +388,8 @@ impl Recorder {
                 texture
             })
             .collect();
-        resources.push(Box::new(textures));
-        self.gpu
-            .submit(commands, self.stopwatch.take(), resources, window)
+        self.tape.keep(textures);
+        self.tape.submit(window)
     }
 }
 
@@ -496,7 +448,7 @@ pub struct Pass<'recorder> {
 
 impl Pass<'_> {
     fn device(&self) -> &Device {
-        self.recorder.gpu.device()
+        self.recorder.gpu().device()
     }
 
     pub fn set_pipeline(&mut self, pipeline: &Pipeline) {
@@ -543,7 +495,7 @@ impl Pass<'_> {
             })
             .collect();
         let sampler =
-            [vk::DescriptorImageInfo::default().sampler(self.recorder.gpu.sampler(sampler)?)];
+            [vk::DescriptorImageInfo::default().sampler(self.recorder.gpu().sampler(sampler)?)];
         let mut writes: Vec<_> = (0u32..)
             .zip(&images)
             .map(|(binding, image)| {
@@ -601,7 +553,7 @@ impl Pass<'_> {
 
     fn bind_parameters(&mut self, bytes: &[u8]) -> Result<()> {
         let pipeline = self.current()?;
-        let buffer = Buffer::filled(self.recorder.gpu.device(), &[bytes])?;
+        let buffer = Buffer::filled(self.recorder.gpu().device(), &[bytes])?;
         let whole = [vk::DescriptorBufferInfo::default()
             .buffer(buffer.raw())
             .range(vk::WHOLE_SIZE)];

@@ -1,0 +1,96 @@
+//! Менеджер моделей. Веса загружаются при первом обращении, дальше ими пользуются все
+//! задания. Когда память нужнее другим или модель давно не нужна, она уходит.
+use crate::error::Result;
+use gpu::{Evictable, Gpu};
+use std::{
+    any::{Any, TypeId},
+    collections::HashMap,
+    sync::{Arc, Mutex, PoisonError, TryLockError},
+    time::{Duration, Instant},
+};
+
+/// Модель: веса в видеопамяти и собранные шейдеры.
+pub trait Model: Any + Send + Sync + Sized {
+    /// Загружает модель. Зовётся на потоке нейросетей.
+    fn load(gpu: &Gpu) -> Result<Self>;
+
+    /// Сколько видеопамяти освободится, если модель убрать.
+    fn bytes(&self) -> u64;
+}
+
+struct Loaded {
+    model: Arc<dyn Any + Send + Sync>,
+    bytes: u64,
+    last_used: Instant,
+}
+
+impl Loaded {
+    /// Моделью никто не пользуется: единственная ссылка — наша.
+    fn is_idle(&self) -> bool {
+        Arc::strong_count(&self.model) == 1
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Shelf(Mutex<HashMap<TypeId, Loaded>>);
+
+impl Shelf {
+    /// Отдаёт модель, загружая её при первом обращении.
+    pub(crate) fn take<M: Model>(&self, gpu: &Gpu) -> Result<Arc<M>> {
+        if let Some(model) = self.find::<M>() {
+            return Ok(model);
+        }
+        // Загружаем без замка: выделение памяти может попросить эту же полку подвинуться.
+        let model = Arc::new(M::load(gpu)?);
+        let loaded = Loaded {
+            bytes: model.bytes(),
+            model: model.clone(),
+            last_used: Instant::now(),
+        };
+        self.lock().insert(TypeId::of::<M>(), loaded);
+        Ok(model)
+    }
+
+    fn find<M: Model>(&self) -> Option<Arc<M>> {
+        let mut models = self.lock();
+        let loaded = models.get_mut(&TypeId::of::<M>())?;
+        loaded.last_used = Instant::now();
+        loaded.model.clone().downcast::<M>().ok()
+    }
+
+    /// Убирает модели, к которым давно не обращались.
+    pub(crate) fn release_older_than(&self, age: Duration) {
+        self.lock()
+            .retain(|_, loaded| !loaded.is_idle() || loaded.last_used.elapsed() < age);
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<TypeId, Loaded>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Evictable for Shelf {
+    fn release_unused(&self, wanted: u64) -> u64 {
+        let mut models = match self.0.try_lock() {
+            Ok(models) => models,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            // Полкой сейчас пользуются: ждать здесь нельзя.
+            Err(TryLockError::WouldBlock) => return 0,
+        };
+        let mut idle: Vec<_> = models
+            .iter()
+            .filter(|(_, loaded)| loaded.is_idle())
+            .map(|(id, loaded)| (loaded.last_used, *id))
+            .collect();
+        // Сначала то, что лежит без дела дольше.
+        idle.sort_unstable();
+        let mut released = 0;
+        for (_, id) in idle {
+            if released >= wanted {
+                break;
+            }
+            released += models.remove(&id).map_or(0, |loaded| loaded.bytes);
+        }
+        released
+    }
+}

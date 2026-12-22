@@ -1,0 +1,21 @@
+# Нейросети Fasticut на собственном Vulkan: веса, операции, очередь заданий и сами модели.
+# Крейт не знает про монтаж, файлы и интерфейс: ему дают буферы или числа и забирают их же.
+# Процессор сеть не считает никогда, даже запасным путём.
+[package]
+name = "neural"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+# Видеокарта: память, шейдеры и фоновая полоса.
+gpu = { path = "../gpu" }
+# Числа уходят в буферы байтами без ручных преобразований.
+bytemuck = "1"
+# Файл весов: общепринятый простой формат, который нельзя превратить в исполняемый код.
+safetensors = "0.8"
+thiserror.workspace = true
+
+[lints]
+workspace = true
