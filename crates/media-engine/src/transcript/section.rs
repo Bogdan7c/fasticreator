@@ -1,0 +1,92 @@
+//! Участки файла: где кончается один и начинается другой.
+use crate::{
+    decode::audio::{AudioReader, AudioShape},
+    error::Result,
+    time::MediaTime,
+    timeline::{AudioFormat, PlaybackSpeed},
+};
+use neural::speech::{self, RATE};
+use std::{ops::Range, path::Path};
+
+/// Длина участка в секундах. Большой модели на него нужно секунд двадцать: столько самое
+/// большее ждать, пока она займётся местом под курсором.
+const SECONDS: i64 = 120;
+/// Насколько граница вправе отойти, чтобы попасть в паузу.
+const MARGIN_SECONDS: i64 = 10;
+
+/// Номер участка от начала файла.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(super) struct Section(pub(super) u64);
+
+/// Кусок участка, который модель услышит целиком.
+pub(super) struct Piece {
+    pub(super) start: MediaTime,
+    pub(super) sound: Vec<f32>,
+}
+
+impl Section {
+    /// Участки, которые закрывают отрезок файла, от `focus` к краям.
+    pub(super) fn between(start: MediaTime, end: MediaTime, focus: MediaTime) -> Vec<Self> {
+        let number = |at: MediaTime| {
+            let seconds = at.to_samples(RATE) / i64::from(RATE);
+            u64::try_from(seconds / SECONDS).unwrap_or(0)
+        };
+        let margin = MediaTime::from_secs_f64(MARGIN_SECONDS as f64);
+        // Граница плавает, поэтому у края отрезка нужен и соседний участок.
+        let first = number(start.saturating_sub(margin));
+        let last = number(end.saturating_add(margin));
+        let nearest = number(focus);
+        let mut sections: Vec<_> = (first..=last).map(Self).collect();
+        sections.sort_by_key(|section| (section.0.abs_diff(nearest), section.0));
+        sections
+    }
+
+    /// Читает участок и режет его на куски. За концом файла кусков нет.
+    pub(super) fn read(self, source: &Path) -> Result<Vec<Piece>> {
+        let rate = i64::from(RATE);
+        let number = i64::try_from(self.0).unwrap_or(i64::MAX / (rate * SECONDS * 2));
+        let margin = MARGIN_SECONDS * rate;
+        let from = (number * SECONDS * rate - margin).max(0);
+        let to = (number + 1) * SECONDS * rate + margin;
+        let mut reader = AudioReader::open(
+            source,
+            AudioShape {
+                format: AudioFormat {
+                    sample_rate: RATE,
+                    channels: 1,
+                },
+                speed: PlaybackSpeed::NORMAL,
+            },
+        )?;
+        if from > 0 {
+            reader.seek(MediaTime::from_samples(from, RATE))?;
+        }
+        let mut sound = vec![0.0; (to - from) as usize];
+        let heard = reader.read(&mut sound)?;
+        sound.truncate(heard);
+        let edges = edges(&sound, self, 2 * margin as usize);
+        let pieces = speech::cut(&sound[edges.clone()]).into_iter();
+        let pieces = pieces.map(|piece| {
+            let piece = edges.start + piece.start..edges.start + piece.end;
+            Piece {
+                start: MediaTime::from_samples(from + piece.start as i64, RATE),
+                sound: sound[piece].to_vec(),
+            }
+        });
+        Ok(pieces.collect())
+    }
+}
+
+/// Где участок начинается и кончается внутри прочитанного. Сосед ищет общую границу в тех же
+/// самых отсчётах, поэтому между участками нет ни щели, ни нахлёста.
+fn edges(sound: &[f32], section: Section, search: usize) -> Range<usize> {
+    let start = if section.0 == 0 {
+        0
+    } else {
+        speech::quiet_place(&sound[..search.min(sound.len())])
+    };
+    let full = SECONDS as usize * RATE as usize + if section.0 == 0 { search / 2 } else { search };
+    let tail = (full - search).min(sound.len());
+    let end = tail + speech::quiet_place(&sound[tail..]);
+    start..end.max(start)
+}

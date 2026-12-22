@@ -38,6 +38,15 @@ pub fn cut(sound: &[f32]) -> Vec<Range<usize>> {
     pieces
 }
 
+/// Середина самой тихой паузы записи, номером отсчёта. У слишком короткой записи — её конец.
+pub fn quiet_place(sound: &[f32]) -> usize {
+    let power: Vec<f32> = sound.chunks(STEP).map(mean_power).collect();
+    if power.len() <= PAUSE {
+        return sound.len();
+    }
+    quietest(&power, 0..power.len()) * STEP
+}
+
 fn mean_power(samples: &[f32]) -> f32 {
     let finite = samples.iter().filter(|sample| sample.is_finite());
     finite.map(|sample| sample * sample).sum::<f32>() / samples.len() as f32
@@ -104,6 +113,16 @@ mod tests {
         );
         assert!(pieces.windows(2).all(|pair| pair[0].end == pair[1].start));
         assert!(pieces.iter().all(|piece| piece.len() <= 28 * SECOND));
+    }
+
+    #[test]
+    fn the_quiet_place_is_inside_the_pause() {
+        let place = quiet_place(&hum(20, &[3.0..3.1, 12.0..12.5]));
+        assert!(
+            (12 * SECOND..12 * SECOND + SECOND / 2).contains(&place),
+            "{place}"
+        );
+        assert_eq!(quiet_place(&[0.1; 100]), 100);
     }
 
     #[test]

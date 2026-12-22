@@ -10,6 +10,7 @@ mod decode;
 pub mod error;
 pub mod export;
 mod ff;
+mod fingerprint;
 pub mod playback;
 pub mod recording;
 pub mod render;
@@ -18,6 +19,7 @@ mod surface;
 pub mod test_support;
 pub mod time;
 pub mod timeline;
+pub mod transcript;
 
 pub use decode::stream::DecodePath;
 /// Видеокарта, на которой работает движок: её открывает тот, кто его запускает.

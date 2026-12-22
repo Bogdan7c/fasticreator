@@ -32,7 +32,8 @@ pub struct Piece<M> {
 pub trait Dictation: Send + 'static {
     type Mark: Send + 'static;
 
-    /// Следующий кусок. `None` — больше ничего нет, задание допишет начатое и закончится.
+    /// Следующий кусок. Зовётся каждый раз, когда освобождается место. `None` — сейчас ничего
+    /// нет; задание закончится, если к этому времени допишет всё начатое.
     fn next(&mut self) -> Option<Piece<Self::Mark>>;
 
     /// Текст куска готов.
@@ -58,7 +59,6 @@ struct Running<M> {
     pending: Option<(Download, Submission)>,
     /// Сколько кусков было на каждом языке.
     languages: HashMap<u32, u32>,
-    has_more: bool,
 }
 
 struct Lane<M> {
@@ -93,7 +93,6 @@ impl<M> Running<M> {
             listening: None,
             pending: None,
             languages: HashMap::new(),
-            has_more: true,
         }
     }
 
@@ -129,14 +128,13 @@ impl<M> Running<M> {
 
     /// Берёт следующий кусок, если есть свободная дорожка.
     fn take(&mut self, dictation: &mut impl Dictation<Mark = M>) {
-        if self.listening.is_some() || !self.has_more {
+        if self.listening.is_some() {
             return;
         }
         let Some(lane) = self.lanes.iter().position(Option::is_none) else {
             return;
         };
         let Some(piece) = dictation.next() else {
-            self.has_more = false;
             return;
         };
         let vocabulary = &self.reader.model().vocabulary;

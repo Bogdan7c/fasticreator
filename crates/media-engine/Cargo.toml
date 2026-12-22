@@ -19,6 +19,9 @@ neural = { path = "../neural" }
 lettering = { path = "../lettering" }
 # Плотная укладка параметров шейдера в байты.
 bytemuck = { version = "1", features = ["derive"] }
+# Готовые тексты лежат на диске в JSON.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 cpal = "0.18"
 rtrb = "0.4.1"
 

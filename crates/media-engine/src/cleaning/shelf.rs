@@ -5,6 +5,7 @@
 use super::{PIECE, Piece, SEAM};
 use crate::{
     error::{EngineError, Result},
+    fingerprint::Fingerprint,
     timeline::VoiceFile,
 };
 use std::{
@@ -37,20 +38,10 @@ pub(super) struct VoiceFolder(PathBuf);
 
 impl VoiceFolder {
     pub(super) fn of(voice: &VoiceFile) -> Result<Self> {
-        let about =
-            fs::metadata(&voice.source).map_err(|error| EngineError::open(&voice.source, error))?;
-        let changed = about
-            .modified()
-            .ok()
-            .and_then(|at| at.duration_since(SystemTime::UNIX_EPOCH).ok())
-            .unwrap_or_default();
-        let mut name = Fingerprint::default();
-        name.add(voice.source.as_os_str().as_encoded_bytes());
-        name.add(&about.len().to_le_bytes());
-        name.add(&changed.as_nanos().to_le_bytes());
+        let mut name = Fingerprint::of_file(&voice.source)?;
         name.add(&voice.channels.to_le_bytes());
         name.add(&neural::voice::VERSION.to_le_bytes());
-        let folder = voice.shelf.folder().join(format!("{:016x}", name.0));
+        let folder = voice.shelf.folder().join(name.name());
         Ok(Self(folder))
     }
 
@@ -158,24 +149,6 @@ impl OpenPiece {
             }
         }
         Ok(())
-    }
-}
-
-/// Отпечаток FNV-1a. Стандартный хеш не годится: он вправе смениться с новой версией Rust.
-struct Fingerprint(u64);
-
-impl Default for Fingerprint {
-    fn default() -> Self {
-        Self(0xcbf2_9ce4_8422_2325)
-    }
-}
-
-impl Fingerprint {
-    fn add(&mut self, bytes: &[u8]) {
-        // Длина отделяет соседние части друг от друга.
-        for byte in (bytes.len() as u64).to_le_bytes().iter().chain(bytes) {
-            self.0 = (self.0 ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3);
-        }
     }
 }
 
