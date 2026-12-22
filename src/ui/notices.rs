@@ -438,12 +438,17 @@ pub fn font_error_text(error: &ShelfError, file: &Path) -> String {
     match error {
         ShelfError::Unreadable(reason) => format!("Could not read {name}: {reason}"),
         ShelfError::WrongFile(_) => format!("{name} is not a font."),
-        ShelfError::Unsaved(reason) => {
-            format!(
-                "{name} will work until you close the editor: could not keep a copy ({reason})."
-            )
-        }
     }
+}
+
+/// Шрифт добавлен, а копия нет. Экспорт идёт отдельной программой и шрифты берёт из копий.
+pub fn font_unsaved_text(reason: &std::io::Error, file: &Path) -> String {
+    let name = file.file_name().unwrap_or(file.as_os_str());
+    let name = name.to_string_lossy();
+    format!(
+        "Could not keep a copy of {name} ({reason}). It works until you close the editor, but \
+         exported videos will use a substitute."
+    )
 }
 
 /// `None` — все шрифты на месте.

@@ -12,7 +12,8 @@ struct Shape {
     row_y: vec4f,
     // Место в тексте вместе с запасом на обводку и свечение.
     area: vec4f,
-    // Точка листа у левого верхнего угла, точек листа на единицу текста, пустая ли буква внутри.
+    // Точка листа у левого верхнего угла, точек листа на единицу текста, непрозрачность заливки
+    // внутри обводки.
     // У подложки: запас вокруг неё, радиус углов. У рисунка последнее число — силуэт ли это.
     source: vec4f,
     // На сколько раздвинуть край, ширина мягкого края, непрозрачность.
@@ -20,7 +21,8 @@ struct Shape {
     // Начало и конец градиента; у ровной заливки они равны.
     color: vec4f,
     second_color: vec4f,
-    // Доля градиента в точке текста: множители при x и y и сдвиг.
+    // Доля градиента в точке текста: множители при x и y и сдвиг. У обводки, которая сама ровная,
+    // это градиент заливки. Последнее число — непрозрачность заливки на его конце.
     gradient: vec4f,
 }
 
@@ -72,11 +74,44 @@ fn covered(distance: f32, softness: f32) -> f32 {
     return 1.0 - smoothstep(-0.5, 0.5, distance / softness);
 }
 
+// Доля градиента в точке текста.
+fn gradient_share(shape: Shape, place: vec2f) -> f32 {
+    return clamp(dot(shape.gradient.xyz, vec3f(place, 1.0)), 0.0, 1.0);
+}
+
+// Проб рисунка в мягком пятне: спираль из них ложится ровно.
+const PICTURE_TAPS = 32u;
+const GOLDEN_ANGLE = 2.39996323;
+
+// Рисунок в точке текста; за его краем пусто. Края у рисунка нет, поэтому размывается он сам.
+fn picture_at(shape: Shape, place: vec2f) -> vec4f {
+    let softness = shape.edge.y;
+    let center = sheet_uv(shape, place);
+    if softness <= 1.0 { return inside_picture(center); }
+    // Радиус пятна: пиксели холста — в точки рисунка, а те — в его доли.
+    let radius = softness / 2.0 / shape.row_y.w / shapes.sizes.zw;
+    var sum = vec4f(0.0);
+    for (var tap = 0u; tap < PICTURE_TAPS; tap++) {
+        let away = sqrt((f32(tap) + 0.5) / f32(PICTURE_TAPS));
+        let turn = f32(tap) * GOLDEN_ANGLE;
+        sum += inside_picture(center + vec2f(cos(turn), sin(turn)) * away * radius);
+    }
+    return sum / f32(PICTURE_TAPS);
+}
+
+fn inside_picture(uv: vec2f) -> vec4f {
+    if any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) { return vec4f(0.0); }
+    return look(sheet, uv);
+}
+
 fn letter_cover(shape: Shape, place: vec2f) -> f32 {
     let distance = letter_distance(shape, place);
     let grow = shape.edge.x;
-    // Внутри пустой буквы обводка остаётся кольцом.
-    let ring = 1.0 - shape.source.w * covered(distance, 1.0);
+    // Под плотной заливкой обводка сплошная, иначе на стыке была бы видна щель. Сквозь
+    // прозрачную она не просвечивает: остаётся кольцо.
+    let fill = mix(shape.source.w, shape.gradient.w, gradient_share(shape, place));
+    let hollow = 1.0 - fill * fill * fill * fill;
+    let ring = 1.0 - hollow * covered(distance, 1.0);
     return covered(distance - grow, shape.edge.y) * ring;
 }
 
@@ -93,7 +128,7 @@ fn paint(input: ShapeFragment) -> @location(0) vec4f {
         if shape.row_x.w == PLATE {
             cover += covered(plate_distance(shape, place), shape.edge.y) / 4.0;
         } else if shape.row_x.w == PICTURE {
-            picture += look(sheet, sheet_uv(shape, place)) / 4.0;
+            picture += picture_at(shape, place) / 4.0;
         } else {
             cover += letter_cover(shape, place) / 4.0;
         }
@@ -102,7 +137,6 @@ fn paint(input: ShapeFragment) -> @location(0) vec4f {
         if shape.source.w < 0.5 { return picture * shape.edge.z; }
         cover = picture.a;
     }
-    let share = clamp(dot(shape.gradient.xyz, vec3f(input.place, 1.0)), 0.0, 1.0);
-    let color = mix(shape.color, shape.second_color, share);
+    let color = mix(shape.color, shape.second_color, gradient_share(shape, input.place));
     return premultiplied(color.rgb, color.a * cover * shape.edge.z);
 }

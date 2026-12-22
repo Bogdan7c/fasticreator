@@ -146,4 +146,12 @@ fn parts_that_do_not_fit_the_text_and_keys_outside_the_clip_are_refused() {
     presentation["animation"][0]["keys"][1]["at_ticks"] = json!(i64::MAX);
     let decoded = decode(&serde_json::to_vec(&broken).unwrap());
     assert!(matches!(decoded.err(), Some(LoadError::Keyframe(_))));
+
+    // Число, которое не помещается в размер, читается бесконечностью.
+    let mut broken = file_of(&project);
+    let presentation = &mut broken["project"]["tracks"][0]["clips"][0]["text_presentation"];
+    assert!(presentation["parts"][0].is_object());
+    presentation["parts"][0]["size"] = json!(1e39);
+    let decoded = decode(&serde_json::to_vec(&broken).unwrap());
+    assert!(matches!(decoded.err(), Some(LoadError::Keyframe(_))));
 }

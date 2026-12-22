@@ -196,7 +196,8 @@ pub(super) fn text_presentation_of(
             },
         },
     };
-    let parts = file.parts.iter().map(part_of).collect();
+    let parts = file.parts.iter().map(part_of);
+    let parts = parts.collect::<Result<_, _>>()?;
     let motion = file.motion.as_ref().map(motion_of).transpose()?;
     Ok(
         TextPresentation::new(kind, style_of(&file.style, file.design.as_ref())?)
@@ -335,17 +336,17 @@ fn part_file(part: &TextPart) -> TextPartFile {
     }
 }
 
-fn part_of(file: &TextPartFile) -> TextPart {
-    TextPart {
+fn part_of(file: &TextPartFile) -> Result<TextPart, LoadError> {
+    Ok(TextPart {
         range: file.start..file.end,
         style: PartStyle {
             family: file.family.clone(),
             weight: file.weight,
             italic: file.italic,
-            size: file.size,
+            size: file.size.map(finite).transpose()?,
             color: file.color.map(color_of),
         },
-    }
+    })
 }
 
 pub(crate) fn motion_file(motion: &TextMotion) -> TextMotionFile {

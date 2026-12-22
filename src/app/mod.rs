@@ -851,8 +851,11 @@ impl EditorApp {
                     self.state
                         .set_project_name(picker::project_name_from_path(&path));
                     let missing = title_actions::missing_fonts(self.controller.document());
-                    if let Some(text) = notices::missing_fonts_text(&missing) {
-                        self.state.notify(text);
+                    if let Some(fonts) = notices::missing_fonts_text(&missing) {
+                        // Строка сообщений одна: о потерянных файлах она говорит вместе со шрифтами.
+                        let opened = text.unwrap_or_default();
+                        let opened = opened.trim_end_matches('.');
+                        self.state.notify(format!("{opened}. {fonts}"));
                         continue;
                     }
                 }

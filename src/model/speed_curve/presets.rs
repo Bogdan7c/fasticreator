@@ -114,6 +114,11 @@ impl SpeedPreset {
                 easing: EasingPreset::SmoothBoth.easing(),
             },
         });
-        SpeedCurve::assembled(speeds[0], points.collect())
+        let points: Vec<SpeedPoint> = points.collect();
+        // В материале без длины все точки сошлись бы в одну, а такой проект уже не открыть.
+        if points.windows(2).any(|pair| pair[0].at >= pair[1].at) {
+            return Speed::NORMAL.into();
+        }
+        SpeedCurve::assembled(speeds[0], points)
     }
 }

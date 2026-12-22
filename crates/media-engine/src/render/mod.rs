@@ -207,6 +207,7 @@ impl FrameRenderer {
         } = assembly;
         graph.run(self.passes.gpu(), &mut self.canvases, |_| {})?;
         self.masks.finish_frame();
+        self.texts.finish_frame();
         self.close_idle_readers();
         Ok(RenderedFrame {
             texture: screen,
@@ -252,6 +253,7 @@ impl FrameRenderer {
         // Кодер читает поверхность сразу: она обязана быть дорисована.
         gpu.wait(report.submission, ENCODER_FRAME_PATIENCE)?;
         self.masks.finish_frame();
+        self.texts.finish_frame();
         self.close_idle_readers();
         Ok(assembly.issues)
     }
@@ -342,6 +344,7 @@ impl FrameRenderer {
     ) -> Result<(Image, Assembly<'timeline>)> {
         self.frame_number += 1;
         self.masks.begin_frame();
+        self.texts.begin_frame();
         let mut assembly = Assembly {
             scene: Scene {
                 timeline,

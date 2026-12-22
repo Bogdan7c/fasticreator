@@ -167,7 +167,12 @@ pub(super) fn section_header_with(
 }
 
 /// Линия, название и то, что стоит у правого края.
-fn header<T>(ui: &mut Ui, config: &AppConfig, title: &str, end: impl FnOnce(&mut Ui) -> T) -> T {
+pub(super) fn header<T>(
+    ui: &mut Ui,
+    config: &AppConfig,
+    title: &str,
+    end: impl FnOnce(&mut Ui) -> T,
+) -> T {
     ui.add_space(8.0);
     // Линия отделяет раздел от предыдущего.
     let line = ui.cursor().top();

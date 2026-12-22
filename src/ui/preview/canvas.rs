@@ -208,6 +208,8 @@ pub(super) fn show(
     let mut actions = Vec::new();
     // Открытая маска забирает просмотр себе: её ручки и рамка клипа мешали бы друг другу.
     if let Some(actions) = mask_canvas::show(ui, &placement, viewport, state, document, config) {
+        // Печатать под ручками маски негде, а недопечатанный титр остался бы без анимации.
+        state.title_tool.finish_writing();
         return actions;
     }
     if let Some(actions) = title_canvas::show(ui, &placement, viewport, state, document, config) {

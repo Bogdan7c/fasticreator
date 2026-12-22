@@ -3,6 +3,9 @@
 //! Последовательность задаёт номер, поэтому найденная ошибка повторяется. Больше прогонов:
 //! `FASTICUT_RANDOM_EDITS=200 cargo test random_edits`.
 
+#[path = "random_titles_tests.rs"]
+mod titles;
+
 use super::EditorApp;
 use super::editing_tests::{Window, seconds};
 use crate::editor::speed_edit::{GripShift, RampSide, SpeedGrip, dragged_curve};
@@ -262,7 +265,7 @@ fn edit_mask(window: &mut Window, dice: &mut Dice, clip: ClipId) -> String {
 fn free_step(window: &mut Window, dice: &mut Dice) -> String {
     use EditorActionRequest as Action;
     let chosen = window.app().state.selection().clips().first().copied();
-    let command = match (dice.roll(14), chosen) {
+    let command = match (dice.roll(18), chosen) {
         (0, _) => {
             window.app().state.timeline.toggle_linked_tracks();
             return "links".to_owned();
@@ -286,6 +289,7 @@ fn free_step(window: &mut Window, dice: &mut Dice) -> String {
         },
         (9, Some(clip)) => return animate_blur(window, dice, clip),
         (11..=13, Some(clip)) => return edit_mask(window, dice, clip),
+        (14.., _) => return titles::edit_title(window, dice),
         (10, Some(clip)) => {
             let found = window.app().document().clip(clip).and_then(|clip| {
                 let parameter = clip.animated_parameters().first().copied()?;
@@ -579,6 +583,9 @@ fn damage(document: &Project, montage: Montage) -> Option<String> {
 }
 
 fn montage_damage(document: &Project, montage: Montage) -> Option<String> {
+    if let Some(broken) = titles::broken_title(document) {
+        return Some(broken);
+    }
     let main = document.main_track().and_then(|id| document.track(id));
     for pair in main.iter().flat_map(|track| track.clips().windows(2)) {
         if pair[0].end() > pair[1].start() {

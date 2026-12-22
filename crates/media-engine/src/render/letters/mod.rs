@@ -3,6 +3,8 @@
 //! Набор ([`lettering`]) считается в единицах проекта, поэтому в уменьшенном предпросмотре и в
 //! готовом файле строки переносятся одинаково. Картинка титра размером с кадр: рамка, маски,
 //! кадрирование и переходы работают с ним так же, как с видео.
+#[cfg(test)]
+mod cache_tests;
 mod emoji;
 mod motion;
 mod shapes;
@@ -27,15 +29,18 @@ use emoji::Emojis;
 use gpu::{Graph, Image, Load, Purpose, Texture};
 use lettering::{Alignment, Fonts, LetterStyle, Outlines, StyledRange, TextBlock, Typeset};
 use shapes::{Ground, Ink, Layer, Shape};
-use sheet::{Demand, Sheet};
+use sheet::{Demand, Needs, Sheet};
 use std::rc::Rc;
 
 /// Поля по краям рамки: вплотную к краю экрана текст плохо читается.
 pub(crate) const SAFE_MARGIN: f64 = 0.05;
 /// Низ субтитра в долях высоты кадра.
 const SUBTITLE_BOTTOM: f64 = 1.0 - SAFE_MARGIN * 1.5;
-/// Сколько наборов, листов и готовых картинок помнить.
+/// Сколько наборов помнить: они лежат в обычной памяти.
 const CACHE_LIMIT: usize = 32;
+/// Какой по счёту одинаковый кадр кладёт картинку в запас. У титра, который печатается по
+/// буквам, картинка стоит по нескольку кадров, и запасать её каждый раз дороже, чем рисовать.
+const SEEN_BEFORE_KEEPING: u32 = 6;
 
 /// Набирает титр в кадре проекта размера `frame`.
 pub fn typeset(fonts: &Fonts, content: &TextContent, look: &TextLook, frame: PixelSize) -> Typeset {
@@ -84,33 +89,6 @@ fn text_block(content: &TextContent, look: &TextLook, frame: PixelSize) -> TextB
     }
 }
 
-/// Последние `CACHE_LIMIT` значений. Искать приходится по дробным числам, поэтому список, а не
-/// таблица.
-struct Recent<K, V>(Vec<(K, V)>);
-
-impl<K, V> Default for Recent<K, V> {
-    fn default() -> Self {
-        Self(Vec::new())
-    }
-}
-
-impl<K: PartialEq, V> Recent<K, V> {
-    fn find(&mut self, wanted: impl Fn(&K) -> bool) -> Option<&mut V> {
-        let index = self.0.iter().position(|(key, _)| wanted(key))?;
-        // Нужное сейчас уходит в конец: с начала забывается самое давнее.
-        let entry = self.0.remove(index);
-        self.0.push(entry);
-        self.0.last_mut().map(|(_, value)| value)
-    }
-
-    fn remember(&mut self, key: K, value: V) {
-        if self.0.len() >= CACHE_LIMIT {
-            self.0.remove(0);
-        }
-        self.0.push((key, value));
-    }
-}
-
 /// Всё, от чего зависит готовая картинка.
 #[derive(Clone, Debug, PartialEq)]
 struct PictureKey {
@@ -123,17 +101,34 @@ struct PictureKey {
     size: PixelSize,
 }
 
+/// То, что лежит в видеопамяти, живёт, пока нужно каждому кадру.
+struct Kept<T> {
+    value: T,
+    used_at: u64,
+}
+
+/// Картинка титра, которую видели хотя бы раз.
+struct Picture {
+    key: PictureKey,
+    seen: u32,
+    /// Появляется, когда титр простоял [`SEEN_BEFORE_KEEPING`] кадров.
+    texture: Option<Texture>,
+}
+
 /// Наборы, листы и картинки титров.
 #[derive(Default)]
 pub(super) struct TextCache {
     outlines: Outlines,
     emoji: Emojis,
-    sets: Recent<TextBlock, Rc<Typeset>>,
-    sheets: Recent<(TextBlock, [f32; 2]), Option<Rc<Sheet>>>,
-    /// Текстура появляется со второго раза: титр, который меняется каждый кадр, её не копит.
-    pictures: Recent<PictureKey, Option<Texture>>,
+    /// Последние наборы, самый свежий в конце.
+    sets: Vec<(TextBlock, Rc<Typeset>)>,
+    sheets: Vec<Kept<Rc<Sheet>>>,
+    pictures: Vec<Kept<Picture>>,
     /// С каким набором шрифтов это сделано.
     fonts: u64,
+    frame: u64,
+    /// Прошлый кадр не дорисовался: в запасе могут лежать пустые картинки.
+    unfinished: bool,
 }
 
 /// Готовый титр: картинка с кадр проекта и число её пикселей на единицу проекта.
@@ -144,10 +139,26 @@ pub(super) struct TextPicture {
 }
 
 impl TextCache {
+    pub(super) fn begin_frame(&mut self) {
+        if self.unfinished {
+            self.clear();
+        }
+        self.unfinished = true;
+        self.frame += 1;
+    }
+
+    /// Кадр ушёл на видеокарту целиком. Что ему не понадобилось, больше не занимает память.
+    pub(super) fn finish_frame(&mut self) {
+        self.unfinished = false;
+        let frame = self.frame;
+        self.sheets.retain(|sheet| sheet.used_at == frame);
+        self.pictures.retain(|picture| picture.used_at == frame);
+    }
+
     /// Забывает всё, что лежит в видеопамяти.
     pub(super) fn clear(&mut self) {
-        self.sheets = Recent::default();
-        self.pictures = Recent::default();
+        self.sheets.clear();
+        self.pictures.clear();
         self.emoji = Emojis::default();
     }
 
@@ -169,7 +180,7 @@ impl TextCache {
         let fonts = Fonts::shared().generation();
         if self.fonts != fonts {
             // Шрифт, которого не было, мог появиться: замена больше не нужна.
-            self.sets = Recent::default();
+            self.sets.clear();
             self.clear();
             self.fonts = fonts;
         }
@@ -186,9 +197,9 @@ impl TextCache {
             frame,
             size,
         };
-        let known = self.pictures.find(|known| *known == key).cloned();
-        if let Some(Some(texture)) = known {
-            return Ok(ready(graph.external(&texture)));
+        let index = self.picture_index(&key);
+        if let Some(texture) = &self.pictures[index].value.texture {
+            return Ok(ready(graph.external(texture)));
         }
         let demand = Demand {
             pixels_per_unit: pixels_per_unit as f32,
@@ -196,36 +207,34 @@ impl TextCache {
             reach: shapes::reach(&look)
                 + motion.map_or(0.0, |motion| motion.most_blur(at).max(0.0) as f32) / 2.0,
         };
-        let sheet = self.sheet(passes, graph, &key.block, &set, demand.stepped())?;
+        let demand = demand.stepped();
+        let sheet = self.sheet(passes, graph, &set, demand)?;
         let ground = Ground {
             origin: text_origin(content, &set, frame).map(|side| side as f32),
             pixels_per_unit: pixels_per_unit as f32,
         };
-        let target = if known.is_some() {
-            let texture =
-                passes
-                    .gpu()
-                    .create_texture(Purpose::Picture, size.into(), WORKING_FORMAT)?;
-            let image = graph.external(&texture);
-            if let Some(place) = self.pictures.find(|known| *known == key) {
-                *place = Some(texture);
-            }
-            image
-        } else {
-            self.pictures.remember(key.clone(), None);
-            passes::canvas(graph, size)
+        let keeps = self.pictures[index].value.seen >= SEEN_BEFORE_KEEPING;
+        let texture = keeps
+            .then(|| {
+                let gpu = passes.gpu();
+                gpu.create_texture(Purpose::Picture, size.into(), WORKING_FORMAT)
+            })
+            .transpose()?;
+        let target = match &texture {
+            Some(texture) => graph.external(texture),
+            None => passes::canvas(graph, size),
         };
         graph.clear(target, TRANSPARENT);
         let emoji = self.emoji.of(passes.gpu(), &set)?;
         let ink = Ink {
-            sheet: sheet.as_deref(),
+            cells: &sheet.cells(&set, demand),
             pictures: &emoji,
         };
         let layers = shapes::layers(content, &key.look, &key.poses, &set, &ink, &ground);
         let mut easel = Easel {
             passes,
             graph,
-            sheet: sheet.as_deref(),
+            sheet: &sheet,
             emoji: &self.emoji,
             target,
             size,
@@ -233,35 +242,70 @@ impl TextCache {
         for (index, layer) in layers.iter().enumerate() {
             easel.lay(layer, index == 0)?;
         }
+        // В запас идёт только дорисованное: при ошибке выше титр начнётся заново.
+        self.pictures[index].value.texture = texture;
         Ok(ready(target))
     }
 
     fn set(&mut self, block: &TextBlock) -> Rc<Typeset> {
-        if let Some(set) = self.sets.find(|known| known == block) {
-            return set.clone();
+        let known = self.sets.iter().position(|(known, _)| known == block);
+        let entry = match known {
+            Some(index) => self.sets.remove(index),
+            None => (block.clone(), Rc::new(Fonts::shared().typeset(block))),
+        };
+        if self.sets.len() >= CACHE_LIMIT {
+            self.sets.remove(0);
         }
-        let set = Rc::new(Fonts::shared().typeset(block));
-        self.sets.remember(block.clone(), set.clone());
+        let set = entry.1.clone();
+        // Нужное сейчас уходит в конец: с начала забывается самое давнее.
+        self.sets.push(entry);
         set
     }
 
+    /// Номер картинки в запасе; новая записывается туда пока без текстуры.
+    fn picture_index(&mut self, key: &PictureKey) -> usize {
+        let frame = self.frame;
+        let known = self.pictures.iter().position(|kept| kept.value.key == *key);
+        let index = known.unwrap_or_else(|| {
+            self.pictures.push(Kept {
+                value: Picture {
+                    key: key.clone(),
+                    seen: 0,
+                    texture: None,
+                },
+                used_at: frame,
+            });
+            self.pictures.len() - 1
+        });
+        let kept = &mut self.pictures[index];
+        kept.used_at = frame;
+        kept.value.seen += 1;
+        index
+    }
+
+    /// Лист, на котором есть все буквы набора. Прежний годится, даже если титр подрос.
     fn sheet(
         &mut self,
         passes: &mut Passes,
         graph: &mut Graph,
-        block: &TextBlock,
         set: &Typeset,
         demand: Demand,
-    ) -> Result<Option<Rc<Sheet>>> {
-        let wanted = [demand.pixels_per_unit, demand.reach];
-        let known = self
+    ) -> Result<Rc<Sheet>> {
+        let needs = Needs::of(set, demand);
+        let frame = self.frame;
+        if let Some(kept) = self
             .sheets
-            .find(|(known, demand)| known == block && *demand == wanted);
-        if let Some(sheet) = known {
-            return Ok(sheet.clone());
+            .iter_mut()
+            .find(|kept| kept.value.covers(&needs))
+        {
+            kept.used_at = frame;
+            return Ok(kept.value.clone());
         }
-        let sheet = Sheet::draw(passes, graph, &mut self.outlines, set, demand)?.map(Rc::new);
-        self.sheets.remember((block.clone(), wanted), sheet.clone());
+        let sheet = Rc::new(Sheet::draw(passes, graph, &mut self.outlines, &needs)?);
+        self.sheets.push(Kept {
+            value: sheet.clone(),
+            used_at: frame,
+        });
         Ok(sheet)
     }
 }
@@ -273,7 +317,7 @@ const MAX_BLUR_PIXELS: f32 = 12.0;
 struct Easel<'a> {
     passes: &'a mut Passes,
     graph: &'a mut Graph,
-    sheet: Option<&'a Sheet>,
+    sheet: &'a Sheet,
     emoji: &'a Emojis,
     target: Image,
     size: PixelSize,
@@ -324,8 +368,8 @@ impl Easel<'_> {
 
     fn draw(&mut self, layer: &Layer, target: Image) -> Result<()> {
         if !layer.shapes.is_empty() {
-            let (input, input_size) = match self.sheet {
-                Some(sheet) => (sheet.image(self.graph), sheet.size),
+            let (input, input_size) = match self.sheet.image(self.graph) {
+                Some(image) => (image, self.sheet.size),
                 // Подложка лист не читает, но вход шейдера обязан быть занят.
                 None => (self.nothing(), [1.0; 2]),
             };

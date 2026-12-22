@@ -67,16 +67,24 @@ impl Slot {
     /// Отрезок клипа, на котором эту анимацию видно.
     fn sample(self, motion: &TextMotion, clip: TimeRange) -> TimeRange {
         let length =
-            |part: Option<TextMove>| part.map_or(0, |part| part.duration.ticks()) + MARGIN.ticks();
+            |part: Option<TextMove>| part.map_or(MARGIN, |part| plus(MARGIN, part.duration));
         let (start, end) = (clip.start(), clip.end());
-        let after = |ticks: i64| Time::from_ticks(start.ticks() + ticks);
+        let after = |length: Time| plus(start, length);
         let (from, to) = match self {
             Self::In => (start, after(length(motion.entrance))),
-            Self::Out => (Time::from_ticks(end.ticks() - length(motion.exit)), end),
-            Self::Loop => (start, after(LONGEST_SAMPLE.ticks())),
+            Self::Out => {
+                let from = end.ticks().saturating_sub(length(motion.exit).ticks());
+                (Time::from_ticks(from), end)
+            }
+            Self::Loop => (start, after(LONGEST_SAMPLE)),
         };
         TimeRange::assume(from.max(start), to.min(end))
     }
+}
+
+/// Длительность из файла бывает любой, поэтому сложение упирается в край шкалы.
+fn plus(time: Time, by: Time) -> Time {
+    Time::from_ticks(time.ticks().saturating_add(by.ticks()))
 }
 
 pub(super) fn show(ui: &mut Ui, rows: &mut TitleRows<'_, '_>) {
@@ -439,4 +447,27 @@ fn chip(
         ControlStyle::tab_text(theme).text(state),
     );
     response.clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Длительность из чужого файла бывает любой: показ анимации остаётся внутри клипа.
+    #[test]
+    fn a_sample_of_an_endless_animation_stays_inside_the_clip() {
+        let endless = TextMove {
+            duration: Time::from_ticks(i64::MAX),
+            ..MovePreset::Fade.movement()
+        };
+        let motion = TextMotion {
+            entrance: Some(endless),
+            exit: Some(endless),
+            ..TextMotion::default()
+        };
+        let clip = TimeRange::new(Time::from_ticks(10), Time::from_ticks(20)).unwrap();
+        for slot in [Slot::In, Slot::Out] {
+            assert_eq!(slot.sample(&motion, clip), clip);
+        }
+    }
 }

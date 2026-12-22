@@ -64,6 +64,16 @@ impl TitleTool {
         self.writing.as_ref()
     }
 
+    /// Что выделили в инспекторе, пока титр печатают в просмотре. `None` — ничего нового.
+    pub fn selected_elsewhere(&self) -> Option<TextRange> {
+        let typed = self.writing?.selection.range();
+        match &self.selection {
+            Some(selection) => (selection.range != typed).then(|| selection.range.clone()),
+            // Выделение сняли: остаётся курсор на его конце.
+            None => (!typed.is_empty()).then_some(typed.end..typed.end),
+        }
+    }
+
     /// Начинает или продолжает набор в просмотре. Выделенные буквы видит и инспектор.
     pub fn write(&mut self, writing: Writing) {
         self.select(TextSelection {

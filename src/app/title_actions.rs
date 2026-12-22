@@ -2,7 +2,6 @@
 use super::{EditorApp, file_dialogs::FilePurpose};
 use crate::{
     editor::{EditorAction, EditorCommand},
-    font_shelf::ShelfError,
     model::{
         project::{Clip, Project},
         text::{FontChange, TextEdit},
@@ -67,15 +66,16 @@ impl EditorApp {
     /// Добавляет шрифт из файла и сразу надевает его на титры, ради которых его искали.
     pub(super) fn import_font(&mut self, target: FontTarget, file: &Path) {
         let family = match self.fonts.add(file, Fonts::shared()) {
-            Ok(names) => names.into_iter().next(),
+            Ok(font) => {
+                if let Some(reason) = &font.unsaved {
+                    self.state.notify(notices::font_unsaved_text(reason, file));
+                }
+                font.families.into_iter().next()
+            }
             Err(error) => {
                 eprintln!("Шрифт {}: {error:?}", file.display());
                 self.state.notify(notices::font_error_text(&error, file));
-                // Шрифт уже работает, не сохранилась только его копия.
-                if !matches!(error, ShelfError::Unsaved(_)) {
-                    return;
-                }
-                None
+                return;
             }
         };
         let Some(family) = family else {

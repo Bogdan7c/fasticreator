@@ -280,3 +280,96 @@ fn letters_are_cut_and_pasted() {
     window.run_steps(3);
     assert_eq!(text(&window, clip), "Раз\nдва");
 }
+
+/// Щелчок по числу рядом с ползунком открывает его для ввода.
+fn edit_size(window: &mut Window) {
+    let slider = window.get_by_role_and_label(Role::Slider, "Size").rect();
+    let number = Pos2::new(slider.right() + 30.0, slider.center().y);
+    tap(window, number, Modifiers::NONE);
+    window.run_steps(4);
+}
+
+/// Enter, которым закончили ввод в другом поле, заменял выделенный титр новой строкой.
+#[test]
+fn enter_in_another_field_does_not_reach_the_title() {
+    let (mut window, clip) = typing_in("Title");
+    edit_size(&mut window);
+    window.event(Event::Text("80".into()));
+    window.run_steps(2);
+    key(&mut window, Modifiers::NONE, Key::Enter);
+    assert_eq!(title(&window, clip).style().format.size, 80.0);
+    assert_eq!(text(&window, clip), "Title");
+    assert!(is_writing(window.state()));
+
+    press(&mut window, Role::ComboBox, "Font");
+    window.event(Event::Text("Inter".into()));
+    window.run_steps(6);
+    key(&mut window, Modifiers::NONE, Key::Enter);
+    assert_eq!(text(&window, clip), "Title");
+    // Клавиатура вернулась к титру: следующая буква уже его.
+    type_in(&mut window, "A");
+    assert_eq!(text(&window, clip), "A");
+}
+
+#[test]
+fn letters_chosen_in_the_inspector_are_the_ones_styled() {
+    let (mut window, _) = typing_in("Раз два");
+    window.get_by_role(Role::MultilineTextInput).focus();
+    window.run_steps(3);
+    window.key_press(Key::End);
+    window.run_steps(2);
+    for _ in 0..3 {
+        window.key_press_modifiers(Modifiers::SHIFT, Key::ArrowLeft);
+        window.run_steps(1);
+    }
+    window.run_steps(3);
+    assert!(is_writing(window.state()));
+    assert!(window.query_by_label("Styling “два”").is_some());
+}
+
+/// Пустая строка под буквами — тоже текст: там стоит курсор.
+#[test]
+fn a_click_on_an_empty_line_goes_on_typing() {
+    let (mut window, clip) = typing_in("Title");
+    key(&mut window, Modifiers::NONE, Key::End);
+    key(&mut window, Modifiers::NONE, Key::Enter);
+    let app = window.state();
+    let clip_now = app.document().clip(clip).unwrap();
+    let presentation = clip_now.text_presentation().unwrap();
+    let frame = app.document().settings().frame_size();
+    let (set, origin) = crate::engine::titles::letters_on_frame(
+        "Title\n",
+        presentation,
+        presentation.style(),
+        frame,
+    );
+    let caret = set.caret_place(set.caret_before("Title\n".len()), 0.0);
+    let below = f64::from(caret.top + caret.bottom) / 2.0 + origin[1];
+    // Кадр вписан в просмотр по высоте или по ширине; середины у них общие.
+    let stage = window.get_by_label("Title on the frame").rect();
+    let (width, height) = (frame.width() as f32, frame.height() as f32);
+    let scale = (stage.width() / width).min(stage.height() / height);
+    let middle = stage.center();
+    let at = Pos2::new(middle.x, middle.y + (below as f32 - height / 2.0) * scale);
+    tap(&mut window, at, Modifiers::NONE);
+    window.run_steps(2);
+    assert!(is_writing(window.state()));
+    type_in(&mut window, "x");
+    assert_eq!(text(&window, clip), "Title\nx");
+}
+
+/// Ручки маски занимают просмотр: недопечатанный титр остался бы без анимации навсегда.
+#[test]
+fn opening_a_mask_ends_the_typing() {
+    let (mut window, clip) = typing_in("Title");
+    // Маски в самом низу длинного инспектора титра.
+    window.get_by_label("Add mask").scroll_to_me();
+    window.run_steps(6);
+    window.get_by_label("Add mask").click();
+    window.run_steps(6);
+    window.get_by_label("Rectangle").click();
+    window.run_steps(6);
+    assert!(window.query_by_label("Mask on the frame").is_some());
+    assert!(!is_writing(window.state()));
+    assert_eq!(text(&window, clip), "Title");
+}

@@ -112,6 +112,22 @@ impl Title {
         .to_vec()
     }
 
+    /// Где нажатие относится к тексту: вместе с пустыми строками и пробелами в их конце, ведь
+    /// курсор стоит и там.
+    fn touch_area(&self) -> LetterRect {
+        self.set.lines.iter().fold(self.area(), |area, line| {
+            let line_text = &self.text[line.range.clone()];
+            let end = line.range.start + line_text.trim_end_matches(['\n', '\r']).len();
+            let caret = self.set.caret_place(self.set.caret_before(end), 0.0);
+            LetterRect {
+                left: area.left.min(caret.left),
+                top: area.top.min(line.bounds.top),
+                right: area.right.max(caret.right),
+                bottom: area.bottom.max(line.bounds.bottom),
+            }
+        })
+    }
+
     /// Место букв; у пустого титра — место курсора.
     fn area(&self) -> LetterRect {
         let empty = || self.set.caret_place(self.set.caret_before(0), 0.0);
@@ -120,7 +136,7 @@ impl Title {
 
     fn has_letters_at(&self, screen: Pos2) -> bool {
         let point = self.in_letters(screen);
-        let area = grown(self.area(), self.style.format.size * HIT_MARGIN);
+        let area = grown(self.touch_area(), self.style.format.size * HIT_MARGIN);
         (area.left..=area.right).contains(&point.x) && (area.top..=area.bottom).contains(&point.y)
     }
 
@@ -243,8 +259,11 @@ pub(super) fn show(
         Sense::click_and_drag(),
     );
     response.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, "Title on the frame"));
-    // Текст могли поменять и в инспекторе: курсор остаётся внутри него.
-    writing.selection = title.set.renew(writing.selection);
+    // Буквы могли выделить, а текст — поменять и в инспекторе: курсор остаётся внутри него.
+    writing.selection = match state.title_tool.selected_elsewhere() {
+        Some(range) => title.set.select(range),
+        None => title.set.renew(writing.selection),
+    };
     let mut session = Session {
         title: &mut title,
         writing,
@@ -294,7 +313,9 @@ fn keep_focus(ui: &Ui, response: &Response) -> bool {
         escape: true,
     };
     ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, everything));
-    response.has_focus()
+    // Нажатия этого кадра ещё для того, кто держал клавиатуру до нас: Enter, которым закончили
+    // ввод числа в инспекторе, иначе заменил бы выделенный текст новой строкой.
+    response.has_focus() && ui.memory(|memory| memory.had_focus_last_frame(response.id))
 }
 
 /// Один кадр набора.

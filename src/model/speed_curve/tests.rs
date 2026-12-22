@@ -201,3 +201,17 @@ fn presets_fit_the_clip_and_follow_the_viewer() {
     assert!((ramp.speed_at(secs(13.0)) - 0.4).abs() < 1e-6);
     assert!(ramp.speed_at(secs(10.1)) > 3.9 && ramp.speed_at(secs(19.0)) > 3.9);
 }
+
+/// У стоп-кадра и у обрезка в пару тактов точкам негде разойтись.
+#[test]
+fn a_preset_without_room_for_its_points_leaves_the_speed_alone() {
+    let start = secs(10.0);
+    for ticks in [0, 1, 3] {
+        let material = TimeSpan::new(start, Time::from_ticks(start.ticks() + ticks));
+        for preset in SpeedPreset::ALL {
+            let curve = preset.curve(material, ClipMotion::Forward, Focus::Middle);
+            let same = SpeedCurve::new(curve.first(), curve.points().to_vec());
+            assert_eq!(same, Ok(curve), "{preset:?} на {ticks} тактах");
+        }
+    }
+}

@@ -1,7 +1,7 @@
 //! Поле текста титра. Картинка меняется с каждой буквой, Enter начинает новую строку.
 //! Выделенные в поле буквы получают свой шрифт, размер и цвет.
 use super::{
-    super::{creative::small_button, selection_view::PropertyValue},
+    super::{creative::small_button, rows::header, selection_view::PropertyValue},
     TitleRequest,
     rows::TitleRows,
 };
@@ -91,47 +91,52 @@ fn byte_range(text: &str, letters: std::ops::Range<CharIndex>) -> text::TextRang
     byte(letters.start)..byte(letters.end)
 }
 
-/// Строка о выделенных буквах: чему достанутся шрифт и цвет ниже.
-pub(super) fn part_line(ui: &mut Ui, rows: &mut TitleRows<'_, '_>) {
-    let Some(range) = rows.part.clone() else {
-        return;
-    };
-    let text = rows.selection.text_value();
-    let letters = text.single().and_then(|text| text.get(range.clone()));
-    let mut name: String = letters
-        .unwrap_or_default()
-        .chars()
-        .map(|letter| if letter == '\n' { ' ' } else { letter })
-        .take(SHOWN_LETTERS)
-        .collect();
-    if letters.is_some_and(|letters| letters.chars().count() > SHOWN_LETTERS) {
-        name.push('…');
-    }
-    ui.horizontal(|row| {
-        row.colored_label(rows.config.theme.accent, format!("Styling “{name}”"));
-        let own = rows.selection.single_clip().is_some_and(|clip| {
-            clip.text_presentation().is_some_and(|title| {
-                let parts = title.parts().as_slice().iter();
-                parts
-                    .map(|part| &part.range)
-                    .any(|part| part.start < range.end && range.start < part.end)
-            })
-        });
-        let (availability, config) = (rows.availability, rows.config);
-        let reset = "Match the rest of the text";
-        if own && small_button(row, IconKind::Reset, reset, availability, config) {
-            rows.apply(text::TextEdit::ResetPart { range });
-        }
-        if small_button(
-            row,
-            IconKind::Close,
-            "Style the whole text",
-            availability,
-            config,
-        ) {
-            rows.edits.title = Some(TitleRequest::Deselect);
+/// Заголовок раздела. Пока выделены буквы, справа сказано, чему достанутся шрифт и цвет ниже:
+/// отдельная строка сдвигала бы ручки прямо под рукой.
+pub(super) fn heading(ui: &mut Ui, rows: &mut TitleRows<'_, '_>) {
+    header(ui, rows.config, "Text", |end| {
+        if let Some(range) = rows.part.clone() {
+            part_note(end, rows, range);
         }
     });
+}
+
+/// Рисуется справа налево: кнопки, потом подпись.
+fn part_note(end: &mut Ui, rows: &mut TitleRows<'_, '_>, range: text::TextRange) {
+    let (availability, config) = (rows.availability, rows.config);
+    let whole = "Style the whole text";
+    if small_button(end, IconKind::Close, whole, availability, config) {
+        rows.edits.title = Some(TitleRequest::Deselect);
+    }
+    let has_own_look = rows.selection.single_clip().is_some_and(|clip| {
+        clip.text_presentation().is_some_and(|title| {
+            let mut parts = title.parts().as_slice().iter().map(|part| &part.range);
+            parts.any(|part| part.start < range.end && range.start < part.end)
+        })
+    });
+    let reset = "Match the rest of the text";
+    if has_own_look && small_button(end, IconKind::Reset, reset, availability, config) {
+        rows.apply(text::TextEdit::ResetPart {
+            range: range.clone(),
+        });
+    }
+    let text = rows.selection.text_value();
+    let letters = text.single().and_then(|text| text.get(range));
+    let name = shortened(letters.unwrap_or_default());
+    end.colored_label(config.theme.accent, format!("Styling “{name}”"));
+}
+
+/// Начало выделенного одной строкой.
+fn shortened(letters: &str) -> String {
+    let one_line = letters.chars().map(|letter| match letter {
+        '\n' => ' ',
+        letter => letter,
+    });
+    let mut name: String = one_line.take(SHOWN_LETTERS).collect();
+    if letters.chars().count() > SHOWN_LETTERS {
+        name.push('…');
+    }
+    name
 }
 
 #[cfg(test)]

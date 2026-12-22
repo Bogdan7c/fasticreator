@@ -34,8 +34,9 @@ fn shoot_styled(content: TextContent, style: VisualStyle) -> Pixels {
     let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
     let timeline = timeline(vec![vec![clip]]);
     let mut shot = None;
-    // Первый кадр рисуется на холст, второй — в запас, третий берёт готовое: все одинаковы.
-    for _ in 0..3 {
+    // Сначала титр рисуется на холст, потом в запас, а последний кадр берёт готовое: все
+    // обязаны быть одинаковы.
+    for _ in 0..=super::SEEN_BEFORE_KEEPING {
         let frame = renderer.render(&timeline, seconds(0.5), CANVAS).unwrap();
         assert_eq!(frame.issues, vec![]);
         let pixels = read_pixels(&frame);
@@ -276,6 +277,76 @@ fn emoji_keep_their_own_colors() {
     let red = count(&pixels, |color| color[0] > 180 && color[1] < 90);
     let green = count(&pixels, |color| color[1] > 120 && color[0] < 140);
     assert!(red > 1000 && green > 100, "красных {red}, зелёных {green}");
+    let blurred = Posed {
+        unit: TextUnit::Letter,
+        pose: TextPose { blur: 40.0, ..REST },
+        settled: 0,
+    };
+    let soft = posed("🍓", TextLook::plain(120.0, WHITE_INK), blurred);
+    let (sharp, soft) = (lit(&pixels, 0), lit(&soft, 0));
+    assert!(
+        sharp[0] - soft[0] > 8.0 && soft[2] - sharp[2] > 8.0,
+        "размытый рисунок шире: {sharp:?} {soft:?}"
+    );
+}
+
+/// Мелкие буквы разного размера бывают на листе одной ячейкой: запаса должно хватить обеим.
+#[test]
+fn small_letters_of_different_sizes_keep_their_outlines() {
+    let mut look = TextLook::plain(22.0, WHITE_INK);
+    look.outline = Some(TextOutline {
+        color: GREEN,
+        width: 4.0,
+    });
+    let green = |text: &str, small: std::ops::Range<usize>| {
+        let mut content = title(text, look);
+        content.parts.push(TextPart {
+            range: small,
+            font: content.font.clone(),
+            size_ratio: 0.4,
+            color: None,
+        });
+        count(&shoot(content), |color| color[1] > 128 && color[0] < 128) as f64
+    };
+    let apart = green("H", 1..1) + green("H", 0..1);
+    let together = green("H H", 2..3);
+    assert!(
+        (together / apart - 1.0).abs() < 0.1,
+        "зелёного вместе {together}, порознь {apart}"
+    );
+}
+
+/// Прозрачным бывает и один конец градиента, и цвет одной части.
+#[test]
+fn an_outline_is_empty_exactly_where_the_letter_is() {
+    let clear = rgba(255, 255, 255, 0);
+    let mut look = TextLook::plain(200.0, WHITE_INK);
+    look.outline = Some(TextOutline {
+        color: GREEN,
+        width: 5.0,
+    });
+    let mut part = title("I", look);
+    part.parts.push(TextPart {
+        range: 0..1,
+        font: part.font.clone(),
+        size_ratio: 1.0,
+        color: Some(clear),
+    });
+    assert_color(shoot(part).at(0.5, 0.5), [0, 0, 0]);
+
+    look.fill.gradient = Some(TextGradient {
+        to: clear,
+        angle_degrees: 90.0,
+    });
+    let pixels = shoot(title("I", look));
+    let [_, top, _, bottom] = lit(&pixels, 128);
+    let at = |share: f64| {
+        let y = top + (bottom - top) * share;
+        pixels.at(0.5, (y + 0.5) / f64::from(CANVAS.height))
+    };
+    assert!(at(0.15)[0] > 150, "начало градиента залито: {:?}", at(0.15));
+    // Насквозь видно чёрный фон, а не обводку.
+    assert!(at(0.9)[1] < 100, "конец градиента пуст: {:?}", at(0.9));
 }
 
 /// Складывает примеры титров картинками в папку `FASTICUT_GALLERY`: оценить вид можно только

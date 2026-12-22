@@ -76,9 +76,8 @@ pub(super) fn show(
         part,
         edits,
     };
-    let _ = section_header(ui, config, "Text", None, availability);
+    writing::heading(ui, &mut rows);
     writing::text_editor(ui, &mut rows);
-    writing::part_line(ui, &mut rows);
     rows.font(ui);
     rows.face(ui);
     if rows.part.is_some() {

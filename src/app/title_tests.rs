@@ -77,10 +77,10 @@ fn a_font_is_tried_on_by_hover_and_put_on_by_click() {
         include_bytes!("../theme/fonts/JetBrainsMono-Regular.ttf"),
     )
     .unwrap();
-    let names = FontShelf::default()
+    let added = FontShelf::default()
         .add(&file, lettering::Fonts::shared())
         .unwrap();
-    let family = names[0].as_str();
+    let family = added.families[0].as_str();
 
     press(&mut window, Role::ComboBox, "Font");
     window.event(egui::Event::Text(family.to_owned()));
@@ -263,6 +263,66 @@ fn a_project_with_an_absent_font_names_it() {
     );
     let warning = "“Нет такого” is not on this computer, so another font is shown.";
     assert!(window.query_by_label(warning).is_some());
+}
+
+/// Строка сообщений одна: о пропавших видео она обязана сказать вместе со шрифтом.
+#[test]
+fn an_absent_font_does_not_hide_absent_files() {
+    use crate::{app::save_flow::SaveEvent, model::ids::MediaId};
+    let (mut window, clip) = window("Привет");
+    let edit = crate::model::text::TextEdit::Font(crate::model::text::FontChange::Family(
+        "Нет такого".to_owned(),
+    ));
+    let app = window.state_mut();
+    app.apply_actions(vec![EditorAction::Command(
+        crate::editor::EditorCommand::EditClipText { clip, edit },
+    )]);
+    let document = Box::new(app.document().clone());
+    app.apply_save_events(&mut vec![SaveEvent::ProjectOpened {
+        path: "film.fcut".into(),
+        document,
+        written_at: None,
+        unresolved: vec![MediaId::from_value(7)],
+    }]);
+    let notice = app.state.last_notice.clone().unwrap();
+    assert!(
+        notice.contains("1 source file is unavailable") && notice.contains("Нет такого"),
+        "{notice}"
+    );
+}
+
+/// У разных титров начертание меняется сразу у всех.
+#[test]
+fn titles_with_different_fonts_get_one_weight() {
+    use crate::model::text::{FontChange, TextEdit};
+    let (mut window, first) = window("Привет");
+    let app = window.state_mut();
+    let track = app.document().tracks()[0].id();
+    let mut project = app.document().clone();
+    let range = TimeRange::new(seconds(5.0), seconds(8.0)).unwrap();
+    let second = project
+        .add_clip(track, ClipSpec::text("title", "Пока", range))
+        .unwrap();
+    app.replace_document(project, DocumentOrigin::New);
+    app.apply_actions(vec![EditorAction::Command(
+        crate::editor::EditorCommand::EditClipText {
+            clip: first,
+            edit: TextEdit::Font(FontChange::Weight(900)),
+        },
+    )]);
+    app.state.set_selection(&[first, second], false);
+    window.run_steps(4);
+    window
+        .get_all_by_role(Role::ComboBox)
+        .rfind(|list| list.value().as_deref() == Some("Mixed"))
+        .expect("список начертаний стоит под списком шрифтов")
+        .click();
+    window.run_steps(6);
+    click(&mut window, "Bold Italic");
+    for clip in [first, second] {
+        let font = &title(&window, clip).style().format.font;
+        assert_eq!((font.weight, font.italic), (700, true));
+    }
 }
 
 /// Картинка всего инспектора: смотрит человек.

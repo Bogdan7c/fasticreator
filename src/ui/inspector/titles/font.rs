@@ -17,8 +17,8 @@ use crate::{
     },
 };
 use egui::{
-    Align, Align2, FontId, Key, Layout, Popup, PopupCloseBehavior, Rect, Response, ScrollArea,
-    Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType,
+    Align, Align2, FontId, Key, Layout, Popup, PopupCloseBehavior, Rect, RectAlign, Response,
+    ScrollArea, Sense, Stroke, StrokeKind, Tooltip, Ui, Vec2, WidgetInfo, WidgetType,
 };
 use lettering::{FontFamily, FontOrigin, Fonts};
 
@@ -94,6 +94,7 @@ impl TitleRows<'_, '_> {
         if just_opened {
             field.request_focus();
         }
+        let searched = field.changed();
         ui.data_mut(|kept| kept.insert_temp(query_id, query.clone()));
         ui.add_space(4.0);
         let families = Fonts::shared().families();
@@ -113,6 +114,10 @@ impl TitleRows<'_, '_> {
         if just_opened && let Some(at) = found.iter().position(|family| is(family, current)) {
             // Список открывается на действующем шрифте.
             area = area.vertical_scroll_offset((at as f32 - 4.0).max(0.0) * ROW_HEIGHT);
+        }
+        if searched {
+            // Найденное видно с начала, куда бы ни докрутили прежний список.
+            area = area.vertical_scroll_offset(0.0);
         }
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -160,21 +165,26 @@ impl TitleRows<'_, '_> {
         });
         let (config, availability) = (self.config, self.availability);
         combo_row(ui, config, "Style", &label, availability, |menu| {
-            let Some(font) = &shown else {
-                return;
-            };
-            let family = Fonts::shared().family(&font.family);
+            let family = shown
+                .as_ref()
+                .and_then(|font| Fonts::shared().family(&font.family));
             let weights = family
                 .as_ref()
                 .map(|family| family.weights.clone())
                 .filter(|weights| !weights.is_empty())
-                .unwrap_or_else(|| vec![font.weight]);
+                .unwrap_or_else(|| match &shown {
+                    Some(font) => vec![font.weight],
+                    // Шрифты у титров разные: каждый возьмёт ближайшее из своих начертаний.
+                    None => COMMON_WEIGHTS.to_vec(),
+                });
             for italic in [false, true] {
                 if italic {
                     menu_separator(menu, config);
                 }
                 for weight in weights.iter().copied() {
-                    let marked = (weight, italic) == (font.weight, font.italic);
+                    let marked = shown
+                        .as_ref()
+                        .is_some_and(|font| (weight, italic) == (font.weight, font.italic));
                     let name = face_label(weight, italic);
                     if menu_marked_row(menu, &name, marked, config).clicked() && !marked {
                         // Обе половины начертания уходят одной правкой истории.
@@ -191,6 +201,9 @@ impl TitleRows<'_, '_> {
 fn is(family: &FontFamily, current: Option<&str>) -> bool {
     current.is_some_and(|current| current.eq_ignore_ascii_case(&family.name))
 }
+
+/// Начертания, которые есть почти в каждом шрифте.
+const COMMON_WEIGHTS: [u16; 2] = [400, 700];
 
 /// Привычные имена насыщенностей; промежуточные называются числом.
 fn face_label(weight: u16, italic: bool) -> String {
@@ -263,8 +276,12 @@ fn font_row(ui: &mut Ui, family: &FontFamily, current: bool, config: &AppConfig)
     }
     let painter = ui.painter_at(place);
     letter_art::font_name(&painter, place, &family.name, NAME_SIZE, theme.text_primary);
-    // Значки вместо букв бывают и в названии: имя обычными буквами есть в подсказке.
-    response.on_hover_text(&family.name)
+    // Значки вместо букв бывают и в названии: имя обычными буквами есть в подсказке. Она стоит
+    // сбоку, чтобы не закрывать соседние шрифты.
+    let mut hint = Tooltip::for_enabled(&response);
+    hint.popup = hint.popup.align(RectAlign::LEFT);
+    hint.show(|hint| hint.label(&family.name));
+    response
 }
 
 #[cfg(test)]

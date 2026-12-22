@@ -1,7 +1,7 @@
 //! Слои титра: подложка, тень, свечение, обводка и сами буквы — списками четырёхугольников.
 use super::{
     motion::{Motion, Moved, Rows, Spot, combined},
-    sheet::{Cell, Sheet},
+    sheet::Cell,
 };
 use crate::timeline::{PlateShape, Rgba, TextContent, TextLook, TextPlate, TextUnit, UnitPoses};
 use lettering::{PlacedGlyph, Rect, Typeset};
@@ -166,46 +166,6 @@ pub(super) fn layers(
         .outline
         .map_or(0.0, |outline| outline.width.max(0.0) as f32);
     let blur = look.blur.max(0.0) as f32;
-    if let Some(shadow) = look.shadow {
-        let stroke = Stroke {
-            grow: outline_width,
-            shift: shadow.offset.map(|side| side as f32),
-            blur: shadow.blur.max(0.0) as f32 + blur,
-            hollow: 0.0,
-        };
-        let paint = Paint::flat(shadow.color);
-        let pictures = Pictures::Silhouette;
-        layers.push(letters.layer("Text shadow", &stroke, pictures, |_| paint));
-    }
-    if let Some(glow) = look.glow {
-        let radius = glow.radius.max(0.0) as f32;
-        let stroke = Stroke {
-            grow: outline_width + radius * GLOW_CORE,
-            shift: [0.0; 2],
-            blur: radius * (1.0 - GLOW_CORE) + blur,
-            hollow: 0.0,
-        };
-        let paint = Paint::flat(glow.color);
-        let pictures = Pictures::Silhouette;
-        layers.push(letters.layer("Text glow", &stroke, pictures, |_| paint));
-    }
-    if let Some(outline) = look.outline.filter(|outline| outline.width > 0.0) {
-        let stroke = Stroke {
-            grow: outline_width,
-            shift: [0.0; 2],
-            blur,
-            // Сквозь прозрачную букву обводка не просвечивает: остаётся один контур.
-            hollow: 1.0 - f32::from(look.fill.color.alpha) / 255.0,
-        };
-        let paint = Paint::flat(outline.color);
-        layers.push(letters.layer("Text outline", &stroke, Pictures::Skip, |_| paint));
-    }
-    let stroke = Stroke {
-        grow: 0.0,
-        shift: [0.0; 2],
-        blur,
-        hollow: 0.0,
-    };
     let common = Paint::fill(look, &bounds);
     let fill = |glyph: &PlacedGlyph| {
         let own = glyph
@@ -214,9 +174,51 @@ pub(super) fn layers(
             .and_then(|part| part.color);
         own.map_or(common, Paint::flat)
     };
+    if let Some(shadow) = look.shadow {
+        let stroke = Stroke {
+            grow: outline_width,
+            shift: shadow.offset.map(|side| side as f32),
+            blur: shadow.blur.max(0.0) as f32 + blur,
+        };
+        let paint = Paint::flat(shadow.color);
+        let pictures = Pictures::Silhouette;
+        layers.push(letters.layer("Text shadow", &stroke, pictures, |_| Coat::of(paint)));
+    }
+    if let Some(glow) = look.glow {
+        let radius = glow.radius.max(0.0) as f32;
+        let stroke = Stroke {
+            grow: outline_width + radius * GLOW_CORE,
+            shift: [0.0; 2],
+            blur: radius * (1.0 - GLOW_CORE) + blur,
+        };
+        let paint = Paint::flat(glow.color);
+        let pictures = Pictures::Silhouette;
+        layers.push(letters.layer("Text glow", &stroke, pictures, |_| Coat::of(paint)));
+    }
+    if let Some(outline) = look.outline.filter(|outline| outline.width > 0.0) {
+        let stroke = Stroke {
+            grow: outline_width,
+            shift: [0.0; 2],
+            blur,
+        };
+        let paint = Paint::flat(outline.color);
+        layers.push(
+            letters.layer("Text outline", &stroke, Pictures::Skip, |glyph| Coat {
+                paint,
+                around: Some(fill(glyph)),
+            }),
+        );
+    }
+    let stroke = Stroke {
+        grow: 0.0,
+        shift: [0.0; 2],
+        blur,
+    };
     layers.push(Layer {
         united: false,
-        ..letters.layer("Text", &stroke, Pictures::Colored, fill)
+        ..letters.layer("Text", &stroke, Pictures::Colored, |glyph| {
+            Coat::of(fill(glyph))
+        })
     });
     layers.retain(|layer| !(layer.shapes.is_empty() && layer.pictures.is_empty()));
     layers
@@ -227,8 +229,22 @@ struct Stroke {
     grow: f32,
     shift: [f32; 2],
     blur: f32,
-    /// 1 — внутри буквы пусто.
-    hollow: f32,
+}
+
+/// Чем покрыт один знак слоя.
+struct Coat {
+    paint: Paint,
+    /// Заливка буквы, которую обводит слой: сквозь прозрачную обводка не просвечивает.
+    around: Option<Paint>,
+}
+
+impl Coat {
+    fn of(paint: Paint) -> Self {
+        Self {
+            paint,
+            around: None,
+        }
+    }
 }
 
 /// Чем в слое становится цветной рисунок.
@@ -242,7 +258,8 @@ enum Pictures {
 
 /// Из чего рисуются знаки.
 pub(super) struct Ink<'a> {
-    pub(super) sheet: Option<&'a Sheet>,
+    /// Место каждого знака набора на листе букв.
+    pub(super) cells: &'a [Option<Cell>],
     /// Рисунок каждого знака набора: номер в списке эмодзи и его размеры.
     pub(super) pictures: &'a [Option<(usize, EmojiPlace)>],
 }
@@ -269,7 +286,7 @@ impl Letters<'_> {
         label: &'static str,
         stroke: &Stroke,
         pictures: Pictures,
-        paint: impl Fn(&PlacedGlyph) -> Paint,
+        coat: impl Fn(&PlacedGlyph) -> Coat,
     ) -> Layer {
         let still = self.ground.still(stroke.shift);
         let mut layer = Layer {
@@ -285,26 +302,32 @@ impl Letters<'_> {
                 continue;
             }
             let transform = still.moved(&moved);
-            let paint = paint(glyph);
-            let cell = self.ink.sheet.and_then(|sheet| sheet.cells[index]);
-            if let Some(cell) = cell {
+            let Coat { paint, around } = coat(glyph);
+            if let Some(cell) = self.ink.cells[index] {
                 let swell = self.set.faces[glyph.face].swell() * glyph.size;
-                let mut shape = letter_shape(glyph, &cell, &transform, stroke.hollow);
+                let mut shape = letter_shape(glyph, &cell, &transform);
                 shape.edge = [
                     (stroke.grow + swell) * transform.scale,
                     moved.blur * transform.scale,
                     moved.opacity,
                     0.0,
                 ];
-                layer.shapes.push(shape.painted(&paint));
+                let mut shape = shape.painted(&paint);
+                let fill = around.map_or([1.0; 2], |fill| {
+                    // Сама обводка ровная, поэтому место градиента занимает градиент заливки.
+                    shape.gradient = fill.gradient;
+                    [fill.from, fill.to].map(|color| color[3] * moved.opacity)
+                });
+                [shape.source[3], shape.gradient[3]] = fill;
+                layer.shapes.push(shape);
             } else if let Some((picture, place)) = self.ink.pictures[index]
                 && pictures != Pictures::Skip
             {
                 let silhouette = pictures == Pictures::Silhouette;
-                let mut shape = picture_shape(glyph, &place, &transform, silhouette);
+                let mut shape = picture_shape(glyph, &place, &transform, silhouette, moved.blur);
                 // Рисунок прозрачнеет вместе с заливкой, но цвета сохраняет.
                 let own = if silhouette { 1.0 } else { paint.from[3] };
-                shape.edge = [0.0, 0.0, own * moved.opacity, 0.0];
+                shape.edge = [0.0, moved.blur * transform.scale, own * moved.opacity, 0.0];
                 layer.pictures.push((picture, shape.painted(&paint)));
             }
         }
@@ -321,7 +344,7 @@ impl Shape {
     }
 }
 
-fn letter_shape(glyph: &PlacedGlyph, cell: &Cell, transform: &Transform, hollow: f32) -> Shape {
+fn letter_shape(glyph: &PlacedGlyph, cell: &Cell, transform: &Transform) -> Shape {
     // Точек листа в единице текста.
     let density = cell.pixels_per_em / glyph.size;
     // Крайняя точка ячейки нужна сглаживанию и сама не рисуется.
@@ -338,7 +361,7 @@ fn letter_shape(glyph: &PlacedGlyph, cell: &Cell, transform: &Transform, hollow:
             left + (cell.width - 2.0 * inset) / density,
             top + (cell.height - 2.0 * inset) / density,
         ],
-        source: [cell.left + inset, cell.top + inset, density, hollow],
+        source: [cell.left + inset, cell.top + inset, density, 1.0],
         ..Shape::default()
     }
 }
@@ -348,10 +371,13 @@ fn picture_shape(
     place: &EmojiPlace,
     transform: &Transform,
     silhouette: bool,
+    blur: f32,
 ) -> Shape {
     let density = place.pixels_per_em / glyph.size;
-    let left = glyph.x + place.left * glyph.size;
-    let top = glyph.baseline + place.top * glyph.size;
+    // Мягкий край уходит за рисунок на половину своей ширины.
+    let margin = blur / 2.0;
+    let left = glyph.x + place.left * glyph.size - margin;
+    let top = glyph.baseline + place.top * glyph.size - margin;
     let [row_x, row_y] = transform.rows;
     Shape {
         row_x: [row_x[0], row_x[1], row_x[2], PICTURE],
@@ -359,10 +385,15 @@ fn picture_shape(
         area: [
             left,
             top,
-            left + place.size[0] / density,
-            top + place.size[1] / density,
+            left + place.size[0] / density + 2.0 * margin,
+            top + place.size[1] / density + 2.0 * margin,
         ],
-        source: [0.0, 0.0, density, if silhouette { 1.0 } else { 0.0 }],
+        source: [
+            -margin * density,
+            -margin * density,
+            density,
+            if silhouette { 1.0 } else { 0.0 },
+        ],
         ..Shape::default()
     }
 }

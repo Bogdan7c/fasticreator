@@ -1,8 +1,8 @@
 //! Расстановка букв: переносы, выравнивание и место каждого знака.
 use crate::fonts::DEFAULT_FAMILY;
 use parley::{
-    AlignmentOptions, FontContext, FontData, FontFamily, FontFamilyName, FontStyle, FontWeight,
-    Layout, LayoutContext, LineHeight, OverflowWrap, StyleProperty,
+    AlignmentOptions, Cluster, FontContext, FontData, FontFamily, FontFamilyName, FontStyle,
+    FontWeight, Layout, LayoutContext, LineHeight, OverflowWrap, StyleProperty,
 };
 use std::{
     borrow::Cow,
@@ -258,8 +258,10 @@ impl Typeset {
                     emboldened: synthesis.embolden(),
                 };
                 let face = self.face_number(face);
+                let mut ligature = Ligature::default();
                 for cluster in run.visual_clusters() {
                     let advance = cluster.advance();
+                    let first_glyph = self.glyphs.len();
                     // Лигатура продолжает букву, с которой началась.
                     let position = cluster.text_range().start;
                     let place = order
@@ -269,10 +271,10 @@ impl Typeset {
                     let brush = cluster.style().brush;
                     let mut pen = x;
                     for glyph in cluster.glyphs() {
-                        let Some(place) = place.filter(|_| !cluster.is_space_or_nbsp()) else {
+                        let Some(place) = place.filter(|_| !is_blank(&text[cluster.text_range()]))
+                        else {
                             break;
                         };
-                        self.letter_count = self.letter_count.max(place.letter + 1);
                         self.word_count = self.word_count.max(place.word + 1);
                         self.glyphs.push(PlacedGlyph {
                             face,
@@ -289,10 +291,31 @@ impl Typeset {
                         });
                         pen += glyph.advance;
                     }
+                    let glyphs = first_glyph..self.glyphs.len();
+                    if let Some((glyphs, [left, right])) =
+                        ligature.follow(&cluster, glyphs, [x, x + advance])
+                    {
+                        for glyph in &mut self.glyphs[glyphs] {
+                            (glyph.left, glyph.right) = (left, right);
+                        }
+                    }
                     x += advance;
                 }
             }
         }
+        self.count_visible();
+    }
+
+    /// Нумерует буквы так, как их видно. Знак из нескольких кодов и слитные буквы — одно целое:
+    /// иначе печатание по буквам на них запиналось бы.
+    fn count_visible(&mut self) {
+        let mut letters: Vec<usize> = self.glyphs.iter().map(|glyph| glyph.letter).collect();
+        letters.sort_unstable();
+        letters.dedup();
+        for glyph in &mut self.glyphs {
+            glyph.letter = letters.partition_point(|letter| *letter < glyph.letter);
+        }
+        self.letter_count = letters.len();
     }
 
     fn face_number(&mut self, face: Face) -> usize {
@@ -323,6 +346,53 @@ fn properties(style: &LetterStyle, brush: usize) -> [StyleProperty<'_, usize>; 6
         StyleProperty::LetterSpacing(style.spacing),
         StyleProperty::Brush(brush),
     ]
+}
+
+/// Пробелы, табуляция и прочие знаки, у которых в шрифте вместо буквы пустая рамка.
+fn is_blank(letters: &str) -> bool {
+    letters
+        .chars()
+        .all(|letter| letter.is_whitespace() || letter.is_control())
+}
+
+/// Слитные буквы: знак один и записан у первой из них, а место занимают все.
+#[derive(Default)]
+struct Ligature {
+    /// Знаки в общем списке. Справа налево продолжение встречается раньше начала.
+    glyphs: Option<Range<usize>>,
+    place: Option<[f32; 2]>,
+}
+
+impl Ligature {
+    /// Учитывает следующую букву строки. Отдаёт знаки слитной буквы и всё её место.
+    fn follow(
+        &mut self,
+        cluster: &Cluster<'_, usize>,
+        glyphs: Range<usize>,
+        [left, right]: [f32; 2],
+    ) -> Option<(Range<usize>, [f32; 2])> {
+        let starts = cluster.is_ligature_start();
+        if !starts && !cluster.is_ligature_continuation() {
+            *self = Self::default();
+            return None;
+        }
+        // В привычном письме начало открывает новую слитную букву, справа налево — закрывает.
+        if starts && !cluster.is_rtl() {
+            *self = Self::default();
+        }
+        let place = self
+            .place
+            .map_or([left, right], |[from, to]| [from.min(left), to.max(right)]);
+        self.place = Some(place);
+        if starts {
+            self.glyphs = Some(glyphs);
+        }
+        let found = self.glyphs.clone().map(|glyphs| (glyphs, place));
+        if starts && cluster.is_rtl() {
+            *self = Self::default();
+        }
+        found
+    }
 }
 
 /// Видимый знак текста с его номером и номером слова.
@@ -426,5 +496,60 @@ mod tests {
         let (lost, usual) = (fonts.typeset(&lost), fonts.typeset(&block("Титр", 1000.0)));
         assert_eq!(lost.glyphs, usual.glyphs);
         assert!(lost.faces == usual.faces);
+    }
+    /// Знак из нескольких кодов виден как один, поэтому и появляется одним шагом.
+    #[test]
+    fn letters_are_counted_the_way_they_are_seen() {
+        let fonts = Fonts::new();
+        for (text, letters) in [
+            ("a👨\u{200d}👩\u{200d}👧b", 3),
+            ("a🇺🇦b", 3),
+            ("a👍🏽b", 3),
+            ("e\u{301}ж", 2),
+            ("и\u{306} к", 2),
+        ] {
+            let set = fonts.typeset(&block(text, 1000.0));
+            assert_eq!(set.letter_count, letters, "{text}");
+            let mut seen: Vec<usize> = set.glyphs.iter().map(|glyph| glyph.letter).collect();
+            seen.dedup();
+            assert_eq!(seen, (0..letters).collect::<Vec<_>>(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_tab_is_an_empty_place_and_not_a_box() {
+        let set = Fonts::new().typeset(&block("а\tб\u{2003}в", 1000.0));
+        assert_eq!(
+            (set.glyphs.len(), set.letter_count, set.word_count),
+            (3, 3, 3)
+        );
+    }
+
+    /// Слитная буква занимает место всех своих частей: иначе подложка слова её обрежет.
+    #[test]
+    fn a_ligature_owns_the_place_of_all_its_letters() {
+        let fonts = Fonts::new();
+        for (family, text, letters) in [
+            ("DejaVu Sans", "fi", 1),
+            ("DejaVu Sans", "affix", 3),
+            ("DejaVu Sans", "\u{644}\u{627}", 1),
+        ] {
+            if !fonts.has_family(family) {
+                eprintln!("пропущено: в системе нет {family}");
+                continue;
+            }
+            let mut block = block(text, 1000.0);
+            block.style.family = family.to_owned();
+            let set = fonts.typeset(&block);
+            assert_eq!(set.letter_count, letters, "{text}");
+            let sides = |side: fn(&PlacedGlyph) -> f32| set.glyphs.iter().map(side);
+            let left = sides(|glyph| glyph.left).fold(f32::MAX, f32::min);
+            let right = sides(|glyph| glyph.right).fold(f32::MIN, f32::max);
+            let line = set.lines[0].bounds;
+            assert!(
+                (left - line.left).abs() < 0.1 && (right - line.right).abs() < 0.1,
+                "{text}: {left}..{right} в {line:?}"
+            );
+        }
     }
 }

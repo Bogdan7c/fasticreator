@@ -17,8 +17,14 @@ const FONTS_FOLDER: &str = "fonts";
 pub enum ShelfError {
     Unreadable(std::io::Error),
     WrongFile(FontError),
-    /// Шрифт уже работает, но после перезапуска его не будет.
-    Unsaved(std::io::Error),
+}
+
+/// Добавленный шрифт.
+#[derive(Debug)]
+pub struct AddedFont {
+    pub families: Vec<String>,
+    /// Почему не вышло сохранить копию. Шрифт работает, но после перезапуска его не будет.
+    pub unsaved: Option<std::io::Error>,
 }
 
 /// Папка добавленных шрифтов.
@@ -54,13 +60,17 @@ impl FontShelf {
     }
 
     /// Добавляет шрифт из файла в `fonts` и оставляет себе копию. Отдаёт имена семейств.
-    pub fn add(&self, file: &Path, fonts: &Fonts) -> Result<Vec<String>, ShelfError> {
+    pub fn add(&self, file: &Path, fonts: &Fonts) -> Result<AddedFont, ShelfError> {
         let bytes = std::fs::read(file).map_err(ShelfError::Unreadable)?;
-        let names = fonts.import(bytes.clone()).map_err(ShelfError::WrongFile)?;
-        if let Some(folder) = &self.folder {
-            keep(folder, file, &bytes).map_err(ShelfError::Unsaved)?;
-        }
-        Ok(names)
+        let families = fonts.import(bytes.clone()).map_err(ShelfError::WrongFile)?;
+        let kept = self
+            .folder
+            .as_ref()
+            .map_or(Ok(()), |folder| keep(folder, file, &bytes));
+        Ok(AddedFont {
+            families,
+            unsaved: kept.err(),
+        })
     }
 }
 
@@ -101,8 +111,8 @@ mod tests {
         let file = folder.file("font.ttf");
         std::fs::write(&file, MONO).unwrap();
         let fonts = Fonts::new();
-        let names = shelf.add(&file, &fonts).unwrap();
-        assert!(fonts.has_family(&names[0]));
+        let added = shelf.add(&file, &fonts).unwrap();
+        assert!(added.unsaved.is_none() && fonts.has_family(&added.families[0]));
         shelf.add(&file, &fonts).unwrap();
         let kept = || std::fs::read_dir(folder.file("fonts")).unwrap().count();
         assert_eq!(kept(), 1);
@@ -113,6 +123,19 @@ mod tests {
             std::fs::read(folder.file("fonts").join("font.ttf")).unwrap(),
             MONO
         );
+    }
+
+    #[test]
+    fn a_font_whose_copy_was_not_kept_still_works() {
+        let folder = TempDir::new("font-shelf-unsaved");
+        let file = folder.file("font.ttf");
+        std::fs::write(&file, MONO).unwrap();
+        // На месте папки лежит файл: копию положить некуда.
+        std::fs::write(folder.file("fonts"), b"").unwrap();
+        let fonts = Fonts::new();
+        let shelf = FontShelf::at(folder.file("fonts"));
+        let added = shelf.add(&file, &fonts).unwrap();
+        assert!(added.unsaved.is_some() && fonts.has_family(&added.families[0]));
     }
 
     #[test]
