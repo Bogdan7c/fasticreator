@@ -4,7 +4,7 @@ use super::{
     passes::{EMPTY_SLOTS, Passes, Shader, Slots, Target, WORKING_FORMAT, create_target},
 };
 use crate::{
-    error::Result,
+    error::{EngineError, Result},
     timeline::{PixelSize, VideoEffect, VisualStyle},
 };
 
@@ -27,7 +27,8 @@ const TINT_COLOR: [f32; 3] = [1.25, 1.0, 0.72];
 /// Больше шагов размытия за проход не делаем: при большом радиусе растёт расстояние шага.
 const MAX_BLUR_STEPS: f64 = 24.0;
 
-/// Собранная картинка слоя вместе с размером.
+/// Собранная картинка слоя вместе с размером. Копия дешёвая: текстура остаётся одной.
+#[derive(Clone)]
 pub(super) struct Picture {
     pub(super) texture: wgpu::Texture,
     pub(super) size: PixelSize,
@@ -81,7 +82,8 @@ const NEUTRAL: ColorValues = ColorValues {
     tint: 0.0,
 };
 
-/// Применяет эффекты по порядку, затем базовую коррекцию клипа.
+/// Применяет эффекты по порядку, затем базовую коррекцию клипа. Эффект, который применить
+/// не удалось, пропускается и попадает в список ошибок: картинка без него лучше чёрного экрана.
 /// `pixels_per_unit` — сколько пикселей картинки приходится на пиксель проекта.
 pub(super) fn apply(
     passes: &mut Passes,
@@ -91,9 +93,17 @@ pub(super) fn apply(
     effects: &[VideoEffect],
     style: &VisualStyle,
     pixels_per_unit: f64,
-) -> Result<Picture> {
+) -> (Picture, Vec<EngineError>) {
+    let mut errors = Vec::new();
     for effect in effects {
-        picture = apply_one(passes, luts, encoder, picture, effect, pixels_per_unit)?;
+        let before = picture.clone();
+        picture = match apply_one(passes, luts, encoder, picture, effect, pixels_per_unit) {
+            Ok(changed) => changed,
+            Err(error) => {
+                errors.push(error);
+                before
+            }
+        };
     }
     if style.exposure_stops != 0.0 || style.saturation != 1.0 {
         let values = ColorValues {
@@ -105,7 +115,7 @@ pub(super) fn apply(
         let slots = color_slots(picture.size, &values);
         picture = run(passes, encoder, picture, None, &slots);
     }
-    Ok(picture)
+    (picture, errors)
 }
 
 fn run(

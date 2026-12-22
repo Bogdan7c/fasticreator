@@ -466,3 +466,24 @@ fn fade_handles_shape_the_clip_by_mouse_in_one_undo_step() {
     window.state_mut().apply_actions(vec![EditorAction::Undo]);
     assert_eq!(fades(&window), (fade_in, 0.0), "весь жест — одна отмена");
 }
+
+/// Негодная таблица цвета не попадает в монтаж, а пользователь видит причину.
+#[test]
+fn a_file_that_is_not_a_color_table_is_refused() {
+    let (mut app, pictures) = cut_video_app();
+    let folder = crate::test_support::TempDir::new("lut");
+    let file = folder.path().join("notes.cube");
+    std::fs::write(&file, "hello").unwrap();
+    app.add_lut(&pictures[..1], file.clone());
+    let clip = app.document().clip(pictures[0]).unwrap();
+    assert!(clip.effects().instances().is_empty());
+    assert_eq!(
+        app.state.last_notice.as_deref(),
+        Some("notes.cube is not a 3D color lookup table.")
+    );
+
+    std::fs::write(&file, "LUT_3D_SIZE 2\n".to_owned() + &"0 0 0\n".repeat(8)).unwrap();
+    app.add_lut(&pictures[..1], file);
+    let clip = app.document().clip(pictures[0]).unwrap();
+    assert_eq!(clip.effects().instances().len(), 1);
+}

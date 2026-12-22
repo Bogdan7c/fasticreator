@@ -17,23 +17,37 @@ pub(super) struct LutTexture {
     pub(super) side: u32,
 }
 
+/// Прочитанные таблицы. Негодный файл тоже помнится: иначе он разбирался бы заново на каждом
+/// кадре. Пропавший — нет: диск могли просто ещё не подключить.
 #[derive(Default)]
-pub(super) struct LutCache(HashMap<PathBuf, LutTexture>);
+pub(super) struct LutCache(HashMap<PathBuf, Result<LutTexture>>);
 
 impl LutCache {
     pub(super) fn load(&mut self, gpu: &GpuContext, path: &Path) -> Result<LutTexture> {
         if let Some(table) = self.0.get(path) {
-            return Ok(table.clone());
+            return table.clone();
         }
-        let text = std::fs::read_to_string(path).map_err(|error| EngineError::open(path, error))?;
-        let (side, colors) = parse_cube(&text).map_err(|reason| EngineError::open(path, reason))?;
-        let table = LutTexture {
+        let table = read_cube(path).map(|(side, colors)| LutTexture {
             texture: upload(gpu, side, &colors),
             side,
-        };
-        self.0.insert(path.to_owned(), table.clone());
-        Ok(table)
+        });
+        if !matches!(table, Err(EngineError::SourceMissing(_))) {
+            self.0.insert(path.to_owned(), table.clone());
+        }
+        table
     }
+}
+
+/// Проверяет, что таблицу из файла можно применить. Видеокарта для этого не нужна.
+pub fn check_lut_file(path: &Path) -> Result<()> {
+    read_cube(path).map(|_| ())
+}
+
+fn read_cube(path: &Path) -> Result<(u32, Vec<[f32; 3]>)> {
+    let bytes = std::fs::read(path).map_err(|error| EngineError::open(path, error))?;
+    // Название таблицы бывает в старой кодировке: на сами числа это не влияет.
+    let text = String::from_utf8_lossy(&bytes);
+    parse_cube(&text).map_err(|reason| EngineError::open(path, reason))
 }
 
 /// Разбирает трёхмерную таблицу. Порядок в файле: быстрее всего меняется красный.

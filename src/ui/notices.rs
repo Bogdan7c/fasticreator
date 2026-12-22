@@ -347,6 +347,17 @@ pub fn engine_error_text(error: &EngineError) -> String {
     }
 }
 
+/// Почему файл не годится как таблица цвета.
+pub fn lut_error_text(error: &EngineError) -> String {
+    match error {
+        EngineError::Open { path, .. } => {
+            let name = path.file_name().unwrap_or(path.as_os_str());
+            format!("{} is not a 3D color lookup table.", name.to_string_lossy())
+        }
+        other => engine_error_text(other),
+    }
+}
+
 // Переводим событие медиасервиса в короткий текст для служебной полосы.
 // Готовые данные подтверждать словами не нужно: объясняются неудачи и отмена.
 pub fn media_event_text(event: &MediaEvent) -> Option<&'static str> {

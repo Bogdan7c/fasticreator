@@ -3,6 +3,7 @@
 use super::EditorApp;
 use super::file_dialogs::FilePurpose;
 use crate::editor::{EditorAction, EditorCommand};
+use crate::engine::check_lut_file;
 use crate::library::{CreativeEntry, DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION};
 use crate::model::creative::{EffectKind, TransitionKind};
 use crate::model::effects::{EffectSettings, EffectTarget};
@@ -96,6 +97,11 @@ impl EditorApp {
     }
 
     pub(super) fn add_lut(&mut self, clips: &[ClipId], file: std::path::PathBuf) {
+        if let Err(error) = check_lut_file(&file) {
+            eprintln!("LUT: {error}");
+            self.state.notify(notices::lut_error_text(&error));
+            return;
+        }
         self.add_effect(clips, EffectKind::Lut { file });
     }
 

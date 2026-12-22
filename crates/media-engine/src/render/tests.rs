@@ -256,6 +256,34 @@ fn color_table_is_read_from_the_file() {
     assert_color(pixels.at(0.75, 0.75), WHITE);
 }
 
+/// Таблица негодная или пропала: причина названа, а клип остаётся на экране без неё.
+#[test]
+fn broken_color_table_is_reported_and_the_clip_stays() {
+    let folder = std::env::temp_dir().join(format!("fasticut-bad-lut-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let broken = folder.join("broken.cube");
+    std::fs::write(&broken, "LUT_3D_SIZE two\n").unwrap();
+    let missing = folder.join("missing.cube");
+    assert!(check_lut_file(&broken).is_err());
+    let mut colored = quadrant_clip(1, VisualStyle::default());
+    colored.effects = vec![
+        VideoEffect::Lut { path: broken },
+        VideoEffect::Lut {
+            path: missing.clone(),
+        },
+        VideoEffect::FlipHorizontal,
+    ];
+    let (frame, pixels) = draw(&timeline(vec![vec![colored]]), 0.5);
+    std::fs::remove_dir_all(&folder).unwrap();
+    let errors: Vec<_> = frame.issues.iter().map(|issue| &issue.error).collect();
+    assert!(
+        matches!(errors[..], [EngineError::Open { .. }, EngineError::SourceMissing(lost)] if *lost == missing),
+        "{errors:?}"
+    );
+    // Остальные эффекты работают: зелёная четверть переехала влево.
+    assert_color(pixels.at(0.25, 0.25), GREEN);
+}
+
 #[test]
 fn transition_mixes_both_clips_and_ends_on_the_incoming_one() {
     let mut first = quadrant_clip(1, VisualStyle::default());

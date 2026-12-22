@@ -10,4 +10,6 @@ pub(crate) mod playback;
 pub(crate) mod provider;
 mod timeline;
 
+pub(crate) use media_engine::render::check_lut_file;
+
 pub(crate) use timeline::{build_timeline, to_media_time, to_project_time};

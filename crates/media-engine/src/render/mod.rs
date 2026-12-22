@@ -33,6 +33,8 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 /// Формат готового кадра: такой требует egui для чужих текстур.
 pub const SCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+pub use lut::check_lut_file;
+
 /// Сколько файлов держать открытыми. Каждый 4K-файл занимает около 300 МБ видеопамяти.
 const OPEN_READER_LIMIT: usize = 6;
 
@@ -291,7 +293,7 @@ impl FrameRenderer {
             return Ok(());
         };
         let picture = self.develop(assembly, &source, placement.picture_size);
-        let picture = effects::apply(
+        let (picture, errors) = effects::apply(
             &mut self.passes,
             &mut self.luts,
             &mut assembly.encoder,
@@ -299,7 +301,12 @@ impl FrameRenderer {
             &clip.effects,
             &style,
             placement.pixels_per_unit,
-        )?;
+        );
+        let issues = errors.into_iter().map(|error| LayerIssue {
+            clip: clip.id,
+            error,
+        });
+        assembly.issues.extend(issues);
         self.passes.run(
             &mut assembly.encoder,
             Shader::Composite,
