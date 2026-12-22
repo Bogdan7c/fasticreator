@@ -2,15 +2,126 @@
 //!
 //! Описание дорожки составляет FFmpeg, а поток пишет драйвер, и параметры у них расходятся:
 //! radeonsi записывает свои. Верны те, что лежат в самом потоке.
+//!
+//! Расходится и размер кадра: кодер AV1 у AMD работает блоками и вместо 1080 строк пишет 1082.
+//! Лишний край чёрный, поэтому файл велит проигрывателю его обрезать.
+use ffmpeg_next::{
+    Error, Packet, ffi,
+    format::{self, stream::StreamMut},
+    packet::Ref,
+};
 
-use ffmpeg_next::{Error, Packet, ffi, format::stream::StreamMut, packet::Ref};
-
-/// Кладёт в описание дорожки заголовок из пакета. Если в пакете заголовка нет, описание
-/// остаётся прежним: другого источника параметров у файла не будет.
-pub(crate) fn adopt_stream_header(
+/// Описывает дорожку по её первому пакету: заголовок, настоящий размер и обрезка до заказанного.
+pub(crate) fn describe_by_first_packet(
     stream: &mut StreamMut<'_>,
     packet: &Packet,
 ) -> Result<(), Error> {
+    adopt_stream_header(stream, packet)?;
+    crop_extra_edge(stream, packet)
+}
+
+/// Размер в описании — заказанный. Если кадр больше, описание получает настоящий размер
+/// и лишек справа и снизу, который не нужно показывать.
+fn crop_extra_edge(stream: &mut StreamMut<'_>, packet: &Packet) -> Result<(), Error> {
+    // SAFETY: дорожка живёт дольше вызова, и её описание в это время никто не меняет.
+    let parameters = unsafe { &mut *(*stream.as_mut_ptr()).codecpar };
+    let Some((width, height)) = encoded_size(parameters.codec_id, packet)? else {
+        return Ok(());
+    };
+    let extra = |encoded: i32, ordered: i32| {
+        // Меньше заказанного — потерянный край картинки, это уже брак.
+        u32::try_from(encoded - ordered).map_err(|_| Error::InvalidData)
+    };
+    let right = extra(width, parameters.width)?;
+    let bottom = extra(height, parameters.height)?;
+    if right == 0 && bottom == 0 {
+        return Ok(());
+    }
+    let (top, left) = (0u32, 0u32);
+    // Порядок и запись чисел заданы форматом AV_PKT_DATA_FRAME_CROPPING.
+    let cropping = [top, bottom, left, right].map(u32::to_le_bytes);
+    let cropping = cropping.as_flattened();
+    // SAFETY: список принадлежит описанию, FFmpeg сам расширяет его и потом освобождает.
+    unsafe {
+        let entry = ffi::av_packet_side_data_new(
+            &mut parameters.coded_side_data,
+            &mut parameters.nb_coded_side_data,
+            ffi::AVPacketSideDataType::AV_PKT_DATA_FRAME_CROPPING,
+            cropping.len(),
+            0, // flags
+        );
+        if entry.is_null() {
+            return Err(Error::Other { errno: ffi::ENOMEM });
+        }
+        std::ptr::copy_nonoverlapping(cropping.as_ptr(), (*entry).data, cropping.len());
+    }
+    (parameters.width, parameters.height) = (width, height);
+    Ok(())
+}
+
+/// Сколько точек справа и снизу файл просит не показывать.
+///
+/// Обрезку слева и сверху не читаем: наш экспорт её не пишет, а картинку пришлось бы сдвигать.
+pub(crate) fn hidden_edge(stream: &format::stream::Stream<'_>) -> (u32, u32) {
+    // SAFETY: описание живёт вместе с дорожкой; размер записи проверен до чтения.
+    let numbers = unsafe {
+        let parameters = &*(*stream.as_ptr()).codecpar;
+        let entry = ffi::av_packet_side_data_get(
+            parameters.coded_side_data,
+            parameters.nb_coded_side_data,
+            ffi::AVPacketSideDataType::AV_PKT_DATA_FRAME_CROPPING,
+        );
+        if entry.is_null() || (*entry).data.is_null() {
+            return (0, 0);
+        }
+        std::slice::from_raw_parts((*entry).data, (*entry).size)
+    };
+    match numbers.as_chunks::<4>().0 {
+        [_top, bottom, _left, right] => (u32::from_le_bytes(*right), u32::from_le_bytes(*bottom)),
+        _ => (0, 0),
+    }
+}
+
+/// Размер картинки, записанный в самом пакете. `None` — пакет его не называет.
+fn encoded_size(codec: ffi::AVCodecID, packet: &Packet) -> Result<Option<(i32, i32)>, Error> {
+    let Some(bytes) = packet.data() else {
+        return Ok(None);
+    };
+    let length = i32::try_from(bytes.len()).map_err(|_| Error::InvalidData)?;
+    // SAFETY: оба контекста создаются и освобождаются здесь; пакеты FFmpeg дополнены нулями,
+    // которые нужны разборщику за концом данных.
+    unsafe {
+        let parser = ffi::av_parser_init(codec);
+        let mut context = ffi::avcodec_alloc_context3(std::ptr::null());
+        if parser.is_null() || context.is_null() {
+            ffi::av_parser_close(parser);
+            ffi::avcodec_free_context(&mut context);
+            return Err(Error::DecoderNotFound);
+        }
+        (*context).codec_id = codec;
+        (*parser).flags |= ffi::PARSER_FLAG_COMPLETE_FRAMES;
+        let (mut frame, mut frame_length) = (std::ptr::null_mut(), 0);
+        ffi::av_parser_parse2(
+            parser,
+            context,
+            &mut frame,
+            &mut frame_length,
+            bytes.as_ptr(),
+            length,
+            ffi::AV_NOPTS_VALUE,
+            ffi::AV_NOPTS_VALUE,
+            -1, // положение в файле неизвестно
+        );
+        let size = ((*parser).width, (*parser).height);
+        ffi::av_parser_close(parser);
+        ffi::avcodec_free_context(&mut context);
+        Ok((size.0 > 0 && size.1 > 0).then_some(size))
+    }
+}
+
+/// Кладёт в описание дорожки заголовок из пакета. Если в пакете заголовка нет, описание
+/// остаётся прежним: другого источника параметров у файла не будет.
+fn adopt_stream_header(stream: &mut StreamMut<'_>, packet: &Packet) -> Result<(), Error> {
     // SAFETY: дорожка живёт дольше вызова, и её описание в это время никто не меняет.
     let parameters = unsafe { (*stream.as_mut_ptr()).codecpar };
     let mut filter = HeaderFilter::new(parameters)?;

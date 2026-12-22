@@ -140,3 +140,62 @@ fn selected_range_is_offered_for_export() {
         "нет {start} и {end}: {shown:?}"
     );
 }
+
+/// Дошло ли окно до закрытия. Команду могли отправить ещё во время щелчка,
+/// поэтому смотрим на состояние, а не ищем кадр с командой.
+fn closes(stage: &mut Stage) -> bool {
+    for _ in 0..5 {
+        stage.input.frame(&mut stage.app, Vec::new());
+    }
+    stage.app.close == close::CloseState::Complete
+}
+
+#[test]
+fn closing_during_export_asks_first_and_stops_only_when_told() {
+    let mut stage = Stage::new();
+    stage.press("Export video");
+    stage.app.request_close();
+    assert!(!closes(&mut stage), "экспорт пропал без вопроса");
+    stage.press("Keep Exporting");
+    assert!(!closes(&mut stage));
+    assert!(!stage.sees("Export is still running"));
+    assert_eq!(*stage.phase(), ExportPhase::Running { progress: 0.0 });
+
+    stage.app.request_close();
+    stage.press("Stop and Close");
+    assert!(closes(&mut stage));
+}
+
+#[test]
+fn export_that_finished_during_the_question_leaves_the_window_open() {
+    let mut stage = Stage::new();
+    stage.press("Export video");
+    stage.app.request_close();
+    assert!(stage.sees("Export is still running"));
+    stage.send(RunEvent::Finished);
+    assert!(!stage.sees("Export is still running"));
+    assert!(!closes(&mut stage));
+    // Терять больше нечего: повторная просьба закрывает сразу.
+    stage.app.request_close();
+    assert!(closes(&mut stage));
+}
+
+#[test]
+fn unsaved_changes_are_asked_about_after_the_export() {
+    let mut stage = Stage::new();
+    stage.press("Export video");
+    let size = crate::model::settings::FrameSize::new(1080, 1920).unwrap();
+    let settings = stage.app.document().settings().with_frame_size(size);
+    stage
+        .app
+        .apply_export_actions(vec![ExportUiAction::SetProjectSettings(settings)]);
+    stage.press("Close");
+    stage.app.request_close();
+    stage.press("Stop and Close");
+    assert!(stage.sees("Save changes?"));
+    // Передумал: и окно, и экспорт на месте.
+    stage.press("Cancel");
+    assert!(!closes(&mut stage));
+    assert_eq!(*stage.phase(), ExportPhase::Running { progress: 0.0 });
+    assert_eq!(stage.app.fake_exports.0.borrow().cancelled, 0);
+}

@@ -92,7 +92,22 @@ fn clip(id: u64, stream: &str, source: u64, seconds: i64) -> Value {
 }
 
 /// Цветные четверти и щелчок на первой секунде; экспортируется отрезок с 0.5 с.
-fn task(output: &Path, video: &Path, container: &str, codec: &str, seconds: i64) -> String {
+#[derive(Clone, Copy)]
+struct Movie {
+    container: &'static str,
+    codec: &'static str,
+    width: usize,
+    height: usize,
+}
+
+const H264_MP4: Movie = Movie {
+    container: "mp4",
+    codec: "h264",
+    width: 1280,
+    height: 720,
+};
+
+fn task(output: &Path, video: &Path, movie: Movie) -> String {
     let click = media(
         "helper-click.wav",
         "-f lavfi -i aevalsrc=if(between(t\\,1\\,1.05)\\,0.8*sin(2*PI*1000*t)):s=48000:d=2 -ac 2 -c:a pcm_f32le",
@@ -131,10 +146,10 @@ fn task(output: &Path, video: &Path, container: &str, codec: &str, seconds: i64)
     });
     let task = json!({
         "project": project.to_string(), "output": output,
-        "start_ticks": SECOND / 2, "end_ticks": SECOND / 2 + seconds * SECOND,
-        "width": 1280, "height": 720,
+        "start_ticks": SECOND / 2, "end_ticks": SECOND / 2 + SECOND,
+        "width": movie.width, "height": movie.height,
         "frame_rate_numerator": 30, "frame_rate_denominator": 1,
-        "format": {"container": container, "codec": codec},
+        "format": {"container": movie.container, "codec": movie.codec},
         "video_bit_rate": 8_000_000, "audio_bit_rate": 256_000
     });
     format!("{task}\n")
@@ -182,13 +197,7 @@ fn closed_channel_and_broken_task_end_with_a_clear_answer() {
 fn missing_source_is_named_and_nothing_is_written() {
     let folder = folder("missing");
     let output = folder.join("film.mp4");
-    let task = task(
-        &output,
-        Path::new("/nonexistent/clip.mp4"),
-        "mp4",
-        "h264",
-        1,
-    );
+    let task = task(&output, Path::new("/nonexistent/clip.mp4"), H264_MP4);
     let (messages, code) = Helper::start(&task).finish();
     assert_eq!(
         messages,
@@ -200,11 +209,16 @@ fn missing_source_is_named_and_nothing_is_written() {
 }
 
 /// Файл готов, и посторонняя программа видит в нём ту же картинку и тот же звук.
-fn finished_file_is_right(container: &str, codec: &str) {
+fn finished_file_is_right(movie: Movie) {
+    let Movie {
+        container,
+        codec,
+        width,
+        height,
+    } = movie;
     let folder = folder(&format!("{container}-{codec}"));
     let output = folder.join(format!("film.{container}"));
-    let (messages, code) =
-        Helper::start(&task(&output, &quadrants(), container, codec, 1)).finish();
+    let (messages, code) = Helper::start(&task(&output, &quadrants(), movie)).finish();
     assert_eq!(messages.last(), Some(&json!("finished")), "{messages:?}");
     assert_eq!(code, Some(0));
     let progress: Vec<f64> = messages
@@ -216,17 +230,18 @@ fn finished_file_is_right(container: &str, codec: &str) {
 
     let raw = ["-f", "rawvideo", "-pix_fmt", "rgb24"];
     let frames = ffmpeg(&[], &output, &raw);
-    let frame = 1280 * 720 * 3;
+    let frame = width * height * 3;
     assert_eq!(frames.len(), frame * 30, "в секунде должно быть 30 кадров");
     // Каждый кадр, а не только первый: сбой кодера портит и середину файла.
     for (index, pixels) in frames.chunks_exact(frame).enumerate() {
         for (x, y, expected) in [
-            (320, 180, [255, 0, 0]),
-            (960, 180, [0, 255, 0]),
-            (320, 540, [0, 0, 255]),
-            (960, 540, [255, 255, 255]),
+            (width / 4, height / 4, [255, 0, 0]),
+            (width * 3 / 4, height / 4, [0, 255, 0]),
+            (width / 4, height - 1, [0, 0, 255]),
+            // Самый угол: кодеры добавляют чёрный край, и в файле его быть не должно.
+            (width - 1, height - 1, [255, 255, 255]),
         ] {
-            let at = (y * 1280 + x) * 3;
+            let at = (y * width + x) * 3;
             let color = &pixels[at..at + 3];
             let close = color
                 .iter()
@@ -254,19 +269,48 @@ fn finished_file_is_right(container: &str, codec: &str) {
 #[test]
 #[ignore = "нужен кодер видеокарты; запускать отдельно от остальных"]
 fn h264_mp4_is_written_by_a_separate_process() {
-    finished_file_is_right("mp4", "h264");
+    finished_file_is_right(H264_MP4);
 }
 
 #[test]
 #[ignore = "нужен кодер видеокарты; запускать отдельно от остальных"]
 fn hevc_mov_is_written_by_a_separate_process() {
-    finished_file_is_right("mov", "hevc");
+    finished_file_is_right(Movie {
+        container: "mov",
+        codec: "hevc",
+        ..H264_MP4
+    });
 }
 
 #[test]
 #[ignore = "нужен кодер видеокарты; запускать отдельно от остальных"]
 fn hevc_mkv_is_written_by_a_separate_process() {
-    finished_file_is_right("mkv", "hevc");
+    finished_file_is_right(Movie {
+        container: "mkv",
+        codec: "hevc",
+        ..H264_MP4
+    });
+}
+
+#[test]
+#[ignore = "нужен кодер видеокарты; запускать отдельно от остальных"]
+fn av1_full_hd_has_no_black_edge() {
+    finished_file_is_right(Movie {
+        codec: "av1",
+        width: 1920,
+        height: 1080,
+        ..H264_MP4
+    });
+}
+
+#[test]
+#[ignore = "нужен кодер видеокарты; запускать отдельно от остальных"]
+fn av1_mp4_is_written_by_a_separate_process() {
+    finished_file_is_right(Movie {
+        container: "mp4",
+        codec: "av1",
+        ..H264_MP4
+    });
 }
 
 #[test]
@@ -275,7 +319,7 @@ fn closed_channel_stops_the_export_and_keeps_the_previous_file() {
     let folder = folder("cancel");
     let output = folder.join("film.mp4");
     std::fs::write(&output, "прежний ролик").unwrap();
-    let mut helper = Helper::start(&task(&output, &quadrants(), "mp4", "h264", 1));
+    let mut helper = Helper::start(&task(&output, &quadrants(), H264_MP4));
     assert!(helper.next().unwrap()["progress"].is_f64());
     helper.close();
     let (messages, code) = helper.finish();

@@ -37,6 +37,8 @@ use std::{
 pub enum VideoCodec {
     H264,
     Hevc,
+    /// Только MP4 и MKV: в MOV этот кодек не кладут.
+    Av1,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,6 +154,9 @@ fn validate(timeline: &Timeline, settings: &ExportSettings) -> Result<()> {
     let PixelSize { width, height } = settings.size;
     if width == 0 || height == 0 || width % 2 == 1 || height % 2 == 1 {
         return invalid("размер кадра должен быть чётным");
+    }
+    if settings.codec == VideoCodec::Av1 && settings.container == Container::Mov {
+        return invalid("AV1 нельзя записать в MOV");
     }
     if settings.frame_rate.numerator == 0 || settings.frame_rate.denominator == 0 {
         return invalid("нулевая частота кадров");

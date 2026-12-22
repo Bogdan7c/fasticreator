@@ -27,6 +27,7 @@ impl VideoCodec {
         match self {
             Self::H264 => "h264_vaapi",
             Self::Hevc => "hevc_vaapi",
+            Self::Av1 => "av1_vaapi",
         }
     }
 }

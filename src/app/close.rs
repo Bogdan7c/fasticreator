@@ -1,15 +1,49 @@
 //! Подтверждённое закрытие: документ уже защищён SaveFlow, но окно нельзя разрушать,
 //! пока потоки движка держат кадры видеокарты.
 use super::EditorApp;
+use crate::ui::confirm::{self, ExportCloseAnswer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CloseState {
     Open,
+    /// Идёт экспорт: пользователь решает, бросить его или остаться.
+    AsksAboutExport,
     /// Движок остановлен, настройки записаны, окну отправлена команда закрыться.
     Complete,
 }
 
 impl EditorApp {
+    /// Просьба закрыть окно от системы или из меню. Вопрос об экспорте идёт первым, но сам
+    /// экспорт живёт до настоящего закрытия: от вопроса о правках ещё можно отказаться.
+    pub(super) fn request_close(&mut self) {
+        // Вопрос о правках уже на экране: второй поверх него только запутал бы.
+        if self.exports.has_work() && self.save.question().is_none() {
+            self.close = CloseState::AsksAboutExport;
+            return;
+        }
+        self.save.request_close(&mut self.controller);
+    }
+
+    pub(super) fn show_export_close_question(&mut self, ui: &mut egui::Ui) {
+        if self.close != CloseState::AsksAboutExport {
+            return;
+        }
+        // Экспорт успел закончиться сам. Окно остаётся: итог ещё не прочитан.
+        if !self.exports.has_work() {
+            self.close = CloseState::Open;
+            return;
+        }
+        let Some(answer) = confirm::show_export_close(ui, &self.config) else {
+            return;
+        };
+        self.close = CloseState::Open;
+        if answer == ExportCloseAnswer::StopAndClose {
+            self.save.request_close(&mut self.controller);
+            // Разрешение на закрытие читается в начале следующего кадра.
+            ui.ctx().request_repaint();
+        }
+    }
+
     /// Разрешение читается до нового ввода: иначе успешная запись могла бы разрешить
     /// закрытие, а тот же кадр интерфейса успел бы внести несохранённую правку.
     pub(super) fn follow_close_approval(&mut self, context: &egui::Context) -> bool {

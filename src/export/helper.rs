@@ -185,6 +185,7 @@ fn settings(task: &ExportTask) -> ExportSettings {
         codec: match task.format.codec {
             ExportCodec::H264 => VideoCodec::H264,
             ExportCodec::Hevc => VideoCodec::Hevc,
+            ExportCodec::Av1 => VideoCodec::Av1,
         },
         video_bit_rate: task.video_bit_rate,
         sound: task

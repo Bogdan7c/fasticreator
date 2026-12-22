@@ -1,4 +1,4 @@
-//! Подтверждение потери несохранённых правок.
+//! Подтверждение потери: несохранённых правок или незаконченного экспорта.
 //!
 //! Вопрос задаётся модальным окном: оно затемняет рабочую область и забирает ввод,
 //! поэтому под ним нельзя случайно продолжить монтаж. Кнопки нарисованы в стиле окна,
@@ -37,63 +37,107 @@ const BUTTON_TEXT_INSET: f32 = 14.0;
 // Скругление кнопок подтверждения.
 const BUTTON_CORNER_RADIUS: u8 = 4;
 
+// Ответ на вопрос о закрытии окна во время экспорта.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportCloseAnswer {
+    // Окно остаётся открытым, экспорт идёт дальше.
+    KeepExporting,
+    // Экспорт пропадёт, окно закрывается.
+    StopAndClose,
+}
+
+// Главная кнопка выделена акцентом: это ответ, при котором ничего не теряется.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ButtonRole {
+    Main,
+    Secondary,
+}
+
 // Показываем вопрос о несохранённых изменениях.
 // Возвращаем ответ пользователя, если он его дал в этом кадре.
-pub fn show(
-    // Место отрисовки: панели кадра уже нарисованы под модальным окном.
+pub fn show(ui: &mut Ui, config: &AppConfig, title: &str, question: &str) -> Option<UnsavedAnswer> {
+    ask(
+        ui,
+        config,
+        Id::new("unsaved_changes"),
+        (title, question),
+        // Порядок справа налево.
+        &[
+            (notices::UNSAVED_SAVE, ButtonRole::Main, UnsavedAnswer::Save),
+            (
+                notices::UNSAVED_CANCEL,
+                ButtonRole::Secondary,
+                UnsavedAnswer::Cancel,
+            ),
+            (
+                notices::UNSAVED_DISCARD,
+                ButtonRole::Secondary,
+                UnsavedAnswer::Discard,
+            ),
+        ],
+        UnsavedAnswer::Cancel,
+    )
+}
+
+// Показываем вопрос о закрытии окна во время экспорта.
+pub fn show_export_close(ui: &mut Ui, config: &AppConfig) -> Option<ExportCloseAnswer> {
+    ask(
+        ui,
+        config,
+        Id::new("close_during_export"),
+        (notices::EXPORT_CLOSE_TITLE, notices::EXPORT_CLOSE_QUESTION),
+        &[
+            (
+                notices::EXPORT_CLOSE_KEEP,
+                ButtonRole::Main,
+                ExportCloseAnswer::KeepExporting,
+            ),
+            (
+                notices::EXPORT_CLOSE_STOP,
+                ButtonRole::Secondary,
+                ExportCloseAnswer::StopAndClose,
+            ),
+        ],
+        ExportCloseAnswer::KeepExporting,
+    )
+}
+
+// Общее окно вопроса: затемняет рабочую область, забирает ввод и отдаёт выбранный ответ.
+fn ask<Answer: Copy>(
     ui: &mut Ui,
-    // Конфиг темы.
     config: &AppConfig,
-    // Заголовок вопроса.
-    title: &str,
-    // Пояснение: что именно произойдёт.
-    question: &str,
-) -> Option<UnsavedAnswer> {
-    // Ответ пользователя забирает вызывающий код.
-    let mut answer: Option<UnsavedAnswer> = None;
-    // Модальное окно затемняет рабочую область и забирает ввод.
-    let modal = Modal::new(Id::new("unsaved_changes"))
-        // Затемнение под окном: видно, что работа приостановлена.
+    id: Id,
+    // Заголовок и пояснение: что именно произойдёт.
+    (title, question): (&str, &str),
+    // Кнопки справа налево.
+    choices: &[(&str, ButtonRole, Answer)],
+    // Ответ на Escape и щелчок мимо окна: обязан быть безопасным.
+    dismissed: Answer,
+) -> Option<Answer> {
+    let mut answer = None;
+    let modal = Modal::new(id)
         .backdrop_color(Color32::from_black_alpha(140))
-        // Оформление окна берём из темы проекта.
         .frame(dialog_frame(config))
         .show(ui.ctx(), |ui| {
             // Ширина вопроса задана явно: перенос строк считается по ней.
             ui.set_min_width(DIALOG_WIDTH);
-            // Заголовок вопроса.
             ui.colored_label(config.theme.text_primary, egui_title_text(title));
-            // Небольшой отступ перед пояснением.
             ui.add_space(6.0);
-            // Пояснение по действию пользователя.
             ui.colored_label(config.theme.text_secondary, question);
-            // Отступ перед кнопками.
             ui.add_space(14.0);
             // Кнопки стоят справа: главное действие ближе к правому краю.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |row| {
-                // Расстояние между кнопками.
                 row.spacing_mut().item_spacing.x = 8.0;
-                // Сохранение: главное действие подтверждения.
-                if dialog_button(row, notices::UNSAVED_SAVE, true, config).clicked() {
-                    // Запоминаем ответ.
-                    answer = Some(UnsavedAnswer::Save);
-                }
-                // Отказ от действия.
-                if dialog_button(row, notices::UNSAVED_CANCEL, false, config).clicked() {
-                    // Запоминаем ответ.
-                    answer = Some(UnsavedAnswer::Cancel);
-                }
-                // Потеря правок: действие выполняется без записи.
-                if dialog_button(row, notices::UNSAVED_DISCARD, false, config).clicked() {
-                    // Запоминаем ответ.
-                    answer = Some(UnsavedAnswer::Discard);
+                for (label, role, choice) in choices {
+                    if dialog_button(row, label, *role, config).clicked() {
+                        answer = Some(*choice);
+                    }
                 }
             });
         });
-    // Верхний modal сам потребляет Escape; он означает тот же безопасный отказ, что Cancel.
     if modal.should_close() && answer.is_none() {
-        answer = Some(UnsavedAnswer::Cancel);
+        answer = Some(dismissed);
     }
-    // Отдаём ответ наружу: решение принимает приложение, а не окно.
     answer
 }
 
@@ -123,8 +167,8 @@ fn dialog_button(
     ui: &mut Ui,
     // Подпись кнопки.
     label: &str,
-    // Главное ли это действие: главное действие рисуется акцентом.
-    primary: bool,
+    // Роль кнопки: главное действие рисуется акцентом.
+    role: ButtonRole,
     // Конфиг темы.
     config: &AppConfig,
 ) -> Response {
@@ -146,7 +190,7 @@ fn dialog_button(
     // Отводим место под кнопку.
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, BUTTON_HEIGHT), Sense::click());
     // Цвет заливки зависит от нажатия и от роли кнопки.
-    let fill = if primary {
+    let fill = if role == ButtonRole::Main {
         // Главное действие: акцент светлеет под курсором и темнеет при нажатии.
         if response.is_pointer_button_down_on() {
             // Нажатая акцентная кнопка темнее.
@@ -171,7 +215,7 @@ fn dialog_button(
     // Заливаем кнопку.
     ui.painter().rect_filled(rect, BUTTON_CORNER_RADIUS, fill);
     // Цвет подписи: по акценту пишем тёмным, по серой заливке — светлым.
-    let text_color = if primary {
+    let text_color = if role == ButtonRole::Main {
         // Текст поверх акцента.
         config.theme.on_accent
     } else {

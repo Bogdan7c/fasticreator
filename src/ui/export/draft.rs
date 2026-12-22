@@ -231,7 +231,11 @@ mod tests {
         let range = TimeRange::new(second(1.0), second(2.0)).unwrap();
         let mut draft = ExportDraft::default();
         draft.fill(&project, Path::new("/videos/film"), Some(range));
-        draft.set_format(ExportFormat::ALL[4]);
+        let mkv = ExportFormat::ALL
+            .into_iter()
+            .find(|format| format.label() == "MKV · AV1")
+            .unwrap();
+        draft.set_format(mkv);
         let request = draft.request(&project).unwrap();
         assert_eq!(request.range, range);
         assert_eq!(request.output, Path::new("/videos/film.mkv"));

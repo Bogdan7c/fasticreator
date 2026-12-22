@@ -2,7 +2,7 @@
 use super::Container;
 use crate::{
     error::{EngineError, Result},
-    ff::stream_header::adopt_stream_header,
+    ff::stream_header::describe_by_first_packet,
 };
 use ffmpeg_next::{Dictionary, Packet, Rational, encoder, ffi, format};
 use std::path::{Path, PathBuf};
@@ -109,7 +109,7 @@ impl Muxer {
 
     fn write_header(&mut self, first_picture: &Packet, stream: usize) -> Result<()> {
         if let Some(mut stream) = self.output.stream_mut(stream) {
-            adopt_stream_header(&mut stream, first_picture).map_err(super::encode_error)?;
+            describe_by_first_packet(&mut stream, first_picture).map_err(super::encode_error)?;
         }
         let mut options = Dictionary::new();
         if self.container != Container::Mkv {
@@ -166,7 +166,12 @@ pub(super) fn drain(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::media;
+    use crate::{
+        decode::video::{Direction, VideoReader},
+        test_support::media,
+        time::MediaTime,
+        timeline::PixelSize,
+    };
     use ffmpeg_next::media::Type;
     use std::process::Command;
 
@@ -181,10 +186,27 @@ mod tests {
         )
     }
 
-    fn decoded(file: &Path) -> Vec<u8> {
+    const SHOWN: PixelSize = PixelSize {
+        width: 320,
+        height: 240,
+    };
+
+    fn copy_pictures(input: &mut format::context::Input, muxer: &mut Muxer) {
+        for (index, (_, mut packet)) in input.packets().enumerate() {
+            packet.set_pts(Some(index as i64));
+            packet.set_dts(Some(index as i64));
+            packet.set_duration(1);
+            let time_base = Rational::new(1, 30);
+            muxer.write_picture(packet, 0, time_base).unwrap();
+        }
+        muxer.finish().unwrap();
+    }
+
+    fn decoded(file: &Path, filter: &[&str]) -> Vec<u8> {
         let output = Command::new("ffmpeg")
             .args(["-v", "error", "-xerror", "-i"])
             .arg(file)
+            .args(filter)
             .args(["-map", "0:v", "-pix_fmt", "yuv420p", "-f", "rawvideo", "-"])
             .output()
             .unwrap();
@@ -203,7 +225,7 @@ mod tests {
             "header-promised.hevc",
             "ctu=64:amp=1:rect=1:qp=35:bframes=0",
         );
-        let expected = decoded(&real);
+        let expected = decoded(&real, &[]);
         for (container, tag) in [
             (Container::Mp4, u32::from_le_bytes(*b"hvc1")),
             (Container::Mov, u32::from_le_bytes(*b"hvc1")),
@@ -220,17 +242,48 @@ mod tests {
             // SAFETY: дорожка жива, поле — простое число.
             unsafe { (*(*track.as_mut_ptr()).codecpar).codec_tag = tag }
             let mut input = format::input(&real).unwrap();
-            for (index, (_, mut packet)) in input.packets().enumerate() {
-                packet.set_pts(Some(index as i64));
-                packet.set_dts(Some(index as i64));
-                packet.set_duration(1);
-                muxer
-                    .write_picture(packet, 0, Rational::new(1, 30))
-                    .unwrap();
+            copy_pictures(&mut input, &mut muxer);
+            assert!(
+                decoded(&file, &[]) == expected,
+                "{container:?}: картинка другая"
+            );
+            std::fs::remove_file(file).unwrap();
+        }
+    }
+
+    /// Кодер AV1 у AMD округляет кадр вверх: вместо 1080 строк в потоке 1082.
+    #[test]
+    fn extra_edge_of_the_encoded_frame_is_never_shown() {
+        crate::ff::ensure_initialized().unwrap();
+        let wide = media(
+            "header-wide.obu",
+            "-f lavfi -i testsrc2=s=336x242:r=30:d=0.5 -pix_fmt yuv420p -c:v libsvtav1 -crf 20 -f obu",
+        );
+        let whole = decoded(&wide, &[]);
+        assert_eq!(whole.len() % (336 * 242 * 3 / 2), 0);
+        let expected = decoded(&wide, &["-vf", "crop=320:240:0:0"]);
+        for container in [Container::Mp4, Container::Mkv] {
+            let folder = std::env::temp_dir();
+            let file = folder.join(format!("fasticut-edge-{}.bin", std::process::id()));
+            let mut muxer = Muxer::create(&file, container, &file).unwrap();
+            let mut input = format::input(&wide).unwrap();
+            let codec = ffmpeg_next::encoder::find(ffmpeg_next::codec::Id::AV1).unwrap();
+            let mut track = muxer.add_stream(codec).unwrap();
+            track.set_parameters(input.stream(0).unwrap().parameters());
+            // SAFETY: дорожка жива, поля — простые числа.
+            unsafe {
+                let parameters = (*track.as_mut_ptr()).codecpar;
+                ((*parameters).width, (*parameters).height) = (320, 240);
+                (*parameters).codec_tag = 0;
             }
-            muxer.finish().unwrap();
-            drop(muxer);
-            assert!(decoded(&file) == expected, "{container:?}: картинка другая");
+            copy_pictures(&mut input, &mut muxer);
+            assert!(decoded(&file, &[]) == expected, "{container:?}");
+            // И наш собственный просмотр этот край не показывает.
+            let video = crate::analysis::probe(&file).unwrap().video.unwrap();
+            assert_eq!(video.display_size, SHOWN, "{container:?}");
+            let mut reader = VideoReader::open(&file, Direction::Forward).unwrap();
+            let frame = reader.frame_at(MediaTime::ZERO).unwrap().unwrap().frame;
+            assert_eq!((frame.width(), frame.height()), (SHOWN.width, SHOWN.height));
             std::fs::remove_file(file).unwrap();
         }
     }

@@ -462,7 +462,7 @@ impl EditorApp {
     fn compose_content(&mut self, ui: &mut egui::Ui) {
         // После approval документ больше не принимает ввод и не создаёт новый runtime.
         // Окно закроется, как только исполнит уже отправленную команду.
-        if self.close != close::CloseState::Open {
+        if self.close == close::CloseState::Complete {
             return;
         }
         #[cfg(test)]
@@ -483,7 +483,7 @@ impl EditorApp {
         self.pump_exports();
         // System close должен открыть modal в этом же кадре, а не после его отрисовки.
         if ui.input(|input| input.viewport().close_requested()) {
-            self.save.request_close(&mut self.controller);
+            self.request_close();
             ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
         }
         if self.follow_close_approval(ui.ctx()) {
@@ -540,6 +540,8 @@ impl EditorApp {
         self.show_unsaved_question(ui);
         // Export modal рисуется последним: он блокирует ввод в панели и показывает общий task list.
         self.show_export_dialog(ui);
+        // Вопрос о закрытии стоит выше окна экспорта, из которого его могли вызвать.
+        self.show_export_close_question(ui);
         // Справка shortcuts тоже является modal и потому рисуется выше обычных панелей.
         self.show_shortcuts_dialog(ui);
         // После панелей закрываем жест, который никто не подтвердил: объект мог исчезнуть из кадра.
@@ -598,9 +600,7 @@ impl EditorApp {
                     self.workspace.apply(action, context, &self.config.layout);
                 }
                 // Просьба закрыть окно: несохранённые правки сначала требуют ответа.
-                top_bar::TopBarAction::RequestClose => {
-                    self.save.request_close(&mut self.controller)
-                }
+                top_bar::TopBarAction::RequestClose => self.request_close(),
                 // Разворот или возврат окна: состояние окна знает система, а не панель.
                 top_bar::TopBarAction::ToggleMaximize => {
                     // Читаем текущее состояние: развёрнутое окно возвращаем, обычное разворачиваем.

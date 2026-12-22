@@ -233,6 +233,27 @@ fn state_gallery(mode: Evidence) {
     ui.remove_cursor();
     settle(&mut ui);
     evidence(&mut ui, "export-dialog", mode);
+
+    // Ход экспорта и вопрос при закрытии. Кодирует управляемый исполнитель.
+    let folder = crate::test_support::TempDir::new("export-gallery");
+    ui.state_mut()
+        .export_ui
+        .set_output(&folder.path().join("Untitled.mp4"));
+    settle(&mut ui);
+    ui.get_by_label("Export video").click();
+    settle(&mut ui);
+    ui.state()
+        .fake_exports
+        .send(crate::export::RunEvent::Progress(0.42));
+    ui.state_mut()
+        .export_ui
+        .set_output(std::path::Path::new("/videos/Untitled.mp4"));
+    ui.remove_cursor();
+    settle(&mut ui);
+    evidence(&mut ui, "export-running", mode);
+    ui.state_mut().request_close();
+    settle(&mut ui);
+    evidence(&mut ui, "export-close-question", mode);
 }
 
 #[test]

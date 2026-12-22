@@ -3,7 +3,10 @@
 //! Кадр остаётся в видеопамяти, если видеокарта умеет этот кодек.
 use crate::{
     error::{EngineError, Result, StreamKind},
-    ff::hardware::{self, GpuDevice},
+    ff::{
+        hardware::{self, GpuDevice},
+        stream_header::hidden_edge,
+    },
     time::MediaTime,
 };
 use ffmpeg_next::{Error, Packet, Rational, codec, ffi, format, frame};
@@ -60,6 +63,8 @@ pub(super) struct FrameStream {
     packets_finished: bool,
     next_serial: u64,
     presentation: Presentation,
+    /// Край кадра справа и снизу, который файл просит не показывать.
+    hidden_edge: (u32, u32),
 }
 
 // SAFETY: контексты FFmpeg не привязаны к потоку создания, а доступ идёт только через `&mut`.
@@ -79,6 +84,7 @@ impl FrameStream {
         let time_base = stream.time_base();
         let origin_pts = super::stream_origin(&input, time_base);
         let presentation = read_presentation(&stream);
+        let hidden_edge = hidden_edge(&stream);
         let kept_frames = kept_frames(frame_bytes(&stream));
         let decoder = open_decoder(path, stream.parameters(), time_base, kept_frames)?;
         Ok(Self {
@@ -91,6 +97,7 @@ impl FrameStream {
             packets_finished: false,
             next_serial: 0,
             presentation,
+            hidden_edge,
         })
     }
 
@@ -154,6 +161,10 @@ impl FrameStream {
         loop {
             match self.decoder.receive_frame(&mut decoded) {
                 Ok(()) => {
+                    // Память кадра остаётся прежней, меняется только видимая часть.
+                    let (right, bottom) = self.hidden_edge;
+                    decoded.set_width(decoded.width().saturating_sub(right));
+                    decoded.set_height(decoded.height().saturating_sub(bottom));
                     let pts = decoded.timestamp().unwrap_or(self.origin_pts);
                     let at = MediaTime::from_stream_units(
                         pts.saturating_sub(self.origin_pts),

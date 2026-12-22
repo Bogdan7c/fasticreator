@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 const AUDIO_BIT_RATE: u32 = 256_000;
 /// HEVC даёт ту же картинку примерно при шестидесяти процентах потока H.264.
 const HEVC_SAVING: f64 = 0.6;
+/// AV1 экономнее HEVC, но аппаратный кодер выигрывает немного.
+const AV1_SAVING: f64 = 0.5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -23,6 +25,7 @@ pub(crate) enum ExportContainer {
 pub(crate) enum ExportCodec {
     H264,
     Hevc,
+    Av1,
 }
 
 /// Файл и кодек, которые работают вместе.
@@ -37,25 +40,30 @@ impl ExportFormat {
         Self { container, codec }
     }
 
-    /// Всё, что умеет экспорт. Первый формат открывается где угодно, он и предлагается сразу.
-    pub(crate) const ALL: [Self; 6] = [
+    /// Всё, что умеет экспорт. AV1 в MOV не кладут, поэтому такой пары нет. Первый формат открывается где угодно, он и предлагается сразу.
+    pub(crate) const ALL: [Self; 8] = [
         Self::new(ExportContainer::Mp4, ExportCodec::H264),
         Self::new(ExportContainer::Mp4, ExportCodec::Hevc),
+        Self::new(ExportContainer::Mp4, ExportCodec::Av1),
         Self::new(ExportContainer::Mov, ExportCodec::H264),
         Self::new(ExportContainer::Mov, ExportCodec::Hevc),
         Self::new(ExportContainer::Mkv, ExportCodec::H264),
         Self::new(ExportContainer::Mkv, ExportCodec::Hevc),
+        Self::new(ExportContainer::Mkv, ExportCodec::Av1),
     ];
 
-    pub(crate) const fn label(self) -> &'static str {
-        match (self.container, self.codec) {
-            (ExportContainer::Mp4, ExportCodec::H264) => "MP4 · H.264",
-            (ExportContainer::Mp4, ExportCodec::Hevc) => "MP4 · HEVC",
-            (ExportContainer::Mov, ExportCodec::H264) => "MOV · H.264",
-            (ExportContainer::Mov, ExportCodec::Hevc) => "MOV · HEVC",
-            (ExportContainer::Mkv, ExportCodec::H264) => "MKV · H.264",
-            (ExportContainer::Mkv, ExportCodec::Hevc) => "MKV · HEVC",
-        }
+    pub(crate) fn label(self) -> String {
+        let container = match self.container {
+            ExportContainer::Mp4 => "MP4",
+            ExportContainer::Mov => "MOV",
+            ExportContainer::Mkv => "MKV",
+        };
+        let codec = match self.codec {
+            ExportCodec::H264 => "H.264",
+            ExportCodec::Hevc => "HEVC",
+            ExportCodec::Av1 => "AV1",
+        };
+        format!("{container} · {codec}")
     }
 
     /// Имя файла с расширением этого формата. Чужое видеорасширение заменяется, а любая
@@ -189,6 +197,7 @@ impl ExportRequest {
         let codec = match self.format.codec {
             ExportCodec::H264 => 1.0,
             ExportCodec::Hevc => HEVC_SAVING,
+            ExportCodec::Av1 => AV1_SAVING,
         };
         let rate = self.frame_rate.ratio().as_f64();
         (pixels * rate * self.quality.bits_per_pixel() * codec).round() as u64
@@ -279,9 +288,11 @@ pub(super) mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    const MKV: ExportFormat = ExportFormat::new(ExportContainer::Mkv, ExportCodec::H264);
+
     #[test]
     fn file_name_always_matches_the_format() {
-        let named = |name: &str| ExportFormat::ALL[4].name_file(Path::new(name));
+        let named = |name: &str| MKV.name_file(Path::new(name));
         assert_eq!(named("/v/film"), Path::new("/v/film.mkv"));
         assert_eq!(named("/v/film.MP4"), Path::new("/v/film.mkv"));
         assert_eq!(named("/v/day 1.5"), Path::new("/v/day 1.5.mkv"));

@@ -77,8 +77,10 @@ fn read_video(path: &Path, stream: &format::stream::Stream<'_>) -> Result<VideoI
         .and_then(|context| context.decoder().video())
         .map_err(|error| EngineError::open(path, error))?;
     let presentation = crate::decode::stream::read_presentation(stream);
-    let width = (f64::from(decoder.width()) * presentation.pixel_aspect).round() as u32;
-    let height = decoder.height();
+    let (right, bottom) = crate::ff::stream_header::hidden_edge(stream);
+    let width = (f64::from(decoder.width().saturating_sub(right)) * presentation.pixel_aspect)
+        .round() as u32;
+    let height = decoder.height().saturating_sub(bottom);
     if width == 0 || height == 0 {
         return Err(EngineError::open(path, "неизвестен размер кадра"));
     }

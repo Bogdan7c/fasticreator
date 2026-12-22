@@ -706,6 +706,13 @@ pub const UNSAVED_DISCARD: &str = "Don't Save";
 // Подпись кнопки отказа от действия.
 pub const UNSAVED_CANCEL: &str = "Cancel";
 
+// Вопрос о закрытии окна во время экспорта.
+pub const EXPORT_CLOSE_TITLE: &str = "Export is still running";
+pub const EXPORT_CLOSE_QUESTION: &str =
+    "If you close the window now, the video file will not be finished.";
+pub const EXPORT_CLOSE_KEEP: &str = "Keep Exporting";
+pub const EXPORT_CLOSE_STOP: &str = "Stop and Close";
+
 // Причина недоступности кнопки отмены: отменять нечего.
 pub const UNDO_EMPTY_REASON: &str = "Nothing to undo";
 // Причина недоступности кнопки повтора: повторять нечего.

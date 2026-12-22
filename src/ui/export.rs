@@ -288,6 +288,9 @@ fn tasks(
     ui.add_space(6.0);
     egui::ScrollArea::vertical()
         .max_height(TASKS_HEIGHT)
+        // Окно растёт вслед за списком. Без этого он ужимался до высоты прошлого кадра
+        // и прятал полосу прогресса.
+        .min_scrolled_height(TASKS_HEIGHT)
         .show(ui, |list| {
             show_export_tasks(list, config, view.exports, actions);
             show_import_tasks(list, config, view.imports, actions);
