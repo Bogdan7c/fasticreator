@@ -52,7 +52,7 @@ use crate::ui::timeline::TimelineAction;
 use crate::ui::timeline::{marker_editor, range_band};
 
 // Отступ подписи деления от его риски по горизонтали.
-const LABEL_OFFSET_PX: f32 = 3.0;
+const LABEL_OFFSET_PX: f32 = 8.0;
 // Отступ подписи от верха линейки.
 const LABEL_TOP_INSET_PX: f32 = 2.0;
 // Толщина риски деления.
@@ -520,7 +520,7 @@ fn draw_divisions(
                 }),
             ),
             // Короткая риска остаётся без подписи и темнее фоном.
-            TickKind::Minor => (MINOR_TICK_HEIGHT_PX, config.theme.card_bg, None),
+            TickKind::Minor => (MINOR_TICK_HEIGHT_PX, config.theme.border_control, None),
         };
         // Рисуем риску от низа полосы вверх.
         painter.line_segment(
@@ -541,7 +541,7 @@ fn draw_divisions(
                 // Готовая строка времени.
                 text,
                 // Шрифт подписи.
-                FontId::proportional(10.0),
+                crate::theme::fonts::digits(9.5),
                 // Приглушённый цвет подписей.
                 config.theme.text_secondary,
             );

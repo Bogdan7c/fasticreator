@@ -9,10 +9,11 @@ use crate::config::AppConfig;
 use crate::model::settings::FrameRate;
 use crate::model::time::Time;
 use crate::state::{TimecodeParseError, format_timecode, parse_timecode};
+use crate::theme::fonts;
 
 /// Ключ черновика в памяти egui.
 const DRAFT_KEY: &str = "preview_timecode_draft";
-const FIELD_SIZE: Vec2 = Vec2::new(92.0, 22.0);
+pub(super) const FIELD_SIZE: Vec2 = Vec2::new(100.0, 24.0);
 const HINT: &str = "Go to time: 5:15 is 5 s 15 frames, +10 is 10 frames on";
 pub(super) const UNREADABLE: &str =
     "Could not read this time. Try 5:15 for 5 seconds 15 frames, or +10 to move 10 frames on.";
@@ -36,7 +37,10 @@ pub(super) fn show(
     let mut draft = typed.unwrap_or_else(|| format_timecode(playhead, frame_rate));
     let field = TextEdit::singleline(&mut draft)
         .hint_text("HH:MM:SS:FF")
-        .text_color(config.theme.accent)
+        .font(fonts::digits(12.5))
+        .horizontal_align(egui::Align::Center)
+        .vertical_align(egui::Align::Center)
+        .text_color(config.theme.text_primary)
         .id(id);
     let response = ui.add_sized(FIELD_SIZE, field).on_hover_text(HINT);
     if response.gained_focus() {

@@ -1,0 +1,89 @@
+//! Переключатель из соседних сегментов: выбран всегда ровно один.
+
+use egui::{
+    Align2, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType,
+};
+
+use crate::config::AppConfig;
+use crate::theme::shape::{CONTROL_RADIUS, SMALL_RADIUS};
+use crate::widgets::chrome::draw_focus_ring;
+use crate::widgets::control::{Availability, ControlState, ControlStyle, Selection};
+
+pub const HEIGHT: f32 = 28.0;
+/// Зазор между дорожкой и выбранным сегментом.
+const INSET: f32 = 2.0;
+
+/// Рисует сегменты во всю ширину места и записывает выбранный в `current`.
+pub fn segmented<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    choices: &[(T, &str)],
+    current: &mut T,
+    config: &AppConfig,
+) {
+    let theme = &config.theme;
+    let size = Vec2::new(ui.available_width(), HEIGHT);
+    let (track, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter()
+        .rect_filled(track, CONTROL_RADIUS, theme.field_bg);
+    ui.painter().rect_stroke(
+        track,
+        CONTROL_RADIUS,
+        Stroke::new(1.0, theme.field_border),
+        StrokeKind::Inside,
+    );
+    let inner = track.shrink(INSET);
+    let width = inner.width() / choices.len().max(1) as f32;
+    for (index, (value, label)) in choices.iter().enumerate() {
+        let left = inner.left() + width * index as f32;
+        let rect = Rect::from_min_size(
+            Pos2::new(left, inner.top()),
+            Vec2::new(width, inner.height()),
+        );
+        let id = ui.id().with(("segment", *label));
+        let response = ui.interact(rect, id, Sense::click());
+        if response.clicked() {
+            *current = *value;
+        }
+        let selection = Selection::of(*current == *value);
+        let state = ControlState::of(&response, selection, Availability::enabled());
+        if selection.is_selected() {
+            ui.painter()
+                .rect_filled(rect, SMALL_RADIUS, theme.surface_selected);
+        }
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            *label,
+            FontId::proportional(12.0),
+            ControlStyle::tab_text(theme).text(state),
+        );
+        draw_focus_ring(ui, rect, SMALL_RADIUS, state, config);
+        response.widget_info(|| {
+            WidgetInfo::selected(
+                WidgetType::SelectableLabel,
+                ui.is_enabled(),
+                selection.is_selected(),
+                *label,
+            )
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::{Harness, kittest::Queryable as _};
+
+    #[test]
+    fn clicking_a_segment_selects_it() {
+        let config = AppConfig::default();
+        let choices = [(1, "First"), (2, "Second"), (3, "Third")];
+        let mut window =
+            Harness::new_ui_state(|ui, current| segmented(ui, &choices, current, &config), 1);
+        for (value, label) in [(3, "Third"), (2, "Second"), (2, "Second")] {
+            window.get_by_label(label).click();
+            window.run();
+            assert_eq!(*window.state(), value);
+        }
+    }
+}

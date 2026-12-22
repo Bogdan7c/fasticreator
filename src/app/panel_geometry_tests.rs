@@ -81,7 +81,7 @@ fn assert_close(actual: f32, expected: f32, what: &str) {
 }
 
 // Панели стоят там же, где у эталона при окне 1360×780: замеры эталона лежат в
-// docs/ui-parity-measurements.md, а не подгоняются под результат.
+// docs/ui-parity-measurements.md. Ширины и доли — эталонные, шапка у нас выше на 8 точек.
 #[test]
 fn panels_sit_at_reference_positions_in_the_reference_window() {
     let config = AppConfig::default();
@@ -89,12 +89,12 @@ fn panels_sit_at_reference_positions_in_the_reference_window() {
     let context = Context::default();
     frame(&context, &mut app, REFERENCE_WINDOW, Vec::new(), 0.0);
 
-    // Библиотека: x 9..407 (398), верхняя зона y 36..432 (396).
+    // Библиотека: x 9..407 (398), верхняя зона y 44..435 (391).
     let library = surface(&context, &config, PanelId::Library);
     assert_close(library.left(), 9.0, "библиотека, левая граница");
     assert_close(library.right(), 407.0, "библиотека, правая граница");
-    assert_close(library.top(), 36.0, "библиотека, верх");
-    assert_close(library.bottom(), 432.0, "библиотека, низ");
+    assert_close(library.top(), 44.0, "библиотека, верх");
+    assert_close(library.bottom(), 435.0, "библиотека, низ");
 
     // Инспектор: x 983..1351 (368), зазор до превью 7.
     let inspector = surface(&context, &config, PanelId::Inspector);
@@ -103,7 +103,7 @@ fn panels_sit_at_reference_positions_in_the_reference_window() {
 
     // Таймлайн: сверху зазор 6 до верхней зоны, по бокам отступ окна.
     let timeline = surface(&context, &config, PanelId::Timeline);
-    assert_close(timeline.top(), 438.0, "таймлайн, верх");
+    assert_close(timeline.top(), 441.0, "таймлайн, верх");
     assert_close(timeline.left(), 9.0, "таймлайн, левая граница");
     assert_close(timeline.right(), 1351.0, "таймлайн, правая граница");
     // Служебной полосы в эталоне нет: это намеренное отличие, платит за неё только таймлайн.
@@ -112,6 +112,31 @@ fn panels_sit_at_reference_positions_in_the_reference_window() {
         REFERENCE_WINDOW.y - config.layout.status_bar_height,
         "таймлайн, низ над служебной полосой",
     );
+}
+
+// В самом маленьком окне содержимое прокручивается, а не раздвигает панели друг на друга.
+#[test]
+fn panels_do_not_overlap_in_the_smallest_window() {
+    let config = AppConfig::default();
+    let mut app = EditorApp::for_tests(config.clone());
+    let context = Context::default();
+    // Столько точек остаётся от окна 1200×640 при масштабе экрана 150%.
+    let small = Vec2::new(800.0, 427.0);
+    for tab in crate::library::LibraryTab::ALL {
+        app.state.library.select_tab(tab);
+        for step in 0..3 {
+            frame(&context, &mut app, small, Vec::new(), f64::from(step) * 0.1);
+        }
+        let timeline = surface(&context, &config, PanelId::Timeline);
+        for panel in [PanelId::Library, PanelId::Inspector] {
+            let bottom = surface(&context, &config, panel).bottom();
+            assert!(
+                bottom <= timeline.top(),
+                "{tab:?}: {panel:?} кончается на {bottom}, таймлайн с {}",
+                timeline.top()
+            );
+        }
+    }
 }
 
 // Авто-панели следуют за окном и не превращаются в «выбор пользователя» сами по себе:

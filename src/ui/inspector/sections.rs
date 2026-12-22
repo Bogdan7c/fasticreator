@@ -13,13 +13,15 @@ use crate::model::ids::EffectId;
 use crate::model::keyframe::KeyframeParameter;
 use crate::model::project::{ClipFades, Project, Speed};
 use crate::model::settings::FrameSize;
+use crate::theme::fonts;
 use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_with};
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
+use crate::widgets::segmented::segmented;
 
 use super::creative;
 use super::keys::keyframe_button;
-use super::rows::{DragLifecycle, NumberRowSpec, number_row, section_header};
+use super::rows::{DragLifecycle, NumberRowSpec, label_column, number_row, section_header};
 use super::selection_view::{InspectorSelection, PropertyValue, TRACK_LOCKED_REASON};
 use super::timing;
 
@@ -39,6 +41,7 @@ const CROP_MAX_PERCENT: f64 = 95.0;
 /// Ширина поля текста в инспекторе.
 const TEXT_ROWS: usize = 2;
 const TEXT_RIGHT_MARGIN: f32 = 12.0;
+const SWITCH_INSET: f32 = 6.0;
 
 /// Текст на момент, когда поле получило фокус: к нему возвращает `Escape`.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -90,7 +93,7 @@ pub(crate) fn show(
 
         selection_summary(ui, config, selection);
         let reveal = effect_to_reveal(ui, selection, added_effect);
-        let tab = choose_tab(ui, selection, reveal.map(|(target, _)| target));
+        let tab = choose_tab(ui, config, selection, reveal.map(|(target, _)| target));
         let part = selection.part(tab);
         ui.push_id(tab_label(tab), |ui| match tab {
             EffectTarget::Picture => show_picture(
@@ -194,6 +197,7 @@ fn effect_to_reveal(
 /// `reveal` открывает нужную вкладку сам: там появился эффект.
 fn choose_tab(
     ui: &mut Ui,
+    config: &AppConfig,
     selection: &InspectorSelection<'_>,
     reveal: Option<EffectTarget>,
 ) -> EffectTarget {
@@ -212,11 +216,9 @@ fn choose_tab(
         .unwrap_or(EffectTarget::Picture);
     tab = reveal.unwrap_or(tab);
     ui.add_space(6.0);
-    ui.horizontal(|row| {
-        for target in [EffectTarget::Picture, EffectTarget::Sound] {
-            row.selectable_value(&mut tab, target, tab_label(target));
-        }
-    });
+    let choices =
+        [EffectTarget::Picture, EffectTarget::Sound].map(|target| (target, tab_label(target)));
+    segmented(ui, &choices, &mut tab, config);
     ui.data_mut(|data| data.insert_temp(id, tab));
     tab
 }
@@ -265,9 +267,7 @@ fn selection_summary(ui: &mut Ui, config: &AppConfig, selection: &InspectorSelec
         || format!("{} clips selected", selection.len()),
         |clip| clip.title().to_owned(),
     );
-    ui.add(
-        egui::Label::new(egui::RichText::new(label).color(config.theme.text_primary)).truncate(),
-    );
+    ui.add(egui::Label::new(fonts::strong(label, 13.0, config.theme.text_primary)).truncate());
     if !selection.is_editable() {
         ui.colored_label(config.theme.text_secondary, TRACK_LOCKED_REASON);
     }
@@ -341,7 +341,9 @@ fn show_transform(
     match uniform {
         PropertyValue::Single(on) => {
             ui.horizontal(|row| {
-                row.colored_label(config.theme.text_secondary, "Uniform scale");
+                label_column(row, "Uniform scale", config);
+                // Дорожки ползунков начинаются чуть правее своей рамки: тумблер стоит с ними в ряд.
+                row.add_space(SWITCH_INSET);
                 if toggle_switch_with(
                     row,
                     Selection::of(on),
@@ -461,7 +463,7 @@ fn show_alignment(
     commands: &mut Vec<EditorCommand>,
 ) {
     ui.horizontal_wrapped(|row| {
-        row.colored_label(config.theme.text_secondary, "Align");
+        label_column(row, "Align", config);
         for (icon, label, alignment) in [
             (IconKind::AlignLeft, "Align left", ObjectAlignment::Left),
             (

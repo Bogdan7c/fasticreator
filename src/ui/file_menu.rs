@@ -14,7 +14,8 @@ use egui::{Popup, PopupCloseBehavior, Ui};
 // Импортируем конфиг темы и размеров.
 use crate::config::AppConfig;
 // Импортируем кнопку шапки: меню открывается ею же.
-use crate::widgets::chrome::outline_button;
+use crate::widgets::button::{ButtonLook, labelled_button};
+use crate::widgets::control::Availability;
 // Импортируем общее оформление меню: рамка, пункты, разделитель и строка с переключателем.
 use crate::ui::editor_request::{EditorActionRequest, main_chord_of};
 use crate::widgets::menu::{menu_frame, menu_hint_row, menu_separator, menu_switch_row};
@@ -50,7 +51,14 @@ pub fn show(
     autosave: bool,
 ) -> Option<FileMenuChoice> {
     // Кнопка меню в шапке: тот же стиль, что у остальных подписей шапки.
-    let response = outline_button(ui, IconKind::Menu, "File", config);
+    let response = labelled_button(
+        ui,
+        Some(IconKind::Menu),
+        "File",
+        ButtonLook::Raised,
+        Availability::enabled(),
+        config,
+    );
     // Выбранный пункт забирает вызывающий код.
     let mut choice: Option<FileMenuChoice> = None;
     // Меню закрывает выбор пункта или щелчок мимо. Переключатель оставляет его открытым,

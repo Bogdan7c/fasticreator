@@ -3,7 +3,9 @@
 //! Ручки эффектов рисуются по каталогу [`crate::model::effects`]: отдельной вёрстки под
 //! каждый эффект нет.
 
-use super::rows::{DragLifecycle, NumberRowSpec, label_column, number_row, section_header};
+use super::rows::{
+    DragLifecycle, NumberRowSpec, RIGHT_MARGIN, label_column, number_row, section_header,
+};
 use super::selection_view::{InspectorSelection, PropertyValue, TRACK_LOCKED_REASON};
 use crate::config::AppConfig;
 use crate::editor::EditorCommand;
@@ -20,6 +22,7 @@ use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_wit
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::menu::menu_marked_row;
+use crate::widgets::segmented::segmented;
 use egui::widgets::color_picker::{Alpha, color_edit_button_srgba};
 use egui::{Align, Color32, Layout, Popup, Ui, Vec2};
 
@@ -63,17 +66,24 @@ pub(super) fn show_text_style(
         }
     });
     ui.horizontal(|row| {
+        // Высота строки известна заранее: подпись встаёт по середине переключателя.
+        row.set_min_height(crate::widgets::segmented::HEIGHT);
         label_column(row, "Alignment", config);
-        for (alignment, label) in [
-            (TextAlignment::Left, "Left"),
-            (TextAlignment::Center, "Center"),
-            (TextAlignment::Right, "Right"),
-        ] {
-            let button = egui::Button::selectable(style.alignment() == alignment, label);
-            if row.add_enabled(availability.is_enabled(), button).clicked() {
-                next = TextStyle::new(next.font_size_points(), next.color(), alignment);
+        let mut alignment = next.alignment();
+        // Правый край вровень с числовыми полями.
+        let width = (row.available_width() - RIGHT_MARGIN).max(0.0);
+        row.allocate_ui(Vec2::new(width, 0.0), |place| {
+            if !availability.is_enabled() {
+                place.disable();
             }
-        }
+            let choices = [
+                (TextAlignment::Left, "Left"),
+                (TextAlignment::Center, "Center"),
+                (TextAlignment::Right, "Right"),
+            ];
+            segmented(place, &choices, &mut alignment, config);
+        });
+        next = TextStyle::new(next.font_size_points(), next.color(), alignment);
     });
     if next != style
         && let Some(command) = selection.set_text_style(next)

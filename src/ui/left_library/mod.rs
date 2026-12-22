@@ -12,7 +12,7 @@
 //! Тексты для пользователя живут в `ui::notices`.
 
 // Импортируем геометрию и прокрутку содержимого панели.
-use egui::{Align, Layout, Popup, ScrollArea, Sense, Ui, Vec2, WidgetInfo, WidgetType};
+use egui::{Align, Layout, Popup, ScrollArea, Sense, Ui, Vec2};
 
 // Импортируем конфиг темы и размеров.
 use crate::config::AppConfig;
@@ -32,10 +32,12 @@ use crate::model::media::MediaContentKey;
 use crate::model::project::Project;
 use crate::state::UiState;
 // Импортируем надписи и общие контролы панели.
+use crate::theme::shape::{ICON_BUTTON, SMALL_RADIUS};
 use crate::ui::notices;
-use crate::widgets::chrome::{cyan_button_with, draw_focus_ring, icon_button, search_field};
+use crate::widgets::button::{ButtonLook, labelled_button};
+use crate::widgets::chrome::{draw_focus_ring, icon_button, search_field};
 use crate::widgets::control::{Availability, ControlState, ControlStyle, Selection};
-use crate::widgets::icons::{IconKind, IconState, draw_icon, draw_icon_state};
+use crate::widgets::icons::{IconKind, draw_icon};
 use crate::widgets::overflow::overflow_bar;
 
 // Подмодуль намерений панели: что библиотека просит у приложения.
@@ -43,6 +45,7 @@ pub(crate) mod actions;
 mod empty;
 // Плитки титров, эффектов и переходов.
 mod creative;
+mod tabs;
 mod tile_art;
 // Подмодуль карточек: сетка, список и действия на карточке.
 mod cards;
@@ -52,6 +55,7 @@ mod source_menu;
 pub use actions::LibraryAction;
 // Импортируем данные карточки: панель собирает ряды по ним.
 use cards::{CardRow, grid_card, grid_row_height, list_row, list_row_height};
+use tabs::tab_button;
 
 /// Что панель библиотеки сделала за кадр.
 ///
@@ -67,8 +71,6 @@ pub struct LibraryFrame {
 
 // Ключ прокрутки строки вкладок библиотеки.
 const LIBRARY_TABS_STRIP: &str = "library_tabs";
-// Высота строки вкладок библиотеки: её задаёт вид вкладки с иконкой и подписью.
-const TAB_HEIGHT: f32 = 52.0;
 // Наименьшая ширина вкладки: уже этого подпись не читается.
 const MIN_TAB_WIDTH: f32 = 44.0;
 // Высота строки подразделов левой колонки.
@@ -86,7 +88,9 @@ const GRID_ROW_GAP: f32 = 10.0;
 const LIST_ROW_GAP: f32 = 4.0;
 
 /// Поле между краем панели и содержимым.
-const CONTENT_INSET: f32 = 8.0;
+const CONTENT_INSET: f32 = 12.0;
+/// Поле вокруг вкладок.
+const TABS_INSET: f32 = 5.0;
 
 // Всё, что панели нужно знать о внешнем мире помимо документа.
 // Один read-only visual result карточки: UI знает содержимое, но не знает владельца cache.
@@ -141,30 +145,37 @@ pub fn show(
     // Адреса содержимого нарисованных карточек: по ним владелец кэша подаёт запросы.
     let mut visible = Vec::new();
     // Ширина строки вкладок: по ней вкладки делят место, а при нехватке строка прокручивается.
-    let tabs_width = ui.available_width();
+    ui.add_space(TABS_INSET);
+    let tabs_width = ui.available_width() - TABS_INSET * 2.0;
     // Вкладки делят ширину панели, но не становятся уже читаемой подписи.
     let tab_count = LibraryTab::ALL.len() as f32;
     // Ширина одной вкладки: доля строки, но не меньше читаемой.
     let tab_width = (tabs_width / tab_count).floor().max(MIN_TAB_WIDTH);
     // Строка вкладок не переносится: при узкой панели она прокручивается.
-    overflow_bar(
-        ui,
-        LIBRARY_TABS_STRIP,
-        Vec2::new(tabs_width, TAB_HEIGHT),
-        |band| {
-            // Вкладки стоят вплотную друг к другу.
-            band.spacing_mut().item_spacing.x = 0.0;
-            // Перебираем вкладки слева направо.
-            for tab in LibraryTab::ALL {
-                // Отметка вкладки приходит из состояния библиотеки.
-                let selection = Selection::of(state.library.tab == tab);
-                // Нажатие меняет вкладку: выделение карточки при этом снимается.
-                if tab_button(band, tab, tab_width, selection, config) {
-                    state.library.select_tab(tab);
-                }
-            }
-        },
+    let strip = egui::Rect::from_min_size(
+        ui.cursor().min + Vec2::new(TABS_INSET, 0.0),
+        Vec2::new(tabs_width, tabs::HEIGHT),
     );
+    ui.scope_builder(egui::UiBuilder::new().max_rect(strip), |ui| {
+        overflow_bar(
+            ui,
+            LIBRARY_TABS_STRIP,
+            Vec2::new(tabs_width, tabs::HEIGHT),
+            |band| {
+                // Вкладки стоят вплотную друг к другу.
+                band.spacing_mut().item_spacing.x = 0.0;
+                // Перебираем вкладки слева направо.
+                for tab in LibraryTab::ALL {
+                    // Отметка вкладки приходит из состояния библиотеки.
+                    let selection = Selection::of(state.library.tab == tab);
+                    // Нажатие меняет вкладку: выделение карточки при этом снимается.
+                    if tab_button(band, tab, tab_width, selection, config) {
+                        state.library.select_tab(tab);
+                    }
+                }
+            },
+        )
+    });
     // Небольшой отступ между вкладками и содержимым.
     ui.add_space(2.0);
     // Левая колонка подразделов и содержимое делят остаток панели.
@@ -249,10 +260,11 @@ fn library_actions_row(
         // Расстояние между группами строки.
         row.spacing_mut().item_spacing.x = 8.0;
         // Ввоз файлов: кнопка выключается, если разбор недоступен, и объясняет причину.
-        let import = cyan_button_with(
+        let import = labelled_button(
             row,
-            IconKind::Plus,
+            Some(IconKind::Plus),
             notices::LIBRARY_IMPORT_LABEL,
+            ButtonLook::Contrast,
             analysis,
             config,
         );
@@ -296,7 +308,7 @@ fn view_button(
     // Значковая кнопка с подписью текущего действия.
     let response = icon_button(
         ui,
-        22.0,
+        ICON_BUTTON,
         kind,
         config.theme.text_secondary,
         Selection::Normal,
@@ -369,61 +381,47 @@ fn sort_button(
     });
 }
 
-// Рисуем кнопку с подписью: она объясняет своё действующее значение.
+/// Кнопка строки действий: значок и текущее значение, подложка только под курсором.
 fn labelled_icon_button(
-    // Место отрисовки кнопки.
     ui: &mut Ui,
-    // Значок кнопки.
     kind: IconKind,
-    // Подпись: она же доступное имя.
     label: &str,
-    // Конфиг темы.
     config: &AppConfig,
 ) -> egui::Response {
-    // Ширина кнопки складывается из значка и подписи.
-    let width = 22.0 + label.len() as f32 * 6.2;
-    // Место занимает слой контролов: кнопка всегда доступна.
+    const ICON: f32 = 13.0;
+    const INSET: f32 = 6.0;
+    const GAP: f32 = 5.0;
+    let theme = &config.theme;
+    let font = egui::FontId::proportional(11.5);
+    let text = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, theme.text_secondary);
+    let width = (INSET * 2.0 + ICON + GAP + text.size().x).ceil();
     let response = crate::widgets::control::allocate_control(
         ui,
-        Vec2::new(width, 22.0),
+        Vec2::new(width, ICON_BUTTON),
         Sense::click(),
         Availability::enabled(),
     );
-    // Живописец кнопки: фигуры не выходят за её пределы.
-    let painter = ui.painter_at(response.rect);
-    // Признаки контрола: доступность полная, отметки модели нет.
+    let rect = response.rect;
+    let painter = ui.painter_at(rect);
     let state = ControlState::of(&response, Selection::Normal, Availability::enabled());
-    // Семейство значковой кнопки: подсветка только под курсором.
-    let style = ControlStyle::ghost(&config.theme);
-    // Значок слева.
-    draw_icon(
-        &painter,
-        egui::Rect::from_min_size(
-            egui::Pos2::new(response.rect.left(), response.rect.center().y - 6.0),
-            Vec2::splat(12.0),
-        ),
-        kind,
-        config.theme.text_secondary,
+    let style = ControlStyle::tool(theme);
+    painter.rect_filled(rect, SMALL_RADIUS, style.fill(state));
+    let icon = egui::Rect::from_center_size(
+        egui::Pos2::new(rect.left() + INSET + ICON / 2.0, rect.center().y),
+        Vec2::splat(ICON),
     );
-    // Подпись справа от значка.
-    painter.text(
-        // Точка начала текста внутри кнопки.
-        egui::Pos2::new(response.rect.left() + 16.0, response.rect.center().y),
-        // Текст идёт влево от точки.
-        egui::Align2::LEFT_CENTER,
-        // Подпись кнопки.
-        label,
-        // Размер текста строки действий.
-        egui::FontId::proportional(11.0),
-        // Цвет подписи: приглушённый, как у настроек списка.
-        style.text(state),
+    let ink = style.text(state);
+    draw_icon(&painter, icon, kind, ink);
+    painter.galley_with_override_text_color(
+        egui::Pos2::new(icon.right() + GAP, rect.center().y - text.size().y / 2.0),
+        text,
+        ink,
     );
-    // Кольцо фокуса: кнопка обходится с клавиатуры.
-    draw_focus_ring(ui, response.rect, 4.0, state, config);
-    // Подпись кнопки служит и доступным именем.
+    draw_focus_ring(ui, rect, SMALL_RADIUS, state, config);
     crate::widgets::chrome::report_button_accessibility(&response, Availability::enabled(), label);
-    // Подсказка повторяет подпись.
-    response.on_hover_text(label)
+    response
 }
 
 // Рисуем список карточек или честное пустое состояние.
@@ -514,6 +512,8 @@ fn library_body(
     // Список карточек прокручивается и рисует только видимые строки: библиотека бывает длинной.
     ScrollArea::vertical()
         .id_salt(LIBRARY_GRID_SCROLL)
+        // Иначе в низком окне список распирает панель, и она заезжает на таймлайн.
+        .min_scrolled_height(0.0)
         .show_rows(ui, row_step, row_count, |list, rows| {
             // Перебираем только те строки, которые попали в видимую часть панели.
             for row_index in rows {
@@ -614,69 +614,6 @@ fn share_of_width(width: f32, columns: usize) -> f32 {
 fn cell_width_for(width: f32, columns: usize) -> f32 {
     // Держим ширину карточки в читаемых пределах.
     share_of_width(width, columns).clamp(MIN_CELL_WIDTH, MAX_CELL_WIDTH)
-}
-
-// Рисуем кнопку вкладки библиотеки: значок и подпись.
-fn tab_button(
-    // Место отрисовки вкладки.
-    ui: &mut Ui,
-    // Вкладка, которую рисуем.
-    tab: LibraryTab,
-    // Ширина вкладки.
-    width: f32,
-    // Отметка выбранной вкладки.
-    selection: Selection,
-    // Конфиг темы и размеров.
-    config: &AppConfig,
-) -> bool {
-    // Вкладка занимает отведённое место и ловит клик.
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, TAB_HEIGHT), Sense::click());
-    // Живописец вкладки: значки и подпись не выходят за её пределы.
-    let painter = ui.painter_at(rect);
-    // Вкладка одной подписью: всё состояние несёт цвет текста.
-    // Доступность полная: вкладки библиотеки панель не выключает.
-    let state = ControlState::of(&response, selection, Availability::enabled());
-    // Цвет подписи и значка выбирает семейство вкладки.
-    let color = ControlStyle::tab_text(&config.theme).text(state);
-    // Значок вкладки стоит над подписью.
-    let square = egui::Rect::from_center_size(
-        egui::Pos2::new(rect.center().x, rect.top() + 16.0),
-        Vec2::new(18.0, 18.0),
-    );
-    // Выбранная вкладка рисуется залитым значком, остальные — контурным.
-    let icon_state = match selection {
-        Selection::Selected => IconState::Active,
-        Selection::Normal => IconState::Rest,
-    };
-    // Рисуем значок вкладки.
-    draw_icon_state(
-        &painter,
-        square,
-        crate::widgets::icons::for_tab(tab),
-        icon_state,
-        color,
-    );
-    // Подпись вкладки.
-    painter.text(
-        egui::Pos2::new(rect.center().x, rect.top() + 30.0),
-        egui::Align2::CENTER_TOP,
-        tab.label(),
-        egui::FontId::proportional(10.0),
-        color,
-    );
-    // Кольцо клавиатурного фокуса: видно, на какую вкладку уйдёт ввод.
-    draw_focus_ring(ui, rect, 4.0, state, config);
-    // Имя и выбранность вкладки нужны программе чтения с экрана.
-    response.widget_info(|| {
-        WidgetInfo::selected(
-            WidgetType::SelectableLabel,
-            true,
-            selection.is_selected(),
-            tab.label(),
-        )
-    });
-    // Отдаём признак нажатия.
-    response.on_hover_text(tab.label()).clicked()
 }
 
 #[cfg(test)]

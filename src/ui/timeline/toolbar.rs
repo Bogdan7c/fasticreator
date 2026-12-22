@@ -11,6 +11,7 @@ use crate::model::project::ClipEdge;
 use crate::model::time::{Time, TimeSpan};
 use crate::state::UiState;
 use crate::state::timeline::TimelineTool;
+use crate::theme::shape::{CONTROL_RADIUS, TOOL_BUTTON, TOOL_ICON};
 use crate::timeline::view::{TimelineView, TimelineZoom};
 use crate::ui::editor_request::{EditorActionRequest, hint_of};
 use crate::ui::timeline::TimelineAction;
@@ -276,7 +277,7 @@ fn show_zoom(right: &mut Ui, state: &mut UiState, frame: ToolbarFrame, config: &
             .zoom_out(anchor, frame.project, frame.clips_width);
     }
     // Вписывание: рабочий диапазон проекта целиком в ширину области времени.
-    if toolbar_button(
+    if mode_button(
         right,
         TimelineIconKind::Fit,
         "Zoom to fit timeline",
@@ -302,7 +303,7 @@ fn show_modes(
     actions: &mut Vec<TimelineAction>,
 ) {
     // Связь дорожек.
-    if toolbar_button(
+    if mode_button(
         right,
         TimelineIconKind::Link,
         "Linkage",
@@ -313,7 +314,7 @@ fn show_modes(
         state.timeline.toggle_linked_tracks();
     }
     // Прилипание.
-    if toolbar_button(
+    if mode_button(
         right,
         TimelineIconKind::Snap,
         "Autosnapping",
@@ -324,7 +325,7 @@ fn show_modes(
         state.timeline.toggle_snapping();
     }
     // Магнит основной дорожки.
-    if toolbar_button(
+    if mode_button(
         right,
         TimelineIconKind::Magnet,
         "Main track magnet",
@@ -335,7 +336,7 @@ fn show_modes(
         state.timeline.toggle_main_magnet();
     }
     // Пауза при скраббинге: тянет ли плейхед воспроизведение за собой или останавливает его.
-    if toolbar_button(
+    if mode_button(
         right,
         TimelineIconKind::PauseOnScrub,
         "Pause on scrubbing",
@@ -350,6 +351,19 @@ fn show_modes(
     }
 }
 
+/// Кнопка режима монтажа: включённая тише выбранного инструмента.
+fn mode_button(
+    ui: &mut Ui,
+    kind: TimelineIconKind,
+    tooltip: &str,
+    selection: Selection,
+    availability: Availability,
+    config: &AppConfig,
+) -> bool {
+    let style = ControlStyle::mode(&config.theme);
+    styled_button(ui, kind, tooltip, selection, availability, (style, config))
+}
+
 // Рисуем квадратную кнопку тулбара с рисованной иконкой.
 // Возвращаем `true`, только если кнопка доступна и нажата (мышью или клавиатурой):
 // недоступная кнопка не выполняет действие и объясняет причину в подсказке.
@@ -358,15 +372,27 @@ pub fn toolbar_button(
     kind: TimelineIconKind,
     tooltip: &str,
     selection: Selection,
-    // Доступность кнопки вместе с причиной: её считает владелец состояния.
     availability: Availability,
     config: &AppConfig,
+) -> bool {
+    let style = ControlStyle::tool(&config.theme);
+    styled_button(ui, kind, tooltip, selection, availability, (style, config))
+}
+
+fn styled_button(
+    ui: &mut Ui,
+    kind: TimelineIconKind,
+    tooltip: &str,
+    selection: Selection,
+    // Доступность кнопки вместе с причиной: её считает владелец состояния.
+    availability: Availability,
+    (style, config): (ControlStyle, &AppConfig),
 ) -> bool {
     // Место под кнопку занимает общий слой контролов: у недоступной кнопки ввод выключен,
     // поэтому она не принимает ни мышь, ни клавиатурный фокус, ни Tab с Enter.
     let response = allocate_control(
         ui,
-        Vec2::new(26.0, 26.0),
+        Vec2::splat(TOOL_BUTTON),
         // Чувствительность к клику остаётся постоянной: её нельзя менять между кадрами.
         Sense::click(),
         availability,
@@ -374,17 +400,16 @@ pub fn toolbar_button(
     // Кнопка инструмента: активный инструмент подсвечен отметкой модели, а недоступность —
     // приглушёнными цветами, которые выбирает семейство контролов.
     let state = ControlState::of(&response, selection, availability);
-    let style = ControlStyle::tool(&config.theme);
     let painter = ui.painter_at(response.rect);
-    painter.rect_filled(response.rect, 4.0, style.fill(state));
+    painter.rect_filled(response.rect, CONTROL_RADIUS, style.fill(state));
     // Кольцо клавиатурного фокуса: видно, какая кнопка получит Enter с клавиатуры.
     painter.rect_stroke(
         response.rect,
-        4.0,
+        CONTROL_RADIUS,
         focus_stroke(&config.theme, state, 1.5),
         egui::StrokeKind::Inside,
     );
-    let square = Rect::from_center_size(response.rect.center(), Vec2::new(15.0, 15.0));
+    let square = Rect::from_center_size(response.rect.center(), Vec2::splat(TOOL_ICON));
     draw_timeline_icon(&painter, square, kind, style.text(state));
     // Доступное имя и роль: подпись и причина недоступности доходят до программы чтения с экрана.
     report_control_accessibility(&response, availability, tooltip);
@@ -437,7 +462,7 @@ mod tests {
     // Отступ строки тулбара от левого края панели.
     const ROW_PADDING: f32 = 6.0;
     // Размер квадратной кнопки тулбара.
-    const BUTTON_SIZE: f32 = 26.0;
+    const BUTTON_SIZE: f32 = TOOL_BUTTON;
     // Зазор между кнопками строки.
     const BUTTON_SPACING: f32 = 2.0;
     // Размер кадра теста: тулбару нужна ширина строки, остальное неважно.

@@ -16,6 +16,8 @@ pub(super) fn show(
     // Высота принадлежит панели; прокрутка сохраняет доступ к пояснениям при UI zoom 150%.
     ScrollArea::vertical()
         .id_salt("empty_media_library")
+        // Иначе в низком окне список распирает панель, и она заезжает на таймлайн.
+        .min_scrolled_height(0.0)
         .auto_shrink([false, false])
         .show(ui, |content| {
             if import_tile(content, availability, config).clicked() {

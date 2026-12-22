@@ -32,7 +32,7 @@ pub fn import_tile(ui: &mut Ui, availability: Availability, config: &AppConfig) 
             hint_color: config.theme.text_secondary,
             // Цвет акцента не обходит Availability: недоступное действие остаётся тусклым.
             icon_color: if availability.is_enabled() {
-                config.theme.accent
+                config.theme.text_primary
             } else {
                 config.theme.text_disabled
             },

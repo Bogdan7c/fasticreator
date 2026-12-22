@@ -49,6 +49,8 @@ fn harness_with(fixture: FixtureId, size: Vec2, settings: &str) -> Harness<'stat
         .with_step_dt(1.0 / 60.0)
         // Общий root восстанавливает viewport bounds поверх 8-point margin harness.
         .build_ui_state(|ui, app| app.compose(ui), app);
+    // Шрифты те же, что в настоящем окне.
+    crate::theme::fonts::install(&harness.ctx);
     settle(&mut harness);
     harness
 }

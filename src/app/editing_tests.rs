@@ -55,6 +55,7 @@ impl Window {
         let harness = Harness::builder()
             .with_size(Vec2::new(1360.0, 780.0))
             .build_ui_state(|ui, app: &mut EditorApp| app.compose(ui), app);
+        crate::theme::fonts::install(&harness.ctx);
         let mut window = Self { harness };
         window.settle();
         window

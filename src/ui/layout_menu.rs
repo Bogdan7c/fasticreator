@@ -26,7 +26,7 @@ use crate::widgets::control::Selection;
 use crate::widgets::icons::IconKind;
 
 // Размер кнопки меню в шапке: он же был у прежней кнопки.
-const BUTTON_SIZE: f32 = 26.0;
+const BUTTON_SIZE: f32 = crate::theme::shape::BUTTON_HEIGHT;
 
 // Рисуем кнопку Layout и её меню. Возвращаем выбранное действие, если пользователь его выбрал.
 pub fn show(
@@ -48,7 +48,7 @@ pub fn show(
         // Цвет значка.
         config.theme.text_primary,
         // Кнопка выглядит действующей: она открывает меню компоновки.
-        Selection::Selected,
+        Selection::Normal,
         // Подпись кнопки: она же доступное имя.
         "Layout",
         // Конфиг темы.

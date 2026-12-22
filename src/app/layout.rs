@@ -62,6 +62,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             app.config.theme.window_bg,
             egui::Margin::ZERO,
         ))
+        .show_separator_line(false)
         .show(ui, |ui| {
             // Шапка получает состояние файла проекта: подпись и содержимое меню File.
             let file = top_bar::FileStatus {
@@ -93,6 +94,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
         .exact_size(app.config.layout.status_bar_height)
         // Фон служебной полосы темнее панелей.
         .frame(panel_frame(app.config.theme.window_bg))
+        .show_separator_line(false)
         .show(ui, |ui| {
             // Статус читает документ: у панели нет права менять его.
             status_bar::show(ui, &app.state, &app.config, app.controller.document());
@@ -346,6 +348,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
         ui,
         &app.config.layout.panel_chrome,
         app.config.theme.window_bg,
+        app.config.theme.panel_edge,
         rounded_surfaces,
     );
     // Полосы захвата кромок окна рисуются последними: они должны получать ввод раньше панелей.

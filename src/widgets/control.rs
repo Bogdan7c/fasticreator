@@ -388,6 +388,21 @@ impl ControlStyle {
         }
     }
 
+    /// Контрастная кнопка: главное действие своей панели, но не всей программы.
+    pub fn contrast(theme: &AppTheme) -> Self {
+        Self {
+            fill_rest: theme.contrast,
+            fill_hovered: theme.contrast_hover,
+            fill_pressed: theme.contrast_pressed,
+            fill_selected: theme.contrast,
+            fill_disabled: theme.surface_raised,
+            text_rest: theme.on_contrast,
+            text_hovered: theme.on_contrast,
+            text_selected: theme.on_contrast,
+            text_disabled: theme.text_disabled,
+        }
+    }
+
     /// Вкладка одной подписью: заливки нет, меняется только цвет текста.
     pub fn tab_text(theme: &AppTheme) -> Self {
         Self {
@@ -417,6 +432,15 @@ impl ControlStyle {
             text_hovered: theme.text_primary,
             text_selected: theme.text_primary,
             text_disabled: theme.text_disabled,
+        }
+    }
+
+    /// Режим монтажа (прилипание, магнит, связь): обычно включены почти все, поэтому включённый
+    /// отмечен тише, чем выбранный инструмент.
+    pub fn mode(theme: &AppTheme) -> Self {
+        Self {
+            fill_selected: theme.surface_raised,
+            ..Self::tool(theme)
         }
     }
 

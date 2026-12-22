@@ -17,7 +17,7 @@ use core::ops::RangeInclusive;
 
 use egui::{
     Align, Align2, CursorIcon, FontId, Frame, Id, Key, Margin, Modifiers, Pos2, Rect, Response,
-    Sense, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType,
+    Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType,
     text::{CCursor, CCursorRange},
 };
 
@@ -28,7 +28,7 @@ use crate::widgets::control::{
 };
 
 // Высота поля: та же, что у полей ввода в панелях.
-const FIELD_HEIGHT: f32 = 20.0;
+pub(crate) const FIELD_HEIGHT: f32 = 22.0;
 // Сколько пикселей перетаскивания приходится на один шаг значения.
 const DRAG_PIXELS_PER_STEP: f32 = 4.0;
 // Во сколько раз медленнее идёт значение при зажатом Shift: точная подгонка.
@@ -38,7 +38,7 @@ const FOCUS_RING_WIDTH: f32 = 1.5;
 // Отступ от края поля до строки ввода: текст не должен упираться в границу.
 const EDITOR_TEXT_INSET: f32 = 2.0;
 // Радиус скругления поля: как у полей поиска и значений.
-const FIELD_ROUNDING: f32 = 4.0;
+const FIELD_ROUNDING: f32 = crate::theme::shape::SMALL_RADIUS;
 // Размер шрифта значения: как у остальных подписей полей.
 const VALUE_FONT_SIZE: f32 = 11.0;
 // Надпись вместо числа, когда значения выбранных объектов не совпадают.
@@ -588,6 +588,12 @@ impl<'a> NumberField<'a> {
         let painter = ui.painter_at(rect);
         // Фон поля тот же, что у остальных полей ввода: это и есть вид значения.
         painter.rect_filled(rect, FIELD_ROUNDING, self.config.theme.field_bg);
+        painter.rect_stroke(
+            rect,
+            FIELD_ROUNDING,
+            Stroke::new(1.0, self.config.theme.field_border),
+            StrokeKind::Inside,
+        );
         // Кольцо фокуса рисуется поверх фона: видно, куда уйдёт ввод с клавиатуры.
         painter.rect_stroke(
             rect,

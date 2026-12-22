@@ -118,6 +118,8 @@ fn contains_texture_mesh(shape: &Shape, texture: TextureId) -> bool {
     match shape {
         // Image painter сериализует texture как mesh с точным TextureId.
         Shape::Mesh(mesh) => mesh.texture_id == texture,
+        // Кадр со скруглёнными углами — прямоугольник, залитый текстурой.
+        Shape::Rect(rect) => rect.fill_texture_id() == texture,
         // Вложенные фигуры проверяем рекурсивно.
         Shape::Vec(shapes) => shapes
             .iter()
@@ -402,7 +404,7 @@ fn library_media_results_arrive_while_preview_is_idle() {
         output
             .shapes
             .iter()
-            .any(|clipped| contains_waveform_mesh(&clipped.shape, app.config.theme.accent)),
+            .any(|clipped| contains_waveform_mesh(&clipped.shape, app.config.theme.clip_waveform)),
         "library card must render the waveform"
     );
 }

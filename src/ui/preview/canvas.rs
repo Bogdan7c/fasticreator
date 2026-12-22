@@ -11,6 +11,7 @@ use egui::{
 
 // Импортируем тему: overlay не хранит свои цвета или размеры панели.
 use crate::config::AppConfig;
+use crate::theme::shape::SMALL_RADIUS;
 // Импортируем документальное действие: жесты возвращают его владельцу controller/history.
 use crate::editor::EditorAction;
 // Импортируем transform с валидацией crop и тип выравнивания остаётся в модели.
@@ -28,6 +29,7 @@ use crate::state::UiState;
 
 use crate::editor::style_edit::commands_for_look;
 
+const CROP_BUTTON_WIDTH: f32 = 60.0;
 // Экранный размер hit-зоны угловых handles. Это размер интеракции, а не смещение изображения.
 const HANDLE_SIZE: f32 = 12.0;
 // Экранное расстояние rotation-handle над верхней гранью объекта.
@@ -177,11 +179,18 @@ struct EditableTarget<'a> {
     crop_supported: bool,
 }
 
+/// Где стоят части холста.
+pub(super) struct CanvasPlacement {
+    /// Область кадра до обрезки: при увеличении кадр бывает больше неё.
+    pub(super) stage: Rect,
+    /// Полоса заголовка под кнопки обрезки. В самом кадре они закрыли бы ручку его угла.
+    pub(super) controls: Rect,
+}
+
 // Рисуем overlay и возвращаем document actions в правильном порядке begin → command → commit.
 pub(super) fn show(
     ui: &mut Ui,
-    // Область preview до clipping: zoom может сделать frame больше этой области.
-    frame_area: Rect,
+    placement: CanvasPlacement,
     // Общий mapping project↔viewport для painter, hit-test и drag.
     viewport: ViewportTransform,
     // UI owner selection, playhead, crop mode и start snapshots.
@@ -193,6 +202,7 @@ pub(super) fn show(
 ) -> Vec<EditorAction> {
     // Список действий сразу пригоден владельцу `EditorApp::apply_actions`.
     let mut actions = Vec::new();
+    let frame_area = placement.stage;
     // Базовый rect регистрируется первым: toolbar ниже получит приоритет над canvas drag-capture.
     let response = ui.interact(
         frame_area,
@@ -210,7 +220,7 @@ pub(super) fn show(
     }
     show_crop_controls(
         ui,
-        frame_area,
+        placement.controls,
         state,
         target
             .as_ref()
@@ -330,34 +340,32 @@ fn editable_target<'a>(document: &'a Project, state: &UiState) -> Option<Editabl
 // Рисуем кнопки crop mode вручную в painter-слое с постоянными id и доступными именами.
 fn show_crop_controls(
     ui: &mut Ui,
-    frame_area: Rect,
+    area: Rect,
     state: &mut UiState,
     croppable: Option<ClipId>,
     config: &AppConfig,
     actions: &mut Vec<EditorAction>,
 ) {
-    // Маленький toolbar стоит в области preview, а не в изображении project texture.
-    let origin = frame_area.left_top() + Vec2::new(8.0, 8.0);
+    // Кнопки прижаты к правому краю полосы: главная — крайняя.
+    let last = area.with_min_x(area.right() - CROP_BUTTON_WIDTH);
+    let previous = last.translate(Vec2::new(-(CROP_BUTTON_WIDTH + 6.0), 0.0));
     match state.canvas.mode() {
         CanvasMode::Transform => {
             let Some(clip) = croppable else {
                 return;
             };
-            let rect = Rect::from_min_size(origin, Vec2::new(52.0, 22.0));
-            if overlay_button(ui, rect, "Crop", "Enter crop mode", false, config).clicked() {
+            if overlay_button(ui, last, "Crop", "Enter crop mode", false, config).clicked() {
                 // Режим UI меняется сразу, transaction начнёт action owner после текущего frame.
                 state.canvas.enter_crop_mode(clip);
                 actions.push(EditorAction::BeginGesture);
             }
         }
         CanvasMode::Crop => {
-            let cancel = Rect::from_min_size(origin, Vec2::new(56.0, 22.0));
-            let apply = Rect::from_min_size(origin + Vec2::new(60.0, 0.0), Vec2::new(52.0, 22.0));
-            if overlay_button(ui, cancel, "Cancel", "Cancel crop", false, config).clicked() {
+            if overlay_button(ui, previous, "Cancel", "Cancel crop", false, config).clicked() {
                 state.canvas.finish_crop_mode();
                 actions.push(EditorAction::CancelGesture);
             }
-            if overlay_button(ui, apply, "Apply", "Apply crop", true, config).clicked() {
+            if overlay_button(ui, last, "Apply", "Apply crop", true, config).clicked() {
                 state.canvas.finish_crop_mode();
                 actions.push(EditorAction::CommitGesture);
             }
@@ -377,21 +385,21 @@ fn overlay_button(
     let response = ui.interact(
         rect,
         ui.make_persistent_id(("preview_overlay_button", accessible_name)),
-        // Перетаскивание тоже забирает кнопка: иначе нажатие на неё хватало бы клип под ней.
-        Sense::click_and_drag(),
+        Sense::click(),
     );
-    let fill = if accent || response.hovered() {
-        config.theme.accent
-    } else {
-        config.theme.field_bg
+    let theme = &config.theme;
+    let (fill, ink) = match (accent, response.hovered()) {
+        (true, _) => (theme.accent, theme.on_accent),
+        (false, true) => (theme.surface_hover, theme.text_primary),
+        (false, false) => (theme.surface_raised, theme.text_primary),
     };
-    ui.painter().rect_filled(rect, 4.0, fill);
+    ui.painter().rect_filled(rect, SMALL_RADIUS, fill);
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
         label,
         FontId::proportional(11.0),
-        config.theme.text_primary,
+        ink,
     );
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, accessible_name));
     response

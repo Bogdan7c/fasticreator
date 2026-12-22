@@ -2,6 +2,7 @@
 
 use super::selection_view::PropertyValue;
 use crate::config::AppConfig;
+use crate::theme::fonts;
 use crate::widgets::chrome::{IconButtonSpec, SliderName, icon_button_with, track_slider_with};
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
@@ -10,14 +11,14 @@ use egui::{Align, Label, Layout, Pos2, Rect, Response, RichText, Ui, Vec2};
 use std::ops::RangeInclusive;
 
 /// Подписи занимают столбец одной ширины: ползунки соседних строк стоят друг под другом.
-const LABEL_WIDTH: f32 = 86.0;
-const ROW_HEIGHT: f32 = 18.0;
+const LABEL_WIDTH: f32 = 92.0;
+const ROW_HEIGHT: f32 = 22.0;
 /// Кнопка сброса секции у правого края её заголовка.
-const RESET_BUTTON: f32 = 18.0;
+const RESET_BUTTON: f32 = 20.0;
 /// Ползунок занимает место между подписью и числом: чем он длиннее, тем точнее правка.
 const SLIDER_WIDTH: RangeInclusive<f32> = 72.0..=320.0;
 /// Поле между числом и полосой прокрутки панели: здесь стоит ромбик ключевого кадра.
-const RIGHT_MARGIN: f32 = 26.0;
+pub(super) const RIGHT_MARGIN: f32 = 26.0;
 /// Место ромбика. Он стоит в одном столбце с кнопками сброса из заголовков секций.
 const KEY_SLOT: f32 = 18.0;
 const KEY_SLOT_INSET: f32 = 4.0;
@@ -88,10 +89,18 @@ pub(super) fn section_header(
     reset_label: Option<&str>,
     availability: Availability,
 ) -> bool {
-    ui.add_space(10.0);
+    ui.add_space(8.0);
+    // Линия отделяет раздел от предыдущего.
+    let line = ui.cursor().top();
+    ui.painter().hline(
+        ui.max_rect().x_range(),
+        line,
+        egui::Stroke::new(1.0, config.theme.panel_edge),
+    );
+    ui.add_space(8.0);
     let clicked = ui
         .horizontal(|row| {
-            row.strong(title);
+            row.label(fonts::strong(title, 12.5, config.theme.text_primary));
             row.with_layout(Layout::right_to_left(Align::Center), |end| {
                 end.add_space(4.0);
                 reset_label.is_some_and(|label| {

@@ -23,6 +23,7 @@ use egui::{
 // Импортируем конфиг темы и размеров: цвета и отступы берутся из него.
 use crate::config::AppConfig;
 use crate::theme::UNTINTED;
+use crate::theme::shape::CARD_RADIUS;
 // Импортируем peaks формы волны.
 use crate::media::payload::Waveform;
 // Импортируем карточку и её состояние.
@@ -60,7 +61,7 @@ const GRID_LABEL_HEIGHT: f32 = 18.0;
 #[path = "cards_layout_tests.rs"]
 mod layout_tests;
 // Скругление миниатюры и рамки.
-const CARD_CORNER: f32 = 4.0;
+const CARD_CORNER: f32 = CARD_RADIUS;
 // Отступ содержимого от кромки миниатюры.
 const CARD_INSET: f32 = 4.0;
 // Высота плашки состояния.
@@ -655,11 +656,19 @@ fn draw_media_visual(
             // Texture готова: painter использует handle без копирования пикселей.
             Some(texture) => {
                 // Вписываем кадр без искажения: вертикальный source получает letterbox, не stretch.
-                painter.image(
-                    texture.id,
-                    fitted_texture_rect(rect, texture.size),
-                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                    UNTINTED,
+                let picture = fitted_texture_rect(rect, texture.size);
+                // Кадр во всю карточку повторяет её углы; вписанный с полями остаётся прямым.
+                let fills_card = (picture.size() - rect.size()).abs().max_elem() < 2.0;
+                let (picture, radius) = if fills_card {
+                    (rect, CARD_CORNER)
+                } else {
+                    (picture, 0.0)
+                };
+                painter.add(
+                    egui::epaint::RectShape::filled(picture, radius, UNTINTED).with_texture(
+                        texture.id,
+                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    ),
                 );
             }
             // Provider дал terminal failure: карточка называет отсутствие результата словами.
@@ -680,7 +689,7 @@ fn draw_media_visual(
         // Аудиокарточка показывает peaks provider, а не синусоидальную декорацию.
         crate::model::media::MediaKind::Audio => match row.waveform {
             // Peaks готовы: каждая точка задаёт реальный размах от provider.
-            Some(waveform) => draw_waveform(painter, rect, waveform, config.theme.accent),
+            Some(waveform) => draw_waveform(painter, rect, waveform, config.theme.clip_waveform),
             // Provider дал terminal failure: карточка называет отсутствие результата словами.
             None if row.media_unavailable => paint_media_notice(
                 painter,

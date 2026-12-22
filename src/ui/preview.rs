@@ -6,18 +6,18 @@
 /// Поле времени: показывает позицию и переводит набранное в переход.
 mod late_frame;
 mod timecode;
+mod transport;
 mod transport_fit;
 // Подмодуль overlay: painter и pointer-жесты остаются вне preview transport и media pipeline.
 mod canvas;
-
-use timecode::TimecodeEntry;
 
 // Импортируем базовую раскладку, геометрию, ввод и текстуру egui.
 use egui::{Align, Align2, FontId, Layout, Popup, Pos2, Rect, Sense, Ui, Vec2, load::SizedTexture};
 
 // Импортируем конфиг темы окна.
 use crate::config::AppConfig;
-use crate::theme::UNTINTED;
+use crate::theme::shape::ICON_BUTTON;
+use crate::theme::{UNTINTED, fonts};
 // Импортируем документное действие: canvas возвращает транзакции через тот же маршрут, что inspector.
 use crate::editor::EditorAction;
 // Импортируем настройки качества и настоящего соотношения сторон проекта.
@@ -27,7 +27,7 @@ use crate::model::project::Project;
 // Импортируем точное время документа.
 use crate::model::time::Time;
 // Импортируем статус картинки и намерения единственного транспорта.
-use crate::state::player::{PlayerState, PreviewStatus, TransportAction};
+use crate::state::player::{PreviewStatus, TransportAction};
 // Импортируем формат и строгий разбор non-drop timecode.
 use crate::state::{UiState, format_timecode};
 // Импортируем кнопку в общем chrome окна.
@@ -36,15 +36,13 @@ use crate::widgets::chrome::icon_button;
 use crate::widgets::control::Selection;
 // Импортируем рисованные иконки транспорта.
 use crate::widgets::icons::IconKind;
-use crate::widgets::level_meter::level_meter;
 // Импортируем общее оформление и строки всплывающих меню.
 use crate::widgets::menu::{menu_frame, menu_header, menu_marked_row, menu_separator};
 
-/// Пропорции, их подпись и «вписать»: блок стоит у правого края.
-const PINNED_WIDTH: f32 = 100.0;
-// Высота полосы транспорта под кадром.
-const TRANSPORT_HEIGHT: f32 = 36.0;
 // Наименьшая высота, которую оставляем кадру даже в низком окне.
+/// Место кнопки меню у правого края заголовка.
+const HEADER_MENU_WIDTH: f32 = 40.0;
+const STAGE_MARGIN: f32 = 10.0;
 const MIN_FRAME_AREA_HEIGHT: f32 = 80.0;
 // Текстура, её фактическое время и происхождение: это представленная картинка, не желаемая позиция.
 pub struct PreviewSurface {
@@ -81,11 +79,14 @@ pub fn fit_frame(
     zoom_percent: f32,
 ) -> Vec2 {
     // Место под кадр: полоса минус транспортирная строка.
-    let frame_area = (available.y - TRANSPORT_HEIGHT).max(MIN_FRAME_AREA_HEIGHT);
+    let frame_area = (available.y - transport::HEIGHT).max(MIN_FRAME_AREA_HEIGHT);
     // Масштаб viewport не меняет документ и может дать увеличение для проверки деталей.
     let factor = (zoom_percent / 100.0).clamp(0.25, 2.0);
-    // Базовый fit вписывает кадр по обеим осям.
-    let width = available.x.min(frame_area * aspect);
+    // Поле вокруг кадра: ручки на его углах видны и берутся целиком.
+    let margin = 2.0 * STAGE_MARGIN;
+    let width = (available.x - margin)
+        .min((frame_area - margin) * aspect)
+        .max(1.0);
     // Множим только отображаемую геометрию: пропорции и transform клипа не меняются.
     let zoomed_width = width * factor;
     // Высота следует из ширины и истинной пропорции проекта.
@@ -124,11 +125,12 @@ pub fn show(
     );
     ui.painter().rect_filled(header, 0.0, config.theme.panel_bg);
     // Заголовок Player и меню параметров preview.
-    ui.horizontal(|row| {
+    let header_layout = Layout::left_to_right(Align::Center);
+    ui.allocate_ui_with_layout(header.size(), header_layout, |row| {
         // Отделяем заголовок от края панели.
-        row.add_space(10.0);
+        row.add_space(12.0);
         // Подписываем область как Player.
-        row.colored_label(config.theme.text_primary, "Player");
+        row.label(fonts::strong("Player", 12.5, config.theme.text_primary));
         // Прижимаем кнопку options к правому краю.
         row.with_layout(Layout::right_to_left(Align::Center), |right| {
             // Оставляем небольшой правый отступ.
@@ -136,7 +138,7 @@ pub fn show(
             // Кнопка открывает реальное меню качества и масштаба.
             let response = icon_button(
                 right,
-                22.0,
+                ICON_BUTTON,
                 IconKind::Menu,
                 config.theme.text_secondary,
                 Selection::Normal,
@@ -198,7 +200,7 @@ pub fn show(
     // Геометрию кадра считаем отдельно: её проверяют тесты без окна.
     let frame_size = fit_frame(available, aspect, state.player.preview_zoom);
     // Место под кадр: полоса минус строка транспорта.
-    let frame_area = (available.y - TRANSPORT_HEIGHT).max(MIN_FRAME_AREA_HEIGHT);
+    let frame_area = (available.y - transport::HEIGHT).max(MIN_FRAME_AREA_HEIGHT);
     // Выделяем единую область preview. Её rect затем одновременно задаёт clipping и canvas pointer capture.
     let (frame_area_rect, _) =
         ui.allocate_exact_size(Vec2::new(available.x, frame_area), Sense::hover());
@@ -224,7 +226,12 @@ pub fn show(
     // Overlay рисуется после surface, но его painter и input остаются строго в preview-area.
     let canvas_actions = canvas::show(
         ui,
-        frame_area_rect,
+        canvas::CanvasPlacement {
+            stage: frame_area_rect,
+            controls: header
+                .with_max_x(header.right() - HEADER_MENU_WIDTH)
+                .shrink2(Vec2::new(0.0, 4.0)),
+        },
         canvas::ViewportTransform::new(frame_rect, settings.frame_size()),
         state,
         document,
@@ -232,186 +239,7 @@ pub fn show(
     );
     actions.extend(canvas_actions.into_iter().map(PreviewAction::Editor));
     // Полоса транспорта использует requested time из PlayerState, а не shown_at текстуры.
-    // На узком viewport/DPI строка сохраняет каждый control: переполнение прокручивается,
-    // а не обрезает Play и шаги по кадрам за границей панели. Владельцы действий прежние.
-    // Оставляем нижний layout-gap: hover полосы не должен перехватывать resize-кромку timeline.
-    let transport_height =
-        (ui.available_height().min(TRANSPORT_HEIGHT) - ui.spacing().item_spacing.y).max(0.0);
-    let parts = transport_fit::parts_for(available.x);
-    crate::widgets::overflow::bar_with_pinned_right(
-        ui,
-        "preview_transport",
-        Vec2::new(available.x, transport_height),
-        // Начальная ширина закреплённого блока; дальше полоса измеряет её сама.
-        PINNED_WIDTH,
-        |transport, pinned| {
-            // Расстояния между контролами задаются одной строкой.
-            transport.spacing_mut().item_spacing.x = transport_fit::GAP;
-            // Отступаем от левого края.
-            transport.add_space(10.0);
-            // Ускоренный или обратный ход подписываем: обычная скорость очевидна и так.
-            if let Some(label) = shuttle_label(&state.player) {
-                transport.colored_label(config.theme.accent, label);
-            }
-            // Поле показывает текущее время и позволяет перейти к точному кадру частоты проекта.
-            match timecode::show(
-                transport,
-                state.player.playhead(),
-                settings.frame_rate(),
-                config,
-            ) {
-                Some(TimecodeEntry::GoTo(at)) => {
-                    actions.push(PreviewAction::Transport(TransportAction::Seek(at)));
-                }
-                Some(TimecodeEntry::Unreadable) => state.notify(timecode::UNREADABLE),
-                None => {}
-            }
-            // Длительность — граница проекта, не отдельные часы preview.
-            if parts.duration {
-                transport.colored_label(
-                    config.theme.text_secondary,
-                    format_timecode(duration, settings.frame_rate()),
-                );
-            }
-            // Переключатель звука меняет session monitoring, а не громкость стиля выделенного клипа.
-            if parts.monitor
-                && icon_button(
-                    transport,
-                    22.0,
-                    IconKind::Volume,
-                    config.theme.text_secondary,
-                    if state.player.monitor_audio {
-                        Selection::Selected
-                    } else {
-                        Selection::Normal
-                    },
-                    "Monitor preview audio",
-                    config,
-                )
-                .clicked()
-            {
-                // Владелец транспорта отправит отдельную команду provider.
-                actions.push(PreviewAction::Transport(
-                    TransportAction::ToggleAudioMonitoring,
-                ));
-            }
-            // Громкость того, что звучит прямо сейчас.
-            if parts.meter {
-                level_meter(transport, state.player.levels(), config);
-            }
-            // Переход к началу последовательности.
-            if parts.jumps
-                && icon_button(
-                    transport,
-                    22.0,
-                    IconKind::JumpStart,
-                    config.theme.text_secondary,
-                    Selection::Normal,
-                    "Go to beginning",
-                    config,
-                )
-                .clicked()
-            {
-                // Начало обрабатывается PlayerState с ограничением проекта.
-                actions.push(PreviewAction::Transport(TransportAction::GoToStart));
-            }
-            // Покадровый шаг назад опирается на частоту проекта в PlayerState.
-            if parts.steps
-                && icon_button(
-                    transport,
-                    22.0,
-                    IconKind::StepBack,
-                    config.theme.text_secondary,
-                    Selection::Normal,
-                    "Previous frame",
-                    config,
-                )
-                .clicked()
-            {
-                // Передаём намерение, а не жёстко зашитую длительность 1/30.
-                actions.push(PreviewAction::Transport(TransportAction::StepFrames(-1)));
-            }
-            // Play и pause — две формы одной команды транспорта.
-            let play_kind = if state.player.is_playing() {
-                IconKind::Pause
-            } else {
-                IconKind::Play
-            };
-            // Кнопка меняет состояние только после возврата действия владельцу приложения.
-            if icon_button(
-                transport,
-                24.0,
-                play_kind,
-                config.theme.text_primary,
-                Selection::Normal,
-                "Play / pause",
-                config,
-            )
-            .clicked()
-            {
-                // Используем один вариант действия для play и pause.
-                actions.push(PreviewAction::Transport(TransportAction::TogglePlayback));
-            }
-            // Покадровый шаг вперёд.
-            if parts.steps
-                && icon_button(
-                    transport,
-                    22.0,
-                    IconKind::StepForward,
-                    config.theme.text_secondary,
-                    Selection::Normal,
-                    "Next frame",
-                    config,
-                )
-                .clicked()
-            {
-                // Передаём точное намерение владельцу playhead.
-                actions.push(PreviewAction::Transport(TransportAction::StepFrames(1)));
-            }
-            // Переход к концу последовательности.
-            if parts.jumps
-                && icon_button(
-                    transport,
-                    22.0,
-                    IconKind::JumpEnd,
-                    config.theme.text_secondary,
-                    Selection::Normal,
-                    "Go to end",
-                    config,
-                )
-                .clicked()
-            {
-                // Конец ограничивается длиной проекта в PlayerState.
-                actions.push(PreviewAction::Transport(TransportAction::GoToEnd));
-            }
-            // Правые controls не зависят от текущего selection.
-            pinned.with_layout(Layout::right_to_left(Align::Center), |right| {
-                // Компактные расстояния не разрывают transport на узком окне.
-                right.spacing_mut().item_spacing.x = 6.0;
-                // Отступаем от правого края.
-                right.add_space(8.0);
-                // Fit возвращает viewport к 100 %, не меняя transform клипа.
-                if icon_button(
-                    right,
-                    22.0,
-                    IconKind::FitFrame,
-                    config.theme.text_secondary,
-                    Selection::Normal,
-                    "Fit to view",
-                    config,
-                )
-                .clicked()
-                {
-                    // Сброс viewport проходит через того же владельца PlayerState.
-                    actions.push(PreviewAction::Transport(TransportAction::FitToView));
-                }
-                if parts.aspect {
-                    aspect_menu(right, settings.frame_size(), config, &mut actions);
-                }
-            });
-        },
-    );
-    // Отдаём действия после полной отрисовки: виджет не имеет доступа к app/media.
+    transport::show(ui, state, config, settings, duration, &mut actions);
     actions
 }
 
@@ -425,7 +253,7 @@ fn aspect_menu(
     // Кнопка показывает настоящее соотношение и открывает сохраняемые пресеты проекта.
     let aspect_response = icon_button(
         right,
-        22.0,
+        ICON_BUTTON,
         IconKind::Aspect,
         config.theme.text_secondary,
         Selection::Normal,
@@ -567,13 +395,6 @@ fn draw_surface_status(
     );
 }
 
-// Тесты геометрии превью: пропорции кадра берутся из проекта, а не из константы.
-/// Подпись перемотки: «4×», «−2×»; у остановленного и обычного хода её нет.
-fn shuttle_label(player: &PlayerState) -> Option<String> {
-    let rate = player.rate();
-    (player.is_playing() && rate != 1.0).then(|| format!("{rate}×").replace('-', "−"))
-}
-
 #[cfg(test)]
 mod tests {
     // Импортируем всё из родительского модуля.
@@ -591,7 +412,7 @@ mod tests {
         // Отношение ширины к высоте совпадает с пропорцией проекта.
         assert!((frame.x / frame.y - aspect).abs() < 0.0001, "{frame:?}");
         // Кадр вписан в полосу по высоте.
-        assert!(frame.y <= 456.0 - TRANSPORT_HEIGHT + 0.01, "{frame:?}");
+        assert!(frame.y <= 456.0 - transport::HEIGHT + 0.01, "{frame:?}");
     }
 
     // Проверяем, что горизонтальный кадр тоже держит пропорцию проекта.

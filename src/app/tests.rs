@@ -563,7 +563,7 @@ pub(super) fn collect_tick_shapes(
         // Риска линейки — вертикальный отрезок цвета риски.
         Shape::LineSegment { points, stroke }
             if (stroke.color == config.theme.text_secondary
-                || stroke.color == config.theme.card_bg)
+                || stroke.color == config.theme.border_control)
                 && (points[0].x - points[1].x).abs() < 0.01 =>
         {
             out.push((
@@ -911,21 +911,16 @@ fn every_fixture_renders_its_document() {
         // Рисуем полный кадр и собираем подписи.
         let texts = run_headless_frame(&mut app);
         // Статусная полоса берёт настройки, дорожки и клипы прямо из документа набора.
-        let expected = format!(
-            // Шаблон совпадает с подписью служебной полосы.
-            "{}   Tracks: {}   Clips: {}",
-            // Подставляем настройки проекта из документа.
+        let expected = [
             app.document().settings().label(),
-            // Подставляем число дорожек набора.
-            app.document().tracks().len(),
-            // Подставляем число клипов набора.
-            app.document().clip_count(),
-        );
+            format!("Tracks: {}", app.document().tracks().len()),
+            format!("Clips: {}", app.document().clip_count()),
+        ];
 
         // Утверждаем, что данные набора действительно попали в кадр.
         assert!(
             // Ищем подпись состава проекта в кадре.
-            texts.iter().any(|text| text == &expected),
+            expected.iter().all(|part| texts.contains(part)),
             // Сообщаем, какой набор не показал свой состав.
             "набор {} не показал состав проекта в кадре",
             id.token()
@@ -942,12 +937,10 @@ fn fractional_fixture_uses_exact_transport_time_in_the_application() {
     );
     // Первый настоящий кадр рисует полную подпись документа в служебной полосе.
     let texts = run_headless_frame(&mut app);
-    // Пользователь видит честную частоту проекта в той же полной строке, что у реального окна.
-    assert!(
-        texts
-            .iter()
-            .any(|text| text == "1920×1080 29.97fps   Tracks: 1   Clips: 1")
-    );
+    // Пользователь видит честную частоту проекта в служебной полосе.
+    for part in ["1920×1080 29.97fps", "Tracks: 1", "Clips: 1"] {
+        assert!(texts.iter().any(|text| text == part), "нет подписи {part}");
+    }
     // Кнопка покадрового шага идёт тем же transport boundary, что и preview UI.
     app.apply_transport_action(TransportAction::StepFrames(1));
     // Один 30000/1001 кадр занимает ровно 1_177_176 тиков и не равен 30fps шагу 1_176_000.
@@ -971,7 +964,7 @@ pub(super) fn number_field_centers(
     // Ширина числового поля значения: её задаёт строка свойства.
     const FIELD_WIDTH: f32 = 58.0;
     // Высота поля значения.
-    const FIELD_HEIGHT: f32 = 20.0;
+    use crate::widgets::number_field::FIELD_HEIGHT;
     // Собираем центры всех полей кадра.
     let mut centers = Vec::new();
     // Обходим фигуры верхнего уровня.

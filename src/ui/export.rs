@@ -11,8 +11,13 @@ use crate::library::{ImportId, ImportQueue};
 use crate::model::project::Project;
 use crate::model::settings::ProjectSettings;
 use crate::model::time::TimeRange;
+use crate::theme::fonts;
+use crate::theme::shape::CARD_RADIUS;
+use crate::widgets::button::{ButtonLook, labelled_button};
+use crate::widgets::control::Availability;
+use crate::widgets::dialog::dialog;
 use draft::{ExportDraft, refusal_text};
-use egui::{CornerRadius, Frame, Id, Margin, Modal, ProgressBar, RichText, Stroke, Ui};
+use egui::{CornerRadius, Frame, Id, Margin, ProgressBar, Stroke, Ui};
 use std::path::{Path, PathBuf};
 
 const DIALOG_WIDTH: f32 = 530.0;
@@ -109,28 +114,22 @@ pub(crate) fn show(
         return Vec::new();
     }
     let mut actions = Vec::new();
-    let modal = Modal::new(Id::new("export_dialog"))
-        .backdrop_color(config.theme.backdrop)
-        .frame(dialog_frame(config))
-        .show(ui.ctx(), |dialog| {
-            dialog.set_width(DIALOG_WIDTH);
-            dialog.colored_label(
-                config.theme.text_primary,
-                RichText::new("Export").size(16.0),
-            );
-            dialog.add_space(10.0);
-            form::show(dialog, &mut state.draft, config, view.project, &mut actions);
-            if state.show_project_settings {
-                project_settings(dialog, state, config, view.project, &mut actions);
-            }
-            dialog.add_space(10.0);
-            if let Some(refusal) = &state.refusal {
-                dialog.colored_label(config.theme.conflict, refusal);
-                dialog.add_space(6.0);
-            }
-            buttons(dialog, state, config, view.project, &mut actions);
-            tasks(dialog, config, &view, &mut actions);
-        });
+    let modal = dialog(Id::new("export_dialog"), config).show(ui.ctx(), |body| {
+        body.set_width(DIALOG_WIDTH);
+        body.label(fonts::strong("Export", 16.0, config.theme.text_primary));
+        body.add_space(10.0);
+        form::show(body, &mut state.draft, config, view.project, &mut actions);
+        if state.show_project_settings {
+            project_settings(body, state, config, view.project, &mut actions);
+        }
+        body.add_space(10.0);
+        if let Some(refusal) = &state.refusal {
+            body.colored_label(config.theme.conflict, refusal);
+            body.add_space(6.0);
+        }
+        buttons(body, state, config, view.project, &mut actions);
+        tasks(body, config, &view, &mut actions);
+    });
     // Escape закрывает окно, начатый экспорт продолжается. Промах мышью мимо окна
     // его не закрывает: пропало бы всё, что уже введено.
     if modal.should_close() && !modal.backdrop_response.clicked() {
@@ -159,7 +158,7 @@ fn buttons(
             state.show_project_settings = !state.show_project_settings;
         }
         row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |right| {
-            if primary_button(right, "Export video", config).clicked() {
+            if button(right, "Export video", ButtonLook::Accent, config).clicked() {
                 match state.draft.request(project) {
                     Ok(request) => actions.push(ExportUiAction::Start(request)),
                     Err(refusal) => state.refusal = Some(refusal),
@@ -217,7 +216,11 @@ fn tasks(
     ui.add_space(14.0);
     ui.separator();
     ui.add_space(6.0);
-    ui.colored_label(config.theme.text_primary, "Background tasks");
+    ui.label(fonts::strong(
+        "Background tasks",
+        12.5,
+        config.theme.text_primary,
+    ));
     ui.add_space(6.0);
     egui::ScrollArea::vertical()
         .max_height(TASKS_HEIGHT)
@@ -325,8 +328,8 @@ fn task_row(
     Frame::new()
         .fill(config.theme.card_bg)
         .stroke(Stroke::new(1.0, config.theme.border_control))
-        .corner_radius(CornerRadius::same(5))
-        .inner_margin(Margin::same(6))
+        .corner_radius(CornerRadius::same(CARD_RADIUS as u8))
+        .inner_margin(Margin::same(10))
         .show(ui, |row| {
             row.horizontal(|line| {
                 line.vertical(|copy| {
@@ -340,7 +343,7 @@ fn task_row(
                 let bar = ProgressBar::new(fraction)
                     .desired_width(row.available_width())
                     .desired_height(PROGRESS_HEIGHT)
-                    .fill(config.theme.accent);
+                    .fill(config.theme.contrast);
                 row.add(bar);
             }
         });
@@ -359,25 +362,10 @@ fn import_phase(job: &crate::library::import::ImportJob) -> &'static str {
     }
 }
 
-fn dialog_frame(config: &AppConfig) -> Frame {
-    Frame::new()
-        .fill(config.theme.panel_bg)
-        .stroke(Stroke::new(1.0, config.theme.border_control))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::same(16))
-}
-
-fn primary_button(ui: &mut Ui, label: &str, config: &AppConfig) -> egui::Response {
-    let button = egui::Button::new(RichText::new(label).color(config.theme.on_accent))
-        .fill(config.theme.accent)
-        .stroke(Stroke::new(1.0, config.theme.accent_pressed));
-    ui.add(button)
-}
-
 fn secondary_button(ui: &mut Ui, label: &str, config: &AppConfig) -> egui::Response {
-    ui.add(
-        egui::Button::new(RichText::new(label).color(config.theme.text_primary))
-            .fill(config.theme.surface_raised)
-            .stroke(Stroke::new(1.0, config.theme.border_control)),
-    )
+    button(ui, label, ButtonLook::Raised, config)
+}
+
+fn button(ui: &mut Ui, label: &str, look: ButtonLook, config: &AppConfig) -> egui::Response {
+    labelled_button(ui, None, label, look, Availability::enabled(), config)
 }

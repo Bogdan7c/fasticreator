@@ -12,6 +12,7 @@ pub(crate) mod toolbar;
 // Линейка времени: деления, подписи, маркеры проекта и скраббинг.
 mod ruler;
 // Дорожки: прокрутка, заголовки дорожек и линия плейхеда.
+mod track_header;
 mod tracks;
 // Переходы на склейках.
 /// Лезвие: разрез в точке нажатия.
@@ -522,7 +523,7 @@ fn draw_playhead_time(
         // У проекта короче часа часы не показываются: колонка заголовков узкая.
         crate::state::format_timecode_frames(playhead, frame_rate),
         // Шрифт подписи линейки.
-        egui::FontId::proportional(10.0),
+        crate::theme::fonts::digits(11.0),
         // Цвет основного текста панели.
         config.theme.text_primary,
     );

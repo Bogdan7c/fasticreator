@@ -1,57 +1,39 @@
-//! Тонкая служебная полоса статуса внизу окна.
-//! Справочные подписи и последний отклик команд, никаких действий.
+//! Тонкая служебная полоса внизу окна: параметры проекта и последний отклик команды.
 
-// Импортируем контекст панели для рисования.
-use egui::Ui;
-// Импортируем конфиг для приглушённого цвета.
+use egui::{Align, Layout, RichText, Ui};
+
 use crate::config::AppConfig;
-// Импортируем корневое состояние и формат таймкодов.
-use crate::state::{UiState, format_timecode};
-// Импортируем проект для счётчика клипов.
 use crate::model::project::Project;
+use crate::state::UiState;
 
-// Рисуем нижний статус-бар.
+const TEXT_SIZE: f32 = 11.0;
+/// Подписи стоят на одной линии с содержимым панелей над ними.
+const SIDE_INSET: f32 = 18.0;
+const GROUP_GAP: f32 = 16.0;
+
 pub fn show(ui: &mut Ui, state: &UiState, config: &AppConfig, project: &Project) {
-    // Раскладываем статус горизонтально.
-    ui.horizontal(|row| {
-        // Рисуем левую группу: формат и счётчики проекта.
-        row.colored_label(
-            // Берём приглушённый цвет для служебного текста.
-            config.theme.text_secondary,
-            // Выводим формат, число дорожек и клипов из модели.
-            format!(
-                // Шаблон левой подписи статуса.
-                "{}   Tracks: {}   Clips: {}",
-                // Подпись формата берём из настроек документа, например «1920×1080 30fps».
-                project.settings().label(),
-                // Подставляем число дорожек проекта.
-                project.tracks().len(),
-                // Подставляем общее число клипов.
-                project.clip_count(),
-            ),
-        );
-        // Показываем последний отклик команды, иначе положение плейхеда.
-        // Подпись «Saved» убрана вместе с фиктивным автосохранением:
-        // честный статус записи файла придёт вместе с самим файлом проекта на шаге 06.
-        let color = match state.last_notice {
-            // Сообщение живёт несколько секунд и должно быть заметно, пока оно есть.
-            Some(_) => config.theme.text_primary,
-            None => config.theme.text_secondary,
-        };
-        let center = state.last_notice.clone().unwrap_or_else(|| {
-            // Запасной текст, когда команд ещё не было: текущая позиция плейхеда.
-            format_timecode(state.player.playhead(), project.settings().frame_rate())
+    let quiet = |text: String| {
+        RichText::new(text)
+            .size(TEXT_SIZE)
+            .color(config.theme.text_secondary)
+    };
+    ui.with_layout(Layout::left_to_right(Align::Center), |row| {
+        row.spacing_mut().item_spacing.x = GROUP_GAP;
+        row.add_space(SIDE_INSET);
+        row.label(quiet(project.settings().label()));
+        row.label(quiet(format!("Tracks: {}", project.tracks().len())));
+        row.label(quiet(format!("Clips: {}", project.clip_count())));
+        // Сообщение живёт несколько секунд и должно быть заметно, пока оно есть.
+        if let Some(notice) = &state.last_notice {
+            row.label(
+                RichText::new(notice)
+                    .size(TEXT_SIZE)
+                    .color(config.theme.text_primary),
+            );
+        }
+        row.with_layout(Layout::right_to_left(Align::Center), |right| {
+            right.add_space(SIDE_INSET);
+            right.label(quiet("Fasticut 0.1".to_owned()));
         });
-        row.colored_label(color, center);
-        // Прижимаем правую группу к краю.
-        row.with_layout(
-            // Выравниваем остаток вправо.
-            egui::Layout::right_to_left(egui::Align::Center),
-            // Рисуем правые служебные подписи.
-            |right| {
-                // Рисуем версию макета.
-                right.colored_label(config.theme.text_secondary, "Fasticut 0.1");
-            },
-        );
     });
 }

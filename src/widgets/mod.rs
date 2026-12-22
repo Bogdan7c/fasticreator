@@ -2,6 +2,7 @@
 //! Здесь только оформление, никакой бизнес-логики монтажа.
 
 // Подмодуль рисованных значков вкладок через Painter.
+pub mod dialog;
 pub mod diamond;
 pub mod icons;
 // Подмодуль рисованных значков таймлайна через Painter.
@@ -10,6 +11,7 @@ pub mod timeline_icons;
 // Подмодуль рисованной плашки клипа с киноплёнкой.
 pub mod clip;
 // Нарисованные контролы шапки, плеера и инспектора.
+pub mod button;
 pub mod chrome;
 // Типизированные состояния контролов и их цвета.
 pub mod control;
@@ -23,3 +25,4 @@ pub mod overflow;
 pub mod import_tile;
 // Индикатор громкости плеера.
 pub mod level_meter;
+pub mod segmented;

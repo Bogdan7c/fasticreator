@@ -87,7 +87,7 @@ impl Default for PanelChrome {
             window_inset: 9.0,
             gutter_x: 7.0,
             gutter_y: 6.0,
-            corner_radius: 6.0,
+            corner_radius: 10.0,
         }
     }
 }
@@ -137,7 +137,7 @@ impl Default for AutoLayoutShares {
 impl Default for WidgetLayout {
     fn default() -> Self {
         Self {
-            panel_header_height: 28.0,
+            panel_header_height: 32.0,
             empty_hint_icon_size: 14.0,
             empty_hint_gap: 10.0,
             empty_hint_font_size: 12.0,
@@ -154,20 +154,20 @@ impl Default for LayoutConfig {
         // Создаём структуру с конкретными пикселями для окна 1600x900.
         Self {
             // Шапка окна фиксированной высоты.
-            top_bar_height: 36.0,
+            top_bar_height: 44.0,
             // Служебная полоса статуса тонкая.
-            status_bar_height: 20.0,
+            status_bar_height: 24.0,
             // Поверхности панелей и зазоры между ними повторяют замеры эталона.
             panel_chrome: PanelChrome::default(),
             // Доли авто-режима выведены из замеров эталона на четырёх размерах окна.
             auto_layout: AutoLayoutShares::default(),
-            timeline_toolbar_height: 36.0,
+            timeline_toolbar_height: 40.0,
             // Полоса прокрутки тонкая: она не должна отнимать место у дорожек.
             timeline_scrollbar_height: 12.0,
-            ruler_height: 22.0,
-            track_height: 52.0,
-            narrow_track_height: 32.0,
-            track_header_width: 112.0,
+            ruler_height: 24.0,
+            track_height: 58.0,
+            narrow_track_height: 34.0,
+            track_header_width: 132.0,
             // Минимум совпадает с суммой стартовых панелей и центра, иначе макет развалится.
             min_window_size: Vec2::new(1200.0, 640.0),
             // Левая панель может стать заметно уже стартовой, но не превратиться в полоску.

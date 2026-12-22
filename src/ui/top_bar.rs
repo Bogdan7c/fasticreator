@@ -18,7 +18,7 @@ use std::path::Path;
 // Импортируем системное время: подсказка показывает, когда проект был записан.
 use std::time::SystemTime;
 
-use egui::{Align2, FontId, Id, PointerButton, Response, Sense, Ui};
+use egui::{Align2, Id, PointerButton, Response, Sense, Ui};
 
 use crate::config::AppConfig;
 // Импортируем состояние сохранности: шапка показывает его словами из notices.
@@ -29,14 +29,17 @@ use crate::workspace::{WorkspaceAction, WorkspaceSettings};
 // Импортируем меню файла, меню компоновки и надписи: тексты живут в notices.
 use crate::ui::{file_menu, layout_menu, notices};
 // Импортируем кнопки шапки.
-use crate::widgets::chrome::{export_button, icon_button, logo, outline_button};
-use crate::widgets::control::Selection;
+use crate::theme::fonts;
+use crate::theme::shape::BUTTON_HEIGHT;
+use crate::widgets::button::{ButtonLook, labelled_button};
+use crate::widgets::chrome::{icon_button, logo};
+use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 // Импортируем полосу с закреплённым правым блоком.
 use crate::widgets::overflow::bar_with_pinned_right;
 
 // Размер значковых кнопок окна.
-const BUTTON_SIZE: f32 = 22.0;
+const BUTTON_SIZE: f32 = BUTTON_HEIGHT;
 // Отступ закреплённого блока от правого края окна: он же выводит кнопки из полосы захвата кромки.
 const PINNED_INSET: f32 = 8.0;
 // Расстояние между кнопками внутри групп.
@@ -94,11 +97,12 @@ pub fn show(
     // Полный прямоугольник шапки: от него отсчитываются зоны.
     let full = ui.max_rect();
     // Имя проекта рисуем по центру шапки.
-    ui.painter().text(
+    fonts::paint_strong(
+        ui.painter(),
         full.center(),
         Align2::CENTER_CENTER,
         &state.project_name,
-        FontId::proportional(13.0),
+        13.0,
         config.theme.text_primary,
     );
     // Перемещение окна начинается по всей шапке: закреплённые кнопки отменяют его сами.
@@ -120,7 +124,9 @@ pub fn show(
             // Шаг между элементами прокручиваемой части.
             row.spacing_mut().item_spacing.x = ITEM_SPACING;
             // Логотип приложения.
+            row.add_space(PINNED_INSET);
             logo(row, config);
+            row.add_space(GROUP_GAP);
             // Меню File: New, Open, Save, Save As и автоматическое сохранение.
             let menu = file_menu::show(row, config, file.autosave);
             // Подпись говорит правду о проекте: файла ещё нет, есть правки или он записан.
@@ -174,9 +180,23 @@ pub fn show(
             // Отделяем кнопки окна от остальных кнопок шапки.
             pinned.add_space(GROUP_GAP);
             // Кнопка выгрузки результата.
-            let export = export_button(pinned, config);
+            let export = labelled_button(
+                pinned,
+                Some(IconKind::Export),
+                "Export",
+                ButtonLook::Accent,
+                Availability::enabled(),
+                config,
+            );
             // Кнопка списка сочетаний клавиш.
-            let shortcuts = outline_button(pinned, IconKind::Keyboard, "Shortcuts", config);
+            let shortcuts = labelled_button(
+                pinned,
+                Some(IconKind::Keyboard),
+                "Shortcuts",
+                ButtonLook::Raised,
+                Availability::enabled(),
+                config,
+            );
             // Меню компоновки: видимость панелей, масштаб интерфейса и возврат компоновки.
             // Оно закреплено: если панель скрыта или утянута, вернуть компоновку должно быть можно.
             let layout = layout_menu::show(pinned, config, workspace);

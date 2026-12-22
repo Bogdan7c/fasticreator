@@ -8,6 +8,7 @@ use crate::library::{CreativeEntry, catalog};
 use crate::model::creative::{EffectKind, TransitionKind};
 use crate::model::effects::EffectSettings;
 use crate::state::UiState;
+use crate::theme::shape::CARD_RADIUS;
 use crate::widgets::chrome::report_button_accessibility;
 use crate::widgets::control::{Availability, allocate_control};
 use egui::{Align2, FontId, LayerId, Order, Rect, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2};
@@ -34,6 +35,8 @@ pub(super) fn show(
     let search = state.library.query.search.trim().to_lowercase();
     ScrollArea::vertical()
         .id_salt("creative_catalog")
+        // Иначе в низком окне список распирает панель, и она заезжает на таймлайн.
+        .min_scrolled_height(0.0)
         .auto_shrink([false, false])
         .show(ui, |list| {
             let width = tile_width(list.available_width());
@@ -97,8 +100,8 @@ fn tile(ui: &mut Ui, entry: CreativeEntry, width: f32, config: &AppConfig) -> bo
     if response.hovered() || response.has_focus() {
         painter.rect_stroke(
             art,
-            4.0,
-            Stroke::new(1.5, config.theme.accent),
+            CARD_RADIUS,
+            Stroke::new(1.5, config.theme.focus_ring),
             StrokeKind::Inside,
         );
     }

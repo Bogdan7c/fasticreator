@@ -16,7 +16,10 @@ use egui::Color32;
 // Импортируем якорь текста названия.
 use egui::Align2;
 // Импортируем шрифт названия.
+use crate::theme::fonts;
+use crate::theme::shape::CARD_RADIUS;
 use egui::FontId;
+use egui::text::{LayoutJob, TextWrapping};
 // Импортируем конфиг для бирюзовой рамки.
 use crate::config::{AppConfig, AppTheme};
 // Импортируем тип клипа, тип дорожки и состояние признаков контрола.
@@ -27,7 +30,10 @@ use crate::widgets::chrome::draw_focus_ring_in;
 use crate::widgets::control::{Availability, ControlState, Selection, selection_stroke};
 
 /// Высота строки с названием и длительностью.
-const CLIP_TITLE_HEIGHT: f32 = 17.0;
+const CLIP_TITLE_HEIGHT: f32 = 18.0;
+const TITLE_INSET: f32 = 8.0;
+/// Уже этого длительность не помещается рядом с именем.
+const DURATION_MIN_WIDTH: f32 = 96.0;
 /// Отступ начинки от нижней кромки клипа.
 const CLIP_BODY_MARGIN: f32 = 2.0;
 
@@ -68,26 +74,6 @@ fn paint_fades(painter: &Painter, body: Rect, clip: &Clip, theme: &AppTheme) {
     }
 }
 
-// Обрезаем длинное имя под ширину с троеточием из точек.
-fn shorten_name(
-    // Полное имя клипа.
-    name: &str,
-    // Сколько символов влезает в плашку.
-    maximum: usize,
-) -> String {
-    // Считаем символы имени без учёта байтов.
-    let len = name.chars().count();
-    // Если имя влезает, возвращаем как есть.
-    if len <= maximum {
-        // Копируем имя без изменений.
-        return name.to_string();
-    }
-    // Режем имя по символам и добавляем три точки.
-    let trimmed: String = name.chars().take(maximum).collect();
-    // Склеиваем обрезок с точками.
-    format!("{}...", trimmed)
-}
-
 // Пакет параметров плашки клипа вместо восьми отдельных аргументов.
 #[derive(Debug, Clone, Copy)]
 // Объявляем публичную структуру параметров.
@@ -123,7 +109,7 @@ pub fn clip_chip(
     paint_body: impl FnOnce(&Painter, Rect),
 ) {
     // Заливаем плашку цветом типа дорожки.
-    painter.rect_filled(rect, 6.0, params.fill);
+    painter.rect_filled(rect, CARD_RADIUS, params.fill);
     // Начинка занимает всё под строкой названия и не заходит на скруглённую рамку.
     let body = Rect::from_min_max(
         Pos2::new(rect.left(), rect.top() + CLIP_TITLE_HEIGHT),
@@ -131,55 +117,59 @@ pub fn clip_chip(
     );
     paint_body(painter, body);
     paint_fades(painter, body, params.clip, &params.config.theme);
-    // Считаем, сколько символов имени влезает в ширину плашки.
-    let maximum = ((rect.width() - 70.0) / 6.0).floor().max(3.0) as usize;
-    // Рисуем имя клипа слева вверху шапки. У клипа в несколько точек оно не выходит за плашку,
-    // иначе висело бы над соседом или над пустым местом.
-    let inside = painter.with_clip_rect(painter.clip_rect().intersect(rect));
-    inside.text(
-        // Позиция имени с отступом от краёв.
-        Pos2::new(rect.left() + 6.0, rect.top() + 3.0),
-        // Якорим текст по левому верху.
-        Align2::LEFT_TOP,
-        // Обрезаем длинное имя под ширину.
-        shorten_name(params.clip.title(), maximum),
-        // Шрифт 11 пунктов.
-        FontId::proportional(11.0),
-        // Светлый текст названия.
-        params.config.theme.clip_label,
-    );
-    // Длительность подписываем, только если для неё есть место: иначе подпись налезла бы на имя.
-    if rect.width() >= 96.0 {
-        // Рисуем длительность клипа справа вверху шапки.
-        painter.text(
-            // Позиция длительности справа с отступом.
-            Pos2::new(rect.right() - 6.0, rect.top() + 3.0),
-            // Якорим текст по правому верху.
-            Align2::RIGHT_TOP,
-            // Форматируем длительность короткой строкой.
-            retime_note(params.clip) + &format_timecode_short(params.clip.duration()),
-            // Шрифт 10 пунктов.
-            FontId::proportional(10.0),
-            // Приглушённый текст длительности.
-            params.config.theme.clip_meta,
-        );
-    }
-    // Рамка выделения: бирюзовая у выбранного клипа, прозрачная у остальных.
+    paint_title(painter, rect, params);
     if !params.clip.enabled() || params.track == TrackPresence::Silenced {
-        painter.rect_filled(rect, 6.0, params.config.theme.clip_veil);
+        painter.rect_filled(rect, CARD_RADIUS, params.config.theme.clip_veil);
     }
     painter.rect_stroke(
         // Обводим прямоугольник клипа по краю.
-        rect.shrink(1.0),
+        rect,
         // Скругление рамки 6 пикселей.
-        6.0,
+        CARD_RADIUS,
         // Рамка 2 пикселя цветом выбора.
         selection_stroke(&params.config.theme, state, 2.0),
         // Линия строго по краю.
         egui::StrokeKind::Inside,
     );
     // Кольцо клавиатурного фокуса обводит плашку целиком.
-    draw_focus_ring_in(painter.clone(), rect.shrink(1.0), 6.0, state, params.config);
+    draw_focus_ring_in(painter.clone(), rect, CARD_RADIUS, state, params.config);
+}
+
+/// Имя и длительность в видимой части клипа: у длинного клипа, начало которого уехало
+/// за край, имя остаётся на экране.
+fn paint_title(painter: &Painter, rect: Rect, params: ClipChipParams<'_>) {
+    let theme = &params.config.theme;
+    let shown = rect.intersect(painter.clip_rect());
+    if !shown.is_positive() {
+        return;
+    }
+    let painter = painter.with_clip_rect(shown);
+    let middle = rect.top() + CLIP_TITLE_HEIGHT / 2.0;
+    let mut right = shown.right() - TITLE_INSET;
+    if shown.width() >= DURATION_MIN_WIDTH {
+        let length = retime_note(params.clip) + &format_timecode_short(params.clip.duration());
+        let place = painter.text(
+            Pos2::new(right, middle),
+            Align2::RIGHT_CENTER,
+            length,
+            fonts::digits(9.5),
+            theme.clip_meta,
+        );
+        right = place.left() - TITLE_INSET;
+    }
+    let left = shown.left() + TITLE_INSET;
+    let mut name = LayoutJob::simple_singleline(
+        params.clip.title().to_owned(),
+        FontId::proportional(11.0),
+        theme.clip_label,
+    );
+    name.wrap = TextWrapping::truncate_at_width((right - left).max(0.0));
+    let name = painter.layout_job(name);
+    painter.galley(
+        Pos2::new(left, middle - name.size().y / 2.0),
+        name,
+        theme.clip_label,
+    );
 }
 
 // Описываем плашку для программы чтения с экрана: имя клипа и его выбранность.

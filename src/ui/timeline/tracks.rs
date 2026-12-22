@@ -11,12 +11,11 @@
 
 // Импортируем прямоугольник, границы, прокрутку и контекст панели.
 use egui::style::ScrollAnimation;
-use egui::{Align, Id, Layout, Pos2, Rangef, Rect, ScrollArea, Sense, Ui, Vec2};
+use egui::{Id, Pos2, Rangef, Rect, ScrollArea, Sense, Ui, Vec2};
 
 use crate::config::{AppConfig, AppTheme};
-use crate::editor::EditorAction;
-use crate::model::ids::{ClipId, TrackId};
-use crate::model::project::{LinkPolicy, Project, Track, TrackKind, TrackState};
+use crate::model::ids::ClipId;
+use crate::model::project::{LinkPolicy, Project, Track};
 use crate::model::time::Time;
 use crate::state::UiState;
 use crate::state::drag::DragKind;
@@ -27,11 +26,8 @@ use crate::ui::timeline::clip_body::ClipVisuals;
 use crate::ui::timeline::clips::{self, ClipsContext};
 use crate::ui::timeline::gesture::{self, EditModes};
 use crate::ui::timeline::rows::{self, TrackRows};
-use crate::ui::timeline::toolbar::report_control_accessibility;
-use crate::ui::timeline::transitions;
 use crate::ui::timeline::{drop_creative, drop_media};
-use crate::widgets::control::{Availability, ControlState, Selection};
-use crate::widgets::timeline_icons::{TimelineIconKind, draw_timeline_icon};
+use crate::ui::timeline::{track_header, transitions};
 
 // Ключ вертикальной прокрутки дорожек: он помнит положение прокрутки между кадрами.
 const TRACKS_SCROLL_ID: &str = "timeline_tracks";
@@ -39,12 +35,8 @@ const TRACKS_SCROLL_ID: &str = "timeline_tracks";
 const TRACKS_BACKGROUND_ID: &str = "timeline_tracks_background";
 // Ключ строки дорожки: он вместе с идентификатором дорожки даёт устойчивый контекст строки.
 const TRACK_ROW_ID_SALT: &str = "timeline_track_row";
-// Высота мини-кнопок заголовка дорожки.
-const HEADER_BUTTON_SIZE_PX: f32 = 22.0;
-// Размер значка внутри мини-кнопки заголовка.
-const HEADER_ICON_SIZE_PX: f32 = 12.0;
-// Скругление мини-кнопки заголовка.
-const HEADER_BUTTON_CORNER_PX: f32 = 3.0;
+/// Просвет между полосами соседних дорожек, с каждой стороны.
+const LANE_GAP_PX: f32 = 1.0;
 
 // Что панель узнала о вводе при обходе дорожек: нужно для рамки выделения.
 #[derive(Debug, Default)]
@@ -315,7 +307,12 @@ fn show_track(
             .id(Id::new((TRACK_ROW_ID_SALT, track.id()))),
     );
     // Заголовок рисуется в колонке заголовков.
-    show_header(&mut row_ui, ctx.config, ctx.frame, track, row, actions);
+    let lane = ctx.frame.clips_at(row).shrink2(Vec2::new(0.0, LANE_GAP_PX));
+    row_ui
+        .painter()
+        .rect_filled(lane, 0.0, ctx.config.theme.lane_bg);
+    let header = ctx.frame.header().intersect(row);
+    track_header::show(&mut row_ui, ctx.config, track, header, actions);
     // Клипы дорожки рисуются в области времени по абсолютным координатам.
     clips::show_clips(
         &mut row_ui,
@@ -327,88 +324,6 @@ fn show_track(
         &mut input.marquee_hits,
     );
     transitions::show(&mut row_ui, ctx, state, track, row, actions);
-}
-
-// Рисуем заголовок дорожки: ряд мини-кнопок и подпись под ним.
-fn show_header(
-    ui: &mut Ui,
-    config: &AppConfig,
-    frame: TimelineFrame,
-    track: &Track,
-    row: Rect,
-    actions: &mut Vec<TimelineAction>,
-) {
-    // Заголовок рисуется в колонке заголовков: она прокручивается вместе с дорожками.
-    let header = frame.header().intersect(row);
-    // Пустая колонка (схлопнутая панель) ничего не рисует.
-    if header.width() <= 0.0 || header.height() <= 0.0 {
-        return;
-    }
-    // Заголовок идёт сверху вниз: сначала ряд кнопок, под ним подпись дорожки.
-    let mut title = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(header)
-            .layout(Layout::top_down(Align::Min)),
-    );
-    // Кнопки ряда стоят вплотную друг к другу, как на макете.
-    title.spacing_mut().item_spacing.y = 0.0;
-    // Ряд мини-кнопок: значок типа, замок, глаз, громкость и дополнительные действия.
-    title.horizontal(|row| {
-        // Иконка типа дорожки показывает, что за материал на ней лежит.
-        let kind_icon = match track.kind() {
-            TrackKind::Video => TimelineIconKind::Film,
-            TrackKind::Text => TimelineIconKind::TextTrack,
-            TrackKind::Audio => TimelineIconKind::Volume,
-        };
-        kind_mark(row, kind_icon, track.name(), config);
-        // Замок: правки клипов дорожки проверяет владелец документа.
-        if header_button(
-            row,
-            TimelineIconKind::Lock,
-            Selection::of(track.locked()),
-            "Lock / unlock track",
-            config,
-        ) {
-            // Замок просит обратное текущему состояние дорожки.
-            request_track_state(actions, track.id(), TrackState::Lock(!track.locked()));
-        }
-        // Глаз: показывать или скрыть дорожку.
-        // У звука глаза нет: его выключает динамик.
-        if track.kind() != TrackKind::Audio
-            && header_button(
-                row,
-                TimelineIconKind::Eye,
-                Selection::of(track.visible()),
-                "Show / hide track",
-                config,
-            )
-        {
-            // Глаз просит обратное текущей видимости.
-            request_track_state(
-                actions,
-                track.id(),
-                TrackState::Visibility(!track.visible()),
-            );
-        }
-        // Громкость есть только у звуковых дорожек.
-        if track.kind() == TrackKind::Audio
-            && header_button(
-                row,
-                TimelineIconKind::Volume,
-                Selection::of(!track.muted()),
-                "Mute / unmute track",
-                config,
-            )
-        {
-            // Динамик просит обратное текущему приглушению.
-            request_track_state(actions, track.id(), TrackState::Muted(!track.muted()));
-        }
-    });
-    // На узкой строке титров под кнопками места нет.
-    if row.height() >= HEADER_BUTTON_SIZE_PX * 2.0 {
-        let name = egui::RichText::new(track.name()).color(config.theme.text_secondary);
-        title.add(egui::Label::new(name).truncate());
-    }
 }
 
 // Рисуем линию плейхеда и его ручку.
@@ -437,80 +352,17 @@ pub fn draw_playhead(
         egui::Stroke::new(1.5, theme.accent),
     );
     // Ручка плейхеда — треугольник у линейки: за неё плейхед тянут по линейке.
+    // Рукоятка — плашка с остриём: точка острия и есть текущий кадр.
+    let (half, shoulder, tip) = (5.5, 9.0, 14.0);
     painter.add(egui::Shape::convex_polygon(
         vec![
-            Pos2::new(x - 6.0, span.min),
-            Pos2::new(x + 6.0, span.min),
-            Pos2::new(x, span.min + 10.0),
+            Pos2::new(x - half, span.min),
+            Pos2::new(x + half, span.min),
+            Pos2::new(x + half, span.min + shoulder),
+            Pos2::new(x, span.min + tip),
+            Pos2::new(x - half, span.min + shoulder),
         ],
         theme.accent,
         egui::Stroke::NONE,
     ));
-}
-
-/// Знак вида дорожки: не кнопка, поэтому и не отзывается на щелчок.
-fn kind_mark(ui: &mut Ui, kind: TimelineIconKind, track_name: &str, config: &AppConfig) {
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::splat(HEADER_BUTTON_SIZE_PX), Sense::hover());
-    let square = Rect::from_center_size(rect.center(), Vec2::splat(HEADER_ICON_SIZE_PX));
-    draw_timeline_icon(ui.painter(), square, kind, config.theme.text_secondary);
-    response.on_hover_text(track_name);
-}
-
-// Рисуем мини-кнопку заголовка дорожки с иконкой 12 пикселей.
-fn header_button(
-    // Контекст заголовка дорожки.
-    ui: &mut Ui,
-    // Какой значок рисовать внутри.
-    kind: TimelineIconKind,
-    // Отметка кнопки по состоянию модели: включена ли дорожка или режим.
-    selection: Selection,
-    // Всплывающая подсказка.
-    tooltip: &str,
-    // Конфиг с цветами иконок.
-    config: &AppConfig,
-) -> bool {
-    // Резервируем квадрат 22 на 22 с чувствительностью к клику.
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::splat(HEADER_BUTTON_SIZE_PX), Sense::click());
-    // Берём живописца кнопки.
-    let painter = ui.painter_at(rect);
-    // Цвет значка несёт состояние: активное бирюзовое, спокойное приглушённое.
-    let state = ControlState::of(&response, selection, Availability::enabled());
-    let color = crate::widgets::control::ControlStyle::tool(&config.theme).text(state);
-    // Кольцо клавиатурного фокуса: видно, какая кнопка заголовка получит Enter.
-    painter.rect_stroke(
-        rect,
-        HEADER_BUTTON_CORNER_PX,
-        crate::widgets::control::focus_stroke(&config.theme, state, 1.5),
-        egui::StrokeKind::Inside,
-    );
-    // Готовим квадрат под значок по центру кнопки.
-    let square = Rect::from_center_size(rect.center(), Vec2::splat(HEADER_ICON_SIZE_PX));
-    // Рисуем значок выбранным цветом.
-    draw_timeline_icon(&painter, square, kind, color);
-    // Запоминаем клик до добавления всплывающей подсказки.
-    let pressed = response.clicked();
-    // Подпись кнопки узнаёт и программа чтения с экрана: значок ей ничего не говорит.
-    report_control_accessibility(&response, Availability::enabled(), tooltip);
-    // Вешаем подсказку на реально работающую кнопку.
-    response.on_hover_text(tooltip);
-    // Возвращаем действие вызывающему коду.
-    pressed
-}
-
-// Просим изменить состояние дорожки одной командой.
-fn request_track_state(
-    actions: &mut Vec<TimelineAction>,
-    track_id: TrackId,
-    track_state: TrackState,
-) {
-    // Отправляем команду состояния дорожки по устойчивому идентификатору.
-    actions.push(
-        EditorAction::Command(crate::editor::EditorCommand::SetTrackState {
-            track: track_id,
-            state: track_state,
-        })
-        .into(),
-    );
 }

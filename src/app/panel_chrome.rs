@@ -7,7 +7,7 @@
 //! внутри зазора, а не на поверхности панели.
 
 // Импортируем прямоугольник, отступ, цвет и интерфейс egui.
-use egui::{Color32, Margin, Rect, Ui};
+use egui::{Color32, Margin, Rect, Stroke, StrokeKind, Ui};
 
 // Импортируем токены оправы: числа эталона живут в конфиге, а не здесь.
 use crate::config::PanelChrome;
@@ -91,10 +91,18 @@ pub fn paint_surface_corners(
     ui: &Ui,
     chrome: &PanelChrome,
     background: Color32,
+    edge: Color32,
     surfaces: impl IntoIterator<Item = Rect>,
 ) {
     for surface in surfaces {
         paint_corner_masks(ui.painter(), surface, chrome.corner_radius, background);
+        // Тонкая линия поверх среза: без неё угол выглядит вырезанным, а не скруглённым.
+        ui.painter().rect_stroke(
+            surface,
+            chrome.corner_radius,
+            Stroke::new(1.0, edge),
+            StrokeKind::Inside,
+        );
     }
 }
 

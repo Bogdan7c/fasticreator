@@ -40,6 +40,10 @@ pub(super) const DARK: AppTheme = AppTheme {
     accent_pressed: rgb(0xE0632B),
     accent_soft: rgb(0x4A2A1B),
     on_accent: rgb(0x1A0B04),
+    contrast: rgb(0xEDEDF0),
+    contrast_hover: rgb(0xFFFFFF),
+    contrast_pressed: rgb(0xC9C9CF),
+    on_contrast: rgb(0x161618),
 
     surface_raised: rgb(0x242427),
     surface_hover: rgb(0x2E2E32),
@@ -107,6 +111,10 @@ pub(super) const LIGHT: AppTheme = AppTheme {
     accent_pressed: rgb(0xA83907),
     accent_soft: rgb(0xFBD9C8),
     on_accent: rgb(0xFFFFFF),
+    contrast: rgb(0x1E1E22),
+    contrast_hover: rgb(0x35353B),
+    contrast_pressed: rgb(0x47474E),
+    on_contrast: rgb(0xFFFFFF),
 
     surface_raised: rgb(0xECECEF),
     surface_hover: rgb(0xE0E0E4),

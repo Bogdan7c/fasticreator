@@ -4,7 +4,9 @@
 //! Сами значения лежат только в [`palettes`]: там две палитры рядом, строка к строке.
 
 pub mod egui_style;
+pub mod fonts;
 mod palettes;
+pub mod shape;
 
 use egui::Color32;
 use serde::{Deserialize, Serialize};
@@ -113,6 +115,11 @@ pub struct AppTheme {
     /// Слабая заливка акцентом: выделенный текст, цель броска.
     pub accent_soft: Color32,
     pub on_accent: Color32,
+    /// Самая заметная из серых заливок: Import, Play, главный ответ в вопросе.
+    pub contrast: Color32,
+    pub contrast_hover: Color32,
+    pub contrast_pressed: Color32,
+    pub on_contrast: Color32,
 
     // Контролы.
     pub surface_raised: Color32,
@@ -207,6 +214,7 @@ mod tests {
                 ("текст в поле", t.text_primary, t.field_bg),
                 ("на акценте", t.on_accent, t.accent),
                 ("на акценте под курсором", t.on_accent, t.accent_hover),
+                ("на контрастной кнопке", t.on_contrast, t.contrast_pressed),
                 ("имя видео", t.clip_label, t.clip_video),
                 ("имя звука", t.clip_label, t.clip_audio),
                 ("имя титра", t.clip_label, t.clip_text),

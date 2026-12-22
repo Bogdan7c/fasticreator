@@ -7,11 +7,12 @@
 //! недоступный контрол молчит для мыши и клавиатуры без отдельных проверок в каждой панели.
 
 use egui::{
-    Align2, Color32, FontId, Frame, Margin, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
-    Vec2, WidgetInfo, WidgetType,
+    Color32, Frame, Margin, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
+    WidgetType,
 };
 
 use crate::config::AppConfig;
+use crate::theme::shape::{BUTTON_HEIGHT, CONTROL_RADIUS, SMALL_RADIUS};
 use crate::widgets::control::{
     Availability, ControlState, ControlStyle, Selection, accessible_label, allocate_control,
     allocate_control_with_id, focus_stroke,
@@ -133,7 +134,11 @@ pub fn icon_button_with(
     let painter = ui.painter_at(rect);
     // Значковая кнопка заливается только в живых состояниях: подсветка, нажатие, включённость.
     let state = ControlState::of(&response, spec.selection, availability);
-    painter.rect_filled(rect, 4.0, ControlStyle::ghost(&config.theme).fill(state));
+    painter.rect_filled(
+        rect,
+        SMALL_RADIUS,
+        ControlStyle::ghost(&config.theme).fill(state),
+    );
     let square = Rect::from_center_size(rect.center(), Vec2::splat(spec.size * 0.58));
     draw_icon(&painter, square, spec.kind, spec.color);
     // Кольцо фокуса говорит, куда уйдёт ввод с клавиатуры.
@@ -143,126 +148,6 @@ pub fn icon_button_with(
     match availability.reason() {
         Some(reason) => response.on_disabled_hover_text(reason),
         None => response.on_hover_text(spec.tooltip),
-    }
-}
-
-// Размер акцентной кнопки выгрузки: его же используют панели для расчёта ширины ряда.
-pub fn export_button_size() -> Vec2 {
-    // Размер постоянен: подпись короткая и всегда одна и та же.
-    Vec2::new(78.0, 26.0)
-}
-
-// Размер кнопки с подписью: его же используют панели для расчёта ширины ряда.
-pub fn outline_button_size(label: &str) -> Vec2 {
-    // Ширина складывается из значка, отступов и ширины подписи.
-    let width = 24.0 + label.len() as f32 * 6.6;
-    // Слишком узкая кнопка не читается: держим нижнюю границу.
-    Vec2::new(width.max(72.0), 26.0)
-}
-
-pub fn export_button(ui: &mut Ui, config: &AppConfig) -> Response {
-    let size = export_button_size();
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let painter = ui.painter_at(rect);
-    // Акцентная кнопка светлеет под курсором и темнеет при нажатии, текст остаётся контрастным.
-    let style = ControlStyle::accent(&config.theme);
-    let state = ControlState::of(&response, Selection::Normal, Availability::enabled());
-    painter.rect_filled(rect, 6.0, style.fill(state));
-    let icon = Rect::from_center_size(
-        Pos2::new(rect.left() + 14.0, rect.center().y),
-        Vec2::splat(14.0),
-    );
-    draw_icon(&painter, icon, IconKind::Export, style.text(state));
-    painter.text(
-        Pos2::new(rect.left() + 24.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        "Export",
-        FontId::proportional(12.5),
-        style.text(state),
-    );
-    // Кольцо фокуса рисуется поверх заливки акцента.
-    draw_focus_ring(ui, rect, 6.0, state, config);
-    // Подпись кнопки служит и доступным именем.
-    report_button_accessibility(&response, Availability::enabled(), "Export");
-    response.on_hover_text("Export")
-}
-
-pub fn outline_button(ui: &mut Ui, kind: IconKind, label: &str, config: &AppConfig) -> Response {
-    let size = outline_button_size(label);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let painter = ui.painter_at(rect);
-    // Вторичная кнопка: своя заливка, своя подсветка, светлеющий текст не нужен.
-    let style = ControlStyle::raised(&config.theme);
-    let state = ControlState::of(&response, Selection::Normal, Availability::enabled());
-    painter.rect_filled(rect, 6.0, style.fill(state));
-    painter.rect_stroke(
-        rect,
-        6.0,
-        Stroke::new(BORDER_WIDTH, config.theme.border_control),
-        StrokeKind::Inside,
-    );
-    let icon = Rect::from_center_size(
-        Pos2::new(rect.left() + 14.0, rect.center().y),
-        Vec2::splat(13.0),
-    );
-    draw_icon(&painter, icon, kind, style.text(state));
-    painter.text(
-        Pos2::new(rect.left() + 27.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        label,
-        FontId::proportional(12.0),
-        style.text(state),
-    );
-    // Кольцо фокуса поверх рамки кнопки.
-    draw_focus_ring(ui, rect, 6.0, state, config);
-    // Подпись кнопки служит и доступным именем.
-    report_button_accessibility(&response, Availability::enabled(), label);
-    response.on_hover_text(label)
-}
-
-/// Акцентная кнопка с доступностью: недоступная объясняет причину и не принимает ввод.
-///
-/// Размер, начертание и значки те же, что у обычной акцентной кнопки: различается только
-/// механика ввода. Место под контрол занимает [`allocate_control`], поэтому выключенная
-/// кнопка молчит и для мыши, и для клавиатуры, а причина уходит в подсказку и доступное имя.
-pub fn cyan_button_with(
-    ui: &mut Ui,
-    kind: IconKind,
-    label: &str,
-    availability: Availability,
-    config: &AppConfig,
-) -> Response {
-    let width = 28.0 + label.len() as f32 * 6.4;
-    let size = Vec2::new(width.max(68.0), 24.0);
-    let response = allocate_control(ui, size, Sense::click(), availability);
-    let rect = response.rect;
-    let painter = ui.painter_at(rect);
-    // Второе акцентное семейство: клавиша воспроизведения и ввоз файлов.
-    let style = ControlStyle::accent(&config.theme);
-    let state = ControlState::of(&response, Selection::Normal, availability);
-    painter.rect_filled(rect, 5.0, style.fill(state));
-    let icon = Rect::from_center_size(
-        Pos2::new(rect.left() + 12.0, rect.center().y),
-        Vec2::splat(12.0),
-    );
-    draw_icon(&painter, icon, kind, style.text(state));
-    painter.text(
-        Pos2::new(rect.left() + 21.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        label,
-        FontId::proportional(12.0),
-        style.text(state),
-    );
-    // Кольцо фокуса рисуется поверх заливки акцента.
-    draw_focus_ring(ui, rect, 5.0, state, config);
-    // Подпись кнопки служит доступным именем, а причина — его дополнением.
-    report_button_accessibility(&response, availability, label);
-    // Причина недоступности видна в подсказке: выключенная кнопка не молчит о причине.
-    match availability.reason() {
-        // Выключенная кнопка объясняет, чего не хватает.
-        Some(reason) => response.on_disabled_hover_text(reason),
-        // Доступной кнопке объяснять нечего.
-        None => response.on_hover_text(label),
     }
 }
 
@@ -454,14 +339,14 @@ pub fn search_field(
 ) {
     ui.horizontal(|row| {
         row.spacing_mut().item_spacing.x = 6.0;
-        let height = 26.0;
+        let height = BUTTON_HEIGHT;
         let width = row.available_width();
         let (rect, _) = row.allocate_exact_size(Vec2::new(width, height), Sense::hover());
         let painter = row.painter_at(rect);
-        painter.rect_filled(rect, 6.0, config.theme.field_bg);
+        painter.rect_filled(rect, CONTROL_RADIUS, config.theme.field_bg);
         painter.rect_stroke(
             rect,
-            6.0,
+            CONTROL_RADIUS,
             Stroke::new(BORDER_WIDTH, config.theme.field_border),
             StrokeKind::Inside,
         );
@@ -524,7 +409,7 @@ pub fn search_field(
 pub fn logo(ui: &mut Ui, config: &AppConfig) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 5.0, config.theme.accent);
+    painter.rect_filled(rect, 5.0, config.theme.contrast);
     let triangle = vec![
         Pos2::new(rect.left() + 7.0, rect.top() + 5.5),
         Pos2::new(rect.right() - 5.5, rect.center().y),
@@ -532,7 +417,7 @@ pub fn logo(ui: &mut Ui, config: &AppConfig) {
     ];
     painter.add(egui::Shape::convex_polygon(
         triangle,
-        config.theme.on_accent,
+        config.theme.on_contrast,
         Stroke::NONE,
     ));
 }

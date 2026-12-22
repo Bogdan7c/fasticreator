@@ -5,6 +5,7 @@
 use crate::config::AppConfig;
 use crate::library::CreativeEntry;
 use crate::model::effects::{BuiltInEffect, BuiltInTransition};
+use crate::theme::shape::CARD_RADIUS;
 use crate::theme::{SampleArt, SceneColors};
 use egui::{
     Align2, Color32, FontId, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2, lerp, pos2, vec2,
@@ -43,7 +44,7 @@ pub(super) fn paint(painter: &Painter, rect: Rect, entry: CreativeEntry, config:
 }
 
 fn text(painter: &Painter, rect: Rect, at: Pos2, label: &str, size: f32, config: &AppConfig) {
-    painter.rect_filled(rect, 4.0, config.theme.field_bg);
+    painter.rect_filled(rect, CARD_RADIUS, config.theme.field_bg);
     painter.text(
         at,
         Align2::CENTER_CENTER,
@@ -54,7 +55,7 @@ fn text(painter: &Painter, rect: Rect, at: Pos2, label: &str, size: f32, config:
 }
 
 fn scene(painter: &Painter, rect: Rect, colors: SceneColors) {
-    painter.rect_filled(rect, 4.0, colors.sky);
+    painter.rect_filled(rect, CARD_RADIUS, colors.sky);
     let sun = rect.lerp_inside(vec2(0.72, 0.32));
     painter.circle_filled(sun, rect.height() * 0.15, colors.sun);
     painter.add(Shape::convex_polygon(
@@ -118,7 +119,7 @@ fn paint_effect(painter: &Painter, rect: Rect, effect: BuiltInEffect, config: &A
             divider(painter, rect, art);
         }
         BuiltInEffect::ChromaKey => {
-            painter.rect_filled(rect, 4.0, art.green_screen);
+            painter.rect_filled(rect, CARD_RADIUS, art.green_screen);
             let body = rect.lerp_inside(vec2(0.5, 1.05));
             painter.circle_filled(body, rect.height() * 0.42, art.dusk.hill);
             let head = rect.lerp_inside(vec2(0.5, 0.42));
@@ -189,19 +190,22 @@ fn divider(painter: &Painter, rect: Rect, art: &SampleArt) {
 /// Кривая звукового эффекта: `height` отвечает долей высоты сверху вниз.
 fn curve(painter: &Painter, rect: Rect, config: &AppConfig, height: impl Fn(f32) -> f32) {
     const POINTS: usize = 60;
-    painter.rect_filled(rect, 4.0, config.theme.field_bg);
+    painter.rect_filled(rect, CARD_RADIUS, config.theme.field_bg);
     let points = (0..=POINTS)
         .map(|index| {
             let x = index as f32 / POINTS as f32;
             rect.lerp_inside(vec2(x, height(x)))
         })
         .collect();
-    painter.add(Shape::line(points, Stroke::new(1.5, config.theme.accent)));
+    painter.add(Shape::line(
+        points,
+        Stroke::new(1.5, config.theme.text_primary),
+    ));
 }
 
 /// Размытая сцена: солнце и холм расплываются слоями.
 fn blurred(painter: &Painter, rect: Rect, colors: SceneColors) {
-    painter.rect_filled(rect, 4.0, colors.sky);
+    painter.rect_filled(rect, CARD_RADIUS, colors.sky);
     for layer in 0..6u8 {
         let spread = lerp(1.9..=0.5, f32::from(layer) / 5.0);
         let sun = rect.lerp_inside(vec2(0.72, 0.32));

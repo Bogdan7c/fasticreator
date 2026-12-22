@@ -11,6 +11,7 @@ use egui::{
 
 // Импортируем конфиг темы: цвета и размеры берутся оттуда.
 use crate::config::AppConfig;
+use crate::theme::shape::{POPUP_RADIUS, SMALL_RADIUS};
 // Импортируем переключатель в стиле проекта: он же стоит в строке автоматического сохранения.
 use crate::widgets::chrome::{SWITCH_SIZE, paint_switch};
 // Импортируем признак включённого переключателя.
@@ -19,11 +20,10 @@ use crate::widgets::control::{Availability, ControlState, Selection};
 // Ширина меню: подписи пунктов должны читаться целиком.
 pub const MENU_WIDTH: f32 = 212.0;
 // Высота строки меню.
-pub const ROW_HEIGHT: f32 = 24.0;
+pub const ROW_HEIGHT: f32 = 26.0;
 // Отступ текста внутри строки.
 const ROW_TEXT_INSET: f32 = 8.0;
 // Скругление рамки меню и подсветки строки.
-const MENU_CORNER_RADIUS: u8 = 6;
 // Высота разделителя между группами пунктов.
 const SEPARATOR_HEIGHT: f32 = 7.0;
 // Полуразмер отметки выбранного пункта.
@@ -36,13 +36,19 @@ pub fn menu_frame(config: &AppConfig) -> Frame {
     // Фон меню, рамка и небольшой внутренний отступ.
     Frame::new()
         // Фон всплывающей панели светлее фона панелей.
-        .fill(config.theme.surface_raised)
+        .fill(config.theme.menu_bg)
         // Рамка отделяет меню от содержимого под ним.
         .stroke(Stroke::new(1.0, config.theme.border_control))
         // Скругление рамки меню.
-        .corner_radius(CornerRadius::same(MENU_CORNER_RADIUS))
+        .corner_radius(CornerRadius::same(POPUP_RADIUS as u8))
         // Внутренний отступ меню.
-        .inner_margin(Margin::same(4))
+        .inner_margin(Margin::same(5))
+        .shadow(egui::Shadow {
+            offset: [0, 6],
+            blur: 18,
+            spread: 0,
+            color: config.theme.popup_shadow,
+        })
 }
 
 // Рисуем пункт меню и сообщаем о нажатии.
@@ -69,7 +75,7 @@ pub fn menu_row(
             config.theme.surface_hover
         };
         // Заливаем строку со скруглением.
-        ui.painter().rect_filled(rect, 4.0, fill);
+        ui.painter().rect_filled(rect, SMALL_RADIUS, fill);
     }
     // Подпись пункта с отступом от левого края.
     ui.painter().text(
@@ -126,7 +132,7 @@ pub fn menu_marked_row(
             response.rect.center().y,
         );
         // Галочка рисуется двумя отрезками: короткий вниз и длинный вверх.
-        let stroke = Stroke::new(CHECK_STROKE, config.theme.accent);
+        let stroke = Stroke::new(CHECK_STROKE, config.theme.text_primary);
         // Живописец строки: отметка не выходит за её пределы.
         let painter = ui.painter();
         // Короткий отрезок галочки.
@@ -175,7 +181,7 @@ pub fn menu_header(
         // Подпись группы.
         label,
         // Размер текста как у подписей шапки.
-        FontId::proportional(12.5),
+        FontId::proportional(11.0),
         // Приглушённый цвет вторичного текста.
         config.theme.text_secondary,
     );

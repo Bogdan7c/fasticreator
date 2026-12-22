@@ -165,6 +165,21 @@ fn paint_in(
     config: &AppConfig,
     frames: Vec<(Vec<Event>, f64)>,
 ) -> Vec<Shape> {
+    paint_clipped(context, state, project, panel, config, frames)
+        .into_iter()
+        .map(|clipped| clipped.shape)
+        .collect()
+}
+
+/// То же вместе с границами обрезки: видно, что из фигуры попало на экран.
+fn paint_clipped(
+    context: &Context,
+    state: &mut UiState,
+    project: &Project,
+    panel: Vec2,
+    config: &AppConfig,
+    frames: Vec<(Vec<Event>, f64)>,
+) -> Vec<egui::epaint::ClippedShape> {
     // Фигуры последнего кадра: их и проверяет тест.
     let mut shapes = Vec::new();
     for (events, time) in frames {
@@ -210,11 +225,7 @@ fn paint_in(
         // Текстуры в тесте не загружаются: подтверждаем их, как требует egui.
         output.textures_delta.clear();
         // Запоминаем фигуры кадра.
-        shapes = output
-            .shapes
-            .into_iter()
-            .map(|clipped| clipped.shape)
-            .collect();
+        shapes = output.shapes;
     }
     // Отдаём фигуры последнего кадра.
     shapes
@@ -315,7 +326,7 @@ fn collect_ruler_ticks(
         // Риска линейки — вертикальный отрезок цвета риски внутри полосы линейки.
         Shape::LineSegment { points, stroke }
             if (stroke.color == config.theme.text_secondary
-                || stroke.color == config.theme.card_bg)
+                || stroke.color == config.theme.border_control)
                 // Вертикальный отрезок: обе точки стоят на одной вертикали.
                 && (points[0].x - points[1].x).abs() < 0.01
                 // Отрезок лежит в полосе линейки, а не в тулбаре.
@@ -570,7 +581,25 @@ fn scrolling_moves_clips_and_pins_the_ruler() {
         frames.push((Vec::new(), step as f64 * 0.02));
     }
     // Рисуем кадры после прокрутки: состояние готово предыдущей настройкой.
-    let after = paint(&mut state, &project, panel, &config, frames);
+    let on_screen = paint_clipped(
+        &Context::default(),
+        &mut state,
+        &project,
+        panel,
+        &config,
+        frames,
+    );
+    // Плашка сама бывает выше линейки: наружу её не пускает обрезка дорожек.
+    let visible_chips: Vec<Rect> = on_screen
+        .iter()
+        .flat_map(|clipped| {
+            clip_rects(std::slice::from_ref(&clipped.shape), &config)
+                .into_iter()
+                .map(|chip| chip.intersect(clipped.clip_rect))
+        })
+        .filter(Rect::is_positive)
+        .collect();
+    let after: Vec<Shape> = on_screen.into_iter().map(|clipped| clipped.shape).collect();
     let after_chips = clip_rects(&after, &config);
     let after_ticks = ruler_ticks(&after, band, &config);
     // Клипы уехали вверх: вертикальная прокрутка дошла до дорожек.
@@ -587,7 +616,7 @@ fn scrolling_moves_clips_and_pins_the_ruler() {
         "вертикальная прокрутка не сдвинула клипы: {before_top} → {after_top}"
     );
     // Ни одна плашка не залезла в полосу линейки: линейка закреплена и дорожки идут под ней.
-    for chip in &after_chips {
+    for chip in &visible_chips {
         assert!(
             chip.min.y >= band.1 - 0.01,
             "прокрученная дорожка залезла на линейку: {} < {}",
@@ -985,7 +1014,7 @@ fn narrow_tracks_paint_full_height_chips() {
         "кадр нарисовал не все текстовые плашки"
     );
     // Высота узкой дорожки задана конфигом: отступы сверху и снизу вычитаются из неё.
-    let expected = config.layout.narrow_track_height - 2.0 * 4.0;
+    let expected = config.layout.narrow_track_height - 2.0 * 3.0;
     for chip in &text_chips {
         assert!(
             (chip.height() - expected).abs() <= TOLERANCE_PX,

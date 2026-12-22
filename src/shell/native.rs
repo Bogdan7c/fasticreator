@@ -109,6 +109,7 @@ impl WindowRuntime {
         let renderer =
             Renderer::new(window.clone()).context("Не удалось запустить shared GPU renderer")?;
         let context = egui::Context::default();
+        crate::theme::fonts::install(&context);
         // Без этого спящее окно не узнало бы, что рабочий поток приготовил кадр.
         context.set_request_repaint_callback(move |request| {
             if let Some(at) = Instant::now().checked_add(request.delay) {
