@@ -64,6 +64,8 @@ pub struct PlannedClip {
     pub track_index: usize,
     // Начало клипа на таймлайне на момент нажатия.
     pub start: Time,
+    /// Длина клипа на момент снимка: по ней видно, сколько уже подрезали за жест.
+    pub duration: Time,
 }
 
 // Снимаем положения всех клипов документа: вход планов жеста.
@@ -87,6 +89,7 @@ impl Project {
                     track_index,
                     // Начало клипа на таймлайне.
                     start: clip.start(),
+                    duration: clip.duration(),
                 });
             }
         }

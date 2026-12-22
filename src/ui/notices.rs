@@ -241,6 +241,9 @@ pub fn import_failure_notice(file: &str, reason: MediaFailure) -> String {
     format!("{file}: {}", media_failure_text(reason))
 }
 
+/// Все файлы пачки прочитаны и стоят в библиотеке.
+pub const IMPORT_FINISHED: &str = "Import finished.";
+
 // Подпись о принятых в очередь файлах.
 pub fn import_queued_notice(count: usize) -> String {
     // Число принятых файлов показывает, что выбор доехал до очереди.
@@ -717,6 +720,9 @@ pub const EXPORT_CLOSE_QUESTION: &str =
     "If you close the window now, the video file will not be finished.";
 pub const EXPORT_CLOSE_KEEP: &str = "Keep Exporting";
 pub const EXPORT_CLOSE_STOP: &str = "Stop and Close";
+
+/// Над окном держат файлы из файлового менеджера.
+pub const DROP_HINT: &str = "Drop files to import them";
 
 // Системный диалог выбора файла открыт поверх окна.
 pub const FILE_DIALOG_TITLE: &str = "Choose a file";

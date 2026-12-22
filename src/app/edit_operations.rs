@@ -108,17 +108,6 @@ impl EditorApp {
             return;
         }
         let placed = self.state.selection().clips().first().copied();
-        if let Some(clip) = placed {
-            // Картинка и её звук встали вместе: вместе и выделены, как после щелчка по клипу.
-            let linked = self.state.timeline.linked_tracks;
-            let document = self.controller.document();
-            crate::ui::timeline::gesture::select_with_links(
-                &mut self.state,
-                document,
-                clip,
-                linked,
-            );
-        }
         let end = placed.and_then(|clip| self.controller.document().clip(clip).map(Clip::end));
         if let Some(end) = end {
             self.apply_transport_action(TransportAction::Seek(end));

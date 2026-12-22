@@ -115,6 +115,12 @@ pub fn targets_without_markers(
         // Время плейхеда.
         at: playhead,
     }];
+    // Начало монтажа тянет к себе так же, как граница клипа: первый клип не должен
+    // остановиться в паре кадров от нуля.
+    targets.push(SnapTarget {
+        kind: SnapKind::ClipEdge,
+        at: Time::ZERO,
+    });
     // Добавляем границы клипов всех дорожек.
     for track in document.tracks() {
         // Перебираем клипы дорожки в порядке времени.
@@ -541,12 +547,15 @@ mod tests {
             "границы соседнего клипа обязаны притягивать"
         );
         // Границы двигаемого клипа в список не попали.
-        assert!(
-            !collected
-                .iter()
-                .any(|target| target.kind == SnapKind::ClipEdge && target.at == secs(0.0)),
-            "границы двигаемого клипа притягивать не должны"
-        );
+        // Клипы стоят встык, поэтому двигаемый проверяем отдельно: без обоих клипов границ нет,
+        // остаётся только начало монтажа.
+        let without_clips = targets(&project, playhead, &[first, second]);
+        let edges: Vec<Time> = without_clips
+            .iter()
+            .filter(|target| target.kind == SnapKind::ClipEdge)
+            .map(|target| target.at)
+            .collect();
+        assert_eq!(edges, [Time::ZERO]);
     }
 
     // Отдаём начало клипа документа: тесту нужно его время.

@@ -150,6 +150,8 @@ pub fn show(
                         rows,
                         // Документ проекта: только чтение.
                         document: ctx.document,
+                        modes: ctx.modes,
+                        playhead: state.player.playhead(),
                     },
                     &mut actions,
                 );

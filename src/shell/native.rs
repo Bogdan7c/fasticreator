@@ -1,5 +1,6 @@
 //! Bounded ApplicationHandler из pinned app_shell: startup, resize, compose, submit.
 //! egui-winit переводит ввод один раз; app разрешает close лишь после save/drain.
+use super::wayland_drop::{DroppedPath, WaylandDrop};
 use super::{
     WindowSettings,
     frame_policy::{DropAction, DroppedFramePolicy},
@@ -54,6 +55,8 @@ struct WindowRuntime {
     renderer: Renderer,
     window: Arc<Window>,
     repaint_at: Option<Instant>,
+    /// Файлы из файлового менеджера на Wayland; на X11 их приносит сам winit.
+    file_drop: Option<WaylandDrop>,
     /// Решает, ждать событие окна, повторять кадр или считать отказ фатальным.
     drop_policy: DroppedFramePolicy,
 }
@@ -113,7 +116,11 @@ impl WindowRuntime {
             Some(renderer.max_texture_side()),
         );
         window.request_redraw();
+        let wake_context = context.clone();
+        let file_drop =
+            WaylandDrop::listen(&window, Arc::new(move || wake_context.request_repaint()));
         Ok(Self {
+            file_drop,
             window,
             renderer,
             context,
@@ -133,6 +140,34 @@ impl WindowRuntime {
             context: self.renderer.engine_context(),
             textures: self.renderer.textures(),
             wake: Arc::new(move || context.request_repaint()),
+        }
+    }
+
+    /// Передаёт egui файлы, которые держат над окном или уже бросили.
+    fn follow_file_drop(&mut self) {
+        let Some(listener) = &mut self.file_drop else {
+            return;
+        };
+        let news = match listener.poll() {
+            Ok(news) => news,
+            Err(error) => {
+                // Соединение сломано: о самом окне об этом сообщит winit.
+                eprintln!("Перетаскивание файлов прервано: {error:#}");
+                self.file_drop = None;
+                return;
+            }
+        };
+        let input = self.input.egui_input_mut();
+        if input.hovered_files.is_empty() == news.hovering || !news.files.is_empty() {
+            self.window.request_redraw();
+        }
+        input.hovered_files.clear();
+        if news.hovering {
+            // Имена файлов источник называет только после броска.
+            input.hovered_files.push(egui::HoveredFile::default());
+        }
+        for file in news.files {
+            input.dropped_files.push(Arc::new(DroppedPath(file)));
         }
     }
 
@@ -390,6 +425,7 @@ impl ApplicationHandler<RepaintAt> for NativeHost {
         let Some(runtime) = &mut self.runtime else {
             return;
         };
+        runtime.follow_file_drop();
         match runtime.repaint_at {
             Some(deadline) if deadline <= Instant::now() => {
                 runtime.repaint_at = None;

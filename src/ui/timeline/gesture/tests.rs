@@ -76,6 +76,7 @@ fn overlap_on_the_main_track_moves_the_clip_to_a_free_track() {
             track_index: 1,
             // Новое время совпадает с занятым местом.
             start: secs(0.5),
+            duration: Time::ZERO,
         }],
         // Сдвиг времени внутри плана не нужен: он уже учтён в начале.
         Time::ZERO,
@@ -125,6 +126,7 @@ fn overlap_is_allowed_on_overlay_tracks() {
             track_index: 1,
             // Время совпадает с занятым местом.
             start: secs(0.5),
+            duration: Time::ZERO,
         }],
         // Сдвиг времени уже учтён.
         Time::ZERO,

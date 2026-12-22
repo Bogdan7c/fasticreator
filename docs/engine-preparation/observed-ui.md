@@ -21,7 +21,6 @@ root конкретной simulation, а не второй clock или generic 
 - `FramePresentation::present_borrowed` загружает только synthetic RGBA в egui;
   streaming сохраняет payload до возврата оригинальному владельцу. `FrameMetadata`
   отличает identity/actual PTS/shown project time от requested clock position.
-  Если показанный момент отличается, поверхность выводит отдельное `Showing …`.
 - `MediaService` обслуживает конечные анализ, thumbnail, waveform, export и caption.
   Совместимые finite preview/transport типы сохранены для contract tests, но app
   их не отправляет. Поздний finite `FrameReady` не меняет continuous surface.

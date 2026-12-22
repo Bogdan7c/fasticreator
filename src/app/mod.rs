@@ -554,6 +554,7 @@ impl EditorApp {
         // Справка shortcuts тоже является modal и потому рисуется выше обычных панелей.
         self.show_shortcuts_dialog(ui);
         self.show_dialog_wait(ui);
+        self.show_drop_hint(ui);
         // После панелей закрываем жест, который никто не подтвердил: объект мог исчезнуть из кадра.
         self.close_orphan_gesture(ui);
         // Автоматическое сохранение срабатывает по часам кадра, но пишет настоящий файл.
@@ -1106,6 +1107,10 @@ impl EditorApp {
                         }
                         // Обновляем признак сохранности и служебную полосу.
                         self.follow_change(outcome.change());
+                        // Непрочитанные файлы остаются строками очереди: их причину не затираем.
+                        if self.imports.jobs().is_empty() {
+                            self.state.notify(notices::IMPORT_FINISHED);
+                        }
                     }
                     // Источник не добавился: строка возвращается в очередь, а причина видна словами.
                     Err(error) => {
@@ -1470,7 +1475,12 @@ impl EditorApp {
             // Разрез выделяет правые части: следующая команда остаётся предсказуемой.
             DocumentChange::ClipsSplit { rights } => self.state.set_selection(rights, false),
             // Новый клип сразу выделяется: он доступен инспектору без лишнего клика.
-            DocumentChange::ClipInserted { clip, .. } => self.state.select_clip(*clip),
+            DocumentChange::ClipInserted { clip, .. } => {
+                // Картинка и её звук встали вместе: вместе и выделены, как после щелчка.
+                let linked = self.state.timeline.linked_tracks;
+                let document = self.controller.document();
+                timeline::gesture::select_with_links(&mut self.state, document, *clip, linked);
+            }
             // Paste возвращает весь набор новых IDs: выбор не остаётся на исходных клипах.
             DocumentChange::ClipsPasted { clips } => self.state.set_selection(clips, false),
             // Удалённый клип не должен остаться в выделении: снимаем его сразу.
@@ -1607,6 +1617,9 @@ mod marker_tests;
 // Библиотека и импорт шага 12: файлы становятся источниками через разбор.
 #[cfg(test)]
 mod library_tests;
+// Бросок материала из библиотеки на таймлайн: магнит, прилипание, выделение.
+#[cfg(test)]
+mod library_drop_tests;
 // Сквозные creative-panel clicks: catalog → app action → controller document.
 #[cfg(test)]
 mod creative_tests;

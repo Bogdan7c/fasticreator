@@ -457,6 +457,7 @@ mod tests {
             track_index,
             // Начало клипа на момент нажатия.
             start: seconds(start),
+            duration: Time::ZERO,
         }
     }
 

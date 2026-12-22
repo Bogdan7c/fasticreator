@@ -140,7 +140,7 @@ fn advance(context: &Context, app: &mut EditorApp, frames: usize, start: f64) {
 // Находим прямоугольники карточек библиотеки по цвету их фона.
 //
 // Время кадра приходит от теста: часы egui не должны идти назад между кадрами сценария.
-fn card_rects(context: &Context, app: &mut EditorApp, time: f64) -> Vec<Rect> {
+pub(super) fn card_rects(context: &Context, app: &mut EditorApp, time: f64) -> Vec<Rect> {
     // Кадр даёт фигуры: по ним ищутся карточки.
     let shapes = run_frame_output(context, app, raw_input(Vec::new(), time)).shapes;
     // Собираем прямоугольники фона карточек.

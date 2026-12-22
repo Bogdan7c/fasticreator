@@ -37,14 +37,14 @@
 
 ## Импорт
 
-1. Файлы приходят из диалога (`FilePicker::pick_media_files` → `rfd::FileDialog::pick_files`) или из внешнего drop (`EditorApp::follow_dropped_files` читает `RawInput::dropped_files`).
+1. Файлы приходят из диалога (`app/file_requests.rs::ask_for_file(FilePurpose::ImportMedia)` → свой поток `app/file_dialogs.rs`, ответ забирает `follow_picked_files`) или из внешнего drop (`EditorApp::follow_dropped_files` читает `RawInput::dropped_files`; на Wayland их туда кладёт `shell/wayland_drop.rs`, winit про них молчит).
 2. Очередь отдаёт порцию (`PROBE_BATCH = 4`) на разбор по **пути** файла.
 3. Успех → команда `AddMediaSource` (вид и длительность подтверждены разбором; путь записывается в источник) → строка закрывается, выделение переходит на новый источник.
 4. Отказ разбора → строка `Failed` с причиной и повтором. Отказ команды добавления → `requeue_after_probe`.
 
 ## Перенос на таймлайн
 
-- `src/ui/timeline/drop_media.rs`: `DropContext`, цель `Existing`/`NewTrack`/`Refused`, предпросмотр (плашка, время, дорожка), команда `InsertClip` или `InsertClipOnNewTrack` на отпускании.
+- `src/ui/timeline/drop_media.rs`: `DropContext`, цель `Insert` (магнит главной дорожки, `PlaceSource`)/`Existing`/`NewTrack`/`Refused`, прилипание через `snapped_start`, предпросмотр (плашка, время, дорожка), команда `InsertClip` или `InsertClipOnNewTrack` на отпускании.
 - Место считается `Project::plan_spec_insert` — тем же правилом, что проверяет `insert_clip_checked`: зелёная плашка не может пообещать то, что команда отклонит.
 - `clip_spec` выбирает поток `with_stream(source.kind())`: карточка показывает основной вид, его и переносит (у файла с кадрами и звуком — ролик; вытащить волну нельзя, интерфейса выбора потока нет — ограничение 50 в docs).
 - Курсор во время перетаскивания берётся **из ввода** (`pointer.hover_pos`) и переводится в координаты содержимого прокрутки: у приёмника `hovered` ложно, пока тянут карточку.

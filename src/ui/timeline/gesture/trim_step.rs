@@ -76,7 +76,7 @@ pub(super) fn advance(
     );
     // План правки: связанная пара, магнит или обычная обрезка одного клипа.
     // Считается он на неизменяемом жесте, поэтому результат собирается в значения.
-    let plan = plan_trim(project, drag, edge, at, modes);
+    let (at, plan) = reach(project, drag, edge, at, modes);
     // Записываем направляющую линию прилипания: её рисует панель.
     super::set_snap_guide(state, guide);
     // Применяем план к состоянию жеста и собираем команды.
@@ -97,6 +97,49 @@ enum TrimPlan {
     },
     // Правка не описывает монтаж: причина та же, что у команды.
     Refused(crate::model::project::ClipOpError),
+}
+
+impl TrimPlan {
+    fn is_possible(&self) -> bool {
+        matches!(self, Self::Single | Self::Steps(_))
+    }
+}
+
+/// План правки до самого дальнего места, куда край может дойти.
+///
+/// Мышь легко уносится за конец материала или за соседа. Край в этом случае встаёт вплотную
+/// к пределу, а не замирает там, где его застал прошлый кадр. Место ищется делением пополам
+/// между нынешним краем, где всё заведомо допустимо, и тем, куда тянут.
+fn reach(
+    project: &Project,
+    drag: &TimelineDrag,
+    edge: ClipEdge,
+    at: Time,
+    modes: EditModes,
+) -> (Time, TrimPlan) {
+    let wanted = plan_trim(project, drag, edge, at, modes);
+    if wanted.is_possible() {
+        return (at, wanted);
+    }
+    let anchor = drag.trim_anchor_time();
+    let resting = plan_trim(project, drag, edge, anchor, modes);
+    if !resting.is_possible() {
+        // Дело не в расстоянии: дорожка заперта или пара не правится. Причину покажет отказ.
+        return (at, wanted);
+    }
+    let (mut possible, mut impossible) = (anchor.ticks(), at.ticks());
+    let mut reached = resting;
+    while possible.abs_diff(impossible) > 1 {
+        let middle = possible + (impossible - possible) / 2;
+        let plan = plan_trim(project, drag, edge, Time::from_ticks(middle), modes);
+        if plan.is_possible() {
+            possible = middle;
+            reached = plan;
+        } else {
+            impossible = middle;
+        }
+    }
+    (Time::from_ticks(possible), reached)
 }
 
 // Считаем план обрезки: магнит или обычный путь.
@@ -428,6 +471,7 @@ mod tests {
                 .expect("дорожка клипа есть"),
             // Начало клипа на момент нажатия.
             start: project.clip(clip).expect("клип есть").start(),
+            duration: Time::ZERO,
         };
         // Прежнее положение правого края: от него считается сдвиг хвоста.
         let edge_before = project.clip(clip).expect("клип есть").end();

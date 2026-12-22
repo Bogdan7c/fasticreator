@@ -378,6 +378,8 @@ fn left_trim_at_double_speed_moves_the_source_offset_twice() {
     // Собираем приложение из этого документа.
     let mut app = EditorApp::for_tests_with_project(AppConfig::default(), project);
     // Контекст один на все кадры.
+    // Без магнита край едет сам, и сдвиг материала виден напрямую.
+    app.state.timeline.toggle_main_magnet();
     let context = Context::default();
     // Плашка клипа: проект вписан, клип занимает всю ширину области времени.
     let chip = video_chips(&context, &mut app)

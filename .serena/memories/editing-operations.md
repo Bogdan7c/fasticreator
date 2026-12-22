@@ -24,3 +24,4 @@ Rules:
 - `consume_key`: most specific chord first, otherwise a shorter chord eats it.
 - `split_clips` with `PreserveLinks`: a partner lying entirely right of the cut stays linked to the right half.
 - Text clips have no source material: `trimmed_geometry` never limits them by source start.
+- `model/project/ripple_start.rs::ripple_trim_start`: подрезка начала с магнитом. Клип остаётся на месте, хвост едет; план считается от снимка (`PlannedClip::duration`) и репетируется на копии документа. `gesture/trim_step.rs::reach` доводит край ровно до предела делением пополам.

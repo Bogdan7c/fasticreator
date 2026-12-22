@@ -171,6 +171,7 @@ pub fn begin_move(
                     track_index: 0,
                     // Начало клипа на момент нажатия.
                     start: clip.start(),
+                    duration: clip.duration(),
                 });
             // Положение края на момент нажатия: у левого края это начало, у правого — конец.
             let edge_time = match edge {
@@ -483,6 +484,7 @@ pub fn anchor_of(
         track_index,
         // Начало клипа на момент нажатия.
         start: existing.start(),
+        duration: existing.duration(),
     })
 }
 
