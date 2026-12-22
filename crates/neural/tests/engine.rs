@@ -147,6 +147,55 @@ fn failures_reach_the_customer_and_stay_there() {
     assert_eq!(alive.wait(WAIT).unwrap(), Ok('a'));
 }
 
+/// Задание, которое, исчезая, заказывает следующее.
+struct Successor(Option<(Neural, mpsc::Sender<Ticket<char>>, Logged)>);
+
+impl Job for Successor {
+    type Output = ();
+
+    fn step(&mut self, _desk: &Desk) -> Result<Step<()>> {
+        Ok(Step::Done(()))
+    }
+}
+
+impl Drop for Successor {
+    fn drop(&mut self) {
+        if let Some((neural, tickets, next)) = self.0.take() {
+            tickets.send(neural.run(Urgency::Background, next)).unwrap();
+        }
+    }
+}
+
+/// Отменённое задание вправе звать очередь из своего `Drop`: замок его не держит.
+#[test]
+fn cancelled_job_may_use_the_queue_while_it_is_dropped() {
+    let (_gpu, neural) = open();
+    let log = Arc::default();
+    let (first, started, open_gate) = Logged::new('f', 1, &log).gated();
+    let first = neural.run(Urgency::Interactive, first);
+    started.recv_timeout(WAIT).unwrap();
+    let (tickets, successors) = mpsc::channel();
+    let heir = (neural.clone(), tickets, Logged::new('n', 1, &log));
+    drop(neural.run(Urgency::Interactive, Successor(Some(heir))));
+    open_gate.send(()).unwrap();
+    assert_eq!(first.wait(WAIT).unwrap(), Ok('f'));
+    let next = successors.recv_timeout(WAIT).unwrap();
+    assert_eq!(next.wait(WAIT).unwrap(), Ok('n'));
+}
+
+/// Поток может упасть и не по вине задания. Никто после этого не ждёт вечно.
+#[test]
+fn death_of_the_thread_is_told_to_everyone() {
+    let gpu =
+        Gpu::headless(Validation::Strict).expect("для проверки нужны Vulkan 1.3 и слой проверки");
+    let neural = Neural::start(gpu, || panic!("проверка паники")).unwrap();
+    let log = Arc::default();
+    let long = neural.run(Urgency::Background, Logged::new('l', u32::MAX, &log));
+    assert_eq!(long.wait(WAIT).unwrap(), Err(NeuralError::Stopped));
+    let late = neural.run(Urgency::Background, Logged::new('x', 1, &log));
+    assert_eq!(late.wait(WAIT).unwrap(), Err(NeuralError::Stopped));
+}
+
 /// При закрытии редактора недоделанные задания получают отказ, а не вечное ожидание.
 #[test]
 fn closing_answers_everyone() {

@@ -20,11 +20,15 @@ use std::{collections::VecDeque, sync::Arc, time::Duration};
 pub const RATE: u32 = 48_000;
 /// Дольше исправная видеокарта один кусок не считает.
 const PATIENCE: Duration = Duration::from_secs(20);
+/// Полная громкость — единица. Отсчёт громче этого бывает только в испорченном файле.
+const LOUDEST: f32 = 64.0;
 
 /// Очистить один канал звука. Ответ той же длины и без сдвига.
 pub struct CleanVoice {
     noisy: Arc<[f32]>,
     clean: Vec<f32>,
+    /// Сколько отсчётов сеть ещё ответит, прежде чем начнётся сам звук.
+    delay_left: usize,
     /// Сколько отсчётов уже отдано сети, вместе с хвостом тишины.
     sent: usize,
     running: Option<Running>,
@@ -42,6 +46,7 @@ impl CleanVoice {
         Self {
             clean: Vec::with_capacity(noisy.len()),
             noisy,
+            delay_left: signal::DELAY,
             sent: 0,
             running: None,
             pending: VecDeque::new(),
@@ -53,19 +58,20 @@ impl CleanVoice {
         self.noisy.len() + signal::DELAY
     }
 
-    /// Забирает самый старый готовый кусок.
+    /// Забирает самый старый готовый кусок. Задержку сети и лишний хвост отбрасывает сразу:
+    /// ответу на часовую запись незачем занимать больше памяти, чем ей самой.
     fn collect(&mut self, desk: &Desk) -> Result<()> {
         let Some((download, submission)) = self.pending.pop_front() else {
             return Ok(());
         };
         let bytes = download.read(desk.gpu(), submission, PATIENCE)?;
-        self.clean.extend(
-            bytes
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|sample| f32::from_le_bytes(*sample)),
-        );
+        let samples = bytes.as_chunks::<4>().0;
+        let late = self.delay_left.min(samples.len());
+        self.delay_left -= late;
+        let missing = self.noisy.len() - self.clean.len();
+        let useful = samples[late..].iter().take(missing);
+        self.clean
+            .extend(useful.map(|sample| f32::from_le_bytes(*sample)));
         Ok(())
     }
 
@@ -73,9 +79,19 @@ impl CleanVoice {
     fn next_piece(&self, length: usize) -> Vec<f32> {
         let from = self.sent.min(self.noisy.len());
         let to = (self.sent + length).min(self.noisy.len());
-        let mut piece = self.noisy[from..to].to_vec();
+        let mut piece: Vec<f32> = self.noisy[from..to].iter().copied().map(sane).collect();
         piece.resize(length, 0.0);
         piece
+    }
+}
+
+/// Отсчёт, который можно показать сети. Одно «не число» осталось бы в её памяти и испортило
+/// всё до конца звука.
+fn sane(sample: f32) -> f32 {
+    if sample.is_finite() {
+        sample.clamp(-LOUDEST, LOUDEST)
+    } else {
+        0.0
     }
 }
 
@@ -91,10 +107,7 @@ impl Job for CleanVoice {
             while !self.pending.is_empty() {
                 self.collect(desk)?;
             }
-            let mut clean = std::mem::take(&mut self.clean);
-            clean.drain(..signal::DELAY);
-            clean.truncate(self.noisy.len());
-            return Ok(Step::Done(clean));
+            return Ok(Step::Done(std::mem::take(&mut self.clean)));
         }
         let mut running = match self.running.take() {
             Some(running) => running,

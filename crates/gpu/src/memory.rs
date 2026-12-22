@@ -194,6 +194,8 @@ impl Gpu {
     /// Готовит место для фоновой работы в общем бюджете. Если свободного мало, вытесняет
     /// ненужные запасы; если не вышло, отказывает заранее, не доводя до нехватки кадр.
     pub fn make_room(&self, wanted: u64) -> Result<()> {
+        // Законченная работа могла ещё держать то, что собираемся вытеснить.
+        self.collect()?;
         let Some(allowance) = self.memory().allowance else {
             // Драйвер о бюджете молчит: нехватку покажет само выделение.
             return Ok(());
@@ -202,8 +204,6 @@ impl Gpu {
         if missing == 0 {
             return Ok(());
         }
-        // Куски освобождённой памяти распределитель отдаёт системе не сразу, поэтому верим
-        // счёту освобождённого, а не новому ответу драйвера.
         let released = self.device().evictors.release(missing);
         if released >= missing {
             return Ok(());
@@ -215,6 +215,25 @@ impl Gpu {
     }
 }
 
+/// Складывает только память самой видеокарты. У отдельной карты рядом есть ещё обычная память
+/// компьютера: свободная, она скрыла бы, что собственная уже забита.
+fn own_memory(
+    properties: &vk::PhysicalDeviceMemoryProperties,
+    budget: &vk::PhysicalDeviceMemoryBudgetPropertiesEXT<'_>,
+) -> Allowance {
+    let heaps = properties.memory_heaps_as_slice().iter();
+    heaps
+        .zip(budget.heap_budget.iter().zip(&budget.heap_usage))
+        .filter(|(heap, _)| heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL))
+        .fold(
+            Allowance { budget: 0, used: 0 },
+            |sum, (_, (budget, used))| Allowance {
+                budget: sum.budget + budget,
+                used: sum.used + used,
+            },
+        )
+}
+
 fn read_allowance(device: &Device) -> Allowance {
     let mut budget = vk::PhysicalDeviceMemoryBudgetPropertiesEXT::default();
     let mut properties = vk::PhysicalDeviceMemoryProperties2::default().push_next(&mut budget);
@@ -224,10 +243,13 @@ fn read_allowance(device: &Device) -> Allowance {
             .instance
             .get_physical_device_memory_properties2(device.physical, &mut properties);
     }
-    let heaps = properties.memory_properties.memory_heap_count as usize;
+    let known = properties.memory_properties;
+    let allowance = own_memory(&known, &budget);
     Allowance {
-        budget: budget.heap_budget[..heaps].iter().sum(),
-        used: budget.heap_usage[..heaps].iter().sum(),
+        // Освобождённое место остаётся у нашего распределителя: драйвер считает его занятым,
+        // а новой работе оно доступно сразу.
+        used: allowance.used.saturating_sub(device.spare_bytes()),
+        ..allowance
     }
 }
 
@@ -262,6 +284,23 @@ mod tests {
         };
         assert_eq!(shortage(allowance, 100), 0);
         assert_eq!(shortage(allowance, 150), 50);
+    }
+
+    #[test]
+    fn free_system_memory_does_not_hide_a_full_card() {
+        let mut properties = vk::PhysicalDeviceMemoryProperties {
+            memory_heap_count: 2,
+            ..Default::default()
+        };
+        properties.memory_heaps[0].flags = vk::MemoryHeapFlags::DEVICE_LOCAL;
+        let mut budget = vk::PhysicalDeviceMemoryBudgetPropertiesEXT::default();
+        budget.heap_budget[..2].copy_from_slice(&[800, 9000]);
+        budget.heap_usage[..2].copy_from_slice(&[790, 5]);
+        let full = Allowance {
+            budget: 800,
+            used: 790,
+        };
+        assert_eq!(own_memory(&properties, &budget), full);
     }
 
     #[test]

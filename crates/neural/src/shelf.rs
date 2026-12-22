@@ -16,18 +16,27 @@ pub trait Model: Any + Send + Sync + Sized {
 
     /// Сколько видеопамяти освободится, если модель убрать.
     fn bytes(&self) -> u64;
+
+    /// Держит ли веса кто-то кроме самой модели: незаконченная запись или прогон. Тогда,
+    /// убрав модель, памяти не освободить.
+    fn is_held(&self) -> bool {
+        false
+    }
 }
 
+type AnyModel = dyn Any + Send + Sync;
+
 struct Loaded {
-    model: Arc<dyn Any + Send + Sync>,
+    model: Arc<AnyModel>,
+    is_held: fn(&AnyModel) -> bool,
     bytes: u64,
     last_used: Instant,
 }
 
 impl Loaded {
-    /// Моделью никто не пользуется: единственная ссылка — наша.
+    /// Моделью никто не пользуется: единственная ссылка наша, и веса больше никто не держит.
     fn is_idle(&self) -> bool {
-        Arc::strong_count(&self.model) == 1
+        Arc::strong_count(&self.model) == 1 && !(self.is_held)(&*self.model)
     }
 }
 
@@ -45,6 +54,7 @@ impl Shelf {
         let loaded = Loaded {
             bytes: model.bytes(),
             model: model.clone(),
+            is_held: |model| model.downcast_ref::<M>().is_some_and(M::is_held),
             last_used: Instant::now(),
         };
         self.lock().insert(TypeId::of::<M>(), loaded);

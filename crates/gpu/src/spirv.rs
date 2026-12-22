@@ -7,6 +7,7 @@ const HEADER: usize = 5;
 
 // Номера из спецификации SPIR-V.
 const TYPE_ARRAY: u32 = 28;
+const TYPE_RUNTIME_ARRAY: u32 = 29;
 const TYPE_STRUCT: u32 = 30;
 const TYPE_POINTER: u32 = 32;
 const DECORATE: u32 = 71;
@@ -38,7 +39,7 @@ pub(crate) fn drop_workgroup_layout(code: &[u32]) -> Vec<u32> {
     let (mut shared, mut described) = (Vec::new(), Vec::new());
     for (kind, words, _) in instructions(code) {
         match (kind, words) {
-            (TYPE_ARRAY, [id, element, ..]) => {
+            (TYPE_ARRAY | TYPE_RUNTIME_ARRAY, [id, element, ..]) => {
                 parts.insert(*id, vec![*element]);
             }
             (TYPE_STRUCT, [id, members @ ..]) => {
@@ -121,6 +122,21 @@ mod tests {
             drop_workgroup_layout(&code),
             [header, stride_in_buffer, types].concat()
         );
+    }
+
+    /// Тип, который есть и в буфере, и в памяти группы, пометки сохраняет: буферу они нужны.
+    #[test]
+    fn shared_type_keeps_the_layout_the_buffer_needs() {
+        let code = [
+            vec![0; HEADER],
+            command(DECORATE, &[10, ARRAY_STRIDE, 4]),
+            command(TYPE_ARRAY, &[10, 1, 2]),
+            command(TYPE_RUNTIME_ARRAY, &[20, 10]),
+            command(TYPE_POINTER, &[30, WORKGROUP, 10]),
+            command(TYPE_POINTER, &[31, STORAGE_BUFFER, 20]),
+        ]
+        .concat();
+        assert_eq!(drop_workgroup_layout(&code), code);
     }
 
     #[test]

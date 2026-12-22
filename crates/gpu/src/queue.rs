@@ -265,19 +265,36 @@ impl Gpu {
             });
             submission
         };
-        self.collect()?;
+        self.tidy();
         Ok(submission)
     }
 
-    /// Освобождает ресурсы законченной работы. Не ждёт.
+    /// Попутная уборка после отправки. Работа уже ушла, поэтому неудача уборки не повод
+    /// отвечать отказом: потерю видеокарты запомнит [`Self::note_loss`].
+    fn tidy(&self) {
+        for lane in Lane::ALL {
+            let state = self.0.lane(lane);
+            // Полосу уже убирает другой поток: ждать его здесь незачем.
+            let Ok(releasing) = state.releasing.try_lock() else {
+                continue;
+            };
+            if let Err(error) = self.collect_lane(state, &releasing) {
+                eprintln!("Законченная работа видеокарты убрана с ошибкой: {error}");
+            }
+        }
+    }
+
+    /// Освобождает ресурсы законченной работы. Видеокарту не ждёт, а соседний поток, который
+    /// уже занят тем же, дожидается: после ответа ресурсы точно уничтожены.
     pub fn collect(&self) -> Result<()> {
         for lane in Lane::ALL {
-            self.collect_lane(self.0.lane(lane))?;
+            let state = self.0.lane(lane);
+            self.collect_lane(state, &lock(&state.releasing))?;
         }
         Ok(())
     }
 
-    fn collect_lane(&self, state: &LaneState) -> Result<()> {
+    fn collect_lane(&self, state: &LaneState, _releasing: &MutexGuard<'_, ()>) -> Result<()> {
         let done = state
             .done(&self.0.device)
             .inspect_err(|error| self.note_loss(error))?;
@@ -291,7 +308,7 @@ impl Gpu {
                 finished.extend(in_flight.pop_front());
             }
         }
-        // Ресурсы уходят уже без замка: среди них бывают кадры чужих библиотек.
+        // Ресурсы уходят уже без замка списка: среди них бывают кадры чужих библиотек.
         for work in finished {
             let InFlight {
                 submission,

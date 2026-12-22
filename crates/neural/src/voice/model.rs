@@ -65,6 +65,10 @@ impl Model for VoiceCleaner {
     fn bytes(&self) -> u64 {
         self.network.bytes()
     }
+
+    fn is_held(&self) -> bool {
+        Arc::strong_count(&self.network) > 1
+    }
 }
 
 /// Всё, что обе половины ответа берут у общей части сети.

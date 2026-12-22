@@ -21,6 +21,8 @@ const LOOKAHEAD: u32 = 2;
 pub(super) const DELAY: usize = (LOOKAHEAD as usize + 1) * HOP;
 /// Насколько медленно привыкает нормализация признаков.
 const MEMORY: f32 = 0.99;
+/// Тише этого привычная громкость частоты не считается. Слышимый звук на порядки громче.
+const QUIETEST: f32 = 1e-10;
 /// Привычная громкость до начала звука, в децибелах: от нижней полосы к верхней.
 const FIRST_LEVELS: [f32; 2] = [-60.0, -90.0];
 /// То же для точно восстанавливаемых частот, разами.
@@ -177,6 +179,7 @@ pub(super) fn deep_bins(network: &mut NetworkBuilder, spectrum: TensorId) -> Ten
             ("BINS", number(BINS)),
             ("DEEP_BINS", number(DEEP_BINS)),
             ("MEMORY", format!("{MEMORY:?}f")),
+            ("QUIETEST", format!("{QUIETEST:?}f")),
         ],
         helpers: String::new(),
         bindings: vec![

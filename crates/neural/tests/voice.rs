@@ -151,6 +151,45 @@ fn channels_do_not_disturb_each_other() {
     assert_eq!(finish(empty), Vec::<f32>::new());
 }
 
+/// Испорченный отсчёт портит только своё место, а не весь звук до конца.
+#[test]
+fn broken_samples_do_not_poison_the_rest() {
+    let bench = bench();
+    let (mut noisy, clean) = reference();
+    noisy[1000] = f32::NAN;
+    noisy[1001] = f32::INFINITY;
+    noisy[1002] = f32::MAX;
+    let ticket = bench
+        .neural
+        .run(Urgency::Background, CleanVoice::new(noisy.into()));
+    let result = ticket.wait(WAIT).unwrap().unwrap();
+    assert!(result.iter().all(|sample| sample.is_finite()));
+    let last_second = clean.len() - 48_000;
+    let accuracy = accuracy(&clean[last_second..], &result[last_second..]);
+    assert!(accuracy > 30.0, "в конце расхождение {accuracy:.1} дБ");
+}
+
+/// Полная тишина понемногу меняет привычку сети, но сколько бы она ни длилась, дальше
+/// короткой паузы дело не заходит: делить на ноль сети не приходится.
+#[test]
+fn long_silence_is_no_worse_than_a_pause() {
+    let bench = bench();
+    let (noisy, _) = reference();
+    let after = |seconds: usize| {
+        let silence = vec![0.0; seconds * 48_000];
+        let samples = [silence.as_slice(), &noisy].concat();
+        let ticket = bench
+            .neural
+            .run(Urgency::Background, CleanVoice::new(samples.into()));
+        let result = ticket.wait(WAIT).unwrap().unwrap();
+        assert!(result.iter().all(|sample| sample.is_finite()));
+        result[silence.len()..].to_vec()
+    };
+    let accuracy = accuracy(&after(10), &after(100));
+    println!("после тишины {accuracy:.1} дБ");
+    assert!(accuracy > 20.0, "после тишины расхождение {accuracy:.1} дБ");
+}
+
 /// Не мешает ли нейросеть кадру: время рисования 1080p в тишине и под полной загрузкой сетью.
 #[test]
 #[ignore = "замер скорости: cargo test -p neural --release -- --ignored --nocapture"]

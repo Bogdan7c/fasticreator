@@ -272,7 +272,23 @@ impl Drop for Inner {
     }
 }
 
+/// Закрывает очередь, чем бы поток ни кончился. Без этого после его смерти заказчики ждали бы
+/// вечно, а новые задания копились бы нетронутыми.
+struct Closing<'a>(&'a Queue);
+
+impl Drop for Closing<'_> {
+    fn drop(&mut self) {
+        let mut line = lock(&self.0.line);
+        line.is_closed = true;
+        let abandoned = std::mem::take(&mut line.waiting);
+        // Уничтожаясь, задания отвечают заказчикам и зовут чужой код: замок им не помеха.
+        drop(line);
+        drop(abandoned);
+    }
+}
+
 fn work(queue: &Queue, desk: &Desk, on_change: &dyn Fn()) {
+    let _closing = Closing(queue);
     let mut ahead: VecDeque<Submission> = VecDeque::new();
     while let Some(mut waiting) = next(queue, desk) {
         // Ошибка ожидания достанется самому заданию: оно ждёт те же куски.
@@ -298,12 +314,19 @@ fn next(queue: &Queue, desk: &Desk) -> Option<Waiting> {
     let mut line = lock(&queue.line);
     loop {
         if line.is_closed {
-            let abandoned = std::mem::take(&mut line.waiting);
-            drop(line);
-            drop(abandoned);
             return None;
         }
-        line.waiting.retain(|waiting| !waiting.job.is_cancelled());
+        let cancelled: Vec<_> = line
+            .waiting
+            .extract_if(.., |waiting| waiting.job.is_cancelled())
+            .collect();
+        if !cancelled.is_empty() {
+            // Чужие задания уничтожаются без замка: в своём `Drop` они вправе звать очередь.
+            drop(line);
+            drop(cancelled);
+            line = lock(&queue.line);
+            continue;
+        }
         let first = line
             .waiting
             .iter()

@@ -197,6 +197,17 @@ impl Device {
         Ok(allocation)
     }
 
+    /// Сколько байт распределитель уже взял у системы, но никому не отдал.
+    pub(crate) fn spare_bytes(&self) -> u64 {
+        let allocator = self
+            .allocator
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let report = allocator.generate_report();
+        let taken = report.total_capacity_bytes;
+        taken.saturating_sub(report.total_allocated_bytes)
+    }
+
     pub(crate) fn free(&self, purpose: Purpose, allocation: Allocation) {
         self.ledger.remove(purpose, allocation.size());
         let freed = self

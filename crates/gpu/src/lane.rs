@@ -89,6 +89,9 @@ pub(crate) type SharedQueue = Arc<Mutex<vk::Queue>>;
 pub(crate) struct LaneState {
     /// Работа, которую видеокарта ещё читает.
     pub(crate) in_flight: Mutex<VecDeque<InFlight>>,
+    /// Держат, пока ресурсы законченной работы уничтожаются. Кто дождался этого замка, может
+    /// быть уверен, что соседний поток уже ничего из них не держит.
+    pub(crate) releasing: Mutex<()>,
     /// Отработавшие буферы команд для следующих записей.
     pub(crate) idle: Mutex<Vec<Commands>>,
     pub(crate) queue: SharedQueue,
@@ -108,6 +111,7 @@ impl LaneState {
             unsafe { device.raw.create_semaphore(&info, None) }.stage("счётчик готовности")?;
         Ok(Self {
             in_flight: Mutex::default(),
+            releasing: Mutex::default(),
             idle: Mutex::default(),
             queue,
             last: Mutex::new(0),
