@@ -737,3 +737,20 @@ fn keyboard_zoom_scales_only_the_timeline_around_the_playhead() {
         scale = next;
     }
 }
+
+/// Отменили удаление: вернувшаяся пара выделена, и следующая команда работает с ней.
+#[test]
+fn clips_brought_back_by_undo_are_selected() {
+    let mut window = Window::new();
+    let clip = window.video(0);
+    window.app().state.select_clip(clip);
+    window.settle();
+    window.press(Modifiers::NONE, Key::Delete);
+    assert!(window.app().document().clip(clip).is_none());
+    window.press(Modifiers::CTRL, Key::Z);
+    let selected = window.app().state.selection().clips().len();
+    assert_eq!(selected, 2, "картинка и её звук");
+    assert!(window.app().state.is_clip_selected(clip));
+    window.press(Modifiers::NONE, Key::Delete);
+    assert!(window.app().document().clip(clip).is_none());
+}

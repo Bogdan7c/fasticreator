@@ -1,0 +1,42 @@
+//! Отмена и повтор глазами пользователя: что выделено и что написано после шага истории.
+
+use std::collections::HashSet;
+
+use super::EditorApp;
+use crate::editor::{EditorController, HistoryError, HistoryOutcome};
+use crate::model::ids::ClipId;
+use crate::model::project::Project;
+use crate::ui::notices;
+
+impl EditorApp {
+    /// Делает шаг по истории и приводит интерфейс в соответствие с вернувшимся документом.
+    pub(super) fn step_through_history(
+        &mut self,
+        step: fn(&mut EditorController) -> Result<HistoryOutcome, HistoryError>,
+        notice: fn(&HistoryOutcome) -> &'static str,
+    ) {
+        let before: HashSet<ClipId> = clips_of(self.controller.document()).collect();
+        let outcome = match step(&mut self.controller) {
+            Ok(outcome) => outcome,
+            Err(error) => return self.state.notify(notices::history_error_text(error)),
+        };
+        if outcome.is_restored() {
+            // Клип или маркер мог исчезнуть: выделение не должно на него показывать.
+            self.resync_selection();
+            self.resync_marker();
+            // Вернувшееся выделено: видно, что вернулось, и с ним сразу можно работать.
+            let returned: Vec<ClipId> = clips_of(self.controller.document())
+                .filter(|clip| !before.contains(clip))
+                .collect();
+            if !returned.is_empty() {
+                self.state.set_selection(&returned, false);
+            }
+        }
+        self.state.notify(notice(&outcome));
+    }
+}
+
+fn clips_of(document: &Project) -> impl Iterator<Item = ClipId> + '_ {
+    let clips = document.tracks().iter().flat_map(|track| track.clips());
+    clips.map(|clip| clip.id())
+}

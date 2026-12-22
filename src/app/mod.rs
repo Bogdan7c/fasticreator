@@ -11,7 +11,7 @@ use crate::config::AppConfig;
 // Импортируем владельца документа, действия интерфейса и итоги истории правок:
 // интерфейс меняет проект только ими.
 use crate::editor::{
-    DocumentChange, DocumentOrigin, EditorAction, EditorController, GestureOutcome, HistoryOutcome,
+    DocumentChange, DocumentOrigin, EditorAction, EditorController, GestureOutcome,
 };
 // Импортируем контракт медиасервисов: службу очереди, события, часы и управляемый мок.
 use crate::media::{MediaClock, MediaEvent, MediaIntent, MediaPath, MediaService};
@@ -78,6 +78,7 @@ mod preview;
 mod edit_operations;
 pub(crate) mod editor_actions;
 mod filmstrip;
+mod history_steps;
 
 // Импортируем системный выбор файла: им пользуется приложение по умолчанию.
 use file_dialogs::FilePurpose;
@@ -1015,19 +1016,13 @@ impl EditorApp {
                     }
                 }
                 // Отмена последней правки идёт тем же путём, что и правки.
-                EditorAction::Undo => match self.controller.undo() {
-                    // Итог истории доходит до подписи и до выделения.
-                    Ok(outcome) => self.follow_history(&outcome, notices::undo_notice(&outcome)),
-                    // Причина отказа приходит типизированной.
-                    Err(error) => self.state.notify(notices::history_error_text(error)),
-                },
+                EditorAction::Undo => {
+                    self.step_through_history(EditorController::undo, notices::undo_notice)
+                }
                 // Повтор отменённой правки.
-                EditorAction::Redo => match self.controller.redo() {
-                    // Итог истории доходит до подписи и до выделения.
-                    Ok(outcome) => self.follow_history(&outcome, notices::redo_notice(&outcome)),
-                    // Причина отказа приходит типизированной.
-                    Err(error) => self.state.notify(notices::history_error_text(error)),
-                },
+                EditorAction::Redo => {
+                    self.step_through_history(EditorController::redo, notices::redo_notice)
+                }
             }
             // Apply внутри жеста и Cancel rollback — полноценные переходы документа.
             // Сверяем смысл сразу, чтобы следующий intent не оживил старый plan.
@@ -1476,19 +1471,6 @@ impl EditorApp {
             // Подтверждаем жест: пользователь не теряет результат перетаскивания.
             self.apply_actions(vec![EditorAction::CommitGesture]);
         }
-    }
-
-    // Реагируем на Undo/Redo: подпись и проверка выделения по вернувшемуся документу.
-    fn follow_history(&mut self, outcome: &HistoryOutcome, notice: &'static str) {
-        // Документ сменил состояние: выделение могло остаться на исчезнувшем объекте.
-        if outcome.is_restored() {
-            // Проверяем выделение по текущему документу.
-            self.resync_selection();
-            // Маркер мог исчезнуть из восстановленного документа: выбор проверяется заново.
-            self.resync_marker();
-        }
-        // Подпись объясняет, что сделала история: отменила, повторила или ничего не нашла.
-        self.state.notify(notice);
     }
 
     // Снимаем выделение с объектов, которых больше нет в документе.
