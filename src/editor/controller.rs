@@ -816,6 +816,20 @@ fn run_command(
             .remove_transition(transition)
             .map(|outcome| edited(outcome, DocumentChange::TransitionRemoved { transition }))
             .map_err(CommandError::Clip),
+        EditorCommand::AddVoiceTake {
+            source,
+            place,
+            older,
+        } => {
+            let mut attempt = document.clone();
+            let media = attempt.add_source(source).map_err(CommandError::Model)?;
+            let inserted = attempt
+                .insert_voice_take(media, place, &older)
+                .map_err(CommandError::Clip)?;
+            *document = attempt;
+            let added = DocumentChange::MediaSourceAdded { media };
+            Ok(DocumentChange::Group(vec![added, media_placed(inserted)]))
+        }
         EditorCommand::ChangeTrackEffects { track, change } => document
             .change_track_effects(track, change)
             .map(|outcome| edited(outcome, DocumentChange::TrackStateChanged { track }))

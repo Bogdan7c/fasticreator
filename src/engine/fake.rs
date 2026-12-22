@@ -9,6 +9,7 @@ use media_engine::{
     timeline::{PixelSize, Timeline},
 };
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 /// Что проигрыватель получил и чем тест управляет.
 pub(crate) struct FakeState {
@@ -28,6 +29,8 @@ pub(crate) struct FakeState {
     pub(crate) device_error: Option<String>,
     pub(crate) levels: SoundLevels,
     now: f64,
+    /// Настоящее мгновение, от которого отсчитано время теста.
+    pub(crate) epoch: Instant,
     dirty: bool,
 }
 
@@ -53,6 +56,7 @@ impl FakePlayback {
             device_error: None,
             levels: SoundLevels::default(),
             now: 0.0,
+            epoch: Instant::now(),
             dirty: true,
         })))
     }
@@ -140,6 +144,7 @@ impl PlaybackDevice for FakePlayback {
         }
         DeviceStatus {
             position: state.position,
+            measured_at: state.epoch + Duration::from_secs_f64(state.now),
             phase: state.phase,
             frame: deliver.then(|| DeviceFrame {
                 picture: FramePicture::Pixels(

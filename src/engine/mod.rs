@@ -10,6 +10,7 @@ mod masks;
 pub(crate) mod plan;
 pub(crate) mod playback;
 pub(crate) mod provider;
+pub(crate) mod recorder;
 mod timeline;
 pub(crate) mod titles;
 

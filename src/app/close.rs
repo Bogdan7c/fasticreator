@@ -16,6 +16,7 @@ impl EditorApp {
     /// Просьба закрыть окно от системы или из меню. Вопрос об экспорте идёт первым, но сам
     /// экспорт живёт до настоящего закрытия: от вопроса о правках ещё можно отказаться.
     pub(super) fn request_close(&mut self) {
+        self.keep_voice_take_now();
         // Вопрос о правках уже на экране: второй поверх него только запутал бы.
         if self.exports.has_work() && self.save.question().is_none() {
             self.close = CloseState::AsksAboutExport;

@@ -130,6 +130,8 @@ impl EditorApp {
         if sequence == self.controller.document().open_sequence() {
             return;
         }
+        // Дубль принадлежит монтажу, под который говорили.
+        self.keep_voice_take_now();
         self.finish_open_crop();
         let left = self.state.sequences.current();
         match self.controller.enter_sequence(sequence) {

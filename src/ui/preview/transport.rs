@@ -4,7 +4,7 @@
 
 use super::timecode::{self, TimecodeEntry};
 use super::transport_fit::{self, GAP, PLAY_SIZE, SIDE_INSET, TransportParts};
-use super::{PreviewAction, aspect_menu};
+use super::{PreviewAction, aspect_menu, voice};
 use crate::config::AppConfig;
 use crate::model::settings::ProjectSettings;
 use crate::model::time::Time;
@@ -59,11 +59,17 @@ pub(super) fn show(
 
     // Центр уступает соседям, только если им тесно.
     let width = transport_fit::playback_width(parts);
+    let whole = width
+        + if parts.record {
+            transport_fit::RECORD
+        } else {
+            0.0
+        };
     let room = left.min_rect().right() + GAP..=right.min_rect().left() - GAP;
     let start = (bar.center().x - width / 2.0)
-        .min(room.end() - width)
+        .min(room.end() - whole)
         .max(*room.start());
-    let center = Rect::from_min_size(Pos2::new(start, bar.top()), Vec2::new(width, bar.height()));
+    let center = Rect::from_min_size(Pos2::new(start, bar.top()), Vec2::new(whole, bar.height()));
     let mut playback = ui.new_child(
         UiBuilder::new()
             .max_rect(center)
@@ -156,6 +162,9 @@ fn show_playback(
         "Go to end",
         TransportAction::GoToEnd,
     );
+    if parts.record && voice::record_button(ui, state.voice.as_ref(), config) {
+        actions.push(PreviewAction::RecordVoice);
+    }
     if play {
         actions.push(PreviewAction::Transport(TransportAction::TogglePlayback));
     }

@@ -85,6 +85,8 @@ mod creative_actions;
 mod mask_actions;
 mod preview;
 mod title_actions;
+mod voice_actions;
+mod voice_recording;
 // Общий маршрут кнопок, shortcut-ов и context menu к существующим владельцам состояния.
 mod edit_operations;
 pub(crate) mod editor_actions;
@@ -118,10 +120,17 @@ pub struct EditorApp {
     /// Что услышано в файлах и какие кривые громкости из этого вышли.
     sound: sound_keeper::SoundKeeper,
     balancer: sound_balance::SoundBalancer,
+    microphone: Box<dyn crate::engine::recorder::VoiceInput>,
+    /// Идущая запись голоса.
+    voice: Option<voice_recording::VoiceRecording>,
+    #[cfg(test)]
+    fake_microphone: crate::engine::recorder::fake::FakeMicrophone,
     /// Правка под мышью: просмотр показывает его, документ о нём не знает.
     preview: Option<crate::ui::inspector::LivePreview>,
     /// Шрифты, добавленные из файлов.
     fonts: FontShelf,
+    /// Папка программы: в ней лежат записи несохранённых проектов.
+    data_folder: Option<std::path::PathBuf>,
     config: AppConfig,
     state: UiState,
     // Единственный владелец документа монтажа: панели получают его только на чтение.
@@ -192,6 +201,7 @@ impl EditorApp {
         let settings_folder = store.folder();
         let mut app = Self::build(config, document, store, services);
         app.fonts = FontShelf::system();
+        app.data_folder = crate::font_shelf::data_folder();
         app.state.title_styles = TitleStyles::load(settings_folder);
         if let Some(path) = run.project_path {
             // Событие разберёт первый кадр окна — тем же путём, что и выбор в диалоге.
@@ -263,8 +273,13 @@ impl EditorApp {
             playback: playback_bridge::PlaybackBridge::new(services.playback),
             sound: sound_keeper::SoundKeeper::default(),
             balancer: sound_balance::SoundBalancer::default(),
+            microphone: services.microphone,
+            voice: None,
+            #[cfg(test)]
+            fake_microphone: services.fake_microphone,
             preview: None,
             fonts: FontShelf::default(),
+            data_folder: None,
             // Конфиг темы, геометрии и подписей.
             config,
             // Начальное состояние интерфейса.
@@ -325,6 +340,9 @@ impl EditorApp {
         self.playback.replace_document();
         self.sound.forget();
         self.balancer.stop();
+        // Запись закончена раньше, вместе с просьбой открыть другой проект.
+        self.voice = None;
+        self.state.voice = None;
         // Документ, история и контрольная точка заменяются владельцем документа.
         self.controller.replace_document(document, origin);
         // Старый pointer snapshot и crop mode относятся к прежним ClipId и не переживают проект.
@@ -493,6 +511,7 @@ impl EditorApp {
         // Позиция и режим приходят от common clock; observation не создаёт seek.
         self.pump_playback(ui.ctx());
         self.follow_sound_balance(ui.ctx());
+        self.follow_voice_recording(ui.ctx());
         // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
         layout::show_panels(self, ui);
         // Видимые карточки библиотеки получают каждый свою миниатюру или форму волны.
@@ -626,6 +645,7 @@ impl EditorApp {
 
     /// Открывает окно экспорта с настройками документа и выделенным отрезком.
     fn open_export(&mut self) {
+        self.keep_voice_take_now();
         // В файл уходит весь проект, а не содержимое составного клипа: длину и отрезок окно
         // должно показать его же.
         self.open_sequence(SequenceId::Root);
@@ -748,6 +768,10 @@ impl EditorApp {
     fn apply_file_choice(&mut self, choice: FileMenuChoice, frame_time: f64) {
         // Имя проекта нужно только для предложенного имени файла.
         let project_name = self.state.project_name.clone();
+        if matches!(choice, FileMenuChoice::New | FileMenuChoice::Open) {
+            // Дубль должен попасть в проект до вопроса о несохранённых правках.
+            self.keep_voice_take_now();
+        }
         // События файла собираются в буфер кадра и применяются в конце обработки.
         match choice {
             // Новый проект: правки сначала требуют ответа пользователя.
@@ -1001,6 +1025,10 @@ impl EditorApp {
                     }
                 }
                 // Отмена последней правки идёт тем же путём, что и правки.
+                // Отмена могла бы убрать прямо из-под записи монтаж, под который говорят.
+                EditorAction::Undo | EditorAction::Redo if self.voice.is_some() => {
+                    self.state.notify(notices::RECORDING_FIRST);
+                }
                 EditorAction::Undo => {
                     self.step_through_history(EditorController::undo, notices::undo_notice)
                 }
@@ -1432,6 +1460,9 @@ impl EditorApp {
         }
         // Без открытого жеста Escape принадлежит другим слоям интерфейса (шаг 19).
         if !self.controller.gesture_active() {
+            if self.stop_voice_by_escape(ui) {
+                return;
+            }
             self.follow_mask_keys(ui);
             return;
         }

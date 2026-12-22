@@ -14,6 +14,7 @@ impl EditorApp {
             match action {
                 // Транспорт меняет один PlayerState и при необходимости уведомляет provider.
                 PreviewAction::Transport(action) => self.apply_transport_action(action),
+                PreviewAction::RecordVoice => self.toggle_voice_recording(),
                 // Canvas возвращает обычные команды и границы жеста: история остаётся владельцем controller.
                 PreviewAction::Editor(action) => self.apply_actions(vec![action]),
                 // Качество является настройкой документа и поэтому идёт через history command.
@@ -51,6 +52,9 @@ impl EditorApp {
     }
 
     pub(super) fn apply_transport_action(&mut self, action: TransportAction) {
+        if self.voice_takes_over(action) {
+            return;
+        }
         self.route_playback_transport(action);
     }
 

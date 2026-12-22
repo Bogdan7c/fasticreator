@@ -4,6 +4,7 @@
 mod compounds;
 mod sound;
 mod speed;
+mod voice;
 
 use super::EditorApp;
 use crate::config::AppConfig;
@@ -225,6 +226,7 @@ fn state_gallery(mode: Evidence) {
     compounds::gallery(mode);
     speed::gallery(mode);
     sound::gallery(mode);
+    voice::gallery(mode);
     use crate::library::LibraryTab;
     let mut ui = harness(
         FixtureId::Demo,

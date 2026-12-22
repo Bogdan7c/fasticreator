@@ -75,6 +75,7 @@ mod split;
 mod titles;
 mod track_cleanup;
 mod track_effects;
+mod voice_takes;
 // Подмодуль сборки документа из внешнего описания: сюда приходит файл проекта.
 pub mod restore;
 // Подмодуль тестов документа: собирается только для cargo test.
@@ -102,6 +103,7 @@ pub use retime::ClipPace;
 pub use source_edits::{Material, SourceEdit};
 pub use track_cleanup::TrackCleanup;
 pub use track_effects::TrackEffectChange;
+pub use voice_takes::TakePlace;
 pub use volume_line::VolumeLine;
 // Буфер clipboard остаётся модельным значением: UI хранит его, но не видит внутренности клипов.
 pub use clipboard::ClipClipboard;

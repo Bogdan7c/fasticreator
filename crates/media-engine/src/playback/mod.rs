@@ -71,7 +71,9 @@ impl Shared {
 /// Что изменилось к этому моменту.
 #[derive(Debug)]
 pub struct PlayerStatus {
+    /// Место монтажа, которое человек слышит в момент `measured_at`.
     pub position: MediaTime,
+    pub measured_at: Instant,
     pub phase: PlaybackPhase,
     /// Новый кадр для показа; `None` — прежний ещё верен.
     pub frame: Option<RenderedFrame>,
@@ -168,6 +170,7 @@ impl Player {
         session.settle(now);
         PlayerStatus {
             position: session.position(now),
+            measured_at: now,
             phase: session.phase(),
             frame: session.take_picture(now),
             levels: session.levels(now),

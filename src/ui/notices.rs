@@ -404,6 +404,7 @@ pub fn engine_error_text(error: &EngineError) -> String {
         },
         EngineError::Decode { path, .. } => format!("Cannot decode {}", name(path)),
         EngineError::AudioDevice(_) => "No sound output: check the audio device.".to_owned(),
+        EngineError::Microphone(_) => "No microphone: check the sound settings.".to_owned(),
         EngineError::Gpu(_) => "The graphics card could not draw this frame.".to_owned(),
         EngineError::Filter { .. } => "An effect could not be applied.".to_owned(),
         EngineError::Encode(_) | EngineError::Output { .. } => "Export failed.".to_owned(),
@@ -412,10 +413,29 @@ pub fn engine_error_text(error: &EngineError) -> String {
     }
 }
 
-/// Почему файл не годится как таблица цвета.
 /// Чем кончился баланс звука.
 pub(crate) fn balanced_text(loudness: f64) -> String {
     format!("Sound balanced at {loudness:.1} LUFS.")
+}
+
+pub(crate) const RECORDING_FIRST: &str = "Stop the recording first.";
+pub(crate) const NOTHING_RECORDED: &str = "Nothing was recorded.";
+pub(crate) const RECORDING_CANCELLED: &str = "Recording cancelled.";
+
+/// Почему записи негде появиться.
+pub(crate) fn no_place_for_voice(error: &std::io::Error) -> String {
+    format!("Cannot create a file for the recording: {error}")
+}
+
+/// Дубль стоит на монтаже. `interrupted` — почему он кончился раньше, чем просили.
+pub(crate) fn voice_recorded(name: &str, interrupted: Option<&EngineError>) -> String {
+    match interrupted {
+        None => format!("{name} recorded."),
+        Some(EngineError::Output { .. }) => {
+            format!("The disk stopped accepting the recording. {name} is kept up to that point.")
+        }
+        Some(_) => format!("The microphone was disconnected. {name} is kept up to that point."),
+    }
 }
 
 pub(crate) const BALANCE_STOPPED_BY_UNDO: &str = "Sound balancing stopped after undo.";
@@ -427,6 +447,7 @@ pub(crate) fn unbalanced_text(reason: &Unbalanced) -> String {
     }
 }
 
+/// Почему файл не годится как таблица цвета.
 pub fn lut_error_text(error: &EngineError) -> String {
     match error {
         EngineError::Open { path, .. } => {

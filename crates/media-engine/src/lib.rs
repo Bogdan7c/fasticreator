@@ -10,6 +10,7 @@ pub mod error;
 pub mod export;
 mod ff;
 pub mod playback;
+pub mod recording;
 pub mod render;
 mod surface;
 #[cfg(any(test, feature = "test-support"))]

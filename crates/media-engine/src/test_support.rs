@@ -146,6 +146,20 @@ pub fn clip(id: u64, content: VisualContent, style: VisualStyle) -> VisualClip {
     }
 }
 
+/// Звук из `path` как есть: место `start`–`end`, чтение с `source_start`.
+pub fn audio_clip(id: u64, path: PathBuf, start: f64, end: f64, source_start: f64) -> AudioClip {
+    AudioClip {
+        id,
+        height: 0,
+        range: range(start, end),
+        segment: segment(path, source_start),
+        style: Arc::new(FixedStyle(VisualStyle::default(), 1.0)),
+        effects: Effects::default(),
+        fade_in: MediaTime::ZERO,
+        fade_out: MediaTime::ZERO,
+    }
+}
+
 pub fn timeline(tracks: Vec<Vec<VisualClip>>) -> Timeline {
     Timeline {
         canvas: CANVAS,

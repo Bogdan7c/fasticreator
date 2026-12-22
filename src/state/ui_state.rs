@@ -3,6 +3,7 @@
 
 // Импортируем подсостояния зон окна.
 use super::sequence::SequenceTrail;
+use super::voice::VoiceView;
 use super::{
     canvas::CanvasState, library::LibraryState, mask_tool::MaskTool, player::PlayerState,
     timeline::TimelineState, title_tool::TitleTool,
@@ -60,6 +61,8 @@ pub struct UiState {
     pub last_notice: Option<String>,
     /// Доля сделанного, пока считается баланс звука.
     pub balance_progress: Option<f32>,
+    /// Идущая запись голоса.
+    pub voice: Option<VoiceView>,
     /// Время кадра, в котором сообщение появилось на экране.
     notice_since: Option<f64>,
     /// Только что добавленный эффект: инспектор открывает его вкладку и прокручивает к нему.

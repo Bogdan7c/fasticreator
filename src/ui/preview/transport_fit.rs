@@ -17,6 +17,8 @@ const TIMECODE: f32 = super::timecode::FIELD_SIZE.x + GAP;
 const ASPECT: f32 = ICON_BUTTON + GAP + 36.0 + GAP;
 /// Пара кнопок: шаги по кадрам или переходы к краям.
 const BUTTON_PAIR: f32 = 2.0 * (ICON_BUTTON + GAP);
+/// Кнопка записи голоса правее остальных: Play из-за неё не сходит с середины.
+pub(super) const RECORD: f32 = ICON_BUTTON + GAP;
 /// Длительность: одиннадцать знаков одной ширины.
 const DURATION: f32 = 84.0 + GAP;
 const MONITOR: f32 = ICON_BUTTON + GAP;
@@ -29,6 +31,7 @@ pub(super) struct TransportParts {
     pub timecode: bool,
     pub aspect: bool,
     pub steps: bool,
+    pub record: bool,
     pub jumps: bool,
     pub duration: bool,
     pub monitor: bool,
@@ -47,6 +50,7 @@ pub(super) fn parts_for(width: f32, shuttle: bool) -> TransportParts {
         timecode: fits(TIMECODE),
         aspect: fits(ASPECT),
         steps: fits(BUTTON_PAIR),
+        record: fits(RECORD),
         jumps: fits(BUTTON_PAIR),
         duration: fits(DURATION),
         monitor: fits(MONITOR),

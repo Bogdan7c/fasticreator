@@ -69,6 +69,8 @@ pub enum EditorActionRequest {
     FreezeFrame,
     /// Пустить клипы назад или снова вперёд.
     ReverseSelection,
+    /// Начать запись голоса с места плейхеда или закончить её.
+    RecordVoice,
     /// Показать или убрать линию скорости на клипах.
     ToggleSpeedLine,
     /// Разделить клип под курсором на участки с разной скоростью.
@@ -393,6 +395,7 @@ pub const SHORTCUTS: &[Shortcut] = {
             EDITING,
             &[(CTRL, Key::R)],
         ),
+        Shortcut::new(Do::RecordVoice, "Record voice", PLAYBACK, &[(NONE, Key::R)]),
         Shortcut::new(
             Do::ToggleSpeedLine,
             "Speed line",

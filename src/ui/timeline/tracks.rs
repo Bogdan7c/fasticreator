@@ -27,7 +27,7 @@ use crate::ui::timeline::clips::{self, ClipsContext};
 use crate::ui::timeline::gesture::{self, EditModes};
 use crate::ui::timeline::rows::{self, TrackRows};
 use crate::ui::timeline::{drop_creative, drop_media};
-use crate::ui::timeline::{track_header, transitions};
+use crate::ui::timeline::{track_header, transitions, voice_take};
 
 // Ключ вертикальной прокрутки дорожек: он помнит положение прокрутки между кадрами.
 const TRACKS_SCROLL_ID: &str = "timeline_tracks";
@@ -147,6 +147,9 @@ pub fn show(
                 }
                 // Предпросмотр жеста рисуется поверх плашек, но под рамкой выделения.
                 clips::draw_preview(&content.painter_at(frame.tracks()), ctx, state);
+                if let Some(voice) = &state.voice {
+                    voice_take::show(&content.painter_at(frame.tracks()), ctx, voice);
+                }
                 // Перенос карточки библиотеки: предпросмотр на кадре и команда на отпускании.
                 drop_creative::show(content, ctx, state.player.playhead(), &mut actions);
                 drop_media::show(

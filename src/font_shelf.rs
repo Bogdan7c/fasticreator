@@ -27,6 +27,15 @@ pub struct AddedFont {
     pub unsaved: Option<std::io::Error>,
 }
 
+/// Папка, где программа хранит своё: шрифты и записи несохранённых проектов.
+pub fn data_folder() -> Option<PathBuf> {
+    let home = || Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share"));
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(home);
+    Some(base?.join(APP_FOLDER))
+}
+
 /// Папка добавленных шрифтов.
 #[derive(Debug, Clone, Default)]
 pub struct FontShelf {
@@ -36,12 +45,8 @@ pub struct FontShelf {
 
 impl FontShelf {
     pub fn system() -> Self {
-        let home = || Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share"));
-        let base = std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(home);
         Self {
-            folder: base.map(|base| base.join(APP_FOLDER).join(FONTS_FOLDER)),
+            folder: data_folder().map(|data| data.join(FONTS_FOLDER)),
         }
     }
 

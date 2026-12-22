@@ -130,6 +130,7 @@ impl EditorApp {
             EditorActionRequest::TogglePlayback => {
                 self.apply_transport_action(TransportAction::TogglePlayback)
             }
+            EditorActionRequest::RecordVoice => self.toggle_voice_recording(),
             EditorActionRequest::NewProject => {
                 self.apply_file_choice(FileMenuChoice::New, context.input(|input| input.time))
             }

@@ -3,7 +3,9 @@
 //!
 //! Правки документа не останавливают проигрывание: новая версия монтажа передаётся
 //! проигрывателю только когда меняется то, что видно или слышно.
-use super::{EditorApp, presentation::FramePresentation, sound_keeper::SoundKeeper};
+use super::{
+    EditorApp, presentation::FramePresentation, sound_keeper::SoundKeeper, voice_recording::Heard,
+};
 use crate::ui::inspector::LivePreview;
 use crate::{
     editor::DocumentRevision,
@@ -31,7 +33,7 @@ use media_engine::{
     error::EngineError, playback::PlaybackPhase, render::LayerIssue, time::MediaTime,
     timeline::PixelSize,
 };
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, sync::Arc, time::Instant};
 
 /// Быстрее восьмикратной скорости глаз уже ничего не различает.
 const MAX_SHUTTLE_RATE: f64 = 8.0;
@@ -53,6 +55,8 @@ pub(super) struct PlaybackBridge {
     phase: PlaybackPhase,
     rate: f64,
     position: MediaTime,
+    /// Когда измерено `position`.
+    measured_at: Option<Instant>,
     /// Где остановиться, если проигрывается выделенный отрезок.
     stop_at: Option<MediaTime>,
     /// Момент последнего кадра текущей версии монтажа.
@@ -73,6 +77,7 @@ impl PlaybackBridge {
             phase: PlaybackPhase::Paused,
             rate: 1.0,
             position: MediaTime::ZERO,
+            measured_at: None,
             stop_at: None,
             shown_at: None,
             arrived: None,
@@ -195,6 +200,7 @@ impl PlaybackBridge {
         };
         let DeviceStatus {
             position,
+            measured_at,
             phase,
             frame,
             levels,
@@ -202,6 +208,7 @@ impl PlaybackBridge {
             device_error,
         } = device.poll();
         self.position = position;
+        self.measured_at = Some(measured_at);
         self.phase = phase;
         player.observe_clock(ClockSnapshot {
             position: to_project_time(position),
@@ -233,6 +240,19 @@ impl PlaybackBridge {
             self.arrived = Some(frame);
         }
         self.stop_at_range_end(player);
+    }
+
+    /// Какое место монтажа слышно и когда это измерено. `None` — сейчас не звучит ничего.
+    pub(super) fn heard(&self) -> Option<Heard> {
+        let is_heard = self.phase == PlaybackPhase::Playing && self.rate == 1.0;
+        let at = self.measured_at.filter(|_| is_heard)?;
+        let position = to_project_time(self.position);
+        Some(Heard { position, at })
+    }
+
+    /// Проигрывание кто-то остановил посреди монтажа.
+    pub(super) fn is_paused(&self) -> bool {
+        self.phase == PlaybackPhase::Paused
     }
 
     fn stop_at_range_end(&mut self, player: &mut PlayerState) {

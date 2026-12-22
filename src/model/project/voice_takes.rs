@@ -1,0 +1,119 @@
+//! Дубли голоса: новый ложится поверх прежних, но ни один не пропадает.
+use super::{
+    Clip, ClipOpError, ClipSpec, InsertedMedia, LinkPolicy, MediaPlace, NewTrackPlace, Project,
+    Speed, Track, TrackKind, TrackState,
+};
+use crate::model::ids::{ClipId, MediaId, TrackId};
+use crate::model::media::MediaKind;
+use crate::model::sound_care::{RoleChoice, SoundRole};
+use crate::model::time::{Time, TimeRange};
+
+/// Где на монтаже звучит дубль.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TakePlace {
+    pub timeline: TimeRange,
+    /// С какого места файла: перед началом в нём лежит звук, записанный во время отсчёта.
+    pub source_start: Time,
+}
+
+impl Project {
+    /// Дорожка для дубля: рядом с прежними дублями `older`, на пустой, а иначе новая. На дорожку
+    /// с музыкой голос не встаёт: у них разная громкость и разное занятие. На выключенную тоже:
+    /// человек не услышал бы того, что только что сказал.
+    pub fn place_for_voice(&self, range: TimeRange, older: &[ClipId]) -> MediaPlace {
+        let holds_takes =
+            |track: &&Track| track.clips().iter().any(|clip| older.contains(&clip.id));
+        let free = || {
+            self.tracks().iter().filter(|track| {
+                let is_usable = !track.locked() && !track.muted();
+                track.kind() == TrackKind::Audio && is_usable && track.is_free_at(range)
+            })
+        };
+        let found = free()
+            .find(holds_takes)
+            .or_else(|| free().find(|track| track.clips().is_empty()));
+        found.map_or(MediaPlace::NewTrack(NewTrackPlace::Bottom), |track| {
+            MediaPlace::Track(track.id())
+        })
+    }
+
+    /// Ставит дубль из файла `media`. Прежние дубли в это же время выключаются ровно на его
+    /// длину: остаются на своих местах, и любой можно включить обратно.
+    pub fn insert_voice_take(
+        &mut self,
+        media: MediaId,
+        place: TakePlace,
+        older: &[ClipId],
+    ) -> Result<InsertedMedia, ClipOpError> {
+        let name = self
+            .media_source(media)
+            .ok_or(ClipOpError::MediaSourceNotFound)?
+            .name()
+            .to_owned();
+        let range = place.timeline;
+        let track = self.place_for_voice(range, older);
+        for clip in older {
+            self.silence_take(*clip, range)?;
+        }
+        let (stream, speed) = (MediaKind::Audio, Speed::NORMAL);
+        let spec = ClipSpec::media_stream(&name, media, stream, range, place.source_start, speed);
+        let inserted = self.insert_media(spec, track)?;
+        self.mark_as_voice(inserted.main.track)?;
+        Ok(inserted)
+    }
+
+    /// Выключает часть дубля внутри `range`. На запертой дорожке всё остаётся как есть.
+    fn silence_take(&mut self, clip: ClipId, range: TimeRange) -> Result<(), ClipOpError> {
+        let track = self
+            .tracks()
+            .iter()
+            .find(|track| track.clip(clip).is_some());
+        let Some(known) = track
+            .filter(|track| !track.locked())
+            .and_then(|t| t.clip(clip))
+        else {
+            return Ok(());
+        };
+        if !known.enabled() || !known.timeline().intersects(range) {
+            return Ok(());
+        }
+        let covered = known.timeline();
+        let mut inside = clip;
+        if covered.start() < range.start() {
+            inside = self.split_clip(clip, range.start())?;
+        }
+        if range.end() < covered.end() {
+            self.split_clip(inside, range.end())?;
+        }
+        self.set_clips_enabled(&[inside], false, LinkPolicy::IgnoreLinks)?;
+        Ok(())
+    }
+
+    /// Короткую реплику программа приняла бы за звуковой эффект. Выбор человека не меняется.
+    fn mark_as_voice(&mut self, track: TrackId) -> Result<(), ClipOpError> {
+        let known = self.track(track).ok_or(ClipOpError::TrackNotFound)?;
+        if known.mix().role == RoleChoice::Guessed {
+            let voice = TrackState::Role(RoleChoice::Chosen(SoundRole::Voice));
+            self.set_track_state(track, voice)?;
+        }
+        Ok(())
+    }
+
+    /// Клипы открытого монтажа, чьи файлы подходят под `is_take`.
+    pub fn voice_takes(&self, is_take: impl Fn(&str) -> bool) -> Vec<ClipId> {
+        let clips = self.tracks().iter().flat_map(Track::clips);
+        let recorded = clips.filter(|clip| {
+            let source = clip
+                .media_source()
+                .and_then(|media| self.media_source(media));
+            source
+                .and_then(|source| source.asset_path())
+                .is_some_and(&is_take)
+        });
+        recorded.map(Clip::id).collect()
+    }
+}
+
+#[cfg(test)]
+#[path = "voice_takes_tests.rs"]
+mod tests;

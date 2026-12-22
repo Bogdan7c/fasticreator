@@ -19,19 +19,6 @@ fn ramp(extension: &str, codec: &str) -> PathBuf {
     )
 }
 
-fn audio_clip(id: u64, path: PathBuf, start: f64, end: f64, source_start: f64) -> AudioClip {
-    AudioClip {
-        id,
-        height: 0,
-        range: range(start, end),
-        segment: segment(path, source_start),
-        style: Arc::new(FixedStyle(VisualStyle::default(), 1.0)),
-        effects: Effects::default(),
-        fade_in: MediaTime::ZERO,
-        fade_out: MediaTime::ZERO,
-    }
-}
-
 fn with_clips(clips: Vec<AudioClip>) -> Timeline {
     let mut timeline = timeline(Vec::new());
     timeline.audio_clips = clips;

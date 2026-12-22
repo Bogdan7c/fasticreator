@@ -10,7 +10,7 @@ use media_engine::{
     time::MediaTime,
     timeline::{AudioFormat, MasterOutput, PixelSize, Timeline},
 };
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 /// Кадр, готовый к показу.
 #[derive(Debug, Clone)]
@@ -24,7 +24,9 @@ pub(crate) struct DeviceFrame {
 
 #[derive(Debug, Clone)]
 pub(crate) struct DeviceStatus {
+    /// Место монтажа, которое слышно в момент `measured_at`.
     pub(crate) position: MediaTime,
+    pub(crate) measured_at: Instant,
     pub(crate) phase: PlaybackPhase,
     /// Новый кадр; `None` — прежний ещё верен.
     pub(crate) frame: Option<DeviceFrame>,
@@ -117,6 +119,7 @@ impl PlaybackDevice for EnginePlayback {
         let status = self.0.poll();
         DeviceStatus {
             position: status.position,
+            measured_at: status.measured_at,
             phase: status.phase,
             frame: status.frame.map(|frame| DeviceFrame {
                 picture: FramePicture::Gpu(frame.texture),

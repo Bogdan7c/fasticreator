@@ -1,10 +1,10 @@
-# Sound mix (2026-12, stages 1-2 of 4)
+# Sound mix (2026-12, stages 1-3 of 4)
 
 Human-readable: `docs/editing.md` (Громкость и сведение), `docs/media-engine.md` (Сведение звука).
 
 ## Owner decisions
 - Depths: one "Balance sound" button -> clip -> track -> mixer. The mixer is hidden by default.
-- Done in stage 2: LUFS, track types, levelling, live ducking (never baked into keyframes), balance button (-14 LUFS / 1 dB peak margin by default, applied only by the button). Next: 3) voice recording; 4) neural voice cleanup.
+- Done in stage 2: LUFS, track types, levelling, live ducking (never baked into keyframes), balance button (-14 LUFS / 1 dB peak margin by default, applied only by the button). Done in stage 3: voice recording, see `mem:voice-recording`. Next: 4) neural voice cleanup.
 - Neural code lives in ONE module shared by sound and video, GPU only, preferably Vulkan, no CPU fallback. Ways of running models are to be discussed with the owner first.
 - Old projects must sound the same, except that overload no longer crackles.
 

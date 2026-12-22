@@ -28,6 +28,8 @@ pub enum EngineError {
     Gpu(String),
     #[error("звуковое устройство: {0}")]
     AudioDevice(String),
+    #[error("микрофон: {0}")]
+    Microphone(String),
     #[error("недопустимые параметры: {0}")]
     InvalidRequest(String),
     /// Работу остановил пользователь: это не сбой.

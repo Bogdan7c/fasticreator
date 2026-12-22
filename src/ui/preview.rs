@@ -8,6 +8,7 @@ mod late_frame;
 mod timecode;
 mod transport;
 mod transport_fit;
+mod voice;
 // Подмодуль overlay: painter и pointer-жесты остаются вне preview transport и media pipeline.
 mod canvas;
 /// Ручки маски и рисование контура.
@@ -66,6 +67,8 @@ pub struct PreviewSurface {
 pub enum PreviewAction {
     // Операция над единым PlayerState и сервисным транспортом.
     Transport(TransportAction),
+    /// Начать запись голоса или закончить её.
+    RecordVoice,
     // Новое сохраняемое качество кадров preview.
     SetPreviewQuality(PreviewQuality),
     // Новое сохраняемое соотношение сторон кадра проекта.
@@ -239,6 +242,7 @@ pub fn show(
         document,
         config,
     );
+    voice::show_progress(&stage, frame_area_rect, state.voice.as_ref(), config);
     actions.extend(canvas_actions.into_iter().map(PreviewAction::Editor));
     // Полоса транспорта использует requested time из PlayerState, а не shown_at текстуры.
     transport::show(ui, state, config, settings, duration, &mut actions);

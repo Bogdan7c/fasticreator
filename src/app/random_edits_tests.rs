@@ -22,15 +22,16 @@ use crate::model::effects::BuiltInTransition;
 use crate::model::effects::{BuiltInEffect, EffectSettings};
 use crate::model::ids::ClipId;
 use crate::model::keyframe::{Curve, CurveHandle, Easing, KeyframeParameter, StyleParameter};
+use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::project::{
-    Clip, ClipEdge, ClipFades, ClipPace, Material, Project, SequenceId, SourceEdit, Speed, Track,
-    TrackEffectChange, TrackKind, TrackState,
+    Clip, ClipEdge, ClipFades, ClipPace, Material, Project, SequenceId, SourceEdit, Speed,
+    TakePlace, Track, TrackEffectChange, TrackKind, TrackState,
 };
 use crate::model::settings::FrameRate;
 use crate::model::sound_care::{Ducking, RoleChoice, SoundRole, VoiceCare};
 use crate::model::sound_mix::{Balance, Volume};
 use crate::model::speed_curve::{Focus, SpeedCurve, SpeedPreset};
-use crate::model::time::Time;
+use crate::model::time::{Time, TimeRange};
 use crate::model::{
     mask::{
         Contour, ContourEdit, ContourPoint, MaskAnchor, MaskOwner, MaskParameter, MaskSettings,
@@ -523,6 +524,26 @@ fn track_effect_change(effects: &[EffectInstance], dice: &mut Dice) -> TrackEffe
     }
 }
 
+/// Дубль голоса в случайном месте; прежние дубли под ним замолкают.
+fn voice_take(document: &Project, dice: &mut Dice) -> EditorCommand {
+    let rate = document.settings().frame_rate();
+    let frame = |index: usize| rate.nearest_frame_start(seconds(index as f64 / 30.0));
+    let from = dice.roll(300);
+    let to = from + 3 + dice.roll(150);
+    let source_start = seconds(3.0);
+    let streams = MediaStreams::only(MediaKind::Audio);
+    let source = MediaSourceSpec::new("Voice", streams, seconds(60.0))
+        .with_path("/takes/Voice recordings/Voice 1.wav");
+    EditorCommand::AddVoiceTake {
+        source,
+        place: TakePlace {
+            timeline: TimeRange::new(frame(from), frame(to)).unwrap(),
+            source_start,
+        },
+        older: document.voice_takes(super::voice_recording::is_take),
+    }
+}
+
 fn sound_step(window: &mut Window, dice: &mut Dice) -> String {
     let document = window.app().document();
     let sounds = || {
@@ -546,7 +567,8 @@ fn sound_step(window: &mut Window, dice: &mut Dice) -> String {
     };
     let role = dice.pick(&SoundRole::ALL);
     let care = VoiceCare::default().with_evenness(dice.between(-20.0, 120.0));
-    let command = match dice.roll(11) {
+    let command = match dice.roll(12) {
+        11 => voice_take(document, dice),
         0..=2 => match with_point_at(&line, moment(dice.between(0.0, 1.0))) {
             Some(line) => shaped(line),
             None => return "volume point: taken".to_owned(),

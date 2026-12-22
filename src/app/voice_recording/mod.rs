@@ -1,0 +1,245 @@
+//! Запись голоса: от нажатия до дубля на монтаже.
+//!
+//! Микрофон включается до отсчёта, поэтому первое слово не теряется, даже если его сказали чуть
+//! раньше нуля. Здесь живёт одна идущая запись; документ и проигрыватель меняет приложение.
+mod folder;
+mod placement;
+#[cfg(test)]
+mod tests;
+
+pub(super) use placement::Heard;
+
+use crate::engine::{recorder::VoiceRun, to_project_time};
+use crate::model::project::TakePlace;
+use crate::model::settings::FrameRate;
+use crate::model::time::Time;
+use crate::state::voice::{MicrophoneSound, PEAKS_PER_SECOND, VoiceStage, VoiceView};
+use media_engine::{
+    error::EngineError,
+    recording::{RecordingPhase, Take},
+};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+const COUNTDOWN_SECONDS: f64 = 3.0;
+/// Сколько монтаж должен проиграть, чтобы часы карты успокоились. Привязка дальше не меняется.
+const SETTLING: Duration = Duration::from_secs(1);
+/// Тише этого у включённого микрофона не бывает: он всегда слышит хотя бы комнату.
+const DEAD_SILENCE: f32 = 0.000_3;
+/// Сколько секунд такой тишины считать неисправностью.
+const DEAD_SILENCE_SECONDS: usize = 2;
+/// Сколько ждать, пока допишется файл, если окно закрывается прямо сейчас.
+const LAST_WAIT: Duration = Duration::from_secs(2);
+
+/// Проигрывание, под которое говорят.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Accompaniment {
+    /// Монтаж играет.
+    Montage,
+    /// Играть нечего: монтаж пуст или плейхед в самом конце.
+    Nothing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Stage {
+    Opening,
+    Counting {
+        ends_at: f64,
+    },
+    Rolling {
+        since: f64,
+        accompaniment: Accompaniment,
+    },
+    Finishing,
+    /// Отсчёт прервали: файл дописывается только затем, чтобы его убрать.
+    Cancelled,
+}
+
+/// Что приложение должно сделать после очередного шага.
+#[derive(Debug, PartialEq)]
+pub(super) enum VoiceStep {
+    /// Отсчёт кончился: пора играть монтаж.
+    Go,
+    Done(Take),
+    Failed(EngineError),
+}
+
+pub(super) struct VoiceRecording {
+    run: Box<dyn VoiceRun>,
+    stage: Stage,
+    start: Time,
+    /// Привязка места монтажа к часам.
+    heard: Option<Heard>,
+    /// Когда монтаж впервые стал слышен.
+    heard_since: Option<Instant>,
+}
+
+impl VoiceRecording {
+    pub(super) fn new(run: Box<dyn VoiceRun>, start: Time) -> Self {
+        Self {
+            run,
+            stage: Stage::Opening,
+            start,
+            heard: None,
+            heard_since: None,
+        }
+    }
+
+    pub(super) fn view(&self) -> VoiceView {
+        VoiceView {
+            stage: VoiceStage::Preparing,
+            start: self.start,
+            elapsed: Time::ZERO,
+            peaks: Vec::new(),
+            hidden_peaks: 0,
+            track: None,
+        }
+    }
+
+    /// Говорят ли уже: до этого запись можно только отменить.
+    pub(super) fn is_rolling(&self) -> bool {
+        matches!(self.stage, Stage::Rolling { .. })
+    }
+
+    pub(super) fn is_finishing(&self) -> bool {
+        self.stage == Stage::Finishing
+    }
+
+    pub(super) fn is_cancelled(&self) -> bool {
+        self.stage == Stage::Cancelled
+    }
+
+    /// Монтаж уже звучал во время этой записи: до того пауза означает лишь разгон.
+    pub(super) fn has_played(&self) -> bool {
+        self.heard_since.is_some()
+    }
+
+    /// Монтаж должен играть, пока идёт запись.
+    pub(super) fn needs_playback(&self) -> bool {
+        let montage = Accompaniment::Montage;
+        matches!(self.stage, Stage::Rolling { accompaniment, .. } if accompaniment == montage)
+    }
+
+    /// Отсчёт кончился, монтаж пущен либо играть нечего.
+    pub(super) fn roll(&mut self, accompaniment: Accompaniment, now: f64) {
+        self.stage = Stage::Rolling {
+            since: now,
+            accompaniment,
+        };
+        // Пока монтаж не слышен, дубль привязан к концу отсчёта: сказанное не потеряется, даже
+        // если звуковая карта так и не заиграла.
+        let (position, at) = (self.start, Instant::now());
+        self.heard = Some(Heard { position, at });
+    }
+
+    /// Проигрыватель сообщает, какое место монтажа слышно.
+    pub(super) fn hear(&mut self, heard: Heard) {
+        if !self.needs_playback() {
+            return;
+        }
+        let first = *self.heard_since.get_or_insert(heard.at);
+        if heard.at.saturating_duration_since(first) <= SETTLING {
+            self.heard = Some(heard);
+        }
+    }
+
+    /// Просит закончить и сохранить сказанное.
+    pub(super) fn finish(&mut self) {
+        self.run.finish();
+        self.stage = Stage::Finishing;
+    }
+
+    /// Бросает запись, не дожидаясь её: микрофон может включаться секунду.
+    pub(super) fn cancel(&mut self) {
+        self.run.finish();
+        self.stage = Stage::Cancelled;
+    }
+
+    /// Чем кончилась брошенная запись. `None` — ещё не кончилась.
+    pub(super) fn cancelled_outcome(&self) -> Option<Result<Take, EngineError>> {
+        match self.run.phase() {
+            RecordingPhase::Finished(take) => Some(Ok(take)),
+            RecordingPhase::Failed(error) => Some(Err(error)),
+            RecordingPhase::Opening | RecordingPhase::Recording => None,
+        }
+    }
+
+    /// Обычный шаг кадра. `now` — время окна в секундах, `view` — то, что покажут панели.
+    pub(super) fn advance(&mut self, now: f64, view: &mut VoiceView) -> Option<VoiceStep> {
+        view.peaks.extend(self.run.peaks_after(view.peaks.len()));
+        match self.run.phase() {
+            RecordingPhase::Finished(take) => return Some(VoiceStep::Done(take)),
+            RecordingPhase::Failed(error) => return Some(VoiceStep::Failed(error)),
+            RecordingPhase::Recording if self.stage == Stage::Opening => {
+                self.stage = Stage::Counting {
+                    ends_at: now + COUNTDOWN_SECONDS,
+                };
+            }
+            RecordingPhase::Opening | RecordingPhase::Recording => {}
+        }
+        let mut step = None;
+        view.stage = match self.stage {
+            Stage::Opening => VoiceStage::Preparing,
+            Stage::Counting { ends_at } if now >= ends_at => {
+                view.hidden_peaks = view.peaks.len();
+                step = Some(VoiceStep::Go);
+                VoiceStage::Recording(MicrophoneSound::Heard)
+            }
+            Stage::Counting { ends_at } => {
+                let left = (ends_at - now).min(COUNTDOWN_SECONDS);
+                VoiceStage::Counting(left.ceil() as u32)
+            }
+            Stage::Rolling { since, .. } => {
+                view.elapsed = Time::try_from_secs_f64(now - since).unwrap_or(view.elapsed);
+                VoiceStage::Recording(microphone_sound(&view.peaks))
+            }
+            Stage::Finishing | Stage::Cancelled => VoiceStage::Saving,
+        };
+        step
+    }
+
+    /// Место дубля. `None` — после начала ничего не сказано.
+    pub(super) fn place(&self, take: &Take, rate: FrameRate) -> Option<TakePlace> {
+        let heard = self.heard?;
+        let length = to_project_time(take.length);
+        placement::place(self.start, heard, (take.captured_at, length), rate)
+    }
+
+    /// Останавливает запись и ждёт её файл. Нужно там, где следующего кадра уже не будет.
+    pub(super) fn finish_now(&mut self) -> Option<Take> {
+        self.finish();
+        let patience = Instant::now() + LAST_WAIT;
+        loop {
+            match self.run.phase() {
+                RecordingPhase::Finished(take) => return Some(take),
+                RecordingPhase::Failed(_) => return None,
+                _ if Instant::now() > patience => return None,
+                _ => std::thread::sleep(Duration::from_millis(2)),
+            }
+        }
+    }
+}
+
+fn microphone_sound(peaks: &[f32]) -> MicrophoneSound {
+    let enough = DEAD_SILENCE_SECONDS * PEAKS_PER_SECOND as usize;
+    let Some(latest) = peaks.len().checked_sub(enough).map(|from| &peaks[from..]) else {
+        return MicrophoneSound::Heard;
+    };
+    if latest.iter().all(|peak| *peak < DEAD_SILENCE) {
+        MicrophoneSound::Missing
+    } else {
+        MicrophoneSound::Heard
+    }
+}
+
+/// Файл нового дубля для проекта из файла `project` или в папке `program`.
+pub(super) fn new_take_path(
+    project: Option<&Path>,
+    program: Option<&Path>,
+) -> std::io::Result<PathBuf> {
+    let folder = folder::folder_for(project, program)
+        .ok_or_else(|| std::io::Error::other("no folder for recordings"))?;
+    folder::new_take_in(&folder)
+}
+
+pub(super) use folder::is_take;

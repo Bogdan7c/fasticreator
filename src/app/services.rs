@@ -5,6 +5,7 @@ use crate::{
     engine::{
         playback::{EnginePlayback, PlaybackDevice},
         provider::{EngineMediaProvider, ProviderSettings},
+        recorder::{SystemMicrophone, VoiceInput},
     },
     export::{ExportRunner, HelperProcess},
     gpu_textures::GpuSession,
@@ -18,10 +19,13 @@ pub(super) struct EngineServices {
     pub(super) media: Box<dyn MediaProvider>,
     pub(super) pictures: PictureLoader,
     pub(super) exports: Box<dyn ExportRunner>,
+    pub(super) microphone: Box<dyn VoiceInput>,
     #[cfg(test)]
     pub(super) fake_playback: Option<crate::engine::fake::FakePlayback>,
     #[cfg(test)]
     pub(super) fake_exports: crate::export::fake::FakeRunner,
+    #[cfg(test)]
+    pub(super) fake_microphone: crate::engine::recorder::fake::FakeMicrophone,
 }
 
 impl EngineServices {
@@ -36,6 +40,7 @@ impl EngineServices {
         let media = EngineMediaProvider::new(gpu.gpu.clone(), gpu.wake.clone(), settings)
             .context("Не удалось запустить потоки разбора файлов")?;
         let exports = HelperProcess::new(gpu.wake.clone());
+        let microphone = SystemMicrophone::new(gpu.wake.clone());
         let playback = EnginePlayback::new(gpu.gpu, gpu.wake)
             .context("Не удалось запустить потоки воспроизведения")?;
         Ok(Self {
@@ -43,10 +48,13 @@ impl EngineServices {
             media: Box::new(media),
             pictures: PictureLoader::new(gpu.textures),
             exports: Box::new(exports),
+            microphone: Box::new(microphone),
             #[cfg(test)]
             fake_playback: None,
             #[cfg(test)]
             fake_exports: Default::default(),
+            #[cfg(test)]
+            fake_microphone: Default::default(),
         })
     }
 
@@ -55,6 +63,7 @@ impl EngineServices {
     pub(super) fn for_tests() -> Self {
         let playback = crate::engine::fake::FakePlayback::new();
         let exports = crate::export::fake::FakeRunner::default();
+        let microphone = crate::engine::recorder::fake::FakeMicrophone::default();
         Self {
             playback: Box::new(playback.clone()),
             media: Box::new(crate::media::MockMediaProvider::new(
@@ -62,8 +71,10 @@ impl EngineServices {
             )),
             pictures: PictureLoader::default(),
             exports: Box::new(exports.clone()),
+            microphone: Box::new(microphone.clone()),
             fake_playback: Some(playback),
             fake_exports: exports,
+            fake_microphone: microphone,
         }
     }
 }

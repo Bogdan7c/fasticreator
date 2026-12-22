@@ -30,6 +30,7 @@ pub mod sequence;
 pub mod drag;
 pub mod sound_drag;
 pub mod speed_line;
+pub mod voice;
 // Подмодуль работы с маркерами линейки: выбор и перетаскивание.
 pub mod marker;
 
