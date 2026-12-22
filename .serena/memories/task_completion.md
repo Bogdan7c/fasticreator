@@ -1,6 +1,6 @@
 # Done checks
 
-- All suites from `mem:suggested_commands` pass; clippy without warnings; fmt clean.
+- All suites from `mem:suggested_commands` pass; clippy without warnings both with `--all-targets` and without it (tests turn on `gpu/readback` and `media-engine/test-support`, which hides dead code of the normal build); fmt clean.
 - A feature has a test through its real path: key or click -> document -> what is shown. Engine features check pixels/samples of generated files, UI features use `egui_kittest` windows with `src/engine/fake.rs`.
 - Interface changes: look at the golden candidates before accepting; run the app once on a live project.
 - Text that never fits or controls that do nothing are defects.
