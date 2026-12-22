@@ -502,6 +502,12 @@ impl<'a> NumberField<'a> {
             // Считаем только само перетаскивание и последний его кадр.
             return None;
         }
+        // Протяжка кончилась, а кнопку мыши никто не отпускал: её отменили клавишей Escape.
+        // Прежнее значение возвращает владелец документа, полю менять уже нечего.
+        if response.drag_stopped() && !ui.input(|input| input.pointer.any_released()) {
+            ui.data_mut(|data| data.remove::<DragOrigin>(id));
+            return None;
+        }
         // Смешанному набору не от чего считать движение.
         let current = self.value.single()?;
         // Где курсор находится сейчас: положение берём у указателя, а не у отклика,

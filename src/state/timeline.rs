@@ -9,6 +9,7 @@ use crate::model::keyframe::KeyframeParameter;
 use crate::model::time::{Time, TimeSpan};
 // Импортируем состояние активного жеста и рамки выделения: они принадлежат таймлайну.
 use super::drag::{Marquee, TimelineDrag};
+use super::sound_drag::SoundHand;
 use super::speed_line::SpeedLine;
 // Импортируем геометрию видимого окна времени.
 use crate::timeline::view::{TimelineView, TimelineZoom, ZOOM_STEP_FACTOR};
@@ -109,6 +110,7 @@ pub struct TimelineState {
     // Незавершённое перетаскивание ключа без промежуточных document writes.
     keyframe_drag: Option<KeyframeDrag>,
     pub speed_line: SpeedLine,
+    pub sound_hand: SoundHand,
 }
 
 // Реализация начального состояния таймлайна.
@@ -148,6 +150,7 @@ impl Default for TimelineState {
             // Drag ключа начинается только на diamond lane.
             keyframe_drag: None,
             speed_line: SpeedLine::default(),
+            sound_hand: SoundHand::default(),
         }
     }
 }
@@ -512,8 +515,11 @@ impl TimelineState {
 
     // Проверяем, идёт ли сейчас жест или рисование рамки.
     pub fn is_interacting(&self) -> bool {
-        // Любое из двух означает, что таймлайн занят вводом.
-        self.drag.is_some() || self.marquee.is_some() || self.keyframe_drag.is_some()
+        // Любое из этого означает, что таймлайн занят вводом.
+        self.drag.is_some()
+            || self.marquee.is_some()
+            || self.keyframe_drag.is_some()
+            || self.sound_hand.moves_in_time()
     }
 
     // Снимаем незавершённый жест и рамку без последствий для документа.
@@ -528,6 +534,7 @@ impl TimelineState {
         // Рамки больше нет.
         self.marquee = None;
         self.speed_line.release();
+        self.sound_hand.release();
         // Незавершённый keyframe drag не оставляет stale адрес после потери фокуса.
         self.keyframe_drag = None;
     }

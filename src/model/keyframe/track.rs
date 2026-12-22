@@ -285,6 +285,15 @@ impl<K: Ord + Copy> ParameterTracks<K> {
         Ok(())
     }
 
+    /// Ставит ручке готовую дорожку вместо прежней. Пустая снимает анимацию.
+    pub(crate) fn replace(&mut self, parameter: K, track: KeyframeTrack) {
+        if track.is_animated() {
+            self.0.insert(parameter, track);
+        } else {
+            self.0.remove(&parameter);
+        }
+    }
+
     /// Правка уже анимированной ручки. Опустевшая дорожка исчезает.
     pub(crate) fn change(
         &mut self,

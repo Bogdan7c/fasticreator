@@ -1,8 +1,10 @@
 //! Проигрыватель таймлайна. Интерфейс отдаёт команды и забирает готовое, никогда не ожидая:
 //! кадры рисует один поток, звук готовит другой.
 mod clock;
+mod meter_tape;
 mod session;
 mod sound;
+mod soundtrack;
 
 #[cfg(test)]
 mod tests;
@@ -10,6 +12,7 @@ mod tests;
 pub use session::PlaybackPhase;
 
 use crate::{
+    audio::SoundLevels,
     render::{FrameRenderer, LayerIssue, RenderPace, RenderedFrame},
     time::MediaTime,
     timeline::{PixelSize, Timeline},
@@ -72,8 +75,8 @@ pub struct PlayerStatus {
     pub phase: PlaybackPhase,
     /// Новый кадр для показа; `None` — прежний ещё верен.
     pub frame: Option<RenderedFrame>,
-    /// Пиковая громкость левого и правого каналов, 0..1.
-    pub levels: [f32; 2],
+    /// Громкость звука, который слышен сейчас.
+    pub levels: SoundLevels,
     pub sound_issues: Vec<LayerIssue>,
     /// Почему нет звука: карта не найдена или отключена.
     pub device_error: Option<String>,
@@ -81,7 +84,7 @@ pub struct PlayerStatus {
 
 pub struct Player {
     shared: Arc<Shared>,
-    levels: Arc<sound::Levels>,
+    speakers: Arc<sound::Speakers>,
     threads: Vec<JoinHandle<()>>,
 }
 
@@ -98,7 +101,7 @@ impl Player {
         });
         let mut player = Self {
             shared: shared.clone(),
-            levels: Arc::default(),
+            speakers: Arc::default(),
             threads: Vec::new(),
         };
         let picture = shared.clone();
@@ -108,11 +111,11 @@ impl Player {
                 .name("fasticut-picture".into())
                 .spawn(move || run_picture(&picture, gpu, &blank, &wake))?,
         );
-        let levels = player.levels.clone();
+        let speakers = player.speakers.clone();
         player.threads.push(
             std::thread::Builder::new()
                 .name("fasticut-sound".into())
-                .spawn(move || sound::run(&shared, levels))?,
+                .spawn(move || sound::run(&shared, speakers))?,
         );
         Ok(player)
     }
@@ -138,11 +141,11 @@ impl Player {
 
     /// Выключает звук в колонках. Часы, индикатор и громкость в проекте не меняются.
     pub fn set_muted(&self, muted: bool) {
-        self.levels.set_muted(muted);
+        self.speakers.set_muted(muted);
     }
 
     /// `rate` — скорость: 1 обычная, 2 вдвое быстрее, отрицательная — назад.
-    /// Звук есть только на обычной скорости.
+    /// Звук слышен до четырёхкратной скорости, в обе стороны.
     pub fn play(&self, rate: f64) {
         self.change(|session, now| session.play(rate, now));
     }
@@ -167,7 +170,7 @@ impl Player {
             position: session.position(now),
             phase: session.phase(),
             frame: session.take_picture(now),
-            levels: self.levels.read(),
+            levels: session.levels(now),
             sound_issues: session.sound_issues.clone(),
             device_error: session.device_error.clone(),
         }

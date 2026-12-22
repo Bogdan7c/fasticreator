@@ -161,7 +161,7 @@ fn a_change_of_speed_is_heard_at_once() {
     listen(&mut mixer, &with_clips(vec![clip.clone()]), 0.0, 2.0);
     clip.segment.pace = varying(&[(0.0, 0.0, 1.0), (1.0, 1.0, 3.0)]);
     let heard = listen(&mut mixer, &with_clips(vec![clip]), 2.0, 0.5);
-    close(heard[0], 0.4, SYNC / 10.0 + 1e-3);
+    close(heard[READ_AHEAD], 0.4, SYNC / 10.0 + 2e-3);
 }
 
 /// Сколько процессорного времени стоит секунда звука одного клипа. Запускать в release:

@@ -4,6 +4,7 @@
 // Импортируем точное время документа.
 // Импортируем тип времени документа.
 use crate::model::time::{Time, TimeRange};
+use crate::state::levels::PlaybackLevels;
 
 /// Состояние часов проигрывателя.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,8 +112,7 @@ pub struct PlayerState {
     playhead: Time,
     // Скорость последнего запуска: превью подписывает её при перемотке.
     rate: f64,
-    // Пиковая громкость левого и правого каналов для индикатора.
-    levels: [f32; 2],
+    levels: PlaybackLevels,
     // Масштаб холста превью в процентах.
     pub preview_zoom: f32,
     // Включён ли мониторинг звука preview: это не громкость клипов документа.
@@ -135,7 +135,7 @@ impl Default for PlayerState {
             // Плейхед стоит в начале документа: стартовая позиция зависит от проекта.
             playhead: Time::ZERO,
             rate: 1.0,
-            levels: [0.0; 2],
+            levels: PlaybackLevels::default(),
             // Масштаб холста 100 процентов (по размеру).
             preview_zoom: 100.0,
             // Мониторинг включён для нового сеанса, но не меняет данные клипов.
@@ -189,16 +189,11 @@ impl PlayerState {
     pub fn rate(&self) -> f64 {
         self.rate
     }
-    /// Громкость левого и правого каналов, 0..1. На паузе — тишина: последнее измерение
-    /// могло прийти уже после остановки и застыло бы на экране.
-    pub fn levels(&self) -> [f32; 2] {
-        if self.is_playing {
-            self.levels
-        } else {
-            [0.0; 2]
-        }
+    /// Громкость того, что слышно сейчас. Когда игра стоит, проигрыватель сообщает тишину.
+    pub fn levels(&self) -> &PlaybackLevels {
+        &self.levels
     }
-    pub fn observe_levels(&mut self, levels: [f32; 2]) {
+    pub fn observe_levels(&mut self, levels: PlaybackLevels) {
         self.levels = levels;
     }
     /// UI владеет только локальными настройками и фазой жеста.

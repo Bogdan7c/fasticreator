@@ -62,6 +62,8 @@ pub enum WorkspaceAction {
     ResetLayout,
     // Включить или выключить паузу при скраббинге.
     SetPauseOnScrub(bool),
+    /// Показать или спрятать микшер.
+    ToggleMixer,
 }
 
 // Что панель получает от владельца настроек на этот кадр.
@@ -198,6 +200,10 @@ impl Workspace {
             // Пауза при скраббинге: настройка не влияет на окно, но её нужно сохранить.
             WorkspaceAction::SetTheme(theme) => {
                 self.settings.theme = theme;
+                self.mark_pending(ctx);
+            }
+            WorkspaceAction::ToggleMixer => {
+                self.settings.mixer_visible = !self.settings.mixer_visible;
                 self.mark_pending(ctx);
             }
             WorkspaceAction::SetPauseOnScrub(pause) => {

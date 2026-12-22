@@ -21,6 +21,8 @@ pub enum LostOnUnfold {
     Look,
     Animation,
     Fades,
+    /// Громкость внутри и снаружи вместе выше предела шкалы.
+    Loudness,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,7 +58,11 @@ impl Project {
         // Связь внутри одного экземпляра общая у картинки и звука, а у разных копий своя.
         let mut copied_links: HashMap<ClipId, CopiedLinks> = HashMap::new();
         for (half, instance) in instances {
-            for lost in self.clip(half).into_iter().flat_map(own_settings) {
+            let too_loud = self
+                .is_too_loud_unfolded(half)
+                .then_some(LostOnUnfold::Loudness);
+            let settings = self.clip(half).into_iter().flat_map(own_settings);
+            for lost in settings.chain(too_loud) {
                 if !unfolded.lost.contains(&lost) {
                     unfolded.lost.push(lost);
                 }
@@ -67,6 +73,21 @@ impl Project {
         }
         self.drop_lonely_links(&unfolded.clips);
         Ok(unfolded)
+    }
+
+    /// Не хватит ли одной дорожке шкалы на громкость двух: своей и той, где лежал клип.
+    fn is_too_loud_unfolded(&self, half: ClipId) -> bool {
+        let mut tracks = self.tracks.iter();
+        let holder = tracks.find(|track| track.clip(half).is_some());
+        let inside = self.compound_of(half).ok();
+        let inside = inside.and_then(|compound| self.montage(SequenceId::Compound(compound)));
+        holder.zip(inside).is_some_and(|(holder, inside)| {
+            holder.kind == TrackKind::Audio
+                && inside
+                    .tracks()
+                    .iter()
+                    .any(|track| track.mix.is_too_loud_through(holder.mix))
+        })
     }
 
     /// Один адрес на картинку и звук, стоящие друг под другом.
@@ -129,6 +150,25 @@ impl Project {
         inner
             .tracks
             .retain(|track| (track.kind == TrackKind::Audio) == is_sound);
+        // Соло внутри касалось только соседей внутри: снаружи его роль играет выключенный звук.
+        let silenced: Vec<bool> = inner
+            .tracks
+            .iter()
+            .map(|track| !track.muted && track.is_silenced_among(&inner.tracks))
+            .collect();
+        for (track, silenced) in inner.tracks.iter_mut().zip(silenced) {
+            track.mix.solo = false;
+            if !silenced {
+                continue;
+            }
+            // Слои эффектов соло не выключает, поэтому рядом с ними молчат сами клипы.
+            if track.clips.iter().any(Clip::is_adjustment) {
+                let sounding = track.clips.iter_mut().filter(|clip| !clip.is_adjustment());
+                sounding.for_each(|clip| clip.enabled = false);
+            } else {
+                track.muted = true;
+            }
+        }
         let shift = outer.start().ticks() - from.ticks();
         for track in &mut inner.tracks {
             track.clips = std::mem::take(&mut track.clips)

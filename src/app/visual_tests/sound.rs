@@ -1,0 +1,73 @@
+//! Микшер с живыми уровнями и линия громкости с точками.
+
+use super::{Evidence, evidence, harness_with, settle};
+use crate::app::EditorApp;
+use crate::editor::{EditorCommand, volume_edit::with_point_at};
+use crate::model::fixtures::FixtureId;
+use crate::model::project::{TrackKind, TrackState, VolumeLine};
+use crate::model::sound_mix::{Balance, Volume};
+use crate::model::time::Time;
+use egui::Vec2;
+use egui_kittest::{Harness, kittest::Queryable as _};
+use media_engine::audio::{SoundLevels, TrackLevel};
+
+pub(super) fn gallery(mode: Evidence) {
+    let mut ui = mixed_window("version = 2\ntheme = \"dark\"\n");
+    evidence(&mut ui, "mixer", mode);
+    let mut ui = mixed_window("version = 2\ntheme = \"light\"\n");
+    evidence(&mut ui, "light-mixer", mode);
+}
+
+/// Музыка тише речи, на ней две точки громкости, общий выход упёрся в ограничитель.
+fn mixed_window(settings: &str) -> Harness<'static, EditorApp> {
+    let mut ui = harness_with(FixtureId::Demo, Vec2::new(1360.0, 780.0), settings);
+    let app = ui.state_mut();
+    let sounds = app.document().tracks().iter();
+    let track = sounds
+        .filter(|track| track.kind() == TrackKind::Audio)
+        .find(|track| !track.clips().is_empty())
+        .unwrap();
+    let (id, clip) = (track.id(), &track.clips()[0]);
+    let part = |share: f64| Time::from_ticks((clip.duration().ticks() as f64 * share) as i64);
+    let mut line = VolumeLine::Level(Volume::from_db(-14.0));
+    for share in [0.3, 0.45] {
+        line = with_point_at(&line, part(share)).unwrap();
+    }
+    let VolumeLine::Keys(mut keys) = line else {
+        unreachable!("точки уже поставлены")
+    };
+    keys.upsert(part(0.45), Volume::from_db(2.0).percent())
+        .unwrap();
+    let commands = [
+        EditorCommand::SetClipVolumeLine {
+            clip: clip.id(),
+            line: VolumeLine::Keys(keys),
+        },
+        EditorCommand::SetTrackState {
+            track: id,
+            state: TrackState::Volume(Volume::from_db(-6.0)),
+        },
+        EditorCommand::SetTrackState {
+            track: id,
+            state: TrackState::Balance(Balance::from_percent(-30.0)),
+        },
+        EditorCommand::SetTrackState {
+            track: id,
+            state: TrackState::Solo(true),
+        },
+    ];
+    for command in commands {
+        app.controller.apply(command).unwrap();
+    }
+    app.fake_playback().state().levels = SoundLevels {
+        output: [0.89, 0.71],
+        reduction_db: 2.4,
+        tracks: vec![TrackLevel {
+            track: id.value(),
+            peaks: [0.5, 0.22],
+        }],
+    };
+    ui.get_by_label("Mixer").click();
+    settle(&mut ui);
+    ui
+}

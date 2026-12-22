@@ -165,6 +165,8 @@ pub fn timeline(tracks: Vec<Vec<VisualClip>>) -> Timeline {
                 transitions: Vec::new(),
             })
             .collect(),
+        audio_tracks: Vec::new(),
+        master: MasterOutput::default(),
         audio_clips: Vec::new(),
         audio_layers: Vec::new(),
     }

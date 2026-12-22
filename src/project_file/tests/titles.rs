@@ -10,7 +10,7 @@ use crate::{
     project_file::{
         LoadError,
         read::decode,
-        schema::{FORMAT_VERSION, FORMAT_VERSION_WITHOUT_LAYERS},
+        schema::{FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_MIX},
         write::encode,
     },
 };
@@ -106,7 +106,10 @@ fn file_of(project: &Project) -> Value {
 #[test]
 fn a_fully_decorated_title_survives_the_file() {
     let (project, clip) = decorated();
-    assert_eq!(file_of(&project)["version"], json!(FORMAT_VERSION));
+    assert_eq!(
+        file_of(&project)["version"],
+        json!(FORMAT_VERSION_WITHOUT_MIX)
+    );
     let opened = decode(&encode(&project).unwrap()).unwrap();
     assert_eq!(
         opened.clip(clip).unwrap().text_presentation(),

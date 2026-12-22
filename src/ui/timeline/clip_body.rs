@@ -47,6 +47,13 @@ fn paint_missing(painter: &Painter, rect: Rect, theme: &AppTheme) {
     }
 }
 
+/// Во сколько раз клип, который занимает `rect`, меняет размах волны под точкой `x`.
+pub(super) fn loudness_at(clip: &Clip, rect: Rect, x: f32) -> f32 {
+    let share = f64::from(x - rect.left()) / f64::from(rect.width());
+    let local = (share.clamp(0.0, 1.0) * clip.duration().ticks() as f64) as i64;
+    clip.loudness_at(Time::from_ticks(local))
+}
+
 /// Клип на экране.
 pub(super) struct ClipBody<'a> {
     pub(super) clip: &'a Clip,
@@ -92,8 +99,9 @@ impl ClipBody<'_> {
             }
             MediaKind::Audio => {
                 if let Some(wave) = self.visuals.waveform(content) {
-                    let gain = (self.clip.style().volume / 100.0).max(0.0);
-                    waveform::paint(painter, rect, wave, &path, gain, self.theme.clip_waveform);
+                    let gain = |x: f32| loudness_at(self.clip, rect, x);
+                    let color = self.theme.clip_waveform;
+                    waveform::paint(painter, rect, wave, &path, &gain, color);
                 }
             }
         }

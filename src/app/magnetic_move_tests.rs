@@ -195,6 +195,12 @@ fn a_clip_dragged_above_the_tracks_gets_its_own() {
     assert_eq!(scene.starts(), [secs(0.0), secs(2.0), secs(4.0)]);
 }
 
+/// Строка названия звукового клипа. За неё клип носят между дорожками: по середине идёт линия
+/// громкости, и движение вниз оттуда убавляет звук.
+fn title(chip: Rect) -> Pos2 {
+    Pos2::new(chip.center().x, chip.top() + 8.0)
+}
+
 /// Звук уводят на новую дорожку: картинка остаётся в монтаже и ни на кого не наезжает.
 #[test]
 fn a_sound_dragged_below_the_tracks_keeps_its_picture_in_the_montage() {
@@ -202,7 +208,7 @@ fn a_sound_dragged_below_the_tracks_keeps_its_picture_in_the_montage() {
         let mut scene = Scene::new();
         let chip = scene.sound_chips()[1];
         let by = Vec2::new(chip.width() * sideways, chip.height() * 3.0);
-        scene.drag(chip.center(), by);
+        scene.drag(title(chip), by);
         assert_eq!(scene.app.document().tracks().len(), 3, "сдвиг {sideways}");
         assert_eq!(scene.row_of(scene.audio[1]), 2);
         // Внутри сверяется и то, что пары не разошлись.
@@ -221,12 +227,12 @@ fn without_the_magnet_a_sound_does_not_push_its_picture_onto_a_neighbour() {
     scene.app.state.timeline.toggle_main_magnet();
     let chip = scene.sound_chips()[1];
     let by = Vec2::new(chip.width() * 0.4, chip.height() * 3.0);
-    scene.drag(chip.center(), by);
+    scene.drag(title(chip), by);
     assert_eq!(scene.starts(), [secs(0.0), secs(2.0), secs(4.0)]);
     assert_eq!(scene.app.document().tracks().len(), 2);
     // Справа от последнего клипа свободно: пара едет целиком.
     let chip = scene.sound_chips()[2];
-    scene.drag(chip.center(), by);
+    scene.drag(title(chip), by);
     assert_eq!(scene.app.document().tracks().len(), 3);
     assert!(scene.starts()[2] > secs(4.5));
     scene.assert_no_overlap();
@@ -262,7 +268,7 @@ fn a_linked_sound_moves_to_another_sound_track() {
         let chips = scene.sound_chips();
         let down = Vec2::new(0.0, chips[2].center().y - chips[0].center().y);
         assert!(down.y > 10.0, "вторая звуковая дорожка ниже: {chips:?}");
-        scene.drag(chips[0].center(), down);
+        scene.drag(title(chips[0]), down);
         assert_eq!(scene.row_of(scene.audio[0]), 2, "магнит: {magnet}");
         assert_eq!(scene.starts(), [secs(0.0), secs(2.0), secs(4.0)]);
         // И обратно.
@@ -273,7 +279,7 @@ fn a_linked_sound_moves_to_another_sound_track() {
             .filter(|chip| chip.left() < chips[0].left() + 1.0 || chip.top() > chips[0].top())
             .min_by(|a, b| a.left().total_cmp(&b.left()))
             .unwrap();
-        scene.drag(lowest.center(), -down);
+        scene.drag(title(lowest), -down);
         assert_eq!(scene.row_of(scene.audio[0]), 1, "магнит: {magnet}");
     }
 }
@@ -442,7 +448,7 @@ fn sound_carried_down(frames_at_the_edge: usize) -> (usize, usize, usize) {
     scene.app = EditorApp::for_tests_with_project(AppConfig::default(), project);
     let sound = scene.audio[0];
     let home = scene.row_of(sound);
-    let from = scene.sound_chips()[0].center();
+    let from = title(scene.sound_chips()[0]);
     let bottom = Pos2::new(from.x, super::tests::HEADLESS_WINDOW.y + 60.0);
     let mut time = 1.0;
     let mut frame = |scene: &mut Scene, events| {

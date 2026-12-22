@@ -17,7 +17,9 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Самая новая версия, которую понимает редактор. Растёт, когда прежний редактор не смог бы
 /// прочитать файл, а не когда добавляется поле.
-pub const FORMAT_VERSION: u32 = 7;
+pub const FORMAT_VERSION: u32 = 8;
+/// Версия файла, где у дорожек нет своей громкости, баланса и соло.
+pub const FORMAT_VERSION_WITHOUT_MIX: u32 = 7;
 /// Версия файла с простыми титрами: только размер, цвет и выравнивание.
 pub const FORMAT_VERSION_WITHOUT_TEXT_DESIGN: u32 = 6;
 /// Версия файла без точек скорости.
@@ -100,6 +102,9 @@ pub struct AudioFile {
     pub sample_rate_hz: u32,
     // Число каналов звука.
     pub channels: u16,
+    /// Общая громкость проекта в децибелах.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub master_db: f64,
 }
 
 // Качество preview в файле проекта.
@@ -176,6 +181,14 @@ pub struct TrackFile {
     pub locked: bool,
     // Приглушение звука дорожки.
     pub muted: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub solo: bool,
+    /// Громкость в децибелах; нижний край шкалы — тишина.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub volume_db: f64,
+    /// Сдвиг между каналами: от −100 (левый) до 100 (правый).
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub balance: f64,
     // Клипы дорожки. Порядок в файле не обязателен: дорожка держит порядок по времени.
     pub clips: Vec<ClipFile>,
 }
@@ -554,6 +567,7 @@ mod tests {
                     audio: AudioFile {
                         sample_rate_hz: 48_000,
                         channels: 2,
+                        master_db: 0.0,
                     },
                     // Сохраняем полное качество по умолчанию: старые файлы читаются тем же режимом.
                     preview_quality: PreviewQualityFile::Full,

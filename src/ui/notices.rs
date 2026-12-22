@@ -251,6 +251,7 @@ fn broken_apart_notice(lost: &[LostOnUnfold]) -> String {
             LostOnUnfold::Look => "look and volume",
             LostOnUnfold::Animation => "animation",
             LostOnUnfold::Fades => "fades",
+            LostOnUnfold::Loudness => "volume above +12 dB",
         })
         .collect();
     format!(

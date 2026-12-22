@@ -771,7 +771,7 @@ fn draw_waveform(
     }
     // Волну рисует общий для карточек и клипов таймлайна код.
     let path = SourcePath::straight(0.0, waveform.range().duration().as_secs_f64());
-    crate::ui::waveform::paint(painter, rect, waveform, &path, 1.0, color);
+    crate::ui::waveform::paint(painter, rect, waveform, &path, &|_| 1.0, color);
 }
 
 // Проверяем pure geometry: portrait thumbnail не искажается в landscape карточке.

@@ -50,6 +50,12 @@ pub(crate) fn visible_clips(
     indices
 }
 
+/// Место клипа во всю его длину, даже если оно далеко за краями панели.
+pub(crate) fn full_range(frame: TimelineFrame, view: TimelineView, clip: &Clip) -> Rangef {
+    let start = frame.screen_x(view, clip.start());
+    Rangef::new(start, frame.screen_x(view, clip.end()).max(start + 1.0))
+}
+
 // Считаем координаты плашки клипа в экранных координатах.
 pub(crate) fn visual_range(
     // Области кадра: область времени панели.
@@ -61,14 +67,12 @@ pub(crate) fn visual_range(
     // Область клипов дорожки.
     area: Rect,
 ) -> Rangef {
-    // Начало и конец клипа переводятся в координаты одним и тем же окном времени.
-    let start = frame.screen_x(view, clip.start());
-    let end = frame.screen_x(view, clip.end());
-    // Плашка не бывает нулевой ширины: клип нулевой длительности в документе не существует,
-    // но при очень мелком масштабе округление могло бы дать точку — оставляем минимальный штрих.
-    let end = if end <= start { start + 1.0 } else { end };
+    let full = full_range(frame, view, clip);
     // Далеко уехавшие плашки не нужно тянуть через весь экран: обрезаем по видимой области.
-    Rangef::new(start.max(area.min.x - 1.0), end.min(area.max.x + 1.0))
+    Rangef::new(
+        full.min.max(area.min.x - 1.0),
+        full.max.min(area.max.x + 1.0),
+    )
 }
 
 // Считаем свободное место слева от плашки: до соседа или до края области времени.

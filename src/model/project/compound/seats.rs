@@ -4,6 +4,7 @@
 use super::{Clip, ClipOpError, Project, Track};
 use crate::model::ids::TrackId;
 use crate::model::project::TrackKind;
+use crate::model::sound_mix::{Balance, TrackMix, Volume};
 use crate::model::time::TimeRange;
 
 /// Куда растёт стопка дорожек, когда на одной не помещается.
@@ -20,6 +21,7 @@ pub(super) enum Growth {
 pub(super) struct Presence {
     pub(super) visible: bool,
     pub(super) muted: bool,
+    pub(super) mix: TrackMix,
 }
 
 impl Presence {
@@ -27,19 +29,31 @@ impl Presence {
         Self {
             visible: track.visible,
             muted: track.muted,
+            mix: track.mix,
         }
     }
 
     pub(super) const NORMAL: Self = Self {
         visible: true,
         muted: false,
+        mix: TrackMix {
+            volume: Volume::UNITY,
+            balance: Balance::CENTER,
+            solo: false,
+        },
     };
 
+    pub(super) const fn with_solo(mut self, solo: bool) -> Self {
+        self.mix.solo = solo;
+        self
+    }
+
     /// Дорожка составного клипа, который сам лежит на дорожке `outer`.
-    pub(super) const fn under(self, outer: Self) -> Self {
+    pub(super) fn under(self, outer: Self) -> Self {
         Self {
             visible: self.visible && outer.visible,
             muted: self.muted || outer.muted,
+            mix: self.mix.through(outer.mix),
         }
     }
 }
@@ -114,6 +128,7 @@ impl Project {
         let mut track = Track::new(id, kind, &name);
         track.visible = presence.visible;
         track.muted = presence.muted;
+        track.mix = presence.mix;
         self.tracks.insert(index, track);
         id
     }

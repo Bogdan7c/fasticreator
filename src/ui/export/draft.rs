@@ -10,6 +10,9 @@ use crate::model::time::{Time, TimeRange};
 use crate::widgets::number_field::parse_value;
 use std::path::{Path, PathBuf};
 
+/// Сводить умеем моно и стерео.
+const MOST_CHANNELS: u16 = 2;
+
 /// Поле времени в секундах. В тексте только тысячные, поэтому нетронутое поле отдаёт
 /// точное время: иначе округление вынесло бы конец отрезка за конец монтажа.
 #[derive(Debug, Clone, Default)]
@@ -128,7 +131,11 @@ impl ExportDraft {
             whole_number("Audio sample rate", &self.sample_rate)?,
             channels,
         )
-        .map_err(|_| "Audio sample rate and channel count must be greater than zero.".to_owned())?;
+        .map_err(|_| "Audio sample rate and channel count must be greater than zero.".to_owned())?
+        .with_master(existing.audio().master());
+        if channels > MOST_CHANNELS {
+            return Err("Audio can be mono (1) or stereo (2).".to_owned());
+        }
         Ok(
             ProjectSettings::new(self.frame_size()?, self.frame_rate, audio)
                 .with_preview_quality(existing.preview_quality()),

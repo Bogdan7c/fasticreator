@@ -66,3 +66,6 @@ S20: save-close request is idempotent while after_write CloseWindow pending. Can
 
 ## Format version 7 (2026-12)
 Title design, parts, motion and keyframes (`project_file/text.rs`), written only when a title has them. See `mem:titles`.
+
+## Format version 8 (2026-12)
+Track volume, balance, solo and master volume, written only when the mix is used (also inside compound clips). See `mem:sound`.

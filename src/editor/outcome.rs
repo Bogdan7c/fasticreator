@@ -65,6 +65,7 @@ pub enum DocumentChange {
     /// Клипы включены или выключены.
     ClipsEnabledChanged,
     ClipFadesChanged,
+    ClipVolumeChanged,
     /// Клипы переняли вид скопированного.
     AttributesPasted,
     // Клипы разрезаны: правые половины получили новые идентификаторы.

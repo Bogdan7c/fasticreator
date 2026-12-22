@@ -12,6 +12,7 @@ use super::speed::speed_curve_of;
 use super::text::text_presentation_of;
 use crate::model::blend::BlendMode;
 use crate::model::project::{ClipFades, ClipMotion};
+use crate::model::sound_mix::{Balance, TrackMix, Volume};
 use crate::model::text::TextPresentation;
 use std::collections::BTreeMap;
 use std::fs;
@@ -210,7 +211,8 @@ fn settings_of(file: SettingsFile) -> Result<ProjectSettings, LoadError> {
     // Параметры звука проверяются своим конструктором.
     let audio = AudioSettings::new(file.audio.sample_rate_hz, file.audio.channels)
         // Вырожденный звуковой формат отклоняется моделью.
-        .map_err(LoadError::Value)?;
+        .map_err(LoadError::Value)?
+        .with_master(Volume::from_db(file.audio.master_db));
     // Собираем проверенные настройки.
     Ok(ProjectSettings::new(frame_size, frame_rate, audio)
         .with_preview_quality(preview_quality_of(file.preview_quality)))
@@ -312,6 +314,11 @@ fn track_of(file: &TrackFile) -> Result<TrackRestore, LoadError> {
         locked: file.locked,
         // Приглушение звука дорожки.
         muted: file.muted,
+        mix: TrackMix {
+            volume: Volume::from_db(file.volume_db),
+            balance: Balance::from_percent(file.balance),
+            solo: file.solo,
+        },
         // Клипы дорожки: каждый читается с проверкой значений.
         clips: file
             .clips

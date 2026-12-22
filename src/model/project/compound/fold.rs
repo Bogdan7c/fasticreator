@@ -47,6 +47,8 @@ impl Project {
             .zip(end)
             .and_then(|(start, end)| TimeRange::new(start, end).ok())
             .ok_or(ClipOpError::ClipNotFound)?;
+        // Внутри соло значит то же, что и снаружи, но сам составной клип тоже должно быть слышно.
+        let presence = Presence::NORMAL.with_solo(self.any_on_solo(&chosen));
         let seat = self.picture_seat_for(&chosen);
         let transitions = self.transitions.clone();
 
@@ -73,7 +75,7 @@ impl Project {
             folded.push(self.add_clip(track, spec(MediaKind::Video))?);
         }
         if streams.audio {
-            let track = self.sound_seat(span);
+            let track = self.sound_seat(span, presence);
             folded.push(self.add_clip(track, spec(MediaKind::Audio))?);
         }
         if folded.len() > 1 {
@@ -85,6 +87,11 @@ impl Project {
             clips: folded,
             picture: seat.picture,
         })
+    }
+
+    fn any_on_solo(&self, clips: &[ClipId]) -> bool {
+        let mut on_solo = self.tracks.iter().filter(|track| track.mix.solo);
+        on_solo.any(|track| clips.iter().any(|clip| track.clip(*clip).is_some()))
     }
 
     /// Вынимает клипы вместе с порядком дорожек и переходами между ними. Начало — в `origin`.
@@ -102,6 +109,7 @@ impl Project {
             let mut inner = Track::new(self.ids.track(), track.kind, &track.name);
             inner.visible = track.visible;
             inner.muted = track.muted;
+            inner.mix = track.mix;
             for clip in taken {
                 inner.insert_clip(clip.shifted_by(-origin.ticks()));
             }
@@ -160,14 +168,17 @@ impl Project {
     }
 
     /// Первая слышная звуковая дорожка, где на это время свободно, а если такой нет — новая.
-    pub(super) fn sound_seat(&mut self, span: TimeRange) -> TrackId {
-        let newcomers = Newcomers::one_clip(TrackKind::Audio, span);
+    pub(super) fn sound_seat(&mut self, span: TimeRange, presence: Presence) -> TrackId {
+        let newcomers = Newcomers {
+            presence,
+            ..Newcomers::one_clip(TrackKind::Audio, span)
+        };
         let free = self
             .tracks
             .iter()
             .find(|track| self.seats(track, &newcomers))
             .map(Track::id);
-        free.unwrap_or_else(|| self.add_seat(self.tracks.len(), TrackKind::Audio, Presence::NORMAL))
+        free.unwrap_or_else(|| self.add_seat(self.tracks.len(), TrackKind::Audio, presence))
     }
 
     /// Переходы между ушедшим и оставшимся клипом достаются тому, кто встал на место ушедшего.

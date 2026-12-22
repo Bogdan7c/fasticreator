@@ -16,20 +16,12 @@ const RESYNC_NANOS: i64 = 50_000_000;
 /// Доля отклонения, на которую часы подстраиваются за один вызов карты: сглаживает дрожь.
 const SMOOTHING: i64 = 16;
 
-fn to_nanos(at: MediaTime) -> i64 {
-    (at.as_secs_f64() * 1e9) as i64
-}
-
-fn from_nanos(nanos: i64) -> MediaTime {
-    MediaTime::from_secs_f64(nanos as f64 / 1e9)
-}
-
 /// Связь звуковой карты с системным временем. Карта пишет одно число, остальные читают
 /// без блокировок: поток звука не имеет права ждать.
 #[derive(Debug)]
 pub(super) struct AudioClock {
     base: Instant,
-    /// Системное время минус время монтажа, в наносекундах.
+    /// Системное время минус сыгранное картой от старта, в наносекундах.
     offset: AtomicI64,
 }
 
@@ -45,10 +37,11 @@ impl AudioClock {
         self.offset.store(NOT_STARTED, Ordering::Release);
     }
 
-    /// Карта сообщает: момент `media` прозвучит через `latency` после `now`.
-    pub(super) fn report(&self, media: MediaTime, now: Instant, latency: Duration) {
+    /// Карта сообщает: звук, до которого от старта сыграно `played`, прозвучит через
+    /// `latency` после `now`.
+    pub(super) fn report(&self, played: Duration, now: Instant, latency: Duration) {
         let heard = now.saturating_duration_since(self.base) + latency;
-        let measured = heard.as_nanos() as i64 - to_nanos(media);
+        let measured = heard.as_nanos() as i64 - played.as_nanos() as i64;
         let known = self.offset.load(Ordering::Relaxed);
         let error = measured.saturating_sub(known);
         let updated = if known == NOT_STARTED || error.abs() > RESYNC_NANOS {
@@ -59,11 +52,14 @@ impl AudioClock {
         self.offset.store(updated, Ordering::Release);
     }
 
-    fn position(&self, now: Instant) -> Option<MediaTime> {
+    /// Сколько прозвучало от старта. Пока первый отсчёт не дошёл до динамика — нисколько.
+    fn played(&self, now: Instant) -> Duration {
         let offset = self.offset.load(Ordering::Acquire);
-        (offset != NOT_STARTED).then(|| {
-            from_nanos(now.saturating_duration_since(self.base).as_nanos() as i64 - offset)
-        })
+        if offset == NOT_STARTED {
+            return Duration::ZERO;
+        }
+        let passed = now.saturating_duration_since(self.base).as_nanos() as i64;
+        Duration::from_nanos(u64::try_from(passed - offset).unwrap_or(0))
     }
 }
 
@@ -72,28 +68,28 @@ pub(super) enum Clock {
     Sound {
         from: MediaTime,
         clock: Arc<AudioClock>,
+        /// Секунд монтажа за секунду; отрицательная скорость идёт назад.
+        rate: f64,
     },
     System {
         from: MediaTime,
         started: Instant,
-        /// Секунд монтажа за секунду; отрицательная скорость идёт назад.
         rate: f64,
     },
 }
 
 impl Clock {
     pub(super) fn position(&self, now: Instant) -> MediaTime {
+        let (Self::Sound { from, rate, .. } | Self::System { from, rate, .. }) = self;
+        let passed = self.played(now).as_secs_f64() * rate;
+        from.saturating_add(MediaTime::from_secs_f64(passed))
+    }
+
+    /// Сколько длится игра от старта, на какой бы скорости она ни шла.
+    pub(super) fn played(&self, now: Instant) -> Duration {
         match self {
-            // Пока первый отсчёт не дошёл до динамика, время стоит на старте.
-            Self::Sound { from, clock } => clock.position(now).unwrap_or(*from).max(*from),
-            Self::System {
-                from,
-                started,
-                rate,
-            } => {
-                let passed = now.saturating_duration_since(*started).as_secs_f64() * rate;
-                from.saturating_add(MediaTime::from_secs_f64(passed))
-            }
+            Self::Sound { clock, .. } => clock.played(now),
+            Self::System { started, .. } => now.saturating_duration_since(*started),
         }
     }
 }
@@ -110,19 +106,26 @@ mod tests {
         let clock = Clock::Sound {
             from,
             clock: audio.clone(),
+            rate: 1.0,
+        };
+        let backward = Clock::Sound {
+            from,
+            clock: audio.clone(),
+            rate: -2.0,
         };
         let after = |milliseconds| start + Duration::from_millis(milliseconds);
         assert_eq!(clock.position(after(30)), from);
         // Старт прозвучит через 20 мс: до этого время не идёт.
-        audio.report(from, after(100), Duration::from_millis(20));
+        audio.report(Duration::ZERO, after(100), Duration::from_millis(20));
         assert_eq!(clock.position(after(110)), from);
         let close = |at: MediaTime, seconds: f64| {
             assert!((at.as_secs_f64() - seconds).abs() < 1e-3, "{at:?}");
         };
         close(clock.position(after(220)), 5.1);
+        close(backward.position(after(220)), 4.8);
         // Карта молчала 100 мс: часы отступают вместе со звуком.
         audio.report(
-            MediaTime::from_secs_f64(5.1),
+            Duration::from_millis(100),
             after(300),
             Duration::from_millis(20),
         );

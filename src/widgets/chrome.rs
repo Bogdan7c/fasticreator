@@ -12,6 +12,7 @@ use egui::{
 };
 
 use crate::config::AppConfig;
+use crate::model::volume_scale;
 use crate::theme::shape::{BUTTON_HEIGHT, CONTROL_RADIUS, SMALL_RADIUS};
 use crate::widgets::control::{
     Availability, ControlState, ControlStyle, Selection, accessible_label, allocate_control,
@@ -248,6 +249,8 @@ pub enum SliderScale {
     /// Равный ход — равный множитель: вдвое быстрее и вдвое медленнее стоят одинаково далеко
     /// от единицы. Диапазон обязан быть больше нуля.
     Logarithmic,
+    /// Громкость в децибелах: тот же ход, что у ползунков микшера. Диапазон — вся шкала.
+    Volume,
 }
 
 impl SliderScale {
@@ -256,6 +259,7 @@ impl SliderScale {
         let share = match self {
             Self::Linear => (value - low) / (high - low),
             Self::Logarithmic => (value.max(low) / low).ln() / (high / low).ln(),
+            Self::Volume => volume_scale::share_of_db(f64::from(value)),
         };
         share.clamp(0.0, 1.0)
     }
@@ -265,6 +269,7 @@ impl SliderScale {
         match self {
             Self::Linear => low + share * (high - low),
             Self::Logarithmic => low * (high / low).powf(share),
+            Self::Volume => volume_scale::volume_at(share).db() as f32,
         }
     }
 }

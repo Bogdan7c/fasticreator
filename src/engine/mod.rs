@@ -14,4 +14,4 @@ pub(crate) mod titles;
 
 pub(crate) use media_engine::render::check_lut_file;
 
-pub(crate) use timeline::{build_timeline, to_media_time, to_project_time};
+pub(crate) use timeline::{TimelineBuilder, build_timeline, to_media_time, to_project_time};

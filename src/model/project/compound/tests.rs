@@ -11,6 +11,7 @@ use crate::model::project::{
     SourceEdit, Speed, TrackKind, TrackState,
 };
 use crate::model::settings::ProjectSettings;
+use crate::model::sound_mix::{TrackMix, Volume};
 use crate::model::time::TimeRange;
 
 const LINKED: LinkPolicy = LinkPolicy::PreserveLinks;
@@ -612,5 +613,107 @@ fn both_transitions_survive_a_change_of_length_inside() {
         project.enter_sequence(SequenceId::Root).unwrap();
         assert_eq!(project.clip(clips[1]).unwrap().start(), seconds(new_end));
         assert_eq!(project.transitions().len(), 2, "длина {new_end}");
+    }
+}
+
+/// Дорожка со звуком первого клипа.
+fn sound_track(project: &Project) -> TrackId {
+    let mut tracks = project.tracks().iter();
+    tracks
+        .find(|track| track.kind() == TrackKind::Audio)
+        .unwrap()
+        .id()
+}
+
+/// Громкость уезжает внутрь вместе со звуком, а не действует дважды; обратно — возвращается.
+#[test]
+fn track_volume_moves_inside_and_comes_back() {
+    let (mut project, clips) = row_of_clips(1);
+    let quiet = Volume::from_db(-6.0);
+    let track = sound_track(&project);
+    for state in [TrackState::Volume(quiet), TrackState::Solo(true)] {
+        project.set_track_state(track, state).unwrap();
+    }
+    let folded = project.fold_into_compound(&clips, LINKED).unwrap();
+    let inside = project
+        .montage(SequenceId::Compound(folded.compound))
+        .unwrap();
+    let inner = inside
+        .tracks()
+        .iter()
+        .find(|track| track.kind() == TrackKind::Audio);
+    assert_eq!(inner.unwrap().mix().volume, quiet);
+    let holder = |project: &Project, clip: ClipId| {
+        let mut tracks = project.tracks().iter();
+        let track = tracks.find(|track| track.clip(clip).is_some()).unwrap();
+        (track.mix(), track.is_silenced_among(project.tracks()))
+    };
+    let outer = TrackMix {
+        solo: true,
+        ..TrackMix::default()
+    };
+    assert_eq!(holder(&project, folded.clips[1]), (outer, false));
+
+    let unfolded = project.unfold_compounds(&folded.clips, LINKED).unwrap();
+    let sound = unfolded
+        .clips
+        .iter()
+        .find(|clip| project.clip(**clip).unwrap().stream() == MediaKind::Audio);
+    let (mix, silenced) = holder(&project, *sound.unwrap());
+    assert_eq!((mix.volume, silenced), (quiet, false));
+}
+
+/// Соло внутри глушит соседнюю дорожку, но не слой эффектов на ней: и после разборки тоже.
+#[test]
+fn a_layer_beside_soloed_clips_stays_after_unfolding() {
+    let (mut project, clips) = row_of_clips(1);
+    let folded = project.fold_into_compound(&clips, LINKED).unwrap();
+    project
+        .enter_sequence(SequenceId::Compound(folded.compound))
+        .unwrap();
+    let mixed = sound_track(&project);
+    let effect = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::LowPass));
+    let free = range(0.0, 1.0);
+    let place = project.layer_place(MediaKind::Audio, free, None).unwrap();
+    let layer = project.insert_effect_layer(effect, free, place).unwrap();
+    // Клип и слой на одной дорожке: звуковые дорожки допускают наложение.
+    project
+        .move_clip(layer.main.clip, mixed, Time::ZERO)
+        .unwrap();
+    let soloed = project.add_track(TrackKind::Audio, "A2");
+    project
+        .set_track_state(soloed, TrackState::Solo(true))
+        .unwrap();
+    project.enter_sequence(SequenceId::Root).unwrap();
+
+    let unfolded = project.unfold_compounds(&folded.clips, LINKED).unwrap();
+    for clip in unfolded.clips {
+        let track = project
+            .tracks()
+            .iter()
+            .find(|track| track.clip(clip).is_some());
+        let (track, clip) = (track.unwrap(), project.clip(clip).unwrap());
+        if track.kind() == TrackKind::Audio {
+            assert!(!track.muted());
+            assert_eq!(clip.enabled(), clip.is_adjustment());
+        }
+    }
+}
+
+/// Две громкости вместе не поместились в шкалу одной дорожки: об этом говорят.
+#[test]
+fn loudness_beyond_the_scale_is_reported_on_unfolding() {
+    for (outside, lost) in [(2.0, vec![]), (12.0, vec![LostOnUnfold::Loudness])] {
+        let (mut project, clips) = row_of_clips(1);
+        let volume = |db| TrackState::Volume(Volume::from_db(db));
+        let inner = sound_track(&project);
+        project.set_track_state(inner, volume(10.0)).unwrap();
+        let folded = project.fold_into_compound(&clips, LINKED).unwrap();
+        let mut tracks = project.tracks().iter();
+        let outer = tracks.find(|track| track.clip(folded.clips[1]).is_some());
+        let outer = outer.unwrap().id();
+        project.set_track_state(outer, volume(outside)).unwrap();
+        let unfolded = project.unfold_compounds(&folded.clips, LINKED).unwrap();
+        assert_eq!(unfolded.lost, lost);
     }
 }

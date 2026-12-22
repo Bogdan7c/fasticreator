@@ -49,6 +49,8 @@ pub enum TimelineIconKind {
     Freeze,
     /// Спидометр: полукруг шкалы и стрелка.
     Speed,
+    /// Микшер: три ползунка на разной высоте.
+    Mixer,
     Reverse,
     Mirror,
     Rotate,
@@ -205,6 +207,14 @@ pub fn draw_timeline_icon(
                         stroke_segment(painter, fork, fork + arm * 1.8 + side * 1.8, stroke);
                     }
                 }
+            }
+        }
+        TimelineIconKind::Mixer => {
+            for (x, knob) in [(-5.0, 2.5), (0.0, -2.5), (5.0, 0.5)] {
+                let x = center.x + x;
+                let line = [Pos2::new(x, center.y - 6.0), Pos2::new(x, center.y + 6.0)];
+                stroke_segment(painter, line[0], line[1], stroke);
+                painter.circle_filled(Pos2::new(x, center.y + knob), 2.2, color);
             }
         }
         TimelineIconKind::Speed => {

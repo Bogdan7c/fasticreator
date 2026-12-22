@@ -543,7 +543,14 @@ fn neighbouring_key(
 }
 
 /// Отметки ключей на самом клипе: видно, что он анимирован и где. Щелчки проходят сквозь них.
-pub(super) fn paint_marks(painter: &egui::Painter, rect: Rect, clip: &Clip, theme: &AppTheme) {
+/// Ключи `shown_elsewhere` пропускаются: их уже видно в другом месте клипа.
+pub(super) fn paint_marks(
+    painter: &egui::Painter,
+    rect: Rect,
+    clip: &Clip,
+    shown_elsewhere: Option<KeyframeParameter>,
+    theme: &AppTheme,
+) {
     const HALF: f32 = 4.0;
     // Обводка отделяет отметку от кадров любой пестроты.
     let outline = Stroke::new(1.5, theme.lane_bg);
@@ -555,6 +562,7 @@ pub(super) fn paint_marks(painter: &egui::Painter, rect: Rect, clip: &Clip, them
     let mut moments: Vec<Time> = clip
         .animated_parameters()
         .into_iter()
+        .filter(|parameter| Some(*parameter) != shown_elsewhere)
         .filter_map(|parameter| clip.keyframe_track(parameter))
         .flat_map(|track| track.keys().iter().map(|key| key.at))
         .collect();

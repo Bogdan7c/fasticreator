@@ -51,4 +51,16 @@ fn long_overlapping_clip_renders_after_scrolling_past_short_neighbours() {
         !clip_rects(&shapes, &config).is_empty(),
         "visible long overlay clip disappeared"
     );
+    // Начинка клипа, который начался за краем панели, — те его секунды, что на экране.
+    let requested = REQUESTED_FRAMES.take();
+    let shown = 10.0..10.0 + f64::from(width) / 100.0;
+    assert!(requested.len() > 3, "{requested:?}");
+    // Плитка крупнее шага сетки, поэтому крайняя может начаться чуть раньше окна.
+    assert!(
+        requested
+            .iter()
+            .map(|at| at.as_secs_f64())
+            .all(|at| (shown.start - 2.0..shown.end).contains(&at)),
+        "{shown:?}: {requested:?}"
+    );
 }

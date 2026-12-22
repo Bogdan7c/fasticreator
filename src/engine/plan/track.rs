@@ -8,6 +8,7 @@ use crate::model::media::MediaKind;
 use crate::model::project::{
     Clip, ClipContent, ClipFades, ClipMotion, SpeedStretch, Track, TrackKind,
 };
+use crate::model::sound_mix::TrackMix;
 use crate::model::speed_curve::{SpeedCurve, SpeedRendering};
 use crate::model::text::TextPresentation;
 use crate::model::time::{Time, TimeRange};
@@ -49,17 +50,22 @@ pub struct PlaybackTrack {
     layer_order: usize,
     visible: bool,
     muted: bool,
+    mix: TrackMix,
+    /// Клипы молчат: дорожка выключена или слушают соло других.
+    silenced: bool,
     clips: Vec<PlaybackClip>,
 }
 
 impl PlaybackTrack {
-    pub(super) fn snapshot(track: &Track, layer_order: usize) -> Self {
+    pub(super) fn snapshot(track: &Track, layer_order: usize, neighbours: &[Track]) -> Self {
         Self {
             id: track.id(),
             kind: track.kind(),
             layer_order,
             visible: track.visible(),
             muted: track.muted(),
+            mix: track.mix(),
+            silenced: track.is_silenced_among(neighbours),
             clips: track
                 .clips()
                 .iter()
@@ -88,6 +94,13 @@ impl PlaybackTrack {
             TrackKind::Video | TrackKind::Text => self.visible,
             TrackKind::Audio => !self.muted,
         }
+    }
+    pub fn mix(&self) -> TrackMix {
+        self.mix
+    }
+    /// Слышны ли сами клипы. Слои эффектов дорожки подчиняются только её выключателю.
+    pub fn clips_are_heard(&self) -> bool {
+        !self.silenced
     }
     /// Все экземпляры, включая overlaps; одинаковый MediaId не объединяет clips.
     pub fn clips(&self) -> &[PlaybackClip] {

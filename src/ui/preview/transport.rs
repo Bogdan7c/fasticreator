@@ -227,7 +227,8 @@ fn show_view(
         }
     }
     if parts.meter {
-        level_meter(ui, state.player.levels(), config);
+        let levels = state.player.levels();
+        level_meter(ui, levels.output, levels.reduction_db, config);
     }
 }
 

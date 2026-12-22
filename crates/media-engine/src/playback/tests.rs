@@ -220,7 +220,7 @@ fn sound_without_video_plays_over_black() {
     let mut loudest = 0f32;
     let mut black = 0;
     let device_error = wait_for(&player, |status| {
-        loudest = loudest.max(status.levels[0]);
+        loudest = loudest.max(status.levels.output[0]);
         assert_eq!(status.sound_issues, vec![]);
         if let Some(frame) = &status.frame {
             assert_eq!(read_pixels(frame).brightest(), 0);

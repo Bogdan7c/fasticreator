@@ -55,6 +55,7 @@ pub struct ToolbarFrame {
     pub history: HistoryButtons,
     // Пауза при скраббинге: её показывает и меняет переключатель режимов.
     pub pause_on_scrub: bool,
+    pub mixer_visible: bool,
 }
 
 /// Выбираем якорь зума: плейхед, если он виден, иначе середина видимой части.
@@ -101,6 +102,7 @@ pub fn show(
             row.spacing_mut().item_spacing.x = 2.0;
             row.add_space(6.0);
             show_tools(row, state, frame.history, config, &mut actions);
+            show_mixer_button(row, frame.mixer_visible, config, &mut actions);
             // Справа идут зум, вписывание и переключатели режимов.
             right.spacing_mut().item_spacing.x = 2.0;
             right.add_space(8.0);
@@ -217,6 +219,24 @@ fn show_tools(
         config,
     ) {
         state.timeline.toggle_keyframe_lanes();
+    }
+}
+
+fn show_mixer_button(
+    row: &mut Ui,
+    is_shown: bool,
+    config: &AppConfig,
+    actions: &mut Vec<TimelineAction>,
+) {
+    if toolbar_button(
+        row,
+        TimelineIconKind::Mixer,
+        "Mixer",
+        Selection::of(is_shown),
+        Availability::enabled(),
+        config,
+    ) {
+        actions.push(TimelineAction::Workspace(WorkspaceAction::ToggleMixer));
     }
 }
 
@@ -530,6 +550,7 @@ mod tests {
             history: HistoryButtons { undo, redo: undo },
             // Пауза при скраббинге включена: переключатель режимов показывает это состояние.
             pause_on_scrub: true,
+            mixer_visible: false,
         };
         // Контекст один на все кадры: фокус и нажатия живут в нём.
         let context = Context::default();

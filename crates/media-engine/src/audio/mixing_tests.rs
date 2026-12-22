@@ -1,0 +1,154 @@
+//! Сведение целиком: дорожки, общий выход и индикаторы.
+use super::*;
+
+/// Ровный уровень 0,5 в обоих каналах: множители видны прямо в отсчётах.
+fn steady_level() -> PathBuf {
+    media(
+        "half.wav",
+        "-f lavfi -i aevalsrc=0.5|0.5:s=48000:d=4 -c:a pcm_f32le",
+    )
+}
+
+fn on_track(id: u64, height: usize) -> AudioClip {
+    let mut clip = audio_clip(id, steady_level(), 0.0, 4.0, 0.0);
+    clip.height = height;
+    clip
+}
+
+fn track(id: u64, height: usize, gain: f32, position: f32) -> AudioTrack {
+    AudioTrack {
+        id,
+        height,
+        gain,
+        balance: Balance::new(position),
+    }
+}
+
+/// Оба канала вперемежку с начала монтажа.
+fn stereo(mixer: &mut AudioMixer, timeline: &Timeline, from: i64, frames: usize) -> Vec<f32> {
+    let mut heard = vec![0.0; frames * 2];
+    assert_eq!(
+        mixer.mix(timeline, timeline.audio, from, &mut heard),
+        vec![]
+    );
+    heard
+}
+
+#[test]
+fn track_volume_and_balance_act_on_every_clip_of_the_track_only() {
+    let mut montage = with_clips(vec![on_track(1, 0), on_track(2, 0), on_track(3, 1)]);
+    montage.audio_tracks = vec![track(70, 0, 0.5, 0.0), track(71, 1, 0.4, 1.0)];
+    let mut mixer = AudioMixer::new();
+    let heard = stereo(&mut mixer, &montage, 0, 4800);
+    // Две половинки первой дорожки вполсилы и вторая дорожка, сдвинутая вправо до упора.
+    close(heard[2000], 0.5, 1e-6);
+    close(heard[2001], 0.7, 1e-6);
+    let mut levels = mixer.take_levels();
+    levels.tracks.sort_by_key(|level| level.track);
+    let peaks: Vec<_> = levels.tracks.iter().map(|level| level.peaks).collect();
+    close(peaks[0][0], 0.5, 1e-6);
+    assert_eq!(peaks[1][0], 0.0);
+    close(peaks[1][1], 0.2, 1e-6);
+    close(levels.output[1], 0.7, 1e-6);
+    assert_eq!(levels.reduction_db, 0.0);
+    assert_eq!(mixer.take_levels(), SoundLevels::default(), "забрали всё");
+}
+
+#[test]
+fn moving_a_fader_during_playback_makes_no_click() {
+    let mut montage = with_clips(vec![on_track(1, 0)]);
+    let mut mixer = AudioMixer::new();
+    montage.audio_tracks = vec![track(70, 0, 1.0, 0.0)];
+    let mut heard = stereo(&mut mixer, &montage, 0, 4800);
+    montage.audio_tracks[0].gain = 0.2;
+    montage.master.gain = 0.5;
+    heard.extend(stereo(&mut mixer, &montage, 4800, 4800));
+    let left: Vec<f32> = heard.iter().step_by(2).copied().collect();
+    let step = left.windows(2).map(|pair| (pair[1] - pair[0]).abs());
+    assert!(step.fold(0.0, f32::max) < 0.01);
+    close(left[9000], 0.05, 1e-6);
+}
+
+/// Выключить дорожку и вернуть её посреди волны можно без щелчка, а пока она молчит, её файл
+/// не читается: сломанный не мешает.
+#[test]
+fn silenced_track_fades_out_rests_and_fades_in() {
+    let mut montage = with_clips(vec![on_track(1, 0)]);
+    let mut mixer = AudioMixer::new();
+    let mut heard = Vec::new();
+    for (block, gain) in [1.0, 0.0, 0.0, 1.0].into_iter().enumerate() {
+        montage.audio_tracks = vec![track(70, 0, gain, 0.0)];
+        heard.extend(stereo(&mut mixer, &montage, block as i64 * 4800, 4800));
+    }
+    let left: Vec<f32> = heard.iter().step_by(2).copied().collect();
+    let steps = left.windows(2).map(|pair| (pair[1] - pair[0]).abs());
+    assert!(steps.fold(0.0, f32::max) < 0.01);
+    assert_eq!(left[12_000], 0.0);
+    close(left[19_000], 0.5, 1e-6);
+
+    let missing = audio_clip(1, PathBuf::from("нет-такого.wav"), 0.0, 4.0, 0.0);
+    let mut silent = with_clips(vec![missing]);
+    silent.audio_tracks = vec![track(70, 0, 0.0, 0.0)];
+    assert!(
+        stereo(&mut AudioMixer::new(), &silent, 0, 4800)
+            .iter()
+            .all(|sample| *sample == 0.0)
+    );
+}
+
+#[test]
+fn overload_is_limited_smoothly_and_reported() {
+    let clips = (1..=3).map(|id| on_track(id, 0)).collect();
+    let mut montage = with_clips(clips);
+    let mut mixer = AudioMixer::new();
+    let heard = stereo(&mut mixer, &montage, 0, 9600);
+    assert!(heard.iter().all(|sample| (0.999..=1.0).contains(sample)));
+    // Полтора вместо единицы — это 3,5 дБ лишних.
+    close(mixer.take_levels().reduction_db, 3.52, 0.01);
+
+    montage.master.ceiling = 0.8;
+    let heard = stereo(&mut AudioMixer::new(), &montage, 0, 9600);
+    assert!(heard.iter().all(|sample| (0.799..=0.8).contains(sample)));
+}
+
+/// Синус громче предела остаётся синусом: срез верхушек дал бы лишние частоты.
+#[test]
+fn limited_tone_stays_a_clean_tone() {
+    let mut loud = audio_clip(1, tone(440), 0.0, 3.0, 0.0);
+    loud.style = Arc::new(FixedStyle(VisualStyle::default(), 20.0));
+    let heard = listen(&mut AudioMixer::new(), &with_clips(vec![loud]), 0.5, 1.0);
+    let part = |turns: f64| {
+        let wave = |index: usize| std::f64::consts::TAU * 440.0 * turns * index as f64 / 48_000.0;
+        let (mut sine, mut cosine) = (0.0, 0.0);
+        for (index, sample) in heard.iter().enumerate() {
+            sine += f64::from(*sample) * wave(index).sin();
+            cosine += f64::from(*sample) * wave(index).cos();
+        }
+        sine.hypot(cosine)
+    };
+    assert!(part(3.0) < part(1.0) * 0.01, "третья гармоника слышна");
+}
+
+#[test]
+fn tracks_keep_their_volume_under_a_layer_and_inside_a_compound() {
+    let mut beneath = with_clips(vec![on_track(1, 0)]);
+    beneath.audio_tracks = vec![track(70, 0, 0.5, 0.0)];
+    beneath.duration = seconds(4.0);
+    let mut layered = beneath.clone();
+    // Слой без эффектов: сведение идёт через него, а звук не меняется.
+    layered.audio_layers = vec![layer(9, 1, 0.0, 4.0, Vec::new())];
+    let mut mixer = AudioMixer::new();
+    close(stereo(&mut mixer, &layered, 0, 4800)[4000], 0.25, 1e-6);
+    let levels = mixer.take_levels();
+    assert_eq!(levels.tracks.len(), 1);
+    close(levels.tracks[0].peaks[0], 0.25, 1e-6);
+
+    // Общий выход вложенного монтажа не действует: он у проекта один.
+    beneath.master.gain = 0.1;
+    let mut outer = audio_clip(5, PathBuf::new(), 0.0, 4.0, 0.0);
+    outer.segment.material = Material::Montage(Arc::new(beneath));
+    let mut mixer = AudioMixer::new();
+    let nested = with_clips(vec![outer]);
+    close(stereo(&mut mixer, &nested, 0, 4800)[4000], 0.25, 1e-6);
+    assert_eq!(mixer.take_levels().tracks, vec![]);
+}

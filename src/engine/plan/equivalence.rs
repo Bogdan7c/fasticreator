@@ -9,10 +9,12 @@ impl PlaybackPlan {
     /// leases или историю; полные metadata остаются в исходном snapshot.
     pub fn has_same_playback_as(&self, other: &Self) -> bool {
         if self.settings() != other.settings()
-            || !same_montage(self.montage(), other.montage())
+            || !self.montage().has_same_playback_as(other.montage())
             || self.compounds.len() != other.compounds.len()
             || !self.compounds.iter().zip(&other.compounds).all(
-                |((id, inner), (other_id, other))| id == other_id && same_montage(inner, other),
+                |((id, inner), (other_id, other))| {
+                    id == other_id && inner.has_same_playback_as(other)
+                },
             )
         {
             return false;
@@ -58,11 +60,14 @@ impl PlaybackPlan {
     }
 }
 
-fn same_montage(left: &MontagePlan, right: &MontagePlan) -> bool {
-    left.duration() == right.duration()
-        && left.transitions() == right.transitions()
-        && same_branch(left.visual(), right.visual())
-        && same_branch(left.audio(), right.audio())
+impl MontagePlan {
+    /// Одинаково ли выглядят и звучат сами монтажи; вложенные в них сравнивают отдельно.
+    pub(in crate::engine) fn has_same_playback_as(&self, other: &Self) -> bool {
+        self.duration() == other.duration()
+            && self.transitions() == other.transitions()
+            && same_branch(self.visual(), other.visual())
+            && same_branch(self.audio(), other.audio())
+    }
 }
 
 fn same_branch(left: &PlaybackBranch, right: &PlaybackBranch) -> bool {
@@ -78,6 +83,9 @@ fn same_branch(left: &PlaybackBranch, right: &PlaybackBranch) -> bool {
                 // Для video/text mute не выключает изображение; audio visible
                 // не выключает звук. Правило принадлежит track boundary.
                 && left.contributes_to_output() == right.contributes_to_output()
+                && left.clips_are_heard() == right.clips_are_heard()
+                && (left.mix().volume, left.mix().balance)
+                    == (right.mix().volume, right.mix().balance)
                 && left.clips().len() == right.clips().len()
                 && left.clips().iter().zip(right.clips()).all(|(l, r)| same_clip(l, r))
             })

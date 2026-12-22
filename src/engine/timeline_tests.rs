@@ -8,6 +8,9 @@ use crate::model::{
 };
 use std::path::Path;
 
+#[path = "mix_tests.rs"]
+mod mix;
+
 fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()
 }
@@ -100,8 +103,10 @@ fn hidden_and_muted_tracks_contribute_nothing() {
         .project
         .set_track_state(montage.audio, TrackState::Muted(true))
         .unwrap();
-    assert!(montage.build().visual_tracks.is_empty());
-    assert!(montage.build().audio_clips.is_empty());
+    let timeline = montage.build();
+    assert!(timeline.visual_tracks.is_empty());
+    // Звук выключает нулевая громкость дорожки: так движок уводит его в тишину без щелчка.
+    assert!(timeline.audio_tracks.iter().all(|track| track.gain == 0.0));
 }
 
 #[test]

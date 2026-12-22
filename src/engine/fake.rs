@@ -2,6 +2,7 @@
 use super::playback::{DeviceFrame, DeviceStatus, PlaybackDevice, empty_timeline};
 use crate::media::{FrameImage, FramePicture};
 use media_engine::{
+    audio::SoundLevels,
     playback::PlaybackPhase,
     render::LayerIssue,
     time::MediaTime,
@@ -25,6 +26,7 @@ pub(crate) struct FakeState {
     pub(crate) delivers_frames: bool,
     pub(crate) issues: Vec<LayerIssue>,
     pub(crate) device_error: Option<String>,
+    pub(crate) levels: SoundLevels,
     now: f64,
     dirty: bool,
 }
@@ -49,6 +51,7 @@ impl FakePlayback {
             delivers_frames: true,
             issues: Vec::new(),
             device_error: None,
+            levels: SoundLevels::default(),
             now: 0.0,
             dirty: true,
         })))
@@ -146,7 +149,7 @@ impl PlaybackDevice for FakePlayback {
                 issues: state.issues.clone(),
                 software_decoded: Vec::new(),
             }),
-            levels: [0.0; 2],
+            levels: state.levels.clone(),
             sound_issues: Vec::new(),
             device_error: state.device_error.clone(),
         }

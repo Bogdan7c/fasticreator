@@ -8,15 +8,22 @@ use crate::ui::inspector::LivePreview;
 use crate::{
     editor::DocumentRevision,
     engine::{
-        build_timeline,
+        TimelineBuilder,
         plan::PlaybackPlan,
         playback::{DeviceFrame, DeviceStatus, PlaybackDevice},
         to_media_time, to_project_time,
     },
-    model::{ids::MediaId, project::Project, time::Time},
-    state::player::{
-        ClockSnapshot, ClockState, PlayerState, PreviewFramePresence, PreviewStatus,
-        ShuttleDirection, TransportAction,
+    model::{
+        ids::{MediaId, TrackId},
+        project::Project,
+        time::Time,
+    },
+    state::{
+        levels::PlaybackLevels,
+        player::{
+            ClockSnapshot, ClockState, PlayerState, PreviewFramePresence, PreviewStatus,
+            ShuttleDirection, TransportAction,
+        },
     },
     ui::notices,
 };
@@ -42,6 +49,7 @@ pub(super) struct PlaybackBridge {
     /// Пусто только после закрытия приложения.
     device: Option<Box<dyn PlaybackDevice>>,
     loaded: Option<Loaded>,
+    builder: TimelineBuilder,
     phase: PlaybackPhase,
     rate: f64,
     position: MediaTime,
@@ -61,6 +69,7 @@ impl PlaybackBridge {
         Self {
             device: Some(device),
             loaded: None,
+            builder: TimelineBuilder::default(),
             phase: PlaybackPhase::Paused,
             rate: 1.0,
             position: MediaTime::ZERO,
@@ -159,7 +168,7 @@ impl PlaybackBridge {
             width: size.width(),
             height: size.height(),
         };
-        let timeline = Arc::new(build_timeline(&plan, &offline));
+        let timeline = Arc::new(self.builder.build(&plan, &offline));
         self.shown_at = None;
         self.reported.clear();
         if previous.is_some() {
@@ -197,7 +206,14 @@ impl PlaybackBridge {
             },
             rate: self.rate,
         });
-        player.observe_levels(levels);
+        player.observe_levels(PlaybackLevels::new(
+            levels.output,
+            levels.reduction_db,
+            levels
+                .tracks
+                .iter()
+                .map(|level| (TrackId::from_value(level.track), level.peaks)),
+        ));
         self.collect_issues(&sound_issues);
         if let Some(reason) = device_error {
             self.report(EngineError::AudioDevice(reason));

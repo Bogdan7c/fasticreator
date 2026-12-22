@@ -77,6 +77,11 @@ pub(super) struct OpenLayer {
 }
 
 impl OpenLayer {
+    /// Стопка дорожек под слоем.
+    pub(super) fn beneath(&mut self) -> &mut Stack {
+        &mut self.beneath
+    }
+
     /// Записывает в `target` звук под слоем, изменённый его эффектами.
     pub(super) fn read(
         &mut self,

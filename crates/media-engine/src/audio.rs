@@ -13,12 +13,24 @@ use crate::{
 };
 use effects::{EffectRun, Request};
 use layers::{Ceiling, OpenLayer};
+use master::Master;
 use nested::Desk;
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::{BTreeSet, HashMap},
+    path::PathBuf,
+};
+use strip::Strip;
 
 mod effects;
 mod layers;
+mod levels;
+mod limiter;
+mod master;
 mod nested;
+mod ramp;
+mod strip;
+
+pub use levels::{Peaks, SoundLevels, TrackLevel};
 
 /// Как часто пересчитывать громкость по ключевым кадрам, в отсчётах (около 1,3 мс).
 const GAIN_STEP: usize = 64;
@@ -216,6 +228,7 @@ impl Faults {
 #[derive(Default)]
 pub struct AudioMixer {
     sound: Stack,
+    master: Master,
     faults: Faults,
 }
 
@@ -235,12 +248,24 @@ impl AudioMixer {
         target: &mut [f32],
     ) -> Vec<LayerIssue> {
         let scene = Scene { timeline, format };
-        self.sound
-            .render(scene, Ceiling::Open, start, target, &mut self.faults);
-        for sample in target {
-            *sample = sample.clamp(-1.0, 1.0);
-        }
+        let (sound, faults) = (&mut self.sound, &mut self.faults);
+        self.master
+            .read(timeline.master, format, start, target, |at, portion| {
+                sound.render(scene, Ceiling::Open, at, portion, faults);
+            });
         std::mem::take(&mut self.faults.fresh)
+    }
+
+    /// Громкость всего, что сведено с прошлого вопроса.
+    pub fn take_levels(&mut self) -> SoundLevels {
+        let (output, reduction_db) = self.master.take_levels();
+        let mut levels = SoundLevels {
+            output,
+            reduction_db,
+            tracks: Vec::new(),
+        };
+        self.sound.collect_levels(&mut levels);
+        levels
     }
 
     /// Забывает прошлые сбои: вызывается, когда монтаж изменился.
@@ -255,6 +280,8 @@ impl AudioMixer {
 struct Stack {
     clips: HashMap<u64, OpenClip>,
     layers: HashMap<u64, OpenLayer>,
+    /// Полосы дорожек по высоте.
+    strips: HashMap<usize, Strip>,
 }
 
 impl Stack {
@@ -287,7 +314,7 @@ impl Stack {
                 }
                 floor = layer.height;
             }
-            self.add_clips(scene, floor, ceiling, at, block, faults);
+            self.add_tracks(scene, floor, ceiling, at, block, faults);
             at = stretch.end;
         }
         // Закрываем файлы, которые этому снимку монтажа больше не нужны рядом.
@@ -302,8 +329,18 @@ impl Stack {
         });
     }
 
-    /// Прибавляет клипы от высоты `floor` до потолка.
-    fn add_clips(
+    /// Забирает показания дорожек, в том числе звучащих под слоями эффектов.
+    fn collect_levels(&mut self, levels: &mut SoundLevels) {
+        for (track, peaks) in self.strips.values_mut().filter_map(Strip::take_peaks) {
+            levels.raise_track(track, peaks);
+        }
+        for layer in self.layers.values_mut() {
+            layer.beneath().collect_levels(levels);
+        }
+    }
+
+    /// Прибавляет дорожки от высоты `floor` до потолка.
+    fn add_tracks(
         &mut self,
         scene: Scene<'_>,
         floor: usize,
@@ -312,16 +349,55 @@ impl Stack {
         target: &mut [f32],
         faults: &mut Faults,
     ) {
+        let clips = scene.timeline.audio_clips.iter();
+        let heights: BTreeSet<usize> = clips
+            .map(|clip| clip.height)
+            .filter(|height| *height >= floor && ceiling.covers_clip(*height))
+            .collect();
+        self.strips
+            .retain(|height, _| heights.contains(height) || *height < floor);
+        let frames = target.len() / scene.channels();
+        for height in heights {
+            let mut tracks = scene.timeline.audio_tracks.iter();
+            let track = tracks.find(|track| track.height == height);
+            let strip = self.strips.entry(height).or_default();
+            if strip.skips(track, start, frames) {
+                continue;
+            }
+            let mut sound = vec![0.0; target.len()];
+            if !self.add_clips(scene, height, start, &mut sound, faults) {
+                continue;
+            }
+            self.strips.entry(height).or_default().add(
+                track,
+                scene.channels(),
+                start,
+                &mut sound,
+                target,
+            );
+        }
+    }
+
+    /// Прибавляет клипы одной дорожки. Отвечает, было ли там что-нибудь.
+    fn add_clips(
+        &mut self,
+        scene: Scene<'_>,
+        height: usize,
+        start: i64,
+        target: &mut [f32],
+        faults: &mut Faults,
+    ) -> bool {
+        let mut any = false;
         let channels = scene.channels();
         let end = start + (target.len() / channels) as i64;
         for clip in &scene.timeline.audio_clips {
             let (from, to) = scene.samples(clip.range);
             // У стоп-кадра звука нет: время в нём стоит.
             let silent = clip.segment.pace.is_frozen() || faults.is_broken(clip.id);
-            let here = clip.height >= floor && ceiling.covers_clip(clip.height);
-            if silent || !here || to <= start || from >= end {
+            if silent || clip.height != height || to <= start || from >= end {
                 continue;
             }
+            any = true;
             // Часть блока, которую занимает клип.
             let first = start.max(from);
             let offset = (first - start) as usize * channels;
@@ -338,6 +414,7 @@ impl Stack {
                 }
             }
         }
+        any
     }
 
     fn add_clip(

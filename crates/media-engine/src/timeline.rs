@@ -5,10 +5,12 @@
 //! интерполяции остаётся в одном месте — в модели документа.
 mod look;
 mod pace;
+mod sound;
 mod text;
 
 pub use look::{BlendMode, ContourPoint, Mask, MaskAnchor, MaskOperation, MaskShape, MaskedEffect};
 pub use pace::{FrameFill, MediaSegment, Pace, Pitch, Stretch};
+pub use sound::{AudioTrack, Balance, MasterOutput};
 pub use text::{
     PlateShape, TextAlignment, TextContent, TextCount, TextFill, TextFont, TextGlow, TextGradient,
     TextLook, TextLookSource, TextLooks, TextMotionSource, TextOutline, TextPart, TextPlacement,
@@ -47,6 +49,9 @@ pub struct Timeline {
     pub duration: MediaTime,
     /// Видимые дорожки снизу вверх: следующая рисуется поверх предыдущей.
     pub visual_tracks: Vec<VisualTrack>,
+    /// Громкость и баланс звуковых дорожек. Дорожка, которой здесь нет, звучит как есть.
+    pub audio_tracks: Vec<AudioTrack>,
+    pub master: MasterOutput,
     /// Звучащие клипы; порядок на результат не влияет.
     pub audio_clips: Vec<AudioClip>,
     /// Слои звуковых эффектов; на одной высоте следующий ложится поверх предыдущего.

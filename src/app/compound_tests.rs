@@ -54,7 +54,7 @@ fn card(window: &Window) -> Rect {
 }
 
 /// Кадр окна теста длится четверть секунды: с обычным порогом двойного щелчка в нём не сделать.
-fn double_click(window: &mut Window, at: Pos2) {
+pub(super) fn double_click(window: &mut Window, at: Pos2) {
     window
         .harness
         .ctx

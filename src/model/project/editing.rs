@@ -723,23 +723,27 @@ impl Project {
         let Some(track) = self.track_mut(track_id) else {
             return Err(ClipOpError::TrackNotFound);
         };
-        // Выбираем поле, которым управляет состояние, и целевое значение.
-        let (current, target) = match state {
+        // Громкость есть только у звука: у картинки её некому услышать.
+        let is_sound_state = matches!(
+            state,
+            TrackState::Solo(_) | TrackState::Volume(_) | TrackState::Balance(_)
+        );
+        if is_sound_state && track.kind != TrackKind::Audio {
+            return Err(ClipOpError::TrackKindMismatch);
+        }
+        let changed = match state {
             // Глаз в заголовке управляет видимостью дорожки.
-            TrackState::Visibility(visible) => (&mut track.visible, visible),
+            TrackState::Visibility(visible) => replace(&mut track.visible, visible),
             // Замок в заголовке управляет правками клипов.
-            TrackState::Lock(locked) => (&mut track.locked, locked),
+            TrackState::Lock(locked) => replace(&mut track.locked, locked),
             // Динамик управляет звуком дорожки.
-            TrackState::Muted(muted) => (&mut track.muted, muted),
+            TrackState::Muted(muted) => replace(&mut track.muted, muted),
+            TrackState::Solo(solo) => replace(&mut track.mix.solo, solo),
+            TrackState::Volume(volume) => replace(&mut track.mix.volume, volume),
+            TrackState::Balance(balance) => replace(&mut track.mix.balance, balance),
         };
         // Повторное нажатие той же кнопки документ не меняет.
-        if *current == target {
-            return Ok(EditOutcome::Unchanged);
-        }
-        // Записываем новое состояние флага.
-        *current = target;
-        // Состояние дорожки действительно изменилось.
-        Ok(EditOutcome::Changed)
+        Ok(changed)
     }
 
     // Заменяем настройки проекта: размер кадра, частоту кадров и параметры звука.
@@ -1151,4 +1155,13 @@ pub(super) fn track_accepts_media_kind(track: TrackKind, media: Option<MediaKind
         // Остальные сочетания не описывают монтаж.
         _ => false,
     }
+}
+
+/// Записывает значение и отвечает, стало ли оно другим.
+fn replace<T: PartialEq>(current: &mut T, wanted: T) -> EditOutcome {
+    if *current == wanted {
+        return EditOutcome::Unchanged;
+    }
+    *current = wanted;
+    EditOutcome::Changed
 }

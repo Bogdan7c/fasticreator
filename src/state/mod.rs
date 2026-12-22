@@ -15,6 +15,7 @@ pub mod library;
 pub mod time_selection;
 pub mod timeline;
 // Подмодуль состояния плеера.
+pub mod levels;
 pub mod player;
 // Подмодуль editor-overlay: режим crop и абсолютные стартовые значения canvas-жеста.
 pub mod canvas;
@@ -27,6 +28,7 @@ pub mod selection;
 pub mod sequence;
 // Подмодуль активного жеста таймлайна: стартовые значения перетаскивания и рамка выделения.
 pub mod drag;
+pub mod sound_drag;
 pub mod speed_line;
 // Подмодуль работы с маркерами линейки: выбор и перетаскивание.
 pub mod marker;

@@ -7,6 +7,7 @@
 
 // Импортируем стандартные коллекции: множество занятых номеров и дорожки групп связей.
 use crate::model::mask::MaskStack;
+use crate::model::sound_mix::TrackMix;
 use std::collections::{HashMap, HashSet};
 
 // Импортируем стиль клипа: описание приносит его целиком.
@@ -114,6 +115,7 @@ pub struct TrackRestore {
     pub locked: bool,
     // Приглушение звука дорожки.
     pub muted: bool,
+    pub mix: TrackMix,
     // Клипы дорожки: порядок в файле не важен, дорожка сама держит порядок по времени.
     pub clips: Vec<ClipRestore>,
 }
@@ -304,6 +306,10 @@ impl Project {
             built.visible = track.visible;
             built.locked = track.locked;
             built.muted = track.muted;
+            // У картинки сведения нет: чужое соло на ней заглушило бы весь звук, а снять его негде.
+            if track.kind == TrackKind::Audio {
+                built.mix = track.mix;
+            }
             // Дорожки стоят в документе в том порядке, в котором записаны в файле.
             tracks.push(built);
         }
@@ -630,6 +636,7 @@ mod tests {
             locked: false,
             // Звук дорожки включён.
             muted: false,
+            mix: Default::default(),
             // Один клип на дорожке.
             clips: vec![clip_restore(clip_id, 1, start_secs, end_secs)],
         }
@@ -671,6 +678,7 @@ mod tests {
                     locked: false,
                     // Звук дорожки включён.
                     muted: false,
+                    mix: Default::default(),
                     // Один клип на дорожке.
                     clips: vec![clip_restore(3, 1, 0.0, 5.0)],
                 }],
@@ -724,6 +732,7 @@ mod tests {
             locked: false,
             // Звук дорожки включён.
             muted: false,
+            mix: Default::default(),
             // Один клип на дорожке.
             clips: vec![clip_restore(5, 1, 6.0, 8.0)],
         });

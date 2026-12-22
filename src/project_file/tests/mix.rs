@@ -1,0 +1,76 @@
+//! Громкость, баланс, соло и общий выход в файле проекта.
+use crate::model::project::{Project, TrackKind, TrackState};
+use crate::model::sound_mix::{Balance, TrackMix, Volume};
+use crate::project_file::read::decode;
+use crate::project_file::schema::{FORMAT_VERSION, FORMAT_VERSION_WITHOUT_LAYERS};
+use crate::project_file::write::encode;
+use serde_json::{Value, json};
+
+fn file_of(project: &Project) -> Value {
+    serde_json::from_slice(&encode(project).unwrap()).unwrap()
+}
+
+fn reopen(file: &Value) -> Project {
+    decode(&serde_json::to_vec(file).unwrap()).unwrap()
+}
+
+#[test]
+fn a_mix_survives_the_file() {
+    let mut project = Project::new(Default::default());
+    let track = project.add_track(TrackKind::Audio, "A1");
+    for state in [
+        TrackState::Volume(Volume::from_db(-7.35)),
+        TrackState::Balance(Balance::from_percent(-40.0)),
+        TrackState::Solo(true),
+    ] {
+        project.set_track_state(track, state).unwrap();
+    }
+    let settings = project.settings();
+    let audio = settings.audio().with_master(Volume::from_db(2.5));
+    project.set_settings(settings.with_audio(audio));
+    let file = file_of(&project);
+    assert_eq!(file["version"], FORMAT_VERSION);
+    assert!(reopen(&file) == project);
+}
+
+/// Пока громкость не трогали, файл открывают и прежние версии программы.
+#[test]
+fn an_untouched_mix_keeps_the_old_format() {
+    let mut project = Project::new(Default::default());
+    project.add_track(TrackKind::Audio, "A1");
+    let file = file_of(&project);
+    assert_eq!(file["version"], FORMAT_VERSION_WITHOUT_LAYERS);
+    let track = &file["project"]["tracks"][0];
+    for field in ["solo", "volume_db", "balance"] {
+        assert!(track.get(field).is_none(), "{field}");
+    }
+    assert!(reopen(&file) == project);
+}
+
+#[test]
+fn volumes_beyond_the_scale_are_pressed_to_its_edge() {
+    let mut project = Project::new(Default::default());
+    project.add_track(TrackKind::Audio, "A1");
+    let mut file = file_of(&project);
+    file["project"]["tracks"][0]["volume_db"] = json!(500.0);
+    file["project"]["tracks"][0]["balance"] = json!(-1e9);
+    let mix = reopen(&file).tracks()[0].mix();
+    let expected = TrackMix {
+        volume: Volume::LOUDEST,
+        balance: Balance::from_percent(-100.0),
+        solo: false,
+    };
+    assert_eq!(mix, expected);
+}
+
+/// Соло на видеодорожке заглушило бы весь звук, а снять его в окне негде.
+#[test]
+fn a_picture_track_gets_no_mix_from_the_file() {
+    let mut project = Project::new(Default::default());
+    project.add_track(TrackKind::Video, "V1");
+    let mut file = file_of(&project);
+    let track = &mut file["project"]["tracks"][0];
+    track["solo"] = json!(true);
+    track["volume_db"] = json!(-20.0);
+    assert_eq!(reopen(&file).tracks()[0].mix(), TrackMix::default());
+}

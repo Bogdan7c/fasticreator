@@ -23,6 +23,7 @@ use crate::config::{AppConfig, AppTheme};
 use crate::editor::EditorAction;
 // Импортируем устойчивый идентификатор клипа.
 use crate::model::ids::ClipId;
+use crate::model::keyframe::{KeyframeParameter, StyleParameter};
 // Импортируем клип, дорожку и вид дорожки.
 use crate::model::project::{Clip, Project, Track, TrackKind};
 // Импортируем состояние интерфейса: выделение, инструмент и активный жест.
@@ -37,7 +38,7 @@ use crate::timeline::view::TimelineView;
 use crate::ui::timeline::grab::{ClipGrab, edge_grab_width, grab_at};
 // Импортируем видимую часть дорожки: какие клипы попадают в кадр и где стоят их плашки.
 use crate::ui::timeline::visible::{
-    free_space_after, free_space_before, visible_clips, visual_range,
+    free_space_after, free_space_before, full_range, visible_clips, visual_range,
 };
 // Импортируем машину жеста: она решает, что отправить документу.
 use crate::ui::timeline::gesture::{self, DragEnd, DragStep, EditModes};
@@ -54,6 +55,7 @@ use crate::state::timeline::TimelineTool;
 // Импортируем оболочку намерений панели: контекстное меню берёт готовый план удаления,
 // но этому модулю нужно вернуть только документные действия.
 use super::keyframes;
+use super::volume_line::{self, VolumeLineView};
 use super::{blade, clip_menu, fade_handles, fine_trim, speed_line};
 use crate::ui::timeline::TimelineAction;
 use crate::ui::timeline::clip_body::{ClipBody, ClipVisuals};
@@ -127,11 +129,13 @@ pub fn show_clips(
     let clips = track.clips();
     // Идентификатор клипа, за который тянет пользователь: он ведёт жест, даже уехав из вида.
     let speed_dragged = state.timeline.speed_line.drag().map(|drag| drag.clip);
+    let volume_dragged = state.timeline.sound_hand.line().map(|drag| drag.clip);
     let dragged = state
         .timeline
         .drag()
         .map(|drag| drag.primary())
-        .or(speed_dragged);
+        .or(speed_dragged)
+        .or(volume_dragged);
     // Индекс пропускает невидимые интервалы, включая короткие клипы под длинным оверлеем.
     // Ведущий клип жеста добавляется отдельно, не расширяя окно на промежуточные плашки.
     let window = visible_clips(track, ctx.frame, ctx.view, clip_area, dragged);
@@ -156,12 +160,14 @@ pub fn show_clips(
         let hit = ctx.frame.clip_hit_range(visual, free_left, free_right);
         // Прямоугольник плашки: по вертикали дорожка минус отступы.
         let rect = Rect::from_x_y_ranges(visual, Rangef::new(top, bottom));
+        // Клип может сменить дорожку в середине жеста. ID не зависит от row_ui,
+        // иначе egui потеряет dragged/drag_stopped после первой команды переезда.
+        let widget = egui::Id::new(("timeline_clip", clip.id()));
+        volume_line::pass_sideways_drag(ui, state, clip, widget);
         // Отклик клипа: клик, перетаскивание, наведение и фокус приходят от egui.
         let response = ui.interact(
             Rect::from_x_y_ranges(hit, Rangef::new(top, bottom)),
-            // Клип может сменить дорожку в середине жеста. ID не зависит от row_ui,
-            // иначе egui потеряет dragged/drag_stopped после первой команды переезда.
-            egui::Id::new(("timeline_clip", clip.id())),
+            widget,
             // Клик и перетаскивание сразу: порог отличает перетаскивание от клика по движению.
             Sense::click_and_drag(),
         );
@@ -176,10 +182,14 @@ pub fn show_clips(
                 // Цвет плашки по типу дорожки: видео, текст или звук.
                 fill: clip_color(track.kind(), clip, ctx.config),
                 config: ctx.config,
-                track: presence_of(track),
+                track: presence_of(track, ctx.document),
             },
             clip_chip_state(&response, selection),
             |painter, body| {
+                // Плашка обрезана краем панели, а начинке нужна вся длина клипа: по ней
+                // считается, какой момент материала под какой точкой.
+                let length = full_range(ctx.frame, ctx.view, clip);
+                let body = Rect::from_x_y_ranges(length, body.y_range());
                 let content = ClipBody {
                     clip,
                     document: ctx.document,
@@ -189,7 +199,10 @@ pub fn show_clips(
                 content.paint(painter, body);
             },
         );
-        keyframes::paint_marks(&painter, rect, clip, &ctx.config.theme);
+        // Точки громкости стоят на самой линии, второй раз отмечать их незачем.
+        let on_line = (volume_line::has_line(clip) && !state.timeline.speed_line.is_shown())
+            .then_some(KeyframeParameter::Style(StyleParameter::Volume));
+        keyframes::paint_marks(&painter, rect, clip, on_line, &ctx.config.theme);
         if track.locked() {
             draw_lock_hatch(&painter, rect, &ctx.config.theme);
         }
@@ -292,17 +305,57 @@ pub fn show_clips(
             // Ручки появления и исчезновения мешали бы взяться за линию.
             let untouchable = track.locked() || !selecting;
             speed_line::show(ui, &ctx, state, clip, (rect, untouchable), actions);
-        } else if selecting && !track.locked() {
-            fade_handles::show(ui, &ctx, clip, rect, actions);
+        } else {
+            let editable = selecting && !track.locked();
+            let access = if editable {
+                volume_line::LineAccess::Editable
+            } else {
+                volume_line::LineAccess::ViewOnly
+            };
+            let on_line = |line: &Response, state: &mut UiState, actions: &mut Vec<_>| {
+                select_and_open_menu(&ctx, state, clip, line, actions);
+            };
+            let line = VolumeLineView::new(&ctx, clip, (rect, access));
+            line.show_line(ui, state, actions, on_line);
+            if editable {
+                fade_handles::show(ui, &ctx, clip, rect, actions);
+            }
+            // Точки лежат поверх ручек: иначе у края клипа до них было бы не добраться.
+            line.show_points(ui, state, actions);
         }
         fine_trim::show_cursor(&ctx, state, clip, hit, &response);
-        // Правый клик сначала адресует конкретный ClipId, а уже затем открывает меню. Поэтому
-        // действие не попадает в старое выделение, даже если меню показывается на другом клипе.
-        if response.clicked_by(PointerButton::Secondary) && !state.is_clip_selected(clip.id()) {
-            gesture::select_with_links(state, ctx.document, clip.id(), ctx.modes.linked);
-        }
-        clip_menu::show(&response, ctx, clip, actions);
+        open_menu(&ctx, state, clip, &response, actions);
     }
+}
+
+/// Щелчок по линии громкости — это щелчок по клипу, на котором она лежит.
+fn select_and_open_menu(
+    ctx: &ClipsContext<'_>,
+    state: &mut UiState,
+    clip: &Clip,
+    line: &Response,
+    actions: &mut Vec<TimelineAction>,
+) {
+    // Двойной щелчок уже поставил на линии точку, второй раз выделять клип незачем.
+    if line.clicked() && !line.double_clicked() {
+        choose_clip(ctx, state, clip, line);
+    }
+    open_menu(ctx, state, clip, line, actions);
+}
+
+fn open_menu(
+    ctx: &ClipsContext<'_>,
+    state: &mut UiState,
+    clip: &Clip,
+    response: &Response,
+    actions: &mut Vec<TimelineAction>,
+) {
+    // Правый клик сначала адресует конкретный ClipId, а уже затем открывает меню. Поэтому
+    // действие не попадает в старое выделение, даже если меню показывается на другом клипе.
+    if response.clicked_by(PointerButton::Secondary) && !state.is_clip_selected(clip.id()) {
+        gesture::select_with_links(state, ctx.document, clip.id(), ctx.modes.linked);
+    }
+    clip_menu::show(response, *ctx, clip, actions);
 }
 
 // Рисуем предпросмотр активного жеста поверх плашек.
@@ -468,6 +521,11 @@ fn handle_clip_click(
         actions.push(TimelineAction::OpenCompoundClip(clip.id()));
         return;
     }
+    choose_clip(ctx, state, clip, response);
+}
+
+/// Щелчок выделяет клип, с модификатором — добавляет его к выделению или убирает оттуда.
+fn choose_clip(ctx: &ClipsContext<'_>, state: &mut UiState, clip: &Clip, response: &Response) {
     // Модификаторы клавиатуры включают режим добавления к выделению.
     let additive = response.ctx.input(|input| {
         // Shift добавляет диапазон, Ctrl или Command — отдельный клип.
@@ -635,9 +693,9 @@ fn draw_new_track(
 /// Толщина линии на месте новой дорожки.
 const NEW_TRACK_LINE_PX: f32 = 4.0;
 
-fn presence_of(track: &Track) -> TrackPresence {
+fn presence_of(track: &Track, document: &Project) -> TrackPresence {
     let silenced = match track.kind() {
-        TrackKind::Audio => track.muted(),
+        TrackKind::Audio => !track.shapes_sound_among(document.tracks()),
         TrackKind::Video | TrackKind::Text => !track.visible(),
     };
     if silenced {

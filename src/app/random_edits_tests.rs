@@ -9,6 +9,9 @@ mod titles;
 use super::EditorApp;
 use super::editing_tests::{Window, seconds};
 use crate::editor::speed_edit::{GripShift, RampSide, SpeedGrip, dragged_curve};
+use crate::editor::volume_edit::{
+    VolumeGrip, VolumeShift, dragged_line, with_point_at, without_point,
+};
 use crate::editor::{EditorAction, EditorCommand};
 use crate::engine::build_timeline;
 use crate::engine::plan::PlaybackPlan;
@@ -19,11 +22,13 @@ use crate::model::effects::{BuiltInEffect, EffectSettings};
 use crate::model::ids::ClipId;
 use crate::model::keyframe::{Curve, CurveHandle, Easing, KeyframeParameter, StyleParameter};
 use crate::model::project::{
-    ClipEdge, ClipFades, ClipPace, Material, Project, SequenceId, SourceEdit, Speed, Track,
+    Clip, ClipEdge, ClipFades, ClipPace, Material, Project, SequenceId, SourceEdit, Speed, Track,
     TrackKind, TrackState,
 };
 use crate::model::settings::FrameRate;
+use crate::model::sound_mix::{Balance, Volume};
 use crate::model::speed_curve::{Focus, SpeedCurve, SpeedPreset};
+use crate::model::time::Time;
 use crate::model::{
     mask::{
         Contour, ContourEdit, ContourPoint, MaskAnchor, MaskOwner, MaskParameter, MaskSettings,
@@ -371,7 +376,7 @@ fn invoke(window: &mut Window, request: EditorActionRequest) -> String {
 fn random_step(window: &mut Window, dice: &mut Dice) -> String {
     use EditorActionRequest as Action;
     let shown = chips(window);
-    let action = if shown.is_empty() { 9 } else { dice.roll(14) };
+    let action = if shown.is_empty() { 9 } else { dice.roll(15) };
     match action {
         // Тянем клип за тело или за край куда угодно.
         0..=4 => {
@@ -381,7 +386,15 @@ fn random_step(window: &mut Window, dice: &mut Dice) -> String {
                 1 => chip.right() - 2.0,
                 _ => dice.between(chip.left() + 1.0, chip.right() - 1.0),
             };
-            let from = Pos2::new(grip, chip.center().y);
+            // По середине звука идёт линия громкости, и там всё решает начало движения. Сам
+            // клип берут за название.
+            let by_title = dice.roll(2) == 0;
+            let height = if by_title {
+                chip.top() + 8.0
+            } else {
+                chip.center().y
+            };
+            let from = Pos2::new(grip, height);
             let to = from + egui::vec2(dice.between(-350.0, 350.0), dice.between(-110.0, 110.0));
             let modifiers = dice.pick(&[Modifiers::NONE, Modifiers::NONE, Modifiers::ALT]);
             // У краёв панели таймлайн прокручивается сам, и та же точка — уже другое место.
@@ -398,8 +411,9 @@ fn random_step(window: &mut Window, dice: &mut Dice) -> String {
                 return format!("drag {from:?} -> {to:?} -> back {modifiers:?}");
             }
             let aside = from + egui::vec2(dice.between(-350.0, 350.0), dice.between(-110.0, 110.0));
-            let compared =
-                dice.roll(4) == 0 && [from, to, aside].iter().all(|at| calm.contains(*at));
+            let compared = by_title
+                && dice.roll(2) == 0
+                && [from, to, aside].iter().all(|at| calm.contains(*at));
             if compared && let Some(direct) = tried_drag(window, from, to, modifiers) {
                 // Та же точка другой дорогой: проект обязан получиться тем же.
                 drag(window, from, &[aside, to], modifiers);
@@ -426,6 +440,7 @@ fn random_step(window: &mut Window, dice: &mut Dice) -> String {
             format!("seek {at:.3}")
         }
         8 => random_mode(window, dice),
+        10 => sound_step(window, dice),
         9 => {
             let edit = dice.pick(&[
                 SourceEdit::Connect,
@@ -473,6 +488,70 @@ fn random_step(window: &mut Window, dice: &mut Dice) -> String {
             invoke(window, request)
         }
     }
+}
+
+/// Ставит, двигает и убирает точки громкости, сводит дорожки и общий выход.
+fn sound_step(window: &mut Window, dice: &mut Dice) -> String {
+    let document = window.app().document();
+    let sounds = || {
+        let tracks = document.tracks().iter();
+        tracks.filter(|track| track.kind() == TrackKind::Audio)
+    };
+    let clips: Vec<Clip> = sounds().flat_map(|track| track.clips()).cloned().collect();
+    let tracks: Vec<_> = sounds().map(Track::id).collect();
+    if clips.is_empty() || tracks.is_empty() {
+        return "sound: nothing to mix".to_owned();
+    }
+    let volume = Volume::from_db(f64::from(dice.between(-70.0, 14.0)));
+    let clip = &clips[dice.roll(clips.len())];
+    let length = clip.duration();
+    let moment = |share: f32| Time::from_ticks((length.ticks() as f64 * f64::from(share)) as i64);
+    let line = clip.volume_line();
+    let points = line.keys().len();
+    let shaped = |line| EditorCommand::SetClipVolumeLine {
+        clip: clip.id(),
+        line,
+    };
+    let command = match dice.roll(8) {
+        0..=2 => match with_point_at(&line, moment(dice.between(0.0, 1.0))) {
+            Some(line) => shaped(line),
+            None => return "volume point: taken".to_owned(),
+        },
+        3 | 4 => {
+            let grip = if points > 0 && dice.roll(2) == 0 {
+                VolumeGrip::Point(dice.roll(points))
+            } else {
+                VolumeGrip::Section(dice.roll(points + 1))
+            };
+            let shift = VolumeShift {
+                time: Time::from_ticks(moment(dice.between(0.0, 1.0)).ticks() - length.ticks() / 2),
+                travel: dice.between(-1.0, 1.0),
+            };
+            let frame = document.settings().frame_rate().frame_duration();
+            shaped(dragged_line(&line, grip, shift, (length, frame)))
+        }
+        5 if points > 0 => shaped(without_point(&line, dice.roll(points))),
+        6 => EditorCommand::SetProjectSettings {
+            settings: document
+                .settings()
+                .with_audio(document.settings().audio().with_master(volume)),
+        },
+        _ => EditorCommand::SetTrackState {
+            track: dice.pick(&tracks),
+            state: dice.pick(&[
+                TrackState::Volume(volume),
+                TrackState::Balance(Balance::from_percent(volume.db())),
+                TrackState::Solo(true),
+                TrackState::Solo(false),
+            ]),
+        },
+    };
+    let name = format!("sound {command:?}");
+    window
+        .app()
+        .apply_actions(vec![EditorAction::Command(command)]);
+    window.settle();
+    name
 }
 
 /// Меняет режим монтажа, инструмент, замок дорожки или скорость клипа.

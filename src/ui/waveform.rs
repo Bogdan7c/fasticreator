@@ -10,12 +10,15 @@ const SILENCE_HEIGHT: f32 = 1.0;
 
 /// Рисует волну столбиками в один пиксель. Стоимость зависит от видимой ширины,
 /// а не от длины файла, поэтому часовая запись рисуется так же быстро, как короткая.
+///
+/// `gain` отвечает, во сколько раз звук громче в этой точке экрана: волна следует за линией
+/// громкости, а не показывает исходный файл.
 pub(super) fn paint(
     painter: &Painter,
     rect: Rect,
     waveform: &Waveform,
     path: &SourcePath,
-    gain: f32,
+    gain: &dyn Fn(f32) -> f32,
     color: Color32,
 ) {
     let visible = rect.intersect(painter.clip_rect());
@@ -33,8 +36,9 @@ pub(super) fn paint(
         let start = path.at(share(left));
         let end = path.at(share(left + step));
         let loudness = peak_between(waveform, start.min(end), start.max(end));
-        let half =
-            ((loudness * gain).min(1.0) * rect.height() * LOUDEST_SHARE).max(SILENCE_HEIGHT) / 2.0;
+        let half = ((loudness * gain(left)).min(1.0) * rect.height() * LOUDEST_SHARE)
+            .max(SILENCE_HEIGHT)
+            / 2.0;
         mesh.add_colored_rect(
             Rect::from_min_max(
                 Pos2::new(left, rect.center().y - half),
@@ -107,7 +111,7 @@ mod tests {
             let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(100.0, 20.0));
             let painter = ui.ctx().debug_painter().with_clip_rect(rect);
             let span = SourcePath::straight(0.0, long.range().duration().as_secs_f64());
-            paint(&painter, rect, &long, &span, 1.0, Color32::WHITE);
+            paint(&painter, rect, &long, &span, &|_| 1.0, Color32::WHITE);
         });
         output.textures_delta.clear();
         let vertices: usize = output

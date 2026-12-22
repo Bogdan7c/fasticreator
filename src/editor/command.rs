@@ -19,7 +19,7 @@ use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec};
 // скорость, состояние дорожки.
 use crate::model::project::{
     ClipClipboard, ClipEdge, ClipFades, ClipPace, ClipSpec, FineTrim, GapPolicy, LinkPolicy,
-    MaskEdit, Material, MediaPlace, SourceEdit, TrackState,
+    MaskEdit, Material, MediaPlace, SourceEdit, TrackState, VolumeLine,
 };
 // Импортируем настройки проекта: команда заменяет их целиком.
 use crate::model::settings::ProjectSettings;
@@ -132,6 +132,11 @@ pub enum EditorCommand {
     SetClipFades {
         clip: ClipId,
         fades: ClipFades,
+    },
+    /// Заменить громкость клипа целиком: число или весь ход по ключам.
+    SetClipVolumeLine {
+        clip: ClipId,
+        line: VolumeLine,
     },
     /// Перенести на клипы вид, эффекты и ключевые кадры скопированного клипа.
     PasteClipAttributes {

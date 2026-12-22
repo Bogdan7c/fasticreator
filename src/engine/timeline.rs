@@ -9,6 +9,7 @@ use crate::model::{
     ids::{ClipId, CompoundId, MediaId},
     media::MediaKind,
     project::{ClipContent, ClipMotion},
+    sound_mix::Volume,
     speed_curve::{self, SoundPitch},
     time::{Time, TimeRange},
 };
@@ -26,6 +27,8 @@ use std::{
 
 /// При каком значении ползунка экспозиции картинка становится вдвое ярче.
 const EXPOSURE_PER_STOP: f64 = 50.0;
+/// Движок сводит моно и стерео. Старый проект мог попросить больше — получит стерео.
+const MOST_CHANNELS: u16 = 2;
 
 /// Тики документа и движка совпадают, поэтому перевод точный.
 pub(crate) const fn to_media_time(at: Time) -> MediaTime {
@@ -42,8 +45,68 @@ fn to_media_range(range: TimeRange) -> MediaRange {
 
 /// Собирает таймлайн движка. `offline` — материалы, чьих файлов сейчас нет на месте.
 pub(crate) fn build_timeline(plan: &PlaybackPlan, offline: &HashSet<MediaId>) -> Timeline {
-    let materials = Materials::new(plan, offline);
-    montage_timeline(plan, plan.montage(), &materials)
+    open_timeline(plan, &Materials::new(plan, offline))
+}
+
+/// Собирает таймлайны один за другим, пока монтаж правят. Составной клип, который не изменился,
+/// отдаётся тем же объектом: движок продолжает его звук и картинку с того же места.
+#[derive(Default)]
+pub(crate) struct TimelineBuilder {
+    previous: Option<Built>,
+}
+
+/// Прошлая сборка.
+struct Built {
+    plan: Arc<PlaybackPlan>,
+    files: HashMap<MediaId, PathBuf>,
+    montages: HashMap<CompoundId, Arc<Timeline>>,
+}
+
+impl TimelineBuilder {
+    pub(crate) fn build(
+        &mut self,
+        plan: &Arc<PlaybackPlan>,
+        offline: &HashSet<MediaId>,
+    ) -> Timeline {
+        let mut materials = Materials::new(plan, offline);
+        materials.previous = self
+            .previous
+            .take()
+            .filter(|previous| previous.suits(plan, &materials.files));
+        let timeline = open_timeline(plan, &materials);
+        self.previous = Some(Built {
+            plan: plan.clone(),
+            files: materials.files,
+            montages: materials.montages.into_inner(),
+        });
+        timeline
+    }
+}
+
+impl Built {
+    /// Те же файлы, кадр и формат звука. Громкость общего выхода составных клипов не касается.
+    fn suits(&self, plan: &PlaybackPlan, files: &HashMap<MediaId, PathBuf>) -> bool {
+        let format = |plan: &PlaybackPlan| {
+            let settings = plan.settings();
+            (
+                settings.frame_size(),
+                settings.frame_rate(),
+                settings.audio().with_master(Volume::UNITY),
+            )
+        };
+        self.files == *files && format(&self.plan) == format(plan)
+    }
+}
+
+/// Открытый монтаж. Общий выход у проекта один, поэтому вложенные его не получают.
+fn open_timeline(plan: &PlaybackPlan, materials: &Materials<'_>) -> Timeline {
+    Timeline {
+        master: MasterOutput {
+            gain: plan.settings().audio().master().gain(),
+            ..MasterOutput::default()
+        },
+        ..montage_timeline(plan, plan.montage(), materials)
+    }
 }
 
 /// Один монтаж: открытый или вложенный. Кадр, частота и звук у них общие — проектные.
@@ -66,7 +129,7 @@ fn montage_timeline(
         },
         audio: AudioFormat {
             sample_rate: settings.audio().sample_rate_hz(),
-            channels: settings.audio().channels(),
+            channels: settings.audio().channels().min(MOST_CHANNELS),
         },
         duration: to_media_time(montage.duration()),
         // В документе верхняя дорожка первая, движок рисует снизу вверх.
@@ -78,26 +141,46 @@ fn montage_timeline(
             .filter(|track| track.contributes_to_output())
             .map(|track| visual_track(track, materials, &transitions))
             .collect(),
-        audio_clips: sounding_clips(montage)
+        audio_tracks: audio_tracks(montage).collect(),
+        master: MasterOutput::default(),
+        // Клипы молчащей дорожки остаются: выключить звук посреди волны без щелчка движок может,
+        // только пока дорожка у него есть. Читать её файлы он при этом не станет.
+        audio_clips: sounding_clips(montage, |_| true)
             // У стоп-кадра звука нет: время в нём стоит.
             .filter(|(_, clip)| clip.motion() != ClipMotion::Hold)
             .filter_map(|(height, clip)| audio_clip(height, clip, materials, &transitions))
             .collect(),
-        audio_layers: sounding_clips(montage)
+        audio_layers: sounding_clips(montage, PlaybackTrack::contributes_to_output)
             .filter_map(|(height, clip)| audio_layer(height, clip))
             .collect(),
     }
 }
 
-/// Включённые клипы слышимых дорожек и высота их дорожки, считая снизу.
-fn sounding_clips(montage: &MontagePlan) -> impl Iterator<Item = (usize, &PlaybackClip)> {
-    montage
-        .audio()
-        .tracks()
-        .iter()
-        .rev()
-        .enumerate()
-        .filter(|(_, track)| track.contributes_to_output())
+/// Звуковые дорожки и их высота, считая снизу.
+fn tracks_from_below(montage: &MontagePlan) -> impl Iterator<Item = (usize, &PlaybackTrack)> {
+    montage.audio().tracks().iter().rev().enumerate()
+}
+
+fn audio_tracks(montage: &MontagePlan) -> impl Iterator<Item = AudioTrack> {
+    tracks_from_below(montage).map(|(height, track)| AudioTrack {
+        id: track.id().value(),
+        height,
+        gain: if track.clips_are_heard() {
+            track.mix().volume.gain()
+        } else {
+            0.0
+        },
+        balance: Balance::new(f32::from(track.mix().balance.percent()) / 100.0),
+    })
+}
+
+/// Включённые клипы дорожек, отобранных `is_heard`, и высота их дорожки.
+fn sounding_clips(
+    montage: &MontagePlan,
+    is_heard: fn(&PlaybackTrack) -> bool,
+) -> impl Iterator<Item = (usize, &PlaybackClip)> {
+    tracks_from_below(montage)
+        .filter(move |(_, track)| is_heard(track))
         .flat_map(|(height, track)| track.clips().iter().map(move |clip| (height, clip)))
         .filter(|(_, clip)| clip.enabled())
 }
@@ -109,6 +192,8 @@ struct Materials<'plan> {
     files: HashMap<MediaId, PathBuf>,
     /// Каждый составной клип собирается один раз, сколько бы копий его ни показывало.
     montages: RefCell<HashMap<CompoundId, Arc<Timeline>>>,
+    /// Прошлая сборка, из которой можно взять неизменившееся.
+    previous: Option<Built>,
 }
 
 impl<'plan> Materials<'plan> {
@@ -125,6 +210,7 @@ impl<'plan> Materials<'plan> {
                 })
                 .collect(),
             montages: RefCell::default(),
+            previous: None,
         }
     }
 
@@ -135,9 +221,28 @@ impl<'plan> Materials<'plan> {
             return Some(ready.clone());
         }
         let montage = self.plan.compound(compound)?;
-        let built = Arc::new(montage_timeline(self.plan, montage, self));
+        let built = self
+            .unchanged(compound, montage)
+            .unwrap_or_else(|| Arc::new(montage_timeline(self.plan, montage, self)));
         self.montages.borrow_mut().insert(compound, built.clone());
         Some(built)
+    }
+
+    /// Составной клип из прошлой сборки, если ни он, ни вложенное в него не изменилось.
+    fn unchanged(&self, compound: CompoundId, montage: &MontagePlan) -> Option<Arc<Timeline>> {
+        let previous = self.previous.as_ref()?;
+        let same = previous
+            .plan
+            .compound(compound)?
+            .has_same_playback_as(montage)
+            && montage.compounds().iter().all(|inner| {
+                let before = previous.montages.get(inner);
+                let now = self.montage(*inner);
+                before
+                    .zip(now)
+                    .is_some_and(|(before, now)| Arc::ptr_eq(before, &now))
+            });
+        same.then(|| previous.montages.get(&compound).cloned())?
     }
 
     /// Материал клипа. `None` — у клипа его нет или файл недоступен.

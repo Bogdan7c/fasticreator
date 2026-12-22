@@ -135,9 +135,11 @@ impl MontagePlan {
                 TrackKind::Video | TrackKind::Text => &mut visual,
                 TrackKind::Audio => &mut audio,
             };
-            branch
-                .tracks
-                .push(PlaybackTrack::snapshot(track, layer_order));
+            branch.tracks.push(PlaybackTrack::snapshot(
+                track,
+                layer_order,
+                montage.tracks(),
+            ));
         }
         Self {
             duration: montage.duration(),
@@ -167,7 +169,7 @@ impl MontagePlan {
         tracks.flat_map(PlaybackTrack::clips)
     }
 
-    fn compounds(&self) -> Vec<CompoundId> {
+    pub(in crate::engine) fn compounds(&self) -> Vec<CompoundId> {
         self.clips()
             .filter_map(|clip| match clip.content() {
                 ClipContent::Compound(id) => Some(*id),

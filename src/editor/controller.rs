@@ -632,6 +632,10 @@ fn run_command(
             .set_clip_fades(clip, fades)
             .map(|outcome| edited(outcome, DocumentChange::ClipFadesChanged))
             .map_err(CommandError::Clip),
+        EditorCommand::SetClipVolumeLine { clip, line } => document
+            .set_clip_volume_line(clip, line)
+            .map(|outcome| edited(outcome, DocumentChange::ClipVolumeChanged))
+            .map_err(CommandError::Clip),
         EditorCommand::PasteClipAttributes { fragment, clips } => staged(document, |document| {
             document
                 .paste_clip_attributes(&fragment, &clips)

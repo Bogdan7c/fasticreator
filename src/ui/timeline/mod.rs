@@ -44,7 +44,10 @@ mod effect_layer;
 pub use effect_layer::layer_range;
 mod drop_media;
 mod fade_handles;
+mod mixer;
 mod speed_line;
+mod track_sound;
+mod volume_line;
 // Раскрываемые keyframe-lanes и их pointer-ввод.
 mod keyframes;
 // Тесты геометрии панели: настоящий кадр таймлайна без окна.
@@ -182,6 +185,12 @@ pub fn show(
     if state.timeline.speed_line.drag().is_some() && !document_gesture.is_open() {
         state.timeline.speed_line.release();
     }
+    if state.timeline.sound_hand.is_busy() && !document_gesture.is_open() {
+        state.timeline.sound_hand.release();
+    }
+    if !ui.input(|input| input.pointer.any_down() || input.pointer.any_released()) {
+        state.timeline.sound_hand.forget_undecided();
+    }
     // Перетаскивание маркера живёт той же транзакцией: закрытый жест снимает и его.
     if state.marker.is_dragging() && !document_gesture.is_open() {
         // Маркер уже вернулся на прежнее место: панель просто отпускает жест.
@@ -192,7 +201,12 @@ pub fn show(
     // Постоянная геометрия панели берётся из конфига.
     let layout = TimelineLayout::from_config(config);
     // Делим отведённое панели место: тулбар, тело, полоса прокрутки.
-    let panel = ui.max_rect();
+    let whole = ui.max_rect();
+    // Микшер стоит справа от дорожек, а тулбар над ними идёт во всю ширину.
+    let mut panel = whole;
+    if options.mixer_visible {
+        panel.max.x -= mixer::width(document, whole.width());
+    }
     let sections = PanelSections::split(
         panel,
         layout,
@@ -233,7 +247,7 @@ pub fn show(
         // Место отрисовки: полоса тулбара с отступом в один пиксель под разделитель.
         ui,
         // Размер строки: ширина панели и высота тулбара из конфига.
-        Vec2::new(sections.toolbar.width(), sections.toolbar.height()),
+        Vec2::new(whole.width(), sections.toolbar.height()),
         state,
         // Данные кадра для тулбара: рабочий диапазон, плейхед, ширина области времени.
         toolbar::ToolbarFrame {
@@ -243,6 +257,7 @@ pub fn show(
             history,
             // Пауза при скраббинге: её включает переключатель режимов.
             pause_on_scrub: options.pause_on_scrub,
+            mixer_visible: options.mixer_visible,
         },
         config,
     ));
@@ -346,6 +361,14 @@ pub fn show(
         document.settings().frame_rate(),
         config,
     );
+    if options.mixer_visible {
+        let area = Rect::from_min_max(sections.toolbar.right_bottom(), whole.max);
+        let documents = track_sound::SoundDocuments {
+            shown: document,
+            before_drag,
+        };
+        mixer::show(ui, area, state, config, documents, &mut actions);
+    }
     // Внешние причины закончить жест: отпускание кнопки и потеря фокуса окна.
     let (pointer_down, window_focused) =
         ui.input(|input| (input.pointer.any_down(), input.focused));
@@ -406,6 +429,8 @@ pub struct TimelineInputs<'a> {
 pub struct TimelineOptions {
     // Ставить ли воспроизведение на паузу, когда пользователь тянет плейхед.
     pub pause_on_scrub: bool,
+    /// Показан ли микшер.
+    pub mixer_visible: bool,
 }
 
 // Ведём окно времени за курсором у краёв вида: так клип можно утащить дальше одного экрана.

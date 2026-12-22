@@ -15,6 +15,7 @@ use crate::model::ids::EffectId;
 use crate::model::keyframe::StyleParameter;
 use crate::model::project::{ClipFades, Speed};
 use crate::model::settings::FrameSize;
+use crate::model::sound_mix::Volume;
 use crate::theme::fonts;
 use crate::widgets::chrome::SliderScale;
 use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_with};
@@ -38,7 +39,6 @@ const ROTATION_STEP: f64 = 0.1;
 const ROTATION_DECIMALS: u8 = 1;
 /// Opacity и volume — проценты уровня клипа, не параметры мониторинга.
 const PERCENT_MIN: f32 = 0.0;
-const PERCENT_MAX: f32 = 200.0;
 /// Crop оставляет минимум видимой области: окончательную пару границ нормализует модель.
 const CROP_MAX_PERCENT: f64 = 95.0;
 const SWITCH_INSET: f32 = 6.0;
@@ -698,18 +698,19 @@ fn show_audio(
         NumberRowSpec {
             label: "Clip volume",
             id_salt: "clip-volume",
-            range: PERCENT_MIN..=PERCENT_MAX,
-            suffix: "%",
-            decimals: 0,
-            step: 1.0,
-            scale: SliderScale::Linear,
+            range: Volume::SILENT.db() as f32..=Volume::LOUDEST.db() as f32,
+            suffix: " dB",
+            decimals: 1,
+            step: 0.1,
+            scale: SliderScale::Volume,
         },
-        selection.style_value(|style| style.volume),
+        selection.style_value(|style| Volume::from_percent(style.volume).db() as f32),
         availability,
         &mut edits.drag,
     );
     if let Some(value) = row.value {
-        push_style_command(selection, edits, |style| style.volume = value);
+        let volume = Volume::from_db(f64::from(value));
+        push_style_command(selection, edits, |style| style.volume = volume.percent());
     }
     keyframe_controls(
         ui,

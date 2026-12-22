@@ -16,6 +16,7 @@ Human-readable overview: `docs/media-engine.md`.
 ## Time and sound
 - Ticks 35_280_000/s, same as the document.
 - Clock master is the audio device; system clock without a device or while shuttling.
+- Mixing order, limiter, meters and shuttle sound: `mem:sound`.
 - Reverse sound is flipped before effects and speed (`decode/audio_source.rs`).
 
 ## Export

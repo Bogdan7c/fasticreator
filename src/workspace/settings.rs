@@ -164,6 +164,9 @@ pub struct WorkspaceSettings {
     // и тот же проект на другой машине должен открываться с привычным ему поведением.
     #[serde(default = "default_pause_on_scrub")]
     pub pause_on_scrub: bool,
+    /// Показан ли микшер справа от дорожек.
+    #[serde(default)]
+    pub mixer_visible: bool,
     /// Сохранять ли проект самостоятельно, когда у него уже есть файл. Без ключа включено:
     /// потерянный монтаж дороже возможности закрыть проект, не сохраняя.
     #[serde(default = "default_autosave")]
@@ -208,6 +211,7 @@ impl WorkspaceSettings {
             timeline_visible: true,
             // Пауза при скраббинге включена: так ведут себя настольные редакторы.
             pause_on_scrub: default_pause_on_scrub(),
+            mixer_visible: false,
             autosave: default_autosave(),
         }
     }

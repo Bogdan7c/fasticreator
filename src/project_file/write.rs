@@ -13,6 +13,7 @@ use crate::model::blend::BlendMode;
 use crate::model::clip_style::{AnimationPreset, ClipStyle};
 use crate::model::creative::{EffectInstance, EffectKind, Transition, TransitionKind};
 use crate::model::project::ClipMotion;
+use crate::model::sound_mix::{TrackMix, Volume};
 use crate::model::speed_curve::SpeedRendering;
 // Импортируем типы дорожек: вид дорожки записывается словом.
 use crate::model::media::MediaKind;
@@ -32,10 +33,10 @@ use super::masks::masks_file;
 use super::schema::{
     AnimationFile, AudioFile, ClipContentFile, ClipFile, EffectFile, EffectKindFile, FORMAT_NAME,
     FORMAT_VERSION, FORMAT_VERSION_WITHOUT_ANIMATION, FORMAT_VERSION_WITHOUT_COMPOUNDS,
-    FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_MASKS, FileEnvelope, FrameRateFile,
-    FrameSizeFile, MarkerFile, MediaKindFile, MediaStreamsFile, PreviewQualityFile, ProjectFile,
-    RangeFile, RationalFile, SettingsFile, SourceFile, StyleFile, TrackFile, TrackKindFile,
-    TransitionFile, TransitionKindFile,
+    FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_MASKS, FORMAT_VERSION_WITHOUT_MIX,
+    FileEnvelope, FrameRateFile, FrameSizeFile, MarkerFile, MediaKindFile, MediaStreamsFile,
+    PreviewQualityFile, ProjectFile, RangeFile, RationalFile, SettingsFile, SourceFile, StyleFile,
+    TrackFile, TrackKindFile, TransitionFile, TransitionKindFile,
 };
 // Превращаем документ в текст файла проекта.
 pub fn encode(project: &Project) -> Result<Vec<u8>, WriteError> {
@@ -69,8 +70,10 @@ fn format_version(project: &Project) -> u32 {
         let mut text = clip.text_presentation().into_iter();
         text.any(|text| !is_simple(text))
     };
-    if has(has_text_design) {
+    if is_mixed(project) {
         FORMAT_VERSION
+    } else if has(has_text_design) {
+        FORMAT_VERSION_WITHOUT_MIX
     } else if has(has_speed_points) {
         FORMAT_VERSION_WITHOUT_TEXT_DESIGN
     } else if !project.compounds().is_empty() {
@@ -84,6 +87,20 @@ fn format_version(project: &Project) -> u32 {
     } else {
         FORMAT_VERSION_WITHOUT_LAYERS
     }
+}
+
+/// Трогали ли громкость дорожек или общего выхода: прежний редактор потерял бы её молча.
+fn is_mixed(project: &Project) -> bool {
+    let compounds = project.compounds().iter();
+    let sequences = compounds.map(|compound| SequenceId::Compound(compound.id()));
+    let mut montages = std::iter::once(SequenceId::Root)
+        .chain(sequences)
+        .filter_map(|sequence| project.montage(sequence));
+    project.settings().audio().master() != Volume::UNITY
+        || montages.any(|montage| {
+            let mut tracks = montage.tracks().iter();
+            tracks.any(|track| track.mix() != TrackMix::default())
+        })
 }
 
 // Описываем документ целиком.
@@ -128,6 +145,7 @@ fn settings_file(settings: ProjectSettings) -> SettingsFile {
             sample_rate_hz: audio.sample_rate_hz(),
             // Число каналов звука.
             channels: audio.channels(),
+            master_db: audio.master().db(),
         },
         // Качество preview — настоящее свойство проекта, а не состояние панели.
         preview_quality: preview_quality_file(settings.preview_quality()),
@@ -214,6 +232,9 @@ pub(super) fn track_file(track: &Track) -> TrackFile {
         locked: track.locked(),
         // Приглушение звука дорожки.
         muted: track.muted(),
+        solo: track.mix().solo,
+        volume_db: track.mix().volume.db(),
+        balance: track.mix().balance.percent().into(),
         // Клипы в порядке времени.
         clips: track.clips().iter().map(clip_file).collect(),
     }
@@ -509,6 +530,7 @@ mod tests {
                     locked: false,
                     // Звук включён.
                     muted: false,
+                    mix: Default::default(),
                     // Клип со скоростью 1.25 и дробным началом.
                     clips: vec![ClipRestore {
                         // Идентификатор клипа.

@@ -1,6 +1,7 @@
 //! Органы управления в окне живые: нажатие доходит до редактора, а не только рисуется.
 
 use super::editing_tests::{PRIMARY, Window};
+use super::random_edits_tests::drag;
 use crate::model::project::TrackKind;
 use crate::model::time::TimeSpan;
 use egui::{Modifiers, Pos2, Rect, Vec2};
@@ -120,7 +121,12 @@ fn every_slider_changes_something() {
             // Ни одно значение по умолчанию не стоит на 70 % шкалы.
             let at = Pos2::new(track.left() + track.width() * 0.7, track.center().y);
             window.click_at(at, PRIMARY, Modifiers::NONE);
-            let after = (window.app().document().clone(), shown_scale(&mut window));
+            let mut after = (window.app().document().clone(), shown_scale(&mut window));
+            // Ползунок громкости от случайного щелчка не прыгает: его тянут.
+            if before == after {
+                drag(&mut window, track.center(), &[at], Modifiers::NONE);
+                after = (window.app().document().clone(), shown_scale(&mut window));
+            }
             assert!(before != after, "ползунок «{name}» ничего не меняет");
             checked += 1;
         }

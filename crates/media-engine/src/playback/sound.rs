@@ -3,9 +3,9 @@ use super::{
     Shared,
     clock::AudioClock,
     session::{PlaybackPhase, SoundReadiness},
+    soundtrack::{self, Soundtrack},
 };
 use crate::{
-    audio::AudioMixer,
     error::{EngineError, Result},
     time::MediaTime,
     timeline::AudioFormat,
@@ -15,7 +15,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -32,30 +32,16 @@ const REFILL_INTERVAL: Duration = Duration::from_millis(10);
 /// Сколько ждать, пока карта заметит новый запуск.
 const FLUSH_TIMEOUT: Duration = Duration::from_millis(300);
 
-/// Общее между интерфейсом и вызовом карты: индикатор громкости и выключатель звука.
+/// Выключатель звука, общий у интерфейса и вызова карты.
 #[derive(Debug, Default)]
-pub(super) struct Levels {
-    /// Пиковая громкость последнего куска.
-    peaks: [AtomicU32; CHANNELS],
+pub(super) struct Speakers {
     /// Не слышно, но индикатор и часы продолжают работать.
     muted: AtomicBool,
 }
 
-impl Levels {
-    pub(super) fn read(&self) -> [f32; CHANNELS] {
-        self.peaks
-            .each_ref()
-            .map(|level| f32::from_bits(level.load(Ordering::Relaxed)))
-    }
-
+impl Speakers {
     pub(super) fn set_muted(&self, muted: bool) {
         self.muted.store(muted, Ordering::Relaxed);
-    }
-
-    fn write(&self, peaks: [f32; CHANNELS]) {
-        for (level, peak) in self.peaks.iter().zip(peaks) {
-            level.store(peak.to_bits(), Ordering::Relaxed);
-        }
     }
 }
 
@@ -65,7 +51,6 @@ struct DeviceControl {
     /// Номер запуска: новый велит карте выбросить старый звук.
     generation: AtomicU64,
     acknowledged: AtomicU64,
-    first_sample: AtomicU64,
     failed: AtomicBool,
     clock: Arc<AudioClock>,
 }
@@ -86,7 +71,7 @@ struct Callback {
     played: u64,
     sample_rate: u32,
     device_channels: usize,
-    levels: Arc<Levels>,
+    speakers: Arc<Speakers>,
 }
 
 impl Callback {
@@ -106,19 +91,17 @@ impl Callback {
                 .acknowledged
                 .store(generation, Ordering::Release);
         }
-        let mut peaks = [0f32; CHANNELS];
         if self.control.playing.load(Ordering::Acquire) {
             let wanted = output.len() / self.device_channels;
             let frames = wanted.min(self.consumer.slots() / CHANNELS);
             if frames > 0 {
-                let first = self.control.first_sample.load(Ordering::Acquire) + self.played;
-                let media = MediaTime::from_samples(first as i64, self.sample_rate);
-                self.control.clock.report(media, Instant::now(), latency);
+                let played = self.played as f64 / f64::from(self.sample_rate);
+                let played = Duration::from_secs_f64(played);
+                self.control.clock.report(played, Instant::now(), latency);
             }
             for target in output.chunks_exact_mut(self.device_channels).take(frames) {
-                for (channel, peak) in peaks.iter_mut().enumerate() {
+                for channel in 0..CHANNELS {
                     let sample = self.consumer.pop().unwrap_or(0.0);
-                    *peak = peak.max(sample.abs());
                     // У моноустройства второй канал идёт в тот же динамик.
                     let speaker = channel.min(self.device_channels - 1);
                     target[speaker] += if self.device_channels == 1 {
@@ -128,17 +111,16 @@ impl Callback {
                     };
                 }
             }
-            if self.levels.muted.load(Ordering::Relaxed) {
+            if self.speakers.muted.load(Ordering::Relaxed) {
                 output.fill(0.0);
             }
             self.played += frames as u64;
         }
-        self.levels.write(peaks);
     }
 }
 
 impl Device {
-    fn open(preferred_rate: u32, levels: Arc<Levels>) -> Result<Self> {
+    fn open(preferred_rate: u32, speakers: Arc<Speakers>) -> Result<Self> {
         let failure = |error: cpal::Error| EngineError::AudioDevice(error.to_string());
         let device = cpal::default_host()
             .default_output_device()
@@ -169,7 +151,6 @@ impl Device {
             playing: AtomicBool::new(false),
             generation: AtomicU64::new(0),
             acknowledged: AtomicU64::new(0),
-            first_sample: AtomicU64::new(0),
             failed: AtomicBool::new(false),
             clock: Arc::new(AudioClock::new()),
         });
@@ -180,7 +161,7 @@ impl Device {
             played: 0,
             sample_rate,
             device_channels: usize::from(default.channels()).max(1),
-            levels,
+            speakers,
         };
         let on_error = control.clone();
         let stream = device
@@ -215,11 +196,8 @@ impl Device {
     }
 
     /// Велит карте забыть старый звук и дожидается подтверждения.
-    fn flush(&mut self, first_sample: i64) -> bool {
+    fn flush(&mut self) -> bool {
         self.control.playing.store(false, Ordering::Release);
-        self.control
-            .first_sample
-            .store(first_sample.max(0) as u64, Ordering::Release);
         let generation = self.control.generation.fetch_add(1, Ordering::AcqRel) + 1;
         let deadline = Instant::now() + FLUSH_TIMEOUT;
         while self.control.acknowledged.load(Ordering::Acquire) != generation {
@@ -232,13 +210,16 @@ impl Device {
     }
 }
 
+/// Причина, которую видит человек, когда поток звуковой карты молчит.
+const NO_ANSWER: &str = "карта не отвечает";
+
 /// Тело потока звука.
-pub(super) fn run(shared: &Shared, levels: Arc<Levels>) {
-    let mut mixer = AudioMixer::new();
+pub(super) fn run(shared: &Shared, speakers: Arc<Speakers>) {
+    let mut soundtrack = Soundtrack::new(shared.lock().timeline.clone());
     let mut device: Option<Device> = None;
-    let mut started = 0;
+    // Номер запуска, для которого всё готово.
+    let mut ready_start = 0;
     let mut content = 0;
-    let mut next_sample = 0i64;
     let mut block = vec![0f32; BLOCK_FRAMES * CHANNELS];
     loop {
         let mut session = shared.lock();
@@ -255,31 +236,37 @@ pub(super) fn run(shared: &Shared, levels: Arc<Levels>) {
                 .store(phase == PlaybackPhase::Playing, Ordering::Release);
         }
         if !running {
-            levels.write([0.0; CHANNELS]);
             drop(shared.wait(session, None));
             continue;
         }
         if content != session.content_number() {
             content = session.content_number();
-            mixer.retry_broken();
+            soundtrack.retry_broken();
         }
         let timeline = session.timeline.clone();
         let position = session.position(Instant::now());
         let start = session.start_number();
-        let audible = session.rate() == 1.0;
+        let rate = session.rate();
         drop(session);
+        let audible = soundtrack::is_audible(rate);
+        soundtrack.show(&timeline);
 
-        if start != started {
-            started = start;
+        if start != ready_start {
+            ready_start = start;
             if audible {
-                device = ready_device(shared, device.take(), timeline.audio.sample_rate, &levels);
-                if let Some(open) = &mut device {
-                    next_sample = position.to_samples(open.format.sample_rate);
-                    if !open.flush(next_sample) {
-                        report_device(shared, Some("карта не отвечает".into()));
-                        device = None;
-                    }
+                device = ready_device(shared, device.take(), timeline.audio.sample_rate, &speakers);
+                if let Some(open) = &mut device
+                    && let Err(reason) = begin(open, &mut soundtrack, position, rate)
+                {
+                    report_device(shared, Some(reason));
+                    device = None;
                 }
+            } else if let Some(open) = &mut device
+                && !open.flush()
+            {
+                // Иначе карта доиграла бы остаток звука, который был до разгона.
+                report_device(shared, Some(NO_ANSWER.into()));
+                device = None;
             }
             if device.is_none() || !audible {
                 shared
@@ -288,37 +275,72 @@ pub(super) fn run(shared: &Shared, levels: Arc<Levels>) {
                 shared.notify();
             }
         }
-        if let Some(open) = device.as_mut().filter(|_| audible) {
-            let capacity = open.producer.buffer().capacity();
-            while open.producer.slots() >= block.len() {
-                let issues = mixer.mix(&timeline, open.format, next_sample, &mut block);
-                next_sample += BLOCK_FRAMES as i64;
-                // Место проверено условием цикла, а писатель у буфера один.
-                for sample in &block {
-                    let _ = open.producer.push(*sample);
-                }
-                let filled = capacity - open.producer.slots();
-                let prefilled = filled as f64 / CHANNELS as f64
-                    >= f64::from(open.format.sample_rate) * PREFILL_SECONDS;
-                let mut session = shared.lock();
-                session.sound_issues.extend(issues);
-                if session.shutdown || session.start_number() != start {
-                    break;
-                }
-                if prefilled && session.phase() == PlaybackPhase::Buffering {
-                    let ready = SoundReadiness::Device(open.control.clock.clone());
-                    session.sound_ready(start, ready, Instant::now());
-                    let playing = session.phase() == PlaybackPhase::Playing;
-                    open.control.playing.store(playing, Ordering::Release);
-                    shared.notify();
-                }
-            }
+        if let Some(open) = device.as_mut().filter(|_| audible)
+            && let Err(error) = refill(shared, open, &mut soundtrack, start, &mut block)
+        {
+            // Без звука монтаж играть можно, а вот часы карты без отсчётов встали бы навсегда.
+            report_device(shared, Some(error.to_string()));
+            device = None;
+            shared.lock().continue_silently(start, Instant::now());
+            shared.notify();
         }
         let session = shared.lock();
-        if session.start_number() == started && !session.shutdown {
+        if session.start_number() == start && !session.shutdown {
             drop(shared.wait(session, Some(REFILL_INTERVAL)));
         }
     }
+}
+
+/// Готовит карту и сведение к новому запуску. Ошибка — причина для человека.
+fn begin(
+    device: &mut Device,
+    soundtrack: &mut Soundtrack,
+    from: MediaTime,
+    rate: f64,
+) -> std::result::Result<(), String> {
+    if !device.flush() {
+        return Err(NO_ANSWER.into());
+    }
+    soundtrack
+        .start(device.format, from, rate)
+        .map_err(|error| error.to_string())
+}
+
+/// Досыпает буфер карты доверху.
+fn refill(
+    shared: &Shared,
+    device: &mut Device,
+    soundtrack: &mut Soundtrack,
+    start: u64,
+    block: &mut [f32],
+) -> Result<()> {
+    let sample_rate = f64::from(device.format.sample_rate);
+    let capacity = device.producer.buffer().capacity();
+    while device.producer.slots() >= block.len() {
+        soundtrack.read(block)?;
+        // Место проверено условием цикла, а писатель у буфера один.
+        for sample in block.iter() {
+            let _ = device.producer.push(*sample);
+        }
+        let filled = capacity - device.producer.slots();
+        let prefilled = filled as f64 / CHANNELS as f64 >= sample_rate * PREFILL_SECONDS;
+        let mut session = shared.lock();
+        session.sound_issues.extend(soundtrack.take_issues());
+        for (heard_at, levels) in soundtrack.take_levels() {
+            session.record_levels(start, heard_at, levels);
+        }
+        if session.shutdown || session.start_number() != start {
+            break;
+        }
+        if prefilled && session.phase() == PlaybackPhase::Buffering {
+            let ready = SoundReadiness::Device(device.control.clock.clone());
+            session.sound_ready(start, ready, Instant::now());
+            let playing = session.phase() == PlaybackPhase::Playing;
+            device.control.playing.store(playing, Ordering::Release);
+            shared.notify();
+        }
+    }
+    Ok(())
 }
 
 /// Рабочая карта: прежняя либо открытая заново после сбоя.
@@ -326,14 +348,14 @@ fn ready_device(
     shared: &Shared,
     current: Option<Device>,
     sample_rate: u32,
-    levels: &Arc<Levels>,
+    speakers: &Arc<Speakers>,
 ) -> Option<Device> {
     if let Some(device) = current
         && !device.control.failed.load(Ordering::Acquire)
     {
         return Some(device);
     }
-    match Device::open(sample_rate, levels.clone()) {
+    match Device::open(sample_rate, speakers.clone()) {
         Ok(device) => {
             report_device(shared, None);
             Some(device)
@@ -359,7 +381,6 @@ mod tests {
             playing: AtomicBool::new(true),
             generation: AtomicU64::new(0),
             acknowledged: AtomicU64::new(0),
-            first_sample: AtomicU64::new(48_000),
             failed: AtomicBool::new(false),
             clock: Arc::new(AudioClock::new()),
         });
@@ -370,7 +391,7 @@ mod tests {
             played: 0,
             sample_rate: 48_000,
             device_channels,
-            levels: Arc::default(),
+            speakers: Arc::default(),
         };
         (producer, callback)
     }
@@ -384,7 +405,6 @@ mod tests {
         let mut output = [9.0; 6];
         callback.fill(&mut output, Duration::ZERO);
         assert_eq!(output, [0.1, 0.2, 0.3, 0.4, 0.0, 0.0]);
-        assert_eq!(callback.levels.read(), [0.3, 0.4]);
         assert_eq!(callback.played, 2);
 
         producer.push(0.7).unwrap();
@@ -396,15 +416,14 @@ mod tests {
     }
 
     #[test]
-    fn muted_card_is_silent_but_time_and_meter_go_on() {
+    fn muted_card_is_silent_but_time_goes_on() {
         let (mut producer, mut callback) = callback(2);
-        callback.levels.set_muted(true);
+        callback.speakers.set_muted(true);
         producer.push(0.5).unwrap();
         producer.push(0.6).unwrap();
         let mut output = [9.0; 2];
         callback.fill(&mut output, Duration::ZERO);
         assert_eq!(output, [0.0; 2]);
-        assert_eq!(callback.levels.read(), [0.5, 0.6]);
         assert_eq!(callback.played, 1);
     }
 

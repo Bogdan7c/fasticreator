@@ -2,10 +2,14 @@ use super::*;
 use crate::{test_support::*, timeline::*};
 use std::sync::Arc;
 
+#[path = "mixing_tests.rs"]
+mod mixing;
 #[path = "pace_tests.rs"]
 mod pace;
 
 const RATE: usize = 48_000;
+/// Столько отсчётов лимитер уже прочитал вперёд: правка слышна сразу после них.
+const READ_AHEAD: usize = RATE / 200;
 
 /// Громкость линейно растёт на 0,1 в секунду: по значению виден момент исходника.
 fn ramp(extension: &str, codec: &str) -> PathBuf {
@@ -579,7 +583,8 @@ fn an_edit_inside_a_sounding_compound_is_heard_at_once() {
     close(heard[RATE + 10], 0.0, 1e-6);
     let whole = with_clips(vec![compound(9, two_parts(), 4.0)]);
     let expected = listen(&mut AudioMixer::new(), &with_clips(two_parts()), 1.5, 1.0);
-    same(&listen(&mut mixer, &whole, 1.5, 1.0), &expected, 1e-6);
+    let heard = listen(&mut mixer, &whole, 1.5, 1.0);
+    same(&heard[READ_AHEAD..], &expected[READ_AHEAD..], 1e-6);
 }
 
 /// Пропавший файл внутри назван один раз и по клипу открытого монтажа, остальное звучит.

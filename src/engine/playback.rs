@@ -4,10 +4,11 @@
 use crate::media::FramePicture;
 use media_engine::{
     Gpu,
+    audio::SoundLevels,
     playback::{PlaybackPhase, Player, Wake},
     render::LayerIssue,
     time::MediaTime,
-    timeline::{AudioFormat, PixelSize, Timeline},
+    timeline::{AudioFormat, MasterOutput, PixelSize, Timeline},
 };
 use std::sync::Arc;
 
@@ -27,8 +28,8 @@ pub(crate) struct DeviceStatus {
     pub(crate) phase: PlaybackPhase,
     /// Новый кадр; `None` — прежний ещё верен.
     pub(crate) frame: Option<DeviceFrame>,
-    /// Громкость левого и правого каналов, 0..1.
-    pub(crate) levels: [f32; 2],
+    /// Громкость дорожек и общего выхода, слышная сейчас.
+    pub(crate) levels: SoundLevels,
     pub(crate) sound_issues: Vec<LayerIssue>,
     pub(crate) device_error: Option<String>,
 }
@@ -65,6 +66,8 @@ pub(crate) fn empty_timeline() -> Timeline {
         },
         duration: MediaTime::ZERO,
         visual_tracks: Vec::new(),
+        audio_tracks: Vec::new(),
+        master: MasterOutput::default(),
         audio_clips: Vec::new(),
         audio_layers: Vec::new(),
     }

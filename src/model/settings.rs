@@ -3,6 +3,7 @@
 
 // Импортируем причину отказа модели: настройки тоже валидируются.
 use crate::model::error::ModelError;
+use crate::model::sound_mix::Volume;
 // Импортируем точную дробь для частоты кадров.
 use crate::model::rational::{Rational, greatest_common_divisor};
 // Импортируем точное время: длительность кадра и размер тика.
@@ -196,6 +197,8 @@ pub struct AudioSettings {
     sample_rate_hz: u32,
     // Число каналов звука.
     channels: u16,
+    /// Общая громкость проекта.
+    master: Volume,
 }
 
 // Реализация создания параметров звука.
@@ -212,6 +215,7 @@ impl AudioSettings {
             sample_rate_hz,
             // Число каналов проекта.
             channels,
+            master: Volume::UNITY,
         })
     }
 
@@ -226,6 +230,15 @@ impl AudioSettings {
         // Возвращаем сохранённое число каналов.
         self.channels
     }
+
+    pub const fn master(self) -> Volume {
+        self.master
+    }
+
+    pub const fn with_master(mut self, master: Volume) -> Self {
+        self.master = master;
+        self
+    }
 }
 
 // Параметры звука по умолчанию: 48 кГц, два канала.
@@ -238,6 +251,7 @@ impl Default for AudioSettings {
             sample_rate_hz: 48_000,
             // Стерео.
             channels: 2,
+            master: Volume::UNITY,
         }
     }
 }
@@ -392,6 +406,7 @@ const DEFAULT_FRAME_RATE: FrameRate = FrameRate {
 
 // Параметры звука по умолчанию: 48 кГц стерео.
 const DEFAULT_AUDIO_SETTINGS: AudioSettings = AudioSettings {
+    master: Volume::UNITY,
     // Обычная частота дискретизации видео.
     sample_rate_hz: 48_000,
     // Два канала звука.
@@ -442,6 +457,12 @@ impl ProjectSettings {
     // Собираем копию настроек с другим размером кадра проекта.
     pub const fn with_frame_rate(self, frame_rate: FrameRate) -> Self {
         Self { frame_rate, ..self }
+    }
+
+    /// Те же настройки с другими параметрами звука.
+    pub const fn with_audio(mut self, audio: AudioSettings) -> Self {
+        self.audio = audio;
+        self
     }
 
     pub const fn with_frame_size(self, frame_size: FrameSize) -> Self {

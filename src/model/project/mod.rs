@@ -12,6 +12,7 @@
 
 // Импортируем стиль клипа: внешний вид живёт отдельно от времени.
 use crate::model::clip_style::ClipStyle;
+use crate::model::sound_mix::{Balance, TrackMix, Volume};
 // Импортируем творческие данные клипа и переходы проекта.
 use crate::model::creative::{EffectStack, Transition};
 use crate::model::text::{SubtitleOrigin, TextEditError, TextPresentation};
@@ -59,6 +60,7 @@ mod motion;
 mod operations;
 mod placement;
 mod presence;
+mod volume_line;
 // Подмодуль связанных клипов: последствия правки одного экземпляра для его пары.
 mod link;
 mod magnetic_move;
@@ -97,6 +99,7 @@ pub use presence::ClipFades;
 pub use retime::ClipPace;
 pub use source_edits::{Material, SourceEdit};
 pub use track_cleanup::TrackCleanup;
+pub use volume_line::VolumeLine;
 // Буфер clipboard остаётся модельным значением: UI хранит его, но не видит внутренности клипов.
 pub use clipboard::ClipClipboard;
 // Отдаём наружу правку главной дорожки, политику связи и ответ магнита на неё.
@@ -164,6 +167,10 @@ pub enum TrackState {
     Lock(bool),
     // Динамик в заголовке: включить или выключить звук дорожки.
     Muted(bool),
+    /// Слушать только дорожки с этой отметкой.
+    Solo(bool),
+    Volume(Volume),
+    Balance(Balance),
 }
 
 // Сколько тысячных долей множителя хранит скорость: слайдер не должен давать «мусорные» дроби.
@@ -762,6 +769,8 @@ pub struct Track {
     locked: bool,
     // Приглушена ли дорожка (только для аудио).
     muted: bool,
+    /// Громкость, баланс и соло. У дорожек без звука всегда обычные.
+    mix: TrackMix,
 }
 
 // Реализация создания и чтения дорожки.
@@ -786,6 +795,7 @@ impl Track {
             locked: false,
             // Новая дорожка не приглушена.
             muted: false,
+            mix: TrackMix::default(),
         }
     }
 
@@ -841,6 +851,21 @@ impl Track {
     pub const fn muted(&self) -> bool {
         // Возвращаем флаг динамика в заголовке.
         self.muted
+    }
+
+    pub const fn mix(&self) -> TrackMix {
+        self.mix
+    }
+
+    /// Молчат ли клипы дорожки среди соседей `tracks`: она выключена сама или слышно только
+    /// соло других. Слои эффектов соло не выключает: они меняют и тот звук, который слушают.
+    pub fn is_silenced_among(&self, tracks: &[Self]) -> bool {
+        self.muted || (!self.mix.solo && tracks.iter().any(|track| track.mix.solo))
+    }
+
+    /// Влияет ли дорожка на общий звук: её клипы слышны или её слои меняют чужие.
+    pub fn shapes_sound_among(&self, tracks: &[Self]) -> bool {
+        !self.is_silenced_among(tracks) || (!self.muted && self.holds_only_layers())
     }
 }
 

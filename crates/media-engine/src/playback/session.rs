@@ -1,11 +1,19 @@
 //! Состояние проигрывания без потоков и устройств: что показывать и что готовить дальше.
-use super::clock::{AudioClock, Clock};
+use super::{
+    clock::{AudioClock, Clock},
+    meter_tape::MeterTape,
+};
 use crate::{
+    audio::SoundLevels,
     render::{LayerIssue, RenderedFrame},
     time::MediaTime,
     timeline::{PixelSize, Timeline},
 };
-use std::{collections::VecDeque, sync::Arc, time::Instant};
+use std::{
+    collections::VecDeque,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 /// Сколько кадров готовить заранее: переживают короткую заминку, но не копят задержку.
 const LOOKAHEAD_FRAMES: usize = 3;
@@ -63,6 +71,7 @@ pub(super) struct Session {
     shown: Option<(u64, MediaTime)>,
     fresh: Option<RenderedFrame>,
     sound: SoundReadiness,
+    meters: MeterTape,
     pub(super) sound_issues: Vec<LayerIssue>,
     pub(super) device_error: Option<String>,
     pub(super) shutdown: bool,
@@ -72,7 +81,7 @@ pub(super) enum SoundReadiness {
     Pending,
     /// Буфер карты полон, время ведёт она.
     Device(Arc<AudioClock>),
-    /// Карты нет или скорость не обычная: идём по системным часам.
+    /// Карты нет или скорость слишком велика: идём по системным часам.
     Silent,
 }
 
@@ -93,6 +102,7 @@ impl Session {
             shown: None,
             fresh: None,
             sound: SoundReadiness::Pending,
+            meters: MeterTape::default(),
             sound_issues: Vec::new(),
             device_error: None,
             shutdown: false,
@@ -202,7 +212,23 @@ impl Session {
         self.clock = None;
         self.start += 1;
         self.sound = SoundReadiness::Pending;
+        self.meters.clear();
         self.drop_ready();
+    }
+
+    /// Громкость куска, который начнёт звучать через `starts_at` после запуска `start`.
+    pub(super) fn record_levels(&mut self, start: u64, starts_at: Duration, levels: SoundLevels) {
+        if start == self.start {
+            self.meters.record(starts_at, levels);
+        }
+    }
+
+    /// Громкость того, что слышно сейчас; пока игра не идёт — тишина.
+    pub(super) fn levels(&mut self, now: Instant) -> SoundLevels {
+        match (&self.clock, self.phase) {
+            (Some(clock), PlaybackPhase::Playing) => self.meters.heard_by(clock.played(now)),
+            _ => SoundLevels::default(),
+        }
     }
 
     fn drop_ready(&mut self) {
@@ -214,6 +240,24 @@ impl Session {
     pub(super) fn sound_ready(&mut self, start: u64, sound: SoundReadiness, now: Instant) {
         if start == self.start {
             self.sound = sound;
+            self.start_clock_if_ready(now);
+        }
+    }
+
+    /// Звук сломался посреди игры: дальше идём по системным часам с того же места.
+    pub(super) fn continue_silently(&mut self, start: u64, now: Instant) {
+        if start != self.start {
+            return;
+        }
+        self.sound = SoundReadiness::Silent;
+        self.meters.clear();
+        if self.phase == PlaybackPhase::Playing {
+            self.clock = Some(Clock::System {
+                from: self.position(now),
+                started: now,
+                rate: self.rate,
+            });
+        } else {
             self.start_clock_if_ready(now);
         }
     }
@@ -230,6 +274,7 @@ impl Session {
             SoundReadiness::Device(clock) => Clock::Sound {
                 from,
                 clock: clock.clone(),
+                rate: self.rate,
             },
             SoundReadiness::Silent => Clock::System {
                 from,

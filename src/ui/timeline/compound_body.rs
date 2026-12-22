@@ -3,7 +3,7 @@
 //! Кадры берутся у файлов содержимого, а не рисуются заново: ими уже владеет таймлайн,
 //! и отдельной работы видеокарте не прибавляется. Титры и эффекты в полоске не видны.
 
-use super::clip_body::{ClipVisuals, frame_step, grid_moment};
+use super::clip_body::{ClipVisuals, frame_step, grid_moment, loudness_at};
 use crate::config::AppTheme;
 use crate::model::ids::CompoundId;
 use crate::model::media::{MediaContentKey, MediaKind};
@@ -34,8 +34,8 @@ impl<'a> CompoundBody<'a> {
         match clip.stream() {
             MediaKind::Video => self.paint_frames(&painter, rect, compound, path),
             MediaKind::Audio => {
-                let gain = (clip.style().volume / 100.0).max(0.0);
-                self.paint_sound(&painter, rect, compound, path, gain);
+                let gain = |x: f32| loudness_at(clip, rect, x);
+                self.paint_sound(&painter, rect, compound, path, &gain);
             }
         }
     }
@@ -109,7 +109,7 @@ impl<'a> CompoundBody<'a> {
         rect: Rect,
         compound: CompoundId,
         path: &SourcePath,
-        gain: f32,
+        gain: &dyn Fn(f32) -> f32,
     ) {
         let Some(montage) = self.montage(compound) else {
             return;
@@ -118,20 +118,28 @@ impl<'a> CompoundBody<'a> {
             return;
         }
         let x_of = |share: f64| rect.left() + (share * f64::from(rect.width())) as f32;
-        let sounding = montage
-            .tracks()
+        let tracks = montage.tracks();
+        let sounding = tracks
             .iter()
-            .filter(|track| track.kind() == TrackKind::Audio && !track.muted());
-        for clip in sounding
-            .flat_map(|track| track.clips())
-            .filter(|clip| clip.enabled())
+            .filter(|track| track.kind() == TrackKind::Audio && !track.is_silenced_among(tracks));
+        for (track, clip) in sounding
+            .flat_map(|track| track.clips().iter().map(move |clip| (track, clip)))
+            .filter(|(_, clip)| clip.enabled())
         {
             let (left, right, inner_path) = path.through(clip);
             let part = Rect::from_x_y_ranges(Rangef::new(x_of(left), x_of(right)), rect.y_range());
             if !part.intersects(painter.clip_rect()) {
                 continue;
             }
-            let gain = gain * (clip.style().volume / 100.0).max(0.0);
+            let track_gain = track.mix().volume.gain();
+            let start = clip.start().as_secs_f64();
+            // Снаружи клип могли замедлить: момент внутри берётся с пути, а не с ширины.
+            let gain = |x: f32| {
+                let share = f64::from(x - rect.left()) / f64::from(rect.width());
+                let inside = (path.at(share) - start).clamp(0.0, clip.duration().as_secs_f64());
+                let local = Time::try_from_secs_f64(inside).unwrap_or(Time::ZERO);
+                gain(x) * track_gain * clip.loudness_at(local)
+            };
             match clip.content() {
                 ClipContent::Media(media) => {
                     let Some(source) = self.document.media_source(*media) else {
@@ -139,12 +147,12 @@ impl<'a> CompoundBody<'a> {
                     };
                     if let Some(wave) = self.visuals.waveform(source.content_key()) {
                         let color = self.theme.clip_waveform;
-                        waveform::paint(painter, part, wave, &inner_path, gain, color);
+                        waveform::paint(painter, part, wave, &inner_path, &gain, color);
                     }
                 }
                 ClipContent::Compound(inner) => {
                     let painter = painter.with_clip_rect(part.intersect(painter.clip_rect()));
-                    self.paint_sound(&painter, part, *inner, &inner_path, gain);
+                    self.paint_sound(&painter, part, *inner, &inner_path, &gain);
                 }
                 ClipContent::Text { .. } | ClipContent::Adjustment => {}
             }

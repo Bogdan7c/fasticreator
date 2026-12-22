@@ -1680,6 +1680,8 @@ mod editing_tests;
 #[cfg(test)]
 mod range_tests;
 #[cfg(test)]
+mod sound_tests;
+#[cfg(test)]
 mod speed_tests;
 // Финальная приёмка пользовательского маршрута и отказов в настоящем UI-кадре.
 #[cfg(test)]

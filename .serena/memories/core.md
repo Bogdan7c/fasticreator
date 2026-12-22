@@ -19,6 +19,7 @@ Owner decisions (binding):
 - `crates/gpu` Vulkan device, frame graph, canvas pool, window output; `src/painter` draws egui with it: `mem:gpu`. Picture effects and pass fusion: `mem:effects-fusion`.
 - Compound clips (nested montages, `SequenceId`, `Material`): `mem:compound-clips`.
 - Titles (letters, fonts, styles, typing on the frame): `mem:titles`.
+- Sound mix (volume line, tracks, mixer, limiter, meters) and the sound plan: `mem:sound`.
 - Speed ramping (`SpeedCurve`, speed line on clips): `mem:speed-curves`.
 - `src/shell` native window and shared GPU device: `mem:native-shell`, `mem:egui-boundary`.
 - `crates/fasticut-ui` painter primitives and icons: `mem:icon-glyphs`.
@@ -29,7 +30,7 @@ Owner decisions (binding):
 - A clip's stream must exist in its source and match the track kind. Sources without sound, without picture and still images are normal.
 - Document change that does not affect output (markers, selection, names) must not touch playback.
 - One gesture or command = one history entry; no-op creates none.
-- File `.fcut` versions 1–7 (the lowest that fits the content is written); new optional fields are written only when non-default, old `.ocut` files stay readable (owner has a real one).
+- File `.fcut` versions 1–8 (the lowest that fits the content is written); new optional fields are written only when non-default, old `.ocut` files stay readable (owner has a real one).
 - UI strings English, no third-party trademarks (test in `config`); code comments Russian for non-obvious logic.
 - No buttons without an action.
 

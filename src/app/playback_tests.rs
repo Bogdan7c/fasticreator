@@ -310,7 +310,7 @@ fn audio_file_plays_without_a_picture_and_without_errors() {
     let mut playback = RealPlayback::new(project_with(&tone, audio, 3.0));
     playback.transport(Action::TogglePlayback);
     let deadline = Instant::now() + Duration::from_secs(10);
-    while playback.player.playhead() < seconds(0.5) || playback.player.levels()[0] == 0.0 {
+    while playback.player.playhead() < seconds(0.5) || playback.player.levels().output[0] == 0.0 {
         assert!(Instant::now() < deadline, "звук не пошёл");
         playback.bridge.observe(&mut playback.player);
         std::thread::sleep(Duration::from_millis(5));

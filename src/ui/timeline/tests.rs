@@ -130,15 +130,21 @@ fn paint(
     paint_in(&context, state, project, panel, config, frames)
 }
 
-/// Панель проверяется без движка: кадров и волн нет.
+std::thread_local! {
+    /// Какие моменты файлов просила нарисованная панель.
+    static REQUESTED_FRAMES: std::cell::RefCell<Vec<Time>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Панель проверяется без движка: кадров и волн нет, видно только, о каких она просила.
 struct NoVisuals;
 
 impl ClipVisuals for NoVisuals {
     fn frame(
         &self,
         _content: crate::model::media::MediaContentKey,
-        _at: Time,
+        at: Time,
     ) -> Option<egui::load::SizedTexture> {
+        REQUESTED_FRAMES.with_borrow_mut(|requested| requested.push(at));
         None
     }
     fn waveform(
@@ -211,6 +217,7 @@ fn paint_clipped(
                     document_gesture: DocumentGesture::Idle,
                     options: TimelineOptions {
                         pause_on_scrub: true,
+                        mixer_visible: false,
                     },
                     before_drag: project,
                     visuals: &NoVisuals,

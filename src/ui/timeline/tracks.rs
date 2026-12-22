@@ -312,7 +312,7 @@ fn show_track(
         .painter()
         .rect_filled(lane, 0.0, ctx.config.theme.lane_bg);
     let header = ctx.frame.header().intersect(row);
-    track_header::show(&mut row_ui, ctx.config, track, header, actions);
+    track_header::show(&mut row_ui, &ctx, state, track, header, actions);
     // Клипы дорожки рисуются в области времени по абсолютным координатам.
     clips::show_clips(
         &mut row_ui,
