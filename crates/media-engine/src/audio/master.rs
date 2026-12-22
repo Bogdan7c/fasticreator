@@ -3,11 +3,14 @@
 //! Лимитеру нужен звук чуть вперёд, поэтому выход читает сведение с опережением и хранит
 //! разницу у себя. Для получателя звук остаётся на своём месте до отсчёта.
 use super::{
-    levels::{Peaks, peaks_of, raise},
+    levels::{Loudness, Peaks, SoundLevels, peaks_of, raise},
     limiter::Limiter,
+    loudness::LoudnessMeter,
     ramp::Ramp,
+    true_peak::TruePeak,
 };
 use crate::timeline::{AudioFormat, MasterOutput};
+use std::collections::VecDeque;
 
 #[derive(Default)]
 pub(super) struct Master {
@@ -15,6 +18,7 @@ pub(super) struct Master {
     peaks: Peaks,
     /// Самый маленький множитель лимитера с прошлого вопроса.
     lowest_gain: Option<f32>,
+    loudness: Loudness,
 }
 
 /// Непрерывное чтение с одного места.
@@ -27,7 +31,52 @@ struct Run {
     /// Множители лимитера для начала `ahead`.
     gains: Vec<f32>,
     volume: Ramp<1>,
+    peaks: PeakFinder,
     limiter: Limiter,
+    loudness: LoudnessMeter,
+}
+
+/// На сколько отсчётов выход читает вперёд: столько нужно лимитеру и поиску пиков вместе.
+pub(super) fn lookahead(sample_rate: u32) -> usize {
+    Limiter::lookahead(sample_rate) + TruePeak::DELAY
+}
+
+/// Пики сведённого звука для лимитера.
+struct PeakFinder {
+    channels: Vec<TruePeak>,
+    /// Пики самих отсчётов, пока волна вокруг них ещё не восстановлена.
+    samples: VecDeque<f32>,
+}
+
+impl PeakFinder {
+    fn new(channels: usize) -> Self {
+        Self {
+            channels: vec![TruePeak::new(); channels],
+            samples: VecDeque::new(),
+        }
+    }
+
+    /// Принимает отсчёт всех каналов. Отвечает пиком отсчёта, который был на
+    /// [`TruePeak::DELAY`] раньше; в самом начале отвечать нечем.
+    fn push(&mut self, frame: &[f32], ceiling: f32) -> Option<f32> {
+        let sample = frame.iter().fold(0f32, |peak, value| peak.max(value.abs()));
+        self.samples.push_back(sample);
+        for (value, channel) in frame.iter().zip(&mut self.channels) {
+            channel.push(*value);
+        }
+        if self.samples.len() <= TruePeak::DELAY {
+            return None;
+        }
+        let sample = self.samples.pop_front()?;
+        // Потолок ниже предела просят ради запаса, а он считается по волне. На самом пределе
+        // звук, который в него помещается, обязан остаться прежним до бита.
+        Some(if ceiling < 1.0 {
+            let waves = self.channels.iter().map(TruePeak::peak);
+            waves.fold(sample, f32::max)
+        } else {
+            sample
+        })
+    }
 }
 
 impl Run {
@@ -38,7 +87,9 @@ impl Run {
             ahead: Vec::new(),
             gains: Vec::new(),
             volume: Ramp::default(),
+            peaks: PeakFinder::new(usize::from(format.channels.max(1))),
             limiter: Limiter::new(format.sample_rate),
+            loudness: LoudnessMeter::new(format),
         }
     }
 
@@ -50,7 +101,7 @@ impl Run {
         mut pull: impl FnMut(i64, &mut [f32]),
     ) {
         let channels = usize::from(self.format.channels.max(1));
-        let lookahead = Limiter::lookahead(self.format.sample_rate) * channels;
+        let lookahead = lookahead(self.format.sample_rate) * channels;
         let known = self.ahead.len();
         let missing = (length + lookahead).saturating_sub(known);
         if missing == 0 {
@@ -62,8 +113,9 @@ impl Run {
         pull(at, fresh);
         self.volume.apply([settings.gain], channels, at, fresh);
         for frame in fresh.chunks_exact(channels) {
-            let peak = frame.iter().fold(0f32, |peak, value| peak.max(value.abs()));
-            self.gains.extend(self.limiter.push(peak, settings.ceiling));
+            if let Some(peak) = self.peaks.push(frame, settings.ceiling) {
+                self.gains.extend(self.limiter.push(peak, settings.ceiling));
+            }
         }
     }
 }
@@ -102,13 +154,23 @@ impl Master {
             self.lowest_gain = Some(self.lowest_gain.map_or(gain, |lowest| lowest.min(gain)));
         }
         run.next_sample += frames as i64;
+        run.loudness.push(target);
+        self.loudness = Loudness {
+            short_term: run.loudness.short_term(),
+            integrated: run.loudness.integrated(),
+        };
         raise(&mut self.peaks, peaks_of(target, channels));
     }
 
-    /// Пики выхода и убавление лимитера в децибелах с прошлого вопроса.
-    pub(super) fn take_levels(&mut self) -> (Peaks, f32) {
+    /// Показания общего выхода с прошлого вопроса; дорожки допишет тот, кто их сводит.
+    pub(super) fn take_levels(&mut self) -> SoundLevels {
         let gain = self.lowest_gain.take().unwrap_or(1.0);
         let reduction_db = -20.0 * gain.max(f32::MIN_POSITIVE).log10();
-        (std::mem::take(&mut self.peaks), reduction_db.max(0.0))
+        SoundLevels {
+            output: std::mem::take(&mut self.peaks),
+            reduction_db: reduction_db.max(0.0),
+            loudness: std::mem::take(&mut self.loudness),
+            tracks: Vec::new(),
+        }
     }
 }

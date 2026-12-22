@@ -9,7 +9,7 @@ use crate::model::sound_mix::{Balance, Volume};
 use crate::model::time::Time;
 use egui::Vec2;
 use egui_kittest::{Harness, kittest::Queryable as _};
-use media_engine::audio::{SoundLevels, TrackLevel};
+use media_engine::audio::{Loudness, SoundLevels, TrackLevel};
 
 pub(super) fn gallery(mode: Evidence) {
     let mut ui = mixed_window("version = 2\ntheme = \"dark\"\n");
@@ -62,6 +62,10 @@ fn mixed_window(settings: &str) -> Harness<'static, EditorApp> {
     app.fake_playback().state().levels = SoundLevels {
         output: [0.89, 0.71],
         reduction_db: 2.4,
+        loudness: Loudness {
+            short_term: Some(-12.8),
+            integrated: Some(-14.2),
+        },
         tracks: vec![TrackLevel {
             track: id.value(),
             peaks: [0.5, 0.22],

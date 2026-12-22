@@ -10,6 +10,9 @@ pub struct PlaybackLevels {
     pub output: StereoPeaks,
     /// На сколько децибел убавлено самое громкое место, чтобы звук не хрипел.
     pub reduction_db: f32,
+    /// Громкость на слух в LUFS: за три секунды и с начала игры.
+    pub short_term: Option<f64>,
+    pub integrated: Option<f64>,
     tracks: HashMap<TrackId, StereoPeaks>,
 }
 
@@ -23,6 +26,15 @@ impl PlaybackLevels {
             output,
             reduction_db,
             tracks: tracks.into_iter().collect(),
+            ..Self::default()
+        }
+    }
+
+    pub fn with_loudness(self, short_term: Option<f64>, integrated: Option<f64>) -> Self {
+        Self {
+            short_term,
+            integrated,
+            ..self
         }
     }
 

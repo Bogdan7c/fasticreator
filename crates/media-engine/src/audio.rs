@@ -25,12 +25,15 @@ mod effects;
 mod layers;
 mod levels;
 mod limiter;
+mod loudness;
 mod master;
 mod nested;
 mod ramp;
 mod strip;
+mod true_peak;
 
-pub use levels::{Peaks, SoundLevels, TrackLevel};
+pub use levels::{Loudness, Peaks, SoundLevels, TrackLevel};
+pub use loudness::LoudnessMeter;
 
 /// Как часто пересчитывать громкость по ключевым кадрам, в отсчётах (около 1,3 мс).
 const GAIN_STEP: usize = 64;
@@ -258,12 +261,7 @@ impl AudioMixer {
 
     /// Громкость всего, что сведено с прошлого вопроса.
     pub fn take_levels(&mut self) -> SoundLevels {
-        let (output, reduction_db) = self.master.take_levels();
-        let mut levels = SoundLevels {
-            output,
-            reduction_db,
-            tracks: Vec::new(),
-        };
+        let mut levels = self.master.take_levels();
         self.sound.collect_levels(&mut levels);
         levels
     }

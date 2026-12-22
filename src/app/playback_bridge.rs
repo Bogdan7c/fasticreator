@@ -206,14 +206,16 @@ impl PlaybackBridge {
             },
             rate: self.rate,
         });
-        player.observe_levels(PlaybackLevels::new(
+        let loudness = levels.loudness;
+        let levels = PlaybackLevels::new(
             levels.output,
             levels.reduction_db,
             levels
                 .tracks
                 .iter()
                 .map(|level| (TrackId::from_value(level.track), level.peaks)),
-        ));
+        );
+        player.observe_levels(levels.with_loudness(loudness.short_term, loudness.integrated));
         self.collect_issues(&sound_issues);
         if let Some(reason) = device_error {
             self.report(EngineError::AudioDevice(reason));

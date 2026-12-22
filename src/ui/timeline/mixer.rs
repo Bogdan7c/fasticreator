@@ -40,6 +40,7 @@ const LEAST_FADER: f32 = 64.0;
 const FADER_WIDTH: f32 = 24.0;
 const METER_WIDTH: f32 = 11.0;
 const MARK_SIZE: f32 = 8.0;
+const LOUDNESS_SIZE: f32 = 9.5;
 /// Подписи шкалы ближе этого слипаются.
 const LEAST_MARK_GAP: f32 = 10.0;
 const MARKS_DB: [f64; 7] = [0.0, 12.0, -12.0, -24.0, 6.0, -6.0, -40.0];
@@ -221,17 +222,17 @@ fn show_master(
     let levels = state.player.levels();
     let reading = follow_level(ui.ctx(), Id::new("mixer_master_level"), levels.output);
     let reduction = levels.reduction_db;
+    let loudness = (levels.integrated, levels.short_term);
     let target = FaderTarget::Master;
     let label = "Master volume";
     let hand = &mut state.timeline.sound_hand;
-    // У общего выхода нет баланса: его место отдано ползунку.
-    let mut fader = parts.fader;
-    if let Some(balance) = parts.balance {
-        fader.min.y = balance.min.y;
+    // У общего выхода нет баланса: на его месте громкость на слух.
+    if let Some(rect) = parts.balance {
+        show_loudness(ui, rect, loudness, config);
     }
     show_fader(
         ui,
-        fader,
+        parts.fader,
         hand,
         (documents, target, label),
         &reading,
@@ -362,6 +363,40 @@ fn show_buttons(
 fn request(track: TrackId, state: TrackState, actions: &mut Vec<TimelineAction>) {
     let command = EditorCommand::SetTrackState { track, state };
     actions.push(EditorAction::Command(command).into());
+}
+
+/// Громкость на слух: одно число с начала игры, подробности — в подсказке.
+fn show_loudness(
+    ui: &Ui,
+    rect: Rect,
+    (integrated, short_term): (Option<f64>, Option<f64>),
+    config: &AppConfig,
+) {
+    let number = |value: Option<f64>| {
+        value.map_or("–".to_owned(), |value| {
+            format!("{value:.1}").replace('-', "−")
+        })
+    };
+    let theme = &config.theme;
+    let ink = if integrated.is_some() {
+        theme.text_primary
+    } else {
+        theme.text_disabled
+    };
+    let text = format!("{} LUFS", number(integrated));
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        &text,
+        fonts::digits(LOUDNESS_SIZE),
+        ink,
+    );
+    let response = ui.interact(rect, Id::new("mixer_loudness"), Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &text));
+    response.on_hover_text(format!(
+        "How loud it sounds since you pressed play.\nLast 3 seconds: {} LUFS",
+        number(short_term)
+    ));
 }
 
 /// Работа ограничителя: молчит он или прямо сейчас убавляет.

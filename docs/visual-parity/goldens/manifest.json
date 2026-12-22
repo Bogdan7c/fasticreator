@@ -262,12 +262,12 @@
     },
     {
       "file": "mixer.png",
-      "sha256": "7e61307c3ebd8411bb1650e68544ac50ff1b584307713e06ee794ea679d3f84b",
+      "sha256": "9382ac5f29d076f5aed556b38917503d48edfbea738deab7fc03557be862d43b",
       "pixels": "1360x780"
     },
     {
       "file": "light-mixer.png",
-      "sha256": "087ac1fd5e18189abf3536dde86fa05a62c0ad1abe33169a350b760f9e980645",
+      "sha256": "689dbce42cab8dabd386a8ae72d31a7f88a3096bda24130310553c5d5ca78cdb",
       "pixels": "1360x780"
     }
   ],

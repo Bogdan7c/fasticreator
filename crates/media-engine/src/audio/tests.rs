@@ -9,7 +9,7 @@ mod pace;
 
 const RATE: usize = 48_000;
 /// Столько отсчётов лимитер уже прочитал вперёд: правка слышна сразу после них.
-const READ_AHEAD: usize = RATE / 200;
+const READ_AHEAD: usize = RATE / 200 + super::true_peak::TruePeak::DELAY;
 
 /// Громкость линейно растёт на 0,1 в секунду: по значению виден момент исходника.
 fn ramp(extension: &str, codec: &str) -> PathBuf {

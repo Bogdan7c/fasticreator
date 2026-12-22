@@ -111,6 +111,39 @@ fn overload_is_limited_smoothly_and_reported() {
     assert!(heard.iter().all(|sample| (0.799..=0.8).contains(sample)));
 }
 
+/// Запас до предела держится и между отсчётами: их пики волну не показывают.
+#[test]
+fn a_ceiling_with_headroom_holds_between_the_samples() {
+    // Четверть частоты дискретизации со сдвигом фазы: отсчёты на 3 дБ ниже настоящего пика.
+    let wave = media(
+        "between-samples.wav",
+        "-f lavfi -i aevalsrc='sin(PI/2*(n+0.5))|sin(PI/2*(n+0.5))':s=48000:d=2 -c:a pcm_f32le",
+    );
+    let mut montage = with_clips(vec![audio_clip(1, wave, 0.0, 2.0, 0.0)]);
+    let highest = |montage: &Timeline| {
+        let heard = stereo(&mut AudioMixer::new(), montage, 0, 48_000);
+        heard[4800..]
+            .iter()
+            .fold(0f32, |peak, value| peak.max(value.abs()))
+    };
+    close(highest(&montage), 0.707, 0.002);
+    montage.master.ceiling = 0.891;
+    close(highest(&montage), 0.707 * 0.891, 0.01);
+}
+
+/// Индикатор громкости показывает то, что вышло, и начинает заново с нового места.
+#[test]
+fn the_output_reports_how_loud_it_sounds() {
+    let montage = with_clips(vec![audio_clip(1, tone(1000), 0.0, 4.0, 0.0)]);
+    let mut mixer = AudioMixer::new();
+    stereo(&mut mixer, &montage, 0, 48_000 * 3);
+    let loudness = mixer.take_levels().loudness;
+    let (long, short) = (loudness.integrated.unwrap(), loudness.short_term.unwrap());
+    assert!((long - short).abs() < 0.2, "{long} и {short}");
+    stereo(&mut mixer, &montage, 48_000 * 60, 4800);
+    assert_eq!(mixer.take_levels().loudness, Loudness::default());
+}
+
 /// Синус громче предела остаётся синусом: срез верхушек дал бы лишние частоты.
 #[test]
 fn limited_tone_stays_a_clean_tone() {

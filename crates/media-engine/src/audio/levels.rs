@@ -10,8 +10,18 @@ pub struct SoundLevels {
     pub output: Peaks,
     /// На сколько децибел лимитер убавил самое громкое место; 0 — перегруза не было.
     pub reduction_db: f32,
+    pub loudness: Loudness,
     /// Дорожки после их громкости и баланса. Молчавших в этом куске здесь нет.
     pub tracks: Vec<TrackLevel>,
+}
+
+/// Громкость общего выхода на слух, в LUFS. `None` — звука ещё мало или он не слышен.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Loudness {
+    /// Последние три секунды.
+    pub short_term: Option<f64>,
+    /// Всё, что прозвучало с начала непрерывной игры, без пауз.
+    pub integrated: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -26,6 +36,8 @@ impl SoundLevels {
     pub(crate) fn merge(&mut self, other: &Self) {
         raise(&mut self.output, other.output);
         self.reduction_db = self.reduction_db.max(other.reduction_db);
+        // Измеритель сам помнит прошлое: верно последнее показание.
+        self.loudness = other.loudness;
         for level in &other.tracks {
             self.raise_track(level.track, level.peaks);
         }
