@@ -1,16 +1,17 @@
 //! Сквозные проверки contextual inspector через настоящий headless egui-кадр.
 
-use egui::{
-    Color32, Context, Event, Key, Modifiers, MouseWheelUnit, Pos2, Shape, TouchPhase, Vec2,
-};
+use egui::{Color32, Context, Event, Key, Modifiers, Pos2, Shape, Vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
 
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::fixtures::{Fixture, FixtureId};
 use crate::model::keyframe::KeyframeParameter;
+use crate::model::project::GapPolicy;
 use crate::model::project::Speed;
 use crate::model::project::{ClipContent, TrackState};
+use crate::state::timeline::KeyframeSelection;
+use crate::test_support::fixture_project;
 
 use crate::model::time::Time;
 use crate::state::player::TransportAction;
@@ -125,22 +126,7 @@ fn keyframe_diamond_adds_and_removes_a_track_on_the_selected_clip() {
     let clip = app.document().tracks()[2].clips()[0].id();
     app.state.select_clip(clip);
     let context = Context::default();
-    let inspector_pointer = Pos2::new(HEADLESS_WINDOW.x - 150.0, 200.0);
-
-    // Keyframes стоят после остальных свойств; прокручиваем настоящую область inspector-а.
     let _ = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
-    for step in 0..6 {
-        let wheel = vec![
-            Event::PointerMoved(inspector_pointer),
-            Event::MouseWheel {
-                unit: MouseWheelUnit::Point,
-                delta: Vec2::new(0.0, -180.0),
-                phase: TouchPhase::Move,
-                modifiers: Modifiers::default(),
-            },
-        ];
-        let _ = run_frame(&context, &mut app, wheel, 0.1 + f64::from(step) * 0.1);
-    }
     let frame = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.8));
     let diamond = diamond_centers(&frame.shapes, /* solid */ false)
         .into_iter()
@@ -153,8 +139,6 @@ fn keyframe_diamond_adds_and_removes_a_track_on_the_selected_clip() {
         "diamond click must reach the controller and add one keyframe"
     );
 
-    // После появления Hold/Linear строка может слегка изменить свою геометрию; берём новый
-    // центр реально нарисованного заполненного ромба, а не предполагаем старые координаты.
     let after_add = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.9));
     let active_diamond = diamond_centers(&after_add.shapes, /* solid */ true)
         .into_iter()
@@ -377,4 +361,59 @@ fn pointer_button(pos: Pos2, pressed: bool) -> Event {
         pressed,
         modifiers: Modifiers::default(),
     }
+}
+
+/// Панель округляет числа на экране, но сама документ не меняет: ни ключей между ключами,
+/// ни «несохранённых изменений» от одного просмотра.
+#[test]
+fn looking_at_a_fractional_value_changes_nothing() {
+    let mut project = fixture_project(FixtureId::Demo);
+    let (clip, start) = {
+        let clip = &project.tracks()[2].clips()[0];
+        (clip.id(), clip.start())
+    };
+    for (at, value) in [(0, 100.0), (3 * 35_280_000, 50.0)] {
+        project
+            .set_clip_keyframe(clip, KeyframeParameter::Scale, Time::from_ticks(at), value)
+            .unwrap();
+    }
+    let mut app = EditorApp::for_tests_with_project(AppConfig::default(), project);
+    app.state.select_clip(clip);
+    let before = app.document().clone();
+    let mut window = Harness::builder()
+        .with_size(HEADLESS_WINDOW)
+        .build_ui_state(|ui, app: &mut EditorApp| app.compose(ui), app);
+    for frame in 1..8 {
+        let at = Time::from_ticks(start.ticks() + frame * 35_280_000 / 30);
+        window
+            .state_mut()
+            .apply_transport_action(TransportAction::Seek(at));
+        window.step();
+        window.step();
+    }
+    assert_eq!(window.state().document(), &before);
+}
+
+/// Delete по выделенному ключу убирает ключ, а клип остаётся. Ключа не стало — удаляется клип.
+#[test]
+fn delete_removes_the_selected_keyframe_before_the_clip() {
+    let mut project = fixture_project(FixtureId::Demo);
+    let clip = project.tracks()[2].clips()[0].id();
+    let parameter = KeyframeParameter::Scale;
+    project
+        .set_clip_keyframe(clip, parameter, Time::ZERO, 80.0)
+        .unwrap();
+    let mut app = EditorApp::for_tests_with_project(AppConfig::default(), project);
+    app.state.select_clip(clip);
+    app.state.timeline.toggle_keyframe_lanes();
+    app.state.timeline.select_keyframe(KeyframeSelection {
+        clip,
+        parameter,
+        at: Time::ZERO,
+    });
+    app.delete_selection(GapPolicy::Keep);
+    let left = app.document().clip(clip).expect("клип на месте");
+    assert!(!left.keyframes().is_animated());
+    app.delete_selection(GapPolicy::Keep);
+    assert!(app.document().clip(clip).is_none());
 }

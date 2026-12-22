@@ -76,21 +76,19 @@ impl PanelSections {
         panel: Rect,
         layout: TimelineLayout,
         toolbar_height: f32,
-        keyframes_expanded: bool,
+        keyframes_height: f32,
     ) -> Self {
         // Тулбар не может быть выше самой панели.
         let toolbar_height = toolbar_height.max(0.0).min(panel.height());
         // Тулбар идёт от верхнего края панели во всю её ширину.
         let toolbar = Rect::from_min_size(panel.min, Vec2::new(panel.width(), toolbar_height));
-        // Скрытые lanes не меняют старую геометрию timeline; раскрытые получают header и строки.
-        let lanes_requested: f32 = if keyframes_expanded { 164.0 } else { 0.0 };
         let maximum_lanes = (panel.height()
             - toolbar_height
             - layout.scrollbar_height
             - layout.ruler_height
             - 48.0)
             .max(0.0);
-        let lanes_height = lanes_requested.min(maximum_lanes);
+        let lanes_height = keyframes_height.min(maximum_lanes);
         let keyframes = Rect::from_min_size(
             toolbar.left_bottom(),
             Vec2::new(panel.width(), lanes_height),
@@ -292,7 +290,7 @@ mod tests {
     fn panel_sections_do_not_overlap() {
         // Высота тулбара приходит из конфига приложения.
         let toolbar_height = AppConfig::default().layout.timeline_toolbar_height;
-        let sections = PanelSections::split(panel(), layout(), toolbar_height, false);
+        let sections = PanelSections::split(panel(), layout(), toolbar_height, 0.0);
         // Тулбар сверху, тело в середине, полоса прокрутки снизу.
         assert_eq!(sections.toolbar.min.y, panel().min.y);
         assert_eq!(sections.keyframes.min.y, sections.toolbar.max.y);
@@ -311,7 +309,7 @@ mod tests {
     fn tiny_panel_stays_non_negative() {
         // Панель высотой меньше тулбара и полосы прокрутки вместе.
         let tiny = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(40.0, 10.0));
-        let sections = PanelSections::split(tiny, layout(), 36.0, false);
+        let sections = PanelSections::split(tiny, layout(), 36.0, 0.0);
         // Ни один раздел не имеет отрицательной высоты и не выходит за панель.
         assert!(sections.toolbar.height() >= 0.0);
         assert!(sections.body.height() >= 0.0);
@@ -325,7 +323,7 @@ mod tests {
     // Проверяем области кадра: линейка стоит над дорожками, заголовки — слева от времени.
     #[test]
     fn frame_areas_are_pinned_apart() {
-        let sections = PanelSections::split(panel(), layout(), 36.0, false);
+        let sections = PanelSections::split(panel(), layout(), 36.0, 0.0);
         let track_area = tracks(layout(), sections.body);
         let frame = TimelineFrame::new(layout(), track_area);
         // Линейка стоит ровно над дорожками и той же ширины.

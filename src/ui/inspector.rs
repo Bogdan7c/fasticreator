@@ -4,6 +4,7 @@
 //! capabilities и mixed values, `sections` рисует только уместные контролы, а возвращённые
 //! действия исполняет `EditorApp` через `EditorController`.
 
+mod keys;
 mod rows;
 mod sections;
 mod timing;
@@ -38,12 +39,5 @@ pub fn show(
         selected: state.selection().transition(),
         links,
     };
-    sections::show(
-        ui,
-        config,
-        &selection,
-        transitions,
-        at,
-        state.added_effect(),
-    )
+    sections::show(ui, config, &selection, transitions, state.added_effect())
 }

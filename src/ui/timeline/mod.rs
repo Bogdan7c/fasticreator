@@ -177,8 +177,12 @@ pub fn show(
         panel,
         layout,
         config.layout.timeline_toolbar_height,
-        state.timeline.keyframe_lanes_expanded(),
+        keyframes::area_height(state),
     );
+    // Щелчок по дорожкам или линейке — уже не про ключ: следующий Delete удалит клип, а не его.
+    if ui.rect_contains_pointer(sections.body) && ui.input(|input| input.pointer.any_pressed()) {
+        state.timeline.clear_keyframe_selection();
+    }
     // Рабочий диапазон проекта нужен линейке, прокрутке, вписыванию и плейхеду.
     let project = TimeSpan::of_project(document.content_duration());
     // Область дорожек занимает тело под линейкой.

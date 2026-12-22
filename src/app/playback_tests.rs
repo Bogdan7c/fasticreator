@@ -63,20 +63,23 @@ fn letter_keys_drive_the_shuttle_and_the_player_names_the_speed() {
     let (mut app, context) = demo_app();
     app.state
         .activate_input_zone(crate::state::EditorInputZone::Timeline);
-    let press = |key| egui::Event::Key {
-        key,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers::NONE,
+    // Клавишу отпускают: удержание — это одно нажатие, а не разгон.
+    let tap = |key| {
+        [true, false].map(|pressed| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        })
     };
-    run_frame(&context, &mut app, vec![press(egui::Key::L)], 0.1);
+    run_frame(&context, &mut app, tap(egui::Key::L).to_vec(), 0.1);
     assert_eq!(app.fake_playback().state().rate, 1.0);
-    run_frame(&context, &mut app, vec![press(egui::Key::L)], 0.2);
+    run_frame(&context, &mut app, tap(egui::Key::L).to_vec(), 0.2);
     assert_eq!(app.fake_playback().state().rate, 2.0);
-    run_frame(&context, &mut app, vec![press(egui::Key::J)], 0.3);
+    run_frame(&context, &mut app, tap(egui::Key::J).to_vec(), 0.3);
     assert_eq!(app.fake_playback().state().rate, -1.0);
-    run_frame(&context, &mut app, vec![press(egui::Key::K)], 0.4);
+    run_frame(&context, &mut app, tap(egui::Key::K).to_vec(), 0.4);
     assert!(!app.state.player.is_playing());
 }
 

@@ -21,7 +21,7 @@ use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::menu::menu_marked_row;
 use egui::widgets::color_picker::{Alpha, color_edit_button_srgba};
-use egui::{Color32, Popup, Ui, Vec2};
+use egui::{Align, Color32, Layout, Popup, Ui, Vec2};
 
 const FONT_SIZE: std::ops::RangeInclusive<f32> = 8.0..=400.0;
 /// Самый длинный переход, который предлагает ползунок.
@@ -162,7 +162,7 @@ pub(super) fn show_effect_stack(
             );
         });
         if reveal == Some(instance.id()) {
-            shown.response.scroll_to_me(Some(egui::Align::Center));
+            shown.response.scroll_to_me(Some(Align::Center));
         }
         ui.add_space(6.0);
     }
@@ -195,23 +195,30 @@ fn effect_header(
             });
         }
         row.colored_label(config.theme.text_primary, &*label);
-        for (placement, icon, hint) in [
-            (neighbours.earlier, IconKind::StepBack, "Apply earlier"),
-            (neighbours.later, IconKind::StepForward, "Apply later"),
-        ] {
-            if let Some(placement) = placement
-                && small_button(row, icon, hint, availability, config)
-            {
-                commands.push(EditorCommand::MoveClipEffect {
-                    clip,
-                    effect,
-                    placement,
-                });
+        row.with_layout(Layout::right_to_left(Align::Center), |end| {
+            end.add_space(4.0);
+            if small_button(end, IconKind::Trash, "Remove effect", availability, config) {
+                commands.push(EditorCommand::RemoveClipEffect { clip, effect });
             }
-        }
-        if small_button(row, IconKind::Trash, "Remove effect", availability, config) {
-            commands.push(EditorCommand::RemoveClipEffect { clip, effect });
-        }
+            // Рисуем справа налево: на экране сначала «выше», потом «ниже».
+            for (placement, icon, hint) in [
+                (neighbours.later, IconKind::MoveDown, "Apply later"),
+                (neighbours.earlier, IconKind::MoveUp, "Apply earlier"),
+            ] {
+                let Some(placement) = placement else {
+                    // Место остаётся пустым, чтобы стрелки соседних эффектов стояли столбиком.
+                    end.add_space(ICON_BUTTON + end.spacing().item_spacing.x);
+                    continue;
+                };
+                if small_button(end, icon, hint, availability, config) {
+                    commands.push(EditorCommand::MoveClipEffect {
+                        clip,
+                        effect,
+                        placement,
+                    });
+                }
+            }
+        });
     });
     if matches!(instance.kind(), EffectKind::Unknown { .. }) {
         ui.colored_label(

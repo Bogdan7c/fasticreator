@@ -6,7 +6,7 @@ use crate::widgets::chrome::{IconButtonSpec, icon_button_with, track_slider_with
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberValue};
-use egui::{Align, Label, Layout, Response, RichText, Ui, Vec2};
+use egui::{Align, Label, Layout, Pos2, Rect, Response, RichText, Ui, Vec2};
 use std::ops::RangeInclusive;
 
 /// Подписи занимают столбец одной ширины: ползунки соседних строк стоят друг под другом.
@@ -16,8 +16,11 @@ const ROW_HEIGHT: f32 = 18.0;
 const RESET_BUTTON: f32 = 18.0;
 /// Ползунок занимает место между подписью и числом: чем он длиннее, тем точнее правка.
 const SLIDER_WIDTH: RangeInclusive<f32> = 72.0..=320.0;
-/// Поле между числом и полосой прокрутки панели.
-const RIGHT_MARGIN: f32 = 12.0;
+/// Поле между числом и полосой прокрутки панели: здесь стоит ромбик ключевого кадра.
+const RIGHT_MARGIN: f32 = 26.0;
+/// Место ромбика. Он стоит в одном столбце с кнопками сброса из заголовков секций.
+const KEY_SLOT: f32 = 18.0;
+const KEY_SLOT_INSET: f32 = 4.0;
 /// Ширина числового поля свойства.
 pub(super) const FIELD_WIDTH: f32 = 58.0;
 
@@ -57,6 +60,8 @@ impl DragLifecycle {
 pub(super) struct NumberRow {
     /// Значение, которое пользователь действительно попросил установить.
     pub(super) value: Option<f32>,
+    /// Место в конце строки под ромбик ключевого кадра.
+    pub(super) key_slot: Rect,
 }
 
 /// Описание строки: единицы, границы и точность находятся рядом с использованием свойства.
@@ -118,6 +123,7 @@ pub(super) fn number_row(
 ) -> NumberRow {
     ui.horizontal(|line| {
         line.set_width(line.available_width());
+        let right = line.max_rect().right();
         label_column(line, row.label, config);
         let number_spec = NumberSpec::new(row.id_salt, row.label)
             .suffix(row.suffix)
@@ -129,8 +135,10 @@ pub(super) fn number_row(
         let taken = FIELD_WIDTH + line.spacing().item_spacing.x + RIGHT_MARGIN;
         let slider_width =
             (line.available_width() - taken).clamp(*SLIDER_WIDTH.start(), *SLIDER_WIDTH.end());
+        let mut edited = false;
         let mut current = match value {
             PropertyValue::Single(mut value) => {
+                let before = value;
                 let response = track_slider_with(
                     line,
                     &mut value,
@@ -141,6 +149,7 @@ pub(super) fn number_row(
                     config,
                 );
                 drag.follow(&response);
+                edited = value != before;
                 NumberValue::Single(f64::from(value))
             }
             PropertyValue::Mixed => {
@@ -153,16 +162,22 @@ pub(super) fn number_row(
         drag.follow(&field.response);
         if let NumberEdit::Changed(value) = field.edit {
             current = NumberValue::Single(value);
+            edited = true;
         }
-        let next = number_value(&current).map(|value| number_spec.normalize_value(value) as f32);
-        // Slider без движения возвращает исходное число. Mixed даёт команду только после
-        // явного NumberEdit, потому что у него нет выдуманной отправной точки.
-        let value = match (original, next, field.edit) {
-            (Some(original), Some(next), _) if original != next => Some(next),
-            (None, Some(next), NumberEdit::Changed(_)) => Some(next),
-            _ => None,
-        };
-        NumberRow { value }
+        // Без движения пользователя правки нет, даже если показанное число округлено: иначе
+        // 80,33 % между ключевыми кадрами само превращалось бы в новый ключ «80 %».
+        let value = number_value(&current)
+            .filter(|_| edited)
+            .map(|value| number_spec.normalize_value(value) as f32)
+            .filter(|next| original != Some(*next));
+        let key_center = Pos2::new(
+            right - KEY_SLOT_INSET - KEY_SLOT / 2.0,
+            field.response.rect.center().y,
+        );
+        NumberRow {
+            value,
+            key_slot: Rect::from_center_size(key_center, Vec2::splat(KEY_SLOT)),
+        }
     })
     .inner
 }

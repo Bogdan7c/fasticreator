@@ -49,6 +49,10 @@ pub enum IconKind {
     StepForward,
     // Переход к концу последовательности.
     JumpEnd,
+    // Поднять строку списка выше.
+    MoveUp,
+    // Опустить строку списка ниже.
+    MoveDown,
     // Отдельный переключатель мониторинга звука preview.
     Volume,
     FitFrame,
@@ -79,6 +83,16 @@ pub(crate) fn stroke_segment(
 ) {
     // Рисуем один отрезок на живописце.
     painter.line_segment([start, end], stroke);
+}
+
+/// Уголок вершиной вниз (`direction` = 1) или вверх (`direction` = -1).
+fn chevron(painter: &Painter, center: Pos2, direction: f32, stroke: Stroke) {
+    let rise = 2.0 * direction;
+    let tip = Pos2::new(center.x, center.y + rise);
+    for side in [-4.0, 4.0] {
+        let end = Pos2::new(center.x + side, center.y - rise);
+        stroke_segment(painter, end, tip, stroke);
+    }
 }
 
 /// Состояние значка: у значков вкладок выбранная вкладка рисуется залитым вариантом.
@@ -297,6 +311,8 @@ pub fn draw_icon_state(
             ];
             painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
         }
+        IconKind::MoveUp => chevron(painter, center, -1.0, stroke),
+        IconKind::MoveDown => chevron(painter, center, 1.0, stroke),
         IconKind::JumpEnd => {
             stroke_segment(
                 painter,

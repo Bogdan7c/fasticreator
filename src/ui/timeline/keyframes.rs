@@ -3,11 +3,11 @@
 //! Этот модуль владеет только painting и pointer-вводом. Позиции ключей читаются из
 //! `ClipKeyframes`, а любая правка возвращается как `EditorCommand`: UI не меняет документ.
 
-use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use egui::{Align2, Button, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
-use crate::model::keyframe::{KeyframeParameter, KeyframeTrack};
+use crate::model::keyframe::{KeyframeInterpolation, KeyframeParameter, KeyframeTrack};
 use crate::model::project::{Clip, Project};
 use crate::model::time::Time;
 use crate::state::UiState;
@@ -19,10 +19,24 @@ use crate::ui::timeline::TimelineAction;
 
 /// Высота компактного заголовка lanes в точках интерфейса.
 const HEADER_HEIGHT: f32 = 26.0;
-/// Минимальная высота одной дорожки ключей.
-const LANE_HEIGHT: f32 = 20.0;
+/// Высота одной дорожки ключей.
+const LANE_HEIGHT: f32 = 22.0;
+/// Столько свойств анимируется у картинки сразу. Место отводится под все: иначе дорожки клипов
+/// прыгали бы вверх и вниз при каждом выборе клипа.
+const RESERVED_LANES: f32 = 5.0;
+/// Кнопка способа перехода между ключами: в столбце заголовков, справа от названия свойства.
+const INTERPOLATION_BUTTON: Vec2 = Vec2::new(46.0, 18.0);
 /// Половина диагонали diamond-hit-zone: визуально ключ маленький, попадание — удобнее.
 const KEY_HALF_SIZE: f32 = 6.0;
+
+/// Сколько места занимает раскрытая область ключей под тулбаром.
+pub(super) fn area_height(state: &UiState) -> f32 {
+    if state.timeline.keyframe_lanes_expanded() {
+        HEADER_HEIGHT + LANE_HEIGHT * RESERVED_LANES
+    } else {
+        0.0
+    }
+}
 
 /// Рисует header и, по запросу, lanes ключей выбранного клипа.
 pub(super) fn show(
@@ -95,7 +109,7 @@ pub(super) fn show(
         ui.painter().text(
             Pos2::new(frame.clips().min.x, header.max.y + 14.0),
             Align2::LEFT_CENTER,
-            "Add a keyframe from the inspector to create a lane.",
+            "Click a diamond next to a property in the inspector to animate it.",
             FontId::proportional(11.0),
             config.theme.text_secondary,
         );
@@ -112,7 +126,7 @@ pub(super) fn show(
     );
 
     let lanes_area = Rect::from_min_max(Pos2::new(area.min.x, header.max.y), area.max);
-    let lane_height = (lanes_area.height() / parameters.len() as f32).max(LANE_HEIGHT);
+    let lane_height = (lanes_area.height() / parameters.len() as f32).min(LANE_HEIGHT);
     let context = LaneContext {
         frame,
         view,
@@ -167,6 +181,8 @@ fn show_lane(
         context.config.theme.text_secondary,
     );
     let track = context.clip.keyframes().track(parameter);
+    interpolation_button(ui, lane, parameter, context, actions);
+    let painter = ui.painter();
     for key in track.keys() {
         let global = Time::from_ticks(context.clip.start().ticks().saturating_add(key.at.ticks()));
         let center = Pos2::new(
@@ -249,6 +265,40 @@ fn show_lane(
             }
             actions.push(TimelineAction::Document(EditorAction::CommitGesture));
         }
+    }
+}
+
+/// Кнопка показывает, как значение идёт от ключа к ключу: плавно или скачком.
+fn interpolation_button(
+    ui: &mut Ui,
+    lane: Rect,
+    parameter: KeyframeParameter,
+    context: &LaneContext<'_>,
+    actions: &mut Vec<TimelineAction>,
+) {
+    let (label, other) = match context.clip.keyframes().track(parameter).interpolation() {
+        KeyframeInterpolation::Linear => ("Linear", KeyframeInterpolation::Hold),
+        KeyframeInterpolation::Hold => ("Hold", KeyframeInterpolation::Linear),
+    };
+    let right = context.frame.clips().min.x - KEY_HALF_SIZE - 2.0;
+    let center = Pos2::new(right - INTERPOLATION_BUTTON.x / 2.0, lane.center().y);
+    let place = Rect::from_center_size(center, INTERPOLATION_BUTTON);
+    let button = Button::new(RichText::new(label).size(10.0)).min_size(INTERPOLATION_BUTTON);
+    let clicked = ui
+        .push_id(("interpolation", parameter.label()), |ui| {
+            ui.put(place, button)
+                .on_hover_text("Linear: glide between keyframes. Hold: jump at each keyframe.")
+                .clicked()
+        })
+        .inner;
+    if clicked {
+        actions.push(TimelineAction::Document(EditorAction::Command(
+            EditorCommand::SetClipKeyframeInterpolation {
+                clip: context.clip.id(),
+                parameter,
+                interpolation: other,
+            },
+        )));
     }
 }
 

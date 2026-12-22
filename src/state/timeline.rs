@@ -326,6 +326,11 @@ impl TimelineState {
         self.keyframe_selection
     }
 
+    /// Забывает выбранный ключ: пользователь занялся клипами.
+    pub fn clear_keyframe_selection(&mut self) {
+        self.keyframe_selection = None;
+    }
+
     /// Начинает drag ключа, если другой drag ещё не удерживает его адрес.
     pub fn begin_keyframe_drag(&mut self, selection: KeyframeSelection) -> bool {
         if self.keyframe_drag.is_some() {

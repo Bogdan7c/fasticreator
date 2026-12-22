@@ -6,7 +6,7 @@
 use crate::model::project::{ClipEdge, SourceEdit};
 use crate::state::player::ShuttleDirection;
 use crate::state::timeline::TimelineTool;
-use egui::{Context, Event, Key, Modifiers};
+use egui::{Context, Event, InputState, Key, Modifiers};
 
 /// Куда перейти по склейкам.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +83,22 @@ pub enum EditorActionRequest {
     ZoomIn,
     ZoomOut,
     ZoomToFit,
+}
+
+impl EditorActionRequest {
+    /// Выполняется ли действие снова и снова, пока клавишу держат.
+    const fn follows_held_key(self) -> bool {
+        matches!(
+            self,
+            Self::StepFrames(_)
+                | Self::NudgeFrames(_)
+                | Self::GoToEdit(_)
+                | Self::Undo
+                | Self::Redo
+                | Self::ZoomIn
+                | Self::ZoomOut
+        )
+    }
 }
 
 /// Раздел справки по клавишам.
@@ -479,6 +495,34 @@ pub const SHORTCUTS: &[Shortcut] = {
     ]
 };
 
+/// Сколько раз выполнить действие в этом кадре. За один медленный кадр клавиша успевает
+/// сработать несколько раз, и ни один шаг теряться не должен.
+///
+/// Повторы удерживаемой клавиши идут только туда, где это движение: по кадрам, склейкам,
+/// истории, масштабу. Иначе задержавшийся палец размножил бы клип или мигал бы паузой.
+fn take_presses(
+    input: &mut InputState,
+    modifiers: Modifiers,
+    key: Key,
+    action: EditorActionRequest,
+) -> usize {
+    let mut presses = 0;
+    input.events.retain(|event| match event {
+        Event::Key {
+            key: pressed_key,
+            modifiers: pressed_modifiers,
+            pressed: true,
+            repeat,
+            ..
+        } if *pressed_key == key && pressed_modifiers.matches_logically(modifiers) => {
+            presses += usize::from(!repeat || action.follows_held_key());
+            false
+        }
+        _ => true,
+    });
+    presses
+}
+
 /// Снимает сочетания монтажа из текущего кадра.
 ///
 /// Вызывающий уже проверил набор текста, модальные окна и меню. Клавиши работают по всему
@@ -502,8 +546,9 @@ pub fn collect_shortcuts(context: &Context) -> Vec<EditorActionRequest> {
         input.events.iter_mut().for_each(restore_slash);
         let mut actions: Vec<EditorActionRequest> = chords
             .into_iter()
-            .filter(|(modifiers, key, _)| input.consume_key(*modifiers, *key))
-            .map(|(.., action)| action)
+            .flat_map(|(modifiers, key, action)| {
+                std::iter::repeat_n(action, take_presses(input, modifiers, key, action))
+            })
             .collect();
         // Копирование и вставку оконная система присылает своими событиями вместо клавиш.
         let shift = input.modifiers.shift;
@@ -543,15 +588,25 @@ mod tests {
     use super::*;
 
     fn pressed(modifiers: Modifiers, key: Key) -> Vec<EditorActionRequest> {
+        let press = |pressed| key_event(modifiers, key, pressed);
+        one_frame(vec![press(true), press(false)])
+    }
+
+    fn key_event(modifiers: Modifiers, key: Key, pressed: bool) -> Event {
+        Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            // Повторы egui отмечает сам: клавиша пришла нажатой, хотя её не отпускали.
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    fn one_frame(events: Vec<Event>) -> Vec<EditorActionRequest> {
         let context = Context::default();
         let input = egui::RawInput {
-            events: vec![Event::Key {
-                key,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers,
-            }],
+            events,
             ..Default::default()
         };
         let mut actions = Vec::new();
@@ -573,6 +628,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// За медленный кадр приходит несколько нажатий: каждое — отдельный шаг.
+    #[test]
+    fn every_press_of_a_slow_frame_counts() {
+        let tap = |key| [key_event(NONE, key, true), key_event(NONE, key, false)];
+        let steps = one_frame([tap(Key::ArrowRight), tap(Key::ArrowRight)].concat());
+        assert_eq!(steps, [EditorActionRequest::StepFrames(1); 2]);
+    }
+
+    /// Пока клавишу держат, курсор идёт, а пауза не мигает.
+    #[test]
+    fn a_held_key_repeats_movement_only() {
+        let hold = |key| one_frame(vec![key_event(NONE, key, true); 3]);
+        assert_eq!(
+            hold(Key::ArrowRight),
+            [EditorActionRequest::StepFrames(1); 3]
+        );
+        assert_eq!(hold(Key::Space).len(), 1);
+        assert_eq!(hold(Key::Delete), [EditorActionRequest::DeleteSelection]);
     }
 
     #[test]

@@ -77,7 +77,7 @@
     },
     {
       "file": "effects.png",
-      "sha256": "ff2e3b0157f2705f704ae1da321c88a8408a23ef43f5acaa3d17d355fe5aa686",
+      "sha256": "e912d0440cb2497b370a9ea3a29ad91af6f57dc46c896be6bb706b1902c5de88",
       "pixels": "1360x780"
     },
     {
@@ -172,22 +172,22 @@
     },
     {
       "file": "keyframes.png",
-      "sha256": "a55b8a00ac5dc6ff238f0a2c8ed04cc932271c1bf097dfa4564f6cec36f53bbc",
+      "sha256": "7616a88411d88870647cc1abdca805e20d94447a62a26a0e4d6c21e08275625e",
       "pixels": "1360x780"
     },
     {
       "file": "selected-video.png",
-      "sha256": "2a25afb7b6bf6900fe75a40656b6304a0cc762bcafe6f8a1b89953667373df5c",
+      "sha256": "1788f9557556df0dd6f654e935c0a3669cdd7ca64cb5cb4234664b45e75e6181",
       "pixels": "1360x780"
     },
     {
       "file": "text.png",
-      "sha256": "eb687051438860f1e8f7993fdf73aaed626d7ff66809be534b629a6b39b28df8",
+      "sha256": "918a38bde534ca4b30d00d6d1c35ce58812cedabdd11f222e285e95c8ba492bc",
       "pixels": "1360x780"
     },
     {
       "file": "transitions.png",
-      "sha256": "aadb9a76adb8247f0f8d58c326bcf8facbea3bc483f1e982729a5691cc4001d6",
+      "sha256": "66bd880f9fcfc1ab5399ca02ab4566d4540fe11a82b69226c17bf1559951caf6",
       "pixels": "1360x780"
     }
   ],

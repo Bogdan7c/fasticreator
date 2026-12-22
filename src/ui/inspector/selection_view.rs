@@ -169,6 +169,11 @@ impl<'project> InspectorSelection<'project> {
         (self.items.len() == 1).then(|| self.items[0].clip)
     }
 
+    /// Время, для которого показаны значения.
+    pub(crate) const fn playhead(&self) -> Time {
+        self.playhead
+    }
+
     /// Общие способности текущего selection view.
     pub(crate) const fn capabilities(&self) -> SelectionCapabilities {
         self.capabilities

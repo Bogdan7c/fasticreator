@@ -16,7 +16,7 @@ use crate::model::project::{
 };
 use crate::model::time::Time;
 use crate::state::player::TransportAction;
-use crate::state::timeline::TimelineTool;
+use crate::state::timeline::{KeyframeSelection, TimelineTool};
 use crate::ui::editor_request::EditPoint;
 use crate::ui::notices::clip_error_text;
 
@@ -29,7 +29,17 @@ const NOT_A_PICTURE: &str = "Select a video or text clip first.";
 
 impl EditorApp {
     /// Удаляет выделенное: переход, клипы, маркер или отрезок времени.
+    /// Удаляет самое мелкое из выделенного: ключ, переход, маркер, отрезок и только потом клипы.
     pub(super) fn delete_selection(&mut self, gap: GapPolicy) {
+        if let Some(key) = self.selected_keyframe() {
+            self.state.timeline.clear_keyframe_selection();
+            self.apply_command(EditorCommand::DeleteClipKeyframe {
+                clip: key.clip,
+                parameter: key.parameter,
+                at: key.at,
+            });
+            return;
+        }
         if let Some(transition) = self.state.selection().transition() {
             let document = self.controller.document();
             self.apply_command(remove_transition(document, transition, self.link_policy()));
@@ -52,6 +62,24 @@ impl EditorApp {
             gap,
             links: self.link_policy(),
         });
+    }
+
+    /// Ключ, выделенный на раскрытой дорожке. После отмены или смены выделения его адрес
+    /// может указывать в пустоту или на чужой клип: такой ключ выделенным не считается.
+    fn selected_keyframe(&self) -> Option<KeyframeSelection> {
+        let key = self.state.timeline.keyframe_selection()?;
+        let clip = self
+            .controller
+            .document()
+            .sole_subject(self.state.selection().clips())?;
+        let is_shown = self.state.timeline.keyframe_lanes_expanded()
+            && clip.id() == key.clip
+            && clip
+                .keyframes()
+                .track(key.parameter)
+                .key_at(key.at)
+                .is_some();
+        is_shown.then_some(key)
     }
 
     pub(super) fn split_at_playhead(&mut self) {

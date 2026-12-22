@@ -225,23 +225,7 @@ fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
         .expect("pointer selects a clip");
     let at = app.document().clip(selected).unwrap().timeline().start();
     app.apply_transport_action(crate::state::player::TransportAction::Seek(at));
-    let inspector = Pos2::new(1210.0, 200.0);
-    for _ in 0..8 {
-        input.frame(
-            &mut app,
-            vec![
-                Event::PointerMoved(inspector),
-                Event::MouseWheel {
-                    unit: MouseWheelUnit::Point,
-                    delta: Vec2::new(0.0, -180.0),
-                    phase: TouchPhase::Move,
-                    modifiers: Modifiers::default(),
-                },
-            ],
-        );
-    }
     let output = input.settle(&mut app);
-    assert!(labels(&output).iter().any(|label| label == "Keyframes"));
     let diamond = diamond_centers(&output.shapes, /* solid */ false)
         .into_iter()
         .find(|at| at.x > HEADLESS_WINDOW.x - headless_panel_sizes(&app.config).inspector)
