@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 // Импортируем геометрию окна: стартовая компоновка строится для неё.
 use crate::config::LayoutConfig;
+use crate::theme::ThemeChoice;
 
 // Импортируем запросы размеров: настройки отдают их расчёту компоновки.
 use super::limits::{PanelRequest, PanelRequests};
@@ -136,6 +137,9 @@ pub struct WorkspaceSettings {
     // Масштаб интерфейса; без ключа берётся системный.
     #[serde(default)]
     pub scale: UiScale,
+    /// Тема оформления. Файл без этого ключа записан до появления тем: там был тёмный вид.
+    #[serde(default)]
+    pub theme: ThemeChoice,
     // Внешняя ширина левой библиотеки в точках; `None` — пользователь кромку не двигал (авто-режим).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library_width: Option<f32>,
@@ -189,6 +193,7 @@ impl WorkspaceSettings {
             version: WORKSPACE_FORMAT_VERSION,
             // Масштаб по умолчанию системный.
             scale: UiScale::default(),
+            theme: ThemeChoice::default(),
             // Размер библиотеки не задан пользователем.
             library_width: None,
             // Панели по умолчанию показаны.

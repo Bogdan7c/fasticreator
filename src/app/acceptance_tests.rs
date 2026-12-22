@@ -160,7 +160,7 @@ fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
         text_center(&output.shapes, "acceptance-silent.mp4").is_some(),
         "imported source is visible"
     );
-    let card = clip_chip_rects(&output.shapes, egui::Color32::from_rgb(10, 12, 14))
+    let card = clip_chip_rects(&output.shapes, app.config.theme.media_bg)
         .first()
         .expect("source thumbnail is painted")
         .center();

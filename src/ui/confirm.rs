@@ -6,8 +6,7 @@
 
 // Импортируем геометрию окна и модальный слой egui.
 use egui::{
-    Align2, Color32, CornerRadius, FontId, Frame, Id, Margin, Modal, Response, Sense, Stroke, Ui,
-    Vec2, pos2,
+    Align2, CornerRadius, FontId, Frame, Id, Margin, Modal, Response, Sense, Stroke, Ui, Vec2, pos2,
 };
 
 // Импортируем конфиг темы и размеров.
@@ -129,7 +128,7 @@ fn ask<Answer: Copy>(
 ) -> Option<Answer> {
     let mut answer = None;
     let modal = Modal::new(id)
-        .backdrop_color(Color32::from_black_alpha(140))
+        .backdrop_color(config.theme.backdrop)
         .frame(dialog_frame(config))
         .show(ui.ctx(), |ui| {
             // Ширина вопроса задана явно: перенос строк считается по ней.

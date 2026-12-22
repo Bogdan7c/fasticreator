@@ -399,39 +399,40 @@ impl ControlStyle {
             text_rest: theme.text_secondary,
             // Под курсором подпись читается ярче.
             text_hovered: theme.text_primary,
-            text_selected: theme.accent_teal,
+            text_selected: theme.text_primary,
             text_disabled: theme.text_disabled,
         }
     }
 
-    /// Кнопка инструмента таймлайна: активный инструмент подсвечен тёмно-бирюзовым.
+    /// Кнопка инструмента таймлайна: активный инструмент стоит на светлой подложке.
     pub fn tool(theme: &AppTheme) -> Self {
         Self {
             fill_rest: Color32::TRANSPARENT,
-            fill_hovered: theme.card_bg,
-            fill_pressed: theme.tool_active_bg,
-            fill_selected: theme.tool_active_bg,
+            fill_hovered: theme.surface_hover,
+            fill_pressed: theme.surface_pressed,
+            fill_selected: theme.surface_selected,
             // Недоступная кнопка инструмента не показывает ни подсветки, ни активности.
             fill_disabled: Color32::TRANSPARENT,
             text_rest: theme.text_secondary,
-            text_hovered: theme.text_secondary,
-            text_selected: theme.accent_teal,
+            text_hovered: theme.text_primary,
+            text_selected: theme.text_primary,
             text_disabled: theme.text_disabled,
         }
     }
 
-    /// Тумблер: включённый залит акцентом, выключенный серой дорожкой.
+    /// Тумблер: включённый контрастный, выключенный сливается с панелью.
     pub fn switch(theme: &AppTheme) -> Self {
         Self {
             fill_rest: theme.switch_off,
             fill_hovered: theme.switch_off,
             fill_pressed: theme.switch_off,
-            fill_selected: theme.accent,
+            fill_selected: theme.switch_on,
             // Недоступный тумблер выглядит выключенным: включённость читалась бы как обещание.
             fill_disabled: theme.switch_off,
-            text_rest: theme.text_primary,
-            text_hovered: theme.text_primary,
-            text_selected: theme.text_primary,
+            // «Текст» тумблера — его бегунок.
+            text_rest: theme.switch_knob_off,
+            text_hovered: theme.switch_knob_off,
+            text_selected: theme.switch_knob_on,
             text_disabled: theme.text_disabled,
         }
     }
@@ -473,13 +474,13 @@ impl ControlStyle {
     }
 }
 
-/// Обводка выделения для плашек и карточек: у выбранной бирюзовая, у остальных прозрачная.
+/// Обводка выделения для плашек и карточек: у выбранной акцентная, у остальных прозрачная.
 ///
 /// Толщину задаёт вызывающий виджет: рамка клипа и рамка миниатюры лежат по своим краям.
 pub fn selection_stroke(theme: &AppTheme, state: ControlState, width: f32) -> Stroke {
     // Прозрачная обводка вместо ветки с пропуском отрисовки: виджет рисует рамку всегда.
     let color = if state.is_selected() {
-        theme.accent_teal
+        theme.accent
     } else {
         Color32::TRANSPARENT
     };
@@ -675,12 +676,12 @@ mod tests {
         let pressed = plain_state(InteractionPhase::Pressed, Selection::Normal);
         let selected = plain_state(InteractionPhase::Pressed, Selection::Selected);
         // Утверждаем, что нажатый инструмент получает активную заливку, а не подсветку.
-        assert_eq!(style.fill(selected), theme.tool_active_bg);
+        assert_eq!(style.fill(selected), theme.surface_selected);
         // Утверждаем, что нажатие отличается от простого наведения.
         assert_ne!(style.fill(pressed), style.fill(hovered));
-        // Утверждаем, что выбранная подпись получает акцент, а не обычный цвет.
-        assert_eq!(style.text(selected), theme.accent_teal);
-        assert_eq!(style.text(hovered), theme.text_secondary);
+        // Утверждаем, что выбранная подпись читается ярче обычной.
+        assert_eq!(style.text(selected), theme.text_primary);
+        assert_eq!(style.text(hovered), theme.text_primary);
     }
 
     #[test]
@@ -759,9 +760,6 @@ mod tests {
             Color32::TRANSPARENT
         );
         // Утверждаем, что выбранная плашка обводится бирюзовым темы.
-        assert_eq!(
-            selection_stroke(&theme, selected, 2.0).color,
-            theme.accent_teal
-        );
+        assert_eq!(selection_stroke(&theme, selected, 2.0).color, theme.accent);
     }
 }

@@ -115,7 +115,7 @@ pub(super) fn draw(
         painter.vline(
             x(*edge),
             ctx.frame.playhead_span(),
-            Stroke::new(GUIDE_WIDTH, theme.accent_teal),
+            Stroke::new(GUIDE_WIDTH, theme.accent),
         );
     }
     if let FineTrimKind::Slip { .. } = trim.kind()
@@ -132,8 +132,8 @@ pub(super) fn draw(
         painter.rect(
             material,
             0.0,
-            theme.accent_teal.gamma_multiply(MATERIAL_FILL_ALPHA),
-            Stroke::new(MATERIAL_STROKE, theme.accent_teal),
+            theme.accent.gamma_multiply(MATERIAL_FILL_ALPHA),
+            Stroke::new(MATERIAL_STROKE, theme.accent),
             egui::StrokeKind::Inside,
         );
     }

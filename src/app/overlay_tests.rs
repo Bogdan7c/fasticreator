@@ -15,7 +15,7 @@ use crate::editor::{EditorAction, EditorCommand};
 use crate::model::keyframe::KeyframeParameter;
 use crate::model::time::Time;
 use crate::state::canvas::CanvasMode;
-use egui::{Color32, Context, Event, Key, Pos2, Rect, Shape, Vec2};
+use egui::{Context, Event, Key, Pos2, Rect, Shape, Vec2};
 
 // Собираем приложение с одним выбранным активным видеоклипом fixture.
 fn selected_preview_app() -> (EditorApp, crate::model::ids::ClipId) {
@@ -41,10 +41,10 @@ fn scale_handles(output: &egui::FullOutput, app: &EditorApp) -> Vec<Rect> {
 }
 
 // Рекурсивно отделяем canvas handles от белых фигур остальных панелей по размеру и preview bounds.
-fn collect_scale_handles(shape: &Shape, _config: &AppConfig, out: &mut Vec<Rect>) {
+fn collect_scale_handles(shape: &Shape, config: &AppConfig, out: &mut Vec<Rect>) {
     match shape {
         Shape::Rect(rect)
-            if rect.fill == Color32::WHITE
+            if rect.fill == config.theme.overlay_text
                 && (rect.rect.width() - 12.0).abs() < 0.01
                 && (rect.rect.height() - 12.0).abs() < 0.01 =>
         {
@@ -52,7 +52,7 @@ fn collect_scale_handles(shape: &Shape, _config: &AppConfig, out: &mut Vec<Rect>
         }
         Shape::Vec(shapes) => {
             for nested in shapes {
-                collect_scale_handles(nested, _config, out);
+                collect_scale_handles(nested, config, out);
             }
         }
         _ => {}
@@ -63,7 +63,7 @@ fn collect_scale_handles(shape: &Shape, _config: &AppConfig, out: &mut Vec<Rect>
 fn rotation_handle(output: &egui::FullOutput, app: &EditorApp) -> Pos2 {
     let mut handles = Vec::new();
     for clipped in &output.shapes {
-        collect_orange_circles(&clipped.shape, &app.config, &mut handles);
+        collect_handle_circles(&clipped.shape, &app.config, &mut handles);
     }
     handles
         .into_iter()
@@ -71,18 +71,17 @@ fn rotation_handle(output: &egui::FullOutput, app: &EditorApp) -> Pos2 {
         .expect("preview draws the rotation handle for the selected active clip")
 }
 
-// Рекурсивно собираем orange circles радиуса crop/rotation handle.
-fn collect_orange_circles(shape: &Shape, _config: &AppConfig, out: &mut Vec<Pos2>) {
+// Рекурсивно собираем accent circles радиуса crop/rotation handle.
+fn collect_handle_circles(shape: &Shape, config: &AppConfig, out: &mut Vec<Pos2>) {
     match shape {
         Shape::Circle(circle)
-            if circle.fill == Color32::from_rgb(255, 172, 48)
-                && (circle.radius - 6.0).abs() < 0.01 =>
+            if circle.fill == config.theme.accent && (circle.radius - 6.0).abs() < 0.01 =>
         {
             out.push(circle.center);
         }
         Shape::Vec(shapes) => {
             for nested in shapes {
-                collect_orange_circles(nested, _config, out);
+                collect_handle_circles(nested, config, out);
             }
         }
         _ => {}
@@ -308,7 +307,7 @@ fn canvas_crop_apply_is_separate_from_timeline_and_undo_restores_it() {
     let crop_frame = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.15));
     let mut crop_handles = Vec::new();
     for clipped in &crop_frame.shapes {
-        collect_orange_circles(&clipped.shape, &app.config, &mut crop_handles);
+        collect_handle_circles(&clipped.shape, &app.config, &mut crop_handles);
     }
     crop_handles.sort_by(|left, right| {
         left.y

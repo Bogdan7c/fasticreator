@@ -177,7 +177,7 @@ fn show_lane(
     context: &LaneContext<'_>,
 ) {
     let painter = ui.painter();
-    painter.rect_filled(lane, 0.0, Color32::from_black_alpha(16));
+    painter.rect_filled(lane, 0.0, context.config.theme.lane_bg);
     painter.line_segment(
         [
             Pos2::new(context.frame.clips().min.x, lane.center().y),
@@ -367,7 +367,7 @@ fn draw_diamond(painter: &egui::Painter, center: Pos2, color: Color32) {
             Pos2::new(center.x - KEY_HALF_SIZE, center.y),
         ],
         color,
-        Stroke::new(1.0, Color32::WHITE),
+        Stroke::NONE,
     ));
 }
 

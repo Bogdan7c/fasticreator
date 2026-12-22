@@ -1,6 +1,6 @@
 //! Модальная справка реально подключённых горячих клавиш.
 
-use egui::{Color32, Frame, Id, Modal, RichText, Ui};
+use egui::{Frame, Id, Modal, RichText, Ui};
 
 use crate::config::AppConfig;
 use crate::ui::editor_request::{SHORTCUTS, Shortcut, ShortcutGroup};
@@ -11,7 +11,7 @@ const MAX_LIST_HEIGHT: f32 = 440.0;
 /// Рисует доступную таблицу сочетаний и возвращает, нужно ли закрыть modal.
 pub fn show(ui: &mut Ui, config: &AppConfig) -> bool {
     let modal = Modal::new(Id::new("editor_shortcuts"))
-        .backdrop_color(Color32::from_black_alpha(140))
+        .backdrop_color(config.theme.backdrop)
         .frame(Frame::popup(ui.style()))
         .show(ui.ctx(), |dialog| {
             dialog.set_min_width(410.0);

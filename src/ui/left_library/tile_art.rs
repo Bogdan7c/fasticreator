@@ -5,55 +5,40 @@
 use crate::config::AppConfig;
 use crate::library::CreativeEntry;
 use crate::model::effects::{BuiltInEffect, BuiltInTransition};
+use crate::theme::{SampleArt, SceneColors};
 use egui::{
     Align2, Color32, FontId, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2, lerp, pos2, vec2,
 };
 
-/// Цвета сцены: небо, солнце и холм.
-#[derive(Clone, Copy)]
-struct Scene {
-    sky: Color32,
-    sun: Color32,
-    hill: Color32,
-}
-
-const DAY: Scene = Scene {
-    sky: Color32::from_rgb(70, 130, 190),
-    sun: Color32::from_rgb(250, 210, 110),
-    hill: Color32::from_rgb(60, 120, 80),
-};
-/// Вторая сцена нужна переходам: видно, что картинка сменяется.
-const DUSK: Scene = Scene {
-    sky: Color32::from_rgb(90, 55, 110),
-    sun: Color32::from_rgb(240, 120, 90),
-    hill: Color32::from_rgb(45, 40, 75),
-};
-
 pub(super) fn paint(painter: &Painter, rect: Rect, entry: CreativeEntry, config: &AppConfig) {
     let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
+    let art = &config.theme.sample;
     match entry {
         CreativeEntry::Title => text(&painter, rect, rect.center(), "Title", 18.0, config),
         CreativeEntry::Subtitle => {
-            scene(&painter, rect, DAY);
+            scene(&painter, rect, art.day);
             let low = rect.center_bottom() - vec2(0.0, 10.0);
             painter.text(
                 low,
                 Align2::CENTER_CENTER,
                 "Subtitle",
                 FontId::proportional(10.0),
-                Color32::WHITE,
+                art.ink,
             );
         }
         CreativeEntry::Effect(effect) => paint_effect(&painter, rect, effect, config),
         CreativeEntry::LutFile => {
             let third = rect.width() / 3.0;
-            for (index, colors) in [DAY, DUSK, recolored(DAY, warmer)].into_iter().enumerate() {
+            for (index, colors) in [art.day, art.dusk, recolored(art.day, warmer(art))]
+                .into_iter()
+                .enumerate()
+            {
                 let left = rect.left() + third * index as f32;
                 let part = Rect::from_min_size(pos2(left, rect.top()), vec2(third, rect.height()));
                 scene(&painter.with_clip_rect(part), rect, colors);
             }
         }
-        CreativeEntry::Transition(transition) => paint_transition(&painter, rect, transition),
+        CreativeEntry::Transition(transition) => paint_transition(&painter, rect, transition, art),
     }
 }
 
@@ -64,11 +49,11 @@ fn text(painter: &Painter, rect: Rect, at: Pos2, label: &str, size: f32, config:
         Align2::CENTER_CENTER,
         label,
         FontId::proportional(size),
-        Color32::WHITE,
+        config.theme.text_primary,
     );
 }
 
-fn scene(painter: &Painter, rect: Rect, colors: Scene) {
+fn scene(painter: &Painter, rect: Rect, colors: SceneColors) {
     painter.rect_filled(rect, 4.0, colors.sky);
     let sun = rect.lerp_inside(vec2(0.72, 0.32));
     painter.circle_filled(sun, rect.height() * 0.15, colors.sun);
@@ -85,8 +70,8 @@ fn scene(painter: &Painter, rect: Rect, colors: Scene) {
     ));
 }
 
-fn recolored(colors: Scene, change: fn(Color32) -> Color32) -> Scene {
-    Scene {
+fn recolored(colors: SceneColors, change: impl Fn(Color32) -> Color32) -> SceneColors {
+    SceneColors {
         sky: change(colors.sky),
         sun: change(colors.sun),
         hill: change(colors.hill),
@@ -99,8 +84,10 @@ fn gray(color: Color32) -> Color32 {
     Color32::from_gray(level as u8)
 }
 
-fn warmer(color: Color32) -> Color32 {
-    color.lerp_to_gamma(Color32::from_rgb(230, 150, 70), 0.4)
+/// Перекрашивает в сторону тёплого светофильтра.
+fn warmer(art: &SampleArt) -> impl Fn(Color32) -> Color32 {
+    let filter = art.warm_filter;
+    move |color| color.lerp_to_gamma(filter, 0.4)
 }
 
 fn contrasted(color: Color32) -> Color32 {
@@ -109,39 +96,40 @@ fn contrasted(color: Color32) -> Color32 {
 }
 
 fn paint_effect(painter: &Painter, rect: Rect, effect: BuiltInEffect, config: &AppConfig) {
+    let art = &config.theme.sample;
     match effect {
-        BuiltInEffect::GaussianBlur => blurred(painter, rect, DAY),
+        BuiltInEffect::GaussianBlur => blurred(painter, rect, art.day),
         BuiltInEffect::Sharpen => {
-            scene(painter, rect, recolored(DAY, contrasted));
+            scene(painter, rect, recolored(art.day, contrasted));
             let sun = rect.lerp_inside(vec2(0.72, 0.32));
-            painter.circle_stroke(sun, rect.height() * 0.15, Stroke::new(1.0, Color32::WHITE));
+            painter.circle_stroke(sun, rect.height() * 0.15, Stroke::new(1.0, art.ink));
         }
         BuiltInEffect::Denoise => {
-            scene(painter, rect, DAY);
+            scene(painter, rect, art.day);
             // Левая половина — с зерном, правая — очищенная.
             for index in 0..70u32 {
                 let spot = vec2(
                     (index * 37 % 100) as f32 / 200.0,
                     (index * 61 % 100) as f32 / 100.0,
                 );
-                let shade = Color32::from_white_alpha(40 + (index % 3) as u8 * 40);
+                let shade = art.ink.gamma_multiply_u8(40 + (index % 3) as u8 * 40);
                 painter.circle_filled(rect.lerp_inside(spot), 0.8, shade);
             }
-            divider(painter, rect);
+            divider(painter, rect, art);
         }
         BuiltInEffect::ChromaKey => {
-            painter.rect_filled(rect, 4.0, Color32::from_rgb(40, 190, 70));
+            painter.rect_filled(rect, 4.0, art.green_screen);
             let body = rect.lerp_inside(vec2(0.5, 1.05));
-            painter.circle_filled(body, rect.height() * 0.42, DUSK.hill);
+            painter.circle_filled(body, rect.height() * 0.42, art.dusk.hill);
             let head = rect.lerp_inside(vec2(0.5, 0.42));
-            painter.circle_filled(head, rect.height() * 0.2, Color32::from_rgb(235, 190, 160));
+            painter.circle_filled(head, rect.height() * 0.2, art.face);
         }
         BuiltInEffect::Vignette => {
-            scene(painter, rect, DAY);
-            vignette(painter, rect);
+            scene(painter, rect, art.day);
+            vignette(painter, rect, art);
         }
         BuiltInEffect::FlipHorizontal | BuiltInEffect::FlipVertical => {
-            scene(painter, rect, DAY);
+            scene(painter, rect, art.day);
             let axis = if effect == BuiltInEffect::FlipHorizontal {
                 Vec2::X
             } else {
@@ -149,25 +137,21 @@ fn paint_effect(painter: &Painter, rect: Rect, effect: BuiltInEffect, config: &A
             };
             let reach = axis * rect.height() * 0.32;
             for side in [reach, -reach] {
-                painter.arrow(
-                    rect.center() + side * 0.2,
-                    side,
-                    Stroke::new(1.5, Color32::WHITE),
-                );
+                painter.arrow(rect.center() + side * 0.2, side, Stroke::new(1.5, art.ink));
             }
         }
         BuiltInEffect::ColorAdjust => {
-            scene(painter, rect, DAY);
+            scene(painter, rect, art.day);
             let right = Rect::from_min_max(rect.center_top(), rect.max);
             scene(
                 &painter.with_clip_rect(right),
                 rect,
-                recolored(DAY, contrasted),
+                recolored(art.day, contrasted),
             );
-            divider(painter, rect);
+            divider(painter, rect, art);
         }
-        BuiltInEffect::Tint => scene(painter, rect, recolored(DAY, warmer)),
-        BuiltInEffect::Monochrome => scene(painter, rect, recolored(DAY, gray)),
+        BuiltInEffect::Tint => scene(painter, rect, recolored(art.day, warmer(art))),
+        BuiltInEffect::Monochrome => scene(painter, rect, recolored(art.day, gray)),
         BuiltInEffect::Equalizer => curve(painter, rect, config, |x| {
             0.5 - 0.28 * (x * std::f32::consts::TAU).sin()
         }),
@@ -198,12 +182,8 @@ fn smooth(x: f32, from: f32, to: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-fn divider(painter: &Painter, rect: Rect) {
-    painter.vline(
-        rect.center().x,
-        rect.y_range(),
-        Stroke::new(1.0, Color32::WHITE),
-    );
+fn divider(painter: &Painter, rect: Rect, art: &SampleArt) {
+    painter.vline(rect.center().x, rect.y_range(), Stroke::new(1.0, art.ink));
 }
 
 /// Кривая звукового эффекта: `height` отвечает долей высоты сверху вниз.
@@ -220,7 +200,7 @@ fn curve(painter: &Painter, rect: Rect, config: &AppConfig, height: impl Fn(f32)
 }
 
 /// Размытая сцена: солнце и холм расплываются слоями.
-fn blurred(painter: &Painter, rect: Rect, colors: Scene) {
+fn blurred(painter: &Painter, rect: Rect, colors: SceneColors) {
     painter.rect_filled(rect, 4.0, colors.sky);
     for layer in 0..6u8 {
         let spread = lerp(1.9..=0.5, f32::from(layer) / 5.0);
@@ -240,7 +220,7 @@ fn blurred(painter: &Painter, rect: Rect, colors: Scene) {
 }
 
 /// Затемнение от краёв к середине: по треугольнику на каждую сторону.
-fn vignette(painter: &Painter, rect: Rect) {
+fn vignette(painter: &Painter, rect: Rect, art: &SampleArt) {
     let mut mesh = Mesh::default();
     let corners = [
         rect.left_top(),
@@ -249,7 +229,7 @@ fn vignette(painter: &Painter, rect: Rect) {
         rect.left_bottom(),
     ];
     for corner in corners {
-        mesh.colored_vertex(corner, Color32::from_black_alpha(230));
+        mesh.colored_vertex(corner, art.shade.gamma_multiply_u8(230));
     }
     mesh.colored_vertex(rect.center(), Color32::TRANSPARENT);
     for side in 0..4u32 {
@@ -259,7 +239,7 @@ fn vignette(painter: &Painter, rect: Rect) {
 }
 
 /// Переход на середине пути: уходит день, приходят сумерки.
-fn paint_transition(painter: &Painter, rect: Rect, transition: BuiltInTransition) {
+fn paint_transition(painter: &Painter, rect: Rect, transition: BuiltInTransition, art: &SampleArt) {
     let half = |from: f32, to: f32| {
         Rect::from_min_max(
             rect.lerp_inside(vec2(from, 0.0)),
@@ -269,25 +249,25 @@ fn paint_transition(painter: &Painter, rect: Rect, transition: BuiltInTransition
     let shifted = |by: Vec2| rect.translate(by * rect.size());
     let blend = |other: Color32, share: f32| {
         let mix = |a: Color32, b: Color32| a.lerp_to_gamma(b, 0.5).lerp_to_gamma(other, share);
-        Scene {
-            sky: mix(DAY.sky, DUSK.sky),
-            sun: mix(DAY.sun, DUSK.sun),
-            hill: mix(DAY.hill, DUSK.hill),
+        SceneColors {
+            sky: mix(art.day.sky, art.dusk.sky),
+            sun: mix(art.day.sun, art.dusk.sun),
+            hill: mix(art.day.hill, art.dusk.hill),
         }
     };
     match transition {
-        BuiltInTransition::CrossDissolve => scene(painter, rect, blend(Color32::BLACK, 0.0)),
-        BuiltInTransition::FadeThroughBlack => scene(painter, rect, blend(Color32::BLACK, 0.7)),
-        BuiltInTransition::FadeThroughWhite => scene(painter, rect, blend(Color32::WHITE, 0.7)),
+        BuiltInTransition::CrossDissolve => scene(painter, rect, blend(art.shade, 0.0)),
+        BuiltInTransition::FadeThroughBlack => scene(painter, rect, blend(art.shade, 0.7)),
+        BuiltInTransition::FadeThroughWhite => scene(painter, rect, blend(art.ink, 0.7)),
         BuiltInTransition::WipeLeft | BuiltInTransition::WipeRight => {
             let incoming = if transition == BuiltInTransition::WipeLeft {
                 half(0.5, 1.0)
             } else {
                 half(0.0, 0.5)
             };
-            scene(painter, rect, DAY);
-            scene(&painter.with_clip_rect(incoming), rect, DUSK);
-            divider(painter, rect);
+            scene(painter, rect, art.day);
+            scene(&painter.with_clip_rect(incoming), rect, art.dusk);
+            divider(painter, rect, art);
         }
         BuiltInTransition::SlideLeft | BuiltInTransition::SlideRight => {
             let from = if transition == BuiltInTransition::SlideLeft {
@@ -295,26 +275,26 @@ fn paint_transition(painter: &Painter, rect: Rect, transition: BuiltInTransition
             } else {
                 -0.5
             };
-            scene(painter, shifted(vec2(-from, 0.0)), DAY);
-            scene(painter, shifted(vec2(from, 0.0)), DUSK);
+            scene(painter, shifted(vec2(-from, 0.0)), art.day);
+            scene(painter, shifted(vec2(from, 0.0)), art.dusk);
         }
         BuiltInTransition::PushUp => {
-            scene(painter, shifted(vec2(0.0, -0.5)), DAY);
-            scene(painter, shifted(vec2(0.0, 0.5)), DUSK);
+            scene(painter, shifted(vec2(0.0, -0.5)), art.day);
+            scene(painter, shifted(vec2(0.0, 0.5)), art.dusk);
         }
         BuiltInTransition::CircleOpen => {
-            scene(painter, rect, DAY);
-            painter.circle_filled(rect.center(), rect.height() * 0.34, DUSK.sky);
+            scene(painter, rect, art.day);
+            painter.circle_filled(rect.center(), rect.height() * 0.34, art.dusk.sky);
             painter.circle_stroke(
                 rect.center(),
                 rect.height() * 0.34,
-                Stroke::new(1.0, Color32::WHITE),
+                Stroke::new(1.0, art.ink),
             );
         }
         BuiltInTransition::ZoomIn => {
-            scene(painter, rect, DAY);
-            scene(painter, rect.shrink2(rect.size() * 0.22), DUSK);
+            scene(painter, rect, art.day);
+            scene(painter, rect.shrink2(rect.size() * 0.22), art.dusk);
         }
-        BuiltInTransition::Blur => blurred(painter, rect, blend(Color32::BLACK, 0.0)),
+        BuiltInTransition::Blur => blurred(painter, rect, blend(art.shade, 0.0)),
     }
 }

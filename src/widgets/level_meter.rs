@@ -13,9 +13,6 @@ const FLOOR_DB: f32 = -60.0;
 const LOUD_DB: f32 = -6.0;
 /// На этом уровне и выше звук искажается.
 const CLIP_DB: f32 = -0.1;
-/// Цвета опасных уровней общие для всех редакторов: жёлтый и красный.
-const LOUD_COLOR: Color32 = Color32::from_rgb(240, 200, 60);
-const CLIP_COLOR: Color32 = Color32::from_rgb(235, 70, 60);
 
 /// Показывает пиковые уровни каналов: 1.0 — предел цифрового звука.
 pub fn level_meter(ui: &mut Ui, peaks: [f32; 2], config: &AppConfig) {
@@ -52,9 +49,9 @@ fn filled_share(peak: f32) -> f32 {
 
 fn level_color(peak: f32, config: &AppConfig) -> Color32 {
     match decibels(peak) {
-        level if level >= CLIP_DB => CLIP_COLOR,
-        level if level >= LOUD_DB => LOUD_COLOR,
-        _ => config.theme.accent,
+        level if level >= CLIP_DB => config.theme.conflict,
+        level if level >= LOUD_DB => config.theme.level_loud,
+        _ => config.theme.level_normal,
     }
 }
 
@@ -74,8 +71,8 @@ mod tests {
     #[test]
     fn dangerous_levels_change_colour() {
         let config = AppConfig::default();
-        assert_eq!(level_color(0.1, &config), config.theme.accent);
-        assert_eq!(level_color(0.7, &config), LOUD_COLOR);
-        assert_eq!(level_color(1.0, &config), CLIP_COLOR);
+        assert_eq!(level_color(0.1, &config), config.theme.level_normal);
+        assert_eq!(level_color(0.7, &config), config.theme.level_loud);
+        assert_eq!(level_color(1.0, &config), config.theme.conflict);
     }
 }

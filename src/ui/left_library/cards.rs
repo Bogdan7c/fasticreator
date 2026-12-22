@@ -22,6 +22,7 @@ use egui::{
 
 // Импортируем конфиг темы и размеров: цвета и отступы берутся из него.
 use crate::config::AppConfig;
+use crate::theme::UNTINTED;
 // Импортируем peaks формы волны.
 use crate::media::payload::Waveform;
 // Импортируем карточку и её состояние.
@@ -311,7 +312,7 @@ fn paint_card(
     // Живописец миниатюры: фигуры не выходят за её пределы.
     let painter = ui.painter_at(rect);
     // Фон миниатюры: почти чёрный, как в оригинале.
-    painter.rect_filled(rect, CARD_CORNER, Color32::from_rgb(10, 12, 14));
+    painter.rect_filled(rect, CARD_CORNER, config.theme.media_bg);
     // Результат media service рисуется как texture или waveform; силуэт не выдаётся за данные файла.
     draw_media_visual(&painter, rect, row, config);
     // Тонкая внутренняя граница кадра.
@@ -405,7 +406,7 @@ fn paint_state_badge(
         Vec2::new(width, BADGE_HEIGHT),
     );
     // Заливаем плашку полупрозрачным чёрным: подпись читается на любом силуэте.
-    painter.rect_filled(badge, CornerRadius::same(3), Color32::from_black_alpha(190));
+    painter.rect_filled(badge, CornerRadius::same(3), config.theme.overlay_bg);
     // Подпись состояния по центру плашки.
     painter.text(
         // Центр плашки.
@@ -416,8 +417,7 @@ fn paint_state_badge(
         label,
         // Мелкий шрифт.
         FontId::proportional(9.5),
-        // Светлый текст.
-        config.theme.text_primary,
+        config.theme.overlay_text,
     );
 }
 
@@ -659,7 +659,7 @@ fn draw_media_visual(
                     texture.id,
                     fitted_texture_rect(rect, texture.size),
                     Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                    Color32::WHITE,
+                    UNTINTED,
                 );
             }
             // Provider дал terminal failure: карточка называет отсутствие результата словами.

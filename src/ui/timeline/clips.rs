@@ -18,7 +18,7 @@ use egui::{Color32, Painter, PointerButton, Pos2, Rangef, Rect, Response, Sense,
 use egui::CursorIcon;
 
 // Импортируем конфиг: высоты дорожек, цвета и подписи берутся из него.
-use crate::config::AppConfig;
+use crate::config::{AppConfig, AppTheme};
 // Импортируем действия интерфейса: панель возвращает их владельцу документа.
 use crate::editor::EditorAction;
 // Импортируем устойчивый идентификатор клипа.
@@ -178,12 +178,13 @@ pub fn show_clips(
                     clip,
                     document: ctx.document,
                     visuals: ctx.visuals,
+                    theme: &ctx.config.theme,
                 };
                 content.paint(painter, body);
             },
         );
         if track.locked() {
-            draw_lock_hatch(&painter, rect);
+            draw_lock_hatch(&painter, rect, &ctx.config.theme);
         }
         // Полосы захвата видны там, где пользователь может взяться за край.
         draw_edge_handles(&painter, rect, &response, ctx.config);
@@ -374,7 +375,7 @@ pub fn draw_preview(
                 // Сосед мешает: край встал бы на него.
                 Some(_) => ctx.config.theme.conflict,
                 // Место свободно: край можно двигать.
-                None => ctx.config.theme.accent_teal,
+                None => ctx.config.theme.accent,
             };
             // Рисуем направляющую обрезки.
             painter.line_segment(
@@ -415,13 +416,13 @@ pub fn draw_marquee(
     painter.rect_filled(
         rect,
         0.0,
-        config.theme.accent_teal.gamma_multiply(MARQUEE_FILL_ALPHA),
+        config.theme.accent.gamma_multiply(MARQUEE_FILL_ALPHA),
     );
     // Границы рамки заметны и на тёмном фоне, и поверх плашек.
     painter.rect_stroke(
         rect,
         0.0,
-        Stroke::new(MARQUEE_STROKE_WIDTH, config.theme.accent_teal),
+        Stroke::new(MARQUEE_STROKE_WIDTH, config.theme.accent),
         egui::StrokeKind::Inside,
     );
 }
@@ -615,8 +616,8 @@ fn draw_new_track(
     );
     let corner = line.left_bottom() + egui::vec2(4.0, 3.0);
     let backing = Rect::from_min_size(corner, label.size()).expand(2.0);
-    painter.rect_filled(backing, 2.0, Color32::from_black_alpha(200));
-    painter.galley(corner, label, Color32::WHITE);
+    painter.rect_filled(backing, 2.0, ctx.config.theme.overlay_bg);
+    painter.galley(corner, label, ctx.config.theme.overlay_text);
 }
 
 /// Толщина линии на месте новой дорожки.
@@ -635,13 +636,13 @@ fn presence_of(track: &Track) -> TrackPresence {
 }
 
 /// Косая штриховка запертой дорожки: видно, что клип не сдвинется, ещё до попытки.
-fn draw_lock_hatch(painter: &Painter, rect: Rect) {
+fn draw_lock_hatch(painter: &Painter, rect: Rect, theme: &AppTheme) {
     let visible = painter.clip_rect().intersect(rect);
     if !visible.is_positive() {
         return;
     }
     let painter = painter.with_clip_rect(visible);
-    let stroke = Stroke::new(1.0, Color32::from_black_alpha(130));
+    let stroke = Stroke::new(1.0, theme.lock_hatch);
     // Штрихи привязаны к клипу, а не к окну: при прокрутке узор едет вместе с ним.
     let slant = rect.height();
     let first = ((visible.left() - rect.left() - slant) / LOCK_HATCH_STEP_PX).floor();

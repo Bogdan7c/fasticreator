@@ -12,6 +12,7 @@ use egui::{Popup, PopupCloseBehavior, Ui};
 
 // Импортируем конфиг темы и размеров.
 use crate::config::AppConfig;
+use crate::theme::ThemeChoice;
 // Импортируем настройки рабочего пространства: меню показывает их текущие значения.
 use crate::workspace::{PanelId, UiScale, WorkspaceAction, WorkspaceSettings};
 // Импортируем кнопку шапки и признак её вида.
@@ -74,7 +75,14 @@ pub fn show(
                     action = Some(WorkspaceAction::TogglePanel(panel));
                 }
             }
-            // Отделяем панели от масштаба интерфейса.
+            menu_separator(ui, config);
+            menu_header(ui, "Theme", config);
+            for theme in ThemeChoice::ALL {
+                // Меню остаётся открытым: обе темы сравнивают, щёлкая туда и обратно.
+                if menu_marked_row(ui, theme.label(), settings.theme == theme, config).clicked() {
+                    action = Some(WorkspaceAction::SetTheme(theme));
+                }
+            }
             menu_separator(ui, config);
             // Заголовок группы масштаба: он поясняет, что меняют следующие строки.
             menu_header(ui, "UI scale", config);

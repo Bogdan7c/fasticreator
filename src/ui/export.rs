@@ -12,7 +12,7 @@ use crate::model::project::Project;
 use crate::model::settings::ProjectSettings;
 use crate::model::time::TimeRange;
 use draft::{ExportDraft, refusal_text};
-use egui::{Color32, CornerRadius, Frame, Id, Margin, Modal, ProgressBar, RichText, Stroke, Ui};
+use egui::{CornerRadius, Frame, Id, Margin, Modal, ProgressBar, RichText, Stroke, Ui};
 use std::path::{Path, PathBuf};
 
 const DIALOG_WIDTH: f32 = 530.0;
@@ -110,7 +110,7 @@ pub(crate) fn show(
     }
     let mut actions = Vec::new();
     let modal = Modal::new(Id::new("export_dialog"))
-        .backdrop_color(Color32::from_black_alpha(140))
+        .backdrop_color(config.theme.backdrop)
         .frame(dialog_frame(config))
         .show(ui.ctx(), |dialog| {
             dialog.set_width(DIALOG_WIDTH);

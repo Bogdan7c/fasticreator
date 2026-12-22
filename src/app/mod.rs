@@ -3,11 +3,10 @@
 mod playback_bridge;
 mod services;
 
-use egui::{
-    Color32, CornerRadius, Key, Margin, Modifiers, Shadow, Stroke, Theme, ViewportCommand, Visuals,
-};
+use egui::{Key, Modifiers, ViewportCommand};
 
-use crate::config::AppConfig;
+use crate::config::{AppConfig, AppTheme};
+use crate::theme::ThemeMode;
 // Импортируем владельца документа, действия интерфейса и итоги истории правок:
 // интерфейс меняет проект только ими.
 use crate::editor::{
@@ -97,9 +96,6 @@ use editor_actions::EditorActionRequest;
 use export_ui::{ExportUiAction, ExportUiState};
 use services::EngineServices;
 
-// Прозрачность ползунка прокрутки в покое: он виден, но не спорит с содержимым панели.
-const DORMANT_SCROLL_OPACITY: f32 = 0.35;
-
 pub struct EditorApp {
     close: close::CloseState,
     /// Проигрыватель проверок: тест двигает его часы временем кадра.
@@ -150,8 +146,8 @@ pub struct EditorApp {
     clipboard: Option<ClipClipboard>,
     // Настройки рабочего пространства: размеры и видимость панелей, масштаб интерфейса.
     workspace: Workspace,
-    // Применена ли тема к контексту: стиль ставится один раз, а не каждый кадр.
-    theme_ready: bool,
+    /// Какая палитра уже отдана egui.
+    applied_theme: Option<ThemeMode>,
     /// Команды файла, нажатые во время набора: выполняются, когда поле отдало значение.
     actions_after_typing: Vec<EditorActionRequest>,
 }
@@ -287,7 +283,7 @@ impl EditorApp {
             // Настройки рабочего пространства прочитаны из файла.
             workspace,
             // Тема ещё не отдана контексту: это случится в первом кадре.
-            theme_ready: false,
+            applied_theme: None,
             actions_after_typing: Vec::new(),
         }
     }
@@ -392,86 +388,21 @@ impl EditorApp {
         // Возвращаем владельца настроек с правом правки.
         &mut self.workspace
     }
-    // Отдаём контексту тему и шаг раскладки один раз, а не каждый кадр.
-    // Стиль egui живёт в опциях контекста: там же его берут всплывающие меню и подсказки,
-    // поэтому переустановка темы на каждом кадре ничего не добавляла, кроме работы.
-    fn ensure_theme(&mut self, context: &egui::Context) {
-        // Тема уже отдана контексту: повторять нечего.
-        if self.theme_ready {
-            // Выходим, не трогая стиль.
+    /// Держит палитру и стиль egui такими, как выбрано в меню.
+    ///
+    /// Стиль живёт в опциях контекста, поэтому без смены темы он не переустанавливается.
+    fn ensure_theme(&mut self, ui: &mut egui::Ui) {
+        let choice = self.workspace.settings().theme;
+        let mode = choice.mode(ui.ctx().system_theme());
+        if self.applied_theme == Some(mode) {
             return;
         }
-        // Собираем тёмное оформление проекта.
-        let visuals = self.dark_visuals();
-        // Ставим его обеим темам: смена системной темы не должна снимать оформление проекта.
-        context.style_mut_of(Theme::Dark, |style| style.visuals = visuals.clone());
-        // Вторая тема получает то же оформление.
-        context.style_mut_of(Theme::Light, |style| style.visuals = visuals);
-        // Шаг раскладки и отступы тоже живут в стиле контекста.
-        context.all_styles_mut(|style| {
-            // Расстояние между элементами панелей.
-            style.spacing.item_spacing = egui::vec2(6.0, 4.0);
-            // Внутренние отступы кнопок.
-            style.spacing.button_padding = egui::vec2(8.0, 4.0);
-            // Окна без внешних полей: рамка рисуется своей темой.
-            style.spacing.window_margin = Margin::ZERO;
-            // Небольшой отступ всплывающих меню.
-            style.spacing.menu_margin = Margin::same(4);
-            // Ползунок прокрутки виден и без наведения: иначе о прокрутке никто не догадается.
-            // Место под полосу не меняется: это стиль только ползунка.
-            style.spacing.scroll.dormant_handle_opacity = DORMANT_SCROLL_OPACITY;
-        });
-        // Ctrl с плюсом и минусом — масштаб таймлайна. Сам egui увеличивал бы ими весь интерфейс;
-        // масштаб интерфейса выбирают в меню раскладки.
-        //
-        // Ctrl+Q сам egui понимает как «закрыть немедленно», мимо вопроса о несохранённых
-        // правках. Поэтому клавиша выхода живёт в общей таблице сочетаний.
-        context.options_mut(|options| {
-            options.zoom_with_keyboard = false;
-            options.quit_shortcuts.clear();
-        });
-        // Отмечаем, что тема применена.
-        self.theme_ready = true;
-    }
-
-    // Собираем тёмное оформление проекта: цвета приходят из конфига темы.
-    fn dark_visuals(&self) -> Visuals {
-        let mut visuals = Visuals::dark();
-        visuals.panel_fill = self.config.theme.panel_bg;
-        visuals.window_fill = self.config.theme.panel_bg;
-        visuals.extreme_bg_color = self.config.theme.window_bg;
-        visuals.faint_bg_color = self.config.theme.surface_raised;
-        visuals.override_text_color = Some(self.config.theme.text_primary);
-        visuals.hyperlink_color = self.config.theme.accent;
-        visuals.selection.bg_fill = self.config.theme.tool_active_bg;
-        visuals.selection.stroke = Stroke::new(1.0, self.config.theme.accent);
-        visuals.window_shadow = Shadow::NONE;
-        visuals.popup_shadow = Shadow::NONE;
-        visuals.window_stroke = Stroke::NONE;
-        visuals.window_corner_radius = CornerRadius::ZERO;
-        visuals.widgets.noninteractive.bg_fill = self.config.theme.panel_bg;
-        visuals.widgets.noninteractive.weak_bg_fill = self.config.theme.panel_bg;
-        visuals.widgets.noninteractive.bg_stroke = Stroke::NONE;
-        visuals.widgets.noninteractive.fg_stroke =
-            Stroke::new(1.0, self.config.theme.text_secondary);
-        visuals.widgets.noninteractive.corner_radius = CornerRadius::same(4);
-        visuals.widgets.inactive.bg_fill = self.config.theme.surface_raised;
-        visuals.widgets.inactive.weak_bg_fill = self.config.theme.surface_raised;
-        visuals.widgets.inactive.bg_stroke = Stroke::NONE;
-        visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, self.config.theme.text_primary);
-        visuals.widgets.inactive.corner_radius = CornerRadius::same(4);
-        visuals.widgets.hovered.bg_fill = self.config.theme.surface_hover;
-        visuals.widgets.hovered.weak_bg_fill = self.config.theme.surface_hover;
-        visuals.widgets.hovered.bg_stroke = Stroke::NONE;
-        visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, Color32::WHITE);
-        visuals.widgets.hovered.corner_radius = CornerRadius::same(4);
-        visuals.widgets.active.bg_fill = self.config.theme.surface_pressed;
-        visuals.widgets.active.weak_bg_fill = self.config.theme.surface_pressed;
-        visuals.widgets.active.bg_stroke = Stroke::NONE;
-        visuals.widgets.active.corner_radius = CornerRadius::same(4);
-        visuals.slider_trailing_fill = true;
-        // Отдаём готовое оформление вызывающему коду: применяет его ensure_theme.
-        visuals
+        self.config.theme = AppTheme::of(mode);
+        crate::theme::egui_style::install(ui.ctx(), &self.config.theme);
+        // Корневой Ui создан до смены и держит прежний стиль: без замены первый кадр был бы
+        // наполовину в старой теме.
+        ui.set_style(ui.ctx().global_style());
+        self.applied_theme = Some(mode);
     }
 }
 
@@ -496,7 +427,7 @@ impl EditorApp {
             fake.advance_to(ui.input(|input| input.time));
         }
         // Отдаём контексту тему и шаг раскладки: повторять их каждый кадр незачем.
-        self.ensure_theme(ui.ctx());
+        self.ensure_theme(ui);
         // Отдаём egui масштаб интерфейса: он же согласует минимальный размер окна.
         self.workspace.apply_scale(ui.ctx(), &self.config.layout);
         // Прокачиваем медиасервис до панелей: свежий кадр этого кадра смогут нарисовать (шаг 13).
@@ -1681,6 +1612,8 @@ mod acceptance_tests;
 
 #[cfg(test)]
 mod live_controls_tests;
+#[cfg(test)]
+mod theme_tests;
 // Сквозная export приёмка: шапка, modal, immutable snapshot и terminal media event.
 #[cfg(test)]
 mod export_tests;

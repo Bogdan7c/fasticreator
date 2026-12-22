@@ -1,5 +1,6 @@
 //! Bounded ApplicationHandler из pinned app_shell: startup, resize, compose, submit.
 //! egui-winit переводит ввод один раз; app разрешает close лишь после save/drain.
+use super::desktop_theme::DesktopTheme;
 use super::wayland_drop::{DroppedPath, WaylandDrop};
 use super::wheel::WheelGesture;
 use super::{
@@ -59,6 +60,7 @@ struct WindowRuntime {
     repaint_at: Option<Instant>,
     /// Файлы из файлового менеджера на Wayland; на X11 их приносит сам winit.
     file_drop: Option<WaylandDrop>,
+    desktop_theme: DesktopTheme,
     /// Решает, ждать событие окна, повторять кадр или считать отказ фатальным.
     drop_policy: DroppedFramePolicy,
     /// Закрывает прокрутку, о конце которой система не сообщила.
@@ -126,8 +128,11 @@ impl WindowRuntime {
         let wake_context = context.clone();
         let file_drop =
             WaylandDrop::listen(&window, Arc::new(move || wake_context.request_repaint()));
+        let wake_context = context.clone();
+        let desktop_theme = DesktopTheme::listen(Arc::new(move || wake_context.request_repaint()));
         Ok(Self {
             file_drop,
+            desktop_theme,
             window,
             renderer,
             context,
@@ -152,6 +157,14 @@ impl WindowRuntime {
     }
 
     /// Передаёт egui файлы, которые держат над окном или уже бросили.
+    fn follow_desktop_theme(&mut self) {
+        if let Some(theme) = self.desktop_theme.take_change() {
+            // egui помнит это значение между кадрами, редактор читает его как `system_theme`.
+            self.input.egui_input_mut().system_theme = Some(theme);
+            self.window.request_redraw();
+        }
+    }
+
     fn follow_file_drop(&mut self) {
         let Some(listener) = &mut self.file_drop else {
             return;
@@ -455,6 +468,7 @@ impl ApplicationHandler<RepaintAt> for NativeHost {
             return;
         };
         runtime.follow_file_drop();
+        runtime.follow_desktop_theme();
         runtime.close_quiet_wheel();
         if runtime
             .repaint_at

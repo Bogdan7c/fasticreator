@@ -38,6 +38,7 @@ pub use store::{LoadOutcome, WorkspaceError, WorkspaceStore};
 
 // Импортируем геометрию окна: минимальный размер окна зависит от масштаба интерфейса.
 use crate::config::LayoutConfig;
+use crate::theme::ThemeChoice;
 // Импортируем контекст egui: владелец отдаёт ему масштаб и забывает размеры панелей.
 use egui::{Context, Vec2, ViewportCommand};
 // Импортируем состояние панели egui: в нём лежит размер, который пользователь натянул мышью.
@@ -55,6 +56,8 @@ pub enum WorkspaceAction {
     TogglePanel(PanelId),
     // Выбрать масштаб интерфейса.
     SetScale(UiScale),
+    /// Выбрать тёмную или светлую тему либо следовать за рабочим столом.
+    SetTheme(ThemeChoice),
     // Вернуть стартовую компоновку.
     ResetLayout,
     // Включить или выключить паузу при скраббинге.
@@ -193,6 +196,10 @@ impl Workspace {
                 self.reset_layout(ctx, layout);
             }
             // Пауза при скраббинге: настройка не влияет на окно, но её нужно сохранить.
+            WorkspaceAction::SetTheme(theme) => {
+                self.settings.theme = theme;
+                self.mark_pending(ctx);
+            }
             WorkspaceAction::SetPauseOnScrub(pause) => {
                 // Записываем выбор пользователя в настройки.
                 self.settings.set_pause_on_scrub(pause);
@@ -338,8 +345,12 @@ impl Workspace {
 
     // Возвращаем стартовую компоновку: значения из конфига и забытые размеры панелей.
     fn reset_layout(&mut self, ctx: &Context, layout: &LayoutConfig) {
-        // Возвращаем стартовые значения из геометрии окна.
-        self.settings = WorkspaceSettings::from_layout(layout);
+        // Возвращаем стартовые значения из геометрии окна. Тема и автосохранение — не компоновка.
+        self.settings = WorkspaceSettings {
+            theme: self.settings.theme,
+            autosave: self.settings.autosave,
+            ..WorkspaceSettings::from_layout(layout)
+        };
         // Забываем размеры, которые egui помнит для панелей: иначе стартовые не применятся.
         for panel in PanelId::ALL {
             // Убираем запомненный размер конкретной панели.

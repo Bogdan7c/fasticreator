@@ -315,7 +315,7 @@ pub fn show(
         );
     }
     // Плейхед рисуется последним: он лежит поверх линейки, дорожек и полосы прокрутки.
-    tracks::draw_playhead(ui, frame, view, state.player.playhead());
+    tracks::draw_playhead(ui, frame, view, state.player.playhead(), &config.theme);
     // Заголовок колонки линейки показывает время плейхеда: он рисуется поверх линейки.
     draw_playhead_time(
         ui,

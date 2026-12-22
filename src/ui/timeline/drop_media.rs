@@ -17,7 +17,8 @@
 //!   что перенос возможен.
 
 // Импортируем геометрию, живописца и отклик приёмника.
-use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
+use crate::config::AppTheme;
+use egui::{FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
 
 // Импортируем переносимый материал библиотеки.
 use crate::library::DraggedMedia;
@@ -63,6 +64,7 @@ pub(super) struct DropContext<'a> {
     /// Прилипание, магнит и связь: бросок слушается тех же кнопок, что и правки мышью.
     pub modes: EditModes,
     pub playhead: Time,
+    pub theme: &'a AppTheme,
 }
 
 // Что перенос даст на таймлайне: куда клип встанет и чем это кончится.
@@ -460,17 +462,13 @@ fn draw_preview(
     let color = match target {
         // Клип встанет на дорожку: перенос возможен.
         DropTarget::Existing { .. } | DropTarget::Insert { .. } | DropTarget::NewTrack { .. } => {
-            Color32::from_rgb(64, 200, 160)
+            ctx.theme.accent
         }
         // Перенос отклонён: причина будет подписана.
-        DropTarget::Refused(_) => Color32::from_rgb(220, 96, 96),
+        DropTarget::Refused(_) => ctx.theme.conflict,
     };
     // Заливка плашки полупрозрачная: под ней видно, что было на дорожке.
-    painter.rect_filled(
-        rect,
-        3.0,
-        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), PREVIEW_FILL_ALPHA),
-    );
+    painter.rect_filled(rect, 3.0, color.gamma_multiply_u8(PREVIEW_FILL_ALPHA));
     // Рамка плашки: она показывает будущие границы клипа.
     painter.rect_stroke(
         rect,
@@ -482,12 +480,12 @@ fn draw_preview(
     let label = painter.layout_no_wrap(
         preview_label(ctx, at, row_index, source, target),
         FontId::proportional(10.5),
-        Color32::from_rgb(240, 244, 248),
+        ctx.theme.overlay_text,
     );
     let corner = rect.left_top() + egui::Vec2::splat(LABEL_INSET);
     let backing = Rect::from_min_size(corner, label.size()).expand(2.0);
-    painter.rect_filled(backing, 2.0, Color32::from_black_alpha(200));
-    painter.galley(corner, label, Color32::WHITE);
+    painter.rect_filled(backing, 2.0, ctx.theme.overlay_bg);
+    painter.galley(corner, label, ctx.theme.overlay_text);
 }
 
 // Собираем подпись предпросмотра: время и дорожка назначения.

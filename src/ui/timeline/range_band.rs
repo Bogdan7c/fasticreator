@@ -21,7 +21,7 @@ pub(super) fn paint(
     range: TimeRange,
     config: &AppConfig,
 ) {
-    let color = config.theme.accent_teal;
+    let color = config.theme.marker;
     let x = Rangef::new(
         frame.screen_x(view, range.start()),
         frame.screen_x(view, range.end()),

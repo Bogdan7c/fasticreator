@@ -1,5 +1,6 @@
 //! Linux native host: единственный владелец окна и shared GPU.
 //! Документ, SaveFlow и ProjectClock остаются у EditorApp.
+mod desktop_theme;
 mod frame_policy;
 mod gpu;
 mod native;

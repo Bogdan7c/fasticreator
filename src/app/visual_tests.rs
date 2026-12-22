@@ -25,13 +25,22 @@ enum Evidence {
 }
 
 fn harness(fixture: FixtureId, size: Vec2, scale: UiScale) -> Harness<'static, EditorApp> {
+    let percent = (scale.factor() * 100.0) as u32;
+    harness_with(
+        fixture,
+        size,
+        &format!("version = 1\nscale = \"{percent}\"\n"),
+    )
+}
+
+/// Окно с готовыми настройками рабочего места, как после запуска с этим файлом.
+fn harness_with(fixture: FixtureId, size: Vec2, settings: &str) -> Harness<'static, EditorApp> {
     let mut app = EditorApp::for_tests_with_fixture(AppConfig::default(), Fixture::load(fixture));
     // Загружаем начальную workspace конфигурацию, как native CLI. SetScale во время
     // setup создал бы dirty layout и ложную ошибку сохранения в long-running gallery.
     let directory = crate::test_support::TempDir::new("visual-workspace");
     let path = directory.path().join("workspace.toml");
-    let percent = (scale.factor() * 100.0) as u32;
-    std::fs::write(&path, format!("version = 1\nscale = \"{percent}\"\n")).unwrap();
+    std::fs::write(&path, settings).unwrap();
     app.workspace = Workspace::load(WorkspaceStore::at(path), &app.config.layout);
     let mut harness = Harness::builder()
         .with_size(size)
@@ -256,6 +265,37 @@ fn state_gallery(mode: Evidence) {
     evidence(&mut ui, "export-close-question", mode);
 }
 
+/// Светлая тема: те же экраны, где лежит больше всего разных поверхностей.
+fn light_gallery(mode: Evidence) {
+    use crate::library::LibraryTab;
+    const LIGHT: &str = "version = 2\ntheme = \"light\"\n";
+    let size = Vec2::new(1360.0, 780.0);
+    let mut ui = harness_with(FixtureId::EmptyProject, size, LIGHT);
+    evidence(&mut ui, "light-empty", mode);
+
+    let mut ui = harness_with(FixtureId::Demo, size, LIGHT);
+    selected_video(&mut ui);
+    evidence(&mut ui, "light-selected-video", mode);
+    ui.state_mut().state.library.select_tab(LibraryTab::Effects);
+    ui.state_mut().state.timeline.toggle_keyframe_lanes();
+    settle(&mut ui);
+    evidence(&mut ui, "light-effects-keyframes", mode);
+
+    ui.get_by_label("Export").click();
+    settle(&mut ui);
+    ui.state_mut()
+        .export_ui
+        .set_output(std::path::Path::new("/videos/Untitled.mp4"));
+    ui.remove_cursor();
+    settle(&mut ui);
+    evidence(&mut ui, "light-export-dialog", mode);
+}
+
+#[test]
+fn light_theme_raster_regressions() {
+    light_gallery(Evidence::Compare);
+}
+
 #[test]
 fn fixed_size_and_zoom_raster_regressions() {
     size_matrix(Evidence::Compare);
@@ -272,6 +312,7 @@ fn capture_visual_candidates() {
     size_matrix(Evidence::CaptureCandidates);
     state_gallery(Evidence::CaptureCandidates);
     interaction_gallery(Evidence::CaptureCandidates);
+    light_gallery(Evidence::CaptureCandidates);
 }
 
 struct ImportPicker;

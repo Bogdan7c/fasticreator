@@ -5,8 +5,8 @@
 
 // Импортируем геометрию, painter и lifecycle pointer-жеста из egui.
 use egui::{
-    Align2, Color32, CursorIcon, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2,
-    WidgetInfo, WidgetType,
+    Align2, CursorIcon, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo,
+    WidgetType,
 };
 
 // Импортируем тему: overlay не хранит свои цвета или размеры панели.
@@ -415,12 +415,16 @@ fn draw_overlay(
         Stroke::new(1.5, config.theme.accent),
     ));
     let center = viewport.project_to_viewport(geometry.center);
-    painter.circle_stroke(center, CENTER_MARK_RADIUS, Stroke::new(1.5, Color32::WHITE));
+    painter.circle_stroke(
+        center,
+        CENTER_MARK_RADIUS,
+        Stroke::new(1.5, config.theme.overlay_text),
+    );
     match mode {
         CanvasMode::Transform => {
             draw_transform_handles(painter, interaction_rect, &outer, center, config)
         }
-        CanvasMode::Crop => draw_crop_handles(painter, viewport, geometry, style.crop()),
+        CanvasMode::Crop => draw_crop_handles(painter, viewport, geometry, style.crop(), config),
     }
 }
 
@@ -444,13 +448,13 @@ fn draw_transform_handles(
         painter.rect_filled(
             Rect::from_center_size(*corner, Vec2::splat(HANDLE_SIZE)),
             2.0,
-            Color32::WHITE,
+            config.theme.overlay_text,
         );
     }
     let top_middle = outer[0].lerp(outer[1], 0.5);
     let rotate = rotation_handle(top_middle, center, interaction_rect);
     painter.line_segment([top_middle, rotate], Stroke::new(1.0, config.theme.accent));
-    painter.circle_filled(rotate, HANDLE_SIZE * 0.5, Color32::from_rgb(255, 172, 48));
+    painter.circle_filled(rotate, HANDLE_SIZE * 0.5, config.theme.accent);
 }
 
 // Возвращаем rotation handle внутри интерактивной области даже когда fit оставил нулевой letterbox.
@@ -471,14 +475,15 @@ fn draw_crop_handles(
     viewport: ViewportTransform,
     geometry: ObjectGeometry,
     crop: CropInsets,
+    config: &AppConfig,
 ) {
     let corners = project_polygon(viewport, geometry.crop_corners(crop));
     painter.add(Shape::closed_line(
         corners.clone(),
-        Stroke::new(2.0, Color32::from_rgb(255, 172, 48)),
+        Stroke::new(2.0, config.theme.accent),
     ));
     for corner in corners {
-        painter.circle_filled(corner, HANDLE_SIZE * 0.5, Color32::from_rgb(255, 172, 48));
+        painter.circle_filled(corner, HANDLE_SIZE * 0.5, config.theme.accent);
     }
 }
 

@@ -3,6 +3,7 @@
 //! Рисуется только видимая часть клипа. Чего ещё нет в кэше, панель запоминает
 //! как пожелание, а запросы движку отправляет владелец кэша после отрисовки.
 use crate::model::ids::MediaId;
+use crate::theme::{AppTheme, UNTINTED};
 use crate::{
     media::payload::Waveform,
     model::{
@@ -12,15 +13,13 @@ use crate::{
     },
     ui::waveform::{self, SourceSpan},
 };
-use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, load::SizedTexture};
+use egui::{Align2, FontId, Painter, Pos2, Rect, load::SizedTexture};
 
 /// Кадры берутся на сетке с шагом в степень двойки: соседние масштабы таймлайна
 /// пользуются одними и теми же картинками. Мельче этого шага полоска не бывает.
 const FINEST_FRAME_STEP: f64 = 1.0 / 32.0;
-const MISSING_FILL: Color32 = Color32::from_rgb(120, 32, 36);
 /// Уже этой ширины подпись не помещается, хватает цвета.
 const MISSING_LABEL_WIDTH: f32 = 70.0;
-const WAVEFORM_COLOR: Color32 = Color32::from_rgb(120, 196, 220);
 
 /// Картинки и волны, которые видит таймлайн.
 pub trait ClipVisuals {
@@ -32,8 +31,8 @@ pub trait ClipVisuals {
 }
 
 /// Клип без файла красный и подписан: иначе он выглядит как обычный, а в просмотре чернота.
-fn paint_missing(painter: &Painter, rect: Rect) {
-    painter.rect_filled(rect, 2.0, MISSING_FILL);
+fn paint_missing(painter: &Painter, rect: Rect, theme: &AppTheme) {
+    painter.rect_filled(rect, 2.0, theme.clip_missing);
     let visible = rect.intersect(painter.clip_rect());
     if visible.width() > MISSING_LABEL_WIDTH {
         painter.text(
@@ -41,7 +40,7 @@ fn paint_missing(painter: &Painter, rect: Rect) {
             Align2::CENTER_CENTER,
             "Missing file",
             FontId::proportional(11.0),
-            Color32::WHITE,
+            theme.clip_label,
         );
     }
 }
@@ -51,6 +50,7 @@ pub(super) struct ClipBody<'a> {
     pub(super) clip: &'a Clip,
     pub(super) document: &'a Project,
     pub(super) visuals: &'a dyn ClipVisuals,
+    pub(super) theme: &'a AppTheme,
 }
 
 impl ClipBody<'_> {
@@ -66,7 +66,7 @@ impl ClipBody<'_> {
             return;
         }
         if self.visuals.is_missing(*media) {
-            paint_missing(painter, rect);
+            paint_missing(painter, rect, self.theme);
             return;
         }
         let content = source.content_key();
@@ -81,7 +81,14 @@ impl ClipBody<'_> {
             MediaKind::Audio => {
                 if let Some(wave) = self.visuals.waveform(content) {
                     let gain = (self.clip.style().volume / 100.0).max(0.0);
-                    waveform::paint(painter, rect, wave, self.span(), gain, WAVEFORM_COLOR);
+                    waveform::paint(
+                        painter,
+                        rect,
+                        wave,
+                        self.span(),
+                        gain,
+                        self.theme.clip_waveform,
+                    );
                 }
             }
         }
@@ -124,7 +131,7 @@ impl ClipBody<'_> {
                 texture.id,
                 Rect::from_x_y_ranges(left..=right, rect.y_range()),
                 Rect::from_min_max(Pos2::ZERO, Pos2::new((right - left) / width, 1.0)),
-                Color32::WHITE,
+                UNTINTED,
             );
         }
     }
@@ -197,6 +204,7 @@ mod tests {
                 clip: project.clip(clip).unwrap(),
                 document: &project,
                 visuals: &visuals,
+                theme: &AppTheme::default(),
             };
             body.paint(&ui.ctx().debug_painter().with_clip_rect(window), rect);
         });

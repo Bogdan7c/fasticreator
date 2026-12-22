@@ -2,6 +2,7 @@
 
 use super::TimelineAction;
 use super::clips::{CLIP_VERTICAL_INSET_PX, ClipsContext};
+use crate::config::AppTheme;
 use crate::editor::EditorAction;
 use crate::editor::transition_edit::{longest_transition, remove_transition, resize_transition};
 use crate::model::creative::Transition;
@@ -21,7 +22,6 @@ const HEIGHT_SHARE: f32 = 0.55;
 /// Зона у края, за которую тянут длительность; у узкой полоски — не больше трети её ширины,
 /// чтобы середину ещё можно было выделить.
 const EDGE: f32 = 9.0;
-const FILL: Color32 = Color32::from_rgba_premultiplied(60, 60, 66, 225);
 
 /// С чего начался жест за край: длина считается отсюда, и край не прыгает под указатель.
 #[derive(Debug, Clone, Copy)]
@@ -106,6 +106,7 @@ fn show_bar(
         } else {
             ctx.config.theme.text_secondary
         },
+        &ctx.config.theme,
     );
     let near_edge =
         |at: Pos2| (at.x - rect.left()).min(rect.right() - at.x) < EDGE.min(rect.width() / 3.0);
@@ -184,8 +185,8 @@ fn dragged_duration(
 }
 
 /// Полоска с «бабочкой»: общепринятый знак перехода в монтажных программах.
-fn paint_bar(painter: &Painter, rect: Rect, color: Color32) {
-    painter.rect_filled(rect, 3.0, FILL);
+fn paint_bar(painter: &Painter, rect: Rect, color: Color32, theme: &AppTheme) {
+    painter.rect_filled(rect, 3.0, theme.transition_fill);
     let (center, half_height) = (rect.center(), rect.height() * 0.28);
     let half_width = (rect.width() * 0.4).min(half_height * 1.6);
     for side in [-half_width, half_width] {

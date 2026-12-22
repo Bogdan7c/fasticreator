@@ -38,8 +38,6 @@ use egui::{Context, Event, Pos2, Rect, Vec2};
 // Импортируем владельца документа для сборки документов теста.
 use crate::model::project::Project;
 
-// Фалика цвета фона карточки: по ней карточка находится среди фигур кадра.
-const CARD_FILL: egui::Color32 = egui::Color32::from_rgb(10, 12, 14);
 // Сколько кадров даётся разбору файла: задержка мока плюс запас.
 const PROBE_FRAMES: usize = 6;
 // Сколько файлов ставится в очередь в проверке длинного списка.
@@ -148,7 +146,7 @@ pub(super) fn card_rects(context: &Context, app: &mut EditorApp, time: f64) -> V
     // Обходим фигуры кадра.
     for clipped in &shapes {
         // Фон карточки узнаётся по цвету.
-        collect_filled_rects(&clipped.shape, CARD_FILL, &mut rects);
+        collect_filled_rects(&clipped.shape, app.config.theme.media_bg, &mut rects);
     }
     // Отдаём найденные прямоугольники.
     rects

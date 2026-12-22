@@ -13,7 +13,7 @@
 use egui::style::ScrollAnimation;
 use egui::{Align, Id, Layout, Pos2, Rangef, Rect, ScrollArea, Sense, Ui, Vec2};
 
-use crate::config::AppConfig;
+use crate::config::{AppConfig, AppTheme};
 use crate::editor::EditorAction;
 use crate::model::ids::{ClipId, TrackId};
 use crate::model::project::{LinkPolicy, Project, Track, TrackKind, TrackState};
@@ -170,6 +170,7 @@ pub fn show(
                         document: ctx.document,
                         modes: ctx.modes,
                         playhead: state.player.playhead(),
+                        theme: &config.theme,
                     },
                     &mut actions,
                 );
@@ -414,7 +415,13 @@ fn show_header(
 //
 // Плейхед рисуется последним, поверх линейки и дорожек: он не часть документа и не должен
 // прятаться за делениями линейки. Поэтому вызов живёт у панели, а не внутри дорожек.
-pub fn draw_playhead(ui: &Ui, frame: TimelineFrame, view: TimelineView, playhead: Time) {
+pub fn draw_playhead(
+    ui: &Ui,
+    frame: TimelineFrame,
+    view: TimelineView,
+    playhead: Time,
+    theme: &AppTheme,
+) {
     // Горизонтальная координата плейхеда считается общим окном времени.
     let x = frame.screen_x(view, playhead);
     // Плейхед за пределами видимой части не рисуется: он вне области времени.
@@ -427,7 +434,7 @@ pub fn draw_playhead(ui: &Ui, frame: TimelineFrame, view: TimelineView, playhead
     let painter = ui.painter();
     painter.line_segment(
         [Pos2::new(x, span.min), Pos2::new(x, span.max)],
-        egui::Stroke::new(1.5, egui::Color32::WHITE),
+        egui::Stroke::new(1.5, theme.accent),
     );
     // Ручка плейхеда — треугольник у линейки: за неё плейхед тянут по линейке.
     painter.add(egui::Shape::convex_polygon(
@@ -436,7 +443,7 @@ pub fn draw_playhead(ui: &Ui, frame: TimelineFrame, view: TimelineView, playhead
             Pos2::new(x + 6.0, span.min),
             Pos2::new(x, span.min + 10.0),
         ],
-        egui::Color32::WHITE,
+        theme.accent,
         egui::Stroke::NONE,
     ));
 }

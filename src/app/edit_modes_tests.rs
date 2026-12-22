@@ -404,7 +404,7 @@ fn snapping_draws_a_guide_line_at_the_target() {
     let mut lines = Vec::new();
     // Обходим фигуры кадра и собираем вертикальные отрезки этого цвета.
     for clipped in &shapes {
-        collect_vertical_lines(&clipped.shape, app.config.theme.accent_teal, &mut lines);
+        collect_vertical_lines(&clipped.shape, app.config.theme.marker, &mut lines);
     }
     // Направляющая линия стоит на конце ролика: там и есть цель прилипания.
     assert!(
@@ -426,7 +426,7 @@ fn snapping_draws_a_guide_line_at_the_target() {
     // Ищем линии того же цвета на месте цели.
     let mut lines = Vec::new();
     for clipped in &shapes {
-        collect_vertical_lines(&clipped.shape, app.config.theme.accent_teal, &mut lines);
+        collect_vertical_lines(&clipped.shape, app.config.theme.marker, &mut lines);
     }
     assert!(
         !lines.iter().any(|line| (line.0 - target_x).abs() <= 1.0),

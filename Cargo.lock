@@ -1094,11 +1094,13 @@ name = "fasticut"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "ashpd",
  "egui",
  "egui-wgpu",
  "egui-winit",
  "egui_kittest",
  "fasticut-ui",
+ "futures-util",
  "media-engine",
  "percent-encoding",
  "pollster 0.4.0",

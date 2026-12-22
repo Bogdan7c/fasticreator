@@ -5,8 +5,6 @@ use super::{EditorApp, split_media_paths};
 use crate::ui::{confirm, notices};
 use std::path::PathBuf;
 
-/// Затемнение окна под подсказкой: монтаж под ней остаётся виден.
-const DROP_HINT_SHADE: u8 = 150;
 const DROP_HINT_INSET: f32 = 10.0;
 const DROP_HINT_RADIUS: f32 = 8.0;
 
@@ -57,7 +55,7 @@ impl EditorApp {
         let area = ui.ctx().content_rect();
         let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::new("file_drop_hint"));
         let painter = ui.ctx().layer_painter(layer);
-        painter.rect_filled(area, 0.0, egui::Color32::from_black_alpha(DROP_HINT_SHADE));
+        painter.rect_filled(area, 0.0, theme.backdrop);
         painter.rect_stroke(
             area.shrink(DROP_HINT_INSET),
             DROP_HINT_RADIUS,

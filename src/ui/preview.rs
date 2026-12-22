@@ -17,6 +17,7 @@ use egui::{Align, Align2, FontId, Layout, Popup, Pos2, Rect, Sense, Ui, Vec2, lo
 
 // Импортируем конфиг темы окна.
 use crate::config::AppConfig;
+use crate::theme::UNTINTED;
 // Импортируем документное действие: canvas возвращает транзакции через тот же маршрут, что inspector.
 use crate::editor::EditorAction;
 // Импортируем настройки качества и настоящего соотношения сторон проекта.
@@ -121,8 +122,7 @@ pub fn show(
             config.widget_layout.panel_header_height,
         ),
     );
-    ui.painter()
-        .rect_filled(header, 0.0, config.theme.panel_header_bg);
+    ui.painter().rect_filled(header, 0.0, config.theme.panel_bg);
     // Заголовок Player и меню параметров preview.
     ui.horizontal(|row| {
         // Отделяем заголовок от края панели.
@@ -204,22 +204,19 @@ pub fn show(
         ui.allocate_exact_size(Vec2::new(available.x, frame_area), Sense::hover());
     // Центрируем готовый fit/zoom rect математически: здесь нет константы под конкретное разрешение.
     let frame_rect = Rect::from_center_size(frame_area_rect.center(), frame_size);
-    // Тёмный фон остаётся видимым при загрузке и у letterbox.
-    ui.painter().with_clip_rect(frame_area_rect).rect_filled(
-        frame_rect,
-        4.0,
-        config.theme.panel_bg,
-    );
+    let stage = ui.painter().with_clip_rect(frame_area_rect);
+    stage.rect_filled(frame_area_rect, 0.0, config.theme.stage_bg);
+    // Пустой кадр проекта чёрный, как и в готовом файле.
+    stage.rect_filled(frame_rect, 0.0, config.theme.frame_bg);
     // Текстура появляется только через presentation adapter, никакого zero-copy GPU ресурса.
     if let Some(texture) = surface.texture {
         // Полные UV покрывают весь загруженный RGBA-кадр.
         let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
         // Рисуем кадр ровно в рамке fit/zoom.
         ui.painter().with_clip_rect(frame_area_rect).image(
-            texture.id,
-            frame_rect,
-            uv,
-            config.theme.text_primary,
+            texture.id, frame_rect, uv,
+            // Кадр показывается как есть: оттенок темы исказил бы цвет видео.
+            UNTINTED,
         );
     }
     // Добавляем наблюдаемое состояние поверх рамки, не стирая последний готовый кадр.

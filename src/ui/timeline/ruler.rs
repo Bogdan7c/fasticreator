@@ -425,8 +425,8 @@ fn snap_guide_color(guide: SnapGuide, config: &AppConfig) -> egui::Color32 {
     match guide.kind {
         // Плейхед подсвечивается акцентным цветом окна.
         crate::timeline::snap::SnapKind::Playhead => config.theme.accent,
-        // Границы клипов и маркеры подсвечиваются бирюзовым, как и сами маркеры.
-        _ => config.theme.accent_teal,
+        // Границы клипов и маркеры того же цвета, что и сами маркеры.
+        _ => config.theme.marker,
     }
 }
 
@@ -567,7 +567,7 @@ fn draw_markers(
         let color = if state.marker.is_selected(marker.id()) {
             config.theme.accent
         } else {
-            config.theme.accent_teal
+            config.theme.marker
         };
         // Маркер выделяется линией во всю высоту линейки.
         painter.line_segment(
