@@ -82,6 +82,8 @@ impl From<EditorAction> for TimelineAction {
 //
 // Порог задан в экранных точках и не зависит от масштаба времени: он про руку пользователя.
 const AUTOSCROLL_MARGIN_PX: f32 = 24.0;
+/// Сколько рука должна пройти к краю, чтобы автопрокрутка включилась.
+const AUTOSCROLL_TRAVEL_PX: f32 = 8.0;
 // Наибольший шаг автопрокрутки за кадр у самой кромки вида.
 const AUTOSCROLL_MAX_STEP_PX: f32 = 14.0;
 
@@ -142,6 +144,7 @@ pub fn show(
     let TimelineInputs {
         history,
         document_gesture,
+        before_drag,
         options,
         visuals,
     } = inputs;
@@ -184,7 +187,12 @@ pub fn show(
         state.timeline.clear_keyframe_selection();
     }
     // Рабочий диапазон проекта нужен линейке, прокрутке, вписыванию и плейхеду.
-    let project = TimeSpan::of_project(document.content_duration());
+    // Перетаскивание укорачивает проект, и вид, прижатый к его концу, уезжал бы под рукой.
+    let project = TimeSpan::of_project(
+        document
+            .content_duration()
+            .max(before_drag.content_duration()),
+    );
     // Область дорожек занимает тело под линейкой.
     let tracks_area = Rect::from_min_max(
         egui::Pos2::new(
@@ -231,6 +239,7 @@ pub fn show(
     }
     // Пересобираем окно времени: ввод и follow-playhead могли изменить видимое начало.
     let view = state.timeline.view(project, clips_width);
+    state.timeline.remember_view_start(view);
     // Видимый диапазон нужен линейке и полосе прокрутки: он считается от готового окна.
     let visible = view.visible_range(clips_width);
     // Lanes занимают собственную полосу между toolbar и ruler: их ключи используют тот же
@@ -250,7 +259,10 @@ pub fn show(
         (frame, view),
         state,
         config,
-        document,
+        tracks::Documents {
+            shown: document,
+            before_drag,
+        },
         modes,
         visuals,
     ));
@@ -359,6 +371,8 @@ pub struct TimelineInputs<'a> {
     pub history: HistoryButtons,
     /// Открыт ли жест владельца документа: панель сверяет с ним свой жест.
     pub document_gesture: DocumentGesture,
+    /// Документ без предпросмотра перетаскивания; вне жеста — тот же самый.
+    pub before_drag: &'a Project,
     /// Настройки рабочего пространства, которые панель показывает и меняет.
     pub options: TimelineOptions,
     /// Кадры и волны клипов.
@@ -389,26 +403,14 @@ fn follow_pointer_edges(
         return;
     }
     // Положение курсора: без него непонятно, у какого края он стоит.
-    let Some(pointer) = ui.ctx().pointer_latest_pos() else {
-        // Курсор неизвестен.
+    let hand = ui.input(|input| input.pointer.press_origin().zip(input.pointer.latest_pos()));
+    let Some((pressed, pointer)) = hand else {
+        // Курсор неизвестен или кнопка уже отпущена.
         return;
     };
     // Область времени задаёт границы автопрокрутки.
     let clips = frame.clips();
-    // Считаем, сколько точек осталось до левого и правого края.
-    let from_left = pointer.x - clips.min.x;
-    let from_right = clips.max.x - pointer.x;
-    // Разбираем три случая: у левого края, у правого и в середине.
-    let step = if from_left < AUTOSCROLL_MARGIN_PX {
-        // Влево: чем ближе к краю, тем быстрее.
-        -autoscroll_speed(from_left)
-    } else if from_right < AUTOSCROLL_MARGIN_PX {
-        // Вправо: скорость считается по расстоянию до правого края.
-        autoscroll_speed(from_right)
-    } else {
-        // Курсор в середине: вид стоит.
-        0.0
-    };
+    let step = autoscroll_step(pressed.x, pointer.x, clips.x_range());
     // Нулевой шаг означает, что курсор не у края.
     if step == 0.0 {
         // Прокручивать нечего.
@@ -418,6 +420,24 @@ fn follow_pointer_edges(
     state.timeline.scroll_by_pixels(step, project, clips_width);
     // Просим следующий кадр: без него автопрокрутка остановилась бы до следующего ввода.
     ui.ctx().request_repaint();
+}
+
+/// Шаг автопрокрутки: к началу — отрицательный, к концу — положительный, в середине ноль.
+///
+/// Клип могли взять у самого края. Пока рука не потянулась к этому краю, вид стоит: иначе
+/// клип уезжал бы, хотя его просто держат.
+fn autoscroll_step(pressed: f32, pointer: f32, shown: egui::Rangef) -> f32 {
+    let toward = |travel: f32, room: f32, distance: f32| {
+        let enough = AUTOSCROLL_TRAVEL_PX.min(room.max(0.0) / 2.0);
+        if distance < AUTOSCROLL_MARGIN_PX && travel > enough {
+            autoscroll_speed(distance)
+        } else {
+            0.0
+        }
+    };
+    let to_end = toward(pointer - pressed, shown.max - pressed, shown.max - pointer);
+    let to_start = toward(pressed - pointer, pressed - shown.min, pointer - shown.min);
+    to_end - to_start
 }
 
 // Считаем шаг автопрокрутки по расстоянию до края вида.

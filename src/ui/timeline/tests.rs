@@ -197,6 +197,7 @@ fn paint_in(
                     options: TimelineOptions {
                         pause_on_scrub: true,
                     },
+                    before_drag: project,
                     visuals: &NoVisuals,
                 },
             );

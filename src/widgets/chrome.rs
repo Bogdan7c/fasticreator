@@ -14,7 +14,7 @@ use egui::{
 use crate::config::AppConfig;
 use crate::widgets::control::{
     Availability, ControlState, ControlStyle, Selection, accessible_label, allocate_control,
-    focus_stroke,
+    allocate_control_with_id, focus_stroke,
 };
 use crate::widgets::icons::{IconKind, draw_icon};
 
@@ -331,32 +331,47 @@ pub fn track_slider(
     label: &str,
     config: &AppConfig,
 ) -> Response {
+    let name = SliderName {
+        id: ui.make_persistent_id(label),
+        label,
+    };
     track_slider_with(
         ui,
+        name,
         value,
         range,
         width,
-        label,
         Availability::enabled(),
         config,
     )
+}
+
+/// Кто этот ползунок: постоянный номер для мыши и доступное имя.
+#[derive(Clone, Copy)]
+pub struct SliderName<'a> {
+    pub id: egui::Id,
+    pub label: &'a str,
 }
 
 /// Дорожка ползунка с доступностью свойства.
 ///
 /// Путь ввода проходит через `allocate_control`, поэтому заблокированная дорожка не получает
 /// изменение даже на уровне UI. Модель всё равно повторно проверяет замок как последний барьер.
+///
+/// Номер в `name` даёт вызывающий код. Номер из разметки сдвинулся бы, когда правка самого ползунка
+/// убирает строку над ним, и мышь потеряла бы его посреди движения.
 pub fn track_slider_with(
     ui: &mut Ui,
+    name: SliderName<'_>,
     value: &mut f32,
     range: core::ops::RangeInclusive<f32>,
     width: f32,
-    label: &str,
     availability: Availability,
     config: &AppConfig,
 ) -> Response {
     let size = Vec2::new(width, 18.0);
-    let response = allocate_control(ui, size, Sense::click_and_drag(), availability);
+    let response =
+        allocate_control_with_id(ui, name.id, size, Sense::click_and_drag(), availability);
     let rect = response.rect;
     let painter = ui.painter_at(rect);
     // Дорожка короче места на радиус бегунка с каждой стороны: в крайних положениях он виден целиком.
@@ -365,11 +380,13 @@ pub fn track_slider_with(
     painter.rect_filled(track, 2.0, config.theme.slider_track);
     let minimum = *range.start();
     let maximum = *range.end();
+    let knob_x =
+        track.left() + track.width() * ((*value - minimum) / (maximum - minimum)).clamp(0.0, 1.0);
     if availability.is_enabled()
-        && (response.dragged() || response.clicked())
+        && let Some(grip) = slider_grip(ui, &response, knob_x)
         && let Some(pos) = response.interact_pointer_pos()
     {
-        let next = ((pos.x - track.left()) / track.width()).clamp(0.0, 1.0);
+        let next = ((pos.x - grip - track.left()) / track.width()).clamp(0.0, 1.0);
         *value = minimum + next * (maximum - minimum);
     }
     let t = ((*value - minimum) / (maximum - minimum)).clamp(0.0, 1.0);
@@ -384,12 +401,38 @@ pub fn track_slider_with(
     let state = ControlState::of(&response, Selection::Normal, availability);
     draw_focus_ring(ui, rect, 4.0, state, config);
     // Доступное имя и число: ползунок сообщает и название свойства, и текущее значение.
-    response
-        .widget_info(|| WidgetInfo::slider(availability.is_enabled(), f64::from(*value), label));
+    response.widget_info(|| {
+        WidgetInfo::slider(availability.is_enabled(), f64::from(*value), name.label)
+    });
     match availability.reason() {
         Some(reason) => response.on_disabled_hover_text(reason),
         None => response,
     }
+}
+
+/// На сколько точек мышь держит бегунок в стороне от его центра; `None` — двигать нечего.
+///
+/// Взятый бегунок остаётся под рукой, а не прыгает центром к указателю. Нажатие мимо него
+/// переносит бегунок в эту точку.
+fn slider_grip(ui: &Ui, response: &Response, knob_x: f32) -> Option<f32> {
+    let from_knob = |x: f32| {
+        let distance = x - knob_x;
+        (distance.abs() <= SLIDER_KNOB_RADIUS).then_some(distance)
+    };
+    if response.clicked() {
+        let clicked = response.interact_pointer_pos()?;
+        // Щелчок по самому бегунку значения не меняет.
+        return from_knob(clicked.x).is_none().then_some(0.0);
+    }
+    if response.drag_started() {
+        let pressed = ui.input(|input| input.pointer.press_origin())?;
+        let grip = from_knob(pressed.x).unwrap_or(0.0);
+        ui.data_mut(|memory| memory.insert_temp(response.id, grip));
+    }
+    response
+        .dragged()
+        .then(|| ui.data(|memory| memory.get_temp(response.id)))
+        .flatten()
 }
 
 /// Сторона крестика, очищающего поиск.

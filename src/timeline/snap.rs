@@ -150,6 +150,15 @@ pub fn targets_without_markers(
     targets
 }
 
+/// Ближе ли правке вернуться на своё место, чем дойти до цели.
+///
+/// Рука дрогнула на пару точек или вернула клип обратно: его не должно утянуть к цели,
+/// которая просто оказалась в пределах порога.
+pub fn home_is_closer(requested_shift: Time, snapped_shift: Time) -> bool {
+    let pull = snapped_shift.ticks().abs_diff(requested_shift.ticks());
+    requested_shift.ticks().unsigned_abs() <= pull
+}
+
 // Прилипаем время к ближайшей цели в пределах порога.
 //
 // Порог приходит в экранных точках и переводится через масштаб окна времени: на любом масштабе

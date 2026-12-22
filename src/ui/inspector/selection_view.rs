@@ -314,11 +314,16 @@ impl<'project> InspectorSelection<'project> {
     }
 
     /// Собрать команду постоянной скорости для всех выбранных клипов.
+    ///
+    /// Команда описывает всё выделение, даже если часть клипов уже такая: при протяжке она
+    /// применяется к документу на начало жеста, где скорости ещё прежние.
     pub(crate) fn set_speed(&self, speed: Speed) -> Option<EditorCommand> {
+        if self.items.iter().all(|item| item.clip.speed() == speed) {
+            return None;
+        }
         let parts = self
             .items
             .iter()
-            .filter(|item| item.clip.speed() != speed)
             .map(|item| EditorCommand::SetClipSpeed {
                 clip: item.id,
                 speed,

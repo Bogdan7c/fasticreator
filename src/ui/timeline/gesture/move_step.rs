@@ -27,7 +27,7 @@ use crate::ui::timeline::rows::RowUnderPointer;
 // Импортируем вид цели прилипания для направляющей линии.
 use crate::state::timeline::SnapGuide;
 // Импортируем прилипание сдвига клипа.
-use crate::timeline::snap::{snap_shift, targets};
+use crate::timeline::snap::{home_is_closer, snap_shift, targets};
 // Импортируем видимое окно времени: через него порог прилипания переводится во время.
 use crate::timeline::view::TimelineView;
 // Импортируем действия интерфейса: панель отправляет их владельцу документа.
@@ -55,24 +55,6 @@ impl MovePlan {
             EditPlan::Blocked { by } => Self::Conflict { by },
             EditPlan::Refused(error) => Self::Refused(error),
         }
-    }
-
-    /// Добавляет к плану возврат соседей, которых раздвинул прошлый кадр жеста.
-    ///
-    /// Магнит в этом не нуждается: он сам расставляет всю главную дорожку.
-    fn with_neighbours_home(mut self, project: &Project, edit: MagneticMove<'_>) -> Self {
-        let steps = match &mut self {
-            Self::Steps(steps) => steps,
-            Self::NewTrack(pending) => &mut pending.lift.companions,
-            Self::Conflict { .. } | Self::Refused(_) => return self,
-        };
-        let planned: Vec<ClipId> = steps.iter().map(EditStep::clip).collect();
-        let home = project.steps_back_home(edit.snapshot, edit.moving);
-        steps.extend(
-            home.into_iter()
-                .filter(|step| !planned.contains(&step.clip())),
-        );
-        self
     }
 
     /// Клип уходит на новую дорожку, а документ говорит, где он встанет и кто поедет следом.
@@ -207,7 +189,7 @@ fn decide(
     };
     let plan = if let Some(place) = place_outside_rows(project, drag, row) {
         // Клип увели за край списка: дорожку заведёт отпускание кнопки.
-        MovePlan::lift(project, edit, place, modes).with_neighbours_home(project, edit)
+        MovePlan::lift(project, edit, place, modes)
     } else {
         let magnetic = if modes.magnet {
             project.plan_magnetic_move(edit)
@@ -217,9 +199,7 @@ fn decide(
         match magnetic {
             RipplePlan::Applied(plan) => MovePlan::of_magnet(plan),
             // Главной дорожки правка не касается: работает обычный план группы.
-            RipplePlan::NotApplicable => {
-                MovePlan::shift(project, edit, modes).with_neighbours_home(project, edit)
-            }
+            RipplePlan::NotApplicable => MovePlan::shift(project, edit, modes),
         }
     };
     // Клип, вставший на склейку, к цели прилипания уже не относится: линия бы врала.
@@ -343,7 +323,8 @@ fn snap_move(
         &targets,
         modes.snap_threshold_px,
     );
-    let reachable = drag.keep_after_start(snapped.shift) == snapped.shift;
+    let reachable = drag.keep_after_start(snapped.shift) == snapped.shift
+        && !home_is_closer(requested_shift, snapped.shift);
     // Направляющая линия показывает, к чему именно притянулась правка.
     let guide = snapped
         .target

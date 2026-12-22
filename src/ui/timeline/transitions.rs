@@ -23,9 +23,12 @@ const HEIGHT_SHARE: f32 = 0.55;
 const EDGE: f32 = 9.0;
 const FILL: Color32 = Color32::from_rgba_premultiplied(60, 60, 66, 225);
 
-/// Отметка в памяти egui: этот жест начат с края полоски.
-#[derive(Debug, Clone, Copy, Default)]
-struct EdgeGrab;
+/// С чего начался жест за край: длина считается отсюда, и край не прыгает под указатель.
+#[derive(Debug, Clone, Copy)]
+struct EdgeGrab {
+    length: Time,
+    pressed_at: Time,
+}
 
 /// Рисует переходы дорожки и принимает их правку. Вызывается после клипов: полоска лежит сверху.
 pub(super) fn show(
@@ -109,33 +112,34 @@ fn show_bar(
     // Длину меняет только край: нажатие в середину полоски не должно её схлопывать.
     // Полоска меняется под указателем, поэтому захват решается один раз, в начале жеста.
     if response.drag_started()
-        && ui
-            .input(|input| input.pointer.press_origin())
-            .is_some_and(near_edge)
+        && let Some(origin) = ui.input(|input| input.pointer.press_origin())
+        && near_edge(origin)
     {
-        ui.data_mut(|memory| memory.insert_temp(response.id, EdgeGrab));
+        let grab = EdgeGrab {
+            length: transition.duration(),
+            pressed_at: ctx.frame.time_at_screen_x(ctx.view, origin.x),
+        };
+        ui.data_mut(|memory| memory.insert_temp(response.id, grab));
         actions.push(EditorAction::BeginGesture.into());
     }
-    let grabbed = ui
-        .data(|memory| memory.get_temp::<EdgeGrab>(response.id))
-        .is_some();
-    if grabbed || response.hover_pos().is_some_and(near_edge) {
+    let grab = ui.data(|memory| memory.get_temp::<EdgeGrab>(response.id));
+    if grab.is_some() || response.hover_pos().is_some_and(near_edge) {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
     }
     if response.clicked() || response.clicked_by(PointerButton::Secondary) {
         state.select_transition(transition.id());
     }
-    if grabbed
+    if let Some(grab) = grab
         && response.dragged()
         && let Some(pointer) = response.interact_pointer_pos()
     {
         let at = ctx.frame.time_at_screen_x(ctx.view, pointer.x);
-        let duration = dragged_duration(ctx.document, transition, cut, at);
+        let duration = dragged_duration(ctx.document, transition, cut, grab, at);
         let command = resize_transition(ctx.document, transition.id(), duration, links);
-        actions.push(EditorAction::Command(command).into());
+        actions.push(EditorAction::Preview(command).into());
     }
-    if grabbed && response.drag_stopped() {
-        ui.data_mut(|memory| memory.remove_temp::<EdgeGrab>(response.id));
+    if grab.is_some() && response.drag_stopped() {
+        ui.data_mut(|memory| memory.remove::<EdgeGrab>(response.id));
         actions.push(EditorAction::CommitGesture.into());
     }
     let label = transition.kind().label();
@@ -157,13 +161,26 @@ fn show_bar(
     ));
 }
 
-/// Переход растёт в обе стороны от склейки: указатель показывает его половину. Длительность
-/// кратна кадру, не короче двух кадров и не длиннее любого из двух клипов.
-fn dragged_duration(document: &Project, transition: &Transition, cut: Time, at: Time) -> Time {
+/// Переход растёт в обе стороны от склейки: край проходит половину его длины. Длительность
+/// кратна двум кадрам, не короче двух кадров и не длиннее любого из двух клипов.
+fn dragged_duration(
+    document: &Project,
+    transition: &Transition,
+    cut: Time,
+    grab: EdgeGrab,
+    at: Time,
+) -> Time {
     let frame = document.settings().frame_rate().frame_duration().ticks();
     let longest = longest_transition(document, transition).ticks();
-    let frames = (at.ticks() - cut.ticks()).abs() / frame;
-    Time::from_ticks((frames.max(1) * 2 * frame).min(longest))
+    let from_cut = |time: Time| (time.ticks() - cut.ticks()).abs();
+    let outward = from_cut(at) - from_cut(grab.pressed_at);
+    let in_frames = |ticks: i64| (ticks as f64 / frame as f64).round() as i64;
+    if in_frames(outward) == 0 {
+        // Край на своём месте: длина прежняя, даже если она не кратна двум кадрам.
+        return grab.length;
+    }
+    let half = in_frames(grab.length.ticks() / 2 + outward).max(1);
+    Time::from_ticks((half * 2 * frame).min(longest))
 }
 
 /// Полоска с «бабочкой»: общепринятый знак перехода в монтажных программах.

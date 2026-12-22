@@ -2,7 +2,7 @@
 
 use super::selection_view::PropertyValue;
 use crate::config::AppConfig;
-use crate::widgets::chrome::{IconButtonSpec, icon_button_with, track_slider_with};
+use crate::widgets::chrome::{IconButtonSpec, SliderName, icon_button_with, track_slider_with};
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberValue};
@@ -139,12 +139,16 @@ pub(super) fn number_row(
         let mut current = match value {
             PropertyValue::Single(mut value) => {
                 let before = value;
+                let name = SliderName {
+                    id: line.make_persistent_id((row.id_salt, "slider")),
+                    label: row.label,
+                };
                 let response = track_slider_with(
                     line,
+                    name,
                     &mut value,
                     row.range,
                     slider_width,
-                    row.label,
                     availability,
                     config,
                 );

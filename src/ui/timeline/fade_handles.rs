@@ -110,7 +110,7 @@ fn show_handle(
                 clip: clip.id(),
                 fades,
             };
-            actions.push(EditorAction::Command(command).into());
+            actions.push(EditorAction::Preview(command).into());
         }
     }
     if grab.is_some() && response.drag_stopped() {
@@ -155,9 +155,15 @@ fn dragged_fades(
         Side::In => (grab.fades.fade_in(), grab.fades.fade_out(), shift),
         Side::Out => (grab.fades.fade_out(), grab.fades.fade_in(), -shift),
     };
-    let frames = ((before.ticks() + inward) as f64 / frame as f64).round() as i64;
+    let in_frames = |ticks: i64| (ticks as f64 / frame as f64).round() as i64;
     let longest = clip.duration().ticks() - other.ticks();
-    let length = Time::from_ticks((frames * frame).clamp(0, longest.max(0)));
+    let length = if in_frames(inward) == 0 {
+        // Ручка на своём месте: длина прежняя, даже если она не кратна кадру.
+        before
+    } else {
+        let frames = in_frames(before.ticks() + inward);
+        Time::from_ticks((frames * frame).clamp(0, longest.max(0)))
+    };
     match side {
         Side::In => ClipFades::new(length, other),
         Side::Out => ClipFades::new(other, length),

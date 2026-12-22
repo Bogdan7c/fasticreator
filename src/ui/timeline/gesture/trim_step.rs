@@ -27,7 +27,7 @@ use crate::state::drag::TimelineDrag;
 // Импортируем вид цели прилипания для направляющей линии.
 use crate::state::timeline::SnapGuide;
 // Импортируем прилипание времени и сбор целей.
-use crate::timeline::snap::{snap_time, targets};
+use crate::timeline::snap::{home_is_closer, snap_time, targets};
 // Импортируем видимое окно времени: через него порог прилипания переводится во время.
 use crate::timeline::view::TimelineView;
 // Импортируем действия интерфейса: панель отправляет их владельцу документа.
@@ -261,8 +261,8 @@ fn snap_edge(
     if !modes.snapping {
         return (drag.trim_target(on_grid), None, on_grid);
     }
-    // Свои границы не притягивают: клип, который обрезают, не цель для себя.
-    let moving = [drag.primary()];
+    // Свои границы не притягивают, а связанный звук обрезается вместе с клипом.
+    let moving = project.with_partners(&[drag.primary()], LinkPolicy::of(modes.linked));
     // Собираем цели прилипания из документа.
     let targets = targets(project, playhead, &moving);
     // Прилипаем край клипа: притягивается именно тот край, за который потянули.
@@ -272,7 +272,8 @@ fn snap_edge(
     // Сдвиг жеста меняется на ту же поправку.
     let shift = Time::from_ticks(raw_shift.ticks().saturating_add(correction.ticks()));
     // Направляющая линия показывает, к чему притянулся край.
-    let guide = snapped.target.map(|target| SnapGuide {
+    let target = snapped.target.filter(|_| !home_is_closer(raw_shift, shift));
+    let guide = target.map(|target| SnapGuide {
         // Время цели.
         at: target.at,
         // Вид цели: по нему выбирается цвет линии.
@@ -320,7 +321,7 @@ fn apply(
             // Отмечаем сдвиг отправленным.
             drag.mark_sent();
             // Отправляем обрезку: одна команда на кадр движения.
-            DragStep::Commands(vec![EditorAction::Command(EditorCommand::TrimClip {
+            DragStep::Commands(vec![EditorAction::Preview(EditorCommand::TrimClip {
                 // Клип, у которого двигают край.
                 clip: drag.primary(),
                 // Край тот, за который потянули.

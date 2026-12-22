@@ -5,6 +5,10 @@
 //! Пока жест открыт, изменения документа не создают записей истории: пользователь видит
 //! предпросмотр, а единственная запись появляется на подтверждении.
 //!
+//! Перетаскивание на таймлайне показывает себя предпросмотром: каждый кадр — это документ
+//! на момент нажатия плюс одна правка. Итог зависит только от того, где мышь сейчас. Если бы
+//! кадр правил то, что оставил прошлый, на пути мыши терялись бы ключи, переходы и места соседей.
+//!
 //! Правило для посторонних команд одно и простое: пока жест открыт, любая пришедшая команда
 //! считается частью этого жеста. Так в истории не остаётся половинок, а отмена жеста
 //! возвращает документ к состоянию на курсоре истории — то есть к состоянию до его начала —
@@ -14,7 +18,7 @@
 //! поэтому Escape возвращает и его тоже. Если объект исчез, следующие обновления жеста
 //! получают обычную причину отказа («клипа больше нет»), и интерфейс показывает её.
 
-use crate::model::creative::Transition;
+use crate::model::project::Project;
 // Импортируем описание изменения и ревизию документа.
 use super::outcome::{DocumentChange, DocumentRevision};
 
@@ -23,8 +27,10 @@ use super::outcome::{DocumentChange, DocumentRevision};
 pub struct OpenGesture {
     // Изменения жеста: из них собирается описание единственной записи истории.
     changes: Vec<DocumentChange>,
-    /// Переходы на начало жеста: клип, вернувшийся на место, возвращает и свой переход.
-    transitions: Vec<Transition>,
+    /// Документ, к которому применяется предпросмотр. Пока предпросмотра не было, его нет.
+    base: Option<Project>,
+    /// Что показывает последний кадр предпросмотра.
+    shown: DocumentChange,
     // Ревизия на момент начала: по ней видно, изменил ли жест документ вообще.
     revision_at_begin: DocumentRevision,
 }
@@ -32,19 +38,34 @@ pub struct OpenGesture {
 // Реализация открытого жеста: накопление изменений и итог.
 impl OpenGesture {
     // Открываем жест на текущей ревизии документа.
-    pub fn begin(transitions: Vec<Transition>, revision_at_begin: DocumentRevision) -> Self {
+    pub fn begin(revision_at_begin: DocumentRevision) -> Self {
         // Жест начинается без единого изменения: его может и не случиться.
         Self {
             // Список изменений пуст.
             changes: Vec::new(),
-            transitions,
+            base: None,
+            shown: DocumentChange::Unchanged,
             // Запоминаем ревизию, чтобы отличить движение от простого нажатия.
             revision_at_begin,
         }
     }
 
-    pub fn transitions_at_begin(&self) -> &[Transition] {
-        &self.transitions
+    pub fn base(&self) -> Option<&Project> {
+        self.base.as_ref()
+    }
+
+    pub fn base_mut(&mut self) -> Option<&mut Project> {
+        self.base.as_mut()
+    }
+
+    /// Первый кадр предпросмотра запоминает документ, следующие считаются от него же.
+    pub fn base_or_remember(&mut self, document: &Project) -> &Project {
+        self.base.get_or_insert_with(|| document.clone())
+    }
+
+    /// Новый кадр предпросмотра заменяет прошлый, а не добавляется к нему.
+    pub fn show(&mut self, change: DocumentChange) {
+        self.shown = change;
     }
 
     // Запоминаем изменение, которое жест внёс в документ.
@@ -66,7 +87,9 @@ impl OpenGesture {
     // Описание всего жеста для единственной записи истории.
     pub fn take_description(self) -> DocumentChange {
         // Схлопываем накопленные изменения: пустой жест остаётся no-op.
-        DocumentChange::group(self.changes)
+        let mut changes = self.changes;
+        changes.push(self.shown);
+        DocumentChange::group(changes)
     }
 }
 

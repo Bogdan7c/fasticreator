@@ -6,6 +6,7 @@ use super::*;
 use crate::model::creative::TransitionKind;
 use crate::model::effects::BuiltInTransition;
 use crate::model::ids::{ClipId, TrackId};
+use crate::model::keyframe::KeyframeParameter;
 use crate::model::media::MediaKind;
 use crate::model::project::{ClipSpec, NewTrackPlace, Project, Speed, TrackKind};
 use crate::model::settings::ProjectSettings;
@@ -365,4 +366,137 @@ fn a_group_thrown_left_stops_at_the_start() {
     scene.drag(grabbed.center(), Vec2::new(-grabbed.width() * 3.0, 0.0));
     assert_eq!(start(&scene.app, group[0]), 0);
     assert_eq!(start(&scene.app, group[1]), distance);
+}
+
+/// Край увели внутрь клипа и вернули: ключи и переход на месте, истории не прибавилось.
+#[test]
+fn an_edge_taken_away_and_back_changes_nothing() {
+    let mut scene = Scene::new();
+    let [first, second] = [scene.video[0], scene.video[1]];
+    scene.app.apply_actions(
+        [
+            EditorCommand::AddTransition {
+                outgoing: first,
+                incoming: second,
+                kind: TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve),
+                duration: secs(1.0),
+            },
+            EditorCommand::SetClipKeyframe {
+                clip: first,
+                parameter: KeyframeParameter::Opacity,
+                at: secs(1.8),
+                value: 40.0,
+            },
+        ]
+        .map(EditorAction::Command)
+        .to_vec(),
+    );
+    let before = scene.app.document().clone();
+    let chip = scene.chips()[0];
+    let edge = Pos2::new(chip.right() - 2.0, chip.top() + 6.0);
+    let inside = edge - Vec2::new(chip.width() * 0.8, 0.0);
+
+    drag_through(&mut scene, &[edge, inside]);
+    let trimmed = scene.app.document().clip(first).unwrap().duration();
+    assert!(trimmed < secs(1.0), "край взят и тянется: {trimmed:?}");
+    scene.app.controller.undo().unwrap();
+    assert!(*scene.app.document() == before);
+    let _ = scene.chips();
+
+    let steps = scene.app.controller.revision();
+    drag_through(&mut scene, &[edge, inside, edge]);
+    assert!(*scene.app.document() == before, "что-то потерялось по пути");
+    assert_ne!(scene.app.controller.revision(), steps, "край ходил");
+    // Пустой жест не занял места в истории: отмена снимает ключ, поставленный до него.
+    scene.app.controller.undo().unwrap();
+    assert!(*scene.app.document() != before);
+}
+
+/// Звук тащат вниз за край панели: дорожки едут за ним, а отпускание заканчивает перенос.
+#[test]
+fn a_clip_reaches_a_track_below_the_panel() {
+    // Бросили сразу: клип на дорожке, которая под рукой. Подержали: доехали до последней.
+    let (at_once, waited) = (sound_carried_down(0), sound_carried_down(200));
+    assert!(
+        at_once.0 > at_once.1,
+        "звук на {} из {}",
+        at_once.0,
+        at_once.2
+    );
+    assert!(
+        waited.0 + 1 >= waited.2,
+        "звук на {} из {}",
+        waited.0,
+        waited.2
+    );
+}
+
+/// Отдаёт дорожку звука после переноса, до него и последнюю.
+fn sound_carried_down(frames_at_the_edge: usize) -> (usize, usize, usize) {
+    use super::tests::{pointer_events, run_frame};
+    let mut scene = Scene::new();
+    let mut project = scene.app.document().clone();
+    for number in 2..14 {
+        project.add_track(TrackKind::Audio, &format!("A{number}"));
+    }
+    scene.app = EditorApp::for_tests_with_project(AppConfig::default(), project);
+    let sound = scene.audio[0];
+    let home = scene.row_of(sound);
+    let from = scene.sound_chips()[0].center();
+    let bottom = Pos2::new(from.x, super::tests::HEADLESS_WINDOW.y + 60.0);
+    let mut time = 1.0;
+    let mut frame = |scene: &mut Scene, events| {
+        run_frame(&scene.context, &mut scene.app, events, time);
+        time += 0.01;
+    };
+    frame(&mut scene, pointer_events(from, true));
+    for share in [0.3, 0.6, 1.0] {
+        frame(
+            &mut scene,
+            vec![egui::Event::PointerMoved(from.lerp(bottom, share))],
+        );
+    }
+    for _ in 0..frames_at_the_edge {
+        frame(&mut scene, Vec::new());
+    }
+    frame(&mut scene, pointer_events(bottom, false));
+    frame(&mut scene, Vec::new());
+
+    assert!(!scene.app.controller.gesture_active(), "жест завис");
+    let lowest = scene.app.document().tracks().len() - 1;
+    let landed = scene.row_of(sound);
+    scene.app.controller.undo().unwrap();
+    assert_eq!(scene.row_of(sound), home, "весь перенос — одна отмена");
+    (landed, home, lowest)
+}
+
+/// Звук швырнули на дорожку за краем панели и тут же вернули: жест не замирает на полпути.
+#[test]
+fn a_clip_thrown_below_the_panel_comes_back() {
+    let mut scene = Scene::new();
+    let mut project = scene.app.document().clone();
+    for number in 2..14 {
+        project.add_track(TrackKind::Audio, &format!("A{number}"));
+    }
+    scene.app = EditorApp::for_tests_with_project(AppConfig::default(), project);
+    let from = scene.sound_chips()[0].center();
+    let hidden = Pos2::new(from.x, super::tests::HEADLESS_WINDOW.y + 60.0);
+    let before = scene.app.document().clone();
+    drag_through(&mut scene, &[from, hidden, from]);
+    assert!(*scene.app.document() == before);
+    assert!(!scene.app.controller.can_undo());
+}
+
+/// Клип долго держат над дорожками: монтаж под ним смыкается один раз и не расходится.
+#[test]
+fn neighbours_stay_closed_while_a_clip_waits_for_a_new_track() {
+    let mut scene = Scene::new();
+    let chips = scene.chips();
+    let home = chips[1].center();
+    // Сначала клип меняется местами с соседом, потом уходит наверх.
+    let swapped = home + Vec2::new(chips[1].width() * 0.7, 0.0);
+    let above = Pos2::new(home.x, chips[1].top() - chips[1].height() * 0.6);
+    drag_through(&mut scene, &[home, swapped, above, above]);
+    scene.assert_no_overlap();
+    assert_eq!(scene.starts(), [secs(0.0), secs(2.0), secs(2.0)]);
 }

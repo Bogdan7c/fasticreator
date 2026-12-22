@@ -87,6 +87,8 @@ pub struct ClipsContext<'a> {
     pub config: &'a AppConfig,
     // Документ проекта: только чтение.
     pub document: &'a Project,
+    /// Документ без предпросмотра: от него считается перетаскивание.
+    pub before_drag: &'a Project,
     // Режимы монтажа кадра: прилипание, магнит и связь клипов.
     pub modes: EditModes,
 }
@@ -228,7 +230,7 @@ pub fn show_clips(
             // Считаем предпросмотр и решаем, что отправить документу.
             match gesture::advance(
                 state,
-                ctx.document,
+                ctx.before_drag,
                 ctx.view,
                 pointer_time,
                 target_track,

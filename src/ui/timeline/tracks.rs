@@ -10,6 +10,7 @@
 //! понимает, на какую дорожку попадёт клип.
 
 // Импортируем прямоугольник, границы, прокрутку и контекст панели.
+use egui::style::ScrollAnimation;
 use egui::{Align, Id, Layout, Pos2, Rangef, Rect, ScrollArea, Sense, Ui, Vec2};
 
 use crate::config::AppConfig;
@@ -18,6 +19,7 @@ use crate::model::ids::{ClipId, TrackId};
 use crate::model::project::{LinkPolicy, Project, Track, TrackKind, TrackState};
 use crate::model::time::Time;
 use crate::state::UiState;
+use crate::state::drag::DragKind;
 use crate::timeline::layout::TimelineFrame;
 use crate::timeline::view::TimelineView;
 use crate::ui::timeline::TimelineAction;
@@ -53,6 +55,13 @@ struct TracksInput {
     marquee_dragging: bool,
 }
 
+/// Документ на экране и тот, от которого считается перетаскивание.
+#[derive(Clone, Copy)]
+pub struct Documents<'a> {
+    pub shown: &'a Project,
+    pub before_drag: &'a Project,
+}
+
 // Рисуем дорожки: заголовки, клипы и линию плейхеда.
 pub fn show(
     // Место отрисовки: полоса тела целиком.
@@ -63,13 +72,16 @@ pub fn show(
     state: &mut UiState,
     // Конфиг с высотами дорожек и цветами клипов.
     config: &AppConfig,
-    // Документ проекта: только чтение.
-    document: &Project,
+    documents: Documents<'_>,
     // Режимы монтажа кадра: прилипание, магнит и связь клипов.
     modes: EditModes,
     // Кадры и волны клипов.
     visuals: &dyn ClipVisuals,
 ) -> Vec<TimelineAction> {
+    let Documents {
+        shown: document,
+        before_drag,
+    } = documents;
     // Действия кадра: дорожки собирают их, а применяет владелец документа.
     let mut actions: Vec<TimelineAction> = Vec::new();
     // Ввод, собранный при обходе дорожек.
@@ -115,13 +127,19 @@ pub fn show(
                     config,
                     // Документ проекта: только чтение.
                     document,
+                    before_drag,
                     // Режимы монтажа: прилипание, магнит и связь действуют на жест.
                     modes,
                 };
+                follow_dragged_clip(content, state, frame.tracks().y_range());
                 // Фон под дорожками принимает ввод рамки выделения.
                 marquee_background(content, ctx, state, &mut input, &mut actions);
                 // Перебираем только видимые дорожки: остальные не рисуются и не обслуживают ввод.
-                for index in rows.visible_rows(viewport.y_range()) {
+                let visible = rows.visible_rows(viewport.y_range());
+                // Строка перетаскиваемого клипа обслуживается и за краем панели: иначе жест
+                // замер бы на полпути и отпускание кнопки его не закончило бы.
+                let held_row = dragged_row(document, state).filter(|row| !visible.contains(row));
+                for index in visible.chain(held_row) {
                     // Строка дорожки: границы берутся из раскладки высот.
                     let Some(span) = rows.span(index) else {
                         // Раскладка не знает такой строки: дальше дорожки нет.
@@ -167,6 +185,35 @@ pub fn show(
     }
     // Возвращаем действия кадра.
     actions
+}
+
+/// Строка, на которой сейчас лежит перетаскиваемый клип.
+fn dragged_row(document: &Project, state: &UiState) -> Option<usize> {
+    let clip = state.timeline.drag()?.primary();
+    document
+        .tracks()
+        .iter()
+        .position(|track| track.clip(clip).is_some())
+}
+
+/// Везёт дорожки за клипом, который подтащили к верху или низу панели.
+///
+/// Обрезке это не нужно: край клипа по дорожкам не ходит.
+fn follow_dragged_clip(content: &Ui, state: &UiState, shown: Rangef) {
+    let moving = state
+        .timeline
+        .drag()
+        .is_some_and(|drag| matches!(drag.kind(), DragKind::Move));
+    let hand = content.input(|input| input.pointer.press_origin().zip(input.pointer.latest_pos()));
+    let Some((pressed, pointer)) = hand.filter(|_| moving) else {
+        return;
+    };
+    let step = super::autoscroll_step(pressed.y, pointer.y, shown);
+    if step != 0.0 {
+        // egui двигает содержимое, а не окно: вниз по дорожкам — значит содержимое вверх.
+        content.scroll_with_delta_animation(Vec2::new(0.0, -step), ScrollAnimation::none());
+        content.ctx().request_repaint();
+    }
 }
 
 // Фон под дорожками: за пустое место берутся, когда рисуют рамку выделения.

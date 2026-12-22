@@ -538,7 +538,7 @@ fn one_action(mut commands: Vec<EditorCommand>) -> Vec<EditorAction> {
         1 => commands.remove(0),
         _ => EditorCommand::Group(commands),
     };
-    vec![EditorAction::Command(command)]
+    vec![EditorAction::Preview(command)]
 }
 
 // Переводим один шаг плана в команду документа.

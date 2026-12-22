@@ -740,3 +740,56 @@ fn undo_returns_the_project_format_together_with_the_first_clip() {
     assert_eq!(label(&controller), "1920×1080 30fps");
     assert_eq!(controller.document().clip_count(), 0);
 }
+
+/// Кадр предпросмотра — документ до жеста плюс одна команда, а не правка поверх прошлого кадра.
+#[test]
+fn preview_replaces_the_previous_frame() {
+    let document = test_document();
+    let mut controller = document.controller;
+    let clip = document.video_clip;
+    let start = |controller: &EditorController| controller.document().clip(clip).unwrap().start();
+    let before = controller.document().clone();
+    let trim = |at: f64| EditorCommand::TrimClip {
+        clip,
+        edge: ClipEdge::Start,
+        at: seconds(at),
+    };
+    let marker = || EditorCommand::AddMarker { at: seconds(1.0) };
+
+    controller.begin_gesture().unwrap();
+    controller.preview(trim(1.0)).unwrap();
+    assert_eq!(start(&controller), seconds(1.0));
+    assert!(*controller.document_before_preview() == before);
+
+    // Отвергнутый кадр оставляет на экране прошлый.
+    let shown = controller.document().clone();
+    let revision = controller.revision();
+    assert!(controller.preview(trim(1000.0)).is_err());
+    assert!(*controller.document() == shown);
+    assert_eq!(controller.revision(), revision);
+
+    // Посторонняя правка посреди жеста переживает следующий кадр и возврат на место.
+    controller.apply(marker()).unwrap();
+    controller.preview(trim(0.5)).unwrap();
+    assert_eq!(start(&controller), seconds(0.5));
+    assert_eq!(
+        controller.document().markers().len(),
+        before.markers().len() + 1
+    );
+    let home = before.clip(clip).unwrap().start();
+    controller.preview(trim(home.as_secs_f64())).unwrap();
+    assert_eq!(start(&controller), home);
+    controller.commit_gesture();
+    assert_eq!(
+        controller.document().markers().len(),
+        before.markers().len() + 1
+    );
+
+    controller.undo().unwrap();
+    assert!(*controller.document() == before);
+    assert!(!controller.can_undo(), "весь жест — одна запись");
+
+    // Вне жеста предпросмотр — обычная правка со своей записью истории.
+    controller.preview(trim(1.0)).unwrap();
+    assert!(controller.can_undo());
+}

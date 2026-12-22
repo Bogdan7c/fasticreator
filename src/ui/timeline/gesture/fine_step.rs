@@ -8,7 +8,7 @@ use crate::model::time::Time;
 use crate::state::UiState;
 use crate::state::drag::{DragKind, TimelineDrag};
 use crate::state::timeline::SnapGuide;
-use crate::timeline::snap::{snap_time, targets};
+use crate::timeline::snap::{home_is_closer, snap_time, targets};
 use crate::timeline::view::TimelineView;
 
 /// Начинает жест. Отказ — причина, по которой этот клип так править нельзя.
@@ -45,7 +45,6 @@ pub(super) fn advance(
         return DragStep::Idle;
     };
     let trim = trim.clone();
-    let done = drag.time_shift();
     let room = match project.fine_trim_room(&trim) {
         Ok(room) => room,
         Err(error) => {
@@ -56,7 +55,7 @@ pub(super) fn advance(
         }
     };
     // Запаса нет ни в одну сторону: без объяснения инструмент казался бы сломанным.
-    if room.back == Time::ZERO && room.forward == Time::ZERO && done == Time::ZERO {
+    if room.back == Time::ZERO && room.forward == Time::ZERO {
         if let Some(drag) = state.timeline.drag_mut() {
             drag.set_refusal(Some(ClipOpError::NoRoomToTrim));
         }
@@ -72,17 +71,13 @@ pub(super) fn advance(
                 playhead,
                 &trim,
                 shift,
-                done,
                 modes.snap_threshold_px,
             )
         })
         .flatten();
     let (wanted, guide) = match snapped {
         Some((step, guide)) => (step, Some(guide)),
-        None => (
-            minus(whole_frames(project, drag.shift(pointer_time)), done),
-            None,
-        ),
+        None => (whole_frames(project, drag.shift(pointer_time)), None),
     };
     // Дальше упора рука едет одна: правка ждёт её на месте.
     let step = room.clamp(wanted);
@@ -90,18 +85,19 @@ pub(super) fn advance(
     let Some(drag) = state.timeline.drag_mut() else {
         return DragStep::Idle;
     };
-    if step == Time::ZERO {
-        return DragStep::Idle;
-    }
-    // Шаги относительные: отвергнутый, но засчитанный шаг навсегда сдвинул бы правку от руки.
     if let Err(error) = project.clone().fine_trim(&trim, step) {
         drag.set_refusal(Some(error));
         return DragStep::Blocked;
     }
     drag.set_refusal(None);
-    drag.set_preview(plus(done, step), 0, Vec::new(), None);
+    let started = drag.is_placeable();
+    drag.set_preview(step, 0, Vec::new(), None);
+    // Мышь ещё не сдвинула правку или стоит на месте.
+    if (step == Time::ZERO && !started) || !drag.should_send() {
+        return DragStep::Idle;
+    }
     drag.mark_sent();
-    DragStep::Commands(vec![EditorAction::Command(EditorCommand::FineTrim {
+    DragStep::Commands(vec![EditorAction::Preview(EditorCommand::FineTrim {
         trim,
         by: step,
     })])
@@ -114,23 +110,22 @@ fn snapped_step(
     playhead: Time,
     trim: &FineTrim,
     shift: Time,
-    done: Time,
     threshold_px: f32,
 ) -> Option<(Time, SnapGuide)> {
     let involved: Vec<ClipId> = trim.clips().collect();
     let targets = targets(project, playhead, &involved);
-    let step = minus(shift, done);
     moving_edges(project, trim.kind())
         .into_iter()
         .filter_map(|edge| {
-            let snapped = snap_time(view, plus(edge, step), &targets, threshold_px);
+            let snapped = snap_time(view, plus(edge, shift), &targets, threshold_px);
             let guide = snapped.target.map(|target| SnapGuide {
                 at: target.at,
                 kind: target.kind,
             })?;
             Some((minus(snapped.at, edge), guide))
         })
-        .min_by_key(|(snapped, _)| snapped.ticks().abs_diff(step.ticks()))
+        .min_by_key(|(snapped, _)| snapped.ticks().abs_diff(shift.ticks()))
+        .filter(|(snapped, _)| !home_is_closer(shift, *snapped))
 }
 
 /// Границы, которые едут по монтажу. При сдвиге материала их нет: клип стоит.

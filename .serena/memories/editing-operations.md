@@ -47,7 +47,11 @@ Rules:
 
 ## Neighbours moved by the preview (2026-12)
 
-- The drag preview edits the document itself. Any plan that is not the magnet's own must bring back the neighbours an earlier frame of the same gesture moved: `Project::steps_back_home(snapshot, moving)`, joined in `MovePlan::with_neighbours_home`.
+- Every drag frame is `EditorAction::Preview(command)`: the document as it was at the press plus one command. `OpenGesture::base` keeps that document, `EditorController::document_before_preview` hands it to the timeline (`ClipsContext::before_drag`), and gesture planners must plan on it, never on the drawn document. The result depends only on where the pointer is now: neighbours, keyframes, transitions and fades come back by themselves.
+- Emitters of `Preview`: clip move/trim/fine trim, fade handles, transition edges, the speed slider. A preview command must describe the whole edit, not the difference from the drawn document. An ordinary `Command` during an open gesture joins the base.
+- `home_is_closer` (`timeline/snap.rs`): snapping never pulls an edit that is closer to its start than to the target.
+- The row of the dragged clip is always processed, even outside the visible rows (`tracks.rs::dragged_row`), otherwise egui loses the drag. Autoscroll (`autoscroll_step`) works on both axes and starts only after the hand moves toward the edge.
+- Draggable widgets need ids that do not depend on layout order: a slider can remove the section above itself.
 - After snapping or frame rounding the group shift passes `TimelineDrag::keep_after_start` again: rounding looks at the grabbed clip only.
 - `EditorController::commit_gesture` records nothing when the document equals the state before the gesture.
 - Overlap is forbidden on the main track only; other tracks are layers (`placement.rs` header).

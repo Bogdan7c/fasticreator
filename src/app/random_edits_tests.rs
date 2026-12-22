@@ -56,7 +56,8 @@ fn chips(window: &Window) -> Vec<Rect> {
         .collect()
 }
 
-fn drag(window: &mut Window, from: Pos2, to: Pos2, modifiers: Modifiers) {
+/// Ведёт мышь из `from` по точкам `path`, не отпуская кнопку до последней.
+fn drag(window: &mut Window, from: Pos2, path: &[Pos2], modifiers: Modifiers) {
     let button = |pos, pressed| egui::Event::PointerButton {
         pos,
         button: PointerButton::Primary,
@@ -70,16 +71,42 @@ fn drag(window: &mut Window, from: Pos2, to: Pos2, modifiers: Modifiers) {
     window.harness.step();
     window.harness.event(button(from, true));
     window.harness.step();
-    for part in 1..=4 {
-        let at = from + (to - from) * (part as f32 / 4.0);
-        window.harness.event(egui::Event::PointerMoved(at));
-        window.harness.step();
+    let stops = [&[from][..], path].concat();
+    for leg in stops.windows(2) {
+        for part in 1..=4 {
+            let at = leg[0] + (leg[1] - leg[0]) * (part as f32 / 4.0);
+            window.harness.event(egui::Event::PointerMoved(at));
+            window.harness.step();
+        }
     }
-    window.harness.event(button(to, false));
+    let last = *stops.last().expect("путь мыши не пуст");
+    window.harness.event(button(last, false));
     window
         .harness
         .event(egui::Event::ModifiersChanged(Modifiers::NONE));
     window.settle();
+}
+
+/// Что изменилось в монтаже: сообщение о поломке.
+fn differences(before: &Project, after: &Project) -> Vec<String> {
+    let lines = |document: &Project| {
+        let clips = document.tracks().iter().flat_map(|track| {
+            let name = track.name();
+            let line = move |(place, clip)| format!("{name}[{place}] {clip:?}");
+            track.clips().iter().enumerate().map(line)
+        });
+        let transitions = document
+            .transitions()
+            .iter()
+            .map(|item| format!("{item:?}"));
+        clips.chain(transitions).collect::<Vec<_>>()
+    };
+    let (before, after) = (lines(before), lines(after));
+    let gone = before.iter().filter(|line| !after.contains(line));
+    let come = after.iter().filter(|line| !before.contains(line));
+    gone.map(|line| format!("- {line}"))
+        .chain(come.map(|line| format!("+ {line}")))
+        .collect()
 }
 
 /// Чего ждать от монтажа.
@@ -161,7 +188,20 @@ fn random_step(window: &mut Window, dice: &mut Dice) -> String {
             let from = Pos2::new(grip, chip.center().y);
             let to = from + egui::vec2(dice.between(-350.0, 350.0), dice.between(-110.0, 110.0));
             let modifiers = dice.pick(&[Modifiers::NONE, Modifiers::NONE, Modifiers::ALT]);
-            drag(window, from, to, modifiers);
+            // У краёв панели таймлайн прокручивается сам, и та же точка — уже другое место.
+            let calm = Rect::from_x_y_ranges(200.0..=1200.0, 522.0..=730.0);
+            if dice.roll(4) == 0 && calm.contains(from) && calm.contains(to) {
+                // Увели и вернули, не отпуская: итог зависит только от того, где мышь сейчас.
+                let before = window.app().document().clone();
+                drag(window, from, &[to, from], modifiers);
+                assert!(
+                    *window.app().document() == before,
+                    "увели и вернули: {from:?} -> {to:?} {modifiers:?}\n{}",
+                    differences(&before, window.app().document()).join("\n"),
+                );
+                return format!("drag {from:?} -> {to:?} -> back {modifiers:?}");
+            }
+            drag(window, from, &[to], modifiers);
             format!("drag {from:?} -> {to:?} {modifiers:?}")
         }
         5 => {
@@ -423,4 +463,66 @@ fn random_edits_keep_the_project_whole() {
 #[test]
 fn random_edits_without_links_keep_the_project_whole() {
     play_runs(Montage::Free);
+}
+
+/// Ползунок скорости разогнали и вернули, не отпуская: соседи, переход и затухание прежние.
+#[test]
+fn a_speed_slider_taken_away_and_back_changes_nothing() {
+    let mut window = Window::new();
+    window.seek(4.0);
+    invoke(&mut window, EditorActionRequest::SplitAtPlayhead);
+    let (first, second) = (window.video(0), window.video(1));
+    let parts = [
+        EditorCommand::AddTransition {
+            outgoing: first,
+            incoming: second,
+            kind: TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve),
+            duration: seconds(2.0),
+        },
+        EditorCommand::SetClipFades {
+            clip: first,
+            fades: ClipFades::new(seconds(3.0), seconds(0.0)),
+        },
+    ];
+    window
+        .app()
+        .apply_actions(parts.map(EditorAction::Command).to_vec());
+    window.app().state.select_clip(first);
+    window.settle();
+    let before = window.app().document().clone();
+
+    // Разделы инспектора появляются и исчезают, поэтому строку каждый раз ищем заново.
+    let knob_and_end = |window: &mut Window| {
+        let role = egui::accesskit::Role::Slider;
+        let slider = window.harness.get_by_role_and_label(role, "Clip speed");
+        slider.scroll_to_me();
+        window.settle();
+        window.settle();
+        let slider = window.harness.get_by_role_and_label(role, "Clip speed");
+        let track = slider.rect();
+        // Ручка стоит на единице: диапазон ползунка — от 0,1 до 4.
+        let knob = track.left_center() + egui::vec2(track.width() * (0.9 / 3.9), 0.0);
+        (knob, track.right_center() - egui::vec2(2.0, 0.0))
+    };
+    let (knob, fast) = knob_and_end(&mut window);
+    drag(&mut window, knob, &[fast], Modifiers::NONE);
+    assert!(window.app().document().clip(first).unwrap().duration() < seconds(1.5));
+    window.app().controller.undo().unwrap();
+    assert!(*window.app().document() == before);
+    window.settle();
+
+    let (knob, fast) = knob_and_end(&mut window);
+    drag(&mut window, knob, &[fast, knob], Modifiers::NONE);
+    let after = window.app().document().clone();
+    let speed = after.clip(first).unwrap().speed();
+    assert_eq!(
+        speed,
+        before.clip(first).unwrap().speed(),
+        "ручка вернулась"
+    );
+    assert!(
+        after == before,
+        "{}",
+        differences(&before, &after).join("\n")
+    );
 }

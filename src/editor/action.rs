@@ -15,6 +15,8 @@ use super::command::EditorCommand;
 pub enum EditorAction {
     // Правка документа командой монтажа.
     Command(EditorCommand),
+    /// Кадр перетаскивания: документ на момент нажатия плюс эта команда.
+    Preview(EditorCommand),
     // Начало жеста: нажатие на слайдер или клип.
     BeginGesture,
     /// Поле текста потеряло фокус: следующий набор — уже другая запись истории.

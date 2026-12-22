@@ -67,7 +67,7 @@ pub(crate) fn show(
                 &mut commands,
             );
         });
-        return gesture_actions(drag, commands);
+        return gesture_actions(drag, commands, None);
     }
     if selection.is_empty() {
         ui.add_space(12.0);
@@ -126,7 +126,7 @@ pub(crate) fn show(
         );
         // Скорость и общий сброс действуют на всё выделение: иначе звук разошёлся бы с видео.
         timing::show_fades(ui, config, &part, availability, &mut drag, &mut commands);
-        timing::show_speed(
+        let speed = timing::show_speed(
             ui,
             config,
             selection,
@@ -136,18 +136,26 @@ pub(crate) fn show(
         );
         show_global_reset(ui, selection, availability, &mut commands);
 
-        gesture_actions(drag, commands)
+        gesture_actions(drag, commands, speed)
     })
     .inner
 }
 
 /// Команды кадра в границах жеста: протяжка ползунка — одна отмена.
-fn gesture_actions(drag: DragLifecycle, commands: Vec<EditorCommand>) -> Vec<EditorAction> {
+///
+/// Скорость двигает соседей и укорачивает переходы, поэтому каждый кадр считается от начала
+/// протяжки: иначе ползунок, возвращённый на место, оставил бы монтаж другим.
+fn gesture_actions(
+    drag: DragLifecycle,
+    commands: Vec<EditorCommand>,
+    speed: Option<EditorCommand>,
+) -> Vec<EditorAction> {
     let mut actions = Vec::new();
     if drag.started {
         actions.push(EditorAction::BeginGesture);
     }
     actions.extend(commands.into_iter().map(EditorAction::Command));
+    actions.extend(speed.map(EditorAction::Preview));
     if drag.finished {
         actions.push(EditorAction::CommitGesture);
     }

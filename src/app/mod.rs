@@ -969,6 +969,10 @@ impl EditorApp {
                     // Причина отказа приходит типизированной, а не собирается из догадок.
                     Err(error) => self.state.notify(notices::command_error_text(&error)),
                 },
+                EditorAction::Preview(command) => match self.controller.preview(command) {
+                    Ok(outcome) => self.follow_change(outcome.change()),
+                    Err(error) => self.state.notify(notices::command_error_text(&error)),
+                },
                 // Нажатие открывает жест: дальше документ меняется живым предпросмотром.
                 EditorAction::BeginGesture => {
                     // Ползунок или клип взяли при открытой обрезке: она заканчивается первой.

@@ -89,18 +89,47 @@ impl EditorController {
     // Пока открыт жест, команда входит в этот жест и отдельной записи истории не создаёт.
     pub fn apply(&mut self, command: EditorCommand) -> Result<CommandOutcome, CommandError> {
         // Применяем команду к единственному документу владельца.
-        let only_moves = match &command {
-            EditorCommand::Group(parts) => parts.iter().all(EditorCommand::only_moves_clips),
-            single => single.only_moves_clips(),
+        let change = match self.gesture.as_mut().and_then(OpenGesture::base_mut) {
+            // Посреди перетаскивания: правка входит в основу, иначе её стёр бы следующий кадр.
+            Some(base) => {
+                let change = apply_one(base, command)?;
+                self.document = base.clone();
+                change
+            }
+            None => apply_one(&mut self.document, command)?,
         };
-        let change = apply_one(&mut self.document, command)?;
-        // Клип могли увести и вернуть в одном жесте: переход на его склейке должен вернуться.
-        if let Some(gesture) = self.gesture.as_ref().filter(|_| only_moves) {
-            let transitions = gesture.transitions_at_begin().to_vec();
-            self.document.revive_transitions(transitions);
-        }
         // Дополняем изменение ревизией и учётом в истории.
         Ok(self.finish(change))
+    }
+
+    /// Показывает жест: документ на момент нажатия плюс эта команда.
+    ///
+    /// Прошлый кадр того же жеста забывается целиком. Вне жеста это обычная команда.
+    pub fn preview(&mut self, command: EditorCommand) -> Result<CommandOutcome, CommandError> {
+        let Some(gesture) = self.gesture.as_mut() else {
+            return self.apply(command);
+        };
+        let mut shown = gesture.base_or_remember(&self.document).clone();
+        let change = apply_one(&mut shown, command)?;
+        gesture.show(change.clone());
+        if shown == self.document {
+            return Ok(CommandOutcome::new(
+                self.revision,
+                DocumentChange::Unchanged,
+            ));
+        }
+        self.document = shown;
+        self.revision = self.revision.advanced();
+        self.savepoint.refresh(&self.document);
+        Ok(CommandOutcome::new(self.revision, change))
+    }
+
+    /// Документ, от которого считается перетаскивание: предпросмотр в него не входит.
+    pub fn document_before_preview(&self) -> &Project {
+        self.gesture
+            .as_ref()
+            .and_then(OpenGesture::base)
+            .unwrap_or(&self.document)
     }
 
     // Завершаем команду: ревизия и история меняются только тогда, когда документ действительно изменился.
@@ -140,10 +169,7 @@ impl EditorController {
             return Err(GestureError::AlreadyOpen);
         }
         // Запоминаем жест вместе с ревизией, на которой он начался.
-        self.gesture = Some(OpenGesture::begin(
-            self.document.transitions().to_vec(),
-            self.revision,
-        ));
+        self.gesture = Some(OpenGesture::begin(self.revision));
         // Начало жеста само по себе документ не меняет.
         Ok(())
     }

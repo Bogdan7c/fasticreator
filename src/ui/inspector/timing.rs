@@ -75,6 +75,8 @@ fn show_direction(
 }
 
 /// Скорость хранится точно в `Speed`, UI преобразует только явно подтверждённый множитель.
+///
+/// Отдаёт правку ползунка отдельно: её считают от клипа, каким он был в начале протяжки.
 pub(super) fn show_speed(
     ui: &mut Ui,
     config: &AppConfig,
@@ -82,7 +84,7 @@ pub(super) fn show_speed(
     availability: Availability,
     drag: &mut DragLifecycle,
     commands: &mut Vec<EditorCommand>,
-) {
+) -> Option<EditorCommand> {
     if section_header(ui, config, "Speed", Some("Reset speed"), availability) {
         commands.extend(selection.set_reversed(false));
         commands.extend(selection.set_speed(Speed::NORMAL));
@@ -93,10 +95,10 @@ pub(super) fn show_speed(
             config.theme.text_secondary,
             "Still frame: trim the clip to change its length.",
         );
-        return;
+        return None;
     }
     show_direction(ui, config, selection, availability, commands);
-    if let Some(multiplier) = number_row(
+    let multiplier = number_row(
         ui,
         config,
         NumberRowSpec {
@@ -111,13 +113,9 @@ pub(super) fn show_speed(
         availability,
         drag,
     )
-    .value
-    {
-        // NumberRow нормализует значение в документный диапазон 0.1..=4.0 до этой границы.
-        let speed = Speed::from_multiplier(multiplier)
-            .expect("speed NumberRow range must remain valid for the document model");
-        if let Some(command) = selection.set_speed(speed) {
-            commands.push(command);
-        }
-    }
+    .value?;
+    // NumberRow нормализует значение в документный диапазон 0.1..=4.0 до этой границы.
+    let speed = Speed::from_multiplier(multiplier)
+        .expect("speed NumberRow range must remain valid for the document model");
+    selection.set_speed(speed)
 }
