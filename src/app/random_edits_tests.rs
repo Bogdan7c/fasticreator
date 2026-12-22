@@ -16,15 +16,15 @@ use crate::editor::{EditorAction, EditorCommand};
 use crate::engine::automation::{Hearing, SoundAutomation};
 use crate::engine::build_timeline;
 use crate::engine::plan::PlaybackPlan;
-use crate::model::creative::EffectKind;
 use crate::model::creative::TransitionKind;
+use crate::model::creative::{EffectInstance, EffectKind};
 use crate::model::effects::BuiltInTransition;
 use crate::model::effects::{BuiltInEffect, EffectSettings};
 use crate::model::ids::ClipId;
 use crate::model::keyframe::{Curve, CurveHandle, Easing, KeyframeParameter, StyleParameter};
 use crate::model::project::{
     Clip, ClipEdge, ClipFades, ClipPace, Material, Project, SequenceId, SourceEdit, Speed, Track,
-    TrackKind, TrackState,
+    TrackEffectChange, TrackKind, TrackState,
 };
 use crate::model::settings::FrameRate;
 use crate::model::sound_care::{Ducking, RoleChoice, SoundRole, VoiceCare};
@@ -493,6 +493,36 @@ fn random_step(window: &mut Window, dice: &mut Dice) -> String {
 }
 
 /// Ставит, двигает и убирает точки громкости, сводит дорожки и общий выход.
+fn track_effect_change(effects: &[EffectInstance], dice: &mut Dice) -> TrackEffectChange {
+    let sounding = [
+        BuiltInEffect::Equalizer,
+        BuiltInEffect::Compressor,
+        BuiltInEffect::NoiseReduction,
+        BuiltInEffect::HighPass,
+        BuiltInEffect::LowPass,
+    ];
+    if effects.is_empty() || dice.roll(3) == 0 {
+        let settings = EffectSettings::new(dice.pick(&sounding));
+        return TrackEffectChange::Add(EffectKind::BuiltIn(settings));
+    }
+    let known = &effects[dice.roll(effects.len())];
+    let effect = known.id();
+    match (dice.roll(3), known.kind()) {
+        (0, _) => TrackEffectChange::Remove(effect),
+        (1, EffectKind::BuiltIn(settings)) => {
+            let knobs = settings.effect().parameters();
+            let knob = &knobs[dice.roll(knobs.len())];
+            let value = dice.between(knob.min as f32, knob.max as f32).round() as i32;
+            let kind = EffectKind::BuiltIn(settings.with_value(knob.key, value));
+            TrackEffectChange::Adjust { effect, kind }
+        }
+        _ => TrackEffectChange::Switch {
+            effect,
+            enabled: !known.enabled(),
+        },
+    }
+}
+
 fn sound_step(window: &mut Window, dice: &mut Dice) -> String {
     let document = window.app().document();
     let sounds = || {
@@ -516,7 +546,7 @@ fn sound_step(window: &mut Window, dice: &mut Dice) -> String {
     };
     let role = dice.pick(&SoundRole::ALL);
     let care = VoiceCare::default().with_evenness(dice.between(-20.0, 120.0));
-    let command = match dice.roll(10) {
+    let command = match dice.roll(11) {
         0..=2 => match with_point_at(&line, moment(dice.between(0.0, 1.0))) {
             Some(line) => shaped(line),
             None => return "volume point: taken".to_owned(),
@@ -558,6 +588,16 @@ fn sound_step(window: &mut Window, dice: &mut Dice) -> String {
                 TrackState::Role(RoleChoice::Chosen(role)),
             ]),
         },
+        9 => {
+            let track = dice.pick(&tracks);
+            let mut known = document.tracks().iter();
+            let known = known.find(|known| known.id() == track).unwrap();
+            let effects: Vec<_> = known.effects().instances().to_vec();
+            EditorCommand::ChangeTrackEffects {
+                track,
+                change: track_effect_change(&effects, dice),
+            }
+        }
         _ if clip.has_own_voice() => EditorCommand::SetClipVoiceCare {
             clip: clip.id(),
             care,

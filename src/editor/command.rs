@@ -20,7 +20,7 @@ use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec};
 // скорость, состояние дорожки.
 use crate::model::project::{
     ClipClipboard, ClipEdge, ClipFades, ClipPace, ClipSpec, FineTrim, GapPolicy, LinkPolicy,
-    MaskEdit, Material, MediaPlace, SourceEdit, TrackState, VolumeLine,
+    MaskEdit, Material, MediaPlace, SourceEdit, TrackEffectChange, TrackState, VolumeLine,
 };
 // Импортируем настройки проекта: команда заменяет их целиком.
 use crate::model::settings::ProjectSettings;
@@ -312,6 +312,11 @@ pub enum EditorCommand {
     // Снять переход по устойчивому ID.
     RemoveTransition {
         transition: TransitionId,
+    },
+    /// Изменить эффекты целой звуковой дорожки.
+    ChangeTrackEffects {
+        track: TrackId,
+        change: TrackEffectChange,
     },
     // Задать состояние дорожки: видимость, блокировку или звук.
     SetTrackState {

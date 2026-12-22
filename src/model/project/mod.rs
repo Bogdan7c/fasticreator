@@ -74,6 +74,7 @@ mod ripple_start;
 mod split;
 mod titles;
 mod track_cleanup;
+mod track_effects;
 // Подмодуль сборки документа из внешнего описания: сюда приходит файл проекта.
 pub mod restore;
 // Подмодуль тестов документа: собирается только для cargo test.
@@ -100,6 +101,7 @@ pub use presence::ClipFades;
 pub use retime::ClipPace;
 pub use source_edits::{Material, SourceEdit};
 pub use track_cleanup::TrackCleanup;
+pub use track_effects::TrackEffectChange;
 pub use volume_line::VolumeLine;
 // Буфер clipboard остаётся модельным значением: UI хранит его, но не видит внутренности клипов.
 pub use clipboard::ClipClipboard;
@@ -787,6 +789,7 @@ pub struct Track {
     muted: bool,
     /// Громкость, баланс и соло. У дорожек без звука всегда обычные.
     mix: TrackMix,
+    effects: EffectStack,
 }
 
 // Реализация создания и чтения дорожки.
@@ -811,6 +814,7 @@ impl Track {
             locked: false,
             // Новая дорожка не приглушена.
             muted: false,
+            effects: EffectStack::default(),
             mix: TrackMix::default(),
         }
     }

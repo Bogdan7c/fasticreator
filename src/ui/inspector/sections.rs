@@ -687,13 +687,15 @@ fn show_audio(
     edits: &mut Edits,
 ) {
     if section_header(ui, config, "Audio", Some("Reset clip sound"), availability) {
-        edits
-            .commands
-            .extend(selection.reset_style(&[StyleParameter::Volume], |style| {
-                style.volume = ClipStyle::default().volume;
-            }));
-        let plain = |_| VoiceCare::default();
-        edits.commands.extend(selection.change_voice_care(plain));
+        let volume = selection.reset_style(&[StyleParameter::Volume], |style| {
+            style.volume = ClipStyle::default().volume;
+        });
+        let voice = selection.change_voice_care(|_| VoiceCare::default());
+        let parts: Vec<_> = volume.into_iter().chain(voice).collect();
+        if !parts.is_empty() {
+            // Один сброс — одна запись истории.
+            edits.commands.push(EditorCommand::Group(parts));
+        }
     }
     let row = number_row(
         ui,

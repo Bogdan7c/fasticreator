@@ -10,8 +10,8 @@ Human-readable: `docs/editing.md` (Громкость и сведение), `doc
 
 ## Engine (`crates/media-engine/src`)
 - `timeline/sound.rs`: `AudioTrack{id,height,gain,balance}`, `MasterOutput{gain,ceiling}`. Solo/mute are resolved by the document and reach the engine as gain 0; the clips STAY in the timeline so the strip can fade without a click, and a resting silent track reads no files.
-- Order: clip -> `audio/strip.rs` (track gain, balance, peaks) -> audio effect layers -> `audio/master.rs` (gain, `limiter.rs`, peaks). Nested montages apply their strips, never the master.
-- The limiter reads 5 ms ahead and is bit-exact below the ceiling. `ramp.rs` smooths live gain changes.
+- Order: clip -> track effects (`AudioTrack.effects`, `Stack::read_track`, one `EffectRun` per track id, keeps running over gaps) -> `audio/strip.rs` (track gain, balance, peaks) -> audio effect layers -> `audio/master.rs` (gain, `limiter.rs`, peaks). Nested montages apply their strips, never the master.
+- The limiter reads 5 ms ahead and is bit-exact below the ceiling. `ramp.rs` smooths live gain changes; `OpenClip::replaced_style` does the same when a clip's `StyleSource` Arc is swapped mid-play.
 - `src/engine/timeline.rs::TimelineBuilder` keeps the `Arc` of an unchanged compound between builds: a new `Arc` restarts its readers and effects.
 - `playback/soundtrack.rs`: shuttle sound up to 4x both ways; backward chunks are mixed after a 0.25 s warm-up, so limiter and effects do not step at the joints. `playback/meter_tape.rs`: peaks are recorded with their time and shown when they are HEARD. UI gets `PlayerStatus.levels`.
 
@@ -20,9 +20,11 @@ Human-readable: `docs/editing.md` (Громкость и сведение), `doc
 - Check the guess on real files: `FASTICUT_LISTEN=a:b cargo test -p media-engine --lib what_is_heard -- --ignored --nocapture`.
 - `src/engine/automation`: `SoundAutomation::of(plan, &Hearing)` -> `role(track)`, `ducking(track)`, `levelling(clip)`. Levelled voice = `VOICE_LUFS` (-18). Player, export helper (`listen_to`) and timeline waveforms use the same curves.
 - `src/app/sound_keeper.rs` owns `Hearing` and the current automation; files are heard by the same job that draws waveforms.
-- `src/app/sound_balance/`: `SoundBalancer` (thread, progress, stop, restarts when the revision changed) and `work.rs` (even voices, place tracks alone, fit master with verification). Result = one `EditorCommand::Group`. Idempotent. Works on the ROOT montage only. `app/balance_actions.rs` applies it outside gestures.
+- `src/app/sound_balance/`: `SoundBalancer` (thread, progress, stop, restarts when the revision changed) and `work.rs` (even voices, place tracks alone, fit master with verification). Result = one `EditorCommand::Group`. Idempotent. Works on the ROOT montage only. `app/balance_actions.rs` applies it outside gestures, waits while a compound is open, stops on undo (redo must survive). The draft drops solo; unreadable files are skipped.
 
 ## Document
+- `model/project/track_effects.rs`: `Track.effects`, `TrackEffectChange`, `EditorCommand::ChangeTrackEffects`. Audio tracks and sound effects only, no keyframes, allowed on locked tracks (like the volume). Fold moves them inside, unfold puts them back; file format 9.
+- Role chosen on the outer track survives unfolding when the inner one is only guessed (`TrackMix::through`).
 - `model/sound_care.rs`: `SoundRole`, `RoleChoice`, `Ducking`, `VoiceCare`, `LoudnessTarget`. `AudioSettings.ceiling` (<= 0 dB). Any of them switches the file to format 9; otherwise the older version is written.
 - `model/sound_mix.rs`: `Volume` (hundredths of dB, SILENT -60, LOUDEST +12), `Balance`, `TrackMix`. Changed by `TrackState::{Volume,Balance,Solo}` and `ProjectSettings::with_audio`.
 - Clip volume is still stored in percent; UI edits dB. `model/project/volume_line.rs` (`VolumeLine::{Level,Keys}`) and `EditorCommand::SetClipVolumeLine` are the way to edit it as a line; math in `editor/volume_edit.rs`.
@@ -36,6 +38,7 @@ Human-readable: `docs/editing.md` (Громкость и сведение), `doc
 - Order on a clip: line sections, fade handles, volume points on top.
 - `ui/timeline/volume_line/`: vertical drag of a section = volume, sideways = the clip moves (drag handed over before the clip's `interact`), so the first movement decides. Tests that drag sound clips must grab the title row.
 - `widgets/fader.rs` is relative, a click changes nothing. `state/sound_drag.rs::SoundHand` holds the current sound drag.
+- `ui/timeline/track_effects.rs`: "Track effects" part of the role menu. A gesture started inside a popup owns Escape (`EditorApp::follow_gesture_input`).
 - `ui/timeline/{track_role,balance_button}.rs`: role menu (header and mixer) and the balance menu.
 - `ui/timeline/{track_sound,mixer,track_header}.rs`, `widgets/level_meter.rs`.
 

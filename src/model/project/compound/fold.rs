@@ -138,6 +138,7 @@ impl Project {
             inner.visible = track.visible;
             inner.muted = track.muted;
             inner.mix = track.mix;
+            inner.effects = track.effects.with_fresh_ids(&mut self.ids);
             for clip in taken {
                 inner.insert_clip(clip.shifted_by(-origin.ticks()));
             }
@@ -206,7 +207,9 @@ impl Project {
             .iter()
             .find(|track| self.seats(track, &newcomers))
             .map(Track::id);
-        free.unwrap_or_else(|| self.add_seat(self.tracks.len(), TrackKind::Audio, presence))
+        free.unwrap_or_else(|| {
+            self.add_seat(self.tracks.len(), TrackKind::Audio, &newcomers.presence)
+        })
     }
 
     /// Переходы между ушедшим и оставшимся клипом достаются тому, кто встал на место ушедшего.

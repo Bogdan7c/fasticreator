@@ -58,13 +58,6 @@ pub(crate) const THUMBNAIL_CAPACITY: usize = 64;
 // Форма волны занимает заметно меньше, чем текстура, но кэш всё равно ограничен: у проекта может
 // быть сколько угодно звуковых источников, а помнить их все интерфейсу незачем.
 pub(crate) const WAVEFORM_CAPACITY: usize = 64;
-// Сколько источников кэш помнит как терминально недоступные.
-//
-// Отрицательный ответ — тоже результат: без этой памяти карточка просила бы его каждый кадр.
-// Вместе с тем помнить его вечно нельзя, иначе перепривязанный источник так и остался бы «без
-// результата»; поэтому запись вытесняется так же, как результат.
-const UNAVAILABLE_CAPACITY: usize = 128;
-
 // Ограничиваем geometry request, сохраняя пропорции source и границу из AppConfig.
 pub(crate) fn thumbnail_request_size(source_size: FrameSize, maximum_long_edge: u32) -> FrameSize {
     // Длинная сторона определяет масштабирование независимо от ориентации исходника.
@@ -193,12 +186,6 @@ impl<K: Copy + Eq + std::hash::Hash, V> BoundedCache<K, V> {
         Some(&entry.value)
     }
 
-    // Проверяем наличие записи, помечая её использованной.
-    fn contains(&self, key: K) -> bool {
-        // Наличие проверяется тем же чтением, что и получение значения.
-        self.get(key).is_some()
-    }
-
     // Кладём результат, вытесняя самое давнее обращение при переполнении.
     fn insert(&mut self, key: K, value: V) {
         // Номер обращения берётся до вставки: запись считается только что использованной.
@@ -240,12 +227,6 @@ impl<K: Copy + Eq + std::hash::Hash, V> BoundedCache<K, V> {
         self.entries.len()
     }
 
-    // Убираем одну запись: результат оказался неактуальным или устаревшим.
-    fn remove(&mut self, key: K) {
-        // Выпавший texture handle освобождает ресурс egui.
-        self.entries.remove(&key);
-    }
-
     // Освобождаем все записи вместе с их ресурсами.
     fn clear(&mut self) {
         // Выпавшие texture handles освобождают ресурсы egui.
@@ -266,8 +247,10 @@ pub(crate) struct LibraryMediaPresentation {
     waveforms: BoundedCache<MediaContentKey, Waveform>,
     // Незавершённые запросы сопоставляются с содержимым источника до прихода события.
     pending: HashMap<RequestId, LibraryMediaRequest>,
-    // Terminal failure или отмена не ставят один и тот же request в бесконечный цикл.
-    unavailable: BoundedCache<LibraryMediaRequest, ()>,
+    // Terminal failure или отмена не ставят один и тот же request в бесконечный цикл. Записи не
+    // вытесняются: автоматика звука просит все файлы монтажа, и забытый отказ пошёл бы по кругу.
+    // Их не больше, чем источников, а у перепривязанного файла адрес содержимого уже другой.
+    unavailable: HashSet<LibraryMediaRequest>,
 }
 
 // Реализация владения ресурсами и request gate библиотеки.
@@ -284,7 +267,7 @@ impl LibraryMediaPresentation {
             // Service requests ещё не отправлены.
             pending: HashMap::new(),
             // Ошибок источников пока нет.
-            unavailable: BoundedCache::new(UNAVAILABLE_CAPACITY),
+            unavailable: HashSet::new(),
         }
     }
 
@@ -302,7 +285,7 @@ impl LibraryMediaPresentation {
             && !self.is_pending(LibraryMediaRequest::Thumbnail(content))
             && !self
                 .unavailable
-                .contains(LibraryMediaRequest::Thumbnail(content))
+                .contains(&LibraryMediaRequest::Thumbnail(content))
     }
 
     // Нужен ли первичный waveform request для содержимого источника.
@@ -312,7 +295,7 @@ impl LibraryMediaPresentation {
             && !self.is_pending(LibraryMediaRequest::Waveform(content))
             && !self
                 .unavailable
-                .contains(LibraryMediaRequest::Waveform(content))
+                .contains(&LibraryMediaRequest::Waveform(content))
     }
 
     // Идёт ли уже такой запрос: вид и адрес содержимого сравниваются целиком.
@@ -341,17 +324,17 @@ impl LibraryMediaPresentation {
             LibraryMediaRequest::Thumbnail(content) => content,
             // Provider нарушил контракт: закрываем waveform ожидание без вечной перерисовки.
             LibraryMediaRequest::Waveform(_) => {
-                self.unavailable.insert(request_kind, ());
+                self.unavailable.insert(request_kind);
                 return true;
             }
         };
         // Кадр уже в видеопамяти: остаётся сообщить интерфейсу его номер.
         let Some(picture) = self.loader.load(context, &frame) else {
-            self.unavailable.insert(request_kind, ());
+            self.unavailable.insert(request_kind);
             return true;
         };
         self.thumbnails.insert(content, picture);
-        self.unavailable.remove(request_kind);
+        self.unavailable.remove(&request_kind);
         // Event принадлежал library cache и больше не pending.
         true
     }
@@ -376,19 +359,19 @@ impl LibraryMediaPresentation {
             LibraryMediaRequest::Waveform(expected) => expected,
             // Provider нарушил контракт: закрываем thumbnail ожидание без вечной перерисовки.
             LibraryMediaRequest::Thumbnail(_) => {
-                self.unavailable.insert(request_kind, ());
+                self.unavailable.insert(request_kind);
                 return true;
             }
         };
         // Request и событие обязаны называть один источник; несовпадение — terminal failure.
         if expected.media() != reported {
-            self.unavailable.insert(request_kind, ());
+            self.unavailable.insert(request_kind);
             return true;
         }
         // Сохраняем готовые peaks у их содержимого.
         self.waveforms.insert(expected, waveform);
         // Успех снимает terminal marker содержимого.
-        self.unavailable.remove(request_kind);
+        self.unavailable.remove(&request_kind);
         // Event действительно принадлежал library cache.
         true
     }
@@ -440,7 +423,7 @@ impl LibraryMediaPresentation {
             return false;
         };
         // Карточка покажет честное отсутствие media preview вместо выдуманного силуэта.
-        self.unavailable.insert(kind, ());
+        self.unavailable.insert(kind);
         // Caller знает, что событие обработано библиотекой.
         true
     }
@@ -448,15 +431,15 @@ impl LibraryMediaPresentation {
     /// Файл нашёлся на прежнем месте: прошлый отказ к нему больше не относится.
     pub(super) fn forget_failure(&mut self, content: MediaContentKey) {
         self.unavailable
-            .remove(LibraryMediaRequest::Thumbnail(content));
+            .remove(&LibraryMediaRequest::Thumbnail(content));
         self.unavailable
-            .remove(LibraryMediaRequest::Waveform(content));
+            .remove(&LibraryMediaRequest::Waveform(content));
     }
 
     // Запоминаем невозможность отправить визуальный запрос без выдуманного request identifier.
     fn mark_unavailable(&mut self, wanted: LibraryMediaRequest) {
         // Карточка покажет честное отсутствие media preview до новой сессии документа.
-        self.unavailable.insert(wanted, ());
+        self.unavailable.insert(wanted);
     }
 
     // Отдаём texture содержимого без передачи владения UI-панели.
@@ -473,7 +456,7 @@ impl LibraryMediaPresentation {
     // Проверяем terminal отсутствие результата для честной подписи карточки.
     pub(crate) fn is_unavailable(&self, content: MediaContentKey) -> bool {
         // Карточка видео показывает миниатюру, карточка звука — волну: у каждой свой отказ.
-        let failed = |wanted| self.unavailable.contains(wanted);
+        let failed = |wanted| self.unavailable.contains(&wanted);
         failed(LibraryMediaRequest::Thumbnail(content))
             || (failed(LibraryMediaRequest::Waveform(content))
                 && self.thumbnails.get(content).is_none()

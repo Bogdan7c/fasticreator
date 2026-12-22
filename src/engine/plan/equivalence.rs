@@ -85,6 +85,7 @@ fn same_branch(left: &PlaybackBranch, right: &PlaybackBranch) -> bool {
                 && left.contributes_to_output() == right.contributes_to_output()
                 && left.clips_are_heard() == right.clips_are_heard()
                 && same_mix(left.mix(), right.mix())
+                && left.effects() == right.effects()
                 && left.clips().len() == right.clips().len()
                 && left.clips().iter().zip(right.clips()).all(|(l, r)| same_clip(l, r))
             })

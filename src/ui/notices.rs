@@ -418,6 +418,8 @@ pub(crate) fn balanced_text(loudness: f64) -> String {
     format!("Sound balanced at {loudness:.1} LUFS.")
 }
 
+pub(crate) const BALANCE_STOPPED_BY_UNDO: &str = "Sound balancing stopped after undo.";
+
 pub(crate) fn unbalanced_text(reason: &Unbalanced) -> String {
     match reason {
         Unbalanced::Silent => "There is nothing to hear yet.".to_owned(),

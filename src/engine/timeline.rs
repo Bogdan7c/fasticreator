@@ -13,6 +13,7 @@ use crate::model::{
     speed_curve::{self, SoundPitch},
     time::{Time, TimeRange},
 };
+use media_engine::timeline::AudioEffect;
 use media_engine::{
     time::{FrameRate, MediaRange, MediaTime},
     timeline::*,
@@ -181,8 +182,19 @@ fn audio_tracks(
             0.0
         },
         balance: Balance::new(f32::from(track.mix().balance.percent()) / 100.0),
+        effects: track_effects(track),
         automation: automation.ducking(track.id()),
     })
+}
+
+/// Ручки эффектов дорожки во времени не меняются.
+fn track_effects(track: &PlaybackTrack) -> Effects<AudioEffect> {
+    let effects = track.effects().instances().iter();
+    let enabled = effects.filter(|effect| effect.enabled());
+    let known: Vec<_> = enabled
+        .filter_map(|effect| effects::audio_effect(effect, Time::ZERO))
+        .collect();
+    known.into()
 }
 
 /// Включённые клипы дорожек, отобранных `is_heard`, и высота их дорожки.

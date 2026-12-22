@@ -200,6 +200,9 @@ pub struct TrackFile {
     /// На сколько децибел дорожка убавляется под речь.
     #[serde(default, skip_serializing_if = "is_default")]
     pub ducking_db: f64,
+    /// Эффекты на всю дорожку.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<EffectFile>,
     // Клипы дорожки. Порядок в файле не обязателен: дорожка держит порядок по времени.
     pub clips: Vec<ClipFile>,
 }

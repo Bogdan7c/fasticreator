@@ -1,9 +1,9 @@
 //! Сведение: что происходит со звуком дорожки целиком и с общим звуком монтажа.
 
-use super::GainCurve;
+use super::{AudioEffect, Effects, GainCurve};
 
 /// Звуковая дорожка. Клипы и слои связаны с ней высотой: так же, как между собой.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct AudioTrack {
     /// Устойчивый номер: под ним возвращаются показания индикатора.
     pub id: u64,
@@ -11,6 +11,8 @@ pub struct AudioTrack {
     /// Множитель громкости.
     pub gain: f32,
     pub balance: Balance,
+    /// Эффекты на всю дорожку. Идут до громкости: компрессор не зависит от ползунка.
+    pub effects: Effects<AudioEffect>,
     /// Громкость сверх `gain` во времени монтажа: здесь музыка уступает речи.
     pub automation: GainCurve,
 }

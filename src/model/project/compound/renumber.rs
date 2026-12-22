@@ -23,6 +23,7 @@ impl Montage {
         let mut clips: HashMap<ClipId, ClipId> = HashMap::new();
         for track in &mut self.tracks {
             track.id = ids.track();
+            track.effects = track.effects.with_fresh_ids(ids);
             for clip in &mut track.clips {
                 let copy = ids.clip();
                 clips.insert(clip.id, copy);

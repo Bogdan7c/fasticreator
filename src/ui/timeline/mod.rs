@@ -47,6 +47,7 @@ mod drop_media;
 mod fade_handles;
 mod mixer;
 mod speed_line;
+mod track_effects;
 mod track_role;
 mod track_sound;
 mod volume_line;

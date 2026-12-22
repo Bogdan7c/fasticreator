@@ -222,7 +222,7 @@ impl Project {
         for track in tracks {
             let newcomers = Newcomers {
                 kind: track.kind,
-                presence: Presence::of(&track).under(home_presence),
+                presence: Presence::of(&track).under(&home_presence),
                 span: outer.timeline(),
                 only_layers: track.clips.iter().all(Clip::is_adjustment),
                 suits_main_track: suits_main_track(&track.clips),

@@ -1,4 +1,5 @@
 //! Догадка, чем занята дорожка: говорят на ней, играет музыка или это отдельные звуки.
+use super::heard_tracks;
 use super::hearing::Sources;
 use crate::engine::plan::{MontagePlan, PlaybackPlan, PlaybackTrack, track::PlaybackClip};
 use crate::model::ids::{CompoundId, TrackId};
@@ -72,7 +73,7 @@ impl Guess<'_> {
         }
         let montage: &MontagePlan = self.plan.compound(compound)?;
         let mut roles = Vec::new();
-        for track in montage.audio().tracks() {
+        for track in heard_tracks(montage) {
             if let Some(role) = self.track(track) {
                 let lengths = track.clips().iter().map(|clip| clip.timeline().duration());
                 let length = lengths.fold(Time::ZERO, plus);

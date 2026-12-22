@@ -18,7 +18,8 @@ pub(super) struct Master {
     peaks: Peaks,
     /// Самый маленький множитель лимитера с прошлого вопроса.
     lowest_gain: Option<f32>,
-    loudness: Loudness,
+    /// Звучало ли что-нибудь с прошлого вопроса о показаниях.
+    is_measured: bool,
 }
 
 /// Непрерывное чтение с одного места.
@@ -155,21 +156,25 @@ impl Master {
         }
         run.next_sample += frames as i64;
         run.loudness.push(target);
-        self.loudness = Loudness {
-            short_term: run.loudness.short_term(),
-            integrated: run.loudness.integrated(),
-        };
+        self.is_measured = true;
         raise(&mut self.peaks, peaks_of(target, channels));
     }
 
     /// Показания общего выхода с прошлого вопроса; дорожки допишет тот, кто их сводит.
     pub(super) fn take_levels(&mut self) -> SoundLevels {
         let gain = self.lowest_gain.take().unwrap_or(1.0);
+        // Громкость с начала считается по всей истории, поэтому только когда о ней спросили.
+        let measured = self.run.as_ref().filter(|_| self.is_measured);
+        let loudness = measured.map(|run| Loudness {
+            short_term: run.loudness.short_term(),
+            integrated: run.loudness.integrated(),
+        });
+        self.is_measured = false;
         let reduction_db = -20.0 * gain.max(f32::MIN_POSITIVE).log10();
         SoundLevels {
             output: std::mem::take(&mut self.peaks),
             reduction_db: reduction_db.max(0.0),
-            loudness: std::mem::take(&mut self.loudness),
+            loudness: loudness.unwrap_or_default(),
             tracks: Vec::new(),
         }
     }

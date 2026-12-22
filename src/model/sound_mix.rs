@@ -129,7 +129,11 @@ impl TrackMix {
             volume: Volume::from_gain(self.gain_through(outer) * sides[0].max(sides[1])),
             balance: Balance::from_gains(sides),
             solo: outer.solo,
-            role: self.role,
+            // Выбранное рукой не теряется: догадка уступает выбору на внешней дорожке.
+            role: match self.role {
+                RoleChoice::Guessed => outer.role,
+                chosen @ RoleChoice::Chosen(_) => chosen,
+            },
             // Обе дорожки уступают одной и той же речи: слышно более глубокое приглушение.
             ducking: self.ducking.max(outer.ducking),
         }

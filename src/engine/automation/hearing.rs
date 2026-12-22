@@ -136,7 +136,8 @@ pub(crate) fn listen_to(plan: &PlaybackPlan, cancel: &AtomicBool) -> Result<Hear
     Ok(hearing)
 }
 
-/// Дослушивает файлы монтажа, которых ещё нет в `hearing`. Недоступные пропускаются.
+/// Дослушивает файлы монтажа, которых ещё нет в `hearing`. Недоступные и испорченные
+/// пропускаются: из-за одного файла не должна пропасть работа над остальными.
 pub(crate) fn hear_out(
     hearing: &mut Hearing,
     plan: &PlaybackPlan,
@@ -150,8 +151,10 @@ pub(crate) fn hear_out(
         };
         match analysis::listen(Path::new(path.as_str()), PEAKS_NOT_NEEDED, cancel) {
             Ok(heard) => hearing.learn(source.content_key(), &heard.loudness),
+            Err(EngineError::Cancelled) => return Err(EngineError::Cancelled),
             Err(EngineError::SourceMissing(_)) => {}
-            Err(error) => return Err(error),
+            // Такой файл молчит и в плеере, а о поломке скажет тот, кто его играет или пишет.
+            Err(error) => eprintln!("Файл {} не удалось прослушать: {error}", path.as_str()),
         }
     }
     Ok(())

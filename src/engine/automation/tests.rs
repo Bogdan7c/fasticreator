@@ -2,6 +2,7 @@
 use super::*;
 use crate::engine::build_timeline;
 use crate::model::ids::MediaId;
+use crate::model::keyframe::StyleParameter;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::project::{ClipSpec, LinkPolicy, Project, SequenceId, Speed, TrackState};
 use crate::model::settings::ProjectSettings;
@@ -302,4 +303,52 @@ fn levelling_makes_both_phrases_equally_loud() {
         .unwrap();
     let right = studio.automation().levelling(track.clips()[1].id());
     assert!((right.db_at(MediaTime::from_secs_f64(3.0)) - full).abs() < 0.3);
+}
+
+/// Выключенный диктор внутри составного клипа не делает голосом музыку рядом с ним.
+#[test]
+fn a_muted_voice_inside_a_compound_does_not_count() {
+    let mut studio = Studio::new();
+    let clips: Vec<_> = studio
+        .project
+        .tracks()
+        .iter()
+        .map(|track| track.clips()[0].id())
+        .collect();
+    studio.set(studio.voice_track, TrackState::Muted(true));
+    let links = LinkPolicy::PreserveLinks;
+    let folded = studio.project.fold_into_compound(&clips, links).unwrap();
+    let mut tracks = studio.project.tracks().iter();
+    let holder = tracks.find(|track| track.clip(folded.clips[0]).is_some());
+    let holder = holder.unwrap().id();
+    assert_eq!(studio.automation().role(holder), Some(SoundRole::Music));
+}
+
+/// Середину фразы заглушили точками громкости: музыка возвращается только там.
+#[test]
+fn only_the_audible_part_of_a_phrase_ducks_music() {
+    let mut studio = Studio::new();
+    let clip = studio.voice_clip();
+    let content = studio
+        .project
+        .media_source(studio.voice)
+        .unwrap()
+        .content_key();
+    let mut spoken = [-24.0; 12];
+    spoken[0] = -70.0;
+    spoken[11] = -70.0;
+    studio.hearing = Hearing::default();
+    studio.hearing.learn(content, &profile(&spoken));
+    studio.set(
+        studio.voice_track,
+        TrackState::Role(RoleChoice::Chosen(SoundRole::Voice)),
+    );
+    for (at, volume) in [(3.0, 100.0), (3.1, 0.0), (8.9, 0.0), (9.0, 100.0)] {
+        let volume_of = StyleParameter::Volume.into();
+        studio
+            .project
+            .set_clip_keyframe(clip, volume_of, seconds(at), volume)
+            .unwrap();
+    }
+    assert_eq!(studio.ducked_at([2.0, 6.0, 10.0]), [-12, 0, -12]);
 }

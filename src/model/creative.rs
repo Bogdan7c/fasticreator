@@ -165,6 +165,16 @@ pub struct EffectStack {
 }
 
 impl EffectStack {
+    pub(crate) const EMPTY: Self = Self {
+        instances: Vec::new(),
+    };
+
+    /// Эффекты, после которых звук проходит ещё и через `next`.
+    pub(crate) fn followed_by(&self, next: &Self) -> Self {
+        let both = self.instances.iter().chain(&next.instances);
+        Self::from_instances(both.cloned().collect())
+    }
+
     pub fn instances(&self) -> &[EffectInstance] {
         &self.instances
     }

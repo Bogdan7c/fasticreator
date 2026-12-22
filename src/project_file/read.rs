@@ -329,6 +329,7 @@ fn track_of(file: &TrackFile) -> Result<TrackRestore, LoadError> {
             }),
             ducking: Ducking::from_db(file.ducking_db),
         },
+        effects: effects_of(&file.effects)?,
         // Клипы дорожки: каждый читается с проверкой значений.
         clips: file
             .clips
@@ -399,16 +400,16 @@ fn clip_of(file: &ClipFile) -> Result<ClipRestore, LoadError> {
         // Ключи проверяются отдельно: отрицательное время и дубликаты не становятся документом.
         keyframes,
         // Каждый typed instance несёт свой ID, enabled-state и конкретные параметры provider.
-        effects: EffectStack::from_instances(
-            file.effects
-                .iter()
-                .map(effect_of)
-                .collect::<Result<_, _>>()?,
-        ),
+        effects: effects_of(&file.effects)?,
         // Метка связи с другими экземплярами того же материала.
         masks: masks_of(&file.masks)?,
         link: file.link.map(LinkGroupId::from_value),
     })
+}
+
+fn effects_of(files: &[EffectFile]) -> Result<EffectStack, LoadError> {
+    let instances = files.iter().map(effect_of).collect::<Result<_, _>>()?;
+    Ok(EffectStack::from_instances(instances))
 }
 
 fn text_presentation_of_clip(file: &ClipFile) -> Result<Option<TextPresentation>, LoadError> {

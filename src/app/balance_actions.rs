@@ -8,9 +8,8 @@ use crate::ui::notices;
 impl EditorApp {
     pub(super) fn balance_sound(&mut self, target: LoudnessTarget) {
         let document = self.controller.document();
-        // Пока считали, могли войти в составной клип: общий выход ему не принадлежит.
+        // Общий выход принадлежит всему монтажу, а не составному клипу.
         if document.open_sequence() != SequenceId::Root {
-            self.balancer.stop();
             return;
         }
         let montage = Montage {
@@ -24,9 +23,18 @@ impl EditorApp {
 
     /// Забирает готовый баланс. Посреди жеста документ не трогает: рука ещё тянет ползунок.
     pub(super) fn follow_sound_balance(&mut self, context: &egui::Context) {
-        if !self.controller.gesture_active() {
+        // Внутри составного клипа расчёт ждёт возвращения: применить его там не к чему.
+        let is_at_root = self.controller.document().open_sequence() == SequenceId::Root;
+        if is_at_root && !self.controller.gesture_active() {
             if let Some(target) = self.balancer.outdated(self.controller.revision()) {
-                self.balance_sound(target);
+                if self.controller.can_redo() {
+                    // Правку отменили посреди расчёта: новая запись истории отняла бы возврат.
+                    self.balancer.stop();
+                    self.state
+                        .notify(notices::BALANCE_STOPPED_BY_UNDO.to_owned());
+                } else {
+                    self.balance_sound(target);
+                }
             }
             match self.balancer.poll() {
                 Some(Ok(balanced)) => self.apply_balance(&balanced),

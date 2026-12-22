@@ -3,19 +3,21 @@
 use super::compound_tests::double_click;
 use super::editing_tests::{PRIMARY, Window, seconds};
 use super::random_edits_tests::drag;
-use crate::editor::EditorCommand;
+use crate::editor::{CompoundEdit, EditorCommand};
 use crate::model::ids::TrackId;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::project::{
-    Clip, ClipSpec, MediaPlace, NewTrackPlace, Speed, Track, TrackKind, VolumeLine,
+    Clip, ClipContent, ClipSpec, LinkPolicy, MediaPlace, NewTrackPlace, Speed, Track, TrackKind,
+    TrackState, VolumeLine,
 };
-use crate::model::sound_care::SoundRole;
+use crate::model::sound_care::{Ducking, SoundRole};
 use crate::model::sound_mix::{Balance, Volume};
 use crate::model::time::{Time, TimeRange};
 use egui::{Key, Modifiers, PointerButton, Pos2, Rect, Vec2, accesskit::Role};
 use egui_kittest::kittest::Queryable as _;
 use media_engine::test_support::media;
 use media_engine::time::MediaTime;
+use media_engine::timeline::AudioEffect;
 use std::time::{Duration, Instant};
 
 const LINE: &str = "Clip volume line";
@@ -320,6 +322,40 @@ fn music_told_to_give_way_is_quieter_under_the_voice_in_the_engine() {
     assert_eq!(automatic_db(&mut window, music, 6.0), 0.0);
 }
 
+/// Эффект на всю дорожку ставят в том же меню, и движок получает его вместе с ручкой.
+#[test]
+fn a_track_effect_is_added_from_the_menu_and_reaches_the_engine() {
+    let mut window = window();
+    let heard = |window: &mut Window| {
+        let timeline = window.app().fake_playback().state().timeline.clone();
+        timeline.audio_tracks[0]
+            .effects
+            .at(MediaTime::ZERO)
+            .to_vec()
+    };
+    let menu = format!("{} role", track(&window).name());
+    window.click(&menu);
+    window.click("Add effect");
+    // Меню плавно прокручивается к раскрытому списку.
+    for _ in 0..4 {
+        window.settle();
+    }
+    window.click("   High-pass filter");
+    assert!(matches!(
+        heard(&mut window)[..],
+        [AudioEffect::HighPass { .. }]
+    ));
+    window.click("High-pass filter");
+    assert_eq!(heard(&mut window).len(), 0, "выключен, но остался в списке");
+    window.click("Remove track effect");
+    assert_eq!(track(&window).effects().instances().len(), 0);
+    window.press(Modifiers::NONE, Key::Escape);
+    for _ in 0..2 {
+        undo(&mut window);
+    }
+    assert_eq!(heard(&mut window).len(), 1);
+}
+
 #[test]
 fn even_voice_reaches_the_engine_from_the_inspector() {
     let mut window = window();
@@ -564,26 +600,121 @@ fn the_line_does_not_get_in_the_way_of_the_clip() {
     window.assert_pairs(&[(0.0, 8.0)]);
 }
 
-/// Весь путь кнопки: меню, расчёт в своём потоке, одна правка, движок и одна отмена.
-#[test]
-fn balance_button_sets_the_whole_mix_as_one_undo_step() {
-    let mut window = window();
-    // Мок зовёт диктором файл с «voice» в имени, а сводит движок настоящий звук.
-    let voice = media(
-        "window-voice.wav",
-        "-f lavfi -i aevalsrc='0.02*sin(2*PI*300*t)*lt(mod(t,0.7),0.5)*lt(mod(t,8),4)':s=48000:d=12 -ac 2 -c:a pcm_f32le",
-    );
-    add_sound(&mut window, voice.to_str().unwrap());
-    let before = window.app().document().clone();
+fn start_balance(window: &mut Window) {
     window.click("Balance sound");
     window.click("Podcast");
     assert!(window.app().state.balance_progress.is_some());
+}
+
+fn wait_for_balance(window: &mut Window) {
     let patience = Instant::now() + Duration::from_secs(60);
     while window.app().state.balance_progress.is_some() {
         assert!(Instant::now() < patience, "расчёт не закончился");
         std::thread::sleep(Duration::from_millis(5));
         window.settle();
     }
+}
+
+/// Звук, который движок сведёт по-настоящему: мок зовёт диктором файл с «voice» в имени.
+fn add_real_voice(window: &mut Window) -> TrackId {
+    let voice = media(
+        "window-voice.wav",
+        "-f lavfi -i aevalsrc='0.02*sin(2*PI*300*t)*lt(mod(t,0.7),0.5)*lt(mod(t,8),4)':s=48000:d=12 -ac 2 -c:a pcm_f32le",
+    );
+    add_sound(window, voice.to_str().unwrap())
+}
+
+/// Отмена посреди расчёта его прекращает: иначе он отнял бы возможность вернуть правку.
+#[test]
+fn undo_during_the_balance_keeps_redo() {
+    let mut window = window();
+    add_real_voice(&mut window);
+    start_balance(&mut window);
+    undo(&mut window);
+    window.settle();
+    assert_eq!(window.app().state.balance_progress, None);
+    assert!(window.app().controller.can_redo());
+}
+
+/// Во время расчёта заглянули в составной клип: баланс дождался возвращения.
+#[test]
+fn balance_waits_for_the_return_from_a_compound() {
+    let mut window = window();
+    let track = add_real_voice(&mut window);
+    let document = window.app().document();
+    let mut tracks = document.tracks().iter();
+    let clip = tracks.find(|known| known.id() == track).unwrap().clips()[0].id();
+    let (clips, links) = (vec![clip], LinkPolicy::PreserveLinks);
+    let fold = EditorCommand::Compound(CompoundEdit::Fold { clips, links });
+    window.app().controller.apply(fold).unwrap();
+    window.settle();
+    let document = window.app().document();
+    let mut clips = document.tracks().iter().flat_map(|track| track.clips());
+    let compound = clips.find(|clip| matches!(clip.content(), ClipContent::Compound(_)));
+    let compound = compound.unwrap().id();
+    start_balance(&mut window);
+    window.app().open_compound_clip(compound);
+    for _ in 0..4 {
+        window.settle();
+    }
+    assert!(window.app().state.balance_progress.is_some());
+    window.app().close_compound();
+    wait_for_balance(&mut window);
+    let said = window.app().state.last_notice.clone().unwrap();
+    assert!(said.starts_with("Sound balanced at -1"), "{said}");
+}
+
+/// Escape посреди протяжки числа в меню возвращает прежнее значение и не закрывает меню.
+#[test]
+fn escape_lets_go_of_the_number_inside_a_menu() {
+    let mut window = window();
+    let id = track(&window).id();
+    let state = TrackState::Ducking(Ducking::USUAL);
+    let give_way = EditorCommand::SetTrackState { track: id, state };
+    window.app().controller.apply(give_way).unwrap();
+    window.settle();
+    let menu = format!("{} role", track(&window).name());
+    window.click(&menu);
+    let field = window.harness.get_by_label("Quieter by, in dB: 12 dB");
+    let grip = field.rect().center();
+    let depth = |window: &Window| track(window).mix().ducking;
+    let moves = |window: &mut Window, at| {
+        window.harness.event(egui::Event::PointerMoved(at));
+        window.harness.step();
+    };
+    let button = |pressed, pos| egui::Event::PointerButton {
+        pos,
+        button: PRIMARY,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    moves(&mut window, grip);
+    window.harness.event(button(true, grip));
+    for step in 1..=4 {
+        moves(&mut window, grip + Vec2::X * 6.0 * step as f32);
+    }
+    assert_ne!(depth(&window), Ducking::USUAL);
+    window.press(Modifiers::NONE, Key::Escape);
+    assert_eq!(depth(&window), Ducking::USUAL);
+    window.harness.event(button(false, grip));
+    window.settle();
+    assert_eq!(depth(&window), Ducking::USUAL);
+    assert!(
+        window
+            .harness
+            .query_by_label("Quieter under voice")
+            .is_some()
+    );
+}
+
+/// Весь путь кнопки: меню, расчёт в своём потоке, одна правка, движок и одна отмена.
+#[test]
+fn balance_button_sets_the_whole_mix_as_one_undo_step() {
+    let mut window = window();
+    add_real_voice(&mut window);
+    let before = window.app().document().clone();
+    start_balance(&mut window);
+    wait_for_balance(&mut window);
     let said = window.app().state.last_notice.clone().unwrap();
     assert!(said.starts_with("Sound balanced at -1"), "{said}");
     let audio = window.app().document().settings().audio();

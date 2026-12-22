@@ -20,6 +20,8 @@ const FADE_UP_SECONDS: f64 = 0.9;
 const SHORTEST_RETURN_SECONDS: f64 = 1.0;
 /// Голос тише этого музыке не мешает.
 const AUDIBLE_GAIN: f32 = 0.03;
+/// Кусок фразы, внутри которого громкость клипа считается одинаковой.
+const LONGEST_PIECE_SECONDS: f64 = 0.5;
 
 pub(super) struct Speech<'a> {
     plan: &'a PlaybackPlan,
@@ -76,14 +78,14 @@ impl<'a> Speech<'a> {
             ClipContent::Media(_) => {
                 if let Some(heard) = self.sources.heard(clip) {
                     let phrases = heard.phrases().iter();
-                    spans.extend(phrases.filter_map(|phrase| shown(clip, *phrase)));
+                    spans.extend(phrases.flat_map(|phrase| shown(clip, *phrase)));
                 }
             }
             ClipContent::Compound(compound) => {
                 let inside = self.in_compound(*compound);
                 let phrases = inside.iter();
                 spans.extend(
-                    phrases.filter_map(|(start, end)| shown(clip, MediaRange::new(*start, *end))),
+                    phrases.flat_map(|(start, end)| shown(clip, MediaRange::new(*start, *end))),
                 );
             }
             ClipContent::Text { .. } | ClipContent::Adjustment => {}
@@ -106,8 +108,8 @@ impl<'a> Speech<'a> {
     }
 }
 
-/// Где фраза материала слышна на монтаже. `None` — за краем клипа или клип в этом месте тих.
-fn shown(clip: &PlaybackClip, phrase: MediaRange) -> Option<Span> {
+/// Где фраза материала слышна на монтаже. Места за краем клипа и те, где клип тих, выпадают.
+fn shown(clip: &PlaybackClip, phrase: MediaRange) -> Vec<Span> {
     let on_timeline = |source| clip.timeline_time_of(to_project_time(source));
     let (one, other) = (on_timeline(phrase.start), on_timeline(phrase.end));
     let timeline = clip.timeline();
@@ -115,13 +117,28 @@ fn shown(clip: &PlaybackClip, phrase: MediaRange) -> Option<Span> {
     let start = one.min(other).max(timeline.start());
     let end = one.max(other).min(timeline.end());
     if start >= end {
-        return None;
+        return Vec::new();
     }
-    let middle = Time::from_ticks(start.ticks().midpoint(end.ticks()));
-    let audible = [start, middle, end]
-        .into_iter()
-        .any(|at| clip.loudness_at(clip.local_time(at)) > AUDIBLE_GAIN);
-    audible.then(|| (to_media_time(start), to_media_time(end)))
+    // Громкость клипа меняется и посреди фразы, поэтому слышимость решается по кускам.
+    let length = end.ticks() - start.ticks();
+    let seconds = (to_media_time(end).saturating_sub(to_media_time(start))).as_secs_f64();
+    let pieces = (seconds / LONGEST_PIECE_SECONDS).ceil().max(2.0) as i64;
+    let edge = |index: i64| {
+        let passed = i128::from(length) * i128::from(index) / i128::from(pieces);
+        Time::from_ticks(start.ticks() + passed as i64)
+    };
+    let is_audible = |at| clip.loudness_at(clip.local_time(at)) > AUDIBLE_GAIN;
+    let mut spans = Vec::new();
+    let mut opens_audible = is_audible(start);
+    for index in 0..pieces {
+        let (from, to) = (edge(index), edge(index + 1));
+        let closes_audible = is_audible(to);
+        if opens_audible || closes_audible {
+            spans.push((to_media_time(from), to_media_time(to)));
+        }
+        opens_audible = closes_audible;
+    }
+    merged(&spans, MediaTime::ZERO)
 }
 
 /// Соединяет отрезки, между которыми не больше `gap`. Отрезки идут по порядку.

@@ -8,9 +8,10 @@ use crate::model::ids::MediaId;
 use crate::model::media::MediaSourceSpec;
 use crate::model::project::{
     ClipEdge, ClipSpec, EditOutcome, GapPolicy, LinkPolicy, Material, MediaPlace, NewTrackPlace,
-    SourceEdit, Speed, TrackKind, TrackState,
+    SourceEdit, Speed, TrackEffectChange, TrackKind, TrackState,
 };
 use crate::model::settings::ProjectSettings;
+use crate::model::sound_care::{RoleChoice, SoundRole};
 use crate::model::sound_mix::{TrackMix, Volume};
 use crate::model::time::TimeRange;
 
@@ -661,6 +662,50 @@ fn track_volume_moves_inside_and_comes_back() {
         .find(|clip| project.clip(**clip).unwrap().stream() == MediaKind::Audio);
     let (mix, silenced) = holder(&project, *sound.unwrap());
     assert_eq!((mix.volume, silenced), (quiet, false));
+}
+
+/// Эффекты и занятие дорожки уезжают внутрь один раз и возвращаются, когда клип разбирают.
+#[test]
+fn track_effects_and_role_survive_folding_and_breaking_apart() {
+    let (mut project, clips) = row_of_clips(1);
+    let track = sound_track(&project);
+    let kind = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::HighPass));
+    let add = TrackEffectChange::Add(kind.clone());
+    project.change_track_effects(track, add).unwrap();
+    let role = RoleChoice::Chosen(SoundRole::Music);
+    project
+        .set_track_state(track, TrackState::Role(role))
+        .unwrap();
+    let kinds = |track: &Track| {
+        let effects = track.effects().instances().iter();
+        effects
+            .map(|effect| effect.kind().clone())
+            .collect::<Vec<_>>()
+    };
+    let holder = |project: &Project, clip: ClipId| {
+        let mut tracks = project.tracks().iter();
+        tracks
+            .find(|track| track.clip(clip).is_some())
+            .unwrap()
+            .clone()
+    };
+    let folded = project.fold_into_compound(&clips, LINKED).unwrap();
+    let inside = project
+        .montage(SequenceId::Compound(folded.compound))
+        .unwrap();
+    let mut inner = inside.tracks().iter();
+    let inner = inner
+        .find(|track| track.kind() == TrackKind::Audio)
+        .unwrap();
+    assert_eq!(kinds(inner), std::slice::from_ref(&kind));
+    assert_eq!(kinds(&holder(&project, folded.clips[1])), []);
+
+    let unfolded = project.unfold_compounds(&folded.clips, LINKED).unwrap();
+    let mut clips = unfolded.clips.iter();
+    let sound = clips.find(|clip| project.clip(**clip).unwrap().stream() == MediaKind::Audio);
+    let back = holder(&project, *sound.unwrap());
+    assert_eq!(kinds(&back), [kind]);
+    assert_eq!(back.mix().role, role);
 }
 
 /// Соло внутри глушит соседнюю дорожку, но не слой эффектов на ней: и после разборки тоже.

@@ -14,7 +14,10 @@ const SECONDS: f64 = 24.0;
 /// Кладёт звук на новую дорожку. Кто на ней — программа догадывается сама.
 fn add(project: &mut Project, name: &str, wave: &str) {
     let input = format!("-f lavfi -i aevalsrc='{wave}':s=48000:d={SECONDS} -ac 2 -c:a pcm_f32le");
-    let path = media(name, &input);
+    add_file(project, name, &media(name, &input));
+}
+
+fn add_file(project: &mut Project, name: &str, path: &std::path::Path) {
     let length = Time::try_from_secs_f64(SECONDS).unwrap();
     let streams = MediaStreams::only(MediaKind::Audio);
     let spec = MediaSourceSpec::new(name, streams, length).with_path(path.to_str().unwrap());
@@ -193,4 +196,33 @@ fn the_voice_is_placed_by_its_own_loudness() {
     let expected = LoudnessTarget::Broadcast.lufs() - VOICE_LUFS;
     let master = project.settings().audio().master().db();
     assert!((master - expected).abs() < 0.3, "{master}");
+}
+
+/// Соло включают послушать одну дорожку: ровняется всё равно весь ролик.
+#[test]
+fn solo_does_not_change_the_answer() {
+    let mut project = Project::new(Default::default());
+    add_voice(&mut project);
+    add_loud_music(&mut project);
+    let usual = balanced(&project, LoudnessTarget::WebVideo).unwrap();
+    let music = project.tracks()[1].id();
+    project
+        .set_track_state(music, TrackState::Solo(true))
+        .unwrap();
+    let soloed = balanced(&project, LoudnessTarget::WebVideo).unwrap();
+    assert_eq!(soloed.commands, usual.commands);
+}
+
+/// Испорченный файл молчит и в плеере: остальное балансу он не портит.
+#[test]
+fn a_broken_file_does_not_stop_the_balance() {
+    let mut project = Project::new(Default::default());
+    add_loud_music(&mut project);
+    let usual = balanced(&project, LoudnessTarget::WebVideo).unwrap();
+    let broken = std::env::temp_dir().join(format!("fasticut-broken-{}.wav", std::process::id()));
+    std::fs::write(&broken, b"this is not a sound").unwrap();
+    add_file(&mut project, "broken", &broken);
+    let answer = balanced(&project, LoudnessTarget::WebVideo);
+    std::fs::remove_file(&broken).unwrap();
+    assert_eq!(answer.unwrap().commands, usual.commands);
 }

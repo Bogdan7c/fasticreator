@@ -81,7 +81,21 @@ struct Draft {
 }
 
 impl Draft {
-    fn new(order: Order) -> Self {
+    fn new(mut order: Order) -> Self {
+        // Соло включают, чтобы послушать одну дорожку, а ровняется весь ролик.
+        let soloed = order
+            .document
+            .tracks()
+            .iter()
+            .filter(|track| track.mix().solo);
+        let soloed: Vec<_> = soloed.map(|track| track.id()).collect();
+        for track in soloed {
+            // Это только примерка: у самого документа соло остаётся.
+            let cleared = order
+                .document
+                .set_track_state(track, TrackState::Solo(false));
+            debug_assert!(cleared.is_ok(), "дорожка только что найдена");
+        }
         Self {
             order,
             commands: Vec::new(),

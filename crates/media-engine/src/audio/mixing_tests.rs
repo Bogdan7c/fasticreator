@@ -20,6 +20,7 @@ fn on_track(id: u64, height: usize) -> AudioClip {
 
 fn track(id: u64, height: usize, gain: f32, position: f32) -> AudioTrack {
     AudioTrack {
+        effects: Default::default(),
         id,
         height,
         gain,
@@ -56,6 +57,46 @@ fn track_volume_and_balance_act_on_every_clip_of_the_track_only() {
     close(levels.output[1], 0.7, 1e-6);
     assert_eq!(levels.reduction_db, 0.0);
     assert_eq!(mixer.take_levels(), SoundLevels::default(), "забрали всё");
+}
+
+/// Эффект дорожки меняет сумму её клипов, соседнюю дорожку не трогает и не замечает, какими
+/// кусками его читают.
+#[test]
+fn track_effects_change_the_whole_track_and_nothing_else() {
+    let mut second = on_track(2, 0);
+    second.range = range(1.0, 2.0);
+    let mut montage = with_clips(vec![on_track(1, 0), second, on_track(3, 1)]);
+    let mut voice = track(70, 0, 1.0, 0.0);
+    // Срез низких частот убирает постоянный уровень целиком.
+    voice.effects = vec![AudioEffect::HighPass {
+        frequency_hz: 200.0,
+    }]
+    .into();
+    montage.audio_tracks = vec![voice, track(71, 1, 0.5, 0.0)];
+    let whole = stereo(&mut AudioMixer::new(), &montage, 0, 96_000);
+    close(whole[40_000], 0.25, 1e-3);
+    close(whole[2 * 90_000], 0.25, 1e-3);
+    let mut mixer = AudioMixer::new();
+    let mut pieces = Vec::new();
+    for length in [700, 4800, 20_000, 70_500] {
+        pieces.extend(stereo(
+            &mut mixer,
+            &montage,
+            pieces.len() as i64 / 2,
+            length,
+        ));
+    }
+    assert!(
+        whole
+            .iter()
+            .zip(&pieces)
+            .all(|(one, other)| (one - other).abs() < 1e-5)
+    );
+
+    // Эффект сняли на ходу: дорожка снова звучит как есть.
+    montage.audio_tracks[0].effects = Vec::new().into();
+    let plain = stereo(&mut mixer, &montage, 96_000, 9600);
+    close(plain[9000], 0.75, 1e-3);
 }
 
 /// Автоматика ведёт громкость дорожки по кривой, без ступенек и одинаково с любого места.
@@ -212,4 +253,38 @@ fn tracks_keep_their_volume_under_a_layer_and_inside_a_compound() {
     let nested = with_clips(vec![outer]);
     close(stereo(&mut mixer, &nested, 0, 4800)[4000], 0.25, 1e-6);
     assert_eq!(mixer.take_levels().tracks, vec![]);
+}
+
+/// Громкость клипа сменили во время звучания: ступеньки, то есть щелчка, нет.
+#[test]
+fn a_new_clip_volume_is_reached_without_a_click() {
+    let mut montage = with_clips(vec![on_track(1, 0)]);
+    let mut mixer = AudioMixer::new();
+    let before = stereo(&mut mixer, &montage, 0, 4800);
+    montage.audio_clips[0].style = Arc::new(FixedStyle(VisualStyle::default(), 0.1));
+    let after = stereo(&mut mixer, &montage, 4800, 4800);
+    let heard: Vec<f32> = before.iter().chain(&after).step_by(2).copied().collect();
+    let largest = heard.windows(2).map(|pair| (pair[1] - pair[0]).abs());
+    assert!(largest.fold(0.0, f32::max) < 0.45 / RAMP_LENGTH as f32 * 1.5);
+    close(*heard.last().unwrap(), 0.05, 1e-6);
+    // С нового места переходить не от чего: громкость сразу новая.
+    montage.audio_clips[0].style = Arc::new(FixedStyle(VisualStyle::default(), 1.0));
+    close(stereo(&mut mixer, &montage, 96_000, 100)[0], 0.5, 1e-6);
+}
+
+/// Один испорченный отсчёт в файле не глушит ни звук, ни измеритель громкости.
+#[test]
+fn a_broken_sample_does_not_silence_the_rest() {
+    let path = media(
+        "one-nan.wav",
+        "-f lavfi -i aevalsrc=if(eq(n\\,1000)\\,0/0\\,0.3*sin(2*PI*440*t)):s=48000:d=4 -ac 1 -c:a pcm_f32le",
+    );
+    let mut clip = audio_clip(1, path, 0.0, 4.0, 0.0);
+    clip.height = 0;
+    let montage = with_clips(vec![clip]);
+    let mut mixer = AudioMixer::new();
+    let heard = stereo(&mut mixer, &montage, 0, 150_000);
+    assert!(heard.iter().all(|value| value.is_finite()));
+    let loudness = mixer.take_levels().loudness.integrated.unwrap();
+    assert!((-20.0..-5.0).contains(&loudness), "{loudness}");
 }

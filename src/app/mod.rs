@@ -1420,11 +1420,13 @@ impl EditorApp {
 
     // Читаем общий ввод кадра, важный для жеста: Escape отменяет редактирование.
     fn follow_gesture_input(&mut self, ui: &egui::Ui) {
+        // Протяжка ползунка внутри самого меню важнее: Escape возвращает значение, а не меню.
+        let is_dragging =
+            self.controller.gesture_active() && ui.input(|input| input.pointer.any_down());
+        let is_menu_first = egui::Popup::is_any_open(ui.ctx()) && !is_dragging;
         // TextEdit, modal и popup имеют приоритет над Escape жеста: иначе закрытый диалог
         // одновременно отменил бы скрытую правку под ним.
-        if self.modal_blocks_editor_input()
-            || ui.ctx().egui_wants_keyboard_input()
-            || egui::Popup::is_any_open(ui.ctx())
+        if self.modal_blocks_editor_input() || ui.ctx().egui_wants_keyboard_input() || is_menu_first
         {
             return;
         }

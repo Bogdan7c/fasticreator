@@ -73,7 +73,7 @@ fn format_version(project: &Project) -> u32 {
         text.any(|text| !is_simple(text))
     };
     let has_ceiling = project.settings().audio().ceiling() != Volume::UNITY;
-    let has_automation = has_track(project, |mix| !is_mixed_by_hand(mix));
+    let has_automation = has_track(project, |track| !is_mixed_by_hand(track));
     if has_ceiling || has(has_voice_care) || has_automation {
         FORMAT_VERSION
     } else if is_mixed(project) {
@@ -98,16 +98,19 @@ fn format_version(project: &Project) -> u32 {
 /// Трогали ли громкость дорожек или общего выхода: прежний редактор потерял бы её молча.
 fn is_mixed(project: &Project) -> bool {
     project.settings().audio().master() != Volume::UNITY
-        || has_track(project, |mix| mix != TrackMix::default())
+        || has_track(project, |track| track.mix() != TrackMix::default())
 }
 
-/// Хватает ли дорожке громкости, баланса и соло, то есть обходится ли она без автоматики.
-fn is_mixed_by_hand(mix: TrackMix) -> bool {
-    mix.role == RoleChoice::Guessed && !mix.ducking.is_on()
+/// Хватает ли дорожке громкости, баланса и соло: ни автоматики, ни своих эффектов у неё нет.
+fn is_mixed_by_hand(track: &Track) -> bool {
+    let mix = track.mix();
+    track.effects().instances().is_empty()
+        && mix.role == RoleChoice::Guessed
+        && !mix.ducking.is_on()
 }
 
 /// Есть ли в проекте, считая составные клипы, дорожка с таким сведением.
-fn has_track(project: &Project, property: impl Fn(TrackMix) -> bool) -> bool {
+fn has_track(project: &Project, property: impl Fn(&Track) -> bool) -> bool {
     let compounds = project.compounds().iter();
     let sequences = compounds.map(|compound| SequenceId::Compound(compound.id()));
     let mut montages = std::iter::once(SequenceId::Root)
@@ -115,7 +118,7 @@ fn has_track(project: &Project, property: impl Fn(TrackMix) -> bool) -> bool {
         .filter_map(|sequence| project.montage(sequence));
     montages.any(|montage| {
         let mut tracks = montage.tracks().iter();
-        tracks.any(|track| property(track.mix()))
+        tracks.any(&property)
     })
 }
 
@@ -259,6 +262,12 @@ pub(super) fn track_file(track: &Track) -> TrackFile {
             RoleChoice::Chosen(SoundRole::Effects) => Some(SoundRoleFile::Effects),
         },
         ducking_db: track.mix().ducking.db(),
+        effects: track
+            .effects()
+            .instances()
+            .iter()
+            .map(effect_file)
+            .collect(),
         // Клипы в порядке времени.
         clips: track.clips().iter().map(clip_file).collect(),
     }
@@ -556,6 +565,7 @@ mod tests {
                     // Звук включён.
                     muted: false,
                     mix: Default::default(),
+                    effects: Default::default(),
                     // Клип со скоростью 1.25 и дробным началом.
                     clips: vec![ClipRestore {
                         // Идентификатор клипа.

@@ -3,8 +3,10 @@
 use super::{Evidence, evidence, harness_with, settle};
 use crate::app::EditorApp;
 use crate::editor::{EditorCommand, volume_edit::with_point_at};
+use crate::model::creative::EffectKind;
+use crate::model::effects::{BuiltInEffect, EffectSettings};
 use crate::model::fixtures::FixtureId;
-use crate::model::project::{TrackKind, TrackState, VolumeLine};
+use crate::model::project::{TrackEffectChange, TrackKind, TrackState, VolumeLine};
 use crate::model::sound_care::Ducking;
 use crate::model::sound_mix::{Balance, Volume};
 use crate::model::time::Time;
@@ -28,6 +30,10 @@ fn open_role_menu(ui: &mut Harness<'static, EditorApp>) {
     let track = tracks.find(|track| track.mix().solo).unwrap().id();
     let state = TrackState::Ducking(Ducking::USUAL);
     let command = EditorCommand::SetTrackState { track, state };
+    app.controller.apply(command).unwrap();
+    let low_cut = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::HighPass));
+    let change = TrackEffectChange::Add(low_cut);
+    let command = EditorCommand::ChangeTrackEffects { track, change };
     app.controller.apply(command).unwrap();
     let mut marks = ui.get_all_by_label("Audio 1 role");
     marks.next().unwrap().click();

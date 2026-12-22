@@ -263,6 +263,7 @@ pub(crate) fn project_with_asset_path(
                 locked: false,
                 // Звук включён.
                 muted: false,
+                effects: Default::default(),
                 mix: Default::default(),
                 // Один клип на дорожке.
                 clips: vec![ClipRestore {

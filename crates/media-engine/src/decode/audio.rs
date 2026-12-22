@@ -93,7 +93,11 @@ impl AudioReader {
         }
         let available = (self.ready.len() - self.consumed).min(target.len());
         let (from_file, silence) = target.split_at_mut(available);
-        from_file.copy_from_slice(&self.ready[self.consumed..self.consumed + available]);
+        let decoded = &self.ready[self.consumed..self.consumed + available];
+        for (value, decoded) in from_file.iter_mut().zip(decoded) {
+            // Испорченный отсчёт (не число) навсегда заглушил бы фильтры и измерители дальше.
+            *value = if decoded.is_finite() { *decoded } else { 0.0 };
+        }
         silence.fill(0.0);
         self.consumed += available;
         // Отданное выбрасываем крупными кусками, чтобы не сдвигать память на каждый вызов.

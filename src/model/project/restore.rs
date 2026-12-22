@@ -118,6 +118,7 @@ pub struct TrackRestore {
     // Приглушение звука дорожки.
     pub muted: bool,
     pub mix: TrackMix,
+    pub effects: EffectStack,
     // Клипы дорожки: порядок в файле не важен, дорожка сама держит порядок по времени.
     pub clips: Vec<ClipRestore>,
 }
@@ -311,6 +312,10 @@ impl Project {
             // У картинки сведения нет: чужое соло на ней заглушило бы весь звук, а снять его негде.
             if track.kind == TrackKind::Audio {
                 built.mix = track.mix;
+                built.effects = track.effects.clone();
+            }
+            for effect in built.effects.instances() {
+                claim_id(IdKind::Effect, effect.id().value(), &mut claims.ids)?;
             }
             // Дорожки стоят в документе в том порядке, в котором записаны в файле.
             tracks.push(built);
@@ -644,6 +649,7 @@ mod tests {
             // Звук дорожки включён.
             muted: false,
             mix: Default::default(),
+            effects: Default::default(),
             // Один клип на дорожке.
             clips: vec![clip_restore(clip_id, 1, start_secs, end_secs)],
         }
@@ -686,6 +692,7 @@ mod tests {
                     // Звук дорожки включён.
                     muted: false,
                     mix: Default::default(),
+                    effects: Default::default(),
                     // Один клип на дорожке.
                     clips: vec![clip_restore(3, 1, 0.0, 5.0)],
                 }],
@@ -740,6 +747,7 @@ mod tests {
             // Звук дорожки включён.
             muted: false,
             mix: Default::default(),
+            effects: Default::default(),
             // Один клип на дорожке.
             clips: vec![clip_restore(5, 1, 6.0, 8.0)],
         });

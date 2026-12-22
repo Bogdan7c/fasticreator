@@ -1,6 +1,8 @@
 //! Громкость, баланс, соло и общий выход в файле проекта.
+use crate::model::creative::EffectKind;
+use crate::model::effects::{BuiltInEffect, EffectSettings};
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
-use crate::model::project::{ClipSpec, Project, Speed, TrackKind, TrackState};
+use crate::model::project::{ClipSpec, Project, Speed, TrackEffectChange, TrackKind, TrackState};
 use crate::model::sound_care::{Ducking, RoleChoice, SoundRole, VoiceCare};
 use crate::model::sound_mix::{Balance, TrackMix, Volume};
 use crate::model::time::{Time, TimeRange};
@@ -53,6 +55,14 @@ fn sound_care_survives_the_file_in_a_new_format() {
         assert_eq!(file["version"], FORMAT_VERSION);
         assert!(reopen(&file) == project, "{state:?}");
     }
+    let mut project = Project::new(Default::default());
+    let track = project.add_track(TrackKind::Audio, "A1");
+    let settings = EffectSettings::new(BuiltInEffect::Compressor).with_value("ratio", 7);
+    let change = TrackEffectChange::Add(EffectKind::BuiltIn(settings));
+    project.change_track_effects(track, change).unwrap();
+    let file = file_of(&project);
+    assert_eq!(file["version"], FORMAT_VERSION);
+    assert!(reopen(&file) == project);
     let mut project = Project::new(Default::default());
     let track = project.add_track(TrackKind::Audio, "A1");
     let length = Time::try_from_secs_f64(5.0).unwrap();

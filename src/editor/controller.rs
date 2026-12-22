@@ -816,6 +816,10 @@ fn run_command(
             .remove_transition(transition)
             .map(|outcome| edited(outcome, DocumentChange::TransitionRemoved { transition }))
             .map_err(CommandError::Clip),
+        EditorCommand::ChangeTrackEffects { track, change } => document
+            .change_track_effects(track, change)
+            .map(|outcome| edited(outcome, DocumentChange::TrackStateChanged { track }))
+            .map_err(CommandError::Clip),
         // Правка состояния дорожки: видимость, блокировка или звук.
         EditorCommand::SetTrackState { track, state } => document
             .set_track_state(track, state)

@@ -52,6 +52,7 @@ pub struct PlaybackTrack {
     visible: bool,
     muted: bool,
     mix: TrackMix,
+    effects: EffectStack,
     /// Клипы молчат: дорожка выключена или слушают соло других.
     silenced: bool,
     clips: Vec<PlaybackClip>,
@@ -66,6 +67,7 @@ impl PlaybackTrack {
             visible: track.visible(),
             muted: track.muted(),
             mix: track.mix(),
+            effects: track.effects().clone(),
             silenced: track.is_silenced_among(neighbours),
             clips: track
                 .clips()
@@ -96,6 +98,11 @@ impl PlaybackTrack {
             TrackKind::Audio => !self.muted,
         }
     }
+    /// Эффекты на всю дорожку.
+    pub fn effects(&self) -> &EffectStack {
+        &self.effects
+    }
+
     pub fn mix(&self) -> TrackMix {
         self.mix
     }

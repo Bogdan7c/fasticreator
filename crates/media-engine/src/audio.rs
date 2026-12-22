@@ -8,16 +8,19 @@ use crate::{
     render::LayerIssue,
     time::{MediaRange, MediaTime},
     timeline::{
-        AudioClip, AudioFormat, Material, MediaSegment, Pace, Pitch, PlaybackSpeed, Timeline,
+        AudioClip, AudioFormat, AudioTrack, Material, MediaSegment, Pace, Pitch, PlaybackSpeed,
+        StyleSource, Timeline,
     },
 };
 use effects::{EffectRun, Request};
 use layers::{Ceiling, OpenLayer};
 use master::Master;
 use nested::Desk;
+use ramp::RAMP;
 use std::{
     collections::{BTreeSet, HashMap},
     path::PathBuf,
+    sync::Arc,
 };
 use strip::Strip;
 
@@ -131,9 +134,25 @@ struct OpenClip {
     /// Отсчёт клипа, который читатель отдаст следующим.
     next_sample: i64,
     effects: EffectRun,
+    /// Громкость, с которой клип звучал, и отсчёт клипа, до которого он дозвучал.
+    heard: Option<(Arc<dyn StyleSource>, i64)>,
 }
 
 impl OpenClip {
+    /// Запоминает громкость куска и отвечает прежней, если её сменили прямо во время звучания:
+    /// от неё нужно перейти плавно. После прыжка переходить не от чего.
+    fn replaced_style(
+        &mut self,
+        clip: &AudioClip,
+        start: i64,
+        frames: usize,
+    ) -> Option<Arc<dyn StyleSource>> {
+        let end = start + frames as i64;
+        let (style, heard_until) = self.heard.replace((clip.style.clone(), end))?;
+        let is_same = std::ptr::addr_eq(Arc::as_ptr(&style), Arc::as_ptr(&clip.style));
+        (heard_until == start && !is_same).then_some(style)
+    }
+
     /// Читает исходный звук клипа с отсчёта `at`; за концом файла — тишина.
     fn read_source(
         voice: &mut Voice,
@@ -281,6 +300,8 @@ struct Stack {
     layers: HashMap<u64, OpenLayer>,
     /// Полосы дорожек по высоте.
     strips: HashMap<usize, Strip>,
+    /// Эффекты дорожек: номер дорожки и её звук, который через них идёт.
+    track_effects: HashMap<u64, EffectRun>,
 }
 
 impl Stack {
@@ -321,6 +342,10 @@ impl Stack {
         self.clips.retain(|id, _| {
             let mut clips = scene.timeline.audio_clips.iter();
             clips.any(|clip| clip.id == *id && still_ahead(clip.range))
+        });
+        self.track_effects.retain(|id, _| {
+            let mut tracks = scene.timeline.audio_tracks.iter();
+            tracks.any(|track| track.id == *id && !track.effects.at(MediaTime::ZERO).is_empty())
         });
         self.layers.retain(|id, _| {
             let mut layers = scene.timeline.audio_layers.iter();
@@ -364,7 +389,7 @@ impl Stack {
                 continue;
             }
             let mut sound = vec![0.0; target.len()];
-            if !self.add_clips(scene, height, start, &mut sound, faults) {
+            if !self.read_track(scene, (height, track), start, &mut sound, faults) {
                 continue;
             }
             self.strips.entry(height).or_default().add(
@@ -374,6 +399,49 @@ impl Stack {
                 &mut sound,
                 target,
             );
+        }
+    }
+
+    /// Читает звук одной дорожки вместе с её эффектами. Отвечает, было ли там что-нибудь.
+    fn read_track(
+        &mut self,
+        scene: Scene<'_>,
+        (height, track): (usize, Option<&AudioTrack>),
+        start: i64,
+        sound: &mut [f32],
+        faults: &mut Faults,
+    ) -> bool {
+        let at = MediaTime::from_samples(start, scene.format.sample_rate);
+        let affected =
+            track.filter(|track| !track.effects.at(at).is_empty() && !faults.is_broken(track.id));
+        let Some(track) = affected else {
+            return self.add_clips(scene, height, start, sound, faults);
+        };
+        let request = Request {
+            format: scene.format,
+            effects: &track.effects,
+            origin: MediaTime::ZERO,
+            start,
+            length: sound.len(),
+        };
+        // На время чтения эффекты забираем: внутри читаются клипы этой же стопки.
+        let mut run = self.track_effects.remove(&track.id).unwrap_or_default();
+        let heard = run.read(&request, |at, portion| {
+            self.add_clips(scene, height, at, portion, faults);
+            Ok(())
+        });
+        match heard {
+            Ok(heard) => {
+                self.track_effects.insert(track.id, run);
+                sound.copy_from_slice(&heard.processed);
+                // Пустое место дорожки тоже читается: у эффектов бывает хвост.
+                true
+            }
+            Err(error) => {
+                // Сломанные эффекты пропускаются: тот же кусок звучит без них.
+                faults.record(track.id, error);
+                self.add_clips(scene, height, start, sound, faults)
+            }
         }
     }
 
@@ -426,6 +494,9 @@ impl Stack {
         let open = self.open_clip(format, clip)?;
         let samples = open.read(clip, clip_sample, block.len())?;
         let channels = usize::from(format.channels.max(1));
+        let frames = block.len() / channels;
+        let replaced = open.replaced_style(clip, clip_sample, frames);
+        let ramp = RAMP.min(frames);
         for (step, (target, source)) in block
             .chunks_mut(GAIN_STEP * channels)
             .zip(samples.chunks(GAIN_STEP * channels))
@@ -435,10 +506,19 @@ impl Stack {
                 clip_sample + (step * GAIN_STEP) as i64,
                 format.sample_rate,
             );
-            let gain =
-                clip.style.gain_at(clip.range.start.saturating_add(inside)) * fade(clip, inside);
-            for (sum, sample) in target.iter_mut().zip(source) {
-                *sum += sample * gain;
+            let at = clip.range.start.saturating_add(inside);
+            let fade = fade(clip, inside);
+            let gain = clip.style.gain_at(at) * fade;
+            let first = step * GAIN_STEP;
+            let previous = replaced.as_ref().filter(|_| first < ramp);
+            let previous = previous.map_or(gain, |style| style.gain_at(at) * fade);
+            let frames = target.chunks_mut(channels).zip(source.chunks(channels));
+            for (index, (target, source)) in frames.enumerate() {
+                let share = ((first + index + 1) as f32 / ramp as f32).min(1.0);
+                let gain = previous + (gain - previous) * share;
+                for (sum, sample) in target.iter_mut().zip(source) {
+                    *sum += sample * gain;
+                }
             }
         }
         Ok(())
@@ -471,6 +551,7 @@ impl Stack {
                     voice,
                     next_sample: i64::MIN,
                     effects: EffectRun::default(),
+                    heard: None,
                 },
             );
         }

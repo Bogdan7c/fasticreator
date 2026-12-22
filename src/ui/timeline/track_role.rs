@@ -2,9 +2,9 @@
 //!
 //! Программа догадывается сама. Ошиблась — занятие меняют здесь одним нажатием, тут же музыке
 //! велят уступать речи.
-use super::TimelineAction;
 use super::toolbar::report_control_accessibility;
 use super::track_sound::{SoundDocuments, sound_name};
+use super::{TimelineAction, track_effects};
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::project::{Track, TrackState};
@@ -18,13 +18,16 @@ use crate::widgets::menu::{
 use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberValue};
 use crate::widgets::timeline_icons::{TimelineIconKind, draw_timeline_icon};
 use egui::{
-    Align, Color32, Id, Layout, Painter, Popup, PopupCloseBehavior, Rect, RichText, Sense, Ui, Vec2,
+    Align, Color32, Id, Layout, Painter, Popup, PopupCloseBehavior, Rect, RichText, ScrollArea,
+    Sense, Ui, Vec2,
 };
 
 /// Поле вокруг значка, в которое ещё попадает щелчок.
 const REACH: f32 = 4.0;
 /// Мельче приглушение на слух незаметно.
 const SHALLOWEST_DB: f64 = 3.0;
+/// Меню не занимает по высоте больше этой доли окна.
+const LARGEST_SHARE: f32 = 0.6;
 const DEPTH_WIDTH: f32 = 62.0;
 const ROW_INSET: f32 = 8.0;
 
@@ -85,7 +88,15 @@ pub(super) fn show(
     let response = response.on_hover_text(hint);
     Popup::menu(&response)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-        .show(|menu| show_menu(menu, (track, role), config, actions));
+        .show(|menu| {
+            // С несколькими эффектами меню выше невысокого окна.
+            let height = menu.ctx().content_rect().height() * LARGEST_SHARE;
+            ScrollArea::vertical()
+                .max_height(height)
+                // Меню растёт вверх от значка: место под значком его не ограничивает.
+                .min_scrolled_height(height)
+                .show(menu, |menu| show_menu(menu, (track, role), config, actions));
+        });
 }
 
 fn show_menu(
@@ -133,6 +144,8 @@ fn show_menu(
     if ducking.is_on() {
         show_depth(menu, track, config, actions);
     }
+    menu_separator(menu, config);
+    track_effects::show(menu, track, config, actions);
 }
 
 /// Насколько тише становится дорожка.

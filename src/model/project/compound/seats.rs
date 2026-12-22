@@ -2,6 +2,7 @@
 //! не закрыть и самим не спрятаться.
 
 use super::{Clip, ClipOpError, Project, Track};
+use crate::model::creative::EffectStack;
 use crate::model::ids::TrackId;
 use crate::model::project::TrackKind;
 use crate::model::sound_care::{Ducking, RoleChoice};
@@ -18,19 +19,21 @@ pub(super) enum Growth {
 }
 
 /// Видна ли дорожка и слышна ли: клип не должен попасть на дорожку с другим состоянием.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) struct Presence {
     pub(super) visible: bool,
     pub(super) muted: bool,
     pub(super) mix: TrackMix,
+    pub(super) effects: EffectStack,
 }
 
 impl Presence {
-    pub(super) const fn of(track: &Track) -> Self {
+    pub(super) fn of(track: &Track) -> Self {
         Self {
             visible: track.visible,
             muted: track.muted,
             mix: track.mix,
+            effects: track.effects.clone(),
         }
     }
 
@@ -44,24 +47,26 @@ impl Presence {
             role: RoleChoice::Guessed,
             ducking: Ducking::OFF,
         },
+        effects: EffectStack::EMPTY,
     };
 
-    pub(super) const fn with_solo(mut self, solo: bool) -> Self {
+    pub(super) fn with_solo(mut self, solo: bool) -> Self {
         self.mix.solo = solo;
         self
     }
 
-    pub(super) const fn with_ducking(mut self, ducking: Ducking) -> Self {
+    pub(super) fn with_ducking(mut self, ducking: Ducking) -> Self {
         self.mix.ducking = ducking;
         self
     }
 
     /// Дорожка составного клипа, который сам лежит на дорожке `outer`.
-    pub(super) fn under(self, outer: Self) -> Self {
+    pub(super) fn under(self, outer: &Self) -> Self {
         Self {
             visible: self.visible && outer.visible,
             muted: self.muted || outer.muted,
             mix: self.mix.through(outer.mix),
+            effects: self.effects.followed_by(&outer.effects),
         }
     }
 }
@@ -121,7 +126,7 @@ impl Project {
         if let Some(track) = neighbour.filter(|track| self.seats(track, newcomers)) {
             return Ok(track.id);
         }
-        Ok(self.add_seat(new_index, newcomers.kind, newcomers.presence))
+        Ok(self.add_seat(new_index, newcomers.kind, &newcomers.presence))
     }
 
     /// Новая дорожка на указанной строке списка.
@@ -129,7 +134,7 @@ impl Project {
         &mut self,
         index: usize,
         kind: TrackKind,
-        presence: Presence,
+        presence: &Presence,
     ) -> TrackId {
         let name = self.next_track_name(kind);
         let id = self.ids.track();
@@ -137,6 +142,7 @@ impl Project {
         track.visible = presence.visible;
         track.muted = presence.muted;
         track.mix = presence.mix;
+        track.effects = presence.effects.with_fresh_ids(&mut self.ids);
         self.tracks.insert(index, track);
         id
     }
