@@ -1678,6 +1678,9 @@ mod range_tests;
 // Финальная приёмка пользовательского маршрута и отказов в настоящем UI-кадре.
 #[cfg(test)]
 mod acceptance_tests;
+
+#[cfg(test)]
+mod live_controls_tests;
 // Сквозная export приёмка: шапка, modal, immutable snapshot и terminal media event.
 #[cfg(test)]
 mod export_tests;

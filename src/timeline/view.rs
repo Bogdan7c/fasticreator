@@ -14,6 +14,7 @@
 //! viewport прибавляется один раз — там, где рисуется фигура.
 
 use crate::model::time::{TICKS_PER_SECOND, Time, TimeSpan};
+use core::ops::RangeInclusive;
 
 // Нижний предел масштаба: около часа проекта в ширину панели.
 pub const MIN_PIXELS_PER_SECOND: f32 = 0.01;
@@ -21,6 +22,9 @@ pub const MIN_PIXELS_PER_SECOND: f32 = 0.01;
 pub const MAX_PIXELS_PER_SECOND: f32 = 400.0;
 // Во сколько раз меняет масштаб один шаг кнопки или одно деление колеса.
 pub const ZOOM_STEP_FACTOR: f32 = 1.2;
+// Левый конец ползунка: вписанный проект, сжатый ещё во столько раз. Место за концом остаётся,
+// но ход ползунка не уходит на масштабы, где монтаж превращается в точку.
+const SLIDER_ROOM_PAST_FIT: f32 = 4.0;
 // Короче этого отрезка видимый диапазон не бывает: ещё мельче сетка рисок сливается.
 pub const MIN_VISIBLE_SPAN_SECS: f64 = 0.02;
 // Короткий проект вписывается в ширину тела, но не теснее одной секунды:
@@ -77,6 +81,12 @@ impl TimelineZoom {
                 bounded_pixels_per_second(pixels_per_second, body_width)
             }
         }
+    }
+
+    /// Масштабы, между которыми ходит ползунок: от «весь проект с запасом» до отдельных кадров.
+    pub fn slider_range(project: TimeSpan, body_width: f32) -> RangeInclusive<f32> {
+        let fitted = Self::Fit.pixels_per_second(project, body_width);
+        (fitted / SLIDER_ROOM_PAST_FIT).max(MIN_PIXELS_PER_SECOND)..=MAX_PIXELS_PER_SECOND
     }
 
     // Проверяем, вписан ли проект в ширину тела.
@@ -465,6 +475,18 @@ mod tests {
         assert!(zoomed.pixels_per_second() <= MAX_PIXELS_PER_SECOND);
         // Видимый диапазон остаётся длиннее минимального.
         assert!(zoomed.visible_span(BODY_WIDTH).as_secs_f64() >= MIN_VISIBLE_SPAN_SECS * 0.99);
+    }
+
+    /// Вписанный проект любой длины лежит внутри шкалы, и влево от него остаётся запас.
+    #[test]
+    fn slider_range_follows_the_project_length() {
+        for secs in [0.0, 8.0, 3600.0, 360_000.0] {
+            let project = TimeSpan::of_project(Time::try_from_secs_f64(secs).unwrap());
+            let fitted = TimelineZoom::Fit.pixels_per_second(project, 1200.0);
+            let range = TimelineZoom::slider_range(project, 1200.0);
+            assert!(range.start() < range.end(), "{secs}: {range:?}");
+            assert!(range.contains(&fitted), "{secs}: {fitted} вне {range:?}");
+        }
     }
 
     // Проверяем вписывание: масштаб считается из рабочего диапазона проекта и ширины тела дорожек.

@@ -11,7 +11,7 @@ use crate::model::project::ClipEdge;
 use crate::model::time::{Time, TimeSpan};
 use crate::state::UiState;
 use crate::state::timeline::TimelineTool;
-use crate::timeline::view::{MAX_PIXELS_PER_SECOND, MIN_PIXELS_PER_SECOND, TimelineView};
+use crate::timeline::view::{TimelineView, TimelineZoom};
 use crate::ui::editor_request::{EditorActionRequest, hint_of};
 use crate::ui::timeline::TimelineAction;
 use crate::widgets::chrome::track_slider;
@@ -245,11 +245,12 @@ fn show_zoom(right: &mut Ui, state: &mut UiState, frame: ToolbarFrame, config: &
         .view(frame.project, frame.clips_width)
         .pixels_per_second()
         .log2();
-    // Границы ползунка — те же пределы масштаба, что у геометрии.
+    // Границы зависят от длины проекта: весь ход ползунка приходится на полезные масштабы.
+    let scales = TimelineZoom::slider_range(frame.project, frame.clips_width);
     let response = track_slider(
         right,
         &mut zoom_level,
-        MIN_PIXELS_PER_SECOND.log2()..=MAX_PIXELS_PER_SECOND.log2(),
+        scales.start().log2()..=scales.end().log2(),
         ZOOM_SLIDER_WIDTH,
         // Подпись нужна программе чтения с экрана: значков рядом с дорожкой нет.
         "Timeline zoom",

@@ -370,7 +370,7 @@ pub fn track_slider_with(
     config: &AppConfig,
 ) -> Response {
     let size = Vec2::new(width, 18.0);
-    let response =
+    let mut response =
         allocate_control_with_id(ui, name.id, size, Sense::click_and_drag(), availability);
     let rect = response.rect;
     let painter = ui.painter_at(rect);
@@ -387,7 +387,13 @@ pub fn track_slider_with(
         && let Some(pos) = response.interact_pointer_pos()
     {
         let next = ((pos.x - grip - track.left()) / track.width()).clamp(0.0, 1.0);
-        *value = minimum + next * (maximum - minimum);
+        let moved = minimum + next * (maximum - minimum);
+        // egui не видит, что виджет сменил число: без отметки `changed()` у владельца всегда ложь,
+        // и ползунок двигался бы впустую.
+        if moved != *value {
+            *value = moved;
+            response.mark_changed();
+        }
     }
     let t = ((*value - minimum) / (maximum - minimum)).clamp(0.0, 1.0);
     let filled = Rect::from_min_max(
