@@ -11,7 +11,7 @@
 
 use crate::model::project::NewTrackPlace;
 use crate::model::time::Time;
-use crate::state::drag::TimelineDrag;
+use crate::state::drag::{PendingTrack, TimelineDrag};
 // Импортируем прямоугольник, границы, живописец и отклик: плашка рисуется по готовому месту.
 use egui::{Color32, Painter, PointerButton, Pos2, Rangef, Rect, Response, Sense, Stroke, Ui};
 // Импортируем вид курсора: за край плашки тянут обрезку, за тело — перемещение.
@@ -300,7 +300,7 @@ pub fn draw_preview(
         // Перемещение: тень встаёт на места из плана.
         DragKind::Move => {
             if let Some(pending) = drag.pending_track() {
-                draw_new_track(painter, &ctx, drag, pending.place);
+                draw_new_track(painter, &ctx, drag, pending);
             }
             // Перебираем места, посчитанные планом.
             for placement in drag.preview() {
@@ -562,10 +562,10 @@ fn draw_new_track(
     painter: &Painter,
     ctx: &ClipsContext<'_>,
     drag: &TimelineDrag,
-    place: NewTrackPlace,
+    pending: &PendingTrack,
 ) {
     let tracks = ctx.document.tracks();
-    let edge = match place {
+    let edge = match pending.place {
         NewTrackPlace::Above(neighbour) => ctx
             .rows
             .span(track_index_of(ctx.document, neighbour))
@@ -583,8 +583,7 @@ fn draw_new_track(
     let (Some(edge), Some(anchor)) = (edge, anchor) else {
         return;
     };
-    let shift = drag.time_shift().ticks();
-    let start = Time::from_ticks(anchor.start.ticks().saturating_add(shift));
+    let start = pending.lift.start;
     let end = Time::from_ticks(start.ticks().saturating_add(anchor.duration.ticks()));
     let line = Rect::from_x_y_ranges(
         Rangef::new(

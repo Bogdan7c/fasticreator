@@ -609,6 +609,11 @@ impl Project {
                     // Соседа не нашли: без якоря новую дорожку не поставить.
                     return ShiftPlan::Conflict { by };
                 };
+                // Тянут звук, а место занято у его картинки: новая звуковая дорожка не поможет.
+                let blocked_kind = self.track(above).map(Track::kind);
+                if (blocked_kind == Some(TrackKind::Audio)) != (kind == TrackKind::Audio) {
+                    return ShiftPlan::Conflict { by };
+                }
                 // Просим вызывающий код создать дорожку при подтверждении жеста.
                 ShiftPlan::NeedsTrack { above, kind }
             }

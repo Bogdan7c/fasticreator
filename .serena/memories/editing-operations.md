@@ -31,3 +31,7 @@ Rules:
 ## Retiming (2026-12)
 
 `Project::retime_clip(clip, speed, gap, links)` (`src/model/project/retime.rs`) is the only path for the speed command: with the magnet the main track follows in both directions; otherwise picture/text tracks only give way (no overlap), sound tracks stay. `set_clip_speed` is a primitive that does not look at neighbours. The inspector gets the policies through `InspectorSelection::with_policies`.
+
+## Moving onto a new track (2026-12)
+
+`Project::plan_lift` (`model/project/magnetic_move.rs`) is the only planner for a clip that gets its own track, both for a drop outside the track list and for `ShiftPlan::NeedsTrack`. It returns `LiftPlan { start, companions }`: when a sound is lifted, its picture on the main track decides the start (magnet rearranges, without the magnet an occupied place is a conflict). `move_sound_rows` sends linked sound clips to the row under the pointer; rows are counted from the gesture snapshot. Never move a partner by the raw pointer shift: that produced overlapping clips on the main track.

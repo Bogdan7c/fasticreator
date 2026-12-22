@@ -345,10 +345,10 @@ pub fn finish(
                 actions.push(EditorAction::Command(EditorCommand::MoveClipToNewTrack {
                     // Клип жеста один: новая дорожка описывает только его.
                     clip: drag.primary(),
-                    start: shift_start(&drag, drag.time_shift()),
+                    start: pending.lift.start,
                     place: pending.place,
                 }));
-                actions.extend(actions_for_steps(&pending.companions));
+                actions.extend(actions_for_steps(&pending.lift.companions));
             }
             // Подтверждение заканчивает транзакцию: запись истории получает сделанное.
             actions.push(EditorAction::CommitGesture);

@@ -10,7 +10,7 @@
 //! координаты приходят обычными числами, поэтому его проверяют тесты без окна.
 
 // Импортируем край клипа: обрезка бывает только у двух границ.
-use crate::model::project::{ClipEdge, EditStep, FineTrim, NewTrackPlace};
+use crate::model::project::{ClipEdge, FineTrim, LiftPlan, NewTrackPlace};
 // Импортируем вход и выход плана размещения: жест считает предпросмотр теми же типами.
 use crate::model::project::{PlacedClip, PlannedClip};
 // Импортируем устойчивый идентификатор: жест адресует клипы значениями.
@@ -36,8 +36,8 @@ pub enum DragKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingTrack {
     pub place: NewTrackPlace,
-    /// Что сдвигается следом: связанный звук и соседи, смыкающие оставленное место.
-    pub companions: Vec<EditStep>,
+    /// Где встанет сам клип и что сдвинется следом.
+    pub lift: LiftPlan,
 }
 
 // Активный жест перетаскивания на таймлайне.

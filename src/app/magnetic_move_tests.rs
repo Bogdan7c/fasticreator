@@ -1,6 +1,7 @@
 //! Перенос клипов мышью, когда включён магнит главной дорожки.
 
 use super::gesture_tests::{drag_from_to, secs, video_chips};
+use super::tests::{clip_chip_rects, raw_input, run_frame_output};
 use super::*;
 use crate::model::creative::TransitionKind;
 use crate::model::effects::BuiltInTransition;
@@ -54,6 +55,26 @@ impl Scene {
         // Каждый жест идёт в своём контексте: часы кадров начинаются заново.
         self.context = Context::default();
         video_chips(&self.context, &mut self.app)
+    }
+
+    fn sound_chips(&mut self) -> Vec<Rect> {
+        self.context = Context::default();
+        let frame = run_frame_output(&self.context, &mut self.app, raw_input(Vec::new(), 0.0));
+        clip_chip_rects(&frame.shapes, self.app.config.theme.clip_audio)
+    }
+
+    /// Клипы главной дорожки не заходят друг на друга.
+    fn assert_no_overlap(&self) {
+        let document = self.app.document();
+        let clips = document.main_track().and_then(|main| document.track(main));
+        for pair in clips.unwrap().clips().windows(2) {
+            assert!(
+                pair[0].end() <= pair[1].start(),
+                "клипы перекрылись: {:?} и {:?}",
+                pair[0].timeline(),
+                pair[1].timeline()
+            );
+        }
     }
 
     fn drag(&mut self, from: Pos2, by: Vec2) {
@@ -171,4 +192,87 @@ fn a_clip_dragged_above_the_tracks_gets_its_own() {
     scene.drag(top.center(), Vec2::new(-right * 1.2, down));
     assert_eq!(scene.row_of(lifted), scene.row_of(scene.video[0]));
     assert_eq!(scene.starts(), [secs(0.0), secs(2.0), secs(4.0)]);
+}
+
+/// Звук уводят на новую дорожку: картинка остаётся в монтаже и ни на кого не наезжает.
+#[test]
+fn a_sound_dragged_below_the_tracks_keeps_its_picture_in_the_montage() {
+    for sideways in [0.0, 0.3, 0.8, -0.8, 3.0] {
+        let mut scene = Scene::new();
+        let chip = scene.sound_chips()[1];
+        let by = Vec2::new(chip.width() * sideways, chip.height() * 3.0);
+        scene.drag(chip.center(), by);
+        assert_eq!(scene.app.document().tracks().len(), 3, "сдвиг {sideways}");
+        assert_eq!(scene.row_of(scene.audio[1]), 2);
+        // Внутри сверяется и то, что пары не разошлись.
+        scene.starts();
+        scene.assert_no_overlap();
+        scene.app.controller.undo().unwrap();
+        assert_eq!(scene.app.document().tracks().len(), 2);
+        assert_eq!(scene.starts(), [secs(0.0), secs(2.0), secs(4.0)]);
+    }
+}
+
+/// Без магнита соседи не расступаются: звук не уводит картинку на занятое место.
+#[test]
+fn without_the_magnet_a_sound_does_not_push_its_picture_onto_a_neighbour() {
+    let mut scene = Scene::new();
+    scene.app.state.timeline.toggle_main_magnet();
+    let chip = scene.sound_chips()[1];
+    let by = Vec2::new(chip.width() * 0.4, chip.height() * 3.0);
+    scene.drag(chip.center(), by);
+    assert_eq!(scene.starts(), [secs(0.0), secs(2.0), secs(4.0)]);
+    assert_eq!(scene.app.document().tracks().len(), 2);
+    // Справа от последнего клипа свободно: пара едет целиком.
+    let chip = scene.sound_chips()[2];
+    scene.drag(chip.center(), by);
+    assert_eq!(scene.app.document().tracks().len(), 3);
+    assert!(scene.starts()[2] > secs(4.5));
+    scene.assert_no_overlap();
+}
+
+/// Картинке не хватило места, она встала на новую дорожку, и её звук пришёл туда же.
+#[test]
+fn without_the_magnet_a_lifted_picture_takes_its_sound_along() {
+    let mut scene = Scene::new();
+    scene.app.state.timeline.toggle_main_magnet();
+    let chip = scene.chips()[0];
+    scene.drag(chip.center(), Vec2::new(chip.width() * 0.5, 0.0));
+    assert_eq!(scene.app.document().tracks().len(), 3);
+    assert!((scene.starts()[0].as_secs_f64() - 1.0).abs() < 0.1);
+    scene.assert_no_overlap();
+}
+
+/// Звук переносят на соседнюю звуковую дорожку: картинка стоит, пара остаётся парой.
+#[test]
+fn a_linked_sound_moves_to_another_sound_track() {
+    for magnet in [true, false] {
+        let mut scene = Scene::new();
+        if !magnet {
+            scene.app.state.timeline.toggle_main_magnet();
+        }
+        scene.app.apply_actions(vec![EditorAction::Command(
+            EditorCommand::MoveClipToNewTrack {
+                clip: scene.audio[2],
+                start: secs(4.0),
+                place: crate::model::project::NewTrackPlace::Bottom,
+            },
+        )]);
+        let chips = scene.sound_chips();
+        let down = Vec2::new(0.0, chips[2].center().y - chips[0].center().y);
+        assert!(down.y > 10.0, "вторая звуковая дорожка ниже: {chips:?}");
+        scene.drag(chips[0].center(), down);
+        assert_eq!(scene.row_of(scene.audio[0]), 2, "магнит: {magnet}");
+        assert_eq!(scene.starts(), [secs(0.0), secs(2.0), secs(4.0)]);
+        // И обратно.
+        let chips = scene.sound_chips();
+        let lowest = chips
+            .iter()
+            .copied()
+            .filter(|chip| chip.left() < chips[0].left() + 1.0 || chip.top() > chips[0].top())
+            .min_by(|a, b| a.left().total_cmp(&b.left()))
+            .unwrap();
+        scene.drag(lowest.center(), -down);
+        assert_eq!(scene.row_of(scene.audio[0]), 1, "магнит: {magnet}");
+    }
 }

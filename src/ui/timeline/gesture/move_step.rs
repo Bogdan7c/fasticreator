@@ -10,7 +10,7 @@
 //! читает документ, изменяемого доступа к состоянию нет, поэтому расчёт остаётся честным.
 
 // Импортируем план размещения и его итоги: по ним строится предпросмотр.
-use crate::model::project::{EditPlan, EditStep, NewTrackPlace, ShiftPlan, TrackKind};
+use crate::model::project::{ClipOpError, EditPlan, EditStep, NewTrackPlace, ShiftPlan, TrackKind};
 // Импортируем перенос с магнитом, политику связи и ответ магнита.
 use crate::model::project::{LinkPolicy, MagneticMove, RipplePlan};
 // Импортируем документ: по нему проверяется место.
@@ -31,20 +31,67 @@ use crate::timeline::snap::{snap_shift, targets};
 // Импортируем видимое окно времени: через него порог прилипания переводится во время.
 use crate::timeline::view::TimelineView;
 // Импортируем действия интерфейса: панель отправляет их владельцу документа.
-use crate::editor::{EditorAction, EditorCommand};
 // Импортируем описание места клипа: по нему рисуется предпросмотр.
 use crate::model::project::PlacedClip;
 // Импортируем действия и режимы монтажа из родительского модуля жеста.
 use super::{DragStep, EditModes, actions_for_steps};
 
-// Решение по перемещению: что считать и что отправить документу.
+/// Решение по перемещению: что показать и что отправить документу.
 enum MovePlan {
-    // Обычный план группы: клипы встают на места, свободная дорожка ищется перескоком.
-    Group(ShiftPlan),
-    // Магнит главной дорожки: правка и хвост дорожки идут шагами одного действия.
-    Magnet(EditPlan),
-    /// Клип увели за край списка дорожек.
+    /// Клипы встают на места. Вместе с ними могут ехать соседи и связанный звук.
+    Steps(Vec<EditStep>),
+    /// Место занято: мешающий клип краснеет, команда не отправляется.
+    Conflict { by: ClipId },
+    /// Правка не описывает монтаж: причину покажет отпускание кнопки.
+    Refused(ClipOpError),
+    /// Под клип нужна новая дорожка. Её заводит отпускание кнопки, а не движение мыши.
     NewTrack(PendingTrack),
+}
+
+impl MovePlan {
+    fn of_magnet(plan: EditPlan) -> Self {
+        match plan {
+            EditPlan::Steps(steps) => Self::Steps(steps),
+            EditPlan::Blocked { by } => Self::Conflict { by },
+            EditPlan::Refused(error) => Self::Refused(error),
+        }
+    }
+
+    /// Клип уходит на новую дорожку, а документ говорит, где он встанет и кто поедет следом.
+    fn lift(
+        project: &Project,
+        edit: MagneticMove<'_>,
+        place: NewTrackPlace,
+        modes: EditModes,
+    ) -> Self {
+        match project.plan_lift(edit, modes.magnet) {
+            Ok(lift) => Self::NewTrack(PendingTrack { place, lift }),
+            Err(ClipOpError::SpotTaken { by }) => Self::Conflict { by },
+            Err(error) => Self::Refused(error),
+        }
+    }
+
+    /// Обычный перенос группы: занятое место обходят по свободным дорожкам.
+    fn shift(project: &Project, edit: MagneticMove<'_>, modes: EditModes) -> Self {
+        let plan = project.plan_shift(edit.moving, edit.primary, edit.time_shift, edit.track_delta);
+        match plan {
+            ShiftPlan::Placed(placed) => Self::Steps(
+                placed
+                    .into_iter()
+                    .map(|placement| EditStep::Move {
+                        clip: placement.clip,
+                        to_track: placement.track,
+                        start: placement.start,
+                    })
+                    .collect(),
+            ),
+            ShiftPlan::Conflict { by } => Self::Conflict { by },
+            ShiftPlan::Refused(error) => Self::Refused(error),
+            ShiftPlan::NeedsTrack { above, .. } => {
+                Self::lift(project, edit, NewTrackPlace::Above(above), modes)
+            }
+        }
+    }
 }
 
 // Считаем предпросмотр перемещения и решаем, что отправить документу.
@@ -142,10 +189,7 @@ fn decide(
     };
     let plan = if let Some(place) = place_outside_rows(project, drag, row) {
         // Клип увели за край списка: дорожку заведёт отпускание кнопки.
-        match project.plan_lift_companions(edit, modes.magnet) {
-            Ok(companions) => MovePlan::NewTrack(PendingTrack { place, companions }),
-            Err(error) => MovePlan::Magnet(EditPlan::Refused(error)),
-        }
+        MovePlan::lift(project, edit, place, modes)
     } else {
         let magnetic = if modes.magnet {
             project.plan_magnetic_move(edit)
@@ -153,14 +197,9 @@ fn decide(
             RipplePlan::NotApplicable
         };
         match magnetic {
-            RipplePlan::Applied(plan) => MovePlan::Magnet(plan),
+            RipplePlan::Applied(plan) => MovePlan::of_magnet(plan),
             // Главной дорожки правка не касается: работает обычный план группы.
-            RipplePlan::NotApplicable => MovePlan::Group(project.plan_shift(
-                drag.anchors(),
-                drag.primary(),
-                time_shift,
-                track_delta,
-            )),
+            RipplePlan::NotApplicable => MovePlan::shift(project, edit, modes),
         }
     };
     // Клип, вставший на склейку, к цели прилипания уже не относится: линия бы врала.
@@ -220,7 +259,7 @@ fn place_outside_rows(
 
 /// Поставил ли магнит клип не туда, куда его ведёт прилипание.
 fn lands_elsewhere(plan: &MovePlan, drag: &TimelineDrag, time_shift: Time) -> bool {
-    let MovePlan::Magnet(EditPlan::Steps(steps)) = plan else {
+    let MovePlan::Steps(steps) = plan else {
         return false;
     };
     let wanted = super::shift_start(drag, time_shift);
@@ -311,144 +350,42 @@ fn apply(
         // Жест закрылся между расчётом и применением: команд не будет.
         return DragStep::Idle;
     };
-    // Разбираем план правки.
-    match plan {
-        // Обычный план группы: места клипов приходят готовыми.
-        MovePlan::Group(ShiftPlan::Placed(placed)) => {
-            // Запоминаем предпросмотр для отрисовки.
-            drag.set_preview(time_shift, track_delta, placed.clone(), None);
-            // Новая дорожка больше не нужна: место нашлось.
-            drag.set_pending_track(None);
-            // Сбрасываем прошлый отказ: место нашлось.
-            drag.set_refusal(None);
-            // Стоящий на месте курсор не отправляет повторную команду.
-            if !drag.should_send() {
-                // Ничего не изменилось.
-                return DragStep::Idle;
-            }
-            // Отмечаем сдвиг отправленным до сборки команд.
-            drag.mark_sent();
-            // Собираем команды переезда: по одной на каждый клип группы.
-            let commands = placed
-                .iter()
-                .map(|placement| {
-                    // Клип переезжает на свою дорожку в своё время.
-                    EditorAction::Command(EditorCommand::MoveClip {
-                        // Клип, который переезжает.
-                        clip: placement.clip,
-                        // Дорожка, на которую он встаёт.
-                        to_track: placement.track,
-                        // Новое начало клипа на таймлайне.
-                        start: placement.start,
-                    })
-                })
-                .collect();
-            // Отдаём команды панели: жест открыт, поэтому история получит одну запись.
-            DragStep::Commands(commands)
-        }
-        // На главной дорожке место занято: команда не отправляется, плашка краснеет.
-        MovePlan::Group(ShiftPlan::Conflict { by }) => {
-            // Предпросмотра нет: показываем конфликт.
-            drag.set_preview(time_shift, track_delta, Vec::new(), Some(by));
-            // Новая дорожка здесь не поможет: клипы не расставить с сохранением смещений.
-            drag.set_pending_track(None);
-            // Отказ объяснять нечего: конфликт виден на экране.
-            drag.set_refusal(None);
-            // Команд не будет.
-            DragStep::Blocked
-        }
-        // Свободной дорожки нет: нужна новая — но создаёт её только подтверждение жеста.
-        MovePlan::Group(ShiftPlan::NeedsTrack { above, .. }) => {
-            // Предпросмотр пуст: место для клипа появится при подтверждении.
-            drag.set_preview(time_shift, track_delta, Vec::new(), None);
-            // Запоминаем, что под клип нужна новая дорожка.
-            drag.set_pending_track(Some(PendingTrack {
-                place: NewTrackPlace::Above(above),
-                companions: Vec::new(),
-            }));
-            // В документ во время движения не пишем ничего: дорожка появится на отпускании.
-            DragStep::Blocked
-        }
-        // Правка не описывает монтаж: объясняем причину при отпускании.
-        MovePlan::Group(ShiftPlan::Refused(error)) => {
-            // Предпросмотра нет: правка невозможна.
-            drag.set_preview(time_shift, track_delta, Vec::new(), None);
-            // Новая дорожка отказ не лечит: причина в самой правке.
-            drag.set_pending_track(None);
-            // Запоминаем причину отказа: её покажет служебная полоса.
-            drag.set_refusal(Some(error));
-            // Команд не будет.
-            DragStep::Blocked
-        }
-        MovePlan::NewTrack(pending) => {
-            drag.set_preview(time_shift, track_delta, Vec::new(), None);
-            drag.set_pending_track(Some(pending));
-            drag.set_refusal(None);
-            DragStep::Blocked
-        }
-        // Магнит посчитал шаги: правка и хвост дорожки идут одним действием.
-        MovePlan::Magnet(EditPlan::Steps(steps)) => {
-            // Предпросмотр строится из шагов переезда: клипы встают на новые места.
-            drag.set_preview(
-                time_shift,
-                track_delta,
-                steps
-                    .iter()
-                    .filter_map(|step| match *step {
-                        // Переезд клипа — часть предпросмотра.
-                        EditStep::Move {
-                            clip,
-                            to_track,
-                            start,
-                        } => Some(PlacedClip {
-                            // Клип, который переезжает.
-                            clip,
-                            // Дорожка, на которую он встанет.
-                            track: to_track,
-                            // Новое начало клипа.
-                            start,
-                        }),
-                        // Остальные шаги магнита места клипа не описывают.
-                        _ => None,
-                    })
-                    .collect(),
-                None,
-            );
-            // Новая дорожка магниту не нужна: он работает по той же дорожке.
-            drag.set_pending_track(None);
-            // Сбрасываем прошлый отказ: магнит посчитал правку.
-            drag.set_refusal(None);
-            // Стоящий на месте курсор не отправляет повторную команду.
-            if !drag.should_send() {
-                // Ничего не изменилось.
-                return DragStep::Idle;
-            }
-            // Отмечаем сдвиг отправленным до сборки команд.
-            drag.mark_sent();
-            // Переводим шаги плана в команды документа.
-            DragStep::Commands(actions_for_steps(&steps))
-        }
-        // Магнит назвал помеху: показываем конфликт.
-        MovePlan::Magnet(EditPlan::Blocked { by }) => {
-            // Предпросмотра нет: показываем конфликт.
-            drag.set_preview(time_shift, track_delta, Vec::new(), Some(by));
-            // Новая дорожка магниту не поможет: он не перескакивает по дорожкам.
-            drag.set_pending_track(None);
-            // Отказ объяснять нечего: конфликт виден на экране.
-            drag.set_refusal(None);
-            // Команд не будет.
-            DragStep::Blocked
-        }
-        // Магнит отказал по причине модели: объясняем её при отпускании.
-        MovePlan::Magnet(EditPlan::Refused(error)) => {
-            // Предпросмотра нет: правка невозможна.
-            drag.set_preview(time_shift, track_delta, Vec::new(), None);
-            // Новая дорожка отказ не лечит.
-            drag.set_pending_track(None);
-            // Запоминаем причину отказа: её покажет служебная полоса.
-            drag.set_refusal(Some(error));
-            // Команд не будет.
-            DragStep::Blocked
-        }
+    // Что показать рядом с курсором: места клипов, помеху, новую дорожку или причину отказа.
+    let (preview, conflict, pending, refusal, steps) = match plan {
+        MovePlan::Steps(steps) => (moved_clips(&steps), None, None, None, Some(steps)),
+        MovePlan::Conflict { by } => (Vec::new(), Some(by), None, None, None),
+        MovePlan::Refused(error) => (Vec::new(), None, None, Some(error), None),
+        MovePlan::NewTrack(pending) => (Vec::new(), None, Some(pending), None, None),
+    };
+    drag.set_preview(time_shift, track_delta, preview, conflict);
+    drag.set_pending_track(pending);
+    drag.set_refusal(refusal);
+    let Some(steps) = steps else {
+        return DragStep::Blocked;
+    };
+    // Стоящий на месте курсор не отправляет повторную команду.
+    if !drag.should_send() {
+        return DragStep::Idle;
     }
+    drag.mark_sent();
+    // Жест открыт, поэтому история получит одну запись на все шаги.
+    DragStep::Commands(actions_for_steps(&steps))
+}
+
+fn moved_clips(steps: &[EditStep]) -> Vec<PlacedClip> {
+    steps
+        .iter()
+        .filter_map(|step| match *step {
+            EditStep::Move {
+                clip,
+                to_track,
+                start,
+            } => Some(PlacedClip {
+                clip,
+                track: to_track,
+                start,
+            }),
+            EditStep::Trim { .. } => None,
+        })
+        .collect()
 }

@@ -69,7 +69,7 @@ mod tests;
 
 // Отдаём наружу план правки и его шаги: их читают интерфейс и жест таймлайна.
 pub use fine_trim::{FineTrim, FineTrimKind};
-pub use magnetic_move::MagneticMove;
+pub use magnetic_move::{LiftPlan, MagneticMove};
 pub use media_insert::{InsertedClip, InsertedMedia, MediaPlace, NewTrackPlace};
 pub use motion::ClipMotion;
 pub use operations::GapPolicy;

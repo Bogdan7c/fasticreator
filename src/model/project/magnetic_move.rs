@@ -6,7 +6,9 @@
 //! сколько угодно: положение зависит только от того, где указатель сейчас.
 
 use super::ripple::RipplePlan;
-use super::{ClipOpError, EditPlan, EditStep, LinkPolicy, PlannedClip, Project, TrackKind};
+use super::{
+    ClipOpError, EditPlan, EditStep, LinkPolicy, Placement, PlannedClip, Project, TrackKind,
+};
 use crate::model::ids::{ClipId, TrackId};
 use crate::model::time::Time;
 
@@ -25,6 +27,35 @@ pub struct MagneticMove<'a> {
     pub links: LinkPolicy,
 }
 
+/// Уход клипа на новую дорожку.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiftPlan {
+    /// Начало самого клипа.
+    pub start: Time,
+    /// Что сдвигается следом: связанные клипы и соседи, смыкающие оставленное место.
+    pub companions: Vec<EditStep>,
+}
+
+impl LiftPlan {
+    /// Берёт время клипа из шагов переноса, а дорожку ему назовёт вызывающий.
+    fn from_steps(mut steps: Vec<EditStep>, primary: PlannedClip) -> Self {
+        let mut start = primary.start;
+        steps.retain(|step| match *step {
+            EditStep::Move {
+                clip, start: at, ..
+            } if clip == primary.clip => {
+                start = at;
+                false
+            }
+            _ => true,
+        });
+        Self {
+            start,
+            companions: steps,
+        }
+    }
+}
+
 /// Новое место клипа главной дорожки.
 struct Slot {
     clip: PlannedClip,
@@ -40,14 +71,32 @@ impl Project {
         }
     }
 
-    /// Шаги, которые сопровождают уход клипа на новую дорожку: его связанные клипы едут
-    /// следом, а с магнитом смыкается оставленное место.
-    pub fn plan_lift_companions(
+    /// Уход клипа на новую дорожку: где он встанет и что сдвинется следом.
+    ///
+    /// Связанные клипы едут на столько же, с магнитом смыкается оставленное место. Когда
+    /// новую дорожку получает звук, его картинка остаётся на главной и подчиняется её
+    /// правилам: с магнитом она переставляется, без него — не заходит на соседа.
+    pub fn plan_lift(
         &self,
         edit: MagneticMove<'_>,
         close_gap: bool,
-    ) -> Result<Vec<EditStep>, ClipOpError> {
+    ) -> Result<LiftPlan, ClipOpError> {
         let primary = find(edit.moving, edit.primary)?;
+        let main = self.main_track_place();
+        let on_main = main.is_some_and(|(_, index)| primary.track_index == index);
+        if close_gap && !on_main {
+            let along_main = MagneticMove {
+                track_delta: 0,
+                ..edit
+            };
+            if let Some(steps) = self.magnetic_steps(along_main)? {
+                return Ok(LiftPlan::from_steps(steps, primary));
+            }
+        }
+        let start = plus(primary.start, edit.time_shift);
+        if start.is_negative() {
+            return Err(ClipOpError::NegativeTimelineStart);
+        }
         let mut steps = Vec::new();
         let mut moved = vec![edit.primary];
         self.push_linked_moves(
@@ -58,15 +107,77 @@ impl Project {
             edit.snapshot,
             edit.links,
         )?;
-        let Some((main, main_index)) = self.main_track_place() else {
-            return Ok(steps);
-        };
-        if close_gap && primary.track_index == main_index {
+        self.check_free(&steps, edit.moving)?;
+        if let Some((main, main_index)) = main.filter(|_| close_gap && on_main) {
             let rest = without(edit.snapshot, main_index, &[primary]);
             let slots = closed(&rest, &[primary]);
             self.push_slots(&mut steps, &mut moved, &slots, main, edit)?;
         }
-        Ok(steps)
+        Ok(LiftPlan {
+            start,
+            companions: steps,
+        })
+    }
+
+    /// Связанный клип не встаёт поверх соседа главной дорожки.
+    fn check_free(&self, steps: &[EditStep], moving: &[PlannedClip]) -> Result<(), ClipOpError> {
+        let group: Vec<ClipId> = moving.iter().map(|entry| entry.clip).collect();
+        for step in steps {
+            let EditStep::Move {
+                clip,
+                to_track,
+                start,
+            } = *step
+            else {
+                continue;
+            };
+            match self.plan_move(clip, to_track, start, &group) {
+                Placement::Free => {}
+                Placement::Blocked { by } => return Err(ClipOpError::SpotTaken { by }),
+                Placement::Refused(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
+    /// Переносит звуковые клипы группы на строки, куда их ведёт мышь.
+    ///
+    /// Строка считается от начала жеста: предпросмотр уже мог переставить клип в документе.
+    /// Если хоть одному клипу там нет незапертой звуковой дорожки, все остаются на своих:
+    /// иначе группа рассыпалась бы.
+    fn move_sound_rows(&self, steps: &mut [EditStep], edit: MagneticMove<'_>) {
+        let sound_track = |row: usize| {
+            self.tracks()
+                .get(row)
+                .filter(|track| track.kind() == TrackKind::Audio && !track.locked())
+                .map(|track| track.id())
+        };
+        let sounds: Vec<&PlannedClip> = edit
+            .moving
+            .iter()
+            .filter(|entry| sound_track(entry.track_index).is_some())
+            .collect();
+        let led_by_sound = sounds.iter().any(|entry| entry.clip == edit.primary);
+        let shifted = |entry: &PlannedClip| {
+            row_after(entry.track_index, edit.track_delta).and_then(sound_track)
+        };
+        let follows_pointer = led_by_sound && sounds.iter().all(|entry| shifted(entry).is_some());
+        for step in steps {
+            let EditStep::Move { clip, to_track, .. } = step else {
+                continue;
+            };
+            let Some(entry) = sounds.iter().find(|entry| entry.clip == *clip) else {
+                continue;
+            };
+            let row = if follows_pointer {
+                shifted(entry)
+            } else {
+                sound_track(entry.track_index)
+            };
+            if let Some(track) = row {
+                *to_track = track;
+            }
+        }
     }
 
     fn main_track_place(&self) -> Option<(TrackId, usize)> {
@@ -167,6 +278,7 @@ impl Project {
             });
             moved.push(entry.clip);
         }
+        self.move_sound_rows(&mut steps, edit);
         Ok(Some(steps))
     }
 
