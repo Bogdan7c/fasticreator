@@ -108,7 +108,7 @@ impl EditorApp {
     }
 
     pub(super) fn invoke_editor_action(&mut self, action: EditorActionRequest, context: &Context) {
-        if self.finish_crop_before(action) {
+        if self.finish_crop_before(action) || self.undo_drawing_before(action) {
             return;
         }
         let availability = self.editor_action_availability(action);

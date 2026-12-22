@@ -27,9 +27,10 @@ use crate::state::canvas::{CanvasGesture, CanvasMode, CanvasOperation, ProjectPo
 // Импортируем корневое состояние: selection, playhead и canvas-state живут в одном UI owner.
 use crate::state::UiState;
 
+use super::mask_canvas;
 use crate::editor::style_edit::{EditMoment, commands_for_look};
 
-const CROP_BUTTON_WIDTH: f32 = 60.0;
+pub(super) const CROP_BUTTON_WIDTH: f32 = 60.0;
 // Экранный размер hit-зоны угловых handles. Это размер интеракции, а не смещение изображения.
 const HANDLE_SIZE: f32 = 12.0;
 /// Черта посередине стороны показывает, что рамку обрезки можно тянуть и за сторону.
@@ -205,6 +206,10 @@ pub(super) fn show(
 ) -> Vec<EditorAction> {
     // Список действий сразу пригоден владельцу `EditorApp::apply_actions`.
     let mut actions = Vec::new();
+    // Открытая маска забирает просмотр себе: её ручки и рамка клипа мешали бы друг другу.
+    if let Some(actions) = mask_canvas::show(ui, &placement, viewport, state, document, config) {
+        return actions;
+    }
     let frame_area = placement.stage;
     // Базовый rect регистрируется первым: toolbar ниже получит приоритет над canvas drag-capture.
     let response = ui.interact(
@@ -317,36 +322,11 @@ pub(super) fn show(
 fn editable_target<'a>(document: &'a Project, state: &UiState) -> Option<EditableTarget<'a>> {
     // Видео выделяется вместе со своим звуком: рамку получает картинка этой пары.
     let selected = document.sole_subject(state.selection().clips())?.id();
-    // Находим одновременно клип и дорожку, чтобы замок нельзя было обойти прямой командой UI.
-    let track = document
-        .tracks()
-        .iter()
-        .find(|track| track.clip(selected).is_some())?;
-    // Hidden или locked track не создаёт редактируемую поверхность.
-    if !track.visible() || track.locked() {
-        return None;
-    }
-    // Audio не имеет области в preview; video и text рисуются в visual project composition.
-    if !matches!(track.kind(), TrackKind::Video | TrackKind::Text) {
-        return None;
-    }
-    // Клип существует на найденной дорожке: адрес нельзя подменить индексом.
-    // У слоя нет ни места, ни размера: двигать в кадре нечего.
-    let clip = track.clip(selected).filter(|clip| !clip.is_adjustment())?;
-    // Неактивный в текущем preview-кадре объект не может быть случайно сдвинут или обрезан.
-    if !clip
-        .timeline()
-        .contains(document.shown_time(state.player.playhead()))
-    {
-        return None;
-    }
-    // Crop поддерживается только для video stream; transform text остаётся допустимым.
-    let crop_supported =
-        matches!(clip.content(), ClipContent::Media(_)) && clip.stream() == MediaKind::Video;
-    Some(EditableTarget {
-        clip,
-        crop_supported,
-    })
+    editable_target_by_id(
+        document,
+        selected,
+        document.shown_time(state.player.playhead()),
+    )
 }
 
 // Рисуем кнопки crop mode вручную в painter-слое с постоянными id и доступными именами.
@@ -386,7 +366,7 @@ fn show_crop_controls(
 }
 
 // Рисуем небольшую кнопочную плашку без stock button и с семантикой accessibility.
-fn overlay_button(
+pub(super) fn overlay_button(
     ui: &mut Ui,
     rect: Rect,
     label: &str,
@@ -695,30 +675,33 @@ fn update_drag(
 }
 
 // Проверяем доступность адресного клипа без зависимости от current selection.
-fn editable_target_by_id<'a>(
-    document: &'a Project,
-    clip_id: crate::model::ids::ClipId,
+fn editable_target_by_id(
+    document: &Project,
+    clip: ClipId,
     playhead: crate::model::time::Time,
-) -> Option<EditableTarget<'a>> {
-    let track = document
-        .tracks()
-        .iter()
-        .find(|track| track.clip(clip_id).is_some())?;
-    if !track.visible()
-        || track.locked()
-        || !matches!(track.kind(), TrackKind::Video | TrackKind::Text)
-    {
-        return None;
-    }
-    let clip = track.clip(clip_id).filter(|clip| !clip.is_adjustment())?;
-    if !clip.timeline().contains(playhead) {
-        return None;
-    }
+) -> Option<EditableTarget<'_>> {
+    // У слоя нет ни места, ни размера: двигать в кадре нечего.
+    let clip = clip_in_sight(document, clip, playhead).filter(|clip| !clip.is_adjustment())?;
     Some(EditableTarget {
+        // Обрезать можно только видео: у титра своих краёв нет.
         crop_supported: matches!(clip.content(), ClipContent::Media(_))
             && clip.stream() == MediaKind::Video,
         clip,
     })
+}
+
+/// Клип, который сейчас в кадре и открыт для правки: дорожка видна, не заперта и рисует картинку.
+pub(super) fn clip_in_sight(
+    document: &Project,
+    clip: ClipId,
+    playhead: crate::model::time::Time,
+) -> Option<&Clip> {
+    let mut tracks = document.tracks().iter();
+    let track = tracks.find(|track| track.clip(clip).is_some())?;
+    let draws = matches!(track.kind(), TrackKind::Video | TrackKind::Text);
+    let clip = track.clip(clip)?;
+    let is_open = track.visible() && !track.locked() && draws;
+    (is_open && clip.timeline().contains(playhead)).then_some(clip)
 }
 
 // Применяем одну pointer-операцию к start style в координатах проекта.

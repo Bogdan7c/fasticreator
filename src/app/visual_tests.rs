@@ -169,7 +169,55 @@ fn animate(ui: &mut Harness<'_, EditorApp>, clip: ClipId) {
     }
 }
 
+/// Маски: простая фигура с мягким краем и контур с плавной точкой; список режимов наложения.
+fn mask_gallery(mode: Evidence) {
+    use crate::editor::EditorCommand;
+    use crate::model::mask::{
+        Contour, ContourPoint, MaskOwner, MaskParameter, MaskShape, MaskTemplate, MaskVector,
+    };
+    use crate::model::project::MaskEdit;
+    let mut ui = harness(
+        FixtureId::Demo,
+        Vec2::new(1360.0, 1100.0),
+        UiScale::Percent100,
+    );
+    let clip = selected_video(&mut ui);
+    let mut soft = MaskTemplate::centered(MaskShape::Rectangle, (1920.0, 1080.0));
+    soft.values = soft
+        .values
+        .with(MaskParameter::Feather, 160.0)
+        .with(MaskParameter::Roundness, 40.0)
+        .with(MaskParameter::Rotation, -12.0);
+    let point = |x, y, bend: f32| ContourPoint {
+        position: MaskVector::new(x, y),
+        handle_in: MaskVector::new(-bend, 0.0),
+        handle_out: MaskVector::new(bend, 0.0),
+    };
+    let points = vec![
+        point(0.0, -300.0, 180.0),
+        point(420.0, 60.0, 0.0),
+        point(-60.0, 320.0, 0.0),
+        point(-380.0, 0.0, 0.0),
+    ];
+    let contour = MaskTemplate::drawn(&Contour::new(points).unwrap());
+    for (template, name) in [(soft, "mask-shape"), (contour, "mask-contour")] {
+        let owner = MaskOwner::Clip;
+        let edit = MaskEdit::Add { owner, template };
+        let command = EditorCommand::EditClipMask { clip, edit };
+        ui.state_mut()
+            .apply_actions(vec![crate::editor::EditorAction::Command(command)]);
+        settle(&mut ui);
+        evidence(&mut ui, name, mode);
+    }
+    ui.state_mut().state.mask_tool.close();
+    ui.get_by_role(egui::accesskit::Role::ComboBox).click();
+    ui.remove_cursor();
+    settle(&mut ui);
+    evidence(&mut ui, "blend-list", mode);
+}
+
 fn state_gallery(mode: Evidence) {
+    mask_gallery(mode);
     use crate::library::LibraryTab;
     let mut ui = harness(
         FixtureId::Demo,

@@ -59,6 +59,12 @@ impl ContourPoint {
         self.handle_in == MaskVector::ZERO && self.handle_out == MaskVector::ZERO
     }
 
+    /// Место на стороне от этой точки к `next`; `share` — доля пути.
+    pub fn place_toward(&self, next: &Self, share: f32) -> MaskVector {
+        let [_, middle, _] = split(*self, *next, share);
+        middle.position
+    }
+
     fn toward(&self, other: &Self, share: f32) -> Self {
         Self {
             position: self.position.toward(other.position, share),
@@ -158,32 +164,36 @@ impl Contour {
         }
     }
 
-    /// Делит сторону на две той же формы: начало, новая точка, конец.
     fn split_side(&self, side: usize, share: f32) -> Option<[ContourPoint; 3]> {
-        let mut from = *self.points.get(side)?;
-        let mut to = *self.points.get((side + 1) % self.points.len())?;
-        if from.handle_out == MaskVector::ZERO && to.handle_in == MaskVector::ZERO {
-            let middle = ContourPoint::corner(from.position.toward(to.position, share));
-            return Some([from, middle, to]);
-        }
-        let stops = [
-            from.position,
-            from.position.plus(from.handle_out),
-            to.position.plus(to.handle_in),
-            to.position,
-        ];
-        let first = [0, 1, 2].map(|index| stops[index].toward(stops[index + 1], share));
-        let second = [0, 1].map(|index| first[index].toward(first[index + 1], share));
-        let position = second[0].toward(second[1], share);
-        from.handle_out = first[0].minus(from.position);
-        to.handle_in = first[2].minus(to.position);
-        let middle = ContourPoint {
-            position,
-            handle_in: second[0].minus(position),
-            handle_out: second[1].minus(position),
-        };
-        Some([from, middle, to])
+        let from = *self.points.get(side)?;
+        let to = *self.points.get((side + 1) % self.points.len())?;
+        Some(split(from, to, share))
     }
+}
+
+/// Делит сторону на две той же формы: начало, новая точка, конец.
+fn split(mut from: ContourPoint, mut to: ContourPoint, share: f32) -> [ContourPoint; 3] {
+    if from.handle_out == MaskVector::ZERO && to.handle_in == MaskVector::ZERO {
+        let middle = ContourPoint::corner(from.position.toward(to.position, share));
+        return [from, middle, to];
+    }
+    let stops = [
+        from.position,
+        from.position.plus(from.handle_out),
+        to.position.plus(to.handle_in),
+        to.position,
+    ];
+    let first = [0, 1, 2].map(|index| stops[index].toward(stops[index + 1], share));
+    let second = [0, 1].map(|index| first[index].toward(first[index + 1], share));
+    let position = second[0].toward(second[1], share);
+    from.handle_out = first[0].minus(from.position);
+    to.handle_in = first[2].minus(to.position);
+    let middle = ContourPoint {
+        position,
+        handle_in: second[0].minus(position),
+        handle_out: second[1].minus(position),
+    };
+    [from, middle, to]
 }
 
 #[cfg(test)]

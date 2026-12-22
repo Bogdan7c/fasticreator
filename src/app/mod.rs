@@ -72,6 +72,8 @@ mod import_flow;
 // Маршрут creative provider actions к controller без разрастания центрального app-модуля.
 mod creative_actions;
 // Подмодуль app-owned preview pipeline: snapshot документа, transport и gate свежих кадров.
+/// Маска: клавиши и открытие из инспектора.
+mod mask_actions;
 mod preview;
 // Общий маршрут кнопок, shortcut-ов и context menu к существующим владельцам состояния.
 mod edit_operations;
@@ -103,6 +105,8 @@ pub struct EditorApp {
     fake_playback: Option<crate::engine::fake::FakePlayback>,
     /// Владелец проигрывателя; панели видят только его отражение в состоянии.
     playback: playback_bridge::PlaybackBridge,
+    /// Режим наложения под мышью: просмотр показывает его, документ о нём не знает.
+    blend_preview: Option<crate::ui::inspector::BlendPreview>,
     config: AppConfig,
     state: UiState,
     // Единственный владелец документа монтажа: панели получают его только на чтение.
@@ -239,6 +243,7 @@ impl EditorApp {
             #[cfg(test)]
             fake_playback: services.fake_playback,
             playback: playback_bridge::PlaybackBridge::new(services.playback),
+            blend_preview: None,
             // Конфиг темы, геометрии и подписей.
             config,
             // Начальное состояние интерфейса.
@@ -301,6 +306,7 @@ impl EditorApp {
         self.controller.replace_document(document, origin);
         // Старый pointer snapshot и crop mode относятся к прежним ClipId и не переживают проект.
         self.state.canvas.reset();
+        self.state.mask_tool.close();
         self.state.timeline.range.clear();
         // Расчёты прежнего проекта к новому не относятся: очередь начинается с нового поколения.
         // Часы берём последние известные: по ним исполнитель назначит подтверждения отмены.
@@ -924,6 +930,7 @@ impl EditorApp {
                 EditorAction::CommitGesture => {
                     // Crop mode больше не имеет открытой transaction после любого commit пути.
                     self.state.canvas.finish_crop_mode();
+                    self.state.mask_tool.finish_gesture();
                     match self.controller.commit_gesture() {
                         // Подтверждённый жест сообщает, что именно он изменил.
                         GestureOutcome::Committed(change) => self.follow_change(&change),
@@ -937,6 +944,7 @@ impl EditorApp {
                 EditorAction::CancelGesture => {
                     // Escape и Cancel должны убрать stale pointer snapshot до следующего кадра.
                     self.state.canvas.finish_crop_mode();
+                    self.state.mask_tool.finish_gesture();
                     match self.controller.cancel_gesture() {
                         // Вернувшийся документ может не содержать выделенного клипа.
                         GestureOutcome::Cancelled => self.resync_selection(),
@@ -1364,7 +1372,7 @@ impl EditorApp {
         }
         // Без открытого жеста Escape принадлежит другим слоям интерфейса (шаг 19).
         if !self.controller.gesture_active() {
-            // Ничего не забираем у остальных обработчиков ввода.
+            self.follow_mask_keys(ui);
             return;
         }
         // Enter принимает обрезку, как кнопка Apply.
@@ -1452,6 +1460,8 @@ impl EditorApp {
             }
             // Paste возвращает весь набор новых IDs: выбор не остаётся на исходных клипах.
             DocumentChange::ClipsPasted { clips } => self.state.set_selection(clips, false),
+            // Новая маска сразу открыта: её ручки уже в просмотре.
+            DocumentChange::MaskAdded { mask, .. } => self.state.mask_tool.edit(*mask),
             // Удалённый клип не должен остаться в выделении: снимаем его сразу.
             DocumentChange::FrameFrozen { clip } => self.state.select_clip(*clip),
             DocumentChange::ClipsDeleted { clips } => {
@@ -1562,6 +1572,8 @@ mod overlay_tests;
 mod inspector_tests;
 #[cfg(test)]
 mod keyframe_tests;
+#[cfg(test)]
+mod mask_tests;
 // Тесты компоновки окна: размеры панелей, прокрутка инспектора и масштаб интерфейса.
 #[cfg(test)]
 mod layout_tests;

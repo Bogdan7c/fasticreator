@@ -4,6 +4,7 @@
 //! каждый эффект нет.
 
 use super::keys::keyframe_controls;
+use super::masks::{MaskPanel, add_mask_menu, show_effect_masks};
 use super::rows::{
     DragLifecycle, Edits, NumberRowSpec, RIGHT_MARGIN, label_column, number_row, section_header,
 };
@@ -19,6 +20,7 @@ use crate::model::creative::{
 use crate::model::effects::BuiltInTransition;
 use crate::model::ids::{ClipId, EffectId, TransitionId};
 use crate::model::keyframe::KeyframeParameter;
+use crate::model::mask::MaskOwner;
 use crate::model::project::{Clip, LinkPolicy, Project, Track};
 use crate::model::time::Time;
 use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_with};
@@ -127,6 +129,7 @@ pub(super) fn show_effect_stack(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
+    masks: MaskPanel<'_>,
     reveal: Option<EffectId>,
     availability: Availability,
     edits: &mut Edits,
@@ -153,16 +156,16 @@ pub(super) fn show_effect_stack(
                         })
                 }),
             };
-            effect_header(
-                ui,
-                config,
-                clip.id(),
+            let row = EffectRow {
+                clip,
                 instance,
-                &neighbours,
-                availability,
-                edits,
-            );
+                neighbours: &neighbours,
+                masks,
+            };
+            effect_header(ui, config, &row, availability, edits);
             effect_parameters(ui, config, selection, clip, instance, availability, edits);
+            let owner = MaskOwner::Effect(instance.id());
+            show_effect_masks(ui, config, selection, owner, masks, availability, edits);
         });
         if reveal == Some(instance.id()) {
             shown.response.scroll_to_me(Some(Align::Center));
@@ -177,15 +180,30 @@ struct Neighbours {
     later: Option<EffectPlacement>,
 }
 
+/// Строка с именем эффекта и его кнопками.
+struct EffectRow<'a> {
+    clip: &'a Clip,
+    instance: &'a EffectInstance,
+    neighbours: &'a Neighbours,
+    masks: MaskPanel<'a>,
+}
+
 fn effect_header(
     ui: &mut Ui,
     config: &AppConfig,
-    clip: ClipId,
-    instance: &EffectInstance,
-    neighbours: &Neighbours,
+    effect_row: &EffectRow<'_>,
     availability: Availability,
     edits: &mut Edits,
 ) {
+    let EffectRow {
+        instance,
+        neighbours,
+        masks,
+        ..
+    } = *effect_row;
+    let clip = effect_row.clip.id();
+    let is_known = matches!(instance.kind(), EffectKind::BuiltIn(_));
+    let accepts_masks = effect_row.clip.accepts_masks() && is_known;
     let effect = instance.id();
     let label = instance.kind().label();
     ui.horizontal(|row| {
@@ -222,6 +240,13 @@ fn effect_header(
                         placement,
                     });
                 }
+            }
+            // Маска ограничивает место на картинке: у звукового эффекта его нет.
+            if accepts_masks {
+                let hint = "Limit the effect with a mask";
+                let button = icon_response(end, IconKind::Mask, hint, availability, config);
+                let owner = MaskOwner::Effect(effect);
+                add_mask_menu(&button, config, clip, owner, masks, edits);
             }
         });
     });
@@ -405,13 +430,23 @@ fn transition_rows(
     }
 }
 
-fn small_button(
+pub(super) fn small_button(
     ui: &mut Ui,
     kind: IconKind,
     hint: &'static str,
     availability: Availability,
     config: &AppConfig,
 ) -> bool {
+    icon_response(ui, kind, hint, availability, config).clicked()
+}
+
+fn icon_response(
+    ui: &mut Ui,
+    kind: IconKind,
+    hint: &'static str,
+    availability: Availability,
+    config: &AppConfig,
+) -> egui::Response {
     let spec = IconButtonSpec {
         size: Vec2::splat(ICON_BUTTON).x,
         kind,
@@ -419,5 +454,5 @@ fn small_button(
         selection: Selection::Normal,
         tooltip: hint,
     };
-    icon_button_with(ui, spec, availability, config).clicked()
+    icon_button_with(ui, spec, availability, config)
 }

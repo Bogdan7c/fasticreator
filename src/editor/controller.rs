@@ -14,8 +14,9 @@
 use std::time::SystemTime;
 
 // Импортируем типы документа, которые нужны применению команд.
+use crate::model::ids::ClipId;
 use crate::model::project::{
-    ClipOpError, EditOutcome, InsertedClip, InsertedMedia, Project, TrackCleanup,
+    ClipOpError, EditOutcome, InsertedClip, InsertedMedia, MaskEdit, Project, TrackCleanup,
 };
 
 // Импортируем типизированные команды монтажа.
@@ -722,10 +723,7 @@ fn apply_one(
             .remove_clip_effect(clip, effect)
             .map(|outcome| edited(outcome, DocumentChange::ClipEffectsChanged { clip }))
             .map_err(CommandError::Clip),
-        EditorCommand::EditClipMask { clip, edit } => document
-            .edit_clip_mask(clip, edit)
-            .map(|outcome| edited(outcome, DocumentChange::ClipMasksChanged { clip }))
-            .map_err(CommandError::Clip),
+        EditorCommand::EditClipMask { clip, edit } => edit_mask(document, clip, edit),
         EditorCommand::MoveClipEffect {
             clip,
             effect,
@@ -859,6 +857,29 @@ fn apply_parts(
     }
     // Возвращаем описание изменения группы.
     Ok(change)
+}
+
+fn edit_mask(
+    document: &mut Project,
+    clip: ClipId,
+    edit: MaskEdit,
+) -> Result<DocumentChange, CommandError> {
+    let added_to = match edit {
+        MaskEdit::Add { owner, .. } => Some(owner),
+        _ => None,
+    };
+    let outcome = document
+        .edit_clip_mask(clip, edit)
+        .map_err(CommandError::Clip)?;
+    // Новая маска встаёт в конец списка своего владельца.
+    let added = added_to
+        .and_then(|owner| document.clip(clip)?.masks_of(owner)?.masks().last())
+        .map(|mask| DocumentChange::MaskAdded {
+            clip,
+            mask: mask.id(),
+        });
+    let change = added.unwrap_or(DocumentChange::ClipMasksChanged { clip });
+    Ok(edited(outcome, change))
 }
 
 // Превращаем итог правки в описание изменения: no-op остаётся no-op.

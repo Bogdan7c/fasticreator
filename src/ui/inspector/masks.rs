@@ -1,0 +1,365 @@
+//! Маски клипа и эффекта: список, добавление и настройки открытой маски.
+//!
+//! Открыта всегда одна: у неё видны настройки здесь и ручки в просмотре.
+use super::creative::small_button;
+use super::keys::keyframe_controls;
+use super::rows::{
+    Edits, HeaderButton, NumberRowSpec, RIGHT_MARGIN, TALL_ROW_HEIGHT, key_slot, label_column,
+    number_row, section_header_with,
+};
+use super::selection_view::{InspectorSelection, PropertyValue};
+use crate::config::AppConfig;
+use crate::editor::EditorCommand;
+use crate::editor::mask_edit::{MaskChange, commands_for_mask};
+use crate::model::ids::{ClipId, MaskId};
+use crate::model::keyframe::KeyframeParameter;
+use crate::model::mask::{
+    Mask, MaskAnchor, MaskOperation, MaskOwner, MaskParameter, MaskSettings, MaskShape, MaskStack,
+    MaskTemplate, MaskUnit,
+};
+use crate::model::project::{Clip, MaskEdit};
+use crate::model::settings::FrameSize;
+use crate::state::mask_tool::MaskTool;
+use crate::widgets::chrome::toggle_switch_with;
+use crate::widgets::control::{Availability, Selection};
+use crate::widgets::icons::IconKind;
+use crate::widgets::menu::{MENU_WIDTH, menu_row};
+use crate::widgets::segmented::{self, segmented};
+use egui::{Align, Layout, Popup, Response, Ui, Vec2};
+
+/// Маски эффекта сдвинуты вправо: видно, что они принадлежат ему, а не клипу.
+const EFFECT_INDENT: f32 = 10.0;
+/// Дорожки ползунков начинаются чуть правее своей рамки: тумблер стоит с ними в ряд.
+const SWITCH_INSET: f32 = 6.0;
+/// Самое большое значение на ползунке мягкости и расширения; рукой в кадре можно и больше.
+const LARGEST_EDGE: f32 = 500.0;
+
+/// Что инспектор просит у инструмента маски.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaskRequest {
+    Open(MaskId),
+    Close,
+    Draw { clip: ClipId, owner: MaskOwner },
+}
+
+/// Всё, что нужно спискам масок одного клипа.
+#[derive(Clone, Copy)]
+pub(super) struct MaskPanel<'a> {
+    pub tool: &'a MaskTool,
+    pub frame: FrameSize,
+}
+
+/// Раздел «Masks» самого клипа.
+pub(super) fn show_clip_masks(
+    ui: &mut Ui,
+    config: &AppConfig,
+    selection: &InspectorSelection<'_>,
+    panel: MaskPanel<'_>,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    let Some(clip) = selection.single_clip().filter(|clip| clip.accepts_masks()) else {
+        return;
+    };
+    let button = HeaderButton {
+        icon: IconKind::Plus,
+        label: "Add mask",
+    };
+    if let Some(button) = section_header_with(ui, config, "Masks", Some(button), availability) {
+        add_mask_menu(&button, config, clip.id(), MaskOwner::Clip, panel, edits);
+    }
+    show_masks(
+        ui,
+        config,
+        selection,
+        MaskOwner::Clip,
+        panel,
+        availability,
+        edits,
+    );
+}
+
+/// Маски эффекта под его ручками.
+pub(super) fn show_effect_masks(
+    ui: &mut Ui,
+    config: &AppConfig,
+    selection: &InspectorSelection<'_>,
+    owner: MaskOwner,
+    panel: MaskPanel<'_>,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    ui.horizontal(|row| {
+        row.add_space(EFFECT_INDENT);
+        row.vertical(|column| {
+            show_masks(column, config, selection, owner, panel, availability, edits);
+        });
+    });
+}
+
+/// Список фигур. Простая встаёт посреди кадра, контур рисуют рукой.
+pub(super) fn add_mask_menu(
+    button: &Response,
+    config: &AppConfig,
+    clip: ClipId,
+    owner: MaskOwner,
+    panel: MaskPanel<'_>,
+    edits: &mut Edits,
+) {
+    Popup::menu(button).show(|menu| {
+        menu.set_min_width(MENU_WIDTH);
+        menu.spacing_mut().item_spacing.y = 2.0;
+        for shape in MaskShape::ALL {
+            if !menu_row(menu, shape.label(), config).clicked() {
+                continue;
+            }
+            if shape == MaskShape::Contour {
+                edits.mask = Some(MaskRequest::Draw { clip, owner });
+                continue;
+            }
+            let frame = (panel.frame.width() as f32, panel.frame.height() as f32);
+            let template = MaskTemplate::centered(shape, frame);
+            push(edits, clip, MaskEdit::Add { owner, template });
+        }
+    });
+}
+
+fn show_masks(
+    ui: &mut Ui,
+    config: &AppConfig,
+    selection: &InspectorSelection<'_>,
+    owner: MaskOwner,
+    panel: MaskPanel<'_>,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    let clip = selection.single_clip();
+    let Some((clip, stack)) = clip.and_then(|clip| Some((clip, clip.masks_of(owner)?))) else {
+        return;
+    };
+    for mask in stack.masks() {
+        let is_open = panel.tool.edited() == Some(mask.id());
+        let shown = ui.push_id(("mask", mask.id().value()), |ui| {
+            mask_header(ui, config, clip, mask, is_open, availability, edits);
+            if is_open {
+                mask_settings(ui, config, selection, stack, mask, availability, edits);
+                mask_knobs(ui, config, selection, mask, availability, edits);
+                ui.add_space(6.0);
+            }
+        });
+        if is_open && just_opened(ui, mask.id()) {
+            shown.response.scroll_to_me(None);
+        }
+    }
+}
+
+/// Маску только что открыли: её настройки могли раскрыться ниже видимой части панели.
+fn just_opened(ui: &Ui, mask: MaskId) -> bool {
+    let memory = egui::Id::new("inspector-opened-mask");
+    let before = ui.data(|data| data.get_temp::<MaskId>(memory));
+    ui.data_mut(|data| data.insert_temp(memory, mask));
+    before != Some(mask)
+}
+
+fn mask_header(
+    ui: &mut Ui,
+    config: &AppConfig,
+    clip: &Clip,
+    mask: &Mask,
+    is_open: bool,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    let name = mask.shape().label();
+    let settings = mask.settings();
+    let size = Vec2::new(ui.available_width(), TALL_ROW_HEIGHT);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
+        let state = Selection::of(settings.enabled);
+        let hint = format!("{name} mask");
+        if toggle_switch_with(row, state, &hint, availability, config).clicked() {
+            let settings = MaskSettings {
+                enabled: !settings.enabled,
+                ..settings
+            };
+            push_settings(edits, clip.id(), mask, settings, clip.start());
+        }
+        let hint = if is_open {
+            "Close the mask"
+        } else {
+            "Edit the mask in the viewer"
+        };
+        let title = row.selectable_label(is_open, name).on_hover_text(hint);
+        if title.clicked() {
+            edits.mask = Some(if is_open {
+                MaskRequest::Close
+            } else {
+                MaskRequest::Open(mask.id())
+            });
+        }
+        row.with_layout(Layout::right_to_left(Align::Center), |end| {
+            end.add_space(4.0);
+            if small_button(end, IconKind::Trash, "Remove mask", availability, config) {
+                push(edits, clip.id(), MaskEdit::Remove { mask: mask.id() });
+            }
+        });
+    });
+}
+
+/// Выключатели. Сложение и вычитание появляются со второй маской: одной складываться не с чем.
+fn mask_settings(
+    ui: &mut Ui,
+    config: &AppConfig,
+    selection: &InspectorSelection<'_>,
+    stack: &MaskStack,
+    mask: &Mask,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    let Some(clip) = selection.single_clip() else {
+        return;
+    };
+    let mut settings = mask.settings();
+    if stack.masks().len() > 1 {
+        let size = Vec2::new(ui.available_width(), segmented::HEIGHT);
+        ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
+            label_column(row, "Combine", config);
+            let width = (row.available_width() - RIGHT_MARGIN).max(0.0);
+            row.allocate_ui(Vec2::new(width, segmented::HEIGHT), |place| {
+                if !availability.is_enabled() {
+                    place.disable();
+                }
+                let choices = [
+                    (MaskOperation::Add, "Add"),
+                    (MaskOperation::Subtract, "Subtract"),
+                ];
+                segmented(place, &choices, &mut settings.operation, config);
+            });
+        });
+    }
+    if switch_row(ui, config, "Invert", settings.inverted, availability) {
+        settings.inverted = !settings.inverted;
+    }
+    // Слой сам стоит в кадре: приклеиться там не к чему.
+    let is_fixed = settings.anchor == MaskAnchor::Frame;
+    if !clip.is_adjustment() && switch_row(ui, config, "Fixed in frame", is_fixed, availability) {
+        settings.anchor = if is_fixed {
+            MaskAnchor::Clip
+        } else {
+            MaskAnchor::Frame
+        };
+    }
+    if settings != mask.settings() {
+        push_settings(edits, clip.id(), mask, settings, selection.playhead());
+    }
+}
+
+fn switch_row(
+    ui: &mut Ui,
+    config: &AppConfig,
+    label: &str,
+    is_on: bool,
+    availability: Availability,
+) -> bool {
+    ui.horizontal(|row| {
+        label_column(row, label, config);
+        row.add_space(SWITCH_INSET);
+        toggle_switch_with(row, Selection::of(is_on), label, availability, config).clicked()
+    })
+    .inner
+}
+
+fn mask_knobs(
+    ui: &mut Ui,
+    config: &AppConfig,
+    selection: &InspectorSelection<'_>,
+    mask: &Mask,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    let Some(clip) = selection.single_clip() else {
+        return;
+    };
+    for knob in mask.parameters() {
+        let parameter = KeyframeParameter::Mask {
+            mask: mask.id(),
+            parameter: knob,
+        };
+        let slot = if knob == MaskParameter::Path {
+            path_row(ui, config, mask)
+        } else {
+            let Some(shown) = clip.parameter_at(parameter, selection.playhead()) else {
+                continue;
+            };
+            let spec = knob_row(knob);
+            let shown = PropertyValue::Single(shown);
+            let row = number_row(ui, config, spec, shown, availability, &mut edits.drag);
+            if let Some(value) = row.value {
+                let change = MaskChange::value(knob, value);
+                let commands = commands_for_mask(clip, mask.id(), selection.moment(), &change);
+                edits.commands.extend(commands);
+            }
+            row.key_slot
+        };
+        keyframe_controls(ui, config, selection, parameter, slot, availability, edits);
+    }
+}
+
+/// Форма не число: её правят точками в просмотре, а здесь стоит общий для неё ключ.
+fn path_row(ui: &mut Ui, config: &AppConfig, mask: &Mask) -> egui::Rect {
+    ui.horizontal(|row| {
+        row.set_width(row.available_width());
+        label_column(row, MaskParameter::Path.label(), config);
+        row.add_space(SWITCH_INSET);
+        let count = mask.contour().points().len();
+        row.colored_label(config.theme.text_secondary, format!("{count} points"));
+        key_slot(row.max_rect().right(), row.min_rect().center().y)
+    })
+    .inner
+}
+
+fn knob_row(knob: MaskParameter) -> NumberRowSpec {
+    let (least, most) = knob.limits();
+    // Документ разрешает гораздо больше, чем удобно водить ползунком.
+    let range = match knob {
+        MaskParameter::PositionX | MaskParameter::PositionY => -2_000.0..=2_000.0,
+        MaskParameter::Width | MaskParameter::Height => least..=4_000.0,
+        MaskParameter::Scale => least..=400.0,
+        MaskParameter::Rotation => -180.0..=180.0,
+        MaskParameter::Feather => least..=LARGEST_EDGE,
+        MaskParameter::Expansion => -LARGEST_EDGE..=LARGEST_EDGE,
+        MaskParameter::Roundness | MaskParameter::Opacity | MaskParameter::Path => least..=most,
+    };
+    NumberRowSpec {
+        label: knob.label(),
+        id_salt: knob.key(),
+        range,
+        suffix: match knob.unit() {
+            MaskUnit::Pixels => "px",
+            MaskUnit::Percent => "%",
+            MaskUnit::Degrees => "°",
+        },
+        decimals: 0,
+        step: 1.0,
+    }
+}
+
+fn push(edits: &mut Edits, clip: ClipId, edit: MaskEdit) {
+    edits
+        .commands
+        .push(EditorCommand::EditClipMask { clip, edit });
+}
+
+fn push_settings(
+    edits: &mut Edits,
+    clip: ClipId,
+    mask: &Mask,
+    settings: MaskSettings,
+    seen_at: crate::model::time::Time,
+) {
+    let edit = MaskEdit::Settings {
+        mask: mask.id(),
+        settings,
+        seen_at,
+    };
+    push(edits, clip, edit);
+}

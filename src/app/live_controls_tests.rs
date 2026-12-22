@@ -87,7 +87,7 @@ fn sliders(window: &Window) -> Vec<(String, Rect)> {
 /// каждому и ждём перемены в проекте или в масштабе таймлайна.
 #[test]
 fn every_slider_changes_something() {
-    let open: [fn(&mut Window); 2] = [
+    let open: [fn(&mut Window); 3] = [
         |window| {
             let clip = window.video(0);
             window.app().state.select_clip(clip);
@@ -96,11 +96,18 @@ fn every_slider_changes_something() {
             let clip = window.clips(TrackKind::Audio)[0].id();
             window.app().state.select_clip(clip);
         },
+        |window| {
+            let clip = window.video(0);
+            window.app().state.select_clip(clip);
+            window.settle();
+            window.click("Add mask");
+            window.click("Rectangle");
+        },
     ];
     let stage = |select: fn(&mut Window)| {
         let mut window = Window::new();
         // Высокое окно показывает инспектор целиком, без прокрутки.
-        window.harness.set_size(Vec2::new(1360.0, 1500.0));
+        window.harness.set_size(Vec2::new(1360.0, 2600.0));
         select(&mut window);
         window.settle();
         window

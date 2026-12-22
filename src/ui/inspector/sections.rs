@@ -3,6 +3,8 @@
 //! Здесь живёт только представление и сбор `EditorAction`. Значения, capabilities и адресация
 //! клипов приходят из `selection_view`, а единственной точкой мутации остаётся контроллер.
 
+use super::blend::show_blend_mode;
+use super::masks::{MaskPanel, show_clip_masks};
 use egui::{Button, Key, TextEdit, Ui};
 
 use crate::config::AppConfig;
@@ -11,7 +13,7 @@ use crate::model::clip_style::{ClipStyle, CropEdge, ObjectAlignment};
 use crate::model::effects::EffectTarget;
 use crate::model::ids::EffectId;
 use crate::model::keyframe::StyleParameter;
-use crate::model::project::{ClipFades, Project, Speed};
+use crate::model::project::{ClipFades, Speed};
 use crate::model::settings::FrameSize;
 use crate::theme::fonts;
 use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_with};
@@ -53,10 +55,10 @@ pub(crate) fn show(
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
     transitions: creative::TransitionContext<'_>,
+    masks: MaskPanel<'_>,
     // Эффект, который только что добавили.
     added_effect: Option<EffectId>,
 ) -> InspectorOutcome {
-    let document = transitions.document;
     if let Some(transition) = transitions.selected_transition() {
         let mut edits = Edits::default();
         ui.push_id(("inspector-transition", transition.id().value()), |ui| {
@@ -88,7 +90,7 @@ pub(crate) fn show(
         let part = selection.part(tab);
         ui.push_id(tab_label(tab), |ui| match tab {
             EffectTarget::Picture => {
-                show_picture(ui, config, &part, document, availability, &mut edits)
+                show_picture(ui, config, &part, masks, availability, &mut edits)
             }
             EffectTarget::Sound => show_audio(ui, config, &part, availability, &mut edits),
         });
@@ -96,6 +98,7 @@ pub(crate) fn show(
             ui,
             config,
             &part,
+            masks,
             reveal.map(|(_, effect)| effect),
             availability,
             &mut edits,
@@ -126,6 +129,8 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         commands,
         ready,
         seek,
+        mask,
+        blend_preview,
     } = edits;
     let mut actions = Vec::new();
     if drag.started {
@@ -140,7 +145,12 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         actions.push(EditorAction::FinishTyping);
     }
     actions.extend(ready);
-    InspectorOutcome { actions, seek }
+    InspectorOutcome {
+        actions,
+        seek,
+        mask,
+        blend_preview,
+    }
 }
 
 /// Добавленный эффект и его вкладка — один раз: дальше пользователь листает сам.
@@ -210,7 +220,7 @@ fn show_picture(
     ui: &mut Ui,
     config: &AppConfig,
     part: &InspectorSelection<'_>,
-    document: &Project,
+    masks: MaskPanel<'_>,
     availability: Availability,
     edits: &mut Edits,
 ) {
@@ -219,11 +229,11 @@ fn show_picture(
         show_text(ui, config, part, availability, edits);
         creative::show_text_style(ui, config, part, availability, edits);
     }
-    let frame = document.settings().frame_size();
     if !capabilities.layer {
-        show_transform(ui, config, part, frame, availability, edits);
+        show_transform(ui, config, part, masks.frame, availability, edits);
     }
     show_opacity(ui, config, part, availability, edits);
+    show_clip_masks(ui, config, part, masks, availability, edits);
     if capabilities.video {
         show_crop(ui, config, part, availability, edits);
         show_basic_correction(ui, config, part, availability, edits);
@@ -581,7 +591,9 @@ fn show_opacity(
         edits
             .commands
             .extend(selection.reset_style(&[StyleParameter::Opacity], |style| {
-                style.opacity = ClipStyle::default().opacity;
+                let default = ClipStyle::default();
+                style.opacity = default.opacity;
+                style.blend = default.blend;
             }));
     }
     let row = number_row(
@@ -611,6 +623,7 @@ fn show_opacity(
         availability,
         edits,
     );
+    show_blend_mode(ui, config, selection, availability, edits);
 }
 
 /// Базовая корректировка хранится в едином style; preview-mock честно сообщает своё ограничение.

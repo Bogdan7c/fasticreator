@@ -276,6 +276,10 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
     };
     // Применяем действия инспектора: документ меняется только здесь.
     app.apply_actions(inspector.actions);
+    if let Some(request) = inspector.mask {
+        app.follow_mask_request(request);
+    }
+    app.show_blend_preview(inspector.blend_preview, ui.ctx());
     if let Some(at) = inspector.seek {
         app.apply_transport_action(TransportAction::Seek(at));
     }

@@ -4,13 +4,19 @@
 //! capabilities и mixed values, `sections` рисует только уместные контролы, а возвращённые
 //! действия исполняет `EditorApp` через `EditorController`.
 
+/// Режим наложения с показом по наведению.
+mod blend;
 mod keys;
+mod masks;
 mod rows;
 mod sections;
 mod timing;
 // Титры, эффекты и переходы.
 mod creative;
 mod selection_view;
+
+pub use blend::BlendPreview;
+pub use masks::MaskRequest;
 
 use egui::Ui;
 
@@ -20,6 +26,9 @@ pub struct InspectorOutcome {
     pub actions: Vec<EditorAction>,
     /// Куда поставить курсор: к соседнему ключу.
     pub seek: Option<Time>,
+    pub mask: Option<MaskRequest>,
+    /// Режим под мышью: его видно в просмотре до щелчка.
+    pub blend_preview: Option<BlendPreview>,
 }
 
 use crate::config::AppConfig;
@@ -75,5 +84,10 @@ pub fn show(
         selected: state.selection().transition(),
         links,
     };
-    sections::show(ui, config, &selection, transitions, state.added_effect())
+    let panel = masks::MaskPanel {
+        tool: &state.mask_tool,
+        frame: project.settings().frame_size(),
+    };
+    let added = state.added_effect();
+    sections::show(ui, config, &selection, transitions, panel, added)
 }

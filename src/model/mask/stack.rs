@@ -21,14 +21,6 @@ impl MaskStack {
         &self.masks
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.masks.is_empty()
-    }
-
-    pub fn mask(&self, id: MaskId) -> Option<&Mask> {
-        self.masks.iter().find(|mask| mask.id == id)
-    }
-
     pub(crate) fn mask_mut(&mut self, id: MaskId) -> Option<&mut Mask> {
         self.masks.iter_mut().find(|mask| mask.id == id)
     }

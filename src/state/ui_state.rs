@@ -3,7 +3,8 @@
 
 // Импортируем подсостояния зон окна.
 use super::{
-    canvas::CanvasState, library::LibraryState, player::PlayerState, timeline::TimelineState,
+    canvas::CanvasState, library::LibraryState, mask_tool::MaskTool, player::PlayerState,
+    timeline::TimelineState,
 };
 // Импортируем набор выделенных клипов: выделение — состояние интерфейса, а не документа.
 use super::selection::ClipSelection;
@@ -38,6 +39,8 @@ pub struct UiState {
     pub player: PlayerState,
     // Режим и временные данные editor-overlay поверх preview.
     pub canvas: CanvasState,
+    /// Открытая маска или контур, который рисуют.
+    pub mask_tool: MaskTool,
     // Выделенные клипы: порядок выделения и главный клип для инспектора.
     // Поле закрыто: набор меняют только методы этого типа, иначе порядок и главный клип разъедутся.
     selection: ClipSelection,
@@ -77,6 +80,8 @@ impl UiState {
     // Пометить рабочую зону после прямого действия указателем.
     pub fn activate_input_zone(&mut self, zone: EditorInputZone) {
         self.input_zone = zone;
+        // Щелчок по таймлайну или библиотеке: Delete снова относится к ним.
+        self.mask_tool.release_delete();
     }
 
     // Отдать активную зону маршрутизатору клавиатуры без доступа к внутреннему полю.
@@ -105,13 +110,13 @@ impl UiState {
     }
     // Выделить клип по устойчивому идентификатору документа: одиночное выделение.
     pub fn select_clip(&mut self, clip_id: ClipId) {
-        self.input_zone = EditorInputZone::Timeline;
+        self.activate_input_zone(EditorInputZone::Timeline);
         // Одиночное выделение заменяет прежний набор и делает клип главным.
         self.selection.select_only(clip_id);
     }
     /// Выделить переход: клавиши и инспектор относятся к нему, а не к его клипам.
     pub fn select_transition(&mut self, transition: crate::model::ids::TransitionId) {
-        self.input_zone = EditorInputZone::Timeline;
+        self.activate_input_zone(EditorInputZone::Timeline);
         self.selection.select_transition(transition);
     }
     /// Забыть выделенный переход, если его больше нет в документе.
@@ -146,7 +151,7 @@ impl UiState {
     }
     // Заменить или дополнить выделение набором клипов: так работает рамка выделения.
     pub fn set_selection(&mut self, clips: &[ClipId], additive: bool) {
-        self.input_zone = EditorInputZone::Timeline;
+        self.activate_input_zone(EditorInputZone::Timeline);
         // Режим добавления приходит от модификатора клавиатуры.
         self.selection.set_all(clips, additive);
     }

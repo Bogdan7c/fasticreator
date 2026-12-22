@@ -28,6 +28,11 @@ const CHECK_RADIUS: f32 = 5.0;
 // Толщина отметки выбранного пункта.
 const CHECK_STROKE: f32 = 1.6;
 
+/// Строка занимает всю ширину, которую меню объявило до неё: список под полем бывает шире обычного.
+fn row_width(ui: &Ui) -> f32 {
+    ui.min_rect().width().max(MENU_WIDTH)
+}
+
 // Рисуем пункт меню и сообщаем о нажатии.
 pub fn menu_row(
     // Место отрисовки меню.
@@ -38,7 +43,7 @@ pub fn menu_row(
     config: &AppConfig,
 ) -> Response {
     // Строка занимает всю ширину меню.
-    let size = Vec2::new(MENU_WIDTH, ROW_HEIGHT);
+    let size = Vec2::new(row_width(ui), ROW_HEIGHT);
     // Нажатие распознаётся по всей строке, а не только по тексту.
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     // Подсвечиваем строку под курсором и в момент нажатия.
@@ -148,7 +153,7 @@ pub fn menu_header(
     config: &AppConfig,
 ) {
     // Заголовок занимает строку меню целиком.
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(MENU_WIDTH, ROW_HEIGHT), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(row_width(ui), ROW_HEIGHT), Sense::hover());
     // Подпись приглушена: она объясняет, но не спорит с пунктами.
     ui.painter().text(
         // Точка начала текста внутри строки.
@@ -172,7 +177,8 @@ pub fn menu_separator(
     config: &AppConfig,
 ) {
     // Разделитель занимает всю ширину меню.
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(MENU_WIDTH, SEPARATOR_HEIGHT), Sense::hover());
+    let (rect, _) =
+        ui.allocate_exact_size(Vec2::new(row_width(ui), SEPARATOR_HEIGHT), Sense::hover());
     // Линия идёт по середине отведённой высоты.
     ui.painter().hline(
         // Линия от левого края до правого.

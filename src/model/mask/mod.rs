@@ -7,13 +7,16 @@
 //! | --- | --- |
 //! | `parameter` | Числовые ручки: имена, пределы, значения |
 //! | `contour` | Точки контура и правка его формы |
+//! | `plane` | Перевод места между клипом и кадром |
 //! | `stack` | Список масок одного владельца |
 mod contour;
 mod parameter;
+mod plane;
 mod stack;
 
 pub use contour::{Contour, ContourPoint, MaskVector};
 pub use parameter::{MaskParameter, MaskUnit, MaskValues};
+pub use plane::MaskPlane;
 pub use stack::MaskStack;
 
 use crate::model::{
@@ -460,37 +463,25 @@ impl Mask {
 
 /// Те же место, поворот и размер на экране, но от другого начала отсчёта.
 fn reanchored(values: &MaskValues, anchor: MaskAnchor, clip: &ClipStyle) -> MaskValues {
-    let (scale_x, scale_y) = (clip.scale_x() / 100.0, clip.scale_y() / 100.0);
-    if scale_x <= 0.0 || scale_y <= 0.0 {
-        return *values;
-    }
+    let plane = MaskPlane::new(MaskAnchor::Clip, clip);
+    let MaskVector { x, y } = plane.scale();
     // Растянутая неровно маска точно не пересчитывается: берём средний масштаб.
-    let average = (scale_x * scale_y).sqrt();
-    let (sin, cos) = clip.rotation.to_radians().sin_cos();
-    let (x, y) = (
+    let average = (x * y).sqrt();
+    let place = MaskVector::new(
         values.get(MaskParameter::PositionX),
         values.get(MaskParameter::PositionY),
     );
     let (place, turn, growth) = match anchor {
-        MaskAnchor::Frame => {
-            let (x, y) = (x * scale_x, y * scale_y);
-            let place = (
-                cos * x - sin * y + clip.pos_x,
-                sin * x + cos * y + clip.pos_y,
-            );
-            (place, clip.rotation, (scale_x, scale_y, average))
-        }
+        MaskAnchor::Frame => (plane.to_frame(place), clip.rotation, (x, y, average)),
         MaskAnchor::Clip => {
-            let (x, y) = (x - clip.pos_x, y - clip.pos_y);
-            let place = ((cos * x + sin * y) / scale_x, (cos * y - sin * x) / scale_y);
-            let growth = (1.0 / scale_x, 1.0 / scale_y, 1.0 / average);
-            (place, -clip.rotation, growth)
+            let growth = (1.0 / x, 1.0 / y, 1.0 / average);
+            (plane.place_on(place), -clip.rotation, growth)
         }
     };
     let grown = |parameter, factor| values.get(parameter) * factor;
     values
-        .with(MaskParameter::PositionX, place.0)
-        .with(MaskParameter::PositionY, place.1)
+        .with(MaskParameter::PositionX, place.x)
+        .with(MaskParameter::PositionY, place.y)
         .with(
             MaskParameter::Rotation,
             values.get(MaskParameter::Rotation) + turn,

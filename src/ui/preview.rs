@@ -10,6 +10,9 @@ mod transport;
 mod transport_fit;
 // Подмодуль overlay: painter и pointer-жесты остаются вне preview transport и media pipeline.
 mod canvas;
+/// Ручки маски и рисование контура.
+mod mask_canvas;
+mod mask_figure;
 
 // Импортируем базовую раскладку, геометрию, ввод и текстуру egui.
 use egui::{Align, Align2, FontId, Layout, Popup, Pos2, Rect, Sense, Ui, Vec2, load::SizedTexture};

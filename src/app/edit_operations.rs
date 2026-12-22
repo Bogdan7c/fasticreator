@@ -409,7 +409,7 @@ impl EditorApp {
     }
 
     /// Виден ли клип в просмотре: в самом конце монтажа там последний кадр.
-    fn is_shown(&self, clip: ClipId) -> bool {
+    pub(super) fn is_shown(&self, clip: ClipId) -> bool {
         let document = self.controller.document();
         let at = document.shown_time(self.state.player.playhead());
         document
@@ -430,6 +430,7 @@ impl EditorApp {
                 self.state.notify(CROP_OUT_OF_SIGHT);
             }
             Some(clip) => {
+                self.state.mask_tool.close();
                 self.state.canvas.enter_crop_mode(clip);
                 // Обрезка — один жест до Apply: иначе ни Cancel, ни Escape её не вернут.
                 self.apply_actions(vec![EditorAction::BeginGesture]);

@@ -1,5 +1,7 @@
 //! Общие строки инспектора: заголовок секции и «название, ползунок, число».
 
+use super::blend::BlendPreview;
+use super::masks::MaskRequest;
 use super::selection_view::PropertyValue;
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
@@ -15,6 +17,8 @@ use std::ops::RangeInclusive;
 /// Подписи занимают столбец одной ширины: ползунки соседних строк стоят друг под другом.
 const LABEL_WIDTH: f32 = 92.0;
 const ROW_HEIGHT: f32 = 22.0;
+/// Строка со списком или кнопкой: они выше ползунка.
+pub(super) const TALL_ROW_HEIGHT: f32 = 26.0;
 /// Кнопка сброса секции у правого края её заголовка.
 const RESET_BUTTON: f32 = 20.0;
 /// Ползунок занимает место между подписью и числом: чем он длиннее, тем точнее правка.
@@ -69,6 +73,8 @@ pub(super) struct Edits {
     pub(super) ready: Vec<EditorAction>,
     /// Куда поставить курсор.
     pub(super) seek: Option<Time>,
+    pub(super) mask: Option<MaskRequest>,
+    pub(super) blend_preview: Option<BlendPreview>,
 }
 
 /// Результат числовой строки: только явно подтверждённое или перетянутое значение.
@@ -103,6 +109,28 @@ pub(super) fn section_header(
     reset_label: Option<&str>,
     availability: Availability,
 ) -> bool {
+    let button = reset_label.map(|label| HeaderButton {
+        icon: IconKind::Reset,
+        label,
+    });
+    section_header_with(ui, config, title, button, availability)
+        .is_some_and(|response| response.clicked())
+}
+
+/// Кнопка у правого края заголовка.
+pub(super) struct HeaderButton<'a> {
+    pub(super) icon: IconKind,
+    pub(super) label: &'a str,
+}
+
+/// Заголовок секции; отдаёт отклик своей кнопки.
+pub(super) fn section_header_with(
+    ui: &mut Ui,
+    config: &AppConfig,
+    title: &str,
+    button: Option<HeaderButton<'_>>,
+    availability: Availability,
+) -> Option<Response> {
     ui.add_space(8.0);
     // Линия отделяет раздел от предыдущего.
     let line = ui.cursor().top();
@@ -117,15 +145,15 @@ pub(super) fn section_header(
             row.label(fonts::strong(title, 12.5, config.theme.text_primary));
             row.with_layout(Layout::right_to_left(Align::Center), |end| {
                 end.add_space(4.0);
-                reset_label.is_some_and(|label| {
+                button.map(|button| {
                     let spec = IconButtonSpec {
                         size: RESET_BUTTON,
-                        kind: IconKind::Reset,
+                        kind: button.icon,
                         color: config.theme.text_secondary,
                         selection: Selection::Normal,
-                        tooltip: label,
+                        tooltip: button.label,
                     };
-                    icon_button_with(end, spec, availability, config).clicked()
+                    icon_button_with(end, spec, availability, config)
                 })
             })
             .inner
@@ -197,16 +225,18 @@ pub(super) fn number_row(
             .filter(|_| edited)
             .map(|value| number_spec.normalize_value(value) as f32)
             .filter(|next| original != Some(*next));
-        let key_center = Pos2::new(
-            right - KEY_SLOT_INSET - KEY_SLOT / 2.0,
-            field.response.rect.center().y,
-        );
         NumberRow {
             value,
-            key_slot: Rect::from_center_size(key_center, Vec2::splat(KEY_SLOT)),
+            key_slot: key_slot(right, field.response.rect.center().y),
         }
     })
     .inner
+}
+
+/// Место ромбика в строке, которая кончается на `right`.
+pub(super) fn key_slot(right: f32, middle: f32) -> Rect {
+    let center = Pos2::new(right - KEY_SLOT_INSET - KEY_SLOT / 2.0, middle);
+    Rect::from_center_size(center, Vec2::splat(KEY_SLOT))
 }
 
 /// Извлечь число для локального сравнения строки.

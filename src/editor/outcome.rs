@@ -4,7 +4,7 @@
 //! что сделать с выделением, а будущая история правок поймёт, что менять при отмене.
 
 // Импортируем устойчивые идентификаторы: описание называет объекты, которых коснулось изменение.
-use crate::model::ids::{ClipId, LinkGroupId, MarkerId, MediaId, TrackId, TransitionId};
+use crate::model::ids::{ClipId, LinkGroupId, MarkerId, MaskId, MediaId, TrackId, TransitionId};
 // Импортируем край клипа: обрезка описывает, какой край сдвинулся.
 use crate::model::project::ClipEdge;
 
@@ -113,6 +113,11 @@ pub enum DocumentChange {
     // Изменился ordered stack effects/filters одного клипа.
     ClipEffectsChanged {
         clip: ClipId,
+    },
+    /// Новая маска: интерфейс сразу открывает её для правки.
+    MaskAdded {
+        clip: ClipId,
+        mask: MaskId,
     },
     ClipMasksChanged {
         clip: ClipId,

@@ -59,6 +59,8 @@ pub enum IconKind {
     Aspect,
     Menu,
     Reset,
+    /// Круг в кадре: маска.
+    Mask,
     // Корзина: удаление источника из библиотеки.
     Trash,
     AlignLeft,
@@ -186,17 +188,24 @@ pub fn draw_icon_state(
         | IconKind::Reset => {
             unreachable!("значок {kind:?} описан таблицей штрихов")
         }
+        IconKind::Mask => {
+            let frame = Rect::from_center_size(center, Vec2::new(13.0, 11.0));
+            painter.rect_stroke(frame, 1.5, Stroke::new(1.2, color), egui_stroke_kind());
+            painter.circle_filled(center, 2.8, color);
+        }
         IconKind::Plus => {
+            // Доля, а не точки: в маленькой кнопке плюс иначе превращается в пылинку.
+            let area = area.shrink(area.width() * 0.12);
             stroke_segment(
                 painter,
-                Pos2::new(center.x, area.top() + 3.0),
-                Pos2::new(center.x, area.bottom() - 3.0),
+                Pos2::new(center.x, area.top()),
+                Pos2::new(center.x, area.bottom()),
                 stroke,
             );
             stroke_segment(
                 painter,
-                Pos2::new(area.left() + 3.0, center.y),
-                Pos2::new(area.right() - 3.0, center.y),
+                Pos2::new(area.left(), center.y),
+                Pos2::new(area.right(), center.y),
                 stroke,
             );
         }

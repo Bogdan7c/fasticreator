@@ -164,6 +164,10 @@ impl<'project> InspectorSelection<'project> {
     }
 
     /// Число объектов, к которым применится команда.
+    pub(crate) fn clip_ids(&self) -> Vec<ClipId> {
+        self.items.iter().map(|item| item.id).collect()
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.items.len()
     }
