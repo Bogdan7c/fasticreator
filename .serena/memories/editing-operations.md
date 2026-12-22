@@ -27,3 +27,7 @@ Rules:
 - `model/project/ripple_start.rs::ripple_trim_start`: подрезка начала с магнитом. Клип остаётся на месте, хвост едет; план считается от снимка (`PlannedClip::duration`) и репетируется на копии документа. `gesture/trim_step.rs::reach` доводит край ровно до предела делением пополам.
 - `model/project/magnetic_move.rs::plan_magnetic_move`: перенос с магнитом. Клипы главной дорожки переставляются (граница — середина соседа), уход на другую дорожку смыкает монтаж, приход раздвигает. Места считаются от снимка жеста. `RippleEdit` теперь только про подрезку. `plan_shift` двигает по строкам только клипы рода ведущего (картинка/звук). Новую дорожку за краем списка заводит отпускание: `drag.rs::PendingTrack` + `RowUnderPointer`.
 - Переходы, исчезнувшие посреди жеста, возвращает `EditorController::apply` из снимка `OpenGesture::transitions_at_begin`.
+
+## Retiming (2026-12)
+
+`Project::retime_clip(clip, speed, gap, links)` (`src/model/project/retime.rs`) is the only path for the speed command: with the magnet the main track follows in both directions; otherwise picture/text tracks only give way (no overlap), sound tracks stay. `set_clip_speed` is a primitive that does not look at neighbours. The inspector gets the policies through `InspectorSelection::with_policies`.

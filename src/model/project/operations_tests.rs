@@ -337,3 +337,66 @@ fn unlinked_clip_joins_an_existing_pair() {
     montage.project.link_clips(&[video, sound]).unwrap();
     assert_eq!(montage.project.linked_partners(video), [sound]);
 }
+
+fn speed(multiplier: f32) -> Speed {
+    Speed::from_multiplier(multiplier).unwrap()
+}
+
+/// Ускорение и замедление первой пары двигает остальные вместе со звуком: ни дыр, ни наложений.
+#[test]
+fn retiming_moves_the_rest_of_the_main_track() {
+    for (multiplier, first_end) in [(2.0, 1.0), (0.5, 4.0)] {
+        let mut montage = montage();
+        for clip in [montage.videos[0], montage.sounds[0]] {
+            montage
+                .project
+                .retime_clip(
+                    clip,
+                    speed(multiplier),
+                    GapPolicy::CloseOnMainTrack,
+                    PreserveLinks,
+                )
+                .unwrap();
+        }
+        let expected = vec![
+            (0.0, first_end),
+            (first_end, first_end + 3.0),
+            (first_end + 3.0, first_end + 7.0),
+        ];
+        assert_eq!(montage.spans(&montage.videos), expected, "{multiplier}x");
+        assert_eq!(montage.spans(&montage.sounds), expected, "{multiplier}x");
+    }
+}
+
+/// Без магнита ускорение оставляет дыру, а замедление всё равно никого не накрывает.
+#[test]
+fn retiming_without_the_magnet_only_makes_room() {
+    let mut montage = montage();
+    let first = montage.videos[0];
+    let mut retime = |multiplier| {
+        montage
+            .project
+            .retime_clip(first, speed(multiplier), GapPolicy::Keep, PreserveLinks)
+            .unwrap();
+        montage.spans(&montage.videos)
+    };
+    assert_eq!(retime(2.0), [(0.0, 1.0), (2.0, 5.0), (5.0, 9.0)]);
+    assert_eq!(retime(1.0), [(0.0, 2.0), (2.0, 5.0), (5.0, 9.0)]);
+    assert_eq!(retime(0.5), [(0.0, 4.0), (4.0, 7.0), (7.0, 11.0)]);
+}
+
+#[test]
+fn retiming_keeps_the_transition_on_the_cut() {
+    let mut montage = montage();
+    montage.dissolve(0);
+    montage
+        .project
+        .retime_clip(
+            montage.videos[0],
+            speed(0.5),
+            GapPolicy::CloseOnMainTrack,
+            PreserveLinks,
+        )
+        .unwrap();
+    assert_eq!(montage.project.transitions().len(), 1);
+}

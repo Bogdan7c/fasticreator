@@ -412,11 +412,7 @@ impl EditorApp {
     }
 
     pub(super) fn gap_policy(&self) -> GapPolicy {
-        if self.state.timeline.main_magnet {
-            GapPolicy::CloseOnMainTrack
-        } else {
-            GapPolicy::Keep
-        }
+        GapPolicy::of_magnet(self.state.timeline.main_magnet)
     }
 
     pub(super) fn link_policy(&self) -> LinkPolicy {

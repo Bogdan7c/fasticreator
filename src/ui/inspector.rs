@@ -15,7 +15,7 @@ use egui::Ui;
 
 use crate::config::AppConfig;
 use crate::editor::EditorAction;
-use crate::model::project::{LinkPolicy, Project};
+use crate::model::project::{GapPolicy, LinkPolicy, Project};
 use crate::state::UiState;
 
 /// Нарисовать инспектор для всего актуального selection, не выдавая панели изменяемый документ.
@@ -28,13 +28,15 @@ pub fn show(
     // Read-only view пересобирается на каждый кадр из ID, поэтому не держит stale ссылки.
     // В самом конце монтажа на экране последний кадр: правится он.
     let at = project.shown_time(state.player.playhead());
+    let links = LinkPolicy::of(state.timeline.linked_tracks);
     let selection =
-        selection_view::InspectorSelection::from_project(project, state.selection(), at);
+        selection_view::InspectorSelection::from_project(project, state.selection(), at)
+            .with_policies(GapPolicy::of_magnet(state.timeline.main_magnet), links);
     // Секции возвращают намерения, а не меняют Project во время рисования.
     let transitions = creative::TransitionContext {
         document: project,
         selected: state.selection().transition(),
-        links: LinkPolicy::of(state.timeline.linked_tracks),
+        links,
     };
     sections::show(
         ui,

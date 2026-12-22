@@ -175,6 +175,8 @@ fn locked_track_rejects_property_edits() {
         test.controller.apply(EditorCommand::SetClipSpeed {
             clip: test.video_clip,
             speed: Speed::from_multiplier(2.0).expect("скорость 2x допустима"),
+            gap: crate::model::project::GapPolicy::Keep,
+            links: crate::model::project::LinkPolicy::PreserveLinks,
         }),
         Err(CommandError::Clip(ClipOpError::TrackLocked))
     );
@@ -287,6 +289,8 @@ fn group_applies_every_part_with_one_revision() {
             EditorCommand::SetClipSpeed {
                 clip: test.video_clip,
                 speed: Speed::from_multiplier(2.0).expect("скорость 2x допустима"),
+                gap: crate::model::project::GapPolicy::Keep,
+                links: crate::model::project::LinkPolicy::PreserveLinks,
             },
             // Скрываем видеодорожку.
             EditorCommand::SetTrackState {
@@ -360,6 +364,8 @@ fn repeated_value_does_not_change_document() {
         .apply(EditorCommand::SetClipSpeed {
             clip: test.video_clip,
             speed: Speed::NORMAL,
+            gap: crate::model::project::GapPolicy::Keep,
+            links: crate::model::project::LinkPolicy::PreserveLinks,
         })
         .expect("та же скорость не является ошибкой");
     // Скорость тоже не изменила документ.
@@ -403,6 +409,8 @@ fn stale_identifier_reports_reason() {
         test.controller.apply(EditorCommand::SetClipSpeed {
             clip: test.video_clip,
             speed: Speed::NORMAL,
+            gap: crate::model::project::GapPolicy::Keep,
+            links: crate::model::project::LinkPolicy::PreserveLinks,
         }),
         Err(CommandError::Clip(ClipOpError::ClipNotFound))
     );

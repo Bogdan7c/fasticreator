@@ -318,6 +318,8 @@ fn cancelled_group_gesture_changes_nothing() {
             EditorCommand::SetClipSpeed {
                 clip: test.video_clip,
                 speed: Speed::from_multiplier(2.0).expect("скорость 2x допустима"),
+                gap: crate::model::project::GapPolicy::Keep,
+                links: crate::model::project::LinkPolicy::PreserveLinks,
             },
             // Новый маркер на линейке.
             EditorCommand::AddMarker { at: seconds(3.0) },
@@ -353,6 +355,8 @@ fn group_command_is_one_history_entry() {
             EditorCommand::SetClipSpeed {
                 clip: test.video_clip,
                 speed: Speed::from_multiplier(2.0).expect("скорость 2x допустима"),
+                gap: crate::model::project::GapPolicy::Keep,
+                links: crate::model::project::LinkPolicy::PreserveLinks,
             },
             // Новый маркер на линейке.
             EditorCommand::AddMarker { at: seconds(3.0) },
@@ -422,6 +426,8 @@ fn change_after_undo_clears_redo() {
         EditorCommand::SetClipSpeed {
             clip: test.video_clip,
             speed: Speed::from_multiplier(2.0).expect("скорость 2x допустима"),
+            gap: crate::model::project::GapPolicy::Keep,
+            links: crate::model::project::LinkPolicy::PreserveLinks,
         },
     );
     // Повторять больше нечего: ветка истории стала линейной.
@@ -485,6 +491,8 @@ fn new_change_after_undo_is_dirty_again() {
         EditorCommand::SetClipSpeed {
             clip: test.video_clip,
             speed: Speed::from_multiplier(2.0).expect("скорость 2x допустима"),
+            gap: crate::model::project::GapPolicy::Keep,
+            links: crate::model::project::LinkPolicy::PreserveLinks,
         },
     );
     // Появились несохранённые изменения.

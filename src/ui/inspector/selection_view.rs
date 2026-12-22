@@ -12,7 +12,9 @@ use crate::model::effects::EffectTarget;
 use crate::model::ids::ClipId;
 use crate::model::keyframe::KeyframeParameter;
 use crate::model::media::MediaKind;
-use crate::model::project::{Clip, ClipContent, ClipFades, ClipMotion, LinkPolicy, Project, Speed};
+use crate::model::project::{
+    Clip, ClipContent, ClipFades, ClipMotion, GapPolicy, LinkPolicy, Project, Speed,
+};
 use crate::model::time::Time;
 use crate::state::selection::ClipSelection;
 
@@ -85,6 +87,9 @@ pub(crate) struct InspectorSelection<'project> {
     items: Vec<SelectionItem<'project>>,
     /// Capabilities — пересечение возможностей всех объектов, а не объединение.
     capabilities: SelectionCapabilities,
+    /// Что делают соседи, когда правка меняет длину клипа.
+    gap: GapPolicy,
+    links: LinkPolicy,
 }
 
 impl<'project> InspectorSelection<'project> {
@@ -113,6 +118,13 @@ impl<'project> InspectorSelection<'project> {
         Self::from_items(items, playhead)
     }
 
+    /// Политики монтажа из панели таймлайна: правка длины здесь и там двигает соседей одинаково.
+    pub(crate) fn with_policies(mut self, gap: GapPolicy, links: LinkPolicy) -> Self {
+        self.gap = gap;
+        self.links = links;
+        self
+    }
+
     fn from_items(items: Vec<SelectionItem<'project>>, playhead: Time) -> Self {
         let capabilities = SelectionCapabilities {
             visual: all_items(&items, is_visual),
@@ -124,6 +136,8 @@ impl<'project> InspectorSelection<'project> {
             items,
             capabilities,
             playhead,
+            gap: GapPolicy::Keep,
+            links: LinkPolicy::PreserveLinks,
         }
     }
 
@@ -303,6 +317,8 @@ impl<'project> InspectorSelection<'project> {
             .map(|item| EditorCommand::SetClipSpeed {
                 clip: item.id,
                 speed,
+                gap: self.gap,
+                links: self.links,
             })
             .collect();
         pack_commands(parts)

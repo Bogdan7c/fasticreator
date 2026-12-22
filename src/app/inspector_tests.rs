@@ -239,6 +239,8 @@ fn reset_position_and_size_preserves_speed_and_clip_volume() {
         EditorAction::Command(EditorCommand::SetClipSpeed {
             clip,
             speed: Speed::from_multiplier(2.0).unwrap(),
+            gap: crate::model::project::GapPolicy::Keep,
+            links: crate::model::project::LinkPolicy::PreserveLinks,
         }),
     ]);
     app.state.select_clip(clip);

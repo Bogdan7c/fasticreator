@@ -22,6 +22,17 @@ pub enum GapPolicy {
     Close,
 }
 
+impl GapPolicy {
+    /// Политика по переключателю магнита главной дорожки.
+    pub const fn of_magnet(enabled: bool) -> Self {
+        if enabled {
+            Self::CloseOnMainTrack
+        } else {
+            Self::Keep
+        }
+    }
+}
+
 /// Кусок времени дорожки, освобождённый правкой.
 #[derive(Debug, Clone, Copy)]
 struct Freed {

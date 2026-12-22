@@ -580,10 +580,16 @@ fn apply_one(
             .map(|outcome| edited(outcome, DocumentChange::ClipKeyframesChanged { clip }))
             .map_err(CommandError::Clip),
         // Правка скорости клипа.
-        EditorCommand::SetClipSpeed { clip, speed } => document
-            .set_clip_speed(clip, speed)
-            .map(|outcome| edited(outcome, DocumentChange::ClipSpeedChanged { clip }))
-            .map_err(CommandError::Clip),
+        EditorCommand::SetClipSpeed {
+            clip,
+            speed,
+            gap,
+            links,
+        } => staged(document, |document| {
+            document
+                .retime_clip(clip, speed, gap, links)
+                .map(|outcome| edited(outcome, DocumentChange::ClipSpeedChanged { clip }))
+        }),
         // Текст редактирует только текстовый клип; модель проверяет и вид содержимого, и замок.
         EditorCommand::SetClipText { clip, text } => document
             .set_clip_text(clip, text)

@@ -219,6 +219,9 @@ pub enum EditorCommand {
         clip: ClipId,
         // Новое значение скорости.
         speed: Speed,
+        /// Подъедут ли следующие клипы, если этот стал короче.
+        gap: GapPolicy,
+        links: LinkPolicy,
     },
     // Задать собственный текст текстового клипа.
     //

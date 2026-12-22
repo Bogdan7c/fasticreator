@@ -56,6 +56,7 @@ mod presence;
 mod link;
 mod magnetic_move;
 // Подмодуль магнита главной дорожки: сдвиг следующих клипов вместе с правкой.
+mod retime;
 mod ripple;
 mod ripple_start;
 // Разрез нескольких клипов в одной точке.
