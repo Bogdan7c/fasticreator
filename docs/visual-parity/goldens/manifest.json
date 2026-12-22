@@ -276,6 +276,11 @@
       "pixels": "1360x780"
     },
     {
+      "file": "clean-voice.png",
+      "sha256": "e6db09321e05447d00c206454c01c5582058bede6b37f15e8c60ad7c7a07ea07",
+      "pixels": "1360x780"
+    },
+    {
       "file": "voice-countdown.png",
       "sha256": "8a2b12e64a4b20e334ee2c1c30672e32277201525f3afd07a38c4a0471831851",
       "pixels": "1360x780"

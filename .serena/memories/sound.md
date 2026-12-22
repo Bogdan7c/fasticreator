@@ -33,6 +33,9 @@ Human-readable: `docs/editing.md` (Громкость и сведение), `doc
 - Unfolding a compound multiplies channel gains (`TrackMix::through`); volume beyond +12 dB is reported as `LostOnUnfold::Loudness`.
 - Only audio tracks take a mix from a file.
 
+## Voice cleanup (stage 4)
+Done on clips, see `mem:neural`.
+
 ## UI
 - Clip contents are painted in `visible::full_range` (whole length), the chip itself in the clamped `visual_range`.
 - Order on a clip: line sections, fade handles, volume points on top.

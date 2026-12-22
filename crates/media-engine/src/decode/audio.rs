@@ -1,7 +1,8 @@
 //! Звук одного файла: точный старт и скорость, на выходе f32 вперемежку по каналам.
 //!
-//! Цепочка FFmpeg начинается ровно с нужного отсчёта, поэтому куски, прочитанные подряд
-//! и после прыжка, совпадают до отсчёта.
+//! Цепочка FFmpeg отдаёт звук ровно с нужного отсчёта, поэтому куски, прочитанные подряд
+//! и после прыжка, совпадают, даже когда частота файла и монтажа разная.
+use super::audio_entry::Entry;
 use super::audio_source::{BackwardSound, SoundSource, SoundStream};
 use super::plain_sound::{PlainSound, PlainStream};
 use crate::{
@@ -33,6 +34,7 @@ pub(crate) struct AudioReader {
     shape: AudioShape,
     source: SoundSource,
     chain: Option<Chain>,
+    entry: Entry,
     /// Обработанные, но ещё не отданные отсчёты всех каналов вперемежку.
     ready: Vec<f32>,
     /// Сколько значений `ready` уже отдано.
@@ -50,12 +52,12 @@ impl AudioReader {
         Ok(Self::with_source(source, shape))
     }
 
-    /// Читатель звука, который берётся не из файла.
+    /// Читатель готового звука. Его формат может отличаться от нужного: приведёт цепочка.
     pub(crate) fn over(sound: Box<dyn PlainSound>, shape: AudioShape) -> Self {
         let source = if shape.speed.is_backward() {
-            SoundSource::Backward(BackwardSound::new(sound, shape.format))
+            SoundSource::Backward(BackwardSound::new(sound))
         } else {
-            SoundSource::Plain(PlainStream::new(sound, shape.format))
+            SoundSource::Plain(PlainStream::new(sound))
         };
         Self::with_source(source, shape)
     }
@@ -65,6 +67,7 @@ impl AudioReader {
             shape,
             source,
             chain: None,
+            entry: Entry::BEGINNING,
             ready: Vec::new(),
             consumed: 0,
             finished: false,
@@ -77,7 +80,8 @@ impl AudioReader {
 
     /// Ставит чтение на момент исходника `at`; обратный ход пойдёт от него к началу файла.
     pub(crate) fn seek(&mut self, at: MediaTime) -> Result<()> {
-        self.source.start_at(at)?;
+        self.entry = Entry::before(at, &self.source, self.shape.format.sample_rate);
+        self.source.start_at(self.entry.from)?;
         self.chain = None;
         self.ready.clear();
         self.consumed = 0;
@@ -147,7 +151,9 @@ impl AudioReader {
     fn feed(&mut self, decoded: frame::Audio) -> Result<()> {
         let chain = match &mut self.chain {
             Some(chain) => chain,
-            None => self.chain.insert(build_chain(&decoded, &self.shape)?),
+            None => self
+                .chain
+                .insert(build_chain(&decoded, &self.shape, self.entry.skip)?),
         };
         chain.graph.push(chain.input, &decoded)
     }
@@ -167,7 +173,8 @@ pub(crate) fn channel_layout_name(channels: u16) -> &'static str {
     if channels == 1 { "mono" } else { "stereo" }
 }
 
-fn build_chain(sample: &frame::Audio, shape: &AudioShape) -> Result<Chain> {
+/// `skip` — сколько первых отсчётов уже в частоте монтажа отрезать: ради них вошли раньше.
+fn build_chain(sample: &frame::Audio, shape: &AudioShape, skip: i64) -> Result<Chain> {
     let mut graph = FilterGraph::new()?;
     let input = graph.add_audio_input(sample)?;
     let mut last = input;
@@ -187,6 +194,9 @@ fn build_chain(sample: &frame::Audio, shape: &AudioShape) -> Result<Chain> {
             ("first_pts", "0".into()),
         ],
     )?;
+    if skip > 0 {
+        append("atrim", &[("start_sample", skip.to_string())])?;
+    }
     append(
         "aformat",
         &[
@@ -230,3 +240,7 @@ fn tempo_steps(speed: f64) -> Vec<f64> {
     }
     steps
 }
+
+#[cfg(test)]
+#[path = "audio_tests.rs"]
+mod tests;

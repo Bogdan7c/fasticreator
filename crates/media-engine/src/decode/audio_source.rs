@@ -3,6 +3,7 @@
 //! Обратный ход разворачивает звук до эффектов и скорости, поэтому они работают одинаково
 //! в обе стороны и не щёлкают на стыках кусков.
 use super::audio::{AudioReader, AudioShape};
+use super::frame_grid::FrameGrid;
 use super::plain_sound::{FileSound, PlainSound, PlainStream, packed_frame};
 use crate::{
     error::{EngineError, Result, StreamKind},
@@ -26,6 +27,15 @@ pub(super) enum SoundSource {
 }
 
 impl SoundSource {
+    /// Отсчётов в секунду у кадров этого источника.
+    pub(super) fn rate(&self) -> u32 {
+        match self {
+            Self::Forward(stream) => stream.decoder.rate(),
+            Self::Backward(sound) => sound.format.sample_rate,
+            Self::Plain(sound) => sound.rate(),
+        }
+    }
+
     /// Ставит источник на момент файла `at`: время следующих кадров считается от него.
     pub(super) fn start_at(&mut self, at: MediaTime) -> Result<()> {
         match self {
@@ -60,6 +70,10 @@ pub(super) struct SoundStream {
     time_base: Rational,
     /// Начало файла в единицах потока, см. [`super::stream_origin`].
     origin_pts: i64,
+    /// Начало слышимого звука дорожки в тех же единицах.
+    track_pts: i64,
+    /// Сколько отсчётов разгона кодек ставит перед слышимым звуком.
+    padding: i64,
     start: MediaTime,
 }
 
@@ -80,6 +94,9 @@ impl SoundStream {
                 })?;
         let stream_index = stream.index();
         let time_base = stream.time_base();
+        let track_start = stream.start_time();
+        // SAFETY: параметры принадлежат открытому потоку, читается одно число.
+        let padding = unsafe { (*stream.parameters().as_ptr()).initial_padding };
         let mut decoder = codec::context::Context::from_parameters(stream.parameters())
             .map_err(|error| EngineError::open(path, error))?
             .decoder();
@@ -95,12 +112,33 @@ impl SoundStream {
             stream_index,
             time_base,
             origin_pts,
+            track_pts: if track_start == ffi::AV_NOPTS_VALUE {
+                origin_pts
+            } else {
+                track_start
+            },
+            padding: i64::from(padding),
             start: MediaTime::ZERO,
         })
     }
 
     fn start_at(&mut self, at: MediaTime) -> Result<()> {
-        let from = at.saturating_sub(DECODER_PREROLL).max(MediaTime::ZERO);
+        // У AAC и Opus перед нулём лежит разгонный пакет: без него первый кадр файла искажён.
+        // Поэтому у начала файла просим место раньше нуля.
+        if let Err(error) = self.jump(at.saturating_sub(DECODER_PREROLL)) {
+            if at >= DECODER_PREROLL {
+                return Err(error);
+            }
+            // Не каждый формат умеет прыгать раньше своего начала.
+            self.jump(MediaTime::ZERO)?;
+        }
+        self.decoder.flush();
+        self.start = at;
+        Ok(())
+    }
+
+    /// Ставит чтение на последний пакет не позже `from`.
+    fn jump(&mut self, from: MediaTime) -> Result<()> {
         let pts = self
             .origin_pts
             .saturating_add(from.to_stream_units(self.time_base));
@@ -118,9 +156,26 @@ impl SoundStream {
         if status < 0 {
             return Err(EngineError::decode(&self.path, Error::from(status)));
         }
-        self.decoder.flush();
-        self.start = at;
         Ok(())
+    }
+
+    /// С какого отсчёта от начала файла звучит этот кадр.
+    fn place(&self, decoded: &frame::Audio) -> i64 {
+        let rate = decoded.rate();
+        let samples = |pts: i64| {
+            let from_origin = pts.saturating_sub(self.origin_pts);
+            MediaTime::from_stream_units(from_origin, self.time_base).to_samples(rate)
+        };
+        let written = samples(decoded.timestamp().unwrap_or(self.origin_pts));
+        let length = decoded.samples();
+        // PCM и FLAC длину кадра не объявляют, но режут звук одинаковыми кусками.
+        let frame = match self.decoder.frame_size() {
+            0 => length as u32,
+            declared => declared,
+        };
+        let first = samples(self.track_pts) - self.padding;
+        FrameGrid::new(first, frame, self.time_base, rate)
+            .map_or(written, |grid| grid.settle(written, length as i64))
     }
 
     fn next(&mut self) -> Result<Option<frame::Audio>> {
@@ -128,16 +183,10 @@ impl SoundStream {
         loop {
             match self.decoder.receive_frame(&mut decoded) {
                 Ok(()) => {
-                    let at = MediaTime::from_stream_units(
-                        decoded
-                            .timestamp()
-                            .unwrap_or(self.origin_pts)
-                            .saturating_sub(self.origin_pts),
-                        self.time_base,
-                    );
-                    let sample_rate = decoded.rate();
+                    let start = self.start.to_samples(decoded.rate());
+                    let place = self.place(&decoded);
                     // Разгон декодера получает отрицательное время, цепочка его отрежет.
-                    decoded.set_pts(Some(at.saturating_sub(self.start).to_samples(sample_rate)));
+                    decoded.set_pts(Some(place - start));
                     return Ok(Some(decoded));
                 }
                 Err(Error::Eof) => return Ok(None),
@@ -171,10 +220,10 @@ pub(super) struct BackwardSound {
 }
 
 impl BackwardSound {
-    pub(super) const fn new(plain: Box<dyn PlainSound>, format: AudioFormat) -> Self {
+    pub(super) fn new(plain: Box<dyn PlainSound>) -> Self {
         Self {
+            format: plain.format(),
             plain,
-            format,
             left: 0,
             given: 0,
         }
@@ -188,7 +237,7 @@ impl BackwardSound {
                 speed: PlaybackSpeed::NORMAL,
             },
         )?;
-        Ok(Self::new(Box::new(FileSound::new(reader)), format))
+        Ok(Self::new(Box::new(FileSound::new(reader))))
     }
 
     fn start_at(&mut self, at: MediaTime) {

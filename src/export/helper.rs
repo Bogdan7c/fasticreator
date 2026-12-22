@@ -5,6 +5,7 @@ use crate::engine::{
     automation::{SoundAutomation, listen_to},
     build_timeline,
     plan::{MontagePlan, PlaybackPlan},
+    voice_cleaning::system_shelf,
 };
 use crate::model::ids::MediaId;
 use crate::model::project::{ClipContent, Project};
@@ -12,11 +13,12 @@ use crate::model::time::{Time, TimeRange};
 use crate::project_file::unresolved_sources;
 use crate::ui::notices::engine_error_text;
 use media_engine::{
-    Gpu, Validation,
+    Gpu, Neural, Validation,
+    cleaning::clean_now,
     error::EngineError,
     export::{Container, ExportSettings, SoundTrack, VideoCodec, export},
     time::{FrameRate, MediaRange, MediaTime},
-    timeline::PixelSize,
+    timeline::{PixelSize, Timeline},
 };
 use std::{
     collections::HashSet,
@@ -120,10 +122,10 @@ fn perform(task: &ExportTask, cancel: &AtomicBool) -> Result<(), Stop> {
     }
     let hearing = listen_to(&plan, cancel)?;
     let automation = SoundAutomation::of(&plan, &hearing);
-    let timeline = build_timeline(&plan, &offline, &automation);
+    let timeline = build_timeline(&plan, &offline, &automation, &system_shelf());
     let gpu = Gpu::headless(Validation::from_environment()).map_err(EngineError::from)?;
     let mut reported = 0.0;
-    export(&gpu, &timeline, &settings(task), cancel, &mut |done| {
+    let mut report = |done: f64| {
         if done - reported < PROGRESS_STEP {
             return;
         }
@@ -132,8 +134,39 @@ fn perform(task: &ExportTask, cancel: &AtomicBool) -> Result<(), Stop> {
             // Редактора больше нет: дописывать файл не для кого.
             cancel.store(true, Ordering::Relaxed);
         }
+    };
+    let settings = settings(task);
+    let mut cleaned = 0.0;
+    if matches!(settings.sound, SoundTrack::Aac { .. }) {
+        clean_voices(&gpu, &timeline, cancel, &mut |done| {
+            cleaned = CLEANING_SHARE;
+            report(CLEANING_SHARE * f64::from(done));
+        })?;
+    }
+    export(&gpu, &timeline, &settings, cancel, &mut |done| {
+        report(cleaned + (1.0 - cleaned) * done);
     })?;
     Ok(())
+}
+
+/// Доля полосы, которая достаётся очистке голоса, если её ещё не сделал редактор.
+const CLEANING_SHARE: f64 = 0.2;
+
+/// Дочищает голоса, до которых редактор не дошёл. В превью такая минута звучит с шумом, а в
+/// готовый файл шум попасть не должен.
+fn clean_voices(
+    gpu: &Gpu,
+    timeline: &Timeline,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(f32),
+) -> Result<(), Stop> {
+    let needs = timeline.voices_to_clean(MediaTime::ZERO);
+    if needs.is_empty() {
+        return Ok(());
+    }
+    let neural = Neural::start(gpu.clone(), || {})
+        .map_err(|error| format!("The voice cannot be cleaned: {error}"))?;
+    Ok(clean_now(&neural, &needs, cancel, progress)?)
 }
 
 /// Имена материалов, которые слышны или видны в отрезке, но чьих файлов нет на месте.

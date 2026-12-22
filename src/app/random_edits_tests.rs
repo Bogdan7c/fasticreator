@@ -45,6 +45,7 @@ use crate::test_support::TempDir;
 use crate::ui::editor_request::{EditPoint, EditorActionRequest, RangeEdit};
 use egui::{Modifiers, PointerButton, Pos2, Rect};
 use egui_kittest::kittest::Queryable as _;
+use media_engine::timeline::VoiceShelf;
 use std::collections::HashSet;
 
 const DEFAULT_RUNS: u64 = 6;
@@ -566,7 +567,9 @@ fn sound_step(window: &mut Window, dice: &mut Dice) -> String {
         line,
     };
     let role = dice.pick(&SoundRole::ALL);
-    let care = VoiceCare::default().with_evenness(dice.between(-20.0, 120.0));
+    let care = VoiceCare::default()
+        .with_evenness(dice.between(-20.0, 120.0))
+        .with_cleaning(dice.between(-60.0, 120.0));
     let command = match dice.roll(12) {
         11 => voice_take(document, dice),
         0..=2 => match with_point_at(&line, moment(dice.between(0.0, 1.0))) {
@@ -835,7 +838,12 @@ fn play_run(seed: u64, montage: Montage) {
     // Проигрывателю и экспорту монтаж понятен.
     let plan = PlaybackPlan::snapshot(&finished).unwrap();
     let automation = SoundAutomation::of(&plan, &Hearing::default());
-    build_timeline(&plan, &HashSet::new(), &automation);
+    build_timeline(
+        &plan,
+        &HashSet::new(),
+        &automation,
+        &VoiceShelf::new("unused".into()),
+    );
 
     // Отмена доводит до самого начала, повтор возвращает конец.
     let mut undone = 0;

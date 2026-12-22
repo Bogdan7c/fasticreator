@@ -1,7 +1,9 @@
 //! Чтение исходных файлов.
 pub(crate) mod audio;
+mod audio_entry;
 mod audio_source;
 mod backward;
+mod frame_grid;
 pub(crate) mod plain_sound;
 pub(crate) mod stream;
 pub(crate) mod stretch;

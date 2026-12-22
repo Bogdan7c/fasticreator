@@ -49,8 +49,9 @@ pub(crate) fn build_timeline(
     plan: &PlaybackPlan,
     offline: &HashSet<MediaId>,
     automation: &SoundAutomation,
+    voices: &VoiceShelf,
 ) -> Timeline {
-    open_timeline(plan, &Materials::new(plan, offline, automation))
+    open_timeline(plan, &Materials::new(plan, offline, automation, voices))
 }
 
 /// Собирает таймлайны один за другим, пока монтаж правят. Составной клип, который не изменился,
@@ -74,8 +75,9 @@ impl TimelineBuilder {
         plan: &Arc<PlaybackPlan>,
         offline: &HashSet<MediaId>,
         automation: &Arc<SoundAutomation>,
+        voices: &VoiceShelf,
     ) -> Timeline {
-        let mut materials = Materials::new(plan, offline, automation);
+        let mut materials = Materials::new(plan, offline, automation, voices);
         materials.previous = self
             .previous
             .take()
@@ -137,7 +139,7 @@ fn montage_timeline(
         },
         audio: AudioFormat {
             sample_rate: settings.audio().sample_rate_hz(),
-            channels: settings.audio().channels().min(MOST_CHANNELS),
+            channels: sound_channels(plan),
         },
         duration: to_media_time(montage.duration()),
         // В документе верхняя дорожка первая, движок рисует снизу вверх.
@@ -162,6 +164,11 @@ fn montage_timeline(
             .filter_map(|(height, clip)| audio_layer(height, clip))
             .collect(),
     }
+}
+
+/// Сколько каналов сводит движок.
+fn sound_channels(plan: &PlaybackPlan) -> u16 {
+    plan.settings().audio().channels().min(MOST_CHANNELS)
 }
 
 /// Звуковые дорожки и их высота, считая снизу.
@@ -214,6 +221,8 @@ struct Materials<'plan> {
     /// Где лежит файл каждого материала. Недоступные материалы сюда не попадают.
     files: HashMap<MediaId, PathBuf>,
     automation: &'plan SoundAutomation,
+    /// Где лежит очищенный звук.
+    voices: &'plan VoiceShelf,
     /// Каждый составной клип собирается один раз, сколько бы копий его ни показывало.
     montages: RefCell<HashMap<CompoundId, Arc<Timeline>>>,
     /// Прошлая сборка, из которой можно взять неизменившееся.
@@ -225,10 +234,12 @@ impl<'plan> Materials<'plan> {
         plan: &'plan PlaybackPlan,
         offline: &HashSet<MediaId>,
         automation: &'plan SoundAutomation,
+        voices: &'plan VoiceShelf,
     ) -> Self {
         Self {
             plan,
             automation,
+            voices,
             files: plan
                 .sources()
                 .iter()
@@ -282,6 +293,21 @@ impl<'plan> Materials<'plan> {
             ClipContent::Compound(compound) => self.montage(*compound).map(Material::Montage),
             ClipContent::Text { .. } | ClipContent::Adjustment => None,
         }
+    }
+
+    /// Очистка голоса клипа, если она включена.
+    fn cleaning(&self, clip: &PlaybackClip, material: &Material) -> Option<VoiceCleaning> {
+        let (Material::File(source), true) = (material, clip.voice_care().is_cleaned()) else {
+            return None;
+        };
+        Some(VoiceCleaning {
+            voice: VoiceFile {
+                source: source.clone(),
+                channels: sound_channels(self.plan),
+                shelf: self.voices.clone(),
+            },
+            strength: clip.voice_care().cleaning() / 100.0,
+        })
     }
 
     fn segment(&self, clip: &PlaybackClip) -> Option<MediaSegment> {
@@ -471,6 +497,7 @@ fn audio_clip(
         id: clip.id().value(),
         height,
         range,
+        cleaning: materials.cleaning(clip, &segment.material),
         segment,
         style: Arc::new(ClipVoice {
             look: ClipLook(clip.clone()),

@@ -214,6 +214,7 @@ fn sound_without_video_plays_over_black() {
         effects: Effects::default(),
         fade_in: MediaTime::ZERO,
         fade_out: MediaTime::ZERO,
+        cleaning: None,
     }];
     let player = player(only_sound);
     player.play(1.0);

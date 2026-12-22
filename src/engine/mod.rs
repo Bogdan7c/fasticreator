@@ -13,6 +13,7 @@ pub(crate) mod provider;
 pub(crate) mod recorder;
 mod timeline;
 pub(crate) mod titles;
+pub(crate) mod voice_cleaning;
 
 pub(crate) use media_engine::render::check_lut_file;
 

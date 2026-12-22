@@ -68,6 +68,10 @@ impl MixedSound {
 }
 
 impl PlainSound for MixedSound {
+    fn format(&self) -> AudioFormat {
+        self.format
+    }
+
     fn read_at(&mut self, at: i64, target: &mut [f32]) -> Result<()> {
         let channels = usize::from(self.format.channels.max(1));
         if self.next_sample != Some(at) {
@@ -243,6 +247,7 @@ mod tests {
             effects: Effects::default(),
             fade_in: MediaTime::ZERO,
             fade_out: MediaTime::ZERO,
+            cleaning: None,
         }];
         Arc::new(montage)
     }

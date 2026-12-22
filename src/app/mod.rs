@@ -86,6 +86,7 @@ mod mask_actions;
 mod preview;
 mod title_actions;
 mod voice_actions;
+mod voice_cleaning;
 mod voice_recording;
 // Общий маршрут кнопок, shortcut-ов и context menu к существующим владельцам состояния.
 mod edit_operations;
@@ -125,6 +126,8 @@ pub struct EditorApp {
     voice: Option<voice_recording::VoiceRecording>,
     #[cfg(test)]
     fake_microphone: crate::engine::recorder::fake::FakeMicrophone,
+    #[cfg(test)]
+    fake_voices: crate::engine::voice_cleaning::fake::FakeVoiceCleaning,
     /// Правка под мышью: просмотр показывает его, документ о нём не знает.
     preview: Option<crate::ui::inspector::LivePreview>,
     /// Шрифты, добавленные из файлов.
@@ -270,13 +273,15 @@ impl EditorApp {
             close: close::CloseState::Open,
             #[cfg(test)]
             fake_playback: services.fake_playback,
-            playback: playback_bridge::PlaybackBridge::new(services.playback),
+            playback: playback_bridge::PlaybackBridge::new(services.playback, services.voices),
             sound: sound_keeper::SoundKeeper::default(),
             balancer: sound_balance::SoundBalancer::default(),
             microphone: services.microphone,
             voice: None,
             #[cfg(test)]
             fake_microphone: services.fake_microphone,
+            #[cfg(test)]
+            fake_voices: services.fake_voices,
             preview: None,
             fonts: FontShelf::default(),
             data_folder: None,
@@ -511,6 +516,7 @@ impl EditorApp {
         // Позиция и режим приходят от common clock; observation не создаёт seek.
         self.pump_playback(ui.ctx());
         self.follow_sound_balance(ui.ctx());
+        self.follow_voice_cleaning(ui.ctx());
         self.follow_voice_recording(ui.ctx());
         // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
         layout::show_panels(self, ui);
@@ -1721,6 +1727,8 @@ mod creative_tests;
 #[cfg(test)]
 mod effect_layer_tests;
 // Монтажные операции через клавиши, кнопки и меню.
+#[cfg(test)]
+mod clean_voice_tests;
 #[cfg(test)]
 mod editing_tests;
 #[cfg(test)]

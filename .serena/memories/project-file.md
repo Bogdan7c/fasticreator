@@ -69,3 +69,6 @@ Title design, parts, motion and keyframes (`project_file/text.rs`), written only
 
 ## Format version 8 (2026-12)
 Track volume, balance, solo and master volume, written only when the mix is used (also inside compound clips). See `mem:sound`.
+
+## Format versions 9 and 10 (2026-12)
+9: roles, ducking, even voice, track effects, ceiling, see `mem:sound`. 10: `voice_cleaning` of a clip, see `mem:neural`. Each is written only when used.

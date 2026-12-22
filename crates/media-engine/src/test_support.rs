@@ -157,6 +157,7 @@ pub fn audio_clip(id: u64, path: PathBuf, start: f64, end: f64, source_start: f6
         effects: Effects::default(),
         fade_in: MediaTime::ZERO,
         fade_out: MediaTime::ZERO,
+        cleaning: None,
     }
 }
 

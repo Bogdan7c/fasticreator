@@ -19,6 +19,11 @@ fn range(start: f64, end: f64) -> TimeRange {
     TimeRange::new(seconds(start), seconds(end)).unwrap()
 }
 
+/// Папка чистого звука, которой нет: сборке нужно только её имя.
+fn shelf() -> VoiceShelf {
+    VoiceShelf::new("/nonexistent/voices".into())
+}
+
 struct Montage {
     project: Project,
     media: MediaId,
@@ -69,7 +74,7 @@ impl Montage {
 
     fn build_offline(&self, offline: &HashSet<MediaId>) -> Timeline {
         let plan = PlaybackPlan::snapshot(&self.project).unwrap();
-        build_timeline(&plan, offline, &SoundAutomation::default())
+        build_timeline(&plan, offline, &SoundAutomation::default(), &shelf())
     }
 }
 

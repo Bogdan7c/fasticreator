@@ -8,7 +8,8 @@ use crate::model::sound_mix::{Balance, TrackMix, Volume};
 use crate::model::time::{Time, TimeRange};
 use crate::project_file::read::decode;
 use crate::project_file::schema::{
-    FORMAT_VERSION, FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_SOUND_CARE,
+    FORMAT_VERSION, FORMAT_VERSION_WITHOUT_CLEAN_VOICE, FORMAT_VERSION_WITHOUT_LAYERS,
+    FORMAT_VERSION_WITHOUT_SOUND_CARE,
 };
 use crate::project_file::write::encode;
 use serde_json::{Value, json};
@@ -52,7 +53,7 @@ fn sound_care_survives_the_file_in_a_new_format() {
         let track = project.add_track(TrackKind::Audio, "A1");
         project.set_track_state(track, state).unwrap();
         let file = file_of(&project);
-        assert_eq!(file["version"], FORMAT_VERSION);
+        assert_eq!(file["version"], FORMAT_VERSION_WITHOUT_CLEAN_VOICE);
         assert!(reopen(&file) == project, "{state:?}");
     }
     let mut project = Project::new(Default::default());
@@ -61,7 +62,7 @@ fn sound_care_survives_the_file_in_a_new_format() {
     let change = TrackEffectChange::Add(EffectKind::BuiltIn(settings));
     project.change_track_effects(track, change).unwrap();
     let file = file_of(&project);
-    assert_eq!(file["version"], FORMAT_VERSION);
+    assert_eq!(file["version"], FORMAT_VERSION_WITHOUT_CLEAN_VOICE);
     assert!(reopen(&file) == project);
     let mut project = Project::new(Default::default());
     let track = project.add_track(TrackKind::Audio, "A1");
@@ -81,6 +82,12 @@ fn sound_care_survives_the_file_in_a_new_format() {
     let clip = project.add_clip(track, spec).unwrap();
     let care = VoiceCare::default().with_evenness(70.0);
     project.set_clip_voice_care(clip, care).unwrap();
+    let file = file_of(&project);
+    assert_eq!(file["version"], FORMAT_VERSION_WITHOUT_CLEAN_VOICE);
+    assert!(reopen(&file) == project);
+    project
+        .set_clip_voice_care(clip, care.with_cleaning(85.0))
+        .unwrap();
     let file = file_of(&project);
     assert_eq!(file["version"], FORMAT_VERSION);
     assert!(reopen(&file) == project);

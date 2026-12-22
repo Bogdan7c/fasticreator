@@ -75,16 +75,22 @@ impl Ducking {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct VoiceCare {
     evenness: u8,
+    cleaning: u8,
 }
 
 impl VoiceCare {
     /// Полное выравнивание: каждая фраза звучит с одной громкостью.
-    pub const EVEN: Self = Self { evenness: 100 };
+    #[cfg(test)]
+    pub const EVEN: Self = Self {
+        evenness: 100,
+        cleaning: 0,
+    };
 
     /// Насколько ровной делать громкость, в процентах; 0 — голос не тронут.
     pub fn with_evenness(self, percent: f32) -> Self {
         Self {
-            evenness: percent.round().clamp(0.0, 100.0) as u8,
+            evenness: whole_percent(percent),
+            ..self
         }
     }
 
@@ -95,6 +101,27 @@ impl VoiceCare {
     pub fn is_even_needed(self) -> bool {
         self.evenness > 0
     }
+
+    /// Насколько убрать шум вокруг голоса, в процентах; 0 — звук не тронут.
+    pub fn with_cleaning(self, percent: f32) -> Self {
+        Self {
+            cleaning: whole_percent(percent),
+            ..self
+        }
+    }
+
+    pub fn cleaning(self) -> f32 {
+        f32::from(self.cleaning)
+    }
+
+    pub fn is_cleaned(self) -> bool {
+        self.cleaning > 0
+    }
+}
+
+/// Не число при переводе в целое становится нулём: голос не тронут.
+fn whole_percent(percent: f32) -> u8 {
+    percent.round().clamp(0.0, 100.0) as u8
 }
 
 #[cfg(test)]
@@ -110,5 +137,9 @@ mod tests {
         assert_eq!(care.with_evenness(250.0), VoiceCare::EVEN);
         assert_eq!(care.with_evenness(f32::NAN), care);
         assert!(!care.is_even_needed() && VoiceCare::EVEN.is_even_needed());
+        // Две настройки голоса друг друга не сбивают.
+        let both = care.with_cleaning(80.0).with_evenness(30.0);
+        assert_eq!((both.cleaning(), both.evenness()), (80.0, 30.0));
+        assert!(both.is_cleaned() && !both.with_cleaning(-5.0).is_cleaned());
     }
 }

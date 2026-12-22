@@ -236,6 +236,8 @@ pub struct BackgroundProgressConfig {
     pub poll_interval: std::time::Duration,
     /// Помощник экспорта будит окно сам. Этот редкий кадр нужен, чтобы заметить зависшего.
     pub export_check_interval: std::time::Duration,
+    /// Как часто обновлять проценты очистки голоса.
+    pub cleaning_interval: std::time::Duration,
 }
 
 impl Default for BackgroundProgressConfig {
@@ -243,6 +245,7 @@ impl Default for BackgroundProgressConfig {
         Self {
             poll_interval: std::time::Duration::from_millis(16),
             export_check_interval: std::time::Duration::from_millis(500),
+            cleaning_interval: std::time::Duration::from_millis(100),
         }
     }
 }
@@ -254,6 +257,8 @@ pub struct MediaConfig {
     pub still_duration: std::time::Duration,
     /// Длина стоп-кадра, вставленного на месте курсора.
     pub freeze_duration: std::time::Duration,
+    /// Сколько байт на диске может занимать очищенный голос. Час стерео — около 1,4 ГБ.
+    pub clean_voice_limit: u64,
 }
 
 impl Default for MediaConfig {
@@ -261,6 +266,7 @@ impl Default for MediaConfig {
         Self {
             still_duration: std::time::Duration::from_secs(5),
             freeze_duration: std::time::Duration::from_secs(2),
+            clean_voice_limit: 10 << 30,
         }
     }
 }

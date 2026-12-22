@@ -3,12 +3,14 @@
 //! Документ монтажа сюда не попадает: приложение переводит его в эти типы. Значения
 //! с ключевыми кадрами движок спрашивает через [`StyleSource`], поэтому правило
 //! интерполяции остаётся в одном месте — в модели документа.
+mod cleaning;
 mod gain_curve;
 mod look;
 mod pace;
 mod sound;
 mod text;
 
+pub use cleaning::{VoiceCleaning, VoiceFile, VoiceNeed, VoiceShelf};
 pub use gain_curve::{GainCurve, GainPoint};
 pub use look::{BlendMode, ContourPoint, Mask, MaskAnchor, MaskOperation, MaskShape, MaskedEffect};
 pub use pace::{FrameFill, MediaSegment, Pace, Pitch, Stretch};
@@ -298,6 +300,8 @@ pub struct AudioClip {
     pub height: usize,
     pub range: MediaRange,
     pub segment: MediaSegment,
+    /// Очистка голоса: действует до скорости, эффектов и громкости.
+    pub cleaning: Option<VoiceCleaning>,
     pub style: Arc<dyn StyleSource>,
     pub effects: Effects<AudioEffect>,
     pub fade_in: MediaTime,

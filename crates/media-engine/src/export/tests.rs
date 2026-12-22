@@ -49,6 +49,7 @@ fn project() -> Timeline {
         effects: Effects::default(),
         fade_in: MediaTime::ZERO,
         fade_out: MediaTime::ZERO,
+        cleaning: None,
     }];
     timeline
 }

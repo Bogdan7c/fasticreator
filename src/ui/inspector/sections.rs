@@ -13,7 +13,7 @@ use crate::model::clip_style::{ClipStyle, CropEdge, ObjectAlignment};
 use crate::model::effects::EffectTarget;
 use crate::model::ids::EffectId;
 use crate::model::keyframe::StyleParameter;
-use crate::model::project::{Clip, ClipFades, Speed};
+use crate::model::project::{ClipFades, Speed};
 use crate::model::settings::FrameSize;
 use crate::model::sound_care::VoiceCare;
 use crate::model::sound_mix::Volume;
@@ -28,7 +28,7 @@ use super::keys::keyframe_controls;
 use super::rows::{Edits, NumberRowSpec, label_column, number_row, section_header};
 use super::selection_view::{InspectorSelection, PropertyValue, TRACK_LOCKED_REASON};
 use super::timing;
-use super::{InspectorOutcome, compound, creative, titles};
+use super::{InspectorOutcome, compound, creative, titles, voice};
 
 /// Ограничение позиции определяется размером проекта, а не магической константой панели.
 const POSITION_STEP: f64 = 1.0;
@@ -44,14 +44,25 @@ const PERCENT_MIN: f32 = 0.0;
 const CROP_MAX_PERCENT: f64 = 95.0;
 const SWITCH_INSET: f32 = 6.0;
 
+/// Что инспектору нужно знать об инструментах окна, кроме самих клипов.
+pub(crate) struct ToolPanels<'a> {
+    pub(crate) masks: MaskPanel<'a>,
+    pub(crate) titles: titles::TitlePanel<'a>,
+    /// Как идёт очистка голоса.
+    pub(crate) cleaning: &'a voice::CleaningViews,
+}
+
 /// Нарисовать контекстный инспектор поверх свежего selection view.
 pub(crate) fn show(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
     transitions: creative::TransitionContext<'_>,
-    masks: MaskPanel<'_>,
-    title_panel: titles::TitlePanel<'_>,
+    ToolPanels {
+        masks,
+        titles: title_panel,
+        cleaning,
+    }: ToolPanels<'_>,
     // Эффект, который только что добавили.
     added_effect: Option<EffectId>,
 ) -> InspectorOutcome {
@@ -93,7 +104,9 @@ pub(crate) fn show(
                 }
                 show_picture(ui, config, &part, masks, availability, &mut edits)
             }
-            EffectTarget::Sound => show_audio(ui, config, &part, availability, &mut edits),
+            EffectTarget::Sound => {
+                show_audio(ui, config, &part, cleaning, availability, &mut edits)
+            }
         });
         creative::show_effect_stack(
             ui,
@@ -683,6 +696,7 @@ fn show_audio(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
+    cleaning: &voice::CleaningViews,
     availability: Availability,
     edits: &mut Edits,
 ) {
@@ -726,42 +740,7 @@ fn show_audio(
         availability,
         edits,
     );
-    show_voice(ui, config, selection, availability, edits);
-}
-
-/// Ровный голос: тихие слова громче, громкие тише. У составного клипа своего файла нет,
-/// ровнять в нём нечего.
-fn show_voice(
-    ui: &mut Ui,
-    config: &AppConfig,
-    selection: &InspectorSelection<'_>,
-    availability: Availability,
-    edits: &mut Edits,
-) {
-    if !selection.clips().all(Clip::has_own_voice) {
-        return;
-    }
-    let evenness = selection.clip_value(|clip| clip.voice_care().evenness());
-    let row = number_row(
-        ui,
-        config,
-        NumberRowSpec {
-            label: "Even voice",
-            id_salt: "even-voice",
-            range: 0.0..=100.0,
-            suffix: "%",
-            decimals: 0,
-            step: 1.0,
-            scale: SliderScale::Linear,
-        },
-        evenness,
-        availability,
-        &mut edits.drag,
-    );
-    if let Some(percent) = row.value {
-        let even = |care: VoiceCare| care.with_evenness(percent);
-        edits.commands.extend(selection.change_voice_care(even));
-    }
+    voice::show(ui, config, selection, cleaning, availability, edits);
 }
 
 /// Глобальный reset остаётся отдельным, явно названным действием.

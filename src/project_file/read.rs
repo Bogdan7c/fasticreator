@@ -390,7 +390,9 @@ fn clip_of(file: &ClipFile) -> Result<ClipRestore, LoadError> {
             ClipMotionFile::Hold => ClipMotion::Hold,
         },
         enabled: !file.disabled,
-        voice_care: VoiceCare::default().with_evenness(file.voice_evenness),
+        voice_care: VoiceCare::default()
+            .with_evenness(file.voice_evenness)
+            .with_cleaning(file.voice_cleaning),
         fades: ClipFades::new(
             Time::from_ticks(file.fades.in_ticks),
             Time::from_ticks(file.fades.out_ticks),

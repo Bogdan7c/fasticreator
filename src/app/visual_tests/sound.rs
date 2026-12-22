@@ -7,12 +7,13 @@ use crate::model::creative::EffectKind;
 use crate::model::effects::{BuiltInEffect, EffectSettings};
 use crate::model::fixtures::FixtureId;
 use crate::model::project::{TrackEffectChange, TrackKind, TrackState, VolumeLine};
-use crate::model::sound_care::Ducking;
+use crate::model::sound_care::{Ducking, VoiceCare};
 use crate::model::sound_mix::{Balance, Volume};
 use crate::model::time::Time;
 use egui::Vec2;
 use egui_kittest::{Harness, kittest::Queryable as _};
 use media_engine::audio::{Loudness, SoundLevels, TrackLevel};
+use media_engine::cleaning::CleaningProgress;
 
 pub(super) fn gallery(mode: Evidence) {
     let mut ui = mixed_window("version = 2\ntheme = \"dark\"\n");
@@ -21,6 +22,28 @@ pub(super) fn gallery(mode: Evidence) {
     evidence(&mut ui, "track-role-menu", mode);
     let mut ui = mixed_window("version = 2\ntheme = \"light\"\n");
     evidence(&mut ui, "light-mixer", mode);
+    let mut ui = cleaned_window();
+    evidence(&mut ui, "clean-voice", mode);
+}
+
+/// Голос клипа чистится: инспектор показывает силу и сколько уже готово.
+fn cleaned_window() -> Harness<'static, EditorApp> {
+    let settings = "version = 2\ntheme = \"dark\"\n";
+    let mut ui = harness_with(FixtureId::Demo, Vec2::new(1360.0, 780.0), settings);
+    let app = ui.state_mut();
+    let mut tracks = app.document().tracks().iter();
+    let voice = tracks.find(|track| track.kind() == TrackKind::Audio && !track.clips().is_empty());
+    let clip = voice.unwrap().clips()[0].id();
+    let care = VoiceCare::default()
+        .with_cleaning(80.0)
+        .with_evenness(100.0);
+    let command = EditorCommand::SetClipVoiceCare { clip, care };
+    app.controller.apply(command).unwrap();
+    let progress = CleaningProgress::Working(0.42);
+    app.fake_voices.state().progress.insert(clip, progress);
+    app.state.select_clip(clip);
+    settle(&mut ui);
+    ui
 }
 
 /// Музыке велено уступать речи, и меню её дорожки открыто.

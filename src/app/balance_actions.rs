@@ -16,6 +16,7 @@ impl EditorApp {
             document,
             revision: self.controller.revision(),
             hearing: self.sound.hearing(),
+            voices: self.playback.voice_shelf().clone(),
             offline: self.save.unresolved_sources().iter().copied().collect(),
         };
         self.balancer.start(target, montage);

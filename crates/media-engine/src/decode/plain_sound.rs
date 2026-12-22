@@ -7,6 +7,8 @@ use crate::{error::Result, time::MediaTime, timeline::AudioFormat};
 use ffmpeg_next::{format as sample_format, frame};
 
 pub(crate) trait PlainSound {
+    /// В каком виде звук отдаёт отсчёты.
+    fn format(&self) -> AudioFormat;
     /// Заполняет `target` отсчётами, начиная с `at`; где звука нет — тишина.
     fn read_at(&mut self, at: i64, target: &mut [f32]) -> Result<()>;
     /// За этим отсчётом звука больше нет.
@@ -14,21 +16,25 @@ pub(crate) trait PlainSound {
 }
 
 /// Файл целиком, без скорости и эффектов.
-pub(super) struct FileSound {
+pub(crate) struct FileSound {
     reader: AudioReader,
     /// Отсчёт, который читатель отдаст следующим.
     next: Option<i64>,
 }
 
 impl FileSound {
-    pub(super) const fn new(reader: AudioReader) -> Self {
+    pub(crate) const fn new(reader: AudioReader) -> Self {
         Self { reader, next: None }
     }
 }
 
 impl PlainSound for FileSound {
+    fn format(&self) -> AudioFormat {
+        self.reader.shape().format
+    }
+
     fn read_at(&mut self, at: i64, target: &mut [f32]) -> Result<()> {
-        let format = self.reader.shape().format;
+        let format = self.format();
         if self.next != Some(at) {
             self.reader
                 .seek(MediaTime::from_samples(at, format.sample_rate))?;
@@ -56,13 +62,17 @@ pub(super) struct PlainStream {
 const FRAME: i64 = 1024;
 
 impl PlainStream {
-    pub(super) const fn new(sound: Box<dyn PlainSound>, format: AudioFormat) -> Self {
+    pub(super) fn new(sound: Box<dyn PlainSound>) -> Self {
         Self {
+            format: sound.format(),
             sound,
-            format,
             start: 0,
             given: 0,
         }
+    }
+
+    pub(super) const fn rate(&self) -> u32 {
+        self.format.sample_rate
     }
 
     pub(super) fn start_at(&mut self, at: MediaTime) {

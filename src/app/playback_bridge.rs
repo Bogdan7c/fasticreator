@@ -14,9 +14,10 @@ use crate::{
         plan::PlaybackPlan,
         playback::{DeviceFrame, DeviceStatus, PlaybackDevice},
         to_media_time, to_project_time,
+        voice_cleaning::VoiceCleaning,
     },
     model::{
-        ids::{MediaId, TrackId},
+        ids::{ClipId, MediaId, TrackId},
         project::Project,
         time::Time,
     },
@@ -30,8 +31,12 @@ use crate::{
     ui::notices,
 };
 use media_engine::{
-    error::EngineError, playback::PlaybackPhase, render::LayerIssue, time::MediaTime,
-    timeline::PixelSize,
+    cleaning::CleaningProgress,
+    error::EngineError,
+    playback::PlaybackPhase,
+    render::LayerIssue,
+    time::MediaTime,
+    timeline::{PixelSize, VoiceShelf},
 };
 use std::{collections::HashSet, sync::Arc, time::Instant};
 
@@ -52,6 +57,7 @@ pub(super) struct PlaybackBridge {
     device: Option<Box<dyn PlaybackDevice>>,
     loaded: Option<Loaded>,
     builder: TimelineBuilder,
+    voices: Box<dyn VoiceCleaning>,
     phase: PlaybackPhase,
     rate: f64,
     position: MediaTime,
@@ -69,11 +75,12 @@ pub(super) struct PlaybackBridge {
 }
 
 impl PlaybackBridge {
-    pub(super) fn new(device: Box<dyn PlaybackDevice>) -> Self {
+    pub(super) fn new(device: Box<dyn PlaybackDevice>, voices: Box<dyn VoiceCleaning>) -> Self {
         Self {
             device: Some(device),
             loaded: None,
             builder: TimelineBuilder::default(),
+            voices,
             phase: PlaybackPhase::Paused,
             rate: 1.0,
             position: MediaTime::ZERO,
@@ -89,6 +96,8 @@ impl PlaybackBridge {
     /// Останавливает потоки проигрывателя и возвращает видеокарте все кадры.
     pub(super) fn shutdown(&mut self) {
         self.device = None;
+        // Начатая минута бросается на полпути: закрытие её не ждёт.
+        self.voices.want(Vec::new());
         self.arrived = None;
         self.phase = PlaybackPhase::Paused;
     }
@@ -180,7 +189,12 @@ impl PlaybackBridge {
             width: size.width(),
             height: size.height(),
         };
-        let timeline = Arc::new(self.builder.build(&plan, &offline, sound.automation()));
+        let timeline =
+            Arc::new(
+                self.builder
+                    .build(&plan, &offline, sound.automation(), self.voices.shelf()),
+            );
+        self.voices.want(timeline.voices_to_clean(self.position));
         self.shown_at = None;
         self.reported.clear();
         if previous.is_some() {
@@ -248,6 +262,16 @@ impl PlaybackBridge {
         let at = self.measured_at.filter(|_| is_heard)?;
         let position = to_project_time(self.position);
         Some(Heard { position, at })
+    }
+
+    /// Как идёт очистка голоса клипа. `None`: клип о ней не просил.
+    pub(super) fn cleaning_progress(&self, clip: ClipId) -> Option<CleaningProgress> {
+        self.voices.progress(clip)
+    }
+
+    /// Где лежит очищенный звук.
+    pub(super) fn voice_shelf(&self) -> &VoiceShelf {
+        self.voices.shelf()
     }
 
     /// Проигрывание кто-то остановил посреди монтажа.

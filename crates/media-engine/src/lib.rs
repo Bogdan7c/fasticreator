@@ -5,6 +5,7 @@
 //! границу не пересекают.
 pub mod analysis;
 pub mod audio;
+pub mod cleaning;
 mod decode;
 pub mod error;
 pub mod export;
@@ -21,3 +22,5 @@ pub mod timeline;
 pub use decode::stream::DecodePath;
 /// Видеокарта, на которой работает движок: её открывает тот, кто его запускает.
 pub use gpu::{Gpu, Validation};
+/// Очередь нейросетей: одна на все задания редактора.
+pub use neural::Neural;

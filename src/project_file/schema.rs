@@ -17,7 +17,9 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Самая новая версия, которую понимает редактор. Растёт, когда прежний редактор не смог бы
 /// прочитать файл, а не когда добавляется поле.
-pub const FORMAT_VERSION: u32 = 9;
+pub const FORMAT_VERSION: u32 = 10;
+/// Версия файла без очистки голоса от шума.
+pub const FORMAT_VERSION_WITHOUT_CLEAN_VOICE: u32 = 9;
 /// Версия файла, где звук сведён только руками: без приглушения под речь и ровного голоса.
 pub const FORMAT_VERSION_WITHOUT_SOUND_CARE: u32 = 8;
 /// Версия файла, где у дорожек нет своей громкости, баланса и соло.
@@ -269,6 +271,9 @@ pub struct ClipFile {
     /// Насколько выровнен голос, в процентах.
     #[serde(default, skip_serializing_if = "is_default")]
     pub voice_evenness: f32,
+    /// Насколько голос очищен от шума, в процентах.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub voice_cleaning: f32,
     // Свойства клипа из инспектора.
     pub style: StyleFile,
     /// Анимация вида: только те свойства, у которых есть ключи.

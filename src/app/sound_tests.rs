@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 const LINE: &str = "Clip volume line";
 
 /// Окно повыше обычного: микшер показан целиком.
-fn window() -> Window {
+pub(super) fn window() -> Window {
     let mut window = Window::new();
     window.harness.set_size(Vec2::new(1360.0, 1100.0));
     window.settle();
@@ -64,7 +64,7 @@ fn slider(window: &Window, label: &str) -> Rect {
         .rect()
 }
 
-fn undo(window: &mut Window) {
+pub(super) fn undo(window: &mut Window) {
     window.press(Modifiers::CTRL, Key::Z);
 }
 
@@ -256,7 +256,7 @@ fn solo_silences_the_other_track_until_it_is_released() {
 }
 
 /// Кладёт звуковой файл на новую нижнюю дорожку. Монтаж в окне длиной 12 секунд.
-fn add_sound(window: &mut Window, path: &str) -> TrackId {
+pub(super) fn add_sound(window: &mut Window, path: &str) -> TrackId {
     let streams = MediaStreams::only(MediaKind::Audio);
     let spec = MediaSourceSpec::new(path, streams, seconds(12.0)).with_path(path);
     let add = EditorCommand::AddMediaSource { spec };

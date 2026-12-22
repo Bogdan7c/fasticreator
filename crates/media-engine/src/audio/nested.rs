@@ -60,6 +60,10 @@ struct NestedSound {
 }
 
 impl PlainSound for NestedSound {
+    fn format(&self) -> AudioFormat {
+        self.format
+    }
+
     fn read_at(&mut self, at: i64, target: &mut [f32]) -> Result<()> {
         // Монтаж не бывает вложен сам в себя, поэтому внутри этот стол никто не займёт.
         let mut state = self.desk.0.borrow_mut();

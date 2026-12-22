@@ -10,11 +10,11 @@ use crate::engine::build_timeline;
 use crate::engine::plan::PlaybackPlan;
 use crate::model::ids::{MediaId, TrackId};
 use crate::model::project::{EditOutcome, Project, TrackKind, TrackState};
-use crate::model::sound_care::{Ducking, LoudnessTarget, SoundRole, VoiceCare};
+use crate::model::sound_care::{Ducking, LoudnessTarget, SoundRole};
 use crate::model::sound_mix::Volume;
 use media_engine::audio::AudioMixer;
 use media_engine::error::EngineError;
-use media_engine::timeline::{GainCurve, Timeline};
+use media_engine::timeline::{GainCurve, Timeline, VoiceShelf};
 use std::collections::HashSet;
 
 /// Музыка, пока никто не говорит: чуть тише голоса. Под словами её опускает приглушение.
@@ -38,7 +38,12 @@ pub(super) struct Order {
     pub(super) hearing: Hearing,
     pub(super) offline: HashSet<MediaId>,
     pub(super) target: LoudnessTarget,
+    /// Где лежит очищенный звук: громкость считается по тому, что слышно в плеере.
+    pub(super) voices: VoiceShelf,
 }
+
+/// Каждая фраза звучит с одной громкостью.
+const FULLY_EVEN: f32 = 100.0;
 
 /// Готовый баланс.
 #[derive(Debug, PartialEq)]
@@ -120,7 +125,12 @@ impl Draft {
     fn timeline(&self) -> Result<Timeline, EngineError> {
         let plan = self.plan()?;
         let automation = SoundAutomation::of(&plan, &self.order.hearing);
-        Ok(build_timeline(&plan, &self.order.offline, &automation))
+        Ok(build_timeline(
+            &plan,
+            &self.order.offline,
+            &automation,
+            &self.order.voices,
+        ))
     }
 
     /// Голоса звучат ровно. Ползунок, который уже двигали рукой, остаётся как есть.
@@ -132,11 +142,10 @@ impl Draft {
         });
         let clips: Vec<_> = voices
             .flat_map(|track| track.clips())
-            .filter(|clip| clip.has_own_voice() && clip.voice_care() == VoiceCare::default())
-            .map(|clip| clip.id())
+            .filter(|clip| clip.has_own_voice() && !clip.voice_care().is_even_needed())
+            .map(|clip| (clip.id(), clip.voice_care().with_evenness(FULLY_EVEN)))
             .collect();
-        for clip in clips {
-            let care = VoiceCare::EVEN;
+        for (clip, care) in clips {
             if self.order.document.set_clip_voice_care(clip, care).is_ok() {
                 let command = EditorCommand::SetClipVoiceCare { clip, care };
                 self.commands.push(command);

@@ -12,6 +12,7 @@ use crate::model::time::{Time, TimeRange};
 use media_engine::analysis::LoudnessProfile;
 use media_engine::audio::AudioMixer;
 use media_engine::test_support::media;
+use media_engine::timeline::VoiceShelf;
 use std::collections::HashSet;
 use std::sync::atomic::AtomicBool;
 
@@ -137,7 +138,12 @@ fn exported_music_really_gives_way_to_real_speech() {
     let plan = PlaybackPlan::snapshot(&project).unwrap();
     let hearing = listen_to(&plan, &AtomicBool::new(false)).unwrap();
     let automation = SoundAutomation::of(&plan, &hearing);
-    let timeline = build_timeline(&plan, &HashSet::new(), &automation);
+    let timeline = build_timeline(
+        &plan,
+        &HashSet::new(),
+        &automation,
+        &VoiceShelf::new("unused".into()),
+    );
     let rate = timeline.audio.sample_rate as usize;
     let mut heard = vec![0.0; rate * 12 * 2];
     let issues = AudioMixer::new().mix(&timeline, timeline.audio, 0, &mut heard);

@@ -47,6 +47,7 @@ fn montage(project: &Project) -> Montage<'_> {
         revision: EditorController::new(Project::new(Default::default())).revision(),
         hearing: &NOTHING_HEARD,
         offline: HashSet::new(),
+        voices: VoiceShelf::new("/nonexistent/voices".into()),
     }
 }
 
@@ -130,6 +131,20 @@ fn hand_made_choices_are_kept() {
     };
     assert_eq!(track(voice).clips()[0].voice_care(), care);
     assert_eq!(track(music).mix().ducking, ducking);
+}
+
+/// Очистку голоса баланс не трогает и ровнять такой голос не забывает.
+#[test]
+fn cleaned_voice_is_evened_and_stays_cleaned() {
+    let mut project = Project::new(Default::default());
+    add_voice(&mut project);
+    let clip = project.tracks()[0].clips()[0].id();
+    let care = VoiceCare::default().with_cleaning(60.0);
+    project.set_clip_voice_care(clip, care).unwrap();
+    let answer = balanced(&project, LoudnessTarget::Podcast).unwrap();
+    apply(&mut project, &answer);
+    let heard = project.tracks()[0].clips()[0].voice_care();
+    assert_eq!(heard, care.with_evenness(100.0));
 }
 
 /// Без голоса музыке не под чем лежать: меняется только общая громкость.

@@ -406,6 +406,7 @@ pub fn engine_error_text(error: &EngineError) -> String {
         EngineError::AudioDevice(_) => "No sound output: check the audio device.".to_owned(),
         EngineError::Microphone(_) => "No microphone: check the sound settings.".to_owned(),
         EngineError::Gpu(_) => "The graphics card could not draw this frame.".to_owned(),
+        EngineError::Neural(_) => "The graphics card could not clean this voice.".to_owned(),
         EngineError::Filter { .. } => "An effect could not be applied.".to_owned(),
         EngineError::Encode(_) | EngineError::Output { .. } => "Export failed.".to_owned(),
         EngineError::InvalidRequest(_) => "This project cannot be played.".to_owned(),

@@ -14,6 +14,7 @@ mod rows;
 mod sections;
 mod timing;
 mod titles;
+mod voice;
 // Титры, эффекты и переходы.
 mod creative;
 mod selection_view;
@@ -97,7 +98,7 @@ pub fn show(
         selected: state.selection().transition(),
         links,
     };
-    let panel = masks::MaskPanel {
+    let masks = masks::MaskPanel {
         tool: &state.mask_tool,
         frame: project.settings().frame_size(),
     };
@@ -107,7 +108,12 @@ pub fn show(
         tool: &state.title_tool,
         styles: &state.title_styles,
     };
-    let mut outcome = sections::show(ui, config, &selection, transitions, panel, titles, added);
+    let panels = sections::ToolPanels {
+        masks,
+        titles,
+        cleaning: &state.voice_cleaning,
+    };
+    let mut outcome = sections::show(ui, config, &selection, transitions, panels, added);
     outcome.actions.extend(name);
     outcome
 }

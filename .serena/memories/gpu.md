@@ -2,7 +2,7 @@
 
 Human-readable overview: `docs/gpu.md`.
 
-- `crates/gpu` is the only code that knows Vulkan. `Gpu` is cheap to clone and usable from any thread; two lanes (`Lane::Picture`, `Lane::Background`), each with its queue, timeline semaphore and in-flight list (`lane.rs`); on a one-queue GPU both share the queue mutex; finished resources are dropped in `collect()`.
+- `crates/gpu` is the only code that knows Vulkan. `Gpu` is cheap to clone and usable from any thread; two lanes (`Lane::Picture`, `Lane::Background`), each with its queue, timeline semaphore and in-flight list (`lane.rs`); on a one-queue GPU both share the queue mutex; finished resources are dropped in `collect()` (waits for a neighbour thread releasing the same lane) and in `tidy()` after each submit (try_lock, never waits). `own_memory` counts DEVICE_LOCAL heaps only.
 - Invariant: between recordings every texture rests in the "sampled" state. `Recorder` inserts barriers itself; imported DMA-BUF planes are acquired automatically and given back with `release`.
 - A new texture has undefined content (wgpu used to zero it): the first pass must clear it.
 - `Graph` = list of draws; culls unused ones, reuses canvases of the same size and format; `CanvasPool` lives in `FrameRenderer` between frames.

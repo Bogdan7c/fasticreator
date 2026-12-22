@@ -3,12 +3,13 @@
 
 // Импортируем подсостояния зон окна.
 use super::sequence::SequenceTrail;
-use super::voice::VoiceView;
+use super::voice::{VoiceCleaningView, VoiceView};
 use super::{
     canvas::CanvasState, library::LibraryState, mask_tool::MaskTool, player::PlayerState,
     timeline::TimelineState, title_tool::TitleTool,
 };
 use crate::title_styles::TitleStyles;
+use std::collections::HashMap;
 // Импортируем набор выделенных клипов: выделение — состояние интерфейса, а не документа.
 use super::selection::ClipSelection;
 // Импортируем состояние работы с маркерами линейки.
@@ -61,6 +62,8 @@ pub struct UiState {
     pub last_notice: Option<String>,
     /// Доля сделанного, пока считается баланс звука.
     pub balance_progress: Option<f32>,
+    /// Очистка голоса выбранных клипов, у которых она ещё не готова.
+    pub voice_cleaning: HashMap<ClipId, VoiceCleaningView>,
     /// Идущая запись голоса.
     pub voice: Option<VoiceView>,
     /// Время кадра, в котором сообщение появилось на экране.

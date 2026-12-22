@@ -26,6 +26,8 @@ pub enum EngineError {
     Output { path: PathBuf, reason: String },
     #[error("видеокарта: {0}")]
     Gpu(String),
+    #[error("нейросеть: {0}")]
+    Neural(String),
     #[error("звуковое устройство: {0}")]
     AudioDevice(String),
     #[error("микрофон: {0}")]
@@ -70,5 +72,11 @@ pub type Result<T> = std::result::Result<T, EngineError>;
 impl From<gpu::GpuError> for EngineError {
     fn from(error: gpu::GpuError) -> Self {
         Self::Gpu(error.to_string())
+    }
+}
+
+impl From<neural::NeuralError> for EngineError {
+    fn from(error: neural::NeuralError) -> Self {
+        Self::Neural(error.to_string())
     }
 }

@@ -33,11 +33,12 @@ use super::masks::masks_file;
 // Импортируем структуры файла и его константы.
 use super::schema::{
     AnimationFile, AudioFile, ClipContentFile, ClipFile, EffectFile, EffectKindFile, FORMAT_NAME,
-    FORMAT_VERSION, FORMAT_VERSION_WITHOUT_ANIMATION, FORMAT_VERSION_WITHOUT_COMPOUNDS,
-    FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_MASKS, FORMAT_VERSION_WITHOUT_MIX,
-    FileEnvelope, FrameRateFile, FrameSizeFile, MarkerFile, MediaKindFile, MediaStreamsFile,
-    PreviewQualityFile, ProjectFile, RangeFile, RationalFile, SettingsFile, SourceFile, StyleFile,
-    TrackFile, TrackKindFile, TransitionFile, TransitionKindFile,
+    FORMAT_VERSION, FORMAT_VERSION_WITHOUT_ANIMATION, FORMAT_VERSION_WITHOUT_CLEAN_VOICE,
+    FORMAT_VERSION_WITHOUT_COMPOUNDS, FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_MASKS,
+    FORMAT_VERSION_WITHOUT_MIX, FileEnvelope, FrameRateFile, FrameSizeFile, MarkerFile,
+    MediaKindFile, MediaStreamsFile, PreviewQualityFile, ProjectFile, RangeFile, RationalFile,
+    SettingsFile, SourceFile, StyleFile, TrackFile, TrackKindFile, TransitionFile,
+    TransitionKindFile,
 };
 // Превращаем документ в текст файла проекта.
 pub fn encode(project: &Project) -> Result<Vec<u8>, WriteError> {
@@ -67,6 +68,7 @@ fn format_version(project: &Project) -> u32 {
     let has_speed_points = |clip: &Clip| {
         clip.speed().constant().is_none() || clip.speed_rendering() != SpeedRendering::default()
     };
+    let has_clean_voice = |clip: &Clip| clip.voice_care().is_cleaned();
     let has_voice_care = |clip: &Clip| clip.voice_care() != VoiceCare::default();
     let has_text_design = |clip: &Clip| {
         let mut text = clip.text_presentation().into_iter();
@@ -74,8 +76,10 @@ fn format_version(project: &Project) -> u32 {
     };
     let has_ceiling = project.settings().audio().ceiling() != Volume::UNITY;
     let has_automation = has_track(project, |track| !is_mixed_by_hand(track));
-    if has_ceiling || has(has_voice_care) || has_automation {
+    if has(has_clean_voice) {
         FORMAT_VERSION
+    } else if has_ceiling || has(has_voice_care) || has_automation {
+        FORMAT_VERSION_WITHOUT_CLEAN_VOICE
     } else if is_mixed(project) {
         FORMAT_VERSION_WITHOUT_SOUND_CARE
     } else if has(has_text_design) {
@@ -324,6 +328,7 @@ fn clip_file(clip: &Clip) -> ClipFile {
         },
         disabled: !clip.enabled(),
         voice_evenness: clip.voice_care().evenness(),
+        voice_cleaning: clip.voice_care().cleaning(),
         fades: FadesFile {
             in_ticks: clip.fades().fade_in().ticks(),
             out_ticks: clip.fades().fade_out().ticks(),

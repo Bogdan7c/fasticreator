@@ -1,5 +1,6 @@
 //! Плеер глазами пользователя: команды панелей, кадр в превью и подписи.
 use super::*;
+use crate::engine::voice_cleaning::fake::FakeVoiceCleaning;
 use crate::{
     app::tests::{raw_input, run_frame},
     config::AppConfig,
@@ -227,7 +228,7 @@ impl RealPlayback {
     fn new(project: Project) -> Self {
         let device = EnginePlayback::new(gpu(), Arc::new(|| {})).unwrap();
         let mut playback = Self {
-            bridge: PlaybackBridge::new(Box::new(device)),
+            bridge: PlaybackBridge::new(Box::new(device), Box::new(FakeVoiceCleaning::default())),
             player: PlayerState::default(),
             project,
         };

@@ -1,5 +1,6 @@
 //! Общий звук таймлайна. Один микшер работает и для динамиков, и для экспорта.
 use crate::{
+    cleaning::{Entrance, OpenVoice},
     decode::{
         audio::{AudioReader, AudioShape},
         stretch::StretchedSound,
@@ -45,30 +46,51 @@ const GAIN_STEP: usize = 64;
 /// Что именно читает открытый клип.
 enum OpenMaterial {
     File(PathBuf),
+    /// Файл, голос которого очищают от шума.
+    Voice(OpenVoice),
     Montage(Desk),
 }
 
 impl OpenMaterial {
-    fn new(material: &Material) -> Self {
-        match material {
-            Material::File(path) => Self::File(path.clone()),
-            Material::Montage(timeline) => Self::Montage(Desk::new(timeline.clone())),
+    /// `before` — чем этот клип читался до сих пор.
+    fn new(clip: &AudioClip, before: Option<&Self>) -> Self {
+        match (&clip.segment.material, &clip.cleaning) {
+            (Material::File(path), None) => Self::File(path.clone()),
+            (Material::File(path), Some(cleaning)) => {
+                let is_heard = matches!(before, Some(Self::File(open)) if open == path);
+                let entrance = if is_heard {
+                    Entrance::OverOriginal
+                } else {
+                    Entrance::Settled
+                };
+                Self::Voice(OpenVoice::new(cleaning, entrance))
+            }
+            (Material::Montage(timeline), _) => Self::Montage(Desk::new(timeline.clone())),
         }
     }
 
-    /// Годится ли читатель для этого материала.
-    fn accepts(&self, material: &Material) -> bool {
-        match (self, material) {
-            (Self::File(open), Material::File(path)) => open == path,
+    /// Годится ли читатель для материала этого клипа.
+    fn accepts(&self, clip: &AudioClip) -> bool {
+        match (self, &clip.segment.material) {
+            (Self::File(open), Material::File(path)) => open == path && clip.cleaning.is_none(),
+            // Выключенную очистку читатель доводит до нуля сам: открывать файл заново незачем.
+            (Self::Voice(open), Material::File(path)) => match &clip.cleaning {
+                Some(cleaning) => open.accepts(&cleaning.voice),
+                None => open.source() == path.as_path(),
+            },
             // Содержимое составного клипа обновляется на ходу, см. [`Self::refresh`].
             (Self::Montage(_), Material::Montage(_)) => true,
             _ => false,
         }
     }
 
-    /// Отдаёт составному клипу свежее содержимое. Отвечает, надо ли читать место заново.
-    fn refresh(&self, material: &Material) -> bool {
-        match (self, material) {
+    /// Отдаёт читателю свежие настройки и содержимое. Отвечает, надо ли читать место заново.
+    fn refresh(&self, clip: &AudioClip) -> bool {
+        match (self, &clip.segment.material) {
+            (Self::Voice(open), _) => {
+                open.follow(clip.cleaning.as_ref());
+                false
+            }
             (Self::Montage(desk), Material::Montage(timeline)) => desk.show(timeline),
             _ => false,
         }
@@ -77,6 +99,7 @@ impl OpenMaterial {
     fn reader(&self, shape: AudioShape) -> Result<AudioReader> {
         match self {
             Self::File(path) => AudioReader::open(path, shape),
+            Self::Voice(open) => Ok(AudioReader::over(open.sound()?, shape)),
             Self::Montage(desk) => {
                 let sound = desk.sound(shape.format);
                 Ok(AudioReader::over(sound, shape))
@@ -531,9 +554,10 @@ impl Stack {
         let reusable = self
             .clips
             .get(&clip.id)
-            .is_some_and(|open| open.kind == kind && open.material.accepts(&segment.material));
+            .is_some_and(|open| open.kind == kind && open.material.accepts(clip));
         if !reusable {
-            let material = OpenMaterial::new(&segment.material);
+            let before = self.clips.get(&clip.id).map(|open| &open.material);
+            let material = OpenMaterial::new(clip, before);
             let reader = material.reader(kind.shape.clone())?;
             let voice = if kind.stretched {
                 Voice::Stretched(StretchedSound::new(reader))
@@ -562,7 +586,7 @@ impl Stack {
         let moved = open.source_start != segment.source_start
             || open.pace != segment.pace
             || open.pitch != segment.pitch;
-        if open.material.refresh(&segment.material) || moved {
+        if open.material.refresh(clip) || moved {
             open.source_start = segment.source_start;
             open.pace = segment.pace.clone();
             open.pitch = segment.pitch;

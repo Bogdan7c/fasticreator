@@ -45,3 +45,22 @@ impl VoiceView {
         self.peaks.get(self.hidden_peaks..).unwrap_or_default()
     }
 }
+
+/// Очистка голоса клипа, пока чистого звука ещё нет.
+#[derive(Debug, Clone, PartialEq)]
+pub enum VoiceCleaningView {
+    /// Готовая доля, от нуля до единицы.
+    Working(f32),
+    /// Причина словами для человека.
+    Failed(String),
+}
+
+impl VoiceCleaningView {
+    /// Чем меньше, тем важнее показать: неудача важнее ожидания, долгое ожидание — короткого.
+    pub fn readiness(&self) -> f32 {
+        match self {
+            Self::Working(share) => *share,
+            Self::Failed(_) => -1.0,
+        }
+    }
+}

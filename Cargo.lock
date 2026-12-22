@@ -1935,6 +1935,7 @@ dependencies = [
  "ffmpeg-next",
  "gpu",
  "lettering",
+ "neural",
  "rtrb",
  "thiserror 2.0.20",
 ]
