@@ -26,6 +26,7 @@ use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
+    platform::run_on_demand::EventLoopExtRunOnDemand,
     window::{Window, WindowId},
 };
 
@@ -36,7 +37,7 @@ struct RepaintAt(Instant);
 /// Редактору нужна видеокарта, а она появляется только вместе с окном.
 type BuildEditor = Box<dyn FnOnce(GpuSession) -> Result<EditorApp>>;
 
-/// Ошибка сохраняется до возврата run_app: callback не может вернуть Result наружу.
+/// Ошибка сохраняется до возврата из цикла: callback не может вернуть Result наружу.
 struct NativeHost {
     /// Заполнен до появления окна, затем превращается в `editor`.
     build_editor: Option<BuildEditor>,
@@ -65,7 +66,7 @@ pub(crate) fn run(
     build_editor: impl FnOnce(GpuSession) -> Result<EditorApp> + 'static,
     settings: WindowSettings,
 ) -> Result<()> {
-    let event_loop = EventLoop::with_user_event()
+    let mut event_loop = EventLoop::with_user_event()
         .build()
         .context("Не удалось создать Linux event loop")?;
     let mut host = NativeHost {
@@ -76,13 +77,16 @@ pub(crate) fn run(
         runtime: None,
         failure: None,
     };
-    event_loop
-        .run_app(&mut host)
-        .context("Linux event loop завершился с ошибкой")?;
-    match host.failure {
-        Some(error) => Err(error),
-        None => Ok(()),
-    }
+    // Цикл остаётся нашим и после возврата: при ошибке соединения winit не зовёт `exiting`,
+    // а окно, буфер обмена и бросок файлов обязаны исчезнуть раньше соединения с дисплеем.
+    let outcome = event_loop
+        .run_app_on_demand(&mut host)
+        .context("Linux event loop завершился с ошибкой");
+    let failure = host.failure.take();
+    drop(host);
+    drop(event_loop);
+    outcome?;
+    failure.map_or(Ok(()), Err)
 }
 
 impl WindowRuntime {
@@ -343,8 +347,8 @@ impl NativeHost {
 
 impl ApplicationHandler<RepaintAt> for NativeHost {
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
-        // run_app потребляет EventLoop. Его Wayland display ещё жив только в callback.
-        // Нельзя оставлять egui-winit clipboard до возврата из run_app.
+        // Обычный выход: всё, что живёт на соединении окна, закрываем здесь. Выход по ошибке
+        // соединения сюда не заходит — его порядок закрытия держит `run`.
         // Редактор держит потоки движка и текстуры: закрываем его раньше видеокарты.
         drop(self.editor.take());
         if let Some(runtime) = self.runtime.take() {

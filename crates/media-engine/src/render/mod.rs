@@ -229,7 +229,7 @@ impl FrameRenderer {
 
     fn submit(&mut self, assembly: Assembly<'_>) -> Result<(Vec<LayerIssue>, Vec<u64>)> {
         let gpu = self.passes.gpu();
-        gpu.queue.submit([assembly.encoder.finish()]);
+        gpu.submit(assembly.encoder.finish());
         // Поверхности возвращаются декодеру только после того, как видеокарта их прочла.
         let surfaces = assembly.surfaces;
         gpu.queue.on_submitted_work_done(move || drop(surfaces));

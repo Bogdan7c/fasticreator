@@ -323,6 +323,6 @@ fn transfer_ownership(
             "интерфейс работает не на Vulkan",
         ));
     }
-    gpu.queue.submit([encoder.finish()]);
+    gpu.submit(encoder.finish());
     Ok(())
 }

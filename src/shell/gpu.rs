@@ -5,6 +5,7 @@
 //! можно отбросить, и рендер останется в рабочем состоянии.
 use crate::gpu_textures::GpuTextures;
 use anyhow::{Context, Result};
+use media_engine::gpu::GpuContext;
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -69,8 +70,8 @@ struct PendingFrame<'frame> {
 pub(super) struct Renderer {
     surface: wgpu::Surface<'static>,
     surface_config: wgpu::SurfaceConfiguration,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
+    /// Устройство и очередь: движок получает копию и работает на той же видеокарте.
+    gpu: GpuContext,
     /// Рендер интерфейса общий с приложением: оно регистрирует в нём кадры видео.
     textures: Arc<GpuTextures>,
     /// Сюда драйвер пишет из своего потока, поэтому нужен общий замок.
@@ -168,16 +169,15 @@ impl Renderer {
         Ok(Self {
             surface,
             surface_config,
-            device,
-            queue,
+            gpu: GpuContext::new(device, queue),
             textures,
             device_lost,
         })
     }
 
     /// Видеокарта для движка: та же, что рисует окно, поэтому кадры не копируются.
-    pub(super) fn engine_context(&self) -> media_engine::gpu::GpuContext {
-        media_engine::gpu::GpuContext::new(self.device.clone(), self.queue.clone())
+    pub(super) fn engine_context(&self) -> GpuContext {
+        self.gpu.clone()
     }
 
     pub(super) fn textures(&self) -> Arc<GpuTextures> {
@@ -186,7 +186,7 @@ impl Renderer {
 
     /// Наибольшая сторона текстуры: egui по ней ограничивает атлас шрифтов.
     pub(super) fn max_texture_side(&self) -> usize {
-        self.device.limits().max_texture_dimension_2d as usize
+        self.gpu.device.limits().max_texture_dimension_2d as usize
     }
 
     /// Нулевой размер означает свёрнутое окно: прежнюю настройку не трогаем.
@@ -196,7 +196,15 @@ impl Renderer {
         }
         self.surface_config.width = width;
         self.surface_config.height = height;
-        self.surface.configure(&self.device, &self.surface_config);
+        self.configure_surface();
+    }
+
+    /// Настраивает поверхность окна. wgpu требует пустую очередь видеокарты, поэтому потоки
+    /// движка на это время ждут: кадр, отправленный посреди настройки, уронил бы программу.
+    fn configure_surface(&self) {
+        let _quiet = self.gpu.quiet();
+        self.surface
+            .configure(&self.gpu.device, &self.surface_config);
     }
 
     pub(super) fn device_lost_state(&self) -> Result<Option<GpuDeviceLost>> {
@@ -211,7 +219,8 @@ impl Renderer {
         if let Some(lost) = self.device_lost_state()? {
             anyhow::bail!("GPU device lost: {:?}: {}", lost.reason, lost.message);
         }
-        self.device
+        self.gpu
+            .device
             .poll(wgpu::PollType::Wait {
                 submission_index: None,
                 timeout: Some(timeout),
@@ -236,7 +245,7 @@ impl Renderer {
         let mut egui = self.textures.renderer();
         for (id, deltas) in &delta.set {
             for delta in deltas {
-                egui.update_texture(&self.device, &self.queue, *id, delta);
+                egui.update_texture(&self.gpu.device, &self.gpu.queue, *id, delta);
             }
         }
     }
@@ -286,7 +295,7 @@ impl Renderer {
         match self.surface.get_current_texture() {
             Acquired::Success(texture) | Acquired::Suboptimal(texture) => Ok(texture),
             Acquired::Outdated => {
-                self.surface.configure(&self.device, &self.surface_config);
+                self.configure_surface();
                 match self.surface.get_current_texture() {
                     Acquired::Success(texture) | Acquired::Suboptimal(texture) => Ok(texture),
                     _ => Err(FrameDropReason::SurfaceOutdatedRecoveryFailed),
@@ -294,7 +303,7 @@ impl Renderer {
             }
             Acquired::Lost => {
                 // Этот кадр потерян, но следующий попадёт уже в настроенную surface.
-                self.surface.configure(&self.device, &self.surface_config);
+                self.configure_surface();
                 Err(FrameDropReason::SurfaceLost)
             }
             Acquired::Timeout => Err(FrameDropReason::SurfaceTimeout),
@@ -313,14 +322,15 @@ impl Renderer {
             pixels_per_point: frame.pixels_per_point,
         };
         let mut encoder = self
+            .gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("ui frame encoder"),
             });
         let mut egui = self.textures.renderer();
         let mut command_buffers = egui.update_buffers(
-            &self.device,
-            &self.queue,
+            &self.gpu.device,
+            &self.gpu.queue,
             &mut encoder,
             &frame.paint_jobs,
             &screen,
@@ -361,15 +371,16 @@ impl EncodedFrame<'_> {
         } = self;
         pending
             .renderer
+            .gpu
             .queue
             .submit(pending.command_buffers.drain(..));
         if let Some(delta) = pending.textures_delta.take() {
             pending.renderer.free_textures(delta);
         }
         pending.renderer.textures.release_retired();
-        let polled = pending.renderer.device.poll(wgpu::PollType::Poll);
+        let polled = pending.renderer.gpu.device.poll(wgpu::PollType::Poll);
         window.pre_present_notify();
-        pending.renderer.queue.present(surface_texture);
+        pending.renderer.gpu.queue.present(surface_texture);
         polled
             .map(|_| ())
             .map_err(|error| anyhow::anyhow!("GPU poll failed after submitted frame: {error}"))

@@ -4,6 +4,9 @@
 //! интерфейса, и копировать её для показа не нужно. Своё устройство нужно только процессу
 //! без окна: экспорту и проверкам.
 pub(crate) mod dma_buf;
+mod gate;
+
+pub use gate::QuietGpu;
 
 use crate::error::{EngineError, Result};
 
@@ -19,11 +22,28 @@ pub fn required_features() -> wgpu::Features {
 pub struct GpuContext {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
+    gate: gate::SubmissionGate,
 }
 
 impl GpuContext {
     pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
-        Self { device, queue }
+        Self {
+            device,
+            queue,
+            gate: gate::SubmissionGate::default(),
+        }
+    }
+
+    /// Отправляет команды на видеокарту. Движок отправляет работу только так, а не через
+    /// `queue`: иначе окно не сможет безопасно сменить размер.
+    pub fn submit(&self, commands: wgpu::CommandBuffer) {
+        let _pass = self.gate.pass();
+        self.queue.submit([commands]);
+    }
+
+    /// Останавливает новые отправки движка на время настройки окна.
+    pub fn quiet(&self) -> QuietGpu<'_> {
+        self.gate.close()
     }
 
     /// Открывает видеокарту без окна.
