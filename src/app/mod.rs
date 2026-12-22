@@ -151,6 +151,8 @@ pub struct EditorApp {
     workspace: Workspace,
     // Применена ли тема к контексту: стиль ставится один раз, а не каждый кадр.
     theme_ready: bool,
+    /// Команды файла, нажатые во время набора: выполняются, когда поле отдало значение.
+    actions_after_typing: Vec<EditorActionRequest>,
 }
 
 impl EditorApp {
@@ -285,6 +287,7 @@ impl EditorApp {
             workspace,
             // Тема ещё не отдана контексту: это случится в первом кадре.
             theme_ready: false,
+            actions_after_typing: Vec::new(),
         }
     }
     // Открываем другой проект: документ, история и медиасессия начинаются заново.
@@ -416,6 +419,15 @@ impl EditorApp {
             // Ползунок прокрутки виден и без наведения: иначе о прокрутке никто не догадается.
             // Место под полосу не меняется: это стиль только ползунка.
             style.spacing.scroll.dormant_handle_opacity = DORMANT_SCROLL_OPACITY;
+        });
+        // Ctrl с плюсом и минусом — масштаб таймлайна. Сам egui увеличивал бы ими весь интерфейс;
+        // масштаб интерфейса выбирают в меню раскладки.
+        //
+        // Ctrl+Q сам egui понимает как «закрыть немедленно», мимо вопроса о несохранённых
+        // правках. Поэтому клавиша выхода живёт в общей таблице сочетаний.
+        context.options_mut(|options| {
+            options.zoom_with_keyboard = false;
+            options.quit_shortcuts.clear();
         });
         // Отмечаем, что тема применена.
         self.theme_ready = true;

@@ -746,11 +746,11 @@ pub const FILE_DIALOG_HINT: &str = "The file dialog is open in its own window.";
 pub const FILE_DIALOG_CANCEL: &str = "Cancel";
 
 // Причина недоступности кнопки отмены: отменять нечего.
-pub const UNDO_EMPTY_REASON: &str = "Nothing to undo";
+pub const UNDO_EMPTY_REASON: &str = "Nothing to undo.";
 // Причина недоступности кнопки повтора: повторять нечего.
-pub const REDO_EMPTY_REASON: &str = "Nothing to redo";
+pub const REDO_EMPTY_REASON: &str = "Nothing to redo.";
 // Причина недоступности кнопок истории во время правки: записи ещё нет.
-pub const HISTORY_BUSY_REASON: &str = "Unavailable while editing";
+pub const HISTORY_BUSY_REASON: &str = "Finish the current edit first.";
 
 // Готовим вопрос о несохранённых изменениях.
 pub fn unsaved_question(

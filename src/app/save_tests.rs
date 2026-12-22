@@ -41,6 +41,7 @@ const SAVE_WAIT_STEPS: usize = 2_000;
 // Путь старого проекта через меню открытия, отрисовку и Save As под новым брендом.
 mod branding;
 mod close;
+mod while_typing;
 
 // Подставной выбор файла: тест заранее решает, какой путь вернёт диалог.
 struct ScriptedPicker {

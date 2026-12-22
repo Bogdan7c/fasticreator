@@ -80,6 +80,8 @@ pub struct TimelineState {
     // без заморозки клип продолжал бы ехать при неподвижном курсоре, а прилипание слетало бы
     // на следующем кадре. Заморозка живёт ровно столько, сколько открыт жест.
     frozen_scale: Option<f32>,
+    /// Ширина области времени в последнем кадре: от неё считают масштаб команды с клавиатуры.
+    body_width: f32,
     // Активный жест перетаскивания клипа: он помнит стартовые значения жеста.
     drag: Option<TimelineDrag>,
     // Рамка выделения, нарисованная по пустому месту таймлайна.
@@ -117,6 +119,7 @@ impl Default for TimelineState {
             snap_guide: None,
             // Жеста в покое нет: вид считается обычным порядком.
             frozen_scale: None,
+            body_width: 1.0,
             // Жест начинается только по нажатию пользователя.
             drag: None,
             // Рамки выделения в покое нет.
@@ -235,6 +238,15 @@ impl TimelineState {
         let factor = pixels_per_second / current;
         // Дальше расчёт общий со шагом зума: якорь остаётся на месте.
         self.zoom_around(factor, anchor_x, project, body_width);
+    }
+
+    /// Панель сообщает, сколько места на экране занимает время.
+    pub fn remember_body_width(&mut self, width: f32) {
+        self.body_width = width.max(1.0);
+    }
+
+    pub const fn body_width(&self) -> f32 {
+        self.body_width
     }
 
     // Приблизить таймлайн вокруг якоря.

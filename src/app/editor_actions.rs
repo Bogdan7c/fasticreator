@@ -11,8 +11,9 @@ use crate::model::time::TimeSpan;
 use crate::state::EditorInputZone;
 use crate::state::player::TransportAction;
 pub(crate) use crate::ui::editor_request::EditorActionRequest;
-use crate::ui::editor_request::collect_shortcuts;
+use crate::ui::editor_request::{KeyboardOwner, collect_shortcuts};
 use crate::ui::left_library::LibraryAction;
+use crate::ui::timeline::toolbar::anchor_for_playhead;
 use crate::ui::{file_menu::FileMenuChoice, notices};
 use crate::widgets::control::Availability;
 use egui::{Context, Key, Modifiers};
@@ -27,11 +28,51 @@ impl EditorApp {
             || self.state.shortcuts_open()
     }
 
-    // Читаем document shortcuts только когда egui не отдал клавиатуру TextEdit или верхнему popup.
+    fn keyboard_owner(&self, context: &Context) -> KeyboardOwner {
+        if self.modal_blocks_editor_input() {
+            KeyboardOwner::Dialog
+        } else if context.egui_wants_keyboard_input() {
+            KeyboardOwner::TextField
+        } else {
+            KeyboardOwner::Editor
+        }
+    }
+
+    /// Команда файла во время набора: поле отпускает фокус и отдаёт набранное в этом кадре,
+    /// а сама команда ждёт следующего. Иначе проект сохранился бы без последнего значения.
+    fn finish_typing_before(&mut self, actions: Vec<EditorActionRequest>, context: &Context) {
+        if actions.is_empty() {
+            return;
+        }
+        context.memory_mut(|memory| {
+            if let Some(field) = memory.focused() {
+                memory.surrender_focus(field);
+            }
+        });
+        self.actions_after_typing = actions;
+        context.request_repaint();
+    }
+
+    // Набор текста и открытые окна оставляют монтажу только безопасные сочетания.
     pub(super) fn follow_editor_shortcuts(&mut self, ui: &egui::Ui) {
         let context = ui.ctx();
-        if self.modal_blocks_editor_input() || context.egui_wants_keyboard_input() {
-            return;
+        for action in std::mem::take(&mut self.actions_after_typing) {
+            self.invoke_editor_action(action, context);
+        }
+        let owner = self.keyboard_owner(context);
+        match owner {
+            KeyboardOwner::Editor => {}
+            KeyboardOwner::TextField => {
+                let actions = collect_shortcuts(context, owner);
+                self.finish_typing_before(actions, context);
+                return;
+            }
+            KeyboardOwner::Dialog => {
+                for action in collect_shortcuts(context, owner) {
+                    self.invoke_editor_action(action, context);
+                }
+                return;
+            }
         }
         // Escape после жеста принадлежит верхнему popup: он не запускает монтаж под меню.
         if egui::Popup::is_any_open(context)
@@ -40,7 +81,7 @@ impl EditorApp {
             egui::Popup::close_all(context);
             return;
         }
-        for action in collect_shortcuts(context) {
+        for action in collect_shortcuts(context, owner) {
             self.invoke_editor_action(action, context);
         }
     }
@@ -98,6 +139,7 @@ impl EditorApp {
             EditorActionRequest::OpenProject => {
                 self.apply_file_choice(FileMenuChoice::Open, context.input(|input| input.time))
             }
+            EditorActionRequest::Quit => self.request_close(),
             EditorActionRequest::Undo => self.apply_actions(vec![EditorAction::Undo]),
             EditorActionRequest::Redo => self.apply_actions(vec![EditorAction::Redo]),
             EditorActionRequest::SelectTool(tool) => self.state.timeline.select_tool(tool),
@@ -210,7 +252,7 @@ impl EditorApp {
             }
             EditorActionRequest::ZoomIn
             | EditorActionRequest::ZoomOut
-            | EditorActionRequest::ZoomToFit => self.apply_timeline_zoom(action, context),
+            | EditorActionRequest::ZoomToFit => self.apply_timeline_zoom(action),
         }
     }
 
@@ -277,10 +319,12 @@ impl EditorApp {
     }
 
     // Меняет только presentation scale таймлайна; документ и viewport preview не затрагиваются.
-    fn apply_timeline_zoom(&mut self, action: EditorActionRequest, context: &Context) {
-        let width = context.content_rect().width().max(1.0);
+    // Курсор при этом остаётся на месте, как и у кнопок масштаба.
+    fn apply_timeline_zoom(&mut self, action: EditorActionRequest) {
+        let width = self.state.timeline.body_width();
         let project = TimeSpan::of_project(self.controller.document().content_duration());
-        let anchor = width / 2.0;
+        let view = self.state.timeline.view(project, width);
+        let anchor = anchor_for_playhead(view, width, self.state.player.playhead());
         match action {
             EditorActionRequest::ZoomIn => self.state.timeline.zoom_in(anchor, project, width),
             EditorActionRequest::ZoomOut => self.state.timeline.zoom_out(anchor, project, width),

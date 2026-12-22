@@ -197,6 +197,7 @@ pub fn show(
     let frame = TimelineFrame::new(layout, tracks_area);
     // Ширина области времени известна из раскладки: по ней считаются масштаб и границы прокрутки.
     let clips_width = frame.clips_width();
+    state.timeline.remember_body_width(clips_width);
     // Режимы монтажа кадра: прилипание снимается модификатором Alt на время жеста.
     let modes = edit_modes(ui, state);
     // Тулбар: инструменты, зум и режимы.

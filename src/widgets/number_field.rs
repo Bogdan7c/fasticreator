@@ -265,11 +265,50 @@ impl<'a> NumberField<'a> {
             return self.show_editor(ui, id, availability);
         }
         // Обычный вид: значение, перетаскивание и стрелки.
-        self.show_value(ui, id, availability)
+        let mut shown = self.show_value(ui, id, availability);
+        // Фокус мог уйти раньше, чем очередь дошла до этого поля: щёлкнули по полю выше или
+        // нажали команду файла. Набранное при этом не пропадает.
+        let abandoned = self.finish_abandoned_draft(ui, &shown.response, availability);
+        if abandoned != NumberEdit::Unchanged {
+            shown.edit = abandoned;
+        }
+        shown
+    }
+
+    /// Забрать черновик поля, у которого уже нет фокуса.
+    ///
+    /// Подтверждается только набор, прерванный сейчас. Старый черновик просто забывается:
+    /// иначе он изменил бы клип, к которому вернулись спустя время.
+    fn finish_abandoned_draft(
+        &self,
+        ui: &Ui,
+        response: &Response,
+        availability: Availability,
+    ) -> NumberEdit {
+        let Some(draft) = ui.data_mut(|data| data.remove_temp::<NumberDraft>(response.id)) else {
+            return NumberEdit::Unchanged;
+        };
+        let just_interrupted = response.lost_focus();
+        let cancelled = ui.input(|input| input.key_pressed(Key::Escape));
+        if !just_interrupted || cancelled || !availability.is_enabled() || draft.value != self.value
+        {
+            return NumberEdit::Unchanged;
+        }
+        parse_value(&draft.text).map_or(NumberEdit::Unchanged, |parsed| self.accept(parsed))
+    }
+
+    /// Привести набранное число к правилам поля и сравнить с прежним значением.
+    fn accept(&self, parsed: f64) -> NumberEdit {
+        let next = self.spec.normalize_value(parsed);
+        match self.value.single() {
+            // Повтор прежнего значения изменением не считается.
+            Some(current) if current == next => NumberEdit::Unchanged,
+            _ => NumberEdit::Changed(next),
+        }
     }
 
     /// Показать значение и принять ввод мышью и стрелками.
-    fn show_value(self, ui: &mut Ui, id: Id, availability: Availability) -> NumberFieldResponse {
+    fn show_value(&self, ui: &mut Ui, id: Id, availability: Availability) -> NumberFieldResponse {
         // Место под поле занимает общий слой контролов: недоступное поле ввода не получает.
         // Номер виджета задаём сами: по нему egui помнит фокус и черновик незавершённого набора.
         let response = allocate_control_with_id(
@@ -380,17 +419,9 @@ impl<'a> NumberField<'a> {
                 // Ни значения, ни жеста: панель ничего не предпринимает.
                 return NumberEdit::Unchanged;
             };
-            // Приводим число к правилам поля: диапазон, шаг и точность.
-            let next = self.spec.normalize_value(parsed);
             // Черновик отслужил: дальше поле показывает значение документа.
             ui.data_mut(|data| data.remove_temp::<NumberDraft>(id));
-            // Повтор прежнего значения изменением не считается.
-            return match self.value.single() {
-                // Значение не изменилось: документ не трогаем.
-                Some(current) if current == next => NumberEdit::Unchanged,
-                // Новое значение уходит панели.
-                _ => NumberEdit::Changed(next),
-            };
+            return self.accept(parsed);
         }
         // Набор продолжается: черновик переживёт кадр вместе с фокусом.
         ui.data_mut(|data| {

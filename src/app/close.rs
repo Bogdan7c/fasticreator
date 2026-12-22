@@ -24,6 +24,11 @@ impl EditorApp {
         self.save.request_close(&mut self.controller);
     }
 
+    /// Правки защищены, потоки остановлены: окно можно разрушать.
+    pub(crate) fn close_is_confirmed(&self) -> bool {
+        self.close == CloseState::Complete
+    }
+
     pub(super) fn show_export_close_question(&mut self, ui: &mut egui::Ui) {
         if self.close != CloseState::AsksAboutExport {
             return;

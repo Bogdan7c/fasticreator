@@ -204,6 +204,10 @@ pub fn announce_clip_chip(
             clip.title(),
         )
     });
+    // Во время жеста подсказка закрыла бы соседнюю дорожку и числа самой правки.
+    if response.ctx.input(|input| input.pointer.any_down()) {
+        return;
+    }
     // Подсказка показывает границы клипа: секунды здесь нужны только для подписи.
     // Копия отклика нужна потому, что показ подсказки забирает отклик себе.
     response.clone().on_hover_text(format!(

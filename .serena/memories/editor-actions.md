@@ -4,7 +4,7 @@
 - `src/app/editor_actions.rs` owns only high-level requests and raw egui shortcut collection. `EditorApp::invoke_editor_action` is the one application route for Save/Open, history, transport, selection clipboard and timeline scale; it checks one `Availability` before calling the existing state, save flow, controller or timeline planner. It must never mutate `Project` directly.
 - `EditorController` remains the only ordinary document mutation point. New `EditorCommand::PasteClipFragment` reports `DocumentChange::ClipsPasted`; app updates selection from the returned fresh IDs.
 - `ui/timeline/split.rs` owns the shared linked-split planner. Tool-click, Ctrl+B and the context-menu entry resolve their `ClipId` independently but receive the same atomic group or refusal. Delete likewise uses the ripple/link planner; context calls never form a second montage rule. `TimelineAction::Document` is unwrapped only at this UI boundary.
-- `UiState::EditorInputZone` records the last pointer-active Timeline or Library zone and only decides what Delete removes; shortcuts themselves work in the whole window. `EditorApp` drops document shortcuts while a modal, popup or `TextEdit` owns input. Escape first closes an egui popup, then modal code closes its own top modal/cancels, before gesture cancellation can run.
+- `UiState::EditorInputZone` records the last pointer-active Timeline or Library zone and only decides what Delete removes; shortcuts themselves work in the whole window. `KeyboardOwner` (Editor / TextField / Dialog) decides which table entries still work: typing leaves only file commands and Quit, a dialog leaves only Quit. A file command pressed while typing first takes focus from the field and runs one frame later (`actions_after_typing`), so the typed value is in the saved file. Escape first closes an egui popup, then modal code closes its own top modal/cancels, before gesture cancellation can run.
 
 ## Clipboard model
 - `Project::copy_clip_fragment` / `paste_clip_fragment` in `model/project/clipboard.rs` own Copy/Paste semantics; the UI gets an opaque `ClipClipboard`, not mutable model clips.
@@ -31,3 +31,5 @@
 
 - `ClipSelection` holds either clips or one transition, never both. Delete, the inspector and library tiles act on the selected transition.
 - `editor::transition_edit` builds remove/resize commands for a transition together with the one on the linked sound cut (`Project::transition_with_partner`). Do not send `RemoveTransition`/`SetTransitionDuration` directly from UI.
+- egui built-ins are switched off in `EditorApp::ensure_theme`: `zoom_with_keyboard` (scaled the whole UI) and `quit_shortcuts` (sent `ViewportCommand::Close` past the save question). The shell exits only when `EditorApp::close_is_confirmed()`.
+- `NumberField` keeps a draft per field; when focus was taken before the field is drawn, `finish_abandoned_draft` accepts the draft, and drops it after Escape or if it is old.

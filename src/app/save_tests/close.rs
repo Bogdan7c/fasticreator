@@ -275,3 +275,43 @@ fn empty_project_close_has_no_playback_resource_to_wait_for() {
     assert!(viewport_commands(&output).contains(&ViewportCommand::Close));
     assert_eq!(app.close, CloseState::Complete);
 }
+
+fn quit_key(time: f64) -> egui::RawInput {
+    let press = |pressed| egui::Event::Key {
+        key: egui::Key::Q,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND | egui::Modifiers::CTRL,
+    };
+    raw_input(vec![press(true), press(false)], time)
+}
+
+/// egui сам понимает Ctrl+Q как немедленное закрытие. Правки при этом пропадали без вопроса.
+#[test]
+fn quit_key_asks_about_unsaved_changes_like_the_close_button() {
+    let mut app = app_with_files(None, None, Box::new(AtomicProjectWriter::new()));
+    let context = Context::default();
+    frame(&context, &mut app, 0.0);
+    edit_document(&mut app, 1.0);
+    let output = run_frame_output(&context, &mut app, quit_key(0.1));
+    assert!(!viewport_commands(&output).contains(&ViewportCommand::Close));
+    assert_eq!(app.save.question(), Some(PendingIntent::CloseWindow));
+    // Повторное нажатие поверх вопроса не становится ответом «не сохранять».
+    let output = run_frame_output(&context, &mut app, quit_key(0.2));
+    assert!(!viewport_commands(&output).contains(&ViewportCommand::Close));
+    assert!(!app.close_is_confirmed());
+}
+
+#[test]
+fn quit_key_closes_an_untouched_project_at_once() {
+    let mut app = EditorApp::for_tests_with_project(
+        AppConfig::default(),
+        crate::model::project::Project::new(Default::default()),
+    );
+    let context = Context::default();
+    frame(&context, &mut app, 0.0);
+    let output = run_frame_output(&context, &mut app, quit_key(0.1));
+    assert!(viewport_commands(&output).contains(&ViewportCommand::Close));
+    assert!(app.close_is_confirmed());
+}

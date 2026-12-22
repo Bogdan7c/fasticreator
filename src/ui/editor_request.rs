@@ -38,6 +38,8 @@ pub enum EditorActionRequest {
     ImportMedia,
     ExportVideo,
     OpenProject,
+    /// Закрыть редактор: сначала вопросы об экспорте и несохранённых правках.
+    Quit,
     Undo,
     Redo,
     SelectTool(TimelineTool),
@@ -85,7 +87,36 @@ pub enum EditorActionRequest {
     ZoomToFit,
 }
 
+/// Кому сейчас принадлежит клавиатура: от этого зависит, какие сочетания ещё действуют.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyboardOwner {
+    /// Набора текста и окон с вопросами нет: действуют все сочетания.
+    Editor,
+    /// Курсор стоит в поле ввода: остаются только команды файла.
+    TextField,
+    /// Поверх монтажа открыто окно: остаётся только выход.
+    Dialog,
+}
+
 impl EditorActionRequest {
+    /// Действует ли сочетание при таком владельце клавиатуры.
+    const fn works_under(self, owner: KeyboardOwner) -> bool {
+        match owner {
+            KeyboardOwner::Editor => true,
+            KeyboardOwner::TextField => matches!(
+                self,
+                Self::NewProject
+                    | Self::OpenProject
+                    | Self::SaveProject
+                    | Self::SaveProjectAs
+                    | Self::ImportMedia
+                    | Self::ExportVideo
+                    | Self::Quit
+            ),
+            KeyboardOwner::Dialog => matches!(self, Self::Quit),
+        }
+    }
+
     /// Выполняется ли действие снова и снова, пока клавишу держат.
     const fn follows_held_key(self) -> bool {
         matches!(
@@ -217,6 +248,7 @@ pub const SHORTCUTS: &[Shortcut] = {
             &[(CTRL_SHIFT, Key::S)],
         ),
         Shortcut::new(Do::OpenProject, "Open project", PROJECT, &[(CTRL, Key::O)]),
+        Shortcut::new(Do::Quit, "Quit", PROJECT, &[(CTRL, Key::Q)]),
         Shortcut::new(Do::Undo, "Undo", PROJECT, &[(CTRL, Key::Z)]),
         Shortcut::new(
             Do::Redo,
@@ -484,7 +516,13 @@ pub const SHORTCUTS: &[Shortcut] = {
             PLAYBACK,
             &[(NONE, Key::ArrowDown)],
         ),
-        Shortcut::new(Do::ZoomIn, "Zoom in", VIEW, &[(CTRL, Key::Plus)]),
+        Shortcut::new(
+            Do::ZoomIn,
+            "Zoom in",
+            VIEW,
+            // Плюс на основной клавиатуре без Shift — это знак «равно».
+            &[(CTRL, Key::Plus), (CTRL, Key::Equals)],
+        ),
         Shortcut::new(Do::ZoomOut, "Zoom out", VIEW, &[(CTRL, Key::Minus)]),
         Shortcut::new(
             Do::ZoomToFit,
@@ -525,12 +563,13 @@ fn take_presses(
 
 /// Снимает сочетания монтажа из текущего кадра.
 ///
-/// Вызывающий уже проверил набор текста, модальные окна и меню. Клавиши работают по всему
-/// окну: где бы ни был последний щелчок, пробел играет, а Ctrl+B режет. Каждая клавиша
-/// потребляется здесь, поэтому не запустит второе действие у нижележащей панели.
-pub fn collect_shortcuts(context: &Context) -> Vec<EditorActionRequest> {
+/// Клавиши работают по всему окну: где бы ни был последний щелчок, пробел играет, а Ctrl+B
+/// режет. Каждая клавиша потребляется здесь, поэтому не запустит второе действие у
+/// нижележащей панели. Чужие клавиши остаются тому, кто сейчас владеет клавиатурой.
+pub fn collect_shortcuts(context: &Context, owner: KeyboardOwner) -> Vec<EditorActionRequest> {
     let mut chords: Vec<(Modifiers, Key, EditorActionRequest)> = SHORTCUTS
         .iter()
+        .filter(|shortcut| shortcut.action.works_under(owner))
         .flat_map(|shortcut| {
             shortcut
                 .keys
@@ -550,6 +589,9 @@ pub fn collect_shortcuts(context: &Context) -> Vec<EditorActionRequest> {
                 std::iter::repeat_n(action, take_presses(input, modifiers, key, action))
             })
             .collect();
+        if owner != KeyboardOwner::Editor {
+            return actions;
+        }
         // Копирование и вставку оконная система присылает своими событиями вместо клавиш.
         let shift = input.modifiers.shift;
         input.events.retain(|event| {
@@ -604,13 +646,17 @@ mod tests {
     }
 
     fn one_frame(events: Vec<Event>) -> Vec<EditorActionRequest> {
+        one_frame_of(KeyboardOwner::Editor, events)
+    }
+
+    fn one_frame_of(owner: KeyboardOwner, events: Vec<Event>) -> Vec<EditorActionRequest> {
         let context = Context::default();
         let input = egui::RawInput {
             events,
             ..Default::default()
         };
         let mut actions = Vec::new();
-        let mut output = context.run_ui(input, |ui| actions = collect_shortcuts(ui.ctx()));
+        let mut output = context.run_ui(input, |ui| actions = collect_shortcuts(ui.ctx(), owner));
         output.textures_delta.clear();
         actions
     }
@@ -628,6 +674,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Набор текста и открытое окно не теряют команд файла и выхода, но монтаж не трогают.
+    #[test]
+    fn typing_and_dialogs_leave_only_safe_shortcuts() {
+        use EditorActionRequest as Do;
+        let events = || {
+            vec![
+                key_event(CTRL, Key::S, true),
+                key_event(CTRL, Key::Q, true),
+                key_event(CTRL, Key::Z, true),
+                key_event(NONE, Key::Delete, true),
+                Event::Paste("text".into()),
+            ]
+        };
+        assert_eq!(
+            one_frame_of(KeyboardOwner::TextField, events()),
+            [Do::SaveProject, Do::Quit]
+        );
+        assert_eq!(one_frame_of(KeyboardOwner::Dialog, events()), [Do::Quit]);
     }
 
     /// За медленный кадр приходит несколько нажатий: каждое — отдельный шаг.

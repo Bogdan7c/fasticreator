@@ -210,11 +210,13 @@ impl WindowRuntime {
         let mut repaint_delay = Duration::MAX;
         if let Some(viewport) = output.viewport_output.get(&egui::ViewportId::ROOT) {
             repaint_delay = viewport.repaint_delay;
-            // Только SaveFlow выдаёт Close; CancelClose не является разрешением.
-            if viewport
-                .commands
-                .iter()
-                .any(|cmd| matches!(cmd, egui::ViewportCommand::Close))
+            // Одной команды мало: egui умеет присылать Close и сам. Решает редактор, который
+            // уже спросил о несохранённых правках.
+            if editor.close_is_confirmed()
+                && viewport
+                    .commands
+                    .iter()
+                    .any(|cmd| matches!(cmd, egui::ViewportCommand::Close))
             {
                 event_loop.exit();
             }

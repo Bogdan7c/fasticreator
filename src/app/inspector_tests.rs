@@ -417,3 +417,43 @@ fn delete_removes_the_selected_keyframe_before_the_clip() {
     app.delete_selection(GapPolicy::Keep);
     assert!(app.document().clip(clip).is_none());
 }
+
+/// Набрали число и сразу щёлкнули в другое поле, выше или ниже: набранное остаётся в клипе.
+#[test]
+fn moving_to_another_field_keeps_the_typed_number() {
+    for (typed_row, next_row) in [(1, 0), (0, 1)] {
+        let mut app = EditorApp::for_tests(AppConfig::default());
+        let clip = app.document().tracks()[2].clips()[0].id();
+        app.state.select_clip(clip);
+        let context = Context::default();
+        let first = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
+        let fields = number_field_centers(&first.shapes, &app.config);
+        open_number_field(&context, &mut app, fields[typed_row], 0.1);
+        let _ = run_frame(&context, &mut app, text_input("80"), 0.2);
+        open_number_field(&context, &mut app, fields[next_row], 0.6);
+        let _ = run_frame(&context, &mut app, Vec::new(), 1.0);
+
+        let style = app.document().clip(clip).unwrap().style();
+        let value = [style.scale_x(), style.pos_x][typed_row];
+        assert_eq!(value, 80.0, "из строки {typed_row} в строку {next_row}");
+    }
+}
+
+/// Escape отменяет набор насовсем: следующий щелчок начинает с настоящего значения.
+#[test]
+fn escape_forgets_the_typed_number() {
+    let mut app = EditorApp::for_tests(AppConfig::default());
+    let clip = app.document().tracks()[2].clips()[0].id();
+    app.state.select_clip(clip);
+    let context = Context::default();
+    let first = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
+    let scale = number_field_centers(&first.shapes, &app.config)[0];
+    open_number_field(&context, &mut app, scale, 0.1);
+    let _ = run_frame(&context, &mut app, text_input("80"), 0.2);
+    let _ = run_frame(&context, &mut app, key_press(Key::Escape), 0.3);
+    let _ = run_frame(&context, &mut app, Vec::new(), 0.4);
+    open_number_field(&context, &mut app, scale, 1.0);
+    let _ = run_frame(&context, &mut app, key_press(Key::Enter), 1.2);
+    assert_eq!(app.document().clip(clip).unwrap().style().scale_x(), 100.0);
+    assert!(!app.controller.can_undo());
+}

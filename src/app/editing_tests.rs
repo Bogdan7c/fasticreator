@@ -11,7 +11,7 @@ use crate::model::media::{MediaSourceSpec, MediaStreams};
 use crate::model::project::{
     Clip, ClipMotion, ClipSpec, MediaPlace, NewTrackPlace, Project, Speed, TrackKind,
 };
-use crate::model::time::{Time, TimeRange};
+use crate::model::time::{Time, TimeRange, TimeSpan};
 use crate::state::EditorInputZone;
 use crate::state::player::TransportAction;
 use crate::state::timeline::TimelineTool;
@@ -697,4 +697,43 @@ fn paste_in_the_middle_opens_space_and_moves_the_playhead() {
     assert!((playhead - 6.0).abs() < 0.05, "{playhead}");
     window.press(Modifiers::CTRL, Key::Z);
     window.assert_pairs(&[(0.0, 2.0), (2.0, 6.0), (6.0, 8.0)]);
+}
+
+/// Масштаб с клавиатуры держит курсор на том же месте экрана, а сам интерфейс не растёт.
+#[test]
+fn keyboard_zoom_scales_only_the_timeline_around_the_playhead() {
+    let mut window = Harness::builder()
+        .with_size(crate::app::tests::HEADLESS_WINDOW)
+        .build_ui_state(
+            |ui, app: &mut EditorApp| app.compose(ui),
+            EditorApp::for_tests(AppConfig::default()),
+        );
+    window.step();
+    let end = window.state().document().content_duration();
+    let playhead = Time::from_ticks(end.ticks() / 4);
+    window
+        .state_mut()
+        .apply_transport_action(TransportAction::Seek(playhead));
+    let view = |window: &Harness<'_, EditorApp>| {
+        let app = window.state();
+        let project = TimeSpan::of_project(app.document().content_duration());
+        let view = app
+            .state
+            .timeline
+            .view(project, app.state.timeline.body_width());
+        (view.x_for_time(playhead), view.pixels_per_second())
+    };
+    let (place, mut scale) = view(&window);
+    let interface = window.ctx.zoom_factor();
+    assert!(place > 50.0, "курсор стоит не у края: {place}");
+    for (key, closer) in [(Key::Equals, true), (Key::Plus, true), (Key::Minus, false)] {
+        window.key_press_modifiers(Modifiers::CTRL, key);
+        window.step();
+        window.step();
+        let (after, next) = view(&window);
+        assert!((after - place).abs() < 1.0, "{key:?}: {place} → {after}");
+        assert_eq!(next > scale, closer, "{key:?}");
+        assert_eq!(window.ctx.zoom_factor(), interface);
+        scale = next;
+    }
 }

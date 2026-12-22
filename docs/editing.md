@@ -71,6 +71,7 @@
 | --- | --- |
 | Save project | `Ctrl+S` |
 | Save project as | `Ctrl+Shift+S` |
+| Quit | `Ctrl+Q` |
 | Open project | `Ctrl+O` |
 | Undo | `Ctrl+Z` |
 | Redo | `Ctrl+Shift+Z`, `Ctrl+Y` |
@@ -120,6 +121,6 @@
 | Go to end | `End` |
 | Previous edit | `↑` |
 | Next edit | `↓` |
-| Zoom in | `Ctrl++` |
+| Zoom in | `Ctrl++`, `Ctrl+=` |
 | Zoom out | `Ctrl+−` |
 | Fit timeline | `Shift+Z`, `Ctrl+0` |
