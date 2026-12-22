@@ -68,7 +68,7 @@ impl Interaction {
         self.frame(app, Vec::new())
     }
 
-    fn click(&mut self, app: &mut EditorApp, point: Pos2) {
+    pub(super) fn click(&mut self, app: &mut EditorApp, point: Pos2) {
         self.frame(app, pointer_events(point, true));
         self.frame(app, pointer_events(point, false));
     }

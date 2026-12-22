@@ -46,8 +46,7 @@ pub(super) struct ExportDraft {
     pub(super) end: SecondsField,
     pub(super) width: String,
     pub(super) height: String,
-    pub(super) fps_numerator: String,
-    pub(super) fps_denominator: String,
+    pub(super) frame_rate: FrameRate,
     pub(super) sample_rate: String,
     pub(super) channels: String,
     pub(super) format: ExportFormat,
@@ -63,8 +62,7 @@ impl Default for ExportDraft {
             end: SecondsField::default(),
             width: String::new(),
             height: String::new(),
-            fps_numerator: String::new(),
-            fps_denominator: String::new(),
+            frame_rate: ProjectSettings::default().frame_rate(),
             sample_rate: String::new(),
             channels: String::new(),
             format: ExportFormat::ALL[0],
@@ -83,8 +81,7 @@ impl ExportDraft {
         self.end = SecondsField::new(range.map_or(project.content_duration(), TimeRange::end));
         self.width = settings.frame_size().width().to_string();
         self.height = settings.frame_size().height().to_string();
-        self.fps_numerator = settings.frame_rate().ratio().numerator().to_string();
-        self.fps_denominator = settings.frame_rate().ratio().denominator().to_string();
+        self.frame_rate = settings.frame_rate();
         self.sample_rate = settings.audio().sample_rate_hz().to_string();
         self.channels = settings.audio().channels().to_string();
     }
@@ -110,7 +107,7 @@ impl ExportDraft {
             output: self.format.name_file(Path::new(self.output.trim())),
             range,
             frame_size: self.frame_size()?,
-            frame_rate: self.frame_rate()?,
+            frame_rate: self.frame_rate,
             format: self.format,
             quality: self.quality,
             audio: if self.include_audio {
@@ -135,7 +132,7 @@ impl ExportDraft {
         )
         .map_err(|_| "Audio sample rate and channel count must be greater than zero.".to_owned())?;
         Ok(
-            ProjectSettings::new(self.frame_size()?, self.frame_rate()?, audio)
+            ProjectSettings::new(self.frame_size()?, self.frame_rate, audio)
                 .with_preview_quality(existing.preview_quality()),
         )
     }
@@ -146,14 +143,6 @@ impl ExportDraft {
             whole_number("Frame height", &self.height)?,
         )
         .map_err(|_| "Frame width and height must be greater than zero.".to_owned())
-    }
-
-    fn frame_rate(&self) -> Result<FrameRate, String> {
-        FrameRate::new(
-            whole_number("FPS numerator", &self.fps_numerator)?,
-            whole_number("FPS denominator", &self.fps_denominator)?,
-        )
-        .map_err(|_| "FPS must be a positive fraction.".to_owned())
     }
 }
 

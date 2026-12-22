@@ -142,17 +142,17 @@
     },
     {
       "file": "export-dialog.png",
-      "sha256": "b5386e75500df1997ec799838ec046489d7ff651f38d3d2bee2d3340bf522826",
+      "sha256": "591cf62b9669d5e5e3ceb9fd4c0d0f6d261888086f592c2e4ba2630cbceb9473",
       "pixels": "1360x780"
     },
     {
       "file": "export-close-question.png",
-      "sha256": "2238062f0dd5eb6697b8965069129fdb2b4a79d10a54e48742753b675210240f",
+      "sha256": "8bd4d6f426b3bc049ad9343894cf3b301dc657ae19f7e65699b9d78b5cfb5f17",
       "pixels": "1360x780"
     },
     {
       "file": "export-running.png",
-      "sha256": "109fd3bb32cd7dbdb682c9b327f6019c001383b25fb9e2fa9642135dbb6e0ad9",
+      "sha256": "0d24951ad61795bcad3d56e6cbf4ab382f858f53c6ef60781e66460d5fdca239",
       "pixels": "1360x780"
     },
     {

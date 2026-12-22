@@ -199,3 +199,12 @@ fn unsaved_changes_are_asked_about_after_the_export() {
     assert_eq!(*stage.phase(), ExportPhase::Running { progress: 0.0 });
     assert_eq!(stage.app.fake_exports.0.borrow().cancelled, 0);
 }
+
+#[test]
+fn a_click_past_the_dialog_keeps_what_was_typed() {
+    let mut stage = Stage::new();
+    stage.input.click(&mut stage.app, egui::Pos2::new(5.0, 5.0));
+    assert!(stage.sees("Export video"), "окно закрылось от промаха");
+    stage.press("Close");
+    assert!(!stage.sees("Export video"));
+}

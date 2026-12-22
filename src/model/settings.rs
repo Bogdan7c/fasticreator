@@ -94,6 +94,22 @@ impl FrameRate {
         Self::new(frames_per_second, 1)
     }
 
+    /// Употребительные частоты кино, телевидения и камер, от меньшей к большей.
+    pub fn common() -> impl Iterator<Item = Self> {
+        [
+            (24_000, 1001),
+            (24, 1),
+            (25, 1),
+            (30_000, 1001),
+            (30, 1),
+            (50, 1),
+            (60_000, 1001),
+            (60, 1),
+        ]
+        .into_iter()
+        .filter_map(|(numerator, denominator)| Self::new(numerator, denominator).ok())
+    }
+
     // Отдаём частоту кадров точной дробью.
     // Файл проекта хранит именно числитель и знаменатель: 29.97 не превращается в приближение.
     pub const fn ratio(self) -> Rational {

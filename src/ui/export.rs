@@ -3,26 +3,22 @@
 //! Панель собирает запрос и возвращает намерения владельцу приложения. Запуск, снимок монтажа
 //! и ход задач принадлежат [`ExportQueue`], а содержимое полей — [`draft`].
 mod draft;
+mod form;
 
 use crate::config::AppConfig;
-use crate::export::{
-    ExportFormat, ExportJobId, ExportPhase, ExportQuality, ExportQueue, ExportRequest,
-    ExportValidationError,
-};
+use crate::export::{ExportJobId, ExportPhase, ExportQueue, ExportRequest, ExportValidationError};
 use crate::library::{ImportId, ImportQueue};
 use crate::model::project::Project;
 use crate::model::settings::ProjectSettings;
 use crate::model::time::TimeRange;
-use draft::{ExportDraft, format_seconds, refusal_text};
-use egui::{
-    Color32, ComboBox, CornerRadius, Frame, Id, Margin, Modal, ProgressBar, RichText, Stroke,
-    TextEdit, Ui,
-};
+use draft::{ExportDraft, refusal_text};
+use egui::{Color32, CornerRadius, Frame, Id, Margin, Modal, ProgressBar, RichText, Stroke, Ui};
 use std::path::{Path, PathBuf};
 
 const DIALOG_WIDTH: f32 = 530.0;
 /// Список задач не должен вытолкнуть кнопки окна за край экрана.
 const TASKS_HEIGHT: f32 = 220.0;
+const PROGRESS_HEIGHT: f32 = 6.0;
 
 /// Состояние окна; в проект не записывается.
 #[derive(Debug, Clone, Default)]
@@ -123,88 +119,24 @@ pub(crate) fn show(
                 RichText::new("Export").size(16.0),
             );
             dialog.add_space(10.0);
-            form(dialog, &mut state.draft, config, view.project, &mut actions);
+            form::show(dialog, &mut state.draft, config, view.project, &mut actions);
+            if state.show_project_settings {
+                project_settings(dialog, state, config, view.project, &mut actions);
+            }
             dialog.add_space(10.0);
             if let Some(refusal) = &state.refusal {
                 dialog.colored_label(config.theme.conflict, refusal);
                 dialog.add_space(6.0);
             }
             buttons(dialog, state, config, view.project, &mut actions);
-            dialog.add_space(14.0);
-            project_settings(dialog, state, config, view.project, &mut actions);
             tasks(dialog, config, &view, &mut actions);
         });
-    // Escape и щелчок мимо окна закрывают его; начатый экспорт продолжается.
-    if modal.should_close() {
+    // Escape закрывает окно, начатый экспорт продолжается. Промах мышью мимо окна
+    // его не закрывает: пропало бы всё, что уже введено.
+    if modal.should_close() && !modal.backdrop_response.clicked() {
         state.open = false;
     }
     actions
-}
-
-fn form(
-    ui: &mut Ui,
-    draft: &mut ExportDraft,
-    config: &AppConfig,
-    project: &Project,
-    actions: &mut Vec<ExportUiAction>,
-) {
-    let caption = config.theme.text_secondary;
-    ui.horizontal(|row| {
-        row.colored_label(caption, "File");
-        row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |right| {
-            if secondary_button(right, "Choose…", config).clicked() {
-                actions.push(ExportUiAction::ChooseFile {
-                    suggested: PathBuf::from(draft.output.trim()),
-                });
-            }
-            right.add(TextEdit::singleline(&mut draft.output).desired_width(f32::INFINITY));
-        });
-    });
-    ui.horizontal(|row| {
-        row.colored_label(caption, "Range (seconds)");
-        row.add(TextEdit::singleline(&mut draft.start.text).desired_width(70.0));
-        row.label("to");
-        row.add(TextEdit::singleline(&mut draft.end.text).desired_width(70.0));
-        let whole = format_seconds(project.content_duration());
-        row.colored_label(caption, format!("of {whole}"));
-    });
-    ui.horizontal(|row| {
-        row.colored_label(caption, "Frame size");
-        row.add(TextEdit::singleline(&mut draft.width).desired_width(60.0));
-        row.label("×");
-        row.add(TextEdit::singleline(&mut draft.height).desired_width(60.0));
-        row.colored_label(caption, "px");
-        row.add_space(16.0);
-        row.colored_label(caption, "FPS");
-        row.add(TextEdit::singleline(&mut draft.fps_numerator).desired_width(55.0));
-        row.label("/");
-        row.add(TextEdit::singleline(&mut draft.fps_denominator).desired_width(45.0));
-    });
-    ui.horizontal(|row| {
-        row.colored_label(caption, "Format");
-        let mut format = draft.format;
-        ComboBox::from_id_salt("export_format")
-            .selected_text(format.label())
-            .show_ui(row, |menu| {
-                for choice in ExportFormat::ALL {
-                    menu.selectable_value(&mut format, choice, choice.label());
-                }
-            });
-        if format != draft.format {
-            draft.set_format(format);
-        }
-        row.add_space(16.0);
-        row.colored_label(caption, "Quality");
-        ComboBox::from_id_salt("export_quality")
-            .selected_text(draft.quality.label())
-            .show_ui(row, |menu| {
-                for choice in ExportQuality::ALL {
-                    menu.selectable_value(&mut draft.quality, choice, choice.label());
-                }
-            });
-        row.add_space(16.0);
-        row.checkbox(&mut draft.include_audio, "Include audio");
-    });
 }
 
 fn buttons(
@@ -218,6 +150,14 @@ fn buttons(
         if secondary_button(row, "Close", config).clicked() {
             state.open = false;
         }
+        let settings = if state.show_project_settings {
+            "Hide project settings"
+        } else {
+            "Project settings…"
+        };
+        if secondary_button(row, settings, config).clicked() {
+            state.show_project_settings = !state.show_project_settings;
+        }
         row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |right| {
             if primary_button(right, "Export video", config).clicked() {
                 match state.draft.request(project) {
@@ -229,7 +169,7 @@ fn buttons(
     });
 }
 
-/// Секция document-owned project settings: применяется отдельным явным command intent.
+/// Записывает размер, частоту кадров и звук из формы в сам проект отдельной командой.
 fn project_settings(
     ui: &mut Ui,
     state: &mut ExportUiState,
@@ -237,29 +177,21 @@ fn project_settings(
     project: &Project,
     actions: &mut Vec<ExportUiAction>,
 ) {
-    let header = if state.show_project_settings {
-        "Hide project settings"
-    } else {
-        "Project settings"
-    };
-    if secondary_button(ui, header, config).clicked() {
-        state.show_project_settings = !state.show_project_settings;
-    }
-    if !state.show_project_settings {
-        return;
-    }
+    let secondary = config.theme.text_secondary;
     ui.add_space(6.0);
-    ui.colored_label(
-        config.theme.text_secondary,
-        "These values are stored in the project through Undo/Redo. Window layout is stored separately.",
-    );
-    ui.horizontal(|row| {
-        row.colored_label(config.theme.text_secondary, "Audio");
-        row.add(TextEdit::singleline(&mut state.draft.sample_rate).desired_width(72.0));
-        row.label("Hz");
-        row.add(TextEdit::singleline(&mut state.draft.channels).desired_width(36.0));
-        row.label("channels");
-        if primary_button(row, "Apply to project", config).clicked() {
+    ui.separator();
+    form::row(ui, "Audio", config, |row| {
+        form::text_field(row, &mut state.draft.sample_rate, 72.0);
+        row.colored_label(secondary, "Hz");
+        form::text_field(row, &mut state.draft.channels, 36.0);
+        row.colored_label(secondary, "channels");
+    });
+    ui.horizontal_wrapped(|row| {
+        row.colored_label(
+            secondary,
+            "Make the frame size, frame rate and audio above the settings of the project itself.",
+        );
+        if secondary_button(row, "Apply to project", config).clicked() {
             match state.draft.project_settings(project.settings()) {
                 Ok(settings) => {
                     state.refusal = None;
@@ -269,6 +201,7 @@ fn project_settings(
             }
         }
     });
+    ui.separator();
 }
 
 /// Импорт и экспорт в одном списке. Пустой список окно не занимает.
@@ -404,7 +337,11 @@ fn task_row(
                 line.with_layout(egui::Layout::right_to_left(egui::Align::Center), actions);
             });
             if let Some(fraction) = progress {
-                row.add(ProgressBar::new(fraction).desired_width(row.available_width()));
+                let bar = ProgressBar::new(fraction)
+                    .desired_width(row.available_width())
+                    .desired_height(PROGRESS_HEIGHT)
+                    .fill(config.theme.accent);
+                row.add(bar);
             }
         });
     ui.add_space(4.0);
