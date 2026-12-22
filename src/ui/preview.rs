@@ -5,6 +5,7 @@
 
 /// Поле времени: показывает позицию и переводит набранное в переход.
 mod timecode;
+mod transport_fit;
 // Подмодуль overlay: painter и pointer-жесты остаются вне preview transport и media pipeline.
 mod canvas;
 
@@ -18,7 +19,7 @@ use crate::config::AppConfig;
 // Импортируем документное действие: canvas возвращает транзакции через тот же маршрут, что inspector.
 use crate::editor::EditorAction;
 // Импортируем настройки качества и настоящего соотношения сторон проекта.
-use crate::model::settings::{FrameAspectPreset, PreviewQuality, ProjectSettings};
+use crate::model::settings::{FrameAspectPreset, FrameSize, PreviewQuality, ProjectSettings};
 // Импортируем документ только для read-only проверки selection, active frame и locked track.
 use crate::model::project::Project;
 // Импортируем точное время документа.
@@ -37,6 +38,8 @@ use crate::widgets::level_meter::level_meter;
 // Импортируем общее оформление и строки всплывающих меню.
 use crate::widgets::menu::{menu_frame, menu_header, menu_marked_row, menu_separator};
 
+/// Пропорции, их подпись и «вписать»: блок стоит у правого края.
+const PINNED_WIDTH: f32 = 100.0;
 // Высота полосы транспорта под кадром.
 const TRANSPORT_HEIGHT: f32 = 36.0;
 // Наименьшая высота, которую оставляем кадру даже в низком окне.
@@ -236,15 +239,16 @@ pub fn show(
     // Оставляем нижний layout-gap: hover полосы не должен перехватывать resize-кромку timeline.
     let transport_height =
         (ui.available_height().min(TRANSPORT_HEIGHT) - ui.spacing().item_spacing.y).max(0.0);
+    let parts = transport_fit::parts_for(available.x);
     crate::widgets::overflow::bar_with_pinned_right(
         ui,
         "preview_transport",
         Vec2::new(available.x, transport_height),
-        // Начальная ширина двух иконок, промежутков и подписи aspect; далее измеряет bar.
-        96.0,
+        // Начальная ширина закреплённого блока; дальше полоса измеряет её сама.
+        PINNED_WIDTH,
         |transport, pinned| {
             // Расстояния между контролами задаются одной строкой.
-            transport.spacing_mut().item_spacing.x = 6.0;
+            transport.spacing_mut().item_spacing.x = transport_fit::GAP;
             // Отступаем от левого края.
             transport.add_space(10.0);
             // Ускоренный или обратный ход подписываем: обычная скорость очевидна и так.
@@ -265,25 +269,28 @@ pub fn show(
                 None => {}
             }
             // Длительность — граница проекта, не отдельные часы preview.
-            transport.colored_label(
-                config.theme.text_secondary,
-                format_timecode(duration, settings.frame_rate()),
-            );
+            if parts.duration {
+                transport.colored_label(
+                    config.theme.text_secondary,
+                    format_timecode(duration, settings.frame_rate()),
+                );
+            }
             // Переключатель звука меняет session monitoring, а не громкость стиля выделенного клипа.
-            if icon_button(
-                transport,
-                22.0,
-                IconKind::Volume,
-                config.theme.text_secondary,
-                if state.player.monitor_audio {
-                    Selection::Selected
-                } else {
-                    Selection::Normal
-                },
-                "Monitor preview audio",
-                config,
-            )
-            .clicked()
+            if parts.monitor
+                && icon_button(
+                    transport,
+                    22.0,
+                    IconKind::Volume,
+                    config.theme.text_secondary,
+                    if state.player.monitor_audio {
+                        Selection::Selected
+                    } else {
+                        Selection::Normal
+                    },
+                    "Monitor preview audio",
+                    config,
+                )
+                .clicked()
             {
                 // Владелец транспорта отправит отдельную команду provider.
                 actions.push(PreviewAction::Transport(
@@ -291,33 +298,37 @@ pub fn show(
                 ));
             }
             // Громкость того, что звучит прямо сейчас.
-            level_meter(transport, state.player.levels(), config);
+            if parts.meter {
+                level_meter(transport, state.player.levels(), config);
+            }
             // Переход к началу последовательности.
-            if icon_button(
-                transport,
-                22.0,
-                IconKind::JumpStart,
-                config.theme.text_secondary,
-                Selection::Normal,
-                "Go to beginning",
-                config,
-            )
-            .clicked()
+            if parts.jumps
+                && icon_button(
+                    transport,
+                    22.0,
+                    IconKind::JumpStart,
+                    config.theme.text_secondary,
+                    Selection::Normal,
+                    "Go to beginning",
+                    config,
+                )
+                .clicked()
             {
                 // Начало обрабатывается PlayerState с ограничением проекта.
                 actions.push(PreviewAction::Transport(TransportAction::GoToStart));
             }
             // Покадровый шаг назад опирается на частоту проекта в PlayerState.
-            if icon_button(
-                transport,
-                22.0,
-                IconKind::StepBack,
-                config.theme.text_secondary,
-                Selection::Normal,
-                "Previous frame",
-                config,
-            )
-            .clicked()
+            if parts.steps
+                && icon_button(
+                    transport,
+                    22.0,
+                    IconKind::StepBack,
+                    config.theme.text_secondary,
+                    Selection::Normal,
+                    "Previous frame",
+                    config,
+                )
+                .clicked()
             {
                 // Передаём намерение, а не жёстко зашитую длительность 1/30.
                 actions.push(PreviewAction::Transport(TransportAction::StepFrames(-1)));
@@ -344,31 +355,33 @@ pub fn show(
                 actions.push(PreviewAction::Transport(TransportAction::TogglePlayback));
             }
             // Покадровый шаг вперёд.
-            if icon_button(
-                transport,
-                22.0,
-                IconKind::StepForward,
-                config.theme.text_secondary,
-                Selection::Normal,
-                "Next frame",
-                config,
-            )
-            .clicked()
+            if parts.steps
+                && icon_button(
+                    transport,
+                    22.0,
+                    IconKind::StepForward,
+                    config.theme.text_secondary,
+                    Selection::Normal,
+                    "Next frame",
+                    config,
+                )
+                .clicked()
             {
                 // Передаём точное намерение владельцу playhead.
                 actions.push(PreviewAction::Transport(TransportAction::StepFrames(1)));
             }
             // Переход к концу последовательности.
-            if icon_button(
-                transport,
-                22.0,
-                IconKind::JumpEnd,
-                config.theme.text_secondary,
-                Selection::Normal,
-                "Go to end",
-                config,
-            )
-            .clicked()
+            if parts.jumps
+                && icon_button(
+                    transport,
+                    22.0,
+                    IconKind::JumpEnd,
+                    config.theme.text_secondary,
+                    Selection::Normal,
+                    "Go to end",
+                    config,
+                )
+                .clicked()
             {
                 // Конец ограничивается длиной проекта в PlayerState.
                 actions.push(PreviewAction::Transport(TransportAction::GoToEnd));
@@ -394,52 +407,63 @@ pub fn show(
                     // Сброс viewport проходит через того же владельца PlayerState.
                     actions.push(PreviewAction::Transport(TransportAction::FitToView));
                 }
-                // Кнопка показывает настоящее соотношение и открывает сохраняемые пресеты проекта.
-                let aspect_response = icon_button(
-                    right,
-                    22.0,
-                    IconKind::Aspect,
-                    config.theme.text_secondary,
-                    Selection::Normal,
-                    "Project frame aspect",
-                    config,
-                );
-                // Подпись — часть той же кнопки: щёлкают чаще по ней, чем по значку.
-                let label = right.add(
-                    egui::Label::new(
-                        egui::RichText::new(settings.frame_size().aspect_label())
-                            .color(config.theme.text_secondary),
-                    )
-                    .selectable(false)
-                    .sense(Sense::click()),
-                );
-                let aspect_response = aspect_response | label.on_hover_text("Project frame aspect");
-                // Меню aspect меняет document setting, поэтому provider получит новую геометрию.
-                Popup::menu(&aspect_response).show(|menu| {
-                    // Используем общее оформление меню.
-                    menu_frame(config).show(menu, |menu| {
-                        // Каждый пресет имеет видимую пропорцию и настоящие размеры.
-                        for preset in FrameAspectPreset::ALL {
-                            // Отметка сверяет размер проекта, не локальную подпись UI.
-                            if menu_marked_row(
-                                menu,
-                                preset.label(),
-                                settings.frame_size() == preset.frame_size(),
-                                config,
-                            )
-                            .clicked()
-                            {
-                                // Владелец документа заменит только размер кадра.
-                                actions.push(PreviewAction::SetFrameAspect(preset));
-                            }
-                        }
-                    });
-                });
+                if parts.aspect {
+                    aspect_menu(right, settings.frame_size(), config, &mut actions);
+                }
             });
         },
     );
     // Отдаём действия после полной отрисовки: виджет не имеет доступа к app/media.
     actions
+}
+
+/// Соотношение сторон проекта и список готовых размеров.
+fn aspect_menu(
+    right: &mut Ui,
+    frame_size: FrameSize,
+    config: &AppConfig,
+    actions: &mut Vec<PreviewAction>,
+) {
+    // Кнопка показывает настоящее соотношение и открывает сохраняемые пресеты проекта.
+    let aspect_response = icon_button(
+        right,
+        22.0,
+        IconKind::Aspect,
+        config.theme.text_secondary,
+        Selection::Normal,
+        "Project frame aspect",
+        config,
+    );
+    // Подпись — часть той же кнопки: щёлкают чаще по ней, чем по значку.
+    let label = right.add(
+        egui::Label::new(
+            egui::RichText::new(frame_size.aspect_label()).color(config.theme.text_secondary),
+        )
+        .selectable(false)
+        .sense(Sense::click()),
+    );
+    let aspect_response = aspect_response | label.on_hover_text("Project frame aspect");
+    // Меню aspect меняет document setting, поэтому provider получит новую геометрию.
+    Popup::menu(&aspect_response).show(|menu| {
+        // Используем общее оформление меню.
+        menu_frame(config).show(menu, |menu| {
+            // Каждый пресет имеет видимую пропорцию и настоящие размеры.
+            for preset in FrameAspectPreset::ALL {
+                // Отметка сверяет размер проекта, не локальную подпись UI.
+                if menu_marked_row(
+                    menu,
+                    preset.label(),
+                    frame_size == preset.frame_size(),
+                    config,
+                )
+                .clicked()
+                {
+                    // Владелец документа заменит только размер кадра.
+                    actions.push(PreviewAction::SetFrameAspect(preset));
+                }
+            }
+        });
+    });
 }
 
 /// Подпись о цене формата: такой файл декодирует процессор, и он может играть рывками.

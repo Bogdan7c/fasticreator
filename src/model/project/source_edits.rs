@@ -81,15 +81,20 @@ impl Project {
     /// Звук ищет свободную звуковую дорожку.
     pub fn connect_clip(&mut self, spec: ClipSpec) -> Result<InsertedMedia, ClipOpError> {
         let kind = self.track_kind_for_spec(&spec)?;
-        let place = match kind {
-            TrackKind::Audio => self.free_audio_track(spec.timeline),
-            TrackKind::Video | TrackKind::Text => self.free_track_on_top(kind, spec.timeline),
+        let place = self.free_place(kind, spec.timeline);
+        self.insert_media(spec, place)
+    }
+
+    /// Дорожка, на которой клип никого не закроет и сам не спрячется; нет такой — новая.
+    pub(super) fn free_place(&self, kind: TrackKind, range: TimeRange) -> MediaPlace {
+        match kind {
+            TrackKind::Audio => self.free_audio_track(range),
+            TrackKind::Video | TrackKind::Text => self.free_track_on_top(kind, range),
         }
         .map_or_else(
             || MediaPlace::NewTrack(self.place_for_new_track(kind)),
             MediaPlace::Track,
-        );
-        self.insert_media(spec, place)
+        )
     }
 
     /// Место новой дорожки: титры выше всего, видео выше прочего видео, звук внизу.

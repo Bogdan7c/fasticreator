@@ -55,6 +55,13 @@ pub(super) fn advance(
             return DragStep::Blocked;
         }
     };
+    // Запаса нет ни в одну сторону: без объяснения инструмент казался бы сломанным.
+    if room.back == Time::ZERO && room.forward == Time::ZERO && done == Time::ZERO {
+        if let Some(drag) = state.timeline.drag_mut() {
+            drag.set_refusal(Some(ClipOpError::NoRoomToTrim));
+        }
+        return DragStep::Blocked;
+    }
     let snapped = modes
         .snapping
         .then(|| {

@@ -15,3 +15,9 @@
 - `ui/shortcuts.rs` is a keyboard-reference modal; top-bar action opens it. Context/menu controls retain their accessibility labels through the existing control layer.
 - App acceptance tests cover a Delete action vs keyboard equivalence, paste after its source deletion, text/modal shortcut isolation, and right-click selection of an unselected clip. Model tests cover fresh IDs/link remap and atomic paste on a locked destination.
 - Current verification: `cargo test --all-targets -q` = 552 passed; `cargo check --all-targets`, `cargo fmt --check`, and `git diff --check` clean.
+
+## Paste and duplicate (2026-12)
+
+- `Project::paste_clip_fragment` takes `LinkPolicy`: an occupied spot on the main track is opened with `open_space` (same as Insert), clips of other tracks go to `Project::free_place` when their track is gone or busy. Only a locked home track refuses.
+- `EditorApp::paste_fragment` is the single entry for Paste and Duplicate; Paste moves the playhead to the end, Duplicate leaves the clipboard untouched.
+- `ui::preview::transport_fit` decides which transport buttons stay in a narrow player.

@@ -29,6 +29,11 @@ pub(super) struct Window {
 impl Window {
     /// Видео со звуком от нуля до восьмой секунды.
     pub(super) fn new() -> Self {
+        Self::with_first_seconds(8.0)
+    }
+
+    /// Начало двадцатисекундного файла заданной длины.
+    fn with_first_seconds(length: f64) -> Self {
         let mut app = EditorApp::for_tests(AppConfig::default());
         let mut document = Project::new(Default::default());
         let streams = MediaStreams {
@@ -40,7 +45,7 @@ impl Window {
                 MediaSourceSpec::new("talk.mp4", streams, seconds(20.0)).with_path("/tmp/talk.mp4"),
             )
             .unwrap();
-        let range = TimeRange::new(Time::ZERO, seconds(8.0)).unwrap();
+        let range = TimeRange::new(Time::ZERO, seconds(length)).unwrap();
         let spec = ClipSpec::media("talk.mp4", media, range, Time::ZERO, Speed::NORMAL);
         document
             .insert_media(spec, MediaPlace::NewTrack(NewTrackPlace::Bottom))
@@ -643,4 +648,53 @@ fn the_last_clip_is_editable_at_the_very_end() {
     window.app().state.select_clip(last);
     window.press(Modifiers::SHIFT, Key::C);
     assert_eq!(window.app().state.canvas.mode(), CanvasMode::Crop);
+}
+
+/// Дубль встаёт в конец, а скопированное раньше остаётся в буфере.
+#[test]
+fn duplicate_leaves_the_clipboard_alone() {
+    let mut window = window_with_trim_tool();
+    let (short, long) = (window.video(0), window.video(1));
+    window.app().state.select_clip(short);
+    window.press(Modifiers::CTRL, Key::C);
+    window.app().state.select_clip(long);
+    window.press(Modifiers::CTRL, Key::D);
+    assert_eq!(
+        window.app().state.last_notice.as_deref(),
+        Some("Duplicated.")
+    );
+    let end = window.app().document().content_duration().as_secs_f64();
+    window.seek(end);
+    window.press(Modifiers::CTRL, Key::V);
+    let pasted = window.app().document().content_duration().as_secs_f64() - end;
+    assert!(
+        (pasted - 2.0).abs() < 0.1,
+        "вставился не тот клип: {pasted}"
+    );
+}
+
+/// Целый ролик двигать внутри клипа некуда: инструмент говорит об этом, а не молчит.
+#[test]
+fn trim_tool_explains_a_clip_without_spare_footage() {
+    let mut window = Window::with_first_seconds(20.0);
+    window.press(Modifiers::NONE, Key::T);
+    drag_between(&mut window, 8.0, 10.0, Modifiers::NONE);
+    let notice = window.app().state.last_notice.clone().unwrap_or_default();
+    assert!(notice.contains("no more footage"), "{notice}");
+}
+
+/// Копия в середине монтажа раздвигает его вместе со звуком, а не отказывается вставать.
+#[test]
+fn paste_in_the_middle_opens_space_and_moves_the_playhead() {
+    let mut window = window_with_trim_tool();
+    let pair = [TrackKind::Video, TrackKind::Audio].map(|kind| window.clips(kind)[0].id());
+    window.app().state.set_selection(&pair, false);
+    window.press(Modifiers::CTRL, Key::C);
+    window.seek(4.0);
+    window.press(Modifiers::CTRL, Key::V);
+    window.assert_pairs(&[(0.0, 2.0), (2.0, 4.0), (4.0, 6.0), (6.0, 8.0), (8.0, 10.0)]);
+    let playhead = window.app().state.player.playhead().as_secs_f64();
+    assert!((playhead - 6.0).abs() < 0.05, "{playhead}");
+    window.press(Modifiers::CTRL, Key::Z);
+    window.assert_pairs(&[(0.0, 2.0), (2.0, 6.0), (6.0, 8.0)]);
 }

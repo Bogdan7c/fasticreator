@@ -17,17 +17,17 @@
     },
     {
       "file": "demo-1200x640-100.png",
-      "sha256": "b6663cf7ad66b0b252e9d681c8fe0aea0b712f2084d6c16a9fa36f13e1245249",
+      "sha256": "ad85f8f3e576d6e1c63242ffa3c10c03009fa5664e8ca0ad27850155bfeb20e8",
       "pixels": "1200x640"
     },
     {
       "file": "demo-1200x640-125.png",
-      "sha256": "f780bf07b30c538f459d6e2bb4b536150566adb184ddc556401af4b0189d88be",
+      "sha256": "03d5abfcab6d7d3d0d007719afb0b46db9c50795ac71b6a81b913d622c36c931",
       "pixels": "1200x640"
     },
     {
       "file": "demo-1200x640-150.png",
-      "sha256": "9cc0e02c3d94fa326a08612cdc7e2e25852493029d377c4acab19ae046d1dc02",
+      "sha256": "81e4e9edc7a054af45beb56f6c672fcc3327c9b2d5a0d2b8c398ee44763064ef",
       "pixels": "1200x640"
     },
     {
@@ -37,12 +37,12 @@
     },
     {
       "file": "demo-1360x780-125.png",
-      "sha256": "3c5a9805dcb8db4f1549dfe37c7bef804bbedee724c3879087984166587d3277",
+      "sha256": "1a85fae9a3201a18d6a3064bbb9f09b838d3999a72845f0a4519355258012631",
       "pixels": "1360x780"
     },
     {
       "file": "demo-1360x780-150.png",
-      "sha256": "63bd1c5ea88c1670cfdf6185025f1f223d8ea635ae66a048605d72dc125a55e9",
+      "sha256": "9193589ca1ba9a722c6a3aadbb7c96fcb171c8634c57afe9c05dafd39bb41568",
       "pixels": "1360x780"
     },
     {
@@ -52,12 +52,12 @@
     },
     {
       "file": "demo-1366x768-125.png",
-      "sha256": "b4bafd7eae6c6df9859eebabd8c95ea57abdfb2223e96ac55c744637eb480501",
+      "sha256": "9f13907755bcceb48425753dae54223f22cdf579a5a9488e72ded8df29a4250c",
       "pixels": "1366x768"
     },
     {
       "file": "demo-1366x768-150.png",
-      "sha256": "2a312e24b32d27052762b10211e13fe403d3d973983c0497381bbdb140f5caef",
+      "sha256": "682dcbe49b8145765b9976671cbf212e2bf146bd81286aefac17f1d5db905939",
       "pixels": "1366x768"
     },
     {
@@ -72,7 +72,7 @@
     },
     {
       "file": "demo-1920x1080-150.png",
-      "sha256": "72455d184028bebf6b81f95f3e72da888582d8ebbb2536b9e01c77d82dadc3dc",
+      "sha256": "91a8952554f29e26f8d5f45c8f7c342ff3190ab371264fe2118707fa0ef2fb8f",
       "pixels": "1920x1080"
     },
     {
@@ -82,17 +82,17 @@
     },
     {
       "file": "empty-1200x640-100.png",
-      "sha256": "7a9c70972fcbede3903fc91e804fc3dff423b763e5ecf8f556ab80eaa3e4767a",
+      "sha256": "962f335dbba9db40e7a005849f200ead9f23e7739079a2916c7a4224b9cf8b32",
       "pixels": "1200x640"
     },
     {
       "file": "empty-1200x640-125.png",
-      "sha256": "8bba8a8b6899faddf15d701fdb72278b6908ee423d83254217507eff2620d008",
+      "sha256": "216a051d321fea5f69348f9a10ac966b18a3172770a4975846a8b049f8a32a31",
       "pixels": "1200x640"
     },
     {
       "file": "empty-1200x640-150.png",
-      "sha256": "96df0dfdb512a2bef57a77cfb5e53dd179d394f10175468936c49dafd52db04a",
+      "sha256": "2a69c7cebb3419912371bf1c2697f5b838c05b1254e83b0002e9447744f8b36f",
       "pixels": "1200x640"
     },
     {
@@ -102,12 +102,12 @@
     },
     {
       "file": "empty-1360x780-125.png",
-      "sha256": "f92624ece1e1745eb70637624500390387ecf6f5275effebe326731e7fdc0364",
+      "sha256": "829dd883477863ada287d8dde13b8b0ec1a254ae7bd8bdbe20529fc6c21ce14c",
       "pixels": "1360x780"
     },
     {
       "file": "empty-1360x780-150.png",
-      "sha256": "2d09854202a7ec64e513bdfddbe6f933f89cdaa8af9016c86dff1d22dc72d3a0",
+      "sha256": "5434b9dc475e8b4a156bcf1e7c7c1f7df340d2fe33513bbd42947c13a5e38529",
       "pixels": "1360x780"
     },
     {
@@ -117,12 +117,12 @@
     },
     {
       "file": "empty-1366x768-125.png",
-      "sha256": "f5dd407ece34bfd54a830eb7ce61cd44d2748f1c9028187a7b48370978bb09db",
+      "sha256": "46f1f5f7bd8154aec6365708f318f6c19681ef283005a55846db667c06a51979",
       "pixels": "1366x768"
     },
     {
       "file": "empty-1366x768-150.png",
-      "sha256": "8e7e6b95aae8ac7d96a25b5e77f57b13159417a3531dda72bf402c4c5585674d",
+      "sha256": "da649e2776dd7712c59f8287ec34d642a14215d6b6ea0f049b369938c66423d7",
       "pixels": "1366x768"
     },
     {
@@ -137,7 +137,7 @@
     },
     {
       "file": "empty-1920x1080-150.png",
-      "sha256": "28f16da26181377aaef30b15e3aa260d81bf147d4d0ef81af78dc360da51647c",
+      "sha256": "8366820bf7305e97a520b231dfb37534c0fe427a31ef2049b664a147279d3d4a",
       "pixels": "1920x1080"
     },
     {

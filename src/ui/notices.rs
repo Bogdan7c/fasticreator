@@ -505,7 +505,7 @@ pub fn save_event_text(
         SaveEvent::SaveUnavailable => {
             Some("The project file cannot be written right now.".to_string())
         }
-        // Открытый файл называет путь и, если нужно, число недоступных источников.
+        // Открытый проект называет файл и, если нужно, число недоступных источников.
         SaveEvent::ProjectOpened {
             path, unresolved, ..
         } => Some(open_notice(path, unresolved.len())),
@@ -529,6 +529,8 @@ fn open_notice(
     // Сколько источников осталось без доступного файла.
     unresolved: usize,
 ) -> String {
+    // Полный путь не влезал бы в строку и прятал число потерянных файлов.
+    let name = path.file_name().unwrap_or(path.as_os_str()).display();
     // Источники недоступны: говорим об этом сразу, а не молчим.
     if unresolved > 0 {
         // Число файлов читается словами: «1 source file is…», «3 source files are…».
@@ -537,15 +539,11 @@ fn open_notice(
         } else {
             "source files are"
         };
-        // Подпись называет путь и число недоступных файлов.
-        return format!(
-            "Project opened: {path} — {unresolved} {noun} unavailable.",
-            // Путь файла проекта.
-            path = path.display()
-        );
+        // Подпись называет файл и число недоступных файлов.
+        return format!("Project opened: {name} — {unresolved} {noun} unavailable.");
     }
     // Все источники на месте.
-    format!("Project opened: {}", path.display())
+    format!("Project opened: {name}")
 }
 
 // Переводим причину отказа чтения файла в короткий текст.

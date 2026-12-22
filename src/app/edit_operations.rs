@@ -10,7 +10,8 @@ use crate::model::creative::EffectKind;
 use crate::model::effects::{BuiltInEffect, EffectSettings, EffectTarget};
 use crate::model::ids::{ClipId, MediaId};
 use crate::model::project::{
-    Clip, ClipEdge, ClipMotion, ClipOpError, FineTrimKind, GapPolicy, LinkPolicy, SourceEdit,
+    Clip, ClipClipboard, ClipEdge, ClipMotion, ClipOpError, FineTrimKind, GapPolicy, LinkPolicy,
+    SourceEdit,
 };
 use crate::model::time::Time;
 use crate::state::player::TransportAction;
@@ -95,6 +96,24 @@ impl EditorApp {
             Some(media) => self.place_source(media, edit),
             None => self.state.notify("Select a clip in the library first."),
         }
+    }
+
+    /// Ставит копии и отдаёт конец последней; `None` — вставка отклонена, причина уже показана.
+    pub(super) fn paste_fragment(&mut self, fragment: ClipClipboard, at: Time) -> Option<Time> {
+        let before = self.controller.revision();
+        self.apply_command(EditorCommand::PasteClipFragment {
+            fragment,
+            at,
+            links: self.link_policy(),
+        });
+        if self.controller.revision() == before {
+            return None;
+        }
+        let pasted = self.state.selection().clips();
+        let ends = pasted
+            .iter()
+            .filter_map(|clip| self.controller.document().clip(*clip));
+        ends.map(Clip::end).max()
     }
 
     /// После вставки курсор встаёт в её конец: следующий материал ляжет встык.

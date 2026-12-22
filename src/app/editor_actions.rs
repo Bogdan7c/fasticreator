@@ -152,12 +152,11 @@ impl EditorApp {
             }
             EditorActionRequest::PasteAtPlayhead => {
                 if let Some(fragment) = self.clipboard.clone() {
-                    self.apply_actions(vec![EditorAction::Command(
-                        EditorCommand::PasteClipFragment {
-                            fragment,
-                            at: self.state.player.playhead(),
-                        },
-                    )]);
+                    let at = self.state.player.playhead();
+                    // Курсор встаёт в конец копии: следующая вставка ляжет встык.
+                    if let Some(end) = self.paste_fragment(fragment, at) {
+                        self.apply_transport_action(TransportAction::Seek(end));
+                    }
                 }
             }
             EditorActionRequest::DuplicateSelection => {
@@ -181,10 +180,10 @@ impl EditorApp {
                             ));
                             return;
                         };
-                        self.clipboard = Some(fragment.clone());
-                        self.apply_actions(vec![EditorAction::Command(
-                            EditorCommand::PasteClipFragment { fragment, at },
-                        )]);
+                        // Буфер обмена не трогаем: там может лежать другой клип.
+                        if self.paste_fragment(fragment, at).is_some() {
+                            self.state.notify("Duplicated.");
+                        }
                     }
                     Err(error) => self.state.notify(notices::clip_error_text(error)),
                 }

@@ -174,14 +174,7 @@ impl Project {
     ) -> Result<(TrackId, ClipId), ClipOpError> {
         // Вид материала задаёт вид дорожки: видео, звук и текст живут на разных дорожках.
         let kind = self.track_kind_for_spec(&spec)?;
-        // Имя новой дорожки придумывает модель: это содержимое документа.
-        let name = self.next_track_name(kind);
-        // Выдаём идентификатор новой дорожке.
-        let track_id = self.ids.track();
-        let position = self.new_track_index(place)?;
-        // Собираем дорожку и вставляем её в список отображения.
-        self.tracks
-            .insert(position, Track::new(track_id, kind, &name));
+        let track_id = self.add_track_at(kind, place)?;
         // Ставим клип на новую дорожку теми же проверками, что и любая вставка.
         match self.add_clip(track_id, spec) {
             // Клип встал: дорожка и клип описаны вместе.
@@ -194,6 +187,19 @@ impl Project {
                 Err(error)
             }
         }
+    }
+
+    /// Заводит пустую дорожку на указанном месте; имя придумывает модель.
+    pub(super) fn add_track_at(
+        &mut self,
+        kind: TrackKind,
+        place: NewTrackPlace,
+    ) -> Result<TrackId, ClipOpError> {
+        let name = self.next_track_name(kind);
+        let position = self.new_track_index(place)?;
+        let track = self.ids.track();
+        self.tracks.insert(position, Track::new(track, kind, &name));
+        Ok(track)
     }
 
     // Узнаём вид дорожки, которая примет клип по описанию.

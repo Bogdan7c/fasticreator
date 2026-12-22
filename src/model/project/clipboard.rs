@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use crate::model::ids::{ClipId, LinkGroupId, TrackId};
 use crate::model::time::{Time, TimeRange};
 
-use super::{Clip, ClipOpError, EditOutcome, Project};
+use super::{Clip, ClipOpError, EditOutcome, LinkPolicy, MediaPlace, Project, TrackKind};
 use crate::model::effects::EffectTarget;
 
 /// Независимый фрагмент таймлайна, доступный только через API `Project`.
@@ -63,6 +63,9 @@ impl Project {
 
     /// Вставляет фрагмент атомарно и возвращает только что выданные ID клипов.
     ///
+    /// Занятое место главной дорожки раздвигается, как при вставке из библиотеки. Клипы других
+    /// дорожек, которым места не нашлось, встают на свободную: копия не прячет чужой клип.
+    ///
     /// Каждая копия получает новый ID, effect instances получают новые локальные IDs, а старая
     /// link-группа становится новой только если в clipboard есть минимум два её участника.
     /// Так вставленный фрагмент сохраняет внутреннюю связь, но не связывается со своим источником.
@@ -70,6 +73,7 @@ impl Project {
         &mut self,
         fragment: &ClipClipboard,
         at: Time,
+        links: LinkPolicy,
     ) -> Result<Vec<ClipId>, ClipOpError> {
         if fragment.clips.is_empty() {
             return Err(ClipOpError::ClipboardEmpty);
@@ -80,7 +84,7 @@ impl Project {
 
         // Стадия защищает документ от частичной вставки, если одна дорожка заперта или занята.
         let mut staged = self.clone();
-        let pasted = staged.paste_fragment_staged(fragment, at)?;
+        let pasted = staged.paste_fragment_staged(fragment, at, links)?;
         *self = staged;
         Ok(pasted)
     }
@@ -145,6 +149,7 @@ impl Project {
         &mut self,
         fragment: &ClipClipboard,
         at: Time,
+        links: LinkPolicy,
     ) -> Result<Vec<ClipId>, ClipOpError> {
         let mut group_members = BTreeMap::<LinkGroupId, usize>::new();
         for copied in &fragment.clips {
@@ -152,6 +157,9 @@ impl Project {
                 *group_members.entry(group).or_default() += 1;
             }
         }
+
+        let transitions = self.transitions.clone();
+        self.open_main_track_for(fragment, at, links)?;
 
         let mut group_remap = BTreeMap::<LinkGroupId, LinkGroupId>::new();
         let mut pasted = Vec::with_capacity(fragment.clips.len());
@@ -182,23 +190,67 @@ impl Project {
                 Some(_) | None => None,
             };
 
-            // Проверка размещения идентична обычной интерактивной вставке на главную дорожку.
-            match self.plan_insert(
-                copied.track,
-                self.media_kind_of(&duplicated)?,
-                duplicated.start(),
-                duplicated.duration(),
-            ) {
-                super::placement::Placement::Free => {}
-                super::placement::Placement::Blocked { by } => {
-                    return Err(ClipOpError::SpotTaken { by });
-                }
-                super::placement::Placement::Refused(error) => return Err(error),
-            }
-            let pasted_id = self.insert_prepared_clip(copied.track, duplicated)?;
+            let track = self.track_for_paste(copied.track, &duplicated)?;
+            let pasted_id = self.insert_prepared_clip(track, duplicated)?;
             pasted.push(pasted_id);
         }
+        self.revive_transitions(transitions);
         Ok(pasted)
+    }
+
+    /// Раздвигает главную дорожку под её часть фрагмента, если свободного места не хватает.
+    fn open_main_track_for(
+        &mut self,
+        fragment: &ClipClipboard,
+        at: Time,
+        links: LinkPolicy,
+    ) -> Result<(), ClipOpError> {
+        let Some(main) = self.main_track() else {
+            return Ok(());
+        };
+        let spans = fragment
+            .clips
+            .iter()
+            .filter(|copied| copied.track == main)
+            .map(|copied| (copied.clip.start(), copied.clip.end()));
+        let Some((start, end)) = spans.reduce(|all, next| (all.0.min(next.0), all.1.max(next.1)))
+        else {
+            return Ok(());
+        };
+        // Начало вставки: то же смещение от начала фрагмента, что и у оригинала.
+        let place = |time: Time| {
+            time.checked_sub(fragment.anchor)
+                .and_then(|offset| at.checked_add(offset))
+                .map_err(|_| ClipOpError::TimelineOutOfRange)
+        };
+        let range = TimeRange::new(place(start)?, place(end)?)
+            .map_err(|_| ClipOpError::TimelineOutOfRange)?;
+        let is_free = self
+            .track(main)
+            .is_some_and(|track| track.is_free_at(range));
+        if is_free {
+            return Ok(());
+        }
+        self.open_space(main, range.start(), range.duration(), links)
+    }
+
+    /// Дорожка для копии: прежняя, а если её удалили или место занято — свободная или новая.
+    fn track_for_paste(&mut self, home: TrackId, copy: &Clip) -> Result<TrackId, ClipOpError> {
+        let kind = self
+            .media_kind_of(copy)?
+            .map_or(TrackKind::Text, Self::track_kind_for_media);
+        if let Some(track) = self.track(home) {
+            if track.locked() {
+                return Err(ClipOpError::TrackLocked);
+            }
+            if track.is_free_at(copy.timeline) {
+                return Ok(home);
+            }
+        }
+        match self.free_place(kind, copy.timeline) {
+            MediaPlace::Track(track) => Ok(track),
+            MediaPlace::NewTrack(place) => self.add_track_at(kind, place),
+        }
     }
 }
 
@@ -206,7 +258,7 @@ impl Project {
 mod tests {
     use super::*;
     use crate::model::media::MediaKind;
-    use crate::model::project::{ClipSpec, Project, Speed, TrackKind};
+    use crate::model::project::{ClipSpec, Speed};
     use crate::model::settings::ProjectSettings;
 
     fn seconds(value: f64) -> Time {
@@ -263,7 +315,7 @@ mod tests {
             .copy_clip_fragment(&[video_clip, audio_clip])
             .expect("фрагмент копируется");
         let pasted = project
-            .paste_clip_fragment(&fragment, seconds(8.0))
+            .paste_clip_fragment(&fragment, seconds(8.0), LinkPolicy::PreserveLinks)
             .expect("фрагмент вставляется");
 
         assert_eq!(pasted.len(), 2);
@@ -276,6 +328,28 @@ mod tests {
         assert_ne!(copied_group, original_group);
         assert_eq!(video_copy.start(), seconds(8.0));
         assert_eq!(audio_copy.start(), seconds(8.0));
+    }
+
+    #[test]
+    fn copy_of_an_overlay_does_not_hide_the_original() {
+        let mut project = Project::new(ProjectSettings::default());
+        let titles = project.add_track(TrackKind::Text, "T1");
+        project.add_track(TrackKind::Video, "V1");
+        let title = ClipSpec::text("Title", "Hello", range(1.0, 3.0));
+        let original = project.add_clip(titles, title).unwrap();
+        let fragment = project.copy_clip_fragment(&[original]).unwrap();
+        let mut paste_at = |at| {
+            let pasted = project
+                .paste_clip_fragment(&fragment, seconds(at), LinkPolicy::PreserveLinks)
+                .unwrap();
+            project.track_of_clip(pasted[0]).unwrap().id()
+        };
+        // Свободное место рядом — та же дорожка, занятое — новая дорожка титров.
+        assert_eq!(paste_at(5.0), titles);
+        let above = paste_at(2.0);
+        assert_ne!(above, titles);
+        assert_eq!(project.track(above).unwrap().kind(), TrackKind::Text);
+        assert_eq!(project.tracks()[0].id(), above);
     }
 
     #[test]
@@ -304,7 +378,7 @@ mod tests {
         let before = project.clone();
 
         assert_eq!(
-            project.paste_clip_fragment(&fragment, seconds(8.0)),
+            project.paste_clip_fragment(&fragment, seconds(8.0), LinkPolicy::PreserveLinks),
             Err(ClipOpError::TrackLocked)
         );
         assert_eq!(project, before);
