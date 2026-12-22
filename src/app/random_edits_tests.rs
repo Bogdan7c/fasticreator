@@ -3,17 +3,24 @@
 //! Последовательность задаёт номер, поэтому найденная ошибка повторяется. Больше прогонов:
 //! `FASTICUT_RANDOM_EDITS=200 cargo test random_edits`.
 
-use super::editing_tests::Window;
+use super::editing_tests::{Window, seconds};
 use crate::editor::{EditorAction, EditorCommand};
+use crate::engine::build_timeline;
+use crate::engine::plan::PlaybackPlan;
 use crate::model::creative::TransitionKind;
 use crate::model::effects::BuiltInTransition;
-use crate::model::project::{ClipEdge, Project, SourceEdit, Speed, Track, TrackKind, TrackState};
+use crate::model::keyframe::KeyframeParameter;
+use crate::model::project::{
+    ClipEdge, ClipFades, Project, SourceEdit, Speed, Track, TrackKind, TrackState,
+};
+use crate::model::settings::FrameRate;
 use crate::project_file::{AtomicProjectWriter, load_document, save_document};
 use crate::state::timeline::TimelineTool;
 use crate::test_support::TempDir;
 use crate::ui::editor_request::{EditPoint, EditorActionRequest, RangeEdit};
 use egui::{Modifiers, PointerButton, Pos2, Rect};
 use egui_kittest::kittest::Queryable as _;
+use std::collections::HashSet;
 
 const DEFAULT_RUNS: u64 = 6;
 const STEPS: usize = 45;
@@ -73,6 +80,68 @@ fn drag(window: &mut Window, from: Pos2, to: Pos2, modifiers: Modifiers) {
         .harness
         .event(egui::Event::ModifiersChanged(Modifiers::NONE));
     window.settle();
+}
+
+/// Чего ждать от монтажа.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Montage {
+    /// Связь включена всегда: картинка и её звук стоят одинаково.
+    Paired,
+    /// Связь снимают и ставят, меняют частоту кадров, добавляют титры и ключевые кадры.
+    Free,
+}
+
+/// Правки, после которых пары и сетка кадров уже не обязаны сохраняться.
+fn free_step(window: &mut Window, dice: &mut Dice) -> String {
+    use EditorActionRequest as Action;
+    let chosen = window.app().state.selection().clips().first().copied();
+    let command = match (dice.roll(9), chosen) {
+        (0, _) => {
+            window.app().state.timeline.toggle_linked_tracks();
+            return "links".to_owned();
+        }
+        (1, _) => {
+            window.app().create_title();
+            window.settle();
+            return "title".to_owned();
+        }
+        (2, _) => {
+            let (frames, seconds) = dice.pick(&[(24_000, 1001), (25, 1), (30, 1), (60, 1)]);
+            let rate = FrameRate::new(frames, seconds).unwrap();
+            let settings = window.app().document().settings().with_frame_rate(rate);
+            EditorCommand::SetProjectSettings { settings }
+        }
+        (3 | 4, Some(clip)) => EditorCommand::SetClipKeyframe {
+            clip,
+            parameter: dice.pick(&[KeyframeParameter::Scale, KeyframeParameter::Opacity]),
+            at: seconds(f64::from(dice.between(0.0, 3.0))),
+            value: dice.between(10.0, 100.0),
+        },
+        (5, Some(clip)) => EditorCommand::SetClipFades {
+            clip,
+            fades: ClipFades::new(
+                seconds(f64::from(dice.between(0.0, 4.0))),
+                seconds(f64::from(dice.between(0.0, 4.0))),
+            ),
+        },
+        _ => {
+            let request = dice.pick(&[Action::DetachAudio, Action::LinkSelection]);
+            return invoke(window, request);
+        }
+    };
+    let told = format!("{command:?}");
+    window
+        .app()
+        .apply_actions(vec![EditorAction::Command(command)]);
+    window.settle();
+    told
+}
+
+fn invoke(window: &mut Window, request: EditorActionRequest) -> String {
+    let context = window.harness.ctx.clone();
+    window.app().invoke_editor_action(request, &context);
+    window.settle();
+    format!("{request:?}")
 }
 
 /// Делает один случайный шаг и называет его словами.
@@ -150,10 +219,7 @@ fn random_step(window: &mut Window, dice: &mut Dice) -> String {
                 Action::Undo,
                 Action::Redo,
             ]);
-            let context = window.harness.ctx.clone();
-            window.app().invoke_editor_action(request, &context);
-            window.settle();
-            format!("{request:?}")
+            invoke(window, request)
         }
     }
 }
@@ -221,7 +287,7 @@ fn random_mode(window: &mut Window, dice: &mut Dice) -> String {
 }
 
 /// Что не так с проектом, если что-то не так.
-fn damage(document: &Project) -> Option<String> {
+fn damage(document: &Project, montage: Montage) -> Option<String> {
     let main = document.main_track().and_then(|id| document.track(id));
     for pair in main.iter().flat_map(|track| track.clips().windows(2)) {
         if pair[0].end() > pair[1].start() {
@@ -236,6 +302,9 @@ fn damage(document: &Project) -> Option<String> {
         for clip in track.clips() {
             if clip.start().is_negative() || clip.duration().ticks() <= 0 {
                 return Some(format!("негодное место клипа: {:?}", clip.timeline()));
+            }
+            if montage == Montage::Free {
+                continue;
             }
             if clip.duration() < document.settings().frame_rate().frame_duration() {
                 return Some(format!("клип короче кадра: {:?}", clip.timeline()));
@@ -258,26 +327,31 @@ fn damage(document: &Project) -> Option<String> {
     None
 }
 
-fn play_run(seed: u64) {
+fn play_run(seed: u64, montage: Montage) {
     let mut window = Window::new();
     let original = window.app().document().clone();
     let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut story = Vec::new();
     for _ in 0..STEPS {
-        story.push(random_step(&mut window, &mut dice));
+        let free = montage == Montage::Free && dice.roll(4) == 0;
+        story.push(if free {
+            free_step(&mut window, &mut dice)
+        } else {
+            random_step(&mut window, &mut dice)
+        });
         let app = window.app();
         let chosen = app.state.selection().clips();
         let half = chosen.iter().find(|clip| {
             let partners = app.document().linked_partners(**clip);
             partners.iter().any(|partner| !chosen.contains(partner))
         });
-        if let Some(half) = half {
+        if let Some(half) = half.filter(|_| montage == Montage::Paired) {
             panic!(
                 "прогон {seed}: выделена половина пары {half:?}\n{}",
                 story.join("\n")
             );
         }
-        if let Some(problem) = damage(window.app().document()) {
+        if let Some(problem) = damage(window.app().document(), montage) {
             panic!("прогон {seed}: {problem}\n{}", story.join("\n"));
         }
     }
@@ -301,26 +375,52 @@ fn play_run(seed: u64) {
         "прогон {seed}: файл отличается от проекта\n{story}"
     );
 
+    // Проигрывателю и экспорту монтаж понятен.
+    let plan = PlaybackPlan::snapshot(&finished).unwrap();
+    build_timeline(&plan, &HashSet::new());
+
     // Отмена доводит до самого начала, повтор возвращает конец.
+    let mut undone = 0;
     while window.app().controller.can_undo() {
         window.app().controller.undo().unwrap();
+        undone += 1;
     }
     assert_eq!(
         window.app().document().tracks(),
         original.tracks(),
         "прогон {seed}: отмена\n{story}"
     );
+    for _ in 0..undone {
+        window.app().controller.redo().unwrap();
+    }
+    assert!(
+        *window.app().document() == finished,
+        "прогон {seed}: повтор\n{story}"
+    );
 }
 
-#[test]
-fn random_edits_keep_the_project_whole() {
+fn play_runs(montage: Montage) {
     let runs = std::env::var("FASTICUT_RANDOM_EDITS")
         .ok()
         .map_or(DEFAULT_RUNS, |runs| runs.parse().expect("число прогонов"));
     let workers = std::thread::available_parallelism().map_or(1, |count| count.get().min(6)) as u64;
     std::thread::scope(|scope| {
         for worker in 0..workers {
-            scope.spawn(move || (worker..runs).step_by(workers as usize).for_each(play_run));
+            scope.spawn(move || {
+                for seed in (worker..runs).step_by(workers as usize) {
+                    play_run(seed, montage);
+                }
+            });
         }
     });
+}
+
+#[test]
+fn random_edits_keep_the_project_whole() {
+    play_runs(Montage::Paired);
+}
+
+#[test]
+fn random_edits_without_links_keep_the_project_whole() {
+    play_runs(Montage::Free);
 }
