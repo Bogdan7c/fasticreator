@@ -14,7 +14,7 @@
 use std::collections::VecDeque;
 
 // Импортируем документ проекта: история хранит его снимки.
-use crate::model::project::Project;
+use crate::model::project::{Project, SequenceId};
 
 // Импортируем результат команды и описание изменения.
 use super::outcome::{CommandOutcome, DocumentChange};
@@ -42,6 +42,8 @@ pub(super) struct HistorySnapshot {
     pub(super) document: Project,
     // Изменение, которое отменено (или повторено): его читает интерфейс для подписи.
     pub(super) change: DocumentChange,
+    /// Монтаж, в котором сделана правка: туда шаг истории и приводит.
+    pub(super) place: SequenceId,
 }
 
 // История правок документа: записи от старой к новой и курсор текущего состояния.
@@ -135,9 +137,10 @@ impl History {
             return None;
         }
         // Шагаем на запись назад по истории.
+        let undone = self.current().open_sequence();
         self.cursor -= 1;
         // Возвращаем состояние, в которое вернётся документ.
-        Some(self.snapshot())
+        Some(self.snapshot(undone))
     }
 
     // Повторяем отменённое изменение: отдаём состояние следующей записи.
@@ -150,11 +153,11 @@ impl History {
         // Шагаем на запись вперёд по истории.
         self.cursor += 1;
         // Возвращаем состояние, в которое вернётся документ.
-        Some(self.snapshot())
+        Some(self.snapshot(self.current().open_sequence()))
     }
 
     // Отдаём копию состояния на курсоре: контроллер заменит ею живой документ.
-    fn snapshot(&self) -> HistorySnapshot {
+    fn snapshot(&self, place: SequenceId) -> HistorySnapshot {
         // Запись под курсором соответствует состоянию до (или после) отменяемого изменения.
         let entry = &self.entries[self.cursor];
         // Копия нужна потому, что история остаётся владельцем своих снимков.
@@ -163,6 +166,7 @@ impl History {
             document: entry.document.clone(),
             // Описание изменения копируется вместе с состоянием.
             change: entry.change.clone(),
+            place,
         }
     }
 

@@ -189,7 +189,7 @@ impl Project {
     }
 
     fn slip(&mut self, id: ClipId, by: Time) -> Result<(), ClipOpError> {
-        let length = self.source_length(self.clip(id).ok_or(ClipOpError::ClipNotFound)?);
+        let length = self.material_length(self.clip(id).ok_or(ClipOpError::ClipNotFound)?);
         let clip = self.editable_clip_mut(id)?;
         let shift = clip.consumed(by).ticks();
         let start = clip.source_start().ticks();
@@ -216,12 +216,7 @@ impl Project {
 
     fn has_moving_source(&self, clip: ClipId) -> bool {
         self.clip(clip)
-            .is_some_and(|clip| clip.media_source().is_some() && clip.motion() != ClipMotion::Hold)
-    }
-
-    fn source_length(&self, clip: &Clip) -> Option<Time> {
-        let source = self.media_source(clip.media_source()?)?;
-        Some(source.duration())
+            .is_some_and(|clip| clip.has_material() && clip.motion() != ClipMotion::Hold)
     }
 
     /// Ограничения самого клипа: материал, наименьшая длина, начало монтажа.
@@ -240,7 +235,7 @@ impl Project {
 
     /// Неиспользованный материал до и после клипа, во времени монтажа.
     fn spare_material(&self, clip: &Clip) -> (i64, i64) {
-        let length = match self.source_length(clip) {
+        let length = match self.material_length(clip) {
             Some(length) if clip.motion() != ClipMotion::Hold => length,
             _ => return (BOUNDLESS, BOUNDLESS),
         };

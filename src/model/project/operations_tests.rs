@@ -251,8 +251,8 @@ fn removed_range_moves_every_free_track_and_leaves_locked_ones() {
         let streams = MediaStreams::only(crate::model::media::MediaKind::Audio);
         let spec = MediaSourceSpec::new("song", streams, seconds(9.0));
         let media = montage.project.add_source(spec).unwrap();
-        let placed = montage.project.place_source(
-            media,
+        let placed = montage.project.place_material(
+            super::super::Material::Media(media),
             super::super::SourceEdit::Connect,
             Time::ZERO,
             PreserveLinks,

@@ -25,7 +25,9 @@ use crate::model::media::{MediaKind, MediaStreams};
 // Импортируем типы документа.
 use crate::model::project::{ClipContent, Project, Speed, TrackKind};
 // Импортируем сборку документа из описания.
-use crate::model::project::restore::{ClipRestore, ProjectRestore, SourceRestore, TrackRestore};
+use crate::model::project::restore::{
+    ClipRestore, MontageRestore, ProjectRestore, SourceRestore, TrackRestore,
+};
 // Импортируем настройки проекта.
 use crate::model::settings::ProjectSettings;
 // Импортируем точное время и полуоткрытые интервалы.
@@ -247,56 +249,59 @@ pub(crate) fn project_with_asset_path(
             asset_path: Some(asset_path.to_string()),
         }],
         // Одна видеодорожка с одним клипом.
-        tracks: vec![TrackRestore {
-            // Идентификатор дорожки.
-            id: TrackId::from_value(2),
-            // Видеодорожка принимает видеоматериал.
-            kind: TrackKind::Video,
-            // Подпись дорожки.
-            name: "V1".to_string(),
-            // Дорожка видима.
-            visible: true,
-            // Правки разрешены.
-            locked: false,
-            // Звук включён.
-            muted: false,
-            // Один клип на дорожке.
-            clips: vec![ClipRestore {
-                // Идентификатор клипа.
-                id: ClipId::from_value(3),
-                // Подпись клипа.
-                name: "clip".to_string(),
-                // Ссылка на источник материала.
-                content: ClipContent::Media(MediaId::from_value(1)),
-                // Медиаклип не имеет text presentation.
-                text_presentation: None,
-                // Клип берёт видеопоток источника.
-                stream: Some(MediaKind::Video),
-                // Диапазон на таймлайне.
-                timeline: TimeRange::new(Time::ZERO, Time::try_from_secs_f64(5.0).unwrap())
-                    .unwrap(),
-                // Материал начинается с начала источника.
-                source_start: Time::ZERO,
-                // Обычная скорость.
-                speed: Speed::NORMAL,
-                motion: Default::default(),
-                enabled: true,
-                fades: Default::default(),
-                // Свойства клипа по умолчанию.
-                style: Default::default(),
-                // Fixture начинается без keyframe-анимации.
-                keyframes: Default::default(),
-                // Fixture начинается без effects.
-                effects: Default::default(),
-                masks: crate::model::mask::MaskStack::default(),
-                // Клип ни с чем не связан.
-                link: None,
+        montage: MontageRestore {
+            tracks: vec![TrackRestore {
+                // Идентификатор дорожки.
+                id: TrackId::from_value(2),
+                // Видеодорожка принимает видеоматериал.
+                kind: TrackKind::Video,
+                // Подпись дорожки.
+                name: "V1".to_string(),
+                // Дорожка видима.
+                visible: true,
+                // Правки разрешены.
+                locked: false,
+                // Звук включён.
+                muted: false,
+                // Один клип на дорожке.
+                clips: vec![ClipRestore {
+                    // Идентификатор клипа.
+                    id: ClipId::from_value(3),
+                    // Подпись клипа.
+                    name: "clip".to_string(),
+                    // Ссылка на источник материала.
+                    content: ClipContent::Media(MediaId::from_value(1)),
+                    // Медиаклип не имеет text presentation.
+                    text_presentation: None,
+                    // Клип берёт видеопоток источника.
+                    stream: Some(MediaKind::Video),
+                    // Диапазон на таймлайне.
+                    timeline: TimeRange::new(Time::ZERO, Time::try_from_secs_f64(5.0).unwrap())
+                        .unwrap(),
+                    // Материал начинается с начала источника.
+                    source_start: Time::ZERO,
+                    // Обычная скорость.
+                    speed: Speed::NORMAL,
+                    motion: Default::default(),
+                    enabled: true,
+                    fades: Default::default(),
+                    // Свойства клипа по умолчанию.
+                    style: Default::default(),
+                    // Fixture начинается без keyframe-анимации.
+                    keyframes: Default::default(),
+                    // Fixture начинается без effects.
+                    effects: Default::default(),
+                    masks: crate::model::mask::MaskStack::default(),
+                    // Клип ни с чем не связан.
+                    link: None,
+                }],
             }],
-        }],
-        // Маркеров нет.
-        markers: Vec::new(),
-        // Переходов нет.
-        transitions: Vec::new(),
+            // Маркеров нет.
+            markers: Vec::new(),
+            // Переходов нет.
+            transitions: Vec::new(),
+        },
+        compounds: Vec::new(),
     };
     // Собираем документ: описание заведомо корректно.
     Project::restore(parts).expect("описание должно собраться")

@@ -18,6 +18,7 @@ use crate::model::settings::{FrameRate, FrameSize, ProjectSettings};
 use crate::model::time::{Time, TimeRange};
 
 // Подмодуль тестов истории правок и жестов: шаг 04.
+mod compounds;
 mod history;
 
 // Переводим секунды теста в точное время документа.

@@ -1,0 +1,59 @@
+//! Новые номера для копии монтажа: в документе ни один номер не встречается дважды.
+
+use super::Montage;
+use crate::model::creative::Transition;
+use crate::model::ids::{ClipId, IdAllocator, LinkGroupId};
+use crate::model::marker::Marker;
+use std::collections::HashMap;
+
+/// Какие связи клипов во что превратились. Картинку и звук одного составного клипа копируют
+/// по отдельности, а связь между ними должна остаться общей.
+#[derive(Debug, Default)]
+pub(super) struct CopiedLinks(HashMap<LinkGroupId, LinkGroupId>);
+
+impl CopiedLinks {
+    fn copy_of(&mut self, link: LinkGroupId, ids: &mut IdAllocator) -> LinkGroupId {
+        *self.0.entry(link).or_insert_with(|| ids.group())
+    }
+}
+
+impl Montage {
+    /// Выдаёт новые номера всему содержимому.
+    pub(super) fn renumber(&mut self, ids: &mut IdAllocator, links: &mut CopiedLinks) {
+        let mut clips: HashMap<ClipId, ClipId> = HashMap::new();
+        for track in &mut self.tracks {
+            track.id = ids.track();
+            for clip in &mut track.clips {
+                let copy = ids.clip();
+                clips.insert(clip.id, copy);
+                clip.id = copy;
+                clip.effects = clip.effects.with_fresh_ids(ids);
+                clip.masks = clip.masks.with_fresh_ids(ids);
+                clip.link = clip.link.map(|link| links.copy_of(link, ids));
+            }
+            track.invalidate_clip_intervals();
+        }
+        self.transitions = self
+            .transitions
+            .iter()
+            .filter_map(|transition| {
+                Some(Transition::new(
+                    ids.transition(),
+                    *clips.get(&transition.outgoing())?,
+                    *clips.get(&transition.incoming())?,
+                    transition.duration(),
+                    transition.kind().clone(),
+                ))
+            })
+            .collect();
+        self.markers = self
+            .markers
+            .iter()
+            .map(|marker| {
+                let mut copy = Marker::new(ids.marker(), marker.at());
+                copy.set_name(marker.name().map(str::to_owned));
+                copy
+            })
+            .collect();
+    }
+}

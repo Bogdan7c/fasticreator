@@ -2,20 +2,11 @@
 //! аппаратный декодер ей не нужен, поэтому проверки идут и на программном Vulkan.
 use super::*;
 use crate::{test_support::*, timeline::*};
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 const BLACK: [u8; 3] = [0, 0, 0];
 const RED: [u8; 3] = [255, 0, 0];
 const CYAN: [u8; 3] = [0, 255, 255];
-
-/// Одноцветная картинка размером с кадр теста.
-fn solid(color: &str) -> PathBuf {
-    let name = format!("solid-{color}.png");
-    media(
-        &name,
-        &format!("-f lavfi -i color=0x{color}:s=640x360,format=rgb24 -frames:v 1"),
-    )
-}
 
 fn still(id: u64, color: &str, style: VisualStyle) -> VisualClip {
     clip(id, VisualContent::Media(segment(solid(color), 0.0)), style)

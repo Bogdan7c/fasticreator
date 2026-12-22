@@ -5,6 +5,7 @@
 //! а документ приложения остаётся прежним: частично разобранный файл документом не становится.
 
 // Импортируем работу с файлами: чтение байтов и время последней записи.
+use super::compounds::compound_of;
 use super::masks::masks_of;
 use super::schema::ClipMotionFile;
 use crate::model::blend::BlendMode;
@@ -26,7 +27,9 @@ use crate::model::creative::{
 use crate::model::error::ModelError;
 // Импортируем виды идентификаторов: значение из файла заворачивается в тип вида.
 use crate::model::effects::{BuiltInEffect, BuiltInTransition, EffectSettings};
-use crate::model::ids::{ClipId, EffectId, LinkGroupId, MarkerId, MediaId, TrackId, TransitionId};
+use crate::model::ids::{
+    ClipId, CompoundId, EffectId, LinkGroupId, MarkerId, MediaId, TrackId, TransitionId,
+};
 // Импортируем маркер и его реестр в документе.
 use crate::model::media::MediaSource;
 // Импортируем вид содержимого источника.
@@ -36,7 +39,8 @@ use crate::model::media::MediaStreams;
 use crate::model::project::{ClipContent, Project, Speed, TrackKind};
 // Импортируем сборку документа из описания.
 use crate::model::project::restore::{
-    ClipRestore, MarkerRestore, ProjectRestore, SourceRestore, TrackRestore, TransitionRestore,
+    ClipRestore, MarkerRestore, MontageRestore, ProjectRestore, SourceRestore, TrackRestore,
+    TransitionRestore,
 };
 // Импортируем точную дробь: скорость и частота кадров читаются дробью.
 use crate::model::rational::Rational;
@@ -54,9 +58,9 @@ use super::keyframes::{effect_animation_of, legacy_animation_of, style_animation
 use super::schema::{
     AnimationFile, ClipContentFile, ClipFile, EffectFile, EffectKindFile, FORMAT_NAME,
     FORMAT_VERSION, FileEnvelope, FileHeader, FrameSizeFile, LEGACY_FORMAT_NAME, MarkerFile,
-    MediaKindFile, PreviewQualityFile, ProjectFile, RangeFile, RationalFile, SettingsFile,
-    SourceFile, StyleFile, TextAlignmentFile, TextKindFile, TextPresentationFile, TrackFile,
-    TrackKindFile, TransitionFile, TransitionKindFile,
+    MediaKindFile, MediaStreamsFile, PreviewQualityFile, ProjectFile, RangeFile, RationalFile,
+    SettingsFile, SourceFile, StyleFile, TextAlignmentFile, TextKindFile, TextPresentationFile,
+    TrackFile, TrackKindFile, TransitionFile, TransitionKindFile,
 };
 
 // Сколько знаков чужого имени формата попадает в сообщение об отказе.
@@ -168,13 +172,25 @@ fn restore_parts(file: ProjectFile) -> Result<ProjectRestore, LoadError> {
             .iter()
             .map(source_of)
             .collect::<Result<_, _>>()?,
-        // Дорожки документа.
-        tracks: file.tracks.iter().map(track_of).collect::<Result<_, _>>()?,
-        // Маркеры линейки.
-        markers: file.markers.iter().map(marker_of).collect(),
-        // Переходы проверяются в `Project::restore` после сборки всех клипов boundary.
-        transitions: file
-            .transitions
+        montage: montage_of(&file.tracks, &file.markers, &file.transitions)?,
+        compounds: file
+            .compounds
+            .iter()
+            .map(compound_of)
+            .collect::<Result<_, _>>()?,
+    })
+}
+
+/// Читает один монтаж. Связи между его объектами проверит `Project::restore`.
+pub(super) fn montage_of(
+    tracks: &[TrackFile],
+    markers: &[MarkerFile],
+    transitions: &[TransitionFile],
+) -> Result<MontageRestore, LoadError> {
+    Ok(MontageRestore {
+        tracks: tracks.iter().map(track_of).collect::<Result<_, _>>()?,
+        markers: markers.iter().map(marker_of).collect(),
+        transitions: transitions
             .iter()
             .map(transition_of)
             .collect::<Result<_, _>>()?,
@@ -256,12 +272,16 @@ fn streams_of(file: &SourceFile) -> MediaStreams {
     // Записанные потоки возвращаются как есть.
     match file.streams {
         // Файл нового вида описывает потоки явно.
-        Some(streams) => MediaStreams {
-            video: streams.video,
-            audio: streams.audio,
-        },
+        Some(streams) => streams_file_of(streams),
         // Файл прежнего вида описывает источник одним видом материала.
         None => MediaStreams::only(media_kind_of(file.kind)),
+    }
+}
+
+pub(super) const fn streams_file_of(streams: MediaStreamsFile) -> MediaStreams {
+    MediaStreams {
+        video: streams.video,
+        audio: streams.audio,
     }
 }
 
@@ -491,6 +511,9 @@ fn content_of(content: &ClipContentFile) -> ClipContent {
             text: text.clone(),
         },
         ClipContentFile::Adjustment => ClipContent::Adjustment,
+        ClipContentFile::Compound { compound } => {
+            ClipContent::Compound(CompoundId::from_value(*compound))
+        }
     }
 }
 

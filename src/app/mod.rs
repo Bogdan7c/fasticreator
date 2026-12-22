@@ -1192,7 +1192,9 @@ impl EditorApp {
                     self.resync_library_selection();
                 }
                 // Три текстовых provider entries создают разные document-owned виды текста.
-                LibraryAction::PlaceSource { media, edit } => self.place_source(media, edit),
+                LibraryAction::PlaceSource { material, edit } => {
+                    self.place_material(material, edit)
+                }
                 LibraryAction::CreateTitle => self.create_title(),
                 LibraryAction::CreateSubtitle => self.create_subtitle(),
                 LibraryAction::PickLutFile => self.add_lut_to_selection(),
@@ -1462,7 +1464,11 @@ impl EditorApp {
                 timeline::gesture::select_with_links(&mut self.state, document, *clip, linked);
             }
             // Paste возвращает весь набор новых IDs: выбор не остаётся на исходных клипах.
-            DocumentChange::ClipsPasted { clips } => self.state.set_selection(clips, false),
+            DocumentChange::ClipsPasted { clips }
+            | DocumentChange::CompoundFolded { clips }
+            | DocumentChange::CompoundBrokenApart { clips, .. } => {
+                self.state.set_selection(clips, false);
+            }
             // Новая маска сразу открыта: её ручки уже в просмотре.
             DocumentChange::MaskAdded { mask, .. } => self.state.mask_tool.edit(*mask),
             // Удалённый клип не должен остаться в выделении: снимаем его сразу.

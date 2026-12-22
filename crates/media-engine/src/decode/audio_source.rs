@@ -1,8 +1,9 @@
-//! Откуда цепочка обработки берёт звук: подряд из файла или задом наперёд.
+//! Откуда цепочка обработки берёт звук: подряд из файла, задом наперёд или из готового сведения.
 //!
 //! Обратный ход разворачивает звук до эффектов и скорости, поэтому они работают одинаково
 //! в обе стороны и не щёлкают на стыках кусков.
-use super::audio::{AudioReader, AudioShape, channel_layout};
+use super::audio::{AudioReader, AudioShape};
+use super::plain_sound::{FileSound, PlainSound, PlainStream, packed_frame};
 use crate::{
     error::{EngineError, Result, StreamKind},
     time::MediaTime,
@@ -20,6 +21,8 @@ const BACKWARD_CHUNK: MediaTime = MediaTime::from_ticks(crate::time::TICKS_PER_S
 pub(super) enum SoundSource {
     Forward(SoundStream),
     Backward(BackwardSound),
+    /// Готовый звук, который берётся не из файла.
+    Plain(PlainStream),
 }
 
 impl SoundSource {
@@ -31,6 +34,10 @@ impl SoundSource {
                 sound.start_at(at);
                 Ok(())
             }
+            Self::Plain(sound) => {
+                sound.start_at(at);
+                Ok(())
+            }
         }
     }
 
@@ -39,6 +46,7 @@ impl SoundSource {
         match self {
             Self::Forward(stream) => stream.next(),
             Self::Backward(sound) => sound.next(),
+            Self::Plain(sound) => sound.next(),
         }
     }
 }
@@ -152,31 +160,35 @@ impl SoundStream {
     }
 }
 
-/// Звук файла задом наперёд: куски читаются обычным образом и переворачиваются.
+/// Звук задом наперёд: куски читаются обычным образом и переворачиваются.
 pub(super) struct BackwardSound {
-    /// Тот же файл без эффектов и на обычной скорости.
-    plain: Box<AudioReader>,
+    /// Тот же звук без эффектов и на обычной скорости.
+    plain: Box<dyn PlainSound>,
     format: AudioFormat,
-    /// Отсчёт файла, перед которым заканчивается ещё не отданная часть.
+    /// Отсчёт, перед которым заканчивается ещё не отданная часть.
     left: i64,
     given: i64,
 }
 
 impl BackwardSound {
+    pub(super) const fn new(plain: Box<dyn PlainSound>, format: AudioFormat) -> Self {
+        Self {
+            plain,
+            format,
+            left: 0,
+            given: 0,
+        }
+    }
+
     pub(super) fn open(path: &Path, format: AudioFormat) -> Result<Self> {
-        let plain = AudioReader::open(
+        let reader = AudioReader::open(
             path,
             AudioShape {
                 format,
                 speed: PlaybackSpeed::NORMAL,
             },
         )?;
-        Ok(Self {
-            plain: Box::new(plain),
-            format,
-            left: 0,
-            given: 0,
-        })
+        Ok(Self::new(Box::new(FileSound::new(reader)), format))
     }
 
     fn start_at(&mut self, at: MediaTime) {
@@ -187,23 +199,15 @@ impl BackwardSound {
     fn next(&mut self) -> Result<Option<frame::Audio>> {
         let rate = self.format.sample_rate;
         let count = BACKWARD_CHUNK.to_samples(rate).min(self.left);
-        // Дошли до начала файла.
+        // Дошли до начала звука.
         let Some(length) = usize::try_from(count).ok().filter(|length| *length > 0) else {
             return Ok(None);
         };
         self.left -= count;
-        self.plain.seek(MediaTime::from_samples(self.left, rate))?;
-        let mut turned = frame::Audio::new(
-            format::Sample::F32(format::sample::Type::Packed),
-            length,
-            channel_layout(self.format.channels),
-        );
-        turned.set_rate(rate);
-        turned.set_pts(Some(self.given));
+        let mut turned = packed_frame(self.format, length, self.given);
         self.given += count;
         let samples: &mut [f32] = turned.plane_mut(0);
-        // За концом файла читатель сам отдаёт тишину.
-        self.plain.read(samples)?;
+        self.plain.read_at(self.left, samples)?;
         // Разворот всего куска меняет местами и каналы — возвращаем их порядок.
         samples.reverse();
         for moment in samples.chunks_exact_mut(usize::from(self.format.channels.max(1))) {

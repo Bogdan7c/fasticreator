@@ -17,7 +17,7 @@ use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec};
 // скорость, состояние дорожки.
 use crate::model::project::{
     ClipClipboard, ClipEdge, ClipFades, ClipSpec, FineTrim, GapPolicy, LinkPolicy, MaskEdit,
-    MediaPlace, SourceEdit, Speed, TrackState,
+    Material, MediaPlace, SourceEdit, Speed, TrackState,
 };
 // Импортируем настройки проекта: команда заменяет их целиком.
 use crate::model::settings::ProjectSettings;
@@ -32,9 +32,11 @@ pub enum EditorCommand {
     ConnectClip {
         spec: ClipSpec,
     },
+    /// Правка составного клипа.
+    Compound(super::CompoundEdit),
     /// Поставить материал библиотеки: вставить, перезаписать, добавить в конец, подсоединить.
     PlaceSource {
-        media: MediaId,
+        material: Material,
         edit: SourceEdit,
         at: Time,
         links: LinkPolicy,

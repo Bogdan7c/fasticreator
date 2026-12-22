@@ -24,6 +24,8 @@ use crate::model::media::MediaOpError;
 use crate::model::project::ClipOpError;
 // Импортируем причину отказа сборки документа из файла.
 use crate::model::project::restore::RestoreError;
+use crate::model::project::{CompoundOpError, LostOnUnfold};
+use std::borrow::Cow;
 // Импортируем события медиасервиса и причины его отказа.
 use crate::media::{CancelReason, MediaEvent, MediaFailure};
 // Импортируем причину отказа принять запрос и причины недоступности раздела.
@@ -43,6 +45,7 @@ pub fn command_error_text(error: &CommandError) -> String {
         // Команда маркеров отказала по доменной причине.
         CommandError::Marker(cause) => marker_error_text(*cause).to_string(),
         // Команда источника отказала по доменной причине.
+        CommandError::Compound(cause) => compound_error_text(*cause).to_string(),
         CommandError::Media(cause) => media_error_text(*cause).to_string(),
         // Значение документа собрать не удалось: причина приходит от модели.
         CommandError::Model(cause) => model_error_text(*cause).to_string(),
@@ -86,6 +89,12 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::SpotTaken { .. } => "Another clip already covers this spot on the main track.",
         // Граница обрезки стоит вне клипа.
         ClipOpError::TrimPointOutsideClip => "Trim inside the clip, not outside it.",
+        ClipOpError::CompoundNotFound => "This compound clip no longer exists.",
+        ClipOpError::CompoundIntoItself => "A compound clip cannot go inside itself.",
+        ClipOpError::CompoundExpected => "Select a compound clip first.",
+        ClipOpError::CompoundRetimed => {
+            "Set the compound clip to normal speed and direction before breaking it apart."
+        }
         ClipOpError::TooShortForSpeed => "The clip is too short to play that fast.",
         // Клип не может начинаться раньше нуля.
         ClipOpError::NegativeTimelineStart => "The clip cannot start before the beginning.",
@@ -162,39 +171,46 @@ fn marker_error_text(error: MarkerOpError) -> &'static str {
 
 // Готовим подтверждение для изменения, которое нужно объявить словами.
 // Правки свойств возвращают `None`: во время жеста подтверждать каждое значение — шум.
-pub fn change_notice(change: &DocumentChange) -> Option<&'static str> {
+pub fn change_notice(change: &DocumentChange) -> Option<Cow<'static, str>> {
     // Разбираем описание изменения: подтверждение есть только у заметных команд.
-    match change {
-        // Удаление клипа меняет состав таймлайна.
-        DocumentChange::ClipsDeleted { .. } => Some("Deleted."),
-        // Без своего сообщения внизу осталось бы «Copied».
-        DocumentChange::ClipsPasted { .. } => Some("Pasted."),
-        DocumentChange::ProjectMatchedToClip => {
-            Some("Project frame size and rate now match this clip.")
+    let text = match change {
+        DocumentChange::CompoundFolded { .. } => {
+            "Compound clip created. Double-click it to look inside."
         }
-        DocumentChange::TransitionAdded { .. } => Some("Transition added."),
-        DocumentChange::TransitionRemoved { .. } => Some("Transition removed."),
+        DocumentChange::CompoundBrokenApart { lost, .. } => {
+            return Some(broken_apart_notice(lost).into());
+        }
+        DocumentChange::CompoundDetached => "This copy now has its own content.",
+        DocumentChange::CompoundRemoved { .. } => "Compound clip deleted.",
+        // Удаление клипа меняет состав таймлайна.
+        DocumentChange::ClipsDeleted { .. } => "Deleted.",
+        // Без своего сообщения внизу осталось бы «Copied».
+        DocumentChange::ClipsPasted { .. } => "Pasted.",
+        DocumentChange::ProjectMatchedToClip => "Project frame size and rate now match this clip.",
+        DocumentChange::TransitionAdded { .. } => "Transition added.",
+        DocumentChange::TransitionRemoved { .. } => "Transition removed.",
         // Разрез создаёт новый клип и выделяет его.
-        DocumentChange::ClipsSplit { .. } => Some("Clip split."),
+        DocumentChange::ClipsSplit { .. } => "Clip split.",
         // Состояние дорожки видно в заголовке, но подтверждение полезно.
-        DocumentChange::TrackStateChanged { .. } => Some("Track setting updated."),
+        DocumentChange::TrackStateChanged { .. } => "Track setting updated.",
         // Маркеры линейки объявляем словами: они маленькие на экране.
-        DocumentChange::MarkerAdded { .. } => Some("Marker added."),
+        DocumentChange::MarkerAdded { .. } => "Marker added.",
         // Сдвиг маркера.
-        DocumentChange::MarkerMoved { .. } => Some("Marker moved."),
+        DocumentChange::MarkerMoved { .. } => "Marker moved.",
         // Снятие маркера с линейки.
-        DocumentChange::MarkerDeleted { .. } => Some("Marker removed."),
+        DocumentChange::MarkerDeleted { .. } => "Marker removed.",
         // Подпись маркера видна только в подсказке, поэтому её изменение объявляем словами.
-        DocumentChange::MarkerRenamed { .. } => Some("Marker renamed."),
+        DocumentChange::MarkerRenamed { .. } => "Marker renamed.",
         // Связь клипов видна по подсветке: объявляем словами, чтобы пара не осталась незамеченной.
-        DocumentChange::ClipsLinked { .. } => Some("Clips linked."),
+        DocumentChange::ClipsLinked { .. } => "Clips linked.",
         // Снятие связи.
-        DocumentChange::ClipsUnlinked { .. } => Some("Clips unlinked."),
+        DocumentChange::ClipsUnlinked { .. } => "Clips unlinked.",
         // Новый путь source важен: offline card станет доступной без пересоздания клипов.
-        DocumentChange::MediaSourceRelinked { .. } => Some("Media relinked."),
+        DocumentChange::MediaSourceRelinked { .. } => "Media relinked.",
         // Правки свойств, скорости, переезд и обрезка видны на экране без подписи.
-        _ => None,
-    }
+        _ => return None,
+    };
+    Some(text.into())
 }
 
 // Кнопка очистки строки поиска.
@@ -203,6 +219,36 @@ pub const CLEAR_SEARCH_LABEL: &str = "Clear search";
 pub const LIBRARY_IMPORT_LABEL: &str = "Import";
 // Подпись кнопки вида списка: она же доступное имя.
 pub const LIBRARY_VIEW_LABEL: &str = "Grid or list";
+
+pub const fn compound_error_text(error: CompoundOpError) -> &'static str {
+    match error {
+        CompoundOpError::NotFound => "This compound clip no longer exists.",
+        CompoundOpError::InUse => "Remove this compound clip from the timelines first.",
+        CompoundOpError::IsOpen => "Leave this compound clip before deleting it.",
+        CompoundOpError::EmptyName => "A compound clip needs a name.",
+    }
+}
+
+/// Что пропало вместе с разобранным составным клипом.
+fn broken_apart_notice(lost: &[LostOnUnfold]) -> String {
+    if lost.is_empty() {
+        return "Broken apart.".to_owned();
+    }
+    let names: Vec<&str> = lost
+        .iter()
+        .map(|lost| match lost {
+            LostOnUnfold::Effects => "effects",
+            LostOnUnfold::Masks => "masks",
+            LostOnUnfold::Look => "look and volume",
+            LostOnUnfold::Animation => "animation",
+            LostOnUnfold::Fades => "fades",
+        })
+        .collect();
+    format!(
+        "Broken apart. The compound clip's own {} are gone; undo to bring them back.",
+        names.join(", ")
+    )
+}
 
 // Пустая библиотека: в проект ещё ничего не ввезли.
 pub const LIBRARY_EMPTY: &str = "No media in this project yet. Use Import to add files.";
@@ -610,6 +656,7 @@ fn restore_error_text(
         // Нулевой номер не выдаётся документом.
         RestoreError::ZeroId { .. } => "the file uses a zero identifier".to_string(),
         // Источник не прошёл проверки модели.
+        RestoreError::EmptyCompound => "a compound clip has no length".to_string(),
         RestoreError::SourceRejected(error) => model_value_text(*error).to_string(),
         // Клип ссылается на отсутствующий источник или нарушает диапазон.
         RestoreError::ClipRejected(error) => clip_error_text(*error).to_string(),

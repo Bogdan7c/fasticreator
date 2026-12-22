@@ -239,6 +239,19 @@ pub(super) fn text_raster(
     (size, ratio)
 }
 
+/// Размер холста вложенного монтажа. Без увеличения он равен холсту снаружи: составной клип
+/// выглядит в точности как его содержимое. Шаг — четверть масштаба, чтобы при плавном
+/// увеличении холст не менялся каждый кадр.
+pub(super) fn montage_raster(style: &VisualStyle, output: PixelSize) -> PixelSize {
+    let (width, height) = (f64::from(output.width), f64::from(output.height));
+    let stepped = (style.scale_x.max(style.scale_y) * 4.0).ceil() / 4.0;
+    let ratio = stepped.clamp(0.25, (MAX_SIDE / 2.0 / width.max(height)).max(1.0));
+    PixelSize {
+        width: (width * ratio).round().max(1.0) as u32,
+        height: (height * ratio).round().max(1.0) as u32,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -9,10 +9,10 @@ use crate::editor::transition_edit::remove_transition;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::creative::EffectKind;
 use crate::model::effects::{BuiltInEffect, EffectSettings, EffectTarget};
-use crate::model::ids::{ClipId, MediaId};
+use crate::model::ids::ClipId;
 use crate::model::project::{
     Clip, ClipClipboard, ClipEdge, ClipMotion, ClipOpError, FineTrimKind, GapPolicy, LinkPolicy,
-    SourceEdit,
+    Material, SourceEdit,
 };
 use crate::model::time::Time;
 use crate::state::player::TransportAction;
@@ -126,7 +126,7 @@ impl EditorApp {
 
     pub(super) fn place_selected_source(&mut self, edit: SourceEdit) {
         match self.state.library.selected_source() {
-            Some(media) => self.place_source(media, edit),
+            Some(media) => self.place_material(Material::Media(media), edit),
             None => self.state.notify("Select a clip in the library first."),
         }
     }
@@ -150,10 +150,10 @@ impl EditorApp {
     }
 
     /// После вставки курсор встаёт в её конец: следующий материал ляжет встык.
-    pub(super) fn place_source(&mut self, media: MediaId, edit: SourceEdit) {
+    pub(super) fn place_material(&mut self, material: Material, edit: SourceEdit) {
         let before = self.controller.revision();
         self.apply_command(EditorCommand::PlaceSource {
-            media,
+            material,
             edit,
             at: self.edit_point(),
             links: self.link_policy(),

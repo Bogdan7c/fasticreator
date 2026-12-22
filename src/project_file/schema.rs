@@ -14,8 +14,10 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 // Прежняя подпись принимается только при чтении: переименование не теряет проекты владельца.
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Самая новая версия, которую понимает редактор. Растёт, когда прежний редактор не смог бы
-/// прочитать файл, а не когда добавляется поле. Версия 3 знает ключи с плавностью.
-pub const FORMAT_VERSION: u32 = 4;
+/// прочитать файл, а не когда добавляется поле.
+pub const FORMAT_VERSION: u32 = 5;
+/// Версия файла с масками и режимами наложения, но без составных клипов.
+pub const FORMAT_VERSION_WITHOUT_COMPOUNDS: u32 = 4;
 /// Без масок и режимов наложения файл понимают и прежние сборки.
 pub const FORMAT_VERSION_WITHOUT_MASKS: u32 = 3;
 /// Версия файла со слоями эффектов, но без анимации.
@@ -255,6 +257,8 @@ pub enum ClipContentFile {
     },
     /// Слой эффектов; что он меняет, говорит поле `stream` клипа.
     Adjustment,
+    /// Составной клип: номер одной из записей `compounds` проекта.
+    Compound { compound: u64 },
 }
 
 /// Текстовая presentation часть клипа. Она отделена от geometry и transform `StyleFile`.
@@ -474,6 +478,23 @@ pub struct ProjectFile {
     // Переходы появились после базового формата: отсутствие ключа означает пустой список.
     #[serde(default)]
     pub transitions: Vec<TransitionFile>,
+    /// Составные клипы; у проекта без них записи нет.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub compounds: Vec<CompoundFile>,
+}
+
+/// Составной клип: имя, длина и собственный монтаж.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompoundFile {
+    pub id: u64,
+    pub name: String,
+    pub length_ticks: i64,
+    pub streams: MediaStreamsFile,
+    pub tracks: Vec<TrackFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub markers: Vec<MarkerFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transitions: Vec<TransitionFile>,
 }
 
 // Тесты схемы: имена полей и версия формата — это контракт файла.
@@ -525,6 +546,7 @@ mod tests {
                 markers: Vec::new(),
                 // Переходов в пустом документе нет.
                 transitions: Vec::new(),
+                compounds: Vec::new(),
             },
         };
         // Печатаем конверт в текст файла.

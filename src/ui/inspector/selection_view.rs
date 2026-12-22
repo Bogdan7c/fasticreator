@@ -276,7 +276,9 @@ impl<'project> InspectorSelection<'project> {
                 .iter()
                 .filter_map(|item| match item.clip.content() {
                     ClipContent::Text { text } => Some(text.clone()),
-                    ClipContent::Media(_) | ClipContent::Adjustment => None,
+                    ClipContent::Media(_) | ClipContent::Adjustment | ClipContent::Compound(_) => {
+                        None
+                    }
                 }),
         )
     }

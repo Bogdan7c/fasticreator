@@ -1,0 +1,97 @@
+//! Команды составных клипов: свернуть, развернуть, отделить копию, назвать, убрать.
+
+use super::{CommandError, DocumentChange, DocumentRevision, EditorController};
+use crate::model::ids::{ClipId, CompoundId};
+use crate::model::project::{CompoundOpError, EditOutcome, LinkPolicy, Project, SequenceId};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CompoundEdit {
+    /// Собрать клипы в новый составной клип на их месте.
+    Fold {
+        clips: Vec<ClipId>,
+        links: LinkPolicy,
+    },
+    /// Вернуть содержимое на дорожки вместо самих составных клипов.
+    BreakApart {
+        clips: Vec<ClipId>,
+        links: LinkPolicy,
+    },
+    /// Дать клипу собственную копию содержимого.
+    MakeIndependent {
+        clip: ClipId,
+    },
+    Rename {
+        compound: CompoundId,
+        name: String,
+    },
+    /// Убрать из проекта составной клип, который нигде не стоит.
+    Remove {
+        compound: CompoundId,
+    },
+}
+
+pub(super) fn run(
+    document: &mut Project,
+    edit: CompoundEdit,
+) -> Result<DocumentChange, CommandError> {
+    // Все правки многошаговые: отказ на полпути не должен оставить следа.
+    let mut attempt = document.clone();
+    let change = run_steps(&mut attempt, edit)?;
+    *document = attempt;
+    Ok(change)
+}
+
+fn run_steps(document: &mut Project, edit: CompoundEdit) -> Result<DocumentChange, CommandError> {
+    let or_unchanged = |outcome, change| match outcome {
+        EditOutcome::Changed => change,
+        EditOutcome::Unchanged => DocumentChange::Unchanged,
+    };
+    match edit {
+        CompoundEdit::Fold { clips, links } => document
+            .fold_into_compound(&clips, links)
+            .map(|folded| DocumentChange::CompoundFolded {
+                clips: folded.clips,
+            })
+            .map_err(CommandError::Clip),
+        CompoundEdit::BreakApart { clips, links } => document
+            .unfold_compounds(&clips, links)
+            .map(|unfolded| DocumentChange::CompoundBrokenApart {
+                clips: unfolded.clips,
+                lost: unfolded.lost,
+            })
+            .map_err(CommandError::Clip),
+        CompoundEdit::MakeIndependent { clip } => document
+            .make_compound_independent(clip)
+            .map(|outcome| or_unchanged(outcome, DocumentChange::CompoundDetached))
+            .map_err(CommandError::Clip),
+        CompoundEdit::Rename { compound, name } => document
+            .rename_compound(compound, &name)
+            .map(|outcome| or_unchanged(outcome, DocumentChange::CompoundRenamed))
+            .map_err(CommandError::Compound),
+        CompoundEdit::Remove { compound } => document
+            .remove_compound(compound)
+            .map(|()| DocumentChange::CompoundRemoved { compound })
+            .map_err(CommandError::Compound),
+    }
+}
+
+/// Почему монтаж не открылся.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnterError {
+    /// Сначала надо закончить перетаскивание: его основа относится к открытому монтажу.
+    GestureOpen,
+    Compound(CompoundOpError),
+}
+
+impl EditorController {
+    /// Открывает другой монтаж проекта. Это не правка: в историю она не попадает и файл
+    /// изменённым не делает, но показ обязан обновиться, поэтому ревизия растёт.
+    pub fn enter_sequence(&mut self, sequence: SequenceId) -> Result<DocumentRevision, EnterError> {
+        if self.gesture_active() {
+            return Err(EnterError::GestureOpen);
+        }
+        self.finish_typing();
+        self.show_sequence(sequence).map_err(EnterError::Compound)?;
+        Ok(self.revision())
+    }
+}

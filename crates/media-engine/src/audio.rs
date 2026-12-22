@@ -4,20 +4,65 @@ use crate::{
     error::{EngineError, Result},
     render::LayerIssue,
     time::{MediaRange, MediaTime},
-    timeline::{AudioClip, AudioFormat, Timeline},
+    timeline::{AudioClip, AudioFormat, Material, Timeline},
 };
 use effects::{EffectRun, Request};
 use layers::{Ceiling, OpenLayer};
+use nested::Desk;
 use std::{collections::HashMap, path::PathBuf};
 
 mod effects;
 mod layers;
+mod nested;
 
 /// Как часто пересчитывать громкость по ключевым кадрам, в отсчётах (около 1,3 мс).
 const GAIN_STEP: usize = 64;
 
+/// Что именно читает открытый клип.
+enum OpenMaterial {
+    File(PathBuf),
+    Montage(Desk),
+}
+
+impl OpenMaterial {
+    fn new(material: &Material) -> Self {
+        match material {
+            Material::File(path) => Self::File(path.clone()),
+            Material::Montage(timeline) => Self::Montage(Desk::new(timeline.clone())),
+        }
+    }
+
+    /// Годится ли читатель для этого материала.
+    fn accepts(&self, material: &Material) -> bool {
+        match (self, material) {
+            (Self::File(open), Material::File(path)) => open == path,
+            // Содержимое составного клипа обновляется на ходу, см. [`Self::refresh`].
+            (Self::Montage(_), Material::Montage(_)) => true,
+            _ => false,
+        }
+    }
+
+    /// Отдаёт составному клипу свежее содержимое. Отвечает, надо ли читать место заново.
+    fn refresh(&self, material: &Material) -> bool {
+        match (self, material) {
+            (Self::Montage(desk), Material::Montage(timeline)) => desk.show(timeline),
+            _ => false,
+        }
+    }
+
+    fn reader(&self, shape: AudioShape) -> Result<AudioReader> {
+        match self {
+            Self::File(path) => AudioReader::open(path, shape),
+            Self::Montage(desk) => {
+                let sound = desk.sound(shape.format);
+                Ok(AudioReader::over(sound, shape))
+            }
+        }
+    }
+}
+
 struct OpenClip {
-    path: PathBuf,
+    material: OpenMaterial,
     /// Момент исходника, на который приходится начало клипа.
     source_start: MediaTime,
     reader: AudioReader,
@@ -97,6 +142,11 @@ struct Faults {
 impl Faults {
     fn record(&mut self, clip: u64, error: EngineError) {
         self.broken.insert(clip, error.clone());
+        self.fresh.push(LayerIssue { clip, error });
+    }
+
+    /// Сбой внутри составного клипа: он назван, но остальное содержимое продолжает звучать.
+    fn mention(&mut self, clip: u64, error: EngineError) {
         self.fresh.push(LayerIssue { clip, error });
     }
 
@@ -222,6 +272,13 @@ impl Stack {
             if let Err(error) = self.add_clip(scene.format, clip, first - from, block) {
                 faults.record(clip.id, error);
             }
+            if let Some(OpenMaterial::Montage(desk)) =
+                self.clips.get(&clip.id).map(|open| &open.material)
+            {
+                for error in desk.take_errors() {
+                    faults.mention(clip.id, error);
+                }
+            }
         }
     }
 
@@ -259,16 +316,16 @@ impl Stack {
             format,
             speed: clip.segment.speed,
         };
-        let reusable = self
-            .clips
-            .get(&clip.id)
-            .is_some_and(|open| open.path == clip.segment.path && *open.reader.shape() == shape);
+        let reusable = self.clips.get(&clip.id).is_some_and(|open| {
+            *open.reader.shape() == shape && open.material.accepts(&clip.segment.material)
+        });
         if !reusable {
-            let reader = AudioReader::open(&clip.segment.path, shape)?;
+            let material = OpenMaterial::new(&clip.segment.material);
+            let reader = material.reader(shape)?;
             self.clips.insert(
                 clip.id,
                 OpenClip {
-                    path: clip.segment.path.clone(),
+                    material,
                     source_start: clip.segment.source_start,
                     reader,
                     next_sample: i64::MIN,
@@ -280,7 +337,8 @@ impl Stack {
             return Err(EngineError::InvalidRequest("клип не открыт".into()));
         };
         // Клип могли подвинуть внутри исходника: номер отсчёта тот же, а звук другой.
-        if open.source_start != clip.segment.source_start {
+        let moved = open.source_start != clip.segment.source_start;
+        if open.material.refresh(&clip.segment.material) || moved {
             open.source_start = clip.segment.source_start;
             open.next_sample = i64::MIN;
             open.effects.forget();

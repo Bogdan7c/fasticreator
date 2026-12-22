@@ -11,7 +11,7 @@
 use crate::library::CreativeEntry;
 use crate::model::creative::{EffectKind, TransitionKind};
 use crate::model::ids::MediaId;
-use crate::model::project::SourceEdit;
+use crate::model::project::{Material, SourceEdit};
 
 // Импортируем строку очереди импорта.
 use crate::library::ImportId;
@@ -21,7 +21,7 @@ use crate::library::ImportId;
 pub enum LibraryAction {
     /// Поставить материал в монтаж.
     PlaceSource {
-        media: MediaId,
+        material: Material,
         edit: SourceEdit,
     },
     // Открыть диалог выбора файлов и поставить выбранные файлы в очередь импорта.

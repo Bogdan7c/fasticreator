@@ -27,6 +27,8 @@ pub struct ClipClipboard {
 struct CopiedClip {
     /// Дорожка, на которую фрагмент возвращается при paste в этом же документе.
     track: TrackId,
+    /// Лежал на главной дорожке: в другом монтаже он встанет на его главную.
+    from_main: bool,
     /// Полный снимок клипа без права UI менять его поля.
     clip: Clip,
 }
@@ -46,6 +48,7 @@ impl Project {
             let clip = track.clip(*clip_id).ok_or(ClipOpError::ClipNotFound)?;
             copied.push(CopiedClip {
                 track: track.id(),
+                from_main: self.is_main_track(track.id()),
                 clip: clip.clone(),
             });
         }
@@ -191,12 +194,20 @@ impl Project {
                 Some(_) | None => None,
             };
 
-            let track = self.track_for_paste(copied.track, &duplicated)?;
+            let track = self.track_for_paste(self.home_of(copied), &duplicated)?;
             let pasted_id = self.insert_prepared_clip(track, duplicated)?;
             pasted.push(pasted_id);
         }
         self.revive_transitions(transitions);
         Ok(pasted)
+    }
+
+    /// Дорожка, на которую клип просится: прежняя, а в другом монтаже — такая же по роли.
+    fn home_of(&self, copied: &CopiedClip) -> TrackId {
+        match self.main_track() {
+            Some(main) if copied.from_main && self.track(copied.track).is_none() => main,
+            _ => copied.track,
+        }
     }
 
     /// Раздвигает главную дорожку под её часть фрагмента, если свободного места не хватает.
@@ -212,7 +223,7 @@ impl Project {
         let spans = fragment
             .clips
             .iter()
-            .filter(|copied| copied.track == main)
+            .filter(|copied| self.home_of(copied) == main)
             .map(|copied| (copied.clip.start(), copied.clip.end()));
         let Some((start, end)) = spans.reduce(|all, next| (all.0.min(next.0), all.1.max(next.1)))
         else {

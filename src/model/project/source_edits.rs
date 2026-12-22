@@ -7,9 +7,16 @@ use super::{
     Clip, ClipOpError, ClipSpec, GapPolicy, InsertedMedia, LinkPolicy, MediaPlace, NewTrackPlace,
     Project, Speed, Track, TrackKind,
 };
-use crate::model::ids::{ClipId, MediaId, TrackId};
+use crate::model::ids::{ClipId, CompoundId, MediaId, TrackId};
 use crate::model::time::{Time, TimeRange};
 use std::collections::HashMap;
+
+/// То, что лежит в библиотеке и может встать на дорожку.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Material {
+    Media(MediaId),
+    Compound(CompoundId),
+}
 
 /// Как материал библиотеки входит в монтаж.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,24 +32,48 @@ pub enum SourceEdit {
 }
 
 impl Project {
+    /// Клип, который показывает материал целиком, начиная с `start`.
+    pub fn whole_clip(&self, material: Material, start: Time) -> Result<ClipSpec, ClipOpError> {
+        match material {
+            Material::Media(media) => {
+                let source = self
+                    .media_source(media)
+                    .ok_or(ClipOpError::MediaSourceNotFound)?;
+                let end = start
+                    .checked_add(source.duration())
+                    .map_err(|_| ClipOpError::TimelineOutOfRange)?;
+                let range =
+                    TimeRange::new(start, end).map_err(|_| ClipOpError::TimelineOutOfRange)?;
+                let name = source.name();
+                let spec = ClipSpec::media(name, media, range, Time::ZERO, Speed::NORMAL);
+                Ok(spec.with_stream(source.kind()))
+            }
+            Material::Compound(id) => {
+                let compound = self.compound(id).ok_or(ClipOpError::CompoundNotFound)?;
+                ClipSpec::compound(compound, start).ok_or(ClipOpError::TimelineOutOfRange)
+            }
+        }
+    }
+
     /// Ставит материал целиком. `at` не важен для [`SourceEdit::Append`].
-    pub fn place_source(
+    pub fn place_material(
         &mut self,
-        media: MediaId,
+        material: Material,
         edit: SourceEdit,
         at: Time,
         links: LinkPolicy,
     ) -> Result<InsertedMedia, ClipOpError> {
-        let source = self
-            .media_source(media)
-            .ok_or(ClipOpError::MediaSourceNotFound)?;
-        let (name, kind) = (source.name().to_owned(), source.kind());
-        let duration = source.duration();
+        let whole = self.whole_clip(material, Time::ZERO)?;
+        let (kind, duration) = (whole.stream(), whole.timeline.duration());
         let spec_at = |start: Time| {
-            let end = Time::from_ticks(start.ticks().saturating_add(duration.ticks()));
+            let end = start
+                .checked_add(duration)
+                .map_err(|_| ClipOpError::TimelineOutOfRange)?;
             let range = TimeRange::new(start, end).map_err(|_| ClipOpError::TimelineOutOfRange)?;
-            let spec = ClipSpec::media(&name, media, range, Time::ZERO, Speed::NORMAL);
-            Ok(spec.with_stream(kind))
+            Ok(ClipSpec {
+                timeline: range,
+                ..whole.clone()
+            })
         };
         let home = match Self::track_kind_for_media(kind) {
             TrackKind::Audio => self.audio_home(),

@@ -20,16 +20,16 @@ impl Project {
     pub fn remove_emptied_tracks(&mut self, before: &Project) -> TrackCleanup {
         self.remove_tracks(|track| {
             let held_clips = |old: &Track| !old.clips().is_empty();
-            before.track(track.id()).is_some_and(held_clips)
+            before.track_anywhere(track.id()).is_some_and(held_clips)
         })
     }
 
     /// Убирает все пустые дорожки: в прежних файлах они копились после каждого удаления.
     pub fn remove_all_empty_tracks(&mut self) -> TrackCleanup {
-        self.remove_tracks(|_| true)
+        self.sweep_every_sequence()
     }
 
-    fn remove_tracks(&mut self, is_unwanted: impl Fn(&Track) -> bool) -> TrackCleanup {
+    pub(super) fn remove_tracks(&mut self, is_unwanted: impl Fn(&Track) -> bool) -> TrackCleanup {
         let main = self.main_track();
         let doomed: Vec<TrackId> = self
             .tracks()

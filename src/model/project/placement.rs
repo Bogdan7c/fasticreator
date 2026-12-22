@@ -322,11 +322,7 @@ impl Project {
             // Клип исчез между поиском дорожки и чтением.
             return Placement::Refused(ClipOpError::ClipNotFound);
         };
-        // Длительность материала нужна только медиаклипу: у текста источника нет.
-        let source_duration = trimmed
-            .media_source()
-            .and_then(|source_id| self.media_source(source_id))
-            .map(|source| source.duration());
+        let source_duration = self.material_length(trimmed);
         // Считаем геометрию края тем же кодом, что и команда обрезки.
         let timeline = match trimmed_geometry(
             trimmed,

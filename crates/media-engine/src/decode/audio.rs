@@ -3,6 +3,7 @@
 //! Цепочка FFmpeg начинается ровно с нужного отсчёта, поэтому куски, прочитанные подряд
 //! и после прыжка, совпадают до отсчёта.
 use super::audio_source::{BackwardSound, SoundSource, SoundStream};
+use super::plain_sound::{PlainSound, PlainStream};
 use crate::{
     error::Result,
     ff::graph::{FilterGraph, Node, Pulled},
@@ -46,14 +47,28 @@ impl AudioReader {
         } else {
             SoundSource::Forward(SoundStream::open(path)?)
         };
-        Ok(Self {
+        Ok(Self::with_source(source, shape))
+    }
+
+    /// Читатель звука, который берётся не из файла.
+    pub(crate) fn over(sound: Box<dyn PlainSound>, shape: AudioShape) -> Self {
+        let source = if shape.speed.is_backward() {
+            SoundSource::Backward(BackwardSound::new(sound, shape.format))
+        } else {
+            SoundSource::Plain(PlainStream::new(sound, shape.format))
+        };
+        Self::with_source(source, shape)
+    }
+
+    const fn with_source(source: SoundSource, shape: AudioShape) -> Self {
+        Self {
             shape,
             source,
             chain: None,
             ready: Vec::new(),
             consumed: 0,
             finished: false,
-        })
+        }
     }
 
     pub(crate) fn shape(&self) -> &AudioShape {

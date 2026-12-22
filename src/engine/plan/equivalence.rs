@@ -1,6 +1,6 @@
 //! Сравнение output-смысла отдельно от полного снимка для диагностики.
 //! Подписи, link-группы монтажа и неиспользуемая библиотека не меняют playback.
-use super::{PlaybackBranch, PlaybackPlan, track::PlaybackClip};
+use super::{MontagePlan, PlaybackBranch, PlaybackPlan, track::PlaybackClip};
 use crate::model::{ids::MediaId, project::ClipContent};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -9,10 +9,11 @@ impl PlaybackPlan {
     /// leases или историю; полные metadata остаются в исходном snapshot.
     pub fn has_same_playback_as(&self, other: &Self) -> bool {
         if self.settings() != other.settings()
-            || self.duration() != other.duration()
-            || self.transitions() != other.transitions()
-            || !same_branch(self.visual(), other.visual())
-            || !same_branch(self.audio(), other.audio())
+            || !same_montage(self.montage(), other.montage())
+            || self.compounds.len() != other.compounds.len()
+            || !self.compounds.iter().zip(&other.compounds).all(
+                |((id, inner), (other_id, other))| id == other_id && same_montage(inner, other),
+            )
         {
             return false;
         }
@@ -45,17 +46,23 @@ impl PlaybackPlan {
     }
 
     fn used_sources(&self) -> BTreeSet<MediaId> {
-        self.visual()
-            .tracks()
-            .iter()
-            .chain(self.audio().tracks())
-            .flat_map(|track| track.clips())
+        self.every_montage()
+            .flat_map(MontagePlan::clips)
             .filter_map(|clip| match clip.content() {
                 ClipContent::Media(media) => Some(*media),
-                ClipContent::Text { .. } | ClipContent::Adjustment => None,
+                ClipContent::Text { .. } | ClipContent::Adjustment | ClipContent::Compound(_) => {
+                    None
+                }
             })
             .collect()
     }
+}
+
+fn same_montage(left: &MontagePlan, right: &MontagePlan) -> bool {
+    left.duration() == right.duration()
+        && left.transitions() == right.transitions()
+        && same_branch(left.visual(), right.visual())
+        && same_branch(left.audio(), right.audio())
 }
 
 fn same_branch(left: &PlaybackBranch, right: &PlaybackBranch) -> bool {

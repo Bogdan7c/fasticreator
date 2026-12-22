@@ -306,7 +306,7 @@ fn thumbnail(job: &Job, renderer: &mut FrameRenderer) -> Outcome {
         height: size.height(),
     };
     let segment = MediaSegment {
-        path: source_path(source)?.to_owned(),
+        material: Material::File(source_path(source)?.to_owned()),
         source_start: to_media_time(*at),
         speed: PlaybackSpeed::NORMAL,
     };

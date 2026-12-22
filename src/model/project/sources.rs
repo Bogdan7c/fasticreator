@@ -107,11 +107,8 @@ impl Project {
     // Порядок — порядок дорожек и клипов в документе: интерфейс называет их пользователю
     // и не должен зависеть от случайного порядка обхода.
     pub fn clips_using_media(&self, media: MediaId) -> Vec<ClipId> {
-        // Обходим дорожки в порядке отображения.
-        self.tracks()
-            .iter()
-            // У каждой дорожки берём клипы, ссылающиеся на этот источник.
-            .flat_map(|track| track.clips())
+        // Источник держат и клипы внутри составных клипов, открыты они или нет.
+        self.clips_everywhere()
             .filter(|clip| clip.media_source() == Some(media))
             .map(|clip| clip.id())
             .collect()

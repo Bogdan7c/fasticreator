@@ -14,24 +14,25 @@ use crate::model::project::ClipMotion;
 // Импортируем типы дорожек: вид дорожки записывается словом.
 use crate::model::media::MediaKind;
 // Импортируем типы документа, которые описывает файл.
-use crate::model::project::{Clip, ClipContent, Project, Track, TrackKind};
+use crate::model::project::{Clip, ClipContent, Project, SequenceId, Track, TrackKind};
 // Импортируем настройки проекта: размер кадра, частота и звук.
 use crate::model::settings::{FrameRate, PreviewQuality, ProjectSettings};
 // Импортируем полуоткрытые интервалы: в файл они попадают началом и концом в тиках.
 use crate::model::time::TimeRange;
 
 // Импортируем причину отказа записи.
+use super::compounds::{MontageFile, compound_files, montage_file};
 use super::error::WriteError;
 use super::keyframes::{LegacyKeyframesFile, effect_animation_file, style_animation_file};
 use super::masks::masks_file;
 // Импортируем структуры файла и его константы.
 use super::schema::{
     AnimationFile, AudioFile, ClipContentFile, ClipFile, EffectFile, EffectKindFile, FORMAT_NAME,
-    FORMAT_VERSION, FORMAT_VERSION_WITHOUT_ANIMATION, FORMAT_VERSION_WITHOUT_LAYERS,
-    FORMAT_VERSION_WITHOUT_MASKS, FileEnvelope, FrameRateFile, FrameSizeFile, MarkerFile,
-    MediaKindFile, MediaStreamsFile, PreviewQualityFile, ProjectFile, RangeFile, RationalFile,
-    SettingsFile, SourceFile, StyleFile, TextAlignmentFile, TextColorFile, TextKindFile,
-    TextPresentationFile, TextStyleFile, TrackFile, TrackKindFile, TransitionFile,
+    FORMAT_VERSION, FORMAT_VERSION_WITHOUT_ANIMATION, FORMAT_VERSION_WITHOUT_COMPOUNDS,
+    FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_MASKS, FileEnvelope, FrameRateFile,
+    FrameSizeFile, MarkerFile, MediaKindFile, MediaStreamsFile, PreviewQualityFile, ProjectFile,
+    RangeFile, RationalFile, SettingsFile, SourceFile, StyleFile, TextAlignmentFile, TextColorFile,
+    TextKindFile, TextPresentationFile, TextStyleFile, TrackFile, TrackKindFile, TransitionFile,
     TransitionKindFile,
 };
 // Превращаем документ в текст файла проекта.
@@ -56,14 +57,13 @@ pub fn encode(project: &Project) -> Result<Vec<u8>, WriteError> {
 
 /// Наименьшая версия, в которую помещается документ.
 fn format_version(project: &Project) -> u32 {
-    let has = |property: fn(&Clip) -> bool| {
-        let mut clips = project.tracks().iter().flat_map(Track::clips);
-        clips.any(property)
-    };
+    let has = |property: fn(&Clip) -> bool| project.clips_everywhere().any(property);
     let has_masks_or_blending =
         |clip: &Clip| clip.style().blend != BlendMode::Normal || clip.all_masks().next().is_some();
-    if has(has_masks_or_blending) {
+    if !project.compounds().is_empty() {
         FORMAT_VERSION
+    } else if has(has_masks_or_blending) {
+        FORMAT_VERSION_WITHOUT_COMPOUNDS
     } else if has(Clip::is_animated) {
         FORMAT_VERSION_WITHOUT_MASKS
     } else if has(Clip::is_adjustment) {
@@ -75,18 +75,22 @@ fn format_version(project: &Project) -> u32 {
 
 // Описываем документ целиком.
 fn project_file(project: &Project) -> ProjectFile {
-    // Собираем все разделы документа.
+    // Файл всегда описывает главный монтаж, даже если сейчас открыт составной клип.
+    let MontageFile {
+        tracks,
+        markers,
+        transitions,
+    } = project
+        .montage(SequenceId::Root)
+        .map(montage_file)
+        .unwrap_or_default();
     ProjectFile {
-        // Настройки проекта.
         settings: settings_file(project.settings()),
-        // Источники в порядке добавления.
         sources: project.media_sources().iter().map(source_file).collect(),
-        // Дорожки в порядке отображения вместе с клипами.
-        tracks: project.tracks().iter().map(track_file).collect(),
-        // Маркеры линейки в порядке времени.
-        markers: project.markers().iter().map(marker_file).collect(),
-        // Переходы адресуют клипы устойчивыми ID и не зависят от позиции в дорожке.
-        transitions: project.transitions().iter().map(transition_file).collect(),
+        tracks,
+        markers,
+        transitions,
+        compounds: compound_files(project),
     }
 }
 
@@ -182,7 +186,7 @@ fn media_kind_file(kind: MediaKind) -> MediaKindFile {
 }
 
 // Описываем дорожку вместе с её клипами.
-fn track_file(track: &Track) -> TrackFile {
+pub(super) fn track_file(track: &Track) -> TrackFile {
     // Собираем описание дорожки.
     TrackFile {
         // Устойчивый идентификатор дорожки.
@@ -233,7 +237,9 @@ fn clip_file(clip: &Clip) -> ClipFile {
         // чтение поставит нейтральное значение само.
         stream: match clip.content() {
             // Медиаклип записывает выбранный поток.
-            ClipContent::Media(_) | ClipContent::Adjustment => Some(media_kind_file(clip.stream())),
+            ClipContent::Media(_) | ClipContent::Adjustment | ClipContent::Compound(_) => {
+                Some(media_kind_file(clip.stream()))
+            }
             // Текстовый клип поток не записывает.
             ClipContent::Text { .. } => None,
         },
@@ -333,7 +339,7 @@ fn effect_file(instance: &EffectInstance) -> EffectFile {
     }
 }
 
-fn transition_file(transition: &Transition) -> TransitionFile {
+pub(super) fn transition_file(transition: &Transition) -> TransitionFile {
     TransitionFile {
         id: transition.id().value(),
         outgoing: transition.outgoing().value(),
@@ -369,6 +375,9 @@ fn clip_content_file(content: &ClipContent) -> ClipContentFile {
             text: text.clone(),
         },
         ClipContent::Adjustment => ClipContentFile::Adjustment,
+        ClipContent::Compound(compound) => ClipContentFile::Compound {
+            compound: compound.value(),
+        },
     }
 }
 
@@ -433,7 +442,7 @@ fn animation_file(animation: AnimationPreset) -> AnimationFile {
 }
 
 // Описываем маркер линейки.
-fn marker_file(marker: &crate::model::marker::Marker) -> MarkerFile {
+pub(super) fn marker_file(marker: &crate::model::marker::Marker) -> MarkerFile {
     // Собираем описание маркера.
     MarkerFile {
         // Устойчивый идентификатор маркера.
@@ -475,7 +484,7 @@ mod tests {
     use super::*;
     // Импортируем сборку документа из описания: она нужна для проверки свойств клипа.
     use crate::model::project::restore::{
-        ClipRestore, ProjectRestore, SourceRestore, TrackRestore,
+        ClipRestore, MontageRestore, ProjectRestore, SourceRestore, TrackRestore,
     };
     // Импортируем вид материала и потоки: описание источника принимает их.
     use crate::model::media::{MediaKind, MediaStreams};
@@ -513,60 +522,62 @@ mod tests {
                 // Путь к файлу материала.
                 asset_path: Some("/media/clip.mp4".to_string()),
             }],
-            // Одна дорожка с клипом.
-            tracks: vec![TrackRestore {
-                // Идентификатор дорожки.
-                id: TrackId::from_value(2),
-                // Видеодорожка.
-                kind: TrackKind::Video,
-                // Подпись дорожки.
-                name: "V1".to_string(),
-                // Дорожка видима.
-                visible: true,
-                // Правки разрешены.
-                locked: false,
-                // Звук включён.
-                muted: false,
-                // Клип со скоростью 1.25 и дробным началом.
-                clips: vec![ClipRestore {
-                    // Идентификатор клипа.
-                    id: ClipId::from_value(3),
-                    // Подпись клипа.
-                    name: "clip".to_string(),
-                    // Ссылка на источник.
-                    content: ClipContent::Media(MediaId::from_value(1)),
-                    // Медиаклип не имеет text presentation.
-                    text_presentation: None,
-                    // Клип берёт видеопоток источника.
-                    stream: Some(MediaKind::Video),
-                    // Диапазон начинается на секунде 1001/30000.
-                    timeline: TimeRange::new(
-                        Time::try_from_secs_f64(1001.0 / 30000.0).unwrap(),
-                        Time::try_from_secs_f64(3.0).unwrap(),
-                    )
-                    .unwrap(),
-                    // Материал начинается не с начала.
-                    source_start: Time::try_from_secs_f64(0.5).unwrap(),
-                    // Скорость 1.25 записана тысячными долями.
-                    speed: Speed::from_multiplier(1.25).unwrap(),
-                    motion: Default::default(),
-                    enabled: true,
-                    fades: Default::default(),
-                    // Свойства по умолчанию.
-                    style: ClipStyle::default(),
-                    // В тесте нет анимируемых дорожек.
-                    keyframes: crate::model::keyframe::ClipKeyframes::default(),
-                    // В тесте нет effects.
-                    effects: crate::model::creative::EffectStack::default(),
-                    masks: crate::model::mask::MaskStack::default(),
-                    // Клип ни с чем не связан.
-                    link: None,
+            montage: MontageRestore {
+                tracks: vec![TrackRestore {
+                    // Идентификатор дорожки.
+                    id: TrackId::from_value(2),
+                    // Видеодорожка.
+                    kind: TrackKind::Video,
+                    // Подпись дорожки.
+                    name: "V1".to_string(),
+                    // Дорожка видима.
+                    visible: true,
+                    // Правки разрешены.
+                    locked: false,
+                    // Звук включён.
+                    muted: false,
+                    // Клип со скоростью 1.25 и дробным началом.
+                    clips: vec![ClipRestore {
+                        // Идентификатор клипа.
+                        id: ClipId::from_value(3),
+                        // Подпись клипа.
+                        name: "clip".to_string(),
+                        // Ссылка на источник.
+                        content: ClipContent::Media(MediaId::from_value(1)),
+                        // Медиаклип не имеет text presentation.
+                        text_presentation: None,
+                        // Клип берёт видеопоток источника.
+                        stream: Some(MediaKind::Video),
+                        // Диапазон начинается на секунде 1001/30000.
+                        timeline: TimeRange::new(
+                            Time::try_from_secs_f64(1001.0 / 30000.0).unwrap(),
+                            Time::try_from_secs_f64(3.0).unwrap(),
+                        )
+                        .unwrap(),
+                        // Материал начинается не с начала.
+                        source_start: Time::try_from_secs_f64(0.5).unwrap(),
+                        // Скорость 1.25 записана тысячными долями.
+                        speed: Speed::from_multiplier(1.25).unwrap(),
+                        motion: Default::default(),
+                        enabled: true,
+                        fades: Default::default(),
+                        // Свойства по умолчанию.
+                        style: ClipStyle::default(),
+                        // В тесте нет анимируемых дорожек.
+                        keyframes: crate::model::keyframe::ClipKeyframes::default(),
+                        // В тесте нет effects.
+                        effects: crate::model::creative::EffectStack::default(),
+                        masks: crate::model::mask::MaskStack::default(),
+                        // Клип ни с чем не связан.
+                        link: None,
+                    }],
                 }],
-            }],
-            // Маркеров нет.
-            markers: Vec::new(),
-            // Переходов нет.
-            transitions: Vec::new(),
+                // Маркеров нет.
+                markers: Vec::new(),
+                // Переходов нет.
+                transitions: Vec::new(),
+            },
+            compounds: Vec::new(),
         })
         .expect("документ должен собраться");
         // Печатаем файл.

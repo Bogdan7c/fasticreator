@@ -1,7 +1,10 @@
 //! Процесс-помощник: читает задание, собирает тот же монтаж, что показывает превью, и пишет файл.
 use super::protocol::{ExportTask, HelperMessage, to_line};
 use super::request::{ExportCodec, ExportContainer};
-use crate::engine::{build_timeline, plan::PlaybackPlan};
+use crate::engine::{
+    build_timeline,
+    plan::{MontagePlan, PlaybackPlan},
+};
 use crate::model::ids::MediaId;
 use crate::model::project::{ClipContent, Project};
 use crate::model::time::{Time, TimeRange};
@@ -139,27 +142,49 @@ fn lost_sources(
     offline: &HashSet<MediaId>,
 ) -> Vec<String> {
     let mut lost = Vec::new();
-    let clips = [plan.visual(), plan.audio()]
+    collect_lost(plan, plan.montage(), range, &mut |source| {
+        if !offline.contains(&source) {
+            return;
+        }
+        let name = project
+            .media_source(source)
+            .map_or_else(String::new, |source| source.name().to_owned());
+        if !lost.contains(&name) {
+            lost.push(name);
+        }
+    });
+    lost
+}
+
+/// Называет каждый материал отрезка, спускаясь и в составные клипы. Внутри составного
+/// смотрим всё содержимое: переход и смена скорости заглядывают и за показанный кусок.
+fn collect_lost(
+    plan: &PlaybackPlan,
+    montage: &MontagePlan,
+    range: TimeRange,
+    visit: &mut impl FnMut(MediaId),
+) {
+    let clips = [montage.visual(), montage.audio()]
         .into_iter()
         .flat_map(|branch| branch.tracks())
         .filter(|track| track.contributes_to_output())
         .flat_map(|track| track.clips())
         .filter(|clip| clip.enabled() && clip.timeline().intersects(range));
     for clip in clips {
-        let ClipContent::Media(source) = clip.content() else {
-            continue;
-        };
-        if !offline.contains(source) {
-            continue;
-        }
-        let name = project
-            .media_source(*source)
-            .map_or_else(String::new, |source| source.name().to_owned());
-        if !lost.contains(&name) {
-            lost.push(name);
+        match clip.content() {
+            ClipContent::Media(source) => visit(*source),
+            ClipContent::Compound(compound) => {
+                let Some(inner) = plan.compound(*compound) else {
+                    continue;
+                };
+                // У пустого содержимого нет и материалов.
+                if let Ok(whole) = TimeRange::new(Time::ZERO, inner.duration()) {
+                    collect_lost(plan, inner, whole, visit);
+                }
+            }
+            ClipContent::Text { .. } | ClipContent::Adjustment => {}
         }
     }
-    lost
 }
 
 fn settings(task: &ExportTask) -> ExportSettings {

@@ -9,7 +9,7 @@ use crate::model::marker::MarkerOpError;
 // Импортируем причины отказа команд источников.
 use crate::model::media::MediaOpError;
 // Импортируем причины отказа команд клипов и дорожек.
-use crate::model::project::ClipOpError;
+use crate::model::project::{ClipOpError, CompoundOpError};
 
 // Причина отказа команды монтажа.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +20,8 @@ pub enum CommandError {
     Marker(MarkerOpError),
     // Отказ команды источника: источник уже убран или его держат клипы.
     Media(MediaOpError),
+    /// Отказ команды над самим составным клипом: его имя или уход из проекта.
+    Compound(CompoundOpError),
     // Отказ модели при сборке значения: пустое имя, нулевая длительность, пустой путь.
     Model(ModelError),
     // Группа команд отклонена целиком: её не применили ни в одной части.

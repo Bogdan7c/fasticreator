@@ -45,7 +45,7 @@ fn library() -> Library {
 impl Library {
     fn place(&mut self, media: MediaId, edit: SourceEdit, at: f64) -> InsertedMedia {
         self.project
-            .place_source(media, edit, seconds(at), PreserveLinks)
+            .place_material(Material::Media(media), edit, seconds(at), PreserveLinks)
             .unwrap()
     }
 
@@ -175,9 +175,12 @@ fn locked_main_track_refuses_and_empty_project_starts_a_track() {
         SourceEdit::Overwrite,
         SourceEdit::Append,
     ] {
-        let refused = library
-            .project
-            .place_source(library.film, edit, seconds(4.0), PreserveLinks);
+        let refused = library.project.place_material(
+            Material::Media(library.film),
+            edit,
+            seconds(4.0),
+            PreserveLinks,
+        );
         assert_eq!(refused, Err(ClipOpError::TrackLocked), "{edit:?}");
     }
     let mut empty = Project::new(Default::default());
@@ -186,7 +189,12 @@ fn locked_main_track_refuses_and_empty_project_starts_a_track() {
         .add_source(MediaSourceSpec::new("clip", streams, seconds(2.0)))
         .unwrap();
     let placed = empty
-        .place_source(media, SourceEdit::Insert, seconds(3.0), PreserveLinks)
+        .place_material(
+            Material::Media(media),
+            SourceEdit::Insert,
+            seconds(3.0),
+            PreserveLinks,
+        )
         .unwrap();
     assert_eq!(empty.clip(placed.main.clip).unwrap().start(), seconds(3.0));
 }

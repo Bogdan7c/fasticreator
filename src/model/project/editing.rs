@@ -344,7 +344,7 @@ impl Project {
                 Ok(Some(spec.stream()))
             }
             // Текстовый клип материала не имеет.
-            ClipContent::Adjustment => Ok(Some(spec.stream())),
+            ClipContent::Adjustment | ClipContent::Compound(_) => Ok(Some(spec.stream())),
             ClipContent::Text { .. } => Ok(None),
         }
     }
@@ -527,11 +527,7 @@ impl Project {
         let ((timeline, source_start), old_timeline) = {
             // Читаем клип и его материал до записи: все проверки идут до изменений.
             let clip = self.clip(clip_id).ok_or(ClipOpError::ClipNotFound)?;
-            // Длительность материала нужна только медиаклипу: у текста источника нет.
-            let source_duration = clip
-                .media_source()
-                .and_then(|source_id| self.media_source(source_id))
-                .map(|source| source.duration());
+            let source_duration = self.material_length(clip);
             // Считаем проверенную геометрию края.
             (
                 trimmed_geometry(
@@ -999,7 +995,7 @@ impl Project {
     pub(super) fn media_kind_of(&self, clip: &Clip) -> Result<Option<MediaKind>, ClipOpError> {
         // Текстовый клип не ссылается на источник.
         // Слой живёт на дорожке того, что он меняет.
-        if clip.is_adjustment() {
+        if clip.is_adjustment() || clip.compound().is_some() {
             return Ok(Some(clip.stream()));
         }
         let Some(source_id) = clip.media_source() else {
@@ -1030,6 +1026,11 @@ impl Project {
         // Начало клипа на таймлайне тоже не может быть отрицательным.
         if clip.start().is_negative() {
             return Err(ClipOpError::NegativeTimelineStart);
+        }
+        // Составной клип может оказаться короче клипа, который его показывает: содержимое
+        // укоротили уже после обрезки. Недостающее время пустое, и это не ошибка.
+        if let Some(compound) = clip.compound() {
+            return self.ensure_compound_fits(compound);
         }
         // Текстовый клип не ссылается на источник: проверять больше нечего.
         let Some(source_id) = clip.media_source() else {
@@ -1108,7 +1109,7 @@ pub(super) fn trimmed_geometry(
         return Err(ClipOpError::TrimPointOutsideClip);
     }
     // У титра нет материала: растягивать его можно в обе стороны без ограничений.
-    if clip.media_source().is_none() {
+    if !clip.has_material() {
         return Ok((timeline, clip.source_start()));
     }
     let source_start = clip.source_start_of(timeline);

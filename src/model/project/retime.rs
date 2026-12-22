@@ -26,11 +26,24 @@ impl Project {
         gap: GapPolicy,
         links: LinkPolicy,
     ) -> Result<EditOutcome, ClipOpError> {
+        self.change_length(clip, gap, links, |project| {
+            project.set_clip_speed(clip, speed)
+        })
+    }
+
+    /// Меняет длину клипа правкой `resize` и сдвигает соседей вслед за его концом.
+    pub(super) fn change_length(
+        &mut self,
+        clip: ClipId,
+        gap: GapPolicy,
+        links: LinkPolicy,
+        resize: impl FnOnce(&mut Self) -> Result<EditOutcome, ClipOpError>,
+    ) -> Result<EditOutcome, ClipOpError> {
         let track = self.editable_track_of(clip)?;
         let end = |project: &Self| project.clip(clip).map(Clip::end);
         let old_end = end(self).ok_or(ClipOpError::ClipNotFound)?;
         let transitions = self.transitions.clone();
-        if self.set_clip_speed(clip, speed)? == EditOutcome::Unchanged {
+        if resize(self)? == EditOutcome::Unchanged {
             return Ok(EditOutcome::Unchanged);
         }
         let new_end = end(self).ok_or(ClipOpError::ClipNotFound)?;

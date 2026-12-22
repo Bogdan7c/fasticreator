@@ -15,6 +15,8 @@ mod text_wrap;
 #[cfg(test)]
 mod look_tests;
 #[cfg(test)]
+mod nested_tests;
+#[cfg(test)]
 mod reference;
 #[cfg(test)]
 mod tests;
@@ -28,8 +30,8 @@ use crate::{
     surface::SharedSurface,
     time::MediaTime,
     timeline::{
-        BlendMode, MediaSegment, PixelSize, Timeline, Transition, TransitionKind, VisualClip,
-        VisualContent, VisualStyle, VisualTrack,
+        BlendMode, Material, MediaSegment, PixelSize, Timeline, Transition, TransitionKind,
+        VisualClip, VisualContent, VisualStyle, VisualTrack,
     },
 };
 use fusion::Chain;
@@ -41,7 +43,11 @@ use gpu::{
 use layers::{Blending, Layer};
 use passes::{EMPTY_SLOTS, PassRequest, Passes, Shader, TRANSPARENT, canvas};
 use source::SourcePicture;
-use std::{collections::HashMap, path::PathBuf, time::Duration};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 /// Формат готового кадра: такой требует egui для чужих текстур.
 pub const SCREEN_FORMAT: Format = Format::Rgba8;
@@ -52,6 +58,8 @@ const OPEN_READER_LIMIT: usize = 6;
 /// Сколько поверхностей держит один декодер: опорные кадры и запас на показ. Точного числа
 /// драйвер не сообщает, поэтому память декодеров в общем учёте — оценка.
 const DECODER_SURFACES: u64 = 24;
+/// Сколько кадров файл, открытый заранее, ждёт своей склейки: с запасом на две секунды показа.
+const AWAITED_FRAMES: u64 = 120;
 /// Дольше исправная видеокарта один кадр для кодера не рисует.
 const ENCODER_FRAME_PATIENCE: Duration = Duration::from_secs(30);
 
@@ -73,6 +81,10 @@ pub struct RenderedFrame {
     pub software_decoded: Vec<u64>,
 }
 
+/// Какой именно клип читает файл: номера от внешнего составного клипа к вложенному. Один и тот
+/// же вложенный клип виден в нескольких копиях сразу, и у каждой копии своё место в файле.
+type ClipPath = Vec<u64>;
+
 struct OpenReader {
     path: PathBuf,
     reader: VideoReader,
@@ -82,6 +94,36 @@ struct OpenReader {
     used_at: u64,
     /// Доля декодера в общем учёте видеопамяти.
     memory: Option<Reservation>,
+    /// Файл открыт заранее и ещё не показан: его ждёт ближайшая склейка.
+    awaited: bool,
+}
+
+impl OpenReader {
+    /// Можно ли закрыть файл: текущему кадру он не нужен, а ближайшей склейке — уже нет.
+    const fn is_idle(&self, frame_number: u64) -> bool {
+        let wait = if self.awaited { AWAITED_FRAMES } else { 0 };
+        self.used_at + wait < frame_number
+    }
+}
+
+/// Что показывает клип, до масштаба и эффектов.
+enum ClipPicture<'timeline> {
+    /// Кадр файла или титр: картинка уже в видеопамяти.
+    Decoded(SourcePicture),
+    /// Другой монтаж: его ещё предстоит нарисовать.
+    Montage(&'timeline MediaSegment, &'timeline Timeline),
+}
+
+impl ClipPicture<'_> {
+    fn display_size(&self) -> (f64, f64) {
+        match self {
+            Self::Decoded(picture) => picture.display_size(),
+            Self::Montage(_, montage) => (
+                f64::from(montage.canvas.width),
+                f64::from(montage.canvas.height),
+            ),
+        }
+    }
 }
 
 /// Рисует кадры таймлайна. Хранит открытые файлы, поэтому живёт дольше одного кадра.
@@ -90,20 +132,49 @@ pub struct FrameRenderer {
     luts: lut::LutCache,
     masks: mask::MaskCache,
     texts: text::TextCache,
-    readers: HashMap<u64, OpenReader>,
+    readers: HashMap<ClipPath, OpenReader>,
     /// Холсты прошлых кадров служат следующим.
     canvases: CanvasPool,
     frame_number: u64,
 }
 
-/// Всё, что копится за одну сборку кадра.
-struct Assembly<'timeline> {
+/// Монтаж, который рисуется прямо сейчас: открытый или вложенный в составной клип.
+#[derive(Clone)]
+struct Scene<'timeline> {
     timeline: &'timeline Timeline,
     at: MediaTime,
+    /// Размер холста этого монтажа.
     output: PixelSize,
+    /// Составные клипы, внутри которых он лежит, начиная с внешнего.
+    inside: ClipPath,
+    /// Время идёт назад: составной клип снаружи развёрнут.
+    backward: bool,
+}
+
+/// Всё, что копится за одну сборку кадра.
+struct Assembly<'timeline> {
+    scene: Scene<'timeline>,
     graph: Graph,
     issues: Vec<LayerIssue>,
     software_decoded: Vec<u64>,
+}
+
+impl Assembly<'_> {
+    /// Полный адрес клипа текущего монтажа.
+    fn path_to(&self, clip: u64) -> ClipPath {
+        let outer = self.scene.inside.iter().copied();
+        outer.chain([clip]).collect()
+    }
+
+    /// Клип открытого монтажа, внутри которого рисуется `clip`: о сбое говорят про него.
+    fn outermost(&self, clip: u64) -> u64 {
+        self.scene.inside.first().copied().unwrap_or(clip)
+    }
+
+    fn report(&mut self, clip: u64, error: crate::error::EngineError) {
+        let clip = self.outermost(clip);
+        self.issues.push(LayerIssue { clip, error });
+    }
 }
 
 impl FrameRenderer {
@@ -229,14 +300,44 @@ impl FrameRenderer {
     /// Заранее открывает файлы клипов, которые понадобятся в момент `at`,
     /// чтобы склейка не ждала поиска ключевого кадра.
     pub fn prepare(&mut self, timeline: &Timeline, at: MediaTime) {
-        for clip in timeline.visual_tracks.iter().flat_map(|track| &track.clips) {
+        self.prepare_montage(timeline, at, MediaTime::ZERO, &[], false);
+    }
+
+    /// `entry` — момент, с которого этот монтаж начнут показывать.
+    fn prepare_montage(
+        &mut self,
+        timeline: &Timeline,
+        at: MediaTime,
+        entry: MediaTime,
+        inside: &[u64],
+        backward: bool,
+    ) {
+        let clips = timeline.visual_tracks.iter().flat_map(|track| &track.clips);
+        for clip in clips.filter(|clip| clip.range.contains(at)) {
             let VisualContent::Media(segment) = &clip.content else {
                 continue;
             };
-            if clip.range.contains(at) && !self.readers.contains_key(&clip.id) {
-                // Ошибку здесь не теряем: при показе клипа открытие повторится,
-                // и она попадёт в `issues` кадра.
-                let _ = self.source_picture(clip.id, segment, MediaTime::ZERO);
+            let path: ClipPath = inside.iter().copied().chain([clip.id]).collect();
+            // Первым покажут край клипа или то его место, с которого откроют весь монтаж.
+            let last = clip.range.end.saturating_sub(MediaTime::from_ticks(1));
+            let first_shown = entry.clamp(clip.range.start, last.max(clip.range.start));
+            let offset = first_shown.saturating_sub(clip.range.start);
+            let backward = backward != segment.speed.is_backward();
+            match &segment.material {
+                Material::Montage(inner) => {
+                    let now = segment.source_time(at.saturating_sub(clip.range.start));
+                    let entry = segment.source_time(offset);
+                    self.prepare_montage(inner, now, entry, &path, backward);
+                }
+                Material::File(file) if !self.readers.contains_key(&path) => {
+                    // Ошибку здесь не теряем: при показе клипа открытие повторится,
+                    // и она попадёт в `issues` кадра.
+                    let _ = self.source_picture(&path, file, segment.source_time(offset), backward);
+                    if let Some(open) = self.readers.get_mut(&path) {
+                        open.awaited = true;
+                    }
+                }
+                Material::File(_) => {}
             }
         }
     }
@@ -257,36 +358,74 @@ impl FrameRenderer {
     ) -> Result<(Image, Assembly<'timeline>)> {
         self.frame_number += 1;
         self.masks.begin_frame();
-        let mut graph = Graph::default();
-        let mut canvas = canvas(&mut graph, output);
-        graph.clear(canvas, TRANSPARENT);
         let mut assembly = Assembly {
-            timeline,
-            at,
-            output,
-            graph,
+            scene: Scene {
+                timeline,
+                at,
+                output,
+                inside: ClipPath::new(),
+                backward: false,
+            },
+            graph: Graph::default(),
             issues: Vec::new(),
             software_decoded: Vec::new(),
         };
+        let canvas = self.draw_montage(&mut assembly)?;
+        Ok((canvas, assembly))
+    }
+
+    /// Рисует все дорожки текущего монтажа на его собственном прозрачном холсте.
+    fn draw_montage(&mut self, assembly: &mut Assembly<'_>) -> Result<Image> {
+        let (timeline, at) = (assembly.scene.timeline, assembly.scene.at);
+        let mut canvas = canvas(&mut assembly.graph, assembly.scene.output);
+        assembly.graph.clear(canvas, TRANSPARENT);
         for track in &timeline.visual_tracks {
             match active_transition(track, at) {
                 Some((transition, outgoing, incoming)) => {
                     let sides = [outgoing, incoming];
-                    canvas = self.draw_transition(&mut assembly, canvas, transition, sides)?;
+                    canvas = self.draw_transition(assembly, canvas, transition, sides)?;
                 }
                 None => {
                     for clip in track.clips.iter().filter(|clip| clip.range.contains(at)) {
                         if matches!(clip.content, VisualContent::Adjustment) {
-                            canvas = self.adjust(&mut assembly, canvas, clip)?;
+                            canvas = self.adjust(assembly, canvas, clip)?;
                         } else {
                             let blending = Blending::One(clip.blend);
-                            canvas = self.draw_clip(&mut assembly, canvas, clip, blending);
+                            canvas = self.draw_clip(assembly, canvas, clip, blending);
                         }
                     }
                 }
             }
         }
-        Ok((canvas, assembly))
+        Ok(canvas)
+    }
+
+    /// Картинка составного клипа: его монтаж, нарисованный на своём холсте.
+    fn nested_picture<'timeline>(
+        &mut self,
+        assembly: &mut Assembly<'timeline>,
+        clip: &'timeline VisualClip,
+        segment: &MediaSegment,
+        montage: &'timeline Timeline,
+        output: PixelSize,
+    ) -> Result<Image> {
+        let outer = assembly.scene.clone();
+        let mut at = segment.source_time(outer.at.saturating_sub(clip.range.start));
+        if !clip.range.contains(outer.at) {
+            // Переход заглядывает за край клипа: там, как и у файла, стоит крайний кадр.
+            let last = montage.duration.saturating_sub(MediaTime::from_ticks(1));
+            at = at.min(last).max(MediaTime::ZERO);
+        }
+        assembly.scene = Scene {
+            timeline: montage,
+            at,
+            output,
+            inside: assembly.path_to(clip.id),
+            backward: outer.backward != segment.speed.is_backward(),
+        };
+        let picture = self.draw_montage(assembly);
+        assembly.scene = outer;
+        picture
     }
 
     fn close_idle_readers(&mut self) {
@@ -294,9 +433,9 @@ impl FrameRenderer {
             let idle = self
                 .readers
                 .iter()
-                .filter(|(_, open)| open.used_at < self.frame_number)
+                .filter(|(_, open)| open.is_idle(self.frame_number))
                 .min_by_key(|(_, open)| open.used_at)
-                .map(|(clip, _)| *clip);
+                .map(|(clip, _)| clip.clone());
             // Все файлы нужны текущему кадру: закрывать нечего.
             let Some(clip) = idle else { return };
             self.readers.remove(&clip);
@@ -305,49 +444,56 @@ impl FrameRenderer {
 
     /// Кладёт клип на холст и отдаёт холст с ним. Клип, который нарисовать не вышло, холста
     /// не меняет.
-    fn draw_clip(
+    fn draw_clip<'timeline>(
         &mut self,
-        assembly: &mut Assembly<'_>,
+        assembly: &mut Assembly<'timeline>,
         canvas: Image,
-        clip: &VisualClip,
+        clip: &'timeline VisualClip,
         blending: Blending,
     ) -> Image {
         match self.try_draw_clip(assembly, canvas, clip, blending) {
             Ok(drawn) => drawn,
             Err(error) => {
-                assembly.issues.push(LayerIssue {
-                    clip: clip.id,
-                    error,
-                });
+                assembly.report(clip.id, error);
                 canvas
             }
         }
     }
 
-    fn try_draw_clip(
+    fn try_draw_clip<'timeline>(
         &mut self,
-        assembly: &mut Assembly<'_>,
+        assembly: &mut Assembly<'timeline>,
         canvas: Image,
-        clip: &VisualClip,
+        clip: &'timeline VisualClip,
         blending: Blending,
     ) -> Result<Image> {
-        let style = clip.style.visual_at(assembly.at);
+        let style = clip.style.visual_at(assembly.scene.at);
         if style.opacity <= 0.0 {
             return Ok(canvas);
         }
         let Some(source) = self.clip_source(assembly, clip, &style)? else {
             return Ok(canvas);
         };
-        let (project, output) = (assembly.timeline.canvas, assembly.output);
+        let (project, output) = (assembly.scene.timeline.canvas, assembly.scene.output);
         let source_size = source.display_size();
         let Some(placement) = Placement::new(source_size, &style, project, output) else {
             return Ok(canvas);
         };
-        let size = placement.picture_size;
-        let first = source.develop(&mut assembly.graph, size);
-        let mut chain = Chain::from_source(first, size);
+        let (mut chain, pixels_per_unit) = match source {
+            ClipPicture::Decoded(source) => {
+                let size = placement.picture_size;
+                let first = source.develop(&mut assembly.graph, size);
+                (Chain::from_source(first, size), placement.pixels_per_unit)
+            }
+            ClipPicture::Montage(segment, montage) => {
+                let size = geometry::montage_raster(&style, output);
+                let picture = self.nested_picture(assembly, clip, segment, montage, size)?;
+                let pixels_per_unit = f64::from(size.width) / f64::from(project.width.max(1));
+                (Chain::over(picture, size), pixels_per_unit)
+            }
+        };
         let ground = effects::Ground {
-            pixels_per_unit: placement.pixels_per_unit,
+            pixels_per_unit,
             space: MaskSpace::on_picture(source_size, &style, project),
         };
         self.apply_effects(assembly, &mut chain, clip, &style, &ground)?;
@@ -381,7 +527,7 @@ impl FrameRenderer {
         effects::apply(
             chain,
             &mut tools,
-            &clip.effects.at(assembly.at),
+            &clip.effects.at(assembly.scene.at),
             style,
             ground,
         )
@@ -397,9 +543,9 @@ impl FrameRenderer {
         self.masks.picture(
             &mut self.passes,
             &mut assembly.graph,
-            &clip.masks.at(assembly.at),
+            &clip.masks.at(assembly.scene.at),
             space,
-            assembly.output,
+            assembly.scene.output,
         )
     }
 
@@ -411,17 +557,18 @@ impl FrameRenderer {
         canvas: Image,
         clip: &VisualClip,
     ) -> Result<Image> {
-        let style = clip.style.visual_at(assembly.at);
+        let style = clip.style.visual_at(assembly.scene.at);
         if style.opacity <= 0.0 {
             return Ok(canvas);
         }
-        let project = assembly.timeline.canvas;
+        let project = assembly.scene.timeline.canvas;
         let ground = effects::Ground {
             // Размытие задано в пикселях проекта: в превью и в экспорте оно одинаковое.
-            pixels_per_unit: f64::from(assembly.output.width) / f64::from(project.width.max(1)),
+            pixels_per_unit: f64::from(assembly.scene.output.width)
+                / f64::from(project.width.max(1)),
             space: MaskSpace::whole_frame(project),
         };
-        let mut chain = Chain::over(canvas, assembly.output);
+        let mut chain = Chain::over(canvas, assembly.scene.output);
         self.apply_effects(assembly, &mut chain, clip, &style, &ground)?;
         let plain = clip.blend == BlendMode::Normal;
         // Без эффектов слою нечего показать, но режим смешает картинку с ней самой.
@@ -443,56 +590,72 @@ impl FrameRenderer {
         chain: Chain,
     ) -> Result<Image> {
         let (picture, errors) = chain.finish(&mut self.passes, &mut assembly.graph)?;
-        let issues = errors.into_iter().map(|error| LayerIssue {
-            clip: clip.id,
-            error,
-        });
-        assembly.issues.extend(issues);
+        for error in errors {
+            assembly.report(clip.id, error);
+        }
         Ok(picture)
     }
 
     /// Картинка клипа до масштаба и эффектов. `None` — показывать нечего.
-    fn clip_source(
+    fn clip_source<'timeline>(
         &mut self,
-        assembly: &mut Assembly<'_>,
-        clip: &VisualClip,
+        assembly: &mut Assembly<'timeline>,
+        clip: &'timeline VisualClip,
         style: &VisualStyle,
-    ) -> Result<Option<SourcePicture>> {
+    ) -> Result<Option<ClipPicture<'timeline>>> {
         match &clip.content {
             // Корректирующий слой меняет готовый холст в `adjust`.
             VisualContent::Missing | VisualContent::Adjustment => Ok(None),
             VisualContent::Text(content) => {
-                let (size, pixels_per_unit) =
-                    geometry::text_raster(style, assembly.timeline.canvas, assembly.output);
+                let (size, pixels_per_unit) = geometry::text_raster(
+                    style,
+                    assembly.scene.timeline.canvas,
+                    assembly.scene.output,
+                );
                 self.texts
                     .picture(self.passes.gpu(), content, size, pixels_per_unit)
-                    .map(Some)
+                    .map(|picture| Some(ClipPicture::Decoded(picture)))
             }
             VisualContent::Media(segment) => {
-                let offset = assembly.at.saturating_sub(clip.range.start);
-                let source = self.source_picture(clip.id, segment, offset)?;
+                let file = match &segment.material {
+                    Material::File(file) => file,
+                    Material::Montage(montage) => {
+                        return Ok(Some(ClipPicture::Montage(segment, montage)));
+                    }
+                };
+                let offset = assembly.scene.at.saturating_sub(clip.range.start);
+                let path = assembly.path_to(clip.id);
+                let backward = assembly.scene.backward != segment.speed.is_backward();
+                let at = segment.source_time(offset);
+                let source = self.source_picture(&path, file, at, backward)?;
+                if let Some(open) = self.readers.get_mut(&path) {
+                    open.awaited = false;
+                }
                 if let Some((picture, path)) = &source {
                     if let Some(surface) = picture.surface() {
                         // Поверхность вернётся декодеру, только когда видеокарта её прочтёт.
                         assembly.graph.keep(surface);
                     }
                     if *path == DecodePath::Software {
-                        assembly.software_decoded.push(clip.id);
+                        let clip = assembly.outermost(clip.id);
+                        assembly.software_decoded.push(clip);
                     }
                 }
-                Ok(source.map(|(picture, _)| picture))
+                Ok(source.map(|(picture, _)| ClipPicture::Decoded(picture)))
             }
         }
     }
 
-    /// Кадр файла в момент `offset` от начала клипа, уже в видеопамяти.
+    /// Кадр файла в его момент `at`, уже в видеопамяти. `backward` — в какую сторону пойдут
+    /// следующие кадры.
     fn source_picture(
         &mut self,
-        clip: u64,
-        segment: &MediaSegment,
-        offset: MediaTime,
+        clip: &[u64],
+        file: &Path,
+        at: MediaTime,
+        backward: bool,
     ) -> Result<Option<(SourcePicture, DecodePath)>> {
-        let direction = if segment.speed.is_backward() {
+        let direction = if backward {
             Direction::Backward
         } else {
             Direction::Forward
@@ -500,28 +663,28 @@ impl FrameRenderer {
         // Клипу могли заменить файл или развернуть его: старый читатель тогда не годится.
         if self
             .readers
-            .get(&clip)
-            .is_none_or(|open| open.path != segment.path || open.reader.direction() != direction)
+            .get(clip)
+            .is_none_or(|open| open.path != file || open.reader.direction() != direction)
         {
-            let reader = VideoReader::open(&segment.path, direction)?;
+            let reader = VideoReader::open(file, direction)?;
             self.readers.insert(
-                clip,
+                clip.to_vec(),
                 OpenReader {
-                    path: segment.path.clone(),
+                    path: file.to_owned(),
                     reader,
                     picture: None,
                     used_at: 0,
                     memory: None,
+                    awaited: false,
                 },
             );
         }
-        let Some(open) = self.readers.get_mut(&clip) else {
+        let Some(open) = self.readers.get_mut(clip) else {
             return Ok(None);
         };
         open.used_at = self.frame_number;
         let presentation = open.reader.presentation();
-        let at = segment.source_time(offset).max(MediaTime::ZERO);
-        let Some(decoded) = open.reader.frame_at(at)? else {
+        let Some(decoded) = open.reader.frame_at(at.max(MediaTime::ZERO))? else {
             return Ok(None);
         };
         let decode_path = decoded.decode_path;
@@ -542,26 +705,26 @@ impl FrameRenderer {
     }
 
     /// Каждая сторона перехода рисуется на своём холсте, затем шейдер их смешивает.
-    fn draw_transition(
+    fn draw_transition<'timeline>(
         &mut self,
-        assembly: &mut Assembly<'_>,
+        assembly: &mut Assembly<'timeline>,
         canvas: Image,
         transition: &Transition,
-        clips: [&VisualClip; 2],
+        clips: [&'timeline VisualClip; 2],
     ) -> Result<Image> {
         let sides = clips.map(|clip| {
-            let side = passes::canvas(&mut assembly.graph, assembly.output);
+            let side = passes::canvas(&mut assembly.graph, assembly.scene.output);
             assembly.graph.clear(side, TRANSPARENT);
             // На своём холсте смешивать не с чем: режим подействует, когда ляжет весь переход.
             self.draw_clip(assembly, side, clip, Blending::One(BlendMode::Normal))
         });
-        let mixed = passes::canvas(&mut assembly.graph, assembly.output);
-        let progress = transition_progress(transition, assembly.at);
+        let mixed = passes::canvas(&mut assembly.graph, assembly.scene.output);
+        let progress = transition_progress(transition, assembly.scene.at);
         let mut slots = EMPTY_SLOTS;
         slots[0] = [
             transition_number(transition.kind),
             progress,
-            assembly.output.width as f32 / assembly.output.height.max(1) as f32,
+            assembly.scene.output.width as f32 / assembly.scene.output.height.max(1) as f32,
             0.0,
         ];
         self.passes.add(
@@ -590,7 +753,7 @@ impl FrameRenderer {
             &mut self.passes,
             &mut assembly.graph,
             canvas,
-            assembly.output,
+            assembly.scene.output,
             blending,
         )
     }

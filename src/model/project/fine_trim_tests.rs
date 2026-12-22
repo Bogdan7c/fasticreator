@@ -4,7 +4,7 @@ use super::*;
 use crate::model::creative::TransitionKind;
 use crate::model::effects::BuiltInTransition;
 use crate::model::media::{MediaSourceSpec, MediaStreams};
-use crate::model::project::{SourceEdit, Speed, TrackKind};
+use crate::model::project::{Material, SourceEdit, Speed, TrackKind};
 use crate::model::time::TimeRange;
 use FineTrimKind::{Roll, Slide, Slip};
 use LinkPolicy::{IgnoreLinks, PreserveLinks};
@@ -24,7 +24,12 @@ fn three_shots() -> (Project, [ClipId; 3]) {
         let spec = MediaSourceSpec::new(&format!("shot {index}"), streams, seconds(10.0));
         let media = project.add_source(spec).unwrap();
         let placed = project
-            .place_source(media, SourceEdit::Append, Time::ZERO, PreserveLinks)
+            .place_material(
+                Material::Media(media),
+                SourceEdit::Append,
+                Time::ZERO,
+                PreserveLinks,
+            )
             .unwrap();
         placed.main.clip
     });

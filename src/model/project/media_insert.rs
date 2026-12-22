@@ -83,13 +83,14 @@ impl Project {
         Ok(InsertedMedia { main, sound })
     }
 
-    /// Описание звукового клипа, если в видеофайле есть звук.
+    /// Описание звукового клипа, если у материала с картинкой есть звук.
     fn sound_of(&self, spec: &ClipSpec) -> Option<ClipSpec> {
-        let ClipContent::Media(media) = &spec.content else {
-            return None;
+        let streams = match &spec.content {
+            ClipContent::Media(media) => self.media_source(*media)?.streams(),
+            ClipContent::Compound(compound) => self.compound(*compound)?.streams(),
+            ClipContent::Text { .. } | ClipContent::Adjustment => return None,
         };
-        let has_sound = self.media_source(*media)?.streams().has(MediaKind::Audio);
-        (has_sound && spec.stream() == MediaKind::Video)
+        (streams.has(MediaKind::Audio) && spec.stream() == MediaKind::Video)
             .then(|| spec.clone().with_stream(MediaKind::Audio))
     }
 

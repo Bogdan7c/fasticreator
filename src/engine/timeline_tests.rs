@@ -1,14 +1,12 @@
 use super::*;
-use crate::{
-    media::MediaPath,
-    model::{
-        creative::TransitionKind as DocumentTransition,
-        ids::TrackId,
-        media::{MediaSourceSpec, MediaStreams},
-        project::{ClipFades, ClipSpec, LinkPolicy, Project, Speed, TrackKind, TrackState},
-        settings::ProjectSettings,
-    },
+use crate::model::{
+    creative::TransitionKind as DocumentTransition,
+    ids::TrackId,
+    media::{MediaSourceSpec, MediaStreams},
+    project::{ClipFades, ClipSpec, LinkPolicy, Project, SequenceId, Speed, TrackKind, TrackState},
+    settings::ProjectSettings,
 };
+use std::path::Path;
 
 fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()
@@ -130,9 +128,8 @@ fn speed_and_trim_point_at_the_same_source_moment_as_the_document() {
     let VisualContent::Media(segment) = &built.content else {
         panic!("ожидался файл");
     };
-    assert_eq!(
-        segment.path,
-        PathBuf::from(MediaPath::new("/media/clip.mp4").unwrap().as_str())
+    assert!(
+        matches!(&segment.material, Material::File(path) if path == Path::new("/media/clip.mp4"))
     );
     let at = seconds(4.0);
     let local = to_media_time(at).saturating_sub(built.range.start);
@@ -446,4 +443,93 @@ fn masks_and_blending_reach_the_engine() {
         MaskShape::Ellipse { size: [250.0; 2] }
     );
     assert!((effects[0].masks[0].feather - 20.0).abs() < 1e-3);
+}
+
+fn nested(clip: &VisualClip) -> &Arc<Timeline> {
+    let VisualContent::Media(MediaSegment {
+        material: Material::Montage(inner),
+        ..
+    }) = &clip.content
+    else {
+        panic!("ожидался составной клип")
+    };
+    inner
+}
+
+/// Содержимое составного клипа доходит до движка целиком, а копии делят одну сборку.
+#[test]
+fn a_compound_becomes_a_montage_inside_a_clip() {
+    let mut montage = montage();
+    let picture = montage.add(MediaKind::Video, range(0.0, 2.0), 1.0);
+    let sound = montage.add(MediaKind::Audio, range(0.0, 2.0), 1.0);
+    let folded = montage
+        .project
+        .fold_into_compound(&[picture, sound], LinkPolicy::IgnoreLinks)
+        .unwrap();
+    let compound = montage.project.compound(folded.compound).unwrap().clone();
+    let copy = ClipSpec::compound(&compound, seconds(5.0)).unwrap();
+    montage
+        .project
+        .add_clip(montage.video, copy.with_stream(MediaKind::Video))
+        .unwrap();
+    let timeline = montage.build();
+    let clips: Vec<_> = timeline
+        .visual_tracks
+        .iter()
+        .flat_map(|track| &track.clips)
+        .collect();
+    let [first, second] = clips[..] else {
+        panic!("ожидались две копии")
+    };
+    assert!(Arc::ptr_eq(nested(first), nested(second)));
+    let inner = nested(first);
+    assert_eq!(inner.duration, MediaTime::from_secs_f64(2.0));
+    assert_eq!(inner.visual_tracks[0].clips[0].id, picture.value());
+    let [heard] = &timeline.audio_clips[..] else {
+        panic!("ожидался один общий звук")
+    };
+    let Material::Montage(sounding) = &heard.segment.material else {
+        panic!("ожидался звук составного клипа")
+    };
+    assert_eq!(sounding.audio_clips[0].id, sound.value());
+
+    // Файл пропал: составной клип остаётся, пустеет только его содержимое.
+    let offline = montage.build_offline(&HashSet::from([montage.media]));
+    let hole = nested(&offline.visual_tracks[0].clips[0]);
+    assert!(matches!(
+        hole.visual_tracks[0].clips[0].content,
+        VisualContent::Missing
+    ));
+}
+
+/// Проигрыватель показывает открытый монтаж и замечает правку внутри вложенного.
+#[test]
+fn the_plan_follows_the_open_sequence_and_its_inside() {
+    let mut montage = montage();
+    let picture = montage.add(MediaKind::Video, range(1.0, 3.0), 0.0);
+    let folded = montage
+        .project
+        .fold_into_compound(&[picture], LinkPolicy::IgnoreLinks)
+        .unwrap();
+    let outside = PlaybackPlan::snapshot(&montage.project).unwrap();
+    let shown = HashSet::from([montage.media]);
+    assert!(outside.shows_any_of(&shown, seconds(1.5)));
+    assert!(!outside.shows_any_of(&shown, seconds(0.5)));
+
+    let inside = SequenceId::Compound(folded.compound);
+    montage.project.enter_sequence(inside).unwrap();
+    let opened = PlaybackPlan::snapshot(&montage.project).unwrap();
+    assert_eq!(opened.duration(), seconds(2.0));
+    assert!(!opened.has_same_playback_as(&outside));
+    montage
+        .project
+        .set_track_state(
+            montage.project.tracks()[0].id(),
+            TrackState::Visibility(false),
+        )
+        .unwrap();
+    montage.project.enter_sequence(SequenceId::Root).unwrap();
+    let hidden = PlaybackPlan::snapshot(&montage.project).unwrap();
+    assert!(!hidden.has_same_playback_as(&outside));
+    assert!(!hidden.shows_any_of(&shown, seconds(1.5)));
 }

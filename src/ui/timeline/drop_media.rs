@@ -28,8 +28,8 @@ use crate::editor::{EditorAction, EditorCommand};
 // Импортируем типы документа: описание клипа, скорость, проект и вид дорожки.
 use crate::model::media::MediaKind;
 use crate::model::project::{
-    Clip, ClipOpError, ClipSpec, LinkPolicy, MediaPlace, NewTrackPlace, Placement, Project,
-    SourceEdit, Speed,
+    Clip, ClipOpError, ClipSpec, LinkPolicy, Material, MediaPlace, NewTrackPlace, Placement,
+    Project, SourceEdit, Speed,
 };
 use crate::timeline::snap;
 use crate::ui::timeline::gesture::EditModes;
@@ -145,7 +145,7 @@ pub(super) fn show(
         DropTarget::Insert { at, .. } => {
             actions.push(
                 EditorAction::Command(EditorCommand::PlaceSource {
-                    media: source.id(),
+                    material: Material::Media(source.id()),
                     edit: SourceEdit::Insert,
                     at,
                     links: LinkPolicy::of(ctx.modes.linked),

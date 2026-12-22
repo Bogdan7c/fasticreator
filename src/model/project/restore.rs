@@ -17,7 +17,7 @@ use crate::model::keyframe::ClipKeyframes;
 use crate::model::error::ModelError;
 // Импортируем виды идентификаторов: причина отказа обязана называть вид объекта.
 use crate::model::ids::{
-    ClipId, IdAllocator, IdKind, LinkGroupId, MarkerId, MediaId, TrackId, TransitionId,
+    ClipId, CompoundId, IdAllocator, IdKind, LinkGroupId, MarkerId, MediaId, TrackId, TransitionId,
 };
 // Импортируем маркер линейки: он принадлежит документу, а не дорожке.
 use crate::model::marker::{Marker, MarkerOpError, normalize_marker_name};
@@ -30,7 +30,8 @@ use crate::model::time::{Time, TimeRange};
 
 // Импортируем типы документа, которые собираются из описания.
 use super::{
-    Clip, ClipContent, ClipFades, ClipMotion, ClipOpError, Project, Speed, Track, TrackKind,
+    Clip, ClipContent, ClipFades, ClipMotion, ClipOpError, Compound, Project, SequenceId, Speed,
+    Track, TrackKind,
 };
 // Импортируем правило совместимости дорожки и материала: им пользуется и команда вставки клипа.
 use super::editing::track_accepts_media_kind;
@@ -133,12 +134,28 @@ pub struct ProjectRestore {
     pub settings: ProjectSettings,
     // Источники документа.
     pub sources: Vec<SourceRestore>,
-    // Дорожки документа вместе с клипами.
+    pub montage: MontageRestore,
+    pub compounds: Vec<CompoundRestore>,
+}
+
+/// Один монтаж из файла: главный или содержимое составного клипа.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MontageRestore {
+    // Дорожки вместе с клипами.
     pub tracks: Vec<TrackRestore>,
     // Маркеры линейки.
     pub markers: Vec<MarkerRestore>,
     // Переходы с конкретными IDs boundary-клипов.
     pub transitions: Vec<TransitionRestore>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompoundRestore {
+    pub id: CompoundId,
+    pub name: String,
+    pub length: Time,
+    pub streams: MediaStreams,
+    pub montage: MontageRestore,
 }
 
 /// Описание transition из файла до проверки существования boundary внутри Project.
@@ -167,6 +184,8 @@ pub enum RestoreError {
         // Сам повторно использованный номер.
         value: u64,
     },
+    /// Составной клип без длины: показать его нечем.
+    EmptyCompound,
     // Источник не прошёл проверки модели: имя, длительность или путь.
     SourceRejected(ModelError),
     // Клип не прошёл проверки документа: ссылка, диапазон или вид дорожки.
@@ -183,18 +202,13 @@ impl Project {
     // Проверки идут в том же порядке, что и монтаж: сначала источники, потом дорожки с клипами,
     // потом маркеры. Любая ошибка отменяет сборку: недособранный документ наружу не выходит.
     pub fn restore(parts: ProjectRestore) -> Result<Self, RestoreError> {
-        // Запоминаем занятые номера: счётчик документа выдаёт номера всем видам объектов сразу.
-        let mut used_ids: HashSet<u64> = HashSet::new();
-        // Метки связей, которые уже встретились: повтор разрешён только внутри одной группы.
-        let mut seen_groups: HashSet<u64> = HashSet::new();
-        // Дорожки, занятые участниками каждой группы: связь соединяет клипы разных дорожек.
-        let mut group_tracks: HashMap<u64, HashSet<TrackId>> = HashMap::new();
+        let mut claims = Claims::default();
         // Собираем реестр источников: клипы будут ссылаться на него.
         let mut media = MediaLibrary::default();
         // Проверяем и складываем источники.
         for source in parts.sources {
             // Номер источника обязан быть свободным и ненулевым.
-            claim_id(IdKind::MediaSource, source.id.value(), &mut used_ids)?;
+            claim_id(IdKind::MediaSource, source.id.value(), &mut claims.ids)?;
             // Собираем источник теми же конструкторами, что и команда добавления.
             let built = MediaSource::new(
                 // Потоки источника или выводятся из вида у старого файла.
@@ -235,12 +249,53 @@ impl Project {
             // Кладём источник в реестр: повтор номера отсекает и сам реестр.
             media.add(built).map_err(RestoreError::SourceRejected)?;
         }
+        let mut project = Self::new(parts.settings);
+        project.media = media;
+        // Сначала заводим все составные клипы: они могут лежать друг в друге в любом порядке.
+        let mut montages = vec![(SequenceId::Root, parts.montage)];
+        for compound in parts.compounds {
+            claim_id(IdKind::Compound, compound.id.value(), &mut claims.ids)?;
+            if compound.length <= Time::ZERO {
+                return Err(RestoreError::EmptyCompound);
+            }
+            montages.push((SequenceId::Compound(compound.id), compound.montage));
+            project.restore_compound(Compound::restored(
+                compound.id,
+                compound.name,
+                compound.length,
+                compound.streams,
+            ));
+        }
+        for (sequence, montage) in montages {
+            project
+                .in_sequence(sequence, |project| {
+                    project.restore_montage(montage, &mut claims)
+                })
+                .map_err(|_| RestoreError::EmptyCompound)??;
+        }
+        // Продолжаем нумерацию после самого большого номера документа:
+        // иначе новые объекты получили бы уже занятые номера.
+        project.ids = IdAllocator::after(claims.ids.iter().copied().max())
+            // Исчерпание номеров — тоже отказ, а не молчаливое повторение значений.
+            .ok_or(RestoreError::IdSpaceExhausted)?;
+        // Файл, исправленный руками, мог разойтись с длиной содержимого.
+        project.follow_compounds();
+        // Отдаём собранный документ.
+        Ok(project)
+    }
+
+    /// Наполняет открытый монтаж: дорожки, клипы, переходы и маркеры.
+    fn restore_montage(
+        &mut self,
+        montage: MontageRestore,
+        claims: &mut Claims,
+    ) -> Result<(), RestoreError> {
         // Собираем каркас дорожек без клипов: клипы проверяются уже собранным документом.
-        let mut tracks = Vec::with_capacity(parts.tracks.len());
+        let mut tracks = Vec::with_capacity(montage.tracks.len());
         // Проверяем и складываем дорожки с их состоянием.
-        for track in &parts.tracks {
+        for track in &montage.tracks {
             // Номер дорожки обязан быть свободным и ненулевым.
-            claim_id(IdKind::Track, track.id.value(), &mut used_ids)?;
+            claim_id(IdKind::Track, track.id.value(), &mut claims.ids)?;
             // Создаём пустую дорожку штатным конструктором.
             let mut built = Track::new(track.id, track.kind, &track.name);
             // Переносим состояние дорожки: видимость, блокировку и звук.
@@ -250,37 +305,23 @@ impl Project {
             // Дорожки стоят в документе в том порядке, в котором записаны в файле.
             tracks.push(built);
         }
-        // Собираем документ без клипов и маркеров: он нужен проверкам клипов.
-        let mut project = Self {
-            // Настройки пришли из описания и уже проверены своими конструкторами.
-            settings: parts.settings,
-            // Источники документа.
-            media,
-            // Дорожки в порядке отображения.
-            tracks,
-            // Маркеров пока нет: они добавляются последними.
-            markers: Vec::new(),
-            // Переходы добавляются после клипов: тогда boundary проверяется по собранному документу.
-            transitions: Vec::new(),
-            // Счётчик поставим последним, когда будут известны все занятые номера.
-            ids: IdAllocator::default(),
-        };
+        self.tracks = tracks;
         // Проверяем и раскладываем клипы по дорожкам.
-        for (index, track) in parts.tracks.into_iter().enumerate() {
+        for (index, track) in montage.tracks.into_iter().enumerate() {
             // Вид дорожки нужен для проверки совместимости с материалом клипа.
             let track_kind = track.kind;
             // Разбираем клипы дорожки по одному.
             for clip in track.clips {
                 // Номер клипа обязан быть свободным и ненулевым.
-                claim_id(IdKind::Clip, clip.id.value(), &mut used_ids)?;
+                claim_id(IdKind::Clip, clip.id.value(), &mut claims.ids)?;
                 // Effect instance имеет свой stable ID и не может совпасть ни с клипом, ни с другим effect.
                 for mask in clip.masks.masks() {
-                    claim_id(IdKind::Mask, mask.id().value(), &mut used_ids)?;
+                    claim_id(IdKind::Mask, mask.id().value(), &mut claims.ids)?;
                 }
                 for effect in clip.effects.instances() {
-                    claim_id(IdKind::Effect, effect.id().value(), &mut used_ids)?;
+                    claim_id(IdKind::Effect, effect.id().value(), &mut claims.ids)?;
                     for mask in effect.masks().masks() {
-                        claim_id(IdKind::Mask, mask.id().value(), &mut used_ids)?;
+                        claim_id(IdKind::Mask, mask.id().value(), &mut claims.ids)?;
                     }
                 }
                 // Метка связи занимает номер в том же пространстве: иначе новая группа
@@ -288,11 +329,11 @@ impl Project {
                 let mut link = clip.link;
                 if let Some(group) = clip.link {
                     // Повтор метки у клипов одной группы — это и есть группа, а не ошибка файла.
-                    claim_group_id(group, &mut used_ids, &mut seen_groups)?;
+                    claim_group_id(group, &mut claims.ids, &mut claims.groups)?;
                     // Участники группы лежат на разных дорожках. Прежние версии нарушали это,
                     // разрезая связанную пару; такой клип открывается без связи, а не
                     // отнимает у пользователя весь проект.
-                    let tracks = group_tracks.entry(group.value()).or_default();
+                    let tracks = claims.group_tracks.entry(group.value()).or_default();
                     if !tracks.insert(track.id) {
                         link = None;
                     }
@@ -308,13 +349,15 @@ impl Project {
                     // Файл прежнего вида поток не записывал: поток — основной вид источника.
                     None => match &clip.content {
                         // Медиаклип берёт основной поток своего источника.
-                        ClipContent::Media(media) => project
+                        ClipContent::Media(media) => self
                             .media_source(*media)
                             .map(|source| source.kind())
                             // Оборванную ссылку отклонит проверка содержимого ниже.
                             .unwrap_or(MediaKind::Video),
                         // Текстовому клипу поток не нужен: значение несущественно.
-                        ClipContent::Text { .. } | ClipContent::Adjustment => MediaKind::Video,
+                        ClipContent::Text { .. }
+                        | ClipContent::Adjustment
+                        | ClipContent::Compound(_) => MediaKind::Video,
                     },
                 };
                 let text_presentation = match &clip.content {
@@ -322,7 +365,9 @@ impl Project {
                         clip.text_presentation
                             .unwrap_or_else(TextPresentation::title),
                     ),
-                    ClipContent::Media(_) | ClipContent::Adjustment => None,
+                    ClipContent::Media(_) | ClipContent::Adjustment | ClipContent::Compound(_) => {
+                        None
+                    }
                 };
                 // Собираем клип из описания.
                 let built = Clip {
@@ -363,11 +408,10 @@ impl Project {
                     .validate_animation()
                     .map_err(|error| RestoreError::ClipRejected(ClipOpError::Keyframe(error)))?;
                 // Проверяем содержимое теми же правилами, что и команда вставки клипа.
-                project
-                    .validate_clip_content(&built)
+                self.validate_clip_content(&built)
                     .map_err(RestoreError::ClipRejected)?;
                 // Узнаём вид материала клипа: у текста материала нет.
-                let media_kind = project
+                let media_kind = self
                     .media_kind_of(&built)
                     .map_err(RestoreError::ClipRejected)?;
                 // Дорожка обязана принимать материал такого вида.
@@ -380,20 +424,19 @@ impl Project {
                 // Пересечение на главной дорожке чтением не отклоняется: это правило правки,
                 // а не инвариант документа. Оверлейные дорожки накладывают клипы по смыслу слоя,
                 // а файл читается таким, каким был записан.
-                project.tracks[index].insert_clip(built);
+                self.tracks[index].insert_clip(built);
             }
         }
         // Переход строится только после всех клипов: boundary проверяет их реальное соседство.
-        for transition in parts.transitions {
-            claim_id(IdKind::Transition, transition.id.value(), &mut used_ids)?;
-            project
-                .validate_transition_for_restore(
-                    transition.outgoing,
-                    transition.incoming,
-                    transition.duration,
-                )
-                .map_err(RestoreError::ClipRejected)?;
-            project.transitions.push(Transition::new(
+        for transition in montage.transitions {
+            claim_id(IdKind::Transition, transition.id.value(), &mut claims.ids)?;
+            self.validate_transition_for_restore(
+                transition.outgoing,
+                transition.incoming,
+                transition.duration,
+            )
+            .map_err(RestoreError::ClipRejected)?;
+            self.transitions.push(Transition::new(
                 transition.id,
                 transition.outgoing,
                 transition.incoming,
@@ -402,15 +445,15 @@ impl Project {
             ));
         }
         // Разбираем маркеры: они стоят в порядке времени и не делят один кадр проекта.
-        for marker in parts.markers {
+        for marker in montage.markers {
             // Номер маркера обязан быть свободным и ненулевым.
-            claim_id(IdKind::Marker, marker.id.value(), &mut used_ids)?;
+            claim_id(IdKind::Marker, marker.id.value(), &mut claims.ids)?;
             // Отрицательного времени на линейке не существует.
             if marker.at.is_negative() {
                 return Err(RestoreError::MarkerRejected(MarkerOpError::NegativeTime));
             }
             // Два маркера в одном кадре проекта неразличимы: отказываем честно.
-            if project.marker_frame_taken(marker.at, None) {
+            if self.marker_frame_taken(marker.at, None) {
                 return Err(RestoreError::MarkerRejected(
                     MarkerOpError::DuplicateInFrame,
                 ));
@@ -425,22 +468,26 @@ impl Project {
                 None => None,
             };
             // Находим место маркера в порядке времени.
-            let position = project.marker_position(marker.at);
+            let position = self.marker_position(marker.at);
             // Собираем маркер: подпись ставится там же, где и команда её меняет.
             let mut built = Marker::new(marker.id, marker.at);
             // Запоминаем нормализованную подпись.
             built.set_name(name);
             // Ставим маркер в найденное место.
-            project.markers.insert(position, built);
+            self.markers.insert(position, built);
         }
-        // Продолжаем нумерацию после самого большого номера документа:
-        // иначе новые объекты получили бы уже занятые номера.
-        project.ids = IdAllocator::after(used_ids.iter().copied().max())
-            // Исчерпание номеров — тоже отказ, а не молчаливое повторение значений.
-            .ok_or(RestoreError::IdSpaceExhausted)?;
-        // Отдаём собранный документ.
-        Ok(project)
+        Ok(())
     }
+}
+
+/// Занятые номера: счётчик документа выдаёт номера всем видам объектов сразу.
+#[derive(Debug, Default)]
+struct Claims {
+    ids: HashSet<u64>,
+    /// Метки связей, которые уже встретились: повтор разрешён только внутри одной группы.
+    groups: HashSet<u64>,
+    /// Дорожки участников каждой группы: связь соединяет клипы разных дорожек.
+    group_tracks: HashMap<u64, HashSet<TrackId>>,
 }
 
 // Занять номер за связью клипов: повтор метки у клипов одной группы — норма.
@@ -607,26 +654,29 @@ mod tests {
             // Один источник.
             sources: vec![source_restore(1)],
             // Одна дорожка с клипом.
-            tracks: vec![TrackRestore {
-                // Номер дорожки.
-                id: TrackId::from_value(2),
-                // Видеодорожка принимает видеоматериал.
-                kind: TrackKind::Video,
-                // Подпись дорожки.
-                name: "V1".to_string(),
-                // Дорожка видима.
-                visible: true,
-                // Правки разрешены.
-                locked: false,
-                // Звук дорожки включён.
-                muted: false,
-                // Один клип на дорожке.
-                clips: vec![clip_restore(3, 1, 0.0, 5.0)],
-            }],
-            // Маркеров нет.
-            markers: Vec::new(),
-            // Переходов нет.
-            transitions: Vec::new(),
+            montage: MontageRestore {
+                tracks: vec![TrackRestore {
+                    // Номер дорожки.
+                    id: TrackId::from_value(2),
+                    // Видеодорожка принимает видеоматериал.
+                    kind: TrackKind::Video,
+                    // Подпись дорожки.
+                    name: "V1".to_string(),
+                    // Дорожка видима.
+                    visible: true,
+                    // Правки разрешены.
+                    locked: false,
+                    // Звук дорожки включён.
+                    muted: false,
+                    // Один клип на дорожке.
+                    clips: vec![clip_restore(3, 1, 0.0, 5.0)],
+                }],
+                // Маркеров нет.
+                markers: Vec::new(),
+                // Переходов нет.
+                transitions: Vec::new(),
+            },
+            compounds: Vec::new(),
         }
     }
 
@@ -640,7 +690,7 @@ mod tests {
         // Описание с одним клипом.
         let mut parts = minimal_restore();
         // Метка связи повторяет номер клипа: так файл связал бы группу с чужим объектом.
-        parts.tracks[0].clips[0].link = Some(LinkGroupId::from_value(3));
+        parts.montage.tracks[0].clips[0].link = Some(LinkGroupId::from_value(3));
         // Сборка обязана отказать, назвав вид объекта и номер.
         assert_eq!(
             Project::restore(parts),
@@ -658,7 +708,7 @@ mod tests {
         // Описание со вторым клипом на второй дорожке.
         let mut parts = minimal_restore();
         // Вторая видеодорожка нужна второму клипу: связь соединяет разные дорожки.
-        parts.tracks.push(TrackRestore {
+        parts.montage.tracks.push(TrackRestore {
             // Номер дорожки.
             id: TrackId::from_value(4),
             // Видеодорожка принимает видеоматериал.
@@ -675,8 +725,8 @@ mod tests {
             clips: vec![clip_restore(5, 1, 6.0, 8.0)],
         });
         // Оба клипа получают одну метку группы: это и есть связь, а не ошибка файла.
-        parts.tracks[0].clips[0].link = Some(LinkGroupId::from_value(9));
-        parts.tracks[1].clips[0].link = Some(LinkGroupId::from_value(9));
+        parts.montage.tracks[0].clips[0].link = Some(LinkGroupId::from_value(9));
+        parts.montage.tracks[1].clips[0].link = Some(LinkGroupId::from_value(9));
         // Документ собирается.
         let project = Project::restore(parts).expect("описание должно собраться");
         // Оба клипа видят друг друга участниками связи.
@@ -686,7 +736,7 @@ mod tests {
         );
         // Нулевая метка связи отклоняется: ноль не был настоящим номером.
         let mut zero = minimal_restore();
-        zero.tracks[0].clips[0].link = Some(LinkGroupId::from_value(0));
+        zero.montage.tracks[0].clips[0].link = Some(LinkGroupId::from_value(0));
         assert_eq!(
             Project::restore(zero),
             Err(RestoreError::ZeroId {
@@ -702,13 +752,18 @@ mod tests {
         // Описание с тремя клипами: один на первой дорожке и два на второй.
         let mut parts = minimal_restore();
         // Вторая дорожка несёт двух участников группы.
-        parts.tracks.push(track_restore(4, "V2", 5, 6.0, 8.0));
+        parts
+            .montage
+            .tracks
+            .push(track_restore(4, "V2", 5, 6.0, 8.0));
         // Второй клип второй дорожки встаёт следом за первым.
-        parts.tracks[1].clips.push(clip_restore(6, 1, 10.0, 12.0));
+        parts.montage.tracks[1]
+            .clips
+            .push(clip_restore(6, 1, 10.0, 12.0));
         // Метку получают все три клипа: один на первой дорожке и два на второй.
-        parts.tracks[0].clips[0].link = Some(LinkGroupId::from_value(11));
-        parts.tracks[1].clips[0].link = Some(LinkGroupId::from_value(11));
-        parts.tracks[1].clips[1].link = Some(LinkGroupId::from_value(11));
+        parts.montage.tracks[0].clips[0].link = Some(LinkGroupId::from_value(11));
+        parts.montage.tracks[1].clips[0].link = Some(LinkGroupId::from_value(11));
+        parts.montage.tracks[1].clips[1].link = Some(LinkGroupId::from_value(11));
         let project = Project::restore(parts).expect("проект открывается");
         let links: Vec<_> = project
             .tracks()
@@ -729,7 +784,7 @@ mod tests {
         // Описание с одним клипом, помеченным группой.
         let mut parts = minimal_restore();
         // Метка группы у единственного клипа.
-        parts.tracks[0].clips[0].link = Some(LinkGroupId::from_value(9));
+        parts.montage.tracks[0].clips[0].link = Some(LinkGroupId::from_value(9));
         // Документ собирается.
         let project = Project::restore(parts).expect("описание должно собраться");
         // Партнёров у клипа нет: связь ведёт себя как отсутствие связи.
@@ -797,7 +852,7 @@ mod tests {
         // Дорожка и клип претендуют на один номер.
         let mut parts = minimal_restore();
         // Ставим клипу номер дорожки.
-        parts.tracks[0].clips[0].id = ClipId::from_value(2);
+        parts.montage.tracks[0].clips[0].id = ClipId::from_value(2);
         // Сборка обязана отказать.
         assert_eq!(
             Project::restore(parts),
@@ -827,7 +882,7 @@ mod tests {
         // Описываем дорожку с нулевым номером.
         let mut parts = minimal_restore();
         // Ноль не выдаётся документом.
-        parts.tracks[0].id = TrackId::from_value(0);
+        parts.montage.tracks[0].id = TrackId::from_value(0);
         // Сборка обязана отказать.
         assert_eq!(
             Project::restore(parts),
@@ -844,7 +899,7 @@ mod tests {
         // Клип ссылается на источник, которого нет в описании.
         let mut parts = minimal_restore();
         // Меняем ссылку клипа на несуществующий источник.
-        parts.tracks[0].clips[0].content = ClipContent::Media(MediaId::from_value(77));
+        parts.montage.tracks[0].clips[0].content = ClipContent::Media(MediaId::from_value(77));
         // Сборка обязана отказать.
         assert_eq!(
             Project::restore(parts),
@@ -859,7 +914,7 @@ mod tests {
         // Источник длится двадцать секунд, клип просит сорок.
         let mut parts = minimal_restore();
         // Диапазон клипа выходит за материал.
-        parts.tracks[0].clips[0] = clip_restore(3, 1, 0.0, 40.0);
+        parts.montage.tracks[0].clips[0] = clip_restore(3, 1, 0.0, 40.0);
         // Сборка обязана отказать.
         assert_eq!(
             Project::restore(parts),
@@ -880,8 +935,8 @@ mod tests {
         parts.sources[0].kind = MediaKind::Audio;
         parts.sources[0].streams = Some(MediaStreams::only(MediaKind::Audio));
         // Дорожка звуковая, клип поток не записывает.
-        parts.tracks[0].kind = TrackKind::Audio;
-        parts.tracks[0].clips[0].stream = None;
+        parts.montage.tracks[0].kind = TrackKind::Audio;
+        parts.montage.tracks[0].clips[0].stream = None;
         // Сборка выводит поток из вида источника.
         let project = Project::restore(parts).expect("описание должно собраться");
         // Клип звукового источника берёт волну.
@@ -896,8 +951,8 @@ mod tests {
         // дорожки, и новая проверка потока не должна подменять эту причину.
         let mut parts = minimal_restore();
         // Дорожка становится звуковой, клип поток не записывает.
-        parts.tracks[0].kind = TrackKind::Audio;
-        parts.tracks[0].clips[0].stream = None;
+        parts.montage.tracks[0].kind = TrackKind::Audio;
+        parts.montage.tracks[0].clips[0].stream = None;
         // Сборка обязана отказать с прежней причиной, а не новой причиной про поток.
         assert_eq!(
             Project::restore(parts),
@@ -912,7 +967,7 @@ mod tests {
         // Источник набора — чистое видео.
         let mut parts = minimal_restore();
         // Клип просит звук, которого в источнике нет.
-        parts.tracks[0].clips[0].stream = Some(MediaKind::Audio);
+        parts.montage.tracks[0].clips[0].stream = Some(MediaKind::Audio);
         // Сборка обязана отказать с причиной потока.
         assert_eq!(
             Project::restore(parts),
@@ -927,7 +982,7 @@ mod tests {
         // Текстовый клип на видеодорожке смысла не имеет.
         let mut parts = minimal_restore();
         // Заменяем содержимое клипа на текст.
-        parts.tracks[0].clips[0].content = ClipContent::Text {
+        parts.montage.tracks[0].clips[0].content = ClipContent::Text {
             // Текст проекта.
             text: "hello".to_string(),
         };
@@ -945,7 +1000,7 @@ mod tests {
         // В файле клипы идут в обратном порядке.
         let mut parts = minimal_restore();
         // Второй клип начинается раньше первого.
-        parts.tracks[0].clips = vec![
+        parts.montage.tracks[0].clips = vec![
             // Поздний клип записан первым.
             clip_restore(3, 1, 10.0, 15.0),
             // Ранний клип записан вторым.
@@ -976,7 +1031,7 @@ mod tests {
         // Два маркера стоят неразличимо близко.
         let mut parts = minimal_restore();
         // Маркеры идут с разницей в один тик при 30 кадрах в секунду.
-        parts.markers = vec![
+        parts.montage.markers = vec![
             // Первый маркер в нуле.
             marker_restore(10, Time::ZERO),
             // Второй маркер на тик позже: это тот же кадр.
@@ -998,7 +1053,7 @@ mod tests {
         // В файле маркеры идут в обратном порядке.
         let mut parts = minimal_restore();
         // Поздний маркер записан первым.
-        parts.markers = vec![
+        parts.montage.markers = vec![
             // Маркер на пятой секунде.
             marker_restore(10, Time::try_from_secs_f64(5.0).unwrap()),
             // Маркер на второй секунде.
@@ -1025,9 +1080,9 @@ mod tests {
         // Дорожка записана скрытой, заблокированной и приглушённой.
         let mut parts = minimal_restore();
         // Ставим все три признака.
-        parts.tracks[0].visible = false;
-        parts.tracks[0].locked = true;
-        parts.tracks[0].muted = true;
+        parts.montage.tracks[0].visible = false;
+        parts.montage.tracks[0].locked = true;
+        parts.montage.tracks[0].muted = true;
         // Собираем документ.
         let project = Project::restore(parts).expect("описание должно собраться");
         // Признаки дошли до документа.
@@ -1067,9 +1122,9 @@ mod tests {
         // Клип записан со скоростью два и своим стилем.
         let mut parts = minimal_restore();
         // Ставим скорость два.
-        parts.tracks[0].clips[0].speed = Speed::from_multiplier(2.0).unwrap();
+        parts.montage.tracks[0].clips[0].speed = Speed::from_multiplier(2.0).unwrap();
         // Ставим заметный стиль.
-        parts.tracks[0].clips[0].style.opacity = 42.0;
+        parts.montage.tracks[0].clips[0].style.opacity = 42.0;
         // Собираем документ.
         let project = Project::restore(parts).expect("описание должно собраться");
         // Находим клип в документе.

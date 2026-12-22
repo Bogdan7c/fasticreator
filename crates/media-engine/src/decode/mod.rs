@@ -2,6 +2,7 @@
 pub(crate) mod audio;
 mod audio_source;
 mod backward;
+pub(crate) mod plain_sound;
 pub(crate) mod stream;
 pub(crate) mod video;
 

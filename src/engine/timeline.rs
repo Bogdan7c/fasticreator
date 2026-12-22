@@ -1,12 +1,12 @@
 //! Перевод снимка документа в таймлайн движка: единицы, порядок слоёв, эффекты, переходы.
 use super::plan::{
-    PlaybackPlan, PlaybackTrack,
+    MontagePlan, PlaybackPlan, PlaybackTrack,
     track::{PlaybackClip, SelectedStream},
 };
 use super::{effects, masks};
 use crate::model::{
     creative::{self, EffectInstance, TextKind},
-    ids::{ClipId, MediaId},
+    ids::{ClipId, CompoundId, MediaId},
     media::MediaKind,
     project::{ClipContent, ClipMotion},
     time::{Time, TimeRange},
@@ -16,6 +16,7 @@ use media_engine::{
     timeline::*,
 };
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet},
     fmt::{Debug, Formatter},
     path::PathBuf,
@@ -40,10 +41,19 @@ fn to_media_range(range: TimeRange) -> MediaRange {
 
 /// Собирает таймлайн движка. `offline` — материалы, чьих файлов сейчас нет на месте.
 pub(crate) fn build_timeline(plan: &PlaybackPlan, offline: &HashSet<MediaId>) -> Timeline {
-    let files = SourceFiles::new(plan, offline);
+    let materials = Materials::new(plan, offline);
+    montage_timeline(plan, plan.montage(), &materials)
+}
+
+/// Один монтаж: открытый или вложенный. Кадр, частота и звук у них общие — проектные.
+fn montage_timeline(
+    plan: &PlaybackPlan,
+    montage: &MontagePlan,
+    materials: &Materials<'_>,
+) -> Timeline {
     let settings = plan.settings();
     let rate = settings.frame_rate().ratio();
-    let transitions = Transitions::new(plan);
+    let transitions = Transitions::new(montage);
     Timeline {
         canvas: PixelSize {
             width: settings.frame_size().width(),
@@ -57,30 +67,31 @@ pub(crate) fn build_timeline(plan: &PlaybackPlan, offline: &HashSet<MediaId>) ->
             sample_rate: settings.audio().sample_rate_hz(),
             channels: settings.audio().channels(),
         },
-        duration: to_media_time(plan.duration()),
+        duration: to_media_time(montage.duration()),
         // В документе верхняя дорожка первая, движок рисует снизу вверх.
-        visual_tracks: plan
+        visual_tracks: montage
             .visual()
             .tracks()
             .iter()
             .rev()
             .filter(|track| track.contributes_to_output())
-            .map(|track| visual_track(track, &files, &transitions))
+            .map(|track| visual_track(track, materials, &transitions))
             .collect(),
-        audio_clips: sounding_clips(plan)
+        audio_clips: sounding_clips(montage)
             // У стоп-кадра звука нет: время в нём стоит.
             .filter(|(_, clip)| clip.motion() != ClipMotion::Hold)
-            .filter_map(|(height, clip)| audio_clip(height, clip, &files, &transitions))
+            .filter_map(|(height, clip)| audio_clip(height, clip, materials, &transitions))
             .collect(),
-        audio_layers: sounding_clips(plan)
+        audio_layers: sounding_clips(montage)
             .filter_map(|(height, clip)| audio_layer(height, clip))
             .collect(),
     }
 }
 
 /// Включённые клипы слышимых дорожек и высота их дорожки, считая снизу.
-fn sounding_clips(plan: &PlaybackPlan) -> impl Iterator<Item = (usize, &PlaybackClip)> {
-    plan.audio()
+fn sounding_clips(montage: &MontagePlan) -> impl Iterator<Item = (usize, &PlaybackClip)> {
+    montage
+        .audio()
         .tracks()
         .iter()
         .rev()
@@ -90,13 +101,21 @@ fn sounding_clips(plan: &PlaybackPlan) -> impl Iterator<Item = (usize, &Playback
         .filter(|(_, clip)| clip.enabled())
 }
 
-/// Где лежит файл каждого материала. Недоступные материалы сюда не попадают.
-struct SourceFiles(HashMap<MediaId, PathBuf>);
+/// Из чего сделаны клипы: файлы и собранные составные клипы.
+struct Materials<'plan> {
+    plan: &'plan PlaybackPlan,
+    /// Где лежит файл каждого материала. Недоступные материалы сюда не попадают.
+    files: HashMap<MediaId, PathBuf>,
+    /// Каждый составной клип собирается один раз, сколько бы копий его ни показывало.
+    montages: RefCell<HashMap<CompoundId, Arc<Timeline>>>,
+}
 
-impl SourceFiles {
-    fn new(plan: &PlaybackPlan, offline: &HashSet<MediaId>) -> Self {
-        Self(
-            plan.sources()
+impl<'plan> Materials<'plan> {
+    fn new(plan: &'plan PlaybackPlan, offline: &HashSet<MediaId>) -> Self {
+        Self {
+            plan,
+            files: plan
+                .sources()
                 .iter()
                 .filter(|source| !offline.contains(&source.resolved().media()))
                 .filter_map(|source| {
@@ -104,10 +123,32 @@ impl SourceFiles {
                     Some((source.resolved().media(), PathBuf::from(path.as_str())))
                 })
                 .collect(),
-        )
+            montages: RefCell::default(),
+        }
     }
 
-    fn segment(&self, media: MediaId, clip: &PlaybackClip) -> Option<MediaSegment> {
+    /// Содержимое составного клипа. Клип не бывает вложен сам в себя — это держит документ,
+    /// поэтому спуск всегда заканчивается.
+    fn montage(&self, compound: CompoundId) -> Option<Arc<Timeline>> {
+        if let Some(ready) = self.montages.borrow().get(&compound) {
+            return Some(ready.clone());
+        }
+        let montage = self.plan.compound(compound)?;
+        let built = Arc::new(montage_timeline(self.plan, montage, self));
+        self.montages.borrow_mut().insert(compound, built.clone());
+        Some(built)
+    }
+
+    /// Материал клипа. `None` — у клипа его нет или файл недоступен.
+    fn material(&self, clip: &PlaybackClip) -> Option<Material> {
+        match clip.content() {
+            ClipContent::Media(media) => self.files.get(media).cloned().map(Material::File),
+            ClipContent::Compound(compound) => self.montage(*compound).map(Material::Montage),
+            ClipContent::Text { .. } | ClipContent::Adjustment => None,
+        }
+    }
+
+    fn segment(&self, clip: &PlaybackClip) -> Option<MediaSegment> {
         let speed = clip.speed().ratio();
         let forward = signed(speed.numerator());
         let start = to_media_time(clip.source_time_at(clip.timeline().start()));
@@ -118,7 +159,7 @@ impl SourceFiles {
             ClipMotion::Hold => (0, start),
         };
         Some(MediaSegment {
-            path: self.0.get(&media)?.clone(),
+            material: self.material(clip)?,
             source_start,
             speed: PlaybackSpeed {
                 numerator,
@@ -139,9 +180,9 @@ struct Transitions<'plan> {
 }
 
 impl<'plan> Transitions<'plan> {
-    fn new(plan: &'plan PlaybackPlan) -> Self {
+    fn new(montage: &'plan MontagePlan) -> Self {
         Self {
-            all: plan.transitions(),
+            all: montage.transitions(),
         }
     }
 
@@ -161,7 +202,7 @@ impl<'plan> Transitions<'plan> {
 
 fn visual_track(
     track: &PlaybackTrack,
-    files: &SourceFiles,
+    materials: &Materials<'_>,
     transitions: &Transitions<'_>,
 ) -> VisualTrack {
     VisualTrack {
@@ -169,7 +210,7 @@ fn visual_track(
             .clips()
             .iter()
             .filter(|clip| clip.enabled())
-            .filter_map(|clip| visual_clip(clip, files))
+            .filter_map(|clip| visual_clip(clip, materials))
             .collect(),
         transitions: transitions
             .all
@@ -205,17 +246,17 @@ fn visual_transition(transition: &creative::Transition, cut: MediaTime) -> Optio
     })
 }
 
-fn visual_clip(clip: &PlaybackClip, files: &SourceFiles) -> Option<VisualClip> {
+fn visual_clip(clip: &PlaybackClip, materials: &Materials<'_>) -> Option<VisualClip> {
     let content = match clip.content() {
         ClipContent::Text { text } => text_content(text, clip),
         ClipContent::Adjustment => VisualContent::Adjustment,
-        ClipContent::Media(media) => {
+        ClipContent::Media(_) | ClipContent::Compound(_) => {
             // Звуковой поток на видимой дорожке картинки не даёт.
-            if clip.selected_stream() != SelectedStream::Media(MediaKind::Video) {
+            if clip.selected_stream().of_material() != Some(MediaKind::Video) {
                 return None;
             }
-            files
-                .segment(*media, clip)
+            materials
+                .segment(clip)
                 .map_or(VisualContent::Missing, VisualContent::Media)
         }
     };
@@ -261,17 +302,14 @@ fn text_content(text: &str, clip: &PlaybackClip) -> VisualContent {
 fn audio_clip(
     height: usize,
     clip: &PlaybackClip,
-    files: &SourceFiles,
+    materials: &Materials<'_>,
     transitions: &Transitions<'_>,
 ) -> Option<AudioClip> {
-    let ClipContent::Media(media) = clip.content() else {
-        return None;
-    };
-    if clip.selected_stream() != SelectedStream::Media(MediaKind::Audio) {
+    if clip.selected_stream().of_material() != Some(MediaKind::Audio) {
         return None;
     }
     // Недоступный файл молчит; о пропаже сообщает библиотека.
-    let mut segment = files.segment(*media, clip)?;
+    let mut segment = materials.segment(clip)?;
     let mut range = to_media_range(clip.timeline());
     let (before, after) = transitions.halves(clip.id());
     // Раньше начала файла заглянуть нельзя: наложение укорачивается до запаса материала.

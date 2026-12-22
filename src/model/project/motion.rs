@@ -7,7 +7,7 @@ use crate::model::ids::ClipId;
 use crate::model::time::{TICKS_PER_SECOND, Time, TimeRange, TimeSpan};
 
 /// Один отсчёт звука 48 кГц: погрешность короче него не видна и не слышна.
-const MATERIAL_ROUNDING: Time = Time::from_ticks(TICKS_PER_SECOND / 48_000);
+pub(super) const MATERIAL_ROUNDING: Time = Time::from_ticks(TICKS_PER_SECOND / 48_000);
 
 /// Как клип проходит по своему материалу.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -104,7 +104,7 @@ impl Project {
         let mut outcome = EditOutcome::Unchanged;
         for id in self.with_partners(clips, links) {
             let clip = self.editable_clip_mut(id)?;
-            let turns = clip.media_source().is_some() && clip.motion != ClipMotion::Hold;
+            let turns = clip.has_material() && clip.motion != ClipMotion::Hold;
             if turns && clip.motion != motion {
                 clip.motion = motion;
                 outcome = EditOutcome::Changed;
@@ -124,8 +124,7 @@ impl Project {
     ) -> Result<ClipId, ClipOpError> {
         let track = self.editable_track_of(clip)?;
         let original = self.clip(clip).ok_or(ClipOpError::ClipNotFound)?;
-        if !original.accepts_effects_on(EffectTarget::Picture) || original.media_source().is_none()
-        {
+        if !original.accepts_effects_on(EffectTarget::Picture) || !original.has_material() {
             return Err(ClipOpError::EffectUnsupportedForClip);
         }
         if !original.timeline().contains(at) {

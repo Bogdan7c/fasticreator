@@ -64,6 +64,15 @@ pub fn media(name: &str, arguments: &str) -> PathBuf {
     path
 }
 
+/// Одноцветная картинка размером с кадр теста.
+pub fn solid(color: &str) -> PathBuf {
+    let name = format!("solid-{color}.png");
+    media(
+        &name,
+        &format!("-f lavfi -i color=0x{color}:s=640x360,format=rgb24 -frames:v 1"),
+    )
+}
+
 /// Четыре цветных четверти: по ним видны поворот, отражение и кадрирование.
 /// Красная слева вверху, зелёная справа вверху, синяя слева внизу, белая справа внизу.
 pub fn quadrants() -> PathBuf {
@@ -115,7 +124,7 @@ pub fn range(start: f64, end: f64) -> MediaRange {
 
 pub fn segment(path: PathBuf, start: f64) -> MediaSegment {
     MediaSegment {
-        path,
+        material: Material::File(path),
         source_start: seconds(start),
         speed: PlaybackSpeed::NORMAL,
     }

@@ -5,7 +5,7 @@
 use super::*;
 // Импортируем границу памяти истории: проверка сравнивает с ней число отмен.
 use crate::editor::history::HISTORY_CAPACITY;
-use crate::model::project::{GapPolicy, LinkPolicy};
+use crate::model::project::{GapPolicy, LinkPolicy, Material};
 // Импортируем системное время: успешная запись сообщает своё время.
 use std::time::SystemTime;
 
@@ -728,7 +728,7 @@ fn undo_returns_the_project_format_together_with_the_first_clip() {
     let media = controller.document().media_sources()[0].id();
     controller
         .apply(EditorCommand::PlaceSource {
-            media,
+            material: Material::Media(media),
             edit: SourceEdit::Append,
             at: Time::ZERO,
             links: LinkPolicy::PreserveLinks,

@@ -21,7 +21,7 @@ use crate::model::mask::MaskStack;
 use crate::model::error::ModelError;
 // Импортируем устойчивые идентификаторы документа.
 use crate::model::ids::{
-    ClipId, EffectId, IdAllocator, LinkGroupId, MediaId, TrackId, TransitionId,
+    ClipId, CompoundId, EffectId, IdAllocator, LinkGroupId, MediaId, TrackId, TransitionId,
 };
 // Импортируем маркер линейки: это содержимое проекта, а не состояние интерфейса.
 use crate::model::marker::Marker;
@@ -39,6 +39,8 @@ mod adjustment;
 mod editing;
 // Производный индекс интервалов принадлежит дорожке и учитывает перекрытия клипов.
 mod clip_intervals;
+/// Составные клипы: монтаж внутри монтажа.
+mod compound;
 // Буфер копирования клипов: модель сохраняет и вставляет фрагменты без участия UI.
 mod clipboard;
 // Подмодуль типизированных текстовых свойств, effect stack и переходов.
@@ -76,6 +78,9 @@ mod tests;
 
 // Отдаём наружу план правки и его шаги: их читают интерфейс и жест таймлайна.
 pub use adjustment::stream_of;
+pub use compound::{
+    Compound, CompoundOpError, FoldedClips, LostOnUnfold, MontageView, SequenceId, UnfoldedClips,
+};
 pub use fine_trim::{FineTrim, FineTrimKind};
 pub use magnetic_move::{LiftPlan, MagneticMove};
 pub use masks::MaskEdit;
@@ -84,7 +89,7 @@ pub use motion::ClipMotion;
 pub use operations::GapPolicy;
 pub use placement::{EditPlan, EditStep, PlacedClip, Placement, PlannedClip, ShiftPlan};
 pub use presence::ClipFades;
-pub use source_edits::SourceEdit;
+pub use source_edits::{Material, SourceEdit};
 pub use track_cleanup::TrackCleanup;
 // Буфер clipboard остаётся модельным значением: UI хранит его, но не видит внутренности клипов.
 pub use clipboard::ClipClipboard;
@@ -230,6 +235,8 @@ pub enum ClipContent {
     },
     /// Своего материала нет: эффекты клипа меняют всё, что лежит под ним.
     Adjustment,
+    /// Другой монтаж проекта, показанный одним клипом.
+    Compound(CompoundId),
 }
 
 // Описание нового клипа: то, что команда вставки передаёт владельцу документа.
@@ -501,7 +508,9 @@ impl Clip {
                 .map(str::trim)
                 .find(|line| !line.is_empty())
                 .unwrap_or(&self.name),
-            ClipContent::Media(_) | ClipContent::Adjustment => &self.name,
+            ClipContent::Media(_) | ClipContent::Adjustment | ClipContent::Compound(_) => {
+                &self.name
+            }
         }
     }
 
@@ -536,7 +545,7 @@ impl Clip {
             // Медиаклип помнит, из какого источника взят материал.
             ClipContent::Media(source) => Some(*source),
             // Текстовый клип источника не имеет.
-            ClipContent::Text { .. } | ClipContent::Adjustment => None,
+            ClipContent::Text { .. } | ClipContent::Adjustment | ClipContent::Compound(_) => None,
         }
     }
 
@@ -647,6 +656,14 @@ pub enum ClipOpError {
     },
     // Граница обрезки стоит вне клипа или оставляет от него пустую часть.
     TrimPointOutsideClip,
+    /// Составного клипа с таким номером в проекте нет.
+    CompoundNotFound,
+    /// Составной клип оказался бы внутри самого себя.
+    CompoundIntoItself,
+    /// Действие относится к составному клипу, а выбран другой.
+    CompoundExpected,
+    /// Развернуть можно только клип с обычной скоростью и направлением.
+    CompoundRetimed,
     /// С такой скоростью от клипа не осталось бы и кадра.
     TooShortForSpeed,
     // Клип не может начинаться раньше нуля: документ не знает отрицательного времени.
@@ -805,7 +822,7 @@ impl Track {
 }
 
 // Проект: весь документ монтажа — настройки, источники, дорожки, маркеры и счётчик идентификаторов.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Project {
     // Настройки размера кадра, частоты кадров и звука.
     settings: ProjectSettings,
@@ -817,8 +834,21 @@ pub struct Project {
     markers: Vec<Marker>,
     // Переходы между конкретными клипами. Они не живут у дорожки и не адресуются позицией.
     transitions: Vec<Transition>,
+    /// Составные клипы и закрытые монтажи; дорожки, маркеры и переходы выше — открытый.
+    compounds: compound::Compounds,
     // Выдача идентификаторов живёт в документе: значения не повторяются после сохранения.
     ids: IdAllocator,
+}
+
+/// Документы равны, когда равно всё их содержимое. Какой монтаж открыт — это взгляд на документ:
+/// вход в составной клип не делает проект изменённым.
+impl PartialEq for Project {
+    fn eq(&self, other: &Self) -> bool {
+        self.settings == other.settings
+            && self.media == other.media
+            && self.ids == other.ids
+            && self.same_montages(other)
+    }
 }
 
 /// Возврат номеров, взятых несостоявшейся правкой.
@@ -848,6 +878,7 @@ impl Project {
             // Маркеров в новом документе нет.
             markers: Vec::new(),
             transitions: Vec::new(),
+            compounds: compound::Compounds::default(),
             // Счётчик начинает выдачу с первого значения.
             ids: IdAllocator::default(),
         }

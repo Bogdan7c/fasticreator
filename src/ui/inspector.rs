@@ -58,7 +58,7 @@ pub fn page(state: &UiState, project: &Project) -> InspectorPage {
         .map(|clip| clip.content());
     match content {
         None => InspectorPage::Empty,
-        Some(ClipContent::Media(_)) => InspectorPage::Media,
+        Some(ClipContent::Media(_) | ClipContent::Compound(_)) => InspectorPage::Media,
         Some(ClipContent::Text { .. }) => InspectorPage::Text,
         Some(ClipContent::Adjustment) => InspectorPage::Layer,
     }

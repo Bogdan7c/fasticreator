@@ -15,6 +15,18 @@ pub enum SelectedStream {
     GeneratedText,
     /// Слой эффектов: материала нет, есть только то, что он меняет.
     Adjustment(MediaKind),
+    /// Картинка или звук другого монтажа.
+    Compound(MediaKind),
+}
+
+impl SelectedStream {
+    /// Что клип берёт из своего материала — файла или другого монтажа.
+    pub fn of_material(self) -> Option<MediaKind> {
+        match self {
+            Self::Media(kind) | Self::Compound(kind) => Some(kind),
+            Self::GeneratedText | Self::Adjustment(_) => None,
+        }
+    }
 }
 
 /// Копия валидированного клипа. Приватный Clip не выдаётся наружу: API снимка
@@ -94,6 +106,7 @@ impl PlaybackClip {
             ClipContent::Media(_) => SelectedStream::Media(self.clip.stream()),
             ClipContent::Text { .. } => SelectedStream::GeneratedText,
             ClipContent::Adjustment => SelectedStream::Adjustment(self.clip.stream()),
+            ClipContent::Compound(_) => SelectedStream::Compound(self.clip.stream()),
         }
     }
     /// Полуоткрытый монтажный интервал.

@@ -16,7 +16,8 @@ use std::time::SystemTime;
 // Импортируем типы документа, которые нужны применению команд.
 use crate::model::ids::ClipId;
 use crate::model::project::{
-    ClipOpError, EditOutcome, InsertedClip, InsertedMedia, MaskEdit, Project, TrackCleanup,
+    ClipOpError, CompoundOpError, EditOutcome, InsertedClip, InsertedMedia, MaskEdit, Material,
+    Project, SequenceId, TrackCleanup,
 };
 
 // Импортируем типизированные команды монтажа.
@@ -261,7 +262,9 @@ impl EditorController {
             return GestureOutcome::NothingChanged;
         }
         // Возвращаем документ к состоянию на курсоре истории: это состояние до начала жеста.
+        let shown = self.document.open_sequence();
         self.document = self.history.current().clone();
+        self.keep_open(shown);
         // Ревизия растёт вперёд: превью обязано увидеть возврат, а не принять старый кадр за свежий.
         self.revision = self.revision.advanced();
         // Пересчитываем признак несохранённых изменений от вернувшегося содержимого.
@@ -310,10 +313,30 @@ impl EditorController {
         }
     }
 
+    /// Открывает монтаж и сообщает показу, что смотреть надо на другое.
+    pub(super) fn show_sequence(&mut self, sequence: SequenceId) -> Result<(), CompoundOpError> {
+        if sequence == self.document.open_sequence() {
+            return Ok(());
+        }
+        self.document.enter_sequence(sequence)?;
+        self.revision = self.revision.advanced();
+        Ok(())
+    }
+
+    /// Возвращённый из истории документ открывается на том монтаже, где была правка.
+    fn keep_open(&mut self, place: SequenceId) {
+        if self.document.enter_sequence(place).is_err() {
+            // Этого составного клипа в прежнем документе ещё нет: показываем главный монтаж.
+            let entered = self.document.enter_sequence(SequenceId::Root);
+            debug_assert!(entered.is_ok(), "главный монтаж есть всегда");
+        }
+    }
+
     // Заменяем живой документ состоянием из истории.
     fn restore(&mut self, snapshot: HistorySnapshot) -> CommandOutcome {
         // Состояние из истории становится живым документом.
         self.document = snapshot.document;
+        self.keep_open(snapshot.place);
         // Ревизия растёт вперёд, а не откатывается: превью не должно принять старый расчёт за свежий.
         self.revision = self.revision.advanced();
         // Признак несохранённых изменений считается от вернувшегося содержимого:
@@ -465,7 +488,11 @@ fn apply_one(
 ) -> Result<DocumentChange, CommandError> {
     let checkpoint = document.id_checkpoint();
     let result = run_command(document, command);
-    if !matches!(&result, Ok(change) if !change.is_unchanged()) {
+    if matches!(&result, Ok(change) if !change.is_unchanged()) {
+        // Правка внутри составного клипа могла изменить его длину: клипы, которые показывают его
+        // в других монтажах, следуют за ним той же правкой.
+        document.follow_compounds();
+    } else {
         document.return_ids(checkpoint);
     }
     result
@@ -494,15 +521,19 @@ fn run_command(
                 .insert_effect_layer(effect, range, place)
                 .map(media_placed)
         }),
+        EditorCommand::Compound(edit) => super::compounds::run(document, edit),
         EditorCommand::PlaceSource {
-            media,
+            material,
             edit,
             at,
             links,
         } => staged(document, |document| {
-            let matched = document.match_first_clip(media);
+            let matched = match material {
+                Material::Media(media) => document.match_first_clip(media),
+                Material::Compound(_) => false,
+            };
             document
-                .place_source(media, edit, at, links)
+                .place_material(material, edit, at, links)
                 .map(|inserted| first_media_placed(inserted, matched))
         }),
         EditorCommand::InsertMedia { spec, place } => staged(document, |document| {

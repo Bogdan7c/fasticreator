@@ -76,11 +76,19 @@ pub enum VisualContent {
     Missing,
 }
 
-/// Кусок исходного файла.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Откуда клип берёт картинку или звук.
+#[derive(Clone, Debug)]
+pub enum Material {
+    File(PathBuf),
+    /// Другой монтаж целиком: составной клип.
+    Montage(Arc<Timeline>),
+}
+
+/// Кусок материала.
+#[derive(Clone, Debug)]
 pub struct MediaSegment {
-    pub path: PathBuf,
-    /// Момент исходника, с которого начинается клип; назад клип идёт от него к началу файла.
+    pub material: Material,
+    /// Момент исходника, с которого начинается клип; назад клип идёт от него к началу материала.
     pub source_start: MediaTime,
     pub speed: PlaybackSpeed,
 }

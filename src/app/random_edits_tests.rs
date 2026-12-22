@@ -14,7 +14,7 @@ use crate::model::effects::{BuiltInEffect, EffectSettings};
 use crate::model::ids::ClipId;
 use crate::model::keyframe::{Curve, CurveHandle, Easing, KeyframeParameter, StyleParameter};
 use crate::model::project::{
-    ClipEdge, ClipFades, Project, SourceEdit, Speed, Track, TrackKind, TrackState,
+    ClipEdge, ClipFades, Material, Project, SourceEdit, Speed, Track, TrackKind, TrackState,
 };
 use crate::model::settings::FrameRate;
 use crate::model::{
@@ -393,7 +393,7 @@ fn random_step(window: &mut Window, dice: &mut Dice) -> String {
                 SourceEdit::Overwrite,
             ]);
             let media = window.app().document().media_sources()[0].id();
-            window.app().place_source(media, edit);
+            window.app().place_material(Material::Media(media), edit);
             window.settle();
             format!("place {edit:?}")
         }

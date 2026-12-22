@@ -4,9 +4,11 @@
 //! что сделать с выделением, а будущая история правок поймёт, что менять при отмене.
 
 // Импортируем устойчивые идентификаторы: описание называет объекты, которых коснулось изменение.
-use crate::model::ids::{ClipId, LinkGroupId, MarkerId, MaskId, MediaId, TrackId, TransitionId};
+use crate::model::ids::{
+    ClipId, CompoundId, LinkGroupId, MarkerId, MaskId, MediaId, TrackId, TransitionId,
+};
 // Импортируем край клипа: обрезка описывает, какой край сдвинулся.
-use crate::model::project::ClipEdge;
+use crate::model::project::{ClipEdge, LostOnUnfold};
 
 // Версия документа: растёт только тогда, когда документ действительно изменился.
 // Ревизия нужна превью и статистике сохранения: по ней видно, актуален ли чужой расчёт.
@@ -66,6 +68,20 @@ pub enum DocumentChange {
     /// Клипы переняли вид скопированного.
     AttributesPasted,
     // Клипы разрезаны: правые половины получили новые идентификаторы.
+    /// Клипы собраны в составной: интерфейс выделяет его.
+    CompoundFolded {
+        clips: Vec<ClipId>,
+    },
+    /// Составной клип разобран. `lost` — то, что было назначено ему самому и пропало.
+    CompoundBrokenApart {
+        clips: Vec<ClipId>,
+        lost: Vec<LostOnUnfold>,
+    },
+    CompoundDetached,
+    CompoundRenamed,
+    CompoundRemoved {
+        compound: CompoundId,
+    },
     ClipsSplit {
         rights: Vec<ClipId>,
     },

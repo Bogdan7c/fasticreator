@@ -482,3 +482,121 @@ fn turning_a_constant_knob_keeps_the_sound_going() {
     let jump = during.windows(2).map(|pair| (pair[1] - pair[0]).abs());
     assert!(jump.fold(0.0, f32::max) < before * 0.1);
 }
+
+/// Монтаж длиной `length`, который звучит одним клипом с самого начала.
+fn compound(id: u64, clips: Vec<AudioClip>, length: f64) -> AudioClip {
+    let mut inner = with_clips(clips);
+    inner.duration = seconds(length);
+    let mut outer = audio_clip(id, PathBuf::new(), 0.0, length, 0.0);
+    outer.segment.material = Material::Montage(Arc::new(inner));
+    outer
+}
+
+/// Два куска подряд со своей громкостью: 0–2 с и 2–4 с.
+fn two_parts() -> Vec<AudioClip> {
+    let path = ramp("wav", "pcm_f32le");
+    let mut quiet = audio_clip(11, path.clone(), 0.0, 2.0, 3.0);
+    quiet.style = Arc::new(FixedStyle(VisualStyle::default(), 0.5));
+    vec![quiet, audio_clip(12, path, 2.0, 4.0, 5.0)]
+}
+
+fn same(actual: &[f32], expected: &[f32], tolerance: f32) {
+    assert_eq!(actual.len(), expected.len());
+    for (index, (actual, expected)) in actual.iter().zip(expected).enumerate() {
+        assert!(
+            (actual - expected).abs() <= tolerance,
+            "отсчёт {index}: {actual} вместо {expected}"
+        );
+    }
+}
+
+/// Свернули звук в клип — слышно ровно то же, и подряд, и после прыжка.
+#[test]
+fn a_compound_sounds_exactly_like_its_clips() {
+    let flat = with_clips(two_parts());
+    let nested = with_clips(vec![compound(9, two_parts(), 4.0)]);
+    let deeper = with_clips(vec![compound(8, vec![compound(9, two_parts(), 4.0)], 4.0)]);
+    let (mut plain, mut once, mut twice) =
+        (AudioMixer::new(), AudioMixer::new(), AudioMixer::new());
+    for (start, length) in [(0.0, 4.0), (1.75, 0.5), (0.3, 0.2)] {
+        let expected = listen(&mut plain, &flat, start, length);
+        assert!(expected.iter().any(|sample| *sample > 0.1));
+        same(&listen(&mut once, &nested, start, length), &expected, 1e-6);
+        same(&listen(&mut twice, &deeper, start, length), &expected, 1e-6);
+    }
+}
+
+/// Две копии одного содержимого звучат каждая со своего места.
+#[test]
+fn copies_of_a_compound_do_not_disturb_each_other() {
+    let first = compound(1, two_parts(), 4.0);
+    let mut second = first.clone();
+    second.id = 2;
+    second.segment.source_start = seconds(1.0);
+    second.range = range(0.0, 3.0);
+    let heard = listen(
+        &mut AudioMixer::new(),
+        &with_clips(vec![first, second]),
+        0.0,
+        0.9,
+    );
+    for (index, sample) in heard.iter().enumerate() {
+        let at = index as f64 / RATE as f64;
+        close(
+            *sample,
+            0.5 * (0.3 + at / 10.0) + 0.5 * (0.4 + at / 10.0),
+            1e-5,
+        );
+    }
+}
+
+#[test]
+fn a_compound_plays_backward_and_faster() {
+    let mut turned = compound(9, two_parts(), 4.0);
+    turned.segment.source_start = seconds(4.0);
+    turned.segment.speed.numerator = -1;
+    let heard = listen(&mut AudioMixer::new(), &with_clips(vec![turned]), 0.0, 3.9);
+    let forward = listen(&mut AudioMixer::new(), &with_clips(two_parts()), 0.0, 4.0);
+    // Обратный ход зеркален прямому вплоть до отсчёта, в том числе на стыках кусков.
+    let mirrored: Vec<f32> = forward.iter().rev().copied().take(heard.len()).collect();
+    same(&heard, &mirrored, 1e-6);
+
+    let mut fast = compound(9, two_parts(), 4.0);
+    fast.segment.speed.numerator = 2;
+    fast.range = range(0.0, 2.0);
+    let heard = listen(&mut AudioMixer::new(), &with_clips(vec![fast]), 0.0, 2.0);
+    close(heard[RATE / 2], 0.5 * 0.4, 0.01);
+    close(heard[RATE * 3 / 2], 0.6, 0.01);
+}
+
+/// Содержимое поправили во время показа: слышна сразу новая версия, в том числе её продолжение.
+#[test]
+fn an_edit_inside_a_sounding_compound_is_heard_at_once() {
+    let mut mixer = AudioMixer::new();
+    let mut short = compound(9, two_parts(), 1.0);
+    short.range = range(0.0, 4.0);
+    let heard = listen(&mut mixer, &with_clips(vec![short]), 0.0, 1.5);
+    close(heard[RATE + 10], 0.0, 1e-6);
+    let whole = with_clips(vec![compound(9, two_parts(), 4.0)]);
+    let expected = listen(&mut AudioMixer::new(), &with_clips(two_parts()), 1.5, 1.0);
+    same(&listen(&mut mixer, &whole, 1.5, 1.0), &expected, 1e-6);
+}
+
+/// Пропавший файл внутри назван один раз и по клипу открытого монтажа, остальное звучит.
+#[test]
+fn a_lost_file_inside_a_compound_does_not_silence_it() {
+    let mut clips = two_parts();
+    clips.push(audio_clip(13, "/nowhere/sound.wav".into(), 0.0, 4.0, 0.0));
+    let timeline = with_clips(vec![compound(9, clips, 4.0)]);
+    let mut mixer = AudioMixer::new();
+    let mut block = vec![0.0; 2000];
+    let mut issues = Vec::new();
+    for index in 0..8 {
+        issues.extend(mixer.mix(&timeline, timeline.audio, index * 1000, &mut block));
+        assert!(block.iter().all(|sample| *sample > 0.1));
+    }
+    assert!(
+        matches!(&issues[..], [LayerIssue { clip: 9, .. }]),
+        "{issues:?}"
+    );
+}

@@ -3,7 +3,7 @@
 use super::LibraryAction;
 use crate::config::AppConfig;
 use crate::library::CardKey;
-use crate::model::project::SourceEdit;
+use crate::model::project::{Material, SourceEdit};
 use crate::ui::editor_request::{EditorActionRequest, main_chord_of};
 use crate::widgets::menu::{menu_hint_row, menu_row, menu_separator};
 use egui::Response;
@@ -35,7 +35,10 @@ pub(super) fn show(
         ] {
             let hint = main_chord_of(EditorActionRequest::PlaceSource(edit)).unwrap_or_default();
             if menu_hint_row(menu, label, &hint, config).clicked() {
-                actions.push(LibraryAction::PlaceSource { media, edit });
+                actions.push(LibraryAction::PlaceSource {
+                    material: Material::Media(media),
+                    edit,
+                });
                 menu.close();
             }
         }

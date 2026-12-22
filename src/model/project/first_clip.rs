@@ -3,9 +3,9 @@
 //! Так ведёт себя Final Cut: 60-кадровая или вертикальная съёмка не должна молча превратиться
 //! в горизонтальные 30 кадров. То, что человек уже выбрал сам, остаётся как есть.
 
-use super::{Project, TrackKind};
+use super::Project;
 use crate::model::ids::MediaId;
-use crate::model::media::MediaSource;
+use crate::model::media::{MediaKind, MediaSource};
 use crate::model::settings::{FrameSize, ProjectSettings};
 
 /// Меньший кадр сделал бы мелким и весь монтаж: титры и следующие, более чёткие клипы.
@@ -16,10 +16,9 @@ const LARGEST_LONG_SIDE: u32 = 4096;
 impl Project {
     /// Берёт у первого видео монтажа размер и частоту кадров. `true` — настройки изменились.
     pub fn match_first_clip(&mut self, media: MediaId) -> bool {
-        let has_picture = self.tracks().iter().any(|track| {
-            track.kind() != TrackKind::Audio
-                && track.clips().iter().any(|clip| !clip.is_adjustment())
-        });
+        let has_picture = self
+            .clips_everywhere()
+            .any(|clip| clip.stream() == MediaKind::Video && !clip.is_adjustment());
         if has_picture {
             return false;
         }
@@ -68,7 +67,7 @@ mod tests {
     use super::*;
     use crate::model::fixtures::{Fixture, FixtureId};
     use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
-    use crate::model::project::{LinkPolicy, SourceEdit};
+    use crate::model::project::{LinkPolicy, Material, SourceEdit};
     use crate::model::settings::FrameRate;
     use crate::model::time::Time;
 
@@ -133,8 +132,8 @@ mod tests {
         assert!(project.match_first_clip(first));
         assert_eq!(project.settings().label(), "1080×1080 50fps");
         project
-            .place_source(
-                first,
+            .place_material(
+                Material::Media(first),
                 SourceEdit::Append,
                 Time::ZERO,
                 LinkPolicy::PreserveLinks,
