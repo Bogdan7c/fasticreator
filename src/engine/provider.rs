@@ -334,7 +334,7 @@ fn single_frame(id: u64, segment: MediaSegment, size: PixelSize) -> Timeline {
                 range: MediaRange::new(MediaTime::ZERO, duration),
                 content: VisualContent::Media(segment),
                 style: Arc::new(PlainLook),
-                effects: Vec::new(),
+                effects: Effects::default(),
             }],
             transitions: Vec::new(),
         }],

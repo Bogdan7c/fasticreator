@@ -6,7 +6,7 @@ use crate::model::clip_style::CropInsets;
 use crate::model::creative::{
     EffectKind, EffectPlacement, TextAlignment, TextColor, TextStyle, TransitionKind,
 };
-use crate::model::keyframe::{KeyframeInterpolation, KeyframeParameter};
+use crate::model::keyframe::{Easing, StyleParameter};
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::project::{ClipContent, ClipSpec, Speed, TrackState};
 use crate::model::settings::{AudioSettings, FrameRate, FrameSize, PreviewQuality};
@@ -145,12 +145,12 @@ fn mixed_plan_reaches_consumer_with_all_values_and_order() {
     style.saturation = 0.8;
     project.set_clip_style(first, style).unwrap();
     for (index, parameter) in [
-        KeyframeParameter::PositionX,
-        KeyframeParameter::PositionY,
-        KeyframeParameter::Scale,
-        KeyframeParameter::Rotation,
-        KeyframeParameter::Opacity,
-        KeyframeParameter::Volume,
+        StyleParameter::PositionX.into(),
+        StyleParameter::PositionY.into(),
+        StyleParameter::Scale.into(),
+        StyleParameter::Rotation.into(),
+        StyleParameter::Opacity.into(),
+        StyleParameter::Volume.into(),
     ]
     .into_iter()
     .enumerate()
@@ -163,10 +163,11 @@ fn mixed_plan_reaches_consumer_with_all_values_and_order() {
             .unwrap();
     }
     project
-        .set_clip_keyframe_interpolation(
+        .set_clip_keyframe_easing(
             first,
-            KeyframeParameter::PositionX,
-            KeyframeInterpolation::Hold,
+            StyleParameter::PositionX.into(),
+            Time::ZERO,
+            Easing::Hold,
         )
         .unwrap();
     let tint = project

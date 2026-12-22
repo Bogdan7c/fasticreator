@@ -6,9 +6,11 @@ use crate::{
     time::{MediaRange, MediaTime},
     timeline::{AudioClip, AudioFormat, Timeline},
 };
+use effects::{EffectRun, Request};
 use layers::{Ceiling, OpenLayer};
 use std::{collections::HashMap, path::PathBuf};
 
+mod effects;
 mod layers;
 
 /// Как часто пересчитывать громкость по ключевым кадрам, в отсчётах (около 1,3 мс).
@@ -21,6 +23,44 @@ struct OpenClip {
     reader: AudioReader,
     /// Отсчёт клипа, который читатель отдаст следующим.
     next_sample: i64,
+    effects: EffectRun,
+}
+
+impl OpenClip {
+    /// Читает исходный звук клипа с отсчёта `at`; за концом файла — тишина.
+    fn read_source(
+        reader: &mut AudioReader,
+        next_sample: &mut i64,
+        clip: &AudioClip,
+        at: i64,
+        target: &mut [f32],
+    ) -> Result<()> {
+        let format = reader.shape().format;
+        if *next_sample != at {
+            let position = MediaTime::from_samples(at, format.sample_rate);
+            let position = clip.segment.source_time(position);
+            reader.seek(position.max(MediaTime::ZERO))?;
+        }
+        reader.read(target)?;
+        *next_sample = at + (target.len() / usize::from(format.channels.max(1))) as i64;
+        Ok(())
+    }
+
+    /// Звук клипа после его эффектов.
+    fn read(&mut self, clip: &AudioClip, start: i64, length: usize) -> Result<Vec<f32>> {
+        let request = Request {
+            format: self.reader.shape().format,
+            effects: &clip.effects,
+            origin: clip.range.start,
+            start,
+            length,
+        };
+        let (reader, next_sample) = (&mut self.reader, &mut self.next_sample);
+        let heard = self.effects.read(&request, |at, portion| {
+            Self::read_source(reader, next_sample, clip, at, portion)
+        })?;
+        Ok(heard.processed)
+    }
 }
 
 /// Что нужно знать о монтаже, чтобы сложить любой его кусок.
@@ -192,11 +232,9 @@ impl Stack {
         clip_sample: i64,
         block: &mut [f32],
     ) -> Result<()> {
-        let mut samples = vec![0.0; block.len()];
-        let open = self.open_clip(format, clip, clip_sample)?;
-        open.reader.read(&mut samples)?;
+        let open = self.open_clip(format, clip)?;
+        let samples = open.read(clip, clip_sample, block.len())?;
         let channels = usize::from(format.channels.max(1));
-        open.next_sample = clip_sample + (samples.len() / channels) as i64;
         for (step, (target, source)) in block
             .chunks_mut(GAIN_STEP * channels)
             .zip(samples.chunks(GAIN_STEP * channels))
@@ -215,17 +253,11 @@ impl Stack {
         Ok(())
     }
 
-    /// Читатель клипа, стоящий ровно на нужном отсчёте.
-    fn open_clip(
-        &mut self,
-        format: AudioFormat,
-        clip: &AudioClip,
-        clip_sample: i64,
-    ) -> Result<&mut OpenClip> {
+    /// Открытый файл клипа. Место чтения выбирает сам [`OpenClip`].
+    fn open_clip(&mut self, format: AudioFormat, clip: &AudioClip) -> Result<&mut OpenClip> {
         let shape = AudioShape {
             format,
             speed: clip.segment.speed,
-            effects: clip.effects.clone(),
         };
         let reusable = self
             .clips
@@ -240,6 +272,7 @@ impl Stack {
                     source_start: clip.segment.source_start,
                     reader,
                     next_sample: i64::MIN,
+                    effects: EffectRun::default(),
                 },
             );
         }
@@ -247,13 +280,10 @@ impl Stack {
             return Err(EngineError::InvalidRequest("клип не открыт".into()));
         };
         // Клип могли подвинуть внутри исходника: номер отсчёта тот же, а звук другой.
-        let moved = open.source_start != clip.segment.source_start;
-        if moved || open.next_sample != clip_sample {
-            let position = clip
-                .segment
-                .source_time(MediaTime::from_samples(clip_sample, format.sample_rate));
-            open.reader.seek(position.max(MediaTime::ZERO))?;
+        if open.source_start != clip.segment.source_start {
             open.source_start = clip.segment.source_start;
+            open.next_sample = i64::MIN;
+            open.effects.forget();
         }
         Ok(open)
     }

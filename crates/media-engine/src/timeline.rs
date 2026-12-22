@@ -4,7 +4,7 @@
 //! с ключевыми кадрами движок спрашивает через [`StyleSource`], поэтому правило
 //! интерполяции остаётся в одном месте — в модели документа.
 use crate::time::{FrameRate, MediaRange, MediaTime};
-use std::{path::PathBuf, sync::Arc};
+use std::{borrow::Cow, path::PathBuf, sync::Arc};
 
 /// Размер в пикселях.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -56,7 +56,7 @@ pub struct VisualClip {
     pub content: VisualContent,
     pub style: Arc<dyn StyleSource>,
     /// Эффекты в порядке применения.
-    pub effects: Vec<VideoEffect>,
+    pub effects: Effects<VideoEffect>,
 }
 
 #[derive(Clone, Debug)]
@@ -113,6 +113,42 @@ impl MediaSegment {
             / i128::from(self.speed.denominator.max(1));
         self.source_start
             .saturating_add(MediaTime::from_ticks(scaled as i64))
+    }
+}
+
+/// Эффекты клипа или слоя.
+#[derive(Clone, Debug)]
+pub enum Effects<E> {
+    /// Одни и те же на всём клипе.
+    Constant(Vec<E>),
+    /// Ручки меняются со временем: значения спрашиваются на каждый момент.
+    Animated(Arc<dyn EffectSource<E>>),
+}
+
+/// Отвечает, какие эффекты с какими значениями действуют в конкретный момент проекта.
+/// Набор и порядок эффектов от момента не зависят, меняются только значения.
+pub trait EffectSource<E>: Send + Sync + std::fmt::Debug {
+    fn effects_at(&self, at: MediaTime) -> Vec<E>;
+}
+
+impl<E: Clone> Effects<E> {
+    pub fn at(&self, at: MediaTime) -> Cow<'_, [E]> {
+        match self {
+            Self::Constant(effects) => Cow::Borrowed(effects),
+            Self::Animated(source) => Cow::Owned(source.effects_at(at)),
+        }
+    }
+}
+
+impl<E> From<Vec<E>> for Effects<E> {
+    fn from(effects: Vec<E>) -> Self {
+        Self::Constant(effects)
+    }
+}
+
+impl<E> Default for Effects<E> {
+    fn default() -> Self {
+        Self::Constant(Vec::new())
     }
 }
 
@@ -278,7 +314,7 @@ pub struct AudioClip {
     pub range: MediaRange,
     pub segment: MediaSegment,
     pub style: Arc<dyn StyleSource>,
-    pub effects: Vec<AudioEffect>,
+    pub effects: Effects<AudioEffect>,
     pub fade_in: MediaTime,
     pub fade_out: MediaTime,
 }
@@ -291,7 +327,7 @@ pub struct AudioLayer {
     pub range: MediaRange,
     /// Громкость слоя — громкость звука после его эффектов.
     pub style: Arc<dyn StyleSource>,
-    pub effects: Vec<AudioEffect>,
+    pub effects: Effects<AudioEffect>,
     /// Нарастание и затухание действуют на силу слоя, а не на громкость: по краям слышен
     /// исходный звук, а не тишина.
     pub fade_in: MediaTime,

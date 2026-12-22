@@ -12,7 +12,7 @@ use crate::model::clip_style::CropInsets;
 use crate::model::creative::{
     EffectKind, SubtitleOrigin, TextAlignment, TextColor, TextKind, TextStyle,
 };
-use crate::model::keyframe::{KeyframeInterpolation, KeyframeParameter};
+use crate::model::keyframe::{Curve, CurveHandle, Easing, KeyframeParameter, StyleParameter};
 // Импортируем идентификаторы: они обязаны пережить запись и чтение.
 use crate::model::ids::{ClipId, LinkGroupId, MarkerId, MediaId, TrackId};
 // Импортируем вид материала, потоки и описание источника: тест потока собирает документ.
@@ -78,40 +78,37 @@ fn canvas_transform_and_crop_survive_round_trip() {
     );
 }
 
-// Keyframes сохраняются отдельными дорожками: local ticks, значения и hold/linear не теряются.
+/// Ключи вида и ручек эффекта возвращаются с тем же временем, значением и плавностью.
 #[test]
-fn keyframes_survive_round_trip_with_interpolation() {
+fn animation_survives_round_trip() {
     let mut project = fixture_project(FixtureId::Demo);
     let clip = project.tracks()[2].clips()[0].id();
-    project
-        .set_clip_keyframe(clip, KeyframeParameter::PositionX, Time::ZERO, 12.0)
-        .unwrap();
-    project
-        .set_clip_keyframe(
-            clip,
-            KeyframeParameter::PositionX,
-            Time::try_from_secs_f64(1.0).unwrap(),
-            240.0,
-        )
-        .unwrap();
-    project
-        .set_clip_keyframe_interpolation(
-            clip,
-            KeyframeParameter::PositionX,
-            KeyframeInterpolation::Hold,
-        )
-        .unwrap();
-
-    let restored =
-        decode(&encode(&project).expect("project must encode")).expect("project must decode");
-    let track = restored
-        .clip(clip)
-        .expect("clip survives")
-        .keyframes()
-        .track(KeyframeParameter::PositionX);
-    assert_eq!(track.interpolation(), KeyframeInterpolation::Hold);
-    assert_eq!(track.keys().len(), 2);
-    assert_eq!(track.keys()[1].value, 240.0);
+    let blur = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::GaussianBlur));
+    let effect = project.add_clip_effect(clip, blur).unwrap();
+    let radius = KeyframeParameter::Effect {
+        effect,
+        key: "radius",
+    };
+    let handle = |time, value| CurveHandle::new(time, value).unwrap();
+    let own_curve = Easing::Curve(Curve {
+        start: handle(0.1, 0.7),
+        finish: handle(0.3, 1.3),
+    });
+    let moments = [0.0, 0.5, 1.0].map(|at| Time::try_from_secs_f64(at).unwrap());
+    for parameter in [radius, StyleParameter::CropLeft.into()] {
+        for (at, value) in moments.into_iter().zip([12.0, 80.0, 40.0]) {
+            project
+                .set_clip_keyframe(clip, parameter, at, value)
+                .unwrap();
+        }
+        for (at, easing) in moments.into_iter().zip([own_curve, Easing::Hold]) {
+            project
+                .set_clip_keyframe_easing(clip, parameter, at, easing)
+                .unwrap();
+        }
+    }
+    let restored = decode(&encode(&project).unwrap()).unwrap();
+    assert_eq!(restored, project);
 }
 
 // Проверяем, что отредактированный inspector text — содержимое файла, а не временная строка UI.

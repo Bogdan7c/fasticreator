@@ -35,7 +35,7 @@ fn keyframe_edit_is_undoable_without_changing_another_clip() {
         &mut test.controller,
         EditorCommand::SetClipKeyframe {
             clip: test.video_clip,
-            parameter: crate::model::keyframe::KeyframeParameter::Opacity,
+            parameter: crate::model::keyframe::StyleParameter::Opacity.into(),
             at: seconds(1.0),
             value: 25.0,
         },
@@ -56,9 +56,8 @@ fn keyframe_edit_is_undoable_without_changing_another_clip() {
             .clip(test.video_clip)
             .expect("video clip remains")
             .keyframes()
-            .track(crate::model::keyframe::KeyframeParameter::Opacity)
-            .keys()
-            .is_empty(),
+            .track(crate::model::keyframe::StyleParameter::Opacity)
+            .is_none(),
         "undo must remove the key instead of leaving an orphaned track"
     );
     assert_eq!(

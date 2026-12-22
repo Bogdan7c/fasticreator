@@ -744,6 +744,14 @@ fn autosave_choice_survives_a_restart() {
         )
     };
     let mut app = start();
+    assert!(
+        app.save_flow().autosave_enabled(),
+        "работа не должна пропадать"
+    );
+    app.apply_file_choice(FileMenuChoice::ToggleAutosave, 0.5);
+    let _ = run_frame(&Context::default(), &mut app, Vec::new(), 0.6);
+    drop(app);
+    let mut app = start();
     assert!(!app.save_flow().autosave_enabled());
     app.apply_file_choice(FileMenuChoice::ToggleAutosave, 1.0);
     let notice = app.state.last_notice.clone().unwrap_or_default();

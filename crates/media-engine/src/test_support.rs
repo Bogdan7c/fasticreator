@@ -127,7 +127,7 @@ pub fn clip(id: u64, content: VisualContent, style: VisualStyle) -> VisualClip {
         range: range(0.0, 2.0),
         content,
         style: Arc::new(FixedStyle(style, 1.0)),
-        effects: Vec::new(),
+        effects: Effects::default(),
     }
 }
 

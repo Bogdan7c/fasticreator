@@ -4,7 +4,7 @@
 //! курсором — и режимы таймлайна переводятся в политики документа.
 
 use super::EditorApp;
-use crate::editor::style_edit::commands_for_look;
+use crate::editor::style_edit::{EditMoment, commands_for_look};
 use crate::editor::transition_edit::remove_transition;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::creative::EffectKind;
@@ -75,10 +75,8 @@ impl EditorApp {
         let is_shown = self.state.timeline.keyframe_lanes_expanded()
             && clip.id() == key.clip
             && clip
-                .keyframes()
-                .track(key.parameter)
-                .key_at(key.at)
-                .is_some();
+                .keyframe_track(key.parameter)
+                .is_some_and(|track| track.key_at(key.at).is_some());
         is_shown.then_some(key)
     }
 
@@ -383,11 +381,12 @@ impl EditorApp {
     pub(super) fn rotate_selection(&mut self) {
         let document = self.controller.document();
         let playhead = document.shown_time(self.state.player.playhead());
+        let moment = EditMoment::new(document, playhead);
         self.edit_pictures(|clip| {
             let mut style = clip.evaluated_style_at(playhead);
             // Инспектор показывает угол от -180 до 180.
             style.rotation = (style.rotation + 90.0 + 180.0).rem_euclid(360.0) - 180.0;
-            EditorCommand::Group(commands_for_look(clip, playhead, &style))
+            EditorCommand::Group(commands_for_look(clip, moment, &style))
         });
     }
 

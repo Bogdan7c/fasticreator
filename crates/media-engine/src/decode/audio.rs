@@ -1,4 +1,4 @@
-//! Звук одного файла: точный старт, эффекты и скорость, на выходе f32 стерео.
+//! Звук одного файла: точный старт и скорость, на выходе f32 вперемежку по каналам.
 //!
 //! Цепочка FFmpeg начинается ровно с нужного отсчёта, поэтому куски, прочитанные подряд
 //! и после прыжка, совпадают до отсчёта.
@@ -7,7 +7,7 @@ use crate::{
     error::Result,
     ff::graph::{FilterGraph, Node, Pulled},
     time::MediaTime,
-    timeline::{AudioEffect, AudioFormat, PlaybackSpeed},
+    timeline::{AudioFormat, PlaybackSpeed},
 };
 use ffmpeg_next::{ChannelLayout, frame};
 use std::path::Path;
@@ -20,7 +20,6 @@ const TEMPO_STEP: std::ops::RangeInclusive<f64> = 0.5..=8.0;
 pub(crate) struct AudioShape {
     pub(crate) format: AudioFormat,
     pub(crate) speed: PlaybackSpeed,
-    pub(crate) effects: Vec<AudioEffect>,
 }
 
 struct Chain {
@@ -179,13 +178,10 @@ fn build_chain(sample: &frame::Audio, shape: &AudioShape) -> Result<Chain> {
             ),
         ],
     )?;
-    for effect in &shape.effects {
-        append_effect(effect, shape.format, &mut append)?;
-    }
     for tempo in tempo_steps(shape.speed.as_f64().abs()) {
         append("atempo", &[("tempo", format!("{tempo:.6}"))])?;
     }
-    // Эффекты вправе сменить формат отсчётов; выход всегда один и тот же.
+    // `atempo` вправе сменить формат отсчётов; выход всегда один и тот же.
     append("aformat", &[("sample_fmts", "flt".into())])?;
     append("abuffersink", &[])?;
     let output = last;
@@ -195,66 +191,6 @@ fn build_chain(sample: &frame::Audio, shape: &AudioShape) -> Result<Chain> {
         input,
         output,
     })
-}
-
-/// Ставит в цепочку узлы одного эффекта. Время звука эффект не сдвигает.
-pub(crate) fn append_effect(
-    effect: &AudioEffect,
-    format: AudioFormat,
-    append: &mut impl FnMut(&str, &[(&str, String)]) -> Result<()>,
-) -> Result<()> {
-    match effect {
-        AudioEffect::Equalizer {
-            low_db,
-            mid_db,
-            high_db,
-        } => {
-            append("bass", &[("gain", low_db.to_string())])?;
-            append(
-                "equalizer",
-                &[
-                    ("frequency", "1000".into()),
-                    ("width_type", "o".into()), // ширина полосы в октавах
-                    ("width", "2".into()),
-                    ("gain", mid_db.to_string()),
-                ],
-            )?;
-            append("treble", &[("gain", high_db.to_string())])
-        }
-        AudioEffect::Compressor {
-            threshold_db,
-            ratio,
-        } => append(
-            "acompressor",
-            &[
-                // Порог FFmpeg принимает множителем, а не в децибелах.
-                (
-                    "threshold",
-                    format!("{:.6}", 10f64.powf(threshold_db / 20.0).clamp(0.001, 1.0)),
-                ),
-                ("ratio", ratio.clamp(1.0, 20.0).to_string()),
-            ],
-        ),
-        AudioEffect::NoiseReduction { strength } => {
-            append(
-                "afftdn",
-                &[(
-                    "noise_reduction",
-                    (strength * 40.0).clamp(0.01, 97.0).to_string(),
-                )],
-            )?;
-            // Фильтр копит окно и отдаёт звук на 1/40 секунды позже, не говоря об этом
-            // в метках времени: лишнее начало отрезаем, иначе звук отстаёт от картинки.
-            let delay = format.sample_rate / 80 * 2;
-            append("atrim", &[("start_sample", delay.to_string())])
-        }
-        AudioEffect::HighPass { frequency_hz } => {
-            append("highpass", &[("frequency", frequency_hz.to_string())])
-        }
-        AudioEffect::LowPass { frequency_hz } => {
-            append("lowpass", &[("frequency", frequency_hz.to_string())])
-        }
-    }
 }
 
 /// Разбивает скорость на шаги, посильные `atempo`. Обычная скорость шагов не требует.

@@ -96,7 +96,7 @@ fn scenes(table: PathBuf) -> Vec<(String, Timeline, f64)> {
     let all = effects(table);
     for (name, effect) in &all {
         let mut changed = footage(1, 0.0);
-        changed.effects = vec![effect.clone()];
+        changed.effects = vec![effect.clone()].into();
         add(format!("effect-{name}"), vec![vec![changed]], 0.5);
         // Тот же эффект слоем вполсилы: ещё и смешивание холстов.
         let half = VisualStyle {
@@ -104,7 +104,7 @@ fn scenes(table: PathBuf) -> Vec<(String, Timeline, f64)> {
             ..VisualStyle::default()
         };
         let mut layer = clip(2, VisualContent::Adjustment, half);
-        layer.effects = vec![effect.clone()];
+        layer.effects = vec![effect.clone()].into();
         add(
             format!("layer-{name}"),
             vec![vec![footage(1, 0.0)], vec![layer]],
@@ -112,7 +112,7 @@ fn scenes(table: PathBuf) -> Vec<(String, Timeline, f64)> {
         );
     }
     let mut stacked = footage(1, 0.0);
-    stacked.effects = all.iter().map(|(_, effect)| effect.clone()).collect();
+    stacked.effects = Effects::Constant(all.iter().map(|(_, effect)| effect.clone()).collect());
     add("effects-all".into(), vec![vec![stacked]], 0.5);
     let placed = VisualStyle {
         scale_x: 0.6,
@@ -199,7 +199,7 @@ fn reference_frames_match() {
 #[test]
 #[ignore = "замер скорости"]
 fn reference_speed() {
-    let layer = |id, size: &str, start, opacity, effects| {
+    let layer = |id, size: &str, start, opacity, effects: Vec<VideoEffect>| {
         let content = VisualContent::Media(segment(detailed(size), start));
         let style = VisualStyle {
             opacity,
@@ -207,7 +207,7 @@ fn reference_speed() {
         };
         let mut clip = clip(id, content, style);
         clip.range = range(0.0, 4.0);
-        clip.effects = effects;
+        clip.effects = effects.into();
         clip
     };
     let adjust = ColorAdjust {

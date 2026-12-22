@@ -3,8 +3,9 @@
 //! Набор встроенных эффектов и переходов описан в [`crate::model::effects`]; здесь — то, что
 //! хранит документ: какой эффект назначен клипу, с какими значениями и в каком порядке.
 
-use crate::model::effects::{BuiltInTransition, EffectSettings, EffectTarget};
+use crate::model::effects::{BuiltInTransition, EffectParameter, EffectSettings, EffectTarget};
 use crate::model::ids::{ClipId, EffectId, IdAllocator, TransitionId};
+use crate::model::keyframe::ParameterTracks;
 use crate::model::settings::FrameSize;
 use crate::model::time::Time;
 use std::{borrow::Cow, ffi::OsStr, path::PathBuf};
@@ -211,25 +212,42 @@ impl EffectKind {
     }
 }
 
-/// Один instance effect с устойчивой идентичностью и отдельным enable-state.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Один эффект клипа. Ключи его ручек живут вместе с ним: переезжают при копировании,
+/// вставке и разрезе и исчезают, когда эффект убирают.
+#[derive(Debug, Clone, PartialEq)]
 pub struct EffectInstance {
     id: EffectId,
     kind: EffectKind,
     enabled: bool,
+    /// Ключи ручек по ключу каталога.
+    keyframes: EffectKeyframes,
 }
 
+/// Ключи ручек одного эффекта.
+pub type EffectKeyframes = ParameterTracks<&'static str>;
+
 impl EffectInstance {
-    pub(crate) const fn new(id: EffectId, kind: EffectKind) -> Self {
+    pub(crate) fn new(id: EffectId, kind: EffectKind) -> Self {
         Self {
             id,
             kind,
             enabled: true,
+            keyframes: EffectKeyframes::default(),
         }
     }
 
-    pub(crate) const fn restored(id: EffectId, kind: EffectKind, enabled: bool) -> Self {
-        Self { id, kind, enabled }
+    pub(crate) const fn restored(
+        id: EffectId,
+        kind: EffectKind,
+        enabled: bool,
+        keyframes: EffectKeyframes,
+    ) -> Self {
+        Self {
+            id,
+            kind,
+            enabled,
+            keyframes,
+        }
     }
 
     pub const fn id(&self) -> EffectId {
@@ -243,6 +261,46 @@ impl EffectInstance {
     pub const fn enabled(&self) -> bool {
         self.enabled
     }
+
+    pub const fn keyframes(&self) -> &EffectKeyframes {
+        &self.keyframes
+    }
+
+    pub(crate) const fn keyframes_mut(&mut self) -> &mut EffectKeyframes {
+        &mut self.keyframes
+    }
+
+    /// Описание ручки, если она у эффекта есть.
+    pub fn parameter(&self, key: &str) -> Option<&'static EffectParameter> {
+        let EffectKind::BuiltIn(settings) = &self.kind else {
+            return None;
+        };
+        let mut parameters = settings.effect().parameters().iter();
+        parameters.find(|parameter| parameter.key == key)
+    }
+
+    /// Значение ручки в момент `at` от начала клипа. `None` — такой ручки нет.
+    pub fn value_at(&self, key: &str, at: Time) -> Option<f32> {
+        let parameter = self.parameter(key)?;
+        let EffectKind::BuiltIn(settings) = &self.kind else {
+            return None;
+        };
+        let animated = self.keyframes.track(parameter.key);
+        let value = animated.and_then(|track| track.evaluate(at));
+        // Плавная кривая вправе проскочить цель; за предел ручки эффект не выходит.
+        let (min, max) = (parameter.min as f32, parameter.max as f32);
+        Some(value.map_or_else(
+            || settings.value(parameter.key) as f32,
+            |value| value.clamp(min, max),
+        ))
+    }
+
+    /// Ставит постоянное значение ручки. Неизвестная ручка ничего не меняет.
+    pub(crate) fn set_constant(&mut self, key: &str, value: f32) {
+        if let EffectKind::BuiltIn(settings) = &self.kind {
+            self.kind = EffectKind::BuiltIn(settings.with_value(key, value.round() as i32));
+        }
+    }
 }
 
 /// Куда переставить instance без неясного числового индекса.
@@ -253,7 +311,7 @@ pub enum EffectPlacement {
 }
 
 /// Упорядоченный стек instances клипа. Порядок — это данные документа и переживает Save/Open.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct EffectStack {
     instances: Vec<EffectInstance>,
 }
@@ -290,6 +348,14 @@ impl EffectStack {
             .find(|instance| instance.id == id)?;
         if instance.kind == kind {
             return Some(false);
+        }
+        let effect_of = |kind: &EffectKind| match kind {
+            EffectKind::BuiltIn(settings) => Some(settings.effect()),
+            EffectKind::Lut { .. } | EffectKind::Unknown { .. } => None,
+        };
+        // Ключи принадлежат ручкам прежнего эффекта: у другого таких ручек нет.
+        if effect_of(&instance.kind) != effect_of(&kind) {
+            instance.keyframes = EffectKeyframes::default();
         }
         instance.kind = kind;
         Some(true)
@@ -339,10 +405,38 @@ impl EffectStack {
             self.instances
                 .iter()
                 .map(|instance| {
-                    EffectInstance::restored(ids.effect(), instance.kind.clone(), instance.enabled)
+                    let mut copy = instance.clone();
+                    copy.id = ids.effect();
+                    copy
                 })
                 .collect(),
         )
+    }
+
+    pub(crate) fn instance_mut(&mut self, id: EffectId) -> Option<&mut EffectInstance> {
+        self.instances.iter_mut().find(|item| item.id == id)
+    }
+
+    /// Правит ключи каждого эффекта: клип изменил свой отрезок или длину.
+    pub(crate) fn change_keyframes(&mut self, mut change: impl FnMut(&mut EffectKeyframes)) {
+        for instance in &mut self.instances {
+            change(&mut instance.keyframes);
+        }
+    }
+
+    /// Останавливает анимацию на том, что видно в момент `at`.
+    pub(crate) fn freeze_at(&mut self, at: Time) {
+        for instance in &mut self.instances {
+            let shown: Vec<_> = instance
+                .keyframes
+                .iter()
+                .filter_map(|(key, _)| Some((key, instance.value_at(key, at)?)))
+                .collect();
+            for (key, value) in shown {
+                instance.set_constant(key, value);
+            }
+            instance.keyframes = EffectKeyframes::default();
+        }
     }
 }
 

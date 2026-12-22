@@ -351,8 +351,7 @@ impl Project {
                 // Повторяем проверку границы здесь, чтобы ни один внешний путь не собрал
                 // клип с ключами за его clip-local концом.
                 built
-                    .keyframes
-                    .validate_duration(built.duration())
+                    .validate_animation()
                     .map_err(|error| RestoreError::ClipRejected(ClipOpError::Keyframe(error)))?;
                 // Проверяем содержимое теми же правилами, что и команда вставки клипа.
                 project

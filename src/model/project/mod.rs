@@ -48,6 +48,7 @@ pub(crate) mod sources;
 // Подмодуль проверки места под правку: влезет ли клип сюда и кто ему мешает.
 mod fine_trim;
 mod first_clip;
+mod keyframes;
 mod media_insert;
 mod motion;
 mod operations;
@@ -584,14 +585,8 @@ impl Clip {
     // Время вне клипа намеренно ограничивается его ближайшей границей: UI может показать
     // значение на правой границе при split/trim, хотя preview её по half-open range не рисует.
     pub fn evaluated_style_at(&self, at: Time) -> ClipStyle {
-        let local = if at <= self.start() {
-            Time::ZERO
-        } else if at >= self.end() {
-            self.duration()
-        } else {
-            Time::from_ticks(at.ticks().saturating_sub(self.start().ticks()))
-        };
-        self.keyframes.evaluate_style(&self.style, local)
+        self.keyframes
+            .evaluate_style(&self.style, self.local_time(at))
     }
 
     // Отдаём связь клипа с другими экземплярами того же материала.

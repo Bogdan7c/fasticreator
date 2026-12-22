@@ -9,7 +9,6 @@ use crate::model::creative::{
     EffectInstance, EffectKind, TextAlignment, TextColor, TextKind, TextPresentation, TextStyle,
     Transition, TransitionKind,
 };
-use crate::model::keyframe::{ClipKeyframes, KeyframeInterpolation, KeyframeTrack};
 use crate::model::project::ClipMotion;
 // Импортируем типы дорожек: вид дорожки записывается словом.
 use crate::model::media::MediaKind;
@@ -22,15 +21,15 @@ use crate::model::time::TimeRange;
 
 // Импортируем причину отказа записи.
 use super::error::WriteError;
+use super::keyframes::{LegacyKeyframesFile, effect_animation_file, style_animation_file};
 // Импортируем структуры файла и его константы.
 use super::schema::{
     AnimationFile, AudioFile, ClipContentFile, ClipFile, EffectFile, EffectKindFile, FORMAT_NAME,
-    FORMAT_VERSION, FORMAT_VERSION_WITHOUT_LAYERS, FileEnvelope, FrameRateFile, FrameSizeFile,
-    KeyframeFile, KeyframeInterpolationFile, KeyframeTrackFile, KeyframesFile, MarkerFile,
-    MediaKindFile, MediaStreamsFile, PreviewQualityFile, ProjectFile, RangeFile, RationalFile,
-    SettingsFile, SourceFile, StyleFile, TextAlignmentFile, TextColorFile, TextKindFile,
-    TextPresentationFile, TextStyleFile, TrackFile, TrackKindFile, TransitionFile,
-    TransitionKindFile,
+    FORMAT_VERSION, FORMAT_VERSION_WITHOUT_ANIMATION, FORMAT_VERSION_WITHOUT_LAYERS, FileEnvelope,
+    FrameRateFile, FrameSizeFile, MarkerFile, MediaKindFile, MediaStreamsFile, PreviewQualityFile,
+    ProjectFile, RangeFile, RationalFile, SettingsFile, SourceFile, StyleFile, TextAlignmentFile,
+    TextColorFile, TextKindFile, TextPresentationFile, TextStyleFile, TrackFile, TrackKindFile,
+    TransitionFile, TransitionKindFile,
 };
 // Превращаем документ в текст файла проекта.
 pub fn encode(project: &Project) -> Result<Vec<u8>, WriteError> {
@@ -54,13 +53,14 @@ pub fn encode(project: &Project) -> Result<Vec<u8>, WriteError> {
 
 /// Наименьшая версия, в которую помещается документ.
 fn format_version(project: &Project) -> u32 {
-    let has_layers = project
-        .tracks()
-        .iter()
-        .flat_map(Track::clips)
-        .any(Clip::is_adjustment);
-    if has_layers {
+    let has = |property: fn(&Clip) -> bool| {
+        let mut clips = project.tracks().iter().flat_map(Track::clips);
+        clips.any(property)
+    };
+    if has(Clip::is_animated) {
         FORMAT_VERSION
+    } else if has(Clip::is_adjustment) {
+        FORMAT_VERSION_WITHOUT_ANIMATION
     } else {
         FORMAT_VERSION_WITHOUT_LAYERS
     }
@@ -249,7 +249,8 @@ fn clip_file(clip: &Clip) -> ClipFile {
         // Свойства клипа из инспектора.
         style: style_file(clip.style()),
         // Дорожки пишутся отдельно от постоянного style и сохраняют точные тики.
-        keyframes: keyframes_file(clip.keyframes()),
+        animation: style_animation_file(clip.keyframes()),
+        keyframes: LegacyKeyframesFile::default(),
         // Effects/filters сохраняют порядок, ID и enabled-state.
         effects: clip.effects().instances().iter().map(effect_file).collect(),
         // Метка связи с другими экземплярами того же материала.
@@ -319,6 +320,7 @@ fn effect_file(instance: &EffectInstance) -> EffectFile {
             },
         },
         enabled: instance.enabled(),
+        animation: effect_animation_file(instance.keyframes()),
     }
 }
 
@@ -340,37 +342,6 @@ fn transition_file(transition: &Transition) -> TransitionFile {
                 kind_id: kind_id.clone(),
             },
         },
-    }
-}
-
-// Описываем все типизированные дорожки одного клипа.
-fn keyframes_file(keyframes: &ClipKeyframes) -> KeyframesFile {
-    use crate::model::keyframe::KeyframeParameter;
-    KeyframesFile {
-        position_x: keyframe_track_file(keyframes.track(KeyframeParameter::PositionX)),
-        position_y: keyframe_track_file(keyframes.track(KeyframeParameter::PositionY)),
-        scale: keyframe_track_file(keyframes.track(KeyframeParameter::Scale)),
-        rotation: keyframe_track_file(keyframes.track(KeyframeParameter::Rotation)),
-        opacity: keyframe_track_file(keyframes.track(KeyframeParameter::Opacity)),
-        volume: keyframe_track_file(keyframes.track(KeyframeParameter::Volume)),
-    }
-}
-
-// Описываем одну дорожку без потери порядка или точности времени.
-fn keyframe_track_file(track: &KeyframeTrack<f32>) -> KeyframeTrackFile {
-    KeyframeTrackFile {
-        interpolation: match track.interpolation() {
-            KeyframeInterpolation::Hold => KeyframeInterpolationFile::Hold,
-            KeyframeInterpolation::Linear => KeyframeInterpolationFile::Linear,
-        },
-        keys: track
-            .keys()
-            .iter()
-            .map(|key| KeyframeFile {
-                at_ticks: key.at.ticks(),
-                value: key.value,
-            })
-            .collect(),
     }
 }
 

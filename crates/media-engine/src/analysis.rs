@@ -132,7 +132,6 @@ pub fn waveform(path: &Path, peaks_per_second: u32, cancel: &AtomicBool) -> Resu
         AudioShape {
             format,
             speed: PlaybackSpeed::NORMAL,
-            effects: Vec::new(),
         },
     )?;
     let samples_per_peak = (format.sample_rate / peaks_per_second.max(1)).max(1) as usize;

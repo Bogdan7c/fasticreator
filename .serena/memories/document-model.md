@@ -45,11 +45,12 @@
 - `project/link.rs`, `project/ripple.rs` tests — linked pairs and magnet plans.
 
 
-## Keyframe-инварианты (шаг 16)
-
-- `KeyframeTrack` упорядочен по `Time`, не содержит дубликатов позиции; upsert обновляет существующий ключ. Model boundary проверяет track lock, finite value и `0 <= local_at <= clip.duration()`; restore/file также отвергают ключи за концом.
-- Пустой track означает постоянную базу `ClipStyle`; непустой track перекрывает только свой параметр. Делить, trim-ить и менять скорость нужно через APIs `ClipKeyframes`: split фиксирует observed boundary value на обеих частях; left/right trim rebases/clamps boundary; speed масштабирует local positions по новой длительности, сохраняя progress.
-
+## Keyframes (since 2026-12)
+- `model::keyframe`: `ParameterTracks<K>` = sorted tracks without duplicate times; no track means a constant knob. Two owners: `Clip::keyframes: ClipKeyframes = ParameterTracks<StyleParameter>` and `EffectInstance::keyframes: ParameterTracks<&'static str>` (knob key). The common address is `KeyframeParameter::{Style, Effect{effect, key}}`; code outside the model goes through `Clip::{keyframe_track, parameter_at, animated_parameters, parameter_label}` (`project/keyframes.rs`), never into one of the owners.
+- Easing belongs to the stretch FROM a key to the NEXT one (`Keyframe::easing`): `Hold` or `Curve{start, finish}` (cubic, handle time 0..1, value may overshoot). Presets are only names of curves. Inserting a key or cutting divides the curve and keeps its shape.
+- Before the first key its value holds. Crop edges are evaluated together (`CropEdges`), one by one they would clamp against stale neighbours.
+- Boundary: finite value, `0 <= at <= duration`, unlocked track. Split/trim/speed/copy go through `Clip::{keep_animation, shift_animation, scale_animation}` for both owners. Deleting the last key leaves its value as the constant; `stop_clip_animation` leaves the given value.
+- A new knob is animatable by itself: effect knobs come from `EffectSettings`, a style knob needs a `StyleParameter` variant.
 
 ## Creative-инварианты (шаг 17)
 

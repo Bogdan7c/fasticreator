@@ -12,7 +12,7 @@ use super::tests::{
 // Импортируем production config, документные действия и цвет фигур для поиска handles.
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
-use crate::model::keyframe::KeyframeParameter;
+use crate::model::keyframe::StyleParameter;
 use crate::model::time::Time;
 use crate::state::canvas::CanvasMode;
 use egui::{Context, Event, Key, Pos2, Rect, Shape, Vec2};
@@ -180,7 +180,7 @@ fn canvas_move_updates_an_existing_position_keyframe_at_the_playhead() {
     app.apply_actions(vec![EditorAction::Command(
         EditorCommand::SetClipKeyframe {
             clip,
-            parameter: KeyframeParameter::PositionX,
+            parameter: StyleParameter::PositionX.into(),
             at: Time::ZERO,
             value: 0.0,
         },
@@ -196,7 +196,8 @@ fn canvas_move_updates_an_existing_position_keyframe_at_the_playhead() {
     assert_ne!(
         during_drag
             .keyframes()
-            .track(KeyframeParameter::PositionX)
+            .track(StyleParameter::PositionX)
+            .unwrap()
             .key_at(Time::ZERO)
             .unwrap()
             .value,
@@ -215,7 +216,8 @@ fn canvas_move_updates_an_existing_position_keyframe_at_the_playhead() {
             .clip(clip)
             .unwrap()
             .keyframes()
-            .track(KeyframeParameter::PositionX)
+            .track(StyleParameter::PositionX)
+            .unwrap()
             .key_at(Time::ZERO)
             .unwrap()
             .value,

@@ -211,7 +211,7 @@ fn sound_without_video_plays_over_black() {
         segment: segment(tone, 0.0),
         // Почти тишина: тест не должен пищать в колонки.
         style: Arc::new(FixedStyle(VisualStyle::default(), 0.002)),
-        effects: Vec::new(),
+        effects: Effects::default(),
         fade_in: MediaTime::ZERO,
         fade_out: MediaTime::ZERO,
     }];

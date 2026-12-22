@@ -663,13 +663,21 @@ fn apply_one(
             .move_clip_keyframe(clip, parameter, from, to)
             .map(|outcome| edited(outcome, DocumentChange::ClipKeyframesChanged { clip }))
             .map_err(CommandError::Clip),
-        // Hold и linear меняются как обычная документная правка с Undo/Redo.
-        EditorCommand::SetClipKeyframeInterpolation {
+        EditorCommand::SetClipKeyframeEasing {
             clip,
             parameter,
-            interpolation,
+            at,
+            easing,
         } => document
-            .set_clip_keyframe_interpolation(clip, parameter, interpolation)
+            .set_clip_keyframe_easing(clip, parameter, at, easing)
+            .map(|outcome| edited(outcome, DocumentChange::ClipKeyframesChanged { clip }))
+            .map_err(CommandError::Clip),
+        EditorCommand::StopClipAnimation {
+            clip,
+            parameter,
+            value,
+        } => document
+            .stop_clip_animation(clip, parameter, value)
             .map(|outcome| edited(outcome, DocumentChange::ClipKeyframesChanged { clip }))
             .map_err(CommandError::Clip),
         // Правка скорости клипа.

@@ -1,6 +1,6 @@
 //! Время клипа в инспекторе: плавное появление, скорость и направление.
 
-use super::rows::{DragLifecycle, NumberRowSpec, label_column, number_row, section_header};
+use super::rows::{Edits, NumberRowSpec, label_column, number_row, section_header};
 use super::selection_view::{InspectorSelection, PropertyValue};
 use crate::config::AppConfig;
 use crate::editor::EditorCommand;
@@ -25,11 +25,12 @@ pub(super) fn show_fades(
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
     availability: Availability,
-    drag: &mut DragLifecycle,
-    commands: &mut Vec<EditorCommand>,
+    edits: &mut Edits,
 ) {
     if section_header(ui, config, "Fades", Some("Reset fades"), availability) {
-        commands.extend(selection.change_fades(|_| ClipFades::default()));
+        edits
+            .commands
+            .extend(selection.change_fades(|_| ClipFades::default()));
     }
     let longest = selection.shortest_duration().as_secs_f64() as f32;
     let mut row = |label, id_salt, read: fn(ClipFades) -> Time| {
@@ -42,17 +43,17 @@ pub(super) fn show_fades(
             step: FADE_STEP,
         };
         let value = selection.clip_value(|clip| read(clip.fades()).as_secs_f64() as f32);
-        let entered = number_row(ui, config, spec, value, availability, drag).value?;
+        let entered = number_row(ui, config, spec, value, availability, &mut edits.drag).value?;
         // Границы строки не пропускают ни отрицательных, ни бесконечных чисел.
         Time::try_from_secs_f64(f64::from(entered)).ok()
     };
     if let Some(length) = row("Fade in", "fade-in", ClipFades::fade_in) {
         let change = |fades: ClipFades| ClipFades::new(length, fades.fade_out());
-        commands.extend(selection.change_fades(change));
+        edits.commands.extend(selection.change_fades(change));
     }
     if let Some(length) = row("Fade out", "fade-out", ClipFades::fade_out) {
         let change = |fades: ClipFades| ClipFades::new(fades.fade_in(), length);
-        commands.extend(selection.change_fades(change));
+        edits.commands.extend(selection.change_fades(change));
     }
 }
 
@@ -61,7 +62,7 @@ fn show_direction(
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
     availability: Availability,
-    commands: &mut Vec<EditorCommand>,
+    edits: &mut Edits,
 ) {
     const LABEL: &str = "Play backward";
     let reversed = selection.clip_value(|clip| clip.motion() == ClipMotion::Reverse);
@@ -69,7 +70,7 @@ fn show_direction(
         label_column(row, LABEL, config);
         let on = reversed == PropertyValue::Single(true);
         if toggle_switch_with(row, Selection::of(on), LABEL, availability, config).clicked() {
-            commands.extend(selection.set_reversed(!on));
+            edits.commands.extend(selection.set_reversed(!on));
         }
     });
 }
@@ -82,12 +83,11 @@ pub(super) fn show_speed(
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
     availability: Availability,
-    drag: &mut DragLifecycle,
-    commands: &mut Vec<EditorCommand>,
+    edits: &mut Edits,
 ) -> Option<EditorCommand> {
     if section_header(ui, config, "Speed", Some("Reset speed"), availability) {
-        commands.extend(selection.set_reversed(false));
-        commands.extend(selection.set_speed(Speed::NORMAL));
+        edits.commands.extend(selection.set_reversed(false));
+        edits.commands.extend(selection.set_speed(Speed::NORMAL));
     }
     // Стоп-кадр длится сколько угодно: ни скорости, ни направления у него нет.
     if selection.clip_value(Clip::motion).single() == Some(&ClipMotion::Hold) {
@@ -97,7 +97,7 @@ pub(super) fn show_speed(
         );
         return None;
     }
-    show_direction(ui, config, selection, availability, commands);
+    show_direction(ui, config, selection, availability, edits);
     let multiplier = number_row(
         ui,
         config,
@@ -111,7 +111,7 @@ pub(super) fn show_speed(
         },
         selection.speed_multiplier(),
         availability,
-        drag,
+        &mut edits.drag,
     )
     .value?;
     // NumberRow нормализует значение в документный диапазон 0.1..=4.0 до этой границы.

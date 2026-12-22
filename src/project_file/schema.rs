@@ -4,6 +4,7 @@
 //! Имена полей и их смысл — это контракт файла: их читает версия 1.
 
 // Импортируем вывод и разбор: схему читает и пишет serde.
+use super::keyframes::{AnimatedParameterFile, LegacyKeyframesFile};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -12,8 +13,10 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 // Прежняя подпись принимается только при чтении: переименование не теряет проекты владельца.
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Самая новая версия, которую понимает редактор. Растёт, когда прежний редактор не смог бы
-/// прочитать файл, а не когда добавляется поле. Версия 2 знает слои эффектов.
-pub const FORMAT_VERSION: u32 = 2;
+/// прочитать файл, а не когда добавляется поле. Версия 3 знает ключи с плавностью.
+pub const FORMAT_VERSION: u32 = 3;
+/// Версия файла со слоями эффектов, но без анимации.
+pub const FORMAT_VERSION_WITHOUT_ANIMATION: u32 = 2;
 /// Версия файла без слоёв: его по-прежнему открывает и прежний редактор.
 pub const FORMAT_VERSION_WITHOUT_LAYERS: u32 = 1;
 // Расширение файла проекта.
@@ -213,9 +216,12 @@ pub struct ClipFile {
     pub fades: FadesFile,
     // Свойства клипа из инспектора.
     pub style: StyleFile,
-    // Keyframe-дорожки; отсутствие означает постоянные legacy-свойства без анимации.
-    #[serde(default)]
-    pub keyframes: KeyframesFile,
+    /// Анимация вида: только те свойства, у которых есть ключи.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub animation: Vec<AnimatedParameterFile>,
+    /// Ключи прежних версий: читаются, но больше не пишутся.
+    #[serde(default, skip_serializing)]
+    pub keyframes: LegacyKeyframesFile,
     // Упорядоченные instances effects/filters. Старый файл получает пустой stack.
     #[serde(default)]
     pub effects: Vec<EffectFile>,
@@ -225,48 +231,6 @@ pub struct ClipFile {
     // отсутствующее поле означает «клип ни с чем не связан».
     #[serde(default)]
     pub link: Option<u64>,
-}
-
-/// Keyframe-дорожки одного клипа в файловом формате.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct KeyframesFile {
-    #[serde(default)]
-    pub position_x: KeyframeTrackFile,
-    #[serde(default)]
-    pub position_y: KeyframeTrackFile,
-    #[serde(default)]
-    pub scale: KeyframeTrackFile,
-    #[serde(default)]
-    pub rotation: KeyframeTrackFile,
-    #[serde(default)]
-    pub opacity: KeyframeTrackFile,
-    #[serde(default)]
-    pub volume: KeyframeTrackFile,
-}
-
-/// Одна типизированная числовая дорожка: способ интерполяции и ключи без дубликатов.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct KeyframeTrackFile {
-    #[serde(default)]
-    pub interpolation: KeyframeInterpolationFile,
-    #[serde(default)]
-    pub keys: Vec<KeyframeFile>,
-}
-
-/// Один ключ в точных тиках clip-local шкалы.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-pub struct KeyframeFile {
-    pub at_ticks: i64,
-    pub value: f32,
-}
-
-/// Минимально поддерживаемая интерполяция файла.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum KeyframeInterpolationFile {
-    Hold,
-    #[default]
-    Linear,
 }
 
 // Содержимое клипа в файле: размеченное объединение по полю `kind`.
@@ -340,6 +304,9 @@ pub struct EffectFile {
     pub id: u64,
     pub kind: EffectKindFile,
     pub enabled: bool,
+    /// Анимация ручек эффекта.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub animation: Vec<AnimatedParameterFile>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

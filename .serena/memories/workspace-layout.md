@@ -56,3 +56,4 @@ crates/fasticut-ui — отдельный workspace crate, depends only egui =0.
 ## S20 current update
 
 S20 native-only shell preserves independent system DPI and UI zoom. Native UI zoom125/150 captures at unchanged1360x780/system scale1 passed; reported WINIT_X11_SCALE_FACTOR=1.5 input/GPU gate passed. Physical mixed-monitor/hotplug not verified. Native smoke actual move/maximize/custom-edge resize verified; workspace flush occurs after approved close physical drain. See evidence/S20/native-input.json and input-close.md.
+- Autosave is on by default (missing key = on) and works once the project has a file; an unsaved new project is still only in memory.

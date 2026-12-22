@@ -14,9 +14,18 @@ mod selection_view;
 
 use egui::Ui;
 
+/// Что инспектор просит сделать за кадр.
+#[derive(Debug, Default)]
+pub struct InspectorOutcome {
+    pub actions: Vec<EditorAction>,
+    /// Куда поставить курсор: к соседнему ключу.
+    pub seek: Option<Time>,
+}
+
 use crate::config::AppConfig;
 use crate::editor::EditorAction;
 use crate::model::project::{GapPolicy, LinkPolicy, Project};
+use crate::model::time::Time;
 use crate::state::UiState;
 
 /// Нарисовать инспектор для всего актуального selection, не выдавая панели изменяемый документ.
@@ -25,7 +34,7 @@ pub fn show(
     state: &UiState,
     config: &AppConfig,
     project: &Project,
-) -> Vec<EditorAction> {
+) -> InspectorOutcome {
     // Read-only view пересобирается на каждый кадр из ID, поэтому не держит stale ссылки.
     // В самом конце монтажа на экране последний кадр: правится он.
     let at = project.shown_time(state.player.playhead());

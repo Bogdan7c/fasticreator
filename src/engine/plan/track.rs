@@ -140,6 +140,10 @@ impl PlaybackClip {
     pub fn effects(&self) -> &EffectStack {
         self.clip.effects()
     }
+    /// Момент проекта в шкале клипа; за краями — ближайший край.
+    pub fn local_time(&self, at: Time) -> Time {
+        self.clip.local_time(at)
+    }
     /// Делегируем единственному evaluator модели; Hold/Linear не копируются.
     pub fn evaluated_style_at(&self, project_time: Time) -> ClipStyle {
         self.clip.evaluated_style_at(project_time)

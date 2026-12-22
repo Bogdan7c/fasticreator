@@ -13,7 +13,7 @@ use crate::model::rational::Rational;
 // Импортируем настройки проекта для сборки тестовых документов.
 use crate::model::settings::{FrameRate, FrameSize};
 // Импортируем keyframe-контракт: тесты проверяют поведение монтажных операций, не поля хранения.
-use crate::model::keyframe::{KeyframeInterpolation, KeyframeParameter};
+use crate::model::keyframe::{Easing, StyleParameter};
 
 // Переводим секунды теста в точное время документа.
 fn seconds(value: f64) -> Time {
@@ -1334,10 +1334,10 @@ fn split_preserves_animated_value_for_both_resulting_clips() {
         Speed::NORMAL,
     );
     project
-        .set_clip_keyframe(clip, KeyframeParameter::Opacity, Time::ZERO, 0.0)
+        .set_clip_keyframe(clip, StyleParameter::Opacity.into(), Time::ZERO, 0.0)
         .expect("первый ключ добавляется");
     project
-        .set_clip_keyframe(clip, KeyframeParameter::Opacity, seconds(4.0), 100.0)
+        .set_clip_keyframe(clip, StyleParameter::Opacity.into(), seconds(4.0), 100.0)
         .expect("второй ключ добавляется");
     let boundary = seconds(2.0);
     let observed = project
@@ -1381,10 +1381,10 @@ fn trim_rebases_and_clamps_keyframes_without_losing_the_boundary_value() {
         Speed::NORMAL,
     );
     project
-        .set_clip_keyframe(clip, KeyframeParameter::Opacity, Time::ZERO, 0.0)
+        .set_clip_keyframe(clip, StyleParameter::Opacity.into(), Time::ZERO, 0.0)
         .unwrap();
     project
-        .set_clip_keyframe(clip, KeyframeParameter::Opacity, seconds(4.0), 100.0)
+        .set_clip_keyframe(clip, StyleParameter::Opacity.into(), seconds(4.0), 100.0)
         .unwrap();
 
     project
@@ -1395,7 +1395,8 @@ fn trim_rebases_and_clamps_keyframes_without_losing_the_boundary_value() {
     assert!(
         trimmed_start
             .keyframes()
-            .track(KeyframeParameter::Opacity)
+            .track(StyleParameter::Opacity)
+            .unwrap()
             .key_at(Time::ZERO)
             .is_some(),
         "новый local zero обязан хранить наблюдаемое значение"
@@ -1409,7 +1410,8 @@ fn trim_rebases_and_clamps_keyframes_without_losing_the_boundary_value() {
     assert!(
         trimmed_end
             .keyframes()
-            .track(KeyframeParameter::Opacity)
+            .track(StyleParameter::Opacity)
+            .unwrap()
             .keys()
             .iter()
             .all(|key| key.at <= trimmed_end.duration()),
@@ -1430,13 +1432,14 @@ fn speed_change_scales_keyframe_positions_relative_to_clip_progress() {
         Speed::NORMAL,
     );
     project
-        .set_clip_keyframe(clip, KeyframeParameter::PositionX, seconds(2.0), 240.0)
+        .set_clip_keyframe(clip, StyleParameter::PositionX.into(), seconds(2.0), 240.0)
         .unwrap();
     project
-        .set_clip_keyframe_interpolation(
+        .set_clip_keyframe_easing(
             clip,
-            KeyframeParameter::PositionX,
-            KeyframeInterpolation::Hold,
+            StyleParameter::PositionX.into(),
+            seconds(2.0),
+            Easing::Hold,
         )
         .unwrap();
 
@@ -1448,7 +1451,8 @@ fn speed_change_scales_keyframe_positions_relative_to_clip_progress() {
     assert!(
         changed
             .keyframes()
-            .track(KeyframeParameter::PositionX)
+            .track(StyleParameter::PositionX)
+            .unwrap()
             .key_at(seconds(1.0))
             .is_some(),
         "ключ из середины исходной длины должен оказаться в середине новой"
@@ -1472,7 +1476,7 @@ fn locked_track_rejects_keyframe_mutation() {
         .set_track_state(track, TrackState::Lock(true))
         .unwrap();
     assert_eq!(
-        project.set_clip_keyframe(clip, KeyframeParameter::Opacity, Time::ZERO, 20.0),
+        project.set_clip_keyframe(clip, StyleParameter::Opacity.into(), Time::ZERO, 20.0),
         Err(ClipOpError::TrackLocked)
     );
 }

@@ -4,6 +4,7 @@
 use super::EditorApp;
 use crate::config::AppConfig;
 use crate::model::fixtures::{Fixture, FixtureId};
+use crate::model::ids::ClipId;
 use crate::workspace::{UiScale, Workspace, WorkspaceStore};
 use egui::{Event, PointerButton, Pos2, Vec2};
 use egui_kittest::{Harness, SnapshotOptions, kittest::Queryable};
@@ -125,6 +126,49 @@ fn selected_video(ui: &mut Harness<'_, EditorApp>) -> crate::model::ids::ClipId 
     clip
 }
 
+/// Масштаб с плавным ходом и ручка эффекта с ровным: обе дорожки видны в раскрытой области.
+fn animate(ui: &mut Harness<'_, EditorApp>, clip: ClipId) {
+    use crate::editor::EditorCommand;
+    use crate::model::creative::EffectKind;
+    use crate::model::effects::{BuiltInEffect, EffectSettings};
+    use crate::model::keyframe::{EasingPreset, KeyframeParameter, StyleParameter};
+    use crate::model::time::Time;
+    let blur = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::GaussianBlur));
+    ui.state_mut().add_effect_to_selection(blur);
+    let document = ui.state().document();
+    let clip_now = document.clip(clip).unwrap();
+    let effect = clip_now.effects().instances()[0].id();
+    let end = clip_now.duration();
+    let knob = KeyframeParameter::Effect {
+        effect,
+        key: "radius",
+    };
+    let mut commands = Vec::new();
+    for (parameter, from, to) in [
+        // Масштаб измеряется в процентах, не в множителях.
+        (StyleParameter::Scale.into(), 100.0, 140.0),
+        (knob, 80.0, 0.0),
+    ] {
+        for (at, value) in [(Time::ZERO, from), (end, to)] {
+            commands.push(EditorCommand::SetClipKeyframe {
+                clip,
+                parameter,
+                at,
+                value,
+            });
+        }
+    }
+    commands.push(EditorCommand::SetClipKeyframeEasing {
+        clip,
+        parameter: StyleParameter::Scale.into(),
+        at: Time::ZERO,
+        easing: EasingPreset::SmoothBoth.easing(),
+    });
+    for command in commands {
+        ui.state_mut().controller.apply(command).unwrap();
+    }
+}
+
 fn state_gallery(mode: Evidence) {
     use crate::library::LibraryTab;
     let mut ui = harness(
@@ -134,20 +178,15 @@ fn state_gallery(mode: Evidence) {
     );
     let video = selected_video(&mut ui);
     evidence(&mut ui, "selected-video", mode);
-    // Данные состояния идут через controller, а UI использует тот же keyframe evaluator.
-    ui.state_mut()
-        .controller
-        .apply(crate::editor::EditorCommand::SetClipKeyframe {
-            clip: video,
-            parameter: crate::model::keyframe::KeyframeParameter::Scale,
-            at: crate::model::time::Time::ZERO,
-            // Scale в контракте clip/keyframe измеряется в процентах, не в множителях.
-            value: 100.0,
-        })
-        .unwrap();
+    animate(&mut ui, video);
     ui.state_mut().state.timeline.toggle_keyframe_lanes();
     settle(&mut ui);
     evidence(&mut ui, "keyframes", mode);
+    // Меню плавности открывает щелчок по ходу между ключами.
+    ui.get_by_label("Easing: Scale from 0.00 s").click();
+    ui.remove_cursor();
+    settle(&mut ui);
+    evidence(&mut ui, "easing-menu", mode);
     // Каждое editing-состояние имеет отдельный document/context: соседний snapshot
     // не наследует открытые lanes, selection, hover или историю предыдущего сценария.
     let mut ui = harness(

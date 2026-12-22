@@ -19,7 +19,7 @@ fn audio_clip(id: u64, path: PathBuf, start: f64, end: f64, source_start: f64) -
         range: range(start, end),
         segment: segment(path, source_start),
         style: Arc::new(FixedStyle(VisualStyle::default(), 1.0)),
-        effects: Vec::new(),
+        effects: Effects::default(),
         fade_in: MediaTime::ZERO,
         fade_out: MediaTime::ZERO,
     }
@@ -165,7 +165,7 @@ fn effects_change_the_spectrum() {
     );
     let level = |effects: Vec<AudioEffect>| {
         let mut clip = audio_clip(1, path.clone(), 0.0, 4.0, 0.0);
-        clip.effects = effects;
+        clip.effects = effects.into();
         let heard = listen(&mut AudioMixer::new(), &with_clips(vec![clip]), 1.0, 1.0);
         (heard.iter().map(|sample| sample * sample).sum::<f32>() / heard.len() as f32).sqrt()
     };
@@ -240,7 +240,7 @@ fn layer(id: u64, height: usize, start: f64, end: f64, effects: Vec<AudioEffect>
         height,
         range: range(start, end),
         style: Arc::new(FixedStyle(VisualStyle::default(), 1.0)),
-        effects,
+        effects: effects.into(),
         fade_in: MediaTime::ZERO,
         fade_out: MediaTime::ZERO,
     }
@@ -321,7 +321,8 @@ fn layers_stack_and_a_changed_effect_does_not_lose_the_place() {
         low_db: 0.0,
         mid_db: 0.0,
         high_db: 0.0,
-    }];
+    }]
+    .into();
     let heard = listen(&mut mixer, &timeline, 1.0, 1.0);
     close(heard[RATE / 2], 0.35 / 8.0, 1e-3);
 }
@@ -335,7 +336,7 @@ fn noise_reduction_keeps_the_sound_in_time() {
     let cleaner = vec![AudioEffect::NoiseReduction { strength: 0.3 }];
     let mut on_clip = with_clips(vec![audio_clip(1, path, 0.0, 5.0, 0.0)]);
     let mut on_layer = on_clip.clone();
-    on_clip.audio_clips[0].effects.clone_from(&cleaner);
+    on_clip.audio_clips[0].effects = cleaner.clone().into();
     on_layer.audio_layers = vec![layer(9, 1, 0.0, 5.0, cleaner)];
     for (name, timeline) in [("клип", on_clip), ("слой", on_layer)] {
         let heard = listen(&mut AudioMixer::new(), &timeline, 2.0, 2.0);
@@ -365,4 +366,119 @@ fn lost_file_beneath_a_layer_is_named_once_and_the_rest_sounds() {
         mixer.mix(&timeline, timeline.audio, 2048, &mut block),
         vec![]
     );
+}
+
+/// Ручка, которая линейно идёт от значения в начале звука к значению через `seconds` секунд.
+struct Sweep<F> {
+    effect: F,
+    from: f64,
+    to: f64,
+    seconds: f64,
+}
+
+impl<F> std::fmt::Debug for Sweep<F> {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(out, "{}..{}", self.from, self.to)
+    }
+}
+
+impl<F: Fn(f64) -> AudioEffect + Send + Sync> EffectSource<AudioEffect> for Sweep<F> {
+    fn effects_at(&self, at: MediaTime) -> Vec<AudioEffect> {
+        let share = (at.as_secs_f64() / self.seconds).clamp(0.0, 1.0);
+        vec![(self.effect)(self.from + (self.to - self.from) * share)]
+    }
+}
+
+/// Каждая ручка каждого эффекта крутится у работающего фильтра и приходит туда же, где он
+/// оказался бы, будь это значение постоянным.
+#[test]
+fn animated_sound_knobs_reach_their_values_without_clicks() {
+    type Make = fn(f64) -> AudioEffect;
+    let knobs: [(&str, u32, f64, f64, Make); 8] = [
+        ("low", 60, -20.0, 6.0, |low_db| AudioEffect::Equalizer {
+            low_db,
+            mid_db: 0.0,
+            high_db: 0.0,
+        }),
+        ("mid", 1000, -20.0, 6.0, |mid_db| AudioEffect::Equalizer {
+            low_db: 0.0,
+            mid_db,
+            high_db: 0.0,
+        }),
+        ("high", 6000, -20.0, 6.0, |high_db| AudioEffect::Equalizer {
+            low_db: 0.0,
+            mid_db: 0.0,
+            high_db,
+        }),
+        ("threshold", 200, 0.0, -45.0, |threshold_db| {
+            AudioEffect::Compressor {
+                threshold_db,
+                ratio: 8.0,
+            }
+        }),
+        ("ratio", 200, 1.0, 15.0, |ratio| AudioEffect::Compressor {
+            threshold_db: -40.0,
+            ratio,
+        }),
+        ("high-pass", 200, 20.0, 1000.0, |frequency_hz| {
+            AudioEffect::HighPass { frequency_hz }
+        }),
+        ("low-pass", 1000, 10_000.0, 200.0, |frequency_hz| {
+            AudioEffect::LowPass { frequency_hz }
+        }),
+        ("noise", 200, 0.0, 1.0, |strength| {
+            AudioEffect::NoiseReduction { strength }
+        }),
+    ];
+    for (name, frequency, from, to, effect) in knobs {
+        let heard = |effects: Effects<AudioEffect>| {
+            let mut clip = audio_clip(1, tone(frequency), 0.0, 6.0, 0.0);
+            clip.effects = effects;
+            listen(&mut AudioMixer::new(), &with_clips(vec![clip]), 0.0, 5.0)
+        };
+        let sweep = |seconds| {
+            heard(Effects::Animated(Arc::new(Sweep {
+                effect,
+                from,
+                to,
+                seconds,
+            })))
+        };
+        let last = 4 * RATE..5 * RATE;
+        let arrived = loudness(&sweep(2.0)[last.clone()]);
+        let constant = loudness(&heard(vec![effect(to)].into())[last]);
+        assert!(
+            (arrived / constant - 1.0).abs() < 0.03,
+            "{name}: {arrived} вместо {constant}"
+        );
+        // Щелчок — скачок между соседними отсчётами круче, чем у самого громкого тона.
+        let moving = sweep(2.0);
+        let settled = &moving[RATE / 4..];
+        let peak = settled
+            .iter()
+            .fold(0.0f32, |peak, value| peak.max(value.abs()));
+        let steepest = peak * (std::f32::consts::TAU * frequency as f32 / RATE as f32);
+        let jump = settled
+            .windows(2)
+            .map(|pair| (pair[1] - pair[0]).abs())
+            .fold(0.0, f32::max);
+        assert!(jump < steepest * 1.1, "{name}: {jump} при {steepest}");
+    }
+}
+
+/// Движение ползунка меняет звук сразу и не перематывает файл.
+#[test]
+fn turning_a_constant_knob_keeps_the_sound_going() {
+    let make = |frequency_hz| {
+        let mut clip = audio_clip(1, tone(200), 0.0, 6.0, 0.0);
+        clip.effects = vec![AudioEffect::HighPass { frequency_hz }].into();
+        with_clips(vec![clip])
+    };
+    let mut mixer = AudioMixer::new();
+    let before = loudness(&listen(&mut mixer, &make(20.0), 0.0, 1.0));
+    let during = listen(&mut mixer, &make(1000.0), 1.0, 1.0);
+    let after = loudness(&during[RATE / 2..]);
+    assert!(after < before * 0.1, "{after} после {before}");
+    let jump = during.windows(2).map(|pair| (pair[1] - pair[0]).abs());
+    assert!(jump.fold(0.0, f32::max) < before * 0.1);
 }

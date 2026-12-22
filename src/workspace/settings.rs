@@ -164,9 +164,9 @@ pub struct WorkspaceSettings {
     // и тот же проект на другой машине должен открываться с привычным ему поведением.
     #[serde(default = "default_pause_on_scrub")]
     pub pause_on_scrub: bool,
-    /// Сохранять ли проект самостоятельно. Без ключа выключено: запись поверх файла без спроса
-    /// отняла бы возможность закрыть проект, не сохраняя.
-    #[serde(default)]
+    /// Сохранять ли проект самостоятельно, когда у него уже есть файл. Без ключа включено:
+    /// потерянный монтаж дороже возможности закрыть проект, не сохраняя.
+    #[serde(default = "default_autosave")]
     pub autosave: bool,
 }
 
@@ -208,7 +208,7 @@ impl WorkspaceSettings {
             timeline_visible: true,
             // Пауза при скраббинге включена: так ведут себя настольные редакторы.
             pause_on_scrub: default_pause_on_scrub(),
-            autosave: false,
+            autosave: default_autosave(),
         }
     }
 
@@ -346,6 +346,10 @@ impl WorkspaceSettings {
 fn is_valid_optional_size(size: Option<f32>) -> bool {
     // Нечисловые значения и бесконечность отвергаются: они ломают расчёт пределов.
     size.is_none_or(|value| value.is_finite() && value > 0.0)
+}
+
+const fn default_autosave() -> bool {
+    true
 }
 
 // Панель по умолчанию показана: скрытой панели пользователь не ожидает.

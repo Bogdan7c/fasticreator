@@ -1,64 +1,80 @@
-//! Ромбик ключевого кадра рядом со своим свойством: ставит ключ на курсоре или убирает его.
+//! Ключевые кадры рядом со своей ручкой: ромбик ставит и убирает ключ на курсоре, стрелки по
+//! бокам ведут курсор к соседним ключам, правая кнопка открывает плавность.
 
+use super::rows::Edits;
 use super::selection_view::InspectorSelection;
 use crate::config::AppConfig;
 use crate::editor::EditorCommand;
 use crate::model::keyframe::KeyframeParameter;
+use crate::model::project::Clip;
 use crate::model::time::Time;
+use crate::ui::key_menu::{KeyMenu, MenuButton};
 use crate::widgets::chrome::report_button_accessibility;
 use crate::widgets::control::Availability;
 use crate::widgets::diamond::{DiamondFill, paint_diamond};
-use egui::{Rect, Sense, Ui};
+use egui::{Color32, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2};
 
 /// Что ромбик сделает по щелчку.
+#[derive(Clone, Copy)]
 enum KeyEdit {
     Add,
     Remove,
 }
 
-/// Рисует ромбик в конце строки свойства. Состояния три: контур — ключей нет, белый — ключи
-/// есть в других местах, бирюзовый — ключ стоит на курсоре.
-pub(super) fn keyframe_button(
+/// Ширина стрелки сбоку от ромбика.
+const ARROW_WIDTH: f32 = 13.0;
+const ARROW_HALF_HEIGHT: f32 = 3.5;
+/// Насколько бледнее недоступный ромбик.
+const DISABLED_OPACITY: f32 = 0.4;
+const OUTSIDE_CLIP_REASON: &str = "Move the playhead inside this clip to edit keyframes.";
+
+/// Рисует ромбик в конце строки. Состояния три: контур — ключей нет, белый — ключи есть
+/// в других местах, акцентный — ключ стоит на курсоре.
+pub(super) fn keyframe_controls(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
-    parameter: KeyframeParameter,
+    parameter: impl Into<KeyframeParameter>,
     slot: Rect,
     availability: Availability,
-    commands: &mut Vec<EditorCommand>,
+    edits: &mut Edits,
 ) {
+    let parameter = parameter.into();
     // У нескольких клипов разные шкалы времени, поэтому общего ключа у них нет.
     let Some(clip) = selection.single_clip() else {
+        return;
+    };
+    let Some(label) = clip.parameter_label(parameter) else {
         return;
     };
     let playhead = selection.playhead();
     let availability = if clip.timeline().contains(playhead) {
         availability
     } else {
-        Availability::disabled("Move the playhead inside this clip to edit keyframes.")
+        Availability::disabled(OUTSIDE_CLIP_REASON)
     };
-    let at = Time::from_ticks(playhead.ticks().saturating_sub(clip.start().ticks()));
-    let track = clip.keyframes().track(parameter);
-    let edit = match track.key_at(at) {
+    let at = selection.moment().key_time(clip, parameter);
+    let track = clip.keyframe_track(parameter);
+    let edit = match track.and_then(|track| track.key_at(at)) {
         Some(_) => KeyEdit::Remove,
         None => KeyEdit::Add,
     };
+    let theme = &config.theme;
     let (color, fill) = match edit {
-        KeyEdit::Remove => (config.theme.accent, DiamondFill::Solid),
-        KeyEdit::Add if track.is_animated() => (config.theme.text_primary, DiamondFill::Solid),
-        KeyEdit::Add => (config.theme.text_secondary, DiamondFill::Outline),
+        KeyEdit::Remove => (theme.accent, DiamondFill::Solid),
+        KeyEdit::Add if track.is_some() => (theme.text_primary, DiamondFill::Solid),
+        KeyEdit::Add => (theme.text_secondary, DiamondFill::Outline),
     };
     let hint = match edit {
-        KeyEdit::Add => format!("Add {} keyframe at the playhead", parameter.label()),
-        KeyEdit::Remove => format!("Remove {} keyframe at the playhead", parameter.label()),
+        KeyEdit::Add => format!("Add {label} keyframe at the playhead"),
+        KeyEdit::Remove => format!("Remove {label} keyframe at the playhead"),
     };
-    let id = ui.make_persistent_id(("keyframe-button", parameter.label()));
     let sense = if availability.is_enabled() {
         Sense::click()
     } else {
         Sense::hover()
     };
-    let response = ui.interact(slot, id, sense);
+    let response = ui.interact(slot, ui.make_persistent_id(("key", parameter)), sense);
     let color = if availability.is_enabled() {
         color
     } else {
@@ -67,22 +83,81 @@ pub(super) fn keyframe_button(
     paint_diamond(ui.painter(), slot.center(), color, fill);
     report_button_accessibility(&response, availability, &hint);
     let hint = availability.reason().map_or(hint, str::to_owned);
-    if response.on_hover_text(hint).clicked() {
-        commands.push(match edit {
-            KeyEdit::Remove => EditorCommand::DeleteClipKeyframe {
+    if response.clicked() {
+        edits.commands.extend(match edit {
+            KeyEdit::Remove => Some(EditorCommand::DeleteClipKeyframe {
                 clip: clip.id(),
                 parameter,
                 at,
-            },
-            KeyEdit::Add => EditorCommand::SetClipKeyframe {
-                clip: clip.id(),
-                parameter,
-                at,
-                value: parameter.read(&clip.evaluated_style_at(playhead)),
-            },
+            }),
+            KeyEdit::Add => {
+                clip.parameter_at(parameter, playhead)
+                    .map(|value| EditorCommand::SetClipKeyframe {
+                        clip: clip.id(),
+                        parameter,
+                        at,
+                        value,
+                    })
+            }
         });
+    }
+    if let Some(menu) = KeyMenu::of_key(clip, parameter, at, playhead)
+        && availability.is_enabled()
+    {
+        menu.show(&response, MenuButton::Secondary, config, &mut edits.ready);
+    }
+    response.on_hover_text(hint);
+    neighbour_arrows(ui, config, clip, parameter, (at, &label), slot, edits);
+}
+
+/// Стрелки к соседним ключам. Без анимации их нет, а у крайнего ключа нет крайней стрелки.
+fn neighbour_arrows(
+    ui: &mut Ui,
+    config: &AppConfig,
+    clip: &Clip,
+    parameter: KeyframeParameter,
+    (at, label): (Time, &str),
+    slot: Rect,
+    edits: &mut Edits,
+) {
+    let Some(track) = clip.keyframe_track(parameter) else {
+        return;
+    };
+    let size = Vec2::new(ARROW_WIDTH, slot.height());
+    let offset = Vec2::new((slot.width() + ARROW_WIDTH) / 2.0, 0.0);
+    for (key, center, tip, name) in [
+        (track.previous(at), slot.center() - offset, -1.0, "Previous"),
+        (track.next(at), slot.center() + offset, 1.0, "Next"),
+    ] {
+        let Some(key) = key else {
+            continue;
+        };
+        let place = Rect::from_center_size(center, size);
+        let id = ui.make_persistent_id(("key-arrow", name, parameter));
+        let response = ui.interact(place, id, Sense::click());
+        let hint = format!("{name} {label} keyframe");
+        report_button_accessibility(&response, Availability::enabled(), &hint);
+        let color = if response.hovered() {
+            config.theme.text_primary
+        } else {
+            config.theme.text_secondary
+        };
+        paint_arrow(ui, &response, tip, color);
+        if response.on_hover_text(hint).clicked() {
+            edits.seek = Some(clip.key_on_timeline(key.at));
+        }
     }
 }
 
-/// Насколько бледнее недоступный ромбик.
-const DISABLED_OPACITY: f32 = 0.4;
+/// `tip` — в какую сторону смотрит остриё: −1 влево, 1 вправо.
+fn paint_arrow(ui: &Ui, response: &Response, tip: f32, color: Color32) {
+    let center = response.rect.center();
+    let half = ARROW_HALF_HEIGHT;
+    let points = vec![
+        Pos2::new(center.x + tip * half * 0.7, center.y),
+        Pos2::new(center.x - tip * half * 0.7, center.y - half),
+        Pos2::new(center.x - tip * half * 0.7, center.y + half),
+    ];
+    let shape = Shape::convex_polygon(points, color, Stroke::NONE);
+    ui.painter().add(shape);
+}

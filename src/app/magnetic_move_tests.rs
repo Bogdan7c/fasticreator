@@ -6,7 +6,7 @@ use super::*;
 use crate::model::creative::TransitionKind;
 use crate::model::effects::BuiltInTransition;
 use crate::model::ids::{ClipId, TrackId};
-use crate::model::keyframe::KeyframeParameter;
+use crate::model::keyframe::StyleParameter;
 use crate::model::media::MediaKind;
 use crate::model::project::{ClipSpec, NewTrackPlace, Project, Speed, TrackKind};
 use crate::model::settings::ProjectSettings;
@@ -383,7 +383,7 @@ fn an_edge_taken_away_and_back_changes_nothing() {
             },
             EditorCommand::SetClipKeyframe {
                 clip: first,
-                parameter: KeyframeParameter::Opacity,
+                parameter: StyleParameter::Opacity.into(),
                 at: secs(1.8),
                 value: 40.0,
             },

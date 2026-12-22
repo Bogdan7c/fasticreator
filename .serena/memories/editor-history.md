@@ -35,5 +35,6 @@
 
 ## Keyframe-команды (шаг 16)
 
-- `EditorCommand::{SetClipKeyframe, DeleteClipKeyframe, MoveClipKeyframe, SetClipKeyframeInterpolation}` исполняются через `EditorController` как обычные document changes (`ClipKeyframesChanged`) и поэтому persist/Undo/Redo получают бесплатно из snapshots.
+- `EditorCommand::{SetClipKeyframe, DeleteClipKeyframe, MoveClipKeyframe, SetClipKeyframeEasing, StopClipAnimation}` исполняются через `EditorController` как обычные document changes (`ClipKeyframesChanged`) и поэтому persist/Undo/Redo получают бесплатно из snapshots.
 - Drag keyframe-lane и canvas transform используют `BeginGesture`/`CommitGesture`; cancel внешнего document gesture очищает временный `state.timeline` drag без изменения документа.
+- Auto-key lives in `editor::style_edit`: `EditMoment::new(project, at)` + `commands_for_look` / `command_for_knob` / `commands_for_reset`. Inspector, canvas and alignment buttons all use it; an animated knob gets a key at the playhead, a constant one changes the whole clip.

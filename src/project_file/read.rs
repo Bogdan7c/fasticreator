@@ -20,7 +20,6 @@ use crate::model::creative::{
     EffectInstance, EffectKind, EffectStack, SubtitleOrigin, TextAlignment, TextColor, TextKind,
     TextPresentation, TextStyle, TransitionKind,
 };
-use crate::model::keyframe::{ClipKeyframes, Keyframe, KeyframeInterpolation, KeyframeTrack};
 // Импортируем причину отказа модели.
 use crate::model::error::ModelError;
 // Импортируем виды идентификаторов: значение из файла заворачивается в тип вида.
@@ -48,14 +47,14 @@ use crate::model::time::{Time, TimeRange};
 
 // Импортируем причину отказа чтения.
 use super::error::LoadError;
+use super::keyframes::{effect_animation_of, legacy_animation_of, style_animation_of};
 // Импортируем структуры файла и его константы.
 use super::schema::{
     AnimationFile, ClipContentFile, ClipFile, EffectFile, EffectKindFile, FORMAT_NAME,
-    FORMAT_VERSION, FileEnvelope, FileHeader, FrameSizeFile, KeyframeInterpolationFile,
-    KeyframeTrackFile, KeyframesFile, LEGACY_FORMAT_NAME, MarkerFile, MediaKindFile,
-    PreviewQualityFile, ProjectFile, RangeFile, RationalFile, SettingsFile, SourceFile, StyleFile,
-    TextAlignmentFile, TextKindFile, TextPresentationFile, TrackFile, TrackKindFile,
-    TransitionFile, TransitionKindFile,
+    FORMAT_VERSION, FileEnvelope, FileHeader, FrameSizeFile, LEGACY_FORMAT_NAME, MarkerFile,
+    MediaKindFile, PreviewQualityFile, ProjectFile, RangeFile, RationalFile, SettingsFile,
+    SourceFile, StyleFile, TextAlignmentFile, TextKindFile, TextPresentationFile, TrackFile,
+    TrackKindFile, TransitionFile, TransitionKindFile,
 };
 
 // Сколько знаков чужого имени формата попадает в сообщение об отказе.
@@ -317,7 +316,12 @@ fn track_kind_of(kind: TrackKindFile) -> TrackKind {
 fn clip_of(file: &ClipFile) -> Result<ClipRestore, LoadError> {
     // Диапазон нужен и для проверки clip-local ключей: дальше он переносится без пересчёта.
     let timeline = range_of(file.timeline)?;
-    let keyframes = keyframes_of(&file.keyframes)?;
+    let style = style_of(&file.style);
+    let keyframes = if file.animation.is_empty() {
+        legacy_animation_of(&file.keyframes, &style)?
+    } else {
+        style_animation_of(&file.animation)?
+    };
     keyframes
         .validate_duration(timeline.duration())
         .map_err(LoadError::Keyframe)?;
@@ -352,7 +356,7 @@ fn clip_of(file: &ClipFile) -> Result<ClipRestore, LoadError> {
             Time::from_ticks(file.fades.out_ticks),
         ),
         // Свойства клипа из инспектора.
-        style: style_of(&file.style),
+        style,
         // Ключи проверяются отдельно: отрицательное время и дубликаты не становятся документом.
         keyframes,
         // Каждый typed instance несёт свой ID, enabled-state и конкретные параметры provider.
@@ -413,29 +417,32 @@ fn with_strength(effect: BuiltInEffect, percent: u8) -> EffectKind {
 }
 
 fn effect_of(file: &EffectFile) -> Result<EffectInstance, LoadError> {
+    let kind = match &file.kind {
+        EffectKindFile::BuiltIn { effect, values } => built_in_effect(effect, values),
+        EffectKindFile::Lut { file } => EffectKind::Lut { file: file.clone() },
+        EffectKindFile::TestTint { strength_percent } => {
+            with_strength(BuiltInEffect::Tint, *strength_percent)
+        }
+        EffectKindFile::TestMonochrome => {
+            EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::Monochrome))
+        }
+        EffectKindFile::TestVignette { strength_percent } => {
+            with_strength(BuiltInEffect::Vignette, *strength_percent)
+        }
+        EffectKindFile::Unknown {
+            provider_id,
+            kind_id,
+        } => EffectKind::Unknown {
+            provider_id: provider_id.clone(),
+            kind_id: kind_id.clone(),
+        },
+    };
+    let keyframes = effect_animation_of(&file.animation, &kind)?;
     Ok(EffectInstance::restored(
         EffectId::from_value(file.id),
-        match &file.kind {
-            EffectKindFile::BuiltIn { effect, values } => built_in_effect(effect, values),
-            EffectKindFile::Lut { file } => EffectKind::Lut { file: file.clone() },
-            EffectKindFile::TestTint { strength_percent } => {
-                with_strength(BuiltInEffect::Tint, *strength_percent)
-            }
-            EffectKindFile::TestMonochrome => {
-                EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::Monochrome))
-            }
-            EffectKindFile::TestVignette { strength_percent } => {
-                with_strength(BuiltInEffect::Vignette, *strength_percent)
-            }
-            EffectKindFile::Unknown {
-                provider_id,
-                kind_id,
-            } => EffectKind::Unknown {
-                provider_id: provider_id.clone(),
-                kind_id: kind_id.clone(),
-            },
-        },
+        kind,
         file.enabled,
+        keyframes,
     ))
 }
 
@@ -466,41 +473,6 @@ fn transition_of(file: &TransitionFile) -> Result<TransitionRestore, LoadError> 
             },
         },
     })
-}
-
-// Читаем набор keyframe-дорожек клипа из файла.
-fn keyframes_of(file: &KeyframesFile) -> Result<ClipKeyframes, LoadError> {
-    Ok(ClipKeyframes::from_tracks(
-        keyframe_track_of(&file.position_x)?,
-        keyframe_track_of(&file.position_y)?,
-        keyframe_track_of(&file.scale)?,
-        keyframe_track_of(&file.rotation)?,
-        keyframe_track_of(&file.opacity)?,
-        keyframe_track_of(&file.volume)?,
-    ))
-}
-
-// Читаем одну дорожку и передаём модели проверку точного порядка и отсутствия дубликатов.
-fn keyframe_track_of(file: &KeyframeTrackFile) -> Result<KeyframeTrack<f32>, LoadError> {
-    let interpolation = match file.interpolation {
-        KeyframeInterpolationFile::Hold => KeyframeInterpolation::Hold,
-        KeyframeInterpolationFile::Linear => KeyframeInterpolation::Linear,
-    };
-    let keys = file
-        .keys
-        .iter()
-        .map(|key| Keyframe {
-            at: Time::from_ticks(key.at_ticks),
-            value: key.value,
-        })
-        .collect();
-    let track = KeyframeTrack::from_keys(interpolation, keys).map_err(LoadError::Keyframe)?;
-    if !track.values_are_finite() {
-        return Err(LoadError::Keyframe(
-            crate::model::keyframe::KeyframeError::NotFiniteValue,
-        ));
-    }
-    Ok(track)
 }
 
 // Читаем содержимое клипа.

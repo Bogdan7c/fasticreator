@@ -659,7 +659,7 @@ mod tests {
         let mut state = state();
         let selection = KeyframeSelection {
             clip: ClipId::from_value(42),
-            parameter: KeyframeParameter::Opacity,
+            parameter: crate::model::keyframe::StyleParameter::Opacity.into(),
             at: secs(1.0),
         };
         state.select_keyframe(selection);

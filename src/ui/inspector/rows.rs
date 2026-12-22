@@ -2,6 +2,8 @@
 
 use super::selection_view::PropertyValue;
 use crate::config::AppConfig;
+use crate::editor::{EditorAction, EditorCommand};
+use crate::model::time::Time;
 use crate::theme::fonts;
 use crate::widgets::chrome::{IconButtonSpec, SliderName, icon_button_with, track_slider_with};
 use crate::widgets::control::{Availability, Selection};
@@ -17,11 +19,11 @@ const ROW_HEIGHT: f32 = 22.0;
 const RESET_BUTTON: f32 = 20.0;
 /// Ползунок занимает место между подписью и числом: чем он длиннее, тем точнее правка.
 const SLIDER_WIDTH: RangeInclusive<f32> = 72.0..=320.0;
-/// Поле между числом и полосой прокрутки панели: здесь стоит ромбик ключевого кадра.
-pub(super) const RIGHT_MARGIN: f32 = 26.0;
-/// Место ромбика. Он стоит в одном столбце с кнопками сброса из заголовков секций.
-const KEY_SLOT: f32 = 18.0;
-const KEY_SLOT_INSET: f32 = 4.0;
+/// Поле между числом и полосой прокрутки панели: здесь ромбик ключа и стрелки по его бокам.
+pub(super) const RIGHT_MARGIN: f32 = 48.0;
+const KEY_SLOT: f32 = 16.0;
+/// Справа от ромбика помещается стрелка к следующему ключу.
+const KEY_SLOT_INSET: f32 = 14.0;
 /// Ширина числового поля свойства.
 pub(super) const FIELD_WIDTH: f32 = 58.0;
 
@@ -55,6 +57,18 @@ impl DragLifecycle {
         self.started |= response.drag_started();
         self.finished |= response.drag_stopped();
     }
+}
+
+/// Всё, что инспектор просит за кадр.
+#[derive(Debug, Default)]
+pub(super) struct Edits {
+    pub(super) drag: DragLifecycle,
+    /// Правки внутри общего жеста кадра.
+    pub(super) commands: Vec<EditorCommand>,
+    /// Готовые действия со своим жестом: меню ключей.
+    pub(super) ready: Vec<EditorAction>,
+    /// Куда поставить курсор.
+    pub(super) seek: Option<Time>,
 }
 
 /// Результат числовой строки: только явно подтверждённое или перетянутое значение.

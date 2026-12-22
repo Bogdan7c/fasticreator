@@ -133,14 +133,18 @@ fn picture_and_sound_effects_find_their_half_of_a_linked_pair_and_reach_the_engi
 
     let timeline = app.fake_playback().state().timeline.clone();
     let clip = timeline.visual_clip(pictures[0].value()).unwrap();
-    assert_eq!(clip.effects, [VideoEffect::GaussianBlur { radius: 20.0 }]);
+    let start = clip.range.start;
+    assert_eq!(
+        *clip.effects.at(start),
+        [VideoEffect::GaussianBlur { radius: 20.0 }]
+    );
     let audio = timeline
         .audio_clips
         .iter()
         .find(|clip| clip.id == sound.value())
         .unwrap();
     assert_eq!(
-        audio.effects,
+        *audio.effects.at(audio.range.start),
         [AudioEffect::Compressor {
             threshold_db: -20.0,
             ratio: 4.0

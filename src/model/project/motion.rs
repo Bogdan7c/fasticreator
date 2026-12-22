@@ -4,7 +4,6 @@
 use super::{Clip, ClipOpError, EditOutcome, LinkPolicy, Project, Speed};
 use crate::model::effects::EffectTarget;
 use crate::model::ids::ClipId;
-use crate::model::keyframe::ClipKeyframes;
 use crate::model::time::{TICKS_PER_SECOND, Time, TimeRange, TimeSpan};
 
 /// Один отсчёт звука 48 кГц: погрешность короче него не видна и не слышна.
@@ -138,8 +137,7 @@ impl Project {
         frozen.motion = ClipMotion::Hold;
         frozen.timeline =
             TimeRange::new(at, plus(at, duration)).map_err(|_| ClipOpError::TimelineOutOfRange)?;
-        frozen.style = original.keyframes.evaluate_style(&original.style, local);
-        frozen.keyframes = ClipKeyframes::default();
+        frozen.freeze_animation(local);
         frozen.fades = Default::default();
         frozen.link = None;
         frozen.id = self.ids.clip();

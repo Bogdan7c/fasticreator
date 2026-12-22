@@ -1,0 +1,242 @@
+//! Анимация любой ручки клипа и её судьба при правках самого клипа.
+use super::super::{ClipEdge, Speed, TrackState};
+use super::*;
+use crate::model::{
+    creative::EffectKind,
+    effects::{BuiltInEffect, EffectSettings},
+    fixtures::FixtureId,
+    keyframe::EasingPreset,
+};
+use crate::test_support::fixture_project;
+
+fn seconds(value: f64) -> Time {
+    Time::try_from_secs_f64(value).expect("test time")
+}
+
+/// Клип от нуля, у которого радиус размытия идёт от 10 до 110 с мягкими краями, а
+/// непрозрачность — от 0 до 100 с ровной скоростью.
+fn animated() -> (Project, ClipId, KeyframeParameter) {
+    let mut project = fixture_project(FixtureId::Demo);
+    let id = project.tracks()[2].clips()[0].id();
+    let blur = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::GaussianBlur));
+    let effect = project.add_clip_effect(id, blur).unwrap();
+    let radius = KeyframeParameter::Effect {
+        effect,
+        key: "radius",
+    };
+    let end = project.clip(id).unwrap().duration();
+    for (parameter, from, to) in [
+        (radius, 10.0, 110.0),
+        (StyleParameter::Opacity.into(), 0.0, 100.0),
+    ] {
+        project
+            .set_clip_keyframe(id, parameter, Time::ZERO, from)
+            .unwrap();
+        project.set_clip_keyframe(id, parameter, end, to).unwrap();
+    }
+    let smooth = EasingPreset::SmoothBoth.easing();
+    project
+        .set_clip_keyframe_easing(id, radius, Time::ZERO, smooth)
+        .unwrap();
+    (project, id, radius)
+}
+
+/// Значения обеих анимированных ручек в моменты проекта.
+fn shown(clip: &Clip, moments: &[Time]) -> Vec<f32> {
+    let parameters = clip.animated_parameters();
+    assert_eq!(parameters.len(), 2);
+    moments
+        .iter()
+        .flat_map(|at| parameters.iter().map(|item| clip.parameter_at(*item, *at)))
+        .map(|value| value.expect("ручка есть у клипа"))
+        .collect()
+}
+
+fn assert_same(actual: &[f32], expected: &[f32]) {
+    let near = |(actual, expected): (&f32, &f32)| (actual - expected).abs() < 0.05;
+    assert!(
+        actual.iter().zip(expected).all(near),
+        "{actual:?}\n{expected:?}"
+    );
+}
+
+fn moments(from: Time, to: Time) -> Vec<Time> {
+    let step = (to.ticks() - from.ticks()) / 10;
+    (0..=10)
+        .map(|index| Time::from_ticks(from.ticks() + step * index))
+        .collect()
+}
+
+#[test]
+fn cutting_a_clip_never_changes_what_is_seen() {
+    let (mut project, id, _) = animated();
+    let clip = project.clip(id).unwrap().clone();
+    let cut = Time::from_ticks(clip.start().ticks() + clip.duration().ticks() / 3);
+    let (left, right) = (moments(clip.start(), cut), moments(cut, clip.end()));
+    let (seen_left, seen_right) = (shown(&clip, &left), shown(&clip, &right));
+
+    let second = project.split_clip(id, cut).unwrap();
+    assert_same(&shown(project.clip(id).unwrap(), &left), &seen_left);
+    assert_same(&shown(project.clip(second).unwrap(), &right), &seen_right);
+    // Обрезка края — то же самое, что разрез без одной из частей.
+    let middle = Time::from_ticks((cut.ticks() + clip.end().ticks()) / 2);
+    let kept = moments(middle, clip.end());
+    let seen = shown(&clip, &kept);
+    project.trim_clip(second, ClipEdge::Start, middle).unwrap();
+    assert_same(&shown(project.clip(second).unwrap(), &kept), &seen);
+}
+
+#[test]
+fn animation_stretches_with_the_speed() {
+    let (mut project, id, _) = animated();
+    let clip = project.clip(id).unwrap().clone();
+    let before = shown(&clip, &moments(clip.start(), clip.end()));
+    let half = Speed::from_multiplier(2.0).unwrap();
+    project.set_clip_speed(id, half).unwrap();
+    let faster = project.clip(id).unwrap();
+    assert!(faster.duration() < clip.duration());
+    assert_same(
+        &shown(faster, &moments(faster.start(), faster.end())),
+        &before,
+    );
+}
+
+#[test]
+fn copied_clip_animates_its_own_effect() {
+    let (mut project, id, radius) = animated();
+    let clip = project.clip(id).unwrap().clone();
+    let cut = Time::from_ticks(clip.start().ticks() + clip.duration().ticks() / 2);
+    let second = project.split_clip(id, cut).unwrap();
+    let parameters = project.clip(second).unwrap().animated_parameters();
+    let own = parameters[1];
+    assert_ne!(own, radius, "у копии эффекта свой номер");
+    // Правка копии не трогает первую часть.
+    let before = project.clip(id).unwrap().clone();
+    project
+        .set_clip_keyframe(second, own, Time::ZERO, 200.0)
+        .unwrap();
+    assert_eq!(*project.clip(id).unwrap(), before);
+}
+
+#[test]
+fn a_still_frame_keeps_the_seen_values_and_no_animation() {
+    let (mut project, id, _) = animated();
+    let clip = project.clip(id).unwrap().clone();
+    let at = Time::from_ticks(clip.start().ticks() + clip.duration().ticks() / 3);
+    let mut frozen = clip.clone();
+    frozen.freeze_animation(clip.local_time(at));
+    assert!(!frozen.is_animated());
+    let seen = shown(&clip, &[at]);
+    assert_eq!(frozen.style().opacity, seen[0]);
+    let effect = &frozen.effects().instances()[0];
+    assert_eq!(effect.value_at("radius", Time::ZERO), Some(seen[1].round()));
+    // Команда стоп-кадра пользуется этим же.
+    assert!(!project.clips_animated_after_freeze(id, at));
+}
+
+impl Project {
+    fn clips_animated_after_freeze(&mut self, id: ClipId, at: Time) -> bool {
+        let links = crate::model::project::LinkPolicy::IgnoreLinks;
+        let frozen = self.freeze_frame(id, at, seconds(1.0), links).unwrap();
+        self.clip(frozen).unwrap().is_animated()
+    }
+}
+
+/// Последний ключ убран: ручка остаётся там, где стоял он, а не прыгает к старому числу.
+#[test]
+fn the_last_key_leaves_its_value_behind() {
+    let (mut project, id, radius) = animated();
+    let end = project.clip(id).unwrap().duration();
+    for parameter in [radius, StyleParameter::Opacity.into()] {
+        project.delete_clip_keyframe(id, parameter, end).unwrap();
+        project
+            .set_clip_keyframe(id, parameter, Time::ZERO, 70.0)
+            .unwrap();
+        project
+            .delete_clip_keyframe(id, parameter, Time::ZERO)
+            .unwrap();
+        let clip = project.clip(id).unwrap();
+        assert_eq!(clip.keyframe_track(parameter), None);
+        assert_eq!(clip.parameter_at(parameter, clip.start()), Some(70.0));
+    }
+}
+
+#[test]
+fn stopping_animation_leaves_the_named_value() {
+    let (mut project, id, radius) = animated();
+    project.stop_clip_animation(id, radius, 33.0).unwrap();
+    let clip = project.clip(id).unwrap();
+    assert_eq!(clip.keyframe_track(radius), None);
+    assert_eq!(clip.parameter_at(radius, clip.end()), Some(33.0));
+    assert!(clip.is_animated(), "соседняя ручка осталась анимированной");
+    let refused = project.stop_clip_animation(id, radius, 1.0);
+    assert_eq!(
+        refused,
+        Err(ClipOpError::Keyframe(KeyframeError::KeyNotFound))
+    );
+}
+
+#[test]
+fn refused_edits_change_nothing() {
+    let (mut project, id, radius) = animated();
+    let clip = project.clip(id).unwrap().clone();
+    let late = Time::from_ticks(clip.duration().ticks() + 1);
+    let KeyframeParameter::Effect { effect, .. } = radius else {
+        panic!("радиус — ручка эффекта")
+    };
+    let unknown = KeyframeParameter::Effect { effect, key: "?" };
+    for (parameter, at, value, reason) in [
+        (radius, late, 1.0, KeyframeError::OutsideClip),
+        (
+            radius,
+            Time::from_ticks(-1),
+            1.0,
+            KeyframeError::NegativeTime,
+        ),
+        (radius, Time::ZERO, f32::NAN, KeyframeError::NotFiniteValue),
+        (
+            unknown,
+            Time::ZERO,
+            1.0,
+            KeyframeError::ParameterNotAnimated,
+        ),
+    ] {
+        assert_eq!(
+            project.set_clip_keyframe(id, parameter, at, value),
+            Err(ClipOpError::Keyframe(reason))
+        );
+    }
+    assert_eq!(*project.clip(id).unwrap(), clip);
+    // За предел ручки ключ не выходит.
+    project
+        .set_clip_keyframe(id, radius, Time::ZERO, 9000.0)
+        .unwrap();
+    let shown = project.clip(id).unwrap().parameter_at(radius, clip.start());
+    assert_eq!(shown, Some(200.0));
+
+    let track = project.track_of_clip(id).unwrap().id();
+    let lock = TrackState::Lock(true);
+    project.set_track_state(track, lock).unwrap();
+    assert_eq!(
+        project.set_clip_keyframe(id, radius, Time::ZERO, 1.0),
+        Err(ClipOpError::TrackLocked)
+    );
+}
+
+/// Другой эффект на том же месте не наследует ключи чужих ручек.
+#[test]
+fn replacing_the_effect_drops_keys_of_the_old_one() {
+    let (mut project, id, radius) = animated();
+    let KeyframeParameter::Effect { effect, .. } = radius else {
+        panic!("радиус — ручка эффекта")
+    };
+    let kind = |effect, key, value| {
+        EffectKind::BuiltIn(EffectSettings::new(effect).with_value(key, value))
+    };
+    let same = kind(BuiltInEffect::GaussianBlur, "radius", 5);
+    project.set_clip_effect_kind(id, effect, same).unwrap();
+    assert!(project.clip(id).unwrap().keyframe_track(radius).is_some());
+    let other = kind(BuiltInEffect::Tint, "strength", 5);
+    project.set_clip_effect_kind(id, effect, other).unwrap();
+    assert!(project.clip(id).unwrap().keyframe_track(radius).is_none());
+}

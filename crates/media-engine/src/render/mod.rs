@@ -323,7 +323,7 @@ impl FrameRenderer {
             &mut self.passes,
             &mut self.luts,
             &mut assembly.graph,
-            &clip.effects,
+            &clip.effects.at(assembly.at),
             &style,
             placement.pixels_per_unit,
         )?;
@@ -363,7 +363,7 @@ impl FrameRenderer {
             &mut self.passes,
             &mut self.luts,
             &mut assembly.graph,
-            &clip.effects,
+            &clip.effects.at(assembly.at),
             &style,
             pixels_per_unit,
         )?;

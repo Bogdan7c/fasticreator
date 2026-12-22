@@ -8,7 +8,7 @@ use crate::model::project::NewTrackPlace;
 // Импортируем стиль клипа: правка свойств приходит готовым значением.
 use crate::model::clip_style::ClipStyle;
 use crate::model::creative::{EffectKind, EffectPlacement, TextStyle, TransitionKind};
-use crate::model::keyframe::{KeyframeInterpolation, KeyframeParameter};
+use crate::model::keyframe::{Easing, KeyframeParameter};
 // Импортируем устойчивые идентификаторы: команды работают только по ним.
 use crate::model::ids::{ClipId, EffectId, MarkerId, MediaId, TrackId, TransitionId};
 // Импортируем описание источника и политику его удаления: импорт и чистка библиотеки.
@@ -194,7 +194,7 @@ pub enum EditorCommand {
         // Числовое значение параметра в точке ключа.
         value: f32,
     },
-    // Удалить ровно один ключ без затрагивания постоянного значения или других дорожек.
+    // Удалить один ключ. После последнего ручка остаётся на его значении.
     DeleteClipKeyframe {
         clip: ClipId,
         parameter: KeyframeParameter,
@@ -207,11 +207,18 @@ pub enum EditorCommand {
         from: Time,
         to: Time,
     },
-    // Выбрать честно поддерживаемую интерполяцию одной дорожки.
-    SetClipKeyframeInterpolation {
+    /// Изменить плавность хода от ключа к следующему.
+    SetClipKeyframeEasing {
         clip: ClipId,
         parameter: KeyframeParameter,
-        interpolation: KeyframeInterpolation,
+        at: Time,
+        easing: Easing,
+    },
+    /// Снять всю анимацию ручки и оставить её на значении `value`.
+    StopClipAnimation {
+        clip: ClipId,
+        parameter: KeyframeParameter,
+        value: f32,
     },
     // Задать постоянную скорость клипа.
     SetClipSpeed {

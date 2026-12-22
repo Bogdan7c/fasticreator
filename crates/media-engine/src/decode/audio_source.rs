@@ -169,7 +169,6 @@ impl BackwardSound {
             AudioShape {
                 format,
                 speed: PlaybackSpeed::NORMAL,
-                effects: Vec::new(),
             },
         )?;
         Ok(Self {

@@ -1,6 +1,7 @@
 //! Проверки пути целиком: файл → декодер на видеокарте → слои → готовый кадр.
 use super::*;
 use crate::{error::EngineError, test_support::*, timeline::*};
+use std::sync::Arc;
 
 const RED: [u8; 3] = [255, 0, 0];
 const GREEN: [u8; 3] = [0, 255, 0];
@@ -205,7 +206,7 @@ fn a_long_title_is_wrapped_instead_of_cut() {
 fn effects_change_the_picture_as_named() {
     let with = |effect: VideoEffect| {
         let mut clip = quadrant_clip(1, VisualStyle::default());
-        clip.effects = vec![effect];
+        clip.effects = vec![effect].into();
         draw_clean(vec![vec![clip]], 0.5)
     };
     assert_color(with(VideoEffect::FlipHorizontal).at(0.25, 0.25), GREEN);
@@ -236,13 +237,52 @@ fn effects_change_the_picture_as_named() {
     assert_color(vignette.at(0.55, 0.55), WHITE);
 }
 
+/// Сила тонировки растёт вместе со временем клипа.
+#[derive(Debug)]
+struct RisingVignette;
+
+impl EffectSource<VideoEffect> for RisingVignette {
+    fn effects_at(&self, at: MediaTime) -> Vec<VideoEffect> {
+        let strength = at.as_secs_f64().clamp(0.0, 1.0);
+        vec![VideoEffect::Vignette { strength }]
+    }
+}
+
+/// Анимированный эффект в каждый момент выглядит как постоянный с тем же значением:
+/// и на клипе, и на слое.
+#[test]
+fn an_animated_effect_follows_the_moment() {
+    let picture = || quadrant_clip(1, VisualStyle::default());
+    let on_clip = |effects: Effects<VideoEffect>| {
+        let mut clip = picture();
+        clip.effects = effects;
+        vec![vec![clip]]
+    };
+    let on_layer = |effects: Effects<VideoEffect>| {
+        let mut above = layer(2, Vec::new(), 1.0);
+        above.effects = effects;
+        vec![vec![picture()], vec![above]]
+    };
+    let corner = |tracks, at| draw_clean(tracks, at).at(0.99, 0.99)[0];
+    for tracks in [&on_clip as &dyn Fn(_) -> _, &on_layer] {
+        let shown = [0.1, 0.5, 0.9].map(|at| {
+            let moving = corner(tracks(Effects::Animated(Arc::new(RisingVignette))), at);
+            let strength = MediaTime::from_secs_f64(at).as_secs_f64();
+            let still = corner(tracks(vec![VideoEffect::Vignette { strength }].into()), at);
+            assert_eq!(moving, still);
+            moving
+        });
+        assert!(shown[0] > shown[1] && shown[1] > shown[2], "{shown:?}");
+    }
+}
+
 fn layer(id: u64, effects: Vec<VideoEffect>, opacity: f64) -> VisualClip {
     let style = VisualStyle {
         opacity,
         ..VisualStyle::default()
     };
     let mut layer = clip(id, VisualContent::Adjustment, style);
-    layer.effects = effects;
+    layer.effects = effects.into();
     layer
 }
 
@@ -315,7 +355,7 @@ fn color_table_is_read_from_the_file() {
     }
     std::fs::write(&path, text).unwrap();
     let mut colored = quadrant_clip(1, VisualStyle::default());
-    colored.effects = vec![VideoEffect::Lut { path }];
+    colored.effects = vec![VideoEffect::Lut { path }].into();
     let pixels = draw_clean(vec![vec![colored]], 0.5);
     std::fs::remove_dir_all(&folder).unwrap();
     assert_color(pixels.at(0.25, 0.25), BLUE);
@@ -339,7 +379,8 @@ fn broken_color_table_is_reported_and_the_clip_stays() {
             path: missing.clone(),
         },
         VideoEffect::FlipHorizontal,
-    ];
+    ]
+    .into();
     let (frame, pixels) = draw(&timeline(vec![vec![colored]]), 0.5);
     std::fs::remove_dir_all(&folder).unwrap();
     let errors: Vec<_> = frame.issues.iter().map(|issue| &issue.error).collect();
@@ -498,7 +539,7 @@ fn bench_two_animated_layers() {
     let make = |id, style| {
         let mut layer = clip(id, VisualContent::Media(segment(path.clone(), 0.0)), style);
         layer.range = range(0.0, 1000.0);
-        layer.effects = vec![VideoEffect::GaussianBlur { radius: 8.0 }];
+        layer.effects = vec![VideoEffect::GaussianBlur { radius: 8.0 }].into();
         layer
     };
     let mut timeline = timeline(vec![
@@ -586,7 +627,8 @@ fn canvases_are_reused_between_frames() {
         VideoEffect::GaussianBlur { radius: 10.0 },
         VideoEffect::Tint { strength: 0.5 },
         VideoEffect::Vignette { strength: 0.5 },
-    ];
+    ]
+    .into();
     let timeline = timeline(vec![vec![blurred]]);
     let mut renderer = FrameRenderer::new(own.clone(), RenderPace::Offline);
     let mut used = Vec::new();

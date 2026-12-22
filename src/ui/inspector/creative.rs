@@ -3,12 +3,14 @@
 //! Ручки эффектов рисуются по каталогу [`crate::model::effects`]: отдельной вёрстки под
 //! каждый эффект нет.
 
+use super::keys::keyframe_controls;
 use super::rows::{
-    DragLifecycle, NumberRowSpec, RIGHT_MARGIN, label_column, number_row, section_header,
+    DragLifecycle, Edits, NumberRowSpec, RIGHT_MARGIN, label_column, number_row, section_header,
 };
 use super::selection_view::{InspectorSelection, PropertyValue, TRACK_LOCKED_REASON};
 use crate::config::AppConfig;
 use crate::editor::EditorCommand;
+use crate::editor::style_edit::command_for_knob;
 use crate::editor::transition_edit::{longest_transition, remove_transition, resize_transition};
 use crate::model::creative::{
     EffectInstance, EffectKind, EffectPlacement, TextAlignment, TextColor, TextStyle, Transition,
@@ -16,7 +18,8 @@ use crate::model::creative::{
 };
 use crate::model::effects::BuiltInTransition;
 use crate::model::ids::{ClipId, EffectId, TransitionId};
-use crate::model::project::{LinkPolicy, Project, Track};
+use crate::model::keyframe::KeyframeParameter;
+use crate::model::project::{Clip, LinkPolicy, Project, Track};
 use crate::model::time::Time;
 use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_with};
 use crate::widgets::control::{Availability, Selection};
@@ -37,8 +40,7 @@ pub(super) fn show_text_style(
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
     availability: Availability,
-    drag: &mut DragLifecycle,
-    commands: &mut Vec<EditorCommand>,
+    edits: &mut Edits,
 ) {
     let value = selection.text_style_value();
     // При разных стилях ползунок честно показывает «Mixed», а правка задаёт общий стиль.
@@ -56,12 +58,12 @@ pub(super) fn show_text_style(
         decimals: 0,
         step: 1.0,
     };
-    if let Some(size) = number_row(ui, config, row, size, availability, drag).value {
+    if let Some(size) = number_row(ui, config, row, size, availability, &mut edits.drag).value {
         next = TextStyle::new(size as u16, next.color(), next.alignment());
     }
     ui.horizontal(|row| {
         label_column(row, "Text color", config);
-        if let Some(color) = color_button(row, style.color(), availability, drag) {
+        if let Some(color) = color_button(row, style.color(), availability, &mut edits.drag) {
             next = TextStyle::new(next.font_size_points(), color, next.alignment());
         }
     });
@@ -88,7 +90,7 @@ pub(super) fn show_text_style(
     if next != style
         && let Some(command) = selection.set_text_style(next)
     {
-        commands.push(command);
+        edits.commands.push(command);
     }
 }
 
@@ -127,8 +129,7 @@ pub(super) fn show_effect_stack(
     selection: &InspectorSelection<'_>,
     reveal: Option<EffectId>,
     availability: Availability,
-    drag: &mut DragLifecycle,
-    commands: &mut Vec<EditorCommand>,
+    edits: &mut Edits,
 ) {
     let Some(clip) = selection.single_clip() else {
         return;
@@ -159,17 +160,9 @@ pub(super) fn show_effect_stack(
                 instance,
                 &neighbours,
                 availability,
-                commands,
+                edits,
             );
-            effect_parameters(
-                ui,
-                config,
-                clip.id(),
-                instance,
-                availability,
-                drag,
-                commands,
-            );
+            effect_parameters(ui, config, selection, clip, instance, availability, edits);
         });
         if reveal == Some(instance.id()) {
             shown.response.scroll_to_me(Some(Align::Center));
@@ -191,14 +184,14 @@ fn effect_header(
     instance: &EffectInstance,
     neighbours: &Neighbours,
     availability: Availability,
-    commands: &mut Vec<EditorCommand>,
+    edits: &mut Edits,
 ) {
     let effect = instance.id();
     let label = instance.kind().label();
     ui.horizontal(|row| {
         let state = Selection::of(instance.enabled());
         if toggle_switch_with(row, state, &label, availability, config).clicked() {
-            commands.push(EditorCommand::SetClipEffectEnabled {
+            edits.commands.push(EditorCommand::SetClipEffectEnabled {
                 clip,
                 effect,
                 enabled: !instance.enabled(),
@@ -208,7 +201,9 @@ fn effect_header(
         row.with_layout(Layout::right_to_left(Align::Center), |end| {
             end.add_space(4.0);
             if small_button(end, IconKind::Trash, "Remove effect", availability, config) {
-                commands.push(EditorCommand::RemoveClipEffect { clip, effect });
+                edits
+                    .commands
+                    .push(EditorCommand::RemoveClipEffect { clip, effect });
             }
             // Рисуем справа налево: на экране сначала «выше», потом «ниже».
             for (placement, icon, hint) in [
@@ -221,7 +216,7 @@ fn effect_header(
                     continue;
                 };
                 if small_button(end, icon, hint, availability, config) {
-                    commands.push(EditorCommand::MoveClipEffect {
+                    edits.commands.push(EditorCommand::MoveClipEffect {
                         clip,
                         effect,
                         placement,
@@ -241,32 +236,40 @@ fn effect_header(
 fn effect_parameters(
     ui: &mut Ui,
     config: &AppConfig,
-    clip: ClipId,
+    selection: &InspectorSelection<'_>,
+    clip: &Clip,
     instance: &EffectInstance,
     availability: Availability,
-    drag: &mut DragLifecycle,
-    commands: &mut Vec<EditorCommand>,
+    edits: &mut Edits,
 ) {
     let EffectKind::BuiltIn(settings) = instance.kind() else {
         return;
     };
-    for (parameter, value) in settings.values() {
-        let row = NumberRowSpec {
-            label: parameter.label,
-            id_salt: parameter.key,
-            range: parameter.min as f32..=parameter.max as f32,
-            suffix: parameter.unit.suffix(),
+    let effect = instance.id();
+    for knob in settings.effect().parameters() {
+        let parameter = KeyframeParameter::Effect {
+            effect,
+            key: knob.key,
+        };
+        let Some(shown) = clip.parameter_at(parameter, selection.playhead()) else {
+            continue;
+        };
+        let spec = NumberRowSpec {
+            label: knob.label,
+            id_salt: knob.key,
+            range: knob.min as f32..=knob.max as f32,
+            suffix: knob.unit.suffix(),
             decimals: 0,
             step: 1.0,
         };
-        let value = PropertyValue::Single(value as f32);
-        if let Some(value) = number_row(ui, config, row, value, availability, drag).value {
-            commands.push(EditorCommand::SetClipEffectKind {
-                clip,
-                effect: instance.id(),
-                kind: EffectKind::BuiltIn(settings.with_value(parameter.key, value as i32)),
-            });
+        let shown = PropertyValue::Single(shown);
+        let row = number_row(ui, config, spec, shown, availability, &mut edits.drag);
+        if let Some(value) = row.value {
+            let command = command_for_knob(clip, effect, knob.key, selection.moment(), value);
+            edits.commands.extend(command);
         }
+        let slot = row.key_slot;
+        keyframe_controls(ui, config, selection, parameter, slot, availability, edits);
     }
 }
 
@@ -293,8 +296,7 @@ pub(super) fn show_transition(
     config: &AppConfig,
     context: TransitionContext<'_>,
     transition: &Transition,
-    drag: &mut DragLifecycle,
-    commands: &mut Vec<EditorCommand>,
+    edits: &mut Edits,
 ) {
     let is_locked = context
         .document
@@ -306,15 +308,7 @@ pub(super) fn show_transition(
         Availability::enabled()
     };
     let _ = section_header(ui, config, "Transition", None, availability);
-    transition_rows(
-        ui,
-        config,
-        context,
-        transition,
-        availability,
-        drag,
-        commands,
-    );
+    transition_rows(ui, config, context, transition, availability, edits);
 }
 
 /// Переходы на обоих краях выделенного клипа.
@@ -324,8 +318,7 @@ pub(super) fn show_transitions(
     selection: &InspectorSelection<'_>,
     context: TransitionContext<'_>,
     availability: Availability,
-    drag: &mut DragLifecycle,
-    commands: &mut Vec<EditorCommand>,
+    edits: &mut Edits,
 ) {
     let document = context.document;
     let Some(clip) = selection.single_clip().map(|clip| clip.id()) else {
@@ -348,15 +341,7 @@ pub(super) fn show_transitions(
         };
         let _ = section_header(ui, config, title, None, availability);
         ui.push_id(("transition", transition.id().value()), |ui| {
-            transition_rows(
-                ui,
-                config,
-                context,
-                transition,
-                availability,
-                drag,
-                commands,
-            );
+            transition_rows(ui, config, context, transition, availability, edits);
         });
     }
 }
@@ -367,8 +352,7 @@ fn transition_rows(
     context: TransitionContext<'_>,
     transition: &Transition,
     availability: Availability,
-    drag: &mut DragLifecycle,
-    commands: &mut Vec<EditorCommand>,
+    edits: &mut Edits,
 ) {
     let TransitionContext {
         document, links, ..
@@ -382,7 +366,7 @@ fn transition_rows(
             for kind in BuiltInTransition::ALL.map(TransitionKind::BuiltIn) {
                 let current = *transition.kind() == kind;
                 if menu_marked_row(menu, kind.label(), current, config).clicked() {
-                    commands.push(EditorCommand::SetTransitionKind {
+                    edits.commands.push(EditorCommand::SetTransitionKind {
                         transition: id,
                         kind,
                     });
@@ -396,7 +380,7 @@ fn transition_rows(
             availability,
             config,
         ) {
-            commands.push(remove_transition(document, id, links));
+            edits.commands.push(remove_transition(document, id, links));
         }
     });
     let longest = longest_transition(document, transition)
@@ -412,10 +396,12 @@ fn transition_rows(
         step: 0.05,
     };
     let seconds = PropertyValue::Single(transition.duration().as_secs_f64() as f32);
-    if let Some(seconds) = number_row(ui, config, row, seconds, availability, drag).value
+    if let Some(seconds) = number_row(ui, config, row, seconds, availability, &mut edits.drag).value
         && let Ok(duration) = Time::try_from_secs_f64(f64::from(seconds).min(longest))
     {
-        commands.push(resize_transition(document, id, duration, links));
+        edits
+            .commands
+            .push(resize_transition(document, id, duration, links));
     }
 }
 

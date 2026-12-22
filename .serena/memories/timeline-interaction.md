@@ -47,7 +47,8 @@
 - Приёмка шагов: `docs/ui-readiness.md` §5.14 (шаг 10) и §5.15 (шаг 11).
 
 
-## Timeline keyframes (шаг 16)
-
-- `ui::timeline::keyframes` рисует раскрываемые lanes только для одного выбранного clip и использует тот же `TimelineView`/`TimelineFrame`, что плашки и ruler. Ромбы адресуются `{ClipId, KeyframeParameter, local Time}`; click выбирает, drag отдаёт `MoveClipKeyframe` в одну history gesture.
-- `TimelineState` владеет `keyframe_lanes_expanded`, `KeyframeSelection`, `KeyframeDrag`; previous/next остаются на selected parameter lane (иначе берут ближайшее время среди всех tracks).
+## Timeline keyframes
+- `ui::timeline::keyframes`: lanes of the one selected clip, each lane is a small graph (`Levels`: key height = its value). More than five lanes scroll. Diamond: click selects, drag → `MoveClipKeyframe` in one gesture, right click → menu. The line between two keys is a button: any click opens the easing menu.
+- `ui::key_menu::KeyMenu` is the only easing menu (inspector diamond, lane key, lane stretch): presets, `widgets::curve_editor` (one drag = one undo), delete key, remove all.
+- `paint_marks` draws key marks on the clip itself, not interactive.
+- `TimelineState` owns `keyframe_lanes_expanded`, `KeyframeSelection`, `KeyframeDrag`; previous/next stay on the selected knob, otherwise the nearest key of any knob.

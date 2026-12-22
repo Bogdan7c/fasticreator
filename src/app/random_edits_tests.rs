@@ -7,9 +7,12 @@ use super::editing_tests::{Window, seconds};
 use crate::editor::{EditorAction, EditorCommand};
 use crate::engine::build_timeline;
 use crate::engine::plan::PlaybackPlan;
+use crate::model::creative::EffectKind;
 use crate::model::creative::TransitionKind;
 use crate::model::effects::BuiltInTransition;
-use crate::model::keyframe::KeyframeParameter;
+use crate::model::effects::{BuiltInEffect, EffectSettings};
+use crate::model::ids::ClipId;
+use crate::model::keyframe::{Curve, CurveHandle, Easing, KeyframeParameter, StyleParameter};
 use crate::model::project::{
     ClipEdge, ClipFades, Project, SourceEdit, Speed, Track, TrackKind, TrackState,
 };
@@ -131,11 +134,39 @@ enum Montage {
     Free,
 }
 
+/// Ключ на ручке размытия; само размытие появляется при первом обращении.
+fn animate_blur(window: &mut Window, dice: &mut Dice, clip: ClipId) -> String {
+    let existing = |window: &mut Window| {
+        let effects = window.app().document().clip(clip)?.effects();
+        effects.instances().first().map(|effect| effect.id())
+    };
+    if existing(window).is_none() {
+        let blur = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::GaussianBlur));
+        window.app().add_effect_to_selection(blur);
+    }
+    // На звуковой клип размытие не ложится, на закрытый не ложится ничего.
+    if let Some(effect) = existing(window) {
+        let key = EditorCommand::SetClipKeyframe {
+            clip,
+            parameter: KeyframeParameter::Effect {
+                effect,
+                key: "radius",
+            },
+            at: seconds(f64::from(dice.between(0.0, 3.0))),
+            value: dice.between(0.0, 200.0),
+        };
+        let action = EditorAction::Command(key);
+        window.app().apply_actions(vec![action]);
+    }
+    window.settle();
+    "blur key".to_owned()
+}
+
 /// Правки, после которых пары и сетка кадров уже не обязаны сохраняться.
 fn free_step(window: &mut Window, dice: &mut Dice) -> String {
     use EditorActionRequest as Action;
     let chosen = window.app().state.selection().clips().first().copied();
-    let command = match (dice.roll(9), chosen) {
+    let command = match (dice.roll(11), chosen) {
         (0, _) => {
             window.app().state.timeline.toggle_linked_tracks();
             return "links".to_owned();
@@ -153,10 +184,34 @@ fn free_step(window: &mut Window, dice: &mut Dice) -> String {
         }
         (3 | 4, Some(clip)) => EditorCommand::SetClipKeyframe {
             clip,
-            parameter: dice.pick(&[KeyframeParameter::Scale, KeyframeParameter::Opacity]),
+            parameter: dice.pick(&[StyleParameter::Scale.into(), StyleParameter::Opacity.into()]),
             at: seconds(f64::from(dice.between(0.0, 3.0))),
             value: dice.between(10.0, 100.0),
         },
+        (9, Some(clip)) => return animate_blur(window, dice, clip),
+        (10, Some(clip)) => {
+            let found = window.app().document().clip(clip).and_then(|clip| {
+                let parameter = clip.animated_parameters().first().copied()?;
+                let key = clip.keyframe_track(parameter)?.keys().first()?.at;
+                Some((parameter, key))
+            });
+            let Some((parameter, at)) = found else {
+                return "no keys to ease".to_owned();
+            };
+            let handle = |dice: &mut Dice| {
+                CurveHandle::new(dice.between(0.0, 1.0), dice.between(-0.5, 1.5)).unwrap()
+            };
+            let curve = Curve {
+                start: handle(dice),
+                finish: handle(dice),
+            };
+            EditorCommand::SetClipKeyframeEasing {
+                clip,
+                parameter,
+                at,
+                easing: dice.pick(&[Easing::Hold, Easing::Curve(curve)]),
+            }
+        }
         (5, Some(clip)) => EditorCommand::SetClipFades {
             clip,
             fades: ClipFades::new(
@@ -558,11 +613,11 @@ fn a_speed_slider_taken_away_and_back_changes_nothing() {
 fn a_keyframe_follows_the_hand() {
     let mut window = Window::new();
     let clip = window.video(0);
-    let parameter = KeyframeParameter::Scale;
+    let parameter = StyleParameter::Scale;
     let keys = [(1.0, 20.0), (3.0, 60.0)].map(|(at, value)| {
         EditorAction::Command(EditorCommand::SetClipKeyframe {
             clip,
-            parameter,
+            parameter: parameter.into(),
             at: seconds(at),
             value,
         })
@@ -578,7 +633,7 @@ fn a_keyframe_follows_the_hand() {
     };
     let times = |window: &mut Window| -> Vec<f64> {
         let clip = window.app().document().clip(clip).unwrap();
-        let keys = clip.keyframes().track(parameter).keys();
+        let keys = clip.keyframes().track(parameter).unwrap().keys();
         keys.iter().map(|key| key.at.as_secs_f64()).collect()
     };
     let first = place(&window, "1.00");

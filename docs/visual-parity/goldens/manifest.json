@@ -77,7 +77,7 @@
     },
     {
       "file": "effects.png",
-      "sha256": "5479d381f4472c80a6a9b19819f1a37918d1da4cc98d50d0914aeaeb8eaf6374",
+      "sha256": "16304f048959d6aae5967ebaa8e8f7db3d83bc382a3bf9d08e615d0b7a271443",
       "pixels": "1360x780"
     },
     {
@@ -172,12 +172,17 @@
     },
     {
       "file": "keyframes.png",
-      "sha256": "a09bbc44ed92422036f2df2dbbff846677596303d5527774a17f6bb176923924",
+      "sha256": "30d602371410233443a8bc4241a61fca93ed38ce5d197df0c3eed2b5f97a40aa",
+      "pixels": "1360x780"
+    },
+    {
+      "file": "easing-menu.png",
+      "sha256": "73a84299f833a6684928a66258283c9cb7beb23d55d9506cbd31da3cd20a58ea",
       "pixels": "1360x780"
     },
     {
       "file": "light-effects-keyframes.png",
-      "sha256": "71ac6ac2ec24c54737ba8fa22a50096af827c61db61a8247e9c6f439a2ad80e2",
+      "sha256": "680c3bc99a3e2388c628264549bb15e70abc40e92e3fdb85bd9784d57b92e919",
       "pixels": "1360x780"
     },
     {
@@ -187,27 +192,27 @@
     },
     {
       "file": "light-export-dialog.png",
-      "sha256": "d1cc4312da423b6081c796499f9d1e5a8229a2cc1f7a238924b1595a5b65261d",
+      "sha256": "25d5ca510694be7c1b6f4f178b540958f2a608c24cb99203dd0dbc6c431d7c8d",
       "pixels": "1360x780"
     },
     {
       "file": "light-selected-video.png",
-      "sha256": "0e3428f07867ba6e38e090e08262c307af29dce2645182ada5303645bf363049",
+      "sha256": "9dbdf24f4765d0a7fc505219843bfb389d83c470bf871a6d75dbd8139c3c7db4",
       "pixels": "1360x780"
     },
     {
       "file": "selected-video.png",
-      "sha256": "edd305f6e258b5740351d3240acbca126b10ce55b66e5684565c7a988e43e92b",
+      "sha256": "f5ecc187f7a97f003aa58b65786680f04c4ee1f5898d20df3f86ad18be341e45",
       "pixels": "1360x780"
     },
     {
       "file": "text.png",
-      "sha256": "8fa82505f8ebad664e2b112cc3f611a8e26532153444d1eef402bd10c89a0aa4",
+      "sha256": "88053773018bf53d1b4de04774305124b098831c085fcbc8ad2d87bd3a6b2aa7",
       "pixels": "1360x780"
     },
     {
       "file": "transitions.png",
-      "sha256": "050a657f349c9a47fbfed88d50838d38ee78e1f5cbbaad86df1fb202c357d240",
+      "sha256": "d4b5b56cfed022c64c39f9d13bfcb3ebefbeb5c1a086f8717f36a68e57cec9f9",
       "pixels": "1360x780"
     }
   ],

@@ -140,9 +140,56 @@ fn speed_and_trim_point_at_the_same_source_moment_as_the_document() {
     assert_eq!(segment.source_time(local), to_media_time(expected));
 }
 
+/// Анимированная ручка доходит до движка дробными значениями, а соседний эффект с постоянными
+/// ручками остаётся на своём месте цепочки. Звук считается тем же способом.
+#[test]
+fn animated_effect_knobs_reach_the_engine() {
+    use crate::model::{
+        creative::EffectKind,
+        effects::{BuiltInEffect, EffectSettings},
+        keyframe::KeyframeParameter,
+    };
+    let mut montage = montage();
+    let picture = montage.add(MediaKind::Video, range(1.0, 5.0), 0.0);
+    let sound = montage.add(MediaKind::Audio, range(1.0, 5.0), 0.0);
+    let mut animate = |clip, effect, key, (from, to)| {
+        let kind = EffectKind::BuiltIn(EffectSettings::new(effect));
+        let effect = montage.project.add_clip_effect(clip, kind).unwrap();
+        for (at, value) in [(0.0, from), (4.0, to)] {
+            let parameter = KeyframeParameter::Effect { effect, key };
+            let project = &mut montage.project;
+            project
+                .set_clip_keyframe(clip, parameter, seconds(at), value)
+                .unwrap();
+        }
+    };
+    animate(picture, BuiltInEffect::GaussianBlur, "radius", (0.0, 5.0));
+    animate(sound, BuiltInEffect::HighPass, "frequency", (100.0, 300.0));
+    let vignette = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::Vignette));
+    montage.project.add_clip_effect(picture, vignette).unwrap();
+    let timeline = montage.build();
+    let at = to_media_time(seconds(2.0));
+    let near = |actual: f64, expected: f64| assert!((actual - expected).abs() < 1e-3, "{actual}");
+    let shown = timeline.visual_tracks[0].clips[0].effects.at(at);
+    let [
+        VideoEffect::GaussianBlur { radius },
+        VideoEffect::Vignette { strength },
+    ] = shown[..]
+    else {
+        panic!("ожидались размытие и виньетка: {shown:?}");
+    };
+    near(radius, 1.25);
+    near(strength, 0.5);
+    let heard = timeline.audio_clips[0].effects.at(at);
+    let [AudioEffect::HighPass { frequency_hz }] = heard[..] else {
+        panic!("ожидался срез низких: {heard:?}");
+    };
+    near(frequency_hz, 150.0);
+}
+
 #[test]
 fn style_reaches_the_engine_in_its_units_and_follows_keyframes() {
-    use crate::model::keyframe::KeyframeParameter;
+    use crate::model::keyframe::StyleParameter;
     let mut montage = montage();
     let clip = montage.add(MediaKind::Video, range(0.0, 4.0), 0.0);
     let mut style = montage.project.clip(clip).unwrap().style().clone();
@@ -153,7 +200,7 @@ fn style_reaches_the_engine_in_its_units_and_follows_keyframes() {
     for (at, opacity) in [(0.0, 0.0), (2.0, 100.0)] {
         montage
             .project
-            .set_clip_keyframe(clip, KeyframeParameter::Opacity, seconds(at), opacity)
+            .set_clip_keyframe(clip, StyleParameter::Opacity.into(), seconds(at), opacity)
             .unwrap();
     }
     let timeline = montage.build();
@@ -315,14 +362,14 @@ fn layers_reach_the_engine_above_what_they_change() {
     };
     assert_eq!(above.clips[0].id, picture.value());
     assert!(matches!(above.clips[0].content, VisualContent::Adjustment));
-    assert_eq!(above.clips[0].effects.len(), 1);
+    assert_eq!(above.clips[0].effects.at(MediaTime::ZERO).len(), 1);
 
     let ([clip], [layer]) = (&timeline.audio_clips[..], &timeline.audio_layers[..]) else {
         panic!("один звук и один слой");
     };
     assert_eq!((clip.id, layer.id), (sound.value(), voice.value()));
     assert!(layer.height > clip.height);
-    assert_eq!(layer.effects.len(), 1);
+    assert_eq!(layer.effects.at(MediaTime::ZERO).len(), 1);
 
     let mut disabled = montage;
     disabled

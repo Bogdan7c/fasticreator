@@ -1560,6 +1560,8 @@ mod overlay_tests;
 // Сквозная приёмка contextual inspector: selection view, mixed edit и защита draft.
 #[cfg(test)]
 mod inspector_tests;
+#[cfg(test)]
+mod keyframe_tests;
 // Тесты компоновки окна: размеры панелей, прокрутка инспектора и масштаб интерфейса.
 #[cfg(test)]
 mod layout_tests;

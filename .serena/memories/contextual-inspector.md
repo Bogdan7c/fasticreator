@@ -27,7 +27,7 @@
 
 ## Keyframes and number rows (2026-12)
 
-- There is no separate Keyframes section: `ui/inspector/keys.rs::keyframe_button` draws the diamond in `NumberRow::key_slot` of the property row. Linear/Hold is a button in the lane header (`ui/timeline/keyframes.rs::interpolation_button`).
+- There is no separate Keyframes section: `ui/inspector/keys.rs::keyframe_controls` draws the diamond with arrows to neighbouring keys in `NumberRow::key_slot`; right click opens `KeyMenu`. Rows collect everything into `Edits{drag, commands, ready, seek}`; `sections::show` returns `InspectorOutcome{actions, seek}`.
 - `number_row` returns a value only when the slider moved or the field was edited. Comparing the rounded shown value with the stored one is wrong: it wrote keyframes while the playhead was just moving.
 - `EditorApp::delete_selection` order: keyframe, transition, marker, range, clips. A press on the timeline body clears the selected keyframe.
 - Shortcuts: `editor_request::take_presses` counts every press of a frame; key repeat is honoured only by `follows_held_key` actions.

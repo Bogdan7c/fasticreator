@@ -46,7 +46,7 @@ fn project() -> Timeline {
         range: range(0.0, 2.0),
         segment: segment(click, 0.0),
         style: Arc::new(FixedStyle(VisualStyle::default(), 1.0)),
-        effects: Vec::new(),
+        effects: Effects::default(),
         fade_in: MediaTime::ZERO,
         fade_out: MediaTime::ZERO,
     }];

@@ -2,6 +2,7 @@
 //! Здесь только оформление, никакой бизнес-логики монтажа.
 
 // Подмодуль рисованных значков вкладок через Painter.
+pub mod curve_editor;
 pub mod dialog;
 pub mod diamond;
 pub mod icons;

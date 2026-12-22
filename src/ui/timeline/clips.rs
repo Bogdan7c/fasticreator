@@ -53,6 +53,7 @@ use crate::widgets::control::Selection;
 use crate::state::timeline::TimelineTool;
 // Импортируем оболочку намерений панели: контекстное меню берёт готовый план удаления,
 // но этому модулю нужно вернуть только документные действия.
+use super::keyframes;
 use super::{blade, clip_menu, fade_handles, fine_trim};
 use crate::ui::timeline::TimelineAction;
 use crate::ui::timeline::clip_body::{ClipBody, ClipVisuals};
@@ -183,6 +184,7 @@ pub fn show_clips(
                 content.paint(painter, body);
             },
         );
+        keyframes::paint_marks(&painter, rect, clip, &ctx.config.theme);
         if track.locked() {
             draw_lock_hatch(&painter, rect, &ctx.config.theme);
         }

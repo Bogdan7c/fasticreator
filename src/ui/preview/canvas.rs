@@ -27,7 +27,7 @@ use crate::state::canvas::{CanvasGesture, CanvasMode, CanvasOperation, ProjectPo
 // Импортируем корневое состояние: selection, playhead и canvas-state живут в одном UI owner.
 use crate::state::UiState;
 
-use crate::editor::style_edit::commands_for_look;
+use crate::editor::style_edit::{EditMoment, commands_for_look};
 
 const CROP_BUTTON_WIDTH: f32 = 60.0;
 // Экранный размер hit-зоны угловых handles. Это размер интеракции, а не смещение изображения.
@@ -631,7 +631,7 @@ fn update_drag(
     actions.extend(
         commands_for_look(
             target.clip,
-            document.shown_time(state.player.playhead()),
+            EditMoment::new(document, document.shown_time(state.player.playhead())),
             &next_style,
         )
         .into_iter()

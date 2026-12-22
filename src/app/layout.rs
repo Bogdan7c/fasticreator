@@ -11,6 +11,7 @@
 use egui::{Panel, ScrollArea, Ui};
 
 // Импортируем панели окна: каждая рисует свою зону.
+use crate::state::player::TransportAction;
 use crate::ui::{inspector, left_library, preview, status_bar, timeline, top_bar, window_frame};
 // Импортируем помощники рамок панелей.
 use crate::widgets::chrome::{panel_frame, panel_frame_with_margin, panel_surface_frame};
@@ -224,7 +225,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
     // Применяем намерения библиотеки: импорт, удаление источника и работа с очередью.
     app.apply_library_actions(library_frame.actions);
     // Инспектор тянется за левую кромку; его содержимое прокручивается по вертикали.
-    let inspector_actions = if inspector_slot.visible {
+    let inspector = if inspector_slot.visible {
         // Панель показана: рисуем свойства и забираем действия.
         Panel::right(PanelId::Inspector.panel_id())
             // Пределы не дают инспектору съесть центр.
@@ -270,10 +271,13 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             .inner
     } else {
         // Панель скрыта: действий нет.
-        Vec::new()
+        inspector::InspectorOutcome::default()
     };
     // Применяем действия инспектора: документ меняется только здесь.
-    app.apply_actions(inspector_actions);
+    app.apply_actions(inspector.actions);
+    if let Some(at) = inspector.seek {
+        app.apply_transport_action(TransportAction::Seek(at));
+    }
     // Центральная зона рисуется последней: она занимает всё, что осталось от панелей.
     let center_margin = margins.center(|panel| app.workspace.settings().panel_visible(panel));
     let central = egui::CentralPanel::default()

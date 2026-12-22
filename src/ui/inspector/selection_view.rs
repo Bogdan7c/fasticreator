@@ -5,12 +5,12 @@
 //! Благодаря этому UI не читает внутренние поля модели и не может адресовать клип по позиции.
 
 use crate::editor::EditorCommand;
-use crate::editor::style_edit::{commands_for_look, commands_for_reset};
+use crate::editor::style_edit::{EditMoment, commands_for_look, commands_for_reset};
 use crate::model::clip_style::ClipStyle;
 use crate::model::creative::TextStyle;
 use crate::model::effects::EffectTarget;
 use crate::model::ids::ClipId;
-use crate::model::keyframe::KeyframeParameter;
+use crate::model::keyframe::StyleParameter;
 use crate::model::media::MediaKind;
 use crate::model::project::{
     Clip, ClipContent, ClipFades, ClipMotion, GapPolicy, LinkPolicy, Project, Speed,
@@ -83,8 +83,8 @@ struct SelectionItem<'project> {
 /// undo/redo и смена проекта не оставляют здесь stale ссылок или самостоятельной копии модели.
 #[derive(Debug, Clone)]
 pub(crate) struct InspectorSelection<'project> {
-    /// Анимированные свойства показываются такими, какие они на курсоре.
-    playhead: Time,
+    /// Анимированные свойства показываются и правятся такими, какие они на курсоре.
+    moment: EditMoment,
     /// Выбранные существующие клипы в порядке выделения.
     items: Vec<SelectionItem<'project>>,
     /// Capabilities — пересечение возможностей всех объектов, а не объединение.
@@ -101,6 +101,7 @@ impl<'project> InspectorSelection<'project> {
         selection: &ClipSelection,
         playhead: Time,
     ) -> Self {
+        let moment = EditMoment::new(project, playhead);
         let mut items = Vec::new();
         for clip_id in selection.clips() {
             let Some((clip, track_locked)) = project
@@ -117,7 +118,7 @@ impl<'project> InspectorSelection<'project> {
                 track_locked,
             });
         }
-        Self::from_items(items, playhead)
+        Self::from_items(items, moment)
     }
 
     /// Политики монтажа из панели таймлайна: правка длины здесь и там двигает соседей одинаково.
@@ -127,7 +128,7 @@ impl<'project> InspectorSelection<'project> {
         self
     }
 
-    fn from_items(items: Vec<SelectionItem<'project>>, playhead: Time) -> Self {
+    fn from_items(items: Vec<SelectionItem<'project>>, moment: EditMoment) -> Self {
         let capabilities = SelectionCapabilities {
             visual: all_items(&items, is_visual),
             video: all_items(&items, is_video),
@@ -138,7 +139,7 @@ impl<'project> InspectorSelection<'project> {
         Self {
             items,
             capabilities,
-            playhead,
+            moment,
             gap: GapPolicy::Keep,
             links: LinkPolicy::PreserveLinks,
         }
@@ -153,7 +154,7 @@ impl<'project> InspectorSelection<'project> {
                 .filter(|item| item.clip.accepts_effects_on(target))
                 .copied()
                 .collect(),
-            self.playhead,
+            self.moment,
         )
     }
 
@@ -174,7 +175,12 @@ impl<'project> InspectorSelection<'project> {
 
     /// Время, для которого показаны значения.
     pub(crate) const fn playhead(&self) -> Time {
-        self.playhead
+        self.moment.at()
+    }
+
+    /// Кадр, на котором правка анимированной ручки ставит ключ.
+    pub(crate) const fn moment(&self) -> EditMoment {
+        self.moment
     }
 
     /// Общие способности текущего selection view.
@@ -293,7 +299,7 @@ impl<'project> InspectorSelection<'project> {
         for item in &self.items {
             let mut look = self.look(item.clip);
             change(&mut look);
-            parts.extend(commands_for_look(item.clip, self.playhead, &look));
+            parts.extend(commands_for_look(item.clip, self.moment, &look));
         }
         pack_commands(parts)
     }
@@ -301,7 +307,7 @@ impl<'project> InspectorSelection<'project> {
     /// Сбрасывает часть вида вместе с её ключевыми кадрами.
     pub(crate) fn reset_style(
         &self,
-        parameters: &[KeyframeParameter],
+        parameters: &[StyleParameter],
         reset: impl Fn(&mut ClipStyle),
     ) -> Option<EditorCommand> {
         let parts = self.items.iter().flat_map(|item| {
@@ -313,7 +319,7 @@ impl<'project> InspectorSelection<'project> {
     }
 
     fn look(&self, clip: &Clip) -> ClipStyle {
-        clip.evaluated_style_at(self.playhead)
+        clip.evaluated_style_at(self.playhead())
     }
 
     /// Собрать команду постоянной скорости для всех выбранных клипов.

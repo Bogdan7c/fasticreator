@@ -129,12 +129,10 @@ impl Project {
                 .ok_or(ClipOpError::ClipNotFound)?;
             target.style = sample.style.clone();
             target.keyframes = sample.keyframes.clone();
-            if target.duration() < sample.duration() {
-                target
-                    .keyframes
-                    .trim_end(target.timeline.duration(), &sample.style);
-            }
             target.effects = effects;
+            if target.duration() < sample.duration() {
+                target.keep_animation(Time::ZERO, target.duration());
+            }
             if let (Some(own), Some(copied)) =
                 (&mut target.text_presentation, &sample.text_presentation)
             {

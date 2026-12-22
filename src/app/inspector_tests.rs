@@ -6,7 +6,7 @@ use egui_kittest::{Harness, kittest::Queryable as _};
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::fixtures::{Fixture, FixtureId};
-use crate::model::keyframe::KeyframeParameter;
+use crate::model::keyframe::StyleParameter;
 use crate::model::project::GapPolicy;
 use crate::model::project::Speed;
 use crate::model::project::{ClipContent, TrackState};
@@ -314,7 +314,7 @@ fn editing_an_animated_property_sets_a_key_at_the_playhead() {
     let clip = project.tracks()[2].clips()[0].id();
     let start = project.clip(clip).unwrap().start();
     project
-        .set_clip_keyframe(clip, KeyframeParameter::Opacity, Time::ZERO, 20.0)
+        .set_clip_keyframe(clip, StyleParameter::Opacity.into(), Time::ZERO, 20.0)
         .unwrap();
     let mut app = EditorApp::for_tests_with_project(AppConfig::default(), project);
     app.state.select_clip(clip);
@@ -374,7 +374,12 @@ fn looking_at_a_fractional_value_changes_nothing() {
     };
     for (at, value) in [(0, 100.0), (3 * 35_280_000, 50.0)] {
         project
-            .set_clip_keyframe(clip, KeyframeParameter::Scale, Time::from_ticks(at), value)
+            .set_clip_keyframe(
+                clip,
+                StyleParameter::Scale.into(),
+                Time::from_ticks(at),
+                value,
+            )
             .unwrap();
     }
     let mut app = EditorApp::for_tests_with_project(AppConfig::default(), project);
@@ -399,7 +404,7 @@ fn looking_at_a_fractional_value_changes_nothing() {
 fn delete_removes_the_selected_keyframe_before_the_clip() {
     let mut project = fixture_project(FixtureId::Demo);
     let clip = project.tracks()[2].clips()[0].id();
-    let parameter = KeyframeParameter::Scale;
+    let parameter = StyleParameter::Scale.into();
     project
         .set_clip_keyframe(clip, parameter, Time::ZERO, 80.0)
         .unwrap();

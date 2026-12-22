@@ -5,7 +5,7 @@ use super::plan::{
     track::{PlaybackClip, SelectedStream},
 };
 use crate::model::{
-    creative::{self, TextKind},
+    creative::{self, EffectInstance, TextKind},
     ids::{ClipId, MediaId},
     media::MediaKind,
     project::{ClipContent, ClipMotion},
@@ -17,6 +17,7 @@ use media_engine::{
 };
 use std::{
     collections::{HashMap, HashSet},
+    fmt::{Debug, Formatter},
     path::PathBuf,
     sync::Arc,
 };
@@ -223,13 +224,7 @@ fn visual_clip(clip: &PlaybackClip, files: &SourceFiles) -> Option<VisualClip> {
         range: to_media_range(clip.timeline()),
         content,
         style: Arc::new(ClipLook(clip.clone())),
-        effects: clip
-            .effects()
-            .instances()
-            .iter()
-            .filter(|effect| effect.enabled())
-            .filter_map(|effect| effects::video_effect(effect.kind()))
-            .collect(),
+        effects: clip_effects(clip, effects::video_effect),
     })
 }
 
@@ -295,20 +290,65 @@ fn audio_clip(
         range,
         segment,
         style: Arc::new(ClipLook(clip.clone())),
-        effects: audio_effects(clip),
+        effects: clip_effects(clip, effects::audio_effect),
         // На склейке с переходом громкостью управляет он.
         fade_in: fade_length(before, clip.fades().fade_in()),
         fade_out: fade_length(after, clip.fades().fade_out()),
     })
 }
 
-fn audio_effects(clip: &PlaybackClip) -> Vec<AudioEffect> {
-    clip.effects()
-        .instances()
-        .iter()
-        .filter(|effect| effect.enabled())
-        .filter_map(|effect| effects::audio_effect(effect.kind()))
-        .collect()
+/// Перевод одного эффекта на язык движка в момент от начала клипа.
+type Translate<E> = fn(&EffectInstance, Time) -> Option<E>;
+
+/// Включённые эффекты клипа, которые понимает `translate`.
+fn clip_effects<E: Debug + Clone + 'static>(
+    clip: &PlaybackClip,
+    translate: Translate<E>,
+) -> Effects<E> {
+    let animated = ClipEffects {
+        clip: clip.clone(),
+        translate,
+    };
+    let mut enabled = animated.enabled();
+    if enabled
+        .any(|effect| effect.keyframes().is_animated() && translate(effect, Time::ZERO).is_some())
+    {
+        drop(enabled);
+        return Effects::Animated(Arc::new(animated));
+    }
+    drop(enabled);
+    Effects::Constant(animated.at(Time::ZERO))
+}
+
+/// Эффекты клипа, ручки которых меняются со временем. Кривые считает модель.
+struct ClipEffects<E> {
+    clip: PlaybackClip,
+    translate: Translate<E>,
+}
+
+impl<E> Debug for ClipEffects<E> {
+    fn fmt(&self, out: &mut Formatter<'_>) -> std::fmt::Result {
+        out.debug_tuple("ClipEffects").field(&self.clip).finish()
+    }
+}
+
+impl<E> ClipEffects<E> {
+    fn enabled(&self) -> impl Iterator<Item = &EffectInstance> {
+        let instances = self.clip.effects().instances().iter();
+        instances.filter(|effect| effect.enabled())
+    }
+
+    fn at(&self, local: Time) -> Vec<E> {
+        self.enabled()
+            .filter_map(|effect| (self.translate)(effect, local))
+            .collect()
+    }
+}
+
+impl<E> EffectSource<E> for ClipEffects<E> {
+    fn effects_at(&self, at: MediaTime) -> Vec<E> {
+        self.at(self.clip.local_time(to_project_time(at)))
+    }
 }
 
 /// Слой на звуковой дорожке: меняет звук всех дорожек под ней.
@@ -321,7 +361,7 @@ fn audio_layer(height: usize, clip: &PlaybackClip) -> Option<AudioLayer> {
         height,
         range: to_media_range(clip.timeline()),
         style: Arc::new(ClipLook(clip.clone())),
-        effects: audio_effects(clip),
+        effects: clip_effects(clip, effects::audio_effect),
         fade_in: to_media_time(clip.fades().fade_in()),
         fade_out: to_media_time(clip.fades().fade_out()),
     })

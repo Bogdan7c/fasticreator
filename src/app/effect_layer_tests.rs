@@ -70,7 +70,7 @@ fn effect_dropped_past_the_clips_becomes_a_layer_over_them() {
     let timeline = app.fake_playback().state().timeline.clone();
     let top = &timeline.visual_tracks.last().unwrap().clips[0];
     assert!(matches!(top.content, VisualContent::Adjustment));
-    assert_eq!(top.effects.len(), 1);
+    assert_eq!(top.effects.at(top.range.start).len(), 1);
 
     window.state_mut().apply_actions(vec![EditorAction::Undo]);
     assert!(

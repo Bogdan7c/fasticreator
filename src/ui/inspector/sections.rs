@@ -10,7 +10,7 @@ use crate::editor::{EditorAction, EditorCommand};
 use crate::model::clip_style::{ClipStyle, CropEdge, ObjectAlignment};
 use crate::model::effects::EffectTarget;
 use crate::model::ids::EffectId;
-use crate::model::keyframe::KeyframeParameter;
+use crate::model::keyframe::StyleParameter;
 use crate::model::project::{ClipFades, Project, Speed};
 use crate::model::settings::FrameSize;
 use crate::theme::fonts;
@@ -19,11 +19,11 @@ use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::segmented::segmented;
 
-use super::creative;
-use super::keys::keyframe_button;
-use super::rows::{DragLifecycle, NumberRowSpec, label_column, number_row, section_header};
+use super::keys::keyframe_controls;
+use super::rows::{DragLifecycle, Edits, NumberRowSpec, label_column, number_row, section_header};
 use super::selection_view::{InspectorSelection, PropertyValue, TRACK_LOCKED_REASON};
 use super::timing;
+use super::{InspectorOutcome, creative};
 
 /// Ограничение позиции определяется размером проекта, а не магической константой панели.
 const POSITION_STEP: f64 = 1.0;
@@ -55,22 +55,14 @@ pub(crate) fn show(
     transitions: creative::TransitionContext<'_>,
     // Эффект, который только что добавили.
     added_effect: Option<EffectId>,
-) -> Vec<EditorAction> {
+) -> InspectorOutcome {
     let document = transitions.document;
     if let Some(transition) = transitions.selected_transition() {
-        let mut commands = Vec::new();
-        let mut drag = DragLifecycle::default();
+        let mut edits = Edits::default();
         ui.push_id(("inspector-transition", transition.id().value()), |ui| {
-            creative::show_transition(
-                ui,
-                config,
-                transitions,
-                transition,
-                &mut drag,
-                &mut commands,
-            );
+            creative::show_transition(ui, config, transitions, transition, &mut edits);
         });
-        return gesture_actions(drag, commands, None);
+        return outcome(edits, None);
     }
     if selection.is_empty() {
         ui.add_space(12.0);
@@ -78,7 +70,7 @@ pub(crate) fn show(
             config.theme.text_secondary,
             "Select a clip to edit its properties.",
         );
-        return Vec::new();
+        return InspectorOutcome::default();
     }
 
     // Новый scope — ключ защиты от stale number/text draft после смены одного selection на другой.
@@ -88,26 +80,17 @@ pub(crate) fn show(
         } else {
             Availability::disabled(TRACK_LOCKED_REASON)
         };
-        let mut commands = Vec::new();
-        let mut drag = DragLifecycle::default();
+        let mut edits = Edits::default();
 
         selection_summary(ui, config, selection);
         let reveal = effect_to_reveal(ui, selection, added_effect);
         let tab = choose_tab(ui, config, selection, reveal.map(|(target, _)| target));
         let part = selection.part(tab);
         ui.push_id(tab_label(tab), |ui| match tab {
-            EffectTarget::Picture => show_picture(
-                ui,
-                config,
-                &part,
-                document,
-                availability,
-                &mut drag,
-                &mut commands,
-            ),
-            EffectTarget::Sound => {
-                show_audio(ui, config, &part, availability, &mut drag, &mut commands)
+            EffectTarget::Picture => {
+                show_picture(ui, config, &part, document, availability, &mut edits)
             }
+            EffectTarget::Sound => show_audio(ui, config, &part, availability, &mut edits),
         });
         creative::show_effect_stack(
             ui,
@@ -115,36 +98,20 @@ pub(crate) fn show(
             &part,
             reveal.map(|(_, effect)| effect),
             availability,
-            &mut drag,
-            &mut commands,
+            &mut edits,
         );
-        creative::show_transitions(
-            ui,
-            config,
-            &part,
-            transitions,
-            availability,
-            &mut drag,
-            &mut commands,
-        );
+        creative::show_transitions(ui, config, &part, transitions, availability, &mut edits);
         // Скорость и общий сброс действуют на всё выделение: иначе звук разошёлся бы с видео.
-        timing::show_fades(ui, config, &part, availability, &mut drag, &mut commands);
+        timing::show_fades(ui, config, &part, availability, &mut edits);
         // Скорость есть у материала, а у слоя его нет.
         let speed = if selection.capabilities().layer {
             None
         } else {
-            timing::show_speed(
-                ui,
-                config,
-                selection,
-                availability,
-                &mut drag,
-                &mut commands,
-            )
+            timing::show_speed(ui, config, selection, availability, &mut edits)
         };
-        show_global_reset(ui, selection, availability, &mut commands);
+        show_global_reset(ui, selection, availability, &mut edits);
 
-        gesture_actions(drag, commands, speed)
+        outcome(edits, speed)
     })
     .inner
 }
@@ -153,11 +120,13 @@ pub(crate) fn show(
 ///
 /// Скорость двигает соседей и укорачивает переходы, поэтому каждый кадр считается от начала
 /// протяжки: иначе ползунок, возвращённый на место, оставил бы монтаж другим.
-fn gesture_actions(
-    drag: DragLifecycle,
-    commands: Vec<EditorCommand>,
-    speed: Option<EditorCommand>,
-) -> Vec<EditorAction> {
+fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
+    let Edits {
+        drag,
+        commands,
+        ready,
+        seek,
+    } = edits;
     let mut actions = Vec::new();
     if drag.started {
         actions.push(EditorAction::BeginGesture);
@@ -170,7 +139,8 @@ fn gesture_actions(
     if drag.typing_finished {
         actions.push(EditorAction::FinishTyping);
     }
-    actions
+    actions.extend(ready);
+    InspectorOutcome { actions, seek }
 }
 
 /// Добавленный эффект и его вкладка — один раз: дальше пользователь листает сам.
@@ -242,22 +212,21 @@ fn show_picture(
     part: &InspectorSelection<'_>,
     document: &Project,
     availability: Availability,
-    drag: &mut DragLifecycle,
-    commands: &mut Vec<EditorCommand>,
+    edits: &mut Edits,
 ) {
     let capabilities = part.capabilities();
     if capabilities.text {
-        show_text(ui, config, part, availability, drag, commands);
-        creative::show_text_style(ui, config, part, availability, drag, commands);
+        show_text(ui, config, part, availability, edits);
+        creative::show_text_style(ui, config, part, availability, edits);
     }
     let frame = document.settings().frame_size();
     if !capabilities.layer {
-        show_transform(ui, config, part, frame, availability, drag, commands);
+        show_transform(ui, config, part, frame, availability, edits);
     }
-    show_opacity(ui, config, part, availability, drag, commands);
+    show_opacity(ui, config, part, availability, edits);
     if capabilities.video {
-        show_crop(ui, config, part, availability, drag, commands);
-        show_basic_correction(ui, config, part, availability, drag, commands);
+        show_crop(ui, config, part, availability, edits);
+        show_basic_correction(ui, config, part, availability, edits);
     }
 }
 
@@ -287,8 +256,7 @@ fn show_transform(
     selection: &InspectorSelection<'_>,
     frame: FrameSize,
     availability: Availability,
-    drag: &mut DragLifecycle,
-    commands: &mut Vec<EditorCommand>,
+    edits: &mut Edits,
 ) {
     if section_header(
         ui,
@@ -297,12 +265,13 @@ fn show_transform(
         Some("Reset Position & Size"),
         availability,
     ) {
-        commands.extend(selection.reset_style(
+        edits.commands.extend(selection.reset_style(
             &[
-                KeyframeParameter::PositionX,
-                KeyframeParameter::PositionY,
-                KeyframeParameter::Scale,
-                KeyframeParameter::Rotation,
+                StyleParameter::PositionX,
+                StyleParameter::PositionY,
+                StyleParameter::Scale,
+                StyleParameter::ScaleY,
+                StyleParameter::Rotation,
             ],
             reset_transform,
         ));
@@ -328,21 +297,21 @@ fn show_transform(
         },
         scale_x,
         availability,
-        drag,
+        &mut edits.drag,
     );
     if let Some(value) = row.value {
-        push_style_command(selection, commands, |style| {
+        push_style_command(selection, edits, |style| {
             style.set_scale_axes(value, style.scale_y());
         });
     }
-    keyframe_button(
+    keyframe_controls(
         ui,
         config,
         selection,
-        KeyframeParameter::Scale,
+        StyleParameter::Scale,
         row.key_slot,
         availability,
-        commands,
+        edits,
     );
 
     match uniform {
@@ -360,34 +329,29 @@ fn show_transform(
                 )
                 .clicked()
                 {
-                    push_style_command(selection, commands, |style| {
+                    push_style_command(selection, edits, |style| {
                         style.set_uniform_scale(!on);
                     });
                 }
             });
             if !on {
                 let scale_y = selection.style_value(ClipStyle::scale_y);
-                if let Some(value) = number_row(
-                    ui,
-                    config,
-                    NumberRowSpec {
-                        label: "Scale Y",
-                        id_salt: "scale-y",
-                        range: 10.0..=200.0,
-                        suffix: "%",
-                        decimals: 0,
-                        step: 1.0,
-                    },
-                    scale_y,
-                    availability,
-                    drag,
-                )
-                .value
-                {
-                    push_style_command(selection, commands, |style| {
+                let spec = NumberRowSpec {
+                    label: "Scale Y",
+                    id_salt: "scale-y",
+                    range: 10.0..=200.0,
+                    suffix: "%",
+                    decimals: 0,
+                    step: 1.0,
+                };
+                let row = number_row(ui, config, spec, scale_y, availability, &mut edits.drag);
+                if let Some(value) = row.value {
+                    push_style_command(selection, edits, |style| {
                         style.set_scale_axes(style.scale_x(), value);
                     });
                 }
+                let (slot, parameter) = (row.key_slot, StyleParameter::ScaleY);
+                keyframe_controls(ui, config, selection, parameter, slot, availability, edits);
             }
         }
         PropertyValue::Mixed => {
@@ -407,13 +371,12 @@ fn show_transform(
         selection,
         "Position X",
         "position-x",
-        KeyframeParameter::PositionX,
+        StyleParameter::PositionX,
         half_width,
         |style| style.pos_x,
         |style, value| style.pos_x = value,
         availability,
-        drag,
-        commands,
+        edits,
     );
     show_position_axis(
         ui,
@@ -421,13 +384,12 @@ fn show_transform(
         selection,
         "Position Y",
         "position-y",
-        KeyframeParameter::PositionY,
+        StyleParameter::PositionY,
         half_height,
         |style| style.pos_y,
         |style, value| style.pos_y = value,
         availability,
-        drag,
-        commands,
+        edits,
     );
     let rotation = selection.style_value(|style| style.rotation);
     let row = number_row(
@@ -443,21 +405,21 @@ fn show_transform(
         },
         rotation,
         availability,
-        drag,
+        &mut edits.drag,
     );
     if let Some(value) = row.value {
-        push_style_command(selection, commands, |style| style.rotation = value);
+        push_style_command(selection, edits, |style| style.rotation = value);
     }
-    keyframe_button(
+    keyframe_controls(
         ui,
         config,
         selection,
-        KeyframeParameter::Rotation,
+        StyleParameter::Rotation,
         row.key_slot,
         availability,
-        commands,
+        edits,
     );
-    show_alignment(ui, config, selection, frame, availability, commands);
+    show_alignment(ui, config, selection, frame, availability, edits);
 }
 
 /// Выравнивание остаётся частью transform: меняются только позиционные bounds объекта.
@@ -467,7 +429,7 @@ fn show_alignment(
     selection: &InspectorSelection<'_>,
     frame: FrameSize,
     availability: Availability,
-    commands: &mut Vec<EditorCommand>,
+    edits: &mut Edits,
 ) {
     ui.horizontal_wrapped(|row| {
         label_column(row, "Align", config);
@@ -505,7 +467,7 @@ fn show_alignment(
             )
             .clicked()
             {
-                push_style_command(selection, commands, |style| {
+                push_style_command(selection, edits, |style| {
                     style.align_to_frame(alignment, frame);
                 });
             }
@@ -521,13 +483,12 @@ fn show_position_axis(
     selection: &InspectorSelection<'_>,
     label: &'static str,
     id_salt: &'static str,
-    parameter: KeyframeParameter,
+    parameter: StyleParameter,
     extent: f32,
     read: impl Fn(&ClipStyle) -> f32,
     write: impl Fn(&mut ClipStyle, f32) + Copy,
     availability: Availability,
-    drag: &mut DragLifecycle,
-    commands: &mut Vec<EditorCommand>,
+    edits: &mut Edits,
 ) {
     let row = number_row(
         ui,
@@ -542,19 +503,19 @@ fn show_position_axis(
         },
         selection.style_value(read),
         availability,
-        drag,
+        &mut edits.drag,
     );
     if let Some(value) = row.value {
-        push_style_command(selection, commands, |style| write(style, value));
+        push_style_command(selection, edits, |style| write(style, value));
     }
-    keyframe_button(
+    keyframe_controls(
         ui,
         config,
         selection,
         parameter,
         row.key_slot,
         availability,
-        commands,
+        edits,
     );
 }
 
@@ -564,22 +525,25 @@ fn show_crop(
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
     availability: Availability,
-    drag: &mut DragLifecycle,
-    commands: &mut Vec<EditorCommand>,
+    edits: &mut Edits,
 ) {
+    let edges = [
+        (CropEdge::Left, StyleParameter::CropLeft, "crop-left"),
+        (CropEdge::Right, StyleParameter::CropRight, "crop-right"),
+        (CropEdge::Top, StyleParameter::CropTop, "crop-top"),
+        (CropEdge::Bottom, StyleParameter::CropBottom, "crop-bottom"),
+    ];
     if section_header(ui, config, "Crop", Some("Reset Crop"), availability) {
-        push_style_command(selection, commands, |style| {
-            style.set_crop(ClipStyle::default().crop());
-        });
+        let parameters = edges.map(|(_, parameter, _)| parameter);
+        edits
+            .commands
+            .extend(selection.reset_style(&parameters, |style| {
+                style.set_crop(ClipStyle::default().crop());
+            }));
     }
-    for (edge, label, id_salt) in [
-        (CropEdge::Left, "Crop left", "crop-left"),
-        (CropEdge::Right, "Crop right", "crop-right"),
-        (CropEdge::Top, "Crop top", "crop-top"),
-        (CropEdge::Bottom, "Crop bottom", "crop-bottom"),
-    ] {
+    for (edge, parameter, id_salt) in edges {
         let spec = NumberRowSpec {
-            label,
+            label: parameter.label(),
             id_salt,
             range: 0.0..=CROP_MAX_PERCENT as f32,
             suffix: "%",
@@ -587,13 +551,15 @@ fn show_crop(
             step: 1.0,
         };
         // Модель хранит долю, а человек видит проценты.
-        let value = selection.style_value(|style| style.crop().edge(edge) * 100.0);
-        let row = number_row(ui, config, spec, value, availability, drag);
+        let value = selection.style_value(|style| parameter.read(style));
+        let row = number_row(ui, config, spec, value, availability, &mut edits.drag);
         if let Some(value) = row.value {
-            push_style_command(selection, commands, |style| {
+            push_style_command(selection, edits, |style| {
                 style.set_crop(style.crop().with_edge(edge, value / 100.0));
             });
         }
+        let slot = row.key_slot;
+        keyframe_controls(ui, config, selection, parameter, slot, availability, edits);
     }
 }
 
@@ -603,8 +569,7 @@ fn show_opacity(
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
     availability: Availability,
-    drag: &mut DragLifecycle,
-    commands: &mut Vec<EditorCommand>,
+    edits: &mut Edits,
 ) {
     // У слоя непрозрачность — сила эффекта: картинка под ним остаётся на месте.
     let (label, reset) = if selection.capabilities().layer {
@@ -613,11 +578,11 @@ fn show_opacity(
         ("Opacity", "Reset Opacity")
     };
     if section_header(ui, config, label, Some(reset), availability) {
-        commands.extend(
-            selection.reset_style(&[KeyframeParameter::Opacity], |style| {
+        edits
+            .commands
+            .extend(selection.reset_style(&[StyleParameter::Opacity], |style| {
                 style.opacity = ClipStyle::default().opacity;
-            }),
-        );
+            }));
     }
     let row = number_row(
         ui,
@@ -632,19 +597,19 @@ fn show_opacity(
         },
         selection.style_value(|style| style.opacity),
         availability,
-        drag,
+        &mut edits.drag,
     );
     if let Some(value) = row.value {
-        push_style_command(selection, commands, |style| style.opacity = value);
+        push_style_command(selection, edits, |style| style.opacity = value);
     }
-    keyframe_button(
+    keyframe_controls(
         ui,
         config,
         selection,
-        KeyframeParameter::Opacity,
+        StyleParameter::Opacity,
         row.key_slot,
         availability,
-        commands,
+        edits,
     );
 }
 
@@ -654,60 +619,39 @@ fn show_basic_correction(
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
     availability: Availability,
-    drag: &mut DragLifecycle,
-    commands: &mut Vec<EditorCommand>,
+    edits: &mut Edits,
 ) {
-    if section_header(
-        ui,
-        config,
-        "Basic correction",
-        Some("Reset correction"),
-        availability,
-    ) {
-        push_style_command(selection, commands, |style| {
-            let default = ClipStyle::default();
-            style.exposure = default.exposure;
-            style.saturation = default.saturation;
-        });
+    let rows = [
+        (StyleParameter::Exposure, "exposure"),
+        (StyleParameter::Saturation, "saturation"),
+    ];
+    let title = "Basic correction";
+    if section_header(ui, config, title, Some("Reset correction"), availability) {
+        let parameters = rows.map(|(parameter, _)| parameter);
+        edits
+            .commands
+            .extend(selection.reset_style(&parameters, |style| {
+                let default = ClipStyle::default();
+                style.exposure = default.exposure;
+                style.saturation = default.saturation;
+            }));
     }
-    for (spec, read, write) in [
-        (
-            NumberRowSpec {
-                label: "Exposure",
-                id_salt: "exposure",
-                range: -100.0..=100.0,
-                suffix: "",
-                decimals: 0,
-                step: 1.0,
-            },
-            (|style: &ClipStyle| style.exposure) as fn(&ClipStyle) -> f32,
-            (|style: &mut ClipStyle, value| style.exposure = value) as fn(&mut ClipStyle, f32),
-        ),
-        (
-            NumberRowSpec {
-                label: "Saturation",
-                id_salt: "saturation",
-                range: -100.0..=100.0,
-                suffix: "",
-                decimals: 0,
-                step: 1.0,
-            },
-            (|style: &ClipStyle| style.saturation) as fn(&ClipStyle) -> f32,
-            (|style: &mut ClipStyle, value| style.saturation = value) as fn(&mut ClipStyle, f32),
-        ),
-    ] {
-        if let Some(value) = number_row(
-            ui,
-            config,
-            spec,
-            selection.style_value(read),
-            availability,
-            drag,
-        )
-        .value
-        {
-            push_style_command(selection, commands, |style| write(style, value));
+    for (parameter, id_salt) in rows {
+        let spec = NumberRowSpec {
+            label: parameter.label(),
+            id_salt,
+            range: -100.0..=100.0,
+            suffix: "",
+            decimals: 0,
+            step: 1.0,
+        };
+        let value = selection.style_value(|style| parameter.read(style));
+        let row = number_row(ui, config, spec, value, availability, &mut edits.drag);
+        if let Some(value) = row.value {
+            push_style_command(selection, edits, |style| parameter.write(style, value));
         }
+        let slot = row.key_slot;
+        keyframe_controls(ui, config, selection, parameter, slot, availability, edits);
     }
 }
 
@@ -717,15 +661,14 @@ fn show_audio(
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
     availability: Availability,
-    drag: &mut DragLifecycle,
-    commands: &mut Vec<EditorCommand>,
+    edits: &mut Edits,
 ) {
     if section_header(ui, config, "Audio", Some("Reset clip volume"), availability) {
-        commands.extend(
-            selection.reset_style(&[KeyframeParameter::Volume], |style| {
+        edits
+            .commands
+            .extend(selection.reset_style(&[StyleParameter::Volume], |style| {
                 style.volume = ClipStyle::default().volume;
-            }),
-        );
+            }));
     }
     let row = number_row(
         ui,
@@ -740,19 +683,19 @@ fn show_audio(
         },
         selection.style_value(|style| style.volume),
         availability,
-        drag,
+        &mut edits.drag,
     );
     if let Some(value) = row.value {
-        push_style_command(selection, commands, |style| style.volume = value);
+        push_style_command(selection, edits, |style| style.volume = value);
     }
-    keyframe_button(
+    keyframe_controls(
         ui,
         config,
         selection,
-        KeyframeParameter::Volume,
+        StyleParameter::Volume,
         row.key_slot,
         availability,
-        commands,
+        edits,
     );
 }
 
@@ -762,12 +705,11 @@ fn show_text(
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
     availability: Availability,
-    drag: &mut DragLifecycle,
-    commands: &mut Vec<EditorCommand>,
+    edits: &mut Edits,
 ) {
     let _ = section_header(ui, config, "Text", None, availability);
-    if let Some(text) = text_editor(ui, selection.text_value(), availability, drag) {
-        commands.extend(selection.set_text(text));
+    if let Some(text) = text_editor(ui, selection.text_value(), availability, &mut edits.drag) {
+        edits.commands.extend(selection.set_text(text));
     }
 }
 
@@ -816,7 +758,7 @@ fn show_global_reset(
     ui: &mut Ui,
     selection: &InspectorSelection<'_>,
     availability: Availability,
-    commands: &mut Vec<EditorCommand>,
+    edits: &mut Edits,
 ) {
     ui.add_space(16.0);
     // Кнопка не бирюзовая: этим цветом выделены главные действия, а сброс стирает работу.
@@ -824,7 +766,7 @@ fn show_global_reset(
     if ui.add_enabled(availability.is_enabled(), reset).clicked() {
         // Группа применяется целиком: вид, скорость и нарастания не расходятся.
         let parts: Vec<EditorCommand> = [
-            selection.reset_style(&KeyframeParameter::ALL, |current| {
+            selection.reset_style(&StyleParameter::ALL, |current| {
                 *current = ClipStyle::default();
             }),
             selection.set_reversed(false),
@@ -835,7 +777,7 @@ fn show_global_reset(
         .flatten()
         .collect();
         if !parts.is_empty() {
-            commands.push(EditorCommand::Group(parts));
+            edits.commands.push(EditorCommand::Group(parts));
         }
     }
 }
@@ -843,11 +785,11 @@ fn show_global_reset(
 /// Добавить непустую command selection view в буфер действий панели.
 fn push_style_command(
     selection: &InspectorSelection<'_>,
-    commands: &mut Vec<EditorCommand>,
+    edits: &mut Edits,
     change: impl FnMut(&mut ClipStyle),
 ) {
     if let Some(command) = selection.change_style(change) {
-        commands.push(command);
+        edits.commands.push(command);
     }
 }
 

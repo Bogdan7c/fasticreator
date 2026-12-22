@@ -33,11 +33,9 @@
 Приёмка шага 06 и список проверок: `docs/ui-readiness.md` §5.10; изменения по файлам — §15. Внутри шага сохранение устроено по той же идее, что и медиасервисы (`mem:media-services`): у результата есть поколение/метка, и запоздалый ответ никого не обманывает.
 
 
-## Project-file keyframes (шаг 16)
-
-- `ClipFile.keyframes` — defaulted legacy-compatible block с tracks `position_x/y`, `scale`, `rotation`, `opacity`, `volume`; track хранит exact `at_ticks`, f32 value и `linear|hold`.
-- Reader validates negative/duplicate/non-finite/outside-clip keys before document construction; writer round-trips all tracks. Формат остаётся version 1, поскольку отсутствие блока однозначно означает пустые tracks/постоянный style.
-
+## Project-file keyframes
+- `ClipFile.animation` and `EffectFile.animation`: list of `{parameter, keys: [{at_ticks, value, easing}]}` (`project_file/keyframes.rs`). Files with it are version 3; without it the older version is written, so older builds still open them.
+- The old `keyframes` block is read only and converted without changing the picture.
 
 ## Project-file creative data (шаг 17)
 
