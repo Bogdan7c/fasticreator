@@ -173,6 +173,7 @@ pub fn collect_cards(
         imports
             .jobs()
             .iter()
+            .filter(|job| tab.accepts(import_kind_hint(job)))
             .filter(|job| query.matches_name(job.name()))
             .map(|job| CardKey::Import(job.id())),
     );

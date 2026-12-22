@@ -22,6 +22,7 @@ const NO_CLIP_HERE: &str = "Select a clip or move the playhead over one.";
 const NO_PICTURE_HERE: &str = "Move the playhead over a video clip.";
 const NOTHING_TO_REVERSE: &str = "Only video and audio clips can play backward.";
 const ONE_CLIP_TO_NUDGE: &str = "Select one clip to nudge it.";
+const CROP_OUT_OF_SIGHT: &str = "Move the playhead over the clip to crop it.";
 const NOT_A_PICTURE: &str = "Select a video or text clip first.";
 
 impl EditorApp {
@@ -327,7 +328,8 @@ impl EditorApp {
     }
 
     pub(super) fn rotate_selection(&mut self) {
-        let playhead = self.state.player.playhead();
+        let document = self.controller.document();
+        let playhead = document.shown_time(self.state.player.playhead());
         self.edit_pictures(|clip| {
             let mut style = clip.evaluated_style_at(playhead);
             // Инспектор показывает угол от -180 до 180.
@@ -354,6 +356,15 @@ impl EditorApp {
         self.apply_command(EditorCommand::Group(commands));
     }
 
+    /// Виден ли клип в просмотре: в самом конце монтажа там последний кадр.
+    fn is_shown(&self, clip: ClipId) -> bool {
+        let document = self.controller.document();
+        let at = document.shown_time(self.state.player.playhead());
+        document
+            .clip(clip)
+            .is_some_and(|clip| clip.timeline().contains(at))
+    }
+
     pub(super) fn crop_selection(&mut self) {
         let subject = self
             .controller
@@ -363,8 +374,11 @@ impl EditorApp {
             .filter(|clip| clip.accepts_effects_on(EffectTarget::Picture))
             .map(Clip::id);
         match subject {
-            Some(_) => {
-                self.state.canvas.enter_crop_mode();
+            Some(clip) if !self.is_shown(clip) => {
+                self.state.notify(CROP_OUT_OF_SIGHT);
+            }
+            Some(clip) => {
+                self.state.canvas.enter_crop_mode(clip);
                 // Обрезка — один жест до Apply: иначе ни Cancel, ни Escape её не вернут.
                 self.apply_actions(vec![EditorAction::BeginGesture]);
             }

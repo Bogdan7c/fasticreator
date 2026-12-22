@@ -9,6 +9,7 @@ use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::clip_style::{ClipStyle, CropInsets, ObjectAlignment};
 use crate::model::effects::EffectTarget;
+use crate::model::ids::EffectId;
 use crate::model::keyframe::{KeyframeInterpolation, KeyframeParameter};
 use crate::model::media::MediaKind;
 use crate::model::project::{ClipFades, Project, Speed};
@@ -69,6 +70,8 @@ pub(crate) fn show(
     document: &Project,
     // Текущий playhead определяет local time diamond и вычисленные значения полей.
     playhead: Time,
+    // Эффект, который только что добавили.
+    added_effect: Option<EffectId>,
 ) -> Vec<EditorAction> {
     if selection.is_empty() {
         ui.add_space(12.0);
@@ -90,7 +93,8 @@ pub(crate) fn show(
         let mut drag = DragLifecycle::default();
 
         selection_summary(ui, config, selection);
-        let tab = choose_tab(ui, selection);
+        let reveal = effect_to_reveal(ui, selection, added_effect);
+        let tab = choose_tab(ui, selection, reveal.map(|(target, _)| target));
         let part = selection.part(tab);
         ui.push_id(tab_label(tab), |ui| match tab {
             EffectTarget::Picture => show_picture(
@@ -106,7 +110,15 @@ pub(crate) fn show(
                 show_audio(ui, config, &part, availability, &mut drag, &mut commands)
             }
         });
-        creative::show_effect_stack(ui, config, &part, availability, &mut drag, &mut commands);
+        creative::show_effect_stack(
+            ui,
+            config,
+            &part,
+            reveal.map(|(_, effect)| effect),
+            availability,
+            &mut drag,
+            &mut commands,
+        );
         creative::show_transitions(
             ui,
             config,
@@ -158,8 +170,38 @@ pub(crate) fn show(
     .inner
 }
 
+/// Добавленный эффект и его вкладка — один раз: дальше пользователь листает сам.
+fn effect_to_reveal(
+    ui: &Ui,
+    selection: &InspectorSelection<'_>,
+    added: Option<EffectId>,
+) -> Option<(EffectTarget, EffectId)> {
+    let added = added?;
+    let id = egui::Id::new("inspector-revealed-effect");
+    if ui.data(|data| data.get_temp::<EffectId>(id)) == Some(added) {
+        return None;
+    }
+    let target = [EffectTarget::Picture, EffectTarget::Sound]
+        .into_iter()
+        .find(|target| {
+            let part = selection.part(*target);
+            part.single_clip().is_some_and(|clip| {
+                let effects = clip.effects().instances();
+                effects.iter().any(|effect| effect.id() == added)
+            })
+        })?;
+    ui.data_mut(|data| data.insert_temp(id, added));
+    Some((target, added))
+}
+
 /// Вкладки «Video» и «Audio». Переключатель виден, только когда выделено и то и другое.
-fn choose_tab(ui: &mut Ui, selection: &InspectorSelection<'_>) -> EffectTarget {
+///
+/// `reveal` открывает нужную вкладку сам: там появился эффект.
+fn choose_tab(
+    ui: &mut Ui,
+    selection: &InspectorSelection<'_>,
+    reveal: Option<EffectTarget>,
+) -> EffectTarget {
     let has = |target| !selection.part(target).is_empty();
     if !(has(EffectTarget::Picture) && has(EffectTarget::Sound)) {
         return if has(EffectTarget::Sound) {
@@ -173,6 +215,7 @@ fn choose_tab(ui: &mut Ui, selection: &InspectorSelection<'_>) -> EffectTarget {
     let mut tab = ui
         .data(|data| data.get_temp::<EffectTarget>(id))
         .unwrap_or(EffectTarget::Picture);
+    tab = reveal.unwrap_or(tab);
     ui.add_space(6.0);
     ui.horizontal(|row| {
         for target in [EffectTarget::Picture, EffectTarget::Sound] {

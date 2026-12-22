@@ -16,6 +16,7 @@ use crate::editor::EditorAction;
 // Импортируем transform с валидацией crop и тип выравнивания остаётся в модели.
 use crate::model::clip_style::{ClipStyle, CropInsets};
 // Импортируем клип и дорожку для проверки совместимости и доступности в текущем кадре.
+use crate::model::ids::ClipId;
 use crate::model::media::MediaKind;
 use crate::model::project::{Clip, ClipContent, Project, TrackKind};
 // Импортируем точный размер кадра проекта: mapping не использует фиксированный 16:9.
@@ -200,11 +201,21 @@ pub(super) fn show(
     );
     // Сначала обслуживаем crop toolbar: Cancel остаётся доступен даже если selection успел исчезнуть.
     let target = editable_target(document, state);
+    // Клип обрезки ушёл из кадра или выделен другой: сделанное остаётся, режим закрывается.
+    if let Some(subject) = state.canvas.crop_subject()
+        && target.as_ref().map(|target| target.clip.id()) != Some(subject)
+    {
+        state.canvas.finish_crop_mode();
+        actions.push(EditorAction::CommitGesture);
+    }
     show_crop_controls(
         ui,
         frame_area,
         state,
-        target.as_ref().is_some_and(|target| target.crop_supported),
+        target
+            .as_ref()
+            .filter(|target| target.crop_supported)
+            .map(|target| target.clip.id()),
         config,
         &mut actions,
     );
@@ -215,7 +226,9 @@ pub(super) fn show(
     // Painter явно режется областью preview: увеличенный zoom не рисует handles на соседних панелях.
     let painter = ui.painter().with_clip_rect(frame_area);
     // Актуальный style вычисляет домен в playhead: overlay не заводит вторую интерполяцию.
-    let evaluated_style = target.clip.evaluated_style_at(state.player.playhead());
+    let evaluated_style = target
+        .clip
+        .evaluated_style_at(document.shown_time(state.player.playhead()));
     let geometry = ObjectGeometry::from_style(&evaluated_style, viewport.frame_size());
     // Сначала рисуем контур, затем handles: handles остаются самыми читаемыми.
     draw_overlay(
@@ -299,7 +312,10 @@ fn editable_target<'a>(document: &'a Project, state: &UiState) -> Option<Editabl
     // Клип существует на найденной дорожке: адрес нельзя подменить индексом.
     let clip = track.clip(selected)?;
     // Неактивный в текущем preview-кадре объект не может быть случайно сдвинут или обрезан.
-    if !clip.timeline().contains(state.player.playhead()) {
+    if !clip
+        .timeline()
+        .contains(document.shown_time(state.player.playhead()))
+    {
         return None;
     }
     // Crop поддерживается только для video stream; transform text остаётся допустимым.
@@ -316,18 +332,21 @@ fn show_crop_controls(
     ui: &mut Ui,
     frame_area: Rect,
     state: &mut UiState,
-    crop_supported: bool,
+    croppable: Option<ClipId>,
     config: &AppConfig,
     actions: &mut Vec<EditorAction>,
 ) {
     // Маленький toolbar стоит в области preview, а не в изображении project texture.
     let origin = frame_area.left_top() + Vec2::new(8.0, 8.0);
     match state.canvas.mode() {
-        CanvasMode::Transform if crop_supported => {
+        CanvasMode::Transform => {
+            let Some(clip) = croppable else {
+                return;
+            };
             let rect = Rect::from_min_size(origin, Vec2::new(52.0, 22.0));
             if overlay_button(ui, rect, "Crop", "Enter crop mode", false, config).clicked() {
                 // Режим UI меняется сразу, transaction начнёт action owner после текущего frame.
-                state.canvas.enter_crop_mode();
+                state.canvas.enter_crop_mode(clip);
                 actions.push(EditorAction::BeginGesture);
             }
         }
@@ -343,7 +362,6 @@ fn show_crop_controls(
                 actions.push(EditorAction::CommitGesture);
             }
         }
-        CanvasMode::Transform => {}
     }
 }
 
@@ -359,7 +377,8 @@ fn overlay_button(
     let response = ui.interact(
         rect,
         ui.make_persistent_id(("preview_overlay_button", accessible_name)),
-        Sense::click(),
+        // Перетаскивание тоже забирает кнопка: иначе нажатие на неё хватало бы клип под ней.
+        Sense::click_and_drag(),
     );
     let fill = if accent || response.hovered() {
         config.theme.accent
@@ -571,8 +590,11 @@ fn update_drag(
         return;
     };
     // Объект мог быть удалён, скрыт, заблокирован или перестать быть активным после начала capture.
-    let Some(target) = editable_target_by_id(document, gesture.clip, state.player.playhead())
-    else {
+    let Some(target) = editable_target_by_id(
+        document,
+        gesture.clip,
+        document.shown_time(state.player.playhead()),
+    ) else {
         state.canvas.finish_pointer_gesture();
         return;
     };
@@ -593,9 +615,13 @@ fn update_drag(
     // Неподвижный указатель и clamp crop не создают лишнего document revision. Активные
     // дорожки получают keyframe в playhead, остальные поля остаются постоянным ClipStyle.
     actions.extend(
-        commands_for_look(target.clip, state.player.playhead(), &next_style)
-            .into_iter()
-            .map(EditorAction::Command),
+        commands_for_look(
+            target.clip,
+            document.shown_time(state.player.playhead()),
+            &next_style,
+        )
+        .into_iter()
+        .map(EditorAction::Command),
     );
 }
 

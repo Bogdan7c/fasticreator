@@ -856,6 +856,19 @@ impl Project {
             .unwrap_or(Time::ZERO)
     }
 
+    /// Время кадра, который видно при курсоре `at`. Конец монтажа кадра не имеет, и там
+    /// показан последний.
+    pub fn shown_time(&self, at: Time) -> Time {
+        let duration = self.content_duration();
+        if at < duration || duration <= Time::ZERO {
+            return at;
+        }
+        let rate = self.settings().frame_rate();
+        let last_tick = Time::from_ticks(duration.ticks() - 1);
+        let last_frame = i64::try_from(rate.frame_index_at(last_tick)).unwrap_or(0);
+        Time::from_ticks(rate.frame_duration().ticks().saturating_mul(last_frame))
+    }
+
     // Находим медиаисточник по идентификатору.
     pub fn media_source(&self, source_id: MediaId) -> Option<&MediaSource> {
         // Источник нужен проверкам совместимости: вид дорожки обязан совпадать с материалом.

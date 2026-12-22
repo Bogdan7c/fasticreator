@@ -62,40 +62,35 @@ pub fn format_timecode(time: Time, frame_rate: FrameRate) -> String {
     format!("{hours:02}:{minutes:02}:{secs:02}:{frames:02}")
 }
 
-// Разбираем полный non-drop timecode `HH:MM:SS:FF` в точную позицию начала кадра проекта.
-pub fn parse_timecode(
-    // Строка, введённая пользователем.
-    input: &str,
-    // Частота проекта: именно она определяет длительность каждого кадра.
-    frame_rate: FrameRate,
-) -> Result<Time, TimecodeParseError> {
-    // Отделяем поля без промежуточного выделения строк.
-    let mut fields = input.trim().split(':');
-    // Часы обязаны быть первым полем.
-    let hours = parse_timecode_field(fields.next())?;
-    // Минуты обязаны быть вторым полем.
-    let minutes = parse_timecode_field(fields.next())?;
-    // Секунды обязаны быть третьим полем.
-    let seconds = parse_timecode_field(fields.next())?;
-    // Кадр обязателен четвёртым полем.
-    let frames = parse_timecode_field(fields.next())?;
-    // Дополнительных полей таймкод не допускает.
-    if fields.next().is_some() {
-        return Err(TimecodeParseError::InvalidShape);
-    }
-    // Минуты и секунды принадлежат минуте, а не бесконечной шкале.
-    if minutes >= 60 || seconds >= 60 {
-        return Err(TimecodeParseError::ValueOutOfRange);
-    }
-    // Номер кадра валиден в номинальной NDF-секунде, в том числе при 30000/1001.
+/// Разбирает non-drop timecode в точное начало кадра проекта.
+///
+/// Поля считаются справа: кадры, секунды, минуты, часы; старшие можно не писать. Без
+/// разделителей цифры делятся по две: `515` — это 5 секунд 15 кадров. Старшее из написанных
+/// полей не ограничено, поэтому `90` — девяносто кадров.
+pub fn parse_timecode(input: &str, frame_rate: FrameRate) -> Result<Time, TimecodeParseError> {
+    let [frames, seconds, minutes, hours] = timecode_fields(input.trim())?;
     let nominal_fps = timecode_nominal_fps(frame_rate);
-    if frames >= nominal_fps {
-        return Err(TimecodeParseError::ValueOutOfRange);
+    let limits = [(frames, nominal_fps), (seconds, 60), (minutes, 60)];
+    let above = [
+        [seconds, minutes, hours],
+        [minutes, hours, None],
+        [hours, None, None],
+    ];
+    for ((value, limit), above) in limits.into_iter().zip(above) {
+        let is_leading = above.iter().all(Option::is_none);
+        if !is_leading && value.unwrap_or(0) >= limit {
+            return Err(TimecodeParseError::ValueOutOfRange);
+        }
     }
+    let [frames, seconds, minutes, hours] =
+        [frames, seconds, minutes, hours].map(|field| field.unwrap_or(0));
+    let minutes = minutes
+        .checked_mul(60)
+        .ok_or(TimecodeParseError::TimeOutOfRange)?;
     // Считаем число timecode-секунд с проверкой переполнения.
     let whole_seconds = hours
         .checked_mul(3_600)
-        .and_then(|value| value.checked_add(minutes * 60))
+        .and_then(|value| value.checked_add(minutes))
         .and_then(|value| value.checked_add(seconds))
         .ok_or(TimecodeParseError::TimeOutOfRange)?;
     // Переводим позицию NDF в глобальный номер кадра без промежуточных float.
@@ -119,16 +114,38 @@ fn timecode_nominal_fps(frame_rate: FrameRate) -> u64 {
     ratio.numerator().div_ceil(ratio.denominator())
 }
 
-// Разбираем одно неотрицательное поле таймкода.
-fn parse_timecode_field(field: Option<&str>) -> Result<u64, TimecodeParseError> {
-    // Пустое или отсутствующее поле нарушает форму полного таймкода.
-    let field = field
-        .filter(|value| !value.is_empty())
-        .ok_or(TimecodeParseError::InvalidShape)?;
-    // Число не принимает знак или нецифровые символы.
-    field
-        .parse::<u64>()
-        .map_err(|_| TimecodeParseError::InvalidNumber)
+/// Написанные поля справа налево: кадры, секунды, минуты, часы. `None` — поле не написано.
+fn timecode_fields(input: &str) -> Result<[Option<u64>; 4], TimecodeParseError> {
+    const SEPARATORS: [char; 4] = [':', ';', '.', ','];
+    if !input.chars().any(|symbol| symbol.is_ascii_digit()) {
+        return Err(TimecodeParseError::InvalidShape);
+    }
+    let written: Vec<&str> = if input.contains(SEPARATORS) {
+        input.rsplit(SEPARATORS).collect()
+    } else if input.is_ascii() {
+        input.as_bytes().rchunks(2).map(ascii_text).collect()
+    } else {
+        return Err(TimecodeParseError::InvalidNumber);
+    };
+    if written.len() > 4 {
+        return Err(TimecodeParseError::InvalidShape);
+    }
+    let mut fields = [None; 4];
+    for (field, text) in fields.iter_mut().zip(written) {
+        // «5:» — это пять секунд ровно: пустое поле считается нулём.
+        let is_number = text.bytes().all(|symbol| symbol.is_ascii_digit());
+        let value = if text.is_empty() { Ok(0) } else { text.parse() };
+        *field = match value {
+            Ok(value) if is_number => Some(value),
+            _ => return Err(TimecodeParseError::InvalidNumber),
+        };
+    }
+    Ok(fields)
+}
+
+/// Кусок строки, про которую уже известно, что она ASCII.
+fn ascii_text(bytes: &[u8]) -> &str {
+    std::str::from_utf8(bytes).unwrap_or_default()
 }
 
 // Переводим время документа в короткую строку ММ:СС для тесных мест.

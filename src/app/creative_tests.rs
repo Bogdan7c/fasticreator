@@ -141,6 +141,44 @@ fn picture_and_sound_effects_find_their_half_of_a_linked_pair_and_reach_the_engi
     );
 }
 
+/// Добавленный эффект сразу на виду: инспектор открывает его вкладку и прокручивает к нему.
+/// Выбранную потом вкладку он обратно не переключает.
+#[test]
+fn an_added_effect_is_brought_into_view() {
+    let (mut app, pictures) = cut_video_app();
+    let sound = app.document().linked_partners(pictures[0])[0];
+    app.state.set_selection(&[pictures[0], sound], false);
+    let size = egui::vec2(1360.0, 780.0);
+    let mut window = Harness::builder()
+        .with_size(size)
+        .build_ui_state(|ui, app: &mut EditorApp| app.compose(ui), app);
+    window.step();
+    for effect in [BuiltInEffect::Compressor, BuiltInEffect::Vignette] {
+        let kind = EffectKind::BuiltIn(EffectSettings::new(effect));
+        let label = kind.label().into_owned();
+        assert_eq!(window.query_all_by_label(&label).count(), 0);
+        window.state_mut().add_effect_to_selection(kind);
+        // Прокрутка в egui плавная: ей нужно время.
+        for _ in 0..60 {
+            window.step();
+        }
+        let shown = window
+            .query_all_by_label(&label)
+            .any(|node| node.rect().min.y > 40.0 && node.rect().max.y < size.y * 0.6);
+        assert!(shown, "{label} не видно");
+    }
+    // Первая такая кнопка — вкладка библиотеки, вторая — вкладка инспектора.
+    window
+        .query_all_by_role_and_label(egui::accesskit::Role::Button, "Audio")
+        .max_by(|left, right| left.rect().min.x.total_cmp(&right.rect().min.x))
+        .unwrap()
+        // Вкладки прокручены за край панели, мышью туда не попасть.
+        .click_accesskit();
+    window.step();
+    window.step();
+    assert!(window.query_all_by_label("Compressor").count() > 0);
+}
+
 #[test]
 fn effect_without_a_suitable_clip_explains_itself() {
     let mut app = EditorApp::for_tests(AppConfig::default());

@@ -73,10 +73,19 @@ impl EditorApp {
             });
             return;
         };
+        let last_effect = |app: &Self| {
+            let clip = app.controller.document().clip(clip)?;
+            Some(clip.effects().instances().last()?.id())
+        };
+        let before = last_effect(self);
         self.apply_actions(vec![EditorAction::Command(EditorCommand::AddClipEffect {
             clip,
             kind,
         })]);
+        // На запертой дорожке эффект не появился, и показывать нечего.
+        if let Some(added) = last_effect(self).filter(|added| Some(*added) != before) {
+            self.state.reveal_effect(added);
+        }
     }
 
     pub(super) fn add_lut_to_selection(&mut self) {

@@ -592,3 +592,55 @@ fn escape_leaves_the_crop_opened_from_the_keyboard() {
     assert!(!window.app().controller.gesture_active());
     assert!(!window.app().controller.can_undo());
 }
+
+/// Пока открыта обрезка, чужая правка не попадает в её жест: обрезка заканчивается первой.
+/// Отмена при этом отменяет саму обрезку, Enter принимает её, смена клипа закрывает.
+#[test]
+fn the_open_crop_never_swallows_other_edits() {
+    use crate::state::canvas::CanvasMode;
+    let mut window = Window::new();
+    let clip = window.video(0);
+    let count = window.app().document().clip_count();
+    for (modifiers, key) in [
+        (Modifiers::CTRL, Key::Z),
+        (Modifiers::NONE, Key::Enter),
+        (Modifiers::SHIFT, Key::C),
+    ] {
+        window.app().state.select_clip(clip);
+        window.press(Modifiers::SHIFT, Key::C);
+        assert_eq!(window.app().state.canvas.mode(), CanvasMode::Crop);
+        window.press(modifiers, key);
+        assert_eq!(window.app().state.canvas.mode(), CanvasMode::Transform);
+        assert!(!window.app().controller.gesture_active(), "{key:?}");
+    }
+
+    window.press(Modifiers::SHIFT, Key::C);
+    window.press(Modifiers::NONE, Key::Delete);
+    assert!(window.app().document().clip_count() < count);
+    assert!(window.app().controller.can_undo());
+    window.press(Modifiers::CTRL, Key::Z);
+    assert_eq!(window.app().document().clip_count(), count);
+
+    window.app().state.select_clip(clip);
+    window.press(Modifiers::SHIFT, Key::C);
+    window.app().state.set_selection(&[], false);
+    window.settle();
+    assert_eq!(window.app().state.canvas.mode(), CanvasMode::Transform);
+    assert!(!window.app().controller.gesture_active());
+}
+
+/// На самом конце монтажа виден последний кадр: его клип можно обрезать и двигать.
+#[test]
+fn the_last_clip_is_editable_at_the_very_end() {
+    use crate::state::canvas::CanvasMode;
+    let mut window = Window::new();
+    let last = window.clips(TrackKind::Video).last().unwrap().id();
+    let end = window.app().document().content_duration();
+    window
+        .app()
+        .apply_transport_action(crate::state::player::TransportAction::Seek(end));
+    assert_eq!(window.app().state.player.playhead(), end);
+    window.app().state.select_clip(last);
+    window.press(Modifiers::SHIFT, Key::C);
+    assert_eq!(window.app().state.canvas.mode(), CanvasMode::Crop);
+}

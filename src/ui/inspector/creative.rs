@@ -12,7 +12,7 @@ use crate::model::creative::{
     TransitionKind,
 };
 use crate::model::effects::BuiltInTransition;
-use crate::model::ids::ClipId;
+use crate::model::ids::{ClipId, EffectId};
 use crate::model::project::Project;
 use crate::model::time::Time;
 use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_with};
@@ -113,6 +113,7 @@ pub(super) fn show_effect_stack(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
+    reveal: Option<EffectId>,
     availability: Availability,
     drag: &mut DragLifecycle,
     commands: &mut Vec<EditorCommand>,
@@ -126,7 +127,7 @@ pub(super) fn show_effect_stack(
     }
     let _ = section_header(ui, config, "Effects", None, availability);
     for (index, instance) in instances.iter().enumerate() {
-        ui.push_id(("effect", instance.id().value()), |ui| {
+        let shown = ui.push_id(("effect", instance.id().value()), |ui| {
             let neighbours = Neighbours {
                 earlier: index
                     .checked_sub(1)
@@ -158,6 +159,9 @@ pub(super) fn show_effect_stack(
                 commands,
             );
         });
+        if reveal == Some(instance.id()) {
+            shown.response.scroll_to_me(Some(egui::Align::Center));
+        }
         ui.add_space(6.0);
     }
 }

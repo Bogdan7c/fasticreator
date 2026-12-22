@@ -11,7 +11,7 @@ use super::selection::ClipSelection;
 use super::marker::MarkerState;
 // Импортируем точное время документа.
 // Импортируем устойчивый идентификатор клипа.
-use crate::model::ids::ClipId;
+use crate::model::ids::{ClipId, EffectId};
 
 /// Сколько секунд видно сообщение внизу окна. Дольше оно вводит в заблуждение: старая ошибка
 /// читается как свежая.
@@ -49,6 +49,8 @@ pub struct UiState {
     pub last_notice: Option<String>,
     /// Время кадра, в котором сообщение появилось на экране.
     notice_since: Option<f64>,
+    /// Только что добавленный эффект: инспектор открывает его вкладку и прокручивает к нему.
+    added_effect: Option<EffectId>,
     // Последняя зона, в которой пользователь работал с документом указателем.
     input_zone: EditorInputZone,
     // Открыта ли справка горячих клавиш: это временное окно, не часть проекта.
@@ -61,6 +63,15 @@ impl UiState {
     pub fn set_project_name(&mut self, name: impl Into<String>) {
         // Сохраняем готовую строку имени проекта.
         self.project_name = name.into();
+    }
+
+    /// Показать эффект в инспекторе: без этого он добавляется ниже видимой части панели.
+    pub fn reveal_effect(&mut self, effect: EffectId) {
+        self.added_effect = Some(effect);
+    }
+
+    pub const fn added_effect(&self) -> Option<EffectId> {
+        self.added_effect
     }
 
     // Пометить рабочую зону после прямого действия указателем.

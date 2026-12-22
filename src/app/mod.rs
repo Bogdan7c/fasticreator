@@ -943,6 +943,12 @@ impl EditorApp {
                 },
                 // Нажатие открывает жест: дальше документ меняется живым предпросмотром.
                 EditorAction::BeginGesture => {
+                    // Ползунок или клип взяли при открытой обрезке: она заканчивается первой.
+                    if self.state.canvas.crop_subject().is_some()
+                        && self.controller.gesture_active()
+                    {
+                        self.apply_actions(vec![EditorAction::CommitGesture]);
+                    }
                     if let Err(error) = self.controller.begin_gesture() {
                         // Второй жест поверх открытого — ошибка связи панели и контроллера.
                         self.state.notify(notices::gesture_error_text(error));
@@ -1395,6 +1401,13 @@ impl EditorApp {
         // Без открытого жеста Escape принадлежит другим слоям интерфейса (шаг 19).
         if !self.controller.gesture_active() {
             // Ничего не забираем у остальных обработчиков ввода.
+            return;
+        }
+        // Enter принимает обрезку, как кнопка Apply.
+        if self.state.canvas.crop_subject().is_some()
+            && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter))
+        {
+            self.apply_actions(vec![EditorAction::CommitGesture]);
             return;
         }
         // Escape возвращает документ к состоянию до начала жеста и не оставляет записи истории.

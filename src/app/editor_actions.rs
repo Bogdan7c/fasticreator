@@ -50,7 +50,26 @@ impl EditorApp {
     // Здесь намерение переводится к владельцу данных: controller для документа, PlayerState для
     // транспорта, SaveFlow для файлов и TimelineState для масштаба. Ни кнопка, ни shortcut не
     // получают второго пути к mutable `Project`.
+    /// Открытая обрезка заканчивается раньше любого другого действия: иначе оно вошло бы в её
+    /// жест и исчезло вместе с Cancel. Отмена отменяет саму обрезку, повторный Shift+C применяет.
+    ///
+    /// `true` — действие на этом исчерпано.
+    fn finish_crop_before(&mut self, action: EditorActionRequest) -> bool {
+        if self.state.canvas.crop_subject().is_none() {
+            return false;
+        }
+        if action == EditorActionRequest::Undo {
+            self.apply_actions(vec![EditorAction::CancelGesture]);
+            return true;
+        }
+        self.apply_actions(vec![EditorAction::CommitGesture]);
+        action == EditorActionRequest::CropSelection
+    }
+
     pub(super) fn invoke_editor_action(&mut self, action: EditorActionRequest, context: &Context) {
+        if self.finish_crop_before(action) {
+            return;
+        }
         let availability = self.editor_action_availability(action);
         if !availability.is_enabled() {
             if let Some(reason) = availability.reason() {

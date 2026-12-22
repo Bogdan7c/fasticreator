@@ -3,14 +3,15 @@
 //! Выделение клипа здесь намеренно не читается: изображение приходит через `PreviewSurface`,
 //! построенную из снимка документа в приложении.
 
+/// Поле времени: показывает позицию и переводит набранное в переход.
+mod timecode;
 // Подмодуль overlay: painter и pointer-жесты остаются вне preview transport и media pipeline.
 mod canvas;
 
+use timecode::TimecodeEntry;
+
 // Импортируем базовую раскладку, геометрию, ввод и текстуру egui.
-use egui::{
-    Align, Align2, FontId, Key, Layout, Popup, Pos2, Rect, Sense, TextEdit, Ui, Vec2,
-    load::SizedTexture,
-};
+use egui::{Align, Align2, FontId, Layout, Popup, Pos2, Rect, Sense, Ui, Vec2, load::SizedTexture};
 
 // Импортируем конфиг темы окна.
 use crate::config::AppConfig;
@@ -25,7 +26,7 @@ use crate::model::time::Time;
 // Импортируем статус картинки и намерения единственного транспорта.
 use crate::state::player::{PlayerState, PreviewStatus, TransportAction};
 // Импортируем формат и строгий разбор non-drop timecode.
-use crate::state::{UiState, format_timecode, parse_timecode};
+use crate::state::{UiState, format_timecode};
 // Импортируем кнопку в общем chrome окна.
 use crate::widgets::chrome::icon_button;
 // Импортируем выбор для подсветки включённого монитора.
@@ -40,9 +41,6 @@ use crate::widgets::menu::{menu_frame, menu_header, menu_marked_row, menu_separa
 const TRANSPORT_HEIGHT: f32 = 36.0;
 // Наименьшая высота, которую оставляем кадру даже в низком окне.
 const MIN_FRAME_AREA_HEIGHT: f32 = 80.0;
-// Ключ временного черновика ввода timecode в памяти egui.
-const TIMECODE_DRAFT_KEY: &str = "preview_timecode_draft";
-
 // Текстура, её фактическое время и происхождение: это представленная картинка, не желаемая позиция.
 pub struct PreviewSurface {
     // Текстура RGBA, которую адаптер представления загрузил из FrameImage.
@@ -254,9 +252,17 @@ pub fn show(
                 transport.colored_label(config.theme.accent, label);
             }
             // Поле показывает текущее время и позволяет перейти к точному кадру частоты проекта.
-            if let Some(action) = timecode_input(transport, state, settings.frame_rate(), config) {
-                // Разбор успешен: приложение применит seek через общий транспорт.
-                actions.push(PreviewAction::Transport(action));
+            match timecode::show(
+                transport,
+                state.player.playhead(),
+                settings.frame_rate(),
+                config,
+            ) {
+                Some(TimecodeEntry::GoTo(at)) => {
+                    actions.push(PreviewAction::Transport(TransportAction::Seek(at)));
+                }
+                Some(TimecodeEntry::Unreadable) => state.notify(timecode::UNREADABLE),
+                None => {}
             }
             // Длительность — граница проекта, не отдельные часы preview.
             transport.colored_label(
@@ -398,6 +404,16 @@ pub fn show(
                     "Project frame aspect",
                     config,
                 );
+                // Подпись — часть той же кнопки: щёлкают чаще по ней, чем по значку.
+                let label = right.add(
+                    egui::Label::new(
+                        egui::RichText::new(settings.frame_size().aspect_label())
+                            .color(config.theme.text_secondary),
+                    )
+                    .selectable(false)
+                    .sense(Sense::click()),
+                );
+                let aspect_response = aspect_response | label.on_hover_text("Project frame aspect");
                 // Меню aspect меняет document setting, поэтому provider получит новую геометрию.
                 Popup::menu(&aspect_response).show(|menu| {
                     // Используем общее оформление меню.
@@ -419,11 +435,6 @@ pub fn show(
                         }
                     });
                 });
-                // Видимая подпись всегда читается из настроек проекта.
-                right.colored_label(
-                    config.theme.text_secondary,
-                    settings.frame_size().aspect_label(),
-                );
             });
         },
     );
@@ -520,60 +531,6 @@ fn draw_surface_status(
     );
 }
 
-// Рисуем сохраняемый только между кадрами egui ввод полного timecode.
-fn timecode_input(
-    // Полоса транспорта.
-    ui: &mut Ui,
-    // Текущее UI-состояние для requested позиции.
-    state: &UiState,
-    // Частота кадров проекта.
-    frame_rate: crate::model::settings::FrameRate,
-    // Тема для ошибки ввода.
-    config: &AppConfig,
-) -> Option<TransportAction> {
-    // Постоянный ключ не смешивает этот черновик с другими TextEdit.
-    let draft_id = ui.make_persistent_id(TIMECODE_DRAFT_KEY);
-    // Берём черновик предыдущего кадра, если пользователь уже печатает.
-    let stored = ui.data_mut(|data| data.get_temp::<String>(draft_id));
-    // При первом показе начинаем с настоящего requested playhead.
-    let mut draft = stored.unwrap_or_else(|| format_timecode(state.player.playhead(), frame_rate));
-    // Ввод готовится в маленьком поле транспорта.
-    let response = ui.add_sized(
-        Vec2::new(92.0, 22.0),
-        TextEdit::singleline(&mut draft)
-            .hint_text("HH:MM:SS:FF")
-            .text_color(config.theme.accent)
-            .id(draft_id),
-    );
-    // Enter подтверждает ввод независимо от того, успел ли TextEdit потерять фокус.
-    let submitted = (response.has_focus() || response.lost_focus())
-        && ui.input(|input| input.key_pressed(Key::Enter));
-    // Разбираем действие только после явного Enter, пока draft ещё не синхронизирован с playhead.
-    let action = if submitted {
-        // Строгий parser строит позицию начала кадра частоты проекта.
-        match parse_timecode(&draft, frame_rate) {
-            // Корректный таймкод становится общим transport seek.
-            Ok(at) => Some(TransportAction::Seek(at)),
-            // Ошибку не проглатываем: объясняем рядом с полем и оставляем черновик.
-            Err(_) => {
-                ui.colored_label(config.theme.accent, "Invalid timecode");
-                None
-            }
-        }
-    } else {
-        // Пока поле не в фокусе и нет submit, подпись честно следует за transport playhead.
-        if !response.has_focus() {
-            draft = format_timecode(state.player.playhead(), frame_rate);
-        }
-        // Без Enter состояние транспорта не меняется.
-        None
-    };
-    // Запоминаем текущий черновик до следующего UI-кадра.
-    ui.data_mut(|data| data.insert_temp(draft_id, draft));
-    // Отдаём намерение или отсутствие действия.
-    action
-}
-
 // Тесты геометрии превью: пропорции кадра берутся из проекта, а не из константы.
 /// Подпись перемотки: «4×», «−2×»; у остановленного и обычного хода её нет.
 fn shuttle_label(player: &PlayerState) -> Option<String> {
@@ -642,107 +599,5 @@ mod tests {
         assert!(frame.y >= MIN_FRAME_AREA_HEIGHT * 0.0, "{frame:?}");
         // Кадр не шире отведённой полосы.
         assert!(frame.x <= 300.0 + 0.01, "{frame:?}");
-    }
-
-    // Проверяем весь headless-путь поля: фокус, замена текста, Enter и изменение playhead.
-    #[test]
-    fn timecode_enter_keeps_draft_until_seek_action() {
-        // Контекст сохраняет настоящий state TextEdit между двумя кадрами.
-        let context = egui::Context::default();
-        // Начальное состояние имеет playhead ноль.
-        let state = UiState::default();
-        // Настраиваем проект на 25 fps: один кадр равен точной одной двадцать пятой секунды.
-        let settings = ProjectSettings::new(
-            ProjectSettings::default().frame_size(),
-            crate::model::settings::FrameRate::whole(25)
-                .expect("25 fps — допустимая частота проекта"),
-            crate::model::settings::AudioSettings::default(),
-        );
-        // Первый кадр создаёт TextEdit и передаёт ему клавиатурный фокус.
-        let mut initial_output = context.run_ui(egui::RawInput::default(), |ui| {
-            // Persistent ID должен совпасть с ID поля в timecode_input.
-            let draft_id = ui.make_persistent_id(TIMECODE_DRAFT_KEY);
-            // Фокус имитирует клик пользователя по timecode.
-            ui.memory_mut(|memory| memory.request_focus(draft_id));
-            // Первый кадр только строит поле, но не меняет транспорт.
-            assert_eq!(
-                timecode_input(ui, &state, settings.frame_rate(), &AppConfig::default()),
-                None
-            );
-        });
-        // Headless-контекст не применяет шрифт к GPU: явно освобождаем созданную дельту.
-        initial_output.textures_delta.clear();
-        // Следующий кадр применяет запрос фокуса до обработки клавиш ввода.
-        let mut focused_output = context.run_ui(egui::RawInput::default(), |ui| {
-            // Поле уже существует, поэтому egui передаёт ему ранее запрошенный фокус.
-            let draft_id = ui.make_persistent_id(TIMECODE_DRAFT_KEY);
-            // Убеждаемся, что следующий input frame действительно адресован этому TextEdit.
-            assert!(
-                ui.memory(|memory| memory.has_focus(draft_id)),
-                "timecode не получил запрошенный фокус"
-            );
-            assert_eq!(
-                timecode_input(ui, &state, settings.frame_rate(), &AppConfig::default()),
-                None
-            );
-        });
-        focused_output.textures_delta.clear();
-        // Результат Enter второго кадра.
-        let mut submitted_action = None;
-        // Второй кадр выделяет прежний текст, печатает точное время и подтверждает Enter.
-        let mut submitted_output = context.run_ui(
-            egui::RawInput {
-                events: vec![
-                    // TextEdit получает заранее выделенный исходный timecode.
-                    // Набор заменяет выделение реальным значением пользователя.
-                    egui::Event::Text("00:00:02:12".into()),
-                    // Enter отдаёт intent даже когда TextEdit сразу теряет фокус.
-                    egui::Event::Key {
-                        key: Key::Enter,
-                        physical_key: None,
-                        pressed: true,
-                        repeat: false,
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ],
-                // Окно активно: иначе egui игнорирует keyboard events как пришедшие фоновому окну.
-                focused: true,
-                ..Default::default()
-            },
-            |ui| {
-                // Берём именно editor state реального TextEdit, созданного предыдущим кадром.
-                let draft_id = ui.make_persistent_id(TIMECODE_DRAFT_KEY);
-                // Без созданного в подготовительном кадре состояния тест некорректен.
-                let mut text_state = egui::TextEdit::load_state(ui.ctx(), draft_id)
-                    .expect("сфокусированный timecode обязан иметь состояние редактора");
-                // Выделяем все двенадцать ASCII-символов, как это сделал бы Ctrl+A.
-                text_state
-                    .cursor
-                    .set_char_range(Some(egui::text::CCursorRange::two(
-                        egui::text::CCursor::new(0),
-                        egui::text::CCursor::new("00:00:00:00".chars().count()),
-                    )));
-                // Возвращаем выделение в egui перед событием Text.
-                egui::TextEdit::store_state(ui.ctx(), draft_id, text_state);
-                // Собираем действие, которое preview-панель передаст владельцу транспорта.
-                submitted_action =
-                    timecode_input(ui, &state, settings.frame_rate(), &AppConfig::default());
-            },
-        );
-        // Второй headless-кадр также мог обновить атлас шрифтов без GPU-получателя.
-        submitted_output.textures_delta.clear();
-        assert_eq!(
-            submitted_action,
-            Some(crate::state::player::TransportAction::Seek(
-                at_from_seconds(2.48)
-            ))
-        );
-    }
-
-    // Строим точное тестовое время, чтобы не прятать ошибку округления во float.
-    fn at_from_seconds(seconds: f64) -> crate::model::time::Time {
-        // Тест передаёт только конечные неотрицательные секунды.
-        crate::model::time::Time::try_from_secs_f64(seconds)
-            .expect("конечное тестовое время должно быть допустимо")
     }
 }

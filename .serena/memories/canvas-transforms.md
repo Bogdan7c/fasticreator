@@ -28,3 +28,10 @@ The media renderer is intentionally unchanged. The overlay draws a cyan/orange/w
 
 - Overlay строит geometry из `Clip::evaluated_style_at(playhead)`, поэтому synthetic probe показывает keyframed transform.
 - `ui::preview::transform_commands` — policy layer для canvas drag: неанимируемый параметр меняет постоянный `ClipStyle`; уже активный transform track обновляется ключом в current playhead, без перезаписи скрытой базы. Crop остаётся постоянным, а independent ScaleY пока не имеет отдельной дорожки.
+
+## Crop session rules (2026-12)
+
+- `CanvasState::crop_subject()` names the clip being cropped. `EditorApp::finish_crop_before` commits an open crop before any other editor request; Undo cancels it, a repeated Shift+C or Enter applies it. `BeginGesture` from another widget also commits it first. The canvas commits when the subject is no longer the editable target.
+- `Project::shown_time(at)` maps the very end of the project to the last frame; canvas, inspector and rotate use it so that the visible frame is always editable.
+- `ui::preview::timecode` owns the time field: short forms (`515`, `5:15`), `+`/`-` shifts, select-all on focus. Parsing of absolute time stays in `state::parse_timecode`.
+- `UiState::reveal_effect` asks the inspector to open the tab of a new effect and scroll to it once.

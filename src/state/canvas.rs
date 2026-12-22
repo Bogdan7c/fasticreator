@@ -70,6 +70,8 @@ pub struct CanvasState {
     mode: CanvasMode,
     // Захваченный pointer, если drag уже начался на допустимой ручке или теле объекта.
     gesture: Option<CanvasGesture>,
+    /// Клип, который сейчас обрезают.
+    crop_subject: Option<ClipId>,
 }
 
 impl CanvasState {
@@ -79,15 +81,21 @@ impl CanvasState {
     }
 
     // Входим в crop mode: controller-transaction откроет вызывающий UI action.
-    pub fn enter_crop_mode(&mut self) {
+    pub fn enter_crop_mode(&mut self, clip: ClipId) {
+        self.crop_subject = Some(clip);
         self.mode = CanvasMode::Crop;
         self.gesture = None;
     }
 
     // Завершаем crop mode после Apply, Cancel, Escape или потери фокуса.
     pub fn finish_crop_mode(&mut self) {
+        self.crop_subject = None;
         self.mode = CanvasMode::Transform;
         self.gesture = None;
+    }
+
+    pub const fn crop_subject(&self) -> Option<ClipId> {
+        self.crop_subject
     }
 
     // Начинаем pointer capture только после успешного hit-test допустимого объекта.
@@ -127,7 +135,7 @@ mod tests {
         let mut ids = IdAllocator::default();
         let clip = ids.clip();
         let mut canvas = CanvasState::default();
-        canvas.enter_crop_mode();
+        canvas.enter_crop_mode(clip);
         assert_eq!(canvas.mode(), CanvasMode::Crop);
         assert!(canvas.begin_gesture(CanvasGesture {
             clip,
