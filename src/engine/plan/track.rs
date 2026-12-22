@@ -12,6 +12,8 @@ use crate::model::time::{Time, TimeRange};
 pub enum SelectedStream {
     Media(MediaKind),
     GeneratedText,
+    /// Слой эффектов: материала нет, есть только то, что он меняет.
+    Adjustment(MediaKind),
 }
 
 /// Копия валидированного клипа. Приватный Clip не выдаётся наружу: API снимка
@@ -90,6 +92,7 @@ impl PlaybackClip {
         match self.clip.content() {
             ClipContent::Media(_) => SelectedStream::Media(self.clip.stream()),
             ClipContent::Text { .. } => SelectedStream::GeneratedText,
+            ClipContent::Adjustment => SelectedStream::Adjustment(self.clip.stream()),
         }
     }
     /// Полуоткрытый монтажный интервал.

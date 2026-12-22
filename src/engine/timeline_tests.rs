@@ -289,3 +289,45 @@ fn sound_fades_unless_a_transition_already_does_it_and_stills_are_silent() {
         .unwrap();
     assert_eq!(montage.build().audio_clips.len(), 1);
 }
+
+#[test]
+fn layers_reach_the_engine_above_what_they_change() {
+    use crate::model::{
+        creative::EffectKind,
+        effects::{BuiltInEffect, EffectSettings},
+    };
+    let mut montage = montage();
+    montage.add(MediaKind::Video, range(0.0, 4.0), 0.0);
+    let sound = montage.add(MediaKind::Audio, range(0.0, 4.0), 0.0);
+    let project = &mut montage.project;
+    let mut add = |stream, effect| {
+        let place = project.layer_place(stream, range(1.0, 3.0), None).unwrap();
+        let effect = EffectKind::BuiltIn(EffectSettings::new(effect));
+        let layer = project.insert_effect_layer(effect, range(1.0, 3.0), place);
+        layer.unwrap().main.clip
+    };
+    let picture = add(MediaKind::Video, BuiltInEffect::GaussianBlur);
+    let voice = add(MediaKind::Audio, BuiltInEffect::LowPass);
+
+    let timeline = montage.build();
+    let [_, above] = &timeline.visual_tracks[..] else {
+        panic!("слой должен лежать на своей дорожке");
+    };
+    assert_eq!(above.clips[0].id, picture.value());
+    assert!(matches!(above.clips[0].content, VisualContent::Adjustment));
+    assert_eq!(above.clips[0].effects.len(), 1);
+
+    let ([clip], [layer]) = (&timeline.audio_clips[..], &timeline.audio_layers[..]) else {
+        panic!("один звук и один слой");
+    };
+    assert_eq!((clip.id, layer.id), (sound.value(), voice.value()));
+    assert!(layer.height > clip.height);
+    assert_eq!(layer.effects.len(), 1);
+
+    let mut disabled = montage;
+    disabled
+        .project
+        .set_clips_enabled(&[picture, voice], false, LinkPolicy::IgnoreLinks)
+        .unwrap();
+    assert!(disabled.build().audio_layers.is_empty());
+}

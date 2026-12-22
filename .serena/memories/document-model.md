@@ -62,3 +62,9 @@
 ## Сессионные адреса источников
 
 - `MediaSource::content_key()` возвращает `MediaContentKey(MediaId, MediaRevision)`; общий счётчик `MediaLibrary` разделяется снимками Undo и выдаёт новые номера и для AddMediaSource, и для настоящего relink. Current key снимка возвращается при Undo/Redo, счётчик не откатывается. Сессионные поля не сериализуются и не влияют на PartialEq/Dirty. Реализация в `model/media/content.rs`, сквозная приёмка и инварианты — `mem:viewport-caches`.
+
+## Effect layers (2026-12)
+- `ClipContent::Adjustment` = clip without material; its effects change everything beneath. `Clip::stream` says what: Video layer on a Video track, Audio layer on an Audio track. Owner: `project/adjustment.rs` (`layer_place`, `insert_effect_layer`, `stream_of`, `Track::holds_only_layers`); tests `adjustment_tests.rs`.
+- Never on the main video track (`ClipOpError::LayerOnMainTrack`); refused over an empty timeline (`NothingBeneathLayer`); no transitions between layers.
+- Automatic placement of ordinary clips skips tracks that hold only layers, otherwise new material would lie above the layer.
+- `first_clip` ignores layers.

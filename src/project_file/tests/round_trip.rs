@@ -684,3 +684,43 @@ fn retimed_disabled_and_faded_clips_survive_round_trip() {
     );
     assert_eq!(restored.clip(still).unwrap().motion(), ClipMotion::Hold);
 }
+
+/// Слои возвращаются из файла со всеми свойствами. Номер версии растёт только с ними:
+/// проект без слоёв по-прежнему откроет и прежний редактор.
+#[test]
+fn effect_layers_survive_round_trip_and_raise_the_version_only_when_present() {
+    use crate::model::project::NewTrackPlace;
+    let version = |project: &Project| {
+        let file: serde_json::Value = serde_json::from_slice(&encode(project).unwrap()).unwrap();
+        file["version"].as_u64().unwrap()
+    };
+    let mut project = fixture_project(FixtureId::Demo);
+    assert_eq!(version(&project), 1);
+    let range = TimeRange::new(Time::ZERO, Time::try_from_secs_f64(2.0).unwrap()).unwrap();
+    for (kind, effect) in [
+        (TrackKind::Video, tint(40)),
+        (
+            TrackKind::Audio,
+            EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::LowPass)),
+        ),
+    ] {
+        let top = project
+            .tracks()
+            .iter()
+            .find(|track| track.kind() == kind)
+            .unwrap()
+            .id();
+        let place = MediaPlace::NewTrack(NewTrackPlace::Above(top));
+        project.insert_effect_layer(effect, range, place).unwrap();
+    }
+    assert_eq!(version(&project), 2);
+    let restored = decode(&encode(&project).unwrap()).unwrap();
+    assert_eq!(restored, project);
+    let layers = restored
+        .tracks()
+        .iter()
+        .flat_map(|track| track.clips())
+        .filter(|clip| clip.is_adjustment());
+    let streams: Vec<_> = layers.map(|clip| clip.stream()).collect();
+    assert_eq!(streams, [MediaKind::Video, MediaKind::Audio]);
+}

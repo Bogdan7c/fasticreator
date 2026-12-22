@@ -41,6 +41,7 @@ fn project() -> Timeline {
         VisualStyle::default(),
     )]]);
     timeline.audio_clips = vec![AudioClip {
+        height: 0,
         id: 2,
         range: range(0.0, 2.0),
         segment: segment(click, 0.0),

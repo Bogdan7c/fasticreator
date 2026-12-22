@@ -107,7 +107,29 @@ const H264_MP4: Movie = Movie {
     height: 720,
 };
 
+/// Слой эффектов в документе: клип без материала на своей дорожке.
+fn layer(id: u64, stream: &str, seconds: i64) -> Value {
+    let mut layer = clip(id, stream, 0, seconds);
+    layer["content"] = json!({"kind": "adjustment"});
+    layer
+}
+
+fn track(id: u64, kind: &str, clip: Value) -> Value {
+    json!({
+        "id": id, "kind": kind, "name": kind, "visible": true, "locked": false,
+        "muted": false, "clips": [clip]
+    })
+}
+
 fn task(output: &Path, video: &Path, movie: Movie) -> String {
+    let tracks = json!([
+        track(3, "video", clip(4, "video", 1, 2)),
+        track(5, "audio", clip(6, "audio", 2, 2))
+    ]);
+    task_with_tracks(output, video, movie, tracks)
+}
+
+fn task_with_tracks(output: &Path, video: &Path, movie: Movie, tracks: Value) -> String {
     let click = media(
         "helper-click.wav",
         "-f lavfi -i aevalsrc=if(between(t\\,1\\,1.05)\\,0.8*sin(2*PI*1000*t)):s=48000:d=2 -ac 2 -c:a pcm_f32le",
@@ -119,14 +141,8 @@ fn task(output: &Path, video: &Path, movie: Movie) -> String {
             "duration_ticks": 2 * SECOND, "frame_size": null, "path": path
         })
     };
-    let track = |id: u64, kind: &str, clip: Value| {
-        json!({
-            "id": id, "kind": kind, "name": kind, "visible": true, "locked": false,
-            "muted": false, "clips": [clip]
-        })
-    };
     let project = json!({
-        "format": "fasticut-project", "version": 1,
+        "format": "fasticut-project", "version": 2,
         "project": {
             "settings": {
                 "frame_size": {"width": 1280, "height": 720},
@@ -137,10 +153,7 @@ fn task(output: &Path, video: &Path, movie: Movie) -> String {
                 source(1, "quadrants.mp4", "video", video),
                 source(2, "click.wav", "audio", &click)
             ],
-            "tracks": [
-                track(3, "video", clip(4, "video", 1, 2)),
-                track(5, "audio", clip(6, "audio", 2, 2))
-            ],
+            "tracks": tracks,
             "markers": [], "transitions": []
         }
     });
@@ -270,6 +283,50 @@ fn finished_file_is_right(movie: Movie) {
 #[ignore = "нужен кодер видеокарты; запускать отдельно от остальных"]
 fn h264_mp4_is_written_by_a_separate_process() {
     finished_file_is_right(H264_MP4);
+}
+
+/// Слой чёрно-белой картинки лежит на первой секунде, немой звуковой слой — на всём фильме.
+#[test]
+#[ignore = "нужен кодер видеокарты; запускать отдельно от остальных"]
+fn effect_layers_are_in_the_finished_file() {
+    let folder = folder("layers");
+    let output = folder.join("film.mp4");
+    let mut gray = layer(8, "video", 1);
+    gray["effects"] = json!([{
+        "id": 20, "enabled": true,
+        "kind": {"kind": "built_in", "effect": "monochrome", "values": {}}
+    }]);
+    let mut mute = layer(10, "audio", 2);
+    mute["style"]["volume"] = json!(0.0);
+    let tracks = json!([
+        track(7, "video", gray),
+        track(3, "video", clip(4, "video", 1, 2)),
+        track(9, "audio", mute),
+        track(5, "audio", clip(6, "audio", 2, 2))
+    ]);
+    let task = task_with_tracks(&output, &quadrants(), H264_MP4, tracks);
+    let (messages, code) = Helper::start(&task).finish();
+    assert_eq!(messages.last(), Some(&json!("finished")), "{messages:?}");
+    assert_eq!(code, Some(0));
+
+    let raw = ["-f", "rawvideo", "-pix_fmt", "rgb24"];
+    let frames = ffmpeg(&[], &output, &raw);
+    let frame = H264_MP4.width * H264_MP4.height * 3;
+    let at = (H264_MP4.height / 4 * H264_MP4.width + H264_MP4.width / 4) * 3;
+    // Экспорт начат с половины секунды: слой кончается на пятнадцатом кадре.
+    for (index, pixels) in frames.chunks_exact(frame).enumerate() {
+        let [red, green, blue] = [pixels[at], pixels[at + 1], pixels[at + 2]];
+        let is_gray = red.abs_diff(green) <= 6 && green.abs_diff(blue) <= 6;
+        assert_eq!(is_gray, index < 15, "кадр {index}: {red} {green} {blue}");
+    }
+    let sound = ffmpeg(&["-vn"], &output, &["-f", "s16le", "-ac", "1"]);
+    let samples = sound.as_chunks::<2>().0.iter();
+    let loudest = samples.map(|sample| i16::from_le_bytes(*sample).unsigned_abs());
+    assert!(
+        loudest.max().unwrap() < 100,
+        "звуковой слой должен заглушить щелчок"
+    );
+    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]

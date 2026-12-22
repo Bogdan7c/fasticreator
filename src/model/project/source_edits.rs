@@ -118,6 +118,7 @@ impl Project {
                 _ => track.is_free_at(range),
             })
             .filter(|track| track.kind() == kind && !track.locked() && Some(track.id()) != main)
+            .filter(|track| !track.holds_only_layers())
             .last()
             .map(Track::id)
     }
@@ -131,7 +132,7 @@ impl Project {
             .filter(|track| track.kind() == TrackKind::Audio);
         audio
             .clone()
-            .find(|track| !track.locked())
+            .find(|track| !track.locked() && !track.holds_only_layers())
             .or_else(|| audio.next())
             .map(Track::id)
     }

@@ -239,6 +239,12 @@ pub enum EditorCommand {
         style: TextStyle,
     },
     // Добавить typed effect/filter instance в ordered stack visual-клипа.
+    /// Кладёт эффект отдельным слоем: он меняет всё, что лежит под ним.
+    AddEffectLayer {
+        effect: EffectKind,
+        range: TimeRange,
+        place: MediaPlace,
+    },
     AddClipEffect {
         clip: ClipId,
         kind: EffectKind,

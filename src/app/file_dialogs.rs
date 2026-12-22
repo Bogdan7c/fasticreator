@@ -8,8 +8,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
+use super::creative_actions::EffectDestination;
 use super::picker::FilePicker;
-use crate::model::ids::{ClipId, MediaId};
+use crate::model::ids::MediaId;
 
 /// Для чего спрашивают файл. Возвращается вместе с ответом: к этому времени
 /// выделение и открытые окна могли измениться.
@@ -24,7 +25,7 @@ pub enum FilePurpose {
     /// Новый файл для источника, который потерялся.
     RelinkMedia(MediaId),
     /// Таблица цвета для этих клипов.
-    Lut(Vec<ClipId>),
+    Lut(EffectDestination),
     /// Куда записать готовое видео.
     ExportVideo {
         suggested: PathBuf,

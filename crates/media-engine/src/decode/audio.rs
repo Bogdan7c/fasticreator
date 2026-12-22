@@ -180,7 +180,7 @@ fn build_chain(sample: &frame::Audio, shape: &AudioShape) -> Result<Chain> {
         ],
     )?;
     for effect in &shape.effects {
-        append_effect(effect, &mut append)?;
+        append_effect(effect, shape.format, &mut append)?;
     }
     for tempo in tempo_steps(shape.speed.as_f64().abs()) {
         append("atempo", &[("tempo", format!("{tempo:.6}"))])?;
@@ -197,8 +197,10 @@ fn build_chain(sample: &frame::Audio, shape: &AudioShape) -> Result<Chain> {
     })
 }
 
-fn append_effect(
+/// Ставит в цепочку узлы одного эффекта. Время звука эффект не сдвигает.
+pub(crate) fn append_effect(
     effect: &AudioEffect,
+    format: AudioFormat,
     append: &mut impl FnMut(&str, &[(&str, String)]) -> Result<()>,
 ) -> Result<()> {
     match effect {
@@ -233,13 +235,19 @@ fn append_effect(
                 ("ratio", ratio.clamp(1.0, 20.0).to_string()),
             ],
         ),
-        AudioEffect::NoiseReduction { strength } => append(
-            "afftdn",
-            &[(
-                "noise_reduction",
-                (strength * 40.0).clamp(0.01, 97.0).to_string(),
-            )],
-        ),
+        AudioEffect::NoiseReduction { strength } => {
+            append(
+                "afftdn",
+                &[(
+                    "noise_reduction",
+                    (strength * 40.0).clamp(0.01, 97.0).to_string(),
+                )],
+            )?;
+            // Фильтр копит окно и отдаёт звук на 1/40 секунды позже, не говоря об этом
+            // в метках времени: лишнее начало отрезаем, иначе звук отстаёт от картинки.
+            let delay = format.sample_rate / 80 * 2;
+            append("atrim", &[("start_sample", delay.to_string())])
+        }
         AudioEffect::HighPass { frequency_hz } => {
             append("highpass", &[("frequency", frequency_hz.to_string())])
         }

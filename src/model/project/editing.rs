@@ -294,6 +294,9 @@ impl Project {
         // Вид материала решает, примет ли клип эта дорожка.
         let media = self.media_kind_for_spec(spec)?;
         // Место проверяется тем же правилом, что и перемещение клипа.
+        if spec.is_adjustment() && self.is_main_track(track) {
+            return Ok(Placement::Refused(ClipOpError::LayerOnMainTrack));
+        }
         Ok(self.plan_insert(
             track,
             media,
@@ -351,6 +354,7 @@ impl Project {
                 Ok(Some(spec.stream()))
             }
             // Текстовый клип материала не имеет.
+            ClipContent::Adjustment => Ok(Some(spec.stream())),
             ClipContent::Text { .. } => Ok(None),
         }
     }
@@ -1119,6 +1123,10 @@ impl Project {
     // Проверка открыта подмодулю сборки документа: файл проекта проходит те же правила.
     pub(super) fn media_kind_of(&self, clip: &Clip) -> Result<Option<MediaKind>, ClipOpError> {
         // Текстовый клип не ссылается на источник.
+        // Слой живёт на дорожке того, что он меняет.
+        if clip.is_adjustment() {
+            return Ok(Some(clip.stream()));
+        }
         let Some(source_id) = clip.media_source() else {
             return Ok(None);
         };

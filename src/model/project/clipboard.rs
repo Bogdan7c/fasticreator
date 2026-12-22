@@ -247,7 +247,12 @@ impl Project {
                 return Ok(home);
             }
         }
-        match self.free_place(kind, copy.timeline) {
+        let place = if copy.is_adjustment() {
+            self.layer_place(copy.stream(), copy.timeline, None)?
+        } else {
+            self.free_place(kind, copy.timeline)
+        };
+        match place {
             MediaPlace::Track(track) => Ok(track),
             MediaPlace::NewTrack(place) => self.add_track_at(kind, place),
         }

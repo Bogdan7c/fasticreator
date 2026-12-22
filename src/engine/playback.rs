@@ -66,6 +66,7 @@ pub(crate) fn empty_timeline() -> Timeline {
         duration: MediaTime::ZERO,
         visual_tracks: Vec::new(),
         audio_clips: Vec::new(),
+        audio_layers: Vec::new(),
     }
 }
 

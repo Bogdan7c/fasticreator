@@ -1189,6 +1189,7 @@ impl EditorApp {
                 LibraryAction::CreateSubtitle => self.create_subtitle(),
                 LibraryAction::PickLutFile => self.add_lut_to_selection(),
                 // Effect provider передаёт typed params; target и lock повторно проверяет модель.
+                LibraryAction::AddEffectLayer { entry } => self.add_layer_at_playhead(entry),
                 LibraryAction::AddClipEffect { kind } => self.add_effect_to_selection(kind),
                 // Transition provider не угадывает boundary: Project выводит его по selected IDs.
                 LibraryAction::AddTransition { kind } => self.add_transition_to_selection(kind),
@@ -1601,6 +1602,8 @@ mod library_drop_tests;
 // Сквозные creative-panel clicks: catalog → app action → controller document.
 #[cfg(test)]
 mod creative_tests;
+#[cfg(test)]
+mod effect_layer_tests;
 // Монтажные операции через клавиши, кнопки и меню.
 #[cfg(test)]
 mod editing_tests;

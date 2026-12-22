@@ -62,6 +62,8 @@ pub(crate) struct SelectionCapabilities {
     pub(crate) audio: bool,
     /// Собственный текст проекта.
     pub(crate) text: bool,
+    /// Слой эффектов: своей картинки или звука нет.
+    pub(crate) layer: bool,
 }
 
 /// Один выбранный клип вместе с тем, можно ли менять его дорожку.
@@ -131,6 +133,7 @@ impl<'project> InspectorSelection<'project> {
             video: all_items(&items, is_video),
             audio: all_items(&items, is_audio),
             text: all_items(&items, is_text),
+            layer: all_items(&items, Clip::is_adjustment),
         };
         Self {
             items,
@@ -263,7 +266,7 @@ impl<'project> InspectorSelection<'project> {
                 .iter()
                 .filter_map(|item| match item.clip.content() {
                     ClipContent::Text { text } => Some(text.clone()),
-                    ClipContent::Media(_) => None,
+                    ClipContent::Media(_) | ClipContent::Adjustment => None,
                 }),
         )
     }

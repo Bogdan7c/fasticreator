@@ -25,11 +25,12 @@ use super::error::WriteError;
 // Импортируем структуры файла и его константы.
 use super::schema::{
     AnimationFile, AudioFile, ClipContentFile, ClipFile, EffectFile, EffectKindFile, FORMAT_NAME,
-    FORMAT_VERSION, FileEnvelope, FrameRateFile, FrameSizeFile, KeyframeFile,
-    KeyframeInterpolationFile, KeyframeTrackFile, KeyframesFile, MarkerFile, MediaKindFile,
-    MediaStreamsFile, PreviewQualityFile, ProjectFile, RangeFile, RationalFile, SettingsFile,
-    SourceFile, StyleFile, TextAlignmentFile, TextColorFile, TextKindFile, TextPresentationFile,
-    TextStyleFile, TrackFile, TrackKindFile, TransitionFile, TransitionKindFile,
+    FORMAT_VERSION, FORMAT_VERSION_WITHOUT_LAYERS, FileEnvelope, FrameRateFile, FrameSizeFile,
+    KeyframeFile, KeyframeInterpolationFile, KeyframeTrackFile, KeyframesFile, MarkerFile,
+    MediaKindFile, MediaStreamsFile, PreviewQualityFile, ProjectFile, RangeFile, RationalFile,
+    SettingsFile, SourceFile, StyleFile, TextAlignmentFile, TextColorFile, TextKindFile,
+    TextPresentationFile, TextStyleFile, TrackFile, TrackKindFile, TransitionFile,
+    TransitionKindFile,
 };
 // Превращаем документ в текст файла проекта.
 pub fn encode(project: &Project) -> Result<Vec<u8>, WriteError> {
@@ -38,7 +39,7 @@ pub fn encode(project: &Project) -> Result<Vec<u8>, WriteError> {
         // Имя формата отличает наш файл от чужого.
         format: FORMAT_NAME.to_string(),
         // Версия формата растёт при изменении смысла полей.
-        version: FORMAT_VERSION,
+        version: format_version(project),
         // Описание документа.
         project: project_file(project),
     };
@@ -49,6 +50,20 @@ pub fn encode(project: &Project) -> Result<Vec<u8>, WriteError> {
             // Пояснение разборщика JSON.
             message: error.to_string(),
         })
+}
+
+/// Наименьшая версия, в которую помещается документ.
+fn format_version(project: &Project) -> u32 {
+    let has_layers = project
+        .tracks()
+        .iter()
+        .flat_map(Track::clips)
+        .any(Clip::is_adjustment);
+    if has_layers {
+        FORMAT_VERSION
+    } else {
+        FORMAT_VERSION_WITHOUT_LAYERS
+    }
 }
 
 // Описываем документ целиком.
@@ -211,7 +226,7 @@ fn clip_file(clip: &Clip) -> ClipFile {
         // чтение поставит нейтральное значение само.
         stream: match clip.content() {
             // Медиаклип записывает выбранный поток.
-            ClipContent::Media(_) => Some(media_kind_file(clip.stream())),
+            ClipContent::Media(_) | ClipContent::Adjustment => Some(media_kind_file(clip.stream())),
             // Текстовый клип поток не записывает.
             ClipContent::Text { .. } => None,
         },
@@ -373,6 +388,7 @@ fn clip_content_file(content: &ClipContent) -> ClipContentFile {
             // Текст клипа.
             text: text.clone(),
         },
+        ClipContent::Adjustment => ClipContentFile::Adjustment,
     }
 }
 

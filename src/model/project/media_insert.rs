@@ -122,6 +122,7 @@ impl Project {
         self.tracks()
             .iter()
             .filter(|track| track.kind() == TrackKind::Audio && !track.locked())
+            .filter(|track| !track.holds_only_layers())
             .find(|track| track.is_free_at(range))
             .map(|track| track.id())
     }

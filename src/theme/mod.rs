@@ -142,6 +142,8 @@ pub struct AppTheme {
     pub clip_video: Color32,
     pub clip_audio: Color32,
     pub clip_text: Color32,
+    /// Слой эффектов.
+    pub clip_layer: Color32,
     pub clip_label: Color32,
     pub clip_meta: Color32,
     pub clip_missing: Color32,
@@ -218,6 +220,8 @@ mod tests {
                 ("имя видео", t.clip_label, t.clip_video),
                 ("имя звука", t.clip_label, t.clip_audio),
                 ("имя титра", t.clip_label, t.clip_text),
+                ("имя слоя", t.clip_label, t.clip_layer),
+                ("длина слоя", t.clip_meta, t.clip_layer),
                 ("длина видео", t.clip_meta, t.clip_video),
                 ("длина титра", t.clip_meta, t.clip_text),
                 ("нет файла", t.clip_label, t.clip_missing),

@@ -454,6 +454,15 @@ fn apply_one(
             .connect_clip(spec)
             .map(media_placed)
             .map_err(CommandError::Clip),
+        EditorCommand::AddEffectLayer {
+            effect,
+            range,
+            place,
+        } => staged(document, |document| {
+            document
+                .insert_effect_layer(effect, range, place)
+                .map(media_placed)
+        }),
         EditorCommand::PlaceSource {
             media,
             edit,

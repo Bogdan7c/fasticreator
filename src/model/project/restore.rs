@@ -306,7 +306,7 @@ impl Project {
                             // Оборванную ссылку отклонит проверка содержимого ниже.
                             .unwrap_or(MediaKind::Video),
                         // Текстовому клипу поток не нужен: значение несущественно.
-                        ClipContent::Text { .. } => MediaKind::Video,
+                        ClipContent::Text { .. } | ClipContent::Adjustment => MediaKind::Video,
                     },
                 };
                 let text_presentation = match &clip.content {
@@ -314,7 +314,7 @@ impl Project {
                         clip.text_presentation
                             .unwrap_or_else(TextPresentation::title),
                     ),
-                    ClipContent::Media(_) => None,
+                    ClipContent::Media(_) | ClipContent::Adjustment => None,
                 };
                 // Собираем клип из описания.
                 let built = Clip {

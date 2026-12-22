@@ -101,3 +101,6 @@ LibraryTab display/order: Media, Audio, Text, Stickers (Graphics), Effects, Tran
 ## Failed import cards (2026-12)
 
 - A failed card has Retry and Dismiss (`LibraryAction::CancelImport` on a job without a request removes the row). The card tooltip gives the full name and the failure text; over the card buttons only the button's tooltip shows.
+
+## Effect tiles
+Click: selected clip, or a layer at the playhead when nothing is selected. Context menu: `Apply to selected clip` (only with a selection), `Add as layer at playhead` (`LibraryAction::AddEffectLayer`).

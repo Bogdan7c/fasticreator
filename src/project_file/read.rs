@@ -514,6 +514,7 @@ fn content_of(content: &ClipContentFile) -> ClipContent {
             // Текст клипа.
             text: text.clone(),
         },
+        ClipContentFile::Adjustment => ClipContent::Adjustment,
     }
 }
 

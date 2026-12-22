@@ -1,6 +1,7 @@
 //! Плитки каталога целиком: нажатие в библиотеке → команда → клип документа → движок.
 
 use super::EditorApp;
+use super::creative_actions::EffectDestination;
 use super::tests::{raw_input, run_frame_output, run_headless_click, text_center};
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
@@ -19,8 +20,14 @@ fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()
 }
 
+pub(super) fn empty_app() -> EditorApp {
+    let settings = crate::model::settings::ProjectSettings::default();
+    let document = crate::model::project::Project::new(settings);
+    EditorApp::for_tests_with_project(AppConfig::default(), document)
+}
+
 /// Видео со звуком, разрезанное посередине: две связанные пары клипов встык.
-fn cut_video_app() -> (EditorApp, Vec<ClipId>) {
+pub(super) fn cut_video_app() -> (EditorApp, Vec<ClipId>) {
     let mut app = EditorApp::for_tests(AppConfig::default());
     let mut document =
         crate::model::project::Project::new(crate::model::settings::ProjectSettings::default());
@@ -181,14 +188,14 @@ fn an_added_effect_is_brought_into_view() {
 
 #[test]
 fn effect_without_a_suitable_clip_explains_itself() {
-    let mut app = EditorApp::for_tests(AppConfig::default());
+    let mut app = empty_app();
     app.state.clear_selection();
     let before = app.document().clone();
     let effect = |effect| EffectKind::BuiltIn(EffectSettings::new(effect));
     app.add_effect_to_selection(effect(BuiltInEffect::Tint));
     assert_eq!(
         app.state.last_notice.as_deref(),
-        Some("Select a clip first.")
+        Some("An effect layer changes what is beneath it. Add a clip to the timeline first.")
     );
     click_tile(&mut app, LibraryTab::Text, "Title");
     let with_title = app.document().clone();
@@ -235,7 +242,7 @@ fn window(app: EditorApp) -> Harness<'static, EditorApp> {
     window
 }
 
-fn drag(window: &mut Harness<'_, EditorApp>, from: Pos2, to: Pos2) {
+pub(super) fn drag(window: &mut Harness<'_, EditorApp>, from: Pos2, to: Pos2) {
     let button = |pos, pressed| Event::PointerButton {
         pos,
         button: PointerButton::Primary,
@@ -348,7 +355,7 @@ fn linked_video_and_sound_are_edited_on_their_own_inspector_tabs() {
 }
 
 /// Плашка клипа на дорожке: сверху вниз, слева направо.
-fn chips(window: &Harness<'_, EditorApp>, name: &str) -> Vec<egui::Rect> {
+pub(super) fn chips(window: &Harness<'_, EditorApp>, name: &str) -> Vec<egui::Rect> {
     let mut chips: Vec<_> = window
         .get_all_by_label_contains(name)
         .map(|node| node.rect())
@@ -359,7 +366,7 @@ fn chips(window: &Harness<'_, EditorApp>, name: &str) -> Vec<egui::Rect> {
     chips
 }
 
-fn window_on_tab(app: EditorApp, tab: LibraryTab) -> Harness<'static, EditorApp> {
+pub(super) fn window_on_tab(app: EditorApp, tab: LibraryTab) -> Harness<'static, EditorApp> {
     let mut app = app;
     app.state.library.tab = tab;
     window(app)
@@ -379,12 +386,11 @@ fn effect_dragged_from_the_library_lands_on_the_clip_under_the_pointer() {
     assert_eq!(effects(&window, pictures[1]), 1);
     assert_eq!(effects(&window, pictures[0]), 0);
 
-    // Мимо клипов: ничего не изменилось, причина названа.
+    // Мимо клипов эффект ложится слоем, а клипы остаются как были.
     let clips = window.state().document().clip_count();
     drag(&mut window, tile, second + Vec2::new(0.0, 160.0));
     assert_eq!(effects(&window, pictures[1]), 1);
-    assert_eq!(window.state().document().clip_count(), clips);
-    assert!(window.state().state.last_notice.is_some());
+    assert_eq!(window.state().document().clip_count(), clips + 1);
 }
 
 #[test]
@@ -474,7 +480,7 @@ fn a_file_that_is_not_a_color_table_is_refused() {
     let folder = crate::test_support::TempDir::new("lut");
     let file = folder.path().join("notes.cube");
     std::fs::write(&file, "hello").unwrap();
-    app.add_lut(&pictures[..1], file.clone());
+    app.add_lut(EffectDestination::Clips(vec![pictures[0]]), file.clone());
     let clip = app.document().clip(pictures[0]).unwrap();
     assert!(clip.effects().instances().is_empty());
     assert_eq!(
@@ -483,7 +489,7 @@ fn a_file_that_is_not_a_color_table_is_refused() {
     );
 
     std::fs::write(&file, "LUT_3D_SIZE 2\n".to_owned() + &"0 0 0\n".repeat(8)).unwrap();
-    app.add_lut(&pictures[..1], file);
+    app.add_lut(EffectDestination::Clips(vec![pictures[0]]), file);
     let clip = app.document().clip(pictures[0]).unwrap();
     assert_eq!(clip.effects().instances().len(), 1);
 }

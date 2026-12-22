@@ -255,6 +255,9 @@ impl Project {
             // Клип исчез между поиском дорожки и чтением: сообщаем честную причину.
             return Placement::Refused(ClipOpError::ClipNotFound);
         };
+        if moved.is_adjustment() && self.is_main_track(to_track) {
+            return Placement::Refused(ClipOpError::LayerOnMainTrack);
+        }
         // Вид материала клипа: у текста источника нет, у медиаклипа он обязан существовать.
         let media_kind = match self.media_kind_of(moved) {
             // Вид источника решает, на какую дорожку клип имеет право встать.

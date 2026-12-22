@@ -25,3 +25,9 @@ Human-readable overview: `docs/media-engine.md`.
 ## Title wrapping (2026-12)
 
 `render/text_wrap.rs`: `LineWrapper` breaks lines before `drawtext` (it has no wrapping of its own). Widths are measured in project units, never in output pixels, so preview and export break at the same words. One measuring graph is kept and its `text` option is changed live (`FilterGraph::change_option`): building a graph costs ~6 ms because of the font lookup.
+
+## Effect layers (2026-12)
+- Picture: `VisualContent::Adjustment`, `render/mod.rs::adjust` applies effects to the composed canvas; opacity and fades mix with the untouched canvas.
+- Sound: `Timeline.audio_layers` + `height` (audio track counted from the bottom) on clips and layers. `audio.rs::Stack::render` cuts a block at layer edges; `audio/layers.rs::OpenLayer` owns its own `Stack` of readers (filters read ahead) and an FFmpeg chain. Changed effects refilter what is already read, no seeking. Fades = effect strength, volume = gain of the result. `Faults` is shared by all levels: a lost file is reported once.
+- `afftdn` delays sound by 1/40 s without saying so in timestamps: `append_effect` trims it.
+- Real export check: `tests/export_helper.rs::effect_layers_are_in_the_finished_file` (ignored, uses the GPU encoder, run alone).

@@ -211,6 +211,13 @@ impl Project {
         if block.is_empty() && !primary_lands {
             return Ok(None);
         }
+        if primary_lands
+            && self
+                .clip(edit.primary)
+                .is_some_and(super::Clip::is_adjustment)
+        {
+            return Err(ClipOpError::LayerOnMainTrack);
+        }
         if self.track(main).is_some_and(|track| track.locked()) {
             return Err(ClipOpError::TrackLocked);
         }

@@ -56,3 +56,6 @@
 
 S20: save-close request is idempotent while after_write CloseWindow pending. Cancel/failed save leave playback running; edits during write require latest snapshot retry. Editor consumes approval immediately after pump_save before input, then physical shutdown drains before workspace flush and Close once. BackgroundProgressConfig poll16ms progresses worker/close without user input. Functional tests src/app/save_tests/close.rs cover actual rendered playback, picker cancellation, failure/retry/actual AtomicProjectWriter, latest snapshot, late frame exact release, missing owner and cleanup error. See docs/engine-preparation/input-close.md.
 - Диалоги асинхронны: `save_flow` спрашивает через `ask_for_file`, ответ приходит следующими кадрами (`follow_dialog`). Пока диалог открыт, автосохранение ждёт. Путь проекта меняется только после удачной записи; исключение — у проекта ещё нет места (иначе не сработал бы повтор).
+
+## Версия формата 2 (2026-12)
+`ClipContentFile::Adjustment` — слой эффектов. `write.rs::format_version` пишет 2 только при наличии слоёв, иначе 1: такой файл открывает и прежний редактор. Чтение принимает обе.

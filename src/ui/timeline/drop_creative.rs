@@ -1,13 +1,14 @@
-//! Приём плиток библиотеки на дорожках: титр ложится на время под указателем, эффект — на клип,
-//! переход — на ближайшую склейку этого клипа.
+//! Приём плиток библиотеки на дорожках: титр ложится на время под указателем, эффект — на клип
+//! или отдельным слоем мимо клипа, переход — на ближайшую склейку этого клипа.
 
 use super::TimelineAction;
 use super::clips::{CLIP_VERTICAL_INSET_PX, ClipsContext};
+use super::effect_layer;
 use crate::library::CreativeEntry;
-use crate::model::ids::ClipId;
+use crate::model::ids::{ClipId, TrackId};
 use crate::model::project::Clip;
-use crate::model::time::Time;
-use egui::{Pos2, Rangef, Rect, Sense, Stroke, StrokeKind, Ui};
+use crate::model::time::{Time, TimeRange};
+use egui::{DragAndDrop, Pos2, Rangef, Rect, Stroke, StrokeKind, Ui};
 
 const HIGHLIGHT_WIDTH: f32 = 2.0;
 const HIGHLIGHT_FILL_ALPHA: f32 = 0.25;
@@ -24,31 +25,48 @@ pub enum CreativeDrop {
         clip: ClipId,
         at: Time,
     },
+    /// Эффект отпустили мимо клипа: он станет слоем.
+    Layer {
+        entry: CreativeEntry,
+        range: TimeRange,
+        pointed: Option<TrackId>,
+    },
     /// Под указателем нет клипа, а плитке он нужен.
     Missed,
 }
 
-pub(super) fn show(ui: &mut Ui, ctx: ClipsContext<'_>, actions: &mut Vec<TimelineAction>) {
-    let area = ctx.frame.clips();
-    if !area.is_positive() {
-        return;
-    }
-    let id = ui.make_persistent_id("timeline_creative_drop");
-    let response = ui.interact(area, id, Sense::hover());
-    let Some(entry) = response.dnd_hover_payload::<CreativeEntry>() else {
+pub(super) fn show(
+    ui: &mut Ui,
+    ctx: ClipsContext<'_>,
+    playhead: Time,
+    actions: &mut Vec<TimelineAction>,
+) {
+    // Линейка лежит вплотную над верхней дорожкой: бросок «над клипом» попадает на неё.
+    // Она вне области прокрутки, поэтому место указателя сверяется с геометрией напрямую.
+    let area = ctx.frame.clips().union(ctx.frame.ruler_clips());
+    let Some(entry) = DragAndDrop::payload::<CreativeEntry>(ui.ctx()) else {
         return;
     };
-    let Some(pointer) = ui.input(|input| input.pointer.latest_pos()) else {
+    let Some(pointer) = ui
+        .input(|input| input.pointer.latest_pos())
+        .filter(|pointer| area.is_positive() && area.contains(*pointer))
+    else {
         return;
     };
-    let drop = resolve(ctx, *entry, pointer);
-    paint_target(ui, ctx, drop);
-    if response.dnd_release_payload::<CreativeEntry>().is_some() {
+    let drop = resolve(ctx, *entry, pointer, playhead);
+    paint_target(ui, ctx, drop, pointer);
+    if ui.input(|input| input.pointer.any_released()) {
+        DragAndDrop::clear_payload(ui.ctx());
         actions.push(TimelineAction::Creative(drop));
     }
 }
 
-fn resolve(ctx: ClipsContext<'_>, entry: CreativeEntry, pointer: Pos2) -> CreativeDrop {
+fn resolve(
+    ctx: ClipsContext<'_>,
+    entry: CreativeEntry,
+    pointer: Pos2,
+    playhead: Time,
+) -> CreativeDrop {
     let at = ctx
         .frame
         .time_at_screen_x(ctx.view, pointer.x)
@@ -59,28 +77,43 @@ fn resolve(ctx: ClipsContext<'_>, entry: CreativeEntry, pointer: Pos2) -> Creati
             at: ctx.document.settings().frame_rate().nearest_frame_start(at),
         },
         CreativeEntry::Effect(_) | CreativeEntry::LutFile | CreativeEntry::Transition(_) => {
-            match clip_under(ctx, pointer.y, at) {
-                Some(clip) => CreativeDrop::OnClip {
+            let target = effect_layer::target_of(entry);
+            let over_clip = clip_under(ctx, pointer.y, at).filter(|_| {
+                !target.is_some_and(|target| effect_layer::wants_layer(ctx, target, pointer.y))
+            });
+            match (over_clip, target) {
+                (Some(clip), _) => CreativeDrop::OnClip {
                     entry,
                     clip: clip.id(),
                     at,
                 },
-                None => CreativeDrop::Missed,
+                (None, Some(_)) => CreativeDrop::Layer {
+                    entry,
+                    range: effect_layer::snapped_range(ctx, at, playhead),
+                    pointed: effect_layer::pointed_track(ctx, pointer.y),
+                },
+                (None, None) => CreativeDrop::Missed,
             }
         }
     }
 }
 
+/// Строка под указателем. Над линейкой строк нет, даже если дорожки прокручены под неё.
+pub(super) fn row_under(ctx: ClipsContext<'_>, y: f32) -> Option<usize> {
+    let shown = ctx.frame.clips().y_range().contains(y);
+    shown.then(|| ctx.rows.index_at(y)).flatten()
+}
+
 /// Последний из перекрывающихся клипов: он нарисован сверху.
 fn clip_under(ctx: ClipsContext<'_>, y: f32, at: Time) -> Option<&Clip> {
-    let track = ctx.document.tracks().get(ctx.rows.index_at(y)?)?;
+    let track = ctx.document.tracks().get(row_under(ctx, y)?)?;
     track
         .clips()
         .iter()
         .rfind(|clip| clip.timeline().contains(at))
 }
 
-fn paint_target(ui: &Ui, ctx: ClipsContext<'_>, drop: CreativeDrop) {
+fn paint_target(ui: &Ui, ctx: ClipsContext<'_>, drop: CreativeDrop, pointer: Pos2) {
     let painter = ui.painter().with_clip_rect(ctx.frame.clips());
     let accent = ctx.config.theme.accent;
     let stroke = Stroke::new(HIGHLIGHT_WIDTH, accent);
@@ -116,6 +149,15 @@ fn paint_target(ui: &Ui, ctx: ClipsContext<'_>, drop: CreativeDrop) {
                     let fill = accent.gamma_multiply(HIGHLIGHT_FILL_ALPHA);
                     painter.rect(chip, 6.0, fill, stroke, StrokeKind::Inside);
                 }
+            }
+        }
+        CreativeDrop::Layer {
+            entry,
+            range,
+            pointed,
+        } => {
+            if let Some(target) = effect_layer::target_of(entry) {
+                effect_layer::paint(ui, ctx, target, range, pointed, pointer);
             }
         }
         CreativeDrop::Missed => {}

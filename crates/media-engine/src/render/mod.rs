@@ -199,7 +199,7 @@ impl FrameRenderer {
     ) -> (wgpu::Texture, Assembly<'timeline>) {
         self.frame_number += 1;
         let gpu = self.passes.gpu().clone();
-        let canvas = create_target(&gpu, output, WORKING_FORMAT);
+        let mut canvas = create_target(&gpu, output, WORKING_FORMAT);
         let mut encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -222,7 +222,11 @@ impl FrameRenderer {
                 }
                 None => {
                     for clip in track.clips.iter().filter(|clip| clip.range.contains(at)) {
-                        self.draw_clip(&mut assembly, &canvas, clip);
+                        if matches!(clip.content, VisualContent::Adjustment) {
+                            canvas = self.adjust(&mut assembly, canvas, clip);
+                        } else {
+                            self.draw_clip(&mut assembly, &canvas, clip);
+                        }
                     }
                 }
             }
@@ -318,6 +322,62 @@ impl FrameRenderer {
         Ok(())
     }
 
+    /// Применяет корректирующий слой к холсту и отдаёт новый холст. Непрозрачность слоя —
+    /// сила эффекта: на половине видна середина между прежней картинкой и обработанной.
+    fn adjust(
+        &mut self,
+        assembly: &mut Assembly<'_>,
+        canvas: wgpu::Texture,
+        clip: &VisualClip,
+    ) -> wgpu::Texture {
+        let style = clip.style.visual_at(assembly.at);
+        if style.opacity <= 0.0 {
+            return canvas;
+        }
+        let untouched = Picture {
+            texture: canvas.clone(),
+            size: assembly.output,
+        };
+        // Размытие задано в пикселях проекта: в превью и в экспорте оно одинаковое.
+        let pixels_per_unit =
+            f64::from(assembly.output.width) / f64::from(assembly.timeline.canvas.width.max(1));
+        let (changed, errors) = effects::apply(
+            &mut self.passes,
+            &mut self.luts,
+            &mut assembly.encoder,
+            untouched,
+            &clip.effects,
+            &style,
+            pixels_per_unit,
+        );
+        let issues = errors.into_iter().map(|error| LayerIssue {
+            clip: clip.id,
+            error,
+        });
+        assembly.issues.extend(issues);
+        if style.opacity >= 1.0 || changed.texture == canvas {
+            return changed.texture;
+        }
+        let gpu = self.passes.gpu().clone();
+        let mixed = create_target(&gpu, assembly.output, WORKING_FORMAT);
+        let mut slots = EMPTY_SLOTS;
+        slots[0] = [
+            transition_number(TransitionKind::CrossDissolve),
+            style.opacity as f32,
+            1.0, // соотношение сторон: растворению оно не нужно
+            0.0,
+        ];
+        self.passes.run(
+            &mut assembly.encoder,
+            Shader::Transition,
+            &mixed,
+            Target::Clear,
+            (&canvas, Some(&changed.texture)),
+            &slots,
+        );
+        mixed
+    }
+
     /// Картинка клипа до масштаба и эффектов. `None` — показывать нечего.
     fn clip_source(
         &mut self,
@@ -326,7 +386,8 @@ impl FrameRenderer {
         style: &VisualStyle,
     ) -> Result<Option<SourcePicture>> {
         match &clip.content {
-            VisualContent::Missing => Ok(None),
+            // Корректирующий слой меняет готовый холст в `adjust`.
+            VisualContent::Missing | VisualContent::Adjustment => Ok(None),
             VisualContent::Text(content) => {
                 let (size, pixels_per_unit) =
                     geometry::text_raster(style, assembly.timeline.canvas, assembly.output);

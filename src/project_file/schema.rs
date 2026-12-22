@@ -11,8 +11,11 @@ use std::{collections::BTreeMap, path::PathBuf};
 pub const FORMAT_NAME: &str = "fasticut-project";
 // Прежняя подпись принимается только при чтении: переименование не теряет проекты владельца.
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
-// Текущая версия формата. Растёт, когда меняется смысл полей, а не когда добавляется поле.
-pub const FORMAT_VERSION: u32 = 1;
+/// Самая новая версия, которую понимает редактор. Растёт, когда прежний редактор не смог бы
+/// прочитать файл, а не когда добавляется поле. Версия 2 знает слои эффектов.
+pub const FORMAT_VERSION: u32 = 2;
+/// Версия файла без слоёв: его по-прежнему открывает и прежний редактор.
+pub const FORMAT_VERSION_WITHOUT_LAYERS: u32 = 1;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcut";
 // Старое расширение остаётся в фильтре открытия, новые файлы предлагаются только как .fcut.
@@ -281,6 +284,8 @@ pub enum ClipContentFile {
         // Текст клипа.
         text: String,
     },
+    /// Слой эффектов; что он меняет, говорит поле `stream` клипа.
+    Adjustment,
 }
 
 /// Текстовая presentation часть клипа. Она отделена от geometry и transform `StyleFile`.

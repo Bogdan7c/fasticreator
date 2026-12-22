@@ -56,3 +56,6 @@ Rules:
 - After snapping or frame rounding the group shift passes `TimelineDrag::keep_after_start` again: rounding looks at the grabbed clip only.
 - `EditorController::commit_gesture` records nothing when the document equals the state before the gesture.
 - Overlap is forbidden on the main track only; other tracks are layers (`placement.rs` header).
+
+## Effect layers
+`EditorCommand::AddEffectLayer { effect, range, place }` = one undo step. UI: `ui/timeline/effect_layer.rs` (time range, ghost, edge zone) + `CreativeDrop::Layer`; app: `EffectDestination::{Clips, Layer}` in `app/creative_actions.rs`. A drop on a clip body gives the effect to the clip; past clips, on the ruler or on the upper edge of a row of the suitable kind makes a layer. Tests: `app/effect_layer_tests.rs`.

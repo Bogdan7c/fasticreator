@@ -25,7 +25,7 @@ impl EditorApp {
         match answer.purpose {
             FilePurpose::ImportMedia => self.import_files(&answer.files),
             FilePurpose::RelinkMedia(media) => self.request_relink(media, first),
-            FilePurpose::Lut(clips) => self.add_lut(&clips, first.clone()),
+            FilePurpose::Lut(destination) => self.add_lut(destination, first.clone()),
             FilePurpose::ExportVideo { .. } => self.export_ui.set_output(first),
             // Файлы проекта разбирает сам поток записи.
             FilePurpose::OpenProject | FilePurpose::SaveProject { .. } => {}

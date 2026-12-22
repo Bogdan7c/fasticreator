@@ -66,17 +66,27 @@ pub(crate) fn build_timeline(plan: &PlaybackPlan, offline: &HashSet<MediaId>) ->
             .filter(|track| track.contributes_to_output())
             .map(|track| visual_track(track, &files, &transitions))
             .collect(),
-        audio_clips: plan
-            .audio()
-            .tracks()
-            .iter()
-            .filter(|track| track.contributes_to_output())
-            .flat_map(PlaybackTrack::clips)
+        audio_clips: sounding_clips(plan)
             // У стоп-кадра звука нет: время в нём стоит.
-            .filter(|clip| clip.enabled() && clip.motion() != ClipMotion::Hold)
-            .filter_map(|clip| audio_clip(clip, &files, &transitions))
+            .filter(|(_, clip)| clip.motion() != ClipMotion::Hold)
+            .filter_map(|(height, clip)| audio_clip(height, clip, &files, &transitions))
+            .collect(),
+        audio_layers: sounding_clips(plan)
+            .filter_map(|(height, clip)| audio_layer(height, clip))
             .collect(),
     }
+}
+
+/// Включённые клипы слышимых дорожек и высота их дорожки, считая снизу.
+fn sounding_clips(plan: &PlaybackPlan) -> impl Iterator<Item = (usize, &PlaybackClip)> {
+    plan.audio()
+        .tracks()
+        .iter()
+        .rev()
+        .enumerate()
+        .filter(|(_, track)| track.contributes_to_output())
+        .flat_map(|(height, track)| track.clips().iter().map(move |clip| (height, clip)))
+        .filter(|(_, clip)| clip.enabled())
 }
 
 /// Где лежит файл каждого материала. Недоступные материалы сюда не попадают.
@@ -197,6 +207,7 @@ fn visual_transition(transition: &creative::Transition, cut: MediaTime) -> Optio
 fn visual_clip(clip: &PlaybackClip, files: &SourceFiles) -> Option<VisualClip> {
     let content = match clip.content() {
         ClipContent::Text { text } => text_content(text, clip),
+        ClipContent::Adjustment => VisualContent::Adjustment,
         ClipContent::Media(media) => {
             // Звуковой поток на видимой дорожке картинки не даёт.
             if clip.selected_stream() != SelectedStream::Media(MediaKind::Video) {
@@ -251,6 +262,7 @@ fn text_content(text: &str, clip: &PlaybackClip) -> VisualContent {
 /// Звуковой клип. Переход на звуковой дорожке — это наложение: оба клипа заходят
 /// друг на друга на половину перехода, один затихает, другой нарастает.
 fn audio_clip(
+    height: usize,
     clip: &PlaybackClip,
     files: &SourceFiles,
     transitions: &Transitions<'_>,
@@ -279,19 +291,39 @@ fn audio_clip(
     range.end = range.end.saturating_add(after);
     Some(AudioClip {
         id: clip.id().value(),
+        height,
         range,
         segment,
         style: Arc::new(ClipLook(clip.clone())),
-        effects: clip
-            .effects()
-            .instances()
-            .iter()
-            .filter(|effect| effect.enabled())
-            .filter_map(|effect| effects::audio_effect(effect.kind()))
-            .collect(),
+        effects: audio_effects(clip),
         // На склейке с переходом громкостью управляет он.
         fade_in: fade_length(before, clip.fades().fade_in()),
         fade_out: fade_length(after, clip.fades().fade_out()),
+    })
+}
+
+fn audio_effects(clip: &PlaybackClip) -> Vec<AudioEffect> {
+    clip.effects()
+        .instances()
+        .iter()
+        .filter(|effect| effect.enabled())
+        .filter_map(|effect| effects::audio_effect(effect.kind()))
+        .collect()
+}
+
+/// Слой на звуковой дорожке: меняет звук всех дорожек под ней.
+fn audio_layer(height: usize, clip: &PlaybackClip) -> Option<AudioLayer> {
+    if clip.selected_stream() != SelectedStream::Adjustment(MediaKind::Audio) {
+        return None;
+    }
+    Some(AudioLayer {
+        id: clip.id().value(),
+        height,
+        range: to_media_range(clip.timeline()),
+        style: Arc::new(ClipLook(clip.clone())),
+        effects: audio_effects(clip),
+        fade_in: to_media_time(clip.fades().fade_in()),
+        fade_out: to_media_time(clip.fades().fade_out()),
     })
 }
 

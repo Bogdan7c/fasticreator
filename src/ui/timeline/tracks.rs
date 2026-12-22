@@ -148,7 +148,7 @@ pub fn show(
                 // Предпросмотр жеста рисуется поверх плашек, но под рамкой выделения.
                 clips::draw_preview(&content.painter_at(frame.tracks()), ctx, state);
                 // Перенос карточки библиотеки: предпросмотр на кадре и команда на отпускании.
-                drop_creative::show(content, ctx, &mut actions);
+                drop_creative::show(content, ctx, state.player.playhead(), &mut actions);
                 drop_media::show(
                     content,
                     drop_media::DropContext {

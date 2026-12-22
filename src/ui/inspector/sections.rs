@@ -129,14 +129,19 @@ pub(crate) fn show(
         );
         // Скорость и общий сброс действуют на всё выделение: иначе звук разошёлся бы с видео.
         timing::show_fades(ui, config, &part, availability, &mut drag, &mut commands);
-        let speed = timing::show_speed(
-            ui,
-            config,
-            selection,
-            availability,
-            &mut drag,
-            &mut commands,
-        );
+        // Скорость есть у материала, а у слоя его нет.
+        let speed = if selection.capabilities().layer {
+            None
+        } else {
+            timing::show_speed(
+                ui,
+                config,
+                selection,
+                availability,
+                &mut drag,
+                &mut commands,
+            )
+        };
         show_global_reset(ui, selection, availability, &mut commands);
 
         gesture_actions(drag, commands, speed)
@@ -246,7 +251,9 @@ fn show_picture(
         creative::show_text_style(ui, config, part, availability, drag, commands);
     }
     let frame = document.settings().frame_size();
-    show_transform(ui, config, part, frame, availability, drag, commands);
+    if !capabilities.layer {
+        show_transform(ui, config, part, frame, availability, drag, commands);
+    }
     show_opacity(ui, config, part, availability, drag, commands);
     if capabilities.video {
         show_crop(ui, config, part, availability, drag, commands);
@@ -599,7 +606,13 @@ fn show_opacity(
     drag: &mut DragLifecycle,
     commands: &mut Vec<EditorCommand>,
 ) {
-    if section_header(ui, config, "Opacity", Some("Reset Opacity"), availability) {
+    // У слоя непрозрачность — сила эффекта: картинка под ним остаётся на месте.
+    let (label, reset) = if selection.capabilities().layer {
+        ("Strength", "Reset Strength")
+    } else {
+        ("Opacity", "Reset Opacity")
+    };
+    if section_header(ui, config, label, Some(reset), availability) {
         commands.extend(
             selection.reset_style(&[KeyframeParameter::Opacity], |style| {
                 style.opacity = ClipStyle::default().opacity;
@@ -610,7 +623,7 @@ fn show_opacity(
         ui,
         config,
         NumberRowSpec {
-            label: "Opacity",
+            label,
             id_salt: "opacity",
             range: PERCENT_MIN..=100.0,
             suffix: "%",

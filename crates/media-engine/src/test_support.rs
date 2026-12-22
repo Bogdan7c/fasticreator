@@ -143,6 +143,7 @@ pub fn timeline(tracks: Vec<Vec<VisualClip>>) -> Timeline {
             })
             .collect(),
         audio_clips: Vec::new(),
+        audio_layers: Vec::new(),
     }
 }
 

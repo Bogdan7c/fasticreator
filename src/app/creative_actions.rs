@@ -7,11 +7,22 @@ use crate::engine::check_lut_file;
 use crate::library::{CreativeEntry, DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION};
 use crate::model::creative::{EffectKind, TransitionKind};
 use crate::model::effects::{EffectSettings, EffectTarget};
-use crate::model::ids::ClipId;
-use crate::model::project::{ClipSpec, Project};
-use crate::model::time::{Time, TimeRange};
+use crate::model::ids::{ClipId, TrackId};
+use crate::model::project::{ClipSpec, Project, stream_of};
+use crate::model::time::{Time, TimeRange, TimeSpan};
 use crate::ui::notices;
-use crate::ui::timeline::CreativeDrop;
+use crate::ui::timeline::{CreativeDrop, layer_range};
+
+/// Куда кладут эффект из библиотеки.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EffectDestination {
+    Clips(Vec<ClipId>),
+    /// Отдельный слой; `pointed` — дорожка, на которую его отпустили.
+    Layer {
+        range: TimeRange,
+        pointed: Option<TrackId>,
+    },
+}
 
 impl EditorApp {
     /// Новый текст появляется под курсором.
@@ -44,12 +55,20 @@ impl EditorApp {
                     let kind = EffectKind::BuiltIn(EffectSettings::new(effect));
                     self.add_effect(&[clip], kind);
                 }
-                CreativeEntry::LutFile => self.ask_for_file(FilePurpose::Lut(vec![clip])),
+                CreativeEntry::LutFile => {
+                    let destination = EffectDestination::Clips(vec![clip]);
+                    self.ask_for_file(FilePurpose::Lut(destination));
+                }
                 CreativeEntry::Transition(kind) => {
                     self.add_transition(&[clip], at, TransitionKind::BuiltIn(kind));
                 }
                 CreativeEntry::Title | CreativeEntry::Subtitle => self.create_text(entry, at),
             },
+            CreativeDrop::Layer {
+                entry,
+                range,
+                pointed,
+            } => self.put_effect(entry, EffectDestination::Layer { range, pointed }),
             CreativeDrop::Missed => self.state.notify("Drop it on a clip."),
         }
     }
@@ -60,12 +79,75 @@ impl EditorApp {
         })]);
     }
 
+    /// Щелчок по плитке: эффект получает выделенный клип, а без выделения встаёт слоем.
     pub(super) fn add_effect_to_selection(&mut self, kind: EffectKind) {
-        let selected = self.state.selection().clips().to_vec();
-        self.add_effect(&selected, kind);
+        let destination = self.selected_destination();
+        self.add_effect_to(destination, kind);
     }
 
-    /// Назначает эффект первому подходящему из клипов или связанному с ним звуку.
+    /// Кладёт эффект слоем в текущий момент, даже если выделен клип.
+    pub(super) fn add_layer_at_playhead(&mut self, entry: CreativeEntry) {
+        let destination = self.layer_at_playhead();
+        self.put_effect(entry, destination);
+    }
+
+    fn selected_destination(&self) -> EffectDestination {
+        match self.state.selection().clips() {
+            [] => self.layer_at_playhead(),
+            clips => EffectDestination::Clips(clips.to_vec()),
+        }
+    }
+
+    fn layer_at_playhead(&self) -> EffectDestination {
+        let document = self.controller.document();
+        let project = TimeSpan::of_project(document.content_duration());
+        let view = self
+            .state
+            .timeline
+            .view(project, self.state.timeline.body_width());
+        EffectDestination::Layer {
+            range: layer_range(document, view, self.edit_point()),
+            pointed: None,
+        }
+    }
+
+    fn put_effect(&mut self, entry: CreativeEntry, destination: EffectDestination) {
+        match entry {
+            CreativeEntry::Effect(effect) => {
+                let kind = EffectKind::BuiltIn(EffectSettings::new(effect));
+                self.add_effect_to(destination, kind);
+            }
+            CreativeEntry::LutFile => self.ask_for_file(FilePurpose::Lut(destination)),
+            CreativeEntry::Title | CreativeEntry::Subtitle | CreativeEntry::Transition(_) => {}
+        }
+    }
+
+    fn add_effect_to(&mut self, destination: EffectDestination, kind: EffectKind) {
+        match destination {
+            EffectDestination::Clips(clips) => self.add_effect(&clips, kind),
+            EffectDestination::Layer { range, pointed } => self.add_layer(kind, range, pointed),
+        }
+    }
+
+    fn add_layer(&mut self, effect: EffectKind, range: TimeRange, pointed: Option<TrackId>) {
+        let stream = stream_of(effect.target().unwrap_or(EffectTarget::Picture));
+        let place = self
+            .controller
+            .document()
+            .layer_place(stream, range, pointed);
+        match place {
+            Ok(place) => {
+                let command = EditorCommand::AddEffectLayer {
+                    effect,
+                    range,
+                    place,
+                };
+                self.apply_actions(vec![EditorAction::Command(command)]);
+            }
+            Err(error) => self.state.notify(notices::clip_error_text(error)),
+        }
+    }
+
     fn add_effect(&mut self, selected: &[ClipId], kind: EffectKind) {
         let target = kind.target().unwrap_or(EffectTarget::Picture);
         let Some(clip) = self.controller.document().effect_receiver(selected, target) else {
@@ -92,17 +174,17 @@ impl EditorApp {
     }
 
     pub(super) fn add_lut_to_selection(&mut self) {
-        let selected = self.state.selection().clips().to_vec();
-        self.ask_for_file(FilePurpose::Lut(selected));
+        let destination = self.selected_destination();
+        self.ask_for_file(FilePurpose::Lut(destination));
     }
 
-    pub(super) fn add_lut(&mut self, clips: &[ClipId], file: std::path::PathBuf) {
+    pub(super) fn add_lut(&mut self, destination: EffectDestination, file: std::path::PathBuf) {
         if let Err(error) = check_lut_file(&file) {
             eprintln!("LUT: {error}");
             self.state.notify(notices::lut_error_text(&error));
             return;
         }
-        self.add_effect(clips, EffectKind::Lut { file });
+        self.add_effect_to(destination, EffectKind::Lut { file });
     }
 
     pub(super) fn add_transition_to_selection(&mut self, kind: TransitionKind) {

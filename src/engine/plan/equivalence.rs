@@ -52,7 +52,7 @@ impl PlaybackPlan {
             .flat_map(|track| track.clips())
             .filter_map(|clip| match clip.content() {
                 ClipContent::Media(media) => Some(*media),
-                ClipContent::Text { .. } => None,
+                ClipContent::Text { .. } | ClipContent::Adjustment => None,
             })
             .collect()
     }

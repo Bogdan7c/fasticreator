@@ -106,6 +106,12 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::LinkedTrackLocked => "Unlock the linked track before editing the pair.",
         // Текст можно менять только у текстового клипа, не превращая медиа в другой тип.
         ClipOpError::TextContentExpected => "Only a text clip has editable text.",
+        ClipOpError::NothingBeneathLayer => {
+            "An effect layer changes what is beneath it. Add a clip to the timeline first."
+        }
+        ClipOpError::LayerOnMainTrack => {
+            "An effect layer works on the tracks beneath it. Put it on a track above."
+        }
         // Audio и другие неподдерживаемые targets не получают ложный статус применения effect.
         ClipOpError::EffectUnsupportedForClip => "This clip cannot use the selected visual effect.",
         ClipOpError::EffectNotFound { .. } => "That effect instance no longer exists.",

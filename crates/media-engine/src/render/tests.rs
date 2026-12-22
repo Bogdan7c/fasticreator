@@ -236,6 +236,73 @@ fn effects_change_the_picture_as_named() {
     assert_color(vignette.at(0.55, 0.55), WHITE);
 }
 
+fn layer(id: u64, effects: Vec<VideoEffect>, opacity: f64) -> VisualClip {
+    let style = VisualStyle {
+        opacity,
+        ..VisualStyle::default()
+    };
+    let mut layer = clip(id, VisualContent::Adjustment, style);
+    layer.effects = effects;
+    layer
+}
+
+/// Слой меняет всё, что под ним, и не трогает того, что лежит выше.
+#[test]
+fn adjustment_layer_changes_everything_beneath_it() {
+    let small = |id, offset_x| {
+        let style = VisualStyle {
+            scale_x: 0.25,
+            scale_y: 0.25,
+            offset_x,
+            ..VisualStyle::default()
+        };
+        quadrant_clip(id, style)
+    };
+    let pixels = draw_clean(
+        vec![
+            vec![quadrant_clip(1, VisualStyle::default())],
+            vec![small(2, -220.0)],
+            vec![layer(3, vec![VideoEffect::Monochrome], 1.0)],
+            vec![small(4, 220.0)],
+        ],
+        0.5,
+    );
+    let is_gray = |[red, green, blue]: [u8; 3]| red == green && green == blue;
+    // Нижний клип и маленький над ним: центр левого — x = 320 − 220.
+    assert!(is_gray(pixels.at(0.25, 0.1)), "нижний клип");
+    assert!(
+        is_gray(pixels.at(100.0 / 640.0 - 0.05, 0.45)),
+        "клип под слоем"
+    );
+    assert_color(pixels.at(540.0 / 640.0 - 0.05, 0.45), RED);
+}
+
+#[test]
+fn adjustment_layer_lasts_only_its_own_time_and_leaves_gaps_black() {
+    let mut late = layer(2, vec![VideoEffect::FlipHorizontal], 1.0);
+    late.range = range(0.5, 1.0);
+    let mut below = quadrant_clip(1, VisualStyle::default());
+    below.range = range(0.0, 0.8);
+    let timeline = timeline(vec![vec![below], vec![late]]);
+    assert_color(draw(&timeline, 0.4).1.at(0.25, 0.25), RED);
+    assert_color(draw(&timeline, 0.6).1.at(0.25, 0.25), GREEN);
+    assert!(draw(&timeline, 0.9).1.brightest() < 8);
+}
+
+/// Непрозрачность слоя — сила эффекта, а не прозрачность картинки под ним.
+#[test]
+fn half_opaque_adjustment_layer_is_half_as_strong() {
+    let below = quadrant_clip(1, VisualStyle::default());
+    let flipped = |opacity| {
+        let layer = layer(2, vec![VideoEffect::FlipHorizontal], opacity);
+        draw_clean(vec![vec![below.clone()], vec![layer]], 0.5).at(0.25, 0.25)
+    };
+    assert_color(flipped(0.5), [128, 128, 0]);
+    assert_color(flipped(0.0), RED);
+    let empty = draw_clean(vec![vec![below.clone()], vec![layer(2, vec![], 0.5)]], 0.5);
+    assert_color(empty.at(0.25, 0.25), RED);
+}
+
 #[test]
 fn color_table_is_read_from_the_file() {
     let folder = std::env::temp_dir().join(format!("fasticut-lut-{}", std::process::id()));

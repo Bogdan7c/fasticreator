@@ -16,10 +16,10 @@ const LARGEST_LONG_SIDE: u32 = 4096;
 impl Project {
     /// Берёт у первого видео монтажа размер и частоту кадров. `true` — настройки изменились.
     pub fn match_first_clip(&mut self, media: MediaId) -> bool {
-        let has_picture = self
-            .tracks()
-            .iter()
-            .any(|track| track.kind() != TrackKind::Audio && !track.clips().is_empty());
+        let has_picture = self.tracks().iter().any(|track| {
+            track.kind() != TrackKind::Audio
+                && track.clips().iter().any(|clip| !clip.is_adjustment())
+        });
         if has_picture {
             return false;
         }

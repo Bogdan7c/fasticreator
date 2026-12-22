@@ -31,6 +31,8 @@ pub struct Timeline {
     pub visual_tracks: Vec<VisualTrack>,
     /// Звучащие клипы; порядок на результат не влияет.
     pub audio_clips: Vec<AudioClip>,
+    /// Слои звуковых эффектов; на одной высоте следующий ложится поверх предыдущего.
+    pub audio_layers: Vec<AudioLayer>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -55,6 +57,8 @@ pub struct VisualClip {
 pub enum VisualContent {
     Media(MediaSegment),
     Text(TextContent),
+    /// Своей картинки нет: эффекты клипа меняют всё, что нарисовано под ним.
+    Adjustment,
     /// Файл недоступен: слой пропускается, остальной монтаж продолжает работать.
     Missing,
 }
@@ -263,10 +267,27 @@ pub enum TransitionKind {
 #[derive(Clone, Debug)]
 pub struct AudioClip {
     pub id: u64,
+    /// Место дорожки снизу: слой меняет только те клипы, что лежат ниже него.
+    pub height: usize,
     pub range: MediaRange,
     pub segment: MediaSegment,
     pub style: Arc<dyn StyleSource>,
     pub effects: Vec<AudioEffect>,
+    pub fade_in: MediaTime,
+    pub fade_out: MediaTime,
+}
+
+/// Слой эффектов на звуковой дорожке: меняет общий звук всех дорожек под ним.
+#[derive(Clone, Debug)]
+pub struct AudioLayer {
+    pub id: u64,
+    pub height: usize,
+    pub range: MediaRange,
+    /// Громкость слоя — громкость звука после его эффектов.
+    pub style: Arc<dyn StyleSource>,
+    pub effects: Vec<AudioEffect>,
+    /// Нарастание и затухание действуют на силу слоя, а не на громкость: по краям слышен
+    /// исходный звук, а не тишина.
     pub fade_in: MediaTime,
     pub fade_out: MediaTime,
 }

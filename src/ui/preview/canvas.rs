@@ -320,7 +320,8 @@ fn editable_target<'a>(document: &'a Project, state: &UiState) -> Option<Editabl
         return None;
     }
     // Клип существует на найденной дорожке: адрес нельзя подменить индексом.
-    let clip = track.clip(selected)?;
+    // У слоя нет ни места, ни размера: двигать в кадре нечего.
+    let clip = track.clip(selected).filter(|clip| !clip.is_adjustment())?;
     // Неактивный в текущем preview-кадре объект не может быть случайно сдвинут или обрезан.
     if !clip
         .timeline()
@@ -654,7 +655,7 @@ fn editable_target_by_id<'a>(
     {
         return None;
     }
-    let clip = track.clip(clip_id)?;
+    let clip = track.clip(clip_id).filter(|clip| !clip.is_adjustment())?;
     if !clip.timeline().contains(playhead) {
         return None;
     }

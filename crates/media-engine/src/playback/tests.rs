@@ -205,6 +205,7 @@ fn sound_without_video_plays_over_black() {
     let mut only_sound = timeline(Vec::new());
     only_sound.duration = seconds(1.0);
     only_sound.audio_clips = vec![AudioClip {
+        height: 0,
         id: 1,
         range: range(0.0, 1.0),
         segment: segment(tone, 0.0),

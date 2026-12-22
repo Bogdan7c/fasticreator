@@ -1,7 +1,9 @@
 //! Прежние проекты открываются целиком; повторное сохранение использует новый бренд.
 
 use crate::model::fixtures::FixtureId;
-use crate::project_file::schema::{FORMAT_NAME, FORMAT_VERSION, LEGACY_FORMAT_NAME};
+use crate::project_file::schema::{
+    FORMAT_NAME, FORMAT_VERSION, FORMAT_VERSION_WITHOUT_LAYERS, LEGACY_FORMAT_NAME,
+};
 use crate::project_file::write::encode;
 use crate::project_file::{AtomicProjectWriter, LoadError, load_document, save_document};
 use crate::test_support::{TempDir, fixture_project};
@@ -25,7 +27,7 @@ fn every_old_project_loads_and_resaves_as_fasticut_without_losing_content() {
         let saved: serde_json::Value =
             serde_json::from_slice(&fs::read(&new_path).unwrap()).unwrap();
         assert_eq!(saved["format"], FORMAT_NAME);
-        assert_eq!(saved["version"], FORMAT_VERSION);
+        assert_eq!(saved["version"], FORMAT_VERSION_WITHOUT_LAYERS);
         assert_eq!(load_document(&new_path).unwrap().document, document);
         assert_eq!(fs::read(&old_path).unwrap(), old_bytes);
     }

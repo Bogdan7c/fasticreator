@@ -399,7 +399,7 @@ impl EditorApp {
             .clips()
             .iter()
             .filter_map(|clip| document.clip(*clip))
-            .filter(|clip| clip.accepts_effects_on(EffectTarget::Picture))
+            .filter(|clip| clip.accepts_effects_on(EffectTarget::Picture) && !clip.is_adjustment())
             .map(edit)
             .collect();
         if commands.is_empty() {

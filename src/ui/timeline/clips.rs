@@ -168,7 +168,7 @@ pub fn show_clips(
             ClipChipParams {
                 clip,
                 // Цвет плашки по типу дорожки: видео, текст или звук.
-                fill: clip_color(track.kind(), ctx.config),
+                fill: clip_color(track.kind(), clip, ctx.config),
                 config: ctx.config,
                 track: presence_of(track),
             },
@@ -346,15 +346,11 @@ pub fn draw_preview(
                     ),
                 );
                 // Цвет тени повторяет цвет дорожки, но полупрозрачно: это ещё не документ.
-                let fill = clip_color(
-                    ctx.rows
-                        .kind(track_index_of(ctx.document, placement.track))
-                        .unwrap_or(
-                            // Вид дорожки неизвестен: берём нейтральный вид по материалу клипа.
-                            TrackKind::Video,
-                        ),
-                    ctx.config,
-                );
+                let kind = ctx
+                    .rows
+                    .kind(track_index_of(ctx.document, placement.track))
+                    .unwrap_or(TrackKind::Video);
+                let fill = clip_color(kind, clip, ctx.config);
                 // Рисуем тень перемещения.
                 draw_ghost(painter, rect, fill, drag.conflict(), ctx.config);
             }
@@ -759,7 +755,10 @@ fn press_point(
 }
 
 // Выбираем цвет клипа по типу дорожки из темы.
-pub fn clip_color(kind: TrackKind, config: &AppConfig) -> Color32 {
+pub fn clip_color(kind: TrackKind, clip: &Clip, config: &AppConfig) -> Color32 {
+    if clip.is_adjustment() {
+        return config.theme.clip_layer;
+    }
     // Каждому типу дорожки соответствует свой цвет клипа.
     match kind {
         TrackKind::Video => config.theme.clip_video,

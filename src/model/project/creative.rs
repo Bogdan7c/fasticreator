@@ -22,7 +22,8 @@ impl Clip {
                     || self.stream() == MediaKind::Video
             }
             EffectTarget::Sound => {
-                matches!(self.content(), ClipContent::Media(_)) && self.stream() == MediaKind::Audio
+                !matches!(self.content(), ClipContent::Text { .. })
+                    && self.stream() == MediaKind::Audio
             }
         }
     }
@@ -426,6 +427,10 @@ impl Project {
             .filter(|clip| clip.id() == incoming)
             .ok_or(ClipOpError::TransitionBoundaryInvalid)?;
         let outgoing_clip = &track.clips[outgoing_index];
+        // У слоя нет картинки, которую можно было бы сменить другой.
+        if outgoing_clip.is_adjustment() || incoming_clip.is_adjustment() {
+            return Err(ClipOpError::EffectUnsupportedForClip);
+        }
         if outgoing_clip.end() != incoming_clip.start()
             || duration > outgoing_clip.duration()
             || duration > incoming_clip.duration()

@@ -34,6 +34,7 @@ use crate::model::settings::{FrameSize, ProjectSettings};
 use crate::model::time::{Time, TimeRange};
 
 // Подмодуль монтажных команд: единственные места, где документ меняется.
+mod adjustment;
 mod editing;
 // Производный индекс интервалов принадлежит дорожке и учитывает перекрытия клипов.
 mod clip_intervals;
@@ -65,9 +66,12 @@ mod split;
 pub mod restore;
 // Подмодуль тестов документа: собирается только для cargo test.
 #[cfg(test)]
+mod adjustment_tests;
+#[cfg(test)]
 mod tests;
 
 // Отдаём наружу план правки и его шаги: их читают интерфейс и жест таймлайна.
+pub use adjustment::stream_of;
 pub use fine_trim::{FineTrim, FineTrimKind};
 pub use magnetic_move::{LiftPlan, MagneticMove};
 pub use media_insert::{InsertedClip, InsertedMedia, MediaPlace, NewTrackPlace};
@@ -218,6 +222,8 @@ pub enum ClipContent {
         // Текст, который покажет клип.
         text: String,
     },
+    /// Своего материала нет: эффекты клипа меняют всё, что лежит под ним.
+    Adjustment,
 }
 
 // Описание нового клипа: то, что команда вставки передаёт владельцу документа.
@@ -486,7 +492,7 @@ impl Clip {
                 .map(str::trim)
                 .find(|line| !line.is_empty())
                 .unwrap_or(&self.name),
-            ClipContent::Media(_) => &self.name,
+            ClipContent::Media(_) | ClipContent::Adjustment => &self.name,
         }
     }
 
@@ -521,7 +527,7 @@ impl Clip {
             // Медиаклип помнит, из какого источника взят материал.
             ClipContent::Media(source) => Some(*source),
             // Текстовый клип источника не имеет.
-            ClipContent::Text { .. } => None,
+            ClipContent::Text { .. } | ClipContent::Adjustment => None,
         }
     }
 
@@ -662,6 +668,10 @@ pub enum ClipOpError {
     LinkedTrackLocked,
     // Команда текста адресована медиаклипу, у которого нет собственного текста проекта.
     TextContentExpected,
+    /// Под слоем нет ничего, что он мог бы изменить.
+    NothingBeneathLayer,
+    /// Главная дорожка — самая нижняя: слою под ней менять нечего.
+    LayerOnMainTrack,
     // Команда эффекта адресована клипу, который не имеет visual content для этого тестового provider.
     EffectUnsupportedForClip,
     // В стеке этого клипа больше нет instance с указанным устойчивым идентификатором.
@@ -763,7 +773,7 @@ impl Track {
     // Проверяем, узкая ли это дорожка (текст или эффект).
     pub fn is_narrow(&self) -> bool {
         // Текстовые дорожки компактнее видео и аудио.
-        self.kind == TrackKind::Text
+        self.kind == TrackKind::Text || self.holds_only_layers()
     }
 
     // Отдаём признак видимости дорожки.

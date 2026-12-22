@@ -38,6 +38,8 @@ mod scrollbar;
 mod marker_editor;
 // Приём переноса материала из библиотеки: предпросмотр и команда вставки.
 mod drop_creative;
+mod effect_layer;
+pub use effect_layer::layer_range;
 mod drop_media;
 mod fade_handles;
 // Раскрываемые keyframe-lanes и их pointer-ввод.

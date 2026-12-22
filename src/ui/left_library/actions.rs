@@ -8,6 +8,7 @@
 //! Тексты для пользователя здесь не живут: подписи приходят из `ui::notices`.
 
 // Импортируем устойчивые идентификаторы: намерения адресуются значениями.
+use crate::library::CreativeEntry;
 use crate::model::creative::{EffectKind, TransitionKind};
 use crate::model::ids::MediaId;
 use crate::model::project::SourceEdit;
@@ -51,6 +52,10 @@ pub enum LibraryAction {
     CreateSubtitle,
     // Выбрать файл таблицы цвета и назначить его клипу.
     PickLutFile,
+    /// Положить эффект отдельным слоем в текущий момент.
+    AddEffectLayer {
+        entry: CreativeEntry,
+    },
     // Добавить typed effect/filter выбранному visual-клипу.
     AddClipEffect {
         kind: EffectKind,

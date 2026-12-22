@@ -267,7 +267,7 @@ fn typing_a_title_is_live_and_one_undo_step() {
         .content()
     {
         ClipContent::Text { text } => text.clone(),
-        ClipContent::Media(_) => panic!("в клипе титр"),
+        _ => panic!("в клипе титр"),
     };
     let start_typing = |window: &mut Harness<'_, EditorApp>| {
         window

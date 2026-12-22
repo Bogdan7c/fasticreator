@@ -11,7 +11,10 @@ use crate::state::UiState;
 use crate::theme::shape::CARD_RADIUS;
 use crate::widgets::chrome::report_button_accessibility;
 use crate::widgets::control::{Availability, allocate_control};
-use egui::{Align2, FontId, LayerId, Order, Rect, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2};
+use crate::widgets::menu::menu_row;
+use egui::{
+    Align2, FontId, LayerId, Order, Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2,
+};
 
 /// Уже плитка не бывает; лишняя ширина панели делится между плитками поровну.
 const MIN_TILE_WIDTH: f32 = 92.0;
@@ -56,9 +59,13 @@ pub(super) fn show(
                 list.horizontal_wrapped(|row| {
                     row.spacing_mut().item_spacing = Vec2::splat(GAP);
                     for entry in entries {
-                        if tile(row, entry, width, config) {
+                        let tile = tile(row, entry, width, config);
+                        if tile.clicked() && !tile.double_clicked() {
                             actions.push(action_for(entry));
                         }
+                        let has_clip = !state.selection().clips().is_empty();
+                        show_menu(&tile, entry, has_clip, config, actions);
+                        tile.on_hover_text(hint(entry));
                     }
                 });
                 list.add_space(10.0);
@@ -80,7 +87,7 @@ fn tile_width(panel: f32) -> f32 {
 }
 
 /// Рисует плитку и сообщает о нажатии.
-fn tile(ui: &mut Ui, entry: CreativeEntry, width: f32, config: &AppConfig) -> bool {
+fn tile(ui: &mut Ui, entry: CreativeEntry, width: f32, config: &AppConfig) -> Response {
     let art_size = Vec2::new(width, (width * ART_RATIO).round());
     let size = art_size + Vec2::new(0.0, LABEL_HEIGHT);
     let response = allocate_control(ui, size, Sense::click_and_drag(), Availability::enabled());
@@ -113,10 +120,30 @@ fn tile(ui: &mut Ui, entry: CreativeEntry, width: f32, config: &AppConfig) -> bo
         config.theme.text_primary,
     );
     report_button_accessibility(&response, Availability::enabled(), entry.label());
-    // Второй щелчок двойного нажатия не считается: он поставил бы второй такой же титр.
-    let clicked = response.clicked() && !response.double_clicked();
-    response.on_hover_text(hint(entry));
-    clicked
+    response
+}
+
+/// Меню эффекта говорит вслух о выборе, который иначе делает место броска.
+fn show_menu(
+    tile: &Response,
+    entry: CreativeEntry,
+    has_selected_clip: bool,
+    config: &AppConfig,
+    actions: &mut Vec<LibraryAction>,
+) {
+    if !matches!(entry, CreativeEntry::Effect(_) | CreativeEntry::LutFile) {
+        return;
+    }
+    tile.context_menu(|menu| {
+        if has_selected_clip && menu_row(menu, "Apply to selected clip", config).clicked() {
+            actions.push(action_for(entry));
+            menu.close();
+        }
+        if menu_row(menu, "Add as layer at playhead", config).clicked() {
+            actions.push(LibraryAction::AddEffectLayer { entry });
+            menu.close();
+        }
+    });
 }
 
 const fn hint(entry: CreativeEntry) -> &'static str {
@@ -125,7 +152,7 @@ const fn hint(entry: CreativeEntry) -> &'static str {
             "Click to add at the playhead or drag to the timeline"
         }
         CreativeEntry::Effect(_) | CreativeEntry::LutFile => {
-            "Click to apply to the selected clip or drag onto a clip"
+            "Drag onto a clip, or past it to make a layer over everything beneath.\nClick: selected clip, or a layer if nothing is selected"
         }
         CreativeEntry::Transition(_) => {
             "Click to apply to the selected clip's cut nearest to the playhead or drag onto a cut"
