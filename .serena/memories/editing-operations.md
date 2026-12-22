@@ -44,3 +44,10 @@ Rules:
 - Speed maths rounds: `Clip::length_for` rounds down, `Clip::fits_material` forgives less than one 48 kHz sample. Use them instead of comparing `source_range().end()` with the source length, otherwise a saved project may not open.
 - A drag step is one atomic command (`actions_for_steps` builds `EditorCommand::Group`). Marquee and clicks select whole pairs via `Project::with_partners`.
 - `src/app/random_edits_tests.rs` plays random montages through the real window and checks overlap, pairs, minimum length, save/open and undo. After changing edit operations run `FASTICUT_RANDOM_EDITS=500 cargo test -p fasticut --bins random_edits`; a failure prints the run number and all steps.
+
+## Neighbours moved by the preview (2026-12)
+
+- The drag preview edits the document itself. Any plan that is not the magnet's own must bring back the neighbours an earlier frame of the same gesture moved: `Project::steps_back_home(snapshot, moving)`, joined in `MovePlan::with_neighbours_home`.
+- After snapping or frame rounding the group shift passes `TimelineDrag::keep_after_start` again: rounding looks at the grabbed clip only.
+- `EditorController::commit_gesture` records nothing when the document equals the state before the gesture.
+- Overlap is forbidden on the main track only; other tracks are layers (`placement.rs` header).

@@ -160,6 +160,10 @@ impl EditorController {
             // Документ остался прежним: записи нет, и dirty пересчитывать незачем.
             return GestureOutcome::NothingChanged;
         }
+        // Клип или ползунок увели и вернули: отменять потом было бы нечего.
+        if self.document == *self.history.current() {
+            return GestureOutcome::NothingChanged;
+        }
         // Собираем описание всего жеста: промежуточные значения в историю не попадают.
         let change = gesture.take_description();
         // Записываем одно состояние документа на весь жест.

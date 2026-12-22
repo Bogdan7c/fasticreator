@@ -314,8 +314,11 @@ impl TimelineDrag {
     // Обрезка этим сдвигом не пользуется: там двигается край, а не клип целиком, и ограничение
     // было бы другим — край имеет право стоять левее начала клипа, но не левее начала документа.
     pub fn clamped_move_shift(&self, pointer_time: Time) -> Time {
-        // Полный сдвиг от точки нажатия.
-        let shift = self.shift(pointer_time);
+        self.keep_after_start(self.shift(pointer_time))
+    }
+
+    /// Останавливает группу у начала монтажа: левее нуля не уходит ни один её клип.
+    pub fn keep_after_start(&self, shift: Time) -> Time {
         // Самый левый клип группы задаёт, насколько далеко можно уехать влево.
         let leftmost = self
             .anchors

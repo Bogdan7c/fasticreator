@@ -7,7 +7,7 @@ use crate::model::creative::TransitionKind;
 use crate::model::effects::BuiltInTransition;
 use crate::model::ids::{ClipId, TrackId};
 use crate::model::media::MediaKind;
-use crate::model::project::{ClipSpec, Project, Speed, TrackKind};
+use crate::model::project::{ClipSpec, NewTrackPlace, Project, Speed, TrackKind};
 use crate::model::settings::ProjectSettings;
 use crate::model::time::{Time, TimeRange};
 use egui::{Context, Pos2, Rect, Vec2};
@@ -275,4 +275,94 @@ fn a_linked_sound_moves_to_another_sound_track() {
         scene.drag(lowest.center(), -down);
         assert_eq!(scene.row_of(scene.audio[0]), 1, "магнит: {magnet}");
     }
+}
+
+/// Кладёт секундные клипы на новую дорожку над главной.
+fn with_overlay(scene: &mut Scene, starts: [f64; 2]) -> [ClipId; 2] {
+    let mut project = scene.app.document().clone();
+    let main = project.main_track().unwrap();
+    let film = project
+        .add_media_source("Over", MediaKind::Video, secs(60.0))
+        .unwrap();
+    let spec = |at: f64| {
+        let range = TimeRange::new(secs(at), secs(at + 1.0)).unwrap();
+        ClipSpec::media("over", film, range, secs(10.0), Speed::NORMAL)
+            .with_stream(MediaKind::Video)
+    };
+    // Дорожку «над главной» заводит только перенос, поэтому первый клип сперва стоит в конце.
+    let first = project.add_clip(main, spec(20.0)).unwrap();
+    project
+        .move_clip_to_new_track(first, secs(starts[0]), NewTrackPlace::Above(main))
+        .unwrap();
+    let overlay = project
+        .tracks()
+        .iter()
+        .find(|track| track.clip(first).is_some())
+        .unwrap()
+        .id();
+    let second = project.add_clip(overlay, spec(starts[1])).unwrap();
+    assert_eq!(project.main_track(), Some(main));
+    scene.app = EditorApp::for_tests_with_project(AppConfig::default(), project);
+    [first, second]
+}
+
+/// Клип занесли на главную дорожку и увели, не отпуская: раздвинутый монтаж смыкается.
+#[test]
+fn a_clip_taken_through_the_main_track_leaves_no_hole() {
+    for above_all in [false, true] {
+        let mut scene = Scene::new();
+        let [over, _] = with_overlay(&mut scene, [2.5, 9.0]);
+        let chips = scene.chips();
+        let top = chips.iter().map(Rect::top).fold(f32::MAX, f32::min);
+        let on_top = |chip: &&Rect| chip.top() < top + 1.0;
+        let chip = *chips
+            .iter()
+            .filter(on_top)
+            .min_by(|a, b| a.left().total_cmp(&b.left()))
+            .unwrap();
+        let main_y = chips.iter().find(|chip| !on_top(chip)).unwrap().center().y;
+        let home = chip.center();
+        let main = Pos2::new(home.x, main_y);
+        let end = if above_all {
+            Pos2::new(home.x, chip.top() - chip.height() * 0.6)
+        } else {
+            home
+        };
+        // Без возврата монтаж действительно расступается.
+        drag_through(&mut scene, &[home, main]);
+        assert_ne!(scene.starts(), [secs(0.0), secs(2.0), secs(4.0)]);
+        scene.app.controller.undo().unwrap();
+        let _ = scene.chips();
+
+        drag_through(&mut scene, &[home, main, end]);
+        assert_eq!(
+            scene.starts(),
+            [secs(0.0), secs(2.0), secs(4.0)],
+            "выше всех дорожек: {above_all}"
+        );
+        assert_eq!(scene.app.document().clip(over).unwrap().start(), secs(2.5));
+        let tracks = scene.app.document().tracks().len();
+        assert_eq!(tracks, if above_all { 4 } else { 3 });
+        assert_eq!(scene.app.controller.can_undo(), above_all);
+    }
+}
+
+/// Группу бросили далеко влево: она встаёт к началу, даже если клипы стоят мимо сетки кадров.
+#[test]
+fn a_group_thrown_left_stops_at_the_start() {
+    let mut scene = Scene::new();
+    let group = with_overlay(&mut scene, [1.0, 3.5123]);
+    let start = |app: &EditorApp, clip| app.document().clip(clip).unwrap().start().ticks();
+    let distance = start(&scene.app, group[1]) - start(&scene.app, group[0]);
+    let chips = scene.chips();
+    scene.app.state.set_selection(&group, false);
+    let top = chips.iter().map(Rect::top).fold(f32::MAX, f32::min);
+    let grabbed = *chips
+        .iter()
+        .filter(|chip| chip.top() < top + 1.0)
+        .max_by(|a, b| a.left().total_cmp(&b.left()))
+        .unwrap();
+    scene.drag(grabbed.center(), Vec2::new(-grabbed.width() * 3.0, 0.0));
+    assert_eq!(start(&scene.app, group[0]), 0);
+    assert_eq!(start(&scene.app, group[1]), distance);
 }

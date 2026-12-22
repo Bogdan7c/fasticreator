@@ -157,6 +157,15 @@ pub enum EditStep {
     },
 }
 
+impl EditStep {
+    /// Клип, которого касается шаг.
+    pub const fn clip(&self) -> ClipId {
+        match *self {
+            Self::Move { clip, .. } | Self::Trim { clip, .. } => clip,
+        }
+    }
+}
+
 // Итог плана правки, собранного моделью.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditPlan {

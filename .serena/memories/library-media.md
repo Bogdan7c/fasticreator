@@ -97,3 +97,7 @@ LibraryTab display/order: Media, Audio, Text, Stickers (Graphics), Effects, Tran
 
 - `Project::match_first_clip(media)` (`src/model/project/first_clip.rs`) runs inside `PlaceSource`/`InsertMedia` before placement, so undo restores both. Only values still equal to `ProjectSettings::default()` are replaced; stills, <720 short side and >4096 long side keep the size; the rate goes through `FrameRate::closest_common` (0.5% tolerance).
 - `MediaSource::frame_rate` is optional and saved in the project file; old files have none.
+
+## Failed import cards (2026-12)
+
+- A failed card has Retry and Dismiss (`LibraryAction::CancelImport` on a job without a request removes the row). The card tooltip gives the full name and the failure text; over the card buttons only the button's tooltip shows.

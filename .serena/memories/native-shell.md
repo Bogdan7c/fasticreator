@@ -30,3 +30,7 @@ S20 (2026-10-07) completed: native-only runtime; legacy/HostKind and eframe runt
 
 - `Surface::configure` needs an empty queue: a submission from another thread during it is a wgpu validation error that kills the process. Engine code submits only through `GpuContext::submit`; `Renderer::configure_surface` holds `GpuContext::quiet()`. Never call `queue.submit` directly from an engine thread.
 - `shell::native::run` uses `run_app_on_demand` and drops `NativeHost` before the event loop: on a connection error winit does not call `exiting`, and Wayland proxies must die before the display.
+
+## End of a wheel scroll (2026-12)
+
+- `shell::wheel::WheelGesture` closes a scroll that winit opened (`TouchPhase::Started`) and never ended: a fine-step wheel on Wayland has no stop event. Without it `InputState::is_scrolling` stays true, tooltips never show and the modifiers of the first step stick. Quiet time: `config.shell.wheel_quiet_time`; `next_wake` in `native.rs` joins its deadline with the repaint deadline.

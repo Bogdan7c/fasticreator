@@ -11,6 +11,7 @@ use super::{
 };
 use crate::model::ids::{ClipId, TrackId};
 use crate::model::time::Time;
+use std::collections::{HashMap, HashSet};
 
 /// Что переносят и куда.
 #[derive(Debug, Clone, Copy)]
@@ -118,6 +119,39 @@ impl Project {
             start,
             companions: steps,
         })
+    }
+
+    /// Возвращает на место соседей, которые расступились раньше в этом же жесте.
+    ///
+    /// Предпросмотр меняет сам документ. Клип занесли на главную дорожку и увели обратно:
+    /// обычный план двигает только его, и раздвинутый монтаж остался бы с дырой.
+    pub fn steps_back_home(
+        &self,
+        snapshot: &[PlannedClip],
+        moving: &[PlannedClip],
+    ) -> Vec<EditStep> {
+        let current: HashMap<ClipId, (TrackId, Time)> = self
+            .tracks()
+            .iter()
+            .flat_map(|track| {
+                let place = |clip: &super::Clip| (clip.id(), (track.id(), clip.start()));
+                track.clips().iter().map(place)
+            })
+            .collect();
+        let dragged: HashSet<ClipId> = moving.iter().map(|entry| entry.clip).collect();
+        snapshot
+            .iter()
+            .filter(|entry| !dragged.contains(&entry.clip))
+            .filter_map(|entry| {
+                let home = (self.tracks().get(entry.track_index)?.id(), entry.start);
+                let away = *current.get(&entry.clip)? != home;
+                away.then_some(EditStep::Move {
+                    clip: entry.clip,
+                    to_track: home.0,
+                    start: home.1,
+                })
+            })
+            .collect()
     }
 
     /// Связанный клип не встаёт поверх соседа главной дорожки.
