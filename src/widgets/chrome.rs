@@ -155,7 +155,7 @@ pub fn export_button_size() -> Vec2 {
 // Размер кнопки с подписью: его же используют панели для расчёта ширины ряда.
 pub fn outline_button_size(label: &str) -> Vec2 {
     // Ширина складывается из значка, отступов и ширины подписи.
-    let width = 18.0 + label.len() as f32 * 6.6;
+    let width = 24.0 + label.len() as f32 * 6.6;
     // Слишком узкая кнопка не читается: держим нижнюю границу.
     Vec2::new(width.max(72.0), 26.0)
 }
@@ -202,12 +202,12 @@ pub fn outline_button(ui: &mut Ui, kind: IconKind, label: &str, config: &AppConf
         StrokeKind::Inside,
     );
     let icon = Rect::from_center_size(
-        Pos2::new(rect.left() + 13.0, rect.center().y),
+        Pos2::new(rect.left() + 14.0, rect.center().y),
         Vec2::splat(13.0),
     );
     draw_icon(&painter, icon, kind, style.text(state));
     painter.text(
-        Pos2::new(rect.left() + 22.0, rect.center().y),
+        Pos2::new(rect.left() + 27.0, rect.center().y),
         Align2::LEFT_CENTER,
         label,
         FontId::proportional(12.0),
@@ -318,6 +318,8 @@ pub fn toggle_switch_with(
     }
 }
 
+const SLIDER_KNOB_RADIUS: f32 = 6.0;
+
 /// Дорожка ползунка с подписью: значение тянется мышью и меняет владелец значения.
 ///
 /// Подпись нужна программе чтения с экрана: ползунок без имени неотличим от соседнего.
@@ -357,7 +359,9 @@ pub fn track_slider_with(
     let response = allocate_control(ui, size, Sense::click_and_drag(), availability);
     let rect = response.rect;
     let painter = ui.painter_at(rect);
-    let track = Rect::from_center_size(rect.center(), Vec2::new(rect.width(), 3.0));
+    // Дорожка короче места на радиус бегунка с каждой стороны: в крайних положениях он виден целиком.
+    let length = (rect.width() - 2.0 * SLIDER_KNOB_RADIUS).max(1.0);
+    let track = Rect::from_center_size(rect.center(), Vec2::new(length, 3.0));
     painter.rect_filled(track, 2.0, config.theme.slider_track);
     let minimum = *range.start();
     let maximum = *range.end();
@@ -365,7 +369,7 @@ pub fn track_slider_with(
         && (response.dragged() || response.clicked())
         && let Some(pos) = response.interact_pointer_pos()
     {
-        let next = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+        let next = ((pos.x - track.left()) / track.width()).clamp(0.0, 1.0);
         *value = minimum + next * (maximum - minimum);
     }
     let t = ((*value - minimum) / (maximum - minimum)).clamp(0.0, 1.0);
@@ -374,8 +378,8 @@ pub fn track_slider_with(
         Pos2::new(track.left() + track.width() * t, track.bottom()),
     );
     painter.rect_filled(filled, 2.0, config.theme.slider_fill);
-    let knob = Pos2::new(rect.left() + rect.width() * t, rect.center().y);
-    painter.circle_filled(knob, 6.0, config.theme.slider_knob);
+    let knob = Pos2::new(track.left() + track.width() * t, rect.center().y);
+    painter.circle_filled(knob, SLIDER_KNOB_RADIUS, config.theme.slider_knob);
     // Кольцо фокуса обводит всю дорожку: по ней видно положение ползунка.
     let state = ControlState::of(&response, Selection::Normal, availability);
     draw_focus_ring(ui, rect, 4.0, state, config);

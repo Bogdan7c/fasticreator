@@ -643,15 +643,23 @@ fn round_to_decimals(value: f64, decimals: u8) -> f64 {
 ///
 /// Незавершённые формы набора («-», пустая строка) числом не считаются: их разбор происходит
 /// только на подтверждении, поэтому во время набора они спокойно лежат в черновике.
-fn parse_value(text: &str) -> Option<f64> {
+pub(crate) fn parse_value(text: &str) -> Option<f64> {
     // Пробелы и типографский минус приходят из вставки: убираем их так же, как egui.
     let cleaned: String = text
         .chars()
         // Пробелы внутри числа — это разделители разрядов, а не знак.
         .filter(|symbol| !symbol.is_whitespace())
-        // Юникодный минус — тот же минус.
-        .map(|symbol| if symbol == '−' { '-' } else { symbol })
+        .map(|symbol| match symbol {
+            // Юникодный минус — тот же минус.
+            '−' => '-',
+            // На многих раскладках дробь набирают через запятую.
+            ',' => '.',
+            other => other,
+        })
         .collect();
+    // Единица после числа не мешает: «50%» и «12px» значат то же, что 50 и 12.
+    let cleaned =
+        cleaned.trim_end_matches(|symbol: char| !symbol.is_ascii_digit() && symbol != '.');
     // Числом считается только конечное значение: «inf» и «NaN» полю не подходят.
     cleaned
         .parse::<f64>()
@@ -848,6 +856,11 @@ mod tests {
         assert_eq!(parse_value("− 2"), Some(-2.0));
         // Утверждаем, что бесконечность полю не подходит.
         assert_eq!(parse_value("inf"), None);
+        assert_eq!(parse_value("7,5"), Some(7.5));
+        assert_eq!(parse_value("50 %"), Some(50.0));
+        assert_eq!(parse_value("-12px"), Some(-12.0));
+        assert_eq!(parse_value("abc"), None);
+        assert_eq!(parse_value("1,000.5"), None);
     }
 
     #[test]

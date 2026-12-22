@@ -7,6 +7,7 @@ use crate::export::{
 use crate::model::project::Project;
 use crate::model::settings::{AudioSettings, FrameRate, FrameSize, ProjectSettings};
 use crate::model::time::{Time, TimeRange};
+use crate::widgets::number_field::parse_value;
 use std::path::{Path, PathBuf};
 
 /// Поле времени в секундах. В тексте только тысячные, поэтому нетронутое поле отдаёт
@@ -29,11 +30,8 @@ impl SecondsField {
         if self.text == format_seconds(self.exact) {
             return Ok(self.exact);
         }
-        let seconds = self
-            .text
-            .trim()
-            .parse::<f64>()
-            .map_err(|_| format!("{label} must be a number of seconds."))?;
+        let seconds = parse_value(&self.text)
+            .ok_or_else(|| format!("{label} must be a number of seconds."))?;
         Time::try_from_secs_f64(seconds)
             .map_err(|_| format!("{label} is outside the project time range."))
     }
@@ -208,6 +206,8 @@ mod tests {
         assert_eq!(field.text, "1.234");
         assert_eq!(field.time("End"), Ok(time));
         field.text = "1.5".to_owned();
+        assert_eq!(field.time("End"), Ok(Time::try_from_secs_f64(1.5).unwrap()));
+        field.text = "1,5".to_owned();
         assert_eq!(field.time("End"), Ok(Time::try_from_secs_f64(1.5).unwrap()));
         field.text = "soon".to_owned();
         assert!(field.time("End").is_err());
