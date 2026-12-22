@@ -3,7 +3,7 @@
 //!
 //! Правки документа не останавливают проигрывание: новая версия монтажа передаётся
 //! проигрывателю только когда меняется то, что видно или слышно.
-use super::{EditorApp, presentation::FramePresentation};
+use super::{EditorApp, presentation::FramePresentation, sound_keeper::SoundKeeper};
 use crate::ui::inspector::LivePreview;
 use crate::{
     editor::DocumentRevision,
@@ -125,6 +125,7 @@ impl PlaybackBridge {
         revision: DocumentRevision,
         offline: &[MediaId],
         preview: Option<&LivePreview>,
+        sound: &mut SoundKeeper,
         player: &mut PlayerState,
     ) {
         let offline: HashSet<MediaId> = offline.iter().copied().collect();
@@ -132,6 +133,7 @@ impl PlaybackBridge {
             && loaded.revision == revision
             && loaded.offline == offline
             && loaded.preview.as_ref() == preview
+            && !sound.has_news()
         {
             return;
         }
@@ -156,10 +158,15 @@ impl PlaybackBridge {
             plan: plan.clone(),
         });
         // Маркеры, выделение и блокировка дорожек на картинку не влияют.
-        if previous
+        let same = previous
             .as_ref()
-            .is_some_and(|old| old.offline == offline && old.plan.has_same_playback_as(&plan))
-        {
+            .is_some_and(|old| old.offline == offline && old.plan.has_same_playback_as(&plan));
+        if same && !sound.has_news() {
+            return;
+        }
+        // Новый файл мог ничего не изменить: тогда и проигрывателю сообщать нечего.
+        let retuned = sound.consider(&plan);
+        if same && !retuned {
             return;
         }
         let settings = plan.settings();
@@ -168,7 +175,7 @@ impl PlaybackBridge {
             width: size.width(),
             height: size.height(),
         };
-        let timeline = Arc::new(self.builder.build(&plan, &offline));
+        let timeline = Arc::new(self.builder.build(&plan, &offline, sound.automation()));
         self.shown_at = None;
         self.reported.clear();
         if previous.is_some() {
@@ -447,6 +454,7 @@ impl EditorApp {
             self.controller.revision(),
             self.save.unresolved_sources(),
             self.preview.as_ref(),
+            &mut self.sound,
             &mut self.state.player,
         );
     }

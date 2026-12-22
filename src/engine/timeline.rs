@@ -3,13 +3,13 @@ use super::plan::{
     MontagePlan, PlaybackPlan, PlaybackTrack,
     track::{PlaybackClip, SelectedStream},
 };
-use super::{effects, masks, titles};
+use super::{automation::SoundAutomation, effects, masks, titles};
 use crate::model::{
     creative::{self, EffectInstance},
     ids::{ClipId, CompoundId, MediaId},
     media::MediaKind,
     project::{ClipContent, ClipMotion},
-    sound_mix::Volume,
+    settings::AudioSettings,
     speed_curve::{self, SoundPitch},
     time::{Time, TimeRange},
 };
@@ -44,8 +44,12 @@ fn to_media_range(range: TimeRange) -> MediaRange {
 }
 
 /// Собирает таймлайн движка. `offline` — материалы, чьих файлов сейчас нет на месте.
-pub(crate) fn build_timeline(plan: &PlaybackPlan, offline: &HashSet<MediaId>) -> Timeline {
-    open_timeline(plan, &Materials::new(plan, offline))
+pub(crate) fn build_timeline(
+    plan: &PlaybackPlan,
+    offline: &HashSet<MediaId>,
+    automation: &SoundAutomation,
+) -> Timeline {
+    open_timeline(plan, &Materials::new(plan, offline, automation))
 }
 
 /// Собирает таймлайны один за другим, пока монтаж правят. Составной клип, который не изменился,
@@ -59,6 +63,7 @@ pub(crate) struct TimelineBuilder {
 struct Built {
     plan: Arc<PlaybackPlan>,
     files: HashMap<MediaId, PathBuf>,
+    automation: Arc<SoundAutomation>,
     montages: HashMap<CompoundId, Arc<Timeline>>,
 }
 
@@ -67,8 +72,9 @@ impl TimelineBuilder {
         &mut self,
         plan: &Arc<PlaybackPlan>,
         offline: &HashSet<MediaId>,
+        automation: &Arc<SoundAutomation>,
     ) -> Timeline {
-        let mut materials = Materials::new(plan, offline);
+        let mut materials = Materials::new(plan, offline, automation);
         materials.previous = self
             .previous
             .take()
@@ -77,6 +83,7 @@ impl TimelineBuilder {
         self.previous = Some(Built {
             plan: plan.clone(),
             files: materials.files,
+            automation: automation.clone(),
             montages: materials.montages.into_inner(),
         });
         timeline
@@ -91,7 +98,7 @@ impl Built {
             (
                 settings.frame_size(),
                 settings.frame_rate(),
-                settings.audio().with_master(Volume::UNITY),
+                settings.audio().with_output_of(AudioSettings::default()),
             )
         };
         self.files == *files && format(&self.plan) == format(plan)
@@ -103,7 +110,7 @@ fn open_timeline(plan: &PlaybackPlan, materials: &Materials<'_>) -> Timeline {
     Timeline {
         master: MasterOutput {
             gain: plan.settings().audio().master().gain(),
-            ..MasterOutput::default()
+            ceiling: plan.settings().audio().ceiling().gain(),
         },
         ..montage_timeline(plan, plan.montage(), materials)
     }
@@ -141,7 +148,7 @@ fn montage_timeline(
             .filter(|track| track.contributes_to_output())
             .map(|track| visual_track(track, materials, &transitions))
             .collect(),
-        audio_tracks: audio_tracks(montage).collect(),
+        audio_tracks: audio_tracks(montage, materials.automation).collect(),
         master: MasterOutput::default(),
         // Клипы молчащей дорожки остаются: выключить звук посреди волны без щелчка движок может,
         // только пока дорожка у него есть. Читать её файлы он при этом не станет.
@@ -161,7 +168,10 @@ fn tracks_from_below(montage: &MontagePlan) -> impl Iterator<Item = (usize, &Pla
     montage.audio().tracks().iter().rev().enumerate()
 }
 
-fn audio_tracks(montage: &MontagePlan) -> impl Iterator<Item = AudioTrack> {
+fn audio_tracks(
+    montage: &MontagePlan,
+    automation: &SoundAutomation,
+) -> impl Iterator<Item = AudioTrack> {
     tracks_from_below(montage).map(|(height, track)| AudioTrack {
         id: track.id().value(),
         height,
@@ -171,6 +181,7 @@ fn audio_tracks(montage: &MontagePlan) -> impl Iterator<Item = AudioTrack> {
             0.0
         },
         balance: Balance::new(f32::from(track.mix().balance.percent()) / 100.0),
+        automation: automation.ducking(track.id()),
     })
 }
 
@@ -190,6 +201,7 @@ struct Materials<'plan> {
     plan: &'plan PlaybackPlan,
     /// Где лежит файл каждого материала. Недоступные материалы сюда не попадают.
     files: HashMap<MediaId, PathBuf>,
+    automation: &'plan SoundAutomation,
     /// Каждый составной клип собирается один раз, сколько бы копий его ни показывало.
     montages: RefCell<HashMap<CompoundId, Arc<Timeline>>>,
     /// Прошлая сборка, из которой можно взять неизменившееся.
@@ -197,9 +209,14 @@ struct Materials<'plan> {
 }
 
 impl<'plan> Materials<'plan> {
-    fn new(plan: &'plan PlaybackPlan, offline: &HashSet<MediaId>) -> Self {
+    fn new(
+        plan: &'plan PlaybackPlan,
+        offline: &HashSet<MediaId>,
+        automation: &'plan SoundAutomation,
+    ) -> Self {
         Self {
             plan,
+            automation,
             files: plan
                 .sources()
                 .iter()
@@ -235,6 +252,7 @@ impl<'plan> Materials<'plan> {
             .plan
             .compound(compound)?
             .has_same_playback_as(montage)
+            && previous.automation.sounds_same_in(self.automation, montage)
             && montage.compounds().iter().all(|inner| {
                 let before = previous.montages.get(inner);
                 let now = self.montage(*inner);
@@ -442,7 +460,10 @@ fn audio_clip(
         height,
         range,
         segment,
-        style: Arc::new(ClipLook(clip.clone())),
+        style: Arc::new(ClipVoice {
+            look: ClipLook(clip.clone()),
+            levelling: materials.automation.levelling(clip.id()),
+        }),
         effects: clip_effects(clip, effects::audio_effect),
         // На склейке с переходом громкостью управляет он.
         fade_in: fade_length(before, clip.fades().fade_in()),
@@ -569,6 +590,25 @@ impl StyleSource for ClipLook {
 
     fn gain_at(&self, at: MediaTime) -> f32 {
         (self.0.evaluated_style_at(to_project_time(at)).volume / 100.0).max(0.0)
+    }
+}
+
+/// Громкость клипа вместе с выравниванием голоса.
+#[derive(Debug)]
+struct ClipVoice {
+    look: ClipLook,
+    /// Во времени от начала клипа.
+    levelling: GainCurve,
+}
+
+impl StyleSource for ClipVoice {
+    fn visual_at(&self, at: MediaTime) -> VisualStyle {
+        self.look.visual_at(at)
+    }
+
+    fn gain_at(&self, at: MediaTime) -> f32 {
+        let start = to_media_time(self.look.0.timeline().start());
+        self.look.gain_at(at) * self.levelling.gain_at(at.saturating_sub(start))
     }
 }
 

@@ -236,6 +236,7 @@ impl RealPlayback {
             DocumentRevision::INITIAL,
             &[],
             None,
+            &mut SoundKeeper::default(),
             &mut playback.player,
         );
         // Проверки не должны звучать из колонок.

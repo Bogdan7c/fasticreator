@@ -12,6 +12,7 @@ use super::speed::speed_curve_of;
 use super::text::text_presentation_of;
 use crate::model::blend::BlendMode;
 use crate::model::project::{ClipFades, ClipMotion};
+use crate::model::sound_care::{Ducking, RoleChoice, SoundRole, VoiceCare};
 use crate::model::sound_mix::{Balance, TrackMix, Volume};
 use crate::model::text::TextPresentation;
 use std::collections::BTreeMap;
@@ -60,7 +61,7 @@ use super::schema::{
     AnimationFile, ClipContentFile, ClipFile, EffectFile, EffectKindFile, FORMAT_NAME,
     FORMAT_VERSION, FileEnvelope, FileHeader, FrameSizeFile, LEGACY_FORMAT_NAME, MarkerFile,
     MediaKindFile, MediaStreamsFile, PreviewQualityFile, ProjectFile, RangeFile, RationalFile,
-    SettingsFile, SourceFile, StyleFile, TrackFile, TrackKindFile, TransitionFile,
+    SettingsFile, SoundRoleFile, SourceFile, StyleFile, TrackFile, TrackKindFile, TransitionFile,
     TransitionKindFile,
 };
 
@@ -212,7 +213,8 @@ fn settings_of(file: SettingsFile) -> Result<ProjectSettings, LoadError> {
     let audio = AudioSettings::new(file.audio.sample_rate_hz, file.audio.channels)
         // Вырожденный звуковой формат отклоняется моделью.
         .map_err(LoadError::Value)?
-        .with_master(Volume::from_db(file.audio.master_db));
+        .with_master(Volume::from_db(file.audio.master_db))
+        .with_ceiling(Volume::from_db(file.audio.ceiling_db));
     // Собираем проверенные настройки.
     Ok(ProjectSettings::new(frame_size, frame_rate, audio)
         .with_preview_quality(preview_quality_of(file.preview_quality)))
@@ -318,6 +320,14 @@ fn track_of(file: &TrackFile) -> Result<TrackRestore, LoadError> {
             volume: Volume::from_db(file.volume_db),
             balance: Balance::from_percent(file.balance),
             solo: file.solo,
+            role: file.role.map_or(RoleChoice::Guessed, |role| {
+                RoleChoice::Chosen(match role {
+                    SoundRoleFile::Voice => SoundRole::Voice,
+                    SoundRoleFile::Music => SoundRole::Music,
+                    SoundRoleFile::Effects => SoundRole::Effects,
+                })
+            }),
+            ducking: Ducking::from_db(file.ducking_db),
         },
         // Клипы дорожки: каждый читается с проверкой значений.
         clips: file
@@ -379,6 +389,7 @@ fn clip_of(file: &ClipFile) -> Result<ClipRestore, LoadError> {
             ClipMotionFile::Hold => ClipMotion::Hold,
         },
         enabled: !file.disabled,
+        voice_care: VoiceCare::default().with_evenness(file.voice_evenness),
         fades: ClipFades::new(
             Time::from_ticks(file.fades.in_ticks),
             Time::from_ticks(file.fades.out_ticks),

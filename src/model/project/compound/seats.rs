@@ -4,6 +4,7 @@
 use super::{Clip, ClipOpError, Project, Track};
 use crate::model::ids::TrackId;
 use crate::model::project::TrackKind;
+use crate::model::sound_care::{Ducking, RoleChoice};
 use crate::model::sound_mix::{Balance, TrackMix, Volume};
 use crate::model::time::TimeRange;
 
@@ -40,11 +41,18 @@ impl Presence {
             volume: Volume::UNITY,
             balance: Balance::CENTER,
             solo: false,
+            role: RoleChoice::Guessed,
+            ducking: Ducking::OFF,
         },
     };
 
     pub(super) const fn with_solo(mut self, solo: bool) -> Self {
         self.mix.solo = solo;
+        self
+    }
+
+    pub(super) const fn with_ducking(mut self, ducking: Ducking) -> Self {
+        self.mix.ducking = ducking;
         self
     }
 

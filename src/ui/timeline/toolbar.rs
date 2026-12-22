@@ -14,7 +14,7 @@ use crate::state::timeline::TimelineTool;
 use crate::theme::shape::{CONTROL_RADIUS, TOOL_BUTTON, TOOL_ICON};
 use crate::timeline::view::{TimelineView, TimelineZoom};
 use crate::ui::editor_request::{EditorActionRequest, hint_of};
-use crate::ui::timeline::TimelineAction;
+use crate::ui::timeline::{TimelineAction, balance_button};
 use crate::widgets::chrome::track_slider;
 use crate::widgets::control::{
     Availability, ControlState, ControlStyle, Selection, accessible_label, allocate_control,
@@ -56,6 +56,8 @@ pub struct ToolbarFrame {
     // Пауза при скраббинге: её показывает и меняет переключатель режимов.
     pub pause_on_scrub: bool,
     pub mixer_visible: bool,
+    /// Можно ли сбалансировать звук.
+    pub balance: Availability,
 }
 
 /// Выбираем якорь зума: плейхед, если он виден, иначе середина видимой части.
@@ -103,6 +105,8 @@ pub fn show(
             row.add_space(6.0);
             show_tools(row, state, frame.history, config, &mut actions);
             show_mixer_button(row, frame.mixer_visible, config, &mut actions);
+            let progress = state.balance_progress;
+            balance_button::show(row, frame.balance, progress, config, &mut actions);
             // Справа идут зум, вписывание и переключатели режимов.
             right.spacing_mut().item_spacing.x = 2.0;
             right.add_space(8.0);
@@ -389,7 +393,7 @@ fn mode_button(
     config: &AppConfig,
 ) -> bool {
     let style = ControlStyle::mode(&config.theme);
-    styled_button(ui, kind, tooltip, selection, availability, (style, config))
+    styled_button(ui, kind, tooltip, selection, availability, (style, config)).clicked()
 }
 
 // Рисуем квадратную кнопку тулбара с рисованной иконкой.
@@ -403,6 +407,18 @@ pub fn toolbar_button(
     availability: Availability,
     config: &AppConfig,
 ) -> bool {
+    tool_response(ui, kind, tooltip, selection, availability, config).clicked()
+}
+
+/// Кнопка инструмента целиком: отклик нужен тем, кто открывает под ней меню.
+pub(super) fn tool_response(
+    ui: &mut Ui,
+    kind: TimelineIconKind,
+    tooltip: &str,
+    selection: Selection,
+    availability: Availability,
+    config: &AppConfig,
+) -> Response {
     let style = ControlStyle::tool(&config.theme);
     styled_button(ui, kind, tooltip, selection, availability, (style, config))
 }
@@ -415,7 +431,7 @@ fn styled_button(
     // Доступность кнопки вместе с причиной: её считает владелец состояния.
     availability: Availability,
     (style, config): (ControlStyle, &AppConfig),
-) -> bool {
+) -> Response {
     // Место под кнопку занимает общий слой контролов: у недоступной кнопки ввод выключен,
     // поэтому она не принимает ни мышь, ни клавиатурный фокус, ни Tab с Enter.
     let response = allocate_control(
@@ -441,20 +457,15 @@ fn styled_button(
     draw_timeline_icon(&painter, square, kind, style.text(state));
     // Доступное имя и роль: подпись и причина недоступности доходят до программы чтения с экрана.
     report_control_accessibility(&response, availability, tooltip);
-    // Нажатие запоминаем до подсказки: обработчики подсказки забирают отклик себе.
-    // Доступная кнопка получает и клик мыши, и Enter со Space при клавиатурном фокусе.
     #[cfg(test)]
     ui.data_mut(|memory| memory.insert_temp(drawn_button_id(kind), response.rect));
-    let pressed = response.clicked();
     // Подсказка объясняет действие, а у выключенной кнопки — ещё и причину.
     match availability.reason() {
         // Недоступная кнопка объясняет, почему она сейчас не работает.
         Some(reason) => response.on_disabled_hover_text(format!("{tooltip}: {reason}")),
         // Доступная кнопка объясняет только действие.
         None => response.on_hover_text(tooltip),
-    };
-    // Нажатие доходит только от работающей кнопки: недоступная его не получает вовсе.
-    pressed
+    }
 }
 
 // Объявить кнопку тулбара программе чтения с экрана: роль, доступность и подпись.
@@ -551,6 +562,7 @@ mod tests {
             // Пауза при скраббинге включена: переключатель режимов показывает это состояние.
             pause_on_scrub: true,
             mixer_visible: false,
+            balance: Availability::enabled(),
         };
         // Контекст один на все кадры: фокус и нажатия живут в нём.
         let context = Context::default();

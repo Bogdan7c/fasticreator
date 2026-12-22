@@ -3,7 +3,8 @@
 //! Рисуется только видимая часть клипа. Чего ещё нет в кэше, панель запоминает
 //! как пожелание, а запросы движку отправляет владелец кэша после отрисовки.
 use super::compound_body::CompoundBody;
-use crate::model::ids::MediaId;
+use crate::model::ids::{ClipId, MediaId, TrackId};
+use crate::model::sound_care::SoundRole;
 use crate::theme::{AppTheme, UNTINTED};
 use crate::{
     media::payload::Waveform,
@@ -30,6 +31,12 @@ pub trait ClipVisuals {
     fn waveform(&self, content: MediaContentKey) -> Option<&Waveform>;
     /// Файл материала не найден: показать и проиграть нечего.
     fn is_missing(&self, media: MediaId) -> bool;
+    /// Во сколько раз выравнивание голоса меняет звук клипа в момент от его начала.
+    fn levelling(&self, clip: ClipId, local: Time) -> f32;
+    /// Во сколько раз дорожка тише в этот момент, потому что уступает речи.
+    fn ducking(&self, track: TrackId, at: Time) -> f32;
+    /// Чем занята звуковая дорожка. `None` — на ней пусто.
+    fn role(&self, track: TrackId) -> Option<SoundRole>;
 }
 
 /// Клип без файла красный и подписан: иначе он выглядит как обычный, а в просмотре чернота.
@@ -49,14 +56,19 @@ fn paint_missing(painter: &Painter, rect: Rect, theme: &AppTheme) {
 
 /// Во сколько раз клип, который занимает `rect`, меняет размах волны под точкой `x`.
 pub(super) fn loudness_at(clip: &Clip, rect: Rect, x: f32) -> f32 {
+    clip.loudness_at(local_time_at(clip, rect, x))
+}
+
+/// Момент от начала клипа под точкой `x`.
+fn local_time_at(clip: &Clip, rect: Rect, x: f32) -> Time {
     let share = f64::from(x - rect.left()) / f64::from(rect.width());
-    let local = (share.clamp(0.0, 1.0) * clip.duration().ticks() as f64) as i64;
-    clip.loudness_at(Time::from_ticks(local))
+    Time::from_ticks((share.clamp(0.0, 1.0) * clip.duration().ticks() as f64) as i64)
 }
 
 /// Клип на экране.
 pub(super) struct ClipBody<'a> {
     pub(super) clip: &'a Clip,
+    pub(super) track: TrackId,
     pub(super) document: &'a Project,
     pub(super) visuals: &'a dyn ClipVisuals,
     pub(super) theme: &'a AppTheme,
@@ -99,12 +111,21 @@ impl ClipBody<'_> {
             }
             MediaKind::Audio => {
                 if let Some(wave) = self.visuals.waveform(content) {
-                    let gain = |x: f32| loudness_at(self.clip, rect, x);
+                    let gain = |x: f32| {
+                        let local = local_time_at(self.clip, rect, x);
+                        self.clip.loudness_at(local) * self.automatic_gain(local)
+                    };
                     let color = self.theme.clip_waveform;
                     waveform::paint(painter, rect, wave, &path, &gain, color);
                 }
             }
         }
+    }
+
+    /// Что с громкостью делает автоматика: волна показывает звук таким, каким он слышен.
+    fn automatic_gain(&self, local: Time) -> f32 {
+        let at = Time::from_ticks(self.clip.start().ticks().saturating_add(local.ticks()));
+        self.visuals.levelling(self.clip.id(), local) * self.visuals.ducking(self.track, at)
     }
 
     fn paint_frames(
@@ -189,6 +210,18 @@ mod tests {
         fn is_missing(&self, _media: MediaId) -> bool {
             false
         }
+
+        fn levelling(&self, _clip: ClipId, _local: Time) -> f32 {
+            1.0
+        }
+
+        fn ducking(&self, _track: TrackId, _at: Time) -> f32 {
+            1.0
+        }
+
+        fn role(&self, _track: TrackId) -> Option<SoundRole> {
+            None
+        }
     }
 
     /// Какие моменты файла просит клип с 10-й по 30-ю секунду на двойной скорости.
@@ -219,6 +252,7 @@ mod tests {
         let mut output = context.run_ui(egui::RawInput::default(), |ui| {
             let body = ClipBody {
                 clip: project.clip(clip).unwrap(),
+                track,
                 document: &project,
                 visuals: &visuals,
                 theme: &AppTheme::default(),

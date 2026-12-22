@@ -138,7 +138,10 @@ impl<'a> CompoundBody<'a> {
                 let share = f64::from(x - rect.left()) / f64::from(rect.width());
                 let inside = (path.at(share) - start).clamp(0.0, clip.duration().as_secs_f64());
                 let local = Time::try_from_secs_f64(inside).unwrap_or(Time::ZERO);
-                gain(x) * track_gain * clip.loudness_at(local)
+                let at = Time::from_ticks(clip.start().ticks().saturating_add(local.ticks()));
+                let automatic =
+                    self.visuals.levelling(clip.id(), local) * self.visuals.ducking(track.id(), at);
+                gain(x) * track_gain * clip.loudness_at(local) * automatic
             };
             match clip.content() {
                 ClipContent::Media(media) => {

@@ -2,6 +2,8 @@
 //!
 //! Значения целые, как и время: два одинаковых положения ползунка всегда равны друг другу.
 
+use super::sound_care::{Ducking, RoleChoice};
+
 /// Сколько делений в одном децибеле.
 const STEPS_PER_DB: f64 = 100.0;
 
@@ -112,6 +114,9 @@ pub struct TrackMix {
     pub balance: Balance,
     /// Слышны только дорожки с этой отметкой, если она есть хоть у одной.
     pub solo: bool,
+    pub role: RoleChoice,
+    /// Насколько дорожка уступает речи.
+    pub ducking: Ducking,
 }
 
 impl TrackMix {
@@ -124,6 +129,9 @@ impl TrackMix {
             volume: Volume::from_gain(self.gain_through(outer) * sides[0].max(sides[1])),
             balance: Balance::from_gains(sides),
             solo: outer.solo,
+            role: self.role,
+            // Обе дорожки уступают одной и той же речи: слышно более глубокое приглушение.
+            ducking: self.ducking.max(outer.ducking),
         }
     }
 
@@ -161,7 +169,7 @@ mod tests {
         let mix = |db, percent| TrackMix {
             volume: Volume::from_db(db),
             balance: Balance::from_percent(percent),
-            solo: false,
+            ..TrackMix::default()
         };
         assert_eq!(mix(-6.0, 0.0).through(mix(-3.0, 0.0)), mix(-9.0, 0.0));
         assert_eq!(mix(-60.0, 0.0).through(mix(12.0, 0.0)), mix(-60.0, 0.0));

@@ -6,6 +6,8 @@ use crate::model::media::{MediaKind, MediaStreams};
 use crate::model::settings::{FrameRate, FrameSize};
 // Импортируем точное время и интервал: длительность источника и диапазон формы волны.
 use crate::model::time::{Time, TimeRange};
+use media_engine::analysis::LoudnessProfile;
+use std::sync::Arc;
 
 // Отчёт об источнике: что сервис узнал о материале при разборе.
 // Это данные сервиса, а не документа: документ получает их командой `AddMediaSource`.
@@ -176,6 +178,8 @@ pub struct Waveform {
     range: TimeRange,
     // Размах амплитуды по долям диапазона, от начала к концу.
     peaks: Vec<WaveformPeak>,
+    /// Громкость того же файла: его слушают один раз и для картинки, и для автоматики.
+    loudness: Arc<LoudnessProfile>,
 }
 
 // Реализация сборки и чтения формы волны.
@@ -183,7 +187,22 @@ impl Waveform {
     // Собираем форму волны из готовых точек.
     pub fn new(range: TimeRange, peaks: Vec<WaveformPeak>) -> Self {
         // Запоминаем диапазон и точки: порядок точек задаёт сервис.
-        Self { range, peaks }
+        Self {
+            range,
+            peaks,
+            loudness: Arc::default(),
+        }
+    }
+
+    pub fn with_loudness(self, loudness: LoudnessProfile) -> Self {
+        Self {
+            loudness: Arc::new(loudness),
+            ..self
+        }
+    }
+
+    pub const fn loudness(&self) -> &Arc<LoudnessProfile> {
+        &self.loudness
     }
 
     // Отдаём диапазон источника.

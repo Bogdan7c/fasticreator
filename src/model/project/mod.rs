@@ -12,6 +12,7 @@
 
 // Импортируем стиль клипа: внешний вид живёт отдельно от времени.
 use crate::model::clip_style::ClipStyle;
+use crate::model::sound_care::{Ducking, RoleChoice, VoiceCare};
 use crate::model::sound_mix::{Balance, TrackMix, Volume};
 // Импортируем творческие данные клипа и переходы проекта.
 use crate::model::creative::{EffectStack, Transition};
@@ -171,6 +172,10 @@ pub enum TrackState {
     Solo(bool),
     Volume(Volume),
     Balance(Balance),
+    /// Чем занята звуковая дорожка.
+    Role(RoleChoice),
+    /// Насколько дорожка уступает речи.
+    Ducking(Ducking),
 }
 
 // Сколько тысячных долей множителя хранит скорость: слайдер не должен давать «мусорные» дроби.
@@ -462,6 +467,7 @@ pub struct Clip {
     enabled: bool,
     /// Плавное появление и исчезновение.
     fades: ClipFades,
+    voice_care: VoiceCare,
     // Внешний вид клипа, который крутит инспектор.
     style: ClipStyle,
     // Анимируемые значения поверх постоянного style; время ключей всегда clip-local.
@@ -502,6 +508,7 @@ impl Clip {
             motion: ClipMotion::Forward,
             enabled: true,
             fades: ClipFades::default(),
+            voice_care: VoiceCare::default(),
             // Новый клип стартует с нейтральным видом.
             style: ClipStyle::default(),
             // Без ключей style остаётся постоянным значением нового клипа.
@@ -607,6 +614,15 @@ impl Clip {
 
     pub const fn speed(&self) -> &SpeedCurve {
         &self.speed
+    }
+
+    /// Берёт ли клип звук прямо из файла: только такой голос можно выровнять.
+    pub fn has_own_voice(&self) -> bool {
+        self.stream == MediaKind::Audio && matches!(self.content, ClipContent::Media(_))
+    }
+
+    pub const fn voice_care(&self) -> VoiceCare {
+        self.voice_care
     }
 
     pub const fn speed_rendering(&self) -> SpeedRendering {

@@ -41,7 +41,7 @@ fn track_mix_and_master_reach_the_engine() {
     let timeline = montage.build();
     let track = |id: TrackId| {
         let mut tracks = timeline.audio_tracks.iter();
-        *tracks.find(|track| track.id == id.value()).unwrap()
+        tracks.find(|track| track.id == id.value()).unwrap().clone()
     };
     assert_eq!(track(upper).gain, 0.0);
     assert_eq!(track(lower).balance.gains(), [1.0, 0.5]);
@@ -114,7 +114,7 @@ fn an_unchanged_compound_is_handed_over_as_the_same_montage() {
     let mut builder = TimelineBuilder::default();
     let mut build = |project: &Project| {
         let plan = Arc::new(PlaybackPlan::snapshot(project).unwrap());
-        let timeline = builder.build(&plan, &HashSet::new());
+        let timeline = builder.build(&plan, &HashSet::new(), &Arc::default());
         match &timeline.audio_clips[0].segment.material {
             Material::Montage(inside) => (inside.clone(), timeline),
             Material::File(_) => panic!("ждали составной клип"),

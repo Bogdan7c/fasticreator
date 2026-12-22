@@ -135,6 +135,9 @@ impl Project {
             target.keyframes = sample.keyframes.clone();
             target.effects = effects;
             target.masks = masks;
+            if target.has_own_voice() && sample.has_own_voice() {
+                target.voice_care = sample.voice_care;
+            }
             if let (Some(own), Some(copied)) =
                 (&mut target.text_presentation, &sample.text_presentation)
             {

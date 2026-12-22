@@ -4,13 +4,19 @@ use super::compound_tests::double_click;
 use super::editing_tests::{PRIMARY, Window, seconds};
 use super::random_edits_tests::drag;
 use crate::editor::EditorCommand;
+use crate::model::ids::TrackId;
+use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::project::{
     Clip, ClipSpec, MediaPlace, NewTrackPlace, Speed, Track, TrackKind, VolumeLine,
 };
+use crate::model::sound_care::SoundRole;
 use crate::model::sound_mix::{Balance, Volume};
 use crate::model::time::{Time, TimeRange};
 use egui::{Key, Modifiers, PointerButton, Pos2, Rect, Vec2, accesskit::Role};
 use egui_kittest::kittest::Queryable as _;
+use media_engine::test_support::media;
+use media_engine::time::MediaTime;
+use std::time::{Duration, Instant};
 
 const LINE: &str = "Clip volume line";
 
@@ -247,6 +253,107 @@ fn solo_silences_the_other_track_until_it_is_released() {
     assert_eq!(heard(&mut window), 2);
 }
 
+/// Кладёт звуковой файл на новую нижнюю дорожку. Монтаж в окне длиной 12 секунд.
+fn add_sound(window: &mut Window, path: &str) -> TrackId {
+    let streams = MediaStreams::only(MediaKind::Audio);
+    let spec = MediaSourceSpec::new(path, streams, seconds(12.0)).with_path(path);
+    let add = EditorCommand::AddMediaSource { spec };
+    window.app().controller.apply(add).unwrap();
+    let media = window.app().document().media_sources().last().unwrap().id();
+    let range = TimeRange::new(Time::ZERO, seconds(12.0)).unwrap();
+    let (stream, speed) = (MediaKind::Audio, Speed::NORMAL);
+    let spec = ClipSpec::media_stream("sound", media, stream, range, Time::ZERO, speed);
+    let place = MediaPlace::NewTrack(NewTrackPlace::Bottom);
+    let insert = EditorCommand::InsertMedia { spec, place };
+    window.app().controller.apply(insert).unwrap();
+    // Файл надо ещё услышать: это работа медиасервиса.
+    for _ in 0..8 {
+        window.settle();
+    }
+    window.app().document().tracks().last().unwrap().id()
+}
+
+/// Громкость автоматики на дорожке движка в этот момент, в децибелах.
+fn automatic_db(window: &mut Window, track: TrackId, at: f64) -> f32 {
+    let timeline = window.app().fake_playback().state().timeline.clone();
+    let mut tracks = timeline.audio_tracks.iter();
+    let track = tracks.find(|heard| heard.id == track.value()).unwrap();
+    track.automation.db_at(MediaTime::from_secs_f64(at))
+}
+
+/// Весь путь мышью: программа сама поняла, где диктор, а где музыка, музыке велели уступать,
+/// и движок получил кривую. Одна отмена возвращает как было.
+#[test]
+fn music_told_to_give_way_is_quieter_under_the_voice_in_the_engine() {
+    let mut window = window();
+    let voice = add_sound(&mut window, "/media/voice.wav");
+    let music = add_sound(&mut window, "/media/song.mp3");
+    let role = |window: &mut Window, track| window.app().sound.automation().role(track);
+    assert_eq!(role(&mut window, voice), Some(SoundRole::Voice));
+    assert_eq!(role(&mut window, music), Some(SoundRole::Music));
+    let name = |window: &mut Window, id| {
+        let document = window.app().document();
+        let mut tracks = document.tracks().iter();
+        tracks
+            .find(|track| track.id() == id)
+            .unwrap()
+            .name()
+            .to_owned()
+    };
+    let menu = format!("{} role", name(&mut window, music));
+    window.click(&menu);
+    window.click("Quieter under voice");
+    let depths = [2.0, 6.0].map(|at| automatic_db(&mut window, music, at));
+    assert_eq!(depths, [0.0, -12.0]);
+    assert_eq!(automatic_db(&mut window, voice, 6.0), 0.0);
+
+    // Диктора назвали музыкой: уступать стало некому.
+    window.press(Modifiers::NONE, Key::Escape);
+    let menu = format!("{} role", name(&mut window, voice));
+    window.click(&menu);
+    window.click("Music");
+    assert_eq!(automatic_db(&mut window, music, 6.0), 0.0);
+    window.press(Modifiers::NONE, Key::Escape);
+    undo(&mut window);
+    assert_eq!(automatic_db(&mut window, music, 6.0), -12.0);
+    undo(&mut window);
+    assert_eq!(automatic_db(&mut window, music, 6.0), 0.0);
+}
+
+#[test]
+fn even_voice_reaches_the_engine_from_the_inspector() {
+    let mut window = window();
+    let track = add_sound(&mut window, "/media/voice.wav");
+    let document = window.app().document();
+    let mut tracks = document.tracks().iter();
+    let clip = tracks.find(|other| other.id() == track).unwrap().clips()[0].id();
+    window.app().state.select_clip(clip);
+    window.settle();
+    let gain = |window: &mut Window| {
+        let timeline = window.app().fake_playback().state().timeline.clone();
+        let mut clips = timeline.audio_clips.iter();
+        let clip = clips.find(|heard| heard.id == clip.value()).unwrap();
+        clip.style.gain_at(MediaTime::from_secs_f64(6.0))
+    };
+    assert_eq!(gain(&mut window), 1.0);
+    let slider = window
+        .harness
+        .get_by_role_and_label(Role::Slider, "Even voice")
+        .rect();
+    let start = slider.left_center() + Vec2::X * 2.0;
+    drag(
+        &mut window,
+        start,
+        &[slider.right_center() + Vec2::X * 40.0],
+        Modifiers::NONE,
+    );
+    // Диктор мока вместе с паузами между слогами говорит на −21 LUFS, ровный голос — на −18.
+    let raised = 20.0 * gain(&mut window).log10();
+    assert!((raised - 3.0).abs() < 0.2, "{raised}");
+    undo(&mut window);
+    assert_eq!(gain(&mut window), 1.0);
+}
+
 #[test]
 fn the_mixer_opens_by_its_button_and_drives_the_master() {
     let mut window = window();
@@ -455,4 +562,45 @@ fn the_line_does_not_get_in_the_way_of_the_clip() {
     );
     undo(&mut window);
     window.assert_pairs(&[(0.0, 8.0)]);
+}
+
+/// Весь путь кнопки: меню, расчёт в своём потоке, одна правка, движок и одна отмена.
+#[test]
+fn balance_button_sets_the_whole_mix_as_one_undo_step() {
+    let mut window = window();
+    // Мок зовёт диктором файл с «voice» в имени, а сводит движок настоящий звук.
+    let voice = media(
+        "window-voice.wav",
+        "-f lavfi -i aevalsrc='0.02*sin(2*PI*300*t)*lt(mod(t,0.7),0.5)*lt(mod(t,8),4)':s=48000:d=12 -ac 2 -c:a pcm_f32le",
+    );
+    add_sound(&mut window, voice.to_str().unwrap());
+    let before = window.app().document().clone();
+    window.click("Balance sound");
+    window.click("Podcast");
+    assert!(window.app().state.balance_progress.is_some());
+    let patience = Instant::now() + Duration::from_secs(60);
+    while window.app().state.balance_progress.is_some() {
+        assert!(Instant::now() < patience, "расчёт не закончился");
+        std::thread::sleep(Duration::from_millis(5));
+        window.settle();
+    }
+    let said = window.app().state.last_notice.clone().unwrap();
+    assert!(said.starts_with("Sound balanced at -1"), "{said}");
+    let audio = window.app().document().settings().audio();
+    let heard = window.app().fake_playback().state().timeline.master;
+    assert_eq!(heard.gain, audio.master().gain());
+    assert_eq!(heard.ceiling, Volume::from_db(-1.0).gain());
+    undo(&mut window);
+    assert!(*window.app().document() == before);
+}
+
+#[test]
+fn peak_limit_leaves_a_margin_by_a_click() {
+    let mut window = window();
+    window.click("Mixer");
+    let ceiling = |window: &mut Window| window.app().document().settings().audio().ceiling().db();
+    window.click("Peak limit");
+    assert_eq!(ceiling(&mut window), -1.0);
+    window.click("Peak limit");
+    assert_eq!(ceiling(&mut window), 0.0);
 }

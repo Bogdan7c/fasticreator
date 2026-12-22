@@ -17,7 +17,9 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Самая новая версия, которую понимает редактор. Растёт, когда прежний редактор не смог бы
 /// прочитать файл, а не когда добавляется поле.
-pub const FORMAT_VERSION: u32 = 8;
+pub const FORMAT_VERSION: u32 = 9;
+/// Версия файла, где звук сведён только руками: без приглушения под речь и ровного голоса.
+pub const FORMAT_VERSION_WITHOUT_SOUND_CARE: u32 = 8;
 /// Версия файла, где у дорожек нет своей громкости, баланса и соло.
 pub const FORMAT_VERSION_WITHOUT_MIX: u32 = 7;
 /// Версия файла с простыми титрами: только размер, цвет и выравнивание.
@@ -105,6 +107,9 @@ pub struct AudioFile {
     /// Общая громкость проекта в децибелах.
     #[serde(default, skip_serializing_if = "is_default")]
     pub master_db: f64,
+    /// Потолок пиков в децибелах.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub ceiling_db: f64,
 }
 
 // Качество preview в файле проекта.
@@ -189,6 +194,12 @@ pub struct TrackFile {
     /// Сдвиг между каналами: от −100 (левый) до 100 (правый).
     #[serde(default, skip_serializing_if = "is_default")]
     pub balance: f64,
+    /// Чем занята дорожка; без поля программа догадывается сама.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<SoundRoleFile>,
+    /// На сколько децибел дорожка убавляется под речь.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub ducking_db: f64,
     // Клипы дорожки. Порядок в файле не обязателен: дорожка держит порядок по времени.
     pub clips: Vec<ClipFile>,
 }
@@ -204,6 +215,15 @@ pub enum TrackKindFile {
     Text,
     // Звуковая дорожка.
     Audio,
+}
+
+/// Чем занята звуковая дорожка.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SoundRoleFile {
+    Voice,
+    Music,
+    Effects,
 }
 
 // Клип в файле.
@@ -243,6 +263,9 @@ pub struct ClipFile {
     pub disabled: bool,
     #[serde(default, skip_serializing_if = "is_default")]
     pub fades: FadesFile,
+    /// Насколько выровнен голос, в процентах.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub voice_evenness: f32,
     // Свойства клипа из инспектора.
     pub style: StyleFile,
     /// Анимация вида: только те свойства, у которых есть ключи.
@@ -568,6 +591,7 @@ mod tests {
                         sample_rate_hz: 48_000,
                         channels: 2,
                         master_db: 0.0,
+                        ceiling_db: 0.0,
                     },
                     // Сохраняем полное качество по умолчанию: старые файлы читаются тем же режимом.
                     preview_quality: PreviewQualityFile::Full,

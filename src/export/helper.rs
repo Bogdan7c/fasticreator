@@ -2,6 +2,7 @@
 use super::protocol::{ExportTask, HelperMessage, to_line};
 use super::request::{ExportCodec, ExportContainer};
 use crate::engine::{
+    automation::{SoundAutomation, listen_to},
     build_timeline,
     plan::{MontagePlan, PlaybackPlan},
 };
@@ -117,7 +118,9 @@ fn perform(task: &ExportTask, cancel: &AtomicBool) -> Result<(), Stop> {
     if !lost.is_empty() {
         return Err(Stop::Failed(format!("Missing files: {}", lost.join(", "))));
     }
-    let timeline = build_timeline(&plan, &offline);
+    let hearing = listen_to(&plan, cancel)?;
+    let automation = SoundAutomation::of(&plan, &hearing);
+    let timeline = build_timeline(&plan, &offline, &automation);
     let gpu = Gpu::headless(Validation::from_environment()).map_err(EngineError::from)?;
     let mut reported = 0.0;
     export(&gpu, &timeline, &settings(task), cancel, &mut |done| {

@@ -3,6 +3,7 @@
 mod playback_bridge;
 mod sequences;
 mod services;
+mod sound_keeper;
 
 use egui::{Key, Modifiers, ViewportCommand};
 
@@ -53,10 +54,12 @@ use presentation::FramePresentation;
 // Импортируем кэш library media presentation.
 use library_media::LibraryMediaPresentation;
 // Подмодуль выбора файла проекта: системный диалог и подставной выбор в тестах.
+mod balance_actions;
 mod file_dialogs;
 mod file_requests;
 mod picker;
 mod relink;
+pub(crate) mod sound_balance;
 // Подмодуль потока работы с файлом: путь, запись, чтение и вопросы пользователю.
 // Модуль открыт внутри crate: надписи интерфейса объясняют события этого потока.
 pub(crate) mod save_flow;
@@ -112,6 +115,9 @@ pub struct EditorApp {
     fake_playback: Option<crate::engine::fake::FakePlayback>,
     /// Владелец проигрывателя; панели видят только его отражение в состоянии.
     playback: playback_bridge::PlaybackBridge,
+    /// Что услышано в файлах и какие кривые громкости из этого вышли.
+    sound: sound_keeper::SoundKeeper,
+    balancer: sound_balance::SoundBalancer,
     /// Правка под мышью: просмотр показывает его, документ о нём не знает.
     preview: Option<crate::ui::inspector::LivePreview>,
     /// Шрифты, добавленные из файлов.
@@ -255,6 +261,8 @@ impl EditorApp {
             #[cfg(test)]
             fake_playback: services.fake_playback,
             playback: playback_bridge::PlaybackBridge::new(services.playback),
+            sound: sound_keeper::SoundKeeper::default(),
+            balancer: sound_balance::SoundBalancer::default(),
             preview: None,
             fonts: FontShelf::default(),
             // Конфиг темы, геометрии и подписей.
@@ -315,6 +323,8 @@ impl EditorApp {
         origin: DocumentOrigin,
     ) {
         self.playback.replace_document();
+        self.sound.forget();
+        self.balancer.stop();
         // Документ, история и контрольная точка заменяются владельцем документа.
         self.controller.replace_document(document, origin);
         // Старый pointer snapshot и crop mode относятся к прежним ClipId и не переживают проект.
@@ -482,6 +492,7 @@ impl EditorApp {
         let frame_time = ui.input(|input| input.time);
         // Позиция и режим приходят от common clock; observation не создаёт seek.
         self.pump_playback(ui.ctx());
+        self.follow_sound_balance(ui.ctx());
         // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
         layout::show_panels(self, ui);
         // Видимые карточки библиотеки получают каждый свою миниатюру или форму волны.
@@ -917,6 +928,8 @@ impl EditorApp {
                 timeline::TimelineAction::Editor(request) => {
                     self.invoke_editor_action(request, context)
                 }
+                timeline::TimelineAction::BalanceSound(target) => self.balance_sound(target),
+                timeline::TimelineAction::StopBalancingSound => self.balancer.stop(),
                 timeline::TimelineAction::OpenCompoundClip(clip) => self.open_compound_clip(clip),
                 timeline::TimelineAction::OpenSequence(sequence) => self.open_sequence(sequence),
                 timeline::TimelineAction::Creative(drop) => self.apply_creative_drop(drop),

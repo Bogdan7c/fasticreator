@@ -287,6 +287,7 @@ pub(crate) fn project_with_asset_path(
                     motion: Default::default(),
                     enabled: true,
                     fades: Default::default(),
+                    voice_care: Default::default(),
                     // Свойства клипа по умолчанию.
                     style: Default::default(),
                     // Fixture начинается без keyframe-анимации.

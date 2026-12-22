@@ -11,8 +11,14 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-/// Сколько отсчётов читать за раз при построении формы волны.
-const WAVEFORM_BLOCK: usize = 4096;
+mod loudness;
+
+use loudness::ProfileMeter;
+
+pub use loudness::LoudnessProfile;
+
+/// Сколько значений читать за раз.
+const LISTENING_BLOCK: usize = 4096;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MediaInfo {
@@ -121,45 +127,87 @@ fn codec_name(stream: &format::stream::Stream<'_>) -> String {
     stream.parameters().id().name().to_owned()
 }
 
-/// Пиковая громкость на каждый равный отрезок файла, от 0 до 1.
-pub fn waveform(path: &Path, peaks_per_second: u32, cancel: &AtomicBool) -> Result<Vec<f32>> {
-    let format = AudioFormat {
-        sample_rate: 48_000,
-        channels: 1,
+/// Файл слушают так, как он звучит в монтаже: сведение каналов в один меняет громкость.
+const HEARING: AudioFormat = AudioFormat {
+    sample_rate: 48_000,
+    channels: 2,
+};
+
+/// Что узнали о звуке файла, прослушав его один раз.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HeardFile {
+    /// Пиковая громкость на каждый равный отрезок файла, от 0 до 1.
+    pub peaks: Vec<f32>,
+    pub loudness: LoudnessProfile,
+}
+
+/// Слушает файл от начала до конца: для картинки волны и для автоматики громкости.
+pub fn listen(path: &Path, peaks_per_second: u32, cancel: &AtomicBool) -> Result<HeardFile> {
+    let shape = AudioShape {
+        format: HEARING,
+        speed: PlaybackSpeed::NORMAL,
     };
-    let mut reader = AudioReader::open(
-        path,
-        AudioShape {
-            format,
-            speed: PlaybackSpeed::NORMAL,
-        },
-    )?;
-    let samples_per_peak = (format.sample_rate / peaks_per_second.max(1)).max(1) as usize;
-    let mut peaks = Vec::new();
-    let mut current = 0f32;
-    let mut counted = 0;
-    let mut block = vec![0.0; WAVEFORM_BLOCK];
+    let mut reader = AudioReader::open(path, shape)?;
+    let mut peaks = PeakMeter::new(peaks_per_second);
+    let mut loudness = ProfileMeter::new(HEARING);
+    let mut block = vec![0.0; LISTENING_BLOCK];
     loop {
         if cancel.load(Ordering::Relaxed) {
             return Err(EngineError::Cancelled);
         }
         let read = reader.read(&mut block)?;
-        for sample in &block[..read] {
-            current = current.max(sample.abs());
-            counted += 1;
-            if counted == samples_per_peak {
-                peaks.push(current.min(1.0));
-                (current, counted) = (0.0, 0);
-            }
+        for frame in block[..read].chunks_exact(usize::from(HEARING.channels)) {
+            peaks.push(frame);
+            loudness.push(frame);
         }
         if read < block.len() {
             break;
         }
     }
-    if counted > 0 {
-        peaks.push(current.min(1.0));
+    Ok(HeardFile {
+        peaks: peaks.finish(),
+        loudness: loudness.finish(),
+    })
+}
+
+/// Собирает пики волны.
+struct PeakMeter {
+    length: usize,
+    counted: usize,
+    highest: f32,
+    peaks: Vec<f32>,
+}
+
+impl PeakMeter {
+    fn new(peaks_per_second: u32) -> Self {
+        Self {
+            length: (HEARING.sample_rate / peaks_per_second.max(1)).max(1) as usize,
+            counted: 0,
+            highest: 0.0,
+            peaks: Vec::new(),
+        }
     }
-    Ok(peaks)
+
+    fn push(&mut self, frame: &[f32]) {
+        let highest = |peak: f32, sample: &f32| peak.max(sample.abs());
+        self.highest = frame.iter().fold(self.highest, highest);
+        self.counted += 1;
+        if self.counted == self.length {
+            self.close();
+        }
+    }
+
+    fn close(&mut self) {
+        self.peaks.push(self.highest.min(1.0));
+        (self.highest, self.counted) = (0.0, 0);
+    }
+
+    fn finish(mut self) -> Vec<f32> {
+        if self.counted > 0 {
+            self.close();
+        }
+        self.peaks
+    }
 }
 
 #[cfg(test)]
@@ -233,11 +281,12 @@ mod tests {
             "steps.wav",
             "-f lavfi -i aevalsrc=if(lt(t\\,1)\\,0.1\\,0.8)*sin(2*PI*440*t):s=48000:d=2",
         );
-        let peaks = waveform(&path, 50, &AtomicBool::new(false)).unwrap();
+        let peaks = listen(&path, 50, &AtomicBool::new(false)).unwrap().peaks;
         assert_eq!(peaks.len(), 100);
-        assert!((peaks[20] - 0.1).abs() < 0.01 && (peaks[80] - 0.8).abs() < 0.01);
+        // Один канал расходится на две колонки с той же общей мощностью: множитель 0,707.
+        assert!((peaks[20] - 0.0707).abs() < 0.005 && (peaks[80] - 0.566).abs() < 0.01);
         assert_eq!(
-            waveform(&path, 50, &AtomicBool::new(true)),
+            listen(&path, 50, &AtomicBool::new(true)),
             Err(EngineError::Cancelled)
         );
     }

@@ -3,6 +3,7 @@
 //! так модель не знает про надписи, а интерфейс не разбирает строки причин.
 
 // Импортируем путь и время: подсказка сохранения называет файл и время записи.
+use crate::app::sound_balance::Unbalanced;
 use media_engine::error::{EngineError, StreamKind};
 use std::path::Path;
 // Импортируем системное время: подсказка считает, сколько прошло с успешной записи.
@@ -412,6 +413,18 @@ pub fn engine_error_text(error: &EngineError) -> String {
 }
 
 /// Почему файл не годится как таблица цвета.
+/// Чем кончился баланс звука.
+pub(crate) fn balanced_text(loudness: f64) -> String {
+    format!("Sound balanced at {loudness:.1} LUFS.")
+}
+
+pub(crate) fn unbalanced_text(reason: &Unbalanced) -> String {
+    match reason {
+        Unbalanced::Silent => "There is nothing to hear yet.".to_owned(),
+        Unbalanced::Failed(error) => engine_error_text(error),
+    }
+}
+
 pub fn lut_error_text(error: &EngineError) -> String {
     match error {
         EngineError::Open { path, .. } => {

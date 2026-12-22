@@ -1,8 +1,13 @@
 //! Громкость, баланс, соло и общий выход в файле проекта.
-use crate::model::project::{Project, TrackKind, TrackState};
+use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
+use crate::model::project::{ClipSpec, Project, Speed, TrackKind, TrackState};
+use crate::model::sound_care::{Ducking, RoleChoice, SoundRole, VoiceCare};
 use crate::model::sound_mix::{Balance, TrackMix, Volume};
+use crate::model::time::{Time, TimeRange};
 use crate::project_file::read::decode;
-use crate::project_file::schema::{FORMAT_VERSION, FORMAT_VERSION_WITHOUT_LAYERS};
+use crate::project_file::schema::{
+    FORMAT_VERSION, FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_SOUND_CARE,
+};
 use crate::project_file::write::encode;
 use serde_json::{Value, json};
 
@@ -28,6 +33,44 @@ fn a_mix_survives_the_file() {
     let settings = project.settings();
     let audio = settings.audio().with_master(Volume::from_db(2.5));
     project.set_settings(settings.with_audio(audio));
+    let file = file_of(&project);
+    assert_eq!(file["version"], FORMAT_VERSION_WITHOUT_SOUND_CARE);
+    assert!(reopen(&file) == project);
+}
+
+/// Прежняя версия программы потеряла бы приглушение и ровный голос молча, поэтому такой файл
+/// она открывать не должна.
+#[test]
+fn sound_care_survives_the_file_in_a_new_format() {
+    for state in [
+        TrackState::Role(RoleChoice::Chosen(SoundRole::Effects)),
+        TrackState::Ducking(Ducking::from_db(9.0)),
+    ] {
+        let mut project = Project::new(Default::default());
+        let track = project.add_track(TrackKind::Audio, "A1");
+        project.set_track_state(track, state).unwrap();
+        let file = file_of(&project);
+        assert_eq!(file["version"], FORMAT_VERSION);
+        assert!(reopen(&file) == project, "{state:?}");
+    }
+    let mut project = Project::new(Default::default());
+    let track = project.add_track(TrackKind::Audio, "A1");
+    let length = Time::try_from_secs_f64(5.0).unwrap();
+    let streams = MediaStreams::only(MediaKind::Audio);
+    let source = MediaSourceSpec::new("voice.wav", streams, length);
+    let media = project.add_source(source).unwrap();
+    let range = TimeRange::new(Time::ZERO, length).unwrap();
+    let spec = ClipSpec::media_stream(
+        "voice",
+        media,
+        MediaKind::Audio,
+        range,
+        Time::ZERO,
+        Speed::NORMAL,
+    );
+    let clip = project.add_clip(track, spec).unwrap();
+    let care = VoiceCare::default().with_evenness(70.0);
+    project.set_clip_voice_care(clip, care).unwrap();
     let file = file_of(&project);
     assert_eq!(file["version"], FORMAT_VERSION);
     assert!(reopen(&file) == project);
@@ -58,7 +101,7 @@ fn volumes_beyond_the_scale_are_pressed_to_its_edge() {
     let expected = TrackMix {
         volume: Volume::LOUDEST,
         balance: Balance::from_percent(-100.0),
-        solo: false,
+        ..TrackMix::default()
     };
     assert_eq!(mix, expected);
 }

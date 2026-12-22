@@ -8,6 +8,7 @@ use crate::model::media::MediaKind;
 use crate::model::project::{
     Clip, ClipContent, ClipFades, ClipMotion, SpeedStretch, Track, TrackKind,
 };
+use crate::model::sound_care::VoiceCare;
 use crate::model::sound_mix::TrackMix;
 use crate::model::speed_curve::{SpeedCurve, SpeedRendering};
 use crate::model::text::TextPresentation;
@@ -159,6 +160,21 @@ impl PlaybackClip {
         self.clip.enabled()
     }
 
+    /// Какой кусок материала показан.
+    pub fn source_range(&self) -> crate::model::time::TimeSpan {
+        self.clip.source_range()
+    }
+    /// Момент монтажа, в который слышен момент материала; за краями клипа — тоже.
+    pub fn timeline_time_of(&self, source: Time) -> Time {
+        self.clip.timeline_time_of(source)
+    }
+    /// Во сколько раз клип меняет размах волны в момент от своего начала.
+    pub fn loudness_at(&self, local: Time) -> f32 {
+        self.clip.loudness_at(local)
+    }
+    pub fn voice_care(&self) -> VoiceCare {
+        self.clip.voice_care()
+    }
     pub fn fades(&self) -> ClipFades {
         self.clip.fades()
     }

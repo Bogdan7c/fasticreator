@@ -565,7 +565,8 @@ impl EditorApp {
         worked
     }
 
-    /// Что нужно этому кадру окна: сначала карточки в порядке показа, потом клипы.
+    /// Что нужно этому кадру окна: сначала карточки в порядке показа, потом клипы, а за ними
+    /// файлы, которых ещё не слышала автоматика звука.
     fn wanted_library_media(&mut self) -> Vec<LibraryMediaRequest> {
         let clips = self.filmstrips.take_wanted_waveforms();
         let document = self.controller.document();
@@ -587,6 +588,7 @@ impl EditorApp {
         });
         let clips = clips
             .into_iter()
+            .chain(self.sound.unheard().iter().copied())
             .filter(|content| is_current(content))
             .map(LibraryMediaRequest::Waveform);
         let mut seen = HashSet::new();
@@ -685,6 +687,9 @@ impl EditorApp {
         if source.content_key() != expected {
             self.library_media.discard_request(request);
             return true;
+        }
+        if expected.media() == media {
+            self.sound.learn(expected, &waveform);
         }
         // Cache проверяет kind и источник payload, закрывая malformed terminal event.
         self.library_media.accept_waveform(request, media, waveform)

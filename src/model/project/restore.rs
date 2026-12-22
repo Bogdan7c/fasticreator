@@ -7,6 +7,7 @@
 
 // Импортируем стандартные коллекции: множество занятых номеров и дорожки групп связей.
 use crate::model::mask::MaskStack;
+use crate::model::sound_care::VoiceCare;
 use crate::model::sound_mix::TrackMix;
 use std::collections::{HashMap, HashSet};
 
@@ -89,6 +90,7 @@ pub struct ClipRestore {
     pub enabled: bool,
     /// Плавное появление и исчезновение.
     pub fades: ClipFades,
+    pub voice_care: VoiceCare,
     // Внешний вид клипа: свойства инспектора.
     pub style: ClipStyle,
     // Проверенные keyframe-дорожки клипа.
@@ -378,7 +380,7 @@ impl Project {
                     }
                 };
                 // Собираем клип из описания.
-                let built = Clip {
+                let mut built = Clip {
                     // Идентификатор остаётся тем, что был записан в файле.
                     id: clip.id,
                     // Подпись клипа.
@@ -399,6 +401,7 @@ impl Project {
                     motion: clip.motion,
                     enabled: clip.enabled,
                     fades: clip.fades,
+                    voice_care: VoiceCare::default(),
                     // Свойства inspector.
                     style: clip.style,
                     // Ключи были проверены файловым слоем до сборки документа.
@@ -409,6 +412,9 @@ impl Project {
                     // Метка связи с другими экземплярами того же материала.
                     link,
                 };
+                if built.has_own_voice() {
+                    built.voice_care = clip.voice_care;
+                }
                 // `ProjectRestore` публичен и может прийти не только из JSON-reader.
                 // Повторяем проверку границы здесь, чтобы ни один внешний путь не собрал
                 // клип с ключами за его clip-local концом.
@@ -597,6 +603,7 @@ mod tests {
             motion: Default::default(),
             enabled: true,
             fades: Default::default(),
+            voice_care: Default::default(),
             // Свойства по умолчанию.
             style: ClipStyle::default(),
             // Тестовый клип без анимации хранит только постоянный style.

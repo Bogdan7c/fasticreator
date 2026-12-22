@@ -1,11 +1,11 @@
 //! Микшер справа от дорожек: полоса каждой звуковой дорожки и общий выход.
 //!
 //! Спрятан, пока его не позовут кнопкой: для простого монтажа хватает ползунка в заголовке.
-use super::TimelineAction;
 use super::track_sound::{
     FaderPlace, SoundDocuments, letter_button, show_balance, show_volume, sound_name,
     volume_command,
 };
+use super::{TimelineAction, track_role};
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::{
@@ -16,7 +16,8 @@ use crate::model::{
 };
 use crate::state::{UiState, sound_drag::FaderTarget};
 use crate::theme::fonts;
-use crate::widgets::control::{Availability, Selection};
+use crate::theme::shape::SMALL_RADIUS;
+use crate::widgets::control::{Availability, ControlState, Selection, focus_stroke};
 use crate::widgets::fader::FaderAxis;
 use crate::widgets::level_meter::{MeterAxis, MeterReading, follow_level, paint_beside_fader};
 use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberValue};
@@ -31,6 +32,7 @@ const MASTER_WIDTH: f32 = 82.0;
 const LARGEST_SHARE: f32 = 0.45;
 const PADDING: f32 = 6.0;
 const NAME_HEIGHT: f32 = 16.0;
+const ROLE_SIZE: f32 = 16.0;
 const BALANCE_HEIGHT: f32 = 16.0;
 const VALUE_HEIGHT: f32 = 22.0;
 const BUTTONS_HEIGHT: f32 = 20.0;
@@ -172,7 +174,20 @@ fn show_track(
         config.theme.text_primary
     };
     let name = sound_name(documents.shown, track);
-    show_name(ui, parts.name, &name, ink);
+    let mut rest = parts.name;
+    let mark = Rect::from_center_size(
+        Pos2::new(rest.left() + ROLE_SIZE / 2.0, rest.center().y),
+        Vec2::splat(ROLE_SIZE),
+    );
+    rest.min.x = mark.right() + GAP;
+    let quiet = if silenced {
+        ink
+    } else {
+        config.theme.text_secondary
+    };
+    let place = (mark, "mixer_role");
+    track_role::show(ui, place, documents, (track, quiet), config, actions);
+    show_name(ui, rest, &name, ink);
     let hand = &mut state.timeline.sound_hand;
     if let Some(rect) = parts.balance {
         let place = FaderPlace {
@@ -244,7 +259,7 @@ fn show_master(
         show_value(ui, rect, (documents, target, volume), config, actions);
     }
     if let Some(rect) = parts.buttons {
-        show_limiter(ui, rect, reduction, config);
+        show_limiter(ui, rect, (documents.shown, reduction), config, actions);
     }
 }
 
@@ -399,20 +414,44 @@ fn show_loudness(
     ));
 }
 
-/// Работа ограничителя: молчит он или прямо сейчас убавляет.
-fn show_limiter(ui: &Ui, rect: Rect, reduction_db: f32, config: &AppConfig) {
+/// Запас под пределом, который ставит нажатие: столько просят площадки для показа.
+const SAFE_CEILING_DB: f64 = -1.0;
+
+/// Ограничитель: выше какого уровня звук не выпускают и убавляет ли он прямо сейчас.
+/// Нажатие оставляет под пределом запас или убирает его.
+fn show_limiter(
+    ui: &Ui,
+    rect: Rect,
+    (document, reduction_db): (&Project, f32),
+    config: &AppConfig,
+    actions: &mut Vec<TimelineAction>,
+) {
     let theme = &config.theme;
+    let settings = document.settings();
+    let ceiling = settings.audio().ceiling();
+    let response = ui.interact(rect, Id::new("mixer_limiter"), Sense::click());
+    let state = ControlState::of(&response, Selection::Normal, Availability::enabled());
+    if state.is_engaged() {
+        ui.painter()
+            .rect_filled(rect, SMALL_RADIUS, theme.surface_hover);
+    }
+    ui.painter().rect_stroke(
+        rect,
+        SMALL_RADIUS,
+        focus_stroke(theme, state, 1.5),
+        egui::StrokeKind::Inside,
+    );
     let reduced = Volume::from_db(-f64::from(reduction_db));
     let working = reduction_db >= 0.1;
     let ink = if working {
         theme.level_loud
     } else {
-        theme.text_disabled
+        theme.text_secondary
     };
     let text = if working {
         format!("Limit {}", volume_text(reduced))
     } else {
-        "Limit".to_owned()
+        format!("Max {:.0} dB", ceiling.db())
     };
     ui.painter().text(
         rect.center(),
@@ -421,9 +460,18 @@ fn show_limiter(ui: &Ui, rect: Rect, reduction_db: f32, config: &AppConfig) {
         FontId::proportional(10.5),
         ink,
     );
-    let response = ui.interact(rect, Id::new("mixer_limiter"), Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &text));
-    response.on_hover_text("Turns down the loudest moments so the sound never crackles.");
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Peak limit"));
+    let hint = "Turns down the loudest moments so the sound never crackles.\n\
+        Click to switch between 0 dB and -1 dB: the margin helps after upload.";
+    if response.on_hover_text(hint).clicked() {
+        let next = if ceiling == Volume::UNITY {
+            Volume::from_db(SAFE_CEILING_DB)
+        } else {
+            Volume::UNITY
+        };
+        let settings = settings.with_audio(settings.audio().with_ceiling(next));
+        actions.push(EditorAction::Command(EditorCommand::SetProjectSettings { settings }).into());
+    }
 }
 
 #[cfg(test)]

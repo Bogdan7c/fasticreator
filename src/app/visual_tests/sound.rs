@@ -5,6 +5,7 @@ use crate::app::EditorApp;
 use crate::editor::{EditorCommand, volume_edit::with_point_at};
 use crate::model::fixtures::FixtureId;
 use crate::model::project::{TrackKind, TrackState, VolumeLine};
+use crate::model::sound_care::Ducking;
 use crate::model::sound_mix::{Balance, Volume};
 use crate::model::time::Time;
 use egui::Vec2;
@@ -14,8 +15,24 @@ use media_engine::audio::{Loudness, SoundLevels, TrackLevel};
 pub(super) fn gallery(mode: Evidence) {
     let mut ui = mixed_window("version = 2\ntheme = \"dark\"\n");
     evidence(&mut ui, "mixer", mode);
+    open_role_menu(&mut ui);
+    evidence(&mut ui, "track-role-menu", mode);
     let mut ui = mixed_window("version = 2\ntheme = \"light\"\n");
     evidence(&mut ui, "light-mixer", mode);
+}
+
+/// Музыке велено уступать речи, и меню её дорожки открыто.
+fn open_role_menu(ui: &mut Harness<'static, EditorApp>) {
+    let app = ui.state_mut();
+    let mut tracks = app.document().tracks().iter();
+    let track = tracks.find(|track| track.mix().solo).unwrap().id();
+    let state = TrackState::Ducking(Ducking::USUAL);
+    let command = EditorCommand::SetTrackState { track, state };
+    app.controller.apply(command).unwrap();
+    let mut marks = ui.get_all_by_label("Audio 1 role");
+    marks.next().unwrap().click();
+    drop(marks);
+    settle(ui);
 }
 
 /// Музыка тише речи, на ней две точки громкости, общий выход упёрся в ограничитель.

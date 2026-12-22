@@ -5,6 +5,7 @@
 //! поэтому команда, собранная до изменения документа, не попадёт «в соседний» объект.
 
 use crate::model::project::NewTrackPlace;
+use crate::model::sound_care::VoiceCare;
 use crate::model::speed_curve::SpeedRendering;
 // Импортируем стиль клипа: правка свойств приходит готовым значением.
 use crate::model::clip_style::ClipStyle;
@@ -132,6 +133,11 @@ pub enum EditorCommand {
     SetClipFades {
         clip: ClipId,
         fades: ClipFades,
+    },
+    /// Насколько ровным сделать голос клипа.
+    SetClipVoiceCare {
+        clip: ClipId,
+        care: VoiceCare,
     },
     /// Заменить громкость клипа целиком: число или весь ход по ключам.
     SetClipVolumeLine {

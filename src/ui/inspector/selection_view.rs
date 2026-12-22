@@ -14,6 +14,7 @@ use crate::model::media::MediaKind;
 use crate::model::project::{
     Clip, ClipContent, ClipFades, ClipMotion, ClipPace, GapPolicy, LinkPolicy, Project, Speed,
 };
+use crate::model::sound_care::VoiceCare;
 use crate::model::speed_curve::{Focus, SpeedCurve, SpeedPreset, SpeedRendering};
 use crate::model::time::Time;
 use crate::state::selection::ClipSelection;
@@ -256,6 +257,22 @@ impl<'project> InspectorSelection<'project> {
             (fades != item.clip.fades()).then_some(EditorCommand::SetClipFades {
                 clip: item.id,
                 fades,
+            })
+        });
+        pack_commands(parts.collect())
+    }
+
+    /// Меняет заботу о голосе у клипов, которые берут звук из файла.
+    pub(crate) fn change_voice_care(
+        &self,
+        change: impl Fn(VoiceCare) -> VoiceCare,
+    ) -> Option<EditorCommand> {
+        let speaking = self.items.iter().filter(|item| item.clip.has_own_voice());
+        let parts = speaking.filter_map(|item| {
+            let care = change(item.clip.voice_care());
+            (care != item.clip.voice_care()).then_some(EditorCommand::SetClipVoiceCare {
+                clip: item.id,
+                care,
             })
         });
         pack_commands(parts.collect())

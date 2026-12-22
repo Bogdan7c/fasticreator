@@ -15,6 +15,7 @@ use crate::model::project::{
     Clip, ClipContent, ClipOpError, ClipSpec, LinkPolicy, MediaPlace, Speed, TrackKind,
     track_cleanup::automatic_name,
 };
+use crate::model::sound_care::Ducking;
 use crate::model::time::{Time, TimeRange};
 
 /// Что появилось вместо выбранных клипов.
@@ -48,11 +49,21 @@ impl Project {
             .and_then(|(start, end)| TimeRange::new(start, end).ok())
             .ok_or(ClipOpError::ClipNotFound)?;
         // Внутри соло значит то же, что и снаружи, но сам составной клип тоже должно быть слышно.
-        let presence = Presence::NORMAL.with_solo(self.any_on_solo(&chosen));
+        // Уступать речи внутри одной музыки некому: она остаётся снаружи, туда же идёт и
+        // приглушение.
+        let ducking = self.shared_ducking(&chosen);
+        let presence = Presence::NORMAL
+            .with_solo(self.any_on_solo(&chosen))
+            .with_ducking(ducking);
         let seat = self.picture_seat_for(&chosen);
         let transitions = self.transitions.clone();
 
-        let montage = self.lift_out(&chosen, span.start());
+        let mut montage = self.lift_out(&chosen, span.start());
+        if ducking.is_on() {
+            for track in &mut montage.tracks {
+                track.mix.ducking = Ducking::OFF;
+            }
+        }
         let name = self.next_compound_name();
         let compound = self.add_compound(name.clone(), montage);
         let streams = self
@@ -92,6 +103,23 @@ impl Project {
     fn any_on_solo(&self, clips: &[ClipId]) -> bool {
         let mut on_solo = self.tracks.iter().filter(|track| track.mix.solo);
         on_solo.any(|track| clips.iter().any(|clip| track.clip(*clip).is_some()))
+    }
+
+    /// Приглушение, если под речь убавлены все выбранные звуки. Когда рядом сворачивают и то,
+    /// что не убавлено, речь скорее всего среди него, и приглушение остаётся внутри.
+    fn shared_ducking(&self, clips: &[ClipId]) -> Ducking {
+        let sounding = self.tracks.iter().filter(|track| {
+            let mut own = clips.iter().filter_map(|clip| track.clip(*clip));
+            track.kind == TrackKind::Audio && own.any(|clip| !clip.is_adjustment())
+        });
+        let mut deepest = Ducking::OFF;
+        for track in sounding {
+            if !track.mix.ducking.is_on() {
+                return Ducking::OFF;
+            }
+            deepest = deepest.max(track.mix.ducking);
+        }
+        deepest
     }
 
     /// Вынимает клипы вместе с порядком дорожек и переходами между ними. Начало — в `origin`.

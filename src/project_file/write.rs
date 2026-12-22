@@ -4,8 +4,8 @@
 
 // Импортируем вид анимации и свойства клипа: их записывает инспектор.
 use super::schema::{
-    ClipMotionFile, FORMAT_VERSION_WITHOUT_SPEED_POINTS, FORMAT_VERSION_WITHOUT_TEXT_DESIGN,
-    FadesFile,
+    ClipMotionFile, FORMAT_VERSION_WITHOUT_SOUND_CARE, FORMAT_VERSION_WITHOUT_SPEED_POINTS,
+    FORMAT_VERSION_WITHOUT_TEXT_DESIGN, FadesFile, SoundRoleFile,
 };
 use super::speed::speed_points_file;
 use super::text::{is_simple, text_presentation_file};
@@ -13,6 +13,7 @@ use crate::model::blend::BlendMode;
 use crate::model::clip_style::{AnimationPreset, ClipStyle};
 use crate::model::creative::{EffectInstance, EffectKind, Transition, TransitionKind};
 use crate::model::project::ClipMotion;
+use crate::model::sound_care::{RoleChoice, SoundRole, VoiceCare};
 use crate::model::sound_mix::{TrackMix, Volume};
 use crate::model::speed_curve::SpeedRendering;
 // Импортируем типы дорожек: вид дорожки записывается словом.
@@ -66,12 +67,17 @@ fn format_version(project: &Project) -> u32 {
     let has_speed_points = |clip: &Clip| {
         clip.speed().constant().is_none() || clip.speed_rendering() != SpeedRendering::default()
     };
+    let has_voice_care = |clip: &Clip| clip.voice_care() != VoiceCare::default();
     let has_text_design = |clip: &Clip| {
         let mut text = clip.text_presentation().into_iter();
         text.any(|text| !is_simple(text))
     };
-    if is_mixed(project) {
+    let has_ceiling = project.settings().audio().ceiling() != Volume::UNITY;
+    let has_automation = has_track(project, |mix| !is_mixed_by_hand(mix));
+    if has_ceiling || has(has_voice_care) || has_automation {
         FORMAT_VERSION
+    } else if is_mixed(project) {
+        FORMAT_VERSION_WITHOUT_SOUND_CARE
     } else if has(has_text_design) {
         FORMAT_VERSION_WITHOUT_MIX
     } else if has(has_speed_points) {
@@ -91,16 +97,26 @@ fn format_version(project: &Project) -> u32 {
 
 /// Трогали ли громкость дорожек или общего выхода: прежний редактор потерял бы её молча.
 fn is_mixed(project: &Project) -> bool {
+    project.settings().audio().master() != Volume::UNITY
+        || has_track(project, |mix| mix != TrackMix::default())
+}
+
+/// Хватает ли дорожке громкости, баланса и соло, то есть обходится ли она без автоматики.
+fn is_mixed_by_hand(mix: TrackMix) -> bool {
+    mix.role == RoleChoice::Guessed && !mix.ducking.is_on()
+}
+
+/// Есть ли в проекте, считая составные клипы, дорожка с таким сведением.
+fn has_track(project: &Project, property: impl Fn(TrackMix) -> bool) -> bool {
     let compounds = project.compounds().iter();
     let sequences = compounds.map(|compound| SequenceId::Compound(compound.id()));
     let mut montages = std::iter::once(SequenceId::Root)
         .chain(sequences)
         .filter_map(|sequence| project.montage(sequence));
-    project.settings().audio().master() != Volume::UNITY
-        || montages.any(|montage| {
-            let mut tracks = montage.tracks().iter();
-            tracks.any(|track| track.mix() != TrackMix::default())
-        })
+    montages.any(|montage| {
+        let mut tracks = montage.tracks().iter();
+        tracks.any(|track| property(track.mix()))
+    })
 }
 
 // Описываем документ целиком.
@@ -146,6 +162,7 @@ fn settings_file(settings: ProjectSettings) -> SettingsFile {
             // Число каналов звука.
             channels: audio.channels(),
             master_db: audio.master().db(),
+            ceiling_db: audio.ceiling().db(),
         },
         // Качество preview — настоящее свойство проекта, а не состояние панели.
         preview_quality: preview_quality_file(settings.preview_quality()),
@@ -235,6 +252,13 @@ pub(super) fn track_file(track: &Track) -> TrackFile {
         solo: track.mix().solo,
         volume_db: track.mix().volume.db(),
         balance: track.mix().balance.percent().into(),
+        role: match track.mix().role {
+            RoleChoice::Guessed => None,
+            RoleChoice::Chosen(SoundRole::Voice) => Some(SoundRoleFile::Voice),
+            RoleChoice::Chosen(SoundRole::Music) => Some(SoundRoleFile::Music),
+            RoleChoice::Chosen(SoundRole::Effects) => Some(SoundRoleFile::Effects),
+        },
+        ducking_db: track.mix().ducking.db(),
         // Клипы в порядке времени.
         clips: track.clips().iter().map(clip_file).collect(),
     }
@@ -290,6 +314,7 @@ fn clip_file(clip: &Clip) -> ClipFile {
             ClipMotion::Hold => ClipMotionFile::Hold,
         },
         disabled: !clip.enabled(),
+        voice_evenness: clip.voice_care().evenness(),
         fades: FadesFile {
             in_ticks: clip.fades().fade_in().ticks(),
             out_ticks: clip.fades().fade_out().ticks(),
@@ -557,6 +582,7 @@ mod tests {
                         motion: Default::default(),
                         enabled: true,
                         fades: Default::default(),
+                        voice_care: Default::default(),
                         // Свойства по умолчанию.
                         style: ClipStyle::default(),
                         // В тесте нет анимируемых дорожек.

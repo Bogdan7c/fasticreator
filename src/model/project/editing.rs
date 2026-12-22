@@ -726,7 +726,11 @@ impl Project {
         // Громкость есть только у звука: у картинки её некому услышать.
         let is_sound_state = matches!(
             state,
-            TrackState::Solo(_) | TrackState::Volume(_) | TrackState::Balance(_)
+            TrackState::Solo(_)
+                | TrackState::Volume(_)
+                | TrackState::Balance(_)
+                | TrackState::Role(_)
+                | TrackState::Ducking(_)
         );
         if is_sound_state && track.kind != TrackKind::Audio {
             return Err(ClipOpError::TrackKindMismatch);
@@ -741,6 +745,8 @@ impl Project {
             TrackState::Solo(solo) => replace(&mut track.mix.solo, solo),
             TrackState::Volume(volume) => replace(&mut track.mix.volume, volume),
             TrackState::Balance(balance) => replace(&mut track.mix.balance, balance),
+            TrackState::Role(role) => replace(&mut track.mix.role, role),
+            TrackState::Ducking(ducking) => replace(&mut track.mix.ducking, ducking),
         };
         // Повторное нажатие той же кнопки документ не меняет.
         Ok(changed)

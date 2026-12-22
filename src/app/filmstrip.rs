@@ -7,10 +7,11 @@ use super::{
     library_media::{LibraryMediaPresentation, resolved_media_source, thumbnail_request_size},
     presentation::{Picture, PictureLoader},
 };
-use crate::model::ids::MediaId;
+use crate::model::ids::{ClipId, MediaId, TrackId};
 use crate::{
+    engine::{automation::SoundAutomation, to_media_time},
     media::{FramePicture, MediaIntent, RequestId, SubmitError, payload::Waveform},
-    model::{media::MediaContentKey, time::Time},
+    model::{media::MediaContentKey, sound_care::SoundRole, time::Time},
     ui::timeline::ClipVisuals,
 };
 use egui::load::SizedTexture;
@@ -129,6 +130,7 @@ pub(super) struct TimelineVisuals<'a> {
     pub(super) library: &'a LibraryMediaPresentation,
     /// Источники, файлы которых не найдены.
     pub(super) missing: &'a [MediaId],
+    pub(super) automation: &'a SoundAutomation,
 }
 
 impl ClipVisuals for TimelineVisuals<'_> {
@@ -144,6 +146,19 @@ impl ClipVisuals for TimelineVisuals<'_> {
 
     fn is_missing(&self, media: MediaId) -> bool {
         self.missing.contains(&media)
+    }
+
+    fn levelling(&self, clip: ClipId, local: Time) -> f32 {
+        let curve = self.automation.levelling(clip);
+        curve.gain_at(to_media_time(local))
+    }
+
+    fn ducking(&self, track: TrackId, at: Time) -> f32 {
+        self.automation.ducking(track).gain_at(to_media_time(at))
+    }
+
+    fn role(&self, track: TrackId) -> Option<SoundRole> {
+        self.automation.role(track)
     }
 }
 

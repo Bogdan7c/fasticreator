@@ -51,6 +51,8 @@ pub enum TimelineIconKind {
     Speed,
     /// Микшер: три ползунка на разной высоте.
     Mixer,
+    /// Баланс звука: волна, уложенная между двумя линиями.
+    Balance,
     Reverse,
     Mirror,
     Rotate,
@@ -215,6 +217,17 @@ pub fn draw_timeline_icon(
                 let line = [Pos2::new(x, center.y - 6.0), Pos2::new(x, center.y + 6.0)];
                 stroke_segment(painter, line[0], line[1], stroke);
                 painter.circle_filled(Pos2::new(x, center.y + knob), 2.2, color);
+            }
+        }
+        TimelineIconKind::Balance => {
+            for y in [-6.5, 6.5] {
+                let line = [-6.5, 6.5].map(|x| Pos2::new(center.x + x, center.y + y));
+                stroke_segment(painter, line[0], line[1], stroke);
+            }
+            for (x, half) in [(-4.5, 1.5), (-1.5, 3.8), (1.5, 2.6), (4.5, 3.8)] {
+                let x = center.x + x;
+                let bar = [Pos2::new(x, center.y - half), Pos2::new(x, center.y + half)];
+                stroke_segment(painter, bar[0], bar[1], stroke);
             }
         }
         TimelineIconKind::Speed => {

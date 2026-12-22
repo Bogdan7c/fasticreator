@@ -360,13 +360,13 @@ fn draw_waveform(job: &Job) -> Outcome {
     let MediaIntent::Waveform { source, .. } = &job.intent else {
         return Err(wrong_queue());
     };
-    let peaks = analysis::waveform(
+    let heard = analysis::listen(
         source_path(source)?,
         WAVEFORM_PEAKS_PER_SECOND,
         &job.cancelled,
     )?;
     // Диапазон берём по фактически прочитанному звуку: контейнер мог соврать о длине.
-    let length = peaks.len() as f64 / f64::from(WAVEFORM_PEAKS_PER_SECOND);
+    let length = heard.peaks.len() as f64 / f64::from(WAVEFORM_PEAKS_PER_SECOND);
     let end = to_project_time(MediaTime::from_secs_f64(length));
     let range = TimeRange::new(Time::ZERO, end)
         .map_err(|_| EngineError::InvalidRequest("в файле нет звука".into()))?;
@@ -375,11 +375,13 @@ fn draw_waveform(job: &Job) -> Outcome {
         media: source.media(),
         waveform: Waveform::new(
             range,
-            peaks
+            heard
+                .peaks
                 .into_iter()
                 .map(|peak| WaveformPeak::new(-peak, peak))
                 .collect(),
-        ),
+        )
+        .with_loudness(heard.loudness),
     })
 }
 

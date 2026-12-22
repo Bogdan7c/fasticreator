@@ -153,6 +153,18 @@ impl ClipVisuals for NoVisuals {
     ) -> Option<&crate::media::payload::Waveform> {
         None
     }
+    fn levelling(&self, _clip: ClipId, _local: Time) -> f32 {
+        1.0
+    }
+    fn ducking(&self, _track: crate::model::ids::TrackId, _at: Time) -> f32 {
+        1.0
+    }
+    fn role(
+        &self,
+        _track: crate::model::ids::TrackId,
+    ) -> Option<crate::model::sound_care::SoundRole> {
+        None
+    }
     fn is_missing(&self, _media: crate::model::ids::MediaId) -> bool {
         false
     }

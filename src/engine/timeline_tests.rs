@@ -68,7 +68,8 @@ impl Montage {
     }
 
     fn build_offline(&self, offline: &HashSet<MediaId>) -> Timeline {
-        build_timeline(&PlaybackPlan::snapshot(&self.project).unwrap(), offline)
+        let plan = PlaybackPlan::snapshot(&self.project).unwrap();
+        build_timeline(&plan, offline, &SoundAutomation::default())
     }
 }
 

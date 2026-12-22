@@ -1,6 +1,9 @@
 //! Сведение целиком: дорожки, общий выход и индикаторы.
 use super::*;
 
+/// Столько отсчётов громкость идёт к новому значению.
+const RAMP_LENGTH: usize = super::super::ramp::RAMP;
+
 /// Ровный уровень 0,5 в обоих каналах: множители видны прямо в отсчётах.
 fn steady_level() -> PathBuf {
     media(
@@ -21,6 +24,7 @@ fn track(id: u64, height: usize, gain: f32, position: f32) -> AudioTrack {
         height,
         gain,
         balance: Balance::new(position),
+        automation: GainCurve::default(),
     }
 }
 
@@ -52,6 +56,30 @@ fn track_volume_and_balance_act_on_every_clip_of_the_track_only() {
     close(levels.output[1], 0.7, 1e-6);
     assert_eq!(levels.reduction_db, 0.0);
     assert_eq!(mixer.take_levels(), SoundLevels::default(), "забрали всё");
+}
+
+/// Автоматика ведёт громкость дорожки по кривой, без ступенек и одинаково с любого места.
+#[test]
+fn a_track_follows_its_automatic_curve() {
+    let mut montage = with_clips(vec![on_track(1, 0), on_track(2, 1)]);
+    let mut music = track(70, 0, 0.5, 0.0);
+    let point = |at, db| GainPoint {
+        at: seconds(at),
+        db,
+    };
+    music.automation = GainCurve::new(vec![point(1.0, 0.0), point(1.5, -12.0)]);
+    montage.audio_tracks = vec![music, track(71, 1, 0.0, 0.0)];
+    let heard = stereo(&mut AudioMixer::new(), &montage, 0, 96_000);
+    let left: Vec<f32> = heard.iter().step_by(2).copied().collect();
+    close(left[40_000], 0.25, 1e-5);
+    close(left[60_000], 0.25 * 0.501, 2e-3);
+    close(left[90_000], 0.25 * 0.2512, 1e-4);
+    let steps = left.windows(2).map(|pair| (pair[1] - pair[0]).abs());
+    assert!(steps.fold(0.0, f32::max) < 1e-4);
+    let sought = stereo(&mut AudioMixer::new(), &montage, 60_000, 4800);
+    for (sought, whole) in sought.iter().zip(&heard[120_000..]).skip(2 * RAMP_LENGTH) {
+        close(*sought, f64::from(*whole), 2e-4);
+    }
 }
 
 #[test]

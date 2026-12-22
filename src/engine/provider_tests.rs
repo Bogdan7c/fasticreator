@@ -118,7 +118,9 @@ fn waveform_follows_the_loudness_and_silent_video_has_none() {
         panic!("ожидалась форма волны");
     };
     let peaks = waveform.peaks();
-    assert!((peaks[50].max() - 0.1).abs() < 0.02 && (peaks[150].max() - 0.8).abs() < 0.02);
+    // Одноканальный файл в стерео звучит на 3 дБ тише, и волна показывает то, что слышно.
+    let heard = [50, 150].map(|index| peaks[index].max() * std::f32::consts::SQRT_2);
+    assert!((heard[0] - 0.1).abs() < 0.02 && (heard[1] - 0.8).abs() < 0.02);
     assert!(matches!(
         ask(&mut service, intent(&counter())),
         MediaEvent::Failed { .. }

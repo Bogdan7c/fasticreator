@@ -132,7 +132,7 @@ impl ExportDraft {
             channels,
         )
         .map_err(|_| "Audio sample rate and channel count must be greater than zero.".to_owned())?
-        .with_master(existing.audio().master());
+        .with_output_of(existing.audio());
         if channels > MOST_CHANNELS {
             return Err("Audio can be mono (1) or stereo (2).".to_owned());
         }

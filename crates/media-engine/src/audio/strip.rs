@@ -1,9 +1,12 @@
 //! Полоса дорожки: громкость и баланс всего, что на дорожке звучит, и её индикатор.
 use super::{
     levels::{Peaks, peaks_of, raise},
-    ramp::Ramp,
+    ramp::{RAMP, Ramp},
 };
-use crate::timeline::AudioTrack;
+use crate::{
+    time::MediaTime,
+    timeline::{AudioFormat, AudioTrack},
+};
 
 /// Дорожка, которая сейчас звучит.
 #[derive(Default)]
@@ -19,11 +22,12 @@ impl Strip {
     pub(super) fn add(
         &mut self,
         track: Option<&AudioTrack>,
-        channels: usize,
+        format: AudioFormat,
         start: i64,
         sound: &mut [f32],
         target: &mut [f32],
     ) {
+        let channels = usize::from(format.channels.max(1));
         if let Some(track) = track {
             let sides = track.balance.gains().map(|side| side * track.gain);
             // В одноканальном звуке сдвигать нечего.
@@ -32,7 +36,19 @@ impl Strip {
             } else {
                 sides
             };
-            self.gains.apply(gains, channels, start, sound);
+            if track.automation.is_flat() {
+                self.gains.apply(gains, channels, start, sound);
+            } else {
+                // Кривая идёт короткими отрезками, и каждый плавно продолжает предыдущий.
+                for (index, part) in sound.chunks_mut(RAMP * channels).enumerate() {
+                    let from = start + (index * RAMP) as i64;
+                    let end = from + (part.len() / channels) as i64;
+                    let at = MediaTime::from_samples(end, format.sample_rate);
+                    let automatic = track.automation.gain_at(at);
+                    let gains = gains.map(|gain| gain * automatic);
+                    self.gains.apply(gains, channels, from, part);
+                }
+            }
             let peaks = peaks_of(sound, channels);
             match &mut self.heard {
                 Some((id, heard)) if *id == track.id => raise(heard, peaks),

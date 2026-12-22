@@ -42,10 +42,12 @@ mod path_bar;
 mod drop_creative;
 mod effect_layer;
 pub use effect_layer::layer_range;
+mod balance_button;
 mod drop_media;
 mod fade_handles;
 mod mixer;
 mod speed_line;
+mod track_role;
 mod track_sound;
 mod volume_line;
 // Раскрываемые keyframe-lanes и их pointer-ввод.
@@ -76,6 +78,9 @@ pub enum TimelineAction {
     Transport(TransportAction),
     // Намерение над настройками рабочего пространства: их владелец — не документ.
     Workspace(WorkspaceAction),
+    /// Сбалансировать звук под эту громкость.
+    BalanceSound(LoudnessTarget),
+    StopBalancingSound,
     /// Войти в составной клип, который стоит на дорожке.
     OpenCompoundClip(ClipId),
     /// Перейти в монтаж, названный в пути.
@@ -133,6 +138,7 @@ use crate::config::AppConfig;
 use crate::editor::EditorAction;
 use crate::model::ids::ClipId;
 use crate::model::project::{FineTrimKind, Project, SequenceId};
+use crate::model::sound_care::LoudnessTarget;
 use crate::model::time::{Time, TimeSpan};
 use crate::state::UiState;
 use crate::state::drag::DragKind;
@@ -258,6 +264,7 @@ pub fn show(
             // Пауза при скраббинге: её включает переключатель режимов.
             pause_on_scrub: options.pause_on_scrub,
             mixer_visible: options.mixer_visible,
+            balance: balance_button::availability(document),
         },
         config,
     ));
@@ -366,6 +373,7 @@ pub fn show(
         let documents = track_sound::SoundDocuments {
             shown: document,
             before_drag,
+            visuals,
         };
         mixer::show(ui, area, state, config, documents, &mut actions);
     }

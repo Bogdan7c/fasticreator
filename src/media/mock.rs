@@ -29,7 +29,8 @@ use super::payload::{SourceReport, Waveform, WaveformPeak};
 // Импортируем контракт исполнителя и часы, по которым он планирует работу.
 use super::provider::{MediaClock, MediaProvider};
 // Импортируем запрос, его снимок композиции и содержимое слоёв.
-use super::request::{MediaIntent, MediaPath, MediaRequest, RequestId};
+use super::request::{MediaIntent, MediaPath, MediaRequest, RequestId, ResolvedMediaSource};
+use media_engine::analysis::LoudnessProfile;
 
 // Задержка ответа по умолчанию: небольшая, но заметная — интерфейс не ждёт её.
 const DEFAULT_LATENCY: Duration = Duration::from_millis(30);
@@ -163,7 +164,8 @@ impl ScheduledResponse {
                     request,
                     // Адрес берём из owned descriptor, а не из недоступного provider-у документа.
                     media: source.media(),
-                    waveform: simulated_waveform(*range),
+                    waveform: simulated_waveform(*range)
+                        .with_loudness(simulated_loudness(source, *range)),
                 }),
             },
         }
@@ -378,6 +380,23 @@ fn simulated_waveform(range: TimeRange) -> Waveform {
         .collect();
     // Форма волны относится к запрошенному диапазону источника.
     Waveform::new(range, peaks)
+}
+
+/// Файл с этой пометкой в имени — диктор, остальные звучат сплошь, как музыка.
+const MOCK_VOICE_MARK: &str = "voice";
+
+/// Диктор мока говорит каждую вторую четвёрку секунд, с короткими паузами между слогами.
+fn simulated_loudness(source: &ResolvedMediaSource, range: TimeRange) -> LoudnessProfile {
+    let steps_per_second = LoudnessProfile::STEPS_PER_SECOND as usize;
+    let length = range.duration().as_secs_f64() as usize * steps_per_second;
+    let speaks = source
+        .asset_path()
+        .is_some_and(|path| path.as_str().contains(MOCK_VOICE_MARK));
+    let level = |step: usize| {
+        let is_pause = (step / steps_per_second / 4).is_multiple_of(2) || step.is_multiple_of(5);
+        if speaks && is_pause { -70.0 } else { -20.0 }
+    };
+    LoudnessProfile::new((0..length).map(level).collect())
 }
 
 // Собираем картинку мока: заливку, цвет которой зависит только от запрошенного времени.

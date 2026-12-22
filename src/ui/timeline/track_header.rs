@@ -3,6 +3,7 @@
 use super::TimelineAction;
 use super::clips::ClipsContext;
 use super::toolbar::report_control_accessibility;
+use super::track_role;
 use super::track_sound::{FaderPlace, SoundDocuments, letter_button, show_volume, sound_name};
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
@@ -43,7 +44,6 @@ pub(super) fn show(
     if !area.is_positive() {
         return;
     }
-    let config = ctx.config;
     let silenced = match track.kind() {
         TrackKind::Audio => !track.shapes_sound_among(ctx.document.tracks()),
         TrackKind::Video | TrackKind::Text => !track.visible(),
@@ -59,7 +59,7 @@ pub(super) fn show(
         names.min.y += SOUND_ROW_BOTTOM - 2.0;
         show_sound(ui, ctx, state, track, sound, actions);
     }
-    show_name_row(ui, config, track, (names, silenced), actions);
+    show_name_row(ui, ctx, track, (names, silenced), actions);
 }
 
 fn show_sound(
@@ -103,10 +103,7 @@ fn show_sound(
         label: &format!("{name} volume"),
         level: Some(follow_level(ui.ctx(), meter, peaks)),
     };
-    let documents = SoundDocuments {
-        shown: ctx.document,
-        before_drag: ctx.before_drag,
-    };
+    let documents = sound_documents(ctx);
     let target = FaderTarget::Volume(track.id());
     let hand = &mut state.timeline.sound_hand;
     show_volume(ui, hand, documents, target, &place, config, actions);
@@ -119,13 +116,22 @@ fn show_sound(
     );
 }
 
+fn sound_documents<'a>(ctx: &ClipsContext<'a>) -> SoundDocuments<'a> {
+    SoundDocuments {
+        shown: ctx.document,
+        before_drag: ctx.before_drag,
+        visuals: ctx.visuals,
+    }
+}
+
 fn show_name_row(
     ui: &mut Ui,
-    config: &AppConfig,
+    ctx: &ClipsContext<'_>,
     track: &Track,
     (area, silenced): (Rect, bool),
     actions: &mut Vec<TimelineAction>,
 ) {
+    let config = ctx.config;
     let mut row = ui.new_child(
         UiBuilder::new()
             .max_rect(area)
@@ -145,8 +151,19 @@ fn show_name_row(
     match track.kind() {
         TrackKind::Video => draw_timeline_icon(painter, mark, TimelineIconKind::Film, ink),
         TrackKind::Text => draw_timeline_icon(painter, mark, TimelineIconKind::TextTrack, ink),
-        // Динамик уже занят кнопкой Mute в этой же строке.
-        TrackKind::Audio => draw_icon(painter, mark, IconKind::Audio, ink),
+        // Слои эффектов не говорят и не играют: выбирать им нечего.
+        TrackKind::Audio if track.is_narrow() => draw_icon(painter, mark, IconKind::Audio, ink),
+        TrackKind::Audio => {
+            let place = (mark, "track_role");
+            track_role::show(
+                &row,
+                place,
+                sound_documents(ctx),
+                (track, ink),
+                config,
+                actions,
+            );
+        }
     }
     row.add_space(8.0);
     row.with_layout(Layout::right_to_left(Align::Center), |end| {

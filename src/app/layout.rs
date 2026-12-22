@@ -135,6 +135,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                     filmstrips: &app.filmstrips,
                     library: &app.library_media,
                     missing: app.save.unresolved_sources(),
+                    automation: app.sound.automation(),
                 };
                 let actions = timeline::show(
                     ui,

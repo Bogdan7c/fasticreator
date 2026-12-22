@@ -199,6 +199,8 @@ pub struct AudioSettings {
     channels: u16,
     /// Общая громкость проекта.
     master: Volume,
+    /// Выше этого уровня звук не выходит.
+    ceiling: Volume,
 }
 
 // Реализация создания параметров звука.
@@ -216,6 +218,7 @@ impl AudioSettings {
             // Число каналов проекта.
             channels,
             master: Volume::UNITY,
+            ceiling: Volume::UNITY,
         })
     }
 
@@ -239,6 +242,23 @@ impl AudioSettings {
         self.master = master;
         self
     }
+
+    /// Потолок пиков. Предел цифрового звука — самый высокий из возможных.
+    pub const fn ceiling(self) -> Volume {
+        self.ceiling
+    }
+
+    pub fn with_ceiling(mut self, ceiling: Volume) -> Self {
+        self.ceiling = ceiling.min(Volume::UNITY);
+        self
+    }
+
+    /// Тот же формат звука с общим выходом из `other`: громкостью и потолком.
+    pub const fn with_output_of(mut self, other: Self) -> Self {
+        self.master = other.master;
+        self.ceiling = other.ceiling;
+        self
+    }
 }
 
 // Параметры звука по умолчанию: 48 кГц, два канала.
@@ -252,6 +272,7 @@ impl Default for AudioSettings {
             // Стерео.
             channels: 2,
             master: Volume::UNITY,
+            ceiling: Volume::UNITY,
         }
     }
 }
@@ -407,6 +428,7 @@ const DEFAULT_FRAME_RATE: FrameRate = FrameRate {
 // Параметры звука по умолчанию: 48 кГц стерео.
 const DEFAULT_AUDIO_SETTINGS: AudioSettings = AudioSettings {
     master: Volume::UNITY,
+    ceiling: Volume::UNITY,
     // Обычная частота дискретизации видео.
     sample_rate_hz: 48_000,
     // Два канала звука.

@@ -31,6 +31,7 @@ pub mod keyframe;
 // Маски клипов и эффектов.
 pub mod mask;
 // Скорость клипа, которая меняется по ходу материала.
+pub mod sound_care;
 pub mod sound_mix;
 pub mod speed_curve;
 pub mod volume_scale;

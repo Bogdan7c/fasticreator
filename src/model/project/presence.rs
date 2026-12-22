@@ -2,6 +2,7 @@
 
 use super::{Clip, ClipOpError, EditOutcome, LinkPolicy, Project};
 use crate::model::ids::ClipId;
+use crate::model::sound_care::VoiceCare;
 use crate::model::time::Time;
 
 /// Длина плавного появления и исчезновения клипа. У картинки меняется прозрачность,
@@ -93,6 +94,23 @@ impl Project {
             return Ok(EditOutcome::Unchanged);
         }
         clip.fades = fades;
+        Ok(EditOutcome::Changed)
+    }
+
+    /// Голос есть только у звука из файла: титрам и составным клипам ровнять нечего.
+    pub fn set_clip_voice_care(
+        &mut self,
+        clip: ClipId,
+        care: VoiceCare,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let clip = self.editable_clip_mut(clip)?;
+        if !clip.has_own_voice() {
+            return Err(ClipOpError::TrackKindMismatch);
+        }
+        if clip.voice_care == care {
+            return Ok(EditOutcome::Unchanged);
+        }
+        clip.voice_care = care;
         Ok(EditOutcome::Changed)
     }
 }

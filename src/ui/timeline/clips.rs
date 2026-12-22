@@ -192,6 +192,7 @@ pub fn show_clips(
                 let body = Rect::from_x_y_ranges(length, body.y_range());
                 let content = ClipBody {
                     clip,
+                    track: track.id(),
                     document: ctx.document,
                     visuals: ctx.visuals,
                     theme: &ctx.config.theme,

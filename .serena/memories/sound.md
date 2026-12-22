@@ -1,10 +1,10 @@
-# Sound mix (2026-12, stage 1 of 4)
+# Sound mix (2026-12, stages 1-2 of 4)
 
 Human-readable: `docs/editing.md` (Громкость и сведение), `docs/media-engine.md` (Сведение звука).
 
 ## Owner decisions
 - Depths: one "Balance sound" button -> clip -> track -> mixer. The mixer is hidden by default.
-- Next stages: 2) LUFS, track types Voice/Music/Effects (guessed, changed by one click), levelling, live ducking (never baked into keyframes), button with -14 LUFS / 1 dB peak margin; 3) voice recording; 4) neural voice cleanup.
+- Done in stage 2: LUFS, track types, levelling, live ducking (never baked into keyframes), balance button (-14 LUFS / 1 dB peak margin by default, applied only by the button). Next: 3) voice recording; 4) neural voice cleanup.
 - Neural code lives in ONE module shared by sound and video, GPU only, preferably Vulkan, no CPU fallback. Ways of running models are to be discussed with the owner first.
 - Old projects must sound the same, except that overload no longer crackles.
 
@@ -15,7 +15,15 @@ Human-readable: `docs/editing.md` (Громкость и сведение), `doc
 - `src/engine/timeline.rs::TimelineBuilder` keeps the `Arc` of an unchanged compound between builds: a new `Arc` restarts its readers and effects.
 - `playback/soundtrack.rs`: shuttle sound up to 4x both ways; backward chunks are mixed after a 0.25 s warm-up, so limiter and effects do not step at the joints. `playback/meter_tape.rs`: peaks are recorded with their time and shown when they are HEARD. UI gets `PlayerStatus.levels`.
 
+## Automation (stage 2)
+- `media-engine/src/analysis/loudness.rs`: `LoudnessProfile` (20 steps/s) -> `loudness`, `sounds_like_speech` (share of quiet places > 8%: speech ~0.23, music 0.03-0.05), `phrases`, `levelling`. Files are heard in STEREO: FFmpeg stereo->mono keeps power and would be 3 dB off.
+- Check the guess on real files: `FASTICUT_LISTEN=a:b cargo test -p media-engine --lib what_is_heard -- --ignored --nocapture`.
+- `src/engine/automation`: `SoundAutomation::of(plan, &Hearing)` -> `role(track)`, `ducking(track)`, `levelling(clip)`. Levelled voice = `VOICE_LUFS` (-18). Player, export helper (`listen_to`) and timeline waveforms use the same curves.
+- `src/app/sound_keeper.rs` owns `Hearing` and the current automation; files are heard by the same job that draws waveforms.
+- `src/app/sound_balance/`: `SoundBalancer` (thread, progress, stop, restarts when the revision changed) and `work.rs` (even voices, place tracks alone, fit master with verification). Result = one `EditorCommand::Group`. Idempotent. Works on the ROOT montage only. `app/balance_actions.rs` applies it outside gestures.
+
 ## Document
+- `model/sound_care.rs`: `SoundRole`, `RoleChoice`, `Ducking`, `VoiceCare`, `LoudnessTarget`. `AudioSettings.ceiling` (<= 0 dB). Any of them switches the file to format 9; otherwise the older version is written.
 - `model/sound_mix.rs`: `Volume` (hundredths of dB, SILENT -60, LOUDEST +12), `Balance`, `TrackMix`. Changed by `TrackState::{Volume,Balance,Solo}` and `ProjectSettings::with_audio`.
 - Clip volume is still stored in percent; UI edits dB. `model/project/volume_line.rs` (`VolumeLine::{Level,Keys}`) and `EditorCommand::SetClipVolumeLine` are the way to edit it as a line; math in `editor/volume_edit.rs`.
 - `model/volume_scale.rs` is the ONE scale for faders, meters and the clip line.
@@ -28,7 +36,8 @@ Human-readable: `docs/editing.md` (Громкость и сведение), `doc
 - Order on a clip: line sections, fade handles, volume points on top.
 - `ui/timeline/volume_line/`: vertical drag of a section = volume, sideways = the clip moves (drag handed over before the clip's `interact`), so the first movement decides. Tests that drag sound clips must grab the title row.
 - `widgets/fader.rs` is relative, a click changes nothing. `state/sound_drag.rs::SoundHand` holds the current sound drag.
+- `ui/timeline/{track_role,balance_button}.rs`: role menu (header and mixer) and the balance menu.
 - `ui/timeline/{track_sound,mixer,track_header}.rs`, `widgets/level_meter.rs`.
 
 ## Tests
-`audio/mixing_tests.rs`, `src/engine/mix_tests.rs`, `src/project_file/tests/mix.rs`, `src/editor/volume_edit_tests.rs`, `src/app/sound_tests.rs`, `random_edits_tests.rs::sound_step`, pictures `mixer`, `light-mixer`.
+`audio/mixing_tests.rs`, `src/engine/mix_tests.rs`, `src/project_file/tests/mix.rs`, `src/editor/volume_edit_tests.rs`, `src/app/sound_tests.rs`, `random_edits_tests.rs::sound_step`, `src/engine/automation/tests.rs`, `src/app/sound_balance/tests.rs`, pictures `mixer`, `light-mixer`, `track-role-menu`. The mock media service treats a file with `voice` in its name as a speaker.

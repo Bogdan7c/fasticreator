@@ -33,6 +33,7 @@ mod strip;
 mod true_peak;
 
 pub use levels::{Loudness, Peaks, SoundLevels, TrackLevel};
+pub(crate) use loudness::KWeighting;
 pub use loudness::LoudnessMeter;
 
 /// Как часто пересчитывать громкость по ключевым кадрам, в отсчётах (около 1,3 мс).
@@ -368,7 +369,7 @@ impl Stack {
             }
             self.strips.entry(height).or_default().add(
                 track,
-                scene.channels(),
+                scene.format,
                 start,
                 &mut sound,
                 target,

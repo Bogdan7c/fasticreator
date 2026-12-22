@@ -13,8 +13,9 @@ use crate::model::clip_style::{ClipStyle, CropEdge, ObjectAlignment};
 use crate::model::effects::EffectTarget;
 use crate::model::ids::EffectId;
 use crate::model::keyframe::StyleParameter;
-use crate::model::project::{ClipFades, Speed};
+use crate::model::project::{Clip, ClipFades, Speed};
 use crate::model::settings::FrameSize;
+use crate::model::sound_care::VoiceCare;
 use crate::model::sound_mix::Volume;
 use crate::theme::fonts;
 use crate::widgets::chrome::SliderScale;
@@ -685,12 +686,14 @@ fn show_audio(
     availability: Availability,
     edits: &mut Edits,
 ) {
-    if section_header(ui, config, "Audio", Some("Reset clip volume"), availability) {
+    if section_header(ui, config, "Audio", Some("Reset clip sound"), availability) {
         edits
             .commands
             .extend(selection.reset_style(&[StyleParameter::Volume], |style| {
                 style.volume = ClipStyle::default().volume;
             }));
+        let plain = |_| VoiceCare::default();
+        edits.commands.extend(selection.change_voice_care(plain));
     }
     let row = number_row(
         ui,
@@ -721,6 +724,42 @@ fn show_audio(
         availability,
         edits,
     );
+    show_voice(ui, config, selection, availability, edits);
+}
+
+/// Ровный голос: тихие слова громче, громкие тише. У составного клипа своего файла нет,
+/// ровнять в нём нечего.
+fn show_voice(
+    ui: &mut Ui,
+    config: &AppConfig,
+    selection: &InspectorSelection<'_>,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    if !selection.clips().all(Clip::has_own_voice) {
+        return;
+    }
+    let evenness = selection.clip_value(|clip| clip.voice_care().evenness());
+    let row = number_row(
+        ui,
+        config,
+        NumberRowSpec {
+            label: "Even voice",
+            id_salt: "even-voice",
+            range: 0.0..=100.0,
+            suffix: "%",
+            decimals: 0,
+            step: 1.0,
+            scale: SliderScale::Linear,
+        },
+        evenness,
+        availability,
+        &mut edits.drag,
+    );
+    if let Some(percent) = row.value {
+        let even = |care: VoiceCare| care.with_evenness(percent);
+        edits.commands.extend(selection.change_voice_care(even));
+    }
 }
 
 /// Глобальный reset остаётся отдельным, явно названным действием.
@@ -742,6 +781,7 @@ fn show_global_reset(
             selection.set_reversed(false),
             selection.set_speed(Speed::NORMAL),
             selection.change_fades(|_| ClipFades::default()),
+            selection.change_voice_care(|_| VoiceCare::default()),
         ]
         .into_iter()
         .flatten()

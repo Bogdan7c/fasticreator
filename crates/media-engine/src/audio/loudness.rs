@@ -15,6 +15,9 @@ const ABSOLUTE_GATE: f64 = -70.0;
 /// Куски слабее средней мощности во столько раз — паузы: это 10 единиц громкости.
 const RELATIVE_GATE: f64 = 0.1;
 
+/// Поправка стандарта: с ней синус 997 Гц читается по своему пику.
+const OFFSET: f64 = -0.691;
+
 /// Фильтр второго порядка.
 #[derive(Clone, Copy)]
 struct Biquad {
@@ -68,12 +71,50 @@ impl Biquad {
     }
 }
 
+/// Звук так, как его слышит человек, и его мощность.
+pub(crate) struct KWeighting {
+    head: Biquad,
+    lows: Biquad,
+    /// Состояние фильтров каждого канала.
+    states: Vec<[BiquadState; 2]>,
+}
+
+impl KWeighting {
+    pub(crate) fn new(format: AudioFormat) -> Self {
+        let rate = f64::from(format.sample_rate);
+        Self {
+            head: Biquad::head(rate),
+            lows: Biquad::lows(rate),
+            states: vec![<[BiquadState; 2]>::default(); usize::from(format.channels.max(1))],
+        }
+    }
+
+    /// Сумма квадратов услышанного во всех каналах одного отсчёта.
+    pub(crate) fn heard_power(&mut self, frame: &[f32]) -> f64 {
+        let mut power = 0.0;
+        for (sample, [head, lows]) in frame.iter().zip(&mut self.states) {
+            let heard = self.head.run(head, f64::from(*sample));
+            let heard = self.lows.run(lows, heard);
+            power += heard * heard;
+        }
+        power
+    }
+
+    /// Средняя мощность в LUFS.
+    pub(crate) fn loudness(power: f64) -> f64 {
+        OFFSET + 10.0 * power.max(f64::MIN_POSITIVE).log10()
+    }
+
+    /// Мощность, у которой такая громкость.
+    pub(crate) fn power(loudness: f64) -> f64 {
+        10f64.powf((loudness - OFFSET) / 10.0)
+    }
+}
+
 /// Измеритель громкости: звук подают подряд, кусками любой длины.
 pub struct LoudnessMeter {
     channels: usize,
-    head: Biquad,
-    lows: Biquad,
-    states: Vec<[BiquadState; 2]>,
+    hearing: KWeighting,
     /// Отсчётов в одном шаге, сколько уже набрано и их сумма квадратов.
     step_length: usize,
     step_filled: usize,
@@ -86,13 +127,9 @@ pub struct LoudnessMeter {
 
 impl LoudnessMeter {
     pub fn new(format: AudioFormat) -> Self {
-        let rate = f64::from(format.sample_rate);
-        let channels = usize::from(format.channels.max(1));
         Self {
-            channels,
-            head: Biquad::head(rate),
-            lows: Biquad::lows(rate),
-            states: vec![<[BiquadState; 2]>::default(); channels],
+            channels: usize::from(format.channels.max(1)),
+            hearing: KWeighting::new(format),
             step_length: (format.sample_rate / STEPS_PER_SECOND).max(1) as usize,
             step_filled: 0,
             step_sum: 0.0,
@@ -104,11 +141,7 @@ impl LoudnessMeter {
     /// Отсчёты всех каналов вперемежку.
     pub fn push(&mut self, samples: &[f32]) {
         for frame in samples.chunks_exact(self.channels) {
-            for (sample, [head, lows]) in frame.iter().zip(&mut self.states) {
-                let heard = self.head.run(head, f64::from(*sample));
-                let heard = self.lows.run(lows, heard);
-                self.step_sum += heard * heard;
-            }
+            self.step_sum += self.hearing.heard_power(frame);
             self.step_filled += 1;
             if self.step_filled == self.step_length {
                 self.finish_step();
@@ -125,7 +158,7 @@ impl LoudnessMeter {
             self.steps.pop_front();
         }
         if let Some(power) = self.latest(MOMENTARY_STEPS)
-            && loudness(power) > ABSOLUTE_GATE
+            && KWeighting::loudness(power) > ABSOLUTE_GATE
         {
             self.blocks.push(power);
         }
@@ -139,7 +172,7 @@ impl LoudnessMeter {
 
     /// Громкость последних трёх секунд. `None` — звука ещё мало или его нет.
     pub fn short_term(&self) -> Option<f64> {
-        let heard = self.latest(SHORT_TERM_STEPS).map(loudness)?;
+        let heard = self.latest(SHORT_TERM_STEPS).map(KWeighting::loudness)?;
         (heard > ABSOLUTE_GATE).then_some(heard)
     }
 
@@ -147,10 +180,6 @@ impl LoudnessMeter {
     pub fn integrated(&self) -> Option<f64> {
         gated(&self.blocks)
     }
-}
-
-fn loudness(power: f64) -> f64 {
-    -0.691 + 10.0 * power.max(f64::MIN_POSITIVE).log10()
 }
 
 /// Средняя громкость кусков, среди которых пауз уже нет.
@@ -163,7 +192,7 @@ fn gated(blocks: &[f64]) -> Option<f64> {
     };
     let gate = mean(&mut blocks.iter().copied())? * RELATIVE_GATE;
     let speaking = blocks.iter().copied().filter(|power| *power > gate);
-    mean(&mut { speaking }).map(loudness)
+    mean(&mut { speaking }).map(KWeighting::loudness)
 }
 
 #[cfg(test)]

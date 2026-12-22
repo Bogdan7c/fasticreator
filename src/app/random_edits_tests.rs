@@ -13,6 +13,7 @@ use crate::editor::volume_edit::{
     VolumeGrip, VolumeShift, dragged_line, with_point_at, without_point,
 };
 use crate::editor::{EditorAction, EditorCommand};
+use crate::engine::automation::{Hearing, SoundAutomation};
 use crate::engine::build_timeline;
 use crate::engine::plan::PlaybackPlan;
 use crate::model::creative::EffectKind;
@@ -26,6 +27,7 @@ use crate::model::project::{
     TrackKind, TrackState,
 };
 use crate::model::settings::FrameRate;
+use crate::model::sound_care::{Ducking, RoleChoice, SoundRole, VoiceCare};
 use crate::model::sound_mix::{Balance, Volume};
 use crate::model::speed_curve::{Focus, SpeedCurve, SpeedPreset};
 use crate::model::time::Time;
@@ -512,7 +514,9 @@ fn sound_step(window: &mut Window, dice: &mut Dice) -> String {
         clip: clip.id(),
         line,
     };
-    let command = match dice.roll(8) {
+    let role = dice.pick(&SoundRole::ALL);
+    let care = VoiceCare::default().with_evenness(dice.between(-20.0, 120.0));
+    let command = match dice.roll(10) {
         0..=2 => match with_point_at(&line, moment(dice.between(0.0, 1.0))) {
             Some(line) => shaped(line),
             None => return "volume point: taken".to_owned(),
@@ -536,7 +540,7 @@ fn sound_step(window: &mut Window, dice: &mut Dice) -> String {
                 .settings()
                 .with_audio(document.settings().audio().with_master(volume)),
         },
-        _ => EditorCommand::SetTrackState {
+        5 => EditorCommand::SetTrackState {
             track: dice.pick(&tracks),
             state: dice.pick(&[
                 TrackState::Volume(volume),
@@ -545,6 +549,20 @@ fn sound_step(window: &mut Window, dice: &mut Dice) -> String {
                 TrackState::Solo(false),
             ]),
         },
+        7 | 8 => EditorCommand::SetTrackState {
+            track: dice.pick(&tracks),
+            state: dice.pick(&[
+                TrackState::Ducking(Ducking::from_db(volume.db().abs())),
+                TrackState::Ducking(Ducking::OFF),
+                TrackState::Role(RoleChoice::Guessed),
+                TrackState::Role(RoleChoice::Chosen(role)),
+            ]),
+        },
+        _ if clip.has_own_voice() => EditorCommand::SetClipVoiceCare {
+            clip: clip.id(),
+            care,
+        },
+        _ => return "voice care: no voice here".to_owned(),
     };
     let name = format!("sound {command:?}");
     window
@@ -754,7 +772,8 @@ fn play_run(seed: u64, montage: Montage) {
 
     // Проигрывателю и экспорту монтаж понятен.
     let plan = PlaybackPlan::snapshot(&finished).unwrap();
-    build_timeline(&plan, &HashSet::new());
+    let automation = SoundAutomation::of(&plan, &Hearing::default());
+    build_timeline(&plan, &HashSet::new(), &automation);
 
     // Отмена доводит до самого начала, повтор возвращает конец.
     let mut undone = 0;

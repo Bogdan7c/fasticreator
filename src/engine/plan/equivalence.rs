@@ -1,7 +1,7 @@
 //! Сравнение output-смысла отдельно от полного снимка для диагностики.
 //! Подписи, link-группы монтажа и неиспользуемая библиотека не меняют playback.
 use super::{MontagePlan, PlaybackBranch, PlaybackPlan, track::PlaybackClip};
-use crate::model::{ids::MediaId, project::ClipContent};
+use crate::model::{ids::MediaId, project::ClipContent, sound_mix::TrackMix};
 use std::collections::{BTreeMap, BTreeSet};
 
 impl PlaybackPlan {
@@ -84,11 +84,16 @@ fn same_branch(left: &PlaybackBranch, right: &PlaybackBranch) -> bool {
                 // не выключает звук. Правило принадлежит track boundary.
                 && left.contributes_to_output() == right.contributes_to_output()
                 && left.clips_are_heard() == right.clips_are_heard()
-                && (left.mix().volume, left.mix().balance)
-                    == (right.mix().volume, right.mix().balance)
+                && same_mix(left.mix(), right.mix())
                 && left.clips().len() == right.clips().len()
                 && left.clips().iter().zip(right.clips()).all(|(l, r)| same_clip(l, r))
             })
+}
+
+/// Соло сравнивать незачем: оно уже видно по тому, чьи клипы слышны.
+fn same_mix(left: TrackMix, right: TrackMix) -> bool {
+    let without_solo = |mix| TrackMix { solo: false, ..mix };
+    without_solo(left) == without_solo(right)
 }
 
 fn same_clip(left: &PlaybackClip, right: &PlaybackClip) -> bool {
@@ -102,6 +107,7 @@ fn same_clip(left: &PlaybackClip, right: &PlaybackClip) -> bool {
         && left.motion() == right.motion()
         && left.enabled() == right.enabled()
         && left.fades() == right.fades()
+        && left.voice_care() == right.voice_care()
         && left.style() == right.style()
         && left.keyframes() == right.keyframes()
         && left.text_presentation() == right.text_presentation()

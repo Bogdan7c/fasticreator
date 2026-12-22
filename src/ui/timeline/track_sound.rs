@@ -1,7 +1,7 @@
 //! Ползунки сведения: как движение руки становится правкой дорожки или общего выхода.
 //!
 //! Ползунки в заголовке дорожки и в микшере — одни и те же: разница только в форме.
-use super::TimelineAction;
+use super::{TimelineAction, clip_body::ClipVisuals};
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::{
@@ -23,6 +23,7 @@ use egui::{Align2, Id, Rect, Response, Sense, Ui};
 pub(super) struct SoundDocuments<'a> {
     pub(super) shown: &'a Project,
     pub(super) before_drag: &'a Project,
+    pub(super) visuals: &'a dyn ClipVisuals,
 }
 
 /// Где стоит ползунок и как он назван.
