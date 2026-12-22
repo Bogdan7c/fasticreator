@@ -392,7 +392,17 @@ pub fn track_slider_with(
     }
 }
 
-pub fn search_field(ui: &mut Ui, text: &mut String, tooltip: &str, config: &AppConfig) {
+/// Сторона крестика, очищающего поиск.
+const SEARCH_CLEAR_SIZE: f32 = 20.0;
+
+/// Строка поиска. Запрос очищает крестик справа или `Escape` во время набора.
+pub fn search_field(
+    ui: &mut Ui,
+    text: &mut String,
+    hint: &str,
+    clear_label: &str,
+    config: &AppConfig,
+) {
     ui.horizontal(|row| {
         row.spacing_mut().item_spacing.x = 6.0;
         let height = 26.0;
@@ -418,16 +428,47 @@ pub fn search_field(ui: &mut Ui, text: &mut String, tooltip: &str, config: &AppC
         );
         let field = Rect::from_min_max(
             Pos2::new(rect.left() + 26.0, rect.top() + 3.0),
-            Pos2::new(rect.right() - 6.0, rect.bottom() - 3.0),
+            // Место крестика занято всегда: иначе текст прыгал бы с первой буквой.
+            Pos2::new(rect.right() - SEARCH_CLEAR_SIZE - 6.0, rect.bottom() - 3.0),
         );
-        row.scope_builder(egui::UiBuilder::new().max_rect(field), |inner| {
+        let response = row.scope_builder(egui::UiBuilder::new().max_rect(field), |inner| {
             inner.add(
                 egui::TextEdit::singleline(text)
                     .frame(Frame::NONE)
-                    .hint_text(tooltip)
+                    .hint_text(hint)
                     .desired_width(field.width()),
-            );
+            )
         });
+        // Escape egui разбирает сам и до отрисовки снимает фокус с поля.
+        let escaped =
+            response.inner.lost_focus() && row.input(|input| input.key_pressed(egui::Key::Escape));
+        if escaped {
+            text.clear();
+        }
+        if text.is_empty() {
+            return;
+        }
+        let clear = Rect::from_center_size(
+            Pos2::new(
+                rect.right() - SEARCH_CLEAR_SIZE / 2.0 - 3.0,
+                rect.center().y,
+            ),
+            Vec2::splat(SEARCH_CLEAR_SIZE),
+        );
+        let button = row.scope_builder(egui::UiBuilder::new().max_rect(clear), |inner| {
+            icon_button(
+                inner,
+                SEARCH_CLEAR_SIZE,
+                IconKind::Close,
+                config.theme.text_secondary,
+                Selection::Normal,
+                clear_label,
+                config,
+            )
+        });
+        if button.inner.clicked() {
+            text.clear();
+        }
     });
 }
 

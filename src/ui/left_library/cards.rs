@@ -44,6 +44,8 @@ const THUMBNAIL_RATIO: f32 = 9.0 / 16.0;
 const LIST_THUMBNAIL_WIDTH: f32 = 52.0;
 // Высота миниатюры в списке: строка списка ниже кадра по пропорции.
 const LIST_THUMBNAIL_HEIGHT: f32 = 32.0;
+// Промежуток между миниатюрой списка и подписью.
+const LIST_TEXT_GAP: f32 = 8.0;
 // Высота строки списка: миниатюра и две строки подписи.
 const LIST_ROW_HEIGHT: f32 = 46.0;
 // Высота подписи под миниатюрой сетки.
@@ -128,12 +130,13 @@ pub(super) fn grid_card(
             cell.spacing_mut().item_spacing.y = 0.0;
             // Ширина карточки задана панелью: ряд не вылезает за край.
             cell.set_width(row.width);
+            let whole_card = Rect::from_min_size(cell.cursor().min, egui::vec2(row.width, height));
             // Миниатюра с состояниями, перетаскиванием и действиями.
             let card = thumbnail(
                 cell,
                 &row,
-                row.width,
-                row.width * THUMBNAIL_RATIO,
+                Vec2::new(row.width, row.width * THUMBNAIL_RATIO),
+                whole_card,
                 config,
                 actions,
             );
@@ -145,7 +148,9 @@ pub(super) fn grid_card(
                         .size(11.0)
                         .color(config.theme.text_secondary),
                 )
-                .truncate(),
+                .truncate()
+                // Имя — часть карточки: нажатие по нему выбирает файл, а не буквы.
+                .selectable(false),
             );
             // Отклик миниатюры уходит вызывающему коду.
             card
@@ -177,38 +182,53 @@ pub(super) fn list_row(
         |line| {
             // Строка занимает всю ширину панели.
             line.set_width(row.width);
+            line.spacing_mut().item_spacing.x = LIST_TEXT_GAP;
+            let whole_row = line.max_rect();
+            // Рамка вокруг маленькой миниатюры теряется: выбранную строку видно по подложке.
+            if row.selected {
+                line.painter()
+                    .rect_filled(whole_row, CARD_CORNER, config.theme.surface_raised);
+            }
             // Миниатюра списка узкая: имя и состояние важнее картинки.
             let card = thumbnail(
                 line,
                 &row,
-                LIST_THUMBNAIL_WIDTH,
-                LIST_THUMBNAIL_HEIGHT,
+                Vec2::new(LIST_THUMBNAIL_WIDTH, LIST_THUMBNAIL_HEIGHT),
+                whole_row,
                 config,
                 actions,
             );
-            // Подписи занимают остаток строки и растягивают её на высоту ряда.
-            line.vertical(|text| {
-                // Высота ряда держится подписью: миниатюра в списке низкая.
-                text.set_min_height(LIST_ROW_HEIGHT - 8.0);
-                // Имя файла — первая строка подписи.
-                text.add(
-                    egui::Label::new(
-                        egui::RichText::new(row.entry.name)
-                            .size(12.0)
-                            .color(config.theme.text_primary),
-                    )
-                    .truncate(),
-                );
-                // Вторая строка: длительность и состояние словами.
-                text.add(
-                    egui::Label::new(
-                        egui::RichText::new(detail_line(&row.entry))
-                            .size(10.5)
-                            .color(config.theme.text_secondary),
-                    )
-                    .truncate(),
-                );
-            });
+            let picture_right = whole_row.left() + LIST_THUMBNAIL_WIDTH;
+            let captions = Rect::from_min_max(
+                Pos2::new(
+                    picture_right + LIST_TEXT_GAP,
+                    whole_row.center().y - LIST_THUMBNAIL_HEIGHT / 2.0,
+                ),
+                Pos2::new(
+                    whole_row.right(),
+                    whole_row.center().y + LIST_THUMBNAIL_HEIGHT / 2.0,
+                ),
+            );
+            // Две строки подписи стоят вровень с миниатюрой.
+            line.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(captions)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+                |text| {
+                    text.spacing_mut().item_spacing.y = 1.0;
+                    for (caption, size, color) in [
+                        (row.entry.name.to_owned(), 12.0, config.theme.text_primary),
+                        // Длительность готового файла либо состояние словами.
+                        (detail_line(&row.entry), 10.5, config.theme.text_secondary),
+                    ] {
+                        text.add(
+                            egui::Label::new(egui::RichText::new(caption).size(size).color(color))
+                                .truncate()
+                                .selectable(false),
+                        );
+                    }
+                },
+            );
             // Отклик миниатюры уходит вызывающему коду.
             card
         },
@@ -232,27 +252,11 @@ pub(super) fn detail_line(entry: &CardEntry<'_>) -> String {
         // Готовый источник: длительность известна, вид подтверждён разбором.
         CardState::Ready => match entry.duration {
             // Длительность пришла от разбора и записана в документ.
-            Some(duration) => format!(
-                "{} · {}",
-                notices::CARD_STATE_READY,
-                label_duration(duration)
-            ),
+            Some(duration) => crate::state::format_timecode_short(duration),
             // Готовый источник без длительности недостижим: подстраховка честная.
             None => notices::CARD_STATE_READY.to_string(),
         },
     }
-}
-
-// Готовим подпись длительности в минутах и секундах.
-fn label_duration(duration: crate::model::time::Time) -> String {
-    // Секунды документа: длительность источника неотрицательна.
-    let total = duration.as_secs_f64().max(0.0);
-    // Целые минуты подписи.
-    let minutes = (total / 60.0).floor() as u64;
-    // Остаток секунд округляется до целой: подпись карточки не измерительный прибор.
-    let seconds = (total - minutes as f64 * 60.0).round() as u64;
-    // Отдаём подпись в привычном виде.
-    format!("{minutes:02}:{seconds:02}")
 }
 
 // Рисуем миниатюру карточки вместе с состоянием, перетаскиванием и действиями.
@@ -263,19 +267,17 @@ fn thumbnail(
     ui: &mut Ui,
     // Данные карточки.
     row: &CardRow<'_>,
-    // Ширина миниатюры.
-    width: f32,
-    // Высота миниатюры.
-    height: f32,
+    // Размер миниатюры.
+    size: Vec2,
+    // Карточка целиком, вместе с подписью: нажать и потащить можно за любое место.
+    whole_card: Rect,
     // Конфиг темы и размеров.
     config: &AppConfig,
     // Намерения, собранные за кадр.
     actions: &mut Vec<LibraryAction>,
 ) -> Response {
-    // Размер миниатюры: отклик и отрисовка идут по одному прямоугольнику.
-    let size = Vec2::new(width, height);
     // Тело карточки рисуется одним кодом для всех состояний.
-    let response = paint_card(ui, row, size, config, actions);
+    let response = paint_card(ui, row, size, whole_card, config, actions);
     // Перетаскивается только готовый источник: из неразобранного файла клип не поставить.
     if let Some(media) = row.entry.media().filter(|_| row.entry.state.is_usable()) {
         // Карточка сама объявляет, что переносит: адрес источника, а не копию материала.
@@ -296,13 +298,16 @@ fn paint_card(
     row: &CardRow<'_>,
     // Размер миниатюры.
     size: Vec2,
+    // Место, которое ловит нажатие и перетаскивание.
+    whole_card: Rect,
     // Конфиг темы и размеров.
     config: &AppConfig,
     // Намерения, собранные за кадр.
     actions: &mut Vec<LibraryAction>,
 ) -> Response {
-    // Место миниатюры: клик и перетаскивание ловятся здесь.
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    // Место занимает миниатюра, а клик и перетаскивание ловит вся карточка.
+    let (id, rect) = ui.allocate_space(size);
+    let response = ui.interact(whole_card, id, Sense::click_and_drag());
     // Живописец миниатюры: фигуры не выходят за её пределы.
     let painter = ui.painter_at(rect);
     // Фон миниатюры: почти чёрный, как в оригинале.

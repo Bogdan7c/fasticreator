@@ -164,7 +164,7 @@ pub fn collect_cards(
             .media_sources()
             .iter()
             .filter(|source| tab.accepts(source.kind()))
-            .filter(|source| query.accepts_kind(source.kind()))
+            .filter(|source| !tab.mixes_kinds() || query.accepts_kind(source.kind()))
             .filter(|source| query.matches_name(source.name()))
             .map(|source| CardKey::Source(source.id())),
     );

@@ -1667,6 +1667,8 @@ mod link_tests;
 mod marker_tests;
 // Библиотека и импорт шага 12: файлы становятся источниками через разбор.
 #[cfg(test)]
+mod library_search_tests;
+#[cfg(test)]
 mod library_tests;
 // Перенос клипов мышью с магнитом: перестановка, другая дорожка, новая дорожка.
 #[cfg(test)]

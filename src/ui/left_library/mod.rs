@@ -192,8 +192,7 @@ pub fn show(
                 if state.library.tab == LibraryTab::Media
                     && document.media_sources().is_empty()
                     && inputs.imports.jobs().is_empty()
-                    && !state.library.is_searching()
-                    && state.library.query.filter == CardFilter::All
+                    && !state.library.is_narrowed()
                 {
                     // Ранее заполненный view не должен удерживать устаревшие card keys после Undo/New.
                     state.library.card_keys_mut().clear();
@@ -204,7 +203,8 @@ pub fn show(
                 search_field(
                     content,
                     &mut state.library.query.search,
-                    notices::LIBRARY_SEARCH_HINT,
+                    state.library.tab.search_hint(),
+                    notices::CLEAR_SEARCH_LABEL,
                     config,
                 );
                 // Отступ перед строкой действий.
@@ -270,7 +270,9 @@ fn library_actions_row(
             // Порядок карточек: меню с тремя вариантами.
             sort_button(right, state, config);
             // Фильтр по типу материала: меню с тремя вариантами.
-            filter_button(right, state, config);
+            if state.library.tab.mixes_kinds() {
+                filter_button(right, state, config);
+            }
         });
     });
 }
@@ -462,8 +464,7 @@ fn library_body(
     // Пустая библиотека и пустой результат поиска — разные состояния.
     if keys.is_empty() {
         // Текст зависит от того, искал ли пользователь.
-        let text = if state.library.is_searching() || state.library.query.filter != CardFilter::All
-        {
+        let text = if state.library.is_narrowed() {
             // Поиск или фильтр ничего не нашли.
             notices::LIBRARY_NO_RESULTS
         } else {

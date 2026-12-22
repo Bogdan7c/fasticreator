@@ -192,8 +192,8 @@ pub fn change_notice(change: &DocumentChange) -> Option<&'static str> {
     }
 }
 
-// Подсказка строки поиска библиотеки.
-pub const LIBRARY_SEARCH_HINT: &str = "Search for file names, scenes, or dialogs";
+// Кнопка очистки строки поиска.
+pub const CLEAR_SEARCH_LABEL: &str = "Clear search";
 // Подпись кнопки ввоза файлов.
 pub const LIBRARY_IMPORT_LABEL: &str = "Import";
 // Подпись кнопки вида списка: она же доступное имя.

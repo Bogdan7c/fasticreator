@@ -55,6 +55,10 @@ impl LibraryState {
     // Выделение сбрасывается: набор карточек другой вкладки не содержит прежних адресов,
     // и оставлять выделенным исчезнувший файл нельзя.
     pub fn select_tab(&mut self, tab: LibraryTab) {
+        // Запрос искал среди прежних карточек: на другой вкладке он спрятал бы всё.
+        if self.tab != tab {
+            self.query.search.clear();
+        }
         // Записываем новую вкладку в состояние.
         self.tab = tab;
         // Снимаем выделение: карточки другой вкладки — другой набор.
@@ -132,6 +136,11 @@ impl LibraryState {
     pub fn view(&self) -> CardView {
         // Вид нужен панели для выбора числа колонок.
         self.query.view
+    }
+
+    /// Сужен ли список: пустая вкладка и ничего не нашедший запрос — разные состояния.
+    pub fn is_narrowed(&self) -> bool {
+        self.is_searching() || (self.tab.mixes_kinds() && self.query.filter != CardFilter::All)
     }
 
     // Идёт ли поиск по имени.

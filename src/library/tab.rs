@@ -66,6 +66,25 @@ impl LibraryTab {
         }
     }
 
+    /// Подсказка поиска называет то, что лежит на вкладке: поиск идёт только по ней.
+    pub const fn search_hint(self) -> &'static str {
+        match self {
+            Self::Media => "Search media",
+            Self::Audio => "Search audio",
+            Self::Text => "Search text",
+            Self::Effects => "Search effects",
+            Self::Transitions => "Search transitions",
+            Self::Subtitles => "Search captions",
+            Self::Color => "Search color",
+        }
+    }
+
+    /// Есть ли что отбирать по виду материала. На вкладке звука вид и так один: выбранный на
+    /// соседней вкладке фильтр видео спрятал бы на ней всё.
+    pub const fn mixes_kinds(self) -> bool {
+        matches!(self, Self::Media)
+    }
+
     // Показывает ли вкладка источники документа вообще.
     //
     // Эффекты, переходы и фильтры пока не имеют содержимого: их панели придут шагом 17.

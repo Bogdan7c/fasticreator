@@ -94,8 +94,7 @@ fn ime_text_copy_cut_paste_edit_the_search_field_without_editing_the_project() {
     let context = Context::default();
     let document = app.document().clone();
     let output = frame(&context, &mut app, Vec::new(), 0.0);
-    let search = text_center(&output.shapes, "Search for file names, scenes, or dialogs")
-        .expect("search is drawn");
+    let search = text_center(&output.shapes, "Search media").expect("search is drawn");
     frame(&context, &mut app, pointer_events(search, true), 0.1);
     frame(&context, &mut app, pointer_events(search, false), 0.2);
     assert!(context.egui_wants_keyboard_input());
