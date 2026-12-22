@@ -3,13 +3,17 @@
 mod effects;
 mod fusion;
 mod geometry;
+mod layers;
 mod lut;
+mod mask;
 mod output;
 mod passes;
 mod source;
 mod text;
 mod text_wrap;
 
+#[cfg(test)]
+mod look_tests;
 #[cfg(test)]
 mod reference;
 #[cfg(test)]
@@ -24,16 +28,17 @@ use crate::{
     surface::SharedSurface,
     time::MediaTime,
     timeline::{
-        MediaSegment, PixelSize, Timeline, Transition, TransitionKind, VisualClip, VisualContent,
-        VisualStyle, VisualTrack,
+        BlendMode, MediaSegment, PixelSize, Timeline, Transition, TransitionKind, VisualClip,
+        VisualContent, VisualStyle, VisualTrack,
     },
 };
 use fusion::Chain;
 pub use fusion::RenderPace;
-use geometry::Placement;
+use geometry::{MaskSpace, Placement};
 use gpu::{
     CanvasPool, Format, Gpu, Graph, Image, Load, Purpose, Reservation, ShaderOrigin, Texture,
 };
+use layers::{Blending, Layer};
 use passes::{EMPTY_SLOTS, PassRequest, Passes, Shader, TRANSPARENT, canvas};
 use source::SourcePicture;
 use std::{collections::HashMap, path::PathBuf, time::Duration};
@@ -83,6 +88,7 @@ struct OpenReader {
 pub struct FrameRenderer {
     passes: Passes,
     luts: lut::LutCache,
+    masks: mask::MaskCache,
     texts: text::TextCache,
     readers: HashMap<u64, OpenReader>,
     /// Холсты прошлых кадров служат следующим.
@@ -111,6 +117,7 @@ impl FrameRenderer {
         Self {
             passes: Passes::new(gpu, shaders, pace),
             luts: lut::LutCache::default(),
+            masks: mask::MaskCache::default(),
             texts: text::TextCache::default(),
             readers: HashMap::new(),
             canvases: CanvasPool::default(),
@@ -150,6 +157,7 @@ impl FrameRenderer {
             ..
         } = assembly;
         graph.run(self.passes.gpu(), &mut self.canvases, |_| {})?;
+        self.masks.finish_frame();
         self.close_idle_readers();
         Ok(RenderedFrame {
             texture: screen,
@@ -194,6 +202,7 @@ impl FrameRenderer {
         })?;
         // Кодер читает поверхность сразу: она обязана быть дорисована.
         gpu.wait(report.submission, ENCODER_FRAME_PATIENCE)?;
+        self.masks.finish_frame();
         self.close_idle_readers();
         Ok(assembly.issues)
     }
@@ -209,7 +218,12 @@ impl FrameRenderer {
 
     /// Подхватывает шейдеры, изменённые на диске. Отвечает, надо ли перерисовать кадр.
     pub(crate) fn reload_shaders(&mut self) -> bool {
-        self.passes.reload_changed()
+        let changed = self.passes.reload_changed();
+        if changed {
+            // Готовые маски нарисованы прежним шейдером.
+            self.masks.clear();
+        }
+        changed
     }
 
     /// Заранее открывает файлы клипов, которые понадобятся в момент `at`,
@@ -227,9 +241,10 @@ impl FrameRenderer {
         }
     }
 
-    /// Закрывает все файлы и отдаёт запас холстов. Следующий кадр возьмёт нужное заново.
+    /// Закрывает все файлы и отдаёт запас холстов и масок. Следующий кадр возьмёт нужное заново.
     pub fn close_sources(&mut self) {
         self.readers.clear();
+        self.masks.clear();
         self.canvases.clear();
     }
 
@@ -241,6 +256,7 @@ impl FrameRenderer {
         output: PixelSize,
     ) -> Result<(Image, Assembly<'timeline>)> {
         self.frame_number += 1;
+        self.masks.begin_frame();
         let mut graph = Graph::default();
         let mut canvas = canvas(&mut graph, output);
         graph.clear(canvas, TRANSPARENT);
@@ -255,14 +271,16 @@ impl FrameRenderer {
         for track in &timeline.visual_tracks {
             match active_transition(track, at) {
                 Some((transition, outgoing, incoming)) => {
-                    self.draw_transition(&mut assembly, canvas, transition, outgoing, incoming)?;
+                    let sides = [outgoing, incoming];
+                    canvas = self.draw_transition(&mut assembly, canvas, transition, sides)?;
                 }
                 None => {
                     for clip in track.clips.iter().filter(|clip| clip.range.contains(at)) {
                         if matches!(clip.content, VisualContent::Adjustment) {
                             canvas = self.adjust(&mut assembly, canvas, clip)?;
                         } else {
-                            self.draw_clip(&mut assembly, canvas, clip);
+                            let blending = Blending::One(clip.blend);
+                            canvas = self.draw_clip(&mut assembly, canvas, clip, blending);
                         }
                     }
                 }
@@ -285,12 +303,24 @@ impl FrameRenderer {
         }
     }
 
-    fn draw_clip(&mut self, assembly: &mut Assembly<'_>, canvas: Image, clip: &VisualClip) {
-        if let Err(error) = self.try_draw_clip(assembly, canvas, clip) {
-            assembly.issues.push(LayerIssue {
-                clip: clip.id,
-                error,
-            });
+    /// Кладёт клип на холст и отдаёт холст с ним. Клип, который нарисовать не вышло, холста
+    /// не меняет.
+    fn draw_clip(
+        &mut self,
+        assembly: &mut Assembly<'_>,
+        canvas: Image,
+        clip: &VisualClip,
+        blending: Blending,
+    ) -> Image {
+        match self.try_draw_clip(assembly, canvas, clip, blending) {
+            Ok(drawn) => drawn,
+            Err(error) => {
+                assembly.issues.push(LayerIssue {
+                    clip: clip.id,
+                    error,
+                });
+                canvas
+            }
         }
     }
 
@@ -299,46 +329,77 @@ impl FrameRenderer {
         assembly: &mut Assembly<'_>,
         canvas: Image,
         clip: &VisualClip,
-    ) -> Result<()> {
+        blending: Blending,
+    ) -> Result<Image> {
         let style = clip.style.visual_at(assembly.at);
         if style.opacity <= 0.0 {
-            return Ok(());
+            return Ok(canvas);
         }
         let Some(source) = self.clip_source(assembly, clip, &style)? else {
-            return Ok(());
+            return Ok(canvas);
         };
-        let Some(placement) = Placement::new(
-            source.display_size(),
-            &style,
-            assembly.timeline.canvas,
-            assembly.output,
-        ) else {
-            return Ok(());
+        let (project, output) = (assembly.timeline.canvas, assembly.output);
+        let source_size = source.display_size();
+        let Some(placement) = Placement::new(source_size, &style, project, output) else {
+            return Ok(canvas);
         };
         let size = placement.picture_size;
         let first = source.develop(&mut assembly.graph, size);
         let mut chain = Chain::from_source(first, size);
-        effects::apply(
-            &mut chain,
-            &mut self.passes,
-            &mut self.luts,
-            &mut assembly.graph,
-            &clip.effects.at(assembly.at),
-            &style,
-            placement.pixels_per_unit,
-        )?;
+        let ground = effects::Ground {
+            pixels_per_unit: placement.pixels_per_unit,
+            space: MaskSpace::on_picture(source_size, &style, project),
+        };
+        self.apply_effects(assembly, &mut chain, clip, &style, &ground)?;
         let picture = self.finish_chain(assembly, clip, chain)?;
-        self.passes.add(
+        let space = MaskSpace::on_canvas(&style, project);
+        let mask = self.clip_mask(assembly, clip, &space)?;
+        let layer = Layer::placed(picture, &placement, style.opacity, mask, output);
+        layer.lay(
+            &mut self.passes,
             &mut assembly.graph,
-            PassRequest {
-                label: "Place layer",
-                shader: Shader::Composite,
-                target: canvas,
-                load: Load::Keep,
-                first: picture,
-                second: None,
-                slots: &placement.slots(style.opacity),
-            },
+            canvas,
+            output,
+            blending,
+        )
+    }
+
+    fn apply_effects(
+        &mut self,
+        assembly: &mut Assembly<'_>,
+        chain: &mut Chain,
+        clip: &VisualClip,
+        style: &VisualStyle,
+        ground: &effects::Ground,
+    ) -> Result<()> {
+        let mut tools = effects::Tools {
+            passes: &mut self.passes,
+            luts: &mut self.luts,
+            masks: &mut self.masks,
+            graph: &mut assembly.graph,
+        };
+        effects::apply(
+            chain,
+            &mut tools,
+            &clip.effects.at(assembly.at),
+            style,
+            ground,
+        )
+    }
+
+    /// Маска самого клипа размером с холст.
+    fn clip_mask(
+        &mut self,
+        assembly: &mut Assembly<'_>,
+        clip: &VisualClip,
+        space: &MaskSpace,
+    ) -> Result<Option<Image>> {
+        self.masks.picture(
+            &mut self.passes,
+            &mut assembly.graph,
+            &clip.masks.at(assembly.at),
+            space,
+            assembly.output,
         )
     }
 
@@ -354,22 +415,22 @@ impl FrameRenderer {
         if style.opacity <= 0.0 {
             return Ok(canvas);
         }
-        // Размытие задано в пикселях проекта: в превью и в экспорте оно одинаковое.
-        let pixels_per_unit =
-            f64::from(assembly.output.width) / f64::from(assembly.timeline.canvas.width.max(1));
+        let project = assembly.timeline.canvas;
+        let ground = effects::Ground {
+            // Размытие задано в пикселях проекта: в превью и в экспорте оно одинаковое.
+            pixels_per_unit: f64::from(assembly.output.width) / f64::from(project.width.max(1)),
+            space: MaskSpace::whole_frame(project),
+        };
         let mut chain = Chain::over(canvas, assembly.output);
-        effects::apply(
-            &mut chain,
-            &mut self.passes,
-            &mut self.luts,
-            &mut assembly.graph,
-            &clip.effects.at(assembly.at),
-            &style,
-            pixels_per_unit,
-        )?;
-        if style.opacity < 1.0 && !chain.is_still(canvas) {
-            let blend = effects::blend_with_untouched(canvas, style.opacity);
-            chain.push(&mut self.passes, &mut assembly.graph, blend)?;
+        self.apply_effects(assembly, &mut chain, clip, &style, &ground)?;
+        let plain = clip.blend == BlendMode::Normal;
+        // Без эффектов слою нечего показать, но режим смешает картинку с ней самой.
+        if !(plain && chain.is_still(canvas)) {
+            let mask = self.clip_mask(assembly, clip, &ground.space)?;
+            if !plain || mask.is_some() || style.opacity < 1.0 {
+                let step = effects::strength(canvas, mask, style.opacity, clip.blend);
+                chain.push(&mut self.passes, &mut assembly.graph, step)?;
+            }
         }
         self.finish_chain(assembly, clip, chain)
     }
@@ -486,20 +547,20 @@ impl FrameRenderer {
         assembly: &mut Assembly<'_>,
         canvas: Image,
         transition: &Transition,
-        outgoing: &VisualClip,
-        incoming: &VisualClip,
-    ) -> Result<()> {
-        let sides = [outgoing, incoming].map(|clip| {
+        clips: [&VisualClip; 2],
+    ) -> Result<Image> {
+        let sides = clips.map(|clip| {
             let side = passes::canvas(&mut assembly.graph, assembly.output);
             assembly.graph.clear(side, TRANSPARENT);
-            self.draw_clip(assembly, side, clip);
-            side
+            // На своём холсте смешивать не с чем: режим подействует, когда ляжет весь переход.
+            self.draw_clip(assembly, side, clip, Blending::One(BlendMode::Normal))
         });
         let mixed = passes::canvas(&mut assembly.graph, assembly.output);
+        let progress = transition_progress(transition, assembly.at);
         let mut slots = EMPTY_SLOTS;
         slots[0] = [
             transition_number(transition.kind),
-            transition_progress(transition, assembly.at),
+            progress,
             assembly.output.width as f32 / assembly.output.height.max(1) as f32,
             0.0,
         ];
@@ -515,17 +576,22 @@ impl FrameRenderer {
                 slots: &slots,
             },
         )?;
-        self.passes.add(
+        let layer = Layer {
+            picture: mixed,
+            mask: None,
+            slots: geometry::full_canvas_slots(),
+        };
+        let blending = Blending::Between {
+            outgoing: clips[0].blend,
+            incoming: clips[1].blend,
+            progress,
+        };
+        layer.lay(
+            &mut self.passes,
             &mut assembly.graph,
-            PassRequest {
-                label: "Place layer",
-                shader: Shader::Composite,
-                target: canvas,
-                load: Load::Keep,
-                first: mixed,
-                second: None,
-                slots: &geometry::full_canvas_slots(),
-            },
+            canvas,
+            assembly.output,
+            blending,
         )
     }
 }

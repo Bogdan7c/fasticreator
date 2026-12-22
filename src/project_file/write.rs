@@ -4,6 +4,7 @@
 
 // Импортируем вид анимации и свойства клипа: их записывает инспектор.
 use super::schema::{ClipMotionFile, FadesFile};
+use crate::model::blend::BlendMode;
 use crate::model::clip_style::{AnimationPreset, ClipStyle};
 use crate::model::creative::{
     EffectInstance, EffectKind, TextAlignment, TextColor, TextKind, TextPresentation, TextStyle,
@@ -22,14 +23,16 @@ use crate::model::time::TimeRange;
 // Импортируем причину отказа записи.
 use super::error::WriteError;
 use super::keyframes::{LegacyKeyframesFile, effect_animation_file, style_animation_file};
+use super::masks::masks_file;
 // Импортируем структуры файла и его константы.
 use super::schema::{
     AnimationFile, AudioFile, ClipContentFile, ClipFile, EffectFile, EffectKindFile, FORMAT_NAME,
-    FORMAT_VERSION, FORMAT_VERSION_WITHOUT_ANIMATION, FORMAT_VERSION_WITHOUT_LAYERS, FileEnvelope,
-    FrameRateFile, FrameSizeFile, MarkerFile, MediaKindFile, MediaStreamsFile, PreviewQualityFile,
-    ProjectFile, RangeFile, RationalFile, SettingsFile, SourceFile, StyleFile, TextAlignmentFile,
-    TextColorFile, TextKindFile, TextPresentationFile, TextStyleFile, TrackFile, TrackKindFile,
-    TransitionFile, TransitionKindFile,
+    FORMAT_VERSION, FORMAT_VERSION_WITHOUT_ANIMATION, FORMAT_VERSION_WITHOUT_LAYERS,
+    FORMAT_VERSION_WITHOUT_MASKS, FileEnvelope, FrameRateFile, FrameSizeFile, MarkerFile,
+    MediaKindFile, MediaStreamsFile, PreviewQualityFile, ProjectFile, RangeFile, RationalFile,
+    SettingsFile, SourceFile, StyleFile, TextAlignmentFile, TextColorFile, TextKindFile,
+    TextPresentationFile, TextStyleFile, TrackFile, TrackKindFile, TransitionFile,
+    TransitionKindFile,
 };
 // Превращаем документ в текст файла проекта.
 pub fn encode(project: &Project) -> Result<Vec<u8>, WriteError> {
@@ -57,8 +60,12 @@ fn format_version(project: &Project) -> u32 {
         let mut clips = project.tracks().iter().flat_map(Track::clips);
         clips.any(property)
     };
-    if has(Clip::is_animated) {
+    let has_masks_or_blending =
+        |clip: &Clip| clip.style().blend != BlendMode::Normal || clip.all_masks().next().is_some();
+    if has(has_masks_or_blending) {
         FORMAT_VERSION
+    } else if has(Clip::is_animated) {
+        FORMAT_VERSION_WITHOUT_MASKS
     } else if has(Clip::is_adjustment) {
         FORMAT_VERSION_WITHOUT_ANIMATION
     } else {
@@ -253,6 +260,7 @@ fn clip_file(clip: &Clip) -> ClipFile {
         keyframes: LegacyKeyframesFile::default(),
         // Effects/filters сохраняют порядок, ID и enabled-state.
         effects: clip.effects().instances().iter().map(effect_file).collect(),
+        masks: masks_file(clip.masks()),
         // Метка связи с другими экземплярами того же материала.
         link: clip.link().map(|group| group.value()),
     }
@@ -321,6 +329,7 @@ fn effect_file(instance: &EffectInstance) -> EffectFile {
         },
         enabled: instance.enabled(),
         animation: effect_animation_file(instance.keyframes()),
+        masks: masks_file(instance.masks()),
     }
 }
 
@@ -396,7 +405,9 @@ fn style_file(style: &ClipStyle) -> StyleFile {
         // Насыщенность.
         saturation: style.saturation,
         // Режим наложения.
-        blend: style.blend,
+        // Прежние версии требуют это поле, хотя ничего с ним не делали.
+        blend: true,
+        blend_mode: (style.blend != BlendMode::Normal).then(|| style.blend.key().to_owned()),
         // Стабилизация.
         stabilize: style.stabilize,
         // Подавление шума.
@@ -547,6 +558,7 @@ mod tests {
                     keyframes: crate::model::keyframe::ClipKeyframes::default(),
                     // В тесте нет effects.
                     effects: crate::model::creative::EffectStack::default(),
+                    masks: crate::model::mask::MaskStack::default(),
                     // Клип ни с чем не связан.
                     link: None,
                 }],

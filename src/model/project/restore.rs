@@ -6,6 +6,7 @@
 //! Частично разобранное описание документом не становится: при первой ошибке возвращается отказ.
 
 // Импортируем стандартные коллекции: множество занятых номеров и дорожки групп связей.
+use crate::model::mask::MaskStack;
 use std::collections::{HashMap, HashSet};
 
 // Импортируем стиль клипа: описание приносит его целиком.
@@ -90,6 +91,7 @@ pub struct ClipRestore {
     pub keyframes: ClipKeyframes,
     // Effects/filters уже разобраны файловым слоем и сохраняют порядок instances.
     pub effects: EffectStack,
+    pub masks: MaskStack,
     // Метка связи с другими экземплярами того же материала.
     pub link: Option<LinkGroupId>,
 }
@@ -272,8 +274,14 @@ impl Project {
                 // Номер клипа обязан быть свободным и ненулевым.
                 claim_id(IdKind::Clip, clip.id.value(), &mut used_ids)?;
                 // Effect instance имеет свой stable ID и не может совпасть ни с клипом, ни с другим effect.
+                for mask in clip.masks.masks() {
+                    claim_id(IdKind::Mask, mask.id().value(), &mut used_ids)?;
+                }
                 for effect in clip.effects.instances() {
                     claim_id(IdKind::Effect, effect.id().value(), &mut used_ids)?;
+                    for mask in effect.masks().masks() {
+                        claim_id(IdKind::Mask, mask.id().value(), &mut used_ids)?;
+                    }
                 }
                 // Метка связи занимает номер в том же пространстве: иначе новая группа
                 // могла бы получить номер прежней и склеить несвязанные клипы.
@@ -344,6 +352,7 @@ impl Project {
                     keyframes: clip.keyframes,
                     // Файловый слой сохранил порядок instances; модель не пересортировывает stack.
                     effects: clip.effects,
+                    masks: clip.masks,
                     // Метка связи с другими экземплярами того же материала.
                     link,
                 };
@@ -538,6 +547,7 @@ mod tests {
             keyframes: ClipKeyframes::default(),
             // Тестовый клип не содержит effects.
             effects: crate::model::creative::EffectStack::default(),
+            masks: crate::model::mask::MaskStack::default(),
             // Клип описания ни с чем не связан.
             link: None,
         }

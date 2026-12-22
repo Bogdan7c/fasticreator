@@ -1,0 +1,161 @@
+//! Маски в файле проекта. Клип и эффект хранят их одинаково.
+use super::{
+    error::LoadError,
+    keyframes::{AnimatedParameterFile, mask_animation_file, mask_animation_of},
+    schema::is_default,
+};
+use crate::model::{
+    ids::MaskId,
+    mask::{
+        Contour, ContourPoint, Mask, MaskAnchor, MaskOperation, MaskParameter, MaskSettings,
+        MaskShape, MaskStack, MaskTemplate, MaskValues, MaskVector,
+    },
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MaskFile {
+    pub id: u64,
+    pub shape: MaskShapeFile,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub disabled: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub subtract: bool,
+    /// Маска стоит в кадре, а не едет с клипом.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub fixed_in_frame: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub inverted: bool,
+    /// Ручки по именам; отсутствующая стоит на заводском значении.
+    #[serde(default)]
+    pub values: BTreeMap<String, f32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contour: ContourFile,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub animation: Vec<AnimatedParameterFile>,
+    /// Формы контура по порядку ключей ручки `path`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub poses: Vec<ContourFile>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MaskShapeFile {
+    Ellipse,
+    Rectangle,
+    Line,
+    Contour,
+}
+
+/// Точки: место, ручка к предыдущей точке, ручка к следующей — по x и y.
+type ContourFile = Vec<[[f32; 2]; 3]>;
+
+pub(super) fn masks_file(stack: &MaskStack) -> Vec<MaskFile> {
+    stack.masks().iter().map(mask_file).collect()
+}
+
+fn mask_file(mask: &Mask) -> MaskFile {
+    let settings = mask.settings();
+    MaskFile {
+        id: mask.id().value(),
+        shape: match mask.shape() {
+            MaskShape::Ellipse => MaskShapeFile::Ellipse,
+            MaskShape::Rectangle => MaskShapeFile::Rectangle,
+            MaskShape::Line => MaskShapeFile::Line,
+            MaskShape::Contour => MaskShapeFile::Contour,
+        },
+        disabled: !settings.enabled,
+        subtract: settings.operation == MaskOperation::Subtract,
+        fixed_in_frame: settings.anchor == MaskAnchor::Frame,
+        inverted: settings.inverted,
+        values: mask
+            .parameters()
+            // Форма хранится точками, а не числом.
+            .filter(|parameter| *parameter != MaskParameter::Path)
+            .map(|parameter| (parameter.key().to_owned(), mask.values().get(parameter)))
+            .collect(),
+        contour: contour_file(mask.contour()),
+        animation: mask_animation_file(mask.keyframes()),
+        poses: mask.poses().iter().map(contour_file).collect(),
+    }
+}
+
+fn contour_file(contour: &Contour) -> ContourFile {
+    let pair = |vector: MaskVector| [vector.x, vector.y];
+    let points = contour.points().iter();
+    points
+        .map(|point| {
+            [
+                pair(point.position),
+                pair(point.handle_in),
+                pair(point.handle_out),
+            ]
+        })
+        .collect()
+}
+
+pub(super) fn masks_of(files: &[MaskFile]) -> Result<MaskStack, LoadError> {
+    let masks: Result<Vec<_>, _> = files.iter().map(mask_of).collect();
+    Ok(MaskStack::from_masks(masks?))
+}
+
+fn mask_of(file: &MaskFile) -> Result<Mask, LoadError> {
+    let shape = match file.shape {
+        MaskShapeFile::Ellipse => MaskShape::Ellipse,
+        MaskShapeFile::Rectangle => MaskShape::Rectangle,
+        MaskShapeFile::Line => MaskShape::Line,
+        MaskShapeFile::Contour => MaskShape::Contour,
+    };
+    let broken = || LoadError::BrokenMask { mask: file.id };
+    let mut values = MaskValues::default();
+    for (name, value) in &file.values {
+        // Незнакомая ручка — из более нового файла: остальная маска работает и без неё.
+        if let Some(parameter) = MaskParameter::from_key(name) {
+            values = values.with(parameter, *value);
+        }
+    }
+    let contour = match shape {
+        MaskShape::Contour => contour_of(&file.contour).ok_or_else(broken)?,
+        MaskShape::Ellipse | MaskShape::Rectangle | MaskShape::Line => Contour::default(),
+    };
+    let poses: Option<Vec<_>> = file.poses.iter().map(contour_of).collect();
+    let template = MaskTemplate {
+        shape,
+        settings: MaskSettings {
+            enabled: !file.disabled,
+            operation: if file.subtract {
+                MaskOperation::Subtract
+            } else {
+                MaskOperation::Add
+            },
+            anchor: if file.fixed_in_frame {
+                MaskAnchor::Frame
+            } else {
+                MaskAnchor::Clip
+            },
+            inverted: file.inverted,
+        },
+        values,
+        contour,
+    };
+    Mask::restored(
+        MaskId::from_value(file.id),
+        template,
+        mask_animation_of(&file.animation, shape)?,
+        poses.ok_or_else(broken)?,
+    )
+    .ok_or_else(broken)
+}
+
+fn contour_of(file: &ContourFile) -> Option<Contour> {
+    let vector = |[x, y]: [f32; 2]| MaskVector::new(x, y);
+    let points = file
+        .iter()
+        .map(|[position, handle_in, handle_out]| ContourPoint {
+            position: vector(*position),
+            handle_in: vector(*handle_in),
+            handle_out: vector(*handle_out),
+        });
+    Contour::new(points.collect())
+}

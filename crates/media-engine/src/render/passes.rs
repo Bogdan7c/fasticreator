@@ -33,6 +33,13 @@ pub(super) const INPUTS: EmbeddedShader = EmbeddedShader {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Shader {
     Composite,
+    /// То же, но видна только область маски.
+    CompositeMasked,
+    /// Слой с режимом наложения.
+    Blend,
+    Mask,
+    /// Грубая карта расстояний до контура маски.
+    ContourField,
     Transition,
     Screen,
     LumaPlane,
@@ -42,7 +49,11 @@ pub(super) enum Shader {
 impl Shader {
     fn text(self) -> EmbeddedShader {
         let (file, text) = match self {
-            Self::Composite => ("composite.wgsl", include_str!("shaders/composite.wgsl")),
+            Self::Composite | Self::CompositeMasked => {
+                ("composite.wgsl", include_str!("shaders/composite.wgsl"))
+            }
+            Self::Blend => ("blend.wgsl", include_str!("shaders/blend.wgsl")),
+            Self::Mask | Self::ContourField => ("mask.wgsl", include_str!("shaders/mask.wgsl")),
             Self::Transition => ("transition.wgsl", include_str!("shaders/transition.wgsl")),
             Self::Screen | Self::LumaPlane | Self::ChromaPlane => {
                 ("output.wgsl", include_str!("shaders/output.wgsl"))
@@ -54,11 +65,25 @@ impl Shader {
     fn entry_points(self) -> (&'static str, &'static str) {
         match self {
             Self::Composite => ("place", "composite"),
+            Self::CompositeMasked => ("place", "composite_masked"),
+            Self::Blend => ("fullscreen", "blend"),
+            Self::Mask => ("fullscreen", "mask"),
+            Self::ContourField => ("fullscreen", "contour_field"),
             Self::Transition => ("fullscreen", "transition"),
             Self::Screen => ("fullscreen", "screen"),
             Self::LumaPlane => ("fullscreen", "luma_plane"),
             Self::ChromaPlane => ("fullscreen", "chroma_plane"),
         }
+    }
+
+    /// Кладёт картинку на то, что уже нарисовано, а не заменяет собой цель.
+    fn lays_over(self) -> bool {
+        matches!(self, Self::Composite | Self::CompositeMasked)
+    }
+
+    /// Маска описывает входы сама: контуру не хватило бы места в обычных параметрах.
+    fn has_common_inputs(self) -> bool {
+        !matches!(self, Self::Mask | Self::ContourField)
     }
 }
 
@@ -72,6 +97,17 @@ pub(super) struct PassRequest<'a> {
     pub(super) first: Image,
     pub(super) second: Option<Image>,
     pub(super) slots: &'a Slots,
+}
+
+/// Проход маски.
+pub(super) struct MaskRequest<'a> {
+    pub(super) shader: Shader,
+    pub(super) target: Image,
+    /// Уже сложенные маски списка.
+    pub(super) previous: Image,
+    /// Грубая карта контура.
+    pub(super) field: Image,
+    pub(super) parameters: &'a [u8],
 }
 
 /// Конвейеры собираются при первом использовании и живут вместе с рендером.
@@ -148,15 +184,7 @@ impl Passes {
 
     /// Добавляет проход в граф.
     pub(super) fn add(&mut self, graph: &mut Graph, request: PassRequest<'_>) -> Result<()> {
-        let key = (request.shader, graph.format(request.target));
-        let pipeline = match self.pipelines.get(&key) {
-            Some(pipeline) => pipeline.clone(),
-            None => {
-                let pipeline = self.build(key.0, key.1)?;
-                self.pipelines.insert(key, pipeline.clone());
-                pipeline
-            }
-        };
+        let pipeline = self.pipeline(request.shader, graph.format(request.target))?;
         graph.draw(Draw {
             label: request.label.to_owned(),
             pipeline,
@@ -167,18 +195,43 @@ impl Passes {
             sampler: Sampler::LINEAR,
             parameters: bytemuck::cast_slice(request.slots).to_vec(),
             // Наложение рисует четырёхугольник полосой, остальные — один большой треугольник.
-            vertices: if request.shader == Shader::Composite {
-                4
-            } else {
-                3
-            },
+            vertices: if request.shader.lays_over() { 4 } else { 3 },
         });
         Ok(())
     }
 
+    /// Добавляет проход из `mask.wgsl`: у масок свой набор входов.
+    pub(super) fn add_mask(&mut self, graph: &mut Graph, request: MaskRequest<'_>) -> Result<()> {
+        let pipeline = self.pipeline(request.shader, graph.format(request.target))?;
+        graph.draw(Draw {
+            label: "Mask".to_owned(),
+            pipeline,
+            target: request.target,
+            load: Load::Clear(TRANSPARENT),
+            inputs: vec![request.previous, request.field],
+            sampler: Sampler::LINEAR,
+            parameters: request.parameters.to_vec(),
+            vertices: 3,
+        });
+        Ok(())
+    }
+
+    fn pipeline(&mut self, shader: Shader, target: Format) -> Result<Pipeline> {
+        if let Some(pipeline) = self.pipelines.get(&(shader, target)) {
+            return Ok(pipeline.clone());
+        }
+        let pipeline = self.build(shader, target)?;
+        self.pipelines.insert((shader, target), pipeline.clone());
+        Ok(pipeline)
+    }
+
     fn build(&mut self, shader: Shader, target: Format) -> Result<Pipeline> {
         let common = self.texts.text(COMMON).to_owned();
-        let inputs = self.texts.text(INPUTS).to_owned();
+        let inputs = if shader.has_common_inputs() {
+            self.texts.text(INPUTS).to_owned()
+        } else {
+            String::new()
+        };
         let wgsl = format!("{common}\n{inputs}\n{}", self.texts.text(shader.text()));
         let (vertex_entry, fragment_entry) = shader.entry_points();
         let pipeline = self.gpu.create_pipeline(&PipelineSpec {
@@ -189,7 +242,7 @@ impl Passes {
             vertices: None,
             topology: Topology::TriangleStrip,
             // Смешивание нужно только при укладке слоёв.
-            blend: if shader == Shader::Composite {
+            blend: if shader.lays_over() {
                 Blend::Over
             } else {
                 Blend::Replace

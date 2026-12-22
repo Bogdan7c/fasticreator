@@ -241,10 +241,10 @@ fn effects_change_the_picture_as_named() {
 #[derive(Debug)]
 struct RisingVignette;
 
-impl EffectSource<VideoEffect> for RisingVignette {
-    fn effects_at(&self, at: MediaTime) -> Vec<VideoEffect> {
+impl EffectSource<MaskedEffect> for RisingVignette {
+    fn effects_at(&self, at: MediaTime) -> Vec<MaskedEffect> {
         let strength = at.as_secs_f64().clamp(0.0, 1.0);
-        vec![VideoEffect::Vignette { strength }]
+        vec![VideoEffect::Vignette { strength }.into()]
     }
 }
 
@@ -253,12 +253,12 @@ impl EffectSource<VideoEffect> for RisingVignette {
 #[test]
 fn an_animated_effect_follows_the_moment() {
     let picture = || quadrant_clip(1, VisualStyle::default());
-    let on_clip = |effects: Effects<VideoEffect>| {
+    let on_clip = |effects: Effects<MaskedEffect>| {
         let mut clip = picture();
         clip.effects = effects;
         vec![vec![clip]]
     };
-    let on_layer = |effects: Effects<VideoEffect>| {
+    let on_layer = |effects: Effects<MaskedEffect>| {
         let mut above = layer(2, Vec::new(), 1.0);
         above.effects = effects;
         vec![vec![picture()], vec![above]]

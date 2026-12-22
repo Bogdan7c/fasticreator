@@ -33,13 +33,19 @@ impl Clip {
             KeyframeParameter::Effect { effect, key } => {
                 self.effects.instance(effect)?.keyframes().track(key)
             }
+            KeyframeParameter::Mask { mask, parameter } => {
+                self.mask(mask)?.keyframes().track(parameter)
+            }
         }
     }
 
     /// Есть ли у клипа хоть один ключ.
     pub fn is_animated(&self) -> bool {
         let mut effects = self.effects.instances().iter();
-        self.keyframes.is_animated() || effects.any(|effect| effect.keyframes().is_animated())
+        let mut masks = self.all_masks();
+        self.keyframes.is_animated()
+            || effects.any(|effect| effect.keyframes().is_animated())
+            || masks.any(|(_, mask)| mask.keyframes().is_animated())
     }
 
     /// Анимированные ручки, которые сейчас на что-то влияют, в порядке показа.
@@ -52,7 +58,12 @@ impl Clip {
             let keys = instance.keyframes().iter();
             keys.map(move |(key, _)| KeyframeParameter::Effect { effect, key })
         });
-        style.chain(effects).collect()
+        let masks = self.all_masks().flat_map(|(_, item)| {
+            let mask = item.id();
+            let keys = item.keyframes().iter();
+            keys.map(move |(parameter, _)| KeyframeParameter::Mask { mask, parameter })
+        });
+        style.chain(effects).chain(masks).collect()
     }
 
     /// Анимированные свойства вида. Масштаб Y с закрытыми пропорциями повторяет X, и своих
@@ -75,6 +86,9 @@ impl Clip {
                 .effects
                 .instance(effect)?
                 .value_at(key, self.local_time(at)),
+            KeyframeParameter::Mask { mask, parameter } => {
+                self.mask(mask)?.value_at(parameter, self.local_time(at))
+            }
         }
     }
 
@@ -87,6 +101,10 @@ impl Clip {
                 let parameter = instance.parameter(key)?;
                 Some(format!("{}: {}", instance.kind().label(), parameter.label))
             }
+            KeyframeParameter::Mask { mask, parameter } => {
+                let shape = self.mask(mask)?.shape().label();
+                Some(format!("{shape}: {}", parameter.label()))
+            }
         }
     }
 
@@ -95,6 +113,7 @@ impl Clip {
         self.keyframes = self.keyframes.window(start, end);
         self.effects
             .change_keyframes(|keys| *keys = keys.window(start, end));
+        self.change_mask_animation(|mask| mask.keep_animation(start, end));
     }
 
     /// Растягивает анимацию вместе с клипом: форма остаётся привязана к его доле.
@@ -102,6 +121,7 @@ impl Clip {
         self.keyframes.scale(old_duration, new_duration);
         self.effects
             .change_keyframes(|keys| keys.scale(old_duration, new_duration));
+        self.change_mask_animation(|mask| mask.scale_animation(old_duration, new_duration));
     }
 
     /// Клип вырос влево: прежние ключи остаются на своих кадрах.
@@ -109,6 +129,7 @@ impl Clip {
         self.keyframes.shift_right(amount);
         self.effects
             .change_keyframes(|keys| keys.shift_right(amount));
+        self.change_mask_animation(|mask| mask.shift_animation(amount));
     }
 
     /// Останавливает анимацию на том, что видно в момент `local` шкалы клипа.
@@ -116,14 +137,19 @@ impl Clip {
         self.style = self.keyframes.evaluate_style(&self.style, local);
         self.keyframes = ClipKeyframes::default();
         self.effects.freeze_at(local);
+        self.change_mask_animation(|mask| mask.freeze_at(local));
     }
 
     /// Все ключи лежат внутри клипа.
     pub(super) fn validate_animation(&self) -> Result<(), KeyframeError> {
         let duration = self.duration();
         self.keyframes.validate_duration(duration)?;
+        self.masks.validate_duration(duration)?;
         let mut effects = self.effects.instances().iter();
-        effects.try_for_each(|effect| effect.keyframes().validate_duration(duration))
+        effects.try_for_each(|effect| {
+            effect.keyframes().validate_duration(duration)?;
+            effect.masks().validate_duration(duration)
+        })
     }
 
     fn upsert_key(
@@ -147,6 +173,10 @@ impl Clip {
                 let value = value.clamp(parameter.min as f32, parameter.max as f32);
                 instance.keyframes_mut().upsert(parameter.key, at, value)
             }
+            KeyframeParameter::Mask { mask, parameter } => self
+                .mask_mut(mask)
+                .ok_or(KeyframeError::ParameterNotAnimated)?
+                .upsert_key(parameter, at, value),
         }
     }
 
@@ -163,6 +193,10 @@ impl Clip {
                 .ok_or(KeyframeError::ParameterNotAnimated)?
                 .keyframes_mut()
                 .change(key, change),
+            KeyframeParameter::Mask { mask, parameter } => self
+                .mask_mut(mask)
+                .ok_or(KeyframeError::ParameterNotAnimated)?
+                .change_track(parameter, change),
         }
     }
 
@@ -172,6 +206,11 @@ impl Clip {
             KeyframeParameter::Effect { effect, key } => {
                 if let Some(instance) = self.effects.instance_mut(effect) {
                     EffectInstance::set_constant(instance, key, value);
+                }
+            }
+            KeyframeParameter::Mask { mask, parameter } => {
+                if let Some(mask) = self.mask_mut(mask) {
+                    mask.set_constant(parameter, value);
                 }
             }
         }

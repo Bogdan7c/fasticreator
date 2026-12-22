@@ -90,4 +90,5 @@ fn same_clip(left: &PlaybackClip, right: &PlaybackClip) -> bool {
         && left.keyframes() == right.keyframes()
         && left.text_presentation() == right.text_presentation()
         && left.effects() == right.effects()
+        && left.masks() == right.masks()
 }

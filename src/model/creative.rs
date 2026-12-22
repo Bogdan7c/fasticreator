@@ -6,6 +6,7 @@
 use crate::model::effects::{BuiltInTransition, EffectParameter, EffectSettings, EffectTarget};
 use crate::model::ids::{ClipId, EffectId, IdAllocator, TransitionId};
 use crate::model::keyframe::ParameterTracks;
+use crate::model::mask::MaskStack;
 use crate::model::settings::FrameSize;
 use crate::model::time::Time;
 use std::{borrow::Cow, ffi::OsStr, path::PathBuf};
@@ -221,6 +222,8 @@ pub struct EffectInstance {
     enabled: bool,
     /// Ключи ручек по ключу каталога.
     keyframes: EffectKeyframes,
+    /// Где эффект действует; без масок — везде.
+    masks: MaskStack,
 }
 
 /// Ключи ручек одного эффекта.
@@ -233,6 +236,7 @@ impl EffectInstance {
             kind,
             enabled: true,
             keyframes: EffectKeyframes::default(),
+            masks: MaskStack::default(),
         }
     }
 
@@ -241,12 +245,14 @@ impl EffectInstance {
         kind: EffectKind,
         enabled: bool,
         keyframes: EffectKeyframes,
+        masks: MaskStack,
     ) -> Self {
         Self {
             id,
             kind,
             enabled,
             keyframes,
+            masks,
         }
     }
 
@@ -268,6 +274,14 @@ impl EffectInstance {
 
     pub(crate) const fn keyframes_mut(&mut self) -> &mut EffectKeyframes {
         &mut self.keyframes
+    }
+
+    pub const fn masks(&self) -> &MaskStack {
+        &self.masks
+    }
+
+    pub(crate) const fn masks_mut(&mut self) -> &mut MaskStack {
+        &mut self.masks
     }
 
     /// Описание ручки, если она у эффекта есть.
@@ -407,6 +421,7 @@ impl EffectStack {
                 .map(|instance| {
                     let mut copy = instance.clone();
                     copy.id = ids.effect();
+                    copy.masks = instance.masks.with_fresh_ids(ids);
                     copy
                 })
                 .collect(),
@@ -415,6 +430,10 @@ impl EffectStack {
 
     pub(crate) fn instance_mut(&mut self, id: EffectId) -> Option<&mut EffectInstance> {
         self.instances.iter_mut().find(|item| item.id == id)
+    }
+
+    pub(crate) fn mask_stacks_mut(&mut self) -> impl Iterator<Item = &mut MaskStack> {
+        self.instances.iter_mut().map(|item| &mut item.masks)
     }
 
     /// Правит ключи каждого эффекта: клип изменил свой отрезок или длину.

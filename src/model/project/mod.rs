@@ -16,6 +16,7 @@ use crate::model::clip_style::ClipStyle;
 use crate::model::creative::{EffectStack, TextPresentation, Transition};
 // Импортируем типизированные keyframe-дорожки и их причины отказа.
 use crate::model::keyframe::{ClipKeyframes, KeyframeError};
+use crate::model::mask::MaskStack;
 // Импортируем причину отказа модели: производные величины клипа тоже проверяются.
 use crate::model::error::ModelError;
 // Импортируем устойчивые идентификаторы документа.
@@ -57,6 +58,7 @@ mod presence;
 // Подмодуль связанных клипов: последствия правки одного экземпляра для его пары.
 mod link;
 mod magnetic_move;
+mod masks;
 // Подмодуль магнита главной дорожки: сдвиг следующих клипов вместе с правкой.
 mod retime;
 mod ripple;
@@ -76,6 +78,7 @@ mod tests;
 pub use adjustment::stream_of;
 pub use fine_trim::{FineTrim, FineTrimKind};
 pub use magnetic_move::{LiftPlan, MagneticMove};
+pub use masks::MaskEdit;
 pub use media_insert::{InsertedClip, InsertedMedia, MediaPlace, NewTrackPlace};
 pub use motion::ClipMotion;
 pub use operations::GapPolicy;
@@ -432,6 +435,8 @@ pub struct Clip {
     keyframes: ClipKeyframes,
     // Сохранённые instances эффектов и фильтров в порядке применения.
     effects: EffectStack,
+    /// Какая часть клипа видна; у слоя эффектов — где он действует.
+    masks: MaskStack,
     // Связь с другими экземплярами того же материала.
     //
     // Связь — это явная метка группы, а не «сосед по дорожке»: видео и его звук лежат
@@ -470,6 +475,7 @@ impl Clip {
             keyframes: ClipKeyframes::default(),
             // Новый клип не получает неявных эффектов.
             effects: EffectStack::default(),
+            masks: MaskStack::default(),
             // Новый клип ни с чем не связан: связь ставит отдельная команда.
             link: None,
         }
@@ -672,6 +678,12 @@ pub enum ClipOpError {
     // Команда эффекта адресована клипу, который не имеет visual content для этого тестового provider.
     EffectUnsupportedForClip,
     // В стеке этого клипа больше нет instance с указанным устойчивым идентификатором.
+    /// Маски с таким номером больше нет.
+    MaskNotFound,
+    /// Маска ограничивает картинку, а у клипа только звук.
+    MaskTargetMismatch,
+    /// Из таких точек контур не построить.
+    MaskShapeRejected,
     EffectNotFound {
         effect: EffectId,
     },

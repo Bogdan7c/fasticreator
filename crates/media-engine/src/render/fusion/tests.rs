@@ -4,11 +4,13 @@ use crate::{
     error::EngineError,
     render::{
         effects,
+        geometry::MaskSpace,
         lut::LutCache,
+        mask::MaskCache,
         passes::{EMPTY_SLOTS, PassRequest, Passes, Shader, TRANSPARENT},
     },
     test_support::gpu,
-    timeline::{ColorAdjust, PixelSize, Rgba, VideoEffect, VisualStyle},
+    timeline::{BlendMode, ColorAdjust, MaskedEffect, PixelSize, Rgba, VideoEffect, VisualStyle},
 };
 use gpu::{CanvasPool, EmbeddedShader, Format, Graph, Image, Load, Purpose, ShaderOrigin, Texture};
 use std::time::{Duration, Instant, SystemTime};
@@ -87,9 +89,7 @@ impl Bench {
 
     fn effects(&mut self, list: &[VideoEffect]) -> Drawn {
         self.draw(|chain, passes, graph, _| {
-            let mut luts = LutCache::default();
-            let style = VisualStyle::default();
-            effects::apply(chain, passes, &mut luts, graph, list, &style, 1.0).unwrap();
+            apply(chain, passes, graph, list, &VisualStyle::default());
         })
     }
 
@@ -113,6 +113,28 @@ impl Bench {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
+}
+
+/// Эффекты без масок, пиксель картинки равен пикселю проекта.
+fn apply(
+    chain: &mut Chain,
+    passes: &mut Passes,
+    graph: &mut Graph,
+    list: &[VideoEffect],
+    style: &VisualStyle,
+) {
+    let list: Vec<_> = list.iter().cloned().map(MaskedEffect::from).collect();
+    let mut tools = effects::Tools {
+        passes,
+        luts: &mut LutCache::default(),
+        masks: &mut MaskCache::default(),
+        graph,
+    };
+    let ground = effects::Ground {
+        pixels_per_unit: 1.0,
+        space: MaskSpace::whole_frame(SIZE),
+    };
+    effects::apply(chain, &mut tools, &list, style, &ground).unwrap();
 }
 
 fn offline() -> Bench {
@@ -201,9 +223,9 @@ fn layer_strength_joins_the_same_pass() {
     let mono = [VideoEffect::Monochrome];
     let (plain, full) = (bench.effects(&[]), bench.effects(&mono));
     let half = bench.draw(|chain, passes, graph, picture| {
-        let (mut luts, style) = (LutCache::default(), VisualStyle::default());
-        effects::apply(chain, passes, &mut luts, graph, &mono, &style, 1.0).unwrap();
-        let blend = effects::blend_with_untouched(picture, 0.5);
+        let style = VisualStyle::default();
+        apply(chain, passes, graph, &mono, &style);
+        let blend = effects::strength(picture, None, 0.5, BlendMode::Normal);
         chain.push(passes, graph, blend).unwrap();
     });
     assert_eq!(half.passes, 1);
@@ -350,7 +372,7 @@ fn a_chain_with_many_pictures_is_split() {
     let mut bench = offline();
     let drawn = bench.draw(|chain, passes, graph, picture| {
         for _ in 0..30 {
-            let blend = effects::blend_with_untouched(picture, 0.5);
+            let blend = effects::strength(picture, None, 0.5, BlendMode::Normal);
             chain.push(passes, graph, blend).unwrap();
         }
     });

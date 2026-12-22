@@ -1,5 +1,6 @@
 // Наложение картинки на холст. slots[0..1] — перевод uv картинки в координаты холста (-1..1),
-// slots[2] — видимая часть картинки после кадрирования, slots[3].x — непрозрачность.
+// slots[2] — видимая часть картинки после кадрирования, slots[3] — непрозрачность,
+// ширина и высота холста: по ним находится место в маске.
 struct Placed {
     @builtin(position) position: vec4f,
     @location(0) uv: vec2f,
@@ -13,7 +14,16 @@ fn place(@builtin(vertex_index) index: u32) -> Placed {
     return Placed(vec4f(dot(params.slots[0].xyz, point), dot(params.slots[1].xyz, point), 0.0, 1.0), uv);
 }
 
+fn layer_color(uv: vec2f) -> vec4f {
+    return textureSample(first_input, linear_sampler, uv) * params.slots[3].x;
+}
+
 @fragment
-fn composite(input: Placed) -> @location(0) vec4f {
-    return textureSample(first_input, linear_sampler, input.uv) * params.slots[3].x;
+fn composite(input: Placed) -> @location(0) vec4f { return layer_color(input.uv); }
+
+@fragment
+fn composite_masked(input: Placed) -> @location(0) vec4f {
+    // Маска нарисована во весь холст, поэтому край у неё чёткий и на увеличенной картинке.
+    let visible = look(second_input, input.position.xy / params.slots[3].yz).r;
+    return layer_color(input.uv) * visible;
 }

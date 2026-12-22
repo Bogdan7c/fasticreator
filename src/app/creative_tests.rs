@@ -136,7 +136,7 @@ fn picture_and_sound_effects_find_their_half_of_a_linked_pair_and_reach_the_engi
     let start = clip.range.start;
     assert_eq!(
         *clip.effects.at(start),
-        [VideoEffect::GaussianBlur { radius: 20.0 }]
+        [VideoEffect::GaussianBlur { radius: 20.0 }.into()]
     );
     let audio = timeline
         .audio_clips

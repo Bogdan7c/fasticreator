@@ -5,6 +5,7 @@
 mod effects;
 #[cfg(test)]
 pub(crate) mod fake;
+mod masks;
 pub(crate) mod plan;
 pub(crate) mod playback;
 pub(crate) mod provider;

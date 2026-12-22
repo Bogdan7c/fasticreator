@@ -114,6 +114,9 @@ pub enum DocumentChange {
     ClipEffectsChanged {
         clip: ClipId,
     },
+    ClipMasksChanged {
+        clip: ClipId,
+    },
     // На конкретной границе появился transition.
     TransitionAdded {
         transition: TransitionId,

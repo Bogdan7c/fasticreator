@@ -722,6 +722,10 @@ fn apply_one(
             .remove_clip_effect(clip, effect)
             .map(|outcome| edited(outcome, DocumentChange::ClipEffectsChanged { clip }))
             .map_err(CommandError::Clip),
+        EditorCommand::EditClipMask { clip, edit } => document
+            .edit_clip_mask(clip, edit)
+            .map(|outcome| edited(outcome, DocumentChange::ClipMasksChanged { clip }))
+            .map_err(CommandError::Clip),
         EditorCommand::MoveClipEffect {
             clip,
             effect,

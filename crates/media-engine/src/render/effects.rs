@@ -1,12 +1,15 @@
 //! Перевод эффектов таймлайна в шаги цепочки. Сами эффекты — файлы `shaders/effects`.
 use super::{
     fusion::{Chain, Parameters, Step, Value},
+    geometry::MaskSpace,
+    layers::blend_number,
     lut::LutCache,
+    mask::MaskCache,
     passes::Passes,
 };
 use crate::{
     error::Result,
-    timeline::{PixelSize, VideoEffect, VisualStyle},
+    timeline::{BlendMode, MaskedEffect, PixelSize, VideoEffect, VisualStyle},
 };
 use gpu::{EmbeddedShader, Graph, Image};
 
@@ -30,6 +33,7 @@ const CHROMA_KEY: EmbeddedShader = effect_file!("chroma_key");
 const LUT: EmbeddedShader = effect_file!("lut");
 const FLIP: EmbeddedShader = effect_file!("flip");
 const STRENGTH: EmbeddedShader = effect_file!("strength");
+const MASKED: EmbeddedShader = effect_file!("masked");
 
 /// Тёплый оттенок тонировки.
 const TINT_COLOR: [f32; 3] = [1.25, 1.0, 0.72];
@@ -74,19 +78,40 @@ fn number(name: &'static str, value: f64) -> (&'static str, Value) {
     (name, Value::One(value as f32))
 }
 
+/// Чем рисуются эффекты.
+pub(super) struct Tools<'a> {
+    pub(super) passes: &'a mut Passes,
+    pub(super) luts: &'a mut LutCache,
+    pub(super) masks: &'a mut MaskCache,
+    pub(super) graph: &'a mut Graph,
+}
+
+/// Картинка, на которую ложатся эффекты.
+pub(super) struct Ground {
+    /// Сколько её пикселей приходится на пиксель проекта.
+    pub(super) pixels_per_unit: f64,
+    pub(super) space: MaskSpace,
+}
+
 /// Добавляет в цепочку эффекты по порядку, затем базовую коррекцию клипа.
-/// `pixels_per_unit` — сколько пикселей картинки приходится на пиксель проекта.
 pub(super) fn apply(
     chain: &mut Chain,
-    passes: &mut Passes,
-    luts: &mut LutCache,
-    graph: &mut Graph,
-    effects: &[VideoEffect],
+    tools: &mut Tools<'_>,
+    effects: &[MaskedEffect],
     style: &VisualStyle,
-    pixels_per_unit: f64,
+    ground: &Ground,
 ) -> Result<()> {
-    for effect in effects {
-        let steps = match steps(luts, passes, graph, effect, chain.size(), pixels_per_unit) {
+    for MaskedEffect { effect, masks } in effects {
+        let size = chain.size();
+        let mask = tools
+            .masks
+            .picture(tools.passes, tools.graph, masks, &ground.space, size)?;
+        // Снаружи маски останется картинка до эффекта.
+        let untouched = match mask {
+            Some(_) => Some(chain.settle(tools.passes, tools.graph)?),
+            None => None,
+        };
+        let steps = match steps(tools, effect, size, ground.pixels_per_unit) {
             Ok(steps) => steps,
             Err(error) => {
                 chain.fail(error);
@@ -94,7 +119,11 @@ pub(super) fn apply(
             }
         };
         for step in steps {
-            chain.push(passes, graph, step)?;
+            chain.push(tools.passes, tools.graph, step)?;
+        }
+        if let Some(untouched) = untouched.filter(|untouched| !chain.is_still(*untouched)) {
+            let step = strength(untouched, mask, 1.0, BlendMode::Normal);
+            chain.push(tools.passes, tools.graph, step)?;
         }
     }
     if style.exposure_stops != 0.0 || style.saturation != 1.0 {
@@ -105,20 +134,31 @@ pub(super) fn apply(
             ..NEUTRAL
         };
         let step = Step::new("Clip color", COLOR, values.parameters());
-        chain.push(passes, graph, step)?;
+        chain.push(tools.passes, tools.graph, step)?;
     }
     Ok(())
 }
 
-/// Смешивает результат цепочки с нетронутой картинкой: `amount` 0.0 — эффектов не видно.
-pub(super) fn blend_with_untouched(untouched: Image, amount: f64) -> Step {
-    Step::new("Layer strength", STRENGTH, vec![number("amount", amount)]).with_textures([untouched])
+/// Кладёт результат цепочки на нетронутую картинку: `amount` 0.0 — эффектов не видно, маска
+/// ограничивает место, режим решает, как смешиваются цвета.
+pub(super) fn strength(
+    untouched: Image,
+    mask: Option<Image>,
+    amount: f64,
+    mode: BlendMode,
+) -> Step {
+    let shader = if mask.is_some() { MASKED } else { STRENGTH };
+    let parameters = vec![
+        number("amount", amount),
+        ("mode", Value::One(blend_number(mode))),
+    ];
+    Step::new("Layer strength", shader, parameters)
+        .with_textures([untouched])
+        .with_textures(mask)
 }
 
 fn steps(
-    luts: &mut LutCache,
-    passes: &Passes,
-    graph: &mut Graph,
+    tools: &mut Tools<'_>,
     effect: &VideoEffect,
     size: PixelSize,
     pixels_per_unit: f64,
@@ -173,9 +213,9 @@ fn steps(
         VideoEffect::FlipVertical => flip([0.0, 1.0]),
         VideoEffect::GaussianBlur { radius } => return Ok(blur(size, radius * pixels_per_unit)),
         VideoEffect::Lut { path } => {
-            let table = luts.load(passes.gpu(), path)?;
+            let table = tools.luts.load(tools.passes.gpu(), path)?;
             let side = number("side", f64::from(table.side));
-            Step::new("LUT", LUT, vec![side]).with_textures([graph.external(&table.texture)])
+            Step::new("LUT", LUT, vec![side]).with_textures([tools.graph.external(&table.texture)])
         }
     };
     Ok(vec![step])

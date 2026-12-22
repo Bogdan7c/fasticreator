@@ -170,7 +170,8 @@ fn animated_effect_knobs_reach_the_engine() {
     let timeline = montage.build();
     let at = to_media_time(seconds(2.0));
     let near = |actual: f64, expected: f64| assert!((actual - expected).abs() < 1e-3, "{actual}");
-    let shown = timeline.visual_tracks[0].clips[0].effects.at(at);
+    let masked = timeline.visual_tracks[0].clips[0].effects.at(at);
+    let shown: Vec<_> = masked.iter().map(|item| item.effect.clone()).collect();
     let [
         VideoEffect::GaussianBlur { radius },
         VideoEffect::Vignette { strength },
@@ -377,4 +378,72 @@ fn layers_reach_the_engine_above_what_they_change() {
         .set_clips_enabled(&[picture, voice], false, LinkPolicy::IgnoreLinks)
         .unwrap();
     assert!(disabled.build().audio_layers.is_empty());
+}
+
+/// Маски и режим доходят до движка: из процентов в доли, в порядке списка и с анимацией.
+#[test]
+fn masks_and_blending_reach_the_engine() {
+    use crate::model::{
+        blend::BlendMode as Blend,
+        creative::EffectKind,
+        effects::{BuiltInEffect, EffectSettings},
+        ids::MaskId,
+        keyframe::KeyframeParameter,
+        mask::{MaskOwner, MaskParameter, MaskShape as Shape, MaskTemplate},
+        project::{Clip, MaskEdit},
+    };
+    let mut montage = montage();
+    let id = montage.add(MediaKind::Video, range(0.0, 4.0), 0.0);
+    let blur = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::GaussianBlur));
+    let effect = montage.project.add_clip_effect(id, blur).unwrap();
+    let mut style = montage.project.clip(id).unwrap().style().clone();
+    style.blend = Blend::Screen;
+    montage.project.set_clip_style(id, style).unwrap();
+    for (owner, shape) in [
+        (MaskOwner::Clip, Shape::Rectangle),
+        (MaskOwner::Effect(effect), Shape::Ellipse),
+    ] {
+        let template = MaskTemplate::centered(shape, (1000.0, 500.0));
+        let edit = MaskEdit::Add { owner, template };
+        montage.project.edit_clip_mask(id, edit).unwrap();
+    }
+    let first = |clip: &Clip, owner| -> MaskId { clip.masks_of(owner).unwrap().masks()[0].id() };
+    let mask = first(montage.project.clip(id).unwrap(), MaskOwner::Clip);
+    let edit = MaskEdit::Values {
+        mask,
+        values: vec![
+            (MaskParameter::Opacity, 40.0),
+            (MaskParameter::Roundness, 25.0),
+        ],
+    };
+    montage.project.edit_clip_mask(id, edit).unwrap();
+    let on_effect = first(montage.project.clip(id).unwrap(), MaskOwner::Effect(effect));
+    let parameter = KeyframeParameter::Mask {
+        mask: on_effect,
+        parameter: MaskParameter::Feather,
+    };
+    for (at, value) in [(0.0, 0.0), (4.0, 80.0)] {
+        let project = &mut montage.project;
+        project
+            .set_clip_keyframe(id, parameter, seconds(at), value)
+            .unwrap();
+    }
+    let timeline = montage.build();
+    let clip = &timeline.visual_tracks[0].clips[0];
+    assert_eq!(clip.blend, BlendMode::Screen);
+    let at = to_media_time(seconds(1.0));
+    let own = clip.masks.at(at);
+    assert_eq!(own.len(), 1);
+    assert!((own[0].opacity - 0.4).abs() < 1e-6);
+    let expected = MaskShape::Rectangle {
+        size: [500.0, 250.0],
+        roundness: 0.25,
+    };
+    assert_eq!(own[0].shape, expected);
+    let effects = clip.effects.at(at);
+    assert_eq!(
+        effects[0].masks[0].shape,
+        MaskShape::Ellipse { size: [250.0; 2] }
+    );
+    assert!((effects[0].masks[0].feather - 20.0).abs() < 1e-3);
 }

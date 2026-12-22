@@ -112,7 +112,11 @@ fn scenes(table: PathBuf) -> Vec<(String, Timeline, f64)> {
         );
     }
     let mut stacked = footage(1, 0.0);
-    stacked.effects = Effects::Constant(all.iter().map(|(_, effect)| effect.clone()).collect());
+    stacked.effects = all
+        .iter()
+        .map(|(_, effect)| effect.clone())
+        .collect::<Vec<_>>()
+        .into();
     add("effects-all".into(), vec![vec![stacked]], 0.5);
     let placed = VisualStyle {
         scale_x: 0.6,
@@ -195,7 +199,62 @@ fn reference_frames_match() {
     assert!(differences.is_empty(), "{differences:#?}");
 }
 
-/// Скорость сборки кадра. Печатает среднее время и худший кадр.
+fn mask(shape: MaskShape) -> Mask {
+    Mask {
+        shape,
+        operation: MaskOperation::Add,
+        anchor: MaskAnchor::Clip,
+        center: [0.0; 2],
+        rotation_degrees: 0.0,
+        feather: 40.0,
+        expansion: 0.0,
+        opacity: 1.0,
+        inverted: false,
+    }
+}
+
+fn circle(inverted: bool) -> Mask {
+    Mask {
+        inverted,
+        ..mask(MaskShape::Ellipse {
+            size: [1600.0, 1600.0],
+        })
+    }
+}
+
+/// Самый тяжёлый контур: шейдер занят всеми отрезками, какие в него помещаются.
+fn contour(shift: f64) -> Mask {
+    let points = (0..32).map(|index| {
+        let (sin, cos) = (f64::from(index) / 32.0 * std::f64::consts::TAU).sin_cos();
+        let radius = if index % 2 == 0 { 900.0 } else { 600.0 };
+        ContourPoint {
+            position: [cos * radius, sin * radius],
+            handle_in: [sin * 60.0, -cos * 60.0],
+            handle_out: [-sin * 60.0, cos * 60.0],
+        }
+    });
+    Mask {
+        center: [shift, 0.0],
+        ..mask(MaskShape::Contour(points.collect()))
+    }
+}
+
+/// Маска, которая каждый кадр стоит на новом месте.
+#[derive(Debug)]
+struct Moving(fn(f64) -> Mask);
+
+impl EffectSource<Mask> for Moving {
+    fn effects_at(&self, at: MediaTime) -> Vec<Mask> {
+        let shift = at.as_secs_f64() * 100.0;
+        vec![Mask {
+            center: [shift, 0.0],
+            ..(self.0)(shift)
+        }]
+    }
+}
+
+/// Скорость сборки кадра. Печатает среднее время и худший кадр. `FASTICUT_SPEED=контур`
+/// оставляет только замеры с таким словом в названии.
 #[test]
 #[ignore = "замер скорости"]
 fn reference_speed() {
@@ -221,9 +280,22 @@ fn reference_speed() {
     ];
     let colour = |count: usize| grade.iter().cycle().take(count).cloned().collect();
     let soft = vec![VideoEffect::GaussianBlur { radius: 8.0 }];
+    let only = std::env::var("FASTICUT_SPEED").unwrap_or_default();
     const HD: &str = "1920x1080";
     const UHD: &str = "3840x2160";
     let single = |effects| vec![vec![layer(1, UHD, 0.0, 1.0, effects)]];
+    let with_masks = |masks: Effects<Mask>| {
+        let mut clip = layer(1, UHD, 0.0, 1.0, vec![]);
+        clip.masks = masks;
+        vec![vec![clip]]
+    };
+    let mut blended = single(vec![]);
+    blended[0][0].blend = BlendMode::Multiply;
+    let mut soft_inside = single(vec![]);
+    soft_inside[0][0].effects = Effects::Constant(vec![MaskedEffect {
+        effect: VideoEffect::GaussianBlur { radius: 8.0 },
+        masks: vec![circle(true)],
+    }]);
     for (name, size, tracks) in [
         ("один слой", HD, vec![vec![layer(1, HD, 0.0, 1.0, vec![])]]),
         (
@@ -238,7 +310,34 @@ fn reference_speed() {
         ("4K, 1 эффект цвета", UHD, single(colour(1))),
         ("4K, 3 эффекта цвета", UHD, single(colour(3))),
         ("4K, 6 эффектов цвета", UHD, single(colour(6))),
+        ("4K, режим Multiply", UHD, blended),
+        (
+            "4K, маска-круг",
+            UHD,
+            with_masks(vec![circle(false)].into()),
+        ),
+        (
+            "4K, контур стоит",
+            UHD,
+            with_masks(vec![contour(0.0)].into()),
+        ),
+        (
+            "4K, контур движется",
+            UHD,
+            with_masks(Effects::Animated(std::sync::Arc::new(Moving(contour)))),
+        ),
+        (
+            "4K, маска-круг движется",
+            UHD,
+            with_masks(Effects::Animated(std::sync::Arc::new(Moving(|_| {
+                circle(false)
+            })))),
+        ),
+        ("4K, размытие под маской", UHD, soft_inside),
     ] {
+        if !name.contains(&only) {
+            continue;
+        }
         let (width, height) = if size == HD {
             (1920, 1080)
         } else {

@@ -3,6 +3,7 @@ use crate::model::clip_style::ClipStyle;
 use crate::model::creative::{EffectStack, TextPresentation};
 use crate::model::ids::{ClipId, TrackId};
 use crate::model::keyframe::ClipKeyframes;
+use crate::model::mask::MaskStack;
 use crate::model::media::MediaKind;
 use crate::model::project::{Clip, ClipContent, ClipFades, ClipMotion, Speed, Track, TrackKind};
 use crate::model::time::{Time, TimeRange};
@@ -137,6 +138,10 @@ impl PlaybackClip {
         self.clip.text_presentation()
     }
     /// Ordered stack с IDs, enabled-state и неизвестными видами.
+    pub fn masks(&self) -> &MaskStack {
+        self.clip.masks()
+    }
+
     pub fn effects(&self) -> &EffectStack {
         self.clip.effects()
     }

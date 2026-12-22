@@ -721,3 +721,78 @@ fn effect_layers_survive_round_trip_and_raise_the_version_only_when_present() {
     let streams: Vec<_> = layers.map(|clip| clip.stream()).collect();
     assert_eq!(streams, [MediaKind::Video, MediaKind::Audio]);
 }
+
+/// Маски и режимы возвращаются целиком, вместе с позами контура, и только они поднимают версию.
+#[test]
+fn masks_and_blend_modes_survive_round_trip() {
+    use crate::model::{
+        blend::BlendMode,
+        mask::{
+            Contour, ContourPoint, MaskAnchor, MaskOperation, MaskOwner, MaskParameter,
+            MaskSettings, MaskShape, MaskTemplate, MaskValues, MaskVector,
+        },
+        project::MaskEdit,
+    };
+    let version = |project: &Project| {
+        let file: serde_json::Value = serde_json::from_slice(&encode(project).unwrap()).unwrap();
+        file["version"].as_u64().unwrap()
+    };
+    let mut project = fixture_project(FixtureId::Demo);
+    let clip = project.tracks()[2].clips()[0].id();
+    let mut style = project.clip(clip).unwrap().style().clone();
+    style.blend = BlendMode::SoftLight;
+    project.set_clip_style(clip, style).unwrap();
+    assert_eq!(version(&project), 4, "режим");
+    let effect = project.add_clip_effect(clip, tint(40)).unwrap();
+    let contour = |size: f32| {
+        let point = |x, y| ContourPoint {
+            position: MaskVector::new(x * size, y * size),
+            handle_in: MaskVector::new(-size, 0.5),
+            handle_out: MaskVector::new(size, 0.0),
+        };
+        Contour::new(vec![point(-1.0, 1.0), point(1.0, 1.0), point(0.0, -1.0)]).unwrap()
+    };
+    let settings = MaskSettings {
+        enabled: false,
+        operation: MaskOperation::Subtract,
+        anchor: MaskAnchor::Frame,
+        inverted: true,
+    };
+    for (owner, shape) in [
+        (MaskOwner::Clip, MaskShape::Contour),
+        (MaskOwner::Clip, MaskShape::Line),
+        (MaskOwner::Effect(effect), MaskShape::Rectangle),
+        (MaskOwner::Effect(effect), MaskShape::Ellipse),
+    ] {
+        let mut template = MaskTemplate {
+            settings,
+            values: MaskValues::default().with(MaskParameter::Feather, 12.5),
+            ..MaskTemplate::centered(shape, (1920.0, 1080.0))
+        };
+        if shape == MaskShape::Contour {
+            template.contour = contour(10.0);
+        }
+        project
+            .edit_clip_mask(clip, MaskEdit::Add { owner, template })
+            .unwrap();
+    }
+    let mask = project.clip(clip).unwrap().masks().masks()[0].id();
+    for (at, size) in [(1.0, 30.0), (0.0, 20.0)] {
+        let edit = MaskEdit::Shape {
+            mask,
+            key: Some(Time::try_from_secs_f64(at).unwrap()),
+            contour: contour(size),
+        };
+        project.edit_clip_mask(clip, edit).unwrap();
+    }
+    let bytes = encode(&project).unwrap();
+    assert_eq!(decode(&bytes).unwrap(), project);
+    // Потерянная поза — отказ, а не маска наугад.
+    let mut file: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let poses = &mut file["project"]["tracks"][2]["clips"][0]["masks"][0]["poses"];
+    poses.as_array_mut().unwrap().pop();
+    assert!(matches!(
+        decode(&serde_json::to_vec(&file).unwrap()),
+        Err(crate::project_file::LoadError::BrokenMask { .. })
+    ));
+}

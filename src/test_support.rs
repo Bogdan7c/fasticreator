@@ -288,6 +288,7 @@ pub(crate) fn project_with_asset_path(
                 keyframes: Default::default(),
                 // Fixture начинается без effects.
                 effects: Default::default(),
+                masks: crate::model::mask::MaskStack::default(),
                 // Клип ни с чем не связан.
                 link: None,
             }],

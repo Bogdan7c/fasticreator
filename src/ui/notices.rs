@@ -114,6 +114,9 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         }
         // Audio и другие неподдерживаемые targets не получают ложный статус применения effect.
         ClipOpError::EffectUnsupportedForClip => "This clip cannot use the selected visual effect.",
+        ClipOpError::MaskNotFound => "That mask no longer exists.",
+        ClipOpError::MaskTargetMismatch => "Only a clip with a picture can have a mask.",
+        ClipOpError::MaskShapeRejected => "A contour needs from 3 to 128 points.",
         ClipOpError::EffectNotFound { .. } => "That effect instance no longer exists.",
         ClipOpError::EffectPlacementNotFound { .. } => "The effect order target no longer exists.",
         ClipOpError::TransitionNotFound { .. } => "That transition no longer exists.",
@@ -586,6 +589,7 @@ fn load_error_text(
         }
         // Значение из файла недопустимо: называем причину модели.
         LoadError::Value(error) => model_value_text(*error).to_string(),
+        LoadError::BrokenMask { .. } => "the file contains an invalid mask".to_string(),
         LoadError::Keyframe(_) => "the file contains an invalid keyframe track".to_string(),
         // Документ не собирается: называем причину сборки.
         LoadError::Restore(error) => restore_error_text(error),

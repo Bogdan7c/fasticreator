@@ -16,8 +16,8 @@ use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec};
 // Импортируем типы документа, которые команда несёт: край клипа, описание вставки,
 // скорость, состояние дорожки.
 use crate::model::project::{
-    ClipClipboard, ClipEdge, ClipFades, ClipSpec, FineTrim, GapPolicy, LinkPolicy, MediaPlace,
-    SourceEdit, Speed, TrackState,
+    ClipClipboard, ClipEdge, ClipFades, ClipSpec, FineTrim, GapPolicy, LinkPolicy, MaskEdit,
+    MediaPlace, SourceEdit, Speed, TrackState,
 };
 // Импортируем настройки проекта: команда заменяет их целиком.
 use crate::model::settings::ProjectSettings;
@@ -272,6 +272,11 @@ pub enum EditorCommand {
     RemoveClipEffect {
         clip: ClipId,
         effect: EffectId,
+    },
+    /// Правит маски клипа или его эффектов.
+    EditClipMask {
+        clip: ClipId,
+        edit: MaskEdit,
     },
     // Поменять порядок по смысловой позиции, а не по хрупкому номеру строки UI.
     MoveClipEffect {

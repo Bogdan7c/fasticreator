@@ -1,0 +1,184 @@
+//! Маски клипа и его эффектов: правка документа и поиск маски по номеру.
+use super::{Clip, ClipOpError, EditOutcome, Project};
+use crate::model::{
+    clip_style::ClipStyle,
+    effects::EffectTarget,
+    ids::{ClipId, MaskId},
+    keyframe::KeyframeError,
+    mask::{
+        Contour, ContourEdit, Mask, MaskOwner, MaskParameter, MaskSettings, MaskStack, MaskTemplate,
+    },
+    time::Time,
+};
+
+/// Одна правка масок клипа.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MaskEdit {
+    Add {
+        owner: MaskOwner,
+        template: MaskTemplate,
+    },
+    Remove {
+        mask: MaskId,
+    },
+    Settings {
+        mask: MaskId,
+        settings: MaskSettings,
+        /// Момент проекта на экране: при смене привязки маска остаётся там, где её видят.
+        seen_at: Time,
+    },
+    /// Постоянные значения ручек.
+    Values {
+        mask: MaskId,
+        values: Vec<(MaskParameter, f32)>,
+    },
+    /// Форма контура с тем же числом точек.
+    Shape {
+        mask: MaskId,
+        /// Время ключа от начала клипа. `None` — форма не анимирована и меняется целиком.
+        key: Option<Time>,
+        contour: Contour,
+    },
+    /// Точка контура добавлена или убрана.
+    Points {
+        mask: MaskId,
+        edit: ContourEdit,
+    },
+}
+
+impl Clip {
+    pub const fn masks(&self) -> &MaskStack {
+        &self.masks
+    }
+
+    /// Можно ли ограничить клип маской: у звука видимой части нет.
+    pub fn accepts_masks(&self) -> bool {
+        self.accepts_effects_on(EffectTarget::Picture)
+    }
+
+    /// Маски клипа и всех его эффектов в порядке показа.
+    pub fn all_masks(&self) -> impl Iterator<Item = (MaskOwner, &Mask)> {
+        let own = self.masks.masks().iter();
+        let effects = self.effects.instances().iter().flat_map(|effect| {
+            let owner = MaskOwner::Effect(effect.id());
+            effect.masks().masks().iter().map(move |mask| (owner, mask))
+        });
+        own.map(|mask| (MaskOwner::Clip, mask)).chain(effects)
+    }
+
+    pub fn mask(&self, id: MaskId) -> Option<&Mask> {
+        self.all_masks()
+            .find_map(|(_, mask)| (mask.id() == id).then_some(mask))
+    }
+
+    pub fn masks_of(&self, owner: MaskOwner) -> Option<&MaskStack> {
+        match owner {
+            MaskOwner::Clip => Some(&self.masks),
+            MaskOwner::Effect(effect) => Some(self.effects.instance(effect)?.masks()),
+        }
+    }
+
+    fn mask_stacks_mut(&mut self) -> impl Iterator<Item = &mut MaskStack> {
+        std::iter::once(&mut self.masks).chain(self.effects.mask_stacks_mut())
+    }
+
+    pub(super) fn mask_mut(&mut self, id: MaskId) -> Option<&mut Mask> {
+        self.mask_stacks_mut().find_map(|stack| stack.mask_mut(id))
+    }
+
+    /// Правит анимацию всех масок: клип изменил свой отрезок или длину.
+    pub(super) fn change_mask_animation(&mut self, mut change: impl FnMut(&mut Mask)) {
+        for stack in self.mask_stacks_mut() {
+            stack.change_animation(&mut change);
+        }
+    }
+
+    fn edit_mask(&mut self, edit: MaskEdit, new_id: MaskId) -> Result<(), ClipOpError> {
+        match edit {
+            MaskEdit::Add { owner, template } => {
+                let stack = match owner {
+                    MaskOwner::Clip => &mut self.masks,
+                    MaskOwner::Effect(effect) => self
+                        .effects
+                        .instance_mut(effect)
+                        .ok_or(ClipOpError::EffectNotFound { effect })?
+                        .masks_mut(),
+                };
+                if !template.is_complete() {
+                    return Err(ClipOpError::MaskShapeRejected);
+                }
+                stack.add(new_id, template);
+            }
+            MaskEdit::Remove { mask } => {
+                let mut stacks = self.mask_stacks_mut();
+                if !stacks.any(|stack| stack.remove(mask)) {
+                    return Err(ClipOpError::MaskNotFound);
+                }
+            }
+            MaskEdit::Settings {
+                mask,
+                settings,
+                seen_at,
+            } => {
+                let look: ClipStyle = self.evaluated_style_at(seen_at);
+                self.known_mask(mask)?.set_settings(settings, &look);
+            }
+            MaskEdit::Values { mask, values } => {
+                let mask = self.known_mask(mask)?;
+                for (parameter, value) in values {
+                    mask.set_constant(parameter, value);
+                }
+            }
+            MaskEdit::Shape { mask, key, contour } => {
+                if key.is_some_and(|key| key > self.duration()) {
+                    return Err(ClipOpError::Keyframe(KeyframeError::OutsideClip));
+                }
+                self.known_mask(mask)?
+                    .set_contour(key, contour)
+                    .map_err(ClipOpError::Keyframe)?;
+            }
+            MaskEdit::Points { mask, edit } => {
+                if !self.known_mask(mask)?.edit_contour(edit) {
+                    return Err(ClipOpError::MaskShapeRejected);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn known_mask(&mut self, mask: MaskId) -> Result<&mut Mask, ClipOpError> {
+        self.mask_mut(mask).ok_or(ClipOpError::MaskNotFound)
+    }
+}
+
+impl Project {
+    /// Правит маски одного клипа. Правка удаётся целиком или ничего не меняет.
+    pub fn edit_clip_mask(
+        &mut self,
+        clip: ClipId,
+        edit: MaskEdit,
+    ) -> Result<EditOutcome, ClipOpError> {
+        // Счётчик номеров — часть документа: правка без новой маски не должна его сдвигать.
+        let mut ids = self.ids.clone();
+        let adds = matches!(edit, MaskEdit::Add { .. });
+        let new_id = ids.mask();
+        let clip = self.editable_clip_mut(clip)?;
+        if !clip.accepts_masks() {
+            return Err(ClipOpError::MaskTargetMismatch);
+        }
+        let mut changed = clip.clone();
+        changed.edit_mask(edit, new_id)?;
+        if changed == *clip {
+            return Ok(EditOutcome::Unchanged);
+        }
+        *clip = changed;
+        if adds {
+            self.ids = ids;
+        }
+        Ok(EditOutcome::Changed)
+    }
+}
+
+#[cfg(test)]
+#[path = "masks_tests.rs"]
+mod tests;

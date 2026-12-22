@@ -11,6 +11,7 @@ use crate::model::{
         ClipKeyframes, Curve, CurveHandle, Easing, EasingPreset, Keyframe, KeyframeError,
         KeyframeTrack, ParameterTracks, StyleParameter,
     },
+    mask::{MaskKeyframes, MaskParameter, MaskShape},
     time::Time,
 };
 use serde::{Deserialize, Serialize};
@@ -67,6 +68,10 @@ pub(super) fn effect_animation_file(keyframes: &EffectKeyframes) -> Vec<Animated
     animation_file(keyframes, |key| key)
 }
 
+pub(super) fn mask_animation_file(keyframes: &MaskKeyframes) -> Vec<AnimatedParameterFile> {
+    animation_file(keyframes, MaskParameter::key)
+}
+
 fn animation_file<K: Ord + Copy>(
     tracks: &ParameterTracks<K>,
     name: impl Fn(K) -> &'static str,
@@ -115,6 +120,16 @@ pub(super) fn effect_animation_of(
         parameters
             .find(|parameter| parameter.key == name)
             .map(|parameter| parameter.key)
+    })
+}
+
+/// Анимация маски. Ручки, которой у этой фигуры нет, пропускаются.
+pub(super) fn mask_animation_of(
+    file: &[AnimatedParameterFile],
+    shape: MaskShape,
+) -> Result<MaskKeyframes, LoadError> {
+    animation_of(file, |name| {
+        MaskParameter::from_key(name).filter(|parameter| parameter.belongs_to(shape))
     })
 }
 

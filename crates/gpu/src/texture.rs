@@ -26,6 +26,8 @@ pub enum Format {
     /// Тот же порядок, что у большинства окон.
     Bgra8,
     Rgba16,
+    /// Одно число на точку: маска. Точности хватает на широкий мягкий край без ступенек.
+    R16Float,
     /// Рабочий холст: хватает точности и допускает значения вне 0..1.
     Rgba16Float,
 }
@@ -40,6 +42,7 @@ impl Format {
             Self::Rgba8 => vk::Format::R8G8B8A8_UNORM,
             Self::Bgra8 => vk::Format::B8G8R8A8_UNORM,
             Self::Rgba16 => vk::Format::R16G16B16A16_UNORM,
+            Self::R16Float => vk::Format::R16_SFLOAT,
             Self::Rgba16Float => vk::Format::R16G16B16A16_SFLOAT,
         }
     }
@@ -47,7 +50,7 @@ impl Format {
     pub const fn bytes_per_pixel(self) -> usize {
         match self {
             Self::R8 => 1,
-            Self::Rg8 | Self::R16 => 2,
+            Self::Rg8 | Self::R16 | Self::R16Float => 2,
             Self::Rg16 | Self::Rgba8 | Self::Bgra8 => 4,
             Self::Rgba16 | Self::Rgba16Float => 8,
         }

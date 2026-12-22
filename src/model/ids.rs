@@ -48,6 +48,7 @@ document_id!(MarkerId, "маркер линейки таймлайна");
 document_id!(LinkGroupId, "связь клипов одного материала");
 // Объявляем identifier одного effect instance в стеке клипа.
 document_id!(EffectId, "экземпляр эффекта клипа");
+document_id!(MaskId, "маска клипа или эффекта");
 // Объявляем identifier перехода на границе двух клипов.
 document_id!(TransitionId, "переход на границе клипов");
 
@@ -67,6 +68,7 @@ pub enum IdKind {
     LinkGroup,
     // Идентификатор конкретного instance effect: порядок стека не служит его адресом.
     Effect,
+    Mask,
     // Идентификатор перехода между конкретными клипами.
     Transition,
 }
@@ -128,6 +130,10 @@ impl IdAllocator {
     // Выдаём идентификатор instance effect.
     pub fn effect(&mut self) -> EffectId {
         EffectId::from_value(self.take())
+    }
+
+    pub fn mask(&mut self) -> MaskId {
+        MaskId::from_value(self.take())
     }
 
     // Выдаём идентификатор перехода.

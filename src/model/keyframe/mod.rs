@@ -15,7 +15,8 @@ pub use track::{Keyframe, KeyframeTrack, ParameterTracks};
 
 use crate::model::{
     clip_style::{ClipStyle, CropEdge, CropInsets},
-    ids::EffectId,
+    ids::{EffectId, MaskId},
+    mask::MaskParameter,
     time::Time,
 };
 
@@ -187,6 +188,11 @@ pub enum KeyframeParameter {
     Effect {
         effect: EffectId,
         key: &'static str,
+    },
+    /// Ручка маски клипа или его эффекта.
+    Mask {
+        mask: MaskId,
+        parameter: MaskParameter,
     },
 }
 

@@ -17,6 +17,13 @@ use crate::model::project::{
     ClipEdge, ClipFades, Project, SourceEdit, Speed, Track, TrackKind, TrackState,
 };
 use crate::model::settings::FrameRate;
+use crate::model::{
+    mask::{
+        Contour, ContourEdit, ContourPoint, MaskAnchor, MaskOwner, MaskParameter, MaskSettings,
+        MaskShape, MaskTemplate, MaskVector,
+    },
+    project::MaskEdit,
+};
 use crate::project_file::{AtomicProjectWriter, load_document, save_document};
 use crate::state::timeline::TimelineTool;
 use crate::test_support::TempDir;
@@ -162,11 +169,90 @@ fn animate_blur(window: &mut Window, dice: &mut Dice, clip: ClipId) -> String {
     "blur key".to_owned()
 }
 
+/// Случайная правка масок клипа: новая фигура, форма, точка, ключ, привязка, удаление.
+fn edit_mask(window: &mut Window, dice: &mut Dice, clip: ClipId) -> String {
+    let corner = |dice: &mut Dice| {
+        let place = MaskVector::new(dice.between(-400.0, 400.0), dice.between(-400.0, 400.0));
+        ContourPoint::corner(place)
+    };
+    let points = |dice: &mut Dice, count| (0..count).map(|_| corner(dice)).collect();
+    let known = window.app().document().clip(clip).cloned();
+    let Some(known) = known.filter(|clip| clip.accepts_masks()) else {
+        return "no picture to mask".to_owned();
+    };
+    let masks: Vec<_> = known.all_masks().map(|(_, mask)| mask.clone()).collect();
+    let at = seconds(f64::from(dice.between(0.0, 3.0)));
+    let edit = if masks.is_empty() || dice.roll(4) == 0 {
+        let contour = Contour::new(points(dice, 4)).unwrap();
+        let simple = |shape| MaskTemplate::centered(shape, (1920.0, 1080.0));
+        let effects = known.effects().instances().iter();
+        let mut owners = vec![MaskOwner::Clip];
+        owners.extend(effects.map(|effect| MaskOwner::Effect(effect.id())));
+        MaskEdit::Add {
+            owner: dice.pick(&owners),
+            template: match dice.roll(4) {
+                0 => simple(MaskShape::Ellipse),
+                1 => simple(MaskShape::Line),
+                _ => MaskTemplate::drawn(&contour),
+            },
+        }
+    } else {
+        let chosen = &masks[dice.roll(masks.len())];
+        let mask = chosen.id();
+        let count = chosen.contour().points().len();
+        match dice.roll(6) {
+            0 => MaskEdit::Remove { mask },
+            1 => MaskEdit::Settings {
+                mask,
+                settings: MaskSettings {
+                    anchor: dice.pick(&[MaskAnchor::Clip, MaskAnchor::Frame]),
+                    ..chosen.settings()
+                },
+                seen_at: at,
+            },
+            2 if count > 0 => MaskEdit::Points {
+                mask,
+                edit: dice.pick(&[
+                    ContourEdit::Insert {
+                        side: 1,
+                        share: 0.4,
+                    },
+                    ContourEdit::Remove { index: 0 },
+                ]),
+            },
+            3 | 4 if count > 0 => MaskEdit::Shape {
+                mask,
+                key: Some(at),
+                contour: Contour::new(points(dice, count)).unwrap(),
+            },
+            _ => {
+                let parameter = dice.pick(&[MaskParameter::PositionX, MaskParameter::Feather]);
+                let command = EditorCommand::SetClipKeyframe {
+                    clip,
+                    parameter: KeyframeParameter::Mask { mask, parameter },
+                    at,
+                    value: dice.between(0.0, 300.0),
+                };
+                let told = format!("{command:?}");
+                let action = EditorAction::Command(command);
+                window.app().apply_actions(vec![action]);
+                window.settle();
+                return told;
+            }
+        }
+    };
+    let told = format!("{edit:?}");
+    let action = EditorAction::Command(EditorCommand::EditClipMask { clip, edit });
+    window.app().apply_actions(vec![action]);
+    window.settle();
+    told
+}
+
 /// Правки, после которых пары и сетка кадров уже не обязаны сохраняться.
 fn free_step(window: &mut Window, dice: &mut Dice) -> String {
     use EditorActionRequest as Action;
     let chosen = window.app().state.selection().clips().first().copied();
-    let command = match (dice.roll(11), chosen) {
+    let command = match (dice.roll(14), chosen) {
         (0, _) => {
             window.app().state.timeline.toggle_linked_tracks();
             return "links".to_owned();
@@ -189,6 +275,7 @@ fn free_step(window: &mut Window, dice: &mut Dice) -> String {
             value: dice.between(10.0, 100.0),
         },
         (9, Some(clip)) => return animate_blur(window, dice, clip),
+        (11..=13, Some(clip)) => return edit_mask(window, dice, clip),
         (10, Some(clip)) => {
             let found = window.app().document().clip(clip).and_then(|clip| {
                 let parameter = clip.animated_parameters().first().copied()?;

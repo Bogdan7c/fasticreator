@@ -5,6 +5,7 @@
 
 // Импортируем вывод и разбор: схему читает и пишет serde.
 use super::keyframes::{AnimatedParameterFile, LegacyKeyframesFile};
+use super::masks::MaskFile;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -14,7 +15,9 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Самая новая версия, которую понимает редактор. Растёт, когда прежний редактор не смог бы
 /// прочитать файл, а не когда добавляется поле. Версия 3 знает ключи с плавностью.
-pub const FORMAT_VERSION: u32 = 3;
+pub const FORMAT_VERSION: u32 = 4;
+/// Без масок и режимов наложения файл понимают и прежние сборки.
+pub const FORMAT_VERSION_WITHOUT_MASKS: u32 = 3;
 /// Версия файла со слоями эффектов, но без анимации.
 pub const FORMAT_VERSION_WITHOUT_ANIMATION: u32 = 2;
 /// Версия файла без слоёв: его по-прежнему открывает и прежний редактор.
@@ -225,6 +228,8 @@ pub struct ClipFile {
     // Упорядоченные instances effects/filters. Старый файл получает пустой stack.
     #[serde(default)]
     pub effects: Vec<EffectFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub masks: Vec<MaskFile>,
     // Метка связи с другими экземплярами того же материала.
     //
     // Поле добавлено после версии 1: старый файл его не знает, и это нормально —
@@ -307,6 +312,8 @@ pub struct EffectFile {
     /// Анимация ручек эффекта.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub animation: Vec<AnimatedParameterFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub masks: Vec<MaskFile>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -415,6 +422,9 @@ pub struct StyleFile {
     pub saturation: f32,
     // Режим наложения дорожки.
     pub blend: bool,
+    /// Режим наложения; у обычного записи нет.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blend_mode: Option<String>,
     // Стабилизация изображения.
     pub stabilize: bool,
     // Подавление шума.
@@ -558,6 +568,6 @@ pub struct FadesFile {
     pub out_ticks: i64,
 }
 
-fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+pub(super) fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
 }

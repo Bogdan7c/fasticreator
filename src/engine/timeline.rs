@@ -1,9 +1,9 @@
 //! Перевод снимка документа в таймлайн движка: единицы, порядок слоёв, эффекты, переходы.
-use super::effects;
 use super::plan::{
     PlaybackPlan, PlaybackTrack,
     track::{PlaybackClip, SelectedStream},
 };
+use super::{effects, masks};
 use crate::model::{
     creative::{self, EffectInstance, TextKind},
     ids::{ClipId, MediaId},
@@ -224,7 +224,9 @@ fn visual_clip(clip: &PlaybackClip, files: &SourceFiles) -> Option<VisualClip> {
         range: to_media_range(clip.timeline()),
         content,
         style: Arc::new(ClipLook(clip.clone())),
-        effects: clip_effects(clip, effects::video_effect),
+        effects: clip_effects(clip, masks::masked_effect),
+        masks: masks::clip_masks(clip),
+        blend: masks::blend_mode(clip.style().blend),
     })
 }
 
@@ -310,9 +312,10 @@ fn clip_effects<E: Debug + Clone + 'static>(
         translate,
     };
     let mut enabled = animated.enabled();
-    if enabled
-        .any(|effect| effect.keyframes().is_animated() && translate(effect, Time::ZERO).is_some())
-    {
+    if enabled.any(|effect| {
+        let animated = effect.keyframes().is_animated() || effect.masks().is_animated();
+        animated && translate(effect, Time::ZERO).is_some()
+    }) {
         drop(enabled);
         return Effects::Animated(Arc::new(animated));
     }

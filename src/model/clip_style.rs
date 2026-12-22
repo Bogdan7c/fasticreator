@@ -2,7 +2,7 @@
 //! Стиль не знает про время и идентификаторы: скорость и диапазоны живут в самом клипе.
 
 // Импортируем размер проекта: выравнивание обязано считать реальные границы кадра.
-use crate::model::settings::FrameSize;
+use crate::model::{blend::BlendMode, settings::FrameSize};
 
 // Максимальная доля объекта, которую разрешено убрать с одной пары противоположных краёв.
 // Небольшой остаток гарантирует, что crop никогда не создаёт вырожденную геометрию.
@@ -183,8 +183,8 @@ pub struct ClipStyle {
     pub exposure: f32,
     // Насыщенность цветокоррекции.
     pub saturation: f32,
-    // Смешивание с нижними дорожками.
-    pub blend: bool,
+    /// Как цвет клипа смешивается с тем, что под ним.
+    pub blend: BlendMode,
     // Стабилизация кадра.
     pub stabilize: bool,
     // Шумоподавление.
@@ -362,7 +362,7 @@ impl Default for ClipStyle {
             exposure: 0.0,
             saturation: 0.0,
             // Смешивание включено как на референсе.
-            blend: true,
+            blend: BlendMode::Normal,
             // Тяжёлые эффекты выключены.
             stabilize: false,
             denoise: false,

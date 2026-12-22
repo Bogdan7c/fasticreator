@@ -284,6 +284,16 @@ impl<K: Ord + Copy> ParameterTracks<K> {
         Ok(())
     }
 
+    /// Заменяет значения ключей их порядковыми номерами. Нужно ручке, у которой число — номер
+    /// того, что хранится отдельно; ход между соседними ключами остаётся прежним.
+    pub(crate) fn renumber(&mut self, parameter: K) {
+        if let Some(track) = self.0.get_mut(&parameter) {
+            for (index, key) in track.keys.iter_mut().enumerate() {
+                key.value = index as f32;
+            }
+        }
+    }
+
     /// Каждый ключ принадлежит отрезку владельца.
     pub(crate) fn validate_duration(&self, duration: Time) -> Result<(), KeyframeError> {
         let outside = |track: &KeyframeTrack| track.keys().iter().any(|key| key.at > duration);

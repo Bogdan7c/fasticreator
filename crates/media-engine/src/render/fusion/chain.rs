@@ -93,6 +93,18 @@ impl Chain {
         self.steps.is_empty() && self.picture == Some(original)
     }
 
+    /// Дорисовывает накопленное и отдаёт картинку: с ней потом сравнят или смешают результат.
+    pub(in crate::render) fn settle(
+        &mut self,
+        passes: &mut Passes,
+        graph: &mut Graph,
+    ) -> Result<Image> {
+        self.draw(passes, graph)?;
+        // Без источника `draw` уже вернул бы его ошибку.
+        self.picture
+            .ok_or_else(|| EngineError::Gpu("у цепочки эффектов нет источника".into()))
+    }
+
     /// Добавляет эффект. Рисует накопленное, только если ему нужна готовая картинка.
     pub(in crate::render) fn push(
         &mut self,
@@ -127,12 +139,8 @@ impl Chain {
         passes: &mut Passes,
         graph: &mut Graph,
     ) -> Result<(Image, Vec<EngineError>)> {
-        self.draw(passes, graph)?;
-        match self.picture {
-            Some(picture) => Ok((picture, self.failures)),
-            // Без источника `draw` уже вернул бы его ошибку.
-            None => Err(EngineError::Gpu("у цепочки эффектов нет источника".into())),
-        }
+        let picture = self.settle(passes, graph)?;
+        Ok((picture, self.failures))
     }
 
     fn draw(&mut self, passes: &mut Passes, graph: &mut Graph) -> Result<()> {

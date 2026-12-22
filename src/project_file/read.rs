@@ -5,7 +5,9 @@
 //! а документ приложения остаётся прежним: частично разобранный файл документом не становится.
 
 // Импортируем работу с файлами: чтение байтов и время последней записи.
+use super::masks::masks_of;
 use super::schema::ClipMotionFile;
+use crate::model::blend::BlendMode;
 use crate::model::project::{ClipFades, ClipMotion};
 use std::collections::BTreeMap;
 use std::fs;
@@ -367,6 +369,7 @@ fn clip_of(file: &ClipFile) -> Result<ClipRestore, LoadError> {
                 .collect::<Result<_, _>>()?,
         ),
         // Метка связи с другими экземплярами того же материала.
+        masks: masks_of(&file.masks)?,
         link: file.link.map(LinkGroupId::from_value),
     })
 }
@@ -443,6 +446,7 @@ fn effect_of(file: &EffectFile) -> Result<EffectInstance, LoadError> {
         kind,
         file.enabled,
         keyframes,
+        masks_of(&file.masks)?,
     ))
 }
 
@@ -534,7 +538,11 @@ fn style_of(file: &StyleFile) -> ClipStyle {
         // Насыщенность.
         saturation: file.saturation,
         // Режим наложения.
-        blend: file.blend,
+        blend: file
+            .blend_mode
+            .as_deref()
+            .and_then(BlendMode::from_key)
+            .unwrap_or_default(),
         // Стабилизация.
         stabilize: file.stabilize,
         // Подавление шума.

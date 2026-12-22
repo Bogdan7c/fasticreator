@@ -3,6 +3,10 @@
 //! Документ монтажа сюда не попадает: приложение переводит его в эти типы. Значения
 //! с ключевыми кадрами движок спрашивает через [`StyleSource`], поэтому правило
 //! интерполяции остаётся в одном месте — в модели документа.
+mod look;
+
+pub use look::{BlendMode, ContourPoint, Mask, MaskAnchor, MaskOperation, MaskShape, MaskedEffect};
+
 use crate::time::{FrameRate, MediaRange, MediaTime};
 use std::{borrow::Cow, path::PathBuf, sync::Arc};
 
@@ -56,7 +60,10 @@ pub struct VisualClip {
     pub content: VisualContent,
     pub style: Arc<dyn StyleSource>,
     /// Эффекты в порядке применения.
-    pub effects: Effects<VideoEffect>,
+    pub effects: Effects<MaskedEffect>,
+    /// Какая часть клипа видна; у слоя эффектов — где он действует.
+    pub masks: Effects<Mask>,
+    pub blend: BlendMode,
 }
 
 #[derive(Clone, Debug)]
@@ -116,7 +123,7 @@ impl MediaSegment {
     }
 }
 
-/// Эффекты клипа или слоя.
+/// Эффекты клипа или слоя; так же, списком с ручками, приходят и маски.
 #[derive(Clone, Debug)]
 pub enum Effects<E> {
     /// Одни и те же на всём клипе.
