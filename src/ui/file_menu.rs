@@ -18,7 +18,7 @@ use crate::widgets::button::{ButtonLook, labelled_button};
 use crate::widgets::control::Availability;
 // Импортируем общее оформление меню: рамка, пункты, разделитель и строка с переключателем.
 use crate::ui::editor_request::{EditorActionRequest, main_chord_of};
-use crate::widgets::menu::{menu_frame, menu_hint_row, menu_separator, menu_switch_row};
+use crate::widgets::menu::{menu_hint_row, menu_separator, menu_switch_row};
 // Импортируем значок кнопки меню.
 use crate::widgets::icons::IconKind;
 
@@ -65,62 +65,58 @@ pub fn show(
     // чтобы было видно новое положение.
     let menu = Popup::menu(&response).close_behavior(PopupCloseBehavior::CloseOnClickOutside);
     menu.show(|ui| {
-        // Оформление меню задаём сами: фон, рамка и отступы приходят из темы проекта.
-        menu_frame(config).show(ui, |ui| {
-            // Пункты меню идут одним столбцом.
-            ui.set_min_width(crate::widgets::menu::MENU_WIDTH);
-            // Расстояние между строками небольшое: меню выглядит плотным.
-            ui.spacing_mut().item_spacing.y = 2.0;
-            // Создание нового проекта.
-            if menu_hint_row(
-                ui,
-                "New Project",
-                &keys(EditorActionRequest::NewProject),
-                config,
-            )
-            .clicked()
-            {
-                // Запоминаем выбранный пункт.
-                choice = Some(FileMenuChoice::New);
-            }
-            // Открытие проекта из файла.
-            if menu_hint_row(
-                ui,
-                "Open Project…",
-                &keys(EditorActionRequest::OpenProject),
-                config,
-            )
-            .clicked()
-            {
-                // Запоминаем выбранный пункт.
-                choice = Some(FileMenuChoice::Open);
-            }
-            // Сохранение проекта по известному пути.
-            if menu_hint_row(ui, "Save", &keys(EditorActionRequest::SaveProject), config).clicked()
-            {
-                // Запоминаем выбранный пункт.
-                choice = Some(FileMenuChoice::Save);
-            }
-            // Сохранение под выбранным именем файла.
-            if menu_hint_row(
-                ui,
-                "Save As…",
-                &keys(EditorActionRequest::SaveProjectAs),
-                config,
-            )
-            .clicked()
-            {
-                // Запоминаем выбранный пункт.
-                choice = Some(FileMenuChoice::SaveAs);
-            }
-            // Отделяем работу с файлом от автоматического сохранения.
-            menu_separator(ui, config);
-            // Строка автоматического сохранения с переключателем.
-            if menu_switch_row(ui, "Autosave", autosave, config).clicked() {
-                // Запоминаем выбранный пункт.
-                choice = Some(FileMenuChoice::ToggleAutosave);
-            }
-        });
+        // Пункты меню идут одним столбцом.
+        ui.set_min_width(crate::widgets::menu::MENU_WIDTH);
+        // Расстояние между строками небольшое: меню выглядит плотным.
+        ui.spacing_mut().item_spacing.y = 2.0;
+        // Создание нового проекта.
+        if menu_hint_row(
+            ui,
+            "New Project",
+            &keys(EditorActionRequest::NewProject),
+            config,
+        )
+        .clicked()
+        {
+            // Запоминаем выбранный пункт.
+            choice = Some(FileMenuChoice::New);
+        }
+        // Открытие проекта из файла.
+        if menu_hint_row(
+            ui,
+            "Open Project…",
+            &keys(EditorActionRequest::OpenProject),
+            config,
+        )
+        .clicked()
+        {
+            // Запоминаем выбранный пункт.
+            choice = Some(FileMenuChoice::Open);
+        }
+        // Сохранение проекта по известному пути.
+        if menu_hint_row(ui, "Save", &keys(EditorActionRequest::SaveProject), config).clicked() {
+            // Запоминаем выбранный пункт.
+            choice = Some(FileMenuChoice::Save);
+        }
+        // Сохранение под выбранным именем файла.
+        if menu_hint_row(
+            ui,
+            "Save As…",
+            &keys(EditorActionRequest::SaveProjectAs),
+            config,
+        )
+        .clicked()
+        {
+            // Запоминаем выбранный пункт.
+            choice = Some(FileMenuChoice::SaveAs);
+        }
+        // Отделяем работу с файлом от автоматического сохранения.
+        menu_separator(ui, config);
+        // Строка автоматического сохранения с переключателем.
+        if menu_switch_row(ui, "Autosave", autosave, config).clicked() {
+            // Запоминаем выбранный пункт.
+            choice = Some(FileMenuChoice::ToggleAutosave);
+        }
         if choice.is_some_and(|choice| choice != FileMenuChoice::ToggleAutosave) {
             ui.close();
         }

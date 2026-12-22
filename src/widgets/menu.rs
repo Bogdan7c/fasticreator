@@ -4,14 +4,11 @@
 //! а не два похожих набора констант. Панели меню описывают только свои пункты.
 
 // Импортируем геометрию всплывающей панели и рисование.
-use egui::{
-    Align2, CornerRadius, FontId, Frame, Margin, Pos2, Response, Sense, Stroke, Ui, Vec2,
-    WidgetInfo, WidgetType,
-};
+use egui::{Align2, FontId, Pos2, Response, Sense, Stroke, Ui, Vec2, WidgetInfo, WidgetType};
 
 // Импортируем конфиг темы: цвета и размеры берутся оттуда.
 use crate::config::AppConfig;
-use crate::theme::shape::{POPUP_RADIUS, SMALL_RADIUS};
+use crate::theme::shape::SMALL_RADIUS;
 // Импортируем переключатель в стиле проекта: он же стоит в строке автоматического сохранения.
 use crate::widgets::chrome::{SWITCH_SIZE, paint_switch};
 // Импортируем признак включённого переключателя.
@@ -30,26 +27,6 @@ const SEPARATOR_HEIGHT: f32 = 7.0;
 const CHECK_RADIUS: f32 = 5.0;
 // Толщина отметки выбранного пункта.
 const CHECK_STROKE: f32 = 1.6;
-
-// Собираем рамку меню в стиле окна.
-pub fn menu_frame(config: &AppConfig) -> Frame {
-    // Фон меню, рамка и небольшой внутренний отступ.
-    Frame::new()
-        // Фон всплывающей панели светлее фона панелей.
-        .fill(config.theme.menu_bg)
-        // Рамка отделяет меню от содержимого под ним.
-        .stroke(Stroke::new(1.0, config.theme.border_control))
-        // Скругление рамки меню.
-        .corner_radius(CornerRadius::same(POPUP_RADIUS as u8))
-        // Внутренний отступ меню.
-        .inner_margin(Margin::same(5))
-        .shadow(egui::Shadow {
-            offset: [0, 6],
-            blur: 18,
-            spread: 0,
-            color: config.theme.popup_shadow,
-        })
-}
 
 // Рисуем пункт меню и сообщаем о нажатии.
 pub fn menu_row(

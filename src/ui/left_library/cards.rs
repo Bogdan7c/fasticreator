@@ -689,7 +689,12 @@ fn draw_media_visual(
         // Аудиокарточка показывает peaks provider, а не синусоидальную декорацию.
         crate::model::media::MediaKind::Audio => match row.waveform {
             // Peaks готовы: каждая точка задаёт реальный размах от provider.
-            Some(waveform) => draw_waveform(painter, rect, waveform, config.theme.clip_waveform),
+            Some(waveform) => draw_waveform(
+                painter,
+                rect.shrink(1.0),
+                waveform,
+                config.theme.clip_waveform,
+            ),
             // Provider дал terminal failure: карточка называет отсутствие результата словами.
             None if row.media_unavailable => paint_media_notice(
                 painter,

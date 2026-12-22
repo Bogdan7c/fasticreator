@@ -8,7 +8,7 @@ use crate::model::ids::TrackId;
 use crate::model::project::{Clip, ClipEdge, ClipMotion, LinkPolicy};
 use crate::model::time::Time;
 use crate::ui::editor_request::{EditorActionRequest, main_chord_of};
-use crate::widgets::menu::{menu_frame, menu_hint_row, menu_row};
+use crate::widgets::menu::{menu_hint_row, menu_row};
 use egui::{Response, Ui};
 
 pub(super) fn show(
@@ -59,16 +59,14 @@ pub(super) fn show(
         ],
     ];
     response.context_menu(|menu| {
-        menu_frame(ctx.config).show(menu, |menu| {
-            for (index, group) in groups.into_iter().enumerate() {
-                if index > 0 {
-                    menu.separator();
-                }
-                for item in group {
-                    request_row(menu, ctx, *item, actions);
-                }
+        for (index, group) in groups.into_iter().enumerate() {
+            if index > 0 {
+                menu.separator();
             }
-        });
+            for item in group {
+                request_row(menu, ctx, *item, actions);
+            }
+        }
     });
 }
 
@@ -106,29 +104,27 @@ pub(super) fn show_background(
         .data(|data| data.get_temp::<Option<ClickedGap>>(memory))
         .flatten();
     response.context_menu(|menu| {
-        menu_frame(ctx.config).show(menu, |menu| {
-            if let Some(ClickedGap { track, at }) = gap {
-                if menu_row(menu, "Close gap", ctx.config).clicked() {
-                    let links = LinkPolicy::of(ctx.modes.linked);
-                    let command = EditorCommand::CloseGap { track, at, links };
-                    actions.push(EditorAction::Command(command).into());
-                    menu.close();
-                }
-                menu.separator();
+        if let Some(ClickedGap { track, at }) = gap {
+            if menu_row(menu, "Close gap", ctx.config).clicked() {
+                let links = LinkPolicy::of(ctx.modes.linked);
+                let command = EditorCommand::CloseGap { track, at, links };
+                actions.push(EditorAction::Command(command).into());
+                menu.close();
             }
-            request_row(
-                menu,
-                ctx,
-                ("Paste at playhead", EditorActionRequest::PasteAtPlayhead),
-                actions,
-            );
-            request_row(
-                menu,
-                ctx,
-                ("Select all", EditorActionRequest::SelectAllClips),
-                actions,
-            );
-        });
+            menu.separator();
+        }
+        request_row(
+            menu,
+            ctx,
+            ("Paste at playhead", EditorActionRequest::PasteAtPlayhead),
+            actions,
+        );
+        request_row(
+            menu,
+            ctx,
+            ("Select all", EditorActionRequest::SelectAllClips),
+            actions,
+        );
     });
 }
 

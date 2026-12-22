@@ -19,7 +19,7 @@ use crate::workspace::{PanelId, UiScale, WorkspaceAction, WorkspaceSettings};
 use crate::widgets::chrome::icon_button;
 // Импортируем общее оформление меню.
 use crate::widgets::menu::{
-    menu_frame, menu_header, menu_marked_row, menu_row, menu_separator, menu_switch_row,
+    menu_header, menu_marked_row, menu_row, menu_separator, menu_switch_row,
 };
 // Импортируем значок кнопки меню и вид выбранного контрола.
 use crate::widgets::control::Selection;
@@ -59,52 +59,47 @@ pub fn show(
     // Переключатели меню не закрывают: панели часто включают и выключают по нескольку.
     let menu = Popup::menu(&response).close_behavior(PopupCloseBehavior::CloseOnClickOutside);
     menu.show(|ui| {
-        // Оформление меню общее с меню File.
-        menu_frame(config).show(ui, |ui| {
-            // Пункты идут одним столбцом шириной с меню.
-            ui.set_min_width(crate::widgets::menu::MENU_WIDTH);
-            // Расстояние между строками небольшое: меню выглядит плотным.
-            ui.spacing_mut().item_spacing.y = 2.0;
-            // Видимость каждой панели: переключатель показывает текущее состояние.
-            for panel in PanelId::ALL {
-                // Нажатие по строке переключает панель.
-                if menu_switch_row(ui, panel.label(), settings.panel_visible(panel), config)
-                    .clicked()
-                {
-                    // Запоминаем выбранное действие.
-                    action = Some(WorkspaceAction::TogglePanel(panel));
-                }
-            }
-            menu_separator(ui, config);
-            menu_header(ui, "Theme", config);
-            for theme in ThemeChoice::ALL {
-                // Меню остаётся открытым: обе темы сравнивают, щёлкая туда и обратно.
-                if menu_marked_row(ui, theme.label(), settings.theme == theme, config).clicked() {
-                    action = Some(WorkspaceAction::SetTheme(theme));
-                }
-            }
-            menu_separator(ui, config);
-            // Заголовок группы масштаба: он поясняет, что меняют следующие строки.
-            menu_header(ui, "UI scale", config);
-            // Варианты масштаба: действующий отмечен галочкой.
-            for scale in UiScale::ALL {
-                // Нажатие по строке выбирает масштаб.
-                if menu_marked_row(ui, scale.label(), settings.scale == scale, config).clicked() {
-                    // Запоминаем выбранное действие.
-                    action = Some(WorkspaceAction::SetScale(scale));
-                    // Масштаб сдвигает всю шапку: открытое меню оказалось бы не у своей кнопки.
-                    ui.close();
-                }
-            }
-            // Отделяем настройки от возврата компоновки.
-            menu_separator(ui, config);
-            // Возврат стартовой компоновки: размеры, видимость и масштаб.
-            if menu_row(ui, "Reset layout", config).clicked() {
+        // Пункты идут одним столбцом шириной с меню.
+        ui.set_min_width(crate::widgets::menu::MENU_WIDTH);
+        // Расстояние между строками небольшое: меню выглядит плотным.
+        ui.spacing_mut().item_spacing.y = 2.0;
+        // Видимость каждой панели: переключатель показывает текущее состояние.
+        for panel in PanelId::ALL {
+            // Нажатие по строке переключает панель.
+            if menu_switch_row(ui, panel.label(), settings.panel_visible(panel), config).clicked() {
                 // Запоминаем выбранное действие.
-                action = Some(WorkspaceAction::ResetLayout);
+                action = Some(WorkspaceAction::TogglePanel(panel));
+            }
+        }
+        menu_separator(ui, config);
+        menu_header(ui, "Theme", config);
+        for theme in ThemeChoice::ALL {
+            // Меню остаётся открытым: обе темы сравнивают, щёлкая туда и обратно.
+            if menu_marked_row(ui, theme.label(), settings.theme == theme, config).clicked() {
+                action = Some(WorkspaceAction::SetTheme(theme));
+            }
+        }
+        menu_separator(ui, config);
+        // Заголовок группы масштаба: он поясняет, что меняют следующие строки.
+        menu_header(ui, "UI scale", config);
+        // Варианты масштаба: действующий отмечен галочкой.
+        for scale in UiScale::ALL {
+            // Нажатие по строке выбирает масштаб.
+            if menu_marked_row(ui, scale.label(), settings.scale == scale, config).clicked() {
+                // Запоминаем выбранное действие.
+                action = Some(WorkspaceAction::SetScale(scale));
+                // Масштаб сдвигает всю шапку: открытое меню оказалось бы не у своей кнопки.
                 ui.close();
             }
-        });
+        }
+        // Отделяем настройки от возврата компоновки.
+        menu_separator(ui, config);
+        // Возврат стартовой компоновки: размеры, видимость и масштаб.
+        if menu_row(ui, "Reset layout", config).clicked() {
+            // Запоминаем выбранное действие.
+            action = Some(WorkspaceAction::ResetLayout);
+            ui.close();
+        }
     });
     // Отдаём выбор наружу.
     action

@@ -21,7 +21,8 @@ pub fn level_meter(ui: &mut Ui, peaks: [f32; 2], config: &AppConfig) {
     for (peak, top) in peaks.into_iter().zip(tops) {
         let track =
             Rect::from_min_size(egui::pos2(rect.left(), top), Vec2::new(SIZE.x, BAR_HEIGHT));
-        ui.painter().rect_filled(track, 1.0, config.theme.field_bg);
+        ui.painter()
+            .rect_filled(track, 1.0, config.theme.slider_track);
         let mut bar = track;
         bar.set_width(track.width() * filled_share(peak));
         ui.painter()

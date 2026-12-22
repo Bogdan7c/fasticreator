@@ -1,12 +1,12 @@
 //! Стиль готовых виджетов egui, собранный из палитры: поля, списки, подсказки, меню.
 
-use super::{AppTheme, ThemeMode};
-use egui::{Context, CornerRadius, Margin, Stroke, Theme, ThemePreference, Visuals};
+use super::{AppTheme, ThemeMode, shape};
+use egui::{Context, CornerRadius, Margin, Shadow, Stroke, Theme, ThemePreference, Visuals};
 
 /// Непрозрачность полосы прокрутки, когда мышь далеко от неё.
 const DORMANT_SCROLL_OPACITY: f32 = 0.35;
-const CONTROL_RADIUS: CornerRadius = CornerRadius::same(6);
-const WINDOW_RADIUS: CornerRadius = CornerRadius::same(8);
+const CONTROLS: CornerRadius = CornerRadius::same(shape::CONTROL_RADIUS as u8);
+const POPUPS: CornerRadius = CornerRadius::same(shape::POPUP_RADIUS as u8);
 
 /// Отдаёт стиль контексту и переключает egui на нужную из двух его тем.
 pub fn install(context: &Context, theme: &AppTheme) {
@@ -20,7 +20,7 @@ pub fn install(context: &Context, theme: &AppTheme) {
         style.spacing.button_padding = egui::vec2(8.0, 4.0);
         // Рамку и отступы окон рисует сам проект.
         style.spacing.window_margin = Margin::ZERO;
-        style.spacing.menu_margin = Margin::same(4);
+        style.spacing.menu_margin = Margin::same(5);
         // Полоса прокрутки видна и без мыши: иначе непонятно, что список длиннее панели.
         style.spacing.scroll.dormant_handle_opacity = DORMANT_SCROLL_OPACITY;
     });
@@ -45,10 +45,15 @@ fn visuals(theme: &AppTheme) -> Visuals {
     visuals.panel_fill = theme.panel_bg;
     visuals.window_fill = theme.menu_bg;
     visuals.window_stroke = Stroke::new(1.0, theme.border_control);
-    visuals.window_corner_radius = WINDOW_RADIUS;
-    visuals.menu_corner_radius = WINDOW_RADIUS;
+    visuals.window_corner_radius = POPUPS;
+    visuals.menu_corner_radius = POPUPS;
     visuals.window_shadow.color = theme.popup_shadow;
-    visuals.popup_shadow.color = theme.popup_shadow;
+    visuals.popup_shadow = Shadow {
+        offset: [0, 6],
+        blur: 18,
+        spread: 0,
+        color: theme.popup_shadow,
+    };
     visuals.extreme_bg_color = theme.field_bg;
     visuals.faint_bg_color = theme.surface_raised;
     visuals.override_text_color = Some(theme.text_primary);
@@ -98,7 +103,7 @@ fn visuals(theme: &AppTheme) -> Visuals {
         state.weak_bg_fill = fill;
         state.bg_stroke = Stroke::new(1.0, edge);
         state.fg_stroke = Stroke::new(1.0, ink);
-        state.corner_radius = CONTROL_RADIUS;
+        state.corner_radius = CONTROLS;
         // Контрол под курсором не раздувается: в плотной панели это выглядит как дрожание.
         state.expansion = 0.0;
     }

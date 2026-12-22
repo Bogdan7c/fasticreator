@@ -22,7 +22,7 @@ use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_wit
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::menu::menu_marked_row;
-use crate::widgets::segmented::segmented;
+use crate::widgets::segmented::{self, segmented};
 use egui::widgets::color_picker::{Alpha, color_edit_button_srgba};
 use egui::{Align, Color32, Layout, Popup, Ui, Vec2};
 
@@ -65,9 +65,9 @@ pub(super) fn show_text_style(
             next = TextStyle::new(next.font_size_points(), color, next.alignment());
         }
     });
-    ui.horizontal(|row| {
-        // Высота строки известна заранее: подпись встаёт по середине переключателя.
-        row.set_min_height(crate::widgets::segmented::HEIGHT);
+    // Строка сразу нужной высоты: подпись встаёт по середине переключателя.
+    let row_size = Vec2::new(ui.available_width(), segmented::HEIGHT);
+    ui.allocate_ui_with_layout(row_size, Layout::left_to_right(Align::Center), |row| {
         label_column(row, "Alignment", config);
         let mut alignment = next.alignment();
         // Правый край вровень с числовыми полями.

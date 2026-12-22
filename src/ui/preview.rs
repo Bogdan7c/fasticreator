@@ -37,7 +37,7 @@ use crate::widgets::control::Selection;
 // Импортируем рисованные иконки транспорта.
 use crate::widgets::icons::IconKind;
 // Импортируем общее оформление и строки всплывающих меню.
-use crate::widgets::menu::{menu_frame, menu_header, menu_marked_row, menu_separator};
+use crate::widgets::menu::{menu_header, menu_marked_row, menu_separator};
 
 // Наименьшая высота, которую оставляем кадру даже в низком окне.
 /// Место кнопки меню у правого края заголовка.
@@ -147,49 +147,46 @@ pub fn show(
             );
             // Всплывающее меню использует общий стиль всех меню окна.
             Popup::menu(&response).show(|menu| {
-                // Рисуем фон, рамку и отступы меню.
-                menu_frame(config).show(menu, |menu| {
-                    // Подписываем группу качества проекта.
-                    menu_header(menu, "Preview quality", config);
-                    // Перебираем все сохраняемые режимы качества.
-                    for quality in PreviewQuality::ALL {
-                        // Строка отмечает режим, который записан в проекте.
-                        if menu_marked_row(
-                            menu,
-                            quality.label(),
-                            settings.preview_quality() == quality,
-                            config,
-                        )
-                        .clicked()
-                        {
-                            // Владелец документа применит настройку и запросит новый кадр.
-                            actions.push(PreviewAction::SetPreviewQuality(quality));
-                        }
+                // Подписываем группу качества проекта.
+                menu_header(menu, "Preview quality", config);
+                // Перебираем все сохраняемые режимы качества.
+                for quality in PreviewQuality::ALL {
+                    // Строка отмечает режим, который записан в проекте.
+                    if menu_marked_row(
+                        menu,
+                        quality.label(),
+                        settings.preview_quality() == quality,
+                        config,
+                    )
+                    .clicked()
+                    {
+                        // Владелец документа применит настройку и запросит новый кадр.
+                        actions.push(PreviewAction::SetPreviewQuality(quality));
                     }
-                    // Разделяем настройки document и viewport.
-                    menu_separator(menu, config);
-                    // Подписываем независимый масштаб viewport.
-                    menu_header(menu, "View zoom", config);
-                    // Предлагаем три явные позиции без скрытого магического шага.
-                    for zoom in [50u16, 100, 150] {
-                        // Формируем короткую подпись процента.
-                        let label = format!("{zoom}%");
-                        // Отмечаем масштаб, который живёт только в PlayerState.
-                        if menu_marked_row(
-                            menu,
-                            &label,
-                            (state.player.preview_zoom - f32::from(zoom)).abs() < 0.1,
-                            config,
-                        )
-                        .clicked()
-                        {
-                            // Меняем только геометрию viewport.
-                            actions.push(PreviewAction::Transport(
-                                TransportAction::SetPreviewZoom(zoom),
-                            ));
-                        }
+                }
+                // Разделяем настройки document и viewport.
+                menu_separator(menu, config);
+                // Подписываем независимый масштаб viewport.
+                menu_header(menu, "View zoom", config);
+                // Предлагаем три явные позиции без скрытого магического шага.
+                for zoom in [50u16, 100, 150] {
+                    // Формируем короткую подпись процента.
+                    let label = format!("{zoom}%");
+                    // Отмечаем масштаб, который живёт только в PlayerState.
+                    if menu_marked_row(
+                        menu,
+                        &label,
+                        (state.player.preview_zoom - f32::from(zoom)).abs() < 0.1,
+                        config,
+                    )
+                    .clicked()
+                    {
+                        // Меняем только геометрию viewport.
+                        actions.push(PreviewAction::Transport(TransportAction::SetPreviewZoom(
+                            zoom,
+                        )));
                     }
-                });
+                }
             });
         });
     });
@@ -271,24 +268,21 @@ fn aspect_menu(
     let aspect_response = aspect_response | label.on_hover_text("Project frame aspect");
     // Меню aspect меняет document setting, поэтому provider получит новую геометрию.
     Popup::menu(&aspect_response).show(|menu| {
-        // Используем общее оформление меню.
-        menu_frame(config).show(menu, |menu| {
-            // Каждый пресет имеет видимую пропорцию и настоящие размеры.
-            for preset in FrameAspectPreset::ALL {
-                // Отметка сверяет размер проекта, не локальную подпись UI.
-                if menu_marked_row(
-                    menu,
-                    preset.label(),
-                    frame_size == preset.frame_size(),
-                    config,
-                )
-                .clicked()
-                {
-                    // Владелец документа заменит только размер кадра.
-                    actions.push(PreviewAction::SetFrameAspect(preset));
-                }
+        // Каждый пресет имеет видимую пропорцию и настоящие размеры.
+        for preset in FrameAspectPreset::ALL {
+            // Отметка сверяет размер проекта, не локальную подпись UI.
+            if menu_marked_row(
+                menu,
+                preset.label(),
+                frame_size == preset.frame_size(),
+                config,
+            )
+            .clicked()
+            {
+                // Владелец документа заменит только размер кадра.
+                actions.push(PreviewAction::SetFrameAspect(preset));
             }
-        });
+        }
     });
 }
 

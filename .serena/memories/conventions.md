@@ -9,7 +9,12 @@
 - Value widgets with their own state take an explicit widget id and keep their draft in egui temp data (`ui.data_mut`), never in `UiState`.
 - Numeric property values use `widgets::number_field` (`NumberSpec` + `NumberField`).
 - Every custom control reports role and name via `Response::widget_info`; `accessible_label(action, availability)` appends the reason.
-- Theme colors live in `AppTheme`; sizes in `LayoutConfig`. Do not hardcode panel widths, colors or thresholds in panels.
+- Look of the window, one owner per kind of decision:
+  - colours: roles in `theme::AppTheme`, values ONLY in `theme/palettes.rs` (`DARK`, `LIGHT`, `SAMPLE`); test `colors_are_written_only_in_the_palettes` scans the sources. New role → both palettes + contrast test. One accent: playhead, selection, Export, keyframes; everything else is grey.
+  - radii and button sizes: `theme/shape.rs`; panel/track sizes: `LayoutConfig`.
+  - fonts: `theme/fonts.rs` (`install` once BEFORE the first frame; `digits` = JetBrains Mono for time, `strong` = Inter with weight axis). Font files + OFL licences in `theme/fonts/`.
+  - stock egui widgets, menus and popups: `theme/egui_style.rs`. Popups already get their frame from this style — do not draw another one inside.
+- Reusable controls: `widgets/button.rs::labelled_button` (Accent/Contrast/Raised), `widgets/segmented.rs`, `widgets/dialog.rs::dialog`; `ControlStyle::mode` is the quiet "on" state for editing modes.
 - English texts shown to the user live in `src/ui/notices.rs`; the domain, model and controller never carry UI copy.
 - A row that must fill the remaining panel area with columns inside it uses `ui.allocate_ui_with_layout(size, layout, ...)`, not `ui.horizontal`: `horizontal` gives the child row a one-line height and clips real content.
 

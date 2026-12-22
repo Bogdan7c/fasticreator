@@ -25,7 +25,6 @@ use crate::timeline::view::TimelineView;
 // Импортируем намерения панели таймлайна.
 use crate::ui::timeline::TimelineAction;
 // Импортируем рамку всплывающей панели: поле выглядит как меню окна.
-use crate::widgets::menu::menu_frame;
 // Импортируем рисованную кнопку кнопку тулбара: ею удаляется маркер.
 use crate::ui::timeline::toolbar::toolbar_button;
 // Импортируем отметку и доступность кнопки: удаление всегда доступно.
@@ -106,7 +105,7 @@ pub fn show(
         .fixed_pos(anchor)
         .show(ui.ctx(), |ui| {
             // Оформление поля повторяет всплывающие панели окна.
-            menu_frame(config).show(ui, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
                 // Строка поля: имя и кнопка удаления.
                 ui.horizontal(|ui| {
                     // Поле имени: ввод текста с подтверждением по Enter.

@@ -9,7 +9,7 @@ use crate::model::creative::Transition;
 use crate::model::project::{LinkPolicy, Project, Track};
 use crate::model::time::Time;
 use crate::state::UiState;
-use crate::widgets::menu::{menu_frame, menu_row};
+use crate::widgets::menu::menu_row;
 use egui::{
     Color32, CursorIcon, Painter, PointerButton, Pos2, Rangef, Rect, Sense, Shape, Stroke,
     StrokeKind, Ui, WidgetInfo, WidgetType,
@@ -148,13 +148,11 @@ fn show_bar(
         WidgetInfo::labeled(WidgetType::Button, true, format!("Transition: {label}"))
     });
     response.context_menu(|menu| {
-        menu_frame(ctx.config).show(menu, |menu| {
-            if menu_row(menu, "Remove transition", ctx.config).clicked() {
-                let command = remove_transition(ctx.document, transition.id(), links);
-                actions.push(EditorAction::Command(command).into());
-                menu.close();
-            }
-        });
+        if menu_row(menu, "Remove transition", ctx.config).clicked() {
+            let command = remove_transition(ctx.document, transition.id(), links);
+            actions.push(EditorAction::Command(command).into());
+            menu.close();
+        }
     });
     response.on_hover_text(format!(
         "{label}, {:.2} s. Drag to change the length.",

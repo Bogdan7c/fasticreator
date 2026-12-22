@@ -7,7 +7,6 @@ use crate::model::time::TimeRange;
 use crate::timeline::layout::TimelineFrame;
 use crate::timeline::view::TimelineView;
 use crate::ui::editor_request::{EditorActionRequest as Do, RangeEdit};
-use crate::widgets::menu::menu_frame;
 use egui::{Rangef, Rect, Response, Stroke, Ui};
 
 const TRACKS_ALPHA: f32 = 0.10;
@@ -48,16 +47,14 @@ pub(super) fn show_menu(
     actions: &mut Vec<TimelineAction>,
 ) {
     response.context_menu(|menu| {
-        menu_frame(config).show(menu, |menu| {
-            for (label, edit) in [
-                ("Range start at playhead", RangeEdit::SetStart),
-                ("Range end at playhead", RangeEdit::SetEnd),
-                ("Range around clip", RangeEdit::AroundClip),
-                ("Play range", RangeEdit::Play),
-                ("Clear range", RangeEdit::Clear),
-            ] {
-                editor_row(menu, config, (label, Do::Range(edit)), actions);
-            }
-        });
+        for (label, edit) in [
+            ("Range start at playhead", RangeEdit::SetStart),
+            ("Range end at playhead", RangeEdit::SetEnd),
+            ("Range around clip", RangeEdit::AroundClip),
+            ("Play range", RangeEdit::Play),
+            ("Clear range", RangeEdit::Clear),
+        ] {
+            editor_row(menu, config, (label, Do::Range(edit)), actions);
+        }
     });
 }
