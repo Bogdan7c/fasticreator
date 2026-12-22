@@ -1,0 +1,307 @@
+//! Граф кадра. Тот, кто собирает кадр, перечисляет проходы и холсты; граф сам решает, что
+//! выполнять и какая память для этого нужна:
+//!
+//! - проход, результат которого никто не прочтёт, пропускается;
+//! - холсты, которые не нужны одновременно, занимают одну и ту же память;
+//! - память остаётся в запасе и служит следующим кадрам.
+//!
+//! Барьеры между проходами расставляет `Recorder`.
+use crate::{
+    error::{GpuError, Result},
+    memory::Purpose,
+    pipeline::Pipeline,
+    queue::{Gpu, Submission},
+    recorder::{Load, Recorder},
+    texture::{Format, Sampler, Size, Texture},
+};
+use std::any::Any;
+
+/// Картинка внутри графа: временный холст или готовая текстура.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Image(usize);
+
+/// Один проход.
+pub struct Draw {
+    /// Подпись для профайлера.
+    pub label: String,
+    pub pipeline: Pipeline,
+    pub target: Image,
+    pub load: Load,
+    /// Текстуры по порядку их номеров в шейдере.
+    pub inputs: Vec<Image>,
+    pub sampler: Sampler,
+    pub constants: Vec<u8>,
+    pub vertices: u32,
+}
+
+enum Source {
+    Transient { size: Size, format: Format },
+    External(Texture),
+}
+
+enum Step {
+    Draw(Draw),
+    Clear { target: Image, color: [f32; 4] },
+}
+
+impl Step {
+    fn target(&self) -> Image {
+        match self {
+            Self::Draw(draw) => draw.target,
+            Self::Clear { target, .. } => *target,
+        }
+    }
+
+    fn inputs(&self) -> &[Image] {
+        match self {
+            Self::Draw(draw) => &draw.inputs,
+            Self::Clear { .. } => &[],
+        }
+    }
+
+    /// Прежнее содержимое цели этому проходу не нужно.
+    fn starts_afresh(&self) -> bool {
+        match self {
+            Self::Draw(draw) => matches!(draw.load, Load::Clear(_)),
+            Self::Clear { .. } => true,
+        }
+    }
+}
+
+/// Описание кадра. Видеокарта ничего не делает, пока его не выполнят.
+#[derive(Default)]
+pub struct Graph {
+    images: Vec<Source>,
+    steps: Vec<Step>,
+    resources: Vec<Box<dyn Any + Send>>,
+}
+
+/// Что вышло из графа.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GraphReport {
+    pub submission: Submission,
+    pub executed: usize,
+    /// Проходы, результат которых никому не понадобился.
+    pub skipped: usize,
+    /// Холстов описано и текстур под них занято.
+    pub canvases: usize,
+    pub textures: usize,
+}
+
+impl Graph {
+    /// Временный холст. После кадра его память уходит в запас.
+    pub fn canvas(&mut self, size: Size, format: Format) -> Image {
+        self.add(Source::Transient { size, format })
+    }
+
+    /// Готовая текстура: источник или цель, которая переживёт кадр.
+    pub fn external(&mut self, texture: &Texture) -> Image {
+        self.add(Source::External(texture.clone()))
+    }
+
+    fn add(&mut self, source: Source) -> Image {
+        self.images.push(source);
+        Image(self.images.len() - 1)
+    }
+
+    pub fn format(&self, image: Image) -> Format {
+        match &self.images[image.0] {
+            Source::Transient { format, .. } => *format,
+            Source::External(texture) => texture.format(),
+        }
+    }
+
+    pub fn draw(&mut self, draw: Draw) {
+        self.steps.push(Step::Draw(draw));
+    }
+
+    pub fn clear(&mut self, target: Image, color: [f32; 4]) {
+        self.steps.push(Step::Clear { target, color });
+    }
+
+    /// Держит `resource`, пока видеокарта не закончит кадр.
+    pub fn keep(&mut self, resource: impl Any + Send) {
+        self.resources.push(Box::new(resource));
+    }
+
+    /// Какие проходы нужны. Идём с конца: нужен тот, кто рисует в готовую текстуру или в холст,
+    /// который прочтёт нужный проход.
+    fn needed(&self) -> Vec<bool> {
+        let mut wanted: Vec<bool> = self
+            .images
+            .iter()
+            .map(|source| matches!(source, Source::External(_)))
+            .collect();
+        let mut needed = vec![false; self.steps.len()];
+        for (step, needed) in self.steps.iter().zip(&mut needed).rev() {
+            let target = step.target().0;
+            if !wanted[target] {
+                continue;
+            }
+            *needed = true;
+            if step.starts_afresh() {
+                // Всё, что нарисовано сюда раньше, этот проход сотрёт.
+                wanted[target] = false;
+            }
+            for input in step.inputs() {
+                wanted[input.0] = true;
+            }
+        }
+        needed
+    }
+
+    /// Выполняет нужные проходы. `finish` дописывает своё в конец той же записи: например,
+    /// возвращает поверхность кодеру.
+    pub fn run(
+        self,
+        gpu: &Gpu,
+        pool: &mut CanvasPool,
+        finish: impl FnOnce(&mut Recorder),
+    ) -> Result<GraphReport> {
+        let needed = self.needed();
+        let mut last_use = vec![None; self.images.len()];
+        for (index, step) in self
+            .steps
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| needed[*index])
+        {
+            last_use[step.target().0] = Some(index);
+            for input in step.inputs() {
+                last_use[input.0] = Some(index);
+            }
+        }
+        let mut recorder = gpu.recorder()?;
+        for resource in self.resources {
+            recorder.keep(resource);
+        }
+        let mut placed: Vec<Option<Texture>> = self
+            .images
+            .iter()
+            .map(|source| match source {
+                Source::External(texture) => Some(texture.clone()),
+                Source::Transient { .. } => None,
+            })
+            .collect();
+        let mut canvases = 0;
+        let mut taken = Vec::new();
+        for (index, step) in self
+            .steps
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| needed[*index])
+        {
+            let target = step.target();
+            if let (None, Source::Transient { size, format }) =
+                (&placed[target.0], &self.images[target.0])
+            {
+                if !step.starts_afresh() {
+                    // В памяти холста лежит чужая прежняя картинка: поверх неё рисовать нельзя.
+                    return Err(GpuError::failed(
+                        "граф кадра",
+                        "холст не очищен перед рисованием",
+                    ));
+                }
+                let texture = pool.take(gpu, *size, *format)?;
+                if !taken.contains(&texture) {
+                    taken.push(texture.clone());
+                }
+                placed[target.0] = Some(texture);
+                canvases += 1;
+            }
+            execute(&mut recorder, step, &placed)?;
+            // Холст больше никому не нужен: его память может занять следующий.
+            for image in step.inputs().iter().chain([&target]) {
+                if last_use[image.0] == Some(index)
+                    && matches!(self.images[image.0], Source::Transient { .. })
+                    && let Some(texture) = placed[image.0].take()
+                {
+                    pool.give_back(texture);
+                }
+            }
+        }
+        finish(&mut recorder);
+        let executed = needed.iter().filter(|needed| **needed).count();
+        let report = GraphReport {
+            submission: recorder.submit()?,
+            executed,
+            skipped: self.steps.len() - executed,
+            canvases,
+            textures: taken.len(),
+        };
+        pool.end_frame();
+        Ok(report)
+    }
+}
+
+fn execute(recorder: &mut Recorder, step: &Step, placed: &[Option<Texture>]) -> Result<()> {
+    let find = |image: &Image| {
+        placed[image.0]
+            .as_ref()
+            .ok_or_else(|| GpuError::failed("граф кадра", "проход читает пустой холст"))
+    };
+    match step {
+        Step::Clear { target, color } => recorder.clear(find(target)?, *color),
+        Step::Draw(draw) => {
+            let inputs = draw.inputs.iter().map(find).collect::<Result<Vec<_>>>()?;
+            let target = find(&draw.target)?;
+            if inputs.contains(&target) {
+                return Err(GpuError::failed("граф кадра", "проход читает свою же цель"));
+            }
+            let span = recorder.begin_span(&draw.label);
+            let mut pass = recorder.pass(target, draw.load, &inputs);
+            pass.set_pipeline(&draw.pipeline);
+            pass.bind(&inputs, draw.sampler)?;
+            pass.set_constants(&draw.constants)?;
+            pass.draw(draw.vertices);
+            drop(pass);
+            recorder.end_span(span);
+        }
+    }
+    Ok(())
+}
+
+/// Запас холстов. Возвращённый холст можно занимать сразу: видеокарта выполняет работу по
+/// порядку, а барьер не даст новой записи обогнать прежнее чтение.
+#[derive(Default)]
+pub struct CanvasPool {
+    free: Vec<Spare>,
+    frame: u64,
+}
+
+struct Spare {
+    texture: Texture,
+    used_at: u64,
+}
+
+/// Сколько кадров холст лежит без дела, прежде чем его память освободится.
+const KEEP_FRAMES: u64 = 30;
+
+impl CanvasPool {
+    fn take(&mut self, gpu: &Gpu, size: Size, format: Format) -> Result<Texture> {
+        let fits = |spare: &Spare| spare.texture.size() == size && spare.texture.format() == format;
+        match self.free.iter().position(fits) {
+            Some(index) => Ok(self.free.swap_remove(index).texture),
+            None => gpu.create_texture(Purpose::Canvas, size, format),
+        }
+    }
+
+    fn give_back(&mut self, texture: Texture) {
+        self.free.push(Spare {
+            texture,
+            used_at: self.frame,
+        });
+    }
+
+    fn end_frame(&mut self) {
+        self.frame += 1;
+        let frame = self.frame;
+        self.free
+            .retain(|spare| frame - spare.used_at <= KEEP_FRAMES);
+    }
+
+    /// Отдаёт весь запас: например, когда проигрывание остановлено.
+    pub fn clear(&mut self) {
+        self.free.clear();
+    }
+}

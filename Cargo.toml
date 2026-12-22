@@ -47,7 +47,7 @@ media-engine = { path = "crates/media-engine", features = ["test-support"] }
 egui_kittest = { version = "=0.36.2", features = ["wgpu", "snapshot"] }
 
 [workspace]
-members = ["crates/fasticut-ui", "crates/media-engine"]
+members = ["crates/fasticut-ui", "crates/gpu", "crates/media-engine"]
 resolver = "2"
 
 [workspace.package]

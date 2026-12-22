@@ -1,0 +1,30 @@
+# Видеокарта Fasticut на голом Vulkan: устройство, память, запись команд и вывод в окно.
+# Крейт не знает про видео, монтаж и egui: он отдаёт текстуры, конвейеры и проходы.
+[package]
+name = "gpu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+# Прямые привязки к Vulkan 1.3.
+ash = "0.38"
+# Создание поверхности окна для Wayland и X11.
+ash-window = "0.13"
+raw-window-handle = "0.6"
+# Делит крупные куски видеопамяти между текстурами: у драйвера мало отдельных выделений.
+gpu-allocator = { version = "0.28", default-features = false, features = ["std", "vulkan"] }
+# Переводит шейдеры WGSL в язык Vulkan (SPIR-V) при запуске.
+naga = { version = "=30.0.1", features = ["wgsl-in", "spv-out"] }
+thiserror.workspace = true
+
+[features]
+# Чтение видеопамяти процессором. Нужно только проверкам: рабочий код кадры не читает.
+readback = []
+
+[dev-dependencies]
+gpu = { path = ".", features = ["readback"] }
+
+[lints]
+workspace = true
