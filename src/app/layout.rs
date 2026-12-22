@@ -272,9 +272,13 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
     // Применяем действия инспектора: документ меняется только здесь.
     app.apply_actions(inspector_actions);
     // Центральная зона рисуется последней: она занимает всё, что осталось от панелей.
+    let center_margin = margins.center(|panel| app.workspace.settings().panel_visible(panel));
     let central = egui::CentralPanel::default()
         // Фон вокруг кадра preview.
-        .frame(egui::Frame::new().fill(app.config.theme.panel_bg))
+        .frame(panel_surface_frame(
+            app.config.theme.panel_bg,
+            center_margin,
+        ))
         // Панель возвращает намерения после отрисовки, чтобы не менять app во время borrow текстуры.
         .show(ui, |ui| {
             // Разбираем независимых владельцев, чтобы texture могла жить рядом с изменяемым canvas-state.
@@ -306,8 +310,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
         })
         // Поверхность превью нужна для скругления углов, поэтому берём и ответ панели целиком.
         ;
-    // Центральная панель не имеет отступов: её прямоугольник и есть поверхность.
-    rounded_surfaces.push(central.response.rect);
+    rounded_surfaces.push(surface_rect(central.response.rect, center_margin));
     // Действия транспорта и меню принадлежат приложению, а не layout.
     let preview_actions = central.inner;
     // Применяем действия после завершения borrow поверхности и UI-кадра.

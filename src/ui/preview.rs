@@ -4,6 +4,7 @@
 //! построенную из снимка документа в приложении.
 
 /// Поле времени: показывает позицию и переводит набранное в переход.
+mod late_frame;
 mod timecode;
 mod transport_fit;
 // Подмодуль overlay: painter и pointer-жесты остаются вне preview transport и media pipeline.
@@ -503,6 +504,20 @@ fn draw_surface_status(
         );
     }
 
+    if surface.status == PreviewStatus::Ready {
+        late_frame::arrived(ui);
+        return;
+    }
+    if surface.texture.is_some()
+        && matches!(
+            surface.status,
+            PreviewStatus::Buffering | PreviewStatus::Seeking | PreviewStatus::Stale
+        )
+        && !late_frame::is_noticeable(ui, surface.shown_at)
+    {
+        return;
+    }
+
     let label = match surface.status {
         // Время кадра почти никогда не равно курсору: тот стоит между кадрами, а в конце
         // монтажа — за последним. Подпись об этом мигала бы поверх каждого кадра.
@@ -514,7 +529,7 @@ fn draw_surface_status(
         PreviewStatus::Seeking => Some("Seeking…".to_string()),
         // Сохраняем и явно называем время предыдущего изображения.
         PreviewStatus::Stale => Some(format!(
-            "Showing {} (stale)",
+            "Loading… showing {}",
             surface
                 .shown_at
                 .map(|at| format_timecode(at, frame_rate))

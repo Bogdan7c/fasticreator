@@ -11,6 +11,7 @@ use egui::{Color32, Margin, Rect, Ui};
 
 // Импортируем токены оправы: числа эталона живут в конфиге, а не здесь.
 use crate::config::PanelChrome;
+use crate::workspace::PanelId;
 // Импортируем painter углов: он общий для всех панелей.
 use fasticut_ui::panel_surface::paint_corner_masks;
 
@@ -26,6 +27,17 @@ pub struct PanelMargins {
 }
 
 impl PanelMargins {
+    /// Отступы превью: место скрытого соседа у края окна занимает оно само.
+    pub fn center(&self, is_shown: impl Fn(PanelId) -> bool) -> Margin {
+        let edge = |neighbor: PanelId, inset: i8| if is_shown(neighbor) { 0 } else { inset };
+        Margin {
+            left: edge(PanelId::Library, self.library.left),
+            right: edge(PanelId::Inspector, self.inspector.right),
+            top: 0,
+            bottom: 0,
+        }
+    }
+
     /// Собираем отступы из токенов оправы.
     pub fn from_chrome(chrome: &PanelChrome) -> Self {
         Self {
@@ -117,6 +129,19 @@ mod tests {
         // Вертикальных отступов у боковых панелей нет: зазор принадлежит таймлайну.
         assert_eq!((margins.library.top, margins.library.bottom), (0, 0));
         assert_eq!((margins.inspector.top, margins.inspector.bottom), (0, 0));
+    }
+
+    /// Превью отступает от края окна только там, где соседняя панель скрыта.
+    #[test]
+    fn preview_takes_over_the_inset_of_a_hidden_neighbor() {
+        let margins = PanelMargins::from_chrome(&PanelChrome::default());
+        let sides = |margin: Margin| (margin.left, margin.right);
+        assert_eq!(sides(margins.center(|_| true)), (0, 0));
+        assert_eq!(
+            sides(margins.center(|panel| panel != PanelId::Library)),
+            (9, 0)
+        );
+        assert_eq!(sides(margins.center(|_| false)), (9, 9));
     }
 
     /// Поверхность — внешний прямоугольник без отступов, по-прежнему внутри него.

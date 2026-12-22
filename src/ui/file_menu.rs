@@ -9,7 +9,7 @@
 //! перечень пунктов и выбор пользователя.
 
 // Импортируем всплывающую панель egui: она открывается по нажатию кнопки и закрывается сама.
-use egui::{Popup, Ui};
+use egui::{Popup, PopupCloseBehavior, Ui};
 
 // Импортируем конфиг темы и размеров.
 use crate::config::AppConfig;
@@ -53,8 +53,10 @@ pub fn show(
     let response = outline_button(ui, IconKind::Menu, "File", config);
     // Выбранный пункт забирает вызывающий код.
     let mut choice: Option<FileMenuChoice> = None;
-    // Меню открывается нажатием и закрывается щелчком мимо или выбором пункта.
-    Popup::menu(&response).show(|ui| {
+    // Меню закрывает выбор пункта или щелчок мимо. Переключатель оставляет его открытым,
+    // чтобы было видно новое положение.
+    let menu = Popup::menu(&response).close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+    menu.show(|ui| {
         // Оформление меню задаём сами: фон, рамка и отступы приходят из темы проекта.
         menu_frame(config).show(ui, |ui| {
             // Пункты меню идут одним столбцом.
@@ -111,6 +113,9 @@ pub fn show(
                 choice = Some(FileMenuChoice::ToggleAutosave);
             }
         });
+        if choice.is_some_and(|choice| choice != FileMenuChoice::ToggleAutosave) {
+            ui.close();
+        }
     });
     // Отдаём выбор наружу.
     choice

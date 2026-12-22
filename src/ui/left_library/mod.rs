@@ -480,7 +480,7 @@ fn library_body(
     // Число колонок: у сетки оно зависит от ширины панели, у списка всегда одна.
     let columns = match state.library.view() {
         // Сетка: колонки помещаются по ширине полосы.
-        CardView::Grid => fitting_columns(3, ui.available_width()),
+        CardView::Grid => fitting_columns(ui.available_width()),
         // Список: одна карточка в ряду.
         CardView::List => 1,
     };
@@ -594,22 +594,11 @@ fn library_body(
     *state.library.card_keys_mut() = keys;
 }
 
-// Считаем, сколько колонок карточек помещается в полосу.
-fn fitting_columns(
-    // Сколько колонок хотел бы пользователь: верхняя граница.
-    requested: usize,
-    // Ширина полосы содержимого.
-    width: f32,
-) -> usize {
-    // Начинаем с запрошенного числа и уменьшаем, пока карточки не станут слишком узкими.
-    let mut columns = requested.clamp(1, 3);
-    // Проверяем каждое уменьшение по настоящей ширине карточки.
-    while columns > 1 && share_of_width(width, columns) < MIN_CELL_WIDTH {
-        // На одну колонку меньше.
-        columns -= 1;
-    }
-    // Отдаём число колонок, которое помещается.
-    columns
+/// Сколько колонок занимает полосу целиком: карточки не шире приятной и не уже читаемой ширины.
+fn fitting_columns(width: f32) -> usize {
+    let widest_cards = ((width + GRID_GAP) / (MAX_CELL_WIDTH + GRID_GAP)).ceil();
+    let narrowest_cards = ((width + GRID_GAP) / (MIN_CELL_WIDTH + GRID_GAP)).floor();
+    widest_cards.min(narrowest_cards).max(1.0) as usize
 }
 
 // Делим ширину полосы между колонками: промежутки отнимаем, остаток делим поровну.
@@ -687,4 +676,25 @@ fn tab_button(
     });
     // Отдаём признак нажатия.
     response.on_hover_text(tab.label()).clicked()
+}
+
+#[cfg(test)]
+mod grid_tests {
+    use super::*;
+
+    /// Ряд карточек заполняет панель при любой ширине, а не жмётся к левому краю.
+    #[test]
+    fn cards_fill_the_panel_at_any_width() {
+        for width in (160..1600).map(|width| width as f32) {
+            let columns = fitting_columns(width);
+            let used =
+                cell_width_for(width, columns) * columns as f32 + GRID_GAP * (columns as f32 - 1.0);
+            assert!((width - used).abs() < 0.5, "{width}: занято {used}");
+        }
+    }
+
+    #[test]
+    fn a_very_narrow_panel_keeps_one_column() {
+        assert_eq!(fitting_columns(10.0), 1);
+    }
 }

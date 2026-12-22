@@ -8,7 +8,7 @@
 //! его кнопка закреплена в шапке и не уезжает при прокрутке.
 
 // Импортируем всплывающую панель egui: она открывается по нажатию кнопки и закрывается сама.
-use egui::{Popup, Ui};
+use egui::{Popup, PopupCloseBehavior, Ui};
 
 // Импортируем конфиг темы и размеров.
 use crate::config::AppConfig;
@@ -55,8 +55,9 @@ pub fn show(
     );
     // Выбранное действие забирает вызывающий код.
     let mut action: Option<WorkspaceAction> = None;
-    // Меню открывается нажатием и закрывается щелчком мимо или выбором пункта.
-    Popup::menu(&response).show(|ui| {
+    // Переключатели меню не закрывают: панели часто включают и выключают по нескольку.
+    let menu = Popup::menu(&response).close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+    menu.show(|ui| {
         // Оформление меню общее с меню File.
         menu_frame(config).show(ui, |ui| {
             // Пункты идут одним столбцом шириной с меню.
@@ -83,6 +84,8 @@ pub fn show(
                 if menu_marked_row(ui, scale.label(), settings.scale == scale, config).clicked() {
                     // Запоминаем выбранное действие.
                     action = Some(WorkspaceAction::SetScale(scale));
+                    // Масштаб сдвигает всю шапку: открытое меню оказалось бы не у своей кнопки.
+                    ui.close();
                 }
             }
             // Отделяем настройки от возврата компоновки.
@@ -91,6 +94,7 @@ pub fn show(
             if menu_row(ui, "Reset layout", config).clicked() {
                 // Запоминаем выбранное действие.
                 action = Some(WorkspaceAction::ResetLayout);
+                ui.close();
             }
         });
     });
