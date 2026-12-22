@@ -91,6 +91,8 @@ pub struct GraphReport {
 impl Graph {
     /// Временный холст. После кадра его память уходит в запас.
     pub fn canvas(&mut self, size: Size, format: Format) -> Image {
+        // Пустых текстур не бывает: одна точка ничего не испортит.
+        let size = Size::new(size.width.max(1), size.height.max(1));
         self.add(Source::Transient { size, format })
     }
 

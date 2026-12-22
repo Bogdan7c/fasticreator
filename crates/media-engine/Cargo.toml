@@ -11,21 +11,19 @@ license.workspace = true
 # Привязки к системным библиотекам FFmpeg 9.1 (libavcodec, libavformat, libavfilter и другие).
 ffmpeg-next = "9.1"
 thiserror.workspace = true
-# Сборка слоёв идёт на той же видеокарте и том же устройстве, что и интерфейс.
-wgpu.workspace = true
-# Передача владения кадром между декодером и шейдером; версия та же, что внутри wgpu.
-ash = "0.38"
+# Видеокарта: устройство, граф кадра и приём кадров декодера без копирования.
+gpu = { path = "../gpu" }
 # Плотная укладка параметров шейдера в байты.
 bytemuck = { version = "1", features = ["derive"] }
 cpal = "0.18"
 rtrb = "0.4.1"
 
-# Ждёт асинхронное открытие видеокарты в процессе без окна.
-pollster = "0.4"
-
 [features]
 # Видеокарта, сгенерированные файлы и чтение пикселей для проверок других крейтов.
-test-support = []
+test-support = ["gpu/readback"]
+
+[dev-dependencies]
+gpu = { path = "../gpu", features = ["readback"] }
 
 [lints]
 workspace = true

@@ -10,6 +10,8 @@ mod text;
 mod text_wrap;
 
 #[cfg(test)]
+mod reference;
+#[cfg(test)]
 mod tests;
 
 use crate::{
@@ -18,7 +20,7 @@ use crate::{
         video::{Direction, VideoReader},
     },
     error::Result,
-    gpu::{GpuContext, dma_buf::SharedSurface},
+    surface::SharedSurface,
     time::MediaTime,
     timeline::{
         MediaSegment, PixelSize, Timeline, Transition, TransitionKind, VisualClip, VisualContent,
@@ -27,16 +29,24 @@ use crate::{
 };
 use effects::Picture;
 use geometry::Placement;
-use passes::{EMPTY_SLOTS, Passes, Shader, Target, WORKING_FORMAT, create_target};
+use gpu::{
+    CanvasPool, Format, Gpu, Graph, Image, Load, Purpose, Reservation, ShaderOrigin, Texture,
+};
+use passes::{EMPTY_SLOTS, PassRequest, Passes, Shader, TRANSPARENT, canvas};
 use source::SourcePicture;
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, path::PathBuf, time::Duration};
 
 /// Формат готового кадра: такой требует egui для чужих текстур.
-pub const SCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+pub const SCREEN_FORMAT: Format = Format::Rgba8;
 pub use lut::check_lut_file;
 
 /// Сколько файлов держать открытыми. Каждый 4K-файл занимает около 300 МБ видеопамяти.
 const OPEN_READER_LIMIT: usize = 6;
+/// Сколько поверхностей держит один декодер: опорные кадры и запас на показ. Точного числа
+/// драйвер не сообщает, поэтому память декодеров в общем учёте — оценка.
+const DECODER_SURFACES: u64 = 24;
+/// Дольше исправная видеокарта один кадр для кодера не рисует.
+const ENCODER_FRAME_PATIENCE: Duration = Duration::from_secs(30);
 
 /// Слой, который не удалось показать. Остальные слои кадра при этом нарисованы.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,7 +58,7 @@ pub struct LayerIssue {
 /// Готовый кадр в видеопамяти.
 #[derive(Clone, Debug)]
 pub struct RenderedFrame {
-    pub texture: wgpu::Texture,
+    pub texture: Texture,
     pub size: PixelSize,
     pub at: MediaTime,
     pub issues: Vec<LayerIssue>,
@@ -63,6 +73,8 @@ struct OpenReader {
     picture: Option<(u64, SourcePicture)>,
     /// Номер сборки, в которой читатель был нужен последний раз.
     used_at: u64,
+    /// Доля декодера в общем учёте видеопамяти.
+    memory: Option<Reservation>,
 }
 
 /// Рисует кадры таймлайна. Хранит открытые файлы, поэтому живёт дольше одного кадра.
@@ -71,6 +83,8 @@ pub struct FrameRenderer {
     luts: lut::LutCache,
     texts: text::TextCache,
     readers: HashMap<u64, OpenReader>,
+    /// Холсты прошлых кадров служат следующим.
+    canvases: CanvasPool,
     frame_number: u64,
 }
 
@@ -79,20 +93,24 @@ struct Assembly<'timeline> {
     timeline: &'timeline Timeline,
     at: MediaTime,
     output: PixelSize,
-    encoder: wgpu::CommandEncoder,
-    /// Поверхности декодера, которые читает видеокарта.
-    surfaces: Vec<Arc<SharedSurface>>,
+    graph: Graph,
     issues: Vec<LayerIssue>,
     software_decoded: Vec<u64>,
 }
 
 impl FrameRenderer {
-    pub fn new(gpu: GpuContext) -> Self {
+    pub fn new(gpu: Gpu) -> Self {
+        Self::with_shaders(gpu, ShaderOrigin::from_environment())
+    }
+
+    /// `shaders` — откуда брать тексты: папка позволяет править эффекты на ходу.
+    pub fn with_shaders(gpu: Gpu, shaders: ShaderOrigin) -> Self {
         Self {
-            passes: Passes::new(gpu),
+            passes: Passes::new(gpu, shaders),
             luts: lut::LutCache::default(),
             texts: text::TextCache::default(),
             readers: HashMap::new(),
+            canvases: CanvasPool::default(),
             frame_number: 0,
         }
     }
@@ -104,17 +122,32 @@ impl FrameRenderer {
         at: MediaTime,
         output: PixelSize,
     ) -> Result<RenderedFrame> {
-        let (canvas, mut assembly) = self.compose(timeline, at, output);
-        let screen = create_target(self.passes.gpu(), output, SCREEN_FORMAT);
-        self.passes.run(
-            &mut assembly.encoder,
-            Shader::Screen,
-            &screen,
-            Target::Clear,
-            (&canvas, None),
-            &EMPTY_SLOTS,
-        );
-        let (issues, software_decoded) = self.submit(assembly)?;
+        let (canvas, mut assembly) = self.compose(timeline, at, output)?;
+        let screen =
+            self.passes
+                .gpu()
+                .create_texture(Purpose::Picture, output.into(), SCREEN_FORMAT)?;
+        let target = assembly.graph.external(&screen);
+        self.passes.add(
+            &mut assembly.graph,
+            PassRequest {
+                label: "To screen",
+                shader: Shader::Screen,
+                target,
+                load: Load::Clear(TRANSPARENT),
+                first: canvas,
+                second: None,
+                slots: &EMPTY_SLOTS,
+            },
+        )?;
+        let Assembly {
+            graph,
+            issues,
+            software_decoded,
+            ..
+        } = assembly;
+        graph.run(self.passes.gpu(), &mut self.canvases, |_| {})?;
+        self.close_idle_readers();
         Ok(RenderedFrame {
             texture: screen,
             size: output,
@@ -122,22 +155,6 @@ impl FrameRenderer {
             issues,
             software_decoded,
         })
-    }
-
-    /// Чёрный кадр с причиной вместо картинки. Номер клипа 0 означает сбой всего кадра.
-    pub(crate) fn failed_frame(
-        &self,
-        at: MediaTime,
-        size: PixelSize,
-        error: crate::error::EngineError,
-    ) -> RenderedFrame {
-        RenderedFrame {
-            texture: create_target(self.passes.gpu(), size, SCREEN_FORMAT),
-            size,
-            at,
-            issues: vec![LayerIssue { clip: 0, error }],
-            software_decoded: Vec::new(),
-        }
     }
 
     /// То же, но результат сразу ложится в поверхность кодера двумя плоскостями YUV BT.709.
@@ -148,26 +165,48 @@ impl FrameRenderer {
         output: PixelSize,
         surface: &SharedSurface,
     ) -> Result<Vec<LayerIssue>> {
-        let (canvas, mut assembly) = self.compose(timeline, at, output);
+        let (canvas, mut assembly) = self.compose(timeline, at, output)?;
         let slots = output::yuv_slots();
         for (shader, plane) in [Shader::LumaPlane, Shader::ChromaPlane]
             .into_iter()
             .zip(&surface.planes)
         {
-            self.passes.run(
-                &mut assembly.encoder,
-                shader,
-                plane,
-                Target::Clear,
-                (&canvas, None),
-                &slots,
-            );
+            let target = assembly.graph.external(plane);
+            self.passes.add(
+                &mut assembly.graph,
+                PassRequest {
+                    label: "To encoder",
+                    shader,
+                    target,
+                    load: Load::Clear(TRANSPARENT),
+                    first: canvas,
+                    second: None,
+                    slots: &slots,
+                },
+            )?;
         }
-        self.submit(assembly).map(|(issues, _)| issues)
+        let gpu = self.passes.gpu();
+        let report = assembly.graph.run(gpu, &mut self.canvases, |recorder| {
+            recorder.release(&surface.planes);
+        })?;
+        // Кодер читает поверхность сразу: она обязана быть дорисована.
+        gpu.wait(report.submission, ENCODER_FRAME_PATIENCE)?;
+        self.close_idle_readers();
+        Ok(assembly.issues)
     }
 
-    pub(crate) fn gpu(&self) -> &GpuContext {
+    pub(crate) fn gpu(&self) -> &Gpu {
         self.passes.gpu()
+    }
+
+    /// Надо ли время от времени заглядывать в папку шейдеров.
+    pub(crate) fn may_reload_shaders(&self) -> bool {
+        self.passes.may_reload()
+    }
+
+    /// Подхватывает шейдеры, изменённые на диске. Отвечает, надо ли перерисовать кадр.
+    pub(crate) fn reload_shaders(&mut self) -> bool {
+        self.passes.reload_changed()
     }
 
     /// Заранее открывает файлы клипов, которые понадобятся в момент `at`,
@@ -185,9 +224,10 @@ impl FrameRenderer {
         }
     }
 
-    /// Закрывает все файлы. Следующий кадр откроет нужные заново.
+    /// Закрывает все файлы и отдаёт запас холстов. Следующий кадр возьмёт нужное заново.
     pub fn close_sources(&mut self) {
         self.readers.clear();
+        self.canvases.clear();
     }
 
     /// Складывает слои на прозрачный холст.
@@ -196,55 +236,36 @@ impl FrameRenderer {
         timeline: &'timeline Timeline,
         at: MediaTime,
         output: PixelSize,
-    ) -> (wgpu::Texture, Assembly<'timeline>) {
+    ) -> Result<(Image, Assembly<'timeline>)> {
         self.frame_number += 1;
-        let gpu = self.passes.gpu().clone();
-        let mut canvas = create_target(&gpu, output, WORKING_FORMAT);
-        let mut encoder = gpu
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("timeline frame"),
-            });
-        clear(&mut encoder, &canvas);
+        let mut graph = Graph::default();
+        let mut canvas = canvas(&mut graph, output);
+        graph.clear(canvas, TRANSPARENT);
         let mut assembly = Assembly {
             timeline,
             at,
             output,
-            encoder,
-            surfaces: Vec::new(),
+            graph,
             issues: Vec::new(),
             software_decoded: Vec::new(),
         };
         for track in &timeline.visual_tracks {
             match active_transition(track, at) {
                 Some((transition, outgoing, incoming)) => {
-                    self.draw_transition(&mut assembly, &canvas, transition, outgoing, incoming);
+                    self.draw_transition(&mut assembly, canvas, transition, outgoing, incoming)?;
                 }
                 None => {
                     for clip in track.clips.iter().filter(|clip| clip.range.contains(at)) {
                         if matches!(clip.content, VisualContent::Adjustment) {
-                            canvas = self.adjust(&mut assembly, canvas, clip);
+                            canvas = self.adjust(&mut assembly, canvas, clip)?;
                         } else {
-                            self.draw_clip(&mut assembly, &canvas, clip);
+                            self.draw_clip(&mut assembly, canvas, clip);
                         }
                     }
                 }
             }
         }
-        (canvas, assembly)
-    }
-
-    fn submit(&mut self, assembly: Assembly<'_>) -> Result<(Vec<LayerIssue>, Vec<u64>)> {
-        let gpu = self.passes.gpu();
-        gpu.submit(assembly.encoder.finish());
-        // Поверхности возвращаются декодеру только после того, как видеокарта их прочла.
-        let surfaces = assembly.surfaces;
-        gpu.queue.on_submitted_work_done(move || drop(surfaces));
-        gpu.device
-            .poll(wgpu::PollType::Poll)
-            .map_err(|error| crate::error::EngineError::Gpu(error.to_string()))?;
-        self.close_idle_readers();
-        Ok((assembly.issues, assembly.software_decoded))
+        Ok((canvas, assembly))
     }
 
     fn close_idle_readers(&mut self) {
@@ -261,12 +282,7 @@ impl FrameRenderer {
         }
     }
 
-    fn draw_clip(
-        &mut self,
-        assembly: &mut Assembly<'_>,
-        canvas: &wgpu::Texture,
-        clip: &VisualClip,
-    ) {
+    fn draw_clip(&mut self, assembly: &mut Assembly<'_>, canvas: Image, clip: &VisualClip) {
         if let Err(error) = self.try_draw_clip(assembly, canvas, clip) {
             assembly.issues.push(LayerIssue {
                 clip: clip.id,
@@ -278,7 +294,7 @@ impl FrameRenderer {
     fn try_draw_clip(
         &mut self,
         assembly: &mut Assembly<'_>,
-        canvas: &wgpu::Texture,
+        canvas: Image,
         clip: &VisualClip,
     ) -> Result<()> {
         let style = clip.style.visual_at(assembly.at);
@@ -296,11 +312,11 @@ impl FrameRenderer {
         ) else {
             return Ok(());
         };
-        let picture = self.develop(assembly, &source, placement.picture_size);
+        let picture = self.develop(assembly, &source, placement.picture_size)?;
         let (picture, errors) = effects::apply(
             &mut self.passes,
             &mut self.luts,
-            &mut assembly.encoder,
+            &mut assembly.graph,
             picture,
             &clip.effects,
             &style,
@@ -311,15 +327,18 @@ impl FrameRenderer {
             error,
         });
         assembly.issues.extend(issues);
-        self.passes.run(
-            &mut assembly.encoder,
-            Shader::Composite,
-            canvas,
-            Target::Keep,
-            (&picture.texture, None),
-            &placement.slots(style.opacity),
-        );
-        Ok(())
+        self.passes.add(
+            &mut assembly.graph,
+            PassRequest {
+                label: "Place layer",
+                shader: Shader::Composite,
+                target: canvas,
+                load: Load::Keep,
+                first: picture.image,
+                second: None,
+                slots: &placement.slots(style.opacity),
+            },
+        )
     }
 
     /// Применяет корректирующий слой к холсту и отдаёт новый холст. Непрозрачность слоя —
@@ -327,15 +346,15 @@ impl FrameRenderer {
     fn adjust(
         &mut self,
         assembly: &mut Assembly<'_>,
-        canvas: wgpu::Texture,
+        canvas: Image,
         clip: &VisualClip,
-    ) -> wgpu::Texture {
+    ) -> Result<Image> {
         let style = clip.style.visual_at(assembly.at);
         if style.opacity <= 0.0 {
-            return canvas;
+            return Ok(canvas);
         }
         let untouched = Picture {
-            texture: canvas.clone(),
+            image: canvas,
             size: assembly.output,
         };
         // Размытие задано в пикселях проекта: в превью и в экспорте оно одинаковое.
@@ -344,7 +363,7 @@ impl FrameRenderer {
         let (changed, errors) = effects::apply(
             &mut self.passes,
             &mut self.luts,
-            &mut assembly.encoder,
+            &mut assembly.graph,
             untouched,
             &clip.effects,
             &style,
@@ -355,11 +374,10 @@ impl FrameRenderer {
             error,
         });
         assembly.issues.extend(issues);
-        if style.opacity >= 1.0 || changed.texture == canvas {
-            return changed.texture;
+        if style.opacity >= 1.0 || changed.image == canvas {
+            return Ok(changed.image);
         }
-        let gpu = self.passes.gpu().clone();
-        let mixed = create_target(&gpu, assembly.output, WORKING_FORMAT);
+        let mixed = passes::canvas(&mut assembly.graph, assembly.output);
         let mut slots = EMPTY_SLOTS;
         slots[0] = [
             transition_number(TransitionKind::CrossDissolve),
@@ -367,15 +385,19 @@ impl FrameRenderer {
             1.0, // соотношение сторон: растворению оно не нужно
             0.0,
         ];
-        self.passes.run(
-            &mut assembly.encoder,
-            Shader::Transition,
-            &mixed,
-            Target::Clear,
-            (&canvas, Some(&changed.texture)),
-            &slots,
-        );
-        mixed
+        self.passes.add(
+            &mut assembly.graph,
+            PassRequest {
+                label: "Layer strength",
+                shader: Shader::Transition,
+                target: mixed,
+                load: Load::Clear(TRANSPARENT),
+                first: canvas,
+                second: Some(changed.image),
+                slots: &slots,
+            },
+        )?;
+        Ok(mixed)
     }
 
     /// Картинка клипа до масштаба и эффектов. `None` — показывать нечего.
@@ -399,7 +421,10 @@ impl FrameRenderer {
                 let offset = assembly.at.saturating_sub(clip.range.start);
                 let source = self.source_picture(clip.id, segment, offset)?;
                 if let Some((picture, path)) = &source {
-                    assembly.surfaces.extend(picture.surface());
+                    if let Some(surface) = picture.surface() {
+                        // Поверхность вернётся декодеру, только когда видеокарта её прочтёт.
+                        assembly.graph.keep(surface);
+                    }
                     if *path == DecodePath::Software {
                         assembly.software_decoded.push(clip.id);
                     }
@@ -435,6 +460,7 @@ impl FrameRenderer {
                     reader,
                     picture: None,
                     used_at: 0,
+                    memory: None,
                 },
             );
         }
@@ -453,6 +479,10 @@ impl FrameRenderer {
             _ => {
                 let picture =
                     SourcePicture::from_frame(self.passes.gpu(), decoded.frame, presentation)?;
+                if open.memory.is_none() && picture.surface_bytes() > 0 {
+                    let bytes = picture.surface_bytes() * DECODER_SURFACES;
+                    open.memory = Some(self.passes.gpu().reserve(Purpose::Decoder, bytes));
+                }
                 open.picture = Some((decoded.serial, picture.clone()));
                 picture
             }
@@ -465,36 +495,40 @@ impl FrameRenderer {
         assembly: &mut Assembly<'_>,
         source: &SourcePicture,
         size: PixelSize,
-    ) -> Picture {
-        let texture = create_target(self.passes.gpu(), size, WORKING_FORMAT);
-        self.passes.run(
-            &mut assembly.encoder,
-            Shader::Develop,
-            &texture,
-            Target::Clear,
-            source.inputs(),
-            &source.develop_slots(size),
-        );
-        Picture { texture, size }
+    ) -> Result<Picture> {
+        let image = canvas(&mut assembly.graph, size);
+        let (first, second) = source.inputs(&mut assembly.graph);
+        self.passes.add(
+            &mut assembly.graph,
+            PassRequest {
+                label: "Develop",
+                shader: Shader::Develop,
+                target: image,
+                load: Load::Clear(TRANSPARENT),
+                first,
+                second,
+                slots: &source.develop_slots(size),
+            },
+        )?;
+        Ok(Picture { image, size })
     }
 
     /// Каждая сторона перехода рисуется на своём холсте, затем шейдер их смешивает.
     fn draw_transition(
         &mut self,
         assembly: &mut Assembly<'_>,
-        canvas: &wgpu::Texture,
+        canvas: Image,
         transition: &Transition,
         outgoing: &VisualClip,
         incoming: &VisualClip,
-    ) {
-        let gpu = self.passes.gpu().clone();
+    ) -> Result<()> {
         let sides = [outgoing, incoming].map(|clip| {
-            let side = create_target(&gpu, assembly.output, WORKING_FORMAT);
-            clear(&mut assembly.encoder, &side);
-            self.draw_clip(assembly, &side, clip);
+            let side = passes::canvas(&mut assembly.graph, assembly.output);
+            assembly.graph.clear(side, TRANSPARENT);
+            self.draw_clip(assembly, side, clip);
             side
         });
-        let mixed = create_target(&gpu, assembly.output, WORKING_FORMAT);
+        let mixed = passes::canvas(&mut assembly.graph, assembly.output);
         let mut slots = EMPTY_SLOTS;
         slots[0] = [
             transition_number(transition.kind),
@@ -502,22 +536,30 @@ impl FrameRenderer {
             assembly.output.width as f32 / assembly.output.height.max(1) as f32,
             0.0,
         ];
-        self.passes.run(
-            &mut assembly.encoder,
-            Shader::Transition,
-            &mixed,
-            Target::Clear,
-            (&sides[0], Some(&sides[1])),
-            &slots,
-        );
-        self.passes.run(
-            &mut assembly.encoder,
-            Shader::Composite,
-            canvas,
-            Target::Keep,
-            (&mixed, None),
-            &geometry::full_canvas_slots(),
-        );
+        self.passes.add(
+            &mut assembly.graph,
+            PassRequest {
+                label: "Transition",
+                shader: Shader::Transition,
+                target: mixed,
+                load: Load::Clear(TRANSPARENT),
+                first: sides[0],
+                second: Some(sides[1]),
+                slots: &slots,
+            },
+        )?;
+        self.passes.add(
+            &mut assembly.graph,
+            PassRequest {
+                label: "Place layer",
+                shader: Shader::Composite,
+                target: canvas,
+                load: Load::Keep,
+                first: mixed,
+                second: None,
+                slots: &geometry::full_canvas_slots(),
+            },
+        )
     }
 }
 
@@ -563,23 +605,4 @@ fn transition_number(kind: TransitionKind) -> f32 {
         TransitionKind::ZoomIn => 9.0,
         TransitionKind::Blur => 10.0,
     }
-}
-
-/// Пустой прозрачный холст: память новой текстуры сама по себе может быть любой.
-fn clear(encoder: &mut wgpu::CommandEncoder, texture: &wgpu::Texture) {
-    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    // Проход без рисования: очистка происходит при его начале.
-    drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("clear canvas"),
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view: &view,
-            resolve_target: None,
-            ops: wgpu::Operations {
-                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                store: wgpu::StoreOp::Store,
-            },
-            depth_slice: None,
-        })],
-        ..Default::default()
-    }));
 }

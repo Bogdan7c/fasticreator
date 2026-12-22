@@ -6,7 +6,8 @@ Owner decisions (binding):
 - Timeline mechanics stay classic (tracks, main track magnet); functions go towards professional editors.
 - Hardware zero-copy everywhere: frames never go to CPU memory, neither playback nor UI (thumbnails included).
 - Export runs in a separate helper process (`mem:export-background-tasks`). Tests that encode can hang the GPU video block: never run them without asking the owner.
-- Work is committed locally on branch `ffmpeg-core`; `main` untouched, push only on request.
+- `main` is the base branch. Risky or large work goes to its own branch, committed locally; push and merge only on request.
+- The whole project draws through raw Vulkan (`ash`, `crates/gpu`), no wgpu: the owner wants full control for future features.
 
 ## Map
 - `src/model` document, `src/editor` commands/history (single mutation point): `mem:document-model`, `mem:editor-history`.
@@ -15,6 +16,7 @@ Owner decisions (binding):
 - `src/media` background file work boundary (analysis, thumbnails, waveform): `mem:media-services`; library and import: `mem:library-media`.
 - `src/app` composes everything: `services.rs` builds the engine, `playback_bridge.rs` playback, `presentation.rs`/`filmstrip.rs` textures, `edit_operations.rs`/`creative_actions.rs` execute requests, `save_flow.rs` files (`mem:project-file`).
 - `src/ui` panels return typed actions, never mutate the document. Control rules: `mem:conventions`. Inspector `mem:contextual-inspector`, canvas `mem:canvas-transforms`, layout `mem:workspace-layout`, timeline `mem:timeline-geometry`, `mem:timeline-interaction`, `mem:snapping-links-markers`, viewport caches `mem:viewport-caches`.
+- `crates/gpu` Vulkan device, frame graph, canvas pool, window output; `src/painter` draws egui with it: `mem:gpu`.
 - `src/shell` native window and shared GPU device: `mem:native-shell`, `mem:egui-boundary`.
 - `crates/fasticut-ui` painter primitives and icons: `mem:icon-glyphs`.
 - Commands `mem:suggested_commands`, done criteria `mem:task_completion`, versions `mem:tech_stack`.

@@ -142,6 +142,12 @@ impl Session {
         }
     }
 
+    /// Тот же монтаж, но рисуется теперь иначе: готовые кадры надо собрать заново.
+    pub(super) fn redraw(&mut self) {
+        self.content += 1;
+        self.drop_ready();
+    }
+
     /// Другой проект: начинаем с нуля и забываем всё, что нарисовано для прежнего.
     pub(super) fn open(&mut self, timeline: Arc<Timeline>, output: PixelSize) {
         self.document += 1;

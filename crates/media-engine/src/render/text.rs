@@ -4,7 +4,6 @@ use super::{source::SourcePicture, text_wrap::LineWrapper};
 use crate::{
     error::{EngineError, Result},
     ff::graph::{FilterGraph, Pulled},
-    gpu::GpuContext,
     timeline::{PixelSize, TextAlignment, TextContent, TextPlacement},
 };
 use std::collections::HashMap;
@@ -35,7 +34,7 @@ impl TextCache {
     /// Картинка титра размера `size`; `pixels_per_unit` переводит кегль проекта в пиксели.
     pub(super) fn picture(
         &mut self,
-        gpu: &GpuContext,
+        gpu: &gpu::Gpu,
         content: &TextContent,
         size: PixelSize,
         pixels_per_unit: f64,
@@ -64,7 +63,7 @@ impl TextCache {
             content.font_size,
             (line_width.round() as u32).max(1),
         )?;
-        let picture = SourcePicture::from_rgba(gpu, &rasterize(&key, &lines)?);
+        let picture = SourcePicture::from_rgba(gpu, &rasterize(&key, &lines)?)?;
         if self.pictures.len() >= CACHE_LIMIT {
             self.pictures.clear();
         }

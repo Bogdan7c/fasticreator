@@ -10,7 +10,6 @@ mod tests;
 pub use session::PlaybackPhase;
 
 use crate::{
-    gpu::GpuContext,
     render::{FrameRenderer, LayerIssue, RenderedFrame},
     time::MediaTime,
     timeline::{PixelSize, Timeline},
@@ -24,6 +23,8 @@ use std::{
 
 /// Как часто проверять часы, когда кадры готовы заранее.
 const PICTURE_POLL: Duration = Duration::from_millis(4);
+/// Как часто на паузе проверять папку шейдеров, если они берутся из неё.
+const SHADER_POLL: Duration = Duration::from_millis(250);
 
 /// Просьба перерисовать окно; вызывается из рабочих потоков.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -86,7 +87,7 @@ pub struct Player {
 
 impl Player {
     pub fn new(
-        gpu: GpuContext,
+        gpu: gpu::Gpu,
         timeline: Arc<Timeline>,
         output: PixelSize,
         wake: Wake,
@@ -101,10 +102,11 @@ impl Player {
             threads: Vec::new(),
         };
         let picture = shared.clone();
+        let blank = blank_picture(&gpu).map_err(std::io::Error::other)?;
         player.threads.push(
             std::thread::Builder::new()
                 .name("fasticut-picture".into())
-                .spawn(move || run_picture(&picture, gpu, &wake))?,
+                .spawn(move || run_picture(&picture, gpu, &blank, &wake))?,
         );
         let levels = player.levels.clone();
         player.threads.push(
@@ -183,14 +185,45 @@ impl Drop for Player {
     }
 }
 
+/// Чёрная точка. Создаётся заранее: когда видеокарта сломается, новую уже не получить.
+fn blank_picture(gpu: &gpu::Gpu) -> gpu::Result<gpu::Texture> {
+    let black = [0, 0, 0, u8::MAX];
+    gpu.upload_texture(
+        gpu::Purpose::Picture,
+        gpu::Size::new(1, 1),
+        crate::render::SCREEN_FORMAT,
+        &black,
+        black.len(),
+    )
+}
+
+/// Чёрный кадр с причиной вместо картинки. Номер клипа 0 означает сбой всего кадра.
+fn failed_frame(
+    job: &session::PictureJob,
+    blank: &gpu::Texture,
+    error: crate::error::EngineError,
+) -> RenderedFrame {
+    RenderedFrame {
+        texture: blank.clone(),
+        size: job.output,
+        at: job.at,
+        issues: vec![crate::render::LayerIssue { clip: 0, error }],
+        software_decoded: Vec::new(),
+    }
+}
+
 /// Тело потока картинки.
-fn run_picture(shared: &Shared, gpu: GpuContext, wake: &Wake) {
+fn run_picture(shared: &Shared, gpu: gpu::Gpu, blank: &gpu::Texture, wake: &Wake) {
     let mut renderer = FrameRenderer::new(gpu);
     let mut prepared = MediaTime::ZERO;
     loop {
+        let reloaded = renderer.reload_shaders();
         let mut session = shared.lock();
         if session.shutdown {
             return;
+        }
+        if reloaded {
+            session.redraw();
         }
         let now = Instant::now();
         session.settle(now);
@@ -200,7 +233,7 @@ fn run_picture(shared: &Shared, gpu: GpuContext, wake: &Wake) {
                 let frame = match renderer.render(&job.timeline, job.at, job.output) {
                     Ok(frame) => frame,
                     // Сбой самой видеокарты: показываем его как проблему кадра, а не молчим.
-                    Err(error) => renderer.failed_frame(job.at, job.output, error),
+                    Err(error) => failed_frame(&job, blank, error),
                 };
                 shared.lock().picture_done(&job, frame, Instant::now());
                 shared.notify();
@@ -216,7 +249,12 @@ fn run_picture(shared: &Shared, gpu: GpuContext, wake: &Wake) {
                 drop(shared.wait(shared.lock(), Some(PICTURE_POLL)));
             }
             PictureWork::Wait => {
-                let limit = (session.phase() == PlaybackPhase::Playing).then_some(PICTURE_POLL);
+                // На паузе поток спит до перемены; правку шейдера никто, кроме него, не заметит.
+                let limit = if session.phase() == PlaybackPhase::Playing {
+                    Some(PICTURE_POLL)
+                } else {
+                    renderer.may_reload_shaders().then_some(SHADER_POLL)
+                };
                 drop(shared.wait(session, limit));
             }
         }

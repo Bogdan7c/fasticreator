@@ -51,15 +51,14 @@ impl DroppedFramePolicy {
         let should_report = self.last_reported != Some(reason);
         self.last_reported = Some(reason);
         let action = match reason {
-            // Ожидаемые состояния окна, а не отказ GPU: счётчик отказов сбрасывается.
-            FrameDropReason::ZeroSizedTarget | FrameDropReason::SurfaceOccluded => {
+            // Ожидаемое состояние окна, а не отказ GPU: счётчик отказов сбрасывается.
+            FrameDropReason::ZeroSizedTarget => {
                 self.consecutive_failures = 0;
                 DropAction::WaitForWindowEvent
             }
             // Остальное — отказ получения surface; терпим ограниченное число подряд.
             FrameDropReason::SurfaceTimeout
             | FrameDropReason::SurfaceLost
-            | FrameDropReason::SurfaceValidation
             | FrameDropReason::SurfaceOutdatedRecoveryFailed => {
                 self.consecutive_failures = self.consecutive_failures.saturating_add(1);
                 if self.consecutive_failures >= self.max_consecutive_failures {
@@ -97,10 +96,10 @@ mod tests {
     }
 
     #[test]
-    fn occluded_waits_for_event_without_retry_timer_or_failure_budget() {
+    fn minimized_waits_for_event_without_retry_timer_or_failure_budget() {
         let mut policy = policy(2);
         for _ in 0..10 {
-            let decision = policy.on_dropped(FrameDropReason::SurfaceOccluded);
+            let decision = policy.on_dropped(FrameDropReason::ZeroSizedTarget);
             assert_eq!(decision.action, DropAction::WaitForWindowEvent);
         }
     }
@@ -146,7 +145,7 @@ mod tests {
     }
 
     #[test]
-    fn submit_and_occlusion_reset_the_failure_budget() {
+    fn submit_and_minimizing_reset_the_failure_budget() {
         let mut policy = policy(2);
         policy.on_dropped(FrameDropReason::SurfaceLost);
         policy.on_submitted();
@@ -154,8 +153,8 @@ mod tests {
         let decision = policy.on_dropped(FrameDropReason::SurfaceLost);
         assert_eq!(decision.action, DropAction::RetryAfter(DELAY));
         assert!(decision.should_report);
-        // Окклюзия между отказами тоже обнуляет серию.
-        policy.on_dropped(FrameDropReason::SurfaceOccluded);
+        // Свёрнутое окно между отказами тоже обнуляет серию.
+        policy.on_dropped(FrameDropReason::ZeroSizedTarget);
         assert_eq!(
             policy.on_dropped(FrameDropReason::SurfaceLost).action,
             DropAction::RetryAfter(DELAY)

@@ -1,8 +1,6 @@
 //! Таблицы цвета .cube. Файл читается один раз и живёт в видеопамяти лентой срезов.
-use crate::{
-    error::{EngineError, Result},
-    gpu::GpuContext,
-};
+use crate::error::{EngineError, Result};
+use gpu::{Format, Gpu, Purpose, Size, Texture};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -13,7 +11,7 @@ const SIDE_RANGE: std::ops::RangeInclusive<u32> = 2..=65;
 
 #[derive(Clone)]
 pub(super) struct LutTexture {
-    pub(super) texture: wgpu::Texture,
+    pub(super) texture: Texture,
     pub(super) side: u32,
 }
 
@@ -23,15 +21,19 @@ pub(super) struct LutTexture {
 pub(super) struct LutCache(HashMap<PathBuf, Result<LutTexture>>);
 
 impl LutCache {
-    pub(super) fn load(&mut self, gpu: &GpuContext, path: &Path) -> Result<LutTexture> {
+    pub(super) fn load(&mut self, gpu: &Gpu, path: &Path) -> Result<LutTexture> {
         if let Some(table) = self.0.get(path) {
             return table.clone();
         }
-        let table = read_cube(path).map(|(side, colors)| LutTexture {
-            texture: upload(gpu, side, &colors),
-            side,
+        let table = read_cube(path).and_then(|(side, colors)| {
+            let texture = upload(gpu, side, &colors)?;
+            Ok(LutTexture { texture, side })
         });
-        if !matches!(table, Err(EngineError::SourceMissing(_))) {
+        // Нехватка видеопамяти, как и пропавший файл, может пройти сама: такое не запоминаем.
+        if !matches!(
+            table,
+            Err(EngineError::SourceMissing(_) | EngineError::Gpu(_))
+        ) {
             self.0.insert(path.to_owned(), table.clone());
         }
         table
@@ -89,7 +91,7 @@ fn parse_cube(text: &str) -> std::result::Result<(u32, Vec<[f32; 3]>), String> {
     Ok((side, colors))
 }
 
-fn upload(gpu: &GpuContext, side: u32, colors: &[[f32; 3]]) -> wgpu::Texture {
+fn upload(gpu: &Gpu, side: u32, colors: &[[f32; 3]]) -> Result<Texture> {
     // Лента: ширина — все срезы по синему подряд, высота — зелёный.
     let mut pixels = vec![[0u16; 4]; colors.len()];
     for (index, color) in colors.iter().enumerate() {
@@ -104,32 +106,11 @@ fn upload(gpu: &GpuContext, side: u32, colors: &[[f32; 3]]) -> wgpu::Texture {
             u16::MAX,
         ];
     }
-    let size = wgpu::Extent3d {
-        width: side * side,
-        height: side,
-        depth_or_array_layers: 1,
-    };
-    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("color lookup table"),
-        size,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba16Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-    gpu.queue.write_texture(
-        texture.as_image_copy(),
-        bytemuck::cast_slice(&pixels),
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(size.width * 8), // 4 канала по 2 байта
-            rows_per_image: None,
-        },
-        size,
-    );
-    texture
+    let size = Size::new(side * side, side);
+    let format = Format::Rgba16;
+    let stride = size.width as usize * format.bytes_per_pixel();
+    let bytes = bytemuck::cast_slice(&pixels);
+    Ok(gpu.upload_texture(Purpose::Table, size, format, bytes, stride)?)
 }
 
 #[cfg(test)]

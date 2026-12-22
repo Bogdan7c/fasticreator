@@ -13,6 +13,12 @@ pub struct PixelSize {
     pub height: u32,
 }
 
+impl From<PixelSize> for gpu::Size {
+    fn from(size: PixelSize) -> Self {
+        Self::new(size.width, size.height)
+    }
+}
+
 /// Формат общего звука проекта.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AudioFormat {

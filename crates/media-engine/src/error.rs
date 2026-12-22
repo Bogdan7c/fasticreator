@@ -64,3 +64,9 @@ impl EngineError {
 }
 
 pub type Result<T> = std::result::Result<T, EngineError>;
+
+impl From<gpu::GpuError> for EngineError {
+    fn from(error: gpu::GpuError) -> Self {
+        Self::Gpu(error.to_string())
+    }
+}

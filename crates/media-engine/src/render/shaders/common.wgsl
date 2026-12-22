@@ -1,9 +1,9 @@
 // Общая часть всех проходов: параметры, входы и полноэкранный треугольник.
 struct Params { slots: array<vec4f, 8> }
-@group(0) @binding(0) var<uniform> params: Params;
-@group(0) @binding(1) var first_input: texture_2d<f32>;
-@group(0) @binding(2) var second_input: texture_2d<f32>;
-@group(0) @binding(3) var linear_sampler: sampler;
+var<immediate> params: Params;
+@group(0) @binding(0) var first_input: texture_2d<f32>;
+@group(0) @binding(1) var second_input: texture_2d<f32>;
+@group(0) @binding(2) var linear_sampler: sampler;
 
 struct Fragment {
     @builtin(position) position: vec4f,

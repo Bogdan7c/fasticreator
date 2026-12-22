@@ -23,6 +23,7 @@ fn window(settings: &Path) -> Harness<'static, EditorApp> {
         &app.config.layout,
     );
     let mut harness = Harness::builder()
+        .renderer(crate::painter::snapshots::renderer())
         .with_size(Vec2::new(1360.0, 780.0))
         .with_step_dt(1.0 / 60.0)
         .build_ui_state(|ui, app| app.compose(ui), app);

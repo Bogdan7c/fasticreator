@@ -9,10 +9,12 @@ rust-version.workspace = true
 # Интерфейс, окно и вывод на видеокарту: версии согласованы между собой.
 egui.workspace = true
 egui-winit.workspace = true
-egui-wgpu.workspace = true
 winit.workspace = true
-wgpu.workspace = true
-# Ждёт асинхронное открытие видеокарты при запуске окна.
+# Видеокарта: вывод в окно и рисование интерфейса.
+gpu = { path = "crates/gpu" }
+# Вершины и пиксели интерфейса уходят на видеокарту байтами без ручных преобразований.
+bytemuck = { version = "1", features = ["derive"] }
+# Ждёт ответа рабочего стола о светлой или тёмной теме.
 pollster = "0.4"
 anyhow.workspace = true
 # Формат файла проекта: разбор и запись версионированного описания документа.
@@ -44,7 +46,9 @@ media-engine = { path = "crates/media-engine" }
 # Проверки с настоящей видеокартой и настоящими файлами.
 media-engine = { path = "crates/media-engine", features = ["test-support"] }
 # Версия совпадает с pinned egui; golden raster + AccessKit/RawInput interaction.
-egui_kittest = { version = "=0.36.2", features = ["wgpu", "snapshot"] }
+egui_kittest = { version = "=0.36.2", features = ["snapshot"] }
+# В этом виде egui_kittest принимает готовый снимок.
+image = { version = "0.25", default-features = false }
 
 [workspace]
 members = ["crates/fasticut-ui", "crates/gpu", "crates/media-engine"]
@@ -63,11 +67,9 @@ expect_used = "warn"
 panic = "warn"
 
 [workspace.dependencies]
-wgpu = { version = "=30.0.1", features = ["vulkan"] }
 winit = "=0.30.13"
-egui = "=0.36.2"
+egui = { version = "=0.36.2", features = ["bytemuck"] }
 egui-winit = "=0.36.2"
-egui-wgpu = "=0.36.2"
 anyhow = "1.0"
 thiserror = "2.0"
 

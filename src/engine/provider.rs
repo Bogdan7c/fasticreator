@@ -18,9 +18,9 @@ use crate::{
     },
 };
 use media_engine::{
+    Gpu,
     analysis::{self, MediaInfo},
     error::EngineError,
-    gpu::GpuContext,
     playback::Wake,
     render::FrameRenderer,
     time::{MediaRange, MediaTime},
@@ -73,11 +73,7 @@ pub(crate) struct EngineMediaProvider {
 }
 
 impl EngineMediaProvider {
-    pub(crate) fn new(
-        gpu: GpuContext,
-        wake: Wake,
-        settings: ProviderSettings,
-    ) -> std::io::Result<Self> {
+    pub(crate) fn new(gpu: Gpu, wake: Wake, settings: ProviderSettings) -> std::io::Result<Self> {
         let (reply, results) = mpsc::channel();
         let replies = Replies { reply, wake };
         Ok(Self {
@@ -280,7 +276,7 @@ fn source_report(
     Ok(report)
 }
 
-fn run_thumbnails(jobs: &mpsc::Receiver<Job>, replies: &Replies, gpu: &GpuContext) {
+fn run_thumbnails(jobs: &mpsc::Receiver<Job>, replies: &Replies, gpu: &Gpu) {
     let mut renderer: Option<FrameRenderer> = None;
     loop {
         match jobs.recv_timeout(IDLE_SOURCES) {

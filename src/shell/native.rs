@@ -6,7 +6,7 @@ use super::wheel::WheelGesture;
 use super::{
     WindowSettings,
     frame_policy::{DropAction, DroppedFramePolicy},
-    gpu::{EncodeOutcome, Renderer, UiFrame},
+    gpu::{DrawOutcome, Renderer, UiFrame},
 };
 use crate::{app::EditorApp, gpu_textures::GpuSession};
 
@@ -151,7 +151,7 @@ impl WindowRuntime {
     fn gpu_session(&self) -> GpuSession {
         let context = self.context.clone();
         GpuSession {
-            context: self.renderer.engine_context(),
+            gpu: self.renderer.gpu(),
             textures: self.renderer.textures(),
             wake: Arc::new(move || context.request_repaint()),
         }
@@ -224,8 +224,8 @@ impl WindowRuntime {
         if size.width == 0 || size.height == 0 {
             return Ok(NativeFrameOutcome::Skipped);
         }
-        if let Some(lost) = self.renderer.device_lost_state()? {
-            anyhow::bail!("GPU device lost: {:?}: {}", lost.reason, lost.message);
+        if let Some(reason) = self.renderer.device_lost() {
+            anyhow::bail!("GPU device lost: {reason}");
         }
         let mut input = self.input.take_egui_input(&self.window);
         let viewport = input.viewports.entry(egui::ViewportId::ROOT).or_default();
@@ -283,7 +283,7 @@ impl WindowRuntime {
         let paint_jobs = self
             .context
             .tessellate(output.shapes, output.pixels_per_point);
-        let outcome = self.renderer.encode_frame(
+        let outcome = self.renderer.draw(
             &self.window,
             UiFrame {
                 paint_jobs,
@@ -291,14 +291,13 @@ impl WindowRuntime {
                 size_in_pixels: [size.width, size.height],
                 pixels_per_point: output.pixels_per_point,
             },
-        );
+        )?;
         let frame_outcome = match outcome {
-            EncodeOutcome::Encoded(frame) => {
-                frame.submit()?;
+            DrawOutcome::Shown => {
                 self.drop_policy.on_submitted();
                 NativeFrameOutcome::Submitted
             }
-            EncodeOutcome::Dropped(reason) => {
+            DrawOutcome::Dropped(reason) => {
                 let decision = self.drop_policy.on_dropped(reason);
                 // Причину сообщаем один раз за серию: повтор каждые 16 мс засорял бы stderr.
                 if decision.should_report {
@@ -318,7 +317,6 @@ impl WindowRuntime {
                 }
                 NativeFrameOutcome::Skipped
             }
-            EncodeOutcome::Failed(error) => anyhow::bail!("GPU encode failed: {error}"),
         };
         self.repaint_at = Instant::now().checked_add(repaint_delay);
         Ok(frame_outcome)
@@ -446,11 +444,14 @@ impl ApplicationHandler<RepaintAt> for NativeHost {
                     .push(egui::ViewportEvent::Close);
                 runtime.window.request_redraw();
             }
-            // Окно снова видно: кадры, пропущенные из-за Occluded, ждали именно этого.
+            // Окно снова видно: пропущенные кадры ждали именно этого.
             WindowEvent::Occluded(false) => runtime.window.request_redraw(),
             WindowEvent::Resized(size) => {
-                runtime.renderer.resize(size.width, size.height);
+                let resized = runtime.renderer.resize(size.width, size.height);
                 runtime.window.request_redraw();
+                if let Err(error) = resized {
+                    self.fail(event_loop, error);
+                }
             }
             WindowEvent::RedrawRequested => {
                 if let Some(editor) = &mut self.editor

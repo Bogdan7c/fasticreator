@@ -58,6 +58,11 @@ impl ShaderTexts {
         }
     }
 
+    /// Могут ли тексты измениться, пока программа работает.
+    pub fn may_change(&self) -> bool {
+        matches!(self.origin, ShaderOrigin::Folder(_))
+    }
+
     /// Нынешний текст шейдера.
     pub fn text(&mut self, shader: EmbeddedShader) -> &str {
         let origin = &self.origin;

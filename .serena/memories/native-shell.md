@@ -1,3 +1,4 @@
+> Sections S19/S20 and the October review describe the wgpu-era renderer types; the current ones are in "Window output" below.
 > Legacy eframe host and `crates/render-wgpu-shell` are gone; the only host is `src/shell`. GPU device is shared with `mem:media-engine`.
 
 # S19 — Linux native shell (2026-10-07)
@@ -26,9 +27,12 @@ S20 (2026-10-07) completed: native-only runtime; legacy/HostKind and eframe runt
 - `src/shell/wayland_drop.rs::WaylandDrop` слушает `wl_data_device` на соединении winit своей очередью: winit 0.30 на Wayland о брошенных файлах не сообщает. `NativeApp::follow_file_drop` в `about_to_wait` переводит события в `RawInput::{hovered_files,dropped_files}`.
 - Файловые диалоги не блокируют окно: `app/file_dialogs.rs::FileDialogs` держит один открытый диалог в своём потоке, родитель диалога — окно (`SystemFilePicker::over`).
 
-## GPU submissions and surface configure (2026-12)
+## Window output (2026-12, raw Vulkan)
 
-- `Surface::configure` needs an empty queue: a submission from another thread during it is a wgpu validation error that kills the process. Engine code submits only through `GpuContext::submit`; `Renderer::configure_surface` holds `GpuContext::quiet()`. Never call `queue.submit` directly from an engine thread.
+- `shell/gpu.rs::Renderer` = `gpu::WindowOutput` + `Gpu` + shared `GpuTextures` (which owns `painter::Painter`). `Renderer::draw` uploads texture deltas even when the frame is refused, prepares geometry before acquiring the window image, then paints and presents. One phase: the old encode/submit/abort split is gone, an acquired image must always be presented.
+- `FrameDropReason`: ZeroSizedTarget waits for a window event; SurfaceTimeout/SurfaceLost/SurfaceOutdatedRecoveryFailed retry up to the limit. Occluded/Validation reasons no longer exist.
+- Any thread may submit at any time: the queue is locked inside `gpu`. The former submission gate and `quiet()` are gone.
+- Native check: `FASTICUT_GPU_CHECK=1 cargo test --bin fasticut native_empty_demo -- --ignored`.
 - `shell::native::run` uses `run_app_on_demand` and drops `NativeHost` before the event loop: on a connection error winit does not call `exiting`, and Wayland proxies must die before the display.
 
 ## End of a wheel scroll (2026-12)

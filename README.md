@@ -16,7 +16,7 @@ cargo run -- --list-fixtures
 ```
 
 Пакет приложения и исполняемый файл — `fasticut`; независимые painter-примитивы находятся
-в `crates/fasticut-ui`, медиадвижок — в `crates/media-engine`. Общие проверки:
+в `crates/fasticut-ui`, медиадвижок — в `crates/media-engine`, работа с видеокартой — в `crates/gpu`. Общие проверки:
 
 ```sh
 cargo test --workspace --all-targets
@@ -36,6 +36,7 @@ cargo build --workspace
 резервным чтением.
 
 Как устроен движок: [docs/media-engine.md](docs/media-engine.md).
+Видеокарта, граф кадра и правка шейдеров на ходу: [docs/gpu.md](docs/gpu.md).
 Монтажные функции и клавиши: [docs/editing.md](docs/editing.md).
 Визуальные проверки: [docs/visual-parity/README.md](docs/visual-parity/README.md).
 Документы `ui-readiness`, `playback-pipeline-readiness`, `fastiplayer-ui-integration` и каталог

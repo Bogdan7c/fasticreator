@@ -43,6 +43,7 @@ fn harness_with(fixture: FixtureId, size: Vec2, settings: &str) -> Harness<'stat
     std::fs::write(&path, settings).unwrap();
     app.workspace = Workspace::load(WorkspaceStore::at(path), &app.config.layout);
     let mut harness = Harness::builder()
+        .renderer(crate::painter::snapshots::renderer())
         .with_size(size)
         // Это системная плотность. UI zoom задаётся workspace config, как в настоящем окне.
         .with_pixels_per_point(1.0)

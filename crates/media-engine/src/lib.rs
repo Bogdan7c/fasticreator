@@ -9,12 +9,14 @@ mod decode;
 pub mod error;
 pub mod export;
 mod ff;
-pub mod gpu;
 pub mod playback;
 pub mod render;
+mod surface;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod time;
 pub mod timeline;
 
 pub use decode::stream::DecodePath;
+/// Видеокарта, на которой работает движок: её открывает тот, кто его запускает.
+pub use gpu::{Gpu, Validation};

@@ -8,9 +8,9 @@ use crate::model::time::{Time, TimeRange};
 use crate::project_file::unresolved_sources;
 use crate::ui::notices::engine_error_text;
 use media_engine::{
+    Gpu, Validation,
     error::EngineError,
     export::{Container, ExportSettings, SoundTrack, VideoCodec, export},
-    gpu::GpuContext,
     time::{FrameRate, MediaRange, MediaTime},
     timeline::PixelSize,
 };
@@ -115,7 +115,7 @@ fn perform(task: &ExportTask, cancel: &AtomicBool) -> Result<(), Stop> {
         return Err(Stop::Failed(format!("Missing files: {}", lost.join(", "))));
     }
     let timeline = build_timeline(&plan, &offline);
-    let gpu = GpuContext::headless()?;
+    let gpu = Gpu::headless(Validation::from_environment()).map_err(EngineError::from)?;
     let mut reported = 0.0;
     export(&gpu, &timeline, &settings(task), cancel, &mut |done| {
         if done - reported < PROGRESS_STEP {

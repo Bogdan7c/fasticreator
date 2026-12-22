@@ -3,13 +3,11 @@ use super::passes::{EMPTY_SLOTS, Slots};
 use crate::{
     decode::stream::Presentation,
     error::{EngineError, Result},
-    gpu::{
-        GpuContext,
-        dma_buf::{SharedSurface, SurfaceAccess},
-    },
+    surface::SharedSurface,
     timeline::PixelSize,
 };
 use ffmpeg_next::{color, format::Pixel, frame, software::scaling};
+use gpu::{Format, Gpu, Graph, Image, Purpose, SharedUse, Texture};
 use std::sync::Arc;
 
 /// Больше точек на пиксель не берём: дальше растёт только цена.
@@ -45,7 +43,7 @@ enum Layout {
 /// Картинка в видеопамяти. Копия дешёвая: внутри счётчики ссылок.
 #[derive(Clone)]
 pub(super) struct SourcePicture {
-    planes: Vec<wgpu::Texture>,
+    planes: Vec<Texture>,
     /// Не даёт декодеру занять поверхность, пока её читает шейдер.
     surface: Option<Arc<SharedSurface>>,
     layout: Layout,
@@ -59,7 +57,7 @@ pub(super) struct SourcePicture {
 
 impl SourcePicture {
     pub(super) fn from_frame(
-        gpu: &GpuContext,
+        gpu: &Gpu,
         frame: &frame::Video,
         presentation: Presentation,
     ) -> Result<Self> {
@@ -68,11 +66,11 @@ impl SourcePicture {
             height: frame.height(),
         };
         if frame.format() == Pixel::VAAPI {
-            let surface = SharedSurface::import(gpu, frame, SurfaceAccess::Sample)?;
+            let surface = SharedSurface::import(gpu, frame, SharedUse::Sample)?;
             let wide = surface
                 .planes
                 .first()
-                .is_some_and(|plane| plane.format() == wgpu::TextureFormat::R16Unorm);
+                .is_some_and(|plane| plane.format() == Format::R16);
             return Ok(Self {
                 planes: surface.planes.clone(),
                 allocated: surface.allocated,
@@ -90,7 +88,7 @@ impl SourcePicture {
 
     /// Кадр, который декодировал процессор: один раз загружаем его в видеопамять.
     fn upload(
-        gpu: &GpuContext,
+        gpu: &Gpu,
         frame: &frame::Video,
         presentation: Presentation,
         visible: PixelSize,
@@ -112,7 +110,6 @@ impl SourcePicture {
             width: visible.width.div_ceil(2),
             height: visible.height.div_ceil(2),
         };
-        use wgpu::TextureFormat as Format;
         let plane = |index: usize, size, format| {
             upload_plane(
                 gpu,
@@ -123,14 +120,13 @@ impl SourcePicture {
             )
         };
         let planes = match layout {
-            Layout::Rgba => vec![plane(0, visible, Format::Rgba8Unorm)],
-            Layout::Yuv { bits: 8 } => vec![
-                plane(0, visible, Format::R8Unorm),
-                plane(1, half, Format::Rg8Unorm),
-            ],
+            Layout::Rgba => vec![plane(0, visible, Format::Rgba8)?],
+            Layout::Yuv { bits: 8 } => {
+                vec![plane(0, visible, Format::R8)?, plane(1, half, Format::Rg8)?]
+            }
             Layout::Yuv { .. } => vec![
-                plane(0, visible, Format::R16Unorm),
-                plane(1, half, Format::Rg16Unorm),
+                plane(0, visible, Format::R16)?,
+                plane(1, half, Format::Rg16)?,
             ],
         };
         // Форматы YUVJ swscale сам приводит к обычному диапазону, остальные не трогает.
@@ -148,19 +144,19 @@ impl SourcePicture {
     }
 
     /// Готовая RGBA-картинка с обычной (не умноженной) альфой: титры и миниатюры.
-    pub(super) fn from_rgba(gpu: &GpuContext, frame: &frame::Video) -> Self {
+    pub(super) fn from_rgba(gpu: &Gpu, frame: &frame::Video) -> Result<Self> {
         let size = PixelSize {
             width: frame.width(),
             height: frame.height(),
         };
-        Self {
+        Ok(Self {
             planes: vec![upload_plane(
                 gpu,
                 frame.data(0),
                 frame.stride(0),
                 size,
-                wgpu::TextureFormat::Rgba8Unorm,
-            )],
+                Format::Rgba8,
+            )?],
             surface: None,
             layout: Layout::Rgba,
             encoding: read_encoding(frame, true),
@@ -170,7 +166,7 @@ impl SourcePicture {
             },
             visible: size,
             allocated: size,
-        }
+        })
     }
 
     /// Размер, в котором картинку видит зритель: с поворотом и формой пикселя.
@@ -184,8 +180,24 @@ impl SourcePicture {
         }
     }
 
-    pub(super) fn inputs(&self) -> (&wgpu::Texture, Option<&wgpu::Texture>) {
-        (&self.planes[0], self.planes.get(1))
+    /// Плоскости картинки как входы графа.
+    pub(super) fn inputs(&self, graph: &mut Graph) -> (Image, Option<Image>) {
+        let first = graph.external(&self.planes[0]);
+        (first, self.planes.get(1).map(|plane| graph.external(plane)))
+    }
+
+    /// Сколько памяти занимает одна поверхность декодера. Ноль — кадр пришёл не от него.
+    pub(super) fn surface_bytes(&self) -> u64 {
+        let bytes = |plane: &Texture| {
+            u64::from(plane.width())
+                * u64::from(plane.height())
+                * plane.format().bytes_per_pixel() as u64
+        };
+        self.surface
+            .iter()
+            .flat_map(|surface| &surface.planes)
+            .map(bytes)
+            .sum()
     }
 
     /// Ссылка, которую надо держать до конца работы видеокарты.
@@ -324,38 +336,13 @@ fn yuv_to_rgb(encoding: ColorEncoding, bits: u32) -> [[f32; 4]; 3] {
 }
 
 fn upload_plane(
-    gpu: &GpuContext,
+    gpu: &Gpu,
     bytes: &[u8],
     stride: usize,
     size: PixelSize,
-    format: wgpu::TextureFormat,
-) -> wgpu::Texture {
-    let extent = wgpu::Extent3d {
-        width: size.width,
-        height: size.height,
-        depth_or_array_layers: 1,
-    };
-    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("uploaded video plane"),
-        size: extent,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-    gpu.queue.write_texture(
-        texture.as_image_copy(),
-        bytes,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(stride as u32),
-            rows_per_image: None,
-        },
-        extent,
-    );
-    texture
+    format: Format,
+) -> Result<Texture> {
+    Ok(gpu.upload_texture(Purpose::Source, size.into(), format, bytes, stride)?)
 }
 
 #[cfg(test)]

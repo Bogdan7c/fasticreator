@@ -4,7 +4,7 @@
 #[derive(Debug, Clone, PartialEq)]
 pub enum FramePicture {
     /// Текстура на той же видеокарте, что рисует интерфейс.
-    Gpu(wgpu::Texture),
+    Gpu(gpu::Texture),
     /// Пиксели управляемого исполнителя: им пользуются проверки без видеокарты.
     #[cfg(test)]
     Pixels(FrameImage),

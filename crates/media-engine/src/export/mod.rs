@@ -22,7 +22,6 @@ mod tests;
 use crate::{
     audio::AudioMixer,
     error::{EngineError, Result},
-    gpu::GpuContext,
     render::{FrameRenderer, LayerIssue},
     time::{FrameRate, MediaRange, MediaTime},
     timeline::{PixelSize, Timeline, VisualContent},
@@ -125,7 +124,7 @@ impl Drop for UnfinishedFile {
 /// Записывает кусок монтажа в файл. `progress` получает долю готового от 0 до 1.
 /// Любой слой со сбоем останавливает экспорт: тихо потерянный клип хуже ошибки.
 pub fn export(
-    gpu: &GpuContext,
+    gpu: &gpu::Gpu,
     timeline: &Timeline,
     settings: &ExportSettings,
     cancel: &AtomicBool,
@@ -175,7 +174,7 @@ fn validate(timeline: &Timeline, settings: &ExportSettings) -> Result<()> {
 }
 
 fn write_file(
-    gpu: &GpuContext,
+    gpu: &gpu::Gpu,
     timeline: &Timeline,
     settings: &ExportSettings,
     path: &Path,

@@ -3,8 +3,8 @@ use super::{Container, ExportSettings, Muxer, VideoCodec, drain, encode_error};
 use crate::{
     error::{EngineError, Result},
     ff::hardware::{EncoderSurfaces, GpuDevice},
-    gpu::dma_buf::{SharedSurface, SurfaceAccess},
     render::{FrameRenderer, LayerIssue},
+    surface::SharedSurface,
     time::MediaTime,
     timeline::{PixelSize, Timeline},
 };
@@ -99,9 +99,8 @@ impl VideoTrack {
         size: PixelSize,
     ) -> Result<(frame::Video, Vec<LayerIssue>)> {
         let surface = self.surfaces.acquire()?;
-        let shared = SharedSurface::import(renderer.gpu(), &surface, SurfaceAccess::Render)?;
+        let shared = SharedSurface::import(renderer.gpu(), &surface, gpu::SharedUse::Render)?;
         let issues = renderer.render_for_encoder(timeline, at, size, &shared)?;
-        shared.release_to_encoder(renderer.gpu())?;
         Ok((surface, issues))
     }
 

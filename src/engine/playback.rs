@@ -3,7 +3,7 @@
 //! Интерфейс зависит от этого контракта, поэтому его поведение проверяется без видеокарты.
 use crate::media::FramePicture;
 use media_engine::{
-    gpu::GpuContext,
+    Gpu,
     playback::{PlaybackPhase, Player, Wake},
     render::LayerIssue,
     time::MediaTime,
@@ -74,7 +74,7 @@ pub(crate) fn empty_timeline() -> Timeline {
 pub(crate) struct EnginePlayback(Player);
 
 impl EnginePlayback {
-    pub(crate) fn new(gpu: GpuContext, wake: Wake) -> std::io::Result<Self> {
+    pub(crate) fn new(gpu: Gpu, wake: Wake) -> std::io::Result<Self> {
         let timeline = empty_timeline();
         let output = timeline.canvas;
         Player::new(gpu, Arc::new(timeline), output, wake).map(Self)

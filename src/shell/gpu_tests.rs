@@ -1,4 +1,4 @@
-//! Native contract gate: настоящий window -> compose -> encode -> submit -> present.
+//! Native contract gate: настоящий window -> compose -> draw -> present.
 //! Один ignored gate запускается явно на рабочем столе, а не выдаёт headless за GPU.
 use super::*;
 use crate::shell::gpu::FrameDropReason;
@@ -16,12 +16,15 @@ struct Probe {
     repaint: EventLoopProxy<RepaintAt>,
     phase: usize,
     error: Option<anyhow::Error>,
+    /// Нарушения правил Vulkan; собираются при `FASTICUT_GPU_CHECK=1`.
+    complaints: Vec<String>,
     input_probe: input_probe::InputProbe,
     input_verified: bool,
 }
 
 impl Probe {
-    fn verify_encode_boundary(&mut self) -> Result<()> {
+    /// Отказ от кадра не портит вывод: следующий кадр рисуется тем же окном.
+    fn verify_refused_frames(&mut self) -> Result<()> {
         let runtime = self.runtime.as_mut().context("native window must exist")?;
         let packet = |size, scale| UiFrame {
             paint_jobs: Vec::new(),
@@ -30,45 +33,18 @@ impl Probe {
             pixels_per_point: scale,
         };
         let window = runtime.window.clone();
-        assert!(matches!(
-            runtime
-                .renderer
-                .encode_frame(&window, packet([0, 780], 1.0)),
-            EncodeOutcome::Dropped(FrameDropReason::ZeroSizedTarget)
-        ));
-        assert!(matches!(
-            runtime
-                .renderer
-                .encode_frame(&window, packet([1360, 780], f32::NAN)),
-            EncodeOutcome::Failed(_)
-        ));
-        // Реальный atlas/mesh проходит encode+abort; следующий draw использует тот же atlas.
-        let output = runtime.context.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1360.0, 780.0),
-                )),
-                ..Default::default()
-            },
-            |ui| self.editors[0].compose(ui),
+        assert_eq!(
+            runtime.renderer.draw(&window, packet([0, 780], 1.0))?,
+            DrawOutcome::Dropped(FrameDropReason::ZeroSizedTarget)
         );
-        let paint_jobs = runtime
-            .context
-            .tessellate(output.shapes, output.pixels_per_point);
-        assert!(!paint_jobs.is_empty());
-        assert!(!output.textures_delta.set.is_empty());
-        let abort_packet = UiFrame {
-            paint_jobs,
-            textures_delta: output.textures_delta,
-            ..packet([1360, 780], output.pixels_per_point)
-        };
-        // Abort не выдаёт receipt; renderer снова доступен после drop.
-        match runtime.renderer.encode_frame(&window, abort_packet) {
-            EncodeOutcome::Encoded(frame) => drop(frame),
-            _ => anyhow::bail!("Expected encoded abort probe"),
-        }
-        assert!(runtime.renderer.device_lost_state()?.is_none());
+        let size = <[u32; 2]>::from(window.inner_size());
+        assert!(
+            runtime
+                .renderer
+                .draw(&window, packet(size, f32::NAN))
+                .is_err()
+        );
+        assert_eq!(runtime.renderer.device_lost(), None);
         Ok(())
     }
 }
@@ -83,6 +59,7 @@ impl ApplicationHandler<RepaintAt> for Probe {
             {
                 self.error = Some(anyhow::anyhow!("Native GPU drain: {error}"));
             }
+            self.complaints = runtime.renderer.gpu().complaints();
             drop(runtime);
         }
     }
@@ -93,7 +70,7 @@ impl ApplicationHandler<RepaintAt> for Probe {
         match WindowRuntime::new(event_loop, &self.settings, self.repaint.clone()) {
             Ok(runtime) => {
                 self.runtime = Some(runtime);
-                if let Err(error) = self.verify_encode_boundary() {
+                if let Err(error) = self.verify_refused_frames() {
                     self.error = Some(error);
                     event_loop.exit();
                 }
@@ -111,7 +88,11 @@ impl ApplicationHandler<RepaintAt> for Probe {
         };
         match event {
             WindowEvent::Resized(size) => {
-                runtime.renderer.resize(size.width, size.height);
+                if let Err(error) = runtime.renderer.resize(size.width, size.height) {
+                    self.error = Some(error);
+                    event_loop.exit();
+                    return;
+                }
                 runtime.window.request_redraw();
             }
             WindowEvent::RedrawRequested => {
@@ -160,7 +141,7 @@ impl ApplicationHandler<RepaintAt> for Probe {
 
 #[test]
 #[ignore = "Requires Linux desktop and Vulkan/NV12 GPU; run explicitly for S19 acceptance"]
-fn native_empty_demo_encode_abort_and_submit() {
+fn native_empty_demo_refuse_and_submit() {
     run_probe(NativeProbeKind::RenderOnly);
 }
 
@@ -211,6 +192,7 @@ fn run_probe(kind: NativeProbeKind) {
         repaint: event_loop.create_proxy(),
         phase: 0,
         error: None,
+        complaints: Vec::new(),
         input_probe: input_probe::InputProbe::new(),
         input_verified: matches!(kind, NativeProbeKind::RenderOnly),
     };
@@ -218,5 +200,6 @@ fn run_probe(kind: NativeProbeKind) {
     if let Some(error) = probe.error {
         panic!("{error:#}");
     }
+    assert_eq!(probe.complaints, Vec::<String>::new());
     assert_eq!(probe.phase, 2);
 }

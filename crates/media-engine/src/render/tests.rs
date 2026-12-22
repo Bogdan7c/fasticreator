@@ -521,13 +521,87 @@ fn bench_two_animated_layers() {
             .unwrap();
         assert_eq!(frame.issues, vec![]);
         // Экспорт и превью ждут каждый кадр, поэтому замер тоже ждёт.
-        gpu()
-            .device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .unwrap();
+        finish_gpu_work();
     }
     println!(
         "{:.0} кадров/с",
         f64::from(FRAMES) / started.elapsed().as_secs_f64()
     );
+}
+
+/// Правка шейдера видна в следующем кадре, а ошибка в нём не портит работающую картинку.
+#[test]
+fn shader_edited_on_disk_changes_the_picture_and_a_mistake_does_not_break_it() {
+    let folder = std::env::temp_dir().join(format!("fasticut-reload-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("output.wgsl");
+    let original = include_str!("shaders/output.wgsl");
+    // Время правки задаём сами: часы файловой системы могут не успеть сдвинуться.
+    let save = |text: &str, minute: u64| {
+        std::fs::write(&file, text).unwrap();
+        let saved = std::time::SystemTime::now() + std::time::Duration::from_secs(minute * 60);
+        let file = std::fs::File::options().write(true).open(&file).unwrap();
+        file.set_modified(saved).unwrap();
+    };
+    save(original, 0);
+    let timeline = timeline(vec![vec![quadrant_clip(1, VisualStyle::default())]]);
+    let mut renderer =
+        FrameRenderer::with_shaders(gpu(), gpu::ShaderOrigin::Folder(folder.clone()));
+    let corner = |renderer: &mut FrameRenderer| {
+        let frame = renderer.render(&timeline, seconds(0.5), CANVAS).unwrap();
+        read_pixels(&frame).at(0.25, 0.25)
+    };
+    assert_color(corner(&mut renderer), RED);
+    renderer.reload_shaders();
+    let swapped = original.replace(
+        "-> @location(0) vec4f { return canvas(input.uv); }",
+        "-> @location(0) vec4f { return canvas(input.uv).bgra; }",
+    );
+    assert_ne!(swapped, original);
+    save(&swapped, 1);
+    let wait_for_reload = |renderer: &mut FrameRenderer| {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        renderer.reload_shaders()
+    };
+    assert!(wait_for_reload(&mut renderer));
+    assert_color(corner(&mut renderer), BLUE);
+    save("это не шейдер", 2);
+    assert!(!wait_for_reload(&mut renderer));
+    assert_color(corner(&mut renderer), BLUE);
+    save(original, 3);
+    assert!(wait_for_reload(&mut renderer));
+    assert_color(corner(&mut renderer), RED);
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Один и тот же монтаж кадр за кадром не занимает новую видеопамять.
+#[test]
+fn canvases_are_reused_between_frames() {
+    let own = gpu::Gpu::headless(gpu::Validation::Strict).unwrap();
+    let mut blurred = quadrant_clip(1, VisualStyle::default());
+    blurred.effects = vec![
+        VideoEffect::GaussianBlur { radius: 10.0 },
+        VideoEffect::Tint { strength: 0.5 },
+        VideoEffect::Vignette { strength: 0.5 },
+    ];
+    let timeline = timeline(vec![vec![blurred]]);
+    let mut renderer = FrameRenderer::new(own.clone());
+    let mut used = Vec::new();
+    for index in 0..10u32 {
+        let at = seconds(f64::from(index) / 30.0);
+        assert_eq!(
+            renderer.render(&timeline, at, CANVAS).unwrap().issues,
+            vec![]
+        );
+        used.push(own.memory().used(gpu::Purpose::Canvas));
+    }
+    assert_eq!(used[0], used[9], "{used:?}");
+    // Холст 640x360 по 8 байт: шесть проходов обходятся тремя холстами.
+    assert!(used[0] <= 3 * 2_100_000, "{used:?}");
+    assert!(own.memory().used(gpu::Purpose::Decoder) > 0);
+    renderer.close_sources();
+    own.wait_idle(std::time::Duration::from_secs(20)).unwrap();
+    assert_eq!(own.memory().used(gpu::Purpose::Canvas), 0);
+    assert_eq!(own.memory().used(gpu::Purpose::Decoder), 0);
+    assert_eq!(own.complaints(), Vec::<String>::new());
 }

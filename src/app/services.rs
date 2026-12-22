@@ -33,10 +33,10 @@ impl EngineServices {
                     anyhow::anyhow!("Недопустимая длительность картинки: {error:?}")
                 })?,
         };
-        let media = EngineMediaProvider::new(gpu.context.clone(), gpu.wake.clone(), settings)
+        let media = EngineMediaProvider::new(gpu.gpu.clone(), gpu.wake.clone(), settings)
             .context("Не удалось запустить потоки разбора файлов")?;
         let exports = HelperProcess::new(gpu.wake.clone());
-        let playback = EnginePlayback::new(gpu.context, gpu.wake)
+        let playback = EnginePlayback::new(gpu.gpu, gpu.wake)
             .context("Не удалось запустить потоки воспроизведения")?;
         Ok(Self {
             playback: Box::new(playback),

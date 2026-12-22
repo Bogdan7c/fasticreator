@@ -47,6 +47,7 @@ fn capture_icon_sheet() {
     let size = Vec2::new((COLUMNS * CELL) as f32, (rows * CELL) as f32);
     let drawn = entries.clone();
     let mut harness = Harness::builder()
+        .renderer(crate::painter::snapshots::renderer())
         .with_size(size)
         // Плотность 1: значок сравнивается с эталоном пиксель в пиксель.
         .with_pixels_per_point(1.0)
