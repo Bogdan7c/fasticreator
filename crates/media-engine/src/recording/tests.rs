@@ -190,6 +190,26 @@ fn received(consumer: &mut rtrb::Consumer<f32>) -> Vec<f32> {
 
 /// Потерянное картой и не поместившееся в буфер заменяет тишина: дальнейшее не съезжает.
 #[test]
+fn a_late_first_answer_does_not_shift_the_take() {
+    let (mut feed, _consumer, gauge) = feed(4000, 1);
+    let start = Instant::now() + Duration::from_secs(10);
+    let block = [0.0f32; 100];
+    // Карта отвечает раз в 100 мс и опаздывает: сначала на 9 мс, потом на 3 и на 5.
+    for (index, late) in [9, 3, 5].into_iter().enumerate() {
+        let at = Duration::from_millis(index as u64 * 100 + late);
+        feed.accept(&block, start + at);
+    }
+    let true_start = start + Duration::from_millis(3);
+    assert_eq!(gauge.started(), Some(true_start));
+    // Через секунду начало уже не меняется, даже если часы разошлись.
+    for index in 3..12 {
+        feed.accept(&block, start + Duration::from_millis(index * 100 + 3));
+    }
+    feed.accept(&block, start);
+    assert_eq!(gauge.started(), Some(true_start));
+}
+
+#[test]
 fn lost_sound_becomes_silence_of_the_same_length() {
     let start = Instant::now();
     let at = |milliseconds| start + Duration::from_millis(milliseconds);
@@ -273,5 +293,5 @@ fn a_recorded_click_lands_on_the_click_that_was_heard() {
         position - (at - click_at).as_secs_f64()
     };
     println!("щелчок встал на {landed:.4} с вместо {CLICK_AT}");
-    assert!((landed - CLICK_AT).abs() < 0.02, "{landed}");
+    assert!((landed - CLICK_AT).abs() < 0.005, "{landed}");
 }

@@ -43,7 +43,7 @@ if pw-link -io | grep -qi alsa; then
     echo "В песочнице нашлась настоящая звуковая карта: проверка остановлена." >&2
     exit 1
 fi
-for attempt in 1 2 3; do
+for attempt in $(seq "${ATTEMPTS:-3}"); do
     cargo test -p media-engine --lib a_recorded_click -- --ignored --nocapture |
         grep -E 'щелчок|panicked|test result'
 done

@@ -23,8 +23,10 @@ Human-readable: `docs/editing.md` (Запись голоса), `docs/media-engin
 - Files are never deleted after a take is placed.
 - Tests must set `app.data_folder` to a temp folder; `EditorApp::for_tests` has none, so nothing is written to the user's home.
 
+- The start of a take is the EARLIEST estimate over the first second of card callbacks (`Gauge::refine_start`): a callback can only be late.
+
 ## Checks
-`src/app/voice_recording/tests.rs`, `src/model/project/voice_takes_tests.rs`, `media-engine recording`, pictures `voice-countdown`, `voice-recording`. Real sync: `bash docs/voice-loop.sh` (isolated PipeWire, no real microphone; measured error < 1 ms).
+`src/app/voice_recording/tests.rs`, `src/model/project/voice_takes_tests.rs`, `media-engine recording`, pictures `voice-countdown`, `voice-recording`. Real sync: `bash docs/voice-loop.sh` (isolated PipeWire, no real microphone; `ATTEMPTS=8` repeats it; measured error < 1 ms).
 
 ## Not done
 Microphone choice in the UI (the system default is used), prompter, choosing between takes from a list.
