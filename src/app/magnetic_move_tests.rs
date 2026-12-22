@@ -487,6 +487,41 @@ fn a_clip_thrown_below_the_panel_comes_back() {
     assert!(!scene.app.controller.can_undo());
 }
 
+/// Маркер поставили, не отпуская клип: перенос остаётся под рукой, маркер тоже.
+#[test]
+fn a_marker_added_while_dragging_keeps_the_move() {
+    use super::tests::{pointer_events, run_frame};
+    let mut scene = Scene::new();
+    scene.app.state.timeline.main_magnet = false;
+    let chip = *scene.chips().last().unwrap();
+    let away = chip.center() + Vec2::new(chip.width() * 0.5, 0.0);
+    run_frame(
+        &scene.context,
+        &mut scene.app,
+        pointer_events(chip.center(), true),
+        1.0,
+    );
+    for time in [1.1, 1.2] {
+        let moved = vec![egui::Event::PointerMoved(away)];
+        run_frame(&scene.context, &mut scene.app, moved, time);
+    }
+    let dragged = scene.starts();
+    assert_ne!(dragged[2], secs(4.0));
+    let marker = EditorCommand::AddMarker { at: secs(1.0) };
+    scene.app.apply_actions(vec![EditorAction::Command(marker)]);
+    assert_eq!(scene.starts(), dragged, "клип прыгнул на место");
+    run_frame(
+        &scene.context,
+        &mut scene.app,
+        pointer_events(away, false),
+        1.3,
+    );
+    assert_eq!(scene.starts(), dragged);
+    assert_eq!(scene.app.document().markers().len(), 1);
+    scene.app.controller.undo().unwrap();
+    assert_eq!(scene.starts(), [secs(0.0), secs(2.0), secs(4.0)]);
+}
+
 /// Клип долго держат над дорожками: монтаж под ним смыкается один раз и не расходится.
 #[test]
 fn neighbours_stay_closed_while_a_clip_waits_for_a_new_track() {

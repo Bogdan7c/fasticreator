@@ -106,11 +106,17 @@ fn show_handle(
     if let (Some(grab), Some(pointer), true) = (grab, pointer, response.dragged()) {
         let fades = dragged_fades(ctx, clip, side, grab, pointer);
         if fades != clip.fades() {
-            let command = EditorCommand::SetClipFades {
-                clip: clip.id(),
-                fades,
+            let frame = if fades == grab.fades {
+                // У подрезанного клипа хранится нарастание длиннее видимого. Вернувшаяся ручка
+                // не должна его укоротить, поэтому правки просто нет.
+                EditorAction::PreviewNothing
+            } else {
+                EditorAction::Preview(EditorCommand::SetClipFades {
+                    clip: clip.id(),
+                    fades,
+                })
             };
-            actions.push(EditorAction::Preview(command).into());
+            actions.push(frame.into());
         }
     }
     if grab.is_some() && response.drag_stopped() {

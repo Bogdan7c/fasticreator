@@ -240,8 +240,17 @@ pub fn show_clips(
                 DragStep::Commands(commands) => {
                     actions.extend(commands.into_iter().map(TimelineAction::from))
                 }
-                // Место занято: команд нет, плашка покажет конфликт.
-                DragStep::Blocked | DragStep::Idle => {}
+                // Место занято: монтаж возвращается к прежнему, а плашка показывает конфликт.
+                DragStep::Blocked => {
+                    if state
+                        .timeline
+                        .drag_mut()
+                        .is_some_and(TimelineDrag::withdraw)
+                    {
+                        actions.push(EditorAction::PreviewNothing.into());
+                    }
+                }
+                DragStep::Idle => {}
             }
         }
         // Отпускание заканчивает жест: одну запись истории даёт подтверждение.
@@ -251,9 +260,9 @@ pub fn show_clips(
                 // Правка дошла до документа или завершится созданием дорожки: подтверждаем.
                 Some(true) => DragEnd::Commit,
                 // Правка не дошла: документ не менялся, подтверждать нечего.
-                Some(false) => DragEnd::Cancel,
+                Some(false) => DragEnd::NothingToKeep,
                 // Жест уже закрыт снаружи.
-                None => DragEnd::Cancel,
+                None => DragEnd::NothingToKeep,
             };
             // Применяем решение и объясняем причину отказа, если она есть.
             let finished = gesture::finish(state, end);

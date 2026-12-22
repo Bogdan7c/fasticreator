@@ -295,6 +295,11 @@ impl TimelineDrag {
         self.sent_shift != Some((self.time_shift, self.track_delta))
     }
 
+    /// Под рукой некуда встать: показанное снимается. Говорит, было ли что снимать.
+    pub fn withdraw(&mut self) -> bool {
+        self.sent_shift.take().is_some()
+    }
+
     // Отмечаем, что текущий сдвиг отправлен в документ.
     pub fn mark_sent(&mut self) {
         // Запоминаем отправленный сдвиг: стоящий на месте курсор молчит.

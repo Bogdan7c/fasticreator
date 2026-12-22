@@ -89,17 +89,38 @@ impl EditorController {
     // Пока открыт жест, команда входит в этот жест и отдельной записи истории не создаёт.
     pub fn apply(&mut self, command: EditorCommand) -> Result<CommandOutcome, CommandError> {
         // Применяем команду к единственному документу владельца.
-        let change = match self.gesture.as_mut().and_then(OpenGesture::base_mut) {
-            // Посреди перетаскивания: правка входит в основу, иначе её стёр бы следующий кадр.
-            Some(base) => {
-                let change = apply_one(base, command)?;
-                self.document = base.clone();
-                change
+        let change = match &mut self.gesture {
+            Some(gesture) if gesture.base().is_some() => {
+                Self::apply_under_preview(&mut self.document, gesture, command)?
             }
-            None => apply_one(&mut self.document, command)?,
+            _ => apply_one(&mut self.document, command)?,
         };
         // Дополняем изменение ревизией и учётом в истории.
         Ok(self.finish(change))
+    }
+
+    /// Правка посреди перетаскивания входит в основу, а текущий кадр ложится поверх неё.
+    ///
+    /// Без этого правку стёр бы следующий кадр, а неподвижная мышь потеряла бы сам перенос.
+    fn apply_under_preview(
+        document: &mut Project,
+        gesture: &mut OpenGesture,
+        command: EditorCommand,
+    ) -> Result<DocumentChange, CommandError> {
+        let shown = gesture.shown_command().cloned();
+        let Some(base) = gesture.base_mut() else {
+            return apply_one(document, command);
+        };
+        let change = apply_one(base, command)?;
+        *document = base.clone();
+        if let Some(shown) = shown {
+            match apply_one(document, shown.clone()) {
+                Ok(change) => gesture.show(shown, change),
+                // Правка убрала то, что тянет рука: показывать больше нечего.
+                Err(_) => gesture.show_nothing(),
+            }
+        }
+        Ok(change)
     }
 
     /// Показывает жест: документ на момент нажатия плюс эта команда.
@@ -110,18 +131,37 @@ impl EditorController {
             return self.apply(command);
         };
         let mut shown = gesture.base_or_remember(&self.document).clone();
-        let change = apply_one(&mut shown, command)?;
-        gesture.show(change.clone());
-        if shown == self.document {
+        let change = apply_one(&mut shown, command.clone())?;
+        gesture.show(command, change.clone());
+        if !self.replace_shown(shown) {
             return Ok(CommandOutcome::new(
                 self.revision,
                 DocumentChange::Unchanged,
             ));
         }
+        Ok(CommandOutcome::new(self.revision, change))
+    }
+
+    /// Под рукой некуда встать: монтаж показан таким, каким был до жеста.
+    pub fn preview_nothing(&mut self) {
+        let Some(gesture) = &mut self.gesture else {
+            return;
+        };
+        gesture.show_nothing();
+        if let Some(base) = gesture.base().cloned() {
+            self.replace_shown(base);
+        }
+    }
+
+    /// Меняет документ на экране и говорит, отличался ли он.
+    fn replace_shown(&mut self, shown: Project) -> bool {
+        if shown == self.document {
+            return false;
+        }
         self.document = shown;
         self.revision = self.revision.advanced();
         self.savepoint.refresh(&self.document);
-        Ok(CommandOutcome::new(self.revision, change))
+        true
     }
 
     /// Документ, от которого считается перетаскивание: предпросмотр в него не входит.

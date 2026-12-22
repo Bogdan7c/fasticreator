@@ -20,6 +20,7 @@
 
 use crate::model::project::Project;
 // Импортируем описание изменения и ревизию документа.
+use super::command::EditorCommand;
 use super::outcome::{DocumentChange, DocumentRevision};
 
 // Открытый жест: что он уже изменил и на какой ревизии начался.
@@ -29,8 +30,8 @@ pub struct OpenGesture {
     changes: Vec<DocumentChange>,
     /// Документ, к которому применяется предпросмотр. Пока предпросмотра не было, его нет.
     base: Option<Project>,
-    /// Что показывает последний кадр предпросмотра.
-    shown: DocumentChange,
+    /// Последний кадр предпросмотра: команда и то, что она изменила в документе.
+    shown: Option<(EditorCommand, DocumentChange)>,
     // Ревизия на момент начала: по ней видно, изменил ли жест документ вообще.
     revision_at_begin: DocumentRevision,
 }
@@ -44,7 +45,7 @@ impl OpenGesture {
             // Список изменений пуст.
             changes: Vec::new(),
             base: None,
-            shown: DocumentChange::Unchanged,
+            shown: None,
             // Запоминаем ревизию, чтобы отличить движение от простого нажатия.
             revision_at_begin,
         }
@@ -64,8 +65,17 @@ impl OpenGesture {
     }
 
     /// Новый кадр предпросмотра заменяет прошлый, а не добавляется к нему.
-    pub fn show(&mut self, change: DocumentChange) {
-        self.shown = change;
+    pub fn show(&mut self, command: EditorCommand, change: DocumentChange) {
+        self.shown = Some((command, change));
+    }
+
+    /// Предпросмотра на экране больше нет: документ снова такой, каким был до жеста.
+    pub fn show_nothing(&mut self) {
+        self.shown = None;
+    }
+
+    pub fn shown_command(&self) -> Option<&EditorCommand> {
+        self.shown.as_ref().map(|(command, _)| command)
     }
 
     // Запоминаем изменение, которое жест внёс в документ.
@@ -88,7 +98,7 @@ impl OpenGesture {
     pub fn take_description(self) -> DocumentChange {
         // Схлопываем накопленные изменения: пустой жест остаётся no-op.
         let mut changes = self.changes;
-        changes.push(self.shown);
+        changes.extend(self.shown.map(|(_, change)| change));
         DocumentChange::group(changes)
     }
 }

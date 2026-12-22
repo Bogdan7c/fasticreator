@@ -5,6 +5,7 @@
 use super::*;
 // Импортируем границу памяти истории: проверка сравнивает с ней число отмен.
 use crate::editor::history::HISTORY_CAPACITY;
+use crate::model::project::{GapPolicy, LinkPolicy};
 // Импортируем системное время: успешная запись сообщает своё время.
 use std::time::SystemTime;
 
@@ -792,4 +793,43 @@ fn preview_replaces_the_previous_frame() {
     // Вне жеста предпросмотр — обычная правка со своей записью истории.
     controller.preview(trim(1.0)).unwrap();
     assert!(controller.can_undo());
+}
+
+/// Две правки одного жеста, одна из них предпросмотром: ни одна не стирает другую.
+#[test]
+fn a_command_lands_under_the_preview() {
+    let document = test_document();
+    let mut controller = document.controller;
+    let clip = document.video_clip;
+    controller.begin_gesture().unwrap();
+    let speed = Speed::from_multiplier(2.0).unwrap();
+    let faster = EditorCommand::SetClipSpeed {
+        clip,
+        speed,
+        gap: GapPolicy::Keep,
+        links: LinkPolicy::IgnoreLinks,
+    };
+    controller.preview(faster).unwrap();
+    apply_opacity(&mut controller, clip, 40.0);
+    let edited = controller.document().clip(clip).unwrap();
+    assert_eq!(edited.speed(), speed);
+    assert_eq!(edited.style().opacity, 40.0);
+
+    // Клип удалили посреди жеста: показывать нечего, но удаление остаётся.
+    controller
+        .apply(EditorCommand::DeleteClips {
+            clips: vec![clip],
+            gap: GapPolicy::Keep,
+            links: LinkPolicy::IgnoreLinks,
+        })
+        .unwrap();
+    assert!(controller.document().clip(clip).is_none());
+    controller.preview_nothing();
+    assert!(controller.document().clip(clip).is_none());
+    controller.commit_gesture();
+    controller.undo().unwrap();
+    assert_eq!(
+        controller.document().clip(clip).unwrap().speed(),
+        Speed::NORMAL
+    );
 }

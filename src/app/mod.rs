@@ -973,6 +973,7 @@ impl EditorApp {
                     Ok(outcome) => self.follow_change(outcome.change()),
                     Err(error) => self.state.notify(notices::command_error_text(&error)),
                 },
+                EditorAction::PreviewNothing => self.controller.preview_nothing(),
                 // Нажатие открывает жест: дальше документ меняется живым предпросмотром.
                 EditorAction::BeginGesture => {
                     // Ползунок или клип взяли при открытой обрезке: она заканчивается первой.

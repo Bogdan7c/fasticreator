@@ -87,6 +87,19 @@ fn drag(window: &mut Window, from: Pos2, path: &[Pos2], modifiers: Modifiers) {
     window.settle();
 }
 
+/// Чем кончается перенос напрямую. Сам перенос отменён, а вид остался прежним — иначе `None`.
+fn tried_drag(window: &mut Window, from: Pos2, to: Pos2, modifiers: Modifiers) -> Option<Project> {
+    let (before, shown) = (window.app().document().clone(), chips(window));
+    drag(window, from, &[to], modifiers);
+    let result = window.app().document().clone();
+    if result != before {
+        window.app().controller.undo().expect("перенос отменяется");
+        window.settle();
+        assert!(*window.app().document() == before, "отмена переноса");
+    }
+    (chips(window) == shown).then_some(result)
+}
+
 /// Что изменилось в монтаже: сообщение о поломке.
 fn differences(before: &Project, after: &Project) -> Vec<String> {
     let lines = |document: &Project| {
@@ -200,6 +213,19 @@ fn random_step(window: &mut Window, dice: &mut Dice) -> String {
                     differences(&before, window.app().document()).join("\n"),
                 );
                 return format!("drag {from:?} -> {to:?} -> back {modifiers:?}");
+            }
+            let aside = from + egui::vec2(dice.between(-350.0, 350.0), dice.between(-110.0, 110.0));
+            let compared =
+                dice.roll(4) == 0 && [from, to, aside].iter().all(|at| calm.contains(*at));
+            if compared && let Some(direct) = tried_drag(window, from, to, modifiers) {
+                // Та же точка другой дорогой: проект обязан получиться тем же.
+                drag(window, from, &[aside, to], modifiers);
+                assert!(
+                    *window.app().document() == direct,
+                    "дорога изменила итог: {from:?} -> {aside:?} -> {to:?} {modifiers:?}\n{}",
+                    differences(&direct, window.app().document()).join("\n"),
+                );
+                return format!("drag {from:?} -> {aside:?} -> {to:?} {modifiers:?}");
             }
             drag(window, from, &[to], modifiers);
             format!("drag {from:?} -> {to:?} {modifiers:?}")
