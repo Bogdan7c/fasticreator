@@ -461,8 +461,11 @@ fn autosave_really_writes_the_document() {
     assert_eq!(app.controller.save_state(), SaveState::Dirty);
     // Прогоняем кадр до истечения интервала: автосохранение молчит.
     let context = Context::default();
-    // Кадр через десять секунд после включения.
+    // Кадр через десять секунд после включения; он же просит разбудить окно к сроку записи,
+    // потому что без ввода кадров не бывает.
     let _ = run_frame(&context, &mut app, Vec::new(), 110.0);
+    let wakes_in = app.save_flow().autosave_wakes_in(110.0, &app.controller);
+    assert_eq!(wakes_in, Some(std::time::Duration::from_secs(20)));
     // Документ всё ещё отличается от файла.
     assert_eq!(app.controller.save_state(), SaveState::Dirty);
     // Кадр после истечения интервала: автосохранение срабатывает.
@@ -721,4 +724,30 @@ fn autosave_retries_a_failed_save() {
     // Файл содержит документ вместе с правкой.
     let loaded = load_document(&path).expect("файл должен читаться");
     assert_eq!(loaded.document.markers().len(), 1);
+}
+
+/// Выбор автосохранения переживает перезапуск редактора.
+#[test]
+fn autosave_choice_survives_a_restart() {
+    let directory = TempDir::new("autosave-choice");
+    let settings = directory.file("workspace.toml");
+    let start = || {
+        EditorApp::build(
+            AppConfig::default(),
+            crate::model::project::Project::new(Default::default()),
+            crate::workspace::WorkspaceStore::at(settings.clone()),
+            crate::app::services::EngineServices::for_tests(),
+        )
+    };
+    let mut app = start();
+    assert!(!app.save_flow().autosave_enabled());
+    app.apply_file_choice(FileMenuChoice::ToggleAutosave, 1.0);
+    let notice = app.state.last_notice.clone().unwrap_or_default();
+    assert!(
+        notice.contains("after you save"),
+        "у проекта ещё нет файла: {notice}"
+    );
+    let _ = run_frame(&Context::default(), &mut app, Vec::new(), 1.1);
+    drop(app);
+    assert!(start().save_flow().autosave_enabled());
 }

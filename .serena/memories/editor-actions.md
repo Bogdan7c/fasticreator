@@ -21,3 +21,8 @@
 - `Project::paste_clip_fragment` takes `LinkPolicy`: an occupied spot on the main track is opened with `open_space` (same as Insert), clips of other tracks go to `Project::free_place` when their track is gone or busy. Only a locked home track refuses.
 - `EditorApp::paste_fragment` is the single entry for Paste and Duplicate; Paste moves the playhead to the end, Duplicate leaves the clipboard untouched.
 - `ui::preview::transport_fit` decides which transport buttons stay in a narrow player.
+
+## Autosave (2026-12)
+
+- The choice lives in `WorkspaceSettings::autosave` (off by default: silent overwriting would remove "close without saving"). `SaveFlow::autosave_wakes_in` asks for a frame, because an idle window does not draw.
+- Menu switches are painted with `chrome::paint_switch`; the row owns the click.

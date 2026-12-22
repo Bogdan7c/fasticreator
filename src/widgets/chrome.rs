@@ -266,32 +266,16 @@ pub fn cyan_button_with(
     }
 }
 
-/// Тумблер с подписью: включённое положение приходит из модели как [`Selection::Selected`].
-///
-/// Подпись нужна и рядом с тумблером, и программе чтения с экрана, поэтому она здесь:
-/// безымянный переключатель на слух неотличим от соседнего.
-pub fn toggle_switch(ui: &mut Ui, on: Selection, label: &str, config: &AppConfig) -> Response {
-    toggle_switch_with(ui, on, label, Availability::enabled(), config)
-}
+/// Размер тумблера.
+pub const SWITCH_SIZE: Vec2 = Vec2::new(34.0, 18.0);
 
-/// Тумблер с явной доступностью: выключенный контрол не получает мышь и клавиатуру.
-///
-/// В отличие от старого `toggle_switch`, этот вариант подходит контекстным свойствам: сам
-/// контрол объясняет замок дорожки, а не оставляет панели возможность принять клик и надеяться
-/// на отказ модели постфактум.
-pub fn toggle_switch_with(
-    ui: &mut Ui,
-    on: Selection,
-    label: &str,
-    availability: Availability,
+/// Рисует тумблер, но не ловит нажатия: в строке меню их принимает сама строка.
+pub fn paint_switch(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    state: ControlState,
     config: &AppConfig,
-) -> Response {
-    let size = Vec2::new(34.0, 18.0);
-    let response = allocate_control(ui, size, Sense::click(), availability);
-    let rect = response.rect;
-    let painter = ui.painter_at(rect);
-    // Включённое положение приходит из модели как отметка Selection::Selected.
-    let state = ControlState::of(&response, on, availability);
+) {
     let style = ControlStyle::switch(&config.theme);
     painter.rect_filled(rect, 9.0, style.fill(state));
     let x = if state.is_selected() {
@@ -300,6 +284,23 @@ pub fn toggle_switch_with(
         rect.left() + 9.0
     };
     painter.circle_filled(Pos2::new(x, rect.center().y), 7.0, style.text(state));
+}
+
+/// Тумблер с явной доступностью: выключенный контрол не получает мышь и клавиатуру.
+///
+/// Контрол сам объясняет, почему недоступен, а имя слышит программа чтения с экрана.
+pub fn toggle_switch_with(
+    ui: &mut Ui,
+    on: Selection,
+    label: &str,
+    availability: Availability,
+    config: &AppConfig,
+) -> Response {
+    let response = allocate_control(ui, SWITCH_SIZE, Sense::click(), availability);
+    let rect = response.rect;
+    // Включённое положение приходит из модели как отметка Selection::Selected.
+    let state = ControlState::of(&response, on, availability);
+    paint_switch(&ui.painter_at(rect), rect, state, config);
     // Кольцо фокуса рисуется по форме дорожки тумблера.
     draw_focus_ring(ui, rect, 9.0, state, config);
     // Доступное имя и положение: переключатель сообщает, включён он или нет.

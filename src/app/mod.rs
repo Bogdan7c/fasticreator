@@ -275,7 +275,8 @@ impl EditorApp {
             save: SaveFlow::new(
                 Box::new(AtomicProjectWriter::new()),
                 Box::new(SystemFilePicker::default()),
-            ),
+            )
+            .with_autosave(workspace.settings().autosave),
             // Буфер событий файла пока пуст.
             save_events: Vec::new(),
             // До Copy вставлять нечего; системный clipboard тяжёлых медиа не используется.
@@ -564,6 +565,9 @@ impl EditorApp {
         // Автоматическое сохранение срабатывает по часам кадра, но пишет настоящий файл.
         self.save
             .tick_autosave(frame_time, &mut self.controller, &mut self.save_events);
+        if let Some(left) = self.save.autosave_wakes_in(frame_time, &self.controller) {
+            ui.ctx().request_repaint_after(left);
+        }
         // Запись могла начаться прямо сейчас: применяем её последствия в этом же кадре.
         self.flush_save_events();
         // Настройки компоновки уходят на диск, когда правки устоялись.
@@ -782,7 +786,15 @@ impl EditorApp {
                 &mut self.save_events,
             ),
             // Переключатель автоматического сохранения: интервал отсчитывается от часов кадра.
-            FileMenuChoice::ToggleAutosave => self.save.toggle_autosave(frame_time),
+            FileMenuChoice::ToggleAutosave => {
+                self.save.toggle_autosave(frame_time);
+                let enabled = self.save.autosave_enabled();
+                self.workspace.remember_autosave(enabled, frame_time);
+                if enabled && !self.save.has_file() {
+                    self.state
+                        .notify("Autosave starts after you save the project once.");
+                }
+            }
         }
         // Применяем последствия выбора в этом же кадре.
         self.flush_save_events();

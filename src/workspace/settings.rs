@@ -160,6 +160,10 @@ pub struct WorkspaceSettings {
     // и тот же проект на другой машине должен открываться с привычным ему поведением.
     #[serde(default = "default_pause_on_scrub")]
     pub pause_on_scrub: bool,
+    /// Сохранять ли проект самостоятельно. Без ключа выключено: запись поверх файла без спроса
+    /// отняла бы возможность закрыть проект, не сохраняя.
+    #[serde(default)]
+    pub autosave: bool,
 }
 
 // Стартовые размеры панелей берём из геометрии окна: второго источника значений не заводим.
@@ -199,6 +203,7 @@ impl WorkspaceSettings {
             timeline_visible: true,
             // Пауза при скраббинге включена: так ведут себя настольные редакторы.
             pause_on_scrub: default_pause_on_scrub(),
+            autosave: false,
         }
     }
 

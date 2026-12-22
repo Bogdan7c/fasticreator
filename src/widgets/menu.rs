@@ -12,9 +12,9 @@ use egui::{
 // Импортируем конфиг темы: цвета и размеры берутся оттуда.
 use crate::config::AppConfig;
 // Импортируем переключатель в стиле проекта: он же стоит в строке автоматического сохранения.
-use crate::widgets::chrome::toggle_switch;
+use crate::widgets::chrome::{SWITCH_SIZE, paint_switch};
 // Импортируем признак включённого переключателя.
-use crate::widgets::control::Selection;
+use crate::widgets::control::{Availability, ControlState, Selection};
 
 // Ширина меню: подписи пунктов должны читаться целиком.
 pub const MENU_WIDTH: f32 = 212.0;
@@ -26,8 +26,6 @@ const ROW_TEXT_INSET: f32 = 8.0;
 const MENU_CORNER_RADIUS: u8 = 6;
 // Высота разделителя между группами пунктов.
 const SEPARATOR_HEIGHT: f32 = 7.0;
-// Размер переключателя в строке меню.
-const SWITCH_SIZE: Vec2 = Vec2::new(34.0, 18.0);
 // Полуразмер отметки выбранного пункта.
 const CHECK_RADIUS: f32 = 5.0;
 // Толщина отметки выбранного пункта.
@@ -226,12 +224,12 @@ pub fn menu_switch_row(
         // Размер переключателя.
         SWITCH_SIZE,
     );
-    // Отводим место под переключатель и рисуем его состояние.
-    let mut switch_ui = ui.new_child(egui::UiBuilder::new().max_rect(switch_rect));
-    // Переключатель ничего не запоминает: состояние приходит от владельца настроек.
-    // Подпись переключателя та же, что у строки: её читает и программа чтения с экрана.
-    let _ = toggle_switch(&mut switch_ui, Selection::of(on), label, config);
-    // Нажатие по всей строке переключает состояние.
+    // Тумблер только нарисован: собственный контрол забирал бы щелчок у строки.
+    let state = ControlState::of(&response, Selection::of(on), Availability::enabled());
+    paint_switch(ui.painter(), switch_rect, state, config);
+    // Программа чтения с экрана слышит в строке переключатель и его положение.
+    response
+        .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, label));
     response
 }
 
@@ -268,5 +266,32 @@ mod tests {
             // Сверяем высоту строки.
             assert_eq!(rect.height(), ROW_HEIGHT);
         }
+    }
+
+    /// Щелчок прямо по тумблеру — тоже щелчок по строке.
+    #[test]
+    fn clicking_the_switch_itself_clicks_the_row() {
+        let clicks = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counter = clicks.clone();
+        let mut harness = egui_kittest::Harness::builder().build_ui(move |ui| {
+            if menu_switch_row(ui, "Autosave", false, &AppConfig::default()).clicked() {
+                counter.set(counter.get() + 1);
+            }
+        });
+        harness.run();
+        let row = egui_kittest::kittest::Queryable::get_by_label(&harness, "Autosave").rect();
+        let switch = Pos2::new(row.right() - ROW_TEXT_INSET - 9.0, row.center().y);
+        harness.hover_at(switch);
+        harness.run();
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos: switch,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.run();
+        }
+        assert_eq!(clicks.get(), 1);
     }
 }

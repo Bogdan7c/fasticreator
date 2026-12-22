@@ -17,7 +17,7 @@ use crate::config::AppConfig;
 use crate::widgets::chrome::outline_button;
 // Импортируем общее оформление меню: рамка, пункты, разделитель и строка с переключателем.
 use crate::ui::editor_request::{EditorActionRequest, main_chord_of};
-use crate::widgets::menu::{menu_frame, menu_hint_row, menu_row, menu_separator, menu_switch_row};
+use crate::widgets::menu::{menu_frame, menu_hint_row, menu_separator, menu_switch_row};
 // Импортируем значок кнопки меню.
 use crate::widgets::icons::IconKind;
 
@@ -92,7 +92,14 @@ pub fn show(
                 choice = Some(FileMenuChoice::Save);
             }
             // Сохранение под выбранным именем файла.
-            if menu_row(ui, "Save As…", config).clicked() {
+            if menu_hint_row(
+                ui,
+                "Save As…",
+                &keys(EditorActionRequest::SaveProjectAs),
+                config,
+            )
+            .clicked()
+            {
                 // Запоминаем выбранный пункт.
                 choice = Some(FileMenuChoice::SaveAs);
             }

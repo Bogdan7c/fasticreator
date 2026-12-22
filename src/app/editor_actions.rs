@@ -92,6 +92,9 @@ impl EditorApp {
             EditorActionRequest::SaveProject => {
                 self.apply_file_choice(FileMenuChoice::Save, context.input(|input| input.time))
             }
+            EditorActionRequest::SaveProjectAs => {
+                self.apply_file_choice(FileMenuChoice::SaveAs, context.input(|input| input.time))
+            }
             EditorActionRequest::OpenProject => {
                 self.apply_file_choice(FileMenuChoice::Open, context.input(|input| input.time))
             }

@@ -34,6 +34,7 @@ pub enum EditorActionRequest {
     TogglePlayback,
     NewProject,
     SaveProject,
+    SaveProjectAs,
     ImportMedia,
     ExportVideo,
     OpenProject,
@@ -193,6 +194,12 @@ pub const SHORTCUTS: &[Shortcut] = {
         Shortcut::new(Do::ImportMedia, "Import media", PROJECT, &[(CTRL, Key::I)]),
         Shortcut::new(Do::ExportVideo, "Export video", PROJECT, &[(CTRL, Key::E)]),
         Shortcut::new(Do::SaveProject, "Save project", PROJECT, &[(CTRL, Key::S)]),
+        Shortcut::new(
+            Do::SaveProjectAs,
+            "Save project as",
+            PROJECT,
+            &[(CTRL_SHIFT, Key::S)],
+        ),
         Shortcut::new(Do::OpenProject, "Open project", PROJECT, &[(CTRL, Key::O)]),
         Shortcut::new(Do::Undo, "Undo", PROJECT, &[(CTRL, Key::Z)]),
         Shortcut::new(
@@ -285,7 +292,7 @@ pub const SHORTCUTS: &[Shortcut] = {
             Do::DetachAudio,
             "Detach audio",
             EDITING,
-            &[(CTRL_SHIFT, Key::S)],
+            &[(CTRL_SHIFT, Key::L)],
         ),
         Shortcut::new(Do::LinkSelection, "Link clips", EDITING, &[(CTRL, Key::L)]),
         Shortcut::new(

@@ -248,7 +248,7 @@ fn detached_audio_is_edited_alone_and_can_be_linked_back() {
     let mut window = Window::new();
     let video = window.video(0);
     window.app().state.select_clip(video);
-    window.press(Modifiers::CTRL | Modifiers::SHIFT, Key::S);
+    window.press(Modifiers::CTRL | Modifiers::SHIFT, Key::L);
     let sound = window.clips(TrackKind::Audio)[0].id();
     assert_eq!(window.app().state.selection().clips(), [sound]);
     assert!(!window.app().document().has_link(video));

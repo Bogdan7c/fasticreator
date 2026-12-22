@@ -67,6 +67,7 @@
 | Действие | Клавиши |
 | --- | --- |
 | Save project | `Ctrl+S` |
+| Save project as | `Ctrl+Shift+S` |
 | Open project | `Ctrl+O` |
 | Undo | `Ctrl+Z` |
 | Redo | `Ctrl+Shift+Z`, `Ctrl+Y` |
@@ -85,7 +86,7 @@
 | Paste at playhead | `Ctrl+V` |
 | Paste attributes | `Ctrl+Shift+V` |
 | Duplicate | `Ctrl+D` |
-| Detach audio | `Ctrl+Shift+S` |
+| Detach audio | `Ctrl+Shift+L` |
 | Link clips | `Ctrl+L` |
 | Enable / disable clip | `V` |
 | Freeze frame | `Alt+F` |

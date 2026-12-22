@@ -268,6 +268,39 @@ impl SaveFlow {
         self.autosave.last_run = Some(now);
     }
 
+    /// Начальный выбор приходит из настроек рабочего пространства.
+    pub fn with_autosave(mut self, enabled: bool) -> Self {
+        self.autosave.enabled = enabled;
+        self
+    }
+
+    /// Через сколько автосохранению понадобится кадр. Окно без ввода не рисуется, и без этой
+    /// просьбы правки человека, отошедшего от компьютера, остались бы только в памяти.
+    pub fn autosave_wakes_in(&self, now: f64, controller: &EditorController) -> Option<Duration> {
+        if !self.autosave.enabled || !self.autosave_has_work(controller) {
+            return None;
+        }
+        let passed = self.autosave.last_run.map_or(f64::MAX, |last| now - last);
+        let left = (AUTOSAVE_INTERVAL.as_secs_f64() - passed).max(0.0);
+        Some(Duration::from_secs_f64(left))
+    }
+
+    /// Есть ли что записать и можно ли писать прямо сейчас. Неудачную запись автосохранение
+    /// повторяет, иначе работа так и осталась бы в памяти.
+    fn autosave_has_work(&self, controller: &EditorController) -> bool {
+        let changed = matches!(
+            controller.save_state(),
+            SaveState::Dirty | SaveState::SaveFailed
+        );
+        // Открытый диалог файла занят человеком: фоновая запись заняла бы его место.
+        changed && self.has_file() && !self.dialogs.is_open() && !controller.save_in_progress()
+    }
+
+    /// Есть ли куда сохранять самому: у нового проекта файла ещё нет.
+    pub fn has_file(&self) -> bool {
+        self.location.is_some()
+    }
+
     // Забираем разрешение закрыть окно.
     pub fn take_close_approval(&mut self) -> bool {
         // Разрешение выдаётся один раз: дальше его решает приложение.
@@ -432,24 +465,7 @@ impl SaveFlow {
         // События для интерфейса.
         events: &mut Vec<SaveEvent>,
     ) {
-        // Автосохранение работает только с известным путём: спрашивать имя файла само оно не может.
-        if self.dialogs.is_open() {
-            // Человек как раз выбирает файл: фоновая запись заняла бы его место.
-            return;
-        }
-        if self.location.is_none() {
-            return;
-        }
-        // Идёт запись: следующую не начинаем.
-        if controller.save_in_progress() {
-            return;
-        }
-        // Есть ли что записывать: неудачную запись автосохранение повторяет,
-        // иначе несохранённая работа так и осталась бы в памяти.
-        if !matches!(
-            controller.save_state(),
-            SaveState::Dirty | SaveState::SaveFailed
-        ) {
+        if !self.autosave_has_work(controller) {
             return;
         }
         // Интервал ещё не истёк.
