@@ -75,3 +75,5 @@ Track volume, balance, solo and master volume, written only when the mix is used
 
 ## Format version 11 (2026-12)
 Word times of a title (`WordTimeFile`, ticks local to the clip) and the "spoken word" look (`SpokenShapeFile`). Written only when used. See `mem:neural`, section on captions.
+
+Format 12: `speech_fixes` of the project (source, ticks in the file, text). Written only when there are any; removed together with the source.

@@ -2,6 +2,7 @@
 
 use super::EditorApp;
 use crate::editor::{EditorAction, EditorCommand};
+use crate::model::ids::TrackId;
 use crate::model::project::GapPolicy;
 use crate::model::time::TimeRange;
 use crate::state::player::TransportAction;
@@ -74,16 +75,24 @@ impl EditorApp {
         self.state.marker.clear();
     }
 
-    pub(super) fn remove_range(&mut self, range: TimeRange, gap: GapPolicy) {
+    /// Вырезает отрезок со всех дорожек, кроме `spared`. Отвечает, получилось ли.
+    pub(super) fn remove_range(
+        &mut self,
+        range: TimeRange,
+        gap: GapPolicy,
+        spared: Vec<TrackId>,
+    ) -> bool {
         let before = self.controller.revision();
         self.apply_actions(vec![EditorAction::Command(EditorCommand::RemoveRange {
             range,
             gap,
+            spared,
         })]);
         if self.controller.revision() == before {
-            return;
+            return false;
         }
         self.state.timeline.range.clear();
         self.apply_transport_action(TransportAction::Seek(range.start()));
+        true
     }
 }

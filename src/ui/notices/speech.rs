@@ -1,5 +1,6 @@
 //! Тексты о распознавании речи и о моделях для него.
 use super::engine_error_text;
+use crate::model::time::Time;
 use media_engine::error::EngineError;
 use model_store::StoreError;
 use std::path::Path;
@@ -11,6 +12,7 @@ pub(crate) const ONLY_MUSIC: &str = "All sound here looks like music. \
      If someone speaks in it, open the icon in the track header and choose Voice.";
 pub(crate) const NO_SPEECH_HEARD: &str = "No speech was found in these clips.";
 pub(crate) const DOUBTFUL_LINE: &str = "Hard to hear: check this line.";
+pub(crate) const WORDS_ALREADY_CUT: &str = "These words are already cut.";
 pub(crate) const STARTING_MODEL: &str = "Getting the model ready…";
 pub(crate) const CHECKING_MODEL: &str = "Checking the model…";
 
@@ -44,6 +46,12 @@ pub(crate) fn subtitles_not_saved(error: &std::io::Error) -> String {
         }
         _ => format!("The subtitles were not saved: {error}"),
     }
+}
+
+/// Сколько слов выделено и сколько они звучат.
+pub(crate) fn selected_words(count: usize, length: Time) -> String {
+    let words = if count == 1 { "word" } else { "words" };
+    format!("{count} {words} · {:.1} s", length.as_secs_f64())
 }
 
 /// Размер так, как его пишут магазины и диспетчеры файлов: в десятичных единицах.

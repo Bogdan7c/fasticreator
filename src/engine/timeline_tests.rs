@@ -10,6 +10,8 @@ use std::path::Path;
 
 #[path = "mix_tests.rs"]
 mod mix;
+#[path = "seam_tests.rs"]
+mod seam;
 
 fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()

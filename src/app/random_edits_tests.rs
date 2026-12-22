@@ -3,6 +3,8 @@
 //! Последовательность задаёт номер, поэтому найденная ошибка повторяется. Больше прогонов:
 //! `FASTICUT_RANDOM_EDITS=200 cargo test random_edits`.
 
+#[path = "random_speech_tests.rs"]
+mod speech;
 #[path = "random_titles_tests.rs"]
 mod titles;
 
@@ -380,7 +382,7 @@ fn invoke(window: &mut Window, request: EditorActionRequest) -> String {
 fn random_step(window: &mut Window, dice: &mut Dice) -> String {
     use EditorActionRequest as Action;
     let shown = chips(window);
-    let action = if shown.is_empty() { 9 } else { dice.roll(15) };
+    let action = if shown.is_empty() { 9 } else { dice.roll(17) };
     match action {
         // Тянем клип за тело или за край куда угодно.
         0..=4 => {
@@ -445,6 +447,7 @@ fn random_step(window: &mut Window, dice: &mut Dice) -> String {
         }
         8 => random_mode(window, dice),
         10 => sound_step(window, dice),
+        15 | 16 => speech::edit_by_text(window, dice),
         9 => {
             let edit = dice.pick(&[
                 SourceEdit::Connect,

@@ -55,6 +55,17 @@ impl WordTimes {
         }
     }
 
+    /// Время от `from` до `to` вырезано: всё, что звучало позже, наступает раньше.
+    pub(crate) fn close_gap(&mut self, from: Time, to: Time) {
+        let moved = |at: Time| {
+            let passed = at.clamp(from, to).ticks() - from.ticks();
+            Time::from_ticks(at.ticks() - passed)
+        };
+        for word in &mut self.0 {
+            (word.start, word.end) = (moved(word.start), moved(word.end));
+        }
+    }
+
     /// Подстраивает отрезки под правку текста: `removed` заменили на `inserted` байт.
     /// Исправленное слово звучит тогда же, когда звучало прежнее.
     pub(crate) fn follow_edit(&mut self, removed: Range<usize>, inserted: usize) {
@@ -175,7 +186,8 @@ pub fn words_of(text: &str) -> impl Iterator<Item = Range<usize>> {
         .map(move |word| start_of(word)..start_of(word) + word.len())
 }
 
-fn shared_by_letters(text: &str, words: &[Range<usize>], length: Time) -> Vec<Time> {
+/// Делит время `length` между словами по числу букв: когда начинается каждое.
+pub(crate) fn shared_by_letters(text: &str, words: &[Range<usize>], length: Time) -> Vec<Time> {
     let letters = |word: &Range<usize>| text[word.clone()].chars().count() as i128;
     let total: i128 = words.iter().map(letters).sum();
     let mut passed = 0;

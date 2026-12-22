@@ -17,7 +17,9 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Самая новая версия, которую понимает редактор. Растёт, когда прежний редактор не смог бы
 /// прочитать файл, а не когда добавляется поле.
-pub const FORMAT_VERSION: u32 = 11;
+pub const FORMAT_VERSION: u32 = 12;
+/// Версия файла без исправлений распознанной речи.
+pub const FORMAT_VERSION_WITHOUT_SPEECH_FIXES: u32 = 11;
 /// Версия файла, где титры не знают, когда звучат их слова.
 pub const FORMAT_VERSION_WITHOUT_SPOKEN_WORDS: u32 = 10;
 /// Версия файла без очистки голоса от шума.
@@ -550,6 +552,18 @@ pub struct ProjectFile {
     /// Составные клипы; у проекта без них записи нет.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub compounds: Vec<CompoundFile>,
+    /// Что исправили в распознанной речи.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub speech_fixes: Vec<SpeechFixFile>,
+}
+
+/// Верный текст отрезка файла.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SpeechFixFile {
+    pub source: u64,
+    pub start_ticks: i64,
+    pub end_ticks: i64,
+    pub text: String,
 }
 
 /// Составной клип: имя, длина и собственный монтаж.
@@ -618,6 +632,7 @@ mod tests {
                 // Переходов в пустом документе нет.
                 transitions: Vec::new(),
                 compounds: Vec::new(),
+                speech_fixes: Vec::new(),
             },
         };
         // Печатаем конверт в текст файла.

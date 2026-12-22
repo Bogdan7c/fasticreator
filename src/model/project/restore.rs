@@ -9,6 +9,7 @@
 use crate::model::mask::MaskStack;
 use crate::model::sound_care::VoiceCare;
 use crate::model::sound_mix::TrackMix;
+use crate::model::speech_fixes::SpeechFix;
 use std::collections::{HashMap, HashSet};
 
 // Импортируем стиль клипа: описание приносит его целиком.
@@ -143,6 +144,8 @@ pub struct ProjectRestore {
     pub sources: Vec<SourceRestore>,
     pub montage: MontageRestore,
     pub compounds: Vec<CompoundRestore>,
+    /// Исправления речи по файлам.
+    pub speech_fixes: Vec<(MediaId, SpeechFix)>,
 }
 
 /// Один монтаж из файла: главный или содержимое составного клипа.
@@ -258,6 +261,11 @@ impl Project {
         }
         let mut project = Self::new(parts.settings);
         project.media = media;
+        for (source, fix) in parts.speech_fixes {
+            project
+                .remember_speech_fix(source, fix)
+                .map_err(RestoreError::ClipRejected)?;
+        }
         // Сначала заводим все составные клипы: они могут лежать друг в друге в любом порядке.
         let mut montages = vec![(SequenceId::Root, parts.montage)];
         for compound in parts.compounds {
@@ -702,6 +710,7 @@ mod tests {
                 transitions: Vec::new(),
             },
             compounds: Vec::new(),
+            speech_fixes: Vec::new(),
         }
     }
 

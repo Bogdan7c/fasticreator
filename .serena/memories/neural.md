@@ -16,9 +16,9 @@ Human-readable: `docs/neural.md`. Owner decision: own module on own Vulkan, GPU 
 - `crates/model-store`: embedded `catalogue.toml` (first model = default), `Store`, resumable `Download` (drop = cancel, `.part` until sha256 matches), typed `StoreError`.
 - `media-engine::transcript`: `Transcriber::want(listener, needs, Reach::{Stored,Everything})`; `Stored` only reads texts from disk and reports `SpeechProgress::Missing`; repeating an order after a failure retries. Sections of 120 s, border moved into a pause; JSON per section, key = file fingerprint + model id + `VERSION` (bump when sections or rules change). Text belongs to the FILE, never to the document (history keeps snapshots).
 - App: `src/engine/speech/` (traits `SpeechListening`, `SpeechModels`; `SpokenMontage::{needs,lines}`; fakes = `app.fake_speech`, `app.fake_models`), `src/app/transcript.rs` (`TranscriptDesk`: nothing is heard or downloaded before the user asks; after a failure no new orders until asked again), `state/transcript.rs`, UI `ui/left_library/captions.rs`, texts `ui/notices/speech.rs`. Chosen model: `WorkspaceSettings::speech_model`.
-- A phrase belongs to the clip that holds its middle. Muted and Music-role tracks are skipped, solo is ignored.
+- Muted and Music-role tracks are skipped, solo is ignored.
 - One `Neural` queue for all networks, created in `app/services.rs`.
-- Next stages agreed with the owner: editing by text (music uncut by default, struck-through words); pauses and fillers; Parakeet.
+- Next stages agreed with the owner: pauses and fillers; Parakeet.
 - Tests: `transcript::`, `engine::speech::`, `app::transcript_tests`, pictures `transcript*`, `speech-model-menu`. `media_engine::test_support::tiny_speech_model` puts a tiny model on disk.
 
 ## Captions from speech (stage 2)
@@ -26,7 +26,6 @@ Human-readable: `docs/neural.md`. Owner decision: own module on own Vulkan, GPU 
 - Document: `model/project/captions.rs`. A caption = text clip of kind `Subtitle{Automatic}` (`Clip::is_caption`). `PlaceCaptions` replaces all automatic captions as one undo and keeps their look; manual subtitles are never touched. `EditCaptions` spreads a look; `CaptionEdit::Place{sample, style}` spreads only the values that change on `sample`, resolved against the document being edited (a preview starts from the base document).
 - One look for all: `app/caption_actions.rs::shared_by_captions` rewrites `EditClipText` (unless `is_about_letters`) and `SetClipStyle` aimed at a caption, unless `CaptionScope::This`. Keyframe commands stay per clip.
 - Word times: `model/text/speech.rs::WordTimes`, local to the clip, follow text edits, trims and splits. Engine: `TextContent.word_starts` + `TextLook.spoken`; the picture key includes the spoken word.
-- `SpokenMontage::lines`: with known words a cut phrase keeps only the words whose middle is inside the clip.
 - Tests: `captions::`, `model::project::captions`, `app::caption_actions::tests` (to the rendered frame and the SRT file), pictures `captions-menu`, `captions-made`.
 
 ## Clean voice on a clip
@@ -36,3 +35,11 @@ Human-readable: `docs/neural.md`. Owner decision: own module on own Vulkan, GPU 
 - Loudness analysis and "Balance sound" listen to levelling curves computed from the ORIGINAL file; the balance mixes with the clean pieces that are already on disk.
 - Tests: `media-engine cleaning::`, `src/app/clean_voice_tests.rs`, `sound_balance::tests::cleaned_voice_is_evened_and_stays_cleaned`, picture `clean-voice`.
 - Mixing by strength needs the original to land on the SAME samples after any seek: `decode/audio_entry.rs` (enter where both sample rates meet, cut the lead) and `decode/frame_grid.rs` (exact frame place in ms containers: MKV/WebM, not Vorbis). Guard test: `decode::audio::tests::a_jump_lands_on_the_same_sound_*`.
+
+## Editing by text (stage 3)
+- Cut words are NOT stored: `Clip::cut_before(next)` derives what is missing between two adjacent pieces of one material (0 = plain split, `None` = different clips, reverse, changing speed). So blade cuts are crossed out and restorable too.
+- `SpokenMontage::lines` works on runs of such pieces: one phrase = one line; a word belongs to the piece holding its middle, a cut word stands on the seam with `CutPlace{before, from, to}`. `TranscriptLine::heard()` drops cut words; captions use only it. Cut words inside a compound are visible only inside it.
+- Document: `model/project/speech_edit.rs` (`restore_cuts`, rejoin without a seam; a linked pair returns only whole), `remove_range(range, gap, spared)` leaves `spared` tracks alone unless they are linked outside, automatic captions lose only the cut words. `speech_fix.rs` + `model/speech_fixes.rs`: corrections belong to a time range of the FILE (survive another model and editing), stored in the project (format 12) and applied in `corrected()`; captions follow in the same undo.
+- Selection: `state/speech_selection.rs` (pure: `cut_range` keeps the longer pause, silence over 1 s is a scene and stays; `cut_places`; `correctable`). A word is known by file place + montage place. App: `app/speech_actions.rs`. Delete belongs to words when the Captions tab was clicked last (`selected_speech`). `WorkspaceSettings::keep_music`.
+- UI: `ui/left_library/captions/{lines,correcting,selected}.rs`. While searching, a selection never leaves its phrase (neighbours are hidden).
+- Tests: `app::speech_edit_tests` (mouse and keys), `state::speech_selection`, `model::project::speech_*`, random montages `random_speech_tests.rs`, pictures `speech-cut`, `speech-correction`.

@@ -5,7 +5,7 @@
 //! документ изменённым частично, поэтому вызывается только через контроллер: он применяет
 //! команду к копии.
 
-use super::{Clip, ClipEdge, ClipOpError, LinkPolicy, Project};
+use super::{Clip, ClipEdge, ClipOpError, LinkPolicy, Project, speech_edit::ShortenedCaptions};
 use crate::model::creative::Transition;
 use crate::model::ids::{ClipId, TrackId};
 use crate::model::time::{Time, TimeRange};
@@ -99,30 +99,48 @@ impl Project {
     ///
     /// Смыкаются все дорожки сразу на одну и ту же длину: картинка, звук и титры не разъезжаются.
     /// Если пара затронутого клипа лежит на запертой дорожке, правка отклоняется целиком.
+    ///
+    /// Дорожки `spared` играют дальше как ни в чём не бывало: это музыка под речью. Дорожка,
+    /// чьи клипы связаны с остальным монтажом, пощады не получает: пара разошлась бы.
     pub fn remove_range(
         &mut self,
         range: TimeRange,
         gap: GapPolicy,
+        spared: &[TrackId],
     ) -> Result<Vec<ClipId>, ClipOpError> {
         let transitions = self.transitions.clone();
+        let spared = self.unattached_tracks(spared);
+        // Субтитры не режутся пополам, а теряют вырезанные слова.
+        let captions = match gap {
+            GapPolicy::Keep => ShortenedCaptions::default(),
+            GapPolicy::CloseOnMainTrack | GapPolicy::Close => {
+                self.shorten_captions(range, &spared)?
+            }
+        };
+        let is_free = |project: &Self, fits: &dyn Fn(&Clip) -> bool| {
+            let fits = |clip: &Clip| fits(clip) && !captions.kept.contains(&clip.id());
+            project.free_clips(&spared, fits)
+        };
         for at in [range.start(), range.end()] {
-            let crossing = self.free_clips(|clip| clip.start() < at && at < clip.end());
+            let crossing = is_free(self, &|clip| clip.start() < at && at < clip.end());
             if !crossing.is_empty() {
                 self.split_clips(&crossing, at, LinkPolicy::PreserveLinks)?;
             }
         }
-        let inside =
-            self.free_clips(|clip| clip.start() >= range.start() && clip.end() <= range.end());
+        let inside = is_free(self, &|clip| {
+            clip.start() >= range.start() && clip.end() <= range.end()
+        });
         let shift = -range.duration().ticks();
         let shifts: HashMap<ClipId, i64> = match gap {
             GapPolicy::Keep => HashMap::new(),
-            GapPolicy::CloseOnMainTrack | GapPolicy::Close => self
-                .free_clips(|clip| clip.start() >= range.end())
-                .into_iter()
-                .map(|clip| (clip, shift))
-                .collect(),
+            GapPolicy::CloseOnMainTrack | GapPolicy::Close => {
+                is_free(self, &|clip| clip.start() >= range.end())
+                    .into_iter()
+                    .map(|clip| (clip, shift))
+                    .collect()
+            }
         };
-        if inside.is_empty() && shifts.is_empty() {
+        if inside.is_empty() && shifts.is_empty() && captions.kept.is_empty() {
             return Err(ClipOpError::NothingInRange);
         }
         let mut affected = inside.iter().chain(shifts.keys());
@@ -134,21 +152,25 @@ impl Project {
         }
         self.shift_clips(&shifts)?;
         self.revive_transitions(transitions);
-        Ok(inside)
+        Ok(inside.into_iter().chain(captions.gone).collect())
     }
 
-    fn has_locked_partner(&self, clip: ClipId) -> bool {
+    pub(super) fn has_locked_partner(&self, clip: ClipId) -> bool {
         self.linked_partners(clip)
             .into_iter()
             .filter_map(|partner| self.track_of_clip(partner))
             .any(super::Track::locked)
     }
 
-    /// Клипы незаблокированных дорожек, подходящие под условие.
-    fn free_clips(&self, fits: impl Fn(&Clip) -> bool) -> Vec<ClipId> {
+    /// Клипы незаблокированных дорожек, подходящие под условие. Дорожки `spared` не в счёт.
+    pub(super) fn free_clips(
+        &self,
+        spared: &[TrackId],
+        fits: impl Fn(&Clip) -> bool,
+    ) -> Vec<ClipId> {
         self.tracks()
             .iter()
-            .filter(|track| !track.locked())
+            .filter(|track| !track.locked() && !spared.contains(&track.id()))
             .flat_map(|track| track.clips())
             .filter(|clip| fits(clip))
             .map(Clip::id)

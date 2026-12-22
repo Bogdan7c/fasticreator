@@ -20,11 +20,12 @@ use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec};
 // скорость, состояние дорожки.
 use crate::model::project::{
     Caption, CaptionDress, CaptionEdit, ClipClipboard, ClipEdge, ClipFades, ClipPace, ClipSpec,
-    FineTrim, GapPolicy, LinkPolicy, MaskEdit, Material, MediaPlace, SourceEdit, TakePlace,
-    TrackEffectChange, TrackState, VolumeLine,
+    CutPlace, FineTrim, GapPolicy, LinkPolicy, MaskEdit, Material, MediaPlace, SourceEdit,
+    TakePlace, TrackEffectChange, TrackState, VolumeLine,
 };
 // Импортируем настройки проекта: команда заменяет их целиком.
 use crate::model::settings::ProjectSettings;
+use crate::model::speech_fixes::SpeechFix;
 // Импортируем точное время: границы и позиции команд — время документа, а не пиксели.
 use crate::model::time::{Time, TimeRange};
 
@@ -118,6 +119,20 @@ pub enum EditorCommand {
     RemoveRange {
         range: TimeRange,
         gap: GapPolicy,
+        /// Дорожки, которые правка не трогает: музыка под вырезанной речью.
+        spared: Vec<TrackId>,
+    },
+    /// Записать, что на самом деле сказано в этом месте файла.
+    FixSpeech {
+        media: MediaId,
+        fix: SpeechFix,
+        /// Где это звучит в открытом монтаже.
+        heard: TimeRange,
+    },
+    /// Вернуть вырезанное между двумя кусками одного материала и раздвинуть монтаж.
+    RestoreCuts {
+        places: Vec<CutPlace>,
+        spared: Vec<TrackId>,
     },
     /// Сдвинуть склейку, материал внутри клипа или клип между соседями.
     FineTrim {

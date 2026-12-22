@@ -23,6 +23,7 @@ pub use motion::{
 };
 pub use parameter::{TextParameter, TextUnitLabel};
 pub use parts::{PartStyle, TextPart, TextParts, text_edit};
+pub(crate) use speech::shared_by_letters;
 pub use speech::{WordTime, WordTimes, words_of};
 pub use style::{
     PlateShape, SpokenShape, TextAlignment, TextColor, TextFont, TextFormat, TextInk, TextLayer,

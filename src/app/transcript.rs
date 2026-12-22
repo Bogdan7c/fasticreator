@@ -11,9 +11,11 @@ use crate::engine::{
 };
 use crate::library::LibraryTab;
 use crate::model::ids::MediaId;
+use crate::model::speech_fixes::SpeechFixes;
 use crate::state::player::TransportAction;
 use crate::state::transcript::{
-    SpeechClips, SpeechModelView, SubtitlesView, TranscriptLine, TranscriptStage, TranscriptView,
+    MusicOnMontage, SpeechClips, SpeechModelView, SubtitlesView, TranscriptLine, TranscriptStage,
+    TranscriptView,
 };
 use crate::ui::left_library::TranscriptAction;
 use crate::ui::notices::{speech_error_text, store_error_text};
@@ -41,6 +43,7 @@ struct Considered {
     plan: Arc<PlaybackPlan>,
     automation: Arc<SoundAutomation>,
     offline: HashSet<MediaId>,
+    fixes: SpeechFixes,
 }
 
 pub(super) struct TranscriptDesk {
@@ -242,7 +245,12 @@ impl TranscriptDesk {
 
     /// Держит заказ и строки вровень с монтажом. Пока на вкладку не смотрят и ни о чём не
     /// просили, диск не трогается.
-    fn follow(&mut self, montage: Option<PlayedMontage<'_>>, is_watched: bool) {
+    fn follow(
+        &mut self,
+        montage: Option<PlayedMontage<'_>>,
+        fixes: &SpeechFixes,
+        is_watched: bool,
+    ) {
         self.follow_download();
         // Модель могло скачать другое окно программы.
         if is_watched && !self.is_watched && self.fetch.is_none() {
@@ -257,16 +265,18 @@ impl TranscriptDesk {
             Arc::ptr_eq(&known.plan, montage.plan)
                 && Arc::ptr_eq(&known.automation, montage.automation)
                 && known.offline == *montage.offline
+                && known.fixes.is_same(fixes)
         });
         if !is_known {
             self.considered = Some(Considered {
                 plan: montage.plan.clone(),
                 automation: montage.automation.clone(),
                 offline: montage.offline.clone(),
+                fixes: fixes.clone(),
             });
             self.is_ordered = false;
         }
-        let spoken = SpokenMontage::new(montage.plan, montage.automation, montage.offline);
+        let spoken = SpokenMontage::new(montage.plan, montage.automation, montage.offline, fixes);
         if !self.is_ordered && self.failure.is_none() {
             let needs = spoken.needs(montage.position);
             self.clips = if !needs.is_empty() {
@@ -332,6 +342,7 @@ impl TranscriptDesk {
             clips: self.clips,
             lines: self.lines.clone(),
             subtitles: SubtitlesView::default(),
+            music: MusicOnMontage::default(),
         }
     }
 
@@ -347,10 +358,12 @@ impl EditorApp {
         let is_watched = self.workspace.settings().library_visible
             && self.state.library.tab == LibraryTab::Subtitles;
         let montage = self.playback.montage(self.sound.automation());
-        self.transcript.follow(montage, is_watched);
+        let fixes = self.controller.document().speech_fixes();
+        self.transcript.follow(montage, fixes, is_watched);
         self.state.transcript = self.transcript.view();
         if is_watched {
             self.state.transcript.subtitles = self.subtitles_view();
+            self.state.transcript.music = self.music_on_montage();
         }
         let is_moving = matches!(
             self.state.transcript.stage,
@@ -372,6 +385,13 @@ impl EditorApp {
             }
             TranscriptAction::CreateCaptions(length) => self.create_captions(length),
             TranscriptAction::ExportSubtitles => self.ask_where_to_save_subtitles(),
+            TranscriptAction::Select(span) => self.state.speech_selection.select(span),
+            TranscriptAction::Cut => self.cut_speech(),
+            TranscriptAction::Restore => self.restore_speech(),
+            TranscriptAction::ToggleKeepMusic => self.workspace.toggle_keep_music(),
+            TranscriptAction::Correct => self.state.speech_selection.correct(),
+            TranscriptAction::StopCorrecting => self.state.speech_selection.stop_correcting(),
+            TranscriptAction::Fix(correction) => self.fix_speech(correction),
             TranscriptAction::GoTo(at) => self.apply_transport_action(TransportAction::Seek(at)),
         }
     }

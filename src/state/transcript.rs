@@ -1,6 +1,6 @@
 //! Что вкладка Captions показывает о речи монтажа.
 use crate::captions::CaptionLength;
-use crate::model::time::Time;
+use crate::model::{ids::MediaId, project::CutPlace, time::Time};
 use std::{ops::Range, sync::Arc};
 
 /// Модель распознавания в списке выбора.
@@ -62,6 +62,18 @@ pub struct TranscriptView {
     pub clips: SpeechClips,
     pub lines: Arc<[TranscriptLine]>,
     pub subtitles: SubtitlesView,
+    pub music: MusicOnMontage,
+}
+
+/// Есть ли на монтаже музыка и что с ней делать, когда вырезают слова.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MusicOnMontage {
+    #[default]
+    Absent,
+    Present {
+        /// Играет дальше целой.
+        is_kept: bool,
+    },
 }
 
 /// Субтитры, которые уже стоят на монтаже.
@@ -87,8 +99,50 @@ impl Default for SubtitlesView {
 impl TranscriptLine {
     /// Байты слова, которое звучит в момент `at`. В паузе звучащим считается последнее сказанное.
     pub fn word_at(&self, at: Time) -> Option<Range<usize>> {
-        let spoken = self.words.iter().rev().find(|word| word.start <= at)?;
+        let mut words = self.words.iter().rev();
+        let spoken = words.find(|word| word.cut.is_none() && word.start <= at)?;
         Some(spoken.text.clone())
+    }
+
+    /// Вырезана ли фраза целиком.
+    pub fn is_cut(&self) -> bool {
+        !self.words.is_empty() && self.words.iter().all(|word| word.cut.is_some())
+    }
+
+    /// Фраза без вырезанных слов: то, что услышит зритель. `None` — не услышит ничего.
+    pub fn heard(&self) -> Option<Self> {
+        if self.words.iter().all(|word| word.cut.is_none()) {
+            return Some(self.clone());
+        }
+        if self.is_cut() {
+            return None;
+        }
+        let mut heard = Self {
+            text: String::with_capacity(self.text.len()),
+            words: Vec::with_capacity(self.words.len()),
+            ..*self
+        };
+        // Место, до которого текст уже разобран.
+        let mut copied = 0;
+        for (index, word) in self.words.iter().enumerate() {
+            let before = self.text.get(copied..word.text.start).unwrap_or_default();
+            heard.text.push_str(before);
+            if word.cut.is_some() {
+                // Вместе со словом уходит и пробел за ним.
+                let next = self.words.get(index + 1);
+                copied = next.map_or(self.text.len(), |next| next.text.start);
+                continue;
+            }
+            let start = heard.text.len();
+            heard.text.push_str(&self.text[word.text.clone()]);
+            heard.words.push(TranscriptWord {
+                text: start..heard.text.len(),
+                ..word.clone()
+            });
+            copied = word.text.end;
+        }
+        heard.text.truncate(heard.text.trim_end().len());
+        Some(heard)
     }
 }
 
@@ -111,4 +165,15 @@ pub struct TranscriptWord {
     pub end: Time,
     /// Какие байты текста фразы оно занимает, вместе со знаками препинания.
     pub text: Range<usize>,
+    pub said: SaidAt,
+    /// Слово вырезано: здесь его можно вернуть. На монтаже оно стоит на шве и длины не имеет.
+    pub cut: Option<CutPlace>,
+}
+
+/// Где в файле звучит слово.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SaidAt {
+    pub media: MediaId,
+    pub start: Time,
+    pub end: Time,
 }

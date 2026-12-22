@@ -1,5 +1,6 @@
 use super::*;
-use crate::state::transcript::TranscriptWord;
+use crate::model::ids::MediaId;
+use crate::state::transcript::{SaidAt, TranscriptWord};
 
 const WIDE: (u32, u32) = (1920, 1080);
 const TALL: (u32, u32) = (1080, 1920);
@@ -9,6 +10,15 @@ fn seconds(value: f64) -> Time {
 }
 
 /// Фраза, где каждое слово звучит `pace` секунд без пауз.
+/// Откуда слово, субтитрам неважно.
+fn said() -> SaidAt {
+    SaidAt {
+        media: MediaId::from_value(1),
+        start: Time::ZERO,
+        end: Time::ZERO,
+    }
+}
+
 fn line(text: &str, start: f64, pace: f64) -> TranscriptLine {
     let words = crate::model::text::words_of(text).enumerate();
     let words: Vec<_> = words
@@ -16,6 +26,8 @@ fn line(text: &str, start: f64, pace: f64) -> TranscriptLine {
             start: seconds(start + pace * place as f64),
             end: seconds(start + pace * (place + 1) as f64),
             text,
+            said: said(),
+            cut: None,
         })
         .collect();
     TranscriptLine {
@@ -139,6 +151,8 @@ fn writing_without_spaces_is_not_given_any() {
         start: seconds(at as f64 * 0.1),
         end: seconds((at + 3) as f64 * 0.1),
         text: at..at + sign.len_utf8(),
+        said: said(),
+        cut: None,
     });
     let line = TranscriptLine {
         start: seconds(0.0),

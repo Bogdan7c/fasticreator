@@ -13,7 +13,9 @@ use crate::library::CreativeEntry;
 use crate::model::creative::{EffectKind, TransitionKind};
 use crate::model::ids::{CompoundId, MediaId};
 use crate::model::project::{Material, SourceEdit};
-use crate::model::time::Time;
+use crate::model::speech_fixes::SpeechFix;
+use crate::model::time::{Time, TimeRange};
+use crate::state::speech_selection::WordSpan;
 use crate::title_styles::StylePlace;
 
 // Импортируем строку очереди импорта.
@@ -31,10 +33,30 @@ pub enum TranscriptAction {
     ChooseModel(String),
     /// Перейти к этому месту монтажа.
     GoTo(Time),
+    Select(WordSpan),
+    /// Вырезать выделенные слова из монтажа.
+    Cut,
+    /// Вернуть вырезанные слова.
+    Restore,
+    /// Оставлять ли музыку целой, когда вырезают слова.
+    ToggleKeepMusic,
+    /// Открыть выделенные слова для исправления.
+    Correct,
+    StopCorrecting,
+    Fix(SpeechCorrection),
     /// Поставить речь на монтаж субтитрами вместо прежних таких же.
     CreateCaptions(CaptionLength),
     /// Сохранить все субтитры монтажа файлом SRT.
     ExportSubtitles,
+}
+
+/// Исправленные слова.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpeechCorrection {
+    pub media: MediaId,
+    pub fix: SpeechFix,
+    /// Где это звучит на монтаже.
+    pub heard: TimeRange,
 }
 
 // Намерение панели библиотеки.

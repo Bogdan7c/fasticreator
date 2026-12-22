@@ -151,6 +151,12 @@ impl EditorApp {
             EditorActionRequest::Undo => self.apply_actions(vec![EditorAction::Undo]),
             EditorActionRequest::Redo => self.apply_actions(vec![EditorAction::Redo]),
             EditorActionRequest::SelectTool(tool) => self.state.timeline.select_tool(tool),
+            // Щелчок был по словам расшифровки: из монтажа уходят они.
+            EditorActionRequest::DeleteSelection | EditorActionRequest::RippleDeleteSelection
+                if self.selected_speech().is_some() =>
+            {
+                self.cut_speech();
+            }
             // Щелчок был по карточке библиотеки: стереть вместо неё клип монтажа нельзя.
             EditorActionRequest::DeleteSelection | EditorActionRequest::RippleDeleteSelection
                 if let Some(material) = self.library_selection_to_delete() =>
@@ -292,7 +298,8 @@ impl EditorApp {
                 Availability::disabled(EMPTY_CLIPBOARD)
             }
             EditorActionRequest::DeleteSelection | EditorActionRequest::RippleDeleteSelection
-                if self.library_selection_to_delete().is_some() =>
+                if self.selected_speech().is_some()
+                    || self.library_selection_to_delete().is_some() =>
             {
                 Availability::enabled()
             }

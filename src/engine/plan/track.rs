@@ -167,6 +167,11 @@ impl PlaybackClip {
         self.clip.enabled()
     }
 
+    /// Сколько вырезано между этим клипом и следующим, см. [`Clip::cut_before`].
+    pub fn cut_before(&self, next: &Self) -> Option<Time> {
+        self.clip.cut_before(&next.clip)
+    }
+
     /// Какой кусок материала показан.
     pub fn source_range(&self) -> crate::model::time::TimeSpan {
         self.clip.source_range()

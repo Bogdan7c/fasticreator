@@ -33,6 +33,7 @@ pub mod mask;
 // Скорость клипа, которая меняется по ходу материала.
 pub mod sound_care;
 pub mod sound_mix;
+pub mod speech_fixes;
 pub mod speed_curve;
 pub mod volume_scale;
 // Подмодуль маркеров линейки: отмеченные точки времени внутри проекта.

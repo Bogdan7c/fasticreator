@@ -10,7 +10,10 @@ use crate::{
     project_file::{
         LoadError,
         read::decode,
-        schema::{FORMAT_VERSION, FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_MIX},
+        schema::{
+            FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_MIX,
+            FORMAT_VERSION_WITHOUT_SPEECH_FIXES,
+        },
         write::encode,
     },
 };
@@ -108,7 +111,10 @@ fn file_of(project: &Project) -> Value {
 #[test]
 fn a_fully_decorated_title_survives_the_file() {
     let (project, clip) = decorated();
-    assert_eq!(file_of(&project)["version"], json!(FORMAT_VERSION));
+    assert_eq!(
+        file_of(&project)["version"],
+        json!(FORMAT_VERSION_WITHOUT_SPEECH_FIXES)
+    );
     let opened = decode(&encode(&project).unwrap()).unwrap();
     assert_eq!(
         opened.clip(clip).unwrap().text_presentation(),
@@ -129,7 +135,10 @@ fn a_title_remembers_when_its_words_are_spoken() {
     for edit in spoken {
         project.edit_clip_text(clip, edit).unwrap();
     }
-    assert_eq!(file_of(&project)["version"], json!(FORMAT_VERSION));
+    assert_eq!(
+        file_of(&project)["version"],
+        json!(FORMAT_VERSION_WITHOUT_SPEECH_FIXES)
+    );
     let opened = decode(&encode(&project).unwrap()).unwrap();
     let title = |project: &Project| project.clip(clip).unwrap().text_presentation().cloned();
     assert_eq!(title(&opened), title(&project));
@@ -145,7 +154,10 @@ fn a_title_remembers_when_its_words_are_spoken() {
     let opened = read(&file).unwrap();
     assert_eq!(title(&opened).unwrap().words().as_slice().len(), 2);
     assert_eq!(file_of(&opened).pointer(place), file.pointer(place));
-    assert_eq!(file_of(&opened)["version"], json!(FORMAT_VERSION));
+    assert_eq!(
+        file_of(&opened)["version"],
+        json!(FORMAT_VERSION_WITHOUT_SPEECH_FIXES)
+    );
 
     file.pointer_mut(place).unwrap()["words"] = json!([word(0, 5, 0)]);
     let broken = read(&file).err();

@@ -80,6 +80,7 @@ mod panel_chrome;
 // Подмодуль потока импорта: от выбранного файла до источника документа.
 mod caption_actions;
 mod import_flow;
+mod speech_actions;
 // Маршрут creative provider actions к controller без разрастания центрального app-модуля.
 mod creative_actions;
 // Подмодуль app-owned preview pipeline: snapshot документа, transport и gate свежих кадров.
@@ -373,6 +374,7 @@ impl EditorApp {
         self.state.mask_tool.close();
         self.state.title_tool = Default::default();
         self.state.caption_length = None;
+        self.state.speech_selection.clear();
         self.state.timeline.range.clear();
         self.state.sequences = SequenceTrail::default();
         // Расчёты прежнего проекта к новому не относятся: очередь начинается с нового поколения.
@@ -1740,6 +1742,8 @@ mod library_search_tests;
 mod library_tests;
 #[cfg(test)]
 mod random_edits_tests;
+#[cfg(test)]
+mod speech_edit_tests;
 #[cfg(test)]
 mod transcript_tests;
 // Перенос клипов мышью с магнитом: перестановка, другая дорожка, новая дорожка.

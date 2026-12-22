@@ -54,7 +54,7 @@ mod cards;
 
 // Импортируем намерения наружу: их применяет слой приложения.
 mod source_menu;
-pub use actions::{LibraryAction, TranscriptAction};
+pub use actions::{LibraryAction, SpeechCorrection, TranscriptAction};
 // Импортируем данные карточки: панель собирает ряды по ним.
 use cards::{CardRow, grid_card, grid_row_height, list_row, list_row_height};
 use tabs::tab_button;

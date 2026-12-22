@@ -1,0 +1,102 @@
+//! Поле, в котором исправляют слова прямо на их месте в тексте.
+use crate::{
+    config::AppConfig,
+    model::speech_fixes::SpeechFix,
+    state::speech_selection::Correctable,
+    ui::left_library::{LibraryAction, SpeechCorrection, TranscriptAction},
+};
+use egui::{
+    Area, Context, FontId, Id, Key, Order, Pos2, Response, TextEdit, Ui, Vec2,
+    text::{CCursor, CCursorRange},
+    text_edit::TextEditState,
+};
+
+const TEXT_SIZE: f32 = 13.0;
+const LEAST_WIDTH: f32 = 110.0;
+/// Запас справа: исправленное часто длиннее.
+const ROOM_TO_TYPE: f32 = 40.0;
+/// Рамка поля вокруг текста: буквы остаются там же, где стояли.
+const FRAME: Vec2 = Vec2::new(8.0, 6.0);
+
+/// Набранное, пока поле открыто. Другое слово начинается с чистого листа.
+#[derive(Clone)]
+struct Draft {
+    words: (i64, i64),
+    text: String,
+    /// Старые слова уже выделены: набранное встанет вместо них.
+    is_selected: bool,
+}
+
+/// `at` — верхний левый угол исправляемых слов.
+pub(super) fn show(
+    ui: &Ui,
+    at: Pos2,
+    words: &Correctable<'_>,
+    config: &AppConfig,
+    actions: &mut Vec<LibraryAction>,
+) {
+    let context = ui.ctx();
+    let memory = Id::new("speech correction");
+    let key = (words.start.ticks(), words.end.ticks());
+    let known = context.data(|data| data.get_temp::<Draft>(memory));
+    let known = known.filter(|draft| draft.words == key);
+    let is_new = known.is_none();
+    let mut draft = known.unwrap_or_else(|| Draft {
+        words: key,
+        text: words.text.to_owned(),
+        is_selected: false,
+    });
+    let response = field(ui, memory, at, &mut draft.text, config);
+    if is_new {
+        response.request_focus();
+    }
+    // Без фокуса поле забывает выделение, а фокус приходит не в первом кадре.
+    if response.has_focus() && !draft.is_selected {
+        select_all(context, response.id, &draft.text);
+        draft.is_selected = true;
+    }
+    if is_new || !response.lost_focus() {
+        context.data_mut(|data| data.insert_temp(memory, draft));
+        return;
+    }
+    context.data_mut(|data| data.remove::<Draft>(memory));
+    let is_cancelled = ui.input(|input| input.key_pressed(Key::Escape));
+    let fix = SpeechFix::new(words.start, words.end, &draft.text);
+    // Пустое поле ничего не значит: чтобы слов не было, их вырезают.
+    let fix = fix.filter(|fix| !is_cancelled && fix.text() != words.text);
+    let action = fix.map_or(TranscriptAction::StopCorrecting, |fix| {
+        TranscriptAction::Fix(SpeechCorrection {
+            media: words.media,
+            heard: words.heard,
+            fix,
+        })
+    });
+    actions.push(LibraryAction::Transcript(action));
+}
+
+fn field(ui: &Ui, memory: Id, at: Pos2, text: &mut String, config: &AppConfig) -> Response {
+    let font = FontId::proportional(TEXT_SIZE);
+    let ink = config.theme.text_primary;
+    let measured = ui.painter().layout_no_wrap(text.clone(), font.clone(), ink);
+    let width = (measured.size().x + ROOM_TO_TYPE).max(LEAST_WIDTH);
+    let area = Area::new(memory.with("area"))
+        .order(Order::Foreground)
+        .fixed_pos(at - FRAME);
+    let area = area.show(ui.ctx(), |ui| {
+        let frame = egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(4, 2));
+        let edit = TextEdit::singleline(text)
+            .id(memory.with("field"))
+            .font(font)
+            .desired_width(width);
+        frame.show(ui, |ui| ui.add(edit)).inner
+    });
+    area.inner
+}
+
+fn select_all(context: &Context, field: Id, text: &str) {
+    let mut state = TextEditState::load(context, field).unwrap_or_default();
+    let end = CCursor::new(text.chars().count());
+    let all = CCursorRange::two(CCursor::new(0), end);
+    state.cursor.set_char_range(Some(all));
+    state.store(context, field);
+}

@@ -8,6 +8,7 @@ use crate::model::media::{MediaSourceSpec, MediaStreams};
 use crate::model::project::{ClipSpec, MediaPlace, NewTrackPlace, Project, Speed};
 use crate::model::time::{Time, TimeRange};
 use crate::state::player::TransportAction;
+use crate::state::speech_selection::{WordKey, WordSpan};
 use egui::Vec2;
 use egui_kittest::{Harness, kittest::Queryable as _};
 use media_engine::test_support::spoken;
@@ -31,6 +32,36 @@ pub(super) fn gallery(mode: Evidence) {
     let mut ui = heard_window("light");
     evidence(&mut ui, "light-transcript", mode);
     captions(mode);
+    by_text("dark", "speech-cut", mode);
+    by_text("light", "light-speech-cut", mode);
+}
+
+/// Монтаж по тексту: слово вырезано, выделены слова по обе стороны от него. Для тёмной темы ещё
+/// и поле, в котором слово исправляют.
+fn by_text(theme: &str, name: &str, mode: Evidence) {
+    let mut ui = heard_window(theme);
+    let select = |ui: &mut Harness<'static, EditorApp>, words: [usize; 2]| {
+        let state = &mut ui.state_mut().state;
+        let line = &state.transcript.lines[1];
+        let [anchor, head] = words.map(|word| WordKey::of(&line.words[word]));
+        state.speech_selection.select(WordSpan { anchor, head });
+        settle(ui);
+    };
+    select(&mut ui, [2, 3]);
+    ui.get_by_label("Cut").click();
+    settle(&mut ui);
+    select(&mut ui, [1, 4]);
+    ui.remove_cursor();
+    settle(&mut ui);
+    evidence(&mut ui, name, mode);
+    if theme == "dark" {
+        select(&mut ui, [9, 9]);
+        ui.get_by_label("Correct").click();
+        settle(&mut ui);
+        ui.remove_cursor();
+        settle(&mut ui);
+        evidence(&mut ui, "speech-correction", mode);
+    }
 }
 
 /// Речь услышана вся: выбор субтитров, а потом они на монтаже и вид одного из них в инспекторе.

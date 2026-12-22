@@ -3,6 +3,7 @@
 
 // Импортируем подсостояния зон окна.
 use super::sequence::SequenceTrail;
+use super::speech_selection::SpeechSelection;
 use super::transcript::TranscriptView;
 use super::voice::{VoiceCleaningView, VoiceView};
 use super::{
@@ -69,6 +70,7 @@ pub struct UiState {
     pub voice_cleaning: HashMap<ClipId, VoiceCleaningView>,
     /// Речь монтажа текстом.
     pub transcript: TranscriptView,
+    pub speech_selection: SpeechSelection,
     /// Идущая запись голоса.
     pub voice: Option<VoiceView>,
     /// Время кадра, в котором сообщение появилось на экране.

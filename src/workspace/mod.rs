@@ -228,6 +228,12 @@ impl Workspace {
         self.pending_at = Some(0.0);
     }
 
+    /// Выбор «музыка остаётся целой» переживает перезапуск.
+    pub fn toggle_keep_music(&mut self) {
+        self.settings.keep_music = !self.settings.keep_music;
+        self.pending_at = Some(0.0);
+    }
+
     // Заставляем авто-панели следовать за планом: egui помнит размер панели между кадрами и
     // игнорирует `default_size`, поэтому без этого авто-панель не менялась бы вместе с окном,
     // а `observe_size` принял бы её старый размер за правку пользователя.
@@ -363,6 +369,7 @@ impl Workspace {
             theme: self.settings.theme,
             autosave: self.settings.autosave,
             speech_model: self.settings.speech_model.take(),
+            keep_music: self.settings.keep_music,
             ..WorkspaceSettings::from_layout(layout)
         };
         // Забываем размеры, которые egui помнит для панелей: иначе стартовые не применятся.

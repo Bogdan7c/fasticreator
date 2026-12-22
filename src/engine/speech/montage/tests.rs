@@ -3,7 +3,7 @@ use super::*;
 use crate::engine::automation::Hearing;
 use crate::model::ids::TrackId;
 use crate::model::media::{MediaSourceSpec, MediaStreams};
-use crate::model::project::{ClipSpec, LinkPolicy, Project, Speed, TrackState};
+use crate::model::project::{ClipSpec, GapPolicy, LinkPolicy, Project, Speed, TrackState};
 use crate::model::settings::ProjectSettings;
 use crate::model::sound_care::RoleChoice;
 use crate::model::time::TimeRange;
@@ -51,7 +51,17 @@ impl Studio {
         let plan = PlaybackPlan::snapshot(&self.project).unwrap();
         let automation = SoundAutomation::of(&plan, &Hearing::default());
         let offline = offline.iter().copied().collect();
-        ask(&SpokenMontage::new(&plan, &automation, &offline))
+        ask(&SpokenMontage::new(
+            &plan,
+            &automation,
+            &offline,
+            self.project.speech_fixes(),
+        ))
+    }
+
+    fn said(&self, spoken: &[Spoken]) -> Vec<TranscriptLine> {
+        let transcripts = Transcripts::from_iter([(VOICE.into(), spoken.to_vec())]);
+        self.ask(&[], |montage| montage.lines(&transcripts))
     }
 
     /// Фразы и секунды, на которых они звучат.
@@ -103,22 +113,102 @@ fn a_split_phrase_is_shown_once() {
     assert_eq!(lines[1], line("два", 21.0, 24.0));
 }
 
-/// Из фразы, от которой в монтаже осталась часть, видны только слова, которые слышно.
+/// Вырезанные слова остаются в своей фразе, стоят на шве и помнят, как их вернуть.
 #[test]
-fn a_cut_phrase_keeps_the_words_that_are_heard() {
+fn cut_words_stay_in_their_phrase() {
     let mut studio = Studio::new();
-    studio.put(0.0, 2.0, 10.0);
+    let first = studio.put(0.0, 2.0, 10.0);
     studio.put(2.0, 1.0, 13.0);
-    let phrase = spoken("раз два, три четыре", 10.0, 4.0);
-    let transcripts = Transcripts::from_iter([(VOICE.into(), vec![phrase])]);
-    let lines = studio.ask(&[], |montage| montage.lines(&transcripts));
-    let texts: Vec<_> = lines.iter().map(|line| &*line.text).collect();
-    assert_eq!(texts, ["раз два,", "четыре"]);
-    let word = &lines[0].words[1];
-    assert_eq!(lines[0].text[word.text.clone()], *"два,");
-    assert_eq!((word.start, word.end), (seconds(1.0), seconds(2.0)));
-    assert_eq!(lines[1].text[lines[1].words[0].text.clone()], *"четыре");
-    assert_eq!((lines[1].start, lines[1].end), (seconds(2.0), seconds(3.0)));
+    let lines = studio.said(&[spoken("раз два, три четыре", 10.0, 4.0)]);
+    let [line] = &lines[..] else {
+        panic!("фраза распалась: {lines:?}");
+    };
+    assert_eq!(line.text, "раз два, три четыре");
+    assert_eq!((line.start, line.end), (seconds(0.0), seconds(3.0)));
+    let cut = line.words[2].cut.unwrap();
+    assert_eq!(cut.before, first);
+    assert_eq!((cut.from, cut.to), (seconds(0.0), seconds(1.0)));
+    assert_eq!(line.words[2].start, seconds(2.0));
+    let heard = line.heard().unwrap();
+    assert_eq!(heard.text, "раз два, четыре");
+    let last = heard.words.last().unwrap();
+    assert_eq!(heard.text[last.text.clone()], *"четыре");
+    assert_eq!((last.start, last.end), (seconds(2.0), seconds(3.0)));
+}
+
+#[test]
+fn a_phrase_that_is_cut_out_whole_stands_on_the_seam() {
+    let mut studio = Studio::new();
+    studio.put(0.0, 5.0, 10.0);
+    studio.put(5.0, 5.0, 30.0);
+    let lines = studio.lines();
+    let expected = [
+        line("раз", 0.0, 4.0),
+        line("два", 5.0, 5.0),
+        line("три", 5.0, 9.0),
+    ];
+    assert_eq!(lines, expected);
+    // Другой файл между кусками: это уже не вырезанное, а перестановка.
+    let mut studio = Studio::new();
+    studio.put(0.0, 5.0, 10.0);
+    studio.put(6.0, 5.0, 30.0);
+    assert_eq!(studio.lines().len(), 2);
+}
+
+/// Внутри составного клипа вырезанное видно только там, а разрезанный составной показывает своё.
+#[test]
+fn a_cut_compound_clip_shows_its_own_cut_words() {
+    let mut studio = Studio::new();
+    let whole = studio.put(0.0, 10.0, 10.0);
+    let links = LinkPolicy::PreserveLinks;
+    let folded = studio.project.fold_into_compound(&[whole], links).unwrap();
+    let words = [spoken("раз два три четыре", 10.0, 4.0)];
+    let range = TimeRange::new(seconds(1.0), seconds(2.0)).unwrap();
+    studio
+        .project
+        .remove_range(range, GapPolicy::Close, &[])
+        .unwrap();
+    let lines = studio.said(&words);
+    assert_eq!(lines.len(), 1);
+    let cut: Vec<_> = lines[0]
+        .words
+        .iter()
+        .map(|word| word.cut.is_some())
+        .collect();
+    assert_eq!(cut, [false, true, false, false]);
+    assert_eq!(lines[0].words[1].cut.unwrap().before, folded.clips[0]);
+}
+
+/// Исправленное слово остаётся исправленным, даже если другая модель услышала здесь иное.
+#[test]
+fn a_fix_belongs_to_the_moment_in_the_file() {
+    let mut studio = Studio::new();
+    studio.put(0.0, 10.0, 10.0);
+    let fix = SpeechFix::new(seconds(11.0), seconds(12.0), "Анна Петрова,").unwrap();
+    studio
+        .project
+        .fix_speech(
+            studio.voice,
+            fix,
+            TimeRange::new(Time::ZERO, seconds(1.0)).unwrap(),
+        )
+        .unwrap();
+    for (heard, fixed) in [
+        ("раз аня, три четыре", "раз Анна Петрова, три четыре"),
+        (
+            "один ан ня три пять семь восемь шесть",
+            "один ан Анна Петрова, пять семь восемь шесть",
+        ),
+    ] {
+        let lines = studio.said(&[spoken(heard, 10.0, 4.0)]);
+        assert_eq!(lines[0].text, fixed);
+        for word in &lines[0].words {
+            let word = &fixed[word.text.clone()];
+            assert!(!word.is_empty() && !word.contains(' '), "{word:?}");
+        }
+        let words = lines[0].words.windows(2);
+        assert!(words.into_iter().all(|pair| pair[0].start <= pair[1].start));
+    }
 }
 
 #[test]

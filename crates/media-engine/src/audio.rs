@@ -520,29 +520,39 @@ impl Stack {
         let frames = block.len() / channels;
         let replaced = open.replaced_style(clip, clip_sample, frames);
         let ramp = RAMP.min(frames);
+        // Громкость клипа на отсчёте `frame` блока; пока вид клипа сменяется — и прежняя тоже.
+        let gains_at = |frame: usize| {
+            let sample = clip_sample + frame as i64;
+            let inside = MediaTime::from_samples(sample, format.sample_rate);
+            let at = clip.range.start.saturating_add(inside);
+            let fade = fade(clip, inside);
+            let gain = clip.style.gain_at(at) * fade;
+            let previous = replaced.as_ref().filter(|_| frame <= ramp);
+            let previous = previous.map_or(gain, |style| style.gain_at(at) * fade);
+            (gain, previous)
+        };
+        let (mut gain, mut previous) = gains_at(0);
         for (step, (target, source)) in block
             .chunks_mut(GAIN_STEP * channels)
             .zip(samples.chunks(GAIN_STEP * channels))
             .enumerate()
         {
-            let inside = MediaTime::from_samples(
-                clip_sample + (step * GAIN_STEP) as i64,
-                format.sample_rate,
-            );
-            let at = clip.range.start.saturating_add(inside);
-            let fade = fade(clip, inside);
-            let gain = clip.style.gain_at(at) * fade;
             let first = step * GAIN_STEP;
-            let previous = replaced.as_ref().filter(|_| first < ramp);
-            let previous = previous.map_or(gain, |style| style.gain_at(at) * fade);
+            let length = target.len() / channels;
+            // Между замерами громкость идёт прямой: ступеньки на коротком спаде слышны щелчками.
+            let (next_gain, next_previous) = gains_at(first + length);
             let frames = target.chunks_mut(channels).zip(source.chunks(channels));
             for (index, (target, source)) in frames.enumerate() {
+                let within = index as f32 / length as f32;
+                let new = gain + (next_gain - gain) * within;
+                let old = previous + (next_previous - previous) * within;
                 let share = ((first + index + 1) as f32 / ramp as f32).min(1.0);
-                let gain = previous + (gain - previous) * share;
+                let gain = old + (new - old) * share;
                 for (sum, sample) in target.iter_mut().zip(source) {
                     *sum += sample * gain;
                 }
             }
+            (gain, previous) = (next_gain, next_previous);
         }
         Ok(())
     }

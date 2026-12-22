@@ -138,8 +138,10 @@ pub fn captions(
     dress: &CaptionDress,
     stage: &CaptionStage,
 ) -> Vec<Caption> {
+    // Вырезанные слова зритель не услышит, значит и читать их незачем.
+    let heard: Vec<_> = lines.iter().filter_map(TranscriptLine::heard).collect();
     let limits = length.limits(dress, stage.frame);
-    timing::timed(cut::cut(lines, &limits), stage)
+    timing::timed(cut::cut(&heard, &limits), stage)
 }
 
 #[cfg(test)]

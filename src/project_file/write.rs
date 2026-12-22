@@ -35,10 +35,11 @@ use super::schema::{
     AnimationFile, AudioFile, ClipContentFile, ClipFile, EffectFile, EffectKindFile, FORMAT_NAME,
     FORMAT_VERSION, FORMAT_VERSION_WITHOUT_ANIMATION, FORMAT_VERSION_WITHOUT_CLEAN_VOICE,
     FORMAT_VERSION_WITHOUT_COMPOUNDS, FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_MASKS,
-    FORMAT_VERSION_WITHOUT_MIX, FORMAT_VERSION_WITHOUT_SPOKEN_WORDS, FileEnvelope, FrameRateFile,
-    FrameSizeFile, MarkerFile, MediaKindFile, MediaStreamsFile, PreviewQualityFile, ProjectFile,
-    RangeFile, RationalFile, SettingsFile, SourceFile, StyleFile, TrackFile, TrackKindFile,
-    TransitionFile, TransitionKindFile,
+    FORMAT_VERSION_WITHOUT_MIX, FORMAT_VERSION_WITHOUT_SPEECH_FIXES,
+    FORMAT_VERSION_WITHOUT_SPOKEN_WORDS, FileEnvelope, FrameRateFile, FrameSizeFile, MarkerFile,
+    MediaKindFile, MediaStreamsFile, PreviewQualityFile, ProjectFile, RangeFile, RationalFile,
+    SettingsFile, SourceFile, SpeechFixFile, StyleFile, TrackFile, TrackKindFile, TransitionFile,
+    TransitionKindFile,
 };
 // Превращаем документ в текст файла проекта.
 pub fn encode(project: &Project) -> Result<Vec<u8>, WriteError> {
@@ -77,8 +78,10 @@ fn format_version(project: &Project) -> u32 {
     let has_spoken_words = |clip: &Clip| clip.text_presentation().is_some_and(is_spoken);
     let has_ceiling = project.settings().audio().ceiling() != Volume::UNITY;
     let has_automation = has_track(project, |track| !is_mixed_by_hand(track));
-    if has(has_spoken_words) {
+    if !project.speech_fixes().is_empty() {
         FORMAT_VERSION
+    } else if has(has_spoken_words) {
+        FORMAT_VERSION_WITHOUT_SPEECH_FIXES
     } else if has(has_clean_voice) {
         FORMAT_VERSION_WITHOUT_SPOKEN_WORDS
     } else if has_ceiling || has(has_voice_care) || has_automation {
@@ -147,6 +150,16 @@ fn project_file(project: &Project) -> ProjectFile {
         markers,
         transitions,
         compounds: compound_files(project),
+        speech_fixes: project
+            .speech_fixes()
+            .iter()
+            .map(|(source, fix)| SpeechFixFile {
+                source: source.value(),
+                start_ticks: fix.start().ticks(),
+                end_ticks: fix.end().ticks(),
+                text: fix.text().to_owned(),
+            })
+            .collect(),
     }
 }
 
@@ -618,6 +631,7 @@ mod tests {
                 transitions: Vec::new(),
             },
             compounds: Vec::new(),
+            speech_fixes: Vec::new(),
         })
         .expect("документ должен собраться");
         // Печатаем файл.

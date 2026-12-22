@@ -14,6 +14,7 @@
 use crate::model::clip_style::ClipStyle;
 use crate::model::sound_care::{Ducking, RoleChoice, VoiceCare};
 use crate::model::sound_mix::{Balance, TrackMix, Volume};
+use crate::model::speech_fixes::SpeechFixes;
 // Импортируем творческие данные клипа и переходы проекта.
 use crate::model::creative::{EffectStack, Transition};
 use crate::model::text::{SubtitleOrigin, TextEditError, TextPresentation, WordTimes};
@@ -72,6 +73,8 @@ mod retime;
 mod ripple;
 mod ripple_start;
 // Разрез нескольких клипов в одной точке.
+mod speech_edit;
+mod speech_fix;
 mod split;
 mod titles;
 mod track_cleanup;
@@ -103,6 +106,7 @@ pub use placement::{EditPlan, EditStep, PlacedClip, Placement, PlannedClip, Shif
 pub use presence::ClipFades;
 pub use retime::ClipPace;
 pub use source_edits::{Material, SourceEdit};
+pub use speech_edit::CutPlace;
 pub use track_cleanup::TrackCleanup;
 pub use track_effects::TrackEffectChange;
 pub use voice_takes::TakePlace;
@@ -730,6 +734,8 @@ pub enum ClipOpError {
     LinkSameTrack,
     /// Под указанной точкой дорожки нет пустого места между клипами.
     NoGapHere,
+    /// После этого клипа ничего не вырезано: возвращать нечего.
+    NothingCutHere,
     /// В выделенном отрезке времени нечего вырезать.
     NothingInRange,
     /// Клипы не стоят встык: общей склейки у них нет.
@@ -914,6 +920,7 @@ pub struct Project {
     transitions: Vec<Transition>,
     /// Составные клипы и закрытые монтажи; дорожки, маркеры и переходы выше — открытый.
     compounds: compound::Compounds,
+    speech_fixes: SpeechFixes,
     // Выдача идентификаторов живёт в документе: значения не повторяются после сохранения.
     ids: IdAllocator,
 }
@@ -925,6 +932,7 @@ impl PartialEq for Project {
         self.settings == other.settings
             && self.media == other.media
             && self.ids == other.ids
+            && self.speech_fixes == other.speech_fixes
             && self.same_montages(other)
     }
 }
@@ -957,6 +965,7 @@ impl Project {
             markers: Vec::new(),
             transitions: Vec::new(),
             compounds: compound::Compounds::default(),
+            speech_fixes: SpeechFixes::default(),
             // Счётчик начинает выдачу с первого значения.
             ids: IdAllocator::default(),
         }

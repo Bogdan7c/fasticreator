@@ -11,7 +11,7 @@ use crate::model::{
     project::{ClipContent, ClipMotion},
     settings::AudioSettings,
     speed_curve::{self, SoundPitch},
-    time::{Time, TimeRange},
+    time::{TICKS_PER_SECOND, Time, TimeRange},
 };
 use media_engine::timeline::AudioEffect;
 use media_engine::{
@@ -128,6 +128,7 @@ fn montage_timeline(
     let settings = plan.settings();
     let rate = settings.frame_rate().ratio();
     let transitions = Transitions::new(montage);
+    let seams = Seams::of(montage);
     Timeline {
         canvas: PixelSize {
             width: settings.frame_size().width(),
@@ -158,7 +159,7 @@ fn montage_timeline(
         audio_clips: sounding_clips(montage, |_| true)
             // У стоп-кадра звука нет: время в нём стоит.
             .filter(|(_, clip)| clip.motion() != ClipMotion::Hold)
-            .filter_map(|(height, clip)| audio_clip(height, clip, materials, &transitions))
+            .filter_map(|(height, clip)| audio_clip(height, clip, materials, &transitions, &seams))
             .collect(),
         audio_layers: sounding_clips(montage, PlaybackTrack::contributes_to_output)
             .filter_map(|(height, clip)| audio_layer(height, clip))
@@ -476,6 +477,7 @@ fn audio_clip(
     clip: &PlaybackClip,
     materials: &Materials<'_>,
     transitions: &Transitions<'_>,
+    seams: &Seams,
 ) -> Option<AudioClip> {
     if clip.selected_stream().of_material() != Some(MediaKind::Audio) {
         return None;
@@ -505,9 +507,49 @@ fn audio_clip(
         }),
         effects: clip_effects(clip, effects::audio_effect),
         // На склейке с переходом громкостью управляет он.
-        fade_in: fade_length(before, clip.fades().fade_in()),
-        fade_out: fade_length(after, clip.fades().fade_out()),
+        fade_in: fade_length(before, clip.fades().fade_in()).max(seams.before(clip.id())),
+        fade_out: fade_length(after, clip.fades().fade_out()).max(seams.after(clip.id())),
     })
+}
+
+/// Склейки, где из материала что-то вырезано. Волна по их сторонам не сходится, и без короткого
+/// спада на месте вырезанного слова слышен щелчок. Простой разрез не тронут: звук за ним
+/// продолжается отсчёт в отсчёт.
+struct Seams {
+    outgoing: HashSet<ClipId>,
+    incoming: HashSet<ClipId>,
+}
+
+impl Seams {
+    /// Уху хватает, чтобы не слышать щелчка, и мало, чтобы услышать провал громкости.
+    const FADE: Time = Time::from_ticks(TICKS_PER_SECOND / 250);
+
+    fn of(montage: &MontagePlan) -> Self {
+        let pairs = montage.audio().tracks().iter();
+        let pairs = pairs.flat_map(|track| track.clips().windows(2));
+        let cut = pairs.filter(|pair| {
+            let missing = pair[0].cut_before(&pair[1]);
+            missing.is_some_and(|missing| missing > Time::ZERO)
+        });
+        let (outgoing, incoming) = cut.map(|pair| (pair[0].id(), pair[1].id())).unzip();
+        Self { outgoing, incoming }
+    }
+
+    fn before(&self, clip: ClipId) -> MediaTime {
+        Self::fade(self.incoming.contains(&clip))
+    }
+
+    fn after(&self, clip: ClipId) -> MediaTime {
+        Self::fade(self.outgoing.contains(&clip))
+    }
+
+    fn fade(is_cut: bool) -> MediaTime {
+        if is_cut {
+            to_media_time(Self::FADE)
+        } else {
+            MediaTime::ZERO
+        }
+    }
 }
 
 /// Перевод одного эффекта на язык движка в момент от начала клипа.

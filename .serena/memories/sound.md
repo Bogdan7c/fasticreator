@@ -47,3 +47,7 @@ Done on clips, see `mem:neural`.
 
 ## Tests
 `audio/mixing_tests.rs`, `src/engine/mix_tests.rs`, `src/project_file/tests/mix.rs`, `src/editor/volume_edit_tests.rs`, `src/app/sound_tests.rs`, `random_edits_tests.rs::sound_step`, `src/engine/automation/tests.rs`, `src/app/sound_balance/tests.rs`, pictures `mixer`, `light-mixer`, `track-role-menu`. The mock media service treats a file with `voice` in its name as a speaker.
+
+## Joins and gain
+- `engine/timeline.rs::Seams`: a 4 ms fade on both sides of a join where material was cut out. A plain split gets none and stays sample-exact (`engine/seam_tests.rs`).
+- Clip gain is measured every `GAIN_STEP` = 64 samples and goes in a straight line between the measurements: steps on a short fade were audible as clicks.

@@ -70,6 +70,8 @@ pub enum DocumentChange {
     CaptionsPlaced,
     /// Все субтитры из речи сменили вид.
     CaptionsRestyled,
+    /// Исправлен текст речи.
+    SpeechFixed,
     /// Клипы переняли вид скопированного.
     AttributesPasted,
     // Клипы разрезаны: правые половины получили новые идентификаторы.

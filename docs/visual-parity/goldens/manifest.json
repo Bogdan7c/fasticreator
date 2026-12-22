@@ -1,5 +1,5 @@
 {
-  "reviewed": "2026-12-22",
+  "reviewed": "2026-12-23",
   "kind": "Fasticut baseline; not CapCut reference",
   "egui": "0.36.2",
   "harness": "egui_kittest eframe PREDICTABLE",
@@ -241,6 +241,11 @@
       "pixels": "1360x780"
     },
     {
+      "file": "light-speech-cut.png",
+      "sha256": "472968762646ccd2176fec82c16a19f226d1a0d39ced24bdc529ce3e4d9c1e53",
+      "pixels": "1360x780"
+    },
+    {
       "file": "light-speed-line.png",
       "sha256": "a407ea0c874b14cea3c76d86ea9d50b03e4f6ae54e368ea87372aff006bd138b",
       "pixels": "1360x780"
@@ -268,6 +273,16 @@
     {
       "file": "selected-video.png",
       "sha256": "a94f15f7422e794819dc1b8d8c085b454472355fb5e9c3bcfb9fedea6d571988",
+      "pixels": "1360x780"
+    },
+    {
+      "file": "speech-correction.png",
+      "sha256": "de7d508b69ae02e64229aa1e111a12297fc6fa2592df824f39edcd16832c5005",
+      "pixels": "1360x780"
+    },
+    {
+      "file": "speech-cut.png",
+      "sha256": "c76c66d556a6e1d124c9326b1cc507e63a0e83a65251be0d54f7537bf72f48a3",
       "pixels": "1360x780"
     },
     {

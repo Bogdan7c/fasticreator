@@ -269,7 +269,7 @@ fn removed_range_moves_every_free_track_and_leaves_locked_ones() {
     // Отрезок накрывает конец первого клипа и начало второго.
     let gone = montage
         .project
-        .remove_range(range(1.0, 3.0), GapPolicy::Close)
+        .remove_range(range(1.0, 3.0), GapPolicy::Close, &[])
         .unwrap();
     assert_eq!(gone.len(), 4, "по куску от двух клипов и их звука");
     assert_eq!(montage.spans(&[music]), [(0.0, 9.0)]);
@@ -284,7 +284,7 @@ fn removed_range_moves_every_free_track_and_leaves_locked_ones() {
     assert_eq!(montage.project.transitions().len(), 1, "переход потерян");
     let nothing = montage
         .project
-        .remove_range(range(20.0, 21.0), GapPolicy::Close);
+        .remove_range(range(20.0, 21.0), GapPolicy::Close, &[]);
     assert_eq!(nothing, Err(ClipOpError::NothingInRange));
 }
 
@@ -298,7 +298,7 @@ fn range_is_not_cut_when_a_locked_partner_would_fall_behind() {
     // Границы отрезка совпадают со склейками: резать нечего, но звук остался бы на месте.
     let first = TimeRange::new(Time::ZERO, seconds(2.0)).unwrap();
     for gap in [GapPolicy::Close, GapPolicy::Keep] {
-        let result = montage.project.clone().remove_range(first, gap);
+        let result = montage.project.clone().remove_range(first, gap, &[]);
         assert_eq!(result, Err(ClipOpError::LinkedTrackLocked));
     }
 }
@@ -315,7 +315,7 @@ fn removed_range_keeps_offset_picture_and_sound_linked() {
     let range = TimeRange::new(seconds(5.5), seconds(7.0)).unwrap();
     montage
         .project
-        .remove_range(range, GapPolicy::Close)
+        .remove_range(range, GapPolicy::Close, &[])
         .unwrap();
     let last = |kind| {
         let mut tracks = montage.project.tracks().iter();

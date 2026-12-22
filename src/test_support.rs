@@ -306,6 +306,7 @@ pub(crate) fn project_with_asset_path(
             transitions: Vec::new(),
         },
         compounds: Vec::new(),
+        speech_fixes: Vec::new(),
     };
     // Собираем документ: описание заведомо корректно.
     Project::restore(parts).expect("описание должно собраться")

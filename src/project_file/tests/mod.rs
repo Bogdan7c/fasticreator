@@ -14,4 +14,5 @@ mod titles;
 mod branding;
 mod compounds;
 mod mix;
+mod speech;
 mod speed;

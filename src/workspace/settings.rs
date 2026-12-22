@@ -174,6 +174,9 @@ pub struct WorkspaceSettings {
     /// Имя модели распознавания речи. Без ключа — самая точная из каталога.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speech_model: Option<String>,
+    /// Оставлять ли музыку целой, когда слова вырезают по тексту. Без ключа — оставлять.
+    #[serde(default = "default_keep_music")]
+    pub keep_music: bool,
 }
 
 // Стартовые размеры панелей берём из геометрии окна: второго источника значений не заводим.
@@ -217,6 +220,7 @@ impl WorkspaceSettings {
             mixer_visible: false,
             autosave: default_autosave(),
             speech_model: None,
+            keep_music: default_keep_music(),
         }
     }
 
@@ -354,6 +358,10 @@ impl WorkspaceSettings {
 fn is_valid_optional_size(size: Option<f32>) -> bool {
     // Нечисловые значения и бесконечность отвергаются: они ломают расчёт пределов.
     size.is_none_or(|value| value.is_finite() && value > 0.0)
+}
+
+const fn default_keep_music() -> bool {
+    true
 }
 
 const fn default_autosave() -> bool {

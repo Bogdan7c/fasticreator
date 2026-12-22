@@ -1,8 +1,10 @@
 //! Вкладка Captions: кнопка субтитра и речь монтажа текстом.
 //!
 //! Панель не знает, кто слушает и качает: она рисует [`TranscriptView`] и отдаёт намерения.
+mod correcting;
 mod lines;
 mod making;
+mod selected;
 
 use super::{LibraryAction, TranscriptAction, creative, labelled_icon_button};
 use crate::config::AppConfig;
@@ -15,6 +17,7 @@ use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::menu::menu_choice_row;
 use egui::{Align, Layout, Popup, ProgressBar, ScrollArea, Ui};
+use lines::Shown;
 
 /// Пояснение самой многословной модели помещается целиком.
 const MODEL_MENU_WIDTH: f32 = 280.0;
@@ -28,14 +31,19 @@ pub(super) fn show(
 ) {
     header(ui, state, config, actions);
     let search = state.library.query.search.trim().to_lowercase();
+    let selected = state.speech_selection.words(&state.transcript.lines);
+    // Полоса снизу не сдвигает строк: по ним ещё щёлкают.
+    let bar = selected.map_or(0.0, |_| selected::HEIGHT);
+    let height = (ui.available_height() - bar).max(0.0);
     ScrollArea::vertical()
+        .max_height(height)
         .id_salt("captions")
         // Иначе в низком окне список распирает панель, и она заезжает на таймлайн.
         .min_scrolled_height(0.0)
         .auto_shrink([false, false])
         .show(ui, |list| {
             let transcript = &state.transcript;
-            let mut lines = transcript.lines.iter().filter(|line| {
+            let mut lines = transcript.lines.iter().enumerate().filter(|(_, line)| {
                 // Пустой запрос подходит каждой строке, и сравнивать буквы незачем.
                 search.is_empty() || line.text.to_lowercase().contains(&search)
             });
@@ -46,13 +54,16 @@ pub(super) fn show(
                     list.colored_label(config.theme.text_secondary, "Nothing found.");
                 }
                 let found = first.into_iter().chain(lines);
-                lines::show(list, found, state, config, actions);
+                lines::show(list, found, Shown::Found, state, config, actions);
                 return;
             }
             stage(list, transcript, config, actions);
             making::show(list, state, config, actions);
-            lines::show(list, lines, state, config, actions);
+            lines::show(list, lines, Shown::All, state, config, actions);
         });
+    if let Some(words) = selected {
+        selected::show(ui, &words, state, config, actions);
+    }
 }
 
 /// Кнопка субтитра слева, выбор модели речи справа.

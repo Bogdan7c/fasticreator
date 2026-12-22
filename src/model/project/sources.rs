@@ -158,6 +158,7 @@ impl Project {
         let clips = plan.blocking_clips().to_vec();
         // Убираем источник из реестра.
         self.media.remove(media);
+        self.speech_fixes.forget(media);
         // Отдаём описание того, что ушло из документа.
         Ok(MediaRemovalOutcome { media, clips })
     }

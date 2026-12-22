@@ -27,6 +27,7 @@ const NO_PICTURE_HERE: &str = "Move the playhead over a video clip.";
 const NOTHING_TO_REVERSE: &str = "Only video and audio clips can play backward.";
 const ONE_CLIP_TO_NUDGE: &str = "Select one clip to nudge it.";
 const CROP_OUT_OF_SIGHT: &str = "Move the playhead over the clip to crop it.";
+const TOO_CLOSE_TO_THE_EDGE: &str = "The playhead is already at the edge of the clip.";
 const HIDDEN_TRACK: &str = "This track is hidden. Show it to edit the picture.";
 const NOT_A_PICTURE: &str = "Select a video or text clip first.";
 
@@ -57,7 +58,7 @@ impl EditorApp {
         if self.state.selection().clips().is_empty()
             && let Some(range) = self.selected_range()
         {
-            self.remove_range(range, gap);
+            self.remove_range(range, gap, Vec::new());
             return;
         }
         self.apply_command(EditorCommand::DeleteClips {
@@ -93,14 +94,31 @@ impl EditorApp {
         self.split(clips);
     }
 
-    fn split(&mut self, clips: Vec<ClipId>) {
+    fn split(&mut self, mut clips: Vec<ClipId>) {
         if clips.is_empty() {
             self.state.notify(NO_CLIP_HERE);
             return;
         }
+        let at = self.edit_point();
+        let document = self.controller.document();
+        let frame = document.settings().frame_rate().frame_duration();
+        // После плавной смены скорости края клипов стоят между кадрами: разрез рядом с краем
+        // оставил бы обрезок короче кадра, которого не увидеть и не схватить.
+        clips.retain(|clip| {
+            let clip = document.clip(*clip);
+            clip.is_some_and(|clip| {
+                let before = at.ticks() - clip.start().ticks();
+                let after = clip.end().ticks() - at.ticks();
+                before.min(after) >= frame.ticks()
+            })
+        });
+        if clips.is_empty() {
+            self.state.notify(TOO_CLOSE_TO_THE_EDGE);
+            return;
+        }
         self.apply_command(EditorCommand::SplitClips {
             clips,
-            at: self.edit_point(),
+            at,
             links: self.link_policy(),
         });
     }

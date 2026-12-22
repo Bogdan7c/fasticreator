@@ -111,6 +111,7 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         // Связь внутри одной дорожки не выражает пару видео и звука.
         ClipOpError::LinkSameTrack => "Linked clips must stay on different tracks.",
         ClipOpError::NoGapHere => "There is no gap here.",
+        ClipOpError::NothingCutHere => "These words are no longer cut from this place.",
         ClipOpError::NothingInRange => "There is nothing to delete in this range.",
         ClipOpError::ClipsNotAdjacent => "These clips do not share a cut.",
         ClipOpError::NothingToSlip => "This clip has no footage to slip.",
@@ -740,6 +741,7 @@ fn load_error_text(
         }
         // Значение из файла недопустимо: называем причину модели.
         LoadError::Value(error) => model_value_text(*error).to_string(),
+        LoadError::BrokenSpeechFix => "the file contains a broken speech correction".to_string(),
         LoadError::BrokenTextPart => "the file contains a broken title".to_string(),
         LoadError::BrokenMask { .. } => "the file contains an invalid mask".to_string(),
         LoadError::Keyframe(_) => "the file contains an invalid keyframe track".to_string(),

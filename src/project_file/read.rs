@@ -14,6 +14,7 @@ use crate::model::blend::BlendMode;
 use crate::model::project::{ClipFades, ClipMotion};
 use crate::model::sound_care::{Ducking, RoleChoice, SoundRole, VoiceCare};
 use crate::model::sound_mix::{Balance, TrackMix, Volume};
+use crate::model::speech_fixes::SpeechFix;
 use crate::model::text::TextPresentation;
 use std::collections::BTreeMap;
 use std::fs;
@@ -61,8 +62,8 @@ use super::schema::{
     AnimationFile, ClipContentFile, ClipFile, EffectFile, EffectKindFile, FORMAT_NAME,
     FORMAT_VERSION, FileEnvelope, FileHeader, FrameSizeFile, LEGACY_FORMAT_NAME, MarkerFile,
     MediaKindFile, MediaStreamsFile, PreviewQualityFile, ProjectFile, RangeFile, RationalFile,
-    SettingsFile, SoundRoleFile, SourceFile, StyleFile, TrackFile, TrackKindFile, TransitionFile,
-    TransitionKindFile,
+    SettingsFile, SoundRoleFile, SourceFile, SpeechFixFile, StyleFile, TrackFile, TrackKindFile,
+    TransitionFile, TransitionKindFile,
 };
 
 // Сколько знаков чужого имени формата попадает в сообщение об отказе.
@@ -180,7 +181,18 @@ fn restore_parts(file: ProjectFile) -> Result<ProjectRestore, LoadError> {
             .iter()
             .map(compound_of)
             .collect::<Result<_, _>>()?,
+        speech_fixes: file
+            .speech_fixes
+            .iter()
+            .map(speech_fix_of)
+            .collect::<Result<_, _>>()?,
     })
+}
+
+fn speech_fix_of(file: &SpeechFixFile) -> Result<(MediaId, SpeechFix), LoadError> {
+    let [start, end] = [file.start_ticks, file.end_ticks].map(Time::from_ticks);
+    let fix = SpeechFix::new(start, end, &file.text).ok_or(LoadError::BrokenSpeechFix)?;
+    Ok((MediaId::from_value(file.source), fix))
 }
 
 /// Читает один монтаж. Связи между его объектами проверит `Project::restore`.
