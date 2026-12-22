@@ -89,7 +89,7 @@ cargo test -p neural --release --test voice -- --ignored --nocapture   # ско�
 
 ## Распознавание речи
 
-Whisper (OpenAI, лицензия MIT): large-v3 и large-v3-turbo. Файлы модели — как на Hugging Face, без
+Whisper (OpenAI): large-v3 (Apache-2.0) и large-v3-turbo (MIT). Файлы модели — как на Hugging Face, без
 переделки: `speech::FILES`. Размеры сети читаются из самих весов, поэтому подойдёт и другая модель
 этого семейства.
 

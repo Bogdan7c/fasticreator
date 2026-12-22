@@ -1,0 +1,80 @@
+//! Какие модели можно скачать.
+use serde::Deserialize;
+
+/// Модель: набор файлов, которые нужны только вместе.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Model {
+    /// Имя папки на диске и в настройках. Не меняется никогда.
+    pub id: String,
+    pub name: String,
+    /// Чем она хороша, в двух словах.
+    pub about: String,
+    pub license: String,
+    pub files: Vec<RemoteFile>,
+}
+
+impl Model {
+    /// Сколько байт занимает вся модель.
+    pub fn bytes(&self) -> u64 {
+        self.files.iter().map(|file| file.bytes).sum()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RemoteFile {
+    pub name: String,
+    pub url: String,
+    pub bytes: u64,
+    /// Шестнадцатеричная запись строчными буквами.
+    pub sha256: String,
+}
+
+/// Все известные модели по назначению.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Catalogue {
+    /// Распознавание речи. Первая предлагается сразу.
+    pub speech: Vec<Model>,
+}
+
+impl Catalogue {
+    /// Каталог, с которым собрана программа.
+    pub fn built_in() -> Result<Self, toml::de::Error> {
+        toml::from_str(include_str!("catalogue.toml"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn every_model_can_be_fetched_and_checked() {
+        let catalogue = Catalogue::built_in().unwrap();
+        let ids: HashSet<_> = catalogue.speech.iter().map(|model| &model.id).collect();
+        assert_eq!(ids.len(), catalogue.speech.len(), "у каждой своя папка");
+        assert_eq!(catalogue.speech[0].id, "whisper-large-v3");
+        let is_plain =
+            |name: &str| !name.is_empty() && !name.contains(['/', '\\']) && !name.starts_with('.');
+        for model in &catalogue.speech {
+            assert!(is_plain(&model.id));
+            assert!(!model.files.is_empty());
+            for file in &model.files {
+                assert!(is_plain(&file.name), "{}", file.name);
+                assert!(file.url.starts_with("https://"), "{}", file.url);
+                // Ветка в адресе однажды показала бы другой файл.
+                assert!(!file.url.contains("/main/"), "{}", file.url);
+                assert_eq!(file.sha256.len(), 64);
+                assert!(
+                    file.sha256
+                        .bytes()
+                        .all(|digit| matches!(digit, b'0'..=b'9' | b'a'..=b'f'))
+                );
+                assert!(file.bytes > 0);
+            }
+        }
+    }
+}

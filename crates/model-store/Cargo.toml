@@ -1,0 +1,23 @@
+# Склад моделей Fasticut: какие нейросети можно скачать, откуда, и всё ли с файлами в порядке.
+# Крейт не знает ни про видеокарту, ни про окно: он отвечает только за файлы на диске.
+[package]
+name = "model-store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+# Свободное место на диске: узнать до скачивания, а не посреди него.
+rustix = { version = "1.1", features = ["fs"] }
+serde = { version = "1", features = ["derive"] }
+# Сверка скачанного с опубликованной суммой.
+sha2 = "0.11"
+thiserror.workspace = true
+# Каталог моделей — обычный текстовый файл.
+toml = "0.9"
+# HTTPS без асинхронности. Сжатие не нужно: веса не сжимаются, а докачка с ним невозможна.
+ureq = { version = "3.6", default-features = false, features = ["rustls"] }
+
+[lints]
+workspace = true

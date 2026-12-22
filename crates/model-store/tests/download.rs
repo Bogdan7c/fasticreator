@@ -1,0 +1,315 @@
+//! Скачивание целиком: настоящий HTTP на своём сервере, настоящие файлы на диске.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+use model_store::{Download, Model, Presence, RemoteFile, Store, StoreError};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    net::{TcpListener, TcpStream},
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+const WAIT: Duration = Duration::from_secs(20);
+const SIZE: usize = 3_000_000;
+
+/// Как сервер отвечает на очередной запрос.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Manner {
+    Honest,
+    /// Обрывает связь, отдав столько байт.
+    Drops(usize),
+    /// Не умеет продолжать с середины.
+    ForgetsRange,
+    Status(&'static str),
+    /// Отдаёт понемногу, чтобы успеть отменить.
+    Slow,
+}
+
+/// Сервер, который помнит, с какого места у него просили.
+struct Server {
+    address: String,
+    asked: Arc<Mutex<Vec<usize>>>,
+}
+
+impl Server {
+    /// Ответы идут по порядку; последний повторяется.
+    fn new(content: Vec<u8>, manners: Vec<Manner>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let (log, content) = (asked.clone(), Arc::new(content));
+        thread::spawn(move || {
+            let turn = AtomicUsize::new(0);
+            for stream in listener.incoming() {
+                let turn = turn.fetch_add(1, Ordering::Relaxed);
+                let manner = manners[turn.min(manners.len() - 1)];
+                let (log, content) = (log.clone(), content.clone());
+                // Клиент вправе оборвать разговор на полуслове.
+                thread::spawn(move || drop(answer(&stream.unwrap(), manner, &content, &log)));
+            }
+        });
+        Self { address, asked }
+    }
+
+    fn asked(&self) -> Vec<usize> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+fn answer(
+    mut stream: &TcpStream,
+    manner: Manner,
+    content: &[u8],
+    log: &Mutex<Vec<usize>>,
+) -> std::io::Result<()> {
+    let mut from = 0;
+    for line in BufReader::new(stream).lines() {
+        let line = line?.to_ascii_lowercase();
+        if line.is_empty() {
+            break;
+        }
+        if let Some(range) = line.strip_prefix("range: bytes=") {
+            from = range.trim_end_matches('-').parse().unwrap();
+        }
+    }
+    log.lock().unwrap().push(from);
+    let status = match manner {
+        Manner::Status(status) => status,
+        _ if from > 0 && manner != Manner::ForgetsRange => "206 Partial Content",
+        _ => {
+            from = 0;
+            "200 OK"
+        }
+    };
+    let body = &content[from..];
+    let length = body.len();
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
+    )?;
+    match manner {
+        Manner::Status(_) => Ok(()),
+        Manner::Drops(count) => stream.write_all(&body[..count.min(length)]),
+        Manner::Slow => body.chunks(50_000).try_for_each(|chunk| {
+            thread::sleep(Duration::from_millis(20));
+            stream.write_all(chunk)
+        }),
+        Manner::Honest | Manner::ForgetsRange => stream.write_all(body),
+    }
+}
+
+/// Папка теста, исчезает вместе с ним.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Self {
+        let folder =
+            std::env::temp_dir().join(format!("model-store-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        Self(folder)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn content() -> Vec<u8> {
+    (0..SIZE).map(|index| (index * 7 % 251) as u8).collect()
+}
+
+fn model(server: &Server) -> Model {
+    let content = content();
+    let sum = Sha256::digest(&content);
+    Model {
+        id: "tiny".into(),
+        name: "Tiny".into(),
+        about: "For tests".into(),
+        license: "MIT".into(),
+        files: vec![RemoteFile {
+            name: "weights".into(),
+            url: format!("{}/weights", server.address),
+            bytes: SIZE as u64,
+            sha256: sum.iter().map(|byte| format!("{byte:02x}")).collect(),
+        }],
+    }
+}
+
+fn wait(download: &Download) -> Result<PathBuf, StoreError> {
+    let start = Instant::now();
+    loop {
+        if let Some(outcome) = download.poll() {
+            return outcome;
+        }
+        assert!(
+            start.elapsed() < WAIT,
+            "скачивание зависло: {:?}",
+            download.progress()
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_broken_connection_continues_from_the_same_place() {
+    let folder = Folder::new("broken");
+    let store = Store::new(folder.0.clone());
+    let server = Server::new(
+        content(),
+        vec![
+            Manner::Drops(1_000_000),
+            Manner::Status("503 Busy"),
+            Manner::Honest,
+        ],
+    );
+    let model = model(&server);
+    assert_eq!(store.presence(&model), Presence::Absent);
+    let changes = Arc::new(AtomicUsize::new(0));
+    let counter = changes.clone();
+    let download = store
+        .download(&model, move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+        })
+        .unwrap();
+    let path = wait(&download).unwrap();
+    assert_eq!(fs::read(path.join("weights")).unwrap(), content());
+    assert_eq!(store.presence(&model), Presence::Ready);
+    assert_eq!(download.progress(), (SIZE as u64, SIZE as u64));
+    assert!(changes.load(Ordering::Relaxed) > 0);
+    let asked = server.asked();
+    assert_eq!((asked.len(), asked[0]), (3, 0));
+    assert!(asked[1] > 0 && asked[1] == asked[2], "{asked:?}");
+    assert!(!path.join("weights.part").exists());
+    // Готовую модель второй раз не качают.
+    wait(&store.download(&model, || {}).unwrap()).unwrap();
+    assert_eq!(server.asked().len(), 3);
+}
+
+#[test]
+fn a_cancelled_download_is_continued_later() {
+    let folder = Folder::new("cancelled");
+    let store = Store::new(folder.0.clone());
+    let server = Server::new(content(), vec![Manner::Slow, Manner::Honest]);
+    let model = model(&server);
+    let download = store.download(&model, || {}).unwrap();
+    while download.progress().0 < 200_000 {
+        thread::sleep(Duration::from_millis(5));
+    }
+    // Второе окно в это время не мешает первому.
+    let second = store.download(&model, || {}).unwrap();
+    drop(download);
+    let path = wait(&second).unwrap();
+    assert_eq!(fs::read(path.join("weights")).unwrap(), content());
+    let asked = server.asked();
+    assert!(asked[1] >= 200_000, "{asked:?}");
+}
+
+#[test]
+fn two_windows_do_not_write_one_file() {
+    let folder = Folder::new("two");
+    let store = Store::new(folder.0.clone());
+    let server = Server::new(content(), vec![Manner::Slow]);
+    let mut model = model(&server);
+    // Чтобы первое качалось дольше, чем второе ждёт.
+    model.files[0].bytes = SIZE as u64;
+    let slow = Server::new(content().repeat(20), vec![Manner::Slow]);
+    let mut long = model.clone();
+    long.files[0].url = format!("{}/weights", slow.address);
+    long.files[0].bytes = 20 * SIZE as u64;
+    let first = store.download(&long, || {}).unwrap();
+    while first.progress().0 == 0 {
+        thread::sleep(Duration::from_millis(5));
+    }
+    let second = store.download(&model, || {}).unwrap();
+    assert!(matches!(wait(&second), Err(StoreError::Busy)));
+}
+
+#[test]
+fn a_server_without_ranges_starts_over() {
+    let folder = Folder::new("ranges");
+    let store = Store::new(folder.0.clone());
+    let server = Server::new(
+        content(),
+        vec![Manner::Drops(700_000), Manner::ForgetsRange],
+    );
+    let model = model(&server);
+    let download = store.download(&model, || {}).unwrap();
+    let path = wait(&download).unwrap();
+    assert_eq!(fs::read(path.join("weights")).unwrap(), content());
+    assert_eq!(download.progress().0, SIZE as u64);
+}
+
+#[test]
+fn a_damaged_file_is_not_accepted() {
+    let folder = Folder::new("damaged");
+    let store = Store::new(folder.0.clone());
+    let mut wrong = content();
+    wrong[SIZE / 2] ^= 1;
+    let server = Server::new(wrong, vec![Manner::Honest]);
+    let model = model(&server);
+    let outcome = wait(&store.download(&model, || {}).unwrap());
+    assert!(matches!(outcome, Err(StoreError::Damaged(name)) if name == "weights"));
+    assert_eq!(store.presence(&model), Presence::Absent);
+}
+
+#[test]
+fn a_missing_file_fails_at_once() {
+    let folder = Folder::new("missing");
+    let store = Store::new(folder.0.clone());
+    let server = Server::new(content(), vec![Manner::Status("404 Not Found")]);
+    let outcome = wait(&store.download(&model(&server), || {}).unwrap());
+    let error = outcome.unwrap_err().to_string();
+    assert!(error.contains("404"), "{error}");
+    assert_eq!(server.asked().len(), 1);
+}
+
+#[test]
+fn a_full_disk_is_noticed_beforehand() {
+    let folder = Folder::new("space");
+    let store = Store::new(folder.0.clone());
+    let server = Server::new(content(), vec![Manner::Honest]);
+    let mut model = model(&server);
+    model.files[0].bytes = 1 << 60;
+    let outcome = wait(&store.download(&model, || {}).unwrap());
+    assert!(matches!(outcome, Err(StoreError::NoSpace { .. })));
+    assert_eq!(server.asked().len(), 0);
+}
+
+#[test]
+fn removing_takes_only_its_own_files() {
+    let folder = Folder::new("remove");
+    let store = Store::new(folder.0.clone());
+    let server = Server::new(content(), vec![Manner::Honest]);
+    let model = model(&server);
+    let path = wait(&store.download(&model, || {}).unwrap()).unwrap();
+    fs::write(path.join("notes.txt"), "чужое").unwrap();
+    store.remove(&model).unwrap();
+    assert_eq!(store.presence(&model), Presence::Absent);
+    assert!(path.join("notes.txt").exists());
+    fs::remove_file(path.join("notes.txt")).unwrap();
+    store.remove(&model).unwrap();
+    assert!(!path.exists());
+    // Удалять отсутствующее не ошибка.
+    store.remove(&model).unwrap();
+}
+
+/// Настоящий сервер: маленькие файлы первой модели каталога.
+#[test]
+#[ignore = "нужна сеть: cargo test -p model-store -- --ignored"]
+fn the_real_catalogue_downloads() {
+    let folder = Folder::new("real");
+    let store = Store::new(folder.0.clone());
+    for mut model in model_store::Catalogue::built_in().unwrap().speech {
+        model.files.retain(|file| file.bytes < 10_000_000);
+        wait(&store.download(&model, || {}).unwrap()).unwrap();
+        assert_eq!(store.presence(&model), Presence::Ready);
+    }
+}
