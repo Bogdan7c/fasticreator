@@ -300,9 +300,11 @@ impl Project {
     /// Склеивает куски с их продолжением, если шва больше нет. Связанные склеиваются только все
     /// вместе: иначе у картинки и её звука оказались бы разные края.
     fn join_seamless(&mut self, clips: &[ClipId]) -> Result<(), ClipOpError> {
+        // Склеенное вместе со своей парой второй раз не трогаем: дальше за ним может стоять
+        // разрез, который сделал сам пользователь.
+        let mut joined: Vec<ClipId> = Vec::new();
         for clip in clips {
-            // Клип мог уже склеиться вместе со своей парой.
-            if self.clip(*clip).is_none() {
+            if self.clip(*clip).is_none() || joined.contains(clip) {
                 continue;
             }
             let mut pairs = Vec::new();
@@ -325,6 +327,7 @@ impl Project {
             for (left, right) in pairs {
                 if let Some(right) = right {
                     self.join(left, right)?;
+                    joined.push(left);
                 }
             }
         }

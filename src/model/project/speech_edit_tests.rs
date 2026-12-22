@@ -3,8 +3,8 @@ use super::*;
 use crate::model::{
     media::{MediaKind, MediaSourceSpec, MediaStreams},
     project::{
-        Caption, CaptionDress, ClipSpec, GapPolicy, MediaPlace, NewTrackPlace, Speed, TrackKind,
-        TrackState,
+        Caption, CaptionDress, ClipSpec, GapPolicy, MediaPlace, NewTrackPlace, Speed, Track,
+        TrackKind, TrackState,
     },
     text::{SubtitleOrigin, TextPresentation, WordTime, WordTimes, words_of},
 };
@@ -295,4 +295,28 @@ fn a_pair_returns_whole_or_stays_as_it_is() {
     assert_eq!(end(film.video), seconds(20.0));
     assert_eq!(end(camera.main.clip), seconds(4.0));
     assert_eq!(end(sound), seconds(3.0));
+}
+
+/// Возвращённое склеивается только на своём месте: разрез дальше сделал сам пользователь.
+#[test]
+fn a_blade_cut_after_the_restored_words_stays() {
+    let mut film = film();
+    let links = LinkPolicy::PreserveLinks;
+    let split = film
+        .project
+        .split_clips(&[film.video], seconds(12.0), links);
+    split.unwrap();
+    let before = film.project.tracks().to_vec();
+    film.cut(4.0, 6.0);
+    let place = CutPlace {
+        before: film.video,
+        from: Time::ZERO,
+        to: seconds(2.0),
+    };
+    film.project.restore_cut(place, &[film.music]).unwrap();
+    let spans = |tracks: &[Track]| -> Vec<Vec<TimeRange>> {
+        let track = |track: &Track| track.clips().iter().map(Clip::timeline).collect();
+        tracks.iter().map(track).collect()
+    };
+    assert_eq!(spans(film.project.tracks()), spans(&before));
 }
