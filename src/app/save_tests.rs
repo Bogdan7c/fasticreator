@@ -185,7 +185,10 @@ fn save_and_open_restore_the_document() {
     // Пользователь отказывается от правок.
     app.apply_unsaved_answer(UnsavedAnswer::Discard);
     // Документ вернулся к содержимому файла: второй правки в нём нет.
-    assert_eq!(app.document(), &written);
+    // Пустую дорожку демо-набора открытие убирает.
+    let mut expected = written;
+    expected.remove_all_empty_tracks();
+    assert_eq!(app.document(), &expected);
     // Файл содержит документ, поэтому состояние снова «сохранён».
     assert_eq!(app.controller.save_state(), SaveState::Saved);
 }

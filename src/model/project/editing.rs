@@ -151,15 +151,6 @@ impl Project {
     // одно место и один вид («V2», «A3», «T1»). Нумерация продолжает число дорожек того же
     // вида, а не ищет свободный номер: повтор имени безвреден, дорожки адресуются значениями.
     pub fn next_track_name(&self, kind: TrackKind) -> String {
-        // У каждого вида дорожек своя буква в подписи.
-        let prefix = match kind {
-            // Видеодорожки называют V.
-            TrackKind::Video => "V",
-            // Текстовые дорожки называют T.
-            TrackKind::Text => "T",
-            // Звуковые дорожки называют A.
-            TrackKind::Audio => "A",
-        };
         // Считаем, сколько дорожек этого вида уже есть в документе.
         let count = self
             .tracks
@@ -167,7 +158,8 @@ impl Project {
             .filter(|track| track.kind() == kind)
             .count();
         // Следующий номер продолжает нумерацию с единицы.
-        format!("{prefix}{}", count + 1)
+        let number = u32::try_from(count).unwrap_or(u32::MAX).saturating_add(1);
+        super::track_cleanup::automatic_name(kind, number)
     }
 
     // Ставим клип на новую дорожку нужного вида над указанной дорожкой.

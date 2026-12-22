@@ -62,6 +62,7 @@ mod ripple;
 mod ripple_start;
 // Разрез нескольких клипов в одной точке.
 mod split;
+mod track_cleanup;
 // Подмодуль сборки документа из внешнего описания: сюда приходит файл проекта.
 pub mod restore;
 // Подмодуль тестов документа: собирается только для cargo test.
@@ -80,6 +81,7 @@ pub use operations::GapPolicy;
 pub use placement::{EditPlan, EditStep, PlacedClip, Placement, PlannedClip, ShiftPlan};
 pub use presence::ClipFades;
 pub use source_edits::SourceEdit;
+pub use track_cleanup::TrackCleanup;
 // Буфер clipboard остаётся модельным значением: UI хранит его, но не видит внутренности клипов.
 pub use clipboard::ClipClipboard;
 // Отдаём наружу правку главной дорожки, политику связи и ответ магнита на неё.

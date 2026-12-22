@@ -190,3 +190,90 @@ fn layer_over_an_empty_timeline_is_refused_with_a_reason() {
     let notice = window.state().state.last_notice.as_deref().unwrap();
     assert!(notice.contains("Add a clip"), "{notice}");
 }
+
+/// Дорожка слоя уходит вместе с ним и возвращается отменой.
+#[test]
+fn deleting_layers_leaves_no_empty_tracks() {
+    let mut window = window();
+    let from = tile(&window, "Vignette");
+    for _ in 0..3 {
+        let first = chips(&window, "talk.mp4")[0];
+        drag(&mut window, from, first.center_top() + Vec2::new(0.0, 4.0));
+    }
+    let names = |window: &Window| -> Vec<String> {
+        let tracks = window.state().document().tracks().iter();
+        tracks.map(|track| track.name().to_owned()).collect()
+    };
+    assert_eq!(names(&window), ["V4", "V3", "V2", "V1", "A1"]);
+
+    // Средний слой: номера смыкаются.
+    let middle = window.state().document().tracks()[1].clips()[0].id();
+    window.state_mut().state.select_clip(middle);
+    window.key_press(egui::Key::Delete);
+    window.step();
+    window.step();
+    assert_eq!(names(&window), ["V3", "V2", "V1", "A1"]);
+
+    let rest: Vec<_> = layers(window.state()).iter().map(|it| it.id()).collect();
+    window.state_mut().state.set_selection(&rest, false);
+    window.key_press(egui::Key::Delete);
+    window.step();
+    window.step();
+    assert_eq!(names(&window), ["V1", "A1"]);
+
+    window.state_mut().apply_actions(vec![EditorAction::Undo]);
+    assert_eq!(names(&window), ["V3", "V2", "V1", "A1"]);
+    assert_eq!(layers(window.state()).len(), 2);
+}
+
+/// Последний клип унесли мышью: пока кнопка нажата, дорожка на месте, после — её нет.
+#[test]
+fn track_left_by_its_last_clip_disappears_when_the_button_is_released() {
+    let mut window = window();
+    let from = tile(&window, "Vignette");
+    for _ in 0..2 {
+        let first = chips(&window, "talk.mp4")[0];
+        drag(&mut window, from, first.center_top() + Vec2::new(0.0, 4.0));
+    }
+    let count = |window: &Window| window.state().document().tracks().len();
+    assert_eq!(count(&window), 4);
+    // Верхний слой переезжает правее нижнего, на его дорожку.
+    let boxes = chips(&window, "Vignette");
+    let (upper, lower) = (boxes[0], boxes[1]);
+    let start = upper.left_center() + Vec2::new(30.0, 0.0);
+    let target = Pos2::new(start.x + lower.width() + 40.0, lower.center().y);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    window.event(Event::PointerMoved(start));
+    window.step();
+    for event in [
+        button(start, true),
+        Event::PointerMoved(start.lerp(target, 0.5)),
+        Event::PointerMoved(target),
+    ] {
+        window.event(event);
+        window.step();
+    }
+    assert_eq!(count(&window), 4, "под рукой строки не прыгают");
+    window.event(button(target, false));
+    window.step();
+    window.step();
+    assert_eq!(count(&window), 3);
+    assert_eq!(layers(window.state()).len(), 2);
+}
+
+#[test]
+fn opening_an_old_file_drops_its_empty_tracks_without_asking_to_save() {
+    use crate::editor::{DocumentOrigin, SaveState};
+    let (mut app, _) = cut_video_app();
+    let mut document = app.document().clone();
+    document.add_track(TrackKind::Audio, "A2");
+    let written_at = Some(std::time::SystemTime::now());
+    app.replace_document(document, DocumentOrigin::File { written_at });
+    assert_eq!(app.document().tracks().len(), 2);
+    assert_eq!(app.controller.save_state(), SaveState::Saved);
+}

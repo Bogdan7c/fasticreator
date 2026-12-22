@@ -68,3 +68,6 @@
 - Never on the main video track (`ClipOpError::LayerOnMainTrack`); refused over an empty timeline (`NothingBeneathLayer`); no transitions between layers.
 - Automatic placement of ordinary clips skips tracks that hold only layers, otherwise new material would lie above the layer.
 - `first_clip` ignores layers.
+
+## Empty tracks (2026-12)
+`project/track_cleanup.rs`: a track emptied by an edit goes away and automatic names close the gap (`next_track_name` counts tracks, so gaps would give duplicate names). The main video track always stays. `EditorController` calls it at the end of a command or at gesture commit (never during a drag, rows must not jump), before the history entry is recorded; opening a file removes all empty tracks without marking the project dirty. Low-level `Project` commands do not clean up themselves.

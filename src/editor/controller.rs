@@ -14,7 +14,9 @@
 use std::time::SystemTime;
 
 // Импортируем типы документа, которые нужны применению команд.
-use crate::model::project::{ClipOpError, EditOutcome, InsertedClip, InsertedMedia, Project};
+use crate::model::project::{
+    ClipOpError, EditOutcome, InsertedClip, InsertedMedia, Project, TrackCleanup,
+};
 
 // Импортируем типизированные команды монтажа.
 use super::command::EditorCommand;
@@ -184,8 +186,10 @@ impl EditorController {
         // Разбираем, куда попадёт изменение: в открытый жест или в отдельную запись истории.
         if let Some(gesture) = self.gesture.as_mut() {
             // Пока жест открыт, изменение становится частью его предпросмотра.
+            // Дорожки не исчезают под рукой: уборка ждёт конца жеста.
             gesture.note(&change);
         } else {
+            self.document.remove_emptied_tracks(self.history.current());
             // Без жеста каждое изменение — своя запись истории, и только буквы складываются.
             let continues = self.typing && change.is_typing();
             if continues {
@@ -231,6 +235,11 @@ impl EditorController {
             return GestureOutcome::NothingChanged;
         }
         // Собираем описание всего жеста: промежуточные значения в историю не попадают.
+        let cleanup = self.document.remove_emptied_tracks(self.history.current());
+        if cleanup == TrackCleanup::Removed {
+            self.revision = self.revision.advanced();
+            self.savepoint.refresh(&self.document);
+        }
         let change = gesture.take_description();
         // Записываем одно состояние документа на весь жест.
         self.history.record(&self.document, change.clone());
@@ -373,10 +382,15 @@ impl EditorController {
     pub fn replace_document(
         &mut self,
         // Документ, который становится живым.
-        document: Project,
+        mut document: Project,
         // Откуда документ пришёл: у нового проекта файла нет.
         origin: DocumentOrigin,
     ) -> DocumentRevision {
+        // Прежние файлы хранят дорожки, опустевшие после удалений. Уборка — не правка
+        // пользователя: точка сохранения ниже берётся уже с чистого документа.
+        if matches!(origin, DocumentOrigin::File { .. }) {
+            document.remove_all_empty_tracks();
+        }
         // Жест относился к прежнему проекту и не переносится на новый.
         self.gesture = None;
         // История нового проекта начинается с его собственного состояния.
