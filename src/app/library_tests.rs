@@ -822,3 +822,28 @@ fn delete_after_a_click_in_the_library_removes_the_card_and_not_the_clip() {
     app.invoke_editor_action(Do::PasteAtPlayhead, &context);
     assert_eq!(app.document().clip_count(), clips);
 }
+
+/// Найденный файл встаёт на место потерянного только после разбора, и только подходящий.
+#[test]
+fn a_located_file_replaces_the_missing_one_after_analysis() {
+    let mut app = EditorApp::for_tests(AppConfig::default());
+    let context = egui::Context::default();
+    let sources = app.document().media_sources().to_vec();
+    let video = sources
+        .iter()
+        .find(|source| source.streams().video)
+        .unwrap()
+        .id();
+    let path = |app: &EditorApp| {
+        let source = app.document().media_source(video).unwrap();
+        source.asset_path().map(str::to_owned)
+    };
+    let before = path(&app);
+    app.request_relink(video, std::path::Path::new("/found/voice.wav"));
+    for step in 0..12 {
+        let _ = super::tests::run_frame(&context, &mut app, Vec::new(), f64::from(step) * 0.1);
+    }
+    assert_eq!(path(&app), before, "звук не заменяет видео");
+    let notice = app.state.last_notice.clone().unwrap();
+    assert!(notice.contains("voice.wav cannot replace"), "{notice}");
+}

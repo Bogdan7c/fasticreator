@@ -147,6 +147,9 @@ impl ClipVisuals for NoVisuals {
     ) -> Option<&crate::media::payload::Waveform> {
         None
     }
+    fn is_missing(&self, _media: crate::model::ids::MediaId) -> bool {
+        false
+    }
 }
 
 // Рисуем последовательность кадров панели в готовом контексте.

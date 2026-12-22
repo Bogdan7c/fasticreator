@@ -33,11 +33,16 @@ pub fn show(ui: &mut Ui, state: &UiState, config: &AppConfig, project: &Project)
         // Показываем последний отклик команды, иначе положение плейхеда.
         // Подпись «Saved» убрана вместе с фиктивным автосохранением:
         // честный статус записи файла придёт вместе с самим файлом проекта на шаге 06.
+        let color = match state.last_notice {
+            // Сообщение живёт несколько секунд и должно быть заметно, пока оно есть.
+            Some(_) => config.theme.text_primary,
+            None => config.theme.text_secondary,
+        };
         let center = state.last_notice.clone().unwrap_or_else(|| {
             // Запасной текст, когда команд ещё не было: текущая позиция плейхеда.
             format_timecode(state.player.playhead(), project.settings().frame_rate())
         });
-        row.colored_label(config.theme.text_secondary, center);
+        row.colored_label(color, center);
         // Прижимаем правую группу к краю.
         row.with_layout(
             // Выравниваем остаток вправо.

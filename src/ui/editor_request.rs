@@ -32,7 +32,10 @@ pub enum RangeEdit {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditorActionRequest {
     TogglePlayback,
+    NewProject,
     SaveProject,
+    ImportMedia,
+    ExportVideo,
     OpenProject,
     Undo,
     Redo,
@@ -186,6 +189,9 @@ pub const SHORTCUTS: &[Shortcut] = {
     const TOOLS: ShortcutGroup = ShortcutGroup::Tools;
     const VIEW: ShortcutGroup = ShortcutGroup::View;
     &[
+        Shortcut::new(Do::NewProject, "New project", PROJECT, &[(CTRL, Key::N)]),
+        Shortcut::new(Do::ImportMedia, "Import media", PROJECT, &[(CTRL, Key::I)]),
+        Shortcut::new(Do::ExportVideo, "Export video", PROJECT, &[(CTRL, Key::E)]),
         Shortcut::new(Do::SaveProject, "Save project", PROJECT, &[(CTRL, Key::S)]),
         Shortcut::new(Do::OpenProject, "Open project", PROJECT, &[(CTRL, Key::O)]),
         Shortcut::new(Do::Undo, "Undo", PROJECT, &[(CTRL, Key::Z)]),

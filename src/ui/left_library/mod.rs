@@ -548,6 +548,10 @@ fn library_body(
                             // Адрес содержимого уходит приложению: по нему пойдут запросы.
                             visible.push(content);
                         }
+                        let file = match entry.state {
+                            crate::library::CardState::Offline => source_menu::SourceFile::Missing,
+                            _ => source_menu::SourceFile::Present,
+                        };
                         // Собираем данные ряда: факты, ширину, выделение и доступность повтора.
                         let card = CardRow {
                             // Факты карточки.
@@ -575,7 +579,7 @@ fn library_body(
                             CardView::List => list_row(row, card, config, actions),
                         };
                         // Клик по карточке выбирает её: адрес устойчив к смене фильтра.
-                        source_menu::show(&card, *key, config, actions);
+                        source_menu::show(&card, *key, file, config, actions);
                         if card.clicked() || card.secondary_clicked() {
                             // Выделение живёт в состоянии библиотеки, а не в документе.
                             state.library.select_card(*key);

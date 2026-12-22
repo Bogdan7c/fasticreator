@@ -82,6 +82,13 @@ impl EditorApp {
             EditorActionRequest::TogglePlayback => {
                 self.apply_transport_action(TransportAction::TogglePlayback)
             }
+            EditorActionRequest::NewProject => {
+                self.apply_file_choice(FileMenuChoice::New, context.input(|input| input.time))
+            }
+            EditorActionRequest::ImportMedia => {
+                self.apply_library_actions(vec![LibraryAction::ImportFiles]);
+            }
+            EditorActionRequest::ExportVideo => self.open_export(),
             EditorActionRequest::SaveProject => {
                 self.apply_file_choice(FileMenuChoice::Save, context.input(|input| input.time))
             }

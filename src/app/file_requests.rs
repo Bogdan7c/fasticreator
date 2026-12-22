@@ -2,10 +2,8 @@
 //! и место для готового видео. Диалог отвечает не сразу, поэтому просьба и ответ разделены.
 use super::file_dialogs::FilePurpose;
 use super::{EditorApp, split_media_paths};
-use crate::editor::EditorCommand;
-use crate::model::ids::MediaId;
 use crate::ui::{confirm, notices};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Затемнение окна под подсказкой: монтаж под ней остаётся виден.
 const DROP_HINT_SHADE: u8 = 150;
@@ -28,7 +26,7 @@ impl EditorApp {
         };
         match answer.purpose {
             FilePurpose::ImportMedia => self.import_files(&answer.files),
-            FilePurpose::RelinkMedia(media) => self.relink_media(media, first),
+            FilePurpose::RelinkMedia(media) => self.request_relink(media, first),
             FilePurpose::Lut(clips) => self.add_lut(&clips, first.clone()),
             FilePurpose::ExportVideo { .. } => self.export_ui.set_output(first),
             // Файлы проекта разбирает сам поток записи.
@@ -73,21 +71,6 @@ impl EditorApp {
             egui::FontId::proportional(20.0),
             theme.text_primary,
         );
-    }
-
-    fn relink_media(&mut self, media: MediaId, file: &Path) {
-        let path = file.to_string_lossy().into_owned();
-        match self
-            .controller
-            .apply(EditorCommand::RelinkMediaSource { media, path })
-        {
-            Ok(outcome) => {
-                // Файл только что выбрали в диалоге: он на месте, пометку о потере снимаем.
-                self.save.mark_source_relinked(media);
-                self.follow_change(outcome.change());
-            }
-            Err(error) => self.state.notify(notices::command_error_text(&error)),
-        }
     }
 
     /// Пока открыт системный диалог, окно затемнено: правки под ним не начать, но картинка

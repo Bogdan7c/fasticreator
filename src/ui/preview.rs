@@ -499,7 +499,7 @@ fn draw_surface_status(
         // Provider не смог собрать кадр.
         PreviewStatus::Failed => Some("Preview failed".to_string()),
         // Материал или provider недоступен в текущем окружении.
-        PreviewStatus::Offline => Some("Preview offline".to_string()),
+        PreviewStatus::Offline => Some("Media file is missing".to_string()),
         // В проекте нет активного видимого кадра.
         PreviewStatus::NoFrame => Some("No frame at this time".to_string()),
     };

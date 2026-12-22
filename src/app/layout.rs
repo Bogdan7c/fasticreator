@@ -130,6 +130,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                 let visuals = TimelineVisuals {
                     filmstrips: &app.filmstrips,
                     library: &app.library_media,
+                    missing: app.save.unresolved_sources(),
                 };
                 let actions = timeline::show(
                     ui,

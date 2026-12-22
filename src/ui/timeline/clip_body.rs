@@ -2,6 +2,7 @@
 //!
 //! Рисуется только видимая часть клипа. Чего ещё нет в кэше, панель запоминает
 //! как пожелание, а запросы движку отправляет владелец кэша после отрисовки.
+use crate::model::ids::MediaId;
 use crate::{
     media::payload::Waveform,
     model::{
@@ -11,11 +12,14 @@ use crate::{
     },
     ui::waveform::{self, SourceSpan},
 };
-use egui::{Color32, Painter, Pos2, Rect, load::SizedTexture};
+use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, load::SizedTexture};
 
 /// Кадры берутся на сетке с шагом в степень двойки: соседние масштабы таймлайна
 /// пользуются одними и теми же картинками. Мельче этого шага полоска не бывает.
 const FINEST_FRAME_STEP: f64 = 1.0 / 32.0;
+const MISSING_FILL: Color32 = Color32::from_rgb(120, 32, 36);
+/// Уже этой ширины подпись не помещается, хватает цвета.
+const MISSING_LABEL_WIDTH: f32 = 70.0;
 const WAVEFORM_COLOR: Color32 = Color32::from_rgb(120, 196, 220);
 
 /// Картинки и волны, которые видит таймлайн.
@@ -23,6 +27,23 @@ pub trait ClipVisuals {
     /// Кадр источника или ближайший уже готовый, пока нужный рисуется.
     fn frame(&self, content: MediaContentKey, at: Time) -> Option<SizedTexture>;
     fn waveform(&self, content: MediaContentKey) -> Option<&Waveform>;
+    /// Файл материала не найден: показать и проиграть нечего.
+    fn is_missing(&self, media: MediaId) -> bool;
+}
+
+/// Клип без файла красный и подписан: иначе он выглядит как обычный, а в просмотре чернота.
+fn paint_missing(painter: &Painter, rect: Rect) {
+    painter.rect_filled(rect, 2.0, MISSING_FILL);
+    let visible = rect.intersect(painter.clip_rect());
+    if visible.width() > MISSING_LABEL_WIDTH {
+        painter.text(
+            visible.center(),
+            Align2::CENTER_CENTER,
+            "Missing file",
+            FontId::proportional(11.0),
+            Color32::WHITE,
+        );
+    }
 }
 
 /// Клип на экране.
@@ -42,6 +63,10 @@ impl ClipBody<'_> {
             return;
         };
         if !rect.is_positive() {
+            return;
+        }
+        if self.visuals.is_missing(*media) {
+            paint_missing(painter, rect);
             return;
         }
         let content = source.content_key();
@@ -136,6 +161,9 @@ mod tests {
         }
         fn waveform(&self, _content: MediaContentKey) -> Option<&Waveform> {
             None
+        }
+        fn is_missing(&self, _media: MediaId) -> bool {
+            false
         }
     }
 

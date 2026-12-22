@@ -445,6 +445,14 @@ impl LibraryMediaPresentation {
         true
     }
 
+    /// Файл нашёлся на прежнем месте: прошлый отказ к нему больше не относится.
+    pub(super) fn forget_failure(&mut self, content: MediaContentKey) {
+        self.unavailable
+            .remove(LibraryMediaRequest::Thumbnail(content));
+        self.unavailable
+            .remove(LibraryMediaRequest::Waveform(content));
+    }
+
     // Запоминаем невозможность отправить визуальный запрос без выдуманного request identifier.
     fn mark_unavailable(&mut self, wanted: LibraryMediaRequest) {
         // Карточка покажет честное отсутствие media preview до новой сессии документа.

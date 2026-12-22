@@ -51,6 +51,7 @@ use library_media::LibraryMediaPresentation;
 mod file_dialogs;
 mod file_requests;
 mod picker;
+mod relink;
 // Подмодуль потока работы с файлом: путь, запись, чтение и вопросы пользователю.
 // Модуль открыт внутри crate: надписи интерфейса объясняют события этого потока.
 pub(crate) mod save_flow;
@@ -136,6 +137,8 @@ pub struct EditorApp {
     media_events: Vec<MediaEvent>,
     // Буфер порции импорта: пары «строка, путь» перед отправкой на разбор.
     probe_batch: Vec<(ImportId, MediaPath)>,
+    /// Замены потерянных файлов, которые ещё разбираются.
+    relinks: relink::Relinks,
     // Последние известные часы кадра: по ним медиасервис планирует сроки ответов.
     media_clock: MediaClock,
     // Поток работы с файлом проекта: путь, фоновая запись, autosave и вопросы пользователю.
@@ -265,6 +268,7 @@ impl EditorApp {
             media_events: Vec::new(),
             // Буфер порции импорта пока пуст: очередь наполнится выбором файлов.
             probe_batch: Vec::new(),
+            relinks: relink::Relinks::default(),
             // До первого кадра окна часы стоят в начале отсчёта.
             media_clock: MediaClock::ZERO,
             // Файл проекта пишется настоящей атомарной записью, а путь выбирает системный диалог.
@@ -1017,7 +1021,7 @@ impl EditorApp {
         // Разбираем события по одному, отдавая кадры адаптеру представления сразу.
         for event in events.drain(..) {
             // События разбора могут закрыть строку импорта и добавить источник командой.
-            if self.follow_import_event(&event) {
+            if self.follow_import_event(&event) || self.follow_relink_event(&event) {
                 continue;
             }
             // Применяем событие к интерфейсу.

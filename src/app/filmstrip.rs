@@ -7,6 +7,7 @@ use super::{
     library_media::{LibraryMediaPresentation, resolved_media_source, thumbnail_request_size},
     presentation::{Picture, PictureLoader},
 };
+use crate::model::ids::MediaId;
 use crate::{
     media::{FramePicture, MediaIntent, RequestId, SubmitError, payload::Waveform},
     model::{media::MediaContentKey, time::Time},
@@ -126,6 +127,8 @@ impl Filmstrips {
 pub(super) struct TimelineVisuals<'a> {
     pub(super) filmstrips: &'a Filmstrips,
     pub(super) library: &'a LibraryMediaPresentation,
+    /// Источники, файлы которых не найдены.
+    pub(super) missing: &'a [MediaId],
 }
 
 impl ClipVisuals for TimelineVisuals<'_> {
@@ -137,6 +140,10 @@ impl ClipVisuals for TimelineVisuals<'_> {
         // Запоминаем и готовые: уже видимую волну нельзя отменить как ушедшую из вида.
         self.filmstrips.wanted_waveforms.borrow_mut().push(content);
         self.library.waveform(content)
+    }
+
+    fn is_missing(&self, media: MediaId) -> bool {
+        self.missing.contains(&media)
     }
 }
 

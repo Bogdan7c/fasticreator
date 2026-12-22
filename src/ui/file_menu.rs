@@ -16,7 +16,8 @@ use crate::config::AppConfig;
 // Импортируем кнопку шапки: меню открывается ею же.
 use crate::widgets::chrome::outline_button;
 // Импортируем общее оформление меню: рамка, пункты, разделитель и строка с переключателем.
-use crate::widgets::menu::{menu_frame, menu_row, menu_separator, menu_switch_row};
+use crate::ui::editor_request::{EditorActionRequest, main_chord_of};
+use crate::widgets::menu::{menu_frame, menu_hint_row, menu_row, menu_separator, menu_switch_row};
 // Импортируем значок кнопки меню.
 use crate::widgets::icons::IconKind;
 
@@ -33,6 +34,10 @@ pub enum FileMenuChoice {
     SaveAs,
     // Включить или выключить автоматическое сохранение.
     ToggleAutosave,
+}
+
+fn keys(action: EditorActionRequest) -> String {
+    main_chord_of(action).unwrap_or_default()
 }
 
 // Рисуем кнопку File и её меню. Возвращаем выбранный пункт, если пользователь его выбрал.
@@ -57,17 +62,32 @@ pub fn show(
             // Расстояние между строками небольшое: меню выглядит плотным.
             ui.spacing_mut().item_spacing.y = 2.0;
             // Создание нового проекта.
-            if menu_row(ui, "New Project", config).clicked() {
+            if menu_hint_row(
+                ui,
+                "New Project",
+                &keys(EditorActionRequest::NewProject),
+                config,
+            )
+            .clicked()
+            {
                 // Запоминаем выбранный пункт.
                 choice = Some(FileMenuChoice::New);
             }
             // Открытие проекта из файла.
-            if menu_row(ui, "Open Project…", config).clicked() {
+            if menu_hint_row(
+                ui,
+                "Open Project…",
+                &keys(EditorActionRequest::OpenProject),
+                config,
+            )
+            .clicked()
+            {
                 // Запоминаем выбранный пункт.
                 choice = Some(FileMenuChoice::Open);
             }
             // Сохранение проекта по известному пути.
-            if menu_row(ui, "Save", config).clicked() {
+            if menu_hint_row(ui, "Save", &keys(EditorActionRequest::SaveProject), config).clicked()
+            {
                 // Запоминаем выбранный пункт.
                 choice = Some(FileMenuChoice::Save);
             }

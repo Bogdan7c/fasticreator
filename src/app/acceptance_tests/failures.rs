@@ -85,13 +85,13 @@ fn offline_source_open_draws_offline_preview_without_dropping_clips() {
     app.apply_transport_action(crate::state::player::TransportAction::GoToEnd);
     let texts = labels(&input.settle(&mut app));
     assert!(
-        !texts.iter().any(|text| text == "Preview offline"),
+        !texts.iter().any(|text| text == "Media file is missing"),
         "{texts:?}"
     );
     // Возвращение к началу снова честно показывает пропажу.
     app.apply_transport_action(crate::state::player::TransportAction::GoToStart);
     let texts = labels(&input.settle(&mut app));
-    assert!(texts.iter().any(|text| text == "Preview offline"));
+    assert!(texts.iter().any(|text| text == "Media file is missing"));
 }
 
 /// Координаты берутся из реально нарисованного значка Play и его clip rect.

@@ -137,8 +137,10 @@ pub fn clip_chip(
     paint_fades(painter, body, params.clip);
     // Считаем, сколько символов имени влезает в ширину плашки.
     let maximum = ((rect.width() - 70.0) / 6.0).floor().max(3.0) as usize;
-    // Рисуем имя клипа слева вверху шапки.
-    painter.text(
+    // Рисуем имя клипа слева вверху шапки. У клипа в несколько точек оно не выходит за плашку,
+    // иначе висело бы над соседом или над пустым местом.
+    let inside = painter.with_clip_rect(painter.clip_rect().intersect(rect));
+    inside.text(
         // Позиция имени с отступом от краёв.
         Pos2::new(rect.left() + 6.0, rect.top() + 3.0),
         // Якорим текст по левому верху.

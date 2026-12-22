@@ -87,3 +87,8 @@
 
 ## Empty Media UI (2026-09-30)
 LibraryTab display/order: Media, Audio, Text, Stickers (Graphics), Effects, Transitions, Captions (Subtitles), Filters. Typed enums/providers unchanged. Only Media with no sources/import jobs/search and filter All routes to left_library/empty.rs; clears stale card_keys, shows true Import tile and simulation/unavailable copy. Pending/failed imports and search/filter no-results retain their distinct live card flows. Import tile adapter in src/widgets/import_tile.rs delegates passive painter/ImportTileMetrics to crates/fasticut-ui; returns original LibraryAction::ImportFiles. visual_tests checks real click → source+rendered thumbnail, unavailable → unchanged document/savepoint, failure → real Retry → rendered source, each tab → own typed provider.
+
+## Missing files (2026-12)
+
+- `app::relink` owns replacement of a missing source: the chosen file is analyzed through the media service first, `check` rejects missing streams, still/video mismatch and material shorter than the clips use. Only then `RelinkMediaSource` is applied.
+- `ClipVisuals::is_missing` tells the timeline which clips to paint as missing; the list comes from `SaveFlow::unresolved_sources`.
