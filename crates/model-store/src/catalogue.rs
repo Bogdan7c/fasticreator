@@ -37,6 +37,8 @@ pub struct RemoteFile {
 pub struct Catalogue {
     /// Распознавание речи. Первая предлагается сразу.
     pub speech: Vec<Model>,
+    /// Места слов в звуке. Одна на все модели распознавания.
+    pub words: Model,
 }
 
 impl Catalogue {
@@ -54,12 +56,13 @@ mod tests {
     #[test]
     fn every_model_can_be_fetched_and_checked() {
         let catalogue = Catalogue::built_in().unwrap();
-        let ids: HashSet<_> = catalogue.speech.iter().map(|model| &model.id).collect();
-        assert_eq!(ids.len(), catalogue.speech.len(), "у каждой своя папка");
+        let models = || catalogue.speech.iter().chain([&catalogue.words]);
+        let ids: HashSet<_> = models().map(|model| &model.id).collect();
+        assert_eq!(ids.len(), models().count(), "у каждой своя папка");
         assert_eq!(catalogue.speech[0].id, "whisper-large-v3");
         let is_plain =
             |name: &str| !name.is_empty() && !name.contains(['/', '\\']) && !name.starts_with('.');
-        for model in &catalogue.speech {
+        for model in models() {
             assert!(is_plain(&model.id));
             assert!(!model.files.is_empty());
             for file in &model.files {

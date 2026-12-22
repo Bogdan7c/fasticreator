@@ -11,7 +11,7 @@ use crate::model::{
     sound_care::SoundRole,
     time::Time,
 };
-use crate::state::transcript::TranscriptLine;
+use crate::state::transcript::{TranscriptLine, TranscriptWord};
 use media_engine::{
     time::MediaRange,
     transcript::{SpeechNeed, Transcripts},
@@ -204,6 +204,16 @@ fn lines_of_file(
             end: to_project_time(spoken.end),
             text: spoken.text.clone(),
             is_doubtful: spoken.is_doubtful,
+            words: spoken
+                .words
+                .iter()
+                .flatten()
+                .map(|word| TranscriptWord {
+                    start: to_project_time(word.start),
+                    end: to_project_time(word.end),
+                    text: word.text.clone(),
+                })
+                .collect(),
         });
     phrases.filter_map(|line| shown(clip, line)).collect()
 }
@@ -220,12 +230,22 @@ fn shown(clip: &PlaybackClip, line: TranscriptLine) -> Option<TranscriptLine> {
     }
     let on_timeline =
         |source: Time| clip.timeline_time_of(source.clamp(material.start(), material.end()));
-    let (one, other) = (on_timeline(line.start), on_timeline(line.end));
     let timeline = clip.timeline();
-    Some(TranscriptLine {
+    let place = |start: Time, end: Time| {
         // У обратного хода конец фразы звучит раньше её начала.
-        start: one.min(other).max(timeline.start()),
-        end: one.max(other).min(timeline.end()),
+        let (one, other) = (on_timeline(start), on_timeline(end));
+        let start = one.min(other).max(timeline.start());
+        (start, one.max(other).min(timeline.end()))
+    };
+    let (start, end) = place(line.start, line.end);
+    let words = line.words.into_iter().map(|word| {
+        let (start, end) = place(word.start, word.end);
+        TranscriptWord { start, end, ..word }
+    });
+    Some(TranscriptLine {
+        start,
+        end,
+        words: words.collect(),
         ..line
     })
 }

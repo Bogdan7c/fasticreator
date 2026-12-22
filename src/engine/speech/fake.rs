@@ -71,6 +71,7 @@ pub(crate) struct DownloadState {
 #[derive(Clone)]
 pub(crate) struct FakeModels {
     models: Vec<Model>,
+    words: Model,
     presence: Arc<Mutex<HashMap<String, Presence>>>,
     /// Последнее скачивание. Приложение бросило его — ссылка пуста.
     download: Arc<Mutex<Weak<Mutex<DownloadState>>>>,
@@ -78,8 +79,10 @@ pub(crate) struct FakeModels {
 
 impl Default for FakeModels {
     fn default() -> Self {
+        let catalogue = model_store::Catalogue::built_in().unwrap();
         Self {
-            models: model_store::Catalogue::built_in().unwrap().speech,
+            models: catalogue.speech,
+            words: catalogue.words,
             presence: Arc::default(),
             download: Arc::default(),
         }
@@ -113,6 +116,10 @@ impl ModelDownload for FakeDownload {
 impl SpeechModels for FakeModels {
     fn all(&self) -> &[Model] {
         &self.models
+    }
+
+    fn words(&self) -> &Model {
+        &self.words
     }
 
     fn presence(&self, model: &Model) -> Presence {

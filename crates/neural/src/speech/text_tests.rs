@@ -1,15 +1,15 @@
 //! Правила выбора слогов и задание целиком: от звука до фраз.
 use super::{
-    Dictation, Heard, MARK_SECONDS, Phrase, Piece, RATE, Transcribe,
+    Ask, Dictation, Heard, MARK_SECONDS, Phrase, Piece, RATE, SpeechFolders, Transcribe,
     line::Line,
     model_tests::{REFERENCE, RULES, WORDS},
     rules::{self, Chance},
     vocabulary::Vocabulary,
 };
-use crate::{Neural, Urgency};
+use crate::{Neural, Urgency, timing};
 use gpu::{Gpu, Validation};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::mpsc::{Receiver, Sender, channel},
     time::{Duration, Instant},
 };
@@ -79,6 +79,7 @@ fn phrases_come_with_their_places() {
     let phrase = |from: u32, to: u32, text: &str| Phrase {
         seconds: from as f32 * MARK_SECONDS..to as f32 * MARK_SECONDS,
         text: text.into(),
+        words: Vec::new(),
     };
     let heard = heard.expect("текст дописан");
     assert_eq!(heard.language, "ru");
@@ -229,15 +230,26 @@ fn script(sounds: Vec<Vec<f32>>) -> (Script, Receiver<(usize, Heard)>) {
         .map(|(mark, sound)| Piece {
             mark,
             sound,
-            language: None,
+            ask: Ask::Text { language: None },
         })
         .collect();
+    script_of(pieces)
+}
+
+fn script_of(pieces: Vec<Piece<usize>>) -> (Script, Receiver<(usize, Heard)>) {
     let (answers, received) = channel();
     let script = Script {
         pieces: pieces.into_iter(),
         answers,
     };
     (script, received)
+}
+
+fn folders(text: &Path) -> SpeechFolders {
+    SpeechFolders {
+        text: text.to_owned(),
+        words: None,
+    }
 }
 
 /// Папка с крошечной моделью; исчезает вместе с тестом.
@@ -249,6 +261,12 @@ impl Folder {
         std::fs::create_dir_all(&folder).unwrap();
         for (name, bytes) in super::FILES.iter().zip([REFERENCE, WORDS, RULES]) {
             std::fs::write(folder.join(name), bytes).unwrap();
+        }
+        let words = folder.join("words");
+        std::fs::create_dir_all(&words).unwrap();
+        let files = [timing::tests::REFERENCE, timing::tests::LETTERS];
+        for (name, bytes) in timing::FILES.iter().zip(files) {
+            std::fs::write(words.join(name), bytes).unwrap();
         }
         Self(folder)
     }
@@ -276,7 +294,7 @@ fn every_piece_is_answered_once_whatever_lane_it_took() {
     sounds.extend([vec![], vec![f32::NAN; 1000]]);
     let transcribe = |sounds: Vec<Vec<f32>>| {
         let (script, received) = script(sounds);
-        let job = Transcribe::new(folder.0.clone(), script);
+        let job = Transcribe::new(folders(&folder.0), script);
         let ticket = neural.run(Urgency::Background, job);
         ticket.wait(WAIT).expect("успели").expect("без ошибок");
         drop(ticket);
@@ -298,12 +316,66 @@ fn every_piece_is_answered_once_whatever_lane_it_took() {
     assert_eq!(gpu.complaints(), Vec::<String>::new());
 }
 
+/// Готовый текст получает слова без первой сети, а услышанный только что — вместе с ней.
+#[test]
+fn words_are_found_in_known_and_new_text() {
+    let folder = Folder::new("speech-words");
+    let gpu = Gpu::headless(Validation::Strict).unwrap();
+    let neural = Neural::start(gpu.clone(), || {}).unwrap();
+    let sound: Vec<f32> = (0..RATE * 4).map(|at| (at as f32 * 0.05).sin()).collect();
+    let phrase = |text: &str, start: f32| Phrase {
+        seconds: start..start + 1.0,
+        text: text.into(),
+        words: Vec::new(),
+    };
+    let known = Heard {
+        language: "ru".into(),
+        phrases: vec![phrase("Раз, два.", 0.0), phrase("Три", 2.0)],
+        is_doubtful: false,
+    };
+    let silent = Heard::default();
+    let pieces = [known.clone(), silent.clone()].map(Ask::Words);
+    let run = |text: PathBuf, asks: Vec<Ask>| {
+        let pieces = asks.into_iter().enumerate().map(|(mark, ask)| Piece {
+            mark,
+            sound: sound.clone(),
+            ask,
+        });
+        let (script, received) = script_of(pieces.collect());
+        let folders = SpeechFolders {
+            text,
+            words: Some(folder.0.join("words")),
+        };
+        let ticket = neural.run(Urgency::Background, Transcribe::new(folders, script));
+        ticket.wait(WAIT).expect("успели").expect("без ошибок");
+        received.try_iter().collect::<Vec<_>>()
+    };
+    let answers = run("/no/such/model".into(), pieces.to_vec());
+    assert_eq!(answers[1], (1, silent));
+    let heard = &answers[0].1;
+    let texts: Vec<_> = heard.phrases.iter().map(|phrase| &phrase.text).collect();
+    assert_eq!(texts, ["Раз, два.", "Три"]);
+    let counts: Vec<_> = heard.phrases.iter().map(|one| one.words.len()).collect();
+    assert_eq!(counts, [2, 1]);
+    for phrase in &heard.phrases {
+        let (first, last) = (&phrase.words[0], phrase.words.last().unwrap());
+        assert_eq!(phrase.seconds, first.seconds.start..last.seconds.end);
+    }
+
+    let answers = run(folder.0.clone(), vec![Ask::Text { language: None }]);
+    let phrases = &answers[0].1.phrases;
+    assert!(!phrases.is_empty(), "крошечная модель промолчала");
+    assert!(phrases.iter().any(|phrase| !phrase.words.is_empty()));
+    gpu.wait_idle(WAIT).unwrap();
+    assert_eq!(gpu.complaints(), Vec::<String>::new());
+}
+
 #[test]
 fn a_missing_model_is_named_in_the_error() {
     let gpu = Gpu::headless(Validation::Strict).unwrap();
     let neural = Neural::start(gpu, || {}).unwrap();
     let (script, _received) = script(vec![vec![0.0; 100]]);
-    let job = Transcribe::new("/no/such/model".into(), script);
+    let job = Transcribe::new(folders(Path::new("/no/such/model")), script);
     let ticket = neural.run(Urgency::Background, job);
     let error = ticket.wait(WAIT).unwrap().unwrap_err().to_string();
     assert!(
@@ -328,7 +400,10 @@ fn real_speech() {
     let pieces = super::cut(&sound);
     let sounds = pieces.iter().map(|piece| sound[piece.clone()].to_vec());
     let (script, received) = script(sounds.collect());
-    let ticket = neural.run(Urgency::Background, Transcribe::new(folder, script));
+    let ticket = neural.run(
+        Urgency::Background,
+        Transcribe::new(folders(&folder), script),
+    );
     ticket.wait(WAIT * 5).expect("успели").expect("без ошибок");
     let spent = clock.elapsed().as_secs_f32();
     let mut answers: Vec<_> = received.try_iter().collect();
@@ -339,7 +414,7 @@ fn real_speech() {
             "[{start:.2}] {} сомнительно: {}",
             heard.language, heard.is_doubtful
         );
-        for Phrase { seconds, text } in heard.phrases {
+        for Phrase { seconds, text, .. } in heard.phrases {
             println!(
                 "  {:6.2}–{:6.2} {text}",
                 start + seconds.start,

@@ -1,4 +1,5 @@
 //! Участки файла: где кончается один и начинается другой.
+use super::Spoken;
 use crate::{
     decode::audio::{AudioReader, AudioShape},
     error::Result,
@@ -25,6 +26,16 @@ pub(super) struct Section(pub(super) u64);
 pub(super) struct Piece {
     pub(super) start: MediaTime,
     pub(super) sound: Vec<f32>,
+    /// Текст, если он уже есть: тогда в звуке ищут только его слова.
+    pub(super) phrases: Option<Vec<Spoken>>,
+}
+
+impl Piece {
+    /// Отрезок файла, который кусок занимает.
+    pub(super) fn range(&self) -> MediaRange {
+        let length = MediaTime::from_samples(self.sound.len() as i64, RATE);
+        MediaRange::new(self.start, self.start.saturating_add(length))
+    }
 }
 
 impl Section {
@@ -80,6 +91,7 @@ impl Section {
             Piece {
                 start: MediaTime::from_samples(from + piece.start as i64, RATE),
                 sound: sound[piece].to_vec(),
+                phrases: None,
             }
         });
         Ok(pieces.collect())

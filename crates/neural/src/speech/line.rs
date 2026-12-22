@@ -6,6 +6,7 @@ use super::{
     run::Written,
     vocabulary::Vocabulary,
 };
+use crate::timing::Word;
 use std::ops::Range;
 
 /// Насколько смело выбираются слоги в каждой следующей попытке.
@@ -29,6 +30,19 @@ const SURE_LANGUAGE: f32 = 0.5;
 pub struct Phrase {
     pub seconds: Range<f32>,
     pub text: String,
+    /// Слова по порядку. Пусто, если их не искали или не нашли.
+    pub words: Vec<Word>,
+}
+
+impl Phrase {
+    /// Отметки самой модели приблизительны: когда слова найдены, фраза длится от первого до
+    /// последнего.
+    pub(super) fn set_words(&mut self, words: Vec<Word>) {
+        if let (Some(first), Some(last)) = (words.first(), words.last()) {
+            self.seconds = first.seconds.start..last.seconds.end;
+        }
+        self.words = words;
+    }
 }
 
 /// Что сказано в куске звука.
@@ -183,6 +197,7 @@ impl Line {
                 phrases.push(Phrase {
                     seconds: start..end,
                     text,
+                    words: Vec::new(),
                 });
             }
             words.clear();

@@ -4,7 +4,7 @@
 //! только у неё освобождается место. Поэтому видеокарта не ждёт диска, а смена заказа видна
 //! сразу.
 use super::{
-    Listener, Reach, SpeechNeed, Spoken, Transcripts,
+    Listener, Reach, SpeechNeed, Spoken, SpokenWord, Transcripts,
     section::{Piece, Section},
     shelf::TextFolder,
 };
@@ -14,7 +14,8 @@ use crate::{
 };
 use neural::{
     Neural, Ticket, Urgency,
-    speech::{Dictation, Heard, Transcribe},
+    speech::{Ask, Dictation, Heard, Phrase, SpeechFolders, Transcribe},
+    timing::Word,
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -99,6 +100,17 @@ impl State {
         self.epoch += 1;
         self.open.clear();
         self.queue.clear();
+    }
+
+    /// Участки, где можно узнать ещё и места слов, готовыми больше не считаются. Их текст
+    /// остаётся на виду.
+    fn look_for_words(&mut self, listener: &Listener) {
+        let transcripts = &self.transcripts;
+        self.ready.retain(|(source, section)| {
+            let sections = transcripts.0.get(source);
+            let spoken = sections.and_then(|sections| sections.get(section));
+            !spoken.is_some_and(|spoken| listener.misses_words(spoken))
+        });
     }
 
     /// Первый нужный участок, за который ещё не брались.
@@ -201,11 +213,20 @@ impl Transcriber {
         if is_known && state.failed.is_empty() && state.broken.is_none() {
             return;
         }
-        if previous.is_none_or(|order| order.listener != listener) {
+        let is_same_model = previous.is_some_and(|order| {
+            let old = &order.listener;
+            old.model == listener.model
+                && old.files == listener.files
+                && old.shelf == listener.shelf
+        });
+        if !is_same_model {
             state.start_over();
-        } else if previous.is_some_and(|order| order.reach != reach) {
+        } else if previous
+            .is_some_and(|order| order.reach != reach || order.listener.words != listener.words)
+        {
             // Ответ, начатый при прежних правилах, приняли бы за новый.
             state.abandon();
+            state.look_for_words(&listener);
         }
         let places = places_of(&needs);
         // Участки, до которых сеть не дошла, встают в очередь заново, уже в новом порядке.
@@ -357,19 +378,28 @@ impl Worker {
             (order.listener.clone(), focus, order.reach, state.epoch)
         };
         let found = TextFolder::of(&place.0, &listener).and_then(|folder| {
-            if let Some(spoken) = folder.read(place.1) {
+            let known = folder.read(place.1);
+            if reach == Reach::Stored {
+                return Ok(known.map_or(Prepared::Missing, Prepared::Known));
+            }
+            let known = match known {
+                Some(spoken) if !listener.misses_words(&spoken) => {
+                    return Ok(Prepared::Known(spoken));
+                }
+                known => known,
+            };
+            let mut pieces = place.1.read(&place.0)?;
+            if let Some(spoken) = &known {
+                pieces = with_phrases(pieces, spoken);
+            }
+            if pieces.is_empty() {
+                let spoken = settled(known.unwrap_or_default());
+                folder.write(place.1, &spoken)?;
                 return Ok(Prepared::Known(spoken));
             }
-            if reach == Reach::Stored {
-                return Ok(Prepared::Missing);
-            }
-            let mut pieces = place.1.read(&place.0)?;
-            if pieces.is_empty() {
-                folder.write(place.1, &[])?;
-                return Ok(Prepared::Known(Vec::new()));
-            }
             pieces.sort_by_key(|piece| distance(piece, focus));
-            Ok(Prepared::Sound(pieces))
+            let spoken = known.unwrap_or_default();
+            Ok(Prepared::Sound { pieces, spoken })
         });
         let mut state = self.shared.lock();
         if state.epoch != epoch {
@@ -383,18 +413,25 @@ impl Worker {
             Ok(Prepared::Missing) => {
                 state.missing.insert(place);
             }
-            Ok(Prepared::Sound(pieces)) => {
+            Ok(Prepared::Sound { pieces, spoken }) => {
+                if !spoken.is_empty() {
+                    // Текст уже есть: он виден, пока ищутся слова.
+                    let known = spoken.clone();
+                    state.transcripts.put(&place.0, place.1, known);
+                }
                 let open = Open {
                     pieces: pieces.len(),
                     taken: 0,
                     heard: 0,
-                    spoken: Vec::new(),
+                    spoken,
                 };
                 state.open.insert(place.clone(), open);
                 state.queue.extend(pieces.into_iter().map(|piece| Queued {
                     place: place.clone(),
                     piece,
                 }));
+                drop(state);
+                (self.shared.on_change)();
                 return;
             }
             Err(error) => {
@@ -413,7 +450,11 @@ impl Worker {
             shared: self.shared.clone(),
             epoch: state.epoch,
         };
-        let job = Transcribe::new(order.listener.files.clone(), ear);
+        let folders = SpeechFolders {
+            text: order.listener.files.clone(),
+            words: order.listener.words.clone(),
+        };
+        let job = Transcribe::new(folders, ear);
         self.ticket = Some((self.neural.run(Urgency::Background, job), state.epoch));
     }
 
@@ -456,14 +497,111 @@ enum Prepared {
     Known(Vec<Spoken>),
     /// На диске участка нет, а слушать не просили.
     Missing,
-    Sound(Vec<Piece>),
+    Sound {
+        pieces: Vec<Piece>,
+        /// Текст участка, если не хватает только слов.
+        spoken: Vec<Spoken>,
+    },
+}
+
+impl Listener {
+    /// Можно ли узнать о фразах больше, чем известно.
+    fn misses_words(&self, spoken: &[Spoken]) -> bool {
+        self.words.is_some() && spoken.iter().any(|spoken| spoken.words.is_none())
+    }
+}
+
+/// Раздаёт кускам фразы, слова которых ещё не найдены. Куски без таких фраз слушать незачем.
+fn with_phrases(pieces: Vec<Piece>, spoken: &[Spoken]) -> Vec<Piece> {
+    let with_phrases = pieces.into_iter().map(|piece| {
+        let range = piece.range();
+        let phrases: Vec<_> = spoken
+            .iter()
+            .filter(|spoken| holds(range, spoken))
+            .cloned()
+            .collect();
+        Piece {
+            phrases: Some(phrases),
+            ..piece
+        }
+    });
+    with_phrases
+        .filter(|piece| {
+            let mut phrases = piece.phrases.iter().flatten();
+            phrases.any(|spoken| spoken.words.is_none())
+        })
+        .collect()
+}
+
+/// Фраза принадлежит куску, в котором лежит её середина.
+fn holds(range: MediaRange, spoken: &Spoken) -> bool {
+    let middle = spoken.middle();
+    middle >= range.start && middle < range.end
+}
+
+/// Фразы, слов которых уже негде искать: второй раз за ними не пойдут.
+fn settled(mut spoken: Vec<Spoken>) -> Vec<Spoken> {
+    for spoken in &mut spoken {
+        spoken.words.get_or_insert_default();
+    }
+    spoken
 }
 
 fn distance(piece: &Piece, focus: MediaTime) -> MediaTime {
-    let length = MediaTime::from_samples(piece.sound.len() as i64, neural::speech::RATE);
-    let before = piece.start.saturating_sub(focus);
-    let after = focus.saturating_sub(piece.start.saturating_add(length));
+    let range = piece.range();
+    let before = range.start.saturating_sub(focus);
+    let after = focus.saturating_sub(range.end);
     before.max(after).max(MediaTime::ZERO)
+}
+
+/// Ответ сети → фразы файла. `start` — где кусок начинается.
+fn from_heard(heard: Heard, start: MediaTime) -> Vec<Spoken> {
+    let at = |seconds: f32| start.saturating_add(MediaTime::from_secs_f64(seconds.into()));
+    let phrases = heard.phrases.into_iter();
+    phrases
+        .map(|phrase| {
+            let words = phrase.words.into_iter().map(|word| SpokenWord {
+                start: at(word.seconds.start),
+                end: at(word.seconds.end),
+                text: word.text,
+            });
+            let words: Vec<_> = words.collect();
+            Spoken {
+                start: at(phrase.seconds.start),
+                end: at(phrase.seconds.end),
+                text: phrase.text,
+                language: heard.language.clone(),
+                is_doubtful: heard.is_doubtful,
+                words: (!words.is_empty()).then_some(words),
+            }
+        })
+        .collect()
+}
+
+/// Фразы файла → известный текст для сети.
+fn to_heard(phrases: Vec<Spoken>, start: MediaTime) -> Heard {
+    let at = |time: MediaTime| time.saturating_sub(start).as_secs_f64() as f32;
+    let first = phrases.first();
+    Heard {
+        language: first.map_or_else(String::new, |spoken| spoken.language.clone()),
+        is_doubtful: first.is_some_and(|spoken| spoken.is_doubtful),
+        phrases: phrases
+            .into_iter()
+            .map(|spoken| Phrase {
+                seconds: at(spoken.start)..at(spoken.end),
+                words: spoken
+                    .words
+                    .into_iter()
+                    .flatten()
+                    .map(|word| Word {
+                        seconds: at(word.start)..at(word.end),
+                        text: word.text,
+                    })
+                    .collect(),
+                text: spoken.text,
+            })
+            .collect(),
+    }
 }
 
 /// Связывает сеть с очередью кусков.
@@ -473,8 +611,8 @@ struct Ear {
 }
 
 impl Dictation for Ear {
-    /// Участок и начало куска в файле.
-    type Mark = (Place, MediaTime);
+    /// Участок и отрезок файла, который кусок занимает.
+    type Mark = (Place, MediaRange);
 
     fn next(&mut self) -> Option<neural::speech::Piece<Self::Mark>> {
         let mut state = self.shared.lock();
@@ -487,34 +625,41 @@ impl Dictation for Ear {
         }
         // Работник читает следующий участок, пока сеть занята этим.
         self.shared.changed.notify_all();
+        let mark = (place, piece.range());
+        let ask = match piece.phrases {
+            Some(phrases) => Ask::Words(to_heard(phrases, piece.start)),
+            None => Ask::Text { language: None },
+        };
         Some(neural::speech::Piece {
-            mark: (place, piece.start),
+            mark,
             sound: piece.sound,
-            language: None,
+            ask,
         })
     }
 
-    fn heard(&mut self, (place, start): Self::Mark, heard: Heard) {
+    fn heard(&mut self, (place, range): Self::Mark, heard: Heard) {
         let mut state = self.shared.lock();
         if state.epoch != self.epoch {
             return;
         }
+        let order = state.order.as_ref();
+        let has_words = order.is_some_and(|order| order.listener.words.is_some());
         let Some(open) = state.open.get_mut(&place) else {
             return;
         };
-        let at = |seconds: f32| start.saturating_add(MediaTime::from_secs_f64(seconds.into()));
+        // Прежний текст куска, если он был, уступает место такому же, но со словами.
+        open.spoken.retain(|spoken| !holds(range, spoken));
+        let spoken = from_heard(heard, range.start);
         open.spoken
-            .extend(heard.phrases.into_iter().map(|phrase| Spoken {
-                start: at(phrase.seconds.start),
-                end: at(phrase.seconds.end),
-                text: phrase.text,
-                language: heard.language.clone(),
-                is_doubtful: heard.is_doubtful,
-            }));
+            .extend(if has_words { settled(spoken) } else { spoken });
         // Куски приходят в том порядке, в каком дописаны.
         open.spoken.sort_by_key(|spoken| spoken.start);
         open.heard += 1;
-        let (spoken, is_finished) = (open.spoken.clone(), open.heard == open.pieces);
+        let is_finished = open.heard == open.pieces;
+        if is_finished && has_words {
+            open.spoken = settled(std::mem::take(&mut open.spoken));
+        }
+        let spoken = open.spoken.clone();
         state.transcripts.put(&place.0, place.1, spoken);
         if is_finished {
             state.open.remove(&place);

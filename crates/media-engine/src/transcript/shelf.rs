@@ -1,5 +1,5 @@
 //! Готовые тексты на диске: у каждого файла своя папка, у каждого участка свой JSON.
-use super::{Listener, Section, Spoken, VERSION};
+use super::{Listener, Section, Spoken, SpokenWord, VERSION};
 use crate::{
     error::{EngineError, Result},
     fingerprint::Fingerprint,
@@ -8,6 +8,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
+    ops::Range,
     path::{Path, PathBuf},
 };
 
@@ -18,6 +19,9 @@ struct SpokenFile {
     text: String,
     language: String,
     is_doubtful: bool,
+    /// Начало, конец и байты текста каждого слова. В старых файлах слов нет.
+    #[serde(default)]
+    words: Option<Vec<(i64, i64, Range<usize>)>>,
 }
 
 /// Папка с текстами одного файла, услышанными одной моделью.
@@ -78,15 +82,35 @@ fn to_file(spoken: &Spoken) -> SpokenFile {
         text: spoken.text.clone(),
         language: spoken.language.clone(),
         is_doubtful: spoken.is_doubtful,
+        words: spoken.words.as_ref().map(|words| {
+            let words = words.iter();
+            words
+                .map(|word| (word.start.ticks(), word.end.ticks(), word.text.clone()))
+                .collect()
+        }),
     }
 }
 
 fn from_file(file: SpokenFile) -> Spoken {
+    // Испорченное место слова не должно уронить программу: такие слова найдут заново.
+    let words = file.words.filter(|words| {
+        words
+            .iter()
+            .all(|(_, _, text)| file.text.get(text.clone()).is_some())
+    });
     Spoken {
         start: MediaTime::from_ticks(file.start),
         end: MediaTime::from_ticks(file.end),
         text: file.text,
         language: file.language,
         is_doubtful: file.is_doubtful,
+        words: words.map(|words| {
+            let word = |(start, end, text)| SpokenWord {
+                start: MediaTime::from_ticks(start),
+                end: MediaTime::from_ticks(end),
+                text,
+            };
+            words.into_iter().map(word).collect()
+        }),
     }
 }

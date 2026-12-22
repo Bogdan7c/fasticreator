@@ -89,7 +89,7 @@ mod tests {
     use crate::model::project::{ClipSpec, MediaPlace, NewTrackPlace, Project, Speed};
     use crate::model::time::{Time, TimeRange};
     use crate::test_support::TempDir;
-    use media_engine::test_support::{gpu, media, tiny_speech_model};
+    use media_engine::test_support::{gpu, media, tiny_speech_model, tiny_timing_model};
     use std::{
         collections::HashSet,
         time::{Duration, Instant},
@@ -130,12 +130,15 @@ mod tests {
         let folder = TempDir::new("speech-app");
         let files = folder.path().join("model");
         tiny_speech_model(&files);
+        let words = folder.path().join("words");
+        tiny_timing_model(&words);
         let neural = Neural::start(gpu(), || {}).unwrap();
         let shelf = folder.path().join("texts");
         let mut speech = GpuSpeech::with_shelf(shelf, neural, || {}).unwrap();
         let listener = Listener {
             model: "tiny".into(),
             files,
+            words: Some(words),
             shelf: speech.shelf(),
         };
         speech.want(listener, montage.needs(Time::ZERO), Reach::Everything);
@@ -157,6 +160,10 @@ mod tests {
             let spoken = heard.find(|spoken| spoken.text == line.text).unwrap();
             let shift = line.start.as_secs_f64() - spoken.start.as_secs_f64();
             assert!((shift - 3.0).abs() < 1e-3, "{line:?} и {spoken:?}");
+            // Слова едут на монтаж вместе с фразой.
+            assert!(!line.words.is_empty());
+            assert_eq!(line.words[0].start, line.start);
+            assert_eq!(line.words.last().unwrap().end, line.end);
         }
     }
 }

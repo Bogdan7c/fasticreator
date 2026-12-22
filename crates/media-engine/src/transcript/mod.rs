@@ -14,6 +14,7 @@ use crate::time::{MediaRange, MediaTime};
 use section::Section;
 use std::{
     collections::{BTreeMap, HashMap},
+    ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -32,6 +33,23 @@ pub struct Spoken {
     pub language: String,
     /// Модель гадала: текст стоит проверить.
     pub is_doubtful: bool,
+    /// Слова по порядку. `None`: их ещё не искали. Пустой список: искали и не нашли.
+    pub words: Option<Vec<SpokenWord>>,
+}
+
+/// Слово фразы и его место в файле.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpokenWord {
+    pub start: MediaTime,
+    pub end: MediaTime,
+    /// Какие байты текста фразы оно занимает, вместе со знаками препинания.
+    pub text: Range<usize>,
+}
+
+impl Spoken {
+    fn middle(&self) -> MediaTime {
+        MediaTime::from_ticks(self.start.ticks().midpoint(self.end.ticks()))
+    }
 }
 
 /// Чем распознавать и где хранить тексты.
@@ -41,6 +59,8 @@ pub struct Listener {
     pub model: String,
     /// Папка с её файлами.
     pub files: PathBuf,
+    /// Папка модели, которая находит слова. `None`: её нет, у фраз слов не будет.
+    pub words: Option<PathBuf>,
     /// Папка для готовых текстов.
     pub shelf: PathBuf,
 }

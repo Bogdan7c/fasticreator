@@ -1,6 +1,6 @@
 //! Что вкладка Captions показывает о речи монтажа.
 use crate::model::time::Time;
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
 /// Модель распознавания в списке выбора.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -10,9 +10,12 @@ pub struct SpeechModelView {
     pub name: String,
     /// Чем она хороша.
     pub about: String,
-    pub bytes: u64,
-    /// Сколько ещё скачивать. Ноль — модель готова к работе.
+    /// Сколько ещё скачивать, вместе с моделью слов. Ноль — всё готово к работе.
     pub missing_bytes: u64,
+    /// Скачивание начинали и бросили: часть уже на диске.
+    pub is_partial: bool,
+    /// Писать текст уже есть чем, не хватает только модели слов.
+    pub lacks_only_words: bool,
 }
 
 impl SpeechModelView {
@@ -67,4 +70,15 @@ pub struct TranscriptLine {
     pub text: String,
     /// Модель гадала: текст стоит проверить.
     pub is_doubtful: bool,
+    /// Слова в порядке текста. Пусто, пока их места не найдены.
+    pub words: Vec<TranscriptWord>,
+}
+
+/// Слово фразы на своём месте в монтаже.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TranscriptWord {
+    pub start: Time,
+    pub end: Time,
+    /// Какие байты текста фразы оно занимает, вместе со знаками препинания.
+    pub text: Range<usize>,
 }

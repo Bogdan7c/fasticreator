@@ -5,6 +5,7 @@ use crate::{
     render::RenderedFrame,
     time::{FrameRate, MediaRange, MediaTime},
     timeline::*,
+    transcript::{Spoken, SpokenWord},
 };
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
@@ -283,5 +284,40 @@ pub fn tiny_speech_model(folder: &Path) {
     std::fs::create_dir_all(folder).unwrap();
     for (name, bytes) in neural::speech::FILES.iter().zip(files) {
         std::fs::write(folder.join(name), bytes).unwrap();
+    }
+}
+
+/// То же для модели, которая находит слова.
+pub fn tiny_timing_model(folder: &Path) {
+    let files: [&[u8]; 2] = [
+        include_bytes!("../../neural/models/timing/reference.safetensors"),
+        include_bytes!("../../neural/models/timing/letters.json"),
+    ];
+    std::fs::create_dir_all(folder).unwrap();
+    for (name, bytes) in neural::timing::FILES.iter().zip(files) {
+        std::fs::write(folder.join(name), bytes).unwrap();
+    }
+}
+
+/// Услышанная фраза, слова которой делят её время поровну.
+pub fn spoken(text: &str, start: f64, length: f64) -> Spoken {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let share = length / words.len().max(1) as f64;
+    let words = words.into_iter().enumerate().map(|(place, word)| {
+        // Слово — часть того же текста, поэтому его место видно по адресу.
+        let from = word.as_ptr().addr() - text.as_ptr().addr();
+        SpokenWord {
+            start: seconds(start + share * place as f64),
+            end: seconds(start + share * (place + 1) as f64),
+            text: from..from + word.len(),
+        }
+    });
+    Spoken {
+        start: seconds(start),
+        end: seconds(start + length),
+        text: text.to_owned(),
+        language: "ru".into(),
+        is_doubtful: false,
+        words: Some(words.collect()),
     }
 }

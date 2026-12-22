@@ -7,6 +7,8 @@ const MODELS_FOLDER: &str = "models";
 pub(crate) trait SpeechModels {
     /// Все модели; первая — та, что предлагается сразу. Список никогда не пуст.
     fn all(&self) -> &[Model];
+    /// Модель, которая находит слова в звуке: нужна вместе с любой из [`Self::all`].
+    fn words(&self) -> &Model;
     fn presence(&self, model: &Model) -> Presence;
     /// Папка с файлами модели.
     fn folder(&self, model: &Model) -> PathBuf;
@@ -35,6 +37,7 @@ impl ModelDownload for Download {
 /// Модели в папке программы.
 pub(crate) struct StoredModels {
     models: Vec<Model>,
+    words: Model,
     store: Store,
     wake: Arc<dyn Fn() + Send + Sync>,
 }
@@ -45,10 +48,14 @@ impl StoredModels {
         data_folder: PathBuf,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> anyhow::Result<Self> {
-        let models = Catalogue::built_in()?.speech;
+        let Catalogue {
+            speech: models,
+            words,
+        } = Catalogue::built_in()?;
         anyhow::ensure!(!models.is_empty(), "в каталоге нет моделей речи");
         Ok(Self {
             models,
+            words,
             store: Store::new(data_folder.join(MODELS_FOLDER)),
             wake: Arc::new(wake),
         })
@@ -58,6 +65,10 @@ impl StoredModels {
 impl SpeechModels for StoredModels {
     fn all(&self) -> &[Model] {
         &self.models
+    }
+
+    fn words(&self) -> &Model {
+        &self.words
     }
 
     fn presence(&self, model: &Model) -> Presence {

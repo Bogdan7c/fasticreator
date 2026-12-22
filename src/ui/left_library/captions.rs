@@ -91,7 +91,7 @@ fn model_detail(model: &SpeechModelView) -> String {
     let price = if model.is_ready() {
         "downloaded".to_owned()
     } else {
-        notices::size_text(model.bytes)
+        notices::size_text(model.missing_bytes)
     };
     format!("{} · {price}", model.about)
 }
@@ -175,14 +175,21 @@ fn start_button(ui: &mut Ui, transcript: &TranscriptView, config: &AppConfig) ->
         ui.colored_label(secondary, notices::SPEECH_ABOUT);
         ui.add_space(6.0);
     }
-    if let Some(model) = model.filter(|model| !model.is_ready()) {
-        ui.colored_label(secondary, notices::model_downloads_once(model.bytes));
+    let lacks_only_words = model.is_some_and(|model| model.lacks_only_words);
+    if missing > 0 {
+        let text = if lacks_only_words {
+            notices::word_model_downloads_once(missing)
+        } else {
+            notices::model_downloads_once(missing)
+        };
+        ui.colored_label(secondary, text);
         ui.add_space(6.0);
     }
     let label = match (missing, transcript.lines.is_empty()) {
         (0, true) => "Transcribe",
         (0, false) => "Transcribe the rest",
-        _ if model.is_some_and(|model| missing < model.bytes) => "Resume download",
+        _ if model.is_some_and(|model| model.is_partial) => "Resume download",
+        _ if lacks_only_words => "Download and find words",
         _ => "Download and transcribe",
     };
     button(ui, label, ButtonLook::Contrast, config)

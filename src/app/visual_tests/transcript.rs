@@ -10,7 +10,7 @@ use crate::model::time::{Time, TimeRange};
 use crate::state::player::TransportAction;
 use egui::Vec2;
 use egui_kittest::{Harness, kittest::Queryable as _};
-use media_engine::time::MediaTime;
+use media_engine::test_support::spoken;
 use media_engine::transcript::{SpeechProgress, Spoken, Transcripts};
 use model_store::Presence;
 
@@ -37,7 +37,9 @@ fn window(theme: &str, presence: Presence) -> Harness<'static, EditorApp> {
     let mut ui = harness_with(FixtureId::Demo, Vec2::new(1360.0, 780.0), &settings);
     let app = ui.state_mut();
     app.replace_document(talk(), DocumentOrigin::New);
-    app.fake_models.put("whisper-large-v3", presence);
+    for model in ["whisper-large-v3", "omniasr-ctc-300m"] {
+        app.fake_models.put(model, presence);
+    }
     app.state.library.select_tab(LibraryTab::Subtitles);
     settle(&mut ui);
     ui
@@ -84,14 +86,10 @@ fn heard_window(theme: &str) -> Harness<'static, EditorApp> {
         (2.4, "[…] somewhere behind that hill, I think.", true),
         (3.2, "And here is the view we came for.", false),
     ];
+    let from = need.start.as_secs_f64();
     let spoken = phrases.map(|(start, text, is_doubtful)| Spoken {
-        start: need.start.saturating_add(MediaTime::from_secs_f64(start)),
-        end: need
-            .start
-            .saturating_add(MediaTime::from_secs_f64(start + 0.9)),
-        text: text.to_owned(),
-        language: "en".into(),
         is_doubtful,
+        ..spoken(text, from + start, 0.9)
     });
     let file = (need.source.clone(), spoken.to_vec());
     speech.state().transcripts = Transcripts::from_iter([file]);

@@ -7,8 +7,8 @@ use crate::model::project::{ClipSpec, LinkPolicy, Project, Speed, TrackState};
 use crate::model::settings::ProjectSettings;
 use crate::model::sound_care::RoleChoice;
 use crate::model::time::TimeRange;
+use media_engine::test_support::spoken;
 use media_engine::time::MediaTime;
-use media_engine::transcript::Spoken;
 
 const VOICE: &str = "/media/voice.wav";
 
@@ -56,13 +56,8 @@ impl Studio {
 
     /// Фразы и секунды, на которых они звучат.
     fn lines(&self) -> Vec<(String, f64, f64)> {
-        let spoken = [("раз", 10.0), ("два", 20.0), ("три", 30.0)].map(|(text, start)| Spoken {
-            start: MediaTime::from_secs_f64(start),
-            end: MediaTime::from_secs_f64(start + 4.0),
-            text: text.into(),
-            language: "ru".into(),
-            is_doubtful: false,
-        });
+        let phrases = [("раз", 10.0), ("два", 20.0), ("три", 30.0)];
+        let spoken = phrases.map(|(text, start)| spoken(text, start, 4.0));
         let transcripts = Transcripts::from_iter([(VOICE.into(), spoken.to_vec())]);
         let lines = self.ask(&[], |montage| montage.lines(&transcripts));
         let round = |at: Time| (at.as_secs_f64() * 100.0).round() / 100.0;

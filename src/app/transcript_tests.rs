@@ -6,13 +6,16 @@ use crate::library::LibraryTab;
 use crate::state::transcript::TranscriptStage;
 use egui_kittest::kittest::Queryable as _;
 use media_engine::error::EngineError;
+use media_engine::test_support::spoken;
 use media_engine::time::MediaTime;
-use media_engine::transcript::{Reach, SpeechProgress, Spoken, Transcripts};
+use media_engine::transcript::{Reach, SpeechProgress, Transcripts};
 use model_store::{Presence, StoreError};
 
 /// Самая точная модель: её предлагают сразу.
 const BEST: &str = "whisper-large-v3";
 const FAST: &str = "whisper-large-v3-turbo";
+/// Модель, которая находит слова: одна на все.
+const WORDS: &str = "omniasr-ctc-300m";
 
 /// Окно на вкладке Captions. На монтаже запись `talk.mp4`, первые восемь секунд.
 fn window(presence: Presence) -> (Window, FakeSpeech, FakeModels) {
@@ -22,6 +25,7 @@ fn window(presence: Presence) -> (Window, FakeSpeech, FakeModels) {
         window.app().fake_models.clone(),
     );
     models.put(BEST, presence);
+    models.put(WORDS, presence);
     window.app().state.library.select_tab(LibraryTab::Subtitles);
     window.settle();
     (window, speech, models)
@@ -36,13 +40,8 @@ fn last_order(speech: &FakeSpeech) -> Wanted {
 }
 
 fn say(speech: &FakeSpeech, phrases: &[(&str, f64)]) {
-    let spoken = phrases.iter().map(|(text, start)| Spoken {
-        start: MediaTime::from_secs_f64(*start),
-        end: MediaTime::from_secs_f64(start + 2.0),
-        text: (*text).to_owned(),
-        language: "ru".into(),
-        is_doubtful: false,
-    });
+    let phrases = phrases.iter();
+    let spoken = phrases.map(|(text, start)| spoken(text, *start, 2.0));
     let file = ("/tmp/talk.mp4".into(), spoken.collect());
     speech.state().transcripts = Transcripts::from_iter([file]);
 }
@@ -51,7 +50,7 @@ fn say(speech: &FakeSpeech, phrases: &[(&str, f64)]) {
 #[test]
 fn one_click_downloads_the_model_and_listens() {
     let (mut window, speech, models) = window(Presence::Absent);
-    assert!(is_shown(&window, "The model is downloaded once (3.1 GB)"));
+    assert!(is_shown(&window, "The model is downloaded once (4.4 GB)"));
     // Без просьбы ничего не слушают: берут только готовое с диска.
     assert_eq!(last_order(&speech).reach, Reach::Stored);
     assert!(models.download().is_none());
@@ -60,16 +59,27 @@ fn one_click_downloads_the_model_and_listens() {
     let download = models.download().unwrap();
     download.lock().unwrap().progress = (1_200_000_000, 3_100_000_000);
     window.settle();
-    assert!(is_shown(&window, "1.2 GB of 3.1 GB"));
+    assert!(is_shown(&window, "1.2 GB of 4.4 GB"));
     assert_eq!(last_order(&speech).reach, Reach::Stored);
 
+    // Следом тем же ходом идёт модель слов: полоса не начинается заново.
     models.put(BEST, Presence::Ready);
+    download.lock().unwrap().progress = (3_100_000_000, 3_100_000_000);
+    download.lock().unwrap().outcome = Some(Ok(()));
+    window.settle();
+    assert_eq!(last_order(&speech).reach, Reach::Stored);
+    let download = models.download().unwrap();
+    download.lock().unwrap().progress = (650_000_000, 1_300_000_000);
+    window.settle();
+    assert!(is_shown(&window, "3.8 GB of 4.4 GB"));
+    models.put(WORDS, Presence::Ready);
     download.lock().unwrap().outcome = Some(Ok(()));
     window.settle();
     let order = last_order(&speech);
     assert_eq!(order.reach, Reach::Everything);
     assert_eq!(order.listener.model, BEST);
     assert_eq!(order.listener.files.file_name().unwrap(), BEST);
+    assert_eq!(order.listener.words.unwrap().file_name().unwrap(), WORDS);
     assert_eq!(order.needs.len(), 1);
     assert_eq!(order.needs[0].source.to_str(), Some("/tmp/talk.mp4"));
     assert_eq!(order.needs[0].end, MediaTime::from_secs_f64(8.0));
@@ -84,6 +94,31 @@ fn one_click_downloads_the_model_and_listens() {
     speech.state().progress = Some(SpeechProgress::Ready);
     window.settle();
     assert!(!is_shown(&window, "Transcri"));
+}
+
+/// Текст был услышан раньше, чем появилась модель слов: его видно сразу, а слова ищут по
+/// просьбе.
+#[test]
+fn an_old_text_can_get_its_words() {
+    let (mut window, speech, models) = window(Presence::Ready);
+    models.put(WORDS, Presence::Absent);
+    window.app().state.library.select_tab(LibraryTab::Media);
+    window.settle();
+    window.app().state.library.select_tab(LibraryTab::Subtitles);
+    say(&speech, &[("давно услышанное", 1.0)]);
+    speech.state().progress = Some(SpeechProgress::Ready);
+    window.settle();
+    assert!(is_shown(&window, "давно услышанное"));
+    assert!(is_shown(&window, "one more download (1.3 GB)"));
+    window.click("Download and find words");
+    models.put(WORDS, Presence::Ready);
+    let download = models.download().unwrap();
+    download.lock().unwrap().outcome = Some(Ok(()));
+    window.settle();
+    let order = last_order(&speech);
+    assert_eq!(order.reach, Reach::Everything);
+    assert!(order.listener.words.is_some());
+    assert!(!is_shown(&window, "find words"));
 }
 
 /// Отменённое скачивание бросают сразу, а продолжается оно с того же места.

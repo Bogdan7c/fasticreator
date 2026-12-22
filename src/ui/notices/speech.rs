@@ -20,6 +20,14 @@ pub(crate) fn model_downloads_once(bytes: u64) -> String {
     )
 }
 
+/// Распознавать уже есть чем, не хватает модели, которая ставит слова на места.
+pub(crate) fn word_model_downloads_once(bytes: u64) -> String {
+    format!(
+        "Word timing needs one more download ({}), then it works offline.",
+        size_text(bytes)
+    )
+}
+
 /// Размер так, как его пишут магазины и диспетчеры файлов: в десятичных единицах.
 pub(crate) fn size_text(bytes: u64) -> String {
     let megabytes = bytes as f64 / 1e6;

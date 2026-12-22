@@ -16,6 +16,7 @@ impl Folder {
             std::fs::remove_dir_all(&folder).unwrap();
         }
         tiny_speech_model(&folder.join("model"));
+        tiny_timing_model(&folder.join("words"));
         Self(folder)
     }
 
@@ -23,6 +24,7 @@ impl Folder {
         Listener {
             model: "tiny".into(),
             files: self.0.join("model"),
+            words: None,
             shelf: self.0.join("texts"),
         }
     }
@@ -75,6 +77,7 @@ fn known(text: &str, start: f64) -> Spoken {
         text: text.into(),
         language: "ru".into(),
         is_doubtful: false,
+        words: None,
     }
 }
 
@@ -269,6 +272,58 @@ fn stored_text_is_shown_without_listening() {
     assert!(count() >= 1);
     transcriber.want(folder.listener(), Vec::new(), Reach::Everything);
     assert_eq!(wait(&transcriber), SpeechProgress::Ready);
+}
+
+/// Модель слов появилась позже текста: текст остаётся прежним и на виду, речь заново не
+/// слушается, а найденные слова ложатся на диск.
+#[test]
+fn words_are_added_to_a_ready_text() {
+    let folder = Folder::new("words");
+    let source = talk();
+    let shelf = TextFolder::of(&source, &folder.listener()).unwrap();
+    let texts = [known("раз два", 1.0), known("три", 100.0)];
+    shelf.write(Section(0), &texts).unwrap();
+    std::fs::remove_dir_all(folder.0.join("model")).unwrap();
+    let transcriber = transcriber();
+    let order = vec![need(source.clone(), 0.0, 60.0, 0.0)];
+    transcriber.want(folder.listener(), order.clone(), Reach::Everything);
+    assert_eq!(wait(&transcriber), SpeechProgress::Ready);
+    let with_words = Listener {
+        words: Some(folder.0.join("words")),
+        ..folder.listener()
+    };
+    // Одного просмотра для поиска мало.
+    transcriber.want(with_words.clone(), order.clone(), Reach::Stored);
+    assert_eq!(wait(&transcriber), SpeechProgress::Ready);
+    let spoken = |transcripts: Transcripts| transcripts.of(&source).cloned().collect::<Vec<_>>();
+    assert_eq!(spoken(transcriber.transcripts()), texts);
+    transcriber.want(with_words.clone(), order.clone(), Reach::Everything);
+    assert_eq!(transcriber.transcripts().of(&source).count(), 2);
+    assert_eq!(wait(&transcriber), SpeechProgress::Ready);
+    let found = spoken(transcriber.transcripts());
+    let words: Vec<Vec<_>> = found
+        .iter()
+        .map(|spoken| {
+            let words = spoken.words.iter().flatten();
+            words.map(|word| &spoken.text[word.text.clone()]).collect()
+        })
+        .collect();
+    assert_eq!(words, [vec!["раз", "два"], vec!["три"]]);
+    let mut last = MediaTime::ZERO;
+    for word in found
+        .iter()
+        .flat_map(|spoken| spoken.words.iter().flatten())
+    {
+        assert!(word.start >= last && word.end > word.start);
+        last = word.end;
+    }
+    drop(transcriber);
+    // Второй раз модель не нужна.
+    std::fs::remove_dir_all(folder.0.join("words")).unwrap();
+    let again = self::transcriber();
+    again.want(with_words, order, Reach::Everything);
+    assert_eq!(wait(&again), SpeechProgress::Ready);
+    assert_eq!(spoken(again.transcripts()), found);
 }
 
 /// Тот же заказ после неудачи — это просьба попробовать ещё раз.

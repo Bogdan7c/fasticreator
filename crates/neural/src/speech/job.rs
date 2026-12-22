@@ -1,5 +1,6 @@
 //! Задание «записать речь текстом». Декодер ведёт несколько кусков звука сразу; какой дописан,
-//! на его место тут же встаёт следующий.
+//! на его место тут же встаёт следующий. Готовый текст проходит через вторую сеть: она находит
+//! в звуке каждое слово.
 use super::{
     Heard, MARK_SAMPLES, WINDOW_SAMPLES,
     line::Line,
@@ -9,12 +10,35 @@ use super::{
 use crate::{
     engine::{Desk, Job, Step},
     error::Result,
+    timing::{Timekeeper, TimingModel},
 };
 use gpu::{Download, Submission};
-use std::{collections::HashMap, path::PathBuf, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::PathBuf,
+    time::Duration,
+};
 
 /// Дольше исправная видеокарта один шаг не считает.
 const PATIENCE: Duration = Duration::from_secs(20);
+
+/// Папки с моделями.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpeechFolders {
+    /// Пишет текст: файлы [`super::FILES`].
+    pub text: PathBuf,
+    /// Находит слова: файлы [`crate::timing::FILES`]. `None`: известно будет только место фраз.
+    pub words: Option<PathBuf>,
+}
+
+/// Что сделать с куском звука.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask {
+    /// Записать текстом. Короткое имя языка; `None` — определить на слух.
+    Text { language: Option<String> },
+    /// Текст уже есть, нужны места слов.
+    Words(Heard),
+}
 
 /// Кусок звука для распознавания.
 pub struct Piece<M> {
@@ -23,8 +47,7 @@ pub struct Piece<M> {
     /// Один канал, [`super::RATE`] отсчётов в секунду, не длиннее [`WINDOW_SAMPLES`]: лишнее
     /// модель не услышит.
     pub sound: Vec<f32>,
-    /// Короткое имя языка; `None` — определить на слух.
-    pub language: Option<String>,
+    pub ask: Ask,
 }
 
 /// Кто приносит звук и забирает текст. Порядок кусков выбирает он: сначала то, что человек
@@ -46,23 +69,35 @@ pub trait Dictation: Send + 'static {
 /// Записать речь текстом.
 pub struct Transcribe<D: Dictation> {
     dictation: D,
-    /// Папка с файлами модели.
-    folder: PathBuf,
-    running: Option<Running<D::Mark>>,
+    folders: SpeechFolders,
+    running: Running<D::Mark>,
 }
 
 struct Running<M> {
-    reader: Reader,
+    /// Модели загружаются, когда понадобятся: для мест слов первая не нужна.
+    reader: Option<Reader>,
+    keeper: Option<Timekeeper>,
     lanes: [Option<Lane<M>>; LANES as usize],
     listening: Option<Listening<M>>,
     /// Оценки, которые видеокарта ещё считает.
     pending: Option<(Download, Submission)>,
     /// Сколько кусков было на каждом языке.
     languages: HashMap<u32, u32>,
+    /// Тексты, слова которых ещё не найдены. Первый сейчас ищется, если вторая сеть занята.
+    written: VecDeque<Text<M>>,
+}
+
+/// Кусок звука с готовым текстом.
+struct Text<M> {
+    mark: M,
+    sound: Vec<f32>,
+    heard: Heard,
 }
 
 struct Lane<M> {
     mark: M,
+    /// Без тишины, которой дополняется короткий кусок.
+    sound: Vec<f32>,
     line: Line,
 }
 
@@ -75,35 +110,37 @@ struct Listening<M> {
 }
 
 impl<D: Dictation> Transcribe<D> {
-    /// `folder` — папка с файлами модели: [`super::FILES`].
-    pub const fn new(folder: PathBuf, dictation: D) -> Self {
+    pub fn new(folders: SpeechFolders, dictation: D) -> Self {
         Self {
             dictation,
-            folder,
-            running: None,
+            folders,
+            running: Running::new(),
         }
     }
 }
 
 impl<M> Running<M> {
-    fn new(reader: Reader) -> Self {
+    fn new() -> Self {
         Self {
-            reader,
+            reader: None,
+            keeper: None,
             lanes: std::array::from_fn(|_| None),
             listening: None,
             pending: None,
             languages: HashMap::new(),
+            written: VecDeque::new(),
         }
     }
 
-    /// Раздаёт дорожкам готовые оценки и отдаёт дописанные тексты.
-    fn collect(&mut self, desk: &Desk, dictation: &mut impl Dictation<Mark = M>) -> Result<()> {
-        let Some((download, submission)) = self.pending.take() else {
+    /// Раздаёт дорожкам готовые оценки; дописанные тексты уходят искать слова.
+    fn collect(&mut self, desk: &Desk) -> Result<()> {
+        let (Some((download, submission)), Some(reader)) = (self.pending.take(), &self.reader)
+        else {
             return Ok(());
         };
         let bytes = download.read(desk.gpu(), submission, PATIENCE)?;
         let mut scores = floats(bytes);
-        let vocabulary = &self.reader.model().vocabulary;
+        let vocabulary = &reader.model().vocabulary;
         let width = scores.len() / self.lanes.len();
         for (place, scores) in self.lanes.iter_mut().zip(scores.chunks_exact_mut(width)) {
             let Some(lane) = place else { continue };
@@ -119,75 +156,146 @@ impl<M> Running<M> {
             if let Some(language) = lane.line.language().filter(|_| !heard.phrases.is_empty()) {
                 *self.languages.entry(language).or_default() += 1;
             }
-            if let Some(lane) = place.take() {
-                dictation.heard(lane.mark, heard);
+            if let Some(Lane { mark, sound, .. }) = place.take() {
+                self.written.push_back(Text { mark, sound, heard });
             }
         }
         Ok(())
     }
 
+    /// Ищет слова в готовых текстах и отдаёт те, где искать больше нечего. Ответ — работа,
+    /// которую надо подождать.
+    fn find_words(
+        &mut self,
+        desk: &Desk,
+        folder: Option<&PathBuf>,
+        dictation: &mut impl Dictation<Mark = M>,
+    ) -> Result<Option<Submission>> {
+        while let Some(text) = self.written.front_mut() {
+            let Some(folder) = folder.filter(|_| !text.heard.phrases.is_empty()) else {
+                self.give_first(dictation);
+                continue;
+            };
+            let keeper = match &mut self.keeper {
+                Some(keeper) => keeper,
+                None => {
+                    let model = desk.model::<TimingModel>(folder)?;
+                    self.keeper.insert(Timekeeper::new(desk.gpu(), model)?)
+                }
+            };
+            if !keeper.is_busy() {
+                let texts = text.heard.phrases.iter().map(|phrase| phrase.text.as_str());
+                keeper.start(&text.sound, texts);
+            }
+            if let Some(submission) = keeper.step(desk.gpu())? {
+                return Ok(Some(submission));
+            }
+            if let Some(phrases) = keeper.finish(desk.gpu())? {
+                for (phrase, words) in text.heard.phrases.iter_mut().zip(phrases) {
+                    phrase.set_words(words);
+                }
+            }
+            self.give_first(dictation);
+        }
+        Ok(None)
+    }
+
+    fn give_first(&mut self, dictation: &mut impl Dictation<Mark = M>) {
+        if let Some(text) = self.written.pop_front() {
+            dictation.heard(text.mark, text.heard);
+        }
+    }
+
     /// Берёт следующий кусок, если есть свободная дорожка.
-    fn take(&mut self, dictation: &mut impl Dictation<Mark = M>) {
+    fn take(
+        &mut self,
+        desk: &Desk,
+        folder: &PathBuf,
+        dictation: &mut impl Dictation<Mark = M>,
+    ) -> Result<()> {
         if self.listening.is_some() {
-            return;
+            return Ok(());
         }
         let Some(lane) = self.lanes.iter().position(Option::is_none) else {
-            return;
+            return Ok(());
         };
-        let Some(piece) = dictation.next() else {
-            return;
+        let Some(Piece {
+            mark,
+            mut sound,
+            ask,
+        }) = dictation.next()
+        else {
+            return Ok(());
         };
-        let vocabulary = &self.reader.model().vocabulary;
-        let language = piece.language.as_deref();
-        let language = language.and_then(|name| vocabulary.language_id(name));
-        let mut sound = piece.sound;
         sound.truncate(WINDOW_SAMPLES as usize);
-        let marks = (sound.len() as u32).div_ceil(MARK_SAMPLES);
         for sample in &mut sound {
             // Одно «не число» испортило бы весь кусок.
             *sample = if sample.is_finite() { *sample } else { 0.0 };
         }
-        sound.resize(WINDOW_SAMPLES as usize, 0.0);
+        let language = match ask {
+            Ask::Text { language } => language,
+            Ask::Words(heard) => {
+                self.written.push_back(Text { mark, sound, heard });
+                return Ok(());
+            }
+        };
+        let reader = match &mut self.reader {
+            Some(reader) => reader,
+            None => {
+                let model = desk.model::<SpeechModel>(folder)?;
+                self.reader.insert(Reader::new(desk.gpu(), model)?)
+            }
+        };
+        let vocabulary = &reader.model().vocabulary;
+        let language = language.and_then(|name| vocabulary.language_id(&name));
+        let marks = (sound.len() as u32).div_ceil(MARK_SAMPLES);
+        let mut padded = sound.clone();
+        padded.resize(WINDOW_SAMPLES as usize, 0.0);
         self.listening = Some(Listening {
             lane,
             portion: 0,
-            sound,
+            sound: padded,
             writer: Lane {
-                mark: piece.mark,
+                mark,
+                sound,
                 line: Line::new(language, vocabulary.first_mark + marks),
             },
         });
+        Ok(())
     }
 
-    /// Отправляет порцию прослушивания.
-    fn listen(&mut self, desk: &Desk, mut listening: Listening<M>) -> Result<Submission> {
-        let mut computation = desk.gpu().computation()?;
-        let (portion, lane) = (listening.portion, listening.lane);
-        self.reader
-            .listen(&mut computation, portion, &listening.sound, lane as u32)?;
-        let submission = computation.submit()?;
-        listening.portion += 1;
-        if listening.portion == self.reader.portions() {
-            self.lanes[lane] = Some(listening.writer);
-        } else {
-            self.listening = Some(listening);
+    /// Отправляет следующую работу распознавания. `None`: писать нечего.
+    fn write_text(&mut self, desk: &Desk) -> Result<Option<Submission>> {
+        let Some(reader) = &mut self.reader else {
+            return Ok(None);
+        };
+        if let Some(mut listening) = self.listening.take() {
+            let mut computation = desk.gpu().computation()?;
+            let (portion, lane) = (listening.portion, listening.lane);
+            reader.listen(&mut computation, portion, &listening.sound, lane as u32)?;
+            let submission = computation.submit()?;
+            listening.portion += 1;
+            if listening.portion == reader.portions() {
+                self.lanes[lane] = Some(listening.writer);
+            } else {
+                self.listening = Some(listening);
+            }
+            return Ok(Some(submission));
         }
-        Ok(submission)
-    }
-
-    /// Отправляет один шаг декодера.
-    fn write(&mut self, desk: &Desk) -> Result<Submission> {
-        let vocabulary = &self.reader.model().vocabulary;
+        if self.lanes.iter().all(Option::is_none) {
+            return Ok(None);
+        }
+        let vocabulary = &reader.model().vocabulary;
         // Пустая дорожка считается вхолостую: её память всё равно перепишет новый кусок.
         let written = std::array::from_fn(|lane| {
             let lane = self.lanes[lane].as_ref();
             lane.map_or_else(Written::default, |lane| lane.line.next(vocabulary))
         });
         let mut computation = desk.gpu().computation()?;
-        let download = self.reader.write(&mut computation, written)?;
+        let download = reader.write(&mut computation, written)?;
         let submission = computation.submit()?;
         self.pending = Some((download, submission));
-        Ok(submission)
+        Ok(Some(submission))
     }
 }
 
@@ -200,26 +308,28 @@ impl<D: Dictation> Job for Transcribe<D> {
     type Output = ();
 
     fn step(&mut self, desk: &Desk) -> Result<Step<()>> {
-        let running = match &mut self.running {
-            Some(running) => running,
-            None => {
-                let model = desk.model::<SpeechModel>(&self.folder)?;
-                let reader = Reader::new(desk.gpu(), model)?;
-                self.running.insert(Running::new(reader))
+        let Self {
+            dictation,
+            folders,
+            running,
+        } = self;
+        running.collect(desk)?;
+        let submission = loop {
+            // Дослушанный кусок важнее нового: его уже ждут на экране.
+            if let Some(submission) = running.find_words(desk, folders.words.as_ref(), dictation)? {
+                break submission;
             }
-        };
-        running.collect(desk, &mut self.dictation)?;
-        running.take(&mut self.dictation);
-        let submission = if let Some(listening) = running.listening.take() {
-            running.listen(desk, listening)?
-        } else if running.lanes.iter().any(Option::is_some) {
-            running.write(desk)?
-        } else {
-            return Ok(Step::Done(()));
+            running.take(desk, &folders.text, dictation)?;
+            if let Some(submission) = running.write_text(desk)? {
+                break submission;
+            }
+            if running.written.is_empty() {
+                return Ok(Step::Done(()));
+            }
         };
         Ok(Step::Working {
             submission,
-            progress: self.dictation.progress().clamp(0.0, 1.0),
+            progress: dictation.progress().clamp(0.0, 1.0),
         })
     }
 }

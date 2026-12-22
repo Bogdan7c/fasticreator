@@ -11,8 +11,10 @@
 //! | `shelf` | Менеджер моделей: загрузка, хранение и вытеснение весов |
 //! | `engine` | Очередь заданий: срочное вперёд, ненужное бросается |
 //! | `transformer` | Слои внимания: каждый ряд сам решает, на что смотреть |
+//! | `moments` | Свёртка по времени |
 //! | `voice` | Очистка голоса от шума |
 //! | `speech` | Распознавание речи |
+//! | `timing` | Когда прозвучало каждое слово уже известного текста |
 //!
 //! Главные правила:
 //! - веса общие и неизменные ([`Network`]), а состояние у каждого прогона своё ([`Session`]);
@@ -21,11 +23,13 @@
 mod engine;
 mod error;
 mod layers;
+mod moments;
 mod network;
 mod plan;
 mod session;
 mod shelf;
 pub mod speech;
+pub mod timing;
 mod transformer;
 mod upload;
 pub mod voice;

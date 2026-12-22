@@ -18,12 +18,20 @@ use crate::state::transcript::{
 use crate::ui::left_library::TranscriptAction;
 use crate::ui::notices::{speech_error_text, store_error_text};
 use media_engine::transcript::{Listener, Reach, SpeechProgress, Transcripts};
-use model_store::Presence;
-use std::{collections::HashSet, sync::Arc};
+use model_store::{Model, Presence};
+use std::{
+    collections::{HashSet, VecDeque},
+    sync::Arc,
+};
 
 /// Скачивание и то, что будет после него.
 struct Fetch {
     download: Box<dyn ModelDownload>,
+    /// Что скачать следом.
+    waiting: VecDeque<Model>,
+    /// Сколько байт скачано до этой модели и сколько весит всё, за чем пошли.
+    ready_bytes: u64,
+    total_bytes: u64,
     /// Слушать сразу. Проект успели сменить — тогда нет: о новом не просили.
     then_listen: bool,
 }
@@ -41,6 +49,8 @@ pub(super) struct TranscriptDesk {
     /// Место выбранной модели в списке.
     chosen: usize,
     model_views: Arc<[SpeechModelView]>,
+    /// Лежит ли на диске модель, которая находит слова.
+    has_words: bool,
     fetch: Option<Fetch>,
     /// Смотрели ли на вкладку в прошлом кадре.
     is_watched: bool,
@@ -70,6 +80,7 @@ impl TranscriptDesk {
             models,
             chosen: chosen.unwrap_or(0),
             model_views: Arc::default(),
+            has_words: false,
             fetch: None,
             is_watched: false,
             reach: Reach::Stored,
@@ -86,19 +97,32 @@ impl TranscriptDesk {
 
     /// Узнаёт, что из моделей лежит на диске.
     fn look_at_models(&mut self) {
-        let views = self.models.all().iter().map(|model| SpeechModelView {
-            id: model.id.clone(),
-            name: model.name.clone(),
-            about: model.about.clone(),
-            bytes: model.bytes(),
-            missing_bytes: match self.models.presence(model) {
-                Presence::Ready => 0,
-                // Все байты на месте, но сумма ещё не сверена: модель пока не готова.
-                Presence::Partial { bytes } => model.bytes().saturating_sub(bytes).max(1),
-                Presence::Absent => model.bytes(),
-            },
+        let words = self.models.words();
+        let missing_words = self.missing(words);
+        let is_partial = |model| matches!(self.models.presence(model), Presence::Partial { .. });
+        let views = self.models.all().iter().map(|model| {
+            let missing = self.missing(model);
+            SpeechModelView {
+                id: model.id.clone(),
+                name: model.name.clone(),
+                about: model.about.clone(),
+                missing_bytes: missing + missing_words,
+                is_partial: [model, words].into_iter().any(is_partial),
+                lacks_only_words: missing == 0 && missing_words > 0,
+            }
         });
         self.model_views = views.collect();
+        self.has_words = missing_words == 0;
+    }
+
+    /// Сколько байт модели ещё не скачано.
+    fn missing(&self, model: &Model) -> u64 {
+        match self.models.presence(model) {
+            Presence::Ready => 0,
+            // Все байты на месте, но сумма ещё не сверена: модель пока не готова.
+            Presence::Partial { bytes } => model.bytes().saturating_sub(bytes).max(1),
+            Presence::Absent => model.bytes(),
+        }
     }
 
     /// Другой проект: о нём ещё ни о чём не просили. Скачивание модели продолжается.
@@ -124,12 +148,32 @@ impl TranscriptDesk {
             self.reach = Reach::Everything;
             return;
         }
-        let model = &self.models.all()[self.chosen].clone();
-        match self.models.download(model) {
+        let set = [&self.models.all()[self.chosen], self.models.words()];
+        let missing = set.into_iter().filter(|model| self.missing(model) > 0);
+        let missing: VecDeque<_> = missing.cloned().collect();
+        let total_bytes = missing.iter().map(Model::bytes).sum();
+        self.fetch_first(missing, 0, total_bytes, true);
+    }
+
+    /// Качает первую из моделей; остальные ждут её.
+    fn fetch_first(
+        &mut self,
+        mut models: VecDeque<Model>,
+        ready_bytes: u64,
+        total_bytes: u64,
+        then_listen: bool,
+    ) {
+        let Some(model) = models.pop_front() else {
+            return;
+        };
+        match self.models.download(&model) {
             Ok(download) => {
                 self.fetch = Some(Fetch {
                     download,
-                    then_listen: true,
+                    waiting: models,
+                    ready_bytes,
+                    total_bytes,
+                    then_listen,
                 });
             }
             Err(error) => {
@@ -167,14 +211,28 @@ impl TranscriptDesk {
         let Some(outcome) = self.fetch.as_ref().and_then(|fetch| fetch.download.poll()) else {
             return;
         };
-        let then_listen = self.fetch.take().is_some_and(|fetch| fetch.then_listen);
+        let Some(fetch) = self.fetch.take() else {
+            return;
+        };
         self.look_at_models();
         match outcome {
-            Ok(()) if then_listen => {
-                self.reach = Reach::Everything;
+            Ok(()) if !fetch.waiting.is_empty() => {
+                let (_, bytes) = fetch.download.progress();
+                let ready_bytes = fetch.ready_bytes + bytes;
+                let Fetch {
+                    waiting,
+                    total_bytes,
+                    then_listen,
+                    ..
+                } = fetch;
+                self.fetch_first(waiting, ready_bytes, total_bytes, then_listen);
+            }
+            Ok(()) => {
+                if fetch.then_listen {
+                    self.reach = Reach::Everything;
+                }
                 self.is_ordered = false;
             }
-            Ok(()) => {}
             Err(error) => {
                 eprintln!("Модель не скачана: {error}");
                 self.failure = Some(store_error_text(&error));
@@ -222,6 +280,9 @@ impl TranscriptDesk {
             let listener = Listener {
                 model: model.id.clone(),
                 files: self.models.folder(model),
+                words: self
+                    .has_words
+                    .then(|| self.models.folder(self.models.words())),
                 shelf: self.speech.shelf(),
             };
             self.speech.want(listener, needs, self.reach);
@@ -241,14 +302,20 @@ impl TranscriptDesk {
 
     fn stage(&self) -> TranscriptStage {
         if let Some(fetch) = &self.fetch {
-            let (done, total) = fetch.download.progress();
-            return TranscriptStage::Downloading { done, total };
+            let (done, _) = fetch.download.progress();
+            return TranscriptStage::Downloading {
+                done: fetch.ready_bytes + done,
+                total: fetch.total_bytes,
+            };
         }
         if let Some(reason) = &self.failure {
             return TranscriptStage::Failed(reason.clone());
         }
         match (self.speech.progress(), self.reach) {
-            (Some(SpeechProgress::Ready), _) => TranscriptStage::Done,
+            // Текст есть, но без мест слов: их предложат найти.
+            (Some(SpeechProgress::Ready), _) if self.has_words || self.lines.is_empty() => {
+                TranscriptStage::Done
+            }
             (Some(SpeechProgress::Working(share)), Reach::Everything) => {
                 TranscriptStage::Listening(share)
             }

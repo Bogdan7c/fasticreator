@@ -6,16 +6,16 @@ use super::{FILES, ROWS, spectrum, vocabulary::Vocabulary};
 use crate::{
     error::{NeuralError, Result},
     layers::{Activation, number},
+    moments::Moments,
     network::{
         Beginning, Binding, Element, Network, NetworkBuilder, Operation, Shape, StateId, TensorId,
     },
     shelf::Model,
-    transformer::{Attention, HEAD, Known, Memory},
-    weights::Weights,
+    transformer::{HEAD, Known, Memory, Think},
+    weights::{Weights, open_files},
 };
 use gpu::Gpu;
-use memmap2::Mmap;
-use std::{fs::File, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 /// Больше слогов в одном куске Whisper не пишет.
 pub(super) const TOKENS: u32 = 448;
@@ -115,16 +115,8 @@ impl Model for SpeechModel {
     type Key = PathBuf;
 
     fn load(gpu: &Gpu, folder: &PathBuf) -> Result<Self> {
-        let open = |name: &str| {
-            let path = folder.join(name);
-            // SAFETY: файлы модели после скачивания не меняются: новая версия кладётся в другую
-            // папку. Отображение живёт только до конца загрузки.
-            let bytes = File::open(&path).and_then(|file| unsafe { Mmap::map(&file) });
-            bytes.map_err(|error| NeuralError::Weights(format!("{}: {error}", path.display())))
-        };
-        let [weights, words, rules] = FILES.map(open);
-        let (weights, words, rules) = (weights?, words?, rules?);
-        Self::build(gpu, [&weights, &words, &rules])
+        let files = open_files(folder, FILES)?;
+        Self::build(gpu, files.each_ref().map(|file| &file[..]))
     }
 
     fn bytes(&self) -> u64 {
@@ -141,19 +133,38 @@ fn encoder(gpu: &Gpu, weights: &Weights<'_>, sizes: Sizes) -> Result<Encoder> {
     let network = &mut network;
     let sound = network.tensor(Shape::flat(super::WINDOW_SAMPLES / ROWS));
     let spectrum = spectrum::hear(network, sound, sizes.bands);
-    let first = moments(network, weights, "model.encoder.conv1", spectrum, 1)?;
-    let second = moments(network, weights, "model.encoder.conv2", first, 2)?;
+    // Окно в три момента стоит по центру: один раньше, один позже.
+    let near = |stride| Moments { stride, before: 1 };
+    let first = network.moments(
+        weights,
+        "model.encoder.conv1",
+        spectrum,
+        near(1),
+        Activation::Gelu,
+    )?;
+    let second = network.moments(
+        weights,
+        "model.encoder.conv2",
+        first,
+        near(2),
+        Activation::Gelu,
+    )?;
     let mut rows = place(network, weights, second)?;
     for layer in 0..sizes.encoder_layers {
         network.new_portion();
         let name = format!("model.encoder.layers.{layer}");
-        let calm = network.layer_norm(weights, &format!("{name}.self_attn_layer_norm"), rows)?;
-        let from = ask(network, weights, &format!("{name}.self_attn"), calm)?;
+        let calm = network.layer_norm(
+            weights,
+            &format!("{name}.self_attn_layer_norm"),
+            rows,
+            Activation::Keep,
+        )?;
+        let from = network.ask(weights, &format!("{name}.self_attn"), calm)?;
         let answer = network.attend_all(&format!("{name}.self_attn"), from)?;
-        rows = join(network, weights, &format!("{name}.self_attn"), rows, answer)?;
-        rows = think(network, weights, &name, rows)?;
+        rows = network.join(weights, &format!("{name}.self_attn"), rows, answer)?;
+        rows = network.think(weights, &think(&name), rows)?;
     }
-    let heard = network.layer_norm(weights, "model.encoder.layer_norm", rows)?;
+    let heard = network.layer_norm(weights, "model.encoder.layer_norm", rows, Activation::Keep)?;
     let bytes = u64::from(ROWS * sizes.width) * 2;
     let kept = [(); 2].map(|()| network.state(Beginning::Anything(bytes)));
     let first_answer = sizes.encoder_layers as usize + 1;
@@ -208,8 +219,13 @@ fn decoder(gpu: &Gpu, weights: &Weights<'_>, sizes: Sizes) -> Result<Decoder> {
         // Что уже написано.
         let written = memory(&mut network, TOKENS);
         let part = format!("{name}.self_attn");
-        let calm = network.layer_norm(weights, &format!("{part}_layer_norm"), rows)?;
-        let from = ask(&mut network, weights, &part, calm)?;
+        let calm = network.layer_norm(
+            weights,
+            &format!("{part}_layer_norm"),
+            rows,
+            Activation::Keep,
+        )?;
+        let from = network.ask(weights, &part, calm)?;
         for (rows, state) in [(from.keys, written[0]), (from.values, written[1])] {
             let place = format!("row * {TOKENS}u + u32(at[at_start + row])");
             network.keep(&part, rows, state, &place, Some(places))?;
@@ -221,12 +237,17 @@ fn decoder(gpu: &Gpu, weights: &Weights<'_>, sizes: Sizes) -> Result<Decoder> {
             rows: TOKENS,
         };
         let answer = network.attend_kept(&part, from.queries, known, Known::UpTo(places))?;
-        rows = join(&mut network, weights, &part, rows, answer)?;
+        rows = network.join(weights, &part, rows, answer)?;
         // Что услышано.
         let [keys, values] = memory(&mut network, ROWS);
         heard.push([keys, values]);
         let part = format!("{name}.encoder_attn");
-        let calm = network.layer_norm(weights, &format!("{part}_layer_norm"), rows)?;
+        let calm = network.layer_norm(
+            weights,
+            &format!("{part}_layer_norm"),
+            rows,
+            Activation::Keep,
+        )?;
         let queries = network.dense(weights, &format!("{part}.q_proj"), calm, Activation::Keep)?;
         let known = Memory {
             keys,
@@ -234,10 +255,10 @@ fn decoder(gpu: &Gpu, weights: &Weights<'_>, sizes: Sizes) -> Result<Decoder> {
             rows: ROWS,
         };
         let answer = network.attend_kept(&part, queries, known, Known::Everything)?;
-        rows = join(&mut network, weights, &part, rows, answer)?;
-        rows = think(&mut network, weights, &name, rows)?;
+        rows = network.join(weights, &part, rows, answer)?;
+        rows = network.think(weights, &think(&name), rows)?;
     }
-    let calm = network.layer_norm(weights, "model.decoder.layer_norm", rows)?;
+    let calm = network.layer_norm(weights, "model.decoder.layer_norm", rows, Activation::Keep)?;
     let nothing = network.table(&vec![0f32; sizes.vocabulary as usize]);
     // Ответ сравнивается с той же таблицей слогов, из которой берутся входы.
     let scores = network.dense_by("speech.scores", calm, words, nothing, Activation::Keep)?;
@@ -250,103 +271,13 @@ fn decoder(gpu: &Gpu, weights: &Weights<'_>, sizes: Sizes) -> Result<Decoder> {
     })
 }
 
-/// Запрос, ключ и значение одного слоя внимания.
-fn ask<'w>(
-    network: &mut NetworkBuilder<'w>,
-    weights: &Weights<'w>,
-    name: &str,
-    rows: TensorId,
-) -> Result<Attention> {
-    let mut part =
-        |part: &str| network.dense(weights, &format!("{name}.{part}"), rows, Activation::Keep);
-    Ok(Attention {
-        queries: part("q_proj")?,
-        keys: part("k_proj")?,
-        values: part("v_proj")?,
-    })
-}
-
-/// Смешивает головы и добавляет ответ внимания к рядам.
-fn join<'w>(
-    network: &mut NetworkBuilder<'w>,
-    weights: &Weights<'w>,
-    name: &str,
-    rows: TensorId,
-    answer: TensorId,
-) -> Result<TensorId> {
-    let mixed = network.dense(
-        weights,
-        &format!("{name}.out_proj"),
-        answer,
-        Activation::Keep,
-    )?;
-    network.add(&format!("{name}.join"), rows, mixed)
-}
-
-/// Два полносвязных слоя в конце каждого слоя трансформера.
-fn think<'w>(
-    network: &mut NetworkBuilder<'w>,
-    weights: &Weights<'w>,
-    name: &str,
-    rows: TensorId,
-) -> Result<TensorId> {
-    let calm = network.layer_norm(weights, &format!("{name}.final_layer_norm"), rows)?;
-    let wide = network.dense(weights, &format!("{name}.fc1"), calm, Activation::Gelu)?;
-    let narrow = network.dense(weights, &format!("{name}.fc2"), wide, Activation::Keep)?;
-    network.add(&format!("{name}.join"), rows, narrow)
-}
-
-/// Свёртка по трём соседним моментам. Шаг 2 вдвое сокращает их число.
-fn moments<'w>(
-    network: &mut NetworkBuilder<'w>,
-    weights: &Weights<'w>,
-    name: &str,
-    source: TensorId,
-    stride: u32,
-) -> Result<TensorId> {
-    let Shape { places, channels } = network.shape(source);
-    let ([outputs, inputs, near], halves) = weights.get(&format!("{name}.weight"))?;
-    if inputs != channels || near != 3 {
-        return Err(NeuralError::Weights(format!(
-            "{name}: входов {inputs}, моментов {near}"
-        )));
+/// Имена полносвязной части слоя `layer`.
+fn think(layer: &str) -> Think {
+    Think {
+        calm: format!("{layer}.final_layer_norm"),
+        wide: format!("{layer}.fc1"),
+        narrow: format!("{layer}.fc2"),
     }
-    let wide = network.tensor(Shape {
-        places: places / stride,
-        channels: channels * 3,
-    });
-    network.operation(Operation {
-        label: format!("{name}.neighbours"),
-        body: include_str!("shaders/neighbours.wgsl"),
-        constants: vec![
-            ("MOMENTS", number(ROWS * places)),
-            ("CHANNELS", number(channels)),
-            ("STRIDE", number(stride)),
-        ],
-        helpers: String::new(),
-        bindings: vec![
-            Binding::reads("source", Element::Float4, source),
-            Binding::writes("result", wide),
-        ],
-        groups: (ROWS * places / stride * 3 * channels / 4).div_ceil(64),
-    });
-    // В файле у каждого входа подряд лежат три момента, а рядам нужны входы подряд.
-    let (inputs, near) = (inputs as usize, near as usize);
-    let turned: Vec<u8> = halves
-        .chunks_exact(inputs * near * 2)
-        .flat_map(|output| {
-            (0..near).flat_map(move |moment| {
-                (0..inputs).flat_map(move |input| {
-                    let at = (input * near + moment) * 2;
-                    [output[at], output[at + 1]]
-                })
-            })
-        })
-        .collect();
-    let weight = network.constant(turned.into());
-    let bias = network.bias(weights, name, outputs)?;
-    let sizes = [outputs, channels * 3];
-    network.dense_by(name, wide, (weight, sizes), bias, Activation::Gelu)
 }
 
 /// Добавляет к рядам таблицу их места во времени.

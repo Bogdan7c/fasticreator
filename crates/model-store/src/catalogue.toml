@@ -50,3 +50,22 @@ name = "generation_config.json"
 url = "https://huggingface.co/openai/whisper-large-v3-turbo/resolve/41f01f3fe87f28c78e2fbf8b568835947dd65ed9/generation_config.json"
 bytes = 3772
 sha256 = "cce11bfe3aaa6ae9e072ea2637caaec8795e68d9b67e655a5af16ee509681a4c"
+
+# Находит в звуке каждое слово уже готового текста. Нужна любой модели распознавания.
+[words]
+id = "omniasr-ctc-300m"
+name = "omniASR CTC 300M"
+about = "Finds when each word is spoken"
+license = "Apache-2.0, Meta; converted by Cis Labs"
+
+[[words.files]]
+name = "model.safetensors"
+url = "https://huggingface.co/SajayR/omniasr-ctc-300m-forced-aligner/resolve/3bf7ccf2e5215a7ae70e3d64442732c6cbdde945/model.safetensors"
+bytes = 1303988352
+sha256 = "34471ed83f66bc940c72d4220b6497351ca096ac4ba5ab1bd67e9ae3fb97873a"
+
+[[words.files]]
+name = "vocab.json"
+url = "https://huggingface.co/SajayR/omniasr-ctc-300m-forced-aligner/resolve/3bf7ccf2e5215a7ae70e3d64442732c6cbdde945/vocab.json"
+bytes = 134444
+sha256 = "13692bf30ce4491ff583b72b469a4ee7f6196d5c286136f7f7024dbbd9e44b7c"

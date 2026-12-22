@@ -28,6 +28,13 @@ pub(crate) struct Attention {
     pub(crate) values: TensorId,
 }
 
+/// Имена весов полносвязной части слоя.
+pub(crate) struct Think {
+    pub(crate) calm: String,
+    pub(crate) wide: String,
+    pub(crate) narrow: String,
+}
+
 /// Запомненные ключи и значения: `rows` мест у каждого ряда прогона.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Memory {
@@ -113,14 +120,17 @@ impl<'w> NetworkBuilder<'w> {
         Ok(output)
     }
 
+    /// Приводит числа каждого места к нулевому среднему и единичному разбросу.
     pub(crate) fn layer_norm(
         &mut self,
         weights: &Weights<'w>,
         name: &str,
         input: TensorId,
+        activation: Activation,
     ) -> Result<TensorId> {
         let shape = self.shape(input);
-        let width = shape.width();
+        let width = shape.channels;
+        let rows = self.steps() * shape.places;
         let scale = self.numbers(weights, &format!("{name}.weight"), width)?;
         let bias = self.numbers(weights, &format!("{name}.bias"), width)?;
         if !width.is_multiple_of(4) {
@@ -130,15 +140,19 @@ impl<'w> NetworkBuilder<'w> {
         self.operation(Operation {
             label: name.to_owned(),
             body: include_str!("shaders/layer_norm.wgsl"),
-            constants: vec![("WIDTH", number(width)), ("EPSILON", EPSILON.into())],
-            helpers: String::new(),
+            constants: vec![
+                ("WIDTH", number(width)),
+                ("ROWS", number(rows)),
+                ("EPSILON", EPSILON.into()),
+            ],
+            helpers: activation.wgsl(),
             bindings: vec![
                 Binding::reads("source", Element::Float4, input),
                 Binding::constant("weight", Element::Float4, scale),
                 Binding::constant("bias", Element::Float4, bias),
                 Binding::writes("result", output),
             ],
-            groups: self.steps().div_ceil(8),
+            groups: rows.div_ceil(8),
         });
         Ok(output)
     }
@@ -235,6 +249,54 @@ impl<'w> NetworkBuilder<'w> {
             groups: (self.steps() * width / 8).div_ceil(64),
         });
         Ok(())
+    }
+
+    /// Запрос, ключ и значение одного слоя внимания.
+    pub(crate) fn ask(
+        &mut self,
+        weights: &Weights<'w>,
+        name: &str,
+        rows: TensorId,
+    ) -> Result<Attention> {
+        let mut part = |part: &str| {
+            let name = format!("{name}.{part}");
+            self.dense(weights, &name, rows, Activation::Keep)
+        };
+        Ok(Attention {
+            queries: part("q_proj")?,
+            keys: part("k_proj")?,
+            values: part("v_proj")?,
+        })
+    }
+
+    /// Смешивает головы и добавляет ответ внимания к рядам.
+    pub(crate) fn join(
+        &mut self,
+        weights: &Weights<'w>,
+        name: &str,
+        rows: TensorId,
+        answer: TensorId,
+    ) -> Result<TensorId> {
+        let mixed = self.dense(
+            weights,
+            &format!("{name}.out_proj"),
+            answer,
+            Activation::Keep,
+        )?;
+        self.add(&format!("{name}.join"), rows, mixed)
+    }
+
+    /// Два полносвязных слоя в конце каждого слоя трансформера.
+    pub(crate) fn think(
+        &mut self,
+        weights: &Weights<'w>,
+        names: &Think,
+        rows: TensorId,
+    ) -> Result<TensorId> {
+        let calm = self.layer_norm(weights, &names.calm, rows, Activation::Keep)?;
+        let wide = self.dense(weights, &names.wide, calm, Activation::Gelu)?;
+        let narrow = self.dense(weights, &names.narrow, wide, Activation::Keep)?;
+        self.add(&format!("{}.join", names.narrow), rows, narrow)
     }
 
     fn heads(&self, label: &str, shape: Shape) -> Result<u32> {

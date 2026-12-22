@@ -20,7 +20,7 @@ mod spectrum;
 mod vocabulary;
 
 pub use cut::{cut, quiet_place};
-pub use job::{Dictation, Piece, Transcribe};
+pub use job::{Ask, Dictation, Piece, SpeechFolders, Transcribe};
 pub use line::{Heard, Phrase};
 pub use model::SpeechModel;
 
