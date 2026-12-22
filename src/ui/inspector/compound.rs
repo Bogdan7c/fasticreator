@@ -21,16 +21,9 @@ pub(super) fn show(
     availability: Availability,
     edits: &mut Edits,
 ) {
-    let mut chosen = selection.clips().filter_map(Clip::compound);
-    let Some(id) = chosen.next() else { return };
-    if chosen.any(|other| other != id) || selection.clips().any(|clip| clip.compound().is_none()) {
-        return;
-    }
-    let Some(compound) = document.compound(id) else {
-        return;
-    };
+    let Some(id) = shown(selection) else { return };
     section_header(ui, config, "Compound clip", None, availability);
-    name_row(ui, config, id, compound.name(), edits);
+    name_row(ui, config, id, document, edits);
     let shared = selection
         .clips()
         .any(|clip| document.shares_compound(clip.id()));
@@ -61,30 +54,86 @@ pub(super) fn show(
     }
 }
 
+/// Составной клип, раздел которого показан.
+fn shown(selection: &InspectorSelection<'_>) -> Option<CompoundId> {
+    let mut chosen = selection.clips().map(Clip::compound);
+    let first = chosen.next()??;
+    chosen.all(|other| other == Some(first)).then_some(first)
+}
+
+/// Имя, которое набирают.
+#[derive(Clone)]
+struct NameDraft {
+    compound: CompoundId,
+    text: String,
+}
+
+impl NameDraft {
+    fn id() -> egui::Id {
+        egui::Id::new("compound-name-draft")
+    }
+
+    fn of(ui: &Ui, compound: CompoundId) -> Option<Self> {
+        let draft: Option<Self> = ui.data(|kept| kept.get_temp(Self::id()));
+        draft.filter(|draft| draft.compound == compound)
+    }
+
+    /// `None` — имя пустое или прежнее.
+    fn rename(self, document: &Project) -> Option<EditorAction> {
+        let current = document.compound(self.compound)?.name();
+        let typed = self.text.trim();
+        (!typed.is_empty() && typed != current).then(|| {
+            EditorAction::Command(EditorCommand::Compound(CompoundEdit::Rename {
+                compound: self.compound,
+                name: typed.to_owned(),
+            }))
+        })
+    }
+}
+
+/// Поле исчезло вместе с выделением и сказать «меня оставили» не успело: набранное всё равно
+/// уходит в документ.
+pub(super) fn finish_abandoned_name(
+    ui: &Ui,
+    selection: &InspectorSelection<'_>,
+    document: &Project,
+) -> Option<EditorAction> {
+    let draft: NameDraft = ui.data(|kept| kept.get_temp(NameDraft::id()))?;
+    if shown(selection) == Some(draft.compound) {
+        return None;
+    }
+    ui.data_mut(|kept| kept.remove::<NameDraft>(NameDraft::id()));
+    draft.rename(document)
+}
+
 /// Имя общее у всех копий. Набор уходит в документ целиком: по Enter или когда поле оставили.
-fn name_row(ui: &mut Ui, config: &AppConfig, id: CompoundId, name: &str, edits: &mut Edits) {
-    let draft_id = ui.make_persistent_id(("compound-name", id.value()));
-    let mut draft = ui
-        .data(|data| data.get_temp::<String>(draft_id))
-        .unwrap_or_else(|| name.to_owned());
+fn name_row(
+    ui: &mut Ui,
+    config: &AppConfig,
+    compound: CompoundId,
+    document: &Project,
+    edits: &mut Edits,
+) {
+    let mut draft = NameDraft::of(ui, compound).unwrap_or_else(|| {
+        let name = document.compound(compound).map(|found| found.name());
+        NameDraft {
+            compound,
+            text: name.unwrap_or_default().to_owned(),
+        }
+    });
     ui.horizontal(|row| {
         label_column(row, "Name", config);
         let size = Vec2::new(row.available_width(), NAME_HEIGHT);
-        let edit = TextEdit::singleline(&mut draft).vertical_align(Align::Center);
+        let edit = TextEdit::singleline(&mut draft.text).vertical_align(Align::Center);
         let field = row.add_sized(size, edit);
-        let cancelled = row.input(|input| input.key_pressed(Key::Escape));
-        if field.lost_focus() && !cancelled && draft.trim() != name && !draft.trim().is_empty() {
-            let rename = CompoundEdit::Rename {
-                compound: id,
-                name: draft.clone(),
-            };
-            let command = EditorCommand::Compound(rename);
-            edits.ready.push(EditorAction::Command(command));
-        }
         if field.has_focus() {
-            row.data_mut(|data| data.insert_temp(draft_id, draft));
-        } else {
-            row.data_mut(|data| data.remove::<String>(draft_id));
+            row.data_mut(|kept| kept.insert_temp(NameDraft::id(), draft));
+            return;
+        }
+        row.data_mut(|kept| kept.remove::<NameDraft>(NameDraft::id()));
+        let cancelled = row.input(|input| input.key_pressed(Key::Escape));
+        if field.lost_focus() && !cancelled {
+            edits.ready.extend(draft.rename(document));
         }
     });
 }

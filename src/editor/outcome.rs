@@ -8,7 +8,7 @@ use crate::model::ids::{
     ClipId, CompoundId, LinkGroupId, MarkerId, MaskId, MediaId, TrackId, TransitionId,
 };
 // Импортируем край клипа: обрезка описывает, какой край сдвинулся.
-use crate::model::project::{ClipEdge, LostOnUnfold};
+use crate::model::project::{ClipEdge, FoldedPicture, LostOnUnfold};
 
 // Версия документа: растёт только тогда, когда документ действительно изменился.
 // Ревизия нужна превью и статистике сохранения: по ней видно, актуален ли чужой расчёт.
@@ -71,6 +71,7 @@ pub enum DocumentChange {
     /// Клипы собраны в составной: интерфейс выделяет его.
     CompoundFolded {
         clips: Vec<ClipId>,
+        picture: FoldedPicture,
     },
     /// Составной клип разобран. `lost` — то, что было назначено ему самому и пропало.
     CompoundBrokenApart {

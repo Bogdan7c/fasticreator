@@ -93,5 +93,8 @@ pub fn show(
         frame: project.settings().frame_size(),
     };
     let added = state.added_effect();
-    sections::show(ui, config, &selection, transitions, panel, added)
+    let name = compound::finish_abandoned_name(ui, &selection, project);
+    let mut outcome = sections::show(ui, config, &selection, transitions, panel, added);
+    outcome.actions.extend(name);
+    outcome
 }

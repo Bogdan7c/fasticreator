@@ -78,7 +78,9 @@ mod tests;
 
 // Отдаём наружу план правки и его шаги: их читают интерфейс и жест таймлайна.
 pub use adjustment::stream_of;
-pub use compound::{Compound, CompoundOpError, LostOnUnfold, MontageView, SequenceId};
+pub use compound::{
+    Compound, CompoundOpError, FoldedPicture, LostOnUnfold, MontageView, SequenceId,
+};
 pub use fine_trim::{FineTrim, FineTrimKind};
 pub use magnetic_move::{LiftPlan, MagneticMove};
 pub use masks::MaskEdit;

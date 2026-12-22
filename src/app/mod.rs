@@ -1490,7 +1490,7 @@ impl EditorApp {
             }
             // Paste возвращает весь набор новых IDs: выбор не остаётся на исходных клипах.
             DocumentChange::ClipsPasted { clips }
-            | DocumentChange::CompoundFolded { clips }
+            | DocumentChange::CompoundFolded { clips, .. }
             | DocumentChange::CompoundBrokenApart { clips, .. } => {
                 self.state.set_selection(clips, false);
             }

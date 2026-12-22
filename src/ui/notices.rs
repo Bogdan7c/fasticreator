@@ -24,7 +24,7 @@ use crate::model::media::MediaOpError;
 use crate::model::project::ClipOpError;
 // Импортируем причину отказа сборки документа из файла.
 use crate::model::project::restore::RestoreError;
-use crate::model::project::{CompoundOpError, LostOnUnfold};
+use crate::model::project::{CompoundOpError, FoldedPicture, LostOnUnfold};
 use std::borrow::Cow;
 // Импортируем события медиасервиса и причины его отказа.
 use crate::media::{CancelReason, MediaEvent, MediaFailure};
@@ -174,9 +174,13 @@ fn marker_error_text(error: MarkerOpError) -> &'static str {
 pub fn change_notice(change: &DocumentChange) -> Option<Cow<'static, str>> {
     // Разбираем описание изменения: подтверждение есть только у заметных команд.
     let text = match change {
-        DocumentChange::CompoundFolded { .. } => {
-            "Compound clip created. Double-click it to look inside."
-        }
+        DocumentChange::CompoundFolded { picture, .. } => match picture {
+            FoldedPicture::Same => "Compound clip created. Double-click it to look inside.",
+            FoldedPicture::Changed => {
+                "Compound clip created, but the picture changed: some clips you left out were \
+                 layered with the chosen ones."
+            }
+        },
         DocumentChange::CompoundBrokenApart { lost, .. } => {
             return Some(broken_apart_notice(lost).into());
         }

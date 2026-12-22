@@ -291,3 +291,38 @@ fn export_from_inside_takes_the_whole_project() {
     assert_eq!(open(&mut window), SequenceId::Root);
     window.assert_pairs(&[(0.0, 4.0), (4.0, 8.0)]);
 }
+
+/// Имя набрали и сразу щёлкнули по другому клипу: набранное не пропадает, а Escape отменяет.
+#[test]
+fn a_typed_name_survives_a_click_on_another_clip() {
+    let (mut window, clip, compound) = with_compound();
+    let role = egui::accesskit::Role::TextInput;
+    for (typed, leave, expected) in [
+        ("Intro", None, "Intro"),
+        ("Other", Some(Key::Escape), "Intro"),
+        ("Titles", Some(Key::Enter), "Titles"),
+    ] {
+        window.app().state.select_clip(clip);
+        window.settle();
+        let current = window.app().document().compound(compound).unwrap();
+        let current = current.name().to_owned();
+        let fields = window.harness.get_all_by_role(role);
+        fields
+            .into_iter()
+            .find(|node| node.value().as_deref() == Some(current.as_str()))
+            .expect("нет поля имени")
+            .focus();
+        window.settle();
+        window.press(Modifiers::CTRL | Modifiers::COMMAND, Key::A);
+        window.harness.event(egui::Event::Text(typed.to_owned()));
+        window.settle();
+        if let Some(key) = leave {
+            window.press(Modifiers::NONE, key);
+        }
+        let at = chip(&window, "talk.mp4").center();
+        window.click_at(at, PRIMARY, Modifiers::NONE);
+        window.settle();
+        let name = window.app().document().compound(compound).unwrap().name();
+        assert_eq!(name, expected);
+    }
+}

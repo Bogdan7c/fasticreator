@@ -12,6 +12,7 @@ use crate::model::project::{
     Clip, ClipEdge, ClipMotion, ClipOpError, LinkPolicy, Speed, TrackKind,
 };
 use crate::model::time::{Time, TimeRange};
+use std::collections::HashMap;
 
 /// Что было назначено самому составному клипу и потому на его содержимое не переходит.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,8 +50,14 @@ impl Project {
             clips: Vec::new(),
             lost: Vec::new(),
         };
-        let mut copied_links = CopiedLinks::default();
-        for half in halves {
+        // Пары известны только до разворачивания: первая половина исчезает раньше второй.
+        let instances: Vec<(ClipId, ClipId)> = halves
+            .into_iter()
+            .map(|half| (half, self.instance_of(half)))
+            .collect();
+        // Связь внутри одного экземпляра общая у картинки и звука, а у разных копий своя.
+        let mut copied_links: HashMap<ClipId, CopiedLinks> = HashMap::new();
+        for (half, instance) in instances {
             for lost in self.clip(half).into_iter().flat_map(own_settings) {
                 if !unfolded.lost.contains(&lost) {
                     unfolded.lost.push(lost);
@@ -58,10 +65,20 @@ impl Project {
             }
             unfolded
                 .clips
-                .extend(self.unfold_half(half, &mut copied_links)?);
+                .extend(self.unfold_half(half, copied_links.entry(instance).or_default())?);
         }
         self.drop_lonely_links(&unfolded.clips);
         Ok(unfolded)
+    }
+
+    /// Один адрес на картинку и звук, стоящие друг под другом.
+    fn instance_of(&self, half: ClipId) -> ClipId {
+        let span = |clip: ClipId| self.clip(clip).map(Clip::timeline);
+        let halves = self.compound_halves(half).unwrap_or_default();
+        let together = halves
+            .into_iter()
+            .filter(|other| span(*other) == span(half));
+        together.min().unwrap_or(half)
     }
 
     /// Разворачивает одну картинку или один звук.

@@ -23,9 +23,11 @@ mod follow;
 mod library;
 mod renumber;
 mod seats;
+mod stacking;
 mod unfold;
 
 pub use library::CompoundOpError;
+pub use stacking::FoldedPicture;
 pub use unfold::LostOnUnfold;
 
 const NO_STREAMS: MediaStreams = MediaStreams {

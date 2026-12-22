@@ -13,7 +13,7 @@ fn fold(controller: &mut EditorController, clips: Vec<ClipId>) -> (SequenceId, C
         links: LINKS,
     };
     let change = apply_ok(controller, EditorCommand::Compound(edit));
-    let DocumentChange::CompoundFolded { clips } = change else {
+    let DocumentChange::CompoundFolded { clips, .. } = change else {
         panic!("ожидали свёрнутые клипы, пришло {change:?}")
     };
     let compound = controller.document().clip(clips[0]).unwrap().compound();

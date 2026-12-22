@@ -1,10 +1,12 @@
 //! Сворачивание: выбранные клипы переезжают в новый составной клип, а на их месте встаёт он.
 //!
-//! Картинка и звук готового монтажа от этого не меняются. Поэтому составной клип ложится на
+//! Картинка и звук готового монтажа от этого не меняются, а где это невозможно, об этом говорит
+//! [`FoldedPicture`]. Составной клип ложится на
 //! главную дорожку, только если между выбранными клипами на ней не остаётся чужих: иначе он
 //! встаёт прямо над ней, и чужие клипы видны сквозь его пустоты.
 
 use super::seats::{Growth, Newcomers, Presence, suits_main_track};
+use super::stacking::FoldedPicture;
 use super::{Montage, Project, Track};
 use crate::model::creative::Transition;
 use crate::model::ids::{ClipId, CompoundId, TrackId};
@@ -21,6 +23,7 @@ pub struct FoldedClips {
     pub compound: CompoundId,
     /// Картинка и её звук; чего внутри нет, того нет и здесь.
     pub clips: Vec<ClipId>,
+    pub picture: FoldedPicture,
 }
 
 impl Project {
@@ -44,7 +47,7 @@ impl Project {
             .zip(end)
             .and_then(|(start, end)| TimeRange::new(start, end).ok())
             .ok_or(ClipOpError::ClipNotFound)?;
-        let lowest_picture = self.lowest_track_with(&chosen, TrackKind::Video);
+        let seat = self.picture_seat_for(&chosen);
         let transitions = self.transitions.clone();
 
         let montage = self.lift_out(&chosen, span.start());
@@ -66,7 +69,7 @@ impl Project {
         };
         let mut folded = Vec::new();
         if streams.video {
-            let track = self.picture_seat(lowest_picture, span)?;
+            let track = self.picture_seat(seat.beside, span)?;
             folded.push(self.add_clip(track, spec(MediaKind::Video))?);
         }
         if streams.audio {
@@ -80,16 +83,8 @@ impl Project {
         Ok(FoldedClips {
             compound,
             clips: folded,
+            picture: seat.picture,
         })
-    }
-
-    fn lowest_track_with(&self, clips: &[ClipId], kind: TrackKind) -> Option<TrackId> {
-        self.tracks
-            .iter()
-            .rev()
-            .filter(|track| track.kind == kind)
-            .find(|track| track.clips.iter().any(|clip| clips.contains(&clip.id)))
-            .map(Track::id)
     }
 
     /// Вынимает клипы вместе с порядком дорожек и переходами между ними. Начало — в `origin`.

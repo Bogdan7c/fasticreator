@@ -51,6 +51,7 @@ fn run_steps(document: &mut Project, edit: CompoundEdit) -> Result<DocumentChang
             .fold_into_compound(&clips, links)
             .map(|folded| DocumentChange::CompoundFolded {
                 clips: folded.clips,
+                picture: folded.picture,
             })
             .map_err(CommandError::Clip),
         CompoundEdit::BreakApart { clips, links } => document

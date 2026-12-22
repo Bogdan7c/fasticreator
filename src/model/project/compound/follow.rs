@@ -112,9 +112,13 @@ impl Project {
             .map(Clip::id)
             .collect();
         if change.new_length != change.old_length {
+            // Картинка и звук меняют длину по очереди, а соседи сдвигаются парами. Между двумя
+            // шагами стык звука разошёлся, и судить о переходах можно только в конце.
+            let transitions = self.transitions.clone();
             for clip in &showing {
                 self.follow_length(*clip, change);
             }
+            self.revive_transitions(transitions);
         }
         for stream in &change.appeared {
             for clip in &showing {

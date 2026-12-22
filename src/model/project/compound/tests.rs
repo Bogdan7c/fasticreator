@@ -484,3 +484,126 @@ fn effect_layer_alone_does_not_become_a_compound() {
         Err(ClipOpError::NothingBeneathLayer)
     );
 }
+
+fn picture_track(project: &mut Project, name: &str, at: (f64, f64)) -> ClipId {
+    let media = footage(project, 30.0);
+    let top = project.tracks()[0].id();
+    let place = MediaPlace::NewTrack(NewTrackPlace::Above(top));
+    let spec = ClipSpec::media(name, media, range(at.0, at.1), Time::ZERO, Speed::NORMAL);
+    project.insert_media(spec, place).unwrap().main.clip
+}
+
+fn row_of(project: &Project, clip: ClipId) -> usize {
+    let track = project.track_of_clip(clip).unwrap().id();
+    let mut tracks = project.tracks().iter();
+    tracks.position(|other| other.id() == track).unwrap()
+}
+
+/// Чужой клип между выбранными закрывал только нижний из них: составной встаёт под ним.
+/// Закрывался только верхним — встаёт над ним. Закрывал один и закрывался другим — об этом
+/// сказано словами.
+#[test]
+fn folding_keeps_the_order_of_layers_or_says_it_could_not() {
+    for (middle, above, picture) in [
+        ((0.0, 3.0), false, FoldedPicture::Same),
+        ((5.0, 8.0), true, FoldedPicture::Same),
+        ((2.0, 6.0), false, FoldedPicture::Changed),
+    ] {
+        let mut project = Project::new(ProjectSettings::default());
+        project.add_track(TrackKind::Video, "V1");
+        let low = picture_track(&mut project, "low", (0.0, 4.0));
+        let between = picture_track(&mut project, "between", middle);
+        let high = picture_track(&mut project, "high", (4.0, 8.0));
+        let folded = project.fold_into_compound(&[low, high], LINKED).unwrap();
+        assert_eq!(folded.picture, picture, "{middle:?}");
+        let is_above = row_of(&project, folded.clips[0]) < row_of(&project, between);
+        assert_eq!(is_above, above, "{middle:?}");
+    }
+}
+
+/// Слой эффектов внутри больше не достаёт до клипа, который остался снаружи.
+#[test]
+fn folding_a_layer_away_from_what_it_changed_is_reported() {
+    let (mut project, clips) = row_of_clips(2);
+    let blur = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::GaussianBlur));
+    let over = range(2.0, 6.0);
+    let place = project.layer_place(MediaKind::Video, over, None).unwrap();
+    let layer = project.insert_effect_layer(blur, over, place).unwrap();
+    let layer = layer.main.clip;
+    let mut whole = project.clone();
+    let all = [clips[0], clips[1], layer];
+    let folded = whole.fold_into_compound(&all, LINKED).unwrap();
+    assert_eq!(folded.picture, FoldedPicture::Same);
+    let folded = project.fold_into_compound(&all[1..], LINKED).unwrap();
+    assert_eq!(folded.picture, FoldedPicture::Changed);
+}
+
+#[test]
+fn copies_broken_apart_together_stay_separate() {
+    let (mut project, clips) = row_of_clips(1);
+    let (inside, folded) = fold(&mut project, &clips);
+    let SequenceId::Compound(compound) = inside else {
+        panic!("внутри составного клипа")
+    };
+    let second = project
+        .place_material(
+            Material::Compound(compound),
+            SourceEdit::Append,
+            Time::ZERO,
+            LINKED,
+        )
+        .unwrap()
+        .main
+        .clip;
+    let unfolded = project
+        .unfold_compounds(&[folded[0], second], LINKED)
+        .unwrap();
+    assert_eq!(unfolded.clips.len(), 4);
+    for clip in unfolded.clips {
+        let partners = project.linked_partners(clip);
+        assert_eq!(partners.len(), 1, "картинка связана только со своим звуком");
+        assert_eq!(span(&project, partners[0]), span(&project, clip));
+    }
+}
+
+/// Правка внутри двигает соседа, а растворения картинки и звука на стыке с ним остаются.
+#[test]
+fn both_transitions_survive_a_change_of_length_inside() {
+    for new_end in [3.0, 6.0] {
+        let (mut project, _) = row_of_clips(0);
+        let media = footage(&mut project, 30.0);
+        let mut put = |at: f64| {
+            let spec = ClipSpec::media(
+                "clip",
+                media,
+                range(at, at + 4.0),
+                seconds(2.0),
+                Speed::NORMAL,
+            );
+            let track = project.main_track().unwrap();
+            let placed = project
+                .insert_media(spec, MediaPlace::Track(track))
+                .unwrap();
+            placed.main.clip
+        };
+        let clips = [put(0.0), put(4.0)];
+        let (inside, folded) = fold(&mut project, &clips[..1]);
+        let dissolve = || TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve);
+        let sound = project.linked_partners(clips[1])[0];
+        for (left, right) in [(folded[0], clips[1]), (folded[1], sound)] {
+            project
+                .add_transition(left, right, seconds(0.5), dissolve())
+                .unwrap();
+        }
+        project.enter_sequence(inside).unwrap();
+        for half in project.with_partners(&clips[..1], LINKED) {
+            project
+                .trim_clip(half, ClipEdge::End, seconds(new_end))
+                .unwrap();
+        }
+        project.follow_compounds();
+        project.enter_sequence(SequenceId::Root).unwrap();
+        assert_eq!(project.clip(clips[1]).unwrap().start(), seconds(new_end));
+        assert_eq!(project.transitions().len(), 2, "длина {new_end}");
+    }
+}
