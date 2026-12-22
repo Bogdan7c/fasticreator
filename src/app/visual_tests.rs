@@ -279,7 +279,7 @@ impl super::picker::FilePicker for ImportPicker {
     fn pick_project_to_open(&self) -> Option<PathBuf> {
         None
     }
-    fn pick_project_to_save(&self, _: &str) -> Option<PathBuf> {
+    fn pick_project_to_save(&self, _: &std::path::Path) -> Option<PathBuf> {
         None
     }
     fn pick_video_to_save(&self, _: &std::path::Path) -> Option<std::path::PathBuf> {

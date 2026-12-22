@@ -110,9 +110,8 @@ pub fn show(
 ) -> Vec<PreviewAction> {
     // Собираем все намерения за один UI-кадр.
     let mut actions = Vec::new();
-    // Клик по preview делает transport активной зоной для Space и покадрового шага.
     if ui.rect_contains_pointer(ui.max_rect()) && ui.input(|input| input.pointer.any_pressed()) {
-        state.activate_input_zone(crate::state::EditorInputZone::Preview);
+        state.activate_input_zone(crate::state::EditorInputZone::Timeline);
     }
     // Поднятый фон отделяет заголовок от viewport, не меняя геометрию транспорта.
     let header = Rect::from_min_size(
@@ -224,14 +223,7 @@ pub fn show(
         );
     }
     // Добавляем наблюдаемое состояние поверх рамки, не стирая последний готовый кадр.
-    draw_surface_status(
-        ui,
-        frame_rect,
-        surface,
-        state.player.playhead(),
-        settings.frame_rate(),
-        config,
-    );
+    draw_surface_status(ui, frame_rect, surface, settings.frame_rate(), config);
     // Overlay рисуется после surface, но его painter и input остаются строго в preview-area.
     let canvas_actions = canvas::show(
         ui,
@@ -455,7 +447,6 @@ fn draw_surface_status(
     // Фактическая текстура и состояние её доставки.
     surface: PreviewSurface,
     // Запрошенная позиция общих часов не является actual PTS кадра.
-    requested_at: Time,
     // Частота проекта для shown timecode.
     frame_rate: crate::model::settings::FrameRate,
     // Тема приложения.
@@ -480,11 +471,9 @@ fn draw_surface_status(
     }
 
     let label = match surface.status {
-        // Показанный кадр уже самодостаточен.
-        PreviewStatus::Ready => surface
-            .shown_at
-            .filter(|shown| *shown != requested_at)
-            .map(|shown| format!("Showing {}", format_timecode(shown, frame_rate))),
+        // Время кадра почти никогда не равно курсору: тот стоит между кадрами, а в конце
+        // монтажа — за последним. Подпись об этом мигала бы поверх каждого кадра.
+        PreviewStatus::Ready => None,
         PreviewStatus::Buffering => Some("Buffering…".to_string()),
         // Первый запрос ожидается без какого-либо старого изображения.
         PreviewStatus::Loading => Some("Loading preview…".to_string()),

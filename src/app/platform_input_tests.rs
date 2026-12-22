@@ -141,25 +141,18 @@ fn ime_text_copy_cut_paste_edit_the_search_field_without_editing_the_project() {
 }
 
 #[test]
-fn modal_and_non_timeline_zone_do_not_consume_semantic_clipboard_as_montage() {
-    for modal in [false, true] {
-        let mut app = EditorApp::for_tests(AppConfig::default());
-        let context = Context::default();
-        let document = app.document().clone();
-        app.state.select_clip(document.tracks()[2].clips()[0].id());
-        app.state.activate_input_zone(if modal {
-            EditorInputZone::Timeline
-        } else {
-            EditorInputZone::Preview
-        });
-        app.state.set_shortcuts_open(modal);
-        frame(
-            &context,
-            &mut app,
-            vec![Event::Copy, Event::Paste("other application text".into())],
-            0.0,
-        );
-        assert_eq!(app.document(), &document);
-        assert!(app.clipboard.is_none());
-    }
+fn modal_does_not_consume_semantic_clipboard_as_montage() {
+    let mut app = EditorApp::for_tests(AppConfig::default());
+    let context = Context::default();
+    let document = app.document().clone();
+    app.state.select_clip(document.tracks()[2].clips()[0].id());
+    app.state.set_shortcuts_open(true);
+    frame(
+        &context,
+        &mut app,
+        vec![Event::Copy, Event::Paste("other application text".into())],
+        0.0,
+    );
+    assert_eq!(app.document(), &document);
+    assert!(app.clipboard.is_none());
 }

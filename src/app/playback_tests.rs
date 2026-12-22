@@ -81,6 +81,33 @@ fn letter_keys_drive_the_shuttle_and_the_player_names_the_speed() {
 }
 
 #[test]
+fn playback_started_at_the_very_end_begins_from_the_start() {
+    let (mut app, context) = demo_app();
+    app.state
+        .activate_input_zone(crate::state::EditorInputZone::Timeline);
+    let press = |key| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    run_frame(&context, &mut app, vec![press(egui::Key::End)], 0.1);
+    assert_eq!(
+        app.state.player.playhead(),
+        app.document().content_duration()
+    );
+    run_frame(&context, &mut app, vec![press(egui::Key::Space)], 0.2);
+    assert!(app.state.player.is_playing());
+    assert_eq!(app.state.player.playhead(), Time::ZERO);
+    run_frame(&context, &mut app, Vec::new(), 1.2);
+    assert!(app.state.player.playhead() > Time::ZERO);
+    run_frame(&context, &mut app, vec![press(egui::Key::Home)], 1.3);
+    assert!(!app.state.player.is_playing());
+    assert_eq!(app.state.player.playhead(), Time::ZERO);
+}
+
+#[test]
 fn frame_steps_land_on_frame_boundaries() {
     let (mut app, _) = demo_app();
     let frame = app.document().settings().frame_rate().frame_duration();

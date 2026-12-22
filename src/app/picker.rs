@@ -6,24 +6,27 @@
 
 // Импортируем путь файла проекта.
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use winit::window::Window;
 
 // Импортируем константы файла проекта: имя файла по умолчанию и его расширение.
 use crate::project_file::{DEFAULT_FILE_NAME, FILE_EXTENSION, LEGACY_FILE_EXTENSION};
 
-// Выбор файла проекта пользователем.
-pub trait FilePicker {
-    // Спрашиваем путь существующего проекта. `None` означает, что пользователь отказался.
+/// Выбор файла пользователем. `None` и пустой список — диалог закрыт без выбора.
+pub trait FilePicker: Send + Sync {
+    /// Ответа ждут от человека, поэтому диалог показывает отдельный поток.
+    /// Подставной выбор в тестах отвечает сразу.
+    fn waits_for_human(&self) -> bool {
+        false
+    }
     fn pick_project_to_open(&self) -> Option<PathBuf>;
-    // Спрашиваем путь для сохранения проекта. `None` означает, что пользователь отказался.
-    fn pick_project_to_save(&self, suggested_name: &str) -> Option<PathBuf>;
-    // Спрашиваем файлы материала для импорта в библиотеку.
-    //
-    // Список, а не один файл: в оригинале материал ввозят пачкой. Пустой список означает,
-    // что пользователь закрыл диалог, а не выбрал пустой набор.
+    /// Куда записать проект. Предложенный путь может быть одним именем, без папки.
+    fn pick_project_to_save(&self, suggested: &Path) -> Option<PathBuf>;
+    /// Файлы материала. Список, потому что материал ввозят пачкой.
     fn pick_media_files(&self) -> Vec<PathBuf>;
-    // Спрашиваем файл таблицы цвета. `None` — диалог закрыт.
     fn pick_lut_file(&self) -> Option<PathBuf>;
-    /// Куда записать готовое видео; системный диалог сам спросит о замене файла.
+    /// Куда записать готовое видео. О замене файла спрашивает сам диалог.
     fn pick_video_to_save(&self, suggested: &Path) -> Option<PathBuf>;
 }
 
@@ -39,62 +42,95 @@ const MEDIA_EXTENSIONS: [&str; 20] = [
     "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", // картинки
 ];
 
-// Системный диалог рабочего стола: на Linux он работает через xdg-desktop-portal.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct SystemFilePicker;
+/// Системный диалог рабочего стола: на Linux он работает через xdg-desktop-portal.
+#[derive(Debug, Default, Clone)]
+pub struct SystemFilePicker {
+    /// Окно редактора: диалог остаётся поверх него и не теряется за другими окнами.
+    owner: Option<Arc<Window>>,
+}
 
-// Реализация системного выбора файла.
-impl FilePicker for SystemFilePicker {
-    // Открываем диалог выбора существующего проекта.
-    fn pick_project_to_open(&self) -> Option<PathBuf> {
-        // Собираем диалог с фильтром по расширению проекта.
-        rfd::FileDialog::new()
-            // Фильтр показывает файлы проектов, но не запрещает остальные: файл проверит разбор.
-            .add_filter("Fasticut project", &[FILE_EXTENSION, LEGACY_FILE_EXTENSION])
-            // Диалог ждёт выбора пользователя: это системное окно, а не наш кадр.
-            .pick_file()
+impl SystemFilePicker {
+    pub fn over(window: Arc<Window>) -> Self {
+        Self {
+            owner: Some(window),
+        }
     }
 
-    // Открываем диалог выбора пути для сохранения.
-    fn pick_project_to_save(&self, suggested_name: &str) -> Option<PathBuf> {
-        // Собираем диалог с предложенным именем файла.
-        rfd::FileDialog::new()
-            // Фильтр по расширению проекта.
-            .add_filter("Fasticut project", &[FILE_EXTENSION])
-            // Предлагаем имя: пользователю остаётся выбрать каталог.
-            .set_file_name(suggested_name)
-            // Диалог ждёт выбора пользователя.
-            .save_file()
+    fn dialog(&self) -> rfd::FileDialog {
+        let dialog = rfd::FileDialog::new();
+        match &self.owner {
+            Some(window) => dialog.set_parent(window.as_ref()),
+            None => dialog,
+        }
     }
 
-    // Открываем диалог выбора файлов материала.
-    fn pick_media_files(&self) -> Vec<PathBuf> {
-        // Собираем диалог с фильтром по расширениям материала.
-        rfd::FileDialog::new()
-            // Фильтр подсказывает привычные расширения; окончательный ответ даёт разбор.
-            .add_filter(MEDIA_FILTER_NAME, &MEDIA_EXTENSIONS)
-            // Выбор нескольких файлов: библиотека принимает материал пачкой.
-            .pick_files()
-            // Закрытый диалог не приносит файлов.
-            .unwrap_or_default()
-    }
-
-    fn pick_lut_file(&self) -> Option<PathBuf> {
-        rfd::FileDialog::new()
-            .add_filter("Color lookup table", &["cube"])
-            .pick_file()
-    }
-
-    fn pick_video_to_save(&self, suggested: &Path) -> Option<PathBuf> {
-        let mut dialog = rfd::FileDialog::new();
+    /// Диалог записи, открытый в папке предложенного файла.
+    fn save_dialog(&self, suggested: &Path) -> rfd::FileDialog {
+        let mut dialog = self.dialog();
         if let Some(folder) = suggested.parent().filter(|folder| folder.is_dir()) {
             dialog = dialog.set_directory(folder);
         }
         if let Some(name) = suggested.file_name() {
             dialog = dialog.set_file_name(name.to_string_lossy());
         }
-        dialog.save_file()
+        dialog
     }
+}
+
+impl FilePicker for SystemFilePicker {
+    fn waits_for_human(&self) -> bool {
+        true
+    }
+
+    fn pick_project_to_open(&self) -> Option<PathBuf> {
+        self.dialog()
+            .add_filter("Fasticut project", &[FILE_EXTENSION, LEGACY_FILE_EXTENSION])
+            .pick_file()
+    }
+
+    fn pick_project_to_save(&self, suggested: &Path) -> Option<PathBuf> {
+        self.save_dialog(suggested)
+            .add_filter("Fasticut project", &[FILE_EXTENSION])
+            .save_file()
+            .map(with_project_extension)
+    }
+
+    fn pick_media_files(&self) -> Vec<PathBuf> {
+        self.dialog()
+            // Фильтр подсказывает привычные расширения; окончательный ответ даёт разбор.
+            .add_filter(MEDIA_FILTER_NAME, &MEDIA_EXTENSIONS)
+            .add_filter("All files", &["*"])
+            .pick_files()
+            .unwrap_or_default()
+    }
+
+    fn pick_lut_file(&self) -> Option<PathBuf> {
+        self.dialog()
+            .add_filter("Color lookup table", &["cube"])
+            .pick_file()
+    }
+
+    fn pick_video_to_save(&self, suggested: &Path) -> Option<PathBuf> {
+        self.save_dialog(suggested).save_file()
+    }
+}
+
+/// Дописывает расширение проекта, если его не набрали: иначе файл не найдёт диалог Open.
+///
+/// Когда файл с дописанным именем уже есть, имя остаётся как набрано: о замене того файла
+/// диалог не спрашивал.
+fn with_project_extension(chosen: PathBuf) -> PathBuf {
+    let is_project = chosen.extension().is_some_and(|extension| {
+        extension.eq_ignore_ascii_case(FILE_EXTENSION)
+            || extension.eq_ignore_ascii_case(LEGACY_FILE_EXTENSION)
+    });
+    if is_project {
+        return chosen;
+    }
+    let mut named = chosen.clone().into_os_string();
+    named.push(format!(".{FILE_EXTENSION}"));
+    let named = PathBuf::from(named);
+    if named.exists() { chosen } else { named }
 }
 
 // Имя проекта, выведенное из имени файла: так шапка окна показывает открытый документ.

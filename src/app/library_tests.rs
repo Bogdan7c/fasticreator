@@ -60,7 +60,7 @@ impl FilePicker for MediaPicker {
     }
 
     // Проект в этих тестах не сохраняется.
-    fn pick_project_to_save(&self, _suggested_name: &str) -> Option<std::path::PathBuf> {
+    fn pick_project_to_save(&self, _: &std::path::Path) -> Option<std::path::PathBuf> {
         // Отказ пользователя от выбора файла проекта.
         None
     }
@@ -781,4 +781,44 @@ impl MediaKind {
         // Перевод живёт в модели: панель не заводит второй таблицы.
         Project::track_kind_for_media(self)
     }
+}
+
+/// Delete относится к тому, по чему щёлкнули последним: к карточке или к клипу.
+#[test]
+fn delete_after_a_click_in_the_library_removes_the_card_and_not_the_clip() {
+    use crate::app::editor_actions::EditorActionRequest as Do;
+    use crate::state::EditorInputZone;
+    let mut app = EditorApp::for_tests(AppConfig::default());
+    let context = egui::Context::default();
+    let clip = app.document().tracks()[2].clips()[0].id();
+    app.state.select_clip(clip);
+    // Освобождаем материал другого клипа: занятый монтажом удалить нельзя.
+    let (other, unused) = app
+        .document()
+        .tracks()
+        .iter()
+        .flat_map(|track| track.clips())
+        .filter(|other| other.id() != clip)
+        .find_map(|other| Some((other.id(), other.media_source()?)))
+        .expect("в наборе есть второй клип с материалом");
+    app.apply_actions(vec![EditorAction::Command(EditorCommand::DeleteClips {
+        clips: vec![other],
+        gap: crate::model::project::GapPolicy::Keep,
+        links: crate::model::project::LinkPolicy::IgnoreLinks,
+    })]);
+    app.state.select_clip(clip);
+    app.state.library.select_card(CardKey::Source(unused));
+    app.state.activate_input_zone(EditorInputZone::Library);
+    app.invoke_editor_action(Do::DeleteSelection, &context);
+    assert!(app.document().media_source(unused).is_none());
+    assert!(app.document().clip(clip).is_some());
+
+    // Вырезанный клип уходит с дорожки и возвращается вставкой.
+    app.state.select_clip(clip);
+    let clips = app.document().clip_count();
+    app.invoke_editor_action(Do::CutSelection, &context);
+    assert!(app.document().clip(clip).is_none());
+    assert!(app.document().clip_count() < clips);
+    app.invoke_editor_action(Do::PasteAtPlayhead, &context);
+    assert_eq!(app.document().clip_count(), clips);
 }

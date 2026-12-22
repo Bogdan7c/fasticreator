@@ -1,6 +1,7 @@
 //! Титры, эффекты и переходы из библиотеки: выбирает клип и отправляет команду документу.
 
 use super::EditorApp;
+use super::file_dialogs::FilePurpose;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::library::{CreativeEntry, DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION};
 use crate::model::creative::{EffectKind, TransitionKind};
@@ -40,7 +41,7 @@ impl EditorApp {
                     let kind = EffectKind::BuiltIn(EffectSettings::new(effect));
                     self.add_effect(&[clip], kind);
                 }
-                CreativeEntry::LutFile => self.add_lut(&[clip]),
+                CreativeEntry::LutFile => self.ask_for_file(FilePurpose::Lut(vec![clip])),
                 CreativeEntry::Transition(kind) => {
                     self.add_transition(&[clip], at, TransitionKind::BuiltIn(kind));
                 }
@@ -80,13 +81,11 @@ impl EditorApp {
 
     pub(super) fn add_lut_to_selection(&mut self) {
         let selected = self.state.selection().clips().to_vec();
-        self.add_lut(&selected);
+        self.ask_for_file(FilePurpose::Lut(selected));
     }
 
-    fn add_lut(&mut self, clips: &[ClipId]) {
-        if let Some(file) = self.save.pick_lut_file() {
-            self.add_effect(clips, EffectKind::Lut { file });
-        }
+    pub(super) fn add_lut(&mut self, clips: &[ClipId], file: std::path::PathBuf) {
+        self.add_effect(clips, EffectKind::Lut { file });
     }
 
     pub(super) fn add_transition_to_selection(&mut self, kind: TransitionKind) {

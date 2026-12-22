@@ -102,6 +102,19 @@ pub fn show_export_close(ui: &mut Ui, config: &AppConfig) -> Option<ExportCloseA
     )
 }
 
+/// Ждём системный диалог выбора файла. `true` — человек перестал ждать.
+pub fn show_file_dialog_wait(ui: &mut Ui, config: &AppConfig) -> bool {
+    ask(
+        ui,
+        config,
+        Id::new("system_file_dialog"),
+        (notices::FILE_DIALOG_TITLE, notices::FILE_DIALOG_HINT),
+        &[(notices::FILE_DIALOG_CANCEL, ButtonRole::Secondary, ())],
+        (),
+    )
+    .is_some()
+}
+
 // Общее окно вопроса: затемняет рабочую область, забирает ввод и отдаёт выбранный ответ.
 fn ask<Answer: Copy>(
     ui: &mut Ui,

@@ -85,6 +85,9 @@ const GRID_ROW_GAP: f32 = 10.0;
 // Отступ между строками списка.
 const LIST_ROW_GAP: f32 = 4.0;
 
+/// Поле между краем панели и содержимым.
+const CONTENT_INSET: f32 = 8.0;
+
 // Всё, что панели нужно знать о внешнем мире помимо документа.
 // Один read-only visual result карточки: UI знает содержимое, но не знает владельца cache.
 pub(crate) struct LibraryVisual<'a> {
@@ -130,6 +133,9 @@ pub fn show(
     // Данные библиотеки: очередь импорта, недоступные файлы и возможности разбора.
     inputs: LibraryInputs<'_>,
 ) -> LibraryFrame {
+    if ui.rect_contains_pointer(ui.max_rect()) && ui.input(|input| input.pointer.any_pressed()) {
+        state.activate_input_zone(crate::state::EditorInputZone::Library);
+    }
     // Намерения кадра: панель собирает их, а применяет приложение.
     let mut actions = Vec::new();
     // Адреса содержимого нарисованных карточек: по ним владелец кэша подаёт запросы.
@@ -174,9 +180,11 @@ pub fn show(
         |row| {
             // Колонка и содержимое стоят вплотную к своим краям.
             row.spacing_mut().item_spacing.x = 0.0;
-            row.add_space(8.0);
+            row.add_space(CONTENT_INSET);
             // Содержимое: поиск, строка действий и список карточек.
             row.vertical(|content| {
+                // Справа такое же поле, как слева: поиск и карточки не упираются в край панели.
+                content.set_max_width((content.available_width() - CONTENT_INSET).max(0.0));
                 // Отступ сверху совпадает с колонкой подразделов.
                 content.add_space(6.0);
                 // Пустой документ — отдельное состояние, а не пустой результат фильтра.

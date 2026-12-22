@@ -4,7 +4,6 @@
 //! клавиатуры берутся из одной таблицы, поэтому разойтись не могут.
 
 use crate::model::project::{ClipEdge, SourceEdit};
-use crate::state::EditorInputZone;
 use crate::state::player::ShuttleDirection;
 use crate::state::timeline::TimelineTool;
 use egui::{Context, Event, Key, Modifiers};
@@ -49,6 +48,7 @@ pub enum EditorActionRequest {
     /// Поставить в монтаж материал, выбранный в библиотеке.
     PlaceSource(SourceEdit),
     CopySelection,
+    CutSelection,
     PasteAtPlayhead,
     PasteAttributes,
     DuplicateSelection,
@@ -71,33 +71,14 @@ pub enum EditorActionRequest {
     AddMarker,
     Range(RangeEdit),
     GoToEdit(EditPoint),
+    GoToStart,
+    GoToEnd,
     StepFrames(i32),
     /// Клавиши J, K, L: перемотка назад, стоп, перемотка вперёд.
     Shuttle(ShuttleDirection),
     ZoomIn,
     ZoomOut,
     ZoomToFit,
-}
-
-/// Где работает сочетание.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Scope {
-    Anywhere,
-    Timeline,
-    /// Таймлайн и просмотр.
-    Playback,
-}
-
-impl Scope {
-    fn covers(self, zone: EditorInputZone) -> bool {
-        match self {
-            Self::Anywhere => true,
-            Self::Timeline => zone == EditorInputZone::Timeline,
-            Self::Playback => {
-                matches!(zone, EditorInputZone::Timeline | EditorInputZone::Preview)
-            }
-        }
-    }
 }
 
 /// Раздел справки по клавишам.
@@ -135,7 +116,6 @@ pub struct Shortcut {
     pub action: EditorActionRequest,
     pub label: &'static str,
     pub group: ShortcutGroup,
-    scope: Scope,
     keys: &'static [(Modifiers, Key)],
 }
 
@@ -143,14 +123,13 @@ impl Shortcut {
     const fn new(
         action: EditorActionRequest,
         label: &'static str,
-        (group, scope): (ShortcutGroup, Scope),
+        group: ShortcutGroup,
         keys: &'static [(Modifiers, Key)],
     ) -> Self {
         Self {
             action,
             label,
             group,
-            scope,
             keys,
         }
     }
@@ -194,13 +173,11 @@ const CTRL_SHIFT: Modifiers = Modifiers::CTRL.plus(Modifiers::SHIFT);
 
 pub const SHORTCUTS: &[Shortcut] = {
     use EditorActionRequest as Do;
-    const PROJECT: (ShortcutGroup, Scope) = (ShortcutGroup::Project, Scope::Anywhere);
-    const LIBRARY: (ShortcutGroup, Scope) = (ShortcutGroup::Editing, Scope::Anywhere);
-    const PLAYBACK: (ShortcutGroup, Scope) = (ShortcutGroup::Playback, Scope::Playback);
-    const RANGE: (ShortcutGroup, Scope) = (ShortcutGroup::Editing, Scope::Playback);
-    const EDITING: (ShortcutGroup, Scope) = (ShortcutGroup::Editing, Scope::Timeline);
-    const TOOLS: (ShortcutGroup, Scope) = (ShortcutGroup::Tools, Scope::Timeline);
-    const VIEW: (ShortcutGroup, Scope) = (ShortcutGroup::View, Scope::Timeline);
+    const PROJECT: ShortcutGroup = ShortcutGroup::Project;
+    const PLAYBACK: ShortcutGroup = ShortcutGroup::Playback;
+    const EDITING: ShortcutGroup = ShortcutGroup::Editing;
+    const TOOLS: ShortcutGroup = ShortcutGroup::Tools;
+    const VIEW: ShortcutGroup = ShortcutGroup::View;
     &[
         Shortcut::new(Do::SaveProject, "Save project", PROJECT, &[(CTRL, Key::S)]),
         Shortcut::new(Do::OpenProject, "Open project", PROJECT, &[(CTRL, Key::O)]),
@@ -214,25 +191,25 @@ pub const SHORTCUTS: &[Shortcut] = {
         Shortcut::new(
             Do::PlaceSource(SourceEdit::Append),
             "Append to timeline",
-            LIBRARY,
+            EDITING,
             &[(NONE, Key::E)],
         ),
         Shortcut::new(
             Do::PlaceSource(SourceEdit::Insert),
             "Insert at playhead",
-            LIBRARY,
+            EDITING,
             &[(NONE, Key::W)],
         ),
         Shortcut::new(
             Do::PlaceSource(SourceEdit::Connect),
             "Connect above",
-            LIBRARY,
+            EDITING,
             &[(NONE, Key::Q)],
         ),
         Shortcut::new(
             Do::PlaceSource(SourceEdit::Overwrite),
             "Overwrite at playhead",
-            LIBRARY,
+            EDITING,
             &[(NONE, Key::D)],
         ),
         Shortcut::new(
@@ -271,6 +248,7 @@ pub const SHORTCUTS: &[Shortcut] = {
             EDITING,
             &[(SHIFT, Key::Delete), (SHIFT, Key::Backspace)],
         ),
+        Shortcut::new(Do::CutSelection, "Cut", EDITING, &[(CTRL, Key::X)]),
         Shortcut::new(Do::CopySelection, "Copy", EDITING, &[(CTRL, Key::C)]),
         Shortcut::new(
             Do::PasteAtPlayhead,
@@ -430,27 +408,34 @@ pub const SHORTCUTS: &[Shortcut] = {
         Shortcut::new(
             Do::Range(RangeEdit::SetStart),
             "Range start at playhead",
-            RANGE,
+            EDITING,
             &[(NONE, Key::I)],
         ),
         Shortcut::new(
             Do::Range(RangeEdit::SetEnd),
             "Range end at playhead",
-            RANGE,
+            EDITING,
             &[(NONE, Key::O)],
         ),
         Shortcut::new(
             Do::Range(RangeEdit::Clear),
             "Clear range",
-            RANGE,
+            EDITING,
             &[(ALT, Key::X)],
         ),
         Shortcut::new(
             Do::Range(RangeEdit::AroundClip),
             "Range around clip",
-            RANGE,
+            EDITING,
             &[(NONE, Key::X)],
         ),
+        Shortcut::new(
+            Do::GoToStart,
+            "Go to beginning",
+            PLAYBACK,
+            &[(NONE, Key::Home)],
+        ),
+        Shortcut::new(Do::GoToEnd, "Go to end", PLAYBACK, &[(NONE, Key::End)]),
         Shortcut::new(
             Do::GoToEdit(EditPoint::Previous),
             "Previous edit",
@@ -476,12 +461,12 @@ pub const SHORTCUTS: &[Shortcut] = {
 
 /// Снимает сочетания монтажа из текущего кадра.
 ///
-/// Вызывающий уже проверил набор текста, модальные окна и меню. Каждая клавиша потребляется
-/// здесь, поэтому не запустит второе действие у нижележащей панели.
-pub fn collect_shortcuts(context: &Context, zone: EditorInputZone) -> Vec<EditorActionRequest> {
+/// Вызывающий уже проверил набор текста, модальные окна и меню. Клавиши работают по всему
+/// окну: где бы ни был последний щелчок, пробел играет, а Ctrl+B режет. Каждая клавиша
+/// потребляется здесь, поэтому не запустит второе действие у нижележащей панели.
+pub fn collect_shortcuts(context: &Context) -> Vec<EditorActionRequest> {
     let mut chords: Vec<(Modifiers, Key, EditorActionRequest)> = SHORTCUTS
         .iter()
-        .filter(|shortcut| shortcut.scope.covers(zone))
         .flat_map(|shortcut| {
             shortcut
                 .keys
@@ -500,23 +485,22 @@ pub fn collect_shortcuts(context: &Context, zone: EditorInputZone) -> Vec<Editor
             .filter(|(modifiers, key, _)| input.consume_key(*modifiers, *key))
             .map(|(.., action)| action)
             .collect();
-        if zone == EditorInputZone::Timeline {
-            // Копирование и вставку оконная система присылает своими событиями вместо клавиш.
-            let shift = input.modifiers.shift;
-            input.events.retain(|event| {
-                let action = match event {
-                    Event::Copy => EditorActionRequest::CopySelection,
-                    Event::Paste(_) if shift => EditorActionRequest::PasteAttributes,
-                    Event::Paste(_) => EditorActionRequest::PasteAtPlayhead,
-                    _ => return true,
-                };
-                // Одно нажатие могло прийти и клавишей, и событием окна.
-                if !actions.contains(&action) {
-                    actions.push(action);
-                }
-                false
-            });
-        }
+        // Копирование и вставку оконная система присылает своими событиями вместо клавиш.
+        let shift = input.modifiers.shift;
+        input.events.retain(|event| {
+            let action = match event {
+                Event::Copy => EditorActionRequest::CopySelection,
+                Event::Cut => EditorActionRequest::CutSelection,
+                Event::Paste(_) if shift => EditorActionRequest::PasteAttributes,
+                Event::Paste(_) => EditorActionRequest::PasteAtPlayhead,
+                _ => return true,
+            };
+            // Одно нажатие могло прийти и клавишей, и событием окна.
+            if !actions.contains(&action) {
+                actions.push(action);
+            }
+            false
+        });
         actions
     })
 }
@@ -538,7 +522,7 @@ fn restore_slash(event: &mut Event) {
 mod tests {
     use super::*;
 
-    fn pressed(modifiers: Modifiers, key: Key, zone: EditorInputZone) -> Vec<EditorActionRequest> {
+    fn pressed(modifiers: Modifiers, key: Key) -> Vec<EditorActionRequest> {
         let context = Context::default();
         let input = egui::RawInput {
             events: vec![Event::Key {
@@ -551,7 +535,7 @@ mod tests {
             ..Default::default()
         };
         let mut actions = Vec::new();
-        let mut output = context.run_ui(input, |ui| actions = collect_shortcuts(ui.ctx(), zone));
+        let mut output = context.run_ui(input, |ui| actions = collect_shortcuts(ui.ctx()));
         output.textures_delta.clear();
         actions
     }
@@ -562,7 +546,7 @@ mod tests {
         for shortcut in SHORTCUTS {
             for (modifiers, key) in shortcut.keys {
                 assert_eq!(
-                    pressed(*modifiers, *key, EditorInputZone::Timeline),
+                    pressed(*modifiers, *key),
                     [shortcut.action],
                     "{}",
                     shortcut.hint()
@@ -604,15 +588,5 @@ mod tests {
                 ..
             }
         ));
-    }
-
-    #[test]
-    fn editing_keys_stay_silent_outside_the_timeline() {
-        assert!(pressed(NONE, Key::Delete, EditorInputZone::Preview).is_empty());
-        assert!(pressed(NONE, Key::Space, EditorInputZone::None).is_empty());
-        assert_eq!(
-            pressed(CTRL, Key::S, EditorInputZone::None),
-            [EditorActionRequest::SaveProject]
-        );
     }
 }

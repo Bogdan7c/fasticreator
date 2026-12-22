@@ -63,7 +63,7 @@ impl FilePicker for ScriptedPicker {
     }
 
     // Отдаём заранее заданный путь сохранения только в первый раз.
-    fn pick_project_to_save(&self, _suggested_name: &str) -> Option<PathBuf> {
+    fn pick_project_to_save(&self, _: &std::path::Path) -> Option<PathBuf> {
         // Повторный вопрос о пути означает ошибку: у проекта уже есть файл.
         if self.save_calls.fetch_add(1, Ordering::Relaxed) == 0 {
             // Первый вопрос получает заранее заданный путь.

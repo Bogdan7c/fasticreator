@@ -28,6 +28,7 @@ use crate::model::settings::ProjectSettings;
 use crate::project_file::{LoadError, ProjectWriter, WriteError, load_document};
 
 // Импортируем выбор файла проекта.
+use super::file_dialogs::{FileAnswer, FileDialogs, FilePurpose};
 use super::picker::{FilePicker, suggested_file_name};
 // Импортируем фоновую запись и её отказы.
 use super::save_worker::{SaveWorker, SubmitError, WriteJob, WriteOutcome};
@@ -147,8 +148,10 @@ pub struct SaveFlow {
     location: Option<PathBuf>,
     // Фоновая запись файла.
     worker: SaveWorker,
-    // Системный выбор файла.
-    picker: Box<dyn FilePicker>,
+    /// Системные диалоги: ответ приходит в одном из следующих кадров.
+    dialogs: FileDialogs,
+    /// Файлы, выбранные не для проекта: их ждёт приложение.
+    picked: Option<FileAnswer>,
     // Автоматическое сохранение.
     autosave: Autosave,
     // Вопрос о несохранённых правках, ожидающий ответа пользователя.
@@ -173,8 +176,8 @@ impl SaveFlow {
             location: None,
             // Фоновая запись запускается сразу: поток живёт вместе с приложением.
             worker: SaveWorker::start(writer),
-            // Выбор файла пришёл от приложения.
-            picker,
+            dialogs: FileDialogs::new(picker),
+            picked: None,
             // Автосохранение выключено по умолчанию.
             autosave: Autosave {
                 // Автосохранение включается пользователем.
@@ -216,23 +219,33 @@ impl SaveFlow {
         self.unresolved.retain(|candidate| *candidate != media);
     }
 
-    // Спрашиваем у пользователя файлы материала для импорта в библиотеку.
-    //
-    // Диалог открывает владелец выбора файла: панели системных окон не открывают,
-    // а тесты подставляют свой выбор вместо настоящего диалога.
-    pub fn pick_media_files(&self) -> Vec<std::path::PathBuf> {
-        // Пустой список означает закрытый диалог, а не пустой набор файлов.
-        self.picker.pick_media_files()
+    /// Спрашивает файл. Ответ о материале, таблице цвета и видео отдаёт `take_picked`,
+    /// файлы проекта поток записи разбирает сам.
+    pub fn ask_for_file(&mut self, purpose: FilePurpose) {
+        if self.dialogs.is_open() {
+            return;
+        }
+        self.dialogs.ask(purpose);
+        self.picked = self.dialogs.take_answer();
     }
 
-    /// Спрашивает файл таблицы цвета; `None` — диалог закрыт.
-    pub fn pick_lut_file(&self) -> Option<std::path::PathBuf> {
-        self.picker.pick_lut_file()
+    /// Файлы, выбранные для приложения.
+    pub fn take_picked(&mut self) -> Option<FileAnswer> {
+        self.picked.take()
     }
 
-    /// Спрашивает, куда записать готовое видео; `None` — диалог закрыт.
-    pub fn pick_video_to_save(&self, suggested: &std::path::Path) -> Option<std::path::PathBuf> {
-        self.picker.pick_video_to_save(suggested)
+    pub fn dialog_open(&self) -> bool {
+        self.dialogs.is_open()
+    }
+
+    /// Перестаёт ждать системный диалог: он завис или потерялся за окнами.
+    pub fn give_up_on_dialog(&mut self) {
+        self.dialogs.give_up();
+    }
+
+    /// Диалоги показывает настоящее окно: до его появления привязывать их не к чему.
+    pub fn use_picker(&mut self, picker: Box<dyn FilePicker>) {
+        self.dialogs = FileDialogs::new(picker);
     }
 
     // Вопрос о несохранённых правках, ожидающий ответа: его показывает окно.
@@ -305,13 +318,8 @@ impl SaveFlow {
             events.push(SaveEvent::AlreadySaving);
             return;
         }
-        // Спрашиваем путь у пользователя.
-        if !self.choose_path_for_save(project_name) {
-            // Пользователь отказался от выбора файла: ничего не меняется.
-            return;
-        }
-        // Пишем документ по выбранному пути.
-        self.start_write(controller, events, SaveReason::User);
+        // Документ запишется, когда человек выберет файл.
+        self.ask_where_to_save(project_name, controller, events);
     }
 
     // Открываем проект из файла.
@@ -328,7 +336,7 @@ impl SaveFlow {
             return;
         }
         // Спрашиваем путь и читаем файл.
-        self.pick_and_open(events);
+        self.pick_and_open(controller, events);
     }
 
     // Создаём новый проект.
@@ -397,14 +405,13 @@ impl SaveFlow {
                     self.after_write = Some(intent);
                     return;
                 }
-                // Путь неизвестен: спрашиваем имя файла; отказ пользователя оставляет вопрос открытым.
-                if self.location.is_none() && !self.choose_path_for_save(project_name) {
-                    // Пользователь отказался выбрать файл: вопрос остаётся.
-                    self.question = Some(intent);
-                    return;
-                }
                 // Действие выполнится после успешной записи.
                 self.after_write = Some(intent);
+                // Путь неизвестен: сначала спрашиваем файл. Отказ вернёт этот вопрос.
+                if self.location.is_none() {
+                    self.ask_where_to_save(project_name, controller, events);
+                    return;
+                }
                 // Пишем документ; отказ начать запись возвращает вопрос.
                 if !self.start_write(controller, events, SaveReason::User) {
                     // Запись не началась: спрашиваем снова.
@@ -426,6 +433,10 @@ impl SaveFlow {
         events: &mut Vec<SaveEvent>,
     ) {
         // Автосохранение работает только с известным путём: спрашивать имя файла само оно не может.
+        if self.dialogs.is_open() {
+            // Человек как раз выбирает файл: фоновая запись заняла бы его место.
+            return;
+        }
         if self.location.is_none() {
             return;
         }
@@ -464,6 +475,7 @@ impl SaveFlow {
             // Применяем ответ к владельцу документа.
             self.apply_outcome(outcome, controller, events);
         }
+        self.follow_dialog(controller, events);
     }
 
     // Применяем ответ фоновой записи.
@@ -557,7 +569,7 @@ impl SaveFlow {
         // Действие, которое ждало ответа пользователя или записи.
         intent: PendingIntent,
         // Владелец документа нужен только запросу открытия.
-        _controller: &mut EditorController,
+        controller: &mut EditorController,
         // События для интерфейса.
         events: &mut Vec<SaveEvent>,
     ) {
@@ -566,7 +578,7 @@ impl SaveFlow {
             // Новый проект создаётся сразу: терять больше нечего.
             PendingIntent::NewProject => self.create_new(events),
             // Открытие продолжается выбором файла.
-            PendingIntent::OpenProject => self.pick_and_open(events),
+            PendingIntent::OpenProject => self.pick_and_open(controller, events),
             // Закрытие окна разрешается приложению.
             PendingIntent::CloseWindow => self.close_approved = true,
         }
@@ -589,6 +601,22 @@ impl SaveFlow {
             events.push(SaveEvent::SaveUnavailable);
             return false;
         };
+        self.start_write_to(path, controller, events, reason)
+    }
+
+    /// Пишет документ в этот файл. Сорвавшийся Save As не уводит проект с прежнего места:
+    /// файл станет своим после удачной записи. У ещё не записанного проекта прежнего места
+    /// нет, поэтому повтор пойдёт в уже выбранный файл без нового вопроса.
+    fn start_write_to(
+        &mut self,
+        path: PathBuf,
+        controller: &mut EditorController,
+        events: &mut Vec<SaveEvent>,
+        reason: SaveReason,
+    ) -> bool {
+        if self.location.is_none() {
+            self.location = Some(path.clone());
+        }
         // Владелец документа даёт снимок: он же станет эталоном сохранности.
         let Some(begin) = controller.begin_save() else {
             // Запись уже идёт: второй раз тот же документ не пишется.
@@ -625,38 +653,52 @@ impl SaveFlow {
         }
     }
 
-    // Спрашиваем путь для сохранения. Возвращаем признак того, что путь выбран.
-    fn choose_path_for_save(
+    /// Спрашивает, куда записать проект. Диалог открывается рядом с нынешним файлом.
+    fn ask_where_to_save(
         &mut self,
-        // Имя проекта: из него собирается имя файла.
         project_name: &str,
-    ) -> bool {
-        // Спрашиваем путь у пользователя.
-        let Some(path) = self
-            .picker
-            .pick_project_to_save(&suggested_file_name(project_name))
-        else {
-            // Пользователь отказался от выбора файла.
-            return false;
-        };
-        // Запоминаем выбранный путь.
-        self.location = Some(path);
-        // Путь выбран.
-        true
-    }
-
-    // Спрашиваем путь и читаем проект из файла.
-    fn pick_and_open(
-        &mut self,
-        // События для интерфейса.
+        controller: &mut EditorController,
         events: &mut Vec<SaveEvent>,
     ) {
-        // Спрашиваем путь у пользователя.
-        let Some(path) = self.picker.pick_project_to_open() else {
-            // Пользователь отказался от выбора файла.
+        let name = suggested_file_name(project_name);
+        let suggested = match self.location.as_deref().and_then(Path::parent) {
+            Some(folder) => folder.join(name),
+            None => PathBuf::from(name),
+        };
+        self.dialogs.ask(FilePurpose::SaveProject { suggested });
+        self.follow_dialog(controller, events);
+    }
+
+    /// Разбирает ответ диалога, если он уже есть.
+    fn follow_dialog(&mut self, controller: &mut EditorController, events: &mut Vec<SaveEvent>) {
+        let Some(answer) = self.dialogs.take_answer() else {
             return;
         };
-        self.open_file(path, events);
+        let file = answer.files.first().cloned();
+        match (&answer.purpose, file) {
+            (FilePurpose::OpenProject, Some(path)) => self.open_file(path, events),
+            (FilePurpose::OpenProject, None) => {}
+            (FilePurpose::SaveProject { .. }, Some(path)) => {
+                if !self.start_write_to(path, controller, events, SaveReason::User) {
+                    self.return_to_question();
+                }
+            }
+            // Отказ выбрать файл не равен согласию потерять правки.
+            (FilePurpose::SaveProject { .. }, None) => self.return_to_question(),
+            _ => self.picked = Some(answer),
+        }
+    }
+
+    /// Действие ждало записи, а она не состоялась: вопрос о правках возвращается.
+    fn return_to_question(&mut self) {
+        if let Some(intent) = self.after_write.take() {
+            self.question = Some(intent);
+        }
+    }
+
+    fn pick_and_open(&mut self, controller: &mut EditorController, events: &mut Vec<SaveEvent>) {
+        self.dialogs.ask(FilePurpose::OpenProject);
+        self.follow_dialog(controller, events);
     }
 
     /// Читает проект по известному пути: из диалога или из командной строки.

@@ -311,6 +311,10 @@ impl PlaybackBridge {
                 ) {
                     device.pause();
                 } else {
+                    // В конце монтажа играть нечего: начинаем с начала, как все проигрыватели.
+                    if self.position >= to_media_time(loaded.plan.duration()) {
+                        device.seek(MediaTime::ZERO);
+                    }
                     self.rate = 1.0;
                     device.play(self.rate);
                 }

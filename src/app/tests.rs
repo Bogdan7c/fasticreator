@@ -1186,7 +1186,6 @@ fn text_input_and_modal_block_document_shortcuts() {
     let _ = run_frame(&context, &mut app, key_press(Key::Delete), 0.2);
     assert!(app.document().clip(clip).is_some());
 
-    app.state.activate_input_zone(EditorInputZone::Preview);
     app.state.set_shortcuts_open(true);
     let _ = run_frame(&context, &mut app, key_press(Key::Space), 0.3);
     assert!(!app.state.player.is_playing());

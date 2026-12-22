@@ -43,6 +43,7 @@ pub(super) fn show(
             ("Trim end to playhead", Do::TrimToPlayhead(ClipEdge::End)),
         ],
         &[
+            ("Cut", Do::CutSelection),
             ("Copy", Do::CopySelection),
             ("Duplicate", Do::DuplicateSelection),
             ("Paste attributes", Do::PasteAttributes),

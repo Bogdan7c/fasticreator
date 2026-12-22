@@ -1,0 +1,202 @@
+//! Системные диалоги выбора файла, которые не останавливают окно.
+//!
+//! Диалог рисует рабочий стол, и отвечает он тогда, когда выберет человек. Поэтому его ждёт
+//! отдельный поток, а окно каждый кадр спрашивает `take_answer`. Одновременно открыт один
+//! диалог: второй вопрос, заданный поверх первого, не задаётся.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+
+use super::picker::FilePicker;
+use crate::model::ids::{ClipId, MediaId};
+
+/// Для чего спрашивают файл. Возвращается вместе с ответом: к этому времени
+/// выделение и открытые окна могли измениться.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FilePurpose {
+    OpenProject,
+    /// Куда записать проект: предложенное имя, вместе с папкой, если она известна.
+    SaveProject {
+        suggested: PathBuf,
+    },
+    ImportMedia,
+    /// Новый файл для источника, который потерялся.
+    RelinkMedia(MediaId),
+    /// Таблица цвета для этих клипов.
+    Lut(Vec<ClipId>),
+    /// Куда записать готовое видео.
+    ExportVideo {
+        suggested: PathBuf,
+    },
+}
+
+/// Ответ человека. Пустой список — диалог закрыт без выбора.
+#[derive(Debug, PartialEq, Eq)]
+pub struct FileAnswer {
+    pub purpose: FilePurpose,
+    pub files: Vec<PathBuf>,
+}
+
+struct OpenDialog {
+    purpose: FilePurpose,
+    answer: Receiver<Vec<PathBuf>>,
+}
+
+pub struct FileDialogs {
+    picker: Arc<dyn FilePicker>,
+    open: Option<OpenDialog>,
+}
+
+impl FileDialogs {
+    pub fn new(picker: Box<dyn FilePicker>) -> Self {
+        Self {
+            picker: Arc::from(picker),
+            open: None,
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    /// Открывает диалог. Пока открыт другой, просьба ничего не делает.
+    pub fn ask(&mut self, purpose: FilePurpose) {
+        if self.is_open() {
+            return;
+        }
+        let (reply, answer) = channel();
+        let picker = Arc::clone(&self.picker);
+        let question = purpose.clone();
+        let show = move || {
+            // Получателя уже нет, если от диалога отказались в самом редакторе.
+            let _ = reply.send(show_dialog(picker.as_ref(), &question));
+        };
+        if self.picker.waits_for_human() {
+            let started = std::thread::Builder::new()
+                .name("file-dialog".to_owned())
+                .spawn(show);
+            if let Err(error) = started {
+                // Отправитель пропал вместе с потоком: вопрос закончится пустым ответом.
+                eprintln!("Не удалось открыть диалог выбора файла: {error}");
+            }
+        } else {
+            show();
+        }
+        self.open = Some(OpenDialog { purpose, answer });
+    }
+
+    /// Забирает ответ, когда он готов. Сорвавшийся диалог равен закрытому.
+    pub fn take_answer(&mut self) -> Option<FileAnswer> {
+        let files = match self.open.as_ref()?.answer.try_recv() {
+            Ok(files) => files,
+            Err(TryRecvError::Disconnected) => Vec::new(),
+            Err(TryRecvError::Empty) => return None,
+        };
+        let purpose = self.open.take()?.purpose;
+        Some(FileAnswer { purpose, files })
+    }
+
+    /// Перестаёт ждать диалог, который завис или потерялся за другими окнами.
+    /// Дальше это обычный отказ от выбора.
+    pub fn give_up(&mut self) {
+        if let Some(dialog) = &mut self.open {
+            // Новый канал без отправителя: `take_answer` увидит закрытый диалог.
+            dialog.answer = channel().1;
+        }
+    }
+}
+
+fn show_dialog(picker: &dyn FilePicker, purpose: &FilePurpose) -> Vec<PathBuf> {
+    match purpose {
+        FilePurpose::OpenProject => picker.pick_project_to_open().into_iter().collect(),
+        FilePurpose::SaveProject { suggested } => {
+            picker.pick_project_to_save(suggested).into_iter().collect()
+        }
+        FilePurpose::ImportMedia | FilePurpose::RelinkMedia(_) => picker.pick_media_files(),
+        FilePurpose::Lut(_) => picker.pick_lut_file().into_iter().collect(),
+        FilePurpose::ExportVideo { suggested } => {
+            picker.pick_video_to_save(suggested).into_iter().collect()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    /// Диалог, который отвечает, только когда тест пришлёт файлы.
+    struct SlowPicker(Mutex<Receiver<Vec<PathBuf>>>);
+
+    impl FilePicker for SlowPicker {
+        fn waits_for_human(&self) -> bool {
+            true
+        }
+        fn pick_project_to_open(&self) -> Option<PathBuf> {
+            self.pick_media_files().pop()
+        }
+        fn pick_project_to_save(&self, _: &Path) -> Option<PathBuf> {
+            None
+        }
+        fn pick_media_files(&self) -> Vec<PathBuf> {
+            self.0.lock().unwrap().recv().unwrap_or_default()
+        }
+        fn pick_lut_file(&self) -> Option<PathBuf> {
+            None
+        }
+        fn pick_video_to_save(&self, _: &Path) -> Option<PathBuf> {
+            None
+        }
+    }
+
+    fn slow_dialogs() -> (std::sync::mpsc::Sender<Vec<PathBuf>>, FileDialogs) {
+        let (human, answers) = channel();
+        let picker = SlowPicker(Mutex::new(answers));
+        (human, FileDialogs::new(Box::new(picker)))
+    }
+
+    fn wait_answer(dialogs: &mut FileDialogs) -> FileAnswer {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(answer) = dialogs.take_answer() {
+                return answer;
+            }
+            assert!(Instant::now() < deadline, "диалог не ответил");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn window_keeps_running_while_the_dialog_waits_for_a_human() {
+        let (human, mut dialogs) = slow_dialogs();
+        dialogs.ask(FilePurpose::ImportMedia);
+        assert_eq!(dialogs.take_answer(), None);
+        assert!(dialogs.is_open());
+
+        // Второй вопрос поверх открытого диалога не подменяет первый.
+        dialogs.ask(FilePurpose::OpenProject);
+        human.send(vec!["/clip.mp4".into()]).unwrap();
+        let answer = wait_answer(&mut dialogs);
+        assert_eq!(answer.purpose, FilePurpose::ImportMedia);
+        assert_eq!(answer.files, [PathBuf::from("/clip.mp4")]);
+        assert!(!dialogs.is_open());
+    }
+
+    #[test]
+    fn abandoned_and_crashed_dialogs_count_as_closed() {
+        let (human, mut dialogs) = slow_dialogs();
+        dialogs.ask(FilePurpose::ImportMedia);
+        dialogs.give_up();
+        assert!(dialogs.take_answer().unwrap().files.is_empty());
+        assert!(!dialogs.is_open());
+        drop(human);
+
+        let (human, mut dialogs) = slow_dialogs();
+        dialogs.ask(FilePurpose::OpenProject);
+        drop(human);
+        assert!(wait_answer(&mut dialogs).files.is_empty());
+    }
+}

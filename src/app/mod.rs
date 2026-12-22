@@ -26,7 +26,6 @@ use crate::export::{ExportNews, ExportQueue, ExportRequest};
 // Импортируем описание источника, адрес его содержимого и политику удаления: импорт и библиотека.
 use crate::model::media::{MediaContentKey, MediaRemovalPolicy, MediaSourceSpec};
 // Идентификатор source нужен re-link маршруту: действие адресует источник, не карточку.
-use crate::model::ids::MediaId;
 // Импортируем намерения панели библиотеки: их исполняет приложение.
 use crate::ui::left_library::LibraryAction;
 // Импортируем наборы данных и модель проекта: документ замещается целиком.
@@ -49,6 +48,8 @@ use presentation::FramePresentation;
 // Импортируем кэш library media presentation.
 use library_media::LibraryMediaPresentation;
 // Подмодуль выбора файла проекта: системный диалог и подставной выбор в тестах.
+mod file_dialogs;
+mod file_requests;
 mod picker;
 // Подмодуль потока работы с файлом: путь, запись, чтение и вопросы пользователю.
 // Модуль открыт внутри crate: надписи интерфейса объясняют события этого потока.
@@ -78,6 +79,7 @@ pub(crate) mod editor_actions;
 mod filmstrip;
 
 // Импортируем системный выбор файла: им пользуется приложение по умолчанию.
+use file_dialogs::FilePurpose;
 use picker::SystemFilePicker;
 // Импортируем поток работы с файлом и его события.
 use save_flow::{SaveEvent, SaveFlow, UnsavedChoice};
@@ -268,7 +270,7 @@ impl EditorApp {
             // Файл проекта пишется настоящей атомарной записью, а путь выбирает системный диалог.
             save: SaveFlow::new(
                 Box::new(AtomicProjectWriter::new()),
-                Box::new(SystemFilePicker),
+                Box::new(SystemFilePicker::default()),
             ),
             // Буфер событий файла пока пуст.
             save_events: Vec::new(),
@@ -332,6 +334,12 @@ impl EditorApp {
     pub fn attach_save_flow(&mut self, flow: SaveFlow) {
         // Заменяем поток целиком: выбор файла и исполнитель записи приходят из теста.
         self.save = flow;
+    }
+
+    /// Привязывает системные диалоги к окну: они остаются поверх редактора.
+    pub(crate) fn show_dialogs_over(&mut self, window: std::sync::Arc<winit::window::Window>) {
+        self.save
+            .use_picker(Box::new(SystemFilePicker::over(window)));
     }
 
     // Отдаём проигрыватель проверок: по нему видно команды и время.
@@ -481,6 +489,7 @@ impl EditorApp {
         self.pump_save();
         // Ход экспорта и сообщение о готовом файле.
         self.pump_exports();
+        self.follow_picked_files();
         // System close должен открыть modal в этом же кадре, а не после его отрисовки.
         if ui.input(|input| input.viewport().close_requested()) {
             self.request_close();
@@ -544,6 +553,7 @@ impl EditorApp {
         self.show_export_close_question(ui);
         // Справка shortcuts тоже является modal и потому рисуется выше обычных панелей.
         self.show_shortcuts_dialog(ui);
+        self.show_dialog_wait(ui);
         // После панелей закрываем жест, который никто не подтвердил: объект мог исчезнуть из кадра.
         self.close_orphan_gesture(ui);
         // Автоматическое сохранение срабатывает по часам кадра, но пишет настоящий файл.
@@ -553,6 +563,9 @@ impl EditorApp {
         self.flush_save_events();
         // Настройки компоновки уходят на диск, когда правки устоялись.
         self.workspace.tick(frame_time);
+        if let Some(left) = self.state.fade_notice(frame_time) {
+            ui.ctx().request_repaint_after(left);
+        }
         // Результат file worker должен дойти до UI без нового пользовательского ввода.
         if self.controller.save_in_progress() {
             ui.ctx()
@@ -711,9 +724,7 @@ impl EditorApp {
             match action {
                 ExportUiAction::Start(request) => self.start_export(request),
                 ExportUiAction::ChooseFile { suggested } => {
-                    if let Some(file) = self.save.pick_video_to_save(&suggested) {
-                        self.export_ui.set_output(&file);
-                    }
+                    self.ask_for_file(FilePurpose::ExportVideo { suggested });
                 }
                 ExportUiAction::RetryExport(id) => match self.exports.retry(id) {
                     Ok(()) => {
@@ -998,7 +1009,9 @@ impl EditorApp {
         // Разбираем события по одному, отдавая кадры адаптеру представления сразу.
         for event in events.drain(..) {
             // События разбора могут закрыть строку импорта и добавить источник командой.
-            self.follow_import_event(&event);
+            if self.follow_import_event(&event) {
+                continue;
+            }
             // Применяем событие к интерфейсу.
             self.follow_media_event(ui.ctx(), event);
         }
@@ -1044,11 +1057,12 @@ impl EditorApp {
     // Успешный разбор закрывает строку и добавляет источник документа командой: расширение
     // файла не выдаётся за кодек, а имя — за длительность, потому что и вид, и длительность
     // называет разбор. Отказ оставляет строку с причиной и предложением повторить.
-    fn follow_import_event(&mut self, event: &MediaEvent) {
+    // `true` — событие было про импорт и уже объяснено.
+    fn follow_import_event(&mut self, event: &MediaEvent) -> bool {
         // Переводим событие на язык импорта: чужие события к нему не относятся.
         let Some(outcome) = import_flow::outcome_of_event(&self.imports, event) else {
             // Событие не про импорт: его разберут другие потребители.
-            return;
+            return false;
         };
         // Разбираем итог разбора.
         match outcome {
@@ -1108,8 +1122,12 @@ impl EditorApp {
             import_flow::ImportOutcome::Failed { import, reason } => {
                 // Помечаем строку отказавшей: карточка покажет причину и кнопку повтора.
                 self.imports.mark_failed(import, reason);
-                // Объясняем отказ словами: молчаливое «не получилось» здесь недопустимо.
-                self.state.notify(notices::card_failure_text(reason));
+                // Объясняем отказ словами и называем файл: в пачке он может быть не один.
+                let file = self.imports.get(import).map(|job| job.name().to_owned());
+                self.state.notify(notices::import_failure_notice(
+                    file.as_deref().unwrap_or_default(),
+                    reason,
+                ));
             }
             // Разбор отменён: строка уходит из очереди.
             import_flow::ImportOutcome::Cancelled { import } => {
@@ -1119,6 +1137,7 @@ impl EditorApp {
                 self.resync_library_selection();
             }
         }
+        true
     }
 
     // Применяем намерения библиотеки: импорт, удаление источника и работа с очередью.
@@ -1128,7 +1147,7 @@ impl EditorApp {
             // Разбираем намерение по видам.
             match action {
                 // Ввоз файлов: диалог выбора открывает приложение, а не панель.
-                LibraryAction::ImportFiles => self.request_import_files(),
+                LibraryAction::ImportFiles => self.ask_for_file(FilePurpose::ImportMedia),
                 // Удаление источника идёт командой владельца документа по политике удаления.
                 LibraryAction::DeleteSource { media } => {
                     // Политика удаления — одно место решения: команда несёт её с собой.
@@ -1152,7 +1171,9 @@ impl EditorApp {
                     }
                 }
                 // Relink uses the same desktop file picker as import, then a document command.
-                LibraryAction::RelinkSource { media } => self.request_media_relink(media),
+                LibraryAction::RelinkSource { media } => {
+                    self.ask_for_file(FilePurpose::RelinkMedia(media))
+                }
                 // Повтор разбора возвращает отказавшую строку в очередь.
                 LibraryAction::RetryImport { import } => {
                     // Очередь сама решит, можно ли повторять именно эту строку.
@@ -1206,25 +1227,13 @@ impl EditorApp {
     // обычным путём импорта — очередь, разбор, источник документа. Поэтому у внешнего переноса
     // нет отдельной ветки правки документа, только другой источник путей.
     fn follow_dropped_files(&mut self, ui: &egui::Ui) {
-        // Забираем пути брошенных файлов: ввод приходит от оконной системы.
-        let raw_paths: Vec<String> = ui.input(|input| {
-            // Перебираем брошенные файлы кадра.
-            input
-                .raw
-                .dropped_files
-                .iter()
-                // Путь файла приходит от интеграции окна.
-                .map(|file| file.path().to_string_lossy().into_owned())
-                .collect()
+        let files: Vec<std::path::PathBuf> = ui.input(|input| {
+            let dropped = input.raw.dropped_files.iter();
+            dropped.map(|file| file.path().to_owned()).collect()
         });
-        let (dropped, rejected) = split_media_paths(raw_paths);
-        // Ставим файлы в очередь импорта: повтор уже известного файла второй строки не создаёт.
-        if !dropped.is_empty() {
-            self.enqueue_imports(&dropped);
+        if !files.is_empty() {
+            self.import_files(&files);
         }
-        // Пути, не ставшие MediaPath, объясняются после постановки в очередь: иначе заметка
-        // «queued» затёрла бы объяснение. Молча терять брошенный файл нельзя.
-        self.report_rejected_paths(rejected);
     }
 
     // Сообщаем словами, что часть путей не импортирована: иначе файл выглядел бы потерянным.
@@ -1265,49 +1274,6 @@ impl EditorApp {
         if added.is_empty() && skipped > 0 {
             // Ничего не приняли: объясняем, почему очередь не изменилась.
             self.state.notify(notices::IMPORT_ALREADY_KNOWN);
-        }
-    }
-
-    // Открываем диалог выбора файлов и ставим выбранные файлы в очередь импорта.
-    fn request_import_files(&mut self) {
-        // Диалог приносит пути выбранных файлов: системное окно открывает поток работы с файлом.
-        let picked = self.save.pick_media_files();
-        // Файлов не выбрали: диалог закрыт, очередь не меняется.
-        if picked.is_empty() {
-            // Новых файлов нет.
-            return;
-        }
-        // Переводим пути в пути материала: пустой путь файлом не является.
-        let (paths, rejected) = split_media_paths(
-            picked
-                .iter()
-                .map(|path| path.to_string_lossy().into_owned())
-                .collect(),
-        );
-        // Дальше файлы идут тем же путём, что и брошенные в окно.
-        if !paths.is_empty() {
-            self.enqueue_imports(&paths);
-        }
-        self.report_rejected_paths(rejected);
-    }
-
-    // Просим системный диалог выбрать replacement для одного offline source.
-    fn request_media_relink(&mut self, media: MediaId) {
-        // Тот же picker уже принадлежит SaveFlow; closed dialog не является ошибкой и ничего не меняет.
-        let Some(path) = self.save.pick_media_files().into_iter().next() else {
-            return;
-        };
-        let path = path.to_string_lossy().into_owned();
-        match self
-            .controller
-            .apply(EditorCommand::RelinkMediaSource { media, path })
-        {
-            Ok(outcome) => {
-                // Выбранный системным диалогом файл существует в момент выбора: offline mark снимаем.
-                self.save.mark_source_relinked(media);
-                self.follow_change(outcome.change());
-            }
-            Err(error) => self.state.notify(notices::command_error_text(&error)),
         }
     }
 

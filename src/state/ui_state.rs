@@ -12,21 +12,18 @@ use super::marker::MarkerState;
 // Импортируем точное время документа.
 // Импортируем устойчивый идентификатор клипа.
 use crate::model::ids::ClipId;
-// Маршрутизатор document shortcuts хранит только последнюю активную область, не layout и не ввод.
 
-/// Зона, которая последней получила document-фокус указателем.
-///
-/// Состояние принадлежит UI, а не маршрутизатору: маршрутизатор лишь читает его, чтобы
-/// опасный shortcut не угадал объект в другой области окна.
+/// Сколько секунд видно сообщение внизу окна. Дольше оно вводит в заблуждение: старая ошибка
+/// читается как свежая.
+const NOTICE_SECONDS: f64 = 12.0;
+
+/// К чему относится Delete: к монтажу или к материалу. Решает место последнего щелчка,
+/// остальные клавиши работают одинаково по всему окну.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum EditorInputZone {
-    /// Нет активной рабочей зоны: монтажная клавиша не выбирает цель сама.
     #[default]
-    None,
-    /// Таймлайн: selection, Delete, Split, Copy/Paste и zoom относятся к нему.
     Timeline,
-    /// Preview: transport и покадровый шаг доступны без выбора клипа.
-    Preview,
+    Library,
 }
 
 // Корневое состояние интерфейса.
@@ -50,6 +47,8 @@ pub struct UiState {
     pub project_name: String,
     // Последнее объяснение команды монтажа для видимого UI-отклика.
     pub last_notice: Option<String>,
+    /// Время кадра, в котором сообщение появилось на экране.
+    notice_since: Option<f64>,
     // Последняя зона, в которой пользователь работал с документом указателем.
     input_zone: EditorInputZone,
     // Открыта ли справка горячих клавиш: это временное окно, не часть проекта.
@@ -95,6 +94,7 @@ impl UiState {
     }
     // Выделить клип по устойчивому идентификатору документа: одиночное выделение.
     pub fn select_clip(&mut self, clip_id: ClipId) {
+        self.input_zone = EditorInputZone::Timeline;
         // Одиночное выделение заменяет прежний набор и делает клип главным.
         self.selection.select_only(clip_id);
     }
@@ -126,6 +126,7 @@ impl UiState {
     }
     // Заменить или дополнить выделение набором клипов: так работает рамка выделения.
     pub fn set_selection(&mut self, clips: &[ClipId], additive: bool) {
+        self.input_zone = EditorInputZone::Timeline;
         // Режим добавления приходит от модификатора клавиатуры.
         self.selection.set_all(clips, additive);
     }
@@ -138,6 +139,20 @@ impl UiState {
     pub fn notify(&mut self, text: impl Into<String>) {
         // Заменяем прошлое сообщение актуальным результатом последнего действия.
         self.last_notice = Some(text.into());
+        self.notice_since = None;
+    }
+
+    /// Убирает прочитанное сообщение и говорит, сколько ещё висеть нынешнему.
+    /// Отсчёт идёт с кадра, в котором сообщение впервые увидели.
+    pub fn fade_notice(&mut self, now: f64) -> Option<std::time::Duration> {
+        self.last_notice.as_ref()?;
+        let since = *self.notice_since.get_or_insert(now);
+        let left = NOTICE_SECONDS - (now - since);
+        if left <= 0.0 {
+            self.last_notice = None;
+            return None;
+        }
+        Some(std::time::Duration::from_secs_f64(left))
     }
 }
 

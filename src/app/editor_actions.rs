@@ -5,10 +5,14 @@
 
 use super::EditorApp;
 use crate::editor::{EditorAction, EditorCommand};
+use crate::model::ids::MediaId;
 use crate::model::project::GapPolicy;
 use crate::model::time::TimeSpan;
+use crate::state::EditorInputZone;
+use crate::state::player::TransportAction;
 pub(crate) use crate::ui::editor_request::EditorActionRequest;
 use crate::ui::editor_request::collect_shortcuts;
+use crate::ui::left_library::LibraryAction;
 use crate::ui::{file_menu::FileMenuChoice, notices};
 use crate::widgets::control::Availability;
 use egui::{Context, Key, Modifiers};
@@ -16,7 +20,11 @@ use egui::{Context, Key, Modifiers};
 impl EditorApp {
     // Проверяем, перекрывает ли верхний слой документные shortcuts и Escape жеста.
     pub(super) fn modal_blocks_editor_input(&self) -> bool {
-        self.save.question().is_some() || self.export_ui.is_open() || self.state.shortcuts_open()
+        self.save.question().is_some()
+            || self.save.dialog_open()
+            || self.close == super::close::CloseState::AsksAboutExport
+            || self.export_ui.is_open()
+            || self.state.shortcuts_open()
     }
 
     // Читаем document shortcuts только когда egui не отдал клавиатуру TextEdit или верхнему popup.
@@ -32,7 +40,7 @@ impl EditorApp {
             egui::Popup::close_all(context);
             return;
         }
-        for action in collect_shortcuts(context, self.state.input_zone()) {
+        for action in collect_shortcuts(context) {
             self.invoke_editor_action(action, context);
         }
     }
@@ -53,7 +61,7 @@ impl EditorApp {
 
         match action {
             EditorActionRequest::TogglePlayback => {
-                self.apply_transport_action(crate::state::player::TransportAction::TogglePlayback)
+                self.apply_transport_action(TransportAction::TogglePlayback)
             }
             EditorActionRequest::SaveProject => {
                 self.apply_file_choice(FileMenuChoice::Save, context.input(|input| input.time))
@@ -64,6 +72,12 @@ impl EditorApp {
             EditorActionRequest::Undo => self.apply_actions(vec![EditorAction::Undo]),
             EditorActionRequest::Redo => self.apply_actions(vec![EditorAction::Redo]),
             EditorActionRequest::SelectTool(tool) => self.state.timeline.select_tool(tool),
+            // Щелчок был по карточке библиотеки: стереть вместо неё клип монтажа нельзя.
+            EditorActionRequest::DeleteSelection | EditorActionRequest::RippleDeleteSelection
+                if let Some(media) = self.library_selection_to_delete() =>
+            {
+                self.apply_library_actions(vec![LibraryAction::DeleteSource { media }]);
+            }
             EditorActionRequest::DeleteSelection => self.delete_selection(self.gap_policy()),
             EditorActionRequest::RippleDeleteSelection => self.delete_selection(GapPolicy::Close),
             EditorActionRequest::SplitAtPlayhead => self.split_at_playhead(),
@@ -88,6 +102,14 @@ impl EditorApp {
                 })])
             }
             EditorActionRequest::GoToEdit(target) => self.go_to_edit(target),
+            EditorActionRequest::GoToStart => {
+                self.apply_transport_action(TransportAction::GoToStart)
+            }
+            EditorActionRequest::GoToEnd => self.apply_transport_action(TransportAction::GoToEnd),
+            EditorActionRequest::CutSelection => {
+                self.invoke_editor_action(EditorActionRequest::CopySelection, context);
+                self.delete_selection(self.gap_policy());
+            }
             EditorActionRequest::CopySelection => {
                 let selected = self.state.selection().clips();
                 match self.controller.document().copy_clip_fragment(selected) {
@@ -152,15 +174,23 @@ impl EditorApp {
                 self.state.set_selection(&clips, false);
                 self.state.notify("Selected all clips.");
             }
-            EditorActionRequest::Shuttle(direction) => self
-                .apply_transport_action(crate::state::player::TransportAction::Shuttle(direction)),
-            EditorActionRequest::StepFrames(direction) => self.apply_transport_action(
-                crate::state::player::TransportAction::StepFrames(direction),
-            ),
+            EditorActionRequest::Shuttle(direction) => {
+                self.apply_transport_action(TransportAction::Shuttle(direction))
+            }
+            EditorActionRequest::StepFrames(direction) => {
+                self.apply_transport_action(TransportAction::StepFrames(direction))
+            }
             EditorActionRequest::ZoomIn
             | EditorActionRequest::ZoomOut
             | EditorActionRequest::ZoomToFit => self.apply_timeline_zoom(action, context),
         }
+    }
+
+    /// Материал, к которому относится Delete: последний щелчок был в библиотеке.
+    fn library_selection_to_delete(&self) -> Option<MediaId> {
+        (self.state.input_zone() == EditorInputZone::Library)
+            .then(|| self.state.library.selected_source())
+            .flatten()
     }
 
     // Центральная доступность одинакова для кнопки, shortcut и context menu.
@@ -172,6 +202,11 @@ impl EditorApp {
             EditorActionRequest::Redo => self.history_buttons().redo,
             EditorActionRequest::PasteAttributes if self.clipboard.is_none() => {
                 Availability::disabled(EMPTY_CLIPBOARD)
+            }
+            EditorActionRequest::DeleteSelection | EditorActionRequest::RippleDeleteSelection
+                if self.library_selection_to_delete().is_some() =>
+            {
+                Availability::enabled()
             }
             EditorActionRequest::DeleteSelection | EditorActionRequest::RippleDeleteSelection
                 if self.state.selection().clips().is_empty()
@@ -192,6 +227,7 @@ impl EditorApp {
             | EditorActionRequest::RotateSelection
             | EditorActionRequest::CropSelection
             | EditorActionRequest::CopySelection
+            | EditorActionRequest::CutSelection
             | EditorActionRequest::DuplicateSelection => {
                 let selected = self.state.selection().clips();
                 if selected.is_empty()

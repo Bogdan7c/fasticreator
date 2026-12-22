@@ -292,7 +292,9 @@ impl NativeHost {
     fn start(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
         let runtime = WindowRuntime::new(event_loop, &self.settings, self.repaint.clone())?;
         if let Some(build_editor) = self.build_editor.take() {
-            self.editor = Some(build_editor(runtime.gpu_session())?);
+            let mut editor = build_editor(runtime.gpu_session())?;
+            editor.show_dialogs_over(runtime.window.clone());
+            self.editor = Some(editor);
         }
         self.runtime = Some(runtime);
         Ok(())

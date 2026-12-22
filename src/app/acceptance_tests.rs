@@ -28,7 +28,7 @@ impl FilePicker for AcceptancePicker {
     fn pick_project_to_open(&self) -> Option<PathBuf> {
         Some(self.project.clone())
     }
-    fn pick_project_to_save(&self, _suggested_name: &str) -> Option<PathBuf> {
+    fn pick_project_to_save(&self, _: &std::path::Path) -> Option<PathBuf> {
         Some(self.project.clone())
     }
     fn pick_video_to_save(&self, _: &std::path::Path) -> Option<std::path::PathBuf> {

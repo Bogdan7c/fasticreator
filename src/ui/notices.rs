@@ -236,6 +236,11 @@ pub fn card_failure_text(reason: MediaFailure) -> &'static str {
     media_failure_text(reason)
 }
 
+/// Отказ импорта для полосы статуса: в пачке файлов важно, какой именно не прочитан.
+pub fn import_failure_notice(file: &str, reason: MediaFailure) -> String {
+    format!("{file}: {}", media_failure_text(reason))
+}
+
 // Подпись о принятых в очередь файлах.
 pub fn import_queued_notice(count: usize) -> String {
     // Число принятых файлов показывает, что выбор доехал до очереди.
@@ -712,6 +717,11 @@ pub const EXPORT_CLOSE_QUESTION: &str =
     "If you close the window now, the video file will not be finished.";
 pub const EXPORT_CLOSE_KEEP: &str = "Keep Exporting";
 pub const EXPORT_CLOSE_STOP: &str = "Stop and Close";
+
+// Системный диалог выбора файла открыт поверх окна.
+pub const FILE_DIALOG_TITLE: &str = "Choose a file";
+pub const FILE_DIALOG_HINT: &str = "The file dialog is open in its own window.";
+pub const FILE_DIALOG_CANCEL: &str = "Cancel";
 
 // Причина недоступности кнопки отмены: отменять нечего.
 pub const UNDO_EMPTY_REASON: &str = "Nothing to undo";

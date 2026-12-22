@@ -2,6 +2,7 @@
 
 use super::tests::run_frame;
 use super::*;
+use crate::model::ids::MediaId;
 use crate::model::media::{MediaKind, MediaStreams};
 use crate::model::project::Project;
 use crate::model::settings::ProjectSettings;
