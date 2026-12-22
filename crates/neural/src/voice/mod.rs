@@ -115,7 +115,7 @@ impl Job for CleanVoice {
         let mut running = match self.running.take() {
             Some(running) => running,
             None => {
-                let model = desk.model::<VoiceCleaner>()?;
+                let model = desk.model::<VoiceCleaner>(&())?;
                 let session = Session::new(desk.gpu(), model.network().clone())?;
                 Running { model, session }
             }

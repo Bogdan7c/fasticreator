@@ -3,12 +3,13 @@
 //! Все числа лежат рядами: ряд — один шаг времени, внутри ряда места (частоты, пиксели), у
 //! каждого места каналы подряд. Сеть собирается под постоянное число рядов за прогон, поэтому
 //! все размеры становятся постоянными шейдера, и драйвер разворачивает циклы сам.
-use crate::error::{NeuralError, Result};
-use gpu::{Buffer, ComputePipeline, ComputeSpec, Gpu, Purpose, Slice};
-use std::{collections::HashMap, fmt::Write, time::Duration};
-
-/// Дольше исправная видеокарта веса не принимает.
-const UPLOAD_PATIENCE: Duration = Duration::from_secs(20);
+use crate::{
+    error::{NeuralError, Result},
+    plan::{Plan, Usage},
+    upload,
+};
+use gpu::{Buffer, ComputePipeline, ComputeSpec, Gpu};
+use std::{borrow::Cow, collections::HashMap, fmt::Write, ops::Range};
 
 /// Больше групп по одной оси Vulkan не обещает.
 const MAX_GROUPS: u32 = 65_535;
@@ -140,10 +141,10 @@ impl Binding {
         }
     }
 
-    pub const fn state(name: &'static str, state: StateId) -> Self {
+    pub const fn state(name: &'static str, element: Element, state: StateId) -> Self {
         Self {
             name,
-            element: Element::Float,
+            element,
             source: Source::State(state),
         }
     }
@@ -161,6 +162,30 @@ pub struct Operation {
     pub bindings: Vec<Binding>,
     /// Сколько групп запустить.
     pub groups: u32,
+}
+
+/// С чего начинается состояние.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Beginning {
+    Numbers(Vec<f32>),
+    /// С чего угодно: сеть прочитает только то, что сама записала. Столько байт.
+    Anything(u64),
+}
+
+impl Beginning {
+    const fn bytes(&self) -> u64 {
+        match self {
+            Self::Numbers(numbers) => numbers.len() as u64 * 4,
+            Self::Anything(bytes) => *bytes,
+        }
+    }
+}
+
+/// Состояние готовой сети.
+pub(crate) struct State {
+    pub(crate) bytes: u64,
+    /// `None`: начинать можно с чего угодно.
+    pub(crate) first: Option<Buffer>,
 }
 
 /// Буфер операции: свой у каждого прогона или общий.
@@ -185,10 +210,13 @@ pub struct Network {
     pub(crate) steps: u32,
     pub(crate) tensors: Vec<Tensor>,
     pub(crate) storages: Vec<Storage>,
+    /// Какой рабочий буфер достался каждым числам.
+    pub(crate) plan: Plan,
     pub(crate) constants: Vec<Buffer>,
-    /// С чего начинается каждое состояние.
-    pub(crate) first_states: Vec<Buffer>,
+    pub(crate) states: Vec<State>,
     pub(crate) operations: Vec<Compiled>,
+    /// С какой операции начинается каждая порция.
+    portions: Vec<usize>,
 }
 
 impl Network {
@@ -203,20 +231,25 @@ impl Network {
 
     /// Сколько видеопамяти занимают веса.
     pub fn bytes(&self) -> u64 {
-        self.constants
-            .iter()
-            .chain(&self.first_states)
-            .map(Buffer::size)
-            .sum()
+        let first = self.states.iter().filter_map(|state| state.first.as_ref());
+        self.constants.iter().chain(first).map(Buffer::size).sum()
     }
 
-    pub(crate) fn storage_bytes(&self, storage: &Storage) -> u64 {
-        u64::from(storage.width) * u64::from(storage.history + self.steps) * 4
+    /// На сколько порций поделена сеть. Между порциями видеокарта может заняться другим.
+    pub fn portions(&self) -> usize {
+        self.portions.len()
     }
 
+    /// Операции одной порции.
+    pub(crate) fn portion(&self, number: usize) -> Range<usize> {
+        let end = self.portions.get(number + 1);
+        self.portions[number]..end.copied().unwrap_or(self.operations.len())
+    }
+
+    /// Рабочий буфер этих чисел и как они в нём лежат.
     pub(crate) fn storage(&self, tensor: TensorId) -> (usize, Storage) {
         let index = self.tensors[tensor.0].storage;
-        (index, self.storages[index])
+        (self.plan.slots[index], self.storages[index])
     }
 }
 
@@ -233,17 +266,19 @@ impl StateId {
 }
 
 /// Собирает сеть слой за слоем. Операции исполняются в том порядке, в каком добавлены.
-pub struct NetworkBuilder {
+pub struct NetworkBuilder<'w> {
     name: String,
     steps: u32,
     tensors: Vec<Tensor>,
     storages: Vec<Storage>,
-    constants: Vec<Vec<u8>>,
-    states: Vec<Vec<f32>>,
+    /// Веса остаются там, откуда прочитаны, пока не уйдут в видеопамять.
+    constants: Vec<Cow<'w, [u8]>>,
+    states: Vec<Beginning>,
     operations: Vec<Operation>,
+    portions: Vec<usize>,
 }
 
-impl NetworkBuilder {
+impl<'w> NetworkBuilder<'w> {
     /// `steps` — сколько рядов сеть считает за один прогон.
     pub fn new(name: &str, steps: u32) -> Self {
         Self {
@@ -254,6 +289,7 @@ impl NetworkBuilder {
             constants: Vec::new(),
             states: Vec::new(),
             operations: Vec::new(),
+            portions: vec![0],
         }
     }
 
@@ -312,18 +348,25 @@ impl NetworkBuilder {
 
     /// Таблица, которой нет в весах: окно, волны, границы полос.
     pub fn table<T: bytemuck::NoUninit>(&mut self, numbers: &[T]) -> ConstantId {
-        self.constant(bytemuck::cast_slice(numbers).to_vec())
+        self.constant(bytemuck::cast_slice(numbers).to_vec().into())
     }
 
-    pub(crate) fn constant(&mut self, bytes: Vec<u8>) -> ConstantId {
+    pub(crate) fn constant(&mut self, bytes: Cow<'w, [u8]>) -> ConstantId {
         self.constants.push(bytes);
         ConstantId(self.constants.len() - 1)
     }
 
-    /// Состояние с начальным значением.
-    pub fn state(&mut self, first: Vec<f32>) -> StateId {
-        self.states.push(first);
+    pub fn state(&mut self, beginning: Beginning) -> StateId {
+        self.states.push(beginning);
         StateId(self.states.len() - 1)
+    }
+
+    /// Дальше начинается новая порция. Глубокую сеть делят на порции по десятку миллисекунд:
+    /// посреди порции видеокарту не отнять.
+    pub fn new_portion(&mut self) {
+        if self.portions.last() != Some(&self.operations.len()) {
+            self.portions.push(self.operations.len());
+        }
     }
 
     pub fn operation(&mut self, operation: Operation) {
@@ -378,16 +421,62 @@ impl NetworkBuilder {
                 groups: operation.groups,
             });
         }
-        let (constants, first_states) = self.upload(gpu)?;
+        let plan = self.plan();
+        let (constants, states) = self.send(gpu)?;
         Ok(Network {
             name: self.name,
             steps: self.steps,
             tensors: self.tensors,
             storages: self.storages,
+            plan,
             constants,
-            first_states,
+            states,
             operations,
+            portions: self.portions,
         })
+    }
+
+    /// Решает, каким числам можно делить буфер. Свой остаётся у входов сети, у её ответов и у
+    /// чисел, которые помнят прошлый прогон.
+    fn plan(&self) -> Plan {
+        #[derive(Clone, Copy, Default)]
+        struct Life {
+            written: Option<usize>,
+            read: Option<usize>,
+            touched: usize,
+        }
+        let mut lives = vec![Life::default(); self.storages.len()];
+        for (index, operation) in self.operations.iter().enumerate() {
+            for binding in &operation.bindings {
+                match binding.source {
+                    Source::Writes(tensor) => {
+                        let life = &mut lives[self.tensors[tensor.0].storage];
+                        life.written = life.written.or(Some(index));
+                        life.touched = index;
+                    }
+                    Source::Reads(tensor) => {
+                        let life = &mut lives[self.tensors[tensor.0].storage];
+                        life.read = Some(index);
+                        life.touched = index;
+                    }
+                    Source::Constant(_) | Source::State(_) => {}
+                }
+            }
+        }
+        let usages: Vec<_> = self
+            .storages
+            .iter()
+            .zip(lives)
+            .map(|(storage, life)| Usage {
+                bytes: u64::from(storage.width) * u64::from(storage.history + self.steps) * 4,
+                life: life
+                    .written
+                    .zip(life.read)
+                    .filter(|(written, read)| written < read && storage.history == 0)
+                    .map(|(written, _)| (written, life.touched)),
+            })
+            .collect();
+        Plan::new(&usages)
     }
 
     /// Полный текст шейдера: объявления, постоянные и тело.
@@ -433,38 +522,27 @@ impl NetworkBuilder {
         Ok(text)
     }
 
-    /// Отправляет неизменные числа одной записью и ждёт её: сеть отдаётся уже готовой.
-    fn upload(&self, gpu: &Gpu) -> Result<(Vec<Buffer>, Vec<Buffer>)> {
+    /// Отправляет неизменные числа и ждёт их: сеть отдаётся уже готовой.
+    fn send(&self, gpu: &Gpu) -> Result<(Vec<Buffer>, Vec<State>)> {
+        let constants = self.constants.iter().map(|bytes| &**bytes);
+        let first = self.states.iter().filter_map(|beginning| match beginning {
+            Beginning::Numbers(numbers) => Some(bytemuck::cast_slice(numbers)),
+            Beginning::Anything(_) => None,
+        });
+        let parts: Vec<&[u8]> = constants.chain(first).collect();
+        let mut buffers = upload::upload(gpu, &parts)?.into_iter();
+        let constants = buffers.by_ref().take(self.constants.len()).collect();
         let states = self
             .states
             .iter()
-            .map(|numbers| bytemuck::cast_slice(numbers));
-        let total = self
-            .constants
-            .iter()
-            .map(Vec::as_slice)
-            .chain(states.clone())
-            .map(|bytes| bytes.len() as u64)
-            .sum();
-        gpu.make_room(total)?;
-        let mut computation = gpu.computation()?;
-        let mut send = |bytes: &[u8]| -> Result<Buffer> {
-            let buffer = gpu.create_storage(Purpose::Model, bytes.len() as u64)?;
-            let to = Slice {
-                buffer: &buffer,
-                offset: 0,
-            };
-            computation.write(to, bytes)?;
-            Ok(buffer)
-        };
-        let constants = self
-            .constants
-            .iter()
-            .map(|bytes| send(bytes))
-            .collect::<Result<_>>()?;
-        let states = states.map(&mut send).collect::<Result<_>>()?;
-        let submission = computation.submit()?;
-        gpu.wait(submission, UPLOAD_PATIENCE)?;
+            .map(|beginning| State {
+                bytes: beginning.bytes(),
+                first: match beginning {
+                    Beginning::Numbers(_) => buffers.next(),
+                    Beginning::Anything(_) => None,
+                },
+            })
+            .collect();
         Ok((constants, states))
     }
 }

@@ -1,6 +1,8 @@
 //! Звук в спектр и обратно, признаки для сети и применение её ответа. Числа повторяют
 //! подготовку, на которой сеть училась: менять их нельзя.
-use crate::network::{Binding, ConstantId, Element, NetworkBuilder, Operation, Shape, TensorId};
+use crate::network::{
+    Beginning, Binding, ConstantId, Element, NetworkBuilder, Operation, Shape, TensorId,
+};
 use std::f64::consts::PI;
 
 /// Отсчётов в одном ряду: 10 мс.
@@ -36,7 +38,7 @@ pub(super) struct Tables {
 }
 
 impl Tables {
-    pub(super) fn new(network: &mut NetworkBuilder) -> Self {
+    pub(super) fn new(network: &mut NetworkBuilder<'_>) -> Self {
         let window: Vec<f32> = (0..WINDOW)
             .map(|index| {
                 let slope = (0.5 * PI * (index as f64 + 0.5) / HOP as f64).sin();
@@ -96,7 +98,11 @@ fn groups(count: u32) -> u32 {
 }
 
 /// Звук → спектр. Ряд спектра видит ряд звука и предыдущий.
-pub(super) fn analyse(network: &mut NetworkBuilder, tables: Tables, sound: TensorId) -> TensorId {
+pub(super) fn analyse(
+    network: &mut NetworkBuilder<'_>,
+    tables: Tables,
+    sound: TensorId,
+) -> TensorId {
     network.remember(sound, 1);
     let spectrum = network.tensor(Shape {
         places: BINS,
@@ -131,7 +137,7 @@ fn transform_constants(count: u32) -> Vec<(&'static str, String)> {
 }
 
 /// Громкость полос относительно привычной.
-pub(super) fn band_levels(network: &mut NetworkBuilder, spectrum: TensorId) -> TensorId {
+pub(super) fn band_levels(network: &mut NetworkBuilder<'_>, spectrum: TensorId) -> TensorId {
     let mut edge = 0;
     let edges: Vec<u32> = std::iter::once(0)
         .chain(band_sizes().map(|size| {
@@ -140,7 +146,7 @@ pub(super) fn band_levels(network: &mut NetworkBuilder, spectrum: TensorId) -> T
         }))
         .collect();
     let edges = network.table(&edges);
-    let usual = network.state(slope(FIRST_LEVELS, BANDS));
+    let usual = network.state(Beginning::Numbers(slope(FIRST_LEVELS, BANDS)));
     let levels = network.tensor(Shape {
         places: BANDS as u32,
         channels: 1,
@@ -157,7 +163,7 @@ pub(super) fn band_levels(network: &mut NetworkBuilder, spectrum: TensorId) -> T
         bindings: vec![
             Binding::reads("spectrum", Element::Float2, spectrum),
             Binding::constant("edges", Element::Uint, edges),
-            Binding::state("usual", usual),
+            Binding::state("usual", Element::Float, usual),
             Binding::writes("levels", levels),
         ],
         groups: 1,
@@ -166,8 +172,11 @@ pub(super) fn band_levels(network: &mut NetworkBuilder, spectrum: TensorId) -> T
 }
 
 /// Нижние частоты, выровненные по привычной громкости.
-pub(super) fn deep_bins(network: &mut NetworkBuilder, spectrum: TensorId) -> TensorId {
-    let usual = network.state(slope(FIRST_AMPLITUDES, DEEP_BINS as usize));
+pub(super) fn deep_bins(network: &mut NetworkBuilder<'_>, spectrum: TensorId) -> TensorId {
+    let usual = network.state(Beginning::Numbers(slope(
+        FIRST_AMPLITUDES,
+        DEEP_BINS as usize,
+    )));
     let deep = network.tensor(Shape {
         places: DEEP_BINS,
         channels: 2,
@@ -184,7 +193,7 @@ pub(super) fn deep_bins(network: &mut NetworkBuilder, spectrum: TensorId) -> Ten
         helpers: String::new(),
         bindings: vec![
             Binding::reads("spectrum", Element::Float2, spectrum),
-            Binding::state("usual", usual),
+            Binding::state("usual", Element::Float, usual),
             Binding::writes("deep", deep),
         ],
         groups: 1,
@@ -194,7 +203,7 @@ pub(super) fn deep_bins(network: &mut NetworkBuilder, spectrum: TensorId) -> Ten
 
 /// Применяет ответ сети: громкость полос вверху, точное восстановление внизу.
 pub(super) fn enhance(
-    network: &mut NetworkBuilder,
+    network: &mut NetworkBuilder<'_>,
     spectrum: TensorId,
     mask: TensorId,
     taps: TensorId,
@@ -235,7 +244,7 @@ pub(super) fn enhance(
 
 /// Спектр → звук. Ряд звука складывается из двух соседних окон.
 pub(super) fn synthesise(
-    network: &mut NetworkBuilder,
+    network: &mut NetworkBuilder<'_>,
     tables: Tables,
     spectrum: TensorId,
 ) -> TensorId {

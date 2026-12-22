@@ -66,8 +66,9 @@ impl Desk {
     }
 
     /// Модель; загружается при первом обращении. Пока ссылка жива, модель не вытеснят.
-    pub fn model<M: Model>(&self) -> Result<Arc<M>> {
-        self.shelf.take(&self.gpu)
+    /// `key` выбирает одну из моделей этого вида.
+    pub fn model<M: Model>(&self, key: &M::Key) -> Result<Arc<M>> {
+        self.shelf.take(&self.gpu, key)
     }
 }
 

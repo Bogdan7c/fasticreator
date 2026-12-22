@@ -3,7 +3,7 @@
 //! частям без швов, а два клипа не путают память друг друга.
 use crate::{
     error::{NeuralError, Result},
-    network::{Network, Place, Storage, TensorId},
+    network::{Network, Place, StateId, Storage, TensorId},
 };
 use gpu::{Buffer, Computation, Dispatch, Gpu, Purpose, Slice};
 use std::sync::Arc;
@@ -28,11 +28,8 @@ pub struct Session {
 impl Session {
     /// Занимает рабочую память. Если её не хватает, отказывает до выделения.
     pub fn new(gpu: &Gpu, network: Arc<Network>) -> Result<Self> {
-        let sizes = network
-            .storages
-            .iter()
-            .map(|storage| network.storage_bytes(storage));
-        let state_sizes = network.first_states.iter().map(Buffer::size);
+        let sizes = network.plan.sizes.iter().copied();
+        let state_sizes = network.states.iter().map(|state| state.bytes);
         gpu.make_room(sizes.clone().chain(state_sizes.clone()).sum())?;
         let storage = |bytes| gpu.create_storage(Purpose::Tensor, bytes);
         Ok(Self {
@@ -48,7 +45,16 @@ impl Session {
         self.is_fresh = true;
     }
 
-    /// Новые ряды этих чисел внутри буфера.
+    /// Состояние сети целиком.
+    pub fn state(&self, state: StateId) -> Slice<'_> {
+        Slice {
+            buffer: &self.states[state.index()],
+            offset: 0,
+        }
+    }
+
+    /// Новые ряды этих чисел внутри буфера. Спрашивать можно только входы сети и её ответы:
+    /// буферы остальных чисел переходят от операции к операции.
     pub fn rows(&self, tensor: TensorId) -> Slice<'_> {
         let (index, Storage { width, history }) = self.network.storage(tensor);
         Slice {
@@ -68,13 +74,27 @@ impl Session {
         computation: &mut Computation,
         inputs: &[(TensorId, Input<'_>)],
     ) -> Result<()> {
-        if self.is_fresh {
+        for portion in 0..self.network.portions() {
+            let inputs = if portion == 0 { inputs } else { &[] };
+            self.run_portion(computation, portion, inputs)?;
+        }
+        Ok(())
+    }
+
+    /// Записывает одну порцию прогона. Порции идут по порядку, каждая может уйти своей записью.
+    pub fn run_portion(
+        &mut self,
+        computation: &mut Computation,
+        portion: usize,
+        inputs: &[(TensorId, Input<'_>)],
+    ) -> Result<()> {
+        if self.is_fresh && portion == 0 {
             self.record_beginning(computation)?;
         }
         for (tensor, input) in inputs {
             self.record_input(computation, *tensor, *input)?;
         }
-        for operation in &self.network.operations {
+        for operation in &self.network.operations[self.network.portion(portion)] {
             let buffers: Vec<&Buffer> = operation
                 .places
                 .iter()
@@ -94,22 +114,26 @@ impl Session {
             })?;
             computation.end_span(span);
         }
-        self.record_history(computation)?;
+        if portion + 1 == self.network.portions() {
+            self.record_history(computation)?;
+            self.is_fresh = false;
+        }
         // Веса обязаны дожить до конца работы, даже если модель тем временем вытеснили.
         computation.keep(self.network.clone());
-        self.is_fresh = false;
         Ok(())
     }
 
     fn record_beginning(&self, computation: &mut Computation) -> Result<()> {
-        for (storage, buffer) in self.network.storages.iter().zip(&self.storages) {
+        for (storage, slot) in self.network.storages.iter().zip(&self.network.plan.slots) {
             if storage.history > 0 {
-                computation.clear(buffer);
+                computation.clear(&self.storages[*slot]);
             }
         }
-        for (first, buffer) in self.network.first_states.iter().zip(&self.states) {
-            let start = |buffer| Slice { buffer, offset: 0 };
-            computation.copy(start(first), start(buffer), buffer.size())?;
+        for (state, buffer) in self.network.states.iter().zip(&self.states) {
+            if let Some(first) = &state.first {
+                let start = |buffer| Slice { buffer, offset: 0 };
+                computation.copy(start(first), start(buffer), buffer.size())?;
+            }
         }
         Ok(())
     }
@@ -139,7 +163,11 @@ impl Session {
 
     /// Последние ряды этого прогона станут прошлым для следующего.
     fn record_history(&self, computation: &mut Computation) -> Result<()> {
-        for (storage, buffer) in self.network.storages.iter().zip(&self.storages) {
+        for (storage, slot) in self.network.storages.iter().zip(&self.network.plan.slots) {
+            if storage.history == 0 {
+                continue;
+            }
+            let buffer = &self.storages[*slot];
             let row = u64::from(storage.width) * 4;
             let from = Slice {
                 buffer,

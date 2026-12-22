@@ -2,7 +2,7 @@
 //! молча прочитал бы чужие числа.
 use crate::{
     error::Result,
-    network::{Binding, Element, NetworkBuilder, Operation, Shape, TensorId},
+    network::{Beginning, Binding, Element, NetworkBuilder, Operation, Shape, TensorId},
     weights::Weights,
 };
 
@@ -16,12 +16,17 @@ pub enum Activation {
     Relu,
     Sigmoid,
     Tanh,
+    /// Плавный порог через интеграл ошибок, как в Whisper.
+    Gelu,
 }
 
 impl Activation {
-    fn wgsl(self) -> String {
+    pub(crate) fn wgsl(self) -> String {
+        if self == Self::Gelu {
+            return include_str!("shaders/gelu.wgsl").to_owned();
+        }
         let body = match self {
-            Self::Keep => "x",
+            Self::Keep | Self::Gelu => "x",
             Self::Relu => "max(x, 0.0)",
             Self::Sigmoid => "1.0 / (1.0 + exp(-x))",
             // Большие числа tanh переполняют на части драйверов, а ответ уже равен единице.
@@ -42,16 +47,16 @@ pub enum Stride {
     Double,
 }
 
-fn number(value: u32) -> String {
+pub(crate) fn number(value: u32) -> String {
     format!("{value}u")
 }
 
-impl NetworkBuilder {
+impl<'w> NetworkBuilder<'w> {
     /// Каналы каждого места умножаются на таблицу весов `[групп, выходов, входов]`. Одна
     /// группа — обычный полносвязный слой, несколько — каждая группа видит только свои каналы.
     pub fn linear(
         &mut self,
-        weights: &Weights<'_>,
+        weights: &Weights<'w>,
         name: &str,
         input: TensorId,
         activation: Activation,
@@ -68,7 +73,7 @@ impl NetworkBuilder {
         if !inputs.is_multiple_of(8) {
             return Err(self.error(format!("{name}: число входов {inputs} не кратно восьми")));
         }
-        let weight = self.constant(halves.to_vec());
+        let weight = self.constant(halves);
         let bias = self.bias(weights, name, groups * outputs)?;
         let output = self.tensor(Shape {
             places: shape.places,
@@ -100,7 +105,7 @@ impl NetworkBuilder {
     /// смотрит только назад, поэтому звук и видео идут кусками без швов.
     pub fn conv(
         &mut self,
-        weights: &Weights<'_>,
+        weights: &Weights<'w>,
         name: &str,
         input: TensorId,
         stride: Stride,
@@ -121,7 +126,7 @@ impl NetworkBuilder {
             )));
         }
         self.remember(input, rows - 1);
-        let weight = self.constant(halves.to_vec());
+        let weight = self.constant(halves);
         let bias = self.bias(weights, name, outputs)?;
         let result = Shape {
             places: match stride {
@@ -169,7 +174,7 @@ impl NetworkBuilder {
 
     /// Память GRU: каждый ряд считается по предыдущему, а последний переходит в следующий
     /// прогон.
-    pub fn gru(&mut self, weights: &Weights<'_>, name: &str, input: TensorId) -> Result<TensorId> {
+    pub fn gru(&mut self, weights: &Weights<'w>, name: &str, input: TensorId) -> Result<TensorId> {
         /// Клеток в одной группе: столько Vulkan обещает не всегда, но на этом держится скорость.
         const MAX_CELLS: u32 = 256;
         let ([gates, cells, inputs], from_input) = weights.get(&format!("{name}.input"))?;
@@ -182,10 +187,10 @@ impl NetworkBuilder {
                 "{name}: вход {width}, а веса на {inputs} входов и {cells} клеток"
             )));
         }
-        let from_input = self.constant(from_input.to_vec());
-        let from_cells = self.constant(from_cells.to_vec());
-        let bias = self.constant(bias.to_vec());
-        let cells_state = self.state(vec![0.0; cells as usize]);
+        let from_input = self.constant(from_input);
+        let from_cells = self.constant(from_cells);
+        let bias = self.constant(bias);
+        let cells_state = self.state(Beginning::Numbers(vec![0.0; cells as usize]));
         let output = self.tensor(Shape::flat(cells));
         self.operation(Operation {
             label: name.to_owned(),
@@ -197,7 +202,7 @@ impl NetworkBuilder {
                 Binding::constant("from_input", Element::Halves8, from_input),
                 Binding::constant("from_cells", Element::Halves8, from_cells),
                 Binding::constant("bias", Element::Halves2, bias),
-                Binding::state("kept", cells_state),
+                Binding::state("kept", Element::Float, cells_state),
                 Binding::writes("result", output),
             ],
             groups: 1,
@@ -229,9 +234,9 @@ impl NetworkBuilder {
     }
 
     /// Сдвиг результата. Слой без сдвига получает нули: отдельный шейдер ради этого не нужен.
-    fn bias(
+    pub(crate) fn bias(
         &mut self,
-        weights: &Weights<'_>,
+        weights: &Weights<'w>,
         name: &str,
         outputs: u32,
     ) -> Result<crate::network::ConstantId> {
@@ -239,42 +244,26 @@ impl NetworkBuilder {
         if !weights.has(&name) {
             return Ok(self.table(&vec![0f32; outputs as usize]));
         }
-        let ([count], halves) = weights.get(&name)?;
-        if count != outputs {
-            return Err(self.error(format!("{name}: чисел {count}, а выходов {outputs}")));
+        self.numbers(weights, &name, outputs)
+    }
+
+    /// Короткий ряд весов обычными числами: их складывают и умножают поштучно.
+    pub(crate) fn numbers(
+        &mut self,
+        weights: &Weights<'w>,
+        name: &str,
+        expected: u32,
+    ) -> Result<crate::network::ConstantId> {
+        let ([count], halves) = weights.get(name)?;
+        if count != expected {
+            return Err(self.error(format!("{name}: чисел {count}, а нужно {expected}")));
         }
         let numbers: Vec<f32> = halves
             .as_chunks::<2>()
             .0
             .iter()
-            .map(|half| half_to_float(u16::from_le_bytes(*half)))
+            .map(|half| half::f16::from_le_bytes(*half).to_f32())
             .collect();
         Ok(self.table(&numbers))
-    }
-}
-
-/// Число половинной точности в обычное.
-fn half_to_float(half: u16) -> f32 {
-    let sign = if half >> 15 == 1 { -1.0 } else { 1.0 };
-    let (exponent, fraction) = (i32::from(half >> 10 & 31), f32::from(half & 1023));
-    sign * match exponent {
-        0 => fraction * 2f32.powi(-24),
-        31 if fraction == 0.0 => f32::INFINITY,
-        31 => f32::NAN,
-        _ => (1.0 + fraction / 1024.0) * 2f32.powi(exponent - 15),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::half_to_float;
-
-    #[test]
-    fn halves_are_decoded() {
-        assert_eq!(half_to_float(0x3c00), 1.0);
-        assert_eq!(half_to_float(0xc100), -2.5);
-        assert_eq!(half_to_float(0x0001), 2f32.powi(-24));
-        assert_eq!(half_to_float(0x7bff), 65504.0);
-        assert!(half_to_float(0x7e00).is_nan());
     }
 }

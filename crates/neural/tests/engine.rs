@@ -217,7 +217,9 @@ static LOADS: AtomicU32 = AtomicU32::new(0);
 struct Heavy(gpu::Buffer);
 
 impl Model for Heavy {
-    fn load(gpu: &Gpu) -> Result<Self> {
+    type Key = ();
+
+    fn load(gpu: &Gpu, (): &()) -> Result<Self> {
         LOADS.fetch_add(1, Ordering::Relaxed);
         Ok(Self(gpu.create_storage(Purpose::Model, 1 << 20)?))
     }
@@ -234,7 +236,7 @@ impl Job for UsesModel {
     type Output = u64;
 
     fn step(&mut self, desk: &Desk) -> Result<Step<u64>> {
-        let model = desk.model::<Heavy>()?;
+        let model = desk.model::<Heavy>(&())?;
         // Модель в работе: даже при нехватке памяти её не трогают.
         let _ = desk.gpu().make_room(1 << 50);
         assert!(Arc::strong_count(&model) > 1);
@@ -280,7 +282,7 @@ fn counter(gpu: &Gpu) -> (Arc<Network>, TensorId, TensorId) {
     let mut network = NetworkBuilder::new("счётчик", 4);
     let source = network.tensor(Shape::flat(1));
     network.remember(source, 2);
-    let total = network.state(vec![1000.0]);
+    let total = network.state(Beginning::Numbers(vec![1000.0]));
     let result = network.tensor(Shape::flat(1));
     network.operation(Operation {
         label: "сумма".into(),
@@ -289,7 +291,7 @@ fn counter(gpu: &Gpu) -> (Arc<Network>, TensorId, TensorId) {
         helpers: String::new(),
         bindings: vec![
             Binding::reads("source", Element::Float, source),
-            Binding::state("total", total),
+            Binding::state("total", Element::Float, total),
             Binding::writes("result", result),
         ],
         groups: 1,

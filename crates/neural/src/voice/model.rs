@@ -43,7 +43,9 @@ impl VoiceCleaner {
 }
 
 impl Model for VoiceCleaner {
-    fn load(gpu: &Gpu) -> Result<Self> {
+    type Key = ();
+
+    fn load(gpu: &Gpu, (): &()) -> Result<Self> {
         let weights = Weights::read(WEIGHTS)?;
         let mut network = NetworkBuilder::new("voice", STEPS);
         let tables = Tables::new(&mut network);
@@ -81,9 +83,9 @@ struct Encoded {
 }
 
 /// Свёртка по местам, а за ней смешивание каналов: так сеть устроена почти везде.
-fn block(
-    network: &mut NetworkBuilder,
-    weights: &Weights<'_>,
+fn block<'w>(
+    network: &mut NetworkBuilder<'w>,
+    weights: &Weights<'w>,
     name: &str,
     input: TensorId,
     stride: Stride,
@@ -98,9 +100,9 @@ fn block(
     network.linear(weights, &format!("{name}.point"), depth, Activation::Relu)
 }
 
-fn encode(
-    network: &mut NetworkBuilder,
-    weights: &Weights<'_>,
+fn encode<'w>(
+    network: &mut NetworkBuilder<'w>,
+    weights: &Weights<'w>,
     spectrum: TensorId,
 ) -> Result<Encoded> {
     let levels = signal::band_levels(network, spectrum);
@@ -128,9 +130,9 @@ fn encode(
 }
 
 /// Громкость каждой полосы слуха, от нуля до единицы.
-fn decode_bands(
-    network: &mut NetworkBuilder,
-    weights: &Weights<'_>,
+fn decode_bands<'w>(
+    network: &mut NetworkBuilder<'w>,
+    weights: &Weights<'w>,
     encoded: &Encoded,
 ) -> Result<TensorId> {
     let entry = network.linear(weights, "erb_dec.gru_in", encoded.summary, Activation::Relu)?;
@@ -165,9 +167,9 @@ fn decode_bands(
 }
 
 /// Подмешивает к картине то, что вход видел на этой же подробности.
-fn skip(
-    network: &mut NetworkBuilder,
-    weights: &Weights<'_>,
+fn skip<'w>(
+    network: &mut NetworkBuilder<'w>,
+    weights: &Weights<'w>,
     level: u32,
     seen: TensorId,
     picture: TensorId,
@@ -178,9 +180,9 @@ fn skip(
 }
 
 /// Для каждой нижней частоты — множители к пяти соседним рядам.
-fn decode_deep(
-    network: &mut NetworkBuilder,
-    weights: &Weights<'_>,
+fn decode_deep<'w>(
+    network: &mut NetworkBuilder<'w>,
+    weights: &Weights<'w>,
     encoded: &Encoded,
 ) -> Result<TensorId> {
     let entry = network.linear(weights, "df_dec.gru_in", encoded.summary, Activation::Relu)?;
