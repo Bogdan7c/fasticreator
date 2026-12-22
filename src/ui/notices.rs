@@ -422,6 +422,13 @@ pub(crate) const RECORDING_FIRST: &str = "Stop the recording first.";
 pub(crate) const NOTHING_RECORDED: &str = "Nothing was recorded.";
 pub(crate) const RECORDING_CANCELLED: &str = "Recording cancelled.";
 
+pub(crate) const RECORDING_STILL_SAVED: &str =
+    "The disk is slow: the recording is still being saved to the Voice recordings folder.";
+pub(crate) const RECORDING_STUTTERED: &str =
+    " Playback stuttered while recording: check that the voice is in time.";
+pub(crate) const OLDER_TAKE_SOUNDS: &str =
+    " An older take still sounds here: it is on a locked track or inside a compound clip.";
+
 /// Почему записи негде появиться.
 pub(crate) fn no_place_for_voice(error: &std::io::Error) -> String {
     format!("Cannot create a file for the recording: {error}")

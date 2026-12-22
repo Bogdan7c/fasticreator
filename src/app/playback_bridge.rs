@@ -255,6 +255,11 @@ impl PlaybackBridge {
         self.phase == PlaybackPhase::Paused
     }
 
+    /// Монтаж доиграл до конца сам.
+    pub(super) fn has_ended(&self) -> bool {
+        self.phase == PlaybackPhase::Ended
+    }
+
     fn stop_at_range_end(&mut self, player: &mut PlayerState) {
         let Some(stop) = self.stop_at.filter(|stop| self.position >= *stop) else {
             return;

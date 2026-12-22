@@ -66,6 +66,8 @@ struct Progress {
 struct Shared {
     progress: Mutex<Progress>,
     stop: AtomicBool,
+    /// Запись не нужна: её файл удаляет сам поток, когда микрофон его отпустит.
+    abandoned: AtomicBool,
 }
 
 impl Shared {
@@ -98,6 +100,7 @@ impl Recorder {
                 peaks: Vec::new(),
             }),
             stop: AtomicBool::new(false),
+            abandoned: AtomicBool::new(false),
         });
         let working = shared.clone();
         let work = move || {
@@ -138,9 +141,23 @@ impl Recorder {
     }
 }
 
+impl Recorder {
+    /// Бросает запись, ничего не дожидаясь: микрофон может включаться и секунду, и дольше.
+    pub fn abandon(mut self) {
+        self.shared.abandoned.store(true, Ordering::Release);
+        // Без владельца поток закончит сам.
+        self.thread = None;
+    }
+}
+
 impl Drop for Recorder {
     fn drop(&mut self) {
         self.finish();
+        // Микрофон ещё не включился: писать нечего, а ждать его пришлось бы неизвестно сколько.
+        if self.phase() == RecordingPhase::Opening {
+            self.shared.abandoned.store(true, Ordering::Release);
+            self.thread = None;
+        }
         if let Some(thread) = self.thread.take() {
             // Паника потока уже напечатана; при закрытии с ней ничего не сделать.
             let _ = thread.join();
@@ -163,6 +180,10 @@ impl FeedMaker {
     }
 }
 
+fn abandoned() -> EngineError {
+    EngineError::Microphone("запись отменена".into())
+}
+
 /// Тело потока записи.
 fn record<Source>(
     shared: &Shared,
@@ -177,6 +198,9 @@ fn record<Source>(
         consumer: sender,
     };
     let (source, sample_rate) = open(maker)?;
+    if shared.abandoned.load(Ordering::Acquire) {
+        return Err(abandoned());
+    }
     let mut consumer = receiver
         .try_recv()
         .map_err(|_| EngineError::Microphone("источник не дал звука".into()))?;
@@ -196,6 +220,10 @@ fn record<Source>(
     drop(source);
     if let Err(error) = drain(&mut consumer, &mut tape, shared) {
         interrupted.get_or_insert(error);
+    }
+    if shared.abandoned.load(Ordering::Acquire) {
+        tape.discard();
+        return Err(abandoned());
     }
     let Some(captured_at) = gauge.started() else {
         tape.discard();

@@ -1,7 +1,7 @@
 //! Дубли голоса: новый ложится поверх прежних, но ни один не пропадает.
 use super::{
-    Clip, ClipOpError, ClipSpec, InsertedMedia, LinkPolicy, MediaPlace, NewTrackPlace, Project,
-    Speed, Track, TrackKind, TrackState,
+    Clip, ClipOpError, ClipSpec, CompoundId, InsertedMedia, LinkPolicy, MediaPlace, NewTrackPlace,
+    Project, SequenceId, Speed, Track, TrackKind, TrackState,
 };
 use crate::model::ids::{ClipId, MediaId, TrackId};
 use crate::model::media::MediaKind;
@@ -17,12 +17,14 @@ pub struct TakePlace {
 }
 
 impl Project {
-    /// Дорожка для дубля: рядом с прежними дублями `older`, на пустой, а иначе новая. На дорожку
+    /// Дорожка для дубля: та, где лежат только прежние дубли `older`, пустая, а иначе новая. На дорожку
     /// с музыкой голос не встаёт: у них разная громкость и разное занятие. На выключенную тоже:
     /// человек не услышал бы того, что только что сказал.
     pub fn place_for_voice(&self, range: TimeRange, older: &[ClipId]) -> MediaPlace {
-        let holds_takes =
-            |track: &&Track| track.clips().iter().any(|clip| older.contains(&clip.id));
+        let holds_takes = |track: &&Track| {
+            let mut clips = track.clips().iter();
+            !track.clips().is_empty() && clips.all(|clip| older.contains(&clip.id))
+        };
         let free = || {
             self.tracks().iter().filter(|track| {
                 let is_usable = !track.locked() && !track.muted();
@@ -59,6 +61,7 @@ impl Project {
         let spec = ClipSpec::media_stream(&name, media, stream, range, place.source_start, speed);
         let inserted = self.insert_media(spec, track)?;
         self.mark_as_voice(inserted.main.track)?;
+        self.join_solo(inserted.main.track)?;
         Ok(inserted)
     }
 
@@ -99,17 +102,57 @@ impl Project {
         Ok(())
     }
 
+    /// Слушают только соло: дубль присоединяется к ним, иначе его не было бы слышно.
+    fn join_solo(&mut self, track: TrackId) -> Result<(), ClipOpError> {
+        let known = self.track(track).ok_or(ClipOpError::TrackNotFound)?;
+        if known.is_silenced_among(self.tracks()) {
+            self.set_track_state(track, TrackState::Solo(true))?;
+        }
+        Ok(())
+    }
+
+    /// Останутся ли в `range` звучать прежние дубли, которых новый не выключит: на запертой
+    /// дорожке и внутри составных клипов.
+    pub fn keeps_voice_takes_sounding(
+        &self,
+        range: TimeRange,
+        is_take: impl Fn(&str) -> bool,
+    ) -> bool {
+        let tracks = self.tracks().iter();
+        let heard = tracks.filter(|track| !track.is_silenced_among(self.tracks()));
+        heard.into_iter().any(|track| {
+            let clips = track.clips().iter();
+            clips
+                .filter(|clip| clip.enabled() && clip.timeline().intersects(range))
+                .any(|clip| match clip.compound() {
+                    Some(compound) => self.compound_holds_take(compound, &is_take),
+                    None => track.locked() && self.is_voice_take(clip, &is_take),
+                })
+        })
+    }
+
+    fn compound_holds_take(&self, outer: CompoundId, is_take: &impl Fn(&str) -> bool) -> bool {
+        self.compounds()
+            .iter()
+            .filter(|inner| self.compound_contains(outer, inner.id()))
+            .filter_map(|inner| self.montage(SequenceId::Compound(inner.id())))
+            .flat_map(|montage| montage.clips())
+            .any(|clip| clip.enabled() && self.is_voice_take(clip, is_take))
+    }
+
+    fn is_voice_take(&self, clip: &Clip, is_take: &impl Fn(&str) -> bool) -> bool {
+        let source = clip
+            .media_source()
+            .and_then(|media| self.media_source(media));
+        source
+            .and_then(|source| source.asset_path())
+            .is_some_and(is_take)
+    }
+
     /// Клипы открытого монтажа, чьи файлы подходят под `is_take`.
     pub fn voice_takes(&self, is_take: impl Fn(&str) -> bool) -> Vec<ClipId> {
         let clips = self.tracks().iter().flat_map(Track::clips);
-        let recorded = clips.filter(|clip| {
-            let source = clip
-                .media_source()
-                .and_then(|media| self.media_source(media));
-            source
-                .and_then(|source| source.asset_path())
-                .is_some_and(&is_take)
-        });
+        let recorded = clips.filter(|clip| self.is_voice_take(clip, &is_take));
         recorded.map(Clip::id).collect()
     }
 }

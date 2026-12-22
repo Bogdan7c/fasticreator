@@ -75,6 +75,55 @@ fn a_retake_silences_only_what_it_covers() {
 }
 
 #[test]
+fn a_track_shared_with_music_is_not_a_voice_track() {
+    let mut project = Project::new(Default::default());
+    record(&mut project, 0.0, 2.0);
+    let shared = project.tracks()[0].id();
+    let streams = MediaStreams::only(MediaKind::Audio);
+    let song = MediaSourceSpec::new("song", streams, seconds(60.0)).with_path("/song.mp3");
+    let song = project.add_source(song).unwrap();
+    let (stream, at) = (MediaKind::Audio, range(10.0, 20.0));
+    let spec = ClipSpec::media_stream("song", song, stream, at, Time::ZERO, Speed::NORMAL);
+    project
+        .insert_media(spec, MediaPlace::Track(shared))
+        .unwrap();
+    record(&mut project, 4.0, 6.0);
+    assert_eq!(takes(&project)[1], [(4.0, 6.0, true)]);
+}
+
+#[test]
+fn a_take_is_heard_even_when_another_track_is_soloed() {
+    let mut project = Project::new(Default::default());
+    record(&mut project, 0.0, 2.0);
+    let solo = project.tracks()[0].id();
+    let state = TrackState::Solo(true);
+    project.set_track_state(solo, state).unwrap();
+    record(&mut project, 1.0, 3.0);
+    let tracks = project.tracks();
+    assert!(tracks.iter().all(|track| !track.is_silenced_among(tracks)));
+}
+
+#[test]
+fn takes_out_of_reach_are_found_inside_compounds_and_on_locked_tracks() {
+    let mut project = Project::new(Default::default());
+    let take = record(&mut project, 0.0, 4.0);
+    let sounds =
+        |project: &Project, from, to| project.keeps_voice_takes_sounding(range(from, to), is_take);
+    // Обычный дубль выключится сам: предупреждать не о чем.
+    assert!(!sounds(&project, 1.0, 2.0));
+    let mut locked = project.clone();
+    let voice = locked.tracks()[0].id();
+    locked
+        .set_track_state(voice, TrackState::Lock(true))
+        .unwrap();
+    assert!(sounds(&locked, 1.0, 2.0) && !sounds(&locked, 5.0, 6.0));
+    project
+        .fold_into_compound(&[take.id()], LinkPolicy::IgnoreLinks)
+        .unwrap();
+    assert!(sounds(&project, 1.0, 2.0) && !sounds(&project, 5.0, 6.0));
+}
+
+#[test]
 fn a_muted_track_does_not_swallow_the_take() {
     let mut project = Project::new(Default::default());
     record(&mut project, 0.0, 2.0);

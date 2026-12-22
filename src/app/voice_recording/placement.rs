@@ -14,6 +14,15 @@ pub(in crate::app) struct Heard {
     pub(in crate::app) at: Instant,
 }
 
+impl Heard {
+    /// На сколько секунд `later` разошлось с ровным ходом от этой привязки.
+    pub(super) fn drift(self, later: Self) -> f64 {
+        let passed = later.at.saturating_duration_since(self.at).as_secs_f64();
+        let moved = later.position.as_secs_f64() - self.position.as_secs_f64();
+        (moved - passed).abs()
+    }
+}
+
 /// Первый звук файла прозвучал в `captured_at`, а весь он длиной `length`. Дубль начинается с
 /// `start`: всё, что раньше, спрятано под левым краем клипа. `None` — после начала ничего нет.
 pub(super) fn place(

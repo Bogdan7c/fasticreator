@@ -12,6 +12,8 @@ pub(crate) trait VoiceRun {
     fn peaks_after(&self, known: usize) -> Vec<f32>;
     /// Просит закончить; готовый дубль появится в `phase`.
     fn finish(&self);
+    /// Бросает запись, не дожидаясь микрофона. Файл исчезнет сам.
+    fn abandon(self: Box<Self>);
 }
 
 pub(crate) trait VoiceInput {
@@ -45,6 +47,10 @@ impl VoiceRun for Recorder {
 
     fn finish(&self) {
         Recorder::finish(self);
+    }
+
+    fn abandon(self: Box<Self>) {
+        Recorder::abandon(*self);
     }
 }
 
@@ -111,6 +117,11 @@ pub(crate) mod fake {
             if let Some(answer) = state.on_finish.take() {
                 state.phase = answer;
             }
+        }
+
+        fn abandon(self: Box<Self>) {
+            let state = self.state();
+            std::fs::remove_file(state.started.last().unwrap()).unwrap();
         }
     }
 }

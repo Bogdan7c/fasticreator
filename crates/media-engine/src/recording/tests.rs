@@ -96,6 +96,39 @@ fn a_file_is_readable_while_it_is_still_being_written() {
 }
 
 #[test]
+fn an_abandoned_recording_cleans_up_without_making_anyone_wait() {
+    // Микрофон включается целую секунду, а запись уже отменили.
+    let slow = |maker: FeedMaker| {
+        sleep(Duration::from_secs(1));
+        steady(1.0, Instant::now())(maker)
+    };
+    for drop_silently in [false, true] {
+        let path = new_path("slow");
+        let recorder = Recorder::start_with(path.clone(), silent_wake(), slow);
+        let asked = Instant::now();
+        if drop_silently {
+            drop(recorder);
+        } else {
+            recorder.abandon();
+        }
+        assert!(asked.elapsed() < Duration::from_millis(500));
+        sleep(Duration::from_millis(1300));
+        assert!(!path.exists());
+    }
+    // Уже пошла запись: файл исчезает вместе с ней.
+    let path = new_path("abandoned");
+    let recorder = Recorder::start_with(path.clone(), silent_wake(), steady(1.0, Instant::now()));
+    wait_for(&recorder, |phase| *phase == RecordingPhase::Recording);
+    assert!(path.exists());
+    recorder.abandon();
+    let patience = Instant::now() + Duration::from_secs(5);
+    while path.exists() {
+        assert!(Instant::now() < patience, "файл остался");
+        sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
 fn failures_leave_no_empty_files_and_keep_what_was_said() {
     let refused =
         |_: FeedMaker| -> Result<(Feed, u32)> { Err(EngineError::Microphone("занят".into())) };

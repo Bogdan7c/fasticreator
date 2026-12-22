@@ -29,7 +29,9 @@ const DEAD_SILENCE: f32 = 0.000_3;
 /// Сколько секунд такой тишины считать неисправностью.
 const DEAD_SILENCE_SECONDS: usize = 2;
 /// Сколько ждать, пока допишется файл, если окно закрывается прямо сейчас.
-const LAST_WAIT: Duration = Duration::from_secs(2);
+const LAST_WAIT: Duration = Duration::from_secs(10);
+/// На столько секунд звук монтажа может разойтись с привязкой, пока это незаметно на слух.
+const STUTTER_SECONDS: f64 = 0.06;
 
 /// Проигрывание, под которое говорят.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,8 +53,6 @@ enum Stage {
         accompaniment: Accompaniment,
     },
     Finishing,
-    /// Отсчёт прервали: файл дописывается только затем, чтобы его убрать.
-    Cancelled,
 }
 
 /// Что приложение должно сделать после очередного шага.
@@ -64,6 +64,14 @@ pub(super) enum VoiceStep {
     Failed(EngineError),
 }
 
+/// Чем кончилась запись, которой не дали следующего кадра.
+pub(super) enum LastWord {
+    Take(Take),
+    Failed(EngineError),
+    /// Диск не отвечает; файл допишется, когда сможет.
+    StillSaving,
+}
+
 pub(super) struct VoiceRecording {
     run: Box<dyn VoiceRun>,
     stage: Stage,
@@ -72,6 +80,9 @@ pub(super) struct VoiceRecording {
     heard: Option<Heard>,
     /// Когда монтаж впервые стал слышен.
     heard_since: Option<Instant>,
+    has_stuttered: bool,
+    /// Когда пришёл последний столбик волны, по времени окна.
+    fresh_at: f64,
 }
 
 impl VoiceRecording {
@@ -82,6 +93,8 @@ impl VoiceRecording {
             start,
             heard: None,
             heard_since: None,
+            has_stuttered: false,
+            fresh_at: 0.0,
         }
     }
 
@@ -103,10 +116,6 @@ impl VoiceRecording {
 
     pub(super) fn is_finishing(&self) -> bool {
         self.stage == Stage::Finishing
-    }
-
-    pub(super) fn is_cancelled(&self) -> bool {
-        self.stage == Stage::Cancelled
     }
 
     /// Монтаж уже звучал во время этой записи: до того пауза означает лишь разгон.
@@ -140,6 +149,11 @@ impl VoiceRecording {
         let first = *self.heard_since.get_or_insert(heard.at);
         if heard.at.saturating_duration_since(first) <= SETTLING {
             self.heard = Some(heard);
+        } else if self
+            .heard
+            .is_some_and(|anchor| anchor.drift(heard) > STUTTER_SECONDS)
+        {
+            self.has_stuttered = true;
         }
     }
 
@@ -149,24 +163,30 @@ impl VoiceRecording {
         self.stage = Stage::Finishing;
     }
 
-    /// Бросает запись, не дожидаясь её: микрофон может включаться секунду.
-    pub(super) fn cancel(&mut self) {
-        self.run.finish();
-        self.stage = Stage::Cancelled;
+    /// Бросает запись вместе с файлом.
+    pub(super) fn abandon(self) {
+        self.run.abandon();
     }
 
-    /// Чем кончилась брошенная запись. `None` — ещё не кончилась.
-    pub(super) fn cancelled_outcome(&self) -> Option<Result<Take, EngineError>> {
-        match self.run.phase() {
-            RecordingPhase::Finished(take) => Some(Ok(take)),
-            RecordingPhase::Failed(error) => Some(Err(error)),
-            RecordingPhase::Opening | RecordingPhase::Recording => None,
+    /// Монтаж доиграл: дальше говорят в тишине, и остановка проигрывателя уже ничего не значит.
+    pub(super) fn outlive_montage(&mut self) {
+        if let Stage::Rolling { accompaniment, .. } = &mut self.stage {
+            *accompaniment = Accompaniment::Nothing;
         }
+    }
+
+    /// Звук монтажа сбивался, и сказанное после сбоя могло сдвинуться.
+    pub(super) fn has_stuttered(&self) -> bool {
+        self.has_stuttered
     }
 
     /// Обычный шаг кадра. `now` — время окна в секундах, `view` — то, что покажут панели.
     pub(super) fn advance(&mut self, now: f64, view: &mut VoiceView) -> Option<VoiceStep> {
-        view.peaks.extend(self.run.peaks_after(view.peaks.len()));
+        let fresh = self.run.peaks_after(view.peaks.len());
+        if !fresh.is_empty() || !self.is_rolling() {
+            self.fresh_at = now;
+        }
+        view.peaks.extend(fresh);
         match self.run.phase() {
             RecordingPhase::Finished(take) => return Some(VoiceStep::Done(take)),
             RecordingPhase::Failed(error) => return Some(VoiceStep::Failed(error)),
@@ -191,9 +211,14 @@ impl VoiceRecording {
             }
             Stage::Rolling { since, .. } => {
                 view.elapsed = Time::try_from_secs_f64(now - since).unwrap_or(view.elapsed);
-                VoiceStage::Recording(microphone_sound(&view.peaks))
+                let is_stuck = now - self.fresh_at >= DEAD_SILENCE_SECONDS as f64;
+                VoiceStage::Recording(if is_stuck || is_dead_silent(&view.peaks) {
+                    MicrophoneSound::Missing
+                } else {
+                    MicrophoneSound::Heard
+                })
             }
-            Stage::Finishing | Stage::Cancelled => VoiceStage::Saving,
+            Stage::Finishing => VoiceStage::Saving,
         };
         step
     }
@@ -206,30 +231,25 @@ impl VoiceRecording {
     }
 
     /// Останавливает запись и ждёт её файл. Нужно там, где следующего кадра уже не будет.
-    pub(super) fn finish_now(&mut self) -> Option<Take> {
+    pub(super) fn finish_now(&mut self) -> LastWord {
         self.finish();
         let patience = Instant::now() + LAST_WAIT;
         loop {
             match self.run.phase() {
-                RecordingPhase::Finished(take) => return Some(take),
-                RecordingPhase::Failed(_) => return None,
-                _ if Instant::now() > patience => return None,
+                RecordingPhase::Finished(take) => return LastWord::Take(take),
+                RecordingPhase::Failed(error) => return LastWord::Failed(error),
+                _ if Instant::now() > patience => return LastWord::StillSaving,
                 _ => std::thread::sleep(Duration::from_millis(2)),
             }
         }
     }
 }
 
-fn microphone_sound(peaks: &[f32]) -> MicrophoneSound {
+/// Последние секунды — полная тишина.
+fn is_dead_silent(peaks: &[f32]) -> bool {
     let enough = DEAD_SILENCE_SECONDS * PEAKS_PER_SECOND as usize;
-    let Some(latest) = peaks.len().checked_sub(enough).map(|from| &peaks[from..]) else {
-        return MicrophoneSound::Heard;
-    };
-    if latest.iter().all(|peak| *peak < DEAD_SILENCE) {
-        MicrophoneSound::Missing
-    } else {
-        MicrophoneSound::Heard
-    }
+    let latest = peaks.len().checked_sub(enough).map(|from| &peaks[from..]);
+    latest.is_some_and(|latest| latest.iter().all(|peak| *peak < DEAD_SILENCE))
 }
 
 /// Файл нового дубля для проекта из файла `project` или в папке `program`.

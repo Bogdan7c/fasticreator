@@ -1,6 +1,8 @@
 //! Запись голоса глазами окна: начать, вести вместе с проигрыванием и поставить дубль на монтаж.
 use super::EditorApp;
-use super::voice_recording::{Accompaniment, VoiceRecording, VoiceStep, is_take, new_take_path};
+use super::voice_recording::{
+    Accompaniment, LastWord, VoiceRecording, VoiceStep, is_take, new_take_path,
+};
 use crate::editor::{EditorAction, EditorCommand};
 use crate::engine::to_project_time;
 use crate::model::ids::TrackId;
@@ -11,7 +13,7 @@ use crate::state::player::TransportAction;
 use crate::state::voice::VoiceView;
 use crate::ui::notices;
 use egui::{Context, Key, Modifiers};
-use media_engine::recording::Take;
+use media_engine::{error::EngineError, recording::Take};
 use std::path::Path;
 
 impl EditorApp {
@@ -19,9 +21,7 @@ impl EditorApp {
     pub(super) fn toggle_voice_recording(&mut self) {
         match &self.voice {
             None => self.start_voice_recording(),
-            Some(voice) if voice.is_rolling() => self.finish_voice_recording(),
-            Some(voice) if voice.is_finishing() || voice.is_cancelled() => {}
-            Some(_) => self.cancel_voice_recording(),
+            Some(_) => self.wind_up_voice_recording(),
         }
     }
 
@@ -46,17 +46,28 @@ impl EditorApp {
     }
 
     fn finish_voice_recording(&mut self) {
+        // Открытая обрезка держит документ, и дубль не смог бы встать на место.
+        self.finish_open_crop();
         if let Some(voice) = &mut self.voice {
             voice.finish();
             self.pause_playback();
         }
     }
 
+    /// Заканчивает запись, а во время отсчёта отменяет её.
+    fn wind_up_voice_recording(&mut self) {
+        match &self.voice {
+            Some(voice) if voice.is_rolling() => self.finish_voice_recording(),
+            Some(voice) if !voice.is_finishing() => self.cancel_voice_recording(),
+            _ => {}
+        }
+    }
+
     /// Отсчёт прервали: сказано ещё ничего не было, файл не нужен.
     fn cancel_voice_recording(&mut self) {
         self.state.voice = None;
-        if let Some(voice) = &mut self.voice {
-            voice.cancel();
+        if let Some(voice) = self.voice.take() {
+            voice.abandon();
         }
         self.state.notify(notices::RECORDING_CANCELLED);
     }
@@ -66,26 +77,28 @@ impl EditorApp {
         let Some(voice) = &mut self.voice else {
             return;
         };
-        let is_kept = voice.is_rolling() || voice.is_finishing();
-        let take = voice.finish_now();
-        if !is_kept {
-            // Отсчёт или уже брошенная запись: сказано ещё ничего не было.
-            if let Some(take) = take {
-                remove_take(&take);
-            }
-            return self.end_voice_recording();
+        if !voice.is_rolling() && !voice.is_finishing() {
+            return self.cancel_voice_recording();
         }
+        let last_word = voice.finish_now();
         self.pause_playback();
         if self.controller.gesture_active() {
             self.apply_actions(vec![EditorAction::CommitGesture]);
         }
-        match take {
-            Some(take) => self.place_voice_take(&take),
-            None => {
+        match last_word {
+            LastWord::Take(take) => self.place_voice_take(&take),
+            LastWord::Failed(error) => self.report_voice_failure(&error),
+            LastWord::StillSaving => {
                 self.end_voice_recording();
-                self.state.notify(notices::NOTHING_RECORDED);
+                self.state.notify(notices::RECORDING_STILL_SAVED);
             }
         }
+    }
+
+    fn report_voice_failure(&mut self, error: &EngineError) {
+        self.end_voice_recording();
+        eprintln!("Запись голоса: {error}");
+        self.state.notify(notices::engine_error_text(error));
     }
 
     fn end_voice_recording(&mut self) {
@@ -101,17 +114,12 @@ impl EditorApp {
                 | TransportAction::SetPreviewZoom(_)
                 | TransportAction::ToggleAudioMonitoring
         );
-        let Some(voice) = self.voice.as_ref().filter(|_| !changes_view_only) else {
+        if self.voice.is_none() || changes_view_only {
             return false;
-        };
-        let was_cancelled = voice.is_cancelled();
-        if voice.is_rolling() {
-            self.finish_voice_recording();
-        } else if !voice.is_finishing() && !voice.is_cancelled() {
-            self.cancel_voice_recording();
         }
+        self.wind_up_voice_recording();
         // Пробел значит «стоп»: монтаж уже остановлен, и пускать его снова незачем.
-        !was_cancelled && action == TransportAction::TogglePlayback
+        action == TransportAction::TogglePlayback
     }
 
     /// Escape отменяет отсчёт, а идущую запись заканчивает: сказанное не пропадает.
@@ -125,17 +133,19 @@ impl EditorApp {
     }
 
     pub(super) fn follow_voice_recording(&mut self, context: &Context) {
-        let Some(voice) = &mut self.voice else {
+        // Окно с вопросом забирает клавиши и закрывает кнопку: запись под ним было бы не остановить.
+        if self.voice.is_some() && self.modal_blocks_editor_input() {
+            self.wind_up_voice_recording();
+        }
+        let (Some(voice), Some(view)) = (&mut self.voice, &mut self.state.voice) else {
             return;
         };
         // Отсчёт, волна и ожидание файла меняются сами, без ввода.
         context.request_repaint();
-        let Some(view) = self.state.voice.as_mut().filter(|_| !voice.is_cancelled()) else {
-            return self.drop_cancelled_voice();
-        };
         if voice.needs_playback() {
             match self.playback.heard() {
                 Some(heard) => voice.hear(heard),
+                None if self.playback.has_ended() => voice.outlive_montage(),
                 // Монтаж остановил кто-то другой: говорить дальше не под что.
                 None if voice.has_played() && self.playback.is_paused() => voice.finish(),
                 None => {}
@@ -167,25 +177,8 @@ impl EditorApp {
                 if interrupted {
                     self.pause_playback();
                 }
-                self.end_voice_recording();
-                eprintln!("Запись голоса: {error}");
-                self.state.notify(notices::engine_error_text(&error));
+                self.report_voice_failure(&error);
             }
-        }
-    }
-
-    /// Убирает файл брошенной записи, как только микрофон его отпустит.
-    fn drop_cancelled_voice(&mut self) {
-        let outcome = self
-            .voice
-            .as_ref()
-            .and_then(|voice| voice.cancelled_outcome());
-        if let Some(outcome) = outcome {
-            // Отказ микрофона уже неважен: запись отменили, а пустой файл движок убрал сам.
-            if let Ok(take) = outcome {
-                remove_take(&take);
-            }
-            self.end_voice_recording();
         }
     }
 
@@ -207,10 +200,18 @@ impl EditorApp {
             .as_ref()
             .and_then(|voice| voice.place(take, rate));
         let older = document.voice_takes(is_take);
+        let has_stuttered = self
+            .voice
+            .as_ref()
+            .is_some_and(VoiceRecording::has_stuttered);
         self.end_voice_recording();
         let Some(place) = place else {
             remove_take(take);
             return self.state.notify(notices::NOTHING_RECORDED);
+        };
+        let still_sounds = {
+            let document = self.controller.document();
+            document.keeps_voice_takes_sounding(place.timeline, is_take)
         };
         let name = take_name(&take.path);
         let streams = MediaStreams::only(MediaKind::Audio);
@@ -224,7 +225,13 @@ impl EditorApp {
         match self.controller.apply(command) {
             Ok(outcome) => {
                 self.follow_change(outcome.change());
-                let said = notices::voice_recorded(&name, take.interrupted.as_ref());
+                let mut said = notices::voice_recorded(&name, take.interrupted.as_ref());
+                if has_stuttered {
+                    said.push_str(notices::RECORDING_STUTTERED);
+                }
+                if still_sounds {
+                    said.push_str(notices::OLDER_TAKE_SOUNDS);
+                }
                 self.state.notify(said);
             }
             // Файл остаётся на диске: его можно добавить обычным импортом.

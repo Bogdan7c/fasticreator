@@ -1,7 +1,8 @@
 //! Запись голоса глазами человека: клавиша, отсчёт, дубль на монтаже и в проигрывателе.
 use super::super::editing_tests::{Window, seconds};
+use crate::editor::EditorCommand;
 use crate::engine::recorder::fake::FakeMicrophone;
-use crate::model::project::{Clip, TrackKind};
+use crate::model::project::{Clip, TrackKind, TrackState};
 use crate::state::voice::{MicrophoneSound, VoiceStage};
 use crate::test_support::TempDir;
 use crate::ui::notices;
@@ -286,6 +287,100 @@ fn a_silent_microphone_is_noticed_while_recording() {
     assert_eq!(booth.stage(), Some(missing));
     booth.speak(0.25, 0.4);
     assert_eq!(booth.stage(), Some(heard));
+}
+
+#[test]
+fn a_microphone_that_goes_quiet_for_good_is_noticed_too() {
+    let mut booth = Booth::new();
+    booth.roll();
+    booth.speak(1.0, 0.5);
+    // Громкая речь была последней, а новых данных карта больше не даёт.
+    for _ in 0..10 {
+        booth.window.harness.step();
+    }
+    let missing = VoiceStage::Recording(MicrophoneSound::Missing);
+    assert_eq!(booth.stage(), Some(missing));
+}
+
+#[test]
+fn an_edit_after_the_montage_ended_does_not_cut_the_speaker_off() {
+    let mut booth = Booth::new();
+    booth.window.seek(7.0);
+    booth.roll();
+    booth.speak(2.0, 0.5);
+    let fake = booth.window.app().fake_playback().clone();
+    assert_eq!(fake.state().phase, PlaybackPhase::Ended);
+    // Так движок отвечает на любую правку, когда монтаж уже доиграл.
+    fake.state().phase = PlaybackPhase::Paused;
+    booth.speak(1.0, 0.5);
+    let heard = VoiceStage::Recording(MicrophoneSound::Heard);
+    assert_eq!(booth.stage(), Some(heard));
+}
+
+#[test]
+fn a_pause_from_outside_ends_the_take() {
+    let mut booth = Booth::new();
+    booth.roll();
+    booth.speak(1.0, 0.5);
+    booth.window.app().fake_playback().state().phase = PlaybackPhase::Paused;
+    booth.window.settle();
+    assert_eq!(booth.stage(), Some(VoiceStage::Saving));
+}
+
+#[test]
+fn a_window_over_the_editor_ends_the_recording() {
+    let mut booth = Booth::new();
+    let (opened, started) = booth.roll();
+    booth.speak(1.0, 0.5);
+    booth.will_give(opened, started - opened + 1.0);
+    booth.window.app().state.set_shortcuts_open(true);
+    booth.window.settle();
+    assert_eq!(booth.stage(), None);
+    assert_eq!(booth.voices().len(), 1);
+}
+
+#[test]
+fn a_stutter_and_an_older_take_out_of_reach_are_mentioned() {
+    let mut booth = Booth::new();
+    booth.record(1.0, 3.0);
+    assert_eq!(booth.notice(), "Voice 1 recorded.");
+    let app = booth.window.app();
+    let voice = app.document().tracks().iter().find(|track| {
+        let mut clips = track.clips().iter();
+        clips.any(|clip| clip.name() == "Voice 1")
+    });
+    let track = voice.unwrap().id();
+    let state = TrackState::Lock(true);
+    let command = EditorCommand::SetTrackState { track, state };
+    app.controller.apply(command).unwrap();
+
+    booth.window.seek(1.0);
+    let (opened, started) = booth.roll();
+    booth.speak(1.5, 0.5);
+    let fake = booth.window.app().fake_playback().clone();
+    let ahead = fake.state().position.as_secs_f64() + 0.2;
+    fake.state().position = MediaTime::from_secs_f64(ahead);
+    booth.speak(0.5, 0.5);
+    booth.will_give(opened, started - opened + 2.0);
+    booth.key(Key::R);
+    let said = booth.notice();
+    assert!(said.contains(notices::RECORDING_STUTTERED), "{said}");
+    assert!(said.contains(notices::OLDER_TAKE_SOUNDS), "{said}");
+}
+
+#[test]
+fn an_open_crop_does_not_hold_the_take_back() {
+    let mut booth = Booth::new();
+    let video = booth.window.video(0);
+    let (opened, started) = booth.roll();
+    booth.speak(1.0, 0.5);
+    booth.window.app().state.select_clip(video);
+    booth.window.press(Modifiers::SHIFT, Key::C);
+    assert!(booth.window.app().state.canvas.crop_subject().is_some());
+    booth.will_give(opened, started - opened + 1.0);
+    booth.window.click("Stop recording");
+    assert_eq!(booth.stage(), None);
+    assert_eq!(booth.voices().len(), 1);
 }
 
 #[test]
