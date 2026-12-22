@@ -3,6 +3,7 @@
 use super::*;
 use crate::model::creative::{EffectKind, TransitionKind};
 use crate::model::effects::{BuiltInEffect, BuiltInTransition, EffectSettings};
+use crate::model::ids::ClipId;
 use crate::model::ids::MediaId;
 use crate::model::media::MediaSourceSpec;
 use crate::model::project::{

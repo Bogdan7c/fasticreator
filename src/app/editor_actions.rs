@@ -5,8 +5,8 @@
 
 use super::EditorApp;
 use crate::editor::{EditorAction, EditorCommand};
-use crate::model::ids::MediaId;
 use crate::model::project::GapPolicy;
+use crate::model::project::Material;
 use crate::model::time::TimeSpan;
 use crate::state::EditorInputZone;
 use crate::state::player::TransportAction;
@@ -152,9 +152,12 @@ impl EditorApp {
             EditorActionRequest::SelectTool(tool) => self.state.timeline.select_tool(tool),
             // Щелчок был по карточке библиотеки: стереть вместо неё клип монтажа нельзя.
             EditorActionRequest::DeleteSelection | EditorActionRequest::RippleDeleteSelection
-                if let Some(media) = self.library_selection_to_delete() =>
+                if let Some(material) = self.library_selection_to_delete() =>
             {
-                self.apply_library_actions(vec![LibraryAction::DeleteSource { media }]);
+                self.apply_library_actions(vec![match material {
+                    Material::Media(media) => LibraryAction::DeleteSource { media },
+                    Material::Compound(compound) => LibraryAction::DeleteCompound { compound },
+                }]);
             }
             EditorActionRequest::DeleteSelection => self.delete_selection(self.gap_policy()),
             EditorActionRequest::RippleDeleteSelection => self.delete_selection(GapPolicy::Close),
@@ -171,6 +174,11 @@ impl EditorApp {
             EditorActionRequest::ReverseSelection => self.reverse_selection(),
             EditorActionRequest::Range(edit) => self.edit_range(edit),
             EditorActionRequest::NudgeFrames(frames) => self.nudge_selection(frames),
+            EditorActionRequest::CompoundSelection => self.compound_selection(),
+            EditorActionRequest::BreakApartCompound => self.break_apart_selection(),
+            EditorActionRequest::MakeCompoundIndependent => self.make_selection_independent(),
+            EditorActionRequest::OpenCompound => self.open_selected_compound(),
+            EditorActionRequest::CloseCompound => self.close_compound(),
             EditorActionRequest::MirrorSelection => self.mirror_selection(),
             EditorActionRequest::RotateSelection => self.rotate_selection(),
             EditorActionRequest::CropSelection => self.crop_selection(),
@@ -264,9 +272,9 @@ impl EditorApp {
     }
 
     /// Материал, к которому относится Delete: последний щелчок был в библиотеке.
-    fn library_selection_to_delete(&self) -> Option<MediaId> {
+    fn library_selection_to_delete(&self) -> Option<Material> {
         (self.state.input_zone() == EditorInputZone::Library)
-            .then(|| self.state.library.selected_source())
+            .then(|| self.state.library.selected_material())
             .flatten()
     }
 
@@ -301,6 +309,10 @@ impl EditorApp {
             | EditorActionRequest::ToggleClipsEnabled
             | EditorActionRequest::ReverseSelection
             | EditorActionRequest::NudgeFrames(_)
+            | EditorActionRequest::CompoundSelection
+            | EditorActionRequest::BreakApartCompound
+            | EditorActionRequest::MakeCompoundIndependent
+            | EditorActionRequest::OpenCompound
             | EditorActionRequest::MirrorSelection
             | EditorActionRequest::RotateSelection
             | EditorActionRequest::CropSelection

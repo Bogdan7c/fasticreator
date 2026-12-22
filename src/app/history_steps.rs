@@ -15,7 +15,9 @@ impl EditorApp {
         step: fn(&mut EditorController) -> Result<HistoryOutcome, HistoryError>,
         notice: fn(&HistoryOutcome) -> &'static str,
     ) {
-        let before: HashSet<ClipId> = clips_of(self.controller.document()).collect();
+        // Шаг мог перейти в другой монтаж: клип, который просто лежал там, не «вернулся».
+        let everywhere = self.controller.document().clips_everywhere();
+        let before: HashSet<ClipId> = everywhere.map(|clip| clip.id()).collect();
         let outcome = match step(&mut self.controller) {
             Ok(outcome) => outcome,
             Err(error) => return self.state.notify(notices::history_error_text(error)),

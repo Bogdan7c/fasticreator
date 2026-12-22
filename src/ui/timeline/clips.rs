@@ -454,6 +454,10 @@ fn handle_clip_click(
         }
         return;
     }
+    if response.double_clicked() && clip.compound().is_some() {
+        actions.push(TimelineAction::OpenCompoundClip(clip.id()));
+        return;
+    }
     // Модификаторы клавиатуры включают режим добавления к выделению.
     let additive = response.ctx.input(|input| {
         // Shift добавляет диапазон, Ctrl или Command — отдельный клип.
@@ -760,6 +764,9 @@ fn press_point(
 pub fn clip_color(kind: TrackKind, clip: &Clip, config: &AppConfig) -> Color32 {
     if clip.is_adjustment() {
         return config.theme.clip_layer;
+    }
+    if clip.compound().is_some() && kind != TrackKind::Audio {
+        return config.theme.clip_compound;
     }
     // Каждому типу дорожки соответствует свой цвет клипа.
     match kind {

@@ -21,7 +21,7 @@ use crate::config::AppTheme;
 use egui::{FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
 
 // Импортируем переносимый материал библиотеки.
-use crate::library::DraggedMedia;
+use crate::library::DraggedMaterial;
 // Импортируем команду монтажа и действие интерфейса.
 use super::TimelineAction;
 use crate::editor::{EditorAction, EditorCommand};
@@ -50,6 +50,35 @@ const PREVIEW_STROKE: f32 = 2.0;
 const LABEL_INSET: f32 = 4.0;
 // Высота плашки предпросмотра относительно дорожки.
 const PREVIEW_HEIGHT_RATIO: f32 = 0.8;
+
+/// Материал в руке: файл или составной клип.
+struct Dragged {
+    material: Material,
+    /// Картинка главнее звука: по ней выбирается дорожка.
+    kind: MediaKind,
+    duration: Time,
+}
+
+impl Dragged {
+    /// `None` — материала в проекте уже нет.
+    fn find(document: &Project, material: Material) -> Option<Self> {
+        let (kind, duration) = match material {
+            Material::Media(media) => {
+                let source = document.media_source(media)?;
+                (source.kind(), source.duration())
+            }
+            Material::Compound(compound) => {
+                let compound = document.compound(compound)?;
+                (compound.streams().primary(), compound.length())
+            }
+        };
+        Some(Self {
+            material,
+            kind,
+            duration,
+        })
+    }
+}
 
 // Всё, что нужно приёму: геометрия кадра, окно времени, строки дорожек и документ.
 pub(super) struct DropContext<'a> {
@@ -114,13 +143,12 @@ pub(super) fn show(
         Sense::hover(),
     );
     // Материал, который держат над таймлайном: чужие payload сюда не доходят.
-    let Some(dragged) = response.dnd_hover_payload::<DraggedMedia>() else {
+    let Some(dragged) = response.dnd_hover_payload::<DraggedMaterial>() else {
         // Ничего не тянут: приёмник молчит.
         return;
     };
     // Источник материала обязан быть в документе: карточка переносит только его адрес.
-    let Some(source) = ctx.document.media_source(dragged.media()) else {
-        // Источник исчез между кадром библиотеки и этим кадром: перенос невозможен.
+    let Some(source) = Dragged::find(ctx.document, dragged.0) else {
         return;
     };
     // Положение курсора берётся из ввода, а не у отклика: пока тянут карточку, `hovered`
@@ -130,22 +158,25 @@ pub(super) fn show(
         return;
     };
     // Считаем, что перенос даст на таймлайне.
-    let target = resolve_target(&ctx, pointer, source);
+    let target = resolve_target(&ctx, pointer, &source);
     // Рисуем предпросмотр: он показывает время, дорожку и вердикт.
-    draw_preview(ui, &ctx, pointer, source, &target);
+    draw_preview(ui, &ctx, pointer, &source, &target);
     // Отпускание кнопки — единственный момент, когда перенос меняет документ.
-    if response.dnd_release_payload::<DraggedMedia>().is_none() {
+    if response.dnd_release_payload::<DraggedMaterial>().is_none() {
         // Материал ещё держат: документ не меняется.
         return;
     }
     // Собираем описание нового клипа: имя источника, его материал и скорость обычная.
-    let spec = clip_spec(source, &target);
+    // Место за концом времени описать нельзя: такой бросок ничего не ставит.
+    let Some(spec) = clip_spec(ctx.document, &source, &target) else {
+        return;
+    };
     // Разбираем цель переноса: команда собирается по ней.
     match target {
         DropTarget::Insert { at, .. } => {
             actions.push(
                 EditorAction::Command(EditorCommand::PlaceSource {
-                    material: Material::Media(source.id()),
+                    material: source.material,
                     edit: SourceEdit::Insert,
                     at,
                     links: LinkPolicy::of(ctx.modes.linked),
@@ -227,17 +258,22 @@ fn resolve_target(
     // Положение курсора.
     pointer: Pos2,
     // Источник переносимого материала.
-    source: &crate::model::media::MediaSource,
+    source: &Dragged,
 ) -> DropTarget {
     // Время на таймлайне: считает то же окно времени, что у линейки.
+    if let Material::Compound(compound) = source.material
+        && let Err(reason) = ctx.document.ensure_compound_fits(compound)
+    {
+        return DropTarget::Refused(reason);
+    }
     let pointed = clamp_start(ctx.frame.time_at_screen_x(ctx.view, pointer.x));
     if let Some(target) = magnet_target(ctx, pointer, pointed, source) {
         return target;
     }
-    let at = snapped_start(ctx, pointed, source.duration());
+    let at = snapped_start(ctx, pointed, source.duration);
     let new_track = ctx
         .document
-        .place_for_new_track(Project::track_kind_for_media(source.kind()));
+        .place_for_new_track(Project::track_kind_for_media(source.kind));
     // Дорожка под курсором: строки дорожек знают свои границы.
     let Some(index) = ctx.rows.index_at(pointer.y) else {
         // Дорожки под курсором нет: клип встанет на новую дорожку.
@@ -261,7 +297,7 @@ fn resolve_target(
     // Проверяем место тем же правилом, что и команда вставки.
     match ctx
         .document
-        .plan_insert(track.id(), Some(source.kind()), target.start(), duration)
+        .plan_insert(track.id(), Some(source.kind), target.start(), duration)
     {
         // Место свободно: клип встанет на эту дорожку.
         Placement::Free => DropTarget::Existing {
@@ -275,7 +311,7 @@ fn resolve_target(
             // Время берётся у курсора.
             at: clamp_start(target.start()),
             // Занятый клип остаётся под новым, а не закрывает его.
-            place: match source.kind() {
+            place: match source.kind {
                 MediaKind::Video => NewTrackPlace::Above(track.id()),
                 MediaKind::Audio => new_track,
             },
@@ -302,9 +338,9 @@ fn magnet_target(
     ctx: &DropContext<'_>,
     pointer: Pos2,
     pointed: Time,
-    source: &crate::model::media::MediaSource,
+    source: &Dragged,
 ) -> Option<DropTarget> {
-    if !ctx.modes.magnet || source.kind() != MediaKind::Video {
+    if !ctx.modes.magnet || source.kind != MediaKind::Video {
         return None;
     }
     let Some(main) = ctx.document.main_track() else {
@@ -312,7 +348,7 @@ fn magnet_target(
             at: Time::ZERO,
             place: ctx
                 .document
-                .place_for_new_track(Project::track_kind_for_media(source.kind())),
+                .place_for_new_track(Project::track_kind_for_media(source.kind)),
         });
     };
     let track = ctx.document.tracks().get(ctx.rows.index_at(pointer.y)?)?;
@@ -369,11 +405,11 @@ fn snapped_start(ctx: &DropContext<'_>, start: Time, duration: Time) -> Time {
 }
 
 // Считаем начало и длительность нового клипа.
-fn clip_geometry(source: &crate::model::media::MediaSource, at: Time) -> (TimeRange, Time) {
+fn clip_geometry(source: &Dragged, at: Time) -> (TimeRange, Time) {
     // Обычная скорость: перенос не меняет материал.
     let speed = Speed::NORMAL;
     // Длительность клипа на таймлайне: длительность материала при обычной скорости.
-    let duration = source.duration().divided_saturating(speed.ratio());
+    let duration = source.duration.divided_saturating(speed.ratio());
     // Начало не может быть отрицательным.
     let start = clamp_start(at);
     // Полуоткрытый интервал нового клипа.
@@ -389,29 +425,15 @@ fn clamp_start(at: Time) -> Time {
 }
 
 // Собираем описание нового клипа по цели переноса.
-fn clip_spec(source: &crate::model::media::MediaSource, target: &DropTarget) -> ClipSpec {
-    // Начало клипа берётся из цели переноса.
+fn clip_spec(document: &Project, source: &Dragged, target: &DropTarget) -> Option<ClipSpec> {
     let at = match target {
-        // Клип встаёт на существующую дорожку.
-        DropTarget::Existing { at, .. } | DropTarget::Insert { at, .. } => *at,
-        // Клип встаёт на новую дорожку.
-        DropTarget::NewTrack { at, .. } => *at,
-        // Отклонённый перенос описания не строит.
+        DropTarget::Existing { at, .. }
+        | DropTarget::Insert { at, .. }
+        | DropTarget::NewTrack { at, .. } => *at,
+        // Отказ ничего не ставит: время здесь ни на что не влияет.
         DropTarget::Refused(_) => Time::ZERO,
     };
-    // Считаем геометрию клипа тем же кодом, что и предпросмотр.
-    let (timeline, _) = clip_geometry(source, at);
-    // Материал берётся с самого начала источника: перенос не режет материал.
-    // Поток выбирается основным видом источника: карточка ролика даёт кадры, карточка
-    // звукового файла — волну. У источника с двумя потоками основной вид — видео.
-    ClipSpec::media(
-        source.name(),
-        source.id(),
-        timeline,
-        Time::ZERO,
-        Speed::NORMAL,
-    )
-    .with_stream(source.kind())
+    document.whole_clip(source.material, at).ok()
 }
 
 // Рисуем предпросмотр переноса: плашку на месте клипа и подпись с временем и дорожкой.
@@ -423,7 +445,7 @@ fn draw_preview(
     // Положение курсора.
     pointer: Pos2,
     // Источник переносимого материала.
-    source: &crate::model::media::MediaSource,
+    source: &Dragged,
     // Цель переноса: по ней выбираются цвет, место и слова.
     target: &DropTarget,
 ) {
@@ -497,7 +519,7 @@ fn preview_label(
     // Номер строки дорожки.
     _row_index: Option<usize>,
     // Источник переносимого материала: по нему виден вид будущей дорожки.
-    source: &crate::model::media::MediaSource,
+    source: &Dragged,
     // Цель переноса.
     target: &DropTarget,
 ) -> String {
@@ -523,7 +545,7 @@ fn preview_label(
         DropTarget::Insert { .. } => format!("{time} · insert"),
         DropTarget::NewTrack { .. } => {
             // Вид новой дорожки определяет материал клипа, а не строка под курсором.
-            let kind = Project::track_kind_for_media(source.kind()).label();
+            let kind = Project::track_kind_for_media(source.kind).label();
             // Подпись называет время и вид новой дорожки.
             format!("{time} · new {kind} track")
         }
@@ -542,7 +564,7 @@ fn preview_rect(
     // Начало клипа.
     at: Time,
     // Источник переносимого материала.
-    source: &crate::model::media::MediaSource,
+    source: &Dragged,
     // Строка дорожки: у новой дорожки берётся строка якоря.
     row_index: Option<f32>,
     // Положение курсора: им выбирается строка, если номер не пришёл.
@@ -626,7 +648,7 @@ mod tests {
         // Документ с видеодорожкой и видеоисточником.
         let (project, source) = document_with_track();
         // Источник читается из документа, как это делает приём.
-        let media = project.media_source(source).expect("источник на месте");
+        let media = &Dragged::find(&project, Material::Media(source)).expect("источник на месте");
         // Считаем геометрию клипа и проверяем место.
         let (timeline, duration) = clip_geometry(media, seconds(2.0));
         // Начало клипа то же, что просили.
@@ -638,7 +660,7 @@ mod tests {
             project
                 .plan_insert(
                     project.tracks()[0].id(),
-                    Some(media.kind()),
+                    Some(media.kind),
                     timeline.start(),
                     duration
                 )
@@ -692,9 +714,9 @@ mod tests {
             .add_clip(track, spec)
             .expect("клип теста добавляется");
         // Источник читается из документа.
-        let media = project.media_source(source).expect("источник на месте");
+        let media = &Dragged::find(&project, Material::Media(source)).expect("источник на месте");
         // Место второго клипа внутри первого занято.
-        let placement = project.plan_insert(track, Some(media.kind()), seconds(2.0), seconds(3.0));
+        let placement = project.plan_insert(track, Some(media.kind), seconds(2.0), seconds(3.0));
         // Причина отказа называет мешающий клип.
         assert!(matches!(placement, Placement::Blocked { .. }));
     }
@@ -705,7 +727,7 @@ mod tests {
         // Документ с источником.
         let (project, source) = document_with_track();
         // Источник читается из документа.
-        let media = project.media_source(source).expect("источник на месте");
+        let media = &Dragged::find(&project, Material::Media(source)).expect("источник на месте");
         // Собираем описание клипа по цели переноса на существующую дорожку.
         let target = DropTarget::Existing {
             // Дорожка назначения.
@@ -714,7 +736,7 @@ mod tests {
             at: seconds(3.0),
         };
         // Описание ссылается на источник, а не несёт его данные.
-        let spec = clip_spec(media, &target);
+        let spec = clip_spec(&project, media, &target).expect("место описано");
         // Собираем документ по описанию: клип встаёт на дорожку.
         let mut project = project;
         // Клип встаёт на дорожку.

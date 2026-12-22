@@ -23,6 +23,7 @@ mod fine_trim;
 mod transitions;
 // Клипы дорожки: отрисовка плашек, выбор, перемещение, обрезка и предпросмотр жеста.
 mod clips;
+mod compound_body;
 // Видимая часть дорожки: какие клипы попадают в кадр и где стоят их плашки.
 mod visible;
 // Машина жеста: что отправить документу и когда жест заканчивается.
@@ -36,6 +37,7 @@ mod rows;
 mod scrollbar;
 // Маленькое поле имени маркера: переименование и удаление у его линии.
 mod marker_editor;
+mod path_bar;
 // Приём переноса материала из библиотеки: предпросмотр и команда вставки.
 mod drop_creative;
 mod effect_layer;
@@ -70,6 +72,10 @@ pub enum TimelineAction {
     Transport(TransportAction),
     // Намерение над настройками рабочего пространства: их владелец — не документ.
     Workspace(WorkspaceAction),
+    /// Войти в составной клип, который стоит на дорожке.
+    OpenCompoundClip(ClipId),
+    /// Перейти в монтаж, названный в пути.
+    OpenSequence(SequenceId),
 }
 
 // Реализация перевода действий в намерения панели.
@@ -121,12 +127,15 @@ use egui::{Rect, Ui, Vec2};
 
 use crate::config::AppConfig;
 use crate::editor::EditorAction;
-use crate::model::project::{FineTrimKind, Project};
+use crate::model::ids::ClipId;
+use crate::model::project::{FineTrimKind, Project, SequenceId};
 use crate::model::time::{Time, TimeSpan};
 use crate::state::UiState;
 use crate::state::drag::DragKind;
 use crate::state::player::TransportAction;
-use crate::timeline::layout::{PanelSections, TRACK_GUTTER_PX, TimelineFrame, TimelineLayout};
+use crate::timeline::layout::{
+    PanelHeights, PanelSections, TRACK_GUTTER_PX, TimelineFrame, TimelineLayout,
+};
 use crate::ui::editor_request::EditorActionRequest;
 use crate::workspace::WorkspaceAction;
 pub use drop_creative::CreativeDrop;
@@ -182,8 +191,11 @@ pub fn show(
     let sections = PanelSections::split(
         panel,
         layout,
-        config.layout.timeline_toolbar_height,
-        keyframes::area_height(state),
+        PanelHeights {
+            toolbar: config.layout.timeline_toolbar_height,
+            path: path_bar::height(state),
+            keyframes: keyframes::area_height(state),
+        },
     );
     // Щелчок по дорожкам или линейке — уже не про ключ: следующий Delete удалит клип, а не его.
     if ui.rect_contains_pointer(sections.body) && ui.input(|input| input.pointer.any_pressed()) {
@@ -229,6 +241,7 @@ pub fn show(
         },
         config,
     ));
+    actions.extend(path_bar::show(ui, sections.path, state, document, config));
     // Колесо мыши над телом: горизонтальная прокрутка и зум вокруг курсора.
     handle_wheel(ui, state, frame, project, clips_width);
     // Автопрокрутка: у краёв вида таймлайн сам везёт окно за курсором.
@@ -269,6 +282,7 @@ pub fn show(
         modes,
         visuals,
     ));
+    path_bar::paint_window(ui, frame, view, state, document, config);
     // Линейка рисуется поверх дорожек: она закреплена по вертикали и не уезжает с прокруткой.
     // Она же обслуживает маркеры: попадание по маркеру забирает клик себе.
     if let Some(range) = state.timeline.range.within(document.content_duration()) {

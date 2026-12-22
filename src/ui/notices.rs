@@ -259,6 +259,8 @@ pub const LIBRARY_NO_RESULTS: &str = "Nothing matches the search or filter.";
 //
 // Они короткие: место на плашке миниатюры ограничено. Слова для причины отказа приходят
 // из общего перевода отказа медиасервиса, поэтому дублировать их здесь не нужно.
+/// Плашка на карточке составного клипа.
+pub const CARD_COMPOUND: &str = "Compound";
 pub const CARD_STATE_QUEUED: &str = "Queued";
 // Разбор файла идёт: ответа ещё нет.
 pub const CARD_STATE_PROBING: &str = "Probing";

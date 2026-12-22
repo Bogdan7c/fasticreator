@@ -33,7 +33,17 @@ pub(super) fn show(
     } else {
         "Play backward"
     };
-    let groups: [&[(&str, EditorActionRequest)]; 5] = [
+    let compound: &[(&str, EditorActionRequest)] = if clip.compound().is_some() {
+        &[
+            ("Open compound clip", Do::OpenCompound),
+            ("Make independent", Do::MakeCompoundIndependent),
+            ("Break apart", Do::BreakApartCompound),
+            ("New compound clip", Do::CompoundSelection),
+        ]
+    } else {
+        &[("New compound clip", Do::CompoundSelection)]
+    };
+    let groups: [&[(&str, EditorActionRequest)]; 6] = [
         &[
             ("Split at playhead", Do::SplitAtPlayhead),
             (
@@ -53,6 +63,7 @@ pub(super) fn show(
             ("Freeze frame", Do::FreezeFrame),
         ],
         &[(presence, Do::ToggleClipsEnabled), link],
+        compound,
         &[
             ("Delete", Do::DeleteSelection),
             ("Delete and close gap", Do::RippleDeleteSelection),

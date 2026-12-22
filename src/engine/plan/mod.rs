@@ -103,18 +103,6 @@ impl PlaybackPlan {
     pub fn every_montage(&self) -> impl Iterator<Item = &MontagePlan> {
         std::iter::once(&self.montage).chain(self.compounds.values())
     }
-    /// Видео и текст в исходном порядке слоёв.
-    pub fn visual(&self) -> &PlaybackBranch {
-        &self.montage.visual
-    }
-    /// Звуковые экземпляры, независимые от visual transport.
-    pub fn audio(&self) -> &PlaybackBranch {
-        &self.montage.audio
-    }
-    /// Переходы с устойчивыми IDs, параметрами и исходным порядком.
-    pub fn transitions(&self) -> &[Transition] {
-        &self.montage.transitions
-    }
     /// Виден ли в момент `at` хоть один из материалов `media`, пусть и внутри составного клипа.
     pub fn shows_any_of(&self, media: &HashSet<MediaId>, at: Time) -> bool {
         self.montage_shows(&self.montage, media, at)

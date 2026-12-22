@@ -14,7 +14,8 @@ use crate::model::effects::{BuiltInEffect, EffectSettings};
 use crate::model::ids::ClipId;
 use crate::model::keyframe::{Curve, CurveHandle, Easing, KeyframeParameter, StyleParameter};
 use crate::model::project::{
-    ClipEdge, ClipFades, Material, Project, SourceEdit, Speed, Track, TrackKind, TrackState,
+    ClipEdge, ClipFades, Material, Project, SequenceId, SourceEdit, Speed, Track, TrackKind,
+    TrackState,
 };
 use crate::model::settings::FrameRate;
 use crate::model::{
@@ -59,10 +60,14 @@ impl Dice {
 fn chips(window: &Window) -> Vec<Rect> {
     window
         .harness
-        .get_all_by_label_contains("talk.mp4")
+        .get_all_by(|node| {
+            let name = node.label().unwrap_or_default();
+            name.contains("talk.mp4") || name.contains("Compound ")
+        })
         .map(|node| node.rect())
-        // Имя файла есть и в библиотеке, и в инспекторе: они в верхней половине окна.
-        .filter(|rect| rect.top() > 440.0 && rect.width() > 2.0)
+        // Имя есть и в библиотеке, и в инспекторе: они в верхней половине окна. Имя в пути ниже
+        // любой плашки.
+        .filter(|rect| rect.top() > 440.0 && rect.width() > 2.0 && rect.height() > 22.0)
         .collect()
 }
 
@@ -137,6 +142,8 @@ fn differences(before: &Project, after: &Project) -> Vec<String> {
 enum Montage {
     /// Связь включена всегда: картинка и её звук стоят одинаково.
     Paired,
+    /// То же, но клипы ещё сворачивают в составные, правят их внутри и разворачивают.
+    Nested,
     /// Связь снимают и ставят, меняют частоту кадров, добавляют титры и ключевые кадры.
     Free,
 }
@@ -319,6 +326,33 @@ fn free_step(window: &mut Window, dice: &mut Dice) -> String {
     told
 }
 
+/// Свернуть, развернуть, войти, выйти, отделить копию или поставить ещё одну.
+fn compound_step(window: &mut Window, dice: &mut Dice) -> String {
+    use EditorActionRequest as Action;
+    if dice.roll(4) == 0 {
+        let compounds = window.app().document().compounds();
+        let ids: Vec<_> = compounds.iter().map(|compound| compound.id()).collect();
+        if !ids.is_empty() {
+            let chosen = dice.pick(&ids);
+            let edit = dice.pick(&[SourceEdit::Insert, SourceEdit::Append, SourceEdit::Connect]);
+            let place = Material::Compound(chosen);
+            window.app().place_material(place, edit);
+            window.settle();
+            return format!("place {chosen:?} {edit:?}");
+        }
+    }
+    let request = dice.pick(&[
+        Action::CompoundSelection,
+        Action::CompoundSelection,
+        Action::OpenCompound,
+        Action::OpenCompound,
+        Action::CloseCompound,
+        Action::BreakApartCompound,
+        Action::MakeCompoundIndependent,
+    ]);
+    invoke(window, request)
+}
+
 fn invoke(window: &mut Window, request: EditorActionRequest) -> String {
     let context = window.harness.ctx.clone();
     window.app().invoke_editor_action(request, &context);
@@ -494,8 +528,26 @@ fn random_mode(window: &mut Window, dice: &mut Dice) -> String {
     }
 }
 
-/// Что не так с проектом, если что-то не так.
+/// Что не так с любым из монтажей проекта.
 fn damage(document: &Project, montage: Montage) -> Option<String> {
+    let looped = document.compounds().iter().find(|compound| {
+        let inside = document
+            .montage(SequenceId::Compound(compound.id()))
+            .unwrap();
+        let mut nested = inside.clips().filter_map(|clip| clip.compound());
+        nested.any(|inner| document.compound_contains(inner, compound.id()))
+    });
+    if let Some(looped) = looped {
+        return Some(format!("{} лежит сам в себе", looped.name()));
+    }
+    document.sequences().find_map(|(sequence, _)| {
+        let opened = document.opened_at(sequence).unwrap();
+        let problem = montage_damage(&opened, montage)?;
+        Some(format!("{sequence:?}: {problem}"))
+    })
+}
+
+fn montage_damage(document: &Project, montage: Montage) -> Option<String> {
     let main = document.main_track().and_then(|id| document.track(id));
     for pair in main.iter().flat_map(|track| track.clips().windows(2)) {
         if pair[0].end() > pair[1].start() {
@@ -541,11 +593,11 @@ fn play_run(seed: u64, montage: Montage) {
     let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut story = Vec::new();
     for _ in 0..STEPS {
-        let free = montage == Montage::Free && dice.roll(4) == 0;
-        story.push(if free {
-            free_step(&mut window, &mut dice)
-        } else {
-            random_step(&mut window, &mut dice)
+        let special = montage != Montage::Paired && dice.roll(4) == 0;
+        story.push(match montage {
+            Montage::Free if special => free_step(&mut window, &mut dice),
+            Montage::Nested if special => compound_step(&mut window, &mut dice),
+            _ => random_step(&mut window, &mut dice),
         });
         let app = window.app();
         let chosen = app.state.selection().clips();
@@ -553,7 +605,7 @@ fn play_run(seed: u64, montage: Montage) {
             let partners = app.document().linked_partners(**clip);
             partners.iter().any(|partner| !chosen.contains(partner))
         });
-        if let Some(half) = half.filter(|_| montage == Montage::Paired) {
+        if let Some(half) = half.filter(|_| montage != Montage::Free) {
             panic!(
                 "прогон {seed}: выделена половина пары {half:?}\n{}",
                 story.join("\n")
@@ -601,10 +653,10 @@ fn play_run(seed: u64, montage: Montage) {
     for _ in 0..undone {
         window.app().controller.redo().unwrap();
     }
-    assert!(
-        *window.app().document() == finished,
-        "прогон {seed}: повтор\n{story}"
-    );
+    // Последним шагом могли просто войти в другой монтаж: в истории этого нет.
+    let shown = finished.open_sequence();
+    let redone = window.app().document().opened_at(shown).unwrap();
+    assert!(redone == finished, "прогон {seed}: повтор\n{story}");
 }
 
 fn play_runs(montage: Montage) {
@@ -631,6 +683,11 @@ fn random_edits_keep_the_project_whole() {
 #[test]
 fn random_edits_without_links_keep_the_project_whole() {
     play_runs(Montage::Free);
+}
+
+#[test]
+fn random_edits_with_compounds_keep_the_project_whole() {
+    play_runs(Montage::Nested);
 }
 
 /// Ползунок скорости разогнали и вернули, не отпуская: соседи, переход и затухание прежние.

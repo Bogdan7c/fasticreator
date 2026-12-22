@@ -116,8 +116,8 @@ fn check(document: &Project, source: &MediaSource, report: &SourceReport) -> Res
     if source.is_still() != report.is_still() {
         return Err(Unfit::OtherKind);
     }
-    let clips = document.clips_using_media(source.id());
-    for clip in clips.into_iter().filter_map(|clip| document.clip(clip)) {
+    let clips = document.clips_everywhere();
+    for clip in clips.filter(|clip| clip.media_source() == Some(source.id())) {
         match clip.stream() {
             MediaKind::Video if !report.streams().video => return Err(Unfit::NoPicture),
             MediaKind::Audio if !report.streams().audio => return Err(Unfit::NoSound),

@@ -217,18 +217,19 @@ fn mixed_plan_reaches_consumer_with_all_values_and_order() {
     assert_eq!(plan.settings(), settings);
     assert_eq!(plan.duration(), secs(12.0));
     assert_eq!(
-        plan.visual()
+        plan.montage()
+            .visual
             .tracks()
             .iter()
             .map(|t| (t.id(), t.layer_order()))
             .collect::<Vec<_>>(),
         vec![(video, 0), (text, 2), (empty, 3)]
     );
-    assert_eq!(plan.audio().tracks()[0].id(), audio);
-    assert_eq!(plan.audio().tracks()[0].layer_order(), 1);
-    assert!(!plan.audio().tracks()[0].contributes_to_output());
-    assert!(!plan.visual().tracks()[0].contributes_to_output());
-    assert!(plan.visual().tracks()[2].clips().is_empty());
+    assert_eq!(plan.montage().audio.tracks()[0].id(), audio);
+    assert_eq!(plan.montage().audio.tracks()[0].layer_order(), 1);
+    assert!(!plan.montage().audio.tracks()[0].contributes_to_output());
+    assert!(!plan.montage().visual.tracks()[0].contributes_to_output());
+    assert!(plan.montage().visual.tracks()[2].clips().is_empty());
     let original_source = project.media_source(source).unwrap();
     let received_source = &plan.sources()[0];
     assert_eq!(received_source.content_key(), original_source.content_key());
@@ -243,8 +244,14 @@ fn mixed_plan_reaches_consumer_with_all_values_and_order() {
         received_source.resolved().frame_size(),
         original_source.frame_size()
     );
-    assert_eq!(plan.transitions(), project.transitions());
-    for track in plan.visual().tracks().iter().chain(plan.audio().tracks()) {
+    assert_eq!(&plan.montage().transitions[..], project.transitions());
+    for track in plan
+        .montage()
+        .visual
+        .tracks()
+        .iter()
+        .chain(plan.montage().audio.tracks())
+    {
         let original_track = project
             .tracks()
             .iter()
@@ -271,21 +278,21 @@ fn mixed_plan_reaches_consumer_with_all_values_and_order() {
         }
     }
     assert_eq!(
-        plan.audio().tracks()[0].clips()[0].selected_stream(),
+        plan.montage().audio.tracks()[0].clips()[0].selected_stream(),
         SelectedStream::Media(MediaKind::Audio)
     );
     assert_eq!(
-        plan.visual().tracks()[0].clips()[0].selected_stream(),
+        plan.montage().visual.tracks()[0].clips()[0].selected_stream(),
         SelectedStream::Media(MediaKind::Video)
     );
     assert_eq!(
-        plan.visual().tracks()[1].clips()[0].selected_stream(),
+        plan.montage().visual.tracks()[1].clips()[0].selected_stream(),
         SelectedStream::GeneratedText
     );
     // Исполнитель переживает уничтожение всех владельцев изменяемого документа.
     drop(project);
     assert_eq!(
-        consumer.plan().visual().tracks()[0].clips()[0]
+        consumer.plan().montage().visual.tracks()[0].clips()[0]
             .effects()
             .instances()[0]
             .id(),
@@ -327,7 +334,7 @@ fn document_edit_and_selection_do_not_change_installed_snapshot_or_history() {
         })
         .unwrap();
     assert_eq!(
-        consumer.plan().visual().tracks()[0].clips()[0].content(),
+        consumer.plan().montage().visual.tracks()[0].clips()[0].content(),
         &ClipContent::Text {
             text: "before".into()
         }
@@ -344,10 +351,10 @@ fn document_edit_and_selection_do_not_change_installed_snapshot_or_history() {
 fn empty_and_audio_only_plans_preserve_absent_metadata_and_gaps() {
     let mut project = Project::new(ProjectSettings::default());
     let empty = receive(&project);
-    assert!(empty.plan().visual().tracks().is_empty());
-    assert!(empty.plan().audio().tracks().is_empty());
+    assert!(empty.plan().montage().visual.tracks().is_empty());
+    assert!(empty.plan().montage().audio.tracks().is_empty());
     assert!(empty.plan().sources().is_empty());
-    assert!(empty.plan().transitions().is_empty());
+    assert!(empty.plan().montage().transitions[..].is_empty());
     assert_eq!(empty.plan().duration(), Time::ZERO);
     let source = project
         .add_media_source("no invented path", MediaKind::Audio, secs(10.0))
@@ -367,10 +374,10 @@ fn empty_and_audio_only_plans_preserve_absent_metadata_and_gaps() {
         )
         .unwrap();
     let consumer = receive(&project);
-    assert!(consumer.plan().visual().tracks().is_empty());
+    assert!(consumer.plan().montage().visual.tracks().is_empty());
     assert_eq!(consumer.plan().duration(), secs(7.0));
     assert_eq!(
-        consumer.plan().audio().tracks()[0].clips()[0].timeline(),
+        consumer.plan().montage().audio.tracks()[0].clips()[0].timeline(),
         interval(5.0, 7.0)
     );
     assert!(
@@ -538,14 +545,18 @@ fn transitions_reach_consumer_in_insertion_order_including_audio_boundaries() {
     let consumer = receive(&project);
     drop(project);
     assert_eq!(
-        consumer
-            .plan()
-            .transitions()
+        consumer.plan().montage().transitions[..]
             .iter()
             .map(|t| t.id())
             .collect::<Vec<_>>(),
         vec![later, earlier]
     );
-    assert_eq!(consumer.plan().transitions()[0].outgoing(), clips[1]);
-    assert_eq!(consumer.plan().transitions()[1].incoming(), clips[1]);
+    assert_eq!(
+        consumer.plan().montage().transitions[..][0].outgoing(),
+        clips[1]
+    );
+    assert_eq!(
+        consumer.plan().montage().transitions[..][1].incoming(),
+        clips[1]
+    );
 }

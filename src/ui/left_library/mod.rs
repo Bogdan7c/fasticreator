@@ -581,6 +581,11 @@ fn library_body(
                         };
                         // Клик по карточке выбирает её: адрес устойчив к смене фильтра.
                         source_menu::show(&card, *key, file, config, actions);
+                        if card.double_clicked()
+                            && let Some(compound) = entry.compound()
+                        {
+                            actions.push(LibraryAction::OpenCompound { compound });
+                        }
                         if card.clicked() || card.secondary_clicked() {
                             // Выделение живёт в состоянии библиотеки, а не в документе.
                             state.library.select_card(*key);

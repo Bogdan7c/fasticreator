@@ -11,7 +11,7 @@
 
 // Импортируем типы библиотеки: вкладки, запрос показа и адрес карточки.
 use crate::library::{CardFilter, CardKey, CardSort, CardView, LibraryQuery, LibraryTab};
-use crate::model::ids::MediaId;
+use crate::model::project::Material;
 
 // Состояние библиотеки как единая область ответственности.
 #[derive(Debug, Clone)]
@@ -72,11 +72,8 @@ impl LibraryState {
     }
 
     /// Материал выбранной карточки; у незавершённого импорта его ещё нет.
-    pub fn selected_source(&self) -> Option<MediaId> {
-        match self.selected? {
-            CardKey::Source(media) => Some(media),
-            CardKey::Import(_) => None,
-        }
+    pub fn selected_material(&self) -> Option<Material> {
+        self.selected?.material()
     }
 
     // Проверить, выбрана ли карточка с таким адресом.

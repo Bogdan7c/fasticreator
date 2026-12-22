@@ -144,6 +144,8 @@ pub struct AppTheme {
     pub clip_text: Color32,
     /// Слой эффектов.
     pub clip_layer: Color32,
+    /// Картинка составного клипа.
+    pub clip_compound: Color32,
     pub clip_label: Color32,
     pub clip_meta: Color32,
     pub clip_missing: Color32,

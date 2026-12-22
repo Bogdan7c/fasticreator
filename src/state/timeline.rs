@@ -150,7 +150,40 @@ impl Default for TimelineState {
 }
 
 // Реализация намеренных действий таймлайна.
+/// Как смотрели на монтаж: масштаб, начало окна и выделенный отрезок.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TimelinePlace {
+    zoom: TimelineZoom,
+    visible_start: Time,
+    range: TimeSelection,
+}
+
+impl Default for TimelinePlace {
+    /// Незнакомый монтаж показывается целиком.
+    fn default() -> Self {
+        Self {
+            zoom: TimelineZoom::Fit,
+            visible_start: Time::ZERO,
+            range: TimeSelection::default(),
+        }
+    }
+}
+
 impl TimelineState {
+    pub const fn place(&self) -> TimelinePlace {
+        TimelinePlace {
+            zoom: self.zoom,
+            visible_start: self.visible_start,
+            range: self.range,
+        }
+    }
+
+    pub const fn return_to(&mut self, place: TimelinePlace) {
+        self.zoom = place.zoom;
+        self.visible_start = place.visible_start;
+        self.range = place.range;
+    }
+
     // Установить активный инструмент таймлайна.
     pub fn select_tool(&mut self, tool: TimelineTool) {
         // Сохраняем инструмент до следующей команды пользователя.

@@ -34,7 +34,7 @@ mod tests;
 pub use card::{CardEntry, CardKey, CardState, collect_cards, resolve_card};
 pub use creative::{CreativeEntry, DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION, catalog};
 // Отдаём наружу то, что переносят из библиотеки на таймлайн.
-pub use drag::DraggedMedia;
+pub use drag::DraggedMaterial;
 // Отдаём наружу очередь импорта и её строку.
 pub use import::{ImportId, ImportQueue};
 // Отдаём наружу запрос показа: панель хранит его в состоянии интерфейса.

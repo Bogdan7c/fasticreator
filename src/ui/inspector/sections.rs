@@ -25,7 +25,7 @@ use super::keys::keyframe_controls;
 use super::rows::{DragLifecycle, Edits, NumberRowSpec, label_column, number_row, section_header};
 use super::selection_view::{InspectorSelection, PropertyValue, TRACK_LOCKED_REASON};
 use super::timing;
-use super::{InspectorOutcome, creative};
+use super::{InspectorOutcome, compound, creative};
 
 /// Ограничение позиции определяется размером проекта, а не магической константой панели.
 const POSITION_STEP: f64 = 1.0;
@@ -85,6 +85,8 @@ pub(crate) fn show(
         let mut edits = Edits::default();
 
         selection_summary(ui, config, selection);
+        let document = transitions.document;
+        compound::show(ui, config, selection, document, availability, &mut edits);
         let reveal = effect_to_reveal(ui, selection, added_effect);
         let tab = choose_tab(ui, config, selection, reveal.map(|(target, _)| target));
         let part = selection.part(tab);
@@ -131,6 +133,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         seek,
         mask,
         blend_preview,
+        request,
     } = edits;
     let mut actions = Vec::new();
     if drag.started {
@@ -150,6 +153,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         seek,
         mask,
         blend_preview,
+        request,
     }
 }
 

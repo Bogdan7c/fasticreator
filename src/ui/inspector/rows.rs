@@ -7,6 +7,7 @@ use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::time::Time;
 use crate::theme::fonts;
+use crate::ui::editor_request::EditorActionRequest;
 use crate::widgets::chrome::{IconButtonSpec, SliderName, icon_button_with, track_slider_with};
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
@@ -75,6 +76,8 @@ pub(super) struct Edits {
     pub(super) seek: Option<Time>,
     pub(super) mask: Option<MaskRequest>,
     pub(super) blend_preview: Option<BlendPreview>,
+    /// Действие, общее с меню и клавиатурой.
+    pub(super) request: Option<EditorActionRequest>,
 }
 
 /// Результат числовой строки: только явно подтверждённое или перетянутое значение.

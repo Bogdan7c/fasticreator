@@ -71,6 +71,14 @@ pub enum EditorActionRequest {
     ReverseSelection,
     /// Подвинуть клип между соседями, а с инструментом подрезки — материал внутри него.
     NudgeFrames(i32),
+    /// Собрать выделенные клипы в один составной.
+    CompoundSelection,
+    BreakApartCompound,
+    /// Дать выделенному составному клипу собственное содержимое.
+    MakeCompoundIndependent,
+    OpenCompound,
+    /// Вернуться из составного клипа на уровень выше.
+    CloseCompound,
     MirrorSelection,
     RotateSelection,
     CropSelection,
@@ -227,6 +235,7 @@ const NONE: Modifiers = Modifiers::NONE;
 const CTRL: Modifiers = Modifiers::CTRL;
 const SHIFT: Modifiers = Modifiers::SHIFT;
 const ALT: Modifiers = Modifiers::ALT;
+const ALT_SHIFT: Modifiers = Modifiers::ALT.plus(Modifiers::SHIFT);
 const CTRL_SHIFT: Modifiers = Modifiers::CTRL.plus(Modifiers::SHIFT);
 
 pub const SHORTCUTS: &[Shortcut] = {
@@ -350,6 +359,30 @@ pub const SHORTCUTS: &[Shortcut] = {
             &[(NONE, Key::V)],
         ),
         Shortcut::new(Do::FreezeFrame, "Freeze frame", EDITING, &[(ALT, Key::F)]),
+        Shortcut::new(
+            Do::CompoundSelection,
+            "New compound clip",
+            EDITING,
+            &[(ALT, Key::G)],
+        ),
+        Shortcut::new(
+            Do::BreakApartCompound,
+            "Break apart compound clip",
+            EDITING,
+            &[(ALT_SHIFT, Key::G)],
+        ),
+        Shortcut::new(
+            Do::OpenCompound,
+            "Open compound clip",
+            EDITING,
+            &[(ALT, Key::ArrowDown)],
+        ),
+        Shortcut::new(
+            Do::CloseCompound,
+            "Leave compound clip",
+            EDITING,
+            &[(ALT, Key::ArrowUp)],
+        ),
         Shortcut::new(
             Do::ReverseSelection,
             "Play clip backward",

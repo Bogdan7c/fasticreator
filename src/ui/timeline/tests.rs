@@ -287,8 +287,11 @@ fn ruler_band(panel: Vec2, config: &AppConfig) -> (f32, f32) {
     let sections = crate::timeline::layout::PanelSections::split(
         Rect::from_min_size(Pos2::ZERO, panel),
         layout,
-        config.layout.timeline_toolbar_height,
-        0.0, /* keyframes_height */
+        crate::timeline::layout::PanelHeights {
+            toolbar: config.layout.timeline_toolbar_height,
+            path: 0.0,
+            keyframes: 0.0,
+        },
     );
     // Область дорожек начинается под линейкой: саму линейку отдаёт геометрия кадра.
     let tracks = Rect::from_min_max(

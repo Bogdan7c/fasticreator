@@ -2,6 +2,7 @@
 //!
 //! Рисуется только видимая часть клипа. Чего ещё нет в кэше, панель запоминает
 //! как пожелание, а запросы движку отправляет владелец кэша после отрисовки.
+use super::compound_body::CompoundBody;
 use crate::model::ids::MediaId;
 use crate::theme::{AppTheme, UNTINTED};
 use crate::{
@@ -56,8 +57,17 @@ pub(super) struct ClipBody<'a> {
 impl ClipBody<'_> {
     /// `rect` — место начинки во всю длину клипа, даже если часть за краем панели.
     pub(super) fn paint(&self, painter: &Painter, rect: Rect) {
-        let ClipContent::Media(media) = self.clip.content() else {
-            return;
+        let media = match self.clip.content() {
+            ClipContent::Media(media) => media,
+            ClipContent::Compound(compound) if rect.is_positive() => {
+                let body = CompoundBody {
+                    document: self.document,
+                    visuals: self.visuals,
+                    theme: self.theme,
+                };
+                return body.paint(painter, rect, self.clip, *compound, self.span());
+            }
+            _ => return,
         };
         let Some(source) = self.document.media_source(*media) else {
             return;
@@ -138,7 +148,7 @@ impl ClipBody<'_> {
 }
 
 /// Самый крупный шаг сетки, при котором соседние кадры полоски ещё различаются.
-fn frame_step(seconds_per_frame: f64) -> f64 {
+pub(super) fn frame_step(seconds_per_frame: f64) -> f64 {
     let step = 2.0_f64.powf(seconds_per_frame.max(FINEST_FRAME_STEP).log2().floor());
     step.max(FINEST_FRAME_STEP)
 }

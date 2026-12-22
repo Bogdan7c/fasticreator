@@ -60,3 +60,6 @@ S20: save-close request is idempotent while after_write CloseWindow pending. Can
 
 ## Format version 4 (2026-12)
 `project_file/masks.rs`: masks and `blend_mode`. Version 4 is written only when a mask or a non-normal blend exists, otherwise 3/2/1 as before. A broken mask is `LoadError::BrokenMask`.
+
+## Format version 5 (2026-12)
+`project_file/compounds.rs`: compound clips, see `mem:compound-clips`. Written only when the project has them.

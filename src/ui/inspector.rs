@@ -6,6 +6,7 @@
 
 /// Режим наложения с показом по наведению.
 mod blend;
+mod compound;
 mod keys;
 mod masks;
 mod rows;
@@ -29,6 +30,8 @@ pub struct InspectorOutcome {
     pub mask: Option<MaskRequest>,
     /// Режим под мышью: его видно в просмотре до щелчка.
     pub blend_preview: Option<BlendPreview>,
+    /// Действие, общее с меню и клавиатурой.
+    pub request: Option<EditorActionRequest>,
 }
 
 use crate::config::AppConfig;
@@ -36,6 +39,7 @@ use crate::editor::EditorAction;
 use crate::model::project::{ClipContent, GapPolicy, LinkPolicy, Project};
 use crate::model::time::Time;
 use crate::state::UiState;
+use crate::ui::editor_request::EditorActionRequest;
 
 /// Вид содержимого инспектора. У разных видов разный набор ручек, поэтому прокрутка у каждого своя:
 /// после видео титр открывается с поля текста, а соседние видео листаются на одной и той же ручке.

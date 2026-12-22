@@ -289,6 +289,9 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
         app.follow_mask_request(request);
     }
     app.show_blend_preview(inspector.blend_preview, ui.ctx());
+    if let Some(request) = inspector.request {
+        app.invoke_editor_action(request, ui.ctx());
+    }
     if let Some(at) = inspector.seek {
         app.apply_transport_action(TransportAction::Seek(at));
     }

@@ -1,11 +1,15 @@
 //! Владелец интерфейса: собирает панели и хранит состояние.
 
 mod playback_bridge;
+mod sequences;
 mod services;
 
 use egui::{Key, Modifiers, ViewportCommand};
 
 use crate::config::{AppConfig, AppTheme};
+use crate::editor::CompoundEdit;
+use crate::model::project::SequenceId;
+use crate::state::sequence::SequenceTrail;
 use crate::theme::ThemeMode;
 // Импортируем владельца документа, действия интерфейса и итоги истории правок:
 // интерфейс меняет проект только ими.
@@ -308,6 +312,7 @@ impl EditorApp {
         self.state.canvas.reset();
         self.state.mask_tool.close();
         self.state.timeline.range.clear();
+        self.state.sequences = SequenceTrail::default();
         // Расчёты прежнего проекта к новому не относятся: очередь начинается с нового поколения.
         // Часы берём последние известные: по ним исполнитель назначит подтверждения отмены.
         self.media.begin_session(self.media_clock);
@@ -600,6 +605,9 @@ impl EditorApp {
 
     /// Открывает окно экспорта с настройками документа и выделенным отрезком.
     fn open_export(&mut self) {
+        // В файл уходит весь проект, а не содержимое составного клипа: длину и отрезок окно
+        // должно показать его же.
+        self.open_sequence(SequenceId::Root);
         let folder = self
             .save
             .location()
@@ -620,7 +628,12 @@ impl EditorApp {
             self.export_ui.ask_to_replace(request.output);
             return;
         }
-        match self.exports.submit(request, self.controller.document()) {
+        // Отмена при открытом окне экспорта могла увести внутрь составного клипа.
+        let project = match self.controller.document().opened_at(SequenceId::Root) {
+            Ok(project) => project,
+            Err(error) => return self.state.notify(notices::compound_error_text(error)),
+        };
+        match self.exports.submit(request, &project) {
             Ok(_) => {
                 self.export_ui.accept();
                 self.state.notify("Export started.");
@@ -886,6 +899,8 @@ impl EditorApp {
                 timeline::TimelineAction::Editor(request) => {
                     self.invoke_editor_action(request, context)
                 }
+                timeline::TimelineAction::OpenCompoundClip(clip) => self.open_compound_clip(clip),
+                timeline::TimelineAction::OpenSequence(sequence) => self.open_sequence(sequence),
                 timeline::TimelineAction::Creative(drop) => self.apply_creative_drop(drop),
                 timeline::TimelineAction::Workspace(action) => {
                     self.workspace.apply(action, context, &self.config.layout)
@@ -1153,6 +1168,14 @@ impl EditorApp {
                         Err(error) => self.state.notify(notices::command_error_text(&error)),
                     }
                 }
+                LibraryAction::DeleteCompound { compound } => {
+                    let remove = CompoundEdit::Remove { compound };
+                    self.apply_actions(vec![EditorAction::Command(EditorCommand::Compound(
+                        remove,
+                    ))]);
+                    self.resync_library_selection();
+                }
+                LibraryAction::OpenCompound { compound } => self.open_library_compound(compound),
                 // Relink uses the same desktop file picker as import, then a document command.
                 LibraryAction::RelinkSource { media } => {
                     self.ask_for_file(FilePurpose::RelinkMedia(media))
@@ -1274,6 +1297,7 @@ impl EditorApp {
         self.state.library.retain_card(|key| match key {
             // Источник документа жив, пока он есть в реестре.
             CardKey::Source(media) => document.media_source(media).is_some(),
+            CardKey::Compound(compound) => document.compound(compound).is_some(),
             // Строка импорта жива, пока она стоит в очереди.
             CardKey::Import(id) => self.imports.get(id).is_some(),
         });
@@ -1420,6 +1444,7 @@ impl EditorApp {
 
     // Снимаем выделение с объектов, которых больше нет в документе.
     fn resync_selection(&mut self) {
+        self.follow_sequence();
         // Читаем документ: он решает, какие идентификаторы ещё существуют.
         let document = self.controller.document();
         // Оставляем в выделении только живые клипы: отменённое удаление и разрез меняют состав.
@@ -1583,6 +1608,9 @@ mod inspector_tests;
 mod keyframe_tests;
 #[cfg(test)]
 mod mask_tests;
+// Составные клипы: клавиши, вход, путь, библиотека и перенос мышью.
+#[cfg(test)]
+mod compound_tests;
 // Тесты компоновки окна: размеры панелей, прокрутка инспектора и масштаб интерфейса.
 #[cfg(test)]
 mod layout_tests;

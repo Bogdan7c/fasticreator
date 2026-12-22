@@ -10,7 +10,7 @@
 // Импортируем устойчивые идентификаторы: намерения адресуются значениями.
 use crate::library::CreativeEntry;
 use crate::model::creative::{EffectKind, TransitionKind};
-use crate::model::ids::MediaId;
+use crate::model::ids::{CompoundId, MediaId};
 use crate::model::project::{Material, SourceEdit};
 
 // Импортируем строку очереди импорта.
@@ -30,6 +30,14 @@ pub enum LibraryAction {
     DeleteSource {
         // Источник, который убирают.
         media: MediaId,
+    },
+    /// Убрать составной клип, который нигде не стоит.
+    DeleteCompound {
+        compound: CompoundId,
+    },
+    /// Войти в составной клип, не ставя его в монтаж.
+    OpenCompound {
+        compound: CompoundId,
     },
     // Попросить системный диалог выбрать replacement для offline source.
     RelinkSource {

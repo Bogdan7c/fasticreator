@@ -10,7 +10,7 @@
 
 use super::{Clip, ClipContent, ClipOpError, Project, Track, TrackCleanup};
 use crate::model::creative::Transition;
-use crate::model::ids::{ClipId, CompoundId, TrackId};
+use crate::model::ids::{CompoundId, TrackId};
 use crate::model::marker::Marker;
 use crate::model::media::{MediaKind, MediaStreams};
 use crate::model::time::Time;
@@ -25,9 +25,8 @@ mod renumber;
 mod seats;
 mod unfold;
 
-pub use fold::FoldedClips;
 pub use library::CompoundOpError;
-pub use unfold::{LostOnUnfold, UnfoldedClips};
+pub use unfold::LostOnUnfold;
 
 const NO_STREAMS: MediaStreams = MediaStreams {
     video: false,
@@ -279,13 +278,6 @@ impl Project {
             .find(|track| track.id() == id)
     }
 
-    /// Монтаж, в котором лежит клип.
-    pub fn sequence_of_clip(&self, clip: ClipId) -> Option<SequenceId> {
-        self.sequences()
-            .find(|(_, montage)| montage.clips().any(|other| other.id() == clip))
-            .map(|(sequence, _)| sequence)
-    }
-
     pub fn compounds(&self) -> &[Compound] {
         &self.compounds.list
     }
@@ -320,7 +312,7 @@ impl Project {
     }
 
     /// Можно ли положить составной клип в открытый монтаж: сам в себя он не входит.
-    pub(super) fn ensure_compound_fits(&self, id: CompoundId) -> Result<(), ClipOpError> {
+    pub fn ensure_compound_fits(&self, id: CompoundId) -> Result<(), ClipOpError> {
         if self.compound(id).is_none() {
             return Err(ClipOpError::CompoundNotFound);
         }

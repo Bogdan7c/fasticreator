@@ -23,7 +23,7 @@ pub(super) fn show(
     actions: &mut Vec<LibraryAction>,
 ) {
     // Файл, который ещё разбирается, ставить в монтаж нечем.
-    let CardKey::Source(media) = key else {
+    let Some(material) = key.material() else {
         return;
     };
     card.context_menu(|menu| {
@@ -35,22 +35,34 @@ pub(super) fn show(
         ] {
             let hint = main_chord_of(EditorActionRequest::PlaceSource(edit)).unwrap_or_default();
             if menu_hint_row(menu, label, &hint, config).clicked() {
-                actions.push(LibraryAction::PlaceSource {
-                    material: Material::Media(media),
-                    edit,
-                });
+                actions.push(LibraryAction::PlaceSource { material, edit });
                 menu.close();
             }
         }
         menu_separator(menu, config);
-        if file == SourceFile::Missing && menu_row(menu, "Locate missing file…", config).clicked()
-        {
-            actions.push(LibraryAction::RelinkSource { media });
-            menu.close();
-        }
-        if menu_row(menu, "Remove from library", config).clicked() {
-            actions.push(LibraryAction::DeleteSource { media });
-            menu.close();
+        match material {
+            Material::Media(media) => {
+                if file == SourceFile::Missing
+                    && menu_row(menu, "Locate missing file…", config).clicked()
+                {
+                    actions.push(LibraryAction::RelinkSource { media });
+                    menu.close();
+                }
+                if menu_row(menu, "Remove from library", config).clicked() {
+                    actions.push(LibraryAction::DeleteSource { media });
+                    menu.close();
+                }
+            }
+            Material::Compound(compound) => {
+                if menu_row(menu, "Open compound clip", config).clicked() {
+                    actions.push(LibraryAction::OpenCompound { compound });
+                    menu.close();
+                }
+                if menu_row(menu, "Remove from library", config).clicked() {
+                    actions.push(LibraryAction::DeleteCompound { compound });
+                    menu.close();
+                }
+            }
         }
     });
 }

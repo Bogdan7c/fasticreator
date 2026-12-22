@@ -125,8 +125,8 @@ impl EditorApp {
     }
 
     pub(super) fn place_selected_source(&mut self, edit: SourceEdit) {
-        match self.state.library.selected_source() {
-            Some(media) => self.place_material(Material::Media(media), edit),
+        match self.state.library.selected_material() {
+            Some(material) => self.place_material(material, edit),
             None => self.state.notify("Select a clip in the library first."),
         }
     }
@@ -259,7 +259,7 @@ impl EditorApp {
     pub(super) fn reverse_selection(&mut self) {
         let turning: Vec<&Clip> = self
             .selected_clips()
-            .filter(|clip| clip.media_source().is_some() && clip.motion() != ClipMotion::Hold)
+            .filter(|clip| clip.has_material() && clip.motion() != ClipMotion::Hold)
             .collect();
         if turning.is_empty() {
             self.state.notify(NOTHING_TO_REVERSE);
@@ -286,7 +286,7 @@ impl EditorApp {
             .iter()
             .filter(|track| !track.locked())
             .flat_map(|track| track.clips())
-            .filter(|clip| clip.timeline().contains(at) && clip.media_source().is_some())
+            .filter(|clip| clip.timeline().contains(at) && clip.has_material())
             .filter(|clip| clip.accepts_effects_on(EffectTarget::Picture))
             .map(Clip::id)
             .collect();
@@ -431,7 +431,7 @@ impl EditorApp {
             .controller
             .document()
             .sole_subject(self.state.selection().clips())
-            .filter(|clip| clip.media_source().is_some())
+            .filter(|clip| clip.has_material())
             .filter(|clip| clip.accepts_effects_on(EffectTarget::Picture))
             .map(Clip::id);
         match subject {
@@ -457,7 +457,7 @@ impl EditorApp {
         LinkPolicy::of(self.state.timeline.linked_tracks)
     }
 
-    fn apply_command(&mut self, command: EditorCommand) {
+    pub(super) fn apply_command(&mut self, command: EditorCommand) {
         self.apply_actions(vec![EditorAction::Command(command)]);
     }
 

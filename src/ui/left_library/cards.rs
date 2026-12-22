@@ -5,7 +5,7 @@
 //! повтора: «не получилось» без возможности повторить было бы тупиком.
 //!
 //! Перетаскивание карточки начинается здесь же: переносится адрес источника
-//! ([`DraggedMedia`]), а не копия материала. Карточка незавершённого импорта не перетаскивается:
+//! ([`DraggedMaterial`]), а не копия материала. Карточка незавершённого импорта не перетаскивается:
 //! клип нельзя поставить из файла, который ещё не стал источником документа.
 //!
 //! Клик по карточке выбирает её, а решает об этом панель: рендер возвращает отклик карточки,
@@ -22,12 +22,13 @@ use egui::{
 
 // Импортируем конфиг темы и размеров: цвета и отступы берутся из него.
 use crate::config::AppConfig;
+use crate::model::project::Material;
 use crate::theme::UNTINTED;
 use crate::theme::shape::CARD_RADIUS;
 // Импортируем peaks формы волны.
 use crate::media::payload::Waveform;
 // Импортируем карточку и её состояние.
-use crate::library::{CardEntry, CardState, DraggedMedia};
+use crate::library::{CardEntry, CardState, DraggedMaterial};
 // Импортируем надписи состояний.
 use crate::ui::notices;
 // Импортируем кнопки и признаки контролов.
@@ -281,12 +282,9 @@ fn thumbnail(
     // Тело карточки рисуется одним кодом для всех состояний.
     let response = paint_card(ui, row, size, whole_card, config, actions);
     // Перетаскивается только готовый источник: из неразобранного файла клип не поставить.
-    if let Some(media) = row.entry.media().filter(|_| row.entry.state.is_usable()) {
-        // Карточка сама объявляет, что переносит: адрес источника, а не копию материала.
-        //
-        // Payload ставит тот же отклик, который ловит клик: иначе перетаскивание и выбор
-        // карточки спорили бы за один прямоугольник двумя виджетами.
-        response.dnd_set_drag_payload(DraggedMedia(media));
+    let material = row.entry.key.material();
+    if let Some(material) = material.filter(|_| row.entry.state.is_usable()) {
+        response.dnd_set_drag_payload(DraggedMaterial(material));
     }
     // Отдаём отклик карточки.
     response
@@ -346,7 +344,7 @@ fn paint_card(
         StrokeKind::Outside,
     );
     // Плашка состояния: подпись объясняет, что происходит с файлом.
-    paint_state_badge(&painter, rect, row.entry.state, config);
+    paint_state_badge(&painter, rect, &row.entry, config);
     // Кольцо клавиатурного фокуса: карточка обходится с клавиатуры как обычный контрол.
     draw_focus_ring(ui, rect, CARD_CORNER, state, config);
     // Доступное имя: имя файла и состояние.
@@ -376,17 +374,18 @@ fn paint_state_badge(
     painter: &egui::Painter,
     // Прямоугольник миниатюры.
     rect: Rect,
-    // Состояние карточки.
-    state: CardState,
+    // Факты карточки: состояние и вид материала.
+    entry: &CardEntry<'_>,
     // Конфиг темы.
     config: &AppConfig,
 ) {
     // Подпись плашки зависит от состояния.
-    let label = match state {
+    let label = match entry.state {
         // Файл ждёт очереди.
         CardState::Queued => notices::CARD_STATE_QUEUED,
         // Файл разбирается.
         CardState::Probing => notices::CARD_STATE_PROBING,
+        CardState::Ready if entry.compound().is_some() => notices::CARD_COMPOUND,
         // Готовый источник: плашки нет, она закрывала бы миниатюру.
         CardState::Ready => return,
         // Файл недоступен: источник в документе, материала нет.
@@ -562,11 +561,13 @@ fn card_actions(
         }
         // Готовый источник можно убрать из библиотеки: политику решает приложение.
         CardState::Ready => {
+            let removal = match row.entry.key.material() {
+                Some(Material::Media(media)) => LibraryAction::DeleteSource { media },
+                Some(Material::Compound(compound)) => LibraryAction::DeleteCompound { compound },
+                None => return,
+            };
             // Удаление видно только у выбранной карточки.
-            if row.selected
-                && let Some(media) = row.entry.media()
-            {
-                // Кнопка удаления рисуется значком корзины.
+            if row.selected {
                 let remove = icon_button(
                     ui,
                     CARD_BUTTON_SIZE,
@@ -576,10 +577,9 @@ fn card_actions(
                     notices::CARD_REMOVE_LABEL,
                     config,
                 );
-                // Нажатие просит убрать источник.
                 if remove.clicked() {
-                    // Удаление уходит приложению: оно знает политику и объяснит отказ.
-                    actions.push(LibraryAction::DeleteSource { media });
+                    // Политику удаления знает приложение: оно и объяснит отказ.
+                    actions.push(removal);
                 }
             }
         }

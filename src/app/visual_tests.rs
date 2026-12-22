@@ -1,6 +1,8 @@
 //! Raster-регрессии настоящего compose и interaction изменённых controls.
 //! Golden-файлы — эталон Fasticut; они не доказывают паритет неизвестного CapCut build/DPI.
 
+mod compounds;
+
 use super::EditorApp;
 use crate::config::AppConfig;
 use crate::model::fixtures::{Fixture, FixtureId};
@@ -218,6 +220,7 @@ fn mask_gallery(mode: Evidence) {
 
 fn state_gallery(mode: Evidence) {
     mask_gallery(mode);
+    compounds::gallery(mode);
     use crate::library::LibraryTab;
     let mut ui = harness(
         FixtureId::Demo,

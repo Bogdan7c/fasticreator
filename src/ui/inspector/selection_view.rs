@@ -177,6 +177,10 @@ impl<'project> InspectorSelection<'project> {
         (self.items.len() == 1).then(|| self.items[0].clip)
     }
 
+    pub(crate) fn clips(&self) -> impl Iterator<Item = &Clip> {
+        self.items.iter().map(|item| item.clip)
+    }
+
     /// Время, для которого показаны значения.
     pub(crate) const fn playhead(&self) -> Time {
         self.moment.at()
@@ -248,7 +252,7 @@ impl<'project> InspectorSelection<'project> {
         let clips: Vec<ClipId> = self
             .items
             .iter()
-            .filter(|item| item.clip.media_source().is_some())
+            .filter(|item| item.clip.has_material())
             .filter(|item| match item.clip.motion() {
                 ClipMotion::Forward => reversed,
                 ClipMotion::Reverse => !reversed,
@@ -391,12 +395,12 @@ fn all_items(items: &[SelectionItem<'_>], predicate: impl Fn(&Clip) -> bool) -> 
 
 /// Видеопоток — визуальный объект; отдельного ImageKind в модели пока нет.
 fn is_video(clip: &Clip) -> bool {
-    matches!(clip.content(), ClipContent::Media(_)) && clip.stream() == MediaKind::Video
+    clip.has_material() && clip.stream() == MediaKind::Video
 }
 
 /// Аудиопоток не получает видеосекции.
 fn is_audio(clip: &Clip) -> bool {
-    matches!(clip.content(), ClipContent::Media(_)) && clip.stream() == MediaKind::Audio
+    clip.has_material() && clip.stream() == MediaKind::Audio
 }
 
 /// Текст проекта не ссылается на медиафайл.

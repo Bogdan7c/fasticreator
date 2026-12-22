@@ -19,7 +19,7 @@ use crate::model::clip_style::{ClipStyle, CropEdge, CropInsets};
 // Импортируем клип и дорожку для проверки совместимости и доступности в текущем кадре.
 use crate::model::ids::ClipId;
 use crate::model::media::MediaKind;
-use crate::model::project::{Clip, ClipContent, Project, TrackKind};
+use crate::model::project::{Clip, Project, TrackKind};
 // Импортируем точный размер кадра проекта: mapping не использует фиксированный 16:9.
 use crate::model::settings::FrameSize;
 // Импортируем состояние pointer-жеста и независимый режим crop.
@@ -684,8 +684,7 @@ fn editable_target_by_id(
     let clip = clip_in_sight(document, clip, playhead).filter(|clip| !clip.is_adjustment())?;
     Some(EditableTarget {
         // Обрезать можно только видео: у титра своих краёв нет.
-        crop_supported: matches!(clip.content(), ClipContent::Media(_))
-            && clip.stream() == MediaKind::Video,
+        crop_supported: clip.has_material() && clip.stream() == MediaKind::Video,
         clip,
     })
 }

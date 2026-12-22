@@ -21,6 +21,16 @@
       "pixels": "1360x780"
     },
     {
+      "file": "compound-clip.png",
+      "sha256": "db5b72ed42db666673f89acf75e01d4a9e34b6291f733b4dd9768ed81d6d8f3d",
+      "pixels": "1360x780"
+    },
+    {
+      "file": "compound-inside.png",
+      "sha256": "d8f35ee5181e0594ec4342130d0f936b3d7d39f11746d3a14eadb22853c77851",
+      "pixels": "1360x780"
+    },
+    {
       "file": "demo-1200x640-100.png",
       "sha256": "bbe553babfbe084586be5d120e6cdbe28ca9fec8a7470a162185e128df83d91a",
       "pixels": "1200x640"
@@ -183,6 +193,11 @@
     {
       "file": "keyframes.png",
       "sha256": "61832ae8744c471eb8bbb85e97c04cef7e7d784bff85aa755ca1020354abb8b5",
+      "pixels": "1360x780"
+    },
+    {
+      "file": "light-compound-clip.png",
+      "sha256": "fe77c5d2a910c69c557d06c521cea332cd088b7ff7925a09c2abdf739ba3b494",
       "pixels": "1360x780"
     },
     {

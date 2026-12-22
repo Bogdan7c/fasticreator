@@ -2,6 +2,7 @@
 //! Тонкий агрегат: подбор клипа, имя проекта, уведомления и ссылки на зоны.
 
 // Импортируем подсостояния зон окна.
+use super::sequence::SequenceTrail;
 use super::{
     canvas::CanvasState, library::LibraryState, mask_tool::MaskTool, player::PlayerState,
     timeline::TimelineState,
@@ -39,6 +40,8 @@ pub struct UiState {
     pub player: PlayerState,
     // Режим и временные данные editor-overlay поверх preview.
     pub canvas: CanvasState,
+    /// Путь вглубь составных клипов.
+    pub sequences: SequenceTrail,
     /// Открытая маска или контур, который рисуют.
     pub mask_tool: MaskTool,
     // Выделенные клипы: порядок выделения и главный клип для инспектора.

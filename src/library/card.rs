@@ -23,10 +23,10 @@
 use core::cmp::Ordering;
 
 // Импортируем устойчивый идентификатор источника.
-use crate::model::ids::MediaId;
+use crate::model::ids::{CompoundId, MediaId};
 // Импортируем вид материала, адрес содержимого и документ: факты карточки берутся у источника.
 use crate::model::media::{MediaContentKey, MediaKind};
-use crate::model::project::Project;
+use crate::model::project::{ClipContent, Material, Project, SequenceId};
 // Импортируем точное время: длительность источника — время документа.
 use crate::model::time::Time;
 
@@ -48,6 +48,18 @@ pub enum CardKey {
     Source(MediaId),
     // Карточка незавершённого импорта.
     Import(ImportId),
+    Compound(CompoundId),
+}
+
+impl CardKey {
+    /// Что ставят в монтаж с этой карточки; у разбираемого файла материала ещё нет.
+    pub const fn material(self) -> Option<Material> {
+        match self {
+            Self::Source(media) => Some(Material::Media(media)),
+            Self::Compound(compound) => Some(Material::Compound(compound)),
+            Self::Import(_) => None,
+        }
+    }
 }
 
 // Состояние карточки: что происходит с файлом прямо сейчас.
@@ -87,7 +99,7 @@ pub struct CardEntry<'a> {
     //
     // Нужен именно здесь, а не в панели: по нему адресуется результат расчёта по источнику
     // (миниатюра, форма волны), и после relink прежний результат не должен быть выдан за новый.
-    // У незавершённого импорта содержимого ещё нет.
+    // У незавершённого импорта содержимого ещё нет, а составной клип показывает файл изнутри.
     pub content: Option<MediaContentKey>,
     // Подпись карточки: имя источника или имя файла.
     pub name: &'a str,
@@ -103,15 +115,18 @@ pub struct CardEntry<'a> {
 impl CardEntry<'_> {
     // Отдаём источник карточки, если он уже в документе.
     pub const fn media(self) -> Option<MediaId> {
-        // Готовая карточка адресуется источником, незавершённая — строкой импорта.
-        match self.content {
-            // Источник документа.
-            Some(content) => Some(content.media()),
-            // Незавершённый импорт источника ещё не имеет.
-            None => None,
+        match self.key {
+            CardKey::Source(media) => Some(media),
+            CardKey::Import(_) | CardKey::Compound(_) => None,
         }
     }
 
+    pub const fn compound(self) -> Option<CompoundId> {
+        match self.key {
+            CardKey::Compound(compound) => Some(compound),
+            CardKey::Source(_) | CardKey::Import(_) => None,
+        }
+    }
     // Отдаём адрес содержимого карточки, если карточка уже относится к источнику документа.
     pub const fn content_key(self) -> Option<MediaContentKey> {
         // Адрес содержимого есть только у готового источника.
@@ -123,7 +138,7 @@ impl CardEntry<'_> {
         // Незавершённая карточка адресуется строкой очереди.
         match self.key {
             // Источник документа не является строкой импорта.
-            CardKey::Source(_) => None,
+            CardKey::Source(_) | CardKey::Compound(_) => None,
             // Строка очереди импорта.
             CardKey::Import(id) => Some(id),
         }
@@ -167,6 +182,17 @@ pub fn collect_cards(
             .filter(|source| !tab.mixes_kinds() || query.accepts_kind(source.kind()))
             .filter(|source| query.matches_name(source.name()))
             .map(|source| CardKey::Source(source.id())),
+    );
+    out.extend(
+        document
+            .compounds()
+            .iter()
+            .filter(|compound| {
+                let kind = compound.streams().primary();
+                tab.accepts(kind) && (!tab.mixes_kinds() || query.accepts_kind(kind))
+            })
+            .filter(|compound| query.matches_name(compound.name()))
+            .map(|compound| CardKey::Compound(compound.id())),
     );
     // Адреса незавершённых импортов: они ещё не источники документа.
     out.extend(
@@ -245,6 +271,17 @@ pub fn resolve_card<'a>(
                 },
             })
         }
+        CardKey::Compound(id) => {
+            let compound = document.compound(id)?;
+            Some(CardEntry {
+                key,
+                content: cover(document, id),
+                name: compound.name(),
+                kind: compound.streams().primary(),
+                duration: Some(compound.length()),
+                state: CardState::Ready,
+            })
+        }
         // Карточка незавершённого импорта: факты берутся у строки очереди.
         CardKey::Import(id) => {
             // Строка могла закрыться: файл стал источником или импорт отменили.
@@ -267,6 +304,24 @@ pub fn resolve_card<'a>(
             })
         }
     }
+}
+
+/// Чем показать составной клип: первым по времени файлом нужного вида из его содержимого.
+fn cover(document: &Project, compound: CompoundId) -> Option<MediaContentKey> {
+    let kind = document.compound(compound)?.streams().primary();
+    let montage = document.montage(SequenceId::Compound(compound))?;
+    let mut clips: Vec<_> = montage
+        .clips()
+        .filter(|clip| clip.stream() == kind)
+        .collect();
+    clips.sort_by_key(|clip| clip.start());
+    clips.into_iter().find_map(|clip| match clip.content() {
+        ClipContent::Media(media) => document
+            .media_source(*media)
+            .map(|found| found.content_key()),
+        ClipContent::Compound(inner) => cover(document, *inner),
+        ClipContent::Text { .. } | ClipContent::Adjustment => None,
+    })
 }
 
 // Переводим состояние строки импорта в состояние карточки.
