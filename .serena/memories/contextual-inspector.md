@@ -12,7 +12,7 @@
 - `InspectorSelection` знает playhead: значения читаются через `evaluated_style_at`, а `change_style` идёт через `editor::style_edit::commands_for_look` — анимированное свойство получает ключ на курсоре, остальные меняются в `ClipStyle`. Тем же правилом пользуются canvas и кнопка поворота.
 - `reset_style(parameters, …)` сбрасывает свойства вместе с их ключами (`commands_for_reset`). `change_style` меняет только намеренно выбранное поле. Локальный `Reset Position & Size` затрагивает только scale/position/rotation; speed, volume, crop, opacity и correction сохраняются. Глобальный reset имеет отдельную кнопку «Reset all clip properties».
 - Clip volume — свойство `ClipStyle`; это не monitoring volume. Speed — `Clip::speed`.
-- Advanced blend/stabilization/denoise/auto reframe/animation не имеют executor: UI показывает unavailable, не рабочие toggle. Basic correction хранится в legacy `ClipStyle`, но synthetic preview её ещё не композитит.
+- Stabilization/denoise/auto reframe/animation не имеют executor: UI показывает unavailable, не рабочие toggle. Basic correction хранится в legacy `ClipStyle`, но synthetic preview её ещё не композитит.
 - Text имеет свою document boundary: `Project::set_clip_text(ClipId, String)` требует text content и unlocked track, возвращает typed `ClipOpError::TextContentExpected` для media. Поле текста многострочное и живое: каждая буква — команда, `EditorAction::FinishTyping` на потере фокуса закрывает запись истории, `Escape` возвращает исходный текст. Подпись титра — `Clip::title()`. Путь команды: `EditorCommand::SetClipText` → `DocumentChange::ClipTextChanged`.
 
 ## Проверки
@@ -35,3 +35,8 @@
 ## Слой эффектов
 `SelectionCapabilities::layer`: у слоя картинки только Strength (это `opacity`), эффекты и нарастания; Transform, Crop, Correction и Speed скрыты. Рамки на холсте у слоя нет (`preview/canvas.rs`).
 - Inspector scroll is remembered per `inspector::InspectorPage` (media, text, layer, transition): a new title opens at its text field, neighbouring videos keep the same knob in view.
+
+## Blend list and masks (2026-12)
+- `inspector/blend.rs`: hovering a row returns `BlendPreview{clips, mode}`; `playback_bridge` puts it over the plan only, the document and the save state are untouched. It lives for one frame: no hover, no preview.
+- `inspector/masks.rs` is shared by clips and effects; it returns `MaskRequest`, followed by `app/mask_actions.rs`. Add/Subtract is shown from the second mask on. "Fixed in frame" is hidden for effect layers: they have no picture of their own.
+- Rows with a list or a button use `rows::TALL_ROW_HEIGHT`, otherwise the label sits above the centre.

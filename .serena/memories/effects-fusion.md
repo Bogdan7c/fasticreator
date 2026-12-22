@@ -10,3 +10,9 @@ Human-readable: `docs/effects.md` (how to write an effect, module table, timings
 - Tests without video in `fusion/tests.rs` also run on lavapipe; tests with video cannot (no DMA-BUF import there).
 
 Owner's plans to keep open: effects written by an MCP agent straight into the catalogue, DaVinci-level grading, compute shaders, neural processing, tracking. Missing pieces are listed at the end of `docs/effects.md`.
+
+## Masks and blend modes (2026-12)
+- `render/mask.rs` turns a list of shapes into ONE `R16Float` picture; whoever applies it knows nothing about shapes, so a tracked or neural mask can be substituted there. `MaskCache` keeps a still mask from its second use; a moving one is drawn every frame. `MAX_SEGMENTS` = 256 is repeated in `mask.wgsl`.
+- An effect mask is a separate step `masked.wgsl` after the effect (before/after mixed by the mask); a clip mask is applied in `composite.wgsl`; a layer mask together with `strength.wgsl`.
+- `BlendMode::Normal` keeps the fast hardware blending path, other modes take a pass that reads the canvas. Formulas: `blend_colors` in `common.wgsl`, currently on gamma-encoded colours; linear colour will change the results.
+- Tests: `render/look_tests.rs`, reference frames `render/reference.rs`.

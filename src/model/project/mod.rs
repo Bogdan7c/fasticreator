@@ -821,6 +821,18 @@ pub struct Project {
     ids: IdAllocator,
 }
 
+/// Возврат номеров, взятых несостоявшейся правкой.
+impl Project {
+    pub(crate) fn id_checkpoint(&self) -> IdAllocator {
+        self.ids.clone()
+    }
+
+    /// Только когда правка ничего не изменила: номер, который уже носит объект, вернуть нельзя.
+    pub(crate) fn return_ids(&mut self, checkpoint: IdAllocator) {
+        self.ids = checkpoint;
+    }
+}
+
 // Реализация чтения документа: владелец документа отдаёт данные наружу только так.
 impl Project {
     // Создаём пустой документ с настройками проекта.

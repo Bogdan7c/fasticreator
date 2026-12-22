@@ -72,3 +72,9 @@
 
 ## Empty tracks (2026-12)
 `project/track_cleanup.rs`: a track emptied by an edit goes away and automatic names close the gap (`next_track_name` counts tracks, so gaps would give duplicate names). The main video track always stays. `EditorController` calls it at the end of a command or at gesture commit (never during a drag, rows must not jump), before the history entry is recorded; opening a file removes all empty tracks without marking the project dirty. Low-level `Project` commands do not clean up themselves.
+
+## Masks and blend (2026-12)
+- `ClipStyle` blend is `model/blend.rs`; masks are `model/mask/*`: `MaskStack` on a clip or on an effect, `MaskSettings` (shape, operation, anchor, invert, contour) + animated parameters; the contour path is one track of its own.
+- Mask coordinates are project pixels in the plane of its anchor (`mask/plane.rs::MaskPlane`): `Clip` follows position/scale/rotation of the picture, `Frame` stands still. `reanchored` keeps the place on screen.
+- All edits go through `EditorCommand::EditClipMask`; mask ids come from the project allocator and are spent only when the document changed. `outcome.rs`: `MaskAdded{clip, mask}`, `ClipMasksChanged`.
+- `editor/mask_edit.rs::commands_for_mask` is the single auto-key rule for knobs and for handles in the player.

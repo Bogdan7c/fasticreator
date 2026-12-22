@@ -455,7 +455,23 @@ fn staged(
     Ok(change)
 }
 
+/// Выполняет команду; отказ и пустая правка не оставляют следа даже в счётчике номеров.
+///
+/// Команда берёт номера раньше, чем узнаёт об отказе. Без возврата живой документ отличался бы
+/// от записанного в истории, хотя на вид они одинаковы.
 fn apply_one(
+    document: &mut Project,
+    command: EditorCommand,
+) -> Result<DocumentChange, CommandError> {
+    let checkpoint = document.id_checkpoint();
+    let result = run_command(document, command);
+    if !matches!(&result, Ok(change) if !change.is_unchanged()) {
+        document.return_ids(checkpoint);
+    }
+    result
+}
+
+fn run_command(
     // Документ, к которому применяется команда: живой или временная копия группы.
     document: &mut Project,
     // Команда монтажа.

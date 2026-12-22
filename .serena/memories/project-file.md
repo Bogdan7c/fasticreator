@@ -57,3 +57,6 @@ S20: save-close request is idempotent while after_write CloseWindow pending. Can
 
 ## Версия формата 2 (2026-12)
 `ClipContentFile::Adjustment` — слой эффектов. `write.rs::format_version` пишет 2 только при наличии слоёв, иначе 1: такой файл открывает и прежний редактор. Чтение принимает обе.
+
+## Format version 4 (2026-12)
+`project_file/masks.rs`: masks and `blend_mode`. Version 4 is written only when a mask or a non-normal blend exists, otherwise 3/2/1 as before. A broken mask is `LoadError::BrokenMask`.

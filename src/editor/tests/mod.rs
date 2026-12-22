@@ -180,6 +180,16 @@ fn locked_track_rejects_property_edits() {
         }),
         Err(CommandError::Clip(ClipOpError::TrackLocked))
     );
+    // Эффект берёт номер раньше отказа: взятый номер тоже должен вернуться.
+    assert_eq!(
+        test.controller.apply(EditorCommand::AddClipEffect {
+            clip: test.video_clip,
+            kind: crate::model::creative::EffectKind::Lut {
+                file: "look.cube".into()
+            },
+        }),
+        Err(CommandError::Clip(ClipOpError::TrackLocked))
+    );
     // Документ остался прежним: отказ не оставил частичных изменений.
     assert_eq!(test.controller.document(), &document_before);
     // Ревизия не выросла: документ не менялся.

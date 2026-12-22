@@ -26,7 +26,7 @@ Owner decisions (binding):
 - A clip's stream must exist in its source and match the track kind. Sources without sound, without picture and still images are normal.
 - Document change that does not affect output (markers, selection, names) must not touch playback.
 - One gesture or command = one history entry; no-op creates none.
-- File `.fcut` version 1; new optional fields are written only when non-default, old `.ocut` files stay readable (owner has a real one).
+- File `.fcut` versions 1–4 (the lowest that fits the content is written); new optional fields are written only when non-default, old `.ocut` files stay readable (owner has a real one).
 - UI strings English, no third-party trademarks (test in `config`); code comments Russian for non-obvious logic.
 - No buttons without an action.
 
