@@ -526,3 +526,96 @@ fn a_speed_slider_taken_away_and_back_changes_nothing() {
         differences(&before, &after).join("\n")
     );
 }
+
+/// Ключ идёт за мышью вживую и встаёт на целый кадр; возврат и Escape оставляют всё как было.
+#[test]
+fn a_keyframe_follows_the_hand() {
+    let mut window = Window::new();
+    let clip = window.video(0);
+    let parameter = KeyframeParameter::Scale;
+    let keys = [(1.0, 20.0), (3.0, 60.0)].map(|(at, value)| {
+        EditorAction::Command(EditorCommand::SetClipKeyframe {
+            clip,
+            parameter,
+            at: seconds(at),
+            value,
+        })
+    });
+    window.app().apply_actions(keys.to_vec());
+    window.app().state.select_clip(clip);
+    window.app().state.timeline.toggle_keyframe_lanes();
+    window.settle();
+    let before = window.app().document().clone();
+    let place = |window: &Window, at: &str| {
+        let label = format!("Keyframe: {} at {at} s", parameter.label());
+        window.harness.get_by_label(&label).rect().center()
+    };
+    let times = |window: &mut Window| -> Vec<f64> {
+        let clip = window.app().document().clip(clip).unwrap();
+        let keys = clip.keyframes().track(parameter).keys();
+        keys.iter().map(|key| key.at.as_secs_f64()).collect()
+    };
+    let first = place(&window, "1.00");
+    let second = place(&window, "3.00");
+    let per_second = (second.x - first.x) / 2.0;
+    // Взяли чуть сбоку от середины: ключ не должен прыгать под указатель.
+    let grip = first + egui::vec2(3.0, 0.0);
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let go = |window: &mut Window, shift: f32| {
+        let at = grip + egui::vec2(per_second * shift, 0.0);
+        window.harness.event(egui::Event::PointerMoved(at));
+        window.settle();
+    };
+    let press = |window: &mut Window| {
+        go(window, 0.0);
+        window.harness.event(button(grip, true));
+        window.settle();
+    };
+
+    press(&mut window);
+    go(&mut window, 0.5);
+    go(&mut window, 1.0);
+    assert!(
+        (times(&mut window)[0] - 2.0).abs() < 0.02,
+        "кнопка ещё нажата"
+    );
+    // Через соседний ключ и обратно: каждый остаётся собой.
+    go(&mut window, 2.0);
+    go(&mut window, 3.0);
+    assert_eq!(times(&mut window).len(), 2);
+    go(&mut window, 0.0);
+    window.harness.event(button(grip, false));
+    window.settle();
+    assert!(*window.app().document() == before, "вернули на место");
+
+    press(&mut window);
+    go(&mut window, 0.5);
+    go(&mut window, 1.0);
+    window.press(Modifiers::NONE, egui::Key::Escape);
+    window.harness.event(button(grip, false));
+    window.settle();
+    assert!(
+        *window.app().document() == before,
+        "Escape отменяет перенос"
+    );
+
+    drag(
+        &mut window,
+        grip,
+        &[grip + egui::vec2(per_second * 1.013, 0.0)],
+        Modifiers::NONE,
+    );
+    let moved = times(&mut window)[0] * 30.0;
+    assert!((moved - moved.round()).abs() < 1e-6, "мимо кадра: {moved}");
+    assert!((moved - 60.0).abs() < 2.0, "уехал не туда: {moved}");
+    window.app().controller.undo().unwrap();
+    assert!(
+        *window.app().document() == before,
+        "весь перенос — одна отмена"
+    );
+}

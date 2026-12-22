@@ -3,16 +3,20 @@
 //! Этот модуль владеет только painting и pointer-вводом. Позиции ключей читаются из
 //! `ClipKeyframes`, а любая правка возвращается как `EditorCommand`: UI не меняет документ.
 
-use egui::{Align2, Button, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
+use egui::{
+    Align2, Button, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2, WidgetInfo,
+    WidgetType,
+};
 
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::keyframe::{KeyframeInterpolation, KeyframeParameter, KeyframeTrack};
 use crate::model::project::{Clip, Project};
+use crate::model::settings::FrameRate;
 use crate::model::time::Time;
 use crate::state::UiState;
 use crate::state::player::TransportAction;
-use crate::state::timeline::KeyframeSelection;
+use crate::state::timeline::{KeyframeDrag, KeyframeSelection};
 use crate::timeline::layout::TimelineFrame;
 use crate::timeline::view::TimelineView;
 use crate::ui::timeline::TimelineAction;
@@ -131,6 +135,11 @@ pub(super) fn show(
         frame,
         view,
         clip,
+        locked: document
+            .tracks()
+            .iter()
+            .any(|track| track.locked() && track.clip(clip.id()).is_some()),
+        rate: document.settings().frame_rate(),
         config,
     };
     for (index, parameter) in parameters.into_iter().enumerate() {
@@ -152,6 +161,9 @@ struct LaneContext<'a> {
     frame: TimelineFrame,
     view: TimelineView,
     clip: &'a Clip,
+    /// Ключи на закрытой дорожке можно выбрать, но не двигать.
+    locked: bool,
+    rate: FrameRate,
     config: &'a AppConfig,
 }
 
@@ -189,83 +201,106 @@ fn show_lane(
             context.frame.screen_x(context.view, global),
             lane.center().y,
         );
-        if center.x < context.frame.clips().min.x - KEY_HALF_SIZE
-            || center.x > context.frame.clips().max.x + KEY_HALF_SIZE
-        {
+        let selection = KeyframeSelection {
+            clip: context.clip.id(),
+            parameter,
+            at: key.at,
+        };
+        let held = state
+            .timeline
+            .keyframe_drag()
+            .filter(|drag| drag.holds(selection));
+        let shown = context.frame.clips_x().expand(KEY_HALF_SIZE);
+        // Ключ под рукой обслуживается и за краем вида: иначе перенос замер бы на полпути.
+        if !shown.contains(center.x) && held.is_none() {
             continue;
         }
-        let selected = state.timeline.keyframe_selection()
-            == Some(KeyframeSelection {
-                clip: context.clip.id(),
-                parameter,
-                at: key.at,
-            });
         draw_diamond(
             painter,
             center,
-            if selected {
+            if state.timeline.keyframe_selection() == Some(selection) {
                 context.config.theme.accent
             } else {
                 context.config.theme.text_primary
             },
         );
         let hit = Rect::from_center_size(center, Vec2::splat(KEY_HALF_SIZE * 2.0));
+        // Номер ключа под рукой не меняется вместе с его временем: иначе мышь его потеряла бы.
+        let address = held.map_or(key.at, |drag| drag.selection.at);
         let response = ui.interact(
             hit,
             ui.make_persistent_id((
                 "timeline-keyframe",
                 context.clip.id().value(),
                 parameter.label(),
-                key.at.ticks(),
+                address.ticks(),
             )),
-            Sense::click_and_drag(),
+            if context.locked {
+                Sense::click()
+            } else {
+                Sense::click_and_drag()
+            },
         );
-        let selection = KeyframeSelection {
-            clip: context.clip.id(),
-            parameter,
-            at: key.at,
-        };
+        let at = key.at.as_secs_f64();
+        response.widget_info(|| {
+            let label = format!("Keyframe: {} at {at:.2} s", parameter.label());
+            WidgetInfo::labeled(WidgetType::Button, true, label)
+        });
         if response.clicked() {
             state.timeline.select_keyframe(selection);
         }
-        if response.drag_started() && state.timeline.begin_keyframe_drag(selection) {
-            state.timeline.select_keyframe(selection);
+        let pressed_at = response
+            .drag_started()
+            .then(|| ui.input(|input| input.pointer.press_origin()))
+            .flatten()
+            .map(|pressed| context.frame.time_at_screen_x(context.view, pressed.x));
+        if let Some(pressed_at) = pressed_at
+            && state.timeline.begin_keyframe_drag(selection, pressed_at)
+        {
             actions.push(TimelineAction::Document(EditorAction::BeginGesture));
         }
-        if response.drag_stopped() {
-            let Some(drag) = state.timeline.end_keyframe_drag() else {
-                continue;
-            };
-            if drag.selection != selection {
-                continue;
-            }
-            let Some(pointer) = response.interact_pointer_pos() else {
-                actions.push(TimelineAction::Document(EditorAction::CancelGesture));
-                continue;
-            };
-            let absolute = context.frame.time_at_screen_x(context.view, pointer.x);
-            let bounded = absolute.max(context.clip.start()).min(context.clip.end());
-            let to = Time::from_ticks(bounded.ticks().saturating_sub(context.clip.start().ticks()));
-            // Не создаём заведомо ошибочную команду и не переводим UI selection на адрес,
-            // которого модель затем не создаст. Модель всё равно повторно защищает инвариант.
+        let held = state
+            .timeline
+            .keyframe_drag()
+            .filter(|drag| drag.holds(selection));
+        if let Some(drag) = held
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            let pointer = context.frame.time_at_screen_x(context.view, pointer.x);
+            let to = dragged_key(context, drag, pointer);
+            // Место занято другим ключом: этот подождёт рядом, пока рука не пройдёт дальше.
             if to != key.at && track.key_at(to).is_none() {
-                actions.push(TimelineAction::Document(EditorAction::Command(
+                actions.push(TimelineAction::Document(EditorAction::Preview(
                     EditorCommand::MoveClipKeyframe {
                         clip: context.clip.id(),
                         parameter,
-                        from: key.at,
+                        from: drag.selection.at,
                         to,
                     },
                 )));
-                state.timeline.select_keyframe(KeyframeSelection {
-                    clip: context.clip.id(),
-                    parameter,
-                    at: to,
-                });
+                state.timeline.show_dragged_keyframe_at(to);
             }
+        }
+        if held.is_some() && response.drag_stopped() {
+            state.timeline.end_keyframe_drag();
             actions.push(TimelineAction::Document(EditorAction::CommitGesture));
         }
     }
+}
+
+/// Куда рука привела ключ: целый кадр таймлайна внутри клипа.
+///
+/// Вернувшийся на место ключ сохраняет прежнее время, даже если оно мимо сетки кадров.
+fn dragged_key(context: &LaneContext<'_>, drag: KeyframeDrag, pointer: Time) -> Time {
+    let start = context.clip.start().ticks();
+    let shift = pointer.ticks().saturating_sub(drag.pressed_at.ticks());
+    if shift.unsigned_abs() * 2 < context.rate.frame_duration().ticks().unsigned_abs() {
+        return drag.selection.at;
+    }
+    let wanted = Time::from_ticks(start + drag.selection.at.ticks() + shift);
+    let whole = context.rate.nearest_frame_start(wanted.max(Time::ZERO));
+    let inside = whole.max(context.clip.start()).min(context.clip.end());
+    Time::from_ticks(inside.ticks() - start)
 }
 
 /// Кнопка показывает, как значение идёт от ключа к ключу: плавно или скачком.

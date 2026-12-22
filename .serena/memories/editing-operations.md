@@ -48,7 +48,7 @@ Rules:
 ## Neighbours moved by the preview (2026-12)
 
 - Every drag frame is `EditorAction::Preview(command)`: the document as it was at the press plus one command. `OpenGesture::base` keeps that document, `EditorController::document_before_preview` hands it to the timeline (`ClipsContext::before_drag`), and gesture planners must plan on it, never on the drawn document. The result depends only on where the pointer is now: neighbours, keyframes, transitions and fades come back by themselves.
-- Emitters of `Preview`: clip move/trim/fine trim, fade handles, transition edges, the speed slider. A preview command must describe the whole edit, not the difference from the drawn document. An ordinary `Command` during an open gesture joins the base.
+- Emitters of `Preview`: clip move/trim/fine trim, fade handles, transition edges, keyframe diamonds (`KeyframeDrag` keeps the address at the press and the shown one), the speed slider. A preview command must describe the whole edit, not the difference from the drawn document. An ordinary `Command` during an open gesture joins the base.
 - `home_is_closer` (`timeline/snap.rs`): snapping never pulls an edit that is closer to its start than to the target.
 - The row of the dragged clip is always processed, even outside the visible rows (`tracks.rs::dragged_row`), otherwise egui loses the drag. Autoscroll (`autoscroll_step`) works on both axes and starts only after the hand moves toward the edge.
 - Draggable widgets need ids that do not depend on layout order: a slider can remove the section above itself.

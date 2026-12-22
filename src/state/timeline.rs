@@ -46,10 +46,25 @@ pub struct KeyframeSelection {
     pub at: Time,
 }
 
-/// Временный drag ключа: документ меняется один раз на отпускании указателя.
+/// Перетаскивание ключа: откуда его взяли и где он стоит сейчас.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyframeDrag {
+    /// Адрес ключа на момент нажатия: от него документ считает каждый кадр.
     pub selection: KeyframeSelection,
+    /// Время таймлайна под указателем в момент нажатия.
+    pub pressed_at: Time,
+    /// Где ключ показан: здесь его ищут в документе и здесь он подсвечен.
+    pub shown_at: Time,
+}
+
+impl KeyframeDrag {
+    /// Тот ли это ключ, который сейчас ведёт рука.
+    pub fn holds(&self, key: KeyframeSelection) -> bool {
+        KeyframeSelection {
+            at: self.shown_at,
+            ..self.selection
+        } == key
+    }
 }
 
 // Состояние таймлайна как единая область ответственности.
@@ -352,17 +367,37 @@ impl TimelineState {
     }
 
     /// Начинает drag ключа, если другой drag ещё не удерживает его адрес.
-    pub fn begin_keyframe_drag(&mut self, selection: KeyframeSelection) -> bool {
+    pub fn begin_keyframe_drag(&mut self, selection: KeyframeSelection, pressed_at: Time) -> bool {
         if self.keyframe_drag.is_some() {
             return false;
         }
-        self.keyframe_drag = Some(KeyframeDrag { selection });
+        self.keyframe_drag = Some(KeyframeDrag {
+            selection,
+            pressed_at,
+            shown_at: selection.at,
+        });
+        self.select_keyframe(selection);
         true
     }
 
-    /// Завершает drag и возвращает его исходный адрес для одной document-команды.
-    pub fn end_keyframe_drag(&mut self) -> Option<KeyframeDrag> {
-        self.keyframe_drag.take()
+    pub const fn keyframe_drag(&self) -> Option<KeyframeDrag> {
+        self.keyframe_drag
+    }
+
+    /// Ключ под рукой показан на новом месте: выделение идёт за ним.
+    pub fn show_dragged_keyframe_at(&mut self, at: Time) {
+        if let Some(drag) = &mut self.keyframe_drag {
+            drag.shown_at = at;
+            self.keyframe_selection = Some(KeyframeSelection {
+                at,
+                ..drag.selection
+            });
+        }
+    }
+
+    /// Рука отпустила ключ: он остаётся там, где показан.
+    pub fn end_keyframe_drag(&mut self) {
+        self.keyframe_drag = None;
     }
 
     /// Проверяет, удерживает ли timeline незавершённый drag ключа.
@@ -371,8 +406,12 @@ impl TimelineState {
     }
 
     /// Сбрасывает только drag ключа, когда документный gesture уже закрыт внешним событием.
+    ///
+    /// Документ вернул ключ на прежнее место, и выделение возвращается к нему же.
     pub fn cancel_keyframe_drag(&mut self) {
-        self.keyframe_drag = None;
+        if let Some(drag) = self.keyframe_drag.take() {
+            self.keyframe_selection = Some(drag.selection);
+        }
     }
 
     // Отдаём активный жест перетаскивания.
@@ -624,7 +663,7 @@ mod tests {
             at: secs(1.0),
         };
         state.select_keyframe(selection);
-        assert!(state.begin_keyframe_drag(selection));
+        assert!(state.begin_keyframe_drag(selection, secs(1.0)));
         assert!(state.keyframe_drag_active());
 
         state.cancel_keyframe_drag();
