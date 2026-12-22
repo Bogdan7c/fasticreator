@@ -2,7 +2,7 @@
 //!
 //! Нажатие превращается в [`LibraryAction`]; к какому клипу его применить, решает приложение.
 
-use super::{LibraryAction, tile_art};
+use super::{LibraryAction, labelled_icon_button, tile_art};
 use crate::config::AppConfig;
 use crate::library::{CreativeEntry, catalog};
 use crate::model::creative::{EffectKind, TransitionKind};
@@ -12,6 +12,7 @@ use crate::theme::shape::CARD_RADIUS;
 use crate::title_styles::TitleStyles;
 use crate::widgets::chrome::report_button_accessibility;
 use crate::widgets::control::{Availability, allocate_control};
+use crate::widgets::icons::IconKind;
 use crate::widgets::menu::menu_row;
 use egui::{
     Align2, FontId, LayerId, Order, Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2,
@@ -103,15 +104,8 @@ fn tile(
     let art = Rect::from_min_size(rect.min, art_size);
     let painter = ui.painter_at(rect);
     tile_art::paint(&painter, art, entry, styles, config);
-    response.dnd_set_drag_payload(entry);
-    if response.dragged()
-        && let Some(pointer) = ui.ctx().pointer_latest_pos()
-    {
-        // Копия плитки едет под указателем, чуть в стороне: место броска остаётся видно.
-        let layer = LayerId::new(Order::Tooltip, response.id);
-        let ghost = Rect::from_min_size(pointer + GHOST_OFFSET, art.size() * GHOST_SCALE);
-        tile_art::paint(&ui.ctx().layer_painter(layer), ghost, entry, styles, config);
-    }
+    let ghost = art.size() * GHOST_SCALE;
+    carry(ui, &response, entry, ghost, styles, config);
     if response.hovered() || response.has_focus() {
         painter.rect_stroke(
             art,
@@ -129,6 +123,46 @@ fn tile(
     );
     report_button_accessibility(&response, Availability::enabled(), entry.label(styles));
     response
+}
+
+/// Даёт перетащить `entry` на таймлайн. Копия плитки едет под указателем, чуть в стороне: место
+/// броска остаётся видно.
+fn carry(
+    ui: &Ui,
+    response: &Response,
+    entry: CreativeEntry,
+    ghost: Vec2,
+    styles: &TitleStyles,
+    config: &AppConfig,
+) {
+    response.dnd_set_drag_payload(entry);
+    if response.dragged()
+        && let Some(pointer) = ui.ctx().pointer_latest_pos()
+    {
+        let layer = LayerId::new(Order::Tooltip, response.id);
+        let ghost = Rect::from_min_size(pointer + GHOST_OFFSET, ghost);
+        tile_art::paint(&ui.ctx().layer_painter(layer), ghost, entry, styles, config);
+    }
+}
+
+/// Кнопка субтитра. Плитка ради единственного вида заняла бы полпанели, а место здесь нужно
+/// тексту; умеет она то же самое.
+pub(super) fn subtitle_button(
+    ui: &mut Ui,
+    state: &UiState,
+    config: &AppConfig,
+    actions: &mut Vec<LibraryAction>,
+) {
+    let entry = CreativeEntry::Subtitle;
+    let styles = &state.title_styles;
+    let button = labelled_icon_button(ui, IconKind::Plus, entry.label(styles), config)
+        .interact(Sense::drag())
+        .on_hover_text(hint(entry));
+    let ghost = Vec2::new(MIN_TILE_WIDTH, MIN_TILE_WIDTH * ART_RATIO) * GHOST_SCALE;
+    carry(ui, &button, entry, ghost, styles, config);
+    if button.clicked() {
+        actions.push(action_for(entry));
+    }
 }
 
 /// Меню эффекта говорит вслух о выборе, который иначе делает место броска.

@@ -6,6 +6,7 @@ use crate::{
         playback::{EnginePlayback, PlaybackDevice},
         provider::{EngineMediaProvider, ProviderSettings},
         recorder::{SystemMicrophone, VoiceInput},
+        speech::{GpuSpeech, SpeechListening, SpeechModels, StoredModels},
         voice_cleaning::{GpuVoiceCleaning, VoiceCleaning},
     },
     export::{ExportRunner, HelperProcess},
@@ -22,6 +23,8 @@ pub(super) struct EngineServices {
     pub(super) exports: Box<dyn ExportRunner>,
     pub(super) microphone: Box<dyn VoiceInput>,
     pub(super) voices: Box<dyn VoiceCleaning>,
+    pub(super) speech: Box<dyn SpeechListening>,
+    pub(super) speech_models: Box<dyn SpeechModels>,
     #[cfg(test)]
     pub(super) fake_playback: Option<crate::engine::fake::FakePlayback>,
     #[cfg(test)]
@@ -30,6 +33,10 @@ pub(super) struct EngineServices {
     pub(super) fake_microphone: crate::engine::recorder::fake::FakeMicrophone,
     #[cfg(test)]
     pub(super) fake_voices: crate::engine::voice_cleaning::fake::FakeVoiceCleaning,
+    #[cfg(test)]
+    pub(super) fake_speech: crate::engine::speech::fake::FakeSpeech,
+    #[cfg(test)]
+    pub(super) fake_models: crate::engine::speech::fake::FakeModels,
 }
 
 impl EngineServices {
@@ -45,10 +52,23 @@ impl EngineServices {
             .context("Не удалось запустить потоки разбора файлов")?;
         let exports = HelperProcess::new(gpu.wake.clone());
         let microphone = SystemMicrophone::new(gpu.wake.clone());
+        // Очередь к видеокарте у всех нейросетей одна: только так срочное обгоняет фоновое, а
+        // память моделей считается вместе. О каждом её шаге окну знать незачем: будит его
+        // готовый кусок работы.
+        let neural = media_engine::Neural::start(gpu.gpu.clone(), || {})
+            .context("Не удалось запустить поток нейросетей")?;
         let wake = gpu.wake.clone();
         let limit = config.media.clean_voice_limit;
-        let voices = GpuVoiceCleaning::new(gpu.gpu.clone(), limit, move || wake())
-            .context("Не удалось запустить потоки нейросетей")?;
+        let voices = GpuVoiceCleaning::new(neural.clone(), limit, move || wake())
+            .context("Не удалось запустить очистку голоса")?;
+        let wake = gpu.wake.clone();
+        let speech = GpuSpeech::new(neural, move || wake())
+            .context("Не удалось запустить распознавание речи")?;
+        let wake = gpu.wake.clone();
+        // Без домашней папки программа тоже работает; модель тогда доживёт до перезагрузки.
+        let data_folder = crate::font_shelf::data_folder().unwrap_or_else(std::env::temp_dir);
+        let speech_models = StoredModels::new(data_folder, move || wake())
+            .context("Не прочитан каталог моделей")?;
         let playback = EnginePlayback::new(gpu.gpu, gpu.wake)
             .context("Не удалось запустить потоки воспроизведения")?;
         Ok(Self {
@@ -58,6 +78,8 @@ impl EngineServices {
             exports: Box::new(exports),
             microphone: Box::new(microphone),
             voices: Box::new(voices),
+            speech: Box::new(speech),
+            speech_models: Box::new(speech_models),
             #[cfg(test)]
             fake_playback: None,
             #[cfg(test)]
@@ -66,6 +88,10 @@ impl EngineServices {
             fake_microphone: Default::default(),
             #[cfg(test)]
             fake_voices: Default::default(),
+            #[cfg(test)]
+            fake_speech: Default::default(),
+            #[cfg(test)]
+            fake_models: Default::default(),
         })
     }
 
@@ -76,6 +102,8 @@ impl EngineServices {
         let exports = crate::export::fake::FakeRunner::default();
         let microphone = crate::engine::recorder::fake::FakeMicrophone::default();
         let voices = crate::engine::voice_cleaning::fake::FakeVoiceCleaning::default();
+        let speech = crate::engine::speech::fake::FakeSpeech::default();
+        let models = crate::engine::speech::fake::FakeModels::default();
         Self {
             playback: Box::new(playback.clone()),
             media: Box::new(crate::media::MockMediaProvider::new(
@@ -85,10 +113,14 @@ impl EngineServices {
             exports: Box::new(exports.clone()),
             microphone: Box::new(microphone.clone()),
             voices: Box::new(voices.clone()),
+            speech: Box::new(speech.clone()),
+            speech_models: Box::new(models.clone()),
             fake_playback: Some(playback),
             fake_exports: exports,
             fake_microphone: microphone,
             fake_voices: voices,
+            fake_speech: speech,
+            fake_models: models,
         }
     }
 }

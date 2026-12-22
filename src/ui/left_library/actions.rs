@@ -12,10 +12,25 @@ use crate::library::CreativeEntry;
 use crate::model::creative::{EffectKind, TransitionKind};
 use crate::model::ids::{CompoundId, MediaId};
 use crate::model::project::{Material, SourceEdit};
+use crate::model::time::Time;
 use crate::title_styles::StylePlace;
 
 // Импортируем строку очереди импорта.
 use crate::library::ImportId;
+
+/// Что человек просит сделать с речью монтажа.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TranscriptAction {
+    /// Перевести речь в текст, а если модели нет — сначала её скачать. После неудачи это же
+    /// нажатие пробует снова.
+    Start,
+    /// Остановить скачивание или распознавание. Готовое остаётся.
+    Stop,
+    /// Выбрать модель по её постоянному имени.
+    ChooseModel(String),
+    /// Перейти к этому месту монтажа.
+    GoTo(Time),
+}
 
 // Намерение панели библиотеки.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +81,7 @@ pub enum LibraryAction {
     AddEffectLayer {
         entry: CreativeEntry,
     },
+    Transcript(TranscriptAction),
     // Добавить typed effect/filter выбранному visual-клипу.
     AddClipEffect {
         kind: EffectKind,

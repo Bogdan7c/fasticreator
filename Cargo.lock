@@ -1163,6 +1163,7 @@ dependencies = [
  "image",
  "lettering",
  "media-engine",
+ "model-store",
  "percent-encoding",
  "pollster",
  "rfd",

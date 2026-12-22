@@ -221,6 +221,13 @@ impl Workspace {
         self.pending_at = Some(now);
     }
 
+    /// Выбор модели речи переживает перезапуск. Запись уходит на ближайшем кадре.
+    pub fn remember_speech_model(&mut self, id: String) {
+        self.settings.speech_model = Some(id);
+        // Начало отсчёта часов кадра: этот срок уже наступил.
+        self.pending_at = Some(0.0);
+    }
+
     // Заставляем авто-панели следовать за планом: egui помнит размер панели между кадрами и
     // игнорирует `default_size`, поэтому без этого авто-панель не менялась бы вместе с окном,
     // а `observe_size` принял бы её старый размер за правку пользователя.
@@ -351,10 +358,11 @@ impl Workspace {
 
     // Возвращаем стартовую компоновку: значения из конфига и забытые размеры панелей.
     fn reset_layout(&mut self, ctx: &Context, layout: &LayoutConfig) {
-        // Возвращаем стартовые значения из геометрии окна. Тема и автосохранение — не компоновка.
+        // Возвращаем стартовые значения из геометрии окна. Остальное — не компоновка.
         self.settings = WorkspaceSettings {
             theme: self.settings.theme,
             autosave: self.settings.autosave,
+            speech_model: self.settings.speech_model.take(),
             ..WorkspaceSettings::from_layout(layout)
         };
         // Забываем размеры, которые egui помнит для панелей: иначе стартовые не применятся.

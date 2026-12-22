@@ -42,6 +42,8 @@ use crate::widgets::overflow::overflow_bar;
 
 // Подмодуль намерений панели: что библиотека просит у приложения.
 pub(crate) mod actions;
+/// Субтитры и речь монтажа текстом.
+mod captions;
 mod empty;
 // Плитки титров, эффектов и переходов.
 mod creative;
@@ -52,7 +54,7 @@ mod cards;
 
 // Импортируем намерения наружу: их применяет слой приложения.
 mod source_menu;
-pub use actions::LibraryAction;
+pub use actions::{LibraryAction, TranscriptAction};
 // Импортируем данные карточки: панель собирает ряды по ним.
 use cards::{CardRow, grid_card, grid_row_height, list_row, list_row_height};
 use tabs::tab_button;
@@ -446,6 +448,10 @@ fn library_body(
     visible: &mut Vec<MediaContentKey>,
 ) {
     // У титров, эффектов и переходов свой каталог плиток.
+    if state.library.tab == LibraryTab::Subtitles {
+        captions::show(ui, state, config, actions);
+        return;
+    }
     if creative::show(ui, state, config, actions) {
         return;
     }

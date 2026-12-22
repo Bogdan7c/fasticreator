@@ -4,11 +4,14 @@
 //! только у неё освобождается место. Поэтому видеокарта не ждёт диска, а смена заказа видна
 //! сразу.
 use super::{
-    Listener, SpeechNeed, Spoken, Transcripts,
+    Listener, Reach, SpeechNeed, Spoken, Transcripts,
     section::{Piece, Section},
     shelf::TextFolder,
 };
-use crate::{error::EngineError, time::MediaTime};
+use crate::{
+    error::EngineError,
+    time::{MediaRange, MediaTime},
+};
 use neural::{
     Neural, Ticket, Urgency,
     speech::{Dictation, Heard, Transcribe},
@@ -32,6 +35,8 @@ pub enum SpeechProgress {
     /// Готовая доля, от нуля до единицы.
     Working(f32),
     Ready,
+    /// Готовое с диска взято, но это не всё: остального ещё никто не слушал.
+    Missing,
     Failed(EngineError),
 }
 
@@ -41,6 +46,7 @@ type Place = (PathBuf, Section);
 struct Order {
     listener: Listener,
     needs: Vec<SpeechNeed>,
+    reach: Reach,
     /// Нужные участки: сначала те, что ближе к курсору.
     places: Vec<Place>,
 }
@@ -66,6 +72,8 @@ struct State {
     epoch: u64,
     transcripts: Transcripts,
     ready: HashSet<Place>,
+    /// Участки, которых нет на диске, а слушать их не просили.
+    missing: HashSet<Place>,
     open: HashMap<Place, Open>,
     queue: VecDeque<Queued>,
     /// Участки, дослушанные до конца, но ещё не записанные на диск.
@@ -80,12 +88,17 @@ struct State {
 impl State {
     /// Забывает всё, что связано с прежней моделью.
     fn start_over(&mut self) {
-        self.epoch += 1;
         self.transcripts = Transcripts::default();
         self.ready.clear();
+        self.finished.clear();
+        self.abandon();
+    }
+
+    /// Бросает недослушанное. Готовые тексты остаются.
+    fn abandon(&mut self) {
+        self.epoch += 1;
         self.open.clear();
         self.queue.clear();
-        self.finished.clear();
     }
 
     /// Первый нужный участок, за который ещё не брались.
@@ -94,6 +107,7 @@ impl State {
         let is_new = |place: &&Place| {
             !self.ready.contains(*place)
                 && !self.open.contains_key(*place)
+                && !self.missing.contains(*place)
                 && !self.failed.contains_key(&place.0)
         };
         places.find(is_new).cloned()
@@ -111,6 +125,18 @@ impl State {
         {
             return Some(SpeechProgress::Failed(error.clone()));
         }
+        let is_settled = |place| self.ready.contains(place) || self.missing.contains(place);
+        if order.places.iter().all(is_settled) {
+            let has_missing = order
+                .places
+                .iter()
+                .any(|place| self.missing.contains(place));
+            return Some(if has_missing {
+                SpeechProgress::Missing
+            } else {
+                SpeechProgress::Ready
+            });
+        }
         let done: f32 = order
             .places
             .iter()
@@ -120,12 +146,7 @@ impl State {
                 None => 0.0,
             })
             .sum();
-        let share = done / order.places.len().max(1) as f32;
-        Some(if share >= 1.0 {
-            SpeechProgress::Ready
-        } else {
-            SpeechProgress::Working(share)
-        })
+        Some(SpeechProgress::Working(done / order.places.len() as f32))
     }
 }
 
@@ -170,15 +191,21 @@ impl Transcriber {
     }
 
     /// Говорит, что нужно теперь; прежние просьбы забываются. Уже услышанное остаётся, пока не
-    /// сменится модель. После неудачи новый заказ пробует снова.
-    pub fn want(&self, listener: Listener, needs: Vec<SpeechNeed>) {
+    /// сменится модель. После неудачи заказ, даже прежний, пробует снова.
+    pub fn want(&self, listener: Listener, needs: Vec<SpeechNeed>, reach: Reach) {
         let mut state = self.shared.lock();
         let previous = state.order.as_ref();
-        if previous.is_some_and(|order| order.listener == listener && order.needs == needs) {
+        let is_known = previous.is_some_and(|order| {
+            order.listener == listener && order.needs == needs && order.reach == reach
+        });
+        if is_known && state.failed.is_empty() && state.broken.is_none() {
             return;
         }
         if previous.is_none_or(|order| order.listener != listener) {
             state.start_over();
+        } else if previous.is_some_and(|order| order.reach != reach) {
+            // Ответ, начатый при прежних правилах, приняли бы за новый.
+            state.abandon();
         }
         let places = places_of(&needs);
         // Участки, до которых сеть не дошла, встают в очередь заново, уже в новом порядке.
@@ -186,10 +213,12 @@ impl Transcriber {
         let State { open, queue, .. } = &mut *state;
         queue.retain(|queued| open.contains_key(&queued.place));
         state.failed.clear();
+        state.missing.clear();
         state.broken = None;
         state.order = Some(Order {
             listener,
             needs,
+            reach,
             places,
         });
         self.shared.changed.notify_all();
@@ -230,7 +259,7 @@ impl Drop for Transcriber {
 fn places_of(needs: &[SpeechNeed]) -> Vec<Place> {
     let sections: Vec<_> = needs
         .iter()
-        .map(|need| Section::between(need.start, need.end, need.focus))
+        .map(|need| Section::between(MediaRange::new(need.start, need.end), need.focus))
         .collect();
     let longest = sections.iter().map(Vec::len).max().unwrap_or(0);
     let mut seen = HashSet::new();
@@ -319,17 +348,20 @@ impl Worker {
 
     /// Достаёт участок с диска, а если его там нет — читает звук и ставит куски в очередь.
     fn prepare(&self, place: Place) {
-        let (listener, focus, epoch) = {
+        let (listener, focus, reach, epoch) = {
             let state = self.shared.lock();
             let Some(order) = &state.order else { return };
             let mut needs = order.needs.iter();
             let focus = needs.find(|need| need.source == place.0);
             let focus = focus.map_or(MediaTime::ZERO, |need| need.focus);
-            (order.listener.clone(), focus, state.epoch)
+            (order.listener.clone(), focus, order.reach, state.epoch)
         };
         let found = TextFolder::of(&place.0, &listener).and_then(|folder| {
             if let Some(spoken) = folder.read(place.1) {
                 return Ok(Prepared::Known(spoken));
+            }
+            if reach == Reach::Stored {
+                return Ok(Prepared::Missing);
             }
             let mut pieces = place.1.read(&place.0)?;
             if pieces.is_empty() {
@@ -347,6 +379,9 @@ impl Worker {
             Ok(Prepared::Known(spoken)) => {
                 state.transcripts.put(&place.0, place.1, spoken);
                 state.ready.insert(place);
+            }
+            Ok(Prepared::Missing) => {
+                state.missing.insert(place);
             }
             Ok(Prepared::Sound(pieces)) => {
                 let open = Open {
@@ -419,6 +454,8 @@ impl Worker {
 
 enum Prepared {
     Known(Vec<Spoken>),
+    /// На диске участка нет, а слушать не просили.
+    Missing,
     Sound(Vec<Piece>),
 }
 

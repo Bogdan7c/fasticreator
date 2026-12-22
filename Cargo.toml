@@ -43,6 +43,8 @@ fasticut-ui = { path = "crates/fasticut-ui" }
 lettering = { path = "crates/lettering" }
 # Вся работа с видео и звуком: разбор, кадры, воспроизведение и экспорт через FFmpeg.
 media-engine = { path = "crates/media-engine" }
+# Каталог нейросетей и их скачивание.
+model-store = { path = "crates/model-store" }
 
 [dev-dependencies]
 # Проверки с настоящей видеокартой и настоящими файлами.

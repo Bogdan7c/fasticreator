@@ -17,7 +17,7 @@
     },
     {
       "file": "captions-selected.png",
-      "sha256": "58a34e3fd81622a1bb9ffbb1ce5df1c5c40373e41f4a0c61b7d8b67614c1648c",
+      "sha256": "45ed8e7a6cc51da6bdafc80121efbb105f53f0246e44684e33aaa948a133d801",
       "pixels": "1360x780"
     },
     {
@@ -278,6 +278,31 @@
     {
       "file": "clean-voice.png",
       "sha256": "e6db09321e05447d00c206454c01c5582058bede6b37f15e8c60ad7c7a07ea07",
+      "pixels": "1360x780"
+    },
+    {
+      "file": "transcript-invitation.png",
+      "sha256": "6918d8553c9f8e14b2599e1e74f317dad3b63019526dee6cfd5a95934abc4dfb",
+      "pixels": "1360x780"
+    },
+    {
+      "file": "transcript-download.png",
+      "sha256": "528614d02cea4fd27cbf234a28d153b3c785e77f8d93e9c876ea4c94fd8b0ce5",
+      "pixels": "1360x780"
+    },
+    {
+      "file": "transcript.png",
+      "sha256": "c0c33081401649d48d5a70644c31a12ae511b5c093be79671943b9afbb617309",
+      "pixels": "1360x780"
+    },
+    {
+      "file": "speech-model-menu.png",
+      "sha256": "3868b6e90ef2d62a4d74aa5d09c0a1f859f663237f55a78c00c4ccfa7e199ed1",
+      "pixels": "1360x780"
+    },
+    {
+      "file": "light-transcript.png",
+      "sha256": "381f96dbc593ba447bc1e12bc6371e6e4cc2ae6ea3bd65b776244ede24e47d45",
       "pixels": "1360x780"
     },
     {

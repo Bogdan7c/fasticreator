@@ -4,6 +4,7 @@ mod playback_bridge;
 mod sequences;
 mod services;
 mod sound_keeper;
+mod transcript;
 
 use egui::{Key, Modifiers, ViewportCommand};
 
@@ -121,6 +122,8 @@ pub struct EditorApp {
     /// Что услышано в файлах и какие кривые громкости из этого вышли.
     sound: sound_keeper::SoundKeeper,
     balancer: sound_balance::SoundBalancer,
+    /// Речь монтажа текстом и модели для неё.
+    transcript: transcript::TranscriptDesk,
     microphone: Box<dyn crate::engine::recorder::VoiceInput>,
     /// Идущая запись голоса.
     voice: Option<voice_recording::VoiceRecording>,
@@ -128,6 +131,10 @@ pub struct EditorApp {
     fake_microphone: crate::engine::recorder::fake::FakeMicrophone,
     #[cfg(test)]
     fake_voices: crate::engine::voice_cleaning::fake::FakeVoiceCleaning,
+    #[cfg(test)]
+    fake_speech: crate::engine::speech::fake::FakeSpeech,
+    #[cfg(test)]
+    fake_models: crate::engine::speech::fake::FakeModels,
     /// Правка под мышью: просмотр показывает его, документ о нём не знает.
     preview: Option<crate::ui::inspector::LivePreview>,
     /// Шрифты, добавленные из файлов.
@@ -276,12 +283,21 @@ impl EditorApp {
             playback: playback_bridge::PlaybackBridge::new(services.playback, services.voices),
             sound: sound_keeper::SoundKeeper::default(),
             balancer: sound_balance::SoundBalancer::default(),
+            transcript: transcript::TranscriptDesk::new(
+                services.speech,
+                services.speech_models,
+                workspace.settings().speech_model.as_deref(),
+            ),
             microphone: services.microphone,
             voice: None,
             #[cfg(test)]
             fake_microphone: services.fake_microphone,
             #[cfg(test)]
             fake_voices: services.fake_voices,
+            #[cfg(test)]
+            fake_speech: services.fake_speech,
+            #[cfg(test)]
+            fake_models: services.fake_models,
             preview: None,
             fonts: FontShelf::default(),
             data_folder: None,
@@ -344,6 +360,7 @@ impl EditorApp {
     ) {
         self.playback.replace_document();
         self.sound.forget();
+        self.transcript.forget_project();
         self.balancer.stop();
         // Запись закончена раньше, вместе с просьбой открыть другой проект.
         self.voice = None;
@@ -517,6 +534,7 @@ impl EditorApp {
         self.pump_playback(ui.ctx());
         self.follow_sound_balance(ui.ctx());
         self.follow_voice_cleaning(ui.ctx());
+        self.follow_transcript(ui.ctx());
         self.follow_voice_recording(ui.ctx());
         // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
         layout::show_panels(self, ui);
@@ -1286,6 +1304,7 @@ impl EditorApp {
                 LibraryAction::CreateTitle => self.create_title(),
                 LibraryAction::CreateStyledTitle(style) => self.create_styled_title(style),
                 LibraryAction::CreateSubtitle => self.create_subtitle(),
+                LibraryAction::Transcript(action) => self.apply_transcript_action(action),
                 LibraryAction::PickLutFile => self.add_lut_to_selection(),
                 // Effect provider передаёт typed params; target и lock повторно проверяет модель.
                 LibraryAction::AddEffectLayer { entry } => self.add_layer_at_playhead(entry),
@@ -1715,6 +1734,8 @@ mod library_search_tests;
 mod library_tests;
 #[cfg(test)]
 mod random_edits_tests;
+#[cfg(test)]
+mod transcript_tests;
 // Перенос клипов мышью с магнитом: перестановка, другая дорожка, новая дорожка.
 #[cfg(test)]
 mod magnetic_move_tests;

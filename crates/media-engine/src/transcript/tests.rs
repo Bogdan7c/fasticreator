@@ -15,15 +15,7 @@ impl Folder {
         if folder.exists() {
             std::fs::remove_dir_all(&folder).unwrap();
         }
-        let files: [&[u8]; 3] = [
-            include_bytes!("../../../neural/models/speech/reference.safetensors"),
-            include_bytes!("../../../neural/models/speech/words.json"),
-            include_bytes!("../../../neural/models/speech/rules.json"),
-        ];
-        std::fs::create_dir_all(folder.join("model")).unwrap();
-        for (name, bytes) in neural::speech::FILES.iter().zip(files) {
-            std::fs::write(folder.join("model").join(name), bytes).unwrap();
-        }
+        tiny_speech_model(&folder.join("model"));
         Self(folder)
     }
 
@@ -118,7 +110,10 @@ fn sections_meet_in_pauses_without_gaps() {
 #[test]
 fn sections_go_from_the_cursor_outwards() {
     let numbers = |start, end, focus| {
-        let sections = Section::between(seconds(start), seconds(end), seconds(focus));
+        let sections = Section::between(
+            MediaRange::new(seconds(start), seconds(end)),
+            seconds(focus),
+        );
         sections.iter().map(|section| section.0).collect::<Vec<_>>()
     };
     assert_eq!(numbers(0.0, 500.0, 250.0), [2, 1, 3, 0, 4]);
@@ -133,14 +128,14 @@ fn a_heard_file_is_never_heard_again() {
     let source = talk();
     let order = vec![need(source.clone(), 0.0, 60.0, 0.0)];
     let first = transcriber();
-    first.want(folder.listener(), order.clone());
+    first.want(folder.listener(), order.clone(), Reach::Everything);
     assert_eq!(wait(&first), SpeechProgress::Ready);
     let heard: Vec<_> = first.transcripts().of(&source).cloned().collect();
     drop(first);
     // Модели больше нет: всё, что нужно, уже лежит на диске.
     std::fs::remove_dir_all(folder.0.join("model")).unwrap();
     let second = transcriber();
-    second.want(folder.listener(), order);
+    second.want(folder.listener(), order, Reach::Everything);
     assert_eq!(wait(&second), SpeechProgress::Ready);
     let known: Vec<_> = second.transcripts().of(&source).cloned().collect();
     assert_eq!(known, heard);
@@ -160,6 +155,7 @@ fn ready_text_comes_in_order_and_other_models_do_not_mix_in() {
     transcriber.want(
         folder.listener(),
         vec![need(source.clone(), 0.0, 200.0, 190.0)],
+        Reach::Everything,
     );
     assert_eq!(wait(&transcriber), SpeechProgress::Ready);
     let transcripts = transcriber.transcripts();
@@ -172,7 +168,11 @@ fn ready_text_comes_in_order_and_other_models_do_not_mix_in() {
         files: folder.0.join("missing"),
         ..folder.listener()
     };
-    transcriber.want(other, vec![need(source.clone(), 0.0, 60.0, 0.0)]);
+    transcriber.want(
+        other,
+        vec![need(source.clone(), 0.0, 60.0, 0.0)],
+        Reach::Everything,
+    );
     assert!(matches!(
         wait(&transcriber),
         SpeechProgress::Failed(EngineError::Neural(_))
@@ -182,6 +182,7 @@ fn ready_text_comes_in_order_and_other_models_do_not_mix_in() {
     transcriber.want(
         folder.listener(),
         vec![need(source.clone(), 0.0, 200.0, 0.0)],
+        Reach::Everything,
     );
     assert_eq!(wait(&transcriber), SpeechProgress::Ready);
     assert_eq!(transcriber.transcripts().of(&source).count(), 3);
@@ -198,7 +199,7 @@ fn a_missing_file_does_not_stop_the_others() {
         need("/no/such/file.wav".into(), 0.0, 10.0, 0.0),
         need(source.clone(), 0.0, 60.0, 0.0),
     ];
-    transcriber.want(folder.listener(), needs);
+    transcriber.want(folder.listener(), needs, Reach::Everything);
     assert!(matches!(wait(&transcriber), SpeechProgress::Failed(_)));
     let start = Instant::now();
     while transcriber.transcripts().of(&source).count() == 0 {
@@ -212,7 +213,11 @@ fn stopping_forgets_the_order() {
     let folder = Folder::new("stop");
     let transcriber = transcriber();
     assert_eq!(transcriber.progress(), None);
-    transcriber.want(folder.listener(), vec![need(talk(), 0.0, 300.0, 0.0)]);
+    transcriber.want(
+        folder.listener(),
+        vec![need(talk(), 0.0, 300.0, 0.0)],
+        Reach::Everything,
+    );
     transcriber.stop();
     assert_eq!(transcriber.progress(), None);
     // Закрытие не ждёт, пока сеть дослушает пять минут.
@@ -230,7 +235,69 @@ fn silence_needs_no_network() {
         "-f lavfi -i anullsrc=r=16000:cl=mono -t 5 -c:a pcm_s16le",
     );
     let transcriber = transcriber();
-    transcriber.want(folder.listener(), vec![need(source.clone(), 0.0, 5.0, 0.0)]);
+    transcriber.want(
+        folder.listener(),
+        vec![need(source.clone(), 0.0, 5.0, 0.0)],
+        Reach::Everything,
+    );
     assert_eq!(wait(&transcriber), SpeechProgress::Ready);
     assert_eq!(transcriber.transcripts().of(&source).count(), 0);
+}
+
+/// Без просьбы слушать берётся только готовое, а сеть и звук не трогаются. Остановка на полпути
+/// оставляет то, что уже услышано.
+#[test]
+fn stored_text_is_shown_without_listening() {
+    let folder = Folder::new("stored");
+    let source = talk();
+    let shelf = TextFolder::of(&source, &folder.listener()).unwrap();
+    shelf.write(Section(0), &[known("раз", 1.0)]).unwrap();
+    let transcriber = transcriber();
+    let needs = |end| vec![need(source.clone(), 0.0, end, 0.0)];
+    let count = || transcriber.transcripts().of(&source).count();
+    transcriber.want(folder.listener(), needs(200.0), Reach::Stored);
+    assert_eq!(wait(&transcriber), SpeechProgress::Missing);
+    assert_eq!(count(), 1);
+    transcriber.want(folder.listener(), needs(60.0), Reach::Stored);
+    assert_eq!(wait(&transcriber), SpeechProgress::Ready);
+    // Теперь слушать разрешили: недостающий участок появляется.
+    transcriber.want(folder.listener(), needs(200.0), Reach::Everything);
+    assert_eq!(wait(&transcriber), SpeechProgress::Ready);
+    transcriber.want(folder.listener(), needs(300.0), Reach::Everything);
+    transcriber.want(folder.listener(), needs(300.0), Reach::Stored);
+    assert_eq!(wait(&transcriber), SpeechProgress::Missing);
+    assert!(count() >= 1);
+    transcriber.want(folder.listener(), Vec::new(), Reach::Everything);
+    assert_eq!(wait(&transcriber), SpeechProgress::Ready);
+}
+
+/// Тот же заказ после неудачи — это просьба попробовать ещё раз.
+#[test]
+fn the_same_order_tries_again_after_a_failure() {
+    let folder = Folder::new("retry");
+    let (model, away) = (folder.0.join("model"), folder.0.join("away"));
+    std::fs::rename(&model, &away).unwrap();
+    let transcriber = transcriber();
+    let order = vec![need(talk(), 0.0, 60.0, 0.0)];
+    transcriber.want(folder.listener(), order.clone(), Reach::Everything);
+    assert!(matches!(wait(&transcriber), SpeechProgress::Failed(_)));
+    std::fs::rename(&away, &model).unwrap();
+    transcriber.want(folder.listener(), order, Reach::Everything);
+    assert_eq!(wait(&transcriber), SpeechProgress::Ready);
+}
+
+#[test]
+fn only_phrases_of_the_range_are_found() {
+    let source = PathBuf::from("talk.wav");
+    let spoken = [1.0, 119.5, 121.0, 500.0].map(|start| known(&start.to_string(), start));
+    let transcripts = Transcripts::from_iter([(source.clone(), spoken.to_vec())]);
+    let found = |start, end| {
+        let range = MediaRange::new(seconds(start), seconds(end));
+        let spoken = transcripts.between(&source, range);
+        spoken.map(|spoken| spoken.text.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(found(0.0, 600.0), ["1", "119.5", "121", "500"]);
+    assert_eq!(found(120.0, 122.0), ["119.5", "121"]);
+    assert_eq!(found(2.0, 119.5), [""; 0]);
+    assert!(transcripts.is_same(&transcripts.clone()));
 }

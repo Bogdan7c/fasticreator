@@ -271,3 +271,17 @@ pub fn assert_color(actual: [u8; 3], expected: [u8; 3]) {
         .all(|(left, right)| left.abs_diff(right) <= TOLERANCE);
     assert!(close, "цвет {actual:?} вместо {expected:?}");
 }
+
+/// Кладёт в `folder` крошечную модель речи. Слова у неё бессмысленные, но путь тот же, что у
+/// настоящей, и считается она мгновенно.
+pub fn tiny_speech_model(folder: &Path) {
+    let files: [&[u8]; 3] = [
+        include_bytes!("../../neural/models/speech/reference.safetensors"),
+        include_bytes!("../../neural/models/speech/words.json"),
+        include_bytes!("../../neural/models/speech/rules.json"),
+    ];
+    std::fs::create_dir_all(folder).unwrap();
+    for (name, bytes) in neural::speech::FILES.iter().zip(files) {
+        std::fs::write(folder.join(name), bytes).unwrap();
+    }
+}

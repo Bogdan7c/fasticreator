@@ -1,4 +1,4 @@
-//! Содержимое вкладок «Text», «Captions», «Effects», «Color» и «Transitions».
+//! Содержимое вкладок «Text», «Effects», «Color» и «Transitions».
 //!
 //! Здесь только перечень: что показать и под каким заголовком. Рисует его левая панель,
 //! а применяет приложение.
@@ -49,11 +49,12 @@ pub struct CreativeGroup {
     pub entries: Vec<CreativeEntry>,
 }
 
-/// Каталог вкладки. У вкладок с файлами проекта его нет: их рисуют карточки источников.
+/// Каталог вкладки. У вкладок с файлами проекта его нет: их рисуют карточки источников. У
+/// субтитров вместо плиток кнопка и речь монтажа.
 pub fn catalog(tab: LibraryTab, styles: &TitleStyles) -> Vec<CreativeGroup> {
     let group = |title, entries| CreativeGroup { title, entries };
     match tab {
-        LibraryTab::Media | LibraryTab::Audio => Vec::new(),
+        LibraryTab::Media | LibraryTab::Audio | LibraryTab::Subtitles => Vec::new(),
         LibraryTab::Text => {
             let styled = styles
                 .all()
@@ -62,7 +63,6 @@ pub fn catalog(tab: LibraryTab, styles: &TitleStyles) -> Vec<CreativeGroup> {
             entries.extend(styled);
             vec![group("Titles", entries)]
         }
-        LibraryTab::Subtitles => vec![group("Captions", vec![CreativeEntry::Subtitle])],
         LibraryTab::Effects => vec![
             group("Video", effects_of(EffectCategory::Effect)),
             group("Audio", effects_of(EffectCategory::Sound)),
@@ -112,11 +112,11 @@ mod tests {
     }
 
     #[test]
-    fn only_source_tabs_have_no_catalogue() {
+    fn only_source_and_caption_tabs_have_no_catalogue() {
         for tab in LibraryTab::ALL {
             assert_eq!(
                 catalog(tab, &TitleStyles::default()).is_empty(),
-                tab.shows_sources(),
+                tab.shows_sources() || tab == LibraryTab::Subtitles,
                 "{tab:?}"
             );
         }

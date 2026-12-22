@@ -171,6 +171,9 @@ pub struct WorkspaceSettings {
     /// потерянный монтаж дороже возможности закрыть проект, не сохраняя.
     #[serde(default = "default_autosave")]
     pub autosave: bool,
+    /// Имя модели распознавания речи. Без ключа — самая точная из каталога.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speech_model: Option<String>,
 }
 
 // Стартовые размеры панелей берём из геометрии окна: второго источника значений не заводим.
@@ -213,6 +216,7 @@ impl WorkspaceSettings {
             pause_on_scrub: default_pause_on_scrub(),
             mixer_visible: false,
             autosave: default_autosave(),
+            speech_model: None,
         }
     }
 

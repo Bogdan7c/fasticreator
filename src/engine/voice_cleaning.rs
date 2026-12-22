@@ -1,27 +1,18 @@
 //! Очистка голоса глазами приложения: где лежит чистый звук и кто его готовит.
+use super::cache_folder::cache_folder;
 use crate::model::ids::ClipId;
 use media_engine::{
-    Gpu, Neural,
+    Neural,
     cleaning::{CleaningProgress, VoiceCleaner},
     error::EngineError,
     timeline::{VoiceNeed, VoiceShelf},
 };
-use std::path::PathBuf;
 
-/// Папка программы в общем кеше и папка чистого звука внутри неё.
-const APP_FOLDER: &str = "fasticut";
 const VOICES_FOLDER: &str = "clean-voices";
 
 /// Где лежит очищенный звук. Это кеш: его можно удалить, и он посчитается снова.
 pub(crate) fn system_shelf() -> VoiceShelf {
-    let home = || Some(PathBuf::from(std::env::var_os("HOME")?).join(".cache"));
-    let base = std::env::var_os("XDG_CACHE_HOME")
-        .filter(|folder| !folder.is_empty())
-        .map(PathBuf::from)
-        .or_else(home)
-        // Домашней папки нет: временная хуже только тем, что её чистит система.
-        .unwrap_or_else(std::env::temp_dir);
-    VoiceShelf::new(base.join(APP_FOLDER).join(VOICES_FOLDER))
+    VoiceShelf::new(cache_folder(VOICES_FOLDER))
 }
 
 /// Тот, кто чистит голоса открытого монтажа.
@@ -42,16 +33,15 @@ pub(crate) struct GpuVoiceCleaning {
 impl GpuVoiceCleaning {
     /// `wake` будит окно, когда готов ещё кусок.
     pub(crate) fn new(
-        gpu: Gpu,
+        neural: Neural,
         shelf_limit: u64,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Self, EngineError> {
-        // О каждом коротком шаге сети окну знать незачем: будит его только готовый кусок.
-        let started = Neural::start(gpu, || {})
-            .and_then(|neural| VoiceCleaner::start(neural, shelf_limit, wake));
+        let cleaner = VoiceCleaner::start(neural, shelf_limit, wake)
+            .map_err(|error| EngineError::Neural(error.to_string()))?;
         Ok(Self {
             shelf: system_shelf(),
-            cleaner: started.map_err(|error| EngineError::Neural(error.to_string()))?,
+            cleaner,
         })
     }
 }

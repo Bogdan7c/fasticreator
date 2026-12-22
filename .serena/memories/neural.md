@@ -11,6 +11,16 @@ Human-readable: `docs/neural.md`. Owner decision: own module on own Vulkan, GPU 
 - Measured on the 780M: -54.6 dB from the original (price of f16 weights), 93x realtime, picture latency unchanged under load.
 - Tests: `tests/engine.rs` (priority, cancel, eviction, state, buffer exchange), `tests/voice.rs` (reference; ignored speed measures).
 
+## Speech to text (stage 1 of "captions and editing by text")
+- `neural::speech`: Whisper large-v3 (default) / turbo; `Transcribe<D: Dictation>` job, 4 lanes; `next()` is asked whenever a lane is free. `cut`, `quiet_place` find silent places.
+- `crates/model-store`: embedded `catalogue.toml` (first model = default), `Store`, resumable `Download` (drop = cancel, `.part` until sha256 matches), typed `StoreError`.
+- `media-engine::transcript`: `Transcriber::want(listener, needs, Reach::{Stored,Everything})`; `Stored` only reads texts from disk and reports `SpeechProgress::Missing`; repeating an order after a failure retries. Sections of 120 s, border moved into a pause; JSON per section, key = file fingerprint + model id + `VERSION` (bump when sections or rules change). Text belongs to the FILE, never to the document (history keeps snapshots).
+- App: `src/engine/speech/` (traits `SpeechListening`, `SpeechModels`; `SpokenMontage::{needs,lines}`; fakes = `app.fake_speech`, `app.fake_models`), `src/app/transcript.rs` (`TranscriptDesk`: nothing is heard or downloaded before the user asks; after a failure no new orders until asked again), `state/transcript.rs`, UI `ui/left_library/captions.rs`, texts `ui/notices/speech.rs`. Chosen model: `WorkspaceSettings::speech_model`.
+- A phrase belongs to the clip that holds its middle. Muted and Music-role tracks are skipped, solo is ignored.
+- One `Neural` queue for all networks, created in `app/services.rs`.
+- Next stages agreed with the owner: word times (aligner) + caption clips + SRT; editing by text (music uncut by default, struck-through words); pauses and fillers; Parakeet.
+- Tests: `transcript::`, `engine::speech::`, `app::transcript_tests`, pictures `transcript*`, `speech-model-menu`. `media_engine::test_support::tiny_speech_model` puts a tiny model on disk.
+
 ## Clean voice on a clip
 - Model: `VoiceCare{evenness, cleaning}` (`model/sound_care.rs`), file format 10 field `voice_cleaning`; older version is written when unused.
 - Engine: `AudioClip.cleaning: Option<VoiceCleaning{voice, strength}>`, `Timeline::voices_to_clean(near)` -> `VoiceNeed`s (compounds included). `media-engine/src/cleaning/`: `shelf.rs` (minute pieces on disk, key = path+size+mtime+channels+`voice::VERSION`; bump VERSION when the network output changes), `sound.rs` (`OpenVoice` = original + clean mixed by strength, original until a piece is ready), `worker.rs` (`VoiceCleaner` background; `clean_now` for export, which fails instead of exporting noise).

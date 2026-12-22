@@ -10,7 +10,7 @@ mod worker;
 
 pub use worker::{SpeechProgress, Transcriber};
 
-use crate::time::MediaTime;
+use crate::time::{MediaRange, MediaTime};
 use section::Section;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -55,6 +55,15 @@ pub struct SpeechNeed {
     pub focus: MediaTime,
 }
 
+/// Насколько далеко идти за текстом.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    /// Взять только то, что уже лежит на диске: сеть не запускается, звук не читается.
+    Stored,
+    /// Чего нет на диске, услышать.
+    Everything,
+}
+
 /// Что уже услышано. Копия дешёвая.
 #[derive(Clone, Debug, Default)]
 pub struct Transcripts(Arc<HashMap<PathBuf, BTreeMap<Section, Vec<Spoken>>>>);
@@ -66,10 +75,42 @@ impl Transcripts {
         sections.flat_map(|(_, spoken)| spoken)
     }
 
+    /// Фразы файла, которые задевают отрезок, по порядку. Остальной файл не просматривается.
+    pub fn between(&self, source: &Path, range: MediaRange) -> impl Iterator<Item = &Spoken> {
+        let sections = self.0.get(source).into_iter();
+        let near = sections.flat_map(move |all| all.range(Section::around(range)));
+        near.flat_map(|(_, spoken)| spoken)
+            .filter(move |spoken| spoken.start < range.end && spoken.end > range.start)
+    }
+
+    /// Не появилось ли нового с тех пор, как сделана копия `other`. Сами тексты не сравниваются.
+    pub fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     fn put(&mut self, source: &Path, section: Section, spoken: Vec<Spoken>) {
         let files = Arc::make_mut(&mut self.0);
         let sections = files.entry(source.to_owned()).or_default();
         sections.insert(section, spoken);
+    }
+}
+
+/// Готовые тексты без сети и диска: по ним проверяется всё, что стоит дальше.
+#[cfg(any(test, feature = "test-support"))]
+impl FromIterator<(PathBuf, Vec<Spoken>)> for Transcripts {
+    fn from_iter<T: IntoIterator<Item = (PathBuf, Vec<Spoken>)>>(files: T) -> Self {
+        let mut transcripts = Self::default();
+        for (source, spoken) in files {
+            let mut sections = BTreeMap::<_, Vec<_>>::new();
+            for spoken in spoken {
+                let section = Section::at(spoken.start);
+                sections.entry(section).or_default().push(spoken);
+            }
+            for (section, spoken) in sections {
+                transcripts.put(&source, section, spoken);
+            }
+        }
+        transcripts
     }
 }
 

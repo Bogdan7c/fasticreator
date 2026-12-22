@@ -2,11 +2,14 @@
 use crate::{
     decode::audio::{AudioReader, AudioShape},
     error::Result,
-    time::MediaTime,
+    time::{MediaRange, MediaTime},
     timeline::{AudioFormat, PlaybackSpeed},
 };
 use neural::speech::{self, RATE};
-use std::{ops::Range, path::Path};
+use std::{
+    ops::{Range, RangeInclusive},
+    path::Path,
+};
 
 /// Длина участка в секундах. Большой модели на него нужно секунд двадцать: столько самое
 /// большее ждать, пока она займётся местом под курсором.
@@ -25,18 +28,24 @@ pub(super) struct Piece {
 }
 
 impl Section {
-    /// Участки, которые закрывают отрезок файла, от `focus` к краям.
-    pub(super) fn between(start: MediaTime, end: MediaTime, focus: MediaTime) -> Vec<Self> {
-        let number = |at: MediaTime| {
-            let seconds = at.to_samples(RATE) / i64::from(RATE);
-            u64::try_from(seconds / SECONDS).unwrap_or(0)
-        };
+    /// Участок, на который приходится момент, если бы границы не сдвигались.
+    pub(super) fn at(at: MediaTime) -> Self {
+        let seconds = at.to_samples(RATE) / i64::from(RATE);
+        Self(u64::try_from(seconds / SECONDS).unwrap_or(0))
+    }
+
+    /// Участки, в которых может лежать речь отрезка. Граница плавает, поэтому у края отрезка
+    /// нужен и соседний.
+    pub(super) fn around(range: MediaRange) -> RangeInclusive<Self> {
         let margin = MediaTime::from_secs_f64(MARGIN_SECONDS as f64);
-        // Граница плавает, поэтому у края отрезка нужен и соседний участок.
-        let first = number(start.saturating_sub(margin));
-        let last = number(end.saturating_add(margin));
-        let nearest = number(focus);
-        let mut sections: Vec<_> = (first..=last).map(Self).collect();
+        Self::at(range.start.saturating_sub(margin))..=Self::at(range.end.saturating_add(margin))
+    }
+
+    /// Участки, которые закрывают отрезок файла, от `focus` к краям.
+    pub(super) fn between(range: MediaRange, focus: MediaTime) -> Vec<Self> {
+        let around = Self::around(range);
+        let nearest = Self::at(focus).0;
+        let mut sections: Vec<_> = (around.start().0..=around.end().0).map(Self).collect();
         sections.sort_by_key(|section| (section.0.abs_diff(nearest), section.0));
         sections
     }

@@ -18,6 +18,8 @@ use crate::widgets::control::{Availability, ControlState, Selection};
 pub const MENU_WIDTH: f32 = 212.0;
 // Высота строки меню.
 pub const ROW_HEIGHT: f32 = 26.0;
+/// Высота варианта с пояснением.
+const CHOICE_HEIGHT: f32 = 40.0;
 // Отступ текста внутри строки.
 const ROW_TEXT_INSET: f32 = 8.0;
 // Скругление рамки меню и подсветки строки.
@@ -106,39 +108,53 @@ pub fn menu_marked_row(
     let response = menu_row(ui, label, config);
     // Отметку рисуем только у действующего пункта: остальные строки остаются как были.
     if marked {
-        // Отметка стоит у правого края строки.
-        let center = Pos2::new(
-            // Правый край строки минус отступ и полуразмер отметки.
-            response.rect.right() - ROW_TEXT_INSET - CHECK_RADIUS,
-            // Отметка выровнена по центру строки.
-            response.rect.center().y,
-        );
-        // Галочка рисуется двумя отрезками: короткий вниз и длинный вверх.
-        let stroke = Stroke::new(CHECK_STROKE, config.theme.text_primary);
-        // Живописец строки: отметка не выходит за её пределы.
-        let painter = ui.painter();
-        // Короткий отрезок галочки.
-        painter.line_segment(
-            [
-                // Начало галочки.
-                center + Vec2::new(-CHECK_RADIUS, 0.0),
-                // Нижняя точка галочки.
-                center + Vec2::new(-CHECK_RADIUS * 0.2, CHECK_RADIUS * 0.7),
-            ],
-            stroke,
-        );
-        // Длинный отрезок галочки.
-        painter.line_segment(
-            [
-                // Нижняя точка галочки.
-                center + Vec2::new(-CHECK_RADIUS * 0.2, CHECK_RADIUS * 0.7),
-                // Конец галочки.
-                center + Vec2::new(CHECK_RADIUS, -CHECK_RADIUS * 0.7),
-            ],
-            stroke,
-        );
+        paint_check(ui, response.rect, config);
     }
     // Отдаём отклик строки.
+    response
+}
+
+/// Галочка у правого края строки.
+fn paint_check(ui: &Ui, row: egui::Rect, config: &AppConfig) {
+    let center = Pos2::new(row.right() - ROW_TEXT_INSET - CHECK_RADIUS, row.center().y);
+    let stroke = Stroke::new(CHECK_STROKE, config.theme.text_primary);
+    let bottom = center + Vec2::new(-CHECK_RADIUS * 0.2, CHECK_RADIUS * 0.7);
+    let start = center + Vec2::new(-CHECK_RADIUS, 0.0);
+    let end = center + Vec2::new(CHECK_RADIUS, -CHECK_RADIUS * 0.7);
+    ui.painter().line_segment([start, bottom], stroke);
+    ui.painter().line_segment([bottom, end], stroke);
+}
+
+/// Вариант выбора с пояснением под названием. Меню заранее объявляет ширину, в которую
+/// пояснение помещается.
+pub fn menu_choice_row(
+    ui: &mut Ui,
+    title: &str,
+    detail: &str,
+    marked: Selection,
+    config: &AppConfig,
+) -> Response {
+    let theme = &config.theme;
+    let size = Vec2::new(row_width(ui), CHOICE_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, SMALL_RADIUS, theme.surface_hover);
+    }
+    let left = rect.left() + ROW_TEXT_INSET;
+    for (y, text, size, ink) in [
+        (rect.center().y - 1.0, title, 12.5, theme.text_primary),
+        (rect.bottom() - 5.0, detail, 11.0, theme.text_secondary),
+    ] {
+        let font = FontId::proportional(size);
+        let at = Pos2::new(left, y);
+        ui.painter().text(at, Align2::LEFT_BOTTOM, text, font, ink);
+    }
+    if marked == Selection::Selected {
+        paint_check(ui, rect, config);
+    }
+    let label = || WidgetInfo::labeled(WidgetType::Button, true, format!("{title}: {detail}"));
+    response.widget_info(label);
     response
 }
 

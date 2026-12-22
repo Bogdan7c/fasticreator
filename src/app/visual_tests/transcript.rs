@@ -1,0 +1,106 @@
+//! Речь монтажа на вкладке Captions: приглашение, скачивание модели и готовый текст.
+use super::{Evidence, evidence, harness_with, settle};
+use crate::app::EditorApp;
+use crate::editor::DocumentOrigin;
+use crate::library::LibraryTab;
+use crate::model::fixtures::FixtureId;
+use crate::model::media::{MediaSourceSpec, MediaStreams};
+use crate::model::project::{ClipSpec, MediaPlace, NewTrackPlace, Project, Speed};
+use crate::model::time::{Time, TimeRange};
+use crate::state::player::TransportAction;
+use egui::Vec2;
+use egui_kittest::{Harness, kittest::Queryable as _};
+use media_engine::time::MediaTime;
+use media_engine::transcript::{SpeechProgress, Spoken, Transcripts};
+use model_store::Presence;
+
+pub(super) fn gallery(mode: Evidence) {
+    let mut ui = window("dark", Presence::Absent);
+    evidence(&mut ui, "transcript-invitation", mode);
+    ui.get_by_label("Download and transcribe").click();
+    settle(&mut ui);
+    let download = ui.state().fake_models.download().unwrap();
+    download.lock().unwrap().progress.0 = 1_240_000_000;
+    settle(&mut ui);
+    evidence(&mut ui, "transcript-download", mode);
+    let mut ui = heard_window("dark");
+    evidence(&mut ui, "transcript", mode);
+    ui.get_by_label("Whisper large v3").click();
+    settle(&mut ui);
+    evidence(&mut ui, "speech-model-menu", mode);
+    let mut ui = heard_window("light");
+    evidence(&mut ui, "light-transcript", mode);
+}
+
+fn window(theme: &str, presence: Presence) -> Harness<'static, EditorApp> {
+    let settings = format!("version = 2\ntheme = \"{theme}\"\n");
+    let mut ui = harness_with(FixtureId::Demo, Vec2::new(1360.0, 780.0), &settings);
+    let app = ui.state_mut();
+    app.replace_document(talk(), DocumentOrigin::New);
+    app.fake_models.put("whisper-large-v3", presence);
+    app.state.library.select_tab(LibraryTab::Subtitles);
+    settle(&mut ui);
+    ui
+}
+
+/// Восемь секунд рассказа на камеру. Имена файлов в демонстрационном наборе не ведут никуда, а
+/// слушать можно только файл.
+fn talk() -> Project {
+    let mut project = Project::new(Default::default());
+    let streams = MediaStreams {
+        video: true,
+        audio: true,
+    };
+    let eight = Time::try_from_secs_f64(8.0).unwrap();
+    let source =
+        MediaSourceSpec::new("Lighthouse.mp4", streams, eight).with_path("/media/talk.mp4");
+    let media = project.add_source(source).unwrap();
+    let range = TimeRange::new(Time::ZERO, eight).unwrap();
+    let clip = ClipSpec::media("Lighthouse.mp4", media, range, Time::ZERO, Speed::NORMAL);
+    let place = MediaPlace::NewTrack(NewTrackPlace::Bottom);
+    project.insert_media(clip, place).unwrap();
+    project
+}
+
+/// Часть речи уже услышана, курсор стоит на второй фразе.
+fn heard_window(theme: &str) -> Harness<'static, EditorApp> {
+    let mut ui = window(theme, Presence::Ready);
+    ui.get_by_label("Transcribe").click();
+    settle(&mut ui);
+    let speech = ui.state().fake_speech.clone();
+    let needs = speech.state().wanted.last().unwrap().needs.clone();
+    let need = needs.first().unwrap();
+    let phrases = [
+        (
+            0.2,
+            "Good morning! Today we are walking up to the old lighthouse.",
+            false,
+        ),
+        (
+            1.4,
+            "The wind is strong, so stay close to the rocks.",
+            false,
+        ),
+        (2.4, "[…] somewhere behind that hill, I think.", true),
+        (3.2, "And here is the view we came for.", false),
+    ];
+    let spoken = phrases.map(|(start, text, is_doubtful)| Spoken {
+        start: need.start.saturating_add(MediaTime::from_secs_f64(start)),
+        end: need
+            .start
+            .saturating_add(MediaTime::from_secs_f64(start + 0.9)),
+        text: text.to_owned(),
+        language: "en".into(),
+        is_doubtful,
+    });
+    let file = (need.source.clone(), spoken.to_vec());
+    speech.state().transcripts = Transcripts::from_iter([file]);
+    speech.state().progress = Some(SpeechProgress::Working(0.42));
+    settle(&mut ui);
+    let second = ui.state().state.transcript.lines[1].start;
+    ui.state_mut()
+        .apply_transport_action(TransportAction::Seek(second));
+    ui.remove_cursor();
+    settle(&mut ui);
+    ui
+}

@@ -1,0 +1,212 @@
+//! Речь монтажа текстом: от первого нажатия до перехода к фразе щелчком.
+use super::editing_tests::{Window, seconds};
+use super::*;
+use crate::engine::speech::fake::{FakeModels, FakeSpeech, Wanted};
+use crate::library::LibraryTab;
+use crate::state::transcript::TranscriptStage;
+use egui_kittest::kittest::Queryable as _;
+use media_engine::error::EngineError;
+use media_engine::time::MediaTime;
+use media_engine::transcript::{Reach, SpeechProgress, Spoken, Transcripts};
+use model_store::{Presence, StoreError};
+
+/// Самая точная модель: её предлагают сразу.
+const BEST: &str = "whisper-large-v3";
+const FAST: &str = "whisper-large-v3-turbo";
+
+/// Окно на вкладке Captions. На монтаже запись `talk.mp4`, первые восемь секунд.
+fn window(presence: Presence) -> (Window, FakeSpeech, FakeModels) {
+    let mut window = Window::new();
+    let (speech, models) = (
+        window.app().fake_speech.clone(),
+        window.app().fake_models.clone(),
+    );
+    models.put(BEST, presence);
+    window.app().state.library.select_tab(LibraryTab::Subtitles);
+    window.settle();
+    (window, speech, models)
+}
+
+fn is_shown(window: &Window, text: &str) -> bool {
+    window.harness.query_by_label_contains(text).is_some()
+}
+
+fn last_order(speech: &FakeSpeech) -> Wanted {
+    speech.state().wanted.last().unwrap().clone()
+}
+
+fn say(speech: &FakeSpeech, phrases: &[(&str, f64)]) {
+    let spoken = phrases.iter().map(|(text, start)| Spoken {
+        start: MediaTime::from_secs_f64(*start),
+        end: MediaTime::from_secs_f64(start + 2.0),
+        text: (*text).to_owned(),
+        language: "ru".into(),
+        is_doubtful: false,
+    });
+    let file = ("/tmp/talk.mp4".into(), spoken.collect());
+    speech.state().transcripts = Transcripts::from_iter([file]);
+}
+
+/// Весь путь новичка: модели нет, одно нажатие качает её и сразу начинает слушать.
+#[test]
+fn one_click_downloads_the_model_and_listens() {
+    let (mut window, speech, models) = window(Presence::Absent);
+    assert!(is_shown(&window, "The model is downloaded once (3.1 GB)"));
+    // Без просьбы ничего не слушают: берут только готовое с диска.
+    assert_eq!(last_order(&speech).reach, Reach::Stored);
+    assert!(models.download().is_none());
+
+    window.click("Download and transcribe");
+    let download = models.download().unwrap();
+    download.lock().unwrap().progress = (1_200_000_000, 3_100_000_000);
+    window.settle();
+    assert!(is_shown(&window, "1.2 GB of 3.1 GB"));
+    assert_eq!(last_order(&speech).reach, Reach::Stored);
+
+    models.put(BEST, Presence::Ready);
+    download.lock().unwrap().outcome = Some(Ok(()));
+    window.settle();
+    let order = last_order(&speech);
+    assert_eq!(order.reach, Reach::Everything);
+    assert_eq!(order.listener.model, BEST);
+    assert_eq!(order.listener.files.file_name().unwrap(), BEST);
+    assert_eq!(order.needs.len(), 1);
+    assert_eq!(order.needs[0].source.to_str(), Some("/tmp/talk.mp4"));
+    assert_eq!(order.needs[0].end, MediaTime::from_secs_f64(8.0));
+
+    speech.state().progress = Some(SpeechProgress::Working(0.429));
+    window.settle();
+    assert!(is_shown(&window, "Transcribing: 42%"));
+    // Строки появляются, не дожидаясь конца работы.
+    say(&speech, &[("Привет, это первая фраза", 1.0)]);
+    window.settle();
+    assert!(is_shown(&window, "Привет, это первая фраза"));
+    speech.state().progress = Some(SpeechProgress::Ready);
+    window.settle();
+    assert!(!is_shown(&window, "Transcri"));
+}
+
+/// Отменённое скачивание бросают сразу, а продолжается оно с того же места.
+#[test]
+fn a_cancelled_download_can_be_resumed() {
+    let (mut window, speech, models) = window(Presence::Absent);
+    window.click("Download and transcribe");
+    models.put(BEST, Presence::Partial { bytes: 1_000_000 });
+    window.click("Cancel");
+    assert!(models.download().is_none(), "скачивание осталось жить");
+    assert_eq!(last_order(&speech).reach, Reach::Stored);
+    window.click("Resume download");
+    let download = models.download().unwrap();
+    let failure = StoreError::Network {
+        file: "model".into(),
+        reason: "timeout".into(),
+    };
+    download.lock().unwrap().outcome = Some(Err(failure));
+    window.settle();
+    assert!(is_shown(&window, "check the internet connection"));
+    window.click("Try again");
+    assert!(models.download().is_some());
+}
+
+/// Щелчок по фразе ставит курсор на её начало, а фразы едут вместе с клипами.
+#[test]
+fn a_phrase_leads_to_its_place_even_after_editing() {
+    let (mut window, speech, _) = window(Presence::Ready);
+    window.click("Transcribe");
+    speech.state().progress = Some(SpeechProgress::Ready);
+    say(&speech, &[("первая", 1.0), ("вторая", 5.0)]);
+    window.settle();
+    window.click("вторая");
+    let playhead = |window: &mut Window| window.app().state.player.playhead();
+    assert_eq!(playhead(&mut window), seconds(5.0));
+
+    // Три секунды отрезаны от начала: первой фразы больше нет, вторая сдвинулась.
+    window.seek(3.0);
+    window.press(egui::Modifiers::ALT, egui::Key::OpenBracket);
+    assert!(!is_shown(&window, "первая"));
+    window.click("вторая");
+    assert_eq!(playhead(&mut window), seconds(2.0));
+}
+
+/// После неудачи видеокарту не мучают при каждой правке: ждут, когда попросят снова.
+#[test]
+fn a_failure_waits_for_the_next_request() {
+    let (mut window, speech, _) = window(Presence::Ready);
+    window.click("Transcribe");
+    let failure = EngineError::Neural("нет памяти".into());
+    speech.state().progress = Some(SpeechProgress::Failed(failure));
+    window.settle();
+    assert!(is_shown(&window, "could not run on the graphics card"));
+    let asked = speech.state().wanted.len();
+    window.seek(3.0);
+    window.press(egui::Modifiers::CTRL, egui::Key::B);
+    window.settle();
+    assert_eq!(speech.state().wanted.len(), asked);
+    window.click("Try again");
+    assert!(speech.state().wanted.len() > asked);
+    assert_eq!(last_order(&speech).reach, Reach::Everything);
+    assert!(!is_shown(&window, "could not run"));
+}
+
+/// Другая модель останавливает работу прежней и запоминается; тексты у каждой свои.
+#[test]
+fn another_model_is_chosen_from_the_menu() {
+    let (mut window, speech, _) = window(Presence::Ready);
+    window.click("Transcribe");
+    window.click("Whisper large v3");
+    window
+        .harness
+        .get_by_label_contains("Twice as fast")
+        .click();
+    window.settle();
+    let order = last_order(&speech);
+    assert_eq!(
+        (order.listener.model.as_str(), order.reach),
+        (FAST, Reach::Stored)
+    );
+    assert!(is_shown(&window, "The model is downloaded once (1.6 GB)"));
+    let settings = window.app().workspace.settings();
+    assert_eq!(settings.speech_model.as_deref(), Some(FAST));
+}
+
+/// Другой проект о распознавании не просил: работа прежнего останавливается.
+#[test]
+fn another_project_starts_calm() {
+    let (mut window, speech, _) = window(Presence::Ready);
+    window.click("Transcribe");
+    speech.state().progress = Some(SpeechProgress::Working(0.5));
+    say(&speech, &[("прежний проект", 1.0)]);
+    window.settle();
+    assert!(is_shown(&window, "прежний проект"));
+    let document = crate::model::project::Project::new(Default::default());
+    window.app().replace_document(document, DocumentOrigin::New);
+    window.app().state.library.select_tab(LibraryTab::Subtitles);
+    window.settle();
+    assert!(!is_shown(&window, "прежний проект"));
+    assert!(is_shown(&window, "Put a clip with speech"));
+    assert_eq!(last_order(&speech).reach, Reach::Stored);
+}
+
+/// Пока вкладка закрыта и ни о чём не просили, диск не трогают.
+#[test]
+fn a_closed_tab_asks_for_nothing() {
+    let mut window = Window::new();
+    let speech = window.app().fake_speech.clone();
+    window.seek(3.0);
+    window.press(egui::Modifiers::CTRL, egui::Key::B);
+    assert!(speech.state().wanted.is_empty());
+    assert_eq!(window.app().state.transcript.stage, TranscriptStage::Idle);
+}
+
+#[test]
+fn search_keeps_only_matching_phrases() {
+    let (mut window, speech, _) = window(Presence::Ready);
+    say(&speech, &[("Про котов", 1.0), ("Про собак", 5.0)]);
+    window.app().state.library.query.search = "КОТ".into();
+    window.settle();
+    assert!(is_shown(&window, "Про котов"));
+    assert!(!is_shown(&window, "Про собак"));
+    window.app().state.library.query.search = "рыба".into();
+    window.settle();
+    assert!(is_shown(&window, "Nothing found."));
+}

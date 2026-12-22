@@ -11,6 +11,7 @@ use crate::{
     editor::DocumentRevision,
     engine::{
         TimelineBuilder,
+        automation::SoundAutomation,
         plan::PlaybackPlan,
         playback::{DeviceFrame, DeviceStatus, PlaybackDevice},
         to_media_time, to_project_time,
@@ -50,6 +51,15 @@ struct Loaded {
     revision: DocumentRevision,
     offline: HashSet<MediaId>,
     plan: Arc<PlaybackPlan>,
+}
+
+/// Монтаж, который сейчас у проигрывателя, вместе с тем, что нужно для поиска речи в нём.
+pub(super) struct PlayedMontage<'a> {
+    pub(super) plan: &'a Arc<PlaybackPlan>,
+    pub(super) automation: &'a Arc<SoundAutomation>,
+    /// Материалы, файлов которых нет на месте.
+    pub(super) offline: &'a HashSet<MediaId>,
+    pub(super) position: Time,
 }
 
 pub(super) struct PlaybackBridge {
@@ -272,6 +282,20 @@ impl PlaybackBridge {
     /// Где лежит очищенный звук.
     pub(super) fn voice_shelf(&self) -> &VoiceShelf {
         self.voices.shelf()
+    }
+
+    /// `None`: проигрыватель ещё ничего не получил.
+    pub(super) fn montage<'a>(
+        &'a self,
+        automation: &'a Arc<SoundAutomation>,
+    ) -> Option<PlayedMontage<'a>> {
+        let loaded = self.loaded.as_ref()?;
+        Some(PlayedMontage {
+            plan: &loaded.plan,
+            automation,
+            offline: &loaded.offline,
+            position: to_project_time(self.position),
+        })
     }
 
     /// Проигрывание кто-то остановил посреди монтажа.

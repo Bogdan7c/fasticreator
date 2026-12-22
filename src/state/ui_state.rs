@@ -3,6 +3,7 @@
 
 // Импортируем подсостояния зон окна.
 use super::sequence::SequenceTrail;
+use super::transcript::TranscriptView;
 use super::voice::{VoiceCleaningView, VoiceView};
 use super::{
     canvas::CanvasState, library::LibraryState, mask_tool::MaskTool, player::PlayerState,
@@ -64,6 +65,8 @@ pub struct UiState {
     pub balance_progress: Option<f32>,
     /// Очистка голоса выбранных клипов, у которых она ещё не готова.
     pub voice_cleaning: HashMap<ClipId, VoiceCleaningView>,
+    /// Речь монтажа текстом.
+    pub transcript: TranscriptView,
     /// Идущая запись голоса.
     pub voice: Option<VoiceView>,
     /// Время кадра, в котором сообщение появилось на экране.

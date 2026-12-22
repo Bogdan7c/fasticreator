@@ -4,6 +4,7 @@
 mod compounds;
 mod sound;
 mod speed;
+mod transcript;
 mod voice;
 
 use super::EditorApp;
@@ -227,6 +228,7 @@ fn state_gallery(mode: Evidence) {
     speed::gallery(mode);
     sound::gallery(mode);
     voice::gallery(mode);
+    transcript::gallery(mode);
     use crate::library::LibraryTab;
     let mut ui = harness(
         FixtureId::Demo,
