@@ -243,9 +243,10 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             .show_separator_line(false)
             .show(ui, |ui| {
                 // Содержимое длиннее панели прокручивается: иначе свойства обрезались бы молча.
+                let page = inspector::page(&app.state, app.controller.document());
                 ScrollArea::vertical()
-                    // Постоянный ключ: положение прокрутки помнится между кадрами.
-                    .id_salt(INSPECTOR_SCROLL_ID)
+                    // У каждого вида клипа своя прокрутка: набор ручек у них разный.
+                    .id_salt((INSPECTOR_SCROLL_ID, page))
                     // Панель задаёт ширину, прокручивается только высота.
                     .auto_shrink([false, false])
                     .show(ui, |ui| {

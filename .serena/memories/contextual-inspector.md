@@ -34,3 +34,4 @@
 
 ## Слой эффектов
 `SelectionCapabilities::layer`: у слоя картинки только Strength (это `opacity`), эффекты и нарастания; Transform, Crop, Correction и Speed скрыты. Рамки на холсте у слоя нет (`preview/canvas.rs`).
+- Inspector scroll is remembered per `inspector::InspectorPage` (media, text, layer, transition): a new title opens at its text field, neighbouring videos keep the same knob in view.

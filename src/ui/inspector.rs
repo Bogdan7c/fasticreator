@@ -24,9 +24,36 @@ pub struct InspectorOutcome {
 
 use crate::config::AppConfig;
 use crate::editor::EditorAction;
-use crate::model::project::{GapPolicy, LinkPolicy, Project};
+use crate::model::project::{ClipContent, GapPolicy, LinkPolicy, Project};
 use crate::model::time::Time;
 use crate::state::UiState;
+
+/// Вид содержимого инспектора. У разных видов разный набор ручек, поэтому прокрутка у каждого своя:
+/// после видео титр открывается с поля текста, а соседние видео листаются на одной и той же ручке.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum InspectorPage {
+    Empty,
+    Transition,
+    Media,
+    Text,
+    Layer,
+}
+
+pub fn page(state: &UiState, project: &Project) -> InspectorPage {
+    if state.selection().transition().is_some() {
+        return InspectorPage::Transition;
+    }
+    let mut clips = state.selection().clips().iter();
+    let content = clips
+        .find_map(|clip| project.clip(*clip))
+        .map(|clip| clip.content());
+    match content {
+        None => InspectorPage::Empty,
+        Some(ClipContent::Media(_)) => InspectorPage::Media,
+        Some(ClipContent::Text { .. }) => InspectorPage::Text,
+        Some(ClipContent::Adjustment) => InspectorPage::Layer,
+    }
+}
 
 /// Нарисовать инспектор для всего актуального selection, не выдавая панели изменяемый документ.
 pub fn show(

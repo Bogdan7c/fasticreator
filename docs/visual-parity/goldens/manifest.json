@@ -77,7 +77,7 @@
     },
     {
       "file": "effects.png",
-      "sha256": "16304f048959d6aae5967ebaa8e8f7db3d83bc382a3bf9d08e615d0b7a271443",
+      "sha256": "7053ba83d2cc88720920ec9062ff2032749cc0d0e4d32c49f16d2108be34891e",
       "pixels": "1360x780"
     },
     {
@@ -172,17 +172,17 @@
     },
     {
       "file": "keyframes.png",
-      "sha256": "30d602371410233443a8bc4241a61fca93ed38ce5d197df0c3eed2b5f97a40aa",
+      "sha256": "780e3bb69caeca5266a69240c477849168546dfcfc47535161711b9b44eb74ce",
       "pixels": "1360x780"
     },
     {
       "file": "easing-menu.png",
-      "sha256": "73a84299f833a6684928a66258283c9cb7beb23d55d9506cbd31da3cd20a58ea",
+      "sha256": "603ec330ace31cf38113e6ef8ef6c129a368aff597ed401939904f6324a4388b",
       "pixels": "1360x780"
     },
     {
       "file": "light-effects-keyframes.png",
-      "sha256": "680c3bc99a3e2388c628264549bb15e70abc40e92e3fdb85bd9784d57b92e919",
+      "sha256": "ea9fc65d27aeeff9247ad36f806030d21297835a0bce5d4fdaff4a063799efe3",
       "pixels": "1360x780"
     },
     {
@@ -192,22 +192,22 @@
     },
     {
       "file": "light-export-dialog.png",
-      "sha256": "25d5ca510694be7c1b6f4f178b540958f2a608c24cb99203dd0dbc6c431d7c8d",
+      "sha256": "f70d7927f7887d1d980c6c2a4c376f5adeb3780baf4c1bde4300635ff6fd5075",
       "pixels": "1360x780"
     },
     {
       "file": "light-selected-video.png",
-      "sha256": "9dbdf24f4765d0a7fc505219843bfb389d83c470bf871a6d75dbd8139c3c7db4",
+      "sha256": "20127f77fe1deb4080f3e9c843c434d210ec8a015063deccd758ba994597c706",
       "pixels": "1360x780"
     },
     {
       "file": "selected-video.png",
-      "sha256": "f5ecc187f7a97f003aa58b65786680f04c4ee1f5898d20df3f86ad18be341e45",
+      "sha256": "47f0aabc36fe123e6ab44315dc26ec69797e18582571fa6f2b8e4c6368470d9f",
       "pixels": "1360x780"
     },
     {
       "file": "text.png",
-      "sha256": "88053773018bf53d1b4de04774305124b098831c085fcbc8ad2d87bd3a6b2aa7",
+      "sha256": "811d9f89524b8d0422119e5d7e3ed67a0c7e6e9a508c45d23e5b9d71032b1fbf",
       "pixels": "1360x780"
     },
     {

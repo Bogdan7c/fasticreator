@@ -88,17 +88,38 @@ fn collect_handle_circles(shape: &Shape, config: &AppConfig, out: &mut Vec<Pos2>
     }
 }
 
-/// Кружок в центре выбранного объекта.
-fn canvas_center(shapes: &[egui::epaint::ClippedShape]) -> Option<Pos2> {
-    shapes.iter().find_map(|clipped| match &clipped.shape {
-        egui::Shape::Circle(circle)
+/// Середина выбранного объекта: между его угловыми ручками.
+fn canvas_center(output: &egui::FullOutput, app: &EditorApp) -> Option<Pos2> {
+    let corners = scale_handles(output, app);
+    let frame = corners
+        .into_iter()
+        .reduce(|all, corner| all.union(corner))?;
+    Some(frame.center())
+}
+
+/// Кружок-отметка центра виден только в движении: в покое он закрывал бы буквы титра.
+fn center_marks(output: &egui::FullOutput) -> usize {
+    let is_mark = |shape: &Shape| {
+        matches!(shape, Shape::Circle(circle)
             if circle.stroke.color == egui::Color32::WHITE
-                && circle.fill == egui::Color32::TRANSPARENT =>
-        {
-            Some(circle.center)
-        }
-        _ => None,
-    })
+                && circle.fill == egui::Color32::TRANSPARENT)
+    };
+    let shapes = output.shapes.iter();
+    shapes.filter(|clipped| is_mark(&clipped.shape)).count()
+}
+
+#[test]
+fn the_centre_mark_shows_only_while_the_object_moves() {
+    let (mut app, _) = selected_preview_app();
+    let context = Context::default();
+    let still = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
+    assert_eq!(center_marks(&still), 0);
+    let center = canvas_center(&still, &app).unwrap();
+    let _ = run_frame(&context, &mut app, pointer_events(center, true), 0.1);
+    let moved = vec![Event::PointerMoved(center + Vec2::new(30.0, 0.0))];
+    let _ = run_frame(&context, &mut app, moved, 0.2);
+    let moving = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.3));
+    assert_eq!(center_marks(&moving), 1);
 }
 
 /// Рамка выбранного клипа не закрашивает видео под собой.
@@ -107,7 +128,7 @@ fn selection_outline_leaves_the_picture_visible() {
     let (mut app, _) = selected_preview_app();
     let context = Context::default();
     let output = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
-    let center = canvas_center(&output.shapes).expect("selected clip has a centre mark");
+    let center = canvas_center(&output, &app).expect("selected clip has a centre mark");
     let covers = |shape: &egui::Shape| match shape {
         egui::Shape::Path(path) => path.closed && path.fill != egui::Color32::TRANSPARENT,
         _ => false,
@@ -134,7 +155,7 @@ fn canvas_move_reaches_controller_and_one_undo_restores_it() {
         .clone();
     let context = Context::default();
     let output = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
-    let center = canvas_center(&output.shapes)
+    let center = canvas_center(&output, &app)
         .expect("selected active clip draws a synthetic transform probe");
     let moved = center + Vec2::new(42.0, 19.0);
     let _ = run_frame(&context, &mut app, pointer_events(center, true), 0.05);
@@ -187,7 +208,7 @@ fn canvas_move_updates_an_existing_position_keyframe_at_the_playhead() {
     )]);
     let context = Context::default();
     let output = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
-    let center = canvas_center(&output.shapes).expect("keyed transform probe is visible on canvas");
+    let center = canvas_center(&output, &app).expect("keyed transform probe is visible on canvas");
     let moved = center + Vec2::new(42.0, 0.0);
 
     let _ = run_frame(&context, &mut app, pointer_events(center, true), 0.05);
@@ -357,7 +378,7 @@ fn canvas_escape_restores_the_start_style_without_history() {
         .clone();
     let context = Context::default();
     let output = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
-    let center = canvas_center(&output.shapes).expect("overlay is visible");
+    let center = canvas_center(&output, &app).expect("overlay is visible");
     let moved = center + Vec2::new(55.0, -16.0);
     let _ = run_frame(&context, &mut app, pointer_events(center, true), 0.05);
     let _ = run_frame(&context, &mut app, vec![Event::PointerMoved(moved)], 0.10);
@@ -391,4 +412,33 @@ fn canvas_escape_restores_the_start_style_without_history() {
         !app.controller.can_undo(),
         "cancelled canvas gesture leaves no history entry"
     );
+}
+
+/// Рамку обрезки тянут за сторону: меняется только её край, в какой бы точке ни взялись.
+#[test]
+fn a_crop_side_moves_only_its_own_edge() {
+    let (mut app, clip) = selected_preview_app();
+    let context = Context::default();
+    app.controller.begin_gesture().unwrap();
+    app.state.canvas.enter_crop_mode(clip);
+    let frame = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
+    let mut corners = Vec::new();
+    for clipped in &frame.shapes {
+        collect_handle_circles(&clipped.shape, &app.config, &mut corners);
+    }
+    let right = corners.iter().map(|point| point.x).fold(0.0, f32::max);
+    let (top, bottom) = corners
+        .iter()
+        .fold((f32::MAX, 0.0_f32), |(top, bottom), point| {
+            (top.min(point.y), bottom.max(point.y))
+        });
+    // Не середина: захват работает по всей длине стороны.
+    let grip = Pos2::new(right, top + (bottom - top) * 0.3);
+    let pulled = grip - Vec2::new(60.0, -25.0);
+    let _ = run_frame(&context, &mut app, pointer_events(grip, true), 0.1);
+    let _ = run_frame(&context, &mut app, vec![Event::PointerMoved(pulled)], 0.2);
+    let _ = run_frame(&context, &mut app, pointer_events(pulled, false), 0.3);
+    let crop = app.document().clip(clip).unwrap().style().crop();
+    assert!(crop.right() > 0.05, "{crop:?}");
+    assert_eq!((crop.left(), crop.top(), crop.bottom()), (0.0, 0.0, 0.0));
 }

@@ -32,6 +32,9 @@ use crate::editor::style_edit::{EditMoment, commands_for_look};
 const CROP_BUTTON_WIDTH: f32 = 60.0;
 // Экранный размер hit-зоны угловых handles. Это размер интеракции, а не смещение изображения.
 const HANDLE_SIZE: f32 = 12.0;
+/// Черта посередине стороны показывает, что рамку обрезки можно тянуть и за сторону.
+const EDGE_HANDLE_LENGTH: f32 = 28.0;
+const EDGE_HANDLE_WIDTH: f32 = 5.0;
 // Экранное расстояние rotation-handle над верхней гранью объекта.
 const ROTATION_HANDLE_OFFSET: f32 = 28.0;
 /// Кружок в центре объекта: за него удобно целиться при перетаскивании.
@@ -250,6 +253,14 @@ pub(super) fn show(
         state.canvas.mode(),
         config,
     );
+    // Отметка центра нужна, пока объект ведут рукой: в покое она закрывала бы буквы титра.
+    if state.canvas.gesture().is_some() {
+        painter.circle_stroke(
+            viewport.project_to_viewport(geometry.center),
+            CENTER_MARK_RADIUS,
+            Stroke::new(1.5, config.theme.overlay_text),
+        );
+    }
     // Этот интерактивный rect держит pointer capture на всё время drag, даже когда курсор вышел за handle.
     // Показать курсор только для допустимого действия; клик мимо handles и тела не создаёт transform.
     set_cursor_for_hit(
@@ -418,17 +429,12 @@ fn draw_overlay(
     config: &AppConfig,
 ) {
     let outer = project_polygon(viewport, geometry.outer_corners());
-    // Только контур и центр: сама картинка под рамкой должна оставаться видна.
+    // Только контур: сама картинка под рамкой должна оставаться видна.
     painter.add(Shape::closed_line(
         outer.clone(),
         Stroke::new(1.5, config.theme.accent),
     ));
     let center = viewport.project_to_viewport(geometry.center);
-    painter.circle_stroke(
-        center,
-        CENTER_MARK_RADIUS,
-        Stroke::new(1.5, config.theme.overlay_text),
-    );
     match mode {
         CanvasMode::Transform => {
             draw_transform_handles(painter, interaction_rect, &outer, center, config)
@@ -491,9 +497,33 @@ fn draw_crop_handles(
         corners.clone(),
         Stroke::new(2.0, config.theme.accent),
     ));
+    for (from, to) in sides(&corners) {
+        let half = (to - from).normalized() * EDGE_HANDLE_LENGTH * 0.5;
+        let middle = from.lerp(to, 0.5);
+        painter.line_segment(
+            [middle - half, middle + half],
+            Stroke::new(EDGE_HANDLE_WIDTH, config.theme.accent),
+        );
+    }
     for corner in corners {
         painter.circle_filled(corner, HANDLE_SIZE * 0.5, config.theme.accent);
     }
+}
+
+/// Стороны рамки по кругу от верхней: порядок совпадает с `crop_side_operation`.
+fn sides(corners: &[Pos2]) -> impl Iterator<Item = (Pos2, Pos2)> {
+    let next = corners.iter().cycle().skip(1);
+    corners.iter().copied().zip(next.copied())
+}
+
+fn distance_to_side(point: Pos2, from: Pos2, to: Pos2) -> f32 {
+    let along = to - from;
+    let length = along.length_sq();
+    if length <= f32::EPSILON {
+        return point.distance(from);
+    }
+    let share = ((point - from).dot(along) / length).clamp(0.0, 1.0);
+    point.distance(from + along * share)
 }
 
 // Определяем intent pointer-операции, давая handles приоритет над телом объекта.
@@ -532,7 +562,10 @@ fn hit_test(
                     return Some(crop_operation(index));
                 }
             }
-            None
+            // Угол важнее стороны: у него свой прямоугольник захвата, он проверен выше.
+            sides(&crop)
+                .position(|(from, to)| distance_to_side(pointer, from, to) <= HANDLE_SIZE * 0.5)
+                .and_then(crop_side_operation)
         }
     }
 }
@@ -567,6 +600,21 @@ fn crop_operation(index: usize) -> CanvasOperation {
     }
 }
 
+/// Сторона рамки двигает только свой край.
+const fn crop_side_operation(side: usize) -> Option<CanvasOperation> {
+    let (horizontal, vertical) = match side {
+        0 => (None, Some(-1)),
+        1 => (Some(1), None),
+        2 => (None, Some(1)),
+        3 => (Some(-1), None),
+        _ => return None,
+    };
+    Some(CanvasOperation::Crop {
+        horizontal,
+        vertical,
+    })
+}
+
 // Ставим понятный курсор только над реальной операцией; pointer мимо неё не меняет transform.
 fn set_cursor_for_hit(
     response: &egui::Response,
@@ -586,6 +634,13 @@ fn set_cursor_for_hit(
     let cursor = match operation {
         CanvasOperation::Move => CursorIcon::Grab,
         CanvasOperation::Rotate => CursorIcon::Crosshair,
+        CanvasOperation::Crop {
+            horizontal: Some(_),
+            vertical: None,
+        } => CursorIcon::ResizeHorizontal,
+        CanvasOperation::Crop {
+            horizontal: None, ..
+        } => CursorIcon::ResizeVertical,
         CanvasOperation::Scale { .. } | CanvasOperation::Crop { .. } => CursorIcon::ResizeNwSe,
     };
     response.ctx.set_cursor_icon(cursor);

@@ -462,3 +462,41 @@ fn escape_forgets_the_typed_number() {
     assert_eq!(app.document().clip(clip).unwrap().style().scale_x(), 100.0);
     assert!(!app.controller.can_undo());
 }
+
+/// Новый титр открывает инспектор с поля текста, как бы далеко ни был прокручен клип до него.
+#[test]
+fn a_new_title_shows_its_text_field_after_a_scrolled_clip() {
+    use super::editing_tests::Window;
+    use egui_kittest::kittest::Queryable as _;
+    // У ползунка и числа одно имя: место строки показывает ползунок.
+    let exposure = |window: &Window| {
+        let role = egui::accesskit::Role::Slider;
+        let slider = window.harness.get_by_role_and_label(role, "Exposure");
+        slider.rect().center()
+    };
+    let mut window = Window::new();
+    let clip = window.video(0);
+    window.app().state.select_clip(clip);
+    window.settle();
+    let over = exposure(&window);
+    let inside = Pos2::new(over.x, 200.0);
+    window.harness.event(Event::PointerMoved(inside));
+    window.harness.step();
+    window.harness.event(Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::Vec2::new(0.0, -900.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: egui::Modifiers::NONE,
+    });
+    for _ in 0..20 {
+        window.harness.step();
+    }
+    let scrolled = exposure(&window).y;
+    assert!(scrolled < over.y - 100.0, "видео прокручено");
+    window.app().create_title();
+    window.settle();
+    let role = egui::accesskit::Role::Slider;
+    let size = window.harness.get_by_role_and_label(role, "Font size");
+    let size = size.rect();
+    assert!(size.top() > 60.0 && size.bottom() < 300.0, "{size:?}");
+}

@@ -35,3 +35,4 @@ The media renderer is intentionally unchanged. The overlay draws a cyan/orange/w
 - `Project::shown_time(at)` maps the very end of the project to the last frame; canvas, inspector and rotate use it so that the visible frame is always editable.
 - `ui::preview::timecode` owns the time field: short forms (`515`, `5:15`), `+`/`-` shifts, select-all on focus. Parsing of absolute time stays in `state::parse_timecode`.
 - `UiState::reveal_effect` asks the inspector to open the tab of a new effect and scroll to it once.
+- Crop frame: corners move two edges, a side moves one (`crop_side_operation`, grabbed anywhere along it). The centre mark is drawn only during a gesture.
