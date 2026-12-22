@@ -92,3 +92,8 @@ LibraryTab display/order: Media, Audio, Text, Stickers (Graphics), Effects, Tran
 
 - `app::relink` owns replacement of a missing source: the chosen file is analyzed through the media service first, `check` rejects missing streams, still/video mismatch and material shorter than the clips use. Only then `RelinkMediaSource` is applied.
 - `ClipVisuals::is_missing` tells the timeline which clips to paint as missing; the list comes from `SaveFlow::unresolved_sources`.
+
+## First clip sets the project format (2026-12)
+
+- `Project::match_first_clip(media)` (`src/model/project/first_clip.rs`) runs inside `PlaceSource`/`InsertMedia` before placement, so undo restores both. Only values still equal to `ProjectSettings::default()` are replaced; stills, <720 short side and >4096 long side keep the size; the rate goes through `FrameRate::closest_common` (0.5% tolerance).
+- `MediaSource::frame_rate` is optional and saved in the project file; old files have none.

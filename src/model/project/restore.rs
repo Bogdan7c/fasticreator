@@ -23,7 +23,7 @@ use crate::model::marker::{Marker, MarkerOpError, normalize_marker_name};
 // Импортируем источник и его реестр: уникальность источников держит реестр.
 use crate::model::media::{MediaKind, MediaLibrary, MediaSource, MediaStreams};
 // Импортируем настройки и размер видеокадра: source geometry уже проверена при чтении файла.
-use crate::model::settings::{FrameSize, ProjectSettings};
+use crate::model::settings::{FrameRate, FrameSize, ProjectSettings};
 // Импортируем точное время и полуоткрытые интервалы документа.
 use crate::model::time::{Time, TimeRange};
 
@@ -49,6 +49,8 @@ pub struct SourceRestore {
     pub duration: Time,
     // Собственная геометрия видеопотока, если она была в файле проекта.
     pub frame_size: Option<FrameSize>,
+    /// Частота кадров видео, если её записали.
+    pub frame_rate: Option<FrameRate>,
     /// Неподвижная картинка.
     pub still: bool,
     // Путь к файлу материала, если он записан в файле проекта.
@@ -213,6 +215,10 @@ impl Project {
                     .with_frame_size(frame_size)
                     .map_err(RestoreError::SourceRejected)?,
                 // Старый файл не обязан знать геометрию source.
+                None => built,
+            };
+            let built = match source.frame_rate {
+                Some(frame_rate) => built.with_frame_rate(frame_rate),
                 None => built,
             };
             // Путь записываем только тогда, когда он был в файле.
@@ -493,6 +499,7 @@ mod tests {
             duration: Time::try_from_secs_f64(20.0).unwrap(),
             // Тестовый source не притворяется, что разбор подтвердил размер кадра.
             frame_size: None,
+            frame_rate: None,
             still: false,
             // Путь запишем отдельным тестом.
             asset_path: None,

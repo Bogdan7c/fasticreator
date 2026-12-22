@@ -347,6 +347,16 @@ fn media_placed(inserted: InsertedMedia) -> DocumentChange {
     DocumentChange::Group(placed.flat_map(placement_changes).collect())
 }
 
+/// То же и подстройка проекта под клип, если она была: отменяются они вместе.
+fn first_media_placed(inserted: InsertedMedia, project_matched: bool) -> DocumentChange {
+    let placed = media_placed(inserted);
+    if project_matched {
+        DocumentChange::Group(vec![placed, DocumentChange::ProjectMatchedToClip])
+    } else {
+        placed
+    }
+}
+
 // Применяем одну команду к документу.
 // Функция не знает про ревизию, историю и жесты: их ведёт владелец документа.
 /// Выполняет многошаговую операцию над копией: отказ на полпути не трогает документ.
@@ -380,14 +390,19 @@ fn apply_one(
             at,
             links,
         } => staged(document, |document| {
+            let matched = document.match_first_clip(media);
             document
                 .place_source(media, edit, at, links)
-                .map(media_placed)
+                .map(|inserted| first_media_placed(inserted, matched))
         }),
-        EditorCommand::InsertMedia { spec, place } => document
-            .insert_media(spec, place)
-            .map(media_placed)
-            .map_err(CommandError::Clip),
+        EditorCommand::InsertMedia { spec, place } => staged(document, |document| {
+            let matched = spec
+                .picture_source()
+                .is_some_and(|media| document.match_first_clip(media));
+            document
+                .insert_media(spec, place)
+                .map(|inserted| first_media_placed(inserted, matched))
+        }),
         // Добавление медиаисточника: идентификатор выдаёт владелец документа.
         EditorCommand::AddMediaSource { spec } => document
             .add_source(spec)

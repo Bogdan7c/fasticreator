@@ -110,6 +110,17 @@ impl FrameRate {
         .filter_map(|(numerator, denominator)| Self::new(numerator, denominator).ok())
     }
 
+    /// Употребительная частота, которую на самом деле имеет измеренная: камера пишет чуть
+    /// неровно. `None` — ничего близкого: замедленная съёмка или рваная запись экрана.
+    pub fn closest_common(self) -> Option<Self> {
+        /// Меньше половины расстояния между 24 и 25, но больше неровности любой камеры.
+        const TOLERANCE: f64 = 0.005;
+        let deviation = |common: &Self| (self.fps.as_f64() / common.fps.as_f64() - 1.0).abs();
+        Self::common()
+            .filter(|common| deviation(common) <= TOLERANCE)
+            .min_by(|left, right| deviation(left).total_cmp(&deviation(right)))
+    }
+
     // Отдаём частоту кадров точной дробью.
     // Файл проекта хранит именно числитель и знаменатель: 29.97 не превращается в приближение.
     pub const fn ratio(self) -> Rational {
@@ -403,6 +414,10 @@ impl ProjectSettings {
     }
 
     // Собираем копию настроек с другим размером кадра проекта.
+    pub const fn with_frame_rate(self, frame_rate: FrameRate) -> Self {
+        Self { frame_rate, ..self }
+    }
+
     pub const fn with_frame_size(self, frame_size: FrameSize) -> Self {
         // Заменяем только геометрию кадра, сохраняя частоту, звук и качество preview.
         Self {

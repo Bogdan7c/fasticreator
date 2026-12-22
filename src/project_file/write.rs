@@ -16,7 +16,7 @@ use crate::model::media::MediaKind;
 // Импортируем типы документа, которые описывает файл.
 use crate::model::project::{Clip, ClipContent, Project, Track, TrackKind};
 // Импортируем настройки проекта: размер кадра, частота и звук.
-use crate::model::settings::{PreviewQuality, ProjectSettings};
+use crate::model::settings::{FrameRate, PreviewQuality, ProjectSettings};
 // Импортируем полуоткрытые интервалы: в файл они попадают началом и концом в тиках.
 use crate::model::time::TimeRange;
 
@@ -70,8 +70,6 @@ fn project_file(project: &Project) -> ProjectFile {
 
 // Описываем настройки проекта.
 fn settings_file(settings: ProjectSettings) -> SettingsFile {
-    // Частота кадров записывается точной дробью, а не округлённым числом.
-    let frame_rate = settings.frame_rate().ratio();
     // Параметры звука проекта.
     let audio = settings.audio();
     // Собираем четыре раздела настроек.
@@ -84,12 +82,7 @@ fn settings_file(settings: ProjectSettings) -> SettingsFile {
             height: settings.frame_size().height(),
         },
         // Частота кадров проекта.
-        frame_rate: FrameRateFile {
-            // Числитель частоты.
-            numerator: u32::try_from(frame_rate.numerator()).unwrap_or(u32::MAX),
-            // Знаменатель частоты.
-            denominator: u32::try_from(frame_rate.denominator()).unwrap_or(u32::MAX),
-        },
+        frame_rate: frame_rate_file(settings.frame_rate()),
         // Параметры звука проекта.
         audio: AudioFile {
             // Частота дискретизации в герцах.
@@ -139,9 +132,19 @@ fn source_file(source: &crate::model::media::MediaSource) -> SourceFile {
             // Высота подтверждённого видеокадра.
             height: frame_size.height(),
         }),
+        frame_rate: source.frame_rate().map(frame_rate_file),
         still: source.is_still(),
         // Путь к файлу материала, если он записан в документе.
         path: source.asset_path().map(str::to_string),
+    }
+}
+
+/// Частота хранится дробью: 29.97 не превращается в приближение.
+fn frame_rate_file(frame_rate: FrameRate) -> FrameRateFile {
+    let ratio = frame_rate.ratio();
+    FrameRateFile {
+        numerator: u32::try_from(ratio.numerator()).unwrap_or(u32::MAX),
+        denominator: u32::try_from(ratio.denominator()).unwrap_or(u32::MAX),
     }
 }
 
@@ -507,6 +510,7 @@ mod tests {
                 duration: Time::try_from_secs_f64(20.0).unwrap(),
                 // Тестовый source не задаёт отдельную geometry видеопотока.
                 frame_size: None,
+                frame_rate: None,
                 still: false,
                 // Путь к файлу материала.
                 asset_path: Some("/media/clip.mp4".to_string()),

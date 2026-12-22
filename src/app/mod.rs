@@ -1108,6 +1108,10 @@ impl EditorApp {
                     // Звук и legacy provider не выдумывают размер кадра.
                     None => spec,
                 };
+                let spec = match report.frame_rate() {
+                    Some(frame_rate) => spec.with_frame_rate(frame_rate),
+                    None => spec,
+                };
                 let spec = if report.is_still() {
                     spec.into_still_image()
                 } else {

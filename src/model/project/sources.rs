@@ -62,6 +62,10 @@ impl Project {
             // Старые и тестовые источники сохраняют неизвестную геометрию.
             None => built,
         };
+        let built = match spec.frame_rate() {
+            Some(frame_rate) => built.with_frame_rate(frame_rate),
+            None => built,
+        };
         // Путь ставится отдельным шагом: он появляется только у источника из файла.
         let source = match spec.asset_path() {
             // Путь записан: он проверяется и попадает в документ вместе с источником.

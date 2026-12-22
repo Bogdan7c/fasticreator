@@ -77,7 +77,7 @@ const LIBRARY_GRID_SCROLL: &str = "library_grid";
 // Наименьшая ширина карточки в сетке.
 const MIN_CELL_WIDTH: f32 = 72.0;
 // Наибольшая ширина карточки: шире она выглядит растянутой.
-const MAX_CELL_WIDTH: f32 = 140.0;
+const MAX_CELL_WIDTH: f32 = 160.0;
 // Промежуток между карточками в ряду.
 const GRID_GAP: f32 = 8.0;
 // Отступ между рядами карточек.

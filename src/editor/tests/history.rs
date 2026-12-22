@@ -698,3 +698,37 @@ fn replacing_document_stops_gesture_and_clears_history() {
     // Новый проект ещё не сохраняли и не меняли.
     assert_eq!(test.controller.save_state(), SaveState::NeverSaved);
 }
+
+/// Подстройка проекта под первое видео и сам клип — одна правка для отмены.
+#[test]
+fn undo_returns_the_project_format_together_with_the_first_clip() {
+    use crate::model::media::{MediaSourceSpec, MediaStreams};
+    use crate::model::project::{LinkPolicy, SourceEdit};
+    use crate::model::settings::{FrameRate, FrameSize};
+
+    let mut controller = EditorController::new(Project::new(ProjectSettings::default()));
+    let vertical = MediaSourceSpec::new(
+        "phone.mp4",
+        MediaStreams::only(MediaKind::Video),
+        Time::try_from_secs_f64(3.0).unwrap(),
+    )
+    .with_video_frame_size(FrameSize::new(1080, 1920).unwrap())
+    .with_frame_rate(FrameRate::whole(60).unwrap());
+    controller
+        .apply(EditorCommand::AddMediaSource { spec: vertical })
+        .unwrap();
+    let media = controller.document().media_sources()[0].id();
+    controller
+        .apply(EditorCommand::PlaceSource {
+            media,
+            edit: SourceEdit::Append,
+            at: Time::ZERO,
+            links: LinkPolicy::PreserveLinks,
+        })
+        .unwrap();
+    let label = |controller: &EditorController| controller.document().settings().label();
+    assert_eq!(label(&controller), "1080×1920 60fps");
+    controller.undo().unwrap();
+    assert_eq!(label(&controller), "1920×1080 30fps");
+    assert_eq!(controller.document().clip_count(), 0);
+}

@@ -439,6 +439,7 @@ fn source_frame_geometry_survives_round_trip() {
     let mut project = Project::new(ProjectSettings::default());
     // Вертикальный source отличается от обычного широкого холста проекта.
     let portrait = FrameSize::new(1080, 1920).expect("valid portrait source geometry");
+    let rate = crate::model::settings::FrameRate::new(30_000, 1001).unwrap();
     // Источник получает geometry через production specification boundary.
     let media = project
         .add_source(
@@ -447,7 +448,8 @@ fn source_frame_geometry_survives_round_trip() {
                 MediaStreams::only(MediaKind::Video),
                 Time::from_ticks(10),
             )
-            .with_video_frame_size(portrait),
+            .with_video_frame_size(portrait)
+            .with_frame_rate(rate),
         )
         .expect("portrait source is valid");
     let restored =
@@ -459,6 +461,10 @@ fn source_frame_geometry_survives_round_trip() {
             .expect("portrait source is restored")
             .frame_size(),
         Some(portrait)
+    );
+    assert_eq!(
+        restored.media_source(media).unwrap().frame_rate(),
+        Some(rate)
     );
 }
 

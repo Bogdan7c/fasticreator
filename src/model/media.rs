@@ -7,7 +7,7 @@ use crate::model::error::ModelError;
 // Импортируем устойчивые идентификаторы: реестр адресует источники, а план удаления — клипы.
 use crate::model::ids::{ClipId, MediaId};
 // Импортируем размер видеокадра: library thumbnail берёт пропорции из источника, не из проекта.
-use crate::model::settings::FrameSize;
+use crate::model::settings::{FrameRate, FrameSize};
 
 // Сессионные адреса содержимого отделены от данных источника.
 mod content;
@@ -91,6 +91,8 @@ pub struct MediaSource {
     duration: Time,
     // Собственная геометрия видеопотока, если разбор её подтвердил.
     frame_size: Option<FrameSize>,
+    /// Средняя частота кадров видео, как её измерил разбор.
+    frame_rate: Option<FrameRate>,
     /// Неподвижная картинка: `duration` — лишь привычная длина её клипа, а не предел.
     still: bool,
     // Путь к файлу материала, записанный в документе.
@@ -138,6 +140,7 @@ impl MediaSource {
             duration,
             // Геометрия появляется только из отчёта разбора или файла проекта.
             frame_size: None,
+            frame_rate: None,
             still: false,
             // Путь ставится отдельным шагом: он появляется, когда файл выбран и разобран.
             asset_path: None,
@@ -187,6 +190,15 @@ impl MediaSource {
     /// Неподвижная картинка: её клипы — стоп-кадры любой длины.
     pub const fn is_still(&self) -> bool {
         self.still
+    }
+
+    pub const fn with_frame_rate(mut self, frame_rate: FrameRate) -> Self {
+        self.frame_rate = Some(frame_rate);
+        self
+    }
+
+    pub const fn frame_rate(&self) -> Option<FrameRate> {
+        self.frame_rate
     }
 
     // Записываем подтверждённую геометрию видеопотока.
@@ -266,6 +278,8 @@ pub struct MediaSourceSpec {
     duration: Time,
     // Геометрия видеопотока, если её подтвердил разбор.
     frame_size: Option<FrameSize>,
+    /// Средняя частота кадров видео, как её измерил разбор.
+    frame_rate: Option<FrameRate>,
     /// Неподвижная картинка.
     still: bool,
     // Путь к файлу материала, если источник пришёл из файла.
@@ -293,6 +307,7 @@ impl MediaSourceSpec {
             duration,
             // Источник без отчёта не придумывает собственную геометрию.
             frame_size: None,
+            frame_rate: None,
             still: false,
             // Пути нет: источник не привязан к файлу.
             asset_path: None,
@@ -309,6 +324,15 @@ impl MediaSourceSpec {
         self.asset_path = Some(path.to_string());
         // Возвращаем описание для цепочки вызовов.
         self
+    }
+
+    pub const fn with_frame_rate(mut self, frame_rate: FrameRate) -> Self {
+        self.frame_rate = Some(frame_rate);
+        self
+    }
+
+    pub const fn frame_rate(&self) -> Option<FrameRate> {
+        self.frame_rate
     }
 
     // Приписываем описанию подтверждённую геометрию видеопотока.

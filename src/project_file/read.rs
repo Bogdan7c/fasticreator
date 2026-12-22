@@ -226,6 +226,12 @@ fn source_of(file: &SourceFile) -> Result<SourceRestore, LoadError> {
         duration: Time::from_ticks(file.duration_ticks),
         // Геометрия проходит тот же конструктор, что и frame size холста.
         frame_size: source_frame_size_of(file.frame_size.as_ref())?,
+        frame_rate: file
+            .frame_rate
+            .as_ref()
+            .map(|rate| FrameRate::new(rate.numerator, rate.denominator))
+            .transpose()
+            .map_err(LoadError::Value)?,
         still: file.still,
         // Путь к файлу материала, если он записан.
         asset_path: file.path.clone(),

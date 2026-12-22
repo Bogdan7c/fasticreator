@@ -114,6 +114,9 @@ pub struct SourceFile {
     // Геометрия видеопотока, если разбор её подтвердил; отсутствие совместимо со старым файлом.
     #[serde(default)]
     pub frame_size: Option<FrameSizeFile>,
+    /// Частота кадров видео; в старых файлах её нет.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_rate: Option<FrameRateFile>,
     /// Неподвижная картинка: её клипы не ограничены длительностью источника.
     #[serde(default, skip_serializing_if = "is_default")]
     pub still: bool,

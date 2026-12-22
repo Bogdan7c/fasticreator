@@ -46,6 +46,7 @@ mod source_edits;
 pub(crate) mod sources;
 // Подмодуль проверки места под правку: влезет ли клип сюда и кто ему мешает.
 mod fine_trim;
+mod first_clip;
 mod media_insert;
 mod motion;
 mod operations;
@@ -278,6 +279,14 @@ impl ClipSpec {
     pub const fn stream(&self) -> MediaKind {
         // Поток выбирает вызывающий код: разбор его подтвердил.
         self.stream
+    }
+
+    /// Источник картинки клипа; `None` — клип без видео: звук или титр.
+    pub(crate) fn picture_source(&self) -> Option<MediaId> {
+        match (&self.content, self.stream) {
+            (ClipContent::Media(media), MediaKind::Video) => Some(*media),
+            _ => None,
+        }
     }
 
     // Описываем медиаклип с явным потоком источника: ролик берёт кадры, звук берёт волну.

@@ -3,7 +3,7 @@
 // Импортируем потоки материала и вид содержимого: их называет документ, а не медиасервис.
 use crate::model::media::{MediaKind, MediaStreams};
 // Импортируем размер кадра: его тоже описывает модель проекта.
-use crate::model::settings::FrameSize;
+use crate::model::settings::{FrameRate, FrameSize};
 // Импортируем точное время и интервал: длительность источника и диапазон формы волны.
 use crate::model::time::{Time, TimeRange};
 
@@ -21,6 +21,7 @@ pub struct SourceReport {
     has_audio: bool,
     // Размер кадра видеопотока: у звукового файла его нет.
     frame_size: Option<FrameSize>,
+    frame_rate: Option<FrameRate>,
     /// Неподвижная картинка.
     still: bool,
 }
@@ -42,6 +43,7 @@ impl SourceReport {
             has_audio: false,
             // Размер кадра появится вместе с видеопотоком.
             frame_size: None,
+            frame_rate: None,
             still: false,
         }
     }
@@ -57,6 +59,18 @@ impl SourceReport {
             // Остальные поля отчёта не меняются.
             ..self
         }
+    }
+
+    /// Называет измеренную частоту кадров видео.
+    pub const fn with_frame_rate(self, frame_rate: FrameRate) -> Self {
+        Self {
+            frame_rate: Some(frame_rate),
+            ..self
+        }
+    }
+
+    pub const fn frame_rate(&self) -> Option<FrameRate> {
+        self.frame_rate
     }
 
     // Объявляем звуковой поток найденным.

@@ -13,7 +13,7 @@ use crate::{
     },
     model::{
         media::MediaKind,
-        settings::FrameSize,
+        settings::{FrameRate, FrameSize},
         time::{Time, TimeRange},
     },
 };
@@ -264,6 +264,12 @@ fn source_report(
             },
         )?;
         report = report.with_video(size);
+        let rate = video.frame_rate;
+        if let Some(rate) =
+            rate.and_then(|rate| FrameRate::new(rate.numerator, rate.denominator).ok())
+        {
+            report = report.with_frame_rate(rate);
+        }
     }
     if info.duration.is_none() {
         report = report.into_still_image();
