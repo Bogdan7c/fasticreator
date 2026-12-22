@@ -5,14 +5,13 @@ mod exposure;
 mod fusion;
 mod geometry;
 mod layers;
+mod letters;
 mod lut;
 mod mask;
 mod output;
 mod passes;
 mod readers;
 mod source;
-mod text;
-mod text_wrap;
 
 #[cfg(test)]
 mod exposure_tests;
@@ -24,6 +23,8 @@ mod nested_tests;
 mod reference;
 #[cfg(test)]
 mod tests;
+
+pub use letters::{text_origin, typeset};
 
 use crate::{
     decode::stream::DecodePath,
@@ -77,8 +78,9 @@ type ClipPath = Vec<u64>;
 
 /// Что показывает клип, до масштаба и эффектов.
 enum ClipPicture<'timeline> {
-    /// Кадр файла или титр: картинка уже в видеопамяти.
+    /// Кадр файла: картинка уже в видеопамяти.
     Decoded(SourcePicture),
+    Text(&'timeline crate::timeline::TextContent),
     /// Несколько кадров файла, которые смешаются в один.
     Exposed(exposure::Exposed),
     /// Другой монтаж: его ещё предстоит нарисовать.
@@ -86,12 +88,14 @@ enum ClipPicture<'timeline> {
 }
 
 impl ClipPicture<'_> {
-    fn display_size(&self) -> (f64, f64) {
+    /// `project` — кадр, в котором лежит клип: титр занимает его целиком.
+    fn display_size(&self, project: PixelSize) -> (f64, f64) {
         match self {
             Self::Decoded(picture) => picture.display_size(),
             Self::Exposed(pictures) => pictures
                 .first()
                 .map_or((0.0, 0.0), |(picture, _)| picture.display_size()),
+            Self::Text(_) => (f64::from(project.width), f64::from(project.height)),
             Self::Montage(_, montage) => (
                 f64::from(montage.canvas.width),
                 f64::from(montage.canvas.height),
@@ -105,7 +109,7 @@ pub struct FrameRenderer {
     passes: Passes,
     luts: lut::LutCache,
     masks: mask::MaskCache,
-    texts: text::TextCache,
+    texts: letters::TextCache,
     readers: HashMap<ClipPath, OpenReader>,
     /// Холсты прошлых кадров служат следующим.
     canvases: CanvasPool,
@@ -163,7 +167,7 @@ impl FrameRenderer {
             passes: Passes::new(gpu, shaders, pace),
             luts: lut::LutCache::default(),
             masks: mask::MaskCache::default(),
-            texts: text::TextCache::default(),
+            texts: letters::TextCache::default(),
             readers: HashMap::new(),
             canvases: CanvasPool::default(),
             frame_number: 0,
@@ -265,8 +269,9 @@ impl FrameRenderer {
     pub(crate) fn reload_shaders(&mut self) -> bool {
         let changed = self.passes.reload_changed();
         if changed {
-            // Готовые маски нарисованы прежним шейдером.
+            // Готовые маски и титры нарисованы прежним шейдером.
             self.masks.clear();
+            self.texts.clear();
         }
         changed
     }
@@ -324,6 +329,7 @@ impl FrameRenderer {
     pub fn close_sources(&mut self) {
         self.readers.clear();
         self.masks.clear();
+        self.texts.clear();
         self.canvases.clear();
     }
 
@@ -435,11 +441,11 @@ impl FrameRenderer {
         if style.opacity <= 0.0 {
             return Ok(canvas);
         }
-        let Some(source) = self.clip_source(assembly, clip, &style)? else {
+        let Some(source) = self.clip_source(assembly, clip)? else {
             return Ok(canvas);
         };
         let (project, output) = (assembly.scene.timeline.canvas, assembly.scene.output);
-        let source_size = source.display_size();
+        let source_size = source.display_size(assembly.scene.timeline.canvas);
         let Some(placement) = Placement::new(source_size, &style, project, output) else {
             return Ok(canvas);
         };
@@ -456,6 +462,17 @@ impl FrameRenderer {
                     return Ok(canvas);
                 };
                 (Chain::over(mixed, size), placement.pixels_per_unit)
+            }
+            ClipPicture::Text(content) => {
+                let title = self.texts.picture(
+                    &mut self.passes,
+                    &mut assembly.graph,
+                    content,
+                    assembly.scene.at,
+                    project,
+                    geometry::text_raster(&style, project, output),
+                )?;
+                (Chain::over(title.image, title.size), title.pixels_per_unit)
             }
             ClipPicture::Montage(segment, montage) => {
                 let size = geometry::montage_raster(&style, output);
@@ -573,21 +590,11 @@ impl FrameRenderer {
         &mut self,
         assembly: &mut Assembly<'timeline>,
         clip: &'timeline VisualClip,
-        style: &VisualStyle,
     ) -> Result<Option<ClipPicture<'timeline>>> {
         match &clip.content {
             // Корректирующий слой меняет готовый холст в `adjust`.
             VisualContent::Missing | VisualContent::Adjustment => Ok(None),
-            VisualContent::Text(content) => {
-                let (size, pixels_per_unit) = geometry::text_raster(
-                    style,
-                    assembly.scene.timeline.canvas,
-                    assembly.scene.output,
-                );
-                self.texts
-                    .picture(self.passes.gpu(), content, size, pixels_per_unit)
-                    .map(|picture| Some(ClipPicture::Decoded(picture)))
-            }
+            VisualContent::Text(content) => Ok(Some(ClipPicture::Text(content))),
             VisualContent::Media(segment) => {
                 let file = match &segment.material {
                     Material::File(file) => file,

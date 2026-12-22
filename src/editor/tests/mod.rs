@@ -4,6 +4,7 @@
 use super::*;
 // Импортируем стиль клипа: правка свойств идёт готовым значением.
 use crate::model::clip_style::ClipStyle;
+use crate::model::text::TextEdit;
 // Импортируем устойчивые идентификаторы документа.
 use crate::model::ids::{ClipId, MarkerId, MediaId, TrackId};
 // Импортируем вид материала: от него зависит, на какую дорожку встанет клип.
@@ -217,9 +218,9 @@ fn text_command_updates_content_and_undo_restores_it() {
 
     let outcome = test
         .controller
-        .apply(EditorCommand::SetClipText {
+        .apply(EditorCommand::EditClipText {
             clip: text_clip,
-            text: "Edited title".to_owned(),
+            edit: TextEdit::Write("Edited title".to_owned()),
         })
         .expect("text command must succeed");
     assert_eq!(

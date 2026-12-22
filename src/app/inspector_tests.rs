@@ -498,7 +498,7 @@ fn a_new_title_shows_its_text_field_after_a_scrolled_clip() {
     window.app().create_title();
     window.settle();
     let role = egui::accesskit::Role::Slider;
-    let size = window.harness.get_by_role_and_label(role, "Font size");
+    let size = window.harness.get_by_role_and_label(role, "Size");
     let size = size.rect();
     assert!(size.top() > 60.0 && size.bottom() < 300.0, "{size:?}");
 }

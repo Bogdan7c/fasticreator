@@ -13,7 +13,8 @@
 // Импортируем стиль клипа: внешний вид живёт отдельно от времени.
 use crate::model::clip_style::ClipStyle;
 // Импортируем творческие данные клипа и переходы проекта.
-use crate::model::creative::{EffectStack, TextPresentation, Transition};
+use crate::model::creative::{EffectStack, Transition};
+use crate::model::text::{SubtitleOrigin, TextEditError, TextPresentation};
 // Импортируем типизированные keyframe-дорожки и их причины отказа.
 use crate::model::keyframe::{ClipKeyframes, KeyframeError};
 use crate::model::mask::MaskStack;
@@ -68,6 +69,7 @@ mod ripple;
 mod ripple_start;
 // Разрез нескольких клипов в одной точке.
 mod split;
+mod titles;
 mod track_cleanup;
 // Подмодуль сборки документа из внешнего описания: сюда приходит файл проекта.
 pub mod restore;
@@ -252,7 +254,7 @@ pub struct ClipSpec {
     // Содержимое клипа: медиаисточник или собственный текст.
     content: ClipContent,
     // Текстовое назначение и минимальный стиль. У media-клипа этого поля нет.
-    text_presentation: Option<TextPresentation>,
+    text_presentation: Option<Box<TextPresentation>>,
     // Поток источника, который берёт клип: кадры или звук. У текста значения нет.
     stream: MediaKind,
     // Диапазон клипа на таймлайне: полуоткрытый `[начало, конец)`.
@@ -366,7 +368,7 @@ impl ClipSpec {
                 text: text.to_string(),
             },
             // Обычный текстовый клип получает отдельное назначение и минимальный стиль.
-            text_presentation: Some(TextPresentation::title()),
+            text_presentation: Some(Box::new(TextPresentation::title())),
             // У текста потока нет: значение несущественно, поэтому ставим видео.
             stream: MediaKind::Video,
             // Диапазон уже проверен типом.
@@ -380,7 +382,9 @@ impl ClipSpec {
 
     /// Подбирает размер букв нового титра под кадр проекта. Остальные клипы не меняются.
     pub fn with_text_fitted_to(mut self, frame: FrameSize) -> Self {
-        self.text_presentation = self.text_presentation.map(|text| text.fitted_to(frame));
+        self.text_presentation = self
+            .text_presentation
+            .map(|text| Box::new(text.fitted_to(frame)));
         self
     }
 
@@ -390,8 +394,16 @@ impl ClipSpec {
             name,
             text,
             timeline,
-            TextPresentation::subtitle(crate::model::creative::SubtitleOrigin::Manual),
+            TextPresentation::subtitle(SubtitleOrigin::Manual),
         )
+    }
+
+    /// Надевает готовый вид на новый титр.
+    pub fn with_text_template(mut self, template: &crate::model::text::TextTemplate) -> Self {
+        if let Some(text) = &mut self.text_presentation {
+            text.wear(template);
+        }
+        self
     }
 
     // Общая сборка текста: публичные named constructors выше не дают панели подменить origin.
@@ -406,7 +418,7 @@ impl ClipSpec {
             content: ClipContent::Text {
                 text: text.to_string(),
             },
-            text_presentation: Some(text_presentation),
+            text_presentation: Some(Box::new(text_presentation)),
             stream: MediaKind::Video,
             timeline,
             source_start: Time::ZERO,
@@ -426,7 +438,7 @@ pub struct Clip {
     // На что ссылается клип: медиаисточник или собственный текст.
     content: ClipContent,
     // Назначение и минимальный стиль text-клипа. Media не держит фиктивный текстовый стиль.
-    text_presentation: Option<TextPresentation>,
+    text_presentation: Option<Box<TextPresentation>>,
     // Поток источника, который берёт клип: кадры или звук.
     stream: MediaKind,
     // Диапазон клипа на таймлайне.
@@ -530,8 +542,8 @@ impl Clip {
     }
 
     // Отдаём текстовые свойства только текстовому клипу.
-    pub const fn text_presentation(&self) -> Option<TextPresentation> {
-        self.text_presentation
+    pub fn text_presentation(&self) -> Option<&TextPresentation> {
+        self.text_presentation.as_deref()
     }
 
     // Отдаём упорядоченный стек effects и filters только для чтения.
@@ -697,6 +709,8 @@ pub enum ClipOpError {
     LinkedTrackLocked,
     // Команда текста адресована медиаклипу, у которого нет собственного текста проекта.
     TextContentExpected,
+    /// Правка титра не подходит к его тексту.
+    Text(TextEditError),
     /// Под слоем нет ничего, что он мог бы изменить.
     NothingBeneathLayer,
     /// Главная дорожка — самая нижняя: слою под ней менять нечего.

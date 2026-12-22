@@ -7,15 +7,29 @@ use crate::library::CreativeEntry;
 use crate::model::effects::{BuiltInEffect, BuiltInTransition};
 use crate::theme::shape::CARD_RADIUS;
 use crate::theme::{SampleArt, SceneColors};
+use crate::title_styles::TitleStyles;
+use crate::widgets::letter_art;
 use egui::{
     Align2, Color32, FontId, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2, lerp, pos2, vec2,
 };
 
-pub(super) fn paint(painter: &Painter, rect: Rect, entry: CreativeEntry, config: &AppConfig) {
+pub(super) fn paint(
+    painter: &Painter,
+    rect: Rect,
+    entry: CreativeEntry,
+    styles: &TitleStyles,
+    config: &AppConfig,
+) {
     let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
     let art = &config.theme.sample;
     match entry {
         CreativeEntry::Title => text(&painter, rect, rect.center(), "Title", 18.0, config),
+        CreativeEntry::TitleStyle(place) => {
+            painter.rect_filled(rect, CARD_RADIUS, art.title);
+            if let Some(template) = styles.get(place) {
+                letter_art::style_sample(&painter, rect, &template.style, "My title");
+            }
+        }
         CreativeEntry::Subtitle => {
             scene(&painter, rect, art.day);
             let low = rect.center_bottom() - vec2(0.0, 10.0);

@@ -10,6 +10,7 @@ pub(crate) mod plan;
 pub(crate) mod playback;
 pub(crate) mod provider;
 mod timeline;
+pub(crate) mod titles;
 
 pub(crate) use media_engine::render::check_lut_file;
 

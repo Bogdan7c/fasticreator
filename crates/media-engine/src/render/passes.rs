@@ -44,6 +44,12 @@ pub(super) enum Shader {
     Screen,
     LumaPlane,
     ChromaPlane,
+    /// Лист с расстояниями до краёв букв.
+    GlyphSheet,
+    /// Буквы поверх уже нарисованного.
+    Letters,
+    /// Объединение букв: перекрытия не становятся плотнее.
+    LettersUnited,
 }
 
 impl Shader {
@@ -57,6 +63,10 @@ impl Shader {
             Self::Transition => ("transition.wgsl", include_str!("shaders/transition.wgsl")),
             Self::Screen | Self::LumaPlane | Self::ChromaPlane => {
                 ("output.wgsl", include_str!("shaders/output.wgsl"))
+            }
+            Self::GlyphSheet => ("glyph_sheet.wgsl", include_str!("shaders/glyph_sheet.wgsl")),
+            Self::Letters | Self::LettersUnited => {
+                ("letters.wgsl", include_str!("shaders/letters.wgsl"))
             }
         };
         EmbeddedShader { file, text }
@@ -73,6 +83,8 @@ impl Shader {
             Self::Screen => ("fullscreen", "screen"),
             Self::LumaPlane => ("fullscreen", "luma_plane"),
             Self::ChromaPlane => ("fullscreen", "chroma_plane"),
+            Self::GlyphSheet => ("place_cell", "distances"),
+            Self::Letters | Self::LettersUnited => ("place_shape", "paint"),
         }
     }
 
@@ -81,9 +93,33 @@ impl Shader {
         matches!(self, Self::Composite | Self::CompositeMasked)
     }
 
-    /// Маска описывает входы сама: контуру не хватило бы места в обычных параметрах.
+    fn blend(self) -> Blend {
+        match self {
+            Self::Letters => Blend::Over,
+            Self::LettersUnited => Blend::Union,
+            _ if self.lays_over() => Blend::Over,
+            _ => Blend::Replace,
+        }
+    }
+
+    fn topology(self) -> Topology {
+        match self {
+            // Фигур много, и полосой их не нарисовать.
+            Self::GlyphSheet | Self::Letters | Self::LettersUnited => Topology::Triangles,
+            _ => Topology::TriangleStrip,
+        }
+    }
+
+    /// Маски и буквы описывают входы сами: контуру не хватило бы места в обычных параметрах.
     fn has_common_inputs(self) -> bool {
-        !matches!(self, Self::Mask | Self::ContourField)
+        !matches!(
+            self,
+            Self::Mask
+                | Self::ContourField
+                | Self::GlyphSheet
+                | Self::Letters
+                | Self::LettersUnited
+        )
     }
 }
 
@@ -109,6 +145,20 @@ pub(super) struct MaskRequest<'a> {
     pub(super) field: Image,
     pub(super) parameters: &'a [u8],
 }
+
+/// Проход, который рисует много четырёхугольников по списку.
+pub(super) struct ListRequest<'a> {
+    pub(super) label: &'a str,
+    pub(super) shader: Shader,
+    pub(super) target: Image,
+    pub(super) load: Load,
+    pub(super) input: Option<Image>,
+    pub(super) parameters: Vec<u8>,
+    pub(super) count: usize,
+}
+
+/// Вершин на четырёхугольник: два треугольника.
+const QUAD_VERTICES: u32 = 6;
 
 /// Конвейеры собираются при первом использовании и живут вместе с рендером.
 pub(super) struct Passes {
@@ -216,6 +266,22 @@ impl Passes {
         Ok(())
     }
 
+    /// Добавляет проход по списку фигур: вершинная ступень сама расставит их по местам.
+    pub(super) fn add_list(&mut self, graph: &mut Graph, request: ListRequest<'_>) -> Result<()> {
+        let pipeline = self.pipeline(request.shader, graph.format(request.target))?;
+        graph.draw(Draw {
+            label: request.label.to_owned(),
+            pipeline,
+            target: request.target,
+            load: request.load,
+            inputs: request.input.into_iter().collect(),
+            sampler: Sampler::LINEAR,
+            parameters: request.parameters,
+            vertices: request.count as u32 * QUAD_VERTICES,
+        });
+        Ok(())
+    }
+
     fn pipeline(&mut self, shader: Shader, target: Format) -> Result<Pipeline> {
         if let Some(pipeline) = self.pipelines.get(&(shader, target)) {
             return Ok(pipeline.clone());
@@ -240,13 +306,8 @@ impl Passes {
             vertex_entry,
             fragment_entry,
             vertices: None,
-            topology: Topology::TriangleStrip,
-            // Смешивание нужно только при укладке слоёв.
-            blend: if shader.lays_over() {
-                Blend::Over
-            } else {
-                Blend::Replace
-            },
+            topology: shader.topology(),
+            blend: shader.blend(),
             target,
         })?;
         Ok(pipeline)

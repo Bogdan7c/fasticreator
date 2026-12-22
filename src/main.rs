@@ -32,6 +32,9 @@ mod state;
 mod timeline;
 // Цвета интерфейса: роли и две палитры.
 mod theme;
+// Сохранённые стили титров и шрифты из файлов.
+mod font_shelf;
+mod title_styles;
 // Декларируем общие средства тестов: они собираются только для cargo test.
 #[cfg(test)]
 mod test_support;
@@ -53,6 +56,8 @@ use model::fixtures::{CliRequest, parse_args, usage};
 fn main() -> anyhow::Result<std::process::ExitCode> {
     // Собираем аргументы запуска без имени программы.
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // И окну, и экспорту нужны одни и те же шрифты.
+    font_shelf::FontShelf::system().connect();
     // Этот ключ передаёт только сам редактор: человеку он не нужен, поэтому в справке его нет.
     if args.first().is_some_and(|flag| flag == export::HELPER_FLAG) {
         return Ok(export::run_helper());
@@ -105,6 +110,10 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
     );
     shell::validate_host_environment()?;
     let shell_settings = shell::WindowSettings::from_request(&config, &run)?;
+    // Список системных шрифтов собирается заранее: первый титр не задержит кадр.
+    std::thread::Builder::new()
+        .name("fonts".to_owned())
+        .spawn(|| lettering::Fonts::shared().families())?;
     // Единственный native host получает готовые настройки и владельцев редактора.
     shell::run(
         move |gpu| EditorApp::start(config, run, gpu),

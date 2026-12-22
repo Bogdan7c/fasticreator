@@ -8,7 +8,9 @@ use crate::model::speed_curve::{
 use crate::model::time::{Time, TimeRange};
 use crate::project_file::LoadError;
 use crate::project_file::read::decode;
-use crate::project_file::schema::{FORMAT_VERSION, FORMAT_VERSION_WITHOUT_LAYERS};
+use crate::project_file::schema::{
+    FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_TEXT_DESIGN,
+};
 use crate::project_file::write::encode;
 use serde_json::{Value, json};
 
@@ -66,7 +68,7 @@ fn a_speed_curve_survives_the_file() {
     };
     let before = project(ramped(), rendering);
     let file = file_of(&before);
-    assert_eq!(file["version"], FORMAT_VERSION);
+    assert_eq!(file["version"], FORMAT_VERSION_WITHOUT_TEXT_DESIGN);
     assert!(reopen(&file).unwrap() == before);
 }
 

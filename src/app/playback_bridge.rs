@@ -4,7 +4,7 @@
 //! Правки документа не останавливают проигрывание: новая версия монтажа передаётся
 //! проигрывателю только когда меняется то, что видно или слышно.
 use super::{EditorApp, presentation::FramePresentation};
-use crate::ui::inspector::BlendPreview;
+use crate::ui::inspector::LivePreview;
 use crate::{
     editor::DocumentRevision,
     engine::{
@@ -32,7 +32,7 @@ const MAX_SHUTTLE_RATE: f64 = 8.0;
 /// Версия документа, которую проигрыватель уже получил.
 struct Loaded {
     /// Режим наложения, на строке которого стоит мышь.
-    blend_preview: Option<BlendPreview>,
+    preview: Option<LivePreview>,
     revision: DocumentRevision,
     offline: HashSet<MediaId>,
     plan: Arc<PlaybackPlan>,
@@ -115,21 +115,21 @@ impl PlaybackBridge {
         project: &Project,
         revision: DocumentRevision,
         offline: &[MediaId],
-        blend_preview: Option<&BlendPreview>,
+        preview: Option<&LivePreview>,
         player: &mut PlayerState,
     ) {
         let offline: HashSet<MediaId> = offline.iter().copied().collect();
         if let Some(loaded) = &self.loaded
             && loaded.revision == revision
             && loaded.offline == offline
-            && loaded.blend_preview.as_ref() == blend_preview
+            && loaded.preview.as_ref() == preview
         {
             return;
         }
         let Some(device) = &mut self.device else {
             return;
         };
-        let previewed = blend_preview.map(|preview| with_blend(project, preview));
+        let previewed = preview.map(|preview| preview.applied_to(project));
         let project = previewed.as_ref().unwrap_or(project);
         let plan = match PlaybackPlan::snapshot(project) {
             Ok(plan) => Arc::new(plan),
@@ -143,7 +143,7 @@ impl PlaybackBridge {
         let previous = self.loaded.replace(Loaded {
             revision,
             offline: offline.clone(),
-            blend_preview: blend_preview.cloned(),
+            preview: preview.cloned(),
             plan: plan.clone(),
         });
         // Маркеры, выделение и блокировка дорожек на картинку не влияют.
@@ -395,23 +395,6 @@ fn step_frames(rate: crate::model::settings::FrameRate, from: Time, frames: i32)
     to_project_time(rate.frame_start(index.saturating_add(i64::from(frames)).max(0)))
 }
 
-/// Копия монтажа, где у клипов уже выбран показываемый режим.
-fn with_blend(project: &Project, preview: &BlendPreview) -> Project {
-    let mut project = project.clone();
-    for id in &preview.clips {
-        let Some(clip) = project.clip(*id) else {
-            continue;
-        };
-        let mut style = clip.style().clone();
-        style.blend = preview.mode;
-        // Запертый клип останется прежним: у него и список закрыт.
-        if let Err(error) = project.set_clip_style(*id, style) {
-            eprintln!("Blend preview: {error:?}");
-        }
-    }
-    project
-}
-
 impl EditorApp {
     pub(super) fn pump_playback(&mut self, context: &egui::Context) {
         self.sync_playback_plan();
@@ -428,14 +411,14 @@ impl EditorApp {
         self.playback.transport(action, &mut self.state.player);
     }
 
-    /// Показывает режим под мышью. Документ, история и автосохранение о нём не знают.
-    pub(super) fn show_blend_preview(
+    /// Показывает правку под мышью. Документ, история и автосохранение о нём не знают.
+    pub(super) fn show_live_preview(
         &mut self,
-        preview: Option<BlendPreview>,
+        preview: Option<LivePreview>,
         context: &egui::Context,
     ) {
-        if self.blend_preview != preview {
-            self.blend_preview = preview;
+        if self.preview != preview {
+            self.preview = preview;
             context.request_repaint();
         }
     }
@@ -445,7 +428,7 @@ impl EditorApp {
             self.controller.document(),
             self.controller.revision(),
             self.save.unresolved_sources(),
-            self.blend_preview.as_ref(),
+            self.preview.as_ref(),
             &mut self.state.player,
         );
     }

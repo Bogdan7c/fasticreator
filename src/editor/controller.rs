@@ -743,16 +743,17 @@ fn run_command(
             .set_clip_speed_rendering(clip, rendering)
             .map(|outcome| edited(outcome, DocumentChange::ClipSpeedChanged { clip }))
             .map_err(CommandError::Clip),
-        // Текст редактирует только текстовый клип; модель проверяет и вид содержимого, и замок.
-        EditorCommand::SetClipText { clip, text } => document
-            .set_clip_text(clip, text)
-            .map(|outcome| edited(outcome, DocumentChange::ClipTextChanged { clip }))
-            .map_err(CommandError::Clip),
-        // Минимальный style текста меняется отдельной typed командой: content не подменяется.
-        EditorCommand::SetClipTextStyle { clip, style } => document
-            .set_clip_text_style(clip, style)
-            .map(|outcome| edited(outcome, DocumentChange::ClipTextStyleChanged { clip }))
-            .map_err(CommandError::Clip),
+        EditorCommand::EditClipText { clip, edit } => {
+            let change = if edit.changes_letters() {
+                DocumentChange::ClipTextChanged { clip }
+            } else {
+                DocumentChange::ClipTextStyleChanged { clip }
+            };
+            document
+                .edit_clip_text(clip, edit)
+                .map(|outcome| edited(outcome, change))
+                .map_err(CommandError::Clip)
+        }
         // Новый instance получает ID у документа; UI не придумывает его из позиции строки.
         EditorCommand::AddClipEffect { clip, kind } => document
             .add_clip_effect(clip, kind)

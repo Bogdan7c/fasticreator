@@ -10,6 +10,7 @@ use crate::model::effects::{EffectSettings, EffectTarget};
 use crate::model::ids::{ClipId, TrackId};
 use crate::model::project::{ClipSpec, Project, stream_of};
 use crate::model::time::{Time, TimeRange, TimeSpan};
+use crate::title_styles::StylePlace;
 use crate::ui::notices;
 use crate::ui::timeline::{CreativeDrop, layer_range};
 
@@ -34,6 +35,10 @@ impl EditorApp {
         self.create_text(CreativeEntry::Subtitle, self.edit_point());
     }
 
+    pub(super) fn create_styled_title(&mut self, style: StylePlace) {
+        self.create_text(CreativeEntry::TitleStyle(style), self.edit_point());
+    }
+
     fn create_text(&mut self, entry: CreativeEntry, at: Time) {
         let start = at.max(Time::ZERO);
         let end = start.ticks().saturating_add(DEFAULT_TEXT_DURATION.ticks());
@@ -43,7 +48,13 @@ impl EditorApp {
             _ => ClipSpec::text("Title", "Title", range),
         };
         let frame = self.controller.document().settings().frame_size();
-        self.insert_text(spec.with_text_fitted_to(frame));
+        let mut spec = spec.with_text_fitted_to(frame);
+        if let CreativeEntry::TitleStyle(style) = entry
+            && let Some(template) = self.state.title_styles.get(style)
+        {
+            spec = spec.with_text_template(template);
+        }
+        self.insert_text(spec);
     }
 
     /// Плитку отпустили на дорожках: те же правки, что и по щелчку, но место назвал указатель.
@@ -62,7 +73,9 @@ impl EditorApp {
                 CreativeEntry::Transition(kind) => {
                     self.add_transition(&[clip], at, TransitionKind::BuiltIn(kind));
                 }
-                CreativeEntry::Title | CreativeEntry::Subtitle => self.create_text(entry, at),
+                CreativeEntry::Title | CreativeEntry::Subtitle | CreativeEntry::TitleStyle(_) => {
+                    self.create_text(entry, at)
+                }
             },
             CreativeDrop::Layer {
                 entry,
@@ -118,7 +131,10 @@ impl EditorApp {
                 self.add_effect_to(destination, kind);
             }
             CreativeEntry::LutFile => self.ask_for_file(FilePurpose::Lut(destination)),
-            CreativeEntry::Title | CreativeEntry::Subtitle | CreativeEntry::Transition(_) => {}
+            CreativeEntry::Title
+            | CreativeEntry::Subtitle
+            | CreativeEntry::TitleStyle(_)
+            | CreativeEntry::Transition(_) => {}
         }
     }
 

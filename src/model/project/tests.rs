@@ -1,6 +1,7 @@
 //! Тесты документа монтажа: идентификаторы, диапазоны, скорость, маркеры и длительность.
 
 use super::*;
+use crate::model::text::TextEdit;
 use crate::model::time::TimeSpan;
 // Импортируем маркер линейки и его причины отказа: они проверяются вместе с документом.
 use crate::model::marker::MarkerOpError;
@@ -446,7 +447,7 @@ fn text_edit_has_its_own_typed_model_boundary() {
 
     assert_eq!(
         project
-            .set_clip_text(text_clip, "After".to_owned())
+            .edit_clip_text(text_clip, TextEdit::Write("After".to_owned()))
             .expect("editable text clip accepts text"),
         EditOutcome::Changed
     );
@@ -460,7 +461,7 @@ fn text_edit_has_its_own_typed_model_boundary() {
     assert_eq!(project.clip(text_clip).unwrap().speed(), &original_speed);
     assert_eq!(
         project
-            .set_clip_text(text_clip, "After".to_owned())
+            .edit_clip_text(text_clip, TextEdit::Write("After".to_owned()))
             .expect("repeated text is a no-op"),
         EditOutcome::Unchanged
     );
@@ -469,7 +470,7 @@ fn text_edit_has_its_own_typed_model_boundary() {
         .set_track_state(text_track, TrackState::Lock(true))
         .expect("text track can be locked");
     assert_eq!(
-        project.set_clip_text(text_clip, "Blocked".to_owned()),
+        project.edit_clip_text(text_clip, TextEdit::Write("Blocked".to_owned())),
         Err(ClipOpError::TrackLocked)
     );
 
@@ -483,7 +484,7 @@ fn text_edit_has_its_own_typed_model_boundary() {
         Speed::NORMAL,
     );
     assert_eq!(
-        media_project.set_clip_text(media_clip, "Not media".to_owned()),
+        media_project.edit_clip_text(media_clip, TextEdit::Write("Not media".to_owned())),
         Err(ClipOpError::TextContentExpected)
     );
 }

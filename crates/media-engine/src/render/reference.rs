@@ -135,13 +135,15 @@ fn scenes(table: PathBuf) -> Vec<(String, Timeline, f64)> {
     };
     let mut above = footage(2, 1.0);
     above.style = std::sync::Arc::new(FixedStyle(placed, 1.0));
-    let title = VisualContent::Text(TextContent {
+    let title = VisualContent::Text(Box::new(TextContent {
         text: "Титр поверх видео".into(),
-        font_size: 44.0,
-        color: color(255, 200, 40),
+        font: TextFont::default(),
+        parts: Vec::new(),
+        motion: None,
+        look: TextLooks::Constant(TextLook::plain(44.0, color(255, 200, 40))),
         alignment: TextAlignment::Center,
         placement: TextPlacement::Middle,
-    });
+    }));
     let title = clip(3, title, VisualStyle::default());
     add(
         "placed".into(),
@@ -253,6 +255,78 @@ impl EffectSource<Mask> for Moving {
     }
 }
 
+/// Тяжёлый титр: две строки с тенью, свечением и обводкой. Движущийся меняет вид каждый кадр:
+/// все буквы разом крутятся, а размер растёт, поэтому готовой картинки у него не бывает.
+fn rich_title(moves: bool) -> VisualClip {
+    #[derive(Debug)]
+    struct Spin;
+    impl TextMotionSource for Spin {
+        fn poses_at(&self, at: MediaTime, count: &TextCount) -> Vec<UnitPoses> {
+            let pose = TextPose {
+                offset: [0.0, 0.0],
+                scale: 1.0,
+                rotation_degrees: at.as_secs_f64() * 90.0,
+                blur: 0.0,
+                opacity: 1.0,
+            };
+            vec![UnitPoses {
+                unit: TextUnit::Letter,
+                poses: vec![pose; count.of(TextUnit::Letter)],
+            }]
+        }
+
+        fn most_blur(&self, _: MediaTime) -> f64 {
+            0.0
+        }
+    }
+    #[derive(Debug)]
+    struct Growth;
+    impl TextLookSource for Growth {
+        fn look_at(&self, at: MediaTime) -> TextLook {
+            rich_look(180.0 + at.as_secs_f64() * 10.0)
+        }
+    }
+    fn rich_look(size: f64) -> TextLook {
+        let ink = color(255, 122, 26);
+        TextLook {
+            outline: Some(TextOutline {
+                color: ink,
+                width: 6.0,
+            }),
+            glow: Some(TextGlow {
+                color: ink,
+                radius: 40.0,
+            }),
+            shadow: Some(TextShadow {
+                color: color(0, 0, 0),
+                offset: [8.0, 8.0],
+                blur: 20.0,
+            }),
+            ..TextLook::plain(size, color(255, 255, 255))
+        }
+    }
+    let content = TextContent {
+        text: "Большой яркий титр\nв две длинные строки".into(),
+        font: TextFont::default(),
+        parts: Vec::new(),
+        alignment: TextAlignment::Center,
+        placement: TextPlacement::Middle,
+        look: if moves {
+            TextLooks::Animated(std::sync::Arc::new(Growth))
+        } else {
+            TextLooks::Constant(rich_look(180.0))
+        },
+        motion: moves.then(|| std::sync::Arc::new(Spin) as std::sync::Arc<dyn TextMotionSource>),
+    };
+    let mut title = clip(
+        9,
+        VisualContent::Text(Box::new(content)),
+        VisualStyle::default(),
+    );
+    title.range = range(0.0, 4.0);
+    title
+}
+
 /// Скорость сборки кадра. Печатает среднее время и худший кадр. `FASTICUT_SPEED=контур`
 /// оставляет только замеры с таким словом в названии.
 #[test]
@@ -296,7 +370,10 @@ fn reference_speed() {
         effect: VideoEffect::GaussianBlur { radius: 8.0 },
         masks: vec![circle(true)],
     }]);
+    let titled = |title| vec![vec![layer(1, UHD, 0.0, 1.0, vec![])], vec![title]];
     for (name, size, tracks) in [
+        ("4K, титр стоит", UHD, titled(rich_title(false))),
+        ("4K, титр движется по буквам", UHD, titled(rich_title(true))),
         ("один слой", HD, vec![vec![layer(1, HD, 0.0, 1.0, vec![])]]),
         (
             "два слоя с эффектами",

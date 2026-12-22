@@ -1,7 +1,8 @@
 //! Шрифты интерфейса: Inter для текста, JetBrains Mono для времени и чисел.
 //!
 //! Цифры одной ширины нужны таймкоду: иначе он дрожит на каждом кадре воспроизведения.
-//! Оба шрифта свободные (SIL OFL), лицензии лежат рядом с файлами.
+//! Оба шрифта свободные (SIL OFL), лицензии лежат рядом с файлами. Файл Inter хранит крейт
+//! `lettering`: тем же шрифтом по умолчанию набраны титры.
 
 use egui::epaint::text::VariationCoords;
 use egui::{
@@ -21,7 +22,7 @@ const STRONG_WEIGHT: f32 = 620.0;
 /// Ставит шрифты. Вызывается до первого кадра: egui меняет их только между кадрами.
 pub fn install(context: &Context) {
     let mut fonts = FontDefinitions::default();
-    let mut text = FontData::from_static(include_bytes!("fonts/InterVariable.ttf"));
+    let mut text = FontData::from_static(lettering::DEFAULT_FONT);
     text.tweak.coords = VariationCoords::new([(WEIGHT_AXIS, TEXT_WEIGHT)]);
     let digits = FontData::from_static(include_bytes!("fonts/JetBrainsMono-Regular.ttf"));
     for (name, data, family) in [

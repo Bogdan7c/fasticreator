@@ -224,6 +224,12 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
     app.visible_library_media = core::mem::take(&mut library_frame.visible);
     // Применяем намерения библиотеки: импорт, удаление источника и работа с очередью.
     app.apply_library_actions(library_frame.actions);
+    // Выделенные буквы относятся к одному титру: с новым выделением о них забывают.
+    let selected = app.state.selection().clips().to_vec();
+    app.state.title_tool.keep_only(&selected);
+    if app.state.title_tool.take_finished() {
+        app.controller.finish_typing();
+    }
     // Инспектор тянется за левую кромку; его содержимое прокручивается по вертикали.
     let inspector = if inspector_slot.visible {
         // Панель показана: рисуем свойства и забираем действия.
@@ -281,7 +287,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
         inspector::InspectorOutcome::default()
     };
     // Применяем действия инспектора: документ меняется только здесь.
-    if !inspector.actions.is_empty() || inspector.mask.is_some() {
+    if !inspector.actions.is_empty() || inspector.mask.is_some() || inspector.title.is_some() {
         // Иначе правка вошла бы в незаконченную обрезку и отменялась вместе с ней.
         app.finish_open_crop();
     }
@@ -289,12 +295,19 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
     if let Some(request) = inspector.mask {
         app.follow_mask_request(request);
     }
-    app.show_blend_preview(inspector.blend_preview, ui.ctx());
+    if let Some(request) = inspector.title {
+        app.follow_title_request(request);
+    }
+    let preview = app.with_still_title(inspector.preview);
+    app.show_live_preview(preview, ui.ctx());
     if let Some(request) = inspector.request {
         app.invoke_editor_action(request, ui.ctx());
     }
     if let Some(at) = inspector.seek {
         app.apply_transport_action(TransportAction::Seek(at));
+    }
+    if let Some(range) = inspector.play {
+        app.apply_transport_action(TransportAction::PlayRange(range));
     }
     // Центральная зона рисуется последней: она занимает всё, что осталось от панелей.
     let center_margin = margins.center(|panel| app.workspace.settings().panel_visible(panel));

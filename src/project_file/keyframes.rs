@@ -12,6 +12,7 @@ use crate::model::{
         KeyframeTrack, ParameterTracks, StyleParameter,
     },
     mask::{MaskKeyframes, MaskParameter, MaskShape},
+    text::{TextKeyframes, TextParameter},
     time::Time,
 };
 use serde::{Deserialize, Serialize};
@@ -70,6 +71,10 @@ pub(super) fn effect_animation_file(keyframes: &EffectKeyframes) -> Vec<Animated
 
 pub(super) fn mask_animation_file(keyframes: &MaskKeyframes) -> Vec<AnimatedParameterFile> {
     animation_file(keyframes, MaskParameter::key)
+}
+
+pub(super) fn text_animation_file(keyframes: &TextKeyframes) -> Vec<AnimatedParameterFile> {
+    animation_file(keyframes, TextParameter::key)
 }
 
 fn animation_file<K: Ord + Copy>(
@@ -136,6 +141,12 @@ pub(super) fn mask_animation_of(
     animation_of(file, |name| {
         MaskParameter::from_key(name).filter(|parameter| parameter.belongs_to(shape))
     })
+}
+
+pub(super) fn text_animation_of(
+    file: &[AnimatedParameterFile],
+) -> Result<TextKeyframes, LoadError> {
+    animation_of(file, TextParameter::from_key)
 }
 
 fn animation_of<K: Ord + Copy>(

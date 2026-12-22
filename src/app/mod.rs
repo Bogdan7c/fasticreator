@@ -40,6 +40,8 @@ use crate::ui::{export as export_ui, notices, timeline, top_bar};
 // Импортируем доступность контролов: кнопки истории гаснут, когда отменять нечего.
 use crate::widgets::control::Availability;
 // Импортируем владельца настроек рабочего пространства: компоновка окна принадлежит ему.
+use crate::font_shelf::FontShelf;
+use crate::title_styles::TitleStyles;
 use crate::workspace::{Workspace, WorkspaceStore};
 
 // Подмодуль адаптера представления: он владеет текстурами кадров, а не контракт.
@@ -79,6 +81,7 @@ mod creative_actions;
 /// Маска: клавиши и открытие из инспектора.
 mod mask_actions;
 mod preview;
+mod title_actions;
 // Общий маршрут кнопок, shortcut-ов и context menu к существующим владельцам состояния.
 mod edit_operations;
 pub(crate) mod editor_actions;
@@ -109,8 +112,10 @@ pub struct EditorApp {
     fake_playback: Option<crate::engine::fake::FakePlayback>,
     /// Владелец проигрывателя; панели видят только его отражение в состоянии.
     playback: playback_bridge::PlaybackBridge,
-    /// Режим наложения под мышью: просмотр показывает его, документ о нём не знает.
-    blend_preview: Option<crate::ui::inspector::BlendPreview>,
+    /// Правка под мышью: просмотр показывает его, документ о нём не знает.
+    preview: Option<crate::ui::inspector::LivePreview>,
+    /// Шрифты, добавленные из файлов.
+    fonts: FontShelf,
     config: AppConfig,
     state: UiState,
     // Единственный владелец документа монтажа: панели получают его только на чтение.
@@ -178,7 +183,10 @@ impl EditorApp {
         let document = fixture.into_project();
         // Собираем приложение из выбранного документа, места настроек и движка.
         let services = EngineServices::on_gpu(gpu, &config)?;
+        let settings_folder = store.folder();
         let mut app = Self::build(config, document, store, services);
+        app.fonts = FontShelf::system();
+        app.state.title_styles = TitleStyles::load(settings_folder);
         if let Some(path) = run.project_path {
             // Событие разберёт первый кадр окна — тем же путём, что и выбор в диалоге.
             app.save.open_file(path, &mut app.save_events);
@@ -247,7 +255,8 @@ impl EditorApp {
             #[cfg(test)]
             fake_playback: services.fake_playback,
             playback: playback_bridge::PlaybackBridge::new(services.playback),
-            blend_preview: None,
+            preview: None,
+            fonts: FontShelf::default(),
             // Конфиг темы, геометрии и подписей.
             config,
             // Начальное состояние интерфейса.
@@ -311,6 +320,7 @@ impl EditorApp {
         // Старый pointer snapshot и crop mode относятся к прежним ClipId и не переживают проект.
         self.state.canvas.reset();
         self.state.mask_tool.close();
+        self.state.title_tool = Default::default();
         self.state.timeline.range.clear();
         self.state.sequences = SequenceTrail::default();
         // Расчёты прежнего проекта к новому не относятся: очередь начинается с нового поколения.
@@ -840,6 +850,11 @@ impl EditorApp {
                     // Шапка показывает имя открытого файла, а не прежнее название.
                     self.state
                         .set_project_name(picker::project_name_from_path(&path));
+                    let missing = title_actions::missing_fonts(self.controller.document());
+                    if let Some(text) = notices::missing_fonts_text(&missing) {
+                        self.state.notify(text);
+                        continue;
+                    }
                 }
                 // Новый проект тоже заменяет документ: файла у него нет.
                 SaveEvent::ProjectCreated { document } => {
@@ -1219,6 +1234,7 @@ impl EditorApp {
                     self.place_material(material, edit)
                 }
                 LibraryAction::CreateTitle => self.create_title(),
+                LibraryAction::CreateStyledTitle(style) => self.create_styled_title(style),
                 LibraryAction::CreateSubtitle => self.create_subtitle(),
                 LibraryAction::PickLutFile => self.add_lut_to_selection(),
                 // Effect provider передаёт typed params; target и lock повторно проверяет модель.

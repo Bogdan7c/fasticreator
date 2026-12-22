@@ -167,6 +167,7 @@ pub fn show(
     // состояние не хранит текстовый фокус: он остаётся единственным владельцем TextEdit/egui.
     if ui.rect_contains_pointer(ui.max_rect()) && ui.input(|input| input.pointer.any_pressed()) {
         state.activate_input_zone(crate::state::EditorInputZone::Timeline);
+        state.title_tool.finish_writing();
     }
     // Жест документа закрылся без участия панели: свои стартовые значения нужно забыть.
     if state.timeline.drag().is_some() && !document_gesture.is_open() {

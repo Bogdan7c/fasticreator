@@ -7,6 +7,7 @@
 use super::keyframes::{AnimatedParameterFile, LegacyKeyframesFile};
 use super::masks::MaskFile;
 use super::speed::{SpeedPointFile, SpeedRenderingFile};
+use super::text::{TextDesignFile, TextMotionFile, TextPartFile};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -16,7 +17,9 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Самая новая версия, которую понимает редактор. Растёт, когда прежний редактор не смог бы
 /// прочитать файл, а не когда добавляется поле.
-pub const FORMAT_VERSION: u32 = 6;
+pub const FORMAT_VERSION: u32 = 7;
+/// Версия файла с простыми титрами: только размер, цвет и выравнивание.
+pub const FORMAT_VERSION_WITHOUT_TEXT_DESIGN: u32 = 6;
 /// Версия файла без точек скорости.
 pub const FORMAT_VERSION_WITHOUT_SPEED_POINTS: u32 = 5;
 /// Версия файла с масками и режимами наложения, но без составных клипов.
@@ -270,10 +273,19 @@ pub enum ClipContentFile {
 }
 
 /// Текстовая presentation часть клипа. Она отделена от geometry и transform `StyleFile`.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TextPresentationFile {
     pub kind: TextKindFile,
     pub style: TextStyleFile,
+    /// Шрифт и оформление; нет — титр простой.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub design: Option<TextDesignFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<TextPartFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion: Option<TextMotionFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub animation: Vec<AnimatedParameterFile>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -299,7 +311,7 @@ pub struct TextStyleFile {
     pub alignment: TextAlignmentFile,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct TextColorFile {
     pub red: u8,
     pub green: u8,

@@ -1,0 +1,220 @@
+//! Перевод титров документа в язык движка. Проценты кегля становятся пикселями проекта здесь.
+use super::{plan::track::PlaybackClip, timeline::to_project_time};
+use crate::model::settings::FrameSize;
+use crate::model::text::{self, TextInk, TextLayer, TextPresentation, TextStyle};
+use lettering::{Fonts, Typeset};
+use media_engine::{
+    render::{text_origin, typeset},
+    time::MediaTime,
+    timeline::{
+        PixelSize, PlateShape, Rgba, TextAlignment, TextContent, TextCount, TextFill, TextFont,
+        TextGlow, TextGradient, TextLook, TextLookSource, TextLooks, TextMotionSource, TextOutline,
+        TextPart, TextPlacement, TextPlate, TextPose, TextShadow, TextUnit, UnitPoses,
+    },
+};
+use std::sync::Arc;
+
+/// Титр клипа. `presentation` — оформление, у старых клипов его может не быть.
+pub(crate) fn text_content(text: &str, clip: &PlaybackClip) -> TextContent {
+    let plain = TextPresentation::title();
+    let presentation = clip.text_presentation().unwrap_or(&plain);
+    let source = || Arc::new(TitleSource(clip.clone()));
+    TextContent {
+        look: if presentation.keyframes().is_animated() {
+            TextLooks::Animated(source())
+        } else {
+            TextLooks::Constant(engine_look(presentation.style()))
+        },
+        motion: (!presentation.motion().is_still()).then(|| source() as Arc<dyn TextMotionSource>),
+        ..still_content(text, presentation, presentation.style())
+    }
+}
+
+/// Буквы титра в кадре проекта и левый верхний угол их полосы. Их ставит тот же набор, что рисует
+/// кадр, поэтому курсор набора в просмотре стоит точно у своей буквы.
+pub(crate) fn letters_on_frame(
+    text: &str,
+    presentation: &TextPresentation,
+    style: &TextStyle,
+    frame: FrameSize,
+) -> (Typeset, [f64; 2]) {
+    let frame = PixelSize {
+        width: frame.width(),
+        height: frame.height(),
+    };
+    let content = still_content(text, presentation, style);
+    let set = typeset(Fonts::shared(), &content, &engine_look(style), frame);
+    let origin = text_origin(&content, &set, frame);
+    (set, origin)
+}
+
+/// Титр, каким он выглядит со стилем `style`, без движения.
+fn still_content(text: &str, presentation: &TextPresentation, style: &TextStyle) -> TextContent {
+    let parts = presentation.parts().as_slice().iter();
+    TextContent {
+        text: text.to_owned(),
+        font: engine_font(&style.format.font),
+        parts: parts
+            .map(|part| TextPart {
+                range: part.range.clone(),
+                font: engine_font(&part.style.font(&style.format.font)),
+                size_ratio: part.style.size.map_or(1.0, percent),
+                color: part.style.color.map(engine_color),
+            })
+            .collect(),
+        alignment: match style.format.alignment {
+            text::TextAlignment::Left => TextAlignment::Left,
+            text::TextAlignment::Center => TextAlignment::Center,
+            text::TextAlignment::Right => TextAlignment::Right,
+        },
+        placement: match presentation.kind() {
+            text::TextKind::Title => TextPlacement::Middle,
+            text::TextKind::Subtitle { .. } => TextPlacement::Bottom,
+        },
+        look: TextLooks::Constant(engine_look(style)),
+        motion: None,
+    }
+}
+
+/// Отвечает движку, как титр выглядит и где стоят его буквы. Ключи и движение считает модель.
+#[derive(Debug)]
+struct TitleSource(PlaybackClip);
+
+impl TitleSource {
+    fn style_at(&self, at: MediaTime) -> TextStyle {
+        let local = self.0.local_time(to_project_time(at));
+        let presentation = self.0.text_presentation();
+        presentation.map_or_else(TextStyle::default, |text| text.style_at(local))
+    }
+}
+
+impl TextLookSource for TitleSource {
+    fn look_at(&self, at: MediaTime) -> TextLook {
+        engine_look(&self.style_at(at))
+    }
+}
+
+impl TextMotionSource for TitleSource {
+    fn poses_at(&self, at: MediaTime, count: &TextCount) -> Vec<UnitPoses> {
+        let Some(presentation) = self.0.text_presentation() else {
+            return Vec::new();
+        };
+        let local = self.0.local_time(to_project_time(at));
+        let size = f64::from(self.style_at(at).format.size);
+        let count = |unit| count.of(engine_unit(unit));
+        let length = self.0.timeline().duration();
+        let moves = presentation.motion().poses_at(local, length, count);
+        moves
+            .into_iter()
+            .map(|part| UnitPoses {
+                unit: engine_unit(part.unit),
+                poses: part
+                    .poses
+                    .iter()
+                    .map(|pose| engine_pose(pose, size))
+                    .collect(),
+            })
+            .collect()
+    }
+
+    fn most_blur(&self, at: MediaTime) -> f64 {
+        let Some(presentation) = self.0.text_presentation() else {
+            return 0.0;
+        };
+        let motion = presentation.motion();
+        let moves = [motion.entrance, motion.exit].into_iter().flatten();
+        let blur = moves.map(|part| part.pose.blur).fold(0.0, f32::max);
+        percent(blur) * f64::from(self.style_at(at).format.size)
+    }
+}
+
+fn percent(value: f32) -> f64 {
+    f64::from(value) / 100.0
+}
+
+const fn engine_unit(unit: text::TextUnit) -> TextUnit {
+    match unit {
+        text::TextUnit::Letter => TextUnit::Letter,
+        text::TextUnit::Word => TextUnit::Word,
+        text::TextUnit::Line => TextUnit::Line,
+        text::TextUnit::Whole => TextUnit::Whole,
+    }
+}
+
+fn engine_pose(pose: &text::TextPose, size: f64) -> TextPose {
+    TextPose {
+        offset: [percent(pose.x) * size, percent(pose.y) * size],
+        scale: percent(pose.scale),
+        rotation_degrees: f64::from(pose.rotation),
+        blur: percent(pose.blur) * size,
+        opacity: percent(pose.opacity),
+    }
+}
+
+fn engine_font(font: &text::TextFont) -> TextFont {
+    TextFont {
+        family: font.family.clone(),
+        weight: font.weight,
+        italic: font.italic,
+    }
+}
+
+const fn engine_color(color: text::TextColor) -> Rgba {
+    Rgba {
+        red: color.red(),
+        green: color.green(),
+        blue: color.blue(),
+        alpha: color.alpha(),
+    }
+}
+
+fn engine_look(style: &TextStyle) -> TextLook {
+    let (format, look) = (&style.format, &style.look);
+    let size = f64::from(format.size);
+    let share = |value: f32| percent(value) * size;
+    let color = |layer| engine_color(look.ink(TextInk::Layer(layer)));
+    TextLook {
+        size,
+        letter_spacing: percent(format.letter_spacing),
+        line_spacing: percent(format.line_spacing),
+        fill: TextFill {
+            color: engine_color(look.color),
+            gradient: look.gradient.enabled.then(|| TextGradient {
+                to: color(TextLayer::Gradient),
+                angle_degrees: f64::from(look.gradient.angle),
+            }),
+        },
+        blur: share(look.blur),
+        outline: look.outline.enabled.then(|| TextOutline {
+            color: color(TextLayer::Outline),
+            width: share(look.outline.width),
+        }),
+        glow: look.glow.enabled.then(|| TextGlow {
+            color: color(TextLayer::Glow),
+            radius: share(look.glow.radius),
+        }),
+        shadow: look.shadow.enabled.then(|| {
+            let (sin, cos) = f64::from(look.shadow.angle).to_radians().sin_cos();
+            let distance = share(look.shadow.distance);
+            TextShadow {
+                color: color(TextLayer::Shadow),
+                offset: [cos * distance, sin * distance],
+                blur: share(look.shadow.blur),
+            }
+        }),
+        plate: look.plate.enabled.then(|| TextPlate {
+            color: color(TextLayer::Plate),
+            shape: match look.plate.shape {
+                text::PlateShape::Block => PlateShape::Block,
+                text::PlateShape::Line => PlateShape::Line,
+                text::PlateShape::Word => PlateShape::Word,
+            },
+            padding: share(look.plate.padding),
+            roundness: percent(look.plate.roundness),
+        }),
+    }
+}
+
+#[cfg(test)]
+#[path = "titles_tests.rs"]
+mod tests;

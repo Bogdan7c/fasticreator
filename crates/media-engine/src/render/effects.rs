@@ -226,7 +226,7 @@ fn flip(axes: [f32; 2]) -> Step {
 }
 
 /// Размытие по горизонтали, затем по вертикали: так цена растёт линейно, а не квадратично.
-fn blur(size: PixelSize, radius: f64) -> Vec<Step> {
+pub(super) fn blur(size: PixelSize, radius: f64) -> Vec<Step> {
     if radius < 0.25 {
         return Vec::new();
     }

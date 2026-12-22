@@ -437,3 +437,75 @@ fn look(source: texture_2d<f32>, curve: Curve) -> vec4f {
         assert!(channel.abs_diff(expected) <= 2, "{:?}", &pixels[..4]);
     }
 }
+
+/// Рисует столбики, по одному на число списка. Длина списка заранее не известна.
+const COLUMNS: &str = "
+struct Columns { height: vec4f, list: array<vec4f> }
+@group(0) @binding(0) var picture: texture_2d<f32>;
+@group(0) @binding(1) var reading: sampler;
+@group(0) @binding(2) var<storage, read> columns: Columns;
+struct Fragment { @builtin(position) position: vec4f, @location(0) @interpolate(flat) level: f32 }
+@vertex fn corner(@builtin(vertex_index) vertex: u32) -> Fragment {
+    let column = columns.list[vertex / 6u];
+    var corners = array(vec2f(0.0), vec2f(1.0, 0.0), vec2f(0.0, 1.0), vec2f(0.0, 1.0), vec2f(1.0, 0.0), vec2f(1.0));
+    let corner = corners[vertex % 6u];
+    let x = mix(column.x, column.y, corner.x);
+    return Fragment(vec4f(x, corner.y * 2.0 - 1.0, 0.0, 1.0), column.z * columns.height.x);
+}
+@fragment fn paint(input: Fragment) -> @location(0) vec4f {
+    return textureSampleLevel(picture, reading, vec2f(0.5), 0.0) * input.level;
+}";
+
+/// Список любой длины доходит до вершин, а наложенные фигуры не складываются: остаётся
+/// самое большое.
+#[test]
+fn a_list_of_any_length_is_drawn_and_united_shapes_do_not_add_up() {
+    let gpu = open();
+    let pipeline = gpu
+        .create_pipeline(&PipelineSpec {
+            label: "столбики",
+            wgsl: COLUMNS,
+            vertex_entry: "corner",
+            fragment_entry: "paint",
+            vertices: None,
+            topology: Topology::Triangles,
+            blend: Blend::Union,
+            target: Format::Rgba8,
+        })
+        .unwrap();
+    let target = gpu
+        .create_texture(Purpose::Canvas, Size::new(8, 1), Format::Rgba8)
+        .unwrap();
+    // Левая половина, правая половина и середина поверх обеих.
+    let columns: [[f32; 4]; 3] = [
+        [-1.0, 0.0, 0.2, 0.0],
+        [0.0, 1.0, 0.8, 0.0],
+        [-0.5, 0.5, 0.4, 0.0],
+    ];
+    let mut parameters = bytes(&[1.0, 0.0, 0.0, 0.0]);
+    for column in &columns {
+        parameters.extend(bytes(column));
+    }
+    let white = gpu
+        .upload_texture(
+            Purpose::Source,
+            Size::new(1, 1),
+            Format::Rgba8,
+            &[255; 4],
+            4,
+        )
+        .unwrap();
+    let mut recorder = gpu.recorder().unwrap();
+    let mut pass = recorder.pass(&target, Load::Clear([0.0; 4]), &[&white]);
+    pass.set_pipeline(&pipeline);
+    pass.bind(&[&white], Sampler::LINEAR).unwrap();
+    // Обрезанный посреди числа список не принимается.
+    assert!(pass.set_parameters(&parameters[..40]).is_err());
+    pass.set_parameters(&parameters).unwrap();
+    pass.draw(18);
+    drop(pass);
+    recorder.submit().unwrap();
+    let pixels = gpu.read_texture(&target).unwrap().bytes;
+    let reds: Vec<u8> = pixels.chunks(4).take(8).map(|pixel| pixel[0]).collect();
+    assert_eq!(reds, [51, 51, 102, 102, 204, 204, 204, 204]);
+}

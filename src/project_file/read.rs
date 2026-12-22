@@ -9,8 +9,10 @@ use super::compounds::compound_of;
 use super::masks::masks_of;
 use super::schema::ClipMotionFile;
 use super::speed::speed_curve_of;
+use super::text::text_presentation_of;
 use crate::model::blend::BlendMode;
 use crate::model::project::{ClipFades, ClipMotion};
+use crate::model::text::TextPresentation;
 use std::collections::BTreeMap;
 use std::fs;
 // Импортируем путь: причины отказа называют файл.
@@ -20,10 +22,7 @@ use std::time::SystemTime;
 
 // Импортируем вид анимации и свойства клипа.
 use crate::model::clip_style::{AnimationPreset, ClipStyle, CropInsets};
-use crate::model::creative::{
-    EffectInstance, EffectKind, EffectStack, SubtitleOrigin, TextAlignment, TextColor, TextKind,
-    TextPresentation, TextStyle, TransitionKind,
-};
+use crate::model::creative::{EffectInstance, EffectKind, EffectStack, TransitionKind};
 // Импортируем причину отказа модели.
 use crate::model::error::ModelError;
 // Импортируем виды идентификаторов: значение из файла заворачивается в тип вида.
@@ -60,8 +59,8 @@ use super::schema::{
     AnimationFile, ClipContentFile, ClipFile, EffectFile, EffectKindFile, FORMAT_NAME,
     FORMAT_VERSION, FileEnvelope, FileHeader, FrameSizeFile, LEGACY_FORMAT_NAME, MarkerFile,
     MediaKindFile, MediaStreamsFile, PreviewQualityFile, ProjectFile, RangeFile, RationalFile,
-    SettingsFile, SourceFile, StyleFile, TextAlignmentFile, TextKindFile, TextPresentationFile,
-    TrackFile, TrackKindFile, TransitionFile, TransitionKindFile,
+    SettingsFile, SourceFile, StyleFile, TrackFile, TrackKindFile, TransitionFile,
+    TransitionKindFile,
 };
 
 // Сколько знаков чужого имени формата попадает в сообщение об отказе.
@@ -357,7 +356,7 @@ fn clip_of(file: &ClipFile) -> Result<ClipRestore, LoadError> {
         // Содержимое: ссылка на источник или собственный текст проекта.
         content: content_of(&file.content),
         // Отсутствующее поле compatible со старым text-клипом и будет выведено моделью.
-        text_presentation: file.text_presentation.map(text_presentation_of),
+        text_presentation: text_presentation_of_clip(file)?,
         // Поток источника: отсутствующее поле оставляет вывод дорожкой при сборке.
         stream: file.stream.map(media_kind_of),
         // Диапазон на таймлайне проверяется конструктором интервала.
@@ -394,31 +393,18 @@ fn clip_of(file: &ClipFile) -> Result<ClipRestore, LoadError> {
     })
 }
 
-fn text_presentation_of(file: TextPresentationFile) -> TextPresentation {
-    let kind = match file.kind {
-        TextKindFile::Title => TextKind::Title,
-        TextKindFile::Subtitle { origin } => TextKind::Subtitle {
-            origin: match origin {
-                super::schema::SubtitleOriginFile::Manual => SubtitleOrigin::Manual,
-                super::schema::SubtitleOriginFile::Automatic => SubtitleOrigin::Automatic,
-            },
-        },
+fn text_presentation_of_clip(file: &ClipFile) -> Result<Option<TextPresentation>, LoadError> {
+    let (Some(presentation), ClipContentFile::Text { text }) =
+        (&file.text_presentation, &file.content)
+    else {
+        return Ok(None);
     };
-    let style = TextStyle::new(
-        file.style.font_size_points,
-        TextColor::rgba(
-            file.style.color.red,
-            file.style.color.green,
-            file.style.color.blue,
-            file.style.color.alpha,
-        ),
-        match file.style.alignment {
-            TextAlignmentFile::Left => TextAlignment::Left,
-            TextAlignmentFile::Center => TextAlignment::Center,
-            TextAlignmentFile::Right => TextAlignment::Right,
-        },
-    );
-    TextPresentation::new(kind, style)
+    let presentation = text_presentation_of(presentation, text)?;
+    presentation
+        .keyframes()
+        .validate_duration(range_of(file.timeline)?.duration())
+        .map_err(LoadError::Keyframe)?;
+    Ok(Some(presentation))
 }
 
 /// Под этим именем хранится эффект нашей более новой версии, которого эта ещё не знает.

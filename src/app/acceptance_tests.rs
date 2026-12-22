@@ -35,6 +35,9 @@ impl FilePicker for AcceptancePicker {
     fn pick_video_to_save(&self, _: &std::path::Path) -> Option<std::path::PathBuf> {
         None
     }
+    fn pick_font_file(&self) -> Option<std::path::PathBuf> {
+        None
+    }
     fn pick_lut_file(&self) -> Option<std::path::PathBuf> {
         None
     }

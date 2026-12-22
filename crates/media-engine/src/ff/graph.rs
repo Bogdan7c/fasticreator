@@ -188,16 +188,9 @@ impl FilterGraph {
         })
     }
 
-    pub(crate) fn pull_video(&mut self, output: Node) -> Result<Pulled<frame::Video>> {
-        let mut pulled = frame::Video::empty();
-        // SAFETY: выход принадлежит этому графу, кадр пуст и действителен.
-        let status = unsafe { av_buffersink_get_frame(output.0, pulled.as_mut_ptr()) };
-        Self::pulled(status, pulled)
-    }
-
     pub(crate) fn pull_audio(&mut self, output: Node) -> Result<Pulled<frame::Audio>> {
         let mut pulled = frame::Audio::empty();
-        // SAFETY: см. `pull_video`.
+        // SAFETY: выход принадлежит этому графу, кадр пуст и действителен.
         let status = unsafe { av_buffersink_get_frame(output.0, pulled.as_mut_ptr()) };
         Self::pulled(status, pulled)
     }

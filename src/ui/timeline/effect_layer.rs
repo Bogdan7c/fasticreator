@@ -43,7 +43,10 @@ pub fn target_of(entry: CreativeEntry) -> Option<EffectTarget> {
     match entry {
         CreativeEntry::Effect(effect) => Some(effect.target()),
         CreativeEntry::LutFile => Some(EffectTarget::Picture),
-        CreativeEntry::Title | CreativeEntry::Subtitle | CreativeEntry::Transition(_) => None,
+        CreativeEntry::Title
+        | CreativeEntry::Subtitle
+        | CreativeEntry::TitleStyle(_)
+        | CreativeEntry::Transition(_) => None,
     }
 }
 

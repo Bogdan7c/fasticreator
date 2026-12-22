@@ -421,6 +421,9 @@ impl super::picker::FilePicker for ImportPicker {
     fn pick_video_to_save(&self, _: &std::path::Path) -> Option<std::path::PathBuf> {
         None
     }
+    fn pick_font_file(&self) -> Option<std::path::PathBuf> {
+        None
+    }
     fn pick_lut_file(&self) -> Option<std::path::PathBuf> {
         None
     }
@@ -489,9 +492,10 @@ fn every_tab_shows_its_whole_catalogue() {
         ui.get_by_label(tab.label()).click();
         settle(&mut ui);
         assert_eq!(ui.state().state.library.tab, tab);
-        for group in crate::library::catalog(tab) {
+        let styles = crate::title_styles::TitleStyles::default();
+        for group in crate::library::catalog(tab, &styles) {
             for entry in group.entries {
-                ui.get_by_label(entry.label());
+                ui.get_by_label(entry.label(&styles));
             }
         }
     }

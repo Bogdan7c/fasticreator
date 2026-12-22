@@ -135,13 +135,13 @@ impl Project {
             target.keyframes = sample.keyframes.clone();
             target.effects = effects;
             target.masks = masks;
-            if target.duration() < sample.duration() {
-                target.keep_animation(Time::ZERO, target.duration());
-            }
             if let (Some(own), Some(copied)) =
                 (&mut target.text_presentation, &sample.text_presentation)
             {
-                *own = *copied;
+                own.dress_like(copied);
+            }
+            if target.duration() < sample.duration() {
+                target.keep_animation(Time::ZERO, target.duration());
             }
             outcome = EditOutcome::Changed;
         }

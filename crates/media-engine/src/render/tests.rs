@@ -152,18 +152,23 @@ fn layers_respect_position_rotation_crop_and_opacity() {
 
 #[test]
 fn text_is_drawn_over_video_without_dark_box() {
-    let title = VisualContent::Text(TextContent {
+    let title = VisualContent::Text(Box::new(TextContent {
         text: "HИH".into(),
-        font_size: 80.0,
-        color: Rgba {
-            red: 255,
-            green: 255,
-            blue: 0,
-            alpha: 255,
-        },
+        font: TextFont::default(),
+        parts: Vec::new(),
         alignment: TextAlignment::Center,
         placement: TextPlacement::Middle,
-    });
+        motion: None,
+        look: TextLooks::Constant(TextLook::plain(
+            80.0,
+            Rgba {
+                red: 255,
+                green: 255,
+                blue: 0,
+                alpha: 255,
+            },
+        )),
+    }));
     let pixels = draw_clean(
         vec![
             vec![quadrant_clip(1, VisualStyle::default())],
@@ -181,18 +186,23 @@ fn text_is_drawn_over_video_without_dark_box() {
 #[test]
 fn a_long_title_is_wrapped_instead_of_cut() {
     let lit = |words: usize| {
-        let title = VisualContent::Text(TextContent {
+        let title = VisualContent::Text(Box::new(TextContent {
             text: ["WWWW"; 8][..words].join(" "),
-            font_size: 40.0,
-            color: Rgba {
-                red: 255,
-                green: 255,
-                blue: 255,
-                alpha: 255,
-            },
+            font: TextFont::default(),
+            parts: Vec::new(),
             alignment: TextAlignment::Center,
             placement: TextPlacement::Middle,
-        });
+            motion: None,
+            look: TextLooks::Constant(TextLook::plain(
+                40.0,
+                Rgba {
+                    red: 255,
+                    green: 255,
+                    blue: 255,
+                    alpha: 255,
+                },
+            )),
+        }));
         let title = clip(1, title, VisualStyle::default());
         draw_clean(vec![vec![title]], 0.5).count(WHITE) as f64
     };

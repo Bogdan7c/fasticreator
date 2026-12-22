@@ -1,0 +1,318 @@
+//! Титры в живом окне: шрифт, стиль, выделенные буквы и анимация доходят до документа.
+use crate::{
+    app::EditorApp,
+    config::AppConfig,
+    editor::{DocumentOrigin, EditorAction},
+    font_shelf::FontShelf,
+    model::{
+        ids::ClipId,
+        project::{ClipSpec, Project, TrackKind},
+        text::{MovePreset, TextLayer, TextPresentation, TextUnit},
+        time::{Time, TimeRange},
+    },
+    test_support::TempDir,
+    ui::inspector::{FontTarget, LivePreview, TitleRequest},
+};
+use egui::{Key, Modifiers, Vec2, accesskit::Role};
+use egui_kittest::{Harness, kittest::Queryable as _};
+
+/// Так доступность называет переключатель раздела.
+const SWITCH: Role = Role::CheckBox;
+
+pub(super) type Window = Harness<'static, EditorApp>;
+
+pub(super) fn seconds(value: f64) -> Time {
+    Time::try_from_secs_f64(value).unwrap()
+}
+
+/// Окно выше обычного: весь инспектор титра виден без прокрутки.
+pub(super) fn window(text: &str) -> (Window, ClipId) {
+    let mut project = Project::new(Default::default());
+    let track = project.add_track(TrackKind::Text, "T1");
+    let range = TimeRange::new(Time::ZERO, seconds(4.0)).unwrap();
+    let frame = project.settings().frame_size();
+    let spec = ClipSpec::text("title", text, range).with_text_fitted_to(frame);
+    let clip = project.add_clip(track, spec).unwrap();
+    let mut app = EditorApp::for_tests(AppConfig::default());
+    app.replace_document(project, DocumentOrigin::New);
+    app.state.select_clip(clip);
+    let mut harness = Harness::builder()
+        .with_size(Vec2::new(1500.0, 2200.0))
+        .with_pixels_per_point(1.0)
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(|ui, app: &mut EditorApp| app.compose(ui), app);
+    crate::theme::fonts::install(&harness.ctx);
+    harness.run_steps(8);
+    (harness, clip)
+}
+
+pub(super) fn title(window: &Window, clip: ClipId) -> &TextPresentation {
+    let clip = window.state().document().clip(clip).unwrap();
+    clip.text_presentation().unwrap()
+}
+
+fn click(window: &mut Window, label: &str) {
+    window.get_by_label(label).click();
+    window.run_steps(6);
+}
+
+/// Щелчок по элементу, у которого есть подпись с тем же текстом.
+pub(super) fn press(window: &mut Window, role: Role, label: &str) {
+    window.get_by_role_and_label(role, label).click();
+    window.run_steps(6);
+}
+
+pub(super) fn undo(window: &mut Window) {
+    window.state_mut().apply_actions(vec![EditorAction::Undo]);
+    window.run_steps(4);
+}
+
+#[test]
+fn a_font_is_tried_on_by_hover_and_put_on_by_click() {
+    let (mut window, clip) = window("Привет");
+    let folder = TempDir::new("title-font");
+    let file = folder.file("mono.ttf");
+    std::fs::write(
+        &file,
+        include_bytes!("../theme/fonts/JetBrainsMono-Regular.ttf"),
+    )
+    .unwrap();
+    let names = FontShelf::default()
+        .add(&file, lettering::Fonts::shared())
+        .unwrap();
+    let family = names[0].as_str();
+
+    press(&mut window, Role::ComboBox, "Font");
+    window.event(egui::Event::Text(family.to_owned()));
+    window.run_steps(6);
+    let row = window.get_by_role_and_label(Role::Button, family).rect();
+    window.hover_at(row.center());
+    window.run_steps(4);
+    let preview = window.state().preview.clone();
+    assert!(
+        matches!(preview, Some(LivePreview::Titles(_))),
+        "{preview:?}"
+    );
+    assert_ne!(title(&window, clip).style().format.font.family, family);
+
+    window.get_by_role_and_label(Role::Button, family).click();
+    window.run_steps(6);
+    assert_eq!(title(&window, clip).style().format.font.family, family);
+    assert!(
+        window.state().preview.is_none(),
+        "показ под мышью закончился"
+    );
+    undo(&mut window);
+    assert_ne!(title(&window, clip).style().format.font.family, family);
+}
+
+#[test]
+fn an_imported_font_reaches_the_titles_that_asked_for_it() {
+    let (mut window, clip) = window("Привет");
+    let folder = TempDir::new("title-import");
+    let file = folder.file("mono.ttf");
+    std::fs::write(
+        &file,
+        include_bytes!("../theme/fonts/JetBrainsMono-Regular.ttf"),
+    )
+    .unwrap();
+    let app = window.state_mut();
+    app.fonts = FontShelf::at(folder.file("shelf"));
+    let target = |part| FontTarget {
+        clips: vec![clip],
+        part,
+    };
+    app.import_font(target(Some(0.."При".len())), &file);
+    let parts = title(&window, clip).parts().as_slice().to_vec();
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0].range, 0..6);
+    assert!(folder.file("shelf").join("mono.ttf").exists());
+
+    let app = window.state_mut();
+    app.import_font(target(None), &file);
+    let family = title(&window, clip).style().format.font.family.clone();
+    assert_eq!(parts[0].style.family.as_deref(), Some(family.as_str()));
+
+    // Не шрифт: причина названа, титр прежний.
+    let wrong = folder.file("notes.ttf");
+    std::fs::write(&wrong, b"plain").unwrap();
+    let app = window.state_mut();
+    app.import_font(target(None), &wrong);
+    let notice = app.state.last_notice.clone().unwrap();
+    assert!(notice.contains("notes.ttf is not a font"), "{notice}");
+    assert_eq!(title(&window, clip).style().format.font.family, family);
+}
+
+#[test]
+fn a_style_tile_dresses_the_title_and_can_be_undone_at_once() {
+    let (mut window, clip) = window("Привет");
+    let size = title(&window, clip).style().format.size;
+    click(&mut window, "Neon");
+    let look = title(&window, clip).style().look;
+    assert!(look.is_on(TextLayer::Glow) && look.is_on(TextLayer::Outline));
+    assert_eq!(title(&window, clip).style().format.size, size);
+    undo(&mut window);
+    assert!(!title(&window, clip).style().look.is_on(TextLayer::Glow));
+}
+
+#[test]
+fn an_own_style_is_saved_shown_as_a_tile_and_deleted() {
+    let (mut window, clip) = window("Привет");
+    click(&mut window, "All styles");
+    click(&mut window, "Sunset");
+    click(&mut window, "Save this look as a style");
+    window.event(egui::Event::Text("Моё".to_owned()));
+    window.run_steps(2);
+    window.key_press(Key::Enter);
+    window.run_steps(6);
+    assert_eq!(window.state().state.title_styles.saved().len(), 1);
+    click(&mut window, "Plain");
+    click(&mut window, "Моё");
+    assert!(title(&window, clip).style().look.is_on(TextLayer::Gradient));
+    let request = TitleRequest::ForgetStyle("Моё".to_owned());
+    window.state_mut().follow_title_request(request);
+    window.run_steps(4);
+    assert!(window.query_by_label("Моё").is_none());
+}
+
+#[test]
+fn selected_letters_get_their_own_look_and_the_rest_stays() {
+    let (mut window, clip) = window("Раз два");
+    let field = window.get_by_role(Role::MultilineTextInput);
+    field.focus();
+    window.run_steps(3);
+    // Последнее слово: от конца строки влево.
+    window.key_press(Key::End);
+    window.run_steps(2);
+    for _ in 0..3 {
+        window.key_press_modifiers(Modifiers::SHIFT, Key::ArrowLeft);
+        window.run_steps(1);
+    }
+    window.run_steps(3);
+    assert!(window.query_by_label("Styling “два”").is_some());
+    // Начертание достаётся только слову, хотя поле ввода уже не в фокусе.
+    let style = |node: &egui_kittest::Node<'_>| node.value().as_deref() == Some("Regular");
+    window
+        .get_all_by_role(Role::ComboBox)
+        .find(style)
+        .expect("список начертаний")
+        .click();
+    window.run_steps(6);
+    click(&mut window, "Semi Bold");
+    let parts = title(&window, clip).parts().as_slice().to_vec();
+    assert_eq!(parts.len(), 1, "{parts:?}");
+    assert_eq!(
+        (parts[0].range.clone(), parts[0].style.weight),
+        (7..13, Some(600))
+    );
+    assert_eq!(title(&window, clip).style().format.font.weight, 400);
+    click(&mut window, "Match the rest of the text");
+    assert!(title(&window, clip).parts().is_empty());
+    click(&mut window, "Style the whole text");
+    assert!(window.query_by_label("Styling “два”").is_none());
+}
+
+#[test]
+fn an_animation_is_chosen_played_and_adjusted() {
+    let (mut window, clip) = window("Привет");
+    window.run_steps(2);
+    click(&mut window, "Rise");
+    let motion = *title(&window, clip).motion();
+    let entrance = motion.entrance.unwrap();
+    assert_eq!(MovePreset::of(&entrance), Some(MovePreset::Rise));
+    assert!(motion.exit.is_none());
+    let playing = window.state().playback.is_running();
+    assert!(playing, "выбранное движение сразу показывается");
+
+    click(&mut window, "Out");
+    click(&mut window, "Blur");
+    assert!(title(&window, clip).motion().exit.is_some());
+    assert_eq!(title(&window, clip).motion().entrance, Some(entrance));
+    click(&mut window, "None");
+    assert!(title(&window, clip).motion().exit.is_none());
+
+    click(&mut window, "Loop");
+    click(&mut window, "Wave");
+    let cycle = title(&window, clip).motion().cycle.unwrap();
+    assert_eq!(cycle.unit, TextUnit::Letter);
+}
+
+#[test]
+fn a_layer_switch_opens_its_rows() {
+    let (mut window, clip) = window("Привет");
+    assert!(window.query_by_label("Roundness").is_none());
+    press(&mut window, SWITCH, "Background");
+    assert!(title(&window, clip).style().look.is_on(TextLayer::Plate));
+    assert!(window.query_all_by_label("Roundness").next().is_some());
+    click(&mut window, "Words");
+}
+
+#[test]
+fn a_project_with_an_absent_font_names_it() {
+    let (mut window, clip) = window("Привет");
+    let edit = crate::model::text::TextEdit::Font(crate::model::text::FontChange::Family(
+        "Нет такого".to_owned(),
+    ));
+    window.state_mut().apply_actions(vec![EditorAction::Command(
+        crate::editor::EditorCommand::EditClipText { clip, edit },
+    )]);
+    window.run_steps(4);
+    assert_eq!(
+        super::missing_fonts(window.state().document()),
+        ["Нет такого"]
+    );
+    let warning = "“Нет такого” is not on this computer, so another font is shown.";
+    assert!(window.query_by_label(warning).is_some());
+}
+
+/// Картинка всего инспектора: смотрит человек.
+#[test]
+#[ignore = "пишет картинку в FASTICUT_GALLERY"]
+fn title_inspector_picture() {
+    let folder = std::env::var("FASTICUT_GALLERY").expect("папка для картинки");
+    let mut project = Project::new(Default::default());
+    let track = project.add_track(TrackKind::Text, "T1");
+    let range = TimeRange::new(Time::ZERO, seconds(4.0)).unwrap();
+    let frame = project.settings().frame_size();
+    let template = &crate::model::text::ready_templates()[12];
+    let spec = ClipSpec::text("title", "Fasticut", range)
+        .with_text_fitted_to(frame)
+        .with_text_template(template);
+    let clip = project.add_clip(track, spec).unwrap();
+    let mut app = EditorApp::for_tests(AppConfig::default());
+    app.replace_document(project, DocumentOrigin::New);
+    app.state.select_clip(clip);
+    app.state.library.tab = crate::library::LibraryTab::Text;
+    let mut harness = Harness::builder()
+        .renderer(crate::painter::snapshots::renderer())
+        .with_size(Vec2::new(1500.0, 3000.0))
+        .with_pixels_per_point(1.0)
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(|ui, app: &mut EditorApp| app.compose(ui), app);
+    crate::theme::fonts::install(&harness.ctx);
+    harness.run_steps(16);
+    let folder = folder.as_str();
+    let shot = |harness: &mut Window, name: &str| {
+        harness
+            .render()
+            .unwrap()
+            .save(format!("{folder}/{name}.png"))
+            .unwrap();
+    };
+    shot(&mut harness, "plain");
+    for layer in ["Background", "Shadow"] {
+        press(&mut harness, SWITCH, layer);
+    }
+    harness
+        .render()
+        .unwrap()
+        .save(format!("{folder}/inspector.png"))
+        .unwrap();
+    press(&mut harness, Role::ComboBox, "Font");
+    harness.run_steps(6);
+    harness
+        .render()
+        .unwrap()
+        .save(format!("{folder}/fonts.png"))
+        .unwrap();
+}

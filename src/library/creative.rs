@@ -6,6 +6,7 @@
 use crate::library::LibraryTab;
 use crate::model::effects::{BuiltInEffect, BuiltInTransition, EffectCategory};
 use crate::model::time::{TICKS_PER_SECOND, Time};
+use crate::title_styles::{StylePlace, TitleStyles};
 
 /// Длительность нового титра или субтитра.
 pub const DEFAULT_TEXT_DURATION: Time = Time::from_ticks(3 * TICKS_PER_SECOND);
@@ -17,6 +18,10 @@ pub const DEFAULT_TRANSITION_DURATION: Time = Time::from_ticks(TICKS_PER_SECOND)
 pub enum CreativeEntry {
     Title,
     Subtitle,
+    /// Титр в готовом или сохранённом стиле; имя стиля знает [`TitleStyles`].
+    ///
+    /// [`TitleStyles`]: crate::title_styles::TitleStyles
+    TitleStyle(StylePlace),
     Effect(BuiltInEffect),
     /// Таблица цвета: файл спрашивает приложение.
     LutFile,
@@ -24,10 +29,12 @@ pub enum CreativeEntry {
 }
 
 impl CreativeEntry {
-    pub const fn label(self) -> &'static str {
+    /// Подпись плитки. У стиля титра это его имя; пустая — стиль уже удалили.
+    pub fn label(self, styles: &TitleStyles) -> &str {
         match self {
             Self::Title => "Title",
             Self::Subtitle => "Subtitle",
+            Self::TitleStyle(place) => styles.get(place).map_or("", |style| &style.name),
             Self::Effect(effect) => effect.label(),
             Self::LutFile => "LUT file…",
             Self::Transition(transition) => transition.label(),
@@ -43,11 +50,18 @@ pub struct CreativeGroup {
 }
 
 /// Каталог вкладки. У вкладок с файлами проекта его нет: их рисуют карточки источников.
-pub fn catalog(tab: LibraryTab) -> Vec<CreativeGroup> {
+pub fn catalog(tab: LibraryTab, styles: &TitleStyles) -> Vec<CreativeGroup> {
     let group = |title, entries| CreativeGroup { title, entries };
     match tab {
         LibraryTab::Media | LibraryTab::Audio => Vec::new(),
-        LibraryTab::Text => vec![group("Titles", vec![CreativeEntry::Title])],
+        LibraryTab::Text => {
+            let styled = styles
+                .all()
+                .map(|(place, _)| CreativeEntry::TitleStyle(place));
+            let mut entries = vec![CreativeEntry::Title];
+            entries.extend(styled);
+            vec![group("Titles", entries)]
+        }
         LibraryTab::Subtitles => vec![group("Captions", vec![CreativeEntry::Subtitle])],
         LibraryTab::Effects => vec![
             group("Video", effects_of(EffectCategory::Effect)),
@@ -84,7 +98,7 @@ mod tests {
     fn every_built_in_effect_and_transition_is_reachable_from_the_library() {
         let shown: Vec<_> = LibraryTab::ALL
             .into_iter()
-            .flat_map(catalog)
+            .flat_map(|tab| catalog(tab, &TitleStyles::default()))
             .flat_map(|group| group.entries)
             .collect();
         for effect in BuiltInEffect::ALL {
@@ -100,7 +114,11 @@ mod tests {
     #[test]
     fn only_source_tabs_have_no_catalogue() {
         for tab in LibraryTab::ALL {
-            assert_eq!(catalog(tab).is_empty(), tab.shows_sources(), "{tab:?}");
+            assert_eq!(
+                catalog(tab, &TitleStyles::default()).is_empty(),
+                tab.shows_sources(),
+                "{tab:?}"
+            );
         }
     }
 }

@@ -1,6 +1,6 @@
 //! Чтение описания шейдера из него самого: число текстур, поля параметров, их места в памяти.
 //! Описывать это второй раз в программе не нужно, а значит, нельзя и ошибиться.
-use naga::{AddressSpace, Module, ScalarKind, StorageAccess, TypeInner};
+use naga::{AddressSpace, ArraySize, Module, ScalarKind, StorageAccess, TypeInner};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParameterKind {
@@ -39,6 +39,9 @@ pub struct Interface {
     pub textures: u32,
     /// Размер параметров в байтах; ноль — шейдер обходится без них.
     pub parameter_bytes: u32,
+    /// Параметры заканчиваются списком произвольной длины; здесь размер его элемента в байтах,
+    /// а `parameter_bytes` включает один элемент. Ноль — размер постоянный.
+    pub list_item_bytes: u32,
     pub source: ParameterSource,
     pub parameters: Vec<Parameter>,
 }
@@ -66,6 +69,7 @@ impl Interface {
                 }
                 interface.source = source;
                 interface.parameter_bytes = kind.size(module.to_ctx());
+                interface.list_item_bytes = list_item_bytes(module, kind);
                 list_parameters(module, kind, "", 0, &mut interface.parameters);
             }
             if source == Some(ParameterSource::Command) {
@@ -96,6 +100,30 @@ impl Interface {
             return Err("буфер параметров должен идти сразу после способа чтения".into());
         }
         Ok(interface)
+    }
+
+    /// Подходит ли шейдеру набор параметров такого размера.
+    pub(crate) fn accepts(&self, bytes: usize) -> bool {
+        let fixed = self.parameter_bytes as usize;
+        match self.list_item_bytes as usize {
+            0 => bytes == fixed,
+            item => bytes >= fixed && (bytes - fixed).is_multiple_of(item),
+        }
+    }
+}
+
+/// Размер элемента списка без заданной длины: он бывает самим буфером или последним полем.
+fn list_item_bytes(module: &Module, kind: &TypeInner) -> u32 {
+    match kind {
+        TypeInner::Array {
+            size: ArraySize::Dynamic,
+            stride,
+            ..
+        } => *stride,
+        TypeInner::Struct { members, .. } => members.last().map_or(0, |last| {
+            list_item_bytes(module, &module.types[last.ty].inner)
+        }),
+        _ => 0,
     }
 }
 

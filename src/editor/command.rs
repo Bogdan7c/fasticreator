@@ -8,8 +8,9 @@ use crate::model::project::NewTrackPlace;
 use crate::model::speed_curve::SpeedRendering;
 // Импортируем стиль клипа: правка свойств приходит готовым значением.
 use crate::model::clip_style::ClipStyle;
-use crate::model::creative::{EffectKind, EffectPlacement, TextStyle, TransitionKind};
+use crate::model::creative::{EffectKind, EffectPlacement, TransitionKind};
 use crate::model::keyframe::{Easing, KeyframeParameter};
+use crate::model::text::TextEdit;
 // Импортируем устойчивые идентификаторы: команды работают только по ним.
 use crate::model::ids::{ClipId, EffectId, MarkerId, MediaId, TrackId, TransitionId};
 // Импортируем описание источника и политику его удаления: импорт и чистка библиотеки.
@@ -236,20 +237,10 @@ pub enum EditorCommand {
         clip: ClipId,
         rendering: SpeedRendering,
     },
-    // Задать собственный текст текстового клипа.
-    //
-    // Команда не перегружает `SetClipStyle`: текст — содержимое документа, а не визуальная
-    // настройка, поэтому его тип и проверка принадлежат модели клипа.
-    SetClipText {
-        // Текстовый клип, чьё содержимое меняют.
+    /// Правит титр: его текст, вид или анимацию букв.
+    EditClipText {
         clip: ClipId,
-        // Новая строка текста; пустая строка — осмысленное содержимое, а не отсутствие ввода.
-        text: String,
-    },
-    // Задать минимальный style текста, не смешивая его с content или ClipStyle transform.
-    SetClipTextStyle {
-        clip: ClipId,
-        style: TextStyle,
+        edit: TextEdit,
     },
     // Добавить typed effect/filter instance в ordered stack visual-клипа.
     /// Кладёт эффект отдельным слоем: он меняет всё, что лежит под ним.

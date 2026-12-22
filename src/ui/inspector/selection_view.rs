@@ -7,7 +7,6 @@
 use crate::editor::EditorCommand;
 use crate::editor::style_edit::{EditMoment, commands_for_look, commands_for_reset};
 use crate::model::clip_style::ClipStyle;
-use crate::model::creative::TextStyle;
 use crate::model::effects::EffectTarget;
 use crate::model::ids::ClipId;
 use crate::model::keyframe::StyleParameter;
@@ -292,29 +291,6 @@ impl<'project> InspectorSelection<'project> {
         common_value(self.items.iter().map(shown))
     }
 
-    /// Собственный текст текстовых клипов; медиаклипы никогда не притворяются текстом.
-    pub(crate) fn text_value(&self) -> PropertyValue<String> {
-        common_value(
-            self.items
-                .iter()
-                .filter_map(|item| match item.clip.content() {
-                    ClipContent::Text { text } => Some(text.clone()),
-                    ClipContent::Media(_) | ClipContent::Adjustment | ClipContent::Compound(_) => {
-                        None
-                    }
-                }),
-        )
-    }
-
-    /// Минимальный style текста. Mixed не переносит style последнего выделенного клипа.
-    pub(crate) fn text_style_value(&self) -> PropertyValue<TextStyle> {
-        common_value(
-            self.items
-                .iter()
-                .filter_map(|item| item.clip.text_presentation().map(|value| value.style())),
-        )
-    }
-
     /// Собрать команду, меняющую ровно названную часть стиля у каждого выбранного клипа.
     ///
     /// Замена идёт через полную `ClipStyle` потому, что это текущая граница модели, но closure
@@ -451,40 +427,6 @@ impl<'project> InspectorSelection<'project> {
         });
         pack_commands(parts.collect())
     }
-
-    /// Собрать команду текста только для текстового выделения.
-    pub(crate) fn set_text(&self, text: String) -> Option<EditorCommand> {
-        if !self.capabilities.text {
-            return None;
-        }
-        let parts = self
-            .items
-            .iter()
-            .filter(|item| item.clip.content() != &ClipContent::Text { text: text.clone() })
-            .map(|item| EditorCommand::SetClipText {
-                clip: item.id,
-                text: text.clone(),
-            })
-            .collect();
-        pack_commands(parts)
-    }
-
-    /// Собрать typed style-команду для text selection; content, timeline и transform не меняются.
-    pub(crate) fn set_text_style(&self, style: TextStyle) -> Option<EditorCommand> {
-        if !self.capabilities.text {
-            return None;
-        }
-        let parts = self
-            .items
-            .iter()
-            .filter(|item| item.clip.text_presentation().map(|value| value.style()) != Some(style))
-            .map(|item| EditorCommand::SetClipTextStyle {
-                clip: item.id,
-                style,
-            })
-            .collect();
-        pack_commands(parts)
-    }
 }
 
 /// Проверить, что предикат верен для каждого элемента непустого selection.
@@ -513,7 +455,9 @@ fn is_visual(clip: &Clip) -> bool {
 }
 
 /// Свести набор по равенству, не подменяя mixed первым значением.
-fn common_value<T: Clone + PartialEq>(mut values: impl Iterator<Item = T>) -> PropertyValue<T> {
+pub(super) fn common_value<T: Clone + PartialEq>(
+    mut values: impl Iterator<Item = T>,
+) -> PropertyValue<T> {
     let Some(first) = values.next() else {
         return PropertyValue::Mixed;
     };
@@ -530,7 +474,7 @@ fn shown_multiplier(clip: &Clip) -> f32 {
 }
 
 /// Вернуть одну команду для одного клипа или атомарную группу для нескольких.
-fn pack_commands(mut parts: Vec<EditorCommand>) -> Option<EditorCommand> {
+pub(super) fn pack_commands(mut parts: Vec<EditorCommand>) -> Option<EditorCommand> {
     match parts.len() {
         0 => None,
         1 => parts.pop(),

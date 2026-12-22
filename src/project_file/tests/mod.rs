@@ -9,6 +9,7 @@ mod round_trip;
 mod validation;
 // Подмодуль записи и чтения настоящих файлов.
 mod storage;
+mod titles;
 // Совместимость документов после переименования приложения.
 mod branding;
 mod compounds;

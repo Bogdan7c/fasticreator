@@ -1,4 +1,4 @@
-//! Исходная картинка слоя: кадр декодера или титр в виде текстур.
+//! Исходная картинка слоя: кадр декодера в виде текстур.
 use super::fusion::{Step, Value};
 use crate::{
     decode::stream::Presentation,
@@ -145,32 +145,6 @@ impl SourcePicture {
             presentation,
             visible,
             allocated: visible,
-        })
-    }
-
-    /// Готовая RGBA-картинка с обычной (не умноженной) альфой: титры и миниатюры.
-    pub(super) fn from_rgba(gpu: &Gpu, frame: &frame::Video) -> Result<Self> {
-        let size = PixelSize {
-            width: frame.width(),
-            height: frame.height(),
-        };
-        Ok(Self {
-            planes: vec![upload_plane(
-                gpu,
-                frame.data(0),
-                frame.stride(0),
-                size,
-                Format::Rgba8,
-            )?],
-            surface: None,
-            layout: Layout::Rgba,
-            encoding: read_encoding(frame, true),
-            presentation: Presentation {
-                quarter_turns: 0,
-                pixel_aspect: 1.0,
-            },
-            visible: size,
-            allocated: size,
         })
     }
 

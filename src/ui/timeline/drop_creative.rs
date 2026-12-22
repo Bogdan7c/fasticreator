@@ -72,10 +72,12 @@ fn resolve(
         .time_at_screen_x(ctx.view, pointer.x)
         .max(Time::ZERO);
     match entry {
-        CreativeEntry::Title | CreativeEntry::Subtitle => CreativeDrop::Text {
-            entry,
-            at: ctx.document.settings().frame_rate().nearest_frame_start(at),
-        },
+        CreativeEntry::Title | CreativeEntry::Subtitle | CreativeEntry::TitleStyle(_) => {
+            CreativeDrop::Text {
+                entry,
+                at: ctx.document.settings().frame_rate().nearest_frame_start(at),
+            }
+        }
         CreativeEntry::Effect(_) | CreativeEntry::LutFile | CreativeEntry::Transition(_) => {
             let target = effect_layer::target_of(entry);
             let over_clip = clip_under(ctx, pointer.y, at).filter(|_| {

@@ -1,6 +1,6 @@
 //! Owned экземпляры клипов и порядок дорожек без editing APIs и lazy caches.
 use crate::model::clip_style::ClipStyle;
-use crate::model::creative::{EffectStack, TextPresentation};
+use crate::model::creative::EffectStack;
 use crate::model::ids::{ClipId, TrackId};
 use crate::model::keyframe::ClipKeyframes;
 use crate::model::mask::MaskStack;
@@ -9,6 +9,7 @@ use crate::model::project::{
     Clip, ClipContent, ClipFades, ClipMotion, SpeedStretch, Track, TrackKind,
 };
 use crate::model::speed_curve::{SpeedCurve, SpeedRendering};
+use crate::model::text::TextPresentation;
 use crate::model::time::{Time, TimeRange};
 
 /// Текст не заявляет несуществующий video stream, в отличие от legacy Clip::stream.
@@ -157,7 +158,7 @@ impl PlaybackClip {
         self.clip.keyframes()
     }
     /// Оформление title/subtitle и его origin; для media отсутствует.
-    pub fn text_presentation(&self) -> Option<TextPresentation> {
+    pub fn text_presentation(&self) -> Option<&TextPresentation> {
         self.clip.text_presentation()
     }
     /// Ordered stack с IDs, enabled-state и неизвестными видами.

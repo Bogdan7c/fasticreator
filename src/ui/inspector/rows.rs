@@ -1,20 +1,22 @@
 //! Общие строки инспектора: заголовок секции и «название, ползунок, число».
 
-use super::blend::BlendPreview;
+use super::live_preview::LivePreview;
 use super::masks::MaskRequest;
 use super::selection_view::PropertyValue;
+use super::titles::TitleRequest;
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
-use crate::model::time::Time;
+use crate::model::time::{Time, TimeRange};
 use crate::theme::fonts;
 use crate::ui::editor_request::EditorActionRequest;
 use crate::widgets::chrome::{
-    IconButtonSpec, SliderName, SliderScale, icon_button_with, track_slider_with,
+    IconButtonSpec, SliderName, SliderScale, icon_button_with, toggle_switch_with,
+    track_slider_with,
 };
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberValue};
-use egui::{Align, Label, Layout, Pos2, Rect, Response, RichText, Ui, Vec2};
+use egui::{Align, ComboBox, Label, Layout, Pos2, Rect, Response, RichText, Ui, Vec2};
 use std::ops::RangeInclusive;
 
 /// Подписи занимают столбец одной ширины: ползунки соседних строк стоят друг под другом.
@@ -22,6 +24,8 @@ const LABEL_WIDTH: f32 = 92.0;
 const ROW_HEIGHT: f32 = 22.0;
 /// Строка со списком или кнопкой: они выше ползунка.
 pub(super) const TALL_ROW_HEIGHT: f32 = 26.0;
+/// Высота, при которой весь список виден без прокрутки.
+const LIST_HEIGHT: f32 = 460.0;
 /// Кнопка сброса секции у правого края её заголовка.
 const RESET_BUTTON: f32 = 20.0;
 /// Ползунок занимает место между подписью и числом: чем он длиннее, тем точнее правка.
@@ -77,7 +81,10 @@ pub(super) struct Edits {
     /// Куда поставить курсор.
     pub(super) seek: Option<Time>,
     pub(super) mask: Option<MaskRequest>,
-    pub(super) blend_preview: Option<BlendPreview>,
+    pub(super) title: Option<TitleRequest>,
+    pub(super) preview: Option<LivePreview>,
+    /// Отрезок монтажа, который нужно проиграть: показать анимацию.
+    pub(super) play: Option<TimeRange>,
     /// Действие, общее с меню и клавиатурой.
     pub(super) request: Option<EditorActionRequest>,
 }
@@ -145,6 +152,22 @@ pub(super) fn section_header_with(
     button: Option<HeaderButton<'_>>,
     availability: Availability,
 ) -> Option<Response> {
+    header(ui, config, title, |end| {
+        button.map(|button| {
+            let spec = IconButtonSpec {
+                size: RESET_BUTTON,
+                kind: button.icon,
+                color: config.theme.text_secondary,
+                selection: Selection::Normal,
+                tooltip: button.label,
+            };
+            icon_button_with(end, spec, availability, config)
+        })
+    })
+}
+
+/// Линия, название и то, что стоит у правого края.
+fn header<T>(ui: &mut Ui, config: &AppConfig, title: &str, end: impl FnOnce(&mut Ui) -> T) -> T {
     ui.add_space(8.0);
     // Линия отделяет раздел от предыдущего.
     let line = ui.cursor().top();
@@ -154,27 +177,61 @@ pub(super) fn section_header_with(
         egui::Stroke::new(1.0, config.theme.panel_edge),
     );
     ui.add_space(8.0);
-    let clicked = ui
+    let answer = ui
         .horizontal(|row| {
             row.label(fonts::strong(title, 12.5, config.theme.text_primary));
-            row.with_layout(Layout::right_to_left(Align::Center), |end| {
-                end.add_space(4.0);
-                button.map(|button| {
-                    let spec = IconButtonSpec {
-                        size: RESET_BUTTON,
-                        kind: button.icon,
-                        color: config.theme.text_secondary,
-                        selection: Selection::Normal,
-                        tooltip: button.label,
-                    };
-                    icon_button_with(end, spec, availability, config)
-                })
+            row.with_layout(Layout::right_to_left(Align::Center), |place| {
+                place.add_space(4.0);
+                end(place)
             })
             .inner
         })
         .inner;
     ui.add_space(2.0);
-    clicked
+    answer
+}
+
+/// Заголовок части, которую включают отдельно. `true` — переключатель нажали.
+pub(super) fn switch_header(
+    ui: &mut Ui,
+    config: &AppConfig,
+    title: &str,
+    on: bool,
+    availability: Availability,
+) -> bool {
+    header(ui, config, title, |end| {
+        toggle_switch_with(end, Selection::of(on), title, availability, config).clicked()
+    })
+}
+
+/// Строка со списком. Содержимое списка рисует `menu`.
+pub(super) fn combo_row(
+    ui: &mut Ui,
+    config: &AppConfig,
+    label: &'static str,
+    shown: &str,
+    availability: Availability,
+    menu: impl FnOnce(&mut Ui),
+) {
+    // Высота строки задана заранее: подпись встаёт по середине списка.
+    let size = Vec2::new(ui.available_width(), TALL_ROW_HEIGHT);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
+        // Сам список тоже занимает всю высоту строки.
+        row.spacing_mut().interact_size.y = TALL_ROW_HEIGHT;
+        label_column(row, label, config);
+        if !availability.is_enabled() {
+            row.disable();
+        }
+        let width = (row.available_width() - RIGHT_MARGIN).max(0.0);
+        ComboBox::from_id_salt(label)
+            .selected_text(shown)
+            .width(width)
+            .height(LIST_HEIGHT)
+            .show_ui(row, |list| {
+                list.spacing_mut().item_spacing.y = 2.0;
+                menu(list);
+            });
+    });
 }
 
 /// Нарисовать одну строку «название, slider, number field» и вернуть только настоящее изменение.

@@ -1,0 +1,25 @@
+//! Набор текста: от строки со стилями до места и контура каждой буквы.
+//!
+//! - [`Fonts`] знает все шрифты: системные, встроенный и добавленные из файлов;
+//! - [`Fonts::typeset`] расставляет буквы: [`Typeset`];
+//! - [`LetterSelection`] — курсор и выделение, пока текст печатают прямо в кадре;
+//! - [`Coverage`] — маленькая картинка текста для списков и плиток интерфейса;
+//! - [`Outlines`] отдаёт контур буквы отрезками, готовыми для видеокарты.
+//!
+//! Все размеры — в единицах того, кто спрашивает: рендер и окно передают пиксели проекта,
+//! поэтому переносы в уменьшенном предпросмотре и в готовом файле совпадают.
+mod coverage;
+mod fonts;
+mod outline;
+mod picture;
+mod selection;
+mod typeset;
+
+pub use coverage::Coverage;
+pub use fonts::{DEFAULT_FAMILY, DEFAULT_FONT, FontError, FontFamily, FontOrigin, Fonts};
+pub use outline::{Contour, Outlines, Segment};
+pub use picture::GlyphPicture;
+pub use selection::{CaretStep, Erase, LetterSelection, Pick, Reach};
+pub use typeset::{
+    Alignment, Face, LetterStyle, Line, PlacedGlyph, Rect, StyledRange, TextBlock, Typeset,
+};

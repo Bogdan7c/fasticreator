@@ -357,7 +357,7 @@ fn slider_grip(ui: &Ui, response: &Response, knob_x: f32) -> Option<f32> {
 /// Сторона крестика, очищающего поиск.
 const SEARCH_CLEAR_SIZE: f32 = 20.0;
 
-/// Строка поиска. Запрос очищает крестик справа или `Escape` во время набора.
+/// Строка поиска, у которой не спрашивают отклик.
 pub fn search_field(
     ui: &mut Ui,
     text: &mut String,
@@ -365,6 +365,18 @@ pub fn search_field(
     clear_label: &str,
     config: &AppConfig,
 ) {
+    let _ = search_box(ui, text, hint, clear_label, config);
+}
+
+/// Строка поиска. Запрос очищает крестик справа или `Escape` во время набора. Отдаёт отклик
+/// поля: список под ней сам ставит в неё курсор и узнаёт об Enter.
+pub fn search_box(
+    ui: &mut Ui,
+    text: &mut String,
+    hint: &str,
+    clear_label: &str,
+    config: &AppConfig,
+) -> Response {
     ui.horizontal(|row| {
         row.spacing_mut().item_spacing.x = 6.0;
         let height = BUTTON_HEIGHT;
@@ -408,7 +420,7 @@ pub fn search_field(
             text.clear();
         }
         if text.is_empty() {
-            return;
+            return response.inner;
         }
         let clear = Rect::from_center_size(
             Pos2::new(
@@ -431,7 +443,9 @@ pub fn search_field(
         if button.inner.clicked() {
             text.clear();
         }
-    });
+        response.inner
+    })
+    .inner
 }
 
 pub fn logo(ui: &mut Ui, config: &AppConfig) {

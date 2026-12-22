@@ -3,14 +3,15 @@
 //! сериализации не может испортить уже записанный файл.
 
 // Импортируем вид анимации и свойства клипа: их записывает инспектор.
-use super::schema::{ClipMotionFile, FORMAT_VERSION_WITHOUT_SPEED_POINTS, FadesFile};
+use super::schema::{
+    ClipMotionFile, FORMAT_VERSION_WITHOUT_SPEED_POINTS, FORMAT_VERSION_WITHOUT_TEXT_DESIGN,
+    FadesFile,
+};
 use super::speed::speed_points_file;
+use super::text::{is_simple, text_presentation_file};
 use crate::model::blend::BlendMode;
 use crate::model::clip_style::{AnimationPreset, ClipStyle};
-use crate::model::creative::{
-    EffectInstance, EffectKind, TextAlignment, TextColor, TextKind, TextPresentation, TextStyle,
-    Transition, TransitionKind,
-};
+use crate::model::creative::{EffectInstance, EffectKind, Transition, TransitionKind};
 use crate::model::project::ClipMotion;
 use crate::model::speed_curve::SpeedRendering;
 // Импортируем типы дорожек: вид дорожки записывается словом.
@@ -33,9 +34,8 @@ use super::schema::{
     FORMAT_VERSION, FORMAT_VERSION_WITHOUT_ANIMATION, FORMAT_VERSION_WITHOUT_COMPOUNDS,
     FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_MASKS, FileEnvelope, FrameRateFile,
     FrameSizeFile, MarkerFile, MediaKindFile, MediaStreamsFile, PreviewQualityFile, ProjectFile,
-    RangeFile, RationalFile, SettingsFile, SourceFile, StyleFile, TextAlignmentFile, TextColorFile,
-    TextKindFile, TextPresentationFile, TextStyleFile, TrackFile, TrackKindFile, TransitionFile,
-    TransitionKindFile,
+    RangeFile, RationalFile, SettingsFile, SourceFile, StyleFile, TrackFile, TrackKindFile,
+    TransitionFile, TransitionKindFile,
 };
 // Превращаем документ в текст файла проекта.
 pub fn encode(project: &Project) -> Result<Vec<u8>, WriteError> {
@@ -65,8 +65,14 @@ fn format_version(project: &Project) -> u32 {
     let has_speed_points = |clip: &Clip| {
         clip.speed().constant().is_none() || clip.speed_rendering() != SpeedRendering::default()
     };
-    if has(has_speed_points) {
+    let has_text_design = |clip: &Clip| {
+        let mut text = clip.text_presentation().into_iter();
+        text.any(|text| !is_simple(text))
+    };
+    if has(has_text_design) {
         FORMAT_VERSION
+    } else if has(has_speed_points) {
+        FORMAT_VERSION_WITHOUT_TEXT_DESIGN
     } else if !project.compounds().is_empty() {
         FORMAT_VERSION_WITHOUT_SPEED_POINTS
     } else if has(has_masks_or_blending) {
@@ -277,47 +283,6 @@ fn clip_file(clip: &Clip) -> ClipFile {
         masks: masks_file(clip.masks()),
         // Метка связи с другими экземплярами того же материала.
         link: clip.link().map(|group| group.value()),
-    }
-}
-
-// Переводим текстовый presentation owner в схему файла.
-fn text_presentation_file(presentation: TextPresentation) -> TextPresentationFile {
-    TextPresentationFile {
-        kind: match presentation.kind() {
-            TextKind::Title => TextKindFile::Title,
-            TextKind::Subtitle { origin } => TextKindFile::Subtitle {
-                origin: match origin {
-                    crate::model::creative::SubtitleOrigin::Manual => {
-                        super::schema::SubtitleOriginFile::Manual
-                    }
-                    crate::model::creative::SubtitleOrigin::Automatic => {
-                        super::schema::SubtitleOriginFile::Automatic
-                    }
-                },
-            },
-        },
-        style: text_style_file(presentation.style()),
-    }
-}
-
-fn text_style_file(style: TextStyle) -> TextStyleFile {
-    TextStyleFile {
-        font_size_points: style.font_size_points(),
-        color: text_color_file(style.color()),
-        alignment: match style.alignment() {
-            TextAlignment::Left => TextAlignmentFile::Left,
-            TextAlignment::Center => TextAlignmentFile::Center,
-            TextAlignment::Right => TextAlignmentFile::Right,
-        },
-    }
-}
-
-fn text_color_file(color: TextColor) -> TextColorFile {
-    TextColorFile {
-        red: color.red(),
-        green: color.green(),
-        blue: color.blue(),
-        alpha: color.alpha(),
     }
 }
 

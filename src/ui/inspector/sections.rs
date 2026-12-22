@@ -5,7 +5,7 @@
 
 use super::blend::show_blend_mode;
 use super::masks::{MaskPanel, show_clip_masks};
-use egui::{Button, Key, TextEdit, Ui};
+use egui::{Button, Ui};
 
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
@@ -23,10 +23,10 @@ use crate::widgets::icons::IconKind;
 use crate::widgets::segmented::segmented;
 
 use super::keys::keyframe_controls;
-use super::rows::{DragLifecycle, Edits, NumberRowSpec, label_column, number_row, section_header};
+use super::rows::{Edits, NumberRowSpec, label_column, number_row, section_header};
 use super::selection_view::{InspectorSelection, PropertyValue, TRACK_LOCKED_REASON};
 use super::timing;
-use super::{InspectorOutcome, compound, creative};
+use super::{InspectorOutcome, compound, creative, titles};
 
 /// Ограничение позиции определяется размером проекта, а не магической константой панели.
 const POSITION_STEP: f64 = 1.0;
@@ -41,14 +41,7 @@ const PERCENT_MIN: f32 = 0.0;
 const PERCENT_MAX: f32 = 200.0;
 /// Crop оставляет минимум видимой области: окончательную пару границ нормализует модель.
 const CROP_MAX_PERCENT: f64 = 95.0;
-/// Ширина поля текста в инспекторе.
-const TEXT_ROWS: usize = 2;
-const TEXT_RIGHT_MARGIN: f32 = 12.0;
 const SWITCH_INSET: f32 = 6.0;
-
-/// Текст на момент, когда поле получило фокус: к нему возвращает `Escape`.
-#[derive(Debug, Clone, Default, PartialEq)]
-struct TextBefore(String);
 
 /// Нарисовать контекстный инспектор поверх свежего selection view.
 pub(crate) fn show(
@@ -57,6 +50,7 @@ pub(crate) fn show(
     selection: &InspectorSelection<'_>,
     transitions: creative::TransitionContext<'_>,
     masks: MaskPanel<'_>,
+    title_panel: titles::TitlePanel<'_>,
     // Эффект, который только что добавили.
     added_effect: Option<EffectId>,
 ) -> InspectorOutcome {
@@ -93,6 +87,9 @@ pub(crate) fn show(
         let part = selection.part(tab);
         ui.push_id(tab_label(tab), |ui| match tab {
             EffectTarget::Picture => {
+                if part.capabilities().text {
+                    titles::show(ui, config, &part, title_panel, availability, &mut edits);
+                }
                 show_picture(ui, config, &part, masks, availability, &mut edits)
             }
             EffectTarget::Sound => show_audio(ui, config, &part, availability, &mut edits),
@@ -133,7 +130,9 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         ready,
         seek,
         mask,
-        blend_preview,
+        title,
+        preview,
+        play,
         request,
     } = edits;
     let mut actions = Vec::new();
@@ -153,7 +152,9 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         actions,
         seek,
         mask,
-        blend_preview,
+        title,
+        preview,
+        play,
         request,
     }
 }
@@ -220,7 +221,7 @@ const fn tab_label(target: EffectTarget) -> &'static str {
     }
 }
 
-/// Свойства картинки: текст, положение, прозрачность, а у видео ещё обрезка и коррекция.
+/// Свойства картинки: положение, прозрачность, а у видео ещё обрезка и коррекция.
 fn show_picture(
     ui: &mut Ui,
     config: &AppConfig,
@@ -230,10 +231,6 @@ fn show_picture(
     edits: &mut Edits,
 ) {
     let capabilities = part.capabilities();
-    if capabilities.text {
-        show_text(ui, config, part, availability, edits);
-        creative::show_text_style(ui, config, part, availability, edits);
-    }
     if !capabilities.layer {
         show_transform(ui, config, part, masks.frame, availability, edits);
     }
@@ -723,60 +720,6 @@ fn show_audio(
         availability,
         edits,
     );
-}
-
-/// Текст — содержимое клипа, поэтому идёт отдельной командой, а не через `ClipStyle`.
-fn show_text(
-    ui: &mut Ui,
-    config: &AppConfig,
-    selection: &InspectorSelection<'_>,
-    availability: Availability,
-    edits: &mut Edits,
-) {
-    let _ = section_header(ui, config, "Text", None, availability);
-    if let Some(text) = text_editor(ui, selection.text_value(), availability, &mut edits.drag) {
-        edits.commands.extend(selection.set_text(text));
-    }
-}
-
-/// Поле текста титра. Картинка меняется с каждой буквой, Enter начинает новую строку.
-///
-/// `Escape` возвращает текст, с которого начали. При смене выделения или значения документа
-/// незаконченный набор забывается.
-fn text_editor(
-    ui: &mut Ui,
-    value: PropertyValue<String>,
-    availability: Availability,
-    drag: &mut DragLifecycle,
-) -> Option<String> {
-    let id = ui.make_persistent_id("text-content");
-    let current = value.single().cloned().unwrap_or_default();
-    let before = ui.data(|data| data.get_temp::<TextBefore>(id));
-    let mut text = current.clone();
-    let mut editor = TextEdit::multiline(&mut text)
-        .id(id)
-        .desired_rows(TEXT_ROWS)
-        .desired_width(ui.available_width() - TEXT_RIGHT_MARGIN);
-    if value.is_mixed() {
-        editor = editor.hint_text("Mixed — type to replace");
-    }
-    // `add_enabled` сохраняет место и оформляет недоступность, но не пропускает ввод на замке.
-    let response = ui.add_enabled(availability.is_enabled(), editor);
-    let response = response.on_hover_text("Text content");
-    if !availability.is_enabled() {
-        return None;
-    }
-    if response.gained_focus() {
-        ui.data_mut(|data| data.insert_temp(id, TextBefore(current.clone())));
-    }
-    if response.lost_focus() {
-        drag.typing_finished = true;
-        ui.data_mut(|data| data.remove_temp::<TextBefore>(id));
-        if ui.input(|input| input.key_pressed(Key::Escape)) {
-            return before.map(|TextBefore(text)| text);
-        }
-    }
-    (text != current).then_some(text)
 }
 
 /// Глобальный reset остаётся отдельным, явно названным действием.

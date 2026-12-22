@@ -18,6 +18,9 @@ pub enum Blend {
     Replace,
     /// Обычная укладка слоёв.
     Over,
+    /// Объединение: из двух значений остаётся большее. Соседние свечения и тени не
+    /// складываются в пятна там, где перекрылись.
+    Union,
     /// Как [`Blend::Over`], но прозрачность складывается по правилу egui.
     Interface,
 }
@@ -50,7 +53,8 @@ pub struct VertexLayout<'a> {
 
 /// Описание конвейера. Число текстур и поля параметров читаются из самого шейдера. Договор с
 /// ним: группа 0, текстуры с номерами подряд от нуля, за ними способ чтения; параметры —
-/// `var<immediate>` до 128 байт или `var<storage, read>` с номером после способа чтения.
+/// `var<immediate>` до 128 байт или `var<storage, read>` с номером после способа чтения; буфер
+/// может заканчиваться списком любой длины.
 #[derive(Clone, Copy, Debug)]
 pub struct PipelineSpec<'a> {
     pub label: &'a str,
@@ -191,21 +195,28 @@ impl CompiledShader {
 }
 
 fn create_bindings(device: &Device, interface: &Interface) -> Result<vk::DescriptorSetLayout> {
-    let binding = |number, kind| {
+    let binding = |number, kind, stages| {
         vk::DescriptorSetLayoutBinding::default()
             .binding(number)
             .descriptor_type(kind)
             .descriptor_count(1)
-            .stage_flags(vk::ShaderStageFlags::FRAGMENT)
+            .stage_flags(stages)
     };
+    let fragment = vk::ShaderStageFlags::FRAGMENT;
     let mut bindings: Vec<_> = (0..interface.textures)
-        .map(|number| binding(number, vk::DescriptorType::SAMPLED_IMAGE))
+        .map(|number| binding(number, vk::DescriptorType::SAMPLED_IMAGE, fragment))
         .collect();
-    bindings.push(binding(interface.textures, vk::DescriptorType::SAMPLER));
+    bindings.push(binding(
+        interface.textures,
+        vk::DescriptorType::SAMPLER,
+        fragment,
+    ));
     if interface.source == ParameterSource::Buffer {
         bindings.push(binding(
             interface.textures + 1,
             vk::DescriptorType::STORAGE_BUFFER,
+            // По списку фигур вершинная ступень расставляет их сама.
+            CONSTANT_STAGES,
         ));
     }
     let info = vk::DescriptorSetLayoutCreateInfo::default()
@@ -244,9 +255,20 @@ fn blend_state(blend: Blend) -> vk::PipelineColorBlendAttachmentState {
     if blend == Blend::Replace {
         return state;
     }
+    if blend == Blend::Union {
+        // Множители при выборе большего не действуют.
+        return state
+            .blend_enable(true)
+            .src_color_blend_factor(vk::BlendFactor::ONE)
+            .dst_color_blend_factor(vk::BlendFactor::ONE)
+            .color_blend_op(vk::BlendOp::MAX)
+            .src_alpha_blend_factor(vk::BlendFactor::ONE)
+            .dst_alpha_blend_factor(vk::BlendFactor::ONE)
+            .alpha_blend_op(vk::BlendOp::MAX);
+    }
     let (alpha_source, alpha_target) = match blend {
         Blend::Interface => (vk::BlendFactor::ONE_MINUS_DST_ALPHA, vk::BlendFactor::ONE),
-        Blend::Over | Blend::Replace => {
+        Blend::Over | Blend::Replace | Blend::Union => {
             (vk::BlendFactor::ONE, vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
         }
     };

@@ -3,9 +3,9 @@ use super::plan::{
     MontagePlan, PlaybackPlan, PlaybackTrack,
     track::{PlaybackClip, SelectedStream},
 };
-use super::{effects, masks};
+use super::{effects, masks, titles};
 use crate::model::{
-    creative::{self, EffectInstance, TextKind},
+    creative::{self, EffectInstance},
     ids::{ClipId, CompoundId, MediaId},
     media::MediaKind,
     project::{ClipContent, ClipMotion},
@@ -283,7 +283,9 @@ fn visual_transition(transition: &creative::Transition, cut: MediaTime) -> Optio
 
 fn visual_clip(clip: &PlaybackClip, materials: &Materials<'_>) -> Option<VisualClip> {
     let content = match clip.content() {
-        ClipContent::Text { text } => text_content(text, clip),
+        ClipContent::Text { text } => {
+            VisualContent::Text(Box::new(titles::text_content(text, clip)))
+        }
         ClipContent::Adjustment => VisualContent::Adjustment,
         ClipContent::Media(_) | ClipContent::Compound(_) => {
             // Звуковой поток на видимой дорожке картинки не даёт.
@@ -303,32 +305,6 @@ fn visual_clip(clip: &PlaybackClip, materials: &Materials<'_>) -> Option<VisualC
         effects: clip_effects(clip, masks::masked_effect),
         masks: masks::clip_masks(clip),
         blend: masks::blend_mode(clip.style().blend),
-    })
-}
-
-fn text_content(text: &str, clip: &PlaybackClip) -> VisualContent {
-    let presentation = clip
-        .text_presentation()
-        .unwrap_or_else(creative::TextPresentation::title);
-    let style = presentation.style();
-    VisualContent::Text(TextContent {
-        text: text.to_owned(),
-        font_size: f64::from(style.font_size_points()),
-        color: Rgba {
-            red: style.color().red(),
-            green: style.color().green(),
-            blue: style.color().blue(),
-            alpha: style.color().alpha(),
-        },
-        alignment: match style.alignment() {
-            creative::TextAlignment::Left => TextAlignment::Left,
-            creative::TextAlignment::Center => TextAlignment::Center,
-            creative::TextAlignment::Right => TextAlignment::Right,
-        },
-        placement: match presentation.kind() {
-            TextKind::Title => TextPlacement::Middle,
-            TextKind::Subtitle { .. } => TextPlacement::Bottom,
-        },
     })
 }
 

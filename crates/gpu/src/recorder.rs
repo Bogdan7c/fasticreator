@@ -577,7 +577,7 @@ impl Pass<'_> {
     pub fn set_parameters(&mut self, bytes: &[u8]) -> Result<()> {
         let pipeline = self.current()?;
         let interface = pipeline.interface();
-        if bytes.len() != interface.parameter_bytes as usize {
+        if !interface.accepts(bytes.len()) {
             return Err(GpuError::failed("проход", "не тот размер параметров"));
         }
         if bytes.is_empty() {

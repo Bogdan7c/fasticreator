@@ -1,0 +1,49 @@
+//! Правка титров: текст и его вид меняются одной командой.
+use super::{Clip, ClipContent, ClipOpError, EditOutcome, Project};
+use crate::model::{ids::ClipId, text::TextEdit};
+
+impl Project {
+    /// Шрифты всех титров, в том числе внутри составных клипов, без повторов.
+    pub fn font_families(&self) -> Vec<String> {
+        let titles = self.clips_everywhere().filter_map(Clip::text_presentation);
+        let mut names: Vec<String> = titles
+            .flat_map(|title| {
+                let common = &title.style().format.font.family;
+                let own = title.parts().as_slice().iter();
+                std::iter::once(common).chain(own.filter_map(|part| part.style.family.as_ref()))
+            })
+            .cloned()
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
+    /// Правит титр. Неудача и повтор того, что уже есть, документ не трогают.
+    pub fn edit_clip_text(
+        &mut self,
+        clip: ClipId,
+        edit: TextEdit,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let clip = self.editable_clip_mut(clip)?;
+        let (ClipContent::Text { text }, Some(presentation)) =
+            (&mut clip.content, &mut clip.text_presentation)
+        else {
+            return Err(ClipOpError::TextContentExpected);
+        };
+        let (mut new_text, mut new_presentation) = (text.clone(), presentation.clone());
+        new_presentation
+            .edit(&mut new_text, edit)
+            .map_err(ClipOpError::Text)?;
+        if new_text == *text && new_presentation == *presentation {
+            return Ok(EditOutcome::Unchanged);
+        }
+        *text = new_text;
+        *presentation = new_presentation;
+        Ok(EditOutcome::Changed)
+    }
+}
+
+#[cfg(test)]
+#[path = "titles_tests.rs"]
+mod tests;

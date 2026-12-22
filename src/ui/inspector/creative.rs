@@ -5,17 +5,14 @@
 
 use super::keys::keyframe_controls;
 use super::masks::{MaskPanel, add_mask_menu, show_effect_masks};
-use super::rows::{
-    DragLifecycle, Edits, NumberRowSpec, RIGHT_MARGIN, label_column, number_row, section_header,
-};
+use super::rows::{Edits, NumberRowSpec, label_column, number_row, section_header};
 use super::selection_view::{InspectorSelection, PropertyValue, TRACK_LOCKED_REASON};
 use crate::config::AppConfig;
 use crate::editor::EditorCommand;
 use crate::editor::style_edit::command_for_knob;
 use crate::editor::transition_edit::{longest_transition, remove_transition, resize_transition};
 use crate::model::creative::{
-    EffectInstance, EffectKind, EffectPlacement, TextAlignment, TextColor, TextStyle, Transition,
-    TransitionKind,
+    EffectInstance, EffectKind, EffectPlacement, Transition, TransitionKind,
 };
 use crate::model::effects::BuiltInTransition;
 use crate::model::ids::{ClipId, EffectId, TransitionId};
@@ -28,103 +25,11 @@ use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_wit
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::menu::menu_marked_row;
-use crate::widgets::segmented::{self, segmented};
-use egui::widgets::color_picker::{Alpha, color_edit_button_srgba};
-use egui::{Align, Color32, Layout, Popup, Ui, Vec2};
+use egui::{Align, Layout, Popup, Ui, Vec2};
 
-const FONT_SIZE: std::ops::RangeInclusive<f32> = 8.0..=400.0;
 /// Самый длинный переход, который предлагает ползунок.
 const MAX_TRANSITION_SECONDS: f64 = 5.0;
 const ICON_BUTTON: f32 = 20.0;
-
-/// Размер, цвет и выравнивание текста; правка действует на все выделенные титры.
-pub(super) fn show_text_style(
-    ui: &mut Ui,
-    config: &AppConfig,
-    selection: &InspectorSelection<'_>,
-    availability: Availability,
-    edits: &mut Edits,
-) {
-    let value = selection.text_style_value();
-    // При разных стилях ползунок честно показывает «Mixed», а правка задаёт общий стиль.
-    let style = value.single().copied().unwrap_or_default();
-    let mut next = style;
-    let size = match value.single() {
-        Some(style) => PropertyValue::Single(f32::from(style.font_size_points())),
-        None => PropertyValue::Mixed,
-    };
-    let row = NumberRowSpec {
-        label: "Font size",
-        id_salt: "font-size",
-        range: FONT_SIZE,
-        suffix: "",
-        decimals: 0,
-        step: 1.0,
-        scale: SliderScale::Linear,
-    };
-    if let Some(size) = number_row(ui, config, row, size, availability, &mut edits.drag).value {
-        next = TextStyle::new(size as u16, next.color(), next.alignment());
-    }
-    ui.horizontal(|row| {
-        label_column(row, "Text color", config);
-        if let Some(color) = color_button(row, style.color(), availability, &mut edits.drag) {
-            next = TextStyle::new(next.font_size_points(), color, next.alignment());
-        }
-    });
-    // Строка сразу нужной высоты: подпись встаёт по середине переключателя.
-    let row_size = Vec2::new(ui.available_width(), segmented::HEIGHT);
-    ui.allocate_ui_with_layout(row_size, Layout::left_to_right(Align::Center), |row| {
-        label_column(row, "Alignment", config);
-        let mut alignment = next.alignment();
-        // Правый край вровень с числовыми полями.
-        let width = (row.available_width() - RIGHT_MARGIN).max(0.0);
-        row.allocate_ui(Vec2::new(width, 0.0), |place| {
-            if !availability.is_enabled() {
-                place.disable();
-            }
-            let choices = [
-                (TextAlignment::Left, "Left"),
-                (TextAlignment::Center, "Center"),
-                (TextAlignment::Right, "Right"),
-            ];
-            segmented(place, &choices, &mut alignment, config);
-        });
-        next = TextStyle::new(next.font_size_points(), next.color(), alignment);
-    });
-    if next != style
-        && let Some(command) = selection.set_text_style(next)
-    {
-        edits.commands.push(command);
-    }
-}
-
-/// Кнопка с палитрой. Всё, что меняется одним движением мыши, станет одной записью истории.
-fn color_button(
-    ui: &mut Ui,
-    color: TextColor,
-    availability: Availability,
-    drag: &mut DragLifecycle,
-) -> Option<TextColor> {
-    let editing_id = ui.make_persistent_id("text-color-editing");
-    let mut picked =
-        Color32::from_rgba_unmultiplied(color.red(), color.green(), color.blue(), color.alpha());
-    let before = picked;
-    ui.add_enabled_ui(availability.is_enabled(), |ui| {
-        // Сложение цветов (`Additive`) титру не подходит: у него обычная непрозрачность.
-        color_edit_button_srgba(ui, &mut picked, Alpha::OnlyBlend).on_hover_text("Text color");
-    });
-    let changed = picked != before;
-    let editing = ui.data(|data| data.get_temp::<bool>(editing_id)) == Some(true);
-    if changed && !editing {
-        drag.started = true;
-        ui.data_mut(|data| data.insert_temp(editing_id, true));
-    } else if editing && !ui.input(|input| input.pointer.any_down()) {
-        drag.finished = true;
-        ui.data_mut(|data| data.remove_temp::<bool>(editing_id));
-    }
-    let [red, green, blue, alpha] = picked.to_srgba_unmultiplied();
-    changed.then(|| TextColor::rgba(red, green, blue, alpha))
-}
 
 /// Эффекты одного клипа в порядке применения.
 pub(super) fn show_effect_stack(

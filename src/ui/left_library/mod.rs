@@ -139,6 +139,7 @@ pub fn show(
 ) -> LibraryFrame {
     if ui.rect_contains_pointer(ui.max_rect()) && ui.input(|input| input.pointer.any_pressed()) {
         state.activate_input_zone(crate::state::EditorInputZone::Library);
+        state.title_tool.finish_writing();
     }
     // Намерения кадра: панель собирает их, а применяет приложение.
     let mut actions = Vec::new();

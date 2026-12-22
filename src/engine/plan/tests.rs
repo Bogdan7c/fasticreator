@@ -3,13 +3,12 @@ use super::track::SelectedStream;
 use super::*;
 use crate::editor::{EditorCommand, EditorController};
 use crate::model::clip_style::CropInsets;
-use crate::model::creative::{
-    EffectKind, EffectPlacement, TextAlignment, TextColor, TextStyle, TransitionKind,
-};
+use crate::model::creative::{EffectKind, EffectPlacement, TransitionKind};
 use crate::model::keyframe::{Easing, StyleParameter};
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::project::{ClipContent, ClipSpec, Speed, TrackState};
 use crate::model::settings::{AudioSettings, FrameRate, FrameSize, PreviewQuality};
+use crate::model::text::{TextAlignment, TextColor, TextEdit, TextStyle, whole_style};
 use crate::model::time::TimeRange;
 use crate::state::selection::ClipSelection;
 
@@ -127,12 +126,13 @@ fn mixed_plan_reaches_consumer_with_all_values_and_order() {
             ClipSpec::subtitle("subtitle", "Full text", interval(1.0, 9.0)),
         )
         .unwrap();
-    project
-        .set_clip_text_style(
-            subtitle,
-            TextStyle::new(73, TextColor::rgba(10, 30, 90, 180), TextAlignment::Left),
-        )
-        .unwrap();
+    let mut look = TextStyle::default();
+    look.format.size = 73.0;
+    look.format.alignment = TextAlignment::Left;
+    look.look.color = TextColor::rgba(10, 30, 90, 180);
+    for edit in whole_style(look) {
+        project.edit_clip_text(subtitle, edit).unwrap();
+    }
     let mut style = project.clip(first).unwrap().style().clone();
     style.set_uniform_scale(false); // Значение старого API: независимые оси.
     style.set_scale_axes(1.4, 0.6);
@@ -328,9 +328,9 @@ fn document_edit_and_selection_do_not_change_installed_snapshot_or_history() {
     assert!(!controller.can_undo());
     assert_eq!(saved_bytes(controller.document()), bytes);
     controller
-        .apply(EditorCommand::SetClipText {
+        .apply(EditorCommand::EditClipText {
             clip,
-            text: "after".into(),
+            edit: TextEdit::Write("after".into()),
         })
         .unwrap();
     assert_eq!(
@@ -434,9 +434,9 @@ fn refused_edit_keeps_consumer_snapshot_and_document_unchanged() {
     );
     assert!(
         controller
-            .apply(EditorCommand::SetClipText {
+            .apply(EditorCommand::EditClipText {
                 clip,
-                text: "invalid".into()
+                edit: TextEdit::Write("invalid".into())
             })
             .is_err()
     );

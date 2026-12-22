@@ -15,7 +15,10 @@ use crate::editor::{
     CommandError, DocumentChange, GestureError, HistoryError, HistoryOutcome, SaveState,
 };
 // Импортируем причины отказа модели: их называют значения из файла проекта.
+use crate::font_shelf::ShelfError;
 use crate::model::error::ModelError;
+use crate::model::text::TextEditError;
+use crate::title_styles::StyleError;
 // Импортируем причины отказа команд маркеров.
 use crate::model::marker::MarkerOpError;
 // Импортируем причины отказа команд источников.
@@ -115,6 +118,8 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::LinkedTrackLocked => "Unlock the linked track before editing the pair.",
         // Текст можно менять только у текстового клипа, не превращая медиа в другой тип.
         ClipOpError::TextContentExpected => "Only a text clip has editable text.",
+        ClipOpError::Text(TextEditError::WrongRange) => "The text has changed. Select it again.",
+        ClipOpError::Text(TextEditError::NotFiniteValue) => "This value is not a number.",
         ClipOpError::NothingBeneathLayer => {
             "An effect layer changes what is beneath it. Add a clip to the timeline first."
         }
@@ -416,6 +421,46 @@ pub fn lut_error_text(error: &EngineError) -> String {
     }
 }
 
+pub fn style_error_text(error: &StyleError) -> String {
+    match error {
+        StyleError::NoName => "Give the style a name.".to_owned(),
+        StyleError::Unreadable(path) => format!(
+            "{} could not be read, so your styles were left as they are.",
+            path.display()
+        ),
+        StyleError::NotWritten(reason) => format!("Could not save the style: {reason}"),
+    }
+}
+
+pub fn font_error_text(error: &ShelfError, file: &Path) -> String {
+    let name = file.file_name().unwrap_or(file.as_os_str());
+    let name = name.to_string_lossy();
+    match error {
+        ShelfError::Unreadable(reason) => format!("Could not read {name}: {reason}"),
+        ShelfError::WrongFile(_) => format!("{name} is not a font."),
+        ShelfError::Unsaved(reason) => {
+            format!(
+                "{name} will work until you close the editor: could not keep a copy ({reason})."
+            )
+        }
+    }
+}
+
+/// `None` — все шрифты на месте.
+pub fn missing_fonts_text(missing: &[String]) -> Option<String> {
+    match missing {
+        [] => None,
+        [one] => Some(format!(
+            "The font “{one}” is not on this computer. Titles use a substitute until you add it."
+        )),
+        many => Some(format!(
+            "{} fonts are not on this computer: {}. Titles use a substitute until you add them.",
+            many.len(),
+            many.join(", ")
+        )),
+    }
+}
+
 // Переводим событие медиасервиса в короткий текст для служебной полосы.
 // Готовые данные подтверждать словами не нужно: объясняются неудачи и отмена.
 pub fn media_event_text(event: &MediaEvent) -> Option<&'static str> {
@@ -641,6 +686,7 @@ fn load_error_text(
         }
         // Значение из файла недопустимо: называем причину модели.
         LoadError::Value(error) => model_value_text(*error).to_string(),
+        LoadError::BrokenTextPart => "the file contains a broken title".to_string(),
         LoadError::BrokenMask { .. } => "the file contains an invalid mask".to_string(),
         LoadError::Keyframe(_) => "the file contains an invalid keyframe track".to_string(),
         // Документ не собирается: называем причину сборки.

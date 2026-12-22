@@ -5,8 +5,8 @@
 
 // Импортируем геометрию, painter и lifecycle pointer-жеста из egui.
 use egui::{
-    Align2, CursorIcon, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo,
-    WidgetType,
+    Align2, CursorIcon, FontId, Painter, PointerButton, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2,
+    WidgetInfo, WidgetType,
 };
 
 // Импортируем тему: overlay не хранит свои цвета или размеры панели.
@@ -27,7 +27,7 @@ use crate::state::canvas::{CanvasGesture, CanvasMode, CanvasOperation, ProjectPo
 // Импортируем корневое состояние: selection, playhead и canvas-state живут в одном UI owner.
 use crate::state::UiState;
 
-use super::mask_canvas;
+use super::{mask_canvas, title_canvas};
 use crate::editor::style_edit::{EditMoment, commands_for_look};
 
 pub(super) const CROP_BUTTON_WIDTH: f32 = 60.0;
@@ -91,18 +91,18 @@ impl ViewportTransform {
 
 // Геометрия конкретного transform в пространстве проекта; она не содержит экранных смещений.
 #[derive(Debug, Clone, Copy)]
-struct ObjectGeometry {
+pub(super) struct ObjectGeometry {
     // Центр объекта в координатах проекта.
     center: ProjectPoint,
     // Полуразмер после независимого X/Y scale.
-    half_size: Vec2,
+    pub(super) half_size: Vec2,
     // Поворот объекта в радианах.
     radians: f32,
 }
 
 impl ObjectGeometry {
     // Собираем объект из document-owned style и настоящего размера проекта.
-    fn from_style(style: &ClipStyle, frame: FrameSize) -> Self {
+    pub(super) fn from_style(style: &ClipStyle, frame: FrameSize) -> Self {
         Self {
             center: ProjectPoint {
                 x: style.pos_x,
@@ -117,7 +117,7 @@ impl ObjectGeometry {
     }
 
     // Переводим локальную точку transform в project-space.
-    fn local_to_project(self, local: Vec2) -> ProjectPoint {
+    pub(super) fn local_to_project(self, local: Vec2) -> ProjectPoint {
         let (sin, cos) = self.radians.sin_cos();
         ProjectPoint {
             x: self.center.x + local.x * cos - local.y * sin,
@@ -126,7 +126,7 @@ impl ObjectGeometry {
     }
 
     // Переводим project-space обратно в локальную систему объекта для scale/crop maths.
-    fn project_to_local(self, project: ProjectPoint) -> Vec2 {
+    pub(super) fn project_to_local(self, project: ProjectPoint) -> Vec2 {
         let (sin, cos) = self.radians.sin_cos();
         let delta_x = project.x - self.center.x;
         let delta_y = project.y - self.center.y;
@@ -169,7 +169,7 @@ impl ObjectGeometry {
     }
 
     // Проверяем hit-test тела в локальной системе: поворот не делает его axis-aligned на экране.
-    fn contains_project_point(self, project: ProjectPoint) -> bool {
+    pub(super) fn contains_project_point(self, project: ProjectPoint) -> bool {
         let local = self.project_to_local(project);
         local.x.abs() <= self.half_size.x && local.y.abs() <= self.half_size.y
     }
@@ -210,6 +210,9 @@ pub(super) fn show(
     if let Some(actions) = mask_canvas::show(ui, &placement, viewport, state, document, config) {
         return actions;
     }
+    if let Some(actions) = title_canvas::show(ui, &placement, viewport, state, document, config) {
+        return actions;
+    }
     let frame_area = placement.stage;
     // Базовый rect регистрируется первым: toolbar ниже получит приоритет над canvas drag-capture.
     let response = ui.interact(
@@ -217,6 +220,18 @@ pub(super) fn show(
         ui.make_persistent_id("preview_editor_overlay_pointer_capture"),
         Sense::drag(),
     );
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Project frame"));
+    // Двойной щелчок по титру — печатать прямо в кадре. Первые нажатия ещё двигают клип, но
+    // без движения мыши правок от них нет.
+    if response.contains_pointer()
+        && ui.input(|input| input.pointer.button_double_clicked(PointerButton::Primary))
+        && let Some(pointer) = response.ctx.pointer_interact_pos()
+        && title_canvas::start(ui, viewport, state, document, pointer)
+    {
+        state.canvas.finish_pointer_gesture();
+        actions.push(EditorAction::CommitGesture);
+        return actions;
+    }
     // Сначала обслуживаем crop toolbar: Cancel остаётся доступен даже если selection успел исчезнуть.
     let target = editable_target(document, state);
     // Клип обрезки ушёл из кадра или выделен другой: сделанное остаётся, режим закрывается.

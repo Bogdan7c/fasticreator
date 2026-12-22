@@ -5,7 +5,7 @@
 //! разрастить `editing.rs`. UI передаёт только typed commands, а здесь проверяются замки,
 //! устойчивые IDs и доступный материал.
 
-use crate::model::creative::{EffectKind, EffectPlacement, TextStyle, Transition, TransitionKind};
+use crate::model::creative::{EffectKind, EffectPlacement, Transition, TransitionKind};
 use crate::model::effects::EffectTarget;
 use crate::model::ids::{ClipId, EffectId, TransitionId};
 use crate::model::media::MediaKind;
@@ -30,24 +30,6 @@ impl Clip {
 }
 
 impl Project {
-    /// Меняем минимальный text style, не трогая text content, timeline или общий transform клипа.
-    pub fn set_clip_text_style(
-        &mut self,
-        clip_id: ClipId,
-        style: TextStyle,
-    ) -> Result<EditOutcome, ClipOpError> {
-        let clip = self.editable_clip_mut(clip_id)?;
-        let presentation = clip
-            .text_presentation
-            .as_mut()
-            .ok_or(ClipOpError::TextContentExpected)?;
-        if presentation.style() == style {
-            return Ok(EditOutcome::Unchanged);
-        }
-        presentation.set_style(style);
-        Ok(EditOutcome::Changed)
-    }
-
     /// Добавляем effect instance в конец единого ordered stack и выдаём его устойчивый ID.
     pub fn add_clip_effect(
         &mut self,

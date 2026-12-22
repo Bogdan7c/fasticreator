@@ -5,8 +5,9 @@
 use super::sequence::SequenceTrail;
 use super::{
     canvas::CanvasState, library::LibraryState, mask_tool::MaskTool, player::PlayerState,
-    timeline::TimelineState,
+    timeline::TimelineState, title_tool::TitleTool,
 };
+use crate::title_styles::TitleStyles;
 // Импортируем набор выделенных клипов: выделение — состояние интерфейса, а не документа.
 use super::selection::ClipSelection;
 // Импортируем состояние работы с маркерами линейки.
@@ -44,6 +45,10 @@ pub struct UiState {
     pub sequences: SequenceTrail,
     /// Открытая маска или контур, который рисуют.
     pub mask_tool: MaskTool,
+    /// Выделенные буквы титра и набор в просмотре.
+    pub title_tool: TitleTool,
+    /// Стили титров, которые сохранил пользователь.
+    pub title_styles: TitleStyles,
     // Выделенные клипы: порядок выделения и главный клип для инспектора.
     // Поле закрыто: набор меняют только методы этого типа, иначе порядок и главный клип разъедутся.
     selection: ClipSelection,

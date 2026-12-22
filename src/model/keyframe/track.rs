@@ -268,6 +268,11 @@ impl<K: Ord + Copy> ParameterTracks<K> {
         !self.0.is_empty()
     }
 
+    /// Забывает дорожки всех ручек, кроме названных.
+    pub(crate) fn retain(&mut self, keep: impl Fn(K) -> bool) {
+        self.0.retain(|parameter, _| keep(*parameter));
+    }
+
     pub(crate) fn upsert(
         &mut self,
         parameter: K,

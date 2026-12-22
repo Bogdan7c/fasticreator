@@ -5,9 +5,15 @@
 //! интерполяции остаётся в одном месте — в модели документа.
 mod look;
 mod pace;
+mod text;
 
 pub use look::{BlendMode, ContourPoint, Mask, MaskAnchor, MaskOperation, MaskShape, MaskedEffect};
 pub use pace::{FrameFill, MediaSegment, Pace, Pitch, Stretch};
+pub use text::{
+    PlateShape, TextAlignment, TextContent, TextCount, TextFill, TextFont, TextGlow, TextGradient,
+    TextLook, TextLookSource, TextLooks, TextMotionSource, TextOutline, TextPart, TextPlacement,
+    TextPlate, TextPose, TextShadow, TextUnit, UnitPoses,
+};
 
 use crate::time::{FrameRate, MediaRange, MediaTime};
 use std::{borrow::Cow, path::PathBuf, sync::Arc};
@@ -71,7 +77,7 @@ pub struct VisualClip {
 #[derive(Clone, Debug)]
 pub enum VisualContent {
     Media(MediaSegment),
-    Text(TextContent),
+    Text(Box<TextContent>),
     /// Своей картинки нет: эффекты клипа меняют всё, что нарисовано под ним.
     Adjustment,
     /// Файл недоступен: слой пропускается, остальной монтаж продолжает работать.
@@ -206,31 +212,6 @@ pub struct Rgba {
     pub green: u8,
     pub blue: u8,
     pub alpha: u8,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TextAlignment {
-    Left,
-    Center,
-    Right,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TextPlacement {
-    /// Заголовок по центру рамки.
-    Middle,
-    /// Субтитр у нижнего края рамки.
-    Bottom,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct TextContent {
-    pub text: String,
-    /// Высота шрифта в пикселях проекта.
-    pub font_size: f64,
-    pub color: Rgba,
-    pub alignment: TextAlignment,
-    pub placement: TextPlacement,
 }
 
 /// Эффекты изображения. Каждый превращается в проходы видеокарты в `render::effects`.

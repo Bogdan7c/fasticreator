@@ -1,0 +1,188 @@
+//! Титр: всё, что документ знает о тексте клипа, кроме самих букв и места на кадре.
+//!
+//! | Модуль | За что отвечает |
+//! | --- | --- |
+//! | `style` | Шрифт, размер, цвета, обводка, тень, подложка |
+//! | `parameter` | Числовые ручки: пределы, подписи, анимация |
+//! | `parts` | Слова со своим видом и их судьба при правке текста |
+//! | `motion` | Появление, уход и движение букв |
+//! | `template` | Готовые и сохранённые виды |
+//! | `edit` | Правки титра одной командой |
+mod edit;
+mod motion;
+mod parameter;
+mod parts;
+mod style;
+mod template;
+
+pub use edit::{FontChange, PART_SIZE_LIMITS, TextEdit, TextEditError, TextRange};
+pub use motion::{
+    CycleKind, MoveOrder, MovePreset, TextCycle, TextMotion, TextMove, TextPose, TextUnit,
+};
+pub use parameter::{TextParameter, TextUnitLabel};
+pub use parts::{PartStyle, TextPart, TextParts, text_edit};
+pub use style::{
+    PlateShape, TextAlignment, TextColor, TextFont, TextFormat, TextInk, TextLayer, TextLook,
+    TextStyle,
+};
+
+#[cfg(test)]
+pub(crate) use template::whole_style;
+pub use template::{TextTemplate, ready_templates};
+
+use crate::model::{keyframe::ParameterTracks, settings::FrameSize, time::Time};
+
+/// Происхождение субтитра — факт документа, а не подпись панели.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubtitleOrigin {
+    Manual,
+    /// Распознан автоматически.
+    Automatic,
+}
+
+/// Назначение текстового клипа.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextKind {
+    Title,
+    Subtitle { origin: SubtitleOrigin },
+}
+
+/// Ключи ручек титра.
+pub type TextKeyframes = ParameterTracks<TextParameter>;
+
+/// Всё оформление одного текстового клипа.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextPresentation {
+    kind: TextKind,
+    style: TextStyle,
+    parts: TextParts,
+    motion: TextMotion,
+    keyframes: TextKeyframes,
+}
+
+/// Во сколько раз буквы нового титра меньше короткой стороны кадра.
+const TITLE_SHARE: u32 = 10;
+/// Субтитр мельче титра: он лежит поверх картинки и не должен её закрывать.
+const SUBTITLE_SHARE: u32 = 18;
+
+impl TextPresentation {
+    pub fn title() -> Self {
+        Self::new(TextKind::Title, TextStyle::default())
+    }
+
+    pub fn subtitle(origin: SubtitleOrigin) -> Self {
+        Self::new(TextKind::Subtitle { origin }, TextStyle::default())
+    }
+
+    pub fn new(kind: TextKind, style: TextStyle) -> Self {
+        Self {
+            kind,
+            style,
+            parts: TextParts::default(),
+            motion: TextMotion::default(),
+            keyframes: TextKeyframes::default(),
+        }
+    }
+
+    #[must_use]
+    pub fn with_parts(self, parts: TextParts) -> Self {
+        Self { parts, ..self }
+    }
+
+    #[must_use]
+    pub fn with_motion(self, motion: TextMotion) -> Self {
+        Self { motion, ..self }
+    }
+
+    #[must_use]
+    pub fn with_keyframes(self, keyframes: TextKeyframes) -> Self {
+        Self { keyframes, ..self }
+    }
+
+    /// Размер букв под кадр проекта: в 4K и в вертикальном видео титр выглядит так же, как в 1080p.
+    #[must_use]
+    pub fn fitted_to(mut self, frame: FrameSize) -> Self {
+        let share = match self.kind {
+            TextKind::Title => TITLE_SHARE,
+            TextKind::Subtitle { .. } => SUBTITLE_SHARE,
+        };
+        self.style.format.size = (frame.width().min(frame.height()) / share) as f32;
+        self
+    }
+
+    pub const fn kind(&self) -> TextKind {
+        self.kind
+    }
+
+    /// Стиль без учёта анимации.
+    pub const fn style(&self) -> &TextStyle {
+        &self.style
+    }
+
+    pub const fn parts(&self) -> &TextParts {
+        &self.parts
+    }
+
+    pub const fn motion(&self) -> &TextMotion {
+        &self.motion
+    }
+
+    pub const fn keyframes(&self) -> &TextKeyframes {
+        &self.keyframes
+    }
+
+    pub(crate) const fn keyframes_mut(&mut self) -> &mut TextKeyframes {
+        &mut self.keyframes
+    }
+
+    /// Стиль в момент `local` шкалы клипа.
+    pub fn style_at(&self, local: Time) -> TextStyle {
+        let mut style = self.style.clone();
+        for (parameter, track) in self.keyframes.iter() {
+            if let Some(value) = track.evaluate(local) {
+                parameter.write(&mut style, value);
+            }
+        }
+        style
+    }
+
+    pub(crate) fn set_constant(&mut self, parameter: TextParameter, value: f32) {
+        parameter.write(&mut self.style, value);
+    }
+
+    /// Анимированные ручки, которые сейчас на что-то влияют.
+    pub fn animated_parameters(&self) -> impl Iterator<Item = TextParameter> {
+        self.keyframes
+            .iter()
+            .map(|(parameter, _)| parameter)
+            .filter(|parameter| {
+                parameter
+                    .layer()
+                    .is_none_or(|layer| self.style.look.is_on(layer))
+            })
+    }
+
+    /// Останавливает анимацию ручек на том, что видно в момент `local`.
+    pub(crate) fn freeze_at(&mut self, local: Time) {
+        self.style = self.style_at(local);
+        self.keyframes = TextKeyframes::default();
+        self.motion = TextMotion::default();
+    }
+
+    /// Делит анимацию титра с правой половиной: появление остаётся слева, уход — справа.
+    pub(crate) fn divide_motion(&mut self, right: &mut Self) {
+        self.motion.exit = None;
+        right.motion.entrance = None;
+    }
+
+    /// Берёт оформление другого титра. Свои слова со своим видом остаются: у чужого текста
+    /// они стоят в других местах.
+    pub(crate) fn dress_like(&mut self, sample: &Self) {
+        self.style = sample.style.clone();
+        self.motion = sample.motion;
+        self.keyframes = sample.keyframes.clone();
+    }
+}
+
+#[cfg(test)]
+mod tests;

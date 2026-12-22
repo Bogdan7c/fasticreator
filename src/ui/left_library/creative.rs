@@ -9,6 +9,7 @@ use crate::model::creative::{EffectKind, TransitionKind};
 use crate::model::effects::EffectSettings;
 use crate::state::UiState;
 use crate::theme::shape::CARD_RADIUS;
+use crate::title_styles::TitleStyles;
 use crate::widgets::chrome::report_button_accessibility;
 use crate::widgets::control::{Availability, allocate_control};
 use crate::widgets::menu::menu_row;
@@ -31,10 +32,11 @@ pub(super) fn show(
     config: &AppConfig,
     actions: &mut Vec<LibraryAction>,
 ) -> bool {
-    let groups = catalog(state.library.tab);
+    let groups = catalog(state.library.tab, &state.title_styles);
     if groups.is_empty() {
         return false;
     }
+    let styles = &state.title_styles;
     let search = state.library.query.search.trim().to_lowercase();
     ScrollArea::vertical()
         .id_salt("creative_catalog")
@@ -48,7 +50,7 @@ pub(super) fn show(
                 let entries: Vec<_> = group
                     .entries
                     .into_iter()
-                    .filter(|entry| entry.label().to_lowercase().contains(&search))
+                    .filter(|entry| entry.label(styles).to_lowercase().contains(&search))
                     .collect();
                 if entries.is_empty() {
                     continue;
@@ -59,7 +61,7 @@ pub(super) fn show(
                 list.horizontal_wrapped(|row| {
                     row.spacing_mut().item_spacing = Vec2::splat(GAP);
                     for entry in entries {
-                        let tile = tile(row, entry, width, config);
+                        let tile = tile(row, entry, width, styles, config);
                         if tile.clicked() && !tile.double_clicked() {
                             actions.push(action_for(entry));
                         }
@@ -87,14 +89,20 @@ fn tile_width(panel: f32) -> f32 {
 }
 
 /// Рисует плитку и сообщает о нажатии.
-fn tile(ui: &mut Ui, entry: CreativeEntry, width: f32, config: &AppConfig) -> Response {
+fn tile(
+    ui: &mut Ui,
+    entry: CreativeEntry,
+    width: f32,
+    styles: &TitleStyles,
+    config: &AppConfig,
+) -> Response {
     let art_size = Vec2::new(width, (width * ART_RATIO).round());
     let size = art_size + Vec2::new(0.0, LABEL_HEIGHT);
     let response = allocate_control(ui, size, Sense::click_and_drag(), Availability::enabled());
     let rect = response.rect;
     let art = Rect::from_min_size(rect.min, art_size);
     let painter = ui.painter_at(rect);
-    tile_art::paint(&painter, art, entry, config);
+    tile_art::paint(&painter, art, entry, styles, config);
     response.dnd_set_drag_payload(entry);
     if response.dragged()
         && let Some(pointer) = ui.ctx().pointer_latest_pos()
@@ -102,7 +110,7 @@ fn tile(ui: &mut Ui, entry: CreativeEntry, width: f32, config: &AppConfig) -> Re
         // Копия плитки едет под указателем, чуть в стороне: место броска остаётся видно.
         let layer = LayerId::new(Order::Tooltip, response.id);
         let ghost = Rect::from_min_size(pointer + GHOST_OFFSET, art.size() * GHOST_SCALE);
-        tile_art::paint(&ui.ctx().layer_painter(layer), ghost, entry, config);
+        tile_art::paint(&ui.ctx().layer_painter(layer), ghost, entry, styles, config);
     }
     if response.hovered() || response.has_focus() {
         painter.rect_stroke(
@@ -115,11 +123,11 @@ fn tile(ui: &mut Ui, entry: CreativeEntry, width: f32, config: &AppConfig) -> Re
     painter.text(
         egui::pos2(rect.center().x, art.bottom() + 4.0),
         Align2::CENTER_TOP,
-        entry.label(),
+        entry.label(styles),
         FontId::proportional(10.0),
         config.theme.text_primary,
     );
-    report_button_accessibility(&response, Availability::enabled(), entry.label());
+    report_button_accessibility(&response, Availability::enabled(), entry.label(styles));
     response
 }
 
@@ -148,7 +156,7 @@ fn show_menu(
 
 const fn hint(entry: CreativeEntry) -> &'static str {
     match entry {
-        CreativeEntry::Title | CreativeEntry::Subtitle => {
+        CreativeEntry::Title | CreativeEntry::Subtitle | CreativeEntry::TitleStyle(_) => {
             "Click to add at the playhead or drag to the timeline"
         }
         CreativeEntry::Effect(_) | CreativeEntry::LutFile => {
@@ -164,6 +172,7 @@ fn action_for(entry: CreativeEntry) -> LibraryAction {
     match entry {
         CreativeEntry::Title => LibraryAction::CreateTitle,
         CreativeEntry::Subtitle => LibraryAction::CreateSubtitle,
+        CreativeEntry::TitleStyle(style) => LibraryAction::CreateStyledTitle(style),
         CreativeEntry::Effect(effect) => LibraryAction::AddClipEffect {
             kind: EffectKind::BuiltIn(EffectSettings::new(effect)),
         },

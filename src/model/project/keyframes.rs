@@ -9,6 +9,7 @@ use crate::model::{
     keyframe::{
         ClipKeyframes, Easing, KeyframeError, KeyframeParameter, KeyframeTrack, StyleParameter,
     },
+    text::{TextKeyframes, TextPresentation},
     time::Time,
 };
 
@@ -36,6 +37,9 @@ impl Clip {
             KeyframeParameter::Mask { mask, parameter } => {
                 self.mask(mask)?.keyframes().track(parameter)
             }
+            KeyframeParameter::Text(parameter) => {
+                self.text_presentation()?.keyframes().track(parameter)
+            }
         }
     }
 
@@ -46,6 +50,9 @@ impl Clip {
         self.keyframes.is_animated()
             || effects.any(|effect| effect.keyframes().is_animated())
             || masks.any(|(_, mask)| mask.keyframes().is_animated())
+            || self
+                .text_presentation()
+                .is_some_and(|text| text.keyframes().is_animated())
     }
 
     /// Анимированные ручки, которые сейчас на что-то влияют, в порядке показа.
@@ -63,7 +70,12 @@ impl Clip {
             let keys = item.keyframes().iter();
             keys.map(move |(parameter, _)| KeyframeParameter::Mask { mask, parameter })
         });
-        style.chain(effects).chain(masks).collect()
+        let text = self
+            .text_presentation()
+            .into_iter()
+            .flat_map(TextPresentation::animated_parameters)
+            .map(KeyframeParameter::Text);
+        style.chain(text).chain(effects).chain(masks).collect()
     }
 
     /// Анимированные свойства вида. Масштаб Y с закрытыми пропорциями повторяет X, и своих
@@ -89,6 +101,10 @@ impl Clip {
             KeyframeParameter::Mask { mask, parameter } => {
                 self.mask(mask)?.value_at(parameter, self.local_time(at))
             }
+            KeyframeParameter::Text(parameter) => {
+                let style = self.text_presentation()?.style_at(self.local_time(at));
+                Some(parameter.read(&style))
+            }
         }
     }
 
@@ -105,6 +121,10 @@ impl Clip {
                 let shape = self.mask(mask)?.shape().label();
                 Some(format!("{shape}: {}", parameter.label()))
             }
+            KeyframeParameter::Text(parameter) => self
+                .text_presentation
+                .is_some()
+                .then(|| parameter.label().to_owned()),
         }
     }
 
@@ -114,6 +134,7 @@ impl Clip {
         self.effects
             .change_keyframes(|keys| *keys = keys.window(start, end));
         self.change_mask_animation(|mask| mask.keep_animation(start, end));
+        self.change_text_animation(|keys| *keys = keys.window(start, end));
     }
 
     /// Переставляет ключи так, чтобы каждый остался на том же кадре материала, что и в клипе
@@ -134,6 +155,7 @@ impl Clip {
         self.keyframes.retime(&moved);
         self.effects.change_keyframes(|keys| keys.retime(&moved));
         self.change_mask_animation(|mask| mask.retime_animation(&moved));
+        self.change_text_animation(|keys| keys.retime(&moved));
     }
 
     /// Клип вырос влево: прежние ключи остаются на своих кадрах.
@@ -142,6 +164,7 @@ impl Clip {
         self.effects
             .change_keyframes(|keys| keys.shift_right(amount));
         self.change_mask_animation(|mask| mask.shift_animation(amount));
+        self.change_text_animation(|keys| keys.shift_right(amount));
     }
 
     /// Останавливает анимацию на том, что видно в момент `local` шкалы клипа.
@@ -150,6 +173,15 @@ impl Clip {
         self.keyframes = ClipKeyframes::default();
         self.effects.freeze_at(local);
         self.change_mask_animation(|mask| mask.freeze_at(local));
+        if let Some(text) = &mut self.text_presentation {
+            text.freeze_at(local);
+        }
+    }
+
+    fn change_text_animation(&mut self, change: impl FnOnce(&mut TextKeyframes)) {
+        if let Some(text) = &mut self.text_presentation {
+            change(text.keyframes_mut());
+        }
     }
 
     /// Все ключи лежат внутри клипа.
@@ -157,6 +189,9 @@ impl Clip {
         let duration = self.duration();
         self.keyframes.validate_duration(duration)?;
         self.masks.validate_duration(duration)?;
+        if let Some(text) = &self.text_presentation {
+            text.keyframes().validate_duration(duration)?;
+        }
         let mut effects = self.effects.instances().iter();
         effects.try_for_each(|effect| {
             effect.keyframes().validate_duration(duration)?;
@@ -189,6 +224,12 @@ impl Clip {
                 .mask_mut(mask)
                 .ok_or(KeyframeError::ParameterNotAnimated)?
                 .upsert_key(parameter, at, value),
+            KeyframeParameter::Text(parameter) => {
+                let (least, most) = parameter.limits();
+                // `NaN` проходит сквозь `clamp`, и его отклонит сама дорожка.
+                let value = value.clamp(least, most);
+                self.text_keyframes()?.upsert(parameter, at, value)
+            }
         }
     }
 
@@ -209,7 +250,15 @@ impl Clip {
                 .mask_mut(mask)
                 .ok_or(KeyframeError::ParameterNotAnimated)?
                 .change_track(parameter, change),
+            KeyframeParameter::Text(parameter) => self.text_keyframes()?.change(parameter, change),
         }
+    }
+
+    fn text_keyframes(&mut self) -> Result<&mut TextKeyframes, KeyframeError> {
+        self.text_presentation
+            .as_deref_mut()
+            .map(TextPresentation::keyframes_mut)
+            .ok_or(KeyframeError::ParameterNotAnimated)
     }
 
     fn set_constant(&mut self, parameter: KeyframeParameter, value: f32) {
@@ -223,6 +272,11 @@ impl Clip {
             KeyframeParameter::Mask { mask, parameter } => {
                 if let Some(mask) = self.mask_mut(mask) {
                     mask.set_constant(parameter, value);
+                }
+            }
+            KeyframeParameter::Text(parameter) => {
+                if let Some(text) = &mut self.text_presentation {
+                    text.set_constant(parameter, value);
                 }
             }
         }

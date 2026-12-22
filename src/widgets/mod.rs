@@ -25,5 +25,6 @@ pub mod overflow;
 // Первичное действие пустой библиотеки с общей Availability/focus семантикой.
 pub mod import_tile;
 // Индикатор громкости плеера.
+pub mod letter_art;
 pub mod level_meter;
 pub mod segmented;

@@ -39,6 +39,8 @@ toml = "0.9"
 
 # Независимые painter-примитивы: без доступа к модели и контроллеру.
 fasticut-ui = { path = "crates/fasticut-ui" }
+# Шрифты и набор текста: титры в кадре, курсор в плеере и список шрифтов.
+lettering = { path = "crates/lettering" }
 # Вся работа с видео и звуком: разбор, кадры, воспроизведение и экспорт через FFmpeg.
 media-engine = { path = "crates/media-engine" }
 
@@ -51,7 +53,7 @@ egui_kittest = { version = "=0.36.2", features = ["snapshot"] }
 image = { version = "0.25", default-features = false }
 
 [workspace]
-members = ["crates/fasticut-ui", "crates/gpu", "crates/media-engine"]
+members = ["crates/fasticut-ui", "crates/gpu", "crates/lettering", "crates/media-engine"]
 resolver = "2"
 
 [workspace.package]

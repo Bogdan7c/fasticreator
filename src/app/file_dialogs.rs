@@ -11,6 +11,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use super::creative_actions::EffectDestination;
 use super::picker::FilePicker;
 use crate::model::ids::MediaId;
+use crate::ui::inspector::FontTarget;
 
 /// Для чего спрашивают файл. Возвращается вместе с ответом: к этому времени
 /// выделение и открытые окна могли измениться.
@@ -26,6 +27,8 @@ pub enum FilePurpose {
     RelinkMedia(MediaId),
     /// Таблица цвета для этих клипов.
     Lut(EffectDestination),
+    /// Шрифт для этих титров.
+    Font(FontTarget),
     /// Куда записать готовое видео.
     ExportVideo {
         suggested: PathBuf,
@@ -116,6 +119,7 @@ fn show_dialog(picker: &dyn FilePicker, purpose: &FilePurpose) -> Vec<PathBuf> {
         }
         FilePurpose::ImportMedia | FilePurpose::RelinkMedia(_) => picker.pick_media_files(),
         FilePurpose::Lut(_) => picker.pick_lut_file().into_iter().collect(),
+        FilePurpose::Font(_) => picker.pick_font_file().into_iter().collect(),
         FilePurpose::ExportVideo { suggested } => {
             picker.pick_video_to_save(suggested).into_iter().collect()
         }
@@ -146,6 +150,9 @@ mod tests {
             self.0.lock().unwrap().recv().unwrap_or_default()
         }
         fn pick_lut_file(&self) -> Option<PathBuf> {
+            None
+        }
+        fn pick_font_file(&self) -> Option<PathBuf> {
             None
         }
         fn pick_video_to_save(&self, _: &Path) -> Option<PathBuf> {

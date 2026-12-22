@@ -11,8 +11,9 @@ use std::collections::{HashMap, HashSet};
 
 // Импортируем стиль клипа: описание приносит его целиком.
 use crate::model::clip_style::ClipStyle;
-use crate::model::creative::{EffectStack, TextPresentation, Transition, TransitionKind};
+use crate::model::creative::{EffectStack, Transition, TransitionKind};
 use crate::model::keyframe::ClipKeyframes;
+use crate::model::text::TextPresentation;
 // Импортируем причину отказа модели: сюда приходят отказы источников.
 use crate::model::error::ModelError;
 // Импортируем виды идентификаторов: причина отказа обязана называть вид объекта.
@@ -362,10 +363,10 @@ impl Project {
                     },
                 };
                 let text_presentation = match &clip.content {
-                    ClipContent::Text { .. } => Some(
+                    ClipContent::Text { .. } => Some(Box::new(
                         clip.text_presentation
                             .unwrap_or_else(TextPresentation::title),
-                    ),
+                    )),
                     ClipContent::Media(_) | ClipContent::Adjustment | ClipContent::Compound(_) => {
                         None
                     }

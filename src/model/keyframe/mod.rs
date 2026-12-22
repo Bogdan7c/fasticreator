@@ -17,6 +17,7 @@ use crate::model::{
     clip_style::{ClipStyle, CropEdge, CropInsets},
     ids::{EffectId, MaskId},
     mask::MaskParameter,
+    text::TextParameter,
     time::Time,
 };
 
@@ -194,6 +195,8 @@ pub enum KeyframeParameter {
         mask: MaskId,
         parameter: MaskParameter,
     },
+    /// Ручка титра.
+    Text(TextParameter),
 }
 
 impl From<StyleParameter> for KeyframeParameter {

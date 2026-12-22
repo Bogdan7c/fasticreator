@@ -8,17 +8,20 @@
 mod blend;
 mod compound;
 mod keys;
+mod live_preview;
 mod masks;
 mod rows;
 mod sections;
 mod timing;
+mod titles;
 // Титры, эффекты и переходы.
 mod creative;
 mod selection_view;
 mod speed_presets;
 
-pub use blend::BlendPreview;
+pub use live_preview::LivePreview;
 pub use masks::MaskRequest;
+pub use titles::{FontTarget, TitleRequest};
 
 use egui::Ui;
 
@@ -29,8 +32,11 @@ pub struct InspectorOutcome {
     /// Куда поставить курсор: к соседнему ключу.
     pub seek: Option<Time>,
     pub mask: Option<MaskRequest>,
-    /// Режим под мышью: его видно в просмотре до щелчка.
-    pub blend_preview: Option<BlendPreview>,
+    pub title: Option<TitleRequest>,
+    /// Правка под мышью: её видно в просмотре до щелчка.
+    pub preview: Option<LivePreview>,
+    /// Отрезок, который нужно проиграть: показать анимацию титра.
+    pub play: Option<TimeRange>,
     /// Действие, общее с меню и клавиатурой.
     pub request: Option<EditorActionRequest>,
 }
@@ -38,7 +44,7 @@ pub struct InspectorOutcome {
 use crate::config::AppConfig;
 use crate::editor::EditorAction;
 use crate::model::project::{ClipContent, GapPolicy, LinkPolicy, Project};
-use crate::model::time::Time;
+use crate::model::time::{Time, TimeRange};
 use crate::state::UiState;
 use crate::ui::editor_request::EditorActionRequest;
 
@@ -97,7 +103,11 @@ pub fn show(
     };
     let added = state.added_effect();
     let name = compound::finish_abandoned_name(ui, &selection, project);
-    let mut outcome = sections::show(ui, config, &selection, transitions, panel, added);
+    let titles = titles::TitlePanel {
+        tool: &state.title_tool,
+        styles: &state.title_styles,
+    };
+    let mut outcome = sections::show(ui, config, &selection, transitions, panel, titles, added);
     outcome.actions.extend(name);
     outcome
 }

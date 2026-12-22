@@ -1,0 +1,235 @@
+//! Титр: что написано и как это выглядит. Размеры — в пикселях проекта.
+use super::Rgba;
+use crate::time::MediaTime;
+use std::{borrow::Cow, ops::Range, sync::Arc};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextAlignment {
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextPlacement {
+    /// Заголовок по центру рамки.
+    Middle,
+    /// Субтитр у нижнего края рамки.
+    Bottom,
+}
+
+/// Начертание. Семейства, которого нет на компьютере, не бывает ошибкой: его заменяет
+/// встроенный шрифт.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextFont {
+    pub family: String,
+    /// 400 — обычный, 700 — жирный.
+    pub weight: u16,
+    pub italic: bool,
+}
+
+impl Default for TextFont {
+    fn default() -> Self {
+        Self {
+            family: lettering::DEFAULT_FAMILY.to_owned(),
+            weight: 400,
+            italic: false,
+        }
+    }
+}
+
+/// Часть текста со своим видом.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextPart {
+    /// Байты строки. Части идут по порядку и не накладываются.
+    pub range: Range<usize>,
+    pub font: TextFont,
+    /// Размер относительно остального текста.
+    pub size_ratio: f64,
+    /// `None` — заливка общая со всем титром.
+    pub color: Option<Rgba>,
+}
+
+#[derive(Clone, Debug)]
+pub struct TextContent {
+    pub text: String,
+    pub font: TextFont,
+    pub parts: Vec<TextPart>,
+    pub alignment: TextAlignment,
+    pub placement: TextPlacement,
+    pub look: TextLooks,
+    /// Движение букв; `None` — текст стоит на месте.
+    pub motion: Option<Arc<dyn TextMotionSource>>,
+}
+
+/// Вид титра на всём клипе.
+#[derive(Clone, Debug)]
+pub enum TextLooks {
+    Constant(TextLook),
+    /// Ручки меняются со временем: значения спрашиваются на каждый момент.
+    Animated(Arc<dyn TextLookSource>),
+}
+
+pub trait TextLookSource: Send + Sync + std::fmt::Debug {
+    fn look_at(&self, at: MediaTime) -> TextLook;
+}
+
+/// Что движется как одно целое. Порядок — от мелкого к крупному.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TextUnit {
+    Letter,
+    Word,
+    Line,
+    Whole,
+}
+
+/// Сколько в набранном титре частей каждого вида.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextCount {
+    pub letters: usize,
+    pub words: usize,
+    pub lines: usize,
+}
+
+impl TextCount {
+    pub const fn of(&self, unit: TextUnit) -> usize {
+        match unit {
+            TextUnit::Letter => self.letters,
+            TextUnit::Word => self.words,
+            TextUnit::Line => self.lines,
+            TextUnit::Whole => 1,
+        }
+    }
+}
+
+/// Положение части текста относительно её обычного места.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextPose {
+    /// Сдвиг вправо и вниз.
+    pub offset: [f64; 2],
+    pub scale: f64,
+    /// По часовой стрелке.
+    pub rotation_degrees: f64,
+    /// Ширина мягкого края.
+    pub blur: f64,
+    /// От 0 до 1.
+    pub opacity: f64,
+}
+
+/// Позы всех частей одного вида.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnitPoses {
+    pub unit: TextUnit,
+    pub poses: Vec<TextPose>,
+}
+
+pub trait TextMotionSource: Send + Sync + std::fmt::Debug {
+    /// Позы в момент `at`. Пусто — текст стоит на месте.
+    fn poses_at(&self, at: MediaTime, count: &TextCount) -> Vec<UnitPoses>;
+
+    /// Самое сильное размытие буквы за всё движение: запас под него готовится один раз.
+    fn most_blur(&self, at: MediaTime) -> f64;
+}
+
+impl TextLooks {
+    pub fn at(&self, at: MediaTime) -> Cow<'_, TextLook> {
+        match self {
+            Self::Constant(look) => Cow::Borrowed(look),
+            Self::Animated(source) => Cow::Owned(source.look_at(at)),
+        }
+    }
+}
+
+/// Вид титра в один момент.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextLook {
+    /// Кегль.
+    pub size: f64,
+    /// Добавка к промежутку между буквами, в долях кегля.
+    pub letter_spacing: f64,
+    /// Множитель к обычной высоте строки шрифта.
+    pub line_spacing: f64,
+    pub fill: TextFill,
+    /// Ширина мягкого края букв; ноль — край резкий.
+    pub blur: f64,
+    pub outline: Option<TextOutline>,
+    pub glow: Option<TextGlow>,
+    pub shadow: Option<TextShadow>,
+    pub plate: Option<TextPlate>,
+}
+
+impl TextLook {
+    /// Ровная заливка без оформления.
+    pub fn plain(size: f64, color: Rgba) -> Self {
+        Self {
+            size,
+            letter_spacing: 0.0,
+            line_spacing: 1.0,
+            fill: TextFill {
+                color,
+                gradient: None,
+            },
+            blur: 0.0,
+            outline: None,
+            glow: None,
+            shadow: None,
+            plate: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextFill {
+    pub color: Rgba,
+    pub gradient: Option<TextGradient>,
+}
+
+/// Плавный переход от цвета заливки ко второму цвету через весь текст.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextGradient {
+    pub to: Rgba,
+    /// 0 — слева направо, 90 — сверху вниз.
+    pub angle_degrees: f64,
+}
+
+/// Обводка снаружи букв.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextOutline {
+    pub color: Rgba,
+    pub width: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextGlow {
+    pub color: Rgba,
+    pub radius: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextShadow {
+    pub color: Rgba,
+    /// Сдвиг вправо и вниз.
+    pub offset: [f64; 2],
+    pub blur: f64,
+}
+
+/// Подложка под текстом.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextPlate {
+    pub color: Rgba,
+    pub shape: PlateShape,
+    /// Поля вокруг текста.
+    pub padding: f64,
+    /// 0 — острые углы, 1 — полностью круглые.
+    pub roundness: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlateShape {
+    /// Одна на весь текст.
+    Block,
+    /// Своя у каждой строки.
+    Line,
+    /// Своя у каждого слова.
+    Word,
+}

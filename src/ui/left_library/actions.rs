@@ -12,6 +12,7 @@ use crate::library::CreativeEntry;
 use crate::model::creative::{EffectKind, TransitionKind};
 use crate::model::ids::{CompoundId, MediaId};
 use crate::model::project::{Material, SourceEdit};
+use crate::title_styles::StylePlace;
 
 // Импортируем строку очереди импорта.
 use crate::library::ImportId;
@@ -56,6 +57,7 @@ pub enum LibraryAction {
     },
     // Создать ручной title из отдельного текстового provider.
     CreateTitle,
+    CreateStyledTitle(StylePlace),
     // Создать ручной subtitle: он не смешивается с title catalog.
     CreateSubtitle,
     // Выбрать файл таблицы цвета и назначить его клипу.

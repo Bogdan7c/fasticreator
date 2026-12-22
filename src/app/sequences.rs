@@ -168,13 +168,14 @@ impl EditorApp {
         // Выделение, инструменты и начатые движения относятся к клипам прежнего монтажа.
         self.state.canvas.reset();
         self.state.mask_tool.close();
+        self.state.title_tool = Default::default();
         self.state.timeline.cancel_interaction();
         self.state.timeline.clear_keyframe_selection();
         self.state.timeline.clear_snap_guide();
         self.state.marker.cancel_interaction();
         self.state.marker.retain(|_| false);
         self.state.clear_selection();
-        self.blend_preview = None;
+        self.preview = None;
 
         let known = self.state.sequences.place(self.state.sequences.current());
         let timeline = known.map(|place| place.timeline).unwrap_or_default();

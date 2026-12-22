@@ -6,11 +6,12 @@ use super::tests::{raw_input, run_frame_output, run_headless_click, text_center}
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::library::LibraryTab;
-use crate::model::creative::{EffectKind, TextKind, TransitionKind};
+use crate::model::creative::{EffectKind, TransitionKind};
 use crate::model::effects::{BuiltInEffect, BuiltInTransition, EffectSettings, EffectTarget};
 use crate::model::ids::ClipId;
 use crate::model::media::{MediaSourceSpec, MediaStreams};
 use crate::model::project::{ClipSpec, LinkPolicy, MediaPlace, NewTrackPlace, Speed};
+use crate::model::text::TextKind;
 use crate::model::time::{Time, TimeRange};
 use egui::{Context, Event, Modifiers, PointerButton, Pos2, Vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};

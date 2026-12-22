@@ -183,4 +183,5 @@ const SAMPLE: SampleArt = SampleArt {
     face: rgb(0xEBBEA0),
     ink: rgb(0xFFFFFF),
     shade: rgb(0x000000),
+    title: rgb(0x343A43),
 };

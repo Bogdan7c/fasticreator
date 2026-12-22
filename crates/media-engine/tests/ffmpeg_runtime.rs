@@ -12,7 +12,7 @@ fn linked_ffmpeg_is_the_expected_release_and_has_required_filters() {
         EXPECTED_AVFILTER_MAJOR
     );
     for name in [
-        "overlay", "scale", "crop", "rotate", "eq", "xfade", "drawtext", "amix", "atempo",
+        "overlay", "scale", "crop", "rotate", "eq", "xfade", "amix", "atempo",
     ] {
         assert!(
             ffmpeg_next::filter::find(name).is_some(),

@@ -10,6 +10,11 @@ fn fullscreen(@builtin(vertex_index) index: u32) -> Fragment {
     return Fragment(vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0), uv);
 }
 
+// Углы четырёхугольника из двух треугольников, от 0 до 1.
+fn quad_corner(vertex: u32) -> vec2f {
+    return vec2f(f32(vertex == 1u || vertex == 3u || vertex == 4u), f32(vertex == 2u || vertex >= 4u));
+}
+
 const LUMA_709 = vec3f(0.2126, 0.7152, 0.0722);
 fn luminance(color: vec3f) -> f32 { return dot(color, LUMA_709); }
 

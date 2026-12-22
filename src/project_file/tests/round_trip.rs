@@ -9,10 +9,11 @@ use crate::model::fixtures::FixtureId;
 // Импортируем crop: transform overlay обязан пережить сохранение проекта.
 use crate::editor::{DocumentOrigin, EditorCommand, EditorController};
 use crate::model::clip_style::CropInsets;
-use crate::model::creative::{
-    EffectKind, SubtitleOrigin, TextAlignment, TextColor, TextKind, TextStyle,
-};
+use crate::model::creative::EffectKind;
 use crate::model::keyframe::{Curve, CurveHandle, Easing, KeyframeParameter, StyleParameter};
+use crate::model::text::{
+    SubtitleOrigin, TextAlignment, TextColor, TextEdit, TextKind, TextStyle, whole_style,
+};
 // Импортируем идентификаторы: они обязаны пережить запись и чтение.
 use crate::model::ids::{ClipId, LinkGroupId, MarkerId, MediaId, TrackId};
 // Импортируем вид материала, потоки и описание источника: тест потока собирает документ.
@@ -117,7 +118,7 @@ fn edited_text_clip_survives_round_trip() {
     let mut project = fixture_project(FixtureId::MixedMedia);
     let text_clip = project.tracks()[0].clips()[0].id();
     project
-        .set_clip_text(text_clip, "Saved title".to_owned())
+        .edit_clip_text(text_clip, TextEdit::Write("Saved title".to_owned()))
         .expect("fixture text track is editable");
 
     let restored =
@@ -162,19 +163,24 @@ fn subtitle_and_test_effect_add_edit_save_open_and_undo() {
         },
         other => panic!("expected insertion, got {other:?}"),
     };
-    let text_style = TextStyle::new(56, TextColor::rgba(255, 230, 128, 255), TextAlignment::Left);
+    let mut text_style = TextStyle::default();
+    text_style.format.size = 56.0;
+    text_style.format.alignment = TextAlignment::Left;
+    text_style.look.color = TextColor::rgba(255, 230, 128, 255);
     controller
-        .apply(EditorCommand::SetClipText {
+        .apply(EditorCommand::EditClipText {
             clip: subtitle,
-            text: "Reviewed subtitle".to_owned(),
+            edit: TextEdit::Write("Reviewed subtitle".to_owned()),
         })
         .expect("subtitle content edits through the controller");
-    controller
-        .apply(EditorCommand::SetClipTextStyle {
-            clip: subtitle,
-            style: text_style,
-        })
-        .expect("subtitle style edits through the controller");
+    for edit in whole_style(text_style.clone()) {
+        controller
+            .apply(EditorCommand::EditClipText {
+                clip: subtitle,
+                edit,
+            })
+            .expect("subtitle style edits through the controller");
+    }
     controller
         .apply(EditorCommand::AddClipEffect {
             clip: subtitle,
@@ -211,7 +217,10 @@ fn subtitle_and_test_effect_add_edit_save_open_and_undo() {
             origin: SubtitleOrigin::Manual
         }
     );
-    assert_eq!(opened_clip.text_presentation().unwrap().style(), text_style);
+    assert_eq!(
+        opened_clip.text_presentation().unwrap().style(),
+        &text_style
+    );
     assert_eq!(
         opened_clip.effects().instance(effect).unwrap().kind(),
         &tint(70)

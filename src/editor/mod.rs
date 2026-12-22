@@ -32,6 +32,7 @@ mod history;
 pub mod mask_edit;
 pub mod speed_edit;
 pub mod style_edit;
+pub mod text_edit;
 /// Правка перехода вместе с переходом связанного звука.
 pub mod transition_edit;
 // Подмодуль описания изменения документа и ревизии.

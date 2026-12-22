@@ -26,6 +26,7 @@ pub trait FilePicker: Send + Sync {
     /// Файлы материала. Список, потому что материал ввозят пачкой.
     fn pick_media_files(&self) -> Vec<PathBuf>;
     fn pick_lut_file(&self) -> Option<PathBuf>;
+    fn pick_font_file(&self) -> Option<PathBuf>;
     /// Куда записать готовое видео. О замене файла спрашивает сам диалог.
     fn pick_video_to_save(&self, suggested: &Path) -> Option<PathBuf>;
 }
@@ -107,6 +108,12 @@ impl FilePicker for SystemFilePicker {
     fn pick_lut_file(&self) -> Option<PathBuf> {
         self.dialog()
             .add_filter("Color lookup table", &["cube"])
+            .pick_file()
+    }
+
+    fn pick_font_file(&self) -> Option<PathBuf> {
+        self.dialog()
+            .add_filter("Fonts", &["ttf", "otf", "ttc", "otc"])
             .pick_file()
     }
 
