@@ -63,3 +63,6 @@ S20: save-close request is idempotent while after_write CloseWindow pending. Can
 
 ## Format version 5 (2026-12)
 `project_file/compounds.rs`: compound clips, see `mem:compound-clips`. Written only when the project has them.
+
+## Format version 7 (2026-12)
+Title design, parts, motion and keyframes (`project_file/text.rs`), written only when a title has them. See `mem:titles`.

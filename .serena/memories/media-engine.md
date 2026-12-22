@@ -23,9 +23,9 @@ Human-readable overview: `docs/media-engine.md`.
 - `export/muxer.rs` writes the file header after the first picture packet, with codec parameters extracted from the stream (`ff/stream_header.rs`): radeonsi rewrites SPS/PPS, so FFmpeg's own extradata is wrong and `hvc1` files decode to garbage with it. The same place compares the encoded size with the ordered one: AMD AV1 writes 1082 rows for 1080p, the extra edge goes into `AV_PKT_DATA_FRAME_CROPPING`; `decode/stream.rs` and `analysis.rs` honour right/bottom cropping of any file.
 - `Gpu::headless(Validation)` opens the GPU without a window (helper and tests).
 
-## Title wrapping (2026-12)
+## Titles
 
-`render/text_wrap.rs`: `LineWrapper` breaks lines before `drawtext` (it has no wrapping of its own). Widths are measured in project units, never in output pixels, so preview and export break at the same words. One measuring graph is kept and its `text` option is changed live (`FilterGraph::change_option`): building a graph costs ~6 ms because of the font lookup.
+Drawn by `render/letters/`, see `mem:titles`.
 
 ## Effect layers (2026-12)
 - Picture: `VisualContent::Adjustment`, `render/mod.rs::adjust` applies effects to the composed canvas; opacity and fades mix with the untouched canvas.
