@@ -211,6 +211,8 @@ fn dragging_a_clip_moves_it_and_records_one_undo() {
     // Собираем приложение из этого документа.
     let mut app = EditorApp::for_tests_with_project(AppConfig::default(), project);
     // Контекст один на все кадры: состояние нажатия живёт в нём.
+    // Свободный перенос: магнит сам решал бы, где стоять единственному клипу.
+    app.state.timeline.toggle_main_magnet();
     let context = Context::default();
     // Берём плашку клипа: проект вписан, клип занимает ширину области времени.
     let chip = video_chips(&context, &mut app)
@@ -501,6 +503,8 @@ fn escape_cancels_a_clip_drag_without_history() {
     // Собираем приложение из этого документа.
     let mut app = EditorApp::for_tests_with_project(AppConfig::default(), project);
     // Контекст один на все кадры.
+    // Свободный перенос: магнит сам решал бы, где стоять единственному клипу.
+    app.state.timeline.toggle_main_magnet();
     let context = Context::default();
     // Плашка клипа.
     let chip = video_chips(&context, &mut app)

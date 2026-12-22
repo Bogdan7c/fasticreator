@@ -178,14 +178,7 @@ impl Project {
         let name = self.next_track_name(kind);
         // Выдаём идентификатор новой дорожке.
         let track_id = self.ids.track();
-        let position = match place {
-            NewTrackPlace::Above(neighbour) => self
-                .tracks()
-                .iter()
-                .position(|track| track.id() == neighbour)
-                .ok_or(ClipOpError::TrackNotFound)?,
-            NewTrackPlace::Bottom => self.tracks().len(),
-        };
+        let position = self.new_track_index(place)?;
         // Собираем дорожку и вставляем её в список отображения.
         self.tracks
             .insert(position, Track::new(track_id, kind, &name));

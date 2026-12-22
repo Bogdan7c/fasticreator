@@ -4,6 +4,7 @@
 //! лежит клип и в каком поле хранится значение. Объекты адресуются устойчивыми идентификаторами,
 //! поэтому команда, собранная до изменения документа, не попадёт «в соседний» объект.
 
+use crate::model::project::NewTrackPlace;
 // Импортируем стиль клипа: правка свойств приходит готовым значением.
 use crate::model::clip_style::ClipStyle;
 use crate::model::creative::{EffectKind, EffectPlacement, TextStyle, TransitionKind};
@@ -150,7 +151,7 @@ pub enum EditorCommand {
         // Новое начало клипа на таймлайне.
         start: Time,
     },
-    // Поставить клип на новую дорожку нужного вида над указанной.
+    // Поставить клип на новую дорожку нужного вида.
     //
     // Так работает перескок клипа, которому не хватило места на главной дорожке: дорожку
     // и переезд делает одна команда, поэтому в истории остаётся одна запись, а отмена
@@ -160,8 +161,8 @@ pub enum EditorCommand {
         clip: ClipId,
         // Новое начало клипа на таймлайне.
         start: Time,
-        // Дорожка, над которой встанет новая.
-        above: TrackId,
+        // Где в списке встанет новая дорожка.
+        place: NewTrackPlace,
     },
     // Обрезать край клипа.
     // Команда подключена ручками обрезки по краям плашки (шаг 10).
@@ -353,6 +354,9 @@ pub enum EditorCommand {
 impl EditorCommand {
     /// Меняет ли команда только положение и края клипов.
     pub(super) fn only_moves_clips(&self) -> bool {
-        matches!(self, Self::MoveClip { .. } | Self::TrimClip { .. })
+        matches!(
+            self,
+            Self::MoveClip { .. } | Self::MoveClipToNewTrack { .. } | Self::TrimClip { .. }
+        )
     }
 }

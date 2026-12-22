@@ -7,7 +7,7 @@ use crate::editor::{EditorAction, EditorCommand};
 use crate::model::ids::TrackId;
 use crate::model::project::{Clip, ClipEdge, ClipMotion, LinkPolicy};
 use crate::model::time::Time;
-use crate::ui::editor_request::{EditorActionRequest, hint_of};
+use crate::ui::editor_request::{EditorActionRequest, main_chord_of};
 use crate::widgets::menu::{menu_frame, menu_hint_row, menu_row};
 use egui::{Response, Ui};
 
@@ -148,7 +148,7 @@ pub(super) fn editor_row(
     (label, request): (&str, EditorActionRequest),
     actions: &mut Vec<TimelineAction>,
 ) {
-    let hint = hint_of(request).unwrap_or_default();
+    let hint = main_chord_of(request).unwrap_or_default();
     if menu_hint_row(menu, label, &hint, config).clicked() {
         actions.push(TimelineAction::Editor(request));
         menu.close();

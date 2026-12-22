@@ -14,6 +14,7 @@
 //! поэтому Escape возвращает и его тоже. Если объект исчез, следующие обновления жеста
 //! получают обычную причину отказа («клипа больше нет»), и интерфейс показывает её.
 
+use crate::model::creative::Transition;
 // Импортируем описание изменения и ревизию документа.
 use super::outcome::{DocumentChange, DocumentRevision};
 
@@ -22,6 +23,8 @@ use super::outcome::{DocumentChange, DocumentRevision};
 pub struct OpenGesture {
     // Изменения жеста: из них собирается описание единственной записи истории.
     changes: Vec<DocumentChange>,
+    /// Переходы на начало жеста: клип, вернувшийся на место, возвращает и свой переход.
+    transitions: Vec<Transition>,
     // Ревизия на момент начала: по ней видно, изменил ли жест документ вообще.
     revision_at_begin: DocumentRevision,
 }
@@ -29,14 +32,19 @@ pub struct OpenGesture {
 // Реализация открытого жеста: накопление изменений и итог.
 impl OpenGesture {
     // Открываем жест на текущей ревизии документа.
-    pub fn begin(revision_at_begin: DocumentRevision) -> Self {
+    pub fn begin(transitions: Vec<Transition>, revision_at_begin: DocumentRevision) -> Self {
         // Жест начинается без единого изменения: его может и не случиться.
         Self {
             // Список изменений пуст.
             changes: Vec::new(),
+            transitions,
             // Запоминаем ревизию, чтобы отличить движение от простого нажатия.
             revision_at_begin,
         }
+    }
+
+    pub fn transitions_at_begin(&self) -> &[Transition] {
+        &self.transitions
     }
 
     // Запоминаем изменение, которое жест внёс в документ.

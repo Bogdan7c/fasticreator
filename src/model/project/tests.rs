@@ -1080,6 +1080,7 @@ fn plan_shift_finds_a_free_track_for_a_single_clip() {
             start: seconds(0.5),
             duration: Time::ZERO,
         }],
+        first,
         Time::ZERO,
         0,
     );
@@ -1125,6 +1126,7 @@ fn plan_shift_asks_for_a_new_track_when_every_track_is_taken() {
             start: seconds(0.5),
             duration: Time::ZERO,
         }],
+        first,
         Time::ZERO,
         0,
     );
@@ -1196,6 +1198,7 @@ fn plan_shift_refuses_a_group_that_cannot_keep_its_offsets() {
                 duration: Time::ZERO,
             },
         ],
+        first,
         seconds(1.0),
         0,
     );
@@ -1233,7 +1236,7 @@ fn move_to_a_new_track_keeps_the_neighbour_and_rolls_back_on_failure() {
     let before = project.clone();
     // Переезд на новую дорожку над главной: длительность клипа сохраняется.
     let created = project
-        .move_clip_to_new_track(clip, seconds(3.0), main)
+        .move_clip_to_new_track(clip, seconds(3.0), NewTrackPlace::Above(main))
         .expect("переезд на новую дорожку проходит");
     // Новая дорожка появилась в документе в списке отображения.
     assert!(project.track(created).is_some());
@@ -1280,7 +1283,7 @@ fn move_to_a_new_track_removes_the_track_when_the_move_fails() {
     let tracks_before = project.tracks().len();
     // Переезд отклоняется замком.
     assert_eq!(
-        project.move_clip_to_new_track(clip, seconds(3.0), main),
+        project.move_clip_to_new_track(clip, seconds(3.0), NewTrackPlace::Above(main)),
         Err(ClipOpError::TrackLocked)
     );
     // Пустой дорожки после отказа не осталось.

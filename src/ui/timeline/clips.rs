@@ -9,6 +9,9 @@
 //! значения жеста и собирает команды. Здесь — только ввод и рисование: этот модуль не меняет
 //! документ и не решает, что попадёт в историю правок.
 
+use crate::model::project::NewTrackPlace;
+use crate::model::time::Time;
+use crate::state::drag::TimelineDrag;
 // Импортируем прямоугольник, границы, живописец и отклик: плашка рисуется по готовому месту.
 use egui::{Color32, Painter, PointerButton, Pos2, Rangef, Rect, Response, Sense, Stroke, Ui};
 // Импортируем вид курсора: за край плашки тянут обрезку, за тело — перемещение.
@@ -215,7 +218,7 @@ pub fn show_clips(
             // Время под курсором переводит то же окно времени, что и всё остальное.
             let pointer_time = ctx.frame.time_at_screen_x(ctx.view, pointer.x);
             // Дорожка под курсором: по ней считается вертикальный сдвиг группы.
-            let target_track = ctx.rows.index_at(pointer.y);
+            let target_track = ctx.rows.row_under(pointer.y);
             // Считаем предпросмотр и решаем, что отправить документу.
             match gesture::advance(
                 state,
@@ -290,6 +293,9 @@ pub fn draw_preview(
     match drag.kind() {
         // Перемещение: тень встаёт на места из плана.
         DragKind::Move => {
+            if let Some(pending) = drag.pending_track() {
+                draw_new_track(painter, &ctx, drag, pending.place);
+            }
             // Перебираем места, посчитанные планом.
             for placement in drag.preview() {
                 // Клип нужен для длительности тени.
@@ -544,6 +550,57 @@ fn draw_edge_handle(
         Stroke::new(EDGE_HANDLE_WIDTH_PX, config.theme.text_primary),
     );
 }
+
+/// Линия на месте новой дорожки: она появится здесь, если отпустить клип.
+fn draw_new_track(
+    painter: &Painter,
+    ctx: &ClipsContext<'_>,
+    drag: &TimelineDrag,
+    place: NewTrackPlace,
+) {
+    let tracks = ctx.document.tracks();
+    let edge = match place {
+        NewTrackPlace::Above(neighbour) => ctx
+            .rows
+            .span(track_index_of(ctx.document, neighbour))
+            .map(|row| row.min),
+        NewTrackPlace::Bottom => tracks
+            .len()
+            .checked_sub(1)
+            .and_then(|last| ctx.rows.span(last))
+            .map(|row| row.max),
+    };
+    let anchor = drag
+        .anchors()
+        .iter()
+        .find(|anchor| anchor.clip == drag.primary());
+    let (Some(edge), Some(anchor)) = (edge, anchor) else {
+        return;
+    };
+    let shift = drag.time_shift().ticks();
+    let start = Time::from_ticks(anchor.start.ticks().saturating_add(shift));
+    let end = Time::from_ticks(start.ticks().saturating_add(anchor.duration.ticks()));
+    let line = Rect::from_x_y_ranges(
+        Rangef::new(
+            ctx.frame.screen_x(ctx.view, start),
+            ctx.frame.screen_x(ctx.view, end),
+        ),
+        Rangef::new(edge, edge + NEW_TRACK_LINE_PX),
+    );
+    painter.rect_filled(line, 2.0, ctx.config.theme.accent);
+    let label = painter.layout_no_wrap(
+        "New track".to_owned(),
+        egui::FontId::proportional(10.5),
+        ctx.config.theme.text_primary,
+    );
+    let corner = line.left_bottom() + egui::vec2(4.0, 3.0);
+    let backing = Rect::from_min_size(corner, label.size()).expand(2.0);
+    painter.rect_filled(backing, 2.0, Color32::from_black_alpha(200));
+    painter.galley(corner, label, Color32::WHITE);
+}
+
+/// Толщина линии на месте новой дорожки.
+const NEW_TRACK_LINE_PX: f32 = 4.0;
 
 // Рисуем тень перемещения: будущее место клипа.
 fn draw_ghost(

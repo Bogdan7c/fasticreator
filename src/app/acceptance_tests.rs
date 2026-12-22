@@ -171,6 +171,8 @@ fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
         app.document().clip(clip).unwrap().media_source(),
         Some(media)
     );
+    // Свободный перенос: магнит сам решал бы, где стоять единственному клипу.
+    app.state.timeline.toggle_main_magnet();
     let chip = input.chip(&mut app);
     let before_move = app.document().clip(clip).unwrap().timeline();
     input.drag(

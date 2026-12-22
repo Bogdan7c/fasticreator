@@ -78,6 +78,7 @@ fn overlap_on_the_main_track_moves_the_clip_to_a_free_track() {
             start: secs(0.5),
             duration: Time::ZERO,
         }],
+        clip,
         // Сдвиг времени внутри плана не нужен: он уже учтён в начале.
         Time::ZERO,
         // Пользователь ведёт клип по той же дорожке.
@@ -128,6 +129,7 @@ fn overlap_is_allowed_on_overlay_tracks() {
             start: secs(0.5),
             duration: Time::ZERO,
         }],
+        clip,
         // Сдвиг времени уже учтён.
         Time::ZERO,
         // Пользователь ведёт клип на дорожку выше.

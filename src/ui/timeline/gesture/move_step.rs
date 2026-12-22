@@ -3,15 +3,16 @@
 //! Здесь собирается решение по перемещению. Порядок разбора один и тот же на каждом кадре:
 //! 1. полный сдвиг считается от точки нажатия, а не от прошлого кадра;
 //! 2. прилипание притягивает границы клипа к важным точкам и запоминает направляющую линию;
-//! 3. магнит главной дорожки везёт за клипом хвост дорожки; без него работает обычный план.
+//! 3. с магнитом клип встаёт между другими на главной дорожке; без него работает обычный план;
+//! 4. над верхней дорожкой картинке заводится новая, под нижней — звуку.
 //!
 //! Решение считается на **значениях** и только затем применяется к состоянию жеста: пока план
 //! читает документ, изменяемого доступа к состоянию нет, поэтому расчёт остаётся честным.
 
 // Импортируем план размещения и его итоги: по ним строится предпросмотр.
-use crate::model::project::{EditPlan, EditStep, ShiftPlan};
-// Импортируем правку главной дорожки, политику связи и ответ магнита на неё.
-use crate::model::project::{LinkPolicy, RippleEdit, RipplePlan};
+use crate::model::project::{EditPlan, EditStep, NewTrackPlace, ShiftPlan, TrackKind};
+// Импортируем перенос с магнитом, политику связи и ответ магнита.
+use crate::model::project::{LinkPolicy, MagneticMove, RipplePlan};
 // Импортируем документ: по нему проверяется место.
 use crate::model::project::Project;
 // Импортируем устойчивый идентификатор клипа: занимать место может конкретный клип.
@@ -21,7 +22,8 @@ use crate::model::time::Time;
 // Импортируем состояние интерфейса: жест живёт в нём.
 use crate::state::UiState;
 // Импортируем состояние активного жеста.
-use crate::state::drag::TimelineDrag;
+use crate::state::drag::{PendingTrack, TimelineDrag};
+use crate::ui::timeline::rows::RowUnderPointer;
 // Импортируем вид цели прилипания для направляющей линии.
 use crate::state::timeline::SnapGuide;
 // Импортируем прилипание сдвига клипа.
@@ -41,6 +43,8 @@ enum MovePlan {
     Group(ShiftPlan),
     // Магнит главной дорожки: правка и хвост дорожки идут шагами одного действия.
     Magnet(EditPlan),
+    /// Клип увели за край списка дорожек.
+    NewTrack(PendingTrack),
 }
 
 // Считаем предпросмотр перемещения и решаем, что отправить документу.
@@ -54,7 +58,7 @@ pub(super) fn advance(
     // Время под курсором в текущем кадре.
     pointer_time: Time,
     // Номер дорожки, над которой стоит курсор.
-    target_track_index: Option<usize>,
+    row: RowUnderPointer,
     // Режимы монтажа: прилипание и магнит.
     modes: EditModes,
 ) -> DragStep {
@@ -66,15 +70,7 @@ pub(super) fn advance(
         return DragStep::Idle;
     };
     // Прилипание и план считаются на неизменяемом жесте, поэтому результат собирается в значения.
-    let decision = decide(
-        project,
-        view,
-        playhead,
-        drag,
-        pointer_time,
-        target_track_index,
-        modes,
-    );
+    let decision = decide(project, view, playhead, drag, pointer_time, row, modes);
     // Записываем направляющую линию прилипания: её рисует панель поверх дорожек.
     let guide = decision.guide;
     // Направляющая линия живёт один кадр.
@@ -113,7 +109,7 @@ fn decide(
     // Время под курсором в текущем кадре.
     pointer_time: Time,
     // Номер дорожки, над которой стоит курсор.
-    target_track_index: Option<usize>,
+    row: RowUnderPointer,
     // Режимы монтажа.
     modes: EditModes,
 ) -> MoveDecision {
@@ -126,9 +122,9 @@ fn decide(
         .find(|anchor| anchor.clip == drag.primary())
         .map(|anchor| anchor.track_index);
     // Сдвиг по дорожкам: курсор мог уйти на другую строку или за пределы списка.
-    let track_delta = match (primary_row, target_track_index) {
+    let track_delta = match (primary_row, row) {
         // Сдвиг считается как разница номеров дорожек.
-        (Some(primary_row), Some(target)) => {
+        (Some(primary_row), RowUnderPointer::Track(target)) => {
             i64::try_from(target).unwrap_or(0) - i64::try_from(primary_row).unwrap_or(0)
         }
         // Курсор вне дорожек: вертикальный сдвиг не меняется.
@@ -136,37 +132,39 @@ fn decide(
     };
     // Прилипание притягивает границы клипа к важным точкам.
     let (time_shift, guide) = snap_move(project, view, playhead, drag, requested_shift, modes);
-    // Магнит везёт хвост дорожки: он действует при перемещении по той же дорожке.
-    let plan = if modes.magnet && track_delta == 0 {
-        // Спрашиваем магнит: он сам скажет, относится ли правка к нему.
-        match project.ripple_plan(
-            RippleEdit::Move {
-                // Переезжают клипы жеста: срез не копируется.
-                moving: drag.anchors(),
-                // Хвост дорожки снят на момент нажатия: по нему считаются абсолютные места.
-                snapshot: drag.snapshot(),
-                // Сдвиг по времени после прилипания.
-                time_shift,
-                // Политика связи: выключенный переключатель оставляет партнёров на месте.
-            },
-            LinkPolicy::of(modes.linked),
-        ) {
-            // Магнит взял правку: план состоит из шагов.
+    let edit = MagneticMove {
+        moving: drag.anchors(),
+        primary: drag.primary(),
+        snapshot: drag.snapshot(),
+        time_shift,
+        track_delta,
+        links: LinkPolicy::of(modes.linked),
+    };
+    let plan = if let Some(place) = place_outside_rows(project, drag, row) {
+        // Клип увели за край списка: дорожку заведёт отпускание кнопки.
+        match project.plan_lift_companions(edit, modes.magnet) {
+            Ok(companions) => MovePlan::NewTrack(PendingTrack { place, companions }),
+            Err(error) => MovePlan::Magnet(EditPlan::Refused(error)),
+        }
+    } else {
+        let magnetic = if modes.magnet {
+            project.plan_magnetic_move(edit)
+        } else {
+            RipplePlan::NotApplicable
+        };
+        match magnetic {
             RipplePlan::Applied(plan) => MovePlan::Magnet(plan),
-            // Магнит не про эту правку: работает обычный план группы.
+            // Главной дорожки правка не касается: работает обычный план группы.
             RipplePlan::NotApplicable => MovePlan::Group(project.plan_shift(
-                // Клипы жеста с их стартовыми положениями.
                 drag.anchors(),
-                // Сдвиг группы по времени.
+                drag.primary(),
                 time_shift,
-                // Сдвиг группы по дорожкам.
                 track_delta,
             )),
         }
-    } else {
-        // Магнит выключен или клип едет на другую дорожку: обычный план группы.
-        MovePlan::Group(project.plan_shift(drag.anchors(), time_shift, track_delta))
     };
+    // Клип, вставший на склейку, к цели прилипания уже не относится: линия бы врала.
+    let guide = guide.filter(|_| !lands_elsewhere(&plan, drag, time_shift));
     // Отдаём посчитанное решение.
     MoveDecision {
         // Сдвиг после прилипания.
@@ -178,6 +176,58 @@ fn decide(
         // Направляющая линия прилипания.
         guide,
     }
+}
+
+/// Место новой дорожки, если указатель вышел за край списка: картинке сверху, звуку снизу.
+///
+/// Работает для клипа со своей связью. Клип, который и так один на крайней дорожке,
+/// новой не получает: старая осталась бы пустой.
+fn place_outside_rows(
+    project: &Project,
+    drag: &TimelineDrag,
+    row: RowUnderPointer,
+) -> Option<NewTrackPlace> {
+    if !project.moves_alone(drag.anchors(), drag.primary()) {
+        return None;
+    }
+    let home = drag
+        .anchors()
+        .iter()
+        .find(|anchor| anchor.clip == drag.primary())?
+        .track_index;
+    let kind = project.tracks().get(home)?.kind();
+    let place = match (row, kind) {
+        (RowUnderPointer::AboveAll, TrackKind::Video | TrackKind::Text) => {
+            project.place_for_new_track(kind)
+        }
+        (RowUnderPointer::BelowAll, TrackKind::Audio) => NewTrackPlace::Bottom,
+        _ => return None,
+    };
+    let edge = match place {
+        NewTrackPlace::Above(neighbour) => project
+            .tracks()
+            .iter()
+            .position(|track| track.id() == neighbour)?,
+        NewTrackPlace::Bottom => project.tracks().len().checked_sub(1)?,
+    };
+    let neighbours = drag
+        .snapshot()
+        .iter()
+        .filter(|planned| planned.track_index == home)
+        .count();
+    (home != edge || neighbours > 1).then_some(place)
+}
+
+/// Поставил ли магнит клип не туда, куда его ведёт прилипание.
+fn lands_elsewhere(plan: &MovePlan, drag: &TimelineDrag, time_shift: Time) -> bool {
+    let MovePlan::Magnet(EditPlan::Steps(steps)) = plan else {
+        return false;
+    };
+    let wanted = super::shift_start(drag, time_shift);
+    steps.iter().any(|step| {
+        matches!(*step, EditStep::Move { clip, start, .. }
+            if clip == drag.primary() && start != wanted)
+    })
 }
 
 // Прилипаем сдвиг перемещения к важным точкам таймлайна.
@@ -312,7 +362,10 @@ fn apply(
             // Предпросмотр пуст: место для клипа появится при подтверждении.
             drag.set_preview(time_shift, track_delta, Vec::new(), None);
             // Запоминаем, что под клип нужна новая дорожка.
-            drag.set_pending_track(Some(above));
+            drag.set_pending_track(Some(PendingTrack {
+                place: NewTrackPlace::Above(above),
+                companions: Vec::new(),
+            }));
             // В документ во время движения не пишем ничего: дорожка появится на отпускании.
             DragStep::Blocked
         }
@@ -325,6 +378,12 @@ fn apply(
             // Запоминаем причину отказа: её покажет служебная полоса.
             drag.set_refusal(Some(error));
             // Команд не будет.
+            DragStep::Blocked
+        }
+        MovePlan::NewTrack(pending) => {
+            drag.set_preview(time_shift, track_delta, Vec::new(), None);
+            drag.set_pending_track(Some(pending));
+            drag.set_refusal(None);
             DragStep::Blocked
         }
         // Магнит посчитал шаги: правка и хвост дорожки идут одним действием.

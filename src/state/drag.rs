@@ -10,11 +10,11 @@
 //! координаты приходят обычными числами, поэтому его проверяют тесты без окна.
 
 // Импортируем край клипа: обрезка бывает только у двух границ.
-use crate::model::project::{ClipEdge, FineTrim};
+use crate::model::project::{ClipEdge, EditStep, FineTrim, NewTrackPlace};
 // Импортируем вход и выход плана размещения: жест считает предпросмотр теми же типами.
 use crate::model::project::{PlacedClip, PlannedClip};
-// Импортируем устойчивые идентификаторы: жест адресует клипы и дорожки значениями.
-use crate::model::ids::{ClipId, TrackId};
+// Импортируем устойчивый идентификатор: жест адресует клипы значениями.
+use crate::model::ids::ClipId;
 // Импортируем точное время: сдвиг считается в тиках, а не в пикселях.
 use crate::model::time::Time;
 
@@ -30,6 +30,14 @@ pub enum DragKind {
     },
     /// Точная подрезка: склейка, материал внутри клипа или клип между соседями.
     Fine(FineTrim),
+}
+
+/// Новая дорожка, которая появится, если отпустить клип сейчас.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingTrack {
+    pub place: NewTrackPlace,
+    /// Что сдвигается следом: связанный звук и соседи, смыкающие оставленное место.
+    pub companions: Vec<EditStep>,
 }
 
 // Активный жест перетаскивания на таймлайне.
@@ -62,7 +70,7 @@ pub struct TimelineDrag {
     // Причина отказа модели: её объясняют словами, когда жест отменяется.
     refusal: Option<crate::model::project::ClipOpError>,
     // Дорожка, над которой нужна новая: она понадобится при подтверждении жеста.
-    pending_track: Option<TrackId>,
+    pending_track: Option<PendingTrack>,
     // Сдвиг, который уже отправлен в документ: повторная команда не нужна.
     sent_shift: Option<(Time, i64)>,
 }
@@ -232,15 +240,14 @@ impl TimelineDrag {
     }
 
     // Отдаём дорожку, над которой нужна новая: её создаёт владелец документа при подтверждении.
-    pub const fn pending_track(&self) -> Option<TrackId> {
-        // Возвращаем якорь новой дорожки, если места не нашлось.
-        self.pending_track
+    pub const fn pending_track(&self) -> Option<&PendingTrack> {
+        // Возвращаем новую дорожку, если она понадобится.
+        self.pending_track.as_ref()
     }
 
-    // Запоминаем, что под клип нужна новая дорожка над указанной.
-    pub fn set_pending_track(&mut self, above: Option<TrackId>) {
-        // Записываем якорь новой дорожки.
-        self.pending_track = above;
+    // Запоминаем, что под клип нужна новая дорожка.
+    pub fn set_pending_track(&mut self, pending: Option<PendingTrack>) {
+        self.pending_track = pending;
     }
 
     // Считаем положение края клипа после сдвига при обрезке.

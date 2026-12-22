@@ -162,6 +162,8 @@ pub fn change_notice(change: &DocumentChange) -> Option<&'static str> {
     match change {
         // Удаление клипа меняет состав таймлайна.
         DocumentChange::ClipsDeleted { .. } => Some("Deleted."),
+        // Без своего сообщения внизу осталось бы «Copied».
+        DocumentChange::ClipsPasted { .. } => Some("Pasted."),
         // Разрез создаёт новый клип и выделяет его.
         DocumentChange::ClipsSplit { .. } => Some("Clip split."),
         // Состояние дорожки видно в заголовке, но подтверждение полезно.

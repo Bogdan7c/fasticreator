@@ -23,6 +23,20 @@ pub enum NewTrackPlace {
     Bottom,
 }
 
+impl Project {
+    /// Номер строки, на которую встанет новая дорожка.
+    pub(super) fn new_track_index(&self, place: NewTrackPlace) -> Result<usize, ClipOpError> {
+        match place {
+            NewTrackPlace::Above(neighbour) => self
+                .tracks()
+                .iter()
+                .position(|track| track.id() == neighbour)
+                .ok_or(ClipOpError::TrackNotFound),
+            NewTrackPlace::Bottom => Ok(self.tracks().len()),
+        }
+    }
+}
+
 /// Клип и дорожка, на которую он встал.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InsertedClip {

@@ -54,6 +54,14 @@ pub fn fill_row_offsets(tracks: &[Track], config: &AppConfig, offsets: &mut Vec<
     }
 }
 
+/// Строка таймлайна под указателем.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowUnderPointer {
+    Track(usize),
+    AboveAll,
+    BelowAll,
+}
+
 // Вертикальная раскладка дорожек внутри содержимого прокрутки.
 //
 // Копия раскладки ничего не владеет: и дорожки, и накопленные высоты живут у вызывающего кода.
@@ -103,6 +111,16 @@ impl<'a> TrackRows<'a> {
         let bottom = *self.offsets.get(index + 1)?;
         // Переводим координаты содержимого в экранные.
         Some(Rangef::new(self.top + top, self.top + bottom))
+    }
+
+    /// Что под указателем, включая пустое место над верхней дорожкой и под нижней:
+    /// туда уводят клип, чтобы завести ему новую дорожку.
+    pub fn row_under(&self, y: f32) -> RowUnderPointer {
+        match self.index_at(y) {
+            Some(index) => RowUnderPointer::Track(index),
+            None if y < self.top => RowUnderPointer::AboveAll,
+            None => RowUnderPointer::BelowAll,
+        }
     }
 
     // Находим номер дорожки, на которую попадает координата по вертикали.

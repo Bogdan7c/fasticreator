@@ -12,6 +12,7 @@
 //! ([`trim_step`]). Здесь остаётся общее: границы жеста, его завершение, группы выделения
 //! и перевод шагов плана в команды документа.
 
+use crate::ui::timeline::rows::RowUnderPointer;
 // Импортируем действия интерфейса: панель отправляет их владельцу документа.
 use crate::editor::{EditorAction, EditorCommand};
 // Импортируем причину отказа команды: её объясняют словами при отпускании.
@@ -290,7 +291,7 @@ pub fn advance(
     // Время под курсором в текущем кадре.
     pointer_time: Time,
     // Номер дорожки, над которой стоит курсор.
-    target_track_index: Option<usize>,
+    row: RowUnderPointer,
     // Режимы монтажа: прилипание и магнит.
     modes: EditModes,
 ) -> DragStep {
@@ -302,14 +303,9 @@ pub fn advance(
     // Разбираем вид жеста: перемещение двигает группу, обрезка — один край.
     match kind {
         // Перемещение: сдвиг по дорожкам считается от опорного клипа.
-        crate::state::drag::DragKind::Move => move_step::advance(
-            state,
-            project,
-            view,
-            pointer_time,
-            target_track_index,
-            modes,
-        ),
+        crate::state::drag::DragKind::Move => {
+            move_step::advance(state, project, view, pointer_time, row, modes)
+        }
         // Обрезка: сдвиг по дорожкам не участвует, тянется один край.
         crate::state::drag::DragKind::Trim { edge } => {
             trim_step::advance(state, project, view, pointer_time, edge, modes)
@@ -344,16 +340,15 @@ pub fn finish(
             // Собираем действия: создание дорожки идёт до подтверждения жеста.
             let mut actions = Vec::new();
             // Места на главной дорожке не нашлось: дорожка создаётся именно сейчас.
-            if let Some(above) = drag.pending_track() {
-                // Создание дорожки и переезд — одна команда, поэтому и запись истории одна.
+            if let Some(pending) = drag.pending_track() {
+                // Переезд на новую дорожку и всё, что сдвигается следом.
                 actions.push(EditorAction::Command(EditorCommand::MoveClipToNewTrack {
-                    // Переезжает клип, за который потянули.
+                    // Клип жеста один: новая дорожка описывает только его.
                     clip: drag.primary(),
-                    // Начало считается от стартового положения и сдвига жеста.
                     start: shift_start(&drag, drag.time_shift()),
-                    // Новая дорожка встанет над дорожкой, где клипы столкнулись.
-                    above,
+                    place: pending.place,
                 }));
+                actions.extend(actions_for_steps(&pending.companions));
             }
             // Подтверждение заканчивает транзакцию: запись истории получает сделанное.
             actions.push(EditorAction::CommitGesture);

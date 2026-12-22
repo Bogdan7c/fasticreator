@@ -82,7 +82,16 @@ impl EditorController {
     // Пока открыт жест, команда входит в этот жест и отдельной записи истории не создаёт.
     pub fn apply(&mut self, command: EditorCommand) -> Result<CommandOutcome, CommandError> {
         // Применяем команду к единственному документу владельца.
+        let only_moves = match &command {
+            EditorCommand::Group(parts) => parts.iter().all(EditorCommand::only_moves_clips),
+            single => single.only_moves_clips(),
+        };
         let change = apply_one(&mut self.document, command)?;
+        // Клип могли увести и вернуть в одном жесте: переход на его склейке должен вернуться.
+        if let Some(gesture) = self.gesture.as_ref().filter(|_| only_moves) {
+            let transitions = gesture.transitions_at_begin().to_vec();
+            self.document.revive_transitions(transitions);
+        }
         // Дополняем изменение ревизией и учётом в истории.
         Ok(self.finish(change))
     }
@@ -118,7 +127,10 @@ impl EditorController {
             return Err(GestureError::AlreadyOpen);
         }
         // Запоминаем жест вместе с ревизией, на которой он начался.
-        self.gesture = Some(OpenGesture::begin(self.revision));
+        self.gesture = Some(OpenGesture::begin(
+            self.document.transitions().to_vec(),
+            self.revision,
+        ));
         // Начало жеста само по себе документ не меняет.
         Ok(())
     }
@@ -470,8 +482,8 @@ fn apply_one(
             .map(|outcome| edited(outcome, DocumentChange::ClipMoved { clip, to_track }))
             .map_err(CommandError::Clip),
         // Переезд на новую дорожку: дорожка и переезд — одна правка, поэтому и описание одно.
-        EditorCommand::MoveClipToNewTrack { clip, start, above } => document
-            .move_clip_to_new_track(clip, start, above)
+        EditorCommand::MoveClipToNewTrack { clip, start, place } => document
+            .move_clip_to_new_track(clip, start, place)
             .map(|track| {
                 // Группа описывает оба следствия: появилась дорожка и переехал клип.
                 DocumentChange::Group(vec![

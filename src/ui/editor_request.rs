@@ -136,25 +136,32 @@ impl Shortcut {
 
     /// Сочетания для человека: `Ctrl+Shift+Z / Ctrl+Y`.
     pub fn hint(&self) -> String {
-        let chords: Vec<String> = self
-            .keys
-            .iter()
-            .map(|(modifiers, key)| {
-                let mut chord = String::new();
-                for (held, name) in [
-                    (modifiers.ctrl, "Ctrl+"),
-                    (modifiers.shift, "Shift+"),
-                    (modifiers.alt, "Alt+"),
-                ] {
-                    if held {
-                        chord.push_str(name);
-                    }
-                }
-                chord + key.symbol_or_name()
-            })
-            .collect();
-        chords.join(" / ")
+        self.chords().collect::<Vec<_>>().join(" / ")
     }
+
+    fn chords(&self) -> impl Iterator<Item = String> {
+        self.keys.iter().map(|(modifiers, key)| {
+            let mut chord = String::new();
+            for (held, name) in [
+                (modifiers.ctrl, "Ctrl+"),
+                (modifiers.shift, "Shift+"),
+                (modifiers.alt, "Alt+"),
+            ] {
+                if held {
+                    chord.push_str(name);
+                }
+            }
+            chord + key.symbol_or_name()
+        })
+    }
+}
+
+/// Главное сочетание действия: в строке меню запасным клавишам нет места.
+pub fn main_chord_of(action: EditorActionRequest) -> Option<String> {
+    let shortcut = SHORTCUTS
+        .iter()
+        .find(|shortcut| shortcut.action == action)?;
+    shortcut.chords().next()
 }
 
 /// Подсказка к кнопке: название действия и его клавиши.

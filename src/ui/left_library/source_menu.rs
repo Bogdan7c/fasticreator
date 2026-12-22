@@ -4,7 +4,7 @@ use super::LibraryAction;
 use crate::config::AppConfig;
 use crate::library::CardKey;
 use crate::model::project::SourceEdit;
-use crate::ui::editor_request::{EditorActionRequest, hint_of};
+use crate::ui::editor_request::{EditorActionRequest, main_chord_of};
 use crate::widgets::menu::{menu_frame, menu_hint_row};
 use egui::Response;
 
@@ -26,7 +26,8 @@ pub(super) fn show(
                 ("Connect above", SourceEdit::Connect),
                 ("Overwrite at playhead", SourceEdit::Overwrite),
             ] {
-                let hint = hint_of(EditorActionRequest::PlaceSource(edit)).unwrap_or_default();
+                let hint =
+                    main_chord_of(EditorActionRequest::PlaceSource(edit)).unwrap_or_default();
                 if menu_hint_row(menu, label, &hint, config).clicked() {
                     actions.push(LibraryAction::PlaceSource { media, edit });
                     menu.close();

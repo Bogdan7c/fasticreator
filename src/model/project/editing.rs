@@ -3,6 +3,7 @@
 //! совместимость вида), и только потом запись. Отказ не оставляет частичных изменений.
 //! Текстов для пользователя здесь нет: причины отказа типизированы и переводятся в UI.
 
+use crate::model::project::NewTrackPlace;
 // Импортируем стиль клипа: правки свойств приходят готовым значением.
 use crate::model::clip_style::ClipStyle;
 // Импортируем типизированные keyframe-параметры: команды не знают о полях хранения дорожки.
@@ -179,7 +180,7 @@ impl Project {
         // Новое начало клипа на таймлайне.
         start: Time,
         // Дорожка, над которой встанет новая.
-        above: TrackId,
+        place: NewTrackPlace,
     ) -> Result<TrackId, ClipOpError> {
         // Клип обязан существовать, а его дорожка — не быть заблокированной.
         let source = self.track_of_clip(clip).ok_or(ClipOpError::ClipNotFound)?;
@@ -197,18 +198,14 @@ impl Project {
             Err(error) => return Err(error),
         };
         // Якорная дорожка обязана существовать: над ней встанет новая.
-        let anchor = self
-            .tracks
-            .iter()
-            .position(|track| track.id() == above)
-            .ok_or(ClipOpError::TrackNotFound)?;
+        let position = self.new_track_index(place)?;
         // Имя новой дорожки придумывает модель: это содержимое документа.
         let name = self.next_track_name(kind);
         // Выдаём идентификатор новой дорожке.
         let track_id = self.ids.track();
         // Собираем дорожку и вставляем её прямо над якорной.
         self.tracks
-            .insert(anchor, Track::new(track_id, kind, &name));
+            .insert(position, Track::new(track_id, kind, &name));
         // Переезд идёт обычной командой: проверки у него те же, что и у любого перемещения.
         match self.move_clip(clip, track_id, start) {
             // Переезд состоялся: дорожка остаётся в документе.

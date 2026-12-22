@@ -416,9 +416,11 @@ impl Project {
         &self,
         // Положения переезжающих клипов на момент начала жеста.
         moving: &[PlannedClip],
+        // Клип под указателем: по строкам едут только клипы его рода, картинка или звук.
+        primary: ClipId,
         // Сдвиг группы по времени.
         time_shift: Time,
-        // Сдвиг группы по дорожкам: отрицательный означает выше по стеку.
+        // Сдвиг по дорожкам: отрицательный означает выше по стеку.
         track_delta: i64,
     ) -> ShiftPlan {
         // Без участников планировать нечего: пустой жест не описывает перемещение.
@@ -426,8 +428,6 @@ impl Project {
             // Причина та же, что вернула бы команда несуществующего клипа.
             return ShiftPlan::Refused(ClipOpError::ClipNotFound);
         }
-        // Идентификаторы переезжающих клипов: они не считаются соседями друг другу.
-        let group: Vec<ClipId> = moving.iter().map(|entry| entry.clip).collect();
         // Считаем положение группы при сдвиге по времени.
         let targets = match self.resolve_time(moving, time_shift) {
             // Время посчитано: дальше проверяются дорожки.
@@ -436,14 +436,14 @@ impl Project {
             Err(error) => return ShiftPlan::Refused(error),
         };
         // Сначала пробуем положение, которое выбрал пользователь.
-        match self.place_at_delta(moving, &targets, track_delta, &group) {
+        match self.place_at_delta(moving, &targets, track_delta, primary) {
             // Запрошенное положение годится: клипы встают туда, куда их вели.
             Ok(placed) => ShiftPlan::Placed(placed),
             // Положение занято: ищем свободную дорожку тем же сдвигом группы.
             Err(first) => self
-                .place_nearby(moving, &targets, track_delta, &group)
+                .place_nearby(moving, &targets, track_delta, primary)
                 // Свободного места не нашлось: отказ объясняет, чего именно не хватает.
-                .unwrap_or_else(|| self.verdict_without_room(moving, first)),
+                .unwrap_or_else(|| self.verdict_without_room(moving, primary, first)),
         }
     }
 
@@ -459,8 +459,8 @@ impl Project {
         targets: &[Time],
         // Сдвиг группы по дорожкам, который выбрал пользователь.
         track_delta: i64,
-        // Клипы жеста: они не считаются соседями друг другу.
-        group: &[ClipId],
+        // Клип под указателем: по строкам едут только клипы его рода.
+        primary: ClipId,
     ) -> Option<ShiftPlan> {
         // Перебираем расстояния до соседних дорожек.
         for distance in 1..=self.track_slice().len() {
@@ -480,7 +480,7 @@ impl Project {
                     continue;
                 };
                 // Положение группы на этой дорожке годится: отвечаем им.
-                if let Ok(placed) = self.place_at_delta(moving, targets, delta, group) {
+                if let Ok(placed) = self.place_at_delta(moving, targets, delta, primary) {
                     // Нашлось свободное место: клипы встанут туда.
                     return Some(ShiftPlan::Placed(placed));
                 }
@@ -503,15 +503,26 @@ impl Project {
         targets: &[Time],
         // Сдвиг группы по дорожкам.
         track_delta: i64,
-        // Клипы жеста: они не считаются соседями друг другу.
-        group: &[ClipId],
+        // Клип под указателем: по строкам едут только клипы его рода.
+        primary: ClipId,
     ) -> Result<Vec<PlacedClip>, Placement> {
+        // Идентификаторы переезжающих клипов: они не считаются соседями друг другу.
+        let group: Vec<ClipId> = moving.iter().map(|entry| entry.clip).collect();
+        // Связанный звук остаётся на своей строке, когда картинку ведут выше, и наоборот.
+        let primary_kind = self.track_of_clip(primary).map(|track| track.kind());
         // Собираем места для каждого клипа группы.
         let mut placed = Vec::with_capacity(moving.len());
         // Перебираем клипы вместе с их новым временем.
         for (entry, start) in moving.iter().zip(targets) {
             // Номер дорожки после сдвига группы.
-            let Some(index) = shifted_index(entry.track_index, track_delta) else {
+            let follows = self
+                .track_of_clip(entry.clip)
+                .zip(primary_kind)
+                .is_some_and(|(track, kind)| {
+                    (track.kind() == TrackKind::Audio) == (kind == TrackKind::Audio)
+                });
+            let delta = if follows { track_delta } else { 0 };
+            let Some(index) = shifted_index(entry.track_index, delta) else {
                 // Дорожка за пределами списка: клип не может уехать в несуществующую дорожку.
                 return Err(Placement::Refused(ClipOpError::TrackNotFound));
             };
@@ -521,7 +532,7 @@ impl Project {
                 return Err(Placement::Refused(ClipOpError::TrackNotFound));
             };
             // Проверяем место этого клипа теми же правилами, что и одиночное перемещение.
-            let verdict = self.plan_move(entry.clip, track.id(), *start, group);
+            let verdict = self.plan_move(entry.clip, track.id(), *start, &group);
             // Место не подошло: дальше проверять нечего.
             if !verdict.is_free() {
                 // Отдаём первый же отказ: он и объяснит пользователю причину.
@@ -541,20 +552,46 @@ impl Project {
         Ok(placed)
     }
 
+    /// Ставит группу ровно на `track_delta` строк в сторону, не подыскивая других дорожек.
+    pub(super) fn place_exactly(
+        &self,
+        moving: &[PlannedClip],
+        primary: ClipId,
+        time_shift: Time,
+        track_delta: i64,
+    ) -> Option<Vec<PlacedClip>> {
+        let targets = self.resolve_time(moving, time_shift).ok()?;
+        self.place_at_delta(moving, &targets, track_delta, primary)
+            .ok()
+    }
+
+    /// Едет ли клип один, если не считать связанных с ним.
+    pub fn moves_alone(&self, moving: &[PlannedClip], primary: ClipId) -> bool {
+        let partners = self.linked_partners(primary);
+        moving
+            .iter()
+            .all(|entry| entry.clip == primary || partners.contains(&entry.clip))
+    }
+
     // Объясняем, почему группа не поместилась ни на одну дорожку.
-    fn verdict_without_room(&self, moving: &[PlannedClip], verdict: Placement) -> ShiftPlan {
+    fn verdict_without_room(
+        &self,
+        moving: &[PlannedClip],
+        primary: ClipId,
+        verdict: Placement,
+    ) -> ShiftPlan {
         // Разбираем первый отказ: не всякий отказ лечится новой дорожкой.
         match verdict {
             // Место занято соседом на главной дорожке: возможно, нужна новая дорожка.
             Placement::Blocked { by } => {
-                // Новая дорожка описывает одиночный клип: группу так не расставить,
+                // Новая дорожка описывает одиночный клип со своей связью: группу так не расставить,
                 // потому что взаимные смещения клипов по дорожкам должны сохраниться.
-                if moving.len() != 1 {
+                if !self.moves_alone(moving, primary) {
                     // Группе не хватило свободных дорожек: интерфейс объяснит это словами.
                     return ShiftPlan::Conflict { by };
                 }
                 // Вид новой дорожки обязан подойти материалу клипа.
-                let Some(clip) = self.clip(moving[0].clip) else {
+                let Some(clip) = self.clip(primary) else {
                     // Клип исчез из документа: сообщаем честную причину.
                     return ShiftPlan::Refused(ClipOpError::ClipNotFound);
                 };

@@ -15,9 +15,7 @@ use super::tests::{
 };
 // Импортируем помощники кадров: тесты идут тем же путём, что окно.
 // Импортируем общие помощники жестов: жесты проверяются настоящими событиями egui.
-use super::gesture_tests::{
-    drag_from_to, project_with_two_clips, secs, video_chips, without_step_eleven_modes,
-};
+use super::gesture_tests::{drag_from_to, secs, video_chips, without_step_eleven_modes};
 // Импортируем конфиг приложения: цвета плашек берутся из него.
 use crate::config::AppConfig;
 // Импортируем наборы данных: сценарий связи проверяется на наборе со связанной парой.
@@ -143,85 +141,6 @@ fn snapping_pulls_the_clip_edge_and_turning_it_off_changes_the_result() {
     assert!(
         miss < 0.1,
         "без прилипания клип встал далеко от цели: промах {miss} секунды"
-    );
-}
-
-// Проверяем приёмку магнита: переезд клипа везёт следующий клип и полностью отменяется.
-#[test]
-fn main_track_magnet_pushes_the_next_clip_and_undo_restores_both() {
-    // Два клипа вплотную: второй начинается там, где кончается первый.
-    let (project, _track, first, second) = project_with_two_clips((0.0, 2.0), (2.0, 4.0));
-    // Запоминаем, сколько дорожек было до жеста.
-    let tracks_before = project.tracks().len();
-    // Собираем приложение: магнит включён по умолчанию.
-    let mut app = EditorApp::for_tests_with_project(AppConfig::default(), project);
-    // Контекст один на все кадры.
-    let context = Context::default();
-    // Плашки обоих клипов идут по времени.
-    let chips = video_chips(&context, &mut app);
-    assert_eq!(chips.len(), 2, "кадр нарисовал не две плашки: {chips:?}");
-    // Тянем первый клип вправо, на место второго.
-    drag_from_to(
-        &context,
-        &mut app,
-        chips[0].center(),
-        Pos2::new(chips[1].center().x, chips[1].center().y),
-    );
-    // Читаем начала обоих клипов после жеста.
-    let first_start = app
-        .document()
-        .clip(first)
-        .expect("первый клип остался")
-        .start();
-    let second_start = app
-        .document()
-        .clip(second)
-        .expect("второй клип остался")
-        .start();
-    // Жест вёл клип на ширину второго клипа, то есть ровно на две секунды: положение сверяется
-    // с ожидаемым, а не с «куда-нибудь вправо». Иначе неудачный предпросмотр, который остановился
-    // на середине пути, прошёл бы проверку и коммит оставил бы клип не там, куда его вели.
-    let expected = secs(2.0);
-    // Точность ограничена переводом координат курсора в время: пиксели считаются во `f32`.
-    let tolerance = secs(0.05);
-    // Первый клип встал на место второго.
-    assert!(
-        (first_start.ticks() - expected.ticks()).abs() <= tolerance.ticks(),
-        "клип встал не туда, куда его вели: {first_start:?}"
-    );
-    // Следующий клип поехал вместе с ним: взаимное расстояние сохранилось и он уехал на столько же.
-    assert_eq!(
-        second_start.ticks() - first_start.ticks(),
-        secs(2.0).ticks(),
-        "магнит не повёз следующий клип: {second_start:?}"
-    );
-    // Второй клип стоит там, куда его сдвинул магнит: своё место плюс тот же сдвиг.
-    assert!(
-        (second_start.ticks() - secs(4.0).ticks()).abs() <= tolerance.ticks(),
-        "хвост не доехал до конца жеста: {second_start:?}"
-    );
-    // Магнит работает по той же дорожке: новая дорожка под клип не появилась.
-    assert_eq!(
-        app.document().tracks().len(),
-        tracks_before,
-        "магнит создал лишнюю дорожку"
-    );
-    // Весь переезд — одна запись истории: отмена возвращает оба клипа.
-    app.controller.undo().expect("отмена проходит");
-    assert_eq!(
-        app.document().clip(first).map(|clip| clip.start()),
-        Some(secs(0.0)),
-        "отмена не вернула первый клип"
-    );
-    assert_eq!(
-        app.document().clip(second).map(|clip| clip.start()),
-        Some(secs(2.0)),
-        "отмена не вернула второй клип"
-    );
-    // Второй отмены нет: магнит записался одной записью.
-    assert!(
-        !app.controller.can_undo(),
-        "магнит записался несколькими записями истории"
     );
 }
 
