@@ -25,9 +25,14 @@ impl Project {
         clip: ClipId,
         edit: TextEdit,
     ) -> Result<EditOutcome, ClipOpError> {
-        let clip = self.editable_clip_mut(clip)?;
+        self.editable_clip_mut(clip)?.edit_text(edit)
+    }
+}
+
+impl Clip {
+    pub(super) fn edit_text(&mut self, edit: TextEdit) -> Result<EditOutcome, ClipOpError> {
         let (ClipContent::Text { text }, Some(presentation)) =
-            (&mut clip.content, &mut clip.text_presentation)
+            (&mut self.content, &mut self.text_presentation)
         else {
             return Err(ClipOpError::TextContentExpected);
         };

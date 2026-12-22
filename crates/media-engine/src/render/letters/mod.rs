@@ -96,6 +96,9 @@ struct PictureKey {
     colors: Vec<Option<crate::timeline::Rgba>>,
     placement: TextPlacement,
     look: TextLook,
+    /// Выделенное слово. `None` и тогда, когда выделение выключено: такая картинка одна на всю
+    /// фразу.
+    spoken: Option<usize>,
     poses: Vec<UnitPoses>,
     frame: PixelSize,
     size: PixelSize,
@@ -193,6 +196,7 @@ impl TextCache {
             colors: content.parts.iter().map(|part| part.color).collect(),
             placement: content.placement,
             look,
+            spoken: look.spoken.and_then(|_| content.spoken_word(at)),
             poses: motion.map_or_else(Vec::new, |motion| motion.poses_at(at, &motion::count(&set))),
             frame,
             size,
@@ -230,7 +234,17 @@ impl TextCache {
             cells: &sheet.cells(&set, demand),
             pictures: &emoji,
         };
-        let layers = shapes::layers(content, &key.look, &key.poses, &set, &ink, &ground);
+        let layers = shapes::layers(
+            content,
+            &shapes::Moment {
+                look: &key.look,
+                spoken: key.spoken,
+                poses: &key.poses,
+            },
+            &set,
+            &ink,
+            &ground,
+        );
         let mut easel = Easel {
             passes,
             graph,

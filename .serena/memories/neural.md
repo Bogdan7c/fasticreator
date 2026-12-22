@@ -18,8 +18,16 @@ Human-readable: `docs/neural.md`. Owner decision: own module on own Vulkan, GPU 
 - App: `src/engine/speech/` (traits `SpeechListening`, `SpeechModels`; `SpokenMontage::{needs,lines}`; fakes = `app.fake_speech`, `app.fake_models`), `src/app/transcript.rs` (`TranscriptDesk`: nothing is heard or downloaded before the user asks; after a failure no new orders until asked again), `state/transcript.rs`, UI `ui/left_library/captions.rs`, texts `ui/notices/speech.rs`. Chosen model: `WorkspaceSettings::speech_model`.
 - A phrase belongs to the clip that holds its middle. Muted and Music-role tracks are skipped, solo is ignored.
 - One `Neural` queue for all networks, created in `app/services.rs`.
-- Next stages agreed with the owner: word times (aligner) + caption clips + SRT; editing by text (music uncut by default, struck-through words); pauses and fillers; Parakeet.
+- Next stages agreed with the owner: editing by text (music uncut by default, struck-through words); pauses and fillers; Parakeet.
 - Tests: `transcript::`, `engine::speech::`, `app::transcript_tests`, pictures `transcript*`, `speech-model-menu`. `media_engine::test_support::tiny_speech_model` puts a tiny model on disk.
+
+## Captions from speech (stage 2)
+- `src/captions/` is pure calculation: `cut` (where a caption ends), `timing`, `srt`. `CaptionLength::{Phrases,FewWords}`; no document, no screen.
+- Document: `model/project/captions.rs`. A caption = text clip of kind `Subtitle{Automatic}` (`Clip::is_caption`). `PlaceCaptions` replaces all automatic captions as one undo and keeps their look; manual subtitles are never touched. `EditCaptions` spreads a look; `CaptionEdit::Place{sample, style}` spreads only the values that change on `sample`, resolved against the document being edited (a preview starts from the base document).
+- One look for all: `app/caption_actions.rs::shared_by_captions` rewrites `EditClipText` (unless `is_about_letters`) and `SetClipStyle` aimed at a caption, unless `CaptionScope::This`. Keyframe commands stay per clip.
+- Word times: `model/text/speech.rs::WordTimes`, local to the clip, follow text edits, trims and splits. Engine: `TextContent.word_starts` + `TextLook.spoken`; the picture key includes the spoken word.
+- `SpokenMontage::lines`: with known words a cut phrase keeps only the words whose middle is inside the clip.
+- Tests: `captions::`, `model::project::captions`, `app::caption_actions::tests` (to the rendered frame and the SRT file), pictures `captions-menu`, `captions-made`.
 
 ## Clean voice on a clip
 - Model: `VoiceCare{evenness, cleaning}` (`model/sound_care.rs`), file format 10 field `voice_cleaning`; older version is written when unused.

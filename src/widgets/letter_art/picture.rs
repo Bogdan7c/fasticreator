@@ -1,5 +1,5 @@
 //! Приблизительный вид стиля на плитке: те же слои, что рисует видеокарта, но маленькие.
-use crate::model::text::{PlateShape, TextColor, TextLayer, TextStyle};
+use crate::model::text::{PlateShape, SpokenShape, TextColor, TextLayer, TextStyle};
 use egui::{Color32, ColorImage};
 use lettering::{Alignment, Coverage, Fonts, LetterStyle, Outlines, Rect, TextBlock, Typeset};
 
@@ -127,6 +127,14 @@ pub(super) fn style_image(
     } else {
         first
     };
+    // Плитка неподвижна, поэтому выделено одно слово образца.
+    let spoken = layer(TextLayer::Spoken).then(|| spoken_place(&set, look.spoken.shape, top));
+    let spoken_color = parts(look.spoken.color);
+    if let Some(place) = spoken.filter(|_| look.spoken.shape == SpokenShape::Plate) {
+        let plate = [padded(place, share(look.spoken.padding))];
+        let mask = plate_mask(&plate, look.spoken.roundness / 100.0, [width, height]);
+        canvas.fill(&mask, |_, _| spoken_color);
+    }
     let bounds = set.bounds().unwrap_or_default();
     let turn = look.gradient.angle.to_radians();
     let (dx, dy) = (turn.cos(), turn.sin());
@@ -135,7 +143,14 @@ pub(super) fn style_image(
         (bounds.left + bounds.right) / 2.0,
         (bounds.top + bounds.bottom) / 2.0 + top,
     ];
+    let is_painted = |x: f32| {
+        look.spoken.shape != SpokenShape::Plate
+            && spoken.is_some_and(|place| (place.left..place.right).contains(&x))
+    };
     let fill = |x: f32, y: f32| {
+        if is_painted(x) {
+            return spoken_color;
+        }
         let along = ((x - middle[0]) * dx + (y - middle[1]) * dy) / reach + 0.5;
         let along = along.clamp(0.0, 1.0);
         std::array::from_fn(|part| first[part] + (second[part] - first[part]) * along)
@@ -150,7 +165,43 @@ pub(super) fn style_image(
 
 /// Прямоугольники подложки в пикселях картинки.
 fn plates(set: &Typeset, shape: PlateShape, padding: f32, top: f32) -> Vec<Rect> {
-    let bare: Vec<Rect> = match shape {
+    let bare = bare_plates(set, shape);
+    let on_tile = bare.into_iter().map(|place| lowered(place, top));
+    on_tile.map(|place| padded(place, padding)).collect()
+}
+
+/// Место выделенного слова: сказанное тянется от начала, прочее выделение стоит на последнем
+/// слове.
+fn spoken_place(set: &Typeset, shape: SpokenShape, top: f32) -> Rect {
+    let words = bare_plates(set, PlateShape::Word);
+    let word = match shape {
+        SpokenShape::Said => words.first(),
+        SpokenShape::Letters | SpokenShape::Plate => words.last(),
+    };
+    lowered(word.copied().unwrap_or_default(), top)
+}
+
+/// Строка набора на своём месте в плитке.
+fn lowered(place: Rect, top: f32) -> Rect {
+    Rect {
+        top: place.top + top,
+        bottom: place.bottom + top,
+        ..place
+    }
+}
+
+fn padded(place: Rect, padding: f32) -> Rect {
+    Rect {
+        left: place.left - padding,
+        top: place.top - padding / 2.0,
+        right: place.right + padding,
+        bottom: place.bottom + padding / 2.0,
+    }
+}
+
+/// Подложки без полей, в координатах набора.
+fn bare_plates(set: &Typeset, shape: PlateShape) -> Vec<Rect> {
+    match shape {
         PlateShape::Block => set.bounds().into_iter().collect(),
         PlateShape::Line => set.lines.iter().map(|line| line.bounds).collect(),
         PlateShape::Word => (0..set.word_count)
@@ -169,15 +220,7 @@ fn plates(set: &Typeset, shape: PlateShape, padding: f32, top: f32) -> Vec<Rect>
                     })
             })
             .collect(),
-    };
-    bare.into_iter()
-        .map(|place| Rect {
-            left: place.left - padding,
-            top: place.top + top - padding / 2.0,
-            right: place.right + padding,
-            bottom: place.bottom + top + padding / 2.0,
-        })
-        .collect()
+    }
 }
 
 fn plate_mask(plates: &[Rect], roundness: f32, [width, height]: [usize; 2]) -> Vec<f32> {

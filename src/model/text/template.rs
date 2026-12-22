@@ -2,8 +2,8 @@
 //!
 //! Размер букв и выравнивание остаются за титром: это часть компоновки кадра, а не стиля.
 use super::{
-    MovePreset, PlateShape, TextColor, TextFont, TextLayer, TextLook, TextMotion, TextParameter,
-    TextPresentation, TextStyle, TextUnit,
+    MovePreset, PlateShape, SpokenShape, TextColor, TextFont, TextLayer, TextLook, TextMotion,
+    TextParameter, TextPresentation, TextStyle, TextUnit,
 };
 use crate::model::time::Time;
 
@@ -103,6 +103,16 @@ pub fn ready_templates() -> Vec<TextTemplate> {
             style.look.plate.color = ORANGE;
             style.look.plate.padding = 12.0;
         }),
+        // Первые виды для субтитров: выделено слово, которое сейчас звучит.
+        still("Spoken word", HEAVY, &|style| {
+            spoken(&mut style.look, SpokenShape::Letters, YELLOW);
+        }),
+        still("Karaoke", HEAVY, &|style| {
+            spoken(&mut style.look, SpokenShape::Said, CYAN);
+        }),
+        still("Spoken box", HEAVY, &|style| {
+            spoken(&mut style.look, SpokenShape::Plate, ORANGE);
+        }),
         still("Wide", LIGHT, &|style| style.format.letter_spacing = 40.0),
         template("Cinema", LIGHT, Some(MovePreset::Blur), &|style| {
             style.format.letter_spacing = 20.0;
@@ -115,6 +125,15 @@ pub fn ready_templates() -> Vec<TextTemplate> {
         }),
         template("Headline", HEAVY, Some(MovePreset::Rise), &|_| {}),
     ]
+}
+
+/// Выделение слова поверх обводки: такой текст читается на любой картинке.
+fn spoken(look: &mut TextLook, shape: SpokenShape, color: TextColor) {
+    look.switch(TextLayer::Outline, true);
+    look.outline.width = 8.0;
+    look.switch(TextLayer::Spoken, true);
+    look.spoken.shape = shape;
+    look.spoken.color = color;
 }
 
 fn plate(look: &mut TextLook, shape: PlateShape, roundness: f32) {

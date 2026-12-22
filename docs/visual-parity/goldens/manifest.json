@@ -16,8 +16,23 @@
       "pixels": "1360x1100"
     },
     {
+      "file": "captions-made.png",
+      "sha256": "4373f6f4a11568617cf97321ed5fa4072976e2051490b1475632be3c4d652f9a",
+      "pixels": "1360x780"
+    },
+    {
+      "file": "captions-menu.png",
+      "sha256": "d0433976024663f414524f95cac3807de582b4d093b88ddf3f4e70a345f70dc6",
+      "pixels": "1360x780"
+    },
+    {
       "file": "captions-selected.png",
       "sha256": "45ed8e7a6cc51da6bdafc80121efbb105f53f0246e44684e33aaa948a133d801",
+      "pixels": "1360x780"
+    },
+    {
+      "file": "clean-voice.png",
+      "sha256": "e6db09321e05447d00c206454c01c5582058bede6b37f15e8c60ad7c7a07ea07",
       "pixels": "1360x780"
     },
     {
@@ -216,8 +231,23 @@
       "pixels": "1360x780"
     },
     {
+      "file": "light-mixer.png",
+      "sha256": "7c2d3456a4a908f66f26fec267077ca05a937cab972f3374dec7e726260b5b33",
+      "pixels": "1360x780"
+    },
+    {
       "file": "light-selected-video.png",
       "sha256": "1c8fc922eba0ade64dd082b659133e55199da6f80647f5b6508ca8658cfdadf2",
+      "pixels": "1360x780"
+    },
+    {
+      "file": "light-speed-line.png",
+      "sha256": "a407ea0c874b14cea3c76d86ea9d50b03e4f6ae54e368ea87372aff006bd138b",
+      "pixels": "1360x780"
+    },
+    {
+      "file": "light-transcript.png",
+      "sha256": "4a4bc0f3d1496515203a48bc1f954f37a9ff7f003f5443e48393933db506878c",
       "pixels": "1360x780"
     },
     {
@@ -231,18 +261,18 @@
       "pixels": "1360x1100"
     },
     {
+      "file": "mixer.png",
+      "sha256": "e3d7c31ffda139c86f6a46a5cb3c5c3df12176f6d892d918d47eea0d6e9435a4",
+      "pixels": "1360x780"
+    },
+    {
       "file": "selected-video.png",
       "sha256": "a94f15f7422e794819dc1b8d8c085b454472355fb5e9c3bcfb9fedea6d571988",
       "pixels": "1360x780"
     },
     {
-      "file": "text.png",
-      "sha256": "879ffe5af7d43a9ccf16d1e9473dadd8eb8b2f64fb5dc88342f5bd030a6f20b6",
-      "pixels": "1360x780"
-    },
-    {
-      "file": "transitions.png",
-      "sha256": "5ff6082021cdc6789c473693a87fe87a180aaba0b1902d6d2571c9b398ac768d",
+      "file": "speech-model-menu.png",
+      "sha256": "00bfe18dd8c997848fab20e95a3a83fd95485bb42509006343f835ab82bf404d",
       "pixels": "1360x780"
     },
     {
@@ -256,18 +286,8 @@
       "pixels": "1360x780"
     },
     {
-      "file": "light-speed-line.png",
-      "sha256": "a407ea0c874b14cea3c76d86ea9d50b03e4f6ae54e368ea87372aff006bd138b",
-      "pixels": "1360x780"
-    },
-    {
-      "file": "mixer.png",
-      "sha256": "e3d7c31ffda139c86f6a46a5cb3c5c3df12176f6d892d918d47eea0d6e9435a4",
-      "pixels": "1360x780"
-    },
-    {
-      "file": "light-mixer.png",
-      "sha256": "7c2d3456a4a908f66f26fec267077ca05a937cab972f3374dec7e726260b5b33",
+      "file": "text.png",
+      "sha256": "fdd2bd4e1bc4af216595af725e5bfc5fbd67473bc371cfc910bfae8775af5ebb",
       "pixels": "1360x780"
     },
     {
@@ -276,8 +296,8 @@
       "pixels": "1360x780"
     },
     {
-      "file": "clean-voice.png",
-      "sha256": "e6db09321e05447d00c206454c01c5582058bede6b37f15e8c60ad7c7a07ea07",
+      "file": "transcript-download.png",
+      "sha256": "7348d9299f7ef0f32061827fe712924be5dba46edb39a477141882643e272ada",
       "pixels": "1360x780"
     },
     {
@@ -286,23 +306,13 @@
       "pixels": "1360x780"
     },
     {
-      "file": "transcript-download.png",
-      "sha256": "7348d9299f7ef0f32061827fe712924be5dba46edb39a477141882643e272ada",
-      "pixels": "1360x780"
-    },
-    {
       "file": "transcript.png",
-      "sha256": "c0c33081401649d48d5a70644c31a12ae511b5c093be79671943b9afbb617309",
+      "sha256": "d281c120335c70609207675e241b85dec9326ee6489a7b6b4d3c61c40d6993b6",
       "pixels": "1360x780"
     },
     {
-      "file": "speech-model-menu.png",
-      "sha256": "3868b6e90ef2d62a4d74aa5d09c0a1f859f663237f55a78c00c4ccfa7e199ed1",
-      "pixels": "1360x780"
-    },
-    {
-      "file": "light-transcript.png",
-      "sha256": "381f96dbc593ba447bc1e12bc6371e6e4cc2ae6ea3bd65b776244ede24e47d45",
+      "file": "transitions.png",
+      "sha256": "5ff6082021cdc6789c473693a87fe87a180aaba0b1902d6d2571c9b398ac768d",
       "pixels": "1360x780"
     },
     {

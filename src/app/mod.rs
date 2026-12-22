@@ -78,6 +78,7 @@ mod root_tests;
 // Оправа панелей: зазоры, отступы окна и скруглённые углы; размеры панелей считает workspace.
 mod panel_chrome;
 // Подмодуль потока импорта: от выбранного файла до источника документа.
+mod caption_actions;
 mod import_flow;
 // Маршрут creative provider actions к controller без разрастания центрального app-модуля.
 mod creative_actions;
@@ -371,6 +372,7 @@ impl EditorApp {
         self.state.canvas.reset();
         self.state.mask_tool.close();
         self.state.title_tool = Default::default();
+        self.state.caption_length = None;
         self.state.timeline.range.clear();
         self.state.sequences = SequenceTrail::default();
         // Расчёты прежнего проекта к новому не относятся: очередь начинается с нового поколения.
@@ -995,16 +997,20 @@ impl EditorApp {
             // Разбираем вид действия: правка документа или управление историей и жестом.
             match action {
                 // Команда монтажа меняет документ.
-                EditorAction::Command(command) => match self.controller.apply(command) {
-                    // Изменение доходит до интерфейса: выделение и подпись.
-                    Ok(outcome) => self.follow_change(outcome.change()),
-                    // Причина отказа приходит типизированной, а не собирается из догадок.
-                    Err(error) => self.state.notify(notices::command_error_text(&error)),
-                },
-                EditorAction::Preview(command) => match self.controller.preview(command) {
-                    Ok(outcome) => self.follow_change(outcome.change()),
-                    Err(error) => self.state.notify(notices::command_error_text(&error)),
-                },
+                EditorAction::Command(command) => {
+                    match self.controller.apply(self.shared_by_captions(command)) {
+                        // Изменение доходит до интерфейса: выделение и подпись.
+                        Ok(outcome) => self.follow_change(outcome.change()),
+                        // Причина отказа приходит типизированной, а не собирается из догадок.
+                        Err(error) => self.state.notify(notices::command_error_text(&error)),
+                    }
+                }
+                EditorAction::Preview(command) => {
+                    match self.controller.preview(self.shared_by_captions(command)) {
+                        Ok(outcome) => self.follow_change(outcome.change()),
+                        Err(error) => self.state.notify(notices::command_error_text(&error)),
+                    }
+                }
                 EditorAction::PreviewNothing => self.controller.preview_nothing(),
                 // Нажатие открывает жест: дальше документ меняется живым предпросмотром.
                 EditorAction::BeginGesture => {

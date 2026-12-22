@@ -103,6 +103,24 @@ fn a_split_phrase_is_shown_once() {
     assert_eq!(lines[1], line("два", 21.0, 24.0));
 }
 
+/// Из фразы, от которой в монтаже осталась часть, видны только слова, которые слышно.
+#[test]
+fn a_cut_phrase_keeps_the_words_that_are_heard() {
+    let mut studio = Studio::new();
+    studio.put(0.0, 2.0, 10.0);
+    studio.put(2.0, 1.0, 13.0);
+    let phrase = spoken("раз два, три четыре", 10.0, 4.0);
+    let transcripts = Transcripts::from_iter([(VOICE.into(), vec![phrase])]);
+    let lines = studio.ask(&[], |montage| montage.lines(&transcripts));
+    let texts: Vec<_> = lines.iter().map(|line| &*line.text).collect();
+    assert_eq!(texts, ["раз два,", "четыре"]);
+    let word = &lines[0].words[1];
+    assert_eq!(lines[0].text[word.text.clone()], *"два,");
+    assert_eq!((word.start, word.end), (seconds(1.0), seconds(2.0)));
+    assert_eq!(lines[1].text[lines[1].words[0].text.clone()], *"четыре");
+    assert_eq!((lines[1].start, lines[1].end), (seconds(2.0), seconds(3.0)));
+}
+
 #[test]
 fn a_faster_clip_brings_phrases_closer() {
     let mut studio = Studio::new();

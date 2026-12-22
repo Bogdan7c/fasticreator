@@ -25,9 +25,10 @@ use crate::{
     config::AppConfig,
     model::{
         ids::ClipId,
+        project::Clip,
         text::{TextInk, TextParameter, TextRange, TextTemplate},
     },
-    state::title_tool::{TextSelection, TitleTool},
+    state::title_tool::{CaptionScope, TextSelection, TitleTool},
     title_styles::TitleStyles,
     widgets::control::Availability,
 };
@@ -53,6 +54,8 @@ pub struct FontTarget {
 pub enum TitleRequest {
     Select(TextSelection),
     Deselect,
+    /// Кому достаётся вид субтитра, сделанного из речи.
+    StyleCaptions(CaptionScope),
     ImportFont(FontTarget),
     SaveStyle(Box<TextTemplate>),
     ForgetStyle(String),
@@ -69,6 +72,7 @@ pub(super) fn show(
     let part = selection
         .single_clip()
         .and_then(|clip| panel.tool.part_of(clip));
+    let part_is_absent = part.is_none();
     let mut rows = rows::TitleRows {
         config,
         selection,
@@ -78,6 +82,9 @@ pub(super) fn show(
     };
     writing::heading(ui, &mut rows);
     writing::text_editor(ui, &mut rows);
+    if part_is_absent && selection.clips().any(Clip::is_caption) {
+        caption_scope(ui, &mut rows, panel.tool.caption_scope());
+    }
     rows.font(ui);
     rows.face(ui);
     if rows.part.is_some() {
@@ -93,4 +100,15 @@ pub(super) fn show(
     styles::show(ui, &mut rows, panel.styles);
     layers::show(ui, &mut rows);
     motion::show(ui, &mut rows);
+}
+
+/// Вид субтитров из речи общий, пока не попросят иначе.
+fn caption_scope(ui: &mut Ui, rows: &mut rows::TitleRows<'_, '_>, current: CaptionScope) {
+    let choices = [
+        (CaptionScope::All, "All captions"),
+        (CaptionScope::This, "This one"),
+    ];
+    if let Some(scope) = rows.choice(ui, "Applies to", &choices, Some(current)) {
+        rows.edits.title = Some(TitleRequest::StyleCaptions(scope));
+    }
 }

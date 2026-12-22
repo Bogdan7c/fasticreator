@@ -24,8 +24,19 @@ pub struct Writing {
     pub touched: f64,
 }
 
+/// Кому достаётся правка вида субтитра, сделанного из речи.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CaptionScope {
+    /// Всем таким субтитрам: в одном видео они выглядят одинаково.
+    #[default]
+    All,
+    /// Только выделенным.
+    This,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct TitleTool {
+    caption_scope: CaptionScope,
     selection: Option<TextSelection>,
     writing: Option<Writing>,
     /// Набор только что закончили: история должна об этом узнать.
@@ -33,6 +44,14 @@ pub struct TitleTool {
 }
 
 impl TitleTool {
+    pub const fn caption_scope(&self) -> CaptionScope {
+        self.caption_scope
+    }
+
+    pub const fn style_captions(&mut self, scope: CaptionScope) {
+        self.caption_scope = scope;
+    }
+
     /// Выделенные буквы этого клипа. `None` — выделения нет, текст под ним успел измениться или
     /// выделен он весь: тогда ручки инспектора относятся ко всему титру, как и без выделения.
     pub fn part_of(&self, clip: &Clip) -> Option<TextRange> {

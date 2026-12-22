@@ -8,6 +8,7 @@
 //! Тексты для пользователя здесь не живут: подписи приходят из `ui::notices`.
 
 // Импортируем устойчивые идентификаторы: намерения адресуются значениями.
+use crate::captions::CaptionLength;
 use crate::library::CreativeEntry;
 use crate::model::creative::{EffectKind, TransitionKind};
 use crate::model::ids::{CompoundId, MediaId};
@@ -30,6 +31,10 @@ pub enum TranscriptAction {
     ChooseModel(String),
     /// Перейти к этому месту монтажа.
     GoTo(Time),
+    /// Поставить речь на монтаж субтитрами вместо прежних таких же.
+    CreateCaptions(CaptionLength),
+    /// Сохранить все субтитры монтажа файлом SRT.
+    ExportSubtitles,
 }
 
 // Намерение панели библиотеки.

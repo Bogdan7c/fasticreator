@@ -751,6 +751,16 @@ fn run_command(
             .set_clip_speed_rendering(clip, rendering)
             .map(|outcome| edited(outcome, DocumentChange::ClipSpeedChanged { clip }))
             .map_err(CommandError::Clip),
+        EditorCommand::PlaceCaptions { captions, dress } => staged(document, |document| {
+            document
+                .place_captions(captions, &dress)
+                .map(|outcome| edited(outcome, DocumentChange::CaptionsPlaced))
+        }),
+        EditorCommand::EditCaptions { edits } => staged(document, |document| {
+            document
+                .edit_captions(&edits)
+                .map(|outcome| edited(outcome, DocumentChange::CaptionsRestyled))
+        }),
         EditorCommand::EditClipText { clip, edit } => {
             let change = if edit.changes_letters() {
                 DocumentChange::ClipTextChanged { clip }

@@ -25,6 +25,7 @@ fn title(text: &str, look: TextLook) -> TextContent {
         alignment: TextAlignment::Center,
         placement: TextPlacement::Middle,
         motion: None,
+        word_starts: Vec::new(),
         look: TextLooks::Constant(look),
     }
 }
@@ -187,6 +188,72 @@ fn a_part_of_the_title_has_its_own_color_and_a_gradient_runs_through_the_rest() 
 }
 
 /// Увеличенный титр рисуется заново крупнее, а не растягивается.
+/// Кадр титра из трёх слов в секунду `at`: слова звучат с 0,2, 0,4 и 0,6 секунды.
+fn spoken_at(at: f64, spoken: TextSpoken) -> Pixels {
+    let look = TextLook {
+        spoken: Some(spoken),
+        ..TextLook::plain(80.0, WHITE_INK)
+    };
+    let content = TextContent {
+        word_starts: [0.2, 0.4, 0.6].map(seconds).to_vec(),
+        ..title("НОМ\nНОМ\nНОМ", look)
+    };
+    let clip = clip(
+        1,
+        VisualContent::Text(Box::new(content)),
+        VisualStyle::default(),
+    );
+    let timeline = timeline(vec![vec![clip]]);
+    let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
+    // Прошлый кадр с другим словом не должен достаться этому из запаса.
+    for before in [0.0, 0.0, 0.0, at] {
+        let frame = renderer.render(&timeline, seconds(before), CANVAS).unwrap();
+        assert_eq!(frame.issues, vec![]);
+        if before == at {
+            return read_pixels(&frame);
+        }
+    }
+    unreachable!("последний момент — искомый")
+}
+
+/// В каких строках кадра есть зелёное: слово на строке одно, и видно, какое выделено.
+fn green_words(pixels: &Pixels) -> [bool; 3] {
+    let green = |[red, green, blue]: [u8; 3]| green > 200 && red < 80 && blue < 80;
+    // Подложка чуть выше и ниже своей строки, поэтому смотрим на середины строк.
+    [0.23, 0.5, 0.77].map(|middle| {
+        (0..CANVAS.width).any(|x| {
+            let x = (f64::from(x) + 0.5) / f64::from(CANVAS.width);
+            green(pixels.at(x, middle))
+        })
+    })
+}
+
+#[test]
+fn the_spoken_word_changes_its_color_in_time() {
+    let words = |at, spoken| green_words(&spoken_at(at, spoken));
+    let letters = TextSpoken::Letters(GREEN);
+    assert_eq!(words(0.1, letters), [false; 3], "ещё ничего не сказано");
+    assert_eq!(words(0.2, letters), [true, false, false]);
+    assert_eq!(words(0.5, letters), [false, true, false]);
+    assert_eq!(words(0.9, letters), [false, false, true]);
+    let said = TextSpoken::Said(GREEN);
+    assert_eq!(words(0.5, said), [true, true, false]);
+}
+
+#[test]
+fn a_plate_stands_under_the_spoken_word_only() {
+    let plate = TextPlate {
+        color: GREEN,
+        shape: PlateShape::Word,
+        padding: 8.0,
+        roundness: 0.3,
+    };
+    let shot = spoken_at(0.5, TextSpoken::Plate(plate));
+    assert_eq!(green_words(&shot), [false, true, false]);
+    let white = count(&shot, |color| color.iter().all(|channel| *channel > 230));
+    assert!(white > 1000, "буквы остались поверх подложки: {white}");
+}
+
 #[test]
 fn an_enlarged_title_stays_sharp() {
     let twice = VisualStyle {

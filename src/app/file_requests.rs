@@ -28,6 +28,7 @@ impl EditorApp {
             FilePurpose::Lut(destination) => self.add_lut(destination, first.clone()),
             FilePurpose::Font(target) => self.import_font(target, first),
             FilePurpose::ExportVideo { .. } => self.export_ui.set_output(first),
+            FilePurpose::ExportSubtitles { .. } => self.save_subtitles(first),
             // Файлы проекта разбирает сам поток записи.
             FilePurpose::OpenProject | FilePurpose::SaveProject { .. } => {}
         }

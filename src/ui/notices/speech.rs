@@ -2,6 +2,7 @@
 use super::engine_error_text;
 use media_engine::error::EngineError;
 use model_store::StoreError;
+use std::path::Path;
 
 pub(crate) const SPEECH_ABOUT: &str = "Turns the speech in your clips into text. \
      It runs on your graphics card: nothing leaves this computer.";
@@ -26,6 +27,23 @@ pub(crate) fn word_model_downloads_once(bytes: u64) -> String {
         "Word timing needs one more download ({}), then it works offline.",
         size_text(bytes)
     )
+}
+
+pub(crate) fn subtitles_saved(file: &Path) -> String {
+    let name = file.file_name().unwrap_or(file.as_os_str());
+    format!("Subtitles saved: {}", name.to_string_lossy())
+}
+
+pub(crate) fn subtitles_not_saved(error: &std::io::Error) -> String {
+    match error.kind() {
+        std::io::ErrorKind::PermissionDenied => {
+            "The subtitles were not saved: this folder is read-only.".to_owned()
+        }
+        std::io::ErrorKind::StorageFull => {
+            "The subtitles were not saved: the disk is full.".to_owned()
+        }
+        _ => format!("The subtitles were not saved: {error}"),
+    }
 }
 
 /// Размер так, как его пишут магазины и диспетчеры файлов: в десятичных единицах.

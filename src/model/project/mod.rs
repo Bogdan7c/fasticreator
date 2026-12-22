@@ -16,7 +16,7 @@ use crate::model::sound_care::{Ducking, RoleChoice, VoiceCare};
 use crate::model::sound_mix::{Balance, TrackMix, Volume};
 // Импортируем творческие данные клипа и переходы проекта.
 use crate::model::creative::{EffectStack, Transition};
-use crate::model::text::{SubtitleOrigin, TextEditError, TextPresentation};
+use crate::model::text::{SubtitleOrigin, TextEditError, TextPresentation, WordTimes};
 // Импортируем типизированные keyframe-дорожки и их причины отказа.
 use crate::model::keyframe::{ClipKeyframes, KeyframeError};
 use crate::model::mask::MaskStack;
@@ -46,6 +46,7 @@ mod clip_intervals;
 /// Составные клипы: монтаж внутри монтажа.
 mod compound;
 // Буфер копирования клипов: модель сохраняет и вставляет фрагменты без участия UI.
+mod captions;
 mod clipboard;
 // Подмодуль типизированных текстовых свойств, effect stack и переходов.
 mod creative;
@@ -88,6 +89,7 @@ mod tests;
 
 // Отдаём наружу план правки и его шаги: их читают интерфейс и жест таймлайна.
 pub use adjustment::stream_of;
+pub use captions::{Caption, CaptionDress, CaptionEdit};
 pub use compound::{
     Compound, CompoundOpError, FoldedPicture, LostOnUnfold, MontageView, SequenceId,
 };
@@ -412,6 +414,12 @@ impl ClipSpec {
             timeline,
             TextPresentation::subtitle(SubtitleOrigin::Manual),
         )
+    }
+
+    /// Субтитр, сделанный из речи: он знает, когда звучит каждое его слово.
+    pub fn caption(text: &str, timeline: TimeRange, words: WordTimes) -> Self {
+        let presentation = TextPresentation::subtitle(SubtitleOrigin::Automatic).with_words(words);
+        Self::text_with_presentation("Caption", text, timeline, presentation)
     }
 
     /// Надевает готовый вид на новый титр.

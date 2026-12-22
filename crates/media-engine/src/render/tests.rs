@@ -159,6 +159,7 @@ fn text_is_drawn_over_video_without_dark_box() {
         alignment: TextAlignment::Center,
         placement: TextPlacement::Middle,
         motion: None,
+        word_starts: Vec::new(),
         look: TextLooks::Constant(TextLook::plain(
             80.0,
             Rgba {
@@ -193,6 +194,7 @@ fn a_long_title_is_wrapped_instead_of_cut() {
             alignment: TextAlignment::Center,
             placement: TextPlacement::Middle,
             motion: None,
+            word_starts: Vec::new(),
             look: TextLooks::Constant(TextLook::plain(
                 40.0,
                 Rgba {

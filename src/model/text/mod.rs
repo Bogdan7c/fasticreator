@@ -7,11 +7,13 @@
 //! | `parts` | Слова со своим видом и их судьба при правке текста |
 //! | `motion` | Появление, уход и движение букв |
 //! | `template` | Готовые и сохранённые виды |
+//! | `speech` | Когда звучит каждое слово |
 //! | `edit` | Правки титра одной командой |
 mod edit;
 mod motion;
 mod parameter;
 mod parts;
+mod speech;
 mod style;
 mod template;
 
@@ -21,9 +23,10 @@ pub use motion::{
 };
 pub use parameter::{TextParameter, TextUnitLabel};
 pub use parts::{PartStyle, TextPart, TextParts, text_edit};
+pub use speech::{WordTime, WordTimes, words_of};
 pub use style::{
-    PlateShape, TextAlignment, TextColor, TextFont, TextFormat, TextInk, TextLayer, TextLook,
-    TextStyle,
+    PlateShape, SpokenShape, TextAlignment, TextColor, TextFont, TextFormat, TextInk, TextLayer,
+    TextLook, TextStyle,
 };
 
 #[cfg(test)]
@@ -58,6 +61,7 @@ pub struct TextPresentation {
     parts: TextParts,
     motion: TextMotion,
     keyframes: TextKeyframes,
+    words: WordTimes,
 }
 
 /// Во сколько раз буквы нового титра меньше короткой стороны кадра.
@@ -81,6 +85,7 @@ impl TextPresentation {
             parts: TextParts::default(),
             motion: TextMotion::default(),
             keyframes: TextKeyframes::default(),
+            words: WordTimes::default(),
         }
     }
 
@@ -97,6 +102,11 @@ impl TextPresentation {
     #[must_use]
     pub fn with_keyframes(self, keyframes: TextKeyframes) -> Self {
         Self { keyframes, ..self }
+    }
+
+    #[must_use]
+    pub fn with_words(self, words: WordTimes) -> Self {
+        Self { words, ..self }
     }
 
     /// Размер букв под кадр проекта: в 4K и в вертикальном видео титр выглядит так же, как в 1080p.
@@ -129,6 +139,15 @@ impl TextPresentation {
 
     pub const fn keyframes(&self) -> &TextKeyframes {
         &self.keyframes
+    }
+
+    /// Когда звучат слова. Пусто у титра, который никто не произносит.
+    pub const fn words(&self) -> &WordTimes {
+        &self.words
+    }
+
+    pub(crate) const fn words_mut(&mut self) -> &mut WordTimes {
+        &mut self.words
     }
 
     pub(crate) const fn keyframes_mut(&mut self) -> &mut TextKeyframes {

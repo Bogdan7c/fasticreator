@@ -13,10 +13,10 @@ use super::{
 use crate::model::{
     keyframe::KeyframeError,
     text::{
-        CycleKind, MoveOrder, PartStyle, PlateShape, SubtitleOrigin, TextAlignment, TextColor,
-        TextCycle, TextFont, TextFormat, TextInk, TextKind, TextLayer, TextLook, TextMotion,
-        TextMove, TextParameter, TextPart, TextParts, TextPose, TextPresentation, TextStyle,
-        TextUnit,
+        CycleKind, MoveOrder, PartStyle, PlateShape, SpokenShape, SubtitleOrigin, TextAlignment,
+        TextColor, TextCycle, TextFont, TextFormat, TextInk, TextKind, TextLayer, TextLook,
+        TextMotion, TextMove, TextParameter, TextPart, TextParts, TextPose, TextPresentation,
+        TextStyle, TextUnit, WordTime, WordTimes,
     },
     time::Time,
 };
@@ -41,6 +41,9 @@ pub struct TextDesignFile {
     pub layers: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plate: Option<PlateShapeFile>,
+    /// Чем выделяется звучащее слово; нет — заводским способом.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spoken: Option<SpokenShapeFile>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -49,6 +52,15 @@ pub enum PlateShapeFile {
     Block,
     Line,
     Word,
+}
+
+/// Отрезок текста и время от начала клипа, когда он звучит.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WordTimeFile {
+    pub text_start: usize,
+    pub text_end: usize,
+    pub start_ticks: i64,
+    pub end_ticks: i64,
 }
 
 /// Отрезок текста со своим видом: пишется только то, чем он отличается.
@@ -123,17 +135,19 @@ macro_rules! named_in_file {
     };
 }
 
+named_in_file!(SpokenShapeFile, SpokenShape: Letters, Said, Plate);
 named_in_file!(TextUnitFile, TextUnit: Letter, Word, Line, Whole);
 named_in_file!(MoveOrderFile, MoveOrder: Forward, Backward, FromCenter, ToCenter, Random);
 named_in_file!(CycleKindFile, CycleKind: Pulse, Wave, Swing, Shake, Blink);
 
 /// Имена частей оформления в файле. Менять нельзя: старые проекты потеряют вид.
-const LAYERS: [(TextLayer, &str); 5] = [
+const LAYERS: [(TextLayer, &str); 6] = [
     (TextLayer::Gradient, "gradient"),
     (TextLayer::Outline, "outline"),
     (TextLayer::Glow, "glow"),
     (TextLayer::Shadow, "shadow"),
     (TextLayer::Plate, "plate"),
+    (TextLayer::Spoken, "spoken"),
 ];
 
 /// Ручки прозрачности не пишутся: она уже есть в цвете.
@@ -146,6 +160,7 @@ fn stored_values() -> impl Iterator<Item = TextParameter> {
                 | TextParameter::GlowOpacity
                 | TextParameter::ShadowOpacity
                 | TextParameter::PlateOpacity
+                | TextParameter::SpokenOpacity
         )
     })
 }
@@ -156,6 +171,13 @@ pub(super) fn is_simple(presentation: &TextPresentation) -> bool {
         && presentation.parts().is_empty()
         && presentation.motion().is_still()
         && !presentation.keyframes().is_animated()
+        && presentation.words().is_empty()
+}
+
+/// Знает ли титр что-то о словах, которые звучат: прежний редактор потерял бы это молча.
+pub(super) fn is_spoken(presentation: &TextPresentation) -> bool {
+    let look = &presentation.style().look;
+    !presentation.words().is_empty() || look.spoken != TextLook::default().spoken
 }
 
 pub(super) fn text_presentation_file(presentation: &TextPresentation) -> TextPresentationFile {
@@ -180,6 +202,17 @@ pub(super) fn text_presentation_file(presentation: &TextPresentation) -> TextPre
             .collect(),
         motion: (!motion.is_still()).then(|| motion_file(motion)),
         animation: text_animation_file(presentation.keyframes()),
+        words: presentation
+            .words()
+            .as_slice()
+            .iter()
+            .map(|word| WordTimeFile {
+                text_start: word.text.start,
+                text_end: word.text.end,
+                start_ticks: word.start.ticks(),
+                end_ticks: word.end.ticks(),
+            })
+            .collect(),
     }
 }
 
@@ -199,11 +232,18 @@ pub(super) fn text_presentation_of(
     let parts = file.parts.iter().map(part_of);
     let parts = parts.collect::<Result<_, _>>()?;
     let motion = file.motion.as_ref().map(motion_of).transpose()?;
+    let words = file.words.iter().map(|word| WordTime {
+        text: word.text_start..word.text_end,
+        start: Time::from_ticks(word.start_ticks),
+        end: Time::from_ticks(word.end_ticks),
+    });
+    let words = words.collect();
     Ok(
         TextPresentation::new(kind, style_of(&file.style, file.design.as_ref())?)
             .with_parts(TextParts::restore(parts, text).ok_or(LoadError::BrokenTextPart)?)
             .with_motion(motion.unwrap_or_default())
-            .with_keyframes(text_animation_of(&file.animation)?),
+            .with_keyframes(text_animation_of(&file.animation)?)
+            .with_words(WordTimes::restore(words, text).ok_or(LoadError::BrokenTextPart)?),
     )
 }
 
@@ -265,6 +305,7 @@ pub(crate) fn design_file(style: &TextStyle) -> Option<TextDesignFile> {
             PlateShape::Line => PlateShapeFile::Line,
             PlateShape::Word => PlateShapeFile::Word,
         }),
+        spoken: Some(look.spoken.shape.into()),
     })
 }
 
@@ -299,6 +340,9 @@ pub(crate) fn style_of(
             PlateShapeFile::Line => PlateShape::Line,
             PlateShapeFile::Word => PlateShape::Word,
         };
+    }
+    if let Some(shape) = design.spoken {
+        style.look.spoken.shape = shape.into();
     }
     Ok(style)
 }

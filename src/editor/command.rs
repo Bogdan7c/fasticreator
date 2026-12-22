@@ -19,9 +19,9 @@ use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec};
 // Импортируем типы документа, которые команда несёт: край клипа, описание вставки,
 // скорость, состояние дорожки.
 use crate::model::project::{
-    ClipClipboard, ClipEdge, ClipFades, ClipPace, ClipSpec, FineTrim, GapPolicy, LinkPolicy,
-    MaskEdit, Material, MediaPlace, SourceEdit, TakePlace, TrackEffectChange, TrackState,
-    VolumeLine,
+    Caption, CaptionDress, CaptionEdit, ClipClipboard, ClipEdge, ClipFades, ClipPace, ClipSpec,
+    FineTrim, GapPolicy, LinkPolicy, MaskEdit, Material, MediaPlace, SourceEdit, TakePlace,
+    TrackEffectChange, TrackState, VolumeLine,
 };
 // Импортируем настройки проекта: команда заменяет их целиком.
 use crate::model::settings::ProjectSettings;
@@ -253,6 +253,15 @@ pub enum EditorCommand {
     EditClipText {
         clip: ClipId,
         edit: TextEdit,
+    },
+    /// Поставить субтитры из речи вместо прежних таких же.
+    PlaceCaptions {
+        captions: Vec<Caption>,
+        dress: Box<CaptionDress>,
+    },
+    /// Сменить вид всех субтитров из речи сразу.
+    EditCaptions {
+        edits: Vec<CaptionEdit>,
     },
     // Добавить typed effect/filter instance в ordered stack visual-клипа.
     /// Кладёт эффект отдельным слоем: он меняет всё, что лежит под ним.

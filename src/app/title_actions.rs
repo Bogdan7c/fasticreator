@@ -19,6 +19,7 @@ impl EditorApp {
         match request {
             TitleRequest::Select(selection) => self.state.title_tool.select(selection),
             TitleRequest::Deselect => self.state.title_tool.deselect(),
+            TitleRequest::StyleCaptions(scope) => self.state.title_tool.style_captions(scope),
             TitleRequest::ImportFont(target) => self.ask_for_file(FilePurpose::Font(target)),
             TitleRequest::SaveStyle(template) => {
                 let saved = self.state.title_styles.save(*template);

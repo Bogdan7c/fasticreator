@@ -1,7 +1,11 @@
 //! Перевод титров документа в язык движка. Проценты кегля становятся пикселями проекта здесь.
-use super::{plan::track::PlaybackClip, timeline::to_project_time};
+use super::{
+    plan::track::PlaybackClip,
+    timeline::{to_media_time, to_project_time},
+};
 use crate::model::settings::FrameSize;
-use crate::model::text::{self, TextInk, TextLayer, TextPresentation, TextStyle};
+use crate::model::text::{self, SpokenShape, TextInk, TextLayer, TextPresentation, TextStyle};
+use crate::model::time::{Time, TimeRange};
 use lettering::{Fonts, Typeset};
 use media_engine::{
     render::{text_origin, typeset},
@@ -9,7 +13,7 @@ use media_engine::{
     timeline::{
         PixelSize, PlateShape, Rgba, TextAlignment, TextContent, TextCount, TextFill, TextFont,
         TextGlow, TextGradient, TextLook, TextLookSource, TextLooks, TextMotionSource, TextOutline,
-        TextPart, TextPlacement, TextPlate, TextPose, TextShadow, TextUnit, UnitPoses,
+        TextPart, TextPlacement, TextPlate, TextPose, TextShadow, TextSpoken, TextUnit, UnitPoses,
     },
 };
 use std::sync::Arc;
@@ -26,8 +30,23 @@ pub(crate) fn text_content(text: &str, clip: &PlaybackClip) -> TextContent {
             TextLooks::Constant(engine_look(presentation.style()))
         },
         motion: (!presentation.motion().is_still()).then(|| source() as Arc<dyn TextMotionSource>),
+        word_starts: word_starts(text, presentation, clip.timeline()),
         ..still_content(text, presentation, presentation.style())
     }
+}
+
+/// Когда на монтаже звучит каждое слово. Титру без выделения это не нужно.
+fn word_starts(text: &str, title: &TextPresentation, clip: TimeRange) -> Vec<MediaTime> {
+    if !title.style().look.is_on(TextLayer::Spoken) {
+        return Vec::new();
+    }
+    let starts = title.words().starts(text, clip.duration());
+    let on_timeline =
+        |local: Time| Time::from_ticks(clip.start().ticks().saturating_add(local.ticks()));
+    starts
+        .into_iter()
+        .map(|local| to_media_time(on_timeline(local)))
+        .collect()
 }
 
 /// Буквы титра в кадре проекта и левый верхний угол их полосы. Их ставит тот же набор, что рисует
@@ -73,6 +92,7 @@ fn still_content(text: &str, presentation: &TextPresentation, style: &TextStyle)
         },
         look: TextLooks::Constant(engine_look(style)),
         motion: None,
+        word_starts: Vec::new(),
     }
 }
 
@@ -211,6 +231,19 @@ fn engine_look(style: &TextStyle) -> TextLook {
             },
             padding: share(look.plate.padding),
             roundness: percent(look.plate.roundness),
+        }),
+        spoken: look.spoken.enabled.then(|| {
+            let color = color(TextLayer::Spoken);
+            match look.spoken.shape {
+                SpokenShape::Letters => TextSpoken::Letters(color),
+                SpokenShape::Said => TextSpoken::Said(color),
+                SpokenShape::Plate => TextSpoken::Plate(TextPlate {
+                    color,
+                    shape: PlateShape::Word,
+                    padding: share(look.spoken.padding),
+                    roundness: percent(look.spoken.roundness),
+                }),
+            }
         }),
     }
 }

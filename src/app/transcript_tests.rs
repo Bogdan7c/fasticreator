@@ -18,7 +18,7 @@ const FAST: &str = "whisper-large-v3-turbo";
 const WORDS: &str = "omniasr-ctc-300m";
 
 /// Окно на вкладке Captions. На монтаже запись `talk.mp4`, первые восемь секунд.
-fn window(presence: Presence) -> (Window, FakeSpeech, FakeModels) {
+pub(super) fn window(presence: Presence) -> (Window, FakeSpeech, FakeModels) {
     let mut window = Window::new();
     let (speech, models) = (
         window.app().fake_speech.clone(),
@@ -39,7 +39,7 @@ fn last_order(speech: &FakeSpeech) -> Wanted {
     speech.state().wanted.last().unwrap().clone()
 }
 
-fn say(speech: &FakeSpeech, phrases: &[(&str, f64)]) {
+pub(super) fn say(speech: &FakeSpeech, phrases: &[(&str, f64)]) {
     let phrases = phrases.iter();
     let spoken = phrases.map(|(text, start)| spoken(text, *start, 2.0));
     let file = ("/tmp/talk.mp4".into(), spoken.collect());
@@ -161,6 +161,28 @@ fn a_phrase_leads_to_its_place_even_after_editing() {
     assert!(!is_shown(&window, "первая"));
     window.click("вторая");
     assert_eq!(playhead(&mut window), seconds(2.0));
+}
+
+/// Щелчок по слову ведёт к самому слову, а не к началу фразы.
+#[test]
+fn a_word_leads_to_its_own_moment() {
+    let (mut window, speech, _) = window(Presence::Ready);
+    window.click("Transcribe");
+    speech.state().progress = Some(SpeechProgress::Ready);
+    say(&speech, &[("первое второе", 1.0)]);
+    window.settle();
+    let row = window.harness.get_by_label("первое второе").rect();
+    // Два слова у левого края строки: второе начинается примерно через пятьдесят точек.
+    let click = |window: &mut Window, x: f32| {
+        let at = egui::pos2(row.left() + x, row.center().y);
+        window.click_at(at, egui::PointerButton::Primary, egui::Modifiers::NONE);
+        window.app().state.player.playhead()
+    };
+    assert_eq!(click(&mut window, 58.0 + 70.0), seconds(2.0));
+    assert_eq!(click(&mut window, 58.0 + 10.0), seconds(1.0));
+    // Время слева относится ко всей фразе.
+    window.seek(4.0);
+    assert_eq!(click(&mut window, 10.0), seconds(1.0));
 }
 
 /// После неудачи видеокарту не мучают при каждой правке: ждут, когда попросят снова.

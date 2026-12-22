@@ -66,6 +66,10 @@ pub enum DocumentChange {
     ClipsEnabledChanged,
     ClipFadesChanged,
     ClipVolumeChanged,
+    /// Субтитры из речи встали вместо прежних.
+    CaptionsPlaced,
+    /// Все субтитры из речи сменили вид.
+    CaptionsRestyled,
     /// Клипы переняли вид скопированного.
     AttributesPasted,
     // Клипы разрезаны: правые половины получили новые идентификаторы.

@@ -21,6 +21,9 @@ pub enum TextParameter {
     PlatePadding,
     PlateRoundness,
     PlateOpacity,
+    SpokenPadding,
+    SpokenRoundness,
+    SpokenOpacity,
 }
 
 /// Что показать рядом с числом.
@@ -32,7 +35,7 @@ pub enum TextUnitLabel {
 }
 
 impl TextParameter {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 20] = [
         Self::Size,
         Self::LetterSpacing,
         Self::LineSpacing,
@@ -50,6 +53,9 @@ impl TextParameter {
         Self::PlatePadding,
         Self::PlateRoundness,
         Self::PlateOpacity,
+        Self::SpokenPadding,
+        Self::SpokenRoundness,
+        Self::SpokenOpacity,
     ];
 
     /// Подпись вне своего раздела: в списке ключей и на графике.
@@ -72,6 +78,9 @@ impl TextParameter {
             Self::PlatePadding => "Background padding",
             Self::PlateRoundness => "Background roundness",
             Self::PlateOpacity => "Background opacity",
+            Self::SpokenPadding => "Spoken word padding",
+            Self::SpokenRoundness => "Spoken word roundness",
+            Self::SpokenOpacity => "Spoken word opacity",
         }
     }
 
@@ -95,6 +104,9 @@ impl TextParameter {
             Self::PlatePadding => "plate_padding",
             Self::PlateRoundness => "plate_roundness",
             Self::PlateOpacity => "plate_opacity",
+            Self::SpokenPadding => "spoken_padding",
+            Self::SpokenRoundness => "spoken_roundness",
+            Self::SpokenOpacity => "spoken_opacity",
         }
     }
 
@@ -121,15 +133,19 @@ impl TextParameter {
             Self::GradientAngle | Self::ShadowAngle => (-360.0, 360.0),
             Self::OutlineWidth => (0.0, 50.0),
             Self::GlowRadius => (0.0, 300.0),
-            Self::Blur | Self::ShadowDistance | Self::ShadowBlur | Self::PlatePadding => {
-                (0.0, 200.0)
-            }
+            Self::Blur
+            | Self::ShadowDistance
+            | Self::ShadowBlur
+            | Self::PlatePadding
+            | Self::SpokenPadding => (0.0, 200.0),
             Self::FillOpacity
             | Self::OutlineOpacity
             | Self::GlowOpacity
             | Self::ShadowOpacity
             | Self::PlateRoundness
-            | Self::PlateOpacity => (0.0, 100.0),
+            | Self::PlateOpacity
+            | Self::SpokenRoundness
+            | Self::SpokenOpacity => (0.0, 100.0),
         }
     }
 
@@ -150,6 +166,9 @@ impl TextParameter {
             Self::PlatePadding | Self::PlateRoundness | Self::PlateOpacity => {
                 Some(TextLayer::Plate)
             }
+            Self::SpokenPadding | Self::SpokenRoundness | Self::SpokenOpacity => {
+                Some(TextLayer::Spoken)
+            }
         }
     }
 
@@ -161,6 +180,7 @@ impl TextParameter {
             Self::GlowOpacity => Some(TextInk::Layer(TextLayer::Glow)),
             Self::ShadowOpacity => Some(TextInk::Layer(TextLayer::Shadow)),
             Self::PlateOpacity => Some(TextInk::Layer(TextLayer::Plate)),
+            Self::SpokenOpacity => Some(TextInk::Layer(TextLayer::Spoken)),
             _ => None,
         }
     }
@@ -180,11 +200,14 @@ impl TextParameter {
             Self::ShadowBlur => &mut look.shadow.blur,
             Self::PlatePadding => &mut look.plate.padding,
             Self::PlateRoundness => &mut look.plate.roundness,
+            Self::SpokenPadding => &mut look.spoken.padding,
+            Self::SpokenRoundness => &mut look.spoken.roundness,
             Self::FillOpacity
             | Self::OutlineOpacity
             | Self::GlowOpacity
             | Self::ShadowOpacity
-            | Self::PlateOpacity => return None,
+            | Self::PlateOpacity
+            | Self::SpokenOpacity => return None,
         })
     }
 
@@ -203,11 +226,14 @@ impl TextParameter {
             Self::ShadowBlur => look.shadow.blur,
             Self::PlatePadding => look.plate.padding,
             Self::PlateRoundness => look.plate.roundness,
+            Self::SpokenPadding => look.spoken.padding,
+            Self::SpokenRoundness => look.spoken.roundness,
             Self::FillOpacity => look.color.opacity(),
             Self::OutlineOpacity => look.outline.color.opacity(),
             Self::GlowOpacity => look.glow.color.opacity(),
             Self::ShadowOpacity => look.shadow.color.opacity(),
             Self::PlateOpacity => look.plate.color.opacity(),
+            Self::SpokenOpacity => look.spoken.color.opacity(),
         }
     }
 

@@ -33,6 +33,10 @@ pub enum FilePurpose {
     ExportVideo {
         suggested: PathBuf,
     },
+    /// Куда записать субтитры.
+    ExportSubtitles {
+        suggested: PathBuf,
+    },
 }
 
 /// Ответ человека. Пустой список — диалог закрыт без выбора.
@@ -123,6 +127,10 @@ fn show_dialog(picker: &dyn FilePicker, purpose: &FilePurpose) -> Vec<PathBuf> {
         FilePurpose::ExportVideo { suggested } => {
             picker.pick_video_to_save(suggested).into_iter().collect()
         }
+        FilePurpose::ExportSubtitles { suggested } => picker
+            .pick_subtitles_to_save(suggested)
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -156,6 +164,9 @@ mod tests {
             None
         }
         fn pick_video_to_save(&self, _: &Path) -> Option<PathBuf> {
+            None
+        }
+        fn pick_subtitles_to_save(&self, _: &Path) -> Option<PathBuf> {
             None
         }
     }

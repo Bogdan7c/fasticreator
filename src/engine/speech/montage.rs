@@ -218,16 +218,10 @@ fn lines_of_file(
     phrases.filter_map(|line| shown(clip, line)).collect()
 }
 
-/// Переносит фразу материала на место клипа.
-///
-/// Фраза достаётся клипу, в котором лежит её середина. Поэтому разрезанная посреди фразы запись
-/// не повторяет её в обеих половинах.
+/// Переносит фразу материала на место клипа. `None` — в клипе её не слышно.
 fn shown(clip: &PlaybackClip, line: TranscriptLine) -> Option<TranscriptLine> {
+    let line = audible(clip, line)?;
     let material = clip.source_range();
-    let middle = Time::from_ticks(line.start.ticks().midpoint(line.end.ticks()));
-    if middle < material.start() || middle >= material.end() {
-        return None;
-    }
     let on_timeline =
         |source: Time| clip.timeline_time_of(source.clamp(material.start(), material.end()));
     let timeline = clip.timeline();
@@ -247,6 +241,42 @@ fn shown(clip: &PlaybackClip, line: TranscriptLine) -> Option<TranscriptLine> {
         end,
         words: words.collect(),
         ..line
+    })
+}
+
+/// Оставляет от фразы то, что звучит в клипе: слово достаётся клипу, в котором лежит его
+/// середина. Поэтому разрезанная посреди фразы запись не повторяет её в обеих половинах.
+/// Пока места слов неизвестны, так же решается судьба всей фразы.
+fn audible(clip: &PlaybackClip, line: TranscriptLine) -> Option<TranscriptLine> {
+    let material = clip.source_range();
+    let is_heard = |start: Time, end: Time| {
+        let middle = Time::from_ticks(start.ticks().midpoint(end.ticks()));
+        material.start() <= middle && middle < material.end()
+    };
+    if line.words.is_empty() {
+        return is_heard(line.start, line.end).then_some(line);
+    }
+    let is_word_heard = |word: &TranscriptWord| is_heard(word.start, word.end);
+    if line.words.iter().all(is_word_heard) {
+        return Some(line);
+    }
+    let first = line.words.iter().position(is_word_heard)?;
+    let last = line.words.iter().rposition(is_word_heard)?;
+    let words = &line.words[first..=last];
+    let from = words[0].text.start;
+    let text = line.text.get(from..words[words.len() - 1].text.end)?;
+    Some(TranscriptLine {
+        start: words[0].start,
+        end: words[words.len() - 1].end,
+        text: text.trim_end().to_owned(),
+        is_doubtful: line.is_doubtful,
+        words: words
+            .iter()
+            .map(|word| TranscriptWord {
+                text: word.text.start - from..word.text.end - from,
+                ..word.clone()
+            })
+            .collect(),
     })
 }
 

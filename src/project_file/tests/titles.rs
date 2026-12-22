@@ -10,7 +10,7 @@ use crate::{
     project_file::{
         LoadError,
         read::decode,
-        schema::{FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_MIX},
+        schema::{FORMAT_VERSION, FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_MIX},
         write::encode,
     },
 };
@@ -39,6 +39,7 @@ fn unusual_style() -> TextStyle {
         TextLayer::Glow,
         TextLayer::Shadow,
         TextLayer::Plate,
+        TextLayer::Spoken,
     ];
     for (index, layer) in layers.into_iter().enumerate() {
         style.look.switch(layer, index % 2 == 0);
@@ -51,6 +52,7 @@ fn unusual_style() -> TextStyle {
         parameter.write(&mut style, least + (most - least) * share);
     }
     style.look.plate.shape = PlateShape::Word;
+    style.look.spoken.shape = SpokenShape::Said;
     style.format.alignment = TextAlignment::Right;
     style.format.font = TextFont {
         family: "Шрифт, которого нет".to_owned(),
@@ -106,15 +108,48 @@ fn file_of(project: &Project) -> Value {
 #[test]
 fn a_fully_decorated_title_survives_the_file() {
     let (project, clip) = decorated();
-    assert_eq!(
-        file_of(&project)["version"],
-        json!(FORMAT_VERSION_WITHOUT_MIX)
-    );
+    assert_eq!(file_of(&project)["version"], json!(FORMAT_VERSION));
     let opened = decode(&encode(&project).unwrap()).unwrap();
     assert_eq!(
         opened.clip(clip).unwrap().text_presentation(),
         project.clip(clip).unwrap().text_presentation()
     );
+}
+
+#[test]
+fn a_title_remembers_when_its_words_are_spoken() {
+    let (mut project, clip) = titled();
+    let spoken = [
+        TextEdit::Switch {
+            layer: TextLayer::Spoken,
+            on: true,
+        },
+        TextEdit::Spoken(SpokenShape::Plate),
+    ];
+    for edit in spoken {
+        project.edit_clip_text(clip, edit).unwrap();
+    }
+    assert_eq!(file_of(&project)["version"], json!(FORMAT_VERSION));
+    let opened = decode(&encode(&project).unwrap()).unwrap();
+    let title = |project: &Project| project.clip(clip).unwrap().text_presentation().cloned();
+    assert_eq!(title(&opened), title(&project));
+
+    // Времена слов пишутся и у титра, который в остальном простой.
+    let mut file = file_of(&titled().0);
+    let word = |from: usize, to: usize, start: i64| json!({"text_start": from, "text_end": to, "start_ticks": start, "end_ticks": start + 5});
+    let place = "/project/tracks/0/clips/0/text_presentation";
+    let presentation = file.pointer_mut(place).unwrap();
+    // Слово до начала клипа законно: клип обрезали слева.
+    presentation["words"] = json!([word(0, 6, -10), word(7, 13, 0)]);
+    let read = |file: &Value| decode(&serde_json::to_vec(file).unwrap());
+    let opened = read(&file).unwrap();
+    assert_eq!(title(&opened).unwrap().words().as_slice().len(), 2);
+    assert_eq!(file_of(&opened).pointer(place), file.pointer(place));
+    assert_eq!(file_of(&opened)["version"], json!(FORMAT_VERSION));
+
+    file.pointer_mut(place).unwrap()["words"] = json!([word(0, 5, 0)]);
+    let broken = read(&file).err();
+    assert_eq!(broken, Some(LoadError::BrokenTextPart), "режет букву");
 }
 
 #[test]
@@ -132,6 +167,10 @@ fn a_size_with_a_fraction_needs_the_full_record() {
     let (mut project, clip) = titled();
     let edit = TextEdit::Values(vec![(TextParameter::Size, 48.5)]);
     project.edit_clip_text(clip, edit).unwrap();
+    assert_eq!(
+        file_of(&project)["version"],
+        json!(FORMAT_VERSION_WITHOUT_MIX)
+    );
     let opened = decode(&encode(&project).unwrap()).unwrap();
     let title = opened.clip(clip).unwrap().text_presentation().unwrap();
     assert_eq!(title.style().format.size, 48.5);

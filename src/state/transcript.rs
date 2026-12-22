@@ -1,4 +1,5 @@
 //! Что вкладка Captions показывает о речи монтажа.
+use crate::captions::CaptionLength;
 use crate::model::time::Time;
 use std::{ops::Range, sync::Arc};
 
@@ -60,6 +61,35 @@ pub struct TranscriptView {
     pub stage: TranscriptStage,
     pub clips: SpeechClips,
     pub lines: Arc<[TranscriptLine]>,
+    pub subtitles: SubtitlesView,
+}
+
+/// Субтитры, которые уже стоят на монтаже.
+#[derive(Debug, Clone, Copy)]
+pub struct SubtitlesView {
+    /// Есть хоть один, пусть и набранный руками.
+    pub any: bool,
+    pub made_from_speech: bool,
+    /// Длина нынешних субтитров, а пока их нет — подходящая кадру.
+    pub length: CaptionLength,
+}
+
+impl Default for SubtitlesView {
+    fn default() -> Self {
+        Self {
+            any: false,
+            made_from_speech: false,
+            length: CaptionLength::Phrases,
+        }
+    }
+}
+
+impl TranscriptLine {
+    /// Байты слова, которое звучит в момент `at`. В паузе звучащим считается последнее сказанное.
+    pub fn word_at(&self, at: Time) -> Option<Range<usize>> {
+        let spoken = self.words.iter().rev().find(|word| word.start <= at)?;
+        Some(spoken.text.clone())
+    }
 }
 
 /// Фраза на своём месте в монтаже.

@@ -135,6 +135,7 @@ impl Clip {
             .change_keyframes(|keys| *keys = keys.window(start, end));
         self.change_mask_animation(|mask| mask.keep_animation(start, end));
         self.change_text_animation(|keys| *keys = keys.window(start, end));
+        self.shift_words(Time::from_ticks(start.ticks().saturating_neg()));
     }
 
     /// Переставляет ключи так, чтобы каждый остался на том же кадре материала, что и в клипе
@@ -165,6 +166,7 @@ impl Clip {
             .change_keyframes(|keys| keys.shift_right(amount));
         self.change_mask_animation(|mask| mask.shift_animation(amount));
         self.change_text_animation(|keys| keys.shift_right(amount));
+        self.shift_words(amount);
     }
 
     /// Останавливает анимацию на том, что видно в момент `local` шкалы клипа.
@@ -175,6 +177,13 @@ impl Clip {
         self.change_mask_animation(|mask| mask.freeze_at(local));
         if let Some(text) = &mut self.text_presentation {
             text.freeze_at(local);
+        }
+    }
+
+    /// Слова титра остаются на своём звуке, когда начало клипа уходит от него.
+    fn shift_words(&mut self, by: Time) {
+        if let Some(text) = &mut self.text_presentation {
+            text.words_mut().shift(by);
         }
     }
 

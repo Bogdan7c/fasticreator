@@ -3,7 +3,9 @@ use super::{
     motion::{Motion, Moved, Rows, Spot, combined},
     sheet::Cell,
 };
-use crate::timeline::{PlateShape, Rgba, TextContent, TextLook, TextPlate, TextUnit, UnitPoses};
+use crate::timeline::{
+    PlateShape, Rgba, TextContent, TextLook, TextPlate, TextSpoken, TextUnit, UnitPoses,
+};
 use lettering::{PlacedGlyph, Rect, Typeset};
 
 /// Поля те же, что у `Shape` в `letters.wgsl`.
@@ -133,11 +135,18 @@ pub(super) fn reach(look: &TextLook) -> f32 {
     outline.max(0.0) as f32 + glow.max(0.0)
 }
 
+/// Титр в один момент времени.
+pub(super) struct Moment<'a> {
+    pub(super) look: &'a TextLook,
+    /// Номер слова, которое сейчас звучит и выделено.
+    pub(super) spoken: Option<usize>,
+    pub(super) poses: &'a [UnitPoses],
+}
+
 /// Слои снизу вверх.
 pub(super) fn layers(
     content: &TextContent,
-    look: &TextLook,
-    poses: &[UnitPoses],
+    moment: &Moment<'_>,
     set: &Typeset,
     ink: &Ink<'_>,
     ground: &Ground,
@@ -145,12 +154,30 @@ pub(super) fn layers(
     let Some(bounds) = set.bounds() else {
         return Vec::new();
     };
+    let Moment {
+        look,
+        spoken,
+        poses,
+    } = *moment;
     let motion = Motion::new(set, poses, bounds);
     let mut layers = Vec::new();
     if let Some(plate) = &look.plate {
         layers.push(Layer {
             label: "Text plate",
-            shapes: plates(plate, set, &bounds, &motion, ground),
+            shapes: plates(plate, &spots(plate.shape, set, &bounds), &motion, ground),
+            pictures: Vec::new(),
+            united: true,
+            blur: 0.0,
+        });
+    }
+    let spoken = look.spoken.zip(spoken);
+    if let Some((TextSpoken::Plate(plate), now)) = &spoken {
+        let mut place = words(set);
+        // Слово, разрезанное переносом, выделяется на обеих строках.
+        place.retain(|spot| spot.word == *now);
+        layers.push(Layer {
+            label: "Spoken word plate",
+            shapes: plates(plate, &place, &motion, ground),
             pictures: Vec::new(),
             united: true,
             blur: 0.0,
@@ -172,7 +199,9 @@ pub(super) fn layers(
             .part
             .and_then(|part| content.parts.get(part))
             .and_then(|part| part.color);
-        own.map_or(common, Paint::flat)
+        // Звучащее слово заметно, даже если у него уже есть свой цвет.
+        let spoken = spoken.and_then(|(spoken, now)| spoken.letters(glyph.word, now));
+        spoken.or(own).map_or(common, Paint::flat)
     };
     if let Some(shadow) = look.shadow {
         let stroke = Stroke {
@@ -401,14 +430,9 @@ fn picture_shape(
 /// Запас вокруг подложки на сглаживание, в пикселях холста.
 const PLATE_MARGIN: f32 = 2.0;
 
-fn plates(
-    plate: &TextPlate,
-    set: &Typeset,
-    bounds: &Rect,
-    motion: &Motion<'_>,
-    ground: &Ground,
-) -> Vec<Shape> {
-    let spots = match plate.shape {
+/// Куда ложатся подложки такой формы.
+fn spots(shape: PlateShape, set: &Typeset, bounds: &Rect) -> Vec<Spot> {
+    match shape {
         PlateShape::Block => vec![Spot {
             place: *bounds,
             unit: TextUnit::Whole,
@@ -428,14 +452,17 @@ fn plates(
                 .collect()
         }
         PlateShape::Word => words(set),
-    };
+    }
+}
+
+fn plates(plate: &TextPlate, spots: &[Spot], motion: &Motion<'_>, ground: &Ground) -> Vec<Shape> {
     let still = ground.still([0.0; 2]);
     let paint = Paint::flat(plate.color);
     let padding = plate.padding.max(0.0) as f32;
     // По бокам полей вдвое больше: сверху и снизу место уже есть внутри самой строки.
     let (side, above) = (padding, padding / 2.0);
     let mut shapes = Vec::with_capacity(spots.len());
-    for spot in &spots {
+    for spot in spots {
         let moved = motion.plate(spot);
         if moved.opacity <= 0.0 || moved.scale <= 0.0 {
             continue;

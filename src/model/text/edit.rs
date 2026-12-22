@@ -1,7 +1,7 @@
 //! Правки титра. Каждая — одна команда редактора и один шаг отмены.
 use super::{
-    PartStyle, PlateShape, TextAlignment, TextColor, TextInk, TextLayer, TextMotion, TextParameter,
-    TextPresentation, TextTemplate, text_edit,
+    PartStyle, PlateShape, SpokenShape, TextAlignment, TextColor, TextInk, TextLayer, TextMotion,
+    TextParameter, TextPresentation, TextTemplate, text_edit,
 };
 use std::ops::Range;
 
@@ -37,6 +37,8 @@ pub enum TextEdit {
     },
     Align(TextAlignment),
     Plate(PlateShape),
+    /// Как выделять слово, которое сейчас звучит.
+    Spoken(SpokenShape),
     /// Начертание отрезка.
     PartFont {
         range: TextRange,
@@ -69,6 +71,18 @@ pub enum TextEditError {
 }
 
 impl TextEdit {
+    /// Относится ли правка к буквам именно этого титра, а не к его виду целиком.
+    pub const fn is_about_letters(&self) -> bool {
+        self.changes_letters()
+            || matches!(
+                self,
+                Self::PartFont { .. }
+                    | Self::PartSize { .. }
+                    | Self::PartColor { .. }
+                    | Self::ResetPart { .. }
+            )
+    }
+
     /// Меняет ли правка сами буквы.
     pub const fn changes_letters(&self) -> bool {
         matches!(self, Self::Write(_) | Self::Replace { .. })
@@ -84,12 +98,14 @@ impl TextPresentation {
         match edit {
             TextEdit::Write(next) => {
                 let (removed, inserted) = text_edit(text, &next);
-                self.parts.follow_edit(removed, inserted);
+                self.parts.follow_edit(removed.clone(), inserted);
+                self.words.follow_edit(removed, inserted);
                 *text = next;
             }
             TextEdit::Replace { range, with } => {
                 check(text, &range)?;
                 self.parts.follow_edit(range.clone(), with.len());
+                self.words.follow_edit(range.clone(), with.len());
                 text.replace_range(range, &with);
             }
             TextEdit::Font(change) => {
@@ -112,6 +128,7 @@ impl TextPresentation {
             TextEdit::Switch { layer, on } => self.style.look.switch(layer, on),
             TextEdit::Align(alignment) => self.style.format.alignment = alignment,
             TextEdit::Plate(shape) => self.style.look.plate.shape = shape,
+            TextEdit::Spoken(shape) => self.style.look.spoken.shape = shape,
             TextEdit::PartFont { range, change } => {
                 self.restyle(text, range, |part| match &change {
                     FontChange::Family(family) => part.family = Some(family.clone()),

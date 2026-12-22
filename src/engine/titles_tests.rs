@@ -4,8 +4,8 @@ use crate::{
     model::{
         ids::ClipId,
         keyframe::KeyframeParameter,
-        project::{ClipSpec, Project, TrackKind},
-        text::{MovePreset, PartStyle, TextEdit, TextMotion, TextParameter},
+        project::{ClipEdge, ClipSpec, Project, TrackKind},
+        text::{MovePreset, PartStyle, TextEdit, TextMotion, TextParameter, WordTime, WordTimes},
         time::{Time, TimeRange},
     },
 };
@@ -112,4 +112,64 @@ fn letters_move_only_while_the_title_appears() {
     assert_eq!(start[0].poses[0].opacity, 0.0);
     assert!(start[0].poses[0].offset[1] > 0.0);
     assert!(poses(3.0).is_empty());
+}
+
+/// Когда звучат слова титра, который занимает секунды с 1 по 5.
+fn word_seconds(project: &Project, place: usize) -> Vec<f64> {
+    let plan = PlaybackPlan::snapshot(project).unwrap();
+    let clip = &plan.montage().visual().tracks()[0].clips()[place];
+    let content = text_content("Раз два", clip);
+    let starts = content.word_starts.iter();
+    starts.map(|start| start.as_secs_f64()).collect()
+}
+
+#[test]
+fn words_stay_on_their_sound_when_the_title_is_cut_and_trimmed() {
+    let (mut project, clip) = titled();
+    assert!(
+        word_seconds(&project, 0).is_empty(),
+        "выделения никто не просил"
+    );
+    let switch = TextEdit::Switch {
+        layer: TextLayer::Spoken,
+        on: true,
+    };
+    project.edit_clip_text(clip, switch).unwrap();
+    // Слов одинаковой длины два, а клип длится четыре секунды.
+    assert_eq!(word_seconds(&project, 0), [1.0, 3.0]);
+
+    let mut project = Project::new(Default::default());
+    let track = project.add_track(TrackKind::Text, "T1");
+    let range = TimeRange::new(seconds(1.0), seconds(5.0)).unwrap();
+    let word = |text, start| WordTime {
+        text,
+        start: seconds(start),
+        end: seconds(start + 0.5),
+    };
+    let words = WordTimes::restore(vec![word(0..6, 0.5), word(7..13, 2.5)], "Раз два").unwrap();
+    let spec = ClipSpec::caption("Раз два", range, words);
+    let clip = project.add_clip(track, spec).unwrap();
+    let switch = TextEdit::Switch {
+        layer: TextLayer::Spoken,
+        on: true,
+    };
+    project.edit_clip_text(clip, switch).unwrap();
+    assert_eq!(word_seconds(&project, 0), [1.5, 3.5]);
+    project
+        .trim_clip(clip, ClipEdge::Start, seconds(2.0))
+        .unwrap();
+    assert_eq!(word_seconds(&project, 0), [1.5, 3.5], "обрезан слева");
+    project
+        .trim_clip(clip, ClipEdge::Start, seconds(0.5))
+        .unwrap();
+    assert_eq!(word_seconds(&project, 0), [1.5, 3.5], "растянут влево");
+    project.split_clip(clip, seconds(3.0)).unwrap();
+    assert_eq!(word_seconds(&project, 0), [1.5, 3.5], "левая половина");
+    assert_eq!(word_seconds(&project, 1), [1.5, 3.5], "правая половина");
+    project.move_clip(clip, track, seconds(0.0)).unwrap();
+    assert_eq!(
+        word_seconds(&project, 0),
+        [1.0, 3.0],
+        "сдвинут вместе со словами"
+    );
 }

@@ -50,6 +50,8 @@ pub struct UiState {
     pub mask_tool: MaskTool,
     /// Выделенные буквы титра и набор в просмотре.
     pub title_tool: TitleTool,
+    /// Какие субтитры делали последними. `None` — ещё никаких.
+    pub caption_length: Option<crate::captions::CaptionLength>,
     /// Стили титров, которые сохранил пользователь.
     pub title_styles: TitleStyles,
     // Выделенные клипы: порядок выделения и главный клип для инспектора.

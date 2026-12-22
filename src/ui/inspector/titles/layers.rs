@@ -1,6 +1,8 @@
 //! Оформление букв по частям. Выключенная часть занимает одну строку.
 use super::{super::rows::switch_header, rows::TitleRows};
-use crate::model::text::{PlateShape, TextEdit, TextInk, TextLayer, TextParameter as Knob};
+use crate::model::text::{
+    PlateShape, SpokenShape, TextEdit, TextInk, TextLayer, TextParameter as Knob,
+};
 use egui::Ui;
 
 /// Одна часть: её цвет и ручки. Подписи короткие, потому что раздел уже назван.
@@ -11,7 +13,7 @@ struct LayerRows {
     knobs: &'static [(Knob, &'static str)],
 }
 
-const LAYERS: [LayerRows; 5] = [
+const LAYERS: [LayerRows; 6] = [
     LayerRows {
         layer: TextLayer::Gradient,
         title: "Gradient",
@@ -54,6 +56,12 @@ const LAYERS: [LayerRows; 5] = [
             (Knob::PlateOpacity, "Opacity"),
         ],
     },
+    LayerRows {
+        layer: TextLayer::Spoken,
+        title: "Spoken word",
+        color: "Color",
+        knobs: &[(Knob::SpokenOpacity, "Opacity")],
+    },
 ];
 
 pub(super) fn show(ui: &mut Ui, rows: &mut TitleRows<'_, '_>) {
@@ -79,9 +87,26 @@ fn show_layer(ui: &mut Ui, rows: &mut TitleRows<'_, '_>, part: &LayerRows) {
     if layer == TextLayer::Plate {
         plate_shape(ui, rows);
     }
+    if layer == TextLayer::Spoken {
+        spoken_shape(ui, rows);
+    }
     rows.color(ui, TextInk::Layer(layer), part.color);
     for (knob, label) in part.knobs {
         rows.knob(ui, *knob, label);
+    }
+}
+
+/// Как выделять слово. Поля и углы есть только у подложки.
+fn spoken_shape(ui: &mut Ui, rows: &mut TitleRows<'_, '_>) {
+    let shown = rows.selection.title_style(|style| style.look.spoken.shape);
+    let current = shown.single().copied();
+    let choices = SpokenShape::ALL.map(|shape| (shape, shape.label()));
+    if let Some(shape) = rows.choice(ui, "Highlight", &choices, current) {
+        rows.apply(TextEdit::Spoken(shape));
+    }
+    if current == Some(SpokenShape::Plate) {
+        rows.knob(ui, Knob::SpokenPadding, "Padding");
+        rows.knob(ui, Knob::SpokenRoundness, "Roundness");
     }
 }
 

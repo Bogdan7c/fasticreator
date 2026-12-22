@@ -18,7 +18,7 @@ pub use sound::{AudioTrack, Balance, MasterOutput};
 pub use text::{
     PlateShape, TextAlignment, TextContent, TextCount, TextFill, TextFont, TextGlow, TextGradient,
     TextLook, TextLookSource, TextLooks, TextMotionSource, TextOutline, TextPart, TextPlacement,
-    TextPlate, TextPose, TextShadow, TextUnit, UnitPoses,
+    TextPlate, TextPose, TextShadow, TextSpoken, TextUnit, UnitPoses,
 };
 
 use crate::time::{FrameRate, MediaRange, MediaTime};

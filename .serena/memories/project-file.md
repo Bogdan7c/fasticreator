@@ -72,3 +72,6 @@ Track volume, balance, solo and master volume, written only when the mix is used
 
 ## Format versions 9 and 10 (2026-12)
 9: roles, ducking, even voice, track effects, ceiling, see `mem:sound`. 10: `voice_cleaning` of a clip, see `mem:neural`. Each is written only when used.
+
+## Format version 11 (2026-12)
+Word times of a title (`WordTimeFile`, ticks local to the clip) and the "spoken word" look (`SpokenShapeFile`). Written only when used. See `mem:neural`, section on captions.

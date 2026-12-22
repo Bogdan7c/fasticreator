@@ -7,7 +7,7 @@
 use super::keyframes::{AnimatedParameterFile, LegacyKeyframesFile};
 use super::masks::MaskFile;
 use super::speed::{SpeedPointFile, SpeedRenderingFile};
-use super::text::{TextDesignFile, TextMotionFile, TextPartFile};
+use super::text::{TextDesignFile, TextMotionFile, TextPartFile, WordTimeFile};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -17,7 +17,9 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Самая новая версия, которую понимает редактор. Растёт, когда прежний редактор не смог бы
 /// прочитать файл, а не когда добавляется поле.
-pub const FORMAT_VERSION: u32 = 10;
+pub const FORMAT_VERSION: u32 = 11;
+/// Версия файла, где титры не знают, когда звучат их слова.
+pub const FORMAT_VERSION_WITHOUT_SPOKEN_WORDS: u32 = 10;
 /// Версия файла без очистки голоса от шума.
 pub const FORMAT_VERSION_WITHOUT_CLEAN_VOICE: u32 = 9;
 /// Версия файла, где звук сведён только руками: без приглушения под речь и ровного голоса.
@@ -330,6 +332,9 @@ pub struct TextPresentationFile {
     pub motion: Option<TextMotionFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub animation: Vec<AnimatedParameterFile>,
+    /// Когда звучат слова; пусто — титр никто не произносит.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<WordTimeFile>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

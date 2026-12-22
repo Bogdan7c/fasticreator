@@ -197,6 +197,41 @@ pub struct ClipStyle {
 
 // Реализация намеренных операций над transform: UI не должен знать внутреннее хранение crop и Y-масштаба.
 impl ClipStyle {
+    /// Этот же стиль, в котором значения, отличающиеся у `before` и `after`, взяты из `after`.
+    pub(crate) fn with_changes(&self, before: &Self, after: &Self) -> Self {
+        fn pick<T: Clone + PartialEq>(own: &T, before: &T, after: &T) -> T {
+            let source = if before == after { own } else { after };
+            source.clone()
+        }
+        // Перечислены все поля: забытое новое поле не соберётся.
+        Self {
+            scale: pick(&self.scale, &before.scale, &after.scale),
+            scale_y: pick(&self.scale_y, &before.scale_y, &after.scale_y),
+            pos_x: pick(&self.pos_x, &before.pos_x, &after.pos_x),
+            pos_y: pick(&self.pos_y, &before.pos_y, &after.pos_y),
+            rotation: pick(&self.rotation, &before.rotation, &after.rotation),
+            opacity: pick(&self.opacity, &before.opacity, &after.opacity),
+            uniform_scale: pick(
+                &self.uniform_scale,
+                &before.uniform_scale,
+                &after.uniform_scale,
+            ),
+            crop: pick(&self.crop, &before.crop, &after.crop),
+            volume: pick(&self.volume, &before.volume, &after.volume),
+            exposure: pick(&self.exposure, &before.exposure, &after.exposure),
+            saturation: pick(&self.saturation, &before.saturation, &after.saturation),
+            blend: pick(&self.blend, &before.blend, &after.blend),
+            stabilize: pick(&self.stabilize, &before.stabilize, &after.stabilize),
+            denoise: pick(&self.denoise, &before.denoise, &after.denoise),
+            auto_reframe: pick(
+                &self.auto_reframe,
+                &before.auto_reframe,
+                &after.auto_reframe,
+            ),
+            animation: pick(&self.animation, &before.animation, &after.animation),
+        }
+    }
+
     // Возвращаем фактический масштаб по X в процентах.
     pub const fn scale_x(&self) -> f32 {
         self.scale

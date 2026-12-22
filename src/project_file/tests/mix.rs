@@ -8,8 +8,8 @@ use crate::model::sound_mix::{Balance, TrackMix, Volume};
 use crate::model::time::{Time, TimeRange};
 use crate::project_file::read::decode;
 use crate::project_file::schema::{
-    FORMAT_VERSION, FORMAT_VERSION_WITHOUT_CLEAN_VOICE, FORMAT_VERSION_WITHOUT_LAYERS,
-    FORMAT_VERSION_WITHOUT_SOUND_CARE,
+    FORMAT_VERSION_WITHOUT_CLEAN_VOICE, FORMAT_VERSION_WITHOUT_LAYERS,
+    FORMAT_VERSION_WITHOUT_SOUND_CARE, FORMAT_VERSION_WITHOUT_SPOKEN_WORDS,
 };
 use crate::project_file::write::encode;
 use serde_json::{Value, json};
@@ -89,7 +89,7 @@ fn sound_care_survives_the_file_in_a_new_format() {
         .set_clip_voice_care(clip, care.with_cleaning(85.0))
         .unwrap();
     let file = file_of(&project);
-    assert_eq!(file["version"], FORMAT_VERSION);
+    assert_eq!(file["version"], FORMAT_VERSION_WITHOUT_SPOKEN_WORDS);
     assert!(reopen(&file) == project);
 }
 

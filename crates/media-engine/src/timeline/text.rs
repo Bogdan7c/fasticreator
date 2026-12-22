@@ -60,6 +60,18 @@ pub struct TextContent {
     pub look: TextLooks,
     /// Движение букв; `None` — текст стоит на месте.
     pub motion: Option<Arc<dyn TextMotionSource>>,
+    /// Когда на монтаже начинает звучать каждое слово, по порядку чтения. Слова разделяют
+    /// пробелы и переносы. Пусто — текст никто не произносит.
+    pub word_starts: Vec<MediaTime>,
+}
+
+impl TextContent {
+    /// Номер слова, которое звучит в момент `at`. В паузе звучащим считается последнее сказанное:
+    /// иначе выделение мигало бы между словами.
+    pub fn spoken_word(&self, at: MediaTime) -> Option<usize> {
+        let started = self.word_starts.partition_point(|start| *start <= at);
+        started.checked_sub(1)
+    }
 }
 
 /// Вид титра на всём клипе.
@@ -156,6 +168,7 @@ pub struct TextLook {
     pub glow: Option<TextGlow>,
     pub shadow: Option<TextShadow>,
     pub plate: Option<TextPlate>,
+    pub spoken: Option<TextSpoken>,
 }
 
 impl TextLook {
@@ -174,6 +187,7 @@ impl TextLook {
             glow: None,
             shadow: None,
             plate: None,
+            spoken: None,
         }
     }
 }
@@ -232,4 +246,26 @@ pub enum PlateShape {
     Line,
     /// Своя у каждого слова.
     Word,
+}
+
+/// Как выделяется слово, которое сейчас звучит.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TextSpoken {
+    /// Буквы слова другого цвета.
+    Letters(Rgba),
+    /// Всё уже сказанное другого цвета, вместе со звучащим словом.
+    Said(Rgba),
+    /// Под словом своя подложка.
+    Plate(TextPlate),
+}
+
+impl TextSpoken {
+    /// Цвет букв слова `word`, пока звучит слово `now`. `None` — обычный.
+    pub fn letters(&self, word: usize, now: usize) -> Option<Rgba> {
+        match self {
+            Self::Letters(color) => (word == now).then_some(*color),
+            Self::Said(color) => (word <= now).then_some(*color),
+            Self::Plate(_) => None,
+        }
+    }
 }

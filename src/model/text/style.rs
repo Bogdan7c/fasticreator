@@ -149,6 +149,40 @@ pub struct TextPlate {
     pub roundness: f32,
 }
 
+/// Чем выделяется звучащее слово.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpokenShape {
+    /// Цветом букв самого слова.
+    Letters,
+    /// Цветом всего уже сказанного.
+    Said,
+    /// Подложкой под словом.
+    Plate,
+}
+
+impl SpokenShape {
+    pub const ALL: [Self; 3] = [Self::Letters, Self::Said, Self::Plate];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Letters => "Word",
+            Self::Said => "So far",
+            Self::Plate => "Box",
+        }
+    }
+}
+
+/// Выделение слова, которое сейчас звучит.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextSpoken {
+    pub enabled: bool,
+    pub color: TextColor,
+    pub shape: SpokenShape,
+    /// Поля и углы подложки: прочим видам выделения они не нужны.
+    pub padding: f32,
+    pub roundness: f32,
+}
+
 /// Оформление букв. Выключенная часть помнит свои настройки: её можно включить обратно.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextLook {
@@ -159,6 +193,7 @@ pub struct TextLook {
     pub glow: TextGlow,
     pub shadow: TextShadow,
     pub plate: TextPlate,
+    pub spoken: TextSpoken,
 }
 
 impl Default for TextLook {
@@ -193,6 +228,13 @@ impl Default for TextLook {
                 color: TextColor::rgba(0, 0, 0, 178),
                 shape: PlateShape::Line,
                 padding: 25.0,
+                roundness: 35.0,
+            },
+            spoken: TextSpoken {
+                enabled: false,
+                color: TextColor::rgba(255, 214, 10, 255),
+                shape: SpokenShape::Letters,
+                padding: 14.0,
                 roundness: 35.0,
             },
         }
@@ -239,6 +281,8 @@ pub enum TextLayer {
     Glow,
     Shadow,
     Plate,
+    /// Слово, которое сейчас звучит.
+    Spoken,
 }
 
 impl TextLook {
@@ -249,6 +293,7 @@ impl TextLook {
             TextLayer::Glow => self.glow.enabled,
             TextLayer::Shadow => self.shadow.enabled,
             TextLayer::Plate => self.plate.enabled,
+            TextLayer::Spoken => self.spoken.enabled,
         }
     }
 
@@ -259,6 +304,7 @@ impl TextLook {
             TextLayer::Glow => self.glow.enabled = on,
             TextLayer::Shadow => self.shadow.enabled = on,
             TextLayer::Plate => self.plate.enabled = on,
+            TextLayer::Spoken => self.spoken.enabled = on,
         }
     }
 }
@@ -279,6 +325,7 @@ impl TextLook {
             TextInk::Layer(TextLayer::Glow) => self.glow.color,
             TextInk::Layer(TextLayer::Shadow) => self.shadow.color,
             TextInk::Layer(TextLayer::Plate) => self.plate.color,
+            TextInk::Layer(TextLayer::Spoken) => self.spoken.color,
         }
     }
 
@@ -290,6 +337,7 @@ impl TextLook {
             TextInk::Layer(TextLayer::Glow) => self.glow.color = color,
             TextInk::Layer(TextLayer::Shadow) => self.shadow.color = color,
             TextInk::Layer(TextLayer::Plate) => self.plate.color = color,
+            TextInk::Layer(TextLayer::Spoken) => self.spoken.color = color,
         }
     }
 }

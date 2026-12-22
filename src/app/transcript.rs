@@ -13,7 +13,7 @@ use crate::library::LibraryTab;
 use crate::model::ids::MediaId;
 use crate::state::player::TransportAction;
 use crate::state::transcript::{
-    SpeechClips, SpeechModelView, TranscriptLine, TranscriptStage, TranscriptView,
+    SpeechClips, SpeechModelView, SubtitlesView, TranscriptLine, TranscriptStage, TranscriptView,
 };
 use crate::ui::left_library::TranscriptAction;
 use crate::ui::notices::{speech_error_text, store_error_text};
@@ -331,6 +331,7 @@ impl TranscriptDesk {
             stage: self.stage(),
             clips: self.clips,
             lines: self.lines.clone(),
+            subtitles: SubtitlesView::default(),
         }
     }
 
@@ -348,6 +349,9 @@ impl EditorApp {
         let montage = self.playback.montage(self.sound.automation());
         self.transcript.follow(montage, is_watched);
         self.state.transcript = self.transcript.view();
+        if is_watched {
+            self.state.transcript.subtitles = self.subtitles_view();
+        }
         let is_moving = matches!(
             self.state.transcript.stage,
             TranscriptStage::Downloading { .. } | TranscriptStage::Listening(_)
@@ -366,6 +370,8 @@ impl EditorApp {
                     self.workspace.remember_speech_model(id);
                 }
             }
+            TranscriptAction::CreateCaptions(length) => self.create_captions(length),
+            TranscriptAction::ExportSubtitles => self.ask_where_to_save_subtitles(),
             TranscriptAction::GoTo(at) => self.apply_transport_action(TransportAction::Seek(at)),
         }
     }

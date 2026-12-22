@@ -16,6 +16,7 @@ fn content(size: f64) -> TextContent {
         alignment: TextAlignment::Center,
         placement: TextPlacement::Middle,
         motion: None,
+        word_starts: Vec::new(),
         look: TextLooks::Constant(TextLook::plain(size, white)),
     }
 }
@@ -28,6 +29,7 @@ fn key(size: f64) -> PictureKey {
         colors: Vec::new(),
         placement: content.placement,
         look,
+        spoken: None,
         poses: Vec::new(),
         frame: CANVAS,
         size: CANVAS,

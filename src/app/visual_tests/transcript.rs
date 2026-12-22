@@ -30,6 +30,26 @@ pub(super) fn gallery(mode: Evidence) {
     evidence(&mut ui, "speech-model-menu", mode);
     let mut ui = heard_window("light");
     evidence(&mut ui, "light-transcript", mode);
+    captions(mode);
+}
+
+/// Речь услышана вся: выбор субтитров, а потом они на монтаже и вид одного из них в инспекторе.
+fn captions(mode: Evidence) {
+    let mut ui = heard_window("dark");
+    let speech = ui.state().fake_speech.clone();
+    speech.state().progress = Some(SpeechProgress::Ready);
+    settle(&mut ui);
+    ui.get_by_label("Create captions").click();
+    settle(&mut ui);
+    evidence(&mut ui, "captions-menu", mode);
+    ui.get_by_label_contains("A few words").click();
+    settle(&mut ui);
+    let document = ui.state().document();
+    let caption = document.captions().nth(3).unwrap().id();
+    ui.state_mut().state.select_clip(caption);
+    ui.remove_cursor();
+    settle(&mut ui);
+    evidence(&mut ui, "captions-made", mode);
 }
 
 fn window(theme: &str, presence: Presence) -> Harness<'static, EditorApp> {
