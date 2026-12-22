@@ -26,7 +26,11 @@ pub fn show(
     project: &Project,
 ) -> Vec<EditorAction> {
     // Read-only view пересобирается на каждый кадр из ID, поэтому не держит stale ссылки.
-    let selection = selection_view::InspectorSelection::from_project(project, state.selection());
+    let selection = selection_view::InspectorSelection::from_project(
+        project,
+        state.selection(),
+        state.player.playhead(),
+    );
     // Секции возвращают намерения, а не меняют Project во время рисования.
     sections::show(ui, config, &selection, project, state.player.playhead())
 }

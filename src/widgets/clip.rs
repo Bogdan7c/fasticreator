@@ -102,6 +102,15 @@ pub struct ClipChipParams<'a> {
     pub fill: Color32,
     // Конфиг с бирюзовым цветом рамки.
     pub config: &'a AppConfig,
+    /// Участвует ли дорожка в результате: скрытая и заглушённая бледнеют, как выключенный клип.
+    pub track: TrackPresence,
+}
+
+/// Видно ли и слышно ли то, что лежит на дорожке.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrackPresence {
+    Active,
+    Silenced,
 }
 
 // Рисуем клип таймлайна в готовом прямоугольнике.
@@ -135,7 +144,7 @@ pub fn clip_chip(
         // Якорим текст по левому верху.
         Align2::LEFT_TOP,
         // Обрезаем длинное имя под ширину.
-        shorten_name(params.clip.name(), maximum),
+        shorten_name(params.clip.title(), maximum),
         // Шрифт 11 пунктов.
         FontId::proportional(11.0),
         // Светлый текст названия.
@@ -158,7 +167,7 @@ pub fn clip_chip(
         );
     }
     // Рамка выделения: бирюзовая у выбранного клипа, прозрачная у остальных.
-    if !params.clip.enabled() {
+    if !params.clip.enabled() || params.track == TrackPresence::Silenced {
         painter.rect_filled(rect, 6.0, DISABLED_VEIL);
     }
     painter.rect_stroke(
@@ -190,14 +199,14 @@ pub fn announce_clip_chip(
             egui::WidgetType::Button,
             true,
             selection.is_selected(),
-            clip.name(),
+            clip.title(),
         )
     });
     // Подсказка показывает границы клипа: секунды здесь нужны только для подписи.
     // Копия отклика нужна потому, что показ подсказки забирает отклик себе.
     response.clone().on_hover_text(format!(
         "{}: {:.1}s - {:.1}s",
-        clip.name(),
+        clip.title(),
         clip.start().as_secs_f64(),
         clip.end().as_secs_f64()
     ));

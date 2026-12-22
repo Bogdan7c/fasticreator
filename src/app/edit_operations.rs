@@ -4,6 +4,7 @@
 //! курсором — и режимы таймлайна переводятся в политики документа.
 
 use super::EditorApp;
+use crate::editor::style_edit::commands_for_look;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::creative::EffectKind;
 use crate::model::effects::{BuiltInEffect, EffectSettings, EffectTarget};
@@ -225,12 +226,21 @@ impl EditorApp {
     /// Стоп-кадр берётся у клипа под курсором: выделенного, а если таких нет — верхнего.
     pub(super) fn freeze_frame(&mut self) {
         let document = self.controller.document();
-        let picture = self.clips_at_playhead().into_iter().find(|clip| {
-            document.clip(*clip).is_some_and(|clip| {
-                clip.media_source().is_some() && clip.accepts_effects_on(EffectTarget::Picture)
-            })
-        });
-        let Some(clip) = picture else {
+        let at = self.state.player.playhead();
+        // На склейке курсор стоит на первом кадре правого клипа: он и виден на экране.
+        let pictures: Vec<ClipId> = document
+            .tracks()
+            .iter()
+            .filter(|track| !track.locked())
+            .flat_map(|track| track.clips())
+            .filter(|clip| clip.timeline().contains(at) && clip.media_source().is_some())
+            .filter(|clip| clip.accepts_effects_on(EffectTarget::Picture))
+            .map(Clip::id)
+            .collect();
+        let selected = pictures
+            .iter()
+            .find(|clip| self.state.is_clip_selected(**clip));
+        let Some(clip) = selected.or(pictures.first()).copied() else {
             self.state.notify(NO_PICTURE_HERE);
             return;
         };
@@ -242,7 +252,7 @@ impl EditorApp {
         let duration = Time::from_ticks(frame.ticks().saturating_mul(frames));
         self.apply_command(EditorCommand::FreezeFrame {
             clip,
-            at: self.state.player.playhead(),
+            at,
             duration,
             links: self.link_policy(),
         });
@@ -317,14 +327,12 @@ impl EditorApp {
     }
 
     pub(super) fn rotate_selection(&mut self) {
+        let playhead = self.state.player.playhead();
         self.edit_pictures(|clip| {
-            let mut style = clip.style().clone();
+            let mut style = clip.evaluated_style_at(playhead);
             // Инспектор показывает угол от -180 до 180.
             style.rotation = (style.rotation + 90.0 + 180.0).rem_euclid(360.0) - 180.0;
-            EditorCommand::SetClipStyle {
-                clip: clip.id(),
-                style,
-            }
+            EditorCommand::Group(commands_for_look(clip, playhead, &style))
         });
     }
 
@@ -355,7 +363,11 @@ impl EditorApp {
             .filter(|clip| clip.accepts_effects_on(EffectTarget::Picture))
             .map(Clip::id);
         match subject {
-            Some(_) => self.state.canvas.enter_crop_mode(),
+            Some(_) => {
+                self.state.canvas.enter_crop_mode();
+                // Обрезка — один жест до Apply: иначе ни Cancel, ни Escape её не вернут.
+                self.apply_actions(vec![EditorAction::BeginGesture]);
+            }
             None => self.state.notify("Select one video clip to crop."),
         }
     }

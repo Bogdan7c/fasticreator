@@ -948,6 +948,7 @@ impl EditorApp {
                         self.state.notify(notices::gesture_error_text(error));
                     }
                 }
+                EditorAction::FinishTyping => self.controller.finish_typing(),
                 // Отпускание подтверждает жест: история получает одну запись.
                 EditorAction::CommitGesture => {
                     // Crop mode больше не имеет открытой transaction после любого commit пути.

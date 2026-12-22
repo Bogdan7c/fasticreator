@@ -190,6 +190,22 @@ pub(super) fn text_center(
     text_centers(shapes, label).into_iter().next()
 }
 
+/// Центры ромбов ключевых кадров: `solid` отличает параметр с ключами от параметра без них.
+pub(super) fn diamond_centers(shapes: &[egui::epaint::ClippedShape], solid: bool) -> Vec<Pos2> {
+    let mut centers = Vec::new();
+    for clipped in shapes {
+        if let egui::Shape::Path(path) = &clipped.shape
+            && path.points.len() == 4
+            && path.points[0].x == path.points[2].x
+            && path.points[1].y == path.points[3].y
+            && (path.fill != egui::Color32::TRANSPARENT) == solid
+        {
+            centers.push(Pos2::new(path.points[0].x, path.points[1].y));
+        }
+    }
+    centers
+}
+
 // Ищем все подписи кадра с нужным текстом.
 //
 // Нужно там, где одна и та же подпись встречается в нескольких панелях: например слово
@@ -1345,7 +1361,7 @@ fn speed_field_keeps_fractional_multiplier() {
     let _ = run_frame(&context, &mut app, Vec::new(), 0.15);
     // Ищем поле рядом с реальной подписью секции, а не по позиции в списке всех контролов.
     let speed_frame = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.2));
-    let speed_label = text_center(&speed_frame.shapes, "Constant speed")
+    let speed_label = text_center(&speed_frame.shapes, "Clip speed")
         .expect("прокрутка открывает строку постоянной скорости");
     let speed_field = number_field_centers(&speed_frame.shapes, &app.config)
         .into_iter()

@@ -14,8 +14,10 @@ const LABEL_WIDTH: f32 = 86.0;
 const ROW_HEIGHT: f32 = 18.0;
 /// Кнопка сброса секции у правого края её заголовка.
 const RESET_BUTTON: f32 = 18.0;
-/// Ширина дорожки ползунка внутри правой панели.
-pub(super) const SLIDER_WIDTH: f32 = 104.0;
+/// Ползунок занимает место между подписью и числом: чем он длиннее, тем точнее правка.
+const SLIDER_WIDTH: RangeInclusive<f32> = 72.0..=320.0;
+/// Поле между числом и полосой прокрутки панели.
+const RIGHT_MARGIN: f32 = 12.0;
 /// Ширина числового поля свойства.
 pub(super) const FIELD_WIDTH: f32 = 58.0;
 
@@ -39,6 +41,8 @@ pub(super) struct DragLifecycle {
     pub(super) started: bool,
     /// Конец drag подтверждает одну запись истории после всех правок кадра.
     pub(super) finished: bool,
+    /// Поле текста потеряло фокус: следующий набор — отдельная запись истории.
+    pub(super) typing_finished: bool,
 }
 
 impl DragLifecycle {
@@ -122,13 +126,16 @@ pub(super) fn number_row(
             .decimals(row.decimals)
             .width(FIELD_WIDTH);
         let original = value.single().copied();
+        let taken = FIELD_WIDTH + line.spacing().item_spacing.x + RIGHT_MARGIN;
+        let slider_width =
+            (line.available_width() - taken).clamp(*SLIDER_WIDTH.start(), *SLIDER_WIDTH.end());
         let mut current = match value {
             PropertyValue::Single(mut value) => {
                 let response = track_slider_with(
                     line,
                     &mut value,
                     row.range,
-                    SLIDER_WIDTH,
+                    slider_width,
                     row.label,
                     availability,
                     config,
@@ -138,7 +145,7 @@ pub(super) fn number_row(
             }
             PropertyValue::Mixed => {
                 // У mixed нет честной позиции ручки: оставляем место и показываем явно `Mixed` в поле.
-                line.add_sized(Vec2::new(SLIDER_WIDTH, 18.0), Label::new("Mixed"));
+                line.add_sized(Vec2::new(slider_width, 18.0), Label::new("Mixed"));
                 NumberValue::Mixed
             }
         };

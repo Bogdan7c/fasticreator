@@ -191,6 +191,15 @@ pub enum DocumentChange {
 
 // Реализация чтения описания изменения.
 impl DocumentChange {
+    /// Набор текста: буквы одной правки складываются в одну запись истории.
+    pub(super) fn is_typing(&self) -> bool {
+        match self {
+            Self::ClipTextChanged { .. } => true,
+            Self::Group(parts) => !parts.is_empty() && parts.iter().all(Self::is_typing),
+            _ => false,
+        }
+    }
+
     // Проверяем, остался ли документ прежним.
     pub fn is_unchanged(&self) -> bool {
         // Сравниваем с единственным вариантом, который ничего не меняет.

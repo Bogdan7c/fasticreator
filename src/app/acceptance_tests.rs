@@ -7,8 +7,9 @@ use std::{path::PathBuf, time::Duration};
 use egui::{Context, Event, FullOutput, Key, Modifiers, MouseWheelUnit, Pos2, TouchPhase, Vec2};
 
 use super::tests::{
-    HEADLESS_WINDOW, clip_chip_rects, collect_text, headless_panel_sizes, key_press,
-    pointer_events, raw_input, run_frame_output, text_center, text_centers, toolbar_button_center,
+    HEADLESS_WINDOW, clip_chip_rects, collect_text, diamond_centers, headless_panel_sizes,
+    key_press, pointer_events, raw_input, run_frame_output, text_center, text_centers,
+    toolbar_button_center,
 };
 use super::{EditorApp, picker::FilePicker, save_flow::SaveFlow};
 use crate::config::AppConfig;
@@ -241,7 +242,7 @@ fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
     }
     let output = input.settle(&mut app);
     assert!(labels(&output).iter().any(|label| label == "Keyframes"));
-    let diamond = text_centers(&output.shapes, "◇")
+    let diamond = diamond_centers(&output.shapes, /* solid */ false)
         .into_iter()
         .find(|at| at.x > HEADLESS_WINDOW.x - headless_panel_sizes(&app.config).inspector)
         .expect("inspector diamond is visible");

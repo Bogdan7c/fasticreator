@@ -100,7 +100,7 @@ pub(super) fn show_speed(
         ui,
         config,
         NumberRowSpec {
-            label: "Constant speed",
+            label: "Clip speed",
             id_salt: "speed",
             range: SPEED_MIN..=SPEED_MAX,
             suffix: "x",

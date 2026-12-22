@@ -42,6 +42,8 @@ pub struct EditorController {
     history: History,
     // Открытый жест пользователя: пока он есть, история ждёт подтверждения.
     gesture: Option<OpenGesture>,
+    /// Идёт набор текста: следующая буква продолжает последнюю запись истории.
+    typing: bool,
     // Контрольная точка сохранения: с ней сравнивается документ для признака dirty.
     savepoint: SavePoint,
 }
@@ -62,6 +64,7 @@ impl EditorController {
             revision: DocumentRevision::INITIAL,
             // Жеста на старте нет.
             gesture: None,
+            typing: false,
         }
     }
 
@@ -75,6 +78,10 @@ impl EditorController {
     pub const fn revision(&self) -> DocumentRevision {
         // Возвращаем ревизию, на которой стоит документ.
         self.revision
+    }
+
+    pub fn finish_typing(&mut self) {
+        self.typing = false;
     }
 
     // Применяем команду к документу и описываем произошедшее.
@@ -110,8 +117,14 @@ impl EditorController {
             // Пока жест открыт, изменение становится частью его предпросмотра.
             gesture.note(&change);
         } else {
-            // Без жеста каждое изменение — своя запись истории.
-            self.history.record(&self.document, change.clone());
+            // Без жеста каждое изменение — своя запись истории, и только буквы складываются.
+            let continues = self.typing && change.is_typing();
+            if continues {
+                self.history.extend(&self.document, change.clone());
+            } else {
+                self.history.record(&self.document, change.clone());
+            }
+            self.typing = change.is_typing();
         }
         // Пересчитываем признак несохранённых изменений от нового содержимого документа.
         self.savepoint.refresh(&self.document);
@@ -185,6 +198,7 @@ impl EditorController {
 
     // Отменяем последнее изменение.
     pub fn undo(&mut self) -> Result<HistoryOutcome, HistoryError> {
+        self.typing = false;
         // Пока жест открыт, отменять нечего: предпросмотр ещё не стал записью истории.
         if self.gesture.is_some() {
             // Называем причину отказа: интерфейс объяснит её словами.
@@ -201,6 +215,7 @@ impl EditorController {
 
     // Повторяем отменённое изменение.
     pub fn redo(&mut self) -> Result<HistoryOutcome, HistoryError> {
+        self.typing = false;
         // Пока жест открыт, повторять тоже нельзя: правило истории одно для обоих направлений.
         if self.gesture.is_some() {
             // Называем причину отказа: интерфейс объяснит её словами.

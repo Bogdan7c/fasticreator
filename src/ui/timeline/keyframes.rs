@@ -56,14 +56,16 @@ pub(super) fn show(
         ui.make_persistent_id("timeline_keyframe_lanes_toggle"),
         Sense::click(),
     );
+    paint_disclosure(
+        ui.painter(),
+        Pos2::new(toggle.left() + 14.0, toggle.center().y),
+        state.timeline.keyframe_lanes_expanded(),
+        config.theme.text_primary,
+    );
     ui.painter().text(
-        Pos2::new(toggle.left() + 10.0, toggle.center().y),
+        Pos2::new(toggle.left() + 24.0, toggle.center().y),
         Align2::LEFT_CENTER,
-        if state.timeline.keyframe_lanes_expanded() {
-            "▼ Keyframes"
-        } else {
-            "▶ Keyframes"
-        },
+        "Keyframes",
         FontId::proportional(12.0),
         config.theme.text_primary,
     );
@@ -248,6 +250,26 @@ fn show_lane(
             actions.push(TimelineAction::Document(EditorAction::CommitGesture));
         }
     }
+}
+
+/// Треугольник раскрытия: вниз — дорожки видны, вправо — свёрнуты.
+/// Рисуется линиями: в шрифте интерфейса треугольника вниз нет, вместо него выходил квадрат.
+fn paint_disclosure(painter: &egui::Painter, center: Pos2, expanded: bool, color: Color32) {
+    const HALF: f32 = 4.0;
+    let points = if expanded {
+        vec![
+            center + Vec2::new(-HALF, -HALF * 0.6),
+            center + Vec2::new(HALF, -HALF * 0.6),
+            center + Vec2::new(0.0, HALF * 0.8),
+        ]
+    } else {
+        vec![
+            center + Vec2::new(-HALF * 0.6, -HALF),
+            center + Vec2::new(HALF * 0.8, 0.0),
+            center + Vec2::new(-HALF * 0.6, HALF),
+        ]
+    };
+    painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
 }
 
 /// Рисует diamond независимо от hit-rect, чтобы короткие клипы не давали огромный знак.

@@ -462,6 +462,18 @@ impl Clip {
         &self.name
     }
 
+    /// Подпись для человека: у титра это первая непустая строка его текста.
+    pub fn title(&self) -> &str {
+        match &self.content {
+            ClipContent::Text { text } => text
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .unwrap_or(&self.name),
+            ClipContent::Media(_) => &self.name,
+        }
+    }
+
     // Отдаём содержимое клипа: медиаисточник или собственный текст.
     #[allow(dead_code)]
     // Разрешаем неиспользование: текстовую панель подключит шаг 17.

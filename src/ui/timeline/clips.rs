@@ -44,7 +44,9 @@ use crate::ui::timeline::gesture::{self, DragEnd, DragStep, EditModes};
 // Импортируем раскладку дорожек: предпросмотр встаёт по строкам дорожек.
 use crate::ui::timeline::rows::TrackRows;
 // Импортируем доступность контрола и его признаки.
-use crate::widgets::clip::{ClipChipParams, announce_clip_chip, clip_chip, clip_chip_state};
+use crate::widgets::clip::{
+    ClipChipParams, TrackPresence, announce_clip_chip, clip_chip, clip_chip_state,
+};
 // Импортируем отметку выбора: она приходит от модели состояния интерфейса.
 use crate::widgets::control::Selection;
 // Импортируем подписи доступности и инструмент таймлайна.
@@ -166,6 +168,7 @@ pub fn show_clips(
                 // Цвет плашки по типу дорожки: видео, текст или звук.
                 fill: clip_color(track.kind(), ctx.config),
                 config: ctx.config,
+                track: presence_of(track),
             },
             clip_chip_state(&response, selection),
             |painter, body| {
@@ -177,6 +180,9 @@ pub fn show_clips(
                 content.paint(painter, body);
             },
         );
+        if track.locked() {
+            draw_lock_hatch(&painter, rect);
+        }
         // Полосы захвата видны там, где пользователь может взяться за край.
         draw_edge_handles(&painter, rect, &response, ctx.config);
         // Рамка выделения отмечает клип, которого коснулась, — прямо во время рисования.
@@ -601,6 +607,40 @@ fn draw_new_track(
 
 /// Толщина линии на месте новой дорожки.
 const NEW_TRACK_LINE_PX: f32 = 4.0;
+
+fn presence_of(track: &Track) -> TrackPresence {
+    let silenced = match track.kind() {
+        TrackKind::Audio => track.muted(),
+        TrackKind::Video | TrackKind::Text => !track.visible(),
+    };
+    if silenced {
+        TrackPresence::Silenced
+    } else {
+        TrackPresence::Active
+    }
+}
+
+/// Косая штриховка запертой дорожки: видно, что клип не сдвинется, ещё до попытки.
+fn draw_lock_hatch(painter: &Painter, rect: Rect) {
+    let visible = painter.clip_rect().intersect(rect);
+    if !visible.is_positive() {
+        return;
+    }
+    let painter = painter.with_clip_rect(visible);
+    let stroke = Stroke::new(1.0, Color32::from_black_alpha(130));
+    // Штрихи привязаны к клипу, а не к окну: при прокрутке узор едет вместе с ним.
+    let slant = rect.height();
+    let first = ((visible.left() - rect.left() - slant) / LOCK_HATCH_STEP_PX).floor();
+    let mut x = rect.left() + first * LOCK_HATCH_STEP_PX;
+    while x < visible.right() {
+        let from = Pos2::new(x, rect.bottom());
+        painter.line_segment([from, from + egui::vec2(slant, -slant)], stroke);
+        x += LOCK_HATCH_STEP_PX;
+    }
+}
+
+/// Расстояние между штрихами запертой дорожки.
+const LOCK_HATCH_STEP_PX: f32 = 8.0;
 
 // Рисуем тень перемещения: будущее место клипа.
 fn draw_ghost(

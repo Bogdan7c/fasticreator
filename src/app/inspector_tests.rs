@@ -8,14 +8,17 @@ use egui_kittest::{Harness, kittest::Queryable as _};
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::fixtures::{Fixture, FixtureId};
+use crate::model::keyframe::KeyframeParameter;
 use crate::model::project::Speed;
 use crate::model::project::{ClipContent, TrackState};
 
+use crate::model::time::Time;
+use crate::state::player::TransportAction;
+
 use super::EditorApp;
 use super::tests::{
-    HEADLESS_WINDOW, headless_panel_sizes, key_press, number_field_centers, open_number_field,
-    raw_input, run_frame, run_frame_output, run_headless_click, text_center, text_centers,
-    text_input,
+    HEADLESS_WINDOW, diamond_centers, headless_panel_sizes, key_press, number_field_centers,
+    open_number_field, raw_input, run_frame, run_frame_output, run_headless_click, text_input,
 };
 
 /// Находим настоящие белые scale handles canvas, а не рисуем модельную геометрию в тесте заново.
@@ -139,7 +142,7 @@ fn keyframe_diamond_adds_and_removes_a_track_on_the_selected_clip() {
         let _ = run_frame(&context, &mut app, wheel, 0.1 + f64::from(step) * 0.1);
     }
     let frame = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.8));
-    let diamond = text_centers(&frame.shapes, "◇")
+    let diamond = diamond_centers(&frame.shapes, /* solid */ false)
         .into_iter()
         .find(|point| point.x > HEADLESS_WINDOW.x - headless_panel_sizes(&app.config).inspector)
         .expect("selected clip exposes an unanimated keyframe diamond");
@@ -153,7 +156,7 @@ fn keyframe_diamond_adds_and_removes_a_track_on_the_selected_clip() {
     // После появления Hold/Linear строка может слегка изменить свою геометрию; берём новый
     // центр реально нарисованного заполненного ромба, а не предполагаем старые координаты.
     let after_add = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.9));
-    let active_diamond = text_centers(&after_add.shapes, "◆")
+    let active_diamond = diamond_centers(&after_add.shapes, /* solid */ true)
         .into_iter()
         .find(|point| point.x > HEADLESS_WINDOW.x - headless_panel_sizes(&app.config).inspector)
         .expect("added keyframe draws a filled diamond");
@@ -258,44 +261,118 @@ fn reset_position_and_size_preserves_speed_and_clip_volume() {
     assert_eq!(clip.speed().multiplier(), 2.0);
 }
 
-/// Текстовая секция меняет document content через panel → action → controller и одна Undo его возвращает.
+/// Титр меняется с каждой буквой, а отменяется набор целиком. `Escape` возвращает прежний текст.
 #[test]
-fn text_field_change_is_saved_in_the_document_and_undo_restores_it() {
+fn typing_a_title_is_live_and_one_undo_step() {
     let mut app = EditorApp::for_tests_with_fixture(
         AppConfig::default(),
         Fixture::load(FixtureId::MixedMedia),
     );
     let clip = app.document().tracks()[0].clips()[0].id();
     app.state.select_clip(clip);
-    let context = Context::default();
+    let mut window = Harness::builder()
+        .with_size(HEADLESS_WINDOW)
+        .build_ui_state(|ui, app: &mut EditorApp| app.compose(ui), app);
+    let text = |window: &Harness<'_, EditorApp>| match window
+        .state()
+        .document()
+        .clip(clip)
+        .unwrap()
+        .content()
+    {
+        ClipContent::Text { text } => text.clone(),
+        ClipContent::Media(_) => panic!("в клипе титр"),
+    };
+    let start_typing = |window: &mut Harness<'_, EditorApp>| {
+        window
+            .get_by_role(egui::accesskit::Role::MultilineTextInput)
+            .focus();
+        window.step();
+        window.key_press_modifiers(Modifiers::CTRL, Key::End);
+        window.step();
+    };
+    let type_text = |window: &mut Harness<'_, EditorApp>, part: &str| {
+        window.event(egui::Event::Text(part.to_owned()));
+        window.step();
+        window.step();
+    };
+    window.step();
 
-    let frame = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
-    let text_label =
-        text_center(&frame.shapes, "Text content").expect("text clip must expose the text section");
-    // Кликаем туда, где инспектор рисует текущий текст поля: это точно внутри поля при любой
-    // ширине панели, а смещение от края окна устаревает вместе с геометрией.
-    let inspector_left = HEADLESS_WINDOW.x - headless_panel_sizes(&app.config).inspector;
-    let field = text_centers(&frame.shapes, "Title")
-        .into_iter()
-        .find(|point| point.x > inspector_left && (point.y - text_label.y).abs() < 4.0)
-        .expect("inspector draws the current text inside the text field");
-    run_headless_click(&context, &mut app, field);
-    // Клик ставит курсор в слово: как пользователь, переносим его в конец перед дописыванием.
-    let _ = run_frame(&context, &mut app, key_press(Key::End), 0.15);
-    let _ = run_frame(&context, &mut app, text_input(" revised"), 0.2);
-    let _ = run_frame(&context, &mut app, key_press(Key::Enter), 0.3);
+    start_typing(&mut window);
+    type_text(&mut window, " one");
+    assert_eq!(text(&window), "Title one", "картинка ждёт конца набора");
+    type_text(&mut window, " two");
+    window.key_press(Key::Enter);
+    window.step();
+    type_text(&mut window, "three");
+    assert_eq!(text(&window), "Title one two\nthree");
 
-    assert_eq!(
-        app.document().clip(clip).unwrap().content(),
-        &ClipContent::Text {
-            text: "Title revised".to_owned()
-        }
-    );
-    app.apply_actions(vec![EditorAction::Undo]);
-    assert_eq!(
-        app.document().clip(clip).unwrap().content(),
-        &ClipContent::Text {
-            text: "Title".to_owned()
-        }
-    );
+    window.key_press(Key::Escape);
+    window.step();
+    window.step();
+    assert_eq!(text(&window), "Title");
+
+    start_typing(&mut window);
+    type_text(&mut window, " A");
+    type_text(&mut window, "B");
+    let app = window.state_mut();
+    app.apply_actions(vec![EditorAction::FinishTyping, EditorAction::Undo]);
+    assert_eq!(text(&window), "Title");
+}
+
+/// У свойства с ключами постоянное значение ничего не решает: поле показывает анимацию,
+/// правка ставит ключ на курсоре, а сброс снимает и ключи.
+#[test]
+fn editing_an_animated_property_sets_a_key_at_the_playhead() {
+    let mut project = Fixture::load(FixtureId::Demo).into_project();
+    let clip = project.tracks()[2].clips()[0].id();
+    let start = project.clip(clip).unwrap().start();
+    project
+        .set_clip_keyframe(clip, KeyframeParameter::Opacity, Time::ZERO, 20.0)
+        .unwrap();
+    let mut app = EditorApp::for_tests_with_project(AppConfig::default(), project);
+    app.state.select_clip(clip);
+    let later = Time::from_ticks(start.ticks() + 35_280_000);
+    app.apply_transport_action(TransportAction::Seek(later));
+    let mut window = Harness::builder()
+        .with_size(egui::vec2(1360.0, 1200.0))
+        .build_ui_state(|ui, app: &mut EditorApp| app.compose(ui), app);
+    window.step();
+    let slider = window
+        .get_all_by_label("Opacity")
+        .map(|node| node.rect())
+        .find(|rect| rect.width() > 60.0 && rect.height() < 30.0)
+        .expect("ползунок прозрачности на экране");
+    let middle = slider.center();
+    window.event(Event::PointerMoved(middle));
+    window.step();
+    window.event(pointer_button(middle, true));
+    window.step();
+    window.event(Event::PointerMoved(middle + Vec2::new(8.0, 0.0)));
+    window.step();
+    window.event(pointer_button(middle + Vec2::new(8.0, 0.0), false));
+    window.step();
+    window.step();
+
+    let shown = |window: &Harness<'_, EditorApp>, at| {
+        let clip = window.state().document().clip(clip).unwrap();
+        clip.evaluated_style_at(at).opacity
+    };
+    assert!(shown(&window, later) > 20.0, "правка не дошла до картинки");
+    assert_eq!(shown(&window, start), 20.0);
+
+    window.get_by_label("Reset Opacity").click();
+    window.step();
+    window.step();
+    assert_eq!(shown(&window, start), 100.0);
+    assert_eq!(shown(&window, later), 100.0);
+}
+
+fn pointer_button(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::default(),
+    }
 }

@@ -25,6 +25,29 @@ pub enum KeyframeParameter {
 }
 
 impl KeyframeParameter {
+    /// Значение параметра в готовом виде клипа.
+    pub fn read(self, style: &ClipStyle) -> f32 {
+        match self {
+            Self::PositionX => style.pos_x,
+            Self::PositionY => style.pos_y,
+            Self::Scale => style.scale_x(),
+            Self::Rotation => style.rotation,
+            Self::Opacity => style.opacity,
+            Self::Volume => style.volume,
+        }
+    }
+
+    pub fn write(self, style: &mut ClipStyle, value: f32) {
+        match self {
+            Self::PositionX => style.pos_x = value,
+            Self::PositionY => style.pos_y = value,
+            Self::Scale => style.set_scale_axes(value, style.scale_y()),
+            Self::Rotation => style.rotation = value,
+            Self::Opacity => style.opacity = value,
+            Self::Volume => style.volume = value,
+        }
+    }
+
     /// Все поддержанные дорожки в стабильном порядке для inspector и timeline-lanes.
     pub const ALL: [Self; 6] = [
         Self::PositionX,

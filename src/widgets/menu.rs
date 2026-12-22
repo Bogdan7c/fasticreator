@@ -17,7 +17,7 @@ use crate::widgets::chrome::toggle_switch;
 use crate::widgets::control::Selection;
 
 // Ширина меню: подписи пунктов должны читаться целиком.
-pub const MENU_WIDTH: f32 = 196.0;
+pub const MENU_WIDTH: f32 = 212.0;
 // Высота строки меню.
 pub const ROW_HEIGHT: f32 = 24.0;
 // Отступ текста внутри строки.

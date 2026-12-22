@@ -3,10 +3,10 @@
 План/статус: `docs/ui-readiness.md` (разделы 3, 5.8, 6, 8, 12). Код: `src/editor/{history,savepoint,gesture,action}.rs` + `controller.rs`.
 
 ## Модули
-- `history.rs` — `History` (снимки `Project` в `VecDeque` + курсор), `HISTORY_CAPACITY = 64`, `HistoryOutcome::{Restored(CommandOutcome), NothingToDo}`, `HistoryError::GestureOpen`. Снимки, а не журнал обратных команд: Undo возвращает состояние буквально.
+- `history.rs` — `History` (снимки `Project` в `VecDeque` + курсор), `HISTORY_CAPACITY = 200`, `HistoryOutcome::{Restored(CommandOutcome), NothingToDo}`, `HistoryError::GestureOpen`. Снимки, а не журнал обратных команд: Undo возвращает состояние буквально.
 - `savepoint.rs` — `SavePoint` (`Arc<Project>` эталон + `written` + кэш `dirty` + `saved_at` + `pending` + `failed`), `SaveState::{NeverSaved, Dirty, Saving, Saved, SaveFailed}`, метка записи `SaveTicket`, `SaveBegin{ticket, snapshot}`, `DocumentOrigin::{New, File{written_at}}`. Протокол: `begin_write(&document)` делает снимок и метку, `complete_write(ticket, written_at, &document)` ставит эталоном **записанный снимок** и пересчитывает dirty, `fail_write(ticket, &document)` отмечает отказ; ответ с чужой меткой игнорируется. `refresh()` вызывается на каждом переходе документа и после ответа записи. Контроллер: `begin_save() -> Option<SaveBegin>` (отказ, если запись уже идёт), `complete_save`, `fail_save`, `save_in_progress()`, `saved_at()`. `mark_saved` удалён — состояние сохранности ставит только подтверждённая запись. Подробности формата и пути файла: `mem:project-file`.
 - `gesture.rs` — `OpenGesture { changes: Vec<DocumentChange>, revision_at_begin }`, `GestureOutcome::{Committed(DocumentChange), NothingChanged, Cancelled, AlreadyClosed}`, `GestureError::AlreadyOpen`.
-- `action.rs` — `EditorAction::{Command, BeginGesture, CommitGesture, CancelGesture, Undo, Redo}`: низкоуровневый маршрут editor-команд; шаг 19 добавил над ним application-owned intent router, см. `mem:editor-actions`.
+- `action.rs` — `EditorAction::{Command, BeginGesture, FinishTyping, CommitGesture, CancelGesture, Undo, Redo}`: низкоуровневый маршрут editor-команд; шаг 19 добавил над ним application-owned intent router, см. `mem:editor-actions`.
 
 ## Инварианты
 - Ревизия `DocumentRevision` отражает только актуальность чужого расчёта: растёт на каждом настоящем изменении, включая Undo/Redo и смену проекта, и НИКОГДА не уменьшается. Dirty ревизией не считается.
@@ -15,6 +15,7 @@
 - Правило посторонних команд одно: любая команда во время жеста входит в этот жест (включая удаление объекта жеста). Проверка «изменился ли документ» — по ревизии (`OpenGesture::changed_since`), она O(1).
 - `undo`/`redo` во время открытого жеста => `HistoryError::GestureOpen`; `can_undo()/can_redo()` возвращают false и во время жеста (кнопки гаснут).
 - Новое изменение после Undo стирает повторяемую ветку (`History::record` обрезает хвост по курсору).
+- Набор текста: подряд идущие `ClipTextChanged` складываются в одну запись (`History::extend`), пока не придёт `finish_typing`, Undo/Redo или другая команда.
 - Граница памяти: `HISTORY_CAPACITY` записей, вытесняются самые старые (включая начальное состояние); число отмен после переполнения = `HISTORY_CAPACITY - 1`.
 - Жест при внешних событиях: потеря фокуса окна и отпущенная кнопка без подтверждения панели => подтверждение; `replace_document(document, DocumentOrigin)` => жест снимается, история и savepoint начинаются заново; `DocumentOrigin::New` даёт `NeverSaved`, `DocumentOrigin::File{written_at}` даёт `Saved` с временем файла.
 - Dirty не считается по ревизии: эталон сравнения — содержимое, а не счётчик. Правка во время идущей записи оставляет `Dirty`, потому что эталоном становится записанный снимок, а не текущий документ.

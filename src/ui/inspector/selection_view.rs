@@ -5,10 +5,12 @@
 //! Благодаря этому UI не читает внутренние поля модели и не может адресовать клип по позиции.
 
 use crate::editor::EditorCommand;
+use crate::editor::style_edit::{commands_for_look, commands_for_reset};
 use crate::model::clip_style::ClipStyle;
 use crate::model::creative::TextStyle;
 use crate::model::effects::EffectTarget;
 use crate::model::ids::ClipId;
+use crate::model::keyframe::KeyframeParameter;
 use crate::model::media::MediaKind;
 use crate::model::project::{Clip, ClipContent, ClipFades, ClipMotion, LinkPolicy, Project, Speed};
 use crate::model::time::Time;
@@ -77,6 +79,8 @@ struct SelectionItem<'project> {
 /// undo/redo и смена проекта не оставляют здесь stale ссылок или самостоятельной копии модели.
 #[derive(Debug, Clone)]
 pub(crate) struct InspectorSelection<'project> {
+    /// Анимированные свойства показываются такими, какие они на курсоре.
+    playhead: Time,
     /// Выбранные существующие клипы в порядке выделения.
     items: Vec<SelectionItem<'project>>,
     /// Capabilities — пересечение возможностей всех объектов, а не объединение.
@@ -85,7 +89,11 @@ pub(crate) struct InspectorSelection<'project> {
 
 impl<'project> InspectorSelection<'project> {
     /// Собрать read-only срез по устойчивым идентификаторам из UI selection.
-    pub(crate) fn from_project(project: &'project Project, selection: &ClipSelection) -> Self {
+    pub(crate) fn from_project(
+        project: &'project Project,
+        selection: &ClipSelection,
+        playhead: Time,
+    ) -> Self {
         let mut items = Vec::new();
         for clip_id in selection.clips() {
             let Some((clip, track_locked)) = project
@@ -102,10 +110,10 @@ impl<'project> InspectorSelection<'project> {
                 track_locked,
             });
         }
-        Self::from_items(items)
+        Self::from_items(items, playhead)
     }
 
-    fn from_items(items: Vec<SelectionItem<'project>>) -> Self {
+    fn from_items(items: Vec<SelectionItem<'project>>, playhead: Time) -> Self {
         let capabilities = SelectionCapabilities {
             visual: all_items(&items, is_visual),
             video: all_items(&items, is_video),
@@ -115,6 +123,7 @@ impl<'project> InspectorSelection<'project> {
         Self {
             items,
             capabilities,
+            playhead,
         }
     }
 
@@ -127,6 +136,7 @@ impl<'project> InspectorSelection<'project> {
                 .filter(|item| item.clip.accepts_effects_on(target))
                 .copied()
                 .collect(),
+            self.playhead,
         )
     }
 
@@ -168,7 +178,8 @@ impl<'project> InspectorSelection<'project> {
         &self,
         read: impl Fn(&ClipStyle) -> T,
     ) -> PropertyValue<T> {
-        common_value(self.items.iter().map(|item| read(item.clip.style())))
+        let looks = self.items.iter().map(|item| self.look(item.clip));
+        common_value(looks.map(|look| read(&look)))
     }
 
     /// Свойство самих клипов, общее для выделения либо смешанное.
@@ -258,16 +269,29 @@ impl<'project> InspectorSelection<'project> {
     ) -> Option<EditorCommand> {
         let mut parts = Vec::new();
         for item in &self.items {
-            let mut style = item.clip.style().clone();
-            change(&mut style);
-            if style != *item.clip.style() {
-                parts.push(EditorCommand::SetClipStyle {
-                    clip: item.id,
-                    style,
-                });
-            }
+            let mut look = self.look(item.clip);
+            change(&mut look);
+            parts.extend(commands_for_look(item.clip, self.playhead, &look));
         }
         pack_commands(parts)
+    }
+
+    /// Сбрасывает часть вида вместе с её ключевыми кадрами.
+    pub(crate) fn reset_style(
+        &self,
+        parameters: &[KeyframeParameter],
+        reset: impl Fn(&mut ClipStyle),
+    ) -> Option<EditorCommand> {
+        let parts = self.items.iter().flat_map(|item| {
+            let mut initial = item.clip.style().clone();
+            reset(&mut initial);
+            commands_for_reset(item.clip, parameters, &initial)
+        });
+        pack_commands(parts.collect())
+    }
+
+    fn look(&self, clip: &Clip) -> ClipStyle {
+        clip.evaluated_style_at(self.playhead)
     }
 
     /// Собрать команду постоянной скорости для всех выбранных клипов.
@@ -380,7 +404,7 @@ mod tests {
         let mut state = UiState::default();
         state.select_clip(audio);
 
-        let view = InspectorSelection::from_project(&project, state.selection());
+        let view = InspectorSelection::from_project(&project, state.selection(), Time::ZERO);
 
         assert_eq!(
             view.capabilities(),
@@ -404,7 +428,7 @@ mod tests {
         let mut state = UiState::default();
         state.set_selection(&[first, second], false);
 
-        let view = InspectorSelection::from_project(&project, state.selection());
+        let view = InspectorSelection::from_project(&project, state.selection(), Time::ZERO);
 
         assert!(view.style_value(|style| style.opacity).is_mixed());
         assert_eq!(view.len(), 2);
@@ -417,7 +441,7 @@ mod tests {
         let second = project.tracks()[1].clips()[1].id();
         let mut state = UiState::default();
         state.set_selection(&[first, second], false);
-        let view = InspectorSelection::from_project(&project, state.selection());
+        let view = InspectorSelection::from_project(&project, state.selection(), Time::ZERO);
 
         let command = view
             .change_style(|style| style.opacity = 50.0)

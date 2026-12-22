@@ -3,7 +3,7 @@
 //! Здесь живёт только представление и сбор `EditorAction`. Значения, capabilities и адресация
 //! клипов приходят из `selection_view`, а единственной точкой мутации остаётся контроллер.
 
-use egui::{Align2, FontId, Key, Sense, TextEdit, Ui, Vec2};
+use egui::{Button, Key, Sense, TextEdit, Ui, Vec2};
 
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
@@ -15,14 +15,17 @@ use crate::model::project::{ClipFades, Project, Speed};
 use crate::model::settings::FrameSize;
 use crate::model::time::Time;
 use crate::widgets::chrome::{
-    IconButtonSpec, cyan_button_with, icon_button_with, toggle_switch_with,
+    IconButtonSpec, icon_button_with, report_button_accessibility, toggle_switch_with,
 };
 use crate::widgets::control::{Availability, Selection};
+use crate::widgets::diamond::{DiamondFill, paint_diamond};
 use crate::widgets::icons::IconKind;
 use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberValue};
 
 use super::creative;
-use super::rows::{DragLifecycle, FIELD_WIDTH, NumberRowSpec, number_row, section_header};
+use super::rows::{
+    DragLifecycle, FIELD_WIDTH, NumberRowSpec, label_column, number_row, section_header,
+};
 use super::selection_view::{InspectorSelection, PropertyValue, TRACK_LOCKED_REASON};
 use super::timing;
 
@@ -40,27 +43,12 @@ const PERCENT_MAX: f32 = 200.0;
 /// Crop оставляет минимум видимой области: окончательную пару границ нормализует модель.
 const CROP_MAX_PERCENT: f64 = 95.0;
 /// Ширина поля текста в инспекторе.
-const TEXT_FIELD_WIDTH: f32 = 196.0;
+const TEXT_ROWS: usize = 2;
+const TEXT_RIGHT_MARGIN: f32 = 12.0;
 
-/// Временный черновик текста, привязанный к конкретному widget ID и read-only значению.
-///
-/// Если документ или selection изменились, `value` уже не совпадёт и черновик отбрасывается.
-#[derive(Debug, Clone, PartialEq)]
-struct TextDraft {
-    /// Значение, для которого пользователь начал набор.
-    value: PropertyValue<String>,
-    /// Незавершённый ввод пользователя.
-    text: String,
-}
-
-impl Default for TextDraft {
-    fn default() -> Self {
-        Self {
-            value: PropertyValue::Mixed,
-            text: String::new(),
-        }
-    }
-}
+/// Текст на момент, когда поле получило фокус: к нему возвращает `Escape`.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct TextBefore(String);
 
 /// Изменяемые части keyframe-секции, сгруппированные по одному UI-кадру.
 ///
@@ -138,7 +126,6 @@ pub(crate) fn show(
             &mut drag,
             &mut commands,
         );
-        show_global_reset(ui, config, selection, availability, &mut commands);
         // Ключевые кадры доступны одному клипу: у нескольких разные шкалы времени.
         let mut keyframe_controls = KeyframeControls {
             availability,
@@ -153,6 +140,7 @@ pub(crate) fn show(
             playhead,
             &mut keyframe_controls,
         );
+        show_global_reset(ui, selection, availability, &mut commands);
 
         let mut actions = Vec::new();
         if drag.started {
@@ -161,6 +149,9 @@ pub(crate) fn show(
         actions.extend(commands.into_iter().map(EditorAction::Command));
         if drag.finished {
             actions.push(EditorAction::CommitGesture);
+        }
+        if drag.typing_finished {
+            actions.push(EditorAction::FinishTyping);
         }
         actions
     })
@@ -211,7 +202,7 @@ fn show_picture(
 ) {
     let capabilities = part.capabilities();
     if capabilities.text {
-        show_text(ui, config, part, availability, commands);
+        show_text(ui, config, part, availability, drag, commands);
         creative::show_text_style(ui, config, part, availability, drag, commands);
     }
     let frame = document.settings().frame_size();
@@ -260,7 +251,7 @@ fn show_keyframes(
             continue;
         }
         let track = clip.keyframes().track(parameter);
-        let value = keyframe_value(&evaluated, parameter);
+        let value = parameter.read(&evaluated);
         let row = keyframe_number_spec(parameter, frame);
         ui.horizontal(|line| {
             line.set_width(line.available_width());
@@ -274,20 +265,20 @@ fn show_keyframes(
             } else {
                 config.theme.text_secondary
             };
-            line.painter().text(
-                response.rect.center(),
-                Align2::CENTER_CENTER,
-                // Пустой контур нельзя спутать с анимируемой дорожкой: заполненный ромб
-                // показывает наличие ключей, а акцентный — ключ именно в playhead.
-                if track.is_animated() { "◆" } else { "◇" },
-                FontId::proportional(14.0),
-                color,
-            );
+            // Контур нельзя спутать с анимируемой дорожкой: закрашенный ромб показывает
+            // наличие ключей, а акцентный — ключ именно на курсоре.
+            let fill = if track.is_animated() {
+                DiamondFill::Solid
+            } else {
+                DiamondFill::Outline
+            };
+            paint_diamond(line.painter(), response.rect.center(), color, fill);
             let tooltip = if is_current_key {
                 format!("Remove {} keyframe at the playhead", parameter.label())
             } else {
                 format!("Add {} keyframe at the playhead", parameter.label())
             };
+            report_button_accessibility(&response, controls.availability, &tooltip);
             if response.on_hover_text(tooltip).clicked() {
                 controls.commands.push(if is_current_key {
                     EditorCommand::DeleteClipKeyframe {
@@ -308,8 +299,7 @@ fn show_keyframes(
             // Иначе её минимальная ширина раздвигает resizable inspector между кадрами и
             // сдвигает canvas ровно в момент pointer gesture. Обычные transform controls выше
             // сохраняют slider для постоянного значения; здесь изменение всё равно создаёт ключ.
-            line.colored_label(config.theme.text_secondary, row.label);
-            line.add_space(6.0);
+            label_column(line, row.label, config);
             let number_spec = NumberSpec::new(row.id_salt, row.label)
                 .suffix(row.suffix)
                 .range(f64::from(*row.range.start())..=f64::from(*row.range.end()))
@@ -362,18 +352,6 @@ fn keyframe_parameter_supported(stream: MediaKind, parameter: KeyframeParameter)
     match stream {
         MediaKind::Video => true,
         MediaKind::Audio => parameter == KeyframeParameter::Volume,
-    }
-}
-
-/// Берём вычисленное значение конкретного параметра из единого style-snapshot.
-fn keyframe_value(style: &ClipStyle, parameter: KeyframeParameter) -> f32 {
-    match parameter {
-        KeyframeParameter::PositionX => style.pos_x,
-        KeyframeParameter::PositionY => style.pos_y,
-        KeyframeParameter::Scale => style.scale_x(),
-        KeyframeParameter::Rotation => style.rotation,
-        KeyframeParameter::Opacity => style.opacity,
-        KeyframeParameter::Volume => style.volume,
     }
 }
 
@@ -442,7 +420,7 @@ fn selection_summary(ui: &mut Ui, config: &AppConfig, selection: &InspectorSelec
     });
     let label = part.single_clip().map_or_else(
         || format!("{} clips selected", selection.len()),
-        |clip| clip.name().to_owned(),
+        |clip| clip.title().to_owned(),
     );
     ui.add(
         egui::Label::new(egui::RichText::new(label).color(config.theme.text_primary)).truncate(),
@@ -469,7 +447,15 @@ fn show_transform(
         Some("Reset Position & Size"),
         availability,
     ) {
-        push_style_command(selection, commands, reset_transform);
+        commands.extend(selection.reset_style(
+            &[
+                KeyframeParameter::PositionX,
+                KeyframeParameter::PositionY,
+                KeyframeParameter::Scale,
+                KeyframeParameter::Rotation,
+            ],
+            reset_transform,
+        ));
     }
 
     let uniform = selection.style_value(|style| style.uniform_scale);
@@ -835,9 +821,11 @@ fn show_opacity(
     commands: &mut Vec<EditorCommand>,
 ) {
     if section_header(ui, config, "Opacity", Some("Reset Opacity"), availability) {
-        push_style_command(selection, commands, |style| {
-            style.opacity = ClipStyle::default().opacity;
-        });
+        commands.extend(
+            selection.reset_style(&[KeyframeParameter::Opacity], |style| {
+                style.opacity = ClipStyle::default().opacity;
+            }),
+        );
     }
     if let Some(value) = number_row(
         ui,
@@ -933,9 +921,11 @@ fn show_audio(
     commands: &mut Vec<EditorCommand>,
 ) {
     if section_header(ui, config, "Audio", Some("Reset clip volume"), availability) {
-        push_style_command(selection, commands, |style| {
-            style.volume = ClipStyle::default().volume;
-        });
+        commands.extend(
+            selection.reset_style(&[KeyframeParameter::Volume], |style| {
+                style.volume = ClipStyle::default().volume;
+            }),
+        );
     }
     if let Some(value) = number_row(
         ui,
@@ -964,80 +954,71 @@ fn show_text(
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
     availability: Availability,
+    drag: &mut DragLifecycle,
     commands: &mut Vec<EditorCommand>,
 ) {
     let _ = section_header(ui, config, "Text", None, availability);
-    ui.horizontal(|row| {
-        row.colored_label(config.theme.text_secondary, "Text content");
-        if let Some(command) = text_editor(row, selection.text_value(), availability)
-            .and_then(|text| selection.set_text(text))
-        {
-            commands.push(command);
-        }
-    });
+    if let Some(text) = text_editor(ui, selection.text_value(), availability, drag) {
+        commands.extend(selection.set_text(text));
+    }
 }
 
-/// Набор text property с draft, который не переживает смену selection или значения документа.
+/// Поле текста титра. Картинка меняется с каждой буквой, Enter начинает новую строку.
+///
+/// `Escape` возвращает текст, с которого начали. При смене выделения или значения документа
+/// незаконченный набор забывается.
 fn text_editor(
     ui: &mut Ui,
     value: PropertyValue<String>,
     availability: Availability,
+    drag: &mut DragLifecycle,
 ) -> Option<String> {
     let id = ui.make_persistent_id("text-content");
-    let mut draft = ui
-        .data_mut(|data| data.remove_temp::<TextDraft>(id))
-        .filter(|draft| draft.value == value)
-        .unwrap_or_else(|| TextDraft {
-            text: value.single().cloned().unwrap_or_default(),
-            value: value.clone(),
-        });
-    let mut editor = TextEdit::singleline(&mut draft.text)
+    let current = value.single().cloned().unwrap_or_default();
+    let before = ui.data(|data| data.get_temp::<TextBefore>(id));
+    let mut text = current.clone();
+    let mut editor = TextEdit::multiline(&mut text)
         .id(id)
-        .desired_width(TEXT_FIELD_WIDTH);
+        .desired_rows(TEXT_ROWS)
+        .desired_width(ui.available_width() - TEXT_RIGHT_MARGIN);
     if value.is_mixed() {
         editor = editor.hint_text("Mixed — type to replace");
     }
     // `add_enabled` сохраняет место и оформляет недоступность, но не пропускает ввод на замке.
     let response = ui.add_enabled(availability.is_enabled(), editor);
+    let response = response.on_hover_text("Text content");
     if !availability.is_enabled() {
         return None;
     }
-    if response.has_focus() && ui.input(|input| input.key_pressed(Key::Escape)) {
-        ui.data_mut(|data| data.remove_temp::<TextDraft>(id));
-        return None;
+    if response.gained_focus() {
+        ui.data_mut(|data| data.insert_temp(id, TextBefore(current.clone())));
     }
-    let submitted = response.lost_focus()
-        || (response.has_focus() && ui.input(|input| input.key_pressed(Key::Enter)));
-    if submitted {
-        ui.data_mut(|data| data.remove_temp::<TextDraft>(id));
-        return (draft.text != value.single().cloned().unwrap_or_default() || value.is_mixed())
-            .then_some(draft.text);
+    if response.lost_focus() {
+        drag.typing_finished = true;
+        ui.data_mut(|data| data.remove_temp::<TextBefore>(id));
+        if ui.input(|input| input.key_pressed(Key::Escape)) {
+            return before.map(|TextBefore(text)| text);
+        }
     }
-    ui.data_mut(|data| data.insert_temp(id, draft));
-    None
+    (text != current).then_some(text)
 }
 
 /// Глобальный reset остаётся отдельным, явно названным действием.
 fn show_global_reset(
     ui: &mut Ui,
-    config: &AppConfig,
     selection: &InspectorSelection<'_>,
     availability: Availability,
     commands: &mut Vec<EditorCommand>,
 ) {
     ui.add_space(16.0);
-    if cyan_button_with(
-        ui,
-        IconKind::Reset,
-        "Reset all clip properties",
-        availability,
-        config,
-    )
-    .clicked()
-    {
+    // Кнопка не бирюзовая: этим цветом выделены главные действия, а сброс стирает работу.
+    let reset = Button::new("Reset all clip properties");
+    if ui.add_enabled(availability.is_enabled(), reset).clicked() {
         // Группа применяется целиком: вид, скорость и нарастания не расходятся.
         let parts: Vec<EditorCommand> = [
-            selection.change_style(|current| *current = ClipStyle::default()),
+            selection.reset_style(&KeyframeParameter::ALL, |current| {
+                *current = ClipStyle::default();
+            }),
             selection.set_reversed(false),
             selection.set_speed(Speed::NORMAL),
             selection.change_fades(|_| ClipFades::default()),

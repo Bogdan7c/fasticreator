@@ -157,7 +157,7 @@ impl BuiltInEffect {
             Self::Vignette => "Vignette",
             Self::FlipHorizontal => "Flip horizontally",
             Self::FlipVertical => "Flip vertically",
-            Self::ColorAdjust => "Colour adjustments",
+            Self::ColorAdjust => "Color adjustments",
             Self::Tint => "Tint",
             Self::Monochrome => "Black & white",
             Self::Equalizer => "Equalizer",

@@ -110,7 +110,10 @@ fn tile(ui: &mut Ui, entry: CreativeEntry, width: f32, config: &AppConfig) -> bo
         config.theme.text_primary,
     );
     report_button_accessibility(&response, Availability::enabled(), entry.label());
-    response.on_hover_text(hint(entry)).clicked()
+    // Второй щелчок двойного нажатия не считается: он поставил бы второй такой же титр.
+    let clicked = response.clicked() && !response.double_clicked();
+    response.on_hover_text(hint(entry));
+    clicked
 }
 
 const fn hint(entry: CreativeEntry) -> &'static str {

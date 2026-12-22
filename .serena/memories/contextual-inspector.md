@@ -9,10 +9,11 @@
 - Capability — пересечение, не объединение: audio selection не видит video/visual properties; mixed-type multi-selection получает лишь общее (например, speed).
 - `Mixed` никогда не подменяется значением primary clip. Command создаётся только в ответ на явную правку; multi-edit — один staged `EditorCommand::Group`, поэтому atomic и одна Undo.
 - Inspector вложен в `ui.push_id(("inspector-selection", selection.scope_key()))`, где key содержит все выбранные ClipId в порядке selection. Черновик/focus предыдущего объекта не может примениться после смены selection.
-- `change_style` копирует стиль каждого клипа, но closure меняет только намеренно выбранное поле. Локальный `Reset Position & Size` затрагивает только scale/position/rotation; speed, volume, crop, opacity и correction сохраняются. Глобальный reset имеет отдельную кнопку «Reset all clip properties».
+- `InspectorSelection` знает playhead: значения читаются через `evaluated_style_at`, а `change_style` идёт через `editor::style_edit::commands_for_look` — анимированное свойство получает ключ на курсоре, остальные меняются в `ClipStyle`. Тем же правилом пользуются canvas и кнопка поворота.
+- `reset_style(parameters, …)` сбрасывает свойства вместе с их ключами (`commands_for_reset`). `change_style` меняет только намеренно выбранное поле. Локальный `Reset Position & Size` затрагивает только scale/position/rotation; speed, volume, crop, opacity и correction сохраняются. Глобальный reset имеет отдельную кнопку «Reset all clip properties».
 - Clip volume — свойство `ClipStyle`; это не monitoring volume. Speed — `Clip::speed`.
 - Advanced blend/stabilization/denoise/auto reframe/animation не имеют executor: UI показывает unavailable, не рабочие toggle. Basic correction хранится в legacy `ClipStyle`, но synthetic preview её ещё не композитит.
-- Text имеет свою document boundary: `Project::set_clip_text(ClipId, String)` требует text content и unlocked track, возвращает typed `ClipOpError::TextContentExpected` для media. Путь команды: `EditorCommand::SetClipText` → `DocumentChange::ClipTextChanged`.
+- Text имеет свою document boundary: `Project::set_clip_text(ClipId, String)` требует text content и unlocked track, возвращает typed `ClipOpError::TextContentExpected` для media. Поле текста многострочное и живое: каждая буква — команда, `EditorAction::FinishTyping` на потере фокуса закрывает запись истории, `Escape` возвращает исходный текст. Подпись титра — `Clip::title()`. Путь команды: `EditorCommand::SetClipText` → `DocumentChange::ClipTextChanged`.
 
 ## Проверки
 - Acceptance и ограничения: `docs/ui-readiness.md` §5.19 и №55–58.
@@ -22,4 +23,4 @@
 ## Inspector keyframes (шаг 16)
 
 - Секция `Keyframes` доступна только `InspectorSelection::single_clip()` и только при playhead внутри клипа. Она читает `Clip::evaluated_style_at`, а не постоянный style.
-- `◇` означает постоянное свойство, `◆` — анимируемую дорожку вне текущего ключа, accent `◆` — ключ в playhead. Клик создаёт/удаляет ключ; числовой ввод делает upsert; Hold/Linear меняется отдельной command. Inspector scope по selection не допускает переноса ключей на другой clip.
+- Ромб рисует `widgets::diamond` (в шрифте нет ◇, ▼): контур — постоянное свойство, закрашенный — анимируемая дорожка, accent — ключ в playhead. Клик создаёт/удаляет ключ; числовой ввод делает upsert; Hold/Linear меняется отдельной command. Inspector scope по selection не допускает переноса ключей на другой clip.

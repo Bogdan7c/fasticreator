@@ -25,7 +25,7 @@ use crate::state::canvas::{CanvasGesture, CanvasMode, CanvasOperation, ProjectPo
 // Импортируем корневое состояние: selection, playhead и canvas-state живут в одном UI owner.
 use crate::state::UiState;
 
-use super::transform_commands::commands_for_transform_drag;
+use crate::editor::style_edit::commands_for_look;
 
 // Экранный размер hit-зоны угловых handles. Это размер интеракции, а не смещение изображения.
 const HANDLE_SIZE: f32 = 12.0;
@@ -401,7 +401,7 @@ fn draw_overlay(
         CanvasMode::Transform => {
             draw_transform_handles(painter, interaction_rect, &outer, center, config)
         }
-        CanvasMode::Crop => draw_crop_handles(painter, viewport, geometry, style.crop(), config),
+        CanvasMode::Crop => draw_crop_handles(painter, viewport, geometry, style.crop()),
     }
 }
 
@@ -452,7 +452,6 @@ fn draw_crop_handles(
     viewport: ViewportTransform,
     geometry: ObjectGeometry,
     crop: CropInsets,
-    config: &AppConfig,
 ) {
     let corners = project_polygon(viewport, geometry.crop_corners(crop));
     painter.add(Shape::closed_line(
@@ -462,13 +461,6 @@ fn draw_crop_handles(
     for corner in corners {
         painter.circle_filled(corner, HANDLE_SIZE * 0.5, Color32::from_rgb(255, 172, 48));
     }
-    painter.text(
-        viewport.project_to_viewport(geometry.center),
-        Align2::CENTER_CENTER,
-        "Crop",
-        FontId::proportional(12.0),
-        config.theme.text_primary,
-    );
 }
 
 // Определяем intent pointer-операции, давая handles приоритет над телом объекта.
@@ -601,14 +593,9 @@ fn update_drag(
     // Неподвижный указатель и clamp crop не создают лишнего document revision. Активные
     // дорожки получают keyframe в playhead, остальные поля остаются постоянным ClipStyle.
     actions.extend(
-        commands_for_transform_drag(
-            target.clip,
-            state.player.playhead(),
-            gesture.operation,
-            &next_style,
-        )
-        .into_iter()
-        .map(EditorAction::Command),
+        commands_for_look(target.clip, state.player.playhead(), &next_style)
+            .into_iter()
+            .map(EditorAction::Command),
     );
 }
 

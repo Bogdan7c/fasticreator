@@ -22,7 +22,7 @@ use super::outcome::{CommandOutcome, DocumentChange};
 /// Сколько состояний держит история по умолчанию.
 /// Одна запись — полный снимок документа, поэтому граница задана числом записей:
 /// память истории ограничена сверху, а самые старые состояния забываются первыми.
-pub const HISTORY_CAPACITY: usize = 64;
+pub const HISTORY_CAPACITY: usize = 200;
 
 // Одна запись истории: состояние документа и изменение, которое к нему привело.
 #[derive(Debug, Clone)]
@@ -84,6 +84,17 @@ impl History {
             cursor: 0,
             // Граница памяти истории.
             capacity,
+        }
+    }
+
+    /// Продолжает последнюю запись тем же изменением: отмена вернёт сразу к его началу.
+    /// Если последняя запись про другое, заводится новая.
+    pub(super) fn extend(&mut self, document: &Project, change: DocumentChange) {
+        let is_last = self.cursor + 1 == self.entries.len();
+        if self.cursor > 0 && is_last && self.entries[self.cursor].change == change {
+            self.entries[self.cursor].document = document.clone();
+        } else {
+            self.record(document, change);
         }
     }
 

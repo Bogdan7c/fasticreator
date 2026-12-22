@@ -561,3 +561,34 @@ fn comma_and_period_nudge_the_clip_or_its_footage() {
     assert_eq!(spans[1], (2.0 + frame, 6.0 + frame));
     assert_eq!(spans, window.spans(TrackKind::Audio));
 }
+
+/// Курсор ровно на склейке показывает первый кадр правого клипа — его и замораживаем.
+#[test]
+fn freeze_frame_works_exactly_on_a_cut() {
+    let mut window = Window::new();
+    window.seek(3.0);
+    window.press(Modifiers::CTRL, Key::B);
+    window.press(Modifiers::ALT, Key::F);
+    let video = window.clips(TrackKind::Video);
+    let motions: Vec<ClipMotion> = video.iter().map(|clip| clip.motion()).collect();
+    let expected = [ClipMotion::Forward, ClipMotion::Hold, ClipMotion::Forward];
+    assert_eq!(motions, expected);
+    assert_eq!(video[1].start(), seconds(3.0));
+    assert_eq!(video[1].source_start(), seconds(3.0));
+}
+
+/// Обрезка, открытая клавишей, — такой же жест, как открытая кнопкой: `Escape` из неё выходит.
+#[test]
+fn escape_leaves_the_crop_opened_from_the_keyboard() {
+    use crate::state::canvas::CanvasMode;
+    let mut window = Window::new();
+    let clip = window.video(0);
+    window.app().state.select_clip(clip);
+    window.press(Modifiers::SHIFT, Key::C);
+    assert_eq!(window.app().state.canvas.mode(), CanvasMode::Crop);
+    assert!(window.app().controller.gesture_active());
+    window.press(Modifiers::NONE, Key::Escape);
+    assert_eq!(window.app().state.canvas.mode(), CanvasMode::Transform);
+    assert!(!window.app().controller.gesture_active());
+    assert!(!window.app().controller.can_undo());
+}
