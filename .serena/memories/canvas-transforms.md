@@ -39,6 +39,6 @@ The media renderer is intentionally unchanged. The overlay draws a cyan/orange/w
 
 ## Masks in the player (2026-12)
 - `state/mask_tool.rs::MaskTool` owns which mask is open, the contour being drawn and the gesture. `preview/mask_figure.rs` is pure geometry (handles, hit, drag), `preview/mask_canvas.rs` paints and reads input. The mask overlay runs before the clip frame; while it is open the clip frame is not shown.
-- Escape closes the mask or cancels drawing, Enter closes the contour, Delete belongs to the open mask and never deletes the clip until the selection or input zone changes. Opening crop closes the mask and vice versa.
+- Escape closes the mask or cancels drawing, Enter closes the contour, Delete belongs to the open mask while the player or the inspector is used (`MaskTool::claim_delete`); a press on the timeline or library gives it back to clips (`release_delete`); during a mask drag it does nothing. Opening crop closes the mask; any inspector edit first finishes an open crop (`finish_open_crop` in `layout.rs`).
 - Accent lines have a dark backing (`paint_line`): accent alone is lost on a picture of the same colour.
 - Tests: `app/mask_tests.rs`, `preview/mask_figure_tests.rs`, goldens `mask-shape`, `mask-contour`, `blend-list`.

@@ -6,9 +6,11 @@
 //! | Модуль | За что отвечает |
 //! | --- | --- |
 //! | `parameter` | Числовые ручки: имена, пределы, значения |
+//! | `anchor` | Смена привязки без прыжка на экране |
 //! | `contour` | Точки контура и правка его формы |
 //! | `plane` | Перевод места между клипом и кадром |
 //! | `stack` | Список масок одного владельца |
+mod anchor;
 mod contour;
 mod parameter;
 mod plane;
@@ -18,6 +20,8 @@ pub use contour::{Contour, ContourPoint, MaskVector};
 pub use parameter::{MaskParameter, MaskUnit, MaskValues};
 pub use plane::MaskPlane;
 pub use stack::MaskStack;
+
+use anchor::AnchorChange;
 
 use crate::model::{
     clip_style::ClipStyle,
@@ -323,10 +327,10 @@ impl Mask {
     /// Меняет выключатели. Приклеивая маску к другому, оставляем её на том же месте кадра:
     /// `clip_look` — вид клипа, который сейчас на экране.
     pub(crate) fn set_settings(&mut self, settings: MaskSettings, clip_look: &ClipStyle) {
-        let moved = settings.anchor != self.settings.anchor;
-        // Ключи описывают путь в прежних координатах; пересчитать их можно только по одному.
-        if moved && !self.keyframes.is_animated() {
-            self.values = reanchored(&self.values, settings.anchor, clip_look);
+        if settings.anchor != self.settings.anchor {
+            let change = AnchorChange::new(settings.anchor, clip_look);
+            self.keyframes = change.keys(&self.keyframes, &self.values);
+            self.values = change.values(&self.values);
         }
         self.settings = settings;
     }
@@ -459,47 +463,6 @@ impl Mask {
         self.keyframes = MaskKeyframes::default();
         self.poses.clear();
     }
-}
-
-/// Те же место, поворот и размер на экране, но от другого начала отсчёта.
-fn reanchored(values: &MaskValues, anchor: MaskAnchor, clip: &ClipStyle) -> MaskValues {
-    let plane = MaskPlane::new(MaskAnchor::Clip, clip);
-    let MaskVector { x, y } = plane.scale();
-    // Растянутая неровно маска точно не пересчитывается: берём средний масштаб.
-    let average = (x * y).sqrt();
-    let place = MaskVector::new(
-        values.get(MaskParameter::PositionX),
-        values.get(MaskParameter::PositionY),
-    );
-    let (place, turn, growth) = match anchor {
-        MaskAnchor::Frame => (plane.to_frame(place), clip.rotation, (x, y, average)),
-        MaskAnchor::Clip => {
-            let growth = (1.0 / x, 1.0 / y, 1.0 / average);
-            (plane.place_on(place), -clip.rotation, growth)
-        }
-    };
-    let grown = |parameter, factor| values.get(parameter) * factor;
-    values
-        .with(MaskParameter::PositionX, place.x)
-        .with(MaskParameter::PositionY, place.y)
-        .with(
-            MaskParameter::Rotation,
-            values.get(MaskParameter::Rotation) + turn,
-        )
-        .with(MaskParameter::Width, grown(MaskParameter::Width, growth.0))
-        .with(
-            MaskParameter::Height,
-            grown(MaskParameter::Height, growth.1),
-        )
-        .with(MaskParameter::Scale, grown(MaskParameter::Scale, growth.2))
-        .with(
-            MaskParameter::Feather,
-            grown(MaskParameter::Feather, growth.2),
-        )
-        .with(
-            MaskParameter::Expansion,
-            grown(MaskParameter::Expansion, growth.2),
-        )
 }
 
 #[cfg(test)]

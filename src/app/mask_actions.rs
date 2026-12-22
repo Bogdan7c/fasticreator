@@ -21,10 +21,9 @@ impl EditorApp {
 
     fn start_mask_drawing(&mut self, clip: ClipId, owner: MaskOwner) {
         // Рисовать вслепую нельзя: контур ставят по картинке.
-        if self.is_shown(clip) {
-            self.state.mask_tool.draw(clip, owner);
-        } else {
-            self.state.notify(DRAWING_OUT_OF_SIGHT);
+        match self.out_of_sight(clip, DRAWING_OUT_OF_SIGHT) {
+            None => self.state.mask_tool.draw(clip, owner),
+            Some(reason) => self.state.notify(reason),
         }
     }
 
@@ -54,6 +53,15 @@ impl EditorApp {
                 self.edit_clip_mask(clip, MaskEdit::Remove { mask });
             }
         }
+    }
+
+    /// Пока маску тянут, Delete молчит: дальше по цепочке он удалил бы клип.
+    pub(super) fn ignore_delete_under_the_hand(&self, ui: &egui::Ui) {
+        ui.input_mut(|input| {
+            for key in [Key::Backspace, Key::Delete] {
+                input.consume_key(Modifiers::NONE, key);
+            }
+        });
     }
 
     /// Отмена во время рисования убирает последнюю точку: контура в истории ещё нет.

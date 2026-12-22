@@ -242,6 +242,11 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             // Разделитель резервирует лишнюю полоску в отступе: зазор у нас уже задан токенами.
             .show_separator_line(false)
             .show(ui, |ui| {
+                let pressed = ui.input(|input| input.pointer.any_pressed());
+                if pressed && ui.rect_contains_pointer(ui.max_rect()) {
+                    // Крутят ручки открытой маски: Delete снова относится к ней.
+                    app.state.mask_tool.claim_delete();
+                }
                 // Содержимое длиннее панели прокручивается: иначе свойства обрезались бы молча.
                 let page = inspector::page(&app.state, app.controller.document());
                 ScrollArea::vertical()
@@ -275,6 +280,10 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
         inspector::InspectorOutcome::default()
     };
     // Применяем действия инспектора: документ меняется только здесь.
+    if !inspector.actions.is_empty() || inspector.mask.is_some() {
+        // Иначе правка вошла бы в незаконченную обрезку и отменялась вместе с ней.
+        app.finish_open_crop();
+    }
     app.apply_actions(inspector.actions);
     if let Some(request) = inspector.mask {
         app.follow_mask_request(request);

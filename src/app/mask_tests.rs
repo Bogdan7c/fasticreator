@@ -201,6 +201,101 @@ fn delete_removes_the_mask_first_and_the_clip_after_a_click_on_it() {
     assert!(window.app().document().clip(clip).is_none());
 }
 
+/// Маска на экране и открыта: щелчок мимо фигуры или по кнопкам плеера её не бросает.
+#[test]
+fn delete_stays_with_the_mask_while_the_player_and_the_inspector_are_used() {
+    let elsewhere: [fn(&mut Window); 4] = [
+        |window| {
+            let beside = middle(window) + Vec2::new(140.0, 0.0);
+            click(window, beside);
+        },
+        |window| {
+            let place = middle(window);
+            window.click_at(place, egui::PointerButton::Secondary, Modifiers::NONE);
+            window.press(Modifiers::NONE, Key::Escape);
+        },
+        |window| window.click("Next frame"),
+        |window| {
+            // Занялись таймлайном, а потом вернулись к ручкам маски.
+            let zone = crate::state::EditorInputZone::Timeline;
+            window.app().state.activate_input_zone(zone);
+            let switch = window
+                .harness
+                .get_by_role_and_label(Role::CheckBox, "Invert");
+            switch.click();
+            window.settle();
+        },
+    ];
+    for (index, step) in elsewhere.into_iter().enumerate() {
+        let (mut window, clip) = opened();
+        add(&mut window, "Circle");
+        step(&mut window);
+        assert!(window.app().state.mask_tool.is_open(), "шаг {index}");
+        window.press(Modifiers::NONE, Key::Delete);
+        assert!(
+            window.app().document().clip(clip).is_some(),
+            "шаг {index}: удалён клип"
+        );
+        assert_eq!(masks(&window, clip), vec![], "шаг {index}");
+    }
+}
+
+#[test]
+fn delete_under_the_hand_removes_nothing() {
+    let (mut window, clip) = opened();
+    add(&mut window, "Circle");
+    let center = middle(&window);
+    button(&mut window, center, true);
+    window
+        .harness
+        .event(egui::Event::PointerMoved(center + Vec2::new(20.0, 0.0)));
+    window.harness.step();
+    window.press(Modifiers::NONE, Key::Delete);
+    window.press(Modifiers::NONE, Key::Backspace);
+    button(&mut window, center + Vec2::new(20.0, 0.0), false);
+    let left = masks(&window, clip);
+    assert!(value(&left[0], MaskParameter::PositionX) > 0.0);
+}
+
+/// Обрезка и маска — две разные правки, хотя кнопку маски нажали посреди обрезки.
+#[test]
+fn a_mask_added_while_cropping_finishes_the_crop_first() {
+    let (mut window, clip) = opened();
+    window.press(Modifiers::SHIFT, Key::C);
+    assert!(window.app().state.canvas.crop_subject().is_some());
+    add(&mut window, "Circle");
+    assert!(window.app().state.canvas.crop_subject().is_none());
+    assert!(!window.app().controller.gesture_active());
+    let center = middle(&window);
+    drag(&mut window, center, Vec2::new(30.0, 0.0));
+    assert!(value(&masks(&window, clip)[0], MaskParameter::PositionX) > 0.0);
+    window.press(Modifiers::CTRL, Key::Z);
+    assert_eq!(
+        value(&masks(&window, clip)[0], MaskParameter::PositionX),
+        0.0
+    );
+    window.press(Modifiers::CTRL, Key::Z);
+    assert_eq!(masks(&window, clip), vec![]);
+}
+
+#[test]
+fn a_contour_is_not_started_on_a_hidden_track() {
+    let (mut window, clip) = opened();
+    let track = {
+        let mut tracks = window.app().document().tracks().iter();
+        tracks
+            .find(|track| track.clip(clip).is_some())
+            .unwrap()
+            .id()
+    };
+    let state = crate::model::project::TrackState::Visibility(false);
+    let hide = crate::editor::EditorCommand::SetTrackState { track, state };
+    window.app().controller.apply(hide).unwrap();
+    window.settle();
+    add(&mut window, "Contour");
+    assert!(!window.app().state.mask_tool.is_open());
+}
+
 #[test]
 fn settings_of_the_mask_are_edited_in_the_inspector() {
     let (mut window, clip) = opened();

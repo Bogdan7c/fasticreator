@@ -116,7 +116,7 @@ enum Mode {
 pub struct MaskTool {
     mode: Mode,
     gesture: Option<MaskGesture>,
-    /// Последним трогали маску, поэтому Delete относится к ней, а не к клипу.
+    /// Последним трогали плеер или инспектор: Delete относится к открытой маске, а не к клипу.
     owns_delete: bool,
 }
 
@@ -178,7 +178,12 @@ impl MaskTool {
         self.edited().filter(|_| self.owns_delete)
     }
 
-    /// Пользователь занялся другим: клавиши снова относятся к клипам.
+    /// Пользователь вернулся к маске: в плеер, где она показана, или к её ручкам в инспекторе.
+    pub const fn claim_delete(&mut self) {
+        self.owns_delete = self.is_open();
+    }
+
+    /// Пользователь занялся таймлайном или библиотекой: клавиши снова относятся к ним.
     pub const fn release_delete(&mut self) {
         self.owns_delete = false;
     }
@@ -232,5 +237,7 @@ mod tests {
         assert_eq!(tool.mask_to_delete(), Some(mask));
         tool.release_delete();
         assert_eq!((tool.mask_to_delete(), tool.edited()), (None, Some(mask)));
+        tool.claim_delete();
+        assert_eq!(tool.mask_to_delete(), Some(mask));
     }
 }

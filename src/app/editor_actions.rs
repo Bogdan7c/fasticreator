@@ -103,8 +103,15 @@ impl EditorApp {
             self.apply_actions(vec![EditorAction::CancelGesture]);
             return true;
         }
-        self.apply_actions(vec![EditorAction::CommitGesture]);
+        self.finish_open_crop();
         action == EditorActionRequest::CropSelection
+    }
+
+    /// Принимает открытую обрезку, как кнопка Apply.
+    pub(super) fn finish_open_crop(&mut self) {
+        if self.state.canvas.crop_subject().is_some() {
+            self.apply_actions(vec![EditorAction::CommitGesture]);
+        }
     }
 
     pub(super) fn invoke_editor_action(&mut self, action: EditorActionRequest, context: &Context) {

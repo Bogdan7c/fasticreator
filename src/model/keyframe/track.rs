@@ -181,6 +181,30 @@ impl KeyframeTrack {
         cut
     }
 
+    /// Те же ключи с другими значениями. Не число оставляет прежнее значение.
+    pub(crate) fn with_values(&self, value_of: impl Fn(&Keyframe) -> f32) -> Self {
+        let mut changed = self.clone();
+        for key in &mut changed.keys {
+            let value = value_of(key);
+            if value.is_finite() {
+                key.value = value;
+            }
+        }
+        changed
+    }
+
+    /// Тот же ход, но с ключами ещё и в моменты `other`.
+    pub(crate) fn with_moments_of(&self, other: &Self) -> Self {
+        let mut denser = self.clone();
+        for key in &other.keys {
+            if let Some(value) = self.evaluate(key.at) {
+                // Момент взят у готового ключа, а значение посчитано по дорожке: отказа не бывает.
+                let _ = denser.upsert(key.at, value);
+            }
+        }
+        denser
+    }
+
     /// Переносит ключи на новую длину клипа, сохраняя их доли.
     fn scale(&mut self, old_duration: Time, new_duration: Time) {
         let (old_ticks, new_ticks) = (

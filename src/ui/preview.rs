@@ -116,7 +116,7 @@ pub fn show(
     // Собираем все намерения за один UI-кадр.
     let mut actions = Vec::new();
     if ui.rect_contains_pointer(ui.max_rect()) && ui.input(|input| input.pointer.any_pressed()) {
-        state.activate_input_zone(crate::state::EditorInputZone::Timeline);
+        state.activate_player();
     }
     // Поднятый фон отделяет заголовок от viewport, не меняя геометрию транспорта.
     let header = Rect::from_min_size(

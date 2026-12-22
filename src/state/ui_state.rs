@@ -84,6 +84,12 @@ impl UiState {
         self.mask_tool.release_delete();
     }
 
+    /// Нажали в плеере: сочетания остаются за таймлайном, но Delete — за показанной маской.
+    pub fn activate_player(&mut self) {
+        self.activate_input_zone(EditorInputZone::Timeline);
+        self.mask_tool.claim_delete();
+    }
+
     // Отдать активную зону маршрутизатору клавиатуры без доступа к внутреннему полю.
     pub const fn input_zone(&self) -> EditorInputZone {
         self.input_zone

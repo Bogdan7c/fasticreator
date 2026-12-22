@@ -174,6 +174,65 @@ fn a_mask_stays_where_it_was_when_it_is_glued_to_something_else() {
     }
 }
 
+/// Путь по экрану не меняется, какие бы ручки ни были анимированы.
+#[test]
+fn an_animated_mask_keeps_its_way_when_it_is_glued_to_something_else() {
+    use MaskParameter::{Feather, PositionX, PositionY, Rotation};
+    let mut clip = ClipStyle {
+        pos_x: 300.0,
+        pos_y: -120.0,
+        rotation: 30.0,
+        ..ClipStyle::default()
+    };
+    clip.set_scale_axes(200.0, 200.0);
+    let secs = |value: f64| Time::from_ticks((value * 35_280_000.0) as i64);
+    let animated: [&[(MaskParameter, f64, f32)]; 4] = [
+        &[(Feather, 1.0, 40.0)],
+        &[(PositionX, 0.0, -100.0), (PositionX, 2.0, 100.0)],
+        &[
+            (PositionX, 0.0, -100.0),
+            (PositionX, 2.0, 100.0),
+            (PositionY, 1.0, 50.0),
+            (PositionY, 3.0, -50.0),
+        ],
+        &[(Rotation, 0.0, 0.0), (Rotation, 2.0, 90.0)],
+    ];
+    for keys in animated {
+        let mut mask = Mask::new(
+            MaskId::from_value(1),
+            MaskTemplate::centered(MaskShape::Rectangle, (400.0, 200.0)),
+        );
+        for (parameter, at, value) in keys {
+            mask.upsert_key(*parameter, secs(*at), *value).unwrap();
+        }
+        let moments = [0.0, 0.5, 1.0, 1.7, 2.5, 4.0].map(secs);
+        let before = moments.map(|at| mask.look_at(at).values);
+        let to = |anchor| MaskSettings {
+            anchor,
+            ..MaskSettings::default()
+        };
+        mask.set_settings(to(MaskAnchor::Frame), &clip);
+        let plane = MaskPlane::new(MaskAnchor::Clip, &clip);
+        for (at, was) in moments.iter().zip(&before) {
+            let now = mask.look_at(*at).values;
+            let place =
+                |values: &MaskValues| MaskVector::new(values.get(PositionX), values.get(PositionY));
+            let gap = place(&now).minus(plane.to_frame(place(was))).length();
+            assert!(gap < 0.05, "{keys:?} в {at:?}: сдвиг {gap}");
+            assert!((now.get(Rotation) - was.get(Rotation) - 30.0).abs() < 0.01);
+            assert!((now.get(Feather) - was.get(Feather) * 2.0).abs() < 0.01);
+        }
+        mask.set_settings(to(MaskAnchor::Clip), &clip);
+        for (at, was) in moments.iter().zip(&before) {
+            let now = mask.look_at(*at).values;
+            for parameter in MaskParameter::ALL {
+                let gap = now.get(parameter) - was.get(parameter);
+                assert!(gap.abs() < 0.05, "{parameter:?} в {at:?}: {gap}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_shape_has_only_its_own_parameters() {
     let mut circle = Mask::new(

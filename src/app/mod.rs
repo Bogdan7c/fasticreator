@@ -1375,6 +1375,9 @@ impl EditorApp {
             self.follow_mask_keys(ui);
             return;
         }
+        if self.state.mask_tool.gesture().is_some() {
+            self.ignore_delete_under_the_hand(ui);
+        }
         // Enter принимает обрезку, как кнопка Apply.
         if self.state.canvas.crop_subject().is_some()
             && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter))

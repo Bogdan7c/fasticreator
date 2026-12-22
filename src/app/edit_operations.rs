@@ -25,6 +25,7 @@ const NO_PICTURE_HERE: &str = "Move the playhead over a video clip.";
 const NOTHING_TO_REVERSE: &str = "Only video and audio clips can play backward.";
 const ONE_CLIP_TO_NUDGE: &str = "Select one clip to nudge it.";
 const CROP_OUT_OF_SIGHT: &str = "Move the playhead over the clip to crop it.";
+const HIDDEN_TRACK: &str = "This track is hidden. Show it to edit the picture.";
 const NOT_A_PICTURE: &str = "Select a video or text clip first.";
 
 impl EditorApp {
@@ -408,13 +409,21 @@ impl EditorApp {
         self.apply_command(EditorCommand::Group(commands));
     }
 
-    /// Виден ли клип в просмотре: в самом конце монтажа там последний кадр.
-    pub(super) fn is_shown(&self, clip: ClipId) -> bool {
+    /// Почему клипа нет в просмотре; `None` — он там. В самом конце монтажа виден последний кадр.
+    pub(super) fn out_of_sight(
+        &self,
+        clip: ClipId,
+        beside_playhead: &'static str,
+    ) -> Option<&'static str> {
         let document = self.controller.document();
+        let mut tracks = document.tracks().iter();
+        let track = tracks.find(|track| track.clip(clip).is_some())?;
+        if !track.visible() {
+            return Some(HIDDEN_TRACK);
+        }
         let at = document.shown_time(self.state.player.playhead());
-        document
-            .clip(clip)
-            .is_some_and(|clip| clip.timeline().contains(at))
+        let is_shown = track.clip(clip)?.timeline().contains(at);
+        (!is_shown).then_some(beside_playhead)
     }
 
     pub(super) fn crop_selection(&mut self) {
@@ -426,10 +435,11 @@ impl EditorApp {
             .filter(|clip| clip.accepts_effects_on(EffectTarget::Picture))
             .map(Clip::id);
         match subject {
-            Some(clip) if !self.is_shown(clip) => {
-                self.state.notify(CROP_OUT_OF_SIGHT);
-            }
             Some(clip) => {
+                if let Some(reason) = self.out_of_sight(clip, CROP_OUT_OF_SIGHT) {
+                    self.state.notify(reason);
+                    return;
+                }
                 self.state.mask_tool.close();
                 self.state.canvas.enter_crop_mode(clip);
                 // Обрезка — один жест до Apply: иначе ни Cancel, ни Escape её не вернут.
