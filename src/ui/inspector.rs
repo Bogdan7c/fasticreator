@@ -15,7 +15,7 @@ use egui::Ui;
 
 use crate::config::AppConfig;
 use crate::editor::EditorAction;
-use crate::model::project::Project;
+use crate::model::project::{LinkPolicy, Project};
 use crate::state::UiState;
 
 /// Нарисовать инспектор для всего актуального selection, не выдавая панели изменяемый документ.
@@ -31,5 +31,17 @@ pub fn show(
     let selection =
         selection_view::InspectorSelection::from_project(project, state.selection(), at);
     // Секции возвращают намерения, а не меняют Project во время рисования.
-    sections::show(ui, config, &selection, project, at, state.added_effect())
+    let transitions = creative::TransitionContext {
+        document: project,
+        selected: state.selection().transition(),
+        links: LinkPolicy::of(state.timeline.linked_tracks),
+    };
+    sections::show(
+        ui,
+        config,
+        &selection,
+        transitions,
+        at,
+        state.added_effect(),
+    )
 }

@@ -26,3 +26,8 @@
 
 - The choice lives in `WorkspaceSettings::autosave` (off by default: silent overwriting would remove "close without saving"). `SaveFlow::autosave_wakes_in` asks for a frame, because an idle window does not draw.
 - Menu switches are painted with `chrome::paint_switch`; the row owns the click.
+
+## Transition selection (2026-12)
+
+- `ClipSelection` holds either clips or one transition, never both. Delete, the inspector and library tiles act on the selected transition.
+- `editor::transition_edit` builds remove/resize commands for a transition together with the one on the linked sound cut (`Project::transition_with_partner`). Do not send `RemoveTransition`/`SetTransitionDuration` directly from UI.

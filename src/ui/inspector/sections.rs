@@ -66,13 +66,28 @@ pub(crate) fn show(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
-    // Документ нужен переходам: они принадлежат паре клипов, а не одному.
-    document: &Project,
+    transitions: creative::TransitionContext<'_>,
     // Текущий playhead определяет local time diamond и вычисленные значения полей.
     playhead: Time,
     // Эффект, который только что добавили.
     added_effect: Option<EffectId>,
 ) -> Vec<EditorAction> {
+    let document = transitions.document;
+    if let Some(transition) = transitions.selected_transition() {
+        let mut commands = Vec::new();
+        let mut drag = DragLifecycle::default();
+        ui.push_id(("inspector-transition", transition.id().value()), |ui| {
+            creative::show_transition(
+                ui,
+                config,
+                transitions,
+                transition,
+                &mut drag,
+                &mut commands,
+            );
+        });
+        return gesture_actions(drag, commands);
+    }
     if selection.is_empty() {
         ui.add_space(12.0);
         ui.colored_label(
@@ -123,7 +138,7 @@ pub(crate) fn show(
             ui,
             config,
             &part,
-            document,
+            transitions,
             availability,
             &mut drag,
             &mut commands,
@@ -154,20 +169,25 @@ pub(crate) fn show(
         );
         show_global_reset(ui, selection, availability, &mut commands);
 
-        let mut actions = Vec::new();
-        if drag.started {
-            actions.push(EditorAction::BeginGesture);
-        }
-        actions.extend(commands.into_iter().map(EditorAction::Command));
-        if drag.finished {
-            actions.push(EditorAction::CommitGesture);
-        }
-        if drag.typing_finished {
-            actions.push(EditorAction::FinishTyping);
-        }
-        actions
+        gesture_actions(drag, commands)
     })
     .inner
+}
+
+/// Команды кадра в границах жеста: протяжка ползунка — одна отмена.
+fn gesture_actions(drag: DragLifecycle, commands: Vec<EditorCommand>) -> Vec<EditorAction> {
+    let mut actions = Vec::new();
+    if drag.started {
+        actions.push(EditorAction::BeginGesture);
+    }
+    actions.extend(commands.into_iter().map(EditorAction::Command));
+    if drag.finished {
+        actions.push(EditorAction::CommitGesture);
+    }
+    if drag.typing_finished {
+        actions.push(EditorAction::FinishTyping);
+    }
+    actions
 }
 
 /// Добавленный эффект и его вкладка — один раз: дальше пользователь листает сам.

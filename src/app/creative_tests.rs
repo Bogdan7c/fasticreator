@@ -287,8 +287,42 @@ fn transition_edge_changes_its_length_and_the_middle_does_not() {
     let growth = longer.as_secs_f64() / before.as_secs_f64();
     assert!((1.8..2.2).contains(&growth), "выросло в {growth} раз");
 
+    let sound = window.state().document().transitions()[1].duration();
+    assert_eq!(sound, longer, "звук сводится той же длительностью");
+
     window.state_mut().apply_actions(vec![EditorAction::Undo]);
     assert_eq!(duration(&window), before, "весь жест — одна отмена");
+}
+
+/// Delete по выделенному переходу убирает переход, а клипы остаются на месте.
+#[test]
+fn clicked_transition_is_deleted_without_its_clips() {
+    let (mut app, pictures) = cut_video_app();
+    app.state.select_clip(pictures[0]);
+    app.add_transition_to_selection(TransitionKind::BuiltIn(BuiltInTransition::CircleOpen));
+    app.state.select_clip(pictures[0]);
+    let clips = app.document().clip_count();
+    let mut window = window(app);
+    let bar = window
+        .get_all_by_label("Transition: Circle")
+        .next()
+        .unwrap()
+        .rect();
+    drag(&mut window, bar.center(), bar.center());
+    assert!(window.state().state.selection().clips().is_empty());
+    assert!(window.state().state.selection().transition().is_some());
+    // Плитка библиотеки меняет вид именно этого перехода.
+    let wipe = TransitionKind::BuiltIn(BuiltInTransition::WipeLeft);
+    window.state_mut().add_transition_to_selection(wipe.clone());
+    assert_eq!(*window.state().document().transitions()[0].kind(), wipe);
+
+    window.key_press(egui::Key::Delete);
+    window.step();
+    window.step();
+    let app = window.state();
+    assert!(app.document().transitions().is_empty());
+    assert_eq!(app.document().clip_count(), clips);
+    assert_eq!(app.state.selection().transition(), None);
 }
 
 #[test]

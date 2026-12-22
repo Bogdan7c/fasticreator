@@ -11,7 +11,7 @@ use crate::model::ids::{ClipId, EffectId, TransitionId};
 use crate::model::media::MediaKind;
 use crate::model::time::Time;
 
-use super::{Clip, ClipContent, ClipOpError, EditOutcome, Project};
+use super::{Clip, ClipContent, ClipOpError, EditOutcome, LinkPolicy, Project};
 
 impl Clip {
     /// Есть ли у клипа то, что меняет эффект: картинка или звук.
@@ -301,6 +301,40 @@ impl Project {
                 .flat_map(|id| self.linked_partners(*id))
                 .find(accepts)
         })
+    }
+
+    /// Та же склейка у связанных клипов: у видео это склейка его звука.
+    pub fn linked_cut(&self, (outgoing, incoming): (ClipId, ClipId)) -> Option<(ClipId, ClipId)> {
+        let partners = self.linked_partners(incoming);
+        self.linked_partners(outgoing).into_iter().find_map(|left| {
+            partners.iter().find_map(|right| {
+                let cut = self.transition_boundary_for(left, *right).ok()?;
+                // Склейка без зазора: иначе сводить нечего.
+                (self.clip(cut.0)?.end() == self.clip(cut.1)?.start()).then_some(cut)
+            })
+        })
+    }
+
+    /// Переход и, если связь действует, переход на той же склейке связанного звука.
+    pub fn transition_with_partner(
+        &self,
+        transition: TransitionId,
+        links: LinkPolicy,
+    ) -> Vec<&Transition> {
+        let mut pair: Vec<&Transition> = self
+            .transitions
+            .iter()
+            .filter(|item| item.id() == transition)
+            .collect();
+        let partner_cut = pair
+            .first()
+            .filter(|_| links.keeps_partners())
+            .and_then(|item| self.linked_cut((item.outgoing(), item.incoming())));
+        if let Some(cut) = partner_cut {
+            let on_cut = |item: &&Transition| (item.outgoing(), item.incoming()) == cut;
+            pair.extend(self.transitions.iter().filter(on_cut));
+        }
+        pair
     }
 
     /// Склейка, к которой относится переход при таком выделении. Два соседних клипа называют

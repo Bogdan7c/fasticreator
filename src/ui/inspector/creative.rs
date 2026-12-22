@@ -4,16 +4,17 @@
 //! каждый эффект нет.
 
 use super::rows::{DragLifecycle, NumberRowSpec, label_column, number_row, section_header};
-use super::selection_view::{InspectorSelection, PropertyValue};
+use super::selection_view::{InspectorSelection, PropertyValue, TRACK_LOCKED_REASON};
 use crate::config::AppConfig;
 use crate::editor::EditorCommand;
+use crate::editor::transition_edit::{longest_transition, remove_transition, resize_transition};
 use crate::model::creative::{
     EffectInstance, EffectKind, EffectPlacement, TextAlignment, TextColor, TextStyle, Transition,
     TransitionKind,
 };
 use crate::model::effects::BuiltInTransition;
-use crate::model::ids::{ClipId, EffectId};
-use crate::model::project::Project;
+use crate::model::ids::{ClipId, EffectId, TransitionId};
+use crate::model::project::{LinkPolicy, Project, Track};
 use crate::model::time::Time;
 use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_with};
 use crate::widgets::control::{Availability, Selection};
@@ -251,16 +252,64 @@ fn effect_parameters(
     }
 }
 
+/// Что нужно знать о переходах, чтобы их править: они принадлежат паре клипов, а не одному.
+#[derive(Clone, Copy)]
+pub(super) struct TransitionContext<'a> {
+    pub document: &'a Project,
+    /// Переход, выделенный на таймлайне вместо клипов.
+    pub selected: Option<TransitionId>,
+    pub links: LinkPolicy,
+}
+
+impl<'a> TransitionContext<'a> {
+    pub fn selected_transition(self) -> Option<&'a Transition> {
+        let selected = self.selected?;
+        let mut transitions = self.document.transitions().iter();
+        transitions.find(|item| item.id() == selected)
+    }
+}
+
+/// Свойства перехода, выделенного на таймлайне.
+pub(super) fn show_transition(
+    ui: &mut Ui,
+    config: &AppConfig,
+    context: TransitionContext<'_>,
+    transition: &Transition,
+    drag: &mut DragLifecycle,
+    commands: &mut Vec<EditorCommand>,
+) {
+    let is_locked = context
+        .document
+        .track_of_clip(transition.outgoing())
+        .is_some_and(Track::locked);
+    let availability = if is_locked {
+        Availability::disabled(TRACK_LOCKED_REASON)
+    } else {
+        Availability::enabled()
+    };
+    let _ = section_header(ui, config, "Transition", None, availability);
+    transition_rows(
+        ui,
+        config,
+        context,
+        transition,
+        availability,
+        drag,
+        commands,
+    );
+}
+
 /// Переходы на обоих краях выделенного клипа.
 pub(super) fn show_transitions(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
-    document: &Project,
+    context: TransitionContext<'_>,
     availability: Availability,
     drag: &mut DragLifecycle,
     commands: &mut Vec<EditorCommand>,
 ) {
+    let document = context.document;
     let Some(clip) = selection.single_clip().map(|clip| clip.id()) else {
         return;
     };
@@ -284,7 +333,7 @@ pub(super) fn show_transitions(
             transition_rows(
                 ui,
                 config,
-                document,
+                context,
                 transition,
                 availability,
                 drag,
@@ -297,12 +346,15 @@ pub(super) fn show_transitions(
 fn transition_rows(
     ui: &mut Ui,
     config: &AppConfig,
-    document: &Project,
+    context: TransitionContext<'_>,
     transition: &Transition,
     availability: Availability,
     drag: &mut DragLifecycle,
     commands: &mut Vec<EditorCommand>,
 ) {
+    let TransitionContext {
+        document, links, ..
+    } = context;
     let id = transition.id();
     ui.horizontal(|row| {
         label_column(row, "Style", config);
@@ -326,15 +378,12 @@ fn transition_rows(
             availability,
             config,
         ) {
-            commands.push(EditorCommand::RemoveTransition { transition: id });
+            commands.push(remove_transition(document, id, links));
         }
     });
-    // Переход не длиннее ни одного из двух клипов.
-    let longest = [transition.outgoing(), transition.incoming()]
-        .into_iter()
-        .filter_map(|clip| document.clip(clip))
-        .map(|clip| clip.duration().as_secs_f64())
-        .fold(MAX_TRANSITION_SECONDS, f64::min);
+    let longest = longest_transition(document, transition)
+        .as_secs_f64()
+        .min(MAX_TRANSITION_SECONDS);
     let frame = document.settings().frame_rate().frame_duration();
     let row = NumberRowSpec {
         label: "Duration",
@@ -348,10 +397,7 @@ fn transition_rows(
     if let Some(seconds) = number_row(ui, config, row, seconds, availability, drag).value
         && let Ok(duration) = Time::try_from_secs_f64(f64::from(seconds).min(longest))
     {
-        commands.push(EditorCommand::SetTransitionDuration {
-            transition: id,
-            duration,
-        });
+        commands.push(resize_transition(document, id, duration, links));
     }
 }
 

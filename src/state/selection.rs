@@ -10,13 +10,16 @@
 //! клипа из документа или открытие другого проекта.
 
 // Импортируем устойчивый идентификатор клипа: адресация идёт значениями, а не позициями.
-use crate::model::ids::ClipId;
+use crate::model::ids::{ClipId, TransitionId};
 
 // Набор выделенных клипов.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ClipSelection {
     // Клипы в порядке выделения: последний элемент — главный клип.
     clips: Vec<ClipId>,
+    /// Выделенный переход. Выделено всегда что-то одно — клипы или переход, — иначе Delete
+    /// удалял бы не то, что подсвечено последним.
+    transition: Option<TransitionId>,
 }
 
 // Реализация чтения выделения.
@@ -25,6 +28,11 @@ impl ClipSelection {
     pub fn clips(&self) -> &[ClipId] {
         // Возвращаем срез без копирования: инспектору нужен весь набор.
         &self.clips
+    }
+
+    /// Выделенный переход; клипы при этом не выделены.
+    pub const fn transition(&self) -> Option<TransitionId> {
+        self.transition
     }
 
     // Отдаём главный клип: его свойства показывает инспектор.
@@ -47,12 +55,24 @@ impl ClipSelection {
     pub fn clear(&mut self) {
         // Пустой набор — это и есть «ничего не выделено».
         self.clips.clear();
+        self.transition = None;
+    }
+
+    /// Выделяет переход вместо клипов.
+    pub fn select_transition(&mut self, transition: TransitionId) {
+        self.clips.clear();
+        self.transition = Some(transition);
+    }
+
+    /// Снимает выделение с перехода, которого больше нет в документе.
+    pub fn retain_transition(&mut self, keep: impl Fn(TransitionId) -> bool) {
+        self.transition = self.transition.filter(|transition| keep(*transition));
     }
 
     // Выделяем ровно один клип: прежнее выделение при этом снимается.
     pub fn select_only(&mut self, clip: ClipId) {
         // Заменяем набор одним клипом: он же становится главным.
-        self.clips.clear();
+        self.clear();
         // Новый клип встаёт в конец, то есть становится главным.
         self.clips.push(clip);
     }
@@ -65,6 +85,7 @@ impl ClipSelection {
             return;
         }
         // Добавленный клип становится главным: пользователь только что указал на него.
+        self.transition = None;
         self.clips.push(clip);
     }
 
@@ -98,7 +119,7 @@ impl ClipSelection {
         // Без модификатора рамка заменяет выделение целиком.
         if !additive {
             // Начинаем набор заново, сохраняя порядок пришедших клипов.
-            self.clips.clear();
+            self.clear();
         }
         // Добавляем каждый клип рамки, пропуская уже выделенные.
         for clip in clips {

@@ -238,7 +238,8 @@ impl EditorApp {
             }
             EditorActionRequest::DeleteSelection | EditorActionRequest::RippleDeleteSelection
                 if self.state.selection().clips().is_empty()
-                    && (self.state.marker.selected().is_some()
+                    && (self.state.selection().transition().is_some()
+                        || self.state.marker.selected().is_some()
                         || self.selected_range().is_some()) =>
             {
                 Availability::enabled()

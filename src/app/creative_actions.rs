@@ -98,6 +98,12 @@ impl EditorApp {
     }
 
     pub(super) fn add_transition_to_selection(&mut self, kind: TransitionKind) {
+        // Выделен сам переход: плитка меняет его вид, а не ищет другую склейку.
+        if let Some(transition) = self.state.selection().transition() {
+            let command = EditorCommand::SetTransitionKind { transition, kind };
+            self.apply_actions(vec![EditorAction::Command(command)]);
+            return;
+        }
         let selected = self.state.selection().clips().to_vec();
         self.add_transition(&selected, self.state.player.playhead(), kind);
     }
@@ -116,13 +122,18 @@ impl EditorApp {
         let command = match transition_command(document, cut, &kind) {
             replace @ EditorCommand::SetTransitionKind { .. } => replace,
             add => {
-                let sound = linked_cut(document, cut)
+                let sound = document
+                    .linked_cut(cut)
                     .filter(|cut| existing_transition(document, *cut).is_none())
                     .map(|cut| transition_command(document, cut, &kind));
                 EditorCommand::Group(std::iter::once(add).chain(sound).collect())
             }
         };
         self.apply_actions(vec![EditorAction::Command(command)]);
+        // Поставленный переход сразу выделен: его длина и вид — в инспекторе.
+        if let Some(added) = existing_transition(self.controller.document(), cut) {
+            self.state.select_transition(added);
+        }
     }
 }
 
@@ -161,22 +172,4 @@ fn transition_command(
         duration,
         kind: kind.clone(),
     }
-}
-
-/// Та же склейка у связанных клипов: у видео это склейка его звука.
-fn linked_cut(
-    document: &Project,
-    (outgoing, incoming): (ClipId, ClipId),
-) -> Option<(ClipId, ClipId)> {
-    let partners = document.linked_partners(incoming);
-    document
-        .linked_partners(outgoing)
-        .into_iter()
-        .find_map(|left| {
-            partners.iter().find_map(|right| {
-                let cut = document.transition_boundary_for(left, *right).ok()?;
-                // Склейка без зазора: иначе сводить нечего.
-                (document.clip(cut.0)?.end() == document.clip(cut.1)?.start()).then_some(cut)
-            })
-        })
 }

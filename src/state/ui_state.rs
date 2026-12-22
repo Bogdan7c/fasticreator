@@ -109,6 +109,15 @@ impl UiState {
         // Одиночное выделение заменяет прежний набор и делает клип главным.
         self.selection.select_only(clip_id);
     }
+    /// Выделить переход: клавиши и инспектор относятся к нему, а не к его клипам.
+    pub fn select_transition(&mut self, transition: crate::model::ids::TransitionId) {
+        self.input_zone = EditorInputZone::Timeline;
+        self.selection.select_transition(transition);
+    }
+    /// Забыть выделенный переход, если его больше нет в документе.
+    pub fn retain_transition(&mut self, keep: impl Fn(crate::model::ids::TransitionId) -> bool) {
+        self.selection.retain_transition(keep);
+    }
     // Снять выделение со всех клипов.
     pub fn clear_selection(&mut self) {
         // Пустой набор означает «ничего не выделено».

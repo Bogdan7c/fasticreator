@@ -1,10 +1,11 @@
 //! Переходы на дорожке: полоска поверх склейки, которую можно выделить, растянуть и удалить.
 
+use super::TimelineAction;
 use super::clips::{CLIP_VERTICAL_INSET_PX, ClipsContext};
-use super::{TimelineAction, gesture};
-use crate::editor::{EditorAction, EditorCommand};
+use crate::editor::EditorAction;
+use crate::editor::transition_edit::{longest_transition, remove_transition, resize_transition};
 use crate::model::creative::Transition;
-use crate::model::project::{Project, Track};
+use crate::model::project::{LinkPolicy, Project, Track};
 use crate::model::time::Time;
 use crate::state::UiState;
 use crate::widgets::menu::{menu_frame, menu_row};
@@ -17,8 +18,9 @@ use egui::{
 const MIN_WIDTH: f32 = 10.0;
 /// Полоска занимает нижнюю часть клипа, чтобы имя осталось видно.
 const HEIGHT_SHARE: f32 = 0.55;
-/// Зона у края, за которую тянут длительность.
-const EDGE: f32 = 5.0;
+/// Зона у края, за которую тянут длительность; у узкой полоски — не больше трети её ширины,
+/// чтобы середину ещё можно было выделить.
+const EDGE: f32 = 9.0;
 const FILL: Color32 = Color32::from_rgba_premultiplied(60, 60, 66, 225);
 
 /// Отметка в памяти egui: этот жест начат с края полоски.
@@ -87,8 +89,12 @@ fn show_bar(
         egui::Id::new(("timeline_transition", transition.id())),
         Sense::click_and_drag(),
     );
-    let selected = state.is_clip_selected(transition.outgoing())
-        && state.is_clip_selected(transition.incoming());
+    let links = LinkPolicy::of(ctx.modes.linked);
+    // Пара на картинке и звуке правится вместе, поэтому вместе и подсвечена.
+    let selected = state.selection().transition().is_some_and(|chosen| {
+        let pair = ctx.document.transition_with_partner(chosen, links);
+        pair.iter().any(|item| item.id() == transition.id())
+    });
     paint_bar(
         &ui.painter_at(visible),
         rect,
@@ -98,7 +104,8 @@ fn show_bar(
             ctx.config.theme.text_secondary
         },
     );
-    let near_edge = |at: Pos2| (at.x - rect.left()).min(rect.right() - at.x) < EDGE;
+    let near_edge =
+        |at: Pos2| (at.x - rect.left()).min(rect.right() - at.x) < EDGE.min(rect.width() / 3.0);
     // Длину меняет только край: нажатие в середину полоски не должно её схлопывать.
     // Полоска меняется под указателем, поэтому захват решается один раз, в начале жеста.
     if response.drag_started()
@@ -116,18 +123,15 @@ fn show_bar(
         ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
     }
     if response.clicked() || response.clicked_by(PointerButton::Secondary) {
-        // Инспектор показывает переход у клипа, которому тот принадлежит.
-        gesture::select_with_links(state, ctx.document, transition.outgoing(), ctx.modes.linked);
+        state.select_transition(transition.id());
     }
     if grabbed
         && response.dragged()
         && let Some(pointer) = response.interact_pointer_pos()
     {
         let at = ctx.frame.time_at_screen_x(ctx.view, pointer.x);
-        let command = EditorCommand::SetTransitionDuration {
-            transition: transition.id(),
-            duration: dragged_duration(ctx.document, transition, cut, at),
-        };
+        let duration = dragged_duration(ctx.document, transition, cut, at);
+        let command = resize_transition(ctx.document, transition.id(), duration, links);
         actions.push(EditorAction::Command(command).into());
     }
     if grabbed && response.drag_stopped() {
@@ -141,9 +145,7 @@ fn show_bar(
     response.context_menu(|menu| {
         menu_frame(ctx.config).show(menu, |menu| {
             if menu_row(menu, "Remove transition", ctx.config).clicked() {
-                let command = EditorCommand::RemoveTransition {
-                    transition: transition.id(),
-                };
+                let command = remove_transition(ctx.document, transition.id(), links);
                 actions.push(EditorAction::Command(command).into());
                 menu.close();
             }
@@ -159,12 +161,7 @@ fn show_bar(
 /// кратна кадру, не короче двух кадров и не длиннее любого из двух клипов.
 fn dragged_duration(document: &Project, transition: &Transition, cut: Time, at: Time) -> Time {
     let frame = document.settings().frame_rate().frame_duration().ticks();
-    let longest = [transition.outgoing(), transition.incoming()]
-        .into_iter()
-        .filter_map(|clip| document.clip(clip))
-        .map(|clip| clip.duration().ticks())
-        .min()
-        .unwrap_or(frame);
+    let longest = longest_transition(document, transition).ticks();
     let frames = (at.ticks() - cut.ticks()).abs() / frame;
     Time::from_ticks((frames.max(1) * 2 * frame).min(longest))
 }

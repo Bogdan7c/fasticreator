@@ -1477,6 +1477,10 @@ impl EditorApp {
         // Оставляем в выделении только живые клипы: отменённое удаление и разрез меняют состав.
         self.state
             .retain_selection(|clip_id| document.clip(clip_id).is_some());
+        self.state.retain_transition(|transition| {
+            let mut alive = document.transitions().iter();
+            alive.any(|existing| existing.id() == transition)
+        });
     }
 
     // Снимаем выбор с маркера, которого больше нет в документе.
@@ -1528,6 +1532,7 @@ impl EditorApp {
             // Новая дорожка и переезд клипа не меняют выделение: клип остаётся тем же.
             _ => {}
         }
+        self.resync_selection();
         // Маркер мог исчезнуть другой командой: выбор проверяется по документу целиком.
         // Иначе кнопка удаления указывала бы на маркер, которого уже нет.
         self.resync_marker();

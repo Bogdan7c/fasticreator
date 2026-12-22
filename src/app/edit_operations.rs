@@ -5,6 +5,7 @@
 
 use super::EditorApp;
 use crate::editor::style_edit::commands_for_look;
+use crate::editor::transition_edit::remove_transition;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::creative::EffectKind;
 use crate::model::effects::{BuiltInEffect, EffectSettings, EffectTarget};
@@ -27,8 +28,13 @@ const CROP_OUT_OF_SIGHT: &str = "Move the playhead over the clip to crop it.";
 const NOT_A_PICTURE: &str = "Select a video or text clip first.";
 
 impl EditorApp {
-    /// Удаляет выделенные клипы, а если их нет — выбранный маркер.
+    /// Удаляет выделенное: переход, клипы, маркер или отрезок времени.
     pub(super) fn delete_selection(&mut self, gap: GapPolicy) {
+        if let Some(transition) = self.state.selection().transition() {
+            let document = self.controller.document();
+            self.apply_command(remove_transition(document, transition, self.link_policy()));
+            return;
+        }
         if self.state.selection().clips().is_empty()
             && let Some(marker) = self.state.marker.selected()
         {
