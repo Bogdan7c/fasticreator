@@ -31,14 +31,16 @@ use super::{
 impl Clip {
     // Меняем скорость, сохраняя диапазон источника.
     // Именно так работает монтаж: точка входа и выход из материала остаются теми же,
-    // а длина клипа на таймлайне пересчитывается.
-    fn set_speed(&mut self, speed: Speed) {
+    // а длина клипа на таймлайне пересчитывается. `available` — сколько материала есть
+    // у источника после точки входа: накопленное округление за его конец не выносится.
+    fn set_speed(&mut self, speed: Speed, available: Option<Time>) {
         // Ключи выражены в clip-local времени, поэтому запоминаем прежнюю длительность.
         let old_duration = self.duration();
         // Запоминаем длительность источника до изменения записи.
-        let source_duration = self.source_range().duration();
+        let used = self.source_range().duration();
+        let source_duration = available.map_or(used, |available| used.min(available));
         // Новая длина на таймлайне: длительность источника, делённая на новую скорость.
-        let timeline_duration = source_duration.divided_saturating(speed.ratio());
+        let timeline_duration = Self::length_for(source_duration, speed);
         // Считаем новый конец клипа от прежнего начала с насыщением на границе времени.
         let end = Time::from_ticks(
             self.start()
@@ -542,7 +544,13 @@ impl Project {
                 .map(|source| source.duration());
             // Считаем проверенную геометрию края.
             (
-                trimmed_geometry(clip, edge, at, source_duration)?,
+                trimmed_geometry(
+                    clip,
+                    edge,
+                    at,
+                    source_duration,
+                    self.settings.frame_rate().frame_duration(),
+                )?,
                 clip.timeline(),
             )
         };
@@ -609,6 +617,15 @@ impl Project {
         if self.tracks[track_index].locked {
             return Err(ClipOpError::TrackLocked);
         }
+        let frame = self.settings.frame_rate().frame_duration();
+        let current = self.clip(clip_id).ok_or(ClipOpError::ClipNotFound)?;
+        let available = current
+            .media_source()
+            .and_then(|source| self.media_source(source))
+            .map(|source| {
+                let entry = current.source_range().start().ticks();
+                Time::from_ticks(source.duration().ticks().saturating_sub(entry))
+            });
         // Находим клип внутри его дорожки.
         let track = &mut self.tracks[track_index];
         // Позиция клипа нужна для записи.
@@ -622,8 +639,13 @@ impl Project {
         if clip.speed == speed || clip.motion() == ClipMotion::Hold {
             return Ok(EditOutcome::Unchanged);
         }
+        // Клип короче кадра не показал бы ни одной картинки.
+        let shortened = Clip::length_for(clip.source_range().duration(), speed);
+        if shortened < frame && shortened < clip.duration() {
+            return Err(ClipOpError::TooShortForSpeed);
+        }
         // Меняем скорость: диапазон источника сохраняется, длина пересчитывается.
-        clip.set_speed(speed);
+        clip.set_speed(speed, available);
         // Скорость меняет конец интервала, хотя начало остаётся на месте.
         track.invalidate_clip_intervals();
         // Новая длительность может лишить transition запаса материала, поэтому сразу проверяем её.
@@ -1140,7 +1162,7 @@ impl Project {
             return Err(ClipOpError::StreamNotInSource);
         }
         // Клип не может забрать из источника больше, чем в нём есть.
-        if clip.source_range().end() > source.duration() {
+        if !clip.fits_material(source.duration()) {
             return Err(ClipOpError::SourceRangeExceedsMedia);
         }
         // Все проверки пройдены.
@@ -1188,6 +1210,7 @@ pub(super) fn trimmed_geometry(
     edge: ClipEdge,
     at: Time,
     source_duration: Option<Time>,
+    frame: Time,
 ) -> Result<(TimeRange, Time), ClipOpError> {
     let (start, end) = match edge {
         ClipEdge::Start => (at, clip.end()),
@@ -1197,6 +1220,10 @@ pub(super) fn trimmed_geometry(
         return Err(ClipOpError::TrimPointOutsideClip);
     }
     let timeline = TimeRange::assume(start, end);
+    // Обрезок короче кадра не виден ни на экране, ни на дорожке, но остаётся в монтаже.
+    if timeline.duration() < frame && timeline.duration() < clip.duration() {
+        return Err(ClipOpError::TrimPointOutsideClip);
+    }
     // У титра нет материала: растягивать его можно в обе стороны без ограничений.
     if clip.media_source().is_none() {
         return Ok((timeline, clip.source_start()));
@@ -1207,8 +1234,15 @@ pub(super) fn trimmed_geometry(
     }
     let consumed = clip.consumed(timeline.duration());
     let source_end = source_start.ticks().saturating_add(consumed.ticks());
-    if source_duration.is_some_and(|duration| source_end > duration.ticks()) {
-        return Err(ClipOpError::SourceRangeExceedsMedia);
+    if let Some(duration) = source_duration {
+        // Обрезка не расширяет клип за материал, но и прежнее округление ей не помеха.
+        let mut limit = duration.max(clip.source_range().end());
+        if clip.speed() != Speed::NORMAL {
+            limit = Time::from_ticks(limit.ticks().saturating_add(1));
+        }
+        if source_end > limit.ticks() {
+            return Err(ClipOpError::SourceRangeExceedsMedia);
+        }
     }
     Ok((timeline, source_start))
 }

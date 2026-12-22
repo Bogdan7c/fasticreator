@@ -340,8 +340,13 @@ fn magnet_target(
 
 /// Начало клипа с учётом прилипания: к цели тянется тот его край, который к ней ближе.
 fn snapped_start(ctx: &DropContext<'_>, start: Time, duration: Time) -> Time {
+    let on_grid = ctx
+        .document
+        .settings()
+        .frame_rate()
+        .nearest_frame_start(start);
     if !ctx.modes.snapping {
-        return start;
+        return on_grid;
     }
     let targets = snap::targets(ctx.document, ctx.playhead, &[]);
     let pull = |edge: Time| {
@@ -354,9 +359,11 @@ fn snapped_start(ctx: &DropContext<'_>, start: Time, duration: Time) -> Time {
     let correction = [pull(start), pull(end)]
         .into_iter()
         .flatten()
-        .min_by_key(|shift| shift.abs())
-        .unwrap_or(0);
-    clamp_start(Time::from_ticks(start.ticks().saturating_add(correction)))
+        .min_by_key(|shift| shift.abs());
+    match correction {
+        Some(shift) => clamp_start(Time::from_ticks(start.ticks().saturating_add(shift))),
+        None => on_grid,
+    }
 }
 
 // Считаем начало и длительность нового клипа.

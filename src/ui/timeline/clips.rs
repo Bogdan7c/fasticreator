@@ -457,8 +457,12 @@ fn handle_clip_click(
             let mut clips = ctx.document.linked_partners(clip.id());
             // Клип под курсором встаёт последним: он становится главным.
             clips.push(clip.id());
-            // Дополняем прежнее выделение группой.
-            state.set_selection(&clips, true);
+            if state.is_clip_selected(clip.id()) {
+                // Повторный клик по выделенной паре снимает выделение с обоих клипов.
+                state.retain_selection(|selected| !clips.contains(&selected));
+            } else {
+                state.set_selection(&clips, true);
+            }
             // Выделение группы уже применено.
             return;
         }

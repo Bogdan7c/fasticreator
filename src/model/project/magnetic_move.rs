@@ -82,6 +82,7 @@ impl Project {
         close_gap: bool,
     ) -> Result<LiftPlan, ClipOpError> {
         let primary = find(edit.moving, edit.primary)?;
+        self.editable_track_of(edit.primary)?;
         let main = self.main_track_place();
         let on_main = main.is_some_and(|(_, index)| primary.track_index == index);
         if close_gap && !on_main {

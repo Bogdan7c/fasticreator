@@ -54,7 +54,10 @@ fn resolve(ctx: ClipsContext<'_>, entry: CreativeEntry, pointer: Pos2) -> Creati
         .time_at_screen_x(ctx.view, pointer.x)
         .max(Time::ZERO);
     match entry {
-        CreativeEntry::Title | CreativeEntry::Subtitle => CreativeDrop::Text { entry, at },
+        CreativeEntry::Title | CreativeEntry::Subtitle => CreativeDrop::Text {
+            entry,
+            at: ctx.document.settings().frame_rate().nearest_frame_start(at),
+        },
         CreativeEntry::Effect(_) | CreativeEntry::LutFile | CreativeEntry::Transition(_) => {
             match clip_under(ctx, pointer.y, at) {
                 Some(clip) => CreativeDrop::OnClip {

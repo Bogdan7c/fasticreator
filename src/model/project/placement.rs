@@ -325,7 +325,13 @@ impl Project {
             .and_then(|source_id| self.media_source(source_id))
             .map(|source| source.duration());
         // Считаем геометрию края тем же кодом, что и команда обрезки.
-        let timeline = match trimmed_geometry(trimmed, edge, at, source_duration) {
+        let timeline = match trimmed_geometry(
+            trimmed,
+            edge,
+            at,
+            source_duration,
+            self.settings().frame_rate().frame_duration(),
+        ) {
             // Геометрия посчитана: дальше проверяем только соседей.
             Ok((timeline, _)) => timeline,
             // Край встал вне клипа или материал этого не позволяет: причина типизирована.

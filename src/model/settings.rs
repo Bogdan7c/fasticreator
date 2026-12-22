@@ -156,6 +156,32 @@ impl FrameRate {
         u64::try_from(index).unwrap_or(u64::MAX)
     }
 
+    /// Начало кадра, который виден в момент `time`.
+    pub fn frame_start_at(self, time: Time) -> Time {
+        self.start_of_frame(self.frame_index_at(time))
+    }
+
+    /// Ближайшая граница кадра: на неё встаёт то, что ведут мышью.
+    pub fn nearest_frame_start(self, time: Time) -> Time {
+        let start = self.frame_start_at(time);
+        let next = self.start_of_frame(self.frame_index_at(time).saturating_add(1));
+        let passed = time.ticks().saturating_sub(start.ticks());
+        if passed.saturating_mul(2) < next.ticks().saturating_sub(start.ticks()) {
+            start
+        } else {
+            next
+        }
+    }
+
+    // Округление вверх: начало кадра не должно попасть в конец предыдущего.
+    fn start_of_frame(self, index: u64) -> Time {
+        let scaled =
+            i128::from(index) * i128::from(self.fps.denominator()) * i128::from(TICKS_PER_SECOND);
+        let rate = i128::from(self.fps.numerator());
+        let ticks = (scaled + rate - 1) / rate;
+        Time::from_ticks(i64::try_from(ticks).unwrap_or(i64::MAX))
+    }
+
     // Готовим подпись частоты кадров для статусной строки: "30" или "29.97".
     pub fn label(self) -> String {
         // Показываем дробь без лишних нулей на конце.

@@ -124,7 +124,7 @@ fn check(document: &Project, source: &MediaSource, report: &SourceReport) -> Res
             _ => {}
         }
         // Картинка годится для клипа любой длины.
-        if !report.is_still() && clip.source_range().end() > report.duration() {
+        if !report.is_still() && !clip.fits_material(report.duration()) {
             return Err(Unfit::TooShort);
         }
     }

@@ -341,14 +341,14 @@ impl TimelineDrag {
 //
 // Рамка ничего не меняет в документе: она только задаёт выделение. Поэтому у неё нет ни
 // транзакции, ни записи истории — при отпускании кнопки работа заканчивается.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Marquee {
     // Точка нажатия: первый угол рамки.
     origin: (f32, f32),
     // Текущее положение курсора: второй угол рамки.
     current: (f32, f32),
-    // Добавлять ли клипы к текущему выделению или заменить его.
-    additive: bool,
+    /// Что было выделено до рамки и остаётся выделенным, пока её тянут.
+    kept: Vec<ClipId>,
 }
 
 // Реализация рамки выделения.
@@ -359,8 +359,8 @@ impl Marquee {
         x: f32,
         // Координата нажатия по вертикали.
         y: f32,
-        // Добавляет ли рамка клипы к текущему выделению.
-        additive: bool,
+        // Прежнее выделение, которое рамка дополняет; у заменяющей рамки его нет.
+        kept: Vec<ClipId>,
     ) -> Self {
         // Оба угла пока совпадают: рамка вырождена в точку.
         Self {
@@ -368,8 +368,7 @@ impl Marquee {
             origin: (x, y),
             // Второй угол пока там же.
             current: (x, y),
-            // Режим добавления приходит от модификатора клавиатуры.
-            additive,
+            kept,
         }
     }
 
@@ -394,10 +393,12 @@ impl Marquee {
         }
     }
 
-    // Отдаём режим добавления к текущему выделению.
-    pub const fn additive(&self) -> bool {
-        // Возвращаем признак, снятый с модификатора в момент нажатия.
-        self.additive
+    /// Выделение для клипов, которых рамка касается сейчас. Считается от прежнего набора,
+    /// поэтому клип, с которого рамка сошла, снова не выделен.
+    pub fn selection_with(&self, touched: &[ClipId]) -> Vec<ClipId> {
+        let mut clips = self.kept.clone();
+        clips.extend(touched.iter().filter(|clip| !self.kept.contains(clip)));
+        clips
     }
 }
 
@@ -539,7 +540,7 @@ mod tests {
     #[test]
     fn marquee_bounds_are_ordered_and_touch_clips() {
         // Начинаем рамку в точке и тянем влево-вверх.
-        let mut marquee = Marquee::begin(100.0, 200.0, false);
+        let mut marquee = Marquee::begin(100.0, 200.0, Vec::new());
         // Курсор ушёл в другую сторону от точки нажатия.
         marquee.drag_to(40.0, 150.0);
         // Границы идут в порядке «левая, верхняя, правая, нижняя».
@@ -553,7 +554,7 @@ mod tests {
         // Клип справа от рамки не задет.
         assert!(!bounds.touches(101.0, 190.0, 300.0, 220.0));
         // Вырожденная рамка ничего не меняет.
-        let tiny = Marquee::begin(10.0, 10.0, true).bounds();
+        let tiny = Marquee::begin(10.0, 10.0, Vec::new()).bounds();
         assert!(!tiny.is_meaningful(3.0));
     }
 }

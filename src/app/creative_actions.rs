@@ -16,11 +16,11 @@ use crate::ui::timeline::CreativeDrop;
 impl EditorApp {
     /// Новый текст появляется под курсором.
     pub(super) fn create_title(&mut self) {
-        self.create_text(CreativeEntry::Title, self.state.player.playhead());
+        self.create_text(CreativeEntry::Title, self.edit_point());
     }
 
     pub(super) fn create_subtitle(&mut self) {
-        self.create_text(CreativeEntry::Subtitle, self.state.player.playhead());
+        self.create_text(CreativeEntry::Subtitle, self.edit_point());
     }
 
     fn create_text(&mut self, entry: CreativeEntry, at: Time) {

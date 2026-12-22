@@ -18,7 +18,7 @@ impl EditorApp {
     }
 
     pub(super) fn edit_range(&mut self, edit: RangeEdit) {
-        let playhead = self.state.player.playhead();
+        let playhead = self.edit_point();
         match edit {
             RangeEdit::SetStart => {
                 self.state.timeline.range.set_start(playhead);
@@ -48,7 +48,7 @@ impl EditorApp {
         let document = self.controller.document();
         let selected = self.state.selection().clips();
         let clips = if selected.is_empty() {
-            self.clips_at_playhead()
+            self.shown_clips().take(1).map(|clip| clip.id()).collect()
         } else {
             selected.to_vec()
         };

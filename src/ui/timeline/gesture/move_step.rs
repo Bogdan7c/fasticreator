@@ -287,11 +287,6 @@ fn snap_move(
     // Режимы монтажа.
     modes: EditModes,
 ) -> (Time, Option<SnapGuide>) {
-    // Выключенное прилипание не меняет сдвиг.
-    if !modes.snapping {
-        // Сдвиг остаётся таким, каким его запросили.
-        return (requested_shift, None);
-    }
     // Клип, за который потянули: по его границам считается прилипание.
     let Some(clip) = project.clip(drag.primary()) else {
         // Клипа нет: прилипать нечем.
@@ -306,6 +301,10 @@ fn snap_move(
         // Опорного клипа в жесте нет: прилипать нечем.
         return (requested_shift, None);
     };
+    let on_grid = super::frame_shift(project, anchor.start, requested_shift);
+    if !modes.snapping {
+        return (on_grid, None);
+    }
     // Прежний диапазон клипа: длительность правка перемещения не меняет.
     let before = crate::model::time::TimeRange::assume(
         anchor.start,
@@ -330,8 +329,8 @@ fn snap_move(
         // Вид цели: по нему выбирается цвет линии.
         kind: target.kind,
     });
-    // Отдаём сдвиг после прилипания и направляющую линию.
-    (snapped.shift, guide)
+    // Без цели клип встаёт на сетку кадров.
+    (guide.map_or(on_grid, |_| snapped.shift), guide)
 }
 
 // Применяем решение к состоянию жеста и собираем команды для документа.

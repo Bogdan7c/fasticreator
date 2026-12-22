@@ -99,7 +99,7 @@ impl EditorApp {
         }
         self.apply_command(EditorCommand::SplitClips {
             clips,
-            at: self.state.player.playhead(),
+            at: self.edit_point(),
             links: self.link_policy(),
         });
     }
@@ -110,7 +110,7 @@ impl EditorApp {
             self.state.notify(NO_CLIP_HERE);
             return;
         };
-        let at = self.state.player.playhead();
+        let at = self.edit_point();
         self.apply_command(EditorCommand::TrimClipsTo {
             clips,
             edge,
@@ -156,7 +156,7 @@ impl EditorApp {
         self.apply_command(EditorCommand::PlaceSource {
             media,
             edit,
-            at: self.state.player.playhead(),
+            at: self.edit_point(),
             links: self.link_policy(),
         });
         if self.controller.revision() == before {
@@ -215,7 +215,7 @@ impl EditorApp {
     }
 
     pub(super) fn select_clip_at_playhead(&mut self) {
-        let clip = self.crossing_playhead().map(Clip::id).next();
+        let clip = self.shown_clips().map(Clip::id).next();
         let linked = self.state.timeline.linked_tracks;
         match clip {
             Some(clip) => crate::ui::timeline::gesture::select_with_links(
@@ -280,7 +280,7 @@ impl EditorApp {
     /// Стоп-кадр берётся у клипа под курсором: выделенного, а если таких нет — верхнего.
     pub(super) fn freeze_frame(&mut self) {
         let document = self.controller.document();
-        let at = self.state.player.playhead();
+        let at = self.edit_point();
         // На склейке курсор стоит на первом кадре правого клипа: он и виден на экране.
         let pictures: Vec<ClipId> = document
             .tracks()
@@ -466,15 +466,28 @@ impl EditorApp {
         }
     }
 
-    /// Клипы незапертых дорожек, внутри которых стоит курсор, сверху вниз.
+    /// Клипы незапертых дорожек, которые можно разрезать под курсором, сверху вниз.
     fn crossing_playhead(&self) -> impl Iterator<Item = &Clip> {
-        let at: Time = self.state.player.playhead();
+        let at = self.edit_point();
+        self.shown_clips().filter(move |clip| clip.start() < at)
+    }
+
+    /// Клипы незапертых дорожек, чей кадр сейчас под курсором, сверху вниз. На склейке это
+    /// правый клип: его и видно на экране.
+    pub(super) fn shown_clips(&self) -> impl Iterator<Item = &Clip> {
+        let at = self.edit_point();
         self.controller
             .document()
             .tracks()
             .iter()
             .filter(|track| !track.locked())
             .flat_map(|track| track.clips())
-            .filter(move |clip| clip.start() < at && at < clip.end())
+            .filter(move |clip| clip.timeline().contains(at))
+    }
+
+    /// Место правки под курсором.
+    pub(super) fn edit_point(&self) -> Time {
+        let playhead = self.state.player.playhead();
+        self.controller.document().edit_point(playhead)
     }
 }

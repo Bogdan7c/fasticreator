@@ -59,7 +59,7 @@ pub(super) fn cut_under(
     });
     let at = match snapped {
         Some(snapped) if snapped.target.is_some() => snapped.at,
-        _ => frame_start(ctx, pointed),
+        _ => ctx.document.settings().frame_rate().frame_start_at(pointed),
     };
     let reach = if response.ctx.input(|input| input.modifiers.shift) {
         Reach::AllTracks
@@ -95,11 +95,4 @@ pub(super) fn show_guide(
         span,
         Stroke::new(1.5, ctx.config.theme.accent),
     );
-}
-
-/// Начало кадра проекта, на который показывает указатель.
-fn frame_start(ctx: &ClipsContext<'_>, at: Time) -> Time {
-    let rate = ctx.document.settings().frame_rate();
-    let frame = i64::try_from(rate.frame_index_at(at)).unwrap_or(i64::MAX);
-    Time::from_ticks(rate.frame_duration().ticks().saturating_mul(frame))
 }

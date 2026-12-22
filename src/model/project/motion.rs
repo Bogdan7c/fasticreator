@@ -1,11 +1,14 @@
 //! Ход клипа по материалу: вперёд, назад или стоп-кадр. Вся связь времени монтажа с временем
 //! исходника считается здесь, поэтому обрезка, разрез и движок не могут понимать её по-разному.
 
-use super::{Clip, ClipOpError, EditOutcome, LinkPolicy, Project};
+use super::{Clip, ClipOpError, EditOutcome, LinkPolicy, Project, Speed};
 use crate::model::effects::EffectTarget;
 use crate::model::ids::ClipId;
 use crate::model::keyframe::ClipKeyframes;
-use crate::model::time::{Time, TimeRange, TimeSpan};
+use crate::model::time::{TICKS_PER_SECOND, Time, TimeRange, TimeSpan};
+
+/// Один отсчёт звука 48 кГц: погрешность короче него не видна и не слышна.
+const MATERIAL_ROUNDING: Time = Time::from_ticks(TICKS_PER_SECOND / 48_000);
 
 /// Как клип проходит по своему материалу.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -29,6 +32,25 @@ impl Clip {
 
     fn source_end(&self) -> Time {
         plus(self.source_start, self.consumed(self.duration()))
+    }
+
+    /// Хватает ли клипу источника длиной `length`.
+    ///
+    /// Место в материале пересчитывается через скорость с округлением до тика, и после разрезов
+    /// ускоренного клипа набегают лишние тики. Они короче звукового отсчёта: их не видно и не
+    /// слышно, а отказ не дал бы открыть сохранённый проект.
+    pub fn fits_material(&self, length: Time) -> bool {
+        self.source_end() <= plus(length, MATERIAL_ROUNDING)
+    }
+
+    /// Самая большая длина на монтаже, для которой хватит материала `material`.
+    pub(super) fn length_for(material: Time, speed: Speed) -> Time {
+        let rounded = material.divided_saturating(speed.ratio());
+        if rounded.multiplied_saturating(speed.ratio()) > material {
+            Time::from_ticks(rounded.ticks() - 1)
+        } else {
+            rounded
+        }
     }
 
     /// Момент материала, который виден в момент монтажа `at`.

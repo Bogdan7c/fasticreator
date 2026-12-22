@@ -35,3 +35,12 @@ Rules:
 ## Moving onto a new track (2026-12)
 
 `Project::plan_lift` (`model/project/magnetic_move.rs`) is the only planner for a clip that gets its own track, both for a drop outside the track list and for `ShiftPlan::NeedsTrack`. It returns `LiftPlan { start, companions }`: when a sound is lifted, its picture on the main track decides the start (magnet rearranges, without the magnet an occupied place is a conflict). `move_sound_rows` sends linked sound clips to the row under the pointer; rows are counted from the gesture snapshot. Never move a partner by the raw pointer shift: that produced overlapping clips on the main track.
+
+## Frame grid and whole pairs (2026-12)
+
+- `FrameRate::frame_start_at / nearest_frame_start` are the only frame rounding. Mouse moves/trims go through `gesture::frame_shift`; ruler clicks, markers, drops and the range use the same methods. Snapping to a target wins over the grid.
+- Edits "at the playhead" use `EditorApp::edit_point()` (`Project::edit_point`: start of the visible frame, or a clip edge inside it), never `player.playhead()` directly. `shown_clips()` = clips whose frame is on screen; `crossing_playhead()` = clips that can be cut there.
+- `trimmed_geometry` refuses clips shorter than one frame; speed-up below one frame is `ClipOpError::TooShortForSpeed`.
+- Speed maths rounds: `Clip::length_for` rounds down, `Clip::fits_material` forgives less than one 48 kHz sample. Use them instead of comparing `source_range().end()` with the source length, otherwise a saved project may not open.
+- A drag step is one atomic command (`actions_for_steps` builds `EditorCommand::Group`). Marquee and clicks select whole pairs via `Project::with_partners`.
+- `src/app/random_edits_tests.rs` plays random montages through the real window and checks overlap, pairs, minimum length, save/open and undo. After changing edit operations run `FASTICUT_RANDOM_EDITS=500 cargo test -p fasticut --bins random_edits`; a failure prints the run number and all steps.

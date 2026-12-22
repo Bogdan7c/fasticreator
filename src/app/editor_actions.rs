@@ -169,7 +169,7 @@ impl EditorApp {
             EditorActionRequest::CropSelection => self.crop_selection(),
             EditorActionRequest::AddMarker => {
                 self.apply_actions(vec![EditorAction::Command(EditorCommand::AddMarker {
-                    at: self.state.player.playhead(),
+                    at: self.edit_point(),
                 })])
             }
             EditorActionRequest::GoToEdit(target) => self.go_to_edit(target),
@@ -197,7 +197,7 @@ impl EditorApp {
             }
             EditorActionRequest::PasteAtPlayhead => {
                 if let Some(fragment) = self.clipboard.clone() {
-                    let at = self.state.player.playhead();
+                    let at = self.edit_point();
                     // Курсор встаёт в конец копии: следующая вставка ляжет встык.
                     if let Some(end) = self.paste_fragment(fragment, at) {
                         self.apply_transport_action(TransportAction::Seek(end));

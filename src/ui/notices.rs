@@ -46,13 +46,8 @@ pub fn command_error_text(error: &CommandError) -> String {
         CommandError::Media(cause) => media_error_text(*cause).to_string(),
         // Значение документа собрать не удалось: причина приходит от модели.
         CommandError::Model(cause) => model_error_text(*cause).to_string(),
-        // Группа не применилась вовсе: называем сломанную часть и её причину.
-        CommandError::Group { part, cause } => format!(
-            // Номер части показываем с единицы: так его читает человек.
-            "The group was not applied (part {}): {}",
-            part + 1,
-            command_error_text(cause)
-        ),
+        // Человек сделал одно действие; что внутри оно из частей, ему знать незачем.
+        CommandError::Group { cause, .. } => command_error_text(cause),
     }
 }
 
@@ -77,10 +72,10 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::MediaSourceNotFound => "The media source is missing.",
         // Клип забирает из источника больше, чем в нём есть.
         ClipOpError::SourceRangeExceedsMedia => {
-            "The clip asks for more material than the source has."
+            "There is no more footage on this side of the clip."
         }
         // Точка входа в источник отрицательная.
-        ClipOpError::NegativeSourceStart => "The source start cannot be negative.",
+        ClipOpError::NegativeSourceStart => "There is no more footage on this side of the clip.",
         // Плейхед находится за пределами выбранного клипа.
         ClipOpError::SplitPointOutsideClip => "No clip under this point to cut.",
         // Клип не подходит дорожке по виду содержимого.
@@ -91,6 +86,7 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::SpotTaken { .. } => "Another clip already covers this spot on the main track.",
         // Граница обрезки стоит вне клипа.
         ClipOpError::TrimPointOutsideClip => "Trim inside the clip, not outside it.",
+        ClipOpError::TooShortForSpeed => "The clip is too short to play that fast.",
         // Клип не может начинаться раньше нуля.
         ClipOpError::NegativeTimelineStart => "The clip cannot start before the beginning.",
         // Связь ставят между экземплярами одного материала: одного клипа мало.

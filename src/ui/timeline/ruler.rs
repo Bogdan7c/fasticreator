@@ -186,13 +186,16 @@ pub fn show(
     if !marker_takes_input {
         // Текущая позиция нужна только для действительно начатого click/drag события.
         let pointer = response.interact_pointer_pos();
+        // Курсор встаёт в начало кадра: туда же ляжет и правка под ним.
+        let rate = document.settings().frame_rate();
+        let shown_frame = |position: Pos2| {
+            rate.frame_start_at(frame.time_at_screen_x(view, position.x).max(Time::ZERO))
+        };
         // Начало drag объявляет фазу скраббинга до промежуточных обновлений.
         if response.drag_started()
             && let Some(position) = pointer
         {
-            outcome
-                .scrub
-                .push(ScrubPhase::Begin(frame.time_at_screen_x(view, position.x)));
+            outcome.scrub.push(ScrubPhase::Begin(shown_frame(position)));
         }
         // Движение drag обновляет requested time без прямой записи в PlayerState.
         if response.dragged()
@@ -200,23 +203,19 @@ pub fn show(
         {
             outcome
                 .scrub
-                .push(ScrubPhase::Update(frame.time_at_screen_x(view, position.x)));
+                .push(ScrubPhase::Update(shown_frame(position)));
         }
         // Отпускание завершает жест на последней позиции.
         if response.drag_stopped()
             && let Some(position) = pointer
         {
-            outcome
-                .scrub
-                .push(ScrubPhase::End(frame.time_at_screen_x(view, position.x)));
+            outcome.scrub.push(ScrubPhase::End(shown_frame(position)));
         }
         // Обычный клик не является drag и отдаёт одиночный seek.
         if response.clicked()
             && let Some(position) = pointer
         {
-            outcome
-                .scrub
-                .push(ScrubPhase::Seek(frame.time_at_screen_x(view, position.x)));
+            outcome.scrub.push(ScrubPhase::Seek(shown_frame(position)));
         }
     }
     // Отдаём итог кадра.
@@ -237,9 +236,7 @@ fn drag_range(
         .input(|input| (input.pointer.press_origin(), input.modifiers.shift));
     let frame_edge = |position: Pos2| {
         let at = frame.time_at_screen_x(view, position.x).max(Time::ZERO);
-        let length = document.settings().frame_rate().frame_duration().ticks();
-        let frames = (at.ticks() as f64 / length as f64).round() as i64;
-        Time::from_ticks(frames.saturating_mul(length))
+        document.settings().frame_rate().nearest_frame_start(at)
     };
     if response.drag_started()
         && shift
@@ -468,10 +465,11 @@ fn snap_marker(
     // Режимы монтажа кадра.
     modes: crate::ui::timeline::gesture::EditModes,
 ) -> (Time, Option<SnapGuide>) {
-    // Выключенное прилипание не меняет время маркера.
+    let rate = document.settings().frame_rate();
+    // Выключенное прилипание не ищет целей.
     if !modes.snapping {
-        // Маркер встаёт туда, куда его привели.
-        return (requested, None);
+        // Маркер встаёт на ближайший кадр.
+        return (rate.nearest_frame_start(requested), None);
     }
     // Своих границ у маркера нет, а другие маркеры целью не считаются: прежнее место
     // притягивало бы сам жест, а чужой маркер в том же кадре команда отклоняет.
@@ -485,8 +483,13 @@ fn snap_marker(
         // Вид цели: по нему выбирается цвет линии.
         kind: target.kind,
     });
-    // Отдаём время маркера и направляющую линию.
-    (snapped.at, guide)
+    // Без цели маркер встаёт на ближайший кадр.
+    let at = if guide.is_some() {
+        snapped.at
+    } else {
+        rate.nearest_frame_start(requested)
+    };
+    (at, guide)
 }
 
 // Рисуем деления линейки: высокие с подписями и короткие без подписей.

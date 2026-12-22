@@ -124,8 +124,9 @@ fn reach(
     let anchor = drag.trim_anchor_time();
     let resting = plan_trim(project, drag, edge, anchor, modes);
     if !resting.is_possible() {
-        // Дело не в расстоянии: дорожка заперта или пара не правится. Причину покажет отказ.
-        return (at, wanted);
+        // Дело не в расстоянии: дорожка заперта или пара не правится. Эту причину и называем,
+        // а не ту, в которую упёрлась бы дальняя точка.
+        return (anchor, resting);
     }
     let (mut possible, mut impossible) = (anchor.ticks(), at.ticks());
     let mut reached = resting;
@@ -256,10 +257,9 @@ fn snap_edge(
     // Режимы монтажа.
     modes: EditModes,
 ) -> (Time, Option<SnapGuide>, Time) {
-    // Выключенное прилипание не меняет край.
+    let on_grid = super::frame_shift(project, drag.trim_anchor_time(), raw_shift);
     if !modes.snapping {
-        // Край остаётся там, куда его привели.
-        return (requested_at, None, raw_shift);
+        return (drag.trim_target(on_grid), None, on_grid);
     }
     // Свои границы не притягивают: клип, который обрезают, не цель для себя.
     let moving = [drag.primary()];
@@ -278,6 +278,10 @@ fn snap_edge(
         // Вид цели: по нему выбирается цвет линии.
         kind: target.kind,
     });
+    if guide.is_none() {
+        // Без цели край встаёт на сетку кадров.
+        return (drag.trim_target(on_grid), None, on_grid);
+    }
     // Отдаём притянутый край, направляющую линию и сдвиг жеста.
     (snapped.at, guide, shift)
 }

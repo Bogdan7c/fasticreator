@@ -638,6 +638,8 @@ pub enum ClipOpError {
     },
     // Граница обрезки стоит вне клипа или оставляет от него пустую часть.
     TrimPointOutsideClip,
+    /// С такой скоростью от клипа не осталось бы и кадра.
+    TooShortForSpeed,
     // Клип не может начинаться раньше нуля: документ не знает отрицательного времени.
     NegativeTimelineStart,
     // Связывать один клип не с чем: связь существует между экземплярами одного материала.
@@ -881,8 +883,21 @@ impl Project {
         }
         let rate = self.settings().frame_rate();
         let last_tick = Time::from_ticks(duration.ticks() - 1);
-        let last_frame = i64::try_from(rate.frame_index_at(last_tick)).unwrap_or(0);
-        Time::from_ticks(rate.frame_duration().ticks().saturating_mul(last_frame))
+        rate.frame_start_at(last_tick)
+    }
+
+    /// Место правки «под курсором»: начало кадра, который виден на экране.
+    ///
+    /// Пауза застаёт курсор посреди кадра, и разрез там отдал бы видимый кадр левой части.
+    /// Если внутри этого кадра стоит край клипа, правка идёт по нему.
+    pub fn edit_point(&self, at: Time) -> Time {
+        let frame = self.settings().frame_rate().frame_start_at(at);
+        self.tracks
+            .iter()
+            .flat_map(|track| track.clips.iter())
+            .flat_map(|clip| [clip.start(), clip.end()])
+            .filter(|edge| *edge <= at)
+            .fold(frame, Time::max)
     }
 
     // Находим медиаисточник по идентификатору.

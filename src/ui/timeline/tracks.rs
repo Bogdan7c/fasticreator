@@ -15,7 +15,7 @@ use egui::{Align, Id, Layout, Pos2, Rangef, Rect, ScrollArea, Sense, Ui, Vec2};
 use crate::config::AppConfig;
 use crate::editor::EditorAction;
 use crate::model::ids::{ClipId, TrackId};
-use crate::model::project::{Project, Track, TrackKind, TrackState};
+use crate::model::project::{LinkPolicy, Project, Track, TrackKind, TrackState};
 use crate::model::time::Time;
 use crate::state::UiState;
 use crate::timeline::layout::TimelineFrame;
@@ -162,7 +162,8 @@ pub fn show(
     // Рамка применяется к выделению каждый кадр: пользователь видит, что попадёт в набор.
     if input.marquee_dragging {
         // Выделение получает клипы, которых коснулась рамка.
-        gesture::apply_marquee(state, &input.marquee_hits);
+        let links = LinkPolicy::of(modes.linked);
+        gesture::apply_marquee(state, document, &input.marquee_hits, links);
     }
     // Возвращаем действия кадра.
     actions

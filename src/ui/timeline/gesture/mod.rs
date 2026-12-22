@@ -16,7 +16,7 @@ use crate::ui::timeline::rows::RowUnderPointer;
 // Импортируем действия интерфейса: панель отправляет их владельцу документа.
 use crate::editor::{EditorAction, EditorCommand};
 // Импортируем причину отказа команды: её объясняют словами при отпускании.
-use crate::model::project::ClipOpError;
+use crate::model::project::{ClipOpError, LinkPolicy};
 // Импортируем шаги плана правки: ими описывается магнит и связь клипов.
 use crate::model::project::EditStep;
 // Импортируем клип, документ и сам проект.
@@ -342,13 +342,18 @@ pub fn finish(
             // Места на главной дорожке не нашлось: дорожка создаётся именно сейчас.
             if let Some(pending) = drag.pending_track() {
                 // Переезд на новую дорожку и всё, что сдвигается следом.
-                actions.push(EditorAction::Command(EditorCommand::MoveClipToNewTrack {
+                let lifted = EditorCommand::MoveClipToNewTrack {
                     // Клип жеста один: новая дорожка описывает только его.
                     clip: drag.primary(),
                     start: pending.lift.start,
                     place: pending.place,
-                }));
-                actions.extend(actions_for_steps(&pending.lift.companions));
+                };
+                let companions = pending.lift.companions.iter().copied();
+                actions.extend(one_action(
+                    std::iter::once(lifted)
+                        .chain(companions.map(command_for_step))
+                        .collect(),
+                ));
             }
             // Подтверждение заканчивает транзакцию: запись истории получает сделанное.
             actions.push(EditorAction::CommitGesture);
@@ -483,6 +488,24 @@ pub fn anchor_of(
     })
 }
 
+/// Сдвиг, с которым место `from` попадает на границу кадра.
+///
+/// Меньше половины кадра — это ещё не движение: клип, стоящий мимо сетки, от одного нажатия
+/// не дёргается.
+fn frame_shift(project: &Project, from: Time, shift: Time) -> Time {
+    let rate = project.settings().frame_rate();
+    if shift.ticks().saturating_abs().saturating_mul(2) < rate.frame_duration().ticks() {
+        return Time::ZERO;
+    }
+    let wanted = Time::from_ticks(from.ticks().saturating_add(shift.ticks()));
+    if wanted.is_negative() {
+        // Начало монтажа ограничивает план правки: он же назовёт причину.
+        return shift;
+    }
+    let at = rate.nearest_frame_start(wanted);
+    Time::from_ticks(at.ticks().saturating_sub(from.ticks()))
+}
+
 // Считаем начало клипа для команды создания дорожки.
 fn shift_start(
     // Активный жест: в нём лежат стартовые значения.
@@ -502,23 +525,20 @@ fn shift_start(
     Time::from_ticks(base.ticks().saturating_add(time_shift.ticks()))
 }
 
-// Переводим шаги плана в команды документа.
-//
-// Магнит и связь клипов описываются одним планом ([`EditStep`]), а документ принимает команды:
-// перевод один, поэтому обе правки выполняются одним и тем же действием.
-pub fn actions_for_steps(
-    // Шаги плана в порядке применения.
-    steps: &[EditStep],
-) -> Vec<EditorAction> {
-    // Готовим список действий под все шаги.
-    let mut actions = Vec::with_capacity(steps.len());
-    // Перебираем шаги плана.
-    for step in steps {
-        // Действие документа собирается из команды шага.
-        actions.push(EditorAction::Command(command_for_step(*step)));
-    }
-    // Отдаём действия в порядке шагов плана.
-    actions
+/// Переводит шаги плана в действие документа.
+///
+/// Шаги идут одной командой: отказ любого отменяет все, и половина пары не уезжает одна.
+pub fn actions_for_steps(steps: &[EditStep]) -> Vec<EditorAction> {
+    one_action(steps.iter().copied().map(command_for_step).collect())
+}
+
+fn one_action(mut commands: Vec<EditorCommand>) -> Vec<EditorAction> {
+    let command = match commands.len() {
+        0 => return Vec::new(),
+        1 => commands.remove(0),
+        _ => EditorCommand::Group(commands),
+    };
+    vec![EditorAction::Command(command)]
 }
 
 // Переводим один шаг плана в команду документа.
@@ -556,30 +576,20 @@ pub fn command_for_step(
     }
 }
 
-// Применяем рамку выделения к клипам, которых она коснулась.
-pub fn apply_marquee(
-    // Состояние интерфейса: выделение и рамка.
-    state: &mut UiState,
-    // Клипы, которых коснулась рамка, в порядке дорожек и времени.
-    hits: &[ClipId],
-) {
-    // Берём границы рамки у состояния: пока кнопка нажата, рамка живёт между кадрами.
-    // Забирать её здесь нельзя: следующий кадр продолжил бы рисовать с пустого места.
-    let Some((bounds, additive)) = state
-        .timeline
-        .marquee()
-        .map(|marquee| (marquee.bounds(), marquee.additive()))
-    else {
-        // Рамки нет: применять нечего.
+/// Выделяет клипы, которых рамка касается сейчас, вместе с их парами.
+pub fn apply_marquee(state: &mut UiState, project: &Project, hits: &[ClipId], links: LinkPolicy) {
+    // Забирать рамку у состояния нельзя: следующий кадр продолжит её рисовать.
+    let Some(marquee) = state.timeline.marquee() else {
         return;
     };
-    // Вырожденная рамка не меняет выделение: пока она меньше точки, выделять нечего.
-    if !bounds.is_meaningful(MIN_MARQUEE_PX) {
-        // Первый кадр растягивания: рамка ещё в точке, и выделение остаётся прежним.
+    // Первый кадр растягивания: рамка ещё в точке, и выделение остаётся прежним.
+    if !marquee.bounds().is_meaningful(MIN_MARQUEE_PX) {
         return;
     }
-    // Рамка заменяет выделение или дополняет его: режим снят в момент нажатия.
-    state.set_selection(hits, additive);
+    // Рамка по одной дорожке не разрывает пару: звук выделяется вместе с картинкой.
+    let touched = project.with_partners(hits, links);
+    let selection = marquee.selection_with(&touched);
+    state.set_selection(&selection, false);
 }
 
 // Минимальный размер рамки, который считается настоящим выделением, а не кликом.
@@ -597,7 +607,12 @@ pub fn begin_marquee(
     additive: bool,
 ) {
     // Запоминаем точку нажатия: первый угол рамки не меняется до конца.
-    state.timeline.begin_marquee(Marquee::begin(x, y, additive));
+    let kept = if additive {
+        state.selection().clips().to_vec()
+    } else {
+        Vec::new()
+    };
+    state.timeline.begin_marquee(Marquee::begin(x, y, kept));
 }
 
 // Запоминаем направляющую линию прилипания в состоянии таймлайна.

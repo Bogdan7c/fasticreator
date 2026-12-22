@@ -206,7 +206,8 @@ impl Project {
         self.transitions.sort_by_key(|transition| transition.id());
     }
 
-    pub(super) fn with_partners(&self, clips: &[ClipId], links: LinkPolicy) -> Vec<ClipId> {
+    /// Клипы вместе с их парами, каждый по одному разу; без связи — ровно те, что названы.
+    pub fn with_partners(&self, clips: &[ClipId], links: LinkPolicy) -> Vec<ClipId> {
         let mut all: Vec<ClipId> = Vec::with_capacity(clips.len());
         for clip in clips {
             let partners = match links {
