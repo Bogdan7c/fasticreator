@@ -100,7 +100,7 @@ fn picture_keeps_its_orientation_and_colors_on_the_way_through_the_shader() {
     let mut pass = recorder.pass(&target, Load::Clear([0.0; 4]), &[&source]);
     pass.set_pipeline(&pipeline);
     pass.bind(&[&source], nearest).unwrap();
-    pass.set_constants(&bytes(&[1.0; 4])).unwrap();
+    pass.set_parameters(&bytes(&[1.0; 4])).unwrap();
     pass.draw(3);
     drop(pass);
     recorder.submit().unwrap();
@@ -145,7 +145,7 @@ fn passes_of_one_recording_see_each_other_and_blend() {
         let mut pass = recorder.pass(target, load, &[source]);
         pass.set_pipeline(pipeline);
         pass.bind(&[source], Sampler::LINEAR).unwrap();
-        pass.set_constants(&bytes(&[factor; 4])).unwrap();
+        pass.set_parameters(&bytes(&[factor; 4])).unwrap();
         pass.draw(3);
     }
     recorder.submit().unwrap();
@@ -353,11 +353,87 @@ fn mistakes_are_reported_and_do_not_reach_the_gpu() {
         pass.bind(&[&texture], Sampler::LINEAR).is_err(),
         "текстура не среди входов"
     );
-    assert!(pass.set_constants(&[0; 4]).is_err(), "мало параметров");
+    assert!(pass.set_parameters(&[0; 4]).is_err(), "мало параметров");
     drop(pass);
     recorder.submit().unwrap();
     assert_eq!(
         gpu.read_texture(&target).unwrap().bytes[..4],
         [255, 0, 0, 255]
     );
+}
+
+/// Параметров может быть больше, чем влезает в команду, а картинку можно передать в функцию:
+/// на этом держится склейка эффектов.
+#[test]
+fn large_parameters_travel_in_a_buffer_and_textures_reach_functions() {
+    let gpu = open();
+    let shader = "
+struct Curve { points: array<vec4f, 16>, strength: f32 }
+struct Params { offset: vec2f, curve: Curve, last: vec4f }
+@group(0) @binding(0) var picture: texture_2d<f32>;
+@group(0) @binding(1) var reading: sampler;
+@group(0) @binding(2) var<storage, read> params: Params;
+@vertex fn corner(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    return vec4f(f32((index << 1u) & 2u) * 2.0 - 1.0, 1.0 - f32(index & 2u) * 2.0, 0.0, 1.0);
+}
+fn look(source: texture_2d<f32>, curve: Curve) -> vec4f {
+    return textureSampleLevel(source, reading, params.offset, 0.0) * curve.strength + curve.points[15];
+}
+@fragment fn paint() -> @location(0) vec4f { return look(picture, params.curve) + params.last; }";
+    let pipeline = gpu
+        .create_pipeline(&PipelineSpec {
+            label: "буфер параметров",
+            wgsl: shader,
+            vertex_entry: "corner",
+            fragment_entry: "paint",
+            vertices: None,
+            topology: Topology::Triangles,
+            blend: Blend::Replace,
+            target: Format::Rgba8,
+        })
+        .unwrap();
+    let interface = pipeline.interface();
+    assert_eq!(
+        (interface.source, interface.parameter_bytes),
+        (ParameterSource::Buffer, 304)
+    );
+    let fields: Vec<_> = interface
+        .parameters
+        .iter()
+        .map(|field| (field.name.as_str(), field.offset, field.kind))
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            ("offset", 0, ParameterKind::Float(2)),
+            ("curve.points", 16, ParameterKind::Composite),
+            ("curve.strength", 272, ParameterKind::Float(1)),
+            ("last", 288, ParameterKind::Float(4)),
+        ]
+    );
+    let mut values = [0.0f32; 76];
+    values[..2].copy_from_slice(&[0.25, 0.25]); // красная четверть
+    values[4 + 15 * 4 + 1] = 0.4; // последняя точка кривой: зелёный
+    values[68] = 0.5; // сила
+    values[74] = 0.2; // синий из последнего поля
+    let source = quadrants(&gpu);
+    let target = gpu
+        .create_texture(Purpose::Canvas, Size::new(2, 2), Format::Rgba8)
+        .unwrap();
+    let mut recorder = gpu.recorder().unwrap();
+    let mut pass = recorder.pass(&target, Load::Clear(RED), &[&source]);
+    pass.set_pipeline(&pipeline);
+    pass.bind(&[&source], Sampler::LINEAR).unwrap();
+    assert!(pass.set_parameters(&[0; 300]).is_err());
+    pass.set_parameters(&bytes(&values)).unwrap();
+    pass.draw(3);
+    drop(pass);
+    recorder.submit().unwrap();
+    let pixels = gpu.read_texture(&target).unwrap().bytes;
+    let [red, green, blue, _] = pixels[..4] else {
+        panic!("мало пикселей")
+    };
+    for (channel, expected) in [(red, 128), (green, 102), (blue, 51)] {
+        assert!(channel.abs_diff(expected) <= 2, "{:?}", &pixels[..4]);
+    }
 }

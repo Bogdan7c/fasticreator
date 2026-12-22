@@ -13,7 +13,7 @@ fn quadrant_clip(id: u64, style: VisualStyle) -> VisualClip {
 }
 
 fn draw(timeline: &Timeline, at: f64) -> (RenderedFrame, Pixels) {
-    let mut renderer = FrameRenderer::new(gpu());
+    let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
     let frame = renderer.render(timeline, seconds(at), CANVAS).unwrap();
     let pixels = read_pixels(&frame);
     (frame, pixels)
@@ -48,7 +48,7 @@ fn every_moment_shows_exactly_its_own_frame() {
     let mut long_clip = clip(1, content, VisualStyle::default());
     long_clip.range = range(0.0, 6.0);
     let timeline = timeline(vec![vec![long_clip]]);
-    let mut renderer = FrameRenderer::new(gpu());
+    let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
     // Подряд, прыжок вперёд, назад, внутрь группы кадров и к самому концу.
     for index in [0u32, 1, 2, 3, 100, 99, 101, 7, 44, 45, 46, 179, 12] {
         let at = seconds((f64::from(index) + 0.5) / 30.0);
@@ -73,7 +73,7 @@ fn reversed_clip_and_freeze_frame_show_their_own_frames_from_video_memory() {
         clip.range = range(0.0, 5.0);
         timeline(vec![vec![clip]])
     };
-    let mut renderer = FrameRenderer::new(gpu());
+    let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
     let mut check = |timeline: &Timeline, shown_at: u32, expected: u32| {
         let at = seconds((f64::from(shown_at) + 0.5) / 30.0);
         let frame = renderer.render(timeline, at, CANVAS).unwrap();
@@ -509,7 +509,7 @@ fn bench_two_animated_layers() {
         width: 1920,
         height: 1080,
     };
-    let mut renderer = FrameRenderer::new(gpu());
+    let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
     renderer
         .render(&timeline, seconds(0.0), timeline.canvas)
         .unwrap();
@@ -545,8 +545,11 @@ fn shader_edited_on_disk_changes_the_picture_and_a_mistake_does_not_break_it() {
     };
     save(original, 0);
     let timeline = timeline(vec![vec![quadrant_clip(1, VisualStyle::default())]]);
-    let mut renderer =
-        FrameRenderer::with_shaders(gpu(), gpu::ShaderOrigin::Folder(folder.clone()));
+    let mut renderer = FrameRenderer::with_shaders(
+        gpu(),
+        RenderPace::Offline,
+        gpu::ShaderOrigin::Folder(folder.clone()),
+    );
     let corner = |renderer: &mut FrameRenderer| {
         let frame = renderer.render(&timeline, seconds(0.5), CANVAS).unwrap();
         read_pixels(&frame).at(0.25, 0.25)
@@ -585,7 +588,7 @@ fn canvases_are_reused_between_frames() {
         VideoEffect::Vignette { strength: 0.5 },
     ];
     let timeline = timeline(vec![vec![blurred]]);
-    let mut renderer = FrameRenderer::new(own.clone());
+    let mut renderer = FrameRenderer::new(own.clone(), RenderPace::Offline);
     let mut used = Vec::new();
     for index in 0..10u32 {
         let at = seconds(f64::from(index) / 30.0);

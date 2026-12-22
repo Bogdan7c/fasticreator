@@ -22,7 +22,7 @@ use media_engine::{
     analysis::{self, MediaInfo},
     error::EngineError,
     playback::Wake,
-    render::FrameRenderer,
+    render::{FrameRenderer, RenderPace},
     time::{MediaRange, MediaTime},
     timeline::*,
 };
@@ -281,7 +281,8 @@ fn run_thumbnails(jobs: &mpsc::Receiver<Job>, replies: &Replies, gpu: &Gpu) {
     loop {
         match jobs.recv_timeout(IDLE_SOURCES) {
             Ok(job) => {
-                let renderer = renderer.get_or_insert_with(|| FrameRenderer::new(gpu.clone()));
+                let renderer = renderer
+                    .get_or_insert_with(|| FrameRenderer::new(gpu.clone(), RenderPace::Offline));
                 replies.answer(&job, thumbnail(&job, renderer));
             }
             // Простой: закрываем файлы, чтобы не держать декодеры зря.

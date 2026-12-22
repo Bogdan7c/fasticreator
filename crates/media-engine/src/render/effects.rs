@@ -1,39 +1,40 @@
-//! Перевод эффектов таймлайна в проходы видеокарты.
+//! Перевод эффектов таймлайна в шаги цепочки. Сами эффекты — файлы `shaders/effects`.
 use super::{
+    fusion::{Chain, Parameters, Step, Value},
     lut::LutCache,
-    passes::{EMPTY_SLOTS, PassRequest, Passes, Shader, Slots, TRANSPARENT, canvas},
+    passes::Passes,
 };
 use crate::{
-    error::{EngineError, Result},
+    error::Result,
     timeline::{PixelSize, VideoEffect, VisualStyle},
 };
-use gpu::{Graph, Image, Load};
+use gpu::{EmbeddedShader, Graph, Image};
 
-/// Номера эффектов в `effect.wgsl`.
-#[derive(Clone, Copy)]
-enum EffectPass {
-    Color = 0,
-    Tint = 1,
-    Vignette = 2,
-    Blur = 3,
-    Sharpen = 4,
-    Denoise = 5,
-    ChromaKey = 6,
-    Lut = 7,
-    Flip = 8,
+/// Файл эффекта: имя нужно для правки на ходу, текст вшит в программу.
+macro_rules! effect_file {
+    ($name:literal) => {
+        EmbeddedShader {
+            file: concat!("effects/", $name, ".wgsl"),
+            text: include_str!(concat!("shaders/effects/", $name, ".wgsl")),
+        }
+    };
 }
+
+const COLOR: EmbeddedShader = effect_file!("color");
+const TINT: EmbeddedShader = effect_file!("tint");
+const VIGNETTE: EmbeddedShader = effect_file!("vignette");
+const BLUR: EmbeddedShader = effect_file!("blur");
+const SHARPEN: EmbeddedShader = effect_file!("sharpen");
+const DENOISE: EmbeddedShader = effect_file!("denoise");
+const CHROMA_KEY: EmbeddedShader = effect_file!("chroma_key");
+const LUT: EmbeddedShader = effect_file!("lut");
+const FLIP: EmbeddedShader = effect_file!("flip");
+const STRENGTH: EmbeddedShader = effect_file!("strength");
 
 /// Тёплый оттенок тонировки.
 const TINT_COLOR: [f32; 3] = [1.25, 1.0, 0.72];
 /// Больше шагов размытия за проход не делаем: при большом радиусе растёт расстояние шага.
 const MAX_BLUR_STEPS: f64 = 24.0;
-
-/// Собранная картинка слоя вместе с размером.
-#[derive(Clone, Copy)]
-pub(super) struct Picture {
-    pub(super) image: Image,
-    pub(super) size: PixelSize,
-}
 
 struct ColorValues {
     gain: f64,
@@ -43,34 +44,6 @@ struct ColorValues {
     highlights: f64,
     shadows: f64,
     tint: f64,
-}
-
-fn slots(pass: EffectPass, size: PixelSize) -> Slots {
-    let mut slots = EMPTY_SLOTS;
-    slots[0] = [
-        pass as u8 as f32,
-        0.0,
-        1.0 / size.width as f32,
-        1.0 / size.height as f32,
-    ];
-    slots
-}
-
-fn color_slots(size: PixelSize, values: &ColorValues) -> Slots {
-    let mut slots = slots(EffectPass::Color, size);
-    slots[1] = [
-        values.gain as f32,
-        values.contrast as f32,
-        values.saturation as f32,
-        values.temperature as f32,
-    ];
-    slots[2] = [
-        values.highlights as f32,
-        values.shadows as f32,
-        values.tint as f32,
-        0.0,
-    ];
-    slots
 }
 
 const NEUTRAL: ColorValues = ColorValues {
@@ -83,23 +56,45 @@ const NEUTRAL: ColorValues = ColorValues {
     tint: 0.0,
 };
 
-/// Применяет эффекты по порядку, затем базовую коррекцию клипа. Эффект, который применить
-/// не удалось, пропускается и попадает в список ошибок: картинка без него лучше чёрного экрана.
+impl ColorValues {
+    fn parameters(&self) -> Parameters {
+        vec![
+            number("gain", self.gain),
+            number("contrast", self.contrast),
+            number("saturation", self.saturation),
+            number("temperature", self.temperature),
+            number("highlights", self.highlights),
+            number("shadows", self.shadows),
+            number("tint", self.tint),
+        ]
+    }
+}
+
+fn number(name: &'static str, value: f64) -> (&'static str, Value) {
+    (name, Value::One(value as f32))
+}
+
+/// Добавляет в цепочку эффекты по порядку, затем базовую коррекцию клипа.
 /// `pixels_per_unit` — сколько пикселей картинки приходится на пиксель проекта.
 pub(super) fn apply(
+    chain: &mut Chain,
     passes: &mut Passes,
     luts: &mut LutCache,
     graph: &mut Graph,
-    mut picture: Picture,
     effects: &[VideoEffect],
     style: &VisualStyle,
     pixels_per_unit: f64,
-) -> (Picture, Vec<EngineError>) {
-    let mut errors = Vec::new();
+) -> Result<()> {
     for effect in effects {
-        match apply_one(passes, luts, graph, picture, effect, pixels_per_unit) {
-            Ok(changed) => picture = changed,
-            Err(error) => errors.push(error),
+        let steps = match steps(luts, passes, graph, effect, chain.size(), pixels_per_unit) {
+            Ok(steps) => steps,
+            Err(error) => {
+                chain.fail(error);
+                continue;
+            }
+        };
+        for step in steps {
+            chain.push(passes, graph, step)?;
         }
     }
     if style.exposure_stops != 0.0 || style.saturation != 1.0 {
@@ -109,163 +104,106 @@ pub(super) fn apply(
             saturation: style.saturation,
             ..NEUTRAL
         };
-        let slots = color_slots(picture.size, &values);
-        match run(passes, graph, "Clip color", picture, None, &slots) {
-            Ok(changed) => picture = changed,
-            Err(error) => errors.push(error),
-        }
+        let step = Step::new("Clip color", COLOR, values.parameters());
+        chain.push(passes, graph, step)?;
     }
-    (picture, errors)
+    Ok(())
 }
 
-fn run(
-    passes: &mut Passes,
-    graph: &mut Graph,
-    label: &str,
-    picture: Picture,
-    second: Option<Image>,
-    slots: &Slots,
-) -> Result<Picture> {
-    let output = canvas(graph, picture.size);
-    passes.add(
-        graph,
-        PassRequest {
-            label,
-            shader: Shader::Effect,
-            target: output,
-            load: Load::Clear(TRANSPARENT),
-            first: picture.image,
-            second,
-            slots,
-        },
-    )?;
-    Ok(Picture {
-        image: output,
-        size: picture.size,
-    })
+/// Смешивает результат цепочки с нетронутой картинкой: `amount` 0.0 — эффектов не видно.
+pub(super) fn blend_with_untouched(untouched: Image, amount: f64) -> Step {
+    Step::new("Layer strength", STRENGTH, vec![number("amount", amount)]).with_textures([untouched])
 }
 
-fn apply_one(
-    passes: &mut Passes,
+fn steps(
     luts: &mut LutCache,
+    passes: &Passes,
     graph: &mut Graph,
-    picture: Picture,
     effect: &VideoEffect,
+    size: PixelSize,
     pixels_per_unit: f64,
-) -> Result<Picture> {
-    let size = picture.size;
-    let parameters = match effect {
-        VideoEffect::ColorAdjust(adjust) => color_slots(
-            size,
-            &ColorValues {
+) -> Result<Vec<Step>> {
+    let step = match effect {
+        VideoEffect::ColorAdjust(adjust) => {
+            let values = ColorValues {
                 contrast: 1.0 + adjust.contrast * 0.6,
                 temperature: adjust.temperature,
                 highlights: adjust.highlights,
                 shadows: adjust.shadows,
                 tint: adjust.tint,
                 ..NEUTRAL
-            },
-        ),
-        VideoEffect::Monochrome => color_slots(
-            size,
-            &ColorValues {
+            };
+            Step::new("Color", COLOR, values.parameters())
+        }
+        VideoEffect::Monochrome => {
+            let values = ColorValues {
                 saturation: 0.0,
                 ..NEUTRAL
-            },
-        ),
-        VideoEffect::Tint { strength } => {
-            let mut slots = slots(EffectPass::Tint, size);
-            slots[1] = [
-                TINT_COLOR[0],
-                TINT_COLOR[1],
-                TINT_COLOR[2],
-                *strength as f32,
-            ];
-            slots
+            };
+            Step::new("Monochrome", COLOR, values.parameters())
         }
-        VideoEffect::Vignette { strength } => with_first(EffectPass::Vignette, size, *strength),
-        VideoEffect::Sharpen { amount } => with_first(EffectPass::Sharpen, size, *amount),
-        VideoEffect::Denoise { strength } => with_first(EffectPass::Denoise, size, *strength),
+        VideoEffect::Tint { strength } => {
+            let color = ("color", Value::Three(TINT_COLOR));
+            Step::new("Tint", TINT, vec![color, number("strength", *strength)])
+        }
+        VideoEffect::Vignette { strength } => {
+            Step::new("Vignette", VIGNETTE, vec![number("strength", *strength)])
+        }
+        VideoEffect::Sharpen { amount } => {
+            Step::new("Sharpen", SHARPEN, vec![number("amount", *amount)])
+        }
+        VideoEffect::Denoise { strength } => {
+            Step::new("Denoise", DENOISE, vec![number("strength", *strength)])
+        }
         VideoEffect::ChromaKey {
             color,
             similarity,
             softness,
         } => {
-            let mut slots = slots(EffectPass::ChromaKey, size);
-            slots[1] = [
-                f32::from(color.red) / 255.0,
-                f32::from(color.green) / 255.0,
-                f32::from(color.blue) / 255.0,
-                *similarity as f32,
+            let key =
+                [color.red, color.green, color.blue].map(|channel| f32::from(channel) / 255.0);
+            let parameters = vec![
+                ("key", Value::Three(key)),
+                number("similarity", *similarity),
+                number("softness", *softness),
             ];
-            slots[2][0] = *softness as f32;
-            slots
+            Step::new("Chroma key", CHROMA_KEY, parameters)
         }
-        VideoEffect::FlipHorizontal => flip(size, [1.0, 0.0]),
-        VideoEffect::FlipVertical => flip(size, [0.0, 1.0]),
-        VideoEffect::GaussianBlur { radius } => {
-            return blur(passes, graph, picture, radius * pixels_per_unit);
-        }
+        VideoEffect::FlipHorizontal => flip([1.0, 0.0]),
+        VideoEffect::FlipVertical => flip([0.0, 1.0]),
+        VideoEffect::GaussianBlur { radius } => return Ok(blur(size, radius * pixels_per_unit)),
         VideoEffect::Lut { path } => {
             let table = luts.load(passes.gpu(), path)?;
-            let slots = with_first(EffectPass::Lut, size, f64::from(table.side));
-            let table = graph.external(&table.texture);
-            return run(passes, graph, label(effect), picture, Some(table), &slots);
+            let side = number("side", f64::from(table.side));
+            Step::new("LUT", LUT, vec![side]).with_textures([graph.external(&table.texture)])
         }
     };
-    run(passes, graph, label(effect), picture, None, &parameters)
+    Ok(vec![step])
 }
 
-/// Подпись эффекта для профайлера.
-const fn label(effect: &VideoEffect) -> &'static str {
-    match effect {
-        VideoEffect::ColorAdjust(_) => "Color",
-        VideoEffect::Tint { .. } => "Tint",
-        VideoEffect::Monochrome => "Monochrome",
-        VideoEffect::Vignette { .. } => "Vignette",
-        VideoEffect::GaussianBlur { .. } => "Blur",
-        VideoEffect::Sharpen { .. } => "Sharpen",
-        VideoEffect::Denoise { .. } => "Denoise",
-        VideoEffect::ChromaKey { .. } => "Chroma key",
-        VideoEffect::Lut { .. } => "LUT",
-        VideoEffect::FlipHorizontal | VideoEffect::FlipVertical => "Flip",
-    }
-}
-
-fn with_first(pass: EffectPass, size: PixelSize, value: f64) -> Slots {
-    let mut slots = slots(pass, size);
-    slots[1][0] = value as f32;
-    slots
-}
-
-fn flip(size: PixelSize, axes: [f32; 2]) -> Slots {
-    let mut slots = slots(EffectPass::Flip, size);
-    slots[1] = [axes[0], axes[1], 0.0, 0.0];
-    slots
+fn flip(axes: [f32; 2]) -> Step {
+    Step::new("Flip", FLIP, vec![("axes", Value::Two(axes))])
 }
 
 /// Размытие по горизонтали, затем по вертикали: так цена растёт линейно, а не квадратично.
-fn blur(
-    passes: &mut Passes,
-    graph: &mut Graph,
-    mut picture: Picture,
-    radius: f64,
-) -> Result<Picture> {
+fn blur(size: PixelSize, radius: f64) -> Vec<Step> {
     if radius < 0.25 {
-        return Ok(picture);
+        return Vec::new();
     }
     // Радиус охватывает три сигмы; лишние шаги заменяет линейная выборка между пикселями.
     let steps = radius.ceil().clamp(1.0, MAX_BLUR_STEPS);
     let stride = radius / steps;
-    for horizontal in [true, false] {
-        let mut slots = slots(EffectPass::Blur, picture.size);
-        let (x, y) = if horizontal {
-            (stride / f64::from(picture.size.width), 0.0)
-        } else {
-            (0.0, stride / f64::from(picture.size.height))
-        };
-        slots[1] = [x as f32, y as f32, (steps / 3.0) as f32, steps as f32];
-        picture = run(passes, graph, "Blur", picture, None, &slots)?;
-    }
-    Ok(picture)
+    let along = |direction: [f64; 2]| {
+        let direction = direction.map(|part| part as f32);
+        let parameters = vec![
+            ("direction", Value::Two(direction)),
+            number("sigma", steps / 3.0),
+            number("radius", steps),
+        ];
+        Step::new("Blur", BLUR, parameters)
+    };
+    vec![
+        along([stride / f64::from(size.width), 0.0]),
+        along([0.0, stride / f64::from(size.height)]),
+    ]
 }

@@ -30,7 +30,8 @@ pub struct Draw {
     /// Текстуры по порядку их номеров в шейдере.
     pub inputs: Vec<Image>,
     pub sampler: Sampler,
-    pub constants: Vec<u8>,
+    /// Параметры шейдера целиком.
+    pub parameters: Vec<u8>,
     pub vertices: u32,
 }
 
@@ -254,7 +255,7 @@ fn execute(recorder: &mut Recorder, step: &Step, placed: &[Option<Texture>]) -> 
             let mut pass = recorder.pass(target, draw.load, &inputs);
             pass.set_pipeline(&draw.pipeline);
             pass.bind(&inputs, draw.sampler)?;
-            pass.set_constants(&draw.constants)?;
+            pass.set_parameters(&draw.parameters)?;
             pass.draw(draw.vertices);
             drop(pass);
             recorder.end_span(span);

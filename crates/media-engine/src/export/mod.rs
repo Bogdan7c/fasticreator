@@ -22,7 +22,7 @@ mod tests;
 use crate::{
     audio::AudioMixer,
     error::{EngineError, Result},
-    render::{FrameRenderer, LayerIssue},
+    render::{FrameRenderer, LayerIssue, RenderPace},
     time::{FrameRate, MediaRange, MediaTime},
     timeline::{PixelSize, Timeline, VisualContent},
 };
@@ -191,7 +191,7 @@ fn write_file(
         )?),
         SoundTrack::None => None,
     };
-    let mut renderer = FrameRenderer::new(gpu.clone());
+    let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
     let mut mixer = AudioMixer::new();
     let frames = frame_count(settings);
     for index in 0..frames {

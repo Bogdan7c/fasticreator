@@ -1,5 +1,5 @@
 //! Исходная картинка слоя: кадр декодера или титр в виде текстур.
-use super::passes::{EMPTY_SLOTS, Slots};
+use super::fusion::{Step, Value};
 use crate::{
     decode::stream::Presentation,
     error::{EngineError, Result},
@@ -7,8 +7,13 @@ use crate::{
     timeline::PixelSize,
 };
 use ffmpeg_next::{color, format::Pixel, frame, software::scaling};
-use gpu::{Format, Gpu, Graph, Image, Purpose, SharedUse, Texture};
+use gpu::{EmbeddedShader, Format, Gpu, Graph, Image, Purpose, SharedUse, Texture};
 use std::sync::Arc;
+
+const DEVELOP: EmbeddedShader = EmbeddedShader {
+    file: "develop.wgsl",
+    text: include_str!("shaders/develop.wgsl"),
+};
 
 /// Больше точек на пиксель не берём: дальше растёт только цена.
 const MAX_TAPS: f64 = 6.0;
@@ -181,7 +186,7 @@ impl SourcePicture {
     }
 
     /// Плоскости картинки как входы графа.
-    pub(super) fn inputs(&self, graph: &mut Graph) -> (Image, Option<Image>) {
+    fn inputs(&self, graph: &mut Graph) -> (Image, Option<Image>) {
         let first = graph.external(&self.planes[0]);
         (first, self.planes.get(1).map(|plane| graph.external(plane)))
     }
@@ -205,46 +210,53 @@ impl SourcePicture {
         self.surface.clone()
     }
 
-    /// Параметры прохода проявки для картинки размера `output`.
-    pub(super) fn develop_slots(&self, output: PixelSize) -> Slots {
-        let mut slots = EMPTY_SLOTS;
-        if let Layout::Yuv { bits } = self.layout {
-            slots[..3].copy_from_slice(&yuv_to_rgb(self.encoding, bits));
-        }
-        slots[3] = [
-            if self.layout == Layout::Rgba {
-                1.0
-            } else {
-                0.0
-            },
-            match self.encoding.transfer {
-                Transfer::Sdr => 0.0,
-                Transfer::Pq => 1.0,
-                Transfer::Hlg => 2.0,
-            },
-            if self.encoding.wide_gamut { 1.0 } else { 0.0 },
-            f32::from(self.presentation.quarter_turns),
-        ];
-        slots[4] = [
-            self.visible.width as f32 / self.allocated.width as f32,
-            self.visible.height as f32 / self.allocated.height as f32,
-            // Отсчёт цветности 4:2:0 стоит у левого пикселя пары, а не между ними.
-            0.25 / self.allocated.width.div_ceil(2) as f32,
-            0.0,
-        ];
+    /// Проявка: исходный кадр любого формата становится картинкой размера `output`.
+    pub(super) fn develop(&self, graph: &mut Graph, output: PixelSize) -> Step {
+        let [red, green, blue] = match self.layout {
+            Layout::Yuv { bits } => yuv_to_rgb(self.encoding, bits),
+            // Готовым цветам перевод не нужен.
+            Layout::Rgba => [[0.0; 4]; 3],
+        };
+        let flag = |on: bool| Value::One(if on { 1.0 } else { 0.0 });
+        let transfer = match self.encoding.transfer {
+            Transfer::Sdr => 0.0,
+            Transfer::Pq => 1.0,
+            Transfer::Hlg => 2.0,
+        };
         let (width, height) = self.display_size();
         let taps = |source: f64, target: u32| {
             (source / f64::from(target.max(1)) / 2.0)
                 .ceil()
                 .clamp(1.0, MAX_TAPS) as f32
         };
-        slots[5] = [
-            taps(width, output.width),
-            taps(height, output.height),
-            1.0 / output.width.max(1) as f32,
-            1.0 / output.height.max(1) as f32,
+        let visible = [
+            self.visible.width as f32 / self.allocated.width as f32,
+            self.visible.height as f32 / self.allocated.height as f32,
         ];
-        slots
+        // Отсчёт цветности 4:2:0 стоит у левого пикселя пары, а не между ними.
+        let chroma_shift = [0.25 / self.allocated.width.div_ceil(2) as f32, 0.0];
+        let parameters = vec![
+            ("red", Value::Four(red)),
+            ("green", Value::Four(green)),
+            ("blue", Value::Four(blue)),
+            ("rgba", flag(self.layout == Layout::Rgba)),
+            ("transfer", Value::One(transfer)),
+            ("wide_gamut", flag(self.encoding.wide_gamut)),
+            (
+                "quarter_turns",
+                Value::One(f32::from(self.presentation.quarter_turns)),
+            ),
+            ("visible", Value::Two(visible)),
+            ("chroma_shift", Value::Two(chroma_shift)),
+            (
+                "taps",
+                Value::Two([taps(width, output.width), taps(height, output.height)]),
+            ),
+        ];
+        let (first, second) = self.inputs(graph);
+        Step::new("Develop", DEVELOP, parameters)
+            // Вторая картинка есть только у YUV; шейдеру RGBA её место занимает первая.
+            .with_textures([first, second.unwrap_or(first)])
     }
 }
 

@@ -91,7 +91,7 @@ fn exported_file_plays_back_with_same_picture_and_sound() {
             VisualContent::Media(segment(settings.path.clone(), 0.0)),
             VisualStyle::default(),
         )]]);
-        let frame = FrameRenderer::new(gpu())
+        let frame = FrameRenderer::new(gpu(), crate::render::RenderPace::Offline)
             .render(&result, seconds(0.5), CANVAS)
             .unwrap();
         assert_eq!(frame.issues, Vec::<LayerIssue>::new(), "{name}");
@@ -152,7 +152,7 @@ fn every_exported_frame_is_its_own_moment() {
         VisualContent::Media(segment(settings.path.clone(), 0.0)),
         VisualStyle::default(),
     )]]);
-    let mut renderer = FrameRenderer::new(gpu());
+    let mut renderer = FrameRenderer::new(gpu(), crate::render::RenderPace::Offline);
     for index in 0..30 {
         let at = seconds((f64::from(index) + 0.5) / 30.0);
         let frame = renderer.render(&result, at, CANVAS).unwrap();

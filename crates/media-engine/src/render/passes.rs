@@ -1,5 +1,6 @@
 //! Проходы видеокарты. У всех один набор входов, поэтому проход — это шейдер, цель и
 //! параметры. Сами проходы складываются в граф кадра и выполняются все вместе.
+use super::fusion::{Program, Programs, Reads, RenderPace, Step};
 use crate::{error::Result, timeline::PixelSize};
 use gpu::{
     Blend, Draw, EmbeddedShader, Format, Gpu, Graph, Image, Load, Pipeline, PipelineSpec, Sampler,
@@ -17,16 +18,20 @@ pub(super) const EMPTY_SLOTS: Slots = [[0.0; 4]; SLOT_COUNT];
 
 pub(super) const TRANSPARENT: [f32; 4] = [0.0; 4];
 
-/// Входы и вершинная часть, общие для всех проходов.
-const COMMON: EmbeddedShader = EmbeddedShader {
+/// Вершинная часть и помощники, общие для всех шейдеров.
+pub(super) const COMMON: EmbeddedShader = EmbeddedShader {
     file: "common.wgsl",
     text: include_str!("shaders/common.wgsl"),
 };
 
+/// Входы проходов из этого файла. Эффекты описывают свои сами.
+pub(super) const INPUTS: EmbeddedShader = EmbeddedShader {
+    file: "inputs.wgsl",
+    text: include_str!("shaders/inputs.wgsl"),
+};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Shader {
-    Develop,
-    Effect,
     Composite,
     Transition,
     Screen,
@@ -37,8 +42,6 @@ pub(super) enum Shader {
 impl Shader {
     fn text(self) -> EmbeddedShader {
         let (file, text) = match self {
-            Self::Develop => ("develop.wgsl", include_str!("shaders/develop.wgsl")),
-            Self::Effect => ("effect.wgsl", include_str!("shaders/effect.wgsl")),
             Self::Composite => ("composite.wgsl", include_str!("shaders/composite.wgsl")),
             Self::Transition => ("transition.wgsl", include_str!("shaders/transition.wgsl")),
             Self::Screen | Self::LumaPlane | Self::ChromaPlane => {
@@ -50,8 +53,6 @@ impl Shader {
 
     fn entry_points(self) -> (&'static str, &'static str) {
         match self {
-            Self::Develop => ("fullscreen", "develop"),
-            Self::Effect => ("fullscreen", "effect"),
             Self::Composite => ("place", "composite"),
             Self::Transition => ("fullscreen", "transition"),
             Self::Screen => ("fullscreen", "screen"),
@@ -78,11 +79,14 @@ pub(super) struct Passes {
     gpu: Gpu,
     texts: ShaderTexts,
     pipelines: HashMap<(Shader, Format), Pipeline>,
+    /// Шейдеры цепочек эффектов.
+    programs: Programs,
 }
 
 impl Passes {
-    pub(super) fn new(gpu: Gpu, shaders: ShaderOrigin) -> Self {
+    pub(super) fn new(gpu: Gpu, shaders: ShaderOrigin, pace: RenderPace) -> Self {
         Self {
+            programs: Programs::new(gpu.clone(), pace),
             gpu,
             texts: ShaderTexts::new(shaders),
             pipelines: HashMap::new(),
@@ -97,6 +101,21 @@ impl Passes {
         self.texts.may_change()
     }
 
+    /// Нужны ли эффекту соседние точки готовой картинки.
+    pub(super) fn reads(&mut self, step: &Step) -> gpu::Result<Reads> {
+        self.programs.reads(&mut self.texts, step)
+    }
+
+    /// Шейдер одного эффекта.
+    pub(super) fn single(&mut self, step: &Step) -> gpu::Result<Program> {
+        self.programs.single(&mut self.texts, step)
+    }
+
+    /// Общий шейдер цепочки. `None` — пока рисуем эффекты по одному.
+    pub(super) fn fused(&mut self, steps: &[Step]) -> Option<Program> {
+        self.programs.fused(&mut self.texts, steps)
+    }
+
     /// Подхватывает шейдеры, изменённые на диске. Ошибка в шейдере оставляет прежний конвейер:
     /// картинка не пропадает посреди правки. Отвечает, изменилось ли что-нибудь.
     pub(super) fn reload_changed(&mut self) -> bool {
@@ -108,11 +127,13 @@ impl Passes {
             .pipelines
             .keys()
             .filter(|(shader, _)| {
-                changes.contains(&COMMON.file) || changes.contains(&shader.text().file)
+                [COMMON.file, INPUTS.file, shader.text().file]
+                    .iter()
+                    .any(|file| changes.contains(file))
             })
             .copied()
             .collect();
-        let mut replaced = false;
+        let mut replaced = self.programs.reload(&mut self.texts, &changes);
         for (shader, format) in affected {
             match self.build(shader, format) {
                 Ok(pipeline) => {
@@ -144,7 +165,7 @@ impl Passes {
             // Ненужный проходу второй вход занимает первая же картинка.
             inputs: vec![request.first, request.second.unwrap_or(request.first)],
             sampler: Sampler::LINEAR,
-            constants: bytemuck::cast_slice(request.slots).to_vec(),
+            parameters: bytemuck::cast_slice(request.slots).to_vec(),
             // Наложение рисует четырёхугольник полосой, остальные — один большой треугольник.
             vertices: if request.shader == Shader::Composite {
                 4
@@ -157,7 +178,8 @@ impl Passes {
 
     fn build(&mut self, shader: Shader, target: Format) -> Result<Pipeline> {
         let common = self.texts.text(COMMON).to_owned();
-        let wgsl = format!("{common}\n{}", self.texts.text(shader.text()));
+        let inputs = self.texts.text(INPUTS).to_owned();
+        let wgsl = format!("{common}\n{inputs}\n{}", self.texts.text(shader.text()));
         let (vertex_entry, fragment_entry) = shader.entry_points();
         let pipeline = self.gpu.create_pipeline(&PipelineSpec {
             label: shader.text().file,

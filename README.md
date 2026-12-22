@@ -36,7 +36,7 @@ cargo build --workspace
 резервным чтением.
 
 Как устроен движок: [docs/media-engine.md](docs/media-engine.md).
-Видеокарта, граф кадра и правка шейдеров на ходу: [docs/gpu.md](docs/gpu.md).
+Видеокарта, граф кадра и правка шейдеров на ходу: [docs/gpu.md](docs/gpu.md). Как написать эффект: [docs/effects.md](docs/effects.md).
 Монтажные функции и клавиши: [docs/editing.md](docs/editing.md).
 Визуальные проверки: [docs/visual-parity/README.md](docs/visual-parity/README.md).
 Документы `ui-readiness`, `playback-pipeline-readiness`, `fastiplayer-ui-integration` и каталог

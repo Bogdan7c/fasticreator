@@ -20,13 +20,14 @@ struct Inner {
 }
 
 impl Buffer {
-    /// Буфер с готовым содержимым: вершины, индексы или пиксели для загрузки.
+    /// Буфер с готовым содержимым: вершины, индексы, параметры или пиксели.
     /// `parts` складываются подряд.
     pub(crate) fn filled(device: &Arc<Device>, parts: &[&[u8]]) -> Result<Self> {
         let size = parts.iter().map(|part| part.len()).sum::<usize>();
         let usage = vk::BufferUsageFlags::TRANSFER_SRC
             | vk::BufferUsageFlags::VERTEX_BUFFER
-            | vk::BufferUsageFlags::INDEX_BUFFER;
+            | vk::BufferUsageFlags::INDEX_BUFFER
+            | vk::BufferUsageFlags::STORAGE_BUFFER;
         let mut inner = Inner::create(device, size, usage, MemoryLocation::CpuToGpu)?;
         let memory = inner
             .allocation

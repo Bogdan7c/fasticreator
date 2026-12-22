@@ -168,7 +168,7 @@ fn reference_frames_match() {
     let folder = PathBuf::from(std::env::var_os("FASTICUT_REFERENCE").expect("нужна папка"));
     std::fs::create_dir_all(&folder).unwrap();
     let table = lut();
-    let mut renderer = FrameRenderer::new(gpu());
+    let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
     let mut differences = Vec::new();
     let (mut written, mut compared) = (0, 0);
     for (name, timeline, at) in scenes(table.clone()) {
@@ -195,12 +195,12 @@ fn reference_frames_match() {
     assert!(differences.is_empty(), "{differences:#?}");
 }
 
-/// Скорость сборки кадра 1080p: два слоя с эффектами. Печатает среднее время и худший кадр.
+/// Скорость сборки кадра. Печатает среднее время и худший кадр.
 #[test]
 #[ignore = "замер скорости"]
 fn reference_speed() {
-    let layer = |id, start, opacity, effects| {
-        let content = VisualContent::Media(segment(detailed("1920x1080"), start));
+    let layer = |id, size: &str, start, opacity, effects| {
+        let content = VisualContent::Media(segment(detailed(size), start));
         let style = VisualStyle {
             opacity,
             ..VisualStyle::default()
@@ -214,34 +214,44 @@ fn reference_speed() {
         contrast: 0.2,
         ..ColorAdjust::default()
     };
-    let grade = vec![
+    let grade = [
         VideoEffect::ColorAdjust(adjust),
         VideoEffect::Tint { strength: 0.3 },
         VideoEffect::Vignette { strength: 0.5 },
     ];
+    let colour = |count: usize| grade.iter().cycle().take(count).cloned().collect();
     let soft = vec![VideoEffect::GaussianBlur { radius: 8.0 }];
-    let full = PixelSize {
-        width: 1920,
-        height: 1080,
-    };
-    for (name, tracks) in [
-        ("один слой", vec![vec![layer(1, 0.0, 1.0, vec![])]]),
+    const HD: &str = "1920x1080";
+    const UHD: &str = "3840x2160";
+    let single = |effects| vec![vec![layer(1, UHD, 0.0, 1.0, effects)]];
+    for (name, size, tracks) in [
+        ("один слой", HD, vec![vec![layer(1, HD, 0.0, 1.0, vec![])]]),
         (
             "два слоя с эффектами",
+            HD,
             vec![
-                vec![layer(1, 0.0, 1.0, grade)],
-                vec![layer(2, 0.5, 0.6, soft)],
+                vec![layer(1, HD, 0.0, 1.0, colour(3))],
+                vec![layer(2, HD, 0.5, 0.6, soft)],
             ],
         ),
+        ("4K без эффектов", UHD, single(colour(0))),
+        ("4K, 1 эффект цвета", UHD, single(colour(1))),
+        ("4K, 3 эффекта цвета", UHD, single(colour(3))),
+        ("4K, 6 эффектов цвета", UHD, single(colour(6))),
     ] {
+        let (width, height) = if size == HD {
+            (1920, 1080)
+        } else {
+            (3840, 2160)
+        };
         let mut timeline = timeline(tracks);
-        timeline.canvas = full;
-        let mut renderer = FrameRenderer::new(gpu());
+        timeline.canvas = PixelSize { width, height };
+        let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
         let mut times = Vec::new();
         for index in 0..200u32 {
             let started = std::time::Instant::now();
             let at = seconds(f64::from(index) / 60.0);
-            let frame = renderer.render(&timeline, at, full).unwrap();
+            let frame = renderer.render(&timeline, at, timeline.canvas).unwrap();
             assert_eq!(frame.issues, vec![]);
             finish_gpu_work();
             // Первые кадры открывают файлы и собирают шейдеры.

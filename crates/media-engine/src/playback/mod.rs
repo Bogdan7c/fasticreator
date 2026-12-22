@@ -10,7 +10,7 @@ mod tests;
 pub use session::PlaybackPhase;
 
 use crate::{
-    render::{FrameRenderer, LayerIssue, RenderedFrame},
+    render::{FrameRenderer, LayerIssue, RenderPace, RenderedFrame},
     time::MediaTime,
     timeline::{PixelSize, Timeline},
 };
@@ -214,7 +214,7 @@ fn failed_frame(
 
 /// Тело потока картинки.
 fn run_picture(shared: &Shared, gpu: gpu::Gpu, blank: &gpu::Texture, wake: &Wake) {
-    let mut renderer = FrameRenderer::new(gpu);
+    let mut renderer = FrameRenderer::new(gpu, RenderPace::Live);
     let mut prepared = MediaTime::ZERO;
     loop {
         let reloaded = renderer.reload_shaders();

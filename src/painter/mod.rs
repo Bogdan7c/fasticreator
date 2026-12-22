@@ -205,7 +205,7 @@ impl Painter {
         };
         pass.set_pipeline(&self.pipeline);
         pass.set_geometry(buffer, geometry.indices_at);
-        pass.set_constants(bytemuck::bytes_of(&self.params(screen)))?;
+        pass.set_parameters(bytemuck::bytes_of(&self.params(screen)))?;
         let mut bound = None;
         let (mut first_index, mut first_vertex) = (0u32, 0i32);
         for (job, mesh) in meshes(jobs) {

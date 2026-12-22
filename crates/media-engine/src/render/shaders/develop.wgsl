@@ -1,10 +1,26 @@
 // Проявка: исходный кадр любого формата становится RGB BT.709 с альфой.
-// slots[0..2] — строки перевода YUV в RGB, w — сдвиг.
-// slots[3] — вид входа (0 YUV, 1 RGBA), передаточная функция, цветовой охват, четверть оборота.
-// slots[4] — видимая доля поверхности (xy) и сдвиг выборки цветности (zw).
-// slots[5] — число выборок по осям (xy) и размер выходного пикселя в uv (zw).
-fn source_uv(uv: vec2f) -> vec2f {
-    switch u32(params.slots[3].w) {
+struct Params {
+    // Строки перевода YUV в RGB, w — сдвиг.
+    red: vec4f,
+    green: vec4f,
+    blue: vec4f,
+    // 1 — на входе уже RGBA, 0 — яркость и цветность отдельными картинками.
+    rgba: f32,
+    // 0 — обычный сигнал, 1 — PQ, 2 — HLG.
+    transfer: f32,
+    // 1 — широкий охват BT.2020.
+    wide_gamut: f32,
+    quarter_turns: f32,
+    // Видимая доля поверхности.
+    visible: vec2f,
+    // Сдвиг выборки цветности.
+    chroma_shift: vec2f,
+    // Число выборок по осям.
+    taps: vec2f,
+}
+
+fn source_uv(uv: vec2f, quarter_turns: u32) -> vec2f {
+    switch quarter_turns {
         case 1u: { return vec2f(uv.y, 1.0 - uv.x); }
         case 2u: { return vec2f(1.0) - uv; }
         case 3u: { return vec2f(1.0 - uv.y, uv.x); }
@@ -12,13 +28,12 @@ fn source_uv(uv: vec2f) -> vec2f {
     }
 }
 
-fn read_source(uv: vec2f) -> vec4f {
-    let position = source_uv(clamp(uv, vec2f(0.0), vec2f(1.0))) * params.slots[4].xy;
-    let first = textureSampleLevel(first_input, linear_sampler, position, 0.0);
-    if params.slots[3].x > 0.5 { return vec4f(first.rgb * first.a, first.a); }
-    let chroma = textureSampleLevel(second_input, linear_sampler, position + params.slots[4].zw, 0.0).rg;
-    let yuv = vec4f(first.r, chroma, 1.0);
-    return vec4f(dot(params.slots[0], yuv), dot(params.slots[1], yuv), dot(params.slots[2], yuv), 1.0);
+fn read_source(first: texture_2d<f32>, second: texture_2d<f32>, uv: vec2f, p: Params) -> vec4f {
+    let position = source_uv(clamp(uv, vec2f(0.0), vec2f(1.0)), u32(p.quarter_turns)) * p.visible;
+    let color = look(first, position);
+    if p.rgba > 0.5 { return vec4f(color.rgb * color.a, color.a); }
+    let yuv = vec4f(color.r, look(second, position + p.chroma_shift).rg, 1.0);
+    return vec4f(dot(p.red, yuv), dot(p.green, yuv), dot(p.blue, yuv), 1.0);
 }
 
 // Яркость белого листа по BT.2408: столько нит в HDR соответствует белому SDR.
@@ -56,9 +71,7 @@ fn bt2020_to_709(color: vec3f) -> vec3f {
         dot(color, vec3f(-0.0182, -0.1006, 1.1187)));
 }
 
-fn to_sdr(color: vec3f) -> vec3f {
-    let transfer = u32(params.slots[3].y);
-    let wide_gamut = params.slots[3].z > 0.5;
+fn to_sdr(color: vec3f, transfer: u32, wide_gamut: bool) -> vec3f {
     if transfer == 0u && !wide_gamut { return color; }
     var linear: vec3f;
     switch transfer {
@@ -70,18 +83,17 @@ fn to_sdr(color: vec3f) -> vec3f {
     return pow(clamp(linear, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.4));
 }
 
-@fragment
-fn develop(input: Fragment) -> @location(0) vec4f {
+fn area(first: texture_2d<f32>, second: texture_2d<f32>, at: Place, p: Params) -> vec4f {
     // При уменьшении берём несколько точек: одна даёт рябь на мелких деталях.
-    let taps = vec2u(params.slots[5].xy);
+    let taps = vec2u(p.taps);
     var total = vec4f(0.0);
     for (var y = 0u; y < taps.y; y++) {
         for (var x = 0u; x < taps.x; x++) {
-            let offset = (vec2f(vec2u(x, y)) + 0.5) / params.slots[5].xy - 0.5;
-            total += read_source(input.uv + offset * params.slots[5].zw);
+            let offset = (vec2f(vec2u(x, y)) + 0.5) / p.taps - 0.5;
+            total += read_source(first, second, at.uv + offset * at.texel, p);
         }
     }
-    let color = total / (params.slots[5].x * params.slots[5].y);
-    if params.slots[3].x > 0.5 { return color; }
-    return vec4f(clamp(to_sdr(color.rgb), vec3f(0.0), vec3f(1.0)), 1.0);
+    let color = total / (p.taps.x * p.taps.y);
+    if p.rgba > 0.5 { return color; }
+    return vec4f(clamp(to_sdr(color.rgb, u32(p.transfer), p.wide_gamut > 0.5), vec3f(0.0), vec3f(1.0)), 1.0);
 }

@@ -50,7 +50,7 @@ fn add(pipeline: &Pipeline, label: &str, from: Image, target: Image) -> Draw {
         load: Load::Clear([0.0; 4]),
         inputs: vec![from],
         sampler: Sampler::LINEAR,
-        constants: [1.0f32, 1.0, 1.0, 0.1]
+        parameters: [1.0f32, 1.0, 1.0, 0.1]
             .iter()
             .flat_map(|value| value.to_ne_bytes())
             .collect(),
@@ -178,7 +178,7 @@ fn parameters_are_described_by_the_shader_itself() {
     let gpu = open();
     let pipeline = pipeline(&gpu, ADD.text).unwrap();
     let interface = pipeline.interface();
-    assert_eq!((interface.textures, interface.constants), (1, 16));
+    assert_eq!((interface.textures, interface.parameter_bytes), (1, 16));
     let fields: Vec<_> = interface
         .parameters
         .iter()

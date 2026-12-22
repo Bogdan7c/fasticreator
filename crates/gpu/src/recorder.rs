@@ -6,6 +6,7 @@ use crate::{
     error::{GpuError, Result, Stage},
     pipeline::{CONSTANT_STAGES, Pipeline},
     queue::{Gpu, Resources, Submission, WindowSignals},
+    reflection::ParameterSource,
     texture::{Origin, Region, Sampler, Texture, WHOLE},
     timing::Stopwatch,
 };
@@ -571,14 +572,19 @@ impl Pass<'_> {
         Ok(())
     }
 
-    /// Параметры шейдера целиком.
-    pub fn set_constants(&mut self, bytes: &[u8]) -> Result<()> {
+    /// Параметры шейдера целиком. Куда их положить — в команду или в буфер, — решает
+    /// описание самого шейдера.
+    pub fn set_parameters(&mut self, bytes: &[u8]) -> Result<()> {
         let pipeline = self.current()?;
-        if bytes.is_empty() && pipeline.interface().constants == 0 {
+        let interface = pipeline.interface();
+        if bytes.len() != interface.parameter_bytes as usize {
+            return Err(GpuError::failed("проход", "не тот размер параметров"));
+        }
+        if bytes.is_empty() {
             return Ok(());
         }
-        if bytes.len() != pipeline.interface().constants as usize {
-            return Err(GpuError::failed("проход", "не тот размер параметров"));
+        if interface.source == ParameterSource::Buffer {
+            return self.bind_parameters(bytes);
         }
         // SAFETY: размер совпадает с описанием конвейера.
         unsafe {
@@ -590,6 +596,31 @@ impl Pass<'_> {
                 bytes,
             );
         }
+        Ok(())
+    }
+
+    fn bind_parameters(&mut self, bytes: &[u8]) -> Result<()> {
+        let pipeline = self.current()?;
+        let buffer = Buffer::filled(self.recorder.gpu.device(), &[bytes])?;
+        let whole = [vk::DescriptorBufferInfo::default()
+            .buffer(buffer.raw())
+            .range(vk::WHOLE_SIZE)];
+        let writes = [vk::WriteDescriptorSet::default()
+            .dst_binding(pipeline.interface().textures + 1)
+            .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+            .buffer_info(&whole)];
+        // SAFETY: вход описан в конвейере, буфер живёт в `resources` до конца выполнения.
+        // Остальные входы, записанные раньше, эта команда не трогает.
+        unsafe {
+            self.device().push_descriptor.cmd_push_descriptor_set(
+                self.recorder.buffer(),
+                vk::PipelineBindPoint::GRAPHICS,
+                pipeline.layout(),
+                0,
+                &writes,
+            );
+        }
+        self.recorder.keep(buffer);
         Ok(())
     }
 

@@ -47,7 +47,7 @@ pub use queue::{Gpu, Submission};
 #[cfg(feature = "readback")]
 pub use readback::PixelRows;
 pub use recorder::{Load, OpenSpan, Pass, Recorder, Scissor};
-pub use reflection::{Interface, Parameter, ParameterKind};
+pub use reflection::{Interface, Parameter, ParameterKind, ParameterSource};
 pub use shaders::{EmbeddedShader, ShaderOrigin, ShaderTexts};
 pub use texture::{Filter, Format, Region, Sampler, Size, Texture, Wrap};
 pub use timing::{Span, Timing};

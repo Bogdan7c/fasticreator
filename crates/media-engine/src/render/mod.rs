@@ -1,6 +1,7 @@
 //! Сборка кадра таймлайна на видеокарте. Один и тот же код рисует превью и экспорт,
 //! поэтому готовый файл не может отличаться от того, что было на экране.
 mod effects;
+mod fusion;
 mod geometry;
 mod lut;
 mod output;
@@ -27,7 +28,8 @@ use crate::{
         VisualStyle, VisualTrack,
     },
 };
-use effects::Picture;
+use fusion::Chain;
+pub use fusion::RenderPace;
 use geometry::Placement;
 use gpu::{
     CanvasPool, Format, Gpu, Graph, Image, Load, Purpose, Reservation, ShaderOrigin, Texture,
@@ -99,14 +101,15 @@ struct Assembly<'timeline> {
 }
 
 impl FrameRenderer {
-    pub fn new(gpu: Gpu) -> Self {
-        Self::with_shaders(gpu, ShaderOrigin::from_environment())
+    /// `pace` — ждать ли сборки новых шейдеров: экран не ждёт, экспорт ждёт.
+    pub fn new(gpu: Gpu, pace: RenderPace) -> Self {
+        Self::with_shaders(gpu, pace, ShaderOrigin::from_environment())
     }
 
     /// `shaders` — откуда брать тексты: папка позволяет править эффекты на ходу.
-    pub fn with_shaders(gpu: Gpu, shaders: ShaderOrigin) -> Self {
+    pub fn with_shaders(gpu: Gpu, pace: RenderPace, shaders: ShaderOrigin) -> Self {
         Self {
-            passes: Passes::new(gpu, shaders),
+            passes: Passes::new(gpu, shaders, pace),
             luts: lut::LutCache::default(),
             texts: text::TextCache::default(),
             readers: HashMap::new(),
@@ -312,21 +315,19 @@ impl FrameRenderer {
         ) else {
             return Ok(());
         };
-        let picture = self.develop(assembly, &source, placement.picture_size)?;
-        let (picture, errors) = effects::apply(
+        let size = placement.picture_size;
+        let first = source.develop(&mut assembly.graph, size);
+        let mut chain = Chain::from_source(first, size);
+        effects::apply(
+            &mut chain,
             &mut self.passes,
             &mut self.luts,
             &mut assembly.graph,
-            picture,
             &clip.effects,
             &style,
             placement.pixels_per_unit,
-        );
-        let issues = errors.into_iter().map(|error| LayerIssue {
-            clip: clip.id,
-            error,
-        });
-        assembly.issues.extend(issues);
+        )?;
+        let picture = self.finish_chain(assembly, clip, chain)?;
         self.passes.add(
             &mut assembly.graph,
             PassRequest {
@@ -334,7 +335,7 @@ impl FrameRenderer {
                 shader: Shader::Composite,
                 target: canvas,
                 load: Load::Keep,
-                first: picture.image,
+                first: picture,
                 second: None,
                 slots: &placement.slots(style.opacity),
             },
@@ -353,51 +354,40 @@ impl FrameRenderer {
         if style.opacity <= 0.0 {
             return Ok(canvas);
         }
-        let untouched = Picture {
-            image: canvas,
-            size: assembly.output,
-        };
         // Размытие задано в пикселях проекта: в превью и в экспорте оно одинаковое.
         let pixels_per_unit =
             f64::from(assembly.output.width) / f64::from(assembly.timeline.canvas.width.max(1));
-        let (changed, errors) = effects::apply(
+        let mut chain = Chain::over(canvas, assembly.output);
+        effects::apply(
+            &mut chain,
             &mut self.passes,
             &mut self.luts,
             &mut assembly.graph,
-            untouched,
             &clip.effects,
             &style,
             pixels_per_unit,
-        );
+        )?;
+        if style.opacity < 1.0 && !chain.is_still(canvas) {
+            let blend = effects::blend_with_untouched(canvas, style.opacity);
+            chain.push(&mut self.passes, &mut assembly.graph, blend)?;
+        }
+        self.finish_chain(assembly, clip, chain)
+    }
+
+    /// Дорисовывает цепочку клипа; эффекты, которые не получились, попадают в `issues`.
+    fn finish_chain(
+        &mut self,
+        assembly: &mut Assembly<'_>,
+        clip: &VisualClip,
+        chain: Chain,
+    ) -> Result<Image> {
+        let (picture, errors) = chain.finish(&mut self.passes, &mut assembly.graph)?;
         let issues = errors.into_iter().map(|error| LayerIssue {
             clip: clip.id,
             error,
         });
         assembly.issues.extend(issues);
-        if style.opacity >= 1.0 || changed.image == canvas {
-            return Ok(changed.image);
-        }
-        let mixed = passes::canvas(&mut assembly.graph, assembly.output);
-        let mut slots = EMPTY_SLOTS;
-        slots[0] = [
-            transition_number(TransitionKind::CrossDissolve),
-            style.opacity as f32,
-            1.0, // соотношение сторон: растворению оно не нужно
-            0.0,
-        ];
-        self.passes.add(
-            &mut assembly.graph,
-            PassRequest {
-                label: "Layer strength",
-                shader: Shader::Transition,
-                target: mixed,
-                load: Load::Clear(TRANSPARENT),
-                first: canvas,
-                second: Some(changed.image),
-                slots: &slots,
-            },
-        )?;
-        Ok(mixed)
+        Ok(picture)
     }
 
     /// Картинка клипа до масштаба и эффектов. `None` — показывать нечего.
@@ -488,29 +478,6 @@ impl FrameRenderer {
             }
         };
         Ok(Some((picture, decode_path)))
-    }
-
-    fn develop(
-        &mut self,
-        assembly: &mut Assembly<'_>,
-        source: &SourcePicture,
-        size: PixelSize,
-    ) -> Result<Picture> {
-        let image = canvas(&mut assembly.graph, size);
-        let (first, second) = source.inputs(&mut assembly.graph);
-        self.passes.add(
-            &mut assembly.graph,
-            PassRequest {
-                label: "Develop",
-                shader: Shader::Develop,
-                target: image,
-                load: Load::Clear(TRANSPARENT),
-                first,
-                second,
-                slots: &source.develop_slots(size),
-            },
-        )?;
-        Ok(Picture { image, size })
     }
 
     /// Каждая сторона перехода рисуется на своём холсте, затем шейдер их смешивает.

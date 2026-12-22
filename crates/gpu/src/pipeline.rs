@@ -2,7 +2,7 @@
 use crate::{
     device::Device,
     error::{GpuError, Result, Stage},
-    reflection::Interface,
+    reflection::{Interface, ParameterSource},
     texture::Format,
 };
 use ash::vk;
@@ -50,7 +50,7 @@ pub struct VertexLayout<'a> {
 
 /// Описание конвейера. Число текстур и поля параметров читаются из самого шейдера. Договор с
 /// ним: группа 0, текстуры с номерами подряд от нуля, за ними способ чтения; параметры —
-/// `var<immediate>`.
+/// `var<immediate>` до 128 байт или `var<storage, read>` с номером после способа чтения.
 #[derive(Clone, Copy, Debug)]
 pub struct PipelineSpec<'a> {
     pub label: &'a str,
@@ -97,7 +97,8 @@ impl Pipeline {
     pub(crate) fn create(device: &Arc<Device>, spec: &PipelineSpec<'_>) -> Result<Self> {
         let compiled = CompiledShader::new(spec)?;
         let interface = compiled.interface.clone();
-        if interface.constants > MAX_CONSTANTS {
+        let in_command = interface.source == ParameterSource::Command;
+        if in_command && interface.parameter_bytes > MAX_CONSTANTS {
             return Err(shader_error(
                 spec,
                 format!("параметры занимают больше {MAX_CONSTANTS} байт"),
@@ -111,8 +112,8 @@ impl Pipeline {
             interface,
             device: device.clone(),
         };
-        inner.bindings = create_bindings(device, inner.interface.textures)?;
-        inner.layout = create_layout(device, inner.bindings, inner.interface.constants)?;
+        inner.bindings = create_bindings(device, &inner.interface)?;
+        inner.layout = create_layout(device, inner.bindings, &inner.interface)?;
         inner.raw = create_pipeline(device, inner.layout, spec, &compiled)?;
         Ok(Self(Arc::new(inner)))
     }
@@ -189,7 +190,7 @@ impl CompiledShader {
     }
 }
 
-fn create_bindings(device: &Device, textures: u32) -> Result<vk::DescriptorSetLayout> {
+fn create_bindings(device: &Device, interface: &Interface) -> Result<vk::DescriptorSetLayout> {
     let binding = |number, kind| {
         vk::DescriptorSetLayoutBinding::default()
             .binding(number)
@@ -197,10 +198,16 @@ fn create_bindings(device: &Device, textures: u32) -> Result<vk::DescriptorSetLa
             .descriptor_count(1)
             .stage_flags(vk::ShaderStageFlags::FRAGMENT)
     };
-    let mut bindings: Vec<_> = (0..textures)
+    let mut bindings: Vec<_> = (0..interface.textures)
         .map(|number| binding(number, vk::DescriptorType::SAMPLED_IMAGE))
         .collect();
-    bindings.push(binding(textures, vk::DescriptorType::SAMPLER));
+    bindings.push(binding(interface.textures, vk::DescriptorType::SAMPLER));
+    if interface.source == ParameterSource::Buffer {
+        bindings.push(binding(
+            interface.textures + 1,
+            vk::DescriptorType::STORAGE_BUFFER,
+        ));
+    }
     let info = vk::DescriptorSetLayoutCreateInfo::default()
         // Привязки пишутся прямо в команды: заводить и чистить их списки не нужно.
         .flags(vk::DescriptorSetLayoutCreateFlags::PUSH_DESCRIPTOR_KHR)
@@ -212,14 +219,14 @@ fn create_bindings(device: &Device, textures: u32) -> Result<vk::DescriptorSetLa
 fn create_layout(
     device: &Device,
     bindings: vk::DescriptorSetLayout,
-    constants: u32,
+    interface: &Interface,
 ) -> Result<vk::PipelineLayout> {
     let layouts = [bindings];
     let ranges = [vk::PushConstantRange::default()
         .stage_flags(CONSTANT_STAGES)
-        .size(constants)];
+        .size(interface.parameter_bytes)];
     let mut info = vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts);
-    if constants > 0 {
+    if interface.source == ParameterSource::Command && interface.parameter_bytes > 0 {
         info = info.push_constant_ranges(&ranges);
     }
     // SAFETY: то же.
