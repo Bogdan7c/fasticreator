@@ -362,7 +362,14 @@ fn retimed_compound_is_not_broken_apart() {
     let (_, folded) = fold(&mut project, &clips);
     let fast = Speed::from_multiplier(2.0).unwrap();
     project
-        .retime_clip(folded[0], fast, GapPolicy::CloseOnMainTrack, LINKED)
+        .retime_clips(
+            vec![crate::model::project::ClipPace {
+                clip: folded[0],
+                speed: fast.into(),
+            }],
+            GapPolicy::CloseOnMainTrack,
+            LINKED,
+        )
         .unwrap();
     assert_eq!(span(&project, folded[0]), (0.0, 2.0));
     assert_eq!(

@@ -1,0 +1,177 @@
+//! Открытые файлы клипов: у каждого видимого клипа свой читатель, кадры лежат в видеопамяти.
+use super::{FrameRenderer, exposure, source::SourcePicture};
+use crate::{
+    decode::{
+        stream::DecodePath,
+        video::{Direction, VideoReader},
+    },
+    error::Result,
+    time::MediaTime,
+};
+use gpu::{Purpose, Reservation};
+use std::{
+    collections::VecDeque,
+    path::{Path, PathBuf},
+};
+
+/// Сколько файлов держать открытыми. Каждый 4K-файл занимает около 300 МБ видеопамяти.
+const OPEN_READER_LIMIT: usize = 6;
+/// Сколько поверхностей держит один декодер: опорные кадры и запас на показ. Точного числа
+/// драйвер не сообщает, поэтому память декодеров в общем учёте — оценка.
+const DECODER_SURFACES: u64 = 24;
+/// Сколько кадров файл, открытый заранее, ждёт своей склейки: с запасом на две секунды показа.
+const AWAITED_FRAMES: u64 = 120;
+/// Как клип собирается читать файл.
+#[derive(Clone, Copy)]
+pub(super) struct Reading {
+    /// В какую сторону пойдут следующие кадры.
+    pub(super) backward: bool,
+    /// Понадобятся и соседние кадры: картинка складывается из нескольких.
+    pub(super) blended: bool,
+}
+
+/// Импортированный кадр файла.
+pub(super) struct KeptPicture {
+    pub(super) serial: u64,
+    pub(super) from: MediaTime,
+    pub(super) until: Option<MediaTime>,
+    pub(super) picture: SourcePicture,
+    pub(super) decode_path: DecodePath,
+}
+
+pub(super) struct OpenReader {
+    path: PathBuf,
+    reader: VideoReader,
+    /// Декодер открыт с запасом поверхностей на несколько кадров сразу.
+    pub(super) blended: bool,
+    /// Последние импортированные кадры, от старого к новому.
+    pictures: VecDeque<KeptPicture>,
+    /// Номер сборки, в которой читатель был нужен последний раз.
+    used_at: u64,
+    /// Доля декодера в общем учёте видеопамяти.
+    memory: Option<Reservation>,
+    /// Файл открыт заранее и ещё не показан: его ждёт ближайшая склейка.
+    pub(super) awaited: bool,
+}
+
+impl OpenReader {
+    /// Импортированный кадр, который виден в момент файла `at`.
+    pub(super) fn remembered(&self, at: MediaTime) -> Option<&KeptPicture> {
+        self.pictures
+            .iter()
+            .find(|kept| kept.from <= at && kept.until.is_none_or(|until| at < until))
+    }
+
+    /// Можно ли закрыть файл: текущему кадру он не нужен, а ближайшей склейке — уже нет.
+    const fn is_idle(&self, frame_number: u64) -> bool {
+        let wait = if self.awaited { AWAITED_FRAMES } else { 0 };
+        self.used_at + wait < frame_number
+    }
+}
+
+impl FrameRenderer {
+    pub(super) fn close_idle_readers(&mut self) {
+        while self.readers.len() > OPEN_READER_LIMIT {
+            let idle = self
+                .readers
+                .iter()
+                .filter(|(_, open)| open.is_idle(self.frame_number))
+                .min_by_key(|(_, open)| open.used_at)
+                .map(|(clip, _)| clip.clone());
+            // Все файлы нужны текущему кадру: закрывать нечего.
+            let Some(clip) = idle else { return };
+            self.readers.remove(&clip);
+        }
+    }
+
+    /// Кадр файла в его момент `at`, уже в видеопамяти.
+    pub(super) fn source_picture(
+        &mut self,
+        clip: &[u64],
+        file: &Path,
+        at: MediaTime,
+        reading: Reading,
+    ) -> Result<Option<(SourcePicture, DecodePath)>> {
+        let direction = if reading.backward {
+            Direction::Backward
+        } else {
+            Direction::Forward
+        };
+        // Клипу могли заменить файл или развернуть его: старый читатель тогда не годится.
+        // Запас поверхностей у открытого декодера тоже не вырастет.
+        if self.readers.get(clip).is_none_or(|open| {
+            open.path != file
+                || open.reader.direction() != direction
+                || (reading.blended && !open.blended)
+        }) {
+            let spare = if reading.blended {
+                exposure::SPARE_SURFACES
+            } else {
+                0
+            };
+            let reader = VideoReader::open(file, direction, spare)?;
+            self.readers.insert(
+                clip.to_vec(),
+                OpenReader {
+                    path: file.to_owned(),
+                    reader,
+                    blended: reading.blended,
+                    pictures: VecDeque::new(),
+                    used_at: 0,
+                    memory: None,
+                    awaited: false,
+                },
+            );
+        }
+        let Some(open) = self.readers.get_mut(clip) else {
+            return Ok(None);
+        };
+        open.used_at = self.frame_number;
+        let at = at.max(MediaTime::ZERO);
+        // Кадры выдержки стоят по обе стороны от показанного: ходить за каждым к читателю
+        // значило бы гонять его туда и обратно.
+        if reading.blended
+            && let Some(kept) = open.remembered(at)
+        {
+            return Ok(Some((kept.picture.clone(), kept.decode_path)));
+        }
+        let presentation = open.reader.presentation();
+        let Some(decoded) = open.reader.frame_at(at)? else {
+            return Ok(None);
+        };
+        let serial = decoded.serial;
+        if let Some(kept) = open.pictures.iter_mut().find(|kept| kept.serial == serial) {
+            // Начало следующего кадра могло стать известно только теперь.
+            kept.until = decoded.until;
+            return Ok(Some((kept.picture.clone(), kept.decode_path)));
+        }
+        let kept = KeptPicture {
+            serial,
+            from: decoded.from,
+            until: decoded.until,
+            picture: SourcePicture::from_frame(self.passes.gpu(), decoded.frame, presentation)?,
+            decode_path: decoded.decode_path,
+        };
+        let picture = kept.picture.clone();
+        if open.memory.is_none() && picture.surface_bytes() > 0 {
+            let spare = if open.blended {
+                exposure::SPARE_SURFACES as u64
+            } else {
+                0
+            };
+            let bytes = picture.surface_bytes() * (DECODER_SURFACES + spare);
+            open.memory = Some(self.passes.gpu().reserve(Purpose::Decoder, bytes));
+        }
+        let room = if reading.blended {
+            exposure::REMEMBERED
+        } else {
+            1
+        };
+        let decode_path = kept.decode_path;
+        open.pictures.push_back(kept);
+        while open.pictures.len() > room {
+            open.pictures.pop_front();
+        }
+        Ok(Some((picture, decode_path)))
+    }
+}

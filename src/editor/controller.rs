@@ -16,8 +16,8 @@ use std::time::SystemTime;
 // Импортируем типы документа, которые нужны применению команд.
 use crate::model::ids::ClipId;
 use crate::model::project::{
-    ClipOpError, CompoundOpError, EditOutcome, InsertedClip, InsertedMedia, MaskEdit, Material,
-    Project, SequenceId, TrackCleanup,
+    ClipOpError, ClipPace, CompoundOpError, EditOutcome, InsertedClip, InsertedMedia, MaskEdit,
+    Material, Project, SequenceId, TrackCleanup,
 };
 
 // Импортируем типизированные команды монтажа.
@@ -729,16 +729,20 @@ fn run_command(
             .map(|outcome| edited(outcome, DocumentChange::ClipKeyframesChanged { clip }))
             .map_err(CommandError::Clip),
         // Правка скорости клипа.
-        EditorCommand::SetClipSpeed {
-            clip,
-            speed,
-            gap,
-            links,
-        } => staged(document, |document| {
+        EditorCommand::SetClipSpeeds { paces, gap, links } => staged(document, |document| {
+            let changed = |pace: &ClipPace| DocumentChange::ClipSpeedChanged { clip: pace.clip };
+            let change = match paces.as_slice() {
+                [only] => changed(only),
+                several => DocumentChange::Group(several.iter().map(changed).collect()),
+            };
             document
-                .retime_clip(clip, speed, gap, links)
-                .map(|outcome| edited(outcome, DocumentChange::ClipSpeedChanged { clip }))
+                .retime_clips(paces, gap, links)
+                .map(|outcome| edited(outcome, change))
         }),
+        EditorCommand::SetClipSpeedRendering { clip, rendering } => document
+            .set_clip_speed_rendering(clip, rendering)
+            .map(|outcome| edited(outcome, DocumentChange::ClipSpeedChanged { clip }))
+            .map_err(CommandError::Clip),
         // Текст редактирует только текстовый клип; модель проверяет и вид содержимого, и замок.
         EditorCommand::SetClipText { clip, text } => document
             .set_clip_text(clip, text)

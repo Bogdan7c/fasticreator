@@ -350,9 +350,11 @@ fn retiming_moves_the_rest_of_the_main_track() {
         for clip in [montage.videos[0], montage.sounds[0]] {
             montage
                 .project
-                .retime_clip(
-                    clip,
-                    speed(multiplier),
+                .retime_clips(
+                    vec![crate::model::project::ClipPace {
+                        clip,
+                        speed: speed(multiplier).into(),
+                    }],
                     GapPolicy::CloseOnMainTrack,
                     PreserveLinks,
                 )
@@ -376,7 +378,14 @@ fn retiming_without_the_magnet_only_makes_room() {
     let mut retime = |multiplier| {
         montage
             .project
-            .retime_clip(first, speed(multiplier), GapPolicy::Keep, PreserveLinks)
+            .retime_clips(
+                vec![crate::model::project::ClipPace {
+                    clip: first,
+                    speed: speed(multiplier).into(),
+                }],
+                GapPolicy::Keep,
+                PreserveLinks,
+            )
             .unwrap();
         montage.spans(&montage.videos)
     };
@@ -391,9 +400,11 @@ fn retiming_keeps_the_transition_on_the_cut() {
     montage.dissolve(0);
     montage
         .project
-        .retime_clip(
-            montage.videos[0],
-            speed(0.5),
+        .retime_clips(
+            vec![crate::model::project::ClipPace {
+                clip: montage.videos[0],
+                speed: speed(0.5).into(),
+            }],
             GapPolicy::CloseOnMainTrack,
             PreserveLinks,
         )

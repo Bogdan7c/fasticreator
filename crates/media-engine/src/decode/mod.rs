@@ -4,6 +4,7 @@ mod audio_source;
 mod backward;
 pub(crate) mod plain_sound;
 pub(crate) mod stream;
+pub(crate) mod stretch;
 pub(crate) mod video;
 
 use crate::time::MediaTime;

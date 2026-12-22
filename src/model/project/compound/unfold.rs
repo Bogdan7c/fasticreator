@@ -8,9 +8,7 @@ use super::seats::{Growth, Newcomers, Presence, suits_main_track};
 use super::{Montage, Project, SequenceId, Track};
 use crate::model::ids::{ClipId, TrackId};
 use crate::model::media::MediaKind;
-use crate::model::project::{
-    Clip, ClipEdge, ClipMotion, ClipOpError, LinkPolicy, Speed, TrackKind,
-};
+use crate::model::project::{Clip, ClipEdge, ClipMotion, ClipOpError, LinkPolicy, TrackKind};
 use crate::model::time::{Time, TimeRange};
 use std::collections::HashMap;
 
@@ -89,7 +87,7 @@ impl Project {
     ) -> Result<Vec<ClipId>, ClipOpError> {
         let compound = self.compound_of(half)?;
         let outer = self.clip(half).ok_or(ClipOpError::ClipNotFound)?.clone();
-        if outer.speed() != Speed::NORMAL || outer.motion() != ClipMotion::Forward {
+        if !outer.speed().is_normal() || outer.motion() != ClipMotion::Forward {
             return Err(ClipOpError::CompoundRetimed);
         }
         let mut contents = self.shown_part(SequenceId::Compound(compound), &outer)?;

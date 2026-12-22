@@ -53,14 +53,14 @@ pub(crate) struct BackwardReader {
 }
 
 impl BackwardReader {
-    pub(super) fn open(path: &Path) -> Result<Self> {
+    pub(super) fn open(path: &Path, spare: usize) -> Result<Self> {
         let mut kept = 0;
         let stream = FrameStream::open(path, |frame_bytes| {
             let affordable = FRAMES_BUDGET_BYTES / frame_bytes.max(1);
             kept = usize::try_from(affordable)
                 .unwrap_or(usize::MAX)
                 .clamp(*KEPT_FRAMES.start(), *KEPT_FRAMES.end());
-            kept + SHOWN_FRAMES
+            kept + SHOWN_FRAMES + spare
         })?;
         Ok(Self {
             stream,
@@ -80,7 +80,11 @@ impl BackwardReader {
         self.stream.presentation()
     }
 
-    pub(super) fn frame_at(&mut self, at: MediaTime) -> Result<Option<&TimedFrame>> {
+    /// Кадр момента `at` и начало следующего за ним.
+    pub(super) fn frame_at(
+        &mut self,
+        at: MediaTime,
+    ) -> Result<Option<(&TimedFrame, Option<MediaTime>)>> {
         if !self.knows(at) {
             self.take_prepared(at)?;
         }
@@ -97,11 +101,12 @@ impl BackwardReader {
             self.prepare_some(at, step)?;
         }
         let frames = &self.shown.frames;
+        // До первого кадра файла виден он же.
+        let index = frames.iter().rposition(|timed| timed.at <= at).unwrap_or(0);
+        let next = frames.get(index + 1).map(|timed| timed.at);
         Ok(frames
-            .iter()
-            .rev()
-            .find(|timed| timed.at <= at)
-            .or(frames.front()))
+            .get(index)
+            .map(|visible| (visible, next.or(self.shown.until))))
     }
 
     fn knows(&self, at: MediaTime) -> bool {

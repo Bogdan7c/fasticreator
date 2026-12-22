@@ -4,8 +4,10 @@
 //! с ключевыми кадрами движок спрашивает через [`StyleSource`], поэтому правило
 //! интерполяции остаётся в одном месте — в модели документа.
 mod look;
+mod pace;
 
 pub use look::{BlendMode, ContourPoint, Mask, MaskAnchor, MaskOperation, MaskShape, MaskedEffect};
+pub use pace::{FrameFill, MediaSegment, Pace, Pitch, Stretch};
 
 use crate::time::{FrameRate, MediaRange, MediaTime};
 use std::{borrow::Cow, path::PathBuf, sync::Arc};
@@ -84,15 +86,6 @@ pub enum Material {
     Montage(Arc<Timeline>),
 }
 
-/// Кусок материала.
-#[derive(Clone, Debug)]
-pub struct MediaSegment {
-    pub material: Material,
-    /// Момент исходника, с которого начинается клип; назад клип идёт от него к началу материала.
-    pub source_start: MediaTime,
-    pub speed: PlaybackSpeed,
-}
-
 /// Секунд исходника на секунду монтажа, точной дробью. Отрицательная скорость — обратный
 /// ход, нулевая — стоп-кадр.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,17 +110,6 @@ impl PlaybackSpeed {
 
     pub fn is_frozen(self) -> bool {
         self.numerator == 0
-    }
-}
-
-impl MediaSegment {
-    /// Момент исходника для сдвига от начала клипа. Сдвиг бывает отрицательным:
-    /// переход заглядывает в материал до начала клипа.
-    pub fn source_time(&self, offset: MediaTime) -> MediaTime {
-        let scaled = i128::from(offset.ticks()) * i128::from(self.speed.numerator)
-            / i128::from(self.speed.denominator.max(1));
-        self.source_start
-            .saturating_add(MediaTime::from_ticks(scaled as i64))
     }
 }
 

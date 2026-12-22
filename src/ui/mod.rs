@@ -30,4 +30,5 @@ pub mod shortcuts;
 // Запросы монтажа и их горячие клавиши.
 pub(crate) mod editor_request;
 // Рисование формы волны для карточек и клипов.
+mod source_path;
 mod waveform;

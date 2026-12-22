@@ -1,10 +1,15 @@
 //! Общий звук таймлайна. Один микшер работает и для динамиков, и для экспорта.
 use crate::{
-    decode::audio::{AudioReader, AudioShape},
+    decode::{
+        audio::{AudioReader, AudioShape},
+        stretch::StretchedSound,
+    },
     error::{EngineError, Result},
     render::LayerIssue,
     time::{MediaRange, MediaTime},
-    timeline::{AudioClip, AudioFormat, Material, Timeline},
+    timeline::{
+        AudioClip, AudioFormat, Material, MediaSegment, Pace, Pitch, PlaybackSpeed, Timeline,
+    },
 };
 use effects::{EffectRun, Request};
 use layers::{Ceiling, OpenLayer};
@@ -61,11 +66,52 @@ impl OpenMaterial {
     }
 }
 
+/// Чем читается ход клипа по материалу.
+enum Voice {
+    /// Одна скорость на весь клип, высота прежняя: темп меняет FFmpeg.
+    Steady(AudioReader),
+    /// Скорость меняется по ходу или ведёт за собой высоту.
+    Stretched(StretchedSound),
+}
+
+/// По чему видно, что открытый читатель годится: остальное он узнаёт при каждом чтении.
+#[derive(Clone, PartialEq)]
+struct VoiceKind {
+    /// С какой скоростью читается сам материал.
+    shape: AudioShape,
+    stretched: bool,
+}
+
+impl VoiceKind {
+    fn of(segment: &MediaSegment, format: AudioFormat) -> Self {
+        let (speed, stretched) = match &segment.pace {
+            Pace::Steady(speed) if segment.pitch == Pitch::Keep => (*speed, false),
+            // Обычной скорости менять нечего, как высоту ни держи.
+            Pace::Steady(speed) if speed.as_f64().abs() == 1.0 => (*speed, false),
+            pace => {
+                let numerator = if pace.is_backward() { -1 } else { 1 };
+                let plain = PlaybackSpeed {
+                    numerator,
+                    denominator: 1,
+                };
+                (plain, true)
+            }
+        };
+        Self {
+            shape: AudioShape { format, speed },
+            stretched,
+        }
+    }
+}
+
 struct OpenClip {
     material: OpenMaterial,
-    /// Момент исходника, на который приходится начало клипа.
+    kind: VoiceKind,
+    /// Место и ход, для которых читатель стоит там, где стоит.
     source_start: MediaTime,
-    reader: AudioReader,
+    pace: Pace,
+    pitch: Pitch,
+    voice: Voice,
     /// Отсчёт клипа, который читатель отдаст следующим.
     next_sample: i64,
     effects: EffectRun,
@@ -74,35 +120,47 @@ struct OpenClip {
 impl OpenClip {
     /// Читает исходный звук клипа с отсчёта `at`; за концом файла — тишина.
     fn read_source(
-        reader: &mut AudioReader,
+        voice: &mut Voice,
+        format: AudioFormat,
         next_sample: &mut i64,
         clip: &AudioClip,
         at: i64,
         target: &mut [f32],
     ) -> Result<()> {
-        let format = reader.shape().format;
-        if *next_sample != at {
-            let position = MediaTime::from_samples(at, format.sample_rate);
-            let position = clip.segment.source_time(position);
-            reader.seek(position.max(MediaTime::ZERO))?;
+        let jumped = *next_sample != at;
+        match voice {
+            Voice::Steady(reader) => {
+                if jumped {
+                    let position = MediaTime::from_samples(at, format.sample_rate);
+                    let position = clip.segment.source_time(position);
+                    reader.seek(position.max(MediaTime::ZERO))?;
+                }
+                reader.read(target)?;
+            }
+            Voice::Stretched(sound) => {
+                if jumped {
+                    sound.seek(&clip.segment, at)?;
+                }
+                sound.read(&clip.segment, target)?;
+            }
         }
-        reader.read(target)?;
         *next_sample = at + (target.len() / usize::from(format.channels.max(1))) as i64;
         Ok(())
     }
 
     /// Звук клипа после его эффектов.
     fn read(&mut self, clip: &AudioClip, start: i64, length: usize) -> Result<Vec<f32>> {
+        let format = self.kind.shape.format;
         let request = Request {
-            format: self.reader.shape().format,
+            format,
             effects: &clip.effects,
             origin: clip.range.start,
             start,
             length,
         };
-        let (reader, next_sample) = (&mut self.reader, &mut self.next_sample);
+        let (voice, next_sample) = (&mut self.voice, &mut self.next_sample);
         let heard = self.effects.read(&request, |at, portion| {
-            Self::read_source(reader, next_sample, clip, at, portion)
+            Self::read_source(voice, format, next_sample, clip, at, portion)
         })?;
         Ok(heard.processed)
     }
@@ -259,7 +317,7 @@ impl Stack {
         for clip in &scene.timeline.audio_clips {
             let (from, to) = scene.samples(clip.range);
             // У стоп-кадра звука нет: время в нём стоит.
-            let silent = clip.segment.speed.is_frozen() || faults.is_broken(clip.id);
+            let silent = clip.segment.pace.is_frozen() || faults.is_broken(clip.id);
             let here = clip.height >= floor && ceiling.covers_clip(clip.height);
             if silent || !here || to <= start || from >= end {
                 continue;
@@ -312,22 +370,29 @@ impl Stack {
 
     /// Открытый файл клипа. Место чтения выбирает сам [`OpenClip`].
     fn open_clip(&mut self, format: AudioFormat, clip: &AudioClip) -> Result<&mut OpenClip> {
-        let shape = AudioShape {
-            format,
-            speed: clip.segment.speed,
-        };
-        let reusable = self.clips.get(&clip.id).is_some_and(|open| {
-            *open.reader.shape() == shape && open.material.accepts(&clip.segment.material)
-        });
+        let segment = &clip.segment;
+        let kind = VoiceKind::of(segment, format);
+        let reusable = self
+            .clips
+            .get(&clip.id)
+            .is_some_and(|open| open.kind == kind && open.material.accepts(&segment.material));
         if !reusable {
-            let material = OpenMaterial::new(&clip.segment.material);
-            let reader = material.reader(shape)?;
+            let material = OpenMaterial::new(&segment.material);
+            let reader = material.reader(kind.shape.clone())?;
+            let voice = if kind.stretched {
+                Voice::Stretched(StretchedSound::new(reader))
+            } else {
+                Voice::Steady(reader)
+            };
             self.clips.insert(
                 clip.id,
                 OpenClip {
                     material,
-                    source_start: clip.segment.source_start,
-                    reader,
+                    kind,
+                    source_start: segment.source_start,
+                    pace: segment.pace.clone(),
+                    pitch: segment.pitch,
+                    voice,
                     next_sample: i64::MIN,
                     effects: EffectRun::default(),
                 },
@@ -336,10 +401,14 @@ impl Stack {
         let Some(open) = self.clips.get_mut(&clip.id) else {
             return Err(EngineError::InvalidRequest("клип не открыт".into()));
         };
-        // Клип могли подвинуть внутри исходника: номер отсчёта тот же, а звук другой.
-        let moved = open.source_start != clip.segment.source_start;
-        if open.material.refresh(&clip.segment.material) || moved {
-            open.source_start = clip.segment.source_start;
+        // Клипу могли сменить место в исходнике или ход: номер отсчёта тот же, а звук другой.
+        let moved = open.source_start != segment.source_start
+            || open.pace != segment.pace
+            || open.pitch != segment.pitch;
+        if open.material.refresh(&segment.material) || moved {
+            open.source_start = segment.source_start;
+            open.pace = segment.pace.clone();
+            open.pitch = segment.pitch;
             open.next_sample = i64::MIN;
             open.effects.forget();
         }

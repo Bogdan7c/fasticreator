@@ -23,6 +23,7 @@ use crate::model::keyframe::KeyframeParameter;
 use crate::model::mask::MaskOwner;
 use crate::model::project::{Clip, LinkPolicy, Project, Track};
 use crate::model::time::Time;
+use crate::widgets::chrome::SliderScale;
 use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_with};
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
@@ -59,6 +60,7 @@ pub(super) fn show_text_style(
         suffix: "",
         decimals: 0,
         step: 1.0,
+        scale: SliderScale::Linear,
     };
     if let Some(size) = number_row(ui, config, row, size, availability, &mut edits.drag).value {
         next = TextStyle::new(size as u16, next.color(), next.alignment());
@@ -286,6 +288,7 @@ fn effect_parameters(
             suffix: knob.unit.suffix(),
             decimals: 0,
             step: 1.0,
+            scale: SliderScale::Linear,
         };
         let shown = PropertyValue::Single(shown);
         let row = number_row(ui, config, spec, shown, availability, &mut edits.drag);
@@ -419,6 +422,7 @@ fn transition_rows(
         suffix: "s",
         decimals: 2,
         step: 0.05,
+        scale: SliderScale::Linear,
     };
     let seconds = PropertyValue::Single(transition.duration().as_secs_f64() as f32);
     if let Some(seconds) = number_row(ui, config, row, seconds, availability, &mut edits.drag).value

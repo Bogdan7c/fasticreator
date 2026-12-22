@@ -219,6 +219,7 @@ pub fn track_slider(
     let name = SliderName {
         id: ui.make_persistent_id(label),
         label,
+        scale: SliderScale::Linear,
     };
     track_slider_with(
         ui,
@@ -236,6 +237,36 @@ pub fn track_slider(
 pub struct SliderName<'a> {
     pub id: egui::Id,
     pub label: &'a str,
+    pub scale: SliderScale,
+}
+
+/// Как место на дорожке ползунка связано с числом.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SliderScale {
+    #[default]
+    Linear,
+    /// Равный ход — равный множитель: вдвое быстрее и вдвое медленнее стоят одинаково далеко
+    /// от единицы. Диапазон обязан быть больше нуля.
+    Logarithmic,
+}
+
+impl SliderScale {
+    fn share_of(self, value: f32, range: &core::ops::RangeInclusive<f32>) -> f32 {
+        let (low, high) = (*range.start(), *range.end());
+        let share = match self {
+            Self::Linear => (value - low) / (high - low),
+            Self::Logarithmic => (value.max(low) / low).ln() / (high / low).ln(),
+        };
+        share.clamp(0.0, 1.0)
+    }
+
+    fn value_at(self, share: f32, range: &core::ops::RangeInclusive<f32>) -> f32 {
+        let (low, high) = (*range.start(), *range.end());
+        match self {
+            Self::Linear => low + share * (high - low),
+            Self::Logarithmic => low * (high / low).powf(share),
+        }
+    }
 }
 
 /// Дорожка ползунка с доступностью свойства.
@@ -263,16 +294,13 @@ pub fn track_slider_with(
     let length = (rect.width() - 2.0 * SLIDER_KNOB_RADIUS).max(1.0);
     let track = Rect::from_center_size(rect.center(), Vec2::new(length, 3.0));
     painter.rect_filled(track, 2.0, config.theme.slider_track);
-    let minimum = *range.start();
-    let maximum = *range.end();
-    let knob_x =
-        track.left() + track.width() * ((*value - minimum) / (maximum - minimum)).clamp(0.0, 1.0);
+    let knob_x = track.left() + track.width() * name.scale.share_of(*value, &range);
     if availability.is_enabled()
         && let Some(grip) = slider_grip(ui, &response, knob_x)
         && let Some(pos) = response.interact_pointer_pos()
     {
         let next = ((pos.x - grip - track.left()) / track.width()).clamp(0.0, 1.0);
-        let moved = minimum + next * (maximum - minimum);
+        let moved = name.scale.value_at(next, &range);
         // egui не видит, что виджет сменил число: без отметки `changed()` у владельца всегда ложь,
         // и ползунок двигался бы впустую.
         if moved != *value {
@@ -280,7 +308,7 @@ pub fn track_slider_with(
             response.mark_changed();
         }
     }
-    let t = ((*value - minimum) / (maximum - minimum)).clamp(0.0, 1.0);
+    let t = name.scale.share_of(*value, &range);
     let filled = Rect::from_min_max(
         track.left_top(),
         Pos2::new(track.left() + track.width() * t, track.bottom()),

@@ -3,7 +3,8 @@
 //! сериализации не может испортить уже записанный файл.
 
 // Импортируем вид анимации и свойства клипа: их записывает инспектор.
-use super::schema::{ClipMotionFile, FadesFile};
+use super::schema::{ClipMotionFile, FORMAT_VERSION_WITHOUT_SPEED_POINTS, FadesFile};
+use super::speed::speed_points_file;
 use crate::model::blend::BlendMode;
 use crate::model::clip_style::{AnimationPreset, ClipStyle};
 use crate::model::creative::{
@@ -11,6 +12,7 @@ use crate::model::creative::{
     Transition, TransitionKind,
 };
 use crate::model::project::ClipMotion;
+use crate::model::speed_curve::SpeedRendering;
 // Импортируем типы дорожек: вид дорожки записывается словом.
 use crate::model::media::MediaKind;
 // Импортируем типы документа, которые описывает файл.
@@ -60,8 +62,13 @@ fn format_version(project: &Project) -> u32 {
     let has = |property: fn(&Clip) -> bool| project.clips_everywhere().any(property);
     let has_masks_or_blending =
         |clip: &Clip| clip.style().blend != BlendMode::Normal || clip.all_masks().next().is_some();
-    if !project.compounds().is_empty() {
+    let has_speed_points = |clip: &Clip| {
+        clip.speed().constant().is_none() || clip.speed_rendering() != SpeedRendering::default()
+    };
+    if has(has_speed_points) {
         FORMAT_VERSION
+    } else if !project.compounds().is_empty() {
+        FORMAT_VERSION_WITHOUT_SPEED_POINTS
     } else if has(has_masks_or_blending) {
         FORMAT_VERSION_WITHOUT_COMPOUNDS
     } else if has(Clip::is_animated) {
@@ -247,8 +254,9 @@ fn clip_file(clip: &Clip) -> ClipFile {
         timeline: range_file(clip.timeline()),
         // Точка входа в материал источника.
         source_start_ticks: clip.source_start().ticks(),
-        // Постоянная скорость клипа точной дробью.
-        speed: rational_file(clip.speed().ratio()),
+        speed: rational_file(clip.speed().first().ratio()),
+        speed_points: speed_points_file(clip.speed()),
+        speed_rendering: clip.speed_rendering().into(),
         motion: match clip.motion() {
             ClipMotion::Forward => ClipMotionFile::Forward,
             ClipMotion::Reverse => ClipMotionFile::Reverse,
@@ -466,7 +474,7 @@ fn range_file(range: TimeRange) -> RangeFile {
 }
 
 // Описываем точную дробь.
-fn rational_file(value: crate::model::rational::Rational) -> RationalFile {
+pub(super) fn rational_file(value: crate::model::rational::Rational) -> RationalFile {
     // Собираем числитель и знаменатель.
     RationalFile {
         // Числитель дроби.
@@ -557,7 +565,8 @@ mod tests {
                         // Материал начинается не с начала.
                         source_start: Time::try_from_secs_f64(0.5).unwrap(),
                         // Скорость 1.25 записана тысячными долями.
-                        speed: Speed::from_multiplier(1.25).unwrap(),
+                        speed: Speed::from_multiplier(1.25).unwrap().into(),
+                        speed_rendering: Default::default(),
                         motion: Default::default(),
                         enabled: true,
                         fades: Default::default(),

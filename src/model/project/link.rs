@@ -106,7 +106,7 @@ impl Project {
                 return EditPlan::Refused(ClipOpError::ClipNotFound);
             };
             // При разной скорости один сдвиг таймлайна означал бы разный сдвиг материала.
-            if partner_clip.speed() != anchor.speed() {
+            if !partner_clip.keeps_pace_with(anchor) {
                 // Обрезка связанной пары с разной скоростью не поддерживается.
                 return EditPlan::Refused(ClipOpError::LinkedTrimUnsupported);
             }

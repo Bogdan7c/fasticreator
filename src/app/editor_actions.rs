@@ -172,6 +172,8 @@ impl EditorApp {
             EditorActionRequest::ToggleClipsEnabled => self.toggle_clips_enabled(),
             EditorActionRequest::FreezeFrame => self.freeze_frame(),
             EditorActionRequest::ReverseSelection => self.reverse_selection(),
+            EditorActionRequest::ToggleSpeedLine => self.state.timeline.speed_line.toggle(),
+            EditorActionRequest::AddSpeedPoint => self.add_speed_point(),
             EditorActionRequest::Range(edit) => self.edit_range(edit),
             EditorActionRequest::NudgeFrames(frames) => self.nudge_selection(frames),
             EditorActionRequest::CompoundSelection => self.compound_selection(),

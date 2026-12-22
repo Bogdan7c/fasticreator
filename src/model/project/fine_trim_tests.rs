@@ -97,7 +97,7 @@ fn slip_follows_speed_and_direction() {
     let pair = project.with_partners(&[clip], PreserveLinks);
     for id in &pair {
         let clip = project.editable_clip_mut(*id).unwrap();
-        clip.speed = Speed::from_multiplier(0.5).unwrap();
+        clip.speed = Speed::from_multiplier(0.5).unwrap().into();
     }
     // Вдвое медленнее: секунда монтажа — полсекунды материала.
     trim(&mut project, Slip { clip }, 1.0);

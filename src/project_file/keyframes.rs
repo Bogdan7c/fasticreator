@@ -86,16 +86,21 @@ fn animation_file<K: Ord + Copy>(
 }
 
 fn key_file(key: &Keyframe) -> KeyFile {
-    let point = |handle: CurveHandle| [handle.time(), handle.value()];
-    let easing = match key.easing {
-        Easing::Hold => EasingFile::Hold,
-        Easing::Curve(curve) => EasingFile::Curve([point(curve.start), point(curve.finish)]),
-    };
     KeyFile {
         at_ticks: key.at.ticks(),
         value: key.value,
-        easing: (key.easing != Easing::default()).then_some(easing),
+        easing: easing_file(key.easing),
     }
+}
+
+/// Ровный ход записи не имеет.
+pub(super) fn easing_file(easing: Easing) -> Option<EasingFile> {
+    let point = |handle: CurveHandle| [handle.time(), handle.value()];
+    let file = match easing {
+        Easing::Hold => EasingFile::Hold,
+        Easing::Curve(curve) => EasingFile::Curve([point(curve.start), point(curve.finish)]),
+    };
+    (easing != Easing::default()).then_some(file)
 }
 
 pub(super) fn style_animation_of(
@@ -150,21 +155,24 @@ fn animation_of<K: Ord + Copy>(
 }
 
 fn key_of(file: &KeyFile) -> Result<Keyframe, LoadError> {
+    Ok(Keyframe {
+        at: Time::from_ticks(file.at_ticks),
+        value: file.value,
+        easing: easing_of(file.easing)?,
+    })
+}
+
+pub(super) fn easing_of(file: Option<EasingFile>) -> Result<Easing, LoadError> {
     let point = |[time, value]: [f32; 2]| {
         CurveHandle::new(time, value).ok_or(LoadError::Keyframe(KeyframeError::NotFiniteValue))
     };
-    let easing = match file.easing {
+    Ok(match file {
         None => Easing::default(),
         Some(EasingFile::Hold) => Easing::Hold,
         Some(EasingFile::Curve([start, finish])) => Easing::Curve(Curve {
             start: point(start)?,
             finish: point(finish)?,
         }),
-    };
-    Ok(Keyframe {
-        at: Time::from_ticks(file.at_ticks),
-        value: file.value,
-        easing,
     })
 }
 

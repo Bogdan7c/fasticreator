@@ -281,7 +281,8 @@ pub(crate) fn project_with_asset_path(
                     // Материал начинается с начала источника.
                     source_start: Time::ZERO,
                     // Обычная скорость.
-                    speed: Speed::NORMAL,
+                    speed: Speed::NORMAL.into(),
+                    speed_rendering: Default::default(),
                     motion: Default::default(),
                     enabled: true,
                     fades: Default::default(),

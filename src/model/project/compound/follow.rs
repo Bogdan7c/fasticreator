@@ -131,7 +131,7 @@ impl Project {
         let Some(length) = self
             .clip(id)
             .filter(|clip| clip.shows_all_of(change.old_length))
-            .map(|clip| Clip::length_for(change.new_length, clip.speed()))
+            .map(|clip| clip.speed().length_between(Time::ZERO, change.new_length))
         else {
             return;
         };

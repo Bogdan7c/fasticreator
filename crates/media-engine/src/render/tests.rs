@@ -68,7 +68,7 @@ fn every_moment_shows_exactly_its_own_frame() {
 fn reversed_clip_and_freeze_frame_show_their_own_frames_from_video_memory() {
     let mut source = segment(counter(), 5.0);
     source.source_start = source.source_start.saturating_sub(MediaTime::from_ticks(1));
-    source.speed.numerator = -1;
+    source.pace = steady(-1);
     let clip_of = |source: MediaSegment| {
         let mut clip = clip(1, VisualContent::Media(source), VisualStyle::default());
         clip.range = range(0.0, 5.0);
@@ -96,7 +96,7 @@ fn reversed_clip_and_freeze_frame_show_their_own_frames_from_video_memory() {
     // Тот же клип развернули и остановили: читатель обязан это заметить.
     let mut frozen = segment(counter(), 2.0);
     check(&clip_of(frozen.clone()), 0, 60);
-    frozen.speed.numerator = 0;
+    frozen.pace = steady(0);
     for shown_at in [0, 70, 149] {
         check(&clip_of(frozen.clone()), shown_at, 60);
     }

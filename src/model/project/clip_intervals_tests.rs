@@ -87,7 +87,7 @@ fn search_follows_trim_speed_move_insert_and_delete() {
         Err(ClipOpError::NegativeTimelineStart)
     );
     assert_eq!(
-        project.set_clip_speed(long, Speed::NORMAL),
+        project.set_clip_speed(long, Speed::NORMAL.into()),
         Ok(EditOutcome::Unchanged)
     );
     assert_eq!(project, snapshot);
@@ -104,7 +104,7 @@ fn search_follows_trim_speed_move_insert_and_delete() {
         .unwrap();
     assert_eq!(found(&project, track, 17.0, 18.0), vec![long]);
     project
-        .set_clip_speed(long, Speed::from_multiplier(2.0).unwrap())
+        .set_clip_speed(long, Speed::from_multiplier(2.0).unwrap().into())
         .unwrap();
     assert!(found(&project, track, 17.0, 18.0).is_empty());
     project.move_clip(long, destination, seconds(10.0)).unwrap();

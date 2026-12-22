@@ -1,6 +1,7 @@
 //! Сборка кадра таймлайна на видеокарте. Один и тот же код рисует превью и экспорт,
 //! поэтому готовый файл не может отличаться от того, что было на экране.
 mod effects;
+mod exposure;
 mod fusion;
 mod geometry;
 mod layers;
@@ -8,10 +9,13 @@ mod lut;
 mod mask;
 mod output;
 mod passes;
+mod readers;
 mod source;
 mod text;
 mod text_wrap;
 
+#[cfg(test)]
+mod exposure_tests;
 #[cfg(test)]
 mod look_tests;
 #[cfg(test)]
@@ -22,44 +26,30 @@ mod reference;
 mod tests;
 
 use crate::{
-    decode::{
-        stream::DecodePath,
-        video::{Direction, VideoReader},
-    },
+    decode::stream::DecodePath,
     error::Result,
     surface::SharedSurface,
     time::MediaTime,
     timeline::{
-        BlendMode, Material, MediaSegment, PixelSize, Timeline, Transition, TransitionKind,
-        VisualClip, VisualContent, VisualStyle, VisualTrack,
+        BlendMode, FrameFill, Material, MediaSegment, PixelSize, Timeline, Transition,
+        TransitionKind, VisualClip, VisualContent, VisualStyle, VisualTrack,
     },
 };
+use exposure::Shutter;
 use fusion::Chain;
 pub use fusion::RenderPace;
 use geometry::{MaskSpace, Placement};
-use gpu::{
-    CanvasPool, Format, Gpu, Graph, Image, Load, Purpose, Reservation, ShaderOrigin, Texture,
-};
+use gpu::{CanvasPool, Format, Gpu, Graph, Image, Load, Purpose, ShaderOrigin, Texture};
 use layers::{Blending, Layer};
 use passes::{EMPTY_SLOTS, PassRequest, Passes, Shader, TRANSPARENT, canvas};
+use readers::{OpenReader, Reading};
 use source::SourcePicture;
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{collections::HashMap, time::Duration};
 
 /// Формат готового кадра: такой требует egui для чужих текстур.
 pub const SCREEN_FORMAT: Format = Format::Rgba8;
 pub use lut::check_lut_file;
 
-/// Сколько файлов держать открытыми. Каждый 4K-файл занимает около 300 МБ видеопамяти.
-const OPEN_READER_LIMIT: usize = 6;
-/// Сколько поверхностей держит один декодер: опорные кадры и запас на показ. Точного числа
-/// драйвер не сообщает, поэтому память декодеров в общем учёте — оценка.
-const DECODER_SURFACES: u64 = 24;
-/// Сколько кадров файл, открытый заранее, ждёт своей склейки: с запасом на две секунды показа.
-const AWAITED_FRAMES: u64 = 120;
 /// Дольше исправная видеокарта один кадр для кодера не рисует.
 const ENCODER_FRAME_PATIENCE: Duration = Duration::from_secs(30);
 
@@ -85,31 +75,12 @@ pub struct RenderedFrame {
 /// же вложенный клип виден в нескольких копиях сразу, и у каждой копии своё место в файле.
 type ClipPath = Vec<u64>;
 
-struct OpenReader {
-    path: PathBuf,
-    reader: VideoReader,
-    /// Последний импортированный кадр и его номер.
-    picture: Option<(u64, SourcePicture)>,
-    /// Номер сборки, в которой читатель был нужен последний раз.
-    used_at: u64,
-    /// Доля декодера в общем учёте видеопамяти.
-    memory: Option<Reservation>,
-    /// Файл открыт заранее и ещё не показан: его ждёт ближайшая склейка.
-    awaited: bool,
-}
-
-impl OpenReader {
-    /// Можно ли закрыть файл: текущему кадру он не нужен, а ближайшей склейке — уже нет.
-    const fn is_idle(&self, frame_number: u64) -> bool {
-        let wait = if self.awaited { AWAITED_FRAMES } else { 0 };
-        self.used_at + wait < frame_number
-    }
-}
-
 /// Что показывает клип, до масштаба и эффектов.
 enum ClipPicture<'timeline> {
     /// Кадр файла или титр: картинка уже в видеопамяти.
     Decoded(SourcePicture),
+    /// Несколько кадров файла, которые смешаются в один.
+    Exposed(exposure::Exposed),
     /// Другой монтаж: его ещё предстоит нарисовать.
     Montage(&'timeline MediaSegment, &'timeline Timeline),
 }
@@ -118,6 +89,9 @@ impl ClipPicture<'_> {
     fn display_size(&self) -> (f64, f64) {
         match self {
             Self::Decoded(picture) => picture.display_size(),
+            Self::Exposed(pictures) => pictures
+                .first()
+                .map_or((0.0, 0.0), |(picture, _)| picture.display_size()),
             Self::Montage(_, montage) => (
                 f64::from(montage.canvas.width),
                 f64::from(montage.canvas.height),
@@ -322,7 +296,7 @@ impl FrameRenderer {
             let last = clip.range.end.saturating_sub(MediaTime::from_ticks(1));
             let first_shown = entry.clamp(clip.range.start, last.max(clip.range.start));
             let offset = first_shown.saturating_sub(clip.range.start);
-            let backward = backward != segment.speed.is_backward();
+            let backward = backward != segment.pace.is_backward();
             match &segment.material {
                 Material::Montage(inner) => {
                     let now = segment.source_time(at.saturating_sub(clip.range.start));
@@ -332,7 +306,11 @@ impl FrameRenderer {
                 Material::File(file) if !self.readers.contains_key(&path) => {
                     // Ошибку здесь не теряем: при показе клипа открытие повторится,
                     // и она попадёт в `issues` кадра.
-                    let _ = self.source_picture(&path, file, segment.source_time(offset), backward);
+                    let reading = Reading {
+                        backward,
+                        blended: segment.frames == FrameFill::Blend,
+                    };
+                    let _ = self.source_picture(&path, file, segment.source_time(offset), reading);
                     if let Some(open) = self.readers.get_mut(&path) {
                         open.awaited = true;
                     }
@@ -421,25 +399,11 @@ impl FrameRenderer {
             at,
             output,
             inside: assembly.path_to(clip.id),
-            backward: outer.backward != segment.speed.is_backward(),
+            backward: outer.backward != segment.pace.is_backward(),
         };
         let picture = self.draw_montage(assembly);
         assembly.scene = outer;
         picture
-    }
-
-    fn close_idle_readers(&mut self) {
-        while self.readers.len() > OPEN_READER_LIMIT {
-            let idle = self
-                .readers
-                .iter()
-                .filter(|(_, open)| open.is_idle(self.frame_number))
-                .min_by_key(|(_, open)| open.used_at)
-                .map(|(clip, _)| clip.clone());
-            // Все файлы нужны текущему кадру: закрывать нечего.
-            let Some(clip) = idle else { return };
-            self.readers.remove(&clip);
-        }
     }
 
     /// Кладёт клип на холст и отдаёт холст с ним. Клип, который нарисовать не вышло, холста
@@ -484,6 +448,14 @@ impl FrameRenderer {
                 let size = placement.picture_size;
                 let first = source.develop(&mut assembly.graph, size);
                 (Chain::from_source(first, size), placement.pixels_per_unit)
+            }
+            ClipPicture::Exposed(pictures) => {
+                let size = placement.picture_size;
+                let Some(mixed) = exposure::develop(&mut self.passes, assembly, &pictures, size)?
+                else {
+                    return Ok(canvas);
+                };
+                (Chain::over(mixed, size), placement.pixels_per_unit)
             }
             ClipPicture::Montage(segment, montage) => {
                 let size = geometry::montage_raster(&style, output);
@@ -625,83 +597,40 @@ impl FrameRenderer {
                 };
                 let offset = assembly.scene.at.saturating_sub(clip.range.start);
                 let path = assembly.path_to(clip.id);
-                let backward = assembly.scene.backward != segment.speed.is_backward();
-                let at = segment.source_time(offset);
-                let source = self.source_picture(&path, file, at, backward)?;
+                let backward = assembly.scene.backward != segment.pace.is_backward();
+                let blended = segment.frames == FrameFill::Blend && !segment.pace.is_frozen();
+                let source = if blended {
+                    let frame = assembly.scene.timeline.frame_rate.frame_start(1);
+                    let shutter = Shutter::new(segment, offset, frame);
+                    self.exposed_pictures(&path, file, &shutter, backward)?
+                } else {
+                    let at = segment.source_time(offset);
+                    let reading = Reading { backward, blended };
+                    self.source_picture(&path, file, at, reading)?
+                        .map(|(picture, path)| (vec![(picture, 1.0)], path))
+                };
                 if let Some(open) = self.readers.get_mut(&path) {
                     open.awaited = false;
                 }
-                if let Some((picture, path)) = &source {
-                    if let Some(surface) = picture.surface() {
-                        // Поверхность вернётся декодеру, только когда видеокарта её прочтёт.
-                        assembly.graph.keep(surface);
-                    }
-                    if *path == DecodePath::Software {
-                        let clip = assembly.outermost(clip.id);
-                        assembly.software_decoded.push(clip);
-                    }
+                let Some((mut pictures, path)) = source else {
+                    return Ok(None);
+                };
+                for surface in pictures.iter().filter_map(|(picture, _)| picture.surface()) {
+                    // Поверхность вернётся декодеру, только когда видеокарта её прочтёт.
+                    assembly.graph.keep(surface);
                 }
-                Ok(source.map(|(picture, _)| ClipPicture::Decoded(picture)))
+                if path == DecodePath::Software {
+                    let clip = assembly.outermost(clip.id);
+                    assembly.software_decoded.push(clip);
+                }
+                if pictures.len() > 1 {
+                    return Ok(Some(ClipPicture::Exposed(pictures)));
+                }
+                Ok(pictures
+                    .pop()
+                    .map(|(picture, _)| ClipPicture::Decoded(picture)))
             }
         }
-    }
-
-    /// Кадр файла в его момент `at`, уже в видеопамяти. `backward` — в какую сторону пойдут
-    /// следующие кадры.
-    fn source_picture(
-        &mut self,
-        clip: &[u64],
-        file: &Path,
-        at: MediaTime,
-        backward: bool,
-    ) -> Result<Option<(SourcePicture, DecodePath)>> {
-        let direction = if backward {
-            Direction::Backward
-        } else {
-            Direction::Forward
-        };
-        // Клипу могли заменить файл или развернуть его: старый читатель тогда не годится.
-        if self
-            .readers
-            .get(clip)
-            .is_none_or(|open| open.path != file || open.reader.direction() != direction)
-        {
-            let reader = VideoReader::open(file, direction)?;
-            self.readers.insert(
-                clip.to_vec(),
-                OpenReader {
-                    path: file.to_owned(),
-                    reader,
-                    picture: None,
-                    used_at: 0,
-                    memory: None,
-                    awaited: false,
-                },
-            );
-        }
-        let Some(open) = self.readers.get_mut(clip) else {
-            return Ok(None);
-        };
-        open.used_at = self.frame_number;
-        let presentation = open.reader.presentation();
-        let Some(decoded) = open.reader.frame_at(at.max(MediaTime::ZERO))? else {
-            return Ok(None);
-        };
-        let decode_path = decoded.decode_path;
-        let picture = match &open.picture {
-            Some((serial, picture)) if *serial == decoded.serial => picture.clone(),
-            _ => {
-                let picture =
-                    SourcePicture::from_frame(self.passes.gpu(), decoded.frame, presentation)?;
-                if open.memory.is_none() && picture.surface_bytes() > 0 {
-                    let bytes = picture.surface_bytes() * DECODER_SURFACES;
-                    open.memory = Some(self.passes.gpu().reserve(Purpose::Decoder, bytes));
-                }
-                open.picture = Some((decoded.serial, picture.clone()));
-                picture
-            }
-        };
-        Ok(Some((picture, decode_path)))
     }
 
     /// Каждая сторона перехода рисуется на своём холсте, затем шейдер их смешивает.

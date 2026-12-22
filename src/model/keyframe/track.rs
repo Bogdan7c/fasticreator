@@ -205,27 +205,16 @@ impl KeyframeTrack {
         denser
     }
 
-    /// Переносит ключи на новую длину клипа, сохраняя их доли.
-    fn scale(&mut self, old_duration: Time, new_duration: Time) {
-        let (old_ticks, new_ticks) = (
-            i128::from(old_duration.ticks()),
-            i128::from(new_duration.ticks()),
-        );
-        if old_ticks <= 0 || old_ticks == new_ticks {
-            return;
-        }
-        let mut scaled: Vec<Keyframe> = Vec::with_capacity(self.keys.len());
+    /// Переставляет ключи на новое время. Порядок перестановка сохраняет.
+    fn retime(&mut self, moved: &impl Fn(Time) -> Time) {
+        let mut retimed: Vec<Keyframe> = Vec::with_capacity(self.keys.len());
         for mut key in self.keys.drain(..) {
-            let ticks = (i128::from(key.at.ticks())
-                .saturating_mul(new_ticks)
-                .saturating_add(old_ticks / 2))
-                / old_ticks;
-            key.at = Time::from_ticks(ticks.clamp(0, new_ticks) as i64);
+            key.at = moved(key.at);
             // Слишком близкие ключи сошлись в одной точке: остаётся последний.
-            scaled.pop_if(|last| last.at == key.at);
-            scaled.push(key);
+            retimed.pop_if(|last| last.at == key.at);
+            retimed.push(key);
         }
-        self.keys = scaled;
+        self.keys = retimed;
     }
 
     fn shift_right(&mut self, amount: Time) {
@@ -337,9 +326,9 @@ impl<K: Ord + Copy> ParameterTracks<K> {
         )
     }
 
-    pub(crate) fn scale(&mut self, old_duration: Time, new_duration: Time) {
+    pub(crate) fn retime(&mut self, moved: &impl Fn(Time) -> Time) {
         for track in self.0.values_mut() {
-            track.scale(old_duration, new_duration);
+            track.retime(moved);
         }
     }
 
@@ -497,7 +486,7 @@ mod tests {
     }
 
     #[test]
-    fn retiming_keeps_the_shares_and_never_leaves_the_clip() {
+    fn retimed_keys_stand_where_they_were_told_to() {
         let mut keys = ParameterTracks::from_tracks([(
             "a",
             track(&[
@@ -506,7 +495,7 @@ mod tests {
                 (4.0, 100.0, EasingPreset::Linear),
             ]),
         )]);
-        keys.scale(secs(4.0), secs(1.0));
+        keys.retime(&|at| Time::from_ticks(at.ticks() / 4));
         let track = keys.track("a").unwrap();
         let times: Vec<_> = track.keys().iter().map(|key| key.at).collect();
         assert_eq!(times, [Time::ZERO, secs(0.5), secs(1.0)]);

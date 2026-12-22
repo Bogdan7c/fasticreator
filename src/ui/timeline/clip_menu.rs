@@ -61,6 +61,7 @@ pub(super) fn show(
         &[
             (direction, Do::ReverseSelection),
             ("Freeze frame", Do::FreezeFrame),
+            ("Speed line", Do::ToggleSpeedLine),
         ],
         &[(presence, Do::ToggleClipsEnabled), link],
         compound,

@@ -9,6 +9,7 @@ use crate::model::keyframe::KeyframeParameter;
 use crate::model::time::{Time, TimeSpan};
 // Импортируем состояние активного жеста и рамки выделения: они принадлежат таймлайну.
 use super::drag::{Marquee, TimelineDrag};
+use super::speed_line::SpeedLine;
 // Импортируем геометрию видимого окна времени.
 use crate::timeline::view::{TimelineView, TimelineZoom, ZOOM_STEP_FACTOR};
 // Импортируем вид цели прилипания: направляющая линия рисуется по нему.
@@ -107,6 +108,7 @@ pub struct TimelineState {
     keyframe_selection: Option<KeyframeSelection>,
     // Незавершённое перетаскивание ключа без промежуточных document writes.
     keyframe_drag: Option<KeyframeDrag>,
+    pub speed_line: SpeedLine,
 }
 
 // Реализация начального состояния таймлайна.
@@ -145,6 +147,7 @@ impl Default for TimelineState {
             keyframe_selection: None,
             // Drag ключа начинается только на diamond lane.
             keyframe_drag: None,
+            speed_line: SpeedLine::default(),
         }
     }
 }
@@ -196,7 +199,8 @@ impl TimelineState {
     // Держать ширину в состоянии значило бы показывать первый кадр в неверном масштабе.
     pub fn view(&self, project: TimeSpan, body_width: f32) -> TimelineView {
         // Масштаб жеста не меняется: иначе правка ехала бы сама по себе (см. `frozen_scale`).
-        let pixels_per_second = match self.frozen_scale {
+        let frozen = self.frozen_scale.or(self.speed_line.frozen_scale());
+        let pixels_per_second = match frozen {
             // Жест открыт: вид сохраняет масштаб, при котором он начался.
             Some(frozen) => frozen,
             // Жеста нет: масштаб считается из режима, рабочего диапазона и ширины области времени.
@@ -523,6 +527,7 @@ impl TimelineState {
         self.frozen_scale = None;
         // Рамки больше нет.
         self.marquee = None;
+        self.speed_line.release();
         // Незавершённый keyframe drag не оставляет stale адрес после потери фокуса.
         self.keyframe_drag = None;
     }

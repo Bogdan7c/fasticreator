@@ -121,7 +121,7 @@ fn speed_and_trim_point_at_the_same_source_moment_as_the_document() {
     let clip = montage.add(MediaKind::Video, range(3.0, 7.0), 10.0);
     montage
         .project
-        .set_clip_speed(clip, Speed::from_multiplier(2.0).unwrap())
+        .set_clip_speed(clip, Speed::from_multiplier(2.0).unwrap().into())
         .unwrap();
     let timeline = montage.build();
     let built = &timeline.visual_tracks[0].clips[0];
@@ -532,4 +532,62 @@ fn the_plan_follows_the_open_sequence_and_its_inside() {
     let hidden = PlaybackPlan::snapshot(&montage.project).unwrap();
     assert!(!hidden.has_same_playback_as(&outside));
     assert!(!hidden.shows_any_of(&shown, seconds(1.5)));
+}
+
+/// Клип с меняющейся скоростью показывает в движке те же моменты файла, что и в документе:
+/// вперёд, назад, внутри и чуть за краями, куда заглядывают переходы.
+#[test]
+fn a_speed_curve_reaches_the_engine_moment_by_moment() {
+    use crate::model::speed_curve::{Focus, FrameFill, SoundPitch, SpeedPreset, SpeedRendering};
+    use media_engine::timeline::{FrameFill as EngineFill, Pitch};
+    for reversed in [false, true] {
+        let mut montage = montage();
+        let picture = montage.add(MediaKind::Video, range(3.0, 7.0), 2.0);
+        let sound = montage.add(MediaKind::Audio, range(3.0, 7.0), 2.0);
+        for clip in [picture, sound] {
+            let project = &mut montage.project;
+            let links = crate::model::project::LinkPolicy::IgnoreLinks;
+            project
+                .set_clips_reversed(&[clip], reversed, links)
+                .unwrap();
+            let material = project.clip(clip).unwrap().source_range();
+            let curve = SpeedPreset::SpeedRamp.curve(
+                material,
+                project.clip(clip).unwrap().motion(),
+                Focus::At(0.4),
+            );
+            project.set_clip_speed(clip, curve).unwrap();
+            let rendering = SpeedRendering {
+                pitch: SoundPitch::FollowSpeed,
+                frames: FrameFill::Blend,
+            };
+            project.set_clip_speed_rendering(clip, rendering).unwrap();
+        }
+        let timeline = montage.build();
+        let built = &timeline.visual_tracks[0].clips[0];
+        let VisualContent::Media(shown) = &built.content else {
+            panic!("ожидался файл");
+        };
+        let heard = &timeline.audio_clips[0];
+        assert_eq!(shown.frames, EngineFill::Blend);
+        assert_eq!(heard.segment.pitch, Pitch::FollowSpeed);
+        for (id, start, segment) in [
+            (picture, built.range.start, shown),
+            (sound, heard.range.start, &heard.segment),
+        ] {
+            let clip = montage.project.clip(id).unwrap();
+            for step in -20..=220 {
+                let at = clip.start().as_secs_f64()
+                    + clip.duration().as_secs_f64() * f64::from(step) / 200.0;
+                let expected = clip.source_time_at(seconds(at)).as_secs_f64();
+                let local = to_media_time(seconds(at)).ticks() - start.ticks();
+                let local = media_engine::time::MediaTime::from_ticks(local);
+                let source = segment.source_time(local).as_secs_f64();
+                assert!(
+                    (source - expected).abs() < 2e-5,
+                    "{reversed} {step}: {source} вместо {expected}"
+                );
+            }
+        }
+    }
 }

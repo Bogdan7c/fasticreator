@@ -3,14 +3,15 @@
 //! Кадры берутся у файлов содержимого, а не рисуются заново: ими уже владеет таймлайн,
 //! и отдельной работы видеокарте не прибавляется. Титры и эффекты в полоске не видны.
 
-use super::clip_body::{ClipVisuals, frame_step};
+use super::clip_body::{ClipVisuals, frame_step, grid_moment};
 use crate::config::AppTheme;
 use crate::model::ids::CompoundId;
 use crate::model::media::{MediaContentKey, MediaKind};
 use crate::model::project::{Clip, ClipContent, MontageView, Project, SequenceId, TrackKind};
 use crate::model::time::Time;
 use crate::theme::UNTINTED;
-use crate::ui::waveform::{self, SourceSpan};
+use crate::ui::source_path::SourcePath;
+use crate::ui::waveform;
 use egui::{Painter, Pos2, Rangef, Rect, Vec2};
 
 pub(super) struct CompoundBody<'a> {
@@ -27,14 +28,14 @@ impl<'a> CompoundBody<'a> {
         rect: Rect,
         clip: &Clip,
         compound: CompoundId,
-        span: SourceSpan,
+        path: &SourcePath,
     ) {
         let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
         match clip.stream() {
-            MediaKind::Video => self.paint_frames(&painter, rect, compound, span),
+            MediaKind::Video => self.paint_frames(&painter, rect, compound, path),
             MediaKind::Audio => {
                 let gain = (clip.style().volume / 100.0).max(0.0);
-                self.paint_sound(&painter, rect, compound, span, gain);
+                self.paint_sound(&painter, rect, compound, path, gain);
             }
         }
     }
@@ -43,25 +44,25 @@ impl<'a> CompoundBody<'a> {
         self.document.montage(SequenceId::Compound(compound))
     }
 
-    fn paint_frames(&self, painter: &Painter, rect: Rect, compound: CompoundId, span: SourceSpan) {
+    fn paint_frames(&self, painter: &Painter, rect: Rect, compound: CompoundId, path: &SourcePath) {
         let visible = rect.intersect(painter.clip_rect());
         let width = rect.height() * self.document.settings().frame_size().aspect_ratio();
         if !visible.is_positive() || width < 1.0 {
             return;
         }
-        let seconds_per_point = (span.end - span.start) / f64::from(rect.width());
-        let step = frame_step(seconds_per_point.abs() * f64::from(width));
+        let share = |x: f32| f64::from(x - rect.left()) / f64::from(rect.width());
         let first = ((visible.left() - rect.left()) / width).floor() as usize;
         let last = ((visible.right() - rect.left()) / width).ceil() as usize;
         for index in first..last {
             let left = rect.left() + index as f32 * width;
-            let at = span.start + f64::from(left - rect.left()) * seconds_per_point;
+            let at = path.at(share(left));
+            let step = frame_step((path.at(share(left + width)) - at).abs());
             let shown = Time::try_from_secs_f64(at.max(0.0))
                 .ok()
                 .and_then(|at| self.picture_at(compound, at));
             let Some((content, at)) = shown else { continue };
             // Сетка моментов — у файла: соседние плитки и соседние копии просят одни кадры.
-            let grid = (at.as_secs_f64() / step).floor() * step;
+            let grid = grid_moment(at.as_secs_f64(), step);
             let Ok(at) = Time::try_from_secs_f64(grid.max(0.0)) else {
                 continue;
             };
@@ -107,20 +108,16 @@ impl<'a> CompoundBody<'a> {
         painter: &Painter,
         rect: Rect,
         compound: CompoundId,
-        span: SourceSpan,
+        path: &SourcePath,
         gain: f32,
     ) {
         let Some(montage) = self.montage(compound) else {
             return;
         };
-        let length = span.end - span.start;
-        if length == 0.0 {
+        if path.is_still() {
             return;
         }
-        let x_of = |at: Time| {
-            let share = (at.as_secs_f64() - span.start) / length;
-            rect.left() + (share * f64::from(rect.width())) as f32
-        };
+        let x_of = |share: f64| rect.left() + (share * f64::from(rect.width())) as f32;
         let sounding = montage
             .tracks()
             .iter()
@@ -129,21 +126,11 @@ impl<'a> CompoundBody<'a> {
             .flat_map(|track| track.clips())
             .filter(|clip| clip.enabled())
         {
-            let range = clip.timeline();
-            // У обратного хода снаружи начало клипа оказывается справа.
-            let (left, right) = if length > 0.0 {
-                (range.start(), range.end())
-            } else {
-                (range.end(), range.start())
-            };
+            let (left, right, inner_path) = path.through(clip);
             let part = Rect::from_x_y_ranges(Rangef::new(x_of(left), x_of(right)), rect.y_range());
             if !part.intersects(painter.clip_rect()) {
                 continue;
             }
-            let part_span = SourceSpan {
-                start: clip.source_time_at(left).as_secs_f64(),
-                end: clip.source_time_at(right).as_secs_f64(),
-            };
             let gain = gain * (clip.style().volume / 100.0).max(0.0);
             match clip.content() {
                 ClipContent::Media(media) => {
@@ -152,12 +139,12 @@ impl<'a> CompoundBody<'a> {
                     };
                     if let Some(wave) = self.visuals.waveform(source.content_key()) {
                         let color = self.theme.clip_waveform;
-                        waveform::paint(painter, part, wave, part_span, gain, color);
+                        waveform::paint(painter, part, wave, &inner_path, gain, color);
                     }
                 }
                 ClipContent::Compound(inner) => {
                     let painter = painter.with_clip_rect(part.intersect(painter.clip_rect()));
-                    self.paint_sound(&painter, part, *inner, part_span, gain);
+                    self.paint_sound(&painter, part, *inner, &inner_path, gain);
                 }
                 ClipContent::Text { .. } | ClipContent::Adjustment => {}
             }

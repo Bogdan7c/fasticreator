@@ -2,6 +2,7 @@
 //! Golden-файлы — эталон Fasticut; они не доказывают паритет неизвестного CapCut build/DPI.
 
 mod compounds;
+mod speed;
 
 use super::EditorApp;
 use crate::config::AppConfig;
@@ -221,6 +222,7 @@ fn mask_gallery(mode: Evidence) {
 fn state_gallery(mode: Evidence) {
     mask_gallery(mode);
     compounds::gallery(mode);
+    speed::gallery(mode);
     use crate::library::LibraryTab;
     let mut ui = harness(
         FixtureId::Demo,

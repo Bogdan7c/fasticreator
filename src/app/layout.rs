@@ -266,6 +266,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                                     &app.state,
                                     &app.config,
                                     app.controller.document(),
+                                    app.controller.document_before_preview(),
                                 )
                             })
                             .inner

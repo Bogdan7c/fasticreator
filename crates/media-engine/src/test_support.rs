@@ -123,11 +123,15 @@ pub fn range(start: f64, end: f64) -> MediaRange {
 }
 
 pub fn segment(path: PathBuf, start: f64) -> MediaSegment {
-    MediaSegment {
-        material: Material::File(path),
-        source_start: seconds(start),
-        speed: PlaybackSpeed::NORMAL,
-    }
+    MediaSegment::new(Material::File(path), seconds(start))
+}
+
+/// Целая постоянная скорость; отрицательная — назад, ноль — стоп-кадр.
+pub fn steady(times: i64) -> Pace {
+    Pace::Steady(PlaybackSpeed {
+        numerator: times,
+        denominator: 1,
+    })
 }
 
 pub fn clip(id: u64, content: VisualContent, style: VisualStyle) -> VisualClip {

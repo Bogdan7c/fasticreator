@@ -92,7 +92,7 @@ fn animation_stretches_with_the_speed() {
     let clip = project.clip(id).unwrap().clone();
     let before = shown(&clip, &moments(clip.start(), clip.end()));
     let half = Speed::from_multiplier(2.0).unwrap();
-    project.set_clip_speed(id, half).unwrap();
+    project.set_clip_speed(id, half.into()).unwrap();
     let faster = project.clip(id).unwrap();
     assert!(faster.duration() < clip.duration());
     assert_same(

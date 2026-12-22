@@ -173,9 +173,13 @@ fn locked_track_rejects_property_edits() {
     );
     // Правка скорости на той же дорожке отклоняется по той же причине.
     assert_eq!(
-        test.controller.apply(EditorCommand::SetClipSpeed {
-            clip: test.video_clip,
-            speed: Speed::from_multiplier(2.0).expect("скорость 2x допустима"),
+        test.controller.apply(EditorCommand::SetClipSpeeds {
+            paces: vec![crate::model::project::ClipPace {
+                clip: test.video_clip,
+                speed: Speed::from_multiplier(2.0)
+                    .expect("скорость 2x допустима")
+                    .into()
+            }],
             gap: crate::model::project::GapPolicy::Keep,
             links: crate::model::project::LinkPolicy::PreserveLinks,
         }),
@@ -297,9 +301,13 @@ fn group_applies_every_part_with_one_revision() {
         .controller
         .apply(EditorCommand::Group(vec![
             // Ускоряем видеоклип вдвое.
-            EditorCommand::SetClipSpeed {
-                clip: test.video_clip,
-                speed: Speed::from_multiplier(2.0).expect("скорость 2x допустима"),
+            EditorCommand::SetClipSpeeds {
+                paces: vec![crate::model::project::ClipPace {
+                    clip: test.video_clip,
+                    speed: Speed::from_multiplier(2.0)
+                        .expect("скорость 2x допустима")
+                        .into(),
+                }],
                 gap: crate::model::project::GapPolicy::Keep,
                 links: crate::model::project::LinkPolicy::PreserveLinks,
             },
@@ -372,9 +380,11 @@ fn repeated_value_does_not_change_document() {
     // Записываем ту же скорость, что уже стоит на клипе.
     let speed_outcome = test
         .controller
-        .apply(EditorCommand::SetClipSpeed {
-            clip: test.video_clip,
-            speed: Speed::NORMAL,
+        .apply(EditorCommand::SetClipSpeeds {
+            paces: vec![crate::model::project::ClipPace {
+                clip: test.video_clip,
+                speed: Speed::NORMAL.into(),
+            }],
             gap: crate::model::project::GapPolicy::Keep,
             links: crate::model::project::LinkPolicy::PreserveLinks,
         })
@@ -417,9 +427,11 @@ fn stale_identifier_reports_reason() {
     );
     // Команда по удалённому клипу получает точную причину, а не тихий пропуск.
     assert_eq!(
-        test.controller.apply(EditorCommand::SetClipSpeed {
-            clip: test.video_clip,
-            speed: Speed::NORMAL,
+        test.controller.apply(EditorCommand::SetClipSpeeds {
+            paces: vec![crate::model::project::ClipPace {
+                clip: test.video_clip,
+                speed: Speed::NORMAL.into()
+            }],
             gap: crate::model::project::GapPolicy::Keep,
             links: crate::model::project::LinkPolicy::PreserveLinks,
         }),

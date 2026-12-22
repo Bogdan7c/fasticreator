@@ -12,3 +12,4 @@ mod storage;
 // Совместимость документов после переименования приложения.
 mod branding;
 mod compounds;
+mod speed;

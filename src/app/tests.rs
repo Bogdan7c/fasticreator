@@ -1375,6 +1375,7 @@ fn speed_field_keeps_fractional_multiplier() {
         .clip(video_clip)
         .expect("клип остаётся в документе")
         .speed()
+        .first()
         .multiplier();
     assert_eq!(multiplier, 0.5);
     // Кадр показывает значение с сотыми долями, а не округлённое до целого.
@@ -1393,6 +1394,7 @@ fn speed_field_keeps_fractional_multiplier() {
         .clip(video_clip)
         .expect("клип остаётся в документе")
         .speed()
+        .first()
         .multiplier();
     assert_eq!(multiplier, 0.5);
     // Кадр показывает 0.5x, а не 1x.

@@ -13,8 +13,9 @@ use crate::model::ids::ClipId;
 use crate::model::keyframe::StyleParameter;
 use crate::model::media::MediaKind;
 use crate::model::project::{
-    Clip, ClipContent, ClipFades, ClipMotion, GapPolicy, LinkPolicy, Project, Speed,
+    Clip, ClipContent, ClipFades, ClipMotion, ClipPace, GapPolicy, LinkPolicy, Project, Speed,
 };
+use crate::model::speed_curve::{Focus, SpeedCurve, SpeedPreset, SpeedRendering};
 use crate::model::time::Time;
 use crate::state::selection::ClipSelection;
 
@@ -83,6 +84,10 @@ struct SelectionItem<'project> {
 /// undo/redo и смена проекта не оставляют здесь stale ссылок или самостоятельной копии модели.
 #[derive(Debug, Clone)]
 pub(crate) struct InspectorSelection<'project> {
+    document: &'project Project,
+    /// Документ до начатой протяжки. Правка, которая умножает прежнее значение, считается от
+    /// него: иначе каждый кадр протяжки умножал бы уже умноженное.
+    before_drag: &'project Project,
     /// Анимированные свойства показываются и правятся такими, какие они на курсоре.
     moment: EditMoment,
     /// Выбранные существующие клипы в порядке выделения.
@@ -118,7 +123,12 @@ impl<'project> InspectorSelection<'project> {
                 track_locked,
             });
         }
-        Self::from_items(items, moment)
+        Self::from_items(project, items, moment)
+    }
+
+    pub(crate) fn with_document_before_drag(mut self, before_drag: &'project Project) -> Self {
+        self.before_drag = before_drag;
+        self
     }
 
     /// Политики монтажа из панели таймлайна: правка длины здесь и там двигает соседей одинаково.
@@ -128,7 +138,11 @@ impl<'project> InspectorSelection<'project> {
         self
     }
 
-    fn from_items(items: Vec<SelectionItem<'project>>, moment: EditMoment) -> Self {
+    fn from_items(
+        project: &'project Project,
+        items: Vec<SelectionItem<'project>>,
+        moment: EditMoment,
+    ) -> Self {
         let capabilities = SelectionCapabilities {
             visual: all_items(&items, is_visual),
             video: all_items(&items, is_video),
@@ -137,6 +151,8 @@ impl<'project> InspectorSelection<'project> {
             layer: all_items(&items, Clip::is_adjustment),
         };
         Self {
+            document: project,
+            before_drag: project,
             items,
             capabilities,
             moment,
@@ -148,14 +164,13 @@ impl<'project> InspectorSelection<'project> {
     /// Только картинка или только звук выделения: видео и его звук лежат на таймлайне
     /// связанной парой, а правятся на разных вкладках инспектора.
     pub(crate) fn part(&self, target: EffectTarget) -> Self {
-        Self::from_items(
-            self.items
-                .iter()
-                .filter(|item| item.clip.accepts_effects_on(target))
-                .copied()
-                .collect(),
-            self.moment,
-        )
+        let items = self
+            .items
+            .iter()
+            .filter(|item| item.clip.accepts_effects_on(target));
+        Self::from_items(self.document, items.copied().collect(), self.moment)
+            .with_document_before_drag(self.before_drag)
+            .with_policies(self.gap, self.links)
     }
 
     /// Есть ли хотя бы один существующий выбранный клип.
@@ -268,9 +283,13 @@ impl<'project> InspectorSelection<'project> {
         })
     }
 
-    /// Множитель постоянной скорости без потери документной точности в самой команде.
+    /// Скорость клипа в целом; у кривой это средняя.
     pub(crate) fn speed_multiplier(&self) -> PropertyValue<f32> {
-        common_value(self.items.iter().map(|item| item.clip.speed().multiplier()))
+        let shown = |item: &SelectionItem<'_>| {
+            let leader = self.leader_of(self.document, item.clip);
+            shown_multiplier(leader)
+        };
+        common_value(self.items.iter().map(shown))
     }
 
     /// Собственный текст текстовых клипов; медиаклипы никогда не притворяются текстом.
@@ -332,25 +351,105 @@ impl<'project> InspectorSelection<'project> {
         clip.evaluated_style_at(self.playhead())
     }
 
-    /// Собрать команду постоянной скорости для всех выбранных клипов.
-    ///
+    /// Одна скорость на весь клип; точки, если были, уходят.
+    pub(crate) fn set_speed(&self, speed: Speed) -> Option<EditorCommand> {
+        self.change_speed(|_| speed.into())
+    }
+
+    /// Клип в целом идёт со скоростью `multiplier`. Кривая при этом остаётся собой: быстрее
+    /// или медленнее становятся все её участки сразу.
+    pub(crate) fn set_overall_speed(&self, multiplier: f32) -> Option<EditorCommand> {
+        self.change_speed(|clip| match clip.speed().constant() {
+            Some(current) => Speed::from_multiplier(multiplier).unwrap_or(current).into(),
+            // Рука вернулась к прежнему числу: возвращается и прежняя кривая.
+            None if shown_multiplier(clip) == multiplier => clip.speed().clone(),
+            None => {
+                let times = f64::from(multiplier) / clip.average_speed();
+                clip.speed().accelerated(times)
+            }
+        })
+    }
+
+    /// Готовая кривая на каждом клипе; главное в ней приходится на плейхед.
+    pub(crate) fn apply_speed_preset(&self, preset: SpeedPreset) -> Option<EditorCommand> {
+        let playhead = self.playhead();
+        self.change_speed(|clip| {
+            let material = clip.source_range();
+            let focus = if clip.timeline().contains(playhead) {
+                let passed = clip.source_time_at(playhead).ticks() - material.start().ticks();
+                let share = passed as f64 / material.duration().ticks().max(1) as f64;
+                Focus::At(match clip.motion() {
+                    ClipMotion::Reverse => 1.0 - share,
+                    ClipMotion::Forward | ClipMotion::Hold => share,
+                })
+            } else {
+                Focus::Middle
+            };
+            preset.curve(material, clip.motion(), focus)
+        })
+    }
+
+    /// Чья скорость задаёт ход клипа `clip`. Звук, который идёт со своей картинкой, берёт её
+    /// кривую, даже если обрезан иначе: посчитанная от его собственных краёв увела бы слова
+    /// от губ.
+    fn leader_of<'clip>(&self, document: &'clip Project, clip: &'clip Clip) -> &'clip Clip {
+        let picture = self
+            .links
+            .keeps_partners()
+            .then(|| document.picture_of(clip));
+        let selected = |picture: &&Clip| self.items.iter().any(|item| item.id == picture.id());
+        picture.flatten().filter(selected).unwrap_or(clip)
+    }
+
     /// Команда описывает всё выделение, даже если часть клипов уже такая: при протяжке она
     /// применяется к документу на начало жеста, где скорости ещё прежние.
-    pub(crate) fn set_speed(&self, speed: Speed) -> Option<EditorCommand> {
-        if self.items.iter().all(|item| item.clip.speed() == speed) {
-            return None;
-        }
-        let parts = self
+    ///
+    /// `change` получает клип, который задаёт ход, таким, каким он был до протяжки.
+    fn change_speed(&self, change: impl Fn(&Clip) -> SpeedCurve) -> Option<EditorCommand> {
+        // Время в стоп-кадре стоит: скорости у него нет.
+        let moving = self
             .items
             .iter()
-            .map(|item| EditorCommand::SetClipSpeed {
-                clip: item.id,
-                speed,
-                gap: self.gap,
-                links: self.links,
+            .filter(|item| item.clip.motion() != ClipMotion::Hold);
+        let wanted: Vec<_> = moving
+            .map(|item| {
+                let before = self.before_drag.clip(item.id).unwrap_or(item.clip);
+                (item, change(self.leader_of(self.before_drag, before)))
             })
             .collect();
-        pack_commands(parts)
+        if wanted
+            .iter()
+            .all(|(item, speed)| item.clip.speed() == speed)
+        {
+            return None;
+        }
+        let paces = wanted.into_iter().map(|(item, speed)| ClipPace {
+            clip: item.id,
+            speed,
+        });
+        Some(EditorCommand::SetClipSpeeds {
+            paces: paces.collect(),
+            gap: self.gap,
+            links: self.links,
+        })
+    }
+
+    /// Меняет, как показывать и озвучивать необычную скорость.
+    pub(crate) fn change_speed_rendering(
+        &self,
+        change: impl Fn(&mut SpeedRendering),
+    ) -> Option<EditorCommand> {
+        let parts = self.items.iter().filter_map(|item| {
+            let mut rendering = item.clip.speed_rendering();
+            change(&mut rendering);
+            (rendering != item.clip.speed_rendering()).then_some(
+                EditorCommand::SetClipSpeedRendering {
+                    clip: item.id,
+                    rendering,
+                },
+            )
+        });
+        pack_commands(parts.collect())
     }
 
     /// Собрать команду текста только для текстового выделения.
@@ -423,6 +522,11 @@ fn common_value<T: Clone + PartialEq>(mut values: impl Iterator<Item = T>) -> Pr
     } else {
         PropertyValue::Mixed
     }
+}
+
+/// Скорость клипа в целом с точностью поля инспектора.
+fn shown_multiplier(clip: &Clip) -> f32 {
+    (clip.average_speed() * 1000.0).round() as f32 / 1000.0
 }
 
 /// Вернуть одну команду для одного клипа или атомарную группу для нескольких.

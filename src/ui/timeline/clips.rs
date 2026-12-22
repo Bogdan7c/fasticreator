@@ -54,7 +54,7 @@ use crate::state::timeline::TimelineTool;
 // Импортируем оболочку намерений панели: контекстное меню берёт готовый план удаления,
 // но этому модулю нужно вернуть только документные действия.
 use super::keyframes;
-use super::{blade, clip_menu, fade_handles, fine_trim};
+use super::{blade, clip_menu, fade_handles, fine_trim, speed_line};
 use crate::ui::timeline::TimelineAction;
 use crate::ui::timeline::clip_body::{ClipBody, ClipVisuals};
 
@@ -126,7 +126,12 @@ pub fn show_clips(
     // Клипы дорожки: соседей берём прямо из списка документа, без промежуточного набора.
     let clips = track.clips();
     // Идентификатор клипа, за который тянет пользователь: он ведёт жест, даже уехав из вида.
-    let dragged = state.timeline.drag().map(|drag| drag.primary());
+    let speed_dragged = state.timeline.speed_line.drag().map(|drag| drag.clip);
+    let dragged = state
+        .timeline
+        .drag()
+        .map(|drag| drag.primary())
+        .or(speed_dragged);
     // Индекс пропускает невидимые интервалы, включая короткие клипы под длинным оверлеем.
     // Ведущий клип жеста добавляется отдельно, не расширяя окно на промежуточные плашки.
     let window = visible_clips(track, ctx.frame, ctx.view, clip_area, dragged);
@@ -282,7 +287,12 @@ pub fn show_clips(
         // Обычный клик меняет выделение; разрез инструментом остаётся на месте.
         handle_clip_click(&ctx, state, actions, clip, &response);
         blade::show_guide(ui, &ctx, state, &response, rect);
-        if state.timeline.tool == TimelineTool::Select && !track.locked() {
+        let selecting = state.timeline.tool == TimelineTool::Select;
+        if state.timeline.speed_line.is_shown() {
+            // Ручки появления и исчезновения мешали бы взяться за линию.
+            let untouchable = track.locked() || !selecting;
+            speed_line::show(ui, &ctx, state, clip, (rect, untouchable), actions);
+        } else if selecting && !track.locked() {
             fade_handles::show(ui, &ctx, clip, rect, actions);
         }
         fine_trim::show_cursor(&ctx, state, clip, hit, &response);

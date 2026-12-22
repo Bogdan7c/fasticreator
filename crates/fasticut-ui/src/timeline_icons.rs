@@ -47,6 +47,8 @@ pub enum TimelineIconKind {
     /// Склейка, которую тянут в обе стороны.
     Trim,
     Freeze,
+    /// Спидометр: полукруг шкалы и стрелка.
+    Speed,
     Reverse,
     Mirror,
     Rotate,
@@ -204,6 +206,20 @@ pub fn draw_timeline_icon(
                     }
                 }
             }
+        }
+        TimelineIconKind::Speed => {
+            let hub = Pos2::new(center.x, center.y + 3.0);
+            arc(
+                painter,
+                hub,
+                6.5,
+                std::f32::consts::PI,
+                std::f32::consts::TAU,
+                14,
+                stroke,
+            );
+            stroke_segment(painter, hub, hub + egui::Vec2::new(3.2, -3.6), stroke);
+            painter.circle_filled(hub, 1.4, color);
         }
         // Две стрелки назад, как на кнопке перемотки.
         TimelineIconKind::Reverse => {

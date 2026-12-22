@@ -446,8 +446,8 @@ impl Mask {
         }
     }
 
-    pub(crate) fn scale_animation(&mut self, old_duration: Time, new_duration: Time) {
-        self.keyframes.scale(old_duration, new_duration);
+    pub(crate) fn retime_animation(&mut self, moved: &impl Fn(Time) -> Time) {
+        self.keyframes.retime(moved);
         self.match_poses();
     }
 

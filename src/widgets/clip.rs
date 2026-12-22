@@ -13,8 +13,6 @@ use egui::Rect;
 use egui::Pos2;
 // Импортируем цвет заливок.
 use egui::Color32;
-// Импортируем якорь текста названия.
-use egui::Align2;
 // Импортируем шрифт названия.
 use crate::theme::fonts;
 use crate::theme::shape::CARD_RADIUS;
@@ -23,7 +21,7 @@ use egui::text::{LayoutJob, TextWrapping};
 // Импортируем конфиг для бирюзовой рамки.
 use crate::config::{AppConfig, AppTheme};
 // Импортируем тип клипа, тип дорожки и состояние признаков контрола.
-use crate::model::project::{Clip, ClipMotion, Speed};
+use crate::model::project::{Clip, ClipMotion};
 // Импортируем короткую строку времени для подписи.
 use crate::state::format_timecode_short;
 use crate::widgets::chrome::draw_focus_ring_in;
@@ -39,10 +37,22 @@ const CLIP_BODY_MARGIN: f32 = 2.0;
 
 /// Как изменён ход времени клипа; у обычного клипа пусто.
 fn retime_note(clip: &Clip) -> String {
-    let speed = if clip.speed() == Speed::NORMAL {
+    let rounded = |speed: f64| (speed * 100.0).round() / 100.0;
+    let speed = if clip.speed().is_normal() {
         String::new()
+    } else if clip.speed().constant().is_some() {
+        format!("{}x ", rounded(clip.average_speed()))
     } else {
-        format!("{}x ", (clip.speed().multiplier() * 100.0).round() / 100.0)
+        let (slowest, fastest) = clip.speed().extremes();
+        let (slowest, fastest) = (rounded(slowest), rounded(fastest));
+        // Точка только что поставлена, а скорости по обе стороны ещё одинаковы.
+        if slowest < fastest {
+            format!("{slowest}–{fastest}x ")
+        } else if slowest == 1.0 {
+            String::new()
+        } else {
+            format!("{slowest}x ")
+        }
     };
     match clip.motion() {
         ClipMotion::Forward => speed,
@@ -95,6 +105,14 @@ pub enum TrackPresence {
     Silenced,
 }
 
+/// Место начинки: всё под строкой названия, без захода на скруглённую рамку.
+pub fn clip_body(chip: Rect) -> Rect {
+    Rect::from_min_max(
+        Pos2::new(chip.left(), chip.top() + CLIP_TITLE_HEIGHT),
+        Pos2::new(chip.right(), chip.bottom() - CLIP_BODY_MARGIN),
+    )
+}
+
 // Рисуем клип таймлайна в готовом прямоугольнике.
 pub fn clip_chip(
     // Живописец дорожки: он уже ограничен видимой частью области времени.
@@ -110,11 +128,7 @@ pub fn clip_chip(
 ) {
     // Заливаем плашку цветом типа дорожки.
     painter.rect_filled(rect, CARD_RADIUS, params.fill);
-    // Начинка занимает всё под строкой названия и не заходит на скруглённую рамку.
-    let body = Rect::from_min_max(
-        Pos2::new(rect.left(), rect.top() + CLIP_TITLE_HEIGHT),
-        Pos2::new(rect.right(), rect.bottom() - CLIP_BODY_MARGIN),
-    );
+    let body = clip_body(rect);
     paint_body(painter, body);
     paint_fades(painter, body, params.clip, &params.config.theme);
     paint_title(painter, rect, params);
@@ -147,14 +161,16 @@ fn paint_title(painter: &Painter, rect: Rect, params: ClipChipParams<'_>) {
     let middle = rect.top() + CLIP_TITLE_HEIGHT / 2.0;
     let mut right = shown.right() - TITLE_INSET;
     if shown.width() >= DURATION_MIN_WIDTH {
-        let length = retime_note(params.clip) + &format_timecode_short(params.clip.duration());
-        let place = painter.text(
-            Pos2::new(right, middle),
-            Align2::RIGHT_CENTER,
-            length,
-            fonts::digits(9.5),
-            theme.clip_meta,
-        );
+        let length = format_timecode_short(params.clip.duration());
+        let lay_out = |text| painter.layout_no_wrap(text, fonts::digits(9.5), theme.clip_meta);
+        let mut text = lay_out(retime_note(params.clip) + &length);
+        // На узком клипе пояснение о скорости уступает место: длительность нужнее.
+        if text.size().x > shown.width() - 2.0 * TITLE_INSET {
+            text = lay_out(length);
+        }
+        let corner = Pos2::new(right - text.size().x, middle - text.size().y / 2.0);
+        let place = Rect::from_min_size(corner, text.size());
+        painter.galley(corner, text, theme.clip_meta);
         right = place.left() - TITLE_INSET;
     }
     let left = shown.left() + TITLE_INSET;
@@ -213,4 +229,44 @@ pub fn clip_chip_state(
 ) -> ControlState {
     // Доступность полная: плашку клипа панель не выключает.
     ControlState::of(response, selection, Availability::enabled())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{
+        media::{MediaKind, MediaSourceSpec, MediaStreams},
+        project::{ClipSpec, Project, Speed, TrackKind},
+        speed_curve::{SpeedCurve, SpeedPoint, SpeedRamp},
+        time::{Time, TimeRange},
+    };
+
+    /// Пояснение у клипа, где с третьей секунды начинается вторая скорость.
+    fn note(first: f32, second: f32) -> String {
+        let seconds = |value| Time::try_from_secs_f64(value).unwrap();
+        let speed = |value| Speed::from_multiplier(value).unwrap();
+        let mut project = Project::new(Default::default());
+        let track = project.add_track(TrackKind::Video, "V1");
+        let streams = MediaStreams::only(MediaKind::Video);
+        let spec = MediaSourceSpec::new("clip.mp4", streams, seconds(8.0));
+        let source = project.add_source(spec).unwrap();
+        let range = TimeRange::new(Time::ZERO, seconds(8.0)).unwrap();
+        let spec = ClipSpec::media("clip", source, range, Time::ZERO, Speed::NORMAL);
+        let clip = project.add_clip(track, spec).unwrap();
+        let point = SpeedPoint {
+            at: seconds(3.0),
+            speed: speed(second),
+            ramp: SpeedRamp::default(),
+        };
+        let curve = SpeedCurve::new(speed(first), vec![point]).unwrap();
+        project.set_clip_speed(clip, curve).unwrap();
+        retime_note(project.clip(clip).unwrap())
+    }
+
+    #[test]
+    fn the_title_names_a_range_only_when_speeds_differ() {
+        assert_eq!(note(0.5, 4.0), "0.5–4x ");
+        assert_eq!(note(1.0, 1.0), "");
+        assert_eq!(note(2.0, 2.0), "2x ");
+    }
 }

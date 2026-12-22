@@ -28,11 +28,11 @@ fn middle(index: i64) -> MediaTime {
 
 #[test]
 fn every_frame_comes_in_reverse_order_without_long_stops() {
-    let mut reader = BackwardReader::open(&single_key_frame()).unwrap();
+    let mut reader = BackwardReader::open(&single_key_frame(), 0).unwrap();
     let mut hardest = 0;
     for index in (0..FRAMES).rev() {
         let before = reader.stream.decoded_frames();
-        let at = reader.frame_at(middle(index)).unwrap().unwrap().at;
+        let at = reader.frame_at(middle(index)).unwrap().unwrap().0.at;
         assert_eq!(at, frame_start(index), "кадр {index}");
         if index < FRAMES - 2 {
             hardest = hardest.max(reader.stream.decoded_frames() - before);
@@ -51,8 +51,8 @@ fn every_frame_comes_in_reverse_order_without_long_stops() {
 #[test]
 fn any_moment_shows_the_same_frame_in_both_directions() {
     let path = single_key_frame();
-    let mut backward = VideoReader::open(&path, Direction::Backward).unwrap();
-    let mut forward = VideoReader::open(&path, Direction::Forward).unwrap();
+    let mut backward = VideoReader::open(&path, Direction::Backward, 0).unwrap();
+    let mut forward = VideoReader::open(&path, Direction::Forward, 0).unwrap();
     let past_the_end = FRAMES + 40;
     for index in [150, 149, 151, 20, 0, 299, past_the_end, 298, 60, 61, 62, 10] {
         let at = middle(index);
@@ -68,9 +68,9 @@ fn sound_that_starts_first_shows_the_first_frame() {
         "late-video.mkv",
         "-f lavfi -i sine=duration=3 -itsoffset 1 -f lavfi -i testsrc2=s=320x180:r=30:d=2 -c:v libx264 -c:a pcm_s16le",
     );
-    let mut reader = BackwardReader::open(&path).unwrap();
+    let mut reader = BackwardReader::open(&path, 0).unwrap();
     for at in [1.5, 1.4, 1.02, 0.9, 0.5, 0.0] {
-        let shown = reader.frame_at(seconds(at)).unwrap().unwrap().at;
+        let shown = reader.frame_at(seconds(at)).unwrap().unwrap().0.at;
         let expected = if at < 1.0 { 1.0 } else { at };
         assert!((shown.as_secs_f64() - expected).abs() < 0.034, "{at}");
     }

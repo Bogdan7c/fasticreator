@@ -151,7 +151,7 @@ fn freeze_frame_pushes_the_rest_and_holds_one_picture() {
     assert_eq!(shown(&project, frozen, &[89.0]), [4.0]);
     // Ни скорость, ни направление его не меняют.
     project
-        .set_clip_speed(frozen, Speed::from_multiplier(2.0).unwrap())
+        .set_clip_speed(frozen, Speed::from_multiplier(2.0).unwrap().into())
         .unwrap();
     project
         .set_clips_reversed(&[frozen], true, PreserveLinks)

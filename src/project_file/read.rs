@@ -8,6 +8,7 @@
 use super::compounds::compound_of;
 use super::masks::masks_of;
 use super::schema::ClipMotionFile;
+use super::speed::speed_curve_of;
 use crate::model::blend::BlendMode;
 use crate::model::project::{ClipFades, ClipMotion};
 use std::collections::BTreeMap;
@@ -36,7 +37,7 @@ use crate::model::media::MediaSource;
 use crate::model::media::MediaKind;
 use crate::model::media::MediaStreams;
 // Импортируем типы документа.
-use crate::model::project::{ClipContent, Project, Speed, TrackKind};
+use crate::model::project::{ClipContent, Project, TrackKind};
 // Импортируем сборку документа из описания.
 use crate::model::project::restore::{
     ClipRestore, MarkerRestore, MontageRestore, ProjectRestore, SourceRestore, TrackRestore,
@@ -364,9 +365,8 @@ fn clip_of(file: &ClipFile) -> Result<ClipRestore, LoadError> {
         // Точка входа в материал источника.
         source_start: Time::from_ticks(file.source_start_ticks),
         // Скорость читается точной дробью: значение из файла не проходит через число с плавающей точкой.
-        speed: Speed::from_ratio(rational_of(file.speed)?)
-            // Нулевая скорость отклоняется моделью.
-            .map_err(LoadError::Value)?,
+        speed: speed_curve_of(file.speed, &file.speed_points)?,
+        speed_rendering: file.speed_rendering.into(),
         motion: match file.motion {
             ClipMotionFile::Forward => ClipMotion::Forward,
             ClipMotionFile::Reverse => ClipMotion::Reverse,
@@ -531,7 +531,7 @@ fn range_of(file: RangeFile) -> Result<TimeRange, LoadError> {
 }
 
 // Читаем точную дробь.
-fn rational_of(file: RationalFile) -> Result<Rational, LoadError> {
+pub(super) fn rational_of(file: RationalFile) -> Result<Rational, LoadError> {
     // Дробь сокращается: 2500/2000 и 5/4 в документе неразличимы.
     Rational::new(file.numerator, file.denominator)
         // Нулевой знаменатель дробь не задаёт: это недопустимое значение файла.

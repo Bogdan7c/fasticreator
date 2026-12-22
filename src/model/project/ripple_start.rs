@@ -91,7 +91,7 @@ impl Project {
                 }
                 let same_speed = self
                     .clip(partner)
-                    .is_some_and(|partner| partner.speed() == current.speed());
+                    .is_some_and(|partner| partner.keeps_pace_with(current));
                 if !same_speed {
                     return Err(ClipOpError::LinkedTrimUnsupported);
                 }

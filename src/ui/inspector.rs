@@ -15,6 +15,7 @@ mod timing;
 // Титры, эффекты и переходы.
 mod creative;
 mod selection_view;
+mod speed_presets;
 
 pub use blend::BlendPreview;
 pub use masks::MaskRequest;
@@ -74,6 +75,7 @@ pub fn show(
     state: &UiState,
     config: &AppConfig,
     project: &Project,
+    before_drag: &Project,
 ) -> InspectorOutcome {
     // Read-only view пересобирается на каждый кадр из ID, поэтому не держит stale ссылки.
     // В самом конце монтажа на экране последний кадр: правится он.
@@ -81,6 +83,7 @@ pub fn show(
     let links = LinkPolicy::of(state.timeline.linked_tracks);
     let selection =
         selection_view::InspectorSelection::from_project(project, state.selection(), at)
+            .with_document_before_drag(before_drag)
             .with_policies(GapPolicy::of_magnet(state.timeline.main_magnet), links);
     // Секции возвращают намерения, а не меняют Project во время рисования.
     let transitions = creative::TransitionContext {

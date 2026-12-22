@@ -23,23 +23,35 @@ use crate::model::time::{Time, TimeRange};
 // Импортируем типы владельца документа из родительского модуля.
 use super::{
     Clip, ClipContent, ClipEdge, ClipFades, ClipMotion, ClipOpError, ClipSpec, EditOutcome,
-    Placement, Project, Speed, Track, TrackKind, TrackState,
+    Placement, Project, SpeedCurve, Track, TrackKind, TrackState,
 };
 
 // Реализация правок клипа: их зовёт только владелец документа.
 impl Clip {
-    // Меняем скорость, сохраняя диапазон источника.
+    // Меняем ход по материалу, сохраняя диапазон источника.
     // Именно так работает монтаж: точка входа и выход из материала остаются теми же,
     // а длина клипа на таймлайне пересчитывается. `available` — сколько материала есть
     // у источника после точки входа: накопленное округление за его конец не выносится.
-    fn set_speed(&mut self, speed: Speed, available: Option<Time>) {
-        // Ключи выражены в clip-local времени, поэтому запоминаем прежнюю длительность.
-        let old_duration = self.duration();
+    // `frame` — длина кадра монтажа: конец, который округления увели с сетки, на неё вернётся.
+    fn set_speed(&mut self, speed: SpeedCurve, available: Option<Time>, frame: Time) {
+        let before = self.clone();
         // Запоминаем длительность источника до изменения записи.
         let used = self.source_range().duration();
         let source_duration = available.map_or(used, |available| used.min(available));
         // Новая длина на таймлайне: длительность источника, делённая на новую скорость.
-        let timeline_duration = Self::length_for(source_duration, speed);
+        let source_end = Time::from_ticks(
+            self.source_start
+                .ticks()
+                .saturating_add(source_duration.ticks()),
+        );
+        let exact = speed.length_between(self.source_start, source_end);
+        let material_end = available.map(|available| plus(self.source_start, available));
+        let fits = |length: Time| {
+            material_end.is_none_or(|end| speed.advance(self.source_start, length) <= end)
+        };
+        let timeline_duration = Some(healed_length(exact, frame))
+            .filter(|length| fits(*length))
+            .unwrap_or(exact);
         // Считаем новый конец клипа от прежнего начала с насыщением на границе времени.
         let end = Time::from_ticks(
             self.start()
@@ -50,9 +62,8 @@ impl Clip {
         self.speed = speed;
         // Диапазон на таймлайне получает вычисленный конец.
         self.timeline = TimeRange::assume(self.timeline.start(), end);
-        // Скорость сохраняет source range, но меняет timeline duration. Масштабируем ключи
-        // пропорционально, чтобы форма анимации оставалась привязана к прогрессу клипа.
-        self.scale_animation(old_duration, self.duration());
+        // Ключи и маски остаются на своих кадрах, а не на своих секундах.
+        self.follow_picture(&before);
     }
 
     // Заменяем геометрию клипа после обрезки края: диапазон и точка входа меняются вместе.
@@ -62,6 +73,30 @@ impl Clip {
         // Точка входа в материал сдвинулась вместе с границей клипа.
         self.source_start = source_start;
     }
+}
+
+/// Каждая смена скорости округляет длину вниз. Без этого «ускорил и вернул» оставляло бы клип
+/// на пару тиков короче целого числа кадров, и всё, что правее, сходило бы с сетки.
+fn healed_length(length: Time, frame: Time) -> Time {
+    let healed = on_frame_grid(length, frame);
+    if healed > Time::ZERO { healed } else { length }
+}
+
+/// Ближайшая граница кадра, если время отошло от неё только из-за округления; иначе оно само.
+pub(super) fn on_frame_grid(time: Time, frame: Time) -> Time {
+    /// Меньше двух миллионных секунды: столько съедает округление, но не рука.
+    const SLACK: i64 = 64;
+    let frames = (time.ticks() + frame.ticks() / 2).div_euclid(frame.ticks());
+    let whole = Time::from_ticks(frames * frame.ticks());
+    if (whole.ticks() - time.ticks()).abs() <= SLACK {
+        whole
+    } else {
+        time
+    }
+}
+
+fn plus(time: Time, by: Time) -> Time {
+    Time::from_ticks(time.ticks().saturating_add(by.ticks()))
 }
 
 // Реализация правок дорожки: список клипов держится в порядке времени.
@@ -405,10 +440,11 @@ impl Project {
         // Правая часть занимает время от точки разреза до прежнего конца.
         right.timeline = TimeRange::assume(at, original.end());
         // Вход в источник продолжается там, где остановилась левая часть.
-        right.source_start = original.source_start_of(right.timeline);
+        right.source_start = original.source_start_of(right.start(), right.end());
         right.fades = ClipFades::new(Time::ZERO, original.fades().fade_out());
         let left_timeline = TimeRange::assume(original.start(), at);
-        let left_source_start = original.source_start_of(left_timeline);
+        let left_source_start =
+            original.source_start_of(left_timeline.start(), left_timeline.end());
         let left_fades = ClipFades::new(original.fades().fade_in(), Time::ZERO);
         // Каждая часть забирает свой кусок анимации: в кадре разреза ничего не прыгает.
         right.keep_animation(local_at, original.duration());
@@ -592,7 +628,7 @@ impl Project {
     pub fn set_clip_speed(
         &mut self,
         clip_id: ClipId,
-        speed: Speed,
+        speed: SpeedCurve,
     ) -> Result<EditOutcome, ClipOpError> {
         // Находим дорожку клипа: на заблокированной дорожке правки запрещены.
         let track_index = self
@@ -625,12 +661,13 @@ impl Project {
             return Ok(EditOutcome::Unchanged);
         }
         // Клип короче кадра не показал бы ни одной картинки.
-        let shortened = Clip::length_for(clip.source_range().duration(), speed);
+        let material = clip.source_range();
+        let shortened = speed.length_between(material.start(), material.end());
         if shortened < frame && shortened < clip.duration() {
             return Err(ClipOpError::TooShortForSpeed);
         }
         // Меняем скорость: диапазон источника сохраняется, длина пересчитывается.
-        clip.set_speed(speed, available);
+        clip.set_speed(speed, available, frame);
         // Скорость меняет конец интервала, хотя начало остаётся на месте.
         track.invalidate_clip_intervals();
         // Новая длительность может лишить transition запаса материала, поэтому сразу проверяем её.
@@ -1112,19 +1149,18 @@ pub(super) fn trimmed_geometry(
     if !clip.has_material() {
         return Ok((timeline, clip.source_start()));
     }
-    let source_start = clip.source_start_of(timeline);
+    let source_start = clip.source_start_of(timeline.start(), timeline.end());
     if source_start.is_negative() {
         return Err(ClipOpError::NegativeSourceStart);
     }
-    let consumed = clip.consumed(timeline.duration());
-    let source_end = source_start.ticks().saturating_add(consumed.ticks());
+    let source_end = clip.source_after(source_start, timeline.duration());
     if let Some(duration) = source_duration {
         // Обрезка не расширяет клип за материал, но и прежнее округление ей не помеха.
         let mut limit = duration.max(clip.source_range().end());
-        if clip.speed() != Speed::NORMAL {
+        if !clip.speed().is_normal() {
             limit = Time::from_ticks(limit.ticks().saturating_add(1));
         }
-        if source_end > limit.ticks() {
+        if source_end > limit {
             return Err(ClipOpError::SourceRangeExceedsMedia);
         }
     }

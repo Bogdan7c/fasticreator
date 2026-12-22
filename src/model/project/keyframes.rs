@@ -116,12 +116,24 @@ impl Clip {
         self.change_mask_animation(|mask| mask.keep_animation(start, end));
     }
 
-    /// Растягивает анимацию вместе с клипом: форма остаётся привязана к его доле.
-    pub(super) fn scale_animation(&mut self, old_duration: Time, new_duration: Time) {
-        self.keyframes.scale(old_duration, new_duration);
-        self.effects
-            .change_keyframes(|keys| keys.scale(old_duration, new_duration));
-        self.change_mask_animation(|mask| mask.scale_animation(old_duration, new_duration));
+    /// Переставляет ключи так, чтобы каждый остался на том же кадре материала, что и в клипе
+    /// `before`: материал у обоих один, а скорость разная.
+    pub(super) fn follow_picture(&mut self, before: &Self) {
+        let after = self.clone();
+        let duration = self.duration();
+        let moved = |local: Time| {
+            // Края — это края: округление не должно увести с них ключ.
+            if local == before.duration() {
+                return duration;
+            }
+            let source = before.source_time_at(before.key_on_timeline(local));
+            after
+                .local_time(after.timeline_time_of(source))
+                .clamp(Time::ZERO, duration)
+        };
+        self.keyframes.retime(&moved);
+        self.effects.change_keyframes(|keys| keys.retime(&moved));
+        self.change_mask_animation(|mask| mask.retime_animation(&moved));
     }
 
     /// Клип вырос влево: прежние ключи остаются на своих кадрах.

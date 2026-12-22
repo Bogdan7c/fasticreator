@@ -200,6 +200,14 @@ fn show_tools(
         }
     }
     separator(row, config);
+    button(
+        row,
+        TimelineIconKind::Speed,
+        "Speed line",
+        Do::ToggleSpeedLine,
+        Selection::of(state.timeline.speed_line.is_shown()),
+        Availability::enabled(),
+    );
     if toolbar_button(
         row,
         TimelineIconKind::Keyframes,

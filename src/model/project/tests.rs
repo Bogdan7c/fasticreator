@@ -209,7 +209,7 @@ fn changing_speed_keeps_source_range() {
     );
     // Ускоряем клип вдвое через ту же команду, что использует инспектор.
     project
-        .set_clip_speed(clip_id, Speed::from_multiplier(2.0).unwrap())
+        .set_clip_speed(clip_id, Speed::from_multiplier(2.0).unwrap().into())
         .expect("смена скорости должна пройти");
     // Читаем клип после изменения скорости.
     let clip = project.clip(clip_id).unwrap();
@@ -442,7 +442,7 @@ fn text_edit_has_its_own_typed_model_boundary() {
         )
         .expect("text fixture must be valid");
     let original_style = project.clip(text_clip).unwrap().style().clone();
-    let original_speed = project.clip(text_clip).unwrap().speed();
+    let original_speed = project.clip(text_clip).unwrap().speed().clone();
 
     assert_eq!(
         project
@@ -457,7 +457,7 @@ fn text_edit_has_its_own_typed_model_boundary() {
         }
     );
     assert_eq!(project.clip(text_clip).unwrap().style(), &original_style);
-    assert_eq!(project.clip(text_clip).unwrap().speed(), original_speed);
+    assert_eq!(project.clip(text_clip).unwrap().speed(), &original_speed);
     assert_eq!(
         project
             .set_clip_text(text_clip, "After".to_owned())
@@ -1444,7 +1444,7 @@ fn speed_change_scales_keyframe_positions_relative_to_clip_progress() {
         .unwrap();
 
     project
-        .set_clip_speed(clip, Speed::from_multiplier(2.0).unwrap())
+        .set_clip_speed(clip, Speed::from_multiplier(2.0).unwrap().into())
         .expect("смена скорости допустима");
     let changed = project.clip(clip).unwrap();
     assert_eq!(changed.duration(), seconds(2.0));

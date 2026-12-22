@@ -25,6 +25,7 @@ use crate::config::AppConfig;
 use crate::model::project::Material;
 use crate::theme::UNTINTED;
 use crate::theme::shape::CARD_RADIUS;
+use crate::ui::source_path::SourcePath;
 // Импортируем peaks формы волны.
 use crate::media::payload::Waveform;
 // Импортируем карточку и её состояние.
@@ -769,8 +770,8 @@ fn draw_waveform(
         return;
     }
     // Волну рисует общий для карточек и клипов таймлайна код.
-    let span = crate::ui::waveform::SourceSpan::whole(waveform);
-    crate::ui::waveform::paint(painter, rect, waveform, span, 1.0, color);
+    let path = SourcePath::straight(0.0, waveform.range().duration().as_secs_f64());
+    crate::ui::waveform::paint(painter, rect, waveform, &path, 1.0, color);
 }
 
 // Проверяем pure geometry: portrait thumbnail не искажается в landscape карточке.

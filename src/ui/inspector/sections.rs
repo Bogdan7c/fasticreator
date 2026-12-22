@@ -16,6 +16,7 @@ use crate::model::keyframe::StyleParameter;
 use crate::model::project::{ClipFades, Speed};
 use crate::model::settings::FrameSize;
 use crate::theme::fonts;
+use crate::widgets::chrome::SliderScale;
 use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_with};
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
@@ -308,6 +309,7 @@ fn show_transform(
             suffix: "%",
             decimals: 0,
             step: 1.0,
+            scale: SliderScale::Linear,
         },
         scale_x,
         availability,
@@ -357,6 +359,7 @@ fn show_transform(
                     suffix: "%",
                     decimals: 0,
                     step: 1.0,
+                    scale: SliderScale::Linear,
                 };
                 let row = number_row(ui, config, spec, scale_y, availability, &mut edits.drag);
                 if let Some(value) = row.value {
@@ -416,6 +419,7 @@ fn show_transform(
             suffix: "°",
             decimals: ROTATION_DECIMALS,
             step: ROTATION_STEP,
+            scale: SliderScale::Linear,
         },
         rotation,
         availability,
@@ -514,6 +518,7 @@ fn show_position_axis(
             suffix: "px",
             decimals: 0,
             step: POSITION_STEP,
+            scale: SliderScale::Linear,
         },
         selection.style_value(read),
         availability,
@@ -563,6 +568,7 @@ fn show_crop(
             suffix: "%",
             decimals: 0,
             step: 1.0,
+            scale: SliderScale::Linear,
         };
         // Модель хранит долю, а человек видит проценты.
         let value = selection.style_value(|style| parameter.read(style));
@@ -610,6 +616,7 @@ fn show_opacity(
             suffix: "%",
             decimals: 0,
             step: 1.0,
+            scale: SliderScale::Linear,
         },
         selection.style_value(|style| style.opacity),
         availability,
@@ -661,6 +668,7 @@ fn show_basic_correction(
             suffix: "",
             decimals: 0,
             step: 1.0,
+            scale: SliderScale::Linear,
         };
         let value = selection.style_value(|style| parameter.read(style));
         let row = number_row(ui, config, spec, value, availability, &mut edits.drag);
@@ -697,6 +705,7 @@ fn show_audio(
             suffix: "%",
             decimals: 0,
             step: 1.0,
+            scale: SliderScale::Linear,
         },
         selection.style_value(|style| style.volume),
         availability,

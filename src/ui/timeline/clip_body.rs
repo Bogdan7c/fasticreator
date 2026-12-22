@@ -12,7 +12,8 @@ use crate::{
         project::{Clip, ClipContent, Project},
         time::Time,
     },
-    ui::waveform::{self, SourceSpan},
+    ui::source_path::SourcePath,
+    ui::waveform,
 };
 use egui::{Align2, FontId, Painter, Pos2, Rect, load::SizedTexture};
 
@@ -57,6 +58,7 @@ pub(super) struct ClipBody<'a> {
 impl ClipBody<'_> {
     /// `rect` — место начинки во всю длину клипа, даже если часть за краем панели.
     pub(super) fn paint(&self, painter: &Painter, rect: Rect) {
+        let path = SourcePath::of_clip(self.clip);
         let media = match self.clip.content() {
             ClipContent::Media(media) => media,
             ClipContent::Compound(compound) if rect.is_positive() => {
@@ -65,7 +67,7 @@ impl ClipBody<'_> {
                     visuals: self.visuals,
                     theme: self.theme,
                 };
-                return body.paint(painter, rect, self.clip, *compound, self.span());
+                return body.paint(painter, rect, self.clip, *compound, &path);
             }
             _ => return,
         };
@@ -86,50 +88,39 @@ impl ClipBody<'_> {
                     .frame_size()
                     .unwrap_or(self.document.settings().frame_size())
                     .aspect_ratio();
-                self.paint_frames(painter, rect, content, aspect);
+                self.paint_frames(painter, rect, &path, (content, aspect));
             }
             MediaKind::Audio => {
                 if let Some(wave) = self.visuals.waveform(content) {
                     let gain = (self.clip.style().volume / 100.0).max(0.0);
-                    waveform::paint(
-                        painter,
-                        rect,
-                        wave,
-                        self.span(),
-                        gain,
-                        self.theme.clip_waveform,
-                    );
+                    waveform::paint(painter, rect, wave, &path, gain, self.theme.clip_waveform);
                 }
             }
         }
     }
 
-    /// Материал клипа слева направо; у обратного хода начало позже конца.
-    fn span(&self) -> SourceSpan {
-        let range = self.clip.timeline();
-        let at = |time| self.clip.source_time_at(time).as_secs_f64();
-        SourceSpan {
-            start: at(range.start()),
-            end: at(range.end()),
-        }
-    }
-
-    fn paint_frames(&self, painter: &Painter, rect: Rect, content: MediaContentKey, aspect: f32) {
+    fn paint_frames(
+        &self,
+        painter: &Painter,
+        rect: Rect,
+        path: &SourcePath,
+        (content, aspect): (MediaContentKey, f32),
+    ) {
         let visible = rect.intersect(painter.clip_rect());
         let width = rect.height() * aspect;
         if !visible.is_positive() || width < 1.0 {
             return;
         }
-        let span = self.span();
-        let seconds_per_point = (span.end - span.start) / f64::from(rect.width());
-        let step = frame_step(seconds_per_point.abs() * f64::from(width));
+        let share = |x: f32| f64::from(x - rect.left()) / f64::from(rect.width());
         // Кадры привязаны к началу клипа: при прокрутке они едут вместе с ним.
         let first = ((visible.left() - rect.left()) / width).floor() as usize;
         let last = ((visible.right() - rect.left()) / width).ceil() as usize;
         for index in first..last {
             let left = rect.left() + index as f32 * width;
-            let at = span.start + f64::from(left - rect.left()) * seconds_per_point;
-            let Ok(at) = Time::try_from_secs_f64((at / step).floor() * step) else {
+            // На медленном участке соседние плитки ближе друг к другу во времени файла.
+            let at = path.at(share(left));
+            let step = frame_step((path.at(share(left + width)) - at).abs());
+            let Ok(at) = Time::try_from_secs_f64(grid_moment(at, step)) else {
                 continue;
             };
             let Some(texture) = self.visuals.frame(content, at.max(Time::ZERO)) else {
@@ -147,9 +138,17 @@ impl ClipBody<'_> {
     }
 }
 
+/// Шаг плиток считается вычитанием: погрешность не должна раздробить сетку ровно на границе.
+const STEP_SLACK: f64 = 1e-6;
+
+/// Момент сетки, которому принадлежит `at`.
+pub(super) fn grid_moment(at: f64, step: f64) -> f64 {
+    (at / step + STEP_SLACK).floor() * step
+}
+
 /// Самый крупный шаг сетки, при котором соседние кадры полоски ещё различаются.
 pub(super) fn frame_step(seconds_per_frame: f64) -> f64 {
-    let step = 2.0_f64.powf(seconds_per_frame.max(FINEST_FRAME_STEP).log2().floor());
+    let step = 2.0_f64.powf((seconds_per_frame.max(FINEST_FRAME_STEP).log2() + STEP_SLACK).floor());
     step.max(FINEST_FRAME_STEP)
 }
 

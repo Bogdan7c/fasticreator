@@ -3,7 +3,9 @@
 //! Последовательность задаёт номер, поэтому найденная ошибка повторяется. Больше прогонов:
 //! `FASTICUT_RANDOM_EDITS=200 cargo test random_edits`.
 
+use super::EditorApp;
 use super::editing_tests::{Window, seconds};
+use crate::editor::speed_edit::{GripShift, RampSide, SpeedGrip, dragged_curve};
 use crate::editor::{EditorAction, EditorCommand};
 use crate::engine::build_timeline;
 use crate::engine::plan::PlaybackPlan;
@@ -14,10 +16,11 @@ use crate::model::effects::{BuiltInEffect, EffectSettings};
 use crate::model::ids::ClipId;
 use crate::model::keyframe::{Curve, CurveHandle, Easing, KeyframeParameter, StyleParameter};
 use crate::model::project::{
-    ClipEdge, ClipFades, Material, Project, SequenceId, SourceEdit, Speed, Track, TrackKind,
-    TrackState,
+    ClipEdge, ClipFades, ClipPace, Material, Project, SequenceId, SourceEdit, Speed, Track,
+    TrackKind, TrackState,
 };
 use crate::model::settings::FrameRate;
+use crate::model::speed_curve::{Focus, SpeedCurve, SpeedPreset};
 use crate::model::{
     mask::{
         Contour, ContourEdit, ContourPoint, MaskAnchor, MaskOwner, MaskParameter, MaskSettings,
@@ -72,7 +75,7 @@ fn chips(window: &Window) -> Vec<Rect> {
 }
 
 /// Ведёт мышь из `from` по точкам `path`, не отпуская кнопку до последней.
-fn drag(window: &mut Window, from: Pos2, path: &[Pos2], modifiers: Modifiers) {
+pub(super) fn drag(window: &mut Window, from: Pos2, path: &[Pos2], modifiers: Modifiers) {
     let button = |pos, pressed| egui::Event::PointerButton {
         pos,
         button: PointerButton::Primary,
@@ -450,6 +453,8 @@ fn random_step(window: &mut Window, dice: &mut Dice) -> String {
                 Action::ToggleClipsEnabled,
                 Action::FreezeFrame,
                 Action::ReverseSelection,
+                Action::AddSpeedPoint,
+                Action::AddSpeedPoint,
                 Action::NudgeFrames(-1),
                 Action::NudgeFrames(10),
                 Action::AddMarker,
@@ -506,26 +511,52 @@ fn random_mode(window: &mut Window, dice: &mut Dice) -> String {
             "transition".to_owned()
         }
         _ => {
-            let speed = Speed::from_multiplier(dice.pick(&[0.5, 1.0, 1.3, 2.0])).unwrap();
             let app = window.app();
+            let speed = random_speed(app, dice);
             // Так же поступает инспектор: скорость получают все выделенные клипы.
-            let parts =
-                app.state
-                    .selection()
-                    .clips()
-                    .iter()
-                    .map(|clip| EditorCommand::SetClipSpeed {
-                        clip: *clip,
-                        speed,
-                        gap: app.gap_policy(),
-                        links: app.link_policy(),
-                    });
-            let command = EditorCommand::Group(parts.collect());
+            let clips = app.state.selection().clips().iter();
+            let paces = clips.map(|clip| ClipPace {
+                clip: *clip,
+                speed: speed.clone(),
+            });
+            let command = EditorCommand::SetClipSpeeds {
+                paces: paces.collect(),
+                gap: app.gap_policy(),
+                links: app.link_policy(),
+            };
             app.apply_actions(vec![EditorAction::Command(command)]);
             window.settle();
-            format!("speed {speed:?}")
+            format!("speed {:?} {:?}", speed.first(), speed.points())
         }
     }
+}
+
+/// Одна скорость, готовая кривая или прежняя кривая с тронутым участком и точкой.
+fn random_speed(app: &EditorApp, dice: &mut Dice) -> SpeedCurve {
+    let times = Speed::from_multiplier(dice.pick(&[0.5, 1.0, 1.3, 2.0, 7.0])).unwrap();
+    let selected = app.state.selection().clips();
+    let clip = selected.first().and_then(|id| app.document().clip(*id));
+    let Some(clip) = clip.filter(|_| dice.roll(3) > 0) else {
+        return times.into();
+    };
+    if clip.speed().points().is_empty() || dice.roll(4) == 0 {
+        let preset = dice.pick(&SpeedPreset::ALL);
+        return preset.curve(clip.source_range(), clip.motion(), Focus::Middle);
+    }
+    let points = clip.speed().points().len();
+    let point = dice.roll(points);
+    let shift = GripShift {
+        time: seconds(dice.roll(40) as f64 / 10.0 - 2.0),
+        times: 1.5,
+    };
+    let grip = match dice.roll(4) {
+        0 => SpeedGrip::Section(dice.roll(points + 1)),
+        1 => SpeedGrip::Point(point),
+        2 => SpeedGrip::Ramp(point, RampSide::Before),
+        _ => SpeedGrip::Ramp(point, RampSide::After),
+    };
+    let frame = app.document().settings().frame_rate().frame_duration();
+    dragged_curve(clip, grip, shift, frame)
 }
 
 /// Что не так с любым из монтажей проекта.
@@ -725,8 +756,8 @@ fn a_speed_slider_taken_away_and_back_changes_nothing() {
         window.settle();
         let slider = window.harness.get_by_role_and_label(role, "Clip speed");
         let track = slider.rect();
-        // Ручка стоит на единице: диапазон ползунка — от 0,1 до 4.
-        let knob = track.left_center() + egui::vec2(track.width() * (0.9 / 3.9), 0.0);
+        // Обычная скорость посередине: замедлению столько же места, сколько ускорению.
+        let knob = track.center();
         (knob, track.right_center() - egui::vec2(2.0, 0.0))
     };
     let (knob, fast) = knob_and_end(&mut window);

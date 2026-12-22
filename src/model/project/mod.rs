@@ -31,6 +31,7 @@ use crate::model::media::{MediaKind, MediaLibrary, MediaSource};
 use crate::model::rational::Rational;
 // Импортируем настройки проекта: размер кадра, частоту кадров и звук.
 use crate::model::settings::{FrameSize, ProjectSettings};
+use crate::model::speed_curve::{SpeedCurve, SpeedRendering};
 // Импортируем точную модель времени и полуоткрытые интервалы.
 use crate::model::time::{Time, TimeRange};
 
@@ -74,6 +75,8 @@ pub mod restore;
 #[cfg(test)]
 mod adjustment_tests;
 #[cfg(test)]
+mod speed_curve_tests;
+#[cfg(test)]
 mod tests;
 
 // Отдаём наружу план правки и его шаги: их читают интерфейс и жест таймлайна.
@@ -85,10 +88,11 @@ pub use fine_trim::{FineTrim, FineTrimKind};
 pub use magnetic_move::{LiftPlan, MagneticMove};
 pub use masks::MaskEdit;
 pub use media_insert::{InsertedClip, InsertedMedia, MediaPlace, NewTrackPlace};
-pub use motion::ClipMotion;
+pub use motion::{ClipMotion, SpeedStretch};
 pub use operations::GapPolicy;
 pub use placement::{EditPlan, EditStep, PlacedClip, Placement, PlannedClip, ShiftPlan};
 pub use presence::ClipFades;
+pub use retime::ClipPace;
 pub use source_edits::{Material, SourceEdit};
 pub use track_cleanup::TrackCleanup;
 // Буфер clipboard остаётся модельным значением: UI хранит его, но не видит внутренности клипов.
@@ -217,6 +221,7 @@ impl Speed {
     }
 
     // Отдаём множитель для интерфейса.
+    #[cfg(test)]
     pub fn multiplier(self) -> f32 {
         // Переводим точную дробь в число: инспектору нужны проценты, а не тики.
         self.ratio.as_f64() as f32
@@ -428,8 +433,10 @@ pub struct Clip {
     timeline: TimeRange,
     // Точка входа в содержимое.
     source_start: Time,
-    // Постоянная положительная скорость.
-    speed: Speed,
+    /// Скорость, привязанная к моментам материала.
+    speed: SpeedCurve,
+    /// Как показывать и озвучивать необычную скорость.
+    speed_rendering: SpeedRendering,
     /// Направление хода по материалу.
     motion: ClipMotion,
     /// Участвует ли клип в готовом монтаже.
@@ -471,8 +478,8 @@ impl Clip {
             timeline: spec.timeline,
             // Точка входа в содержимое.
             source_start: spec.source_start,
-            // Постоянная скорость.
-            speed: spec.speed,
+            speed: spec.speed.into(),
+            speed_rendering: SpeedRendering::default(),
             motion: ClipMotion::Forward,
             enabled: true,
             fades: ClipFades::default(),
@@ -579,10 +586,12 @@ impl Clip {
         self.source_start
     }
 
-    // Отдаём постоянную скорость клипа.
-    pub const fn speed(&self) -> Speed {
-        // Возвращаем сохранённую скорость.
-        self.speed
+    pub const fn speed(&self) -> &SpeedCurve {
+        &self.speed
+    }
+
+    pub const fn speed_rendering(&self) -> SpeedRendering {
+        self.speed_rendering
     }
 
     // Отдаём внешний вид клипа.

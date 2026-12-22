@@ -25,13 +25,14 @@ use crate::model::marker::{Marker, MarkerOpError, normalize_marker_name};
 use crate::model::media::{MediaKind, MediaLibrary, MediaSource, MediaStreams};
 // Импортируем настройки и размер видеокадра: source geometry уже проверена при чтении файла.
 use crate::model::settings::{FrameRate, FrameSize, ProjectSettings};
+use crate::model::speed_curve::{SpeedCurve, SpeedRendering};
 // Импортируем точное время и полуоткрытые интервалы документа.
 use crate::model::time::{Time, TimeRange};
 
 // Импортируем типы документа, которые собираются из описания.
 use super::{
-    Clip, ClipContent, ClipFades, ClipMotion, ClipOpError, Compound, Project, SequenceId, Speed,
-    Track, TrackKind,
+    Clip, ClipContent, ClipFades, ClipMotion, ClipOpError, Compound, Project, SequenceId, Track,
+    TrackKind,
 };
 // Импортируем правило совместимости дорожки и материала: им пользуется и команда вставки клипа.
 use super::editing::track_accepts_media_kind;
@@ -78,8 +79,8 @@ pub struct ClipRestore {
     pub timeline: TimeRange,
     // Точка входа в материал источника.
     pub source_start: Time,
-    // Постоянная положительная скорость клипа.
-    pub speed: Speed,
+    pub speed: SpeedCurve,
+    pub speed_rendering: SpeedRendering,
     /// Направление хода по материалу.
     pub motion: ClipMotion,
     /// Виден и слышен ли клип в готовом монтаже.
@@ -386,8 +387,8 @@ impl Project {
                     timeline: clip.timeline,
                     // Точка входа в материал.
                     source_start: clip.source_start,
-                    // Постоянная скорость клипа.
                     speed: clip.speed,
+                    speed_rendering: clip.speed_rendering,
                     motion: clip.motion,
                     enabled: clip.enabled,
                     fades: clip.fades,
@@ -584,7 +585,8 @@ mod tests {
             // Материал начинается с начала источника.
             source_start: Time::ZERO,
             // Обычная скорость.
-            speed: Speed::from_multiplier(1.0).unwrap(),
+            speed: crate::model::project::Speed::NORMAL.into(),
+            speed_rendering: Default::default(),
             motion: Default::default(),
             enabled: true,
             fades: Default::default(),
@@ -1122,7 +1124,9 @@ mod tests {
         // Клип записан со скоростью два и своим стилем.
         let mut parts = minimal_restore();
         // Ставим скорость два.
-        parts.montage.tracks[0].clips[0].speed = Speed::from_multiplier(2.0).unwrap();
+        parts.montage.tracks[0].clips[0].speed = crate::model::project::Speed::from_multiplier(2.0)
+            .unwrap()
+            .into();
         // Ставим заметный стиль.
         parts.montage.tracks[0].clips[0].style.opacity = 42.0;
         // Собираем документ.
@@ -1132,7 +1136,7 @@ mod tests {
             .clip(ClipId::from_value(3))
             .expect("клип должен быть");
         // Скорость сохранилась как точная дробь.
-        assert_eq!(clip.speed().ratio(), Rational::whole(2));
+        assert_eq!(clip.speed().first().ratio(), Rational::whole(2));
         // Свойство стиля сохранилось.
         assert_eq!(clip.style().opacity, 42.0);
     }

@@ -220,9 +220,11 @@ fn reset_position_and_size_preserves_speed_and_clip_volume() {
     style.volume = 37.0;
     app.apply_actions(vec![
         EditorAction::Command(EditorCommand::SetClipStyle { clip, style }),
-        EditorAction::Command(EditorCommand::SetClipSpeed {
-            clip,
-            speed: Speed::from_multiplier(2.0).unwrap(),
+        EditorAction::Command(EditorCommand::SetClipSpeeds {
+            paces: vec![crate::model::project::ClipPace {
+                clip,
+                speed: Speed::from_multiplier(2.0).unwrap().into(),
+            }],
             gap: crate::model::project::GapPolicy::Keep,
             links: crate::model::project::LinkPolicy::PreserveLinks,
         }),
@@ -244,7 +246,7 @@ fn reset_position_and_size_preserves_speed_and_clip_volume() {
     assert_eq!(clip.style().pos_y, 0.0);
     assert_eq!(clip.style().rotation, 0.0);
     assert_eq!(clip.style().volume, 37.0);
-    assert_eq!(clip.speed().multiplier(), 2.0);
+    assert_eq!(clip.speed().first().multiplier(), 2.0);
 }
 
 /// Титр меняется с каждой буквой, а отменяется набор целиком. `Escape` возвращает прежний текст.

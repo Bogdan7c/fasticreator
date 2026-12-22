@@ -24,6 +24,10 @@ pub(crate) enum Direction {
 pub(crate) struct DecodedFrame<'reader> {
     pub(crate) frame: &'reader frame::Video,
     pub(crate) serial: u64,
+    /// Кадр виден с этого момента файла…
+    pub(crate) from: MediaTime,
+    /// …и до этого. `None` — до конца файла.
+    pub(crate) until: Option<MediaTime>,
     pub(crate) decode_path: DecodePath,
 }
 
@@ -33,10 +37,11 @@ pub(crate) enum VideoReader {
 }
 
 impl VideoReader {
-    pub(crate) fn open(path: &Path, direction: Direction) -> Result<Self> {
+    /// `spare` — сколько кадров сверх обычного владелец собирается держать у себя.
+    pub(crate) fn open(path: &Path, direction: Direction, spare: usize) -> Result<Self> {
         Ok(match direction {
-            Direction::Forward => Self::Forward(ForwardReader::open(path)?),
-            Direction::Backward => Self::Backward(BackwardReader::open(path)?),
+            Direction::Forward => Self::Forward(ForwardReader::open(path, spare)?),
+            Direction::Backward => Self::Backward(BackwardReader::open(path, spare)?),
         })
     }
 
@@ -61,9 +66,11 @@ impl VideoReader {
             Self::Forward(reader) => reader.frame_at(at)?,
             Self::Backward(reader) => reader.frame_at(at)?,
         };
-        Ok(visible.map(|timed| DecodedFrame {
+        Ok(visible.map(|(timed, until)| DecodedFrame {
             frame: &timed.frame,
             serial: timed.serial,
+            from: timed.at,
+            until,
             decode_path: timed.decode_path(),
         }))
     }
@@ -81,16 +88,16 @@ pub(crate) struct ForwardReader {
 }
 
 impl ForwardReader {
-    fn open(path: &Path) -> Result<Self> {
+    fn open(path: &Path, spare: usize) -> Result<Self> {
         Ok(Self {
-            stream: FrameStream::open(path, |_| HISTORY_FRAMES)?,
+            stream: FrameStream::open(path, |_| HISTORY_FRAMES + spare)?,
             history: VecDeque::new(),
             current: None,
             upcoming: None,
         })
     }
 
-    fn frame_at(&mut self, at: MediaTime) -> Result<Option<&TimedFrame>> {
+    fn frame_at(&mut self, at: MediaTime) -> Result<Option<(&TimedFrame, Option<MediaTime>)>> {
         if self.needs_seek(at) {
             // Старые кадры отпускаем до прыжка: они занимают поверхности декодера.
             self.history.clear();
@@ -99,7 +106,19 @@ impl ForwardReader {
             self.upcoming = self.stream.seek_before(at)?;
         }
         self.advance_to(at)?;
-        Ok(self.visible_at(at))
+        Ok(self
+            .visible_at(at)
+            .map(|visible| (visible, self.next_after(visible.at))))
+    }
+
+    /// Когда начинается следующий прочитанный кадр.
+    fn next_after(&self, at: MediaTime) -> Option<MediaTime> {
+        self.history
+            .iter()
+            .chain(&self.current)
+            .chain(&self.upcoming)
+            .map(|timed| timed.at)
+            .find(|start| *start > at)
     }
 
     /// Уже прочитанный кадр, который виден в момент `at`.

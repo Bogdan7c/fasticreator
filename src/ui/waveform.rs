@@ -1,4 +1,5 @@
 //! Рисование формы волны: одно правило для карточек библиотеки и клипов таймлайна.
+use super::source_path::SourcePath;
 use crate::media::payload::Waveform;
 use egui::{Color32, Mesh, Painter, Pos2, Rect};
 
@@ -7,47 +8,30 @@ const LOUDEST_SHARE: f32 = 0.92;
 /// Тишина видна тонкой линией: клип не должен выглядеть пустым.
 const SILENCE_HEIGHT: f32 = 1.0;
 
-/// Какой кусок файла изображает прямоугольник, в секундах источника.
-/// У клипа, который идёт назад, начало позже конца.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct SourceSpan {
-    pub(super) start: f64,
-    pub(super) end: f64,
-}
-
-impl SourceSpan {
-    pub(super) fn whole(waveform: &Waveform) -> Self {
-        Self {
-            start: 0.0,
-            end: waveform.range().duration().as_secs_f64(),
-        }
-    }
-}
-
 /// Рисует волну столбиками в один пиксель. Стоимость зависит от видимой ширины,
 /// а не от длины файла, поэтому часовая запись рисуется так же быстро, как короткая.
 pub(super) fn paint(
     painter: &Painter,
     rect: Rect,
     waveform: &Waveform,
-    span: SourceSpan,
+    path: &SourcePath,
     gain: f32,
     color: Color32,
 ) {
     let visible = rect.intersect(painter.clip_rect());
-    if !visible.is_positive() || span.end == span.start {
+    if !visible.is_positive() || path.is_still() {
         return;
     }
     let step = 1.0 / painter.pixels_per_point();
     let columns = (visible.width() / step).ceil() as usize;
-    let seconds_per_point = (span.end - span.start) / f64::from(rect.width());
+    let share = |x: f32| f64::from(x - rect.left()) / f64::from(rect.width());
     let mut mesh = Mesh::default();
     mesh.reserve_vertices(columns * 4);
     mesh.reserve_triangles(columns * 2);
     for column in 0..columns {
         let left = visible.left() + column as f32 * step;
-        let start = span.start + f64::from(left - rect.left()) * seconds_per_point;
-        let end = start + f64::from(step) * seconds_per_point;
+        let start = path.at(share(left));
+        let end = path.at(share(left + step));
         let loudness = peak_between(waveform, start.min(end), start.max(end));
         let half =
             ((loudness * gain).min(1.0) * rect.height() * LOUDEST_SHARE).max(SILENCE_HEIGHT) / 2.0;
@@ -122,8 +106,8 @@ mod tests {
         let mut output = context.run_ui(egui::RawInput::default(), |ui| {
             let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(100.0, 20.0));
             let painter = ui.ctx().debug_painter().with_clip_rect(rect);
-            let span = SourceSpan::whole(&long);
-            paint(&painter, rect, &long, span, 1.0, Color32::WHITE);
+            let span = SourcePath::straight(0.0, long.range().duration().as_secs_f64());
+            paint(&painter, rect, &long, &span, 1.0, Color32::WHITE);
         });
         output.textures_delta.clear();
         let vertices: usize = output

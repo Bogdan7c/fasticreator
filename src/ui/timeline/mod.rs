@@ -44,6 +44,7 @@ mod effect_layer;
 pub use effect_layer::layer_range;
 mod drop_media;
 mod fade_handles;
+mod speed_line;
 // Раскрываемые keyframe-lanes и их pointer-ввод.
 mod keyframes;
 // Тесты геометрии панели: настоящий кадр таймлайна без окна.
@@ -176,6 +177,9 @@ pub fn show(
     // Если gesture закрыли Escape, сменой проекта или потерей фокуса, stale ключ нельзя оставлять.
     if state.timeline.keyframe_drag_active() && !document_gesture.is_open() {
         state.timeline.cancel_keyframe_drag();
+    }
+    if state.timeline.speed_line.drag().is_some() && !document_gesture.is_open() {
+        state.timeline.speed_line.release();
     }
     // Перетаскивание маркера живёт той же транзакцией: закрытый жест снимает и его.
     if state.marker.is_dragging() && !document_gesture.is_open() {

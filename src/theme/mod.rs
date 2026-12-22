@@ -153,6 +153,9 @@ pub struct AppTheme {
     /// Полупрозрачная пелена выключенного клипа.
     pub clip_veil: Color32,
     pub fade_shade: Color32,
+    /// Линия скорости и ручки на ней. Под линией клип затемнён, поэтому она светлая в любой теме.
+    pub speed_line: Color32,
+    pub speed_shade: Color32,
     pub fade_line: Color32,
     pub lock_hatch: Color32,
     pub transition_fill: Color32,

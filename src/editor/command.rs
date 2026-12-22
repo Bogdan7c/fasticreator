@@ -5,6 +5,7 @@
 //! поэтому команда, собранная до изменения документа, не попадёт «в соседний» объект.
 
 use crate::model::project::NewTrackPlace;
+use crate::model::speed_curve::SpeedRendering;
 // Импортируем стиль клипа: правка свойств приходит готовым значением.
 use crate::model::clip_style::ClipStyle;
 use crate::model::creative::{EffectKind, EffectPlacement, TextStyle, TransitionKind};
@@ -16,8 +17,8 @@ use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec};
 // Импортируем типы документа, которые команда несёт: край клипа, описание вставки,
 // скорость, состояние дорожки.
 use crate::model::project::{
-    ClipClipboard, ClipEdge, ClipFades, ClipSpec, FineTrim, GapPolicy, LinkPolicy, MaskEdit,
-    Material, MediaPlace, SourceEdit, Speed, TrackState,
+    ClipClipboard, ClipEdge, ClipFades, ClipPace, ClipSpec, FineTrim, GapPolicy, LinkPolicy,
+    MaskEdit, Material, MediaPlace, SourceEdit, TrackState,
 };
 // Импортируем настройки проекта: команда заменяет их целиком.
 use crate::model::settings::ProjectSettings;
@@ -222,15 +223,18 @@ pub enum EditorCommand {
         parameter: KeyframeParameter,
         value: f32,
     },
-    // Задать постоянную скорость клипа.
-    SetClipSpeed {
-        // Клип, чья скорость меняется.
-        clip: ClipId,
-        // Новое значение скорости.
-        speed: Speed,
-        /// Подъедут ли следующие клипы, если этот стал короче.
+    /// Задать ход клипов по материалу: одну скорость или кривую с точками. Картинка и её звук
+    /// передаются вместе, иначе они разойдутся.
+    SetClipSpeeds {
+        paces: Vec<ClipPace>,
+        /// Подъедут ли следующие клипы, если эти стали короче.
         gap: GapPolicy,
         links: LinkPolicy,
+    },
+    /// Как показывать и озвучивать клип, у которого скорость не обычная.
+    SetClipSpeedRendering {
+        clip: ClipId,
+        rendering: SpeedRendering,
     },
     // Задать собственный текст текстового клипа.
     //

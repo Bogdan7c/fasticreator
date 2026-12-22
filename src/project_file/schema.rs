@@ -6,6 +6,7 @@
 // Импортируем вывод и разбор: схему читает и пишет serde.
 use super::keyframes::{AnimatedParameterFile, LegacyKeyframesFile};
 use super::masks::MaskFile;
+use super::speed::{SpeedPointFile, SpeedRenderingFile};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -15,7 +16,9 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Самая новая версия, которую понимает редактор. Растёт, когда прежний редактор не смог бы
 /// прочитать файл, а не когда добавляется поле.
-pub const FORMAT_VERSION: u32 = 5;
+pub const FORMAT_VERSION: u32 = 6;
+/// Версия файла без точек скорости.
+pub const FORMAT_VERSION_WITHOUT_SPEED_POINTS: u32 = 5;
 /// Версия файла с масками и режимами наложения, но без составных клипов.
 pub const FORMAT_VERSION_WITHOUT_COMPOUNDS: u32 = 4;
 /// Без масок и режимов наложения файл понимают и прежние сборки.
@@ -209,8 +212,13 @@ pub struct ClipFile {
     pub timeline: RangeFile,
     // Точка входа в материал источника в тиках.
     pub source_start_ticks: i64,
-    // Постоянная скорость клипа точной дробью.
+    // Скорость клипа точной дробью; при точках — скорость до первой из них.
     pub speed: RationalFile,
+    /// Точки, после которых скорость меняется.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub speed_points: Vec<SpeedPointFile>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub speed_rendering: SpeedRenderingFile,
     // Три свойства ниже пишутся, только когда отличаются от обычных: файлы прежних версий
     // читаются без них.
     #[serde(default, skip_serializing_if = "is_default")]
@@ -380,7 +388,7 @@ pub struct RangeFile {
 }
 
 // Точная дробь в файле.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct RationalFile {
     // Числитель дроби.
     pub numerator: u64,

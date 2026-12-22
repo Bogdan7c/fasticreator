@@ -2,6 +2,9 @@ use super::*;
 use crate::{test_support::*, timeline::*};
 use std::sync::Arc;
 
+#[path = "pace_tests.rs"]
+mod pace;
+
 const RATE: usize = 48_000;
 
 /// Громкость линейно растёт на 0,1 в секунду: по значению виден момент исходника.
@@ -119,10 +122,7 @@ fn clips_are_summed_with_volume_speed_and_fades() {
     close(heard[RATE * 5 / 4], 0.5 * 0.225 + 0.525, 1e-3);
 
     let mut fast = audio_clip(3, path, 0.0, 3.0, 0.0);
-    fast.segment.speed = PlaybackSpeed {
-        numerator: 2,
-        denominator: 1,
-    };
+    fast.segment.pace = steady(2);
     let heard = listen(&mut AudioMixer::new(), &with_clips(vec![fast]), 0.0, 2.0);
     // Через секунду на двойной скорости звучит вторая секунда файла.
     close(heard[RATE], 0.2, 0.01);
@@ -135,7 +135,7 @@ fn backward_sound_is_sample_accurate_and_keeps_the_channels() {
         "-f lavfi -i aevalsrc=t/10|-t/10:s=48000:d=8 -c:a pcm_f32le",
     );
     let mut clip = audio_clip(1, path, 0.0, 6.0, 4.0);
-    clip.segment.speed.numerator = -1;
+    clip.segment.pace = steady(-1);
     let timeline = with_clips(vec![clip.clone()]);
     let mut mixer = AudioMixer::new();
     // Подряд через стыки кусков, прыжок и начало файла, за которым тишина.
@@ -152,7 +152,7 @@ fn backward_sound_is_sample_accurate_and_keeps_the_channels() {
     mixer.mix(&timeline, timeline.audio, 0, &mut block);
     assert!(block[0] > 0.0 && block[1] < 0.0, "{block:?}");
 
-    clip.segment.speed.numerator = 0;
+    clip.segment.pace = steady(0);
     let frozen = listen(&mut AudioMixer::new(), &with_clips(vec![clip]), 0.0, 0.5);
     assert!(frozen.iter().all(|sample| *sample == 0.0));
 }
@@ -554,7 +554,7 @@ fn copies_of_a_compound_do_not_disturb_each_other() {
 fn a_compound_plays_backward_and_faster() {
     let mut turned = compound(9, two_parts(), 4.0);
     turned.segment.source_start = seconds(4.0);
-    turned.segment.speed.numerator = -1;
+    turned.segment.pace = steady(-1);
     let heard = listen(&mut AudioMixer::new(), &with_clips(vec![turned]), 0.0, 3.9);
     let forward = listen(&mut AudioMixer::new(), &with_clips(two_parts()), 0.0, 4.0);
     // Обратный ход зеркален прямому вплоть до отсчёта, в том числе на стыках кусков.
@@ -562,7 +562,7 @@ fn a_compound_plays_backward_and_faster() {
     same(&heard, &mirrored, 1e-6);
 
     let mut fast = compound(9, two_parts(), 4.0);
-    fast.segment.speed.numerator = 2;
+    fast.segment.pace = steady(2);
     fast.range = range(0.0, 2.0);
     let heard = listen(&mut AudioMixer::new(), &with_clips(vec![fast]), 0.0, 2.0);
     close(heard[RATE / 2], 0.5 * 0.4, 0.01);

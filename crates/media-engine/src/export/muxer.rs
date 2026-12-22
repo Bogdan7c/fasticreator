@@ -281,7 +281,7 @@ mod tests {
             // И наш собственный просмотр этот край не показывает.
             let video = crate::analysis::probe(&file).unwrap().video.unwrap();
             assert_eq!(video.display_size, SHOWN, "{container:?}");
-            let mut reader = VideoReader::open(&file, Direction::Forward).unwrap();
+            let mut reader = VideoReader::open(&file, Direction::Forward, 0).unwrap();
             let frame = reader.frame_at(MediaTime::ZERO).unwrap().unwrap().frame;
             assert_eq!((frame.width(), frame.height()), (SHOWN.width, SHOWN.height));
             std::fs::remove_file(file).unwrap();

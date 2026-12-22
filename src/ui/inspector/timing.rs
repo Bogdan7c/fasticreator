@@ -1,18 +1,19 @@
 //! Время клипа в инспекторе: плавное появление, скорость и направление.
 
-use super::rows::{Edits, NumberRowSpec, label_column, number_row, section_header};
+use super::rows::{Edits, NumberEditor, NumberRowSpec, label_column, number_row, section_header};
 use super::selection_view::{InspectorSelection, PropertyValue};
+use super::speed_presets;
 use crate::config::AppConfig;
 use crate::editor::EditorCommand;
+use crate::model::media::MediaKind;
 use crate::model::project::{Clip, ClipFades, ClipMotion, Speed};
+use crate::model::speed_curve::{FrameFill, SPEED_RANGE, SoundPitch, SpeedRendering};
 use crate::model::time::Time;
+use crate::widgets::chrome::SliderScale;
 use crate::widgets::chrome::toggle_switch_with;
 use crate::widgets::control::{Availability, Selection};
 use egui::Ui;
 
-/// Границы постоянной скорости: вне них монтажная модель не принимает значение.
-const SPEED_MIN: f32 = 0.1;
-const SPEED_MAX: f32 = 4.0;
 /// Скорость отображается и редактируется с точностью до сотых, поэтому `0.5x` не теряется.
 const SPEED_STEP: f64 = 0.01;
 const SPEED_DECIMALS: u8 = 2;
@@ -41,6 +42,7 @@ pub(super) fn show_fades(
             suffix: "s",
             decimals: FADE_DECIMALS,
             step: FADE_STEP,
+            scale: SliderScale::Linear,
         };
         let value = selection.clip_value(|clip| read(clip.fades()).as_secs_f64() as f32);
         let entered = number_row(ui, config, spec, value, availability, &mut edits.drag).value?;
@@ -98,24 +100,104 @@ pub(super) fn show_speed(
         return None;
     }
     show_direction(ui, config, selection, availability, edits);
-    let multiplier = number_row(
+    let row = number_row(
         ui,
         config,
         NumberRowSpec {
             label: "Clip speed",
             id_salt: "speed",
-            range: SPEED_MIN..=SPEED_MAX,
+            range: SPEED_RANGE,
             suffix: "x",
             decimals: SPEED_DECIMALS,
             step: SPEED_STEP,
+            scale: SliderScale::Logarithmic,
         },
         selection.speed_multiplier(),
         availability,
         &mut edits.drag,
-    )
-    .value?;
-    // NumberRow нормализует значение в документный диапазон 0.1..=4.0 до этой границы.
-    let speed = Speed::from_multiplier(multiplier)
-        .expect("speed NumberRow range must remain valid for the document model");
-    selection.set_speed(speed)
+    );
+    if let Some(preset) = speed_presets::show(ui, config, availability) {
+        edits.commands.extend(selection.apply_speed_preset(preset));
+    }
+    show_rendering(ui, config, selection, availability, edits);
+    let multiplier = row.value?;
+    selection.set_overall_speed(match row.edited_with {
+        NumberEditor::Slider => near_normal(multiplier),
+        NumberEditor::Field => multiplier,
+    })
+}
+
+/// Рядом с обычной скоростью ползунок к ней прилипает: иначе попасть в неё трудно. Число,
+/// набранное руками, остаётся каким набрали.
+fn near_normal(multiplier: f32) -> f32 {
+    const PULL: f32 = 0.03;
+    if (multiplier - 1.0).abs() < PULL {
+        1.0
+    } else {
+        multiplier
+    }
+}
+
+/// Что делать со звуком и кадрами. У обычной скорости выбирать нечего.
+fn show_rendering(
+    ui: &mut Ui,
+    config: &AppConfig,
+    selection: &InspectorSelection<'_>,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    if selection
+        .clip_value(|clip| clip.speed().is_normal())
+        .single()
+        == Some(&true)
+    {
+        return;
+    }
+    let rendering = selection.clip_value(Clip::speed_rendering);
+    let mut switch = |label: &str, hint: &str, on: bool| {
+        ui.horizontal(|row| {
+            label_column(row, label, config);
+            let switch = toggle_switch_with(row, Selection::of(on), label, availability, config);
+            switch.on_hover_text(hint).clicked()
+        })
+        .inner
+    };
+    let all = |read: fn(&SpeedRendering) -> bool| rendering.single().is_some_and(read);
+    if selection
+        .clips()
+        .any(|clip| clip.stream() == MediaKind::Audio)
+    {
+        let keeps = all(|rendering| rendering.pitch == SoundPitch::Keep);
+        let hint = "On: voices sound natural. Off: pitch follows speed, like a record player.";
+        if switch("Keep pitch", hint, keeps) {
+            let pitch = if keeps {
+                SoundPitch::FollowSpeed
+            } else {
+                SoundPitch::Keep
+            };
+            let change = |rendering: &mut SpeedRendering| rendering.pitch = pitch;
+            edits
+                .commands
+                .extend(selection.change_speed_rendering(change));
+        }
+    }
+    // Составной клип рисуется заново на каждый кадр: повторять и смешивать в нём нечего.
+    if selection
+        .clips()
+        .any(|clip| clip.stream() == MediaKind::Video && clip.compound().is_none())
+    {
+        let blends = all(|rendering| rendering.frames == FrameFill::Blend);
+        let hint = "Mixes neighbouring frames: softer slow motion, motion blur on fast parts.";
+        if switch("Blend frames", hint, blends) {
+            let frames = if blends {
+                FrameFill::Repeat
+            } else {
+                FrameFill::Blend
+            };
+            let change = |rendering: &mut SpeedRendering| rendering.frames = frames;
+            edits
+                .commands
+                .extend(selection.change_speed_rendering(change));
+        }
+    }
 }

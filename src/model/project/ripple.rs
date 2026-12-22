@@ -53,7 +53,7 @@ impl LinkPolicy {
     }
 
     // Проверяем, едут ли партнёры вместе с правкой.
-    pub(super) const fn keeps_partners(self) -> bool {
+    pub fn keeps_partners(self) -> bool {
         // Беречь связь означает планировать переезд партнёров.
         matches!(self, Self::PreserveLinks)
     }

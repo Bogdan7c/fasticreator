@@ -90,6 +90,7 @@ fn same_clip(left: &PlaybackClip, right: &PlaybackClip) -> bool {
         && left.timeline() == right.timeline()
         && left.source_start() == right.source_start()
         && left.speed() == right.speed()
+        && left.speed_rendering() == right.speed_rendering()
         && left.motion() == right.motion()
         && left.enabled() == right.enabled()
         && left.fades() == right.fades()

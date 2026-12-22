@@ -315,9 +315,13 @@ fn cancelled_group_gesture_changes_nothing() {
                 style,
             },
             // Правка скорости того же клипа.
-            EditorCommand::SetClipSpeed {
-                clip: test.video_clip,
-                speed: Speed::from_multiplier(2.0).expect("скорость 2x допустима"),
+            EditorCommand::SetClipSpeeds {
+                paces: vec![crate::model::project::ClipPace {
+                    clip: test.video_clip,
+                    speed: Speed::from_multiplier(2.0)
+                        .expect("скорость 2x допустима")
+                        .into(),
+                }],
                 gap: crate::model::project::GapPolicy::Keep,
                 links: crate::model::project::LinkPolicy::PreserveLinks,
             },
@@ -352,9 +356,13 @@ fn group_command_is_one_history_entry() {
                 style,
             },
             // Правка скорости того же клипа.
-            EditorCommand::SetClipSpeed {
-                clip: test.video_clip,
-                speed: Speed::from_multiplier(2.0).expect("скорость 2x допустима"),
+            EditorCommand::SetClipSpeeds {
+                paces: vec![crate::model::project::ClipPace {
+                    clip: test.video_clip,
+                    speed: Speed::from_multiplier(2.0)
+                        .expect("скорость 2x допустима")
+                        .into(),
+                }],
                 gap: crate::model::project::GapPolicy::Keep,
                 links: crate::model::project::LinkPolicy::PreserveLinks,
             },
@@ -423,9 +431,13 @@ fn change_after_undo_clears_redo() {
     // Новая правка после отмены стирает повторяемую ветку.
     apply_ok(
         &mut test.controller,
-        EditorCommand::SetClipSpeed {
-            clip: test.video_clip,
-            speed: Speed::from_multiplier(2.0).expect("скорость 2x допустима"),
+        EditorCommand::SetClipSpeeds {
+            paces: vec![crate::model::project::ClipPace {
+                clip: test.video_clip,
+                speed: Speed::from_multiplier(2.0)
+                    .expect("скорость 2x допустима")
+                    .into(),
+            }],
             gap: crate::model::project::GapPolicy::Keep,
             links: crate::model::project::LinkPolicy::PreserveLinks,
         },
@@ -488,9 +500,13 @@ fn new_change_after_undo_is_dirty_again() {
     // Другая правка после отмены делает документ грязным.
     apply_ok(
         &mut test.controller,
-        EditorCommand::SetClipSpeed {
-            clip: test.video_clip,
-            speed: Speed::from_multiplier(2.0).expect("скорость 2x допустима"),
+        EditorCommand::SetClipSpeeds {
+            paces: vec![crate::model::project::ClipPace {
+                clip: test.video_clip,
+                speed: Speed::from_multiplier(2.0)
+                    .expect("скорость 2x допустима")
+                    .into(),
+            }],
             gap: crate::model::project::GapPolicy::Keep,
             links: crate::model::project::LinkPolicy::PreserveLinks,
         },
@@ -802,16 +818,18 @@ fn a_command_lands_under_the_preview() {
     let clip = document.video_clip;
     controller.begin_gesture().unwrap();
     let speed = Speed::from_multiplier(2.0).unwrap();
-    let faster = EditorCommand::SetClipSpeed {
-        clip,
-        speed,
+    let faster = EditorCommand::SetClipSpeeds {
+        paces: vec![crate::model::project::ClipPace {
+            clip,
+            speed: speed.into(),
+        }],
         gap: GapPolicy::Keep,
         links: LinkPolicy::IgnoreLinks,
     };
     controller.preview(faster).unwrap();
     apply_opacity(&mut controller, clip, 40.0);
     let edited = controller.document().clip(clip).unwrap();
-    assert_eq!(edited.speed(), speed);
+    assert_eq!(edited.speed().constant(), Some(speed));
     assert_eq!(edited.style().opacity, 40.0);
 
     // Клип удалили посреди жеста: показывать нечего, но удаление остаётся.
@@ -827,8 +845,12 @@ fn a_command_lands_under_the_preview() {
     assert!(controller.document().clip(clip).is_none());
     controller.commit_gesture();
     controller.undo().unwrap();
-    assert_eq!(
-        controller.document().clip(clip).unwrap().speed(),
-        Speed::NORMAL
+    assert!(
+        controller
+            .document()
+            .clip(clip)
+            .unwrap()
+            .speed()
+            .is_normal()
     );
 }

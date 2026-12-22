@@ -9,6 +9,7 @@ use crate::model::{
     ids::{ClipId, CompoundId, MediaId},
     media::MediaKind,
     project::{ClipContent, ClipMotion},
+    speed_curve::{self, SoundPitch},
     time::{Time, TimeRange},
 };
 use media_engine::{
@@ -149,23 +150,57 @@ impl<'plan> Materials<'plan> {
     }
 
     fn segment(&self, clip: &PlaybackClip) -> Option<MediaSegment> {
-        let speed = clip.speed().ratio();
-        let forward = signed(speed.numerator());
-        let start = to_media_time(clip.source_time_at(clip.timeline().start()));
-        let (numerator, source_start) = match clip.motion() {
-            ClipMotion::Forward => (forward, start),
-            // Клип начинается с конца своего материала; сам конец ему уже не принадлежит.
-            ClipMotion::Reverse => (-forward, start.saturating_sub(MediaTime::from_ticks(1))),
-            ClipMotion::Hold => (0, start),
+        // Назад клип начинается с конца своего материала; сам конец ему уже не принадлежит.
+        let shown = |source: Time| match clip.motion() {
+            ClipMotion::Reverse => to_media_time(source).saturating_sub(MediaTime::from_ticks(1)),
+            ClipMotion::Forward | ClipMotion::Hold => to_media_time(source),
         };
+        let rendering = clip.speed_rendering();
         Some(MediaSegment {
             material: self.material(clip)?,
-            source_start,
-            speed: PlaybackSpeed {
-                numerator,
-                denominator: signed(speed.denominator()),
+            source_start: shown(clip.source_time_at(clip.timeline().start())),
+            pace: pace(clip, shown),
+            pitch: match rendering.pitch {
+                SoundPitch::Keep => Pitch::Keep,
+                SoundPitch::FollowSpeed => Pitch::FollowSpeed,
+            },
+            frames: match rendering.frames {
+                speed_curve::FrameFill::Repeat => FrameFill::Repeat,
+                speed_curve::FrameFill::Blend => FrameFill::Blend,
             },
         })
+    }
+}
+
+/// Ход клипа. Одна скорость остаётся точной дробью, кривая приходит готовыми отрезками.
+fn pace(clip: &PlaybackClip, shown: impl Fn(Time) -> MediaTime) -> Pace {
+    let steady = |numerator, denominator| {
+        Pace::Steady(PlaybackSpeed {
+            numerator,
+            denominator,
+        })
+    };
+    match (clip.motion(), clip.speed().constant()) {
+        (ClipMotion::Hold, _) => steady(0, 1),
+        (motion, Some(speed)) => {
+            let forward = signed(speed.ratio().numerator());
+            let numerator = if motion == ClipMotion::Reverse {
+                -forward
+            } else {
+                forward
+            };
+            steady(numerator, signed(speed.ratio().denominator()))
+        }
+        (_, None) => Pace::Varying(
+            clip.stretches()
+                .into_iter()
+                .map(|stretch| Stretch {
+                    offset: to_media_time(stretch.offset),
+                    source: shown(stretch.source),
+                    speed: stretch.speed,
+                })
+                .collect(),
+        ),
     }
 }
 
@@ -309,19 +344,16 @@ fn audio_clip(
         return None;
     }
     // Недоступный файл молчит; о пропаже сообщает библиотека.
-    let mut segment = materials.segment(clip)?;
+    let segment = materials.segment(clip)?;
     let mut range = to_media_range(clip.timeline());
     let (before, after) = transitions.halves(clip.id());
     // Раньше начала файла заглянуть нельзя: наложение укорачивается до запаса материала.
     // Перед началом клипа материала может не хватить; у обратного хода он с другого края,
     // и там движок сам отдаёт тишину.
-    let before = if segment.speed.numerator > 0 {
-        let handle = segment.source_start.as_secs_f64() / segment.speed.as_f64();
-        before.min(MediaTime::from_secs_f64(handle))
-    } else {
-        before
-    };
-    segment.source_start = segment.source_time(MediaTime::ZERO.saturating_sub(before));
+    let before = segment
+        .room_before()
+        .map_or(before, |handle| before.min(handle));
+    let segment = segment.started_earlier(before);
     range.start = range.start.saturating_sub(before);
     range.end = range.end.saturating_add(after);
     Some(AudioClip {

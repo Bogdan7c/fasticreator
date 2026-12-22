@@ -8,7 +8,9 @@ use crate::editor::{EditorAction, EditorCommand};
 use crate::model::time::Time;
 use crate::theme::fonts;
 use crate::ui::editor_request::EditorActionRequest;
-use crate::widgets::chrome::{IconButtonSpec, SliderName, icon_button_with, track_slider_with};
+use crate::widgets::chrome::{
+    IconButtonSpec, SliderName, SliderScale, icon_button_with, track_slider_with,
+};
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberValue};
@@ -80,10 +82,18 @@ pub(super) struct Edits {
     pub(super) request: Option<EditorActionRequest>,
 }
 
+/// Чем поменяли число: ползунок попадает приблизительно, а поле — точно.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NumberEditor {
+    Slider,
+    Field,
+}
+
 /// Результат числовой строки: только явно подтверждённое или перетянутое значение.
 pub(super) struct NumberRow {
     /// Значение, которое пользователь действительно попросил установить.
     pub(super) value: Option<f32>,
+    pub(super) edited_with: NumberEditor,
     /// Место в конце строки под ромбик ключевого кадра.
     pub(super) key_slot: Rect,
 }
@@ -102,6 +112,7 @@ pub(super) struct NumberRowSpec {
     pub(super) decimals: u8,
     /// Шаг drag и стрелок.
     pub(super) step: f64,
+    pub(super) scale: SliderScale,
 }
 
 /// Заголовок секции и отдельная, однозначно подписанная кнопка её локального reset.
@@ -190,12 +201,14 @@ pub(super) fn number_row(
         let slider_width =
             (line.available_width() - taken).clamp(*SLIDER_WIDTH.start(), *SLIDER_WIDTH.end());
         let mut edited = false;
+        let mut edited_with = NumberEditor::Slider;
         let mut current = match value {
             PropertyValue::Single(mut value) => {
                 let before = value;
                 let name = SliderName {
                     id: line.make_persistent_id((row.id_salt, "slider")),
                     label: row.label,
+                    scale: row.scale,
                 };
                 let response = track_slider_with(
                     line,
@@ -221,6 +234,7 @@ pub(super) fn number_row(
         if let NumberEdit::Changed(value) = field.edit {
             current = NumberValue::Single(value);
             edited = true;
+            edited_with = NumberEditor::Field;
         }
         // Без движения пользователя правки нет, даже если показанное число округлено: иначе
         // 80,33 % между ключевыми кадрами само превращалось бы в новый ключ «80 %».
@@ -230,6 +244,7 @@ pub(super) fn number_row(
             .filter(|next| original != Some(*next));
         NumberRow {
             value,
+            edited_with,
             key_slot: key_slot(right, field.response.rect.center().y),
         }
     })

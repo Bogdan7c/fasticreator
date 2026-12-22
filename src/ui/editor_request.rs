@@ -69,6 +69,10 @@ pub enum EditorActionRequest {
     FreezeFrame,
     /// Пустить клипы назад или снова вперёд.
     ReverseSelection,
+    /// Показать или убрать линию скорости на клипах.
+    ToggleSpeedLine,
+    /// Разделить клип под курсором на участки с разной скоростью.
+    AddSpeedPoint,
     /// Подвинуть клип между соседями, а с инструментом подрезки — материал внутри него.
     NudgeFrames(i32),
     /// Собрать выделенные клипы в один составной.
@@ -388,6 +392,18 @@ pub const SHORTCUTS: &[Shortcut] = {
             "Play clip backward",
             EDITING,
             &[(CTRL, Key::R)],
+        ),
+        Shortcut::new(
+            Do::ToggleSpeedLine,
+            "Speed line",
+            EDITING,
+            &[(CTRL, Key::T)],
+        ),
+        Shortcut::new(
+            Do::AddSpeedPoint,
+            "Add speed point at playhead",
+            EDITING,
+            &[(SHIFT, Key::B)],
         ),
         Shortcut::new(Do::SelectAllClips, "Select all", EDITING, &[(CTRL, Key::A)]),
         Shortcut::new(

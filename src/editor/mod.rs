@@ -30,6 +30,7 @@ mod gesture;
 mod history;
 /// Правка вида клипа с учётом ключевых кадров.
 pub mod mask_edit;
+pub mod speed_edit;
 pub mod style_edit;
 /// Правка перехода вместе с переходом связанного звука.
 pub mod transition_edit;

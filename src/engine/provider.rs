@@ -305,11 +305,8 @@ fn thumbnail(job: &Job, renderer: &mut FrameRenderer) -> Outcome {
         width: size.width(),
         height: size.height(),
     };
-    let segment = MediaSegment {
-        material: Material::File(source_path(source)?.to_owned()),
-        source_start: to_media_time(*at),
-        speed: PlaybackSpeed::NORMAL,
-    };
+    let file = Material::File(source_path(source)?.to_owned());
+    let segment = MediaSegment::new(file, to_media_time(*at));
     let timeline = single_frame(source.media().value(), segment, size);
     let frame = renderer.render(&timeline, MediaTime::ZERO, size)?;
     if let Some(issue) = frame.issues.into_iter().next() {

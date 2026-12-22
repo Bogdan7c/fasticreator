@@ -20,6 +20,7 @@ use crate::model::mask::{
 use crate::model::project::{Clip, MaskEdit};
 use crate::model::settings::FrameSize;
 use crate::state::mask_tool::MaskTool;
+use crate::widgets::chrome::SliderScale;
 use crate::widgets::chrome::toggle_switch_with;
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
@@ -340,6 +341,7 @@ fn knob_row(knob: MaskParameter) -> NumberRowSpec {
         },
         decimals: 0,
         step: 1.0,
+        scale: SliderScale::Linear,
     }
 }
 

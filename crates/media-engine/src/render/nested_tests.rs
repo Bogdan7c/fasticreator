@@ -32,11 +32,7 @@ fn scaled(share: f64) -> VisualStyle {
 fn compound(id: u64, tracks: Vec<Vec<VisualClip>>, length: f64) -> VisualClip {
     let mut inner = timeline(tracks);
     inner.duration = seconds(length);
-    let segment = MediaSegment {
-        material: Material::Montage(Arc::new(inner)),
-        source_start: MediaTime::ZERO,
-        speed: PlaybackSpeed::NORMAL,
-    };
+    let segment = MediaSegment::new(Material::Montage(Arc::new(inner)), MediaTime::ZERO);
     clip(id, VisualContent::Media(segment), VisualStyle::default())
 }
 
@@ -157,10 +153,7 @@ fn trim_speed_reverse_and_freeze_reach_the_inside() {
         let mut clip = compound(9, red_then_cyan(), 2.0);
         *segment_of(&mut clip) = MediaSegment {
             source_start: seconds(start),
-            speed: PlaybackSpeed {
-                numerator,
-                denominator: 1,
-            },
+            pace: steady(numerator),
             ..segment_of(&mut clip).clone()
         };
         middle(vec![vec![clip]], at)

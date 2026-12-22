@@ -4,6 +4,7 @@
 //! курсором — и режимы таймлайна переводятся в политики документа.
 
 use super::EditorApp;
+use crate::editor::speed_edit;
 use crate::editor::style_edit::{EditMoment, commands_for_look};
 use crate::editor::transition_edit::remove_transition;
 use crate::editor::{EditorAction, EditorCommand};
@@ -21,6 +22,7 @@ use crate::ui::editor_request::EditPoint;
 use crate::ui::notices::clip_error_text;
 
 const NO_CLIP_HERE: &str = "Select a clip or move the playhead over one.";
+const SPEED_POINT_EXISTS: &str = "There is already a speed point or an edge here.";
 const NO_PICTURE_HERE: &str = "Move the playhead over a video clip.";
 const NOTHING_TO_REVERSE: &str = "Only video and audio clips can play backward.";
 const ONE_CLIP_TO_NUDGE: &str = "Select one clip to nudge it.";
@@ -274,6 +276,47 @@ impl EditorApp {
             reversed,
             links: self.link_policy(),
         });
+    }
+
+    /// Точка скорости под курсором у выделенных клипов, а без них — у верхнего. Линия скорости
+    /// открывается сама: без неё новую точку не увидеть.
+    pub(super) fn add_speed_point(&mut self) {
+        let at = self.edit_point();
+        let document = self.controller.document();
+        let frame = document.settings().frame_rate().frame_duration();
+        let links = self.link_policy();
+        let mut wanted: Vec<&Clip> = Vec::new();
+        for clip in self.shown_clips().filter(|clip| clip.changes_speed()) {
+            // Звук идёт за своей картинкой: второй точки в том же месте ему не нужно.
+            let paced = speed_edit::paced_together(document, clip, links);
+            if !wanted.iter().any(|other| paced.contains(&other.id())) {
+                wanted.push(clip);
+            }
+        }
+        let selected = |clip: &&Clip| self.state.is_clip_selected(clip.id());
+        if wanted.iter().any(selected) {
+            wanted.retain(selected);
+        } else {
+            wanted.truncate(1);
+        }
+        if wanted.is_empty() {
+            self.state.notify(NO_CLIP_HERE);
+            return;
+        }
+        let commands: Vec<EditorCommand> = wanted
+            .into_iter()
+            .filter_map(|clip| {
+                let curve = speed_edit::with_point_shown_at(clip, at, frame)?;
+                let gap = self.gap_policy();
+                Some(speed_edit::set_speed(document, clip, &curve, gap, links))
+            })
+            .collect();
+        self.state.timeline.speed_line.show();
+        if commands.is_empty() {
+            self.state.notify(SPEED_POINT_EXISTS);
+            return;
+        }
+        self.apply_command(EditorCommand::Group(commands));
     }
 
     /// Стоп-кадр берётся у клипа под курсором: выделенного, а если таких нет — верхнего.

@@ -5,7 +5,10 @@ use crate::model::ids::{ClipId, TrackId};
 use crate::model::keyframe::ClipKeyframes;
 use crate::model::mask::MaskStack;
 use crate::model::media::MediaKind;
-use crate::model::project::{Clip, ClipContent, ClipFades, ClipMotion, Speed, Track, TrackKind};
+use crate::model::project::{
+    Clip, ClipContent, ClipFades, ClipMotion, SpeedStretch, Track, TrackKind,
+};
+use crate::model::speed_curve::{SpeedCurve, SpeedRendering};
 use crate::model::time::{Time, TimeRange};
 
 /// Текст не заявляет несуществующий video stream, в отличие от legacy Clip::stream.
@@ -117,9 +120,16 @@ impl PlaybackClip {
     pub fn source_start(&self) -> Time {
         self.clip.source_start()
     }
-    /// Точная rational speed, без перевода в float.
-    pub fn speed(&self) -> Speed {
+    /// Скорость целиком, вместе с её точками.
+    pub fn speed(&self) -> &SpeedCurve {
         self.clip.speed()
+    }
+    pub fn speed_rendering(&self) -> SpeedRendering {
+        self.clip.speed_rendering()
+    }
+    /// Отрезки постоянной скорости от начала клипа.
+    pub fn stretches(&self) -> Vec<SpeedStretch> {
+        self.clip.stretches()
     }
     /// Обе оси scale, crop и все базовые visual/audio параметры модели.
     pub fn motion(&self) -> ClipMotion {

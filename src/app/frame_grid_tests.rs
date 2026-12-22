@@ -134,9 +134,11 @@ fn a_project_with_a_retimed_clip_opens_again() {
         let mut app = super::EditorApp::for_tests(AppConfig::default());
         app.replace_document(document, DocumentOrigin::New);
         let clip = app.document().tracks()[0].clips()[0].id();
-        app.apply_actions(vec![EditorAction::Command(EditorCommand::SetClipSpeed {
-            clip,
-            speed: Speed::from_multiplier(speed).unwrap(),
+        app.apply_actions(vec![EditorAction::Command(EditorCommand::SetClipSpeeds {
+            paces: vec![crate::model::project::ClipPace {
+                clip,
+                speed: Speed::from_multiplier(speed).unwrap().into(),
+            }],
             gap: GapPolicy::Keep,
             links: LinkPolicy::PreserveLinks,
         })]);
@@ -161,7 +163,7 @@ fn a_one_frame_clip_refuses_to_speed_up() {
     short.trim_clip(clip, end, frame()).unwrap();
     let double = Speed::from_multiplier(2.0).unwrap();
     assert_eq!(
-        short.set_clip_speed(clip, double),
+        short.set_clip_speed(clip, double.into()),
         Err(ClipOpError::TooShortForSpeed)
     );
     assert_eq!(short.clip(clip).unwrap().duration(), frame());

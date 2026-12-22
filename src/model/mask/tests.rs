@@ -96,7 +96,7 @@ fn a_cut_piece_keeps_the_motion_of_the_shape() {
         assert!(gap.abs() < 0.01, "{at}: {gap}");
     }
     let mut stretched = whole;
-    stretched.scale_animation(secs(4.0), secs(8.0));
+    stretched.retime_animation(&|at| Time::from_ticks(at.ticks() * 2));
     check(&stretched);
     assert_eq!(size(&stretched, 4.0), 30.0);
 }

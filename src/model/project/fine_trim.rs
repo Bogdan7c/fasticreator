@@ -191,16 +191,15 @@ impl Project {
     fn slip(&mut self, id: ClipId, by: Time) -> Result<(), ClipOpError> {
         let length = self.material_length(self.clip(id).ok_or(ClipOpError::ClipNotFound)?);
         let clip = self.editable_clip_mut(id)?;
-        let shift = clip.consumed(by).ticks();
-        let start = clip.source_start().ticks();
-        let wanted = match clip.motion() {
-            ClipMotion::Reverse => start.saturating_add(shift),
-            ClipMotion::Forward | ClipMotion::Hold => start.saturating_sub(shift),
-        };
+        // Материал едет вправо — клип показывает то, что было видно на `by` раньше.
+        let earlier = |time: Time| Time::from_ticks(time.ticks().saturating_sub(by.ticks()));
+        let wanted = clip
+            .source_start_of(earlier(clip.start()), earlier(clip.end()))
+            .ticks();
         // Округление при смене скорости может увести на тик за край материала.
-        let used = clip.source_range().duration().ticks();
+        let backward = Time::from_ticks(-clip.duration().ticks());
         let last = length.map_or(i64::MAX, |length| {
-            length.ticks().saturating_sub(used).max(0)
+            clip.source_after(length, backward).ticks().max(0)
         });
         clip.set_geometry(clip.timeline(), Time::from_ticks(wanted.clamp(0, last)));
         Ok(())
@@ -240,25 +239,24 @@ impl Project {
             _ => return (BOUNDLESS, BOUNDLESS),
         };
         let used = clip.source_range();
-        let head = self.on_timeline(clip, used.start().ticks());
-        let tail = self.on_timeline(clip, length.ticks() - used.end().ticks());
+        let head = Self::on_timeline(clip, Time::ZERO, used.start());
+        let tail = Self::on_timeline(clip, used.end(), length);
         match clip.motion() {
             ClipMotion::Reverse => (tail, head),
             ClipMotion::Forward | ClipMotion::Hold => (head, tail),
         }
     }
 
-    /// Сколько времени монтажа займёт материал. Чуть меньше точного: обратный пересчёт
-    /// округляется и не должен потребовать лишний тик.
-    fn on_timeline(&self, clip: &Clip, material: i64) -> i64 {
-        let speed = clip.speed().ratio();
-        let exact = Time::from_ticks(material).divided_saturating(speed).ticks();
-        let rounding = if speed.as_f64() == 1.0 {
+    /// Сколько времени монтажа займёт материал между двумя моментами. Чуть меньше точного:
+    /// обратный пересчёт округляется и не должен потребовать лишний тик.
+    fn on_timeline(clip: &Clip, from: Time, to: Time) -> i64 {
+        let speed = clip.speed();
+        let rounding = if speed.is_normal() {
             0
         } else {
-            (1.0 / speed.as_f64()).ceil() as i64 + 1
+            (1.0 / speed.extremes().0).ceil() as i64 + 1
         };
-        (exact - rounding).max(0)
+        (speed.length_between(from, to).ticks() - rounding).max(0)
     }
 
     /// Клип не становится короче кадра и короче своих переходов.

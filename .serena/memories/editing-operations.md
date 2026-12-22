@@ -30,7 +30,7 @@ Rules:
 
 ## Retiming (2026-12)
 
-`Project::retime_clip(clip, speed, gap, links)` (`src/model/project/retime.rs`) is the only path for the speed command: with the magnet the main track follows in both directions; otherwise picture/text tracks only give way (no overlap), sound tracks stay. `set_clip_speed` is a primitive that does not look at neighbours. The inspector gets the policies through `InspectorSelection::with_policies`.
+`Project::retime_clips(paces, gap, links)` (`src/model/project/retime.rs`) is the only path for the speed command: with the magnet the main track follows in both directions; otherwise picture/text tracks only give way (no overlap), sound tracks stay. `set_clip_speed` is a primitive that does not look at neighbours. The inspector gets the policies through `InspectorSelection::with_policies`.
 
 ## Moving onto a new track (2026-12)
 
