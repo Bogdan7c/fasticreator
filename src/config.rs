@@ -405,6 +405,8 @@ pub struct ShellConfig {
     /// Через сколько повторять кадр, пропущенный из-за временного отказа surface.
     /// Полную wake/idle политику вводит S27.
     pub surface_retry_delay: std::time::Duration,
+    /// Сколько колесо должно молчать, чтобы прокрутка без явного конца считалась законченной.
+    pub wheel_quiet_time: std::time::Duration,
     /// Сколько подряд кадров можно потерять из-за отказа surface (Lost/Timeout/
     /// Validation/неудачный reconfigure), прежде чем это станет фатальной ошибкой.
     /// Окклюзия окна сюда не входит: она ждёт события окна, а не повторов.
@@ -418,6 +420,7 @@ impl Default for ShellConfig {
         Self {
             start_window_size: Vec2::new(1360.0, 780.0),
             surface_retry_delay: std::time::Duration::from_millis(16),
+            wheel_quiet_time: std::time::Duration::from_millis(150),
             // 300 повторов по 16 мс ~ 5 секунд непрерывного отказа: дольше это уже не сбой кадра.
             max_consecutive_surface_failures: 300,
             gpu_drain_timeout: std::time::Duration::from_secs(5),

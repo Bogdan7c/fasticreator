@@ -7,5 +7,6 @@ mod settings;
 #[cfg(test)]
 mod tests;
 mod wayland_drop;
+mod wheel;
 pub(crate) use native::run;
 pub(crate) use settings::{WindowSettings, validate_host_environment};

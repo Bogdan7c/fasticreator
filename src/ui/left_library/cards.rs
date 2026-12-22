@@ -332,7 +332,8 @@ fn paint_card(
         Availability::enabled(),
     );
     // Рамка выделения рисуется всегда: у невыбранной карточки она прозрачная.
-    painter.rect_stroke(
+    // Она стоит снаружи миниатюры, поэтому живописец миниатюры её бы обрезал.
+    ui.painter().rect_stroke(
         // Обводим с отступом наружу на точку.
         rect.expand(1.0),
         // Скругление рамки на точку больше.
@@ -358,9 +359,13 @@ fn paint_card(
         )
     });
     // Действия рисуются после тела карточки: нажатие на кнопку достаётся кнопке.
-    card_actions_over(ui, rect, row, config, actions);
-    // Отдаём отклик карточки вызывающему коду.
-    response
+    let buttons = card_actions_over(ui, rect, row, config, actions);
+    // Над кнопкой карточки место занимает подсказка самой кнопки.
+    if ui.rect_contains_pointer(buttons) {
+        return response;
+    }
+    // Под карточкой длинное имя обрезано, а причина отказа не помещается вовсе.
+    response.on_hover_text(format!("{caption}\n{detail}"))
 }
 
 // Рисуем плашку состояния на миниатюре.
@@ -416,7 +421,7 @@ fn paint_state_badge(
     );
 }
 
-// Рисуем действия карточки поверх миниатюры.
+// Рисуем действия карточки поверх миниатюры и отдаём занятое ими место.
 fn card_actions_over(
     // Место отрисовки.
     ui: &mut Ui,
@@ -428,7 +433,7 @@ fn card_actions_over(
     config: &AppConfig,
     // Намерения, собранные за кадр.
     actions: &mut Vec<LibraryAction>,
-) {
+) -> Rect {
     // Полоса действий стоит у правого верхнего угла миниатюры.
     let bar = Rect::from_min_size(
         // Правый верхний угол с отступом.
@@ -448,6 +453,7 @@ fn card_actions_over(
         // Рисуем действия карточки.
         card_actions(strip, row, config, actions);
     });
+    buttons.min_rect()
 }
 
 // Рисуем действия карточки: повтор отказавшего разбора, отмена работы и удаление источника.
@@ -467,8 +473,22 @@ fn card_actions(
 ) {
     // Разбираем состояние карточки: у каждого свои действия.
     match row.entry.state {
-        // Отказавший разбор можно повторить.
+        // Отказавший разбор можно повторить, а негодный файл — убрать.
         CardState::Failed { .. } => {
+            let dismiss = icon_button(
+                ui,
+                CARD_BUTTON_SIZE,
+                IconKind::Close,
+                config.theme.text_primary,
+                Selection::Normal,
+                notices::CARD_DISMISS_LABEL,
+                config,
+            );
+            if dismiss.clicked()
+                && let Some(import) = row.entry.import()
+            {
+                actions.push(LibraryAction::CancelImport { import });
+            }
             // Повтор доступен, если раздел разбора объявлен исполнителем.
             let retry = icon_button_with(
                 ui,

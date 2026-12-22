@@ -39,6 +39,15 @@ pub struct CropInsets {
     bottom: f32,
 }
 
+/// Край кадра, который подрезают.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CropEdge {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
 impl CropInsets {
     // Crop без вырезания: весь объект остаётся видимым.
     pub const NONE: Self = Self {
@@ -68,6 +77,27 @@ impl CropInsets {
             right,
             top,
             bottom,
+        }
+    }
+
+    /// Сдвигает один край. Он упирается в противоположный, а тот стоит на месте.
+    pub fn with_edge(mut self, edge: CropEdge, value: f32) -> Self {
+        let (moved, opposite) = match edge {
+            CropEdge::Left => (&mut self.left, self.right),
+            CropEdge::Right => (&mut self.right, self.left),
+            CropEdge::Top => (&mut self.top, self.bottom),
+            CropEdge::Bottom => (&mut self.bottom, self.top),
+        };
+        *moved = normalized_crop_value(value).min((MAX_CROP_SUM - opposite).max(0.0));
+        self
+    }
+
+    pub const fn edge(self, edge: CropEdge) -> f32 {
+        match edge {
+            CropEdge::Left => self.left,
+            CropEdge::Right => self.right,
+            CropEdge::Top => self.top,
+            CropEdge::Bottom => self.bottom,
         }
     }
 
@@ -351,6 +381,17 @@ mod tests {
     // Удобно создаём настоящий размер проекта без повторения unwrap в проверках.
     fn frame() -> FrameSize {
         FrameSize::new(1_920, 1_080).expect("test frame is valid")
+    }
+
+    #[test]
+    fn a_crop_edge_stops_at_the_opposite_one() {
+        let crop = CropInsets::new(0.6, 0.0, 0.0, 0.3);
+        let crop = crop.with_edge(CropEdge::Right, 0.8);
+        assert_eq!(crop.left(), 0.6);
+        assert!((crop.right() - (MAX_CROP_SUM - 0.6)).abs() < 1e-6);
+        let crop = crop.with_edge(CropEdge::Top, 0.2);
+        assert_eq!((crop.top(), crop.bottom()), (0.2, 0.3));
+        assert_eq!(crop.with_edge(CropEdge::Top, f32::NAN).top(), 0.0);
     }
 
     #[test]

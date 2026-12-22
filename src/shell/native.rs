@@ -1,6 +1,7 @@
 //! Bounded ApplicationHandler из pinned app_shell: startup, resize, compose, submit.
 //! egui-winit переводит ввод один раз; app разрешает close лишь после save/drain.
 use super::wayland_drop::{DroppedPath, WaylandDrop};
+use super::wheel::WheelGesture;
 use super::{
     WindowSettings,
     frame_policy::{DropAction, DroppedFramePolicy},
@@ -60,6 +61,8 @@ struct WindowRuntime {
     file_drop: Option<WaylandDrop>,
     /// Решает, ждать событие окна, повторять кадр или считать отказ фатальным.
     drop_policy: DroppedFramePolicy,
+    /// Закрывает прокрутку, о конце которой система не сообщила.
+    wheel: WheelGesture,
 }
 
 pub(crate) fn run(
@@ -134,6 +137,7 @@ impl WindowRuntime {
                 settings.surface_retry_delay,
                 settings.max_consecutive_surface_failures,
             ),
+            wheel: WheelGesture::new(settings.wheel_quiet_time),
         })
     }
 
@@ -173,6 +177,22 @@ impl WindowRuntime {
         for file in news.files {
             input.dropped_files.push(Arc::new(DroppedPath(file)));
         }
+    }
+
+    /// Сообщает egui о конце прокрутки, если колесо затихло молча.
+    fn close_quiet_wheel(&mut self) {
+        if let Some(end) = self.wheel.take_end(Instant::now()) {
+            self.input.egui_input_mut().events.push(end);
+            self.window.request_redraw();
+        }
+    }
+
+    /// Ближайший момент, когда циклу событий пора проснуться самому.
+    fn next_wake(&self) -> Option<Instant> {
+        [self.repaint_at, self.wheel.closes_at()]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// Оставляет ближайший из сроков перерисовки.
@@ -396,6 +416,9 @@ impl ApplicationHandler<RepaintAt> for NativeHost {
             return;
         }
         let response = runtime.input.on_window_event(&runtime.window, &event);
+        if let WindowEvent::MouseWheel { phase, .. } = &event {
+            runtime.wheel.on_wheel(*phase, Instant::now());
+        }
         match event {
             WindowEvent::CloseRequested => {
                 // System close проходит через compose/SaveFlow, никогда напрямую exit.
@@ -432,14 +455,18 @@ impl ApplicationHandler<RepaintAt> for NativeHost {
             return;
         };
         runtime.follow_file_drop();
-        match runtime.repaint_at {
-            Some(deadline) if deadline <= Instant::now() => {
-                runtime.repaint_at = None;
-                runtime.window.request_redraw();
-                event_loop.set_control_flow(ControlFlow::Wait);
-            }
-            Some(deadline) => event_loop.set_control_flow(ControlFlow::WaitUntil(deadline)),
-            None => event_loop.set_control_flow(ControlFlow::Wait),
+        runtime.close_quiet_wheel();
+        if runtime
+            .repaint_at
+            .take_if(|deadline| *deadline <= Instant::now())
+            .is_some()
+        {
+            runtime.window.request_redraw();
         }
+        event_loop.set_control_flow(
+            runtime
+                .next_wake()
+                .map_or(ControlFlow::Wait, ControlFlow::WaitUntil),
+        );
     }
 }

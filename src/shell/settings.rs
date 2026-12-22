@@ -31,6 +31,8 @@ pub(crate) struct WindowSettings {
     pub(crate) minimum_size: egui::Vec2,
     /// Basic recovery budget; полную адаптивную wake/idle policy вводит S27.
     pub(crate) surface_retry_delay: std::time::Duration,
+    /// После такой тишины прокрутка без явного конца закрывается.
+    pub(crate) wheel_quiet_time: std::time::Duration,
     /// Сколько кадров подряд можно потерять из-за отказа surface до fatal.
     pub(crate) max_consecutive_surface_failures: u32,
     /// Ограничение ожидания уже отправленных команд перед разрушением GPU.
@@ -46,6 +48,7 @@ impl WindowSettings {
             start_size: run.window_size.unwrap_or(config.shell.start_window_size),
             minimum_size: config.layout.min_window_size,
             surface_retry_delay: config.shell.surface_retry_delay,
+            wheel_quiet_time: config.shell.wheel_quiet_time,
             max_consecutive_surface_failures: config.shell.max_consecutive_surface_failures,
             gpu_drain_timeout: config.shell.gpu_drain_timeout,
         })

@@ -229,6 +229,7 @@ pub const LIBRARY_WAVEFORM_EMPTY: &str = "Waveform has no peaks";
 pub const CARD_RETRY_LABEL: &str = "Retry analysis";
 // Отмена разбора файла.
 pub const CARD_CANCEL_LABEL: &str = "Cancel analysis";
+pub const CARD_DISMISS_LABEL: &str = "Remove this file from the list";
 // Удаление источника из библиотеки.
 pub const CARD_REMOVE_LABEL: &str = "Remove from project";
 pub const CARD_RELINK_LABEL: &str = "Relink missing media";

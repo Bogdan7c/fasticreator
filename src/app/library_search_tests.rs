@@ -136,3 +136,34 @@ fn clicking_the_file_name_selects_the_card() {
         );
     }
 }
+
+/// Файл не прочитался: карточку можно убрать, а не жить с ней до закрытия программы.
+#[test]
+fn a_failed_card_can_be_removed() {
+    let mut window = window();
+    open_tab(&mut window, LibraryTab::Media);
+    let app = window.state_mut();
+    app.enqueue_imports(&[crate::media::MediaPath::new("/nowhere/broken.mp4").unwrap()]);
+    let import = app.imports().jobs()[0].id();
+    app.imports
+        .mark_failed(import, crate::media::MediaFailure::DecodeFailed);
+    window.step();
+    window.step();
+    let dismiss = window
+        .get_by_label("Remove this file from the list")
+        .rect()
+        .center();
+    window.get_by_label("Retry analysis");
+    window.event(egui::Event::PointerMoved(dismiss));
+    window.step();
+    for pressed in [true, false] {
+        window.event(egui::Event::PointerButton {
+            pos: dismiss,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        window.step();
+    }
+    assert!(window.state().imports().jobs().is_empty());
+}

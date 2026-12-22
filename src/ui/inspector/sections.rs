@@ -7,7 +7,7 @@ use egui::{Button, Key, TextEdit, Ui};
 
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
-use crate::model::clip_style::{ClipStyle, CropInsets, ObjectAlignment};
+use crate::model::clip_style::{ClipStyle, CropEdge, ObjectAlignment};
 use crate::model::effects::EffectTarget;
 use crate::model::ids::EffectId;
 use crate::model::keyframe::KeyframeParameter;
@@ -555,121 +555,28 @@ fn show_crop(
             style.set_crop(ClipStyle::default().crop());
         });
     }
-    show_crop_edge(
-        ui,
-        config,
-        selection,
-        "Crop left",
-        "crop-left",
-        CropInsets::left,
-        |style, value| {
-            let crop = style.crop();
-            style.set_crop(CropInsets::new(
-                value / 100.0,
-                crop.right(),
-                crop.top(),
-                crop.bottom(),
-            ));
-        },
-        availability,
-        drag,
-        commands,
-    );
-    show_crop_edge(
-        ui,
-        config,
-        selection,
-        "Crop right",
-        "crop-right",
-        CropInsets::right,
-        |style, value| {
-            let crop = style.crop();
-            style.set_crop(CropInsets::new(
-                crop.left(),
-                value / 100.0,
-                crop.top(),
-                crop.bottom(),
-            ));
-        },
-        availability,
-        drag,
-        commands,
-    );
-    show_crop_edge(
-        ui,
-        config,
-        selection,
-        "Crop top",
-        "crop-top",
-        CropInsets::top,
-        |style, value| {
-            let crop = style.crop();
-            style.set_crop(CropInsets::new(
-                crop.left(),
-                crop.right(),
-                value / 100.0,
-                crop.bottom(),
-            ));
-        },
-        availability,
-        drag,
-        commands,
-    );
-    show_crop_edge(
-        ui,
-        config,
-        selection,
-        "Crop bottom",
-        "crop-bottom",
-        CropInsets::bottom,
-        |style, value| {
-            let crop = style.crop();
-            style.set_crop(CropInsets::new(
-                crop.left(),
-                crop.right(),
-                crop.top(),
-                value / 100.0,
-            ));
-        },
-        availability,
-        drag,
-        commands,
-    );
-}
-
-/// Одна граница crop хранится в модели как доля, а в UI показывается честным процентом.
-#[allow(clippy::too_many_arguments)]
-fn show_crop_edge(
-    ui: &mut Ui,
-    config: &AppConfig,
-    selection: &InspectorSelection<'_>,
-    label: &'static str,
-    id_salt: &'static str,
-    read: impl Fn(CropInsets) -> f32,
-    write: impl Fn(&mut ClipStyle, f32) + Copy,
-    availability: Availability,
-    drag: &mut DragLifecycle,
-    commands: &mut Vec<EditorCommand>,
-) {
-    let value = selection.style_value(|style| read(style.crop()) * 100.0);
-    if let Some(value) = number_row(
-        ui,
-        config,
-        NumberRowSpec {
+    for (edge, label, id_salt) in [
+        (CropEdge::Left, "Crop left", "crop-left"),
+        (CropEdge::Right, "Crop right", "crop-right"),
+        (CropEdge::Top, "Crop top", "crop-top"),
+        (CropEdge::Bottom, "Crop bottom", "crop-bottom"),
+    ] {
+        let spec = NumberRowSpec {
             label,
             id_salt,
             range: 0.0..=CROP_MAX_PERCENT as f32,
             suffix: "%",
             decimals: 0,
             step: 1.0,
-        },
-        value,
-        availability,
-        drag,
-    )
-    .value
-    {
-        push_style_command(selection, commands, |style| write(style, value));
+        };
+        // Модель хранит долю, а человек видит проценты.
+        let value = selection.style_value(|style| style.crop().edge(edge) * 100.0);
+        let row = number_row(ui, config, spec, value, availability, drag);
+        if let Some(value) = row.value {
+            push_style_command(selection, commands, |style| {
+                style.set_crop(style.crop().with_edge(edge, value / 100.0));
+            });
+        }
     }
 }
 

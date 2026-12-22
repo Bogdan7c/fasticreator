@@ -14,7 +14,7 @@ use crate::config::AppConfig;
 // Импортируем документальное действие: жесты возвращают его владельцу controller/history.
 use crate::editor::EditorAction;
 // Импортируем transform с валидацией crop и тип выравнивания остаётся в модели.
-use crate::model::clip_style::{ClipStyle, CropInsets};
+use crate::model::clip_style::{ClipStyle, CropEdge, CropInsets};
 // Импортируем клип и дорожку для проверки совместимости и доступности в текущем кадре.
 use crate::model::ids::ClipId;
 use crate::model::media::MediaKind;
@@ -694,26 +694,34 @@ fn style_after_drag(
         } => {
             let geometry = ObjectGeometry::from_style(start, frame);
             let local = geometry.project_to_local(current_pointer);
-            let crop = start.crop();
+            let mut crop = start.crop();
             let width = geometry.half_size.x * 2.0;
             let height = geometry.half_size.y * 2.0;
-            let mut left = crop.left();
-            let mut right = crop.right();
-            let mut top = crop.top();
-            let mut bottom = crop.bottom();
             match horizontal {
-                Some(-1) => left = ((local.x + geometry.half_size.x) / width).clamp(0.0, 1.0),
-                Some(1) => right = ((geometry.half_size.x - local.x) / width).clamp(0.0, 1.0),
+                Some(-1) => {
+                    let inset = (local.x + geometry.half_size.x) / width;
+                    crop = crop.with_edge(CropEdge::Left, inset);
+                }
+                Some(1) => {
+                    let inset = (geometry.half_size.x - local.x) / width;
+                    crop = crop.with_edge(CropEdge::Right, inset);
+                }
                 None => {}
                 Some(_) => unreachable!("crop sides are signed unit values"),
             }
             match vertical {
-                Some(-1) => top = ((local.y + geometry.half_size.y) / height).clamp(0.0, 1.0),
-                Some(1) => bottom = ((geometry.half_size.y - local.y) / height).clamp(0.0, 1.0),
+                Some(-1) => {
+                    let inset = (local.y + geometry.half_size.y) / height;
+                    crop = crop.with_edge(CropEdge::Top, inset);
+                }
+                Some(1) => {
+                    let inset = (geometry.half_size.y - local.y) / height;
+                    crop = crop.with_edge(CropEdge::Bottom, inset);
+                }
                 None => {}
                 Some(_) => unreachable!("crop sides are signed unit values"),
             }
-            next.set_crop(CropInsets::new(left, right, top, bottom));
+            next.set_crop(crop);
         }
     }
     next
