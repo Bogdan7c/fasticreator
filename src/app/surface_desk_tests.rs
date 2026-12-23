@@ -325,8 +325,14 @@ fn a_title_goes_behind_what_passes_in_front_of_its_surface() {
         Some(VeilProgress::Failed(EngineError::SurfaceChanges));
     window.settle();
     assert!(is_shown(&window, "The surface itself changes here"));
+    let updated = |window: &mut Window| window.app().fake_playback().state().updated;
+    let before = updated(&mut window);
     window.app().fake_veils.state().progress = Some(VeilProgress::Ready);
     window.settle();
+    // Документ прежний, но кадр на экране пора нарисовать заново: иначе рука осталась бы под титром.
+    assert_eq!(updated(&mut window), before + 1);
+    window.settle();
+    assert_eq!(updated(&mut window), before + 1, "и только один раз");
     assert!(!is_shown(&window, "Finding what") && !is_shown(&window, "itself changes"));
 
     // Без поверхности закрывать нечего, а выбор остаётся до следующего раза.
@@ -335,4 +341,43 @@ fn a_title_goes_behind_what_passes_in_front_of_its_surface() {
     window.click("Follow surface");
     window.click("Follow go behind");
     assert!(window.app().fake_veils.state().wanted.is_empty());
+}
+
+/// Сколько клипов плеер рисует в своём монтаже.
+fn drawn(window: &mut Window) -> Vec<u64> {
+    let state = window.app().fake_playback().state();
+    let tracks = state.timeline.visual_tracks.iter();
+    let clips = tracks.flat_map(|track| &track.clips);
+    clips.map(|clip| clip.id).collect()
+}
+
+#[test]
+fn a_title_does_not_cover_the_surface_it_is_about_to_lie_on() {
+    let (mut window, title) = ready();
+    window.settle();
+    assert!(drawn(&mut window).contains(&title.value()));
+    let before = window.app().document().clone();
+    choose(&mut window, NOTHING, "Track an object…");
+    window.settle();
+    let left = drawn(&mut window);
+    assert!(!left.contains(&title.value()), "мешал бы выбирать");
+    assert!(!left.is_empty(), "а видео под ним на месте");
+    assert_eq!(*window.app().document(), before, "сам документ не тронут");
+    // Передумали: титр вернулся.
+    window.press(Modifiers::NONE, Key::Escape);
+    window.settle();
+    assert!(drawn(&mut window).contains(&title.value()));
+
+    choose(&mut window, NOTHING, "Track an object…");
+    wait(&mut window);
+    let middle = middle(&window);
+    click(&mut window, middle);
+    window.settle();
+    assert!(
+        !drawn(&mut window).contains(&title.value()),
+        "ещё не лёг: на старом месте он мелькнул бы зря"
+    );
+    finish(&mut window);
+    window.settle();
+    assert!(drawn(&mut window).contains(&title.value()), "лёг и виден");
 }

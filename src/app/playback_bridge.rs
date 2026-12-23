@@ -241,6 +241,8 @@ impl PlaybackBridge {
             && loaded.permits == *self.trials.permits()
             && loaded.preview.as_ref() == preview
             && loaded.looks == looks
+            // Накидка досчиталась уже после правки: монтаж прежний, а картинка другая.
+            && loaded.veils == self.veils.ready_count()
             && !sound.has_news()
         {
             return;

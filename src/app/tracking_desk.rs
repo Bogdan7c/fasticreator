@@ -103,6 +103,7 @@ impl Job {
             share: progress.share,
             path,
             repairs,
+            is_laying: matches!(&self.purpose, Purpose::New(object) if object.surface.is_some()),
         }
     }
 }
@@ -214,7 +215,8 @@ impl EditorApp {
     }
 
     /// Пока предмет обводят или поправляют его рамку, картинка видна целиком: маска прячет всё
-    /// вокруг, а потерянный предмет вместе с ней пропал бы совсем.
+    /// вокруг, а потерянный предмет вместе с ней пропал бы совсем. То, что кладут на поверхность,
+    /// прячется, пока не легло.
     pub(super) fn picture_for_tracking(&self) -> Option<LivePreview> {
         let document = self.controller.document();
         let tool = &self.state.track_tool;
@@ -224,6 +226,14 @@ impl EditorApp {
             clips.retain(|clip| clip.id() == subject.clip());
             clips
         });
+        // Клип кладут на поверхность: пока её выбирают и ищут, он бы сам её закрывал.
+        let mut laid = tool.searches.iter().filter(|search| search.is_laying);
+        let laid = tool.subject().or_else(|| Some(laid.next()?.subject));
+        let hidden = match laid.and_then(TrackFor::follower) {
+            Some(Follower::Clip(clip)) => Some(clip),
+            // Маску обводят на картинке её же клипа.
+            Some(Follower::Mask { .. }) | None => None,
+        };
         let fixed = tool.fixed_object().or(tool.fitted_object());
         let source =
             fixed.and_then(|object| Some(document.tracked_objects().get(object)?.source()));
@@ -232,8 +242,9 @@ impl EditorApp {
         let masked = boxed
             .chain(fixed)
             .filter(|clip| !clip.masks().masks().is_empty());
-        let masked: Vec<_> = masked.map(Clip::id).collect();
-        (!masked.is_empty()).then_some(LivePreview::Unmasked(masked))
+        let unmasked: Vec<_> = masked.map(Clip::id).collect();
+        let is_needed = !unmasked.is_empty() || hidden.is_some();
+        is_needed.then_some(LivePreview::ForTracking { unmasked, hidden })
     }
 
     /// Escape убирает рамку, которую ещё не дорисовали или поправляют, и углы поверхности.

@@ -367,10 +367,12 @@ fn a_title_is_boxed_on_the_picture_the_viewer_sees() {
     choose(&mut window, NOTHING, "Track an object…");
     assert!(window.app().state.track_tool.is_drawing());
     assert_eq!(masks_on_screen(&window, clip), 1);
-    assert!(!matches!(
-        window.app().picture_for_tracking(),
-        Some(LivePreview::Unmasked(_))
-    ));
+    let hidden = Some(title);
+    let expected = LivePreview::ForTracking {
+        unmasked: Vec::new(),
+        hidden,
+    };
+    assert_eq!(window.app().picture_for_tracking(), Some(expected));
 }
 
 #[test]

@@ -22,8 +22,13 @@ pub enum LivePreview {
     },
     /// Любая правка: набор настроек эффекта, другая его версия, другой вид перехода.
     Edit(Box<EditorCommand>),
-    /// Клипы целиком, без их масок: предмет обводят на картинке, а за краем маски его не видно.
-    Unmasked(Vec<ClipId>),
+    /// Кадр, на котором выбирают предмет: видно всё, что может им быть.
+    ForTracking {
+        /// Клипы целиком, без их масок: за краем маски предмета не видно.
+        unmasked: Vec<ClipId>,
+        /// Клип, который сейчас кладут: сам он закрывал бы поверхность, на которую ложится.
+        hidden: Option<ClipId>,
+    },
 }
 
 /// На чём показать эффект из библиотеки.
@@ -65,9 +70,12 @@ impl LivePreview {
                     eprintln!("Effect preview: {error:?}");
                 }
             }
-            Self::Unmasked(clips) => {
-                for clip in clips {
+            Self::ForTracking { unmasked, hidden } => {
+                for clip in unmasked {
                     project.unmask_for_preview(*clip);
+                }
+                if let Some(clip) = hidden {
+                    project.hide_for_preview(*clip);
                 }
             }
             Self::Edit(command) => {

@@ -210,6 +210,15 @@ impl Project {
         }
     }
 
+    /// Прячет клип в копии документа, которую только показывают. Замок и связь с другими клипами
+    /// тут не помеха: это не правка.
+    pub fn hide_for_preview(&mut self, clip: ClipId) {
+        let mut clips = self.tracks.iter_mut().flat_map(|track| &mut track.clips);
+        if let Some(clip) = clips.find(|known| known.id == clip) {
+            clip.enabled = false;
+        }
+    }
+
     /// Правит маски клипа или его эффекта. Правка удаётся целиком или ничего не меняет.
     pub fn edit_clip_mask(
         &mut self,
