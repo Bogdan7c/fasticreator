@@ -136,7 +136,12 @@ fn a_trial_in_another_window_is_not_a_failure() {
     let lock = desk.records.lock().unwrap();
     assert!(matches!(judge.judge(&effect), Outcome::Passed(_)));
     drop(lock);
-    assert!(!desk.records.is_busy().unwrap());
+    // Соседний тест мог как раз запускать программу: до её старта система держит копию замка.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while desk.records.is_busy().unwrap() {
+        assert!(std::time::Instant::now() < deadline, "замок не отпущен");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
 }
 
 /// Помощник не запустился: эффект не виноват, и на диске о нём ничего плохого нет.

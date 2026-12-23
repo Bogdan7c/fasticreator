@@ -132,8 +132,7 @@ fn a_transition_survives_a_round_trip() {
     scene
         .app
         .apply_actions(vec![EditorAction::Command(EditorCommand::AddTransition {
-            outgoing: first,
-            incoming: second,
+            joint: crate::test_support::cut(first, second),
             kind: crate::test_support::transition("cross_dissolve"),
             duration: secs(0.5),
         })]);
@@ -380,8 +379,7 @@ fn an_edge_taken_away_and_back_changes_nothing() {
     scene.app.apply_actions(
         [
             EditorCommand::AddTransition {
-                outgoing: first,
-                incoming: second,
+                joint: crate::test_support::cut(first, second),
                 kind: crate::test_support::transition("cross_dissolve"),
                 duration: secs(1.0),
             },

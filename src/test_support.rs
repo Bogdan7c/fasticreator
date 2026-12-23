@@ -325,6 +325,14 @@ pub(crate) fn lut_named(name: &str) -> std::sync::Arc<color::Lut> {
     std::sync::Arc::new(color::Lut::new(name.into(), None, Some(cube)).unwrap())
 }
 
+/// Склейка двух клипов.
+pub(crate) const fn cut(
+    outgoing: crate::model::ids::ClipId,
+    incoming: crate::model::ids::ClipId,
+) -> crate::model::creative::Joint {
+    crate::model::creative::Joint::Cut { outgoing, incoming }
+}
+
 /// Постоянное имя ручки или варианта.
 pub(crate) fn knob(name: &str) -> effect_catalog::Id {
     effect_catalog::Id::new(name).expect("имя ручки")

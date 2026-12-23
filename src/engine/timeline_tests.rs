@@ -242,8 +242,7 @@ fn transition_is_centred_on_the_cut_and_overlaps_the_sound() {
         montage
             .project
             .add_transition(
-                first,
-                second,
+                crate::test_support::cut(first, second),
                 seconds(0.5),
                 crate::test_support::transition("cross_dissolve"),
             )
@@ -270,8 +269,7 @@ fn sound_without_spare_material_does_not_read_before_the_file() {
     montage
         .project
         .add_transition(
-            first,
-            second,
+            crate::test_support::cut(first, second),
             seconds(0.5),
             crate::test_support::transition("cross_dissolve"),
         )
@@ -339,7 +337,7 @@ fn sound_fades_unless_a_transition_already_does_it_and_stills_are_silent() {
     }
     let kind = crate::test_support::transition("cross_dissolve");
     project
-        .add_transition(left, right, seconds(2.0), kind)
+        .add_transition(crate::test_support::cut(left, right), seconds(2.0), kind)
         .unwrap();
     let fades: Vec<_> = montage
         .build()

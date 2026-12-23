@@ -256,11 +256,34 @@ impl VideoEffect {
     }
 }
 
-/// Переход между двумя соседними клипами одной дорожки, центр — на склейке.
+/// Что по сторонам перехода. Пустая сторона прозрачна: сквозь неё видны нижние дорожки.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sides {
+    Both {
+        outgoing: u64,
+        incoming: u64,
+    },
+    /// Клип появляется из пустоты.
+    Entrance(u64),
+    /// Клип уходит в пустоту.
+    Exit(u64),
+}
+
+impl Sides {
+    /// Уходящий и приходящий клип.
+    pub const fn clips(self) -> [Option<u64>; 2] {
+        match self {
+            Self::Both { outgoing, incoming } => [Some(outgoing), Some(incoming)],
+            Self::Entrance(clip) => [None, Some(clip)],
+            Self::Exit(clip) => [Some(clip), None],
+        }
+    }
+}
+
+/// Переход между соседними клипами одной дорожки или на краю клипа.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Transition {
-    pub outgoing: u64,
-    pub incoming: u64,
+    pub sides: Sides,
     /// Интервал перехода на таймлайне.
     pub range: MediaRange,
     /// Эффект каталога со значениями ручек.

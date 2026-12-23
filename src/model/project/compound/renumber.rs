@@ -40,8 +40,7 @@ impl Montage {
             .filter_map(|transition| {
                 Some(Transition::new(
                     ids.transition(),
-                    *clips.get(&transition.outgoing())?,
-                    *clips.get(&transition.incoming())?,
+                    transition.joint().moved(|clip| clips.get(&clip).copied())?,
                     transition.duration(),
                     transition.kind().clone(),
                 ))

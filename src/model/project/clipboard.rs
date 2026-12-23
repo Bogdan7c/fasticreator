@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::model::creative::Transition;
 use crate::model::ids::{ClipId, LinkGroupId, TrackId};
 use crate::model::time::{Time, TimeRange};
 
@@ -21,6 +22,8 @@ pub struct ClipClipboard {
     anchor: Time,
     /// Копии клипов вместе с исходными дорожками; порядок стабилен по запросу пользователя.
     clips: Vec<CopiedClip>,
+    /// Переходы, все клипы которых попали в копию.
+    transitions: Vec<Transition>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -58,9 +61,15 @@ impl Project {
             .map(|copied| copied.clip.start())
             .min()
             .expect("непустой clipboard обязан иметь начало");
+        let transitions = self.transitions.iter();
+        let transitions = transitions
+            .filter(|item| item.joint().clips().all(|clip| clips.contains(&clip)))
+            .cloned()
+            .collect();
         Ok(ClipClipboard {
             anchor,
             clips: copied,
+            transitions,
         })
     }
 
@@ -202,7 +211,27 @@ impl Project {
             pasted.push(pasted_id);
         }
         self.revive_transitions(transitions);
+        self.paste_transitions(fragment, &pasted);
         Ok(pasted)
+    }
+
+    /// Копии клипов получают копии своих переходов. Соседи могли разъехаться по дорожкам, и тогда
+    /// соединять уже нечего.
+    fn paste_transitions(&mut self, fragment: &ClipClipboard, pasted: &[ClipId]) {
+        let copy_of = |clip: ClipId| {
+            let mut copied = fragment.clips.iter();
+            let index = copied.position(|copied| copied.clip.id() == clip)?;
+            pasted.get(index).copied()
+        };
+        for source in &fragment.transitions {
+            let joint = source.joint().moved(copy_of);
+            let joint = joint.filter(|joint| self.has_room_for(*joint, source.duration()));
+            if let Some(joint) = joint {
+                let (id, duration) = (self.ids.transition(), source.duration());
+                let copy = Transition::new(id, joint, duration, source.kind().clone());
+                self.transitions.push(copy);
+            }
+        }
     }
 
     /// Дорожка, на которую клип просится: прежняя, а в другом монтаже — такая же по роли.

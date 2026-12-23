@@ -144,18 +144,6 @@ fn limit_crop_pair(first: f32, second: f32) -> (f32, f32) {
     (first * factor, second * factor)
 }
 
-// Визуальный пресет появления клипа, хранится на модели как доменное значение.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-// Перечисляем пресеты нейтральными именами.
-pub enum AnimationPreset {
-    // Плавное появление.
-    Fade,
-    // Сдвиг из-за края кадра.
-    Slide,
-    // Увеличение из центра кадра.
-    Zoom,
-}
-
 // Параметры внешнего вида клипа: то, что крутит инспектор, принадлежит клипу.
 // Скорости здесь нет: она меняет отображение времени, поэтому живёт в `Clip`.
 #[derive(Debug, Clone, PartialEq)]
@@ -191,8 +179,6 @@ pub struct ClipStyle {
     pub denoise: bool,
     // Автоматический рефрейминг.
     pub auto_reframe: bool,
-    // Активный пресет появления, если назначен.
-    pub animation: Option<AnimationPreset>,
 }
 
 // Реализация намеренных операций над transform: UI не должен знать внутреннее хранение crop и Y-масштаба.
@@ -228,7 +214,6 @@ impl ClipStyle {
                 &before.auto_reframe,
                 &after.auto_reframe,
             ),
-            animation: pick(&self.animation, &before.animation, &after.animation),
         }
     }
 
@@ -402,8 +387,6 @@ impl Default for ClipStyle {
             stabilize: false,
             denoise: false,
             auto_reframe: false,
-            // Пресет появления не назначен.
-            animation: None,
         }
     }
 }

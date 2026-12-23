@@ -524,29 +524,65 @@ impl EffectStack {
     }
 }
 
-/// Переход привязан к конкретной границе двух клипов, а не к неустойчивому месту на дорожке.
+/// Где стоит переход. Место названо клипами, а не временем: монтаж вокруг может сдвинуться.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Joint {
+    /// На склейке двух соседних клипов; середина перехода — ровно на ней.
+    Cut { outgoing: ClipId, incoming: ClipId },
+    /// В начале клипа: он появляется из пустоты.
+    Entrance(ClipId),
+    /// В конце клипа: он уходит в пустоту.
+    Exit(ClipId),
+}
+
+impl Joint {
+    pub const fn outgoing(self) -> Option<ClipId> {
+        match self {
+            Self::Cut { outgoing, .. } | Self::Exit(outgoing) => Some(outgoing),
+            Self::Entrance(_) => None,
+        }
+    }
+
+    pub const fn incoming(self) -> Option<ClipId> {
+        match self {
+            Self::Cut { incoming, .. } | Self::Entrance(incoming) => Some(incoming),
+            Self::Exit(_) => None,
+        }
+    }
+
+    /// Один или оба клипа: чужих у перехода не бывает.
+    pub fn clips(self) -> impl Iterator<Item = ClipId> {
+        self.outgoing().into_iter().chain(self.incoming())
+    }
+
+    /// То же место у других клипов. `None` — хотя бы одному клипу замены нет.
+    pub(crate) fn moved(self, place: impl Fn(ClipId) -> Option<ClipId>) -> Option<Self> {
+        Some(match self {
+            Self::Cut { outgoing, incoming } => Self::Cut {
+                outgoing: place(outgoing)?,
+                incoming: place(incoming)?,
+            },
+            Self::Entrance(clip) => Self::Entrance(place(clip)?),
+            Self::Exit(clip) => Self::Exit(place(clip)?),
+        })
+    }
+}
+
+/// Переход между клипами или на краю одного клипа.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Transition {
     id: TransitionId,
-    outgoing: ClipId,
-    incoming: ClipId,
+    joint: Joint,
     duration: Time,
     /// Эффект для склейки или то, что известно об отсутствующем.
     kind: EffectKind,
 }
 
 impl Transition {
-    pub(crate) fn new(
-        id: TransitionId,
-        outgoing: ClipId,
-        incoming: ClipId,
-        duration: Time,
-        kind: EffectKind,
-    ) -> Self {
+    pub(crate) fn new(id: TransitionId, joint: Joint, duration: Time, kind: EffectKind) -> Self {
         Self {
             id,
-            outgoing,
-            incoming,
+            joint,
             duration,
             kind,
         }
@@ -556,12 +592,8 @@ impl Transition {
         self.id
     }
 
-    pub const fn outgoing(&self) -> ClipId {
-        self.outgoing
-    }
-
-    pub const fn incoming(&self) -> ClipId {
-        self.incoming
+    pub const fn joint(&self) -> Joint {
+        self.joint
     }
 
     pub const fn duration(&self) -> Time {
@@ -572,8 +604,8 @@ impl Transition {
         &self.kind
     }
 
-    pub(crate) fn set_outgoing(&mut self, clip: ClipId) {
-        self.outgoing = clip;
+    pub(crate) fn set_joint(&mut self, joint: Joint) {
+        self.joint = joint;
     }
 
     pub(crate) fn set_kind(&mut self, kind: EffectKind) {

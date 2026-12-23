@@ -11,7 +11,7 @@ use crate::{
         CANVAS, Pixels, assert_color, clip, gpu, media, range, read_pixels, seconds, segment,
         solid, timeline, transition,
     },
-    timeline::{Timeline, Transition, VisualClip, VisualContent, VisualStyle},
+    timeline::{Sides, Timeline, Transition, VisualClip, VisualContent, VisualStyle},
 };
 use effect_catalog::{Curve, Effect, EffectFiles, KnobValue, Settings, built_in};
 use std::{path::PathBuf, sync::Arc};
@@ -204,4 +204,70 @@ fn a_transition_is_tried_out_with_two_pictures() {
     );
     let error = try_out(&gpu, wrong.settings.effect()).unwrap_err();
     assert!(error.to_string().contains("extra pictures"), "{error}");
+}
+
+/// На краю клипа вторая сторона пуста: сквозь неё видна нижняя дорожка.
+#[test]
+fn a_clip_enters_from_nothing_and_leaves_into_nothing() {
+    let (mut under, mut title) = (picture(1, solid("FF0000")), picture(2, solid("0000FF")));
+    under.range = range(0.0, 4.0);
+    title.range = range(1.0, 3.0);
+    let mut renderer = renderer();
+    let mut shot = |name: &str, sides, [start, end]: [f64; 2], at| {
+        let mut scene = timeline(vec![vec![under.clone()], vec![title.clone()]]);
+        scene.visual_tracks[1].transitions = vec![Transition {
+            sides,
+            ..transition(name, &[], range(start, end))
+        }];
+        let frame = renderer.render(&scene, seconds(at), CANVAS).unwrap();
+        assert_eq!(frame.issues, vec![]);
+        read_pixels(&frame)
+    };
+    let (entrance, exit) = (Sides::Entrance(2), Sides::Exit(2));
+    let (first, last) = ([1.0, 2.0], [2.0, 3.0]);
+    // Сдвиг влево: клип въезжает справа и уезжает влево.
+    let arriving = shot("slide", entrance, first, 1.5);
+    assert_color(arriving.at(0.2, 0.5), RED);
+    assert_color(arriving.at(0.8, 0.5), BLUE);
+    let leaving = shot("slide", exit, last, 2.5);
+    assert_color(leaving.at(0.2, 0.5), BLUE);
+    assert_color(leaving.at(0.8, 0.5), RED);
+    // В своей середине и сразу за краем клип такой, каким был бы без перехода.
+    assert_color(shot("slide", entrance, first, 2.5).at(0.5, 0.5), BLUE);
+    assert_color(shot("slide", exit, last, 3.5).at(0.5, 0.5), RED);
+    // Каждый встроенный переход годится для края и по дороге ни разу не пропадает совсем.
+    for effect in built_in::transitions() {
+        let name = effect.id().as_str().to_owned();
+        assert_color(shot(&name, entrance, first, 1.0).at(0.5, 0.5), RED);
+        let almost = shot(&name, entrance, first, 1.999).at(0.5, 0.5);
+        assert!(almost[2] > 240, "{name}: {almost:?}");
+        assert_color(shot(&name, exit, last, 2.0).at(0.5, 0.5), BLUE);
+    }
+}
+
+#[test]
+fn a_broken_entrance_leaves_the_clip_itself() {
+    let mut clip = picture(1, solid("0000FF"));
+    clip.range = range(0.0, 2.0);
+    let broken = own(
+        "fn pixel(outgoing: Screen, at: Place) -> Screen { return lost; }",
+        "",
+        "",
+    );
+    let mut scene = timeline(vec![vec![clip]]);
+    let with = |sides| Transition {
+        sides,
+        range: range(0.0, 1.0),
+        ..broken.clone()
+    };
+    let mut renderer = renderer();
+    scene.visual_tracks[0].transitions = vec![with(Sides::Entrance(1))];
+    let frame = renderer.render(&scene, seconds(0.1), CANVAS).unwrap();
+    assert_eq!(frame.issues.len(), 1);
+    assert_color(read_pixels(&frame).at(0.5, 0.5), BLUE);
+    // Клипа с таким номером на дорожке нет: перехода нет тоже.
+    scene.visual_tracks[0].transitions = vec![with(Sides::Entrance(7))];
+    let frame = renderer.render(&scene, seconds(0.1), CANVAS).unwrap();
+    assert_eq!(frame.issues, vec![]);
+    assert_color(read_pixels(&frame).at(0.5, 0.5), BLUE);
 }

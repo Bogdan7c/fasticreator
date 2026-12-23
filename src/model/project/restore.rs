@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 
 // Импортируем стиль клипа: описание приносит его целиком.
 use crate::model::clip_style::ClipStyle;
-use crate::model::creative::{EffectKind, EffectStack, Transition};
+use crate::model::creative::{EffectKind, EffectStack, Joint, Transition};
 use crate::model::keyframe::ClipKeyframes;
 use crate::model::text::TextPresentation;
 // Импортируем причину отказа модели: сюда приходят отказы источников.
@@ -174,8 +174,7 @@ pub struct CompoundRestore {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TransitionRestore {
     pub id: TransitionId,
-    pub outgoing: ClipId,
-    pub incoming: ClipId,
+    pub joint: Joint,
     pub duration: Time,
     pub kind: EffectKind,
 }
@@ -460,19 +459,13 @@ impl Project {
         // Переход строится только после всех клипов: boundary проверяет их реальное соседство.
         for transition in montage.transitions {
             claim_id(IdKind::Transition, transition.id.value(), &mut claims.ids)?;
-            self.validate_transition_for_restore(
-                transition.outgoing,
-                transition.incoming,
-                transition.duration,
-            )
-            .map_err(RestoreError::ClipRejected)?;
-            self.transitions.push(Transition::new(
+            self.restore_transition(Transition::new(
                 transition.id,
-                transition.outgoing,
-                transition.incoming,
+                transition.joint,
                 transition.duration,
                 transition.kind,
-            ));
+            ))
+            .map_err(RestoreError::ClipRejected)?;
         }
         // Разбираем маркеры: они стоят в порядке времени и не делят один кадр проекта.
         for marker in montage.markers {

@@ -262,13 +262,8 @@ impl Project {
     /// Клип не становится короче кадра и короче своих переходов.
     fn shortest(&self, clip: &Clip) -> Time {
         let frame = self.settings().frame_rate().frame_duration();
-        self.transitions
-            .iter()
-            .filter(|transition| {
-                [transition.outgoing(), transition.incoming()].contains(&clip.id())
-            })
-            .map(|transition| transition.duration())
-            .fold(frame, Time::max)
+        self.length_for_transitions(clip.id())
+            .map_or(frame, |length| length.max(frame))
             .min(clip.duration())
     }
 

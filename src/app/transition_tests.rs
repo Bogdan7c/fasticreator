@@ -3,15 +3,19 @@ use super::{creative_tests::cut_video_app, editing_tests::Window, own_effects::t
 use crate::{
     app::EditorApp,
     editor::{DocumentOrigin, EditorAction, EditorCommand},
-    library::LibraryTab,
-    model::creative::{EffectKind, Transition},
+    library::{CreativeEntry, LibraryTab},
+    model::{
+        creative::{EffectKind, Joint, Transition},
+        project::Project,
+        time::Time,
+    },
     test_support::{knob, sample_transition_files, write_effect},
-    ui::inspector::LivePreview,
+    ui::{inspector::LivePreview, timeline::CreativeDrop},
 };
 use effect_catalog::{EffectFiles, KnobValue};
 use egui::{Key, Modifiers, accesskit::Role};
 use egui_kittest::kittest::Queryable as _;
-use media_engine::timeline::Transition as EngineTransition;
+use media_engine::timeline::{Sides, Transition as EngineTransition};
 
 const CURTAIN: &str = "Curtain";
 const MENU: &str = "More effect actions";
@@ -197,4 +201,70 @@ fn an_own_folder_cannot_take_the_name_of_a_built_in_transition() {
             .contains("belongs to a built-in")
     );
     assert!(own.effect().is_none());
+}
+
+/// Титр сам по себе: плитка ставит появление, указатель у конца — уход, края тянутся мышью.
+#[test]
+fn a_lone_title_gets_an_entrance_and_an_exit() {
+    let mut shop = Shop::new();
+    let window = &mut shop.window;
+    window
+        .app()
+        .replace_document(Project::new(Default::default()), DocumentOrigin::New);
+    window.app().create_title();
+    window.app().state.library.tab = LibraryTab::Transitions;
+    window.settle();
+    let title = window.app().document().tracks()[0].clips()[0].clone();
+    window.app().state.select_clip(title.id());
+    window.settle();
+    click_tile(window, "Slide");
+    let near_end = Time::from_ticks(title.end().ticks() - 1);
+    let wipe = CreativeEntry::Transition(knob("wipe"));
+    window.app().apply_creative_drop(CreativeDrop::OnClip {
+        entry: wipe,
+        clip: title.id(),
+        at: near_end,
+    });
+    window.settle();
+    let transitions = window.app().document().transitions();
+    let joints: Vec<_> = transitions.iter().map(Transition::joint).collect();
+    let expected = [Joint::Entrance(title.id()), Joint::Exit(title.id())];
+    assert_eq!(joints, expected);
+    let shown = drawn(window.app());
+    let id = title.id().value();
+    assert_eq!(shown[0].sides, Sides::Entrance(id));
+    assert_eq!(shown[1].sides, Sides::Exit(id));
+    let bounds = |shown: &EngineTransition| {
+        [shown.range.start, shown.range.end].map(|time| time.as_secs_f64())
+    };
+    let [start, end] = [title.start(), title.end()].map(|time| time.as_secs_f64());
+    assert_eq!(bounds(&shown[0])[0], start);
+    assert_eq!(bounds(&shown[1])[1], end);
+
+    // Полоска появления лежит внутри клипа, и тянется только её правый край.
+    let bar = |window: &Window| {
+        let named = "Transition: Slide";
+        window.harness.get_by_label(named).rect()
+    };
+    let length = |window: &mut Window| window.app().document().transitions()[0].duration();
+    let (place, before) = (bar(window), length(window));
+    let drag = |window: &mut Window, from: egui::Pos2| {
+        window.harness.drag_at(from);
+        window.settle();
+        for step in 1..=4 {
+            let to = from + egui::vec2(place.width() / 8.0 * step as f32, 0.0);
+            window.harness.hover_at(to);
+            window.settle();
+        }
+        window
+            .harness
+            .drop_at(from + egui::vec2(place.width() / 2.0, 0.0));
+        window.settle();
+    };
+    drag(window, place.left_center() + egui::vec2(1.0, 0.0));
+    assert_eq!(length(window), before, "левый край — это край клипа");
+    drag(window, place.right_center() - egui::vec2(1.0, 0.0));
+    let growth = length(window).as_secs_f64() / before.as_secs_f64();
+    assert!((1.3..1.7).contains(&growth), "выросло в {growth} раз");
+    assert!((bar(window).left() - place.left()).abs() < 0.5);
 }

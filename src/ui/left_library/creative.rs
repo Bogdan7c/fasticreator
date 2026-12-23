@@ -408,7 +408,7 @@ const fn hint(entry: CreativeEntry) -> &'static str {
             "Drag onto a clip, or past it to make a layer over everything beneath.\nClick: selected clip, or a layer if nothing is selected"
         }
         CreativeEntry::Transition(_) => {
-            "Click to apply to the selected clip's cut nearest to the playhead or drag onto a cut"
+            "Click: the nearest cut of the selected clip, or the start or end of a clip that stands alone.\nDrag: onto a cut or an edge of any clip"
         }
     }
 }

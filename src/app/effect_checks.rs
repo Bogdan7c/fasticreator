@@ -32,9 +32,11 @@ impl EditorApp {
         let placed = instances.map(|it| (EffectSubject::Placed(it.id()), it.kind()));
         // Переход виден в инспекторе и сам по себе, и вместе с любым из своих клипов.
         let transitions = document.transitions().iter().filter(|transition| {
-            let sides = [transition.outgoing(), transition.incoming()];
             selection.transition() == Some(transition.id())
-                || sides.iter().any(|clip| selected.contains(clip))
+                || transition
+                    .joint()
+                    .clips()
+                    .any(|clip| selected.contains(&clip))
         });
         let joining = transitions.map(|it| (EffectSubject::Joining(it.id()), it.kind()));
         let notes = placed.chain(joining).filter_map(|(subject, kind)| {

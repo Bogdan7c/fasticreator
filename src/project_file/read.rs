@@ -27,7 +27,7 @@ use std::path::Path;
 use std::time::SystemTime;
 
 // Импортируем вид анимации и свойства клипа.
-use crate::model::clip_style::{AnimationPreset, ClipStyle, CropInsets};
+use crate::model::clip_style::{ClipStyle, CropInsets};
 // Импортируем причину отказа модели.
 use crate::model::error::ModelError;
 // Импортируем виды идентификаторов: значение из файла заворачивается в тип вида.
@@ -40,11 +40,12 @@ use crate::model::media::MediaSource;
 use crate::model::media::MediaKind;
 use crate::model::media::MediaStreams;
 // Импортируем типы документа.
-use crate::model::project::{ClipContent, Project, TrackKind};
+use crate::model::creative::Joint;
+use crate::model::project::{ClipContent, ClipOpError, Project, TrackKind};
 // Импортируем сборку документа из описания.
 use crate::model::project::restore::{
-    ClipRestore, MarkerRestore, MontageRestore, ProjectRestore, SourceRestore, TrackRestore,
-    TransitionRestore,
+    ClipRestore, MarkerRestore, MontageRestore, ProjectRestore, RestoreError, SourceRestore,
+    TrackRestore, TransitionRestore,
 };
 // Импортируем точную дробь: скорость и частота кадров читаются дробью.
 use crate::model::rational::Rational;
@@ -60,8 +61,8 @@ use super::error::LoadError;
 use super::keyframes::{legacy_animation_of, style_animation_of};
 // Импортируем структуры файла и его константы.
 use super::schema::{
-    AnimationFile, ClipContentFile, ClipFile, FORMAT_NAME, FORMAT_VERSION, FileEnvelope,
-    FileHeader, FrameSizeFile, LEGACY_FORMAT_NAME, MarkerFile, MediaKindFile, MediaStreamsFile,
+    ClipContentFile, ClipFile, FORMAT_NAME, FORMAT_VERSION, FileEnvelope, FileHeader,
+    FrameSizeFile, LEGACY_FORMAT_NAME, MarkerFile, MediaKindFile, MediaStreamsFile,
     PreviewQualityFile, ProjectFile, RangeFile, RationalFile, SettingsFile, SoundRoleFile,
     SourceFile, SpeechFixFile, StyleFile, TrackFile, TrackKindFile, TransitionFile,
 };
@@ -457,10 +458,19 @@ fn text_presentation_of_clip(file: &ClipFile) -> Result<Option<TextPresentation>
 }
 
 fn transition_of(file: &TransitionFile, shelf: &Shelf) -> Result<TransitionRestore, LoadError> {
+    let [outgoing, incoming] = [file.outgoing, file.incoming].map(|id| id.map(ClipId::from_value));
+    let joint = match (outgoing, incoming) {
+        (Some(outgoing), Some(incoming)) => Joint::Cut { outgoing, incoming },
+        (None, Some(clip)) => Joint::Entrance(clip),
+        (Some(clip), None) => Joint::Exit(clip),
+        (None, None) => {
+            let refusal = RestoreError::ClipRejected(ClipOpError::TransitionBoundaryInvalid);
+            return Err(LoadError::Restore(refusal));
+        }
+    };
     Ok(TransitionRestore {
         id: TransitionId::from_value(file.id),
-        outgoing: ClipId::from_value(file.outgoing),
-        incoming: ClipId::from_value(file.incoming),
+        joint,
         duration: Time::from_ticks(file.duration_ticks),
         kind: effect_kind_of(&file.kind, Role::Cut, shelf)?,
     })
@@ -539,8 +549,6 @@ fn style_of(file: &StyleFile) -> ClipStyle {
         denoise: file.denoise,
         // Автоматическое кадрирование.
         auto_reframe: file.auto_reframe,
-        // Выбранная анимация появления.
-        animation: file.animation.map(animation_of),
         // Новые transform-поля не допускают прямой записи: они валидируют свои инварианты ниже.
         ..ClipStyle::default()
     };
@@ -555,19 +563,6 @@ fn style_of(file: &StyleFile) -> ClipStyle {
     ));
     // Возвращаем полностью валидированный стиль клипа.
     style
-}
-
-// Читаем вид анимации появления.
-fn animation_of(animation: AnimationFile) -> AnimationPreset {
-    // Сопоставляем слово в файле виду анимации.
-    match animation {
-        // Проявление.
-        AnimationFile::Fade => AnimationPreset::Fade,
-        // Выезд.
-        AnimationFile::Slide => AnimationPreset::Slide,
-        // Наплыв.
-        AnimationFile::Zoom => AnimationPreset::Zoom,
-    }
 }
 
 // Читаем маркер линейки.

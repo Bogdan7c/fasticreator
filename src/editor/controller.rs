@@ -834,12 +834,11 @@ fn run_command(
             .map(|outcome| edited(outcome, DocumentChange::ClipEffectsChanged { clip }))
             .map_err(CommandError::Clip),
         EditorCommand::AddTransition {
-            outgoing,
-            incoming,
+            joint,
             duration,
             kind,
         } => document
-            .add_transition(outgoing, incoming, duration, kind)
+            .add_transition(joint, duration, kind)
             .map(|transition| DocumentChange::TransitionAdded { transition })
             .map_err(CommandError::Clip),
         EditorCommand::SetTransitionKind { transition, kind } => document

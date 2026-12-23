@@ -6,11 +6,11 @@ use super::lut_file::read_lut;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::effect_library::LutKey;
 use crate::library::{CreativeEntry, DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION};
-use crate::model::creative::{EffectKind, Transition};
+use crate::model::creative::{EffectKind, Joint, Transition};
 use crate::model::effects::EffectTarget;
 use crate::model::ids::{ClipId, TrackId};
 use crate::model::lut::{LutSettings, fitting_input};
-use crate::model::project::{ClipSpec, Project, stream_of};
+use crate::model::project::{ClipOpError, ClipSpec, Project, stream_of};
 use crate::model::source_color::SourceColor;
 use crate::model::time::{Time, TimeRange, TimeSpan};
 use crate::title_styles::StylePlace;
@@ -79,7 +79,8 @@ impl EditorApp {
                 }
                 CreativeEntry::Transition(id) => {
                     if let Some(effect) = self.library_effect(id) {
-                        self.add_transition(&[clip], at, &effect);
+                        let joint = self.controller.document().joint_at(clip, at);
+                        self.put_transition(joint, &effect);
                     }
                 }
                 CreativeEntry::Title | CreativeEntry::Subtitle | CreativeEntry::TitleStyle(_) => {
@@ -276,48 +277,45 @@ impl EditorApp {
             self.apply_actions(vec![EditorAction::Command(command)]);
             return;
         }
-        let selected = self.state.selection().clips().to_vec();
-        self.add_transition(&selected, self.state.player.playhead(), &effect);
+        let selected = self.state.selection().clips();
+        let document = self.controller.document();
+        let joint = document.joint_for_selection(selected, self.state.player.playhead());
+        self.put_transition(joint, &effect);
     }
 
-    /// Ставит переход на склейку клипа, ближайшую к `near`. Повторный выбор меняет вид
-    /// перехода, а связанный звук двух клипов сводится той же длительностью.
-    fn add_transition(&mut self, clips: &[ClipId], near: Time, effect: &Arc<Effect>) {
-        let document = self.controller.document();
-        let cut = match document.transition_cut(clips, near) {
-            Ok(cut) => cut,
+    /// Ставит переход. Если он тут уже есть, меняется его вид. Связанный звук двух клипов
+    /// сводится той же длительностью.
+    fn put_transition(&mut self, joint: Result<Joint, ClipOpError>, effect: &Arc<Effect>) {
+        let joint = match joint {
+            Ok(joint) => joint,
             Err(error) => {
                 self.state.notify(notices::clip_error_text(error));
                 return;
             }
         };
-        let command = match transition_command(document, cut, effect) {
+        let document = self.controller.document();
+        let command = match transition_command(document, joint, effect) {
             replace @ EditorCommand::SetTransitionKind { .. } => replace,
             add => {
                 let sound = document
-                    .linked_cut(cut)
-                    .filter(|cut| existing_transition(document, *cut).is_none())
-                    .map(|cut| transition_command(document, cut, effect));
+                    .linked_joint(joint)
+                    .filter(|joint| existing_transition(document, *joint).is_none())
+                    .map(|joint| transition_command(document, joint, effect));
                 EditorCommand::Group(std::iter::once(add).chain(sound).collect())
             }
         };
         self.apply_actions(vec![EditorAction::Command(command)]);
         // Поставленный переход сразу выделен: его длина и вид — в инспекторе.
-        let added = existing_transition(self.controller.document(), cut);
+        let added = existing_transition(self.controller.document(), joint);
         if let Some(added) = added.map(Transition::id) {
             self.state.select_transition(added);
         }
     }
 }
 
-fn existing_transition(
-    document: &Project,
-    (outgoing, incoming): (ClipId, ClipId),
-) -> Option<&Transition> {
-    document
-        .transitions()
-        .iter()
-        .find(|item| item.outgoing() == outgoing && item.incoming() == incoming)
+fn existing_transition(document: &Project, joint: Joint) -> Option<&Transition> {
+    let mut transitions = document.transitions().iter();
+    transitions.find(|item| item.joint() == joint)
 }
 
 /// Меняет вид стоящего перехода. Тот же самый сохраняет свои ручки.
@@ -328,25 +326,16 @@ fn switch_command(transition: &Transition, effect: &Arc<Effect>) -> EditorComman
     }
 }
 
-fn transition_command(
-    document: &Project,
-    cut: (ClipId, ClipId),
-    effect: &Arc<Effect>,
-) -> EditorCommand {
-    if let Some(transition) = existing_transition(document, cut) {
+fn transition_command(document: &Project, joint: Joint, effect: &Arc<Effect>) -> EditorCommand {
+    if let Some(transition) = existing_transition(document, joint) {
         return switch_command(transition, effect);
     }
-    let (outgoing, incoming) = cut;
-    // Переход не длиннее любого из двух клипов.
-    let duration = [outgoing, incoming]
-        .into_iter()
-        .filter_map(|id| document.clip(id))
-        .map(|clip| clip.duration())
-        .fold(DEFAULT_TRANSITION_DURATION, Time::min);
+    let longest = document.longest_transition(joint);
     EditorCommand::AddTransition {
-        outgoing,
-        incoming,
-        duration,
+        joint,
+        duration: longest.map_or(DEFAULT_TRANSITION_DURATION, |longest| {
+            longest.min(DEFAULT_TRANSITION_DURATION)
+        }),
         kind: EffectKind::from(effect),
     }
 }

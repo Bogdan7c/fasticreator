@@ -464,11 +464,7 @@ impl Project {
         // порядок начал и одновременно сбрасывает индекс изменённой дорожки.
         self.tracks[track_index].insert_clip(right);
         // Переход стоял на правом краю, а этот край теперь у новой части.
-        for transition in &mut self.transitions {
-            if transition.outgoing() == clip_id {
-                transition.set_outgoing(right_id);
-            }
-        }
+        self.hand_over_end(clip_id, right_id);
         // Переход длиннее укороченной части существовать не может.
         self.remove_invalid_transitions();
         // Возвращаем идентификатор, чтобы интерфейс выделил новую часть.

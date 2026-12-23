@@ -172,7 +172,11 @@ fn edits_stop_at_the_end_of_material_and_refuse_to_go_further() {
 fn transition_on_the_cut_survives_and_limits_the_roll() {
     let (mut project, [left, right, _]) = three_shots();
     project
-        .add_transition(left, right, seconds(1.0), crossfade())
+        .add_transition(
+            crate::test_support::cut(left, right),
+            seconds(1.0),
+            crossfade(),
+        )
         .unwrap();
     let room = trim(&mut project, Roll { left, right }, 2.0);
     assert_eq!(project.transitions().len(), 1);

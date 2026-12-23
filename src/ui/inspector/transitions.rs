@@ -17,7 +17,7 @@ use crate::{
     },
     effect_library::EffectLibrary,
     model::{
-        creative::{EffectKind, Transition},
+        creative::{EffectKind, Joint, Transition},
         effects::EffectTarget,
         ids::{ClipId, TransitionId},
         project::{LinkPolicy, Project, Track},
@@ -29,6 +29,8 @@ use egui::{Popup, Ui};
 
 /// Самый длинный переход, который предлагает ползунок.
 const MAX_TRANSITION_SECONDS: f64 = 5.0;
+const TRANSITION_IN: &str = "Transition in";
+const TRANSITION_OUT: &str = "Transition out";
 
 /// Что нужно знать о переходах, чтобы их править: они принадлежат паре клипов, а не одному.
 #[derive(Clone, Copy)]
@@ -48,8 +50,9 @@ impl<'a> TransitionContext<'a> {
 
     /// У звука переход — это плавная смена громкости: вида и ручек у неё нет.
     fn has_picture(self, transition: &Transition) -> bool {
-        let outgoing = self.document.clip(transition.outgoing());
-        outgoing.is_some_and(|clip| clip.accepts_effects_on(EffectTarget::Picture))
+        let mut clips = transition.joint().clips();
+        let clip = clips.next().and_then(|clip| self.document.clip(clip));
+        clip.is_some_and(|clip| clip.accepts_effects_on(EffectTarget::Picture))
     }
 }
 
@@ -62,13 +65,21 @@ pub(super) fn show_selected(
     transition: &Transition,
     edits: &mut Edits,
 ) {
-    let track = context.document.track_of_clip(transition.outgoing());
+    let mut clips = transition.joint().clips();
+    let track = clips
+        .next()
+        .and_then(|clip| context.document.track_of_clip(clip));
     let availability = if track.is_some_and(Track::locked) {
         Availability::disabled(TRACK_LOCKED_REASON)
     } else {
         Availability::enabled()
     };
-    let _ = section_header(ui, config, "Transition", None, availability);
+    let title = match transition.joint() {
+        Joint::Cut { .. } => "Transition",
+        Joint::Entrance(_) => TRANSITION_IN,
+        Joint::Exit(_) => TRANSITION_OUT,
+    };
+    let _ = section_header(ui, config, title, None, availability);
     show_rows(ui, config, context, tools, transition, availability, edits);
 }
 
@@ -87,14 +98,14 @@ pub(super) fn show_on_edges(
     };
     let edges = [
         (
-            "Transition in",
-            Transition::incoming as fn(&Transition) -> ClipId,
+            TRANSITION_IN,
+            Joint::incoming as fn(Joint) -> Option<ClipId>,
         ),
-        ("Transition out", Transition::outgoing),
+        (TRANSITION_OUT, Joint::outgoing),
     ];
     for (title, side) in edges {
         let mut transitions = context.document.transitions().iter();
-        let Some(transition) = transitions.find(|item| side(item) == clip) else {
+        let Some(transition) = transitions.find(|item| side(item.joint()) == Some(clip)) else {
             continue;
         };
         let _ = section_header(ui, config, title, None, availability);

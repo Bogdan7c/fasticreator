@@ -146,11 +146,12 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::TransitionNotFound { .. } => "That transition no longer exists.",
         ClipOpError::TransitionKindInvalid => "That effect cannot join two clips.",
         ClipOpError::TransitionBoundaryInvalid => {
-            "A transition needs two adjacent clips on the same track."
+            "A transition goes between two touching clips or on the edge of a clip with a picture."
         }
         ClipOpError::TransitionDurationUnavailable => {
-            "The selected clips do not have enough material for that transition duration."
+            "The clip is too short for a transition of this length."
         }
+        ClipOpError::TransitionPlaceTaken => "There is already a transition here.",
         ClipOpError::Keyframe(_) => "The keyframe position is unavailable or already occupied.",
     }
 }

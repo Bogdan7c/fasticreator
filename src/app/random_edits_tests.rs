@@ -926,8 +926,7 @@ fn a_speed_slider_taken_away_and_back_changes_nothing() {
     let (first, second) = (window.video(0), window.video(1));
     let parts = [
         EditorCommand::AddTransition {
-            outgoing: first,
-            incoming: second,
+            joint: crate::test_support::cut(first, second),
             kind: crate::test_support::transition("cross_dissolve"),
             duration: seconds(2.0),
         },

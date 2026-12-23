@@ -336,8 +336,10 @@ pub fn effect(name: &str, knobs: &[(&str, f32)]) -> VideoEffect {
 /// Встроенный переход на склейке клипов `1` и `2`.
 pub fn transition(name: &str, knobs: &[(&str, f32)], range: MediaRange) -> Transition {
     Transition {
-        outgoing: 1,
-        incoming: 2,
+        sides: Sides::Both {
+            outgoing: 1,
+            incoming: 2,
+        },
         range,
         settings: tuned(name, knobs),
         cost: EffectCost::BUILT_IN,

@@ -66,7 +66,11 @@ impl Montage {
     fn dissolve(&mut self, left: usize) {
         let kind = crate::test_support::transition("cross_dissolve");
         self.project
-            .add_transition(self.videos[left], self.videos[left + 1], seconds(1.0), kind)
+            .add_transition(
+                crate::test_support::cut(self.videos[left], self.videos[left + 1]),
+                seconds(1.0),
+                kind,
+            )
             .unwrap();
     }
 }

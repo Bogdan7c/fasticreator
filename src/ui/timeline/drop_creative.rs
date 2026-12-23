@@ -5,6 +5,7 @@ use super::TimelineAction;
 use super::clips::{CLIP_VERTICAL_INSET_PX, ClipsContext};
 use super::effect_layer;
 use crate::library::CreativeEntry;
+use crate::model::creative::Joint;
 use crate::model::ids::{ClipId, TrackId};
 use crate::model::project::Clip;
 use crate::model::time::{Time, TimeRange};
@@ -128,8 +129,8 @@ fn paint_target(ui: &Ui, ctx: ClipsContext<'_>, drop: CreativeDrop, pointer: Pos
             painter.vline(x(at), ctx.frame.playhead_span(), stroke);
         }
         CreativeDrop::OnClip { entry, clip, at } => {
-            let cut = match entry {
-                CreativeEntry::Transition(_) => ctx.document.transition_cut(&[clip], at).ok(),
+            let joint = match entry {
+                CreativeEntry::Transition(_) => ctx.document.joint_at(clip, at).ok(),
                 _ => None,
             };
             let index = ctx
@@ -144,9 +145,15 @@ fn paint_target(ui: &Ui, ctx: ClipsContext<'_>, drop: CreativeDrop, pointer: Pos
                 return;
             };
             let row = row.shrink(CLIP_VERTICAL_INSET_PX);
-            match cut.and_then(|(_, incoming)| ctx.document.clip(incoming)) {
-                Some(incoming) => {
-                    painter.vline(x(incoming.start()), row, Stroke::new(6.0, accent));
+            let place = joint.and_then(|joint| match joint {
+                Joint::Cut { incoming, .. } | Joint::Entrance(incoming) => {
+                    Some(ctx.document.clip(incoming)?.start())
+                }
+                Joint::Exit(outgoing) => Some(ctx.document.clip(outgoing)?.end()),
+            });
+            match place {
+                Some(place) => {
+                    painter.vline(x(place), row, Stroke::new(6.0, accent));
                 }
                 None => {
                     let chip =

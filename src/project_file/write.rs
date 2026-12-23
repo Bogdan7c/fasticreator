@@ -10,8 +10,9 @@ use super::schema::{
 use super::speed::speed_points_file;
 use super::text::{is_simple, is_spoken, text_presentation_file};
 use crate::model::blend::BlendMode;
-use crate::model::clip_style::{AnimationPreset, ClipStyle};
+use crate::model::clip_style::ClipStyle;
 use crate::model::creative::{EffectKind, EffectStack, Transition};
+use crate::model::ids::ClipId;
 use crate::model::project::ClipMotion;
 use crate::model::sound_care::{RoleChoice, SoundRole, VoiceCare};
 use crate::model::sound_mix::{TrackMix, Volume};
@@ -38,7 +39,7 @@ use super::luts::lut_files;
 use super::masks::masks_file;
 // Импортируем структуры файла и его константы.
 use super::schema::{
-    AnimationFile, AudioFile, ClipContentFile, ClipFile, FORMAT_NAME, FORMAT_VERSION,
+    AudioFile, ClipContentFile, ClipFile, FORMAT_NAME, FORMAT_VERSION,
     FORMAT_VERSION_WITHOUT_ANIMATION, FORMAT_VERSION_WITHOUT_CLEAN_VOICE,
     FORMAT_VERSION_WITHOUT_COLOR_PROFILES, FORMAT_VERSION_WITHOUT_COMPOUNDS,
     FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_LUTS, FORMAT_VERSION_WITHOUT_MASKS,
@@ -411,8 +412,8 @@ fn clip_file(clip: &Clip) -> ClipFile {
 pub(super) fn transition_file(transition: &Transition) -> TransitionFile {
     TransitionFile {
         id: transition.id().value(),
-        outgoing: transition.outgoing().value(),
-        incoming: transition.incoming().value(),
+        outgoing: transition.joint().outgoing().map(ClipId::value),
+        incoming: transition.joint().incoming().map(ClipId::value),
         duration_ticks: transition.duration().ticks(),
         kind: effect_kind_file(transition.kind()),
     }
@@ -481,21 +482,6 @@ fn style_file(style: &ClipStyle) -> StyleFile {
         denoise: style.denoise,
         // Автоматическое кадрирование.
         auto_reframe: style.auto_reframe,
-        // Выбранная анимация появления.
-        animation: style.animation.map(animation_file),
-    }
-}
-
-// Описываем вид анимации появления.
-fn animation_file(animation: AnimationPreset) -> AnimationFile {
-    // Сопоставляем вид анимации слову в файле.
-    match animation {
-        // Проявление.
-        AnimationPreset::Fade => AnimationFile::Fade,
-        // Выезд.
-        AnimationPreset::Slide => AnimationFile::Slide,
-        // Наплыв.
-        AnimationPreset::Zoom => AnimationFile::Zoom,
     }
 }
 

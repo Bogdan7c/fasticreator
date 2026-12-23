@@ -6,6 +6,7 @@
 use super::renumber::CopiedLinks;
 use super::seats::{Growth, Newcomers, Presence, suits_main_track};
 use super::{Montage, Project, SequenceId, Track};
+use crate::model::creative::Joint;
 use crate::model::ids::{ClipId, TrackId};
 use crate::model::media::MediaKind;
 use crate::model::project::{Clip, ClipEdge, ClipMotion, ClipOpError, LinkPolicy, TrackKind};
@@ -61,8 +62,12 @@ impl Project {
             let too_loud = self
                 .is_too_loud_unfolded(half)
                 .then_some(LostOnUnfold::Loudness);
+            let mut transitions = self.transitions.iter();
+            let edge = transitions
+                .any(|item| [Joint::Entrance(half), Joint::Exit(half)].contains(&item.joint()))
+                .then_some(LostOnUnfold::Animation);
             let settings = self.clip(half).into_iter().flat_map(own_settings);
-            for lost in settings.chain(too_loud) {
+            for lost in settings.chain(edge).chain(too_loud) {
                 if !unfolded.lost.contains(&lost) {
                     unfolded.lost.push(lost);
                 }

@@ -80,6 +80,7 @@ mod split;
 mod titles;
 mod track_cleanup;
 mod track_effects;
+mod transitions;
 mod voice_takes;
 // Подмодуль сборки документа из внешнего описания: сюда приходит файл проекта.
 pub mod restore;
@@ -789,6 +790,8 @@ pub enum ClipOpError {
     },
     // Пара клипов перехода не образует конкретную соседнюю границу на одной дорожке.
     TransitionBoundaryInvalid,
+    /// На этом месте уже стоит переход.
+    TransitionPlaceTaken,
     // Этот эффект меняет один клип, а не соединяет два.
     TransitionKindInvalid,
     // Длительность перехода пуста, отрицательна или длиннее материала по обе стороны границы.

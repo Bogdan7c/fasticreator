@@ -194,8 +194,7 @@ fn mixed_plan_reaches_consumer_with_all_values_and_order() {
     project.set_clip_effect_enabled(first, tint, false).unwrap(); // enabled-state старого API.
     project
         .add_transition(
-            first,
-            second,
+            crate::test_support::cut(first, second),
             secs(0.5),
             EffectKind::Unknown(crate::model::creative::UnknownEffect {
                 provider_id: "external".into(),
@@ -528,16 +527,14 @@ fn transitions_reach_consumer_in_insertion_order_including_audio_boundaries() {
         .collect();
     let later = project
         .add_transition(
-            clips[1],
-            clips[2],
+            crate::test_support::cut(clips[1], clips[2]),
             secs(0.5),
             crate::test_support::transition("cross_dissolve"),
         )
         .unwrap();
     let earlier = project
         .add_transition(
-            clips[0],
-            clips[1],
+            crate::test_support::cut(clips[0], clips[1]),
             secs(0.25),
             crate::test_support::transition("cross_dissolve"),
         )
@@ -552,11 +549,15 @@ fn transitions_reach_consumer_in_insertion_order_including_audio_boundaries() {
         vec![later, earlier]
     );
     assert_eq!(
-        consumer.plan().montage().transitions[..][0].outgoing(),
-        clips[1]
+        consumer.plan().montage().transitions[..][0]
+            .joint()
+            .outgoing(),
+        Some(clips[1])
     );
     assert_eq!(
-        consumer.plan().montage().transitions[..][1].incoming(),
-        clips[1]
+        consumer.plan().montage().transitions[..][1]
+            .joint()
+            .incoming(),
+        Some(clips[1])
     );
 }

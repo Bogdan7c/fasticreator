@@ -11,7 +11,7 @@ use super::{
 use crate::{
     error::Result,
     time::MediaTime,
-    timeline::{BlendMode, Transition, VisualClip, VisualTrack},
+    timeline::{BlendMode, Sides, Transition, VisualClip, VisualTrack},
 };
 use gpu::Image;
 
@@ -22,7 +22,7 @@ impl FrameRenderer {
         assembly: &mut Assembly<'timeline>,
         canvas: Image,
         transition: &Transition,
-        clips: [&'timeline VisualClip; 2],
+        clips: [Option<&'timeline VisualClip>; 2],
     ) -> Result<Image> {
         // У перехода свой темп: половина времени — ещё не половина пути.
         let progress = transition
@@ -32,17 +32,21 @@ impl FrameRenderer {
             let side = passes::canvas(&mut assembly.graph, assembly.scene.output);
             assembly.graph.clear(side, TRANSPARENT);
             // На своём холсте смешивать не с чем: режим подействует, когда ляжет весь переход.
-            self.draw_clip(assembly, side, clip, Blending::One(BlendMode::Normal))
+            let blending = Blending::One(BlendMode::Normal);
+            clip.map_or(side, |clip| self.draw_clip(assembly, side, clip, blending))
         });
         let layer = Layer {
             picture: self.join(assembly, transition, sides, progress)?,
             mask: None,
             slots: geometry::full_canvas_slots(),
         };
-        let blending = Blending::Between {
-            outgoing: clips[0].blend,
-            incoming: clips[1].blend,
-            progress,
+        let blending = match clips.map(|clip| clip.map(|clip| clip.blend)) {
+            [Some(outgoing), Some(incoming)] => Blending::Between {
+                outgoing,
+                incoming,
+                progress,
+            },
+            [only, None] | [None, only] => Blending::One(only.unwrap_or_default()),
         };
         layer.lay(
             &mut self.passes,
@@ -86,28 +90,35 @@ impl FrameRenderer {
         if errors.is_empty() {
             return Ok(joined);
         }
+        // Простая склейка, а на краю клипа — сам клип.
+        let (shown, clip) = match transition.sides {
+            Sides::Both { outgoing: id, .. } if progress < 0.5 => (outgoing, id),
+            Sides::Both { outgoing: id, .. } => (incoming, id),
+            Sides::Entrance(id) => (incoming, id),
+            Sides::Exit(id) => (outgoing, id),
+        };
         for error in errors {
-            assembly.report(transition.outgoing, error);
+            assembly.report(clip, error);
         }
-        Ok(if progress < 0.5 { outgoing } else { incoming })
+        Ok(shown)
     }
 }
 
-/// Переход, который идёт в момент `at`, вместе с обоими клипами.
+/// Переход, который идёт в момент `at`, вместе со своими клипами. Если нужного клипа нет, нет и
+/// перехода.
 pub(super) fn active(
     track: &VisualTrack,
     at: MediaTime,
-) -> Option<(&Transition, &VisualClip, &VisualClip)> {
+) -> Option<(&Transition, [Option<&VisualClip>; 2])> {
     let transition = track
         .transitions
         .iter()
         .find(|transition| transition.range.contains(at))?;
     let find = |id| track.clips.iter().find(|clip| clip.id == id);
-    Some((
-        transition,
-        find(transition.outgoing)?,
-        find(transition.incoming)?,
-    ))
+    let ids = transition.sides.clips();
+    let clips = ids.map(|id| id.and_then(find));
+    let is_whole = clips.iter().flatten().count() == ids.iter().flatten().count();
+    is_whole.then_some((transition, clips))
 }
 
 /// Какая доля времени перехода уже прошла.

@@ -146,7 +146,7 @@ mod tests {
             .unwrap()[0];
         let fade = crate::test_support::transition("cross_dissolve");
         project
-            .add_transition(video, next, seconds(1.0), fade)
+            .add_transition(crate::test_support::cut(video, next), seconds(1.0), fade)
             .unwrap();
         let middle = project
             .split_clips(&[video], seconds(3.0), LinkPolicy::IgnoreLinks)
@@ -154,9 +154,6 @@ mod tests {
         let [transition] = project.transitions() else {
             panic!("transition is lost");
         };
-        assert_eq!(
-            (transition.outgoing(), transition.incoming()),
-            (middle, next)
-        );
+        assert_eq!(transition.joint(), crate::test_support::cut(middle, next));
     }
 }

@@ -389,15 +389,23 @@ fn transitions_go_inside_or_pass_to_the_compound_and_back() {
     let (mut project, clips) = row_of_clips(3);
     let dissolve = || crate::test_support::transition("cross_dissolve");
     let inner = project
-        .add_transition(clips[0], clips[1], seconds(1.0), dissolve())
+        .add_transition(
+            crate::test_support::cut(clips[0], clips[1]),
+            seconds(1.0),
+            dissolve(),
+        )
         .unwrap();
     let edge = project
-        .add_transition(clips[1], clips[2], seconds(1.0), dissolve())
+        .add_transition(
+            crate::test_support::cut(clips[1], clips[2]),
+            seconds(1.0),
+            dissolve(),
+        )
         .unwrap();
     let (inside, folded) = fold(&mut project, &clips[..2]);
     assert_eq!(project.transitions().len(), 1);
     assert_eq!(project.transitions()[0].id(), edge);
-    assert_eq!(project.transitions()[0].outgoing(), folded[0]);
+    assert_eq!(project.transitions()[0].joint().outgoing(), Some(folded[0]));
     assert_eq!(
         project.montage(inside).unwrap().transitions()[0].id(),
         inner
@@ -408,8 +416,33 @@ fn transitions_go_inside_or_pass_to_the_compound_and_back() {
         project
             .transitions()
             .iter()
-            .any(|transition| transition.incoming() == clips[2])
+            .any(|transition| transition.joint().incoming() == Some(clips[2]))
     );
+}
+
+/// Появление клипа уезжает внутрь вместе с ним, а своё у составного клипа при разборе теряется, и
+/// об этом сказано.
+#[test]
+fn clip_edges_go_inside_with_their_clip_and_a_lost_one_is_named() {
+    use crate::model::creative::Joint;
+    let (mut project, clips) = row_of_clips(2);
+    let dissolve = || crate::test_support::transition("cross_dissolve");
+    let entrance = Joint::Entrance(clips[0]);
+    project
+        .add_transition(entrance, seconds(0.5), dissolve())
+        .unwrap();
+    let (inside, folded) = fold(&mut project, &clips);
+    assert!(project.transitions().is_empty());
+    let kept = project.montage(inside).unwrap().transitions()[0].joint();
+    assert_eq!(kept, entrance);
+
+    project
+        .add_transition(Joint::Exit(folded[0]), seconds(0.5), dissolve())
+        .unwrap();
+    let unfolded = project.unfold_compounds(&folded, LINKED).unwrap();
+    assert_eq!(unfolded.lost, [LostOnUnfold::Animation]);
+    let joints: Vec<_> = project.transitions().iter().map(|it| it.joint()).collect();
+    assert_eq!(joints, [Joint::Entrance(unfolded.clips[0])]);
 }
 
 #[test]
@@ -601,7 +634,11 @@ fn both_transitions_survive_a_change_of_length_inside() {
         let sound = project.linked_partners(clips[1])[0];
         for (left, right) in [(folded[0], clips[1]), (folded[1], sound)] {
             project
-                .add_transition(left, right, seconds(0.5), dissolve())
+                .add_transition(
+                    crate::test_support::cut(left, right),
+                    seconds(0.5),
+                    dissolve(),
+                )
                 .unwrap();
         }
         project.enter_sequence(inside).unwrap();

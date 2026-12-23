@@ -479,8 +479,10 @@ fn a_transition_moves_smoothly_between_blend_modes() {
     second.range = range(1.0, 2.0);
     let mut scene = timeline(vec![vec![plain(1, "FF0000")], vec![first, second]]);
     scene.visual_tracks[1].transitions = vec![Transition {
-        outgoing: 2,
-        incoming: 3,
+        sides: Sides::Both {
+            outgoing: 2,
+            incoming: 3,
+        },
         ..transition("cross_dissolve", &[], range(0.5, 1.5))
     }];
     let mut renderer = renderer();

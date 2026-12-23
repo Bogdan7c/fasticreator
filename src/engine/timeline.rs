@@ -416,7 +416,7 @@ impl<'plan> Transitions<'plan> {
         }
     }
 
-    /// Половины длительности переходов в начале и в конце клипа.
+    /// Половины длительности склеек с переходом в начале и в конце звукового клипа.
     fn halves(&self, clip: ClipId) -> (MediaTime, MediaTime) {
         let half = |found: Option<&creative::Transition>| {
             found.map_or(MediaTime::ZERO, |transition| {
@@ -424,8 +424,16 @@ impl<'plan> Transitions<'plan> {
             })
         };
         (
-            half(self.all.iter().find(|item| item.incoming() == clip)),
-            half(self.all.iter().find(|item| item.outgoing() == clip)),
+            half(
+                self.all
+                    .iter()
+                    .find(|item| item.joint().incoming() == Some(clip)),
+            ),
+            half(
+                self.all
+                    .iter()
+                    .find(|item| item.joint().outgoing() == Some(clip)),
+            ),
         )
     }
 }
@@ -453,30 +461,41 @@ fn visual_track(
                         .iter()
                         .find(|clip| clip.id() == id && clip.enabled())
                 };
-                shown(transition.incoming())?;
-                let outgoing = shown(transition.outgoing())?;
-                let cut = to_media_time(outgoing.timeline().end());
-                visual_transition(transition, cut, materials.permits)
+                let length = MediaTime::from_ticks(transition.duration().ticks());
+                let half = MediaTime::from_ticks(length.ticks() / 2);
+                let (sides, range) = match transition.joint() {
+                    creative::Joint::Cut { outgoing, incoming } => {
+                        shown(incoming)?;
+                        let cut = to_media_time(shown(outgoing)?.timeline().end());
+                        let sides = Sides::Both {
+                            outgoing: outgoing.value(),
+                            incoming: incoming.value(),
+                        };
+                        (sides, [cut.saturating_sub(half), cut.saturating_add(half)])
+                    }
+                    creative::Joint::Entrance(clip) => {
+                        let start = to_media_time(shown(clip)?.timeline().start());
+                        let sides = Sides::Entrance(clip.value());
+                        (sides, [start, start.saturating_add(length)])
+                    }
+                    creative::Joint::Exit(clip) => {
+                        let end = to_media_time(shown(clip)?.timeline().end());
+                        let sides = Sides::Exit(clip.value());
+                        (sides, [end.saturating_sub(length), end])
+                    }
+                };
+                // Отсутствующий или ещё не проверенный переход хранится в проекте, но здесь его
+                // нет: видны сами клипы.
+                let (settings, cost) = effects::transition(transition.kind(), materials.permits)?;
+                Some(Transition {
+                    sides,
+                    range: MediaRange::new(range[0], range[1]),
+                    settings,
+                    cost,
+                })
             })
             .collect(),
     }
-}
-
-/// Отсутствующий или ещё не проверенный переход хранится в проекте, но здесь это простая склейка.
-fn visual_transition(
-    transition: &creative::Transition,
-    cut: MediaTime,
-    permits: &EffectPermits,
-) -> Option<Transition> {
-    let (settings, cost) = effects::transition(transition.kind(), permits)?;
-    let half = MediaTime::from_ticks(transition.duration().ticks() / 2);
-    Some(Transition {
-        outgoing: transition.outgoing().value(),
-        incoming: transition.incoming().value(),
-        range: MediaRange::new(cut.saturating_sub(half), cut.saturating_add(half)),
-        settings,
-        cost,
-    })
 }
 
 fn visual_clip(clip: &PlaybackClip, materials: &Materials<'_>) -> Option<VisualClip> {

@@ -390,8 +390,7 @@ impl FrameRenderer {
         assembly.graph.clear(canvas, TRANSPARENT);
         for track in &timeline.visual_tracks {
             match transition::active(track, at) {
-                Some((transition, outgoing, incoming)) => {
-                    let sides = [outgoing, incoming];
+                Some((transition, sides)) => {
                     canvas = self.draw_transition(assembly, canvas, transition, sides)?;
                 }
                 None => {

@@ -12,7 +12,7 @@ use crate::model::sound_care::VoiceCare;
 use crate::model::speed_curve::SpeedRendering;
 // Импортируем стиль клипа: правка свойств приходит готовым значением.
 use crate::model::clip_style::ClipStyle;
-use crate::model::creative::{EffectKind, EffectPlacement};
+use crate::model::creative::{EffectKind, EffectPlacement, Joint};
 use crate::model::keyframe::{Easing, KeyframeParameter};
 use crate::model::text::TextEdit;
 // Импортируем устойчивые идентификаторы: команды работают только по ним.
@@ -338,10 +338,9 @@ pub enum EditorCommand {
         effect: EffectId,
         placement: EffectPlacement,
     },
-    // Добавить переход на конкретную соседнюю границу двух клипов.
+    // Добавить переход на склейку двух клипов или на край одного.
     AddTransition {
-        outgoing: ClipId,
-        incoming: ClipId,
+        joint: Joint,
         duration: Time,
         kind: EffectKind,
     },

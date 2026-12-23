@@ -1,7 +1,7 @@
 //! Слои эффектов: где встают, куда не пускаются и как уживаются с обычными клипами.
 
 use super::*;
-use crate::model::creative::EffectKind;
+use crate::model::creative::{EffectKind, Joint};
 use crate::model::effects::BuiltInEffect;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 
@@ -191,11 +191,27 @@ fn layers_are_not_joined_by_transitions() {
     let left = film.layer(BuiltInEffect::Tint, range(1.0, 3.0));
     let right = film.layer(BuiltInEffect::Vignette, range(3.0, 5.0));
     let dissolve = crate::test_support::transition("cross_dissolve");
-    let refused = film
-        .project
-        .add_transition(left, right, seconds(1.0), dissolve);
+    let refused = film.project.add_transition(
+        crate::test_support::cut(left, right),
+        seconds(1.0),
+        dissolve,
+    );
     assert_eq!(
         refused.map(|_| ()),
         Err(ClipOpError::EffectUnsupportedForClip)
     );
+
+    // Своей картинки, которая могла бы появиться, нет ни у слоя, ни у звука.
+    let film = &mut film.project;
+    let mut clips = film.tracks().iter().flat_map(|track| track.clips());
+    let sound = clips.find(|clip| clip.stream() == MediaKind::Audio);
+    let sound = sound.unwrap().id();
+    let fade = crate::test_support::transition("cross_dissolve");
+    for clip in [left, sound] {
+        let entrance = Joint::Entrance(clip);
+        let refused = film.add_transition(entrance, seconds(1.0), fade.clone());
+        assert_eq!(refused, Err(ClipOpError::EffectUnsupportedForClip));
+        let nowhere = film.joint_at(clip, seconds(0.0));
+        assert!(!matches!(nowhere, Ok(Joint::Entrance(_))), "{nowhere:?}");
+    }
 }

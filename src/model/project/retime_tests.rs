@@ -151,7 +151,11 @@ fn transitions_of_picture_and_sound_survive_the_change_of_speed() {
             let kind = crate::test_support::transition("cross_dissolve");
             montage
                 .project
-                .add_transition(outgoing, incoming, secs(1.0), kind)
+                .add_transition(
+                    crate::test_support::cut(outgoing, incoming),
+                    secs(1.0),
+                    kind,
+                )
                 .unwrap();
         }
         montage.retime(0, &times(speed)).unwrap();

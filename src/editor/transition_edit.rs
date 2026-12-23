@@ -19,7 +19,7 @@ pub fn remove_transition(
     })
 }
 
-/// Каждый переход пары получает `duration`, но не длиннее своих двух клипов.
+/// Каждый переход пары получает `duration`, но не длиннее, чем помещается в его клипы.
 pub fn resize_transition(
     document: &Project,
     transition: TransitionId,
@@ -34,13 +34,10 @@ pub fn resize_transition(
     })
 }
 
-/// Переход не длиннее ни одного из двух клипов.
+/// Самая большая длина, до которой этот переход можно растянуть.
 pub fn longest_transition(document: &Project, transition: &Transition) -> Time {
-    [transition.outgoing(), transition.incoming()]
-        .into_iter()
-        .filter_map(|clip| document.clip(clip))
-        .map(|clip| clip.duration())
-        .min()
+    document
+        .longest_transition(transition.joint())
         .unwrap_or(transition.duration())
 }
 

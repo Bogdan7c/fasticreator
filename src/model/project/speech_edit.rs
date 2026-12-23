@@ -337,11 +337,7 @@ impl Project {
     fn join(&mut self, left: ClipId, right: ClipId) -> Result<(), ClipOpError> {
         let next = self.clip(right).ok_or(ClipOpError::ClipNotFound)?;
         let (end, fade_out) = (next.end(), next.fades().fade_out());
-        for transition in &mut self.transitions {
-            if transition.outgoing() == right {
-                transition.set_outgoing(left);
-            }
-        }
+        self.hand_over_end(right, left);
         self.delete_clip(right)?;
         self.trim_clip(left, ClipEdge::End, end)?;
         let clip = self.editable_clip_mut(left)?;

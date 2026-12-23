@@ -460,8 +460,11 @@ pub enum EffectKindFile {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TransitionFile {
     pub id: u64,
-    pub outgoing: u64,
-    pub incoming: u64,
+    /// Без уходящего клипа это появление, без приходящего — уход.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outgoing: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incoming: Option<u64>,
     pub duration_ticks: i64,
     pub kind: EffectKindFile,
 }
@@ -531,21 +534,6 @@ pub struct StyleFile {
     pub denoise: bool,
     // Автоматическое кадрирование.
     pub auto_reframe: bool,
-    // Выбранная анимация появления.
-    pub animation: Option<AnimationFile>,
-}
-
-// Анимация появления клипа в файле.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-// Записываем вид анимации строчным именем.
-#[serde(rename_all = "lowercase")]
-pub enum AnimationFile {
-    // Проявление.
-    Fade,
-    // Выезд.
-    Slide,
-    // Наплыв.
-    Zoom,
 }
 
 // Маркер линейки в файле.

@@ -8,7 +8,7 @@
 use super::seats::{Growth, Newcomers, Presence, suits_main_track};
 use super::stacking::FoldedPicture;
 use super::{Montage, Project, Track};
-use crate::model::creative::Transition;
+use crate::model::creative::{Joint, Transition};
 use crate::model::ids::{ClipId, CompoundId, TrackId};
 use crate::model::media::MediaKind;
 use crate::model::project::{
@@ -147,7 +147,10 @@ impl Project {
         let (inside, outside): (Vec<_>, Vec<_>) = std::mem::take(&mut self.transitions)
             .into_iter()
             .partition(|transition| {
-                chosen.contains(&transition.outgoing()) && chosen.contains(&transition.incoming())
+                transition
+                    .joint()
+                    .clips()
+                    .all(|clip| chosen.contains(&clip))
             });
         montage.transitions = inside;
         self.transitions = outside;
@@ -225,26 +228,29 @@ impl Project {
         };
         let mut handed = Vec::new();
         for transition in before {
-            let ends = [transition.outgoing(), transition.incoming()];
+            // Появление и уход принадлежат самому ушедшему клипу.
+            let Joint::Cut { outgoing, incoming } = transition.joint() else {
+                continue;
+            };
+            let ends = [outgoing, incoming];
             if !ends.iter().any(|end| gone.contains(end)) {
                 continue;
             }
             let pairs = candidates(ends[0]).into_iter().flat_map(|left| {
                 candidates(ends[1])
                     .into_iter()
-                    .map(move |right| (left, right))
+                    .map(move |right| Joint::Cut {
+                        outgoing: left,
+                        incoming: right,
+                    })
             });
-            let fits = |(left, right): &(ClipId, ClipId)| {
-                self.validate_transition_for_restore(*left, *right, transition.duration())
-                    .is_ok()
-            };
+            let fits = |joint: &Joint| self.has_room_for(*joint, transition.duration());
             // Переход внутри ушедшего ушёл вместе с ним: оба его конца заменять нельзя.
             let moved_inside = ends.iter().all(|end| gone.contains(end));
-            if let Some((left, right)) = pairs.into_iter().find(fits).filter(|_| !moved_inside) {
+            if let Some(joint) = pairs.into_iter().find(fits).filter(|_| !moved_inside) {
                 handed.push(Transition::new(
                     transition.id(),
-                    left,
-                    right,
+                    joint,
                     transition.duration(),
                     transition.kind().clone(),
                 ));

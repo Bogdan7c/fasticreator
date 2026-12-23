@@ -1,11 +1,12 @@
-//! Переходы на дорожке: полоска поверх склейки, которую можно выделить, растянуть и удалить.
+//! Переходы на дорожке: полоска поверх склейки или на краю клипа. Её можно выделить, растянуть и
+//! удалить.
 
 use super::TimelineAction;
 use super::clips::{CLIP_VERTICAL_INSET_PX, ClipsContext};
 use crate::config::AppTheme;
 use crate::editor::EditorAction;
 use crate::editor::transition_edit::{longest_transition, remove_transition, resize_transition};
-use crate::model::creative::Transition;
+use crate::model::creative::{Joint, Transition};
 use crate::model::project::{LinkPolicy, Project, Track};
 use crate::model::time::Time;
 use crate::state::UiState;
@@ -44,18 +45,17 @@ pub(super) fn show(
         return;
     }
     for transition in ctx.document.transitions() {
-        let Some(outgoing) = track.clip(transition.outgoing()) else {
+        let Some(span) = Span::of(track, transition.joint()) else {
             continue;
         };
-        let cut = outgoing.end();
-        let Some(rect) = bar_rect(ctx, transition, cut, row) else {
+        let Some(rect) = bar_rect(ctx, transition, span, row) else {
             continue;
         };
         show_bar(
             ui,
             ctx,
             state,
-            (transition, cut),
+            (transition, span),
             rect.intersect(area),
             rect,
             actions,
@@ -63,16 +63,61 @@ pub(super) fn show(
     }
 }
 
-fn bar_rect(ctx: ClipsContext<'_>, transition: &Transition, cut: Time, row: Rect) -> Option<Rect> {
-    let half = transition.duration().ticks() / 2;
-    let at = |ticks: i64| ctx.frame.screen_x(ctx.view, Time::from_ticks(ticks));
-    let (left, right) = (at(cut.ticks() - half), at(cut.ticks() + half));
-    let center = (left + right) / 2.0;
-    let width = (right - left).max(MIN_WIDTH);
+/// Куда от своего места растёт переход.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Growth {
+    /// В обе стороны от склейки: край проходит половину длины.
+    BothWays,
+    /// От начала клипа вправо.
+    Right,
+    /// От конца клипа влево.
+    Left,
+}
+
+/// Момент, к которому переход привязан, и направление его роста.
+#[derive(Debug, Clone, Copy)]
+struct Span {
+    place: Time,
+    growth: Growth,
+}
+
+impl Span {
+    /// `None` — переход стоит на другой дорожке.
+    fn of(track: &Track, joint: Joint) -> Option<Self> {
+        let (place, growth) = match joint {
+            Joint::Cut { outgoing, .. } => (track.clip(outgoing)?.end(), Growth::BothWays),
+            Joint::Entrance(clip) => (track.clip(clip)?.start(), Growth::Right),
+            Joint::Exit(clip) => (track.clip(clip)?.end(), Growth::Left),
+        };
+        Some(Self { place, growth })
+    }
+
+    /// Начало и конец перехода длиной `duration`.
+    fn ends(self, duration: Time) -> [Time; 2] {
+        let (place, length) = (self.place.ticks(), duration.ticks());
+        let (before, after) = match self.growth {
+            Growth::BothWays => (length / 2, length / 2),
+            Growth::Right => (0, length),
+            Growth::Left => (length, 0),
+        };
+        [place - before, place + after].map(Time::from_ticks)
+    }
+}
+
+fn bar_rect(ctx: ClipsContext<'_>, transition: &Transition, span: Span, row: Rect) -> Option<Rect> {
+    let ends = span.ends(transition.duration());
+    let [left, right] = ends.map(|at| ctx.frame.screen_x(ctx.view, at));
+    let missing = (MIN_WIDTH - (right - left)).max(0.0);
+    // Узкая полоска расширяется туда же, куда растёт: на краю клипа она не вылезает из него.
+    let (left, right) = match span.growth {
+        Growth::BothWays => (left - missing / 2.0, right + missing / 2.0),
+        Growth::Right => (left, right + missing),
+        Growth::Left => (left - missing, right),
+    };
     let bottom = row.max.y - CLIP_VERTICAL_INSET_PX;
     let height = (row.height() - 2.0 * CLIP_VERTICAL_INSET_PX) * HEIGHT_SHARE;
     let rect = Rect::from_x_y_ranges(
-        Rangef::new(center - width / 2.0, center + width / 2.0),
+        Rangef::new(left, right),
         Rangef::new(bottom - height, bottom),
     );
     rect.intersects(ctx.frame.clips_at(row)).then_some(rect)
@@ -82,7 +127,7 @@ fn show_bar(
     ui: &mut Ui,
     ctx: ClipsContext<'_>,
     state: &mut UiState,
-    (transition, cut): (&Transition, Time),
+    (transition, span): (&Transition, Span),
     visible: Rect,
     rect: Rect,
     actions: &mut Vec<TimelineAction>,
@@ -101,6 +146,7 @@ fn show_bar(
     paint_bar(
         &ui.painter_at(visible),
         rect,
+        span.growth,
         if selected || response.hovered() {
             ctx.config.theme.accent
         } else {
@@ -108,8 +154,16 @@ fn show_bar(
         },
         &ctx.config.theme,
     );
-    let near_edge =
-        |at: Pos2| (at.x - rect.left()).min(rect.right() - at.x) < EDGE.min(rect.width() / 3.0);
+    let near_edge = |at: Pos2| {
+        let (from_left, from_right) = (at.x - rect.left(), rect.right() - at.x);
+        let distance = match span.growth {
+            Growth::BothWays => from_left.min(from_right),
+            // Другой край — это край самого клипа.
+            Growth::Right => from_right,
+            Growth::Left => from_left,
+        };
+        distance < EDGE.min(rect.width() / 3.0)
+    };
     // Длину меняет только край: нажатие в середину полоски не должно её схлопывать.
     // Полоска меняется под указателем, поэтому захват решается один раз, в начале жеста.
     if response.drag_started()
@@ -135,7 +189,7 @@ fn show_bar(
         && let Some(pointer) = response.interact_pointer_pos()
     {
         let at = ctx.frame.time_at_screen_x(ctx.view, pointer.x);
-        let duration = dragged_duration(ctx.document, transition, cut, grab, at);
+        let duration = dragged_duration(ctx.document, transition, span, grab, at);
         let command = resize_transition(ctx.document, transition.id(), duration, links);
         actions.push(EditorAction::Preview(command).into());
     }
@@ -160,34 +214,44 @@ fn show_bar(
     ));
 }
 
-/// Переход растёт в обе стороны от склейки: край проходит половину его длины. Длительность
-/// кратна двум кадрам, не короче двух кадров и не длиннее любого из двух клипов.
+/// Длина под указателем: целое число кадров и не больше, чем помещается. На склейке край проходит
+/// половину длины, поэтому она меняется по два кадра.
 fn dragged_duration(
     document: &Project,
     transition: &Transition,
-    cut: Time,
+    span: Span,
     grab: EdgeGrab,
     at: Time,
 ) -> Time {
     let frame = document.settings().frame_rate().frame_duration().ticks();
     let longest = longest_transition(document, transition).ticks();
-    let from_cut = |time: Time| (time.ticks() - cut.ticks()).abs();
-    let outward = from_cut(at) - from_cut(grab.pressed_at);
+    let sides = match span.growth {
+        Growth::BothWays => 2,
+        Growth::Right | Growth::Left => 1,
+    };
+    let distance = |time: Time| (time.ticks() - span.place.ticks()).abs();
+    let outward = distance(at) - distance(grab.pressed_at);
     let in_frames = |ticks: i64| (ticks as f64 / frame as f64).round() as i64;
     if in_frames(outward) == 0 {
-        // Край на своём месте: длина прежняя, даже если она не кратна двум кадрам.
+        // Край на своём месте: длина прежняя, даже если она не кратна кадрам.
         return grab.length;
     }
-    let half = in_frames(grab.length.ticks() / 2 + outward).max(1);
-    Time::from_ticks((half * 2 * frame).min(longest))
+    let side = in_frames(grab.length.ticks() / sides + outward).max(1);
+    Time::from_ticks((side * sides * frame).min(longest))
 }
 
-/// Полоска с «бабочкой»: общепринятый знак перехода в монтажных программах.
-fn paint_bar(painter: &Painter, rect: Rect, color: Color32, theme: &AppTheme) {
+/// Полоска с «бабочкой»: общепринятый знак перехода в монтажных программах. У перехода на краю
+/// клипа одно крыло — со стороны картинки.
+fn paint_bar(painter: &Painter, rect: Rect, growth: Growth, color: Color32, theme: &AppTheme) {
     painter.rect_filled(rect, 3.0, theme.transition_fill);
     let (center, half_height) = (rect.center(), rect.height() * 0.28);
     let half_width = (rect.width() * 0.4).min(half_height * 1.6);
-    for side in [-half_width, half_width] {
+    let wings: &[f32] = match growth {
+        Growth::BothWays => &[-half_width, half_width],
+        Growth::Right => &[half_width],
+        Growth::Left => &[-half_width],
+    };
+    for &side in wings {
         painter.add(Shape::convex_polygon(
             vec![
                 center,

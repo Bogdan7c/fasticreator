@@ -1,6 +1,6 @@
 //! Переходы в файле: ручки, копия своего перехода и то, чего программа не знает.
 use crate::model::{
-    creative::EffectKind,
+    creative::{EffectKind, Joint},
     media::{MediaKind, MediaSourceSpec, MediaStreams},
     project::{ClipSpec, Project, Speed, TrackKind},
     time::{Time, TimeRange},
@@ -28,7 +28,7 @@ fn joined_by(kind: EffectKind) -> Project {
         project.add_clip(track, spec).unwrap()
     });
     project
-        .add_transition(first, second, seconds(1.0), kind)
+        .add_transition(crate::test_support::cut(first, second), seconds(1.0), kind)
         .unwrap();
     project
 }
@@ -88,7 +88,7 @@ fn a_missing_transition_keeps_its_place_and_its_knobs() {
 #[test]
 fn an_effect_in_the_wrong_place_is_kept_but_not_used() {
     let mut project = joined_by(own_transition());
-    let clip = project.transitions()[0].outgoing();
+    let clip = project.transitions()[0].joint().outgoing().unwrap();
     project.add_clip_effect(clip, sample_effect()).unwrap();
     let mut file = file_of(&project);
     let joined = file["project"]["transitions"][0]["kind"].clone();
@@ -100,4 +100,38 @@ fn an_effect_in_the_wrong_place_is_kept_but_not_used() {
     for kind in [opened.transitions()[0].kind(), placed.kind()] {
         assert!(matches!(kind, EffectKind::Unknown(effect) if effect.copy.is_some()));
     }
+}
+
+#[test]
+fn an_entrance_and_an_exit_travel_with_the_project() {
+    let mut project = joined_by(transition("wipe"));
+    let clips = project.tracks()[0].clips();
+    let (entrance, exit) = (Joint::Entrance(clips[0].id()), Joint::Exit(clips[1].id()));
+    for joint in [entrance, exit] {
+        project
+            .add_transition(joint, seconds(0.5), transition("slide"))
+            .unwrap();
+    }
+    let mut file = file_of(&project);
+    let opened = reopen(&file);
+    assert_eq!(opened.transitions(), project.transitions());
+    let saved = &file["project"]["transitions"][1];
+    assert!(saved.get("outgoing").is_none() && saved["incoming"].is_u64());
+
+    // Ни одного клипа, два перехода на одном месте, длиннее половины клипа — такого не бывает.
+    let refused = |file: &Value| decode(&serde_json::to_vec(file).unwrap()).is_err();
+    let whole = file.clone();
+    let transitions = |file: &mut Value| file["project"]["transitions"].take();
+    let mut placeless = transitions(&mut file);
+    placeless[1].as_object_mut().unwrap().remove("incoming");
+    file["project"]["transitions"] = placeless;
+    assert!(refused(&file));
+    let mut twice = whole.clone();
+    twice["project"]["transitions"][2]["outgoing"] = Value::Null;
+    twice["project"]["transitions"][2]["incoming"] =
+        whole["project"]["transitions"][1]["incoming"].clone();
+    assert!(refused(&twice));
+    let mut long = whole;
+    long["project"]["transitions"][1]["duration_ticks"] = json!(seconds(2.0).ticks());
+    assert!(refused(&long));
 }
