@@ -453,6 +453,13 @@ pub(crate) fn veil_error_text(error: &EngineError) -> String {
     }
 }
 
+pub(crate) fn steady_error_text(error: &EngineError) -> String {
+    match error {
+        EngineError::NothingToTrack => "There is nothing to hold on to in this clip.".to_owned(),
+        _ => engine_error_text(error),
+    }
+}
+
 /// Чем кончился баланс звука.
 pub(crate) fn balanced_text(loudness: f64) -> String {
     format!("Sound balanced at {loudness:.1} LUFS.")

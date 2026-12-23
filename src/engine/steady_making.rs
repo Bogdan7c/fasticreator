@@ -1,0 +1,216 @@
+//! Стабилизация глазами приложения: просьбы документа становятся заказами движку, а готовые пути —
+//! переводом точек, по которому едут титры, маски и ручки.
+use super::to_media_time;
+use crate::model::{
+    mask::MaskVector,
+    project::Project,
+    steadiness::{Steadiness, SteadyMode, SteadyOrder, SteadyPath, SteadyPicture, SteadyPictures},
+    time::Time,
+};
+use media_engine::{
+    steady::{
+        Filmed, HeldFrame, Hold, Steadied, SteadyBy, SteadyMaker, SteadyNeed, SteadyProgress,
+        SteadyShelf, SteadyWish,
+    },
+    time::MediaRange,
+};
+use std::sync::Arc;
+
+/// Окно соседей при полной силе, в секундах.
+const WIDEST_WINDOW: f64 = 2.0;
+
+impl SteadyPath for Steadied {
+    fn place(&self, moment: Time, point: MaskVector) -> MaskVector {
+        from_engine(Self::place(self, to_media_time(moment), to_engine(point)))
+    }
+
+    fn origin(&self, moment: Time, point: MaskVector) -> MaskVector {
+        from_engine(Self::origin(self, to_media_time(moment), to_engine(point)))
+    }
+
+    fn turn(&self, moment: Time) -> (f32, f32) {
+        let (growth, angle) = Self::turn(self, to_media_time(moment));
+        (growth as f32, angle as f32)
+    }
+}
+
+fn to_engine(point: MaskVector) -> [f64; 2] {
+    [f64::from(point.x), f64::from(point.y)]
+}
+
+fn from_engine([x, y]: [f64; 2]) -> MaskVector {
+    MaskVector::new(x as f32, y as f32)
+}
+
+/// Заказ движку. `None` — файла нет на месте или предмет пропал.
+pub(crate) fn need_of(project: &Project, order: &SteadyOrder) -> Option<SteadyNeed> {
+    let source = project.media_source(order.source)?;
+    let steadiness = &order.steadiness;
+    let hold = match steadiness.mode() {
+        SteadyMode::Smooth => Hold::Smooth {
+            window: window_of(steadiness),
+        },
+        SteadyMode::Tripod | SteadyMode::Object(_) => Hold::Tripod,
+    };
+    let span = order.span;
+    let by = match steadiness.mode() {
+        SteadyMode::Smooth | SteadyMode::Tripod => SteadyBy::Camera(Filmed {
+            source: source.asset_path()?.into(),
+            profile: source.color().profile(),
+            span: MediaRange::new(to_media_time(span.start()), to_media_time(span.end())),
+        }),
+        SteadyMode::Object(object) => {
+            let size = source.frame_size()?;
+            let object = project.tracked_objects().get(object)?;
+            let points = object.path().points().iter();
+            // Кадры за краями клипа незачем: держать предмет там пришлось бы ценой лишнего
+            // приближения.
+            let seen = points.filter(|point| span.start() <= point.from && point.from < span.end());
+            SteadyBy::Object {
+                aspect: f64::from(size.height()) / f64::from(size.width()),
+                frames: seen
+                    .map(|point| HeldFrame {
+                        from: to_media_time(point.from),
+                        place: to_engine(point.pose.place),
+                    })
+                    .collect(),
+            }
+        }
+    };
+    let wish = SteadyWish {
+        hold,
+        most_zoom: 1.0 + f64::from(steadiness.most_zoom()) / 100.0,
+    };
+    Some(SteadyNeed { by, wish })
+}
+
+/// Сила в процентах → окно в секундах. Квадрат: у слабой стабилизации ползунок точнее.
+fn window_of(steadiness: &Steadiness) -> f64 {
+    WIDEST_WINDOW * (f64::from(steadiness.strength()) / 100.0).powi(2)
+}
+
+/// Готовые пути камеры и просьбы, которым они отвечают.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ReadyPaths(Arc<[(SteadyOrder, Arc<Steadied>)]>);
+
+impl ReadyPaths {
+    pub(crate) fn get(&self, order: &SteadyOrder) -> Option<&Arc<Steadied>> {
+        let mut known = self.0.iter();
+        known
+            .find(|(known, _)| known == order)
+            .map(|(_, path)| path)
+    }
+
+    /// Те же пути для документа.
+    pub(crate) fn pictures(&self) -> SteadyPictures {
+        let ready = self.0.iter();
+        ready
+            .map(|(order, path)| (*order, SteadyPicture::new(path.clone())))
+            .collect()
+    }
+}
+
+impl FromIterator<(SteadyOrder, Arc<Steadied>)> for ReadyPaths {
+    fn from_iter<T: IntoIterator<Item = (SteadyOrder, Arc<Steadied>)>>(ready: T) -> Self {
+        Self(ready.into_iter().collect())
+    }
+}
+
+/// Тот, кто считает пути открытого монтажа.
+pub(crate) trait SteadyMaking {
+    /// Говорит, что нужно теперь; прежние просьбы забываются.
+    fn want(&mut self, needs: Vec<SteadyNeed>);
+    /// `None`: об этом не просили.
+    fn progress(&self, need: &SteadyNeed) -> Option<SteadyProgress>;
+    /// Что показывать сейчас: готовый путь или прежний, пока считается новый.
+    fn shown(&self, need: &SteadyNeed) -> Option<Arc<Steadied>>;
+    /// Меняется с каждым готовым ответом.
+    fn edition(&self) -> u64;
+}
+
+/// Настоящая работа: на видеокарте окна, в своём потоке.
+pub(crate) struct GpuSteadyMaking(SteadyMaker);
+
+impl GpuSteadyMaking {
+    /// `wake` будит окно, когда готов ещё один путь.
+    pub(crate) fn new(
+        gpu: gpu::Gpu,
+        shelf: SteadyShelf,
+        wake: impl Fn() + Send + 'static,
+    ) -> std::io::Result<Self> {
+        SteadyMaker::start(gpu, shelf, wake).map(Self)
+    }
+}
+
+impl SteadyMaking for GpuSteadyMaking {
+    fn want(&mut self, needs: Vec<SteadyNeed>) {
+        self.0.want(needs);
+    }
+
+    fn progress(&self, need: &SteadyNeed) -> Option<SteadyProgress> {
+        self.0.progress(need)
+    }
+
+    fn shown(&self, need: &SteadyNeed) -> Option<Arc<Steadied>> {
+        self.0.shown(need)
+    }
+
+    fn edition(&self) -> u64 {
+        self.0.edition()
+    }
+}
+
+/// Работа для проверок окна: ответ задаёт тест.
+#[cfg(test)]
+pub(crate) mod fake {
+    use super::*;
+    use std::sync::{Mutex, MutexGuard};
+
+    #[derive(Default)]
+    pub(crate) struct FakeState {
+        pub(crate) wanted: Vec<SteadyNeed>,
+        /// Один ответ на все просьбы. `None` — работа только началась.
+        pub(crate) progress: Option<SteadyProgress>,
+        pub(crate) edition: u64,
+    }
+
+    /// Копия указывает на ту же работу: одна у приложения, другая у теста.
+    #[derive(Clone, Default)]
+    pub(crate) struct FakeSteadyMaking(Arc<Mutex<FakeState>>);
+
+    impl FakeSteadyMaking {
+        pub(crate) fn state(&self) -> MutexGuard<'_, FakeState> {
+            self.0.lock().unwrap()
+        }
+
+        pub(crate) fn answer(&self, progress: SteadyProgress) {
+            let mut state = self.state();
+            state.progress = Some(progress);
+            state.edition += 1;
+        }
+    }
+
+    impl SteadyMaking for FakeSteadyMaking {
+        fn want(&mut self, needs: Vec<SteadyNeed>) {
+            self.state().wanted = needs;
+        }
+
+        fn progress(&self, need: &SteadyNeed) -> Option<SteadyProgress> {
+            let state = self.state();
+            let progress = state.progress.clone();
+            let is_wanted = state.wanted.contains(need);
+            is_wanted.then(|| progress.unwrap_or(SteadyProgress::Working(0.0)))
+        }
+
+        fn shown(&self, need: &SteadyNeed) -> Option<Arc<Steadied>> {
+            match self.progress(need)? {
+                SteadyProgress::Ready(steadied) => Some(steadied),
+                SteadyProgress::Working(_) | SteadyProgress::Failed(_) => None,
+            }
+        }
+
+        fn edition(&self) -> u64 {
+            self.state().edition
+        }
+    }
+}

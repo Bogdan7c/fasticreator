@@ -4,6 +4,7 @@ use crate::model::{
     effects::EffectTarget,
     ids::{ClipId, MaskId, MediaId, ObjectId},
     keyframe::StyleParameter,
+    steadiness::SteadyMode,
     time::Time,
     tracking::{FitEdit, Follow, MotionPath, NOWHERE, ObjectSpec, TrackedObjects, WhenHidden},
 };
@@ -12,13 +13,18 @@ use crate::model::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Follower {
     Clip(ClipId),
-    Mask { clip: ClipId, mask: MaskId },
+    Mask {
+        clip: ClipId,
+        mask: MaskId,
+    },
+    /// Кадр самого клипа: стабилизация держит предмет на месте.
+    Frame(ClipId),
 }
 
 impl Follower {
     pub const fn clip(self) -> ClipId {
         match self {
-            Self::Clip(clip) | Self::Mask { clip, .. } => clip,
+            Self::Clip(clip) | Self::Mask { clip, .. } | Self::Frame(clip) => clip,
         }
     }
 }
@@ -150,10 +156,15 @@ impl Project {
         object: ObjectId,
         at: Time,
     ) -> Result<EditOutcome, ClipOpError> {
+        if let Follower::Frame(clip) = follower {
+            return self.hold_object(clip, object);
+        }
         let follow = self
             .follow_from_here(follower, object, at)
             .ok_or(ClipOpError::FollowRejected)?;
         match follower {
+            // Кадр держится за предмет стабилизацией, а не привязкой.
+            Follower::Frame(_) => Err(ClipOpError::FollowRejected),
             Follower::Clip(clip) => self.set_clip_follow(clip, Some(follow), at),
             Follower::Mask { clip, mask } => {
                 let follow = Some(follow);
@@ -166,6 +177,14 @@ impl Project {
                 self.edit_clip_mask(clip, edit)
             }
         }
+    }
+
+    /// Стабилизация клипа держит предмет на месте. Остальные её ручки не меняются.
+    fn hold_object(&mut self, clip: ClipId, object: ObjectId) -> Result<EditOutcome, ClipOpError> {
+        let known = self.clip(clip).ok_or(ClipOpError::ClipNotFound)?;
+        let steadiness = known.steadiness().copied();
+        let steadiness = steadiness.unwrap_or_default();
+        self.set_clip_steadiness(clip, Some(steadiness.with_mode(SteadyMode::Object(object))))
     }
 
     pub const fn tracked_objects(&self) -> &TrackedObjects {
@@ -311,6 +330,7 @@ impl Project {
         let follow = match follower {
             Follower::Clip(_) => Follow::beside(object, NOWHERE, corners),
             Follower::Mask { .. } => Follow::covering(object, NOWHERE, corners),
+            Follower::Frame(_) => return None,
         };
         self.counted_from_here(follower, follow, at)
     }
@@ -330,12 +350,14 @@ impl Project {
         match follower {
             Follower::Clip(_) => target.follow = Some(plain),
             Follower::Mask { mask, .. } => target.mask_mut(mask)?.set_follow(Some(plain)),
+            Follower::Frame(_) => return None,
         }
         let sights = trial.sights_of(clip);
         let target = trial.clip(clip)?;
         let carry = match follower {
             Follower::Clip(_) => target.carry_at(at, &sights)?,
             Follower::Mask { mask, .. } => target.mask_carry_at(target.mask(mask)?, at, &sights)?,
+            Follower::Frame(_) => return None,
         };
         Some(Follow {
             home: carry.target(),
@@ -386,6 +408,13 @@ impl Clip {
     fn forget_lost_objects(&mut self, objects: &TrackedObjects) {
         let exists = |follow: &Follow| objects.get(follow.object).is_some();
         self.follow = self.follow.filter(exists);
+        // Держаться больше не за что: клип снова показан как снят.
+        self.steadiness = self
+            .steadiness
+            .filter(|steadiness| match steadiness.mode() {
+                SteadyMode::Object(object) => objects.get(object).is_some(),
+                SteadyMode::Smooth | SteadyMode::Tripod => true,
+            });
         self.change_mask_animation(|mask| {
             let kept = mask.follow().copied().filter(exists);
             mask.set_follow(kept);

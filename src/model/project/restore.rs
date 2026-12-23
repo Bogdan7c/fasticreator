@@ -11,6 +11,7 @@ use crate::model::sound_care::VoiceCare;
 use crate::model::sound_mix::TrackMix;
 use crate::model::source_color::SourceColor;
 use crate::model::speech_fixes::SpeechFix;
+use crate::model::steadiness::Steadiness;
 use std::collections::{HashMap, HashSet};
 
 // Импортируем стиль клипа: описание приносит его целиком.
@@ -98,6 +99,7 @@ pub struct ClipRestore {
     /// Плавное появление и исчезновение.
     pub fades: ClipFades,
     pub voice_care: VoiceCare,
+    pub steadiness: Option<Steadiness>,
     // Внешний вид клипа: свойства инспектора.
     pub style: ClipStyle,
     // Проверенные keyframe-дорожки клипа.
@@ -446,6 +448,7 @@ impl Project {
                     effects: clip.effects,
                     masks: clip.masks,
                     follow: clip.follow,
+                    steadiness: clip.steadiness,
                     // Метка связи с другими экземплярами того же материала.
                     link,
                 };
@@ -656,6 +659,7 @@ mod tests {
             enabled: true,
             fades: Default::default(),
             voice_care: Default::default(),
+            steadiness: None,
             // Свойства по умолчанию.
             style: ClipStyle::default(),
             // Тестовый клип без анимации хранит только постоянный style.

@@ -5,6 +5,7 @@
 // Импортируем вид анимации и свойства клипа: их записывает инспектор.
 use super::schema::{ClipMotionFile, FadesFile, SoundRoleFile};
 use super::speed::speed_points_file;
+use super::steadiness::steadiness_file;
 use super::text::text_presentation_file;
 use super::tracking::{follow_file, object_file};
 use crate::model::blend::BlendMode;
@@ -296,6 +297,7 @@ fn clip_file(clip: &Clip) -> ClipFile {
         effect_folders: clip.effects().folders().iter().map(folder_file).collect(),
         masks: masks_file(clip.masks()),
         follow: clip.follow().map(follow_file),
+        steadiness: clip.steadiness().map(steadiness_file),
         // Метка связи с другими экземплярами того же материала.
         link: clip.link().map(|group| group.value()),
     }
@@ -499,6 +501,7 @@ mod tests {
                         enabled: true,
                         fades: Default::default(),
                         voice_care: Default::default(),
+                        steadiness: None,
                         // Свойства по умолчанию.
                         style: ClipStyle::default(),
                         // В тесте нет анимируемых дорожек.

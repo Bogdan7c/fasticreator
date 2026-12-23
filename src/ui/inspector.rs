@@ -29,6 +29,7 @@ mod sections;
 /// Ручки-кривые, градиенты и сетки.
 mod shape_knobs;
 mod source_color;
+mod steadiness;
 mod tabs;
 mod timing;
 mod titles;
@@ -204,6 +205,7 @@ pub fn show(
         masks,
         titles,
         cleaning: &state.voice_cleaning,
+        steady: &state.steady,
         effects: &state.effects,
         effect_notes: &state.effect_notes,
         effect_presets: &state.effect_presets,

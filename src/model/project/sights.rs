@@ -8,8 +8,9 @@ use crate::model::{
     clip_style::ClipStyle,
     creative::EffectStack,
     ids::{ClipId, MediaId, ObjectId},
-    mask::{Mask, MaskAnchor, MaskLook, MaskPlane, MaskStack},
+    mask::{Mask, MaskAnchor, MaskLook, MaskPlane, MaskStack, MaskVector},
     media::MediaKind,
+    steadiness::SteadyPicture,
     time::{TICKS_PER_SECOND, Time, TimeRange},
     tracking::{
         Absence, Carry, Corners, Follow, Pose, Sight, SurfaceSight, TrackedObject, Trust,
@@ -67,6 +68,8 @@ struct ObjectView {
 pub struct ClipSights {
     carrier: Option<Arc<ObjectView>>,
     masks: Vec<Arc<ObjectView>>,
+    /// Куда стабилизация сдвигает картинку самого клипа.
+    steady: Option<SteadyPicture>,
 }
 
 impl Stage {
@@ -144,20 +147,53 @@ impl ObjectView {
 }
 
 /// Картинка файла на экране: перевод её долей в кадр проекта и обратно.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) struct ShownPicture {
     /// Ширина картинки в кадре проекта, пока клип не тронут.
     width: f32,
     plane: MaskPlane,
     /// Клип и сам может лежать на чьей-то поверхности.
     laid: Projection,
+    /// Стабилизация и момент файла: до всего остального кадр ещё и выправлен.
+    steady: Option<(SteadyPicture, Time)>,
 }
 
 impl ShownPicture {
+    /// То же, но отсчёт на самой выправленной картинке, а не на снятой.
+    fn on_steadied(self) -> Self {
+        Self {
+            steady: None,
+            ..self
+        }
+    }
+
+    /// Точка снятой картинки на выправленной, в её ширинах.
+    fn steadied(&self, point: MaskVector) -> MaskVector {
+        self.steady
+            .as_ref()
+            .map_or(point, |(steady, at)| steady.path().place(*at, point))
+    }
+
+    /// И обратно.
+    fn filmed(&self, point: MaskVector) -> MaskVector {
+        self.steady
+            .as_ref()
+            .map_or(point, |(steady, at)| steady.path().origin(*at, point))
+    }
+
+    /// Во сколько раз выправленный кадр крупнее снятого и на сколько повёрнут.
+    fn turn(&self) -> (f32, f32) {
+        self.steady
+            .as_ref()
+            .map_or((1.0, 0.0), |(steady, at)| steady.path().turn(*at))
+    }
+
     pub(super) fn pose_to_frame(&self, pose: &Pose) -> Pose {
+        let (growth, angle) = self.turn();
         let shown = self.plane.pose_to_frame(&Pose {
-            place: pose.place.times(self.width),
-            ..*pose
+            place: self.steadied(pose.place).times(self.width),
+            scale: pose.scale * growth,
+            rotation: pose.rotation + angle,
         });
         carried(&self.laid, shown)
     }
@@ -165,15 +201,17 @@ impl ShownPicture {
     pub(super) fn pose_to_picture(&self, pose: &Pose) -> Pose {
         let flat = self.laid.back().map_or(*pose, |back| carried(&back, *pose));
         let own = self.plane.pose_on(&flat);
+        let (growth, angle) = self.turn();
         Pose {
-            place: own.place.times(1.0 / self.width),
-            ..own
+            place: self.filmed(own.place.times(1.0 / self.width)),
+            scale: own.scale / growth,
+            rotation: own.rotation - angle,
         }
     }
 
     pub(super) fn corners_to_frame(&self, corners: Corners) -> Corners {
         corners.map(|corner| {
-            let shown = self.plane.to_frame(corner.times(self.width));
+            let shown = self.plane.to_frame(self.steadied(corner).times(self.width));
             projected(&self.laid, shown).unwrap_or(shown)
         })
     }
@@ -184,9 +222,8 @@ impl ShownPicture {
         let own = corners.map(|corner| {
             let flat = projected(&back, corner);
             is_whole &= flat.is_some();
-            self.plane
-                .place_on(flat.unwrap_or(corner))
-                .times(1.0 / self.width)
+            let shown = self.plane.place_on(flat.unwrap_or(corner));
+            self.filmed(shown.times(1.0 / self.width))
         });
         is_whole.then_some(own)
     }
@@ -209,6 +246,10 @@ impl Clip {
             width,
             plane: MaskPlane::new(MaskAnchor::Clip, &look),
             laid: self.laid_at(at, sights),
+            steady: sights
+                .steady
+                .clone()
+                .map(|steady| (steady, self.frame_moment_at(at))),
         }
     }
 
@@ -275,7 +316,8 @@ impl Clip {
         // Маска на кадре стоит на самом экране, а маска на клипе — на его картинке вместе с
         // наклоном, если клип лежит на чьей-то поверхности.
         if mask.settings().anchor == MaskAnchor::Clip {
-            let picture = self.picture_at(at, sights, 1.0);
+            // Маска рисуется на уже выправленной картинке: возвращать её к снятой нельзя.
+            let picture = self.picture_at(at, sights, 1.0).on_steadied();
             sight.pose = picture.pose_to_picture(&sight.pose);
             let corners = picture.corners_to_picture(sight.surface.shown);
             sight.surface.shown = corners.unwrap_or(sight.surface.shown);
@@ -314,7 +356,10 @@ impl Project {
         clip: &Clip,
         ancestors: &mut Vec<ClipId>,
     ) -> ClipSights {
-        let mut sights = ClipSights::default();
+        let mut sights = ClipSights {
+            steady: self.steady_picture(tracks, clip).cloned(),
+            ..ClipSights::default()
+        };
         ancestors.push(clip.id());
         if let Some(follow) = clip.follow() {
             let view = self.view_of_others(tracks, clip, follow.object, ancestors);

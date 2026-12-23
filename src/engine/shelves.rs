@@ -1,17 +1,24 @@
 //! Где лежит то, что движок посчитал впрок: очищенный звук и накидки. Всё это кеш: его можно
 //! удалить, и он посчитается снова.
-use super::cache_folder::cache_folder;
-use media_engine::timeline::{VeilShelf, VoiceShelf};
+use super::{cache_folder::cache_folder, steady_making::ReadyPaths};
+use media_engine::{
+    steady::SteadyShelf,
+    timeline::{VeilShelf, VoiceShelf},
+};
 #[cfg(test)]
 use std::path::Path;
 
 const VOICES_FOLDER: &str = "clean-voices";
 const VEILS_FOLDER: &str = "veils";
+const STEADY_FOLDER: &str = "camera-motion";
 
 #[derive(Clone, Debug)]
 pub(crate) struct Shelves {
     pub(crate) voices: VoiceShelf,
     pub(crate) veils: VeilShelf,
+    /// Пути камеры без тряски, готовые к этой сборке монтажа. Сами они на диске не лежат: их
+    /// быстро получают из замеров.
+    pub(crate) steadied: ReadyPaths,
 }
 
 impl Shelves {
@@ -20,6 +27,7 @@ impl Shelves {
         Self {
             voices: VoiceShelf::new(cache_folder(VOICES_FOLDER)),
             veils: VeilShelf::new(cache_folder(VEILS_FOLDER)),
+            steadied: ReadyPaths::default(),
         }
     }
 
@@ -30,6 +38,15 @@ impl Shelves {
         Self {
             voices: VoiceShelf::new(folder.join(VOICES_FOLDER)),
             veils: VeilShelf::new(folder.join(VEILS_FOLDER)),
+            steadied: ReadyPaths::default(),
         }
+    }
+}
+
+/// Где лежат замеры движения камеры. `limit` — сколько байт им можно занять.
+pub(crate) fn steady_shelf(limit: u64) -> SteadyShelf {
+    SteadyShelf {
+        folder: cache_folder(STEADY_FOLDER),
+        limit,
     }
 }

@@ -47,6 +47,7 @@ pub mod sound_drag;
 pub mod speech_gaps;
 pub mod speech_selection;
 pub mod speed_line;
+pub mod steadiness;
 pub mod transcript;
 pub mod voice;
 // Подмодуль работы с маркерами линейки: выбор и перетаскивание.

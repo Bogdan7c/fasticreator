@@ -102,6 +102,8 @@ impl Project {
             TrackFor::Clip(_) => true,
             // Маска на картинке файла знает только предметы этого файла.
             TrackFor::Follower(Follower::Mask { .. }) => asking.media_source().is_some(),
+            // Кадр держится за то, что на нём самом.
+            TrackFor::Follower(Follower::Frame(_)) => true,
             TrackFor::Follower(Follower::Clip(_)) => false,
         };
         if looks_at_itself {
@@ -184,7 +186,7 @@ impl Project {
     pub fn track_place(&self, subject: TrackFor, at: Time, drawn: DrawnBox) -> Option<TrackPlace> {
         let mut shown = self.pictures_to_track(subject, at).into_iter();
         let (spot, outline) =
-            shown.find_map(|spot| Some((spot, self.outline_on(&spot, drawn)?)))?;
+            shown.find_map(|spot| self.outline_on(&spot, drawn).map(|outline| (spot, outline)))?;
         self.place_on(subject, &spot, outline)
     }
 

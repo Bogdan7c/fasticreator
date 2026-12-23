@@ -585,6 +585,9 @@ fn visual_clip(clip: &PlaybackClip, materials: &Materials<'_>) -> Option<VisualC
         effects: materials.look.effects(clip, materials.permits),
         masks: masks::clip_masks(clip),
         veil: veil_of(clip, materials),
+        steady: clip
+            .steady_order()
+            .and_then(|order| materials.shelves.steadied.get(&order).cloned()),
         blend: masks::blend_mode(clip.style().blend),
     })
 }

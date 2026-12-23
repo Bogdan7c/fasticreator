@@ -231,8 +231,8 @@ impl EditorApp {
         let laid = tool.subject().or_else(|| Some(laid.next()?.subject));
         let hidden = match laid.and_then(TrackFor::follower) {
             Some(Follower::Clip(clip)) => Some(clip),
-            // Маску обводят на картинке её же клипа.
-            Some(Follower::Mask { .. }) | None => None,
+            // Маску и предмет для стабилизации обводят на картинке самого клипа.
+            Some(Follower::Mask { .. } | Follower::Frame(_)) | None => None,
         };
         let fixed = tool.fixed_object().or(tool.fitted_object());
         let source =
@@ -442,7 +442,7 @@ const NOTHING_FOUND: media_engine::error::EngineError =
 fn exists(document: &Project, follower: Follower) -> bool {
     let clip = document.clip(follower.clip());
     match follower {
-        Follower::Clip(_) => clip.is_some(),
+        Follower::Clip(_) | Follower::Frame(_) => clip.is_some(),
         Follower::Mask { mask, .. } => clip.is_some_and(|clip| clip.mask(mask).is_some()),
     }
 }

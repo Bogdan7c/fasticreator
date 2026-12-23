@@ -8,7 +8,7 @@ use crate::model::{
 };
 
 /// Кадр файла, который показывает клип, и его место в кадре проекта.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PictureSpot {
     pub clip: ClipId,
     pub source: MediaId,

@@ -14,8 +14,9 @@ use crate::{
         playback::{EnginePlayback, PlaybackDevice},
         provider::{EngineMediaProvider, ProviderSettings},
         recorder::{SystemMicrophone, VoiceInput},
-        shelves::Shelves,
+        shelves::{Shelves, steady_shelf},
         speech::{GpuSpeech, SpeechListening},
+        steady_making::{GpuSteadyMaking, SteadyMaking},
         surface_finding::{GpuSurfaceFinding, SurfaceFinding},
         veil_making::{GpuVeilMaking, VeilMaking},
         voice_cleaning::{GpuVoiceCleaning, VoiceCleaning},
@@ -37,6 +38,7 @@ pub(super) struct EngineServices {
     pub(super) microphone: Box<dyn VoiceInput>,
     pub(super) voices: Box<dyn VoiceCleaning>,
     pub(super) veils: Box<dyn VeilMaking>,
+    pub(super) steady: Box<dyn SteadyMaking>,
     pub(super) shelves: Shelves,
     pub(super) tracker: Box<dyn ObjectTracking>,
     pub(super) surfaces: Box<dyn SurfaceFinding>,
@@ -61,6 +63,8 @@ pub(super) struct EngineServices {
     pub(super) fake_surfaces: crate::engine::surface_finding::fake::FakeSurfaceFinding,
     #[cfg(test)]
     pub(super) fake_veils: crate::engine::veil_making::fake::FakeVeilMaking,
+    #[cfg(test)]
+    pub(super) fake_steady: crate::engine::steady_making::fake::FakeSteadyMaking,
     #[cfg(test)]
     pub(super) fake_judge: crate::effect_trial::fake::FakeJudge,
     #[cfg(test)]
@@ -104,6 +108,10 @@ impl EngineServices {
         let veils = GpuVeilMaking::new(gpu.gpu.clone(), limit, move || wake())
             .context("Не удалось запустить счёт накидок")?;
         let wake = gpu.wake.clone();
+        let shelf = steady_shelf(config.media.camera_motion_limit);
+        let steady = GpuSteadyMaking::new(gpu.gpu.clone(), shelf, move || wake())
+            .context("Не удалось запустить стабилизацию")?;
+        let wake = gpu.wake.clone();
         let surfaces = GpuSurfaceFinding::new(gpu.gpu.clone(), neural.clone(), move || wake())
             .context("Не удалось запустить поиск поверхностей")?;
         let tracker = GpuObjectTracking::new(gpu.gpu.clone(), neural)
@@ -130,6 +138,7 @@ impl EngineServices {
             microphone: Box::new(microphone),
             voices: Box::new(voices),
             veils: Box::new(veils),
+            steady: Box::new(steady),
             shelves: Shelves::of_system(),
             tracker: Box::new(tracker),
             surfaces: Box::new(surfaces),
@@ -155,6 +164,8 @@ impl EngineServices {
             #[cfg(test)]
             fake_veils: Default::default(),
             #[cfg(test)]
+            fake_steady: Default::default(),
+            #[cfg(test)]
             fake_judge: Default::default(),
             #[cfg(test)]
             fake_speech: Default::default(),
@@ -173,6 +184,7 @@ impl EngineServices {
         let tracker = crate::engine::object_tracking::fake::FakeObjectTracking::default();
         let surfaces = crate::engine::surface_finding::fake::FakeSurfaceFinding::default();
         let veils = crate::engine::veil_making::fake::FakeVeilMaking::default();
+        let steady = crate::engine::steady_making::fake::FakeSteadyMaking::default();
         let speech = crate::engine::speech::fake::FakeSpeech::default();
         // Пока тест не решил иначе, любой эффект исправен.
         let judge = crate::effect_trial::fake::FakeJudge::answering(
@@ -194,6 +206,7 @@ impl EngineServices {
             microphone: Box::new(microphone.clone()),
             voices: Box::new(voices.clone()),
             veils: Box::new(veils.clone()),
+            steady: Box::new(steady.clone()),
             shelves: Shelves::within("/nonexistent"),
             tracker: Box::new(tracker.clone()),
             surfaces: Box::new(surfaces.clone()),
@@ -211,6 +224,7 @@ impl EngineServices {
             fake_tracker: tracker,
             fake_surfaces: surfaces,
             fake_veils: veils,
+            fake_steady: steady,
             fake_judge: judge,
             fake_speech: speech,
             fake_models: models,

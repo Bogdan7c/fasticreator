@@ -11,6 +11,7 @@ use super::luts::luts_of;
 use super::masks::masks_of;
 use super::schema::ClipMotionFile;
 use super::speed::speed_curve_of;
+use super::steadiness::steadiness_of;
 use super::text::text_presentation_of;
 use super::tracking::{follow_of, object_of};
 use crate::model::blend::BlendMode;
@@ -448,6 +449,7 @@ fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, LoadError> {
         // Метка связи с другими экземплярами того же материала.
         masks: masks_of(&file.masks, MaskOwner::Clip)?,
         follow: file.follow.as_ref().map(follow_of).transpose()?,
+        steadiness: file.steadiness.as_ref().map(steadiness_of),
         link: file.link.map(LinkGroupId::from_value),
     })
 }

@@ -8,6 +8,7 @@ use super::keyframes::{AnimatedParameterFile, LegacyKeyframesFile};
 use super::knobs::{KnobValueFile, KnobValuesFile};
 use super::masks::MaskFile;
 use super::speed::{SpeedPointFile, SpeedRenderingFile};
+use super::steadiness::SteadinessFile;
 use super::text::{TextDesignFile, TextMotionFile, TextPartFile, WordTimeFile};
 use super::tracking::{FollowFile, TrackedObjectFile};
 use serde::{Deserialize, Serialize};
@@ -19,7 +20,7 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 18;
+pub const FORMAT_VERSION: u32 = 19;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcut";
 // Старое расширение остаётся в фильтре открытия, новые файлы предлагаются только как .fcut.
@@ -282,6 +283,9 @@ pub struct ClipFile {
     /// Предмет, за которым клип едет.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow: Option<FollowFile>,
+    /// Как убирать тряску камеры.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steadiness: Option<SteadinessFile>,
     // Метка связи с другими экземплярами того же материала.
     //
     // Поле добавлено после версии 1: старый файл его не знает, и это нормально —

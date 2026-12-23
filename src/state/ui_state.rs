@@ -7,6 +7,7 @@ use super::effect_source::EffectSource;
 use super::scopes::ScopesState;
 use super::sequence::SequenceTrail;
 use super::speech_selection::SpeechSelection;
+use super::steadiness::SteadyView;
 use super::transcript::TranscriptView;
 use super::voice::{VoiceCleaningView, VoiceView};
 use super::{
@@ -85,6 +86,8 @@ pub struct UiState {
     pub balance_progress: Option<f32>,
     /// Очистка голоса выбранных клипов, у которых она ещё не готова.
     pub voice_cleaning: HashMap<ClipId, VoiceCleaningView>,
+    /// Как идёт стабилизация выделенного клипа.
+    pub steady: SteadyView,
     /// Пояснения к эффектам выбранных клипов: проба, цена, другая версия в библиотеке.
     pub effect_notes: HashMap<EffectSubject, Vec<EffectNote>>,
     /// Сохранённые наборы настроек эффектов.

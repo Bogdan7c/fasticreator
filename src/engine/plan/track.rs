@@ -11,6 +11,7 @@ use crate::model::project::{
 use crate::model::sound_care::VoiceCare;
 use crate::model::sound_mix::TrackMix;
 use crate::model::speed_curve::{SpeedCurve, SpeedRendering};
+use crate::model::steadiness::SteadyOrder;
 use crate::model::text::TextPresentation;
 use crate::model::time::{Time, TimeRange};
 use crate::model::{project::WatchedSurface, tracking::WatchedSight};
@@ -44,6 +45,8 @@ pub struct PlaybackClip {
     clip: Clip,
     /// Предметы, за которыми едут клип и его маски.
     sights: ClipSights,
+    /// Просьба убрать тряску вместе с соседними кусками того же ролика.
+    steady: Option<SteadyOrder>,
 }
 
 /// Порядок слоя — индекс дорожки в документе до разделения visual/audio.
@@ -85,6 +88,7 @@ impl PlaybackTrack {
                 .map(|clip| PlaybackClip {
                     clip: clip.clone(),
                     sights: project.sights_among(neighbours, clip),
+                    steady: track.steady_order_of(clip),
                 })
                 .collect(),
         }
@@ -198,6 +202,10 @@ impl PlaybackClip {
     }
     pub fn voice_care(&self) -> VoiceCare {
         self.clip.voice_care()
+    }
+    /// Просьба убрать тряску. `None` — картинка остаётся как снята.
+    pub fn steady_order(&self) -> Option<SteadyOrder> {
+        self.steady
     }
     pub fn fades(&self) -> ClipFades {
         self.clip.fades()

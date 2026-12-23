@@ -276,6 +276,8 @@ pub struct MediaConfig {
     pub clean_voice_limit: u64,
     /// Сколько байт на диске могут занимать накидки. Минута с рукой в кадре — около 10 МБ.
     pub veil_limit: u64,
+    /// Сколько байт на диске могут занимать замеры тряски. Десять минут съёмки — около 15 МБ.
+    pub camera_motion_limit: u64,
 }
 
 impl Default for MediaConfig {
@@ -285,6 +287,7 @@ impl Default for MediaConfig {
             freeze_duration: std::time::Duration::from_secs(2),
             clean_voice_limit: 10 << 30,
             veil_limit: 1 << 30,
+            camera_motion_limit: 1 << 30,
         }
     }
 }

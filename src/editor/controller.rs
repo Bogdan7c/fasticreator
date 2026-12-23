@@ -19,6 +19,7 @@ use crate::model::project::{
     ClipOpError, ClipPace, CompoundOpError, EditOutcome, InsertedClip, InsertedMedia, MaskEdit,
     Material, Project, SequenceId, TrackCleanup, TrackingOutcome,
 };
+use crate::model::steadiness::SteadyPictures;
 
 // Импортируем типизированные команды монтажа.
 use super::command::EditorCommand;
@@ -76,6 +77,12 @@ impl EditorController {
     pub const fn document(&self) -> &Project {
         // Возвращаем документ без копирования и без права на правку.
         &self.document
+    }
+
+    /// Отдаёт документу готовые пути камеры. Ни правкой, ни поводом сохраниться это не становится:
+    /// в файле их нет.
+    pub fn show_steady_pictures(&mut self, pictures: SteadyPictures) {
+        self.document.show_steady_pictures(pictures);
     }
 
     // Отдаём текущую ревизию документа: по ней медиасервис проверяет актуальность ответов (шаг 05).
@@ -658,6 +665,10 @@ fn run_command(
         EditorCommand::SetClipVoiceCare { clip, care } => document
             .set_clip_voice_care(clip, care)
             .map(|outcome| edited(outcome, DocumentChange::ClipVolumeChanged))
+            .map_err(CommandError::Clip),
+        EditorCommand::SetClipSteadiness { clip, steadiness } => document
+            .set_clip_steadiness(clip, steadiness)
+            .map(|outcome| edited(outcome, DocumentChange::TrackingChanged))
             .map_err(CommandError::Clip),
         EditorCommand::SetClipVolumeLine { clip, line } => document
             .set_clip_volume_line(clip, line)

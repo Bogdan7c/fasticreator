@@ -23,6 +23,7 @@ use crate::model::settings::FrameSize;
 use crate::model::sound_care::VoiceCare;
 use crate::model::sound_mix::Volume;
 use crate::state::effect_note::{EffectNote, EffectSubject};
+use crate::state::steadiness::SteadyView;
 use crate::theme::fonts;
 use crate::widgets::chrome::SliderScale;
 use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_with};
@@ -38,7 +39,8 @@ use super::tabs::{self, InspectorTab};
 use super::timing;
 use super::transitions::{self, TransitionContext};
 use super::{
-    InspectorOutcome, InspectorPage, compound, creative, follow, info, source_color, titles, voice,
+    InspectorOutcome, InspectorPage, compound, creative, follow, info, source_color, steadiness,
+    titles, voice,
 };
 
 /// Ограничение позиции определяется размером проекта, а не магической константой панели.
@@ -62,6 +64,8 @@ pub(crate) struct ToolPanels<'a> {
     pub(crate) titles: titles::TitlePanel<'a>,
     /// Как идёт очистка голоса.
     pub(crate) cleaning: &'a voice::CleaningViews,
+    /// Как идёт стабилизация.
+    pub(crate) steady: &'a SteadyView,
     pub(crate) effects: &'a EffectLibrary,
     pub(crate) effect_notes: &'a HashMap<EffectSubject, Vec<EffectNote>>,
     pub(crate) effect_presets: &'a EffectPresets,
@@ -178,7 +182,9 @@ impl ShownTab<'_> {
             titles::show(ui, config, &part, panel, frame, availability, edits);
         }
         show_picture(ui, config, &part, self.panels.masks, availability, edits);
-        tracks::show(ui, config, &part, self.panels.tracks, availability, edits);
+        let (tracks, steady) = (self.panels.tracks, self.panels.steady);
+        steadiness::show(ui, config, &part, tracks, steady, availability, edits);
+        tracks::show(ui, config, &part, tracks, availability, edits);
         self.timing(ui, &part, edits)
     }
 
@@ -809,6 +815,7 @@ fn show_global_reset(
             selection.set_speed(Speed::NORMAL),
             selection.change_fades(|_| ClipFades::default()),
             selection.change_voice_care(|_| VoiceCare::default()),
+            selection.change_steadiness(|_| None),
         ]
         .into_iter()
         .flatten()

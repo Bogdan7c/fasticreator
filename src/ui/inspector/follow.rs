@@ -226,6 +226,8 @@ impl FollowSubject<'_> {
 
     fn set(&self, follow: Option<Follow>, seen_at: Time, edits: &mut Edits) {
         match self.follower {
+            // Кадр держится за предмет стабилизацией: у неё свой раздел.
+            Follower::Frame(_) => {}
             Follower::Clip(clip) => push(
                 edits,
                 TrackingEdit::Follow {

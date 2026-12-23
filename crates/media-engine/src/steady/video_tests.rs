@@ -216,8 +216,7 @@ fn the_picture_itself_stands_still_and_has_no_empty_edges() {
         limit: 1 << 30,
     };
     let need = SteadyNeed {
-        clip: 1,
-        filmed: filmed(source.clone()),
+        by: SteadyBy::Camera(filmed(source.clone())),
         wish: SteadyWish {
             hold: Hold::Tripod,
             most_zoom: 1.3,
@@ -227,10 +226,10 @@ fn the_picture_itself_stands_still_and_has_no_empty_edges() {
         let never = AtomicBool::new(false);
         steady_now(&gpu(), &shelf, needs, &never, &mut |_| {}).unwrap()
     };
-    let steadied = ready(std::slice::from_ref(&need)).remove(0).1;
+    let steadied = ready(std::slice::from_ref(&need)).remove(0).unwrap();
     // Второй раз замер берётся с диска и даёт то же самое.
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
-    assert_eq!(ready(std::slice::from_ref(&need))[0].1, steadied);
+    assert_eq!(ready(std::slice::from_ref(&need)), [Some(steadied.clone())]);
     std::fs::remove_dir_all(&folder).unwrap();
 
     let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
@@ -260,4 +259,112 @@ fn the_picture_itself_stands_still_and_has_no_empty_edges() {
             assert!(frame[corner + 3] == 255, "угол пуст");
         }
     }
+}
+
+#[test]
+fn an_object_can_be_held_instead_of_the_camera() {
+    // Предмет идёт по кадру и слегка дрожит.
+    let place = |frame: usize| {
+        let at = frame as f64;
+        [0.0004 * at + 0.003 * (at * 0.9).sin(), 0.002 * at.cos()]
+    };
+    let frames: Vec<HeldFrame> = (0..FRAMES)
+        .map(|frame| HeldFrame {
+            from: seconds(frame as f64 / RATE),
+            place: place(frame),
+        })
+        .collect();
+    let need = |most_zoom| SteadyNeed {
+        by: SteadyBy::Object {
+            aspect: 9.0 / 16.0,
+            frames: frames.clone().into(),
+        },
+        wish: SteadyWish {
+            hold: Hold::Tripod,
+            most_zoom,
+        },
+    };
+    let shelf = SteadyShelf {
+        folder: "/nonexistent".into(),
+        limit: 0,
+    };
+    let never = AtomicBool::new(false);
+    let needs = [need(1.3), need(1.01)];
+    let ready = steady_now(&gpu(), &shelf, &needs, &never, &mut |_| {}).unwrap();
+    let [held, loose] = [0, 1].map(|number| ready[number].clone().unwrap());
+    assert!(held.is_held());
+    let home = held.place(moment(0), place(0));
+    for frame in 0..FRAMES {
+        let now = held.place(moment(frame), place(frame));
+        assert!((now[0] - home[0]).hypot(now[1] - home[1]) < 1e-9, "{frame}");
+    }
+    // Предмет уходит дальше, чем разрешено обрезать: держать его намертво нельзя.
+    assert!(!loose.is_held() && loose.zoom() <= 1.01 * 1.0021);
+}
+
+#[test]
+fn the_window_never_waits_and_sees_the_former_answer_meanwhile() {
+    let source = film("steady-shake.mkv", 0.0, NOBODY);
+    let folder = std::env::temp_dir().join(format!("fasticut-steady-desk-{}", std::process::id()));
+    let (tell, told) = std::sync::mpsc::channel();
+    let shelf = SteadyShelf {
+        folder: folder.clone(),
+        limit: 1 << 30,
+    };
+    let maker = SteadyMaker::start(gpu(), shelf, move || {
+        // Получатель уходит раньше потока: тогда говорить уже некому.
+        let _ = tell.send(());
+    })
+    .unwrap();
+    let need = |most_zoom, length: f64| SteadyNeed {
+        by: SteadyBy::Camera(Filmed {
+            span: range(0.0, length),
+            ..filmed(source.clone())
+        }),
+        wish: SteadyWish {
+            hold: Hold::Tripod,
+            most_zoom,
+        },
+    };
+    let first = need(1.3, 1.0);
+    assert!(maker.progress(&first).is_none());
+    maker.want(vec![first.clone()]);
+    assert!(maker.shown(&first).is_none());
+    told.recv().unwrap();
+    let ready = maker.shown(&first).unwrap();
+    assert_eq!(maker.edition(), 1);
+    assert!(matches!(
+        maker.progress(&first),
+        Some(SteadyProgress::Ready(_))
+    ));
+
+    // Клип удлинили: пока новый отрезок считается, на экране остаётся прежний ответ.
+    let longer = need(1.3, 2.0);
+    maker.want(vec![longer.clone()]);
+    let meanwhile = maker.shown(&longer).unwrap();
+    assert!(Arc::ptr_eq(&meanwhile, &ready) || maker.edition() > 1);
+    told.recv().unwrap();
+    assert!(!Arc::ptr_eq(&maker.shown(&longer).unwrap(), &ready));
+    assert!(
+        maker.progress(&first).is_none(),
+        "о прежнем больше не просят"
+    );
+
+    // Клип укоротили с обеих сторон: хватает прежнего замера, нового файла на диске нет.
+    let measured = || std::fs::read_dir(&folder).unwrap().count();
+    let before = measured();
+    let mut shorter = need(1.3, 1.5);
+    let SteadyBy::Camera(filmed) = &mut shorter.by else {
+        unreachable!("просьба о камере");
+    };
+    filmed.span = range(0.5, 1.5);
+    maker.want(vec![shorter.clone()]);
+    told.recv().unwrap();
+    assert!(matches!(
+        maker.progress(&shorter),
+        Some(SteadyProgress::Ready(_))
+    ));
+    assert_eq!(measured(), before);
+    drop(maker);
+    std::fs::remove_dir_all(folder).unwrap();
 }

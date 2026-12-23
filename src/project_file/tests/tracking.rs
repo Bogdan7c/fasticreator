@@ -3,6 +3,7 @@ use crate::{
     model::{
         mask::{MaskOwner, MaskShape, MaskTemplate, MaskVector},
         project::{MaskEdit, Project, TrackingEdit},
+        steadiness::{Steadiness, SteadyMode},
         tracking::{
             Corners, FitEdit,
             scene::{OUTLINE, Scene, seconds},
@@ -88,4 +89,32 @@ fn broken_objects_are_named_and_lost_ones_let_go() {
     lost["project"]["objects"] = json!([]);
     let project = read(&lost).unwrap();
     assert!(project.clip(scene.title).unwrap().follow().is_none());
+}
+
+#[test]
+fn stabilization_survives_the_file_and_lets_a_lost_object_go() {
+    let mut scene = Scene::new();
+    let plain = file_of(&scene.project);
+    assert!(plain["project"]["tracks"][1]["clips"][0]["steadiness"].is_null());
+    let wish = Steadiness::default()
+        .with_strength(72.0)
+        .with_most_zoom(8.0);
+    for mode in [
+        SteadyMode::Smooth,
+        SteadyMode::Tripod,
+        SteadyMode::Object(scene.object),
+    ] {
+        let wish = Some(wish.with_mode(mode));
+        scene.project.set_clip_steadiness(scene.clip, wish).unwrap();
+        let project = read(&file_of(&scene.project)).unwrap();
+        assert_eq!(project, scene.project);
+        assert_eq!(
+            project.clip(scene.clip).unwrap().steadiness(),
+            wish.as_ref()
+        );
+    }
+    let mut lost = file_of(&scene.project);
+    lost["project"]["objects"] = json!([]);
+    let project = read(&lost).unwrap();
+    assert!(project.clip(scene.clip).unwrap().steadiness().is_none());
 }

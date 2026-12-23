@@ -8,7 +8,7 @@ use super::{
 use crate::{
     error::{EngineError, Result},
     fingerprint::Fingerprint,
-    time::MediaTime,
+    time::{MediaRange, MediaTime},
     tracking::motion::Motion,
 };
 use std::{
@@ -43,6 +43,19 @@ pub(super) fn path_of(folder: &Path, filmed: &Filmed) -> Result<PathBuf> {
 }
 
 impl Record {
+    /// Та часть замера, что видна на отрезке. `None` — там нет ни одного кадра.
+    pub(super) fn within(&self, span: MediaRange) -> Option<Self> {
+        // Кадр, который начался раньше отрезка, на его первом мгновении ещё виден.
+        let started = |pose: &Pose| pose.from <= span.start;
+        let first = self.poses.partition_point(started).saturating_sub(1);
+        let last = self.poses.partition_point(|pose| pose.from < span.end);
+        let poses = self.poses.get(first..last)?;
+        (!poses.is_empty()).then(|| Self {
+            aspect: self.aspect,
+            poses: poses.to_vec(),
+        })
+    }
+
     /// Пишет файл целиком или никак.
     pub(super) fn write(&self, path: &Path) -> Result<()> {
         let mut whole = Vec::with_capacity(HEAD + self.poses.len() * ENTRY);

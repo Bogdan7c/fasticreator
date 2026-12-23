@@ -236,6 +236,7 @@ impl RealPlayback {
                 Box::new(device),
                 Box::new(FakeVoiceCleaning::default()),
                 Box::new(FakeVeilMaking::default()),
+                Box::new(crate::engine::steady_making::fake::FakeSteadyMaking::default()),
                 Shelves::within("/nonexistent"),
                 EffectTrials::start(Box::new(FakeJudge::default()), Arc::new(|| {})).unwrap(),
             ),

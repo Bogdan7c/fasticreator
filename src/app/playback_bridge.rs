@@ -18,6 +18,7 @@ use crate::{
         plan::PlaybackPlan,
         playback::{DeviceFrame, DeviceStatus, PlaybackDevice},
         shelves::Shelves,
+        steady_making::{ReadyPaths, SteadyMaking, need_of},
         to_media_time, to_project_time,
         veil_making::VeilMaking,
         voice_cleaning::VoiceCleaning,
@@ -25,6 +26,7 @@ use crate::{
     model::{
         ids::{ClipId, MediaId, TrackId},
         project::Project,
+        steadiness::{SteadyOrder, SteadyPictures},
         time::Time,
     },
     state::{
@@ -37,7 +39,6 @@ use crate::{
     ui::notices,
 };
 use effect_catalog::Effect;
-use media_engine::veils::VeilProgress;
 use media_engine::{
     cleaning::CleaningProgress,
     error::EngineError,
@@ -46,6 +47,7 @@ use media_engine::{
     time::MediaTime,
     timeline::PixelSize,
 };
+use media_engine::{steady::SteadyProgress, veils::VeilProgress};
 use std::{collections::HashSet, sync::Arc, time::Instant};
 
 /// Быстрее восьмикратной скорости глаз уже ничего не различает.
@@ -69,6 +71,8 @@ struct Loaded {
     permits: EffectPermits,
     /// Сколько накидок было готово.
     veils: usize,
+    /// Какие пути камеры были готовы.
+    steady: SteadyPictures,
     plan: Arc<PlaybackPlan>,
     /// Вместо документа звучит он же без вырезанных мест.
     trial: Option<Arc<ShortenedMontage>>,
@@ -103,6 +107,10 @@ pub(super) struct PlaybackBridge {
     voices: Box<dyn VoiceCleaning>,
     /// Что проходит перед поверхностями и закрывает лежащее на них.
     veils: Box<dyn VeilMaking>,
+    /// Пути камеры без тряски.
+    steady: Box<dyn SteadyMaking>,
+    /// Для какой версии документа и какого ответа о них спрашивали последний раз.
+    steady_seen: Option<(DocumentRevision, u64)>,
     shelves: Shelves,
     /// Пробы незнакомых эффектов: до итога эффекта в кадре нет.
     trials: EffectTrials,
@@ -127,6 +135,7 @@ impl PlaybackBridge {
         device: Box<dyn PlaybackDevice>,
         voices: Box<dyn VoiceCleaning>,
         veils: Box<dyn VeilMaking>,
+        steady: Box<dyn SteadyMaking>,
         shelves: Shelves,
         trials: EffectTrials,
     ) -> Self {
@@ -137,6 +146,8 @@ impl PlaybackBridge {
             builder: TimelineBuilder::default(),
             voices,
             veils,
+            steady,
+            steady_seen: None,
             shelves,
             trials,
             phase: PlaybackPhase::Paused,
@@ -157,6 +168,7 @@ impl PlaybackBridge {
         // Начатая минута бросается на полпути: закрытие её не ждёт.
         self.voices.want(Vec::new());
         self.veils.want(Vec::new());
+        self.steady.want(Vec::new());
         self.arrived = None;
         self.phase = PlaybackPhase::Paused;
     }
@@ -165,8 +177,42 @@ impl PlaybackBridge {
     pub(super) fn replace_document(&mut self) {
         self.loaded = None;
         self.trial = None;
+        self.steady_seen = None;
         self.reported.clear();
         self.unreported.clear();
+    }
+
+    /// Просит пути камеры для этой версии документа. Отдаёт готовые, если с прошлого раза что-то
+    /// могло измениться.
+    fn steady_pictures(
+        &mut self,
+        project: &Project,
+        revision: DocumentRevision,
+    ) -> Option<SteadyPictures> {
+        let seen = Some((revision, self.steady.edition()));
+        if self.steady_seen == seen {
+            return None;
+        }
+        self.steady_seen = seen;
+        let orders = project.steady_orders().into_iter();
+        let needs: Vec<_> = orders
+            .filter_map(|order| Some((order, need_of(project, &order)?)))
+            .collect();
+        self.steady
+            .want(needs.iter().map(|(_, need)| need.clone()).collect());
+        let shown = needs.into_iter();
+        let ready = shown.filter_map(|(order, need)| Some((order, self.steady.shown(&need)?)));
+        self.shelves.steadied = ready.collect::<ReadyPaths>();
+        Some(self.shelves.steadied.pictures())
+    }
+
+    /// Как идёт работа над клипом. `None`: о ней не просили или файла нет на месте.
+    pub(super) fn steady_progress(
+        &self,
+        project: &Project,
+        order: &SteadyOrder,
+    ) -> Option<SteadyProgress> {
+        self.steady.progress(&need_of(project, order)?)
     }
 
     /// Включает пробный монтаж с места документа, где стоит плейхед, или меняет его на ходу.
@@ -243,6 +289,7 @@ impl PlaybackBridge {
             && loaded.looks == looks
             // Накидка досчиталась уже после правки: монтаж прежний, а картинка другая.
             && loaded.veils == self.veils.ready_count()
+            && loaded.steady == *project.steady_pictures()
             && !sound.has_news()
         {
             return;
@@ -269,6 +316,7 @@ impl PlaybackBridge {
             offline: offline.clone(),
             permits: self.trials.permits().clone(),
             veils: self.veils.ready_count(),
+            steady: project.steady_pictures().clone(),
             preview: preview.cloned(),
             looks: looks.clone(),
             plan: plan.clone(),
@@ -709,6 +757,11 @@ impl EditorApp {
     }
 
     pub(super) fn sync_playback_plan(&mut self) {
+        let document = self.controller.document();
+        let revision = self.controller.revision();
+        if let Some(pictures) = self.playback.steady_pictures(document, revision) {
+            self.controller.show_steady_pictures(pictures);
+        }
         let looks = self.wanted_looks();
         let for_tracking = self.picture_for_tracking();
         self.playback.sync(

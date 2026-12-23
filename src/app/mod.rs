@@ -106,6 +106,7 @@ mod color_probe;
 pub(crate) mod lut_file;
 mod mask_actions;
 mod preview;
+mod steadiness;
 mod surface_desk;
 mod title_actions;
 mod tracking_desk;
@@ -168,6 +169,8 @@ pub struct EditorApp {
     fake_surfaces: crate::engine::surface_finding::fake::FakeSurfaceFinding,
     #[cfg(test)]
     fake_veils: crate::engine::veil_making::fake::FakeVeilMaking,
+    #[cfg(test)]
+    fake_steady: crate::engine::steady_making::fake::FakeSteadyMaking,
     #[cfg(test)]
     fake_judge: crate::effect_trial::fake::FakeJudge,
     #[cfg(test)]
@@ -341,6 +344,7 @@ impl EditorApp {
                 services.playback,
                 services.voices,
                 services.veils,
+                services.steady,
                 services.shelves,
                 services.trials,
             ),
@@ -370,6 +374,8 @@ impl EditorApp {
             fake_surfaces: services.fake_surfaces,
             #[cfg(test)]
             fake_veils: services.fake_veils,
+            #[cfg(test)]
+            fake_steady: services.fake_steady,
             #[cfg(test)]
             fake_judge: services.fake_judge,
             #[cfg(test)]
@@ -633,6 +639,7 @@ impl EditorApp {
         self.follow_scopes(ui.ctx());
         self.follow_voice_cleaning(ui.ctx());
         self.follow_veils(ui.ctx());
+        self.follow_steadiness(ui.ctx());
         self.follow_tracking_network(ui.ctx());
         self.follow_surfaces(ui.ctx());
         self.follow_tracking(ui.ctx());

@@ -145,6 +145,9 @@ impl Project {
             target.effects = effects;
             target.masks = masks;
             target.follow = sample.follow;
+            target.steadiness = sample
+                .steadiness
+                .and_then(|copied| target.steadied_as(copied));
             if target.has_own_voice() && sample.has_own_voice() {
                 target.voice_care = sample.voice_care;
             }

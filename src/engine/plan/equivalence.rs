@@ -109,6 +109,7 @@ fn same_clip(left: &PlaybackClip, right: &PlaybackClip) -> bool {
         && left.enabled() == right.enabled()
         && left.fades() == right.fades()
         && left.voice_care() == right.voice_care()
+        && left.steady_order() == right.steady_order()
         && left.style() == right.style()
         && left.keyframes() == right.keyframes()
         && left.text_presentation() == right.text_presentation()

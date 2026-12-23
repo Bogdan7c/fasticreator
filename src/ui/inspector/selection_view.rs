@@ -16,6 +16,7 @@ use crate::model::project::{
 };
 use crate::model::sound_care::VoiceCare;
 use crate::model::speed_curve::{Focus, SpeedCurve, SpeedPreset, SpeedRendering};
+use crate::model::steadiness::Steadiness;
 use crate::model::time::Time;
 use crate::state::selection::ClipSelection;
 
@@ -296,6 +297,17 @@ impl<'project> InspectorSelection<'project> {
         pack_commands(parts.collect())
     }
 
+    /// Меняет стабилизацию снятых клипов. Остальные клипы выделения остаются как есть.
+    pub(crate) fn change_steadiness(
+        &self,
+        change: impl Fn(&Clip) -> Option<Steadiness>,
+    ) -> Option<EditorCommand> {
+        let filmed = self.items.iter().map(|item| item.clip);
+        let filmed = filmed.filter(|clip| self.document.can_be_steadied(clip));
+        let parts = filmed.filter_map(|clip| steadiness_command(clip, change(clip)));
+        pack_commands(parts.collect())
+    }
+
     /// Разворачивает клипы, у которых есть ход: стоп-кадры и текст остаются как есть.
     pub(crate) fn set_reversed(&self, reversed: bool) -> Option<EditorCommand> {
         let clips: Vec<ClipId> = self
@@ -509,6 +521,17 @@ fn shown_multiplier(clip: &Clip) -> f32 {
 }
 
 /// Вернуть одну команду для одного клипа или атомарную группу для нескольких.
+/// `None` — у клипа уже так.
+pub(super) fn steadiness_command(
+    clip: &Clip,
+    steadiness: Option<Steadiness>,
+) -> Option<EditorCommand> {
+    (steadiness != clip.steadiness().copied()).then(|| EditorCommand::SetClipSteadiness {
+        clip: clip.id(),
+        steadiness,
+    })
+}
+
 pub(super) fn pack_commands(mut parts: Vec<EditorCommand>) -> Option<EditorCommand> {
     match parts.len() {
         0 => None,

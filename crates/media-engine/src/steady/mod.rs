@@ -39,16 +39,48 @@ pub struct Filmed {
     pub source: PathBuf,
     /// Профиль съёмки, который назвал владелец.
     pub profile: Option<Profile>,
-    /// Время файла. Разрезанный клип просит прежний отрезок целиком: тогда на стыке кусков кадр не
+    /// Время файла. Соседние куски одного ролика просят общий отрезок: тогда на стыке кадр не
     /// прыгает.
     pub span: MediaRange,
 }
 
-/// Клип, который ждёт стабилизации.
+/// Где был предмет, за который держится кадр. Единица — ширина картинки, ноль — её середина.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HeldFrame {
+    /// С какого момента файла виден этот кадр.
+    pub from: MediaTime,
+    pub place: [f64; 2],
+}
+
+/// Чьё движение убирают.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SteadyBy {
+    /// Самой камеры: его ещё надо узнать по кадрам.
+    Camera(Filmed),
+    /// Отслеженного предмета: он остаётся на месте, а кадр едет вокруг него.
+    Object {
+        /// Высота картинки в её ширинах.
+        aspect: f64,
+        frames: Arc<[HeldFrame]>,
+    },
+}
+
+impl SteadyBy {
+    /// О том же ли материале речь, пусть и в другом отрезке.
+    fn is_about_same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Camera(own), Self::Camera(other)) => {
+                own.source == other.source && own.profile == other.profile
+            }
+            (own, other) => own == other,
+        }
+    }
+}
+
+/// Что и как выровнять. Одинаковые просьбы дают один и тот же ответ, сколько бы клипов его ни ждало.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SteadyNeed {
-    pub clip: u64,
-    pub filmed: Filmed,
+    pub by: SteadyBy,
     pub wish: SteadyWish,
 }
 
@@ -74,15 +106,43 @@ pub struct Steadied {
 }
 
 impl Steadied {
+    /// Ответ для проверок окна: весь отрезок сдвинут одинаково и ровно.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn shifted(by: [f64; 2], zoom: f64, is_held: bool) -> Self {
+        let frame = SteadyFrame {
+            from: MediaTime::ZERO,
+            turn: Motion::shift(by).then(&Motion::from_parts(zoom, 0.0, [0.0; 2])),
+            bends: Arc::new([[0.0; 2]; COLUMNS * ROWS]),
+        };
+        Self {
+            aspect: 9.0 / 16.0,
+            frames: vec![frame],
+            zoom,
+            is_held,
+        }
+    }
+
     /// Во сколько раз приближена картинка, чтобы не было видно краёв.
     pub const fn zoom(&self) -> f64 {
         self.zoom
+    }
+
+    /// Во сколько раз крупнее стал кадр в этот момент файла и на сколько градусов повёрнут.
+    pub fn turn(&self, moment: MediaTime) -> (f64, f64) {
+        let frame = self.frame_at(moment);
+        frame.map_or((1.0, 0.0), |frame| {
+            (frame.turn.scale(), frame.turn.rotation_degrees())
+        })
     }
 
     /// Удалось ли сделать то, о чём просили. `false` — камера ушла слишком далеко, чтобы стоять на
     /// месте, и вместо этого движется плавно.
     pub const fn is_held(&self) -> bool {
         self.is_held
+    }
+
+    const fn is_empty(&self) -> bool {
+        self.frames.is_empty()
     }
 
     pub(crate) const fn aspect(&self) -> f64 {

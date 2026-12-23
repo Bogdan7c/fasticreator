@@ -15,6 +15,7 @@ use crate::model::clip_style::ClipStyle;
 use crate::model::sound_care::{Ducking, RoleChoice, VoiceCare};
 use crate::model::sound_mix::{Balance, TrackMix, Volume};
 use crate::model::speech_fixes::SpeechFixes;
+use crate::model::steadiness::{Steadiness, SteadyPictures};
 // Импортируем творческие данные клипа и переходы проекта.
 use crate::model::creative::{EffectStack, Transition};
 use crate::model::text::{SubtitleOrigin, TextEditError, TextPresentation, WordTimes};
@@ -82,6 +83,7 @@ mod sights;
 mod speech_edit;
 mod speech_fix;
 mod split;
+mod steady;
 mod titles;
 mod track_cleanup;
 mod track_effects;
@@ -521,6 +523,8 @@ pub struct Clip {
     masks: MaskStack,
     /// Предмет, за которым клип едет.
     follow: Option<Follow>,
+    /// Как убирать тряску камеры. `None` — картинка остаётся как снята.
+    steadiness: Option<Steadiness>,
     // Связь с другими экземплярами того же материала.
     //
     // Связь — это явная метка группы, а не «сосед по дорожке»: видео и его звук лежат
@@ -562,6 +566,7 @@ impl Clip {
             effects: EffectStack::default(),
             masks: MaskStack::default(),
             follow: None,
+            steadiness: None,
             // Новый клип ни с чем не связан: связь ставит отдельная команда.
             link: None,
         }
@@ -965,6 +970,8 @@ pub struct Project {
     speech_fixes: SpeechFixes,
     /// Предметы, отслеженные в файлах проекта.
     objects: TrackedObjects,
+    /// Готовые ответы стабилизации. В файл не идут и при сравнении документов не считаются.
+    steady_pictures: SteadyPictures,
     // Выдача идентификаторов живёт в документе: значения не повторяются после сохранения.
     ids: IdAllocator,
 }
@@ -1012,6 +1019,7 @@ impl Project {
             compounds: compound::Compounds::default(),
             speech_fixes: SpeechFixes::default(),
             objects: TrackedObjects::default(),
+            steady_pictures: SteadyPictures::default(),
             // Счётчик начинает выдачу с первого значения.
             ids: IdAllocator::default(),
         }

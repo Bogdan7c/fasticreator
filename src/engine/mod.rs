@@ -18,6 +18,7 @@ pub(crate) mod provider;
 pub(crate) mod recorder;
 pub(crate) mod shelves;
 pub(crate) mod speech;
+pub(crate) mod steady_making;
 pub(crate) mod surface_finding;
 mod timeline;
 pub(crate) mod titles;

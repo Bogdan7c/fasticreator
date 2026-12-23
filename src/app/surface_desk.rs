@@ -71,8 +71,8 @@ impl EditorApp {
             let mut spots = spots.iter();
             spots.find_map(|spot| Some((spot, pointer, spot.on_picture(pointer)?)))
         });
-        let spot = pointed.map(|(spot, ..)| spot).or(spots.first()).copied();
-        let order = spot.and_then(|spot| self.facet_order(&spot));
+        let spot = pointed.map(|(spot, ..)| spot).or(spots.first()).cloned();
+        let order = spot.as_ref().and_then(|spot| self.facet_order(spot));
         let (Some(spot), Some(order)) = (spot, order) else {
             self.surfaces.rest();
             let search = &mut self.state.track_tool.surfaces;

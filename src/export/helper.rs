@@ -1,15 +1,18 @@
 //! Процесс-помощник: читает задание, собирает тот же монтаж, что показывает превью, и пишет файл.
 use super::protocol::{ExportTask, HelperMessage, to_line};
 use super::request::{ExportCodec, ExportContainer};
+use crate::config::MediaConfig;
 use crate::effect_trial::{HelperJudge, permits_now};
 use crate::engine::{
     automation::{SoundAutomation, listen_to},
     build_timeline,
     plan::{MontagePlan, PlaybackPlan},
-    shelves::Shelves,
+    shelves::{Shelves, steady_shelf},
+    steady_making::{ReadyPaths, need_of},
 };
 use crate::model::ids::MediaId;
 use crate::model::project::{ClipContent, Project};
+use crate::model::steadiness::SteadyOrder;
 use crate::model::time::{Time, TimeRange};
 use crate::project_file::unresolved_sources;
 use crate::ui::notices::engine_error_text;
@@ -18,6 +21,7 @@ use media_engine::{
     cleaning::clean_now,
     error::EngineError,
     export::{Container, ExportSettings, SoundTrack, VideoCodec, export},
+    steady::steady_now,
     time::{FrameRate, MediaRange, MediaTime},
     timeline::{PixelSize, Timeline},
     veils::make_now,
@@ -109,7 +113,7 @@ fn read_task() -> Result<(ExportTask, Arc<AtomicBool>), Stop> {
 }
 
 fn perform(task: &ExportTask, cancel: &AtomicBool) -> Result<(), Stop> {
-    let project = task.project()?;
+    let mut project = task.project()?;
     let range = TimeRange::new(
         Time::from_ticks(task.start_ticks),
         Time::from_ticks(task.end_ticks),
@@ -125,15 +129,6 @@ fn perform(task: &ExportTask, cancel: &AtomicBool) -> Result<(), Stop> {
     let hearing = listen_to(&plan, cancel)?;
     let automation = SoundAutomation::of(&plan, &hearing);
     let gpu = Gpu::headless(Validation::from_environment()).map_err(EngineError::from)?;
-    // Редактор обычно уже всё проверил, и итоги просто читаются с диска.
-    let permits = permits_now(&HelperJudge::new(&gpu), &project);
-    let timeline = build_timeline(
-        &plan,
-        &offline,
-        &automation,
-        &Shelves::of_system(),
-        &permits,
-    );
     let mut reported = 0.0;
     let mut report = |done: f64| {
         if done - reported < PROGRESS_STEP {
@@ -145,12 +140,28 @@ fn perform(task: &ExportTask, cancel: &AtomicBool) -> Result<(), Stop> {
             cancel.store(true, Ordering::Relaxed);
         }
     };
+    let orders = project.steady_orders();
+    let mut shelves = Shelves::of_system();
+    let mut prepared = 0.0;
+    if !orders.is_empty() {
+        prepared = STEADY_SHARE;
+        shelves.steadied = steady_paths(&gpu, &project, &orders, cancel, &mut |done| {
+            report(STEADY_SHARE * f64::from(done));
+        })?;
+        project.show_steady_pictures(shelves.steadied.pictures());
+    }
+    // Титры и маски едут за выправленным кадром, поэтому снимок монтажа берётся заново.
+    let plan = PlaybackPlan::snapshot(&project)
+        .map_err(|error| format!("The project cannot be read: {error:?}"))?;
+    // Редактор обычно уже всё проверил, и итоги просто читаются с диска.
+    let permits = permits_now(&HelperJudge::new(&gpu), &project);
+    let timeline = build_timeline(&plan, &offline, &automation, &shelves, &permits);
     let settings = settings(task);
-    let mut cleaned = 0.0;
+    let mut cleaned = prepared;
     if matches!(settings.sound, SoundTrack::Aac { .. }) {
         clean_voices(&gpu, &timeline, cancel, &mut |done| {
-            cleaned = CLEANING_SHARE;
-            report(CLEANING_SHARE * f64::from(done));
+            cleaned = prepared + CLEANING_SHARE;
+            report(prepared + CLEANING_SHARE * f64::from(done));
         })?;
     }
     let veils = timeline.veils_to_make();
@@ -171,6 +182,27 @@ fn perform(task: &ExportTask, cancel: &AtomicBool) -> Result<(), Stop> {
 const CLEANING_SHARE: f64 = 0.2;
 /// То же для накидок.
 const VEIL_SHARE: f64 = 0.2;
+/// И для стабилизации.
+const STEADY_SHARE: f64 = 0.15;
+
+/// Пути камеры для всех клипов, которым нужна стабилизация. Замеры редактора берутся с диска.
+fn steady_paths(
+    gpu: &Gpu,
+    project: &Project,
+    orders: &[SteadyOrder],
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(f32),
+) -> Result<ReadyPaths, Stop> {
+    let wanted = orders.iter();
+    let wanted = wanted.filter_map(|order| Some((*order, need_of(project, order)?)));
+    let (orders, needs): (Vec<_>, Vec<_>) = wanted.unzip();
+    let shelf = steady_shelf(MediaConfig::default().camera_motion_limit);
+    let ready = steady_now(gpu, &shelf, &needs, cancel, progress)?;
+    let ready = orders.into_iter().zip(ready);
+    Ok(ready
+        .filter_map(|(order, path)| Some((order, path?)))
+        .collect())
+}
 
 /// Дочищает голоса, до которых редактор не дошёл. В превью такая минута звучит с шумом, а в
 /// готовый файл шум попасть не должен.

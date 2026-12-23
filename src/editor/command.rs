@@ -10,6 +10,7 @@ use std::sync::Arc;
 use crate::model::project::NewTrackPlace;
 use crate::model::sound_care::VoiceCare;
 use crate::model::speed_curve::SpeedRendering;
+use crate::model::steadiness::Steadiness;
 // Импортируем стиль клипа: правка свойств приходит готовым значением.
 use crate::model::clip_style::ClipStyle;
 use crate::model::creative::{EffectKind, EffectPlacement, FolderContent, FolderEdit, Joint};
@@ -167,6 +168,11 @@ pub enum EditorCommand {
     SetClipVoiceCare {
         clip: ClipId,
         care: VoiceCare,
+    },
+    /// Как убирать тряску камеры. `None` — показать клип как снят.
+    SetClipSteadiness {
+        clip: ClipId,
+        steadiness: Option<Steadiness>,
     },
     /// Заменить громкость клипа целиком: число или весь ход по ключам.
     SetClipVolumeLine {
