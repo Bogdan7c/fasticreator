@@ -17,6 +17,7 @@ use crate::effect_library::EffectLibrary;
 use crate::effect_presets::EffectPresets;
 use crate::state::color_eye::ColorEye;
 use crate::state::color_hand::ColorHand;
+use crate::state::compare::CompareView;
 use crate::state::effect_choice::{ChosenEffect, EffectChoice};
 use crate::state::effect_tile::{EffectTile, TileKey};
 use crate::title_styles::TitleStyles;
@@ -96,6 +97,8 @@ pub struct UiState {
     pub speech_selection: SpeechSelection,
     /// Цветовые приборы.
     pub scopes: ScopesState,
+    /// Шторка сравнения в плеере.
+    pub compare: CompareView,
     /// Идущая запись голоса.
     pub voice: Option<VoiceView>,
     /// Время кадра, в котором сообщение появилось на экране.

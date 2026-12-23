@@ -315,3 +315,72 @@ fn dashes_mark_the_trace_before_the_change() {
     let (dashed, _) = drawn_subject(subject, ScopeKind::Vectorscope);
     assert_eq!(plain.0.bytes, dashed.0.bytes, "на векторскопе пунктира нет");
 }
+
+fn tones(picture: &Texture) -> Tones {
+    let pending = ScopePainter::new(gpu()).tones(picture).unwrap();
+    arrived(&pending)
+}
+
+/// Слева тёмный красноватый, справа светлый: каждая часть точек помнит свой цвет, а поля вокруг
+/// картинки не считаются.
+#[test]
+fn tones_keep_the_colour_of_every_brightness() {
+    let (dark, light) = ([60, 40, 30], [200, 210, 220]);
+    let picture = picture(300, 200, |x, y| match (x, y) {
+        (_, 0..50) => [0; 3],
+        (0..150, _) => dark,
+        _ => light,
+    });
+    let tones = tones(&picture);
+    let band = |from, to| tones.band(from, to).unwrap();
+    for (band, color) in [(band(0.0, 0.5), dark), (band(0.5, 1.0), light)] {
+        for (found, exact) in band.color.iter().zip(color) {
+            assert!((found - f32::from(exact) / 255.0).abs() < 1e-3, "{band:?}");
+        }
+        assert!(band.spread < 0.01, "цвет один: {band:?}");
+    }
+    // Вместе цвета расходятся.
+    assert!(band(0.0, 1.0).spread > 0.02);
+}
+
+#[test]
+fn a_black_picture_has_no_tones() {
+    assert_eq!(tones(&picture(64, 64, |_, _| [0; 3])).band(0.0, 1.0), None);
+}
+
+/// След образца виден на векторскопе и там, где у самого кадра цветов нет.
+#[test]
+fn the_sample_is_outlined_on_the_vectorscope() {
+    let gray = picture(320, 180, |_, _| [128; 3]);
+    let red = picture(200, 200, |x, y| {
+        [150 + (x % 30) as u8, 60 + (y % 30) as u8, 60]
+    });
+    let shown = |sample| {
+        let subject = Subject {
+            sample,
+            ..Subject::from(&gray)
+        };
+        let order = ScopeOrder {
+            kind: ScopeKind::Vectorscope,
+            size: SCOPE,
+            zoom: 1.0,
+        };
+        let drawn = ScopePainter::new(gpu()).draw(subject, &[order], &INKS);
+        Seen::of(&drawn.unwrap().pictures[0])
+    };
+    let [blue, up] = chroma([164.0, 74.0, 60.0].map(|part| part / 255.0));
+    let side = SCOPE.height as f32;
+    let center = [
+        SCOPE.width as f32 / 2.0 + blue * side,
+        side / 2.0 - up * side,
+    ];
+    let white_near = |seen: &Seen| {
+        let near = |middle: f32| (middle - 30.0) as u32..(middle + 30.0) as u32;
+        let points = near(center[1]).flat_map(|y| near(center[0]).map(move |x| (x, y)));
+        points
+            .filter(|(x, y)| seen.at(*x, *y).iter().all(|part| *part > 150))
+            .count()
+    };
+    assert_eq!(white_near(&shown(None)), 0);
+    assert!(white_near(&shown(Some(&red))) > 20);
+}

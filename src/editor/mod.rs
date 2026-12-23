@@ -29,6 +29,7 @@ mod gesture;
 // Подмодуль истории правок: снимки состояний, Undo/Redo и граница памяти.
 /// Правка цвета прямо на кадре.
 pub mod color_grip;
+pub mod color_match;
 pub mod color_pick;
 mod history;
 /// Правка вида клипа с учётом ключевых кадров.

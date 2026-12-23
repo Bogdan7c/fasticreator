@@ -5,6 +5,7 @@
 use super::{EffectInstance, EffectKeyframes, EffectKind};
 use crate::model::{
     effect_name::EffectName,
+    effects::EffectTarget,
     ids::{EffectId, FolderId, IdAllocator},
     mask::MaskStack,
     time::Time,
@@ -139,6 +140,28 @@ impl EffectStack {
             instances: instances.cloned().collect(),
             folders: folders.cloned().collect(),
         }
+    }
+
+    /// Только правки картинки или только правки звука. Эффект, которого программа не знает,
+    /// считается правкой картинки.
+    pub(crate) fn only(&self, target: EffectTarget) -> Self {
+        let belongs = |instance: &&EffectInstance| {
+            instance.kind().target().unwrap_or(EffectTarget::Picture) == target
+        };
+        let instances: Vec<_> = self.instances.iter().filter(belongs).cloned().collect();
+        let is_used = |folder: &&EffectFolder| {
+            let mut members = instances.iter();
+            members.any(|instance| instance.folder() == Some(folder.id))
+        };
+        let folders = self.folders.iter().filter(is_used).cloned().collect();
+        Self { instances, folders }
+    }
+
+    /// Те же правки, но ни с каким другим клипом больше не связанные.
+    pub(crate) fn unshared(mut self) -> Self {
+        let instances = self.instances.into_iter();
+        self.instances = instances.map(|it| it.sharing(None)).collect();
+        self
     }
 
     pub fn instances(&self) -> &[EffectInstance] {

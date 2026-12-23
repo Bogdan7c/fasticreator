@@ -764,3 +764,34 @@ fn clips_brought_back_by_undo_are_selected() {
     window.press(Modifiers::NONE, Key::Delete);
     assert!(window.app().document().clip(clip).is_none());
 }
+
+/// Цвет с одного плана на другой: Ctrl+C, выбрать клип, Ctrl+Alt+V. Место второго плана прежнее.
+#[test]
+fn effects_travel_by_the_keyboard() {
+    let mut window = Window::new();
+    let from = window.video(0);
+    window.app().state.select_clip(from);
+    window.seek(4.0);
+    window.press(Modifiers::CTRL, Key::B);
+    let to = window.video(1);
+    window.app().state.select_clip(from);
+    window
+        .app()
+        .add_effect_to_selection(crate::model::effects::BuiltInEffect::Correction.into());
+    window.settle();
+    window.press(Modifiers::CTRL, Key::C);
+    window.app().state.select_clip(to);
+    window.settle();
+    let clip = |window: &Window| {
+        let document = window.harness.state().controller.document();
+        document.clip(to).unwrap().clone()
+    };
+    let before = clip(&window);
+    window.press(Modifiers::CTRL | Modifiers::ALT, Key::V);
+    let after = clip(&window);
+    assert_eq!(after.effects().instances().len(), 1);
+    assert_eq!(after.start(), before.start());
+    assert_eq!(after.style(), before.style());
+    window.press(Modifiers::CTRL, Key::Z);
+    assert_eq!(clip(&window), before);
+}

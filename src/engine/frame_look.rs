@@ -33,6 +33,8 @@ pub(crate) enum FrameLook {
     Reach(Vec<(ClipId, Option<EffectId>)>),
     /// Клип таким, каким его видит инструмент открытой правки.
     ToolInput(ToolInput),
+    /// Клип со всеми своими правками, но без слоёв коррекции над ним.
+    WithoutLayers(Vec<ClipId>),
 }
 
 /// Что видит инструмент: до него сработали прежние правки клипа и прежние ручки его собственной.
@@ -61,7 +63,7 @@ impl FrameLook {
         match self {
             Self::Finished => false,
             Self::WithoutEffects(effects) => !effects.is_empty(),
-            Self::Bare(clips) => !clips.is_empty(),
+            Self::Bare(clips) | Self::WithoutLayers(clips) => !clips.is_empty(),
             Self::Reach(_) | Self::ToolInput(_) => true,
         }
     }
@@ -91,8 +93,10 @@ impl FrameLook {
                     }),
                 )
             }
-            Self::Bare(clips) if clips.contains(&clip.id()) => Effects::Constant(Vec::new()),
-            Self::Bare(_) => Self::Finished.effects(clip, &permits),
+            Self::Bare(clips) | Self::WithoutLayers(clips) if clips.contains(&clip.id()) => {
+                Effects::Constant(Vec::new())
+            }
+            Self::Bare(_) | Self::WithoutLayers(_) => Self::Finished.effects(clip, &permits),
             Self::Reach(places) => reach(clip, places, permits),
             Self::ToolInput(tool) if tool.layers_above.contains(&clip.id()) => {
                 Effects::Constant(Vec::new())
@@ -110,19 +114,11 @@ impl ToolInput {
         effect: Option<EffectId>,
         not_yet_applied: Unapplied,
     ) -> Self {
-        // Верхняя дорожка в списке первая.
-        let tracks = document.tracks().iter();
-        let above = tracks.take_while(|track| track.clip(clip).is_none());
-        let layers_above = above
-            .flat_map(|track| track.clips())
-            .filter(|clip| matches!(clip.content(), ClipContent::Adjustment))
-            .map(|clip| clip.id())
-            .collect();
         Self {
             clip,
             effect,
             not_yet_applied,
-            layers_above,
+            layers_above: layers_above(document, clip),
         }
     }
 
@@ -166,6 +162,18 @@ impl ToolInput {
         }
         Some(unfinished)
     }
+}
+
+/// Слои коррекции на дорожках выше клипа.
+pub(crate) fn layers_above(document: &Project, clip: ClipId) -> Vec<ClipId> {
+    // Верхняя дорожка в списке первая.
+    let tracks = document.tracks().iter();
+    let above = tracks.take_while(|track| track.clip(clip).is_none());
+    above
+        .flat_map(|track| track.clips())
+        .filter(|clip| matches!(clip.content(), ClipContent::Adjustment))
+        .map(|clip| clip.id())
+        .collect()
 }
 
 /// Правки, которые сработали раньше той, что стоит на месте `place`.
@@ -261,3 +269,7 @@ mod tests;
 #[cfg(test)]
 #[path = "tool_input_tests.rs"]
 mod tool_input_tests;
+
+#[cfg(test)]
+#[path = "color_match_tests.rs"]
+mod color_match_tests;

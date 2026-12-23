@@ -1,4 +1,5 @@
 //! Сборка того, что приложению даёт движок: проигрыватель, разбор файлов и показ картинок.
+use super::sample_desk::SampleDesk;
 use super::scope_desk::ScopeDesk;
 use super::{
     effect_tiles::{EffectTiles, GpuTilePainter},
@@ -33,6 +34,7 @@ pub(super) struct EngineServices {
     pub(super) trials: EffectTrials,
     pub(super) effect_tiles: EffectTiles,
     pub(super) scopes: ScopeDesk,
+    pub(super) samples: SampleDesk,
     pub(super) speech: Box<dyn SpeechListening>,
     pub(super) speech_models: Box<dyn SpeechModels>,
     #[cfg(test)]
@@ -92,6 +94,7 @@ impl EngineServices {
         let effect_tiles = EffectTiles::start(painter, gpu.wake.clone())
             .context("Не удалось запустить рисование плиток")?;
         let scopes = ScopeDesk::on_gpu(&gpu);
+        let samples = SampleDesk::on_gpu(&gpu);
         let playback = EnginePlayback::new(gpu.gpu, gpu.wake)
             .context("Не удалось запустить потоки воспроизведения")?;
         Ok(Self {
@@ -104,6 +107,7 @@ impl EngineServices {
             trials,
             effect_tiles,
             scopes,
+            samples,
             speech: Box::new(speech),
             speech_models: Box::new(speech_models),
             #[cfg(test)]
@@ -153,6 +157,7 @@ impl EngineServices {
             trials,
             effect_tiles,
             scopes: ScopeDesk::absent(),
+            samples: SampleDesk::default(),
             speech: Box::new(speech.clone()),
             speech_models: Box::new(models.clone()),
             fake_playback: Some(playback),

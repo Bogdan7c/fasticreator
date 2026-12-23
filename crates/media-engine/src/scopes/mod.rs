@@ -10,11 +10,13 @@ mod shaders;
 mod signal;
 #[cfg(test)]
 mod tests;
+mod tones;
 
 pub use pending::Pending;
 pub use signal::{
     FALSE_COLOR_STEPS, FalseColorStep, LAST_STEP, PARADE_MARGIN, chroma, luma, with_chroma,
 };
+pub use tones::{ToneBand, Tones};
 
 use crate::{color_range::ColorRange, error::Result, timeline::PixelSize};
 use gpu::{Buffer, Dispatch, Format, Gpu, Purpose, Recorder, Slice, Texture};
@@ -68,6 +70,8 @@ pub struct Subject<'a> {
     pub within: Option<&'a Texture>,
     /// Тот же кадр до правки: его след обведён пунктиром. На векторскопе его нет.
     pub before: Option<&'a Texture>,
+    /// Образцовый кадр: на векторскопе его след обведён контуром. Он может быть другого размера.
+    pub sample: Option<&'a Texture>,
 }
 
 impl<'a> From<&'a Texture> for Subject<'a> {
@@ -76,6 +80,7 @@ impl<'a> From<&'a Texture> for Subject<'a> {
             picture,
             within: None,
             before: None,
+            sample: None,
         }
     }
 }
@@ -126,6 +131,8 @@ pub struct ScopePainter {
     bins: Option<Buffer>,
     /// Счётчики кадра до правки.
     before: Option<Buffer>,
+    /// Счётчики образца.
+    sample: Option<Buffer>,
 }
 
 impl ScopePainter {
@@ -135,6 +142,7 @@ impl ScopePainter {
             shaders: None,
             bins: None,
             before: None,
+            sample: None,
         }
     }
 
@@ -152,6 +160,10 @@ impl ScopePainter {
         let bins = counters(&mut self.bins, &self.gpu)?;
         let before = match subject.before {
             Some(_) => Some(counters(&mut self.before, &self.gpu)?),
+            None => None,
+        };
+        let sample = match subject.sample {
+            Some(_) => Some(counters(&mut self.sample, &self.gpu)?),
             None => None,
         };
         let shaders = Shaders::ready(&mut self.shaders, &self.gpu)?;
@@ -172,8 +184,16 @@ impl ScopePainter {
                 groups: [bins::COLUMNS.div_ceil(GROUP), 1, 1],
             })?;
         }
+        if let (Some(picture), Some(sample)) = (subject.sample, &sample) {
+            count(&mut recorder, shaders, picture, None, sample)?;
+        }
         let mut pictures = Vec::with_capacity(orders.len());
         for order in orders {
+            // Второй след на приборе один: на векторскопе это образец, на остальных — «до правки».
+            let other = match order.kind {
+                ScopeKind::Vectorscope => sample.as_ref(),
+                ScopeKind::Waveform | ScopeKind::Parade | ScopeKind::Histogram => before.as_ref(),
+            };
             let size = drawable(order.size);
             let mut parameters = words(&[
                 size.width,
@@ -182,7 +202,7 @@ impl ScopePainter {
                 counted.columns,
             ]);
             parameters.extend(numbers(&[order.zoom]));
-            parameters.extend(words(&[u32::from(before.is_some())]));
+            parameters.extend(words(&[u32::from(other.is_some())]));
             parameters.extend(numbers(&[counted.points() as f32, 0.0]));
             for ink in [inks.red, inks.green, inks.blue, inks.before] {
                 parameters.extend(color(ink));
@@ -191,8 +211,8 @@ impl ScopePainter {
             recorder.dispatch(&Dispatch {
                 pipeline: &shaders.paint,
                 textures: &[],
-                // Без кадра «до» шейдер второй буфер не читает, но место его занято.
-                buffers: &[&bins, before.as_ref().unwrap_or(&bins), &points],
+                // Без второго следа шейдер второй буфер не читает, но место его занято.
+                buffers: &[&bins, other.unwrap_or(&bins), &points],
                 parameters: &parameters,
                 groups: groups(size),
             })?;

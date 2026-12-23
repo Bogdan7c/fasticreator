@@ -489,6 +489,7 @@ fn random_step(window: &mut Window, dice: &mut Dice) -> String {
                 Action::CutSelection,
                 Action::PasteAtPlayhead,
                 Action::PasteAttributes,
+                Action::PasteEffects,
                 Action::SelectAllClips,
                 Action::SelectClipAtPlayhead,
                 Action::ToggleClipsEnabled,

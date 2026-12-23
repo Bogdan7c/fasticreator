@@ -198,6 +198,15 @@ impl EditorApp {
         }
     }
 
+    pub(super) fn paste_effects(&mut self) {
+        if let Some(fragment) = self.clipboard.clone() {
+            self.apply_command(EditorCommand::PasteClipEffects {
+                fragment,
+                clips: self.state.selection().clips().to_vec(),
+            });
+        }
+    }
+
     pub(super) fn link_selection(&mut self) {
         self.apply_command(EditorCommand::LinkClips {
             clips: self.state.selection().clips().to_vec(),

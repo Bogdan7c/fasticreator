@@ -25,6 +25,7 @@ pub(super) struct Shaders {
     pub(super) paint: ComputePipeline,
     pub(super) probe: ComputePipeline,
     pub(super) reading: ComputePipeline,
+    pub(super) tones: ComputePipeline,
 }
 
 impl Shaders {
@@ -40,7 +41,8 @@ impl Shaders {
         let build = |label, text| {
             let bins = include_str!("shaders/bins.wgsl");
             let (numbers, range) = (super::signal::wgsl(), color_range::WGSL);
-            let wgsl = format!("{numbers}{bins}\n{range}\n{text}");
+            let tones = super::tones::wgsl();
+            let wgsl = format!("{numbers}{tones}{bins}\n{range}\n{text}");
             gpu.create_compute_pipeline(&ComputeSpec {
                 label,
                 wgsl: &wgsl,
@@ -54,6 +56,7 @@ impl Shaders {
             paint: build("scopes/paint", include_str!("shaders/paint.wgsl"))?,
             probe: build("scopes/probe", include_str!("shaders/probe.wgsl"))?,
             reading: build("scopes/reading", include_str!("shaders/reading.wgsl"))?,
+            tones: build("scopes/tones", include_str!("shaders/tones.wgsl"))?,
         })
     }
 }

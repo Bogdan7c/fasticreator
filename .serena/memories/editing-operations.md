@@ -10,7 +10,7 @@ Owners in `src/model/project`:
 - `fine_trim.rs` — roll, slip, slide: `plan_fine_trim` fixes the participants once (never re-plan mid-drag, cuts passing each other would stick), `fine_trim_room` gives remaining shift, `fine_trim` refuses beyond it. UI: `ui/timeline/fine_trim.rs`, `gesture/fine_step.rs`.
 - `motion.rs` — the ONLY place for clip time <-> source time (`ClipMotion::{Forward,Reverse,Hold}`), reverse, freeze frame.
 - `presence.rs` — enabled/disabled, fades.
-- `creative.rs` — effects, transitions, titles. `link.rs` — linked clips. `clipboard.rs` — copy, paste, attributes.
+- `creative.rs` — effects, transitions, titles. `link.rs` — linked clips. `clipboard.rs` — copy, paste, attributes; `paste_clip_effects` replaces only picture effects (unshared copies; sound effects, style, own masks stay).
 
 Mouse on tracks (`src/ui/timeline`): `drop_creative.rs` receives `CreativeEntry` payload from library tiles and reports `CreativeDrop` (the app applies it with the same rules as a click), `fade_handles.rs` (Select tool only), `transitions.rs` edge drag, `drop_media.rs` media cards.
 

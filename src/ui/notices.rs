@@ -79,6 +79,7 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::ClipNotFound => "The selected clip no longer exists.",
         // Без скопированного фрагмента вставка не имеет цели.
         ClipOpError::ClipboardEmpty => "Copy one or more clips before pasting.",
+        ClipOpError::NoEffectsCopied => "The copied clip has no color corrections or effects.",
         // Точное время не может представить позицию вставки.
         ClipOpError::TimelineOutOfRange => "The pasted clips do not fit on the timeline.",
         // Пользователь пытается менять явно заблокированную дорожку.

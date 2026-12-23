@@ -160,6 +160,48 @@ impl Project {
         Ok(outcome)
     }
 
+    /// Переносит на клипы одни правки картинки: цвет, эффекты, их маски, папки и ключи. Прежние
+    /// правки картинки заменяются, остальное у клипа не меняется.
+    ///
+    /// Правки становятся собственными: общая правка потянула бы за собой клипы, с которых её
+    /// скопировали.
+    pub fn paste_clip_effects(
+        &mut self,
+        fragment: &ClipClipboard,
+        clips: &[ClipId],
+    ) -> Result<EditOutcome, ClipOpError> {
+        let mut samples = fragment.clips.iter().map(|copied| &copied.clip);
+        let sample = samples.find(|clip| clip.accepts_effects_on(EffectTarget::Picture));
+        let copied = sample.map(|clip| clip.effects.only(EffectTarget::Picture).unshared());
+        let Some(copied) = copied.filter(|stack| !stack.instances().is_empty()) else {
+            return Err(ClipOpError::NoEffectsCopied);
+        };
+        let mut outcome = EditOutcome::Unchanged;
+        for clip_id in clips {
+            let track = self.track_of_clip(*clip_id);
+            let track = track.ok_or(ClipOpError::ClipNotFound)?;
+            let target = track.clip(*clip_id).ok_or(ClipOpError::ClipNotFound)?;
+            // Вместе с картинкой выделен и её звук: ему правки картинки не нужны.
+            if !target.accepts_effects_on(EffectTarget::Picture) {
+                continue;
+            }
+            if track.locked() {
+                return Err(ClipOpError::TrackLocked);
+            }
+            let mut effects = copied.with_fresh_ids(&mut self.ids);
+            let target = self
+                .tracks
+                .iter_mut()
+                .flat_map(|track| &mut track.clips)
+                .find(|clip| clip.id == *clip_id)
+                .ok_or(ClipOpError::ClipNotFound)?;
+            effects.keep_animation(Time::ZERO, target.duration());
+            target.effects = effects.followed_by(&target.effects.only(EffectTarget::Sound));
+            outcome = EditOutcome::Changed;
+        }
+        Ok(outcome)
+    }
+
     fn paste_fragment_staged(
         &mut self,
         fragment: &ClipClipboard,

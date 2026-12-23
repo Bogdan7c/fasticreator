@@ -668,6 +668,11 @@ fn run_command(
                 .paste_clip_attributes(&fragment, &clips)
                 .map(|outcome| edited(outcome, DocumentChange::AttributesPasted))
         }),
+        EditorCommand::PasteClipEffects { fragment, clips } => staged(document, |document| {
+            document
+                .paste_clip_effects(&fragment, &clips)
+                .map(|outcome| edited(outcome, DocumentChange::AttributesPasted))
+        }),
         // Вставка clipboard остаётся одной документной командой: Project выдаёт IDs и делает
         // проверку всех дорожек атомарно, поэтому history никогда не увидит половину вставки.
         EditorCommand::PasteClipFragment {

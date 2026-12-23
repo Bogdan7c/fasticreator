@@ -22,6 +22,7 @@ pub(in crate::app) fn window() -> Window {
         wake: Arc::new(|| {}),
     };
     window.app().scopes = ScopeDesk::on_gpu(&session);
+    window.app().samples = super::super::sample_desk::SampleDesk::on_gpu(&session);
     window.app().frames = super::super::presentation::FramePresentation::new(
         super::super::presentation::PictureLoader::new(session.textures),
     );

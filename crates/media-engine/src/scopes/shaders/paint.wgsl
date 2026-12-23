@@ -1,6 +1,6 @@
 // Рисует прибор по счётчикам. Цвет умножен на непрозрачность, как ждёт интерфейс.
 @group(0) @binding(0) var<storage, read> bins: array<u32>;
-// Счётчики того же кадра до правки.
+// Счётчики второго следа: того же кадра до правки, а на векторскопе — образца.
 @group(0) @binding(1) var<storage, read> before: array<u32>;
 @group(0) @binding(2) var<storage, read_write> result: array<u32>;
 
@@ -10,7 +10,7 @@ struct Params {
     columns: u32,
     // Во сколько раз растянута середина векторскопа.
     zoom: f32,
-    // 1 — провести пунктир по следу до правки.
+    // 1 — провести пунктир по второму следу.
     has_before: u32,
     // Сколько точек посчитали бы без ограничения.
     whole: f32,
@@ -86,6 +86,48 @@ fn vectorscope(at: vec2f) -> vec4f {
     let blue = luma + 1.8556 * tint.x * 1.4;
     let green = (luma - LUMA.r * red - LUMA.b * blue) / LUMA.g;
     return vec4f(clamp(vec3f(red, green, blue), vec3f(0.0), vec3f(1.0)) * strength, strength);
+}
+
+// Настолько сглажен след образца, в счётчиках: контур обводит цвета, а не отдельные точки.
+const SAMPLE_BLUR = 5.0;
+// Плотность следа образца, по которой идёт контур, в долях средней.
+const SAMPLE_EDGE = 0.35;
+
+// Плотность следа образца в месте `at` счётчиков.
+fn sample_density(at: vec2f) -> f32 {
+    let low = max(at - SAMPLE_BLUR, vec2f(0.0));
+    let high = min(at + SAMPLE_BLUR, vec2f(f32(LEVELS)));
+    var sum = 0.0;
+    for (var y = u32(low.y); f32(y) < high.y; y++) {
+        for (var x = u32(low.x); f32(x) < high.x; x++) {
+            let away = length(vec2f(f32(x), f32(y)) + 0.5 - at) / SAMPLE_BLUR;
+            sum += f32(before[VECTOR + y * LEVELS + x]) * max(1.0 - away, 0.0);
+        }
+    }
+    let counted = max(f32(before[TOTALS + 2u]), 1.0);
+    // Объём конуса, которым сглажен след.
+    let weight = 3.14159 * SAMPLE_BLUR * SAMPLE_BLUR / 3.0;
+    return sum / weight * f32(LEVELS * LEVELS) / counted;
+}
+
+// Контур следа образца на векторскопе.
+fn sample_outline(at: vec2f) -> f32 {
+    let size = vec2f(params.size);
+    let side = min(size.x, size.y);
+    let place = (at - size * 0.5) * vec2f(1.0, -1.0);
+    let tint = place / side / params.zoom;
+    if any(abs(tint) > vec2f(0.5)) { return 0.0; }
+    // Пунктир идёт по кругу: иначе он пропадал бы там, где контур совпал с его направлением.
+    if (atan2(place.y, place.x) + 3.2) * side * 0.2 % DASH_STEP > DASH { return 0.0; }
+    let step = TINT_STEPS / side / params.zoom;
+    let bin = (tint + 0.5) * TINT_STEPS + 0.5;
+    // Логарифм: у края следа плотность падает во много раз, и линия стала бы то толще, то тоньше.
+    let here = log2(sample_density(bin) + 0.01);
+    let right = log2(sample_density(bin + vec2f(step, 0.0)) + 0.01);
+    let above = log2(sample_density(bin + vec2f(0.0, step)) + 0.01);
+    let slope = length(vec2f(right, above) - here);
+    if slope == 0.0 { return 0.0; }
+    return clamp(1.4 - abs(here - log2(SAMPLE_EDGE)) / slope, 0.0, 1.0);
 }
 
 fn histogram(plane: u32, across: f32, up: f32) -> f32 {
@@ -169,6 +211,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     var color = vec4f(0.0);
     if params.kind == VECTORSCOPE {
         color = vectorscope(at);
+        if has_dashes { dash = sample_outline(at); }
     } else if params.kind == PARADE {
         let part = place.x * 3.0;
         let plane = min(u32(part), 2u);

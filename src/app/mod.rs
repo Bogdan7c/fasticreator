@@ -87,6 +87,7 @@ mod range_actions;
 mod root;
 #[cfg(test)]
 mod root_tests;
+mod sample_desk;
 mod scope_desk;
 mod scope_mask;
 // Оправа панелей: зазоры, отступы окна и скруглённые углы; размеры панелей считает workspace.
@@ -191,6 +192,7 @@ pub struct EditorApp {
     frames: FramePresentation,
     /// Цветовые приборы.
     scopes: scope_desk::ScopeDesk,
+    samples: sample_desk::SampleDesk,
     // Результаты thumbnail и waveform живут отдельно от единственной текстуры preview.
     library_media: LibraryMediaPresentation,
     /// Полоски кадров на клипах таймлайна.
@@ -352,6 +354,7 @@ impl EditorApp {
             lut_reading: None,
             effect_tiles: services.effect_tiles,
             scopes: services.scopes,
+            samples: services.samples,
             pictures: services.pictures.clone(),
             folder_opener: crate::desktop::open_folder,
             data_folder: None,
@@ -426,6 +429,8 @@ impl EditorApp {
         self.state.canvas.reset();
         self.state.mask_tool.close();
         self.state.color_hand.put_away();
+        self.state.compare = Default::default();
+        self.samples.forget_project();
         self.state.title_tool = Default::default();
         self.state.caption_length = None;
         self.state.speech_selection.clear();
@@ -593,6 +598,7 @@ impl EditorApp {
         self.follow_sound_balance(ui.ctx());
         self.follow_effect_trials();
         self.follow_effect_tiles(ui.ctx());
+        self.follow_compare(ui.ctx());
         self.follow_scopes(ui.ctx());
         self.follow_voice_cleaning(ui.ctx());
         self.follow_transcript(ui.ctx());

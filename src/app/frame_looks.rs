@@ -1,7 +1,7 @@
 //! Какие ещё виды кадра нужны окну: их рисует проигрыватель вместе с самим кадром.
-use super::EditorApp;
+use super::{EditorApp, sample_desk::Shot};
 use crate::{
-    engine::FrameLook,
+    engine::{FrameLook, ToolInput, Unapplied, layers_above},
     model::{
         creative::EffectInstance,
         effects::EffectTarget,
@@ -10,7 +10,7 @@ use crate::{
         project::Clip,
         time::Time,
     },
-    state::effect_choice::ChosenEffect,
+    state::{compare::Against, effect_choice::ChosenEffect},
     workspace::scopes::Measured,
 };
 use media_engine::playback::{ViewPace, ViewTag};
@@ -28,6 +28,10 @@ pub(crate) enum LookPurpose {
     ToolInput,
     /// Место маски по цвету, которую сейчас правят.
     MaskPlace,
+    /// Кадр до правки для шторки сравнения.
+    Compared,
+    /// Картинка клипа без слоёв над ним: по ней подгоняют цвет.
+    ShotItself,
 }
 
 impl LookPurpose {
@@ -37,9 +41,12 @@ impl LookPurpose {
 
     const fn pace(self) -> ViewPace {
         match self {
-            Self::Measured | Self::Reach | Self::ToolInput | Self::MaskPlace => {
-                ViewPace::EveryFrame
-            }
+            Self::Measured
+            | Self::Reach
+            | Self::ToolInput
+            | Self::MaskPlace
+            | Self::Compared
+            | Self::ShotItself => ViewPace::EveryFrame,
             Self::Before => ViewPace::WhenStill,
         }
     }
@@ -73,7 +80,53 @@ impl EditorApp {
         });
         let mut looks = self.scope_looks();
         looks.extend(input.into_iter().chain(place));
+        looks.extend(self.compare_looks());
         looks
+    }
+
+    fn compare_looks(&self) -> impl Iterator<Item = WantedLook> {
+        let view = &self.state.compare;
+        let compared = (view.is_open && view.against == Against::Before)
+            .then(|| FrameLook::Bare(self.compared_clips()))
+            .filter(FrameLook::is_different)
+            .map(|look| WantedLook {
+                purpose: LookPurpose::Compared,
+                look,
+            });
+        let itself = self.samples.awaited().map(|shot| WantedLook {
+            purpose: LookPurpose::ShotItself,
+            look: self.shot_itself(shot),
+        });
+        compared.into_iter().chain(itself)
+    }
+
+    /// Клипы, которые шторка показывает без правок: выбранные, а без выбора — все.
+    fn compared_clips(&self) -> Vec<ClipId> {
+        let selected = self.opened_effects();
+        if !selected.is_empty() {
+            return selected.into_iter().map(|(clip, _)| clip).collect();
+        }
+        let tracks = self.controller.document().tracks().iter();
+        let clips = tracks.flat_map(|track| track.clips());
+        clips
+            .filter(|clip| clip.accepts_effects_on(EffectTarget::Picture))
+            .filter(|clip| !clip.effects().instances().is_empty())
+            .map(Clip::id)
+            .collect()
+    }
+
+    fn shot_itself(&self, shot: Shot) -> FrameLook {
+        let document = self.controller.document();
+        match shot.matched {
+            // Прежняя подгонка заменяется: считать надо картинку до неё.
+            Some(effect) => FrameLook::ToolInput(ToolInput::new(
+                document,
+                shot.clip,
+                Some(effect),
+                Unapplied::WholeEffect,
+            )),
+            None => FrameLook::WithoutLayers(layers_above(document, shot.clip)),
+        }
     }
 
     /// Клип и эффект, для которого сейчас выбирают цвета, если их место просят показать.

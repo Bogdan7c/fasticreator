@@ -57,6 +57,8 @@ pub enum EditorActionRequest {
     CutSelection,
     PasteAtPlayhead,
     PasteAttributes,
+    /// Только правки картинки: цвет и эффекты.
+    PasteEffects,
     DuplicateSelection,
     SelectAllClips,
     SelectClipAtPlayhead,
@@ -243,6 +245,7 @@ const SHIFT: Modifiers = Modifiers::SHIFT;
 const ALT: Modifiers = Modifiers::ALT;
 const ALT_SHIFT: Modifiers = Modifiers::ALT.plus(Modifiers::SHIFT);
 const CTRL_SHIFT: Modifiers = Modifiers::CTRL.plus(Modifiers::SHIFT);
+const CTRL_ALT: Modifiers = Modifiers::CTRL.plus(Modifiers::ALT);
 
 pub const SHORTCUTS: &[Shortcut] = {
     use EditorActionRequest as Do;
@@ -344,6 +347,12 @@ pub const SHORTCUTS: &[Shortcut] = {
             "Paste attributes",
             EDITING,
             &[(CTRL_SHIFT, Key::V)],
+        ),
+        Shortcut::new(
+            Do::PasteEffects,
+            "Paste effects",
+            EDITING,
+            &[(CTRL_ALT, Key::V)],
         ),
         Shortcut::new(
             Do::DuplicateSelection,
@@ -650,6 +659,7 @@ pub fn collect_shortcuts(context: &Context, owner: KeyboardOwner) -> Vec<EditorA
             let action = match event {
                 Event::Copy => EditorActionRequest::CopySelection,
                 Event::Cut => EditorActionRequest::CutSelection,
+                Event::Paste(_) if input.modifiers.alt => EditorActionRequest::PasteEffects,
                 Event::Paste(_) if shift => EditorActionRequest::PasteAttributes,
                 Event::Paste(_) => EditorActionRequest::PasteAtPlayhead,
                 _ => return true,

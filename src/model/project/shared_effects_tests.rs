@@ -319,3 +319,20 @@ fn new_pieces_and_copies_stay_in_the_group() {
     let style = scene.project.clip(b).unwrap().style().clone();
     assert_eq!(style, ClipStyle::default());
 }
+
+/// Скопированная правка сама по себе: иначе проба на одном плане меняла бы все прежние.
+#[test]
+fn pasted_effects_leave_the_group() {
+    let mut scene = Scene::new();
+    let [first, second, third] = [0.0, 3.0, 6.0].map(|start| scene.clip(start));
+    let effect = scene.correct(first);
+    scene.share(first, effect, ShareTarget::Clips(vec![first, second]));
+    scene.expose(first, effect, 1.0);
+    let copied = scene.project.copy_clip_fragment(&[first]).unwrap();
+    scene.project.paste_clip_effects(&copied, &[third]).unwrap();
+    assert_eq!(scene.exposures(third), [1.0]);
+    let own = scene.effects(third)[0].id();
+    scene.expose(third, own, -1.0);
+    assert_eq!(scene.exposures(first), [1.0]);
+    assert_eq!(scene.exposures(second), [1.0]);
+}

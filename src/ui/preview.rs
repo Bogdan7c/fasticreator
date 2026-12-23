@@ -14,6 +14,7 @@ mod canvas;
 /// Правка цвета рукой на кадре.
 mod color_canvas;
 mod color_mask_canvas;
+mod compare;
 /// Ручки маски и рисование контура.
 mod mask_canvas;
 mod mask_figure;
@@ -240,8 +241,14 @@ pub fn show(
                     ..surface.scopes
                 }));
             }
+            let is_comparing = Selection::of(state.compare.is_open);
+            let compare = toggle_button(right, "Compare", is_comparing, config)
+                .on_hover_text("Put the picture beside itself before corrections or a sample");
+            if compare.clicked() {
+                state.compare.toggle();
+            }
             // Левее стоят кнопки правки на кадре.
-            controls_right = scopes.rect.left() - HEADER_GAP;
+            controls_right = compare.rect.left() - HEADER_GAP;
         });
     });
     // Соотношение сторон кадра берём из сохранённых настроек документа, а не из выделения.
@@ -272,6 +279,11 @@ pub fn show(
             UNTINTED,
         );
     }
+    let compare_stage = compare::CompareStage {
+        frame: frame_rect,
+        visible: frame_area_rect,
+    };
+    compare::paint(ui, compare_stage, &state.compare);
     let picture = PictureStage {
         frame: frame_rect,
         visible: frame_area_rect,
@@ -298,6 +310,7 @@ pub fn show(
         document,
         config,
     );
+    compare::controls(ui, compare_stage, &mut state.compare, config);
     voice::show_progress(&stage, frame_area_rect, state.voice.as_ref(), config);
     actions.extend(canvas_actions.into_iter().map(PreviewAction::Editor));
     // Полоса транспорта использует requested time из PlayerState, а не shown_at текстуры.

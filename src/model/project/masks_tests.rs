@@ -256,3 +256,40 @@ fn a_colour_range_belongs_only_to_an_effect() {
     let shape = MaskTemplate::centered(MaskShape::Ellipse, (100.0, 100.0));
     assert_eq!(shape.joining(&stack).settings.operation, MaskOperation::Add);
 }
+
+/// Правки переезжают вместе со своими масками, а вид и маски самого клипа остаются на месте.
+#[test]
+fn pasted_effects_replace_only_the_effects() {
+    let (mut project, id, _) = masked();
+    let copied = project.copy_clip_fragment(&[id]).unwrap();
+    let copies = project.paste_clip_fragment(&copied, secs(500.0), LinkPolicy::IgnoreLinks);
+    let other = copies.unwrap()[0];
+    let gray = EffectKind::from(BuiltInEffect::Monochrome);
+    let gray = project.add_clip_effect(other, gray).unwrap();
+    let before = project.clip(other).unwrap().clone();
+    let pasted = project.paste_clip_effects(&copied, &[other]);
+    assert_eq!(pasted, Ok(EditOutcome::Changed));
+    let after = project.clip(other).unwrap();
+    assert_eq!(after.masks(), before.masks());
+    assert_eq!(after.style(), before.style());
+    assert!(after.effects().instance(gray).is_none());
+    let blur = &after.effects().instances()[0];
+    assert_eq!(after.effects().instances().len(), 1);
+    assert_eq!(blur.masks().masks()[0].shape(), MaskShape::Ellipse);
+    assert_unique(&ids(&project), 4);
+}
+
+/// Копировать нечего — прежние правки остаются, а звук правок картинки не получает.
+#[test]
+fn an_empty_copy_or_a_sound_changes_nothing() {
+    let (mut project, id, effect) = masked();
+    let full = project.copy_clip_fragment(&[id]).unwrap();
+    let sound = clip_with(&project, MediaKind::Audio);
+    let pasted = project.paste_clip_effects(&full, &[sound]);
+    assert_eq!(pasted, Ok(EditOutcome::Unchanged));
+    let sound = project.copy_clip_fragment(&[sound]).unwrap();
+    let refused = Err(ClipOpError::NoEffectsCopied);
+    assert_eq!(project.paste_clip_effects(&sound, &[id]), refused);
+    let clip = project.clip(id).unwrap();
+    assert!(clip.effects().instance(effect).is_some());
+}

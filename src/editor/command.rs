@@ -178,6 +178,11 @@ pub enum EditorCommand {
         fragment: ClipClipboard,
         clips: Vec<ClipId>,
     },
+    /// Перенести на клипы только правки картинки скопированного клипа.
+    PasteClipEffects {
+        fragment: ClipClipboard,
+        clips: Vec<ClipId>,
+    },
     // Вставить ранее скопированный фрагмент: новые IDs выдаёт только Project.
     PasteClipFragment {
         // Непрозрачная полная копия клипов, созданная моделью при Copy.

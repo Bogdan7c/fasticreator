@@ -57,6 +57,7 @@ pub(super) fn show(
             ("Copy", Do::CopySelection),
             ("Duplicate", Do::DuplicateSelection),
             ("Paste attributes", Do::PasteAttributes),
+            ("Paste effects", Do::PasteEffects),
         ],
         &[
             (direction, Do::ReverseSelection),

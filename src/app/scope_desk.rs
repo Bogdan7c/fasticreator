@@ -52,21 +52,20 @@ impl ScopeDesk {
     pub(super) fn follow(
         &mut self,
         frame: Option<&PresentedFrame>,
-        area: MeasuredArea,
+        watched: Watched<'_>,
         theme: &AppTheme,
-        reading: PictureReading,
         state: &mut ScopesState,
         eye: &mut ColorEye,
     ) -> bool {
         let wishes = std::mem::take(&mut state.wishes);
-        let frame = frame.and_then(|frame| Frame::of(frame, area));
+        let frame = frame.and_then(|frame| Frame::of(frame, watched));
         let (Some(worker), Some(frame)) = (&mut self.worker, frame) else {
             state.shown = Default::default();
             eye.answer(None);
             return false;
         };
         let drawn = worker
-            .draw_over_picture(&frame, reading, theme, state)
+            .draw_over_picture(&frame, watched.reading, theme, state)
             .and_then(|()| worker.follow(&frame, wishes, theme, state, eye));
         match drawn {
             Ok(waits) => {
@@ -105,6 +104,16 @@ pub(super) enum MeasuredArea {
     Reach,
 }
 
+/// Что показывают приборы вместе с кадром.
+#[derive(Clone, Copy)]
+pub(super) struct Watched<'a> {
+    area: MeasuredArea,
+    /// Вид, который лежит поверх кадра.
+    reading: PictureReading,
+    /// Образец, с которым кадр сравнивают: его номер и картинка.
+    sample: Option<(u64, &'a gpu::Texture)>,
+}
+
 /// Кадр, который изображают приборы.
 struct Frame<'a> {
     number: u64,
@@ -116,18 +125,20 @@ struct Frame<'a> {
     tool_input: Option<&'a gpu::Texture>,
     /// Место маски, которую правят.
     mask_place: Option<&'a gpu::Texture>,
+    sample: Option<(u64, &'a gpu::Texture)>,
 }
 
 impl<'a> Frame<'a> {
-    fn of(shown: &'a PresentedFrame, area: MeasuredArea) -> Option<Self> {
+    fn of(shown: &'a PresentedFrame, watched: Watched<'a>) -> Option<Self> {
         let view = |purpose: LookPurpose| shown.view(purpose.tag());
         Some(Self {
             number: shown.number(),
             picture: view(LookPurpose::Measured).or(shown.source())?,
-            reach: view(LookPurpose::Reach).filter(|_| area == MeasuredArea::Reach),
+            reach: view(LookPurpose::Reach).filter(|_| watched.area == MeasuredArea::Reach),
             before: view(LookPurpose::Before),
             tool_input: view(LookPurpose::ToolInput),
             mask_place: view(LookPurpose::MaskPlace),
+            sample: watched.sample,
         })
     }
 }
@@ -149,6 +160,8 @@ struct DrawnTraces {
     frame: u64,
     /// Посчитано только место открытой правки.
     is_limited: bool,
+    /// Номер образца, обведённого на векторскопе.
+    sample: Option<u64>,
     wishes: BTreeMap<ScopePlace, ScopeWish>,
     inks: Inks,
     textures: BTreeMap<ScopePlace, NativeTexture>,
@@ -226,6 +239,7 @@ impl Worker {
         let is_fresh = self.traces.as_ref().is_some_and(|drawn| {
             drawn.frame == frame.number
                 && drawn.is_limited == frame.reach.is_some()
+                && drawn.sample == frame.sample.map(|(number, _)| number)
                 && drawn.wishes == wishes
                 && drawn.inks == inks
         });
@@ -253,6 +267,7 @@ impl Worker {
                 picture: frame.picture,
                 within: frame.reach,
                 before: frame.before,
+                sample: frame.sample.map(|(_, picture)| picture),
             },
             &orders,
             &inks,
@@ -266,6 +281,7 @@ impl Worker {
         self.traces = Some(DrawnTraces {
             frame: frame.number,
             is_limited: frame.reach.is_some(),
+            sample: frame.sample.map(|(number, _)| number),
             wishes,
             inks,
             textures,
@@ -375,7 +391,12 @@ impl EditorApp {
             Some(frame) if self.is_selection_seen_at(frame.at()) => MeasuredArea::Reach,
             _ => MeasuredArea::Whole,
         };
-        let reading = self.shown_reading();
+        let is_against_sample = self.state.compare.is_against_sample();
+        let watched = Watched {
+            area,
+            reading: self.shown_reading(),
+            sample: self.samples.sample().filter(|_| is_against_sample),
+        };
         let (state, eye) = self.state.scopes_and_eye();
         if !context.input(|input| input.pointer.any_down()) {
             // Ручку отпустили.
@@ -383,7 +404,7 @@ impl EditorApp {
         }
         let frame = self.frames.current();
         let theme = &self.config.theme;
-        if self.scopes.follow(frame, area, theme, reading, state, eye) {
+        if self.scopes.follow(frame, watched, theme, state, eye) {
             context.request_repaint();
         }
     }

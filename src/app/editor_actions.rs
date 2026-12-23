@@ -174,6 +174,7 @@ impl EditorApp {
             EditorActionRequest::TrimToPlayhead(edge) => self.trim_to_playhead(edge),
             EditorActionRequest::PlaceSource(edit) => self.place_selected_source(edit),
             EditorActionRequest::PasteAttributes => self.paste_attributes(),
+            EditorActionRequest::PasteEffects => self.paste_effects(),
             EditorActionRequest::LinkSelection => self.link_selection(),
             EditorActionRequest::DetachAudio => self.detach_audio(),
             EditorActionRequest::SelectClipAtPlayhead => self.select_clip_at_playhead(),
@@ -295,7 +296,9 @@ impl EditorApp {
         match action {
             EditorActionRequest::Undo => self.history_buttons().undo,
             EditorActionRequest::Redo => self.history_buttons().redo,
-            EditorActionRequest::PasteAttributes if self.clipboard.is_none() => {
+            EditorActionRequest::PasteAttributes | EditorActionRequest::PasteEffects
+                if self.clipboard.is_none() =>
+            {
                 Availability::disabled(EMPTY_CLIPBOARD)
             }
             EditorActionRequest::DeleteSelection | EditorActionRequest::RippleDeleteSelection
@@ -315,6 +318,7 @@ impl EditorApp {
             EditorActionRequest::DeleteSelection
             | EditorActionRequest::RippleDeleteSelection
             | EditorActionRequest::PasteAttributes
+            | EditorActionRequest::PasteEffects
             | EditorActionRequest::LinkSelection
             | EditorActionRequest::DetachAudio
             | EditorActionRequest::ToggleClipsEnabled

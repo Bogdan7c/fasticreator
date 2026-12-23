@@ -19,5 +19,5 @@ mod timeline;
 pub(crate) mod titles;
 pub(crate) mod voice_cleaning;
 
-pub(crate) use frame_look::{FrameLook, ToolInput, Unapplied};
+pub(crate) use frame_look::{FrameLook, ToolInput, Unapplied, layers_above};
 pub(crate) use timeline::{TimelineBuilder, build_timeline, to_media_time, to_project_time};
