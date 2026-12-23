@@ -6,7 +6,8 @@
 
 // Импортируем работу с файлами: чтение байтов и время последней записи.
 use super::compounds::compound_of;
-use super::luts::{LutShelf, lut_of, luts_of};
+use super::effects::{CATALOG_PROVIDER, Shelf, copies_of, effects_of};
+use super::luts::luts_of;
 use super::masks::masks_of;
 use super::schema::ClipMotionFile;
 use super::speed::speed_curve_of;
@@ -18,25 +19,21 @@ use crate::model::sound_mix::{Balance, TrackMix, Volume};
 use crate::model::source_color::SourceColor;
 use crate::model::speech_fixes::SpeechFix;
 use crate::model::text::TextPresentation;
-use effect_catalog::{Id, KnobValues, Settings, built_in};
 use std::fs;
 // Импортируем путь: причины отказа называют файл.
 use std::path::Path;
-use std::sync::Arc;
 // Импортируем системное время: время сохранения берётся у файла.
 use std::time::SystemTime;
 
 // Импортируем вид анимации и свойства клипа.
 use crate::model::clip_style::{AnimationPreset, ClipStyle, CropInsets};
-use crate::model::creative::{
-    EffectInstance, EffectKind, EffectStack, TransitionKind, UnknownEffect,
-};
+use crate::model::creative::TransitionKind;
 // Импортируем причину отказа модели.
 use crate::model::error::ModelError;
 // Импортируем виды идентификаторов: значение из файла заворачивается в тип вида.
-use crate::model::effects::{BuiltInEffect, BuiltInTransition};
+use crate::model::effects::BuiltInTransition;
 use crate::model::ids::{
-    ClipId, CompoundId, EffectId, LinkGroupId, MarkerId, MediaId, TrackId, TransitionId,
+    ClipId, CompoundId, LinkGroupId, MarkerId, MediaId, TrackId, TransitionId,
 };
 // Импортируем маркер и его реестр в документе.
 use crate::model::media::MediaSource;
@@ -61,15 +58,14 @@ use crate::model::time::{Time, TimeRange};
 
 // Импортируем причину отказа чтения.
 use super::error::LoadError;
-use super::keyframes::{effect_animation_of, legacy_animation_of, style_animation_of};
-use super::knobs::{knob_id_of, knob_values_of};
+use super::keyframes::{legacy_animation_of, style_animation_of};
 // Импортируем структуры файла и его константы.
 use super::schema::{
-    AnimationFile, ClipContentFile, ClipFile, EffectFile, EffectKindFile, FORMAT_NAME,
-    FORMAT_VERSION, FileEnvelope, FileHeader, FrameSizeFile, LEGACY_FORMAT_NAME, MarkerFile,
-    MediaKindFile, MediaStreamsFile, PreviewQualityFile, ProjectFile, RangeFile, RationalFile,
-    SettingsFile, SoundRoleFile, SourceFile, SpeechFixFile, StyleFile, TrackFile, TrackKindFile,
-    TransitionFile, TransitionKindFile,
+    AnimationFile, ClipContentFile, ClipFile, FORMAT_NAME, FORMAT_VERSION, FileEnvelope,
+    FileHeader, FrameSizeFile, LEGACY_FORMAT_NAME, MarkerFile, MediaKindFile, MediaStreamsFile,
+    PreviewQualityFile, ProjectFile, RangeFile, RationalFile, SettingsFile, SoundRoleFile,
+    SourceFile, SpeechFixFile, StyleFile, TrackFile, TrackKindFile, TransitionFile,
+    TransitionKindFile,
 };
 
 // Сколько знаков чужого имени формата попадает в сообщение об отказе.
@@ -171,7 +167,10 @@ pub fn unresolved_sources(document: &Project) -> Vec<MediaId> {
 
 // Превращаем описание файла в описание документа.
 fn restore_parts(file: ProjectFile) -> Result<ProjectRestore, LoadError> {
-    let luts = luts_of(file.luts)?;
+    let shelf = Shelf {
+        luts: luts_of(file.luts)?,
+        copies: copies_of(file.effects),
+    };
     // Собираем описание целиком: отказ на любом шаге отменяет разбор.
     Ok(ProjectRestore {
         // Настройки проекта читаются с проверкой значений.
@@ -182,11 +181,11 @@ fn restore_parts(file: ProjectFile) -> Result<ProjectRestore, LoadError> {
             .iter()
             .map(source_of)
             .collect::<Result<_, _>>()?,
-        montage: montage_of(&file.tracks, &file.markers, &file.transitions, &luts)?,
+        montage: montage_of(&file.tracks, &file.markers, &file.transitions, &shelf)?,
         compounds: file
             .compounds
             .iter()
-            .map(|compound| compound_of(compound, &luts))
+            .map(|compound| compound_of(compound, &shelf))
             .collect::<Result<_, _>>()?,
         speech_fixes: file
             .speech_fixes
@@ -207,12 +206,12 @@ pub(super) fn montage_of(
     tracks: &[TrackFile],
     markers: &[MarkerFile],
     transitions: &[TransitionFile],
-    luts: &LutShelf,
+    shelf: &Shelf,
 ) -> Result<MontageRestore, LoadError> {
     Ok(MontageRestore {
         tracks: tracks
             .iter()
-            .map(|track| track_of(track, luts))
+            .map(|track| track_of(track, shelf))
             .collect::<Result<_, _>>()?,
         markers: markers.iter().map(marker_of).collect(),
         transitions: transitions
@@ -337,7 +336,7 @@ fn media_kind_of(kind: MediaKindFile) -> MediaKind {
 }
 
 // Читаем дорожку.
-fn track_of(file: &TrackFile, luts: &LutShelf) -> Result<TrackRestore, LoadError> {
+fn track_of(file: &TrackFile, shelf: &Shelf) -> Result<TrackRestore, LoadError> {
     // Собираем описание дорожки вместе с клипами.
     Ok(TrackRestore {
         // Идентификатор дорожки заворачивается в тип вида.
@@ -365,12 +364,12 @@ fn track_of(file: &TrackFile, luts: &LutShelf) -> Result<TrackRestore, LoadError
             }),
             ducking: Ducking::from_db(file.ducking_db),
         },
-        effects: effects_of(&file.effects, luts)?,
+        effects: effects_of(&file.effects, shelf)?,
         // Клипы дорожки: каждый читается с проверкой значений.
         clips: file
             .clips
             .iter()
-            .map(|clip| clip_of(clip, luts))
+            .map(|clip| clip_of(clip, shelf))
             .collect::<Result<Vec<_>, _>>()?,
     })
 }
@@ -389,7 +388,7 @@ fn track_kind_of(kind: TrackKindFile) -> TrackKind {
 }
 
 // Читаем клип.
-fn clip_of(file: &ClipFile, luts: &LutShelf) -> Result<ClipRestore, LoadError> {
+fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, LoadError> {
     // Диапазон нужен и для проверки clip-local ключей: дальше он переносится без пересчёта.
     let timeline = range_of(file.timeline)?;
     let style = style_of(&file.style);
@@ -438,19 +437,11 @@ fn clip_of(file: &ClipFile, luts: &LutShelf) -> Result<ClipRestore, LoadError> {
         // Ключи проверяются отдельно: отрицательное время и дубликаты не становятся документом.
         keyframes,
         // Каждый typed instance несёт свой ID, enabled-state и конкретные параметры provider.
-        effects: effects_of(&file.effects, luts)?,
+        effects: effects_of(&file.effects, shelf)?,
         // Метка связи с другими экземплярами того же материала.
         masks: masks_of(&file.masks)?,
         link: file.link.map(LinkGroupId::from_value),
     })
-}
-
-fn effects_of(files: &[EffectFile], luts: &LutShelf) -> Result<EffectStack, LoadError> {
-    let instances = files
-        .iter()
-        .map(|file| effect_of(file, luts))
-        .collect::<Result<_, _>>()?;
-    Ok(EffectStack::from_instances(instances))
 }
 
 fn text_presentation_of_clip(file: &ClipFile) -> Result<Option<TextPresentation>, LoadError> {
@@ -467,73 +458,10 @@ fn text_presentation_of_clip(file: &ClipFile) -> Result<Option<TextPresentation>
     Ok(Some(presentation))
 }
 
-/// Под этим именем хранится эффект нашей более новой версии, которого эта ещё не знает.
-const BUILT_IN_PROVIDER: &str = "fasticut";
-
-fn catalog_effect(key: &str, values: KnobValues) -> EffectKind {
-    match Id::new(key).and_then(built_in::effect) {
-        Some(effect) => EffectKind::Catalog(Settings::restored(Arc::clone(effect), values)),
-        None => EffectKind::Unknown(UnknownEffect {
-            provider_id: BUILT_IN_PROVIDER.to_owned(),
-            kind_id: key.to_owned(),
-            values,
-        }),
-    }
-}
-
-/// Эффект старого файла, у которого хранилась только сила.
-fn with_strength(effect: BuiltInEffect, percent: u8) -> Result<EffectKind, LoadError> {
-    let strength = (knob_id_of("strength")?, f32::from(percent).into());
-    Ok(catalog_effect(effect.key(), KnobValues::from([strength])))
-}
-
-fn effect_of(file: &EffectFile, luts: &LutShelf) -> Result<EffectInstance, LoadError> {
-    let kind = match &file.kind {
-        EffectKindFile::BuiltIn { effect, values } => {
-            catalog_effect(effect, knob_values_of(values)?)
-        }
-        EffectKindFile::Lut {
-            table,
-            input,
-            values,
-        } => EffectKind::Lut(lut_of(luts, table, input, values)?),
-        EffectKindFile::TestTint { strength_percent } => {
-            with_strength(BuiltInEffect::Tint, *strength_percent)?
-        }
-        EffectKindFile::TestMonochrome => EffectKind::from(BuiltInEffect::Monochrome),
-        EffectKindFile::TestVignette { strength_percent } => {
-            with_strength(BuiltInEffect::Vignette, *strength_percent)?
-        }
-        // Прежние версии помечали так и эффекты нашей же более новой сборки.
-        EffectKindFile::Unknown {
-            provider_id,
-            kind_id,
-            values,
-        } if provider_id == BUILT_IN_PROVIDER => catalog_effect(kind_id, knob_values_of(values)?),
-        EffectKindFile::Unknown {
-            provider_id,
-            kind_id,
-            values,
-        } => EffectKind::Unknown(UnknownEffect {
-            provider_id: provider_id.clone(),
-            kind_id: kind_id.clone(),
-            values: knob_values_of(values)?,
-        }),
-    };
-    let keyframes = effect_animation_of(&file.animation)?;
-    Ok(EffectInstance::restored(
-        EffectId::from_value(file.id),
-        kind,
-        file.enabled,
-        keyframes,
-        masks_of(&file.masks)?,
-    ))
-}
-
 fn catalog_transition(key: &str) -> TransitionKind {
     BuiltInTransition::from_key(key).map_or_else(
         || TransitionKind::Unknown {
-            provider_id: BUILT_IN_PROVIDER.to_owned(),
+            provider_id: CATALOG_PROVIDER.to_owned(),
             kind_id: key.to_owned(),
         },
         TransitionKind::BuiltIn,
@@ -554,7 +482,7 @@ fn transition_of(file: &TransitionFile) -> Result<TransitionRestore, LoadError> 
             TransitionKindFile::Unknown {
                 provider_id,
                 kind_id,
-            } if provider_id == BUILT_IN_PROVIDER => catalog_transition(kind_id),
+            } if provider_id == CATALOG_PROVIDER => catalog_transition(kind_id),
             TransitionKindFile::Unknown {
                 provider_id,
                 kind_id,

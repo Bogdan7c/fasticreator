@@ -11,7 +11,7 @@ use super::speed::speed_points_file;
 use super::text::{is_simple, is_spoken, text_presentation_file};
 use crate::model::blend::BlendMode;
 use crate::model::clip_style::{AnimationPreset, ClipStyle};
-use crate::model::creative::{EffectInstance, EffectKind, EffectStack, Transition, TransitionKind};
+use crate::model::creative::{EffectKind, EffectStack, Transition, TransitionKind};
 use crate::model::project::ClipMotion;
 use crate::model::sound_care::{RoleChoice, SoundRole, VoiceCare};
 use crate::model::sound_mix::{TrackMix, Volume};
@@ -28,15 +28,16 @@ use crate::model::time::TimeRange;
 
 // Импортируем причину отказа записи.
 use super::compounds::{MontageFile, compound_files, montage_file};
+use super::effects::{copy_files, effect_file, has_foreign_effects};
 use super::error::WriteError;
-use super::keyframes::{LegacyKeyframesFile, effect_animation_file, style_animation_file};
-use super::knobs::{knob_value_file, knob_values_file};
-use super::luts::{input_file, lut_files, lut_id};
+use super::keyframes::{LegacyKeyframesFile, style_animation_file};
+use super::knobs::knob_value_file;
+use super::luts::lut_files;
 use super::masks::masks_file;
 // Импортируем структуры файла и его константы.
 use super::schema::{
-    AnimationFile, AudioFile, ClipContentFile, ClipFile, EffectFile, EffectKindFile, FORMAT_NAME,
-    FORMAT_VERSION, FORMAT_VERSION_WITHOUT_ANIMATION, FORMAT_VERSION_WITHOUT_CLEAN_VOICE,
+    AnimationFile, AudioFile, ClipContentFile, ClipFile, FORMAT_NAME, FORMAT_VERSION,
+    FORMAT_VERSION_WITHOUT_ANIMATION, FORMAT_VERSION_WITHOUT_CLEAN_VOICE,
     FORMAT_VERSION_WITHOUT_COLOR_PROFILES, FORMAT_VERSION_WITHOUT_COMPOUNDS,
     FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_LUTS, FORMAT_VERSION_WITHOUT_MASKS,
     FORMAT_VERSION_WITHOUT_MIX, FORMAT_VERSION_WITHOUT_SPEECH_FIXES,
@@ -102,9 +103,10 @@ fn format_version(project: &Project) -> u32 {
         let mut effects = clip.effects().instances().iter();
         effects.any(|effect| matches!(effect.kind(), EffectKind::Lut(_)))
     };
-    let has_typed_knobs = |clip: &Clip| types_knobs(clip.effects());
+    let has_new_effects =
+        |clip: &Clip| types_knobs(clip.effects()) || has_foreign_effects(clip.effects());
     let mut sources = project.media_sources().iter();
-    if has(has_typed_knobs) || has_track(project, |track| types_knobs(track.effects())) {
+    if has(has_new_effects) || has_track(project, |track| types_knobs(track.effects())) {
         FORMAT_VERSION
     } else if has(has_lut) {
         FORMAT_VERSION_WITHOUT_TYPED_KNOBS
@@ -183,6 +185,7 @@ fn project_file(project: &Project) -> ProjectFile {
         transitions,
         compounds: compound_files(project),
         luts: lut_files(project),
+        effects: copy_files(project),
         speech_fixes: project
             .speech_fixes()
             .iter()
@@ -396,31 +399,6 @@ fn clip_file(clip: &Clip) -> ClipFile {
         masks: masks_file(clip.masks()),
         // Метка связи с другими экземплярами того же материала.
         link: clip.link().map(|group| group.value()),
-    }
-}
-
-fn effect_file(instance: &EffectInstance) -> EffectFile {
-    EffectFile {
-        id: instance.id().value(),
-        kind: match instance.kind() {
-            EffectKind::Catalog(settings) => EffectKindFile::BuiltIn {
-                effect: settings.effect().id().as_str().to_owned(),
-                values: knob_values_file(settings.values()),
-            },
-            EffectKind::Lut(settings) => EffectKindFile::Lut {
-                table: lut_id(settings.table()),
-                input: input_file(settings.input()),
-                values: knob_values_file(settings.settings().values()),
-            },
-            EffectKind::Unknown(effect) => EffectKindFile::Unknown {
-                provider_id: effect.provider_id.clone(),
-                kind_id: effect.kind_id.clone(),
-                values: knob_values_file(&effect.values),
-            },
-        },
-        enabled: instance.enabled(),
-        animation: effect_animation_file(instance.keyframes()),
-        masks: masks_file(instance.masks()),
     }
 }
 

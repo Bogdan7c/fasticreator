@@ -1,7 +1,7 @@
 //! Составные клипы в файле проекта: каждый — отдельный монтаж со своим именем и длиной.
 
+use super::effects::Shelf;
 use super::error::LoadError;
-use super::luts::LutShelf;
 use super::read::{montage_of, streams_file_of};
 use super::schema::{CompoundFile, MarkerFile, MediaStreamsFile, TrackFile, TransitionFile};
 use super::write::{marker_file, track_file, transition_file};
@@ -54,13 +54,13 @@ pub(super) fn compound_files(project: &Project) -> Vec<CompoundFile> {
 
 pub(super) fn compound_of(
     file: &CompoundFile,
-    luts: &LutShelf,
+    shelf: &Shelf,
 ) -> Result<CompoundRestore, LoadError> {
     Ok(CompoundRestore {
         id: CompoundId::from_value(file.id),
         name: file.name.clone(),
         length: Time::from_ticks(file.length_ticks),
         streams: streams_file_of(file.streams),
-        montage: montage_of(&file.tracks, &file.markers, &file.transitions, luts)?,
+        montage: montage_of(&file.tracks, &file.markers, &file.transitions, shelf)?,
     })
 }

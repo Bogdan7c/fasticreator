@@ -9,4 +9,5 @@ Plan, decisions and order of work: `docs/effect-catalog.md`.
 - Knob `mix` is appended to every picture effect and applied by the renderer; shaders cannot take it.
 - Values and keys of a vanished knob or effect are kept in the document and hidden from the UI.
 - Inspector rows for every knob kind: `src/ui/inspector/knobs.rs` (single knobs first, then foldable groups); shared colour button `color_button.rs`; `NumberRowSpec::typed` lets a field accept more than the slider. Track effects menu shows numbers only: track effects are sound effects, which have no other kinds yet.
+- Project file: `src/project_file/effects.rs` stores one copy (toml + shaders) of every used picture effect in `project.effects`, referenced by fingerprint; the copy always wins over the installed effect. Unreadable copy -> `UnknownEffect::copy`, written back untouched. Sound effects are not copied. Effects other than the current built-ins raise the file version to 15.
 - Test helpers: `test_support::{knob, tuned, sample_effect}`; the sample has one knob of every kind.

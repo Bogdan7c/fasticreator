@@ -1,6 +1,6 @@
 //! Ручки эффектов в файле: значения всех видов и настройки эффекта, которого в программе нет.
 use crate::model::{
-    creative::EffectKind,
+    creative::{EffectInstance, EffectKind},
     effects::BuiltInEffect,
     ids::{ClipId, EffectId},
     keyframe::KeyframeParameter,
@@ -11,10 +11,10 @@ use crate::project_file::{
     LoadError,
     knobs::{KnobValuesFile, knob_values_file, knob_values_of},
     read::decode,
-    schema::{FORMAT_VERSION, FORMAT_VERSION_WITHOUT_LUTS},
+    schema::{EffectKindFile, FORMAT_VERSION, FORMAT_VERSION_WITHOUT_LUTS},
     write::encode,
 };
-use crate::test_support::{knob, tuned};
+use crate::test_support::{knob, sample_effect, tuned};
 use effect_catalog::{KnobValue, KnobValues};
 use serde_json::{Value, json};
 
@@ -87,7 +87,9 @@ fn every_kind_of_value_survives_the_file() {
 fn an_effect_that_is_missing_here_keeps_everything_until_it_returns() {
     let original = animated_blur();
     let mut file = file_of(&original);
-    effect_file(&mut file)["kind"]["effect"] = json!("star_glow");
+    let kind = &mut effect_file(&mut file)["kind"];
+    kind["effect"] = json!("star_glow");
+    kind.as_object_mut().unwrap().remove("copy");
     let without = reopen(&file).unwrap();
     let clip = without.clips_everywhere().next().unwrap();
     let missing = &clip.effects().instances()[0];
@@ -158,4 +160,85 @@ fn a_damaged_value_is_named() {
         matches!(endless, LoadError::BrokenKnob { .. }),
         "{endless:?}"
     );
+}
+
+/// Незнакомый программе эффект открывается из проекта сам, со всеми своими файлами.
+#[test]
+fn a_project_carries_the_effects_it_uses() {
+    let blades = KnobValue::Choice(knob("blades"));
+    let flare = sample_effect().with_value(knob("shape"), &blades).unwrap();
+    let (mut project, clip, _) = project_with(flare.clone());
+    project.add_clip_effect(clip, flare).unwrap();
+    let file = file_of(&project);
+    assert_eq!(file["version"], json!(FORMAT_VERSION));
+    let copies = file["project"]["effects"].as_array().unwrap();
+    assert_eq!(copies.len(), 1, "два одинаковых эффекта — одна копия");
+    assert_eq!(copies[0]["shaders"].as_object().unwrap().len(), 4);
+
+    let reopened = reopen(&file).unwrap();
+    assert!(reopened == project);
+    let clip = reopened.clips_everywhere().next().unwrap();
+    let settings = clip.effects().instances()[0].kind().settings().unwrap();
+    assert_eq!(settings.effect().passes().len(), 4);
+}
+
+/// Прежний монтаж рисуется прежним шейдером, даже если в программе эффект уже другой.
+#[test]
+fn a_changed_built_in_effect_does_not_change_an_old_project() {
+    let mut file = file_of(&animated_blur());
+    let copy = &mut file["project"]["effects"][0];
+    let older = copy["shaders"]["blur.wgsl"].as_str().unwrap().to_owned() + "// Прежняя версия\n";
+    copy["shaders"]["blur.wgsl"] = json!(older);
+    let project = reopen(&file).unwrap();
+    let clip = project.clips_everywhere().next().unwrap();
+    let effect = clip.effects().instances()[0]
+        .kind()
+        .settings()
+        .unwrap()
+        .effect();
+    assert_eq!(effect.passes()[0].shader().text(), older);
+    let saved = file_of(&project);
+    assert_eq!(
+        saved["project"]["effects"][0]["shaders"]["blur.wgsl"],
+        json!(older)
+    );
+    assert_eq!(saved["version"], json!(FORMAT_VERSION));
+}
+
+/// Нечитаемая копия убирает только свой эффект и сама остаётся в файле нетронутой.
+#[test]
+fn an_unreadable_copy_waits_in_the_project() {
+    let original = animated_blur();
+    let mut file = file_of(&original);
+    let description = file["project"]["effects"][0]["description"].clone();
+    let newer = description
+        .as_str()
+        .unwrap()
+        .replace("format_version = 1", "format_version = 99");
+    assert_ne!(json!(newer), description);
+    file["project"]["effects"][0]["description"] = json!(newer);
+    let without = reopen(&file).unwrap();
+    let clip = without.clips_everywhere().next().unwrap();
+    assert!(matches!(
+        clip.effects().instances()[0].kind(),
+        EffectKind::Unknown(_)
+    ));
+
+    let mut saved = file_of(&without);
+    assert_eq!(saved["project"]["effects"][0]["description"], json!(newer));
+    // Программа научилась читать такое описание — эффект вернулся с ключами и маской.
+    saved["project"]["effects"][0]["description"] = description;
+    assert!(reopen(&saved).unwrap() == original);
+}
+
+/// Звуковой эффект считает сама программа: копировать нечего.
+#[test]
+fn sound_effects_are_not_copied() {
+    let kind = EffectKind::from(BuiltInEffect::Compressor);
+    let file =
+        super::super::effects::effect_file(&EffectInstance::new(EffectId::from_value(1), kind));
+    assert!(matches!(
+        file.kind,
+        EffectKindFile::BuiltIn { copy: None, .. }
+    ));
 }

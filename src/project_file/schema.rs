@@ -10,13 +10,15 @@ use super::masks::MaskFile;
 use super::speed::{SpeedPointFile, SpeedRenderingFile};
 use super::text::{TextDesignFile, TextMotionFile, TextPartFile, WordTimeFile};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 // Имя формата в файле: по нему мы отличаем наш файл от чужого.
 pub const FORMAT_NAME: &str = "fasticut-project";
 // Прежняя подпись принимается только при чтении: переименование не теряет проекты владельца.
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Самая новая версия, которую понимает редактор. Растёт, когда прежний редактор не смог бы
-/// прочитать файл, а не когда добавляется поле.
+/// прочитать файл, а не когда добавляется поле. С ней пишутся дробные и другие ручки эффектов и
+/// эффекты, которых прежние версии не знают.
 pub const FORMAT_VERSION: u32 = 15;
 /// Версия, в которой ручки эффектов — только целые числа.
 pub const FORMAT_VERSION_WITHOUT_TYPED_KNOBS: u32 = 14;
@@ -400,6 +402,15 @@ pub struct EffectFile {
     pub masks: Vec<MaskFile>,
 }
 
+/// Файлы одного эффекта, как они лежали в папке.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EffectCopyFile {
+    /// Отпечаток содержимого.
+    pub id: String,
+    pub description: String,
+    pub shaders: BTreeMap<String, String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EffectKindFile {
@@ -408,6 +419,9 @@ pub enum EffectKindFile {
         effect: String,
         #[serde(default)]
         values: KnobValuesFile,
+        /// Копия из [`ProjectFile::effects`]. Нет её — эффект считает сама программа.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        copy: Option<String>,
     },
     /// Таблица цвета: сама она лежит в [`ProjectFile::luts`].
     Lut {
@@ -432,6 +446,8 @@ pub enum EffectKindFile {
         kind_id: String,
         #[serde(default, skip_serializing_if = "KnobValuesFile::is_empty")]
         values: KnobValuesFile,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        copy: Option<String>,
     },
 }
 
@@ -576,6 +592,9 @@ pub struct ProjectFile {
     /// Таблицы цвета, которые нужны эффектам.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub luts: Vec<LutFile>,
+    /// Копии использованных эффектов.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<EffectCopyFile>,
 }
 
 /// Таблица цвета целиком. Есть хотя бы одна из двух ступеней.
@@ -676,6 +695,7 @@ mod tests {
                 compounds: Vec::new(),
                 speech_fixes: Vec::new(),
                 luts: Vec::new(),
+                effects: Vec::new(),
             },
         };
         // Печатаем конверт в текст файла.

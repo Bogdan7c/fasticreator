@@ -15,11 +15,12 @@
 mod atomic;
 mod compounds;
 // Подмодуль причин отказа чтения и записи.
+/// Таблицы цвета.
+mod effects;
 mod error;
 mod keyframes;
 /// Значения ручек эффектов.
 mod knobs;
-/// Таблицы цвета.
 mod luts;
 /// Маски клипов и эффектов.
 mod masks;

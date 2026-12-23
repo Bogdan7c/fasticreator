@@ -9,7 +9,8 @@ use crate::model::keyframe::{Easing, KeyframeError, ParameterTracks, TrackEdit};
 use crate::model::lut::LutSettings;
 use crate::model::mask::MaskStack;
 use crate::model::time::Time;
-use effect_catalog::{Id, Interpolation, Knob, KnobValue, KnobValues, Settings};
+use effect_catalog::{EffectFiles, Id, Interpolation, Knob, KnobValue, KnobValues, Settings};
+use std::sync::Arc;
 
 /// Что именно назначено клипу.
 #[derive(Debug, Clone, PartialEq)]
@@ -28,6 +29,8 @@ pub struct UnknownEffect {
     pub provider_id: String,
     pub kind_id: String,
     pub values: KnobValues,
+    /// Файлы, которые прочитать не удалось. `None` — проект их не хранит.
+    pub copy: Option<Arc<EffectFiles>>,
 }
 
 impl From<BuiltInEffect> for EffectKind {

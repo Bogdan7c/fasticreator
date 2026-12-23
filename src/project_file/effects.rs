@@ -1,0 +1,238 @@
+//! Эффекты в файле проекта и их копии.
+//!
+//! Проект носит копию каждого своего эффекта картинки: правка в папке, новая версия программы
+//! или пропажа эффекта не меняют готовый монтаж. Копия записана один раз, сколько бы клипов её
+//! ни использовали; эффекты ссылаются на неё по отпечатку.
+use super::{
+    error::LoadError,
+    keyframes::{effect_animation_file, effect_animation_of},
+    knobs::{knob_id_of, knob_values_file, knob_values_of},
+    luts::{LutShelf, input_file, lut_id, lut_of},
+    masks::{masks_file, masks_of},
+    schema::{EffectCopyFile, EffectFile, EffectKindFile},
+};
+use crate::model::{
+    creative::{EffectInstance, EffectKind, EffectStack, UnknownEffect},
+    effects::BuiltInEffect,
+    ids::EffectId,
+    project::Project,
+};
+use effect_catalog::{Effect, EffectFiles, Id, KnobValues, Settings, built_in};
+use std::{collections::BTreeMap, sync::Arc};
+
+/// Под этим именем хранится то наше, что здесь не прочиталось.
+pub(super) const CATALOG_PROVIDER: &str = "fasticut";
+
+/// Копия эффекта из проекта.
+enum Copy {
+    Ready(Arc<Effect>),
+    /// Описание не разобралось: например, его написали для более новой программы.
+    Unreadable(Arc<EffectFiles>),
+}
+
+/// Прочитанные копии по их именам в файле.
+pub(super) type CopyShelf = BTreeMap<String, Copied>;
+
+/// Копия на полке. Как она прочиталась, знает только этот модуль.
+pub(super) struct Copied(Copy);
+
+/// Всё, на что эффекты проекта ссылаются по отпечатку.
+pub(super) struct Shelf {
+    pub(super) luts: LutShelf,
+    pub(super) copies: CopyShelf,
+}
+
+/// Файлы, которые этот эффект просит хранить в проекте.
+fn files_of(kind: &EffectKind) -> Option<EffectFiles> {
+    match kind {
+        // Звуковой эффект считает сама программа, рисовать по его описанию нечего.
+        EffectKind::Catalog(settings) if settings.effect().passes().is_empty() => None,
+        EffectKind::Catalog(settings) => Some(settings.effect().files().clone()),
+        EffectKind::Lut(_) => None,
+        EffectKind::Unknown(effect) => effect.copy.as_deref().cloned(),
+    }
+}
+
+fn copy_id(kind: &EffectKind) -> Option<String> {
+    files_of(kind).map(|files| files.fingerprint().to_string())
+}
+
+/// Есть ли в клипах эффект, которого у прежних версий программы нет: они потеряли бы копию.
+pub(super) fn has_foreign_effects(effects: &EffectStack) -> bool {
+    effects.instances().iter().any(|instance| {
+        let settings = instance.kind().settings();
+        let effect = settings.map(|settings| settings.effect());
+        let is_drawn = effect.is_some_and(|effect| !effect.passes().is_empty());
+        is_drawn && effect.is_some_and(|effect| same_built_in(effect).is_none())
+    })
+}
+
+/// Копии всех эффектов проекта, включая составные клипы.
+pub(super) fn copy_files(project: &Project) -> Vec<EffectCopyFile> {
+    let clips = project.clips_everywhere();
+    let instances = clips.flat_map(|clip| clip.effects().instances());
+    let used: BTreeMap<String, EffectFiles> = instances
+        .filter_map(|instance| files_of(instance.kind()))
+        .map(|files| (files.fingerprint().to_string(), files))
+        .collect();
+    let file = |(id, files): (String, EffectFiles)| EffectCopyFile {
+        id,
+        description: files.description,
+        shaders: files
+            .shaders
+            .into_iter()
+            .map(|(name, text)| (name, text.as_ref().to_owned()))
+            .collect(),
+    };
+    used.into_iter().map(file).collect()
+}
+
+/// Негодная копия не мешает открыть проект: выпадет только её эффект.
+pub(super) fn copies_of(files: Vec<EffectCopyFile>) -> CopyShelf {
+    let read = |file: EffectCopyFile| {
+        let shaders = file.shaders.iter();
+        let shaders = shaders.map(|(name, text)| (name.as_str(), text.as_str()));
+        let files = EffectFiles::new(&file.description, shaders);
+        let copy = match Effect::from_files(files.clone()) {
+            Ok(effect) => Copy::Ready(same_built_in(&effect).unwrap_or_else(|| Arc::new(effect))),
+            Err(_) => Copy::Unreadable(Arc::new(files)),
+        };
+        (file.id, Copied(copy))
+    };
+    files.into_iter().map(read).collect()
+}
+
+/// Эффект программы, если копия ничем от него не отличается: второй в памяти не нужен.
+fn same_built_in(copy: &Effect) -> Option<Arc<Effect>> {
+    built_in::effect(copy.id())
+        .filter(|effect| effect.fingerprint() == copy.fingerprint())
+        .cloned()
+}
+
+/// Копия из проекта, а если проект её не хранит — эффект программы с тем же именем.
+fn catalog_effect(
+    key: &str,
+    values: KnobValues,
+    copy: Option<&String>,
+    copies: &CopyShelf,
+) -> EffectKind {
+    let unknown = |copy| {
+        EffectKind::Unknown(UnknownEffect {
+            provider_id: CATALOG_PROVIDER.to_owned(),
+            kind_id: key.to_owned(),
+            values: values.clone(),
+            copy,
+        })
+    };
+    let ready = |effect: &Arc<Effect>| {
+        EffectKind::Catalog(Settings::restored(Arc::clone(effect), values.clone()))
+    };
+    match copy.and_then(|id| copies.get(id)) {
+        Some(Copied(Copy::Ready(effect))) => ready(effect),
+        Some(Copied(Copy::Unreadable(files))) => unknown(Some(Arc::clone(files))),
+        None => match Id::new(key).and_then(built_in::effect) {
+            Some(effect) => ready(effect),
+            None => unknown(None),
+        },
+    }
+}
+
+/// Эффект старого файла, у которого хранилась только сила.
+fn with_strength(effect: BuiltInEffect, percent: u8) -> Result<EffectKind, LoadError> {
+    let kind = EffectKind::from(effect);
+    let strength = kind.with_value(knob_id_of("strength")?, &f32::from(percent).into());
+    Ok(strength.unwrap_or(kind))
+}
+
+pub(super) fn effects_of(files: &[EffectFile], shelf: &Shelf) -> Result<EffectStack, LoadError> {
+    let instances = files
+        .iter()
+        .map(|file| effect_of(file, shelf))
+        .collect::<Result<_, _>>()?;
+    Ok(EffectStack::from_instances(instances))
+}
+
+fn effect_of(file: &EffectFile, shelf: &Shelf) -> Result<EffectInstance, LoadError> {
+    let kind = match &file.kind {
+        EffectKindFile::BuiltIn {
+            effect,
+            values,
+            copy,
+        } => catalog_effect(
+            effect,
+            knob_values_of(values)?,
+            copy.as_ref(),
+            &shelf.copies,
+        ),
+        EffectKindFile::Lut {
+            table,
+            input,
+            values,
+        } => EffectKind::Lut(lut_of(&shelf.luts, table, input, values)?),
+        EffectKindFile::TestTint { strength_percent } => {
+            with_strength(BuiltInEffect::Tint, *strength_percent)?
+        }
+        EffectKindFile::TestMonochrome => EffectKind::from(BuiltInEffect::Monochrome),
+        EffectKindFile::TestVignette { strength_percent } => {
+            with_strength(BuiltInEffect::Vignette, *strength_percent)?
+        }
+        // Программа могла научиться читать то, чего не понимала раньше.
+        EffectKindFile::Unknown {
+            provider_id,
+            kind_id,
+            values,
+            copy,
+        } if provider_id == CATALOG_PROVIDER => catalog_effect(
+            kind_id,
+            knob_values_of(values)?,
+            copy.as_ref(),
+            &shelf.copies,
+        ),
+        EffectKindFile::Unknown {
+            provider_id,
+            kind_id,
+            values,
+            copy: _,
+        } => EffectKind::Unknown(UnknownEffect {
+            provider_id: provider_id.clone(),
+            kind_id: kind_id.clone(),
+            values: knob_values_of(values)?,
+            copy: None,
+        }),
+    };
+    Ok(EffectInstance::restored(
+        EffectId::from_value(file.id),
+        kind,
+        file.enabled,
+        effect_animation_of(&file.animation)?,
+        masks_of(&file.masks)?,
+    ))
+}
+
+pub(super) fn effect_file(instance: &EffectInstance) -> EffectFile {
+    let copy = copy_id(instance.kind());
+    EffectFile {
+        id: instance.id().value(),
+        kind: match instance.kind() {
+            EffectKind::Catalog(settings) => EffectKindFile::BuiltIn {
+                effect: settings.effect().id().as_str().to_owned(),
+                values: knob_values_file(settings.values()),
+                copy,
+            },
+            EffectKind::Lut(settings) => EffectKindFile::Lut {
+                table: lut_id(settings.table()),
+                input: input_file(settings.input()),
+                values: knob_values_file(settings.settings().values()),
+            },
+            EffectKind::Unknown(effect) => EffectKindFile::Unknown {
+                provider_id: effect.provider_id.clone(),
+                kind_id: effect.kind_id.clone(),
+                values: knob_values_file(&effect.values),
+                copy,
+            },
+        },
+        enabled: instance.enabled(),
+        animation: effect_animation_file(instance.keyframes()),
+        masks: masks_file(instance.masks()),
+    }
+}

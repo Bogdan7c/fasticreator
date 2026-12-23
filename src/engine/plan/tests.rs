@@ -184,6 +184,7 @@ fn mixed_plan_reaches_consumer_with_all_values_and_order() {
                 provider_id: "external".into(),
                 kind_id: "retained".into(),
                 values: Default::default(),
+                copy: None,
             }),
         )
         .unwrap();
