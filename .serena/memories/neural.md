@@ -18,7 +18,7 @@ Human-readable: `docs/neural.md`. Owner decision: own module on own Vulkan, GPU 
 - App: `src/engine/speech/` (traits `SpeechListening`, `SpeechModels`; `SpokenMontage::{needs,text}`; fakes = `app.fake_speech`, `app.fake_models`), `src/app/transcript.rs` (`TranscriptDesk`: nothing is heard or downloaded before the user asks; after a failure no new orders until asked again), `state/transcript.rs`, UI `ui/left_library/captions.rs`, texts `ui/notices/speech.rs`. Chosen model: `WorkspaceSettings::speech_model`.
 - Muted and Music-role tracks are skipped, solo is ignored.
 - One `Neural` queue for all networks, created in `app/services.rs`.
-- Next stage agreed with the owner: Parakeet.
+- Parakeet was considered and dropped by the owner (23.12.2026): speech is finished with Whisper only.
 - Tests: `transcript::`, `engine::speech::`, `app::transcript_tests`, pictures `transcript*`, `speech-model-menu`. `media_engine::test_support::tiny_speech_model` puts a tiny model on disk.
 
 ## Captions from speech (stage 2)
