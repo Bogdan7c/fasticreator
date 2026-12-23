@@ -5,6 +5,7 @@
 //! числа. На экран свет попадает через [`to_screen`], обычное видео возвращается обратно в свет
 //! через [`from_screen`]. Эти переводы обратны друг другу, поэтому видео без правок не меняется.
 mod log;
+mod lut;
 mod primaries;
 mod profile;
 mod screen;
@@ -12,6 +13,7 @@ mod tone;
 mod transfer;
 
 pub use log::LogCurve;
+pub use lut::{Domain, LogInName, Lut, LutError, LutInput, RawStage, Stage};
 pub use primaries::{BT709, BT2020, Chromaticity, DISPLAY_P3, Matrix, Primaries, conversion};
 pub use profile::{Curve, Levels, Profile, Recording};
 pub use screen::{WORKING, fit_screen, from_screen, to_screen};

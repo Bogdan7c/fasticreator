@@ -312,3 +312,15 @@ pub(crate) fn project_with_asset_path(
     // Собираем документ: описание заведомо корректно.
     Project::restore(parts).expect("описание должно собраться")
 }
+
+/// Таблица цвета, которая ничего не меняет: важно только её имя.
+pub(crate) fn lut_named(name: &str) -> std::sync::Arc<color::Lut> {
+    let corners =
+        (0..8).map(|index| [index & 1, index >> 1 & 1, index >> 2].map(|step| step as f32));
+    let cube = color::RawStage {
+        side: 2,
+        domain: color::Domain::UNIT,
+        colors: corners.collect(),
+    };
+    std::sync::Arc::new(color::Lut::new(name.into(), None, Some(cube)).unwrap())
+}

@@ -18,6 +18,7 @@ mod compounds;
 mod error;
 mod keyframes;
 /// Маски клипов и эффектов.
+mod luts;
 mod masks;
 // Подмодуль разбора файла в документ.
 mod read;

@@ -6,18 +6,17 @@
 use crate::model::effects::{BuiltInTransition, EffectParameter, EffectSettings, EffectTarget};
 use crate::model::ids::{ClipId, EffectId, IdAllocator, TransitionId};
 use crate::model::keyframe::ParameterTracks;
+use crate::model::lut::LutSettings;
 use crate::model::mask::MaskStack;
 use crate::model::time::Time;
-use std::{borrow::Cow, ffi::OsStr, path::PathBuf};
+use std::borrow::Cow;
 
 /// Что именно назначено клипу.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EffectKind {
     BuiltIn(EffectSettings),
     /// Таблица цвета из файла .cube.
-    Lut {
-        file: PathBuf,
-    },
+    Lut(LutSettings),
     /// Эффект из чужого или более нового файла: хранится, но не рисуется.
     Unknown {
         provider_id: String,
@@ -30,7 +29,7 @@ impl EffectKind {
     pub const fn target(&self) -> Option<EffectTarget> {
         match self {
             Self::BuiltIn(settings) => Some(settings.effect().target()),
-            Self::Lut { .. } => Some(EffectTarget::Picture),
+            Self::Lut(_) => Some(EffectTarget::Picture),
             Self::Unknown { .. } => None,
         }
     }
@@ -39,10 +38,48 @@ impl EffectKind {
     pub fn label(&self) -> Cow<'_, str> {
         match self {
             Self::BuiltIn(settings) => settings.effect().label().into(),
-            Self::Lut { file } => file
-                .file_stem()
-                .map_or(Cow::Borrowed("LUT"), OsStr::to_string_lossy),
+            Self::Lut(settings) => settings.table().name().into(),
             Self::Unknown { kind_id, .. } => kind_id.as_str().into(),
+        }
+    }
+
+    /// Ручки эффекта; у неизвестного их нет.
+    pub fn parameters(&self) -> &'static [EffectParameter] {
+        match self {
+            Self::BuiltIn(settings) => settings.effect().parameters(),
+            Self::Lut(_) => LutSettings::parameters(),
+            Self::Unknown { .. } => &[],
+        }
+    }
+
+    /// Постоянное значение ручки `parameter`, полученной из [`Self::parameters`].
+    fn constant(&self, parameter: &EffectParameter) -> Option<i32> {
+        match self {
+            Self::BuiltIn(settings) => Some(settings.value(parameter.key)),
+            // Ручка у таблицы одна — сила.
+            Self::Lut(settings) => Some(settings.strength()),
+            Self::Unknown { .. } => None,
+        }
+    }
+
+    /// Копия с другим постоянным значением ручки. `None` — такой ручки нет.
+    pub fn with_value(&self, key: &str, value: i32) -> Option<Self> {
+        let mut parameters = self.parameters().iter();
+        parameters.find(|parameter| parameter.key == key)?;
+        match self {
+            Self::BuiltIn(settings) => Some(Self::BuiltIn(settings.with_value(key, value))),
+            Self::Lut(settings) => Some(Self::Lut(settings.with_strength(value))),
+            Self::Unknown { .. } => None,
+        }
+    }
+
+    /// Тот же это эффект, пусть и с другими значениями ручек.
+    fn is_same_effect(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::BuiltIn(one), Self::BuiltIn(other)) => one.effect() == other.effect(),
+            // Сила значит одно и то же у любой таблицы.
+            (Self::Lut(_), Self::Lut(_)) => true,
+            _ => false,
         }
     }
 }
@@ -120,33 +157,25 @@ impl EffectInstance {
 
     /// Описание ручки, если она у эффекта есть.
     pub fn parameter(&self, key: &str) -> Option<&'static EffectParameter> {
-        let EffectKind::BuiltIn(settings) = &self.kind else {
-            return None;
-        };
-        let mut parameters = settings.effect().parameters().iter();
+        let mut parameters = self.kind.parameters().iter();
         parameters.find(|parameter| parameter.key == key)
     }
 
     /// Значение ручки в момент `at` от начала клипа. `None` — такой ручки нет.
     pub fn value_at(&self, key: &str, at: Time) -> Option<f32> {
         let parameter = self.parameter(key)?;
-        let EffectKind::BuiltIn(settings) = &self.kind else {
-            return None;
-        };
+        let constant = self.kind.constant(parameter)?;
         let animated = self.keyframes.track(parameter.key);
         let value = animated.and_then(|track| track.evaluate(at));
         // Плавная кривая вправе проскочить цель; за предел ручки эффект не выходит.
         let (min, max) = (parameter.min as f32, parameter.max as f32);
-        Some(value.map_or_else(
-            || settings.value(parameter.key) as f32,
-            |value| value.clamp(min, max),
-        ))
+        Some(value.map_or_else(|| constant as f32, |value| value.clamp(min, max)))
     }
 
     /// Ставит постоянное значение ручки. Неизвестная ручка ничего не меняет.
     pub(crate) fn set_constant(&mut self, key: &str, value: f32) {
-        if let EffectKind::BuiltIn(settings) = &self.kind {
-            self.kind = EffectKind::BuiltIn(settings.with_value(key, value.round() as i32));
+        if let Some(kind) = self.kind.with_value(key, value.round() as i32) {
+            self.kind = kind;
         }
     }
 }
@@ -207,12 +236,8 @@ impl EffectStack {
         if instance.kind == kind {
             return Some(false);
         }
-        let effect_of = |kind: &EffectKind| match kind {
-            EffectKind::BuiltIn(settings) => Some(settings.effect()),
-            EffectKind::Lut { .. } | EffectKind::Unknown { .. } => None,
-        };
         // Ключи принадлежат ручкам прежнего эффекта: у другого таких ручек нет.
-        if effect_of(&instance.kind) != effect_of(&kind) {
+        if !instance.kind.is_same_effect(&kind) {
             instance.keyframes = EffectKeyframes::default();
         }
         instance.kind = kind;

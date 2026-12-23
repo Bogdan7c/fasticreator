@@ -164,6 +164,48 @@ fn read_planes(
 // Читает картинку с плавным переходом между пикселями; за краем повторяется крайний.
 fn look(picture: texture_2d<f32>, uv: vec2f) -> vec4f { return textureSampleLevel(picture, linear_sampler, uv, 0.0); }
 
+// Ступени таблицы цвета, повторяют `Lut::apply` крейта `color`. Без точек ступени нет.
+fn curve_point(table: texture_2d<f32>, index: f32) -> vec3f {
+    let row = textureDimensions(table).x;
+    let point = u32(index);
+    return textureLoad(table, vec2u(point % row, point / row), 0).rgb;
+}
+
+fn along_curve(table: texture_2d<f32>, signal: vec3f, low: vec3f, scale: vec3f, points: f32) -> vec3f {
+    if points < 2.0 { return signal; }
+    let place = clamp((signal - low) * scale, vec3f(0.0), vec3f(1.0)) * (points - 1.0);
+    let start = min(floor(place), vec3f(points - 2.0));
+    let before = vec3f(curve_point(table, start.r).r, curve_point(table, start.g).g, curve_point(table, start.b).b);
+    let next = start + 1.0;
+    let after = vec3f(curve_point(table, next.r).r, curve_point(table, next.g).g, curve_point(table, next.b).b);
+    return mix(before, after, place - start);
+}
+
+// Куб лежит лентой: срезы по синему друг за другом.
+fn cube_point(table: texture_2d<f32>, cell: vec3f, side: f32) -> vec3f {
+    return textureLoad(table, vec2u(vec2f(cell.b * side + cell.r, cell.g)), 0).rgb;
+}
+
+// Цвет берётся из четырёх точек пирамиды вокруг серой диагонали: серое остаётся серым.
+fn inside_cube(table: texture_2d<f32>, signal: vec3f, low: vec3f, scale: vec3f, side: f32) -> vec3f {
+    if side < 2.0 { return signal; }
+    let place = clamp((signal - low) * scale, vec3f(0.0), vec3f(1.0)) * (side - 1.0);
+    let cell = min(floor(place), vec3f(side - 2.0));
+    let rest = place - cell;
+    let most = max(rest.r, max(rest.g, rest.b));
+    let least = min(rest.r, min(rest.g, rest.b));
+    let middle = rest.r + rest.g + rest.b - most - least;
+    // Первый шаг — по оси с наибольшим остатком, второй добавляет среднюю.
+    var first = vec3f(0.0, 0.0, 1.0);
+    if rest.r == most { first = vec3f(1.0, 0.0, 0.0); } else if rest.g == most { first = vec3f(0.0, 1.0, 0.0); }
+    var second = vec3f(1.0, 1.0, 0.0);
+    if rest.r == least { second = vec3f(0.0, 1.0, 1.0); } else if rest.g == least { second = vec3f(1.0, 0.0, 1.0); }
+    return (1.0 - most) * cube_point(table, cell, side)
+        + (most - middle) * cube_point(table, cell + first, side)
+        + (middle - least) * cube_point(table, cell + second, side)
+        + least * cube_point(table, cell + 1.0, side);
+}
+
 // Место на кадре файла, который надо показать повёрнутым на четверти оборота.
 fn source_uv(uv: vec2f, quarter_turns: f32) -> vec2f {
     let place = clamp(uv, vec2f(0.0), vec2f(1.0));

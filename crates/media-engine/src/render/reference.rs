@@ -4,7 +4,8 @@
 //! в первый раз записывает кадры, затем сравнивает с ними каждый пиксель.
 use super::*;
 use crate::{test_support::*, timeline::*};
-use std::path::PathBuf;
+use ::color::{Lut, LutInput};
+use std::{path::PathBuf, sync::Arc};
 
 /// Округления половинной точности могут сдвинуть цвет на одну ступень из 255.
 const ROUNDING: u8 = 1;
@@ -33,19 +34,17 @@ fn color(red: u8, green: u8, blue: u8) -> Rgba {
     }
 }
 
-fn lut() -> PathBuf {
-    let path = std::env::temp_dir().join(format!("fasticut-reference-{}.cube", std::process::id()));
+fn lut() -> Arc<Lut> {
     let mut text = String::from("LUT_3D_SIZE 9\n");
     let axis = |index: usize| index as f64 / 8.0;
     for index in 0..729 {
         let (red, green, blue) = (axis(index % 9), axis(index / 9 % 9), axis(index / 81));
         text += &format!("{} {} {}\n", red.powf(0.8), green * 0.9, 1.0 - blue * 0.7);
     }
-    std::fs::write(&path, text).unwrap();
-    path
+    Arc::new(Lut::from_cube_file("reference".into(), &text).unwrap())
 }
 
-fn effects(table: PathBuf) -> Vec<(&'static str, VideoEffect)> {
+fn effects(table: Arc<Lut>) -> Vec<(&'static str, VideoEffect)> {
     let adjust = ColorAdjust {
         contrast: 0.3,
         highlights: -0.4,
@@ -67,7 +66,14 @@ fn effects(table: PathBuf) -> Vec<(&'static str, VideoEffect)> {
         ("sharpen", VideoEffect::Sharpen { amount: 1.2 }),
         ("denoise", VideoEffect::Denoise { strength: 0.6 }),
         ("key", key),
-        ("lut", VideoEffect::Lut { path: table }),
+        (
+            "lut",
+            VideoEffect::Lut {
+                table,
+                input: LutInput::Screen,
+                strength: 1.0,
+            },
+        ),
         ("flip-x", VideoEffect::FlipHorizontal),
         ("flip-y", VideoEffect::FlipVertical),
     ]
@@ -87,7 +93,7 @@ const TRANSITIONS: [TransitionKind; 11] = [
     TransitionKind::Blur,
 ];
 
-fn scenes(table: PathBuf) -> Vec<(String, Timeline, f64)> {
+fn scenes(table: Arc<Lut>) -> Vec<(String, Timeline, f64)> {
     let mut scenes = Vec::new();
     let mut add = |name: String, tracks: Vec<Vec<VisualClip>>, at: f64| {
         scenes.push((name, timeline(tracks), at));
@@ -174,11 +180,10 @@ fn scenes(table: PathBuf) -> Vec<(String, Timeline, f64)> {
 fn reference_frames_match() {
     let folder = PathBuf::from(std::env::var_os("FASTICUT_REFERENCE").expect("нужна папка"));
     std::fs::create_dir_all(&folder).unwrap();
-    let table = lut();
     let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
     let mut differences = Vec::new();
     let (mut written, mut compared) = (0, 0);
-    for (name, timeline, at) in scenes(table.clone()) {
+    for (name, timeline, at) in scenes(lut()) {
         let frame = renderer.render(&timeline, seconds(at), CANVAS).unwrap();
         assert_eq!(frame.issues, vec![], "{name}");
         let pixels = read_pixels(&frame).tight();
@@ -197,7 +202,6 @@ fn reference_frames_match() {
             differences.push(format!("{name}: до {largest}, байтов {count}"));
         }
     }
-    std::fs::remove_file(table).unwrap();
     println!("записано {written}, сверено {compared}");
     assert!(differences.is_empty(), "{differences:#?}");
 }

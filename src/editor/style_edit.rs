@@ -6,7 +6,6 @@
 
 use super::EditorCommand;
 use crate::model::clip_style::ClipStyle;
-use crate::model::creative::EffectKind;
 use crate::model::ids::EffectId;
 use crate::model::keyframe::{KeyframeParameter, StyleParameter, restore_parameters};
 use crate::model::project::{Clip, Project};
@@ -96,13 +95,11 @@ pub fn command_for_knob(
             value,
         });
     }
-    let EffectKind::BuiltIn(settings) = clip.effects().instance(effect)?.kind() else {
-        return None;
-    };
+    let kind = clip.effects().instance(effect)?.kind();
     Some(EditorCommand::SetClipEffectKind {
         clip: clip.id(),
         effect,
-        kind: EffectKind::BuiltIn(settings.with_value(key, value.round() as i32)),
+        kind: kind.with_value(key, value.round() as i32)?,
     })
 }
 
@@ -135,6 +132,7 @@ pub fn commands_for_reset(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::creative::EffectKind;
     use crate::model::effects::{BuiltInEffect, EffectSettings};
     use crate::model::fixtures::FixtureId;
     use crate::test_support::fixture_project;

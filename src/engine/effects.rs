@@ -3,6 +3,7 @@
 use crate::model::{
     creative::{EffectInstance, EffectKind},
     effects::{BuiltInEffect, BuiltInTransition},
+    lut::LUT_STRENGTH,
     time::Time,
 };
 use media_engine::timeline::{AudioEffect, ColorAdjust, Rgba, TransitionKind, VideoEffect};
@@ -19,7 +20,13 @@ fn number(instance: &EffectInstance, key: &str, at: Time) -> f64 {
 pub(super) fn video_effect(instance: &EffectInstance, at: Time) -> Option<VideoEffect> {
     let settings = match instance.kind() {
         EffectKind::BuiltIn(settings) => settings,
-        EffectKind::Lut { file } => return Some(VideoEffect::Lut { path: file.clone() }),
+        EffectKind::Lut(settings) => {
+            return Some(VideoEffect::Lut {
+                table: settings.table().clone(),
+                input: settings.input(),
+                strength: number(instance, LUT_STRENGTH, at) / 100.0,
+            });
+        }
         EffectKind::Unknown { .. } => return None,
     };
     let number = |key| number(instance, key, at);

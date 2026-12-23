@@ -24,6 +24,7 @@ use crate::model::effects::BuiltInTransition;
 use crate::model::effects::{BuiltInEffect, EffectSettings};
 use crate::model::ids::ClipId;
 use crate::model::keyframe::{Curve, CurveHandle, Easing, KeyframeParameter, StyleParameter};
+use crate::model::lut::LutSettings;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::project::{
     Clip, ClipEdge, ClipFades, ClipPace, Material, Project, SequenceId, SourceEdit, Speed,
@@ -44,9 +45,9 @@ use crate::model::{
 };
 use crate::project_file::{AtomicProjectWriter, load_document, save_document};
 use crate::state::timeline::TimelineTool;
-use crate::test_support::TempDir;
+use crate::test_support::{TempDir, lut_named};
 use crate::ui::editor_request::{EditPoint, EditorActionRequest, RangeEdit};
-use color::Profile;
+use color::{LutInput, Profile};
 use egui::{Modifiers, PointerButton, Pos2, Rect};
 use egui_kittest::kittest::Queryable as _;
 use media_engine::timeline::VoiceShelf;
@@ -167,24 +168,28 @@ enum Montage {
     Free,
 }
 
-/// Ключ на ручке размытия; само размытие появляется при первом обращении.
-fn animate_blur(window: &mut Window, dice: &mut Dice, clip: ClipId) -> String {
+/// Ключ на первой ручке эффекта; сам эффект, размытие или таблица цвета, появляется при первом
+/// обращении.
+fn animate_effect(window: &mut Window, dice: &mut Dice, clip: ClipId) -> String {
     let existing = |window: &mut Window| {
         let effects = window.app().document().clip(clip)?.effects();
-        effects.instances().first().map(|effect| effect.id())
+        let effect = effects.instances().first()?;
+        Some((effect.id(), effect.kind().parameters().first()?.key))
     };
     if existing(window).is_none() {
-        let blur = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::GaussianBlur));
-        window.app().add_effect_to_selection(blur);
+        let kind = if dice.roll(2) == 0 {
+            EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::GaussianBlur))
+        } else {
+            let input = dice.pick(&[LutInput::Screen, LutInput::Log(Profile::LogC4)]);
+            EffectKind::Lut(LutSettings::new(lut_named("look"), input))
+        };
+        window.app().add_effect_to_selection(kind);
     }
-    // На звуковой клип размытие не ложится, на закрытый не ложится ничего.
-    if let Some(effect) = existing(window) {
+    // На звуковой клип картинка не ложится, на закрытый не ложится ничего.
+    if let Some((effect, key)) = existing(window) {
         let key = EditorCommand::SetClipKeyframe {
             clip,
-            parameter: KeyframeParameter::Effect {
-                effect,
-                key: "radius",
-            },
+            parameter: KeyframeParameter::Effect { effect, key },
             at: seconds(f64::from(dice.between(0.0, 3.0))),
             value: dice.between(0.0, 200.0),
         };
@@ -192,7 +197,7 @@ fn animate_blur(window: &mut Window, dice: &mut Dice, clip: ClipId) -> String {
         window.app().apply_actions(vec![action]);
     }
     window.settle();
-    "blur key".to_owned()
+    "effect key".to_owned()
 }
 
 /// Случайная правка масок клипа: новая фигура, форма, точка, ключ, привязка, удаление.
@@ -300,7 +305,7 @@ fn free_step(window: &mut Window, dice: &mut Dice) -> String {
             at: seconds(f64::from(dice.between(0.0, 3.0))),
             value: dice.between(10.0, 100.0),
         },
-        (9, Some(clip)) => return animate_blur(window, dice, clip),
+        (9, Some(clip)) => return animate_effect(window, dice, clip),
         (11..=13, Some(clip)) => return edit_mask(window, dice, clip),
         (14.., _) => return titles::edit_title(window, dice),
         (10, Some(clip)) => {

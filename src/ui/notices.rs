@@ -7,7 +7,9 @@ mod speech;
 pub(crate) use speech::*;
 
 // Импортируем путь и время: подсказка сохранения называет файл и время записи.
+use crate::app::lut_file::LutFileError;
 use crate::app::sound_balance::Unbalanced;
+use color::LutError;
 use media_engine::error::{EngineError, StreamKind};
 use std::path::Path;
 // Импортируем системное время: подсказка считает, сколько прошло с успешной записи.
@@ -466,13 +468,22 @@ pub(crate) fn unbalanced_text(reason: &Unbalanced) -> String {
 }
 
 /// Почему файл не годится как таблица цвета.
-pub fn lut_error_text(error: &EngineError) -> String {
+pub(crate) fn lut_error_text(error: &LutFileError) -> String {
+    let (LutFileError::Unreadable { path, .. } | LutFileError::Unusable { path, .. }) = error;
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    let name = name.to_string_lossy();
     match error {
-        EngineError::Open { path, .. } => {
-            let name = path.file_name().unwrap_or(path.as_os_str());
-            format!("{} is not a 3D color lookup table.", name.to_string_lossy())
-        }
-        other => engine_error_text(other),
+        LutFileError::Unreadable { .. } => format!("{name} could not be read."),
+        LutFileError::Unusable { reason, .. } => match reason {
+            LutError::NoTable => format!("{name} is not a color lookup table."),
+            LutError::WrongSize(size) => {
+                format!("{name}: a table of size {size} is not supported.")
+            }
+            LutError::BadLine(line) => format!("{name} is damaged: line {line} is not clear."),
+            LutError::WrongCount { .. } | LutError::WrongRange | LutError::NotFinite => {
+                format!("{name} is damaged: the table is not complete.")
+            }
+        },
     }
 }
 
@@ -749,6 +760,9 @@ fn load_error_text(
         LoadError::BrokenSpeechFix => "the file contains a broken speech correction".to_string(),
         LoadError::UnknownColorProfile { key } => {
             format!("the file uses an unknown color profile “{key}”")
+        }
+        LoadError::BrokenLut { name } => {
+            format!("the color lookup table “{name}” in the file is broken")
         }
         LoadError::BrokenTextPart => "the file contains a broken title".to_string(),
         LoadError::BrokenMask { .. } => "the file contains an invalid mask".to_string(),

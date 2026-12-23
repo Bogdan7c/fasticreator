@@ -6,6 +6,7 @@
 
 // Импортируем работу с файлами: чтение байтов и время последней записи.
 use super::compounds::compound_of;
+use super::luts::{LutShelf, lut_of, luts_of};
 use super::masks::masks_of;
 use super::schema::ClipMotionFile;
 use super::speed::speed_curve_of;
@@ -166,6 +167,7 @@ pub fn unresolved_sources(document: &Project) -> Vec<MediaId> {
 
 // Превращаем описание файла в описание документа.
 fn restore_parts(file: ProjectFile) -> Result<ProjectRestore, LoadError> {
+    let luts = luts_of(file.luts)?;
     // Собираем описание целиком: отказ на любом шаге отменяет разбор.
     Ok(ProjectRestore {
         // Настройки проекта читаются с проверкой значений.
@@ -176,11 +178,11 @@ fn restore_parts(file: ProjectFile) -> Result<ProjectRestore, LoadError> {
             .iter()
             .map(source_of)
             .collect::<Result<_, _>>()?,
-        montage: montage_of(&file.tracks, &file.markers, &file.transitions)?,
+        montage: montage_of(&file.tracks, &file.markers, &file.transitions, &luts)?,
         compounds: file
             .compounds
             .iter()
-            .map(compound_of)
+            .map(|compound| compound_of(compound, &luts))
             .collect::<Result<_, _>>()?,
         speech_fixes: file
             .speech_fixes
@@ -201,9 +203,13 @@ pub(super) fn montage_of(
     tracks: &[TrackFile],
     markers: &[MarkerFile],
     transitions: &[TransitionFile],
+    luts: &LutShelf,
 ) -> Result<MontageRestore, LoadError> {
     Ok(MontageRestore {
-        tracks: tracks.iter().map(track_of).collect::<Result<_, _>>()?,
+        tracks: tracks
+            .iter()
+            .map(|track| track_of(track, luts))
+            .collect::<Result<_, _>>()?,
         markers: markers.iter().map(marker_of).collect(),
         transitions: transitions
             .iter()
@@ -327,7 +333,7 @@ fn media_kind_of(kind: MediaKindFile) -> MediaKind {
 }
 
 // Читаем дорожку.
-fn track_of(file: &TrackFile) -> Result<TrackRestore, LoadError> {
+fn track_of(file: &TrackFile, luts: &LutShelf) -> Result<TrackRestore, LoadError> {
     // Собираем описание дорожки вместе с клипами.
     Ok(TrackRestore {
         // Идентификатор дорожки заворачивается в тип вида.
@@ -355,12 +361,12 @@ fn track_of(file: &TrackFile) -> Result<TrackRestore, LoadError> {
             }),
             ducking: Ducking::from_db(file.ducking_db),
         },
-        effects: effects_of(&file.effects)?,
+        effects: effects_of(&file.effects, luts)?,
         // Клипы дорожки: каждый читается с проверкой значений.
         clips: file
             .clips
             .iter()
-            .map(clip_of)
+            .map(|clip| clip_of(clip, luts))
             .collect::<Result<Vec<_>, _>>()?,
     })
 }
@@ -379,7 +385,7 @@ fn track_kind_of(kind: TrackKindFile) -> TrackKind {
 }
 
 // Читаем клип.
-fn clip_of(file: &ClipFile) -> Result<ClipRestore, LoadError> {
+fn clip_of(file: &ClipFile, luts: &LutShelf) -> Result<ClipRestore, LoadError> {
     // Диапазон нужен и для проверки clip-local ключей: дальше он переносится без пересчёта.
     let timeline = range_of(file.timeline)?;
     let style = style_of(&file.style);
@@ -428,15 +434,18 @@ fn clip_of(file: &ClipFile) -> Result<ClipRestore, LoadError> {
         // Ключи проверяются отдельно: отрицательное время и дубликаты не становятся документом.
         keyframes,
         // Каждый typed instance несёт свой ID, enabled-state и конкретные параметры provider.
-        effects: effects_of(&file.effects)?,
+        effects: effects_of(&file.effects, luts)?,
         // Метка связи с другими экземплярами того же материала.
         masks: masks_of(&file.masks)?,
         link: file.link.map(LinkGroupId::from_value),
     })
 }
 
-fn effects_of(files: &[EffectFile]) -> Result<EffectStack, LoadError> {
-    let instances = files.iter().map(effect_of).collect::<Result<_, _>>()?;
+fn effects_of(files: &[EffectFile], luts: &LutShelf) -> Result<EffectStack, LoadError> {
+    let instances = files
+        .iter()
+        .map(|file| effect_of(file, luts))
+        .collect::<Result<_, _>>()?;
     Ok(EffectStack::from_instances(instances))
 }
 
@@ -472,10 +481,14 @@ fn with_strength(effect: BuiltInEffect, percent: u8) -> EffectKind {
     EffectKind::BuiltIn(EffectSettings::new(effect).with_value("strength", percent.into()))
 }
 
-fn effect_of(file: &EffectFile) -> Result<EffectInstance, LoadError> {
+fn effect_of(file: &EffectFile, luts: &LutShelf) -> Result<EffectInstance, LoadError> {
     let kind = match &file.kind {
         EffectKindFile::BuiltIn { effect, values } => built_in_effect(effect, values),
-        EffectKindFile::Lut { file } => EffectKind::Lut { file: file.clone() },
+        EffectKindFile::Lut {
+            table,
+            input,
+            strength,
+        } => EffectKind::Lut(lut_of(luts, table, input, *strength)?),
         EffectKindFile::TestTint { strength_percent } => {
             with_strength(BuiltInEffect::Tint, *strength_percent)
         }

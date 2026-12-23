@@ -8,7 +8,7 @@ use crate::model::{
 use crate::project_file::{
     LoadError,
     read::decode,
-    schema::{FORMAT_VERSION, FORMAT_VERSION_WITHOUT_LAYERS},
+    schema::{FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_LUTS},
     write::encode,
 };
 use color::Profile;
@@ -36,7 +36,7 @@ fn every_profile_survives_the_file() {
         let color = SourceColor::Profile(profile);
         project.set_source_color(&[media], color).unwrap();
         let file = file_of(&project);
-        assert_eq!(file["version"], json!(FORMAT_VERSION));
+        assert_eq!(file["version"], json!(FORMAT_VERSION_WITHOUT_LUTS));
         let restored = read(&file).unwrap();
         assert_eq!(restored.media_source(media).unwrap().color(), color);
     }

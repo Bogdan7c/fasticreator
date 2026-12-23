@@ -4,6 +4,7 @@
 //! каждый эффект нет.
 
 use super::keys::keyframe_controls;
+use super::lut::{LutPlace, show_input};
 use super::masks::{MaskPanel, add_mask_menu, show_effect_masks};
 use super::rows::{Edits, NumberRowSpec, label_column, number_row, section_header};
 use super::selection_view::{InspectorSelection, PropertyValue, TRACK_LOCKED_REASON};
@@ -25,7 +26,7 @@ use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_wit
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::menu::menu_marked_row;
-use egui::{Align, Layout, Popup, Ui, Vec2};
+use egui::{Align, Label, Layout, Popup, RichText, Ui, Vec2};
 
 /// Самый длинный переход, который предлагает ползунок.
 const MAX_TRANSITION_SECONDS: f64 = 5.0;
@@ -109,7 +110,7 @@ fn effect_header(
         ..
     } = *effect_row;
     let clip = effect_row.clip.id();
-    let is_known = matches!(instance.kind(), EffectKind::BuiltIn(_));
+    let is_known = instance.kind().target().is_some();
     let accepts_masks = effect_row.clip.accepts_masks() && is_known;
     let effect = instance.id();
     let label = instance.kind().label();
@@ -122,7 +123,6 @@ fn effect_header(
                 enabled: !instance.enabled(),
             });
         }
-        row.colored_label(config.theme.text_primary, &*label);
         row.with_layout(Layout::right_to_left(Align::Center), |end| {
             end.add_space(4.0);
             if small_button(end, IconKind::Trash, "Remove effect", availability, config) {
@@ -155,6 +155,11 @@ fn effect_header(
                 let owner = MaskOwner::Effect(effect);
                 add_mask_menu(&button, config, clip, owner, masks, edits);
             }
+            // Имя занимает остаток строки: у таблиц цвета оно бывает длиннее самой панели.
+            end.with_layout(Layout::left_to_right(Align::Center), |rest| {
+                let name = RichText::new(&*label).color(config.theme.text_primary);
+                rest.add(Label::new(name).truncate()).on_hover_text(&*label);
+            });
         });
     });
     if matches!(instance.kind(), EffectKind::Unknown { .. }) {
@@ -174,11 +179,15 @@ fn effect_parameters(
     availability: Availability,
     edits: &mut Edits,
 ) {
-    let EffectKind::BuiltIn(settings) = instance.kind() else {
-        return;
-    };
     let effect = instance.id();
-    for knob in settings.effect().parameters() {
+    if let EffectKind::Lut(settings) = instance.kind() {
+        let place = LutPlace {
+            clip: clip.id(),
+            effect,
+        };
+        show_input(ui, config, selection, place, settings, availability, edits);
+    }
+    for knob in instance.kind().parameters() {
         let parameter = KeyframeParameter::Effect {
             effect,
             key: knob.key,

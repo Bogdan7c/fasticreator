@@ -30,17 +30,19 @@ use crate::model::time::TimeRange;
 use super::compounds::{MontageFile, compound_files, montage_file};
 use super::error::WriteError;
 use super::keyframes::{LegacyKeyframesFile, effect_animation_file, style_animation_file};
+use super::luts::{input_file, lut_files, lut_id};
 use super::masks::masks_file;
 // Импортируем структуры файла и его константы.
 use super::schema::{
     AnimationFile, AudioFile, ClipContentFile, ClipFile, EffectFile, EffectKindFile, FORMAT_NAME,
     FORMAT_VERSION, FORMAT_VERSION_WITHOUT_ANIMATION, FORMAT_VERSION_WITHOUT_CLEAN_VOICE,
     FORMAT_VERSION_WITHOUT_COLOR_PROFILES, FORMAT_VERSION_WITHOUT_COMPOUNDS,
-    FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_MASKS, FORMAT_VERSION_WITHOUT_MIX,
-    FORMAT_VERSION_WITHOUT_SPEECH_FIXES, FORMAT_VERSION_WITHOUT_SPOKEN_WORDS, FileEnvelope,
-    FrameRateFile, FrameSizeFile, MarkerFile, MediaKindFile, MediaStreamsFile, PreviewQualityFile,
-    ProjectFile, RangeFile, RationalFile, SettingsFile, SourceFile, SpeechFixFile, StyleFile,
-    TrackFile, TrackKindFile, TransitionFile, TransitionKindFile,
+    FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_LUTS, FORMAT_VERSION_WITHOUT_MASKS,
+    FORMAT_VERSION_WITHOUT_MIX, FORMAT_VERSION_WITHOUT_SPEECH_FIXES,
+    FORMAT_VERSION_WITHOUT_SPOKEN_WORDS, FileEnvelope, FrameRateFile, FrameSizeFile, MarkerFile,
+    MediaKindFile, MediaStreamsFile, PreviewQualityFile, ProjectFile, RangeFile, RationalFile,
+    SettingsFile, SourceFile, SpeechFixFile, StyleFile, TrackFile, TrackKindFile, TransitionFile,
+    TransitionKindFile,
 };
 // Превращаем документ в текст файла проекта.
 pub fn encode(project: &Project) -> Result<Vec<u8>, WriteError> {
@@ -79,9 +81,15 @@ fn format_version(project: &Project) -> u32 {
     let has_spoken_words = |clip: &Clip| clip.text_presentation().is_some_and(is_spoken);
     let has_ceiling = project.settings().audio().ceiling() != Volume::UNITY;
     let has_automation = has_track(project, |track| !is_mixed_by_hand(track));
+    let has_lut = |clip: &Clip| {
+        let mut effects = clip.effects().instances().iter();
+        effects.any(|effect| matches!(effect.kind(), EffectKind::Lut(_)))
+    };
     let mut sources = project.media_sources().iter();
-    if sources.any(|source| source.color() != SourceColor::AsRecorded) {
+    if has(has_lut) {
         FORMAT_VERSION
+    } else if sources.any(|source| source.color() != SourceColor::AsRecorded) {
+        FORMAT_VERSION_WITHOUT_LUTS
     } else if !project.speech_fixes().is_empty() {
         FORMAT_VERSION_WITHOUT_COLOR_PROFILES
     } else if has(has_spoken_words) {
@@ -154,6 +162,7 @@ fn project_file(project: &Project) -> ProjectFile {
         markers,
         transitions,
         compounds: compound_files(project),
+        luts: lut_files(project),
         speech_fixes: project
             .speech_fixes()
             .iter()
@@ -381,7 +390,11 @@ fn effect_file(instance: &EffectInstance) -> EffectFile {
                     .map(|(parameter, value)| (parameter.key.to_owned(), value))
                     .collect(),
             },
-            EffectKind::Lut { file } => EffectKindFile::Lut { file: file.clone() },
+            EffectKind::Lut(settings) => EffectKindFile::Lut {
+                table: lut_id(settings.table()),
+                input: input_file(settings.input()),
+                strength: settings.strength(),
+            },
             EffectKind::Unknown {
                 provider_id,
                 kind_id,

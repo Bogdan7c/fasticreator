@@ -107,12 +107,12 @@
     },
     {
       "file": "easing-menu.png",
-      "sha256": "3820d2b9e1a8d1c6f05bb93773cbb93db984776f25db69c938b781ce234446e0",
+      "sha256": "26a5de87b861252006b57e58ee03282ff34a91f94daf23fd415bdf8daa18a313",
       "pixels": "1360x780"
     },
     {
       "file": "effects.png",
-      "sha256": "37b114700581be5fdce767ffa48b46fd8e9bcc88bd29d0aa317a37c4dee1d1b5",
+      "sha256": "fab4daf7faf2ce71a89834f85ffb5b3e9d86540ff07a1f3d10300057f5566cfd",
       "pixels": "1360x780"
     },
     {
@@ -207,7 +207,7 @@
     },
     {
       "file": "keyframes.png",
-      "sha256": "3d8666aeb13e827f381858f904299eb3c26d354e9b4e52aae6fb77d13de3ee83",
+      "sha256": "8509529d091cf29caa35e50af7be355216a3daee987ac66facda3cbe741e3e7e",
       "pixels": "1360x780"
     },
     {

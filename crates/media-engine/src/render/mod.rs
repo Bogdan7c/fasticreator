@@ -25,6 +25,8 @@ mod exposure_tests;
 #[cfg(test)]
 mod look_tests;
 #[cfg(test)]
+mod lut_tests;
+#[cfg(test)]
 mod nested_tests;
 #[cfg(test)]
 mod reference;
@@ -57,7 +59,6 @@ use std::{collections::HashMap, time::Duration};
 
 /// Формат готового кадра: такой требует egui для чужих текстур.
 pub const SCREEN_FORMAT: Format = Format::Rgba8;
-pub use lut::check_lut_file;
 
 /// Дольше исправная видеокарта один кадр для кодера не рисует.
 const ENCODER_FRAME_PATIENCE: Duration = Duration::from_secs(30);

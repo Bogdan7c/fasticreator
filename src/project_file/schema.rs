@@ -9,7 +9,7 @@ use super::masks::MaskFile;
 use super::speed::{SpeedPointFile, SpeedRenderingFile};
 use super::text::{TextDesignFile, TextMotionFile, TextPartFile, WordTimeFile};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::PathBuf};
+use std::collections::BTreeMap;
 
 // Имя формата в файле: по нему мы отличаем наш файл от чужого.
 pub const FORMAT_NAME: &str = "fasticut-project";
@@ -17,8 +17,10 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Самая новая версия, которую понимает редактор. Растёт, когда прежний редактор не смог бы
 /// прочитать файл, а не когда добавляется поле.
-pub const FORMAT_VERSION: u32 = 13;
-/// Прежняя версия, в которой у файлов нет профиля цвета.
+pub const FORMAT_VERSION: u32 = 14;
+/// Прежняя версия, в которой таблицы цвета лежали отдельными файлами.
+pub const FORMAT_VERSION_WITHOUT_LUTS: u32 = 13;
+/// Версия, в которой у файлов нет профиля цвета.
 pub const FORMAT_VERSION_WITHOUT_COLOR_PROFILES: u32 = 12;
 /// Версия файла без исправлений распознанной речи.
 pub const FORMAT_VERSION_WITHOUT_SPEECH_FIXES: u32 = 11;
@@ -405,8 +407,12 @@ pub enum EffectKindFile {
         #[serde(default)]
         values: BTreeMap<String, i32>,
     },
+    /// Таблица цвета: сама она лежит в [`ProjectFile::luts`].
     Lut {
-        file: PathBuf,
+        table: String,
+        /// `screen` или ключ профиля Log.
+        input: String,
+        strength: i32,
     },
     // Три вида из версий без видеодвижка: читаются как настоящие эффекты, больше не пишутся.
     TestTint {
@@ -560,6 +566,30 @@ pub struct ProjectFile {
     /// Что исправили в распознанной речи.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub speech_fixes: Vec<SpeechFixFile>,
+    /// Таблицы цвета, которые нужны эффектам.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub luts: Vec<LutFile>,
+}
+
+/// Таблица цвета целиком. Есть хотя бы одна из двух ступеней.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LutFile {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curve: Option<LutStageFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cube: Option<LutStageFile>,
+}
+
+/// Одна ступень таблицы.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LutStageFile {
+    pub side: u32,
+    pub low: [f32; 3],
+    pub high: [f32; 3],
+    /// Числа `f32` подряд в base64: текстом большая таблица заняла бы вдвое больше.
+    pub colors: String,
 }
 
 /// Верный текст отрезка файла.
@@ -638,6 +668,7 @@ mod tests {
                 transitions: Vec::new(),
                 compounds: Vec::new(),
                 speech_fixes: Vec::new(),
+                luts: Vec::new(),
             },
         };
         // Печатаем конверт в текст файла.

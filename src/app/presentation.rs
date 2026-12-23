@@ -79,7 +79,6 @@ pub(crate) struct PresentedFrame {
     at: Time,
     picture: Picture,
     issues: Vec<LayerIssue>,
-    software_decoded: bool,
 }
 
 impl PresentedFrame {
@@ -95,11 +94,6 @@ impl PresentedFrame {
     /// Слои, которые не удалось нарисовать.
     pub(crate) fn issues(&self) -> &[LayerIssue] {
         &self.issues
-    }
-
-    /// Часть кадра декодировал процессор: видеокарта не знает этот формат.
-    pub(crate) const fn software_decoded(&self) -> bool {
-        self.software_decoded
     }
 }
 
@@ -129,7 +123,6 @@ impl FramePresentation {
             at: crate::engine::to_project_time(frame.at),
             picture,
             issues: frame.issues,
-            software_decoded: !frame.software_decoded.is_empty(),
         });
         #[cfg(test)]
         {

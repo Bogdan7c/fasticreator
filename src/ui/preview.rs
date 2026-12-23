@@ -56,8 +56,6 @@ pub struct PreviewSurface {
     pub texture: Option<SizedTexture>,
     // Время кадра, нарисованного этой текстурой.
     pub shown_at: Option<Time>,
-    // Явная категория provider: UI не выдаёт синтетику за декодированное медиа.
-    pub software_decoded: bool,
     // Состояние запроса, которое объясняет отсутствие или устаревание кадра.
     pub status: PreviewStatus,
 }
@@ -295,11 +293,6 @@ fn aspect_menu(
     });
 }
 
-/// Подпись о цене формата: такой файл декодирует процессор, и он может играть рывками.
-fn decode_label(software_decoded: bool) -> Option<&'static str> {
-    software_decoded.then_some("CPU decoding: this format is not supported by the graphics card")
-}
-
 // Рисуем честную подпись состояния: stale кадр остаётся изображением, а не скрытой заглушкой.
 fn draw_surface_status(
     // UI области изображения.
@@ -314,24 +307,6 @@ fn draw_surface_status(
     // Тема приложения.
     config: &AppConfig,
 ) {
-    // Строим подпись только когда статус требует объяснения или кадра нет.
-    // Происхождение кадра рисуется независимо от Ready/Stale/Failed: это свойство пикселей.
-    if let Some(label) = decode_label(surface.software_decoded) {
-        // Метка живёт у верхнего края и не спорит с нижней подписью статуса.
-        ui.painter().text(
-            // Сдвиг удерживает буквы внутри видимой области кадра.
-            frame_rect.left_top() + Vec2::new(8.0, 8.0),
-            // Точка — верхний левый угол надписи.
-            Align2::LEFT_TOP,
-            // Постоянная английская подпись честно называет mock.
-            label,
-            // Небольшой шрифт не перекрывает смысловое содержимое кадра.
-            FontId::proportional(11.0),
-            // Акцент выделяет важное ограничение сильнее обычного статуса.
-            config.theme.accent,
-        );
-    }
-
     if surface.status == PreviewStatus::Ready {
         late_frame::arrived(ui);
         return;

@@ -9,6 +9,7 @@ mod blend;
 mod compound;
 mod keys;
 mod live_preview;
+mod lut;
 mod masks;
 mod rows;
 mod sections;

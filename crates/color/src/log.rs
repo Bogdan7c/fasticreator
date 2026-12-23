@@ -101,6 +101,20 @@ impl LogCurve {
         };
         bent + self.offset
     }
+
+    /// Свет в сигнал: обратно к [`Self::decode`]. Ниже чёрного степенной ветви — её нижний край.
+    pub fn encode(&self, light: f64) -> f64 {
+        if light > self.decode(self.cut) {
+            return ((light + self.lift).ln() - self.shift) / self.rate;
+        }
+        let bent = light - self.offset;
+        let bent = if self.power == 1.0 {
+            bent
+        } else {
+            bent.max(0.0).powf(1.0 / self.power)
+        };
+        bent / self.gain
+    }
 }
 
 /// Коды, из которых состоит сигнал обычного видео на 10 битах: чёрный и расстояние до белого.

@@ -24,6 +24,10 @@ pub enum LoadError {
     UnknownColorProfile {
         key: String,
     },
+    /// Таблица цвета в проекте испорчена или потеряна.
+    BrokenLut {
+        name: String,
+    },
     /// Отрезки со своим видом не подходят к тексту титра.
     BrokenTextPart,
     /// Исправление речи без текста или с пустым отрезком.

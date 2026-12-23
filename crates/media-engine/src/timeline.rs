@@ -22,6 +22,7 @@ pub use text::{
 };
 
 use crate::time::{FrameRate, MediaRange, MediaTime};
+use color::{Lut, LutInput};
 use std::{borrow::Cow, path::PathBuf, sync::Arc};
 
 /// Размер в пикселях.
@@ -250,9 +251,12 @@ pub enum VideoEffect {
         similarity: f64,
         softness: f64,
     },
-    /// Трёхмерная таблица цвета в файле .cube.
+    /// Таблица цвета.
     Lut {
-        path: PathBuf,
+        table: Arc<Lut>,
+        input: LutInput,
+        /// 0.0 — таблицы не видно, 1.0 — картинка целиком из неё.
+        strength: f64,
     },
     FlipHorizontal,
     FlipVertical,

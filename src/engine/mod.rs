@@ -17,6 +17,4 @@ mod timeline;
 pub(crate) mod titles;
 pub(crate) mod voice_cleaning;
 
-pub(crate) use media_engine::render::check_lut_file;
-
 pub(crate) use timeline::{TimelineBuilder, build_timeline, to_media_time, to_project_time};

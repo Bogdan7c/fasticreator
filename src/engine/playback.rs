@@ -18,8 +18,6 @@ pub(crate) struct DeviceFrame {
     pub(crate) picture: FramePicture,
     pub(crate) at: MediaTime,
     pub(crate) issues: Vec<LayerIssue>,
-    /// Клипы, формат которых видеокарта не умеет декодировать сама.
-    pub(crate) software_decoded: Vec<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -125,7 +123,6 @@ impl PlaybackDevice for EnginePlayback {
                 picture: FramePicture::Gpu(frame.texture),
                 at: frame.at,
                 issues: frame.issues,
-                software_decoded: frame.software_decoded,
             }),
             levels: status.levels,
             sound_issues: status.sound_issues,

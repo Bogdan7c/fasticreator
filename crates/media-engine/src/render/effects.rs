@@ -12,6 +12,7 @@ use crate::{
     error::Result,
     timeline::{BlendMode, MaskedEffect, PixelSize, VideoEffect, VisualStyle},
 };
+use ::color::{Curve, LutInput, Profile, WORKING, conversion};
 use gpu::{EmbeddedShader, Graph, Image};
 
 /// Файл эффекта: имя нужно для правки на ходу, текст вшит в программу.
@@ -33,6 +34,7 @@ const SHARPEN: EmbeddedShader = effect_file!("sharpen");
 const DENOISE: EmbeddedShader = effect_file!("denoise");
 const CHROMA_KEY: EmbeddedShader = effect_file!("chroma_key");
 const LUT: EmbeddedShader = effect_file!("lut");
+const LUT_LOG: EmbeddedShader = effect_file!("lut_log");
 const FLIP: EmbeddedShader = effect_file!("flip");
 const STRENGTH: EmbeddedShader = effect_file!("strength");
 const STRENGTH_MASKED: EmbeddedShader = effect_file!("strength_masked");
@@ -221,13 +223,47 @@ fn steps(
         VideoEffect::FlipHorizontal => flip([1.0, 0.0]),
         VideoEffect::FlipVertical => flip([0.0, 1.0]),
         VideoEffect::GaussianBlur { radius } => return Ok(blur(size, radius * pixels_per_unit)),
-        VideoEffect::Lut { path } => {
-            let table = tools.luts.load(tools.passes.gpu(), path)?;
-            let side = number("side", f64::from(table.side));
-            Step::new("LUT", LUT, vec![side]).with_data([tools.graph.external(&table.texture)])
+        VideoEffect::Lut {
+            table,
+            input,
+            strength,
+        } => {
+            let loaded = tools.luts.load(tools.passes.gpu(), table)?;
+            let mut parameters = loaded.parameters();
+            parameters.push(number("strength", *strength));
+            let camera = match input {
+                LutInput::Screen => None,
+                LutInput::Log(profile) => log_parameters(*profile),
+            };
+            let shader = if camera.is_some() { LUT_LOG } else { LUT };
+            parameters.extend(camera.into_iter().flatten());
+            let stages = [&loaded.curve, &loaded.cube].map(|stage| tools.graph.external(stage));
+            Step::new("LUT", shader, parameters).with_data(stages)
         }
     };
     Ok(vec![step])
+}
+
+/// Как упаковать свет в Log камеры. `None`: у профиля другая кривая, и картинка идёт как есть.
+fn log_parameters(profile: Profile) -> Option<Parameters> {
+    let recording = profile.recording();
+    let Curve::Log(log) = recording.curve else {
+        return None;
+    };
+    let to_camera = conversion(WORKING, recording.primaries);
+    let [red, green, blue] = to_camera.rows().map(|row| row.map(|number| number as f32));
+    let light = [log.rate, log.shift, log.lift, log.decode(log.cut)];
+    let shadows = [log.gain, log.offset, log.power];
+    Some(vec![
+        ("camera_red", Value::Three(red)),
+        ("camera_green", Value::Three(green)),
+        ("camera_blue", Value::Three(blue)),
+        ("log_light", Value::Four(light.map(|number| number as f32))),
+        (
+            "log_shadows",
+            Value::Three(shadows.map(|number| number as f32)),
+        ),
+    ])
 }
 
 fn flip(axes: [f32; 2]) -> Step {

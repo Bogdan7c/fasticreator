@@ -4,7 +4,9 @@
 use super::*;
 // Импортируем стиль клипа: правка свойств идёт готовым значением.
 use crate::model::clip_style::ClipStyle;
+use crate::model::lut::LutSettings;
 use crate::model::text::TextEdit;
+use color::LutInput;
 // Импортируем устойчивые идентификаторы документа.
 use crate::model::ids::{ClipId, MarkerId, MediaId, TrackId};
 // Импортируем вид материала: от него зависит, на какую дорожку встанет клип.
@@ -190,9 +192,10 @@ fn locked_track_rejects_property_edits() {
     assert_eq!(
         test.controller.apply(EditorCommand::AddClipEffect {
             clip: test.video_clip,
-            kind: crate::model::creative::EffectKind::Lut {
-                file: "look.cube".into()
-            },
+            kind: crate::model::creative::EffectKind::Lut(LutSettings::new(
+                crate::test_support::lut_named("look"),
+                LutInput::Screen,
+            )),
         }),
         Err(CommandError::Clip(ClipOpError::TrackLocked))
     );

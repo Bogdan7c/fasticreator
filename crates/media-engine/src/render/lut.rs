@@ -1,130 +1,122 @@
-//! Таблицы цвета .cube. Файл читается один раз и живёт в видеопамяти лентой срезов.
-use crate::error::{EngineError, Result};
+//! Таблицы цвета в видеопамяти. Кривая лежит строками, куб — лентой срезов по синему.
+use super::fusion::{Parameters, Value};
+use crate::error::Result;
+use color::{Domain, Lut, Rgb, Stage};
 use gpu::{Format, Gpu, Purpose, Size, Texture};
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-};
+use std::sync::{Arc, Weak};
 
-/// Стороны таблиц: меньше двух точек нет смысла, больше 65 не выпускает никто.
-const SIDE_RANGE: std::ops::RangeInclusive<u32> = 2..=65;
+/// Точек кривой в одной строке: длинная кривая в одну строку текстуры не помещается.
+const CURVE_ROW: u32 = 4096;
 
+/// Таблица, готовая к рисованию.
 #[derive(Clone)]
 pub(super) struct LutTexture {
-    pub(super) texture: Texture,
-    pub(super) side: u32,
+    /// Ступень, которой у таблицы нет, занимает одну точку и не читается.
+    pub(super) curve: Texture,
+    pub(super) cube: Texture,
+    shape: Shape,
 }
 
-/// Прочитанные таблицы. Негодный файл тоже помнится: иначе он разбирался бы заново на каждом
-/// кадре. Пропавший — нет: диск могли просто ещё не подключить.
+/// Чего шейдер не узнает из самих текстур. Ноль точек — ступени нет.
+#[derive(Clone, Copy)]
+struct Shape {
+    curve_points: u32,
+    curve_domain: Domain,
+    cube_side: u32,
+    cube_domain: Domain,
+}
+
+impl LutTexture {
+    fn upload(gpu: &Gpu, lut: &Lut) -> Result<Self> {
+        let domain = |stage: Option<&Stage>| stage.map_or(Domain::UNIT, Stage::domain);
+        let side = |stage: Option<&Stage>| stage.map_or(0, Stage::side);
+        let cube_domain = domain(lut.cube());
+        // Ответ кривой сразу кладётся на отрезок куба: так он не выходит за 0..1 текстуры.
+        let curve = lut.curve().map(|curve| {
+            let colors = curve.colors().iter();
+            let colors = colors.map(|color| cube_domain.place(color.map(f64::from)));
+            (rows(curve.side()), colors.collect::<Vec<_>>())
+        });
+        let cube = lut.cube().map(|cube| {
+            let side = cube.side();
+            (Size::new(side * side, side), strip(cube))
+        });
+        let has_curve = curve.is_some();
+        Ok(Self {
+            curve: texture(gpu, curve)?,
+            cube: texture(gpu, cube)?,
+            shape: Shape {
+                curve_points: side(lut.curve()),
+                curve_domain: domain(lut.curve()),
+                cube_side: side(lut.cube()),
+                cube_domain: if has_curve { Domain::UNIT } else { cube_domain },
+            },
+        })
+    }
+
+    pub(super) fn parameters(&self) -> Parameters {
+        let shape = self.shape;
+        let scale = |domain: Domain| {
+            std::array::from_fn(|channel| 1.0 / (domain.high[channel] - domain.low[channel]))
+        };
+        vec![
+            ("curve_points", Value::One(shape.curve_points as f32)),
+            ("curve_low", Value::Three(shape.curve_domain.low)),
+            ("curve_scale", Value::Three(scale(shape.curve_domain))),
+            ("cube_side", Value::One(shape.cube_side as f32)),
+            ("cube_low", Value::Three(shape.cube_domain.low)),
+            ("cube_scale", Value::Three(scale(shape.cube_domain))),
+        ]
+    }
+}
+
+/// Загруженные таблицы. Держатся, пока таблица нужна документу или его истории.
 #[derive(Default)]
-pub(super) struct LutCache(HashMap<PathBuf, Result<LutTexture>>);
+pub(super) struct LutCache(Vec<(Weak<Lut>, LutTexture)>);
 
 impl LutCache {
-    pub(super) fn load(&mut self, gpu: &Gpu, path: &Path) -> Result<LutTexture> {
-        if let Some(table) = self.0.get(path) {
-            return table.clone();
+    pub(super) fn load(&mut self, gpu: &Gpu, lut: &Arc<Lut>) -> Result<LutTexture> {
+        let mut known = self.0.iter();
+        if let Some((_, table)) = known.find(|(known, _)| known.as_ptr() == Arc::as_ptr(lut)) {
+            return Ok(table.clone());
         }
-        let table = read_cube(path).and_then(|(side, colors)| {
-            let texture = upload(gpu, side, &colors)?;
-            Ok(LutTexture { texture, side })
-        });
-        // Нехватка видеопамяти, как и пропавший файл, может пройти сама: такое не запоминаем.
-        if !matches!(
-            table,
-            Err(EngineError::SourceMissing(_) | EngineError::Gpu(_))
-        ) {
-            self.0.insert(path.to_owned(), table.clone());
-        }
-        table
+        self.0.retain(|(known, _)| known.strong_count() > 0);
+        let table = LutTexture::upload(gpu, lut)?;
+        self.0.push((Arc::downgrade(lut), table.clone()));
+        Ok(table)
     }
 }
 
-/// Проверяет, что таблицу из файла можно применить. Видеокарта для этого не нужна.
-pub fn check_lut_file(path: &Path) -> Result<()> {
-    read_cube(path).map(|_| ())
+fn rows(points: u32) -> Size {
+    Size::new(points.min(CURVE_ROW), points.div_ceil(CURVE_ROW))
 }
 
-fn read_cube(path: &Path) -> Result<(u32, Vec<[f32; 3]>)> {
-    let bytes = std::fs::read(path).map_err(|error| EngineError::open(path, error))?;
-    // Название таблицы бывает в старой кодировке: на сами числа это не влияет.
-    let text = String::from_utf8_lossy(&bytes);
-    parse_cube(&text).map_err(|reason| EngineError::open(path, reason))
+/// Куб лентой: ширина — все срезы по синему подряд, высота — зелёный.
+fn strip(cube: &Stage) -> Vec<Rgb> {
+    let side = cube.side() as usize;
+    let place = |index: usize| {
+        let (green, blue, red) = (index / (side * side), index / side % side, index % side);
+        cube.colors()[red + side * (green + side * blue)].map(f64::from)
+    };
+    (0..cube.colors().len()).map(place).collect()
 }
 
-/// Разбирает трёхмерную таблицу. Порядок в файле: быстрее всего меняется красный.
-fn parse_cube(text: &str) -> std::result::Result<(u32, Vec<[f32; 3]>), String> {
-    let mut side = None;
-    let mut colors = Vec::new();
-    for line in text.lines().map(str::trim) {
-        if let Some(value) = line.strip_prefix("LUT_3D_SIZE") {
-            let parsed: u32 = value
-                .trim()
-                .parse()
-                .map_err(|_| format!("непонятный размер таблицы: {value}"))?;
-            if !SIDE_RANGE.contains(&parsed) {
-                return Err(format!("размер таблицы {parsed} не поддерживается"));
-            }
-            side = Some(parsed);
-        } else if line.starts_with("LUT_1D_SIZE") {
-            return Err("одномерные таблицы не поддерживаются".into());
-        } else if line.starts_with(|first: char| first.is_ascii_digit() || "+-.".contains(first)) {
-            let values: Vec<f32> = line
-                .split_whitespace()
-                .map(str::parse)
-                .collect::<std::result::Result<_, _>>()
-                .map_err(|_| format!("непонятная строка таблицы: {line}"))?;
-            let [red, green, blue] = values[..] else {
-                return Err(format!("в строке таблицы не три числа: {line}"));
-            };
-            colors.push([red, green, blue]);
-        }
-    }
-    let side = side.ok_or("в файле нет LUT_3D_SIZE")?;
-    let expected = side.pow(3) as usize;
-    if colors.len() != expected {
-        return Err(format!(
-            "в таблице {} цветов вместо {expected}",
-            colors.len()
-        ));
-    }
-    Ok((side, colors))
-}
-
-fn upload(gpu: &Gpu, side: u32, colors: &[[f32; 3]]) -> Result<Texture> {
-    // Лента: ширина — все срезы по синему подряд, высота — зелёный.
-    let mut pixels = vec![[0u16; 4]; colors.len()];
-    for (index, color) in colors.iter().enumerate() {
-        let index = index as u32;
-        let (red, green, blue) = (index % side, index / side % side, index / (side * side));
-        let target = (green * side * side + blue * side + red) as usize;
-        let channel = |value: f32| (value.clamp(0.0, 1.0) * 65535.0).round() as u16;
-        pixels[target] = [
-            channel(color[0]),
-            channel(color[1]),
-            channel(color[2]),
-            u16::MAX,
-        ];
-    }
-    let size = Size::new(side * side, side);
+/// Кладёт цвета в видеопамять; без них — одну чёрную точку.
+fn texture(gpu: &Gpu, stage: Option<(Size, Vec<Rgb>)>) -> Result<Texture> {
+    let (size, colors) = stage.unwrap_or_else(|| (Size::new(1, 1), vec![[0.0; 3]]));
+    // Экран всё равно не покажет больше единицы, а целые числа точнее дробных той же длины.
+    let channel = |value: f64| (value.clamp(0.0, 1.0) * f64::from(u16::MAX)).round() as u16;
+    let mut pixels: Vec<[u16; 4]> = colors
+        .iter()
+        .map(|color| {
+            let [red, green, blue] = color.map(channel);
+            [red, green, blue, u16::MAX]
+        })
+        .collect();
+    // Последняя строка кривой бывает неполной.
+    pixels.resize((size.width * size.height) as usize, [0; 4]);
     let format = Format::Rgba16;
     let stride = size.width as usize * format.bytes_per_pixel();
     let bytes = bytemuck::cast_slice(&pixels);
     Ok(gpu.upload_texture(Purpose::Table, size, format, bytes, stride)?)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cube_file_is_validated_and_keeps_order() {
-        let text = "TITLE \"x\"\n# comment\nLUT_3D_SIZE 2\nDOMAIN_MIN 0 0 0\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n";
-        let (side, colors) = parse_cube(text).unwrap();
-        assert_eq!((side, colors.len()), (2, 8));
-        assert_eq!(colors[1], [1.0, 0.0, 0.0]);
-        assert!(parse_cube("LUT_3D_SIZE 2\n0 0 0\n").is_err());
-        assert!(parse_cube("LUT_3D_SIZE 500\n").is_err());
-        assert!(parse_cube("0 0 0\n").is_err());
-    }
 }

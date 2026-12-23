@@ -2,13 +2,15 @@
 
 use super::EditorApp;
 use super::file_dialogs::FilePurpose;
+use super::lut_file::read_lut;
 use crate::editor::{EditorAction, EditorCommand};
-use crate::engine::check_lut_file;
 use crate::library::{CreativeEntry, DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION};
 use crate::model::creative::{EffectKind, TransitionKind};
 use crate::model::effects::{EffectSettings, EffectTarget};
 use crate::model::ids::{ClipId, TrackId};
+use crate::model::lut::{LutSettings, fitting_input};
 use crate::model::project::{ClipSpec, Project, stream_of};
+use crate::model::source_color::SourceColor;
 use crate::model::time::{Time, TimeRange, TimeSpan};
 use crate::title_styles::StylePlace;
 use crate::ui::notices;
@@ -195,12 +197,29 @@ impl EditorApp {
     }
 
     pub(super) fn add_lut(&mut self, destination: EffectDestination, file: std::path::PathBuf) {
-        if let Err(error) = check_lut_file(&file) {
-            eprintln!("LUT: {error}");
-            self.state.notify(notices::lut_error_text(&error));
-            return;
-        }
-        self.add_effect_to(destination, EffectKind::Lut { file });
+        let table = match read_lut(&file) {
+            Ok(table) => table,
+            Err(error) => {
+                eprintln!("LUT: {error:?}");
+                self.state.notify(notices::lut_error_text(&error));
+                return;
+            }
+        };
+        let input = fitting_input(&table, self.color_at(&destination));
+        self.add_effect_to(destination, EffectKind::Lut(LutSettings::new(table, input)));
+    }
+
+    /// Чем снят клип, который получит эффект. Слой видит уже готовую картинку.
+    fn color_at(&self, destination: &EffectDestination) -> SourceColor {
+        let EffectDestination::Clips(clips) = destination else {
+            return SourceColor::AsRecorded;
+        };
+        let document = self.controller.document();
+        document
+            .effect_receiver(clips, EffectTarget::Picture)
+            .and_then(|clip| document.clip(clip)?.media_source())
+            .and_then(|media| document.media_source(media))
+            .map_or(SourceColor::AsRecorded, |source| source.color())
     }
 
     pub(super) fn add_transition_to_selection(&mut self, kind: TransitionKind) {

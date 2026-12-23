@@ -334,7 +334,6 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             let surface = preview::PreviewSurface {
                 texture: presented.map(|frame| frame.texture()),
                 shown_at: presented.map(|frame| frame.at()),
-                software_decoded: presented.is_some_and(|frame| frame.software_decoded()),
                 status: state.player.preview_status(),
             };
             // Выделение остаётся входом inspector и overlays, но не изображения preview.

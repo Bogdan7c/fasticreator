@@ -152,7 +152,6 @@ impl PlaybackDevice for FakePlayback {
                 ),
                 at: state.position,
                 issues: state.issues.clone(),
-                software_decoded: Vec::new(),
             }),
             levels: state.levels.clone(),
             sound_issues: Vec::new(),

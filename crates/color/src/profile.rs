@@ -278,6 +278,24 @@ mod tests {
         }
     }
 
+    /// Упаковать свет обратно в Log — получить тот же сигнал: на этом держатся таблицы,
+    /// которые проявляют сами.
+    #[test]
+    fn light_packs_back_into_the_same_signal() {
+        for profile in Profile::ALL.into_iter().filter(|profile| profile.is_log()) {
+            let curve = curve(profile);
+            // Ниже чёрного у степенной ветви сигнала нет.
+            for step in 0..=90 {
+                let signal = 0.1 + f64::from(step) / 100.0;
+                let back = curve.encode(curve.decode(signal));
+                assert!(
+                    (back - signal).abs() < 1e-3,
+                    "{profile:?}: {back} вместо {signal}"
+                );
+            }
+        }
+    }
+
     /// Красный камеры в красках экрана; числа той же библиотеки.
     #[test]
     fn gamuts_match_an_independent_library() {

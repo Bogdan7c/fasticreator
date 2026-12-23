@@ -88,6 +88,7 @@ mod speech_gaps;
 mod creative_actions;
 // Подмодуль app-owned preview pipeline: snapshot документа, transport и gate свежих кадров.
 /// Маска: клавиши и открытие из инспектора.
+pub(crate) mod lut_file;
 mod mask_actions;
 mod preview;
 mod title_actions;
@@ -1720,6 +1721,8 @@ mod mask_tests;
 // Составные клипы: клавиши, вход, путь, библиотека и перенос мышью.
 #[cfg(test)]
 mod compound_tests;
+#[cfg(test)]
+mod lut_tests;
 #[cfg(test)]
 mod source_color_tests;
 // Тесты компоновки окна: размеры панелей, прокрутка инспектора и масштаб интерфейса.

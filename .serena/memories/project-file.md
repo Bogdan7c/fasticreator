@@ -79,3 +79,5 @@ Word times of a title (`WordTimeFile`, ticks local to the clip) and the "spoken 
 Format 12: `speech_fixes` of the project (source, ticks in the file, text). Written only when there are any; removed together with the source.
 
 Format 13: `color_profile` of a source (key of `color::Profile`). Written only when set by hand; an unknown key is `LoadError::UnknownColorProfile`.
+
+Format 14: `luts` (tables as base64 of little-endian f32, each stored once) and `{kind: lut, table, input, strength}` effects referring to them by fingerprint (`project_file/luts.rs`). Older files with a LUT path are not read, by the owner's decision.

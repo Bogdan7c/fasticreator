@@ -122,11 +122,8 @@ pub(super) fn effect_animation_of(
     file: &[AnimatedParameterFile],
     kind: &EffectKind,
 ) -> Result<EffectKeyframes, LoadError> {
-    let EffectKind::BuiltIn(settings) = kind else {
-        return Ok(EffectKeyframes::default());
-    };
     animation_of(file, |name| {
-        let mut parameters = settings.effect().parameters().iter();
+        let mut parameters = kind.parameters().iter();
         parameters
             .find(|parameter| parameter.key == name)
             .map(|parameter| parameter.key)

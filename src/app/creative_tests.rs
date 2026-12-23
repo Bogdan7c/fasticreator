@@ -490,7 +490,7 @@ fn a_file_that_is_not_a_color_table_is_refused() {
     assert!(clip.effects().instances().is_empty());
     assert_eq!(
         app.state.last_notice.as_deref(),
-        Some("notes.cube is not a 3D color lookup table.")
+        Some("notes.cube is not a color lookup table.")
     );
 
     std::fs::write(&file, "LUT_3D_SIZE 2\n".to_owned() + &"0 0 0\n".repeat(8)).unwrap();

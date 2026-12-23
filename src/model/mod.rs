@@ -30,6 +30,9 @@ pub mod effects;
 pub mod keyframe;
 // Маски клипов и эффектов.
 pub mod mask;
+
+/// Таблицы цвета, назначенные клипам.
+pub mod lut;
 // Скорость клипа, которая меняется по ходу материала.
 pub mod sound_care;
 pub mod sound_mix;
