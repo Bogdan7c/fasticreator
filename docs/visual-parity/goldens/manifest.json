@@ -117,7 +117,7 @@
     },
     {
       "file": "effects.png",
-      "sha256": "d30667ff6ed6acc21abfc7ecdafbb0f307ab1085f63278c050fae19815b4e973",
+      "sha256": "cf241f9aa2d3a0aea727698a380fb26e753dfcecbb36ecd0dde1f3301662f85a",
       "pixels": "1360x780"
     },
     {
@@ -222,7 +222,7 @@
     },
     {
       "file": "light-effects-keyframes.png",
-      "sha256": "6d0de9809144a7738522b81d4d3f019515e4b215f4847f6e288bce8b67d63bd0",
+      "sha256": "039522378b9660e22cc74553a00915b342a494ee0b8fac209e7cfbd839919243",
       "pixels": "1360x780"
     },
     {
@@ -232,7 +232,7 @@
     },
     {
       "file": "light-export-dialog.png",
-      "sha256": "49813e1fac37a0c84aef74328823c133865ba82dc9e9f64ca01e6b783121211a",
+      "sha256": "da955c6731229c6cc46a858e236b43c794bb51bbd868184fade36ecc09cbd9a5",
       "pixels": "1360x780"
     },
     {
@@ -347,7 +347,7 @@
     },
     {
       "file": "transitions.png",
-      "sha256": "916a6997cc8eb0fcbbe7de499356eafc67a934d042efd64206a2ba9b59647900",
+      "sha256": "1cc5ebb70c68146cda28a4c4e5bb731863276152aea0455c871b0bfd5cf4bc69",
       "pixels": "1360x780"
     },
     {

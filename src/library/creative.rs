@@ -3,14 +3,15 @@
 //! Здесь только перечень: что показать и под каким заголовком. Рисует его левая панель,
 //! а применяет приложение.
 
-use crate::effect_library::EffectLibrary;
+use crate::effect_library::{EffectLibrary, LutKey, OwnLut};
 use crate::library::{LibraryTab, search::Facts};
 use crate::model::effects::EffectCategory;
 use crate::model::time::{TICKS_PER_SECOND, Time};
-use crate::state::effect_tile::EffectTile;
+use crate::state::effect_tile::{EffectTile, TileKey};
 use crate::title_styles::{StylePlace, TitleStyles};
-use effect_catalog::{Effect, EffectTarget, Fingerprint, Id, Role, built_in};
+use effect_catalog::{Effect, EffectTarget, Id, Role, built_in};
 use std::{
+    borrow::Cow,
     collections::{BTreeSet, HashMap},
     sync::Arc,
 };
@@ -26,7 +27,7 @@ pub struct Shelves<'a> {
     pub styles: &'a TitleStyles,
     pub effects: &'a EffectLibrary,
     /// Готовые картинки эффектов.
-    pub tiles: &'a HashMap<Fingerprint, EffectTile>,
+    pub tiles: &'a HashMap<TileKey, EffectTile>,
     pub favorites: &'a BTreeSet<Id>,
 }
 
@@ -46,6 +47,8 @@ pub enum CreativeEntry {
     },
     /// Таблица цвета: файл спрашивает приложение.
     LutFile,
+    /// Таблица из папки пользователя.
+    Lut(LutKey),
     /// Переход: такой же эффект каталога, но кладут его на склейку.
     Transition(Id),
 }
@@ -65,7 +68,9 @@ impl CreativeEntry {
     pub const fn effect_id(self) -> Option<Id> {
         match self {
             Self::Effect { id, .. } | Self::Transition(id) => Some(id),
-            Self::Title | Self::Subtitle | Self::TitleStyle(_) | Self::LutFile => None,
+            Self::Title | Self::Subtitle | Self::TitleStyle(_) | Self::LutFile | Self::Lut(_) => {
+                None
+            }
         }
     }
 
@@ -75,6 +80,19 @@ impl CreativeEntry {
             name: self.label(shelves),
             ..Facts::default()
         };
+        if let Self::Lut(key) = self {
+            let lut = shelves.effects.luts().get(key);
+            let words = lut.map(|lut| [Some(lut.name()), lut.pack()]);
+            return Facts {
+                keywords: words
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .chain(["LUT"])
+                    .collect(),
+                ..named
+            };
+        }
         let Some(id) = self.effect_id() else {
             return named;
         };
@@ -98,6 +116,7 @@ impl CreativeEntry {
                 shelves.effects.effect(id).map_or("", |it| it.name())
             }
             Self::LutFile => "LUT file…",
+            Self::Lut(key) => shelves.effects.luts().get(key).map_or("", OwnLut::label),
         }
     }
 }
@@ -108,6 +127,8 @@ pub enum GroupOwner {
     Program,
     /// Эффекты из папки пользователя.
     User,
+    /// Таблицы цвета из папки пользователя: отдельные или один набор.
+    Tables,
     /// Избранное: те же плитки ещё раз, для быстрого доступа.
     Favorites,
 }
@@ -115,7 +136,7 @@ pub enum GroupOwner {
 /// Плитки под общим заголовком.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreativeGroup {
-    pub title: &'static str,
+    pub title: Cow<'static, str>,
     pub owner: GroupOwner,
     pub entries: Vec<CreativeEntry>,
 }
@@ -123,13 +144,13 @@ pub struct CreativeGroup {
 /// Каталог вкладки. У вкладок с файлами проекта его нет: их рисуют карточки источников. У
 /// субтитров вместо плиток кнопка и речь монтажа.
 pub fn catalog(tab: LibraryTab, shelves: Shelves<'_>) -> Vec<CreativeGroup> {
-    let group = |title, entries| CreativeGroup {
-        title,
+    let group = |title: &'static str, entries| CreativeGroup {
+        title: title.into(),
         owner: GroupOwner::Program,
         entries,
     };
-    let own = |title, category| CreativeGroup {
-        title,
+    let own = |title: &'static str, category| CreativeGroup {
+        title: title.into(),
         owner: GroupOwner::User,
         entries: own_effects(shelves.effects, category),
     };
@@ -140,7 +161,7 @@ pub fn catalog(tab: LibraryTab, shelves: Shelves<'_>) -> Vec<CreativeGroup> {
         let shown = effects.filter(|effect| categories.contains(&EffectCategory::of(effect)));
         let entries = shown.map(|effect| CreativeEntry::effect(effect)).collect();
         CreativeGroup {
-            title: "Favorites",
+            title: "Favorites".into(),
             owner: GroupOwner::Favorites,
             entries,
         }
@@ -165,11 +186,13 @@ pub fn catalog(tab: LibraryTab, shelves: Shelves<'_>) -> Vec<CreativeGroup> {
         LibraryTab::Color => {
             let mut entries = effects_of(EffectCategory::Color);
             entries.push(CreativeEntry::LutFile);
-            vec![
+            let mut groups = vec![
                 favorites(&[EffectCategory::Color]),
                 group("Color", entries),
                 own("My effects", EffectCategory::Color),
-            ]
+            ];
+            groups.extend(own_tables(shelves.effects));
+            groups
         }
         LibraryTab::Transitions => vec![
             favorites(&[EffectCategory::Transition]),
@@ -187,6 +210,23 @@ fn effects_of(category: EffectCategory) -> Vec<CreativeEntry> {
 fn own_effects(library: &EffectLibrary, category: EffectCategory) -> Vec<CreativeEntry> {
     let working = library.own().iter().filter_map(|own| own.effect());
     entries(working, category)
+}
+
+/// Отдельные таблицы и наборы, каждый под своим именем. Порядок знает сама библиотека.
+fn own_tables(library: &EffectLibrary) -> Vec<CreativeGroup> {
+    let packs = library.luts().all().chunk_by(|a, b| a.pack() == b.pack());
+    let group = |tables: &[OwnLut]| CreativeGroup {
+        title: match tables.first().and_then(OwnLut::pack) {
+            Some(pack) => Cow::Owned(pack.to_owned()),
+            None => Cow::Borrowed("My LUTs"),
+        },
+        owner: GroupOwner::Tables,
+        entries: tables
+            .iter()
+            .map(|lut| CreativeEntry::Lut(lut.key()))
+            .collect(),
+    };
+    packs.map(group).collect()
 }
 
 fn entries<'a>(

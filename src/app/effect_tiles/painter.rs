@@ -3,9 +3,10 @@ use super::{
     TilePainter, TileShot,
     scene::{self, View},
 };
-use crate::media::FramePicture;
+use crate::{media::FramePicture, model::lut::sample_input};
 use anyhow::Context as _;
-use effect_catalog::{Comparison, Effect, Role};
+use color::Lut;
+use effect_catalog::{Comparison, Effect, Role, Scene};
 use gpu::Texture;
 use media_engine::{
     Gpu,
@@ -38,6 +39,13 @@ impl GpuTilePainter {
             tools: None,
         }
     }
+
+    fn tools(&mut self) -> &mut Tools {
+        self.tools.get_or_insert_with(|| Tools {
+            painter: SamplePainter::new(self.gpu.clone()),
+            views: Vec::new(),
+        })
+    }
 }
 
 impl TilePainter for GpuTilePainter {
@@ -47,10 +55,7 @@ impl TilePainter for GpuTilePainter {
         cost: EffectCost,
     ) -> anyhow::Result<TileShot<FramePicture>> {
         let size = self.size;
-        let tools = self.tools.get_or_insert_with(|| Tools {
-            painter: SamplePainter::new(self.gpu.clone()),
-            views: Vec::new(),
-        });
+        let tools = self.tools();
         let tile = effect.tile();
         let sample = tools.view(View::Scene(tile.scene), size)?;
         let incoming = match effect.role() {
@@ -75,6 +80,20 @@ impl TilePainter for GpuTilePainter {
             after: FramePicture::Gpu(after),
         })
     }
+
+    fn paint_lut(&mut self, table: &Arc<Lut>) -> anyhow::Result<TileShot<FramePicture>> {
+        let size = self.size;
+        let tools = self.tools();
+        let sample = tools.view(View::Scene(Scene::default()), size)?;
+        let after = tools
+            .painter
+            .paint_lut(&sample, size, table, sample_input(table))
+            .with_context(|| format!("плитка таблицы {}", table.name()))?;
+        Ok(TileShot {
+            before: Some(FramePicture::Gpu(sample)),
+            after: FramePicture::Gpu(after),
+        })
+    }
 }
 
 impl Tools {
@@ -92,7 +111,7 @@ impl Tools {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::sample_effect;
+    use crate::test_support::{lut_named, sample_effect};
     use effect_catalog::built_in;
     use media_engine::test_support::{gpu, read_texture};
 
@@ -130,5 +149,26 @@ mod tests {
             let asked = effect.tile().comparison == Comparison::BeforeAndAfter;
             assert_eq!(shot.before.is_some(), asked);
         }
+    }
+
+    #[test]
+    fn a_table_is_drawn_on_the_picture_it_expects() {
+        let mut painter = GpuTilePainter::new(gpu(), SIZE);
+        let mut shown = |name: &str| {
+            let shot = painter.paint_lut(&lut_named(name)).unwrap();
+            assert!(shot.before.is_some());
+            let FramePicture::Gpu(after) = &shot.after else {
+                unreachable!("рисовала видеокарта");
+            };
+            read_texture(after).at(0.5, 0.05)
+        };
+        let bare = scene::draw(View::Scene(Scene::default()), [SIZE.width, SIZE.height]);
+        let start = ((SIZE.height * 5 / 100 * SIZE.width + SIZE.width / 2) * 4) as usize;
+        let same = shown("Teal and orange");
+        for (seen, asked) in same.iter().zip(&bare[start..start + 3]) {
+            assert!(seen.abs_diff(*asked) <= 2, "{same:?}");
+        }
+        // Таблица ничего не меняет, поэтому виден сам Log, который ей дали.
+        assert_ne!(shown("SLog3SGamut3.CineToLC-709"), same);
     }
 }

@@ -477,7 +477,10 @@ pub(crate) fn lut_error_text(error: &LutFileError) -> String {
     let name = path.file_name().unwrap_or(path.as_os_str());
     let name = name.to_string_lossy();
     match error {
-        LutFileError::Unreadable { .. } => format!("{name} could not be read."),
+        LutFileError::Unreadable { kind, .. } => match kind {
+            std::io::ErrorKind::FileTooLarge => format!("{name} is too big for a LUT."),
+            _ => format!("{name} could not be read."),
+        },
         LutFileError::Unusable { reason, .. } => match reason {
             LutError::NoTable => format!("{name} is not a color lookup table."),
             LutError::WrongSize(size) => {

@@ -1,10 +1,15 @@
 //! Чтение таблицы цвета с диска. Дальше она живёт в документе, и файл больше не нужен.
 use color::{Lut, LutError};
 use std::{
-    io,
+    fs::File,
+    io::{self, Read as _},
     path::{Path, PathBuf},
     sync::Arc,
 };
+
+/// Самая большая таблица с запасом занимает десятки мегабайт. Папка читается сама, без щелчка, и
+/// случайный огромный файл не должен съесть память.
+const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Почему таблица не попала в проект.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,7 +19,7 @@ pub enum LutFileError {
 }
 
 pub(super) fn read_lut(path: &Path) -> Result<Arc<Lut>, LutFileError> {
-    let bytes = std::fs::read(path).map_err(|error| LutFileError::Unreadable {
+    let bytes = read_bytes(path).map_err(|error| LutFileError::Unreadable {
         path: path.to_owned(),
         kind: error.kind(),
     })?;
@@ -26,4 +31,15 @@ pub(super) fn read_lut(path: &Path) -> Result<Arc<Lut>, LutFileError> {
         path: path.to_owned(),
         reason,
     })
+}
+
+fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    // Лишний байт отличает файл ровно в предел от того, который не поместился.
+    let mut file = File::open(path)?.take(MAX_FILE_BYTES + 1);
+    file.read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    Ok(bytes)
 }

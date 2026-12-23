@@ -1,14 +1,17 @@
-//! Библиотека эффектов: встроенные и те, что лежат папками у пользователя.
+//! Библиотека эффектов: встроенные и те, что лежат папками у пользователя, вместе с его таблицами
+//! цвета.
 //!
 //! За папками следит [`EffectFolder`] в своём потоке. Прочитанный эффект сначала кандидат: в
 //! библиотеку он попадает, когда пройдёт пробу. Поэтому неудачная правка файла не отнимает
 //! прежнюю рабочую версию, а только показывает рядом, что с новой не так.
 mod folder;
+mod luts;
 mod offers;
 mod reading;
 mod writing;
 
 pub(crate) use folder::{EffectFolder, Found, Snapshot};
+pub use luts::{LutKey, MAX_LUTS, OwnLut, OwnLuts};
 pub(crate) use writing::write;
 
 use crate::model::creative::EffectKind;
@@ -65,6 +68,7 @@ impl OwnEffect {
 #[derive(Debug, Clone, Default)]
 pub struct EffectLibrary {
     own: Vec<OwnEffect>,
+    luts: OwnLuts,
     /// Почему не читается сама папка эффектов.
     unreadable: Option<String>,
 }
@@ -124,6 +128,11 @@ impl EffectLibrary {
         })
     }
 
+    /// Таблицы цвета, которые лежат в той же папке.
+    pub const fn luts(&self) -> &OwnLuts {
+        &self.luts
+    }
+
     pub fn unreadable(&self) -> Option<&str> {
         self.unreadable.as_deref()
     }
@@ -135,6 +144,7 @@ impl EffectLibrary {
     /// Принимает то, что сейчас лежит в папке. Отдаёт эффекты, которым нужна проба.
     pub(crate) fn take(&mut self, snapshot: Snapshot) -> Vec<Arc<Effect>> {
         self.unreadable = snapshot.unreadable;
+        self.luts = snapshot.luts;
         let mut taken: Vec<(Id, String)> = Vec::new();
         let mut before = std::mem::take(&mut self.own);
         for found in snapshot.effects {

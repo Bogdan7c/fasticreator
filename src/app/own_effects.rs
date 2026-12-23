@@ -57,7 +57,7 @@ impl EditorApp {
                 let home = self.effect_folder.as_ref().map(EffectFolder::path);
                 home.map(Path::to_owned)
             }
-            EffectPlace::Effect(path) => Some(path),
+            EffectPlace::Folder(path) => Some(path),
         };
         match path {
             Some(path) => self.show_folder(&path),

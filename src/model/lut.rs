@@ -69,6 +69,12 @@ pub fn fitting_input(table: &Lut, source: SourceColor) -> LutInput {
     log_input(table, source).map_or(LutInput::Screen, LutInput::Log)
 }
 
+/// Вход, с которым таблица показана на образце в библиотеке. Образец проявлен, а таблице для Log
+/// нужен Log; если её имя не говорит какой, подходит любой: кривые камер похожи.
+pub fn sample_input(table: &Lut) -> LutInput {
+    fitting_input(table, SourceColor::Profile(Profile::SLog3Cine))
+}
+
 fn log_input(table: &Lut, source: SourceColor) -> Option<Profile> {
     let shot = source.profile().filter(|profile| profile.is_log())?;
     Some(match table.expected_log()? {

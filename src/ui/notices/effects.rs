@@ -79,6 +79,8 @@ pub(crate) fn own_refusal_text(refusal: &Refusal) -> String {
     }
 }
 
+/// Файл убрали из папки, пока плитку несли.
+pub(crate) const LUT_IS_GONE: &str = "This LUT is no longer in the folder.";
 pub(crate) const EFFECT_IS_GONE: &str = "This effect is no longer in the library.";
 
 pub(crate) const NO_EFFECTS_FOLDER: &str = "There is no home folder to keep effects in.";

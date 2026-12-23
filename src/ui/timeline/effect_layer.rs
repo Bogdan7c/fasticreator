@@ -42,7 +42,7 @@ pub fn layer_range(document: &Project, view: TimelineView, start: Time) -> TimeR
 pub const fn target_of(entry: CreativeEntry) -> Option<EffectTarget> {
     match entry {
         CreativeEntry::Effect { target, .. } => Some(target),
-        CreativeEntry::LutFile => Some(EffectTarget::Picture),
+        CreativeEntry::LutFile | CreativeEntry::Lut(_) => Some(EffectTarget::Picture),
         CreativeEntry::Title
         | CreativeEntry::Subtitle
         | CreativeEntry::TitleStyle(_)

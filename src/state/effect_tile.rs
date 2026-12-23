@@ -1,9 +1,22 @@
-//! Готовая плитка эффекта: какие текстуры рисовать.
+//! Плитка эффекта или таблицы цвета: какие текстуры рисовать и что не вышло.
+use crate::effect_library::LutKey;
+use effect_catalog::Fingerprint;
 use egui::TextureId;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct EffectTile {
-    /// Картинка без эффекта для левой половины.
-    pub before: Option<TextureId>,
-    pub after: TextureId,
+/// Что изображено. Правка файла меняет ключ, поэтому старая картинка к новой версии не пристанет.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TileKey {
+    Effect(Fingerprint),
+    Lut(LutKey),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EffectTile {
+    Drawn {
+        /// Картинка без эффекта для левой половины.
+        before: Option<TextureId>,
+        after: TextureId,
+    },
+    /// Файл негоден; причина — словами для человека.
+    Refused(String),
 }

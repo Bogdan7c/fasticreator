@@ -14,9 +14,8 @@ use super::{
 };
 use crate::effect_library::EffectLibrary;
 use crate::effect_presets::EffectPresets;
-use crate::state::effect_tile::EffectTile;
+use crate::state::effect_tile::{EffectTile, TileKey};
 use crate::title_styles::TitleStyles;
-use effect_catalog::Fingerprint;
 use std::collections::HashMap;
 // Импортируем набор выделенных клипов: выделение — состояние интерфейса, а не документа.
 use super::selection::ClipSelection;
@@ -81,7 +80,7 @@ pub struct UiState {
     /// Сохранённые наборы настроек эффектов.
     pub effect_presets: EffectPresets,
     /// Готовые плитки эффектов библиотеки.
-    pub effect_tiles: HashMap<Fingerprint, EffectTile>,
+    pub effect_tiles: HashMap<TileKey, EffectTile>,
     /// Открытое окно с файлами эффекта.
     pub effect_source: Option<EffectSource>,
     /// Речь монтажа текстом.

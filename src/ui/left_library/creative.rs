@@ -4,20 +4,23 @@
 
 use super::{LibraryAction, hover_preview, labelled_icon_button, own_effects, tile_art};
 use crate::config::AppConfig;
-use crate::effect_library::{EffectLibrary, OwnEffect};
+use crate::effect_library::{EffectLibrary, MAX_LUTS, OwnEffect, OwnLut};
 use crate::library::search::{Facts, relevance};
 use crate::library::{CreativeEntry, CreativeGroup, GroupOwner, LibraryTab, Shelves, catalog};
 use crate::model::effects::EffectTarget;
 use crate::state::UiState;
+use crate::state::effect_tile::{EffectTile, TileKey};
 use crate::theme::shape::CARD_RADIUS;
 use crate::ui::effect_menu;
 use crate::widgets::chrome::report_button_accessibility;
 use crate::widgets::control::{Availability, allocate_control};
 use crate::widgets::icons::{IconKind, draw_icon};
 use crate::widgets::menu::menu_row;
+use egui::text::{LayoutJob, TextWrapping};
 use egui::{
-    Align2, FontId, LayerId, Order, Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2,
+    FontId, LayerId, Order, Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
+use std::borrow::Cow;
 
 /// Уже плитка не бывает; лишняя ширина панели делится между плитками поровну.
 const MIN_TILE_WIDTH: f32 = 92.0;
@@ -58,6 +61,10 @@ pub(super) fn show(
                 found |= !shown.is_empty();
                 show_group(list, &shown, state, config, actions);
             }
+            if state.library.tab == LibraryTab::Color && state.effects.luts().has_more() {
+                let text = format!("Only the first {MAX_LUTS} LUTs are shown.");
+                list.colored_label(config.theme.text_secondary, text);
+            }
             if !found && !search.is_empty() {
                 list.colored_label(config.theme.text_secondary, "Nothing found.");
             }
@@ -76,7 +83,7 @@ pub(super) fn shelves(state: &UiState) -> Shelves<'_> {
 
 /// Плитки раздела, которые прошли поиск.
 struct GroupTiles<'a> {
-    title: &'static str,
+    title: Cow<'static, str>,
     owner: GroupOwner,
     entries: Vec<CreativeEntry>,
     /// Папки без единой рабочей версии: класть на клип нечего, но сказать о них надо.
@@ -132,12 +139,19 @@ fn show_group(
         return;
     }
     match group.owner {
-        GroupOwner::Program | GroupOwner::Favorites => {
-            list.colored_label(config.theme.text_secondary, group.title);
+        GroupOwner::Program | GroupOwner::Favorites | GroupOwner::Tables => {
+            list.colored_label(config.theme.text_secondary, group.title.as_ref());
         }
         GroupOwner::User => {
             let is_empty = group.is_empty();
-            own_effects::heading(list, group.title, &state.effects, is_empty, config, actions);
+            own_effects::heading(
+                list,
+                &group.title,
+                &state.effects,
+                is_empty,
+                config,
+                actions,
+            );
         }
     }
     list.add_space(4.0);
@@ -157,21 +171,28 @@ fn show_group(
             if tile.clicked() && !tile.double_clicked() {
                 actions.push(action_for(entry));
             }
-            let is_previewed = state.library.hover_previews
-                && matches!(entry, CreativeEntry::Effect { target, .. } if target == EffectTarget::Picture);
-            if is_previewed
-                && let CreativeEntry::Effect { id, .. } = entry
-                && hover_preview::is_due(&tile, config)
-            {
-                actions.push(LibraryAction::PreviewEffect { effect: id });
+            let changes_picture = match entry {
+                CreativeEntry::Effect { target, .. } => target == EffectTarget::Picture,
+                CreativeEntry::Lut(_) => true,
+                _ => false,
+            };
+            let is_previewed = state.library.hover_previews && changes_picture;
+            if is_previewed && hover_preview::is_due(&tile, config) {
+                actions.push(LibraryAction::PreviewEffect { entry });
             }
             show_menu(&tile, entry, &state.effects, has_clip, config, actions);
             tile.on_hover_ui(|tip| {
-                if let Some(effect) = effect.and_then(|id| state.effects.effect(id))
-                {
+                if let Some(effect) = effect.and_then(|id| state.effects.effect(id)) {
                     tip.label(effect.about());
                 }
-                if let Some(problem) = own.and_then(own_effects::problem_text) {
+                let table = own_table(entry, &state.effects);
+                if let Some(table) = table {
+                    // Имена таблиц длинные и на плитку не помещаются.
+                    tip.label(table.name());
+                }
+                let refused = table.and_then(|table| refusal(shelves(state), table));
+                let problem = own.and_then(own_effects::problem_text);
+                if let Some(problem) = problem.or(refused) {
                     tip.colored_label(config.theme.conflict, problem);
                 }
                 tip.colored_label(config.theme.text_secondary, hint(entry));
@@ -220,9 +241,12 @@ fn tile(
     let art = Rect::from_min_size(rect.min, art_size);
     let painter = ui.painter_at(rect);
     tile_art::paint(&painter, art, entry, shelves, config);
-    if let Some(id) = entry.effect_id()
-        && let Some(own) = shelves.effects.own_effect(id)
-        && own.problem().is_some()
+    let own = entry
+        .effect_id()
+        .and_then(|id| shelves.effects.own_effect(id));
+    let table = own_table(entry, shelves.effects);
+    if own.is_some_and(|own| own.problem().is_some())
+        || table.is_some_and(|table| refusal(shelves, table).is_some())
     {
         own_effects::paint_problem_mark(&painter, art, config);
     }
@@ -236,15 +260,32 @@ fn tile(
             StrokeKind::Inside,
         );
     }
-    painter.text(
-        egui::pos2(rect.center().x, art.bottom() + 4.0),
-        Align2::CENTER_TOP,
-        entry.label(shelves),
-        FontId::proportional(10.0),
-        config.theme.text_primary,
-    );
+    let font = FontId::proportional(10.0);
+    let color = config.theme.text_primary;
+    let mut line = LayoutJob::simple_singleline(entry.label(shelves).to_owned(), font, color);
+    // Имена таблиц длиннее плитки; целиком имя есть в подсказке.
+    line.wrap = TextWrapping::truncate_at_width(rect.width());
+    let line = painter.layout_job(line);
+    let left = rect.center().x - line.size().x / 2.0;
+    painter.galley(egui::pos2(left, art.bottom() + 4.0), line, color);
     report_button_accessibility(&response, Availability::enabled(), entry.label(shelves));
     response
+}
+
+/// Таблица из папки пользователя, если плитка — она.
+fn own_table(entry: CreativeEntry, library: &EffectLibrary) -> Option<&OwnLut> {
+    match entry {
+        CreativeEntry::Lut(key) => library.luts().get(key),
+        _ => None,
+    }
+}
+
+/// Почему файл таблицы негоден. `None` — годен или ещё не прочитан.
+fn refusal(shelves: Shelves<'_>, table: &OwnLut) -> Option<String> {
+    match shelves.tiles.get(&TileKey::Lut(table.key()))? {
+        EffectTile::Refused(problem) => Some(problem.clone()),
+        EffectTile::Drawn { .. } => None,
+    }
 }
 
 /// Звезда в углу плитки: у избранных видна всегда, у остальных — под мышью. `true` — нажали.
@@ -325,7 +366,7 @@ fn show_menu(
     actions: &mut Vec<LibraryAction>,
 ) {
     let goes_on_clips = match entry {
-        CreativeEntry::Effect { .. } | CreativeEntry::LutFile => true,
+        CreativeEntry::Effect { .. } | CreativeEntry::LutFile | CreativeEntry::Lut(_) => true,
         CreativeEntry::Transition(_) => false,
         CreativeEntry::Title | CreativeEntry::Subtitle | CreativeEntry::TitleStyle(_) => return,
     };
@@ -351,6 +392,10 @@ fn show_menu(
         if let Some(own) = own {
             own_effects::menu_rows(menu, own, config, actions);
         }
+        let folder = own_table(entry, library).and_then(|table| table.path().parent());
+        if let Some(folder) = folder {
+            own_effects::show_files_row(menu, folder, config, actions);
+        }
     });
 }
 
@@ -359,7 +404,7 @@ const fn hint(entry: CreativeEntry) -> &'static str {
         CreativeEntry::Title | CreativeEntry::Subtitle | CreativeEntry::TitleStyle(_) => {
             "Click to add at the playhead or drag to the timeline"
         }
-        CreativeEntry::Effect { .. } | CreativeEntry::LutFile => {
+        CreativeEntry::Effect { .. } | CreativeEntry::LutFile | CreativeEntry::Lut(_) => {
             "Drag onto a clip, or past it to make a layer over everything beneath.\nClick: selected clip, or a layer if nothing is selected"
         }
         CreativeEntry::Transition(_) => {
@@ -375,6 +420,7 @@ fn action_for(entry: CreativeEntry) -> LibraryAction {
         CreativeEntry::TitleStyle(style) => LibraryAction::CreateStyledTitle(style),
         CreativeEntry::Effect { id, .. } => LibraryAction::AddClipEffect { effect: id },
         CreativeEntry::LutFile => LibraryAction::PickLutFile,
+        CreativeEntry::Lut(key) => LibraryAction::AddLut { table: key },
         CreativeEntry::Transition(id) => LibraryAction::AddTransition { effect: id },
     }
 }

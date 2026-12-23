@@ -12,9 +12,10 @@ use crate::{
     },
 };
 use egui::{Align2, FontId, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
+use std::path::Path;
 
 const FOLDER_BUTTON: f32 = 20.0;
-const EMPTY: &str = "What you put into this folder appears here at once.";
+const EMPTY: &str = "Effects and .cube LUTs put into this folder appear in the library at once.";
 
 /// Заголовок раздела с кнопкой папки. `is_empty` — показывать пока нечего.
 pub(super) fn heading(
@@ -116,8 +117,18 @@ pub(super) fn menu_rows(
         });
         menu.close();
     }
+    show_files_row(menu, own.path(), config, actions);
+}
+
+/// Строка меню, которая открывает папку `folder`.
+pub(super) fn show_files_row(
+    menu: &mut Ui,
+    folder: &Path,
+    config: &AppConfig,
+    actions: &mut Vec<LibraryAction>,
+) {
     if menu_row(menu, "Show files", config).clicked() {
-        let place = EffectPlace::Effect(own.path().to_owned());
+        let place = EffectPlace::Folder(folder.to_owned());
         actions.push(LibraryAction::OpenEffectFolder(place));
         menu.close();
     }

@@ -11,21 +11,34 @@ pub(super) use painter::GpuTilePainter;
 
 use super::{
     EditorApp,
+    lut_file::read_lut,
     presentation::{Picture, PictureLoader},
 };
 use crate::{
-    effect_library::OwnEffect, engine::effect_permits::EffectPermits, library::LibraryTab,
-    media::FramePicture, state::effect_tile::EffectTile,
+    effect_library::{LutKey, OwnEffect, OwnLut},
+    engine::effect_permits::EffectPermits,
+    library::LibraryTab,
+    media::FramePicture,
+    state::effect_tile::{EffectTile, TileKey},
+    ui::notices,
 };
-use effect_catalog::{Effect, Fingerprint, built_in};
+use color::Lut;
+use effect_catalog::{Effect, built_in};
 use media_engine::{effect_cost::EffectCost, playback::Wake};
 use std::{
     collections::HashMap,
+    path::PathBuf,
     sync::{
         Arc,
         mpsc::{Receiver, Sender, channel},
     },
 };
+
+/// Что нарисовать. Таблицу из папки читает фоновый поток: в наборе их бывают сотни.
+enum Order {
+    Effect(Arc<Effect>, EffectCost),
+    Lut(LutKey, PathBuf),
+}
 
 /// Нарисованная плитка. `before` есть, если автор попросил сравнение.
 pub(crate) struct TileShot<P> {
@@ -39,29 +52,52 @@ pub(crate) trait TilePainter: Send {
         effect: &Arc<Effect>,
         cost: EffectCost,
     ) -> anyhow::Result<TileShot<FramePicture>>;
+
+    fn paint_lut(&mut self, table: &Arc<Lut>) -> anyhow::Result<TileShot<FramePicture>>;
 }
 
-type Answer = (Fingerprint, anyhow::Result<TileShot<FramePicture>>);
+/// Почему плитки нет.
+enum TileError {
+    /// Файл негоден: это видно на плитке.
+    Refused(String),
+    /// Не справилась видеокарта: остаётся значок.
+    Failed(anyhow::Error),
+}
 
-/// `None` вместо картинки — её ещё рисуют или нарисовать не удалось: виден значок эффекта.
+type Answer = (TileKey, Result<TileShot<FramePicture>, TileError>);
+
+enum Place {
+    /// Плитку ещё рисуют или нарисовать не удалось: виден значок.
+    Empty,
+    Drawn(TileShot<Picture>),
+    Refused(String),
+}
+
+/// Что лежит в библиотеке и должно иметь плитки.
+pub(crate) struct Shelf<'a> {
+    pub(crate) effects: Vec<&'a Arc<Effect>>,
+    pub(crate) luts: &'a [OwnLut],
+    /// Таблицы сейчас видны. Пока их вкладка закрыта, файлы не читаются.
+    pub(crate) are_luts_shown: bool,
+}
+
 pub(crate) struct EffectTiles {
-    requests: Sender<(Arc<Effect>, EffectCost)>,
+    requests: Sender<Order>,
     answers: Receiver<Answer>,
-    tiles: HashMap<Fingerprint, Option<TileShot<Picture>>>,
+    tiles: HashMap<TileKey, Place>,
 }
 
 impl EffectTiles {
     /// `wake` будит окно, когда готова очередная плитка.
     pub(crate) fn start(mut painter: Box<dyn TilePainter>, wake: Wake) -> std::io::Result<Self> {
-        let (requests, tasks) = channel::<(Arc<Effect>, EffectCost)>();
+        let (requests, tasks) = channel::<Order>();
         let (results, answers) = channel();
         std::thread::Builder::new()
             .name("effect-tiles".into())
             .spawn(move || {
                 // Поток заканчивается вместе с каналом: редактор закрыли.
-                for (effect, cost) in tasks {
-                    let shot = painter.paint(&effect, cost);
-                    if results.send((effect.fingerprint(), shot)).is_err() {
+                for order in tasks {
+                    if results.send(fulfil(order, painter.as_mut())).is_err() {
                         return;
                     }
                     wake();
@@ -76,64 +112,99 @@ impl EffectTiles {
 
     /// Просит плитки, которых ещё нет, и забывает те, чьих эффектов в библиотеке уже нет: правка
     /// шейдера на живую оставляла бы по картинке на каждое сохранение.
-    pub(crate) fn follow<'a>(
-        &mut self,
-        effects: impl Iterator<Item = &'a Arc<Effect>>,
-        permits: &EffectPermits,
-    ) {
+    pub(crate) fn follow(&mut self, shelf: &Shelf<'_>, permits: &EffectPermits) {
         let mut known = std::mem::take(&mut self.tiles);
+        let effects = shelf.effects.iter();
         for effect in effects.filter(|effect| !effect.passes().is_empty()) {
-            let fingerprint = effect.fingerprint();
-            if let Some(tile) = known.remove(&fingerprint) {
-                self.tiles.insert(fingerprint, tile);
+            let key = TileKey::Effect(effect.fingerprint());
+            if let Some(tile) = known.remove(&key) {
+                self.tiles.insert(key, tile);
                 continue;
             }
             // Непроверенный эффект окно зря рисковать не заставляет.
             let Some(cost) = permits.cost(effect) else {
                 continue;
             };
-            if self.requests.send((Arc::clone(effect), cost)).is_err() {
-                eprintln!("effect tile: поток плиток остановился");
-            }
-            self.tiles.insert(fingerprint, None);
+            self.order(key, Order::Effect(Arc::clone(effect), cost));
         }
+        for lut in shelf.luts {
+            let key = TileKey::Lut(lut.key());
+            if let Some(tile) = known.remove(&key) {
+                self.tiles.insert(key, tile);
+            } else if shelf.are_luts_shown {
+                self.order(key, Order::Lut(lut.key(), lut.path().to_owned()));
+            }
+        }
+    }
+
+    fn order(&mut self, key: TileKey, order: Order) {
+        if self.requests.send(order).is_err() {
+            eprintln!("effect tile: поток плиток остановился");
+        }
+        self.tiles.insert(key, Place::Empty);
     }
 
     /// Забирает готовые плитки. `true` — набор картинок изменился.
     pub(crate) fn poll(&mut self, context: &egui::Context, loader: &PictureLoader) -> bool {
         let mut has_news = false;
-        while let Ok((fingerprint, shot)) = self.answers.try_recv() {
-            let shot = match shot {
-                Ok(shot) => shot,
-                Err(error) => {
+        while let Ok((key, shot)) = self.answers.try_recv() {
+            // Эффект успели изменить или убрать.
+            let Some(place) = self.tiles.get_mut(&key) else {
+                continue;
+            };
+            *place = match shot {
+                Ok(shot) => loader
+                    .load(context, &shot.after)
+                    .map_or(Place::Empty, |after| {
+                        let before = shot.before;
+                        Place::Drawn(TileShot {
+                            before: before.and_then(|before| loader.load(context, &before)),
+                            after,
+                        })
+                    }),
+                Err(TileError::Refused(problem)) => Place::Refused(problem),
+                Err(TileError::Failed(error)) => {
                     eprintln!("effect tile: {error:#}");
                     continue;
                 }
             };
-            // Эффект успели изменить или убрать.
-            let Some(place) = self.tiles.get_mut(&fingerprint) else {
-                continue;
-            };
-            *place = loader.load(context, &shot.after).map(|after| TileShot {
-                before: shot.before.and_then(|before| loader.load(context, &before)),
-                after,
-            });
             has_news = true;
         }
         has_news
     }
 
     /// Что показывать панели. Сами текстуры остаются здесь.
-    pub(crate) fn shown(&self) -> HashMap<Fingerprint, EffectTile> {
+    pub(crate) fn shown(&self) -> HashMap<TileKey, EffectTile> {
         let ready = self.tiles.iter();
         ready
-            .filter_map(|(fingerprint, tile)| {
-                let tile = tile.as_ref()?;
-                let before = tile.before.as_ref().map(|before| before.texture().id);
-                let after = tile.after.texture().id;
-                Some((*fingerprint, EffectTile { before, after }))
+            .filter_map(|(key, place)| {
+                let tile = match place {
+                    Place::Empty => return None,
+                    Place::Drawn(shot) => EffectTile::Drawn {
+                        before: shot.before.as_ref().map(|before| before.texture().id),
+                        after: shot.after.texture().id,
+                    },
+                    Place::Refused(problem) => EffectTile::Refused(problem.clone()),
+                };
+                Some((*key, tile))
             })
             .collect()
+    }
+}
+
+/// Работа фонового потока над одной плиткой.
+fn fulfil(order: Order, painter: &mut dyn TilePainter) -> Answer {
+    match order {
+        Order::Effect(effect, cost) => {
+            let shot = painter.paint(&effect, cost).map_err(TileError::Failed);
+            (TileKey::Effect(effect.fingerprint()), shot)
+        }
+        Order::Lut(key, path) => {
+            let shot = read_lut(&path)
+                .map_err(|error| TileError::Refused(notices::lut_error_text(&error)))
+                .and_then(|table| painter.paint_lut(&table).map_err(TileError::Failed));
+            (TileKey::Lut(key), shot)
+        }
     }
 }
 
@@ -151,9 +222,13 @@ impl EditorApp {
                 .iter()
                 .filter_map(OwnEffect::effect);
             let ours = built_in::effects().iter().chain(built_in::transitions());
-            let effects = ours.chain(own);
+            let shelf = Shelf {
+                effects: ours.chain(own).collect(),
+                luts: self.state.effects.luts().all(),
+                are_luts_shown: self.state.library.tab == LibraryTab::Color,
+            };
             self.effect_tiles
-                .follow(effects, self.playback.effect_permits());
+                .follow(&shelf, self.playback.effect_permits());
         }
         if self.effect_tiles.poll(context, &self.pictures) {
             self.state.effect_tiles = self.effect_tiles.shown();
@@ -164,6 +239,7 @@ impl EditorApp {
 #[cfg(test)]
 pub(crate) mod fake {
     use super::*;
+    use crate::media::FrameImage;
 
     /// Рисовать не на чем: плитки остаются со значками, и снимки окна не зависят от потока.
     pub(crate) struct NoPainter;
@@ -176,18 +252,14 @@ pub(crate) mod fake {
         ) -> anyhow::Result<TileShot<FramePicture>> {
             anyhow::bail!("в проверке нет видеокарты")
         }
+
+        fn paint_lut(&mut self, _: &Arc<Lut>) -> anyhow::Result<TileShot<FramePicture>> {
+            anyhow::bail!("в проверке нет видеокарты")
+        }
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{
-        app::own_effects::tests::{NAME, Shop},
-        media::FrameImage,
-    };
-
-    struct PlainPainter;
+    /// Плитки из одной точки: видно, что их просили и что они дошли до окна.
+    pub(crate) struct PlainPainter;
 
     impl TilePainter for PlainPainter {
         fn paint(
@@ -202,7 +274,22 @@ mod tests {
                 after: picture(),
             })
         }
+
+        fn paint_lut(&mut self, _: &Arc<Lut>) -> anyhow::Result<TileShot<FramePicture>> {
+            let after = FramePicture::Pixels(FrameImage::new(1, 1, vec![5; 4]).unwrap());
+            Ok(TileShot {
+                before: None,
+                after,
+            })
+        }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::own_effects::tests::{NAME, Shop};
+    use fake::PlainPainter;
 
     #[test]
     fn every_picture_effect_gets_a_tile_and_an_edited_one_gets_a_new_tile() {
@@ -221,11 +308,18 @@ mod tests {
         shop.wait("плитки", |window| tiles(window).len() == drawn + 1);
         let denoise = built_in::effect(effect_catalog::Id::new("denoise").unwrap()).unwrap();
         let shown = tiles(&shop.window);
-        assert!(shown[&denoise.fingerprint()].before.is_some());
+        let tile = &shown[&TileKey::Effect(denoise.fingerprint())];
+        assert!(matches!(
+            tile,
+            EffectTile::Drawn {
+                before: Some(_),
+                ..
+            }
+        ));
 
         let own = |window: &crate::app::editing_tests::Window| {
             let library = &window.harness.state().state.effects;
-            library.own()[0].effect().unwrap().fingerprint()
+            TileKey::Effect(library.own()[0].effect().unwrap().fingerprint())
         };
         let first = own(&shop.window);
         shop.put(|text| format!("# новая правка\n{text}"));

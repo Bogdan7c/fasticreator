@@ -97,7 +97,12 @@ pub(super) fn apply(
                 table,
                 input,
                 strength,
-            } => match lut_step(tools, table, *input, *strength) {
+            } => match lut_step(
+                (&mut *tools.luts, tools.passes.gpu(), &mut *tools.graph),
+                table,
+                *input,
+                *strength,
+            ) {
                 Ok(step) => chain.push(tools.passes, tools.graph, step)?,
                 Err(error) => chain.fail(error),
             },
@@ -152,13 +157,14 @@ fn needs_original(effect: &VideoEffect) -> bool {
     }
 }
 
-fn lut_step(
-    tools: &mut Tools<'_>,
+/// Шаг таблицы цвета. Первым идёт то, где лежат её текстуры и куда их подключить.
+pub(super) fn lut_step(
+    (luts, gpu, graph): (&mut LutCache, &gpu::Gpu, &mut Graph),
     table: &Arc<Lut>,
     input: LutInput,
     strength: f64,
 ) -> Result<Step> {
-    let loaded = tools.luts.load(tools.passes.gpu(), table)?;
+    let loaded = luts.load(gpu, table)?;
     let mut parameters = loaded.parameters();
     parameters.push(number("strength", strength));
     let camera = match input {
@@ -167,7 +173,7 @@ fn lut_step(
     };
     let shader = if camera.is_some() { LUT_LOG } else { LUT };
     parameters.extend(camera.into_iter().flatten());
-    let stages = [&loaded.curve, &loaded.cube].map(|stage| tools.graph.external(stage));
+    let stages = [&loaded.curve, &loaded.cube].map(|stage| graph.external(stage));
     Ok(Step::new("LUT", shader, parameters).with_data(stages))
 }
 

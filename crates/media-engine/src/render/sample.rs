@@ -3,7 +3,9 @@ use super::{
     SCREEN_FORMAT,
     catalog::{self, Subject},
     colour::Picture,
+    effects,
     fusion::{Chain, RenderPace},
+    lut::LutCache,
     passes::{EMPTY_SLOTS, PassRequest, Passes, Shader, TRANSPARENT},
 };
 use crate::{
@@ -11,8 +13,10 @@ use crate::{
     error::{EngineError, Result},
     timeline::PixelSize,
 };
+use color::{Lut, LutInput};
 use effect_catalog::{Role, Settings};
 use gpu::{CanvasPool, Format, Gpu, Graph, Image, Load, Purpose, ShaderOrigin, Texture};
+use std::sync::Arc;
 
 /// Момент, в котором показан эффект со своим движением: в самом начале его ещё может не быть.
 const SHOWN_AT: f64 = 1.0;
@@ -71,6 +75,7 @@ pub struct Exhibit<'a> {
 /// Рисует эффекты на образцах для каталога.
 pub struct SamplePainter {
     passes: Passes,
+    luts: LutCache,
     canvases: CanvasPool,
 }
 
@@ -78,6 +83,7 @@ impl SamplePainter {
     pub fn new(gpu: Gpu) -> Self {
         Self {
             passes: Passes::new(gpu, ShaderOrigin::Embedded, RenderPace::Offline),
+            luts: LutCache::default(),
             canvases: CanvasPool::default(),
         }
     }
@@ -110,6 +116,32 @@ impl SamplePainter {
         if let Some(failure) = failures.into_iter().next() {
             return Err(failure);
         }
+        self.show(graph, result, size)
+    }
+
+    /// Образец с таблицей цвета во всю силу.
+    pub fn paint_lut(
+        &mut self,
+        picture: &Texture,
+        size: PixelSize,
+        table: &Arc<Lut>,
+        input: LutInput,
+    ) -> Result<Texture> {
+        let mut graph = Graph::default();
+        let picture = Picture::on_screen(graph.external(picture));
+        let mut chain = Chain::over(picture, size);
+        let place = (&mut self.luts, self.passes.gpu(), &mut graph);
+        let step = effects::lut_step(place, table, input, 1.0)?;
+        chain.push(&mut self.passes, &mut graph, step)?;
+        let (result, failures) = chain.finish(&mut self.passes, &mut graph)?;
+        if let Some(failure) = failures.into_iter().next() {
+            return Err(failure);
+        }
+        self.show(graph, result, size)
+    }
+
+    /// Рисует граф и отдаёт готовую картинку в цветах экрана.
+    fn show(&mut self, mut graph: Graph, result: Image, size: PixelSize) -> Result<Texture> {
         let gpu = self.passes.gpu();
         let shown = gpu.create_texture(Purpose::Picture, size.into(), SCREEN_FORMAT)?;
         let request = PassRequest {

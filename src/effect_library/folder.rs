@@ -2,7 +2,10 @@
 //!
 //! Папка обходится по времени, а не по событиям файловой системы: обход десятка папок ничего не
 //! стоит и одинаково работает на сетевых дисках и со ссылками.
-use super::reading;
+use super::{
+    luts::{LutWatch, OwnLuts},
+    reading,
+};
 use effect_catalog::Effect;
 use media_engine::playback::Wake;
 use std::{
@@ -31,6 +34,7 @@ pub(crate) struct Found {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Snapshot {
     pub(crate) effects: Vec<Found>,
+    pub(crate) luts: OwnLuts,
     pub(crate) unreadable: Option<String>,
 }
 
@@ -92,6 +96,7 @@ struct Watched {
 pub(super) struct Watcher {
     root: PathBuf,
     known: HashMap<String, Watched>,
+    luts: LutWatch,
     told: Option<Snapshot>,
 }
 
@@ -100,6 +105,7 @@ impl Watcher {
         Self {
             root,
             known: HashMap::new(),
+            luts: LutWatch::new(),
             told: None,
         }
     }
@@ -119,11 +125,13 @@ impl Watcher {
                 }
                 Snapshot {
                     effects,
+                    luts: self.luts.look(&self.root),
                     unreadable: None,
                 }
             }
             Err(error) => Snapshot {
                 effects: Vec::new(),
+                luts: OwnLuts::default(),
                 unreadable: Some(error.to_string()),
             },
         };

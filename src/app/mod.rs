@@ -159,11 +159,12 @@ pub struct EditorApp {
     fonts: FontShelf,
     /// `None` — хранить эффекты негде.
     effect_folder: Option<EffectFolder>,
-    /// Показывает папку в проводнике. Подменяется в тестах: окон они не открывают.
     effect_tiles: effect_tiles::EffectTiles,
     pictures: presentation::PictureLoader,
-    /// Эффект, на плитке которого стоит мышь.
-    hovered_effect: Option<effect_catalog::Id>,
+    /// Плитка эффекта или таблицы, на которой стоит мышь.
+    hovered_tile: Option<crate::library::CreativeEntry>,
+    lut_reading: Option<effect_preview::LutReading>,
+    /// Показывает папку в проводнике. Подменяется в тестах: окон они не открывают.
     folder_opener: fn(&std::path::Path) -> std::io::Result<()>,
     /// Папка программы: в ней лежат записи несохранённых проектов.
     data_folder: Option<std::path::PathBuf>,
@@ -340,7 +341,8 @@ impl EditorApp {
             preview: None,
             fonts: FontShelf::default(),
             effect_folder: None,
-            hovered_effect: None,
+            hovered_tile: None,
+            lut_reading: None,
             effect_tiles: services.effect_tiles,
             pictures: services.pictures.clone(),
             folder_opener: crate::desktop::open_folder,
@@ -1370,11 +1372,12 @@ impl EditorApp {
                 LibraryAction::CreateSubtitle => self.create_subtitle(),
                 LibraryAction::Transcript(action) => self.apply_transcript_action(action),
                 LibraryAction::PickLutFile => self.add_lut_to_selection(),
+                LibraryAction::AddLut { table } => self.add_library_lut(table),
                 // Effect provider передаёт typed params; target и lock повторно проверяет модель.
                 LibraryAction::AddEffectLayer { entry } => self.add_layer_at_playhead(entry),
                 LibraryAction::AddClipEffect { effect } => self.add_library_effect(effect),
                 LibraryAction::OpenEffectFolder(folder) => self.open_effect_folder(folder),
-                LibraryAction::PreviewEffect { effect } => self.hovered_effect = Some(effect),
+                LibraryAction::PreviewEffect { entry } => self.hovered_tile = Some(entry),
                 LibraryAction::ToggleFavorite { effect } => self.toggle_favorite_effect(effect),
                 LibraryAction::UseEffect { effect, action } => {
                     self.apply_effect_action(EffectSubject::Library(effect), action)
@@ -1776,6 +1779,8 @@ mod mask_tests;
 mod compound_tests;
 #[cfg(test)]
 mod lut_tests;
+#[cfg(test)]
+mod own_lut_tests;
 #[cfg(test)]
 mod source_color_tests;
 // Тесты компоновки окна: размеры панелей, прокрутка инспектора и масштаб интерфейса.

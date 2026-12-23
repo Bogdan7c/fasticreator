@@ -4,7 +4,7 @@
 use crate::config::AppConfig;
 use crate::library::{CreativeEntry, Shelves};
 use crate::model::effects::{BuiltInEffect, EffectTarget};
-use crate::state::effect_tile::EffectTile;
+use crate::state::effect_tile::{EffectTile, TileKey};
 use crate::theme::UNTINTED;
 use crate::theme::shape::CARD_RADIUS;
 use crate::theme::{SampleArt, SceneColors};
@@ -12,7 +12,9 @@ use crate::widgets::icons::{IconKind, draw_icon};
 use crate::widgets::letter_art;
 use effect_catalog::Id;
 use egui::epaint::RectShape;
-use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
+use egui::{
+    Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, TextureId, Vec2, pos2, vec2,
+};
 
 pub(super) fn paint(
     painter: &Painter,
@@ -43,13 +45,9 @@ pub(super) fn paint(
             );
         }
         CreativeEntry::Effect { id, target } => {
-            let sound = BuiltInEffect::from_key(id.as_str());
-            match (tile_of(shelves, id), target, sound) {
-                (Some(tile), ..) => paint_tile(&painter, rect, tile, art),
-                (None, EffectTarget::Sound, Some(effect)) => {
-                    paint_sound(&painter, rect, effect, config);
-                }
-                (None, ..) => paint_unknown(&painter, rect, config),
+            match (target, BuiltInEffect::from_key(id.as_str())) {
+                (EffectTarget::Sound, Some(effect)) => paint_sound(&painter, rect, effect, config),
+                _ => paint_own(&painter, rect, effect_key(shelves, id), shelves, config),
             }
         }
         CreativeEntry::LutFile => {
@@ -63,17 +61,34 @@ pub(super) fn paint(
                 scene(&painter.with_clip_rect(part), rect, colors);
             }
         }
-        CreativeEntry::Transition(id) => match tile_of(shelves, id) {
-            Some(tile) => paint_tile(&painter, rect, tile, art),
-            None => paint_unknown(&painter, rect, config),
-        },
+        CreativeEntry::Transition(id) => {
+            paint_own(&painter, rect, effect_key(shelves, id), shelves, config);
+        }
+        CreativeEntry::Lut(key) => {
+            paint_own(&painter, rect, Some(TileKey::Lut(key)), shelves, config);
+        }
     }
 }
 
-/// Картинка, которую нарисовал сам эффект, если она уже готова.
-fn tile_of(shelves: Shelves<'_>, id: Id) -> Option<EffectTile> {
+fn effect_key(shelves: Shelves<'_>, id: Id) -> Option<TileKey> {
     let effect = shelves.effects.effect(id)?;
-    shelves.tiles.get(&effect.fingerprint()).copied()
+    Some(TileKey::Effect(effect.fingerprint()))
+}
+
+/// Картинка, которую нарисовал сам эффект или таблица; пока её нет — значок.
+fn paint_own(
+    painter: &Painter,
+    rect: Rect,
+    key: Option<TileKey>,
+    shelves: Shelves<'_>,
+    config: &AppConfig,
+) {
+    match key.and_then(|key| shelves.tiles.get(&key)) {
+        Some(EffectTile::Drawn { before, after }) => {
+            paint_tile(painter, rect, *before, *after, &config.theme.sample);
+        }
+        Some(EffectTile::Refused(_)) | None => paint_unknown(painter, rect, config),
+    }
 }
 
 fn text(painter: &Painter, rect: Rect, at: Pos2, label: &str, size: f32, config: &AppConfig) {
@@ -118,16 +133,22 @@ fn warmer(art: &SampleArt) -> impl Fn(Color32) -> Color32 {
     move |color| color.lerp_to_gamma(filter, 0.4)
 }
 
-/// Картинка, которую нарисовал сам эффект.
-fn paint_tile(painter: &Painter, rect: Rect, tile: EffectTile, art: &SampleArt) {
+/// `before` закрывает левую половину: слева картинка без эффекта.
+fn paint_tile(
+    painter: &Painter,
+    rect: Rect,
+    before: Option<TextureId>,
+    after: TextureId,
+    art: &SampleArt,
+) {
     let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
     let show = |painter: &Painter, texture| {
         let shape = RectShape::filled(rect, CARD_RADIUS, UNTINTED);
         painter.add(shape.with_texture(texture, whole));
     };
     painter.rect_filled(rect, CARD_RADIUS, art.shade);
-    show(painter, tile.after);
-    if let Some(before) = tile.before {
+    show(painter, after);
+    if let Some(before) = before {
         let left = Rect::from_min_max(rect.min, rect.center_bottom());
         show(
             &painter.with_clip_rect(left.intersect(painter.clip_rect())),

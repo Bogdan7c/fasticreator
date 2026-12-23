@@ -4,6 +4,7 @@ use super::EditorApp;
 use super::file_dialogs::FilePurpose;
 use super::lut_file::read_lut;
 use crate::editor::{EditorAction, EditorCommand};
+use crate::effect_library::LutKey;
 use crate::library::{CreativeEntry, DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION};
 use crate::model::creative::{EffectKind, Transition};
 use crate::model::effects::EffectTarget;
@@ -72,6 +73,9 @@ impl EditorApp {
                 CreativeEntry::LutFile => {
                     let destination = EffectDestination::Clips(vec![clip]);
                     self.ask_for_file(FilePurpose::Lut(destination));
+                }
+                CreativeEntry::Lut(key) => {
+                    self.put_library_lut(key, EffectDestination::Clips(vec![clip]));
                 }
                 CreativeEntry::Transition(id) => {
                     if let Some(effect) = self.library_effect(id) {
@@ -154,6 +158,7 @@ impl EditorApp {
         match entry {
             CreativeEntry::Effect { id, .. } => self.put_library_effect(id, destination),
             CreativeEntry::LutFile => self.ask_for_file(FilePurpose::Lut(destination)),
+            CreativeEntry::Lut(key) => self.put_library_lut(key, destination),
             CreativeEntry::Title
             | CreativeEntry::Subtitle
             | CreativeEntry::TitleStyle(_)
@@ -226,15 +231,31 @@ impl EditorApp {
                 return;
             }
         };
-        let input = fitting_input(&table, self.color_at(&destination));
+        let source = match &destination {
+            EffectDestination::Clips(clips) => self.color_of(clips),
+            // Слой видит уже готовую картинку.
+            EffectDestination::Layer { .. } => SourceColor::AsRecorded,
+        };
+        let input = fitting_input(&table, source);
         self.add_effect_to(destination, EffectKind::Lut(LutSettings::new(table, input)));
     }
 
-    /// Чем снят клип, который получит эффект. Слой видит уже готовую картинку.
-    fn color_at(&self, destination: &EffectDestination) -> SourceColor {
-        let EffectDestination::Clips(clips) = destination else {
-            return SourceColor::AsRecorded;
-        };
+    /// Таблица из папки пользователя: по щелчку она ложится туда же, куда и эффект.
+    pub(super) fn add_library_lut(&mut self, key: LutKey) {
+        let destination = self.selected_destination();
+        self.put_library_lut(key, destination);
+    }
+
+    fn put_library_lut(&mut self, key: LutKey, destination: EffectDestination) {
+        let file = self.state.effects.luts().get(key);
+        match file.map(|lut| lut.path().to_owned()) {
+            Some(file) => self.add_lut(destination, file),
+            None => self.state.notify(notices::LUT_IS_GONE),
+        }
+    }
+
+    /// Чем снят тот из клипов, который получит эффект.
+    pub(super) fn color_of(&self, clips: &[ClipId]) -> SourceColor {
         let document = self.controller.document();
         document
             .effect_receiver(clips, EffectTarget::Picture)

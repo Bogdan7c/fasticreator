@@ -9,6 +9,7 @@
 
 // Импортируем устойчивые идентификаторы: намерения адресуются значениями.
 use crate::captions::CaptionLength;
+use crate::effect_library::LutKey;
 use crate::library::CreativeEntry;
 use crate::model::ids::{CompoundId, MediaId};
 use crate::model::project::{Material, SourceEdit};
@@ -84,7 +85,8 @@ pub struct SpeechCorrection {
 pub enum EffectPlace {
     /// Общую, где лежат все эффекты пользователя.
     Library,
-    Effect(std::path::PathBuf),
+    /// Папку одного эффекта или таблицы.
+    Folder(std::path::PathBuf),
 }
 
 // Намерение панели библиотеки.
@@ -134,6 +136,10 @@ pub enum LibraryAction {
     CreateSubtitle,
     // Выбрать файл таблицы цвета и назначить его клипу.
     PickLutFile,
+    /// Положить таблицу из папки на выбранный клип.
+    AddLut {
+        table: LutKey,
+    },
     /// Положить эффект отдельным слоем в текущий момент.
     AddEffectLayer {
         entry: CreativeEntry,
@@ -141,7 +147,7 @@ pub enum LibraryAction {
     Transcript(TranscriptAction),
     /// Показать эффект в просмотре. Просьба действует один кадр: мышь ушла — показ окончен.
     PreviewEffect {
-        effect: Id,
+        entry: CreativeEntry,
     },
     /// Добавить эффект в избранное или убрать оттуда.
     ToggleFavorite {

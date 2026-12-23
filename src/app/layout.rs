@@ -306,7 +306,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
     if let Some(request) = inspector.preset {
         app.follow_preset_request(request);
     }
-    let hovered = app.take_effect_preview();
+    let hovered = app.take_effect_preview(ui.ctx());
     let preview = app.with_still_title(inspector.preview.or(hovered));
     app.show_live_preview(preview, ui.ctx());
     if let Some(request) = inspector.request {
