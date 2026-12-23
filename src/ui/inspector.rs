@@ -90,6 +90,8 @@ pub enum TrackRequest {
     Fit(ObjectId),
     /// Положить клип на поверхность, за которой он едет.
     Lay(ClipId, Laying),
+    /// Показать следующее место, где трекер сомневался или потерял предмет.
+    NextTrouble(ObjectId),
     /// Починить путь открытого предмета там, где стоит плеер.
     Repair(RepairWay),
     Close,

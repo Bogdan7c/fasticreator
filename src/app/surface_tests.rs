@@ -71,7 +71,8 @@ fn middle(window: &Window, title: ClipId, at: f64) -> MaskVector {
 
 fn surface(window: &Window, object: ObjectId) -> Option<Corners> {
     let objects = window.harness.state().document().tracked_objects();
-    objects.get(object).unwrap().surface()
+    let object = objects.get(object).unwrap();
+    object.surface().main().map(|key| key.corners)
 }
 
 fn is_tilted(projection: &Projection) -> bool {
@@ -172,6 +173,29 @@ fn the_corners_of_the_surface_are_dragged_on_the_picture() {
     assert!(!is_tilted(&laid(&window, title, 0.0)));
     window.click("Finish fitting corners");
     assert_eq!(window.app().state.track_tool.fitted_object(), None);
+}
+
+#[test]
+fn corners_moved_on_another_frame_are_a_separate_fix() {
+    let (mut window, _, object) = attached();
+    window.click("Follow surface");
+    window.click("Fit to surface…");
+    let count = |window: &Window| {
+        let objects = window.harness.state().document().tracked_objects();
+        objects.get(object).unwrap().surface().keys().len()
+    };
+    let stage = window.harness.get_by_label("Corners of the surface").rect();
+    let corner: Pos2 = stage.center() + Vec2::new(40.0, -20.0);
+    drag(&mut window, corner, Vec2::new(-6.0, 12.0));
+    let first = surface(&window, object);
+    window.seek(2.0);
+    drag(&mut window, stage.center(), Vec2::new(10.0, 0.0));
+    assert_eq!(count(&window), 2);
+    assert_eq!(surface(&window, object), first, "первые углы на месте");
+    window.click("Remove the corners of this frame");
+    assert_eq!((count(&window), surface(&window, object)), (1, first));
+    window.click("Reset corners");
+    assert_eq!(count(&window), 0);
 }
 
 #[test]

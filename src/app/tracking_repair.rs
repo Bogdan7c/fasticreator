@@ -11,10 +11,12 @@ use crate::{
         time::Time,
         tracking::MotionPath,
     },
+    state::player::TransportAction,
     ui::inspector::RepairWay,
 };
 
 const NOT_HERE: &str = "Move the playhead to the part of the clip you want to fix.";
+const ALL_GOOD: &str = "The object is tracked well all the way.";
 const NO_SUPPORT: &str = "There is no tracked part around to glide between.";
 
 /// Что и где чинят.
@@ -61,6 +63,24 @@ impl EditorApp {
         })
     }
 
+    /// Ставит плеер на следующее плохое место и открывает его починку. После последнего идёт
+    /// первое.
+    pub(super) fn go_to_next_trouble(&mut self, object: ObjectId) {
+        let document = self.controller.document();
+        let Some(selected) = document.sole_subject(self.state.selection().clips()) else {
+            return;
+        };
+        let troubles = document.troubles_near(selected.id(), object);
+        let playhead = self.shown_moment();
+        let next = troubles.iter().find(|at| **at > playhead);
+        let Some(next) = next.or(troubles.first()).copied() else {
+            self.state.notify(ALL_GOOD);
+            return;
+        };
+        self.apply_transport_action(TransportAction::Seek(next));
+        self.fix_box_of(object);
+    }
+
     fn track_again(&mut self, spot: &Spot) {
         let document = self.controller.document();
         let moved = self.state.track_tool.moved_box(spot.at);
@@ -104,7 +124,14 @@ impl EditorApp {
             return;
         };
         let object = spot.object;
-        self.edit_tracking(TrackingEdit::Mend { object, path });
+        // Человек решил сам, как быть с этим местом: больше оно не плохое.
+        let host = document.clip(spot.host);
+        let checked = host.map(|host| path.frame_from(host.frame_moment_at(spot.at)));
+        self.edit_tracking(TrackingEdit::Mend {
+            object,
+            path,
+            checked,
+        });
         self.state.track_tool.forget_moved_box();
     }
 
@@ -113,7 +140,15 @@ impl EditorApp {
         let document = self.controller.document();
         if let Some(path) = document.repaired_path(repair, found) {
             let object = repair.object;
-            self.edit_tracking(TrackingEdit::Mend { object, path });
+            // Рамку, поставленную рукой, следующий поиск уже не затрёт.
+            let checked = repair
+                .is_placed
+                .then(|| path.frame_from(repair.place.drawn_at));
+            self.edit_tracking(TrackingEdit::Mend {
+                object,
+                path,
+                checked,
+            });
             self.state.track_tool.forget_moved_box();
         }
     }

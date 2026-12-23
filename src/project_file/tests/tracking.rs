@@ -4,7 +4,7 @@ use crate::{
         mask::{MaskOwner, MaskShape, MaskTemplate, MaskVector},
         project::{MaskEdit, Project, TrackingEdit},
         tracking::{
-            Corners,
+            Corners, FitEdit,
             scene::{OUTLINE, Scene, seconds},
         },
     },
@@ -27,7 +27,25 @@ fn objects_and_links_survive_the_file() {
     let [a, b, c, d] = OUTLINE.corners().0;
     let edit = TrackingEdit::Surface {
         object: scene.object,
-        corners: Some(Corners([a, b.plus(MaskVector::new(0.0, 0.01)), c, d])),
+        edit: FitEdit::Put {
+            at: seconds(2.0),
+            corners: Corners([a, b.plus(MaskVector::new(0.0, 0.01)), c, d]),
+        },
+    };
+    scene.project.edit_tracking(edit).unwrap();
+    let edit = TrackingEdit::Surface {
+        object: scene.object,
+        edit: FitEdit::Put {
+            at: seconds(1.0),
+            corners: OUTLINE.corners(),
+        },
+    };
+    scene.project.edit_tracking(edit).unwrap();
+    let path = scene.project.tracked_objects().get(scene.object).unwrap();
+    let edit = TrackingEdit::Mend {
+        object: scene.object,
+        path: path.path().clone(),
+        checked: Some(seconds(4.5)),
     };
     scene.project.edit_tracking(edit).unwrap();
     let follow = *scene.project.clip(scene.title).unwrap().follow().unwrap();
@@ -60,7 +78,8 @@ fn broken_objects_are_named_and_lost_ones_let_go() {
     // Углы, которые не могут быть плоскостью, — такая же порча.
     let mut crossed = whole.clone();
     let corners = json!([0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0]);
-    crossed["project"]["objects"][0]["surface"] = corners;
+    crossed["project"]["objects"][0]["fit"] =
+        json!({"main_ticks": 0, "keys": [{"at_ticks": 0, "corners": corners}]});
     assert!(read(&crossed).is_err());
     let mut lost = whole;
     lost["project"]["objects"] = json!([]);

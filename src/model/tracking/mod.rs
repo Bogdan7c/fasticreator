@@ -4,21 +4,24 @@
 //! | --- | --- |
 //! | `path` | Путь предмета по кадрам файла: пропуски, сглаживание |
 //! | `repair` | Какой кусок пути пересчитать и как вшить новый |
+//! | `fit` | Углы поверхности, поставленные на одном или нескольких кадрах |
 //! | `follow` | Что привязанное перенимает у предмета |
 //! | `surface` | Поверхность предмета и как на неё ложится привязанное |
 //!
 //! Путь записан во времени файла и в долях его картинки. Клип с этим файлом можно резать,
 //! ускорять и двигать — путь останется верным. Где предмет сейчас в кадре проекта, отвечает
 //! [`crate::model::project::ClipSights`]: и плееру, и рамкам на картинке, и экспорту.
+mod fit;
 mod follow;
 mod path;
 mod repair;
 mod surface;
 
+pub use fit::{FitEdit, FitKey, SurfaceFit};
 pub use follow::{Carry, Follow, USUAL_SMOOTHING, WhenHidden};
 pub use path::{MotionPath, PathPoint, Sight, Trust};
 
-pub use repair::{Patch, Stretch};
+pub use repair::{Beginning, Patch, Stretch};
 pub use surface::{Corners, SurfaceSight, flattened, projected};
 
 pub(in crate::model) use path::{Absence, NOWHERE};
@@ -66,10 +69,26 @@ pub struct ObjectSpec {
     /// Кадр файла, на котором предмет обвели.
     pub drawn_at: Time,
     pub outline: Outline,
-    /// Углы плоской поверхности предмета в первом кадре, в долях картинки. `None` — человек их не
-    /// ставил, и поверхностью считается сама рамка.
-    pub surface: Option<Corners>,
+    /// Плоская поверхность предмета. Пусто — углов никто не ставил, и это сама рамка.
+    pub surface: SurfaceFit,
     pub path: MotionPath,
+    /// Кадры файла, которые человек поправил или проверил сам, по порядку. Новый поиск дальше
+    /// такого кадра не идёт, и плохим местом он больше не считается.
+    pub checked: Vec<Time>,
+}
+
+impl ObjectSpec {
+    /// Углы ставят на показанном кадре, а не между кадрами: повторная правка того же кадра меняет
+    /// прежнюю поправку.
+    pub(super) fn change_surface(&mut self, edit: FitEdit) {
+        match edit {
+            FitEdit::Put { at, corners } => {
+                self.surface.put(self.path.frame_from(at), corners);
+            }
+            FitEdit::Remove { at } => self.surface.remove(self.path.frame_from(at)),
+            FitEdit::Clear => self.surface = SurfaceFit::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -99,8 +118,12 @@ impl TrackedObject {
         &self.spec.outline
     }
 
-    pub const fn surface(&self) -> Option<Corners> {
-        self.spec.surface
+    pub const fn surface(&self) -> &SurfaceFit {
+        &self.spec.surface
+    }
+
+    pub fn checked(&self) -> &[Time] {
+        &self.spec.checked
     }
 
     pub const fn path(&self) -> &MotionPath {

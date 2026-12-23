@@ -12,7 +12,7 @@ use crate::{
         mask::MaskVector,
         project::{ObjectOnClip, TrackingEdit},
         time::Time,
-        tracking::{Corners, projected},
+        tracking::{Corners, FitEdit, SurfaceFit, projected},
     },
     state::{
         UiState,
@@ -35,19 +35,36 @@ const SMALLEST_FOR_GRID: f32 = 60.0;
 pub(super) struct ShownSurface<'a> {
     pub(super) object: ObjectId,
     /// Углы, которые уже ставили.
-    pub(super) fitted: Option<Corners>,
+    pub(super) fit: &'a SurfaceFit,
     pub(super) shown: &'a ObjectOnClip<'a>,
     pub(super) at: Time,
 }
 
 impl ShownSurface<'_> {
     fn corners(&self) -> Option<Corners> {
-        self.shown.surface_at(self.at, self.fitted)
+        let fitted = self.fit.at(self.shown.frame_from(self.at));
+        self.shown.surface_at(self.at, fitted)
     }
 
-    fn edit(&self, corners: Option<Corners>) -> EditorAction {
+    /// Ставит углы на показанном кадре. На других кадрах, где их ставили, они остаются.
+    fn put(&self, corners: Corners) -> EditorAction {
+        let at = self.shown.frame_from(self.at);
+        self.edit(FitEdit::Put { at, corners })
+    }
+
+    /// Убирает поправку показанного кадра, а если она одна или стоит на другом кадре — все.
+    fn reset(&self) -> FitEdit {
+        let at = self.shown.frame_from(self.at);
+        if self.fit.keys().len() > 1 && self.fit.key_at(at).is_some() {
+            FitEdit::Remove { at }
+        } else {
+            FitEdit::Clear
+        }
+    }
+
+    fn edit(&self, edit: FitEdit) -> EditorAction {
         let object = self.object;
-        let edit = TrackingEdit::Surface { object, corners };
+        let edit = TrackingEdit::Surface { object, edit };
         EditorAction::Command(EditorCommand::EditTracking(edit))
     }
 }
@@ -82,11 +99,16 @@ pub(super) fn show(
         return actions;
     };
     let reset = done.translate(Vec2::new(-(CROP_BUTTON_WIDTH + BUTTON_GAP), 0.0));
-    if surface.fitted.is_some()
-        && overlay_button(ui, reset, "Reset", "Reset corners", false, brush.config).clicked()
-    {
-        actions.push(surface.edit(None));
-        return actions;
+    if !surface.fit.is_empty() {
+        let edit = surface.reset();
+        let (label, name) = match edit {
+            FitEdit::Remove { .. } => ("Remove fix", "Remove the corners of this frame"),
+            _ => ("Reset", "Reset corners"),
+        };
+        if overlay_button(ui, reset, label, name, false, brush.config).clicked() {
+            actions.push(surface.edit(edit));
+            return actions;
+        }
     }
     if let Some(corners) = surface.corners() {
         state.track_tool.surfaces.stand_on(corners);
@@ -95,7 +117,7 @@ pub(super) fn show(
     if let Some(corners) = resized
         && let Some(first) = surface.shown.surface_from_frame(surface.at, corners)
     {
-        actions.push(surface.edit(Some(first)));
+        actions.push(surface.put(first));
         return actions;
     }
     let id = ui.make_persistent_id("preview_surface_corners");
@@ -144,7 +166,7 @@ pub(super) fn show(
         if moved != corners
             && let Some(first) = surface.shown.surface_from_frame(surface.at, moved)
         {
-            actions.push(surface.edit(Some(first)));
+            actions.push(surface.put(first));
             seen = moved;
         }
     }
@@ -152,14 +174,21 @@ pub(super) fn show(
         release(state, &mut actions);
     }
     paint(brush, seen);
-    if let Some(hint) = hint_for(state, surface.fitted.is_some()) {
+    if let Some(hint) = hint_for(state, surface) {
         hint::paint(&brush.painter, placement.stage, &hint, brush.config);
     }
     actions
 }
 
 /// `None` — углы стоят, и говорить не о чем.
-fn hint_for(state: &UiState, is_fitted: bool) -> Option<String> {
+fn hint_for(state: &UiState, surface: &ShownSurface<'_>) -> Option<String> {
+    let is_fitted = !surface.fit.is_empty();
+    let count = surface.fit.keys().len();
+    if count > 1 {
+        return Some(format!(
+            "Corners are set on {count} frames and blend in between"
+        ));
+    }
     match state.track_tool.surfaces.phase {
         SurfacePhase::Looking { share } if !is_fitted => Some(format!(
             "{HINT} · Finding the surface… {:.0}%",

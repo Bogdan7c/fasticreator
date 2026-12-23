@@ -125,6 +125,17 @@ impl MotionPath {
         self.0.points[self.shown(at)].is_surface_sure
     }
 
+    /// С какого момента файла виден кадр, который показывают в момент `at`.
+    pub fn frame_from(&self, at: Time) -> Time {
+        self.points()[self.shown(at)].from
+    }
+
+    /// Видно ли предмет в момент файла `at`.
+    pub(super) fn is_seen_at(&self, at: Time) -> bool {
+        self.trust_at(at)
+            .is_some_and(|trust| trust != Trust::Hidden)
+    }
+
     /// Номер кадра, который виден в момент файла `at`.
     fn shown(&self, at: Time) -> usize {
         let points = &self.0.points;

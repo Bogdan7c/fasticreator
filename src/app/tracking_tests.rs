@@ -510,6 +510,30 @@ fn a_bad_part_is_tracked_again_from_the_box_put_back() {
 }
 
 #[test]
+fn the_next_problem_is_one_click_away_until_a_human_decides() {
+    let (mut window, _) = opened();
+    window.click("Track an object");
+    draw_box(&mut window);
+    finish(&mut window);
+    let object = objects(&window)[0].0;
+    window.click("Next problem of Object 1");
+    let playhead = window.app().state.player.playhead();
+    let away = (playhead.as_secs_f64() - 4.0).abs();
+    assert!(away < 0.04, "встали на начало плохого места: {playhead:?}");
+    assert_eq!(window.app().state.track_tool.fixed_object(), Some(object));
+    // Предмета тут и правда не видно: человек так и сказал, и больше сюда не зовут.
+    window.click("Leave hidden");
+    assert!(
+        window
+            .harness
+            .query_by_label("Next problem of Object 1")
+            .is_none()
+    );
+    window.press(Modifiers::CTRL, Key::Z);
+    window.harness.get_by_label("Next problem of Object 1");
+}
+
+#[test]
 fn a_bad_part_is_glided_across_and_a_good_one_can_be_redone_from_here() {
     let (mut window, object) = lost_for_a_second();
     window.click("Glide across");

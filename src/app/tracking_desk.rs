@@ -12,7 +12,7 @@ use crate::{
             TrackingEdit,
         },
         time::Time,
-        tracking::{Corners, MotionPath, ObjectSpec, Trust},
+        tracking::{Corners, MotionPath, ObjectSpec, SurfaceFit, Trust},
     },
     state::track_tool::Search,
     ui::{
@@ -159,6 +159,7 @@ impl EditorApp {
                 self.fit_surface_of(object);
             }
             TrackRequest::Lay(clip, laying) => self.lay_on_surface(clip, laying),
+            TrackRequest::NextTrouble(object) => self.go_to_next_trouble(object),
             TrackRequest::Repair(way) => self.repair_track(way),
             TrackRequest::Close => self.state.track_tool.close_object(),
             TrackRequest::Cancel(number) => {
@@ -178,7 +179,7 @@ impl EditorApp {
         self.state.track_tool.fit(object);
         let document = self.controller.document();
         let known = document.tracked_objects().get(object);
-        let Some(known) = known.filter(|known| known.surface().is_none()) else {
+        let Some(known) = known.filter(|known| known.surface().is_empty()) else {
             return;
         };
         let at = self.shown_moment();
@@ -377,8 +378,11 @@ impl EditorApp {
             source: job.place.source,
             drawn_at: job.place.drawn_at,
             outline: job.place.outline,
-            surface: job.surface,
+            surface: job.surface.map_or_else(SurfaceFit::default, |corners| {
+                SurfaceFit::placed(job.place.drawn_at, corners)
+            }),
             path,
+            checked: Vec::new(),
         });
         let at = job.at;
         let area = attach.and_then(|follower| self.laid_area(follower.clip(), at));

@@ -103,6 +103,7 @@ fn tracking_again_changes_what_is_played() {
     let retrack = TrackingEdit::Mend {
         object: scene.object,
         path: MotionPath::new(points).unwrap(),
+        checked: None,
     };
     let same = PlaybackPlan::snapshot(&scene.project).unwrap();
     assert!(before.montage().has_same_playback_as(same.montage()));

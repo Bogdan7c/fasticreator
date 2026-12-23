@@ -79,8 +79,9 @@ pub(crate) fn object_spec(source: MediaId) -> ObjectSpec {
         source,
         drawn_at: Time::ZERO,
         outline: OUTLINE,
-        surface: None,
+        surface: SurfaceFit::default(),
         path: path(),
+        checked: Vec::new(),
     }
 }
 
@@ -134,6 +135,7 @@ impl Scene {
         let mend = TrackingEdit::Mend {
             object: scene.object,
             path: MotionPath::new(points).unwrap(),
+            checked: None,
         };
         scene.project.edit_tracking(mend).unwrap();
         scene

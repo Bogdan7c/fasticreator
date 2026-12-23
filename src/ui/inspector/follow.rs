@@ -256,7 +256,7 @@ fn corners_row(
         label_column(row, "Corners", config);
         row.add_space(SWITCH_INSET);
         let known = panel.document.tracked_objects().get(object);
-        let is_fitted = known.is_some_and(|object| object.surface().is_some());
+        let is_fitted = known.is_some_and(|object| !object.surface().is_empty());
         let label = if is_fitted {
             "Adjust…"
         } else {

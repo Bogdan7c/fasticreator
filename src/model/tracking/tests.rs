@@ -128,6 +128,7 @@ fn follow(change: impl FnOnce(&mut Follow)) -> Carry {
         pose: pose(6.0),
         surface: SurfaceSight {
             outline: OUTLINE.corners(),
+            main: None,
             fitted: None,
             shown: OUTLINE.corners_at(&pose(6.0)),
         },

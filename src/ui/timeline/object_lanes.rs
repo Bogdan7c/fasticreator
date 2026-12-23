@@ -8,9 +8,9 @@ use super::{
 use crate::{
     model::{
         ids::{ClipId, ObjectId},
-        project::{ObjectOnClip, Project},
+        project::{Clip, ObjectOnClip, Project},
         time::Time,
-        tracking::Trust,
+        tracking::{TrackedObject, Trust},
     },
     state::{UiState, player::TransportAction, track_tool::Search},
     theme::fonts,
@@ -18,7 +18,7 @@ use crate::{
     widgets::icons::{IconKind, draw_icon},
 };
 use egui::{
-    Align2, CursorIcon, FontId, Label, Pos2, Rangef, Rect, Sense, Stroke, StrokeKind, Ui,
+    Align2, CursorIcon, FontId, Label, Pos2, Rangef, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
     UiBuilder, Vec2, WidgetInfo, WidgetType,
 };
 
@@ -34,6 +34,11 @@ const DASH: f32 = 4.0;
 /// Место, где трекер ничего не искал: тонкая линия.
 const UNKNOWN_HEIGHT: f32 = 1.0;
 const PLATE_MARGIN: f32 = 6.0;
+
+/// Отметка кадра, который поправил человек: половина стороны ромба.
+const MARK: f32 = 4.0;
+/// Место под кнопку плохих мест справа от названия.
+const TROUBLE_WIDTH: f32 = 34.0;
 
 /// Полоски одного клипа.
 pub(super) struct ObjectLanes<'a> {
@@ -53,6 +58,10 @@ struct Lane<'a> {
     kind: LaneKind,
     /// На предмете что-то лежит: неуверенный наклон — тоже плохое место.
     needs_surface: bool,
+    /// Кадры, где рамку или углы поставил человек, во времени монтажа.
+    marks: Vec<Time>,
+    /// Сколько мест стоит посмотреть самому.
+    troubles: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -93,6 +102,8 @@ impl<'a> ObjectLanes<'a> {
                 host: span,
                 kind: LaneKind::Object(object.id()),
                 needs_surface: document.is_surface_used(object.id()),
+                marks: marks_on(host, object),
+                troubles: document.troubles_near(selected.id(), object.id()).len(),
             })
             .collect();
         let searches = searches.into_iter().filter(|it| it.clip == host.id());
@@ -111,6 +122,8 @@ impl<'a> ObjectLanes<'a> {
                 needs_surface: search
                     .repairs
                     .is_some_and(|object| document.is_surface_used(object)),
+                marks: Vec::new(),
+                troubles: 0,
             }
         }));
         let tool = &state.track_tool;
@@ -165,6 +178,18 @@ impl<'a> ObjectLanes<'a> {
     }
 }
 
+/// Кадры, где человек обвёл предмет, поправил рамку или поставил углы.
+fn marks_on(host: &Clip, object: &TrackedObject) -> Vec<Time> {
+    let shown = host.source_range();
+    let fits = object.surface().keys().iter().map(|key| key.at);
+    let moments = [object.drawn_at()].into_iter().chain(fits);
+    let moments = moments.chain(object.checked().iter().copied());
+    moments
+        .filter(|at| shown.start() <= *at && *at < shown.end())
+        .map(|at| host.timeline_time_of(at))
+        .collect()
+}
+
 fn most_common(hosts: impl Iterator<Item = ClipId>) -> Option<ClipId> {
     let mut counts: Vec<(ClipId, usize)> = Vec::new();
     for host in hosts {
@@ -198,6 +223,7 @@ impl Lane<'_> {
         let label = format!("Track of {}", self.name);
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
         self.title(ui, ctx, area, is_open);
+        self.trouble_button(ui, ctx, area, actions);
 
         let clips = ctx.frame.clips_at(area);
         let (start, end) = self.host;
@@ -208,6 +234,7 @@ impl Lane<'_> {
         let seen = Rangef::new(whole.min.max(clips.left()), whole.max.min(clips.right()));
         if seen.span() > 0.0 {
             self.strip(ui, ctx, area, seen, is_open);
+            self.marks(ui, ctx, area, seen);
         }
         match self.kind {
             LaneKind::Search { number, share } => {
@@ -253,7 +280,14 @@ impl Lane<'_> {
         let icon = Pos2::new(header.left() + ICON / 2.0, header.center().y);
         let icon = Rect::from_center_size(icon, Vec2::splat(ICON));
         draw_icon(ui.painter(), icon, IconKind::Target, ink);
-        let place = header.with_min_x(icon.right() + TITLE_MARGIN / 2.0);
+        let taken = if self.troubles > 0 {
+            TROUBLE_WIDTH
+        } else {
+            0.0
+        };
+        let place = header
+            .with_min_x(icon.right() + TITLE_MARGIN / 2.0)
+            .with_max_x(header.right() - taken);
         ui.scope_builder(UiBuilder::new().max_rect(place), |ui| {
             let text = if is_open {
                 fonts::strong(self.name.as_str(), 11.0, ink)
@@ -264,6 +298,62 @@ impl Lane<'_> {
             };
             ui.horizontal_centered(|ui| ui.add(Label::new(text).truncate().selectable(false)));
         });
+    }
+
+    /// «3 ›»: сколько плохих мест и переход к следующему.
+    fn trouble_button(
+        &self,
+        ui: &Ui,
+        ctx: ClipsContext<'_>,
+        area: Rect,
+        actions: &mut Vec<TimelineAction>,
+    ) {
+        let LaneKind::Object(object) = self.kind else {
+            return;
+        };
+        let header = ctx.frame.header().intersect(area);
+        if self.troubles == 0 || header.width() < TROUBLE_WIDTH * 2.0 {
+            return;
+        }
+        let place = header.with_min_x(header.right() - TROUBLE_WIDTH);
+        let id = ui.id().with(("next-trouble", object.value()));
+        let response = ui.interact(place, id, Sense::click());
+        let name = format!("Next problem of {}", self.name);
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &name));
+        let theme = &ctx.config.theme;
+        let font = FontId::proportional(11.0);
+        let text = format!("{} ›", self.troubles);
+        ui.painter().text(
+            place.center(),
+            Align2::CENTER_CENTER,
+            text,
+            font,
+            theme.accent,
+        );
+        let hint = "Go to the next place where the tracker was not sure";
+        let response = response
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(hint);
+        if response.clicked() {
+            actions.push(TimelineAction::Track(TrackRequest::NextTrouble(object)));
+        }
+    }
+
+    /// Ромбы на кадрах, которые поправил человек.
+    fn marks(&self, ui: &Ui, ctx: ClipsContext<'_>, area: Rect, seen: Rangef) {
+        let theme = &ctx.config.theme;
+        let middle = area.center().y;
+        for at in &self.marks {
+            let x = ctx.frame.screen_x(ctx.view, *at);
+            if !seen.contains(x) {
+                continue;
+            }
+            let corners = [(0.0, -MARK), (MARK, 0.0), (0.0, MARK), (-MARK, 0.0)]
+                .map(|(dx, dy)| Pos2::new(x + dx, middle + dy));
+            let border = Stroke::new(1.0, theme.lane_bg);
+            let shape = Shape::convex_polygon(corners.to_vec(), theme.text_primary, border);
+            ui.painter().add(shape);
+        }
     }
 
     fn strip(&self, ui: &Ui, ctx: ClipsContext<'_>, area: Rect, seen: Rangef, is_open: bool) {

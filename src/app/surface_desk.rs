@@ -13,7 +13,7 @@ use crate::{
         mask::MaskVector,
         project::{ClipContent, LaidArea, Laying, PictureSpot, TrackFor, TrackingEdit},
         time::Time,
-        tracking::Corners,
+        tracking::{Corners, FitEdit},
     },
     state::surface_search::{FoundSurface, SurfacePhase, SurfacesHere},
 };
@@ -217,15 +217,15 @@ impl EditorApp {
         let selected = document.sole_subject(self.state.selection().clips());
         let host = selected.and_then(|clip| document.host_near(clip.id(), object, at));
         let known = document.tracked_objects().get(object);
-        let corners = host.zip(known).and_then(|(host, known)| {
+        let edit = host.zip(known).and_then(|(host, known)| {
             let shown = document.object_on_clip(host.id(), known.path(), known.outline())?;
-            shown.surface_from_frame(at, surface.on_frame)
+            Some(FitEdit::Put {
+                at: shown.frame_from(at),
+                corners: shown.surface_from_frame(at, surface.on_frame)?,
+            })
         });
-        match corners {
-            Some(corners) => self.edit_tracking(TrackingEdit::Surface {
-                object,
-                corners: Some(corners),
-            }),
+        match edit {
+            Some(edit) => self.edit_tracking(TrackingEdit::Surface { object, edit }),
             None => self.state.notify(NO_CORNERS),
         }
     }

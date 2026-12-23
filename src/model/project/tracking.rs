@@ -5,7 +5,7 @@ use crate::model::{
     ids::{ClipId, MaskId, MediaId, ObjectId},
     keyframe::StyleParameter,
     time::Time,
-    tracking::{Corners, Follow, MotionPath, NOWHERE, ObjectSpec, TrackedObjects, WhenHidden},
+    tracking::{FitEdit, Follow, MotionPath, NOWHERE, ObjectSpec, TrackedObjects, WhenHidden},
 };
 
 /// Что привязывают к предмету.
@@ -48,11 +48,14 @@ pub enum TrackingEdit {
     Mend {
         object: ObjectId,
         path: MotionPath,
+        /// Кадр файла, на котором человек поправил рамку или решил, как быть. `None` — путь просто
+        /// продолжили.
+        checked: Option<Time>,
     },
-    /// Углы плоской поверхности предмета в первом кадре. `None` — снова сама рамка.
+    /// Углы плоской поверхности предмета.
     Surface {
         object: ObjectId,
-        corners: Option<Corners>,
+        edit: FitEdit,
     },
     Rename {
         object: ObjectId,
@@ -87,7 +90,7 @@ impl Project {
                 at,
                 lay,
             } => {
-                let is_flat = object.surface.is_some();
+                let is_flat = !object.surface.is_empty();
                 let object = self.add_tracked_object(*object)?;
                 if let Some(follower) = attach {
                     self.attach(follower, object, at)?;
@@ -97,15 +100,20 @@ impl Project {
                 }
                 return Ok(TrackingOutcome::Added(object));
             }
-            TrackingEdit::Mend { object, path } => {
-                self.change_object(object, |spec| spec.path = path)
-            }
-            TrackingEdit::Surface { object, corners } => {
-                if corners.is_some_and(|corners| corners.sound().is_none()) {
-                    return Err(ClipOpError::FollowRejected);
+            TrackingEdit::Mend {
+                object,
+                path,
+                checked,
+            } => self.change_object(object, |spec| {
+                spec.surface = spec.surface.after_mending(&spec.outline, &spec.path, &path);
+                spec.path = path;
+                if let Some(checked) = checked
+                    && let Err(index) = spec.checked.binary_search(&checked)
+                {
+                    spec.checked.insert(index, checked);
                 }
-                self.change_object(object, |spec| spec.surface = corners)
-            }
+            }),
+            TrackingEdit::Surface { object, edit } => self.edit_surface(object, edit),
             TrackingEdit::Lay {
                 clip,
                 laying,
@@ -121,6 +129,19 @@ impl Project {
             } => self.set_clip_follow(clip, follow, seen_at),
         };
         outcome.map(TrackingOutcome::Edited)
+    }
+
+    fn edit_surface(
+        &mut self,
+        object: ObjectId,
+        edit: FitEdit,
+    ) -> Result<EditOutcome, ClipOpError> {
+        if let FitEdit::Put { corners, .. } = edit
+            && corners.sound().is_none()
+        {
+            return Err(ClipOpError::FollowRejected);
+        }
+        self.change_object(object, |spec| spec.change_surface(edit))
     }
 
     fn attach(

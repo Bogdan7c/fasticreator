@@ -122,21 +122,24 @@ impl Outline {
 pub struct SurfaceSight {
     /// Углы рамки в первом кадре, в долях картинки файла.
     pub outline: Corners,
-    /// Углы самой поверхности в том же кадре, если их расставил человек.
+    /// Углы самой поверхности в том же кадре, если их расставляли.
     pub fitted: Option<Corners>,
+    /// Главные из этих углов: по ним поверхность разворачивается в плоский прямоугольник. Они не
+    /// меняются со временем, поэтому поправка углов не возит привязанное по поверхности.
+    pub main: Option<Corners>,
     /// Где углы рамки сейчас. Отсчёт тот же, что у привязанного.
     pub shown: Corners,
 }
 
 impl SurfaceSight {
     /// Где на экране поверхность, пока углы рамки стоят как `outline_at`.
-    fn lying(&self, outline_at: Corners) -> Option<Quad> {
+    fn lying(&self, corners: Option<Corners>, outline_at: Corners) -> Option<Quad> {
         let to_screen = Projection::between(&self.outline.into(), &outline_at.into())?;
-        to_screen.apply_quad(&self.fitted.unwrap_or(self.outline).into())
+        to_screen.apply_quad(&corners.unwrap_or(self.outline).into())
     }
 
     pub fn corners(&self) -> Option<Corners> {
-        self.lying(self.shown).map(Corners::from)
+        self.lying(self.fitted, self.shown).map(Corners::from)
     }
 
     /// Как кладётся на поверхность то, что привязали, когда углы рамки стояли как `home`.
@@ -146,13 +149,13 @@ impl SurfaceSight {
     /// картинка ложится по ним: прямоугольник тех же размеров превращается в поверхность.
     pub(super) fn laid_from(&self, home: Corners) -> Option<Projection> {
         let flat = self.flat_from(home)?;
-        Projection::between(&flat.into(), &self.lying(self.shown)?)
+        Projection::between(&flat.into(), &self.lying(self.fitted, self.shown)?)
     }
 
     /// Плоский четырёхугольник, который ложится ровно на поверхность.
     pub(super) fn flat_from(&self, home: Corners) -> Option<Corners> {
-        let then = Corners::from(self.lying(home)?);
-        if self.fitted.is_some() {
+        let then = Corners::from(self.lying(self.main, home)?);
+        if self.main.is_some() {
             then.straightened().map(|flat| flat.corners())
         } else {
             Some(then)
@@ -181,6 +184,7 @@ mod tests {
         SurfaceSight {
             outline: OUTLINE.corners(),
             fitted,
+            main: fitted,
             shown,
         }
     }

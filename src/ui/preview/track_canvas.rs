@@ -108,7 +108,7 @@ fn work_on_open(
         let known = document.tracked_objects().get(object);
         let surface = shown.zip(known).map(|(shown, known)| ShownSurface {
             object,
-            fitted: known.surface(),
+            fit: known.surface(),
             shown,
             at,
         });

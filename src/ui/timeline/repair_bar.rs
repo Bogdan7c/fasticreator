@@ -65,6 +65,12 @@ const HIDE: Choice = choice(
     RepairWay::Hide,
 );
 
+const AGREE: Choice = choice(
+    "Leave hidden",
+    "The object is really out of sight here",
+    RepairWay::Hide,
+);
+
 impl RepairBar {
     const fn text(self) -> &'static str {
         match self {
@@ -83,7 +89,7 @@ impl RepairBar {
             Self::At(None) => &[FURTHER],
             Self::At(Some(Trust::Sure)) => &[FROM_HERE],
             Self::At(Some(Trust::Doubtful)) => &[AGAIN, GLIDE, HIDE],
-            Self::At(Some(Trust::Hidden)) => &[AGAIN, GLIDE],
+            Self::At(Some(Trust::Hidden)) => &[AGAIN, GLIDE, AGREE],
         }
     }
 

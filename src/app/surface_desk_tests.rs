@@ -84,7 +84,8 @@ fn finish(window: &mut Window) {
 
 fn surface(window: &Window, object: ObjectId) -> Option<Corners> {
     let objects = window.harness.state().document().tracked_objects();
-    objects.get(object).unwrap().surface()
+    let object = objects.get(object).unwrap();
+    object.surface().main().map(|key| key.corners)
 }
 
 fn worst(first: Corners, second: Corners) -> f32 {

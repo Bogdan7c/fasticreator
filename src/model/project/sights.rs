@@ -107,7 +107,8 @@ impl ObjectView {
             pose: picture.pose_to_frame(&pose),
             surface: SurfaceSight {
                 outline: self.object.outline().corners(),
-                fitted: self.object.surface(),
+                fitted: self.object.surface().at(source),
+                main: self.object.surface().main().map(|key| key.corners),
                 shown: picture.corners_to_frame(corners),
             },
             presence: 1.0,

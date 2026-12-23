@@ -4,7 +4,7 @@ use crate::model::{
     keyframe::StyleParameter,
     project::TrackingEdit,
     tracking::{
-        Corners,
+        Corners, FitEdit,
         scene::{Scene, WIDTH, seconds, tilted_corners},
     },
 };
@@ -53,7 +53,13 @@ fn fitted(at: f64) -> Scene {
         .object_on_clip(host, known.path(), known.outline())
         .unwrap();
     let corners = shown.surface_from_frame(seconds(at), on_frame(tilted_corners(at)));
-    let edit = TrackingEdit::Surface { object, corners };
+    let edit = TrackingEdit::Surface {
+        object,
+        edit: FitEdit::Put {
+            at: seconds(at),
+            corners: corners.unwrap(),
+        },
+    };
     scene.project.edit_tracking(edit).unwrap();
     scene
 }

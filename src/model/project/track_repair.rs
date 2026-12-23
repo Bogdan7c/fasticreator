@@ -1,9 +1,9 @@
 //! Починка пути на монтаже: что и откуда искать заново, если рамку поправили на экране.
-use super::{ObjectOnClip, Project, TrackPlace};
+use super::{Follower, ObjectOnClip, Project, TrackFor, TrackPlace};
 use crate::model::{
     ids::{ClipId, ObjectId},
     time::{Time, TimeSpan},
-    tracking::{MotionPath, Outline, Patch, Pose, Stretch, Trust},
+    tracking::{Beginning, MotionPath, Outline, Patch, Pose, Stretch, Trust},
 };
 
 /// Как починить путь.
@@ -15,6 +15,8 @@ pub struct TrackRepair {
     pub place: TrackPlace,
     /// Поправленная рамка относительно первой.
     start: Pose,
+    /// Рамку поставил человек, а не взяли с прежнего пути.
+    pub is_placed: bool,
 }
 
 impl Project {
@@ -26,7 +28,8 @@ impl Project {
         let is_here = clip.timeline().contains(at) && clip.media_source() == Some(object.source());
         is_here.then(|| {
             let watched = clip.source_range();
-            object.path().stretch_at(clip.frame_moment_at(at), watched)
+            let moment = clip.frame_moment_at(at);
+            object.path().stretch_at(moment, watched, object.checked())
         })
     }
 
@@ -52,10 +55,12 @@ impl Project {
             size: first.size.times(start.scale),
             rotation: first.rotation + start.rotation,
         };
-        // Уверенный путь поправили рукой: стыковать его с прежним незачем.
+        let around = known.path().with_neighbours(stretch.span);
         let span = match stretch.trust {
-            Some(Trust::Sure) => stretch.span,
-            _ => known.path().with_neighbours(stretch.span),
+            // Уверенный путь поправили рукой: начало с прежним стыковать незачем, а конец сойдётся
+            // с кадром, который человек уже проверил.
+            Some(Trust::Sure) => TimeSpan::new(stretch.span.start(), around.end()),
+            _ => around,
         };
         outline.is_sound().then_some(TrackRepair {
             object,
@@ -71,7 +76,43 @@ impl Project {
                 ),
             },
             start,
+            is_placed: moved.is_some(),
         })
+    }
+
+    /// Плохие места предмета на монтаже рядом с выделенным клипом: моменты, с которых они
+    /// начинаются, по порядку.
+    pub fn troubles_near(&self, near: ClipId, object: ObjectId) -> Vec<Time> {
+        let known = self.clip(near).zip(self.tracked_objects().get(object));
+        let Some((own, known)) = known else {
+            return Vec::new();
+        };
+        let hosts = if own.media_source() == Some(known.source()) {
+            vec![own]
+        } else {
+            self.clips_to_track(TrackFor::Follower(Follower::Clip(near)))
+        };
+        let spans = known
+            .path()
+            .troubles(self.is_surface_used(object), known.checked());
+        let hosts = hosts
+            .into_iter()
+            .filter(|clip| clip.media_source() == Some(known.source()));
+        let mut found: Vec<Time> = hosts
+            .flat_map(|clip| {
+                let shown = clip.source_range();
+                spans.iter().filter_map(move |span| {
+                    let start = span.start().max(shown.start());
+                    let end = Time::from_ticks(span.end().min(shown.end()).ticks() - 1);
+                    // У обратного хода плохое место начинается с последнего кадра.
+                    let (first, last) = (clip.timeline_time_of(start), clip.timeline_time_of(end));
+                    (start <= end).then(|| first.min(last).max(clip.start()))
+                })
+            })
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found
     }
 
     /// Путь предмета вместе с тем, что нашла починка. `None` — предмета уже нет.
@@ -82,6 +123,10 @@ impl Project {
             found,
             start: repair.start,
             outline: known.outline(),
+            beginning: match repair.stretch.trust {
+                Some(Trust::Sure) => Beginning::Placed,
+                _ => Beginning::Joined,
+            },
         };
         known.path().mended(patch, repair.place.drawn_at)
     }

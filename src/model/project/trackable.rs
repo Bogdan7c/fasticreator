@@ -68,7 +68,7 @@ pub struct ObjectOnClip<'a> {
 
 impl Clip {
     /// Момент файла, кадр которого виден в момент монтажа `at`.
-    pub(super) fn frame_moment_at(&self, at: Time) -> Time {
+    pub fn frame_moment_at(&self, at: Time) -> Time {
         let source = self.source_time_at(at);
         match self.motion() {
             // Конец материала клипу уже не принадлежит: назад он идёт с предыдущего кадра.
@@ -290,12 +290,18 @@ impl ObjectOnClip<'_> {
         self.path.is_surface_sure_at(self.clip.frame_moment_at(at))
     }
 
-    /// Углы плоской поверхности в кадре проекта. `fitted` — где их поставили в первом кадре; без
+    /// Кадр файла, который виден в момент монтажа `at`.
+    pub fn frame_from(&self, at: Time) -> Time {
+        self.path.frame_from(self.clip.frame_moment_at(at))
+    }
+
+    /// Углы плоской поверхности в кадре проекта. `fitted` — где они стояли бы в первом кадре; без
     /// этого поверхность — сама рамка.
     pub fn surface_at(&self, at: Time, fitted: Option<Corners>) -> Option<Corners> {
         let sight = SurfaceSight {
             outline: self.outline.corners(),
             fitted,
+            main: fitted,
             shown: self.tilted_corners_at(at),
         };
         sight.corners()

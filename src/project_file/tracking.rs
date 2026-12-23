@@ -5,8 +5,8 @@ use crate::model::{
     mask::MaskVector,
     time::Time,
     tracking::{
-        Corners, Follow, MotionPath, ObjectSpec, Outline, PathPoint, Pose, TrackedObject, Trust,
-        WhenHidden,
+        Corners, FitKey, Follow, MotionPath, ObjectSpec, Outline, PathPoint, Pose, SurfaceFit,
+        TrackedObject, Trust, WhenHidden,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -20,14 +20,31 @@ pub struct TrackedObjectFile {
     pub drawn_at_ticks: i64,
     /// Середина и стороны рамки в долях ширины картинки, поворот в градусах.
     pub outline: [f32; 5],
-    /// Углы плоской поверхности в первом кадре: x и y каждого по часовой стрелке от левого
-    /// верхнего.
+    /// Углы плоской поверхности, поставленные на разных кадрах. Нет — поверхность сама рамка.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub surface: Option<[f32; 8]>,
+    pub fit: Option<FitFile>,
+    /// Кадры, которые человек поправил или проверил.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checked_ticks: Vec<i64>,
     /// Кадры через точку с запятой: момент, x, y, размер, поворот, уверенность, восемь чисел
     /// углов на поверхности и уверенность в наклоне. Обычным списком минута пути заняла бы в файле
     /// десять тысяч строк.
     pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FitFile {
+    /// Кадр, на котором углы поставили первыми.
+    pub main_ticks: i64,
+    pub keys: Vec<FitKeyFile>,
+}
+
+/// Углы на одном кадре: x и y каждого в первом кадре предмета, по часовой стрелке от левого
+/// верхнего.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FitKeyFile {
+    pub at_ticks: i64,
+    pub corners: [f32; 8],
 }
 
 /// Привязка клипа или маски.
@@ -73,9 +90,34 @@ pub(super) fn object_file(object: &TrackedObject) -> TrackedObjectFile {
         source: object.source().value(),
         drawn_at_ticks: object.drawn_at().ticks(),
         outline: [center.x, center.y, size.x, size.y, rotation],
-        surface: object.surface().map(numbers_of),
+        fit: object.surface().main().map(|main| FitFile {
+            main_ticks: main.at.ticks(),
+            keys: object.surface().keys().iter().map(key_file).collect(),
+        }),
+        checked_ticks: object.checked().iter().map(|at| at.ticks()).collect(),
         path: points.collect::<Vec<_>>().join(";"),
     }
+}
+
+fn key_file(key: &FitKey) -> FitKeyFile {
+    FitKeyFile {
+        at_ticks: key.at.ticks(),
+        corners: numbers_of(key.corners),
+    }
+}
+
+/// `None` — такой поверхности не бывает.
+fn fit_of(file: &FitFile) -> Option<SurfaceFit> {
+    let keys = file.keys.iter().map(|key| {
+        Some(FitKey {
+            at: Time::from_ticks(key.at_ticks),
+            corners: corners_of(key.corners)?,
+        })
+    });
+    SurfaceFit::restored(
+        keys.collect::<Option<_>>()?,
+        Time::from_ticks(file.main_ticks),
+    )
 }
 
 fn numbers_of(corners: Corners) -> [f32; 8] {
@@ -120,7 +162,12 @@ pub(super) fn object_of(file: &TrackedObjectFile) -> Result<(ObjectId, ObjectSpe
         size: MaskVector::new(width, height),
         rotation,
     };
-    if !outline.is_sound() {
+    let checked: Vec<_> = file
+        .checked_ticks
+        .iter()
+        .map(|ticks| Time::from_ticks(*ticks))
+        .collect();
+    if !outline.is_sound() || !checked.is_sorted() {
         return Err(broken());
     }
     let spec = ObjectSpec {
@@ -128,10 +175,11 @@ pub(super) fn object_of(file: &TrackedObjectFile) -> Result<(ObjectId, ObjectSpe
         source: MediaId::from_value(file.source),
         drawn_at: Time::from_ticks(file.drawn_at_ticks),
         outline,
-        surface: match file.surface {
-            Some(numbers) => Some(corners_of(numbers).ok_or_else(broken)?),
-            None => None,
+        surface: match &file.fit {
+            Some(fit) => fit_of(fit).ok_or_else(broken)?,
+            None => SurfaceFit::default(),
         },
+        checked,
         path: points.and_then(MotionPath::new).ok_or_else(broken)?,
     };
     Ok((ObjectId::from_value(file.id), spec))

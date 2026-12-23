@@ -28,6 +28,16 @@ pub struct Patch<'a> {
     pub start: Pose,
     /// Первая рамка: её шириной меряется, сошлись ли старый путь с новым.
     pub outline: &'a Outline,
+    pub beginning: Beginning,
+}
+
+/// Как новый кусок начинается.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Beginning {
+    /// Подвинуться к старому пути: до куска он был верен.
+    Joined,
+    /// Встать ровно туда, куда рамку поставил человек: старый путь здесь уже уплыл.
+    Placed,
 }
 
 /// Насколько старый путь отличается от нового на общем кадре.
@@ -98,8 +108,9 @@ impl MotionPath {
     /// которую показывает клип.
     ///
     /// Сомнительное место чинится само по себе. Уверенное, но неверное — до конца пути: дальше
-    /// трекер вёл уже не то. За краем пути досматриваем остаток клипа.
-    pub fn stretch_at(&self, at: Time, watched: TimeSpan) -> Stretch {
+    /// трекер вёл уже не то. Кадры из `checked` человек уже проверил: дальше ближайшего из них
+    /// уверенный путь не трогаем. За краем пути досматриваем остаток клипа.
+    pub fn stretch_at(&self, at: Time, watched: TimeSpan, checked: &[Time]) -> Stretch {
         let points = self.points();
         let trust = self.trust_at(at);
         let last = points[points.len() - 1].from;
@@ -111,7 +122,9 @@ impl MotionPath {
             }
             Some(Trust::Sure) => {
                 let shown = points.partition_point(|point| point.from <= at) - 1;
-                TimeSpan::new(points[shown].from, self.end())
+                let start = points[shown].from;
+                let known = checked.iter().find(|known| **known > start);
+                TimeSpan::new(start, known.map_or(self.end(), |known| *known))
             }
             Some(_) => self.shaky_around(at),
         };
@@ -164,6 +177,34 @@ impl MotionPath {
             first.checked_sub(1),
             Some(next).filter(|it| *it < points.len()),
         )
+    }
+
+    /// Места, где стоит посмотреть самому: трекер сомневался или потерял предмет. Если на предмете
+    /// что-то лежит (`needs_surface`), плохое место — и неуверенный наклон. Мгновения и куски, где
+    /// человек уже был, не в счёт.
+    pub fn troubles(&self, needs_surface: bool, checked: &[Time]) -> Vec<TimeSpan> {
+        let is_good = |point: &PathPoint| {
+            point.trust == Trust::Sure && (point.is_surface_sure || !needs_surface)
+        };
+        let mut found: Vec<TimeSpan> = Vec::new();
+        let points = self.points();
+        for (index, point) in points.iter().enumerate() {
+            if is_good(point) {
+                continue;
+            }
+            let end = points.get(index + 1).map_or(self.end(), |next| next.from);
+            match found.last_mut() {
+                Some(last) if point.from.ticks() - last.end().ticks() < BLINK.ticks() => {
+                    *last = TimeSpan::new(last.start(), end);
+                }
+                _ => found.push(TimeSpan::new(point.from, end)),
+            }
+        }
+        found.retain(|span| {
+            let is_long = span.end().ticks() - span.start().ticks() >= BLINK.ticks();
+            is_long && !checked.iter().any(|known| contains(*span, *known))
+        });
+        found
     }
 
     /// Ровный ход через кусок, по кадрам вокруг него. `None` — опереться не на что: вокруг куска
@@ -225,7 +266,14 @@ impl MotionPath {
         let (first, last) = (found[0].from, found[found.len() - 1].from);
         let (before, next) = self.around(patch.span);
         let seam = |index: Option<usize>| self.seam(index?, &patch, tilt);
-        let seams = (seam(before), seam(next));
+        let start = match patch.beginning {
+            Beginning::Joined => seam(before),
+            Beginning::Placed => Some(Seam {
+                at: found[0].from,
+                shift: Shift::NONE,
+            }),
+        };
+        let seams = (start, seam(next));
         let is_kept = |point: &&PathPoint| {
             !contains(patch.span, point.from) || point.from < first || last < point.from
         };
@@ -363,17 +411,22 @@ mod tests {
     }
 
     fn mend(old: &MotionPath, at: f64, watched: TimeSpan, slip: f32) -> MotionPath {
-        let stretch = old.stretch_at(seconds(at), watched);
+        let stretch = old.stretch_at(seconds(at), watched, &[]);
         let around = match stretch.trust {
             Some(Trust::Sure) => stretch.span,
             _ => old.with_neighbours(stretch.span),
         };
         let (found, start) = found(around, at, slip);
+        let beginning = match stretch.trust {
+            Some(Trust::Sure) => Beginning::Placed,
+            _ => Beginning::Joined,
+        };
         let patch = Patch {
             span: stretch.span,
             found: &found,
             start,
             outline: &OUTLINE,
+            beginning,
         };
         old.mended(patch, seconds(at)).unwrap()
     }
@@ -405,10 +458,82 @@ mod tests {
         points[130].trust = Trust::Sure;
         points[118].trust = Trust::Doubtful;
         let path = MotionPath::new(points).unwrap();
-        let stretch = path.stretch_at(seconds(4.6), span(0.0, 10.0));
+        let stretch = path.stretch_at(seconds(4.6), span(0.0, 10.0), &[]);
         assert_eq!(stretch.trust, Some(Trust::Hidden));
         assert_eq!(stretch.span.start(), path.points()[118].from);
         assert_eq!(stretch.span.end(), seconds(HIDDEN.end));
+    }
+
+    /// Путь уплыл с пятой секунды; на восьмой человек уже всё поправил, и дальше путь верен.
+    #[test]
+    fn a_new_search_stops_at_the_frame_a_human_has_checked() {
+        let mut points = path().points().to_vec();
+        for point in &mut points[180..240] {
+            point.pose.place.x += 0.03;
+            let away = MaskVector::new(0.03, 0.0);
+            point.surface = point.surface.map(|corner| corner.plus(away));
+        }
+        let old = MotionPath::new(points).unwrap();
+        let checked = [seconds(2.0), seconds(8.0), seconds(12.0)];
+        let stretch = old.stretch_at(seconds(6.0), span(0.0, 20.0), &checked);
+        assert_eq!(stretch.span, span(6.0, 8.0));
+        let around = TimeSpan::new(seconds(6.0), old.with_neighbours(stretch.span).end());
+        // Рамку поставили точно, а трекер к восьмой секунде снова немного уплыл.
+        let (exact, start) = found(around, 6.0, 0.0);
+        let drifted = exact.points().iter().map(|point| {
+            let passed = (point.from.ticks() - seconds(6.0).ticks()) as f32;
+            let away = 0.004 * passed / (seconds(8.0).ticks() - seconds(6.0).ticks()) as f32;
+            let away = MaskVector::new(away, 0.0);
+            PathPoint {
+                pose: Pose {
+                    place: point.pose.place.plus(away),
+                    ..point.pose
+                },
+                surface: point.surface.map(|corner| corner.plus(away)),
+                ..*point
+            }
+        });
+        let found = MotionPath::new(drifted.collect()).unwrap();
+        let patch = Patch {
+            span: stretch.span,
+            found: &found,
+            start,
+            outline: &OUTLINE,
+            beginning: Beginning::Placed,
+        };
+        let mended = old.mended(patch, seconds(6.0)).unwrap();
+        assert_eq!(mended.points().len(), old.points().len());
+        // Кадр поправки стоит точно, стык сошёлся, увод между ними убран.
+        for at in [6.0, 6.5, 7.0, 7.9, 8.0, 9.0] {
+            assert!(miss(&mended, at) < 1e-3, "{at}: {}", miss(&mended, at));
+        }
+        assert_eq!(mended.points()[240..], old.points()[240..]);
+        assert_eq!(mended.points()[..180], old.points()[..180]);
+    }
+
+    #[test]
+    fn troubles_are_long_unchecked_and_joined() {
+        let mut points = path().points().to_vec();
+        // Мгновение сомнения; длинное сомнение с проблеском внутри; потерянный наклон.
+        points[30].trust = Trust::Doubtful;
+        for point in &mut points[60..90] {
+            point.trust = Trust::Doubtful;
+        }
+        points[75].trust = Trust::Sure;
+        for point in &mut points[200..220] {
+            point.is_surface_sure = false;
+        }
+        let path = MotionPath::new(points).unwrap();
+        let frame = |index: usize| path.points()[index].from;
+        let doubt = TimeSpan::new(frame(60), frame(90));
+        let hidden = span(HIDDEN.start, HIDDEN.end);
+        let tilt = TimeSpan::new(frame(200), frame(220));
+        assert_eq!(path.troubles(false, &[]), [doubt, hidden]);
+        assert_eq!(path.troubles(true, &[]), [doubt, hidden, tilt]);
+        assert_eq!(
+            path.troubles(true, &[frame(70), seconds(9.0)]),
+            [hidden, tilt]
+        );
     }
 
     #[test]
@@ -453,13 +578,14 @@ mod tests {
     #[test]
     fn a_search_that_stopped_early_leaves_the_rest_as_it_was() {
         let old = path();
-        let stretch = old.stretch_at(seconds(4.5), span(0.0, 10.0));
+        let stretch = old.stretch_at(seconds(4.5), span(0.0, 10.0), &[]);
         let (found, start) = found(span(4.2, 4.7), 4.5, 0.0);
         let patch = Patch {
             span: stretch.span,
             found: &found,
             start,
             outline: &OUTLINE,
+            beginning: Beginning::Joined,
         };
         let mended = old.mended(patch, seconds(4.5)).unwrap();
         assert_eq!(mended.points().len(), old.points().len());
@@ -483,7 +609,7 @@ mod tests {
     #[test]
     fn a_stretch_is_glided_across_or_declared_hidden() {
         let old = path();
-        let bad = old.stretch_at(seconds(4.5), span(0.0, 10.0)).span;
+        let bad = old.stretch_at(seconds(4.5), span(0.0, 10.0), &[]).span;
         let glided = old.glided(bad).unwrap();
         assert!(miss(&glided, 4.5) < 1e-2);
         assert_eq!(glided.trust_at(seconds(4.5)), Some(Trust::Sure));

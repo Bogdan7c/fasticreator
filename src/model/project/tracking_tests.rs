@@ -122,6 +122,7 @@ fn tracking_again_keeps_the_links_and_the_name() {
     let retrack = TrackingEdit::Mend {
         object,
         path: MotionPath::new(points).unwrap(),
+        checked: None,
     };
     scene.project.edit_tracking(retrack).unwrap();
     let name = "Red car".to_owned();
