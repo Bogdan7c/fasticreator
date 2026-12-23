@@ -65,6 +65,17 @@ pub enum SurfacePart {
 #[derive(Debug, Clone, Default)]
 struct Fitting {
     grip: Option<SurfaceGrip>,
+    /// Насколько отошли от кадра, чтобы видеть все углы, и на каком кадре это решили.
+    view: Option<(StepBack, f32)>,
+}
+
+/// Для чего отходят от кадра. Пока это не сменилось, картинка обратно не приближается.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepBack {
+    /// Монтаж стоит на этом кадре.
+    Still(Time),
+    /// Монтаж играет: на каждом кадре углы в другом месте, и картинка «дышала» бы.
+    Playing,
 }
 
 /// Поправка рамки открытого предмета. В документ она не попадает: это место, откуда искать.
@@ -240,6 +251,24 @@ impl TrackTool {
         }
     }
 
+    /// Во сколько раз уменьшить кадр, чтобы все углы были под рукой. `needed` — сколько нужно
+    /// нынешним углам.
+    ///
+    /// На одном кадре и на ходу картинка только отходит и обратно не прыгает: углы ставят по очереди, и
+    /// следующий должен остаться там, где его видели. Пока угол держат, она стоит на месте.
+    pub fn step_back(&mut self, at: StepBack, needed: f32) -> f32 {
+        let Some(fitting) = &mut self.fitting else {
+            return 1.0;
+        };
+        let share = match fitting.view {
+            Some((_, share)) if fitting.grip.is_some() => share,
+            Some((known, share)) if known == at => share.min(needed),
+            _ => needed,
+        };
+        fitting.view = Some((at, share));
+        share
+    }
+
     pub fn held_surface(&self) -> Option<SurfaceGrip> {
         self.fitting.as_ref()?.grip
     }
@@ -341,6 +370,33 @@ mod tests {
             (tool.fitted_object(), tool.open_object()),
             (None, Some(object))
         );
+    }
+
+    #[test]
+    fn the_picture_does_not_jump_while_corners_are_set() {
+        let still = |ticks| StepBack::Still(Time::from_ticks(ticks));
+        let (first, second) = (still(0), still(1000));
+        let mut tool = TrackTool::default();
+        assert_eq!(tool.step_back(first, 0.5), 1.0, "углов не ставят");
+        tool.fit(ObjectId::from_value(1));
+        assert_eq!(tool.step_back(first, 0.5), 0.5);
+        assert_eq!(tool.step_back(first, 0.9), 0.5, "обратно не прыгает");
+        let from = MaskVector::new(0.0, 0.0);
+        tool.hold_surface(Some(SurfaceGrip {
+            part: SurfacePart::Whole,
+            from,
+            corners: Corners([from; 4]),
+        }));
+        assert_eq!(tool.step_back(first, 0.4), 0.5, "угол в руке");
+        tool.hold_surface(None);
+        assert_eq!(tool.step_back(first, 0.4), 0.4);
+        assert_eq!(
+            tool.step_back(second, 1.0),
+            1.0,
+            "на другом кадре всё видно"
+        );
+        assert_eq!(tool.step_back(StepBack::Playing, 0.6), 0.6);
+        assert_eq!(tool.step_back(StepBack::Playing, 1.0), 0.6, "на ходу тоже");
     }
 
     #[test]

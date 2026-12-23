@@ -7,7 +7,8 @@ use crate::model::{
     media::MediaKind,
     time::{Time, TimeSpan},
     tracking::{
-        Corners, MotionPath, Outline, Pose, SurfaceSight, TrackedObject, Trust, WhenHidden,
+        Corners, MotionPath, Outline, Pose, SurfaceFit, SurfaceSight, TrackedObject, Trust,
+        WhenHidden,
     },
 };
 use projection::Projection;
@@ -305,6 +306,24 @@ impl ObjectOnClip<'_> {
             shown: self.tilted_corners_at(at),
         };
         sight.corners()
+    }
+
+    /// Контур предмета, каким его видит человек: углы поверхности вместе со всеми поправками. Пока
+    /// углов никто не ставил, это рамка трекера.
+    pub fn outline_at(&self, at: Time, fit: &SurfaceFit) -> Corners {
+        let fitted = fit.at(self.frame_from(at));
+        let surface = fitted.and_then(|corners| self.surface_at(at, Some(corners)));
+        surface.unwrap_or_else(|| self.tilted_corners_at(at))
+    }
+
+    /// Середина этого контура: по ней рисуют путь предмета.
+    pub fn middle_at(&self, at: Time, fit: &SurfaceFit) -> MaskVector {
+        if fit.is_empty() {
+            return self.pose_at(at).place;
+        }
+        let corners = self.outline_at(at, fit).0.into_iter();
+        let sum = corners.fold(MaskVector::new(0.0, 0.0), MaskVector::plus);
+        sum.times(0.25)
     }
 
     /// Обратное к [`Self::surface_at`]: углы, расставленные на кадре `at`, в первом кадре

@@ -20,6 +20,7 @@ mod hint;
 mod mask_canvas;
 mod mask_figure;
 mod pick_ring;
+mod step_back;
 mod surface_canvas;
 mod title_canvas;
 mod title_keys;
@@ -263,9 +264,11 @@ pub fn show(
     let frame_size = fit_frame(available, aspect, state.player.preview_zoom);
     // Место под кадр: полоса минус строка транспорта.
     let frame_area = (available.y - transport::HEIGHT).max(MIN_FRAME_AREA_HEIGHT);
+    let stage_size = Vec2::new(available.x, frame_area);
+    // Углы поверхности бывают за краем кадра: тогда отходим, чтобы их было видно.
+    let frame_size = frame_size * step_back::share(ui, state, document, frame_size, stage_size);
     // Выделяем единую область preview. Её rect затем одновременно задаёт clipping и canvas pointer capture.
-    let (frame_area_rect, _) =
-        ui.allocate_exact_size(Vec2::new(available.x, frame_area), Sense::hover());
+    let (frame_area_rect, _) = ui.allocate_exact_size(stage_size, Sense::hover());
     // Центрируем готовый fit/zoom rect математически: здесь нет константы под конкретное разрешение.
     let frame_rect = Rect::from_center_size(frame_area_rect.center(), frame_size);
     let stage = ui.painter().with_clip_rect(frame_area_rect);

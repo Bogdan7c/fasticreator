@@ -15,7 +15,7 @@ use crate::{
         mask::MaskVector,
         project::{DrawnBox, ObjectOnClip, Project},
         time::Time,
-        tracking::Trust,
+        tracking::{Corners, SurfaceFit, Trust},
     },
     state::{UiState, canvas::ProjectPoint, surface_search::SurfacePhase},
 };
@@ -122,6 +122,16 @@ fn work_on_open(
     }
     track_fix_canvas::show(ui, placement, brush, state, shown, at);
     Some(Vec::new())
+}
+
+/// Углы, которые сейчас ставят. `None` — никаких, или предмета на этом кадре не видно.
+pub(super) fn corners_in_hand(state: &UiState, document: &Project) -> Option<Corners> {
+    let object = state.track_tool.fitted_object()?;
+    let at = document.shown_time(state.player.playhead());
+    let shown = open_on_clip(state, document, at)?;
+    clip_in_sight(document, shown.clip().id(), at)?;
+    let known = document.tracked_objects().get(object)?;
+    Some(shown.outline_at(at, known.surface()))
 }
 
 /// Открытый предмет на том клипе, который показывает его рядом с выделенным.
@@ -237,33 +247,43 @@ fn paint_objects(brush: &Brush<'_>, state: &UiState, document: &Project, at: Tim
         if let Some(path) = path
             && let Some(shown) = document.object_on_clip(search.clip, path, &search.outline)
         {
-            paint_object(brush, document, &shown, at);
+            // Поправки углов относятся к прежнему пути, а не к тому, который ещё ищут.
+            paint_object(brush, document, &shown, &SurfaceFit::default(), at);
         }
     }
     // Предмет, который чинят, уже показал поиск, а поправляемую рамку рисует её инструмент.
     let open = tool.open_object().filter(|it| !tool.is_repairing(*it));
-    if open.is_some()
+    let known = open.and_then(|object| document.tracked_objects().get(object));
+    if let Some(known) = known
         && let Some(shown) = open_on_clip(state, document, at)
     {
         if tool.fixed_object().is_some() {
-            brush.path(&shown);
+            // Возвращают рамку самого трекера, поэтому и путь здесь его.
+            brush.path(&shown, &SurfaceFit::default());
         } else if tool.fitted_object().is_none() {
             // Под углами поверхности линия пути только мешала бы.
-
-            paint_object(brush, document, &shown, at);
+            paint_object(brush, document, &shown, known.surface(), at);
         }
     }
 }
 
-fn paint_object(brush: &Brush<'_>, document: &Project, shown: &ObjectOnClip<'_>, at: Time) {
+/// `fit` — поправленные углы поверхности: без них на кадре осталась бы рамка, которой человек уже не
+/// верит.
+fn paint_object(
+    brush: &Brush<'_>,
+    document: &Project,
+    shown: &ObjectOnClip<'_>,
+    fit: &SurfaceFit,
+    at: Time,
+) {
     if clip_in_sight(document, shown.clip().id(), at).is_none() {
         return;
     }
-    brush.path(shown);
+    brush.path(shown, fit);
     let Some(trust) = shown.trust_at(at) else {
         return;
     };
-    let corners = shown.tilted_corners_at(at).0;
+    let corners = shown.outline_at(at, fit).0;
     let corners = corners.map(|corner| brush.on_screen(corner));
     // Пунктир: предмета не видно, и рамка стоит по догадке.
     if trust == Trust::Hidden {
@@ -358,7 +378,7 @@ impl Brush<'_> {
     }
 
     /// Линия, по которой едет середина предмета. Там, где предмета не видно, она прерывистая.
-    fn path(&self, shown: &ObjectOnClip<'_>) {
+    fn path(&self, shown: &ObjectOnClip<'_>, fit: &SurfaceFit) {
         let (start, end) = (shown.clip().start(), shown.clip().end());
         let length = end.ticks() - start.ticks();
         let steps = (0..=PATH_STEPS).map(|step| {
@@ -370,7 +390,7 @@ impl Brush<'_> {
         let mut is_seen = None;
         for at in steps {
             let sees = shown.trust_at(at).map(|trust| trust != Trust::Hidden);
-            let place = self.on_screen(shown.pose_at(at).place);
+            let place = self.on_screen(shown.middle_at(at, fit));
             if sees != is_seen {
                 // Новый кусок начинается там, где кончился прежний: в линии нет дыр.
                 let joint = run.last().copied();

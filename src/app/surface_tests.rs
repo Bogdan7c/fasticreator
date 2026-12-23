@@ -6,7 +6,9 @@ use super::{
 use crate::model::{
     ids::{ClipId, ObjectId},
     mask::MaskVector,
-    tracking::{Corners, projected},
+    project::TrackingEdit,
+    time::Time,
+    tracking::{Corners, FitEdit, projected},
 };
 use egui::{Key, Modifiers, Pos2, Vec2};
 use egui_kittest::kittest::Queryable as _;
@@ -210,4 +212,83 @@ fn escape_and_another_selection_leave_the_corners() {
     window.settle();
     assert_eq!(window.app().state.track_tool.fitted_object(), None);
     assert_eq!(surface(&window, object), None);
+}
+
+/// Ставит углы поверхности в пикселях проекта на кадре `at`.
+fn put_corners(window: &mut Window, title: ClipId, object: ObjectId, at: f64, corners: Corners) {
+    let first = {
+        let document = window.app().document();
+        let host = document.host_near(title, object, seconds(at)).unwrap();
+        let known = document.tracked_objects().get(object).unwrap();
+        let shown = document.object_on_clip(host.id(), known.path(), known.outline());
+        shown.unwrap().surface_from_frame(seconds(at), corners)
+    };
+    let edit = FitEdit::Put {
+        at: seconds(at),
+        corners: first.expect("углы верны"),
+    };
+    let edit = TrackingEdit::Surface { object, edit };
+    window.app().edit_tracking(edit);
+    window.settle();
+}
+
+#[test]
+fn corners_outside_the_frame_are_still_in_reach() {
+    let (mut window, title, object) = attached();
+    window.click("Follow surface");
+    window.seek(0.0);
+    // Верх поверхности ушёл далеко за верхний край кадра.
+    const UP: f32 = -2200.0;
+    let far = [(-300.0, UP), (300.0, UP), (300.0, 100.0), (-300.0, 100.0)];
+    let far = Corners(far.map(|(x, y)| MaskVector::new(x, y)));
+    put_corners(&mut window, title, object, 0.0, far);
+    window.click("Adjust…");
+    // Картинка отходит плавно: ждём, пока остановится.
+    (0..30).for_each(|_| window.harness.step());
+    let stage = window.harness.get_by_label("Corners of the surface").rect();
+    let width = window.app().document().settings().frame_size().width() as f32;
+    // Без отхода кадр занимает всю ширину сцены, и угол стоял бы выше неё.
+    let points = (stage.width() - 20.0) / width;
+    assert!(
+        -UP * points > stage.height() / 2.0,
+        "иначе проверять нечего"
+    );
+    let points = (stage.height() / 2.0 - 24.0) / -UP;
+    let corner = stage.center() + Vec2::new(-300.0, UP) * points;
+    let before = surface(&window, object).unwrap();
+    drag(&mut window, corner, Vec2::new(0.0, 30.0));
+    let after = surface(&window, object).unwrap();
+    assert!(after.0[0].y > before.0[0].y + 1e-3, "{after:?}");
+    assert!(after.0[1].minus(before.0[1]).length() < 1e-4);
+}
+
+#[test]
+fn the_outline_on_the_picture_is_the_corrected_surface() {
+    let (mut window, title, object) = attached();
+    window.click("Follow surface");
+    window.seek(0.0);
+    let wanted = [(-90.0, -50.0), (120.0, -40.0), (110.0, 60.0), (-80.0, 70.0)];
+    let wanted = Corners(wanted.map(|(x, y)| MaskVector::new(x, y)));
+    let drawn = |window: &mut Window| {
+        let document = window.app().document();
+        let host = document.host_near(title, object, Time::ZERO).unwrap();
+        let known = document.tracked_objects().get(object).unwrap();
+        let shown = document.object_on_clip(host.id(), known.path(), known.outline());
+        let shown = shown.unwrap();
+        let fit = known.surface();
+        (
+            shown.outline_at(Time::ZERO, fit),
+            shown.middle_at(Time::ZERO, fit),
+            shown.tilted_corners_at(Time::ZERO),
+            shown.pose_at(Time::ZERO).place,
+        )
+    };
+    let (outline, middle, tracker, place) = drawn(&mut window);
+    assert_eq!((outline, middle), (tracker, place), "углов ещё не ставили");
+    put_corners(&mut window, title, object, 0.0, wanted);
+    let (outline, middle, ..) = drawn(&mut window);
+    for (drawn, wanted) in outline.0.iter().zip(&wanted.0) {
+        assert!(drawn.minus(*wanted).length() < 0.1, "{outline:?}");
+    }
+    assert!(middle.minus(MaskVector::new(15.0, 10.0)).length() < 0.1);
 }
