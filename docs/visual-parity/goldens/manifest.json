@@ -12,12 +12,12 @@
   "images": [
     {
       "file": "blend-list.png",
-      "sha256": "9520e31c5c449c54f3c2e05051a4403bea7f4e522d576120e22182ec00afeecf",
+      "sha256": "97f19f53d70909c6c2de1e94660b7db5135644fec41d93cd8cd2144b6dd419a5",
       "pixels": "1360x1100"
     },
     {
       "file": "captions-made.png",
-      "sha256": "9d04dc53bd76cf882a5d07a076ee70bce823949c5162c67a8b5979a88de8dfcf",
+      "sha256": "63fd696ac5aec08e6e545e49565ea4af9721dc360c6ee7f9e6bd309787e7c95e",
       "pixels": "1360x780"
     },
     {
@@ -32,12 +32,12 @@
     },
     {
       "file": "clean-voice.png",
-      "sha256": "c6d856c86ec3cb24b91d6bc52ebe4b16bcd1ae4cd0fd38e0f884d52207b1c620",
+      "sha256": "46501cdaa875c8b7682985511da5b58aaf8398b362865c41fd55366c1c1d6c0c",
       "pixels": "1360x780"
     },
     {
       "file": "compound-clip.png",
-      "sha256": "a02d4e013dbeb9565a47e70d55ca3b64302496f487f494914581477037aaf89f",
+      "sha256": "fb63fb36e6d1b8e60335d50fdf4f4c46390f2a2545f65f9f1b8ed7f22386e9d7",
       "pixels": "1360x780"
     },
     {
@@ -107,17 +107,17 @@
     },
     {
       "file": "easing-menu.png",
-      "sha256": "5dde527d40dbf75a93b0b05ba0cdc2f17f4b0e58954b282028c09d26749cc0b8",
+      "sha256": "b83b6b9777cd401bfe79fc93f1261c58ee699f6c54601e7bbb238c00a2dde3a7",
       "pixels": "1360x780"
     },
     {
       "file": "effect-knobs.png",
-      "sha256": "4ebc628f60a8650121b746ea449c09899764b7aa8340c106e9eb1869c8257259",
+      "sha256": "d292a8a3b013d89ca121b35837f1e18858548f121f9e843f0869860be95b32e7",
       "pixels": "1360x1240"
     },
     {
       "file": "effects.png",
-      "sha256": "9faad754a0465eebf3d0c7f26b26790098ce3429df0988eae0b67750eb29fcd5",
+      "sha256": "290c4520d28796d23cbd4b60c6116d1c4bb86e279aa026b54f19d7e589d3583e",
       "pixels": "1360x780"
     },
     {
@@ -212,17 +212,17 @@
     },
     {
       "file": "keyframes.png",
-      "sha256": "4dc7b0e1add35bfc77f653454e9c9f44bb97775090b5a57b52d353c6374c3683",
+      "sha256": "d895eaad0792080c0d9c765aabaaf95c1967612169474dce568327f966144693",
       "pixels": "1360x780"
     },
     {
       "file": "light-compound-clip.png",
-      "sha256": "ffc49a3521af16a8edb9766ae7c782662dfaea1ff5106b075623ae9fe88946d5",
+      "sha256": "eb46e122ae154b5075b9e9248773ae9e74669876f471f25153b62ec799b736b0",
       "pixels": "1360x780"
     },
     {
       "file": "light-effects-keyframes.png",
-      "sha256": "911b6535d0470e5bf678fee1d424aba1a33bc0733600efc8e98ace56b258141d",
+      "sha256": "1d8d14ed16f009e31a16c68d3c93435e8432567235942bf3689307f11a37594c",
       "pixels": "1360x780"
     },
     {
@@ -232,7 +232,7 @@
     },
     {
       "file": "light-export-dialog.png",
-      "sha256": "61d8756dd7c05085524d5703458b832cc9366868ca9654df386d31b394b9251b",
+      "sha256": "e6ff5209023924561885b9103aeb5a66b69904a7eecaf0cfbc9157516498ffff",
       "pixels": "1360x780"
     },
     {
@@ -242,7 +242,7 @@
     },
     {
       "file": "light-selected-video.png",
-      "sha256": "819421bd8f6618f1717a1ca9e4a9def9eaf219244f5b5ce5f844db08cc219bd2",
+      "sha256": "230207d6560b21553542bfc2c99358e77a2dbdb6446e9773a6c424e58ee15391",
       "pixels": "1360x780"
     },
     {
@@ -257,7 +257,7 @@
     },
     {
       "file": "light-speed-line.png",
-      "sha256": "ff4f7dce51d3804629e4cf878f1f9fbd11fcdcf290c6b36c411a7b09f14c84da",
+      "sha256": "3b0b49ceee1933a2424291a917518cfc4d1131b774b9f138aa5d792514402a50",
       "pixels": "1360x780"
     },
     {
@@ -267,12 +267,12 @@
     },
     {
       "file": "mask-contour.png",
-      "sha256": "0c503215082c8cdf85339240ceca72c7a51b3f4de5f6df1065c04f38be8f872d",
+      "sha256": "444b677c57d0cb26a7810319ce096497c21b89eb6f3f30e040aea08d231f1ea2",
       "pixels": "1360x1100"
     },
     {
       "file": "mask-shape.png",
-      "sha256": "a9d22754167b9d3338293e8db0fa2a25dd98f3dff60cc006e1838655cd757a07",
+      "sha256": "c1711c82f001b4ff77a12139cf4f33cd1b5a4e37475db54307551d77206e1efd",
       "pixels": "1360x1100"
     },
     {
@@ -282,7 +282,7 @@
     },
     {
       "file": "selected-video.png",
-      "sha256": "da583b8ad600070151676fea5c936dcf183d1abd9e610f4c1fac281b2185fd7a",
+      "sha256": "4cb2f0be494e0daec10df0ce3fa9ad0e3dab165e926719ddab39ae34b1c23702",
       "pixels": "1360x780"
     },
     {
@@ -307,17 +307,17 @@
     },
     {
       "file": "speed-line.png",
-      "sha256": "2fb9de68c36a4199e081832de111be4e09bd6957f62db18f6952e5788cff9352",
+      "sha256": "a57841cd4eed410e3e473b72f1e813529524b6d57041168d0abe15654383fc9a",
       "pixels": "1360x780"
     },
     {
       "file": "speed-point-menu.png",
-      "sha256": "de56d4a9e6b2056d760de45a0630b8a6c092bbd40d453eaf3215a962a825a321",
+      "sha256": "307da54ba93e01d1e419876b2c0e4c2ea590a39b0457b6b1a261f7a7537deab8",
       "pixels": "1360x780"
     },
     {
       "file": "text.png",
-      "sha256": "283f8b78a527d875868fb7c7fc707c19d839855a3618c979f25830f911b4ec1f",
+      "sha256": "1a0592725ea8d9521685f1a8ba22b2075bc4ee814effb8673ee0d5bdf75da032",
       "pixels": "1360x780"
     },
     {
@@ -342,7 +342,7 @@
     },
     {
       "file": "transitions.png",
-      "sha256": "6d616617f75ecfcb8fe38af7475e77f69b608e9b7da8bd08a430833bf41735aa",
+      "sha256": "5a3932c6826c44a0e1125d77aa69b49e28802b1e9fdb534bd6383957f59e2230",
       "pixels": "1360x780"
     },
     {
@@ -357,72 +357,72 @@
     },
     {
       "file": "wheels.png",
-      "sha256": "36639c7ed0fc553d8055f29d73f69c81c239067d764c9de65d3ad8cbf20c2741",
+      "sha256": "fd9c3be97a570742229c525caece7741c133138303791eee37e5dcdcc8ddbf72",
       "pixels": "1360x1100"
     },
     {
       "file": "light-wheels.png",
-      "sha256": "0d8a2da348775e27c6c98ae4b6242b8280e43a06434b684d3c25d08f6a2f93b8",
+      "sha256": "8da8fa5f01d7c89a313e03b394d097bf1e45c98427d44c6d2a42fc93e1876be4",
       "pixels": "1360x1100"
     },
     {
       "file": "wheels-low-window.png",
-      "sha256": "f9349b92a7f53caa4780c74571625eace10d14ed79194626544af905869408ed",
+      "sha256": "952bf2ae012690e4b4fed7a29469bcd14ead043b1bd8772f37d014ef54526328",
       "pixels": "1280x640"
     },
     {
       "file": "color-curves.png",
-      "sha256": "fc5ce25ba53869f0628a9c6f23033b8fcb0a336cf9a5c99f1806e3cb27115cb6",
+      "sha256": "fa9b00653cd441bbe86612123dc51884f536786c5a70a780a8e483014619ebac",
       "pixels": "1360x1100"
     },
     {
       "file": "color-hue.png",
-      "sha256": "63f9e514e9c34e7bc067f8c050721ef442888eab8851fe68b790e9c9dda74e26",
+      "sha256": "391f76609e06d5641c18015f7605f3cdac53e44b26ac5adeaef957b9a2e1fe85",
       "pixels": "1360x1100"
     },
     {
       "file": "color-ranges.png",
-      "sha256": "6ad670a0acde2b5608774a3a713f196bd107d84e20c3ec8e837b9b5ea12194c9",
+      "sha256": "9a520d7aea7957598f41d8b60f535cde6958e368390ef232bddedc17c0caa323",
       "pixels": "1360x1100"
     },
     {
       "file": "color-warper.png",
-      "sha256": "1717ed36e50e0f12df49e84866fee55d9a80e59447b171ef20941ba31ea8d252",
+      "sha256": "a20ab986eb4567e3a973e1aa9875c9d360cad5b03e638981268f4d367cf189b1",
       "pixels": "1360x1100"
     },
     {
       "file": "curve-knobs.png",
-      "sha256": "e47a047688a2d17cd31b90e28cb12fbc0c5f2adc698e1684f8d2aebd4421671a",
+      "sha256": "4d9eec9edeef3d23ae7693041356a2834ce2cb1e361dc6619cfc3517cfd89754",
       "pixels": "1360x1100"
     },
     {
       "file": "mesh-knobs.png",
-      "sha256": "d643b4eddd4b41d12842672e590f1990bb6c8758a7aa32afe4d2026afdbaffbc",
+      "sha256": "41028536208fade530472e4a04314a36f131479e63d80841e7d68e8b0a084038",
       "pixels": "1360x1100"
     },
     {
       "file": "gradient-knobs.png",
-      "sha256": "d41865c3a00cdf731ef8e0a0f740ddd3dc5dcf8a322b2463f80590dafa6ed7ec",
+      "sha256": "d49dd39310a72fe126a5776f42f91db45353690fc141de90ce953469099e02a2",
       "pixels": "1360x1100"
     },
     {
       "file": "effect-folders.png",
-      "sha256": "cc6187fcb13332258d969a540bc82676a3c16075baf0a1a519120fdfb2288566",
+      "sha256": "6f3e0e31ff2865784036b2ba3d5784b51edaace5b7ab8fd5030e380d98482183",
       "pixels": "1360x900"
     },
     {
       "file": "light-effect-folders.png",
-      "sha256": "bfb416ab58edb1d18182049c56b14c918824d660a3847fd3664d1cb0a0a634ba",
+      "sha256": "529991ceab2dc71166cf1758a3269128ec79c50642735ab39541fad58e0171c3",
       "pixels": "1360x900"
     },
     {
       "file": "shared-corrections.png",
-      "sha256": "c9db75148e859fcafca360d4dcd65a6f8adec8e8fae2d69b9ed23af66dca037a",
+      "sha256": "a71588d4eb1a42cc510c94df31ba0eeafbcd8a7b16ce5ce51532565ff6045c2e",
       "pixels": "1360x1100"
     },
     {
       "file": "color-range-mask.png",
-      "sha256": "c6a9b20ce7f48a17f82faec2d89e4e9272adfaf9b25c6872b53b05cbeca9bd69",
+      "sha256": "2bad5008bd0025c175e9aa0412e841d416f9a2463af24b09333b19cc6f7dfb8f",
       "pixels": "1360x1100"
     }
   ],

@@ -6,7 +6,7 @@ use super::{
     knob_owner::KnobOwner,
     knobs::{self, KnobPanel},
     live_preview::LivePreview,
-    rows::{Edits, NumberRowSpec, TypedRange, label_column, number_row, section_header},
+    rows::{Edits, Home, NumberRowSpec, TypedRange, label_column, number_row, section_header},
     selection_view::{InspectorSelection, PropertyValue, TRACK_LOCKED_REASON},
 };
 use crate::{
@@ -16,6 +16,7 @@ use crate::{
         transition_edit::{longest_transition, remove_transition, resize_transition},
     },
     effect_library::EffectLibrary,
+    library::DEFAULT_TRANSITION_DURATION,
     model::{
         creative::{EffectKind, Joint, Transition},
         effects::EffectTarget,
@@ -214,6 +215,7 @@ fn duration_row(
     let longest = longest_transition(document, transition)
         .as_secs_f64()
         .min(MAX_TRANSITION_SECONDS);
+    let usual = DEFAULT_TRANSITION_DURATION.as_secs_f64().min(longest);
     let frame = document.settings().frame_rate().frame_duration();
     let row = NumberRowSpec {
         label: "Duration",
@@ -224,6 +226,7 @@ fn duration_row(
         decimals: 2,
         step: 0.05,
         scale: SliderScale::Linear,
+        home: Home::At(usual as f32),
     };
     let seconds = PropertyValue::Single(transition.duration().as_secs_f64() as f32);
     if let Some(seconds) = number_row(ui, config, row, seconds, availability, &mut edits.drag).value

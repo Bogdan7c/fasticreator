@@ -4,7 +4,7 @@
 //! подправить. Выбранное сразу проигрывается в просмотре: на стоящем кадре его не видно.
 use super::{
     super::rows::{
-        HeaderButton, NumberRowSpec, TypedRange, combo_row, label_column, number_row,
+        HeaderButton, Home, NumberRowSpec, TypedRange, combo_row, label_column, number_row,
         section_header_with,
     },
     rows::TitleRows,
@@ -187,7 +187,17 @@ fn show_move(
             }
         });
     };
-    if let Some(duration) = seconds_row(ui, rows, "Duration", part.duration, 0.1..=5.0) {
+    // Остальные числа и есть вид анимации: тронешь одно, и она уже своя. К готовой возвращает её
+    // кнопка сверху.
+    let usual = preset.map(MovePreset::movement);
+    if let Some(duration) = seconds_row(
+        ui,
+        rows,
+        "Duration",
+        part.duration,
+        0.1..=5.0,
+        usual.map(|it| it.duration),
+    ) {
         change(rows, &|part| part.duration = duration);
     }
     if let Some(unit) = unit_row(ui, rows, part.unit) {
@@ -198,7 +208,9 @@ fn show_move(
             change(rows, &|part| part.order = order);
         }
         let hint = "Overlap";
-        if let Some(overlap) = plain_row(ui, rows, hint, 0.0..=100.0, "%", part.overlap) {
+        if let Some(overlap) =
+            plain_row(ui, rows, hint, 0.0..=100.0, "%", part.overlap, Home::Absent)
+        {
             change(rows, &|part| part.overlap = overlap);
         }
     }
@@ -223,7 +235,7 @@ fn show_move(
     for (label, range, suffix, knob) in knobs {
         let mut pose = part.pose;
         let value = *knob(&mut pose);
-        if let Some(value) = plain_row(ui, rows, label, range, suffix, value) {
+        if let Some(value) = plain_row(ui, rows, label, range, suffix, value, Home::Absent) {
             change(rows, &|part| *knob(&mut part.pose) = value);
         }
     }
@@ -262,10 +274,26 @@ fn show_cycle(ui: &mut Ui, rows: &mut TitleRows<'_, '_>, known: bool, cycle: Opt
             }
         });
     };
-    if let Some(period) = seconds_row(ui, rows, "One cycle", cycle.period, 0.1..=5.0) {
+    let usual = TextCycle::new(cycle.kind);
+    if let Some(period) = seconds_row(
+        ui,
+        rows,
+        "One cycle",
+        cycle.period,
+        0.1..=5.0,
+        Some(usual.period),
+    ) {
         change(rows, &|cycle| cycle.period = period);
     }
-    if let Some(value) = plain_row(ui, rows, "Strength", 0.0..=200.0, "%", cycle.strength) {
+    if let Some(value) = plain_row(
+        ui,
+        rows,
+        "Strength",
+        0.0..=200.0,
+        "%",
+        cycle.strength,
+        Home::At(usual.strength),
+    ) {
         change(rows, &|cycle| cycle.strength = value);
     }
     if let Some(unit) = unit_row(ui, rows, cycle.unit) {
@@ -322,6 +350,7 @@ fn plain_row(
     range: std::ops::RangeInclusive<f32>,
     suffix: &'static str,
     value: f32,
+    home: Home,
 ) -> Option<f32> {
     let spec = NumberRowSpec {
         label,
@@ -332,6 +361,7 @@ fn plain_row(
         decimals: 0,
         step: 1.0,
         scale: SliderScale::Linear,
+        home,
     };
     let shown = super::super::selection_view::PropertyValue::Single(value);
     let drag = &mut rows.edits.drag;
@@ -344,6 +374,7 @@ fn seconds_row(
     label: &'static str,
     value: Time,
     range: std::ops::RangeInclusive<f32>,
+    home: Option<Time>,
 ) -> Option<Time> {
     let spec = NumberRowSpec {
         label,
@@ -354,6 +385,7 @@ fn seconds_row(
         decimals: 2,
         step: 0.05,
         scale: SliderScale::Linear,
+        home: home.map_or(Home::Absent, |home| Home::At(home.as_secs_f64() as f32)),
     };
     let shown = super::super::selection_view::PropertyValue::Single(value.as_secs_f64() as f32);
     let drag = &mut rows.edits.drag;

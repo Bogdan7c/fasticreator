@@ -3,7 +3,8 @@ use super::super::{
     color_button::{Alpha, color_button},
     keys::keyframe_controls,
     rows::{
-        DragLifecycle, Edits, NumberRowSpec, RIGHT_MARGIN, TypedRange, label_column, number_row,
+        DragLifecycle, Edits, Home, NumberRowSpec, RIGHT_MARGIN, TypedRange, key_slot,
+        label_column, number_row, reset_beside,
     },
     selection_view::{InspectorSelection, PropertyValue},
 };
@@ -14,7 +15,7 @@ use crate::{
         keyframe::KeyframeParameter,
         text::{
             PART_SIZE_LIMITS, PartStyle, TextAlignment, TextColor, TextEdit, TextInk, TextMotion,
-            TextParameter, TextRange, TextUnitLabel,
+            TextParameter, TextRange, TextStyle, TextUnitLabel,
         },
     },
     widgets::{
@@ -23,13 +24,18 @@ use crate::{
         segmented::{self, segmented},
     },
 };
-use egui::{Align, Color32, Layout, Ui, Vec2};
+use egui::{Align, Color32, Layout, Rect, Ui, Vec2};
+
+/// Размер выделенных букв, при котором они не отличаются от остальных.
+const SAME_SIZE: f32 = 100.0;
 
 /// Всё, что нужно каждой строке.
 pub(super) struct TitleRows<'a, 'project> {
     pub(super) config: &'a AppConfig,
     pub(super) selection: &'a InspectorSelection<'project>,
     pub(super) availability: Availability,
+    /// Стиль нового титра в этом проекте: к нему возвращает сброс.
+    pub(super) usual: TextStyle,
     /// Выделенные буквы единственного титра: шрифт, размер и цвет достаются только им.
     pub(super) part: Option<TextRange>,
     pub(super) edits: &'a mut Edits,
@@ -83,8 +89,9 @@ impl TitleRows<'_, '_> {
             decimals: 0,
             step: 1.0,
             scale: SliderScale::Logarithmic,
+            home: Home::At(SAME_SIZE),
         };
-        let shown = PropertyValue::Single(style.size.unwrap_or(100.0));
+        let shown = PropertyValue::Single(style.size.unwrap_or(SAME_SIZE));
         let drag = &mut self.edits.drag;
         let row = number_row(ui, self.config, spec, shown, self.availability, drag);
         if let Some(percent) = row.value {
@@ -99,7 +106,7 @@ impl TitleRows<'_, '_> {
         let common = self.selection.title_style(|style| style.look.color);
         let color = style.color.or(common.single().copied());
         let color = color.unwrap_or(TextColor::WHITE);
-        if let Some(color) = self.color_row(ui, "Color", color) {
+        if let (Some(color), _) = self.color_row(ui, "Color", color) {
             self.apply(TextEdit::PartColor { range, color });
         }
     }
@@ -121,6 +128,7 @@ impl TitleRows<'_, '_> {
             decimals: 0,
             step: 1.0,
             scale: SliderScale::Linear,
+            home: Home::At(parameter.read(&self.usual)),
         };
         let row = number_row(
             ui,
@@ -148,22 +156,31 @@ impl TitleRows<'_, '_> {
     pub(super) fn color(&mut self, ui: &mut Ui, ink: TextInk, label: &'static str) {
         let shown = self.selection.title_style(|style| style.look.ink(ink));
         let color = shown.single().copied().unwrap_or(TextColor::WHITE);
-        if let Some(color) = self.color_row(ui, label, color) {
+        let usual = self.usual.look.ink(ink);
+        let (mut picked, slot) = self.color_row(ui, label, color);
+        if shown.single() != Some(&usual)
+            && reset_beside(ui, self.config, slot, label, self.availability)
+        {
+            picked = Some(usual);
+        }
+        if let Some(color) = picked {
             self.apply(TextEdit::Ink { ink, color });
         }
     }
 
+    /// Отдаёт новый цвет и место, где у числовых строк стоит ромбик.
     fn color_row(
         &mut self,
         ui: &mut Ui,
         label: &'static str,
         color: TextColor,
-    ) -> Option<TextColor> {
-        ui.horizontal(|row| {
+    ) -> (Option<TextColor>, Rect) {
+        let right = ui.max_rect().right();
+        let line = ui.horizontal(|row| {
             label_column(row, label, self.config);
             text_color_button(row, label, color, self.availability, &mut self.edits.drag)
-        })
-        .inner
+        });
+        (line.inner, key_slot(right, line.response.rect.center().y))
     }
 
     pub(super) fn alignment(&mut self, ui: &mut Ui) {

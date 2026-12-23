@@ -1,6 +1,6 @@
 //! Режим наложения: список, где наведение сразу показывает результат в просмотре.
 use super::live_preview::LivePreview;
-use super::rows::{Edits, combo_row};
+use super::rows::{Edits, combo_row, key_slot, reset_beside};
 use super::selection_view::{InspectorSelection, PropertyValue};
 use crate::config::AppConfig;
 use crate::model::blend::BlendMode;
@@ -28,7 +28,7 @@ pub(super) fn show_blend_mode(
         PropertyValue::Single(mode) => mode.label(),
         PropertyValue::Mixed => "Mixed",
     };
-    combo_row(ui, config, "Blend mode", shown, availability, |menu| {
+    let row = combo_row(ui, config, "Blend mode", shown, availability, |menu| {
         for (index, group) in BlendMode::GROUPS.into_iter().enumerate() {
             if index > 0 {
                 menu_separator(menu, config);
@@ -47,4 +47,11 @@ pub(super) fn show_blend_mode(
             }
         }
     });
+    let slot = key_slot(row.right(), row.center().y);
+    if current.single() != Some(&BlendMode::default())
+        && reset_beside(ui, config, slot, "Blend mode", availability)
+    {
+        let command = selection.change_style(|style| style.blend = BlendMode::default());
+        edits.commands.extend(command);
+    }
 }

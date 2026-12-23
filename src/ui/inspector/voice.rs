@@ -1,7 +1,7 @@
 //! Голос клипа: очистка от шума и ровная громкость.
 //!
 //! У составного клипа своего файла нет: голос внутри него правится там, где он лежит.
-use super::rows::{Edits, NumberRowSpec, TypedRange, label_column, number_row};
+use super::rows::{Edits, Home, NumberRowSpec, TypedRange, label_column, number_row};
 use super::selection_view::InspectorSelection;
 use crate::config::AppConfig;
 use crate::model::ids::ClipId;
@@ -12,6 +12,9 @@ use crate::widgets::chrome::{SliderScale, toggle_switch_with};
 use crate::widgets::control::{Availability, Selection};
 use egui::Ui;
 use std::collections::HashMap;
+
+/// Очистка в полную силу: с неё она начинается.
+const WHOLE_STRENGTH: f32 = 100.0;
 
 /// Как идёт очистка клипов, у которых она ещё не готова.
 pub(crate) type CleaningViews = HashMap<ClipId, VoiceCleaningView>;
@@ -27,7 +30,7 @@ pub(super) fn show(
     if !selection.clips().all(Clip::has_own_voice) {
         return;
     }
-    let percent = |label, id_salt, lowest: f32| NumberRowSpec {
+    let percent = |label, id_salt, lowest: f32, home: f32| NumberRowSpec {
         label,
         id_salt,
         range: lowest..=100.0,
@@ -36,12 +39,13 @@ pub(super) fn show(
         decimals: 0,
         step: 1.0,
         scale: SliderScale::Linear,
+        home: Home::At(home),
     };
     if clean_switch(ui, config, selection, availability, edits) {
         let strength = selection.clip_value(|clip| clip.voice_care().cleaning());
         // До нуля ползунок не доходит: выключает очистку переключатель, и строка не исчезает
         // из-под мыши посреди протяжки.
-        let spec = percent("Clean strength", "clean-strength", 1.0);
+        let spec = percent("Clean strength", "clean-strength", 1.0, WHOLE_STRENGTH);
         let row = number_row(ui, config, spec, strength, availability, &mut edits.drag);
         if let Some(percent) = row.value {
             let clean = |care: VoiceCare| care.with_cleaning(percent);
@@ -52,7 +56,12 @@ pub(super) fn show(
         }
     }
     let evenness = selection.clip_value(|clip| clip.voice_care().evenness());
-    let spec = percent("Even voice", "even-voice", 0.0);
+    let spec = percent(
+        "Even voice",
+        "even-voice",
+        0.0,
+        VoiceCare::default().evenness(),
+    );
     let row = number_row(ui, config, spec, evenness, availability, &mut edits.drag);
     if let Some(percent) = row.value {
         let even = |care: VoiceCare| care.with_evenness(percent);
@@ -83,7 +92,7 @@ fn clean_switch(
                     // У части выбранных клипов сила уже подобрана.
                     care
                 } else {
-                    care.with_cleaning(100.0)
+                    care.with_cleaning(WHOLE_STRENGTH)
                 }
             };
             edits.commands.extend(selection.change_voice_care(change));

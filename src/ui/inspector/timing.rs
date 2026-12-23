@@ -1,7 +1,7 @@
 //! Время клипа в инспекторе: плавное появление, скорость и направление.
 
 use super::rows::{
-    Edits, NumberEditor, NumberRowSpec, TypedRange, label_column, number_row, section_header,
+    Edits, Home, NumberEditor, NumberRowSpec, TypedRange, label_column, number_row, section_header,
 };
 use super::selection_view::{InspectorSelection, PropertyValue};
 use super::speed_presets;
@@ -46,6 +46,7 @@ pub(super) fn show_fades(
             decimals: FADE_DECIMALS,
             step: FADE_STEP,
             scale: SliderScale::Linear,
+            home: Home::At(0.0),
         };
         let value = selection.clip_value(|clip| read(clip.fades()).as_secs_f64() as f32);
         let entered = number_row(ui, config, spec, value, availability, &mut edits.drag).value?;
@@ -115,6 +116,7 @@ pub(super) fn show_speed(
             decimals: SPEED_DECIMALS,
             step: SPEED_STEP,
             scale: SliderScale::Logarithmic,
+            home: Home::At(1.0),
         },
         selection.speed_multiplier(),
         availability,

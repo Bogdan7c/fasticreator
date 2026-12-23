@@ -8,12 +8,12 @@ use super::color_tools;
 use super::keys::keyframe_controls;
 use super::knob_owner::KnobOwner;
 use super::rows::{
-    Edits, FIELD_WIDTH, LABEL_WIDTH, NumberRowSpec, RIGHT_MARGIN, ROW_HEIGHT, TypedRange,
-    combo_row, key_slot, label_column, number_row_on,
+    Edits, FIELD_WIDTH, Home, LABEL_WIDTH, NumberRowSpec, RIGHT_MARGIN, ROW_HEIGHT, TypedRange,
+    combo_row, key_slot, label_column, number_row_on, reset_beside,
 };
 use super::selection_view::PropertyValue;
 use super::shape_knobs::{curve_row, gradient_row, grid_row};
-use super::tool_pages::open_page;
+use super::tool_pages::{mark, open_page};
 use super::wheels::{self, scope_kind, tones_row};
 use crate::config::AppConfig;
 use crate::model::keyframe::KeyframeParameter;
@@ -26,6 +26,7 @@ use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::menu::menu_marked_row;
 use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberValue};
+use crate::widgets::segmented::Mark;
 use effect_catalog::{
     Choice, ColorKnob, Interpolation, Knob, KnobKind, KnobValue, NumberKnob, Opacity, Precision,
     VectorKnob, VectorRole,
@@ -201,9 +202,19 @@ pub(super) fn show_knob(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, edits: 
         // Значение другого вида документ не принимает.
         _ => None,
     });
-    let Some(Row { edited, key_slot }) = shown.inner else {
+    let Some(Row {
+        mut edited,
+        key_slot,
+    }) = shown.inner
+    else {
         return;
     };
+    if mark(panel, knob) == Mark::Changed
+        && !resets_in_title(knob.kind())
+        && reset_beside(ui, config, key_slot, knob.name(), availability)
+    {
+        edited = Some(knob.default());
+    }
     explain(ui, knob, Pos2::new(top_left.x, key_slot.center().y));
     if let Some(value) = edited {
         edits.commands.extend(owner.set(key, value));
@@ -227,6 +238,14 @@ pub(super) fn show_knob(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, edits: 
             edits,
         );
     }
+}
+
+/// У этих ручек название стоит над редактором отдельной строкой, и сброс стоит рядом с ним.
+const fn resets_in_title(kind: &KnobKind) -> bool {
+    matches!(
+        kind,
+        KnobKind::Curve(_) | KnobKind::Range(_) | KnobKind::Warper(_)
+    )
 }
 
 /// Подсказка над названием ручки: что изменится на картинке.
@@ -259,6 +278,8 @@ fn number_knob(
         decimals: number.decimals(),
         step: f64::from(number.step()),
         scale: SliderScale::Linear,
+        // Сброс у ручек любого вида один, его рисует `show_knob`.
+        home: Home::Absent,
     };
     let shown = PropertyValue::Single(value);
     let availability = panel.availability;

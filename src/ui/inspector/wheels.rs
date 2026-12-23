@@ -4,7 +4,7 @@ use super::{
     keys::keyframe_controls,
     knob_owner::KnobOwner,
     knobs::{KnobPanel, Row, plain_row},
-    rows::{Edits, RIGHT_MARGIN, is_low},
+    rows::{Edits, RIGHT_MARGIN, WIDE_MARGIN, is_low},
     tool_pages::switch,
 };
 use crate::{
@@ -47,7 +47,7 @@ pub(super) fn show(ui: &mut Ui, panel: &KnobPanel<'_>, knobs: &[&Knob], edits: &
         return;
     };
     ui.add_space(4.0);
-    let width = ui.available_width() - RIGHT_MARGIN / 2.0;
+    let width = ui.available_width() - WIDE_MARGIN;
     let gap = ui.spacing().item_spacing.x;
     let narrowest = DISC.start() + DISC_GAP + BRIGHTNESS_WIDTH;
     let half = (width - gap) / 2.0;

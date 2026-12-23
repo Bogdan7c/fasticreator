@@ -29,7 +29,9 @@ use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 
 use super::keys::keyframe_controls;
-use super::rows::{Edits, NumberRowSpec, TypedRange, label_column, number_row, section_header};
+use super::rows::{
+    Edits, Home, NumberRowSpec, TypedRange, label_column, number_row, section_header,
+};
 use super::selection_view::{InspectorSelection, PropertyValue, TRACK_LOCKED_REASON};
 use super::tabs::{self, InspectorTab};
 use super::timing;
@@ -169,7 +171,8 @@ impl ShownTab<'_> {
         let (config, availability) = (self.config, self.availability);
         self.compound(ui, edits);
         if part.capabilities().text {
-            titles::show(ui, config, &part, self.panels.titles, availability, edits);
+            let (panel, frame) = (self.panels.titles, self.panels.masks.frame);
+            titles::show(ui, config, &part, panel, frame, availability, edits);
         }
         show_picture(ui, config, &part, self.panels.masks, availability, edits);
         self.timing(ui, &part, edits)
@@ -388,6 +391,7 @@ fn show_transform(
             decimals: 0,
             step: 1.0,
             scale: SliderScale::Linear,
+            home: Home::At(ClipStyle::default().scale_x()),
         },
         scale_x,
         availability,
@@ -439,6 +443,7 @@ fn show_transform(
                     decimals: 0,
                     step: 1.0,
                     scale: SliderScale::Linear,
+                    home: Home::At(ClipStyle::default().scale_y()),
                 };
                 let row = number_row(ui, config, spec, scale_y, availability, &mut edits.drag);
                 if let Some(value) = row.value {
@@ -500,6 +505,7 @@ fn show_transform(
             decimals: ROTATION_DECIMALS,
             step: ROTATION_STEP,
             scale: SliderScale::Linear,
+            home: Home::At(ClipStyle::default().rotation),
         },
         rotation,
         availability,
@@ -583,7 +589,7 @@ fn show_position_axis(
     id_salt: &'static str,
     parameter: StyleParameter,
     extent: f32,
-    read: impl Fn(&ClipStyle) -> f32,
+    read: impl Fn(&ClipStyle) -> f32 + Copy,
     write: impl Fn(&mut ClipStyle, f32) + Copy,
     availability: Availability,
     edits: &mut Edits,
@@ -600,6 +606,7 @@ fn show_position_axis(
             decimals: 0,
             step: POSITION_STEP,
             scale: SliderScale::Linear,
+            home: Home::At(read(&ClipStyle::default())),
         },
         selection.style_value(read),
         availability,
@@ -651,6 +658,7 @@ fn show_crop(
             decimals: 0,
             step: 1.0,
             scale: SliderScale::Linear,
+            home: Home::At(parameter.read(&ClipStyle::default())),
         };
         // Модель хранит долю, а человек видит проценты.
         let value = selection.style_value(|style| parameter.read(style));
@@ -675,9 +683,9 @@ fn show_opacity(
 ) {
     // У слоя непрозрачность — сила эффекта: картинка под ним остаётся на месте.
     let (label, reset) = if selection.capabilities().layer {
-        ("Strength", "Reset Strength")
+        ("Strength", "Reset Strength & Blend mode")
     } else {
-        ("Opacity", "Reset Opacity")
+        ("Opacity", "Reset Opacity & Blend mode")
     };
     if section_header(ui, config, label, Some(reset), availability) {
         edits
@@ -700,6 +708,7 @@ fn show_opacity(
             decimals: 0,
             step: 1.0,
             scale: SliderScale::Linear,
+            home: Home::At(ClipStyle::default().opacity),
         },
         selection.style_value(|style| style.opacity),
         availability,
@@ -752,6 +761,7 @@ fn show_audio(
             decimals: 1,
             step: 0.1,
             scale: SliderScale::Volume,
+            home: Home::At(Volume::from_percent(ClipStyle::default().volume).db() as f32),
         },
         selection.style_value(|style| Volume::from_percent(style.volume).db() as f32),
         availability,

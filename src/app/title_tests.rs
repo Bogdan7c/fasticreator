@@ -2,12 +2,15 @@
 use crate::{
     app::EditorApp,
     config::AppConfig,
-    editor::{DocumentOrigin, EditorAction},
+    editor::{DocumentOrigin, EditorAction, EditorCommand},
     font_shelf::FontShelf,
     model::{
         ids::ClipId,
         project::{ClipSpec, Project, TrackKind},
-        text::{MovePreset, TextLayer, TextPresentation, TextUnit},
+        text::{
+            MovePreset, TextColor, TextEdit, TextInk, TextLayer, TextParameter, TextPresentation,
+            TextUnit,
+        },
         time::{Time, TimeRange},
     },
     test_support::TempDir,
@@ -375,4 +378,30 @@ fn title_inspector_picture() {
         .unwrap()
         .save(format!("{folder}/fonts.png"))
         .unwrap();
+}
+
+/// Строки титра сбрасываются по одной к обычному титру.
+#[test]
+fn title_rows_return_to_the_plain_title() {
+    let (mut window, clip) = window("Hello");
+    // Размер нового титра подобран под кадр: сбрасывать его некуда.
+    assert!(window.query_by_label("Reset Size").is_none());
+    let edits = [
+        TextEdit::Values(vec![(TextParameter::LetterSpacing, 30.0)]),
+        TextEdit::Ink {
+            ink: TextInk::Fill,
+            color: TextColor::BLACK,
+        },
+    ];
+    for edit in edits {
+        let command = EditorCommand::EditClipText { clip, edit };
+        window.state_mut().controller.apply(command).unwrap();
+    }
+    window.run_steps(3);
+    click(&mut window, "Reset Letter spacing");
+    let style = title(&window, clip).style().clone();
+    assert_eq!(style.format.letter_spacing, 0.0);
+    assert_eq!(style.look.color, TextColor::BLACK, "только своё");
+    click(&mut window, "Reset Color");
+    assert_eq!(title(&window, clip).style().look.color, TextColor::WHITE);
 }

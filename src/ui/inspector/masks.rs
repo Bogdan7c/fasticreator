@@ -4,7 +4,7 @@
 use super::creative::small_button;
 use super::keys::keyframe_controls;
 use super::rows::{
-    Edits, HeaderButton, NumberRowSpec, RIGHT_MARGIN, TALL_ROW_HEIGHT, TypedRange, key_slot,
+    Edits, HeaderButton, Home, NumberRowSpec, RIGHT_MARGIN, TALL_ROW_HEIGHT, TypedRange, key_slot,
     label_column, number_row_on, section_header_with,
 };
 use super::selection_view::{InspectorSelection, PropertyValue};
@@ -166,7 +166,15 @@ fn show_masks(
                         edits.mask = Some(MaskRequest::ShowPlace(!is_shown));
                     }
                 }
-                mask_knobs(ui, config, selection, mask, availability, edits);
+                mask_knobs(
+                    ui,
+                    config,
+                    selection,
+                    mask,
+                    panel.frame,
+                    availability,
+                    edits,
+                );
                 ui.add_space(6.0);
             }
         });
@@ -298,12 +306,14 @@ fn mask_knobs(
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
     mask: &Mask,
+    frame: FrameSize,
     availability: Availability,
     edits: &mut Edits,
 ) {
     let Some(clip) = selection.single_clip() else {
         return;
     };
+    let frame = (frame.width() as f32, frame.height() as f32);
     for knob in mask.parameters() {
         let parameter = KeyframeParameter::Mask {
             mask: mask.id(),
@@ -316,7 +326,8 @@ fn mask_knobs(
             let Some(shown) = shown.and_then(|value| value.number()) else {
                 continue;
             };
-            let spec = knob_row(knob);
+            let home = mask.shape().usual_value(knob, frame);
+            let spec = knob_row(knob, home.map_or(Home::Absent, Home::At));
             let shown = PropertyValue::Single(shown);
             let track = if knob == MaskParameter::Hue {
                 SliderTrack::Hues
@@ -364,7 +375,7 @@ const fn scope_of(knob: MaskParameter) -> Option<ScopeKind> {
     }
 }
 
-fn knob_row(knob: MaskParameter) -> NumberRowSpec<'static> {
+fn knob_row(knob: MaskParameter, home: Home) -> NumberRowSpec<'static> {
     let (least, most) = knob.limits();
     // Документ разрешает гораздо больше, чем удобно водить ползунком.
     let range = match knob {
@@ -398,6 +409,7 @@ fn knob_row(knob: MaskParameter) -> NumberRowSpec<'static> {
         decimals: 0,
         step: 1.0,
         scale: SliderScale::Linear,
+        home,
     }
 }
 

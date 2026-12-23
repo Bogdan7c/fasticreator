@@ -21,7 +21,7 @@ use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberValue};
 use crate::workspace::scopes::ScopeKind;
-use egui::{Align, ComboBox, Label, Layout, Pos2, Rect, Response, RichText, Ui, Vec2};
+use egui::{Align, ComboBox, Label, Layout, Pos2, Rect, Response, RichText, Ui, UiBuilder, Vec2};
 use std::ops::RangeInclusive;
 
 /// Подписи занимают столбец одной ширины: ползунки соседних строк стоят друг под другом.
@@ -34,9 +34,14 @@ const LIST_HEIGHT: f32 = 460.0;
 /// Кнопка сброса секции у правого края её заголовка.
 const RESET_BUTTON: f32 = 20.0;
 /// Ползунок занимает место между подписью и числом: чем он длиннее, тем точнее правка.
-const SLIDER_WIDTH: RangeInclusive<f32> = 72.0..=320.0;
-/// Поле между числом и полосой прокрутки панели: здесь ромбик ключа и стрелки по его бокам.
-pub(super) const RIGHT_MARGIN: f32 = 48.0;
+const SLIDER_WIDTH: RangeInclusive<f32> = 56.0..=320.0;
+/// Поле между числом и полосой прокрутки панели: здесь сброс, ромбик ключа и стрелки по его бокам.
+pub(super) const RIGHT_MARGIN: f32 = 64.0;
+/// Поле справа от того, что тянется на всю панель: кругов, графиков, переключателей.
+pub(super) const WIDE_MARGIN: f32 = 24.0;
+const ROW_RESET: f32 = 16.0;
+/// Между сбросом и ромбиком помещается стрелка к предыдущему ключу.
+const ROW_RESET_OFFSET: f32 = 30.0;
 const KEY_SLOT: f32 = 16.0;
 /// Справа от ромбика помещается стрелка к следующему ключу.
 const KEY_SLOT_INSET: f32 = 14.0;
@@ -126,6 +131,14 @@ pub(super) enum TypedRange {
     Wider(RangeInclusive<f32>),
 }
 
+/// Число, к которому возвращает кнопка сброса строки.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Home {
+    At(f32),
+    /// Возвращать не к чему, или сброс рисует тот, кто показал строку.
+    Absent,
+}
+
 /// Описание строки: единицы, границы и точность находятся рядом с использованием свойства.
 pub(super) struct NumberRowSpec<'a> {
     /// Видимая и доступная подпись свойства.
@@ -143,6 +156,20 @@ pub(super) struct NumberRowSpec<'a> {
     /// Шаг drag и стрелок.
     pub(super) step: f64,
     pub(super) scale: SliderScale,
+    pub(super) home: Home,
+}
+
+impl NumberRowSpec<'_> {
+    /// Исходное число, если показано другое. Разницу, которой не видно в поле, сброс не замечает.
+    fn way_home(&self, shown: Option<f32>) -> Option<f32> {
+        let Home::At(home) = self.home else {
+            return None;
+        };
+        let visible = 0.5 * 10_f32.powi(-i32::from(self.decimals));
+        // У клипов с разными значениями сброс общий.
+        let is_home = shown.is_some_and(|shown| (shown - home).abs() < visible);
+        (!is_home).then_some(home)
+    }
 }
 
 /// Заголовок секции и отдельная, однозначно подписанная кнопка её локального reset.
@@ -294,7 +321,9 @@ pub(super) fn number_row_on(
     availability: Availability,
     drag: &mut DragLifecycle,
 ) -> NumberRow {
-    ui.horizontal(|line| {
+    let way_home = row.way_home(value.single().copied());
+    let label = row.label;
+    let line = ui.horizontal(|line| {
         line.set_width(line.available_width());
         let right = line.max_rect().right();
         label_column(line, row.label, config);
@@ -364,8 +393,38 @@ pub(super) fn number_row_on(
             is_dragged,
             key_slot: key_slot(right, field.response.rect.center().y),
         }
-    })
-    .inner
+    });
+    let mut shown = line.inner;
+    if let Some(home) = way_home
+        && reset_beside(ui, config, shown.key_slot, label, availability)
+    {
+        shown.value = Some(home);
+        shown.edited_with = NumberEditor::Field;
+    }
+    shown
+}
+
+/// Кнопка сброса слева от места ключа. Места в строке не занимает: ползунок под мышью не сдвинется,
+/// когда она появится.
+pub(super) fn reset_beside(
+    ui: &mut Ui,
+    config: &AppConfig,
+    key_slot: Rect,
+    name: &str,
+    availability: Availability,
+) -> bool {
+    let center = key_slot.center() - Vec2::new(ROW_RESET_OFFSET, 0.0);
+    let place = Rect::from_center_size(center, Vec2::splat(ROW_RESET));
+    let hint = format!("Reset {name}");
+    let button = IconButtonSpec {
+        size: ROW_RESET,
+        kind: IconKind::Reset,
+        color: config.theme.text_secondary,
+        selection: Selection::Normal,
+        tooltip: &hint,
+    };
+    let mut beside = ui.new_child(UiBuilder::new().id_salt(("reset", name)).max_rect(place));
+    icon_button_with(&mut beside, button, availability, config).clicked()
 }
 
 /// Место ромбика в строке, которая кончается на `right`.

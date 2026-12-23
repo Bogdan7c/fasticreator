@@ -1,7 +1,9 @@
 //! Инструменты цвета: кривые на общем графике, диапазоны оттенков и круг с сеткой.
 use super::{
     knobs::{KnobPanel, Row, show_knob},
-    rows::{Edits, NumberRowSpec, RIGHT_MARGIN, ROW_HEIGHT, TypedRange, key_slot, number_row_on},
+    rows::{
+        Edits, Home, NumberRowSpec, ROW_HEIGHT, TypedRange, WIDE_MARGIN, key_slot, number_row_on,
+    },
     selection_view::PropertyValue,
     tool_pages::{choose, chosen, mark, switch},
     wheels::scope_kind,
@@ -26,7 +28,7 @@ const HUE_ENDS: f32 = 0.125;
 
 /// Кривые с одним именем графика: переключатель и один график на всех.
 pub(super) fn graph(ui: &mut Ui, panel: &KnobPanel<'_>, knobs: &[&Knob], edits: &mut Edits) {
-    let width = ui.available_width() - RIGHT_MARGIN / 2.0;
+    let width = ui.available_width() - WIDE_MARGIN;
     if let Some(open) = switch(ui, panel, knobs, width) {
         show_knob(ui, panel, open, edits);
     }
@@ -112,10 +114,9 @@ pub(super) fn ranges(ui: &mut Ui, panel: &KnobPanel<'_>, knobs: &[&Knob], edits:
         })
         .collect();
     let mut id = open.id();
-    ui.allocate_ui(
-        Vec2::new(ui.available_width() - RIGHT_MARGIN / 2.0, 0.0),
-        |line| swatches(line, &choices, &mut id, panel.config),
-    );
+    ui.allocate_ui(Vec2::new(ui.available_width() - WIDE_MARGIN, 0.0), |line| {
+        swatches(line, &choices, &mut id, panel.config)
+    });
     if id != open.id() {
         choose(ui.ctx(), knobs, id);
     }
@@ -168,6 +169,10 @@ pub(super) fn range_rows(
             [places.least, places.most].map(hue_color),
         ),
     ];
+    let home = match knob.default() {
+        KnobValue::Vector4(home) => home,
+        _ => value,
+    };
     let mut next = value;
     for (part, label, suffix, scale, [least, most], ends) in rows {
         let spec = NumberRowSpec {
@@ -179,6 +184,7 @@ pub(super) fn range_rows(
             decimals: 0,
             step: 1.0,
             scale: SliderScale::Linear,
+            home: Home::At(home[part] * scale),
         };
         let shown = PropertyValue::Single(value[part] * scale);
         let track = SliderTrack::Colors(ends);
@@ -235,7 +241,7 @@ pub(super) fn follow<T>(edit: &ShapeEdit<T>, knob: &Knob, edits: &mut Edits) {
 
 /// Редактор на всю ширину панели, кроме поля справа.
 pub(super) fn below<T>(ui: &mut Ui, editor: impl FnOnce(&mut Ui) -> ShapeEdit<T>) -> ShapeEdit<T> {
-    let width = ui.available_width() - RIGHT_MARGIN / 2.0;
+    let width = ui.available_width() - WIDE_MARGIN;
     let shown = ui.vertical(|ui| {
         ui.set_width(width);
         editor(ui)

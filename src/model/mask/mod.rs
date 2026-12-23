@@ -51,6 +51,21 @@ impl MaskShape {
         Self::Color,
     ];
 
+    /// Каким бывает значение у нетронутой маски в кадре `frame`. `None` — возвращать не к чему:
+    /// место контура и цвет выбрал человек.
+    pub fn usual_value(self, parameter: MaskParameter, frame: (f32, f32)) -> Option<f32> {
+        let is_chosen_by_hand = match self {
+            Self::Contour => matches!(
+                parameter,
+                MaskParameter::PositionX | MaskParameter::PositionY | MaskParameter::Path
+            ),
+            Self::Color => parameter == MaskParameter::Hue,
+            Self::Ellipse | Self::Rectangle | Self::Line => false,
+        };
+        let usual = MaskTemplate::centered(self, frame).values;
+        (!is_chosen_by_hand).then(|| usual.get(parameter))
+    }
+
     pub const fn fits(self, owner: MaskOwner) -> bool {
         match self {
             Self::Color => matches!(owner, MaskOwner::Effect(_)),

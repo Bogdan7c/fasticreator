@@ -349,7 +349,7 @@ fn editing_an_animated_property_sets_a_key_at_the_playhead() {
     assert!(shown(&window, later) > 20.0, "правка не дошла до картинки");
     assert_eq!(shown(&window, start), 20.0);
 
-    window.get_by_label("Reset Opacity").click();
+    window.get_by_label("Reset Opacity & Blend mode").click();
     window.step();
     window.step();
     assert_eq!(shown(&window, start), 100.0);

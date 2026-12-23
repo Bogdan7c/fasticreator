@@ -26,7 +26,10 @@ use crate::{
     model::{
         ids::ClipId,
         project::Clip,
-        text::{TextInk, TextParameter, TextRange, TextTemplate},
+        settings::FrameSize,
+        text::{
+            TextInk, TextKind, TextParameter, TextPresentation, TextRange, TextStyle, TextTemplate,
+        },
     },
     state::title_tool::{CaptionScope, TextSelection, TitleTool},
     title_styles::TitleStyles,
@@ -66,6 +69,7 @@ pub(super) fn show(
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
     panel: TitlePanel<'_>,
+    frame: FrameSize,
     availability: Availability,
     edits: &mut Edits,
 ) {
@@ -73,10 +77,14 @@ pub(super) fn show(
         .single_clip()
         .and_then(|clip| panel.tool.part_of(clip));
     let part_is_absent = part.is_none();
+    let mut titles = selection.clips().filter_map(Clip::text_presentation);
+    let kind = titles.next().map_or(TextKind::Title, |text| text.kind());
+    let untouched = TextPresentation::new(kind, TextStyle::default()).fitted_to(frame);
     let mut rows = rows::TitleRows {
         config,
         selection,
         availability,
+        usual: untouched.style().clone(),
         part,
         edits,
     };

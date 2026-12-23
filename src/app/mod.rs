@@ -1867,6 +1867,8 @@ mod effect_list_tests;
 #[cfg(test)]
 mod range_tests;
 #[cfg(test)]
+mod reset_tests;
+#[cfg(test)]
 mod shape_knob_tests;
 #[cfg(test)]
 mod shared_effect_tests;

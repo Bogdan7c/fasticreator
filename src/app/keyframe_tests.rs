@@ -80,7 +80,8 @@ fn an_effect_knob_is_animated_with_a_diamond_and_a_slider() {
     assert!(end > 100.0);
     // Между ключами инспектор показывает, что видно на кадре.
     window.seek(2.0);
-    let middle = format!("{}", ((20.0 + end) / 2.0).round());
+    // Половину поле округляет так же, как печать числа без дробей.
+    let middle = format!("{:.0}", (20.0 + end) / 2.0);
     assert!(
         window
             .harness
