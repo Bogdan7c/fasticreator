@@ -7,12 +7,12 @@ use super::{
     geometry::MaskSpace,
     layers::blend_number,
     lut::LutCache,
-    mask::MaskCache,
+    mask::{self, MaskCache},
     passes::Passes,
 };
 use crate::{
     error::Result,
-    timeline::{BlendMode, MaskedEffect, VideoEffect},
+    timeline::{BlendMode, Mask, MaskedEffect, VideoEffect},
 };
 use ::color::{Curve, Lut, LutInput, Profile, WORKING, conversion};
 use gpu::{EmbeddedShader, Graph, Image};
@@ -35,6 +35,8 @@ const STRENGTH_MASKED: EmbeddedShader = effect_file!("strength_masked");
 const MIXED: EmbeddedShader = effect_file!("mixed");
 const MASKED: EmbeddedShader = effect_file!("masked");
 const TOGETHER: EmbeddedShader = effect_file!("together");
+const STENCIL: EmbeddedShader = effect_file!("stencil");
+const STENCIL_MASKED: EmbeddedShader = effect_file!("stencil_masked");
 
 fn number(name: &'static str, value: f64) -> (&'static str, Value) {
     (name, Value::One(value as f32))
@@ -68,9 +70,31 @@ pub(super) fn apply(
             continue;
         }
         let size = chain.size();
+        // Маске по цвету нужна картинка перед эффектом.
+        let source = if masks.iter().any(Mask::reads_picture) {
+            Some(chain.settle(tools.passes, tools.graph)?)
+        } else {
+            None
+        };
+        let place = mask::Place {
+            space: &ground.space,
+            size,
+            source,
+            pixels_per_unit: ground.pixels_per_unit,
+        };
         let mask = tools
             .masks
-            .picture(tools.passes, tools.graph, masks, &ground.space, size)?;
+            .picture(tools.passes, tools.graph, masks, &place)?;
+        if let VideoEffect::Stencil(level) = effect {
+            let shader = if mask.is_some() {
+                STENCIL_MASKED
+            } else {
+                STENCIL
+            };
+            let step = Step::new("Stencil", shader, vec![number("level", *level)]).with_data(mask);
+            chain.push(tools.passes, tools.graph, step)?;
+            continue;
+        }
         // Снаружи маски и под полупрозрачным эффектом видна картинка до него.
         let is_partial = mask.is_some() || mix < 1.0;
         let original = if is_partial || needs_original(effect) {
@@ -106,6 +130,8 @@ pub(super) fn apply(
                 Err(error) => chain.fail(error),
             },
             VideoEffect::SideBySide(members) => side_by_side(chain, tools, members, ground)?,
+            // Уже нарисован выше: смешивать его с нетронутой картинкой не нужно.
+            VideoEffect::Stencil(_) => {}
         }
         let untouched = original.filter(|before| is_partial && !chain.is_still(*before));
         if let Some(untouched) = untouched {
@@ -172,7 +198,7 @@ pub(super) fn strength(
 fn needs_original(effect: &VideoEffect) -> bool {
     match effect {
         VideoEffect::Catalog { settings, .. } => catalog::needs_original(settings),
-        VideoEffect::Lut { .. } | VideoEffect::SideBySide(_) => false,
+        VideoEffect::Lut { .. } | VideoEffect::SideBySide(_) | VideoEffect::Stencil(_) => false,
     }
 }
 

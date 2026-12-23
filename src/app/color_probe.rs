@@ -1,5 +1,5 @@
 //! Цвет под указателем: вопрос к видеокарте и ответ на него.
-use crate::state::color_hand::Picked;
+use crate::state::color_eye::Picked;
 use media_engine::error::Result;
 use media_engine::scopes::{Pending, ScopePainter};
 

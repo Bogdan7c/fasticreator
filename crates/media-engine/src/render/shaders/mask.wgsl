@@ -6,6 +6,10 @@ const ELLIPSE = 0.0;
 const RECTANGLE = 1.0;
 const LINE = 2.0;
 const CONTOUR = 3.0;
+const COLOR = 4.0;
+
+const SUBTRACT = 1.0;
+const INTERSECT = 2.0;
 
 struct Params {
     // Строки перевода uv картинки в координаты фигуры: середина в нуле, поворот снят.
@@ -15,7 +19,7 @@ struct Params {
     shape: vec4f,
     // Мягкость, расширение, сила, размер точки картинки в единицах фигуры.
     edge: vec4f,
-    // Наоборот (0 или 1), вычитание (0 или 1), число отрезков контура, размер точки грубой
+    // Наоборот (0 или 1), действие с прежними масками (0 — сложение), число отрезков контура, размер точки грубой
     // карты в единицах фигуры.
     mode: vec4f,
     // Отрезки контура: начало и конец.
@@ -23,7 +27,7 @@ struct Params {
 }
 
 @group(0) @binding(0) var previous: texture_2d<f32>;
-// Грубая карта расстояний до контура; остальным фигурам не нужна.
+// Грубая карта расстояний до контура, а у маски по цвету — она сама. Остальным не нужна.
 @group(0) @binding(1) var field: texture_2d<f32>;
 @group(0) @binding(2) var linear_sampler: sampler;
 @group(0) @binding(3) var<storage, read> params: Params;
@@ -90,16 +94,27 @@ fn distance_to_edge(point: vec2f, uv: vec2f) -> f32 {
     return quick_contour(point, uv);
 }
 
-@fragment
-fn mask(input: Fragment) -> @location(0) vec4f {
-    let point = shape_point(input.uv);
+// Насколько точка внутри фигуры, от 0 до 1.
+fn inside(uv: vec2f) -> f32 {
+    if params.shape.w == COLOR { return look(field, uv).r; }
     // Край не бывает резче точки картинки, иначе на нём видны ступеньки.
     let softness = max(params.edge.x, params.edge.w);
-    let outside = (distance_to_edge(point, input.uv) - params.edge.y) / softness + 0.5;
-    var amount = 1.0 - smoothstep(0.0, 1.0, outside);
-    amount = mix(amount, 1.0 - amount, params.mode.x) * params.edge.z;
+    let outside = (distance_to_edge(shape_point(uv), uv) - params.edge.y) / softness + 0.5;
+    return 1.0 - smoothstep(0.0, 1.0, outside);
+}
+
+@fragment
+fn mask(input: Fragment) -> @location(0) vec4f {
+    let shape = inside(input.uv);
+    let covered = mix(shape, 1.0 - shape, params.mode.x);
+    let amount = covered * params.edge.z;
     let before = look(previous, input.uv).r;
-    let added = before + amount - before * amount;
-    let cut = before * (1.0 - amount);
-    return vec4f(mix(added, cut, params.mode.y), 0.0, 0.0, 1.0);
+    var after = before + amount - before * amount;
+    if params.mode.y == SUBTRACT {
+        after = before * (1.0 - amount);
+    } else if params.mode.y == INTERSECT {
+        // Маска нулевой силы ничего не отрезает.
+        after = before * mix(1.0, covered, params.edge.z);
+    }
+    return vec4f(after, 0.0, 0.0, 1.0);
 }

@@ -1,6 +1,9 @@
 //! Числовые ручки маски: имена, пределы и значения.
 use super::MaskShape;
 
+/// Дуга, в которую попадает любой оттенок.
+pub const WHOLE_CIRCLE: f32 = 360.0;
+
 /// Порядок — порядок показа.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum MaskParameter {
@@ -14,6 +17,16 @@ pub enum MaskParameter {
     Roundness,
     /// Форма контура целиком. Число — порядковый номер позы, сами позы хранит маска.
     Path,
+    /// Середина дуги оттенков, в градусах от красного.
+    Hue,
+    /// Ширина дуги: полный круг пропускает и серое.
+    HueWidth,
+    SaturationFrom,
+    SaturationTo,
+    BrightnessFrom,
+    BrightnessTo,
+    /// Насколько плавно маска по цвету отпускает соседние цвета.
+    Softness,
     Feather,
     Expansion,
     Opacity,
@@ -28,7 +41,7 @@ pub enum MaskUnit {
 }
 
 impl MaskParameter {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 18] = [
         Self::PositionX,
         Self::PositionY,
         Self::Width,
@@ -37,6 +50,13 @@ impl MaskParameter {
         Self::Rotation,
         Self::Roundness,
         Self::Path,
+        Self::Hue,
+        Self::HueWidth,
+        Self::SaturationFrom,
+        Self::SaturationTo,
+        Self::BrightnessFrom,
+        Self::BrightnessTo,
+        Self::Softness,
         Self::Feather,
         Self::Expansion,
         Self::Opacity,
@@ -45,17 +65,23 @@ impl MaskParameter {
     /// Есть ли такая ручка у фигуры.
     pub const fn belongs_to(self, shape: MaskShape) -> bool {
         match self {
-            Self::PositionX
-            | Self::PositionY
-            | Self::Rotation
-            | Self::Feather
-            | Self::Expansion
-            | Self::Opacity => true,
+            Self::Feather | Self::Opacity => true,
+            // У маски по цвету нет ни места, ни края, который можно отодвинуть.
+            Self::PositionX | Self::PositionY | Self::Rotation | Self::Expansion => {
+                !matches!(shape, MaskShape::Color)
+            }
             Self::Width | Self::Height => {
                 matches!(shape, MaskShape::Ellipse | MaskShape::Rectangle)
             }
             Self::Roundness => matches!(shape, MaskShape::Rectangle),
             Self::Scale | Self::Path => matches!(shape, MaskShape::Contour),
+            Self::Hue
+            | Self::HueWidth
+            | Self::SaturationFrom
+            | Self::SaturationTo
+            | Self::BrightnessFrom
+            | Self::BrightnessTo
+            | Self::Softness => matches!(shape, MaskShape::Color),
         }
     }
 
@@ -69,6 +95,13 @@ impl MaskParameter {
             Self::Rotation => "Mask angle",
             Self::Roundness => "Roundness",
             Self::Path => "Path",
+            Self::Hue => "Hue",
+            Self::HueWidth => "Hue range",
+            Self::SaturationFrom => "Min saturation",
+            Self::SaturationTo => "Max saturation",
+            Self::BrightnessFrom => "Darkest",
+            Self::BrightnessTo => "Brightest",
+            Self::Softness => "Softness",
             Self::Feather => "Feather",
             Self::Expansion => "Expansion",
             Self::Opacity => "Mask strength",
@@ -86,6 +119,13 @@ impl MaskParameter {
             Self::Rotation => "rotation",
             Self::Roundness => "roundness",
             Self::Path => "path",
+            Self::Hue => "hue",
+            Self::HueWidth => "hue_width",
+            Self::SaturationFrom => "saturation_from",
+            Self::SaturationTo => "saturation_to",
+            Self::BrightnessFrom => "brightness_from",
+            Self::BrightnessTo => "brightness_to",
+            Self::Softness => "softness",
             Self::Feather => "feather",
             Self::Expansion => "expansion",
             Self::Opacity => "opacity",
@@ -100,8 +140,15 @@ impl MaskParameter {
 
     pub const fn unit(self) -> MaskUnit {
         match self {
-            Self::Scale | Self::Roundness | Self::Opacity => MaskUnit::Percent,
-            Self::Rotation => MaskUnit::Degrees,
+            Self::Scale
+            | Self::Roundness
+            | Self::Opacity
+            | Self::SaturationFrom
+            | Self::SaturationTo
+            | Self::BrightnessFrom
+            | Self::BrightnessTo
+            | Self::Softness => MaskUnit::Percent,
+            Self::Rotation | Self::Hue | Self::HueWidth => MaskUnit::Degrees,
             Self::PositionX
             | Self::PositionY
             | Self::Width
@@ -119,7 +166,16 @@ impl MaskParameter {
             Self::Width | Self::Height => (1.0, 40_000.0),
             Self::Scale => (1.0, 1_000.0),
             Self::Rotation => (-3_600.0, 3_600.0),
-            Self::Roundness | Self::Opacity => (0.0, 100.0),
+            Self::Roundness
+            | Self::Opacity
+            | Self::SaturationFrom
+            | Self::SaturationTo
+            | Self::BrightnessFrom
+            | Self::BrightnessTo
+            | Self::Softness => (0.0, 100.0),
+            // Анимация вправе идти через красный: круг продолжается в обе стороны.
+            Self::Hue => (-360.0, 720.0),
+            Self::HueWidth => (0.0, WHOLE_CIRCLE),
             Self::Path => (0.0, f32::MAX),
             Self::Feather => (0.0, 2_000.0),
             Self::Expansion => (-2_000.0, 2_000.0),
@@ -133,13 +189,18 @@ impl MaskParameter {
 
     const fn default_value(self) -> f32 {
         match self {
-            Self::Scale | Self::Opacity => 100.0,
+            Self::Scale | Self::Opacity | Self::SaturationTo | Self::BrightnessTo => 100.0,
+            Self::HueWidth => WHOLE_CIRCLE,
+            Self::Softness => 20.0,
             Self::Width | Self::Height => 400.0,
             Self::PositionX
             | Self::PositionY
             | Self::Rotation
             | Self::Roundness
             | Self::Path
+            | Self::Hue
+            | Self::SaturationFrom
+            | Self::BrightnessFrom
             | Self::Feather
             | Self::Expansion => 0.0,
         }

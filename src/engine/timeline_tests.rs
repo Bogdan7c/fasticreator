@@ -197,7 +197,7 @@ fn a_folder_side_by_side_reaches_the_engine_as_one_step() {
             .at(MediaTime::ZERO);
         let size = |step: &MaskedEffect| match &step.effect {
             VideoEffect::SideBySide(members) => members.len(),
-            VideoEffect::Catalog { .. } | VideoEffect::Lut { .. } => 1,
+            VideoEffect::Catalog { .. } | VideoEffect::Lut { .. } | VideoEffect::Stencil(_) => 1,
         };
         shown.iter().map(size).collect()
     };

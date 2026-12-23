@@ -236,6 +236,7 @@ fn state_gallery(mode: Evidence) {
     grading::tools(mode);
     grading::folders(mode);
     grading::shared(mode);
+    grading::color_mask(mode);
     compounds::gallery(mode);
     speed::gallery(mode);
     sound::gallery(mode);

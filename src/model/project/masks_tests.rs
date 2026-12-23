@@ -6,7 +6,7 @@ use crate::model::{
     fixtures::FixtureId,
     ids::EffectId,
     keyframe::KeyframeParameter,
-    mask::{ContourPoint, MaskAnchor, MaskShape, MaskVector},
+    mask::{ContourPoint, MaskAnchor, MaskOperation, MaskShape, MaskVector},
     media::MediaKind,
     project::{ClipContent, LinkPolicy},
 };
@@ -229,4 +229,30 @@ fn the_anchor_change_uses_what_is_on_the_screen() {
     project.edit_clip_mask(id, edit).unwrap();
     let mask = project.clip(id).unwrap().mask(mask).unwrap();
     assert_eq!(mask.values().get(MaskParameter::PositionX), 120.0);
+}
+
+/// Цвет берут у картинки перед эффектом: у самого клипа её нет.
+#[test]
+fn a_colour_range_belongs_only_to_an_effect() {
+    let (mut project, id, effect) = masked();
+    let range = MaskTemplate::of_color([(MaskParameter::HueWidth, 40.0)]);
+    let add = |owner| MaskEdit::Add {
+        owner,
+        template: range.clone(),
+    };
+    assert_eq!(
+        project.edit_clip_mask(id, add(MaskOwner::Clip)),
+        Err(ClipOpError::MaskShapeRejected)
+    );
+    let owner = MaskOwner::Effect(effect);
+    project.edit_clip_mask(id, add(owner)).unwrap();
+    let stack = project.clip(id).unwrap().masks_of(owner).unwrap().clone();
+    let color = stack.masks().last().unwrap();
+    assert_eq!(color.shape(), MaskShape::Color);
+    let has = |parameter| color.parameters().any(|it| it == parameter);
+    assert!(has(MaskParameter::Hue) && has(MaskParameter::Feather));
+    assert!(!has(MaskParameter::PositionX) && !has(MaskParameter::Expansion));
+    // К фигуре цвет присоединяется пересечением, а к смешанному списку — сложением.
+    let shape = MaskTemplate::centered(MaskShape::Ellipse, (100.0, 100.0));
+    assert_eq!(shape.joining(&stack).settings.operation, MaskOperation::Add);
 }

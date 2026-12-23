@@ -6,6 +6,7 @@ use crate::{
         creative::EffectInstance,
         effects::EffectTarget,
         ids::{ClipId, EffectId},
+        mask::{MaskOwner, MaskShape},
         project::Clip,
         time::Time,
     },
@@ -25,6 +26,8 @@ pub(crate) enum LookPurpose {
     Before,
     /// Цвет, каким его видит инструмент, за который взялась рука на кадре.
     ToolInput,
+    /// Место маски по цвету, которую сейчас правят.
+    MaskPlace,
 }
 
 impl LookPurpose {
@@ -34,7 +37,9 @@ impl LookPurpose {
 
     const fn pace(self) -> ViewPace {
         match self {
-            Self::Measured | Self::Reach | Self::ToolInput => ViewPace::EveryFrame,
+            Self::Measured | Self::Reach | Self::ToolInput | Self::MaskPlace => {
+                ViewPace::EveryFrame
+            }
             Self::Before => ViewPace::WhenStill,
         }
     }
@@ -56,12 +61,35 @@ impl EditorApp {
     /// Виды зависят от выделения и открытой правки, но не от курсора: иначе проигрывание
     /// собирало бы монтаж заново на каждой склейке.
     pub(super) fn wanted_looks(&self) -> Vec<WantedLook> {
-        let input = self.state.color_hand.input();
+        let input = self.state.color_eye().input();
         let input = input.map(|input| WantedLook {
             purpose: LookPurpose::ToolInput,
             look: FrameLook::ToolInput(input.clone()),
         });
-        self.scope_looks().into_iter().chain(input).collect()
+        let place = self.color_mask_in_work();
+        let place = place.map(|(clip, effect)| WantedLook {
+            purpose: LookPurpose::MaskPlace,
+            look: FrameLook::Reach(vec![(clip, Some(effect))]),
+        });
+        let mut looks = self.scope_looks();
+        looks.extend(input.into_iter().chain(place));
+        looks
+    }
+
+    /// Клип и эффект, для которого сейчас выбирают цвета, если их место просят показать.
+    pub(super) fn color_mask_in_work(&self) -> Option<(ClipId, EffectId)> {
+        let tool = &self.state.mask_tool;
+        let edited = tool.edited().filter(|_| tool.shows_place())?;
+        let clips = self.state.selection().clips();
+        let clip = self.controller.document().sole_subject(clips)?;
+        let mut masks = clip.all_masks();
+        let (owner, mask) = masks.find(|(_, mask)| mask.id() == edited)?;
+        match owner {
+            MaskOwner::Effect(effect) if mask.shape() == MaskShape::Color => {
+                Some((clip.id(), effect))
+            }
+            MaskOwner::Effect(_) | MaskOwner::Clip => None,
+        }
     }
 
     fn scope_looks(&self) -> Vec<WantedLook> {

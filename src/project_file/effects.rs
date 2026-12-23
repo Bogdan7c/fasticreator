@@ -22,6 +22,7 @@ use crate::model::{
     },
     effects::BuiltInEffect,
     ids::{EffectId, FolderId, ShareId},
+    mask::MaskOwner,
     project::Project,
     time::Time,
 };
@@ -262,12 +263,13 @@ pub(super) fn effect_kind_of(
 }
 
 fn effect_of(file: &EffectFile, shelf: &Shelf) -> Result<EffectInstance, LoadError> {
+    let id = EffectId::from_value(file.id);
     Ok(EffectInstance::restored(
-        EffectId::from_value(file.id),
+        id,
         effect_kind_of(&file.kind, Role::Clip, shelf)?,
         file.enabled,
         effect_animation_of(&file.animation)?,
-        masks_of(&file.masks)?,
+        masks_of(&file.masks, MaskOwner::Effect(id))?,
     )
     .started_before(Time::from_ticks(file.head_start_ticks))
     // Пустое имя из правленого руками файла значит то же, что и никакое.

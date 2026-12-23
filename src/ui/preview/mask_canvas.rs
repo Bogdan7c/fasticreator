@@ -5,10 +5,12 @@ use super::{
     canvas::{
         CROP_BUTTON_WIDTH, CanvasPlacement, ViewportTransform, clip_in_sight, overlay_button,
     },
+    color_mask_canvas::{self, ColorMask},
     mask_figure::{
         BendRule, DragRule, MaskFigure, MaskHit, SidePlace, dragged, from_screen, to_screen,
         toggled_corner,
     },
+    pick_ring::PickArea,
 };
 use crate::{
     config::AppConfig,
@@ -97,7 +99,25 @@ pub(super) fn show(
     if clip_in_sight(document, clip.id(), at).is_some() {
         let moment = EditMoment::new(document, at);
         match state.mask_tool.edited() {
-            Some(mask) => stage.edit(ui, state, clip, mask, moment),
+            Some(id) => match clip.mask(id) {
+                Some(mask) if mask.shape() == MaskShape::Color => {
+                    let edited = ColorMask {
+                        document,
+                        clip,
+                        mask,
+                        moment,
+                    };
+                    let area = PickArea {
+                        frame: viewport.frame(),
+                        visible: placement.stage,
+                    };
+                    let tool = &mut state.mask_tool;
+                    let actions =
+                        color_mask_canvas::follow(ui, &stage.response, area, tool, &edited, config);
+                    stage.actions.extend(actions);
+                }
+                Some(_) | None => stage.edit(ui, state, clip, id, moment),
+            },
             None => stage.draw(ui, state, clip, moment),
         }
     }
@@ -302,7 +322,7 @@ impl Stage<'_> {
             && let Some(pointer) = pointer
         {
             if closes(draft, pointer, screen)
-                && let Some(template) = draft.template()
+                && let Some(template) = draft.template_for(clip)
             {
                 let owner = draft.owner();
                 self.edit_mask(clip, MaskEdit::Add { owner, template });

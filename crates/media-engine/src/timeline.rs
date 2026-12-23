@@ -240,6 +240,9 @@ pub enum VideoEffect {
     },
     /// Все получают одну и ту же картинку, а их изменения складываются. Порядок не важен.
     SideBySide(Vec<MaskedEffect>),
+    /// Вместо цвета один уровень серого, от 0.0 до 1.0; за пределами масок — чёрное. Так место,
+    /// на которое действует правка, становится картинкой.
+    Stencil(f64),
 }
 
 impl VideoEffect {
@@ -247,7 +250,7 @@ impl VideoEffect {
     pub(crate) fn mix(&self) -> f64 {
         match self {
             Self::Catalog { settings, .. } => f64::from(settings.mix()),
-            Self::Lut { .. } | Self::SideBySide(_) => 1.0,
+            Self::Lut { .. } | Self::SideBySide(_) | Self::Stencil(_) => 1.0,
         }
     }
 }

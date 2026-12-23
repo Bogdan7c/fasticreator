@@ -88,6 +88,7 @@ mod root;
 #[cfg(test)]
 mod root_tests;
 mod scope_desk;
+mod scope_mask;
 // Оправа панелей: зазоры, отступы окна и скруглённые углы; размеры панелей считает workspace.
 mod panel_chrome;
 // Подмодуль потока импорта: от выбранного файла до источника документа.
@@ -598,6 +599,7 @@ impl EditorApp {
         self.follow_voice_recording(ui.ctx());
         // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
         layout::show_panels(self, ui);
+        self.follow_mask_wish();
         self.catch_up_scopes(ui.ctx());
         // Видимые карточки библиотеки получают каждый свою миниатюру или форму волны.
         //
@@ -1578,7 +1580,7 @@ impl EditorApp {
             self.follow_hand_keys(ui);
             return;
         }
-        if self.state.mask_tool.gesture().is_some() {
+        if self.state.mask_tool.is_held() {
             self.ignore_delete_under_the_hand(ui);
         }
         // Enter принимает обрезку, как кнопка Apply.

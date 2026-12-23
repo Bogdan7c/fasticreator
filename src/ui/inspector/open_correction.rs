@@ -13,12 +13,12 @@ use crate::{
         EditorCommand,
         color_grip::{ColorGrip, ColorTool, NoGrip},
     },
-    engine::ToolInput,
+    engine::{ToolInput, Unapplied},
     model::{
         creative::EffectKind,
         effects::{BuiltInEffect, EffectTarget},
         ids::ClipId,
-        project::{ClipContent, Project},
+        project::Project,
     },
     state::{UiState, effect_choice::ChosenEffect},
     workspace::scopes::ScopeKind,
@@ -122,19 +122,7 @@ impl OpenCorrection<'_> {
             KnobOwner::Clip { instance, .. } => Some(instance.id()),
             KnobOwner::Cut(_) | KnobOwner::Offered { .. } => None,
         };
-        // Верхняя дорожка в списке первая.
-        let tracks = self.document.tracks().iter();
-        let above = tracks.take_while(|track| track.clip(self.clip).is_none());
-        let layers_above = above
-            .flat_map(|track| track.clips())
-            .filter(|clip| matches!(clip.content(), ClipContent::Adjustment))
-            .map(|clip| clip.id())
-            .collect();
-        Some(ToolInput {
-            clip: self.clip,
-            effect: instance,
-            not_yet_applied: self.tool.not_yet_applied(effect),
-            layers_above,
-        })
+        let waiting = Unapplied::Knobs(self.tool.not_yet_applied(effect));
+        Some(ToolInput::new(self.document, self.clip, instance, waiting))
     }
 }

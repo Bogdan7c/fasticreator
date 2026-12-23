@@ -1,5 +1,6 @@
 //! Как клип ложится на то, что под ним: режим наложения и маски.
 use super::{Effects, VideoEffect};
+use crate::color_range::ColorRange;
 
 /// Как цвет слоя смешивается с цветом под ним.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -38,6 +39,13 @@ pub struct Mask {
     pub inverted: bool,
 }
 
+impl Mask {
+    /// Зависит ли маска от того, что нарисовано на картинке.
+    pub(crate) const fn reads_picture(&self) -> bool {
+        matches!(self.shape, MaskShape::Color(_))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum MaskShape {
     Ellipse {
@@ -52,6 +60,9 @@ pub enum MaskShape {
     Line,
     /// Замкнутая кривая вокруг середины. Меньше трёх точек ничего не ограничивают.
     Contour(Vec<ContourPoint>),
+    /// Точки такого цвета, где бы они ни были. Цвет берётся у картинки перед эффектом, поэтому у
+    /// маски самого клипа такой фигуры нет: рендер её пропустит.
+    Color(ColorRange),
 }
 
 /// Точка контура. Ручки изгиба отсчитываются от самой точки.
@@ -70,6 +81,8 @@ pub enum MaskOperation {
     Add,
     /// Первая в списке вычитается из целого кадра.
     Subtract,
+    /// Остаётся только общее место. Первая в списке пересекается с целым кадром.
+    Intersect,
 }
 
 /// К чему приклеена маска.

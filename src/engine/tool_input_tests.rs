@@ -1,13 +1,16 @@
 //! Рука на кадре от цвета до картинки: что видит инструмент и что меняется после движения.
-use super::{FrameLook, ToolInput};
+use super::{FrameLook, ToolInput, Unapplied};
 use crate::{
-    editor::color_grip::{ColorGrip, ColorTool, Pull},
+    editor::{
+        color_grip::{ColorGrip, ColorTool, Pull},
+        color_pick::{PickMode, picked_range},
+    },
     engine::{TimelineBuilder, plan::PlaybackPlan, to_media_time},
     model::{
         creative::{EffectKind, EffectPlacement},
         effects::BuiltInEffect,
         ids::{ClipId, EffectId},
-        mask::{MaskOwner, MaskShape, MaskTemplate},
+        mask::{MaskOwner, MaskShape, MaskTemplate, MaskValues},
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::{ClipSpec, MaskEdit, MediaPlace, Project, Speed, TrackKind},
         settings::ProjectSettings,
@@ -115,7 +118,7 @@ impl Scene {
         self.colours(FrameLook::ToolInput(ToolInput {
             clip: self.clip,
             effect: Some(self.correction),
-            not_yet_applied: tool.not_yet_applied(effect),
+            not_yet_applied: Unapplied::Knobs(tool.not_yet_applied(effect)),
             layers_above: vec![self.layer],
         }))
     }
@@ -125,7 +128,7 @@ impl Scene {
         self.colours(FrameLook::ToolInput(ToolInput {
             clip: self.clip,
             effect: Some(self.correction),
-            not_yet_applied: Vec::new(),
+            not_yet_applied: Unapplied::Knobs(Vec::new()),
             layers_above: vec![self.layer],
         }))
     }
@@ -182,7 +185,7 @@ fn a_tool_sees_only_what_comes_before_it() {
     let offered = scene.colours(FrameLook::ToolInput(ToolInput {
         clip: scene.clip,
         effect: None,
-        not_yet_applied: Vec::new(),
+        not_yet_applied: Unapplied::WholeEffect,
         layers_above: vec![scene.layer],
     }));
     assert_near(offered[0], signal(BRICK), "без правки");
@@ -248,4 +251,41 @@ fn the_colour_under_the_hand_follows_it() {
             assert!(teal.abs() < 0.01, "{name}: бирюзовый изменился на {teal}");
         }
     }
+}
+
+/// Место маски по цвету ищется на картинке, которую получила сама правка: прежняя правка успела
+/// поменять цвета. Выключенная правка место не теряет.
+#[test]
+fn the_place_of_a_colour_mask_is_found_on_its_own_input() {
+    let mut scene = scene(&[]);
+    let brick = signal(BRICK);
+    let range = MaskTemplate::of_color(picked_range(
+        &MaskValues::default(),
+        brick,
+        0.0,
+        PickMode::Replace,
+    ));
+    let add = MaskEdit::Add {
+        owner: MaskOwner::Effect(scene.correction),
+        template: range,
+    };
+    scene.project.edit_clip_mask(scene.clip, add).unwrap();
+    let place = |scene: &Scene| {
+        let places = vec![(scene.clip, Some(scene.correction))];
+        scene.colours(FrameLook::Reach(places)).map(|it| it[0])
+    };
+    assert_eq!(place(&scene), [1.0, 0.0]);
+    // Чёрно-белое перед правкой: кирпичного цвета больше нет нигде.
+    let gray = EffectKind::from(BuiltInEffect::Monochrome);
+    let first = EffectPlacement::First;
+    let gray = scene.project.place_clip_effect(scene.clip, gray, first);
+    assert_eq!(place(&scene), [0.0, 0.0]);
+    let project = &mut scene.project;
+    project
+        .remove_clip_effect(scene.clip, gray.unwrap())
+        .unwrap();
+    project
+        .set_clip_effect_enabled(scene.clip, scene.correction, false)
+        .unwrap();
+    assert_eq!(place(&scene), [1.0, 0.0]);
 }

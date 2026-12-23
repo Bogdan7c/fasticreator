@@ -8,7 +8,7 @@ mod gradient;
 mod grid;
 mod warper;
 
-pub use backdrop::hue_color;
+pub use backdrop::{hue_color, paint_scope_hues};
 pub use curve::{CurveView, curve_points};
 pub use gradient::{gradient_stops, selected_stop};
 pub use grid::grid_nodes;

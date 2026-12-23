@@ -1,6 +1,7 @@
 //! Сборка кадра таймлайна на видеокарте. Один и тот же код рисует превью и экспорт,
 //! поэтому готовый файл не может отличаться от того, что было на экране.
 mod catalog;
+mod color_mask;
 mod colour;
 mod effects;
 mod exposure;
@@ -24,6 +25,8 @@ mod upload;
 mod camera_tests;
 #[cfg(test)]
 mod catalog_tests;
+#[cfg(test)]
+mod color_mask_tests;
 #[cfg(test)]
 mod colour_tests;
 #[cfg(test)]
@@ -572,8 +575,12 @@ impl FrameRenderer {
             &mut self.passes,
             &mut assembly.graph,
             &clip.masks.at(assembly.scene.at),
-            space,
-            assembly.scene.output,
+            &mask::Place {
+                space,
+                size: assembly.scene.output,
+                source: None,
+                pixels_per_unit: 1.0,
+            },
         )
     }
 

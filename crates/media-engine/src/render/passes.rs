@@ -4,7 +4,7 @@ use super::{
     colour,
     fusion::{Contract, Program, Programs, RenderPace, Section, Signature, Step},
 };
-use crate::{error::Result, timeline::PixelSize};
+use crate::{color_range, error::Result, timeline::PixelSize};
 use gpu::{
     Blend, Draw, EmbeddedShader, Format, Gpu, Graph, Image, Load, Pipeline, PipelineSpec, Sampler,
     ShaderOrigin, ShaderTexts, Topology,
@@ -38,6 +38,11 @@ pub(super) const INPUTS: EmbeddedShader = EmbeddedShader {
     text: include_str!("shaders/inputs.wgsl"),
 };
 
+const COLOR_RANGE: EmbeddedShader = EmbeddedShader {
+    file: "color_range.wgsl",
+    text: color_range::WGSL,
+};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Shader {
     Composite,
@@ -48,6 +53,10 @@ pub(super) enum Shader {
     Mask,
     /// Грубая карта расстояний до контура маски.
     ContourField,
+    /// Маска по цвету картинки.
+    ColorRange,
+    /// Мягкий край маски по цвету.
+    Soften,
     Dissolve,
     Screen,
     LumaPlane,
@@ -68,6 +77,9 @@ impl Shader {
             }
             Self::Blend => ("blend.wgsl", include_str!("shaders/blend.wgsl")),
             Self::Mask | Self::ContourField => ("mask.wgsl", include_str!("shaders/mask.wgsl")),
+            Self::ColorRange | Self::Soften => {
+                ("color_mask.wgsl", include_str!("shaders/color_mask.wgsl"))
+            }
             Self::Dissolve => ("dissolve.wgsl", include_str!("shaders/dissolve.wgsl")),
             Self::Screen | Self::LumaPlane | Self::ChromaPlane => {
                 ("output.wgsl", include_str!("shaders/output.wgsl"))
@@ -87,6 +99,8 @@ impl Shader {
             Self::Blend => ("fullscreen", "blend"),
             Self::Mask => ("fullscreen", "mask"),
             Self::ContourField => ("fullscreen", "contour_field"),
+            Self::ColorRange => ("fullscreen", "color_range"),
+            Self::Soften => ("fullscreen", "soften"),
             Self::Dissolve => ("fullscreen", "dissolve"),
             Self::Screen => ("fullscreen", "screen"),
             Self::LumaPlane => ("fullscreen", "luma_plane"),
@@ -118,16 +132,24 @@ impl Shader {
         }
     }
 
-    /// Маски и буквы описывают входы сами: контуру не хватило бы места в обычных параметрах.
-    fn has_common_inputs(self) -> bool {
-        !matches!(
-            self,
+    /// Что стоит в шейдере перед его собственным текстом. Маски и буквы описывают входы сами:
+    /// контуру не хватило бы места в обычных параметрах.
+    fn prelude(self) -> Option<EmbeddedShader> {
+        match self {
             Self::Mask
-                | Self::ContourField
-                | Self::GlyphSheet
-                | Self::Letters
-                | Self::LettersUnited
-        )
+            | Self::ContourField
+            | Self::GlyphSheet
+            | Self::Letters
+            | Self::LettersUnited => None,
+            Self::ColorRange | Self::Soften => Some(COLOR_RANGE),
+            Self::Composite
+            | Self::CompositeMasked
+            | Self::Blend
+            | Self::Dissolve
+            | Self::Screen
+            | Self::LumaPlane
+            | Self::ChromaPlane => Some(INPUTS),
+        }
     }
 }
 
@@ -149,7 +171,7 @@ pub(super) struct MaskRequest<'a> {
     pub(super) target: Image,
     /// Уже сложенные маски списка.
     pub(super) previous: Image,
-    /// Грубая карта контура.
+    /// Грубая карта контура или готовая маска по цвету.
     pub(super) field: Image,
     pub(super) parameters: &'a [u8],
 }
@@ -226,9 +248,9 @@ impl Passes {
             .pipelines
             .keys()
             .filter(|(shader, _)| {
-                [COMMON.file, INPUTS.file, shader.text().file]
-                    .iter()
-                    .any(|file| changes.contains(file))
+                let parts = [Some(COMMON), shader.prelude(), Some(shader.text())];
+                let mut parts = parts.into_iter().flatten();
+                parts.any(|part| changes.contains(&part.file))
             })
             .copied()
             .collect();
@@ -309,12 +331,9 @@ impl Passes {
 
     fn build(&mut self, shader: Shader, target: Format) -> Result<Pipeline> {
         let common = common_text(&mut self.texts);
-        let inputs = if shader.has_common_inputs() {
-            self.texts.text(INPUTS).to_owned()
-        } else {
-            String::new()
-        };
-        let wgsl = format!("{common}\n{inputs}\n{}", self.texts.text(shader.text()));
+        let prelude = shader.prelude();
+        let prelude = prelude.map_or_else(String::new, |part| self.texts.text(part).to_owned());
+        let wgsl = format!("{common}\n{prelude}\n{}", self.texts.text(shader.text()));
         let (vertex_entry, fragment_entry) = shader.entry_points();
         let pipeline = self.gpu.create_pipeline(&PipelineSpec {
             label: shader.text().file,

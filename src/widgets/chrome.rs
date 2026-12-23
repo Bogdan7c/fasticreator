@@ -19,6 +19,7 @@ use crate::widgets::control::{
     allocate_control_with_id, focus_stroke,
 };
 use crate::widgets::icons::{IconKind, draw_icon};
+use crate::widgets::shapes::paint_scope_hues;
 
 // Толщина кольца клавиатурного фокуса.
 const FOCUS_RING_WIDTH: f32 = 1.5;
@@ -250,6 +251,8 @@ pub enum SliderTrack {
     Filled,
     /// Переходит из цвета в цвет: видно, куда ведёт каждая сторона.
     Colors([Color32; 2]),
+    /// Весь круг оттенков, как он лежит на векторскопе: слева и справа красный.
+    Hues,
 }
 
 /// Как место на дорожке ползунка связано с числом.
@@ -331,6 +334,7 @@ pub fn track_slider_with(
             let filled = Rect::from_min_max(track.left_top(), end);
             painter.rect_filled(filled, 2.0, config.theme.slider_fill);
         }
+        SliderTrack::Hues => paint_scope_hues(&painter, track),
         SliderTrack::Colors([left, right]) => {
             let mut mesh = egui::Mesh::default();
             mesh.colored_vertex(track.left_top(), left);

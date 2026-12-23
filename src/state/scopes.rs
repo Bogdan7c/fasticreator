@@ -4,6 +4,7 @@
 //! перед следующим и кладёт сюда готовое, поэтому прибор и картинка всегда от одного кадра.
 use crate::workspace::scopes::ScopeKind;
 use egui::TextureId;
+use media_engine::color_range::ColorRange;
 use std::collections::BTreeMap;
 
 /// Место, где стоит прибор.
@@ -31,11 +32,10 @@ pub enum PictureReading {
     /// Где потеряны детали.
     Extremes,
     FalseColor,
-    /// Места с яркостью, выделенной на приборе.
-    Range {
-        low: f32,
-        high: f32,
-    },
+    /// Места с яркостью или цветом, выделенными на приборе.
+    Range(ColorRange),
+    /// Место маски, которую правят: остальное затемнено.
+    Place,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -70,6 +70,8 @@ pub struct ScopesState {
     pub pointer: Option<[f32; 2]>,
     /// Прибор для ручки, которую сейчас крутят.
     pub adjusting: Option<ScopeKind>,
+    /// Из этого выделения просят сделать маску.
+    pub mask_wish: Option<ColorRange>,
 }
 
 impl ScopesState {

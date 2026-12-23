@@ -13,9 +13,11 @@ mod voice;
 mod canvas;
 /// Правка цвета рукой на кадре.
 mod color_canvas;
+mod color_mask_canvas;
 /// Ручки маски и рисование контура.
 mod mask_canvas;
 mod mask_figure;
+mod pick_ring;
 mod title_canvas;
 mod title_keys;
 
@@ -273,7 +275,7 @@ pub fn show(
     let picture = PictureStage {
         frame: frame_rect,
         visible: frame_area_rect,
-        words: if state.color_hand.is_out() {
+        words: if state.color_hand.is_out() || state.mask_tool.is_open() {
             PointerWords::Hand
         } else {
             PointerWords::Color

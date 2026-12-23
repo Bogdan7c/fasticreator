@@ -16,7 +16,7 @@ pub use signal::{
     FALSE_COLOR_STEPS, FalseColorStep, LAST_STEP, PARADE_MARGIN, chroma, luma, with_chroma,
 };
 
-use crate::{error::Result, timeline::PixelSize};
+use crate::{color_range::ColorRange, error::Result, timeline::PixelSize};
 use gpu::{Buffer, Dispatch, Format, Gpu, Purpose, Recorder, Slice, Texture};
 use shaders::{Shaders, bins};
 
@@ -101,8 +101,10 @@ pub struct DrawnScopes {
 pub enum Reading {
     /// Заштриховать белое и чёрное, в которых нет деталей.
     Extremes,
-    /// Заштриховать яркости от `low` до `high`.
-    Range { low: f32, high: f32 },
+    /// Заштриховать цвета из диапазона.
+    Range(ColorRange),
+    /// Затемнить всё, кроме места. Картинка — само место, белое на чёрном.
+    Outside,
     /// Раскрасить кадр по яркости.
     FalseColor,
 }
@@ -257,13 +259,15 @@ impl ScopePainter {
     ) -> Result<Texture> {
         let shaders = Shaders::ready(&mut self.shaders, &self.gpu)?;
         let size = drawable(size);
-        let (kind, low, high) = match reading {
-            Reading::Extremes => (0, 0.0, 0.0),
-            Reading::Range { low, high } => (1, low, high),
-            Reading::FalseColor => (2, 0.0, 0.0),
+        let (kind, range) = match reading {
+            Reading::Extremes => (0, ColorRange::ANY),
+            Reading::Range(range) => (1, range),
+            Reading::Outside => (2, ColorRange::ANY),
+            Reading::FalseColor => (3, ColorRange::ANY),
         };
         let mut parameters = words(&[size.width, size.height, kind]);
-        parameters.extend(numbers(&[inks.stripe.max(1.0), low, high, 0.0, 0.0]));
+        parameters.extend(numbers(&[inks.stripe.max(1.0)]));
+        parameters.extend(numbers(range.numbers().as_flattened()));
         parameters.extend(color(inks.light));
         parameters.extend(color(inks.dark));
         let points = points_of(&self.gpu, size)?;

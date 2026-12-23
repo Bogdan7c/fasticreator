@@ -2,6 +2,7 @@
 use crate::theme::AppTheme;
 use effect_catalog::CurveAxis;
 use egui::{Color32, Mesh, Painter, Rect, Shape};
+use media_engine::{color_range::chroma_of, scopes::with_chroma};
 use std::sync::LazyLock;
 
 /// Из скольких отрезков сложен круг оттенков.
@@ -14,6 +15,10 @@ const CHROMA: f64 = 0.15;
 const HUE_SHARE: f32 = 0.34;
 /// Полоска у нижнего края графика яркости и насыщенности.
 const STRIP: f32 = 4.0;
+
+/// Яркость и насыщенность полосы оттенков векторскопа: такие есть у каждого оттенка.
+const SCOPE_LUMA: f32 = 0.55;
+const SCOPE_SATURATION: f32 = 0.42;
 
 static HUE_COLORS: LazyLock<[Color32; HUES]> =
     LazyLock::new(|| std::array::from_fn(|index| exact_hue(index as f64 / HUES as f64)));
@@ -30,6 +35,16 @@ pub fn hue_color(place: f32) -> Color32 {
     let index = along as usize % HUES;
     let next = HUE_COLORS[(index + 1) % HUES];
     HUE_COLORS[index].lerp_to_gamma(next, along.fract())
+}
+
+/// Полоса оттенков в порядке векторскопа: от красного через жёлтый и зелёный обратно к красному.
+pub fn paint_scope_hues(painter: &Painter, area: Rect) {
+    ramp(painter, area, HUES, |along| {
+        let place = chroma_of(along * 360.0, SCOPE_SATURATION);
+        let [red, green, blue] =
+            with_chroma(SCOPE_LUMA, place).map(|part| (part.clamp(0.0, 1.0) * 255.0).round() as u8);
+        Color32::from_rgb(red, green, blue)
+    });
 }
 
 /// Закрашивает график под кривой. Обычной кривой фон не нужен.

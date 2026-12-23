@@ -1,16 +1,17 @@
 //! Один прибор: плашка, след с видеокарты, сетка и отметки.
+use super::selection;
 use crate::config::AppConfig;
-use crate::state::scopes::{PictureReading, ScopePlace, ScopeWish, ScopesState};
+use crate::state::scopes::{ScopePlace, ScopeWish, ScopesState};
 use crate::theme::UNTINTED;
 use crate::theme::shape::SMALL_RADIUS;
 use crate::workspace::scopes::ScopeKind;
-use egui::{Align2, FontId, Painter, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2};
+use egui::{Align2, FontId, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 use media_engine::scopes::{PARADE_MARGIN, chroma};
 
 /// Место подписей слева от волны.
 const AXIS_WIDTH: f32 = 28.0;
 const PADDING: f32 = 8.0;
-const LABEL_SIZE: f32 = 10.0;
+pub(super) const LABEL_SIZE: f32 = 10.0;
 const MARK_RADIUS: f32 = 3.5;
 /// Направление кожи на векторскопе: у людей с любым цветом кожи оно почти одно.
 const SKIN_ANGLE_DEGREES: f32 = 123.0;
@@ -69,11 +70,11 @@ pub(super) fn show(
         ScopeKind::Histogram => histogram_grid(&painter, plot, graph, config),
         ScopeKind::Vectorscope => color_grid(&painter, plot, graph, config),
     }
-    if graph.detail == Detail::Full && graph.kind != ScopeKind::Vectorscope {
+    if graph.detail == Detail::Full {
         let id = ui.id().with(("scope-range", graph.place));
         let response = ui.interact(plot, id, Sense::click_and_drag());
-        select_range(ui, &response, plot, graph.kind, state);
-        show_range(&painter, plot, graph.kind, state, config);
+        selection::follow(ui, &response, plot, graph, state);
+        selection::show(&painter, plot, graph, state, config);
     }
     if let (Some(color), Some(pointer)) = (state.shown.probed, state.pointer) {
         mark_color(&painter, plot, graph, color, pointer, config);
@@ -164,71 +165,12 @@ fn label(painter: &Painter, at: Pos2, align: Align2, text: &str, config: &AppCon
 /// Место цвета на векторскопе: вправо — синее, вверх — краснее. Так же раскладывает и шейдер.
 fn color_place(plot: Rect, zoom: f32, color: [f32; 3]) -> Pos2 {
     let [blue, red] = chroma(color);
-    let side = plot.width().min(plot.height());
-    plot.center() + Vec2::new(blue, -red) * side * zoom
+    plot.center() + Vec2::new(blue, -red) * plot_scale(plot, zoom)
 }
 
-/// Протянутое мышью выделяет яркости, щелчок снимает выделение.
-fn select_range(
-    ui: &Ui,
-    response: &Response,
-    plot: Rect,
-    kind: ScopeKind,
-    state: &mut ScopesState,
-) {
-    let level = |at: Pos2| {
-        let share = if kind == ScopeKind::Histogram {
-            (at.x - plot.left()) / plot.width()
-        } else {
-            (plot.bottom() - at.y) / plot.height()
-        };
-        share.clamp(0.0, 1.0)
-    };
-    if response.dragged() {
-        let start = ui.input(|input| input.pointer.press_origin());
-        if let (Some(start), Some(now)) = (start, response.interact_pointer_pos()) {
-            let (start, now) = (level(start), level(now));
-            state.reading = PictureReading::Range {
-                low: start.min(now),
-                high: start.max(now),
-            };
-        }
-    } else if response.clicked() && matches!(state.reading, PictureReading::Range { .. }) {
-        state.reading = PictureReading::None;
-    }
-    // Кто уже выделил, тому подсказка только закрывала бы приборы.
-    if !matches!(state.reading, PictureReading::Range { .. }) {
-        response
-            .clone()
-            .on_hover_text("Drag to see where this brightness is in the picture");
-    }
-}
-
-fn show_range(
-    painter: &Painter,
-    plot: Rect,
-    kind: ScopeKind,
-    state: &ScopesState,
-    config: &AppConfig,
-) {
-    let PictureReading::Range { low, high } = state.reading else {
-        return;
-    };
-    let band = if kind == ScopeKind::Histogram {
-        plot.with_min_x(plot.left() + plot.width() * low)
-            .with_max_x(plot.left() + plot.width() * high)
-    } else {
-        plot.with_min_y(plot.bottom() - plot.height() * high)
-            .with_max_y(plot.bottom() - plot.height() * low)
-    };
-    let theme = &config.theme;
-    painter.rect_filled(band, 0.0, theme.accent.gamma_multiply(0.16));
-    let edge = Stroke::new(1.0, theme.accent);
-    painter.rect_stroke(band, 0.0, edge, StrokeKind::Middle);
-    let text = format!("{:.0}–{:.0}%", low * 100.0, high * 100.0);
-    let font = FontId::proportional(LABEL_SIZE + 1.0);
-    let at = band.left_top() + Vec2::new(5.0, 3.0);
-    painter.text(at, Align2::LEFT_TOP, text, font, theme.overlay_text);
+/// Сколько точек экрана приходится на единицу цветности.
+pub(super) fn plot_scale(plot: Rect, zoom: f32) -> f32 {
+    plot.width().min(plot.height()) * zoom
 }
 
 /// Точка кадра под указателем на приборе.

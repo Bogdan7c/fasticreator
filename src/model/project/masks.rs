@@ -104,7 +104,7 @@ impl Clip {
                         .ok_or(ClipOpError::EffectNotFound { effect })?
                         .masks_mut(),
                 };
-                if !template.is_complete() {
+                if !template.is_complete() || !template.shape.fits(owner) {
                     return Err(ClipOpError::MaskShapeRejected);
                 }
                 stack.add(new_id, template);

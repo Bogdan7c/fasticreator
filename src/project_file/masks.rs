@@ -7,8 +7,8 @@ use super::{
 use crate::model::{
     ids::MaskId,
     mask::{
-        Contour, ContourPoint, Mask, MaskAnchor, MaskOperation, MaskParameter, MaskSettings,
-        MaskShape, MaskStack, MaskTemplate, MaskValues, MaskVector,
+        Contour, ContourPoint, Mask, MaskAnchor, MaskOperation, MaskOwner, MaskParameter,
+        MaskSettings, MaskShape, MaskStack, MaskTemplate, MaskValues, MaskVector,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -20,8 +20,9 @@ pub struct MaskFile {
     pub shape: MaskShapeFile,
     #[serde(default, skip_serializing_if = "is_default")]
     pub disabled: bool,
+    /// Что маска делает с прежними в списке.
     #[serde(default, skip_serializing_if = "is_default")]
-    pub subtract: bool,
+    pub operation: MaskOperationFile,
     /// Маска стоит в кадре, а не едет с клипом.
     #[serde(default, skip_serializing_if = "is_default")]
     pub fixed_in_frame: bool,
@@ -46,6 +47,16 @@ pub enum MaskShapeFile {
     Rectangle,
     Line,
     Contour,
+    Color,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MaskOperationFile {
+    #[default]
+    Add,
+    Subtract,
+    Intersect,
 }
 
 /// Точки: место, ручка к предыдущей точке, ручка к следующей — по x и y.
@@ -64,9 +75,14 @@ fn mask_file(mask: &Mask) -> MaskFile {
             MaskShape::Rectangle => MaskShapeFile::Rectangle,
             MaskShape::Line => MaskShapeFile::Line,
             MaskShape::Contour => MaskShapeFile::Contour,
+            MaskShape::Color => MaskShapeFile::Color,
         },
         disabled: !settings.enabled,
-        subtract: settings.operation == MaskOperation::Subtract,
+        operation: match settings.operation {
+            MaskOperation::Add => MaskOperationFile::Add,
+            MaskOperation::Subtract => MaskOperationFile::Subtract,
+            MaskOperation::Intersect => MaskOperationFile::Intersect,
+        },
         fixed_in_frame: settings.anchor == MaskAnchor::Frame,
         inverted: settings.inverted,
         values: mask
@@ -95,9 +111,14 @@ fn contour_file(contour: &Contour) -> ContourFile {
         .collect()
 }
 
-pub(super) fn masks_of(files: &[MaskFile]) -> Result<MaskStack, LoadError> {
+pub(super) fn masks_of(files: &[MaskFile], owner: MaskOwner) -> Result<MaskStack, LoadError> {
     let masks: Result<Vec<_>, _> = files.iter().map(mask_of).collect();
-    Ok(MaskStack::from_masks(masks?))
+    let masks = masks?;
+    if let Some(alien) = masks.iter().find(|mask| !mask.shape().fits(owner)) {
+        let mask = alien.id().value();
+        return Err(LoadError::BrokenMask { mask });
+    }
+    Ok(MaskStack::from_masks(masks))
 }
 
 fn mask_of(file: &MaskFile) -> Result<Mask, LoadError> {
@@ -106,6 +127,7 @@ fn mask_of(file: &MaskFile) -> Result<Mask, LoadError> {
         MaskShapeFile::Rectangle => MaskShape::Rectangle,
         MaskShapeFile::Line => MaskShape::Line,
         MaskShapeFile::Contour => MaskShape::Contour,
+        MaskShapeFile::Color => MaskShape::Color,
     };
     let broken = || LoadError::BrokenMask { mask: file.id };
     let mut values = MaskValues::default();
@@ -117,17 +139,19 @@ fn mask_of(file: &MaskFile) -> Result<Mask, LoadError> {
     }
     let contour = match shape {
         MaskShape::Contour => contour_of(&file.contour).ok_or_else(broken)?,
-        MaskShape::Ellipse | MaskShape::Rectangle | MaskShape::Line => Contour::default(),
+        MaskShape::Ellipse | MaskShape::Rectangle | MaskShape::Line | MaskShape::Color => {
+            Contour::default()
+        }
     };
     let poses: Option<Vec<_>> = file.poses.iter().map(contour_of).collect();
     let template = MaskTemplate {
         shape,
         settings: MaskSettings {
             enabled: !file.disabled,
-            operation: if file.subtract {
-                MaskOperation::Subtract
-            } else {
-                MaskOperation::Add
+            operation: match file.operation {
+                MaskOperationFile::Add => MaskOperation::Add,
+                MaskOperationFile::Subtract => MaskOperation::Subtract,
+                MaskOperationFile::Intersect => MaskOperation::Intersect,
             },
             anchor: if file.fixed_in_frame {
                 MaskAnchor::Frame

@@ -12,11 +12,14 @@ use crate::{
         project::{LinkPolicy, MaskEdit},
         time::Time,
     },
+    state::scopes::PictureReading,
     test_support::knob,
+    workspace::scopes::Measured,
 };
 use effect_catalog::{Curve, CurveEnds, Grid, KnobValue, built_in};
 use egui::{Vec2, accesskit::Role};
 use egui_kittest::{Harness, kittest::Queryable as _};
+use media_engine::color_range::ColorRange;
 
 const DARK: &str = "version = 2\ntheme = \"dark\"\n";
 const LIGHT: &str = "version = 2\ntheme = \"light\"\n";
@@ -244,6 +247,29 @@ pub(super) fn shared(mode: Evidence) {
     settle(&mut ui);
     open_color_tab(&mut ui);
     evidence(&mut ui, "shared-corrections", mode);
+}
+
+/// Коррекция только для кожи: открытая маска по цвету и такое же место на векторскопе.
+pub(super) fn color_mask(mode: Evidence) {
+    let mut ui = harness_with(FixtureId::Demo, Vec2::new(1360.0, 1100.0), DARK);
+    let clip = selected_video(&mut ui);
+    let skin = ColorRange {
+        hue_degrees: 20.0,
+        hue_width: 34.0,
+        saturation: [0.12, 0.62],
+        ..ColorRange::ANY
+    };
+    let app = ui.state_mut();
+    app.place_effect(clip, warm_lights(), EffectPlacement::Last);
+    let mut settings = app.workspace.settings().scopes;
+    settings.open = true;
+    settings.measured = Measured::BeforeCorrection;
+    app.set_scopes(settings, &egui::Context::default());
+    app.state.scopes.mask_wish = Some(skin);
+    settle(&mut ui);
+    ui.state_mut().state.scopes.reading = PictureReading::Range(skin);
+    open_color_tab(&mut ui);
+    evidence(&mut ui, "color-range-mask", mode);
 }
 
 fn open_color_tab(ui: &mut Harness<'_, EditorApp>) {

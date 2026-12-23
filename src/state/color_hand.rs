@@ -2,19 +2,8 @@
 //!
 //! Здесь только состояние руки. Что меняют её движения, решает [`crate::editor::color_grip`], а
 //! цвет под ней узнаёт видеокарта.
-use crate::{
-    editor::color_grip::{ColorGrip, NoGrip},
-    engine::ToolInput,
-};
-
-/// Цвет места, каким его видит открытый инструмент.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Picked {
-    /// Доли сторон кадра.
-    pub at: [f32; 2],
-    /// Сигнал экрана.
-    pub color: [f32; 3],
-}
+use super::color_eye::ColorEye;
+use crate::editor::color_grip::{ColorGrip, NoGrip};
 
 /// Нажатие, которое ещё не отпустили.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,11 +20,8 @@ pub struct Hold {
 pub struct ColorHand {
     is_out: bool,
     hold: Option<Hold>,
-    /// Каким показать кадр, чтобы узнать цвет на входе инструмента.
-    input: Option<ToolInput>,
-    /// Место, о цвете которого спрашивают.
-    asked: Option<[f32; 2]>,
-    picked: Option<Picked>,
+    /// Узнаёт цвет под рукой.
+    pub eye: ColorEye,
 }
 
 impl ColorHand {
@@ -60,7 +46,7 @@ impl ColorHand {
 
     /// Нажали на место `at`.
     pub fn press(&mut self, at: [f32; 2]) {
-        self.asked = Some(at);
+        self.eye.ask(Some(at));
         self.hold = Some(Hold {
             at,
             grip: None,
@@ -85,72 +71,21 @@ impl ColorHand {
     pub fn release(&mut self) {
         self.hold = None;
     }
-
-    /// О каком месте спрашивать дальше. `None` — указатель вне кадра.
-    pub fn ask(&mut self, at: Option<[f32; 2]>) {
-        self.asked = at;
-    }
-
-    pub const fn asked(&self) -> Option<[f32; 2]> {
-        self.asked
-    }
-
-    /// Ответ видеокарты.
-    pub fn answer(&mut self, picked: Option<Picked>) {
-        self.picked = picked;
-    }
-
-    pub const fn picked(&self) -> Option<Picked> {
-        self.picked
-    }
-
-    /// Просит вид на входе инструмента. `true` — прежде просили другой.
-    pub fn look_through(&mut self, input: ToolInput) -> bool {
-        if self.input.as_ref() == Some(&input) {
-            return false;
-        }
-        self.input = Some(input);
-        // Цвет узнали глазами другого инструмента.
-        self.picked = None;
-        true
-    }
-
-    pub const fn input(&self) -> Option<&ToolInput> {
-        self.input.as_ref()
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::ids::IdAllocator;
-    use effect_catalog::Id;
 
     #[test]
-    fn a_colour_seen_by_another_tool_is_forgotten() {
-        let clip = IdAllocator::default().clip();
-        let input = |not_yet_applied| ToolInput {
-            clip,
-            effect: None,
-            not_yet_applied,
-            layers_above: Vec::new(),
-        };
+    fn putting_the_hand_away_forgets_everything() {
         let mut hand = ColorHand::default();
         hand.take_out();
-        assert!(hand.look_through(input(Vec::new())));
-        let picked = Picked {
-            at: [0.5; 2],
-            color: [0.2; 3],
-        };
-        hand.answer(Some(picked));
-        assert!(!hand.look_through(input(Vec::new())));
-        assert_eq!(hand.picked(), Some(picked));
-        assert!(hand.look_through(input(vec![Id::new("warper").unwrap()])));
-        assert_eq!(hand.picked(), None);
         hand.press([0.1; 2]);
         hand.mark_edited();
+        assert_eq!(hand.eye.asked(), Some([0.1; 2]));
         assert!(hand.hold().is_some_and(|hold| hold.has_edited));
         hand.put_away();
-        assert!(!hand.is_out() && hand.hold().is_none() && hand.input().is_none());
+        assert!(!hand.is_out() && hand.hold().is_none() && hand.eye.asked().is_none());
     }
 }

@@ -3,6 +3,8 @@
 //! Тот, кто маску применяет, про фигуры не знает — он получает готовую картинку. Поэтому маску
 //! от слежения или нейронной сети можно будет подставить в то же место.
 use super::{
+    color_mask,
+    colour::Picture,
     geometry::{Affine, MaskSpace},
     passes::{MaskRequest, Passes, Shader},
 };
@@ -30,6 +32,16 @@ struct Parameters {
     edge: [f32; 4],
     mode: [f32; 4],
     segments: [[f32; 4]; MAX_SEGMENTS],
+}
+
+/// Где маска ляжет.
+pub(super) struct Place<'a> {
+    pub(super) space: &'a MaskSpace,
+    pub(super) size: PixelSize,
+    /// Картинка, у которой берёт цвет маска по цвету. `None` — таким маскам здесь не место.
+    pub(super) source: Option<Picture>,
+    /// Сколько пикселей маски приходится на пиксель проекта.
+    pub(super) pixels_per_unit: f64,
 }
 
 /// Всё, от чего зависит картинка маски.
@@ -77,25 +89,33 @@ impl MaskCache {
         self.remembered.clear();
     }
 
-    /// Картинка масок размером `size`. `None` — ограничивать нечем.
+    /// Картинка масок. `None` — ограничивать нечем.
     pub(super) fn picture(
         &mut self,
         passes: &mut Passes,
         graph: &mut Graph,
         masks: &[Mask],
-        space: &MaskSpace,
-        size: PixelSize,
+        place: &Place<'_>,
     ) -> Result<Option<Image>> {
-        let masks: Vec<Mask> = masks.iter().filter(|mask| limits(mask)).cloned().collect();
-        if masks.is_empty() {
+        let masks = masks.iter().filter(|mask| limits(mask, place));
+        let key = Key {
+            masks: masks.cloned().collect(),
+            space: *place.space,
+            size: place.size,
+        };
+        if key.masks.is_empty() {
             return Ok(None);
         }
-        let space = *space;
-        let key = Key { masks, space, size };
+        // Картинка под маской по цвету каждый кадр новая: запоминать нечего.
+        if key.masks.iter().any(Mask::reads_picture) {
+            let target = graph.canvas(key.size.into(), MASK_FORMAT);
+            draw(passes, graph, &key, place, target)?;
+            return Ok(Some(target));
+        }
         let known = self.remembered.iter_mut().find(|mask| mask.key == key);
         let Some(known) = known else {
-            let target = graph.canvas(size.into(), MASK_FORMAT);
-            draw(passes, graph, &key, target)?;
+            let target = graph.canvas(place.size.into(), MASK_FORMAT);
+            draw(passes, graph, &key, place, target)?;
             self.remembered.push(Remembered {
                 key,
                 texture: None,
@@ -108,17 +128,18 @@ impl MaskCache {
             return Ok(Some(graph.external(texture)));
         }
         let gpu = passes.gpu();
-        let texture = gpu.create_texture(Purpose::Table, size.into(), MASK_FORMAT)?;
+        let texture = gpu.create_texture(Purpose::Table, place.size.into(), MASK_FORMAT)?;
         let target = graph.external(&texture);
-        draw(passes, graph, &key, target)?;
+        draw(passes, graph, &key, place, target)?;
         known.texture = Some(texture);
         Ok(Some(target))
     }
 }
 
-/// Недорисованный контур и маска нулевой силы ничего не меняют.
-fn limits(mask: &Mask) -> bool {
+/// Недорисованный контур, маска нулевой силы и маска по цвету без картинки ничего не меняют.
+fn limits(mask: &Mask, place: &Place<'_>) -> bool {
     let closed = match &mask.shape {
+        MaskShape::Color(_) => place.source.is_some(),
         MaskShape::Contour(points) => points.len() >= 3,
         MaskShape::Ellipse { .. } | MaskShape::Rectangle { .. } | MaskShape::Line => true,
     };
@@ -126,10 +147,16 @@ fn limits(mask: &Mask) -> bool {
 }
 
 /// Складывает маски по порядку, каждую своим проходом.
-fn draw(passes: &mut Passes, graph: &mut Graph, key: &Key, target: Image) -> Result<()> {
-    // Первая маска складывается с пустотой, а вычитается из целого кадра.
+fn draw(
+    passes: &mut Passes,
+    graph: &mut Graph,
+    key: &Key,
+    place: &Place<'_>,
+    target: Image,
+) -> Result<()> {
+    // Первая маска складывается с пустотой, а режет целый кадр.
     let start = match key.masks.first().map(|mask| mask.operation) {
-        Some(MaskOperation::Subtract) => 1.0,
+        Some(MaskOperation::Subtract | MaskOperation::Intersect) => 1.0,
         Some(MaskOperation::Add) | None => 0.0,
     };
     let mut previous = graph.canvas(Size::new(1, 1), MASK_FORMAT);
@@ -157,6 +184,14 @@ fn draw(passes: &mut Passes, graph: &mut Graph, key: &Key, target: Image) -> Res
                 parameters,
             };
             passes.add_mask(graph, request)?;
+        }
+        if let (MaskShape::Color(range), Some(source)) = (&mask.shape, place.source) {
+            let picked = color_mask::Picked {
+                range,
+                source,
+                softness: mask.feather * place.pixels_per_unit,
+            };
+            field = color_mask::draw(passes, graph, &picked, key.size)?;
         }
         let request = MaskRequest {
             shader: Shader::Mask,
@@ -198,18 +233,23 @@ fn parameters(mask: &Mask, space: &MaskSpace, size: PixelSize) -> Parameters {
             }
             [0.0, 0.0, 0.0, 3.0]
         }
+        MaskShape::Color(_) => [0.0, 0.0, 0.0, 4.0],
     };
     let pixel = to_shape.pixel_size(size);
     let edge = [mask.feather.max(0.0), mask.expansion, mask.opacity, pixel];
     let flag = |on: bool| if on { 1.0 } else { 0.0 };
-    let subtracts = mask.operation == MaskOperation::Subtract;
+    let operation = match mask.operation {
+        MaskOperation::Add => 0.0,
+        MaskOperation::Subtract => 1.0,
+        MaskOperation::Intersect => 2.0,
+    };
     Parameters {
         to_shape: to_shape.rows(),
         shape: shape.map(|number| number as f32),
         edge: edge.map(|number| number as f32),
         mode: [
             flag(mask.inverted),
-            flag(subtracts),
+            operation,
             count as f32,
             (pixel * f64::from(FIELD_STEP)) as f32,
         ],

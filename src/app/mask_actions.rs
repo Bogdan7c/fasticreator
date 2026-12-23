@@ -15,6 +15,7 @@ impl EditorApp {
         // На кадре работает что-то одно.
         self.state.color_hand.put_away();
         match request {
+            MaskRequest::ShowPlace(is_shown) => self.state.mask_tool.show_place(is_shown),
             MaskRequest::Open(mask) => self.state.mask_tool.edit(mask),
             MaskRequest::Close => self.state.mask_tool.close(),
             MaskRequest::Draw { clip, owner } => self.start_mask_drawing(clip, owner),
@@ -86,7 +87,8 @@ impl EditorApp {
     fn finish_mask_drawing(&mut self) {
         let draft = self.state.mask_tool.draft();
         let ready = draft.and_then(|draft| {
-            let template = draft.template()?;
+            let clip = self.controller.document().clip(draft.clip())?;
+            let template = draft.template_for(clip)?;
             let owner = draft.owner();
             Some((draft.clip(), MaskEdit::Add { owner, template }))
         });

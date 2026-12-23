@@ -20,6 +20,7 @@ Owner's plans to keep open: effects written by an MCP agent straight into the ca
 
 ## Masks and blend modes (2026-12)
 - `render/mask.rs` turns a list of shapes into ONE `R16Float` picture; whoever applies it knows nothing about shapes, so a tracked or neural mask can be substituted there. `MaskCache` keeps a still mask from its second use; a moving one is drawn every frame. `MAX_SEGMENTS` = 256 is repeated in `mask.wgsl`.
+- Colour masks (`MaskShape::Color(ColorRange)`, `render/color_mask.rs`, text `color_range.wgsl` shared with the scopes): read the INPUT of the effect, so the input is settled first and the mask is not cached; softness blurs the found place. Clip-level masks have no such input and ignore them. `VideoEffect::Stencil(f64)` paints the place of a correction white on black (`FrameLook::Reach`).
 - An effect mask is a separate step `masked.wgsl` after the effect (before/after mixed by the mask, in `Grade`); a clip mask is applied in `composite.wgsl`; a layer mask in `strength_masked.wgsl` (layer without a mask: `strength.wgsl`), both in `Screen`.
 - `BlendMode::Normal` keeps the fast hardware blending path, other modes take a pass that reads the canvas. Formulas: `blend_colors` in `common.wgsl`, deliberately on the display signal (`mem:color`).
 - Tests: `render/look_tests.rs`, reference frames `render/reference.rs`.

@@ -267,7 +267,7 @@
     },
     {
       "file": "mask-contour.png",
-      "sha256": "ed94fd012a101a3b017bbd0edfadacc9900a39a290450ecd0434bd92c3b7f39a",
+      "sha256": "4bc59830bb2f767752b4f2e6e7454636a8c689145e9d7d1954876786d3d3cb0a",
       "pixels": "1360x1100"
     },
     {
@@ -367,7 +367,7 @@
     },
     {
       "file": "wheels-low-window.png",
-      "sha256": "0f4898102a4ea20a78b72576631d9df68cbe42f78603b5feb53d822c9c1edb6d",
+      "sha256": "9deb555bb4e02d9e2839d5689857d812a317ec84ce9146223dc32655c9074b31",
       "pixels": "1280x640"
     },
     {
@@ -418,6 +418,11 @@
     {
       "file": "shared-corrections.png",
       "sha256": "6e3cb523eb2be5bdd004b97a35a13f50cb497ace1e04359ce957cbc9d71c93f0",
+      "pixels": "1360x1100"
+    },
+    {
+      "file": "color-range-mask.png",
+      "sha256": "07b85e3ac312b8560c515e1dafb7be6a6cf1a987d9775cc92481a72efc7e2326",
       "pixels": "1360x1100"
     }
   ],

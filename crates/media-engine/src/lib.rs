@@ -6,6 +6,7 @@
 pub mod analysis;
 pub mod audio;
 pub mod cleaning;
+pub mod color_range;
 mod decode;
 pub mod effect_cost;
 pub mod error;

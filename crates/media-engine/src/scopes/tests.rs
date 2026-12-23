@@ -223,10 +223,10 @@ fn readings_mark_only_their_own_places() {
     assert!(extremes[0].contains(&[0, 128, 255]) && extremes[0].contains(&[0; 3]));
     assert_eq!((extremes[1], extremes[2]), (empty, empty));
     assert!(extremes[3].contains(&[255, 128, 0]));
-    let range = shown(Reading::Range {
-        low: 0.6,
-        high: 0.7,
-    });
+    let range = shown(Reading::Range(ColorRange {
+        brightness: [0.6, 0.7],
+        ..ColorRange::ANY
+    }));
     assert!(range[2].contains(&[255, 128, 0]));
     assert_eq!((range[0], range[1], range[3]), (empty, empty, empty));
     let colored = shown(Reading::FalseColor);

@@ -2,8 +2,11 @@
 //!
 //! Какие ручки при этом двигаются, решает открытый в панели инструмент; здесь только указатель,
 //! кружок и подсказка.
-use super::canvas::{
-    CROP_BUTTON_WIDTH, CanvasPlacement, ViewportTransform, clip_in_sight, overlay_button,
+use super::{
+    canvas::{
+        CROP_BUTTON_WIDTH, CanvasPlacement, ViewportTransform, clip_in_sight, overlay_button,
+    },
+    pick_ring::PickArea,
 };
 use crate::{
     config::AppConfig,
@@ -12,22 +15,17 @@ use crate::{
         color_grip::{ColorGrip, NoGrip, Pull, Pulled, Reading, Sideways},
     },
     model::project::Project,
-    state::{
-        UiState,
-        color_hand::{ColorHand, Picked},
-    },
+    state::{UiState, color_eye::Picked, color_hand::ColorHand},
     ui::{
         inspector::{OpenCorrection, with_open_correction},
         scopes::plate,
     },
     workspace::scopes::ScopeKind,
 };
-use egui::{CursorIcon, Pos2, Rect, Response, Sense, Stroke, Ui, WidgetInfo, WidgetType};
+use egui::{CursorIcon, Pos2, Response, Sense, Ui, WidgetInfo, WidgetType};
 
 /// Первые точки пути не считаются: рука дрожит, а ведя вверх, чуть уходит вбок.
 const SLACK: f32 = 8.0;
-const RING: f32 = 9.0;
-const RING_WIDTH: f32 = 2.0;
 const OUT_OF_SIGHT: &str = "Move the playhead over the clip";
 const COLORLESS: &str = "No color here: this tool needs one";
 const MISSING_KNOBS: &str = "Update this correction to edit it on the picture";
@@ -71,8 +69,10 @@ pub(super) fn show(
                 ui.make_persistent_id("preview_color_hand"),
                 Sense::drag(),
             ),
-            frame: viewport.frame(),
-            area: placement.stage,
+            area: PickArea {
+                frame: viewport.frame(),
+                visible: placement.stage,
+            },
             config,
             hand: &mut hand,
             adjusting: &mut adjusting,
@@ -84,7 +84,7 @@ pub(super) fn show(
         if clip_in_sight(document, correction.clip(), at).is_some() {
             stage.follow(ui, correction);
         } else {
-            stage.hand.ask(None);
+            stage.hand.eye.ask(None);
             stage.say(ui, OUT_OF_SIGHT);
         }
         stage.actions
@@ -100,9 +100,7 @@ pub(super) fn show(
 
 struct Stage<'a> {
     response: Response,
-    frame: Rect,
-    /// Видимая часть просмотра.
-    area: Rect,
+    area: PickArea,
     config: &'a AppConfig,
     hand: &'a mut ColorHand,
     /// Прибор, на котором видно правку.
@@ -113,12 +111,12 @@ struct Stage<'a> {
 impl Stage<'_> {
     fn follow(&mut self, ui: &Ui, correction: &OpenCorrection<'_>) {
         if let Some(input) = correction.input()
-            && self.hand.look_through(input)
+            && self.hand.eye.look_through(input)
         {
             ui.ctx().request_repaint();
         }
         if self.response.drag_started()
-            && let Some(at) = self.place(self.response.interact_pointer_pos())
+            && let Some(at) = self.area.place(self.response.interact_pointer_pos())
         {
             self.hand.press(at);
         }
@@ -139,20 +137,20 @@ impl Stage<'_> {
     /// Рука ещё не нажала: видно, что она сдвинет.
     fn hover(&mut self, ui: &Ui, correction: &OpenCorrection<'_>) {
         let pointer = self.response.hover_pos();
-        let at = self.place(pointer);
-        self.hand.ask(at);
+        let at = self.area.place(pointer);
+        self.hand.eye.ask(at);
         let (Some(pointer), Some(_)) = (pointer, at) else {
             return;
         };
         ui.set_cursor_icon(CursorIcon::Crosshair);
         // Ответ отстаёт от мыши на кадр-другой, но подсказка от этого не мигает.
-        self.ring(ui, pointer);
-        let Some(Picked { color, .. }) = self.hand.picked() else {
+        self.area.ring(ui, pointer, self.config);
+        let Some(Picked { color, .. }) = self.hand.eye.picked() else {
             return;
         };
         match correction.take(color) {
             Ok(grip) => self.tell(ui, pointer, &grip, &grip.pulled(Pull::NONE)),
-            Err(reason) => plate(ui, pointer, self.area, excuse(reason), self.config),
+            Err(reason) => plate(ui, pointer, self.area.visible, excuse(reason), self.config),
         }
     }
 
@@ -160,9 +158,9 @@ impl Stage<'_> {
         let Some(hold) = self.hand.hold().cloned() else {
             return;
         };
-        let start = self.frame.lerp_inside(egui::Vec2::from(hold.at));
-        self.ring(ui, start);
-        let picked = self.hand.picked().filter(|it| it.at == hold.at);
+        let start = self.area.show(hold.at);
+        self.area.ring(ui, start, self.config);
+        let picked = self.hand.eye.picked().filter(|it| it.at == hold.at);
         let grip = match (hold.grip, picked) {
             (Some(grip), _) => grip,
             (None, Some(picked)) => {
@@ -180,7 +178,7 @@ impl Stage<'_> {
         let grip = match grip {
             Ok(grip) => grip,
             Err(reason) => {
-                plate(ui, pointer, self.area, excuse(reason), self.config);
+                plate(ui, pointer, self.area.visible, excuse(reason), self.config);
                 return;
             }
         };
@@ -207,34 +205,23 @@ impl Stage<'_> {
         self.tell(ui, pointer, &grip, &pulled);
     }
 
-    /// Место на кадре в долях его сторон. `None` — указатель вне кадра.
-    fn place(&self, pointer: Option<Pos2>) -> Option<[f32; 2]> {
-        let pointer = pointer.filter(|at| self.frame.intersect(self.area).contains(*at))?;
-        let place = (pointer - self.frame.min) / self.frame.size();
-        Some(place.into())
-    }
-
-    /// Кружок вокруг места, за которое взялись. Внутри он пуст: там виден сам цвет.
-    fn ring(&self, ui: &Ui, at: Pos2) {
-        let theme = &self.config.theme;
-        let painter = ui.painter().with_clip_rect(self.area);
-        let edge = Stroke::new(RING_WIDTH, theme.overlay_bg);
-        painter.circle_stroke(at, RING + RING_WIDTH, edge);
-        let rim = Stroke::new(RING_WIDTH, theme.overlay_text);
-        painter.circle_stroke(at, RING, rim);
-    }
-
     fn tell(&self, ui: &Ui, pointer: Pos2, grip: &ColorGrip, pulled: &Pulled) {
         let line = |arrow: &str, it: &Reading| format!("{arrow}  {}  {}", it.name, it.amount);
         let mut lines = vec![line("↕", &pulled.upright)];
         lines.extend(pulled.sideways.as_ref().map(|it| line("↔", it)));
         lines.extend(grip.turns_hue().then(|| HUE_HINT.to_owned()));
-        plate(ui, pointer, self.area, &lines.join("\n"), self.config);
+        plate(
+            ui,
+            pointer,
+            self.area.visible,
+            &lines.join("\n"),
+            self.config,
+        );
     }
 
     fn say(&self, ui: &Ui, text: &str) {
         if let Some(pointer) = self.response.hover_pos() {
-            plate(ui, pointer, self.area, text, self.config);
+            plate(ui, pointer, self.area.visible, text, self.config);
         }
     }
 }

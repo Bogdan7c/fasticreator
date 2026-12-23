@@ -741,6 +741,7 @@ fn masks_and_blend_modes_survive_round_trip() {
         (MaskOwner::Clip, MaskShape::Line),
         (MaskOwner::Effect(effect), MaskShape::Rectangle),
         (MaskOwner::Effect(effect), MaskShape::Ellipse),
+        (MaskOwner::Effect(effect), MaskShape::Color),
     ] {
         let mut template = MaskTemplate {
             settings,

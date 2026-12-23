@@ -242,9 +242,10 @@ fn a_range_dragged_on_the_waveform_is_shown_on_the_picture() {
     window.harness.drop_at(from + egui::vec2(0.0, 50.0));
     window.settle();
     let scopes = &window.app().state.scopes;
-    let PictureReading::Range { low, high } = scopes.reading else {
+    let PictureReading::Range(range) = scopes.reading else {
         panic!("выделения нет: {:?}", scopes.reading);
     };
+    let [low, high] = range.brightness;
     assert!(low < high && high < 1.0 && scopes.shown.over_picture.is_some());
     window.click_at(from, egui::PointerButton::Primary, egui::Modifiers::NONE);
     assert_eq!(window.app().state.scopes.reading, PictureReading::None);

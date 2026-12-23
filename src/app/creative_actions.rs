@@ -203,7 +203,9 @@ impl EditorApp {
             EffectListRequest::Choose { clip, effect } => {
                 self.state.effect_choice.choose(clip, effect);
             }
-            EffectListRequest::AddCorrection { clip, add } => self.open_added(add, clip),
+            EffectListRequest::AddCorrection { clip, add } => {
+                self.open_added(add, clip);
+            }
             EffectListRequest::AddFolder { clip, content } => {
                 self.open_added(EditorCommand::AddEffectFolder { clip, content }, clip);
             }
@@ -226,18 +228,23 @@ impl EditorApp {
         self.place_effect(clip, kind, EffectPlacement::Last);
     }
 
-    /// Ставит эффект на клип и открывает его в инспекторе.
-    fn place_effect(&mut self, clip: ClipId, kind: EffectKind, placement: EffectPlacement) {
+    /// Ставит эффект на клип и открывает его в инспекторе. `None` — клип его не принял.
+    pub(super) fn place_effect(
+        &mut self,
+        clip: ClipId,
+        kind: EffectKind,
+        placement: EffectPlacement,
+    ) -> Option<EffectId> {
         let add = EditorCommand::AddClipEffect {
             clip,
             kind,
             placement,
         };
-        self.open_added(add, clip);
+        self.open_added(add, clip)
     }
 
     /// Выполняет команду и открывает эффект, который она добавила на `clip`.
-    fn open_added(&mut self, command: EditorCommand, clip: ClipId) {
+    fn open_added(&mut self, command: EditorCommand, clip: ClipId) -> Option<EffectId> {
         let effects = |app: &Self| -> Vec<EffectId> {
             let clip = app.controller.document().clip(clip);
             let instances = clip.into_iter().flat_map(|clip| clip.effects().instances());
@@ -250,6 +257,7 @@ impl EditorApp {
         if let Some(added) = added {
             self.state.reveal_effect(clip, added);
         }
+        added
     }
 
     pub(super) fn add_lut_to_selection(&mut self) {

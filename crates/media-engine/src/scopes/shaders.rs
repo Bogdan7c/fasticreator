@@ -1,5 +1,5 @@
 //! Собранные шейдеры приборов и раскладка их общего буфера.
-use crate::error::Result;
+use crate::{color_range, error::Result};
 use gpu::{ComputePipeline, ComputeSpec, Gpu};
 
 /// Раскладка счётчиков: та же, что в `bins.wgsl`.
@@ -39,7 +39,8 @@ impl Shaders {
     fn build(gpu: &Gpu) -> Result<Self> {
         let build = |label, text| {
             let bins = include_str!("shaders/bins.wgsl");
-            let wgsl = format!("{}{bins}\n{text}", super::signal::wgsl());
+            let (numbers, range) = (super::signal::wgsl(), color_range::WGSL);
+            let wgsl = format!("{numbers}{bins}\n{range}\n{text}");
             gpu.create_compute_pipeline(&ComputeSpec {
                 label,
                 wgsl: &wgsl,

@@ -7,11 +7,12 @@ use crate::model::{
     creative::EffectInstance,
     mask::{
         Contour, Mask, MaskAnchor as DocumentAnchor, MaskLook, MaskOperation as DocumentOperation,
-        MaskParameter, MaskShape as DocumentShape, MaskStack, MaskVector,
+        MaskParameter, MaskShape as DocumentShape, MaskStack, MaskValues, MaskVector,
     },
     time::Time,
 };
 use media_engine::{
+    color_range::ColorRange,
     time::MediaTime,
     timeline::{
         self as engine, BlendMode, EffectSource, Effects, MaskAnchor, MaskOperation, MaskShape,
@@ -73,10 +74,12 @@ fn engine_mask(look: &MaskLook) -> engine::Mask {
             DocumentShape::Contour => {
                 MaskShape::Contour(contour_points(&look.contour, share(MaskParameter::Scale)))
             }
+            DocumentShape::Color => MaskShape::Color(color_range(&look.values)),
         },
         operation: match look.settings.operation {
             DocumentOperation::Add => MaskOperation::Add,
             DocumentOperation::Subtract => MaskOperation::Subtract,
+            DocumentOperation::Intersect => MaskOperation::Intersect,
         },
         anchor: match look.settings.anchor {
             DocumentAnchor::Clip => MaskAnchor::Clip,
@@ -91,6 +94,24 @@ fn engine_mask(look: &MaskLook) -> engine::Mask {
         expansion: value(MaskParameter::Expansion),
         opacity: share(MaskParameter::Opacity),
         inverted: look.settings.inverted,
+    }
+}
+
+/// Диапазон маски по цвету: у документа проценты, у движка доли.
+pub(crate) fn color_range(values: &MaskValues) -> ColorRange {
+    let share = |parameter| values.get(parameter) / 100.0;
+    ColorRange {
+        hue_degrees: values.get(MaskParameter::Hue),
+        hue_width: values.get(MaskParameter::HueWidth),
+        saturation: [
+            share(MaskParameter::SaturationFrom),
+            share(MaskParameter::SaturationTo),
+        ],
+        brightness: [
+            share(MaskParameter::BrightnessFrom),
+            share(MaskParameter::BrightnessTo),
+        ],
+        softness: share(MaskParameter::Softness),
     }
 }
 

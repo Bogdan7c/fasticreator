@@ -60,8 +60,8 @@ fn point(window: &mut Window, at: Pos2) {
     loop {
         window.harness.step();
         let hand = &window.harness.state().state.color_hand;
-        let asked = hand.asked().expect("указатель на кадре");
-        if hand.picked().is_some_and(|picked| picked.at == asked) {
+        let asked = hand.eye.asked().expect("указатель на кадре");
+        if hand.eye.picked().is_some_and(|picked| picked.at == asked) {
             return;
         }
         assert!(Instant::now() < deadline, "цвет не пришёл");

@@ -29,7 +29,7 @@ pub(in crate::ui) struct PictureStage {
 pub(in crate::ui) enum PointerWords {
     /// Приборы называют цвет под ним.
     Color,
-    /// Рука на кадре: у неё своя подсказка.
+    /// На кадре работает инструмент: у него своя подсказка.
     Hand,
 }
 

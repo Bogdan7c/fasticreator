@@ -5,6 +5,8 @@
 mod graph;
 /// То, что приборы кладут на кадр в просмотре.
 mod on_picture;
+/// Выделение мышью на приборе.
+mod selection;
 /// Цвет словами.
 mod words;
 
@@ -22,6 +24,7 @@ use egui::{
     Align, Color32, Label, Layout, Margin, Popup, Rect, RichText, Sense, Ui, UiBuilder, Vec2,
 };
 use graph::{Detail, Graph};
+use media_engine::color_range::ColorRange;
 use media_engine::scopes::FALSE_COLOR_STEPS;
 
 /// Доля высоты верхнего прибора, когда под ним стоят ещё два.
@@ -59,6 +62,11 @@ pub fn show(
             let area = ui.available_rect_before_wrap();
             for (index, cell) in cells(area, settings.count).into_iter().enumerate() {
                 show_cell(ui, cell, index, &mut chosen, state, config);
+            }
+            // Место есть всегда: появись кнопка отдельной строкой, прибор уехал бы из-под руки.
+            if let PictureReading::Range(range) = state.reading {
+                let title = area.with_max_y(area.top() + TITLE_HEIGHT);
+                offer_mask(ui, title, range, state, config);
             }
             ui.advance_cursor_after_rect(area);
         });
@@ -107,6 +115,27 @@ fn choose_measured(ui: &mut Ui, chosen: &mut ScopeSettings, config: &AppConfig) 
         let trace = "Dashed line before it";
         if menu_marked_row(menu, trace, chosen.trace_before, config).clicked() {
             chosen.trace_before = !chosen.trace_before;
+        }
+    });
+}
+
+/// Выделенное на приборе превращается в маску одной кнопкой справа в заголовке.
+fn offer_mask(
+    ui: &mut Ui,
+    title: Rect,
+    range: ColorRange,
+    state: &mut ScopesState,
+    config: &AppConfig,
+) {
+    let builder = UiBuilder::new()
+        .id_salt("make-mask")
+        .max_rect(title)
+        .layout(Layout::right_to_left(Align::Center));
+    ui.scope_builder(builder, |row| {
+        let button = toggle_button(row, "Make mask", Selection::Normal, config)
+            .on_hover_text("Correct only what is selected on the scope");
+        if button.clicked() {
+            state.mask_wish = Some(range);
         }
     });
 }
@@ -168,7 +197,8 @@ fn show_cell(
         .layout(layout);
     ui.scope_builder(builder, |row| {
         choose_kind(row, index, kind, chosen, config);
-        if index == 0 {
+        // Пока место выделено, на этом же месте стоит кнопка маски.
+        if index == 0 && !matches!(state.reading, PictureReading::Range(_)) {
             row.with_layout(Layout::right_to_left(Align::Center), |right| {
                 show_loss(right, state, config);
             });

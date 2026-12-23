@@ -34,6 +34,7 @@ use crate::model::error::ModelError;
 use crate::model::ids::{
     ClipId, CompoundId, LinkGroupId, MarkerId, MediaId, TrackId, TransitionId,
 };
+use crate::model::mask::MaskOwner;
 // Импортируем маркер и его реестр в документе.
 use crate::model::media::MediaSource;
 // Импортируем вид содержимого источника.
@@ -439,7 +440,7 @@ fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, LoadError> {
         // Каждый typed instance несёт свой ID, enabled-state и конкретные параметры provider.
         effects: effects_of(&file.effects, &file.effect_folders, shelf)?,
         // Метка связи с другими экземплярами того же материала.
-        masks: masks_of(&file.masks)?,
+        masks: masks_of(&file.masks, MaskOwner::Clip)?,
         link: file.link.map(LinkGroupId::from_value),
     })
 }

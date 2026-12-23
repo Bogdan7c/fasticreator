@@ -190,6 +190,9 @@ fn show_placed_effect(
     }
     applies_to::show(ui, config, clips, instance, availability, edits);
     show_notes(ui, config, tools, owner, availability, edits);
+    // Сначала где правка работает, потом что она делает.
+    let masked = MaskOwner::Effect(instance.id());
+    show_effect_masks(ui, config, selection, masked, masks, availability, edits);
     let panel = KnobPanel {
         config,
         owner,
@@ -197,8 +200,6 @@ fn show_placed_effect(
         frame_aspect: masks.frame.aspect_ratio(),
     };
     effect_parameters(ui, &panel, edits);
-    let owner = MaskOwner::Effect(instance.id());
-    show_effect_masks(ui, config, selection, owner, masks, availability, edits);
 }
 
 /// Коррекция, готовая к работе: на клип она ложится от первого движения любой ручки, искать её в
@@ -279,9 +280,9 @@ fn effect_header(
         library,
         ..
     } = *effect_row;
-    let clip = effect_row.clips.clip.id();
+    let clip = effect_row.clips.clip;
     let is_known = instance.kind().target().is_some();
-    let accepts_masks = effect_row.clips.clip.accepts_masks() && is_known;
+    let accepts_masks = clip.accepts_masks() && is_known;
     let effect = instance.id();
     let title = instance.title();
     ui.horizontal(|row| {

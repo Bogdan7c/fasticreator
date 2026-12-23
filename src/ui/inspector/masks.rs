@@ -5,7 +5,7 @@ use super::creative::small_button;
 use super::keys::keyframe_controls;
 use super::rows::{
     Edits, HeaderButton, NumberRowSpec, RIGHT_MARGIN, TALL_ROW_HEIGHT, TypedRange, key_slot,
-    label_column, number_row, section_header_with,
+    label_column, number_row_on, section_header_with,
 };
 use super::selection_view::{InspectorSelection, PropertyValue};
 use crate::config::AppConfig;
@@ -15,17 +15,18 @@ use crate::model::ids::{ClipId, MaskId};
 use crate::model::keyframe::KeyframeParameter;
 use crate::model::mask::{
     Mask, MaskAnchor, MaskOperation, MaskOwner, MaskParameter, MaskSettings, MaskShape, MaskStack,
-    MaskTemplate, MaskUnit,
+    MaskTemplate, MaskUnit, WHOLE_CIRCLE,
 };
 use crate::model::project::{Clip, MaskEdit};
 use crate::model::settings::FrameSize;
 use crate::state::mask_tool::MaskTool;
-use crate::widgets::chrome::SliderScale;
 use crate::widgets::chrome::toggle_switch_with;
+use crate::widgets::chrome::{SliderScale, SliderTrack};
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::menu::{MENU_WIDTH, menu_row};
 use crate::widgets::segmented::{self, segmented};
+use crate::workspace::scopes::ScopeKind;
 use egui::{Align, Layout, Popup, Response, Ui, Vec2};
 
 /// Маски эффекта сдвинуты вправо: видно, что они принадлежат ему, а не клипу.
@@ -40,7 +41,12 @@ const LARGEST_EDGE: f32 = 500.0;
 pub enum MaskRequest {
     Open(MaskId),
     Close,
-    Draw { clip: ClipId, owner: MaskOwner },
+    Draw {
+        clip: ClipId,
+        owner: MaskOwner,
+    },
+    /// Показать на кадре, что попало в маску по цвету, или спрятать.
+    ShowPlace(bool),
 }
 
 /// Всё, что нужно спискам масок одного клипа.
@@ -67,7 +73,7 @@ pub(super) fn show_clip_masks(
         label: "Add mask",
     };
     if let Some(button) = section_header_with(ui, config, "Masks", Some(button), availability) {
-        add_mask_menu(&button, config, clip.id(), MaskOwner::Clip, panel, edits);
+        add_mask_menu(&button, config, clip, MaskOwner::Clip, panel, edits);
     }
     show_masks(
         ui,
@@ -80,7 +86,7 @@ pub(super) fn show_clip_masks(
     );
 }
 
-/// Маски эффекта под его ручками.
+/// Маски эффекта над его ручками.
 pub(super) fn show_effect_masks(
     ui: &mut Ui,
     config: &AppConfig,
@@ -90,6 +96,11 @@ pub(super) fn show_effect_masks(
     availability: Availability,
     edits: &mut Edits,
 ) {
+    let clip = selection.single_clip();
+    let stack = clip.and_then(|clip| clip.masks_of(owner));
+    if stack.is_none_or(|stack| stack.masks().is_empty()) {
+        return;
+    }
     ui.horizontal(|row| {
         row.add_space(EFFECT_INDENT);
         row.vertical(|column| {
@@ -98,11 +109,11 @@ pub(super) fn show_effect_masks(
     });
 }
 
-/// Список фигур. Простая встаёт посреди кадра, контур рисуют рукой.
+/// Список фигур. Простая встаёт посреди кадра, контур рисуют рукой, цвет берут с картинки.
 pub(super) fn add_mask_menu(
     button: &Response,
     config: &AppConfig,
-    clip: ClipId,
+    clip: &Clip,
     owner: MaskOwner,
     panel: MaskPanel<'_>,
     edits: &mut Edits,
@@ -110,17 +121,21 @@ pub(super) fn add_mask_menu(
     Popup::menu(button).show(|menu| {
         menu.set_min_width(MENU_WIDTH);
         menu.spacing_mut().item_spacing.y = 2.0;
-        for shape in MaskShape::ALL {
+        for shape in MaskShape::ALL.into_iter().filter(|it| it.fits(owner)) {
             if !menu_row(menu, shape.label(), config).clicked() {
                 continue;
             }
             if shape == MaskShape::Contour {
+                let clip = clip.id();
                 edits.mask = Some(MaskRequest::Draw { clip, owner });
                 continue;
             }
             let frame = (panel.frame.width() as f32, panel.frame.height() as f32);
-            let template = MaskTemplate::centered(shape, frame);
-            push(edits, clip, MaskEdit::Add { owner, template });
+            let mut template = MaskTemplate::centered(shape, frame);
+            if let Some(stack) = clip.masks_of(owner) {
+                template = template.joining(stack);
+            }
+            push(edits, clip.id(), MaskEdit::Add { owner, template });
         }
     });
 }
@@ -144,6 +159,13 @@ fn show_masks(
             mask_header(ui, config, clip, mask, is_open, availability, edits);
             if is_open {
                 mask_settings(ui, config, selection, stack, mask, availability, edits);
+                if mask.shape() == MaskShape::Color {
+                    let is_shown = panel.tool.shows_place();
+                    let enabled = Availability::enabled();
+                    if switch_row(ui, config, "Show mask", is_shown, enabled) {
+                        edits.mask = Some(MaskRequest::ShowPlace(!is_shown));
+                    }
+                }
                 mask_knobs(ui, config, selection, mask, availability, edits);
                 ui.add_space(6.0);
             }
@@ -232,6 +254,7 @@ fn mask_settings(
                 let choices = [
                     (MaskOperation::Add, "Add"),
                     (MaskOperation::Subtract, "Subtract"),
+                    (MaskOperation::Intersect, "Intersect"),
                 ];
                 segmented(place, &choices, &mut settings.operation, config);
             });
@@ -240,9 +263,10 @@ fn mask_settings(
     if switch_row(ui, config, "Invert", settings.inverted, availability) {
         settings.inverted = !settings.inverted;
     }
-    // Слой сам стоит в кадре: приклеиться там не к чему.
+    // Слой сам стоит в кадре: приклеиться там не к чему. У цвета места в кадре нет вовсе.
     let is_fixed = settings.anchor == MaskAnchor::Frame;
-    if !clip.is_adjustment() && switch_row(ui, config, "Fixed in frame", is_fixed, availability) {
+    let has_place = !clip.is_adjustment() && mask.shape() != MaskShape::Color;
+    if has_place && switch_row(ui, config, "Fixed in frame", is_fixed, availability) {
         settings.anchor = if is_fixed {
             MaskAnchor::Clip
         } else {
@@ -294,7 +318,16 @@ fn mask_knobs(
             };
             let spec = knob_row(knob);
             let shown = PropertyValue::Single(shown);
-            let row = number_row(ui, config, spec, shown, availability, &mut edits.drag);
+            let track = if knob == MaskParameter::Hue {
+                SliderTrack::Hues
+            } else {
+                SliderTrack::Filled
+            };
+            let drag = &mut edits.drag;
+            let row = number_row_on(ui, config, spec, track, shown, availability, drag);
+            if row.is_dragged {
+                edits.scope = scope_of(knob).or(edits.scope);
+            }
             if let Some(value) = row.value {
                 let change = MaskChange::value(knob, value);
                 let commands = commands_for_mask(clip, mask.id(), selection.moment(), &change);
@@ -319,6 +352,18 @@ fn path_row(ui: &mut Ui, config: &AppConfig, mask: &Mask) -> egui::Rect {
     .inner
 }
 
+/// Прибор, на котором видно, что выбирает ручка.
+const fn scope_of(knob: MaskParameter) -> Option<ScopeKind> {
+    match knob {
+        MaskParameter::Hue
+        | MaskParameter::HueWidth
+        | MaskParameter::SaturationFrom
+        | MaskParameter::SaturationTo => Some(ScopeKind::Vectorscope),
+        MaskParameter::BrightnessFrom | MaskParameter::BrightnessTo => Some(ScopeKind::Waveform),
+        _ => None,
+    }
+}
+
 fn knob_row(knob: MaskParameter) -> NumberRowSpec<'static> {
     let (least, most) = knob.limits();
     // Документ разрешает гораздо больше, чем удобно водить ползунком.
@@ -329,7 +374,16 @@ fn knob_row(knob: MaskParameter) -> NumberRowSpec<'static> {
         MaskParameter::Rotation => -180.0..=180.0,
         MaskParameter::Feather => least..=LARGEST_EDGE,
         MaskParameter::Expansion => -LARGEST_EDGE..=LARGEST_EDGE,
-        MaskParameter::Roundness | MaskParameter::Opacity | MaskParameter::Path => least..=most,
+        MaskParameter::Hue => 0.0..=WHOLE_CIRCLE,
+        MaskParameter::Roundness
+        | MaskParameter::Opacity
+        | MaskParameter::Path
+        | MaskParameter::HueWidth
+        | MaskParameter::SaturationFrom
+        | MaskParameter::SaturationTo
+        | MaskParameter::BrightnessFrom
+        | MaskParameter::BrightnessTo
+        | MaskParameter::Softness => least..=most,
     };
     NumberRowSpec {
         label: knob.label(),

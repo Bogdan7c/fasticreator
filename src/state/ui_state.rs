@@ -15,6 +15,7 @@ use super::{
 };
 use crate::effect_library::EffectLibrary;
 use crate::effect_presets::EffectPresets;
+use crate::state::color_eye::ColorEye;
 use crate::state::color_hand::ColorHand;
 use crate::state::effect_choice::{ChosenEffect, EffectChoice};
 use crate::state::effect_tile::{EffectTile, TileKey};
@@ -120,6 +121,25 @@ impl UiState {
         self.effect_choice
             .choose(clip, ChosenEffect::Placed(effect));
         self.added_effect = Some(effect);
+    }
+
+    /// Глаз инструмента, который сейчас берёт цвет с кадра: маски или руки.
+    pub const fn color_eye(&self) -> &ColorEye {
+        if self.mask_tool.is_open() {
+            &self.mask_tool.eye
+        } else {
+            &self.color_hand.eye
+        }
+    }
+
+    /// Приборы и тот же глаз: их владелец работает с обоими сразу.
+    pub const fn scopes_and_eye(&mut self) -> (&mut ScopesState, &mut ColorEye) {
+        let eye = if self.mask_tool.is_open() {
+            &mut self.mask_tool.eye
+        } else {
+            &mut self.color_hand.eye
+        };
+        (&mut self.scopes, eye)
     }
 
     pub const fn added_effect(&self) -> Option<EffectId> {

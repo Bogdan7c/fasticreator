@@ -9,7 +9,7 @@ use crate::{
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::{ClipSpec, MaskEdit, MediaPlace, Project, Speed, TrackKind},
         settings::ProjectSettings,
-        time::TimeRange,
+        time::{Time, TimeRange},
     },
     test_support::knob,
 };

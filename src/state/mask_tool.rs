@@ -2,9 +2,14 @@
 //!
 //! Недорисованный контур в документ не попадает: до замыкания это не маска, и отмена с
 //! автосохранением не должны его видеть.
-use crate::model::{
-    ids::{ClipId, MaskId},
-    mask::{Contour, ContourPoint, MaskLook, MaskOwner, MaskTemplate, MaskVector},
+use super::color_eye::ColorEye;
+use crate::{
+    editor::color_pick::PickMode,
+    model::{
+        ids::{ClipId, MaskId},
+        mask::{Contour, ContourPoint, MaskLook, MaskOwner, MaskTemplate, MaskValues, MaskVector},
+        project::Clip,
+    },
 };
 
 /// За что взялись.
@@ -44,6 +49,23 @@ pub struct MaskGesture {
     pub start: MaskLook,
 }
 
+/// Нажатие на цвет, который берут в маску. Каждый шаг протяжки считается от начала.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ColorPick {
+    pub mask: MaskId,
+    /// Место на кадре в долях его сторон.
+    pub at: [f32; 2],
+    /// Сколько точек экрана протянули. Ответ видеокарты может прийти, когда кнопку уже отпустили.
+    pub path: f32,
+    /// Цвет этого места; `None` — ещё в пути с видеокарты.
+    pub color: Option<[f32; 3]>,
+    /// Какой маска была до нажатия.
+    pub before: MaskValues,
+    pub mode: PickMode,
+    /// Маска уже менялась: правка войдёт в историю одной записью.
+    pub has_edited: bool,
+}
+
 /// Контур, который ещё не замкнули. Точки — в плоскости маски.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContourDraft {
@@ -74,6 +96,12 @@ impl ContourDraft {
     /// Готовая маска; `None` — точек ещё не хватает на площадь.
     pub fn template(&self) -> Option<MaskTemplate> {
         Contour::new(self.points.clone()).map(|contour| MaskTemplate::drawn(&contour))
+    }
+
+    /// Готовая маска для списка масок `clip`, куда её рисуют.
+    pub fn template_for(&self, clip: &Clip) -> Option<MaskTemplate> {
+        let stack = clip.masks_of(self.owner)?;
+        Some(self.template()?.joining(stack))
     }
 
     /// Ставит угол. Сверх предела точек контур не растёт: останется только замкнуть его.
@@ -116,6 +144,11 @@ enum Mode {
 pub struct MaskTool {
     mode: Mode,
     gesture: Option<MaskGesture>,
+    /// Узнаёт цвет под указателем для маски по цвету.
+    pub eye: ColorEye,
+    pick: Option<ColorPick>,
+    /// Место маски по цвету на кадре не показывать: видно только саму правку.
+    hides_place: bool,
     /// Последним трогали плеер или инспектор: Delete относится к открытой маске, а не к клипу.
     owns_delete: bool,
 }
@@ -125,8 +158,8 @@ impl MaskTool {
     pub fn edit(&mut self, mask: MaskId) {
         *self = Self {
             mode: Mode::Editing(mask),
-            gesture: None,
             owns_delete: true,
+            ..Self::default()
         };
     }
 
@@ -139,8 +172,8 @@ impl MaskTool {
         };
         *self = Self {
             mode: Mode::Drawing(draft),
-            gesture: None,
             owns_delete: true,
+            ..Self::default()
         };
     }
 
@@ -193,13 +226,43 @@ impl MaskTool {
         self.owns_delete = true;
     }
 
+    /// Маску сейчас тянут или берут для неё цвет.
+    pub const fn is_held(&self) -> bool {
+        self.gesture.is_some() || self.pick.is_some()
+    }
+
     pub const fn gesture(&self) -> Option<&MaskGesture> {
         self.gesture.as_ref()
     }
 
     /// Заканчивает жест. `false` — его и не было.
     pub fn finish_gesture(&mut self) -> bool {
-        self.gesture.take().is_some()
+        let picked = self.pick.take().is_some_and(|pick| pick.has_edited);
+        self.gesture.take().is_some() || picked
+    }
+
+    /// Нажали на цвет.
+    pub fn begin_pick(&mut self, pick: ColorPick) {
+        self.eye.ask(Some(pick.at));
+        self.pick = Some(pick);
+        self.owns_delete = true;
+    }
+
+    pub const fn pick(&self) -> Option<&ColorPick> {
+        self.pick.as_ref()
+    }
+
+    pub const fn pick_mut(&mut self) -> Option<&mut ColorPick> {
+        self.pick.as_mut()
+    }
+
+    /// Показывать ли на кадре, что попало в маску по цвету.
+    pub const fn shows_place(&self) -> bool {
+        !self.hides_place
+    }
+
+    pub const fn show_place(&mut self, is_shown: bool) {
+        self.hides_place = !is_shown;
     }
 }
 

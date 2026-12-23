@@ -17,7 +17,7 @@ mod plane;
 mod stack;
 
 pub use contour::{Contour, ContourPoint, MaskVector};
-pub use parameter::{MaskParameter, MaskUnit, MaskValues};
+pub use parameter::{MaskParameter, MaskUnit, MaskValues, WHOLE_CIRCLE};
 pub use plane::MaskPlane;
 pub use stack::MaskStack;
 
@@ -37,10 +37,26 @@ pub enum MaskShape {
     /// Делит кадр прямой: видно половину над ней.
     Line,
     Contour,
+    /// Точки похожего цвета, где бы они ни были. Цвет берётся у картинки перед эффектом, поэтому
+    /// такая маска бывает только у эффекта.
+    Color,
 }
 
 impl MaskShape {
-    pub const ALL: [Self; 4] = [Self::Ellipse, Self::Rectangle, Self::Line, Self::Contour];
+    pub const ALL: [Self; 5] = [
+        Self::Ellipse,
+        Self::Rectangle,
+        Self::Line,
+        Self::Contour,
+        Self::Color,
+    ];
+
+    pub const fn fits(self, owner: MaskOwner) -> bool {
+        match self {
+            Self::Color => matches!(owner, MaskOwner::Effect(_)),
+            Self::Ellipse | Self::Rectangle | Self::Line | Self::Contour => true,
+        }
+    }
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -48,6 +64,7 @@ impl MaskShape {
             Self::Rectangle => "Rectangle",
             Self::Line => "Line",
             Self::Contour => "Contour",
+            Self::Color => "Color range",
         }
     }
 }
@@ -58,6 +75,8 @@ pub enum MaskOperation {
     #[default]
     Add,
     Subtract,
+    /// Остаётся только общее место.
+    Intersect,
 }
 
 /// К чему приклеена маска.
@@ -114,7 +133,7 @@ impl MaskTemplate {
         let half = (frame.0 * 0.5, frame.1 * 0.5);
         let size = match shape {
             MaskShape::Ellipse => (half.0.min(half.1), half.0.min(half.1)),
-            MaskShape::Rectangle | MaskShape::Line | MaskShape::Contour => half,
+            MaskShape::Rectangle | MaskShape::Line | MaskShape::Contour | MaskShape::Color => half,
         };
         Self {
             shape,
@@ -124,6 +143,29 @@ impl MaskTemplate {
                 .with(MaskParameter::Height, size.1),
             contour: Contour::default(),
         }
+    }
+
+    /// Маска по цвету. Не названные ручки пропускают всё.
+    pub fn of_color(values: impl IntoIterator<Item = (MaskParameter, f32)>) -> Self {
+        let set = |all: MaskValues, (parameter, value)| all.with(parameter, value);
+        Self {
+            shape: MaskShape::Color,
+            settings: MaskSettings::default(),
+            values: values.into_iter().fold(MaskValues::default(), set),
+            contour: Contour::default(),
+        }
+    }
+
+    /// Та же маска для списка, где уже есть другие. Цвет и фигура вместе означают «такой цвет вот
+    /// здесь», поэтому первая встреча цвета с фигурами — пересечение, а не сложение.
+    #[must_use]
+    pub fn joining(mut self, stack: &MaskStack) -> Self {
+        let is_color = |shape| shape == MaskShape::Color;
+        let mut others = stack.masks().iter().map(|mask| is_color(mask.shape));
+        if !stack.masks().is_empty() && others.all(|other| other != is_color(self.shape)) {
+            self.settings.operation = MaskOperation::Intersect;
+        }
+        self
     }
 
     /// Контур, точки которого даны от начала отсчёта маски, а не от её середины.

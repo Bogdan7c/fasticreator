@@ -30,8 +30,3 @@ fn edge_place(plane: u32, column: u32) -> u32 {
 // Шагов цветности чётное число: у серого есть свой счётчик, ровно посередине.
 const TINT_STEPS = 254.0;
 
-// Цветность сигнала: по горизонтали синий, по вертикали красный, от -0.5 до 0.5.
-fn chroma(color: vec3f) -> vec2f {
-    let luma = dot(color, LUMA);
-    return vec2f((color.b - luma) / 1.8556, (color.r - luma) / 1.5748);
-}

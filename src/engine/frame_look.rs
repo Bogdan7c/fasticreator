@@ -8,19 +8,17 @@ use super::{
     timeline::{clip_effects, to_project_time},
 };
 use crate::model::{
-    creative::{EffectInstance, FolderOrder},
+    creative::{EffectInstance, EffectStack, FolderOrder},
     ids::{ClipId, EffectId},
-    mask::MaskStack,
-    project::ClipContent,
-    time::Time,
+    mask::{MaskShape, MaskStack},
+    project::{ClipContent, Project},
 };
-use color::{Domain, Lut, LutError, LutInput, RawStage};
 use effect_catalog::Id;
 use media_engine::{
     time::MediaTime,
     timeline::{EffectSource, Effects, MaskedEffect, VideoEffect},
 };
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) enum FrameLook {
@@ -43,10 +41,18 @@ pub(crate) struct ToolInput {
     pub(crate) clip: ClipId,
     /// `None` — правки на клипе ещё нет, и ляжет она первой.
     pub(crate) effect: Option<EffectId>,
-    /// Ручки, которые к этому времени ещё не сработали.
-    pub(crate) not_yet_applied: Vec<Id>,
+    pub(crate) not_yet_applied: Unapplied,
     /// Слои коррекции над клипом: они работают позже.
     pub(crate) layers_above: Vec<ClipId>,
+}
+
+/// Что от самой правки к этому времени ещё не сработало.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Unapplied {
+    /// Правка целиком: так картинку видит её маска.
+    WholeEffect,
+    /// Эти ручки.
+    Knobs(Vec<Id>),
 }
 
 impl FrameLook {
@@ -87,7 +93,7 @@ impl FrameLook {
             }
             Self::Bare(clips) if clips.contains(&clip.id()) => Effects::Constant(Vec::new()),
             Self::Bare(_) => Self::Finished.effects(clip, &permits),
-            Self::Reach(places) => reach(clip, places),
+            Self::Reach(places) => reach(clip, places, permits),
             Self::ToolInput(tool) if tool.layers_above.contains(&clip.id()) => {
                 Effects::Constant(Vec::new())
             }
@@ -98,6 +104,28 @@ impl FrameLook {
 }
 
 impl ToolInput {
+    pub(crate) fn new(
+        document: &Project,
+        clip: ClipId,
+        effect: Option<EffectId>,
+        not_yet_applied: Unapplied,
+    ) -> Self {
+        // Верхняя дорожка в списке первая.
+        let tracks = document.tracks().iter();
+        let above = tracks.take_while(|track| track.clip(clip).is_none());
+        let layers_above = above
+            .flat_map(|track| track.clips())
+            .filter(|clip| matches!(clip.content(), ClipContent::Adjustment))
+            .map(|clip| clip.id())
+            .collect();
+        Self {
+            clip,
+            effect,
+            not_yet_applied,
+            layers_above,
+        }
+    }
+
     fn effects(&self, clip: &PlaybackClip, permits: EffectPermits) -> Effects<MaskedEffect> {
         let stack = clip.effects();
         let instances = stack.instances();
@@ -105,21 +133,14 @@ impl ToolInput {
         let Some(place) = place else {
             return Effects::Constant(Vec::new());
         };
-        let own = Arc::new(self.unfinished(&instances[place]));
-        // Правки в папке «рядом» друг друга не видят: каждая берёт картинку до папки.
-        let is_beside = |other: &EffectInstance| {
-            let folder = own.folder().and_then(|folder| stack.folder(folder));
-            folder.is_some_and(|folder| folder.order == FolderOrder::SideBySide)
-                && other.folder() == own.folder()
-        };
-        let earlier = instances[..place].iter().filter(|other| !is_beside(other));
-        let earlier: Vec<EffectId> = earlier.map(EffectInstance::id).collect();
+        let own = self.unfinished(&instances[place]).map(Arc::new);
+        let earlier = earlier_than(stack, place);
         clip_effects(
             clip,
             Arc::new(move |effect: &EffectInstance, at| {
-                if effect.id() == own.id() {
+                if let Some(own) = own.as_ref().filter(|own| own.id() == effect.id()) {
                     // Вся картинка, а не только место под маской: взяться можно и рядом с ней.
-                    return masked_effect(&own, at, &permits).map(|own| MaskedEffect {
+                    return masked_effect(own, at, &permits).map(|own| MaskedEffect {
                         masks: Vec::new(),
                         ..own
                     });
@@ -132,88 +153,104 @@ impl ToolInput {
         )
     }
 
-    /// Правка, у которой сработали только ручки до инструмента.
-    fn unfinished(&self, instance: &EffectInstance) -> EffectInstance {
+    /// Правка, у которой сработали только ручки до инструмента. `None` — не сработала ни одна.
+    fn unfinished(&self, instance: &EffectInstance) -> Option<EffectInstance> {
+        let Unapplied::Knobs(waiting) = &self.not_yet_applied else {
+            return None;
+        };
         let mut unfinished = instance.clone();
         for knob in instance.kind().knobs() {
-            if self.not_yet_applied.contains(&knob.id()) {
+            if waiting.contains(&knob.id()) {
                 unfinished.hold_still(knob.id(), &knob.default());
             }
         }
-        unfinished
+        Some(unfinished)
     }
+}
+
+/// Правки, которые сработали раньше той, что стоит на месте `place`.
+fn earlier_than(stack: &EffectStack, place: usize) -> Vec<EffectId> {
+    let instances = stack.instances();
+    let own = &instances[place];
+    // Правки в папке «рядом» друг друга не видят: каждая берёт картинку до папки.
+    let is_beside = |other: &EffectInstance| {
+        let folder = own.folder().and_then(|folder| stack.folder(folder));
+        folder.is_some_and(|folder| folder.order == FolderOrder::SideBySide)
+            && other.folder() == own.folder()
+    };
+    let earlier = instances[..place].iter().filter(|other| !is_beside(other));
+    earlier.map(EffectInstance::id).collect()
 }
 
 /// Чужой клип чёрный: он закрывает то, что под ним. Чужой слой коррекции ничего не закрывает.
-fn reach(clip: &PlaybackClip, places: &[(ClipId, Option<EffectId>)]) -> Effects<MaskedEffect> {
+fn reach(
+    clip: &PlaybackClip,
+    places: &[(ClipId, Option<EffectId>)],
+    permits: EffectPermits,
+) -> Effects<MaskedEffect> {
     let Some((_, effect)) = places.iter().find(|(owner, _)| *owner == clip.id()) else {
         let covers = !matches!(clip.content(), ClipContent::Adjustment);
-        let cover = covers.then(|| flood(&BLACK, Vec::new())).flatten();
+        let cover = covers.then(|| VideoEffect::Stencil(0.0).into());
         return Effects::Constant(cover.into_iter().collect());
     };
-    let instance = effect.and_then(|effect| clip.effects().instance(effect));
+    let stack = clip.effects();
+    let place = effect.and_then(|effect| {
+        let mut instances = stack.instances().iter();
+        instances.position(|it| it.id() == effect)
+    });
+    let Some(place) = place else {
+        // Правки ещё нет: её место — весь клип.
+        return Effects::Constant(vec![VideoEffect::Stencil(1.0).into()]);
+    };
+    let masks = stack.instances()[place].masks();
+    // Прежние правки нужны только маске по цвету: она ищет своё место на их картинке.
+    let earlier = if masks
+        .masks()
+        .iter()
+        .any(|it| it.shape() == MaskShape::Color)
+    {
+        earlier_than(stack, place)
+    } else {
+        Vec::new()
+    };
     let place = Reach {
         clip: clip.clone(),
-        masks: instance.map_or_else(MaskStack::default, |effect| effect.masks().clone()),
+        masks: masks.clone(),
+        before: clip_effects(
+            clip,
+            Arc::new(move |effect: &EffectInstance, at| {
+                let is_earlier = earlier.contains(&effect.id());
+                is_earlier
+                    .then(|| masked_effect(effect, at, &permits))
+                    .flatten()
+            }),
+        ),
     };
-    if place.masks.is_animated() {
+    if place.masks.is_animated() || matches!(place.before, Effects::Animated(_)) {
         Effects::Animated(Arc::new(place))
     } else {
-        Effects::Constant(place.at(Time::ZERO))
+        Effects::Constant(place.effects_at(MediaTime::ZERO))
     }
 }
 
-/// Белое пятно в границах масок.
+/// Белое пятно в границах масок. Включена ли сама правка, не важно: место у неё есть и так.
 #[derive(Debug)]
 struct Reach {
     clip: PlaybackClip,
     masks: MaskStack,
-}
-
-impl Reach {
-    fn at(&self, local: Time) -> Vec<MaskedEffect> {
-        let place = masks_at(&self.masks, local);
-        let layers = [flood(&BLACK, Vec::new()), flood(&WHITE, place)];
-        layers.into_iter().flatten().collect()
-    }
+    /// Что маски увидят под собой.
+    before: Effects<MaskedEffect>,
 }
 
 impl EffectSource<MaskedEffect> for Reach {
     fn effects_at(&self, at: MediaTime) -> Vec<MaskedEffect> {
-        self.at(self.clip.local_time(to_project_time(at)))
-    }
-}
-
-type Flood = LazyLock<Result<Arc<Lut>, LutError>>;
-
-static BLACK: Flood = LazyLock::new(|| one_color("black", 0.0));
-static WHITE: Flood = LazyLock::new(|| one_color("white", 1.0));
-
-/// Таблица, у которой на всё один ответ.
-fn one_color(name: &str, level: f32) -> Result<Arc<Lut>, LutError> {
-    let curve = RawStage {
-        side: 2,
-        domain: Domain::UNIT,
-        colors: vec![[level; 3]; 2],
-    };
-    Lut::new(name.to_owned(), Some(curve), None).map(Arc::new)
-}
-
-/// Заливка одним цветом. Прозрачное остаётся прозрачным.
-fn flood(table: &Flood, masks: Vec<media_engine::timeline::Mask>) -> Option<MaskedEffect> {
-    match &**table {
-        Ok(table) => Some(MaskedEffect {
-            effect: VideoEffect::Lut {
-                table: table.clone(),
-                input: LutInput::Screen,
-                strength: 1.0,
-            },
-            masks,
-        }),
-        Err(error) => {
-            eprintln!("Frame look: {error:?}");
-            None
-        }
+        let local = self.clip.local_time(to_project_time(at));
+        let mut effects = self.before.at(at).into_owned();
+        effects.push(MaskedEffect {
+            effect: VideoEffect::Stencil(1.0),
+            masks: masks_at(&self.masks, local),
+        });
+        effects
     }
 }
 
