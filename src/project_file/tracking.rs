@@ -65,6 +65,8 @@ pub struct FollowFile {
     pub lies_on_surface: bool,
     #[serde(default, skip_serializing_if = "is_default")]
     pub goes_behind: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub matches_footage: bool,
     pub smoothing: f32,
     #[serde(default, skip_serializing_if = "is_default")]
     pub when_hidden: WhenHiddenFile,
@@ -236,6 +238,7 @@ pub(super) fn follow_file(follow: &Follow) -> FollowFile {
         takes_rotation: follow.rotation,
         lies_on_surface: follow.surface,
         goes_behind: follow.goes_behind,
+        matches_footage: follow.matches_footage,
         smoothing: follow.smoothing,
         when_hidden: match follow.when_hidden {
             WhenHidden::Fade => WhenHiddenFile::Fade,
@@ -264,6 +267,7 @@ pub(super) fn follow_of(file: &FollowFile) -> Result<Follow, LoadError> {
         home_corners: corners_of(file.home_corners).ok_or_else(broken)?,
         surface: file.lies_on_surface,
         goes_behind: file.goes_behind,
+        matches_footage: file.matches_footage,
         position: !file.ignores_position,
         size: file.takes_size,
         rotation: file.takes_rotation,

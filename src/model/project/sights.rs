@@ -243,8 +243,7 @@ impl Clip {
     /// Поверхность, на которой клип лежит, во всех кадрах файла: по ней узнают, что проходит перед
     /// ней. `None` — клип об этом не просил.
     pub fn surface_to_watch(&self, sights: &ClipSights) -> Option<WatchedSurface> {
-        self.follow
-            .filter(|follow| follow.goes_behind && follow.surface)?;
+        self.follow.filter(|follow| follow.watches_surface())?;
         let object = &sights.carrier.as_ref()?.object;
         let outline = object.outline().corners();
         let points = object.path().points().iter();

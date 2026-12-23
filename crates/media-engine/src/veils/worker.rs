@@ -1,7 +1,9 @@
 //! Накидки в своём потоке. Окно говорит, какие нужны, и никогда не ждёт.
 use super::{
+    CELLS,
     cover::cover,
-    flat::{FlatView, SAMPLES},
+    flat::{FlatView, Gains, SAMPLES},
+    optics::{Filming, FrameEdges, filming},
     shelf::{Weaver, path_of, tidy},
 };
 use crate::{
@@ -262,6 +264,9 @@ fn make(gpu: &Gpu, veil: &Veil, watch: &mut dyn FnMut(f32) -> bool) -> Result<()
     drop(reader);
     let mut reader = open(gpu, veil)?;
     let mut weaver = Weaver::default();
+    let mut edges = Vec::with_capacity(veil.frames.len());
+    let mut gains = Vec::with_capacity(veil.frames.len());
+    let mut width = 1.0;
     for (number, frame) in veil.frames.iter().enumerate() {
         let share = number as f32 / veil.frames.len() as f32;
         if !watch(LEARNING + (1.0 - LEARNING) * share) {
@@ -270,11 +275,65 @@ fn make(gpu: &Gpu, veil: &Veil, watch: &mut dyn FnMut(f32) -> bool) -> Result<()
         let Some(picture) = reader.frame(frame.from)? else {
             break;
         };
-        let strangeness = view.strangeness(&picture.picture, &frame.surface)?;
-        let cover = strangeness.map_or_else(Vec::new, |map| cover(&map));
-        weaver.add(frame.from, &cover);
+        width = f64::from(picture.picture.width());
+        // Поверхность, которую не распрямить, не закрыта ничем, а свет на ней прежний.
+        match view.look(&picture.picture, &frame.surface)? {
+            Some(seen) => {
+                weaver.add(frame.from, &cover(&seen.strangeness));
+                edges.push(seen.edges);
+                gains.push(seen.gains);
+            }
+            None => {
+                weaver.add(frame.from, &[]);
+                edges.push(FrameEdges::default());
+                gains.push(vec![[1.0; 3]; CELLS * CELLS]);
+            }
+        }
     }
-    weaver.write(&path)
+    let filming = filming(&edges, &shifts(&veil.frames, width));
+    let softness = filming.softness.iter().map(|it| it / width).collect();
+    let filming = Filming {
+        softness,
+        ..filming
+    };
+    weaver.write(&path, &filming, &without_blinks(&gains))
+}
+
+/// Свет, из которого убраны промахи одиночных кадров: у каждой клетки середина по трём соседним.
+/// Настоящая перемена света длится дольше и остаётся как была.
+fn without_blinks(gains: &[Gains]) -> Vec<Gains> {
+    let last = gains.len().saturating_sub(1);
+    let calm = |place: usize, cell: usize, channel: usize| {
+        let near = [place.saturating_sub(1), place, (place + 1).min(last)];
+        let [a, b, c] = near.map(|place| gains[place][cell][channel]);
+        a.min(b).max(a.max(b).min(c))
+    };
+    (0..gains.len())
+        .map(|place| {
+            let cells = 0..gains[place].len();
+            cells
+                .map(|cell| [0, 1, 2].map(|channel| calm(place, cell, channel)))
+                .collect()
+        })
+        .collect()
+}
+
+/// На сколько пикселей поверхность сдвигается за каждый кадр. `width` — ширина картинки.
+fn shifts(frames: &[VeilFrame], width: f64) -> Vec<[f64; 2]> {
+    let middle = |frame: &VeilFrame| {
+        let corners = frame.surface.0;
+        [0, 1].map(|axis| corners.iter().map(|it| it[axis]).sum::<f64>() / 4.0 * width)
+    };
+    let last = frames.len().saturating_sub(1);
+    (0..frames.len())
+        .map(|place| {
+            // Выдержка стоит посередине между соседними кадрами.
+            let (before, after) = (place.saturating_sub(1), (place + 1).min(last));
+            let (from, to) = (middle(&frames[before]), middle(&frames[after]));
+            let steps = (after - before).max(1) as f64;
+            [0, 1].map(|axis| (to[axis] - from[axis]) / steps)
+        })
+        .collect()
 }
 
 fn open(gpu: &Gpu, veil: &Veil) -> Result<StudyReader> {
@@ -288,4 +347,19 @@ fn open(gpu: &Gpu, veil: &Veil) -> Result<StudyReader> {
         LONGEST_SIDE,
     )?;
     opened.ok_or(EngineError::NothingToTrack)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_single_wrong_frame_does_not_blink_but_a_lamp_does() {
+        // Третий кадр ошибся, а с шестого лампа погасла.
+        let lit = [1.0, 1.0, 1.6, 1.0, 1.0, 0.4, 0.4, 0.4];
+        let gains: Vec<Gains> = lit.iter().map(|it| vec![[*it; 3]; 2]).collect();
+        let calm = without_blinks(&gains);
+        let calm: Vec<f32> = calm.iter().map(|it| it[1][2]).collect();
+        assert_eq!(calm, [1.0, 1.0, 1.0, 1.0, 1.0, 0.4, 0.4, 0.4]);
+    }
 }

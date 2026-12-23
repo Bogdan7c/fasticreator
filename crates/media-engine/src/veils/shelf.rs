@@ -2,7 +2,7 @@
 //!
 //! Имя зависит от исходника, углов во всех кадрах и версии счёта: после любой перемены прежняя
 //! накидка перестаёт находиться и со временем удаляется.
-use super::{POINTS, SIDE};
+use super::{CELLS, POINTS, SIDE, flat::Gains, optics::Filming};
 use crate::{
     error::{EngineError, Result},
     fingerprint::Fingerprint,
@@ -16,10 +16,15 @@ use std::{
 };
 
 /// Растёт, когда та же поверхность должна дать другую накидку.
-const VERSION: u32 = 2;
-const MARK: [u8; 4] = *b"FCW1";
-/// Кадр в оглавлении: момент файла и где он начинается.
-const ENTRY: usize = 16;
+const VERSION: u32 = 3;
+const MARK: [u8; 4] = *b"FCW2";
+/// Кадр в оглавлении: момент файла, где он начинается и какой он мягкий.
+const ENTRY: usize = 24;
+/// Свет одного кадра: по байту на канал каждой клетки. Свет всех кадров стоит сразу за оглавлением.
+const GAINS: usize = CELLS * CELLS * 3;
+/// Свет хранится степенью двойки: столько ступеней на удвоение вокруг середины байта.
+const GAIN_STEPS: f32 = 60.0;
+const SAME_LIGHT: u8 = 128;
 /// Столько ступеней плотности хватает краю.
 const STEPS: u8 = 17;
 
@@ -41,15 +46,13 @@ pub(super) fn path_of(veil: &Veil) -> Result<PathBuf> {
 /// Складывает кадры по порядку и пишет файл целиком или никак.
 #[derive(Default)]
 pub(super) struct Weaver {
-    entries: Vec<u8>,
+    entries: Vec<(MediaTime, u64)>,
     frames: Vec<u8>,
 }
 
 impl Weaver {
     pub(super) fn add(&mut self, from: MediaTime, cover: &[u8]) {
-        self.entries.extend(from.ticks().to_le_bytes());
-        self.entries
-            .extend((self.frames.len() as u64).to_le_bytes());
+        self.entries.push((from, self.frames.len() as u64));
         // Соседние точки почти всегда одинаковы: пишем плотность и сколько раз она подряд.
         for run in cover.chunk_by(|a, b| a / STEPS == b / STEPS) {
             for part in run.chunks(256) {
@@ -59,19 +62,32 @@ impl Weaver {
         }
     }
 
-    pub(super) fn write(&self, path: &Path) -> Result<()> {
+    /// `filming` — как снят ролик; мягкость в долях ширины картинки, по числу на кадр.
+    /// `gains` — во сколько раз светлее обычного каждая клетка каждого кадра.
+    pub(super) fn write(&self, path: &Path, filming: &Filming, gains: &[Gains]) -> Result<()> {
         let failure = |error: io::Error| EngineError::Output {
             path: path.to_owned(),
             reason: error.to_string(),
         };
-        let count = (self.entries.len() / ENTRY) as u32;
-        let whole = [
-            &MARK,
-            &count.to_le_bytes(),
-            &self.entries[..],
-            &self.frames[..],
+        let count = self.entries.len() as u32;
+        let mut whole = [
+            MARK,
+            count.to_le_bytes(),
+            (filming.shutter as f32).to_le_bytes(),
         ]
         .concat();
+        for ((from, start), softness) in self.entries.iter().zip(&filming.softness) {
+            whole.extend(from.ticks().to_le_bytes());
+            whole.extend(start.to_le_bytes());
+            whole.extend(softness.to_le_bytes());
+        }
+        for gains in gains {
+            whole.extend(gains.as_flattened().iter().map(|gain| {
+                let steps = gain.max(1e-3).log2() * GAIN_STEPS;
+                (steps + f32::from(SAME_LIGHT)).round().clamp(0.0, 255.0) as u8
+            }));
+        }
+        whole.extend(&self.frames);
         let draft = path.with_extension(format!("{}.draft", std::process::id()));
         let written = fs::create_dir_all(path.parent().unwrap_or(Path::new("")))
             .and_then(|()| fs::write(&draft, whole))
@@ -84,9 +100,19 @@ impl Weaver {
     }
 }
 
+struct Moment {
+    from: MediaTime,
+    start: usize,
+    softness: f64,
+}
+
 /// Накидка, прочитанная в память: она невелика.
 pub(crate) struct OpenVeil {
-    moments: Vec<(MediaTime, usize)>,
+    moments: Vec<Moment>,
+    /// Какую часть кадра был открыт затвор.
+    pub(crate) shutter: f64,
+    /// Свет всех кадров подряд.
+    gains: Vec<u8>,
     frames: Vec<u8>,
 }
 
@@ -109,29 +135,60 @@ impl OpenVeil {
     fn parse(whole: &[u8]) -> Option<Self> {
         let rest = whole.strip_prefix(&MARK)?;
         let (count, rest) = rest.split_first_chunk::<4>()?;
+        let (shutter, rest) = rest.split_first_chunk::<4>()?;
+        let shutter = f64::from(f32::from_le_bytes(*shutter));
         let entries = (u32::from_le_bytes(*count) as usize).checked_mul(ENTRY)?;
-        let (entries, frames) = rest.split_at_checked(entries)?;
+        let (entries, rest) = rest.split_at_checked(entries)?;
+        let (gains, frames) = rest.split_at_checked(entries.len() / ENTRY * GAINS)?;
         let moments = entries.as_chunks::<ENTRY>().0.iter().map(|entry| {
-            let (from, start) = entry.as_chunks::<8>().0.split_at(1);
-            let start = u64::from_le_bytes(start[0]) as usize;
-            let from = MediaTime::from_ticks(i64::from_le_bytes(from[0]));
-            (start <= frames.len()).then_some((from, start))
+            let [from, start, softness] = *entry.as_chunks::<8>().0 else {
+                return None;
+            };
+            let start = u64::from_le_bytes(start) as usize;
+            let softness = f64::from_le_bytes(softness);
+            let is_whole = start <= frames.len();
+            (is_whole && softness.is_finite()).then_some(Moment {
+                from: MediaTime::from_ticks(i64::from_le_bytes(from)),
+                start,
+                softness,
+            })
         });
         Some(Self {
             moments: moments.collect::<Option<_>>()?,
+            shutter: Some(shutter).filter(|it| (0.0..=1.0).contains(it))?,
+            gains: gains.to_vec(),
             frames: frames.to_vec(),
         })
     }
 
     /// Номер кадра, который виден в момент файла.
     pub(crate) fn frame_at(&self, moment: MediaTime) -> Option<usize> {
-        let next = self.moments.partition_point(|(from, _)| *from <= moment);
+        let next = self.moments.partition_point(|known| known.from <= moment);
         next.checked_sub(1)
+    }
+
+    /// Мягкость кадра в долях ширины картинки.
+    pub(crate) fn softness(&self, frame: usize) -> f64 {
+        self.moments.get(frame).map_or(0.0, |known| known.softness)
+    }
+
+    /// Во сколько раз светлее обычного каждая клетка: красный, зелёный, синий и единица. `None` —
+    /// свет обычный везде.
+    pub(crate) fn gains(&self, frame: usize) -> Option<Vec<[f32; 4]>> {
+        let bytes = self.gains.as_chunks::<GAINS>().0.get(frame)?;
+        let is_same = bytes.iter().all(|byte| *byte == SAME_LIGHT);
+        let gain = |byte: u8| ((f32::from(byte) - f32::from(SAME_LIGHT)) / GAIN_STEPS).exp2();
+        let cells = bytes.as_chunks::<3>().0.iter();
+        (!is_same).then(|| {
+            cells
+                .map(|[red, green, blue]| [gain(*red), gain(*green), gain(*blue), 1.0])
+                .collect()
+        })
     }
 
     /// Насколько закрыта каждая точка кадра. `None` — не закрыто ничего.
     pub(crate) fn cover(&self, frame: usize) -> Option<Vec<u8>> {
-        let start = self.moments.get(frame)?.1;
+        let start = self.moments.get(frame)?.start;
         let mut cover = Vec::with_capacity(POINTS);
         for [step, more] in self.frames[start..].as_chunks::<2>().0 {
             if cover.len() >= POINTS {

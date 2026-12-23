@@ -60,6 +60,12 @@ pub(super) enum Shader {
     Dissolve,
     /// Маска без того, что закрывает поверхность.
     Veil,
+    /// Слой смазан движением поверхности, на которой лежит.
+    Smear,
+    /// Слой размыт вдоль одной оси так же, как кадр под ним.
+    SoftenLayer,
+    /// Слой под светом кадра.
+    Relight,
     Screen,
     LumaPlane,
     ChromaPlane,
@@ -84,6 +90,9 @@ impl Shader {
             }
             Self::Dissolve => ("dissolve.wgsl", include_str!("shaders/dissolve.wgsl")),
             Self::Veil => ("veil.wgsl", include_str!("shaders/veil.wgsl")),
+            Self::Smear | Self::SoftenLayer | Self::Relight => {
+                ("settle.wgsl", include_str!("shaders/settle.wgsl"))
+            }
             Self::Screen | Self::LumaPlane | Self::ChromaPlane => {
                 ("output.wgsl", include_str!("shaders/output.wgsl"))
             }
@@ -106,6 +115,9 @@ impl Shader {
             Self::Soften => ("fullscreen", "soften"),
             Self::Dissolve => ("fullscreen", "dissolve"),
             Self::Veil => ("fullscreen", "veil"),
+            Self::Smear => ("fullscreen", "smear"),
+            Self::SoftenLayer => ("fullscreen", "soften_layer"),
+            Self::Relight => ("fullscreen", "relight"),
             Self::Screen => ("fullscreen", "screen"),
             Self::LumaPlane => ("fullscreen", "luma_plane"),
             Self::ChromaPlane => ("fullscreen", "chroma_plane"),
@@ -151,6 +163,9 @@ impl Shader {
             | Self::Blend
             | Self::Dissolve
             | Self::Veil
+            | Self::Smear
+            | Self::SoftenLayer
+            | Self::Relight
             | Self::Screen
             | Self::LumaPlane
             | Self::ChromaPlane => Some(INPUTS),

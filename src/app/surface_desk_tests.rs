@@ -320,7 +320,7 @@ fn a_title_goes_behind_what_passes_in_front_of_its_surface() {
             "спрятанный предмет чистой поверхности не покажет"
         );
     }
-    assert!(is_shown(&window, "Finding what passes in front… 0%"));
+    assert!(is_shown(&window, "Studying the surface… 0%"));
     window.app().fake_veils.state().progress =
         Some(VeilProgress::Failed(EngineError::SurfaceChanges));
     window.settle();
@@ -333,7 +333,7 @@ fn a_title_goes_behind_what_passes_in_front_of_its_surface() {
     assert_eq!(updated(&mut window), before + 1);
     window.settle();
     assert_eq!(updated(&mut window), before + 1, "и только один раз");
-    assert!(!is_shown(&window, "Finding what") && !is_shown(&window, "itself changes"));
+    assert!(!is_shown(&window, "Studying the") && !is_shown(&window, "itself changes"));
 
     // Без поверхности закрывать нечего, а выбор остаётся до следующего раза.
     window.click("Follow surface");
@@ -380,4 +380,37 @@ fn a_title_does_not_cover_the_surface_it_is_about_to_lie_on() {
     finish(&mut window);
     window.settle();
     assert!(drawn(&mut window).contains(&title.value()), "лёг и виден");
+}
+
+#[test]
+fn a_title_can_match_the_footage_without_going_behind() {
+    let (mut window, title) = ready();
+    choose(&mut window, NOTHING, "Track an object…");
+    wait(&mut window);
+    let middle = middle(&window);
+    click(&mut window, middle);
+    finish(&mut window);
+    // Что велено клипу на экране: `(прятаться, перенимать съёмку)`.
+    let told = |window: &mut Window| {
+        let state = window.app().fake_playback().state();
+        let tracks = state.timeline.visual_tracks.iter();
+        let mut clips = tracks.flat_map(|track| &track.clips);
+        let clip = clips.find(|clip| clip.id == title.value()).unwrap();
+        let style = clip.style.visual_at(clip.range.start);
+        style.veil.map(|sight| (sight.hides, sight.settles))
+    };
+    assert_eq!(told(&mut window), None);
+    window.click("Follow match footage");
+    window.settle();
+    assert_eq!(told(&mut window), Some((false, true)));
+    assert_eq!(window.app().fake_veils.state().wanted.len(), 1);
+    assert!(is_shown(&window, "Studying the surface… 0%"));
+    window.click("Follow go behind");
+    window.settle();
+    assert_eq!(told(&mut window), Some((true, true)));
+    // Обоим нужен один и тот же счёт.
+    assert_eq!(window.app().fake_veils.state().wanted.len(), 1);
+    window.click("Follow match footage");
+    window.settle();
+    assert_eq!(told(&mut window), Some((true, false)));
 }

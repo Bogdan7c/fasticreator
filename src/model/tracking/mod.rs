@@ -18,7 +18,7 @@ mod repair;
 mod surface;
 
 pub use fit::{FitEdit, FitKey, SurfaceFit};
-pub use follow::{Carry, Follow, USUAL_SMOOTHING, WhenHidden};
+pub use follow::{Carry, Follow, USUAL_SMOOTHING, WatchedSight, WhenHidden};
 pub use path::{MotionPath, PathPoint, Sight, Trust};
 
 pub use repair::{Beginning, Patch, Stretch};

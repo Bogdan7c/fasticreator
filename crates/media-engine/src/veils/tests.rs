@@ -22,17 +22,17 @@ const HEIGHT: f64 = 360.0;
 const FRAMES: i32 = 300;
 
 /// Папка для накидок. Удаляется вместе с тестом.
-struct Folder(PathBuf);
+pub(super) struct Folder(PathBuf);
 
 impl Folder {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let name = format!("fasticut-veils-{}-{name}", std::process::id());
         let folder = std::env::temp_dir().join(name);
         std::fs::create_dir_all(&folder).unwrap();
         Self(folder)
     }
 
-    fn shelf(&self) -> VeilShelf {
+    pub(super) fn shelf(&self) -> VeilShelf {
         VeilShelf::new(self.0.clone())
     }
 }
@@ -61,7 +61,7 @@ fn veil(source: PathBuf, shelf: VeilShelf, surface: impl Fn(i32) -> Quad) -> Arc
     })
 }
 
-fn make(veil: &Arc<Veil>) -> crate::error::Result<()> {
+pub(super) fn make(veil: &Arc<Veil>) -> crate::error::Result<()> {
     let need = VeilNeed {
         clip: 1,
         veil: veil.clone(),
@@ -122,6 +122,8 @@ fn sticker(veil: Option<Arc<Veil>>, frame: i32) -> Timeline {
         veil: Some(VeilSight {
             moment: moment(frame),
             on_frame: corners,
+            hides: true,
+            settles: false,
         }),
         ..VisualStyle::default()
     };

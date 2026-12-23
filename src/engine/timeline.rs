@@ -807,13 +807,12 @@ impl StyleSource for ClipLook {
                 bottom: f64::from(crop.bottom()),
             },
             laid: self.0.laid_at(shown_at),
-            veil: self
-                .0
-                .behind_at(shown_at)
-                .map(|(moment, corners)| VeilSight {
-                    moment: to_media_time(moment),
-                    on_frame: corners.into(),
-                }),
+            veil: self.0.watched_at(shown_at).map(|sight| VeilSight {
+                moment: to_media_time(sight.moment),
+                on_frame: sight.corners.into(),
+                hides: sight.goes_behind,
+                settles: sight.matches_footage,
+            }),
         }
     }
 

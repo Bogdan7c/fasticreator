@@ -1,6 +1,6 @@
 //! Укладка слоя на холст: маска клипа и режим наложения.
 use super::{
-    geometry::Placement,
+    geometry::{Placement, full_canvas_slots},
     passes::{self, EMPTY_SLOTS, PassRequest, Passes, Shader, Slots, TRANSPARENT},
 };
 use crate::{
@@ -91,6 +91,18 @@ impl Layer {
         Self {
             picture,
             mask,
+            slots,
+        }
+    }
+
+    /// Холст, на котором уже нарисован один этот слой.
+    pub(super) fn whole(picture: Image, output: PixelSize) -> Self {
+        let mut slots = full_canvas_slots();
+        slots[3][1] = output.width as f32;
+        slots[3][2] = output.height as f32;
+        Self {
+            picture,
+            mask: None,
             slots,
         }
     }

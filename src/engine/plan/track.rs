@@ -13,7 +13,7 @@ use crate::model::sound_mix::TrackMix;
 use crate::model::speed_curve::{SpeedCurve, SpeedRendering};
 use crate::model::text::TextPresentation;
 use crate::model::time::{Time, TimeRange};
-use crate::model::{project::WatchedSurface, tracking::Corners};
+use crate::model::{project::WatchedSurface, tracking::WatchedSight};
 use projection::Projection;
 
 /// Текст не заявляет несуществующий video stream, в отличие от legacy Clip::stream.
@@ -246,9 +246,9 @@ impl PlaybackClip {
         self.clip.surface_to_watch(&self.sights)
     }
 
-    /// Кадр файла и углы этой поверхности на экране.
-    pub fn behind_at(&self, project_time: Time) -> Option<(Time, Corners)> {
-        self.clip.carry_at(project_time, &self.sights)?.behind()
+    /// Эта поверхность на экране.
+    pub fn watched_at(&self, project_time: Time) -> Option<WatchedSight> {
+        self.clip.carry_at(project_time, &self.sights)?.watched()
     }
 
     /// Вид маски на экране, вместе с движением за предметом.

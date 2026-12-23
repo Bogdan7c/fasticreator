@@ -15,6 +15,7 @@ mod output;
 mod passes;
 mod readers;
 mod sample;
+mod settle;
 mod source;
 pub(crate) mod study;
 mod tables;
@@ -538,8 +539,26 @@ impl FrameRenderer {
         let picture = self.finish_chain(assembly, clip, chain)?;
         let space = MaskSpace::on_canvas(&style, project);
         let mut mask = self.clip_mask(assembly, clip, &space)?;
-        if let (Some(veil), Some(sight)) = (&clip.veil, &style.veil) {
-            mask = self.veils.covered(
+        let watched = clip.veil.as_ref().zip(style.veil.as_ref());
+        let mut layer = Layer::placed(picture, &placement, style.opacity, mask, output);
+        if let Some((veil, sight)) = watched.filter(|(_, sight)| sight.settles) {
+            let own = passes::canvas(&mut assembly.graph, output);
+            assembly.graph.clear(own, TRANSPARENT);
+            let plain = Blending::One(BlendMode::Normal);
+            layer.lay(&mut self.passes, &mut assembly.graph, own, output, plain)?;
+            let settled = self.veils.settled(
+                &mut self.passes,
+                &mut assembly.graph,
+                (clip.id, veil, sight),
+                own,
+                (project, output),
+            )?;
+            // Своя маска уже на слое, а накидка ложится после размытия: край руки его не касается.
+            mask = None;
+            layer = Layer::whole(settled, output);
+        }
+        if let Some((veil, sight)) = watched.filter(|(_, sight)| sight.hides) {
+            layer.mask = self.veils.covered(
                 &mut self.passes,
                 &mut assembly.graph,
                 (clip.id, veil, sight),
@@ -547,7 +566,6 @@ impl FrameRenderer {
                 (project, output),
             )?;
         }
-        let layer = Layer::placed(picture, &placement, style.opacity, mask, output);
         layer.lay(
             &mut self.passes,
             &mut assembly.graph,

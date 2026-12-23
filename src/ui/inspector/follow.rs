@@ -36,6 +36,8 @@ const CORNERS_HINT: &str = "Show where the flat surface is, so the title lies al
 const FIT_INSIDE_HINT: &str = "Center it on the surface and keep its proportions";
 const BEHIND_HINT: &str = "Hands and people that pass in front cover it. \
      Works best on a flat surface without glare";
+const MATCH_HINT: &str = "Take the motion blur, softness and light of the footage, \
+     as if it was filmed there";
 const FILL_HINT: &str = "Stretch it exactly to the four corners";
 
 /// Привязка одного титра, клипа или маски.
@@ -127,6 +129,19 @@ impl FollowSubject<'_> {
                     wanted.goes_behind = !follow.goes_behind;
                 }
                 behind.response.on_hover_text(BEHIND_HINT);
+                let matches = ui.scope(|ui| {
+                    switch_row(
+                        ui,
+                        config,
+                        "Match footage",
+                        follow.matches_footage,
+                        availability,
+                    )
+                });
+                if matches.inner {
+                    wanted.matches_footage = !follow.matches_footage;
+                }
+                matches.response.on_hover_text(MATCH_HINT);
                 veil_note(ui, config, &panel.tool.veil);
             }
         }
@@ -281,12 +296,12 @@ fn corners_row(
     });
 }
 
-/// Как идёт счёт того, что проходит перед поверхностью.
+/// Как идёт счёт того, что видно на поверхности: что её закрывает и как она снята.
 fn veil_note(ui: &mut Ui, config: &AppConfig, veil: &VeilView) {
     let text = match veil {
         VeilView::Settled => return,
         VeilView::Working(share) => {
-            format!("Finding what passes in front… {:.0}%", share * 100.0)
+            format!("Studying the surface… {:.0}%", share * 100.0)
         }
         VeilView::Failed(reason) => reason.clone(),
     };

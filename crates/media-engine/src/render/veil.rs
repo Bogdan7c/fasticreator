@@ -1,8 +1,10 @@
-//! Накидка на слое: рука, которая проходит перед поверхностью, закрывает и то, что на ней лежит.
+//! Накидка на слое: рука, которая проходит перед поверхностью, закрывает и то, что на ней лежит, а
+//! само оно выглядит снятым вместе с ней.
 use super::{
     geometry::shader_rows,
     mask::MASK_FORMAT,
     passes::{EMPTY_SLOTS, PassRequest, Passes, Shader, TRANSPARENT},
+    settle::{Footage, Settling, light_texture},
 };
 use crate::{
     error::Result,
@@ -23,6 +25,8 @@ struct Known {
     looked: u32,
     /// Последний показанный кадр. Внутренний `None` — на нём не закрыто ничего.
     shown: Option<(usize, Option<Texture>)>,
+    /// Свет последнего показанного кадра. Внутренний `None` — обычный.
+    lit: Option<(usize, Option<Texture>)>,
 }
 
 /// Открытые накидки по клипам.
@@ -71,13 +75,48 @@ impl VeilCache {
         Ok(Some(target))
     }
 
-    fn cover_at(
+    /// Холст с одним этим клипом, каким его сняла бы камера. Накидки ещё нет — холст прежний.
+    pub(super) fn settled(
         &mut self,
-        passes: &Passes,
+        passes: &mut Passes,
+        graph: &mut Graph,
+        (clip, veil, sight): (u64, &Arc<Veil>, &VeilSight),
+        layer: Image,
+        (project, output): (PixelSize, PixelSize),
+    ) -> Result<Image> {
+        let Some((known, frame)) = self.known_at(clip, veil, sight) else {
+            return Ok(layer);
+        };
+        let Some(open) = &known.open else {
+            return Ok(layer);
+        };
+        let light = match &known.lit {
+            Some((lit, texture)) if *lit == frame => texture.clone(),
+            _ => {
+                let gains = open.gains(frame);
+                let texture = gains.map(|gains| light_texture(passes.gpu(), &gains));
+                texture.transpose()?
+            }
+        };
+        let footage = Footage {
+            frames: &veil.frames,
+            frame,
+            shutter: open.shutter,
+            softness: open.softness(frame),
+            light: light.clone(),
+        };
+        known.lit = Some((frame, light));
+        let settling = Settling::new(&footage, sight, project, output);
+        settling.apply(passes, graph, layer, output)
+    }
+
+    /// Открытая накидка клипа и номер её кадра. `None` — её ещё не посчитали.
+    fn known_at(
+        &mut self,
         clip: u64,
         veil: &Arc<Veil>,
         sight: &VeilSight,
-    ) -> Result<Option<Texture>> {
+    ) -> Option<(&mut Known, usize)> {
         let known = self.0.entry(clip).or_insert_with(|| Known::new(veil));
         if !Arc::ptr_eq(&known.veil, veil) {
             if known.veil == *veil {
@@ -95,10 +134,18 @@ impl VeilCache {
                 known.open = OpenVeil::open(veil);
             }
         }
-        let Some(open) = &known.open else {
-            return Ok(None);
-        };
-        let Some(frame) = open.frame_at(sight.moment) else {
+        let frame = known.open.as_ref()?.frame_at(sight.moment)?;
+        Some((known, frame))
+    }
+
+    fn cover_at(
+        &mut self,
+        passes: &Passes,
+        clip: u64,
+        veil: &Arc<Veil>,
+        sight: &VeilSight,
+    ) -> Result<Option<Texture>> {
+        let Some((known, frame)) = self.known_at(clip, veil, sight) else {
             return Ok(None);
         };
         if let Some((shown, texture)) = &known.shown
@@ -111,8 +158,8 @@ impl VeilCache {
             height: SIDE as u32,
         };
         let gpu = passes.gpu();
-        let texture = open
-            .cover(frame)
+        let cover = known.open.as_ref().and_then(|open| open.cover(frame));
+        let texture = cover
             .map(|cover| gpu.upload_texture(Purpose::Table, size, Format::R8, &cover, SIDE))
             .transpose()?;
         known.shown = Some((frame, texture.clone()));
@@ -127,6 +174,7 @@ impl Known {
             open: None,
             looked: FRAMES_BETWEEN_LOOKS,
             shown: None,
+            lit: None,
         }
     }
 }

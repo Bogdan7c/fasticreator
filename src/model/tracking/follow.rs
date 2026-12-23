@@ -38,9 +38,22 @@ pub struct Follow {
     pub surface: bool,
     /// Рука или прохожий перед поверхностью закрывают и то, что на ней лежит.
     pub goes_behind: bool,
+    /// Привязанное выглядит снятым вместе с поверхностью: тот же смаз, та же мягкость, тот же свет.
+    pub matches_footage: bool,
     /// Сглаживание пути в процентах.
     pub smoothing: f32,
     pub when_hidden: WhenHidden,
+}
+
+/// Поверхность под привязанным в один момент.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WatchedSight {
+    /// Кадр файла.
+    pub moment: Time,
+    /// Углы на экране.
+    pub corners: Corners,
+    pub goes_behind: bool,
+    pub matches_footage: bool,
 }
 
 /// Дрожь в доли пикселя убирает уже такое сглаживание, а резких движений оно ещё не смазывает.
@@ -58,6 +71,7 @@ impl Follow {
             rotation: false,
             surface: false,
             goes_behind: false,
+            matches_footage: false,
             smoothing: USUAL_SMOOTHING,
             when_hidden: WhenHidden::Fade,
         }
@@ -70,6 +84,11 @@ impl Follow {
             rotation: true,
             ..Self::beside(object, home, home_corners)
         }
+    }
+
+    /// Нужно ли разглядывать поверхность кадр за кадром.
+    pub const fn watches_surface(&self) -> bool {
+        self.surface && (self.goes_behind || self.matches_footage)
     }
 
     pub fn carry(&self, sight: &Sight) -> Carry {
@@ -132,11 +151,15 @@ impl Carry {
         self.laid.unwrap_or(Projection::STILL)
     }
 
-    /// Кадр файла и углы поверхности на экране, если то, что проходит перед ней, закрывает и
-    /// привязанное.
-    pub fn behind(&self) -> Option<(Time, Corners)> {
-        let is_behind = self.follow.goes_behind && self.laid.is_some();
-        Some((self.moment, self.shown_surface.filter(|_| is_behind)?))
+    /// Кадр файла и углы поверхности на экране, если привязанному нужно знать, что на ней видно.
+    pub fn watched(&self) -> Option<WatchedSight> {
+        let is_watched = self.follow.watches_surface() && self.laid.is_some();
+        Some(WatchedSight {
+            moment: self.moment,
+            corners: self.shown_surface.filter(|_| is_watched)?,
+            goes_behind: self.follow.goes_behind,
+            matches_footage: self.follow.matches_footage,
+        })
     }
 
     /// Плоское место поверхности в отсчёте ручек. `None` — привязанное на ней не лежит.

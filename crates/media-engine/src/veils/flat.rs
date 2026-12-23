@@ -1,6 +1,10 @@
 //! Распрямлённый вид поверхности на видеокарте. Кадры остаются в видеопамяти, процессору приходит
 //! только карта отличий.
-use super::{MARGIN, POINTS, SIDE, whole_view};
+use super::{
+    CELLS, MARGIN, POINTS, SIDE,
+    optics::{EdgeCount, FrameEdges, VOTES},
+    whole_view,
+};
 use crate::{error::Result, tracking::numbers};
 use gpu::{Buffer, ComputePipeline, ComputeSpec, Dispatch, Gpu, Purpose, Slice, Texture};
 use projection::{Projection, Quad};
@@ -8,11 +12,11 @@ use std::time::Duration;
 
 /// По стольким кадрам узнают чистую поверхность: больше ничего не добавляет, а память растёт.
 pub(super) const SAMPLES: usize = 25;
-/// Клеток света по стороне вида.
-const CELLS: usize = 16;
 const BINS: usize = 128;
 /// Насколько точка может отличаться от чистой, чтобы судить по ней о свете: от грубого к точному.
 const NEAR: [f32; 3] = [0.14, 0.08, 0.06];
+/// То же, когда свет ищут множителем.
+const SAME_COLOR: f32 = 0.14;
 /// Дольше исправная видеокарта один кадр не считает.
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -25,6 +29,7 @@ pub(super) struct FlatView {
     count_bins: ComputePipeline,
     find_middle: ComputePipeline,
     gather: ComputePipeline,
+    weigh: ComputePipeline,
     differ: ComputePipeline,
     /// Кадры для чистой поверхности, а за ними место под нынешний.
     views: Buffer,
@@ -32,6 +37,18 @@ pub(super) struct FlatView {
     light: Buffer,
     bins: Buffer,
     answer: Buffer,
+    edges: EdgeCount,
+}
+
+/// Во сколько раз каждая клетка светлее обычного, по каналам.
+pub(super) type Gains = Vec<[f32; 3]>;
+
+/// Что видно в одном кадре.
+pub(super) struct Seen {
+    /// Во сколько раз каждая точка отличается от чистой сильнее обычного, по 16 на единицу.
+    pub(super) strangeness: Vec<u8>,
+    pub(super) gains: Gains,
+    pub(super) edges: FrameEdges,
 }
 
 impl FlatView {
@@ -64,12 +81,14 @@ impl FlatView {
             count_bins: build("count_bins", &light, "count_bins")?,
             find_middle: build("find_middle", &light, "find_middle")?,
             gather: build("gather", &light, "gather")?,
+            weigh: build("weigh", &light, "weigh")?,
             differ: build("differ", &differ, "main")?,
             views: storage((SAMPLES + 1) * POINTS)?,
             plate: storage(POINTS * 4)?,
             light: storage(CELLS * CELLS * 4 * 2)?,
             bins: storage(BINS)?,
             answer: storage(POINTS / 4)?,
+            edges: EdgeCount::new(&gpu)?,
             gpu,
         })
     }
@@ -215,9 +234,8 @@ impl FlatView {
         Ok(())
     }
 
-    /// Во сколько раз каждая точка отличается от чистой сильнее обычного, по 16 на единицу.
-    /// `None` — поверхность не распрямить.
-    pub(super) fn strangeness(&self, picture: &Texture, surface: &Quad) -> Result<Option<Vec<u8>>> {
+    /// Сравнивает кадр с чистой поверхностью. `None` — её не распрямить.
+    pub(super) fn look(&self, picture: &Texture, surface: &Quad) -> Result<Option<Seen>> {
         let mut recorder = self.gpu.recorder()?;
         let span = recorder.begin_span("Накидка");
         if !self.flatten(&mut recorder, SAMPLES, picture, surface)? {
@@ -233,14 +251,32 @@ impl FlatView {
             (SAMPLES, 0.0, half),
             [points, 1, 1],
         )?;
-        let from = Slice {
-            buffer: &self.answer,
-            offset: 0,
-        };
-        let download = recorder.download(from, POINTS as u64)?;
+        // Разность уже никому не нужна: множитель встаёт на место черновой половины.
+        let cells = (CELLS as u32).div_ceil(8);
+        self.compare(
+            &mut recorder,
+            &self.weigh,
+            (SAMPLES, SAME_COLOR, half),
+            [cells, cells, 1],
+        )?;
+        self.edges.record(&mut recorder, picture, surface)?;
+        let mut take = |buffer, offset, bytes| recorder.download(Slice { buffer, offset }, bytes);
+        let light_bytes = (CELLS * CELLS * 16) as u64;
+        let strangeness = take(&self.answer, 0, POINTS as u64)?;
+        let light = take(&self.light, u64::from(1 - half) * light_bytes, light_bytes)?;
+        let votes = take(&self.edges.votes, 0, VOTES as u64 * 4)?;
         recorder.end_span(span);
         let submission = recorder.submit()?;
-        let bytes = download.read(&self.gpu, submission, PATIENCE)?;
-        Ok(Some(bytes.to_vec()))
+        let light = light.read(&self.gpu, submission, PATIENCE)?;
+        let gains = bytemuck::cast_slice::<_, [f32; 4]>(light).iter();
+        Ok(Some(Seen {
+            gains: gains
+                .map(|[red, green, blue, _]| [*red, *green, *blue])
+                .collect(),
+            edges: FrameEdges::read(bytemuck::cast_slice(
+                votes.read(&self.gpu, submission, PATIENCE)?,
+            )),
+            strangeness: strangeness.read(&self.gpu, submission, PATIENCE)?.to_vec(),
+        }))
     }
 }
