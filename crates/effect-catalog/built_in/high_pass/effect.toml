@@ -1,0 +1,15 @@
+format_version = 1
+id = "high_pass"
+name = "High-pass filter"
+about = "Removes low rumble"
+category = "Sound"
+applies_to = "sound"
+
+[[knob]]
+id = "frequency"
+name = "Frequency"
+about = "Sounds below this frequency are removed"
+type = "float"
+unit = "hertz"
+default = 100
+slider = [20, 16000]

@@ -1,0 +1,14 @@
+format_version = 1
+id = "gaussian_blur"
+name = "Gaussian blur"
+about = "Blurs the picture evenly in all directions"
+category = "Blur"
+
+[[knob]]
+id = "radius"
+name = "Radius"
+about = "The higher the value, the blurrier the picture"
+type = "float"
+unit = "pixels"
+default = 20
+slider = [0, 200]

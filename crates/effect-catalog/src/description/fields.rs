@@ -1,0 +1,89 @@
+//! Поля `effect.toml` как они записаны. Смысл проверяют соседние модули.
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use toml::{Spanned, Value};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct EffectFields {
+    pub format_version: u32,
+    pub id: String,
+    pub name: String,
+    pub about: String,
+    pub category: String,
+    #[serde(default)]
+    pub applies_to: TargetField,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub version: Option<String>,
+    pub author: Option<String>,
+    pub license: Option<String>,
+    #[serde(default, rename = "knob")]
+    pub knobs: Vec<Spanned<KnobFields>>,
+}
+
+/// Поля ручек всех видов сразу: какие из них уместны, зависит от `type`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct KnobFields {
+    pub id: String,
+    pub name: String,
+    pub about: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub group: Option<String>,
+    pub default: Option<Value>,
+    pub slider: Option<[f64; 2]>,
+    pub limits: Option<[f64; 2]>,
+    pub step: Option<f64>,
+    pub unit: Option<UnitField>,
+    pub options: Option<Vec<OptionFields>>,
+    pub space: Option<SpaceField>,
+    pub opacity: Option<bool>,
+    pub animate: Option<AnimateField>,
+    #[serde(default)]
+    pub show_when: BTreeMap<String, Vec<Value>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct OptionFields {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum TargetField {
+    #[default]
+    Picture,
+    Sound,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum UnitField {
+    Percent,
+    Pixels,
+    Degrees,
+    Seconds,
+    Decibels,
+    Hertz,
+    Ratio,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum SpaceField {
+    Light,
+    Grade,
+    Screen,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum AnimateField {
+    Smooth,
+    Step,
+    Never,
+}

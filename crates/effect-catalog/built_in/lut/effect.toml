@@ -1,0 +1,14 @@
+format_version = 1
+id = "lut"
+name = "LUT"
+about = "Recolors the picture with a color table from a file"
+category = "Color"
+
+[[knob]]
+id = "strength"
+name = "Strength"
+about = "The higher the value, the more of the table is applied"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 100]

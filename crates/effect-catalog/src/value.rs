@@ -1,0 +1,108 @@
+//! Значение ручки и ход между двумя значениями.
+use crate::Id;
+
+/// Значение одной ручки.
+#[derive(Debug, Clone, PartialEq)]
+pub enum KnobValue {
+    /// Дробное или целое: какое именно, знает ручка.
+    Number(f32),
+    Flag(bool),
+    /// Вариант списка по его имени. Номер сбился бы, появись новый вариант в середине.
+    Choice(Id),
+    /// Цвет, каким его видно на экране, и непрозрачность. Число больше единицы ярче белого.
+    Color([f32; 4]),
+    Vector2([f32; 2]),
+    Vector3([f32; 3]),
+    Vector4([f32; 4]),
+}
+
+impl KnobValue {
+    pub const fn number(&self) -> Option<f32> {
+        match self {
+            Self::Number(number) => Some(*number),
+            _ => None,
+        }
+    }
+
+    /// Все числа значения; у переключателя и списка их нет.
+    pub(crate) fn numbers(&self) -> &[f32] {
+        match self {
+            Self::Number(number) => std::slice::from_ref(number),
+            Self::Flag(_) | Self::Choice(_) => &[],
+            Self::Vector2(parts) => parts,
+            Self::Vector3(parts) => parts,
+            Self::Color(parts) | Self::Vector4(parts) => parts,
+        }
+    }
+
+    fn numbers_mut(&mut self) -> &mut [f32] {
+        match self {
+            Self::Number(number) => std::slice::from_mut(number),
+            Self::Flag(_) | Self::Choice(_) => &mut [],
+            Self::Vector2(parts) => parts,
+            Self::Vector3(parts) => parts,
+            Self::Color(parts) | Self::Vector4(parts) => parts,
+        }
+    }
+
+    /// То же значение, у которого каждое число заменено.
+    pub(crate) fn map(mut self, change: impl Fn(f32) -> f32) -> Self {
+        for number in self.numbers_mut() {
+            *number = change(*number);
+        }
+        self
+    }
+
+    pub fn is_finite(&self) -> bool {
+        self.numbers().iter().all(|number| number.is_finite())
+    }
+
+    /// Значение на пути от этого к `next`. То, что нельзя смешать, держится до следующего ключа.
+    #[must_use]
+    pub fn blended(&self, next: &Self, progress: f32) -> Self {
+        let mut blended = self.clone();
+        // Одного вида, но разной длины значения не бывают; разные виды смешивать нечем.
+        if std::mem::discriminant(self) == std::mem::discriminant(next) {
+            for (number, target) in blended.numbers_mut().iter_mut().zip(next.numbers()) {
+                *number += (target - *number) * progress;
+            }
+        }
+        blended
+    }
+}
+
+impl From<f32> for KnobValue {
+    fn from(number: f32) -> Self {
+        Self::Number(number)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_blend_and_the_rest_waits_for_the_next_key() {
+        let blend = |from: KnobValue, to: KnobValue| from.blended(&to, 0.25);
+        assert_eq!(blend(10.0.into(), 30.0.into()), KnobValue::Number(15.0));
+        let (black, white) = ([0.0, 0.0, 0.0, 1.0], [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(
+            blend(KnobValue::Color(black), KnobValue::Color(white)),
+            KnobValue::Color([0.25, 0.25, 0.25, 1.0])
+        );
+        assert_eq!(
+            blend(KnobValue::Flag(false), KnobValue::Flag(true)),
+            KnobValue::Flag(false)
+        );
+        let [round, blades] = ["round", "blades"].map(|name| Id::new(name).unwrap());
+        assert_eq!(
+            blend(KnobValue::Choice(round), KnobValue::Choice(blades)),
+            KnobValue::Choice(round)
+        );
+        // Цвет и вектор из четырёх чисел — разные вещи.
+        assert_eq!(
+            blend(KnobValue::Color(black), KnobValue::Vector4(white)),
+            KnobValue::Color(black)
+        );
+    }
+}

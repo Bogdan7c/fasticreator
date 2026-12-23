@@ -1,0 +1,5 @@
+format_version = 1
+id = "monochrome"
+name = "Black & white"
+about = "Removes all color and keeps the brightness"
+category = "Color"

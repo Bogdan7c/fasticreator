@@ -1,0 +1,15 @@
+format_version = 1
+id = "low_pass"
+name = "Low-pass filter"
+about = "Removes high hiss"
+category = "Sound"
+applies_to = "sound"
+
+[[knob]]
+id = "frequency"
+name = "Frequency"
+about = "Sounds above this frequency are removed"
+type = "float"
+unit = "hertz"
+default = 8000
+slider = [20, 16000]

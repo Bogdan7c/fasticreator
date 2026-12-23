@@ -1,0 +1,5 @@
+format_version = 1
+id = "flip_horizontal"
+name = "Flip horizontally"
+about = "Mirrors the picture left to right"
+category = "Transform"

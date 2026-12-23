@@ -1,0 +1,32 @@
+format_version = 1
+id = "chroma_key"
+name = "Green screen"
+about = "Makes one color transparent to replace the background"
+category = "Keying"
+
+[[knob]]
+id = "hue"
+name = "Key hue"
+about = "Color to remove: 120 is green, 240 is blue"
+type = "float"
+unit = "degrees"
+default = 120
+slider = [0, 359]
+
+[[knob]]
+id = "similarity"
+name = "Range"
+about = "The higher the value, the more shades are removed"
+type = "float"
+unit = "percent"
+default = 30
+slider = [0, 100]
+
+[[knob]]
+id = "softness"
+name = "Softness"
+about = "The higher the value, the softer the edge of the cutout"
+type = "float"
+unit = "percent"
+default = 10
+slider = [0, 100]

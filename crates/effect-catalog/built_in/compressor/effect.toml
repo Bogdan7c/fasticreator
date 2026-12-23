@@ -1,0 +1,24 @@
+format_version = 1
+id = "compressor"
+name = "Compressor"
+about = "Evens out loud and quiet sounds"
+category = "Sound"
+applies_to = "sound"
+
+[[knob]]
+id = "threshold"
+name = "Threshold"
+about = "Sounds louder than this level are made quieter"
+type = "float"
+unit = "decibels"
+default = -20
+slider = [-60, 0]
+
+[[knob]]
+id = "ratio"
+name = "Ratio"
+about = "The higher the value, the more loud sounds are held back"
+type = "float"
+unit = "ratio"
+default = 4
+slider = [1, 20]

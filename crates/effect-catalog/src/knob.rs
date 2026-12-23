@@ -1,0 +1,385 @@
+//! Эффект и его ручки: что они значат, в каких пределах ходят и когда видны.
+use crate::{Id, KnobValue};
+
+/// Описание эффекта.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Effect {
+    pub(crate) id: Id,
+    pub(crate) name: String,
+    pub(crate) about: String,
+    pub(crate) category: String,
+    pub(crate) target: EffectTarget,
+    pub(crate) tags: Vec<String>,
+    pub(crate) version: Option<String>,
+    pub(crate) author: Option<String>,
+    pub(crate) license: Option<String>,
+    pub(crate) knobs: Vec<Knob>,
+}
+
+impl Effect {
+    pub const fn id(&self) -> Id {
+        self.id
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Что эффект делает, одной-двумя фразами.
+    pub fn about(&self) -> &str {
+        &self.about
+    }
+
+    pub fn category(&self) -> &str {
+        &self.category
+    }
+
+    pub const fn target(&self) -> EffectTarget {
+        self.target
+    }
+
+    pub fn tags(&self) -> &[String] {
+        &self.tags
+    }
+
+    /// Номер для людей. Одинаковые ли это эффекты, по нему судить нельзя.
+    pub fn version(&self) -> Option<&str> {
+        self.version.as_deref()
+    }
+
+    pub fn author(&self) -> Option<&str> {
+        self.author.as_deref()
+    }
+
+    pub fn license(&self) -> Option<&str> {
+        self.license.as_deref()
+    }
+
+    /// Ручки в порядке показа.
+    pub fn knobs(&self) -> &[Knob] {
+        &self.knobs
+    }
+
+    pub fn knob(&self, id: Id) -> Option<&Knob> {
+        self.knobs.iter().find(|knob| knob.id == id)
+    }
+
+    /// Нужна ли сейчас ручка: видна сама и видно то, от чего она зависит. Значение скрытой ручки
+    /// при этом никуда не девается.
+    pub fn is_shown(&self, knob: &Knob, value_of: &impl Fn(&Knob) -> KnobValue) -> bool {
+        knob.shown_when.iter().all(|condition| {
+            // Описание проверено: ручка из условия есть и стоит выше, поэтому круга не бывает.
+            self.knob(condition.knob).is_some_and(|master| {
+                condition.values.contains(&value_of(master)) && self.is_shown(master, value_of)
+            })
+        })
+    }
+}
+
+/// На что действует эффект: от этого зависит, какому клипу его можно назначить.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EffectTarget {
+    Picture,
+    Sound,
+}
+
+/// Одна ручка эффекта.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Knob {
+    pub(crate) id: Id,
+    pub(crate) name: String,
+    pub(crate) about: String,
+    pub(crate) group: Option<String>,
+    pub(crate) kind: KnobKind,
+    pub(crate) interpolation: Interpolation,
+    pub(crate) shown_when: Vec<Visibility>,
+}
+
+impl Knob {
+    pub const fn id(&self) -> Id {
+        self.id
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Что изменится на картинке: идёт в подсказку, документацию и агенту.
+    pub fn about(&self) -> &str {
+        &self.about
+    }
+
+    /// Раздел, вместе с которым ручка сворачивается.
+    pub fn group(&self) -> Option<&str> {
+        self.group.as_deref()
+    }
+
+    pub const fn kind(&self) -> &KnobKind {
+        &self.kind
+    }
+
+    pub const fn interpolation(&self) -> Interpolation {
+        self.interpolation
+    }
+
+    pub fn shown_when(&self) -> &[Visibility] {
+        &self.shown_when
+    }
+
+    /// Заводское значение.
+    pub fn default(&self) -> KnobValue {
+        match &self.kind {
+            KnobKind::Number(number) => KnobValue::Number(number.default),
+            KnobKind::Flag { default } => KnobValue::Flag(*default),
+            KnobKind::Choice(choice) => KnobValue::Choice(choice.default),
+            KnobKind::Color(color) => KnobValue::Color(color.default),
+            KnobKind::Vector(vector) => vector.default.clone(),
+        }
+    }
+
+    /// Ближайшее значение, которое ручка принимает. `None` — оно другого вида или не число.
+    pub fn accepted(&self, value: &KnobValue) -> Option<KnobValue> {
+        if !value.is_finite() {
+            return None;
+        }
+        match (&self.kind, value) {
+            (KnobKind::Number(knob), KnobValue::Number(number)) => {
+                Some(KnobValue::Number(knob.accepted(*number)))
+            }
+            (KnobKind::Flag { .. }, KnobValue::Flag(_)) => Some(value.clone()),
+            (KnobKind::Choice(choice), KnobValue::Choice(id)) => {
+                choice.option(*id).map(|_| value.clone())
+            }
+            (KnobKind::Color(knob), KnobValue::Color(color)) => {
+                let [red, green, blue, alpha] = color.map(|part| part.max(0.0));
+                let alpha = match knob.opacity {
+                    Opacity::Adjustable => alpha.min(1.0),
+                    Opacity::Solid => 1.0,
+                };
+                Some(KnobValue::Color([red, green, blue, alpha]))
+            }
+            (KnobKind::Vector(knob), _)
+                if std::mem::discriminant(&knob.default) == std::mem::discriminant(value) =>
+            {
+                Some(value.clone().map(|part| knob.limits.clamp(part)))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Условие показа: ручка `knob` стоит на одном из `values`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Visibility {
+    pub knob: Id,
+    pub values: Vec<KnobValue>,
+}
+
+/// Как значение идёт от ключа к ключу.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Interpolation {
+    Smooth,
+    /// Держится до следующего ключа и меняется скачком.
+    Step,
+    /// Ключей у ручки нет.
+    Never,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum KnobKind {
+    Number(NumberKnob),
+    Flag { default: bool },
+    Choice(Choice),
+    Color(ColorKnob),
+    Vector(VectorKnob),
+}
+
+/// Отрезок допустимых чисел.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Span {
+    pub least: f32,
+    pub most: f32,
+}
+
+impl Span {
+    /// `None` — не числа или отрезок пуст.
+    pub fn new(least: f32, most: f32) -> Option<Self> {
+        (least.is_finite() && most.is_finite() && least < most).then_some(Self { least, most })
+    }
+
+    pub const fn clamp(self, number: f32) -> f32 {
+        number.clamp(self.least, self.most)
+    }
+
+    pub fn contains(self, number: f32) -> bool {
+        (self.least..=self.most).contains(&number)
+    }
+
+    pub fn covers(self, other: Self) -> bool {
+        self.contains(other.least) && self.contains(other.most)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Precision {
+    Fractional,
+    Whole,
+    /// Зерно случайности: целое, но между соседними числами ничего общего нет, и вместо
+    /// ползунка у него кнопка «другой вариант».
+    Seed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NumberKnob {
+    pub(crate) precision: Precision,
+    pub(crate) default: f32,
+    pub(crate) slider: Span,
+    pub(crate) limits: Span,
+    pub(crate) step: f32,
+    pub(crate) unit: Unit,
+}
+
+impl NumberKnob {
+    pub const fn precision(&self) -> Precision {
+        self.precision
+    }
+
+    /// Удобный размах ползунка.
+    pub const fn slider(&self) -> Span {
+        self.slider
+    }
+
+    /// Предел числа, введённого руками. Шире ползунка или равен ему.
+    pub const fn limits(&self) -> Span {
+        self.limits
+    }
+
+    pub const fn step(&self) -> f32 {
+        self.step
+    }
+
+    pub const fn unit(&self) -> Unit {
+        self.unit
+    }
+
+    fn accepted(&self, number: f32) -> f32 {
+        let number = match self.precision {
+            Precision::Fractional => number,
+            // Пределы целой ручки сами целые, поэтому округлённое за них не выйдет.
+            Precision::Whole | Precision::Seed => number.round(),
+        };
+        self.limits.clamp(number)
+    }
+}
+
+/// Единица числа: подпись в интерфейсе и смысл для рендера.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    Plain,
+    /// Шейдер получает долю: 50 % — это 0,5.
+    Percent,
+    /// Пиксели кадра проекта: в уменьшенном просмотре эффект выглядит так же.
+    Pixels,
+    Degrees,
+    Seconds,
+    Decibels,
+    Hertz,
+    /// Степень сжатия «N к одному».
+    Ratio,
+}
+
+impl Unit {
+    pub const fn suffix(self) -> &'static str {
+        match self {
+            Self::Plain => "",
+            Self::Percent => "%",
+            Self::Pixels => "px",
+            Self::Degrees => "°",
+            Self::Seconds => " s",
+            Self::Decibels => " dB",
+            Self::Hertz => " Hz",
+            Self::Ratio => ":1",
+        }
+    }
+}
+
+/// Список вариантов.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice {
+    pub(crate) options: Vec<ChoiceOption>,
+    pub(crate) default: Id,
+}
+
+impl Choice {
+    pub fn options(&self) -> &[ChoiceOption] {
+        &self.options
+    }
+
+    pub fn option(&self, id: Id) -> Option<&ChoiceOption> {
+        self.options.iter().find(|option| option.id == id)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChoiceOption {
+    pub id: Id,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColorKnob {
+    pub(crate) default: [f32; 4],
+    pub(crate) opacity: Opacity,
+    pub(crate) space: ColorSpace,
+}
+
+impl ColorKnob {
+    pub const fn opacity(&self) -> Opacity {
+        self.opacity
+    }
+
+    /// В каком виде цвет ждёт шейдер. Хранится он всегда таким, каким виден на экране.
+    pub const fn space(&self) -> ColorSpace {
+        self.space
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opacity {
+    Solid,
+    Adjustable,
+}
+
+/// Виды цвета те же, что у картинки в шейдере: `docs/color.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColorSpace {
+    Light,
+    Grade,
+    Screen,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct VectorKnob {
+    pub(crate) default: KnobValue,
+    pub(crate) role: VectorRole,
+    pub(crate) limits: Span,
+}
+
+impl VectorKnob {
+    pub const fn role(&self) -> VectorRole {
+        self.role
+    }
+
+    /// Предел каждого числа.
+    pub const fn limits(&self) -> Span {
+        self.limits
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VectorRole {
+    /// Место на картинке в долях её сторон: его тянут прямо в кадре.
+    Point,
+    /// Просто числа: направление, размер, набор множителей.
+    Plain,
+}

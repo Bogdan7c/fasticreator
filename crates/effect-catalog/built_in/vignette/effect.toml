@@ -1,0 +1,14 @@
+format_version = 1
+id = "vignette"
+name = "Vignette"
+about = "Darkens the corners to draw the eye to the center"
+category = "Light"
+
+[[knob]]
+id = "strength"
+name = "Amount"
+about = "The higher the value, the darker the corners"
+type = "float"
+unit = "percent"
+default = 50
+slider = [0, 100]

@@ -1,0 +1,5 @@
+format_version = 1
+id = "flip_vertical"
+name = "Flip vertically"
+about = "Turns the picture upside down as a mirror"
+category = "Transform"

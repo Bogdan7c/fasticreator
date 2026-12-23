@@ -1,0 +1,33 @@
+format_version = 1
+id = "equalizer"
+name = "Equalizer"
+about = "Changes the balance of low, middle and high sounds"
+category = "Sound"
+applies_to = "sound"
+
+[[knob]]
+id = "low"
+name = "Low"
+about = "Louder or quieter bass"
+type = "float"
+unit = "decibels"
+default = 0
+slider = [-24, 24]
+
+[[knob]]
+id = "mid"
+name = "Mid"
+about = "Louder or quieter middle, where voices are"
+type = "float"
+unit = "decibels"
+default = 0
+slider = [-24, 24]
+
+[[knob]]
+id = "high"
+name = "High"
+about = "Louder or quieter treble"
+type = "float"
+unit = "decibels"
+default = 0
+slider = [-24, 24]

@@ -1,0 +1,50 @@
+format_version = 1
+id = "color_adjust"
+name = "Color adjustments"
+about = "Basic correction of contrast, light and color balance"
+category = "Color"
+
+[[knob]]
+id = "contrast"
+name = "Contrast"
+about = "The higher the value, the further apart dark and bright areas are"
+type = "float"
+unit = "percent"
+default = 0
+slider = [-100, 100]
+
+[[knob]]
+id = "highlights"
+name = "Highlights"
+about = "Brightens or darkens the bright areas only"
+type = "float"
+unit = "percent"
+default = 0
+slider = [-100, 100]
+
+[[knob]]
+id = "shadows"
+name = "Shadows"
+about = "Brightens or darkens the dark areas only"
+type = "float"
+unit = "percent"
+default = 0
+slider = [-100, 100]
+
+[[knob]]
+id = "temperature"
+name = "Temperature"
+about = "Below zero is colder and bluer, above zero is warmer"
+type = "float"
+unit = "percent"
+default = 0
+slider = [-100, 100]
+
+[[knob]]
+id = "tint"
+name = "Tint"
+about = "Below zero is greener, above zero is more magenta"
+type = "float"
+unit = "percent"
+default = 0
+slider = [-100, 100]
