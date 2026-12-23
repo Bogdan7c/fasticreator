@@ -3,7 +3,7 @@ use super::{Listener, Section, Spoken, SpokenWord, VERSION};
 use crate::{
     error::{EngineError, Result},
     fingerprint::Fingerprint,
-    time::MediaTime,
+    time::{MediaRange, MediaTime},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -22,6 +22,9 @@ struct SpokenFile {
     /// Начало, конец и байты текста каждого слова. В старых файлах слов нет.
     #[serde(default)]
     words: Option<Vec<(i64, i64, Range<usize>)>>,
+    /// Начало и конец каждой запинки. В старых файлах их нет.
+    #[serde(default)]
+    hums: Option<Vec<(i64, i64)>>,
 }
 
 /// Папка с текстами одного файла, услышанными одной моделью.
@@ -35,7 +38,7 @@ impl TextFolder {
         Ok(Self(listener.shelf.join(name.name())))
     }
 
-    fn path(&self, section: Section) -> PathBuf {
+    pub(super) fn path(&self, section: Section) -> PathBuf {
         self.0.join(format!("{:06}.json", section.0))
     }
 
@@ -88,6 +91,11 @@ fn to_file(spoken: &Spoken) -> SpokenFile {
                 .map(|word| (word.start.ticks(), word.end.ticks(), word.text.clone()))
                 .collect()
         }),
+        hums: spoken.hums.as_ref().map(|hums| {
+            let hums = hums.iter();
+            hums.map(|hum| (hum.start.ticks(), hum.end.ticks()))
+                .collect()
+        }),
     }
 }
 
@@ -111,6 +119,12 @@ fn from_file(file: SpokenFile) -> Spoken {
                 text,
             };
             words.into_iter().map(word).collect()
+        }),
+        hums: file.hums.map(|hums| {
+            let hum = |(start, end)| {
+                MediaRange::new(MediaTime::from_ticks(start), MediaTime::from_ticks(end))
+            };
+            hums.into_iter().map(hum).collect()
         }),
     }
 }

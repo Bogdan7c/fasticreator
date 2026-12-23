@@ -44,7 +44,7 @@ impl EditorApp {
     }
 
     /// Дорожки, которые правка по тексту не трогает.
-    fn spared_tracks(&self) -> Vec<TrackId> {
+    pub(super) fn spared_tracks(&self) -> Vec<TrackId> {
         if self.workspace.settings().keep_music {
             self.music_tracks().collect()
         } else {

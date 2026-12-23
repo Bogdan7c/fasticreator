@@ -1,5 +1,6 @@
 //! Запись голоса глазами окна: начать, вести вместе с проигрыванием и поставить дубль на монтаж.
 use super::EditorApp;
+use super::playback_bridge::changes_view_only;
 use super::voice_recording::{
     Accompaniment, LastWord, VoiceRecording, VoiceStep, is_take, new_take_path,
 };
@@ -108,13 +109,7 @@ impl EditorApp {
 
     /// Команда проигрывания во время записи её заканчивает. Отвечает, выполнена ли уже команда.
     pub(super) fn voice_takes_over(&mut self, action: TransportAction) -> bool {
-        let changes_view_only = matches!(
-            action,
-            TransportAction::FitToView
-                | TransportAction::SetPreviewZoom(_)
-                | TransportAction::ToggleAudioMonitoring
-        );
-        if self.voice.is_none() || changes_view_only {
+        if self.voice.is_none() || changes_view_only(action) {
             return false;
         }
         self.wind_up_voice_recording();

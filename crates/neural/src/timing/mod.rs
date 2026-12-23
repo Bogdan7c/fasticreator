@@ -9,7 +9,9 @@
 //! | `run` | Записать прогон сети для видеокарты |
 //! | `letters` | Текст → слова и буквы, которые знает сеть |
 //! | `path` | Буквы и оценки → место каждого слова |
+//! | `hum` | Голос между словами, которого нет в тексте: «эээ» |
 //! | `keeper` | Кусок звука с текстом от начала до конца |
+mod hum;
 mod keeper;
 mod letters;
 mod model;
@@ -35,6 +37,15 @@ pub struct Word {
     pub seconds: Range<f32>,
     /// Какие байты текста фразы оно занимает, вместе со знаками препинания.
     pub text: Range<usize>,
+}
+
+/// Что нашлось в куске звука.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Found {
+    /// Слова каждой фразы.
+    pub(crate) phrases: Vec<Vec<Word>>,
+    /// Запинки между словами по порядку, секунды от начала куска.
+    pub(crate) hums: Vec<Range<f32>>,
 }
 
 #[cfg(test)]

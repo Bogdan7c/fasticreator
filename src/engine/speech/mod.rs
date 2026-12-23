@@ -154,7 +154,7 @@ mod tests {
         }
         let heard: Vec<_> = speech.transcripts().of(&source).cloned().collect();
         assert!(!heard.is_empty(), "крошечная модель промолчала");
-        let lines = montage.lines(&speech.transcripts());
+        let lines = montage.text(&speech.transcripts()).lines;
         assert!(!lines.is_empty(), "на монтаж ничего не попало: {heard:?}");
         for line in lines {
             let mut heard = heard.iter();

@@ -15,10 +15,10 @@ Human-readable: `docs/neural.md`. Owner decision: own module on own Vulkan, GPU 
 - `neural::speech`: Whisper large-v3 (default) / turbo; `Transcribe<D: Dictation>` job, 4 lanes; `next()` is asked whenever a lane is free. `cut`, `quiet_place` find silent places.
 - `crates/model-store`: embedded `catalogue.toml` (first model = default), `Store`, resumable `Download` (drop = cancel, `.part` until sha256 matches), typed `StoreError`.
 - `media-engine::transcript`: `Transcriber::want(listener, needs, Reach::{Stored,Everything})`; `Stored` only reads texts from disk and reports `SpeechProgress::Missing`; repeating an order after a failure retries. Sections of 120 s, border moved into a pause; JSON per section, key = file fingerprint + model id + `VERSION` (bump when sections or rules change). Text belongs to the FILE, never to the document (history keeps snapshots).
-- App: `src/engine/speech/` (traits `SpeechListening`, `SpeechModels`; `SpokenMontage::{needs,lines}`; fakes = `app.fake_speech`, `app.fake_models`), `src/app/transcript.rs` (`TranscriptDesk`: nothing is heard or downloaded before the user asks; after a failure no new orders until asked again), `state/transcript.rs`, UI `ui/left_library/captions.rs`, texts `ui/notices/speech.rs`. Chosen model: `WorkspaceSettings::speech_model`.
+- App: `src/engine/speech/` (traits `SpeechListening`, `SpeechModels`; `SpokenMontage::{needs,text}`; fakes = `app.fake_speech`, `app.fake_models`), `src/app/transcript.rs` (`TranscriptDesk`: nothing is heard or downloaded before the user asks; after a failure no new orders until asked again), `state/transcript.rs`, UI `ui/left_library/captions.rs`, texts `ui/notices/speech.rs`. Chosen model: `WorkspaceSettings::speech_model`.
 - Muted and Music-role tracks are skipped, solo is ignored.
 - One `Neural` queue for all networks, created in `app/services.rs`.
-- Next stages agreed with the owner: pauses and fillers; Parakeet.
+- Next stage agreed with the owner: Parakeet.
 - Tests: `transcript::`, `engine::speech::`, `app::transcript_tests`, pictures `transcript*`, `speech-model-menu`. `media_engine::test_support::tiny_speech_model` puts a tiny model on disk.
 
 ## Captions from speech (stage 2)
@@ -43,3 +43,12 @@ Human-readable: `docs/neural.md`. Owner decision: own module on own Vulkan, GPU 
 - Selection: `state/speech_selection.rs` (pure: `cut_range` keeps the longer pause, silence over 1 s is a scene and stays; `cut_places`; `correctable`). A word is known by file place + montage place. App: `app/speech_actions.rs`. Delete belongs to words when the Captions tab was clicked last (`selected_speech`). `WorkspaceSettings::keep_music`.
 - UI: `ui/left_library/captions/{lines,correcting,selected}.rs`. While searching, a selection never leaves its phrase (neighbours are hidden).
 - Tests: `app::speech_edit_tests` (mouse and keys), `state::speech_selection`, `model::project::speech_*`, random montages `random_speech_tests.rs`, pictures `speech-cut`, `speech-correction`.
+
+## Pauses and hesitations (stage 4)
+- Neither network writes "uh": a hesitation = voiced sound between words without letters. `neural::timing::hum` (tuned on AMI + Russian samples; held-out AMI 21 of 25, 6 false) -> `Found{phrases, hums}` -> `Spoken::hums: Option` (`None` = heard by an older version; `is_studied` makes the worker rerun only the word network, `VERSION` unchanged).
+- `SpokenMontage::text` -> `SpokenText{lines, seams}`. `TranscriptLine::run: RunId` = one continuous run of the material; a pause exists only between words of one run. `seams` = every place with missing material.
+- Pure: `state/speech_gaps.rs` (`FoundGaps::find`: open gaps + silent cuts; `GapKey` = file place of the word before + number, survives edits). Offered only when the stage is `Done`. A shortened pause must never be offered again (test).
+- Document: `EditorCommand::RemoveRanges` / `Project::remove_ranges` (ordered, disjoint, given in places before the edit, applied from the end) = one undo.
+- Listening: `app/shortened.rs::ShortenedMontage` (document copy + place mapping), held by `PlaybackBridge::trial`. A trial always plays; stopping it, any transport command, the end, or a new document revision returns the document at the heard place. Everything outside the bridge sees DOCUMENT places; `montage()` is `None` during a trial, so the transcript does not move.
+- App: `app/speech_gaps.rs` (`GapDesk`), rules in `WorkspaceSettings::gaps` (ms). UI: `captions/{gaps,dressing,music}.rs`; `Dressed` maps drawn letters to phrase bytes, because marks are drawn inside the text.
+- Tests: `app::speech_gaps`, `state::speech_gaps`, `app::shortened`, `timing::hum`, pictures `speech-pauses`, `light-speech-pauses`.

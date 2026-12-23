@@ -27,9 +27,23 @@ pub(super) fn edit_by_text(window: &mut Window, dice: &mut Dice) -> String {
         let end = Time::from_ticks(start.ticks() + length.ticks());
         TimeRange::new(start, rate.nearest_frame_start(end)).unwrap()
     };
+    // Слово или сразу все паузы: места по порядку и друг на друга не заходят.
+    let ranges = |dice: &mut Dice| {
+        let mut ranges: Vec<_> = (0..=dice.roll(3)).map(|_| range(dice)).collect();
+        ranges.sort_by_key(|range| range.start());
+        let mut reached = Time::ZERO;
+        ranges.retain(|range| {
+            let is_free = range.start() >= reached;
+            if is_free {
+                reached = range.end();
+            }
+            is_free
+        });
+        ranges
+    };
     let command = match dice.roll(5) {
-        0 | 1 => EditorCommand::RemoveRange {
-            range: range(dice),
+        0 | 1 => EditorCommand::RemoveRanges {
+            ranges: ranges(dice),
             gap: GapPolicy::Close,
             spared,
         },

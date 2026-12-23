@@ -2,6 +2,10 @@
 use super::{shelf::TextFolder, *};
 use crate::{error::EngineError, test_support::*};
 use neural::Neural;
+use neural::{
+    speech::{Heard, Phrase},
+    timing::Word,
+};
 use std::time::{Duration, Instant};
 
 const WAIT: Duration = Duration::from_secs(60);
@@ -78,6 +82,7 @@ fn known(text: &str, start: f64) -> Spoken {
         language: "ru".into(),
         is_doubtful: false,
         words: None,
+        hums: None,
     }
 }
 
@@ -309,6 +314,7 @@ fn words_are_added_to_a_ready_text() {
         })
         .collect();
     assert_eq!(words, [vec!["раз", "два"], vec!["три"]]);
+    assert!(transcriber.transcripts().knows_hums());
     let mut last = MediaTime::ZERO;
     for word in found
         .iter()
@@ -318,6 +324,22 @@ fn words_are_added_to_a_ready_text() {
         last = word.end;
     }
     drop(transcriber);
+    // Текст прежней версии: слова известны, а запинок ещё не искали. Их ищут тем же проходом.
+    let file = shelf.path(Section(0));
+    let mut old: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    for phrase in old.as_array_mut().unwrap() {
+        phrase.as_object_mut().unwrap().remove("hums").unwrap();
+    }
+    std::fs::write(&file, old.to_string()).unwrap();
+    let upgraded = self::transcriber();
+    upgraded.want(with_words.clone(), order.clone(), Reach::Stored);
+    assert_eq!(wait(&upgraded), SpeechProgress::Ready);
+    assert!(!upgraded.transcripts().knows_hums());
+    upgraded.want(with_words.clone(), order.clone(), Reach::Everything);
+    assert_eq!(wait(&upgraded), SpeechProgress::Ready);
+    assert_eq!(spoken(upgraded.transcripts()), found);
+    drop(upgraded);
     // Второй раз модель не нужна.
     std::fs::remove_dir_all(folder.0.join("words")).unwrap();
     let again = self::transcriber();
@@ -355,4 +377,31 @@ fn only_phrases_of_the_range_are_found() {
     assert_eq!(found(120.0, 122.0), ["119.5", "121"]);
     assert_eq!(found(2.0, 119.5), [""; 0]);
     assert!(transcripts.is_same(&transcripts.clone()));
+}
+
+/// Запинка достаётся фразе, после слова которой прозвучала.
+#[test]
+fn a_hum_belongs_to_the_phrase_before_it() {
+    let phrase = |start: f32, text: &str| Phrase {
+        seconds: start..start + 1.0,
+        text: text.into(),
+        words: vec![Word {
+            seconds: start..start + 1.0,
+            text: 0..text.len(),
+        }],
+    };
+    let heard = Heard {
+        phrases: vec![phrase(0.0, "раз"), phrase(3.0, "два")],
+        hums: vec![1.5..2.0, 2.2..2.6, 4.5..5.0],
+        ..Heard::default()
+    };
+    let hums: Vec<Vec<_>> = super::worker::from_heard(heard, seconds(10.0))
+        .into_iter()
+        .map(|spoken| {
+            let hums = spoken.hums.unwrap().into_iter();
+            hums.map(|hum| (hum.start.as_secs_f64() * 10.0).round())
+                .collect()
+        })
+        .collect();
+    assert_eq!(hums, [vec![115.0, 122.0], vec![145.0]]);
 }

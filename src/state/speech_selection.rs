@@ -18,7 +18,7 @@ const KEPT_SILENCE: i64 = TICKS_PER_SECOND / 25;
 /// оно не уходит.
 const LONGEST_PAUSE: i64 = TICKS_PER_SECOND;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WordKey {
     said: SaidAt,
     /// Один и тот же кусок файла бывает на монтаже не раз.

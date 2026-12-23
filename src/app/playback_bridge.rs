@@ -4,7 +4,8 @@
 //! Правки документа не останавливают проигрывание: новая версия монтажа передаётся
 //! проигрывателю только когда меняется то, что видно или слышно.
 use super::{
-    EditorApp, presentation::FramePresentation, sound_keeper::SoundKeeper, voice_recording::Heard,
+    EditorApp, presentation::FramePresentation, shortened::ShortenedMontage,
+    sound_keeper::SoundKeeper, voice_recording::Heard,
 };
 use crate::ui::inspector::LivePreview;
 use crate::{
@@ -51,6 +52,17 @@ struct Loaded {
     revision: DocumentRevision,
     offline: HashSet<MediaId>,
     plan: Arc<PlaybackPlan>,
+    /// Вместо документа звучит он же без вырезанных мест.
+    trial: Option<Arc<ShortenedMontage>>,
+}
+
+impl Loaded {
+    /// Место документа, которое звучит на месте `at` проигрывателя.
+    fn in_document(&self, at: MediaTime) -> Time {
+        let at = to_project_time(at);
+        let trial = self.trial.as_ref();
+        trial.map_or(at, |trial| trial.document_place(at))
+    }
 }
 
 /// Монтаж, который сейчас у проигрывателя, вместе с тем, что нужно для поиска речи в нём.
@@ -66,6 +78,9 @@ pub(super) struct PlaybackBridge {
     /// Пусто только после закрытия приложения.
     device: Option<Box<dyn PlaybackDevice>>,
     loaded: Option<Loaded>,
+    /// Что слушают вместо документа. Пробный монтаж всегда звучит: остановить его — значит
+    /// вернуться к документу.
+    trial: Option<Arc<ShortenedMontage>>,
     builder: TimelineBuilder,
     voices: Box<dyn VoiceCleaning>,
     phase: PlaybackPhase,
@@ -89,6 +104,7 @@ impl PlaybackBridge {
         Self {
             device: Some(device),
             loaded: None,
+            trial: None,
             builder: TimelineBuilder::default(),
             voices,
             phase: PlaybackPhase::Paused,
@@ -115,8 +131,24 @@ impl PlaybackBridge {
     /// Следующая синхронизация откроет документ как новый проект.
     pub(super) fn replace_document(&mut self) {
         self.loaded = None;
+        self.trial = None;
         self.reported.clear();
         self.unreported.clear();
+    }
+
+    /// Включает пробный монтаж с места документа, где стоит плейхед, или меняет его на ходу.
+    pub(super) fn try_out(&mut self, montage: ShortenedMontage) {
+        self.trial = Some(Arc::new(montage));
+        self.stop_at = None;
+    }
+
+    pub(super) fn trial(&self) -> Option<&ShortenedMontage> {
+        self.trial.as_deref()
+    }
+
+    /// Возвращает документ. Плейхед остаётся там, где дослушали. Отвечает, было ли что возвращать.
+    pub(super) fn end_trial(&mut self) -> bool {
+        self.trial.take().is_some()
     }
 
     pub(super) fn is_running(&self) -> bool {
@@ -152,8 +184,24 @@ impl PlaybackBridge {
         sound: &mut SoundKeeper,
         player: &mut PlayerState,
     ) {
+        // Документ изменили: пробовали уже не его.
+        if self
+            .trial()
+            .is_some_and(|trial| !trial.is_current(revision))
+        {
+            self.end_trial();
+        }
         let offline: HashSet<MediaId> = offline.iter().copied().collect();
-        if let Some(loaded) = &self.loaded
+        let known_trial = self
+            .loaded
+            .as_ref()
+            .and_then(|loaded| loaded.trial.as_ref());
+        let is_same_trial = match (known_trial, &self.trial) {
+            (Some(known), Some(trial)) => Arc::ptr_eq(known, trial),
+            (known, trial) => known.is_none() && trial.is_none(),
+        };
+        if is_same_trial
+            && let Some(loaded) = &self.loaded
             && loaded.revision == revision
             && loaded.offline == offline
             && loaded.preview.as_ref() == preview
@@ -164,6 +212,8 @@ impl PlaybackBridge {
         let Some(device) = &mut self.device else {
             return;
         };
+        let trial = self.trial.clone();
+        let project = trial.as_ref().map_or(project, |trial| trial.project());
         let previewed = preview.map(|preview| preview.applied_to(project));
         let project = previewed.as_ref().unwrap_or(project);
         let plan = match PlaybackPlan::snapshot(project) {
@@ -180,11 +230,13 @@ impl PlaybackBridge {
             offline: offline.clone(),
             preview: preview.cloned(),
             plan: plan.clone(),
+            trial: self.trial.clone(),
         });
         // Маркеры, выделение и блокировка дорожек на картинку не влияют.
-        let same = previous
-            .as_ref()
-            .is_some_and(|old| old.offline == offline && old.plan.has_same_playback_as(&plan));
+        let same = is_same_trial
+            && previous
+                .as_ref()
+                .is_some_and(|old| old.offline == offline && old.plan.has_same_playback_as(&plan));
         if same && !sound.has_news() {
             return;
         }
@@ -207,8 +259,22 @@ impl PlaybackBridge {
         self.voices.want(timeline.voices_to_clean(self.position));
         self.shown_at = None;
         self.reported.clear();
-        if previous.is_some() {
-            device.update(timeline, output);
+        if let Some(previous) = previous {
+            let heard = previous.in_document(self.position);
+            if is_same_trial {
+                device.update(timeline, output);
+            } else {
+                // Места у монтажей разные: сначала тишина, потом новый монтаж и прежнее место.
+                device.pause();
+                device.update(timeline, output);
+                let trial = self.trial.as_ref();
+                let place = trial.map_or(heard, |trial| trial.shortened_place(heard));
+                device.seek(to_media_time(place));
+                if trial.is_some() {
+                    self.rate = 1.0;
+                    device.play(self.rate);
+                }
+            }
         } else {
             self.arrived = None;
             device.open(timeline, output);
@@ -234,8 +300,12 @@ impl PlaybackBridge {
         self.position = position;
         self.measured_at = Some(measured_at);
         self.phase = phase;
+        let loaded = self.loaded.as_ref();
         player.observe_clock(ClockSnapshot {
-            position: to_project_time(position),
+            position: loaded.map_or_else(
+                || to_project_time(position),
+                |loaded| loaded.in_document(position),
+            ),
             state: match phase {
                 PlaybackPhase::Paused => ClockState::Paused,
                 PlaybackPhase::Buffering => ClockState::Buffering,
@@ -284,12 +354,15 @@ impl PlaybackBridge {
         self.voices.shelf()
     }
 
-    /// `None`: проигрыватель ещё ничего не получил.
+    /// `None`: проигрыватель ещё ничего не получил или играет пробный монтаж.
     pub(super) fn montage<'a>(
         &'a self,
         automation: &'a Arc<SoundAutomation>,
     ) -> Option<PlayedMontage<'a>> {
-        let loaded = self.loaded.as_ref()?;
+        let loaded = self
+            .loaded
+            .as_ref()
+            .filter(|loaded| loaded.trial.is_none())?;
         Some(PlayedMontage {
             plan: &loaded.plan,
             automation,
@@ -390,13 +463,7 @@ impl PlaybackBridge {
             return;
         };
         // Любая другая команда проигрывания отменяет остановку на краю отрезка.
-        let keeps_range = matches!(
-            action,
-            TransportAction::FitToView
-                | TransportAction::SetPreviewZoom(_)
-                | TransportAction::ToggleAudioMonitoring
-        );
-        if !keeps_range {
+        if !changes_view_only(action) {
             self.stop_at = None;
         }
         match action {
@@ -468,6 +535,16 @@ impl PlaybackBridge {
     }
 }
 
+/// Относится ли команда к просмотру, а не к проигрыванию.
+pub(super) const fn changes_view_only(action: TransportAction) -> bool {
+    matches!(
+        action,
+        TransportAction::FitToView
+            | TransportAction::SetPreviewZoom(_)
+            | TransportAction::ToggleAudioMonitoring
+    )
+}
+
 /// Правило клавиш J, K, L: повтор в ту же сторону удваивает скорость,
 /// встречное направление начинает с обычной. `None` — остановиться.
 fn shuttle_rate(current: Option<f64>, direction: ShuttleDirection) -> Option<f64> {
@@ -498,6 +575,10 @@ impl EditorApp {
         self.sync_playback_plan();
         self.playback
             .turn(context, &mut self.frames, &mut self.state.player);
+        // Пробный монтаж доиграл до конца: дальше снова документ.
+        if self.playback.has_ended() && self.playback.end_trial() {
+            self.sync_playback_plan();
+        }
         for error in std::mem::take(&mut self.playback.unreported) {
             eprintln!("Playback: {error}");
             self.state.notify(notices::engine_error_text(&error));
@@ -505,7 +586,12 @@ impl EditorApp {
     }
 
     pub(super) fn route_playback_transport(&mut self, action: TransportAction) {
+        let was_on_trial = !changes_view_only(action) && self.playback.end_trial();
         self.sync_playback_plan();
+        // Пробел значит «стоп»: документ уже стоит на месте, где дослушали.
+        if was_on_trial && action == TransportAction::TogglePlayback {
+            return;
+        }
         self.playback.transport(action, &mut self.state.player);
     }
 

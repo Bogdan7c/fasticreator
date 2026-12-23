@@ -24,11 +24,18 @@ const ROW_SECONDS: f32 = HOP as f32 / RATE as f32;
 const IMPOSSIBLE: f32 = -1e30;
 
 /// Оценки сети: логарифмы вероятности, ряд за рядом. В ряду сначала «ничего нового», потом
-/// граница слов, буквы и самая вероятная из всех.
+/// граница слов, буквы текста, номер самой вероятной буквы и её оценка.
 #[derive(Clone, Copy)]
 pub(super) struct Scores<'a> {
     pub(super) numbers: &'a [f32],
     pub(super) width: usize,
+}
+
+impl Scores<'_> {
+    /// Номер самой вероятной буквы ряда.
+    pub(super) const fn best_letter(self, row: &[f32]) -> u32 {
+        row[row.len() - 2] as u32
+    }
 }
 
 /// Чем занят один шаг текста.
@@ -216,7 +223,7 @@ fn spread(rows: &[Range<usize>]) -> Vec<Range<f32>> {
 mod tests {
     use super::*;
 
-    /// Столбцы: пусто, граница, буквы 10 и 11, самая вероятная.
+    /// Столбцы: пусто, граница, буквы 10 и 11, номер самой вероятной и её оценка.
     const WANTED: [u32; 4] = [0, 1, 10, 11];
 
     /// Ряды, где уверенно звучит названное: `.` пусто, ` ` граница, `a`, `b`, `?` — чужая буква.
@@ -224,8 +231,8 @@ mod tests {
         heard
             .chars()
             .flat_map(|heard| {
-                let mut row = [-9.0; 5];
-                row[4] = -0.1;
+                let mut row = [-9.0; 6];
+                row[5] = -0.1;
                 if let Some(column) = ['.', ' ', 'a', 'b'].iter().position(|own| *own == heard) {
                     row[column] = -0.1;
                 }
@@ -238,7 +245,7 @@ mod tests {
         let scores = scores(heard);
         let scores = Scores {
             numbers: &scores,
-            width: 5,
+            width: 6,
         };
         let words = place(words, &WANTED, scores)?;
         let hundredths = |seconds: f32| (seconds * 100.0).round() as i32;

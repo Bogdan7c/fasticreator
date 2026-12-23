@@ -54,6 +54,21 @@ pub(crate) fn selected_words(count: usize, length: Time) -> String {
     format!("{count} {words} · {:.1} s", length.as_secs_f64())
 }
 
+/// Сколько мест можно укоротить и что это даст.
+pub(crate) fn gaps_found(count: usize, shorter: Time) -> String {
+    if count == 0 {
+        return "Nothing to shorten".to_owned();
+    }
+    let places = if count == 1 { "place" } else { "places" };
+    format!("{count} {places} · −{:.1} s", shorter.as_secs_f64())
+}
+
+pub(crate) fn gaps_shortened(count: usize, shorter: Time) -> String {
+    let places = if count == 1 { "place" } else { "places" };
+    let shorter = shorter.as_secs_f64();
+    format!("Shortened {count} {places}: the video is {shorter:.1} s shorter.")
+}
+
 /// Размер так, как его пишут магазины и диспетчеры файлов: в десятичных единицах.
 pub(crate) fn size_text(bytes: u64) -> String {
     let megabytes = bytes as f64 / 1e6;

@@ -115,9 +115,10 @@ pub enum EditorCommand {
         duration: Time,
         links: LinkPolicy,
     },
-    /// Вырезать отрезок времени на всех незаблокированных дорожках.
-    RemoveRange {
-        range: TimeRange,
+    /// Вырезать отрезки времени на всех незаблокированных дорожках.
+    RemoveRanges {
+        /// По порядку; друг на друга не заходят.
+        ranges: Vec<TimeRange>,
         gap: GapPolicy,
         /// Дорожки, которые правка не трогает: музыка под вырезанной речью.
         spared: Vec<TrackId>,

@@ -1,6 +1,6 @@
 //! Сеть на видеокарте против исходной программы и слова настоящей записи.
 use super::{
-    ROWS, Timekeeper, Word,
+    Found, ROWS, Timekeeper,
     model::{COLUMNS, TimingModel},
     run::Listener,
 };
@@ -73,6 +73,12 @@ fn a_tiny_model_answers_like_the_original_program() {
         }
         let best = expected.iter().copied().fold(f32::MIN, f32::max);
         assert!((row[COLUMNS as usize - 1] - best).abs() < 0.05);
+        // Почти равные буквы половинная точность эталона могла поменять местами.
+        let letter = row[COLUMNS as usize - 2] as usize;
+        assert!(
+            (expected[letter] - best).abs() < 0.05,
+            "ряд {number}: {letter}"
+        );
     }
     println!("самое большое расхождение {worst}");
     assert!(worst < 0.05, "{worst}");
@@ -80,14 +86,14 @@ fn a_tiny_model_answers_like_the_original_program() {
     assert_eq!(gpu.complaints(), Vec::<String>::new());
 }
 
-fn words(gpu: &Gpu, keeper: &mut Timekeeper, sound: &[f32], texts: &[&str]) -> Vec<Vec<Word>> {
+fn find(gpu: &Gpu, keeper: &mut Timekeeper, sound: &[f32], texts: &[&str]) -> Found {
     keeper.start(sound, texts.iter().copied());
     while let Some(submission) = keeper.step(gpu).unwrap() {
         gpu.wait(submission, WAIT).unwrap();
     }
-    let words = keeper.finish(gpu).unwrap().unwrap();
+    let found = keeper.finish(gpu).unwrap().unwrap();
     assert!(!keeper.is_busy());
-    words
+    found
 }
 
 #[test]
@@ -97,7 +103,7 @@ fn every_word_gets_a_place_in_order() {
     let mut keeper = Timekeeper::new(&gpu, model).unwrap();
     let sound = &sound()[..16_000 * 7];
     let texts = ["Раз, два — 3!", "", "four"];
-    let phrases = words(&gpu, &mut keeper, sound, &texts);
+    let phrases = find(&gpu, &mut keeper, sound, &texts).phrases;
     let written: Vec<Vec<&str>> = phrases
         .iter()
         .zip(texts)
@@ -112,12 +118,13 @@ fn every_word_gets_a_place_in_order() {
     assert!(last <= 7.2, "{last}");
     // Текст, который в этот звук не влезет, остаётся без слов, а не ломает работу.
     let long = "длинно ".repeat(40);
-    let phrases = words(&gpu, &mut keeper, &sound[..8000], &[&long]);
-    assert_eq!(phrases, [vec![]]);
+    let found = find(&gpu, &mut keeper, &sound[..8000], &[&long]);
+    assert_eq!(found.phrases, [vec![]]);
+    assert_eq!(found.hums, []);
 }
 
 /// Слова настоящей записи: `FASTICUT_TIMING_MODEL` — папка модели, `FASTICUT_TIMING_SOUND` —
-/// папка, где рядом лежат `имя.f32` (16 кГц, один канал) и `имя.txt`. Ответ — в `имя.words`.
+/// папка, где рядом лежат `имя.f32` (16 кГц, один канал) и `имя.txt`. Ответ — в `имя.words` и `имя.hums`.
 #[test]
 #[ignore = "нужна скачанная модель: cargo test -p neural --release -- --ignored --nocapture words_of_real"]
 fn words_of_real_recordings() {
@@ -144,8 +151,13 @@ fn words_of_real_recordings() {
         let sound = std::fs::read(&path).unwrap();
         let sound = sound.as_chunks::<4>().0.iter();
         let sound: Vec<f32> = sound.map(|bytes| f32::from_le_bytes(*bytes)).collect();
-        let phrases = words(&gpu, &mut keeper, &sound, &[&text]);
-        let lines: Vec<String> = phrases[0]
+        let found = find(&gpu, &mut keeper, &sound, &[&text]);
+        let hums = found.hums.iter();
+        let hums: Vec<String> = hums
+            .map(|hum| format!("{:.3} {:.3}", hum.start, hum.end))
+            .collect();
+        std::fs::write(path.with_extension("hums"), hums.join("\n")).unwrap();
+        let lines: Vec<String> = found.phrases[0]
             .iter()
             .map(|word| {
                 format!(

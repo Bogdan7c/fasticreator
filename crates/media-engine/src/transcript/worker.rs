@@ -19,6 +19,7 @@ use neural::{
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque},
+    ops::Range,
     path::PathBuf,
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     thread::JoinHandle,
@@ -507,7 +508,7 @@ enum Prepared {
 impl Listener {
     /// Можно ли узнать о фразах больше, чем известно.
     fn misses_words(&self, spoken: &[Spoken]) -> bool {
-        self.words.is_some() && spoken.iter().any(|spoken| spoken.words.is_none())
+        self.words.is_some() && spoken.iter().any(|spoken| !spoken.is_studied())
     }
 }
 
@@ -528,7 +529,7 @@ fn with_phrases(pieces: Vec<Piece>, spoken: &[Spoken]) -> Vec<Piece> {
     with_phrases
         .filter(|piece| {
             let mut phrases = piece.phrases.iter().flatten();
-            phrases.any(|spoken| spoken.words.is_none())
+            phrases.any(|spoken| !spoken.is_studied())
         })
         .collect()
 }
@@ -543,6 +544,7 @@ fn holds(range: MediaRange, spoken: &Spoken) -> bool {
 fn settled(mut spoken: Vec<Spoken>) -> Vec<Spoken> {
     for spoken in &mut spoken {
         spoken.words.get_or_insert_default();
+        spoken.hums.get_or_insert_default();
     }
     spoken
 }
@@ -555,27 +557,35 @@ fn distance(piece: &Piece, focus: MediaTime) -> MediaTime {
 }
 
 /// Ответ сети → фразы файла. `start` — где кусок начинается.
-fn from_heard(heard: Heard, start: MediaTime) -> Vec<Spoken> {
+pub(super) fn from_heard(heard: Heard, start: MediaTime) -> Vec<Spoken> {
     let at = |seconds: f32| start.saturating_add(MediaTime::from_secs_f64(seconds.into()));
-    let phrases = heard.phrases.into_iter();
-    phrases
-        .map(|phrase| {
-            let words = phrase.words.into_iter().map(|word| SpokenWord {
-                start: at(word.seconds.start),
-                end: at(word.seconds.end),
-                text: word.text,
-            });
-            let words: Vec<_> = words.collect();
-            Spoken {
-                start: at(phrase.seconds.start),
-                end: at(phrase.seconds.end),
-                text: phrase.text,
-                language: heard.language.clone(),
-                is_doubtful: heard.is_doubtful,
-                words: (!words.is_empty()).then_some(words),
-            }
+    let mut hums = heard.hums.into_iter().peekable();
+    let mut phrases = heard.phrases.into_iter().peekable();
+    std::iter::from_fn(|| {
+        let phrase = phrases.next()?;
+        // Запинка достаётся фразе, после слова которой прозвучала.
+        let next = phrases.peek().map(|next| next.seconds.start);
+        let is_own = |hum: &Range<f32>| next.is_none_or(|next| hum.start < next);
+        let hums: Vec<_> = std::iter::from_fn(|| hums.next_if(is_own))
+            .map(|hum| MediaRange::new(at(hum.start), at(hum.end)))
+            .collect();
+        let words = phrase.words.into_iter().map(|word| SpokenWord {
+            start: at(word.seconds.start),
+            end: at(word.seconds.end),
+            text: word.text,
+        });
+        let words: Vec<_> = words.collect();
+        Some(Spoken {
+            start: at(phrase.seconds.start),
+            end: at(phrase.seconds.end),
+            text: phrase.text,
+            language: heard.language.clone(),
+            is_doubtful: heard.is_doubtful,
+            hums: (!words.is_empty()).then_some(hums),
+            words: (!words.is_empty()).then_some(words),
         })
-        .collect()
+    })
+    .collect()
 }
 
 /// Фразы файла → известный текст для сети.
@@ -585,6 +595,8 @@ fn to_heard(phrases: Vec<Spoken>, start: MediaTime) -> Heard {
     Heard {
         language: first.map_or_else(String::new, |spoken| spoken.language.clone()),
         is_doubtful: first.is_some_and(|spoken| spoken.is_doubtful),
+        // Их найдут заново вместе со словами.
+        hums: Vec::new(),
         phrases: phrases
             .into_iter()
             .map(|spoken| Phrase {

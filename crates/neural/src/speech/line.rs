@@ -51,6 +51,8 @@ pub struct Heard {
     /// Короткое имя языка: `ru`.
     pub language: String,
     pub phrases: Vec<Phrase>,
+    /// Голос между словами, которого нет в тексте: «эээ». Секунды от начала куска.
+    pub hums: Vec<Range<f32>>,
     /// Модель гадала: текст стоит показать, но проверить.
     pub is_doubtful: bool,
 }
@@ -161,6 +163,7 @@ impl Line {
             return None;
         }
         Some(Heard {
+            hums: Vec::new(),
             language: language.to_owned(),
             phrases: self.phrases(vocabulary),
             is_doubtful,

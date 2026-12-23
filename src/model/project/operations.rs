@@ -155,6 +155,23 @@ impl Project {
         Ok(inside.into_iter().chain(captions.gone).collect())
     }
 
+    /// Вырезает сразу много отрезков. Они идут по порядку и друг на друга не заходят, а места
+    /// указаны на монтаже до правки.
+    pub fn remove_ranges(
+        &mut self,
+        ranges: &[TimeRange],
+        gap: GapPolicy,
+        spared: &[TrackId],
+    ) -> Result<Vec<ClipId>, ClipOpError> {
+        debug_assert!(ranges.is_sorted_by(|one, next| one.end() <= next.start()));
+        let mut gone = Vec::new();
+        // С конца: вырезанное не сдвигает того, что ещё предстоит вырезать.
+        for range in ranges.iter().rev() {
+            gone.extend(self.remove_range(*range, gap, spared)?);
+        }
+        Ok(gone)
+    }
+
     pub(super) fn has_locked_partner(&self, clip: ClipId) -> bool {
         self.linked_partners(clip)
             .into_iter()

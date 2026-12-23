@@ -35,6 +35,8 @@ pub struct Spoken {
     pub is_doubtful: bool,
     /// Слова по порядку. `None`: их ещё не искали. Пустой список: искали и не нашли.
     pub words: Option<Vec<SpokenWord>>,
+    /// Запинки, «эээ» и «ммм», после слов этой фразы. В тексте их нет. `None`: их ещё не искали.
+    pub hums: Option<Vec<MediaRange>>,
 }
 
 /// Слово фразы и его место в файле.
@@ -49,6 +51,11 @@ pub struct SpokenWord {
 impl Spoken {
     fn middle(&self) -> MediaTime {
         MediaTime::from_ticks(self.start.ticks().midpoint(self.end.ticks()))
+    }
+
+    /// Узнали ли о фразе всё, что можно: где её слова и где запинки.
+    const fn is_studied(&self) -> bool {
+        self.words.is_some() && self.hums.is_some()
     }
 }
 
@@ -106,6 +113,12 @@ impl Transcripts {
     /// Не появилось ли нового с тех пор, как сделана копия `other`. Сами тексты не сравниваются.
     pub fn is_same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// Искали ли запинки во всех известных фразах. В текстах прежних версий их нет.
+    pub fn knows_hums(&self) -> bool {
+        let sections = self.0.values().flat_map(BTreeMap::values);
+        sections.flatten().all(|spoken| spoken.hums.is_some())
     }
 
     fn put(&mut self, source: &Path, section: Section, spoken: Vec<Spoken>) {

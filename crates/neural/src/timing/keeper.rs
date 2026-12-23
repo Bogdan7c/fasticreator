@@ -1,6 +1,6 @@
 //! Кусок звука с текстом от начала до конца: разложить, послушать, найти слова.
 use super::{
-    HOP, ROWS, Word,
+    Found, HOP, ROWS, Word, hum,
     letters::{Sounds, Spelled},
     model::{COLUMNS, TimingModel},
     path::{self, Scores},
@@ -53,9 +53,9 @@ impl Timekeeper {
                 continue;
             };
             for letter in letters {
-                // Последний столбец занят самой вероятной буквой. Не поместиться может разве что
-                // иероглиф: он встанет по соседям.
-                if !wanted.contains(letter) && wanted.len() + 1 < COLUMNS as usize {
+                // Два последних столбца заняты самой вероятной буквой. Не поместиться может разве
+                // что иероглиф: он встанет по соседям.
+                if !wanted.contains(letter) && wanted.len() + 2 < COLUMNS as usize {
                     wanted.push(*letter);
                 }
             }
@@ -84,8 +84,8 @@ impl Timekeeper {
         Ok(Some(submission))
     }
 
-    /// Забирает готовый ответ: слова каждой фразы. Если текст не от этого звука, слов нет.
-    pub(crate) fn finish(&mut self, gpu: &Gpu) -> Result<Option<Vec<Vec<Word>>>> {
+    /// Забирает готовый ответ. Если текст не от этого звука, слов нет.
+    pub(crate) fn finish(&mut self, gpu: &Gpu) -> Result<Option<Found>> {
         let Some(work) = self.work.take_if(|work| work.scores.is_some()) else {
             return Ok(None);
         };
@@ -109,19 +109,30 @@ impl Timekeeper {
             width: COLUMNS as usize,
         };
         let Some(places) = path::place(&sounds, &work.wanted, scores) else {
-            return Ok(Some(vec![Vec::new(); work.phrases.len()]));
+            return Ok(Some(Found {
+                phrases: vec![Vec::new(); work.phrases.len()],
+                hums: Vec::new(),
+            }));
         };
-        let mut places = places.into_iter();
-        let phrases = work.phrases.into_iter().map(|words| {
-            let words = words.into_iter().zip(places.by_ref());
-            words
-                .map(|(word, seconds)| Word {
-                    seconds,
-                    text: word.text,
-                })
-                .collect()
-        });
-        Ok(Some(phrases.collect()))
+        let counts: Vec<usize> = work.phrases.iter().map(Vec::len).collect();
+        let words = work.phrases.into_iter().flatten().zip(places);
+        let mut words: Vec<Word> = words
+            .map(|(word, seconds)| Word {
+                seconds,
+                text: word.text,
+            })
+            .collect();
+        let letters = &self.listener.model().letters;
+        let silent = [letters.blank, letters.space];
+        let hums = hum::between_words(&work.sound, &mut words, scores, silent);
+        let mut words = words.into_iter();
+        let phrases = counts.into_iter();
+        Ok(Some(Found {
+            phrases: phrases
+                .map(|count| words.by_ref().take(count).collect())
+                .collect(),
+            hums,
+        }))
     }
 }
 

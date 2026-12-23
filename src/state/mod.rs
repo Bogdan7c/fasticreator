@@ -30,6 +30,7 @@ pub mod sequence;
 pub mod drag;
 pub mod sound_drag;
 /// Выделенные слова речи.
+pub mod speech_gaps;
 pub mod speech_selection;
 pub mod speed_line;
 pub mod transcript;

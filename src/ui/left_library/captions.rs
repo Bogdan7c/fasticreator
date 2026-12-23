@@ -2,8 +2,11 @@
 //!
 //! Панель не знает, кто слушает и качает: она рисует [`TranscriptView`] и отдаёт намерения.
 mod correcting;
+mod dressing;
+mod gaps;
 mod lines;
 mod making;
+mod music;
 mod selected;
 
 use super::{LibraryAction, TranscriptAction, creative, labelled_icon_button};
@@ -32,8 +35,13 @@ pub(super) fn show(
     header(ui, state, config, actions);
     let search = state.library.query.search.trim().to_lowercase();
     let selected = state.speech_selection.words(&state.transcript.lines);
+    let gaps = state.transcript.gaps.as_ref();
     // Полоса снизу не сдвигает строк: по ним ещё щёлкают.
-    let bar = selected.map_or(0.0, |_| selected::HEIGHT);
+    let bar = match (gaps, &selected) {
+        (Some(_), _) => gaps::HEIGHT,
+        (None, Some(_)) => selected::HEIGHT,
+        (None, None) => 0.0,
+    };
     let height = (ui.available_height() - bar).max(0.0);
     ScrollArea::vertical()
         .max_height(height)
@@ -58,10 +66,15 @@ pub(super) fn show(
                 return;
             }
             stage(list, transcript, config, actions);
-            making::show(list, state, config, actions);
+            // Пока укорачивают паузы, место нужно самому тексту.
+            if gaps.is_none() {
+                making::show(list, state, config, actions);
+            }
             lines::show(list, lines, Shown::All, state, config, actions);
         });
-    if let Some(words) = selected {
+    if let Some(gaps) = gaps {
+        gaps::show(ui, gaps, state, config, actions);
+    } else if let Some(words) = selected {
         selected::show(ui, &words, state, config, actions);
     }
 }

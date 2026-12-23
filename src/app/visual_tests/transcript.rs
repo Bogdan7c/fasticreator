@@ -12,6 +12,7 @@ use crate::state::speech_selection::{WordKey, WordSpan};
 use egui::Vec2;
 use egui_kittest::{Harness, kittest::Queryable as _};
 use media_engine::test_support::spoken;
+use media_engine::time::{MediaRange, MediaTime};
 use media_engine::transcript::{SpeechProgress, Spoken, Transcripts};
 use model_store::Presence;
 
@@ -34,6 +35,46 @@ pub(super) fn gallery(mode: Evidence) {
     captions(mode);
     by_text("dark", "speech-cut", mode);
     by_text("light", "light-speech-cut", mode);
+    pauses("dark", "speech-pauses", mode);
+    pauses("light", "light-speech-pauses", mode);
+}
+
+/// Паузы и запинки: одну уже вырезали, одну решили не трогать, остальные ждут.
+fn pauses(theme: &str, name: &str, mode: Evidence) {
+    let mut ui = heard_window(theme);
+    let said = [
+        (0.1, 0.9, "So we finally made it"),
+        (1.9, 0.8, "to the top."),
+        (3.9, 0.9, "The view is"),
+        (6.0, 0.8, "worth every single step."),
+        (7.5, 0.4, "Look!"),
+    ];
+    let at = MediaTime::from_secs_f64;
+    let spoken = said.map(|(start, length, text)| Spoken {
+        hums: Some(if text == "The view is" {
+            vec![MediaRange::new(at(5.1), at(5.6))]
+        } else {
+            Vec::new()
+        }),
+        ..spoken(text, start, length)
+    });
+    let speech = ui.state().fake_speech.clone();
+    let file = ("/media/talk.mp4".into(), spoken.to_vec());
+    speech.state().transcripts = Transcripts::from_iter([file]);
+    speech.state().progress = Some(SpeechProgress::Ready);
+    settle(&mut ui);
+    ui.get_by_label("Pauses").click();
+    settle(&mut ui);
+    let press = |ui: &mut Harness<'static, EditorApp>, label: &str| {
+        ui.get_by_label(label).click();
+        settle(ui);
+    };
+    press(&mut ui, "Pause 1.2 s");
+    press(&mut ui, "Shorten");
+    press(&mut ui, "Hesitations (experimental)");
+    ui.remove_cursor();
+    settle(&mut ui);
+    evidence(&mut ui, name, mode);
 }
 
 /// Монтаж по тексту: слово вырезано, выделены слова по обе стороны от него. Для тёмной темы ещё

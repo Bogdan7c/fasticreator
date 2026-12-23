@@ -47,6 +47,18 @@ impl Studio {
         self.project.add_clip(self.track, spec).unwrap()
     }
 
+    /// Кладёт чужую запись, в которой молчат.
+    fn put_other(&mut self, start: f64, length: f64) -> ClipId {
+        let streams = MediaStreams::only(MediaKind::Audio);
+        let spec = MediaSourceSpec::new("other.wav", streams, seconds(60.0));
+        let other = spec.with_path("/media/other.wav");
+        let other = self.project.add_source(other).unwrap();
+        let voice = std::mem::replace(&mut self.voice, other);
+        let clip = self.put(start, length, 0.0);
+        self.voice = voice;
+        clip
+    }
+
     fn ask<T>(&self, offline: &[MediaId], ask: impl FnOnce(&SpokenMontage<'_>) -> T) -> T {
         let plan = PlaybackPlan::snapshot(&self.project).unwrap();
         let automation = SoundAutomation::of(&plan, &Hearing::default());
@@ -61,7 +73,7 @@ impl Studio {
 
     fn said(&self, spoken: &[Spoken]) -> Vec<TranscriptLine> {
         let transcripts = Transcripts::from_iter([(VOICE.into(), spoken.to_vec())]);
-        self.ask(&[], |montage| montage.lines(&transcripts))
+        self.ask(&[], |montage| montage.text(&transcripts).lines)
     }
 
     /// Фразы и секунды, на которых они звучат.
@@ -69,7 +81,7 @@ impl Studio {
         let phrases = [("раз", 10.0), ("два", 20.0), ("три", 30.0)];
         let spoken = phrases.map(|(text, start)| spoken(text, start, 4.0));
         let transcripts = Transcripts::from_iter([(VOICE.into(), spoken.to_vec())]);
-        let lines = self.ask(&[], |montage| montage.lines(&transcripts));
+        let lines = self.ask(&[], |montage| montage.text(&transcripts).lines);
         let round = |at: Time| (at.as_secs_f64() * 100.0).round() / 100.0;
         lines
             .into_iter()
@@ -285,4 +297,81 @@ fn soloing_another_track_keeps_the_text() {
         .set_track_state(other, TrackState::Solo(true))
         .unwrap();
     assert_eq!(studio.lines().len(), 1);
+}
+
+/// Запинки едут вместе с клипом, а вырезанные исчезают.
+#[test]
+fn hums_follow_their_clip() {
+    let mut studio = Studio::new();
+    studio.put(0.0, 40.0, 5.0);
+    let hum = |start, end| {
+        let at = |seconds| MediaTime::from_secs_f64(seconds);
+        MediaRange::new(at(start), at(end))
+    };
+    let phrase = Spoken {
+        hums: Some(vec![hum(14.5, 15.0), hum(17.0, 18.0)]),
+        ..spoken("раз", 10.0, 4.0)
+    };
+    let hums = |studio: &Studio| -> Vec<(f64, f64)> {
+        let lines = studio.said(std::slice::from_ref(&phrase));
+        let hums = lines[0].hums.iter();
+        hums.map(|hum| (hum.start().as_secs_f64(), hum.end().as_secs_f64()))
+            .collect()
+    };
+    assert_eq!(hums(&studio), [(9.5, 10.0), (12.0, 13.0)]);
+    let cut = TimeRange::new(seconds(9.0), seconds(11.0)).unwrap();
+    let cut = studio.project.remove_range(cut, GapPolicy::Close, &[]);
+    cut.unwrap();
+    assert_eq!(hums(&studio), [(10.0, 11.0)]);
+}
+
+/// Вырезанное не рвёт кусок, а чужой материал посередине рвёт.
+#[test]
+fn a_run_survives_cuts_but_not_strangers() {
+    let phrases = [("раз", 10.0), ("два", 20.0), ("три", 30.0)];
+    let phrases = phrases.map(|(text, start)| spoken(text, start, 4.0));
+    let mut studio = Studio::new();
+    let clip = studio.put(0.0, 60.0, 0.0);
+    let cut = TimeRange::new(seconds(15.0), seconds(19.0)).unwrap();
+    let cut = studio.project.remove_range(cut, GapPolicy::Close, &[]);
+    cut.unwrap();
+    let transcripts = Transcripts::from_iter([(VOICE.into(), phrases.to_vec())]);
+    let text = studio.ask(&[], |montage| montage.text(&transcripts));
+    assert!(text.lines.iter().all(|line| line.run == text.lines[0].run));
+    let missing = CutPlace {
+        before: clip,
+        from: Time::ZERO,
+        to: seconds(4.0),
+    };
+    let at = seconds(15.0);
+    assert_eq!(text.seams, [Seam { at, missing }]);
+
+    let mut studio = Studio::new();
+    studio.put(0.0, 16.0, 0.0);
+    studio.put_other(16.0, 5.0);
+    studio.put(21.0, 10.0, 16.0);
+    let text = studio.ask(&[], |montage| montage.text(&transcripts));
+    let [one, two] = &text.lines[..] else {
+        panic!("{:?}", text.lines);
+    };
+    assert_ne!(one.run, two.run);
+    assert_eq!(text.seams, []);
+}
+
+/// Составной клип с перебивкой внутри остаётся двумя кусками, и показанный дважды — тоже.
+#[test]
+fn a_compound_keeps_its_runs_apart() {
+    let phrases = [("раз", 10.0), ("два", 20.0)].map(|(text, start)| spoken(text, start, 4.0));
+    let transcripts = Transcripts::from_iter([(VOICE.into(), phrases.to_vec())]);
+    let mut studio = Studio::new();
+    let clips = [
+        studio.put(0.0, 16.0, 0.0),
+        studio.put_other(16.0, 5.0),
+        studio.put(21.0, 10.0, 16.0),
+    ];
+    let links = LinkPolicy::PreserveLinks;
+    studio.project.fold_into_compound(&clips, links).unwrap();
+    let text = studio.ask(&[], |montage| montage.text(&transcripts));
+    assert_eq!(text.lines.len(), 2);
+    assert_ne!(text.lines[0].run, text.lines[1].run);
 }

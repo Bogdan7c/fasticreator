@@ -329,6 +329,7 @@ fn words_are_found_in_known_and_new_text() {
         words: Vec::new(),
     };
     let known = Heard {
+        hums: Vec::new(),
         language: "ru".into(),
         phrases: vec![phrase("Раз, два.", 0.0), phrase("Три", 2.0)],
         is_doubtful: false,

@@ -38,6 +38,7 @@ pub use store::{LoadOutcome, WorkspaceError, WorkspaceStore};
 
 // Импортируем геометрию окна: минимальный размер окна зависит от масштаба интерфейса.
 use crate::config::LayoutConfig;
+use crate::state::speech_gaps::GapRules;
 use crate::theme::ThemeChoice;
 // Импортируем контекст egui: владелец отдаёт ему масштаб и забывает размеры панелей.
 use egui::{Context, Vec2, ViewportCommand};
@@ -85,6 +86,8 @@ pub struct Workspace {
     store: WorkspaceStore,
     // Момент, когда изменённые настройки можно записать; `None` означает «писать нечего».
     pending_at: Option<f64>,
+    /// Часы последнего кадра: от них отсчитывается задержка записи.
+    clock: f64,
     // Последняя неудача чтения или записи: интерфейс обязан её показать.
     complaint: Option<WorkspaceError>,
     // Показана ли эта неудача словами: чтобы не повторять её в каждом кадре.
@@ -114,6 +117,7 @@ impl Workspace {
             store,
             // Записывать пока нечего.
             pending_at: None,
+            clock: 0.0,
             // Причина отказа чтения, если файл не принят.
             complaint,
             // Причина ещё не показана: это сделает первый кадр.
@@ -234,6 +238,12 @@ impl Workspace {
         self.pending_at = Some(0.0);
     }
 
+    /// Правила поиска пауз переживают перезапуск. Запись ждёт, пока поле перестанут тянуть.
+    pub fn set_gap_rules(&mut self, rules: GapRules) {
+        self.settings.gaps = rules.into();
+        self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
+    }
+
     // Заставляем авто-панели следовать за планом: egui помнит размер панели между кадрами и
     // игнорирует `default_size`, поэтому без этого авто-панель не менялась бы вместе с окном,
     // а `observe_size` принял бы её старый размер за правку пользователя.
@@ -320,6 +330,7 @@ impl Workspace {
 
     // Пишем настройки, когда правки устоялись.
     pub fn tick(&mut self, now: f64) {
+        self.clock = now;
         // Если писать нечего, ждать тоже нечего.
         let Some(due_at) = self.pending_at else {
             // Выходим без обращения к диску.
@@ -370,6 +381,7 @@ impl Workspace {
             autosave: self.settings.autosave,
             speech_model: self.settings.speech_model.take(),
             keep_music: self.settings.keep_music,
+            gaps: self.settings.gaps,
             ..WorkspaceSettings::from_layout(layout)
         };
         // Забываем размеры, которые egui помнит для панелей: иначе стартовые не применятся.

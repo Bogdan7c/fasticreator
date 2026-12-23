@@ -15,6 +15,7 @@ use crate::model::ids::{CompoundId, MediaId};
 use crate::model::project::{Material, SourceEdit};
 use crate::model::speech_fixes::SpeechFix;
 use crate::model::time::{Time, TimeRange};
+use crate::state::speech_gaps::{CutGap, GapKey, GapRules};
 use crate::state::speech_selection::WordSpan;
 use crate::title_styles::StylePlace;
 
@@ -48,6 +49,23 @@ pub enum TranscriptAction {
     CreateCaptions(CaptionLength),
     /// Сохранить все субтитры монтажа файлом SRT.
     ExportSubtitles,
+    Gaps(GapsAction),
+}
+
+/// Что человек просит сделать с паузами и запинками.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GapsAction {
+    Open,
+    Close,
+    SetRules(GapRules),
+    /// Не трогать это место или снова укоротить его вместе с другими.
+    Toggle(GapKey),
+    /// Вернуть вырезанную паузу.
+    Return(CutGap),
+    /// Послушать монтаж, каким он станет.
+    Listen,
+    StopListening,
+    Shorten,
 }
 
 /// Исправленные слова.

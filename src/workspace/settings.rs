@@ -12,10 +12,13 @@ use serde::{Deserialize, Serialize};
 
 // Импортируем геометрию окна: стартовая компоновка строится для неё.
 use crate::config::LayoutConfig;
+use crate::model::time::{TICKS_PER_SECOND, Time};
+use crate::state::speech_gaps::GapRules;
 use crate::theme::ThemeChoice;
 
 // Импортируем запросы размеров: настройки отдают их расчёту компоновки.
 use super::limits::{PanelRequest, PanelRequests};
+use std::ops::RangeInclusive;
 
 // Версия формата файла настроек: чужая версия отвергается, а не читается наугад.
 //
@@ -23,6 +26,8 @@ use super::limits::{PanelRequest, PanelRequests};
 // ключа означает авто-режим (доли окна, как у эталона). В версии 1 хранились фиксированные
 // пиксели, которые нельзя отличить от «пользователь их не менял».
 pub const WORKSPACE_FORMAT_VERSION: u32 = 2;
+
+const TICKS_PER_MILLISECOND: i64 = TICKS_PER_SECOND / 1000;
 
 // Версия с фиксированными размерами панелей: читается и один раз сбрасывается в авто-режим.
 pub const LEGACY_PIXEL_SIZES_VERSION: u32 = 1;
@@ -177,6 +182,62 @@ pub struct WorkspaceSettings {
     /// Оставлять ли музыку целой, когда слова вырезают по тексту. Без ключа — оставлять.
     #[serde(default = "default_keep_music")]
     pub keep_music: bool,
+    /// Какие паузы предлагать укоротить.
+    #[serde(default)]
+    pub gaps: GapSettings,
+}
+
+/// Правила поиска пауз так, как они лежат в файле: в миллисекундах.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GapSettings {
+    pub shorten_pauses: bool,
+    pub longer_than_ms: u32,
+    pub leave_ms: u32,
+    pub cut_hesitations: bool,
+}
+
+impl GapSettings {
+    /// Границы полей в панели и в файле.
+    pub const LONGER_THAN_MS: RangeInclusive<u32> = 100..=10_000;
+    pub const LEAVE_MS: RangeInclusive<u32> = 0..=3_000;
+
+    pub fn rules(self) -> GapRules {
+        let time = |milliseconds: u32, limits: RangeInclusive<u32>| {
+            let milliseconds = milliseconds.clamp(*limits.start(), *limits.end());
+            Time::from_ticks(i64::from(milliseconds) * TICKS_PER_MILLISECOND)
+        };
+        GapRules {
+            shortens_pauses: self.shorten_pauses,
+            longer_than: time(self.longer_than_ms, Self::LONGER_THAN_MS),
+            leave: time(self.leave_ms, Self::LEAVE_MS),
+            cuts_hums: self.cut_hesitations,
+        }
+    }
+}
+
+impl From<GapRules> for GapSettings {
+    fn from(rules: GapRules) -> Self {
+        let milliseconds =
+            |time: Time| u32::try_from(time.ticks() / TICKS_PER_MILLISECOND).unwrap_or_default();
+        Self {
+            shorten_pauses: rules.shortens_pauses,
+            longer_than_ms: milliseconds(rules.longer_than),
+            leave_ms: milliseconds(rules.leave),
+            cut_hesitations: rules.cuts_hums,
+        }
+    }
+}
+
+impl Default for GapSettings {
+    fn default() -> Self {
+        Self {
+            shorten_pauses: true,
+            longer_than_ms: 700,
+            leave_ms: 300,
+            cut_hesitations: false,
+        }
+    }
 }
 
 // Стартовые размеры панелей берём из геометрии окна: второго источника значений не заводим.
@@ -221,6 +282,7 @@ impl WorkspaceSettings {
             autosave: default_autosave(),
             speech_model: None,
             keep_music: default_keep_music(),
+            gaps: GapSettings::default(),
         }
     }
 

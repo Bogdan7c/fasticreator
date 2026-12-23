@@ -17,12 +17,12 @@
     },
     {
       "file": "captions-made.png",
-      "sha256": "4373f6f4a11568617cf97321ed5fa4072976e2051490b1475632be3c4d652f9a",
+      "sha256": "6d8a79556b250bb516155da279ea77b6b843f5ddef59a881c6c649474b1b5513",
       "pixels": "1360x780"
     },
     {
       "file": "captions-menu.png",
-      "sha256": "d0433976024663f414524f95cac3807de582b4d093b88ddf3f4e70a345f70dc6",
+      "sha256": "5b4af20d056537c98fe5f19289bfcee26525023112dda4ccb4fe556eff8ef687",
       "pixels": "1360x780"
     },
     {
@@ -242,7 +242,12 @@
     },
     {
       "file": "light-speech-cut.png",
-      "sha256": "472968762646ccd2176fec82c16a19f226d1a0d39ced24bdc529ce3e4d9c1e53",
+      "sha256": "7f2a444f684a797efd9e92fe71a6fae5cdf2001fd99b195306999e9710212f58",
+      "pixels": "1360x780"
+    },
+    {
+      "file": "light-speech-pauses.png",
+      "sha256": "0ce8fdea105ef4a1045caa5525b33542a0f499cb99cc3919c0048a04fecdbc52",
       "pixels": "1360x780"
     },
     {
@@ -252,7 +257,7 @@
     },
     {
       "file": "light-transcript.png",
-      "sha256": "4a4bc0f3d1496515203a48bc1f954f37a9ff7f003f5443e48393933db506878c",
+      "sha256": "e353ee26498021caa9ac94c44bdabc697a8ace74ec8f1245a6ca86091d07028a",
       "pixels": "1360x780"
     },
     {
@@ -277,17 +282,22 @@
     },
     {
       "file": "speech-correction.png",
-      "sha256": "de7d508b69ae02e64229aa1e111a12297fc6fa2592df824f39edcd16832c5005",
+      "sha256": "8f3e8a5a12b8116d425056bdbb8f5949aab5fb2eafb10acb424ea282270dd2bd",
       "pixels": "1360x780"
     },
     {
       "file": "speech-cut.png",
-      "sha256": "c76c66d556a6e1d124c9326b1cc507e63a0e83a65251be0d54f7537bf72f48a3",
+      "sha256": "408094e953e68c1f00ca4609dbbeb5f033566046b6823eefe581df28f11b5b09",
       "pixels": "1360x780"
     },
     {
       "file": "speech-model-menu.png",
-      "sha256": "00bfe18dd8c997848fab20e95a3a83fd95485bb42509006343f835ab82bf404d",
+      "sha256": "ba82b24ab7313af54c16d05ff7b25feaec33849f303743afad73baf9ca2bc67e",
+      "pixels": "1360x780"
+    },
+    {
+      "file": "speech-pauses.png",
+      "sha256": "bf6866fe5c39c5e3b7a8ccf6f36ef23c3270f5033fe5789a223df9a8985c49e3",
       "pixels": "1360x780"
     },
     {
@@ -322,7 +332,7 @@
     },
     {
       "file": "transcript.png",
-      "sha256": "d281c120335c70609207675e241b85dec9326ee6489a7b6b4d3c61c40d6993b6",
+      "sha256": "4cda3f974267c5889ca12b3872e2c1bc4b8974f72e0faf26af0b2d418eb4bb52",
       "pixels": "1360x780"
     },
     {

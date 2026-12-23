@@ -14,8 +14,8 @@ use crate::model::ids::MediaId;
 use crate::model::speech_fixes::SpeechFixes;
 use crate::state::player::TransportAction;
 use crate::state::transcript::{
-    MusicOnMontage, SpeechClips, SpeechModelView, SubtitlesView, TranscriptLine, TranscriptStage,
-    TranscriptView,
+    MusicOnMontage, Seam, SpeechClips, SpeechModelView, SpokenText, SubtitlesView, TranscriptLine,
+    TranscriptStage, TranscriptView,
 };
 use crate::ui::left_library::TranscriptAction;
 use crate::ui::notices::{speech_error_text, store_error_text};
@@ -67,6 +67,7 @@ pub(super) struct TranscriptDesk {
     clips: SpeechClips,
     transcripts: Transcripts,
     lines: Arc<[TranscriptLine]>,
+    seams: Arc<[Seam]>,
 }
 
 impl TranscriptDesk {
@@ -93,6 +94,7 @@ impl TranscriptDesk {
             clips: SpeechClips::Absent,
             transcripts: Transcripts::default(),
             lines: Arc::default(),
+            seams: Arc::default(),
         };
         desk.look_at_models();
         desk
@@ -137,6 +139,7 @@ impl TranscriptDesk {
         self.is_ordered = false;
         self.clips = SpeechClips::Absent;
         self.lines = Arc::default();
+        self.seams = Arc::default();
         if let Some(fetch) = &mut self.fetch {
             fetch.then_listen = false;
         }
@@ -300,7 +303,8 @@ impl TranscriptDesk {
         }
         let transcripts = self.speech.transcripts();
         if !is_known || !transcripts.is_same(&self.transcripts) {
-            self.lines = spoken.lines(&transcripts).into();
+            let SpokenText { lines, seams } = spoken.text(&transcripts);
+            (self.lines, self.seams) = (lines.into(), seams.into());
             self.transcripts = transcripts;
         }
         if self.failure.is_none()
@@ -343,6 +347,23 @@ impl TranscriptDesk {
             lines: self.lines.clone(),
             subtitles: SubtitlesView::default(),
             music: MusicOnMontage::default(),
+            gaps: None,
+        }
+    }
+
+    /// Места, откуда из речи что-то вырезано.
+    pub(super) const fn seams(&self) -> &Arc<[Seam]> {
+        &self.seams
+    }
+
+    /// Дослушивает всё, чего ещё не слышали. Скачивать без прямой просьбы нельзя: модели весят
+    /// гигабайты.
+    pub(super) fn listen_to_the_rest(&mut self) {
+        if self.reach == Reach::Stored && self.fetch.is_none() {
+            self.look_at_models();
+            if self.model_views[self.chosen].is_ready() {
+                self.start();
+            }
         }
     }
 
@@ -365,6 +386,7 @@ impl EditorApp {
             self.state.transcript.subtitles = self.subtitles_view();
             self.state.transcript.music = self.music_on_montage();
         }
+        self.follow_gaps(is_watched);
         let is_moving = matches!(
             self.state.transcript.stage,
             TranscriptStage::Downloading { .. } | TranscriptStage::Listening(_)
@@ -392,6 +414,7 @@ impl EditorApp {
             TranscriptAction::Correct => self.state.speech_selection.correct(),
             TranscriptAction::StopCorrecting => self.state.speech_selection.stop_correcting(),
             TranscriptAction::Fix(correction) => self.fix_speech(correction),
+            TranscriptAction::Gaps(action) => self.apply_gaps_action(action),
             TranscriptAction::GoTo(at) => self.apply_transport_action(TransportAction::Seek(at)),
         }
     }

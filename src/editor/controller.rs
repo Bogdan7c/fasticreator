@@ -609,9 +609,13 @@ fn run_command(
                 .freeze_frame(clip, at, duration, links)
                 .map(|clip| DocumentChange::FrameFrozen { clip })
         }),
-        EditorCommand::RemoveRange { range, gap, spared } => staged(document, |document| {
+        EditorCommand::RemoveRanges {
+            ranges,
+            gap,
+            spared,
+        } => staged(document, |document| {
             document
-                .remove_range(range, gap, &spared)
+                .remove_ranges(&ranges, gap, &spared)
                 .map(|clips| DocumentChange::ClipsDeleted { clips })
         }),
         EditorCommand::FixSpeech { media, fix, heard } => staged(document, |document| {

@@ -319,5 +319,6 @@ pub fn spoken(text: &str, start: f64, length: f64) -> Spoken {
         language: "ru".into(),
         is_doubtful: false,
         words: Some(words.collect()),
+        hums: Some(Vec::new()),
     }
 }

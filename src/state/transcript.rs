@@ -1,7 +1,12 @@
 //! Что вкладка Captions показывает о речи монтажа.
+use super::speech_gaps::{FoundGaps, GapKey, GapRules};
 use crate::captions::CaptionLength;
-use crate::model::{ids::MediaId, project::CutPlace, time::Time};
-use std::{ops::Range, sync::Arc};
+use crate::model::{
+    ids::MediaId,
+    project::CutPlace,
+    time::{Time, TimeRange},
+};
+use std::{collections::HashSet, ops::Range, sync::Arc};
 
 /// Модель распознавания в списке выбора.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +68,19 @@ pub struct TranscriptView {
     pub lines: Arc<[TranscriptLine]>,
     pub subtitles: SubtitlesView,
     pub music: MusicOnMontage,
+    /// `None`: инструмент закрыт.
+    pub gaps: Option<GapsView>,
+}
+
+/// Инструмент, который укорачивает паузы.
+#[derive(Debug, Clone)]
+pub struct GapsView {
+    pub rules: GapRules,
+    pub found: Arc<FoundGaps>,
+    /// Найденное, которое решили не трогать.
+    pub skipped: Arc<HashSet<GapKey>>,
+    /// Сейчас звучит монтаж, каким он станет.
+    pub is_on_trial: bool,
 }
 
 /// Есть ли на монтаже музыка и что с ней делать, когда вырезают слова.
@@ -120,6 +138,7 @@ impl TranscriptLine {
         let mut heard = Self {
             text: String::with_capacity(self.text.len()),
             words: Vec::with_capacity(self.words.len()),
+            hums: self.hums.clone(),
             ..*self
         };
         // Место, до которого текст уже разобран.
@@ -156,6 +175,29 @@ pub struct TranscriptLine {
     pub is_doubtful: bool,
     /// Слова в порядке текста. Пусто, пока их места не найдены.
     pub words: Vec<TranscriptWord>,
+    /// Звучащие запинки, которых в тексте нет: «эээ», «ммм».
+    pub hums: Vec<TimeRange>,
+    pub run: RunId,
+}
+
+/// Непрерывный кусок монтажа: материал в нём идёт по порядку, пусть и с вырезанным. Молчание
+/// внутри него — пауза в речи, а между разными кусками стоит уже что-то другое.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RunId(pub u32);
+
+/// Место, откуда из материала что-то вырезано.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Seam {
+    pub at: Time,
+    /// Всё, чего здесь не хватает.
+    pub missing: CutPlace,
+}
+
+/// Вся речь монтажа.
+#[derive(Debug, Clone, Default)]
+pub struct SpokenText {
+    pub lines: Vec<TranscriptLine>,
+    pub seams: Vec<Seam>,
 }
 
 /// Слово фразы на своём месте в монтаже.
@@ -171,7 +213,7 @@ pub struct TranscriptWord {
 }
 
 /// Где в файле звучит слово.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SaidAt {
     pub media: MediaId,
     pub start: Time,

@@ -3,14 +3,14 @@ use crate::{
     captions::CaptionLength,
     config::AppConfig,
     state::{UiState, transcript::TranscriptStage},
-    ui::left_library::{LibraryAction, TranscriptAction},
+    ui::left_library::{GapsAction, LibraryAction, TranscriptAction},
     widgets::{
         button::{ButtonLook, labelled_button},
         control::{Availability, Selection},
         menu::menu_choice_row,
     },
 };
-use egui::{Popup, Ui};
+use egui::{Popup, Ui, Vec2};
 
 /// Пояснение самого длинного выбора помещается целиком.
 const MENU_WIDTH: f32 = 280.0;
@@ -28,8 +28,9 @@ pub(super) fn show(
         return;
     }
     let mut ask = |action| actions.push(LibraryAction::Transcript(action));
-    ui.horizontal(|row| {
-        row.spacing_mut().item_spacing.x = BUTTON_GAP;
+    // В узкой панели кнопки переходят на новую строку.
+    ui.horizontal_wrapped(|row| {
+        row.spacing_mut().item_spacing = Vec2::splat(BUTTON_GAP);
         if !transcript.lines.is_empty() {
             let listening = matches!(transcript.stage, TranscriptStage::Listening(_));
             let ready = if listening {
@@ -79,6 +80,16 @@ pub(super) fn show(
             let save = save.on_hover_text("Saves all subtitles as a file for video hosting.");
             if save.clicked() {
                 ask(TranscriptAction::ExportSubtitles);
+            }
+        }
+        // Без мест слов пауз не найти.
+        let has_words = transcript.lines.iter().any(|line| !line.words.is_empty());
+        if has_words {
+            let enabled = Availability::enabled();
+            let open = labelled_button(row, None, "Pauses", ButtonLook::Raised, enabled, config);
+            let open = open.on_hover_text("Finds long pauses and shortens them all at once.");
+            if open.clicked() {
+                ask(TranscriptAction::Gaps(GapsAction::Open));
             }
         }
     });

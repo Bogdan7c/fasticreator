@@ -1,6 +1,6 @@
 use super::*;
 use crate::model::ids::MediaId;
-use crate::state::transcript::{SaidAt, TranscriptWord};
+use crate::state::transcript::{RunId, SaidAt, TranscriptWord};
 
 const WIDE: (u32, u32) = (1920, 1080);
 const TALL: (u32, u32) = (1080, 1920);
@@ -36,6 +36,8 @@ fn line(text: &str, start: f64, pace: f64) -> TranscriptLine {
         text: text.to_owned(),
         is_doubtful: false,
         words,
+        hums: Vec::new(),
+        run: RunId::default(),
     }
 }
 
@@ -160,6 +162,8 @@ fn writing_without_spaces_is_not_given_any() {
         text: text.to_owned(),
         is_doubtful: false,
         words: signs.collect(),
+        hums: Vec::new(),
+        run: RunId::default(),
     };
     let made = made(&[line], CaptionLength::Phrases, WIDE);
     assert_eq!(texts(&made), [text]);

@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::{ids::ClipId, text::words_of};
+use crate::state::transcript::RunId;
 
 fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()
@@ -32,6 +33,8 @@ fn line(text: &str, places: &[(f64, f64)]) -> TranscriptLine {
         text: text.to_owned(),
         is_doubtful: false,
         words,
+        hums: Vec::new(),
+        run: RunId::default(),
     }
 }
 

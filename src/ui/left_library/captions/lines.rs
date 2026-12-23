@@ -1,28 +1,28 @@
 //! Речь монтажа строками. Щелчок по слову переводит к нему курсор и выделяет слово, протяжка
 //! выделяет несколько, двойной щелчок открывает слово для исправления.
-use super::correcting;
+use super::{
+    correcting,
+    dressing::{self, Chips, Dressed, LineLook},
+};
 use crate::{
     config::AppConfig,
     model::time::Time,
     state::{
         UiState, format_timecode_compact,
-        speech_selection::{SelectedWords, WordKey, WordSpan, piece_of},
+        speech_selection::{WordKey, WordSpan, piece_of},
         transcript::TranscriptLine,
     },
-    theme::{AppTheme, shape::SMALL_RADIUS},
+    theme::shape::SMALL_RADIUS,
     ui::{
         left_library::{LibraryAction, TranscriptAction},
         notices,
     },
 };
-use egui::{
-    Color32, FontId, Galley, PointerButton, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2,
-    text::{LayoutJob, TextFormat},
-};
-use std::{ops::Range, sync::Arc};
+use egui::{FontId, Galley, PointerButton, Pos2, Rect, Response, Sense, Ui, Vec2};
+use std::sync::Arc;
 
 const TIME_SIZE: f32 = 11.0;
-const TEXT_SIZE: f32 = 13.0;
+pub(super) const TEXT_SIZE: f32 = 13.0;
 /// Место под время в начале строки: хватает и для часов.
 const TIME_WIDTH: f32 = 52.0;
 const LINE_INSET: Vec2 = Vec2::new(6.0, 5.0);
@@ -43,6 +43,7 @@ struct Row {
     place: Rect,
     text_at: Pos2,
     text: Arc<Galley>,
+    dressed: Dressed,
 }
 
 /// Рисует фразы с их номерами во всём тексте.
@@ -57,6 +58,8 @@ pub(super) fn show<'a>(
     let playhead = state.player.playhead();
     let all = &state.transcript.lines;
     let selected = state.speech_selection.words(all);
+    let chips = state.transcript.gaps.as_ref().map(Chips::of);
+    let chips = chips.unwrap_or_default();
     ui.spacing_mut().item_spacing.y = 1.0;
     let mut spoken_now = None;
     let mut dragged_over = None;
@@ -67,6 +70,7 @@ pub(super) fn show<'a>(
         let look = LineLook {
             moment: is_spoken.then_some(playhead),
             selected: selected.as_ref(),
+            chips: &chips,
         };
         let (row, response) = show_line(ui, index, line, look, config);
         if is_spoken {
@@ -77,11 +81,12 @@ pub(super) fn show<'a>(
             dragged_over = pointed_word(line, &row, at, Beside::Nearest).map(|word| (index, word));
         }
         follow_pointer(ui, line, &row, &response, state, shown, actions);
+        dressing::press_chips(ui, &row.dressed, &row.text, row.text_at, actions);
         if state.speech_selection.is_correcting()
             && let Some(words) = selected.and_then(|words| words.correctable())
             && let Some(first) = selected.and_then(|words| words.first_in(index))
         {
-            let letters = chars_before(&line.text, line.words[first].text.start);
+            let letters = row.dressed.letters_before(line.words[first].text.start);
             let at = row.text.pos_from_cursor(egui::text::CCursor::new(letters));
             let at = row.text_at + at.min.to_vec2();
             correcting::show(ui, at, &words, config, actions);
@@ -198,13 +203,6 @@ fn follow_speech(ui: &Ui, spoken: Option<(Time, Rect)>) {
     }
 }
 
-/// Что особенного в строке прямо сейчас.
-struct LineLook<'a> {
-    /// Курсор, если фраза сейчас звучит.
-    moment: Option<Time>,
-    selected: Option<&'a SelectedWords<'a>>,
-}
-
 fn show_line(
     ui: &mut Ui,
     index: usize,
@@ -214,7 +212,7 @@ fn show_line(
 ) -> (Row, Response) {
     let theme = &config.theme;
     let width = ui.available_width();
-    let mut job = dressed_text(index, line, &look, theme);
+    let (dressed, mut job) = Dressed::of(index, line, &look, theme);
     job.wrap.max_width = (width - TIME_WIDTH - LINE_INSET.x * 2.0).max(1.0);
     let text = ui.fonts_mut(|fonts| fonts.layout_job(job));
     let size = Vec2::new(width, text.size().y + LINE_INSET.y * 2.0);
@@ -256,69 +254,9 @@ fn show_line(
         place,
         text_at,
         text,
+        dressed,
     };
     (row, response)
-}
-
-/// Текст фразы: звучащее слово цветом акцента, выделенные на подложке, вырезанные зачёркнуты.
-fn dressed_text(
-    index: usize,
-    line: &TranscriptLine,
-    look: &LineLook<'_>,
-    theme: &AppTheme,
-) -> LayoutJob {
-    let ink = if line.is_doubtful {
-        theme.text_secondary
-    } else {
-        theme.text_primary
-    };
-    let spoken = look.moment.and_then(|at| line.word_at(at));
-    let is_selected = |word: usize| {
-        let mut selected = look.selected.into_iter();
-        selected.any(|words| words.contains(index, word))
-    };
-    let mut job = LayoutJob::default();
-    let mut append = |range: Range<usize>, color: Color32, background: Color32, is_cut: bool| {
-        let Some(part) = line.text.get(range).filter(|part| !part.is_empty()) else {
-            return;
-        };
-        let mut format = TextFormat::simple(FontId::proportional(TEXT_SIZE), color);
-        format.background = background;
-        if is_cut {
-            format.strikethrough = Stroke::new(1.0, color);
-        }
-        job.append(part, 0.0, format);
-    };
-    let backing = |is_on: bool| {
-        if is_on {
-            theme.accent_soft
-        } else {
-            Color32::TRANSPARENT
-        }
-    };
-    let mut reached = 0;
-    for (place, word) in line.words.iter().enumerate() {
-        // Подложка не рвётся на пробелах между выделенными словами.
-        let is_joined = place > 0 && is_selected(place - 1) && is_selected(place);
-        append(reached..word.text.start, ink, backing(is_joined), false);
-        let color = if word.cut.is_some() {
-            // На подложке самый бледный цвет уже не прочесть.
-            if is_selected(place) {
-                theme.text_secondary
-            } else {
-                theme.text_disabled
-            }
-        } else if spoken.as_ref() == Some(&word.text) {
-            theme.accent
-        } else {
-            ink
-        };
-        let background = backing(is_selected(place));
-        append(word.text.clone(), color, background, word.cut.is_some());
-        reached = word.text.end;
-    }
-    append(reached..line.text.len(), ink, Color32::TRANSPARENT, false);
-    job
 }
 
 /// Что ответить, если указали мимо слов.
@@ -335,15 +273,7 @@ fn pointed_word(line: &TranscriptLine, row: &Row, at: Pos2, beside: Beside) -> O
         return None;
     }
     let letter = row.text.cursor_from_pos(at).index.0;
-    let mut letters = line.text.char_indices();
-    let byte = letters
-        .nth(letter)
-        .map_or(line.text.len(), |(byte, _)| byte);
+    let byte = row.dressed.byte_of_line(letter);
     let begun = line.words.partition_point(|word| word.text.start <= byte);
     (!line.words.is_empty()).then(|| begun.saturating_sub(1))
-}
-
-/// Сколько букв стоит перед байтом `byte`.
-fn chars_before(text: &str, byte: usize) -> usize {
-    text.char_indices().take_while(|(at, _)| *at < byte).count()
 }

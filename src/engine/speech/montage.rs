@@ -10,9 +10,9 @@ use crate::model::{
     project::{ClipContent, ClipMotion, CutPlace, TrackKind},
     sound_care::SoundRole,
     speech_fixes::{SpeechFix, SpeechFixes},
-    time::Time,
+    time::{Time, TimeRange},
 };
-use crate::state::transcript::{SaidAt, TranscriptLine, TranscriptWord};
+use crate::state::transcript::{RunId, SaidAt, Seam, SpokenText, TranscriptLine, TranscriptWord};
 use media_engine::{
     time::MediaRange,
     transcript::{SpeechNeed, Spoken, Transcripts},
@@ -101,17 +101,22 @@ impl<'a> SpokenMontage<'a> {
         }
     }
 
-    /// Фразы монтажа по порядку.
-    pub(crate) fn lines(&self, transcripts: &Transcripts) -> Vec<TranscriptLine> {
-        self.lines_in(self.plan.montage(), transcripts, &mut HashMap::new())
+    /// Фразы монтажа по порядку и места, откуда что-то вырезано.
+    pub(crate) fn text(&self, transcripts: &Transcripts) -> SpokenText {
+        let montage = self.plan.montage();
+        let mut reading = Reading {
+            transcripts,
+            compounds: HashMap::new(),
+            runs: 0,
+        };
+        let seams = self.speaking_tracks(montage).flat_map(seams).collect();
+        SpokenText {
+            lines: self.lines_in(montage, &mut reading),
+            seams,
+        }
     }
 
-    fn lines_in(
-        &self,
-        montage: &MontagePlan,
-        transcripts: &Transcripts,
-        compounds: &mut HashMap<CompoundId, Rc<[TranscriptLine]>>,
-    ) -> Vec<TranscriptLine> {
+    fn lines_in(&self, montage: &MontagePlan, reading: &mut Reading<'_>) -> Vec<TranscriptLine> {
         let mut lines = Vec::new();
         for track in self.speaking_tracks(montage) {
             let clips: Vec<&PlaybackClip> = speaking(track).collect();
@@ -119,28 +124,36 @@ impl<'a> SpokenMontage<'a> {
                 match run[0].content() {
                     ClipContent::Media(media) => {
                         if let Some(source) = self.file(*media, run[0]) {
-                            let phrases = self.phrases(*media, source, run, transcripts);
-                            lines.extend(phrases.filter_map(|line| placed(run, line)));
+                            let own = reading.next_run();
+                            let phrases = self.phrases(*media, source, run, reading.transcripts);
+                            let phrases = phrases.filter_map(|line| placed(run, line));
+                            lines.extend(phrases.map(|line| TranscriptLine { run: own, ..line }));
                         }
                     }
                     ClipContent::Compound(compound) => {
-                        let inside = match compounds.get(compound) {
+                        let inside = match reading.compounds.get(compound) {
                             Some(known) => known.clone(),
                             None => {
                                 let inside = self.plan.compound(*compound);
                                 // Клип не бывает вложен сам в себя, поэтому спуск заканчивается.
                                 let inside = inside
-                                    .map(|inside| self.lines_in(inside, transcripts, compounds))
+                                    .map(|inside| self.lines_in(inside, reading))
                                     .unwrap_or_default();
                                 // Вырезанное внутри возвращают там же, внутри.
                                 let inside = inside.iter().filter_map(TranscriptLine::heard);
                                 let inside: Rc<[TranscriptLine]> = inside.collect();
-                                compounds.insert(*compound, inside.clone());
+                                reading.compounds.insert(*compound, inside.clone());
                                 inside
                             }
                         };
+                        // Показанный дважды составной клип — это два разных куска.
+                        let mut runs = HashMap::new();
                         let inside = inside.iter().cloned();
-                        lines.extend(inside.filter_map(|line| placed(run, line)));
+                        lines.extend(inside.filter_map(|line| placed(run, line)).map(|line| {
+                            let own = runs.entry(line.run);
+                            let own = *own.or_insert_with(|| reading.next_run());
+                            TranscriptLine { run: own, ..line }
+                        }));
                     }
                     ClipContent::Text { .. } | ClipContent::Adjustment => {}
                 }
@@ -203,6 +216,39 @@ impl<'a> SpokenMontage<'a> {
     }
 }
 
+/// То, что нужно при чтении монтажа, включая составные клипы.
+struct Reading<'t> {
+    transcripts: &'t Transcripts,
+    /// Уже прочитанные составные клипы.
+    compounds: HashMap<CompoundId, Rc<[TranscriptLine]>>,
+    /// Сколько непрерывных кусков уже нашлось.
+    runs: u32,
+}
+
+impl Reading<'_> {
+    const fn next_run(&mut self) -> RunId {
+        self.runs += 1;
+        RunId(self.runs)
+    }
+}
+
+/// Места дорожки, где из материала что-то вырезано. Простой разрез ничего не убрал.
+fn seams(track: &PlaybackTrack) -> impl Iterator<Item = Seam> {
+    let next = speaking(track).skip(1);
+    let pairs = speaking(track).zip(next);
+    pairs.filter_map(|(clip, next)| {
+        let length = clip.cut_before(next).filter(|cut| *cut > Time::ZERO)?;
+        Some(Seam {
+            at: next.timeline().start(),
+            missing: CutPlace {
+                before: clip.id(),
+                from: Time::ZERO,
+                to: length,
+            },
+        })
+    })
+}
+
 /// Насколько клип далёк от момента; звучащий в этот момент — ближе всех.
 fn distance(clip: &PlaybackClip, at: Time) -> i64 {
     let timeline = clip.timeline();
@@ -235,6 +281,15 @@ fn line_of(media: MediaId, spoken: &Spoken) -> TranscriptLine {
         text: spoken.text.clone(),
         is_doubtful: spoken.is_doubtful,
         words: words.collect(),
+        hums: spoken
+            .hums
+            .iter()
+            .flatten()
+            .filter_map(|hum| {
+                TimeRange::new(to_project_time(hum.start), to_project_time(hum.end)).ok()
+            })
+            .collect(),
+        run: RunId::default(),
     }
 }
 
@@ -278,7 +333,13 @@ fn placed(run: &[&PlaybackClip], line: TranscriptLine) -> Option<TranscriptLine>
     if line.words.is_empty() {
         let clip = clip_with(run, line.start, line.end)?;
         let (start, end) = on_timeline(clip, line.start, line.end);
-        return Some(TranscriptLine { start, end, ..line });
+        let hums = Vec::new();
+        return Some(TranscriptLine {
+            start,
+            end,
+            hums,
+            ..line
+        });
     }
     let place = |word: &TranscriptWord| {
         if let Some(clip) = clip_with(run, word.start, word.end) {
@@ -298,6 +359,13 @@ fn placed(run: &[&PlaybackClip], line: TranscriptLine) -> Option<TranscriptLine>
     for word in &mut words {
         word.text = word.text.start - shown.start..word.text.end - shown.start;
     }
+    let hums = line.hums.iter().filter_map(|hum| {
+        // Вырезанная запинка следа не оставляет: на шве видно, сколько всего убрано.
+        let clip = clip_with(run, hum.start(), hum.end())?;
+        let (start, end) = on_timeline(clip, hum.start(), hum.end());
+        TimeRange::new(start, end).ok()
+    });
+    let hums = hums.collect();
     // Вырезанное длины не имеет, поэтому края фразы — это края того, что слышно.
     let heard = words.iter().filter(|word| word.cut.is_none());
     let start = heard.clone().map(|word| word.start).min();
@@ -309,6 +377,8 @@ fn placed(run: &[&PlaybackClip], line: TranscriptLine) -> Option<TranscriptLine>
         text,
         is_doubtful: line.is_doubtful,
         words,
+        hums,
+        run: line.run,
     })
 }
 

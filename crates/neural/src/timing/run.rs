@@ -49,7 +49,7 @@ impl Listener {
         let body = &self.model.body;
         // Номера букв точно помещаются в обычное число.
         let mut columns: Vec<f32> = wanted.iter().map(|letter| *letter as f32).collect();
-        debug_assert!(columns.len() < COLUMNS as usize);
+        debug_assert!(columns.len() + 2 <= COLUMNS as usize);
         columns.resize(ROWS as usize, 0.0);
         let input = [(body.wanted, Input::Numbers(&columns))];
         let inputs: &[_] = if portion == 0 { &input } else { &[] };

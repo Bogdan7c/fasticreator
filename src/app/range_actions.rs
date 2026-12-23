@@ -83,8 +83,8 @@ impl EditorApp {
         spared: Vec<TrackId>,
     ) -> bool {
         let before = self.controller.revision();
-        self.apply_actions(vec![EditorAction::Command(EditorCommand::RemoveRange {
-            range,
+        self.apply_actions(vec![EditorAction::Command(EditorCommand::RemoveRanges {
+            ranges: vec![range],
             gap,
             spared,
         })]);

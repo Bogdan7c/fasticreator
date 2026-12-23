@@ -3,6 +3,7 @@
 mod playback_bridge;
 mod sequences;
 mod services;
+mod shortened;
 mod sound_keeper;
 mod transcript;
 
@@ -81,6 +82,7 @@ mod panel_chrome;
 mod caption_actions;
 mod import_flow;
 mod speech_actions;
+mod speech_gaps;
 // Маршрут creative provider actions к controller без разрастания центрального app-модуля.
 mod creative_actions;
 // Подмодуль app-owned preview pipeline: snapshot документа, transport и gate свежих кадров.
@@ -126,6 +128,7 @@ pub struct EditorApp {
     balancer: sound_balance::SoundBalancer,
     /// Речь монтажа текстом и модели для неё.
     transcript: transcript::TranscriptDesk,
+    gaps: speech_gaps::GapDesk,
     microphone: Box<dyn crate::engine::recorder::VoiceInput>,
     /// Идущая запись голоса.
     voice: Option<voice_recording::VoiceRecording>,
@@ -285,6 +288,7 @@ impl EditorApp {
             playback: playback_bridge::PlaybackBridge::new(services.playback, services.voices),
             sound: sound_keeper::SoundKeeper::default(),
             balancer: sound_balance::SoundBalancer::default(),
+            gaps: Default::default(),
             transcript: transcript::TranscriptDesk::new(
                 services.speech,
                 services.speech_models,
@@ -363,6 +367,7 @@ impl EditorApp {
         self.playback.replace_document();
         self.sound.forget();
         self.transcript.forget_project();
+        self.gaps.forget_project();
         self.balancer.stop();
         // Запись закончена раньше, вместе с просьбой открыть другой проект.
         self.voice = None;

@@ -190,10 +190,11 @@ impl<M> Running<M> {
             if let Some(submission) = keeper.step(desk.gpu())? {
                 return Ok(Some(submission));
             }
-            if let Some(phrases) = keeper.finish(desk.gpu())? {
-                for (phrase, words) in text.heard.phrases.iter_mut().zip(phrases) {
+            if let Some(found) = keeper.finish(desk.gpu())? {
+                for (phrase, words) in text.heard.phrases.iter_mut().zip(found.phrases) {
                     phrase.set_words(words);
                 }
+                text.heard.hums = found.hums;
             }
             self.give_first(dictation);
         }
