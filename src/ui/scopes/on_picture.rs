@@ -6,7 +6,7 @@ use crate::state::scopes::{ScopePlace, ScopesState};
 use crate::theme::UNTINTED;
 use crate::theme::shape::CONTROL_RADIUS;
 use crate::workspace::scopes::{ScopeKind, ScopeSettings, SmallScope};
-use egui::{Align2, FontId, Pos2, Rect, Ui, Vec2};
+use egui::{FontId, Pos2, Rect, Ui, Vec2};
 
 /// Наибольшая ширина маленького прибора и его доля от кадра.
 const WIDTH: f32 = 220.0;
@@ -21,6 +21,16 @@ pub(in crate::ui) struct PictureStage {
     pub(in crate::ui) frame: Rect,
     /// Видимая часть просмотра: увеличенный кадр выходит за неё.
     pub(in crate::ui) visible: Rect,
+    pub(in crate::ui) words: PointerWords,
+}
+
+/// Кто говорит у указателя.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::ui) enum PointerWords {
+    /// Приборы называют цвет под ним.
+    Color,
+    /// Рука на кадре: у неё своя подсказка.
+    Hand,
 }
 
 /// Кладёт на кадр то, о чём говорят приборы, и запоминает, где стоит указатель.
@@ -61,11 +71,12 @@ pub(in crate::ui) fn show_on_picture(
         graph::show(ui, rect, &graph, state, config);
     }
     if settings.open
+        && stage.words == PointerWords::Color
         && let (Some(at), Some(color)) = (pointer, state.shown.probed)
         // Пока что-то тянут, подсказка закрывала бы место работы.
         && !ui.input(|input| input.pointer.any_down())
     {
-        hint(ui, at, stage.visible, &describe(color), config);
+        plate(ui, at, stage.visible, &describe(color), config);
     }
 }
 
@@ -103,12 +114,12 @@ fn small_place(seen: Rect, kind: ScopeKind, pointer: Option<Pos2>) -> Rect {
     }
 }
 
-fn hint(ui: &Ui, pointer: Pos2, visible: Rect, text: &str, config: &AppConfig) {
+/// Слова на тёмной плашке у указателя.
+pub(in crate::ui) fn plate(ui: &Ui, pointer: Pos2, visible: Rect, text: &str, config: &AppConfig) {
     let theme = &config.theme;
     let font = FontId::proportional(12.0);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), font.clone(), theme.overlay_text);
+    let ink = theme.overlay_text;
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, ink);
     let size = galley.size() + Vec2::new(16.0, 10.0);
     let mut plate = Rect::from_min_size(pointer + HINT_OFFSET, size);
     // У края просмотра подсказка переходит на другую сторону указателя.
@@ -120,9 +131,8 @@ fn hint(ui: &Ui, pointer: Pos2, visible: Rect, text: &str, config: &AppConfig) {
     }
     ui.painter()
         .rect_filled(plate, CONTROL_RADIUS, theme.overlay_bg);
-    let ink = theme.overlay_text;
-    ui.painter()
-        .text(plate.center(), Align2::CENTER_CENTER, text, font, ink);
+    let corner = plate.center() - galley.size() / 2.0;
+    ui.painter().galley(corner, galley, ink);
 }
 
 #[cfg(test)]

@@ -11,6 +11,8 @@ mod transport_fit;
 mod voice;
 // Подмодуль overlay: painter и pointer-жесты остаются вне preview transport и media pipeline.
 mod canvas;
+/// Правка цвета рукой на кадре.
+mod color_canvas;
 /// Ручки маски и рисование контура.
 mod mask_canvas;
 mod mask_figure;
@@ -40,7 +42,7 @@ use crate::state::{UiState, format_timecode};
 // Импортируем кнопку в общем chrome окна.
 use crate::widgets::chrome::icon_button;
 // Импортируем выбор для подсветки включённого монитора.
-use crate::ui::scopes::{PictureStage, show_on_picture};
+use crate::ui::scopes::{PictureStage, PointerWords, show_on_picture};
 use crate::widgets::button::toggle_button;
 use crate::widgets::control::Selection;
 use crate::workspace::scopes::{ScopeSettings, SmallScope};
@@ -271,6 +273,11 @@ pub fn show(
     let picture = PictureStage {
         frame: frame_rect,
         visible: frame_area_rect,
+        words: if state.color_hand.is_out() {
+            PointerWords::Hand
+        } else {
+            PointerWords::Color
+        },
     };
     show_on_picture(ui, picture, surface.scopes, &mut state.scopes, config);
     // Добавляем наблюдаемое состояние поверх рамки, не стирая последний готовый кадр.

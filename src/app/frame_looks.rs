@@ -23,6 +23,8 @@ pub(crate) enum LookPurpose {
     Reach,
     /// След «до правки».
     Before,
+    /// Цвет, каким его видит инструмент, за который взялась рука на кадре.
+    ToolInput,
 }
 
 impl LookPurpose {
@@ -32,7 +34,7 @@ impl LookPurpose {
 
     const fn pace(self) -> ViewPace {
         match self {
-            Self::Measured | Self::Reach => ViewPace::EveryFrame,
+            Self::Measured | Self::Reach | Self::ToolInput => ViewPace::EveryFrame,
             Self::Before => ViewPace::WhenStill,
         }
     }
@@ -54,6 +56,15 @@ impl EditorApp {
     /// Виды зависят от выделения и открытой правки, но не от курсора: иначе проигрывание
     /// собирало бы монтаж заново на каждой склейке.
     pub(super) fn wanted_looks(&self) -> Vec<WantedLook> {
+        let input = self.state.color_hand.input();
+        let input = input.map(|input| WantedLook {
+            purpose: LookPurpose::ToolInput,
+            look: FrameLook::ToolInput(input.clone()),
+        });
+        self.scope_looks().into_iter().chain(input).collect()
+    }
+
+    fn scope_looks(&self) -> Vec<WantedLook> {
         let scopes = self.workspace.settings().scopes;
         if !scopes.open {
             return Vec::new();

@@ -27,7 +27,7 @@ use crate::state::canvas::{CanvasGesture, CanvasMode, CanvasOperation, ProjectPo
 // Импортируем корневое состояние: selection, playhead и canvas-state живут в одном UI owner.
 use crate::state::UiState;
 
-use super::{mask_canvas, title_canvas};
+use super::{color_canvas, mask_canvas, title_canvas};
 use crate::editor::style_edit::{EditMoment, commands_for_look};
 
 pub(super) const CROP_BUTTON_WIDTH: f32 = 60.0;
@@ -81,6 +81,11 @@ impl ViewportTransform {
             x: (viewport.x - self.frame_rect.center().x) / self.points_per_project_pixel,
             y: (viewport.y - self.frame_rect.center().y) / self.points_per_project_pixel,
         }
+    }
+
+    /// Место всего кадра на экране.
+    pub const fn frame(self) -> Rect {
+        self.frame_rect
     }
 
     // Отдаём размер проекта: его использует object geometry, а не разрешение viewport.
@@ -210,6 +215,9 @@ pub(super) fn show(
     if let Some(actions) = mask_canvas::show(ui, &placement, viewport, state, document, config) {
         // Печатать под ручками маски негде, а недопечатанный титр остался бы без анимации.
         state.title_tool.finish_writing();
+        return actions;
+    }
+    if let Some(actions) = color_canvas::show(ui, &placement, viewport, state, document, config) {
         return actions;
     }
     if let Some(actions) = title_canvas::show(ui, &placement, viewport, state, document, config) {

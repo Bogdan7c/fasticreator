@@ -98,6 +98,8 @@ mod speech_gaps;
 // Маршрут creative provider actions к controller без разрастания центрального app-модуля.
 mod creative_actions;
 // Подмодуль app-owned preview pipeline: snapshot документа, transport и gate свежих кадров.
+mod color_hand;
+mod color_probe;
 /// Маска: клавиши и открытие из инспектора.
 pub(crate) mod lut_file;
 mod mask_actions;
@@ -422,6 +424,7 @@ impl EditorApp {
         // Старый pointer snapshot и crop mode относятся к прежним ClipId и не переживают проект.
         self.state.canvas.reset();
         self.state.mask_tool.close();
+        self.state.color_hand.put_away();
         self.state.title_tool = Default::default();
         self.state.caption_length = None;
         self.state.speech_selection.clear();
@@ -1093,6 +1096,7 @@ impl EditorApp {
                     // Crop mode больше не имеет открытой transaction после любого commit пути.
                     self.state.canvas.finish_crop_mode();
                     self.state.mask_tool.finish_gesture();
+                    self.state.color_hand.release();
                     match self.controller.commit_gesture() {
                         // Подтверждённый жест сообщает, что именно он изменил.
                         GestureOutcome::Committed(change) => self.follow_change(&change),
@@ -1107,6 +1111,7 @@ impl EditorApp {
                     // Escape и Cancel должны убрать stale pointer snapshot до следующего кадра.
                     self.state.canvas.finish_crop_mode();
                     self.state.mask_tool.finish_gesture();
+                    self.state.color_hand.release();
                     match self.controller.cancel_gesture() {
                         // Вернувшийся документ может не содержать выделенного клипа.
                         GestureOutcome::Cancelled => self.resync_selection(),
@@ -1570,6 +1575,7 @@ impl EditorApp {
                 return;
             }
             self.follow_mask_keys(ui);
+            self.follow_hand_keys(ui);
             return;
         }
         if self.state.mask_tool.gesture().is_some() {

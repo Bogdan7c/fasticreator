@@ -13,7 +13,7 @@ use media_engine::time::MediaTime;
 use std::time::{Duration, Instant};
 
 /// Окно, в котором приборы считает видеокарта, а кадр наполовину белый, наполовину серый.
-fn window() -> Window {
+pub(in crate::app) fn window() -> Window {
     let mut window = Window::new();
     let painter = Painter::new(gpu(), Format::Rgba8, Finish::Repeatable).unwrap();
     let session = GpuSession {
@@ -31,11 +31,16 @@ fn window() -> Window {
     window
 }
 
-fn halves([left, right]: [u8; 2]) -> gpu::Texture {
+fn halves(levels: [u8; 2]) -> gpu::Texture {
+    painted(levels.map(|level| [level; 3]))
+}
+
+/// Картинка из двух цветов: левая половина и правая.
+pub(in crate::app) fn painted([left, right]: [[u8; 3]; 2]) -> gpu::Texture {
     let row: Vec<u8> = (0..64)
         .flat_map(|x| {
-            let level = if x < 32 { left } else { right };
-            [level, level, level, 255]
+            let [red, green, blue] = if x < 32 { left } else { right };
+            [red, green, blue, 255]
         })
         .collect();
     let size = PixelSize {
@@ -55,10 +60,19 @@ fn show(window: &mut Window, levels: [u8; 2]) {
 
 /// То же вместе с другими видами кадра.
 fn show_with_views(window: &mut Window, levels: [u8; 2], views: &[(LookPurpose, [u8; 2])]) {
-    let texture = halves(levels);
     let views = views.iter();
+    let views = views.map(|(purpose, levels)| (*purpose, halves(*levels)));
+    show_pictures(window, halves(levels), views.collect());
+}
+
+pub(in crate::app) fn show_pictures(
+    window: &mut Window,
+    texture: gpu::Texture,
+    views: Vec<(LookPurpose, gpu::Texture)>,
+) {
+    let views = views.into_iter();
     let views = views
-        .map(|(purpose, levels)| (purpose.tag(), halves(*levels)))
+        .map(|(purpose, picture)| (purpose.tag(), picture))
         .collect();
     let context = window.harness.ctx.clone();
     let frame = DeviceFrame {

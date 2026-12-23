@@ -8,7 +8,7 @@ mod on_picture;
 /// Цвет словами.
 mod words;
 
-pub(super) use on_picture::{PictureStage, show_on_picture};
+pub(super) use on_picture::{PictureStage, PointerWords, plate, show_on_picture};
 
 use crate::config::AppConfig;
 use crate::state::scopes::{LostDetail, PictureReading, ScopePlace, ScopesState};

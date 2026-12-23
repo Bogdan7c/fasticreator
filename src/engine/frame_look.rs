@@ -8,13 +8,14 @@ use super::{
     timeline::{clip_effects, to_project_time},
 };
 use crate::model::{
-    creative::EffectInstance,
+    creative::{EffectInstance, FolderOrder},
     ids::{ClipId, EffectId},
     mask::MaskStack,
     project::ClipContent,
     time::Time,
 };
 use color::{Domain, Lut, LutError, LutInput, RawStage};
+use effect_catalog::Id;
 use media_engine::{
     time::MediaTime,
     timeline::{EffectSource, Effects, MaskedEffect, VideoEffect},
@@ -32,6 +33,20 @@ pub(crate) enum FrameLook {
     Bare(Vec<ClipId>),
     /// Место, на которое действует правка: белое на чёрном. Без правки — весь клип.
     Reach(Vec<(ClipId, Option<EffectId>)>),
+    /// Клип таким, каким его видит инструмент открытой правки.
+    ToolInput(ToolInput),
+}
+
+/// Что видит инструмент: до него сработали прежние правки клипа и прежние ручки его собственной.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ToolInput {
+    pub(crate) clip: ClipId,
+    /// `None` — правки на клипе ещё нет, и ляжет она первой.
+    pub(crate) effect: Option<EffectId>,
+    /// Ручки, которые к этому времени ещё не сработали.
+    pub(crate) not_yet_applied: Vec<Id>,
+    /// Слои коррекции над клипом: они работают позже.
+    pub(crate) layers_above: Vec<ClipId>,
 }
 
 impl FrameLook {
@@ -41,7 +56,7 @@ impl FrameLook {
             Self::Finished => false,
             Self::WithoutEffects(effects) => !effects.is_empty(),
             Self::Bare(clips) => !clips.is_empty(),
-            Self::Reach(_) => true,
+            Self::Reach(_) | Self::ToolInput(_) => true,
         }
     }
 
@@ -73,7 +88,59 @@ impl FrameLook {
             Self::Bare(clips) if clips.contains(&clip.id()) => Effects::Constant(Vec::new()),
             Self::Bare(_) => Self::Finished.effects(clip, &permits),
             Self::Reach(places) => reach(clip, places),
+            Self::ToolInput(tool) if tool.layers_above.contains(&clip.id()) => {
+                Effects::Constant(Vec::new())
+            }
+            Self::ToolInput(tool) if tool.clip == clip.id() => tool.effects(clip, permits),
+            Self::ToolInput(_) => Self::Finished.effects(clip, &permits),
         }
+    }
+}
+
+impl ToolInput {
+    fn effects(&self, clip: &PlaybackClip, permits: EffectPermits) -> Effects<MaskedEffect> {
+        let stack = clip.effects();
+        let instances = stack.instances();
+        let place = instances.iter().position(|it| Some(it.id()) == self.effect);
+        let Some(place) = place else {
+            return Effects::Constant(Vec::new());
+        };
+        let own = Arc::new(self.unfinished(&instances[place]));
+        // Правки в папке «рядом» друг друга не видят: каждая берёт картинку до папки.
+        let is_beside = |other: &EffectInstance| {
+            let folder = own.folder().and_then(|folder| stack.folder(folder));
+            folder.is_some_and(|folder| folder.order == FolderOrder::SideBySide)
+                && other.folder() == own.folder()
+        };
+        let earlier = instances[..place].iter().filter(|other| !is_beside(other));
+        let earlier: Vec<EffectId> = earlier.map(EffectInstance::id).collect();
+        clip_effects(
+            clip,
+            Arc::new(move |effect: &EffectInstance, at| {
+                if effect.id() == own.id() {
+                    // Вся картинка, а не только место под маской: взяться можно и рядом с ней.
+                    return masked_effect(&own, at, &permits).map(|own| MaskedEffect {
+                        masks: Vec::new(),
+                        ..own
+                    });
+                }
+                let is_earlier = earlier.contains(&effect.id());
+                is_earlier
+                    .then(|| masked_effect(effect, at, &permits))
+                    .flatten()
+            }),
+        )
+    }
+
+    /// Правка, у которой сработали только ручки до инструмента.
+    fn unfinished(&self, instance: &EffectInstance) -> EffectInstance {
+        let mut unfinished = instance.clone();
+        for knob in instance.kind().knobs() {
+            if self.not_yet_applied.contains(&knob.id()) {
+                unfinished.hold_still(knob.id(), &knob.default());
+            }
+        }
+        unfinished
     }
 }
 
@@ -153,3 +220,7 @@ fn flood(table: &Flood, masks: Vec<media_engine::timeline::Mask>) -> Option<Mask
 #[cfg(test)]
 #[path = "frame_look_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tool_input_tests.rs"]
+mod tool_input_tests;

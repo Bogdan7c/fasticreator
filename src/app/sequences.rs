@@ -170,6 +170,7 @@ impl EditorApp {
         // Выделение, инструменты и начатые движения относятся к клипам прежнего монтажа.
         self.state.canvas.reset();
         self.state.mask_tool.close();
+        self.state.color_hand.put_away();
         self.state.title_tool = Default::default();
         self.state.timeline.cancel_interaction();
         self.state.timeline.clear_keyframe_selection();

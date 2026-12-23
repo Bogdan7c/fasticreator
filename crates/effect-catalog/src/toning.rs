@@ -100,6 +100,13 @@ impl WarperKnob {
         most: 2.0,
     };
 
+    /// Место узла, пока его не сдвинули: `[к синему, к красному]` в радиусах круга.
+    pub fn home([hues, rings]: [usize; 2], index: usize) -> [f32; 2] {
+        let turn = (index % hues) as f32 / hues as f32 * std::f32::consts::TAU;
+        let reach = (index / hues + 1) as f32 / rings as f32;
+        [turn.cos() * reach, turn.sin() * reach]
+    }
+
     /// Сколько оттенков и колец.
     pub fn size(&self) -> [usize; 2] {
         self.at_rest.size()

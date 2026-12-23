@@ -12,6 +12,8 @@ const DRAWING_OUT_OF_SIGHT: &str = "Move the playhead over the clip to draw its 
 
 impl EditorApp {
     pub(super) fn follow_mask_request(&mut self, request: MaskRequest) {
+        // На кадре работает что-то одно.
+        self.state.color_hand.put_away();
         match request {
             MaskRequest::Open(mask) => self.state.mask_tool.edit(mask),
             MaskRequest::Close => self.state.mask_tool.close(),

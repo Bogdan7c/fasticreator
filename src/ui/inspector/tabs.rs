@@ -7,7 +7,7 @@ use super::selection_view::InspectorSelection;
 use crate::config::AppConfig;
 use crate::model::effects::EffectTarget;
 use crate::widgets::segmented::segmented;
-use egui::{Margin, ScrollArea, Ui};
+use egui::{Context, Margin, ScrollArea, Ui};
 
 /// Поля содержимого от краёв панели.
 const BODY_MARGIN: Margin = Margin::symmetric(12, 4);
@@ -62,32 +62,46 @@ pub(super) fn choose(
     selection: &InspectorSelection<'_>,
     reveal: Option<InspectorTab>,
 ) -> InspectorTab {
-    let offered: Vec<_> = InspectorTab::ALL
-        .into_iter()
-        .filter(|tab| {
-            tab.target()
-                .is_none_or(|target| !selection.part(target).is_empty())
-        })
-        .collect();
-    // Вкладка общая для всех клипов: сменив выделение, пользователь остаётся на ней.
-    let id = egui::Id::new("inspector-tab");
-    let remembered = ui
-        .data(|memory| memory.get_temp::<InspectorTab>(id))
-        .unwrap_or(InspectorTab::Video);
-    let wanted = reveal.unwrap_or(remembered);
-    // Выбор не забывается, даже если у этого клипа такой вкладки нет.
-    let shown = if offered.contains(&wanted) {
-        wanted
-    } else {
-        offered.first().copied().unwrap_or(InspectorTab::Info)
-    };
+    let offered = offered(selection);
+    let shown = one_of(&offered, reveal.unwrap_or_else(|| remembered(ui.ctx())));
     let mut open = shown;
     let choices: Vec<_> = offered.iter().map(|tab| (*tab, tab.label())).collect();
     segmented(ui, &choices, &mut open, config);
     if reveal.is_some() || open != shown {
-        ui.data_mut(|memory| memory.insert_temp(id, open));
+        ui.data_mut(|memory| memory.insert_temp(memory_key(), open));
     }
     open
+}
+
+/// Вкладка, которая открыта для этого выделения.
+pub(super) fn shown(context: &Context, selection: &InspectorSelection<'_>) -> InspectorTab {
+    one_of(&offered(selection), remembered(context))
+}
+
+/// Вкладка общая для всех клипов: сменив выделение, пользователь остаётся на ней.
+fn memory_key() -> egui::Id {
+    egui::Id::new("inspector-tab")
+}
+
+fn remembered(context: &Context) -> InspectorTab {
+    let tab = context.data(|memory| memory.get_temp(memory_key()));
+    tab.unwrap_or(InspectorTab::Video)
+}
+
+fn offered(selection: &InspectorSelection<'_>) -> Vec<InspectorTab> {
+    let is_useful = |tab: &InspectorTab| {
+        tab.target()
+            .is_none_or(|target| !selection.part(target).is_empty())
+    };
+    InspectorTab::ALL.into_iter().filter(is_useful).collect()
+}
+
+/// Выбор не забывается, даже если у этого клипа такой вкладки нет.
+fn one_of(offered: &[InspectorTab], wanted: InspectorTab) -> InspectorTab {
+    if offered.contains(&wanted) {
+        return wanted;
+    }
+    offered.first().copied().unwrap_or(InspectorTab::Info)
 }
 
 /// То, что всегда на виду: вкладки и имя выделенного.

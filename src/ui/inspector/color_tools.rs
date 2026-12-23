@@ -99,7 +99,7 @@ pub(super) fn ranges(ui: &mut Ui, panel: &KnobPanel<'_>, knobs: &[&Knob], edits:
         Some(KnobValue::Vector4([place, ..])) => place,
         _ => 0.0,
     };
-    let Some(open) = chosen(ui, knobs) else {
+    let Some(open) = chosen(ui.ctx(), knobs) else {
         return;
     };
     let choices: Vec<_> = knobs
@@ -117,9 +117,9 @@ pub(super) fn ranges(ui: &mut Ui, panel: &KnobPanel<'_>, knobs: &[&Knob], edits:
         |line| swatches(line, &choices, &mut id, panel.config),
     );
     if id != open.id() {
-        choose(ui, knobs, id);
+        choose(ui.ctx(), knobs, id);
     }
-    if let Some(open) = chosen(ui, knobs) {
+    if let Some(open) = chosen(ui.ctx(), knobs) {
         show_knob(ui, panel, open, edits);
     }
 }

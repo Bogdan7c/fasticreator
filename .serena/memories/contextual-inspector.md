@@ -62,3 +62,9 @@
 - Tool tabs inside an effect: knob field `page` (`effect.toml`) → `ui/inspector/tool_pages.rs::open_page`; the open page and the chosen knob of a row live in egui temp memory, shared by all effects of the kind. `knobs.rs::stand_together` decides which neighbours are drawn as one block (wheels, ranges, curves with one `graph`). Blocks: `color_tools.rs` (graph, ranges, warper, title row with reset), widgets `widgets/shapes/{curve,backdrop,warper}.rs`, `widgets/swatches.rs`.
 - Tabs, segments and swatches are AccessKit `Button`s; a segment and its editor may share a name — tests take the lower/taller one.
 - Curves around the hue circle are `CurveEnds::Joined` values (`{"around": …}` in the project file); keep the ends with `Curve::with_points`.
+
+## Correction on the picture, the "hand" (2026-12)
+- State `state/color_hand.rs::ColorHand`; pure maths `editor/color_grip.rs::ColorGrip` (picked colour → knobs, pull → values); the open correction for the canvas: `inspector/open_correction.rs::with_open_correction`; gesture and words: `ui/preview/color_canvas.rs`; owner of requests and Escape: `app/color_hand.rs`.
+- The colour is asked from `FrameLook::ToolInput`, never from the shown frame. The answer arrives a few frames after the press: the grip is taken only then.
+- The hand, mask drawing and crop exclude each other; opening another project/sequence puts the hand away.
+- Tests: `editor/color_grip_tests.rs`, `app/color_hand_tests.rs` (window), `engine/tool_input_tests.rs` (render).

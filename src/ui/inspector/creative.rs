@@ -2,6 +2,7 @@
 //!
 //! Ручки эффектов рисует [`super::knobs`] по их описанию.
 
+use super::HandRequest;
 use super::applies_to::{self, EditedClips};
 use super::effect_list::EffectList;
 use super::effect_presets::{self, PresetMenu};
@@ -47,6 +48,7 @@ pub(super) struct EffectTools<'a> {
     pub(super) library: &'a EffectLibrary,
     pub(super) presets: &'a EffectPresets,
     pub(super) choice: &'a EffectChoice,
+    pub(super) hand: Selection,
 }
 
 /// Список правок клипа и ручки той, что открыта.
@@ -86,7 +88,7 @@ pub(super) fn show_effect_stack(
     match chosen {
         ChosenEffect::Offered => {
             ui.push_id(FIRST_CORRECTION, |ui| {
-                show_offered_correction(ui, config, &clips, tools.masks, availability, edits);
+                show_offered_correction(ui, config, &clips, tools, availability, edits);
             });
         }
         ChosenEffect::Placed(effect) => {
@@ -113,7 +115,7 @@ pub(super) fn show_effect_stack(
 }
 
 /// Какая правка открыта. У нескольких клипов открыть можно только ту, что есть у каждого.
-fn chosen_of(choice: &EffectChoice, clips: &EditedClips<'_>) -> Option<ChosenEffect> {
+pub(super) fn chosen_of(choice: &EffectChoice, clips: &EditedClips<'_>) -> Option<ChosenEffect> {
     let remembered = choice.of(clips.clip);
     let instances = clips.clip.effects().instances();
     let is_common = |chosen: &ChosenEffect| match chosen {
@@ -173,6 +175,7 @@ fn show_placed_effect(
         clips,
         instance,
         masks,
+        hand: tools.hand,
         library: tools.library,
         presets: PresetMenu {
             config,
@@ -204,23 +207,53 @@ fn show_offered_correction(
     ui: &mut Ui,
     config: &AppConfig,
     clips: &EditedClips<'_>,
-    masks: MaskPanel<'_>,
+    tools: EffectTools<'_>,
     availability: Availability,
     edits: &mut Edits,
 ) {
     let kind = EffectKind::from(BuiltInEffect::Correction);
     ui.horizontal(|row| {
         row.set_height(HEADER_HEIGHT);
-        row.label(RichText::new(kind.label()).color(config.theme.text_primary));
+        row.with_layout(Layout::right_to_left(Align::Center), |end| {
+            end.add_space(4.0);
+            hand_button(end, config, tools.hand, availability, edits);
+            end.with_layout(Layout::left_to_right(Align::Center), |rest| {
+                rest.label(RichText::new(kind.label()).color(config.theme.text_primary));
+            });
+        });
     });
     applies_to::show_offered(ui, config, clips);
     let panel = KnobPanel {
         config,
         owner: KnobOwner::Offered { clips, kind: &kind },
         availability,
-        frame_aspect: masks.frame.aspect_ratio(),
+        frame_aspect: tools.masks.frame.aspect_ratio(),
     };
     knobs::show(ui, &panel, edits);
+}
+
+/// Берёт и убирает руку, которая правит цвет прямо на кадре.
+fn hand_button(
+    ui: &mut Ui,
+    config: &AppConfig,
+    hand: Selection,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    let (hint, request) = match hand {
+        Selection::Normal => ("Edit on the picture: drag a color", HandRequest::TakeOut),
+        Selection::Selected => ("Finish editing on the picture", HandRequest::PutAway),
+    };
+    let spec = IconButtonSpec {
+        size: ICON_BUTTON,
+        kind: IconKind::Dropper,
+        color: config.theme.text_secondary,
+        selection: hand,
+        tooltip: hint,
+    };
+    if icon_button_with(ui, spec, availability, config).clicked() {
+        edits.hand = Some(request);
+    }
 }
 
 /// Строка с именем эффекта и его кнопками.
@@ -228,6 +261,7 @@ struct EffectRow<'a> {
     clips: &'a EditedClips<'a>,
     instance: &'a EffectInstance,
     masks: MaskPanel<'a>,
+    hand: Selection,
     library: &'a EffectLibrary,
     presets: PresetMenu<'a>,
 }
@@ -264,6 +298,9 @@ fn effect_header(
                 let button = icon_response(end, IconKind::Mask, hint, availability, config);
                 let owner = MaskOwner::Effect(effect);
                 add_mask_menu(&button, config, clip, owner, masks, edits);
+            }
+            if is_correction(instance) {
+                hand_button(end, config, effect_row.hand, availability, edits);
             }
             // Имя занимает остаток строки: у таблиц цвета оно бывает длиннее самой панели.
             end.with_layout(Layout::left_to_right(Align::Center), |rest| {

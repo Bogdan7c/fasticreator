@@ -15,6 +15,7 @@ use super::{
 };
 use crate::effect_library::EffectLibrary;
 use crate::effect_presets::EffectPresets;
+use crate::state::color_hand::ColorHand;
 use crate::state::effect_choice::{ChosenEffect, EffectChoice};
 use crate::state::effect_tile::{EffectTile, TileKey};
 use crate::title_styles::TitleStyles;
@@ -56,6 +57,8 @@ pub struct UiState {
     pub sequences: SequenceTrail,
     /// Открытая маска или контур, который рисуют.
     pub mask_tool: MaskTool,
+    /// Правка цвета прямо на кадре.
+    pub color_hand: ColorHand,
     /// Выделенные буквы титра и набор в просмотре.
     pub title_tool: TitleTool,
     /// Какие субтитры делали последними. `None` — ещё никаких.

@@ -3,10 +3,12 @@
 //! Работает, только пока прибор виден, и заново — лишь когда сменился кадр, размер или вид.
 //! Проигрыватель о нём не знает.
 use super::EditorApp;
+use super::color_probe::{Asked, ColorProbe};
 use super::frame_looks::LookPurpose;
 use super::presentation::PresentedFrame;
 use crate::config::AppTheme;
 use crate::gpu_textures::{GpuSession, GpuTextures, NativeTexture};
+use crate::state::color_hand::ColorHand;
 use crate::state::scopes::{LostDetail, PictureReading, ScopePlace, ScopeWish, ScopesState};
 use crate::ui::notices;
 use crate::workspace::WorkspaceAction;
@@ -35,7 +37,8 @@ impl ScopeDesk {
                 traces: None,
                 counts: Vec::new(),
                 over_picture: None,
-                probe: None,
+                pointer: ColorProbe::default(),
+                hand: ColorProbe::default(),
             }),
         }
     }
@@ -52,14 +55,16 @@ impl ScopeDesk {
         area: MeasuredArea,
         theme: &AppTheme,
         state: &mut ScopesState,
+        hand: &mut ColorHand,
     ) -> bool {
         let wishes = std::mem::take(&mut state.wishes);
         let frame = frame.and_then(|frame| Frame::of(frame, area));
         let (Some(worker), Some(frame)) = (&mut self.worker, frame) else {
             state.shown = Default::default();
+            hand.answer(None);
             return false;
         };
-        match worker.follow(&frame, wishes, theme, state) {
+        match worker.follow(&frame, wishes, theme, state, hand) {
             Ok(waits) => {
                 state.shown.problem = None;
                 waits
@@ -105,6 +110,8 @@ struct Frame<'a> {
     picture: &'a gpu::Texture,
     reach: Option<&'a gpu::Texture>,
     before: Option<&'a gpu::Texture>,
+    /// Каким кадр получает инструмент руки.
+    tool_input: Option<&'a gpu::Texture>,
 }
 
 impl<'a> Frame<'a> {
@@ -115,6 +122,7 @@ impl<'a> Frame<'a> {
             picture: view(LookPurpose::Measured).or(shown.source())?,
             reach: view(LookPurpose::Reach).filter(|_| area == MeasuredArea::Reach),
             before: view(LookPurpose::Before),
+            tool_input: view(LookPurpose::ToolInput),
         })
     }
 }
@@ -126,7 +134,10 @@ struct Worker {
     /// Счёт потерянных деталей по кадрам, начиная со старого.
     counts: Vec<Pending<Extremes>>,
     over_picture: Option<DrawnReading>,
-    probe: Option<Probe>,
+    /// Цвет, о котором говорят приборы.
+    pointer: ColorProbe,
+    /// Цвет, за который берётся рука.
+    hand: ColorProbe,
 }
 
 struct DrawnTraces {
@@ -146,20 +157,13 @@ struct DrawnReading {
     texture: NativeTexture,
 }
 
-struct Probe {
-    frame: u64,
-    at: [f32; 2],
-    answer: Pending<[f32; 3]>,
-    /// Ответ уже показан.
-    is_read: bool,
-}
-
 impl Worker {
     fn forget(&mut self) {
         self.traces = None;
         self.counts.clear();
         self.over_picture = None;
-        self.probe = None;
+        self.pointer = ColorProbe::default();
+        self.hand = ColorProbe::default();
     }
 
     fn follow(
@@ -168,12 +172,14 @@ impl Worker {
         wishes: BTreeMap<ScopePlace, ScopeWish>,
         theme: &AppTheme,
         state: &mut ScopesState,
+        hand: &mut ColorHand,
     ) -> Result<bool> {
         self.read_counts(state)?;
         self.draw_traces(frame, wishes, theme, state)?;
         self.draw_over_picture(frame, theme, state)?;
-        self.follow_pointer(frame, state)?;
-        Ok(!self.counts.is_empty() || self.probe.as_ref().is_some_and(|probe| !probe.is_read))
+        self.follow_pointer(frame, state, hand)?;
+        let is_asking = self.pointer.is_waiting() || self.hand.is_waiting();
+        Ok(!self.counts.is_empty() || is_asking)
     }
 
     /// Показывает счёт самого нового кадра, до которого дошла видеокарта.
@@ -307,33 +313,26 @@ impl Worker {
         Ok(())
     }
 
-    /// Узнаёт цвет под указателем. Новый вопрос ждёт ответа на прежний: при быстрой мыши иначе
-    /// не дождались бы ни одного.
-    fn follow_pointer(&mut self, frame: &Frame<'_>, state: &mut ScopesState) -> Result<()> {
-        let Some(at) = state.pointer else {
-            self.probe = None;
-            state.shown.probed = None;
-            return Ok(());
+    /// Узнаёт цвет под указателем: для приборов — показанный, для руки — на входе инструмента.
+    fn follow_pointer(
+        &mut self,
+        frame: &Frame<'_>,
+        state: &mut ScopesState,
+        hand: &mut ColorHand,
+    ) -> Result<()> {
+        let number = frame.number;
+        let asked = |picture, at| Asked {
+            number,
+            picture,
+            at,
         };
-        if let Some(probe) = self.probe.as_mut().filter(|probe| !probe.is_read) {
-            let Some(color) = probe.answer.poll()? else {
-                return Ok(());
-            };
-            probe.is_read = true;
-            state.shown.probed = Some(color);
-        }
-        let is_known = self
-            .probe
-            .as_ref()
-            .is_some_and(|probe| probe.frame == frame.number && probe.at == at);
-        if !is_known {
-            self.probe = Some(Probe {
-                frame: frame.number,
-                at,
-                answer: self.painter.probe(frame.picture, at)?,
-                is_read: false,
-            });
-        }
+        let shown = state.pointer.map(|at| asked(frame.picture, at));
+        self.pointer.follow(&mut self.painter, shown)?;
+        state.shown.probed = self.pointer.answer().map(|picked| picked.color);
+        let under_hand = frame.tool_input.zip(hand.asked());
+        let under_hand = under_hand.map(|(picture, at)| asked(picture, at));
+        self.hand.follow(&mut self.painter, under_hand)?;
+        hand.answer(self.hand.answer());
         Ok(())
     }
 }
@@ -375,7 +374,11 @@ impl EditorApp {
             state.adjusting = None;
         }
         let frame = self.frames.current();
-        if self.scopes.follow(frame, area, &self.config.theme, state) {
+        let hand = &mut self.state.color_hand;
+        if self
+            .scopes
+            .follow(frame, area, &self.config.theme, state, hand)
+        {
             context.request_repaint();
         }
     }
@@ -401,4 +404,4 @@ impl EditorApp {
 
 #[cfg(test)]
 #[path = "scope_desk_tests.rs"]
-mod tests;
+pub(super) mod tests;

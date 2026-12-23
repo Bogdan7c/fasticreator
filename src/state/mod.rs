@@ -25,6 +25,7 @@ pub mod player;
 // Подмодуль editor-overlay: режим crop и абсолютные стартовые значения canvas-жеста.
 pub mod canvas;
 /// Какую маску правят и какой контур рисуют.
+pub mod color_hand;
 pub mod mask_tool;
 /// Выделенные буквы титра и набор прямо в просмотре.
 pub mod title_tool;

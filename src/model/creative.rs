@@ -353,13 +353,19 @@ impl EffectInstance {
         })
     }
 
-    /// Ставит постоянное значение ручки. Неизвестная ручка ничего не меняет.
     /// Оставляет анимацию ручек отрезка `[start, end]`; его начало станет нулём.
     pub(crate) fn keep_animation(&mut self, start: Time, end: Time) {
         self.keyframes = self.keyframes.window(start, end);
         self.follow_start(start);
     }
 
+    /// Оставляет ручку стоять на одном значении, что бы ни говорили её ключи.
+    pub(crate) fn hold_still(&mut self, key: Id, value: &KnobValue) {
+        self.keyframes.retain(|parameter| parameter != key);
+        self.set_constant(key, value);
+    }
+
+    /// Ставит постоянное значение ручки. Неизвестная ручка ничего не меняет.
     pub(crate) fn set_constant(&mut self, key: Id, value: &KnobValue) {
         if let Some(kind) = self.kind.with_value(key, value) {
             self.kind = kind;

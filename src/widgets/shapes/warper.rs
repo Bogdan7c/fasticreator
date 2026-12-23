@@ -85,26 +85,18 @@ struct Circle {
 }
 
 impl Circle {
-    /// Место узла `[к синему, к красному]` в радиусах круга.
-    fn home(&self, index: usize) -> [f32; 2] {
-        let [hues, rings] = self.size;
-        let turn = (index % hues) as f32 / hues as f32 * TAU;
-        let reach = (index / hues + 1) as f32 / rings as f32;
-        [turn.cos() * reach, turn.sin() * reach]
-    }
-
     /// Красное сверху, а на экране вниз — это плюс.
     fn at(&self, [blue, red]: [f32; 2]) -> Pos2 {
         self.center + Vec2::new(blue, -red) * self.radius
     }
 
     fn shown(&self, index: usize, [blue, red]: [f32; 2]) -> Pos2 {
-        let home = self.home(index);
+        let home = WarperKnob::home(self.size, index);
         self.at([home[0] + blue, home[1] + red])
     }
 
     fn shift(&self, index: usize, to: Pos2) -> [f32; 2] {
-        let home = self.home(index);
+        let home = WarperKnob::home(self.size, index);
         let place = (to - self.center) / self.radius;
         [place.x - home[0], -place.y - home[1]]
     }

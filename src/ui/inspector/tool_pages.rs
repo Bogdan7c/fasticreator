@@ -2,10 +2,10 @@
 //!
 //! Что открыто, помнится до закрытия программы и общее для всех таких эффектов: перешёл на другую
 //! правку — остался на том же инструменте.
-use super::knobs::KnobPanel;
+use super::{knob_owner::KnobOwner, knobs::KnobPanel};
 use crate::widgets::segmented::{Mark, segmented_with_marks};
 use effect_catalog::{Id, Knob};
-use egui::{Ui, Vec2};
+use egui::{Context, Ui, Vec2};
 
 /// Ручки открытой вкладки и те, что видны на всех. У эффекта без вкладок это все ручки.
 pub(super) fn open_page<'a>(
@@ -28,15 +28,7 @@ pub(super) fn open_page<'a>(
     let Some((first, _)) = pages.first() else {
         return knobs;
     };
-    let effect = panel.owner.kind().settings();
-    let effect = effect.map(|settings| settings.effect().id());
-    let kept = egui::Id::new(("tool-page", effect));
-    let remembered = ui.data(|data| data.get_temp::<String>(kept));
-    let known = pages.iter().map(|(name, _)| *name);
-    let mut open = known
-        .into_iter()
-        .find(|name| Some(*name) == remembered.as_deref())
-        .unwrap_or(first);
+    let mut open = remembered(ui.ctx(), panel.owner, &knobs).unwrap_or(first);
     let before = open;
     let choices: Vec<_> = pages
         .iter()
@@ -45,10 +37,34 @@ pub(super) fn open_page<'a>(
     segmented_with_marks(ui, &choices, &mut open, panel.config);
     ui.add_space(4.0);
     if open != before {
+        let kept = page_memory(panel.owner);
         ui.data_mut(|data| data.insert_temp(kept, open.to_owned()));
     }
     let is_open = |knob: &&Knob| knob.page().is_none_or(|page| page == open);
     knobs.into_iter().filter(is_open).collect()
+}
+
+/// Ручки собственно открытой вкладки, без тех, что видны на всех.
+pub(super) fn shown_page<'a>(context: &Context, owner: KnobOwner<'a>) -> Vec<&'a Knob> {
+    let knobs = owner.shown_knobs();
+    let first = || knobs.iter().find_map(|knob| knob.page());
+    let open = remembered(context, owner, &knobs).or_else(first);
+    let is_open = |knob: &&Knob| knob.page() == open;
+    knobs.iter().copied().filter(is_open).collect()
+}
+
+/// Вкладка, которую открывали последней, если она у эффекта есть.
+fn remembered<'a>(context: &Context, owner: KnobOwner<'_>, knobs: &[&'a Knob]) -> Option<&'a str> {
+    let kept = page_memory(owner);
+    let name = context.data(|data| data.get_temp::<String>(kept))?;
+    let mut pages = knobs.iter().filter_map(|knob| knob.page());
+    pages.find(|page| *page == name)
+}
+
+fn page_memory(owner: KnobOwner<'_>) -> egui::Id {
+    let effect = owner.kind().settings();
+    let effect = effect.map(|settings| settings.effect().id());
+    egui::Id::new(("tool-page", effect))
 }
 
 /// Отметка ручки, которая стоит не на заводском месте.
@@ -60,16 +76,16 @@ pub(super) fn mark(panel: &KnobPanel<'_>, knob: &Knob) -> Mark {
 }
 
 /// Какая ручка из ряда открыта. `None` — ряд пуст.
-pub(super) fn chosen<'a>(ui: &Ui, knobs: &[&'a Knob]) -> Option<&'a Knob> {
+pub(super) fn chosen<'a>(context: &Context, knobs: &[&'a Knob]) -> Option<&'a Knob> {
     let first = knobs.first()?;
-    let kept = ui.data(|data| data.get_temp::<Id>(memory(first)));
+    let kept = context.data(|data| data.get_temp::<Id>(memory(first)));
     let remembered = knobs.iter().find(|knob| Some(knob.id()) == kept);
     Some(remembered.unwrap_or(first))
 }
 
-pub(super) fn choose(ui: &Ui, knobs: &[&Knob], id: Id) {
+pub(super) fn choose(context: &Context, knobs: &[&Knob], id: Id) {
     if let Some(first) = knobs.first() {
-        ui.data_mut(|data| data.insert_temp(memory(first), id));
+        context.data_mut(|data| data.insert_temp(memory(first), id));
     }
 }
 
@@ -85,7 +101,7 @@ pub(super) fn switch<'a>(
     knobs: &[&'a Knob],
     width: f32,
 ) -> Option<&'a Knob> {
-    let open = chosen(ui, knobs)?;
+    let open = chosen(ui.ctx(), knobs)?;
     if knobs.len() < 2 {
         return Some(open);
     }
@@ -98,7 +114,7 @@ pub(super) fn switch<'a>(
         segmented_with_marks(line, &choices, &mut id, panel.config);
     });
     if id != open.id() {
-        choose(ui, knobs, id);
+        choose(ui.ctx(), knobs, id);
     }
-    chosen(ui, knobs)
+    chosen(ui.ctx(), knobs)
 }

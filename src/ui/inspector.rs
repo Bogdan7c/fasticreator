@@ -22,6 +22,8 @@ mod live_preview;
 mod lut;
 mod masks;
 mod name_field;
+/// Открытая коррекция для руки на кадре.
+mod open_correction;
 mod rows;
 mod sections;
 /// Ручки-кривые, градиенты и сетки.
@@ -43,6 +45,7 @@ pub use effect_list::EffectListRequest;
 pub use effect_presets::PresetRequest;
 pub use live_preview::{LivePreview, PreviewPlace};
 pub use masks::MaskRequest;
+pub(super) use open_correction::{OpenCorrection, with_open_correction};
 pub use titles::{FontTarget, TitleRequest};
 
 use egui::Ui;
@@ -66,8 +69,16 @@ pub struct InspectorOutcome {
     pub play: Option<TimeRange>,
     /// Действие, общее с меню и клавиатурой.
     pub request: Option<EditorActionRequest>,
+    pub hand: Option<HandRequest>,
     /// Прибор для ручки, которую начали крутить.
     pub scope: Option<ScopeKind>,
+}
+
+/// Что сделать с рукой на кадре.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HandRequest {
+    TakeOut,
+    PutAway,
 }
 
 use crate::config::AppConfig;
@@ -77,6 +88,7 @@ use crate::model::time::{Time, TimeRange};
 use crate::state::UiState;
 use crate::state::effect_note::{EffectAction, EffectSubject};
 use crate::ui::editor_request::EditorActionRequest;
+use crate::widgets::control::Selection;
 use crate::workspace::scopes::ScopeKind;
 
 /// Вид содержимого инспектора. У разных видов разный набор ручек, поэтому прокрутка у каждого своя:
@@ -146,6 +158,7 @@ pub fn show(
         effect_notes: &state.effect_notes,
         effect_presets: &state.effect_presets,
         effect_choice: &state.effect_choice,
+        color_hand: Selection::of(state.color_hand.is_out()),
     };
     let mut outcome = sections::show(
         ui,

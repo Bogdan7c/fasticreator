@@ -1,5 +1,6 @@
 //! Общие строки инспектора: заголовок секции и «название, ползунок, число».
 
+use super::HandRequest;
 use super::effect_list::EffectListRequest;
 use super::effect_presets::PresetRequest;
 use super::live_preview::LivePreview;
@@ -86,6 +87,7 @@ pub(super) struct Edits {
     pub(super) seek: Option<Time>,
     pub(super) mask: Option<MaskRequest>,
     pub(super) title: Option<TitleRequest>,
+    pub(super) hand: Option<HandRequest>,
     /// Что просят сделать с эффектом, кроме правки ручек.
     pub(super) effect: Option<(EffectSubject, EffectAction)>,
     pub(super) effect_list: Option<EffectListRequest>,

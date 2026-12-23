@@ -62,6 +62,8 @@ pub(crate) struct ToolPanels<'a> {
     pub(crate) effect_notes: &'a HashMap<EffectSubject, Vec<EffectNote>>,
     pub(crate) effect_presets: &'a EffectPresets,
     pub(crate) effect_choice: &'a EffectChoice,
+    /// Работает ли рука на кадре.
+    pub(crate) color_hand: Selection,
 }
 
 impl<'a> ToolPanels<'a> {
@@ -72,6 +74,7 @@ impl<'a> ToolPanels<'a> {
             library: self.effects,
             presets: self.effect_presets,
             choice: self.effect_choice,
+            hand: self.color_hand,
         }
     }
 }
@@ -237,6 +240,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         seek,
         mask,
         title,
+        hand,
         effect,
         effect_list,
         preset,
@@ -263,6 +267,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         seek,
         mask,
         title,
+        hand,
         effect,
         effect_list,
         preset,

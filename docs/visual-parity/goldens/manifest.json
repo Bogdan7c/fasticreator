@@ -357,37 +357,37 @@
     },
     {
       "file": "wheels.png",
-      "sha256": "5d4d27457a4741b7985ed16035b95b4a7458be8c6d8edcfb3b21ef35ec0c5d0f",
+      "sha256": "0711319eab42f92c1b2be7fb54e66e5d94cb54c4d9249a9c370c2432600c2809",
       "pixels": "1360x1100"
     },
     {
       "file": "light-wheels.png",
-      "sha256": "5746de78c82e5b4d2521f13d71010b2248163e6fe18757173ab259b0fb73c588",
+      "sha256": "da0b546debdc53946e16b80236ba7865c184cce89bd10b2d7cfac029188dc6a0",
       "pixels": "1360x1100"
     },
     {
       "file": "wheels-low-window.png",
-      "sha256": "299bfdcea6cfd76ba74241560010a05d055960404423cbcaa146c702f0a77002",
+      "sha256": "0f4898102a4ea20a78b72576631d9df68cbe42f78603b5feb53d822c9c1edb6d",
       "pixels": "1280x640"
     },
     {
       "file": "color-curves.png",
-      "sha256": "d60fb006e6e0c3d362d8aaf81892effd9abe98bcd25d208ee8d07bbda777f097",
+      "sha256": "c491b194d3277ac8e76ada7365f950e5268c519b45fa8f8ecd734a3997721ea6",
       "pixels": "1360x1100"
     },
     {
       "file": "color-hue.png",
-      "sha256": "718ca9f691c8bce106a3e76e058191c3a4b5e856f840a7c5ab931d543a237faf",
+      "sha256": "69187af61495bb703e4e2dfdbb1e1b3940ce07880e4e73ba886a2d63e8b2b9aa",
       "pixels": "1360x1100"
     },
     {
       "file": "color-ranges.png",
-      "sha256": "09de7138e37fdb97af20bcd8ba481598ab6fa00ed8c2c82010381d620a5a904d",
+      "sha256": "3e7cfb64fddd5882a24df7a17b8eb64f8f1f6b4a60c4b3d270d45db7e1285ac8",
       "pixels": "1360x1100"
     },
     {
       "file": "color-warper.png",
-      "sha256": "4f461a1d475d1824dc331064315969f57bcff335163a4c7f869792c595f215cc",
+      "sha256": "990de5b848a0bfde2f7b89f52800e3c1fbe88a47fe44566691c38a148da4d5ae",
       "pixels": "1360x1100"
     },
     {
@@ -417,7 +417,7 @@
     },
     {
       "file": "shared-corrections.png",
-      "sha256": "a44b5a04a350e45a0cad9c3eae03e2e4e786ad154b4682a3b8c018925f3596de",
+      "sha256": "6e3cb523eb2be5bdd004b97a35a13f50cb497ace1e04359ce957cbc9d71c93f0",
       "pixels": "1360x1100"
     }
   ],

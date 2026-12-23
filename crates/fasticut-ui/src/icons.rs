@@ -63,6 +63,8 @@ pub enum IconKind {
     Dice,
     /// Круг в кадре: маска.
     Mask,
+    /// Пипетка: взяться за цвет на кадре.
+    Dropper,
     // Корзина: удаление источника из библиотеки.
     Trash,
     Folder,
@@ -202,6 +204,32 @@ pub fn draw_icon_state(
             painter.rect_stroke(face, 2.5, Stroke::new(1.2, color), egui_stroke_kind());
             for along in [-3.0, 0.0, 3.0] {
                 painter.circle_filled(center + Vec2::splat(along), 1.1, color);
+            }
+        }
+        IconKind::Dropper => {
+            // Пипетка: груша справа сверху, поясок поперёк и трубка к левому нижнему углу.
+            let along = Vec2::new(1.0, -1.0) / f32::sqrt(2.0);
+            let across = along.rot90();
+            let tip = center - along * 7.0;
+            painter.line_segment(
+                [center + along * 3.0, center + along * 6.5],
+                Stroke::new(4.4, color),
+            );
+            let collar = center + along * 2.0;
+            stroke_segment(
+                painter,
+                collar - across * 3.6,
+                collar + across * 3.6,
+                stroke,
+            );
+            for side in [-1.6, 1.6] {
+                stroke_segment(
+                    painter,
+                    collar + across * side,
+                    tip + across * side + along * 2.0,
+                    stroke,
+                );
+                stroke_segment(painter, tip + across * side + along * 2.0, tip, stroke);
             }
         }
         IconKind::Mask => {
