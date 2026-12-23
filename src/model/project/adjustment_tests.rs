@@ -190,9 +190,7 @@ fn layers_are_not_joined_by_transitions() {
     let mut film = film();
     let left = film.layer(BuiltInEffect::Tint, range(1.0, 3.0));
     let right = film.layer(BuiltInEffect::Vignette, range(3.0, 5.0));
-    let dissolve = crate::model::creative::TransitionKind::BuiltIn(
-        crate::model::effects::BuiltInTransition::CrossDissolve,
-    );
+    let dissolve = crate::test_support::transition("cross_dissolve");
     let refused = film
         .project
         .add_transition(left, right, seconds(1.0), dissolve);

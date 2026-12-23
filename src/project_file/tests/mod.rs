@@ -19,3 +19,4 @@ mod mix;
 mod source_color;
 mod speech;
 mod speed;
+mod transitions;

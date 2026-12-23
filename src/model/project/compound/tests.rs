@@ -1,8 +1,8 @@
 //! Составные клипы глазами монтажа: свернул, правил внутри, развернул, отделил.
 
 use super::*;
-use crate::model::creative::{EffectKind, TransitionKind};
-use crate::model::effects::{BuiltInEffect, BuiltInTransition};
+use crate::model::creative::EffectKind;
+use crate::model::effects::BuiltInEffect;
 use crate::model::ids::ClipId;
 use crate::model::ids::MediaId;
 use crate::model::media::MediaSourceSpec;
@@ -387,7 +387,7 @@ fn retimed_compound_is_not_broken_apart() {
 #[test]
 fn transitions_go_inside_or_pass_to_the_compound_and_back() {
     let (mut project, clips) = row_of_clips(3);
-    let dissolve = || TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve);
+    let dissolve = || crate::test_support::transition("cross_dissolve");
     let inner = project
         .add_transition(clips[0], clips[1], seconds(1.0), dissolve())
         .unwrap();
@@ -597,7 +597,7 @@ fn both_transitions_survive_a_change_of_length_inside() {
         };
         let clips = [put(0.0), put(4.0)];
         let (inside, folded) = fold(&mut project, &clips[..1]);
-        let dissolve = || TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve);
+        let dissolve = || crate::test_support::transition("cross_dissolve");
         let sound = project.linked_partners(clips[1])[0];
         for (left, right) in [(folded[0], clips[1]), (folded[1], sound)] {
             project

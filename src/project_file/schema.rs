@@ -419,6 +419,8 @@ pub struct EffectCopyFile {
 pub enum EffectKindFile {
     /// Эффект каталога: значения ручек по их ключам.
     BuiltIn {
+        /// До каталога переходов их имя лежало в поле `transition`.
+        #[serde(alias = "transition")]
         effect: String,
         #[serde(default)]
         values: KnobValuesFile,
@@ -461,21 +463,7 @@ pub struct TransitionFile {
     pub outgoing: u64,
     pub incoming: u64,
     pub duration_ticks: i64,
-    pub kind: TransitionKindFile,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum TransitionKindFile {
-    BuiltIn {
-        transition: String,
-    },
-    // Вид из версий без видеодвижка: читается как растворение, больше не пишется.
-    TestCrossfade,
-    Unknown {
-        provider_id: String,
-        kind_id: String,
-    },
+    pub kind: EffectKindFile,
 }
 
 // Полуоткрытый интервал времени в файле: начало и конец в тиках.

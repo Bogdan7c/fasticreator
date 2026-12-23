@@ -142,7 +142,7 @@ impl EditorApp {
     pub(super) fn follow_effect_tiles(&mut self, context: &egui::Context) {
         if matches!(
             self.state.library.tab,
-            LibraryTab::Effects | LibraryTab::Color
+            LibraryTab::Effects | LibraryTab::Color | LibraryTab::Transitions
         ) {
             let own = self
                 .state
@@ -150,7 +150,8 @@ impl EditorApp {
                 .own()
                 .iter()
                 .filter_map(OwnEffect::effect);
-            let effects = built_in::effects().iter().chain(own);
+            let ours = built_in::effects().iter().chain(built_in::transitions());
+            let effects = ours.chain(own);
             self.effect_tiles
                 .follow(effects, self.playback.effect_permits());
         }
@@ -212,7 +213,7 @@ mod tests {
         shop.wait("свой эффект", |window| {
             Shop::has_tile(window, NAME)
         });
-        let drawn = built_in::effects().iter();
+        let drawn = built_in::effects().iter().chain(built_in::transitions());
         let drawn = drawn.filter(|effect| !effect.passes().is_empty()).count();
         let tiles = |window: &crate::app::editing_tests::Window| {
             window.harness.state().state.effect_tiles.clone()

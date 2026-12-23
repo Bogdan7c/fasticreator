@@ -1,0 +1,22 @@
+format_version = 1
+id = "fade_black"
+name = "Fade through black"
+about = "The picture goes dark and the next clip appears from it"
+category = "Dissolve"
+applies_to = "cut"
+tags = ["dip to black", "dip to color", "dark"]
+
+[[knob]]
+id = "color"
+name = "Color"
+about = "The color between the clips"
+type = "color"
+space = "screen"
+default = "#000000"
+
+[[pass]]
+shader = "fade.wgsl"
+with = ["incoming"]
+
+[tile]
+progress = 0.35

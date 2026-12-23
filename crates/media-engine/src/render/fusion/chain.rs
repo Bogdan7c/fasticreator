@@ -1,6 +1,6 @@
 //! Цепочка эффектов над одной картинкой. Копит шаги и рисует их как можно меньшим числом
 //! проходов.
-use super::{Input, Parameters, Program, Reads, shader::EffectShader};
+use super::{Input, Parameters, Program, Reads, program::Clock, shader::EffectShader};
 use crate::effect_cost::EffectCost;
 use crate::time::MediaTime;
 use crate::{
@@ -17,6 +17,9 @@ use gpu::{Draw, Graph, Image, Load, Sampler};
 /// Сколько картинок читает один проход. Любой драйвер обязан принять 16; запас оставлен
 /// тому, что добавит сам рендер.
 const MAX_TEXTURES: usize = 12;
+
+/// Эффекту, который не переход, идти некуда: он уже на месте.
+const ARRIVED: f32 = 1.0;
 
 /// Дополнительная картинка эффекта.
 #[derive(Clone, Copy, Debug)]
@@ -125,6 +128,8 @@ pub(in crate::render) struct Chain {
     time: f64,
     /// На сколько секунд следующие шаги опережают клип.
     head_start: f64,
+    /// Доля пройденного пути, если цепочка — переход.
+    progress: f32,
     /// Шаги, которые ещё не нарисованы и поместятся в один проход.
     steps: Vec<Step>,
     /// Эффекты, которые применить не удалось: картинка без них лучше чёрного экрана.
@@ -138,6 +143,7 @@ impl Chain {
             tone: picture.tone,
             time: 0.0,
             head_start: 0.0,
+            progress: ARRIVED,
             picture: Some(picture),
             picture_size: size,
             size,
@@ -153,6 +159,7 @@ impl Chain {
             tone,
             time: 0.0,
             head_start: 0.0,
+            progress: ARRIVED,
             picture: None,
             picture_size: size,
             size,
@@ -168,6 +175,22 @@ impl Chain {
     /// Сколько секунд идёт клип: по этому времени живут эффекты, которые движутся сами.
     pub(in crate::render) const fn set_time(&mut self, seconds: f64) {
         self.time = seconds;
+    }
+
+    pub(in crate::render) const fn set_progress(&mut self, progress: f32) {
+        self.progress = progress;
+    }
+
+    /// Дальше цепочка работает над другой картинкой. Всё, что нарисовано до этого, остаётся у
+    /// того, кто забрал его через `settle`.
+    pub(in crate::render) fn start_over(&mut self, graph: &Graph, picture: Picture) {
+        self.steps.clear();
+        let size = graph.size(picture.image);
+        self.picture_size = PixelSize {
+            width: size.width,
+            height: size.height,
+        };
+        self.picture = Some(picture);
     }
 
     /// Следующие шаги принадлежат эффекту, который к началу клипа шёл уже `head_start`: у клипа
@@ -233,6 +256,12 @@ impl Chain {
                 return Ok(());
             }
         };
+        // Картинку, которую шейдер читает сам, перевести по дороге нельзя: она нужна готовой.
+        for (extra, wanted) in step.extras.iter_mut().zip(signature.inputs()) {
+            if let (Extra::Colour(picture), Input::Picture(space)) = (extra, wanted) {
+                *picture = converted(passes, graph, *picture, *space)?;
+            }
+        }
         step.time = signature
             .moves
             .then_some((self.time + self.head_start) as f32);
@@ -365,7 +394,10 @@ impl Chain {
             parameters: program.pack(
                 texel,
                 self.tone,
-                time,
+                Clock {
+                    time,
+                    progress: self.progress,
+                },
                 steps.iter().map(|step| &step.parameters),
             ),
             vertices: 3,
@@ -378,4 +410,22 @@ impl Chain {
         });
         self.picture_size = size;
     }
+}
+
+/// Та же картинка в виде `wanted`.
+fn converted(
+    passes: &mut Passes,
+    graph: &mut Graph,
+    picture: Picture,
+    wanted: Space,
+) -> Result<Picture> {
+    if picture.space == wanted {
+        return Ok(picture);
+    }
+    let size = graph.size(picture.image);
+    let size = PixelSize {
+        width: size.width,
+        height: size.height,
+    };
+    Chain::over(picture, size).settle_as(passes, graph, wanted)
 }

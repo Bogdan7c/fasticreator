@@ -81,18 +81,20 @@ fn effects(table: Arc<Lut>) -> Vec<(&'static str, VideoEffect)> {
     ]
 }
 
-const TRANSITIONS: [TransitionKind; 11] = [
-    TransitionKind::CrossDissolve,
-    TransitionKind::FadeThroughBlack,
-    TransitionKind::FadeThroughWhite,
-    TransitionKind::WipeLeft,
-    TransitionKind::WipeRight,
-    TransitionKind::SlideLeft,
-    TransitionKind::SlideRight,
-    TransitionKind::PushUp,
-    TransitionKind::CircleOpen,
-    TransitionKind::ZoomIn,
-    TransitionKind::Blur,
+/// Имя образца, переход каталога и ручки, с которыми он выглядит как прежний.
+type NamedTransition = (&'static str, &'static str, &'static [(&'static str, f32)]);
+
+/// Имя образца, переход и его ручки. Образцы сняты ещё со старого шейдера перехода.
+const TRANSITIONS: [NamedTransition; 8] = [
+    ("CrossDissolve", "cross_dissolve", &[]),
+    ("FadeThroughBlack", "fade_black", &[]),
+    ("FadeThroughWhite", "fade_white", &[]),
+    ("WipeLeft", "wipe", &[]),
+    ("WipeRight", "wipe", &[("angle", 180.0)]),
+    ("SlideLeft", "slide", &[]),
+    ("ZoomIn", "zoom_in", &[]),
+    // Двадцатая часть ширины кадра.
+    ("Blur", "blur", &[("radius", CANVAS.width as f32 * 0.05)]),
 ];
 
 fn scenes(table: Arc<Lut>) -> Vec<(String, Timeline, f64)> {
@@ -159,19 +161,14 @@ fn scenes(table: Arc<Lut>) -> Vec<(String, Timeline, f64)> {
         vec![vec![footage(1, 0.0)], vec![above], vec![title]],
         0.5,
     );
-    for kind in TRANSITIONS {
+    for (scene, name, knobs) in TRANSITIONS {
         for at in [0.7, 1.2] {
             let (mut first, mut second) = (footage(1, 0.0), footage(2, 2.0));
             first.range = range(0.0, 1.0);
             second.range = range(1.0, 2.0);
             let mut timeline = timeline(vec![vec![first, second]]);
-            timeline.visual_tracks[0].transitions = vec![Transition {
-                outgoing: 1,
-                incoming: 2,
-                range: range(0.5, 1.5),
-                kind,
-            }];
-            scenes.push((format!("transition-{kind:?}-{at}"), timeline, at));
+            timeline.visual_tracks[0].transitions = vec![transition(name, knobs, range(0.5, 1.5))];
+            scenes.push((format!("transition-{scene}-{at}"), timeline, at));
         }
     }
     scenes

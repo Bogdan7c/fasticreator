@@ -13,7 +13,10 @@ mod tile;
 #[cfg(test)]
 mod tests;
 
-use crate::{Effect, EffectFiles, EffectTarget, Id, knob::MIX};
+use crate::{
+    Effect, EffectFiles, EffectTarget, Id, Role,
+    knob::{MIX, PACE},
+};
 use error::Place;
 pub use error::{DescriptionError, Problem};
 use fields::{EffectFields, TargetField};
@@ -82,21 +85,24 @@ impl Effect {
         check_text(&fields.about, MAX_ABOUT).map_err(field("about"))?;
         check_text(&fields.category, MAX_NAME).map_err(field("category"))?;
         let id = id_of(&fields.id).map_err(field("id"))?;
-        let target = match fields.applies_to {
-            TargetField::Picture => EffectTarget::Picture,
-            TargetField::Sound => EffectTarget::Sound,
+        let (role, target) = match fields.applies_to {
+            TargetField::Picture => (Role::Clip, EffectTarget::Picture),
+            TargetField::Sound => (Role::Clip, EffectTarget::Sound),
+            TargetField::Cut => (Role::Cut, EffectTarget::Picture),
         };
-        let mut knobs = knobs::read(text, fields.knobs)?;
-        let tile = tile::read(fields.tile, &knobs)?;
+        let mut knobs = knobs::read(text, role, fields.knobs)?;
+        let tile = tile::read(fields.tile, role, &knobs)?;
         let has_passes = !fields.passes.is_empty();
-        let passes = passes::read(&files, id, fields.passes, &knobs)?;
+        let passes = passes::read(&files, id, fields.passes, role, &knobs)?;
         match (target, drawing) {
             (EffectTarget::Picture, Drawing::ByPasses) if !has_passes => {
                 return Err(whole(Problem::NoPasses));
             }
             (EffectTarget::Picture, Drawing::ByPasses) => {
-                let mix = id_of(MIX).map_err(whole)?;
-                knobs.push(knobs::mix(mix));
+                knobs.push(match role {
+                    Role::Clip => knobs::mix(id_of(MIX).map_err(whole)?),
+                    Role::Cut => knobs::pace(id_of(PACE).map_err(whole)?),
+                });
             }
             (EffectTarget::Sound, _) | (_, Drawing::ByRenderer) if has_passes => {
                 return Err(field("pass")(Problem::Excess { field: "pass" }));
@@ -108,6 +114,7 @@ impl Effect {
             name: fields.name,
             about: fields.about,
             category: fields.category,
+            role,
             target,
             tags: fields.tags,
             version: fields.version,

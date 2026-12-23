@@ -158,13 +158,12 @@ fn mix(
 ) -> Result<Image> {
     let target = canvas(graph, size);
     let mut slots = EMPTY_SLOTS;
-    // Нулевой переход — простое растворение: ровно то, что нужно двум кадрам.
     slots[0][1] = share;
     passes.add(
         graph,
         PassRequest {
             label: "Frame blending",
-            shader: Shader::Transition,
+            shader: Shader::Dissolve,
             target,
             load: Load::Clear(TRANSPARENT),
             first: before,

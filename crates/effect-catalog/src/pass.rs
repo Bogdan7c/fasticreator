@@ -9,6 +9,8 @@ pub struct Pass {
     pub(crate) id: Option<Id>,
     pub(crate) shader: Shader,
     pub(crate) canvas: Canvas,
+    /// Картинка, с которой проход начинает. `None` — та, которую оставил предыдущий.
+    pub(crate) over: Option<PassPicture>,
     pub(crate) pictures: Vec<PassPicture>,
     /// Постоянные поля `Params`: так один шейдер служит нескольким проходам.
     pub(crate) values: Vec<(&'static str, KnobValue)>,
@@ -26,6 +28,10 @@ impl Pass {
 
     pub const fn canvas(&self) -> Canvas {
         self.canvas
+    }
+
+    pub const fn over(&self) -> Option<PassPicture> {
+        self.over
     }
 
     /// Картинки, которые шейдер получает после основной.
@@ -90,11 +96,13 @@ pub enum Canvas {
     Within { knob: Id, most: f32 },
 }
 
-/// Откуда проход берёт дополнительную картинку.
+/// Готовая картинка, на которую проход ссылается по имени.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PassPicture {
-    /// Какой она была до эффекта.
+    /// Какой она была до эффекта. У перехода это уходящий клип.
     Original,
+    /// Приходящий клип перехода.
+    Incoming,
     /// Какой её оставил названный проход.
     Pass(Id),
 }

@@ -11,7 +11,6 @@
 use egui::{Panel, ScrollArea, Ui};
 
 // Импортируем панели окна: каждая рисует свою зону.
-use crate::state::effect_note::EffectSubject;
 use crate::state::player::TransportAction;
 use crate::ui::{inspector, left_library, preview, status_bar, timeline, top_bar, window_frame};
 // Импортируем помощники рамок панелей.
@@ -302,7 +301,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
         app.follow_title_request(request);
     }
     if let Some((effect, action)) = inspector.effect {
-        app.apply_effect_action(EffectSubject::Placed(effect), action);
+        app.apply_effect_action(effect, action);
     }
     if let Some(request) = inspector.preset {
         app.follow_preset_request(request);

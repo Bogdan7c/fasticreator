@@ -144,6 +144,7 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::EffectNotFound { .. } => "That effect instance no longer exists.",
         ClipOpError::EffectPlacementNotFound { .. } => "The effect order target no longer exists.",
         ClipOpError::TransitionNotFound { .. } => "That transition no longer exists.",
+        ClipOpError::TransitionKindInvalid => "That effect cannot join two clips.",
         ClipOpError::TransitionBoundaryInvalid => {
             "A transition needs two adjacent clips on the same track."
         }

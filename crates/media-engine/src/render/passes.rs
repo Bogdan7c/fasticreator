@@ -48,7 +48,7 @@ pub(super) enum Shader {
     Mask,
     /// Грубая карта расстояний до контура маски.
     ContourField,
-    Transition,
+    Dissolve,
     Screen,
     LumaPlane,
     ChromaPlane,
@@ -68,7 +68,7 @@ impl Shader {
             }
             Self::Blend => ("blend.wgsl", include_str!("shaders/blend.wgsl")),
             Self::Mask | Self::ContourField => ("mask.wgsl", include_str!("shaders/mask.wgsl")),
-            Self::Transition => ("transition.wgsl", include_str!("shaders/transition.wgsl")),
+            Self::Dissolve => ("dissolve.wgsl", include_str!("shaders/dissolve.wgsl")),
             Self::Screen | Self::LumaPlane | Self::ChromaPlane => {
                 ("output.wgsl", include_str!("shaders/output.wgsl"))
             }
@@ -87,7 +87,7 @@ impl Shader {
             Self::Blend => ("fullscreen", "blend"),
             Self::Mask => ("fullscreen", "mask"),
             Self::ContourField => ("fullscreen", "contour_field"),
-            Self::Transition => ("fullscreen", "transition"),
+            Self::Dissolve => ("fullscreen", "dissolve"),
             Self::Screen => ("fullscreen", "screen"),
             Self::LumaPlane => ("fullscreen", "luma_plane"),
             Self::ChromaPlane => ("fullscreen", "chroma_plane"),

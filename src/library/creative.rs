@@ -5,11 +5,11 @@
 
 use crate::effect_library::EffectLibrary;
 use crate::library::{LibraryTab, search::Facts};
-use crate::model::effects::{BuiltInTransition, EffectCategory};
+use crate::model::effects::EffectCategory;
 use crate::model::time::{TICKS_PER_SECOND, Time};
 use crate::state::effect_tile::EffectTile;
 use crate::title_styles::{StylePlace, TitleStyles};
-use effect_catalog::{Effect, EffectTarget, Fingerprint, Id, built_in};
+use effect_catalog::{Effect, EffectTarget, Fingerprint, Id, Role, built_in};
 use std::{
     collections::{BTreeSet, HashMap},
     sync::Arc,
@@ -46,14 +46,26 @@ pub enum CreativeEntry {
     },
     /// Таблица цвета: файл спрашивает приложение.
     LutFile,
-    Transition(BuiltInTransition),
+    /// Переход: такой же эффект каталога, но кладут его на склейку.
+    Transition(Id),
 }
 
 impl CreativeEntry {
     pub fn effect(effect: &Effect) -> Self {
-        Self::Effect {
-            id: effect.id(),
-            target: effect.target(),
+        match effect.role() {
+            Role::Cut => Self::Transition(effect.id()),
+            Role::Clip => Self::Effect {
+                id: effect.id(),
+                target: effect.target(),
+            },
+        }
+    }
+
+    /// Имя эффекта или перехода в каталоге.
+    pub const fn effect_id(self) -> Option<Id> {
+        match self {
+            Self::Effect { id, .. } | Self::Transition(id) => Some(id),
+            Self::Title | Self::Subtitle | Self::TitleStyle(_) | Self::LutFile => None,
         }
     }
 
@@ -63,7 +75,7 @@ impl CreativeEntry {
             name: self.label(shelves),
             ..Facts::default()
         };
-        let Self::Effect { id, .. } = self else {
+        let Some(id) = self.effect_id() else {
             return named;
         };
         shelves.effects.effect(id).map_or(named.clone(), |effect| {
@@ -82,9 +94,10 @@ impl CreativeEntry {
             Self::Title => "Title",
             Self::Subtitle => "Subtitle",
             Self::TitleStyle(place) => shelves.styles.get(place).map_or("", |style| &style.name),
-            Self::Effect { id, .. } => shelves.effects.effect(id).map_or("", |it| it.name()),
+            Self::Effect { id, .. } | Self::Transition(id) => {
+                shelves.effects.effect(id).map_or("", |it| it.name())
+            }
             Self::LutFile => "LUT file…",
-            Self::Transition(transition) => transition.label(),
         }
     }
 }
@@ -115,8 +128,8 @@ pub fn catalog(tab: LibraryTab, shelves: Shelves<'_>) -> Vec<CreativeGroup> {
         owner: GroupOwner::Program,
         entries,
     };
-    let own = |category| CreativeGroup {
-        title: "My effects",
+    let own = |title, category| CreativeGroup {
+        title,
         owner: GroupOwner::User,
         entries: own_effects(shelves.effects, category),
     };
@@ -146,7 +159,7 @@ pub fn catalog(tab: LibraryTab, shelves: Shelves<'_>) -> Vec<CreativeGroup> {
         LibraryTab::Effects => vec![
             favorites(&[EffectCategory::Effect, EffectCategory::Sound]),
             group("Video", effects_of(EffectCategory::Effect)),
-            own(EffectCategory::Effect),
+            own("My effects", EffectCategory::Effect),
             group("Audio", effects_of(EffectCategory::Sound)),
         ],
         LibraryTab::Color => {
@@ -155,21 +168,20 @@ pub fn catalog(tab: LibraryTab, shelves: Shelves<'_>) -> Vec<CreativeGroup> {
             vec![
                 favorites(&[EffectCategory::Color]),
                 group("Color", entries),
-                own(EffectCategory::Color),
+                own("My effects", EffectCategory::Color),
             ]
         }
-        LibraryTab::Transitions => vec![group(
-            "Transitions",
-            BuiltInTransition::ALL
-                .into_iter()
-                .map(CreativeEntry::Transition)
-                .collect(),
-        )],
+        LibraryTab::Transitions => vec![
+            favorites(&[EffectCategory::Transition]),
+            group("Transitions", effects_of(EffectCategory::Transition)),
+            own("My transitions", EffectCategory::Transition),
+        ],
     }
 }
 
 fn effects_of(category: EffectCategory) -> Vec<CreativeEntry> {
-    entries(built_in::effects().iter(), category)
+    let built_in = built_in::effects().iter();
+    entries(built_in.chain(built_in::transitions()), category)
 }
 
 fn own_effects(library: &EffectLibrary, category: EffectCategory) -> Vec<CreativeEntry> {
@@ -205,11 +217,8 @@ mod tests {
             .flat_map(|tab| catalog(tab, shelves))
             .flat_map(|group| group.entries)
             .collect();
-        for effect in built_in::effects() {
+        for effect in built_in::effects().iter().chain(built_in::transitions()) {
             assert!(shown.contains(&CreativeEntry::effect(effect)), "{effect:?}");
-        }
-        for transition in BuiltInTransition::ALL {
-            assert!(shown.contains(&CreativeEntry::Transition(transition)));
         }
         let unique: std::collections::HashSet<_> = shown.iter().collect();
         assert_eq!(unique.len(), shown.len(), "плитка встречается один раз");

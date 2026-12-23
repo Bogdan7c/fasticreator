@@ -3,14 +3,12 @@ use super::blend::BlendPreview;
 use crate::editor::{self, EditorCommand};
 use crate::model::{
     creative::EffectKind,
-    ids::{ClipId, EffectId},
+    ids::ClipId,
     media::MediaKind,
     project::{ClipOpError, Project},
     text::TextEdit,
     time::{Time, TimeRange},
 };
-use effect_catalog::Effect;
-use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum LivePreview {
@@ -22,14 +20,8 @@ pub enum LivePreview {
         effect: EffectKind,
         place: PreviewPlace,
     },
-    /// Любая правка: набор настроек эффекта.
+    /// Любая правка: набор настроек эффекта, другая его версия, другой вид перехода.
     Edit(Box<EditorCommand>),
-    /// Другая версия эффекта, который уже стоит на клипе.
-    OtherVersion {
-        clip: ClipId,
-        effect: EffectId,
-        code: Arc<Effect>,
-    },
 }
 
 /// На чём показать эффект из библиотеки.
@@ -74,11 +66,6 @@ impl LivePreview {
             Self::Edit(command) => {
                 if let Err(error) = editor::apply_to(&mut project, (**command).clone()) {
                     eprintln!("Preview: {error:?}");
-                }
-            }
-            Self::OtherVersion { clip, effect, code } => {
-                if let Err(error) = project.change_effect_code(*clip, *effect, code) {
-                    eprintln!("Effect preview: {error:?}");
                 }
             }
         }

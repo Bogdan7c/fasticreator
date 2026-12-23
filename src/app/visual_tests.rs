@@ -368,7 +368,7 @@ fn state_gallery(mode: Evidence) {
         .library
         .select_tab(LibraryTab::Transitions);
     settle(&mut ui);
-    ui.get_by_label("Circle").click();
+    ui.get_by_label("Circle open").click();
     ui.remove_cursor();
     settle(&mut ui);
     assert_eq!(ui.state().document().transitions().len(), 1);

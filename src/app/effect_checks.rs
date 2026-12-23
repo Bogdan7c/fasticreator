@@ -3,14 +3,14 @@ use super::EditorApp;
 use crate::{
     effect_trial::{EffectStanding, Refusal, unfamiliar_effects},
     model::{creative::EffectKind, project::Project},
-    state::effect_note::{EffectAction, EffectNote},
+    state::effect_note::{EffectAction, EffectNote, EffectSubject},
     ui::notices,
 };
 use media_engine::{effect_cost::EffectCost, timeline::PixelSize};
 use std::{collections::BTreeSet, time::Duration};
 
 impl EditorApp {
-    /// Обновляет пояснения к эффектам выбранных клипов: о других в окне не говорится.
+    /// Обновляет пояснения к эффектам и переходам выбранных клипов: о других в окне не говорится.
     pub(super) fn follow_effect_trials(&mut self) {
         let news = self.playback.take_effect_news();
         self.follow_effect_folder();
@@ -25,12 +25,21 @@ impl EditorApp {
                 self.state.notify(text);
             }
         }
-        let selected = self.state.selection().clips().iter();
-        let clips = selected.filter_map(|clip| document.clip(*clip));
+        let selection = self.state.selection();
+        let selected = selection.clips();
+        let clips = selected.iter().filter_map(|clip| document.clip(*clip));
         let instances = clips.flat_map(|clip| clip.effects().instances());
-        let notes = instances.filter_map(|instance| {
-            let notes = self.effect_notes(instance.kind());
-            (!notes.is_empty()).then_some((instance.id(), notes))
+        let placed = instances.map(|it| (EffectSubject::Placed(it.id()), it.kind()));
+        // Переход виден в инспекторе и сам по себе, и вместе с любым из своих клипов.
+        let transitions = document.transitions().iter().filter(|transition| {
+            let sides = [transition.outgoing(), transition.incoming()];
+            selection.transition() == Some(transition.id())
+                || sides.iter().any(|clip| selected.contains(clip))
+        });
+        let joining = transitions.map(|it| (EffectSubject::Joining(it.id()), it.kind()));
+        let notes = placed.chain(joining).filter_map(|(subject, kind)| {
+            let notes = self.effect_notes(kind);
+            (!notes.is_empty()).then_some((subject, notes))
         });
         self.state.effect_notes = notes.collect();
     }
@@ -94,10 +103,9 @@ impl EditorApp {
 
 /// Эффекты проекта, которых эта программа не знает и копию которых прочитать не смогла.
 pub(super) fn missing_effects(document: &Project) -> Vec<String> {
-    let clips = document.clips_everywhere();
-    let instances = clips.flat_map(|clip| clip.effects().instances());
-    let names: BTreeSet<&str> = instances
-        .filter_map(|instance| match instance.kind() {
+    let names: BTreeSet<&str> = document
+        .effect_kinds_everywhere()
+        .filter_map(|kind| match kind {
             EffectKind::Unknown(effect) => Some(effect.kind_id.as_str()),
             EffectKind::Catalog(_) | EffectKind::Lut(_) => None,
         })

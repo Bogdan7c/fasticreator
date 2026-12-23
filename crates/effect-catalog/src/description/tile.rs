@@ -5,10 +5,28 @@ use super::{
     fields::{SceneField, TileFields},
     knobs,
 };
-use crate::{Comparison, Knob, KnobValues, Scene, Tile};
+use crate::{Comparison, Knob, KnobValues, Role, Scene, Tile};
 
-pub(super) fn read(fields: TileFields, declared: &[Knob]) -> Result<Tile, DescriptionError> {
+/// На середине переход виден лучше всего.
+const HALFWAY: f32 = 0.5;
+
+pub(super) fn read(
+    fields: TileFields,
+    role: Role,
+    declared: &[Knob],
+) -> Result<Tile, DescriptionError> {
     let wrong = |problem| DescriptionError::new(Place::Field("tile"), problem);
+    let progress = match fields.progress {
+        None => HALFWAY,
+        Some(_) if role != Role::Cut => {
+            return Err(wrong(Problem::Excess { field: "progress" }));
+        }
+        Some(progress) if (0.0..=1.0).contains(&progress) => progress as f32,
+        Some(_) => return Err(wrong(knobs::expected("progress", "from 0 to 1"))),
+    };
+    if fields.compare && role == Role::Cut {
+        return Err(wrong(Problem::Excess { field: "compare" }));
+    }
     let mut values = KnobValues::new();
     for (name, value) in fields.values {
         let Some(knob) = declared.iter().find(|knob| knob.id().as_str() == name) else {
@@ -31,6 +49,7 @@ pub(super) fn read(fields: TileFields, declared: &[Knob]) -> Result<Tile, Descri
         } else {
             Comparison::After
         },
+        progress,
         values,
     })
 }

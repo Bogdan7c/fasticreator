@@ -12,7 +12,7 @@ use crate::model::sound_care::VoiceCare;
 use crate::model::speed_curve::SpeedRendering;
 // Импортируем стиль клипа: правка свойств приходит готовым значением.
 use crate::model::clip_style::ClipStyle;
-use crate::model::creative::{EffectKind, EffectPlacement, TransitionKind};
+use crate::model::creative::{EffectKind, EffectPlacement};
 use crate::model::keyframe::{Easing, KeyframeParameter};
 use crate::model::text::TextEdit;
 // Импортируем устойчивые идентификаторы: команды работают только по ним.
@@ -343,12 +343,12 @@ pub enum EditorCommand {
         outgoing: ClipId,
         incoming: ClipId,
         duration: Time,
-        kind: TransitionKind,
+        kind: EffectKind,
     },
     // Сменить вид перехода, не трогая место и длительность.
     SetTransitionKind {
         transition: TransitionId,
-        kind: TransitionKind,
+        kind: EffectKind,
     },
     // Править длительность transition с повторной проверкой доступного материала.
     SetTransitionDuration {

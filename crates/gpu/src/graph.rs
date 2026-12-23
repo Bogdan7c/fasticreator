@@ -123,6 +123,13 @@ impl Graph {
         Image(self.images.len() - 1)
     }
 
+    pub fn size(&self, image: Image) -> Size {
+        match &self.images[image.0] {
+            Source::Transient { size, .. } => *size,
+            Source::External(texture) => texture.size(),
+        }
+    }
+
     pub fn format(&self, image: Image) -> Format {
         match &self.images[image.0] {
             Source::Transient { format, .. } => *format,

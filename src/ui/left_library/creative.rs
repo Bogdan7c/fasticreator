@@ -7,7 +7,6 @@ use crate::config::AppConfig;
 use crate::effect_library::{EffectLibrary, OwnEffect};
 use crate::library::search::{Facts, relevance};
 use crate::library::{CreativeEntry, CreativeGroup, GroupOwner, LibraryTab, Shelves, catalog};
-use crate::model::creative::TransitionKind;
 use crate::model::effects::EffectTarget;
 use crate::state::UiState;
 use crate::theme::shape::CARD_RADIUS;
@@ -147,12 +146,10 @@ fn show_group(
     list.horizontal_wrapped(|row| {
         row.spacing_mut().item_spacing = Vec2::splat(GAP);
         for &entry in &group.entries {
-            let own = match entry {
-                CreativeEntry::Effect { id, .. } => state.effects.own_effect(id),
-                _ => None,
-            };
+            let effect = entry.effect_id();
+            let own = effect.and_then(|id| state.effects.own_effect(id));
             let tile = tile(row, entry, width, shelves(state), config);
-            if let CreativeEntry::Effect { id, .. } = entry
+            if let Some(id) = effect
                 && favorite_star(row, &tile, state.library.favorites.contains(&id), config)
             {
                 actions.push(LibraryAction::ToggleFavorite { effect: id });
@@ -170,8 +167,7 @@ fn show_group(
             }
             show_menu(&tile, entry, &state.effects, has_clip, config, actions);
             tile.on_hover_ui(|tip| {
-                if let CreativeEntry::Effect { id, .. } = entry
-                    && let Some(effect) = state.effects.effect(id)
+                if let Some(effect) = effect.and_then(|id| state.effects.effect(id))
                 {
                     tip.label(effect.about());
                 }
@@ -224,7 +220,7 @@ fn tile(
     let art = Rect::from_min_size(rect.min, art_size);
     let painter = ui.painter_at(rect);
     tile_art::paint(&painter, art, entry, shelves, config);
-    if let CreativeEntry::Effect { id, .. } = entry
+    if let Some(id) = entry.effect_id()
         && let Some(own) = shelves.effects.own_effect(id)
         && own.problem().is_some()
     {
@@ -328,21 +324,24 @@ fn show_menu(
     config: &AppConfig,
     actions: &mut Vec<LibraryAction>,
 ) {
-    let own = match entry {
-        CreativeEntry::Effect { id, .. } => library.own_effect(id),
-        CreativeEntry::LutFile => None,
-        _ => return,
+    let goes_on_clips = match entry {
+        CreativeEntry::Effect { .. } | CreativeEntry::LutFile => true,
+        CreativeEntry::Transition(_) => false,
+        CreativeEntry::Title | CreativeEntry::Subtitle | CreativeEntry::TitleStyle(_) => return,
     };
+    let own = entry.effect_id().and_then(|id| library.own_effect(id));
     tile.context_menu(|menu| {
-        if has_selected_clip && menu_row(menu, "Apply to selected clip", config).clicked() {
-            actions.push(action_for(entry));
-            menu.close();
+        if goes_on_clips {
+            if has_selected_clip && menu_row(menu, "Apply to selected clip", config).clicked() {
+                actions.push(action_for(entry));
+                menu.close();
+            }
+            if menu_row(menu, "Add as layer at playhead", config).clicked() {
+                actions.push(LibraryAction::AddEffectLayer { entry });
+                menu.close();
+            }
         }
-        if menu_row(menu, "Add as layer at playhead", config).clicked() {
-            actions.push(LibraryAction::AddEffectLayer { entry });
-            menu.close();
-        }
-        if let CreativeEntry::Effect { id, .. } = entry
+        if let Some(id) = entry.effect_id()
             && let Some(effect) = library.effect(id)
             && let offers = EffectLibrary::offers_for_shelved(effect)
             && let Some(action) = effect_menu::rows(menu, &offers, config)
@@ -376,9 +375,7 @@ fn action_for(entry: CreativeEntry) -> LibraryAction {
         CreativeEntry::TitleStyle(style) => LibraryAction::CreateStyledTitle(style),
         CreativeEntry::Effect { id, .. } => LibraryAction::AddClipEffect { effect: id },
         CreativeEntry::LutFile => LibraryAction::PickLutFile,
-        CreativeEntry::Transition(transition) => LibraryAction::AddTransition {
-            kind: TransitionKind::BuiltIn(transition),
-        },
+        CreativeEntry::Transition(id) => LibraryAction::AddTransition { effect: id },
     }
 }
 

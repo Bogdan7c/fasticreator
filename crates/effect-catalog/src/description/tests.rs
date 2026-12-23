@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    Canvas, Curve, Grid, Interpolation, Knob, KnobKind, KnobValue, PassPicture, Precision,
+    Canvas, Curve, Grid, Interpolation, Knob, KnobKind, KnobValue, PassPicture, Precision, Role,
     Settings, Unit,
 };
 use std::sync::Arc;
@@ -354,7 +354,10 @@ fn a_wrong_pass_is_named() {
     assert!(read(&format!("{glow}{with}")).is_ok());
     assert_eq!(
         refusal(&format!("{with}{glow}")),
-        Problem::PictureNotAbove("glow".into())
+        Problem::PictureNotAbove {
+            name: "glow".into(),
+            known: "`original`",
+        }
     );
     let sound = HEAD.replacen("category", "applies_to = \"sound\"\ncategory", 1);
     assert!(effect(&sound).is_ok(), "звук рисовать нечем и незачем");
@@ -401,4 +404,63 @@ fn a_tile_shows_the_effect_at_its_best() {
             ..
         }
     ));
+}
+
+/// Описание перехода с одной ручкой `radius`, у которой заданы ещё и `knob`.
+fn cut(knob: &str, pass: &str) -> Result<Effect, DescriptionError> {
+    effect(&format!(
+        "format_version = 1\nid = \"probe\"\nname = \"Probe\"\nabout = \"Test\"\n\
+         category = \"Test\"\napplies_to = \"cut\"\n\
+         [[knob]]\nid = \"radius\"\nname = \"Radius\"\nabout = \"Test\"\ntype = \"float\"\n\
+         default = 10\nslider = [0, 20]\n{knob}\n\
+         [[pass]]\nshader = \"bright.wgsl\"\n{pass}\n"
+    ))
+}
+
+#[test]
+fn a_transition_has_two_pictures_and_its_own_pace() {
+    let both = cut(
+        "course = \"peak\"",
+        "over = \"incoming\"\nwith = [\"outgoing\"]",
+    )
+    .unwrap();
+    assert_eq!(both.role(), Role::Cut);
+    let pass = &both.passes()[0];
+    assert_eq!(pass.over(), Some(PassPicture::Incoming));
+    assert_eq!(pass.pictures(), [PassPicture::Original]);
+    assert!(both.knob(id("mix")).is_none(), "смешивать переход не с чем");
+
+    let settings = Settings::new(Arc::new(both));
+    let radius = |progress| settings.on_the_way(progress).value(id("radius")).cloned();
+    assert_eq!(radius(0.5), Some(10.0.into()));
+    assert_eq!(
+        radius(0.0),
+        Some(0.0.into()),
+        "на краях перехода размытия нет"
+    );
+    assert_eq!(settings.progress(0.25), 0.25, "заводской темп ровный");
+    let slow = Curve::new(vec![[0.0, 0.0], [0.5, 0.1], [1.0, 1.0]]).unwrap();
+    let slow = settings.with_value(id("pace"), &KnobValue::Curve(slow));
+    assert_eq!(slow.unwrap().progress(0.5), 0.1);
+}
+
+#[test]
+fn what_belongs_to_a_transition_is_refused_elsewhere() {
+    let problem = |result: Result<Effect, DescriptionError>| result.unwrap_err().problem().clone();
+    assert_eq!(
+        refusal("type = \"float\"\ndefault = 1\nslider = [0, 2]\ncourse = \"peak\""),
+        Problem::CourseWithoutCut
+    );
+    let foreign = |known, name: &str| Problem::PictureNotAbove {
+        name: name.to_owned(),
+        known,
+    };
+    assert_eq!(
+        problem(cut("", "with = [\"original\"]")),
+        foreign("`outgoing`, `incoming`", "original")
+    );
+    let limits = cut("course = \"peak\"\nlimits = [-5, 20]", "");
+    assert!(limits.is_ok());
+    let compute = problem(cut("", "stage = \"compute\""));
+    assert_eq!(compute, Problem::PlannedStage("compute".to_owned()));
 }

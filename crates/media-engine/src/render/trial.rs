@@ -28,6 +28,8 @@ const SHORT_DRAW: Duration = Duration::from_millis(20);
 const PATIENCE: Duration = Duration::from_secs(10);
 /// Сколько наборов значений пробуем: у списка бывают десятки вариантов.
 const MAX_VARIANTS: usize = 32;
+/// На середине перехода нарастающие ручки дают самую тяжёлую работу.
+const HALFWAY: f32 = 0.5;
 /// Проход, который забирает результат: к цене эффекта он не относится.
 const COPY: &str = "Trial result";
 
@@ -152,17 +154,22 @@ impl TrialBench<'_> {
             width: side,
             height: side,
         };
-        let source = self.gpu.upload_texture(
-            Purpose::Source,
-            size.into(),
-            Format::Rgba8,
-            &test_card(side),
-            side as usize * 4,
-        )?;
+        let upload = |points: &[u8]| {
+            let stride = side as usize * 4;
+            self.gpu
+                .upload_texture(Purpose::Source, size.into(), Format::Rgba8, points, stride)
+        };
+        let mut card = test_card(side);
+        let source = upload(&card)?;
+        // Второй стороне перехода годится та же картинка задом наперёд.
+        card.reverse();
+        let other = upload(&card)?;
         let mut graph = Graph::default();
-        let picture = Picture::on_screen(graph.external(&source));
+        let mut on_screen = |texture| Picture::on_screen(graph.external(texture));
         let sample = Sample {
-            picture,
+            picture: on_screen(&source),
+            incoming: Some(on_screen(&other)),
+            progress: HALFWAY,
             size,
             pixels_per_unit: 1.0,
         };

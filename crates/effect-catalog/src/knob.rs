@@ -4,6 +4,9 @@ use crate::{Curve, EffectFiles, Fingerprint, Gradient, Grid, Id, KnobValue, Pass
 /// Имя ручки, которая есть у каждого эффекта картинки.
 pub(crate) const MIX: &str = "mix";
 
+/// Имя ручки, которая есть у каждого перехода: по этой кривой он идёт от начала к концу.
+pub(crate) const PACE: &str = "pace";
+
 /// Поле структуры `Params`, в которое попадает ручка: в WGSL нет имён с дефисом.
 pub(crate) fn field_of(id: Id) -> String {
     id.as_str().replace('-', "_")
@@ -16,6 +19,7 @@ pub struct Effect {
     pub(crate) name: String,
     pub(crate) about: String,
     pub(crate) category: String,
+    pub(crate) role: Role,
     pub(crate) target: EffectTarget,
     pub(crate) tags: Vec<String>,
     pub(crate) version: Option<String>,
@@ -52,6 +56,10 @@ impl Effect {
         &self.category
     }
 
+    pub const fn role(&self) -> Role {
+        self.role
+    }
+
     pub const fn target(&self) -> EffectTarget {
         self.target
     }
@@ -84,8 +92,9 @@ impl Effect {
 
     /// Ручка, которую шейдер получает в поле `field` своей структуры `Params`.
     pub fn knob_of_field(&self, field: &str) -> Option<&Knob> {
-        // Mix применяет рендер: примени его ещё и шейдер, эффект ослаб бы дважды.
-        let mut knobs = self.knobs.iter().filter(|knob| knob.id.as_str() != MIX);
+        // Общие ручки применяет рендер: примени их ещё и шейдер, эффект ослаб бы дважды.
+        let is_own = |knob: &&Knob| !matches!(knob.id.as_str(), MIX | PACE);
+        let mut knobs = self.knobs.iter().filter(is_own);
         knobs.find(|knob| knob.field() == field)
     }
 
@@ -121,6 +130,15 @@ impl Effect {
             })
         })
     }
+}
+
+/// Куда эффект ставят.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Role {
+    /// На клип, слой или дорожку.
+    Clip,
+    /// На склейку двух клипов: это переход. Он получает обе картинки и долю пройденного пути.
+    Cut,
 }
 
 /// На что действует эффект: от этого зависит, какому клипу его можно назначить.
@@ -304,6 +322,27 @@ pub struct NumberKnob {
     pub(crate) limits: Span,
     pub(crate) step: f32,
     pub(crate) unit: Unit,
+    pub(crate) course: Course,
+}
+
+/// Как число ведёт себя, пока идёт переход.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Course {
+    #[default]
+    Steady,
+    /// От нуля нарастает к середине перехода и возвращается к нулю: на краях перехода видна
+    /// нетронутая картинка.
+    Peak,
+}
+
+impl Course {
+    /// Доля значения на доле пути `progress`.
+    pub(crate) fn share(self, progress: f32) -> f32 {
+        match self {
+            Self::Steady => 1.0,
+            Self::Peak => (std::f32::consts::PI * progress).sin().max(0.0),
+        }
+    }
 }
 
 impl NumberKnob {
@@ -327,6 +366,10 @@ impl NumberKnob {
 
     pub const fn unit(&self) -> Unit {
         self.unit
+    }
+
+    pub const fn course(&self) -> Course {
+        self.course
     }
 
     /// Сколько знаков после точки нужно, чтобы был виден один шаг.

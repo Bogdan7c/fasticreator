@@ -36,6 +36,8 @@ pub(super) struct TileFields {
     /// Показать слева картинку без эффекта.
     #[serde(default)]
     pub compare: bool,
+    /// На какой доле пути показать переход.
+    pub progress: Option<f64>,
 }
 
 #[derive(Deserialize, Default)]
@@ -51,7 +53,10 @@ pub(super) enum SceneField {
 #[serde(deny_unknown_fields)]
 pub(super) struct PassFields {
     pub id: Option<String>,
+    /// Что за работа: `draw` или, в будущем, `compute`.
+    pub stage: Option<String>,
     pub shader: String,
+    pub over: Option<String>,
     pub canvas: Option<CanvasField>,
     #[serde(default)]
     pub with: Vec<String>,
@@ -88,6 +93,7 @@ pub(super) struct KnobFields {
     pub opacity: Option<bool>,
     /// Столбцы и строки сетки.
     pub size: Option<[usize; 2]>,
+    pub course: Option<CourseField>,
     pub animate: Option<AnimateField>,
     #[serde(default)]
     pub show_when: BTreeMap<String, Vec<Value>>,
@@ -106,6 +112,8 @@ pub(super) enum TargetField {
     #[default]
     Picture,
     Sound,
+    /// Склейка двух клипов: эффект — переход.
+    Cut,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -126,6 +134,13 @@ pub(super) enum SpaceField {
     Light,
     Grade,
     Screen,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum CourseField {
+    Steady,
+    Peak,
 }
 
 #[derive(Clone, Copy, Deserialize)]

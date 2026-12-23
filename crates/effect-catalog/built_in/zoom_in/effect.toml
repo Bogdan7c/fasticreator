@@ -1,0 +1,21 @@
+format_version = 1
+id = "zoom_in"
+name = "Zoom"
+about = "The camera flies into the picture and lands in the next clip"
+category = "Motion"
+applies_to = "cut"
+tags = ["scale", "punch in", "fly"]
+
+[[knob]]
+id = "zoom"
+name = "Zoom"
+about = "How much closer the picture gets"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 300]
+limits = [0, 1000]
+
+[[pass]]
+shader = "zoom.wgsl"
+with = ["incoming"]

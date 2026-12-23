@@ -1,5 +1,5 @@
 //! Пояснения под именем эффекта: проверяется, не успевает за кадром, выключен или устарел.
-use crate::model::ids::EffectId;
+use crate::model::ids::{EffectId, TransitionId};
 use effect_catalog::Id;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,10 +21,14 @@ impl EffectNote {
     }
 }
 
-/// Эффект, о котором просят: стоящий на клипе или лежащий в библиотеке.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Эффект, о котором просят.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EffectSubject {
+    /// Стоит на клипе.
     Placed(EffectId),
+    /// Соединяет два клипа.
+    Joining(TransitionId),
+    /// Лежит в библиотеке.
     Library(Id),
 }
 

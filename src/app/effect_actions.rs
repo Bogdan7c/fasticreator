@@ -5,7 +5,7 @@ use crate::{
     effect_library::{self, EffectFolder},
     model::{
         creative::EffectKind,
-        ids::{ClipId, EffectId},
+        ids::{ClipId, EffectId, TransitionId},
     },
     state::{
         effect_note::{EffectAction, EffectSubject},
@@ -16,10 +16,17 @@ use crate::{
 use effect_catalog::{Effect, EffectFiles, Id};
 use std::{path::Path, sync::Arc};
 
+/// Где стоит эффект.
+#[derive(Clone, Copy)]
+enum Place {
+    Clip(ClipId, EffectId),
+    Cut(TransitionId),
+}
+
 /// Эффект, о котором просят, со всем, что для этого нужно.
 struct Subject {
     /// Где он стоит. `None` — лежит в библиотеке.
-    place: Option<(ClipId, EffectId)>,
+    place: Option<Place>,
     kind: EffectKind,
 }
 
@@ -30,6 +37,17 @@ impl Subject {
             EffectKind::Unknown(effect) => effect.copy.as_deref(),
             EffectKind::Lut(_) => None,
         }
+    }
+
+    /// Правка, которая ставит на его место код `code`. `None` — места нет: он в библиотеке.
+    fn change_code(&self, code: Arc<Effect>) -> Option<EditorCommand> {
+        Some(match self.place? {
+            Place::Clip(clip, effect) => EditorCommand::ChangeEffectCode { clip, effect, code },
+            Place::Cut(transition) => EditorCommand::SetTransitionKind {
+                transition,
+                kind: self.kind.with_code(&code)?,
+            },
+        })
     }
 }
 
@@ -77,9 +95,17 @@ impl EditorApp {
                 clips.find_map(|clip| {
                     let instance = clip.effects().instance(id)?;
                     Some(Subject {
-                        place: Some((clip.id(), id)),
+                        place: Some(Place::Clip(clip.id(), id)),
                         kind: instance.kind().clone(),
                     })
+                })
+            }
+            EffectSubject::Joining(id) => {
+                let mut transitions = self.controller.document().transitions().iter();
+                let transition = transitions.find(|it| it.id() == id)?;
+                Some(Subject {
+                    place: Some(Place::Cut(id)),
+                    kind: transition.kind().clone(),
                 })
             }
             EffectSubject::Library(id) => Some(Subject {
@@ -95,8 +121,8 @@ impl EditorApp {
 
     fn update_effect(&mut self, subject: &Subject) {
         let code = self.state.effects.other_version(&subject.kind).cloned();
-        if let (Some((clip, effect)), Some(code)) = (subject.place, code) {
-            self.change_effect(EditorCommand::ChangeEffectCode { clip, effect, code });
+        if let Some(command) = code.and_then(|code| subject.change_code(code)) {
+            self.change_effect(command);
         }
     }
 
@@ -108,7 +134,7 @@ impl EditorApp {
         }
     }
 
-    /// Копия получает своё имя, встаёт на клип вместо оригинала и открывается для правки.
+    /// Копия получает своё имя, встаёт на место оригинала и открывается для правки.
     fn duplicate_effect(&mut self, subject: &Subject) {
         let (Some(files), Some(id)) = (subject.files(), subject.kind.catalog_id()) else {
             return;
@@ -134,8 +160,8 @@ impl EditorApp {
         let Some(folder) = self.write_to_library(free, &files) else {
             return;
         };
-        if let Some((clip, effect)) = subject.place {
-            self.change_effect(EditorCommand::ChangeEffectCode { clip, effect, code });
+        if let Some(command) = subject.change_code(code) {
+            self.change_effect(command);
         }
         self.show_folder(&folder);
     }

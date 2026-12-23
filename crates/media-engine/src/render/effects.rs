@@ -88,6 +88,7 @@ pub(super) fn apply(
                 chain.run_ahead(*head_start);
                 let subject = Subject {
                     original,
+                    incoming: None,
                     pixels_per_unit: ground.pixels_per_unit,
                 };
                 catalog::push(chain, tools.passes, tools.graph, settings, *cost, subject)?;

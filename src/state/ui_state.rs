@@ -2,7 +2,7 @@
 //! Тонкий агрегат: подбор клипа, имя проекта, уведомления и ссылки на зоны.
 
 // Импортируем подсостояния зон окна.
-use super::effect_note::EffectNote;
+use super::effect_note::{EffectNote, EffectSubject};
 use super::effect_source::EffectSource;
 use super::sequence::SequenceTrail;
 use super::speech_selection::SpeechSelection;
@@ -77,7 +77,7 @@ pub struct UiState {
     /// Очистка голоса выбранных клипов, у которых она ещё не готова.
     pub voice_cleaning: HashMap<ClipId, VoiceCleaningView>,
     /// Пояснения к эффектам выбранных клипов: проба, цена, другая версия в библиотеке.
-    pub effect_notes: HashMap<EffectId, Vec<EffectNote>>,
+    pub effect_notes: HashMap<EffectSubject, Vec<EffectNote>>,
     /// Сохранённые наборы настроек эффектов.
     pub effect_presets: EffectPresets,
     /// Готовые плитки эффектов библиотеки.

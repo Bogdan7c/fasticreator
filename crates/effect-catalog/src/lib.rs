@@ -22,9 +22,9 @@ pub use files::EffectFiles;
 pub use fingerprint::Fingerprint;
 pub use id::Id;
 pub use knob::{
-    Choice, ChoiceOption, ColorKnob, ColorSpace, CurveKnob, Effect, EffectTarget, GradientKnob,
-    GridKnob, Interpolation, Knob, KnobKind, NumberKnob, Opacity, Precision, Span, Unit,
-    VectorKnob, VectorRole, Visibility,
+    Choice, ChoiceOption, ColorKnob, ColorSpace, Course, CurveKnob, Effect, EffectTarget,
+    GradientKnob, GridKnob, Interpolation, Knob, KnobKind, NumberKnob, Opacity, Precision, Role,
+    Span, Unit, VectorKnob, VectorRole, Visibility,
 };
 pub use pass::{Canvas, Pass, PassPicture, Shader};
 pub use settings::{KnobValues, Settings};

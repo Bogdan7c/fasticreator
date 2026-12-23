@@ -163,6 +163,11 @@ fn read_planes(
 
 // Читает картинку с плавным переходом между пикселями; за краем повторяется крайний.
 fn look(picture: texture_2d<f32>, uv: vec2f) -> vec4f { return textureSampleLevel(picture, linear_sampler, uv, 0.0); }
+// То же, но за краем картинки пусто, а не продолжение её крайних точек.
+fn look_inside(picture: texture_2d<f32>, uv: vec2f) -> vec4f {
+    let is_inside = all(uv >= vec2f(0.0)) && all(uv <= vec2f(1.0));
+    return select(vec4f(0.0), look(picture, uv), is_inside);
+}
 
 // Ступени таблицы цвета, повторяют `Lut::apply` крейта `color`. Без точек ступени нет.
 fn curve_point(table: texture_2d<f32>, index: f32) -> vec3f {
@@ -227,6 +232,9 @@ struct Place {
     tone: Tone,
     // Сколько секунд идёт клип. Нужно всему, что движется само: зерну, помехам, мерцанию.
     time: f32,
+    // Доля пройденного пути перехода: 0 — виден уходящий клип, 1 — приходящий. У остальных
+    // эффектов всегда 1.
+    progress: f32,
 }
 
 // Режимы наложения; номера те же, что в `render/layers.rs`.

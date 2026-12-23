@@ -62,12 +62,12 @@ pub(crate) trait Judge: Send {
 
 /// Эффекты проекта, которым нужна проба, по одному разу.
 pub(crate) fn unfamiliar_effects(project: &Project) -> Vec<Arc<Effect>> {
-    let clips = project.clips_everywhere();
-    let kinds = clips.flat_map(|clip| clip.effects().instances().iter().map(|it| it.kind()));
-    let effects = kinds.filter_map(|kind| match kind {
-        EffectKind::Catalog(settings) => Some(settings.effect()),
-        EffectKind::Lut(_) | EffectKind::Unknown(_) => None,
-    });
+    let effects = project
+        .effect_kinds_everywhere()
+        .filter_map(|kind| match kind {
+            EffectKind::Catalog(settings) => Some(settings.effect()),
+            EffectKind::Lut(_) | EffectKind::Unknown(_) => None,
+        });
     let unfamiliar: HashMap<Fingerprint, Arc<Effect>> = effects
         .filter(|effect| needs_trial(effect))
         .map(|effect| (effect.fingerprint(), Arc::clone(effect)))

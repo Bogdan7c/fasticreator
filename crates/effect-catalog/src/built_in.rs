@@ -39,11 +39,26 @@ const FOLDERS: [Folder; 18] = [
     folder!("low_pass"),
 ];
 
+/// Переходы в том же порядке.
+const CUTS: [Folder; 8] = [
+    folder!("cross_dissolve", "dissolve.wgsl"),
+    folder!("fade_black", "fade.wgsl"),
+    folder!("fade_white", "fade.wgsl"),
+    folder!("wipe", "wipe.wgsl"),
+    folder!("slide", "slide.wgsl"),
+    folder!("circle_open", "circle.wgsl"),
+    folder!("zoom_in", "zoom.wgsl"),
+    folder!("blur", "blur.wgsl", "dissolve.wgsl"),
+];
+
 fn files((description, shaders): Folder) -> EffectFiles {
     EffectFiles::new(description, shaders.iter().copied())
 }
 
-static EFFECTS: LazyLock<Vec<Arc<Effect>>> = LazyLock::new(|| {
+static EFFECTS: LazyLock<Vec<Arc<Effect>>> = LazyLock::new(|| read_all(&FOLDERS));
+static TRANSITIONS: LazyLock<Vec<Arc<Effect>>> = LazyLock::new(|| read_all(&CUTS));
+
+fn read_all(folders: &[Folder]) -> Vec<Arc<Effect>> {
     let read = |folder: &Folder| match Effect::from_files(files(*folder)) {
         Ok(effect) => Some(Arc::new(effect)),
         Err(error) => {
@@ -52,8 +67,8 @@ static EFFECTS: LazyLock<Vec<Arc<Effect>>> = LazyLock::new(|| {
             None
         }
     };
-    FOLDERS.iter().filter_map(read).collect()
-});
+    folders.iter().filter_map(read).collect()
+}
 
 /// Таблица цвета. В списке эффектов её нет: без самой таблицы назначать нечего.
 static LUT: LazyLock<Arc<Effect>> = LazyLock::new(|| {
@@ -89,25 +104,39 @@ pub fn effects() -> &'static [Arc<Effect>] {
     &EFFECTS
 }
 
+pub fn transitions() -> &'static [Arc<Effect>] {
+    &TRANSITIONS
+}
+
+/// Эффект или переход: имена у них общие.
 pub fn effect(id: Id) -> Option<&'static Arc<Effect>> {
-    EFFECTS.iter().find(|effect| effect.id() == id)
+    let mut known = EFFECTS.iter().chain(TRANSITIONS.iter());
+    known.find(|effect| effect.id() == id)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Role;
     use std::collections::HashSet;
 
     #[test]
     fn every_built_in_description_is_correct() {
-        for folder in FOLDERS {
+        for folder in FOLDERS.into_iter().chain(CUTS) {
             if let Err(error) = Effect::from_files(files(folder)) {
                 panic!("{error}\n{}", folder.0);
             }
         }
         assert!(effect(lut().id()).is_none());
         assert_eq!(effect(gaussian_blur().id()), Some(gaussian_blur()));
-        let ids: HashSet<_> = effects().iter().map(|effect| effect.id()).collect();
-        assert_eq!(ids.len(), FOLDERS.len(), "имена не повторяются");
+        let all = effects().iter().chain(transitions());
+        let ids: HashSet<_> = all.map(|effect| effect.id()).collect();
+        assert_eq!(
+            ids.len(),
+            FOLDERS.len() + CUTS.len(),
+            "имена не повторяются"
+        );
+        let is_on_cut = |effect: &Arc<Effect>| effect.role() == Role::Cut;
+        assert!(transitions().iter().all(is_on_cut) && !effects().iter().any(is_on_cut));
     }
 }

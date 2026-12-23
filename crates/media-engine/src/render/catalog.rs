@@ -33,6 +33,8 @@ const VISIBLE_RADIUS: f64 = 0.25;
 pub(super) struct Subject {
     /// Какой она была до эффекта. `None` — вызывающий её не готовил.
     pub(super) original: Option<Picture>,
+    /// Приходящий клип, если эффект — переход.
+    pub(super) incoming: Option<Picture>,
     /// Сколько её пикселей приходится на пиксель проекта.
     pub(super) pixels_per_unit: f64,
 }
@@ -40,7 +42,8 @@ pub(super) struct Subject {
 /// Нужна ли какому-нибудь проходу картинка до эффекта.
 pub(super) fn needs_original(settings: &Settings) -> bool {
     let mut passes = running(settings);
-    passes.any(|pass| pass.pictures().contains(&PassPicture::Original))
+    let original = PassPicture::Original;
+    passes.any(|pass| pass.over() == Some(original) || pass.pictures().contains(&original))
 }
 
 fn running(settings: &Settings) -> impl Iterator<Item = &Pass> {
@@ -77,7 +80,20 @@ pub(super) fn push(
         }
     };
     let mut named: HashMap<Id, Picture> = HashMap::new();
+    let picture_of = |picture: PassPicture, named: &HashMap<Id, Picture>| {
+        let found = match picture {
+            PassPicture::Original => subject.original,
+            PassPicture::Incoming => subject.incoming,
+            PassPicture::Pass(id) => named.get(&id).copied(),
+        };
+        // Описание проверено: названный проход стоит выше.
+        found.ok_or_else(|| EngineError::Gpu("проходу не подали картинку".into()))
+    };
     for pass in settings.effect().passes() {
+        // Пропущенный проход тоже переводит цепочку на другую картинку: он отдаёт то, что взял.
+        if let Some(over) = pass.over() {
+            chain.start_over(graph, picture_of(over, &named)?);
+        }
         if let Some(plan) = planned.iter().find(|plan| std::ptr::eq(plan.pass, pass)) {
             shrink_to(chain, passes, graph, plan.size)?;
             let mut step = Step::new(
@@ -88,21 +104,21 @@ pub(super) fn push(
             .sized(plan.size)
             .costing(cost);
             for picture in pass.pictures() {
-                let picture = match picture {
-                    PassPicture::Original => subject.original,
-                    PassPicture::Pass(id) => named.get(id).copied(),
-                };
-                // Описание проверено: названный проход стоит выше.
-                let picture =
-                    picture.ok_or_else(|| EngineError::Gpu("проходу не подали картинку".into()))?;
-                step = step.with_picture(picture);
+                step = step.with_picture(picture_of(*picture, &named)?);
             }
             chain.push(passes, graph, step)?;
         }
         // Пропущенный проход ничего не изменил: его результат — то, что было до него.
         let is_awaited = |id: Id| {
+            let asked = PassPicture::Pass(id);
             let mut plans = planned.iter();
-            plans.any(|plan| plan.pass.pictures().contains(&PassPicture::Pass(id)))
+            let is_input = plans.any(|plan| plan.pass.pictures().contains(&asked));
+            is_input
+                || settings
+                    .effect()
+                    .passes()
+                    .iter()
+                    .any(|pass| pass.over() == Some(asked))
         };
         if let Some(id) = pass.id().filter(|id| is_awaited(*id)) {
             named.insert(id, chain.settle(passes, graph)?);
@@ -307,7 +323,7 @@ const fn plain(value: &KnobValue) -> Option<Value> {
     }
 }
 
-/// Размытие, которое нужно самому рендеру: тени титров, переход Blur. Радиус — в пикселях
+/// Размытие, которое нужно самому рендеру для теней титров. Радиус — в пикселях
 /// картинки.
 pub(super) fn blur(
     chain: &mut Chain,
@@ -325,6 +341,7 @@ pub(super) fn blur(
         tuned.ok_or_else(|| EngineError::Gpu("у встроенного размытия нет радиуса".into()))?;
     let subject = Subject {
         original: None,
+        incoming: None,
         pixels_per_unit: 1.0,
     };
     push(

@@ -5,17 +5,15 @@
 
 use super::color_button::{Alpha, color_button};
 use super::keys::keyframe_controls;
+use super::knob_owner::KnobOwner;
 use super::rows::{
     Edits, FIELD_WIDTH, LABEL_WIDTH, NumberRowSpec, RIGHT_MARGIN, ROW_HEIGHT, TypedRange,
     combo_row, key_slot, label_column, number_row,
 };
-use super::selection_view::{InspectorSelection, PropertyValue};
+use super::selection_view::PropertyValue;
 use super::shape_knobs::{curve_row, gradient_row, grid_row};
 use crate::config::AppConfig;
-use crate::editor::style_edit::command_for_knob;
-use crate::model::creative::EffectInstance;
 use crate::model::keyframe::KeyframeParameter;
-use crate::model::project::Clip;
 use crate::theme::fonts;
 use crate::widgets::chrome::{
     IconButtonSpec, SliderScale, icon_button_with, report_button_accessibility, toggle_switch_with,
@@ -40,9 +38,7 @@ const GROUP_ARROW: f32 = 4.0;
 /// Чьи ручки рисуются и где лежат их правки.
 pub(super) struct KnobPanel<'a> {
     pub(super) config: &'a AppConfig,
-    pub(super) selection: &'a InspectorSelection<'a>,
-    pub(super) clip: &'a Clip,
-    pub(super) instance: &'a EffectInstance,
+    pub(super) owner: KnobOwner<'a>,
     pub(super) availability: Availability,
     /// Ширина кадра проекта к его высоте.
     pub(super) frame_aspect: f32,
@@ -56,8 +52,7 @@ pub(super) struct Row {
 }
 
 pub(super) fn show(ui: &mut Ui, panel: &KnobPanel<'_>, edits: &mut Edits) {
-    let at = panel.clip.local_time(panel.selection.playhead());
-    for section in sections(panel.instance.shown_knobs(at)) {
+    for section in sections(panel.owner.shown_knobs()) {
         let is_open = match section.title {
             Some(title) => group_header(ui, title, panel.config),
             None => true,
@@ -136,14 +131,12 @@ fn group_header(ui: &mut Ui, title: &str, config: &AppConfig) -> bool {
 fn show_knob(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, edits: &mut Edits) {
     let KnobPanel {
         config,
-        selection,
-        clip,
-        instance,
+        owner,
         availability,
         ..
     } = *panel;
-    let (effect, key) = (instance.id(), knob.id());
-    let Some(value) = instance.value_at(key, clip.local_time(selection.playhead())) else {
+    let key = knob.id();
+    let Some(value) = owner.value(key) else {
         return;
     };
     let top_left = ui.cursor().min;
@@ -177,10 +170,16 @@ fn show_knob(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, edits: &mut Edits)
     };
     explain(ui, knob, Pos2::new(top_left.x, key_slot.center().y));
     if let Some(value) = edited {
-        let command = command_for_knob(clip, effect, key, selection.moment(), value);
-        edits.commands.extend(command);
+        edits.commands.extend(owner.set(key, value));
     }
-    if knob.interpolation() != Interpolation::Never {
+    if let KnobOwner::Clip {
+        selection,
+        instance,
+        ..
+    } = owner
+        && knob.interpolation() != Interpolation::Never
+    {
+        let effect = instance.id();
         let parameter = KeyframeParameter::Effect { effect, key };
         keyframe_controls(
             ui,

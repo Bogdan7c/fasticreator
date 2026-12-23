@@ -1,18 +1,9 @@
 //! Наборы настроек в меню эффекта: наведение примеряет набор в просмотре, щелчок надевает его.
-use super::{
-    live_preview::LivePreview,
-    name_field,
-    rows::Edits,
-    selection_view::{InspectorSelection, pack_commands},
-};
+use super::{knob_owner::KnobOwner, live_preview::LivePreview, name_field, rows::Edits};
 use crate::{
     config::AppConfig,
-    editor::style_edit::{commands_for_effect_reset, commands_for_knobs},
     effect_presets::EffectPresets,
-    model::{
-        creative::{EffectInstance, EffectKind},
-        project::Clip,
-    },
+    model::creative::EffectKind,
     widgets::{
         chrome::report_button_accessibility,
         control::Availability,
@@ -43,17 +34,15 @@ pub enum PresetRequest {
 #[derive(Clone, Copy)]
 pub(super) struct PresetMenu<'a> {
     pub(super) config: &'a AppConfig,
-    pub(super) selection: &'a InspectorSelection<'a>,
-    pub(super) clip: &'a Clip,
-    pub(super) instance: &'a EffectInstance,
+    pub(super) owner: KnobOwner<'a>,
     pub(super) presets: &'a EffectPresets,
     /// Можно ли менять клип. Сохранить набор можно и с запертой дорожки.
     pub(super) availability: Availability,
 }
 
 /// Имя эффекта, если ему есть что сохранять.
-pub(super) fn owner(instance: &EffectInstance) -> Option<Id> {
-    match instance.kind() {
+pub(super) fn owner(kind: &EffectKind) -> Option<Id> {
+    match kind {
         EffectKind::Catalog(settings) if !settings.effect().knobs().is_empty() => {
             Some(settings.effect().id())
         }
@@ -74,8 +63,7 @@ pub(super) fn show(
     if menu.availability.is_enabled() {
         show_saved(ui, menu, effect, edits);
         if menu_row(ui, "Reset to defaults", config).clicked() {
-            let reset = commands_for_effect_reset(menu.clip, menu.instance.id());
-            edits.commands.extend(pack_commands(reset));
+            edits.commands.extend(menu.owner.reset());
             ui.close();
         }
     }
@@ -83,14 +71,13 @@ pub(super) fn show(
         edits.preset = Some(PresetRequest::Save {
             effect,
             name,
-            values: shown_values(menu),
+            values: menu.owner.shown_values(),
         });
         ui.close();
     }
 }
 
 fn show_saved(ui: &mut Ui, menu: &PresetMenu<'_>, effect: Id, edits: &mut Edits) {
-    let moment = menu.selection.moment();
     for preset in menu.presets.of(effect) {
         let row = menu_row(ui, &preset.name, menu.config);
         if delete_button(ui, &row, &preset.name, menu.config) {
@@ -101,9 +88,7 @@ fn show_saved(ui: &mut Ui, menu: &PresetMenu<'_>, effect: Id, edits: &mut Edits)
         if !row.hovered() && !row.clicked() {
             continue;
         }
-        let id = menu.instance.id();
-        let parts = commands_for_knobs(menu.clip, id, moment, &preset.values);
-        let command = pack_commands(parts);
+        let command = menu.owner.wear(&preset.values);
         if row.clicked() {
             edits.commands.extend(command);
             ui.close();
@@ -128,14 +113,4 @@ fn delete_button(ui: &Ui, row: &Response, name: &str, config: &AppConfig) -> boo
     let label = format!("Delete preset {name}");
     report_button_accessibility(&button, Availability::enabled(), &label);
     button.clicked()
-}
-
-/// Все ручки такими, какими их видно на курсоре: заводские значения в новой версии эффекта могут
-/// стать другими, а набор должен выглядеть как прежде.
-fn shown_values(menu: &PresetMenu<'_>) -> KnobValues {
-    let at = menu.clip.local_time(menu.selection.playhead());
-    let knobs = menu.instance.kind().knobs().iter();
-    knobs
-        .filter_map(|knob| Some((knob.id(), menu.instance.value_at(knob.id(), at)?)))
-        .collect()
 }

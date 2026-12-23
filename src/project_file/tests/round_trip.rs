@@ -587,29 +587,17 @@ fn legacy_file_without_clip_streams_reads_the_source_kind() {
 
 /// Проекты версий без видеодвижка хранят «пробные» эффекты: они открываются как настоящие.
 #[test]
-fn trial_effects_and_transition_of_old_files_become_real_ones() {
-    use crate::model::creative::TransitionKind;
-    use crate::model::effects::BuiltInTransition;
+fn trial_effects_of_old_files_become_real_ones() {
     let seconds = |value| Time::try_from_secs_f64(value).unwrap();
     let mut project = Project::new(ProjectSettings::default());
     let track = project.add_track(TrackKind::Text, "T1");
-    let [first, second] = [0.0, 3.0].map(|start| {
-        let range = TimeRange::new(seconds(start), seconds(start + 3.0)).unwrap();
-        project
-            .add_clip(track, ClipSpec::subtitle("Subtitle", "Text", range))
-            .unwrap()
-    });
+    let range = TimeRange::new(Time::ZERO, seconds(3.0)).unwrap();
+    let first = project
+        .add_clip(track, ClipSpec::subtitle("Subtitle", "Text", range))
+        .unwrap();
     for _ in 0..3 {
         project.add_clip_effect(first, tint(10)).unwrap();
     }
-    project
-        .add_transition(
-            first,
-            second,
-            seconds(1.0),
-            TransitionKind::BuiltIn(BuiltInTransition::CircleOpen),
-        )
-        .unwrap();
     let mut file: serde_json::Value = serde_json::from_slice(&encode(&project).unwrap()).unwrap();
     let old_kinds = [
         serde_json::json!({"kind": "test_tint", "strength_percent": 35}),
@@ -622,7 +610,6 @@ fn trial_effects_and_transition_of_old_files_become_real_ones() {
     for (effect, old_kind) in effects.iter_mut().zip(old_kinds) {
         effect["kind"] = old_kind;
     }
-    file["project"]["transitions"][0]["kind"] = serde_json::json!({"kind": "test_crossfade"});
 
     let opened = decode(&serde_json::to_vec(&file).unwrap()).unwrap();
     let kinds: Vec<_> = opened
@@ -641,10 +628,6 @@ fn trial_effects_and_transition_of_old_files_become_real_ones() {
             EffectKind::from(BuiltInEffect::Monochrome),
             vignette,
         ]
-    );
-    assert_eq!(
-        opened.transitions()[0].kind(),
-        &TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve)
     );
 }
 

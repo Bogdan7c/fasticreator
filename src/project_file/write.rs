@@ -11,7 +11,7 @@ use super::speed::speed_points_file;
 use super::text::{is_simple, is_spoken, text_presentation_file};
 use crate::model::blend::BlendMode;
 use crate::model::clip_style::{AnimationPreset, ClipStyle};
-use crate::model::creative::{EffectKind, EffectStack, Transition, TransitionKind};
+use crate::model::creative::{EffectKind, EffectStack, Transition};
 use crate::model::project::ClipMotion;
 use crate::model::sound_care::{RoleChoice, SoundRole, VoiceCare};
 use crate::model::sound_mix::{TrackMix, Volume};
@@ -20,7 +20,9 @@ use crate::model::speed_curve::SpeedRendering;
 // Импортируем типы дорожек: вид дорожки записывается словом.
 use crate::model::media::MediaKind;
 // Импортируем типы документа, которые описывает файл.
-use crate::model::project::{Clip, ClipContent, Project, SequenceId, Track, TrackKind};
+use crate::model::project::{
+    Clip, ClipContent, MontageView, Project, SequenceId, Track, TrackKind,
+};
 // Импортируем настройки проекта: размер кадра, частота и звук.
 use crate::model::settings::{FrameRate, PreviewQuality, ProjectSettings};
 // Импортируем полуоткрытые интервалы: в файл они попадают началом и концом в тиках.
@@ -28,7 +30,7 @@ use crate::model::time::TimeRange;
 
 // Импортируем причину отказа записи.
 use super::compounds::{MontageFile, compound_files, montage_file};
-use super::effects::{copy_files, effect_file, has_foreign_effects};
+use super::effects::{copy_files, effect_file, effect_kind_file, has_foreign_effects};
 use super::error::WriteError;
 use super::keyframes::{LegacyKeyframesFile, style_animation_file};
 use super::knobs::knob_value_file;
@@ -44,7 +46,7 @@ use super::schema::{
     FORMAT_VERSION_WITHOUT_SPOKEN_WORDS, FORMAT_VERSION_WITHOUT_TYPED_KNOBS, FileEnvelope,
     FrameRateFile, FrameSizeFile, MarkerFile, MediaKindFile, MediaStreamsFile, PreviewQualityFile,
     ProjectFile, RangeFile, RationalFile, SettingsFile, SourceFile, SpeechFixFile, StyleFile,
-    TrackFile, TrackKindFile, TransitionFile, TransitionKindFile,
+    TrackFile, TrackKindFile, TransitionFile,
 };
 // Превращаем документ в текст файла проекта.
 pub fn encode(project: &Project) -> Result<Vec<u8>, WriteError> {
@@ -105,8 +107,12 @@ fn format_version(project: &Project) -> u32 {
     };
     let has_new_effects =
         |clip: &Clip| types_knobs(clip.effects()) || has_foreign_effects(clip.effects());
+    let has_transitions = |(_, montage): (_, MontageView)| !montage.transitions().is_empty();
     let mut sources = project.media_sources().iter();
-    if has(has_new_effects) || has_track(project, |track| types_knobs(track.effects())) {
+    if project.sequences().any(has_transitions)
+        || has(has_new_effects)
+        || has_track(project, |track| types_knobs(track.effects()))
+    {
         FORMAT_VERSION
     } else if has(has_lut) {
         FORMAT_VERSION_WITHOUT_TYPED_KNOBS
@@ -408,18 +414,7 @@ pub(super) fn transition_file(transition: &Transition) -> TransitionFile {
         outgoing: transition.outgoing().value(),
         incoming: transition.incoming().value(),
         duration_ticks: transition.duration().ticks(),
-        kind: match transition.kind() {
-            TransitionKind::BuiltIn(transition) => TransitionKindFile::BuiltIn {
-                transition: transition.key().to_owned(),
-            },
-            TransitionKind::Unknown {
-                provider_id,
-                kind_id,
-            } => TransitionKindFile::Unknown {
-                provider_id: provider_id.clone(),
-                kind_id: kind_id.clone(),
-            },
-        },
+        kind: effect_kind_file(transition.kind()),
     }
 }
 

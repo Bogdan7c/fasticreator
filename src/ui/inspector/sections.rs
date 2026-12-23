@@ -20,7 +20,7 @@ use crate::model::project::{ClipFades, Speed};
 use crate::model::settings::FrameSize;
 use crate::model::sound_care::VoiceCare;
 use crate::model::sound_mix::Volume;
-use crate::state::effect_note::EffectNote;
+use crate::state::effect_note::{EffectNote, EffectSubject};
 use crate::theme::fonts;
 use crate::widgets::chrome::SliderScale;
 use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_with};
@@ -32,6 +32,7 @@ use super::keys::keyframe_controls;
 use super::rows::{Edits, NumberRowSpec, TypedRange, label_column, number_row, section_header};
 use super::selection_view::{InspectorSelection, PropertyValue, TRACK_LOCKED_REASON};
 use super::timing;
+use super::transitions::{self, TransitionContext};
 use super::{InspectorOutcome, compound, creative, source_color, titles, voice};
 
 /// Ограничение позиции определяется размером проекта, а не магической константой панели.
@@ -55,7 +56,7 @@ pub(crate) struct ToolPanels<'a> {
     /// Как идёт очистка голоса.
     pub(crate) cleaning: &'a voice::CleaningViews,
     pub(crate) effects: &'a EffectLibrary,
-    pub(crate) effect_notes: &'a HashMap<EffectId, Vec<EffectNote>>,
+    pub(crate) effect_notes: &'a HashMap<EffectSubject, Vec<EffectNote>>,
     pub(crate) effect_presets: &'a EffectPresets,
 }
 
@@ -64,7 +65,7 @@ pub(crate) fn show(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
-    transitions: creative::TransitionContext<'_>,
+    context: TransitionContext<'_>,
     ToolPanels {
         masks,
         titles: title_panel,
@@ -76,10 +77,16 @@ pub(crate) fn show(
     // Эффект, который только что добавили.
     added_effect: Option<EffectId>,
 ) -> InspectorOutcome {
-    if let Some(transition) = transitions.selected_transition() {
+    let effect_tools = creative::EffectTools {
+        masks,
+        notes: effect_notes,
+        library: effects,
+        presets: effect_presets,
+    };
+    if let Some(transition) = context.selected_transition() {
         let mut edits = Edits::default();
         ui.push_id(("inspector-transition", transition.id().value()), |ui| {
-            creative::show_transition(ui, config, transitions, transition, &mut edits);
+            transitions::show_selected(ui, config, context, effect_tools, transition, &mut edits);
         });
         return outcome(edits, None);
     }
@@ -102,7 +109,7 @@ pub(crate) fn show(
         let mut edits = Edits::default();
 
         selection_summary(ui, config, selection);
-        let document = transitions.document;
+        let document = context.document;
         compound::show(ui, config, selection, document, availability, &mut edits);
         let reveal = effect_to_reveal(ui, selection, added_effect);
         let tab = choose_tab(ui, config, selection, reveal.map(|(target, _)| target));
@@ -122,17 +129,20 @@ pub(crate) fn show(
             ui,
             config,
             &part,
-            creative::EffectTools {
-                masks,
-                notes: effect_notes,
-                library: effects,
-                presets: effect_presets,
-            },
+            effect_tools,
             reveal.map(|(_, effect)| effect),
             availability,
             &mut edits,
         );
-        creative::show_transitions(ui, config, &part, transitions, availability, &mut edits);
+        transitions::show_on_edges(
+            ui,
+            config,
+            &part,
+            context,
+            effect_tools,
+            availability,
+            &mut edits,
+        );
         // Скорость и общий сброс действуют на всё выделение: иначе звук разошёлся бы с видео.
         timing::show_fades(ui, config, &part, availability, &mut edits);
         // Скорость есть у материала, а у слоя его нет.

@@ -1,0 +1,22 @@
+format_version = 1
+id = "fade_white"
+name = "Fade through white"
+about = "The picture flashes and the next clip appears from it"
+category = "Dissolve"
+applies_to = "cut"
+tags = ["dip to white", "dip to color", "flash", "bright"]
+
+[[knob]]
+id = "color"
+name = "Color"
+about = "The color between the clips"
+type = "color"
+space = "screen"
+default = "#ffffff"
+
+[[pass]]
+shader = "fade.wgsl"
+with = ["incoming"]
+
+[tile]
+progress = 0.35

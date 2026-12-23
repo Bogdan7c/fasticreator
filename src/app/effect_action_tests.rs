@@ -87,7 +87,7 @@ fn a_new_version_waits_for_the_button_and_keeps_the_settings() {
     shop.window.harness.hover_at(at);
     shop.window.settle();
     let preview = shop.window.harness.state().preview.clone();
-    assert!(matches!(preview, Some(LivePreview::OtherVersion { .. })));
+    assert!(matches!(preview, Some(LivePreview::Edit(_))));
     assert_eq!(code_version(&placed(&shop, clip)), old, "это только показ");
     shop.window.click("Update");
     shop.window.settle();

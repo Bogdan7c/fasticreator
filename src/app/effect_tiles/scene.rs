@@ -6,6 +6,18 @@ use effect_catalog::Scene;
 
 type Color = [f32; 3];
 
+/// Что нарисовать.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum View {
+    /// Картинка, которую выбрал автор эффекта.
+    Scene(Scene),
+    /// Следующий кадр для перехода: другой берег поздним вечером.
+    NextShot,
+}
+
+/// Во что вечер превращает дневные цвета: сколько от каждого остаётся и что к нему добавлено.
+const DUSK: [[f32; 2]; 3] = [[0.42, 0.10], [0.26, 0.04], [0.46, 0.20]];
+
 const SKY_TOP: Color = [0.20, 0.36, 0.66];
 const SKY_LOW: Color = [0.98, 0.74, 0.52];
 const SUN: Color = [1.0, 0.97, 0.88];
@@ -42,15 +54,15 @@ const SPOTS: [[f32; 2]; 4] = [
 ];
 
 /// Непрозрачные точки RGBA в цветах экрана, строка за строкой.
-pub(super) fn draw(scene: Scene, size: [u32; 2]) -> Vec<u8> {
+pub(super) fn draw(view: View, size: [u32; 2]) -> Vec<u8> {
     let [width, height] = size;
     let rows = (0..height).flat_map(|y| (0..width).map(move |x| [x, y]));
     rows.flat_map(|point| {
-        let clean = averaged(scene, point, size);
-        let color = match scene {
-            Scene::Landscape | Scene::GreenScreen => clean,
+        let clean = averaged(view, point, size);
+        let color = match view {
+            View::Scene(Scene::Landscape | Scene::GreenScreen) | View::NextShot => clean,
             // У камеры шумит каждый цвет по-своему.
-            Scene::Grain => std::array::from_fn(|part| {
+            View::Scene(Scene::Grain) => std::array::from_fn(|part| {
                 let noise = scatter([point[0], point[1], part as u32]) - 0.5;
                 clean[part] + noise * GRAIN
             }),
@@ -61,16 +73,17 @@ pub(super) fn draw(scene: Scene, size: [u32; 2]) -> Vec<u8> {
     .collect()
 }
 
-fn averaged(scene: Scene, point: [u32; 2], [width, height]: [u32; 2]) -> Color {
+fn averaged(view: View, point: [u32; 2], [width, height]: [u32; 2]) -> Color {
     let aspect = width as f32 / height as f32;
     let spots = SPOTS.map(|spot| {
         let at = [
             (point[0] as f32 + spot[0]) / width as f32,
             (point[1] as f32 + spot[1]) / height as f32,
         ];
-        match scene {
-            Scene::Landscape | Scene::Grain => landscape(at, aspect, point),
-            Scene::GreenScreen => person(at, aspect),
+        match view {
+            View::Scene(Scene::Landscape | Scene::Grain) => landscape(at, aspect, point),
+            View::Scene(Scene::GreenScreen) => person(at, aspect),
+            View::NextShot => dusk(at, aspect, point),
         }
     });
     let sum = |part: usize| spots.iter().map(|color| color[part]).sum::<f32>();
@@ -104,6 +117,15 @@ fn landscape(at: [f32; 2], aspect: f32, point: [u32; 2]) -> Color {
         mix(sky, SUN, disc)
     };
     mix(behind, SUN, glow)
+}
+
+/// Тот же пейзаж в зеркале и после заката: с дневным его не спутать даже на маленькой плитке.
+fn dusk([x, y]: [f32; 2], aspect: f32, point: [u32; 2]) -> Color {
+    let day = landscape([1.0 - x, y], aspect, point);
+    std::array::from_fn(|part| {
+        let [kept, added] = DUSK[part];
+        day[part] * kept + added
+    })
 }
 
 /// Вода отражает низкое небо, а солнце ложится на неё рваной дорожкой.
@@ -168,11 +190,13 @@ mod tests {
     #[test]
     fn scenes_fill_the_picture_and_differ() {
         let size = [64, 38];
-        let [land, green, grain] =
-            [Scene::Landscape, Scene::GreenScreen, Scene::Grain].map(|scene| draw(scene, size));
+        let [land, green, grain] = [Scene::Landscape, Scene::GreenScreen, Scene::Grain]
+            .map(|scene| draw(View::Scene(scene), size));
         assert_eq!(land.len(), 64 * 38 * 4);
         assert!(land != green && land != grain);
-        assert_eq!(land, draw(Scene::Landscape, size), "картинка всегда одна");
+        let again = draw(View::Scene(Scene::Landscape), size);
+        assert_eq!(land, again, "картинка всегда одна");
+        assert_ne!(land, draw(View::NextShot, size));
         // Верхний левый угол зелёный: ключу есть что вырезать.
         assert!(green[1] > 2 * green[0].max(green[2]));
     }

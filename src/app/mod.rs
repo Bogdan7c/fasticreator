@@ -1381,7 +1381,7 @@ impl EditorApp {
                 }
                 LibraryAction::CheckEffectAgain { folder } => self.check_own_effect_again(&folder),
                 // Transition provider не угадывает boundary: Project выводит его по selected IDs.
-                LibraryAction::AddTransition { kind } => self.add_transition_to_selection(kind),
+                LibraryAction::AddTransition { effect } => self.add_library_transition(effect),
             }
         }
     }
@@ -1839,6 +1839,8 @@ mod shape_knob_tests;
 mod sound_tests;
 #[cfg(test)]
 mod speed_tests;
+#[cfg(test)]
+mod transition_tests;
 // Финальная приёмка пользовательского маршрута и отказов в настоящем UI-кадре.
 #[cfg(test)]
 mod acceptance_tests;

@@ -77,16 +77,20 @@ pub enum Problem {
     BadId(String),
     #[error("id `{0}` is already taken")]
     RepeatedId(String),
-    #[error("id `{0}` is reserved for the slider every effect has")]
+    #[error("id `{0}` is reserved for a knob the program adds itself")]
     ReservedId(String),
-    #[error("a picture effect needs at least one `[[pass]]`")]
+    #[error("an effect that draws needs at least one `[[pass]]`")]
     NoPasses,
     #[error("there is no shader file `{0}` next to effect.toml")]
     NoShader(String),
-    #[error("`with` refers to `{0}`, which must be `original` or the id of a pass above")]
-    PictureNotAbove(String),
+    #[error("there is no picture `{name}`: use {known} or the id of a pass above")]
+    PictureNotAbove { name: String, known: &'static str },
+    #[error("stage `{0}` is planned but not supported yet")]
+    PlannedStage(String),
     #[error("`{0}` cannot be a field of a WGSL structure: use `_` instead of `-`")]
     BadField(String),
+    #[error("`course` is only for effects with `applies_to = \"cut\"`")]
+    CourseWithoutCut,
     #[error("unknown type `{0}`")]
     UnknownType(String),
     #[error("type `{0}` is planned but not supported yet")]

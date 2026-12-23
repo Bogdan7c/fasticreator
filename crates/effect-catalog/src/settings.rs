@@ -1,5 +1,8 @@
 //! Эффект вместе с положением его ручек.
-use crate::{Effect, Id, Knob, KnobValue, Pass, knob::MIX};
+use crate::{
+    Effect, Id, Knob, KnobKind, KnobValue, Pass,
+    knob::{MIX, PACE},
+};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -62,6 +65,31 @@ impl Settings {
             value.unwrap_or_else(|| knob.default())
         };
         self.effect.holds(&pass.runs_when, &value_of)
+    }
+
+    /// Где переход находится, когда прошла доля `passed` его времени: у него есть свой темп.
+    pub fn progress(&self, passed: f32) -> f32 {
+        let mut knobs = self.effect.knobs().iter();
+        let pace = knobs.find(|knob| knob.id().as_str() == PACE);
+        match pace.and_then(|knob| self.value(knob.id())) {
+            Some(KnobValue::Curve(curve)) => curve.value_at(passed),
+            _ => passed,
+        }
+    }
+
+    /// Те же ручки на доле пути `progress`: одни держатся, другие нарастают к середине перехода.
+    #[must_use]
+    pub fn on_the_way(&self, progress: f32) -> Self {
+        let mut now = self.clone();
+        for knob in self.effect.knobs() {
+            let KnobKind::Number(number) = knob.kind() else {
+                continue;
+            };
+            if let Some(KnobValue::Number(value)) = now.values.get_mut(&knob.id()) {
+                *value *= number.course().share(progress);
+            }
+        }
+        now
     }
 
     /// Какая доля эффекта видна поверх картинки до него: от 0 до 1.

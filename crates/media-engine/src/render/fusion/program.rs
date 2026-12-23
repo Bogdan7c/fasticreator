@@ -103,10 +103,10 @@ pub(in crate::render) struct Program {
 }
 
 /// Чисел в начале буфера, которые нужны любой цепочке: расстояние до соседнего пикселя, показ
-/// света на экране и время эффекта.
-const COMMON_NUMBERS: usize = 7;
+/// света на экране, время эффекта и ход перехода.
+const COMMON_NUMBERS: usize = 8;
 /// Сколько это полей вместе с таблицами в конце буфера.
-const COMMON_FIELDS: usize = 7;
+const COMMON_FIELDS: usize = 8;
 /// Чисел в строке таблицы.
 const ROW: usize = 4;
 
@@ -182,7 +182,17 @@ impl Draft {
                 (Input::Colour(wanted), Input::Colour(stored)) => {
                     stored.convert(wanted, &format!("look({picture}, at.uv)"))
                 }
-                (Input::Colour(_), Input::Data) => {
+                (Input::Picture(wanted), Input::Colour(stored)) if wanted == stored => picture,
+                (Input::Picture(wanted), Input::Colour(stored)) => {
+                    return Err(format!(
+                        "картинка пришла в виде {stored:?}, а нужна {wanted:?}"
+                    ));
+                }
+                // Рендер подаёт готовые картинки, а как их читать, решает шейдер.
+                (_, Input::Picture(_)) => {
+                    return Err("вид входа со стороны рендера неизвестен".into());
+                }
+                (Input::Colour(_) | Input::Picture(_), Input::Data) => {
                     return Err("вместо цвета рендер даёт таблицу или маску".into());
                 }
                 (Input::Data, Input::Colour(_)) => {
@@ -234,7 +244,11 @@ pub(super) fn check(shader: EffectShader, text: String, common: String) -> gpu::
         start: Some(signature.takes.unwrap_or(Space::Light)),
         parts: vec![Part {
             shader,
-            inputs: signature.inputs.clone(),
+            inputs: signature
+                .inputs
+                .iter()
+                .map(|input| input.stored())
+                .collect(),
             parameters: Vec::new(),
             text,
         }],
@@ -379,6 +393,7 @@ struct Program {{
     tone: Tone,
     time: f32,
     loop_budget: f32,
+    progress: f32,
 {fields}    tables: array<vec4f>,
 }}
 @group(0) @binding({}) var<storage, read> program: Program;
@@ -392,7 +407,7 @@ struct Program {{
 @fragment
 fn chain(input: Fragment) -> @location(0) vec4f {{
     {}
-    let at = Place(input.uv, program.texel, program.tone, program.time);
+    let at = Place(input.uv, program.texel, program.tone, program.time, program.progress);
     var color: vec4f;
 {calls}    return {result};
 }}
@@ -445,6 +460,15 @@ fn chain(input: Fragment) -> @location(0) vec4f {{
     }
 }
 
+/// Когда рисуется проход.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Clock {
+    /// Секунды от начала клипа или перехода.
+    pub(super) time: f32,
+    /// Доля пройденного пути перехода.
+    pub(super) progress: f32,
+}
+
 impl Program {
     /// Байты буфера параметров. `values` — ручки эффектов в порядке сборки, той же формы,
     /// что была при сборке.
@@ -452,7 +476,7 @@ impl Program {
         &self,
         texel: [f32; 2],
         tone: Tone,
-        time: f32,
+        clock: Clock,
         values: impl IntoIterator<Item = &'a Parameters>,
     ) -> Vec<u8> {
         // В размер входит одна строка таблиц: список в буфере не бывает пустым.
@@ -466,8 +490,9 @@ impl Program {
             tone.peak() as f32,
             tone.luminance_share() as f32,
             f32::from(u8::from(tone.is_film())),
-            time,
+            clock.time,
             f32::from(guard::LOOP_BUDGET),
+            clock.progress,
         ];
         buffer[..COMMON_NUMBERS].copy_from_slice(&common);
         for (places, parameters) in self.places.iter().zip(values) {

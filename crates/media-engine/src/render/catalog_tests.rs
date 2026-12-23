@@ -308,7 +308,7 @@ fn a_wrong_shader_is_named_and_hides_the_whole_effect() {
 }
 
 /// Пробе нужно устройство без соседей: замеры времени у него общие.
-fn own_gpu() -> gpu::Gpu {
+pub(super) fn own_gpu() -> gpu::Gpu {
     gpu::Gpu::headless(gpu::Validation::Strict).unwrap()
 }
 

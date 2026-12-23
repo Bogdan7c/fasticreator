@@ -10,7 +10,6 @@
 // Импортируем устойчивые идентификаторы: намерения адресуются значениями.
 use crate::captions::CaptionLength;
 use crate::library::CreativeEntry;
-use crate::model::creative::TransitionKind;
 use crate::model::ids::{CompoundId, MediaId};
 use crate::model::project::{Material, SourceEdit};
 use crate::model::speech_fixes::SpeechFix;
@@ -163,8 +162,8 @@ pub enum LibraryAction {
     AddClipEffect {
         effect: Id,
     },
-    // Добавить typed transition на boundary двух выбранных клипов.
+    /// Поставить переход на склейку выбранных клипов.
     AddTransition {
-        kind: TransitionKind,
+        effect: Id,
     },
 }

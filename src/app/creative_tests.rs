@@ -6,8 +6,8 @@ use super::tests::{raw_input, run_frame_output, run_headless_click, text_center}
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::library::LibraryTab;
-use crate::model::creative::{EffectKind, TransitionKind};
-use crate::model::effects::{BuiltInEffect, BuiltInTransition, EffectTarget};
+use crate::model::creative::EffectKind;
+use crate::model::effects::{BuiltInEffect, EffectTarget};
 use crate::model::ids::ClipId;
 use crate::model::media::{MediaSourceSpec, MediaStreams};
 use crate::model::project::{ClipSpec, LinkPolicy, MediaPlace, NewTrackPlace, Speed};
@@ -15,7 +15,7 @@ use crate::model::text::TextKind;
 use crate::model::time::{Time, TimeRange};
 use egui::{Context, Event, Modifiers, PointerButton, Pos2, Vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
-use media_engine::timeline::{AudioEffect, TransitionKind as EngineTransition};
+use media_engine::timeline::AudioEffect;
 
 fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()
@@ -218,11 +218,11 @@ fn transition_joins_picture_and_sound_and_choosing_another_replaces_it() {
     let (mut app, pictures) = cut_video_app();
     // Выделен один клип: склейку приложение находит само.
     app.state.select_clip(pictures[1]);
-    click_tile(&mut app, LibraryTab::Transitions, "Slide left");
+    click_tile(&mut app, LibraryTab::Transitions, "Slide");
     assert_eq!(app.document().transitions().len(), 2, "картинка и её звук");
 
     app.state.select_clip(pictures[0]);
-    app.add_transition_to_selection(TransitionKind::BuiltIn(BuiltInTransition::WipeLeft));
+    app.add_library_transition(crate::test_support::knob("wipe"));
     assert_eq!(app.document().transitions().len(), 2);
     let timeline = app.fake_playback().state().timeline.clone();
     let shown: Vec<_> = timeline
@@ -231,7 +231,7 @@ fn transition_joins_picture_and_sound_and_choosing_another_replaces_it() {
         .flat_map(|track| &track.transitions)
         .collect();
     assert_eq!(shown.len(), 1);
-    assert_eq!(shown[0].kind, EngineTransition::WipeLeft);
+    assert_eq!(shown[0].settings.effect().id().as_str(), "wipe");
     assert_eq!(shown[0].range.start.as_secs_f64(), 3.5);
     assert_eq!(shown[0].range.end.as_secs_f64(), 4.5);
     app.apply_actions(vec![EditorAction::Undo, EditorAction::Undo]);
@@ -271,11 +271,11 @@ pub(super) fn drag(window: &mut Harness<'_, EditorApp>, from: Pos2, to: Pos2) {
 fn transition_edge_changes_its_length_and_the_middle_does_not() {
     let (mut app, pictures) = cut_video_app();
     app.state.select_clip(pictures[0]);
-    app.add_transition_to_selection(TransitionKind::BuiltIn(BuiltInTransition::CircleOpen));
+    app.add_library_transition(crate::test_support::knob("circle_open"));
     let before = app.document().transitions()[0].duration();
     let mut window = window(app);
     let bar = window
-        .get_all_by_label("Transition: Circle")
+        .get_all_by_label("Transition: Circle open")
         .next()
         .unwrap()
         .rect();
@@ -311,12 +311,12 @@ fn transition_edge_changes_its_length_and_the_middle_does_not() {
 fn clicked_transition_is_deleted_without_its_clips() {
     let (mut app, pictures) = cut_video_app();
     app.state.select_clip(pictures[0]);
-    app.add_transition_to_selection(TransitionKind::BuiltIn(BuiltInTransition::CircleOpen));
+    app.add_library_transition(crate::test_support::knob("circle_open"));
     app.state.select_clip(pictures[0]);
     let clips = app.document().clip_count();
     let mut window = window(app);
     let bar = window
-        .get_all_by_label("Transition: Circle")
+        .get_all_by_label("Transition: Circle open")
         .next()
         .unwrap()
         .rect();
@@ -324,8 +324,10 @@ fn clicked_transition_is_deleted_without_its_clips() {
     assert!(window.state().state.selection().clips().is_empty());
     assert!(window.state().state.selection().transition().is_some());
     // Плитка библиотеки меняет вид именно этого перехода.
-    let wipe = TransitionKind::BuiltIn(BuiltInTransition::WipeLeft);
-    window.state_mut().add_transition_to_selection(wipe.clone());
+    let wipe = crate::test_support::transition("wipe");
+    window
+        .state_mut()
+        .add_library_transition(crate::test_support::knob("wipe"));
     assert_eq!(*window.state().document().transitions()[0].kind(), wipe);
 
     window.key_press(egui::Key::Delete);
@@ -402,7 +404,7 @@ fn effect_dragged_from_the_library_lands_on_the_clip_under_the_pointer() {
 fn transition_dragged_to_a_cut_joins_picture_and_sound() {
     let (app, _) = cut_video_app();
     let mut window = window_on_tab(app, LibraryTab::Transitions);
-    let tile = window.get_by_label("Wipe left").rect().center();
+    let tile = window.get_by_label("Wipe").rect().center();
     let first = chips(&window, "talk.mp4")[0];
     drag(
         &mut window,
@@ -411,7 +413,7 @@ fn transition_dragged_to_a_cut_joins_picture_and_sound() {
     );
     let transitions = window.state().document().transitions();
     assert_eq!(transitions.len(), 2, "картинка и её звук");
-    let wipe = TransitionKind::BuiltIn(BuiltInTransition::WipeLeft);
+    let wipe = crate::test_support::transition("wipe");
     assert!(transitions.iter().all(|item| *item.kind() == wipe));
 }
 

@@ -18,10 +18,8 @@ use crate::editor::{EditorAction, EditorCommand};
 use crate::engine::automation::{Hearing, SoundAutomation};
 use crate::engine::build_timeline;
 use crate::engine::plan::PlaybackPlan;
-use crate::model::creative::TransitionKind;
 use crate::model::creative::{EffectInstance, EffectKind};
 use crate::model::effects::BuiltInEffect;
-use crate::model::effects::BuiltInTransition;
 use crate::model::ids::ClipId;
 use crate::model::keyframe::{Curve, CurveHandle, Easing, KeyframeParameter, StyleParameter};
 use crate::model::lut::LutSettings;
@@ -693,8 +691,8 @@ fn random_mode(window: &mut Window, dice: &mut Dice) -> String {
             format!("lock {track:?} {lock}")
         }
         5 | 6 => {
-            let dissolve = TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve);
-            window.app().add_transition_to_selection(dissolve);
+            let dissolve = crate::test_support::knob("cross_dissolve");
+            window.app().add_library_transition(dissolve);
             window.settle();
             "transition".to_owned()
         }
@@ -930,7 +928,7 @@ fn a_speed_slider_taken_away_and_back_changes_nothing() {
         EditorCommand::AddTransition {
             outgoing: first,
             incoming: second,
-            kind: TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve),
+            kind: crate::test_support::transition("cross_dissolve"),
             duration: seconds(2.0),
         },
         EditorCommand::SetClipFades {

@@ -1,0 +1,45 @@
+format_version = 1
+id = "blur"
+name = "Blur"
+about = "The picture loses focus and the next clip gets sharp"
+category = "Dissolve"
+applies_to = "cut"
+tags = ["defocus", "soft", "focus"]
+
+[[knob]]
+id = "radius"
+name = "Radius"
+about = "How blurry the picture gets halfway"
+type = "float"
+unit = "pixels"
+course = "peak"
+default = 96
+slider = [0, 300]
+limits = [0, 1000]
+
+# Каждая сторона размывается отдельно, две оси по очереди.
+[[pass]]
+shader = "blur.wgsl"
+canvas = { knob = "radius", most = 24 }
+values = { direction = [1, 0] }
+
+[[pass]]
+id = "soft-outgoing"
+shader = "blur.wgsl"
+canvas = { knob = "radius", most = 24 }
+values = { direction = [0, 1] }
+
+[[pass]]
+over = "incoming"
+shader = "blur.wgsl"
+canvas = { knob = "radius", most = 24 }
+values = { direction = [1, 0] }
+
+[[pass]]
+shader = "blur.wgsl"
+canvas = { knob = "radius", most = 24 }
+values = { direction = [0, 1] }
+
+[[pass]]
+shader = "dissolve.wgsl"
+with = ["soft-outgoing"]

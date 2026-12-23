@@ -6,7 +6,9 @@ use super::{
     knobs::{conditions, expected, single},
     line_of,
 };
-use crate::{Canvas, EffectFiles, Id, Knob, KnobKind, KnobValue, Pass, PassPicture, Shader, Unit};
+use crate::{
+    Canvas, EffectFiles, Id, Knob, KnobKind, KnobValue, Pass, PassPicture, Role, Shader, Unit,
+};
 use std::fmt::Write as _;
 use toml::{Spanned, Value};
 
@@ -15,13 +17,19 @@ const MAX_PICTURES: usize = 4;
 const MAX_SHADER_BYTES: usize = 256 * 1024;
 /// Холст меньше этой доли — уже не картинка, а несколько точек.
 const SMALLEST_SHARE: f32 = 1.0 / 64.0;
-/// Так в `with` называется картинка до эффекта.
+/// Так называется картинка до эффекта, а у перехода — обе его стороны.
 const ORIGINAL: &str = "original";
+const OUTGOING: &str = "outgoing";
+const INCOMING: &str = "incoming";
+/// Проход, который рисует. Вычислительные ещё впереди.
+const DRAWS: &str = "draw";
+const COMPUTES: &str = "compute";
 
 pub(super) fn read(
     files: &EffectFiles,
     effect: Id,
     fields: Vec<Spanned<PassFields>>,
+    role: Role,
     knobs: &[Knob],
 ) -> Result<Vec<Pass>, DescriptionError> {
     if fields.len() > MAX_PASSES {
@@ -37,7 +45,7 @@ pub(super) fn read(
             line,
         };
         let shader = |file: &str| shader(files, effect, file, &names);
-        let pass = pass(spanned.into_inner(), &passes, knobs, shader)
+        let pass = pass(spanned.into_inner(), role, &passes, knobs, shader)
             .map_err(|problem| DescriptionError::new(place, problem))?;
         passes.push(pass);
     }
@@ -46,24 +54,38 @@ pub(super) fn read(
 
 fn pass(
     fields: PassFields,
+    role: Role,
     above: &[Pass],
     knobs: &[Knob],
     shader: impl Fn(&str) -> Result<Shader, Problem>,
 ) -> Result<Pass, Problem> {
+    match fields.stage.as_deref() {
+        None | Some(DRAWS) => {}
+        Some(COMPUTES) => return Err(Problem::PlannedStage(COMPUTES.to_owned())),
+        Some(_) => return Err(expected("stage", "\"draw\"")),
+    }
     let id = fields.id.as_deref().map(id_of).transpose()?;
     if let Some(id) = id {
         let is_taken = above.iter().any(|pass| pass.id == Some(id));
-        if is_taken || id.as_str() == ORIGINAL {
+        if is_taken || matches!(id.as_str(), ORIGINAL | OUTGOING | INCOMING) {
             return Err(Problem::RepeatedId(id.as_str().to_owned()));
         }
     }
     if fields.with.len() > MAX_PICTURES {
         return Err(Problem::TooMany { most: MAX_PICTURES });
     }
-    let picture = |name: String| match Id::new(&name) {
-        Some(_) if name == ORIGINAL => Ok(PassPicture::Original),
-        Some(id) if above.iter().any(|pass| pass.id == Some(id)) => Ok(PassPicture::Pass(id)),
-        _ => Err(Problem::PictureNotAbove(name)),
+    let picture = |name: String| match (role, name.as_str()) {
+        (Role::Clip, ORIGINAL) | (Role::Cut, OUTGOING) => Ok(PassPicture::Original),
+        (Role::Cut, INCOMING) => Ok(PassPicture::Incoming),
+        _ => {
+            let pass = Id::new(&name).filter(|id| above.iter().any(|pass| pass.id == Some(*id)));
+            let known = match role {
+                Role::Clip => "`original`",
+                Role::Cut => "`outgoing`, `incoming`",
+            };
+            pass.map(PassPicture::Pass)
+                .ok_or(Problem::PictureNotAbove { name, known })
+        }
     };
     let mut values = Vec::with_capacity(fields.values.len());
     for (name, value) in fields.values {
@@ -80,6 +102,7 @@ fn pass(
         id,
         shader: shader(&fields.shader)?,
         canvas: canvas(fields.canvas, knobs)?,
+        over: fields.over.map(picture).transpose()?,
         pictures: fields
             .with
             .into_iter()

@@ -1,0 +1,33 @@
+format_version = 1
+id = "wipe"
+name = "Wipe"
+about = "An edge crosses the frame and uncovers the next clip"
+category = "Wipe"
+applies_to = "cut"
+tags = ["curtain", "linear", "edge"]
+
+[[knob]]
+id = "angle"
+name = "Angle"
+about = "Where the edge goes: 0 is to the left, 90 is up, 180 is to the right"
+type = "float"
+unit = "degrees"
+default = 0
+slider = [-180, 180]
+limits = [-3600, 3600]
+
+[[knob]]
+id = "softness"
+name = "Softness"
+about = "How wide the blurred part of the edge is"
+type = "float"
+unit = "percent"
+default = 0
+slider = [0, 100]
+
+[[pass]]
+shader = "wipe.wgsl"
+with = ["incoming"]
+
+[tile]
+values = { angle = 20 }

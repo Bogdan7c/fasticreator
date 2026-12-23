@@ -1,0 +1,24 @@
+format_version = 1
+id = "slide"
+name = "Slide"
+about = "The next clip pushes the current one out of the frame"
+category = "Motion"
+applies_to = "cut"
+tags = ["push", "move", "swipe"]
+
+[[knob]]
+id = "direction"
+name = "Direction"
+about = "Where both pictures move"
+type = "enum"
+default = "left"
+options = [
+    { id = "left", name = "Left" },
+    { id = "right", name = "Right" },
+    { id = "up", name = "Up" },
+    { id = "down", name = "Down" },
+]
+
+[[pass]]
+shader = "slide.wgsl"
+with = ["incoming"]

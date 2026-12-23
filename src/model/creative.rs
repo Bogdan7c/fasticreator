@@ -1,20 +1,20 @@
 //! Творческие данные проекта: эффекты и переходы клипов. Титры — в [`crate::model::text`].
 //!
-//! Набор встроенных эффектов и переходов описан в [`crate::model::effects`]; здесь — то, что
-//! хранит документ: какой эффект назначен клипу, с какими значениями и в каком порядке.
+//! Сами эффекты и переходы описаны в крейте `effect-catalog`; здесь — то, что хранит документ:
+//! какой эффект назначен клипу или склейке, с какими значениями и в каком порядке.
 
-use crate::model::effects::{BuiltInEffect, BuiltInTransition, EffectTarget};
+use crate::model::effects::{BuiltInEffect, EffectTarget};
 use crate::model::ids::{ClipId, EffectId, IdAllocator, TransitionId};
 use crate::model::keyframe::{Easing, KeyframeError, ParameterTracks, TrackEdit};
 use crate::model::lut::LutSettings;
 use crate::model::mask::MaskStack;
 use crate::model::time::Time;
 use effect_catalog::{
-    Effect, EffectFiles, Id, Interpolation, Knob, KnobValue, KnobValues, Settings,
+    Effect, EffectFiles, Id, Interpolation, Knob, KnobValue, KnobValues, Role, Settings,
 };
 use std::sync::Arc;
 
-/// Что именно назначено клипу.
+/// Что именно назначено клипу или склейке: переход — такой же эффект, только картинок у него две.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EffectKind {
     /// Эффект каталога.
@@ -52,6 +52,11 @@ impl EffectKind {
     /// На что действует эффект; для неизвестного ответа нет.
     pub fn target(&self) -> Option<EffectTarget> {
         self.settings().map(|settings| settings.effect().target())
+    }
+
+    /// Куда эффект кладут: на клип или на склейку. Для неизвестного ответа нет.
+    pub fn role(&self) -> Option<Role> {
+        self.settings().map(|settings| settings.effect().role())
     }
 
     /// Подпись для пользователя: таблицу цвета называем именем её файла.
@@ -98,8 +103,66 @@ impl EffectKind {
         }
     }
 
+    /// Копия, в которой ручки стоят как в наборе `values`. Чего в этой версии эффекта нет,
+    /// пропускается.
+    #[must_use]
+    pub fn with_values(&self, values: &KnobValues) -> Self {
+        let values = values.iter();
+        values.fold(self.clone(), |kind, (key, value)| {
+            kind.with_value(*key, value).unwrap_or(kind)
+        })
+    }
+
+    /// Копия с заводскими значениями ручек.
+    #[must_use]
+    pub fn with_factory_values(&self) -> Self {
+        let knobs = self.knobs().iter();
+        self.with_values(&knobs.map(|knob| (knob.id(), knob.default())).collect())
+    }
+
+    /// Тот же эффект с кодом `code`. Положение ручек остаётся: то, чего в новой версии нет,
+    /// хранится и вернётся вместе с прежней. `None` — у таблицы цвета своего кода нет.
+    pub fn with_code(&self, code: &Arc<Effect>) -> Option<Self> {
+        let values = match self {
+            Self::Catalog(settings) => settings.values().clone(),
+            Self::Unknown(effect) => effect.values.clone(),
+            Self::Lut(_) => return None,
+        };
+        let settings = Settings::restored(Arc::clone(code), values);
+        Some(Self::Catalog(settings))
+    }
+
+    /// Чем станет этот эффект, если вместо него выбрать `effect`. Тот же самый сохраняет ручки,
+    /// другой приходит с заводскими.
+    pub fn switched_to(&self, effect: &Arc<Effect>) -> Self {
+        let is_same = self.catalog_id() == Some(effect.id());
+        let kept = is_same.then(|| self.with_code(effect)).flatten();
+        kept.unwrap_or_else(|| Self::from(effect))
+    }
+
+    /// Ручки, которые при постоянных значениях на что-то влияют, в порядке показа.
+    pub fn shown_knobs(&self) -> Vec<&Knob> {
+        let value_of = |knob: &Knob| {
+            let value = self.settings().and_then(|it| it.value(knob.id()));
+            value.cloned().unwrap_or_else(|| knob.default())
+        };
+        self.shown_knobs_with(&value_of)
+    }
+
+    /// То же для значений, которые отвечает `value_of`.
+    fn shown_knobs_with(&self, value_of: &impl Fn(&Knob) -> KnobValue) -> Vec<&Knob> {
+        let Some(settings) = self.settings() else {
+            return Vec::new();
+        };
+        let effect = settings.effect();
+        let knobs = effect.knobs().iter();
+        knobs
+            .filter(|knob| effect.is_shown(knob, value_of))
+            .collect()
+    }
+
     /// Тот же это эффект, пусть и с другими значениями ручек.
-    fn is_same_effect(&self, other: &Self) -> bool {
+    pub fn is_same_effect(&self, other: &Self) -> bool {
         // Ручки таблиц цвета значат одно и то же, какая бы таблица ни стояла.
         match (self.settings(), other.settings()) {
             (Some(one), Some(other)) => one.effect().id() == other.effect().id(),
@@ -226,18 +289,10 @@ impl EffectInstance {
 
     /// Ручки, которые сейчас на что-то влияют, в порядке показа.
     pub fn shown_knobs(&self, at: Time) -> Vec<&Knob> {
-        let Some(settings) = self.kind.settings() else {
-            return Vec::new();
-        };
-        let effect = settings.effect();
-        let value_of = |knob: &Knob| {
+        self.kind.shown_knobs_with(&|knob| {
             self.value_at(knob.id(), at)
                 .unwrap_or_else(|| knob.default())
-        };
-        let knobs = effect.knobs().iter();
-        knobs
-            .filter(|knob| effect.is_shown(knob, &value_of))
-            .collect()
+        })
     }
 
     /// Ставит постоянное значение ручки. Неизвестная ручка ничего не меняет.
@@ -359,14 +414,11 @@ impl EffectStack {
     /// и вернётся вместе с прежней. `None` — такого эффекта в стеке нет.
     pub(crate) fn change_code(&mut self, id: EffectId, code: &Arc<Effect>) -> Option<bool> {
         let instance = self.instance_mut(id)?;
-        let values = match &instance.kind {
-            EffectKind::Catalog(settings) if settings.effect() == code => return Some(false),
-            EffectKind::Catalog(settings) => settings.values().clone(),
-            EffectKind::Unknown(effect) => effect.values.clone(),
-            // У таблицы цвета своего кода нет.
-            EffectKind::Lut(_) => return Some(false),
+        let updated = instance.kind.with_code(code);
+        let Some(updated) = updated.filter(|updated| *updated != instance.kind) else {
+            return Some(false);
         };
-        instance.kind = EffectKind::Catalog(Settings::restored(Arc::clone(code), values));
+        instance.kind = updated;
         Some(true)
     }
 
@@ -472,43 +524,24 @@ impl EffectStack {
     }
 }
 
-/// Вид перехода.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TransitionKind {
-    BuiltIn(BuiltInTransition),
-    /// Переход из чужого или более нового файла: хранится, но показывается как склейка.
-    Unknown {
-        provider_id: String,
-        kind_id: String,
-    },
-}
-
-impl TransitionKind {
-    pub fn label(&self) -> &str {
-        match self {
-            Self::BuiltIn(transition) => transition.label(),
-            Self::Unknown { kind_id, .. } => kind_id,
-        }
-    }
-}
-
 /// Переход привязан к конкретной границе двух клипов, а не к неустойчивому месту на дорожке.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Transition {
     id: TransitionId,
     outgoing: ClipId,
     incoming: ClipId,
     duration: Time,
-    kind: TransitionKind,
+    /// Эффект для склейки или то, что известно об отсутствующем.
+    kind: EffectKind,
 }
 
 impl Transition {
-    pub(crate) const fn new(
+    pub(crate) fn new(
         id: TransitionId,
         outgoing: ClipId,
         incoming: ClipId,
         duration: Time,
-        kind: TransitionKind,
+        kind: EffectKind,
     ) -> Self {
         Self {
             id,
@@ -535,7 +568,7 @@ impl Transition {
         self.duration
     }
 
-    pub const fn kind(&self) -> &TransitionKind {
+    pub const fn kind(&self) -> &EffectKind {
         &self.kind
     }
 
@@ -543,7 +576,7 @@ impl Transition {
         self.outgoing = clip;
     }
 
-    pub(crate) fn set_kind(&mut self, kind: TransitionKind) {
+    pub(crate) fn set_kind(&mut self, kind: EffectKind) {
         self.kind = kind;
     }
 

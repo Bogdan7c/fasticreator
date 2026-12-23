@@ -1,8 +1,8 @@
-//! Встроенные эффекты и переходы.
+//! Встроенные эффекты.
 //!
 //! Что за эффект и какие у него ручки, описано в крейте `effect-catalog`.
 
-use effect_catalog::{Effect, Id, Settings, built_in};
+use effect_catalog::{Effect, Id, Role, Settings, built_in};
 use std::sync::{Arc, LazyLock};
 
 pub use effect_catalog::EffectTarget;
@@ -16,6 +16,8 @@ pub enum EffectCategory {
     Color,
     /// Звук.
     Sound,
+    /// Переход между клипами.
+    Transition,
 }
 
 /// Название раздела, эффекты которого лежат на вкладке «Color».
@@ -24,6 +26,7 @@ const COLOR: &str = "Color";
 impl EffectCategory {
     pub fn of(effect: &Effect) -> Self {
         match effect.target() {
+            _ if effect.role() == Role::Cut => Self::Transition,
             EffectTarget::Sound => Self::Sound,
             EffectTarget::Picture if effect.category() == COLOR => Self::Color,
             EffectTarget::Picture => Self::Effect,
@@ -124,75 +127,6 @@ impl BuiltInEffect {
     }
 }
 
-/// Встроенный переход между соседними клипами.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum BuiltInTransition {
-    CrossDissolve,
-    FadeThroughBlack,
-    FadeThroughWhite,
-    WipeLeft,
-    WipeRight,
-    SlideLeft,
-    SlideRight,
-    PushUp,
-    CircleOpen,
-    ZoomIn,
-    Blur,
-}
-
-impl BuiltInTransition {
-    pub const ALL: [Self; 11] = [
-        Self::CrossDissolve,
-        Self::FadeThroughBlack,
-        Self::FadeThroughWhite,
-        Self::WipeLeft,
-        Self::WipeRight,
-        Self::SlideLeft,
-        Self::SlideRight,
-        Self::PushUp,
-        Self::CircleOpen,
-        Self::ZoomIn,
-        Self::Blur,
-    ];
-
-    /// Имя в файле проекта, менять нельзя.
-    pub const fn key(self) -> &'static str {
-        match self {
-            Self::CrossDissolve => "cross_dissolve",
-            Self::FadeThroughBlack => "fade_black",
-            Self::FadeThroughWhite => "fade_white",
-            Self::WipeLeft => "wipe_left",
-            Self::WipeRight => "wipe_right",
-            Self::SlideLeft => "slide_left",
-            Self::SlideRight => "slide_right",
-            Self::PushUp => "push_up",
-            Self::CircleOpen => "circle_open",
-            Self::ZoomIn => "zoom_in",
-            Self::Blur => "blur",
-        }
-    }
-
-    pub fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|item| item.key() == key)
-    }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::CrossDissolve => "Cross dissolve",
-            Self::FadeThroughBlack => "Fade to black",
-            Self::FadeThroughWhite => "Fade to white",
-            Self::WipeLeft => "Wipe left",
-            Self::WipeRight => "Wipe right",
-            Self::SlideLeft => "Slide left",
-            Self::SlideRight => "Slide right",
-            Self::PushUp => "Push up",
-            Self::CircleOpen => "Circle",
-            Self::ZoomIn => "Zoom",
-            Self::Blur => "Blur",
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,12 +139,6 @@ mod tests {
         for effect in BuiltInEffect::ALL {
             assert_eq!(BuiltInEffect::from_key(effect.key()), Some(effect));
             assert_eq!(effect.description().id().as_str(), effect.key());
-        }
-        for transition in BuiltInTransition::ALL {
-            assert_eq!(
-                BuiltInTransition::from_key(transition.key()),
-                Some(transition)
-            );
         }
     }
 }

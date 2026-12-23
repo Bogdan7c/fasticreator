@@ -18,7 +18,7 @@ use crate::model::{
     project::Project,
     time::Time,
 };
-use effect_catalog::{Effect, EffectFiles, Id, KnobValues, Settings, built_in};
+use effect_catalog::{Effect, EffectFiles, Id, KnobValues, Role, Settings, built_in};
 use std::{collections::BTreeMap, sync::Arc};
 
 /// Под этим именем хранится то наше, что здесь не прочиталось.
@@ -68,12 +68,11 @@ pub(super) fn has_foreign_effects(effects: &EffectStack) -> bool {
     })
 }
 
-/// Копии всех эффектов проекта, включая составные клипы.
+/// Копии всех эффектов и переходов проекта, включая составные клипы.
 pub(super) fn copy_files(project: &Project) -> Vec<EffectCopyFile> {
-    let clips = project.clips_everywhere();
-    let instances = clips.flat_map(|clip| clip.effects().instances());
-    let used: BTreeMap<String, EffectFiles> = instances
-        .filter_map(|instance| files_of(instance.kind()))
+    let used: BTreeMap<String, EffectFiles> = project
+        .effect_kinds_everywhere()
+        .filter_map(files_of)
         .map(|files| (files.fingerprint().to_string(), files))
         .collect();
     let file = |(id, files): (String, EffectFiles)| EffectCopyFile {
@@ -110,10 +109,12 @@ fn same_built_in(copy: &Effect) -> Option<Arc<Effect>> {
         .cloned()
 }
 
-/// Копия из проекта, а если проект её не хранит — эффект программы с тем же именем.
+/// Копия из проекта, а если проект её не хранит — эффект программы с тем же именем. Эффект не
+/// для этого места (`role`) остаётся неизвестным: переход на клип не положить.
 fn catalog_effect(
     key: &str,
     values: KnobValues,
+    role: Role,
     copy: Option<&String>,
     copies: &CopyShelf,
 ) -> EffectKind {
@@ -129,11 +130,12 @@ fn catalog_effect(
         EffectKind::Catalog(Settings::restored(Arc::clone(effect), values.clone()))
     };
     match copy.and_then(|id| copies.get(id)) {
-        Some(Copied(Copy::Ready(effect))) => ready(effect),
+        Some(Copied(Copy::Ready(effect))) if effect.role() == role => ready(effect),
+        Some(Copied(Copy::Ready(effect))) => unknown(Some(Arc::new(effect.files().clone()))),
         Some(Copied(Copy::Unreadable(files))) => unknown(Some(Arc::clone(files))),
         None => match Id::new(key).and_then(built_in::effect) {
-            Some(effect) => ready(effect),
-            None => unknown(None),
+            Some(effect) if effect.role() == role => ready(effect),
+            Some(_) | None => unknown(None),
         },
     }
 }
@@ -153,8 +155,13 @@ pub(super) fn effects_of(files: &[EffectFile], shelf: &Shelf) -> Result<EffectSt
     Ok(EffectStack::from_instances(instances))
 }
 
-fn effect_of(file: &EffectFile, shelf: &Shelf) -> Result<EffectInstance, LoadError> {
-    let kind = match &file.kind {
+/// Эффект для места `role`: для клипа или для склейки.
+pub(super) fn effect_kind_of(
+    file: &EffectKindFile,
+    role: Role,
+    shelf: &Shelf,
+) -> Result<EffectKind, LoadError> {
+    Ok(match file {
         EffectKindFile::BuiltIn {
             effect,
             values,
@@ -162,6 +169,7 @@ fn effect_of(file: &EffectFile, shelf: &Shelf) -> Result<EffectInstance, LoadErr
         } => catalog_effect(
             effect,
             knob_values_of(values)?,
+            role,
             copy.as_ref(),
             &shelf.copies,
         ),
@@ -186,6 +194,7 @@ fn effect_of(file: &EffectFile, shelf: &Shelf) -> Result<EffectInstance, LoadErr
         } if provider_id == CATALOG_PROVIDER => catalog_effect(
             kind_id,
             knob_values_of(values)?,
+            role,
             copy.as_ref(),
             &shelf.copies,
         ),
@@ -200,10 +209,13 @@ fn effect_of(file: &EffectFile, shelf: &Shelf) -> Result<EffectInstance, LoadErr
             values: knob_values_of(values)?,
             copy: None,
         }),
-    };
+    })
+}
+
+fn effect_of(file: &EffectFile, shelf: &Shelf) -> Result<EffectInstance, LoadError> {
     Ok(EffectInstance::restored(
         EffectId::from_value(file.id),
-        kind,
+        effect_kind_of(&file.kind, Role::Clip, shelf)?,
         file.enabled,
         effect_animation_of(&file.animation)?,
         masks_of(&file.masks)?,
@@ -211,28 +223,32 @@ fn effect_of(file: &EffectFile, shelf: &Shelf) -> Result<EffectInstance, LoadErr
     .started_before(Time::from_ticks(file.head_start_ticks)))
 }
 
+pub(super) fn effect_kind_file(kind: &EffectKind) -> EffectKindFile {
+    let copy = copy_id(kind);
+    match kind {
+        EffectKind::Catalog(settings) => EffectKindFile::BuiltIn {
+            effect: settings.effect().id().as_str().to_owned(),
+            values: knob_values_file(settings.values()),
+            copy,
+        },
+        EffectKind::Lut(settings) => EffectKindFile::Lut {
+            table: lut_id(settings.table()),
+            input: input_file(settings.input()),
+            values: knob_values_file(settings.settings().values()),
+        },
+        EffectKind::Unknown(effect) => EffectKindFile::Unknown {
+            provider_id: effect.provider_id.clone(),
+            kind_id: effect.kind_id.clone(),
+            values: knob_values_file(&effect.values),
+            copy,
+        },
+    }
+}
+
 pub(super) fn effect_file(instance: &EffectInstance) -> EffectFile {
-    let copy = copy_id(instance.kind());
     EffectFile {
         id: instance.id().value(),
-        kind: match instance.kind() {
-            EffectKind::Catalog(settings) => EffectKindFile::BuiltIn {
-                effect: settings.effect().id().as_str().to_owned(),
-                values: knob_values_file(settings.values()),
-                copy,
-            },
-            EffectKind::Lut(settings) => EffectKindFile::Lut {
-                table: lut_id(settings.table()),
-                input: input_file(settings.input()),
-                values: knob_values_file(settings.settings().values()),
-            },
-            EffectKind::Unknown(effect) => EffectKindFile::Unknown {
-                provider_id: effect.provider_id.clone(),
-                kind_id: effect.kind_id.clone(),
-                values: knob_values_file(&effect.values),
-                copy,
-            },
-        },
+        kind: effect_kind_file(instance.kind()),
         enabled: instance.enabled(),
         animation: effect_animation_file(instance.keyframes()),
         masks: masks_file(instance.masks()),

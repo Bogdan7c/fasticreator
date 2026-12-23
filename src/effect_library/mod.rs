@@ -11,8 +11,8 @@ mod writing;
 pub(crate) use folder::{EffectFolder, Found, Snapshot};
 pub(crate) use writing::write;
 
-use crate::model::{creative::EffectKind, effects::BuiltInEffect};
-use effect_catalog::{Effect, EffectTarget, Id, built_in};
+use crate::model::creative::EffectKind;
+use effect_catalog::{Effect, EffectTarget, Id, Role, built_in};
 use std::{path::PathBuf, sync::Arc};
 
 /// Что не так с эффектом из папки.
@@ -75,6 +75,13 @@ impl EffectLibrary {
         built_in::effect(id).or_else(|| self.own_working().find(|effect| effect.id() == id))
     }
 
+    /// Все рабочие переходы: сначала встроенные, затем свои.
+    pub fn transitions(&self) -> impl Iterator<Item = &Arc<Effect>> {
+        let own = self.own_working();
+        let own = own.filter(|effect| effect.role() == Role::Cut);
+        built_in::transitions().iter().chain(own)
+    }
+
     /// Папки пользователя по алфавиту, вместе с негодными.
     pub fn own(&self) -> &[OwnEffect] {
         &self.own
@@ -86,11 +93,13 @@ impl EffectLibrary {
         self.own.iter().find(is_it)
     }
 
-    /// Другая версия этого же эффекта. `None` — в библиотеке ровно такой или никакого.
+    /// Другая версия этого же эффекта. `None` — в библиотеке ровно такой или никакого. Эффект,
+    /// который стал переходом или перестал им быть, прежний заменить не может.
     pub fn other_version(&self, kind: &EffectKind) -> Option<&Arc<Effect>> {
         let ours = self.effect(kind.catalog_id()?)?;
         let is_same = kind.settings().is_some_and(|it| it.effect() == ours);
-        (!is_same).then_some(ours)
+        let fits = kind.role().is_none_or(|role| role == ours.role());
+        (!is_same && fits).then_some(ours)
     }
 
     /// Свободное имя для копии эффекта `id`.
@@ -199,7 +208,7 @@ impl EffectLibrary {
 fn admitted(found: &Found, taken: &[(Id, String)]) -> Result<Arc<Effect>, String> {
     let effect = found.effect.as_ref().map_err(Clone::clone)?;
     let id = effect.id();
-    if BuiltInEffect::from_key(id.as_str()).is_some() || id == built_in::lut().id() {
+    if built_in::effect(id).is_some() || id == built_in::lut().id() {
         return Err(format!(
             "effect.toml, `id`: `{}` belongs to a built-in effect. Choose another id.",
             id.as_str()

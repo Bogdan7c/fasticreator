@@ -1,8 +1,6 @@
 //! Точная подрезка: общая длина не меняется, материал не заканчивается, пары не расходятся.
 
 use super::*;
-use crate::model::creative::TransitionKind;
-use crate::model::effects::BuiltInTransition;
 use crate::model::media::{MediaSourceSpec, MediaStreams};
 use crate::model::project::{Material, SourceEdit, Speed, TrackKind};
 use crate::model::time::TimeRange;
@@ -225,8 +223,8 @@ fn unlinked_sound_stays_where_it_was() {
     assert_eq!(spans(&project, TrackKind::Audio)[0], (0.0, 4.0, 3.0));
 }
 
-fn crossfade() -> TransitionKind {
-    TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve)
+fn crossfade() -> crate::model::creative::EffectKind {
+    crate::test_support::transition("cross_dissolve")
 }
 
 #[test]

@@ -2,13 +2,14 @@
 use super::{
     MAX_ABOUT, MAX_KNOBS, MAX_NAME, check_text,
     error::{DescriptionError, Place, Problem},
-    fields::{AnimateField, KnobFields, OptionFields, SpaceField, UnitField},
+    fields::{AnimateField, CourseField, KnobFields, OptionFields, SpaceField, UnitField},
     id_of, line_of, shapes,
 };
 use crate::{
-    Choice, ChoiceOption, ColorKnob, ColorSpace, Id, Interpolation, Knob, KnobKind, KnobValue,
-    NumberKnob, Opacity, Precision, Span, Unit, VectorKnob, VectorRole, Visibility,
-    knob::{MIX, field_of},
+    Choice, ChoiceOption, ColorKnob, ColorSpace, Course, Curve, CurveKnob, Id, Interpolation, Knob,
+    KnobKind, KnobValue, NumberKnob, Opacity, Precision, Role, Span, Unit, VectorKnob, VectorRole,
+    Visibility,
+    knob::{MIX, PACE, field_of},
 };
 use std::collections::BTreeMap;
 use toml::{Spanned, Value};
@@ -30,6 +31,7 @@ const POINT_LIMITS: Span = Span {
 /// Проверяет ручки по порядку: условие показа ссылается только на то, что уже прочитано.
 pub(super) fn read(
     text: &str,
+    role: Role,
     fields: Vec<Spanned<KnobFields>>,
 ) -> Result<Vec<Knob>, DescriptionError> {
     if fields.len() > MAX_KNOBS {
@@ -44,10 +46,31 @@ pub(super) fn read(
             id: fields.id.clone(),
             line,
         };
-        let knob = knob(fields, &knobs).map_err(|problem| DescriptionError::new(place, problem))?;
+        let knob =
+            knob(fields, role, &knobs).map_err(|problem| DescriptionError::new(place, problem))?;
         knobs.push(knob);
     }
     Ok(knobs)
+}
+
+/// Ручка, которая есть у каждого перехода: рендер сам ведёт его по этой кривой.
+pub(super) fn pace(id: Id) -> Knob {
+    Knob {
+        id,
+        name: "Pace".to_owned(),
+        about: "How the transition moves from start to end: a straight line is an even speed"
+            .to_owned(),
+        group: Some("Timing".to_owned()),
+        kind: KnobKind::Curve(CurveKnob {
+            default: Curve::even(),
+            limits: Span {
+                least: 0.0,
+                most: 1.0,
+            },
+        }),
+        interpolation: Interpolation::Never,
+        shown_when: Vec::new(),
+    }
 }
 
 /// Ручка, которая есть у каждого эффекта картинки: рендер сам смешивает его с картинкой до него.
@@ -68,15 +91,16 @@ pub(super) fn mix(id: Id) -> Knob {
             limits: whole,
             step: 1.0,
             unit: Unit::Percent,
+            course: Course::Steady,
         }),
         interpolation: Interpolation::Smooth,
         shown_when: Vec::new(),
     }
 }
 
-fn knob(mut fields: KnobFields, above: &[Knob]) -> Result<Knob, Problem> {
+fn knob(mut fields: KnobFields, role: Role, above: &[Knob]) -> Result<Knob, Problem> {
     let id = id_of(&fields.id)?;
-    if id.as_str() == MIX {
+    if matches!(id.as_str(), MIX | PACE) {
         return Err(Problem::ReservedId(fields.id));
     }
     // В шейдере `a-b` и `a_b` — одно и то же поле.
@@ -88,6 +112,9 @@ fn knob(mut fields: KnobFields, above: &[Knob]) -> Result<Knob, Problem> {
     check_text(&fields.about, MAX_ABOUT)?;
     if let Some(group) = &fields.group {
         check_text(group, MAX_NAME)?;
+    }
+    if fields.course.is_some() && role != Role::Cut {
+        return Err(Problem::CourseWithoutCut);
     }
     let kind = kind(&mut fields)?;
     refuse_leftovers(&fields)?;
@@ -149,6 +176,7 @@ fn refuse_leftovers(fields: &KnobFields) -> Result<(), Problem> {
         ("space", fields.space.is_some()),
         ("opacity", fields.opacity.is_some()),
         ("size", fields.size.is_some()),
+        ("course", fields.course.is_some()),
     ];
     match leftovers.iter().find(|(_, is_left)| *is_left) {
         Some((field, _)) => Err(Problem::Excess { field }),
@@ -190,7 +218,19 @@ fn number(fields: &mut KnobFields, precision: Precision) -> Result<NumberKnob, P
     if !slider.contains(default) {
         return Err(Problem::DefaultOutsideSlider);
     }
+    let course = match fields.course.take() {
+        None | Some(CourseField::Steady) => Course::Steady,
+        Some(CourseField::Peak) if precision == Precision::Fractional => Course::Peak,
+        Some(CourseField::Peak) => return Err(expected("course", "\"steady\" for an integer")),
+    };
+    if course == Course::Peak && !limits.contains(0.0) {
+        return Err(expected(
+            "limits",
+            "wide enough to include 0 with `course = \"peak\"`",
+        ));
+    }
     Ok(NumberKnob {
+        course,
         precision,
         default,
         slider,
@@ -215,6 +255,7 @@ fn seed(fields: &mut KnobFields) -> Result<NumberKnob, Problem> {
         None => 0.0,
     };
     Ok(NumberKnob {
+        course: Course::Steady,
         precision: Precision::Seed,
         default,
         slider: SEEDS,

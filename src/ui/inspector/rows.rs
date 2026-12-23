@@ -7,9 +7,8 @@ use super::selection_view::PropertyValue;
 use super::titles::TitleRequest;
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
-use crate::model::ids::EffectId;
 use crate::model::time::{Time, TimeRange};
-use crate::state::effect_note::EffectAction;
+use crate::state::effect_note::{EffectAction, EffectSubject};
 use crate::theme::fonts;
 use crate::ui::editor_request::EditorActionRequest;
 use crate::widgets::chrome::{
@@ -86,7 +85,7 @@ pub(super) struct Edits {
     pub(super) mask: Option<MaskRequest>,
     pub(super) title: Option<TitleRequest>,
     /// Что просят сделать с эффектом, кроме правки ручек.
-    pub(super) effect: Option<(EffectId, EffectAction)>,
+    pub(super) effect: Option<(EffectSubject, EffectAction)>,
     pub(super) preset: Option<PresetRequest>,
     pub(super) preview: Option<LivePreview>,
     /// Отрезок монтажа, который нужно проиграть: показать анимацию.

@@ -240,12 +240,8 @@ fn the_blur_transition_is_smooth_around_a_light() {
     sides[0].range = range(0.0, 2.0);
     sides[1].range = range(1.0, 4.0);
     let mut timeline = timeline(vec![sides.to_vec()]);
-    timeline.visual_tracks[0].transitions = vec![Transition {
-        kind: TransitionKind::Blur,
-        range: range(1.0, 2.0),
-        outgoing: 1,
-        incoming: 2,
-    }];
+    timeline.visual_tracks[0].transitions =
+        vec![transition("blur", &[("radius", 32.0)], range(1.0, 2.0))];
     let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
     let frame = renderer.render(&timeline, seconds(1.5), CANVAS).unwrap();
     assert_eq!(frame.issues, vec![]);

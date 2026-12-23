@@ -370,22 +370,15 @@ fn transition_mixes_both_clips_and_ends_on_the_incoming_one() {
     );
     second.range = range(1.0, 2.0);
     let mut timeline = timeline(vec![vec![first, second]]);
-    let mut transition = Transition {
-        outgoing: 1,
-        incoming: 2,
-        range: range(0.5, 1.5),
-        kind: TransitionKind::CrossDissolve,
-    };
-    timeline.visual_tracks[0].transitions = vec![transition];
+    let named = |name| vec![transition(name, &[], range(0.5, 1.5))];
+    timeline.visual_tracks[0].transitions = named("cross_dissolve");
     assert_color(draw(&timeline, 0.4).1.at(0.25, 0.25), RED);
     // Середина перехода: красный пополам с белым.
     assert_color(draw(&timeline, 1.0).1.at(0.25, 0.25), [255, 128, 128]);
     assert_color(draw(&timeline, 1.6).1.at(0.25, 0.25), WHITE);
-    transition.kind = TransitionKind::FadeThroughBlack;
-    timeline.visual_tracks[0].transitions = vec![transition];
+    timeline.visual_tracks[0].transitions = named("fade_black");
     assert!(draw(&timeline, 1.0).1.brightest() < 8);
-    transition.kind = TransitionKind::WipeLeft;
-    timeline.visual_tracks[0].transitions = vec![transition];
+    timeline.visual_tracks[0].transitions = named("wipe");
     let wipe = draw(&timeline, 1.0).1;
     assert_color(wipe.at(0.25, 0.25), RED);
     assert_color(wipe.at(0.75, 0.25), BLUE);

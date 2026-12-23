@@ -3,11 +3,14 @@
 use super::{effect_permits::EffectPermits, timeline::to_media_time};
 use crate::model::{
     creative::{EffectInstance, EffectKind},
-    effects::{BuiltInEffect, BuiltInTransition},
+    effects::BuiltInEffect,
     time::Time,
 };
 use effect_catalog::Settings;
-use media_engine::timeline::{AudioEffect, TransitionKind, VideoEffect};
+use media_engine::{
+    effect_cost::EffectCost,
+    timeline::{AudioEffect, VideoEffect},
+};
 
 /// Числовая ручка эффекта в момент `at` от начала клипа.
 fn number(instance: &EffectInstance, name: &str, at: Time) -> f64 {
@@ -92,19 +95,17 @@ pub(super) fn audio_effect(instance: &EffectInstance, at: Time) -> Option<AudioE
     })
 }
 
-pub(super) const fn transition(kind: BuiltInTransition) -> TransitionKind {
+/// Настройки перехода и его цена. `None`: такого эффекта здесь нет или он ещё не проверен.
+pub(super) fn transition(
+    kind: &EffectKind,
+    permits: &EffectPermits,
+) -> Option<(Settings, EffectCost)> {
     match kind {
-        BuiltInTransition::CrossDissolve => TransitionKind::CrossDissolve,
-        BuiltInTransition::FadeThroughBlack => TransitionKind::FadeThroughBlack,
-        BuiltInTransition::FadeThroughWhite => TransitionKind::FadeThroughWhite,
-        BuiltInTransition::WipeLeft => TransitionKind::WipeLeft,
-        BuiltInTransition::WipeRight => TransitionKind::WipeRight,
-        BuiltInTransition::SlideLeft => TransitionKind::SlideLeft,
-        BuiltInTransition::SlideRight => TransitionKind::SlideRight,
-        BuiltInTransition::PushUp => TransitionKind::PushUp,
-        BuiltInTransition::CircleOpen => TransitionKind::CircleOpen,
-        BuiltInTransition::ZoomIn => TransitionKind::ZoomIn,
-        BuiltInTransition::Blur => TransitionKind::Blur,
+        EffectKind::Catalog(settings) => {
+            let cost = permits.cost(settings.effect())?;
+            Some((settings.clone(), cost))
+        }
+        EffectKind::Lut(_) | EffectKind::Unknown(_) => None,
     }
 }
 

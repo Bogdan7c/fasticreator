@@ -257,28 +257,16 @@ impl VideoEffect {
 }
 
 /// Переход между двумя соседними клипами одной дорожки, центр — на склейке.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Transition {
     pub outgoing: u64,
     pub incoming: u64,
     /// Интервал перехода на таймлайне.
     pub range: MediaRange,
-    pub kind: TransitionKind,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TransitionKind {
-    CrossDissolve,
-    FadeThroughBlack,
-    FadeThroughWhite,
-    WipeLeft,
-    WipeRight,
-    SlideLeft,
-    SlideRight,
-    PushUp,
-    CircleOpen,
-    ZoomIn,
-    Blur,
+    /// Эффект каталога со значениями ручек.
+    pub settings: Settings,
+    /// По ней долгий проход режется на части.
+    pub cost: EffectCost,
 }
 
 /// Клип на звуковой дорожке.

@@ -481,8 +481,7 @@ fn a_transition_moves_smoothly_between_blend_modes() {
     scene.visual_tracks[1].transitions = vec![Transition {
         outgoing: 2,
         incoming: 3,
-        range: range(0.5, 1.5),
-        kind: TransitionKind::CrossDissolve,
+        ..transition("cross_dissolve", &[], range(0.5, 1.5))
     }];
     let mut renderer = renderer();
     let mut green = |at| i32::from(point(&shoot(&mut renderer, &scene, at), 0.0, 0.0)[1]);

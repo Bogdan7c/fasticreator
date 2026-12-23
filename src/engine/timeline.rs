@@ -455,24 +455,27 @@ fn visual_track(
                 };
                 shown(transition.incoming())?;
                 let outgoing = shown(transition.outgoing())?;
-                visual_transition(transition, to_media_time(outgoing.timeline().end()))
+                let cut = to_media_time(outgoing.timeline().end());
+                visual_transition(transition, cut, materials.permits)
             })
             .collect(),
     }
 }
 
-fn visual_transition(transition: &creative::Transition, cut: MediaTime) -> Option<Transition> {
-    let kind = match transition.kind() {
-        creative::TransitionKind::BuiltIn(kind) => effects::transition(*kind),
-        // Чужой переход сохраняется в файле, но здесь остаётся обычной склейкой.
-        creative::TransitionKind::Unknown { .. } => return None,
-    };
+/// Отсутствующий или ещё не проверенный переход хранится в проекте, но здесь это простая склейка.
+fn visual_transition(
+    transition: &creative::Transition,
+    cut: MediaTime,
+    permits: &EffectPermits,
+) -> Option<Transition> {
+    let (settings, cost) = effects::transition(transition.kind(), permits)?;
     let half = MediaTime::from_ticks(transition.duration().ticks() / 2);
     Some(Transition {
         outgoing: transition.outgoing().value(),
         incoming: transition.incoming().value(),
         range: MediaRange::new(cut.saturating_sub(half), cut.saturating_add(half)),
-        kind,
+        settings,
+        cost,
     })
 }
 

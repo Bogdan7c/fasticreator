@@ -3,8 +3,6 @@
 use super::gesture_tests::{drag_from_to, secs, video_chips};
 use super::tests::{clip_chip_rects, raw_input, run_frame_output};
 use super::*;
-use crate::model::creative::TransitionKind;
-use crate::model::effects::BuiltInTransition;
 use crate::model::ids::{ClipId, TrackId};
 use crate::model::keyframe::StyleParameter;
 use crate::model::media::MediaKind;
@@ -136,7 +134,7 @@ fn a_transition_survives_a_round_trip() {
         .apply_actions(vec![EditorAction::Command(EditorCommand::AddTransition {
             outgoing: first,
             incoming: second,
-            kind: TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve),
+            kind: crate::test_support::transition("cross_dissolve"),
             duration: secs(0.5),
         })]);
     assert_eq!(scene.app.document().transitions().len(), 1);
@@ -384,7 +382,7 @@ fn an_edge_taken_away_and_back_changes_nothing() {
             EditorCommand::AddTransition {
                 outgoing: first,
                 incoming: second,
-                kind: TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve),
+                kind: crate::test_support::transition("cross_dissolve"),
                 duration: secs(1.0),
             },
             EditorCommand::SetClipKeyframe {

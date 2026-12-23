@@ -1,0 +1,11 @@
+format_version = 1
+id = "cross_dissolve"
+name = "Cross dissolve"
+about = "One clip melts into the next"
+category = "Dissolve"
+applies_to = "cut"
+tags = ["crossfade", "fade", "mix"]
+
+[[pass]]
+shader = "dissolve.wgsl"
+with = ["incoming"]

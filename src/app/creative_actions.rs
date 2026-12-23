@@ -5,7 +5,7 @@ use super::file_dialogs::FilePurpose;
 use super::lut_file::read_lut;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::library::{CreativeEntry, DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION};
-use crate::model::creative::{EffectKind, TransitionKind};
+use crate::model::creative::{EffectKind, Transition};
 use crate::model::effects::EffectTarget;
 use crate::model::ids::{ClipId, TrackId};
 use crate::model::lut::{LutSettings, fitting_input};
@@ -15,7 +15,8 @@ use crate::model::time::{Time, TimeRange, TimeSpan};
 use crate::title_styles::StylePlace;
 use crate::ui::notices;
 use crate::ui::timeline::{CreativeDrop, layer_range};
-use effect_catalog::Id;
+use effect_catalog::{Effect, Id};
+use std::sync::Arc;
 
 /// Куда кладут эффект из библиотеки.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,8 +73,10 @@ impl EditorApp {
                     let destination = EffectDestination::Clips(vec![clip]);
                     self.ask_for_file(FilePurpose::Lut(destination));
                 }
-                CreativeEntry::Transition(kind) => {
-                    self.add_transition(&[clip], at, TransitionKind::BuiltIn(kind));
+                CreativeEntry::Transition(id) => {
+                    if let Some(effect) = self.library_effect(id) {
+                        self.add_transition(&[clip], at, &effect);
+                    }
                 }
                 CreativeEntry::Title | CreativeEntry::Subtitle | CreativeEntry::TitleStyle(_) => {
                     self.create_text(entry, at)
@@ -101,11 +104,18 @@ impl EditorApp {
     }
 
     fn put_library_effect(&mut self, id: Id, destination: EffectDestination) {
-        match self.state.effects.effect(id).map(EffectKind::from) {
-            Some(kind) => self.add_effect_to(destination, kind),
-            // Папку удалили, пока плитку несли.
-            None => self.state.notify(notices::EFFECT_IS_GONE),
+        if let Some(effect) = self.library_effect(id) {
+            self.add_effect_to(destination, EffectKind::from(&effect));
         }
+    }
+
+    /// Эффект по имени плитки. О пропаже говорит сам: папку могли удалить, пока плитку несли.
+    fn library_effect(&mut self, id: Id) -> Option<Arc<Effect>> {
+        let effect = self.state.effects.effect(id).cloned();
+        if effect.is_none() {
+            self.state.notify(notices::EFFECT_IS_GONE);
+        }
+        effect
     }
 
     #[cfg(test)]
@@ -233,20 +243,25 @@ impl EditorApp {
             .map_or(SourceColor::AsRecorded, |source| source.color())
     }
 
-    pub(super) fn add_transition_to_selection(&mut self, kind: TransitionKind) {
+    pub(super) fn add_library_transition(&mut self, id: Id) {
+        let Some(effect) = self.library_effect(id) else {
+            return;
+        };
+        let selected = self.state.selection().transition();
+        let mut transitions = self.controller.document().transitions().iter();
         // Выделен сам переход: плитка меняет его вид, а не ищет другую склейку.
-        if let Some(transition) = self.state.selection().transition() {
-            let command = EditorCommand::SetTransitionKind { transition, kind };
+        if let Some(joined) = transitions.find(|item| Some(item.id()) == selected) {
+            let command = switch_command(joined, &effect);
             self.apply_actions(vec![EditorAction::Command(command)]);
             return;
         }
         let selected = self.state.selection().clips().to_vec();
-        self.add_transition(&selected, self.state.player.playhead(), kind);
+        self.add_transition(&selected, self.state.player.playhead(), &effect);
     }
 
     /// Ставит переход на склейку клипа, ближайшую к `near`. Повторный выбор меняет вид
     /// перехода, а связанный звук двух клипов сводится той же длительностью.
-    fn add_transition(&mut self, clips: &[ClipId], near: Time, kind: TransitionKind) {
+    fn add_transition(&mut self, clips: &[ClipId], near: Time, effect: &Arc<Effect>) {
         let document = self.controller.document();
         let cut = match document.transition_cut(clips, near) {
             Ok(cut) => cut,
@@ -255,19 +270,20 @@ impl EditorApp {
                 return;
             }
         };
-        let command = match transition_command(document, cut, &kind) {
+        let command = match transition_command(document, cut, effect) {
             replace @ EditorCommand::SetTransitionKind { .. } => replace,
             add => {
                 let sound = document
                     .linked_cut(cut)
                     .filter(|cut| existing_transition(document, *cut).is_none())
-                    .map(|cut| transition_command(document, cut, &kind));
+                    .map(|cut| transition_command(document, cut, effect));
                 EditorCommand::Group(std::iter::once(add).chain(sound).collect())
             }
         };
         self.apply_actions(vec![EditorAction::Command(command)]);
         // Поставленный переход сразу выделен: его длина и вид — в инспекторе.
-        if let Some(added) = existing_transition(self.controller.document(), cut) {
+        let added = existing_transition(self.controller.document(), cut);
+        if let Some(added) = added.map(Transition::id) {
             self.state.select_transition(added);
         }
     }
@@ -276,24 +292,28 @@ impl EditorApp {
 fn existing_transition(
     document: &Project,
     (outgoing, incoming): (ClipId, ClipId),
-) -> Option<crate::model::ids::TransitionId> {
+) -> Option<&Transition> {
     document
         .transitions()
         .iter()
         .find(|item| item.outgoing() == outgoing && item.incoming() == incoming)
-        .map(|item| item.id())
+}
+
+/// Меняет вид стоящего перехода. Тот же самый сохраняет свои ручки.
+fn switch_command(transition: &Transition, effect: &Arc<Effect>) -> EditorCommand {
+    EditorCommand::SetTransitionKind {
+        transition: transition.id(),
+        kind: transition.kind().switched_to(effect),
+    }
 }
 
 fn transition_command(
     document: &Project,
     cut: (ClipId, ClipId),
-    kind: &TransitionKind,
+    effect: &Arc<Effect>,
 ) -> EditorCommand {
     if let Some(transition) = existing_transition(document, cut) {
-        return EditorCommand::SetTransitionKind {
-            transition,
-            kind: kind.clone(),
-        };
+        return switch_command(transition, effect);
     }
     let (outgoing, incoming) = cut;
     // Переход не длиннее любого из двух клипов.
@@ -306,6 +326,6 @@ fn transition_command(
         outgoing,
         incoming,
         duration,
-        kind: kind.clone(),
+        kind: EffectKind::from(effect),
     }
 }

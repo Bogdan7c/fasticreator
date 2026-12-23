@@ -57,8 +57,8 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::creative::{EffectKind, TransitionKind};
-    use crate::model::effects::{BuiltInEffect, BuiltInTransition};
+    use crate::model::creative::EffectKind;
+    use crate::model::effects::BuiltInEffect;
     use crate::model::media::{MediaSourceSpec, MediaStreams};
     use crate::model::project::{ClipSpec, MediaPlace, NewTrackPlace, Speed};
     use crate::model::time::TimeRange;
@@ -144,7 +144,7 @@ mod tests {
         let next = project
             .split_clips(&[video], seconds(6.0), LinkPolicy::IgnoreLinks)
             .unwrap()[0];
-        let fade = TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve);
+        let fade = crate::test_support::transition("cross_dissolve");
         project
             .add_transition(video, next, seconds(1.0), fade)
             .unwrap();

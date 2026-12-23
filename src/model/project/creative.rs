@@ -5,14 +5,14 @@
 //! разрастить `editing.rs`. UI передаёт только typed commands, а здесь проверяются замки,
 //! устойчивые IDs и доступный материал.
 
-use crate::model::creative::{EffectKind, EffectPlacement, Transition, TransitionKind};
+use crate::model::creative::{EffectKind, EffectPlacement, Transition};
 use crate::model::effects::EffectTarget;
 use crate::model::ids::{ClipId, EffectId, TransitionId};
 use crate::model::media::MediaKind;
 use crate::model::time::Time;
 
 use super::{Clip, ClipContent, ClipOpError, EditOutcome, LinkPolicy, Project};
-use effect_catalog::Effect;
+use effect_catalog::{Effect, Role};
 use std::sync::Arc;
 
 impl Clip {
@@ -113,6 +113,34 @@ impl Project {
 
     /// То же в открытом монтаже.
     fn update_effect(&mut self, code: &Arc<Effect>) -> bool {
+        match code.role() {
+            Role::Clip => self.update_clip_effect(code),
+            Role::Cut => self.update_transition(code),
+        }
+    }
+
+    fn update_transition(&mut self, code: &Arc<Effect>) -> bool {
+        let tracks = self.tracks.iter().filter(|track| !track.locked);
+        let open: Vec<_> = tracks
+            .flat_map(|track| track.clips().iter().map(|clip| clip.id()))
+            .collect();
+        let mut changed = false;
+        for transition in &mut self.transitions {
+            let is_it = transition.kind().catalog_id() == Some(code.id());
+            if !is_it || !open.contains(&transition.outgoing()) {
+                continue;
+            }
+            if let Some(updated) = transition.kind().with_code(code)
+                && updated != *transition.kind()
+            {
+                transition.set_kind(updated);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    fn update_clip_effect(&mut self, code: &Arc<Effect>) -> bool {
         let mut changed = false;
         let tracks = self.tracks.iter_mut().filter(|track| !track.locked);
         for clip in tracks.flat_map(|track| &mut track.clips) {
@@ -171,8 +199,9 @@ impl Project {
         outgoing: ClipId,
         incoming: ClipId,
         duration: Time,
-        kind: TransitionKind,
+        kind: EffectKind,
     ) -> Result<TransitionId, ClipOpError> {
+        ensure_joins_clips(&kind)?;
         self.validate_transition_boundary(outgoing, incoming, duration, true)?;
         if self.transitions.iter().any(|transition| {
             transition.outgoing() == outgoing && transition.incoming() == incoming
@@ -308,6 +337,9 @@ impl Project {
     /// принимается любым клипом: он только хранится.
     fn ensure_effect_target(&self, clip_id: ClipId, kind: &EffectKind) -> Result<(), ClipOpError> {
         let clip = self.clip(clip_id).ok_or(ClipOpError::ClipNotFound)?;
+        if kind.role() == Some(Role::Cut) {
+            return Err(ClipOpError::EffectUnsupportedForClip);
+        }
         match kind.target() {
             Some(target) if !clip.accepts_effects_on(target) => {
                 Err(ClipOpError::EffectUnsupportedForClip)
@@ -387,12 +419,13 @@ impl Project {
             .ok_or(ClipOpError::TransitionBoundaryInvalid)
     }
 
-    /// Меняет вид перехода, сохраняя его место и длительность.
+    /// Меняет вид перехода или его ручки, сохраняя место и длительность.
     pub fn set_transition_kind(
         &mut self,
         transition_id: TransitionId,
-        kind: TransitionKind,
+        kind: EffectKind,
     ) -> Result<EditOutcome, ClipOpError> {
+        ensure_joins_clips(&kind)?;
         let index = self
             .transitions
             .iter()
@@ -468,10 +501,19 @@ impl Project {
     }
 }
 
+/// Соединить клипы умеет только эффект, который для этого сделан. Отсутствующий эффект хранится,
+/// каким бы он ни был.
+fn ensure_joins_clips(kind: &EffectKind) -> Result<(), ClipOpError> {
+    match kind.role() {
+        Some(Role::Cut) | None => Ok(()),
+        Some(Role::Clip) => Err(ClipOpError::TransitionKindInvalid),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::effects::{BuiltInEffect, BuiltInTransition};
+    use crate::model::effects::BuiltInEffect;
     use crate::model::project::{ClipSpec, Project, TrackKind};
     use crate::model::settings::ProjectSettings;
     use crate::model::time::TimeRange;
@@ -552,7 +594,7 @@ mod tests {
                     left,
                     right,
                     time(4.0),
-                    TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve)
+                    crate::test_support::transition("cross_dissolve")
                 )
                 .unwrap_err(),
             ClipOpError::TransitionDurationUnavailable
@@ -562,7 +604,7 @@ mod tests {
                 left,
                 right,
                 time(2.0),
-                TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve),
+                crate::test_support::transition("cross_dissolve"),
             )
             .expect("переход на границе");
         assert_eq!(project.transitions()[0].id(), transition);
@@ -578,7 +620,7 @@ mod tests {
                 left,
                 right,
                 time(1.0),
-                TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve),
+                crate::test_support::transition("cross_dissolve"),
             )
             .expect("переход на исходной границе");
 
@@ -600,7 +642,7 @@ mod tests {
                 left,
                 right,
                 time(1.0),
-                TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve),
+                crate::test_support::transition("cross_dissolve"),
             )
             .expect("переход до разреза");
         split_project
@@ -617,7 +659,7 @@ mod tests {
                 left,
                 right,
                 time(1.0),
-                TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve),
+                crate::test_support::transition("cross_dissolve"),
             )
             .expect("переход до переезда");
         let track = move_project.tracks()[0].id();

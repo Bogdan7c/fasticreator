@@ -3,7 +3,7 @@ use super::track::SelectedStream;
 use super::*;
 use crate::editor::{EditorCommand, EditorController};
 use crate::model::clip_style::CropInsets;
-use crate::model::creative::{EffectKind, EffectPlacement, TransitionKind};
+use crate::model::creative::{EffectKind, EffectPlacement};
 use crate::model::keyframe::{Easing, StyleParameter};
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::project::{ClipContent, ClipSpec, Speed, TrackState};
@@ -197,10 +197,12 @@ fn mixed_plan_reaches_consumer_with_all_values_and_order() {
             first,
             second,
             secs(0.5),
-            TransitionKind::Unknown {
+            EffectKind::Unknown(crate::model::creative::UnknownEffect {
                 provider_id: "external".into(),
                 kind_id: "transition".into(),
-            },
+                values: Default::default(),
+                copy: None,
+            }),
         )
         .unwrap();
     project
@@ -529,7 +531,7 @@ fn transitions_reach_consumer_in_insertion_order_including_audio_boundaries() {
             clips[1],
             clips[2],
             secs(0.5),
-            TransitionKind::BuiltIn(crate::model::effects::BuiltInTransition::CrossDissolve),
+            crate::test_support::transition("cross_dissolve"),
         )
         .unwrap();
     let earlier = project
@@ -537,7 +539,7 @@ fn transitions_reach_consumer_in_insertion_order_including_audio_boundaries() {
             clips[0],
             clips[1],
             secs(0.25),
-            TransitionKind::BuiltIn(crate::model::effects::BuiltInTransition::CrossDissolve),
+            crate::test_support::transition("cross_dissolve"),
         )
         .unwrap();
     let consumer = receive(&project);

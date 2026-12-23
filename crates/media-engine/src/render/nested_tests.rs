@@ -176,12 +176,7 @@ fn a_transition_holds_the_last_frame_of_a_compound() {
     let mut second = plain(2, "FF0000");
     second.range = range(1.0, 2.0);
     let mut montage = timeline(vec![vec![first, second]]);
-    montage.visual_tracks[0].transitions = vec![Transition {
-        outgoing: 1,
-        incoming: 2,
-        range: range(0.5, 1.5),
-        kind: TransitionKind::CrossDissolve,
-    }];
+    montage.visual_tracks[0].transitions = vec![transition("cross_dissolve", &[], range(0.5, 1.5))];
     for at in [0.6, 1.0, 1.4] {
         let frame = renderer().render(&montage, seconds(at), CANVAS).unwrap();
         assert_color(read_pixels(&frame).at(0.5, 0.5), RED);

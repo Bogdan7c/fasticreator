@@ -6,7 +6,7 @@
 
 // Импортируем работу с файлами: чтение байтов и время последней записи.
 use super::compounds::compound_of;
-use super::effects::{CATALOG_PROVIDER, Shelf, copies_of, effects_of};
+use super::effects::{Shelf, copies_of, effect_kind_of, effects_of};
 use super::luts::luts_of;
 use super::masks::masks_of;
 use super::schema::ClipMotionFile;
@@ -19,6 +19,7 @@ use crate::model::sound_mix::{Balance, TrackMix, Volume};
 use crate::model::source_color::SourceColor;
 use crate::model::speech_fixes::SpeechFix;
 use crate::model::text::TextPresentation;
+use effect_catalog::Role;
 use std::fs;
 // Импортируем путь: причины отказа называют файл.
 use std::path::Path;
@@ -27,11 +28,9 @@ use std::time::SystemTime;
 
 // Импортируем вид анимации и свойства клипа.
 use crate::model::clip_style::{AnimationPreset, ClipStyle, CropInsets};
-use crate::model::creative::TransitionKind;
 // Импортируем причину отказа модели.
 use crate::model::error::ModelError;
 // Импортируем виды идентификаторов: значение из файла заворачивается в тип вида.
-use crate::model::effects::BuiltInTransition;
 use crate::model::ids::{
     ClipId, CompoundId, LinkGroupId, MarkerId, MediaId, TrackId, TransitionId,
 };
@@ -65,7 +64,6 @@ use super::schema::{
     FileHeader, FrameSizeFile, LEGACY_FORMAT_NAME, MarkerFile, MediaKindFile, MediaStreamsFile,
     PreviewQualityFile, ProjectFile, RangeFile, RationalFile, SettingsFile, SoundRoleFile,
     SourceFile, SpeechFixFile, StyleFile, TrackFile, TrackKindFile, TransitionFile,
-    TransitionKindFile,
 };
 
 // Сколько знаков чужого имени формата попадает в сообщение об отказе.
@@ -216,7 +214,7 @@ pub(super) fn montage_of(
         markers: markers.iter().map(marker_of).collect(),
         transitions: transitions
             .iter()
-            .map(transition_of)
+            .map(|transition| transition_of(transition, shelf))
             .collect::<Result<_, _>>()?,
     })
 }
@@ -458,39 +456,13 @@ fn text_presentation_of_clip(file: &ClipFile) -> Result<Option<TextPresentation>
     Ok(Some(presentation))
 }
 
-fn catalog_transition(key: &str) -> TransitionKind {
-    BuiltInTransition::from_key(key).map_or_else(
-        || TransitionKind::Unknown {
-            provider_id: CATALOG_PROVIDER.to_owned(),
-            kind_id: key.to_owned(),
-        },
-        TransitionKind::BuiltIn,
-    )
-}
-
-fn transition_of(file: &TransitionFile) -> Result<TransitionRestore, LoadError> {
+fn transition_of(file: &TransitionFile, shelf: &Shelf) -> Result<TransitionRestore, LoadError> {
     Ok(TransitionRestore {
         id: TransitionId::from_value(file.id),
         outgoing: ClipId::from_value(file.outgoing),
         incoming: ClipId::from_value(file.incoming),
         duration: Time::from_ticks(file.duration_ticks),
-        kind: match &file.kind {
-            TransitionKindFile::TestCrossfade => {
-                TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve)
-            }
-            TransitionKindFile::BuiltIn { transition } => catalog_transition(transition),
-            TransitionKindFile::Unknown {
-                provider_id,
-                kind_id,
-            } if provider_id == CATALOG_PROVIDER => catalog_transition(kind_id),
-            TransitionKindFile::Unknown {
-                provider_id,
-                kind_id,
-            } => TransitionKind::Unknown {
-                provider_id: provider_id.clone(),
-                kind_id: kind_id.clone(),
-            },
-        },
+        kind: effect_kind_of(&file.kind, Role::Cut, shelf)?,
     })
 }
 

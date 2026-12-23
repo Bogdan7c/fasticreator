@@ -23,10 +23,12 @@ pub enum Comparison {
 }
 
 /// Плитка из описания. Без неё — пейзаж и заводские значения.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Tile {
     pub scene: Scene,
     pub comparison: Comparison,
+    /// На какой доле пути показан переход.
+    pub progress: f32,
     /// Значения ручек, при которых эффект заметен на маленькой картинке.
     pub(crate) values: KnobValues,
 }

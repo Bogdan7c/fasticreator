@@ -1,0 +1,30 @@
+format_version = 1
+id = "circle_open"
+name = "Circle open"
+about = "The next clip appears in a growing circle"
+category = "Wipe"
+applies_to = "cut"
+tags = ["iris", "round", "hole"]
+
+[[knob]]
+id = "center"
+name = "Center"
+about = "Where the circle grows from"
+type = "point"
+default = [0.5, 0.5]
+
+[[knob]]
+id = "softness"
+name = "Softness"
+about = "How wide the blurred part of the edge is"
+type = "float"
+unit = "percent"
+default = 2
+slider = [0, 100]
+
+[[pass]]
+shader = "circle.wgsl"
+with = ["incoming"]
+
+[tile]
+progress = 0.4

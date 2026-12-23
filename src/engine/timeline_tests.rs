@@ -1,6 +1,5 @@
 use super::*;
 use crate::model::{
-    creative::TransitionKind as DocumentTransition,
     ids::TrackId,
     media::{MediaSourceSpec, MediaStreams},
     project::{ClipFades, ClipSpec, LinkPolicy, Project, SequenceId, Speed, TrackKind, TrackState},
@@ -246,9 +245,7 @@ fn transition_is_centred_on_the_cut_and_overlaps_the_sound() {
                 first,
                 second,
                 seconds(0.5),
-                DocumentTransition::BuiltIn(
-                    crate::model::effects::BuiltInTransition::CrossDissolve,
-                ),
+                crate::test_support::transition("cross_dissolve"),
             )
             .unwrap();
     }
@@ -276,7 +273,7 @@ fn sound_without_spare_material_does_not_read_before_the_file() {
             first,
             second,
             seconds(0.5),
-            DocumentTransition::BuiltIn(crate::model::effects::BuiltInTransition::CrossDissolve),
+            crate::test_support::transition("cross_dissolve"),
         )
         .unwrap();
     let timeline = montage.build();
@@ -340,7 +337,7 @@ fn sound_fades_unless_a_transition_already_does_it_and_stills_are_silent() {
         let fades = ClipFades::new(seconds(1.0), seconds(0.5));
         project.set_clip_fades(clip, fades).unwrap();
     }
-    let kind = DocumentTransition::BuiltIn(crate::model::effects::BuiltInTransition::CrossDissolve);
+    let kind = crate::test_support::transition("cross_dissolve");
     project
         .add_transition(left, right, seconds(2.0), kind)
         .unwrap();

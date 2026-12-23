@@ -1,8 +1,6 @@
 //! Правки нескольких клипов: дыры, связь, переходы и отказы.
 
 use super::*;
-use crate::model::creative::TransitionKind;
-use crate::model::effects::BuiltInTransition;
 use crate::model::media::{MediaSourceSpec, MediaStreams};
 use crate::model::project::{ClipSpec, MediaPlace, NewTrackPlace, Speed, TrackKind};
 use LinkPolicy::{IgnoreLinks, PreserveLinks};
@@ -66,7 +64,7 @@ impl Montage {
     }
 
     fn dissolve(&mut self, left: usize) {
-        let kind = TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve);
+        let kind = crate::test_support::transition("cross_dissolve");
         self.project
             .add_transition(self.videos[left], self.videos[left + 1], seconds(1.0), kind)
             .unwrap();

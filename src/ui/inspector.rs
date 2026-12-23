@@ -11,6 +11,7 @@ mod compound;
 /// Наборы настроек эффектов.
 mod effect_presets;
 mod keys;
+mod knob_owner;
 mod knobs;
 mod live_preview;
 mod lut;
@@ -23,6 +24,7 @@ mod shape_knobs;
 mod source_color;
 mod timing;
 mod titles;
+mod transitions;
 mod voice;
 // Титры, эффекты и переходы.
 mod creative;
@@ -45,7 +47,7 @@ pub struct InspectorOutcome {
     pub mask: Option<MaskRequest>,
     pub title: Option<TitleRequest>,
     /// Что просят сделать с эффектом, кроме правки ручек.
-    pub effect: Option<(EffectId, EffectAction)>,
+    pub effect: Option<(EffectSubject, EffectAction)>,
     /// Что сделать с набором настроек эффекта.
     pub preset: Option<PresetRequest>,
     /// Правка под мышью: её видно в просмотре до щелчка.
@@ -58,11 +60,10 @@ pub struct InspectorOutcome {
 
 use crate::config::AppConfig;
 use crate::editor::EditorAction;
-use crate::model::ids::EffectId;
 use crate::model::project::{ClipContent, GapPolicy, LinkPolicy, Project};
 use crate::model::time::{Time, TimeRange};
 use crate::state::UiState;
-use crate::state::effect_note::EffectAction;
+use crate::state::effect_note::{EffectAction, EffectSubject};
 use crate::ui::editor_request::EditorActionRequest;
 
 /// Вид содержимого инспектора. У разных видов разный набор ручек, поэтому прокрутка у каждого своя:
@@ -109,7 +110,7 @@ pub fn show(
             .with_document_before_drag(before_drag)
             .with_policies(GapPolicy::of_magnet(state.timeline.main_magnet), links);
     // Секции возвращают намерения, а не меняют Project во время рисования.
-    let transitions = creative::TransitionContext {
+    let transitions = transitions::TransitionContext {
         document: project,
         selected: state.selection().transition(),
         links,

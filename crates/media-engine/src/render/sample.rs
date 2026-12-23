@@ -11,7 +11,7 @@ use crate::{
     error::{EngineError, Result},
     timeline::PixelSize,
 };
-use effect_catalog::Settings;
+use effect_catalog::{Role, Settings};
 use gpu::{CanvasPool, Format, Gpu, Graph, Image, Load, Purpose, ShaderOrigin, Texture};
 
 /// Момент, в котором показан эффект со своим движением: в самом начале его ещё может не быть.
@@ -20,6 +20,10 @@ const SHOWN_AT: f64 = 1.0;
 /// Картинка, на которую кладут один эффект.
 pub(super) struct Sample {
     pub(super) picture: Picture,
+    /// Приходящая картинка: без неё переход показать нельзя. Остальным эффектам она не мешает.
+    pub(super) incoming: Option<Picture>,
+    /// На какой доле пути показан переход.
+    pub(super) progress: f32,
     pub(super) size: PixelSize,
     /// Сколько точек этой картинки занимает точка кадра: ручки в пикселях считают по кадру.
     pub(super) pixels_per_unit: f64,
@@ -36,13 +40,32 @@ impl Sample {
     ) -> Result<(Image, Vec<EngineError>)> {
         let mut chain = Chain::over(self.picture, self.size);
         chain.set_time(SHOWN_AT);
+        if settings.effect().role() == Role::Cut {
+            chain.set_progress(self.progress);
+        }
         let subject = Subject {
             original: Some(self.picture),
+            incoming: self.incoming,
             pixels_per_unit: self.pixels_per_unit,
         };
-        catalog::push(&mut chain, passes, graph, settings, cost, subject)?;
+        let settings = settings.on_the_way(self.progress);
+        catalog::push(&mut chain, passes, graph, &settings, cost, subject)?;
         chain.finish(passes, graph)
     }
+}
+
+/// Образец и то, как его показать.
+#[derive(Clone, Copy)]
+pub struct Exhibit<'a> {
+    pub picture: &'a Texture,
+    /// Вторая сторона перехода.
+    pub incoming: Option<&'a Texture>,
+    /// На какой доле пути показан переход.
+    pub progress: f32,
+    pub size: PixelSize,
+    /// Ширина кадра, который изображает образец: радиус в пикселях на маленькой картинке станет
+    /// настолько же меньше.
+    pub frame_width: u32,
 }
 
 /// Рисует эффекты на образцах для каталога.
@@ -66,21 +89,22 @@ impl SamplePainter {
         Ok(gpu.upload_texture(Purpose::Source, size.into(), Format::Rgba8, points, stride)?)
     }
 
-    /// Образец с эффектом. `frame_width` — ширина кадра, который изображает образец: радиус в
-    /// пикселях на маленькой картинке станет настолько же меньше.
+    /// Образец с эффектом.
     pub fn paint(
         &mut self,
-        sample: &Texture,
-        size: PixelSize,
-        frame_width: u32,
+        exhibit: Exhibit<'_>,
         settings: &Settings,
         cost: EffectCost,
     ) -> Result<Texture> {
         let mut graph = Graph::default();
+        let size = exhibit.size;
+        let mut on_screen = |texture| Picture::on_screen(graph.external(texture));
         let picture = Sample {
-            picture: Picture::on_screen(graph.external(sample)),
+            picture: on_screen(exhibit.picture),
+            incoming: exhibit.incoming.map(on_screen),
+            progress: exhibit.progress,
             size,
-            pixels_per_unit: f64::from(size.width) / f64::from(frame_width.max(1)),
+            pixels_per_unit: f64::from(size.width) / f64::from(exhibit.frame_width.max(1)),
         };
         let (result, failures) = picture.with(settings, cost, &mut self.passes, &mut graph)?;
         if let Some(failure) = failures.into_iter().next() {

@@ -40,6 +40,8 @@ mod reference;
 mod table_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod transition_tests;
 
 pub use letters::{text_origin, typeset};
 
@@ -62,7 +64,7 @@ use gpu::{CanvasPool, Format, Gpu, Graph, Image, Load, Purpose, ShaderOrigin, Te
 use layers::{Blending, Layer};
 use passes::{EMPTY_SLOTS, PassRequest, Passes, Shader, TRANSPARENT, canvas};
 use readers::{OpenReader, Reading};
-pub use sample::SamplePainter;
+pub use sample::{Exhibit, SamplePainter};
 use source::SourcePicture;
 use std::{collections::HashMap, time::Duration};
 

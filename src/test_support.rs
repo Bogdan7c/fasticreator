@@ -341,6 +341,40 @@ pub(crate) fn tuned(
     changed.expect("такая ручка у эффекта есть")
 }
 
+/// Файлы своего перехода: приходящая картинка опускается сверху, край её размыт ручкой.
+pub(crate) fn sample_transition_files() -> effect_catalog::EffectFiles {
+    let description = r#"
+format_version = 1
+id = "curtain"
+name = "Curtain"
+about = "The next clip comes down like a curtain"
+category = "Transitions"
+applies_to = "cut"
+
+[[knob]]
+id = "softness"
+name = "Softness"
+about = "How blurred the edge is"
+type = "float"
+default = 10
+unit = "percent"
+slider = [0, 100]
+
+[[pass]]
+shader = "curtain.wgsl"
+with = ["incoming"]
+"#;
+    let shader = "struct Params { softness: f32 }
+
+fn pixel(outgoing: Light, incoming: Light, at: Place, p: Params) -> Light {
+    let edge = at.progress * (1.0 + p.softness / 100.0);
+    let share = smoothstep(0.0, max(p.softness / 100.0, 0.001), edge - at.uv.y);
+    return mix(outgoing, incoming, share);
+}
+";
+    effect_catalog::EffectFiles::new(description, [("curtain.wgsl", shader)])
+}
+
 /// Образец описания: многопроходный эффект с ручками всех видов, которого нет среди встроенных.
 pub(crate) fn sample_files() -> effect_catalog::EffectFiles {
     macro_rules! file {
@@ -367,6 +401,17 @@ pub(crate) fn write_effect(folder: &Path, files: &effect_catalog::EffectFiles) {
     for (name, text) in &files.shaders {
         fs::write(folder.join(name), text.as_ref()).unwrap();
     }
+}
+
+/// Встроенный переход с заводскими ручками.
+pub(crate) fn transition(name: &str) -> crate::model::creative::EffectKind {
+    let transitions = effect_catalog::built_in::transitions();
+    let effect = transitions
+        .iter()
+        .find(|effect| effect.id().as_str() == name);
+    effect
+        .unwrap_or_else(|| panic!("нет перехода {name}"))
+        .into()
 }
 
 pub(crate) fn sample_effect() -> crate::model::creative::EffectKind {

@@ -1,41 +1,33 @@
-//! Инспектор титров, эффектов и переходов.
+//! Эффекты клипа в инспекторе. Переходы — в [`super::transitions`].
 //!
 //! Ручки эффектов рисует [`super::knobs`] по их описанию.
 
 use super::effect_presets::{self, PresetMenu};
+use super::knob_owner::KnobOwner;
 use super::knobs::{self, KnobPanel};
 use super::live_preview::LivePreview;
 use super::lut::{LutPlace, show_input};
 use super::masks::{MaskPanel, add_mask_menu, show_effect_masks};
-use super::rows::{Edits, NumberRowSpec, TypedRange, label_column, number_row, section_header};
-use super::selection_view::{InspectorSelection, PropertyValue, TRACK_LOCKED_REASON};
+use super::rows::{Edits, section_header};
+use super::selection_view::InspectorSelection;
 use crate::config::AppConfig;
 use crate::editor::EditorCommand;
-use crate::editor::transition_edit::{longest_transition, remove_transition, resize_transition};
 use crate::effect_library::EffectLibrary;
 use crate::effect_presets::EffectPresets;
-use crate::model::creative::{
-    EffectInstance, EffectKind, EffectPlacement, Transition, TransitionKind,
-};
-use crate::model::effects::BuiltInTransition;
-use crate::model::ids::{ClipId, EffectId, TransitionId};
+use crate::model::creative::{EffectInstance, EffectKind, EffectPlacement};
+use crate::model::ids::EffectId;
 use crate::model::mask::MaskOwner;
-use crate::model::project::{Clip, LinkPolicy, Project, Track};
-use crate::model::time::Time;
-use crate::state::effect_note::{EffectAction, EffectNote};
+use crate::model::project::Clip;
+use crate::state::effect_note::{EffectAction, EffectNote, EffectSubject};
 use crate::ui::effect_menu;
 use crate::widgets::button::{ButtonLook, labelled_button};
-use crate::widgets::chrome::SliderScale;
 use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_with};
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
-use crate::widgets::menu::{menu_marked_row, menu_separator};
+use crate::widgets::menu::menu_separator;
 use egui::{Align, Label, Layout, Popup, PopupCloseBehavior, RichText, Ui, Vec2};
 use std::collections::HashMap;
-use std::sync::Arc;
 
-/// Самый длинный переход, который предлагает ползунок.
-const MAX_TRANSITION_SECONDS: f64 = 5.0;
 const ICON_BUTTON: f32 = 20.0;
 const EFFECT_MENU_WIDTH: f32 = 180.0;
 
@@ -43,7 +35,7 @@ const EFFECT_MENU_WIDTH: f32 = 180.0;
 #[derive(Clone, Copy)]
 pub(super) struct EffectTools<'a> {
     pub(super) masks: MaskPanel<'a>,
-    pub(super) notes: &'a HashMap<EffectId, Vec<EffectNote>>,
+    pub(super) notes: &'a HashMap<EffectSubject, Vec<EffectNote>>,
     pub(super) library: &'a EffectLibrary,
     pub(super) presets: &'a EffectPresets,
 }
@@ -81,6 +73,11 @@ pub(super) fn show_effect_stack(
                         })
                 }),
             };
+            let owner = KnobOwner::Clip {
+                selection,
+                clip,
+                instance,
+            };
             let row = EffectRow {
                 clip,
                 instance,
@@ -89,22 +86,16 @@ pub(super) fn show_effect_stack(
                 library: tools.library,
                 presets: PresetMenu {
                     config,
-                    selection,
-                    clip,
-                    instance,
+                    owner,
                     presets: tools.presets,
                     availability,
                 },
             };
             effect_header(ui, config, &row, availability, edits);
-            for note in tools.notes.get(&instance.id()).into_iter().flatten() {
-                show_note(ui, config, &row, note, availability, edits);
-            }
+            show_notes(ui, config, tools, owner, availability, edits);
             let panel = KnobPanel {
                 config,
-                selection,
-                clip,
-                instance,
+                owner,
                 availability,
                 frame_aspect: masks.frame.aspect_ratio(),
             };
@@ -212,7 +203,7 @@ fn effect_header(
 }
 
 /// Кнопка с меню эффекта. Нечего предложить — нет и кнопки.
-fn show_effect_menu(
+pub(super) fn show_effect_menu(
     ui: &mut Ui,
     presets: &PresetMenu<'_>,
     library: &EffectLibrary,
@@ -220,16 +211,16 @@ fn show_effect_menu(
 ) {
     let PresetMenu {
         config,
-        instance,
+        owner,
         availability,
         ..
     } = *presets;
-    let mut offers = library.offers_for_placed(instance.kind());
+    let mut offers = library.offers_for_placed(owner.kind());
     if !availability.is_enabled() {
         // На запертой дорожке эффект не меняется, но посмотреть и забрать его можно.
         offers.retain(|offer| !offer.changes_the_clip());
     }
-    let preset_owner = effect_presets::owner(instance);
+    let preset_owner = effect_presets::owner(owner.kind());
     if offers.is_empty() && preset_owner.is_none() {
         return;
     }
@@ -242,7 +233,7 @@ fn show_effect_menu(
         menu.set_min_width(EFFECT_MENU_WIDTH);
         menu.spacing_mut().item_spacing.y = 2.0;
         if let Some(action) = effect_menu::rows(menu, &offers, config) {
-            edits.effect = Some((instance.id(), action));
+            edits.effect = Some((owner.subject(), action));
         }
         if let Some(effect) = preset_owner {
             if !offers.is_empty() {
@@ -253,17 +244,31 @@ fn show_effect_menu(
     });
 }
 
+/// Пояснения под именем эффекта.
+pub(super) fn show_notes(
+    ui: &mut Ui,
+    config: &AppConfig,
+    tools: EffectTools<'_>,
+    owner: KnobOwner<'_>,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    for note in tools.notes.get(&owner.subject()).into_iter().flatten() {
+        show_note(ui, config, tools.library, owner, note, availability, edits);
+    }
+}
+
 /// Пояснение: эффект проверяется, тяжёлый, выключен или есть другая его версия.
 fn show_note(
     ui: &mut Ui,
     config: &AppConfig,
-    row: &EffectRow<'_>,
+    library: &EffectLibrary,
+    owner: KnobOwner<'_>,
     note: &EffectNote,
     availability: Availability,
     edits: &mut Edits,
 ) {
     let shown = ui.colored_label(config.theme.text_secondary, &note.text);
-    let effect = row.instance.id();
     let details = note.details.as_deref();
     if let Some(details) = details {
         shown.on_hover_text(details);
@@ -285,17 +290,14 @@ fn show_note(
         config,
     );
     if button.clicked() {
-        edits.effect = Some((effect, action));
+        edits.effect = Some((owner.subject(), action));
     } else if button.hovered()
         && action == EffectAction::Update
-        && let Some(code) = row.library.other_version(row.instance.kind())
+        && let Some(code) = library.other_version(owner.kind())
     {
         // Разницу между версиями видно до нажатия.
-        edits.preview = Some(LivePreview::OtherVersion {
-            clip: row.clip.id(),
-            effect,
-            code: Arc::clone(code),
-        });
+        let update = owner.update(code);
+        edits.preview = update.map(|command| LivePreview::Edit(Box::new(command)));
     }
     if let Some(details) = details {
         button.on_hover_text(details);
@@ -303,16 +305,22 @@ fn show_note(
 }
 
 fn effect_parameters(ui: &mut Ui, panel: &KnobPanel<'_>, edits: &mut Edits) {
-    if let EffectKind::Lut(settings) = panel.instance.kind() {
+    if let KnobOwner::Clip {
+        selection,
+        clip,
+        instance,
+    } = panel.owner
+        && let EffectKind::Lut(settings) = instance.kind()
+    {
         let place = LutPlace {
-            clip: panel.clip.id(),
-            effect: panel.instance.id(),
+            clip: clip.id(),
+            effect: instance.id(),
         };
         let availability = panel.availability;
         show_input(
             ui,
             panel.config,
-            panel.selection,
+            selection,
             place,
             settings,
             availability,
@@ -320,140 +328,6 @@ fn effect_parameters(ui: &mut Ui, panel: &KnobPanel<'_>, edits: &mut Edits) {
         );
     }
     knobs::show(ui, panel, edits);
-}
-
-/// Что нужно знать о переходах, чтобы их править: они принадлежат паре клипов, а не одному.
-#[derive(Clone, Copy)]
-pub(super) struct TransitionContext<'a> {
-    pub document: &'a Project,
-    /// Переход, выделенный на таймлайне вместо клипов.
-    pub selected: Option<TransitionId>,
-    pub links: LinkPolicy,
-}
-
-impl<'a> TransitionContext<'a> {
-    pub fn selected_transition(self) -> Option<&'a Transition> {
-        let selected = self.selected?;
-        let mut transitions = self.document.transitions().iter();
-        transitions.find(|item| item.id() == selected)
-    }
-}
-
-/// Свойства перехода, выделенного на таймлайне.
-pub(super) fn show_transition(
-    ui: &mut Ui,
-    config: &AppConfig,
-    context: TransitionContext<'_>,
-    transition: &Transition,
-    edits: &mut Edits,
-) {
-    let is_locked = context
-        .document
-        .track_of_clip(transition.outgoing())
-        .is_some_and(Track::locked);
-    let availability = if is_locked {
-        Availability::disabled(TRACK_LOCKED_REASON)
-    } else {
-        Availability::enabled()
-    };
-    let _ = section_header(ui, config, "Transition", None, availability);
-    transition_rows(ui, config, context, transition, availability, edits);
-}
-
-/// Переходы на обоих краях выделенного клипа.
-pub(super) fn show_transitions(
-    ui: &mut Ui,
-    config: &AppConfig,
-    selection: &InspectorSelection<'_>,
-    context: TransitionContext<'_>,
-    availability: Availability,
-    edits: &mut Edits,
-) {
-    let document = context.document;
-    let Some(clip) = selection.single_clip().map(|clip| clip.id()) else {
-        return;
-    };
-    let edges = [
-        (
-            "Transition in",
-            Transition::incoming as fn(&Transition) -> ClipId,
-        ),
-        ("Transition out", Transition::outgoing),
-    ];
-    for (title, side) in edges {
-        let Some(transition) = document
-            .transitions()
-            .iter()
-            .find(|item| side(item) == clip)
-        else {
-            continue;
-        };
-        let _ = section_header(ui, config, title, None, availability);
-        ui.push_id(("transition", transition.id().value()), |ui| {
-            transition_rows(ui, config, context, transition, availability, edits);
-        });
-    }
-}
-
-fn transition_rows(
-    ui: &mut Ui,
-    config: &AppConfig,
-    context: TransitionContext<'_>,
-    transition: &Transition,
-    availability: Availability,
-    edits: &mut Edits,
-) {
-    let TransitionContext {
-        document, links, ..
-    } = context;
-    let id = transition.id();
-    ui.horizontal(|row| {
-        label_column(row, "Style", config);
-        let button = egui::Button::new(transition.kind().label());
-        let button = row.add_enabled(availability.is_enabled(), button);
-        Popup::menu(&button).show(|menu| {
-            for kind in BuiltInTransition::ALL.map(TransitionKind::BuiltIn) {
-                let current = *transition.kind() == kind;
-                if menu_marked_row(menu, kind.label(), current, config).clicked() {
-                    edits.commands.push(EditorCommand::SetTransitionKind {
-                        transition: id,
-                        kind,
-                    });
-                }
-            }
-        });
-        if small_button(
-            row,
-            IconKind::Trash,
-            "Remove transition",
-            availability,
-            config,
-        ) {
-            edits.commands.push(remove_transition(document, id, links));
-        }
-    });
-    let longest = longest_transition(document, transition)
-        .as_secs_f64()
-        .min(MAX_TRANSITION_SECONDS);
-    let frame = document.settings().frame_rate().frame_duration();
-    let row = NumberRowSpec {
-        label: "Duration",
-        id_salt: "transition-duration",
-        range: frame.as_secs_f64() as f32..=longest as f32,
-        typed: TypedRange::AsSlider,
-        suffix: "s",
-        decimals: 2,
-        step: 0.05,
-        scale: SliderScale::Linear,
-    };
-    let seconds = PropertyValue::Single(transition.duration().as_secs_f64() as f32);
-    if let Some(seconds) = number_row(ui, config, row, seconds, availability, &mut edits.drag).value
-        && let Ok(duration) = Time::try_from_secs_f64(f64::from(seconds).min(longest))
-    {
-        edits
-            .commands
-            .push(resize_transition(document, id, duration, links));
-    }
 }
 
 pub(super) fn small_button(

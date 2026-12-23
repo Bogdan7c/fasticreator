@@ -23,8 +23,21 @@ const CLOCK: &str = "time";
 pub(in crate::render) enum Input {
     /// Цвет этой же точки другой картинки: рендер читает его сам и отдаёт в нужном виде.
     Colour(Space),
+    /// Цветная картинка целиком: шейдер читает её где хочет, а рендер готовит заранее в нужном
+    /// виде.
+    Picture(Space),
     /// Картинка целиком: таблица, маска.
     Data,
+}
+
+impl Input {
+    /// Чем такой вход выглядит со стороны рендера, когда переводить ничего не надо.
+    pub(super) const fn stored(self) -> Self {
+        match self {
+            Self::Colour(space) | Self::Picture(space) => Self::Colour(space),
+            Self::Data => Self::Data,
+        }
+    }
 }
 
 /// Чего главная функция ждёт и что отдаёт.
@@ -176,10 +189,12 @@ fn signature(tokens: &[Token<'_>], reads: Reads) -> Result<Signature, String> {
     };
     let inputs = types
         .take_while(|name| *name != PLACE)
-        .map(|name| match Space::declared_by(name) {
-            Some(space) => Ok(Input::Colour(space)),
-            None if name == TEXTURE => Ok(Input::Data),
-            None => Err(format!("`{function}` cannot take {name}")),
+        .map(|name| {
+            let colour = Space::declared_by(name).map(Input::Colour);
+            let picture = || Space::of_picture(name).map(Input::Picture);
+            let data = || (name == TEXTURE).then_some(Input::Data);
+            let input = colour.or_else(picture).or_else(data);
+            input.ok_or_else(|| format!("`{function}` cannot take {name}"))
         })
         .collect::<Result<_, _>>()?;
     let gives = match result {

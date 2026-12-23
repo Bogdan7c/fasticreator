@@ -1,7 +1,5 @@
 //! Скорость пары, у которой звук начинается раньше или кончается позже картинки.
 use super::*;
-use crate::model::creative::TransitionKind;
-use crate::model::effects::BuiltInTransition;
 use crate::model::media::{MediaSourceSpec, MediaStreams};
 use crate::model::project::{ClipEdge, ClipMotion, ClipSpec, EditPlan, EditStep, Speed};
 use crate::model::speed_curve::{Focus, SpeedPreset};
@@ -150,7 +148,7 @@ fn transitions_of_picture_and_sound_survive_the_change_of_speed() {
         ]);
         for half in 0..2 {
             let (outgoing, incoming) = (montage.pairs[0][half], montage.pairs[1][half]);
-            let kind = TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve);
+            let kind = crate::test_support::transition("cross_dissolve");
             montage
                 .project
                 .add_transition(outgoing, incoming, secs(1.0), kind)

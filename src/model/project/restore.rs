@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 
 // Импортируем стиль клипа: описание приносит его целиком.
 use crate::model::clip_style::ClipStyle;
-use crate::model::creative::{EffectStack, Transition, TransitionKind};
+use crate::model::creative::{EffectKind, EffectStack, Transition};
 use crate::model::keyframe::ClipKeyframes;
 use crate::model::text::TextPresentation;
 // Импортируем причину отказа модели: сюда приходят отказы источников.
@@ -177,7 +177,7 @@ pub struct TransitionRestore {
     pub outgoing: ClipId,
     pub incoming: ClipId,
     pub duration: Time,
-    pub kind: TransitionKind,
+    pub kind: EffectKind,
 }
 
 // Причины отказа при сборке документа из описания.

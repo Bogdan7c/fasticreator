@@ -14,7 +14,7 @@ use crate::{
 use egui::{Align2, FontId, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
 
 const FOLDER_BUTTON: f32 = 20.0;
-const EMPTY: &str = "Add an effect to this folder and it appears here at once.";
+const EMPTY: &str = "What you put into this folder appears here at once.";
 
 /// Заголовок раздела с кнопкой папки. `is_empty` — показывать пока нечего.
 pub(super) fn heading(

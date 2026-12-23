@@ -9,7 +9,7 @@
 //! не делает проект изменённым.
 
 use super::{Clip, ClipContent, ClipOpError, Project, Track, TrackCleanup};
-use crate::model::creative::Transition;
+use crate::model::creative::{EffectInstance, EffectKind, Transition};
 use crate::model::ids::{CompoundId, TrackId};
 use crate::model::marker::Marker;
 use crate::model::media::{MediaKind, MediaStreams};
@@ -271,6 +271,15 @@ impl Project {
     /// Клипы всех монтажей, а не только открытого.
     pub fn clips_everywhere(&self) -> impl Iterator<Item = &Clip> {
         self.sequences().flat_map(|(_, montage)| montage.clips())
+    }
+
+    /// Эффекты всех клипов и переходов проекта.
+    pub fn effect_kinds_everywhere(&self) -> impl Iterator<Item = &EffectKind> {
+        self.sequences().flat_map(|(_, montage)| {
+            let instances = montage.clips().flat_map(|clip| clip.effects().instances());
+            let joined = montage.transitions().iter().map(Transition::kind);
+            instances.map(EffectInstance::kind).chain(joined)
+        })
     }
 
     /// Дорожка любого монтажа: номера дорожек во всём проекте разные.
