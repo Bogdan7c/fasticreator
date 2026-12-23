@@ -21,7 +21,8 @@ use egui::{
 
 /// Уже плитка не бывает; лишняя ширина панели делится между плитками поровну.
 const MIN_TILE_WIDTH: f32 = 92.0;
-const ART_RATIO: f32 = 54.0 / 92.0;
+/// Высота картинки плитки к ширине.
+pub const TILE_RATIO: f32 = 54.0 / 92.0;
 const LABEL_HEIGHT: f32 = 20.0;
 const GAP: f32 = 8.0;
 const GHOST_OFFSET: Vec2 = Vec2::new(12.0, 12.0);
@@ -63,6 +64,7 @@ pub(super) fn shelves(state: &UiState) -> Shelves<'_> {
     Shelves {
         styles: &state.title_styles,
         effects: &state.effects,
+        tiles: &state.effect_tiles,
     }
 }
 
@@ -172,7 +174,7 @@ fn show_group(
 }
 
 fn art_size(width: f32) -> Vec2 {
-    Vec2::new(width, (width * ART_RATIO).round())
+    Vec2::new(width, (width * TILE_RATIO).round())
 }
 
 /// Ширина, при которой ряд плиток занимает панель целиком.
@@ -265,7 +267,7 @@ pub(super) fn subtitle_button(
     let button = labelled_icon_button(ui, IconKind::Plus, entry.label(shelves), config)
         .interact(Sense::drag())
         .on_hover_text(hint(entry));
-    let ghost = Vec2::new(MIN_TILE_WIDTH, MIN_TILE_WIDTH * ART_RATIO) * GHOST_SCALE;
+    let ghost = Vec2::new(MIN_TILE_WIDTH, MIN_TILE_WIDTH * TILE_RATIO) * GHOST_SCALE;
     carry(ui, &button, entry, ghost, shelves, config);
     if button.clicked() {
         actions.push(action_for(entry));

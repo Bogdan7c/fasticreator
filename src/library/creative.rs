@@ -7,9 +7,10 @@ use crate::effect_library::EffectLibrary;
 use crate::library::LibraryTab;
 use crate::model::effects::{BuiltInTransition, EffectCategory};
 use crate::model::time::{TICKS_PER_SECOND, Time};
+use crate::state::effect_tile::EffectTile;
 use crate::title_styles::{StylePlace, TitleStyles};
-use effect_catalog::{Effect, EffectTarget, Id, built_in};
-use std::sync::Arc;
+use effect_catalog::{Effect, EffectTarget, Fingerprint, Id, built_in};
+use std::{collections::HashMap, sync::Arc};
 
 /// Длительность нового титра или субтитра.
 pub const DEFAULT_TEXT_DURATION: Time = Time::from_ticks(3 * TICKS_PER_SECOND);
@@ -21,6 +22,8 @@ pub const DEFAULT_TRANSITION_DURATION: Time = Time::from_ticks(TICKS_PER_SECOND)
 pub struct Shelves<'a> {
     pub styles: &'a TitleStyles,
     pub effects: &'a EffectLibrary,
+    /// Готовые картинки эффектов.
+    pub tiles: &'a HashMap<Fingerprint, EffectTile>,
 }
 
 /// Одна плитка каталога.
@@ -148,10 +151,11 @@ mod tests {
 
     #[test]
     fn every_built_in_effect_and_transition_is_reachable_from_the_library() {
-        let (styles, effects) = Default::default();
+        let (styles, effects, tiles) = Default::default();
         let shelves = Shelves {
             styles: &styles,
             effects: &effects,
+            tiles: &tiles,
         };
         let shown: Vec<_> = LibraryTab::ALL
             .into_iter()
@@ -170,10 +174,11 @@ mod tests {
 
     #[test]
     fn only_source_and_caption_tabs_have_no_catalogue() {
-        let (styles, effects) = Default::default();
+        let (styles, effects, tiles) = Default::default();
         let shelves = Shelves {
             styles: &styles,
             effects: &effects,
+            tiles: &tiles,
         };
         for tab in LibraryTab::ALL {
             assert_eq!(

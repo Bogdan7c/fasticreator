@@ -51,3 +51,7 @@ slider = [-100, 100]
 
 [[pass]]
 shader = "color.wgsl"
+
+[tile]
+values = { contrast = 60, highlights = 20, temperature = 25 }
+compare = true

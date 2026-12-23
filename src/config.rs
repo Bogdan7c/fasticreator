@@ -48,6 +48,8 @@ pub struct LayoutConfig {
     pub min_center_height: f32,
     // Максимальная сторона texture thumbnail в библиотеке: ограничивает CPU и GPU на source.
     pub library_thumbnail_long_edge: u32,
+    /// Ширина плитки эффекта в точках: вдвое больше места на панели, для чётких экранов.
+    pub effect_tile_width: u32,
 }
 
 /// Геометрия общих рисованных элементов, в egui points (не системных пикселях).
@@ -181,6 +183,7 @@ impl Default for LayoutConfig {
             min_center_height: 160.0,
             // Thumbnail остаётся достаточно чёткой для сетки, но не растёт до размера project output.
             library_thumbnail_long_edge: 320,
+            effect_tile_width: 224,
         }
     }
 }

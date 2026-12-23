@@ -23,3 +23,6 @@ values = { direction = [1, 0] }
 shader = "blur.wgsl"
 canvas = { knob = "radius", most = 24 }
 values = { direction = [0, 1] }
+
+[tile]
+values = { radius = 45 }

@@ -12,6 +12,7 @@ pub use ui_state::{EditorInputZone, UiState};
 /// Пояснения к эффектам.
 pub mod effect_note;
 pub mod effect_source;
+pub mod effect_tile;
 // Подмодуль состояния библиотеки ассетов.
 pub mod library;
 // Подмодуль состояния таймлайна.

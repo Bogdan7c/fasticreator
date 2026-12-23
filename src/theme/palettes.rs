@@ -179,8 +179,6 @@ const SAMPLE: SampleArt = SampleArt {
         hill: rgb(0x2D284B),
     },
     warm_filter: rgb(0xE69646),
-    green_screen: rgb(0x28BE46),
-    face: rgb(0xEBBEA0),
     ink: rgb(0xFFFFFF),
     shade: rgb(0x000000),
     title: rgb(0x343A43),

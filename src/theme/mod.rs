@@ -74,8 +74,6 @@ pub struct SampleArt {
     /// Вторая сцена нужна переходам: видно, что картинка сменяется.
     pub dusk: SceneColors,
     pub warm_filter: Color32,
-    pub green_screen: Color32,
-    pub face: Color32,
     /// Линии и подписи поверх рисунка.
     pub ink: Color32,
     pub shade: Color32,

@@ -1,5 +1,5 @@
 //! Эффект и его ручки: что они значат, в каких пределах ходят и когда видны.
-use crate::{EffectFiles, Fingerprint, Id, KnobValue, Pass};
+use crate::{EffectFiles, Fingerprint, Id, KnobValue, Pass, Tile};
 
 /// Имя ручки, которая есть у каждого эффекта картинки.
 pub(crate) const MIX: &str = "mix";
@@ -23,6 +23,7 @@ pub struct Effect {
     pub(crate) license: Option<String>,
     pub(crate) knobs: Vec<Knob>,
     pub(crate) passes: Vec<Pass>,
+    pub(crate) tile: Tile,
     pub(crate) fingerprint: Fingerprint,
     pub(crate) files: EffectFiles,
 }

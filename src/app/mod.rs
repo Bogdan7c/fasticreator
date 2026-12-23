@@ -63,6 +63,7 @@ mod balance_actions;
 mod effect_actions;
 mod effect_checks;
 mod effect_preview;
+mod effect_tiles;
 mod file_dialogs;
 mod file_requests;
 mod own_effects;
@@ -157,6 +158,8 @@ pub struct EditorApp {
     /// `None` — хранить эффекты негде.
     effect_folder: Option<EffectFolder>,
     /// Показывает папку в проводнике. Подменяется в тестах: окон они не открывают.
+    effect_tiles: effect_tiles::EffectTiles,
+    pictures: presentation::PictureLoader,
     /// Эффект, на плитке которого стоит мышь.
     hovered_effect: Option<effect_catalog::Id>,
     folder_opener: fn(&std::path::Path) -> std::io::Result<()>,
@@ -333,6 +336,8 @@ impl EditorApp {
             fonts: FontShelf::default(),
             effect_folder: None,
             hovered_effect: None,
+            effect_tiles: services.effect_tiles,
+            pictures: services.pictures.clone(),
             folder_opener: crate::desktop::open_folder,
             data_folder: None,
             // Конфиг темы, геометрии и подписей.
@@ -571,6 +576,7 @@ impl EditorApp {
         self.pump_playback(ui.ctx());
         self.follow_sound_balance(ui.ctx());
         self.follow_effect_trials();
+        self.follow_effect_tiles(ui.ctx());
         self.follow_voice_cleaning(ui.ctx());
         self.follow_transcript(ui.ctx());
         self.follow_voice_recording(ui.ctx());

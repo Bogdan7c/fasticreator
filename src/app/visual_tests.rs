@@ -525,10 +525,11 @@ fn every_tab_shows_its_whole_catalogue() {
         ui.get_by_label(tab.label()).click();
         settle(&mut ui);
         assert_eq!(ui.state().state.library.tab, tab);
-        let (styles, effects) = Default::default();
+        let (styles, effects, tiles) = Default::default();
         let shelves = crate::library::Shelves {
             styles: &styles,
             effects: &effects,
+            tiles: &tiles,
         };
         for group in crate::library::catalog(tab, shelves) {
             for entry in group.entries {

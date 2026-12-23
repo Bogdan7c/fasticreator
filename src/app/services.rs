@@ -1,5 +1,8 @@
 //! Сборка того, что приложению даёт движок: проигрыватель, разбор файлов и показ картинок.
-use super::presentation::PictureLoader;
+use super::{
+    effect_tiles::{EffectTiles, GpuTilePainter},
+    presentation::PictureLoader,
+};
 use crate::{
     config::AppConfig,
     effect_trial::{EffectTrials, HelperJudge},
@@ -14,8 +17,10 @@ use crate::{
     gpu_textures::GpuSession,
     media::provider::MediaProvider,
     model::time::Time,
+    ui::left_library::TILE_RATIO,
 };
 use anyhow::{Context, Result};
+use media_engine::timeline::PixelSize;
 
 pub(super) struct EngineServices {
     pub(super) playback: Box<dyn PlaybackDevice>,
@@ -25,6 +30,7 @@ pub(super) struct EngineServices {
     pub(super) microphone: Box<dyn VoiceInput>,
     pub(super) voices: Box<dyn VoiceCleaning>,
     pub(super) trials: EffectTrials,
+    pub(super) effect_tiles: EffectTiles,
     pub(super) speech: Box<dyn SpeechListening>,
     pub(super) speech_models: Box<dyn SpeechModels>,
     #[cfg(test)]
@@ -76,6 +82,13 @@ impl EngineServices {
         let judge = Box::new(HelperJudge::new(&gpu.gpu));
         let trials = EffectTrials::start(judge, gpu.wake.clone())
             .context("Не удалось запустить проверку эффектов")?;
+        let tile = PixelSize {
+            width: config.layout.effect_tile_width,
+            height: (config.layout.effect_tile_width as f32 * TILE_RATIO) as u32,
+        };
+        let painter = Box::new(GpuTilePainter::new(gpu.gpu.clone(), tile));
+        let effect_tiles = EffectTiles::start(painter, gpu.wake.clone())
+            .context("Не удалось запустить рисование плиток")?;
         let playback = EnginePlayback::new(gpu.gpu, gpu.wake)
             .context("Не удалось запустить потоки воспроизведения")?;
         Ok(Self {
@@ -86,6 +99,7 @@ impl EngineServices {
             microphone: Box::new(microphone),
             voices: Box::new(voices),
             trials,
+            effect_tiles,
             speech: Box::new(speech),
             speech_models: Box::new(speech_models),
             #[cfg(test)]
@@ -119,6 +133,9 @@ impl EngineServices {
         );
         let trials = EffectTrials::start(Box::new(judge.clone()), std::sync::Arc::new(|| {}))
             .expect("поток проверки эффектов обязан запуститься");
+        let painter = Box::new(super::effect_tiles::fake::NoPainter);
+        let effect_tiles = EffectTiles::start(painter, std::sync::Arc::new(|| {}))
+            .expect("поток плиток обязан запуститься");
         let models = crate::engine::speech::fake::FakeModels::default();
         Self {
             playback: Box::new(playback.clone()),
@@ -130,6 +147,7 @@ impl EngineServices {
             microphone: Box::new(microphone.clone()),
             voices: Box::new(voices.clone()),
             trials,
+            effect_tiles,
             speech: Box::new(speech.clone()),
             speech_models: Box::new(models.clone()),
             fake_playback: Some(playback),

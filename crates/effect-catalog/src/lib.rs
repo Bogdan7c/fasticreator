@@ -12,6 +12,7 @@ mod id;
 mod knob;
 mod pass;
 mod settings;
+mod tile;
 mod value;
 
 pub use changes::Changes;
@@ -25,4 +26,5 @@ pub use knob::{
 };
 pub use pass::{Canvas, Pass, PassPicture, Shader};
 pub use settings::{KnobValues, Settings};
+pub use tile::{Comparison, Scene, Tile};
 pub use value::KnobValue;

@@ -13,6 +13,7 @@ mod mask;
 mod output;
 mod passes;
 mod readers;
+mod sample;
 mod source;
 mod transition;
 pub mod trial;
@@ -58,6 +59,7 @@ use gpu::{CanvasPool, Format, Gpu, Graph, Image, Load, Purpose, ShaderOrigin, Te
 use layers::{Blending, Layer};
 use passes::{EMPTY_SLOTS, PassRequest, Passes, Shader, TRANSPARENT, canvas};
 use readers::{OpenReader, Reading};
+pub use sample::SamplePainter;
 use source::SourcePicture;
 use std::{collections::HashMap, time::Duration};
 

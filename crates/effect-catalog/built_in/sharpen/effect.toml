@@ -16,3 +16,7 @@ limits = [0, 300]
 
 [[pass]]
 shader = "sharpen.wgsl"
+
+[tile]
+values = { strength = 100 }
+compare = true

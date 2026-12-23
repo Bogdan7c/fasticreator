@@ -312,3 +312,37 @@ fn the_name_of_the_common_slider_is_taken() {
     let error = effect(&mine).unwrap_err();
     assert_eq!(error.problem(), &Problem::ReservedId("mix".into()));
 }
+
+#[test]
+fn a_tile_shows_the_effect_at_its_best() {
+    let blur = crate::built_in::gaussian_blur();
+    let radius = id("radius");
+    let shown = blur.tile_settings();
+    assert_ne!(
+        shown.value(radius),
+        Some(&blur.knob(radius).unwrap().default())
+    );
+
+    let tile = |lines: &str| {
+        let mut files = blur.files().clone();
+        let (head, _) = files.description.split_once("[tile]").unwrap();
+        files.description = format!("{head}{lines}");
+        Effect::from_files(files)
+    };
+    let plain = tile("").unwrap();
+    let factory = crate::Settings::new(std::sync::Arc::new(plain.clone()));
+    assert_eq!(std::sync::Arc::new(plain).tile_settings(), factory);
+
+    let problem = |lines: &str| tile(lines).unwrap_err().problem().clone();
+    let unknown = problem("[tile]\nvalues = { radios = 1 }");
+    assert_eq!(unknown, Problem::UnknownKnob("radios".to_owned()));
+    // За пределами ручки: подправить молча значило бы скрыть ошибку.
+    let outside = problem("[tile]\nvalues = { radius = 5000 }");
+    assert!(matches!(
+        outside,
+        Problem::Expected {
+            field: "values",
+            ..
+        }
+    ));
+}

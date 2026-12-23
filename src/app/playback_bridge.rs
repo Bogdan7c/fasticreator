@@ -388,6 +388,10 @@ impl PlaybackBridge {
         self.trials.is_checking()
     }
 
+    pub(super) fn effect_permits(&self) -> &EffectPermits {
+        self.trials.permits()
+    }
+
     pub(super) fn check_effect_again(&mut self, effect: Arc<Effect>) {
         self.trials.try_again(effect);
     }

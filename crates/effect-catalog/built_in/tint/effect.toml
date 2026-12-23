@@ -15,3 +15,6 @@ slider = [0, 100]
 
 [[pass]]
 shader = "tint.wgsl"
+
+[tile]
+values = { strength = 80 }

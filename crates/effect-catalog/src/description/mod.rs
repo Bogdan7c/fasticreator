@@ -7,6 +7,7 @@ mod fields;
 mod knobs;
 mod naming;
 mod passes;
+mod tile;
 
 #[cfg(test)]
 mod tests;
@@ -85,6 +86,7 @@ impl Effect {
             TargetField::Sound => EffectTarget::Sound,
         };
         let mut knobs = knobs::read(text, fields.knobs)?;
+        let tile = tile::read(fields.tile, &knobs)?;
         let has_passes = !fields.passes.is_empty();
         let passes = passes::read(&files, id, fields.passes, &knobs)?;
         match (target, drawing) {
@@ -112,6 +114,7 @@ impl Effect {
             license: fields.license,
             knobs,
             passes,
+            tile,
             fingerprint: files.fingerprint(),
             files,
         })

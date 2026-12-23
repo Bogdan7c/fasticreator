@@ -47,6 +47,8 @@ mod captions;
 mod empty;
 // Плитки титров, эффектов и переходов.
 mod creative;
+pub use creative::TILE_RATIO;
+
 mod hover_preview;
 mod own_effects;
 mod tabs;

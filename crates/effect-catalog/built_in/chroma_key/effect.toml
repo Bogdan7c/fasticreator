@@ -33,3 +33,6 @@ slider = [0, 100]
 
 [[pass]]
 shader = "chroma_key.wgsl"
+
+[tile]
+scene = "green-screen"

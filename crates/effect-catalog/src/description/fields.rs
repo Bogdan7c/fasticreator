@@ -22,6 +22,29 @@ pub(super) struct EffectFields {
     pub knobs: Vec<Spanned<KnobFields>>,
     #[serde(default, rename = "pass")]
     pub passes: Vec<Spanned<PassFields>>,
+    #[serde(default)]
+    pub tile: TileFields,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TileFields {
+    #[serde(default)]
+    pub scene: SceneField,
+    #[serde(default)]
+    pub values: BTreeMap<String, Value>,
+    /// Показать слева картинку без эффекта.
+    #[serde(default)]
+    pub compare: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub(super) enum SceneField {
+    #[default]
+    Landscape,
+    GreenScreen,
+    Grain,
 }
 
 #[derive(Deserialize)]

@@ -110,6 +110,8 @@ pub enum Problem {
     DefaultNotAnOption,
     #[error("this type cannot change smoothly, use \"step\" or \"never\"")]
     CannotBeSmooth,
+    #[error("there is no knob `{0}`")]
+    UnknownKnob(String),
     #[error("the condition refers to `{0}`, which must be a knob declared above")]
     ConditionNotAbove(String),
     #[error("a condition can only test a boolean or an enum, `{0}` is neither")]

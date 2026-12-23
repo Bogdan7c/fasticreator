@@ -4,10 +4,10 @@
 //! Картинка растёт постепенно: следующий размер берётся, только если по прежнему замеру он
 //! уложится в короткое время.
 use super::{
-    catalog::{self, Subject},
     colour::Picture,
-    fusion::{Chain, RenderPace},
+    fusion::RenderPace,
     passes::{EMPTY_SLOTS, PassRequest, Passes, Shader, TRANSPARENT},
+    sample::Sample,
 };
 use crate::{effect_cost::EffectCost, error::EngineError, timeline::PixelSize};
 use effect_catalog::{Effect, Id, Knob, KnobKind, KnobValue, Settings};
@@ -161,21 +161,13 @@ impl TrialBench<'_> {
         )?;
         let mut graph = Graph::default();
         let picture = Picture::on_screen(graph.external(&source));
-        let mut chain = Chain::over(picture, size);
-        chain.set_time(1.0);
-        let subject = Subject {
-            original: Some(picture),
+        let sample = Sample {
+            picture,
+            size,
             pixels_per_unit: 1.0,
         };
-        catalog::push(
-            &mut chain,
-            &mut self.passes,
-            &mut graph,
-            settings,
-            EffectCost::BUILT_IN,
-            subject,
-        )?;
-        let (result, failures) = chain.finish(&mut self.passes, &mut graph)?;
+        let cost = EffectCost::BUILT_IN;
+        let (result, failures) = sample.with(settings, cost, &mut self.passes, &mut graph)?;
         if let Some(failure) = failures.into_iter().next() {
             return Err(match failure {
                 EngineError::Shader { file, fault } => TrialFailure::Unfit {

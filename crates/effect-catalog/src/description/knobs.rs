@@ -293,16 +293,9 @@ fn vector(fields: &mut KnobFields, length: usize, role: VectorRole) -> Result<Ve
         (VectorRole::Point, None) => POINT_LIMITS,
         (VectorRole::Plain, None) => return Err(Problem::Missing { field: "limits" }),
     };
-    let numbers = match required(&mut fields.default, "default")? {
-        Value::Array(parts) => parts.iter().map(single).collect::<Option<Vec<_>>>(),
-        _ => None,
-    };
-    let default = match (length, numbers.as_deref()) {
-        (2, Some(&[x, y])) => KnobValue::Vector2([x, y]),
-        (3, Some(&[x, y, z])) => KnobValue::Vector3([x, y, z]),
-        (4, Some(&[x, y, z, w])) => KnobValue::Vector4([x, y, z, w]),
-        _ => return Err(expected("default", "a list of numbers, one per component")),
-    };
+    let default = numbers(&required(&mut fields.default, "default")?)
+        .filter(|default| default.numbers().len() == length)
+        .ok_or(expected("default", "a list of numbers, one per component"))?;
     if !default.numbers().iter().all(|part| limits.contains(*part)) {
         return Err(Problem::DefaultOutsideLimits);
     }
@@ -360,6 +353,33 @@ fn discrete(value: &Value) -> Option<KnobValue> {
         Value::String(name) => crate::Id::new(name).map(KnobValue::Choice),
         _ => None,
     }
+}
+
+/// Два, три или четыре числа в квадратных скобках.
+fn numbers(value: &Value) -> Option<KnobValue> {
+    let parts: Vec<f32> = value
+        .as_array()?
+        .iter()
+        .map(single)
+        .collect::<Option<_>>()?;
+    match parts[..] {
+        [x, y] => Some(KnobValue::Vector2([x, y])),
+        [x, y, z] => Some(KnobValue::Vector3([x, y, z])),
+        [x, y, z, w] => Some(KnobValue::Vector4([x, y, z, w])),
+        _ => None,
+    }
+}
+
+/// Значение готовой ручки, записанное в файле. `None` — такого у неё не бывает.
+pub(super) fn written_value(knob: &Knob, value: &Value) -> Option<KnobValue> {
+    let value = match &knob.kind {
+        KnobKind::Number(_) => single(value)?.into(),
+        KnobKind::Flag { .. } | KnobKind::Choice(_) => discrete(value)?,
+        KnobKind::Color(_) => KnobValue::Color(hex_color(value.as_str()?)?),
+        KnobKind::Vector(_) => numbers(value)?,
+    };
+    // Молча подправленное значение скрыло бы ошибку автора.
+    knob.accepted(&value).filter(|accepted| *accepted == value)
 }
 
 /// Число, записанное с точкой или без неё.
