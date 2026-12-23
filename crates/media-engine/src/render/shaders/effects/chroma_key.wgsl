@@ -1,4 +1,4 @@
-// Вырезает фон заданного цвета.
+// Вырезает фон заданного цвета. Цвет фона выбирают на экране, поэтому и сравнение — в его сигнале.
 struct Params {
     key: vec3f,
     // Насколько похожий цвет считается фоном и насколько мягок край.
@@ -6,7 +6,7 @@ struct Params {
     softness: f32,
 }
 
-fn pixel(pixel_color: vec4f, at: Place, p: Params) -> vec4f {
+fn pixel(pixel_color: Screen, at: Place, p: Params) -> Screen {
     let color = straight(pixel_color);
     let key = p.key;
     let to_chroma = mat2x3f(vec3f(-0.1146, -0.3854, 0.5), vec3f(0.5, -0.4542, -0.0458));

@@ -13,20 +13,6 @@ fn through(uv: vec2f, color: vec3f, progress: f32) -> vec4f {
     return mix(vec4f(color * source.a, source.a), source, progress * 2.0 - 1.0);
 }
 
-fn soft_dissolve(uv: vec2f, progress: f32) -> vec4f {
-    let radius = 0.03 * sin(progress * 3.14159265);
-    var from_total = vec4f(0.0);
-    var to_total = vec4f(0.0);
-    for (var y = -3; y <= 3; y++) {
-        for (var x = -3; x <= 3; x++) {
-            let position = clamp(uv + vec2f(f32(x), f32(y) * params.slots[0].z) * radius / 3.0, vec2f(0.0), vec2f(1.0));
-            from_total += outgoing(position);
-            to_total += incoming(position);
-        }
-    }
-    return mix(from_total, to_total, smoothstep(0.0, 1.0, progress)) / 49.0;
-}
-
 @fragment
 fn transition(input: Fragment) -> @location(0) vec4f {
     let uv = input.uv;
@@ -45,7 +31,8 @@ fn transition(input: Fragment) -> @location(0) vec4f {
             return mix(incoming(uv), outgoing(uv), smoothstep(reach - 0.01, reach + 0.01, length(from_center)));
         }
         case 9u: { return mix(outgoing((uv - 0.5) / (1.0 + progress) + 0.5), incoming(uv), smoothstep(0.3, 1.0, progress)); }
-        case 10u: { return soft_dissolve(uv, progress); }
+        // Стороны уже размыты.
+        case 10u: { return mix(outgoing(uv), incoming(uv), smoothstep(0.0, 1.0, progress)); }
         default: { return mix(outgoing(uv), incoming(uv), progress); }
     }
 }

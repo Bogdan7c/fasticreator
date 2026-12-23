@@ -679,6 +679,10 @@ dependencies = [
 
 [[package]]
 name = "color"
+version = "0.1.0"
+
+[[package]]
+name = "color"
 version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ec7c5eb7a16992b1904d76c517d170ab353b0e0b3d5a0c81a8a0cd1037893cf"
@@ -2055,6 +2059,7 @@ name = "media-engine"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "color 0.1.0",
  "cpal",
  "ffmpeg-next",
  "gpu",
@@ -2779,7 +2784,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "839c8299360d2e998bdb106dc0a6cd71dcc5f4df51df1b620361bf50e283cca6"
 dependencies = [
  "bytemuck",
- "color",
+ "color 0.3.3",
  "kurbo",
  "linebender_resource_handle",
  "smallvec",

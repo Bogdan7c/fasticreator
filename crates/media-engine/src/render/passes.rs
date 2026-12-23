@@ -1,6 +1,9 @@
 //! Проходы видеокарты. У всех один набор входов, поэтому проход — это шейдер, цель и
 //! параметры. Сами проходы складываются в граф кадра и выполняются все вместе.
-use super::fusion::{Program, Programs, Reads, RenderPace, Step};
+use super::{
+    colour,
+    fusion::{Program, Programs, RenderPace, Section, Signature, Step},
+};
 use crate::{error::Result, timeline::PixelSize};
 use gpu::{
     Blend, Draw, EmbeddedShader, Format, Gpu, Graph, Image, Load, Pipeline, PipelineSpec, Sampler,
@@ -23,6 +26,11 @@ pub(super) const COMMON: EmbeddedShader = EmbeddedShader {
     file: "common.wgsl",
     text: include_str!("shaders/common.wgsl"),
 };
+
+/// Начало любого шейдера: постоянные цвета и общие помощники.
+pub(super) fn common_text(texts: &mut ShaderTexts) -> String {
+    format!("{}\n{}", colour::constants(), texts.text(COMMON))
+}
 
 /// Входы проходов из этого файла. Эффекты описывают свои сами.
 pub(super) const INPUTS: EmbeddedShader = EmbeddedShader {
@@ -187,19 +195,19 @@ impl Passes {
         self.texts.may_change()
     }
 
-    /// Нужны ли эффекту соседние точки готовой картинки.
-    pub(super) fn reads(&mut self, step: &Step) -> gpu::Result<Reads> {
-        self.programs.reads(&mut self.texts, step)
+    /// Чего эффект ждёт и что отдаёт.
+    pub(super) fn signature(&mut self, step: &Step) -> gpu::Result<Signature> {
+        self.programs.signature(&mut self.texts, step)
     }
 
     /// Шейдер одного эффекта.
-    pub(super) fn single(&mut self, step: &Step) -> gpu::Result<Program> {
-        self.programs.single(&mut self.texts, step)
+    pub(super) fn single(&mut self, section: Section<'_>) -> gpu::Result<Program> {
+        self.programs.single(&mut self.texts, section)
     }
 
     /// Общий шейдер цепочки. `None` — пока рисуем эффекты по одному.
-    pub(super) fn fused(&mut self, steps: &[Step]) -> Option<Program> {
-        self.programs.fused(&mut self.texts, steps)
+    pub(super) fn fused(&mut self, section: Section<'_>) -> Option<Program> {
+        self.programs.fused(&mut self.texts, section)
     }
 
     /// Подхватывает шейдеры, изменённые на диске. Ошибка в шейдере оставляет прежний конвейер:
@@ -292,7 +300,7 @@ impl Passes {
     }
 
     fn build(&mut self, shader: Shader, target: Format) -> Result<Pipeline> {
-        let common = self.texts.text(COMMON).to_owned();
+        let common = common_text(&mut self.texts);
         let inputs = if shader.has_common_inputs() {
             self.texts.text(INPUTS).to_owned()
         } else {

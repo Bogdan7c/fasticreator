@@ -3,6 +3,7 @@ use super::*;
 use crate::{
     error::EngineError,
     render::{
+        colour::Picture,
         effects,
         geometry::MaskSpace,
         lut::LutCache,
@@ -12,7 +13,7 @@ use crate::{
     test_support::gpu,
     timeline::{BlendMode, ColorAdjust, MaskedEffect, PixelSize, Rgba, VideoEffect, VisualStyle},
 };
-use gpu::{CanvasPool, EmbeddedShader, Format, Graph, Image, Load, Purpose, ShaderOrigin, Texture};
+use gpu::{CanvasPool, EmbeddedShader, Format, Graph, Load, Purpose, ShaderOrigin, Texture};
 use std::time::{Duration, Instant, SystemTime};
 
 const SIZE: PixelSize = PixelSize {
@@ -57,10 +58,10 @@ impl Bench {
     }
 
     /// Рисует цепочку поверх картинки и читает результат.
-    fn draw(&mut self, fill: impl FnOnce(&mut Chain, &mut Passes, &mut Graph, Image)) -> Drawn {
+    fn draw(&mut self, fill: impl FnOnce(&mut Chain, &mut Passes, &mut Graph, Picture)) -> Drawn {
         let gpu = self.passes.gpu().clone();
         let mut graph = Graph::default();
-        let picture = graph.external(&self.picture);
+        let picture = Picture::on_screen(graph.external(&self.picture));
         let mut chain = Chain::over(picture, SIZE);
         fill(&mut chain, &mut self.passes, &mut graph, picture);
         let (result, failures) = chain.finish(&mut self.passes, &mut graph).unwrap();
@@ -213,7 +214,8 @@ fn effects_that_look_around_start_a_new_pass() {
         VideoEffect::FlipHorizontal,
     ];
     let drawn = bench.effects(&sharpened);
-    assert_eq!((drawn.passes, drawn.failures.len()), (2, 0));
+    // Готовая картинка сперва переводится в вид, который просит резкость.
+    assert_eq!((drawn.passes, drawn.failures.len()), (3, 0));
 }
 
 /// Слой вполсилы — середина между нетронутой картинкой и обработанной, без лишнего прохода.
@@ -244,14 +246,14 @@ const HALVE_RED: EmbeddedShader = custom(
     "halve_red.wgsl",
     "struct Params { amount: f32 } const factor = 0.5;
 fn change(color: vec4f, amount: f32) -> vec4f { return vec4f(color.r * factor * amount, color.gba); }
-fn pixel(color: vec4f, at: Place, p: Params) -> vec4f { return change(color, p.amount); }",
+fn pixel(color: Screen, at: Place, p: Params) -> Screen { return change(color, p.amount); }",
 );
 const NO_GREEN: EmbeddedShader = custom(
     "no_green.wgsl",
     "const factor = 0.0;
 fn luminance(color: vec3f) -> f32 { return color.g * factor; }
 fn change(color: vec4f) -> vec4f { return vec4f(color.r, luminance(color.rgb), color.b, color.a); }
-fn pixel(color: vec4f, at: Place) -> vec4f { return change(color); }",
+fn pixel(color: Screen, at: Place) -> Screen { return change(color); }",
 );
 
 fn halve_red() -> Step {
@@ -282,7 +284,7 @@ fn a_broken_effect_drops_out_alone() {
         (
             custom(
                 "typo.wgsl",
-                "fn pixel(color: vec4f, at: Place) -> vec4f { return colour; }",
+                "fn pixel(color: Screen, at: Place) -> Screen { return colour; }",
             ),
             Vec::new(),
             "typo.wgsl",
@@ -355,7 +357,7 @@ fn an_effect_edited_on_disk_changes_the_fused_chain() {
     assert_eq!(draw(&mut bench).pixels, edited.pixels);
     // Эффект стал другого вида: теперь он смотрит на соседей, и проходов уже два.
     let around = "struct Params { amount: f32 }
-fn area(picture: texture_2d<f32>, at: Place, p: Params) -> vec4f {
+fn area(picture: AnyPicture, at: Place, p: Params) -> AsStored {
     return look(picture, at.uv + at.texel) * p.amount;
 }";
     assert!(save(&mut bench, around, 3));

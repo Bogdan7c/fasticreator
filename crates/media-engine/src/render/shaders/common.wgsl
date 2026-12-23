@@ -15,15 +15,101 @@ fn quad_corner(vertex: u32) -> vec2f {
     return vec2f(f32(vertex == 1u || vertex == 3u || vertex == 4u), f32(vertex == 2u || vertex >= 4u));
 }
 
-const LUMA_709 = vec3f(0.2126, 0.7152, 0.0722);
-fn luminance(color: vec3f) -> f32 { return dot(color, LUMA_709); }
+// Вид цвета. Эффект называет им, что принимает и что отдаёт, а переводы между видами рендер
+// ставит сам и только там, где соседние эффекты просят разное.
+// Свет: 1 — белый лист, лампы и блики ярче. В нём усредняют и размывают.
+alias Light = vec4f;
+// Тот же свет в шкале глаза, тоже без верхней границы. В нём правят цвет; умножение на число
+// здесь — точное изменение экспозиции.
+alias Grade = vec4f;
+// Сигнал обычного экрана от 0 до 1. В нём записаны холст, титры и таблицы цвета.
+alias Screen = vec4f;
+// Картинки, которые эффект читает сам, с тем же смыслом.
+alias LightPicture = texture_2d<f32>;
+alias GradePicture = texture_2d<f32>;
+alias ScreenPicture = texture_2d<f32>;
+// Для эффекта, который только переставляет точки: цвет любого вида остаётся каким был.
+alias AnyPicture = texture_2d<f32>;
+alias AsStored = vec4f;
+
+fn luminance(color: vec3f) -> f32 { return dot(color, LUMA); }
+
+// Как свет источника укладывается в экран: у обычного видео и у HDR по-разному.
+struct Tone {
+    // Свет, который становится самым белым на экране.
+    peak: f32,
+    // Что считать яркостью цвета: 0 — его сильнейший канал, 1 — настоящую яркость.
+    luminance_share: f32,
+}
 
 // Цвет хранится умноженным на альфу; поканальные эффекты работают с чистым цветом.
 fn straight(color: vec4f) -> vec3f { return color.rgb / max(color.a, 1e-5); }
 fn premultiplied(color: vec3f, alpha: f32) -> vec4f { return vec4f(color * alpha, alpha); }
 
+// Формулы ниже повторяют крейт `color`, постоянные приходят из него же.
+// Кривая экрана. Знак сохраняется: отрицательные числа — это цвета вне охвата.
+fn encode(light: vec3f) -> vec3f { return sign(light) * pow(abs(light), vec3f(1.0 / SCREEN_GAMMA)); }
+fn decode(signal: vec3f) -> vec3f { return sign(signal) * pow(abs(signal), vec3f(SCREEN_GAMMA)); }
+
+// Насколько цвет яркий для кривой показа: между сильнейшим каналом и настоящей яркостью.
+fn brightness(color: vec3f, tone: Tone) -> f32 {
+    return mix(max(max(color.r, color.g), color.b), luminance(color), tone.luminance_share);
+}
+
+// Укладывает свет ярче белого листа в видимый предел, не трогая средние тона и оттенок.
+fn compress(color: vec3f, tone: Tone) -> vec3f {
+    let top = brightness(color, tone);
+    if top <= KNEE { return color; }
+    let bend = (tone.peak - KNEE) / (1.0 - KNEE);
+    let over = min((top - KNEE) / (tone.peak - KNEE), 1.0);
+    return color * ((KNEE + (1.0 - KNEE) * over * bend / (1.0 + over * (bend - 1.0))) / top);
+}
+
+// Обратна `compress`: возвращает цвету запас яркости.
+fn restore(color: vec3f, tone: Tone) -> vec3f {
+    let top = brightness(color, tone);
+    if top <= KNEE { return color; }
+    let bend = (tone.peak - KNEE) / (1.0 - KNEE);
+    let share = min((top - KNEE) / (1.0 - KNEE), 1.0);
+    return color * ((KNEE + (tone.peak - KNEE) * share / (bend - share * (bend - 1.0))) / top);
+}
+
+// Цвет, которого экран показать не может, помещается в 0..1: слишком насыщенный бледнеет,
+// слишком яркий темнеет без потери оттенка.
+fn fit_screen(color: vec3f) -> vec3f {
+    let lowest = min(min(color.r, color.g), color.b);
+    var fitted = color;
+    if lowest < 0.0 {
+        let gray = max(luminance(color), 0.0);
+        fitted = max(mix(vec3f(gray), color, gray / (gray - lowest)), vec3f(0.0));
+    }
+    return fitted / max(max(max(fitted.r, fitted.g), fitted.b), 1.0);
+}
+
+fn light_to_grade(color: Light) -> Grade { return premultiplied(encode(straight(color)), color.a); }
+fn grade_to_light(color: Grade) -> Light { return premultiplied(decode(straight(color)), color.a); }
+fn light_to_screen(color: Light, tone: Tone) -> Screen {
+    return premultiplied(encode(fit_screen(compress(straight(color), tone))), color.a);
+}
+fn screen_to_light(color: Screen, tone: Tone) -> Light {
+    return premultiplied(restore(decode(max(straight(color), vec3f(0.0))), tone), color.a);
+}
+fn grade_to_screen(color: Grade, tone: Tone) -> Screen { return light_to_screen(grade_to_light(color), tone); }
+fn screen_to_grade(color: Screen, tone: Tone) -> Grade { return light_to_grade(screen_to_light(color, tone)); }
+
 // Читает картинку с плавным переходом между пикселями; за краем повторяется крайний.
 fn look(picture: texture_2d<f32>, uv: vec2f) -> vec4f { return textureSampleLevel(picture, linear_sampler, uv, 0.0); }
+
+// Место на кадре файла, который надо показать повёрнутым на четверти оборота.
+fn source_uv(uv: vec2f, quarter_turns: f32) -> vec2f {
+    let place = clamp(uv, vec2f(0.0), vec2f(1.0));
+    switch u32(quarter_turns) {
+        case 1u: { return vec2f(place.y, 1.0 - place.x); }
+        case 2u: { return vec2f(1.0) - place; }
+        case 3u: { return vec2f(1.0 - place.y, place.x); }
+        default: { return place; }
+    }
+}
 
 // Место пикселя, который сейчас рисуется.
 struct Place {
@@ -31,6 +117,8 @@ struct Place {
     uv: vec2f,
     // Расстояние до соседнего пикселя в тех же единицах.
     texel: vec2f,
+    // Как показывается на экране свет этой картинки.
+    tone: Tone,
 }
 
 // Режимы наложения; номера те же, что в `render/layers.rs`.
@@ -76,8 +164,8 @@ fn soft_light(b: vec3f, a: vec3f) -> vec3f {
     return select(b + (2.0 * a - 1.0) * (curve - b), darker, a <= vec3f(0.5));
 }
 
-// Обработанная картинка поверх нетронутой: `amount` 0 — обработки не видно.
-fn strengthen(untouched: vec4f, processed: vec4f, mode: f32, amount: f32) -> vec4f {
+// Обработанная картинка поверх нетронутой в сигнале экрана: `amount` 0 — обработки не видно.
+fn strengthen(untouched: Screen, processed: Screen, mode: f32, amount: f32) -> Screen {
     if mode == 0.0 { return mix(untouched, processed, amount); }
     let color = blend_colors(straight(untouched), straight(processed), mode);
     return mix(untouched, premultiplied(color, processed.a), amount);

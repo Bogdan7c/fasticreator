@@ -1,16 +1,44 @@
 //! Цепочка эффектов над одной картинкой. Копит шаги и рисует их как можно меньшим числом
 //! проходов.
-use super::{Parameters, Program, Reads};
+use super::{Input, Parameters, Program, Reads};
 use crate::{
     error::{EngineError, Result},
-    render::passes::{Passes, TRANSPARENT, canvas},
+    render::{
+        colour::{Picture, Space},
+        passes::{Passes, TRANSPARENT, canvas},
+    },
     timeline::PixelSize,
 };
+use color::Tone;
 use gpu::{Draw, EmbeddedShader, Graph, Image, Load, Sampler};
 
 /// Сколько картинок читает один проход. Любой драйвер обязан принять 16; запас оставлен
 /// тому, что добавит сам рендер.
 const MAX_TEXTURES: usize = 12;
+
+/// Дополнительная картинка эффекта.
+#[derive(Clone, Copy, Debug)]
+enum Extra {
+    Colour(Picture),
+    /// Таблица или маска: числа в ней — не цвет.
+    Data(Image),
+}
+
+impl Extra {
+    const fn image(self) -> Image {
+        match self {
+            Self::Colour(picture) => picture.image,
+            Self::Data(image) => image,
+        }
+    }
+
+    const fn kind(self) -> Input {
+        match self {
+            Self::Colour(picture) => Input::Colour(picture.space),
+            Self::Data(_) => Input::Data,
+        }
+    }
+}
 
 /// Один эффект с готовыми значениями ручек.
 pub(in crate::render) struct Step {
@@ -18,10 +46,10 @@ pub(in crate::render) struct Step {
     pub(super) label: &'static str,
     pub(super) shader: EmbeddedShader,
     /// Картинки главной функции, кроме той, над которой работает цепочка.
-    pub(super) textures: Vec<Image>,
+    extras: Vec<Extra>,
     pub(super) parameters: Parameters,
-    /// Сколько картинок принимает главная функция вместе с картинкой цепочки.
-    pub(super) arguments: usize,
+    /// Размер картинки, которую шаг рисует. `None` — размер всей цепочки.
+    size: Option<PixelSize>,
 }
 
 impl Step {
@@ -33,25 +61,53 @@ impl Step {
         Self {
             label,
             shader,
-            textures: Vec::new(),
+            extras: Vec::new(),
             parameters,
-            arguments: 0,
+            size: None,
         }
     }
 
-    pub(in crate::render) fn with_textures(
-        mut self,
-        textures: impl IntoIterator<Item = Image>,
-    ) -> Self {
-        self.textures.extend(textures);
+    /// Шаг рисует на холсте другого размера. Следующий шаг без своего размера вернёт прежний.
+    pub(in crate::render) const fn sized(mut self, size: PixelSize) -> Self {
+        self.size = Some(size);
         self
     }
+
+    /// Картинки, числа которых эффект разбирает сам: таблица, маска, плоскости декодера.
+    pub(in crate::render) fn with_data(mut self, images: impl IntoIterator<Item = Image>) -> Self {
+        self.extras.extend(images.into_iter().map(Extra::Data));
+        self
+    }
+
+    /// Цветная картинка: эффект получит цвет той же точки в том виде, в каком просит.
+    pub(in crate::render) fn with_picture(mut self, picture: Picture) -> Self {
+        self.extras.push(Extra::Colour(picture));
+        self
+    }
+
+    pub(super) fn inputs(&self) -> Vec<Input> {
+        self.extras.iter().map(|extra| extra.kind()).collect()
+    }
+}
+
+/// Часть цепочки, которая рисуется одним проходом.
+#[derive(Clone, Copy)]
+pub(in crate::render) struct Section<'a> {
+    /// Вид цвета картинки, с которой она начинается. `None` — картинку даёт первый шаг.
+    pub(super) start: Option<Space>,
+    /// Без шагов проход только переводит цвет.
+    pub(super) steps: &'a [Step],
+    /// В каком виде отдать цвет. `None` — в каком он останется после последнего шага.
+    pub(super) end: Option<Space>,
 }
 
 pub(in crate::render) struct Chain {
     /// Уже нарисованная картинка. `None` — её рисует первый из `steps`.
-    picture: Option<Image>,
+    picture: Option<Picture>,
+    /// Размер этой картинки: посреди цепочки она бывает уменьшенной.
+    picture_size: PixelSize,
     size: PixelSize,
+    tone: Tone,
     /// Шаги, которые ещё не нарисованы и поместятся в один проход.
     steps: Vec<Step>,
     /// Эффекты, которые применить не удалось: картинка без них лучше чёрного экрана.
@@ -60,20 +116,24 @@ pub(in crate::render) struct Chain {
 
 impl Chain {
     /// Цепочка над готовой картинкой.
-    pub(in crate::render) fn over(picture: Image, size: PixelSize) -> Self {
+    pub(in crate::render) fn over(picture: Picture, size: PixelSize) -> Self {
         Self {
+            tone: picture.tone,
             picture: Some(picture),
+            picture_size: size,
             size,
             steps: Vec::new(),
             failures: Vec::new(),
         }
     }
 
-    /// Цепочка, которую начинает сам источник: `first` получает картинку из своих текстур.
-    pub(in crate::render) fn from_source(mut first: Step, size: PixelSize) -> Self {
-        first.arguments = first.textures.len();
+    /// Цепочка, которую начинает сам источник: `first` получает картинку из своих текстур, а
+    /// `tone` говорит, как его свет показывают на экране.
+    pub(in crate::render) fn from_source(first: Step, size: PixelSize, tone: Tone) -> Self {
         Self {
+            tone,
             picture: None,
+            picture_size: size,
             size,
             steps: vec![first],
             failures: Vec::new(),
@@ -89,17 +149,33 @@ impl Chain {
     }
 
     /// Ничего не изменилось: цепочка — это всё ещё исходная картинка `original`.
-    pub(in crate::render) fn is_still(&self, original: Image) -> bool {
+    pub(in crate::render) fn is_still(&self, original: Picture) -> bool {
         self.steps.is_empty() && self.picture == Some(original)
     }
 
     /// Дорисовывает накопленное и отдаёт картинку: с ней потом сравнят или смешают результат.
+    /// Цвет остаётся в том виде, в каком его оставил последний эффект: лишний перевод не нужен.
     pub(in crate::render) fn settle(
         &mut self,
         passes: &mut Passes,
         graph: &mut Graph,
-    ) -> Result<Image> {
-        self.draw(passes, graph)?;
+    ) -> Result<Picture> {
+        self.draw(passes, graph, None)?;
+        self.drawn()
+    }
+
+    /// То же, но цвет нужен именно вида `space`.
+    pub(in crate::render) fn settle_as(
+        &mut self,
+        passes: &mut Passes,
+        graph: &mut Graph,
+        space: Space,
+    ) -> Result<Picture> {
+        self.draw(passes, graph, Some(space))?;
+        self.drawn()
+    }
+
+    fn drawn(&self) -> Result<Picture> {
         // Без источника `draw` уже вернул бы его ошибку.
         self.picture
             .ok_or_else(|| EngineError::Gpu("у цепочки эффектов нет источника".into()))
@@ -110,79 +186,139 @@ impl Chain {
         &mut self,
         passes: &mut Passes,
         graph: &mut Graph,
-        mut step: Step,
+        step: Step,
     ) -> Result<()> {
-        let reads = match passes.reads(&step) {
-            Ok(reads) => reads,
+        let signature = match passes.signature(&step) {
+            Ok(signature) => signature,
             Err(error) => {
                 self.fail(error.into());
                 return Ok(());
             }
         };
         // Одна картинка — сама цепочка.
-        let taken: usize = 1 + self
-            .steps
-            .iter()
-            .map(|old| old.textures.len())
-            .sum::<usize>();
-        if reads == Reads::Area || taken + step.textures.len() > MAX_TEXTURES {
-            self.draw(passes, graph)?;
+        let taken: usize = 1 + self.steps.iter().map(|old| old.extras.len()).sum::<usize>();
+        if signature.reads == Reads::Area {
+            // Картинка сразу готовится в нужном виде: переводить каждую выборку вышло бы дороже.
+            self.draw(passes, graph, signature.takes)?;
+        } else if taken + step.extras.len() > MAX_TEXTURES
+            || self
+                .steps
+                .first()
+                .is_some_and(|first| self.size_of(first) != self.size_of(&step))
+        {
+            self.draw(passes, graph, None)?;
         }
-        step.arguments = step.textures.len() + usize::from(reads == Reads::Area);
         self.steps.push(step);
         Ok(())
     }
 
-    /// Дорисовывает остаток. Возвращает картинку и эффекты, которые не получились.
+    /// Дорисовывает остаток и отдаёт картинку, готовую лечь на холст, а с ней — ошибки эффектов,
+    /// которые не получились.
     pub(in crate::render) fn finish(
         mut self,
         passes: &mut Passes,
         graph: &mut Graph,
     ) -> Result<(Image, Vec<EngineError>)> {
-        let picture = self.settle(passes, graph)?;
-        Ok((picture, self.failures))
+        let shrunk = |step: &Step| self.size_of(step) != self.size;
+        if self.steps.first().is_some_and(shrunk) {
+            // Растягивать надо свет: растянутый сигнал экрана искажает плавные края.
+            self.draw(passes, graph, None)?;
+        }
+        self.draw(passes, graph, Some(Space::Screen))?;
+        if self.picture_size != self.size {
+            self.convert(passes, graph, Space::Screen)?;
+        }
+        Ok((self.drawn()?.image, self.failures))
     }
 
-    fn draw(&mut self, passes: &mut Passes, graph: &mut Graph) -> Result<()> {
+    /// `end` — в каком виде нужен результат; `None` — всё равно.
+    fn draw(&mut self, passes: &mut Passes, graph: &mut Graph, end: Option<Space>) -> Result<()> {
         let steps = std::mem::take(&mut self.steps);
+        let whole = Section {
+            start: self.space(),
+            steps: &steps,
+            end,
+        };
         if steps.len() > 1
-            && let Some(program) = passes.fused(&steps)
+            && let Some(program) = passes.fused(whole)
         {
-            self.picture = Some(self.run(graph, &program, &steps));
+            self.run(graph, &program, &steps);
             return Ok(());
         }
-        for step in &steps {
-            match passes.single(step) {
-                Ok(program) => {
-                    let steps = std::slice::from_ref(step);
-                    self.picture = Some(self.run(graph, &program, steps));
-                }
+        for (index, step) in steps.iter().enumerate() {
+            let alone = Section {
+                start: self.space(),
+                steps: std::slice::from_ref(step),
+                // Перевод достаётся последнему: остальные передают цвет друг другу как есть.
+                end: end.filter(|_| index + 1 == steps.len()),
+            };
+            match passes.single(alone) {
+                Ok(program) => self.run(graph, &program, alone.steps),
                 // Не проявился сам источник: показывать нечего.
                 Err(error) if self.picture.is_none() => return Err(error.into()),
                 Err(error) => self.fail(error.into()),
             }
         }
+        // Последний эффект не получился, или рисовать было нечего.
+        match (self.space(), end) {
+            (Some(space), Some(wanted)) if space != wanted => self.convert(passes, graph, wanted),
+            _ => Ok(()),
+        }
+    }
+
+    /// Проход без эффектов: переводит цвет в `wanted` и возвращает картинке размер цепочки.
+    fn convert(&mut self, passes: &mut Passes, graph: &mut Graph, wanted: Space) -> Result<()> {
+        let conversion = Section {
+            start: self.space(),
+            steps: &[],
+            end: Some(wanted),
+        };
+        let program = passes.single(conversion)?;
+        self.run(graph, &program, conversion.steps);
         Ok(())
     }
 
-    fn run(&self, graph: &mut Graph, program: &Program, steps: &[Step]) -> Image {
-        let target = canvas(graph, self.size);
+    fn size_of(&self, step: &Step) -> PixelSize {
+        step.size.unwrap_or(self.size)
+    }
+
+    fn space(&self) -> Option<Space> {
+        self.picture.map(|picture| picture.space)
+    }
+
+    /// Рисует шаги одним проходом; результат становится картинкой цепочки.
+    fn run(&mut self, graph: &mut Graph, program: &Program, steps: &[Step]) {
+        // У всех шагов прохода размер один: за этим следит `push`.
+        let size = steps.first().map_or(self.size, |step| self.size_of(step));
+        let target = canvas(graph, size);
         let labels: Vec<_> = steps.iter().map(|step| step.label).collect();
-        let texel = [self.size.width, self.size.height].map(|side| 1.0 / side.max(1) as f32);
+        let label = if labels.is_empty() {
+            "Color conversion".to_owned()
+        } else {
+            labels.join(" + ")
+        };
+        let texel = [size.width, size.height].map(|side| 1.0 / side.max(1) as f32);
+        let extras = steps.iter().flat_map(|step| &step.extras);
         graph.draw(Draw {
-            label: labels.join(" + "),
+            label,
             pipeline: program.pipeline.clone(),
             target,
             load: Load::Clear(TRANSPARENT),
             inputs: self
                 .picture
+                .map(|picture| picture.image)
                 .into_iter()
-                .chain(steps.iter().flat_map(|step| step.textures.iter().copied()))
+                .chain(extras.map(|extra| extra.image()))
                 .collect(),
             sampler: Sampler::LINEAR,
-            parameters: program.pack(texel, steps.iter().map(|step| &step.parameters)),
+            parameters: program.pack(texel, self.tone, steps.iter().map(|step| &step.parameters)),
             vertices: 3,
         });
-        target
+        self.picture = Some(Picture {
+            image: target,
+            space: program.space,
+            tone: self.tone,
+        });
+        self.picture_size = size;
     }
 }

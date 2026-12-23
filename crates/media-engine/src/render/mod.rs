@@ -1,5 +1,6 @@
 //! Сборка кадра таймлайна на видеокарте. Один и тот же код рисует превью и экспорт,
 //! поэтому готовый файл не может отличаться от того, что было на экране.
+mod colour;
 mod effects;
 mod exposure;
 mod fusion;
@@ -12,7 +13,10 @@ mod output;
 mod passes;
 mod readers;
 mod source;
+mod transition;
 
+#[cfg(test)]
+mod colour_tests;
 #[cfg(test)]
 mod exposure_tests;
 #[cfg(test)]
@@ -32,10 +36,11 @@ use crate::{
     surface::SharedSurface,
     time::MediaTime,
     timeline::{
-        BlendMode, FrameFill, Material, MediaSegment, PixelSize, Timeline, Transition,
-        TransitionKind, VisualClip, VisualContent, VisualStyle, VisualTrack,
+        BlendMode, FrameFill, Material, MediaSegment, PixelSize, Timeline, VisualClip,
+        VisualContent, VisualStyle,
     },
 };
+use colour::Picture;
 use exposure::Shutter;
 use fusion::Chain;
 pub use fusion::RenderPace;
@@ -367,7 +372,7 @@ impl FrameRenderer {
         let mut canvas = canvas(&mut assembly.graph, assembly.scene.output);
         assembly.graph.clear(canvas, TRANSPARENT);
         for track in &timeline.visual_tracks {
-            match active_transition(track, at) {
+            match transition::active(track, at) {
                 Some((transition, outgoing, incoming)) => {
                     let sides = [outgoing, incoming];
                     canvas = self.draw_transition(assembly, canvas, transition, sides)?;
@@ -456,7 +461,8 @@ impl FrameRenderer {
             ClipPicture::Decoded(source) => {
                 let size = placement.picture_size;
                 let first = source.develop(&mut assembly.graph, size);
-                (Chain::from_source(first, size), placement.pixels_per_unit)
+                let chain = Chain::from_source(first, size, source.tone());
+                (chain, placement.pixels_per_unit)
             }
             ClipPicture::Exposed(pictures) => {
                 let size = placement.picture_size;
@@ -475,13 +481,17 @@ impl FrameRenderer {
                     project,
                     geometry::text_raster(&style, project, output),
                 )?;
-                (Chain::over(title.image, title.size), title.pixels_per_unit)
+                let picture = Picture::on_screen(title.image);
+                (Chain::over(picture, title.size), title.pixels_per_unit)
             }
             ClipPicture::Montage(segment, montage) => {
                 let size = geometry::montage_raster(&style, output);
                 let picture = self.nested_picture(assembly, clip, segment, montage, size)?;
                 let pixels_per_unit = f64::from(size.width) / f64::from(project.width.max(1));
-                (Chain::over(picture, size), pixels_per_unit)
+                (
+                    Chain::over(Picture::on_screen(picture), size),
+                    pixels_per_unit,
+                )
             }
         };
         let ground = effects::Ground {
@@ -560,14 +570,15 @@ impl FrameRenderer {
                 / f64::from(project.width.max(1)),
             space: MaskSpace::whole_frame(project),
         };
-        let mut chain = Chain::over(canvas, assembly.scene.output);
+        let below = Picture::on_screen(canvas);
+        let mut chain = Chain::over(below, assembly.scene.output);
         self.apply_effects(assembly, &mut chain, clip, &style, &ground)?;
         let plain = clip.blend == BlendMode::Normal;
         // Без эффектов слою нечего показать, но режим смешает картинку с ней самой.
-        if !(plain && chain.is_still(canvas)) {
+        if !(plain && chain.is_still(below)) {
             let mask = self.clip_mask(assembly, clip, &ground.space)?;
             if !plain || mask.is_some() || style.opacity < 1.0 {
-                let step = effects::strength(canvas, mask, style.opacity, clip.blend);
+                let step = effects::strength(below, mask, style.opacity, clip.blend);
                 chain.push(&mut self.passes, &mut assembly.graph, step)?;
             }
         }
@@ -641,103 +652,5 @@ impl FrameRenderer {
                     .map(|(picture, _)| ClipPicture::Decoded(picture)))
             }
         }
-    }
-
-    /// Каждая сторона перехода рисуется на своём холсте, затем шейдер их смешивает.
-    fn draw_transition<'timeline>(
-        &mut self,
-        assembly: &mut Assembly<'timeline>,
-        canvas: Image,
-        transition: &Transition,
-        clips: [&'timeline VisualClip; 2],
-    ) -> Result<Image> {
-        let sides = clips.map(|clip| {
-            let side = passes::canvas(&mut assembly.graph, assembly.scene.output);
-            assembly.graph.clear(side, TRANSPARENT);
-            // На своём холсте смешивать не с чем: режим подействует, когда ляжет весь переход.
-            self.draw_clip(assembly, side, clip, Blending::One(BlendMode::Normal))
-        });
-        let mixed = passes::canvas(&mut assembly.graph, assembly.scene.output);
-        let progress = transition_progress(transition, assembly.scene.at);
-        let mut slots = EMPTY_SLOTS;
-        slots[0] = [
-            transition_number(transition.kind),
-            progress,
-            assembly.scene.output.width as f32 / assembly.scene.output.height.max(1) as f32,
-            0.0,
-        ];
-        self.passes.add(
-            &mut assembly.graph,
-            PassRequest {
-                label: "Transition",
-                shader: Shader::Transition,
-                target: mixed,
-                load: Load::Clear(TRANSPARENT),
-                first: sides[0],
-                second: Some(sides[1]),
-                slots: &slots,
-            },
-        )?;
-        let layer = Layer {
-            picture: mixed,
-            mask: None,
-            slots: geometry::full_canvas_slots(),
-        };
-        let blending = Blending::Between {
-            outgoing: clips[0].blend,
-            incoming: clips[1].blend,
-            progress,
-        };
-        layer.lay(
-            &mut self.passes,
-            &mut assembly.graph,
-            canvas,
-            assembly.scene.output,
-            blending,
-        )
-    }
-}
-
-/// Переход, который идёт в момент `at`, вместе с обоими клипами.
-fn active_transition(
-    track: &VisualTrack,
-    at: MediaTime,
-) -> Option<(&Transition, &VisualClip, &VisualClip)> {
-    let transition = track
-        .transitions
-        .iter()
-        .find(|transition| transition.range.contains(at))?;
-    let find = |id| track.clips.iter().find(|clip| clip.id == id);
-    Some((
-        transition,
-        find(transition.outgoing)?,
-        find(transition.incoming)?,
-    ))
-}
-
-fn transition_progress(transition: &Transition, at: MediaTime) -> f32 {
-    let duration = transition.range.duration().as_secs_f64();
-    let passed = at.saturating_sub(transition.range.start).as_secs_f64();
-    if duration > 0.0 {
-        (passed / duration).clamp(0.0, 1.0) as f32
-    } else {
-        1.0
-    }
-}
-
-/// Номер перехода в `transition.wgsl`.
-fn transition_number(kind: TransitionKind) -> f32 {
-    match kind {
-        TransitionKind::CrossDissolve => 0.0,
-        TransitionKind::FadeThroughBlack => 1.0,
-        TransitionKind::FadeThroughWhite => 2.0,
-        TransitionKind::WipeLeft => 3.0,
-        TransitionKind::WipeRight => 4.0,
-        TransitionKind::SlideLeft => 5.0,
-        TransitionKind::SlideRight => 6.0,
-        TransitionKind::PushUp => 7.0,
-        TransitionKind::CircleOpen => 8.0,
-        TransitionKind::ZoomIn => 9.0,
-        TransitionKind::Blur => 10.0,
     }
 }

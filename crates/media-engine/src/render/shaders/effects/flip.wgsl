@@ -4,6 +4,6 @@ struct Params {
     axes: vec2f,
 }
 
-fn area(picture: texture_2d<f32>, at: Place, p: Params) -> vec4f {
+fn area(picture: AnyPicture, at: Place, p: Params) -> AsStored {
     return look(picture, mix(at.uv, 1.0 - at.uv, p.axes));
 }

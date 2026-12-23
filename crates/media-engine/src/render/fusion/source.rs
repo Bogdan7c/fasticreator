@@ -2,6 +2,7 @@
 //!
 //! Эффекты склеиваются в один шейдер, а пишут их независимо, поэтому одинаковые имена
 //! в разных файлах — обычное дело. Перед склейкой каждому файлу достаётся своя приставка.
+use crate::render::colour::Space;
 use std::collections::HashSet;
 
 /// Что эффекту нужно от картинки. Это видно по его главной функции.
@@ -11,6 +12,27 @@ pub(in crate::render) enum Reads {
     Pixel,
     /// `fn area`: нужны соседние точки готовой картинки, поэтому эффект начинает новый проход.
     Area,
+}
+
+/// Дополнительный вход главной функции.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(in crate::render) enum Input {
+    /// Цвет этой же точки другой картинки: рендер читает его сам и отдаёт в нужном виде.
+    Colour(Space),
+    /// Картинка целиком: таблица, маска.
+    Data,
+}
+
+/// Чего главная функция ждёт и что отдаёт.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::render) struct Signature {
+    pub(super) reads: Reads,
+    /// В каком виде нужен цвет или вся картинка. `None` — годится любой.
+    pub(super) takes: Option<Space>,
+    /// Входы после первого и до места точки.
+    pub(super) inputs: Vec<Input>,
+    /// `None` — вид цвета остаётся прежним.
+    pub(super) gives: Option<Space>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +51,14 @@ struct Token<'a> {
 
 /// Структура с ручками эффекта называется только так.
 const PARAMETERS: &str = "Params";
+/// Тип аргумента с местом точки.
+const PLACE: &str = "Place";
+/// Таблица, маска или плоскость декодера.
+const TEXTURE: &str = "texture_2d";
+/// Картинка, вид цвета которой эффекту не важен.
+const ANY_PICTURE: &str = "AnyPicture";
+/// Результат функции, которая не меняет цвет, а только переставляет точки.
+const UNCHANGED: &str = "AsStored";
 
 pub(super) struct EffectSource<'a> {
     tokens: Vec<Token<'a>>,
@@ -36,7 +66,7 @@ pub(super) struct EffectSource<'a> {
     names: HashSet<&'a str>,
     /// Номера полей структур в `tokens`: их видно только через точку, и приставка им не нужна.
     fields: HashSet<usize>,
-    reads: Reads,
+    signature: Signature,
 }
 
 impl<'a> EffectSource<'a> {
@@ -50,16 +80,17 @@ impl<'a> EffectSource<'a> {
             (true, true) => return Err("нужна одна главная функция: pixel или area".into()),
             (false, false) => return Err("нет главной функции pixel или area".into()),
         };
+        let signature = signature(&tokens, reads)?;
         Ok(Self {
             tokens,
             names,
             fields,
-            reads,
+            signature,
         })
     }
 
-    pub(super) const fn reads(&self) -> Reads {
-        self.reads
+    pub(super) const fn signature(&self) -> &Signature {
+        &self.signature
     }
 
     pub(super) fn has_parameters(&self) -> bool {
@@ -85,6 +116,70 @@ impl<'a> EffectSource<'a> {
         }
         text
     }
+}
+
+/// Типы аргументов и результата главной функции.
+fn signature(tokens: &[Token<'_>], reads: Reads) -> Result<Signature, String> {
+    let function = match reads {
+        Reads::Pixel => "pixel",
+        Reads::Area => "area",
+    };
+    let words: Vec<_> = tokens
+        .iter()
+        .filter(|token| token.kind != Kind::Rest)
+        .map(|token| token.text)
+        .collect();
+    let header = words
+        .windows(2)
+        .position(|pair| pair == ["fn", function])
+        .map_or(&[][..], |start| &words[start..]);
+    let end = header.iter().position(|word| *word == ")");
+    let (arguments, result) = header.split_at(end.unwrap_or(header.len()));
+    // Двоеточие в списке аргументов стоит только между именем и типом.
+    let mut types = arguments
+        .windows(2)
+        .filter(|pair| pair[0] == ":")
+        .map(|pair| pair[1]);
+    let first = types.next().unwrap_or("ничего");
+    let takes = match reads {
+        Reads::Pixel => Some(Space::declared_by(first).ok_or_else(|| {
+            format!("pixel принимает цвет вида Light, Grade или Screen, а здесь {first}")
+        })?),
+        // Источник читает не картинку, а свои плоскости.
+        Reads::Area if matches!(first, ANY_PICTURE | TEXTURE) => None,
+        Reads::Area => Some(Space::of_picture(first).ok_or_else(|| {
+            format!(
+                "area принимает LightPicture, GradePicture, ScreenPicture или {ANY_PICTURE}, \
+                 а здесь {first}"
+            )
+        })?),
+    };
+    let inputs = types
+        .take_while(|name| *name != PLACE)
+        .map(|name| match Space::declared_by(name) {
+            Some(space) => Ok(Input::Colour(space)),
+            None if name == TEXTURE => Ok(Input::Data),
+            None => Err(format!("непонятный вход {function}: {name}")),
+        })
+        .collect::<Result<_, _>>()?;
+    let gives = match result {
+        [")", "-", ">", name, ..] => match Space::declared_by(name) {
+            Some(space) => Some(space),
+            None if *name == UNCHANGED && reads == Reads::Area => None,
+            None => {
+                return Err(format!(
+                    "{function} отдаёт цвет вида Light, Grade или Screen, а здесь {name}"
+                ));
+            }
+        },
+        _ => return Err(format!("{function} ничего не возвращает")),
+    };
+    Ok(Signature {
+        reads,
+        takes,
+        inputs,
+        gives,
+    })
 }
 
 /// Имена верхнего уровня и номера полей структур.
@@ -204,17 +299,46 @@ mod tests {
         let text = "/* gain /* внутри */ */ struct Params { gain: f32, size: vec2f }
 const gain = 2.0e1; // gain
 fn curve(x: f32) -> f32 { return x * gain; }
-fn pixel(color: vec4f, at: Place, p: Params) -> vec4f { return color * curve(p.gain) * luminance(color.rgb); }";
+fn pixel(color: Grade, at: Place, p: Params) -> Grade { return color * curve(p.gain) * luminance(color.rgb); }";
         let source = EffectSource::parse(text).unwrap();
-        assert_eq!(source.reads(), Reads::Pixel);
+        let expected = Signature {
+            reads: Reads::Pixel,
+            takes: Some(Space::Grade),
+            inputs: Vec::new(),
+            gives: Some(Space::Grade),
+        };
+        assert_eq!(source.signature(), &expected);
         assert!(source.has_parameters());
         assert_eq!(
             source.with_prefix("a_"),
             "/* gain /* внутри */ */ struct a_Params { gain: f32, size: vec2f }
 const a_gain = 2.0e1; // gain
 fn a_curve(x: f32) -> f32 { return x * a_gain; }
-fn a_pixel(color: vec4f, at: Place, p: a_Params) -> vec4f { return color * a_curve(p.gain) * luminance(color.rgb); }"
+fn a_pixel(color: Grade, at: Place, p: a_Params) -> Grade { return color * a_curve(p.gain) * luminance(color.rgb); }"
         );
+    }
+
+    #[test]
+    fn the_signature_tells_what_the_effect_needs() {
+        let read = |text| EffectSource::parse(text).unwrap().signature().clone();
+        let masked = "fn pixel(color: Grade, untouched: Screen, mask: texture_2d<f32>, at: Place) -> Light {}";
+        let expected = Signature {
+            reads: Reads::Pixel,
+            takes: Some(Space::Grade),
+            inputs: vec![Input::Colour(Space::Screen), Input::Data],
+            gives: Some(Space::Light),
+        };
+        assert_eq!(read(masked), expected);
+        let flip = "fn area(picture: AnyPicture, at: Place) -> AsStored {}";
+        let expected = Signature {
+            reads: Reads::Area,
+            takes: None,
+            inputs: Vec::new(),
+            gives: None,
+        };
+        assert_eq!(read(flip), expected);
+        let blur = read("fn area(picture: LightPicture, at: Place) -> Light {}");
+        assert_eq!(blur.takes, Some(Space::Light));
     }
 
     #[test]
@@ -228,5 +352,14 @@ fn a_pixel(color: vec4f, at: Place, p: a_Params) -> vec4f { return color * a_cur
         assert!(reason("fn pixel() {} }").contains("скобка"));
         assert!(reason("/* fn pixel() {}").contains("комментарий"));
         assert!(reason("").contains("нет главной функции"));
+        // Без вида цвета рендер не знает, что подать и что получил.
+        assert!(reason("fn pixel(color: vec4f, at: Place) -> Grade {}").contains("принимает"));
+        assert!(reason("fn pixel(color: Grade, at: Place) -> vec4f {}").contains("отдаёт"));
+        assert!(reason("fn pixel(color: Grade, at: Place) -> AsStored {}").contains("отдаёт"));
+        assert!(reason("fn pixel(color: Grade, at: Place) {}").contains("не возвращает"));
+        assert!(reason("fn area(color: Grade, at: Place) -> Grade {}").contains("LightPicture"));
+        assert!(
+            reason("fn pixel(color: Grade, extra: vec4f, at: Place) -> Grade {}").contains("вход")
+        );
     }
 }

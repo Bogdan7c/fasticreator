@@ -21,6 +21,7 @@ fn adjust(source: vec3f, p: Params) -> vec3f {
     return mix(vec3f(luminance(color)), color, p.saturation);
 }
 
-fn pixel(color: vec4f, at: Place, p: Params) -> vec4f {
-    return premultiplied(clamp(adjust(straight(color), p), vec3f(0.0), vec3f(1.0)), color.a);
+// Ничего не обрезает: ушедшее за белое или чёрное вернёт следующая правка.
+fn pixel(color: Grade, at: Place, p: Params) -> Grade {
+    return premultiplied(adjust(straight(color), p), color.a);
 }

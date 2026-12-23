@@ -1,4 +1,4 @@
-// Проявка: исходный кадр любого формата становится RGB BT.709 с альфой.
+// Проявка: исходный кадр любого формата становится светом в основных цветах экрана, без верхней границы.
 struct Params {
     // Строки перевода YUV в RGB, w — сдвиг.
     red: vec4f,
@@ -8,9 +8,11 @@ struct Params {
     rgba: f32,
     // 0 — обычный сигнал, 1 — PQ, 2 — HLG.
     transfer: f32,
-    // 1 — широкий охват BT.2020.
-    wide_gamut: f32,
     quarter_turns: f32,
+    // Перевод света из основных цветов файла в рабочие, по строкам.
+    working_red: vec3f,
+    working_green: vec3f,
+    working_blue: vec3f,
     // Видимая доля поверхности.
     visible: vec2f,
     // Сдвиг выборки цветности.
@@ -19,26 +21,12 @@ struct Params {
     taps: vec2f,
 }
 
-fn source_uv(uv: vec2f, quarter_turns: u32) -> vec2f {
-    switch quarter_turns {
-        case 1u: { return vec2f(uv.y, 1.0 - uv.x); }
-        case 2u: { return vec2f(1.0) - uv; }
-        case 3u: { return vec2f(1.0 - uv.y, uv.x); }
-        default: { return uv; }
-    }
-}
-
 fn read_source(first: texture_2d<f32>, second: texture_2d<f32>, uv: vec2f, p: Params) -> vec4f {
-    let position = source_uv(clamp(uv, vec2f(0.0), vec2f(1.0)), u32(p.quarter_turns)) * p.visible;
-    let color = look(first, position);
-    if p.rgba > 0.5 { return vec4f(color.rgb * color.a, color.a); }
-    let yuv = vec4f(color.r, look(second, position + p.chroma_shift).rg, 1.0);
+    let position = source_uv(uv, p.quarter_turns) * p.visible;
+    if p.rgba > 0.5 { return look(first, position); }
+    let yuv = vec4f(look(first, position).r, look(second, position + p.chroma_shift).rg, 1.0);
     return vec4f(dot(p.red, yuv), dot(p.green, yuv), dot(p.blue, yuv), 1.0);
 }
-
-// Яркость белого листа по BT.2408: столько нит в HDR соответствует белому SDR.
-const REFERENCE_WHITE_NITS = 203.0;
-const HDR_PEAK_NITS = 1000.0;
 
 fn pq_to_nits(signal: vec3f) -> vec3f {
     let p = pow(max(signal, vec3f(0.0)), vec3f(1.0 / 78.84375));
@@ -53,47 +41,29 @@ fn hlg_to_nits(signal: vec3f) -> vec3f {
     return HDR_PEAK_NITS * scene * pow(max(scene_luma, 1e-6), 0.2);
 }
 
-// Сжимает яркость выше белого, не трогая средние тона и оттенок.
-fn tone_map(linear: vec3f) -> vec3f {
-    let peak = HDR_PEAK_NITS / REFERENCE_WHITE_NITS;
-    let brightest = max(max(linear.r, linear.g), max(linear.b, 1e-6));
-    let knee = 0.6;
-    if brightest <= knee { return linear; }
-    let over = (brightest - knee) / (peak - knee);
-    let compressed = knee + (1.0 - knee) * (over * (1.0 + 4.0)) / (1.0 + over * 4.0);
-    return linear * (min(compressed, 1.0) / brightest);
-}
-
-fn bt2020_to_709(color: vec3f) -> vec3f {
-    return vec3f(
-        dot(color, vec3f(1.6605, -0.5876, -0.0728)),
-        dot(color, vec3f(-0.1246, 1.1329, -0.0083)),
-        dot(color, vec3f(-0.0182, -0.1006, 1.1187)));
-}
-
-fn to_sdr(color: vec3f, transfer: u32, wide_gamut: bool) -> vec3f {
-    if transfer == 0u && !wide_gamut { return color; }
-    var linear: vec3f;
+// Сигнал файла в свет. Обычное видео получает обратно запас яркости, который у него отнимет
+// показ на экране: поэтому без правок оно не меняется.
+fn to_light(signal: vec3f, transfer: u32, tone: Tone) -> vec3f {
     switch transfer {
-        case 1u: { linear = tone_map(pq_to_nits(color) / REFERENCE_WHITE_NITS); }
-        case 2u: { linear = tone_map(hlg_to_nits(color) / REFERENCE_WHITE_NITS); }
-        default: { linear = pow(max(color, vec3f(0.0)), vec3f(2.4)); }
+        case 1u: { return pq_to_nits(signal) / REFERENCE_WHITE_NITS; }
+        case 2u: { return hlg_to_nits(signal) / REFERENCE_WHITE_NITS; }
+        // Невозможные сочетания яркости и цветности экран всё равно обрезал бы.
+        default: { return restore(decode(clamp(signal, vec3f(0.0), vec3f(1.0))), tone); }
     }
-    if wide_gamut { linear = bt2020_to_709(linear); }
-    return pow(clamp(linear, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.4));
 }
 
-fn area(first: texture_2d<f32>, second: texture_2d<f32>, at: Place, p: Params) -> vec4f {
+fn area(first: texture_2d<f32>, second: texture_2d<f32>, at: Place, p: Params) -> Light {
     // При уменьшении берём несколько точек: одна даёт рябь на мелких деталях.
     let taps = vec2u(p.taps);
     var total = vec4f(0.0);
     for (var y = 0u; y < taps.y; y++) {
         for (var x = 0u; x < taps.x; x++) {
             let offset = (vec2f(vec2u(x, y)) + 0.5) / p.taps - 0.5;
-            total += read_source(first, second, at.uv + offset * at.texel, p);
+            let point = read_source(first, second, at.uv + offset * at.texel, p);
+            // Усредняется свет, а не сигнал: иначе яркие мелочи темнеют.
+            total += premultiplied(to_light(point.rgb, u32(p.transfer), at.tone), point.a);
         }
     }
-    let color = total / (p.taps.x * p.taps.y);
-    if p.rgba > 0.5 { return color; }
-    return vec4f(clamp(to_sdr(color.rgb, u32(p.transfer), p.wide_gamut > 0.5), vec3f(0.0), vec3f(1.0)), 1.0);
+    let light = total / (p.taps.x * p.taps.y);
+    return vec4f(dot(p.working_red, light.rgb), dot(p.working_green, light.rgb), dot(p.working_blue, light.rgb), light.a);
 }

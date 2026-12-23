@@ -5,6 +5,7 @@
 //! файла: их среднее — тот самый смаз, который дала бы камера с длинной выдержкой.
 use super::{
     Assembly, FrameRenderer,
+    colour::{Picture, Space},
     fusion::Chain,
     passes::{EMPTY_SLOTS, PassRequest, Passes, Shader, TRANSPARENT, canvas},
     readers::Reading,
@@ -27,8 +28,9 @@ pub(super) const REMEMBERED: usize = MOST_FRAMES as usize + 1;
 pub(super) const SPARE_SURFACES: usize = REMEMBERED * 2;
 /// Скорость, которую от обычной не отличить: смешивать нечего.
 const NORMAL_SPEED: std::ops::RangeInclusive<f64> = 0.99..=1.01;
-/// Доля соседнего кадра меньше ступени восьмибитного цвета не видна.
-const VISIBLE_SHARE: f64 = 1.0 / 255.0;
+/// Меньшая доля соседнего кадра — это погрешность времени. Порог намного тоньше ступени цвета:
+/// кадры складываются как свет, и сотая доля белого на чёрном уже хорошо видна.
+const VISIBLE_SHARE: f64 = 1e-5;
 
 /// Кадр и его доля в смеси всех кадров до него включительно.
 pub(super) type Exposed = Vec<(SourcePicture, f32)>;
@@ -125,15 +127,23 @@ pub(super) fn develop(
     assembly: &mut Assembly<'_>,
     pictures: &[(SourcePicture, f32)],
     size: PixelSize,
-) -> Result<Option<Image>> {
-    let mut mixed = None;
+) -> Result<Option<Picture>> {
+    let mut mixed: Option<Picture> = None;
     for (picture, share) in pictures {
         let graph = &mut assembly.graph;
         let first = picture.develop(graph, size);
-        let next = Chain::from_source(first, size).settle(passes, graph)?;
+        // Кадры складываются как свет: смаз такой же, как в камере.
+        let next = Chain::from_source(first, size, picture.tone()).settle_as(
+            passes,
+            graph,
+            Space::Light,
+        )?;
         mixed = Some(match mixed {
             None => next,
-            Some(before) => mix(passes, graph, [before, next], *share, size)?,
+            Some(before) => Picture {
+                image: mix(passes, graph, [before.image, next.image], *share, size)?,
+                ..next
+            },
         });
     }
     Ok(mixed)

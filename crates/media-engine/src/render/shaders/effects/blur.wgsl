@@ -1,21 +1,28 @@
-// Размытие вдоль одной оси. Полное размытие — два таких шага: по горизонтали и по вертикали.
+// Размытие вдоль одной оси. Смешивается свет, как в объективе: огни дают яркие пятна. Полное размытие — два таких шага: по горизонтали и по вертикали.
 struct Params {
-    // Расстояние между выборками в долях картинки.
+    // Расстояние до соседнего пикселя вдоль оси в долях картинки.
     direction: vec2f,
-    // Ширина колокола и дальность, обе в шагах.
+    // Ширина колокола и дальность, обе в пикселях.
     sigma: f32,
     radius: f32,
 }
 
-fn area(picture: texture_2d<f32>, at: Place, p: Params) -> vec4f {
+fn bell(distance: f32, sigma: f32) -> f32 {
+    return exp(-0.5 * distance * distance / (sigma * sigma));
+}
+
+fn area(picture: LightPicture, at: Place, p: Params) -> Light {
     let sigma = max(p.sigma, 0.01);
-    let radius = i32(p.radius);
-    var total = vec4f(0.0);
-    var weight_sum = 0.0;
-    for (var step = -radius; step <= radius; step++) {
-        let weight = exp(-0.5 * f32(step * step) / (sigma * sigma));
-        total += look(picture, at.uv + p.direction * f32(step)) * weight;
-        weight_sum += weight;
+    var total = look(picture, at.uv);
+    var weight_sum = 1.0;
+    // Выборка между двумя пикселями отдаёт их смесь, поэтому за раз читаются оба.
+    for (var near = 1.0; near <= p.radius; near += 2.0) {
+        let near_weight = bell(near, sigma);
+        let far_weight = select(0.0, bell(near + 1.0, sigma), near + 1.0 <= p.radius);
+        let weight = near_weight + far_weight;
+        let shift = p.direction * (near + far_weight / max(weight, 1e-20));
+        total += (look(picture, at.uv + shift) + look(picture, at.uv - shift)) * weight;
+        weight_sum += 2.0 * weight;
     }
     return total / weight_sum;
 }

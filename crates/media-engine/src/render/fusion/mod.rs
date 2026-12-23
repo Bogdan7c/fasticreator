@@ -3,12 +3,13 @@
 //!
 //! Эффект — файл WGSL с главной функцией и, если нужны ручки, структурой `Params`:
 //!
-//! - `fn pixel(color: vec4f, <картинки>, at: Place, p: Params) -> vec4f` — меняет цвет точки;
-//! - `fn area(picture: texture_2d<f32>, <картинки>, at: Place, p: Params) -> vec4f` — смотрит
+//! - `fn pixel(color: Grade, <входы>, at: Place, p: Params) -> Grade` — меняет цвет точки;
+//! - `fn area(picture: LightPicture, <входы>, at: Place, p: Params) -> Light` — смотрит
 //!   на соседние точки, поэтому получает уже готовую картинку.
 //!
-//! Дополнительные картинки — таблица цвета, маска, соседний холст. Всё остальное рендер
-//! узнаёт из самого файла.
+//! Типом цвета — `Light`, `Grade` или `Screen` — эффект говорит, в чём он считает. Переводы
+//! между ними ставит сборка, и только там, где соседи просят разное. Дополнительные входы —
+//! таблица цвета, маска, цвет другой картинки. Всё остальное рендер узнаёт из самого файла.
 mod background;
 mod chain;
 mod program;
@@ -17,15 +18,18 @@ mod source;
 #[cfg(test)]
 mod tests;
 
-pub(super) use chain::{Chain, Step};
+pub(super) use chain::{Chain, Section, Step};
 pub(super) use program::{Parameters, Program, Value};
-pub(super) use source::Reads;
+pub(super) use source::{Reads, Signature};
 
-use super::passes::COMMON;
+use super::{
+    colour::Space,
+    passes::{COMMON, common_text},
+};
 use background::Background;
 use gpu::{EmbeddedShader, Gpu, GpuError, ShaderTexts};
 use program::{ParameterShape, Part, Recipe, shapes};
-use source::EffectSource;
+use source::{EffectSource, Input};
 use std::collections::HashMap;
 
 /// Что делать, пока склеенный шейдер новой цепочки ещё собирается.
@@ -37,8 +41,27 @@ pub enum RenderPace {
     Offline,
 }
 
-/// По чему узнаётся цепочка: файлы эффектов, число картинок и форма ручек.
-type Key = Vec<(&'static str, usize, Vec<ParameterShape>)>;
+/// По чему узнаётся один эффект цепочки: файл, входы и форма ручек.
+type PartKey = (&'static str, Vec<Input>, Vec<ParameterShape>);
+
+/// По чему узнаётся цепочка: эффекты и вид цвета на обоих её концах.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Key {
+    start: Option<Space>,
+    parts: Vec<PartKey>,
+    end: Option<Space>,
+}
+
+impl Key {
+    fn of(section: Section<'_>) -> Self {
+        let part = |step: &Step| (step.shader.file, step.inputs(), shapes(&step.parameters));
+        Self {
+            start: section.start,
+            parts: section.steps.iter().map(part).collect(),
+            end: section.end,
+        }
+    }
+}
 
 enum State {
     Ready(Program),
@@ -57,8 +80,8 @@ pub(super) struct Programs {
     gpu: Gpu,
     pace: RenderPace,
     entries: HashMap<Key, Entry>,
-    /// Вид каждого встреченного эффекта.
-    reads: HashMap<&'static str, (EmbeddedShader, gpu::Result<Reads>)>,
+    /// Главная функция каждого встреченного эффекта.
+    signatures: HashMap<&'static str, (EmbeddedShader, gpu::Result<Signature>)>,
     background: Option<Background>,
     /// Растёт при правке шейдеров на ходу: сборка по старому тексту тогда уже не нужна.
     edition: u64,
@@ -70,34 +93,47 @@ impl Programs {
             gpu,
             pace,
             entries: HashMap::new(),
-            reads: HashMap::new(),
+            signatures: HashMap::new(),
             background: None,
             edition: 0,
         }
     }
 
-    /// Нужны ли эффекту соседние точки.
-    pub(super) fn reads(&mut self, texts: &mut ShaderTexts, step: &Step) -> gpu::Result<Reads> {
-        self.reads
+    /// Чего эффект ждёт и что отдаёт.
+    pub(super) fn signature(
+        &mut self,
+        texts: &mut ShaderTexts,
+        step: &Step,
+    ) -> gpu::Result<Signature> {
+        self.signatures
             .entry(step.shader.file)
-            .or_insert_with(|| (step.shader, read_kind(texts, step.shader)))
+            .or_insert_with(|| (step.shader, read_signature(texts, step.shader)))
             .1
             .clone()
     }
 
-    /// Шейдер одного эффекта. Собирается сразу: рисовать вместо него нечем.
-    pub(super) fn single(&mut self, texts: &mut ShaderTexts, step: &Step) -> gpu::Result<Program> {
-        self.compiled(texts, std::slice::from_ref(step))
+    /// Шейдер одного эффекта или одного перевода цвета. Собирается сразу: рисовать вместо него
+    /// нечем.
+    pub(super) fn single(
+        &mut self,
+        texts: &mut ShaderTexts,
+        section: Section<'_>,
+    ) -> gpu::Result<Program> {
+        self.compiled(texts, section)
     }
 
     /// Общий шейдер цепочки. `None` — ещё собирается или не собрался: тогда эффекты рисуются
     /// по одному, и негодный назовёт себя сам.
-    pub(super) fn fused(&mut self, texts: &mut ShaderTexts, steps: &[Step]) -> Option<Program> {
+    pub(super) fn fused(
+        &mut self,
+        texts: &mut ShaderTexts,
+        section: Section<'_>,
+    ) -> Option<Program> {
         if self.pace == RenderPace::Offline {
-            return self.compiled(texts, steps).ok();
+            return self.compiled(texts, section).ok();
         }
         self.accept_finished();
-        let key = key(steps);
+        let key = Key::of(section);
         if let Some(entry) = self.entries.get(&key) {
             return match &entry.state {
                 State::Ready(program) => Some(program.clone()),
@@ -110,11 +146,11 @@ impl Programs {
                 Err(error) => {
                     // Без второго потока один кадр подождёт сборки, а дальше всё как обычно.
                     eprintln!("Фоновая сборка шейдеров недоступна: {error}");
-                    return self.compiled(texts, steps).ok();
+                    return self.compiled(texts, section).ok();
                 }
             }
         }
-        let recipe = recipe(texts, steps);
+        let recipe = recipe(texts, section);
         if let Some(background) = &self.background {
             background.request(key.clone(), self.edition, recipe.clone());
         }
@@ -123,14 +159,14 @@ impl Programs {
         None
     }
 
-    fn compiled(&mut self, texts: &mut ShaderTexts, steps: &[Step]) -> gpu::Result<Program> {
-        let key = key(steps);
+    fn compiled(&mut self, texts: &mut ShaderTexts, section: Section<'_>) -> gpu::Result<Program> {
+        let key = Key::of(section);
         match self.entries.get(&key).map(|entry| &entry.state) {
             Some(State::Ready(program)) => return Ok(program.clone()),
             Some(State::Broken(error)) => return Err(error.clone()),
             Some(State::Building) | None => {}
         }
-        let recipe = recipe(texts, steps);
+        let recipe = recipe(texts, section);
         let result = recipe.compile(&self.gpu);
         self.remember(key, recipe, result.clone());
         result
@@ -163,21 +199,21 @@ impl Programs {
     pub(super) fn reload(&mut self, texts: &mut ShaderTexts, changes: &[&'static str]) -> bool {
         self.edition += 1;
         let mut rebuilt = Vec::new();
-        for (file, (shader, reads)) in &mut self.reads {
-            let now = read_kind(texts, *shader);
-            // Как и готовый шейдер, вид эффекта переживает опечатку в новом тексте.
-            if now == *reads || (now.is_err() && reads.is_ok()) {
+        for (file, (shader, known)) in &mut self.signatures {
+            let now = read_signature(texts, *shader);
+            // Как и готовый шейдер, договор эффекта переживает опечатку в новом тексте.
+            if now == *known || (now.is_err() && known.is_ok()) {
                 continue;
             }
-            *reads = now;
+            *known = now;
             rebuilt.push(*file);
         }
         // Начатые сборки читали старый текст, а негодным шейдерам правка даёт новую попытку.
         let before = self.entries.len();
-        // Эффект другого вида встаёт в цепочку иначе: прежние сборки с ним не пригодятся.
+        // Эффект с другим договором встаёт в цепочку иначе: прежние сборки с ним не пригодятся.
         self.entries.retain(|key, entry| {
             matches!(entry.state, State::Ready(_))
-                && !key.iter().any(|(file, ..)| rebuilt.contains(file))
+                && !key.parts.iter().any(|(file, ..)| rebuilt.contains(file))
         });
         let mut changed = self.entries.len() < before;
         for entry in self.entries.values_mut() {
@@ -190,7 +226,7 @@ impl Programs {
             if !touched {
                 continue;
             }
-            entry.recipe.common = texts.text(COMMON).to_owned();
+            entry.recipe.common = common_text(texts);
             for part in &mut entry.recipe.parts {
                 part.text = texts.text(part.shader).to_owned();
             }
@@ -206,31 +242,27 @@ impl Programs {
     }
 }
 
-fn read_kind(texts: &mut ShaderTexts, shader: EmbeddedShader) -> gpu::Result<Reads> {
+fn read_signature(texts: &mut ShaderTexts, shader: EmbeddedShader) -> gpu::Result<Signature> {
     EffectSource::parse(texts.text(shader))
-        .map(|source| source.reads())
+        .map(|source| source.signature().clone())
         .map_err(|reason| GpuError::Shader {
             label: shader.file.to_owned(),
             reason,
         })
 }
 
-fn key(steps: &[Step]) -> Key {
-    steps
-        .iter()
-        .map(|step| (step.shader.file, step.arguments, shapes(&step.parameters)))
-        .collect()
-}
-
-fn recipe(texts: &mut ShaderTexts, steps: &[Step]) -> Recipe {
+fn recipe(texts: &mut ShaderTexts, section: Section<'_>) -> Recipe {
     Recipe {
-        common: texts.text(COMMON).to_owned(),
-        parts: steps
+        common: common_text(texts),
+        start: section.start,
+        end: section.end,
+        parts: section
+            .steps
             .iter()
             .map(|step| Part {
                 shader: step.shader,
                 text: texts.text(step.shader).to_owned(),
-                textures: step.arguments,
+                inputs: step.inputs(),
                 parameters: shapes(&step.parameters),
             })
             .collect(),

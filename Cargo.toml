@@ -55,7 +55,7 @@ egui_kittest = { version = "=0.36.2", features = ["snapshot"] }
 image = { version = "0.25", default-features = false }
 
 [workspace]
-members = ["crates/fasticut-ui", "crates/gpu", "crates/lettering", "crates/media-engine", "crates/model-store", "crates/neural"]
+members = ["crates/color", "crates/fasticut-ui", "crates/gpu", "crates/lettering", "crates/media-engine", "crates/model-store", "crates/neural"]
 resolver = "2"
 
 [workspace.package]

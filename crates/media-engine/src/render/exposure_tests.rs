@@ -28,13 +28,35 @@ fn shown_by(source: MediaSegment) -> Timeline {
     timeline(vec![vec![clip]])
 }
 
+/// На сколько кадра проекта позже его начала смотрят проверки.
+const LATER: f64 = 0.003;
+
 /// Яркость посередине кадра проекта с номером `index`.
 fn brightness(renderer: &mut FrameRenderer, timeline: &Timeline, index: u32) -> f64 {
     // Чуть позже начала кадра: округление моментов не должно решать, какой кадр виден.
-    let at = seconds(f64::from(index) / 30.0 + 1e-4);
+    let at = seconds((f64::from(index) + LATER) / 30.0);
     let frame = renderer.render(timeline, at, CANVAS).unwrap();
     assert_eq!(frame.issues, vec![]);
     f64::from(read_pixels(&frame).at(0.5, 0.5)[0])
+}
+
+/// Серые, смешанные как свет: доли в сумме дают единицу.
+fn mixed(parts: impl IntoIterator<Item = (f64, f64)>) -> f64 {
+    let mut total = [0.0; 3];
+    for (gray, share) in parts {
+        let light = color::from_screen([gray / 255.0; 3], color::Tone::SCREEN);
+        total = [0, 1, 2].map(|channel| total[channel] + light[channel] * share);
+    }
+    color::to_screen(total, color::Tone::SCREEN)[0] * 255.0
+}
+
+/// Яркость в дробном месте файла: кадр плавно сменяется следующим.
+fn between_frames(position: f64) -> f64 {
+    let (frame, share) = (position.floor() as u32, position.fract());
+    mixed([
+        (counter_gray(frame), 1.0 - share),
+        (counter_gray(frame + 1), share),
+    ])
 }
 
 fn near(actual: f64, expected: f64, what: &str) {
@@ -75,8 +97,7 @@ fn check_slow_motion(file: &Path) {
     let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
     let timeline = shown_by(blended(file.to_owned(), quarter(1), 1.0));
     for index in (0..40).chain([12, 11, 13]) {
-        let (frame, share) = (30 + index / 4, f64::from(index % 4) / 4.0);
-        let expected = counter_gray(frame) * (1.0 - share) + counter_gray(frame + 1) * share;
+        let expected = between_frames(30.0 + (f64::from(index) + LATER) / 4.0);
         near(
             brightness(&mut renderer, &timeline, index),
             expected,
@@ -85,13 +106,7 @@ fn check_slow_motion(file: &Path) {
     }
     let timeline = shown_by(blended(file.to_owned(), quarter(-1), 3.0));
     for index in 0..40_u32 {
-        // Кадр 90 только начинается, поэтому первый шаг назад уже внутри кадра 89.
-        let (passed, share) = (
-            index.div_ceil(4),
-            f64::from(index.div_ceil(4) * 4 - index) / 4.0,
-        );
-        let expected =
-            counter_gray(90 - passed) * (1.0 - share) + counter_gray(91 - passed) * share;
+        let expected = between_frames(90.0 - (f64::from(index) + LATER) / 4.0);
         near(
             brightness(&mut renderer, &timeline, index),
             expected,
@@ -104,7 +119,7 @@ fn check_fast_motion(file: &Path) {
     let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
     let average = |frames: std::ops::Range<u32>| {
         let count = f64::from(frames.end - frames.start);
-        frames.map(counter_gray).sum::<f64>() / count
+        mixed(frames.map(|frame| (counter_gray(frame), 1.0 / count)))
     };
     let timeline = shown_by(blended(file.to_owned(), steady(3), 0.0));
     // Последние повторы — пауза и правка на ней: кадр рисуется заново.

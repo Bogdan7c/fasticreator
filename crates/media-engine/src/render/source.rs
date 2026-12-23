@@ -1,11 +1,12 @@
 //! Исходная картинка слоя: кадр декодера в виде текстур.
-use super::fusion::{Step, Value};
+use super::fusion::{Parameters, Step, Value};
 use crate::{
     decode::stream::Presentation,
     error::{EngineError, Result},
     surface::SharedSurface,
     timeline::PixelSize,
 };
+use ::color::{Primaries, Tone, WORKING, conversion};
 use ffmpeg_next::{color, format::Pixel, frame, software::scaling};
 use gpu::{EmbeddedShader, Format, Gpu, Graph, Image, Purpose, SharedUse, Texture};
 use std::sync::Arc;
@@ -13,6 +14,11 @@ use std::sync::Arc;
 const DEVELOP: EmbeddedShader = EmbeddedShader {
     file: "develop.wgsl",
     text: include_str!("shaders/develop.wgsl"),
+};
+
+const DEVELOP_PLAIN: EmbeddedShader = EmbeddedShader {
+    file: "develop_plain.wgsl",
+    text: include_str!("shaders/develop_plain.wgsl"),
 };
 
 /// Больше точек на пиксель не берём: дальше растёт только цена.
@@ -33,7 +39,8 @@ struct ColorEncoding {
     blue_weight: f64,
     full_range: bool,
     transfer: Transfer,
-    wide_gamut: bool,
+    /// Какими красным, зелёным и синим записан цвет.
+    primaries: Primaries,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -191,46 +198,75 @@ impl SourcePicture {
             // Готовым цветам перевод не нужен.
             Layout::Rgba => [[0.0; 4]; 3],
         };
-        let flag = |on: bool| Value::One(if on { 1.0 } else { 0.0 });
-        let transfer = match self.encoding.transfer {
-            Transfer::Sdr => 0.0,
-            Transfer::Pq => 1.0,
-            Transfer::Hlg => 2.0,
-        };
         let (width, height) = self.display_size();
-        let taps = |source: f64, target: u32| {
+        let taps = [(width, output.width), (height, output.height)].map(|(source, target)| {
             (source / f64::from(target.max(1)) / 2.0)
                 .ceil()
-                .clamp(1.0, MAX_TAPS) as f32
-        };
+                .clamp(1.0, MAX_TAPS)
+        });
         let visible = [
             self.visible.width as f32 / self.allocated.width as f32,
             self.visible.height as f32 / self.allocated.height as f32,
         ];
         // Отсчёт цветности 4:2:0 стоит у левого пикселя пары, а не между ними.
         let chroma_shift = [0.25 / self.allocated.width.div_ceil(2) as f32, 0.0];
-        let parameters = vec![
+        let rgba = f32::from(u8::from(self.layout == Layout::Rgba));
+        let mut parameters = vec![
             ("red", Value::Four(red)),
             ("green", Value::Four(green)),
             ("blue", Value::Four(blue)),
-            ("rgba", flag(self.layout == Layout::Rgba)),
-            ("transfer", Value::One(transfer)),
-            ("wide_gamut", flag(self.encoding.wide_gamut)),
+            ("rgba", Value::One(rgba)),
             (
                 "quarter_turns",
                 Value::One(f32::from(self.presentation.quarter_turns)),
             ),
             ("visible", Value::Two(visible)),
             ("chroma_shift", Value::Two(chroma_shift)),
-            (
-                "taps",
-                Value::Two([taps(width, output.width), taps(height, output.height)]),
-            ),
         ];
+        // Соседние точки усредняются только в свете, поэтому уменьшение идёт полным путём.
+        let shader = if self.encoding.is_screen_signal() && taps == [1.0; 2] {
+            DEVELOP_PLAIN
+        } else {
+            parameters.extend(self.light_parameters(taps));
+            DEVELOP
+        };
         let (first, second) = self.inputs(graph);
-        Step::new("Develop", DEVELOP, parameters)
+        Step::new("Develop", shader, parameters)
             // Вторая картинка есть только у YUV; шейдеру RGBA её место занимает первая.
-            .with_textures([first, second.unwrap_or(first)])
+            .with_data([first, second.unwrap_or(first)])
+    }
+
+    /// Как свет этой картинки показывают на экране.
+    pub(super) fn tone(&self) -> Tone {
+        match self.encoding.transfer {
+            Transfer::Sdr => Tone::SCREEN,
+            Transfer::Pq | Transfer::Hlg => Tone::HDR,
+        }
+    }
+
+    /// Ручки, которые нужны только пути через свет.
+    fn light_parameters(&self, taps: [f64; 2]) -> Parameters {
+        let transfer = match self.encoding.transfer {
+            Transfer::Sdr => 0.0,
+            Transfer::Pq => 1.0,
+            Transfer::Hlg => 2.0,
+        };
+        let to_working = conversion(self.encoding.primaries, WORKING);
+        let [red, green, blue] = to_working.rows().map(|row| row.map(|number| number as f32));
+        vec![
+            ("transfer", Value::One(transfer)),
+            ("working_red", Value::Three(red)),
+            ("working_green", Value::Three(green)),
+            ("working_blue", Value::Three(blue)),
+            ("taps", Value::Two(taps.map(|count| count as f32))),
+        ]
+    }
+}
+
+impl ColorEncoding {
+    /// Числа файла — тот же сигнал, что показывает экран.
+    fn is_screen_signal(&self) -> bool {
+        self.transfer == Transfer::Sdr && self.primaries == WORKING
     }
 }
 
@@ -262,7 +298,7 @@ fn upload_format(format: Pixel) -> (Pixel, Layout) {
 }
 
 fn read_encoding(frame: &frame::Video, full_range: bool) -> ColorEncoding {
-    use color::{Primaries, Space, TransferCharacteristic as Curve};
+    use color::{Primaries as Marked, Space, TransferCharacteristic as Curve};
     let (red_weight, blue_weight) = match frame.color_space() {
         Space::BT2020NCL | Space::BT2020CL => (0.2627, 0.0593),
         Space::BT470BG | Space::SMPTE170M => (0.299, 0.114),
@@ -280,7 +316,11 @@ fn read_encoding(frame: &frame::Video, full_range: bool) -> ColorEncoding {
             Curve::ARIB_STD_B67 => Transfer::Hlg,
             _ => Transfer::Sdr,
         },
-        wide_gamut: frame.color_primaries() == Primaries::BT2020,
+        primaries: match frame.color_primaries() {
+            Marked::BT2020 => ::color::BT2020,
+            Marked::SMPTE432 => ::color::DISPLAY_P3,
+            _ => ::color::BT709,
+        },
     }
 }
 
@@ -347,7 +387,7 @@ mod tests {
                 blue_weight: 0.0722,
                 full_range,
                 transfer: Transfer::Sdr,
-                wide_gamut: false,
+                primaries: ::color::BT709,
             };
             let rows = yuv_to_rgb(encoding, bits);
             let step = (1u32 << (bits - 8)) as f32;

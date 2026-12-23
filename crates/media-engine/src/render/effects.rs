@@ -1,5 +1,6 @@
 //! Перевод эффектов таймлайна в шаги цепочки. Сами эффекты — файлы `shaders/effects`.
 use super::{
+    colour::Picture,
     fusion::{Chain, Parameters, Step, Value},
     geometry::MaskSpace,
     layers::blend_number,
@@ -27,18 +28,20 @@ const COLOR: EmbeddedShader = effect_file!("color");
 const TINT: EmbeddedShader = effect_file!("tint");
 const VIGNETTE: EmbeddedShader = effect_file!("vignette");
 const BLUR: EmbeddedShader = effect_file!("blur");
+const SHRINK: EmbeddedShader = effect_file!("shrink");
 const SHARPEN: EmbeddedShader = effect_file!("sharpen");
 const DENOISE: EmbeddedShader = effect_file!("denoise");
 const CHROMA_KEY: EmbeddedShader = effect_file!("chroma_key");
 const LUT: EmbeddedShader = effect_file!("lut");
 const FLIP: EmbeddedShader = effect_file!("flip");
 const STRENGTH: EmbeddedShader = effect_file!("strength");
+const STRENGTH_MASKED: EmbeddedShader = effect_file!("strength_masked");
 const MASKED: EmbeddedShader = effect_file!("masked");
 
 /// Тёплый оттенок тонировки.
 const TINT_COLOR: [f32; 3] = [1.25, 1.0, 0.72];
-/// Больше шагов размытия за проход не делаем: при большом радиусе растёт расстояние шага.
-const MAX_BLUR_STEPS: f64 = 24.0;
+/// Размывать дальше в полном размере незачем: на холсте поменьше вид тот же, а работы меньше.
+const MAX_BLUR_PIXELS: f64 = 24.0;
 
 struct ColorValues {
     gain: f64,
@@ -107,8 +110,8 @@ pub(super) fn apply(
             .masks
             .picture(tools.passes, tools.graph, masks, &ground.space, size)?;
         // Снаружи маски останется картинка до эффекта.
-        let untouched = match mask {
-            Some(_) => Some(chain.settle(tools.passes, tools.graph)?),
+        let outside = match mask {
+            Some(mask) => Some((chain.settle(tools.passes, tools.graph)?, mask)),
             None => None,
         };
         let steps = match steps(tools, effect, size, ground.pixels_per_unit) {
@@ -121,8 +124,10 @@ pub(super) fn apply(
         for step in steps {
             chain.push(tools.passes, tools.graph, step)?;
         }
-        if let Some(untouched) = untouched.filter(|untouched| !chain.is_still(*untouched)) {
-            let step = strength(untouched, mask, 1.0, BlendMode::Normal);
+        if let Some((untouched, mask)) = outside.filter(|(before, _)| !chain.is_still(*before)) {
+            let step = Step::new("Effect mask", MASKED, Vec::new())
+                .with_picture(untouched)
+                .with_data([mask]);
             chain.push(tools.passes, tools.graph, step)?;
         }
     }
@@ -139,22 +144,26 @@ pub(super) fn apply(
     Ok(())
 }
 
-/// Кладёт результат цепочки на нетронутую картинку: `amount` 0.0 — эффектов не видно, маска
+/// Кладёт результат слоя эффектов на нетронутый холст: `amount` 0.0 — эффектов не видно, маска
 /// ограничивает место, режим решает, как смешиваются цвета.
 pub(super) fn strength(
-    untouched: Image,
+    untouched: Picture,
     mask: Option<Image>,
     amount: f64,
     mode: BlendMode,
 ) -> Step {
-    let shader = if mask.is_some() { MASKED } else { STRENGTH };
+    let shader = if mask.is_some() {
+        STRENGTH_MASKED
+    } else {
+        STRENGTH
+    };
     let parameters = vec![
         number("amount", amount),
         ("mode", Value::One(blend_number(mode))),
     ];
     Step::new("Layer strength", shader, parameters)
-        .with_textures([untouched])
-        .with_textures(mask)
+        .with_picture(untouched)
+        .with_data(mask)
 }
 
 fn steps(
@@ -215,7 +224,7 @@ fn steps(
         VideoEffect::Lut { path } => {
             let table = tools.luts.load(tools.passes.gpu(), path)?;
             let side = number("side", f64::from(table.side));
-            Step::new("LUT", LUT, vec![side]).with_textures([tools.graph.external(&table.texture)])
+            Step::new("LUT", LUT, vec![side]).with_data([tools.graph.external(&table.texture)])
         }
     };
     Ok(vec![step])
@@ -225,25 +234,44 @@ fn flip(axes: [f32; 2]) -> Step {
     Step::new("Flip", FLIP, vec![("axes", Value::Two(axes))])
 }
 
+/// Во сколько раз уменьшить холст, чтобы размывать не дальше `most_pixels`.
+pub(super) fn blur_shrink(radius: f64, most_pixels: f64) -> u32 {
+    let mut shrink = 1;
+    while radius / f64::from(shrink) > most_pixels {
+        shrink *= 2;
+    }
+    shrink
+}
+
 /// Размытие по горизонтали, затем по вертикали: так цена растёт линейно, а не квадратично.
+/// Сильное считается на уменьшенном холсте, поэтому ни одна точка картинки не пропускается.
 pub(super) fn blur(size: PixelSize, radius: f64) -> Vec<Step> {
     if radius < 0.25 {
         return Vec::new();
     }
-    // Радиус охватывает три сигмы; лишние шаги заменяет линейная выборка между пикселями.
-    let steps = radius.ceil().clamp(1.0, MAX_BLUR_STEPS);
-    let stride = radius / steps;
+    let shrink = blur_shrink(radius, MAX_BLUR_PIXELS);
+    let small = PixelSize {
+        width: size.width.div_ceil(shrink),
+        height: size.height.div_ceil(shrink),
+    };
+    let radius = radius / f64::from(shrink);
     let along = |direction: [f64; 2]| {
         let direction = direction.map(|part| part as f32);
         let parameters = vec![
             ("direction", Value::Two(direction)),
-            number("sigma", steps / 3.0),
-            number("radius", steps),
+            // Радиус охватывает три сигмы.
+            number("sigma", radius / 3.0),
+            number("radius", radius.ceil()),
         ];
-        Step::new("Blur", BLUR, parameters)
+        Step::new("Blur", BLUR, parameters).sized(small)
     };
-    vec![
-        along([stride / f64::from(size.width), 0.0]),
-        along([0.0, stride / f64::from(size.height)]),
-    ]
+    let mut steps = Vec::new();
+    if shrink > 1 {
+        // Одна выборка между пикселями усредняет сразу два по каждой оси.
+        let taps = number("taps", f64::from(shrink / 2));
+        steps.push(Step::new("Shrink", SHRINK, vec![taps]).sized(small));
+    }
+    steps.push(along([1.0 / f64::from(small.width), 0.0]));
+    steps.push(along([0.0, 1.0 / f64::from(small.height)]));
+    steps
 }

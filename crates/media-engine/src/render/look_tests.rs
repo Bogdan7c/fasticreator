@@ -305,7 +305,7 @@ fn an_effect_works_only_inside_its_mask() {
         let pixels = draw(vec![vec![clip]]);
         let gray = point(&pixels, inside, 0.0);
         assert!(gray[0] == gray[1] && gray[0] > 0, "{anchor:?}: {gray:?}");
-        assert_eq!(point(&pixels, outside, 0.0), RED, "{anchor:?}");
+        assert_color(point(&pixels, outside, 0.0), RED);
     }
 }
 

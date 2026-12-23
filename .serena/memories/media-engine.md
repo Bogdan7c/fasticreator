@@ -10,6 +10,7 @@ Human-readable overview: `docs/media-engine.md`.
 ## Frames
 - VAAPI decode -> DMA-BUF (`surface.rs`) -> `gpu::Texture` on the device owned by `src/shell`. No `av_hwframe_transfer_data` in production; pixel readback lives only in `test_support`.
 - Render code is shared by preview and export (`render`). It only describes passes in a `gpu::Graph`; nothing is drawn before `Graph::run` (`mem:gpu`).
+- Transitions between clips: `render/transition.rs` (Blur softens both sides with the common blur steps).
 - `render/reference.rs` (ignored tests): pixel comparison of 47 scenes with saved frames and a speed measure. Use it whenever the frame path changes but the picture must not.
 - `decode/video.rs::VideoReader` is Forward or Backward. Negative speed numerator = reverse, zero = frozen. Backward decoding works in batches in decoder memory, budget 512 MB.
 

@@ -13,7 +13,7 @@ mod sheet;
 mod tests;
 
 use super::{
-    effects,
+    colour, effects,
     fusion::Chain,
     geometry,
     passes::{self, ListRequest, PassRequest, Passes, Shader, TRANSPARENT, WORKING_FORMAT},
@@ -324,8 +324,9 @@ impl TextCache {
     }
 }
 
-/// Размывать сильнее в полном размере незачем: на холсте поменьше вид тот же, а работы меньше.
-const MAX_BLUR_PIXELS: f32 = 12.0;
+/// Тени и свечения размываются на холсте поменьше, чем картинки: на него ещё надо заново
+/// нарисовать все буквы, а мелких деталей в тени нет.
+const MAX_BLUR_PIXELS: f64 = 12.0;
 
 /// Холст титра и всё, чем на нём рисуют.
 struct Easel<'a> {
@@ -345,10 +346,8 @@ impl Easel<'_> {
         if !blurred && (first || !layer.united) {
             return self.draw(layer, self.target);
         }
-        let mut shrink = 1;
-        while layer.blur / shrink as f32 > MAX_BLUR_PIXELS {
-            shrink *= 2;
-        }
+        // Буквы сразу рисуются на том холсте, на котором их размоют.
+        let shrink = effects::blur_shrink(f64::from(layer.blur), MAX_BLUR_PIXELS);
         let size = PixelSize {
             width: self.size.width.div_ceil(shrink),
             height: self.size.height.div_ceil(shrink),
@@ -356,7 +355,7 @@ impl Easel<'_> {
         let canvas = passes::canvas(self.graph, size);
         self.graph.clear(canvas, TRANSPARENT);
         self.draw(layer, canvas)?;
-        let mut chain = Chain::over(canvas, size);
+        let mut chain = Chain::over(colour::Picture::on_screen(canvas), size);
         if blurred {
             for step in effects::blur(size, f64::from(layer.blur) / f64::from(shrink)) {
                 chain.push(self.passes, self.graph, step)?;
