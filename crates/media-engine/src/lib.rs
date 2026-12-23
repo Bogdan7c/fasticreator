@@ -11,6 +11,7 @@ mod decode;
 pub mod effect_cost;
 pub mod error;
 pub mod export;
+pub mod facets;
 mod ff;
 mod fingerprint;
 pub mod playback;

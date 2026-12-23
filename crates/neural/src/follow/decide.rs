@@ -17,7 +17,7 @@ pub(super) const POINTS: u32 = 3;
 /// Чисел у точки: столбец и строка в долях кадра, вид и пустое.
 pub(super) const POINT: u32 = 4;
 /// Сколько ответов сеть предлагает: первый — на ясный вопрос, остальные — на расплывчатый.
-const ANSWERS: u32 = 4;
+pub(super) const ANSWERS: u32 = 4;
 /// Метки сети перед точками подсказки: «видно ли», «насколько уверена» и по одной на ответ.
 const MARKS: u32 = 2 + ANSWERS;
 const HEADS: u32 = 8;
@@ -42,6 +42,10 @@ pub(super) struct Decide {
     /// Приметы предмета: их сеть запомнит.
     pub(super) pointer: TensorId,
     pub(super) verdict: TensorId,
+    /// Все ответы сети битами, один за другим.
+    pub(super) silhouettes: TensorId,
+    /// Насколько сеть уверена в каждом из них.
+    pub(super) qualities: TensorId,
 }
 
 impl Decide {
@@ -62,9 +66,10 @@ impl Decide {
         let (tokens, picture) = discuss(&mut network, weights, tokens, recalled, rules, sizes)?;
         let picture = enlarge(&mut network, weights, picture, [middle, fine], sizes)?;
         let answers = compose(&mut network, weights, tokens, picture, sizes)?;
-        let verdict = choose(&mut network, weights, tokens, answers, rules, sizes)?;
+        let (verdict, qualities) = choose(&mut network, weights, tokens, answers, rules, sizes)?;
         let shape = pick_shape(&mut network, answers, verdict, sizes);
-        let silhouette = pack(&mut network, shape);
+        let silhouette = pack(&mut network, "follow.silhouette", shape);
+        let silhouettes = pack(&mut network, "follow.silhouettes", answers);
         let pointer = pick_pointer(&mut network, weights, tokens, verdict, width)?;
         Ok(Self {
             network: Arc::new(network.finish(gpu)?),
@@ -77,6 +82,8 @@ impl Decide {
             silhouette,
             pointer,
             verdict,
+            silhouettes,
+            qualities,
         })
     }
 
@@ -284,39 +291,20 @@ fn enlarge<'w>(
 ) -> Result<TensorId> {
     let coarse = sizes.coarse();
     let first = format!("{DECODER}.upscale_conv1");
-    let packed =
-        network.dense_kernel(&first, &spread(weights, &first)?, picture, Activation::Keep)?;
+    let packed = network.dense_kernel(
+        &first,
+        &Kernel::fourfold(weights, &first)?,
+        picture,
+        Activation::Keep,
+    )?;
     let near = network.double("follow.larger", (packed, coarse), middle, Activation::Keep)?;
     let calm = format!("{DECODER}.upscale_layer_norm");
     let calm = network.layer_norm_with(weights, &calm, near, PICTURE_EPSILON, Activation::Gelu)?;
     let second = format!("{DECODER}.upscale_conv2");
-    let kernel = spread(weights, &second)?;
+    let kernel = Kernel::fourfold(weights, &second)?;
     let packed = network.dense_kernel(&second, &kernel, calm, Activation::Keep)?;
     let grid = coarse.doubled();
     network.double("follow.largest", (packed, grid), fine, Activation::Gelu)
-}
-
-/// Обратная свёртка окном 2 × 2: каждая точка даёт четыре. Это полносвязный слой, у которого
-/// вчетверо больше выходов: по набору на каждую из новых точек.
-fn spread(weights: &Weights<'_>, name: &str) -> Result<Kernel> {
-    let ([inputs, outputs, rows, columns], given) =
-        weights.floats::<4>(&format!("{name}.weight"))?;
-    let (_, bias) = weights.floats::<1>(&format!("{name}.bias"))?;
-    let places = rows * columns;
-    let mut weight = vec![0.0; given.len()];
-    for (index, value) in given.into_iter().enumerate() {
-        let index = index as u32;
-        let (place, output) = (index % places, index / places % outputs);
-        let input = index / places / outputs;
-        weight[((place * outputs + output) * inputs + input) as usize] = value;
-    }
-    Ok(Kernel {
-        outputs: outputs * places,
-        inputs,
-        side: 1,
-        weight,
-        bias: bias.repeat(places as usize),
-    })
 }
 
 /// Все ответы сети: у каждой точки кадра по числу на ответ.
@@ -375,7 +363,7 @@ fn compose<'w>(
     Ok(answers)
 }
 
-/// Выбирает ответ и решает, видно ли предмет.
+/// Выбирает ответ и решает, видно ли предмет. Рядом отдаёт уверенность в каждом ответе.
 fn choose<'w>(
     network: &mut NetworkBuilder<'w>,
     weights: &Weights<'w>,
@@ -383,7 +371,7 @@ fn choose<'w>(
     answers: TensorId,
     rules: TensorId,
     sizes: Sizes,
-) -> Result<TensorId> {
+) -> Result<(TensorId, TensorId)> {
     let mut judge = |head: &str, token: u32, last: Activation| -> Result<TensorId> {
         let name = format!("{DECODER}.{head}");
         let mut rows = network.take(&format!("{name}.token"), tokens, token, 1)?;
@@ -429,7 +417,7 @@ fn choose<'w>(
         ],
         groups: 1,
     });
-    Ok(verdict)
+    Ok((verdict, quality))
 }
 
 /// Выбранный ответ. Невидимому предмету не принадлежит ни одна точка.
@@ -459,20 +447,23 @@ fn pick_shape(
     shape
 }
 
-/// Предмет битами: в таком виде он уходит на процессор.
-fn pack(network: &mut NetworkBuilder<'_>, shape: TensorId) -> TensorId {
-    let count = network.shape(shape).width() / POINTS_IN_NUMBER;
+/// Очертания битами: в таком виде они уходят на процессор. Если ответов у точки несколько, их
+/// очертания встают одно за другим.
+fn pack(network: &mut NetworkBuilder<'_>, label: &str, shares: TensorId) -> TensorId {
+    let Shape { places, channels } = network.shape(shares);
+    let count = places / POINTS_IN_NUMBER * channels;
     let silhouette = network.tensor(Shape::flat(count));
     network.operation(Operation {
-        label: "follow.silhouette".into(),
+        label: label.into(),
         body: include_str!("shaders/silhouette.wgsl"),
         constants: vec![
             ("COUNT", number(count)),
             ("POINTS", number(POINTS_IN_NUMBER)),
+            ("ANSWERS", number(channels)),
         ],
         helpers: String::new(),
         bindings: vec![
-            Binding::reads("source", Element::Float, shape),
+            Binding::reads("source", Element::Float, shares),
             Binding::writes("result", silhouette),
         ],
         groups: count.div_ceil(64),

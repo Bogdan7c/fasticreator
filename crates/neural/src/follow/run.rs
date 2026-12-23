@@ -1,9 +1,5 @@
 //! Связать четыре сети и хранить память о предмете между кадрами.
-use super::{
-    decide::{Decide, POINT, POINTS, VERDICT},
-    model::FollowModel,
-    recall::POINTERS,
-};
+use super::{decide::VERDICT, model::FollowModel, question::Question, recall::POINTERS};
 use crate::{
     error::{NeuralError, Result},
     network::Network,
@@ -11,11 +7,6 @@ use crate::{
 };
 use gpu::{Buffer, Computation, Gpu, Purpose, Slice};
 use std::sync::Arc;
-
-/// Виды точек подсказки, как их знает сеть.
-const EMPTY: f32 = -1.0;
-const TOP_LEFT: f32 = 2.0;
-const BOTTOM_RIGHT: f32 = 3.0;
 
 /// Что сказать сети о кадре.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -203,40 +194,24 @@ impl Follower {
         portion: usize,
         prompt: Prompt,
     ) -> Result<()> {
-        let part = &self.model.decide;
-        if portion > 0 {
-            return self.decide.run_portion(computation, portion, &[]);
-        }
-        // Сеть училась на серединах точек кадра.
-        let shift = 0.5 / self.model.sizes.picture as f32;
-        let empty = [0.0, 0.0, EMPTY, 0.0];
-        let (points, known, is_vague) = match prompt {
-            Prompt::Box([left, top, right, bottom]) => {
-                let corner = |x: f32, y: f32, kind| [x + shift, y + shift, kind, 0.0];
-                let corners = [
-                    corner(left, top, TOP_LEFT),
-                    corner(right, bottom, BOTTOM_RIGHT),
-                    empty,
-                ];
-                (corners, 3, false)
-            }
-            Prompt::Same => ([empty; POINTS as usize], 2, true),
+        let picture = self.model.sizes.picture;
+        let (question, recalled) = match prompt {
+            Prompt::Box(sides) => (
+                Question::framed(sides, picture),
+                self.image.rows(self.model.image.fresh),
+            ),
+            Prompt::Same => (
+                Question::remembered(),
+                self.recall.rows(self.model.recall.recalled),
+            ),
         };
-        let rules = [f32::from(is_vague), Decide::open_tokens(known) as f32];
-        let recalled = match prompt {
-            Prompt::Box(_) => self.image.rows(self.model.image.fresh),
-            Prompt::Same => self.recall.rows(self.model.recall.recalled),
-        };
-        let seen = self.model.image.seen;
-        const { assert!(POINT == 4) };
-        let inputs = [
-            (part.recalled, Input::Buffer(recalled)),
-            (part.fine, Input::Buffer(self.image.rows(seen.fine))),
-            (part.middle, Input::Buffer(self.image.rows(seen.middle))),
-            (part.points, Input::Numbers(points.as_flattened())),
-            (part.rules, Input::Numbers(&rules)),
-        ];
-        self.decide.run_portion(computation, 0, &inputs)
+        question.ask(
+            computation,
+            portion,
+            (&self.model.decide, &mut self.decide),
+            (&self.model.image, &self.image),
+            recalled,
+        )
     }
 
     fn remember(

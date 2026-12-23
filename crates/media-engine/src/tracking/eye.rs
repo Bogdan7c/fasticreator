@@ -283,7 +283,7 @@ fn words(values: &[u32]) -> Vec<u8> {
     bytes.collect()
 }
 
-fn numbers(pair: [f64; 2]) -> impl Iterator<Item = u8> {
+pub(crate) fn numbers(pair: [f64; 2]) -> impl Iterator<Item = u8> {
     pair.into_iter()
         .flat_map(|value| (value as f32).to_le_bytes())
 }

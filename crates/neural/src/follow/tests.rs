@@ -1,8 +1,11 @@
 //! Сеть на видеокарте против исходной программы.
-use super::{FILES, FollowModel, Follower, Lookout, Prompt, Silhouette, Verdict};
+use super::question::Question;
+use super::{
+    Cutout, FILES, FollowModel, Follower, Lookout, Prompt, Silhouette, StudiedPicture, Verdict,
+};
 use crate::{
     engine::{Neural, Urgency},
-    session::Input,
+    session::{Input, Session},
     shelf::Model,
     weights::Weights,
 };
@@ -21,6 +24,8 @@ const TINY: u32 = 128;
 const FRAMES: u32 = 9;
 /// Рамка первого кадра, та же, что в `reference.py`.
 const BOX: [f32; 4] = [0.25, 0.30, 0.60, 0.70];
+/// Точка на круге, оттуда же.
+const POINT: [f32; 2] = [0.42, 0.50];
 
 /// Тот же кадр, что в `reference.py`: круг едет по волнистому фону.
 fn picture(side: u32, frame: u32) -> Vec<f32> {
@@ -275,6 +280,100 @@ fn a_picture_from_video_memory_is_looked_at_through_the_queue() {
     assert!(look(Prompt::Same).is_ok());
     // Та же рамка на том же кадре: прежняя память ответ не меняет.
     assert_eq!(look(Prompt::Box(BOX)).unwrap(), first);
+    gpu.wait_idle(WAIT).unwrap();
+    assert_eq!(gpu.complaints(), Vec::<String>::new());
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// Точки, о которых спрашивают уже разглядев кадр, получают те же ответы, что у программы.
+#[test]
+fn every_reading_of_a_point_matches_the_original_program() {
+    let gpu = Gpu::headless(Validation::Strict).unwrap();
+    let model = Arc::new(FollowModel::build(&gpu, REFERENCE).unwrap());
+    let part = |network: &Arc<_>| Session::new(&gpu, Arc::clone(network)).unwrap();
+    let (mut image, mut decide) = (part(&model.image.network), part(&model.decide.network));
+    let picture = picture(TINY, 0);
+    let mut computation = gpu.computation().unwrap();
+    for portion in 0..model.image.network.portions() {
+        let input = [(model.image.picture, Input::Numbers(&picture))];
+        let inputs: &[_] = if portion == 0 { &input } else { &[] };
+        image
+            .run_portion(&mut computation, portion, inputs)
+            .unwrap();
+    }
+    for portion in 0..model.decide.network.portions() {
+        Question::pointed(POINT, TINY)
+            .ask(
+                &mut computation,
+                portion,
+                (&model.decide, &mut decide),
+                (&model.image, &image),
+                image.rows(model.image.fresh),
+            )
+            .unwrap();
+    }
+    let mut download = |tensor| {
+        let bytes = decide.row_bytes(tensor);
+        computation.download(decide.rows(tensor), bytes).unwrap()
+    };
+    let shapes = download(model.decide.silhouettes);
+    let qualities = download(model.decide.qualities);
+    let submission = computation.submit().unwrap();
+    let numbers = |download: Download| -> Vec<f32> {
+        bytemuck::cast_slice(download.read(&gpu, submission, WAIT).unwrap()).to_vec()
+    };
+    let (shapes, qualities) = (numbers(shapes), numbers(qualities));
+    let known_qualities = known(REFERENCE, "test.qualities");
+    assert!(accuracy(&known_qualities, &qualities[1..]) > 40.0);
+    let side = TINY / 4;
+    let known_shapes = known(REFERENCE, "test.cutouts");
+    let given = shapes.chunks_exact(shapes.len() / 4).skip(1);
+    for (known, given) in known_shapes.chunks_exact((side * side) as usize).zip(given) {
+        let given = Silhouette::read(side, given).unwrap();
+        let bits: Vec<f32> = (0..side * side)
+            .map(|place| [place % side, place / side])
+            .map(|at| at.map(|place| (f64::from(place) + 0.5) / f64::from(side)))
+            .map(|at| if given.contains(at) { 1.0 } else { -1.0 })
+            .collect();
+        assert!(overlap(known, &bits) > 0.98);
+    }
+}
+
+/// Кадр из текстуры разглядывают один раз и спрашивают о нём много: ответ зависит только от точки.
+#[test]
+fn a_studied_picture_answers_about_any_point_through_the_queue() {
+    let gpu = Gpu::headless(Validation::Strict).unwrap();
+    let neural = Neural::start(gpu.clone(), || {}).unwrap();
+    let name = format!("fasticut-pick-{}", std::process::id());
+    let folder = std::env::temp_dir().join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(FILES[0]), REFERENCE).unwrap();
+    let size = Size {
+        width: 64,
+        height: 36,
+    };
+    let pixels: Vec<u8> = (0..64 * 36 * 4)
+        .map(|byte| (byte * 7 % 251) as u8)
+        .collect();
+    let study = |folder: &PathBuf| {
+        let picture = gpu
+            .upload_texture(Purpose::Source, size, Format::Rgba8, &pixels, 64 * 4)
+            .unwrap();
+        let folder = folder.clone();
+        StudiedPicture::study(&gpu, &neural, folder, Urgency::Interactive, picture)
+            .wait(WAIT)
+            .unwrap()
+    };
+    let studied = study(&folder).unwrap();
+    let ask = |at| -> Vec<Cutout> {
+        let ticket = studied.ask(Urgency::Interactive, at);
+        ticket.wait(WAIT).unwrap().unwrap()
+    };
+    let first = ask([0.2, 0.3]);
+    assert_eq!(first.len(), 3);
+    assert_ne!(ask([0.8, 0.7]), first);
+    assert_eq!(ask([0.2, 0.3]), first);
+    assert!(study(&folder.join("нет")).is_err());
     gpu.wait_idle(WAIT).unwrap();
     assert_eq!(gpu.complaints(), Vec::<String>::new());
     std::fs::remove_dir_all(folder).unwrap();

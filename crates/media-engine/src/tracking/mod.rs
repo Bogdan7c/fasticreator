@@ -34,6 +34,7 @@ use crate::{
     timeline::PixelSize,
 };
 use color::Profile;
+pub(crate) use eye::numbers;
 use eye::{Area, Eye};
 use follower::{Follower, Position};
 use gpu::Gpu;

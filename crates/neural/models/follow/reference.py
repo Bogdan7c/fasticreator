@@ -18,6 +18,7 @@ from safetensors.torch import save_file
 
 FRAMES = 9
 BOX = (0.25, 0.30, 0.60, 0.70)
+POINT = (0.42, 0.50)
 
 
 def picture(side, frame):
@@ -187,6 +188,21 @@ def weights(model):
     return result
 
 
+def cutouts(model, features, sizes):
+    """Все ответы на вопрос, что под точкой, как их считает SAM2ImagePredictor."""
+    picture = [f[:, 0].T.reshape(1, -1, *size) for f, size in zip(features, sizes)]
+    coarse = picture[-1] + model.no_mem_embed.reshape(1, -1, 1, 1)
+    # Программа сама прибавляет к точке половину пикселя.
+    point = torch.tensor([[POINT]]) * model.image_size
+    sparse, dense = model.sam_prompt_encoder(
+        points=(point, torch.tensor([[1]])), boxes=None, masks=None)
+    shapes, qualities, _, _ = model.sam_mask_decoder(
+        image_embeddings=coarse, image_pe=model.sam_prompt_encoder.get_dense_pe(),
+        sparse_prompt_embeddings=sparse, dense_prompt_embeddings=dense,
+        multimask_output=True, repeat_image=False, high_res_features=picture[:-1])
+    return {"test.cutouts": shapes[0].flatten(1), "test.qualities": qualities[0]}
+
+
 @torch.inference_mode()
 def answers(model):
     """Прогон по кадрам: рамка на первом, дальше сеть ищет сама."""
@@ -201,6 +217,7 @@ def answers(model):
             points = {"point_coords": corners, "point_labels": torch.tensor([[2, 3]])}
             for name, feature in zip(["fine", "middle", "coarse"], features):
                 result[f"test.{name}"] = feature[:, 0]
+            result.update(cutouts(model, features, sizes))
         out = model.track_step(
             frame_idx=frame,
             is_init_cond_frame=frame == 0,
