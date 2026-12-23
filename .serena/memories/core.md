@@ -18,6 +18,7 @@ Owner decisions (binding):
 - `src/ui` panels return typed actions, never mutate the document. Control rules: `mem:conventions`. Inspector `mem:contextual-inspector`, canvas `mem:canvas-transforms`, layout `mem:workspace-layout`, timeline `mem:timeline-geometry`, `mem:timeline-interaction`, `mem:snapping-links-markers`, viewport caches `mem:viewport-caches`.
 - `crates/gpu` Vulkan device, frame graph, canvas pool, window output; `src/painter` draws egui with it: `mem:gpu`. Picture effects and pass fusion: `mem:effects-fusion`. Effect descriptions and knobs, `crates/effect-catalog`: `mem:effect-catalog`. Colour spaces, `crates/color`, highlights: `mem:color`. Scopes: `mem:scopes`.
 - `crates/neural` neural networks on `crates/gpu` (voice cleanup first): `mem:neural`.
+- Object tracking and things that follow objects: `mem:tracking`.
 - Compound clips (nested montages, `SequenceId`, `Material`): `mem:compound-clips`.
 - Titles (letters, fonts, styles, typing on the frame): `mem:titles`.
 - Sound mix (volume line, tracks, mixer, limiter, meters) and the sound plan: `mem:sound`.

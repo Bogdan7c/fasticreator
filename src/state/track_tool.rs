@@ -5,7 +5,8 @@ use crate::model::{
     ids::{ClipId, ObjectId},
     mask::MaskVector,
     project::{DrawnBox, TrackFor},
-    tracking::{MotionPath, Outline},
+    time::Time,
+    tracking::{MotionPath, Outline, Pose},
 };
 
 /// Идущий поиск глазами панелей.
@@ -22,6 +23,31 @@ pub struct Search {
     pub share: f32,
     /// Что уже найдено. `None` — ещё ни одного кадра.
     pub path: Option<MotionPath>,
+    /// Предмет документа, чей путь чинят. `None` — ищут новый.
+    pub repairs: Option<ObjectId>,
+}
+
+/// За что держат рамку, которую поправляют.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BoxGrip {
+    pub part: BoxPart,
+    /// Где её взяли и где она тогда стояла, в пикселях проекта от середины кадра.
+    pub from: MaskVector,
+    pub pose: Pose,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoxPart {
+    Body,
+    Corner,
+}
+
+/// Поправка рамки открытого предмета. В документ она не попадает: это место, откуда искать.
+#[derive(Debug, Clone, Default)]
+struct Fixing {
+    /// Рамка и момент монтажа, в который её поставили. На другом кадре она ничего не значит.
+    moved: Option<(Time, Pose)>,
+    grip: Option<BoxGrip>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -34,6 +60,8 @@ pub struct TrackTool {
     drawn: Option<(TrackFor, DrawnBox)>,
     /// Предмет, чьи рамка и путь видны на кадре.
     open: Option<ObjectId>,
+    /// Рамку открытого предмета поправляют.
+    fixing: Option<Fixing>,
     pub searches: Vec<Search>,
 }
 
@@ -49,6 +77,7 @@ impl TrackTool {
     pub const fn draw(&mut self, subject: TrackFor) {
         self.subject = Some(subject);
         self.corner = None;
+        self.fixing = None;
     }
 
     /// Убирает инструмент с кадра. Идущие поиски продолжаются.
@@ -86,10 +115,67 @@ impl TrackTool {
 
     pub const fn open(&mut self, object: ObjectId) {
         self.open = Some(object);
+        self.fixing = None;
     }
 
     pub const fn close_object(&mut self) {
         self.open = None;
+        self.fixing = None;
+    }
+
+    /// Открывает предмет и даёт поправить его рамку.
+    pub fn fix(&mut self, object: ObjectId) {
+        if self.fixed_object() != Some(object) {
+            self.close();
+            self.open(object);
+            self.fixing = Some(Fixing::default());
+        }
+    }
+
+    /// Рамка встала на место. Путь остаётся на виду.
+    pub const fn stop_fixing(&mut self) {
+        self.fixing = None;
+    }
+
+    /// Предмет, чью рамку поправляют.
+    pub const fn fixed_object(&self) -> Option<ObjectId> {
+        match &self.fixing {
+            Some(_) => self.open,
+            None => None,
+        }
+    }
+
+    pub fn move_box(&mut self, at: Time, pose: Pose) {
+        if let Some(fixing) = &mut self.fixing {
+            fixing.moved = Some((at, pose));
+        }
+    }
+
+    /// Поправка починке больше не нужна: дальше рамка стоит там, где её нашли.
+    pub const fn forget_moved_box(&mut self) {
+        if let Some(fixing) = &mut self.fixing {
+            fixing.moved = None;
+        }
+    }
+
+    /// Куда поставили рамку на кадре `at`.
+    pub fn moved_box(&self, at: Time) -> Option<Pose> {
+        let (moved_at, pose) = self.fixing.as_ref()?.moved?;
+        (moved_at == at).then_some(pose)
+    }
+
+    pub const fn hold_box(&mut self, grip: Option<BoxGrip>) {
+        if let Some(fixing) = &mut self.fixing {
+            fixing.grip = grip;
+        }
+    }
+
+    pub fn held_box(&self) -> Option<BoxGrip> {
+        self.fixing.as_ref()?.grip
+    }
+
+    pub fn is_repairing(&self, object: ObjectId) -> bool {
+        self.searches.iter().any(|it| it.repairs == Some(object))
     }
 
     /// Поиски на клипе `clip` или для него.
@@ -102,6 +188,29 @@ impl TrackTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moved_box_belongs_to_its_frame_and_to_the_fixing() {
+        let mut tool = TrackTool::default();
+        let object = ObjectId::from_value(3);
+        let (here, there) = (Time::ZERO, Time::from_ticks(5));
+        let pose = Pose {
+            place: MaskVector::new(4.0, 2.0),
+            scale: 1.0,
+            rotation: 0.0,
+        };
+        tool.open(object);
+        tool.move_box(here, pose);
+        assert_eq!(tool.moved_box(here), None, "рамку ещё не поправляют");
+        tool.fix(object);
+        tool.move_box(here, pose);
+        tool.fix(object);
+        assert_eq!(tool.moved_box(here), Some(pose));
+        assert_eq!(tool.moved_box(there), None);
+        tool.draw(TrackFor::Clip(ClipId::from_value(1)));
+        assert_eq!(tool.fixed_object(), None);
+        assert_eq!(tool.open_object(), Some(object));
+    }
 
     #[test]
     fn a_finished_box_is_given_once() {

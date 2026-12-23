@@ -1,6 +1,10 @@
 //! Полоски под выделенным клипом: где предмет найден, где трекер сомневается и где предмета не
 //! видно. Там же виден ход поиска.
-use super::{TimelineAction, clips::ClipsContext};
+use super::{
+    TimelineAction,
+    clips::ClipsContext,
+    repair_bar::{self, RepairBar},
+};
 use crate::{
     model::{
         ids::{ClipId, ObjectId},
@@ -36,6 +40,9 @@ pub(super) struct ObjectLanes<'a> {
     /// Дорожка, под которой они стоят.
     row: usize,
     lanes: Vec<Lane<'a>>,
+    /// Плашка починки: пока рамку поправляют, она стоит под полосками.
+    repair: Option<RepairBar>,
+    playhead: Time,
 }
 
 struct Lane<'a> {
@@ -76,6 +83,8 @@ impl<'a> ObjectLanes<'a> {
         let mut lanes: Vec<_> = objects
             .into_iter()
             .filter(|object| Some(object.source()) == host.media_source())
+            // Полоску предмета, который чинят, рисует его поиск.
+            .filter(|object| !state.track_tool.is_repairing(object.id()))
             .map(|object| Lane {
                 name: object.name().to_owned(),
                 shown: document.object_on_clip(host.id(), object.path(), object.outline()),
@@ -98,12 +107,28 @@ impl<'a> ObjectLanes<'a> {
                 },
             }
         }));
-        (!lanes.is_empty()).then_some(Self { row, lanes })
+        let tool = &state.track_tool;
+        let repair = tool.fixed_object().map(|object| {
+            if tool.is_repairing(object) {
+                return RepairBar::Busy;
+            }
+            document
+                .stretch_to_repair(host.id(), object, playhead)
+                .map_or(RepairBar::Away, |stretch| RepairBar::At(stretch.trust))
+        });
+        (!lanes.is_empty()).then_some(Self {
+            row,
+            lanes,
+            repair,
+            playhead,
+        })
     }
 
     /// Строка дорожки и сколько места нужно под ней.
     pub(super) fn room(&self) -> (usize, f32) {
-        (self.row, self.lanes.len() as f32 * LANE_HEIGHT)
+        let lanes = self.lanes.len() as f32 * LANE_HEIGHT;
+        let bar = self.repair.map_or(0.0, |_| repair_bar::HEIGHT);
+        (self.row, lanes + bar)
     }
 
     /// Рисует полоски и отдаёт просьбу к слежению.
@@ -124,6 +149,12 @@ impl<'a> ObjectLanes<'a> {
             if ui.is_rect_visible(area) {
                 lane.show(ui, ctx, area, open, actions);
             }
+        }
+        if let Some(repair) = self.repair {
+            let y = Rangef::new(room.max - repair_bar::HEIGHT, room.max);
+            let area = Rect::from_x_y_ranges(ui.max_rect().x_range(), y);
+            let playhead = ctx.frame.screen_x(ctx.view, self.playhead);
+            repair.show(ui, ctx, area, playhead, actions);
         }
     }
 }
@@ -182,11 +213,11 @@ impl Lane<'_> {
                     && let Some(pointer) = response.interact_pointer_pos()
                 {
                     let on_strip = seen.contains(pointer.x);
-                    // Щелчок по названию закрывает открытый путь, по полоске — ведёт к месту.
-                    actions.push(TimelineAction::Track(if is_open && !on_strip {
-                        TrackRequest::Close
-                    } else {
-                        TrackRequest::Open(object)
+                    // По названию путь показывают и убирают, по полоске — чинят это место.
+                    actions.push(TimelineAction::Track(match (on_strip, is_open) {
+                        (true, _) => TrackRequest::Fix(object),
+                        (false, true) => TrackRequest::Close,
+                        (false, false) => TrackRequest::Open(object),
                     }));
                     if on_strip {
                         let at = ctx.frame.time_at_screen_x(ctx.view, pointer.x);

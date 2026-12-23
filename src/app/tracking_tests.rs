@@ -4,20 +4,22 @@ use crate::{
     editor::DocumentOrigin,
     engine::to_media_time,
     model::{
+        self,
         ids::{ClipId, ObjectId},
         mask::MaskParameter,
         media::{MediaKind, MediaSourceSpec, MediaStreams},
-        project::{ClipSpec, Project, Speed, TrackKind},
+        project::{ClipSpec, Project, Speed, TrackKind, TrackingEdit},
         settings::{FrameSize, ProjectSettings},
         time::{Time, TimeRange},
         tracking::WhenHidden,
     },
+    ui::inspector::TrackRequest,
 };
 use egui::{Event, Key, Modifiers, Pos2, Vec2, accesskit::Role};
 use egui_kittest::kittest::{By, Queryable as _};
 use media_engine::{
     error::EngineError,
-    tracking::{Sighting, TrackingProgress, Trust},
+    tracking::{Sighting, TrackOrder, TrackingProgress, Trust},
 };
 
 /// Кадров в найденном пути: восемь секунд по тридцать.
@@ -363,4 +365,128 @@ fn the_strip_under_the_clip_jumps_to_a_moment_and_cancels_a_search() {
     window.app().state.clear_selection();
     window.settle();
     assert!(window.harness.query_by_label(&label).is_none());
+}
+
+/// Окно с найденным предметом, который с четвёртой по пятую секунду не видно; плеер стоит там же.
+fn lost_for_a_second() -> (Window, ObjectId) {
+    let (mut window, _) = opened();
+    window.click("Track an object");
+    draw_box(&mut window);
+    finish(&mut window);
+    let object = objects(&window)[0].0;
+    window.seek(4.5);
+    window.app().follow_track_request(TrackRequest::Fix(object));
+    window.settle();
+    (window, object)
+}
+
+fn trust_at(window: &Window, object: ObjectId, at: f64) -> Option<model::tracking::Trust> {
+    let objects = window.harness.state().document().tracked_objects();
+    objects.get(object).unwrap().path().trust_at(seconds(at))
+}
+
+fn place_at(window: &Window, object: ObjectId, at: f64) -> f32 {
+    let objects = window.harness.state().document().tracked_objects();
+    let path = objects.get(object).unwrap().path();
+    path.pose_at(seconds(at)).place.x
+}
+
+/// Кадры, которые движок нашёл бы по заказу: предмет стоит на месте рамки.
+fn found_for(order: &TrackOrder) -> Vec<Sighting> {
+    let frames = sightings(FRAMES).into_iter();
+    let frames = frames.filter(|it| order.span.start <= it.from && it.from < order.span.end);
+    frames
+        .map(|sighting| Sighting {
+            center: order.outline.center,
+            trust: Trust::Sure,
+            ..sighting
+        })
+        .collect()
+}
+
+#[test]
+fn a_bad_part_is_tracked_again_from_the_box_put_back() {
+    let (mut window, object) = lost_for_a_second();
+    let frame = window.harness.get_by_label("Box to put back").rect();
+    // Предмет ушёл на 0,045 ширины вправо от середины; рамку ведут вниз.
+    let on_box = frame.center() + Vec2::new(20.0, 0.0);
+    drag(&mut window, on_box, Vec2::new(0.0, 60.0));
+    window.click("Track again");
+    let order = {
+        let state = window.app().fake_tracker.state();
+        let mut orders = state.orders.values().cloned();
+        orders.next().expect("починка стала заказом")
+    };
+    assert!((order.outline.center[0] - 0.045).abs() < 2e-3);
+    assert!(order.outline.center[1] > 0.02, "рамку опустили");
+    assert_eq!(order.at, to_media_time(seconds(4.5)));
+    assert!(order.span.start < to_media_time(seconds(4.0)));
+    assert!(order.span.start > to_media_time(seconds(3.9)));
+    assert!(order.span.end > to_media_time(seconds(5.0)));
+    assert!(order.span.end < to_media_time(seconds(5.1)));
+    assert!(
+        window.harness.query_by_label("Track again").is_none(),
+        "вторую починку поверх первой не просят"
+    );
+    let before = place_at(&window, object, 7.0);
+    let progress = TrackingProgress {
+        sightings: found_for(&order),
+        share: 1.0,
+        outcome: Some(Ok(())),
+    };
+    answer(&mut window, progress);
+    let sure = Some(model::tracking::Trust::Sure);
+    assert_eq!(trust_at(&window, object, 4.5), sure);
+    assert_eq!(
+        place_at(&window, object, 7.0),
+        before,
+        "остальное не тронуто"
+    );
+    assert_eq!(objects(&window).len(), 1);
+    window.press(Modifiers::CTRL, Key::Z);
+    let hidden = Some(model::tracking::Trust::Hidden);
+    assert_eq!(trust_at(&window, object, 4.5), hidden, "одна отмена");
+}
+
+#[test]
+fn a_bad_part_is_glided_across_and_a_good_one_can_be_redone_from_here() {
+    let (mut window, object) = lost_for_a_second();
+    window.click("Glide across");
+    let sure = Some(model::tracking::Trust::Sure);
+    assert_eq!(trust_at(&window, object, 4.5), sure);
+    // Кадр стал хорошим: теперь с него можно только пересчитать остаток.
+    window.click("Track from here");
+    let span = {
+        let state = window.app().fake_tracker.state();
+        state.orders.values().next().unwrap().span
+    };
+    assert_eq!(span.start, to_media_time(seconds(4.5)));
+    assert_eq!(span.end, to_media_time(seconds(8.0)));
+    // Предмет убрали, пока его чинили: находка молча пропадает.
+    let remove = TrackingEdit::Remove { object };
+    window.app().edit_tracking(remove);
+    finish(&mut window);
+    assert!(objects(&window).is_empty());
+}
+
+#[test]
+fn fixing_is_left_by_the_button_escape_or_another_selection() {
+    let (mut window, object) = lost_for_a_second();
+    let fixed = |window: &mut Window| window.app().state.track_tool.fixed_object();
+    // Мимо кнопки: под полоской предмета клипов нет, и поправка не должна пропасть.
+    let button = window.harness.get_by_label("Track again").rect();
+    let beside = button.left_center() - Vec2::new(30.0, 0.0);
+    window.click_at(beside, PRIMARY, Modifiers::NONE);
+    assert_eq!(fixed(&mut window), Some(object));
+    window.click("Finish fixing the track");
+    assert_eq!(fixed(&mut window), None);
+    assert!(window.harness.query_by_label("Track again").is_none());
+    window.app().follow_track_request(TrackRequest::Fix(object));
+    window.settle();
+    window.press(Modifiers::NONE, Key::Escape);
+    assert_eq!(fixed(&mut window), None);
+    window.app().follow_track_request(TrackRequest::Fix(object));
+    window.app().state.clear_selection();
+    window.settle();
+    assert_eq!(fixed(&mut window), None);
 }

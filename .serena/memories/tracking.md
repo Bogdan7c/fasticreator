@@ -1,0 +1,13 @@
+# Object tracking (December 2026)
+
+Human-readable: `docs/tracking.md` (decisions, module table, model measurements), user text in `docs/editing.md`.
+
+- Engine `crates/media-engine/src/tracking`: `Tracker` thread, `TrackOrder` (file, frame, outline, span) -> `TrackingProgress`. Classical GPU tracking, no network yet.
+- Document: `model/tracking` (`MotionPath` in file time and picture-width shares, `Follow`, `repair`), `model/project/{tracking,sights,trackable,track_repair}.rs`. `Clip::shown_style_at/shown_mask_at` with `Project::sights_of` is the ONLY answer to "where is it on screen": player, handles and export.
+- Poses are relative to the first outline forever. A corrected box is only a start for a new search (`TrackRepair.start`), so followers do not jump. `TrackingEdit::Mend` replaces the path only.
+- `stretch_at`: shaky run = that run; sure frame = up to the path end; outside = rest of the clip. `with_neighbours` adds one known frame per side to align seams; a sure stretch gets none, or the seam would cancel the owner's correction.
+- App: `app/tracking_desk.rs` (jobs, one undo per result, waits for an open gesture), `app/tracking_repair.rs`, `state/track_tool.rs` (box, fixing, running searches; never in the document), bridge `engine/object_tracking.rs` with `fake::FakeObjectTracking`.
+- Drags on followed clips/masks go through `editor/follow_edit.rs` (screen position -> own knobs).
+- UI: `ui/preview/{track_canvas,track_fix_canvas}.rs`, `ui/inspector/{tracks,follow}.rs`, `ui/timeline/{object_lanes,repair_bar}.rs`. Lanes make room under a track through `rows::make_room`; their owner changes only with no mouse button down.
+- Tests: `app/tracking_tests.rs` (window, fake tracker), `engine/follow_tests.rs` (title and mask really move in the engine), `model/tracking/scene.rs` is the shared scene.
+- Not trackable: stills, freeze frames, objects inside compound clips from outside.

@@ -9,11 +9,18 @@ use std::sync::Arc;
 /// За сколько привязанное гаснет перед тем, как предмет скроется, и загорается после.
 const FADE: Time = Time::from_ticks(TICKS_PER_SECOND / 5);
 /// Пропажа короче этой — моргание трекера: путь через неё проходит насквозь.
-const BLINK: Time = Time::from_ticks(TICKS_PER_SECOND * 3 / 20);
+pub(super) const BLINK: Time = Time::from_ticks(TICKS_PER_SECOND * 3 / 20);
 /// Разброс усреднения при полном сглаживании.
 const SMOOTHEST_SECONDS: f64 = 0.5;
 /// Дальше стольких разбросов вклад кадра уже не заметен.
 const SPREADS: f64 = 2.5;
+
+/// Никуда не сдвинуто.
+pub(in crate::model) const NOWHERE: Pose = Pose {
+    place: MaskVector::ZERO,
+    scale: 1.0,
+    rotation: 0.0,
+};
 
 /// Насколько можно верить положению.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,13 +117,16 @@ impl MotionPath {
         let points = &self.0.points;
         let next = points.partition_point(|point| point.from <= at);
         let shown = points.get(next.checked_sub(1)?)?;
-        if next == points.len() && points.len() > 1 {
-            // Когда кончается последний кадр, путь не знает: считаем его не длиннее прежних.
-            let before = points[points.len() - 2].from;
-            let end = 2 * shown.from.ticks() - before.ticks();
-            (at.ticks() < end).then_some(())?;
+        (at < self.end()).then_some(shown.trust)
+    }
+
+    /// Когда кончается последний кадр. Сам путь этого не знает: считаем его не длиннее прежнего,
+    /// а единственный кадр — бесконечным.
+    pub(super) fn end(&self) -> Time {
+        match self.points() {
+            [.., before, last] => Time::from_ticks(2 * last.from.ticks() - before.from.ticks()),
+            _ => Time::from_ticks(i64::MAX),
         }
-        Some(shown.trust)
     }
 
     /// Среднее по соседним кадрам. Окно всегда симметрично, иначе привязанное отставало бы.
@@ -223,7 +233,7 @@ impl Pose {
         numbers.iter().all(|number| number.is_finite()) && self.scale > 0.0
     }
 
-    fn toward(&self, other: &Self, share: f32) -> Self {
+    pub(super) fn toward(&self, other: &Self, share: f32) -> Self {
         Self::average([(1.0 - share, *self), (share, *other)])
     }
 

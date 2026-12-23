@@ -108,6 +108,7 @@ mod mask_actions;
 mod preview;
 mod title_actions;
 mod tracking_desk;
+mod tracking_repair;
 mod voice_actions;
 mod voice_cleaning;
 mod voice_recording;

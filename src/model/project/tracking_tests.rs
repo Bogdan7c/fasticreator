@@ -113,10 +113,8 @@ fn tracking_again_keeps_the_links_and_the_name() {
     scene.follow_from(0.0, |_| {});
     let object = scene.object;
     let points = path().points()[..300].to_vec();
-    let retrack = TrackingEdit::Retrack {
+    let retrack = TrackingEdit::Mend {
         object,
-        drawn_at: seconds(1.0),
-        outline: object_spec(scene.media).outline,
         path: MotionPath::new(points).unwrap(),
     };
     scene.project.edit_tracking(retrack).unwrap();

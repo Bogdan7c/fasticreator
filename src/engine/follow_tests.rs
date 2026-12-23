@@ -74,10 +74,8 @@ fn tracking_again_changes_what_is_played() {
     let before = PlaybackPlan::snapshot(&scene.project).unwrap();
     let mut points = path().points().to_vec();
     points[10].pose.place.x += 0.1;
-    let retrack = TrackingEdit::Retrack {
+    let retrack = TrackingEdit::Mend {
         object: scene.object,
-        drawn_at: seconds(0.0),
-        outline: object_spec(scene.media).outline,
         path: MotionPath::new(points).unwrap(),
     };
     let same = PlaybackPlan::snapshot(&scene.project).unwrap();

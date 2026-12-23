@@ -1,9 +1,10 @@
 //! Слежение на кадре: рамка, которой обводят предмет, и путь того, за чем уже следят.
 use super::{
     canvas::{
-        CROP_BUTTON_WIDTH, CanvasPlacement, ViewportTransform, clip_in_sight, overlay_button,
+        CROP_BUTTON_WIDTH, CanvasPlacement, HANDLE_SIZE, ViewportTransform, clip_in_sight,
+        overlay_button,
     },
-    hint,
+    hint, track_fix_canvas,
 };
 use crate::{
     config::AppConfig,
@@ -16,7 +17,8 @@ use crate::{
     state::{UiState, canvas::ProjectPoint},
 };
 use egui::{
-    CursorIcon, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType,
+    CursorIcon, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
+    WidgetType,
 };
 
 /// Рамка меньше этого, в точках экрана, — случайный щелчок.
@@ -53,7 +55,7 @@ pub(super) fn show(
     let at = document.shown_time(state.player.playhead());
     paint_objects(&brush, state, document, at);
     let Some(subject) = state.track_tool.subject() else {
-        return Stage::Free;
+        return fix(ui, placement, &brush, state, document, at);
     };
     // Клип, для которого ищут, удалили или выделили другой: обводить больше незачем.
     let is_wanted = document
@@ -73,16 +75,49 @@ pub(super) fn show(
     Stage::Taken
 }
 
+/// Рамку открытого предмета возвращают на место. Без просьбы кадр остаётся другим инструментам.
+fn fix(
+    ui: &mut Ui,
+    placement: &CanvasPlacement,
+    brush: &Brush<'_>,
+    state: &mut UiState,
+    document: &Project,
+    at: Time,
+) -> Stage {
+    if state.track_tool.fixed_object().is_none() {
+        return Stage::Free;
+    }
+    let Some(shown) = open_on_clip(state, document, at) else {
+        // Выделили другое или предмета больше нет: возвращать нечего.
+        state.track_tool.stop_fixing();
+        return Stage::Free;
+    };
+    let is_repairing = state
+        .track_tool
+        .open_object()
+        .is_some_and(|object| state.track_tool.is_repairing(object));
+    let is_seen = !is_repairing && clip_in_sight(document, shown.clip().id(), at).is_some();
+    let shown = is_seen.then_some(&shown);
+    track_fix_canvas::show(ui, placement, brush, state, shown, at);
+    Stage::Taken
+}
+
+/// Открытый предмет на том клипе, который показывает его рядом с выделенным.
+fn open_on_clip<'a>(state: &UiState, document: &'a Project, at: Time) -> Option<ObjectOnClip<'a>> {
+    let selected = document.sole_subject(state.selection().clips())?;
+    let object = state.track_tool.open_object()?;
+    let host = document.host_near(selected.id(), object, at)?;
+    let known = document.tracked_objects().get(object)?;
+    document.object_on_clip(host.id(), known.path(), known.outline())
+}
+
 /// Ведёт рамку от нажатия до отпускания.
 fn draw_box(ui: &mut Ui, stage: Rect, brush: &Brush<'_>, state: &mut UiState) {
     let id = ui.make_persistent_id("preview_track_box");
     let response = ui.interact(stage, id, Sense::drag());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Object on the frame"));
     ui.set_cursor_icon(CursorIcon::Crosshair);
-    let place = |pointer| {
-        let ProjectPoint { x, y } = brush.viewport.viewport_to_project(pointer);
-        MaskVector::new(x, y)
-    };
+    let place = |pointer| brush.in_project(pointer);
     let pointer = response.interact_pointer_pos();
     let is_pressed = ui.input(|input| input.pointer.primary_pressed());
     if response.is_pointer_button_down_on()
@@ -132,14 +167,16 @@ fn paint_objects(brush: &Brush<'_>, state: &UiState, document: &Project, at: Tim
             paint_object(brush, document, &shown, at);
         }
     }
-    let host = tool
-        .open_object()
-        .and_then(|object| Some((object, document.host_near(selected.id(), object, at)?.id())));
-    if let Some((object, host)) = host
-        && let Some(known) = document.tracked_objects().get(object)
-        && let Some(shown) = document.object_on_clip(host, known.path(), known.outline())
+    // Предмет, который чинят, уже показал поиск, а поправляемую рамку рисует её инструмент.
+    let open = tool.open_object().filter(|it| !tool.is_repairing(*it));
+    if open.is_some()
+        && let Some(shown) = open_on_clip(state, document, at)
     {
-        paint_object(brush, document, &shown, at);
+        if tool.fixed_object().is_some() {
+            brush.path(&shown);
+        } else {
+            paint_object(brush, document, &shown, at);
+        }
     }
 }
 
@@ -151,25 +188,46 @@ fn paint_object(brush: &Brush<'_>, document: &Project, shown: &ObjectOnClip<'_>,
     let Some(trust) = shown.trust_at(at) else {
         return;
     };
-    let corners = shown.corners_at(at).map(|corner| brush.on_screen(corner));
-    let mut outline = corners.to_vec();
-    outline.push(corners[0]);
+    let corners = shown.corners_of(&shown.pose_at(at));
+    let corners = corners.map(|corner| brush.on_screen(corner));
     // Пунктир: предмета не видно, и рамка стоит по догадке.
     if trust == Trust::Hidden {
-        brush.dashes(&outline);
+        brush.dashes(&closed(&corners));
     } else {
-        brush.line(outline, LINE);
+        brush.outline(&corners);
     }
 }
 
-struct Brush<'a> {
-    painter: Painter,
+fn closed(corners: &[Pos2; 4]) -> Vec<Pos2> {
+    let mut outline = corners.to_vec();
+    outline.push(corners[0]);
+    outline
+}
+
+pub(super) struct Brush<'a> {
+    pub(super) painter: Painter,
     viewport: ViewportTransform,
-    config: &'a AppConfig,
+    pub(super) config: &'a AppConfig,
 }
 
 impl Brush<'_> {
-    fn on_screen(&self, place: MaskVector) -> Pos2 {
+    pub(super) fn in_project(&self, pointer: Pos2) -> MaskVector {
+        let ProjectPoint { x, y } = self.viewport.viewport_to_project(pointer);
+        MaskVector::new(x, y)
+    }
+
+    pub(super) fn outline(&self, corners: &[Pos2; 4]) {
+        self.line(closed(corners), LINE);
+    }
+
+    /// Уголок, за который рамку тянут.
+    pub(super) fn handle(&self, corner: Pos2) {
+        let theme = &self.config.theme;
+        let area = Rect::from_center_size(corner, Vec2::splat(HANDLE_SIZE));
+        self.painter.rect_filled(area, 2.0, theme.overlay_text);
+    }
+
+    pub(super) fn on_screen(&self, place: MaskVector) -> Pos2 {
         let point = ProjectPoint {
             x: place.x,
             y: place.y,

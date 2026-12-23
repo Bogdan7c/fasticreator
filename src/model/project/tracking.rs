@@ -4,9 +4,8 @@ use crate::model::{
     effects::EffectTarget,
     ids::{ClipId, MaskId, MediaId, ObjectId},
     keyframe::StyleParameter,
-    mask::MaskVector,
     time::Time,
-    tracking::{Follow, MotionPath, ObjectSpec, Outline, Pose, TrackedObjects, WhenHidden},
+    tracking::{Follow, MotionPath, NOWHERE, ObjectSpec, TrackedObjects, WhenHidden},
 };
 
 /// Что привязывают к предмету.
@@ -34,11 +33,9 @@ pub enum TrackingEdit {
         /// Момент монтажа, в который привязанное не должно сдвинуться.
         at: Time,
     },
-    /// Предмет отслежен заново.
-    Retrack {
+    /// Путь предмета починили или досчитали. Отсчёт у него прежний — от первой рамки.
+    Mend {
         object: ObjectId,
-        drawn_at: Time,
-        outline: Outline,
         path: MotionPath,
     },
     Rename {
@@ -75,12 +72,9 @@ impl Project {
                 }
                 return Ok(TrackingOutcome::Added(object));
             }
-            TrackingEdit::Retrack {
-                object,
-                drawn_at,
-                outline,
-                path,
-            } => self.retrack_object(object, drawn_at, outline, path),
+            TrackingEdit::Mend { object, path } => {
+                self.change_object(object, |spec| spec.path = path)
+            }
             TrackingEdit::Rename { object, name } => self.rename_object(object, &name),
             TrackingEdit::Remove { object } => self.remove_tracked_object(object),
             TrackingEdit::Follow {
@@ -143,24 +137,6 @@ impl Project {
         }
         self.objects.put(id, spec);
         Ok(())
-    }
-
-    /// Предмет отслежен заново. Привязки к нему остаются на своих местах.
-    fn retrack_object(
-        &mut self,
-        object: ObjectId,
-        drawn_at: Time,
-        outline: Outline,
-        path: MotionPath,
-    ) -> Result<EditOutcome, ClipOpError> {
-        if !outline.is_sound() {
-            return Err(ClipOpError::FollowRejected);
-        }
-        self.change_object(object, |spec| {
-            spec.drawn_at = drawn_at;
-            spec.outline = outline;
-            spec.path = path;
-        })
     }
 
     fn rename_object(&mut self, object: ObjectId, name: &str) -> Result<EditOutcome, ClipOpError> {
@@ -265,18 +241,13 @@ impl Project {
     ) -> Option<Follow> {
         // Настоящее место предмета, даже если его сейчас не видно.
         const PLAIN: WhenHidden = WhenHidden::Continue;
-        let nowhere = Pose {
-            place: MaskVector::ZERO,
-            scale: 1.0,
-            rotation: 0.0,
-        };
         // Примеряем привязку на копии документа: место предмета считает тот же код, что и на
         // экране, вместе со всеми правилами о том, какой клип его показывает.
         let mut trial = self.clone();
         let clip = follower.clip();
         let mut follow = match follower {
-            Follower::Clip(_) => Follow::beside(object, nowhere),
-            Follower::Mask { .. } => Follow::covering(object, nowhere),
+            Follower::Clip(_) => Follow::beside(object, NOWHERE),
+            Follower::Mask { .. } => Follow::covering(object, NOWHERE),
         };
         follow.when_hidden = PLAIN;
         let target = trial.editable_clip_mut(clip).ok()?;

@@ -57,10 +57,10 @@ pub struct TrackPlace {
 #[derive(Debug, Clone)]
 pub struct ObjectOnClip<'a> {
     clip: &'a Clip,
-    sights: ClipSights,
+    pub(super) sights: ClipSights,
     path: MotionPath,
     outline: Outline,
-    picture_width: f32,
+    pub(super) picture_width: f32,
 }
 
 impl Clip {
@@ -287,9 +287,8 @@ impl ObjectOnClip<'_> {
         })
     }
 
-    /// Углы рамки предмета по часовой стрелке.
-    pub fn corners_at(&self, at: Time) -> [MaskVector; 4] {
-        let pose = self.pose_at(at);
+    /// Углы рамки предмета, который стоит в кадре как `pose`, по часовой стрелке.
+    pub fn corners_of(&self, pose: &Pose) -> [MaskVector; 4] {
         let half = self
             .outline
             .size

@@ -23,6 +23,7 @@ mod pick_ring;
 mod title_canvas;
 mod title_keys;
 mod track_canvas;
+mod track_fix_canvas;
 
 // Импортируем базовую раскладку, геометрию, ввод и текстуру egui.
 use egui::{Align, Align2, FontId, Layout, Popup, Pos2, Rect, Sense, Ui, Vec2, load::SizedTexture};

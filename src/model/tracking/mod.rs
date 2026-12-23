@@ -3,6 +3,7 @@
 //! | Модуль | За что отвечает |
 //! | --- | --- |
 //! | `path` | Путь предмета по кадрам файла: пропуски, сглаживание |
+//! | `repair` | Какой кусок пути пересчитать и как вшить новый |
 //! | `follow` | Что привязанное перенимает у предмета |
 //!
 //! Путь записан во времени файла и в долях его картинки. Клип с этим файлом можно резать,
@@ -10,11 +11,14 @@
 //! [`crate::model::project::ClipSights`]: и плееру, и рамкам на картинке, и экспорту.
 mod follow;
 mod path;
+mod repair;
 
 pub use follow::{Carry, Follow, USUAL_SMOOTHING, WhenHidden};
 pub use path::{MotionPath, PathPoint, Sight, Trust};
 
-pub(in crate::model) use path::presence_beyond;
+pub use repair::{Patch, Stretch};
+
+pub(in crate::model) use path::{NOWHERE, presence_beyond};
 
 use crate::model::{
     ids::{MediaId, ObjectId},

@@ -34,7 +34,7 @@ use crate::editor::style_edit::EditMoment;
 
 pub(super) const CROP_BUTTON_WIDTH: f32 = 60.0;
 // Экранный размер hit-зоны угловых handles. Это размер интеракции, а не смещение изображения.
-const HANDLE_SIZE: f32 = 12.0;
+pub(super) const HANDLE_SIZE: f32 = 12.0;
 /// Черта посередине стороны показывает, что рамку обрезки можно тянуть и за сторону.
 const EDGE_HANDLE_LENGTH: f32 = 28.0;
 const EDGE_HANDLE_WIDTH: f32 = 5.0;

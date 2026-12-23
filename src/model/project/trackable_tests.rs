@@ -32,7 +32,8 @@ fn a_box_on_the_screen_finds_the_picture_under_it() {
     }]);
     let project = &scene.project;
     let shown = project.object_on_clip(scene.clip, &still.unwrap(), &place.outline);
-    let corner = shown.unwrap().corners_at(seconds(3.0))[0];
+    let shown = shown.unwrap();
+    let corner = shown.corners_of(&shown.pose_at(seconds(3.0)))[0];
     let known = BOX.center.minus(BOX.size.times(0.5));
     assert!(corner.minus(known).length() < 0.05, "{corner:?}");
 }
