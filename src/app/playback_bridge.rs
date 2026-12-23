@@ -373,6 +373,11 @@ impl PlaybackBridge {
         self.trials.poll()
     }
 
+    /// Просит проверить эффекты, которых в монтаже ещё нет: в библиотеку они войдут после пробы.
+    pub(super) fn try_effects(&mut self, effects: Vec<Arc<Effect>>) {
+        self.trials.want(effects);
+    }
+
     /// `None`: эффекту проба не нужна.
     pub(super) fn effect_standing(&self, effect: &Effect) -> Option<&EffectStanding> {
         self.trials.standing(effect)

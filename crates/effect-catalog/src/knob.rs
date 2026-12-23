@@ -123,7 +123,7 @@ impl Effect {
 }
 
 /// На что действует эффект: от этого зависит, какому клипу его можно назначить.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EffectTarget {
     Picture,
     Sound,

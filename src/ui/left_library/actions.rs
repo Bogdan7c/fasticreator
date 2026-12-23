@@ -10,7 +10,7 @@
 // Импортируем устойчивые идентификаторы: намерения адресуются значениями.
 use crate::captions::CaptionLength;
 use crate::library::CreativeEntry;
-use crate::model::creative::{EffectKind, TransitionKind};
+use crate::model::creative::TransitionKind;
 use crate::model::ids::{CompoundId, MediaId};
 use crate::model::project::{Material, SourceEdit};
 use crate::model::speech_fixes::SpeechFix;
@@ -19,6 +19,7 @@ use crate::state::speech_gaps::{CutGap, GapKey, GapRules};
 use crate::state::speech_selection::WordSpan;
 use crate::title_styles::StylePlace;
 use crate::ui::source_color::ColorChoice;
+use effect_catalog::Id;
 
 // Импортируем строку очереди импорта.
 use crate::library::ImportId;
@@ -78,6 +79,14 @@ pub struct SpeechCorrection {
     pub heard: TimeRange,
 }
 
+/// Чью папку показать.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EffectPlace {
+    /// Общую, где лежат все эффекты пользователя.
+    Library,
+    Effect(std::path::PathBuf),
+}
+
 // Намерение панели библиотеки.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LibraryAction {
@@ -130,9 +139,15 @@ pub enum LibraryAction {
         entry: CreativeEntry,
     },
     Transcript(TranscriptAction),
-    // Добавить typed effect/filter выбранному visual-клипу.
+    /// Показать папку эффектов или папку одного из них.
+    OpenEffectFolder(EffectPlace),
+    /// Повторить оборвавшуюся пробу эффекта из папки `folder`.
+    CheckEffectAgain {
+        folder: String,
+    },
+    /// Положить эффект на выбранный клип.
     AddClipEffect {
-        kind: EffectKind,
+        effect: Id,
     },
     // Добавить typed transition на boundary двух выбранных клипов.
     AddTransition {

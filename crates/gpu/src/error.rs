@@ -13,12 +13,39 @@ pub enum GpuError {
     Lost(String),
     #[error("не хватило видеопамяти: {0}")]
     OutOfMemory(String),
-    #[error("ошибка шейдера {label}: {reason}")]
-    Shader { label: String, reason: String },
+    #[error("ошибка шейдера {label}: {fault}")]
+    Shader { label: String, fault: ShaderFault },
     #[error("{stage}: ожидание видеокарты дольше срока")]
     Timeout { stage: &'static str },
     #[error("{stage}: {reason}")]
     Failed { stage: &'static str, reason: String },
+}
+
+/// Что не так в тексте шейдера.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShaderFault {
+    /// Суть одной строкой.
+    pub summary: String,
+    /// Строка проверенного текста, считая с единицы. `None` — место неизвестно.
+    pub line: Option<u32>,
+    /// Всё, что сказал сборщик: с выдержкой из текста.
+    pub report: String,
+}
+
+impl From<String> for ShaderFault {
+    fn from(reason: String) -> Self {
+        Self {
+            summary: reason.clone(),
+            line: None,
+            report: reason,
+        }
+    }
+}
+
+impl std::fmt::Display for ShaderFault {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.report)
+    }
 }
 
 impl GpuError {

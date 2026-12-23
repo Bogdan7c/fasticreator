@@ -50,12 +50,12 @@ pub(super) fn loop_bodies(tokens: &[Token<'_>]) -> Result<Vec<usize>, String> {
                 bodies.push(index);
                 waiting = None;
             }
-            COUNTER | CHECK => return Err(format!("имя {} занято рендером", token.text)),
+            COUNTER | CHECK => return Err(format!("the name {} is reserved", token.text)),
             _ => {}
         }
     }
     if waiting.is_some() {
-        return Err("у цикла нет тела".into());
+        return Err("a loop has no body".into());
     }
     Ok(bodies)
 }
@@ -73,8 +73,8 @@ pub(super) fn check_expansion(tokens: &[Token<'_>]) -> Result<(), String> {
         let words = expanded(name, &functions, &mut known, functions.len())?;
         if words > MAX_EXPANDED_WORDS {
             return Err(format!(
-                "функция {name} с вложенными вызовами слишком длинная: {words} слов, \
-                 а можно {MAX_EXPANDED_WORDS}"
+                "the function `{name}` is too long with its nested calls: {words} words, \
+                 the limit is {MAX_EXPANDED_WORDS}"
             ));
         }
     }
@@ -116,7 +116,7 @@ fn expanded<'a>(
         return Ok(*words);
     }
     let Some(left) = left.checked_sub(1) else {
-        return Err(format!("функция {name} вызывает сама себя"));
+        return Err(format!("the function `{name}` calls itself"));
     };
     let mut total = 0u64;
     for word in functions.get(name).into_iter().flatten() {

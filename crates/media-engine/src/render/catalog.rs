@@ -127,7 +127,7 @@ fn plan<'a>(
     let contract = passes.contract(pass.shader())?;
     let refusal = |reason: String| GpuError::Shader {
         label: pass.shader().label().to_owned(),
-        reason,
+        fault: reason.into(),
     };
     check_pictures(&contract, pass).map_err(refusal)?;
     let (size, pixels_per_unit) = canvas(settings, pass, full, pixels_per_unit);
@@ -138,12 +138,13 @@ fn plan<'a>(
             let value = field_value(settings, pass, field, pixels_per_unit)?;
             if value.length() != *length {
                 return Err(format!(
-                    "в поле {field} чисел {length}, а у ручки их {}",
+                    "`Params` field `{field}` holds {length} numbers, but its knob has {}",
                     value.length()
                 ));
             }
             // Поле нашлось у ручки или в описании, поэтому имя у него уже постоянное.
-            let name = Id::new(field).ok_or_else(|| format!("негодное имя поля {field}"))?;
+            let name =
+                Id::new(field).ok_or_else(|| format!("`{field}` is not a valid field name"))?;
             Ok((name.as_str(), value))
         })
         .collect();
@@ -158,11 +159,11 @@ fn plan<'a>(
 fn check_pictures(contract: &Contract, pass: &Pass) -> std::result::Result<(), String> {
     let inputs = contract.signature.inputs();
     if inputs.contains(&Input::Data) {
-        return Err("дополнительная картинка описывается видом цвета: Light, Grade, Screen".into());
+        return Err("take an extra picture as a colour: `Light`, `Grade` or `Screen`".into());
     }
     if inputs.len() != pass.pictures().len() {
         return Err(format!(
-            "шейдер ждёт дополнительных картинок: {}, а в `with` их {}",
+            "the shader takes {} extra pictures, but `with` lists {}",
             inputs.len(),
             pass.pictures().len()
         ));
@@ -239,13 +240,13 @@ fn field_value(
     pixels_per_unit: f64,
 ) -> std::result::Result<Value, String> {
     if let Some(value) = pass.value(field) {
-        return plain(value).ok_or_else(|| format!("постоянная {field} — не число"));
+        return plain(value).ok_or_else(|| format!("the fixed value `{field}` is not a number"));
     }
-    let unknown = || format!("в Params есть поле {field}, а такой ручки у эффекта нет");
+    let unknown = || format!("`Params` has the field `{field}`, but the effect has no such knob");
     let knob = settings.effect().knob_of_field(field).ok_or_else(unknown)?;
     let value = settings.value(knob.id()).ok_or_else(unknown)?;
     knob_numbers(knob, value, pixels_per_unit)
-        .ok_or_else(|| format!("значение ручки {field} не подходит ей по виду"))
+        .ok_or_else(|| format!("the value of the knob `{field}` has a wrong type"))
 }
 
 /// Значение ручки в единицах шейдера: доли вместо процентов, радианы вместо градусов, пиксели

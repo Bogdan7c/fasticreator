@@ -65,6 +65,9 @@ pub enum IconKind {
     Mask,
     // Корзина: удаление источника из библиотеки.
     Trash,
+    Folder,
+    /// Треугольник с восклицательным знаком: с этим что-то не так.
+    Warning,
     AlignLeft,
     AlignCenter,
     AlignRight,
@@ -400,6 +403,31 @@ pub fn draw_icon_state(
                 Pos2::new(center.x + 3.0, center.y + 5.5),
                 stroke,
             );
+        }
+        IconKind::Folder => {
+            // Язычок папки выше её правой половины.
+            let outline = [
+                (-5.5, 4.5),
+                (-5.5, -4.5),
+                (-1.5, -4.5),
+                (0.0, -2.5),
+                (5.5, -2.5),
+                (5.5, 4.5),
+            ];
+            let points = outline.map(|(x, y)| center + Vec2::new(x, y));
+            painter.add(egui::Shape::closed_line(points.to_vec(), stroke));
+        }
+        IconKind::Warning => {
+            let outline = [(0.0, -5.5), (6.0, 5.0), (-6.0, 5.0)];
+            let points = outline.map(|(x, y)| center + Vec2::new(x, y));
+            painter.add(egui::Shape::closed_line(points.to_vec(), stroke));
+            stroke_segment(
+                painter,
+                center + Vec2::new(0.0, -1.8),
+                center + Vec2::new(0.0, 1.4),
+                stroke,
+            );
+            painter.circle_filled(center + Vec2::new(0.0, 3.2), 0.8, color);
         }
         IconKind::AlignLeft => {
             stroke_segment(

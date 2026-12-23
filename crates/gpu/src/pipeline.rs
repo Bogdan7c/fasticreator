@@ -1,7 +1,7 @@
 //! Конвейер рисования: шейдер вместе с форматом цели, смешиванием и входами.
 use crate::{
     device::Device,
-    error::{GpuError, Result, Stage},
+    error::{GpuError, Result, ShaderFault, Stage},
     reflection::{Interface, ParameterSource},
     texture::Format,
 };
@@ -105,7 +105,7 @@ impl Pipeline {
         if in_command && interface.parameter_bytes > MAX_CONSTANTS {
             return Err(shader_error(
                 spec.label,
-                format!("параметры занимают больше {MAX_CONSTANTS} байт"),
+                format!("параметры занимают больше {MAX_CONSTANTS} байт").into(),
             ));
         }
         // Поля заполняются по одному: `Drop` уберёт и недостроенный конвейер.
@@ -187,14 +187,25 @@ struct CheckedShader {
 impl CheckedShader {
     fn new(label: &str, wgsl: &str) -> Result<Self> {
         let module = wgsl::parse_str(wgsl)
-            .map_err(|error| shader_error(label, error.emit_to_string(wgsl)))?;
+            .map_err(|error| ShaderFault {
+                summary: error.message().to_owned(),
+                line: error.location(wgsl).map(|place| place.line_number),
+                report: error.emit_to_string(wgsl),
+            })
+            .map_err(|fault| shader_error(label, fault))?;
         let info = valid::Validator::new(
             valid::ValidationFlags::all(),
             valid::Capabilities::IMMEDIATES,
         )
         .validate(&module)
-        .map_err(|error| shader_error(label, error.emit_to_string(wgsl)))?;
-        let interface = Interface::read(&module).map_err(|reason| shader_error(label, reason))?;
+        .map_err(|error| ShaderFault {
+            summary: innermost(error.as_inner()),
+            line: error.location(wgsl).map(|place| place.line_number),
+            report: error.emit_to_string(wgsl),
+        })
+        .map_err(|fault| shader_error(label, fault))?;
+        let interface =
+            Interface::read(&module).map_err(|reason| shader_error(label, reason.into()))?;
         Ok(Self {
             module,
             info,
@@ -203,11 +214,20 @@ impl CheckedShader {
     }
 }
 
-fn shader_error(label: &str, reason: impl std::fmt::Display) -> GpuError {
+fn shader_error(label: &str, fault: ShaderFault) -> GpuError {
     GpuError::Shader {
         label: label.to_owned(),
-        reason: reason.to_string(),
+        fault,
     }
+}
+
+/// Самая глубокая причина: внешние говорят только, в какой функции она нашлась.
+fn innermost(error: &dyn std::error::Error) -> String {
+    let mut cause = error;
+    while let Some(deeper) = cause.source() {
+        cause = deeper;
+    }
+    cause.to_string()
 }
 
 /// Обе ступени шейдера на языке Vulkan.
@@ -235,7 +255,7 @@ impl CompiledShader {
                     entry_point: entry_point.to_owned(),
                 }),
             )
-            .map_err(|error| shader_error(spec.label, error))
+            .map_err(|error| shader_error(spec.label, error.to_string().into()))
         };
         Ok(Self {
             interface,
@@ -339,7 +359,9 @@ fn create_pipeline(
     spec: &PipelineSpec<'_>,
     shader: &CompiledShader,
 ) -> Result<vk::Pipeline> {
-    let entry = |name: &str| CString::new(name).map_err(|error| shader_error(spec.label, error));
+    let entry = |name: &str| {
+        CString::new(name).map_err(|error| shader_error(spec.label, error.to_string().into()))
+    };
     let (vertex_entry, fragment_entry) = (entry(spec.vertex_entry)?, entry(spec.fragment_entry)?);
     let module = |code: &[u32]| {
         let info = vk::ShaderModuleCreateInfo::default().code(code);
@@ -423,10 +445,9 @@ fn create_pipeline(
             .create_graphics_pipelines(vk::PipelineCache::null(), &[info], None)
     };
     match created {
-        Ok(pipelines) => pipelines
-            .first()
-            .copied()
-            .ok_or_else(|| shader_error(spec.label, "драйвер не вернул конвейер")),
+        Ok(pipelines) => pipelines.first().copied().ok_or_else(|| {
+            shader_error(spec.label, "драйвер не вернул конвейер".to_owned().into())
+        }),
         Err((_, code)) => Err(GpuError::vulkan("сборка конвейера", code)),
     }
 }

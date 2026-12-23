@@ -6,7 +6,7 @@ use super::{
 };
 use crate::render::colour::Space;
 use color::Tone;
-use gpu::{Blend, Gpu, GpuError, ParameterKind, Pipeline, PipelineSpec, Topology};
+use gpu::{Blend, Gpu, GpuError, ParameterKind, Pipeline, PipelineSpec, ShaderFault, Topology};
 use std::fmt::Write as _;
 
 /// Значение ручки: одно число или несколько сразу (цвет, направление).
@@ -87,6 +87,8 @@ const COMMON_FIELDS: usize = 6;
 /// Собранный текст шейдера.
 struct Assembled {
     wgsl: String,
+    /// Строка, с которой начинаются тексты эффектов.
+    modules_at: u32,
     space: Space,
 }
 
@@ -173,7 +175,7 @@ impl Draft {
             "    color = m{index}_{function}({});",
             arguments.join(", ")
         );
-        self.modules += &source.with_prefix(&format!("m{index}_"));
+        self.modules += &source.with_prefix(&prefix(index));
         self.modules.push('\n');
         self.space = signature.gives.or(self.space);
         Ok(())
@@ -196,7 +198,7 @@ pub(super) fn check(shader: EffectShader, text: String, common: String) -> gpu::
     let label = shader.label().to_owned();
     let refusal = |reason: String| GpuError::Shader {
         label: label.clone(),
-        reason,
+        fault: reason.into(),
     };
     let source = EffectSource::parse(&text).map_err(refusal)?;
     let signature = source.signature().clone();
@@ -212,10 +214,19 @@ pub(super) fn check(shader: EffectShader, text: String, common: String) -> gpu::
         }],
         end: None,
     };
-    let facts = gpu::check_shader(&label, &recipe.assemble()?.wgsl)?;
+    let assembled = recipe.assemble()?;
+    let lines = recipe.parts.iter().map(|part| part.text.lines().count());
+    let own_lines = lines.sum::<usize>() as u32;
+    let facts = gpu::check_shader(&label, &assembled.wgsl).map_err(|error| match error {
+        GpuError::Shader { label, fault } => GpuError::Shader {
+            label,
+            fault: in_own_lines(fault, assembled.modules_at, own_lines),
+        },
+        other => other,
+    })?;
     if facts.local_bytes > MAX_LOCAL_BYTES {
         return Err(refusal(format!(
-            "переменные занимают {} байт на точку, а можно {MAX_LOCAL_BYTES}",
+            "variables take {} bytes per pixel, the limit is {MAX_LOCAL_BYTES}",
             facts.local_bytes
         )));
     }
@@ -226,12 +237,27 @@ pub(super) fn check(shader: EffectShader, text: String, common: String) -> gpu::
         };
         let ParameterKind::Float(length) = field.kind else {
             return Err(refusal(format!(
-                "поле {name} структуры Params должно быть f32 или вектором из них"
+                "`Params` field `{name}` must be `f32` or a vector of them"
             )));
         };
         fields.push((name.to_owned(), length));
     }
     Ok(Contract { signature, fields })
+}
+
+/// Переводит место ошибки из склеенного текста в файл эффекта и убирает приставки имён.
+fn in_own_lines(fault: ShaderFault, start: u32, length: u32) -> ShaderFault {
+    let own = |line: u32| line.checked_sub(start).filter(|line| *line < length);
+    ShaderFault {
+        summary: fault.summary.replace(&prefix(0), ""),
+        line: fault.line.and_then(own).map(|line| line + 1),
+        report: fault.report,
+    }
+}
+
+/// Приставка к именам эффекта, который стоит в цепочке под номером `index`.
+fn prefix(index: usize) -> String {
+    format!("m{index}_")
 }
 
 impl Recipe {
@@ -246,12 +272,12 @@ impl Recipe {
     fn error(&self, reason: impl std::fmt::Display) -> GpuError {
         GpuError::Shader {
             label: self.label(),
-            reason: reason.to_string(),
+            fault: reason.to_string().into(),
         }
     }
 
     pub(super) fn compile(&self, gpu: &Gpu) -> gpu::Result<Program> {
-        let Assembled { wgsl, space } = self.assemble()?;
+        let Assembled { wgsl, space, .. } = self.assemble()?;
         let pipeline = gpu.create_pipeline(&PipelineSpec {
             label: &self.label(),
             wgsl: &wgsl,
@@ -321,7 +347,13 @@ struct Program {{
     loop_budget: f32,
 {fields}}}
 @group(0) @binding({}) var<storage, read> program: Program;
-{modules}
+",
+            textures + 1,
+        );
+        let modules_at = wgsl.matches('\n').count() as u32 + 1;
+        let _ = write!(
+            wgsl,
+            "{modules}
 @fragment
 fn chain(input: Fragment) -> @location(0) vec4f {{
     {}
@@ -330,10 +362,13 @@ fn chain(input: Fragment) -> @location(0) vec4f {{
 {calls}    return {result};
 }}
 ",
-            textures + 1,
             guard::refill("program.loop_budget"),
         );
-        Ok(Assembled { wgsl, space })
+        Ok(Assembled {
+            wgsl,
+            modules_at,
+            space,
+        })
     }
 
     /// Сверяет ручки, которые передаёт рендер, с теми, что ждёт шейдер.

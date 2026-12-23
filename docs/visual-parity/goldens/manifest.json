@@ -117,7 +117,7 @@
     },
     {
       "file": "effects.png",
-      "sha256": "2567144f73ce831b7c29c13191502167c77371db112ef6557350f951f996ae36",
+      "sha256": "70a8b3af19a2e2f0295ceada9ad01690f61d5c83c2bdef4b49e5e5db89bf15ff",
       "pixels": "1360x780"
     },
     {
@@ -222,7 +222,7 @@
     },
     {
       "file": "light-effects-keyframes.png",
-      "sha256": "45cb37d2dea7bb4cff2bef9a5046af47c3d1a96fc2918bb43919485a3bb029d7",
+      "sha256": "efde67d7c5061fb6acf15d4319b7666d00f30b73918129e2643c86d692ee3919",
       "pixels": "1360x780"
     },
     {
@@ -232,7 +232,7 @@
     },
     {
       "file": "light-export-dialog.png",
-      "sha256": "9de80d48a93426b7dd5afc3be1e6d04cc747937fc5add296ea7a2edd4732950e",
+      "sha256": "3299ff78f961a1b0cffd178345f181367b767b3cef41ecff2f7ded0c6d1a9beb",
       "pixels": "1360x780"
     },
     {

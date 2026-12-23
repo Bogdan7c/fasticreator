@@ -2,13 +2,13 @@
 //!
 //! Нажатие превращается в [`LibraryAction`]; к какому клипу его применить, решает приложение.
 
-use super::{LibraryAction, labelled_icon_button, tile_art};
+use super::{LibraryAction, labelled_icon_button, own_effects, tile_art};
 use crate::config::AppConfig;
-use crate::library::{CreativeEntry, catalog};
-use crate::model::creative::{EffectKind, TransitionKind};
+use crate::effect_library::OwnEffect;
+use crate::library::{CreativeEntry, CreativeGroup, GroupOwner, LibraryTab, Shelves, catalog};
+use crate::model::creative::TransitionKind;
 use crate::state::UiState;
 use crate::theme::shape::CARD_RADIUS;
-use crate::title_styles::TitleStyles;
 use crate::widgets::chrome::report_button_accessibility;
 use crate::widgets::control::{Availability, allocate_control};
 use crate::widgets::icons::IconKind;
@@ -32,11 +32,11 @@ pub(super) fn show(
     config: &AppConfig,
     actions: &mut Vec<LibraryAction>,
 ) -> bool {
-    let groups = catalog(state.library.tab, &state.title_styles);
+    let shelves = shelves(state);
+    let groups = catalog(state.library.tab, shelves);
     if groups.is_empty() {
         return false;
     }
-    let styles = &state.title_styles;
     let search = state.library.query.search.trim().to_lowercase();
     ScrollArea::vertical()
         .id_salt("creative_catalog")
@@ -44,39 +44,121 @@ pub(super) fn show(
         .min_scrolled_height(0.0)
         .auto_shrink([false, false])
         .show(ui, |list| {
-            let width = tile_width(list.available_width());
             let mut found = false;
             for group in groups {
-                let entries: Vec<_> = group
-                    .entries
-                    .into_iter()
-                    .filter(|entry| entry.label(styles).to_lowercase().contains(&search))
-                    .collect();
-                if entries.is_empty() {
-                    continue;
-                }
-                found = true;
-                list.colored_label(config.theme.text_secondary, group.title);
-                list.add_space(4.0);
-                list.horizontal_wrapped(|row| {
-                    row.spacing_mut().item_spacing = Vec2::splat(GAP);
-                    for entry in entries {
-                        let tile = tile(row, entry, width, styles, config);
-                        if tile.clicked() && !tile.double_clicked() {
-                            actions.push(action_for(entry));
-                        }
-                        let has_clip = !state.selection().clips().is_empty();
-                        show_menu(&tile, entry, has_clip, config, actions);
-                        tile.on_hover_text(hint(entry));
-                    }
-                });
-                list.add_space(10.0);
+                let shown = GroupTiles::of(group, state.library.tab, shelves, &search);
+                found |= !shown.is_empty();
+                show_group(list, &shown, state, config, actions);
             }
-            if !found {
+            if !found && !search.is_empty() {
                 list.colored_label(config.theme.text_secondary, "Nothing found.");
             }
         });
     true
+}
+
+pub(super) fn shelves(state: &UiState) -> Shelves<'_> {
+    Shelves {
+        styles: &state.title_styles,
+        effects: &state.effects,
+    }
+}
+
+/// Плитки раздела, которые прошли поиск.
+struct GroupTiles<'a> {
+    title: &'static str,
+    owner: GroupOwner,
+    entries: Vec<CreativeEntry>,
+    /// Папки без единой рабочей версии: класть на клип нечего, но сказать о них надо.
+    broken: Vec<&'a OwnEffect>,
+    is_searched: bool,
+}
+
+impl<'a> GroupTiles<'a> {
+    fn of(group: CreativeGroup, tab: LibraryTab, shelves: Shelves<'a>, search: &str) -> Self {
+        let fits = |name: &str| name.to_lowercase().contains(search);
+        // Раздел неизвестен, пока описание не прочитано: такие папки лежат на вкладке эффектов.
+        let shows_broken = group.owner == GroupOwner::User && tab == LibraryTab::Effects;
+        let own = shelves.effects.own().iter().filter(|_| shows_broken);
+        let is_broken = |own: &&OwnEffect| own.effect().is_none() && own.problem().is_some();
+        let mut entries = group.entries;
+        entries.retain(|entry| fits(entry.label(shelves)));
+        Self {
+            title: group.title,
+            owner: group.owner,
+            entries,
+            broken: own
+                .filter(is_broken)
+                .filter(|own| fits(own.folder()))
+                .collect(),
+            is_searched: !search.is_empty(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty() && self.broken.is_empty()
+    }
+}
+
+fn show_group(
+    list: &mut Ui,
+    group: &GroupTiles<'_>,
+    state: &UiState,
+    config: &AppConfig,
+    actions: &mut Vec<LibraryAction>,
+) {
+    if group.is_empty() && (group.is_searched || group.owner == GroupOwner::Program) {
+        return;
+    }
+    match group.owner {
+        GroupOwner::Program => {
+            list.colored_label(config.theme.text_secondary, group.title);
+        }
+        GroupOwner::User => {
+            let is_empty = group.is_empty();
+            own_effects::heading(list, group.title, &state.effects, is_empty, config, actions);
+        }
+    }
+    list.add_space(4.0);
+    let width = tile_width(list.available_width());
+    let has_clip = !state.selection().clips().is_empty();
+    list.horizontal_wrapped(|row| {
+        row.spacing_mut().item_spacing = Vec2::splat(GAP);
+        for &entry in &group.entries {
+            let own = match entry {
+                CreativeEntry::Effect { id, .. } => state.effects.own_effect(id),
+                _ => None,
+            };
+            let tile = tile(row, entry, width, shelves(state), config);
+            if tile.clicked() && !tile.double_clicked() {
+                actions.push(action_for(entry));
+            }
+            show_menu(&tile, entry, own, has_clip, config, actions);
+            tile.on_hover_ui(|tip| {
+                if let CreativeEntry::Effect { id, .. } = entry
+                    && let Some(effect) = state.effects.effect(id)
+                {
+                    tip.label(effect.about());
+                }
+                if let Some(problem) = own.and_then(own_effects::problem_text) {
+                    tip.colored_label(config.theme.conflict, problem);
+                }
+                tip.colored_label(config.theme.text_secondary, hint(entry));
+            });
+        }
+        for own in &group.broken {
+            let tile = own_effects::broken_tile(row, own, art_size(width), LABEL_HEIGHT, config);
+            tile.context_menu(|menu| own_effects::menu_rows(menu, own, config, actions));
+            if let Some(problem) = own_effects::problem_text(own) {
+                tile.on_hover_text(problem);
+            }
+        }
+    });
+    list.add_space(10.0);
+}
+
+fn art_size(width: f32) -> Vec2 {
+    Vec2::new(width, (width * ART_RATIO).round())
 }
 
 /// Ширина, при которой ряд плиток занимает панель целиком.
@@ -93,18 +175,24 @@ fn tile(
     ui: &mut Ui,
     entry: CreativeEntry,
     width: f32,
-    styles: &TitleStyles,
+    shelves: Shelves<'_>,
     config: &AppConfig,
 ) -> Response {
-    let art_size = Vec2::new(width, (width * ART_RATIO).round());
+    let art_size = art_size(width);
     let size = art_size + Vec2::new(0.0, LABEL_HEIGHT);
     let response = allocate_control(ui, size, Sense::click_and_drag(), Availability::enabled());
     let rect = response.rect;
     let art = Rect::from_min_size(rect.min, art_size);
     let painter = ui.painter_at(rect);
-    tile_art::paint(&painter, art, entry, styles, config);
+    tile_art::paint(&painter, art, entry, shelves, config);
+    if let CreativeEntry::Effect { id, .. } = entry
+        && let Some(own) = shelves.effects.own_effect(id)
+        && own.problem().is_some()
+    {
+        own_effects::paint_problem_mark(&painter, art, config);
+    }
     let ghost = art.size() * GHOST_SCALE;
-    carry(ui, &response, entry, ghost, styles, config);
+    carry(ui, &response, entry, ghost, shelves, config);
     if response.hovered() || response.has_focus() {
         painter.rect_stroke(
             art,
@@ -116,11 +204,11 @@ fn tile(
     painter.text(
         egui::pos2(rect.center().x, art.bottom() + 4.0),
         Align2::CENTER_TOP,
-        entry.label(styles),
+        entry.label(shelves),
         FontId::proportional(10.0),
         config.theme.text_primary,
     );
-    report_button_accessibility(&response, Availability::enabled(), entry.label(styles));
+    report_button_accessibility(&response, Availability::enabled(), entry.label(shelves));
     response
 }
 
@@ -131,7 +219,7 @@ fn carry(
     response: &Response,
     entry: CreativeEntry,
     ghost: Vec2,
-    styles: &TitleStyles,
+    shelves: Shelves<'_>,
     config: &AppConfig,
 ) {
     response.dnd_set_drag_payload(entry);
@@ -140,7 +228,13 @@ fn carry(
     {
         let layer = LayerId::new(Order::Tooltip, response.id);
         let ghost = Rect::from_min_size(pointer + GHOST_OFFSET, ghost);
-        tile_art::paint(&ui.ctx().layer_painter(layer), ghost, entry, styles, config);
+        tile_art::paint(
+            &ui.ctx().layer_painter(layer),
+            ghost,
+            entry,
+            shelves,
+            config,
+        );
     }
 }
 
@@ -153,12 +247,12 @@ pub(super) fn subtitle_button(
     actions: &mut Vec<LibraryAction>,
 ) {
     let entry = CreativeEntry::Subtitle;
-    let styles = &state.title_styles;
-    let button = labelled_icon_button(ui, IconKind::Plus, entry.label(styles), config)
+    let shelves = shelves(state);
+    let button = labelled_icon_button(ui, IconKind::Plus, entry.label(shelves), config)
         .interact(Sense::drag())
         .on_hover_text(hint(entry));
     let ghost = Vec2::new(MIN_TILE_WIDTH, MIN_TILE_WIDTH * ART_RATIO) * GHOST_SCALE;
-    carry(ui, &button, entry, ghost, styles, config);
+    carry(ui, &button, entry, ghost, shelves, config);
     if button.clicked() {
         actions.push(action_for(entry));
     }
@@ -168,11 +262,12 @@ pub(super) fn subtitle_button(
 fn show_menu(
     tile: &Response,
     entry: CreativeEntry,
+    own: Option<&OwnEffect>,
     has_selected_clip: bool,
     config: &AppConfig,
     actions: &mut Vec<LibraryAction>,
 ) {
-    if !matches!(entry, CreativeEntry::Effect(_) | CreativeEntry::LutFile) {
+    if !matches!(entry, CreativeEntry::Effect { .. } | CreativeEntry::LutFile) {
         return;
     }
     tile.context_menu(|menu| {
@@ -184,6 +279,9 @@ fn show_menu(
             actions.push(LibraryAction::AddEffectLayer { entry });
             menu.close();
         }
+        if let Some(own) = own {
+            own_effects::menu_rows(menu, own, config, actions);
+        }
     });
 }
 
@@ -192,7 +290,7 @@ const fn hint(entry: CreativeEntry) -> &'static str {
         CreativeEntry::Title | CreativeEntry::Subtitle | CreativeEntry::TitleStyle(_) => {
             "Click to add at the playhead or drag to the timeline"
         }
-        CreativeEntry::Effect(_) | CreativeEntry::LutFile => {
+        CreativeEntry::Effect { .. } | CreativeEntry::LutFile => {
             "Drag onto a clip, or past it to make a layer over everything beneath.\nClick: selected clip, or a layer if nothing is selected"
         }
         CreativeEntry::Transition(_) => {
@@ -206,9 +304,7 @@ fn action_for(entry: CreativeEntry) -> LibraryAction {
         CreativeEntry::Title => LibraryAction::CreateTitle,
         CreativeEntry::Subtitle => LibraryAction::CreateSubtitle,
         CreativeEntry::TitleStyle(style) => LibraryAction::CreateStyledTitle(style),
-        CreativeEntry::Effect(effect) => LibraryAction::AddClipEffect {
-            kind: EffectKind::from(effect),
-        },
+        CreativeEntry::Effect { id, .. } => LibraryAction::AddClipEffect { effect: id },
         CreativeEntry::LutFile => LibraryAction::PickLutFile,
         CreativeEntry::Transition(transition) => LibraryAction::AddTransition {
             kind: TransitionKind::BuiltIn(transition),

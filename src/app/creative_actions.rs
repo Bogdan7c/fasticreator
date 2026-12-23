@@ -15,6 +15,7 @@ use crate::model::time::{Time, TimeRange, TimeSpan};
 use crate::title_styles::StylePlace;
 use crate::ui::notices;
 use crate::ui::timeline::{CreativeDrop, layer_range};
+use effect_catalog::Id;
 
 /// Куда кладут эффект из библиотеки.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,9 +65,8 @@ impl EditorApp {
         match drop {
             CreativeDrop::Text { entry, at } => self.create_text(entry, at),
             CreativeDrop::OnClip { entry, clip, at } => match entry {
-                CreativeEntry::Effect(effect) => {
-                    let kind = EffectKind::from(effect);
-                    self.add_effect(&[clip], kind);
+                CreativeEntry::Effect { id, .. } => {
+                    self.put_library_effect(id, EffectDestination::Clips(vec![clip]));
                 }
                 CreativeEntry::LutFile => {
                     let destination = EffectDestination::Clips(vec![clip]);
@@ -95,6 +95,20 @@ impl EditorApp {
     }
 
     /// Щелчок по плитке: эффект получает выделенный клип, а без выделения встаёт слоем.
+    pub(super) fn add_library_effect(&mut self, id: Id) {
+        let destination = self.selected_destination();
+        self.put_library_effect(id, destination);
+    }
+
+    fn put_library_effect(&mut self, id: Id, destination: EffectDestination) {
+        match self.state.effects.effect(id).map(EffectKind::from) {
+            Some(kind) => self.add_effect_to(destination, kind),
+            // Папку удалили, пока плитку несли.
+            None => self.state.notify(notices::EFFECT_IS_GONE),
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn add_effect_to_selection(&mut self, kind: EffectKind) {
         let destination = self.selected_destination();
         self.add_effect_to(destination, kind);
@@ -128,10 +142,7 @@ impl EditorApp {
 
     fn put_effect(&mut self, entry: CreativeEntry, destination: EffectDestination) {
         match entry {
-            CreativeEntry::Effect(effect) => {
-                let kind = EffectKind::from(effect);
-                self.add_effect_to(destination, kind);
-            }
+            CreativeEntry::Effect { id, .. } => self.put_library_effect(id, destination),
             CreativeEntry::LutFile => self.ask_for_file(FilePurpose::Lut(destination)),
             CreativeEntry::Title
             | CreativeEntry::Subtitle

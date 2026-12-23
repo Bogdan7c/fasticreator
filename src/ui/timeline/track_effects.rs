@@ -162,7 +162,9 @@ fn show_additions(menu: &mut Ui, config: &AppConfig, edits: &mut Edits<'_>) {
     if is_open {
         let top = menu.cursor().min;
         let effects = BuiltInEffect::ALL.into_iter();
-        for effect in effects.filter(|effect| effect.category() == EffectCategory::Sound) {
+        for effect in effects
+            .filter(|effect| EffectCategory::of(effect.description()) == EffectCategory::Sound)
+        {
             if menu_row(menu, &format!("   {}", effect.label()), config).clicked() {
                 let kind = EffectKind::from(effect);
                 edits.apply(TrackEffectChange::Add(kind));

@@ -32,7 +32,10 @@ mod tests;
 
 // Отдаём наружу адрес и состояние карточки: ими пользуются панель и состояние интерфейса.
 pub use card::{CardEntry, CardKey, CardState, collect_cards, resolve_card};
-pub use creative::{CreativeEntry, DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION, catalog};
+pub use creative::{
+    CreativeEntry, CreativeGroup, DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION, GroupOwner,
+    Shelves, catalog,
+};
 // Отдаём наружу то, что переносят из библиотеки на таймлайн.
 pub use drag::DraggedMaterial;
 // Отдаём наружу очередь импорта и её строку.

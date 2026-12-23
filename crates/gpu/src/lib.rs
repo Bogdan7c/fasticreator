@@ -46,7 +46,7 @@ pub use buffer::Buffer;
 pub use compute::{
     BufferUse, Computation, ComputeInterface, ComputePipeline, ComputeSpec, Dispatch, Download,
 };
-pub use error::{GpuError, Result};
+pub use error::{GpuError, Result, ShaderFault};
 pub use graph::{CanvasPool, Draw, Graph, GraphReport, Image};
 pub use import::{SharedPlane, SharedUse};
 pub use lane::Lane;

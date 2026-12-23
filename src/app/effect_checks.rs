@@ -1,7 +1,7 @@
 //! Проба незнакомых эффектов глазами окна: пояснение в инспекторе и сообщение об отказе.
 use super::EditorApp;
 use crate::{
-    effect_trial::{EffectStanding, Refusal},
+    effect_trial::{EffectStanding, Refusal, unfamiliar_effects},
     model::{creative::EffectKind, ids::EffectId, project::Project},
     state::effect_note::{EffectNote, NoteAction},
     ui::notices,
@@ -12,12 +12,19 @@ use std::{collections::BTreeSet, time::Duration};
 impl EditorApp {
     /// Обновляет пояснения к эффектам выбранных клипов: о других в окне не говорится.
     pub(super) fn follow_effect_trials(&mut self) {
-        // Один отказ — одно сообщение: негодный эффект мог лежать на сотне клипов.
         let news = self.playback.take_effect_news();
-        if let Some(text) = notices::refused_effects_text(&news) {
-            self.state.notify(text);
-        }
+        self.follow_effect_folder();
         let document = self.controller.document();
+        if !news.is_empty() {
+            // Об эффекте из папки, которого в монтаже нет, говорит сама библиотека.
+            let used = unfamiliar_effects(document);
+            let refused = news.iter().filter(|news| used.contains(&news.effect));
+            // Один отказ — одно сообщение: негодный эффект мог лежать на сотне клипов.
+            let names = refused.map(|news| news.effect.name()).collect();
+            if let Some(text) = notices::refused_effects_text(names) {
+                self.state.notify(text);
+            }
+        }
         let selected = self.state.selection().clips().iter();
         let clips = selected.filter_map(|clip| document.clip(*clip));
         let instances = clips.flat_map(|clip| clip.effects().instances());

@@ -44,6 +44,7 @@ use crate::ui::{export as export_ui, notices, timeline, top_bar};
 // Импортируем доступность контролов: кнопки истории гаснут, когда отменять нечего.
 use crate::widgets::control::Availability;
 // Импортируем владельца настроек рабочего пространства: компоновка окна принадлежит ему.
+use crate::effect_library::EffectFolder;
 use crate::font_shelf::FontShelf;
 use crate::title_styles::TitleStyles;
 use crate::workspace::{Workspace, WorkspaceStore};
@@ -61,6 +62,7 @@ mod balance_actions;
 mod effect_checks;
 mod file_dialogs;
 mod file_requests;
+mod own_effects;
 mod picker;
 mod relink;
 pub(crate) mod sound_balance;
@@ -149,6 +151,10 @@ pub struct EditorApp {
     preview: Option<crate::ui::inspector::LivePreview>,
     /// Шрифты, добавленные из файлов.
     fonts: FontShelf,
+    /// `None` — хранить эффекты негде.
+    effect_folder: Option<EffectFolder>,
+    /// Показывает папку в проводнике. Подменяется в тестах: окон они не открывают.
+    folder_opener: fn(&std::path::Path) -> std::io::Result<()>,
     /// Папка программы: в ней лежат записи несохранённых проектов.
     data_folder: Option<std::path::PathBuf>,
     config: AppConfig,
@@ -217,12 +223,14 @@ impl EditorApp {
         // Набор отдаёт документ: источники материала лежат в нём же.
         let document = fixture.into_project();
         // Собираем приложение из выбранного документа, места настроек и движка.
+        let wake = gpu.wake.clone();
         let services = EngineServices::on_gpu(gpu, &config)?;
         let settings_folder = store.folder();
         let mut app = Self::build(config, document, store, services);
         app.fonts = FontShelf::system();
         app.data_folder = crate::font_shelf::data_folder();
         app.state.title_styles = TitleStyles::load(settings_folder);
+        app.watch_own_effects(wake)?;
         if let Some(path) = run.project_path {
             // Событие разберёт первый кадр окна — тем же путём, что и выбор в диалоге.
             app.save.open_file(path, &mut app.save_events);
@@ -317,6 +325,8 @@ impl EditorApp {
             fake_models: services.fake_models,
             preview: None,
             fonts: FontShelf::default(),
+            effect_folder: None,
+            folder_opener: crate::desktop::open_folder,
             data_folder: None,
             // Конфиг темы, геометрии и подписей.
             config,
@@ -1343,7 +1353,9 @@ impl EditorApp {
                 LibraryAction::PickLutFile => self.add_lut_to_selection(),
                 // Effect provider передаёт typed params; target и lock повторно проверяет модель.
                 LibraryAction::AddEffectLayer { entry } => self.add_layer_at_playhead(entry),
-                LibraryAction::AddClipEffect { kind } => self.add_effect_to_selection(kind),
+                LibraryAction::AddClipEffect { effect } => self.add_library_effect(effect),
+                LibraryAction::OpenEffectFolder(folder) => self.open_effect_folder(folder),
+                LibraryAction::CheckEffectAgain { folder } => self.check_own_effect_again(&folder),
                 // Transition provider не угадывает boundary: Project выводит его по selected IDs.
                 LibraryAction::AddTransition { kind } => self.add_transition_to_selection(kind),
             }

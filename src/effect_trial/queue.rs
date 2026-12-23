@@ -22,7 +22,7 @@ pub(crate) enum EffectStanding {
 /// Эффекту отказали: об этом надо сказать.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct EffectNews {
-    pub(crate) name: String,
+    pub(crate) effect: Arc<Effect>,
     pub(crate) refusal: Refusal,
 }
 
@@ -108,7 +108,7 @@ impl EffectTrials {
                 }
                 Outcome::Refused(refusal) => {
                     refused.push(EffectNews {
-                        name: effect.name().to_owned(),
+                        effect: Arc::clone(&effect),
                         refusal: refusal.clone(),
                     });
                     EffectStanding::Refused(refusal)

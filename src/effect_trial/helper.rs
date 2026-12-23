@@ -73,9 +73,9 @@ pub(super) fn perform(task: &TrialTask) -> Result<(), String> {
         .map_err(text)?;
     let outcome = match try_out(&gpu, &effect) {
         Ok(cost) => Outcome::Passed(cost),
-        Err(TrialFailure::Unfit { file, reason }) => {
+        Err(TrialFailure::Unfit { file, line, reason }) => {
             eprintln!("effect: ошибка в {file}: {reason}");
-            Outcome::Refused(Refusal::Broken { file, reason })
+            Outcome::Refused(Refusal::Broken { file, line, reason })
         }
         Err(TrialFailure::Disrupted(error)) => {
             eprintln!("effect: проба {} сорвана: {error}", effect.id().as_str());

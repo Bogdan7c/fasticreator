@@ -3,11 +3,11 @@
 //! Это условные рисунки, а не обработка видео: кадры пользователя сюда не попадают.
 
 use crate::config::AppConfig;
-use crate::library::CreativeEntry;
+use crate::library::{CreativeEntry, Shelves};
 use crate::model::effects::{BuiltInEffect, BuiltInTransition};
 use crate::theme::shape::CARD_RADIUS;
 use crate::theme::{SampleArt, SceneColors};
-use crate::title_styles::TitleStyles;
+use crate::widgets::icons::{IconKind, draw_icon};
 use crate::widgets::letter_art;
 use egui::{
     Align2, Color32, FontId, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2, lerp, pos2, vec2,
@@ -17,7 +17,7 @@ pub(super) fn paint(
     painter: &Painter,
     rect: Rect,
     entry: CreativeEntry,
-    styles: &TitleStyles,
+    shelves: Shelves<'_>,
     config: &AppConfig,
 ) {
     let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
@@ -26,7 +26,7 @@ pub(super) fn paint(
         CreativeEntry::Title => text(&painter, rect, rect.center(), "Title", 18.0, config),
         CreativeEntry::TitleStyle(place) => {
             painter.rect_filled(rect, CARD_RADIUS, art.title);
-            if let Some(template) = styles.get(place) {
+            if let Some(template) = shelves.styles.get(place) {
                 letter_art::style_sample(&painter, rect, &template.style, "My title");
             }
         }
@@ -41,7 +41,10 @@ pub(super) fn paint(
                 art.ink,
             );
         }
-        CreativeEntry::Effect(effect) => paint_effect(&painter, rect, effect, config),
+        CreativeEntry::Effect { id, .. } => match BuiltInEffect::from_key(id.as_str()) {
+            Some(effect) => paint_effect(&painter, rect, effect, config),
+            None => paint_own(&painter, rect, config),
+        },
         CreativeEntry::LutFile => {
             let third = rect.width() / 3.0;
             for (index, colors) in [art.day, art.dusk, recolored(art.day, warmer(art))]
@@ -108,6 +111,14 @@ fn warmer(art: &SampleArt) -> impl Fn(Color32) -> Color32 {
 fn contrasted(color: Color32) -> Color32 {
     let push = |value: u8| ((f32::from(value) - 128.0) * 1.7 + 128.0).clamp(0.0, 255.0) as u8;
     Color32::from_rgb(push(color.r()), push(color.g()), push(color.b()))
+}
+
+/// Эффект из папки: своего рисунка у него нет.
+fn paint_own(painter: &Painter, rect: Rect, config: &AppConfig) {
+    let art = &config.theme.sample;
+    scene(painter, rect, art.day);
+    let sign = Rect::from_center_size(rect.center(), Vec2::splat(20.0));
+    draw_icon(painter, sign, IconKind::Effects, art.ink);
 }
 
 fn paint_effect(painter: &Painter, rect: Rect, effect: BuiltInEffect, config: &AppConfig) {

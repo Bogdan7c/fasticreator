@@ -276,7 +276,7 @@ fn read_signature(texts: &mut ShaderTexts, shader: &EffectShader) -> gpu::Result
         .map(|source| source.signature().clone())
         .map_err(|reason| GpuError::Shader {
             label: shader.label().to_owned(),
-            reason,
+            fault: reason.into(),
         })
 }
 

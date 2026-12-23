@@ -40,8 +40,12 @@ pub(crate) enum Outcome {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Refusal {
-    /// Код эффекта не годится: `file` — эффект и его файл, `reason` — слова сборщика шейдера.
-    Broken { file: String, reason: String },
+    /// Код эффекта не годится: `file` — эффект и его файл, `reason` — суть одной строкой.
+    Broken {
+        file: String,
+        line: Option<u32>,
+        reason: String,
+    },
     /// Проба оборвалась: эффект сорвал работу видеокарты или программа закрылась аварийно.
     Interrupted,
     /// Проба не началась: эффект ни при чём. На диск такой итог не попадает.

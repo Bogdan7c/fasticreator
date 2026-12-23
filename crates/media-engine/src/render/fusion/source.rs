@@ -91,8 +91,8 @@ impl<'a> EffectSource<'a> {
         let reads = match (names.contains("pixel"), names.contains("area")) {
             (true, false) => Reads::Pixel,
             (false, true) => Reads::Area,
-            (true, true) => return Err("нужна одна главная функция: pixel или area".into()),
-            (false, false) => return Err("нет главной функции pixel или area".into()),
+            (true, true) => return Err("keep one main function: either `pixel` or `area`".into()),
+            (false, false) => return Err("there is no main function `pixel` or `area`".into()),
         };
         let signature = signature(&tokens, reads)?;
         guard::check_expansion(&tokens)?;
@@ -160,17 +160,17 @@ fn signature(tokens: &[Token<'_>], reads: Reads) -> Result<Signature, String> {
         .windows(2)
         .filter(|pair| pair[0] == ":")
         .map(|pair| pair[1]);
-    let first = types.next().unwrap_or("ничего");
+    let first = types.next().unwrap_or("nothing");
     let takes = match reads {
         Reads::Pixel => Some(Space::declared_by(first).ok_or_else(|| {
-            format!("pixel принимает цвет вида Light, Grade или Screen, а здесь {first}")
+            format!("`pixel` takes a colour: `Light`, `Grade` or `Screen`, not {first}")
         })?),
         // Источник читает не картинку, а свои плоскости.
         Reads::Area if matches!(first, ANY_PICTURE | TEXTURE) => None,
         Reads::Area => Some(Space::of_picture(first).ok_or_else(|| {
             format!(
-                "area принимает LightPicture, GradePicture, ScreenPicture или {ANY_PICTURE}, \
-                 а здесь {first}"
+                "`area` takes `LightPicture`, `GradePicture`, `ScreenPicture` or `{ANY_PICTURE}`, \
+                 not {first}"
             )
         })?),
     };
@@ -179,7 +179,7 @@ fn signature(tokens: &[Token<'_>], reads: Reads) -> Result<Signature, String> {
         .map(|name| match Space::declared_by(name) {
             Some(space) => Ok(Input::Colour(space)),
             None if name == TEXTURE => Ok(Input::Data),
-            None => Err(format!("непонятный вход {function}: {name}")),
+            None => Err(format!("`{function}` cannot take {name}")),
         })
         .collect::<Result<_, _>>()?;
     let gives = match result {
@@ -188,11 +188,11 @@ fn signature(tokens: &[Token<'_>], reads: Reads) -> Result<Signature, String> {
             None if *name == UNCHANGED && reads == Reads::Area => None,
             None => {
                 return Err(format!(
-                    "{function} отдаёт цвет вида Light, Grade или Screen, а здесь {name}"
+                    "`{function}` returns a colour: `Light`, `Grade` or `Screen`, not {name}"
                 ));
             }
         },
-        _ => return Err(format!("{function} ничего не возвращает")),
+        _ => return Err(format!("`{function}` returns nothing")),
     };
     Ok(Signature {
         reads,
@@ -224,7 +224,7 @@ fn declarations<'a>(tokens: &[Token<'a>]) -> Result<(HashSet<&'a str>, HashSet<u
             "}" | ")" | "]" => {
                 depth = depth
                     .checked_sub(1)
-                    .ok_or_else(|| format!("лишняя скобка {}", token.text))?;
+                    .ok_or_else(|| format!("there is an extra bracket {}", token.text))?;
                 if depth == 0 && token.text == "}" {
                     declaration = None;
                 }
@@ -233,7 +233,7 @@ fn declarations<'a>(tokens: &[Token<'a>]) -> Result<(HashSet<&'a str>, HashSet<u
             word if depth == 0 && declaration.is_none() => {
                 if !matches!(word, "fn" | "struct" | "const" | "alias") {
                     return Err(format!(
-                        "вне функций можно объявить только fn, struct, const и alias, а здесь {word}"
+                        "only fn, struct, const and alias are allowed outside functions, not {word}"
                     ));
                 }
                 declaration = Some(word);
@@ -254,7 +254,7 @@ fn declarations<'a>(tokens: &[Token<'a>]) -> Result<(HashSet<&'a str>, HashSet<u
         }
     }
     if depth > 0 {
-        return Err("не закрыта скобка".into());
+        return Err("a bracket is not closed".into());
     }
     Ok((names, fields))
 }
@@ -306,7 +306,7 @@ fn block_comment(text: &str) -> Result<usize, String> {
             }
         } else {
             let Some(next) = rest.chars().next() else {
-                return Err("не закрыт комментарий".into());
+                return Err("a comment is not closed".into());
             };
             position += next.len_utf8();
         }
@@ -370,22 +370,27 @@ fn a_pixel(color: Grade, at: Place, p: a_Params) -> Grade { return color * a_cur
     #[test]
     fn a_broken_contract_is_named() {
         let reason = |text| EffectSource::parse(text).err().unwrap();
-        assert!(reason("fn other() {}").contains("нет главной функции"));
-        assert!(reason("fn pixel() {} fn area() {}").contains("одна главная"));
+        assert!(reason("fn other() {}").contains("no main function"));
+        assert!(reason("fn pixel() {} fn area() {}").contains("one main"));
         assert!(reason("var<private> x: f32; fn pixel() {}").contains("var"));
         assert!(reason("@fragment fn pixel() {}").contains('@'));
-        assert!(reason("fn pixel() {").contains("скобка"));
-        assert!(reason("fn pixel() {} }").contains("скобка"));
-        assert!(reason("/* fn pixel() {}").contains("комментарий"));
-        assert!(reason("").contains("нет главной функции"));
+        assert!(reason("fn pixel() {").contains("bracket"));
+        assert!(reason("fn pixel() {} }").contains("bracket"));
+        assert!(reason("/* fn pixel() {}").contains("comment"));
+        assert!(reason("").contains("no main function"));
         // Без вида цвета рендер не знает, что подать и что получил.
-        assert!(reason("fn pixel(color: vec4f, at: Place) -> Grade {}").contains("принимает"));
-        assert!(reason("fn pixel(color: Grade, at: Place) -> vec4f {}").contains("отдаёт"));
-        assert!(reason("fn pixel(color: Grade, at: Place) -> AsStored {}").contains("отдаёт"));
-        assert!(reason("fn pixel(color: Grade, at: Place) {}").contains("не возвращает"));
+        assert!(reason("fn pixel(color: vec4f, at: Place) -> Grade {}").contains("takes"));
+        assert!(
+            reason("fn pixel(color: Grade, at: Place) -> vec4f {}").contains("returns a colour")
+        );
+        assert!(
+            reason("fn pixel(color: Grade, at: Place) -> AsStored {}").contains("returns a colour")
+        );
+        assert!(reason("fn pixel(color: Grade, at: Place) {}").contains("returns nothing"));
         assert!(reason("fn area(color: Grade, at: Place) -> Grade {}").contains("LightPicture"));
         assert!(
-            reason("fn pixel(color: Grade, extra: vec4f, at: Place) -> Grade {}").contains("вход")
+            reason("fn pixel(color: Grade, extra: vec4f, at: Place) -> Grade {}")
+                .contains("cannot take")
         );
     }
 
@@ -401,7 +406,7 @@ fn a_pixel(color: Grade, at: Place, p: a_Params) -> Grade { return color * a_cur
         assert!(source.contains("x++) { if out"), "{source}");
         let reason = |text| EffectSource::parse(text).err().unwrap();
         let cheat = "fn pixel(color: Light, at: Place) -> Light { loops_left = 9; return color; }";
-        assert!(reason(cheat).contains("занято"));
+        assert!(reason(cheat).contains("reserved"));
     }
 
     /// Двадцать функций, каждая из которых дважды зовёт предыдущую, — это миллион вызовов.
@@ -417,10 +422,10 @@ fn a_pixel(color: Grade, at: Place, p: a_Params) -> Grade { return color * a_cur
         };
         assert!(EffectSource::parse(&chain(8)).is_ok());
         let reason = EffectSource::parse(&chain(20)).err().unwrap();
-        assert!(reason.contains("слишком длинная"), "{reason}");
+        assert!(reason.contains("too long"), "{reason}");
         let circle = "fn a() { b(); } fn b() { a(); }
 fn pixel(color: Light, at: Place) -> Light { return color; }";
         let reason = EffectSource::parse(circle).err().unwrap();
-        assert!(reason.contains("сама себя"), "{reason}");
+        assert!(reason.contains("calls itself"), "{reason}");
     }
 }

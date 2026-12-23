@@ -1,5 +1,5 @@
 //! Слова о пробе незнакомых эффектов.
-use crate::effect_trial::{EffectNews, Refusal};
+use crate::effect_trial::Refusal;
 use std::time::Duration;
 
 pub(crate) const EFFECT_IS_CHECKED: &str = "Checking this effect. It appears when it is ready.";
@@ -19,14 +19,15 @@ pub(crate) fn refusal_text(refusal: &Refusal) -> String {
     }
 }
 
-/// Суть ошибки одной строкой. Дальше сборщик рисует рамки вокруг склеенного кода: автору эффекта
-/// они ни о чём не скажут.
+/// Что именно не так в коде эффекта. `None` — дело не в нём.
 pub(crate) fn refusal_details(refusal: &Refusal) -> Option<String> {
-    let Refusal::Broken { reason, .. } = refusal else {
+    let Refusal::Broken { line, reason, .. } = refusal else {
         return None;
     };
-    let first = reason.lines().find(|line| !line.trim().is_empty())?;
-    Some(first.trim_start_matches("error: ").to_owned())
+    Some(match line {
+        Some(line) => format!("line {line}: {reason}"),
+        None => reason.clone(),
+    })
 }
 
 pub(crate) fn heavy_effect_text(frame: Duration) -> String {
@@ -35,8 +36,7 @@ pub(crate) fn heavy_effect_text(frame: Duration) -> String {
 }
 
 /// Одно сообщение на все отказы сразу. `None` — отказов нет.
-pub(crate) fn refused_effects_text(news: &[EffectNews]) -> Option<String> {
-    let mut names: Vec<&str> = news.iter().map(|news| news.name.as_str()).collect();
+pub(crate) fn refused_effects_text(mut names: Vec<&str>) -> Option<String> {
     names.sort_unstable();
     names.dedup();
     match names[..] {
@@ -63,3 +63,19 @@ pub(crate) fn missing_effects_text(missing: &[String]) -> Option<String> {
         )),
     }
 }
+
+/// Почему эффект из папки не попал в библиотеку.
+pub(crate) fn own_refusal_text(refusal: &Refusal) -> String {
+    match refusal {
+        Refusal::Broken { file, .. } => {
+            let details = refusal_details(refusal).unwrap_or_default();
+            format!("{file}: {details}")
+        }
+        Refusal::Interrupted => {
+            "It stopped the graphics card, or its check was cut short.".to_owned()
+        }
+        Refusal::NotStarted(reason) => format!("It could not be checked: {reason}."),
+    }
+}
+
+pub(crate) const EFFECT_IS_GONE: &str = "This effect is no longer in the library.";

@@ -18,8 +18,21 @@ pub enum EffectCategory {
     Sound,
 }
 
+/// Название раздела, эффекты которого лежат на вкладке «Color».
+const COLOR: &str = "Color";
+
+impl EffectCategory {
+    pub fn of(effect: &Effect) -> Self {
+        match effect.target() {
+            EffectTarget::Sound => Self::Sound,
+            EffectTarget::Picture if effect.category() == COLOR => Self::Color,
+            EffectTarget::Picture => Self::Effect,
+        }
+    }
+}
+
 /// Встроенный эффект. Описан он файлом, как любой другой; здесь — то, что программа знает о нём
-/// сверх описания: рисунок плитки, вкладка и перевод на язык движка.
+/// сверх описания: рисунок плитки и перевод на язык движка.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BuiltInEffect {
     GaussianBlur,
@@ -108,24 +121,6 @@ impl BuiltInEffect {
     /// Эффект с заводскими значениями.
     pub fn settings(self) -> Settings {
         Settings::new(Arc::clone(self.description()))
-    }
-
-    pub const fn category(self) -> EffectCategory {
-        match self {
-            Self::GaussianBlur
-            | Self::Sharpen
-            | Self::Denoise
-            | Self::ChromaKey
-            | Self::Vignette
-            | Self::FlipHorizontal
-            | Self::FlipVertical => EffectCategory::Effect,
-            Self::ColorAdjust | Self::Tint | Self::Monochrome => EffectCategory::Color,
-            Self::Equalizer
-            | Self::Compressor
-            | Self::NoiseReduction
-            | Self::HighPass
-            | Self::LowPass => EffectCategory::Sound,
-        }
     }
 }
 

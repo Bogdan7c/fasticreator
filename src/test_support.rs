@@ -342,7 +342,7 @@ pub(crate) fn tuned(
 }
 
 /// Образец описания: многопроходный эффект с ручками всех видов, которого нет среди встроенных.
-pub(crate) fn sample_effect() -> crate::model::creative::EffectKind {
+pub(crate) fn sample_files() -> effect_catalog::EffectFiles {
     macro_rules! file {
         ($name:literal) => {
             include_str!(concat!(
@@ -357,7 +357,20 @@ pub(crate) fn sample_effect() -> crate::model::creative::EffectKind {
         ("star.wgsl", file!("star.wgsl")),
         ("compose.wgsl", file!("compose.wgsl")),
     ];
-    let files = effect_catalog::EffectFiles::new(file!("effect.toml"), shaders);
+    effect_catalog::EffectFiles::new(file!("effect.toml"), shaders)
+}
+
+/// Кладёт файлы эффекта в папку `folder`, как это сделал бы автор.
+pub(crate) fn write_effect(folder: &Path, files: &effect_catalog::EffectFiles) {
+    fs::create_dir_all(folder).unwrap();
+    fs::write(folder.join("effect.toml"), &files.description).unwrap();
+    for (name, text) in &files.shaders {
+        fs::write(folder.join(name), text.as_ref()).unwrap();
+    }
+}
+
+pub(crate) fn sample_effect() -> crate::model::creative::EffectKind {
+    let files = sample_files();
     let effect = effect_catalog::Effect::from_files(files).expect("образец описан верно");
     let settings = effect_catalog::Settings::new(std::sync::Arc::new(effect));
     crate::model::creative::EffectKind::Catalog(settings)

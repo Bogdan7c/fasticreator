@@ -164,7 +164,7 @@ impl Drop for Inner {
 fn shader_error(spec: &ComputeSpec<'_>, reason: impl std::fmt::Display) -> GpuError {
     GpuError::Shader {
         label: spec.label.to_owned(),
-        reason: reason.to_string(),
+        fault: reason.to_string().into(),
     }
 }
 

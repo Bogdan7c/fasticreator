@@ -78,7 +78,7 @@ fn resolve(
                 at: ctx.document.settings().frame_rate().nearest_frame_start(at),
             }
         }
-        CreativeEntry::Effect(_) | CreativeEntry::LutFile | CreativeEntry::Transition(_) => {
+        CreativeEntry::Effect { .. } | CreativeEntry::LutFile | CreativeEntry::Transition(_) => {
             let target = effect_layer::target_of(entry);
             let over_clip = clip_under(ctx, pointer.y, at).filter(|_| {
                 !target.is_some_and(|target| effect_layer::wants_layer(ctx, target, pointer.y))

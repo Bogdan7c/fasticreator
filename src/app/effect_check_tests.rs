@@ -131,7 +131,8 @@ fn an_opened_project_names_its_missing_effects_once() {
 fn a_broken_effect_shows_its_mistake() {
     let refusal = Refusal::Broken {
         file: "flare/compose.wgsl".into(),
-        reason: "error: no definition for `glow`\n  ┌─ wgsl:3:1".into(),
+        line: Some(3),
+        reason: "no definition for `glow`".into(),
     };
     let (mut window, clip) = window(Some(Outcome::Refused(refusal)));
     finish(&mut window);
@@ -140,7 +141,6 @@ fn a_broken_effect_shows_its_mistake() {
     let at = window.harness.get_by_label(text).rect().center();
     window.harness.hover_at(at);
     window.harness.run_steps(60);
-    assert!(says(&window, "no definition for `glow`"));
-    assert!(!says(&window, "┌─"));
+    assert!(says(&window, "line 3: no definition for `glow`"));
     assert!(window.harness.query_by_label("Check Again").is_none());
 }

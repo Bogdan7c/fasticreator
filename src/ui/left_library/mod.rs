@@ -47,6 +47,7 @@ mod captions;
 mod empty;
 // Плитки титров, эффектов и переходов.
 mod creative;
+mod own_effects;
 mod tabs;
 mod tile_art;
 // Подмодуль карточек: сетка, список и действия на карточке.
@@ -54,7 +55,7 @@ mod cards;
 
 // Импортируем намерения наружу: их применяет слой приложения.
 mod source_menu;
-pub use actions::{GapsAction, LibraryAction, SpeechCorrection, TranscriptAction};
+pub use actions::{EffectPlace, GapsAction, LibraryAction, SpeechCorrection, TranscriptAction};
 // Импортируем данные карточки: панель собирает ряды по ним.
 use cards::{CardRow, grid_card, grid_row_height, list_row, list_row_height};
 use tabs::tab_button;

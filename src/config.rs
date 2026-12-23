@@ -238,6 +238,8 @@ pub struct BackgroundProgressConfig {
     pub export_check_interval: std::time::Duration,
     /// Как часто обновлять проценты очистки голоса.
     pub cleaning_interval: std::time::Duration,
+    /// Как часто заглядывать в папку эффектов. Правка файла видна через два обхода.
+    pub effect_folder_interval: std::time::Duration,
 }
 
 impl Default for BackgroundProgressConfig {
@@ -246,6 +248,7 @@ impl Default for BackgroundProgressConfig {
             poll_interval: std::time::Duration::from_millis(16),
             export_check_interval: std::time::Duration::from_millis(500),
             cleaning_interval: std::time::Duration::from_millis(100),
+            effect_folder_interval: std::time::Duration::from_millis(300),
         }
     }
 }

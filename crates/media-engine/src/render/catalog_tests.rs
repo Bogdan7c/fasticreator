@@ -84,10 +84,10 @@ fn failure(bench: &mut Bench, settings: Settings) -> String {
         drawn.pixels, untouched.pixels,
         "негодный эффект не виден вовсе"
     );
-    let [EngineError::Shader { file, reason }] = &drawn.failures[..] else {
+    let [EngineError::Shader { file, fault }] = &drawn.failures[..] else {
         panic!("{:?}", drawn.failures);
     };
-    format!("{file}: {reason}")
+    format!("{file}: {fault}")
 }
 
 fn pixel(drawn: &Drawn, x: u32, y: u32) -> [u8; 4] {
@@ -269,16 +269,16 @@ fn a_wrong_shader_is_named_and_hides_the_whole_effect() {
             "",
             "colour",
         ),
-        ("fn helper() {}", "", "нет главной функции"),
+        ("fn helper() {}", "", "no main function"),
         (&with("gain: f32"), "", "gain"),
         (&with("strength: vec3f"), "", "strength"),
         (&with("strength: i32"), "", "strength"),
         (&with("mix: f32"), "", "mix"),
-        (plain, "with = [\"original\"]", "картинок"),
+        (plain, "with = [\"original\"]", "extra pictures"),
         (
             "fn pixel(color: Light, more: texture_2d<f32>, at: Place) -> Light { return color; }",
             "with = [\"original\"]",
-            "видом цвета",
+            "as a colour",
         ),
         (
             "fn pixel(color: Light, at: Place) -> Light {
@@ -287,7 +287,7 @@ fn a_wrong_shader_is_named_and_hides_the_whole_effect() {
     return many[7];
 }",
             "",
-            "байт",
+            "bytes per pixel",
         ),
     ] {
         let text = failure(&mut bench, single(shader, &strength, pass));
@@ -338,6 +338,39 @@ fn a_tried_effect_knows_its_price_and_long_passes_are_cut() {
     assert!(cut.failures.is_empty(), "{:?}", cut.failures);
     assert_eq!(cut.pixels, whole.pixels);
     assert!(cut.submissions > whole.submissions, "{}", cut.submissions);
+}
+
+/// Место ошибки названо в файле автора, а не в склеенном тексте, и без приставок к именам.
+#[test]
+fn a_mistake_is_named_with_its_line_in_the_own_file() {
+    let gpu = own_gpu();
+    // Перед ошибкой стоит цикл: в него рендер дописывает свою проверку.
+    let shader = |mistake: &str| {
+        format!(
+            "// первая строка\nfn pixel(color: Grade, at: Place) -> Grade {{\n\
+             var sum = 0.0;\nfor (var i = 0; i < 3; i++) {{\nsum += 0.1;\n}}\n{mistake}\n\
+             return color * sum;\n}}\n"
+        )
+    };
+    for (mistake, words, place) in [
+        ("let a = glow;", "`glow`", 7),
+        ("let b: vec2f = 1.0;", "vec2", 7),
+        ("let c = at.colour;", "`colour`", 7),
+        // О результате функции naga знает только, где она начинается.
+        ("return color.rgb;", "return", 2),
+    ] {
+        let broken = single(&shader(mistake), "", "");
+        let error = try_out(&gpu, broken.effect()).unwrap_err();
+        let TrialFailure::Unfit { line, reason, .. } = error else {
+            panic!("виноват код, а не видеокарта: {error}");
+        };
+        assert_eq!(line, Some(place), "{mistake}: {reason}");
+        assert!(
+            reason.contains(words) && !reason.contains("m0_"),
+            "{reason}"
+        );
+        assert_eq!(reason.lines().count(), 1, "{reason}");
+    }
 }
 
 /// Негодный эффект проба не пропускает, а причину называет словами.

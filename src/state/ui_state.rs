@@ -11,6 +11,7 @@ use super::{
     canvas::CanvasState, library::LibraryState, mask_tool::MaskTool, player::PlayerState,
     timeline::TimelineState, title_tool::TitleTool,
 };
+use crate::effect_library::EffectLibrary;
 use crate::title_styles::TitleStyles;
 use std::collections::HashMap;
 // Импортируем набор выделенных клипов: выделение — состояние интерфейса, а не документа.
@@ -56,6 +57,8 @@ pub struct UiState {
     pub caption_length: Option<crate::captions::CaptionLength>,
     /// Стили титров, которые сохранил пользователь.
     pub title_styles: TitleStyles,
+    /// Эффекты, которые можно положить на клип.
+    pub effects: EffectLibrary,
     // Выделенные клипы: порядок выделения и главный клип для инспектора.
     // Поле закрыто: набор меняют только методы этого типа, иначе порядок и главный клип разъедутся.
     selection: ClipSelection,

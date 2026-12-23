@@ -3,15 +3,25 @@
 //! Здесь только перечень: что показать и под каким заголовком. Рисует его левая панель,
 //! а применяет приложение.
 
+use crate::effect_library::EffectLibrary;
 use crate::library::LibraryTab;
-use crate::model::effects::{BuiltInEffect, BuiltInTransition, EffectCategory};
+use crate::model::effects::{BuiltInTransition, EffectCategory};
 use crate::model::time::{TICKS_PER_SECOND, Time};
 use crate::title_styles::{StylePlace, TitleStyles};
+use effect_catalog::{Effect, EffectTarget, Id, built_in};
+use std::sync::Arc;
 
 /// Длительность нового титра или субтитра.
 pub const DEFAULT_TEXT_DURATION: Time = Time::from_ticks(3 * TICKS_PER_SECOND);
 /// Длительность нового перехода. У коротких клипов она уменьшается до их длины.
 pub const DEFAULT_TRANSITION_DURATION: Time = Time::from_ticks(TICKS_PER_SECOND);
+
+/// Откуда плитки берут то, чего нет в самой программе.
+#[derive(Clone, Copy)]
+pub struct Shelves<'a> {
+    pub styles: &'a TitleStyles,
+    pub effects: &'a EffectLibrary,
+}
 
 /// Одна плитка каталога.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -22,41 +32,71 @@ pub enum CreativeEntry {
     ///
     /// [`TitleStyles`]: crate::title_styles::TitleStyles
     TitleStyle(StylePlace),
-    Effect(BuiltInEffect),
+    /// Сам эффект знает [`EffectLibrary`]; цель нужна, пока плитку несут над дорожками.
+    Effect {
+        id: Id,
+        target: EffectTarget,
+    },
     /// Таблица цвета: файл спрашивает приложение.
     LutFile,
     Transition(BuiltInTransition),
 }
 
 impl CreativeEntry {
-    /// Подпись плитки. У стиля титра это его имя; пустая — стиль уже удалили.
-    pub fn label(self, styles: &TitleStyles) -> &str {
+    pub fn effect(effect: &Effect) -> Self {
+        Self::Effect {
+            id: effect.id(),
+            target: effect.target(),
+        }
+    }
+
+    /// Подпись плитки. Пустая — стиль или эффект уже удалили.
+    pub fn label(self, shelves: Shelves<'_>) -> &str {
         match self {
             Self::Title => "Title",
             Self::Subtitle => "Subtitle",
-            Self::TitleStyle(place) => styles.get(place).map_or("", |style| &style.name),
-            Self::Effect(effect) => effect.label(),
+            Self::TitleStyle(place) => shelves.styles.get(place).map_or("", |style| &style.name),
+            Self::Effect { id, .. } => shelves.effects.effect(id).map_or("", |it| it.name()),
             Self::LutFile => "LUT file…",
             Self::Transition(transition) => transition.label(),
         }
     }
 }
 
+/// Чьи это плитки.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupOwner {
+    Program,
+    /// Эффекты из папки пользователя.
+    User,
+}
+
 /// Плитки под общим заголовком.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreativeGroup {
     pub title: &'static str,
+    pub owner: GroupOwner,
     pub entries: Vec<CreativeEntry>,
 }
 
 /// Каталог вкладки. У вкладок с файлами проекта его нет: их рисуют карточки источников. У
 /// субтитров вместо плиток кнопка и речь монтажа.
-pub fn catalog(tab: LibraryTab, styles: &TitleStyles) -> Vec<CreativeGroup> {
-    let group = |title, entries| CreativeGroup { title, entries };
+pub fn catalog(tab: LibraryTab, shelves: Shelves<'_>) -> Vec<CreativeGroup> {
+    let group = |title, entries| CreativeGroup {
+        title,
+        owner: GroupOwner::Program,
+        entries,
+    };
+    let own = |category| CreativeGroup {
+        title: "My effects",
+        owner: GroupOwner::User,
+        entries: own_effects(shelves.effects, category),
+    };
     match tab {
         LibraryTab::Media | LibraryTab::Audio | LibraryTab::Subtitles => Vec::new(),
         LibraryTab::Text => {
-            let styled = styles
+            let styled = shelves
+                .styles
                 .all()
                 .map(|(place, _)| CreativeEntry::TitleStyle(place));
             let mut entries = vec![CreativeEntry::Title];
@@ -65,12 +105,13 @@ pub fn catalog(tab: LibraryTab, styles: &TitleStyles) -> Vec<CreativeGroup> {
         }
         LibraryTab::Effects => vec![
             group("Video", effects_of(EffectCategory::Effect)),
+            own(EffectCategory::Effect),
             group("Audio", effects_of(EffectCategory::Sound)),
         ],
         LibraryTab::Color => {
             let mut entries = effects_of(EffectCategory::Color);
             entries.push(CreativeEntry::LutFile);
-            vec![group("Color", entries)]
+            vec![group("Color", entries), own(EffectCategory::Color)]
         }
         LibraryTab::Transitions => vec![group(
             "Transitions",
@@ -83,10 +124,21 @@ pub fn catalog(tab: LibraryTab, styles: &TitleStyles) -> Vec<CreativeGroup> {
 }
 
 fn effects_of(category: EffectCategory) -> Vec<CreativeEntry> {
-    BuiltInEffect::ALL
-        .into_iter()
-        .filter(|effect| effect.category() == category)
-        .map(CreativeEntry::Effect)
+    entries(built_in::effects().iter(), category)
+}
+
+fn own_effects(library: &EffectLibrary, category: EffectCategory) -> Vec<CreativeEntry> {
+    let working = library.own().iter().filter_map(|own| own.effect());
+    entries(working, category)
+}
+
+fn entries<'a>(
+    effects: impl Iterator<Item = &'a Arc<Effect>>,
+    category: EffectCategory,
+) -> Vec<CreativeEntry> {
+    effects
+        .filter(|effect| EffectCategory::of(effect) == category)
+        .map(|effect| CreativeEntry::effect(effect))
         .collect()
 }
 
@@ -96,13 +148,18 @@ mod tests {
 
     #[test]
     fn every_built_in_effect_and_transition_is_reachable_from_the_library() {
+        let (styles, effects) = Default::default();
+        let shelves = Shelves {
+            styles: &styles,
+            effects: &effects,
+        };
         let shown: Vec<_> = LibraryTab::ALL
             .into_iter()
-            .flat_map(|tab| catalog(tab, &TitleStyles::default()))
+            .flat_map(|tab| catalog(tab, shelves))
             .flat_map(|group| group.entries)
             .collect();
-        for effect in BuiltInEffect::ALL {
-            assert!(shown.contains(&CreativeEntry::Effect(effect)), "{effect:?}");
+        for effect in built_in::effects() {
+            assert!(shown.contains(&CreativeEntry::effect(effect)), "{effect:?}");
         }
         for transition in BuiltInTransition::ALL {
             assert!(shown.contains(&CreativeEntry::Transition(transition)));
@@ -113,9 +170,14 @@ mod tests {
 
     #[test]
     fn only_source_and_caption_tabs_have_no_catalogue() {
+        let (styles, effects) = Default::default();
+        let shelves = Shelves {
+            styles: &styles,
+            effects: &effects,
+        };
         for tab in LibraryTab::ALL {
             assert_eq!(
-                catalog(tab, &TitleStyles::default()).is_empty(),
+                catalog(tab, shelves).is_empty(),
                 tab.shows_sources() || tab == LibraryTab::Subtitles,
                 "{tab:?}"
             );

@@ -148,7 +148,7 @@ fn a_broken_effect_drops_out_alone() {
         (
             custom("empty.wgsl", "fn helper() {}"),
             Vec::new(),
-            "нет главной функции",
+            "no main function",
         ),
         (NO_GREEN, vec![("amount", Value::One(1.0))], "amount"),
         (HALVE_RED, Vec::new(), "никто не управляет"),
