@@ -14,6 +14,7 @@ mod pass;
 mod settings;
 mod shape;
 mod tile;
+mod toning;
 mod value;
 
 pub use changes::Changes;
@@ -30,4 +31,5 @@ pub use pass::{Canvas, Pass, PassPicture, Shader};
 pub use settings::{KnobValues, Settings};
 pub use shape::{Curve, Gradient, GradientStop, Grid};
 pub use tile::{Comparison, Scene, Tile};
+pub use toning::{KnobScope, TonesKnob, WheelKnob};
 pub use value::KnobValue;

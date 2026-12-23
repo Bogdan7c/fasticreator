@@ -20,6 +20,14 @@ pub fn chroma(color: [f32; 3]) -> [f32; 2] {
     [(blue - luma) / 1.8556, (red - luma) / 1.5748]
 }
 
+/// Сигнал с такой яркостью и цветностью: обратна [`chroma`].
+pub fn with_chroma(luma: f32, [blue, red]: [f32; 2]) -> [f32; 3] {
+    let (red, blue) = (luma + 1.5748 * red, luma + 1.8556 * blue);
+    let [red_share, green_share, blue_share] = LUMA;
+    let green = (luma - red_share * red - blue_share * blue) / green_share;
+    [red, green, blue]
+}
+
 /// Краска для отрезка яркости. Яркость вне отрезков остаётся серой.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FalseColorStep {

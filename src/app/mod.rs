@@ -1855,6 +1855,8 @@ mod sound_tests;
 mod speed_tests;
 #[cfg(test)]
 mod transition_tests;
+#[cfg(test)]
+mod wheel_tests;
 // Финальная приёмка пользовательского маршрута и отказов в настоящем UI-кадре.
 #[cfg(test)]
 mod acceptance_tests;

@@ -8,15 +8,17 @@ use super::keys::keyframe_controls;
 use super::knob_owner::KnobOwner;
 use super::rows::{
     Edits, FIELD_WIDTH, LABEL_WIDTH, NumberRowSpec, RIGHT_MARGIN, ROW_HEIGHT, TypedRange,
-    combo_row, key_slot, label_column, number_row,
+    combo_row, key_slot, label_column, number_row_on,
 };
 use super::selection_view::PropertyValue;
 use super::shape_knobs::{curve_row, gradient_row, grid_row};
+use super::wheels::{self, scope_kind, tones_row};
 use crate::config::AppConfig;
 use crate::model::keyframe::KeyframeParameter;
 use crate::theme::fonts;
 use crate::widgets::chrome::{
-    IconButtonSpec, SliderScale, icon_button_with, report_button_accessibility, toggle_switch_with,
+    IconButtonSpec, SliderScale, SliderTrack, icon_button_with, report_button_accessibility,
+    toggle_switch_with,
 };
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
@@ -58,8 +60,16 @@ pub(super) fn show(ui: &mut Ui, panel: &KnobPanel<'_>, edits: &mut Edits) {
             None => true,
         };
         if is_open {
-            for knob in section.knobs {
-                show_knob(ui, panel, knob, edits);
+            // Соседние круги рисуются вместе, остальные ручки — своей строкой.
+            let is_wheel = |knob: &Knob| matches!(knob.kind(), KnobKind::Wheel(_));
+            for run in section.knobs.chunk_by(|a, b| is_wheel(a) && is_wheel(b)) {
+                if run.iter().any(|knob| is_wheel(knob)) {
+                    wheels::show(ui, panel, run, edits);
+                    continue;
+                }
+                for knob in run {
+                    show_knob(ui, panel, knob, edits);
+                }
             }
         }
     }
@@ -161,6 +171,9 @@ fn show_knob(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, edits: &mut Edits)
         (KnobKind::Grid(limits), KnobValue::Grid(grid)) => {
             Some(grid_row(ui, panel, knob, limits, &grid, edits))
         }
+        (KnobKind::Tones(tones), KnobValue::Vector2(borders)) => {
+            Some(tones_row(ui, panel, knob, tones, borders, edits))
+        }
         (KnobKind::Vector(vector), value) => vector_row(ui, panel, knob, vector, value, edits),
         // Значение другого вида документ не принимает.
         _ => None,
@@ -226,7 +239,18 @@ fn number_knob(
     };
     let shown = PropertyValue::Single(value);
     let availability = panel.availability;
-    let row = number_row(ui, panel.config, spec, shown, availability, &mut edits.drag);
+    let track = number.colors().map_or(SliderTrack::Filled, |ends| {
+        SliderTrack::Colors(ends.map(|[red, green, blue, _]| {
+            let [red, green, blue] = [red, green, blue].map(|part| (part * 255.0).round() as u8);
+            Color32::from_rgb(red, green, blue)
+        }))
+    });
+    let config = panel.config;
+    let drag = &mut edits.drag;
+    let row = number_row_on(ui, config, spec, track, shown, availability, drag);
+    if row.is_dragged && knob.scope().is_some() {
+        edits.scope = knob.scope().map(scope_kind);
+    }
     Row {
         edited: row.value.map(KnobValue::Number),
         key_slot: row.key_slot,

@@ -1,0 +1,109 @@
+format_version = 1
+id = "correction"
+name = "Color correction"
+about = "Exposure, white balance, contrast and four color wheels for shadows, midtones and highlights"
+category = "Color"
+tags = ["grading", "exposure", "contrast", "white balance", "temperature", "wheels", "shadows", "highlights", "saturation"]
+
+[[knob]]
+id = "exposure"
+name = "Exposure"
+about = "Light in stops, as on a camera: one stop up is twice as much light"
+type = "float"
+default = 0
+slider = [-3, 3]
+limits = [-10, 10]
+step = 0.05
+scope = "waveform"
+
+[[knob]]
+id = "contrast"
+name = "Contrast"
+about = "Moves dark and bright areas apart or together, middle gray stays in place"
+type = "float"
+unit = "percent"
+default = 0
+slider = [-100, 100]
+scope = "waveform"
+
+[[knob]]
+id = "temperature"
+name = "Temperature"
+about = "Below zero is colder and bluer, above zero is warmer"
+type = "float"
+unit = "percent"
+default = 0
+slider = [-100, 100]
+limits = [-200, 200]
+colors = ["#4f86c6", "#d99a3d"]
+scope = "parade"
+
+[[knob]]
+id = "tint"
+name = "Tint"
+about = "Below zero is greener, above zero is more magenta"
+type = "float"
+unit = "percent"
+default = 0
+slider = [-100, 100]
+limits = [-200, 200]
+colors = ["#4fa364", "#b9579f"]
+scope = "parade"
+
+[[knob]]
+id = "saturation"
+name = "Saturation"
+about = "At -100 the picture is black and white"
+type = "float"
+unit = "percent"
+default = 0
+slider = [-100, 100]
+scope = "vectorscope"
+
+[[knob]]
+id = "whole"
+name = "Global"
+about = "Color and brightness of the whole picture"
+type = "wheel"
+limits = [-3, 3]
+
+[[knob]]
+id = "shadows"
+name = "Shadows"
+about = "Color and brightness of the dark areas"
+type = "wheel"
+limits = [-3, 3]
+
+[[knob]]
+id = "midtones"
+name = "Midtones"
+about = "Color and brightness between shadows and highlights"
+type = "wheel"
+limits = [-3, 3]
+
+[[knob]]
+id = "highlights"
+name = "Highlights"
+about = "Color and brightness of the bright areas"
+type = "wheel"
+limits = [-3, 3]
+
+[[knob]]
+id = "borders"
+name = "Zones"
+about = "Where shadows end and highlights begin, in stops from middle gray"
+type = "tones"
+default = [-2, 1]
+limits = [-6, 4]
+
+[[pass]]
+shader = "correction.wgsl"
+
+[tile]
+compare = true
+
+[tile.values]
+contrast = 25
+shadows = [0.35, -0.2, 0]
+highlights = [-0.35, 0.2, 0.2]
+saturation = 15

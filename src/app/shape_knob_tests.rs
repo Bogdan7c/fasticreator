@@ -15,7 +15,7 @@ use egui_kittest::kittest::Queryable as _;
 use media_engine::timeline::VideoEffect;
 
 /// Окно, где на выделенном клипе стоит встроенный эффект.
-fn window_with(effect: &str) -> (Window, ClipId) {
+pub(super) fn window_with(effect: &str) -> (Window, ClipId) {
     let mut window = Window::new();
     let clip = window.video(0);
     let effect = built_in::effect(knob(effect)).unwrap();
@@ -33,7 +33,7 @@ fn window_with(effect: &str) -> (Window, ClipId) {
     (window, clip)
 }
 
-fn value(window: &Window, clip: ClipId, name: &str) -> KnobValue {
+pub(super) fn value(window: &Window, clip: ClipId, name: &str) -> KnobValue {
     let document = window.harness.state().controller.document();
     let instance = &document.clip(clip).unwrap().effects().instances()[0];
     let settings = instance.kind().settings().unwrap();
@@ -41,7 +41,7 @@ fn value(window: &Window, clip: ClipId, name: &str) -> KnobValue {
 }
 
 /// Редактор ручки, прокрученный в видимую часть панели.
-fn editor(window: &mut Window, name: &str) -> Rect {
+pub(super) fn editor(window: &mut Window, name: &str) -> Rect {
     let find = |window: &Window| {
         window
             .harness

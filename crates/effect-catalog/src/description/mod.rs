@@ -9,6 +9,7 @@ mod naming;
 mod passes;
 mod shapes;
 mod tile;
+mod toning;
 
 #[cfg(test)]
 mod tests;

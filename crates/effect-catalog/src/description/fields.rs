@@ -94,6 +94,9 @@ pub(super) struct KnobFields {
     /// Столбцы и строки сетки.
     pub size: Option<[usize; 2]>,
     pub course: Option<CourseField>,
+    /// Цвета концов ползунка.
+    pub colors: Option<[String; 2]>,
+    pub scope: Option<ScopeField>,
     pub animate: Option<AnimateField>,
     #[serde(default)]
     pub show_when: BTreeMap<String, Vec<Value>>,
@@ -141,6 +144,14 @@ pub(super) enum SpaceField {
 pub(super) enum CourseField {
     Steady,
     Peak,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum ScopeField {
+    Waveform,
+    Parade,
+    Vectorscope,
 }
 
 #[derive(Clone, Copy, Deserialize)]

@@ -29,6 +29,7 @@ mod timing;
 mod titles;
 mod transitions;
 mod voice;
+mod wheels;
 // Титры, эффекты и переходы.
 mod creative;
 mod selection_view;

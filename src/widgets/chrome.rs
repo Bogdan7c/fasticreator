@@ -221,6 +221,7 @@ pub fn track_slider(
         id: ui.make_persistent_id(label),
         label,
         scale: SliderScale::Linear,
+        track: SliderTrack::Filled,
     };
     track_slider_with(
         ui,
@@ -239,6 +240,16 @@ pub struct SliderName<'a> {
     pub id: egui::Id,
     pub label: &'a str,
     pub scale: SliderScale,
+    pub track: SliderTrack,
+}
+
+/// Как выглядит дорожка ползунка.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SliderTrack {
+    /// Закрашена слева до ручки.
+    Filled,
+    /// Переходит из цвета в цвет: видно, куда ведёт каждая сторона.
+    Colors([Color32; 2]),
 }
 
 /// Как место на дорожке ползунка связано с числом.
@@ -301,7 +312,7 @@ pub fn track_slider_with(
     painter.rect_filled(track, 2.0, config.theme.slider_track);
     let knob_x = track.left() + track.width() * name.scale.share_of(*value, &range);
     if availability.is_enabled()
-        && let Some(grip) = slider_grip(ui, &response, knob_x)
+        && let Some(grip) = slider_grip(ui, &response, knob_x, |at| at.x)
         && let Some(pos) = response.interact_pointer_pos()
     {
         let next = ((pos.x - grip - track.left()) / track.width()).clamp(0.0, 1.0);
@@ -314,11 +325,23 @@ pub fn track_slider_with(
         }
     }
     let t = name.scale.share_of(*value, &range);
-    let filled = Rect::from_min_max(
-        track.left_top(),
-        Pos2::new(track.left() + track.width() * t, track.bottom()),
-    );
-    painter.rect_filled(filled, 2.0, config.theme.slider_fill);
+    match name.track {
+        SliderTrack::Filled => {
+            let end = Pos2::new(track.left() + track.width() * t, track.bottom());
+            let filled = Rect::from_min_max(track.left_top(), end);
+            painter.rect_filled(filled, 2.0, config.theme.slider_fill);
+        }
+        SliderTrack::Colors([left, right]) => {
+            let mut mesh = egui::Mesh::default();
+            mesh.colored_vertex(track.left_top(), left);
+            mesh.colored_vertex(track.left_bottom(), left);
+            mesh.colored_vertex(track.right_top(), right);
+            mesh.colored_vertex(track.right_bottom(), right);
+            mesh.add_triangle(0, 1, 2);
+            mesh.add_triangle(1, 2, 3);
+            painter.add(egui::Shape::mesh(mesh));
+        }
+    }
     let knob = Pos2::new(track.left() + track.width() * t, rect.center().y);
     painter.circle_filled(knob, SLIDER_KNOB_RADIUS, config.theme.slider_knob);
     // Кольцо фокуса обводит всю дорожку: по ней видно положение ползунка.
@@ -338,19 +361,26 @@ pub fn track_slider_with(
 ///
 /// Взятый бегунок остаётся под рукой, а не прыгает центром к указателю. Нажатие мимо него
 /// переносит бегунок в эту точку.
-fn slider_grip(ui: &Ui, response: &Response, knob_x: f32) -> Option<f32> {
-    let from_knob = |x: f32| {
-        let distance = x - knob_x;
+///
+/// `along` отдаёт положение точки вдоль дорожки, `knob` — положение бегунка на ней же.
+pub(super) fn slider_grip(
+    ui: &Ui,
+    response: &Response,
+    knob: f32,
+    along: impl Fn(Pos2) -> f32,
+) -> Option<f32> {
+    let from_knob = |at: Pos2| {
+        let distance = along(at) - knob;
         (distance.abs() <= SLIDER_KNOB_RADIUS).then_some(distance)
     };
     if response.clicked() {
         let clicked = response.interact_pointer_pos()?;
         // Щелчок по самому бегунку значения не меняет.
-        return from_knob(clicked.x).is_none().then_some(0.0);
+        return from_knob(clicked).is_none().then_some(0.0);
     }
     if response.drag_started() {
         let pressed = ui.input(|input| input.pointer.press_origin())?;
-        let grip = from_knob(pressed.x).unwrap_or(0.0);
+        let grip = from_knob(pressed).unwrap_or(0.0);
         ui.data_mut(|memory| memory.insert_temp(response.id, grip));
     }
     response

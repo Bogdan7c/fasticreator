@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    Canvas, Curve, Grid, Interpolation, Knob, KnobKind, KnobValue, PassPicture, Precision, Role,
-    Settings, Unit,
+    Canvas, Curve, Grid, Interpolation, Knob, KnobKind, KnobScope, KnobValue, PassPicture,
+    Precision, Role, Settings, Unit,
 };
 use std::sync::Arc;
 
@@ -463,4 +463,69 @@ fn what_belongs_to_a_transition_is_refused_elsewhere() {
     assert!(limits.is_ok());
     let compute = problem(cut("", "stage = \"compute\""));
     assert_eq!(compute, Problem::PlannedStage("compute".to_owned()));
+}
+
+#[test]
+fn wheels_and_zones_keep_their_shape() {
+    let wheel = "type = \"wheel\"\nlimits = [-3, 3]\nscope = \"vectorscope\"";
+    let effect = with_knob(wheel).unwrap();
+    let wheel = knob(&effect, "tested");
+    assert_eq!(wheel.default(), KnobValue::Vector3([0.0; 3]));
+    assert_eq!(wheel.interpolation(), Interpolation::Smooth);
+    assert_eq!(wheel.scope(), Some(KnobScope::Vectorscope));
+    // За краем круга направление остаётся, яркость ограничивается сама по себе.
+    let far = wheel.accepted(&KnobValue::Vector3([3.0, 4.0, -9.0]));
+    assert_eq!(far, Some(KnobValue::Vector3([0.6, 0.8, -3.0])));
+    assert_eq!(wheel.accepted(&KnobValue::Vector2([0.0; 2])), None);
+
+    let zones = "type = \"tones\"\nlimits = [-6, 4]\ndefault = [-2, 1]";
+    let effect = with_knob(zones).unwrap();
+    let zones = knob(&effect, "tested");
+    let crossed = zones.accepted(&KnobValue::Vector2([2.0, -9.0]));
+    assert_eq!(crossed, Some(KnobValue::Vector2([2.0, 2.0])));
+
+    let expected = |field, expected| Problem::Expected { field, expected };
+    for (lines, problem) in [
+        (
+            "type = \"wheel\"\nlimits = [1, 3]",
+            expected("limits", "a range that includes 0"),
+        ),
+        (
+            "type = \"wheel\"\nlimits = [-1, 1]\ndefault = [0, 0, 0]",
+            Problem::Excess { field: "default" },
+        ),
+        (
+            "type = \"tones\"\nlimits = [-6, 4]\ndefault = [1, -2]",
+            expected(
+                "default",
+                "two numbers: where shadows end and where highlights begin",
+            ),
+        ),
+        (
+            "type = \"tones\"\nlimits = [-1, 1]\ndefault = [-2, 1]",
+            Problem::DefaultOutsideLimits,
+        ),
+    ] {
+        assert_eq!(refusal(lines), problem, "{lines}");
+    }
+}
+
+#[test]
+fn a_slider_may_show_where_it_leads() {
+    let number = "type = \"float\"\ndefault = 0\nslider = [-1, 1]\ncolors = ";
+    let effect = with_knob(&format!("{number}[\"#0000ff\", \"#ff0000\"]")).unwrap();
+    let KnobKind::Number(slider) = knob(&effect, "tested").kind() else {
+        panic!("это число");
+    };
+    let ends = [[0.0, 0.0, 1.0, 1.0], [1.0, 0.0, 0.0, 1.0]];
+    assert_eq!(slider.colors(), Some(ends));
+    let hint = "two colors like \"#ff8800\"";
+    let problem = refusal(&format!("{number}[\"blue\", \"#ff0000\"]"));
+    assert_eq!(
+        problem,
+        Problem::Expected {
+            field: "colors",
+            expected: hint
+        }
+    );
 }

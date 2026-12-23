@@ -287,7 +287,7 @@ fn knob_numbers(knob: &Knob, value: &KnobValue, pixels_per_unit: f64) -> Option<
             Some(Value::One(number as f32))
         }
         (KnobKind::Color(knob), KnobValue::Color(color)) => Some(shader_color(*knob, *color)),
-        (KnobKind::Vector(_), value) => plain(value),
+        (KnobKind::Vector(_) | KnobKind::Wheel(_) | KnobKind::Tones(_), value) => plain(value),
         (KnobKind::Curve(_), KnobValue::Curve(curve)) => {
             Some(Value::Table(tables::of_curve(curve)))
         }

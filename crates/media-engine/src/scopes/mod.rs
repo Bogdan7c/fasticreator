@@ -12,7 +12,9 @@ mod signal;
 mod tests;
 
 pub use pending::Pending;
-pub use signal::{FALSE_COLOR_STEPS, FalseColorStep, LAST_STEP, PARADE_MARGIN, chroma, luma};
+pub use signal::{
+    FALSE_COLOR_STEPS, FalseColorStep, LAST_STEP, PARADE_MARGIN, chroma, luma, with_chroma,
+};
 
 use crate::{error::Result, timeline::PixelSize};
 use gpu::{Buffer, Dispatch, Format, Gpu, Purpose, Recorder, Slice, Texture};

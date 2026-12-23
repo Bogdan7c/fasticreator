@@ -2,13 +2,15 @@
 use super::{
     MAX_ABOUT, MAX_KNOBS, MAX_NAME, check_text,
     error::{DescriptionError, Place, Problem},
-    fields::{AnimateField, CourseField, KnobFields, OptionFields, SpaceField, UnitField},
-    id_of, line_of, shapes,
+    fields::{
+        AnimateField, CourseField, KnobFields, OptionFields, ScopeField, SpaceField, UnitField,
+    },
+    id_of, line_of, shapes, toning,
 };
 use crate::{
     Choice, ChoiceOption, ColorKnob, ColorSpace, Course, Curve, CurveKnob, Id, Interpolation, Knob,
-    KnobKind, KnobValue, NumberKnob, Opacity, Precision, Role, Span, Unit, VectorKnob, VectorRole,
-    Visibility,
+    KnobKind, KnobScope, KnobValue, NumberKnob, Opacity, Precision, Role, Span, Unit, VectorKnob,
+    VectorRole, Visibility,
     knob::{MIX, PACE, field_of},
 };
 use std::collections::BTreeMap;
@@ -70,6 +72,7 @@ pub(super) fn pace(id: Id) -> Knob {
         }),
         interpolation: Interpolation::Never,
         shown_when: Vec::new(),
+        scope: None,
     }
 }
 
@@ -92,9 +95,11 @@ pub(super) fn mix(id: Id) -> Knob {
             step: 1.0,
             unit: Unit::Percent,
             course: Course::Steady,
+            colors: None,
         }),
         interpolation: Interpolation::Smooth,
         shown_when: Vec::new(),
+        scope: None,
     }
 }
 
@@ -128,6 +133,7 @@ fn knob(mut fields: KnobFields, role: Role, above: &[Knob]) -> Result<Knob, Prob
         kind,
         interpolation,
         shown_when: conditions(shown_when, above)?,
+        scope: fields.scope.map(scope),
     })
 }
 
@@ -152,6 +158,8 @@ fn kind(fields: &mut KnobFields) -> Result<KnobKind, Problem> {
         "curve" => shapes::curve(fields).map(KnobKind::Curve),
         "gradient" => shapes::gradient(fields).map(KnobKind::Gradient),
         "grid" => shapes::grid(fields).map(KnobKind::Grid),
+        "wheel" => toning::wheel(fields).map(KnobKind::Wheel),
+        "tones" => toning::tones(fields).map(KnobKind::Tones),
         "matrix" | "texture" => Err(Problem::PlannedType(fields.kind.clone())),
         _ => Err(Problem::UnknownType(fields.kind.clone())),
     }
@@ -177,6 +185,7 @@ fn refuse_leftovers(fields: &KnobFields) -> Result<(), Problem> {
         ("opacity", fields.opacity.is_some()),
         ("size", fields.size.is_some()),
         ("course", fields.course.is_some()),
+        ("colors", fields.colors.is_some()),
     ];
     match leftovers.iter().find(|(_, is_left)| *is_left) {
         Some((field, _)) => Err(Problem::Excess { field }),
@@ -229,8 +238,10 @@ fn number(fields: &mut KnobFields, precision: Precision) -> Result<NumberKnob, P
             "wide enough to include 0 with `course = \"peak\"`",
         ));
     }
+    let colors = fields.colors.take().map(|ends| slider_colors(&ends));
     Ok(NumberKnob {
         course,
+        colors: colors.transpose()?,
         precision,
         default,
         slider,
@@ -238,6 +249,15 @@ fn number(fields: &mut KnobFields, precision: Precision) -> Result<NumberKnob, P
         step,
         unit: fields.unit.take().map_or(Unit::Plain, unit),
     })
+}
+
+/// Полупрозрачный ползунок ничего не подсказал бы.
+fn slider_colors([left, right]: &[String; 2]) -> Result<[[f32; 4]; 2], Problem> {
+    let solid = |text| hex_color(text).filter(|color| color[3] == 1.0);
+    match (solid(left), solid(right)) {
+        (Some(left), Some(right)) => Ok([left, right]),
+        _ => Err(expected("colors", "two colors like \"#ff8800\"")),
+    }
 }
 
 /// Шаг не крупнее сотой доли размаха и не крупнее единицы: 0,01 для 0…1 и 1 для 0…100.
@@ -262,6 +282,7 @@ fn seed(fields: &mut KnobFields) -> Result<NumberKnob, Problem> {
         limits: SEEDS,
         step: 1.0,
         unit: Unit::Plain,
+        colors: None,
     })
 }
 
@@ -363,7 +384,9 @@ fn interpolation(kind: &KnobKind, wanted: Option<AnimateField>) -> Result<Interp
         | KnobKind::Vector(_)
         | KnobKind::Curve(_)
         | KnobKind::Gradient(_)
-        | KnobKind::Grid(_) => true,
+        | KnobKind::Grid(_)
+        | KnobKind::Wheel(_)
+        | KnobKind::Tones(_) => true,
     };
     match wanted {
         Some(AnimateField::Smooth) if !can_be_smooth => Err(Problem::CannotBeSmooth),
@@ -429,7 +452,7 @@ pub(super) fn written_value(knob: &Knob, value: &Value) -> Option<KnobValue> {
         KnobKind::Number(_) => single(value)?.into(),
         KnobKind::Flag { .. } | KnobKind::Choice(_) => discrete(value)?,
         KnobKind::Color(_) => KnobValue::Color(hex_color(value.as_str()?)?),
-        KnobKind::Vector(_) => numbers(value)?,
+        KnobKind::Vector(_) | KnobKind::Wheel(_) | KnobKind::Tones(_) => numbers(value)?,
         KnobKind::Curve(_) => KnobValue::Curve(shapes::points(value)?),
         KnobKind::Gradient(_) => KnobValue::Gradient(shapes::stops(value)?),
         KnobKind::Grid(grid) => KnobValue::Grid(shapes::shifts(value, grid.size())?),
@@ -451,6 +474,14 @@ pub(super) fn single(value: &Value) -> Option<f32> {
 pub(super) fn span([least, most]: [f64; 2], field: &'static str) -> Result<Span, Problem> {
     Span::new(least as f32, most as f32)
         .ok_or(expected(field, "two numbers, the smaller one first"))
+}
+
+const fn scope(field: ScopeField) -> KnobScope {
+    match field {
+        ScopeField::Waveform => KnobScope::Waveform,
+        ScopeField::Parade => KnobScope::Parade,
+        ScopeField::Vectorscope => KnobScope::Vectorscope,
+    }
 }
 
 const fn unit(field: UnitField) -> Unit {

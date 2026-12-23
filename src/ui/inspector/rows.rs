@@ -12,7 +12,7 @@ use crate::state::effect_note::{EffectAction, EffectSubject};
 use crate::theme::fonts;
 use crate::ui::editor_request::EditorActionRequest;
 use crate::widgets::chrome::{
-    IconButtonSpec, SliderName, SliderScale, icon_button_with, toggle_switch_with,
+    IconButtonSpec, SliderName, SliderScale, SliderTrack, icon_button_with, toggle_switch_with,
     track_slider_with,
 };
 use crate::widgets::control::{Availability, Selection};
@@ -268,6 +268,20 @@ pub(super) fn number_row(
     availability: Availability,
     drag: &mut DragLifecycle,
 ) -> NumberRow {
+    let track = SliderTrack::Filled;
+    number_row_on(ui, config, row, track, value, availability, drag)
+}
+
+/// Та же строка со своей дорожкой ползунка.
+pub(super) fn number_row_on(
+    ui: &mut Ui,
+    config: &AppConfig,
+    row: NumberRowSpec<'_>,
+    track: SliderTrack,
+    value: PropertyValue<f32>,
+    availability: Availability,
+    drag: &mut DragLifecycle,
+) -> NumberRow {
     ui.horizontal(|line| {
         line.set_width(line.available_width());
         let right = line.max_rect().right();
@@ -296,6 +310,7 @@ pub(super) fn number_row(
                     id: line.make_persistent_id((row.id_salt, "slider")),
                     label: row.label,
                     scale: row.scale,
+                    track,
                 };
                 let response = track_slider_with(
                     line,

@@ -1,5 +1,8 @@
 //! Эффект и его ручки: что они значат, в каких пределах ходят и когда видны.
-use crate::{Curve, EffectFiles, Fingerprint, Gradient, Grid, Id, KnobValue, Pass, Tile};
+use crate::{
+    Curve, EffectFiles, Fingerprint, Gradient, Grid, Id, KnobScope, KnobValue, Pass, Tile,
+    TonesKnob, WheelKnob,
+};
 
 /// Имя ручки, которая есть у каждого эффекта картинки.
 pub(crate) const MIX: &str = "mix";
@@ -158,6 +161,7 @@ pub struct Knob {
     pub(crate) kind: KnobKind,
     pub(crate) interpolation: Interpolation,
     pub(crate) shown_when: Vec<Visibility>,
+    pub(crate) scope: Option<KnobScope>,
 }
 
 impl Knob {
@@ -196,6 +200,11 @@ impl Knob {
         &self.shown_when
     }
 
+    /// На каком приборе видно работу ручки. `None` — автор эффекта не сказал.
+    pub const fn scope(&self) -> Option<KnobScope> {
+        self.scope
+    }
+
     /// Заводское значение.
     pub fn default(&self) -> KnobValue {
         match &self.kind {
@@ -207,6 +216,8 @@ impl Knob {
             KnobKind::Curve(curve) => KnobValue::Curve(curve.default.clone()),
             KnobKind::Gradient(gradient) => KnobValue::Gradient(gradient.default.clone()),
             KnobKind::Grid(grid) => KnobValue::Grid(grid.at_rest.clone()),
+            KnobKind::Wheel(_) => KnobValue::Vector3(WheelKnob::AT_REST),
+            KnobKind::Tones(tones) => KnobValue::Vector2(tones.default),
         }
     }
 
@@ -245,6 +256,12 @@ impl Knob {
                 let fitting = grid.clone().with_shifts(|part| knob.limits.clamp(part));
                 Some(KnobValue::Grid(fitting))
             }
+            (KnobKind::Wheel(knob), KnobValue::Vector3(wheel)) => {
+                Some(KnobValue::Vector3(knob.accepted(*wheel)))
+            }
+            (KnobKind::Tones(knob), KnobValue::Vector2(borders)) => {
+                Some(KnobValue::Vector2(knob.accepted(*borders)))
+            }
             _ => None,
         }
     }
@@ -277,6 +294,8 @@ pub enum KnobKind {
     Curve(CurveKnob),
     Gradient(GradientKnob),
     Grid(GridKnob),
+    Wheel(WheelKnob),
+    Tones(TonesKnob),
 }
 
 /// Отрезок допустимых чисел.
@@ -323,6 +342,8 @@ pub struct NumberKnob {
     pub(crate) step: f32,
     pub(crate) unit: Unit,
     pub(crate) course: Course,
+    /// Цвета концов ползунка, если по ним понятнее, куда его вести.
+    pub(crate) colors: Option<[[f32; 4]; 2]>,
 }
 
 /// Как число ведёт себя, пока идёт переход.
@@ -370,6 +391,11 @@ impl NumberKnob {
 
     pub const fn course(&self) -> Course {
         self.course
+    }
+
+    /// Цвета левого и правого конца ползунка.
+    pub const fn colors(&self) -> Option<[[f32; 4]; 2]> {
+        self.colors
     }
 
     /// Сколько знаков после точки нужно, чтобы был виден один шаг.
