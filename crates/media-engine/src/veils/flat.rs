@@ -19,7 +19,9 @@ const PATIENCE: Duration = Duration::from_secs(20);
 pub(super) struct FlatView {
     gpu: Gpu,
     flat: ComputePipeline,
-    plate_of: ComputePipeline,
+    middle_of: ComputePipeline,
+    most_usual: ComputePipeline,
+    relight: ComputePipeline,
     count_bins: ComputePipeline,
     find_middle: ComputePipeline,
     gather: ComputePipeline,
@@ -52,7 +54,13 @@ impl FlatView {
         gpu.make_room(((SAMPLES + 6) * POINTS * 4) as u64)?;
         Ok(Self {
             flat: build("flat", include_str!("shaders/flat.wgsl"), "main")?,
-            plate_of: build("plate", include_str!("shaders/plate.wgsl"), "main")?,
+            middle_of: build("middle_of", include_str!("shaders/plate.wgsl"), "middle_of")?,
+            most_usual: build(
+                "most_usual",
+                include_str!("shaders/plate.wgsl"),
+                "most_usual",
+            )?,
+            relight: build("relight", include_str!("shaders/relight.wgsl"), "main")?,
             count_bins: build("count_bins", &light, "count_bins")?,
             find_middle: build("find_middle", &light, "find_middle")?,
             gather: build("gather", &light, "gather")?,
@@ -110,14 +118,35 @@ impl FlatView {
     /// Узнаёт чистую поверхность по первым `count` кадрам. Отдаёт её обычный разброс: насколько
     /// средняя точка отличается сама от себя, от нуля до единицы.
     pub(super) fn learn(&self, count: usize) -> Result<f32> {
+        let points = (POINTS as u32).div_ceil(64);
         let mut recorder = self.gpu.recorder()?;
-        recorder.dispatch(&Dispatch {
-            pipeline: &self.plate_of,
-            textures: &[],
-            buffers: &[&self.views, &self.plate],
-            parameters: &(count as u32).to_le_bytes(),
-            groups: [(POINTS as u32).div_ceil(64), 1, 1],
-        })?;
+        let settle = |recorder: &mut gpu::Recorder, pipeline| {
+            recorder.dispatch(&Dispatch {
+                pipeline,
+                textures: &[],
+                buffers: &[&self.views, &self.plate],
+                parameters: &(count as u32).to_le_bytes(),
+                groups: [points, 1, 1],
+            })
+        };
+        settle(&mut recorder, &self.middle_of)?;
+        // Одна запись на все кадры заняла бы видеокарту надолго.
+        recorder.submit()?;
+        for slot in 0..count {
+            let mut recorder = self.gpu.recorder()?;
+            let half = self.find_light(&mut recorder, slot)?;
+            let start = ((slot * POINTS) as u32).to_le_bytes();
+            recorder.dispatch(&Dispatch {
+                pipeline: &self.relight,
+                textures: &[],
+                buffers: &[&self.views, &self.light],
+                parameters: &[start, half.to_le_bytes()].concat(),
+                groups: [points, 1, 1],
+            })?;
+            recorder.submit()?;
+        }
+        let mut recorder = self.gpu.recorder()?;
+        settle(&mut recorder, &self.most_usual)?;
         let from = Slice {
             buffer: &self.plate,
             offset: 0,
@@ -143,6 +172,49 @@ impl FlatView {
         Ok(*spreads.select_nth_unstable_by(middle, f32::total_cmp).1)
     }
 
+    /// Насколько кадр `slot` светлее чистой поверхности в каждой её части. Отдаёт половину буфера,
+    /// где лежит ответ.
+    fn find_light(&self, recorder: &mut gpu::Recorder, slot: usize) -> Result<u32> {
+        let points = (POINTS as u32).div_ceil(64);
+        let cells = (CELLS as u32).div_ceil(8);
+        recorder.clear_buffer(&self.bins);
+        self.compare(recorder, &self.count_bins, (slot, 0.0, 0), [points, 1, 1])?;
+        self.compare(recorder, &self.find_middle, (slot, 0.0, 0), [1, 1, 1])?;
+        let mut half = 0;
+        for near in NEAR {
+            let place = (slot, near, half);
+            self.compare(recorder, &self.gather, place, [cells, cells, 1])?;
+            half = 1 - half;
+        }
+        Ok(half)
+    }
+
+    /// Один шаг сравнения кадра с чистой поверхностью: `slot`, допуск и половина буфера света, из
+    /// которой читают.
+    fn compare(
+        &self,
+        recorder: &mut gpu::Recorder,
+        pipeline: &ComputePipeline,
+        (slot, near, half): (usize, f32, u32),
+        groups: [u32; 3],
+    ) -> Result<()> {
+        let start = ((slot * POINTS) as u32).to_le_bytes();
+        recorder.dispatch(&Dispatch {
+            pipeline,
+            textures: &[],
+            buffers: &[
+                &self.views,
+                &self.plate,
+                &self.light,
+                &self.bins,
+                &self.answer,
+            ],
+            parameters: &[start, near.to_le_bytes(), half.to_le_bytes()].concat(),
+            groups,
+        })?;
+        Ok(())
+    }
+
     /// Во сколько раз каждая точка отличается от чистой сильнее обычного, по 16 на единицу.
     /// `None` — поверхность не распрямить.
     pub(super) fn strangeness(&self, picture: &Texture, surface: &Quad) -> Result<Option<Vec<u8>>> {
@@ -153,35 +225,14 @@ impl FlatView {
             recorder.submit()?;
             return Ok(None);
         }
-        recorder.clear_buffer(&self.bins);
-        let points = (POINTS as u32).div_ceil(64);
-        let cells = (CELLS as u32).div_ceil(8);
-        let mut step = |pipeline, near: f32, half: u32, groups| {
-            let mut parameters = ((SAMPLES * POINTS) as u32).to_le_bytes().to_vec();
-            parameters.extend(near.to_le_bytes());
-            parameters.extend(half.to_le_bytes());
-            recorder.dispatch(&Dispatch {
-                pipeline,
-                textures: &[],
-                buffers: &[
-                    &self.views,
-                    &self.plate,
-                    &self.light,
-                    &self.bins,
-                    &self.answer,
-                ],
-                parameters: &parameters,
-                groups,
-            })
-        };
-        step(&self.count_bins, 0.0, 0, [points, 1, 1])?;
-        step(&self.find_middle, 0.0, 0, [1, 1, 1])?;
-        let mut half = 0;
-        for near in NEAR {
-            step(&self.gather, near, half, [cells, cells, 1])?;
-            half = 1 - half;
-        }
-        step(&self.differ, 0.0, half, [points.div_ceil(4), 1, 1])?;
+        let half = self.find_light(&mut recorder, SAMPLES)?;
+        let points = (POINTS as u32).div_ceil(256);
+        self.compare(
+            &mut recorder,
+            &self.differ,
+            (SAMPLES, 0.0, half),
+            [points, 1, 1],
+        )?;
         let from = Slice {
             buffer: &self.answer,
             offset: 0,
