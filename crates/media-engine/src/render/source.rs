@@ -4,7 +4,8 @@ use super::{
     upload::{self, Layout, Samples, Uploaded},
 };
 use crate::{
-    decode::stream::Presentation, error::Result, surface::SharedSurface, timeline::PixelSize,
+    decode::stream::Presentation, error::Result, surface::SharedSurface, time::MediaTime,
+    timeline::PixelSize,
 };
 use ::color::{Curve, Levels, LogCurve, Profile, Recording, Tone, WORKING, conversion};
 use ffmpeg_next::{color, format::Pixel, frame};
@@ -40,6 +41,8 @@ struct ColorEncoding {
 /// Картинка в видеопамяти. Копия дешёвая: внутри счётчики ссылок.
 #[derive(Clone)]
 pub(super) struct SourcePicture {
+    /// С какого момента файла виден этот кадр.
+    from: MediaTime,
     planes: Vec<Texture>,
     /// Не даёт декодеру занять поверхность, пока её читает шейдер.
     surface: Option<Arc<SharedSurface>>,
@@ -59,6 +62,7 @@ impl SourcePicture {
     pub(super) fn from_frame(
         gpu: &Gpu,
         frame: &frame::Video,
+        from: MediaTime,
         presentation: Presentation,
     ) -> Result<Self> {
         let visible = PixelSize {
@@ -72,6 +76,7 @@ impl SourcePicture {
                 .first()
                 .is_some_and(|plane| plane.format() == Format::R16);
             return Ok(Self {
+                from,
                 planes: surface.planes.clone(),
                 allocated: surface.allocated,
                 surface: Some(Arc::new(surface)),
@@ -97,6 +102,7 @@ impl SourcePicture {
         let full_range =
             frame.color_range() == color::Range::JPEG || is_jpeg_format(frame.format());
         Ok(Self {
+            from,
             planes,
             surface: None,
             layout,
@@ -115,6 +121,10 @@ impl SourcePicture {
             self.encoding.recording = profile.recording();
         }
         self
+    }
+
+    pub(super) const fn from(&self) -> MediaTime {
+        self.from
     }
 
     /// Размер, в котором картинку видит зритель: с поворотом и формой пикселя.

@@ -9,6 +9,8 @@ struct Params {
     center: vec2f,
     across: vec2f,
     down: vec2f,
+    // Квадрат расстояния до самых дальних точек; половина стороны области — единица.
+    reach: f32,
 }
 var<immediate> params: Params;
 
@@ -44,8 +46,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         for (var column = 0u; column < TRIES; column++) {
             let share = (vec2f(id.xy) + (vec2f(vec2u(column, row)) + 0.5) / f32(TRIES)) / f32(GRID);
             let place = share * 2.0 - 1.0;
-            // Углы рамки почти всегда занимает фон.
-            if dot(place, place) > 1.0 { continue; }
+            if dot(place, place) > params.reach { continue; }
             let at = params.center + params.across * place.x + params.down * place.y;
             let pixel = vec2i(floor(at));
             if any(pixel < vec2i(EDGE)) || any(pixel >= vec2i(level.size) - EDGE) { continue; }

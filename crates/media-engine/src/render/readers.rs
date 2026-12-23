@@ -154,7 +154,12 @@ impl FrameRenderer {
             serial,
             from: decoded.from,
             until: decoded.until,
-            picture: SourcePicture::from_frame(self.passes.gpu(), decoded.frame, presentation)?,
+            picture: SourcePicture::from_frame(
+                self.passes.gpu(),
+                decoded.frame,
+                decoded.from,
+                presentation,
+            )?,
             decode_path: decoded.decode_path,
         };
         let picture = kept.picture.clone();

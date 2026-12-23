@@ -1,7 +1,7 @@
 //! Ведёт предмет от кадра к кадру: помнит его вид, судит, он ли это, и ищет снова после потери.
 use super::{
     Trust,
-    eye::{Area, Eye, Found, GRID, Memory, Pyramid},
+    eye::{Area, Eye, Found, GRID, Memory, Pyramid, Reach},
     guide::{Confidence, Guide, Opinion, Shape},
     motion::{Motion, Pair, agree},
     surface::{Flat, Surface},
@@ -189,7 +189,7 @@ impl Follower {
         home: Area,
         guided: Option<(Guide, Shape)>,
     ) -> Result<Self> {
-        let memory = eye.memorize(eye.look(picture)?, &home)?;
+        let memory = eye.memorize(eye.look(picture)?, &home, Reach::Object)?;
         let (guide, shape) = guided.unzip();
         let mut trusted: Vec<bool> = memory.places.iter().map(Option::is_some).collect();
         if let Some(shape) = &shape {
@@ -395,7 +395,9 @@ impl Follower {
         // Середина очертаний прыгает, пока предмет открывается: скорость по ней не посчитать.
         self.speed = [0.0; 2];
         if is_steady {
-            let memory = self.eye.memorize(pyramid, &self.home.moved(&self.motion))?;
+            let memory =
+                self.eye
+                    .memorize(pyramid, &self.home.moved(&self.motion), Reach::Object)?;
             let trusted = points_inside(&memory, shape);
             self.replace_look(memory, self.motion, trusted);
         }
@@ -510,7 +512,7 @@ impl Follower {
         shape: Option<&Shape>,
     ) -> Result<()> {
         let area = self.home.moved(&found.motion);
-        let memory = self.eye.memorize(pyramid, &area)?;
+        let memory = self.eye.memorize(pyramid, &area, Reach::Object)?;
         let cells = if found.is_covered {
             SAME_CELLS
         } else {

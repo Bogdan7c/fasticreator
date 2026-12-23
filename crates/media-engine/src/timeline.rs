@@ -24,6 +24,7 @@ pub use text::{
 pub use veil::{Veil, VeilFrame, VeilNeed, VeilShelf, VeilSight};
 
 use crate::effect_cost::EffectCost;
+use crate::steady::Steadied;
 use crate::time::{FrameRate, MediaRange, MediaTime};
 use color::{Lut, LutInput};
 use effect_catalog::Settings;
@@ -88,6 +89,8 @@ pub struct VisualClip {
     pub masks: Effects<Mask>,
     /// Что закрывает поверхность, на которой клип лежит.
     pub veil: Option<Arc<Veil>>,
+    /// Путь камеры без тряски. `None` — кадр показан как снят.
+    pub steady: Option<Arc<Steadied>>,
     pub blend: BlendMode,
 }
 

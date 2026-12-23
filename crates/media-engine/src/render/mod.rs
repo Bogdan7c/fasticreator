@@ -17,6 +17,7 @@ mod readers;
 mod sample;
 mod settle;
 mod source;
+mod steady;
 pub(crate) mod study;
 mod tables;
 mod transition;
@@ -116,7 +117,7 @@ type ClipPath = Vec<u64>;
 /// Что показывает клип, до масштаба и эффектов.
 enum ClipPicture<'timeline> {
     /// Кадр файла: картинка уже в видеопамяти.
-    Decoded(SourcePicture),
+    Decoded(Box<SourcePicture>),
     Text(&'timeline crate::timeline::TextContent),
     /// Несколько кадров файла, которые смешаются в один.
     Exposed(exposure::Exposed),
@@ -497,13 +498,27 @@ impl FrameRenderer {
         let (mut chain, pixels_per_unit) = match source {
             ClipPicture::Decoded(source) => {
                 let size = placement.picture_size;
-                let first = source.develop(&mut assembly.graph, size);
-                let chain = Chain::from_source(first, size, source.tone());
+                let chain = match &clip.steady {
+                    Some(steadied) => {
+                        let graph = &mut assembly.graph;
+                        steady::develop(&mut self.passes, graph, &source, steadied, size)?
+                    }
+                    None => {
+                        let first = source.develop(&mut assembly.graph, size);
+                        Chain::from_source(first, size, source.tone())
+                    }
+                };
                 (chain, placement.pixels_per_unit)
             }
             ClipPicture::Exposed(pictures) => {
                 let size = placement.picture_size;
-                let Some(mixed) = exposure::develop(&mut self.passes, assembly, &pictures, size)?
+                let Some(mixed) = exposure::develop(
+                    &mut self.passes,
+                    assembly,
+                    &pictures,
+                    clip.steady.as_deref(),
+                    size,
+                )?
                 else {
                     return Ok(canvas);
                 };
@@ -721,7 +736,7 @@ impl FrameRenderer {
                 }
                 Ok(pictures
                     .pop()
-                    .map(|(picture, _)| ClipPicture::Decoded(picture)))
+                    .map(|(picture, _)| ClipPicture::Decoded(Box::new(picture))))
             }
         }
     }

@@ -7,7 +7,7 @@ use projection::{Projection, Quad};
 use std::time::Duration;
 
 /// Клеток по каждой стороне предмета: по одной приметной точке из клетки.
-pub(super) const GRID: usize = 20;
+pub(crate) const GRID: usize = 20;
 const POINTS: usize = GRID * GRID;
 /// Ближе к краю кадра окно вокруг точки уже не помещается.
 const EDGE: u32 = 5;
@@ -47,15 +47,15 @@ impl Shaders {
 
 /// Область кадра в пикселях: середина и половины сторон стрелками.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Area {
-    pub(super) center: [f64; 2],
-    pub(super) across: [f64; 2],
-    pub(super) down: [f64; 2],
+pub(crate) struct Area {
+    pub(crate) center: [f64; 2],
+    pub(crate) across: [f64; 2],
+    pub(crate) down: [f64; 2],
 }
 
 impl Area {
     /// Та же область после движения предмета.
-    pub(super) fn moved(&self, motion: &Motion) -> Self {
+    pub(crate) fn moved(&self, motion: &Motion) -> Self {
         Self {
             center: motion.apply(self.center),
             across: motion.turn(self.across),
@@ -63,7 +63,7 @@ impl Area {
         }
     }
 
-    pub(super) fn contains(&self, point: [f64; 2]) -> bool {
+    pub(crate) fn contains(&self, point: [f64; 2]) -> bool {
         let from = [0, 1].map(|axis| point[axis] - self.center[axis]);
         [self.across, self.down].iter().all(|half| {
             let along = from[0] * half[0] + from[1] * half[1];
@@ -72,7 +72,7 @@ impl Area {
     }
 
     /// Прямая рамка вокруг области в долях сторон кадра: левый, верхний, правый и нижний край.
-    pub(super) fn bounds(&self, size: [f64; 2]) -> [f32; 4] {
+    pub(crate) fn bounds(&self, size: [f64; 2]) -> [f32; 4] {
         let reach = [0, 1].map(|axis| self.across[axis].abs() + self.down[axis].abs());
         let edge = |axis: usize, side: f64| {
             let place = (self.center[axis] + side * reach[axis]) / size[axis];
@@ -82,7 +82,7 @@ impl Area {
     }
 
     /// Углы области по часовой стрелке от левого верхнего.
-    pub(super) fn corners(&self) -> Quad {
+    pub(crate) fn corners(&self) -> Quad {
         Quad([[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]).map(|[across, down]| {
             [0, 1]
                 .map(|axis| self.center[axis] + across * self.across[axis] + down * self.down[axis])
@@ -90,7 +90,7 @@ impl Area {
     }
 
     /// Лежит ли область в кадре целиком.
-    pub(super) fn is_within(&self, size: [f64; 2]) -> bool {
+    pub(crate) fn is_within(&self, size: [f64; 2]) -> bool {
         let corners = self.corners().0;
         let mut places = corners.iter();
         places.all(|corner| (0..2).all(|axis| (0.0..=size[axis]).contains(&corner[axis])))
@@ -100,45 +100,64 @@ impl Area {
         [self.across, self.down].map(|[x, y]| 2.0 * x.hypot(y))
     }
 
-    pub(super) fn shortest_side(&self) -> f64 {
+    pub(crate) fn shortest_side(&self) -> f64 {
         let [width, height] = self.sides();
         width.min(height)
     }
 
-    pub(super) fn longest_side(&self) -> f64 {
+    pub(crate) fn longest_side(&self) -> f64 {
         let [width, height] = self.sides();
         width.max(height)
     }
 }
 
+/// Где в области искать приметные точки.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reach {
+    /// Углы рамки вокруг предмета почти всегда занимает фон: берём только овал.
+    Object,
+    /// Область вся целиком: так смотрят на кадр.
+    Whole,
+}
+
+impl Reach {
+    /// Квадрат расстояния от середины до самой дальней точки, в половинах стороны.
+    const fn farthest(self) -> f32 {
+        match self {
+            Self::Object => 1.0,
+            Self::Whole => 2.0,
+        }
+    }
+}
+
 /// Кадр во всех размерах сразу.
-pub(super) struct Pyramid(Buffer);
+pub(crate) struct Pyramid(Buffer);
 
 /// Вид предмета, с которым сравнивают следующие кадры.
-pub(super) struct Memory {
+pub(crate) struct Memory {
     pyramid: Pyramid,
     points: Buffer,
     /// Места приметных точек. `None` — в клетке нет ничего приметного.
-    pub(super) places: Vec<Option<[f64; 2]>>,
+    pub(crate) places: Vec<Option<[f64; 2]>>,
 }
 
 /// Где нашлась точка.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Found {
-    pub(super) at: [f64; 2],
+pub(crate) struct Found {
+    pub(crate) at: [f64; 2],
     /// Похожесть узора: единица — тот же самый, ноль — ничего общего.
-    pub(super) likeness: f32,
-    pub(super) is_inside: bool,
+    pub(crate) likeness: f32,
+    pub(crate) is_inside: bool,
 }
 
-pub(super) struct Eye {
+pub(crate) struct Eye {
     gpu: Gpu,
     shaders: Shaders,
     size: [u32; 2],
 }
 
 impl Eye {
-    pub(super) fn new(gpu: Gpu, size: [u32; 2]) -> Result<Self> {
+    pub(crate) fn new(gpu: Gpu, size: [u32; 2]) -> Result<Self> {
         Ok(Self {
             shaders: Shaders::build(&gpu)?,
             gpu,
@@ -147,7 +166,7 @@ impl Eye {
     }
 
     /// Стороны кадра в пикселях.
-    pub(super) fn size(&self) -> [f64; 2] {
+    pub(crate) fn size(&self) -> [f64; 2] {
         self.size.map(f64::from)
     }
 
@@ -159,7 +178,7 @@ impl Eye {
     }
 
     /// Готовит кадр к сравнению.
-    pub(super) fn look(&self, picture: &Texture) -> Result<Pyramid> {
+    pub(crate) fn look(&self, picture: &Texture) -> Result<Pyramid> {
         let count: u64 = self
             .levels()
             .map(|[w, h]| u64::from(w) * u64::from(h))
@@ -190,7 +209,7 @@ impl Eye {
     }
 
     /// Запоминает вид предмета: выбирает на нём приметные точки.
-    pub(super) fn memorize(&self, pyramid: Pyramid, area: &Area) -> Result<Memory> {
+    pub(crate) fn memorize(&self, pyramid: Pyramid, area: &Area, reach: Reach) -> Result<Memory> {
         let points = self
             .gpu
             .create_storage(Purpose::Table, POINTS as u64 * 16)?;
@@ -198,6 +217,7 @@ impl Eye {
         for pair in [area.center, area.across, area.down] {
             parameters.extend(numbers(pair));
         }
+        parameters.extend(numbers([f64::from(reach.farthest()), 0.0]));
         let groups = (GRID as u32).div_ceil(4);
         let bytes = self.answer(
             &Dispatch {
@@ -224,7 +244,7 @@ impl Eye {
     /// наклонился,
     /// `side` — его короткая сторона: от неё зависит, насколько мелкую картинку можно брать.
     /// Ответы стоят в том же порядке, что и [`Memory::places`].
-    pub(super) fn find(
+    pub(crate) fn find(
         &self,
         memory: &Memory,
         pyramid: &Pyramid,

@@ -202,8 +202,9 @@ impl OpenVeil {
     }
 }
 
-/// Удаляет самые старые накидки, пока все вместе не уместятся в `limit` байт.
-pub(super) fn tidy(folder: &Path, limit: u64) -> io::Result<()> {
+/// Удаляет самые старые файлы папки с готовыми расчётами, пока все вместе не уместятся в `limit`
+/// байт.
+pub(crate) fn tidy(folder: &Path, limit: u64) -> io::Result<()> {
     let mut known = Vec::new();
     for entry in fs::read_dir(folder)? {
         let path = entry?.path();

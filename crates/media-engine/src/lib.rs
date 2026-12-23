@@ -18,6 +18,7 @@ pub mod playback;
 pub mod recording;
 pub mod render;
 pub mod scopes;
+pub mod steady;
 mod surface;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

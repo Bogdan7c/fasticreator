@@ -24,7 +24,7 @@ mod shelf;
 mod tests;
 mod worker;
 
-pub(crate) use shelf::OpenVeil;
+pub(crate) use shelf::{OpenVeil, tidy};
 pub use worker::{VeilMaker, VeilProgress, make_now};
 
 use projection::{Projection, Quad};

@@ -10,10 +10,12 @@ use super::{
     passes::{EMPTY_SLOTS, PassRequest, Passes, Shader, TRANSPARENT, canvas},
     readers::Reading,
     source::SourcePicture,
+    steady,
 };
 use crate::{
     decode::stream::DecodePath,
     error::Result,
+    steady::Steadied,
     time::MediaTime,
     timeline::{MediaSegment, PixelSize},
 };
@@ -126,18 +128,19 @@ pub(super) fn develop(
     passes: &mut Passes,
     assembly: &mut Assembly<'_>,
     pictures: &[(SourcePicture, f32)],
+    steadied: Option<&Steadied>,
     size: PixelSize,
 ) -> Result<Option<Picture>> {
     let mut mixed: Option<Picture> = None;
     for (picture, share) in pictures {
         let graph = &mut assembly.graph;
-        let first = picture.develop(graph, size);
+        // Каждый кадр выправлен по-своему, поэтому складываем уже выправленные.
+        let mut chain = match steadied {
+            Some(steadied) => steady::develop(passes, graph, picture, steadied, size)?,
+            None => Chain::from_source(picture.develop(graph, size), size, picture.tone()),
+        };
         // Кадры складываются как свет: смаз такой же, как в камере.
-        let next = Chain::from_source(first, size, picture.tone()).settle_as(
-            passes,
-            graph,
-            Space::Light,
-        )?;
+        let next = chain.settle_as(passes, graph, Space::Light)?;
         mixed = Some(match mixed {
             None => next,
             Some(before) => Picture {

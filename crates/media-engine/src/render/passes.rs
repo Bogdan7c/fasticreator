@@ -60,6 +60,8 @@ pub(super) enum Shader {
     Dissolve,
     /// Маска без того, что закрывает поверхность.
     Veil,
+    /// Кадр без тряски камеры.
+    Steady,
     /// Слой смазан движением поверхности, на которой лежит.
     Smear,
     /// Слой размыт вдоль одной оси так же, как кадр под ним.
@@ -90,6 +92,7 @@ impl Shader {
             }
             Self::Dissolve => ("dissolve.wgsl", include_str!("shaders/dissolve.wgsl")),
             Self::Veil => ("veil.wgsl", include_str!("shaders/veil.wgsl")),
+            Self::Steady => ("steady.wgsl", include_str!("shaders/steady.wgsl")),
             Self::Smear | Self::SoftenLayer | Self::Relight => {
                 ("settle.wgsl", include_str!("shaders/settle.wgsl"))
             }
@@ -115,6 +118,7 @@ impl Shader {
             Self::Soften => ("fullscreen", "soften"),
             Self::Dissolve => ("fullscreen", "dissolve"),
             Self::Veil => ("fullscreen", "veil"),
+            Self::Steady => ("fullscreen", "steady"),
             Self::Smear => ("fullscreen", "smear"),
             Self::SoftenLayer => ("fullscreen", "soften_layer"),
             Self::Relight => ("fullscreen", "relight"),
@@ -163,6 +167,7 @@ impl Shader {
             | Self::Blend
             | Self::Dissolve
             | Self::Veil
+            | Self::Steady
             | Self::Smear
             | Self::SoftenLayer
             | Self::Relight

@@ -3,7 +3,7 @@ use projection::Projection;
 
 /// Перевод точки одного кадра в точку другого без искажения формы.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Motion {
+pub(crate) struct Motion {
     /// Масштаб, умноженный на косинус и на синус поворота.
     along: f64,
     across: f64,
@@ -12,17 +12,17 @@ pub(super) struct Motion {
 
 /// Где точка была и где она теперь.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Pair {
-    pub(super) before: [f64; 2],
-    pub(super) after: [f64; 2],
+pub(crate) struct Pair {
+    pub(crate) before: [f64; 2],
+    pub(crate) after: [f64; 2],
 }
 
 /// Общее движение большинства точек.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Agreement {
-    pub(super) motion: Motion,
+pub(crate) struct Agreement {
+    pub(crate) motion: Motion,
     /// Номера точек, которые едут вместе.
-    pub(super) agreed: Vec<usize>,
+    pub(crate) agreed: Vec<usize>,
 }
 
 /// Меньше точек поворот и размер надёжно не задают.
@@ -34,20 +34,20 @@ const GUESSES: usize = 160;
 const REFINEMENTS: usize = 4;
 
 impl Motion {
-    pub(super) const STILL: Self = Self {
+    pub(crate) const STILL: Self = Self {
         along: 1.0,
         across: 0.0,
         shift: [0.0; 2],
     };
 
-    pub(super) const fn shift(by: [f64; 2]) -> Self {
+    pub(crate) const fn shift(by: [f64; 2]) -> Self {
         Self {
             shift: by,
             ..Self::STILL
         }
     }
 
-    pub(super) fn apply(&self, [x, y]: [f64; 2]) -> [f64; 2] {
+    pub(crate) fn apply(&self, [x, y]: [f64; 2]) -> [f64; 2] {
         [
             self.along * x - self.across * y + self.shift[0],
             self.across * x + self.along * y + self.shift[1],
@@ -55,7 +55,7 @@ impl Motion {
     }
 
     /// Поворот и масштаб без сдвига: так движутся стрелки, а не точки.
-    pub(super) fn turn(&self, [x, y]: [f64; 2]) -> [f64; 2] {
+    pub(crate) fn turn(&self, [x, y]: [f64; 2]) -> [f64; 2] {
         [
             self.along * x - self.across * y,
             self.across * x + self.along * y,
@@ -63,7 +63,7 @@ impl Motion {
     }
 
     /// Сначала это движение, затем `next`.
-    pub(super) fn then(&self, next: &Self) -> Self {
+    pub(crate) fn then(&self, next: &Self) -> Self {
         let turned = next.turn([self.along, self.across]);
         Self {
             along: turned[0],
@@ -73,7 +73,7 @@ impl Motion {
     }
 
     /// Движение обратно. `None` — предмет сжался в точку.
-    pub(super) fn back(&self) -> Option<Self> {
+    pub(crate) fn back(&self) -> Option<Self> {
         let square = self.along * self.along + self.across * self.across;
         if square <= f64::EPSILON {
             return None;
@@ -90,7 +90,7 @@ impl Motion {
     }
 
     /// Такой же поворот, но размер в `growth` раз больше, а точка `from` приходит в `to`.
-    pub(super) fn carrying(&self, from: [f64; 2], to: [f64; 2], growth: f64) -> Self {
+    pub(crate) fn carrying(&self, from: [f64; 2], to: [f64; 2], growth: f64) -> Self {
         let turned = Self {
             along: self.along * growth,
             across: self.across * growth,
@@ -102,12 +102,12 @@ impl Motion {
         }
     }
 
-    pub(super) fn scale(&self) -> f64 {
+    pub(crate) fn scale(&self) -> f64 {
         self.along.hypot(self.across)
     }
 
     /// То же движение как перевод плоскости: без наклона к камере.
-    pub(super) const fn projection(&self) -> Projection {
+    pub(crate) const fn projection(&self) -> Projection {
         Projection::from_rows([
             [self.along, -self.across, self.shift[0]],
             [self.across, self.along, self.shift[1]],
@@ -115,7 +115,39 @@ impl Motion {
         ])
     }
 
-    pub(super) fn rotation_degrees(&self) -> f64 {
+    /// Поворот на `angle` радиан и рост в `scale` раз вокруг нуля, затем сдвиг.
+    pub(crate) fn from_parts(scale: f64, angle: f64, shift: [f64; 2]) -> Self {
+        Self {
+            along: scale * angle.cos(),
+            across: scale * angle.sin(),
+            shift,
+        }
+    }
+
+    /// Числа для записи в файл. Обратно их читает [`Self::from_numbers`].
+    pub(crate) const fn numbers(&self) -> [f64; 4] {
+        [self.along, self.across, self.shift[0], self.shift[1]]
+    }
+
+    pub(crate) const fn from_numbers([along, across, x, y]: [f64; 4]) -> Self {
+        Self {
+            along,
+            across,
+            shift: [x, y],
+        }
+    }
+
+    /// Часть пути от этого движения к другому.
+    pub(crate) fn towards(&self, other: &Self, share: f64) -> Self {
+        let between = |from: f64, to: f64| from + (to - from) * share;
+        Self {
+            along: between(self.along, other.along),
+            across: between(self.across, other.across),
+            shift: [0, 1].map(|axis| between(self.shift[axis], other.shift[axis])),
+        }
+    }
+
+    pub(crate) fn rotation_degrees(&self) -> f64 {
         self.across.atan2(self.along).to_degrees()
     }
 
@@ -191,7 +223,7 @@ fn apart(from: [f64; 2], to: [f64; 2]) -> [f64; 2] {
 /// Находит движение, с которым согласно больше всего точек: остальные — фон, блики и ошибки.
 /// `tolerance` — на сколько пикселей согласная точка вправе промахнуться. Ответ для одних и тех же
 /// точек всегда один и тот же, иначе повторный трекинг давал бы другой путь.
-pub(super) fn agree(pairs: &[Pair], expected: &Motion, tolerance: f64) -> Option<Agreement> {
+pub(crate) fn agree(pairs: &[Pair], expected: &Motion, tolerance: f64) -> Option<Agreement> {
     if pairs.len() < LEAST_POINTS {
         return None;
     }

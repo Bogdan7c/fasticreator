@@ -11,12 +11,12 @@
 //!
 //! Ответ живёт во времени файла и в долях ширины его картинки, поэтому не зависит ни от монтажа,
 //! ни от размера проекта.
-mod eye;
+pub(crate) mod eye;
 mod follower;
 mod guide;
 #[cfg(test)]
 mod guide_tests;
-mod motion;
+pub(crate) mod motion;
 #[cfg(test)]
 pub(crate) mod steady_tests;
 mod surface;

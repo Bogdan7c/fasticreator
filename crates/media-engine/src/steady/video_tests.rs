@@ -1,0 +1,263 @@
+#![allow(clippy::unwrap_used)]
+//! Вся стабилизация на роликах, где движение камеры известно точно: от файла до готового кадра.
+use super::{worker::measure, *};
+use crate::{
+    render::{FrameRenderer, RenderPace},
+    test_support::{CANVAS, clip, gpu, media, range, read_pixels, seconds, segment, timeline},
+    timeline::{VisualContent, VisualStyle},
+};
+use projection::{Projection, Quad};
+use std::sync::atomic::AtomicBool;
+
+const FRAMES: usize = 90;
+const RATE: f64 = 30.0;
+/// Узор крупнее кадра, и камера смотрит на его середину.
+const PATTERN: [f64; 2] = [1280.0, 720.0];
+const SEEN: Quad = Quad([
+    [160.0, 90.0],
+    [1120.0, 90.0],
+    [1120.0, 630.0],
+    [160.0, 630.0],
+]);
+/// `(скорость, размах)` дрожи каждой координаты каждого угла: вместе едут сдвиг, поворот и наклон.
+const SWAYS: [[(f64, f64); 2]; 4] = [
+    [(0.61, 14.0), (0.47, 12.0)],
+    [(0.61, 15.0), (0.47, 6.0)],
+    [(0.61, 8.0), (0.47, 7.0)],
+    [(0.61, 9.0), (0.47, 13.0)],
+];
+
+/// Камера заодно едет вправо: на столько точек узора за кадр.
+fn corner(index: usize, axis: usize, frame: f64, pan: f64) -> f64 {
+    let (speed, sway) = SWAYS[index][axis];
+    let along = if axis == 0 { pan * frame } else { 0.0 };
+    SEEN.0[index][axis] + along + sway * (speed * frame).sin()
+}
+
+/// Точка узора → точка кадра в ширинах картинки от её середины.
+fn camera(frame: usize, pan: f64) -> Projection {
+    let seen =
+        std::array::from_fn(|index| [0, 1].map(|axis| corner(index, axis, frame as f64, pan)));
+    let half = PATTERN[1] / PATTERN[0] / 2.0;
+    let frame = Quad([[-0.5, -half], [0.5, -half], [0.5, half], [-0.5, half]]);
+    Projection::between(&Quad(seen), &frame).unwrap()
+}
+
+/// `over` — кто проходит перед камерой.
+fn film(name: &str, pan: f64, over: &str) -> PathBuf {
+    let [width, height] = PATTERN;
+    // Фильтр называет углы строками: сначала верхние, потом нижние.
+    let places = [0, 1, 3, 2].into_iter().enumerate();
+    let places: Vec<String> = places
+        .flat_map(|(place, index)| {
+            [0, 1].map(|axis| {
+                let (speed, sway) = SWAYS[index][axis];
+                let along = if axis == 0 { pan } else { 0.0 };
+                format!(
+                    "{}{place}={}+{along}*(on-1)+{sway}*sin({speed}*(on-1))",
+                    ["x", "y"][axis],
+                    SEEN.0[index][axis]
+                )
+            })
+        })
+        .collect();
+    let noise = |size: &str, seed: u32| {
+        format!(
+            "color=gray:s={size}:r=30:d=3,format=gray,noise=c0s=100:c0_seed={seed},\
+gblur=sigma=3,eq=contrast=5"
+        )
+    };
+    let graph = format!(
+        "{},perspective={}:sense=source:eval=frame:interpolation=cubic,\
+scale=640:360:flags=area,format=gbrp[world];{},format=gbrp[walker];[world][walker]overlay={over}:\
+format=gbrp,scale=out_color_matrix=bt709,format=yuv420p",
+        noise(&format!("{width}x{height}"), 3),
+        places.join(":"),
+        noise("220x330", 8),
+    );
+    media(
+        name,
+        &format!(
+            "-filter_complex {graph} -t 3 -c:v ffv1 -g 1 \
+-colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv"
+        ),
+    )
+}
+
+const NOBODY: &str = "x=-400:y=0";
+
+fn filmed(source: PathBuf) -> Filmed {
+    Filmed {
+        source,
+        profile: None,
+        span: range(0.0, FRAMES as f64 / RATE),
+    }
+}
+
+/// Середина кадра: ближе к краю отметку файла не спутать с соседней.
+fn moment(frame: usize) -> MediaTime {
+    seconds((frame as f64 + 0.5) / RATE)
+}
+
+/// Где на выправленном кадре стоят несколько точек узора, в пикселях картинки шириной 640.
+fn shown(steadied: &Steadied, pan: f64, frame: usize) -> Vec<[f64; 2]> {
+    let camera = camera(frame, pan);
+    let points = [
+        [400.0, 220.0],
+        [880.0, 200.0],
+        [640.0, 360.0],
+        [860.0, 520.0],
+    ];
+    let points = points.iter().map(|point| {
+        let filmed = camera.apply(*point).unwrap();
+        steadied
+            .place(moment(frame), filmed)
+            .map(|part| part * 640.0)
+    });
+    points.collect()
+}
+
+fn steady(source: PathBuf, hold: Hold) -> Steadied {
+    let record = measure(&gpu(), &filmed(source), &mut |_| true).unwrap();
+    assert_eq!(record.poses.len(), FRAMES);
+    let sure = record.poses.iter().filter(|pose| pose.is_sure).count();
+    assert_eq!(sure, FRAMES, "камера узнана в каждом кадре");
+    let wish = SteadyWish {
+        hold,
+        most_zoom: 1.3,
+    };
+    path::solve(&record.poses, record.aspect, &wish)
+}
+
+/// Самое большое расстояние точек от их места в первом кадре.
+fn wander(steadied: &Steadied) -> f64 {
+    let first = shown(steadied, 0.0, 0);
+    let places = (0..FRAMES).flat_map(|frame| {
+        let now = shown(steadied, 0.0, frame);
+        now.into_iter().zip(first.clone())
+    });
+    places
+        .map(|(now, first)| (now[0] - first[0]).hypot(now[1] - first[1]))
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn a_shaking_camera_is_put_on_a_tripod() {
+    let steadied = steady(film("steady-shake.mkv", 0.0, NOBODY), Hold::Tripod);
+    assert!(steadied.is_held());
+    let wander = wander(&steadied);
+    println!(
+        "штатив: уход {wander:.2} пикселя, приближение {:.3}",
+        steadied.zoom()
+    );
+    // Сама камера уводит эти точки больше чем на пять пикселей.
+    assert!(wander < 1.0, "{wander}");
+}
+
+#[test]
+fn a_person_who_walks_by_does_not_carry_the_camera_away() {
+    let walker = "x=-220+6*n:y=20";
+    let steadied = steady(film("steady-walker.mkv", 0.0, walker), Hold::Tripod);
+    let wander = wander(&steadied);
+    println!("прохожий: уход {wander:.2} пикселя");
+    assert!(steadied.is_held() && wander < 1.6, "{wander}");
+}
+
+#[test]
+fn a_trembling_pan_is_smooth_on_the_screen() {
+    let pan = 1.5;
+    let steadied = steady(
+        film("steady-pan.mkv", pan, NOBODY),
+        Hold::Smooth { window: 0.5 },
+    );
+    let paths: Vec<_> = (0..FRAMES)
+        .map(|frame| shown(&steadied, pan, frame))
+        .collect();
+    let jerks = paths.windows(3).flat_map(|near| {
+        (0..near[0].len()).map(|point| {
+            let [x, y] = [0, 1].map(|axis| {
+                near[0][point][axis] - 2.0 * near[1][point][axis] + near[2][point][axis]
+            });
+            x.hypot(y)
+        })
+    });
+    let jerk = jerks.fold(0.0, f64::max);
+    println!(
+        "проезд: рывок {jerk:.2} пикселя, приближение {:.3}",
+        steadied.zoom()
+    );
+    assert!(jerk < 0.8, "{jerk}");
+    let passed = paths[0][2][0] - paths[FRAMES - 1][2][0];
+    assert!(passed > 40.0, "камера всё ещё едет: {passed}");
+}
+
+/// Насколько отличаются два кадра, если край не считать.
+fn difference(a: &[u8], b: &[u8]) -> f64 {
+    let (width, height) = (CANVAS.width as usize, CANVAS.height as usize);
+    let rows = height / 8..height * 7 / 8;
+    let mut sum = 0.0;
+    let mut count = 0.0;
+    for row in rows {
+        for column in width / 8..width * 7 / 8 {
+            let place = (row * width + column) * 4;
+            sum += f64::from(a[place].abs_diff(b[place]));
+            count += 1.0;
+        }
+    }
+    sum / count
+}
+
+#[test]
+fn the_picture_itself_stands_still_and_has_no_empty_edges() {
+    let source = film("steady-shake.mkv", 0.0, NOBODY);
+    let folder = std::env::temp_dir().join(format!("fasticut-steady-{}", std::process::id()));
+    let shelf = SteadyShelf {
+        folder: folder.clone(),
+        limit: 1 << 30,
+    };
+    let need = SteadyNeed {
+        clip: 1,
+        filmed: filmed(source.clone()),
+        wish: SteadyWish {
+            hold: Hold::Tripod,
+            most_zoom: 1.3,
+        },
+    };
+    let ready = |needs: &[SteadyNeed]| {
+        let never = AtomicBool::new(false);
+        steady_now(&gpu(), &shelf, needs, &never, &mut |_| {}).unwrap()
+    };
+    let steadied = ready(std::slice::from_ref(&need)).remove(0).1;
+    // Второй раз замер берётся с диска и даёт то же самое.
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+    assert_eq!(ready(std::slice::from_ref(&need))[0].1, steadied);
+    std::fs::remove_dir_all(&folder).unwrap();
+
+    let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
+    let mut frames = |steady: Option<Arc<Steadied>>| -> Vec<Vec<u8>> {
+        let content = VisualContent::Media(segment(source.clone(), 0.0));
+        let mut only = clip(1, content, VisualStyle::default());
+        only.steady = steady;
+        let montage = timeline(vec![vec![only]]);
+        let shown = [5, 14, 23].map(|frame| {
+            let frame = renderer.render(&montage, moment(frame), CANVAS).unwrap();
+            assert!(frame.issues.is_empty(), "{:?}", frame.issues);
+            read_pixels(&frame).tight()
+        });
+        shown.into()
+    };
+    let raw = frames(None);
+    let calm = frames(Some(steadied));
+    let shake = difference(&raw[0], &raw[1]).max(difference(&raw[1], &raw[2]));
+    let rest = difference(&calm[0], &calm[1]).max(difference(&calm[1], &calm[2]));
+    println!("кадры различаются на {shake:.1}, выправленные — на {rest:.1}");
+    assert!(rest < shake / 6.0, "{shake} {rest}");
+    // Чёрного края не видно: узор серый, и ни один угол не пуст.
+    for frame in &calm {
+        let last = frame.len() - 4;
+        let width = CANVAS.width as usize * 4;
+        for corner in [0, width - 4, last + 4 - width, last] {
+            assert!(frame[corner + 3] == 255, "угол пуст");
+        }
+    }
+}
