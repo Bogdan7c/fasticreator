@@ -27,8 +27,6 @@ use std::{
     sync::Arc,
 };
 
-/// При каком значении ползунка экспозиции картинка становится вдвое ярче.
-const EXPOSURE_PER_STOP: f64 = 50.0;
 /// Движок сводит моно и стерео. Старый проект мог попросить больше — получит стерео.
 const MOST_CHANNELS: u16 = 2;
 
@@ -721,8 +719,6 @@ impl StyleSource for ClipLook {
                 right: f64::from(crop.right()),
                 bottom: f64::from(crop.bottom()),
             },
-            exposure_stops: f64::from(style.exposure) / EXPOSURE_PER_STOP,
-            saturation: (1.0 + f64::from(style.saturation) / 100.0).max(0.0),
         }
     }
 

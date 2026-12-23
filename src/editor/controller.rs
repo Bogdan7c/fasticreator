@@ -796,8 +796,12 @@ fn run_command(
                 .map_err(CommandError::Clip)
         }
         // Новый instance получает ID у документа; UI не придумывает его из позиции строки.
-        EditorCommand::AddClipEffect { clip, kind } => document
-            .add_clip_effect(clip, kind)
+        EditorCommand::AddClipEffect {
+            clip,
+            kind,
+            placement,
+        } => document
+            .place_clip_effect(clip, kind, placement)
             .map(|_| DocumentChange::ClipEffectsChanged { clip })
             .map_err(CommandError::Clip),
         EditorCommand::SetClipEffectEnabled {

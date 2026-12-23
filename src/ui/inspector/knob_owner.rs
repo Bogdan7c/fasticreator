@@ -1,7 +1,8 @@
 //! Чьи ручки показывает панель: эффекта на клипе или перехода на склейке.
 //!
 //! Строкам ручек, меню и наборам настроек всё равно, где стоит эффект; разницу знает только этот
-//! модуль. У перехода нет ключей: как он идёт, решает его ручка `pace`.
+//! модуль. У перехода нет ключей: как он идёт, решает его ручка `pace`. Предложенного эффекта на
+//! клипе ещё нет: он появится от первой же правки.
 use super::selection_view::{InspectorSelection, pack_commands};
 use crate::{
     editor::{
@@ -9,7 +10,7 @@ use crate::{
         style_edit::{command_for_knob, commands_for_effect_reset, commands_for_knobs},
     },
     model::{
-        creative::{EffectInstance, EffectKind, Transition},
+        creative::{EffectInstance, EffectKind, EffectPlacement, Transition},
         project::Clip,
     },
     state::effect_note::EffectSubject,
@@ -25,6 +26,10 @@ pub(super) enum KnobOwner<'a> {
         instance: &'a EffectInstance,
     },
     Cut(&'a Transition),
+    Offered {
+        clip: &'a Clip,
+        kind: &'a EffectKind,
+    },
 }
 
 impl<'a> KnobOwner<'a> {
@@ -32,13 +37,16 @@ impl<'a> KnobOwner<'a> {
         match self {
             Self::Clip { instance, .. } => instance.kind(),
             Self::Cut(transition) => transition.kind(),
+            Self::Offered { kind, .. } => kind,
         }
     }
 
-    pub(super) const fn subject(self) -> EffectSubject {
+    /// О каком эффекте просить. `None` — его ещё нет, и просить не о чем.
+    pub(super) const fn subject(self) -> Option<EffectSubject> {
         match self {
-            Self::Clip { instance, .. } => EffectSubject::Placed(instance.id()),
-            Self::Cut(transition) => EffectSubject::Joining(transition.id()),
+            Self::Clip { instance, .. } => Some(EffectSubject::Placed(instance.id())),
+            Self::Cut(transition) => Some(EffectSubject::Joining(transition.id())),
+            Self::Offered { .. } => None,
         }
     }
 
@@ -51,6 +59,7 @@ impl<'a> KnobOwner<'a> {
                 instance,
             } => instance.shown_knobs(clip.local_time(selection.playhead())),
             Self::Cut(transition) => transition.kind().shown_knobs(),
+            Self::Offered { kind, .. } => kind.shown_knobs(),
         }
     }
 
@@ -63,6 +72,7 @@ impl<'a> KnobOwner<'a> {
                 instance,
             } => instance.value_at(key, clip.local_time(selection.playhead())),
             Self::Cut(transition) => transition.kind().settings()?.value(key).cloned(),
+            Self::Offered { kind, .. } => kind.settings()?.value(key).cloned(),
         }
     }
 
@@ -86,6 +96,7 @@ impl<'a> KnobOwner<'a> {
             Self::Cut(transition) => {
                 Self::change(transition, transition.kind().with_value(key, &value)?)
             }
+            Self::Offered { clip, kind } => Self::accept(clip, kind, kind.with_value(key, &value)?),
         }
     }
 
@@ -103,6 +114,7 @@ impl<'a> KnobOwner<'a> {
             Self::Cut(transition) => {
                 Self::change(transition, transition.kind().with_values(values))
             }
+            Self::Offered { clip, kind } => Self::accept(clip, kind, kind.with_values(values)),
         }
     }
 
@@ -115,6 +127,8 @@ impl<'a> KnobOwner<'a> {
             Self::Cut(transition) => {
                 Self::change(transition, transition.kind().with_factory_values())
             }
+            // Предложенный эффект и так стоит как с завода.
+            Self::Offered { .. } => None,
         }
     }
 
@@ -127,7 +141,21 @@ impl<'a> KnobOwner<'a> {
                 code: Arc::clone(code),
             }),
             Self::Cut(transition) => Self::change(transition, transition.kind().with_code(code)?),
+            Self::Offered { .. } => None,
         }
+    }
+
+    /// Кладёт предложенный эффект на клип уже с правкой. Он встаёт первым: цвет правят до
+    /// таблиц и бликов, пока в картинке есть весь запас яркости.
+    fn accept(clip: &Clip, offered: &EffectKind, edited: EffectKind) -> Option<EditorCommand> {
+        let first = clip.effects().instances().first();
+        (edited != *offered).then(|| EditorCommand::AddClipEffect {
+            clip: clip.id(),
+            kind: edited,
+            placement: first.map_or(EffectPlacement::Last, |first| {
+                EffectPlacement::Before(first.id())
+            }),
+        })
     }
 
     fn change(transition: &Transition, kind: EffectKind) -> Option<EditorCommand> {

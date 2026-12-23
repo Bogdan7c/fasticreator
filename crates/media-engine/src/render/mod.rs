@@ -54,7 +54,7 @@ use crate::{
     time::MediaTime,
     timeline::{
         BlendMode, FrameFill, Material, MediaSegment, PixelSize, Timeline, VisualClip,
-        VisualContent, VisualStyle,
+        VisualContent,
     },
 };
 use colour::Picture;
@@ -516,7 +516,7 @@ impl FrameRenderer {
             pixels_per_unit,
             space: MaskSpace::on_picture(source_size, &style, project),
         };
-        self.apply_effects(assembly, &mut chain, clip, &style, &ground)?;
+        self.apply_effects(assembly, &mut chain, clip, &ground)?;
         let picture = self.finish_chain(assembly, clip, chain)?;
         let space = MaskSpace::on_canvas(&style, project);
         let mask = self.clip_mask(assembly, clip, &space)?;
@@ -535,7 +535,6 @@ impl FrameRenderer {
         assembly: &mut Assembly<'_>,
         chain: &mut Chain,
         clip: &VisualClip,
-        style: &VisualStyle,
         ground: &effects::Ground,
     ) -> Result<()> {
         let mut tools = effects::Tools {
@@ -550,7 +549,6 @@ impl FrameRenderer {
             chain,
             &mut tools,
             &clip.effects.at(assembly.scene.at),
-            style,
             ground,
         )
     }
@@ -592,7 +590,7 @@ impl FrameRenderer {
         };
         let below = Picture::on_screen(canvas);
         let mut chain = Chain::over(below, assembly.scene.output);
-        self.apply_effects(assembly, &mut chain, clip, &style, &ground)?;
+        self.apply_effects(assembly, &mut chain, clip, &ground)?;
         let plain = clip.blend == BlendMode::Normal;
         // Без эффектов слою нечего показать, но режим смешает картинку с ней самой.
         if !(plain && chain.is_still(below)) {

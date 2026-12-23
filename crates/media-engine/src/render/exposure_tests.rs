@@ -1,5 +1,6 @@
 //! Смешанные кадры доходят до картинки: на замедлении, на ускорении и назад.
 use super::*;
+use crate::timeline::VisualStyle;
 use crate::{
     test_support::*,
     timeline::{FrameFill, Pace, PlaybackSpeed, Stretch},

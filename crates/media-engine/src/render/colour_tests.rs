@@ -43,14 +43,18 @@ geq=r=255*X/W:g=255*Y/H:b=255*mod(X+Y\\,200)/200,format=rgb24 -frames:v 1",
     )
 }
 
-fn shown(id: u64, file: PathBuf, effects: Vec<VideoEffect>, stops: f64) -> VisualClip {
-    let style = VisualStyle {
-        exposure_stops: stops,
-        ..VisualStyle::default()
-    };
-    let mut clip = clip(id, VisualContent::Media(segment(file, 0.0)), style);
+fn shown(id: u64, file: PathBuf, mut effects: Vec<VideoEffect>, stops: f64) -> VisualClip {
+    let content = VisualContent::Media(segment(file, 0.0));
+    let mut clip = clip(id, content, VisualStyle::default());
+    if stops != 0.0 {
+        effects.push(exposed(stops));
+    }
     clip.effects = effects.into();
     clip
+}
+
+fn exposed(stops: f64) -> VideoEffect {
+    effect("correction", &[("exposure", stops as f32)])
 }
 
 fn untouched(id: u64, file: PathBuf) -> VisualClip {
@@ -143,13 +147,12 @@ fn edits_do_not_clip_what_the_next_one_needs() {
         shown(
             1,
             hdr_chart(),
-            vec![effect("color_adjust", &[("contrast", contrast)])],
+            vec![effect("correction", &[("contrast", contrast)])],
             stops,
         )
     };
-    // Контраст 0,6 и обратный ему: (1 + 0,6k)(1 + 0,6m) = 1.
-    let back = (1.0 / 1.6 - 1.0) / 0.6 * 100.0;
-    let both = [100.0, back].map(|contrast| effect("color_adjust", &[("contrast", contrast)]));
+    // Тот же ход ручки в другую сторону обратен первому.
+    let both = [60.0, -60.0].map(|contrast| effect("correction", &[("contrast", contrast)]));
     let both = both.to_vec();
     check_chart(
         &draw(vec![vec![shown(1, hdr_chart(), both, 0.0)]]),
@@ -175,11 +178,8 @@ fn a_compound_is_not_developed_twice() {
 /// Слой эффектов видит готовый холст, но яркое на нём разжимается так же, как у обычного видео.
 #[test]
 fn an_adjustment_layer_darkens_highlights_with_their_detail() {
-    let style = VisualStyle {
-        exposure_stops: -1.0,
-        ..VisualStyle::default()
-    };
-    let layer = clip(2, VisualContent::Adjustment, style);
+    let mut layer = clip(2, VisualContent::Adjustment, VisualStyle::default());
+    layer.effects = vec![exposed(-1.0)].into();
     let pixels = draw(vec![vec![untouched(1, solid("F0F0F0"))], vec![layer]]);
     let light =
         color::from_screen([240.0 / 255.0; 3], color::Tone::SCREEN).map(|value| value / 2.0);

@@ -12,7 +12,7 @@ use crate::{
         passes::{EMPTY_SLOTS, PassRequest, Passes, Shader, TRANSPARENT},
     },
     test_support::gpu,
-    timeline::{MaskedEffect, PixelSize, VideoEffect, VisualStyle},
+    timeline::{MaskedEffect, PixelSize, VideoEffect},
 };
 use gpu::{CanvasPool, Format, Graph, Load, Purpose, ShaderOrigin, Texture};
 use std::time::{Duration, Instant};
@@ -104,7 +104,7 @@ impl Bench {
 
     pub(in crate::render) fn effects(&mut self, list: &[VideoEffect]) -> Drawn {
         self.draw(|chain, passes, graph, _| {
-            apply(chain, passes, graph, list, &VisualStyle::default());
+            apply(chain, passes, graph, list);
         })
     }
 
@@ -136,7 +136,6 @@ pub(super) fn apply(
     passes: &mut Passes,
     graph: &mut Graph,
     list: &[VideoEffect],
-    style: &VisualStyle,
 ) {
     let list: Vec<_> = list.iter().cloned().map(MaskedEffect::from).collect();
     let mut tools = effects::Tools {
@@ -149,5 +148,5 @@ pub(super) fn apply(
         pixels_per_unit: 1.0,
         space: MaskSpace::whole_frame(SIZE),
     };
-    effects::apply(chain, &mut tools, &list, style, &ground).unwrap();
+    effects::apply(chain, &mut tools, &list, &ground).unwrap();
 }

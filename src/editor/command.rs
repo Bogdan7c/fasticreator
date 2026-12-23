@@ -299,6 +299,7 @@ pub enum EditorCommand {
     AddClipEffect {
         clip: ClipId,
         kind: EffectKind,
+        placement: EffectPlacement,
     },
     // Включить или выключить один сохранённый instance без потери параметров.
     SetClipEffectEnabled {

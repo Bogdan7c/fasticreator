@@ -519,10 +519,6 @@ pub struct StyleFile {
     pub crop_bottom: f32,
     // Громкость клипа в процентах.
     pub volume: f32,
-    // Экспозиция изображения.
-    pub exposure: f32,
-    // Насыщенность изображения.
-    pub saturation: f32,
     // Режим наложения дорожки.
     pub blend: bool,
     /// Режим наложения; у обычного записи нет.

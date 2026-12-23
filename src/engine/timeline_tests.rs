@@ -215,8 +215,6 @@ fn style_reaches_the_engine_in_its_units_and_follows_keyframes() {
     let clip = montage.add(MediaKind::Video, range(0.0, 4.0), 0.0);
     let mut style = montage.project.clip(clip).unwrap().style().clone();
     style.pos_x = 120.0;
-    style.exposure = 50.0;
-    style.saturation = -100.0;
     montage.project.set_clip_style(clip, style).unwrap();
     for (at, opacity) in [(0.0, 0.0), (2.0, 100.0)] {
         montage
@@ -229,8 +227,6 @@ fn style_reaches_the_engine_in_its_units_and_follows_keyframes() {
     let middle = style.visual_at(to_media_time(seconds(1.0)));
     assert!((middle.opacity - 0.5).abs() < 1e-3, "{}", middle.opacity);
     assert_eq!(middle.offset_x, 120.0);
-    assert_eq!(middle.exposure_stops, 1.0);
-    assert_eq!(middle.saturation, 0.0);
 }
 
 #[test]

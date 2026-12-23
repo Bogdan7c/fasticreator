@@ -6,6 +6,6 @@
 - App owner: `src/app/scope_desk.rs`. UI writes wishes into `state::scopes::ScopesState` while drawing; `follow_scopes` serves them before the next window frame from `PresentedFrame::source()`, `catch_up_scopes` asks for a repaint when wishes changed. No wishes — no GPU work.
 - UI: `src/ui/scopes` (`mod.rs` panel in place of the library, `graph.rs` one scope, `on_picture.rs` overlay + small scope + hint, `words.rs` colour in words).
 - Settings: `workspace::scopes::ScopeSettings` (`[scopes]` in the workspace TOML). Library slot is visible when the library or the scopes are.
-- Small scope while a knob is held: `NumberRow::is_dragged` → `Edits::scope` → `InspectorOutcome::scope` → `ScopesState::adjusting`.
+- Small scope while a knob is held: the kind comes from `Knob::scope()` (wheels: colour → vectorscope, brightness → waveform); `NumberRow::is_dragged` → `Edits::scope` → `InspectorOutcome::scope` → `ScopesState::adjusting`.
 - Tests: `scopes/tests.rs` (known pictures), `src/app/scope_desk_tests.rs` (real GPU + real window).
 - Plan and what is missing: `docs/grading.md`.

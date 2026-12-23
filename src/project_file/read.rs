@@ -533,10 +533,6 @@ fn style_of(file: &StyleFile) -> ClipStyle {
         uniform_scale: file.uniform_scale,
         // Громкость клипа.
         volume: file.volume,
-        // Экспозиция.
-        exposure: file.exposure,
-        // Насыщенность.
-        saturation: file.saturation,
         // Режим наложения.
         blend: file
             .blend_mode

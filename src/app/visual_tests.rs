@@ -2,6 +2,7 @@
 //! Golden-файлы — эталон Fasticut; они не доказывают паритет неизвестного CapCut build/DPI.
 
 mod compounds;
+mod grading;
 mod sound;
 mod speed;
 mod transcript;
@@ -252,6 +253,7 @@ fn shape_gallery(mode: Evidence) {
 
 fn state_gallery(mode: Evidence) {
     mask_gallery(mode);
+    grading::gallery(mode);
     compounds::gallery(mode);
     speed::gallery(mode);
     sound::gallery(mode);

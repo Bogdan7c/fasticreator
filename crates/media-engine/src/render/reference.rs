@@ -46,14 +46,8 @@ fn lut() -> Arc<Lut> {
 
 fn effects(table: Arc<Lut>) -> Vec<(&'static str, VideoEffect)> {
     let adjust = effect(
-        "color_adjust",
-        &[
-            ("contrast", 30.0),
-            ("highlights", -40.0),
-            ("shadows", 50.0),
-            ("temperature", 40.0),
-            ("tint", -30.0),
-        ],
+        "correction",
+        &[("contrast", 30.0), ("temperature", 40.0), ("tint", -30.0)],
     );
     let key = effect(
         "chroma_key",
@@ -135,8 +129,6 @@ fn scenes(table: Arc<Lut>) -> Vec<(String, Timeline, f64)> {
         offset_y: -30.0,
         rotation_degrees: 23.0,
         opacity: 0.7,
-        exposure_stops: 0.6,
-        saturation: 1.4,
         crop: Crop {
             left: 0.1,
             top: 0.2,
@@ -145,6 +137,8 @@ fn scenes(table: Arc<Lut>) -> Vec<(String, Timeline, f64)> {
     };
     let mut above = footage(2, 1.0);
     above.style = std::sync::Arc::new(FixedStyle(placed, 1.0));
+    let bright = effect("correction", &[("exposure", 0.6), ("saturation", 40.0)]);
+    above.effects = vec![bright].into();
     let title = VisualContent::Text(Box::new(TextContent {
         text: "Титр поверх видео".into(),
         font: TextFont::default(),
@@ -349,7 +343,7 @@ fn reference_speed() {
         clip
     };
     let grade = [
-        effect("color_adjust", &[("contrast", 20.0)]),
+        effect("correction", &[("contrast", 20.0)]),
         effect("tint", &[("strength", 30.0)]),
         effect("vignette", &[("strength", 50.0)]),
     ];

@@ -100,20 +100,21 @@ fn arrows_lead_to_the_neighbouring_keys() {
     for at in [1.0, 3.0, 5.0] {
         let set = EditorCommand::SetClipKeyframe {
             clip,
-            parameter: StyleParameter::Exposure.into(),
+            parameter: StyleParameter::Rotation.into(),
             at: seconds(at),
             value: (at as f32).into(),
         };
         command(&mut window, set);
     }
+    window.open_inspector_tab("Video");
     let playhead = |window: &mut Window| window.app().state.player.playhead().as_secs_f64();
     window.seek(3.0);
-    window.click("Next Exposure keyframe");
+    window.click("Next Rotation keyframe");
     assert_eq!(playhead(&mut window), 5.0);
-    let next = window.harness.query_by_label("Next Exposure keyframe");
+    let next = window.harness.query_by_label("Next Rotation keyframe");
     assert!(next.is_none(), "за последним ключом идти некуда");
-    window.click("Previous Exposure keyframe");
-    window.click("Previous Exposure keyframe");
+    window.click("Previous Rotation keyframe");
+    window.click("Previous Rotation keyframe");
     assert_eq!(playhead(&mut window), 1.0);
 }
 

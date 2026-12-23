@@ -26,7 +26,6 @@ use crate::widgets::chrome::SliderScale;
 use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_with};
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
-use crate::workspace::scopes::ScopeKind;
 
 use super::keys::keyframe_controls;
 use super::rows::{Edits, NumberRowSpec, TypedRange, label_column, number_row, section_header};
@@ -173,19 +172,14 @@ impl ShownTab<'_> {
     /// Правки цвета и эффекты: и те и другие меняют саму картинку.
     fn color(&self, ui: &mut Ui, edits: &mut Edits) {
         let part = self.selection.part(EffectTarget::Picture);
-        let video = part.capabilities().video;
-        if video {
-            show_basic_correction(ui, self.config, &part, self.availability, edits);
-        }
-        let shows_effects = part
-            .single_clip()
-            .is_some_and(|clip| !clip.effects().instances().is_empty());
+        ui.add_space(4.0);
+        source_color::show(ui, self.config, &part, self.availability, edits);
         self.effects(ui, &part, edits);
-        if !video && !shows_effects {
+        if part.single_clip().is_none() {
             ui.add_space(8.0);
             ui.colored_label(
                 self.config.theme.text_secondary,
-                "Add an effect from the Effects library to change this picture.",
+                "Select a single clip to correct its color.",
             );
         }
     }
@@ -721,58 +715,6 @@ fn show_opacity(
         edits,
     );
     show_blend_mode(ui, config, selection, availability, edits);
-}
-
-/// Базовая корректировка хранится в едином style; preview-mock честно сообщает своё ограничение.
-fn show_basic_correction(
-    ui: &mut Ui,
-    config: &AppConfig,
-    selection: &InspectorSelection<'_>,
-    availability: Availability,
-    edits: &mut Edits,
-) {
-    let rows = [
-        (StyleParameter::Exposure, "exposure", ScopeKind::Waveform),
-        (
-            StyleParameter::Saturation,
-            "saturation",
-            ScopeKind::Vectorscope,
-        ),
-    ];
-    let title = "Basic correction";
-    if section_header(ui, config, title, Some("Reset correction"), availability) {
-        let parameters = rows.map(|(parameter, _, _)| parameter);
-        edits
-            .commands
-            .extend(selection.reset_style(&parameters, |style| {
-                let default = ClipStyle::default();
-                style.exposure = default.exposure;
-                style.saturation = default.saturation;
-            }));
-    }
-    source_color::show(ui, config, selection, availability, edits);
-    for (parameter, id_salt, scope) in rows {
-        let spec = NumberRowSpec {
-            label: parameter.label(),
-            id_salt,
-            range: -100.0..=100.0,
-            typed: TypedRange::AsSlider,
-            suffix: "",
-            decimals: 0,
-            step: 1.0,
-            scale: SliderScale::Linear,
-        };
-        let value = selection.style_value(|style| parameter.read(style));
-        let row = number_row(ui, config, spec, value, availability, &mut edits.drag);
-        if row.is_dragged {
-            edits.scope = Some(scope);
-        }
-        if let Some(value) = row.value {
-            push_style_command(selection, edits, |style| parameter.write(style, value));
-        }
-        let slot = row.key_slot;
-        keyframe_controls(ui, config, selection, parameter, slot, availability, edits);
-    }
 }
 
 /// Звуковая секция показывается только audio clips и явно называет уровень клипа.

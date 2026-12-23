@@ -196,6 +196,7 @@ fn locked_track_rejects_property_edits() {
                 crate::test_support::lut_named("look"),
                 LutInput::Screen,
             )),
+            placement: crate::model::creative::EffectPlacement::Last,
         }),
         Err(CommandError::Clip(ClipOpError::TrackLocked))
     );

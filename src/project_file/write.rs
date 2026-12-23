@@ -468,10 +468,6 @@ fn style_file(style: &ClipStyle) -> StyleFile {
         crop_bottom: style.crop().bottom(),
         // Громкость клипа.
         volume: style.volume,
-        // Экспозиция.
-        exposure: style.exposure,
-        // Насыщенность.
-        saturation: style.saturation,
         // Режим наложения.
         // Прежние версии требуют это поле, хотя ничего с ним не делали.
         blend: true,

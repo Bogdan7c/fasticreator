@@ -42,8 +42,6 @@ pub enum StyleParameter {
     CropRight,
     CropTop,
     CropBottom,
-    Exposure,
-    Saturation,
     Volume,
 }
 
@@ -51,7 +49,7 @@ pub enum StyleParameter {
 const PERCENT: f32 = 100.0;
 
 impl StyleParameter {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 11] = [
         Self::PositionX,
         Self::PositionY,
         Self::Scale,
@@ -62,8 +60,6 @@ impl StyleParameter {
         Self::CropRight,
         Self::CropTop,
         Self::CropBottom,
-        Self::Exposure,
-        Self::Saturation,
         Self::Volume,
     ];
 
@@ -88,8 +84,6 @@ impl StyleParameter {
             Self::ScaleY => style.scale_y(),
             Self::Rotation => style.rotation,
             Self::Opacity => style.opacity,
-            Self::Exposure => style.exposure,
-            Self::Saturation => style.saturation,
             Self::Volume => style.volume,
             // Края подрезки прочитаны выше.
             Self::CropLeft | Self::CropRight | Self::CropTop | Self::CropBottom => 0.0,
@@ -108,8 +102,6 @@ impl StyleParameter {
             Self::ScaleY => style.set_scale_axes(style.scale_x(), value),
             Self::Rotation => style.rotation = value,
             Self::Opacity => style.opacity = value,
-            Self::Exposure => style.exposure = value,
-            Self::Saturation => style.saturation = value,
             Self::Volume => style.volume = value,
             // Края подрезки записаны выше.
             Self::CropLeft | Self::CropRight | Self::CropTop | Self::CropBottom => {}
@@ -128,8 +120,6 @@ impl StyleParameter {
             Self::CropRight => "Crop right",
             Self::CropTop => "Crop top",
             Self::CropBottom => "Crop bottom",
-            Self::Exposure => "Exposure",
-            Self::Saturation => "Saturation",
             Self::Volume => "Volume",
         }
     }

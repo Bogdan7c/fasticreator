@@ -59,8 +59,6 @@ const fn style_key(parameter: StyleParameter) -> &'static str {
         StyleParameter::CropRight => "crop_right",
         StyleParameter::CropTop => "crop_top",
         StyleParameter::CropBottom => "crop_bottom",
-        StyleParameter::Exposure => "exposure",
-        StyleParameter::Saturation => "saturation",
         StyleParameter::Volume => "volume",
     }
 }

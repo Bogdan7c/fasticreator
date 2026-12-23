@@ -187,10 +187,6 @@ pub struct VisualStyle {
     /// 0.0 — невидим, 1.0 — непрозрачен.
     pub opacity: f64,
     pub crop: Crop,
-    /// Экспозиция в ступенях: +1 вдвое ярче.
-    pub exposure_stops: f64,
-    /// 1.0 — без изменений, 0.0 — чёрно-белое.
-    pub saturation: f64,
 }
 
 impl Default for VisualStyle {
@@ -203,8 +199,6 @@ impl Default for VisualStyle {
             rotation_degrees: 0.0,
             opacity: 1.0,
             crop: Crop::default(),
-            exposure_stops: 0.0,
-            saturation: 1.0,
         }
     }
 }

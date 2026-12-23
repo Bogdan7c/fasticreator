@@ -6,6 +6,7 @@ use super::lut_file::read_lut;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::effect_library::LutKey;
 use crate::library::{CreativeEntry, DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION};
+use crate::model::creative::EffectPlacement;
 use crate::model::creative::{EffectKind, Joint, Transition};
 use crate::model::effects::EffectTarget;
 use crate::model::ids::{ClipId, TrackId};
@@ -211,6 +212,7 @@ impl EditorApp {
         self.apply_actions(vec![EditorAction::Command(EditorCommand::AddClipEffect {
             clip,
             kind,
+            placement: EffectPlacement::Last,
         })]);
         // На запертой дорожке эффект не появился, и показывать нечего.
         if let Some(added) = last_effect(self).filter(|added| Some(*added) != before) {

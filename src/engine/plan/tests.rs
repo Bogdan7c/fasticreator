@@ -142,8 +142,6 @@ fn mixed_plan_reaches_consumer_with_all_values_and_order() {
     style.pos_y = -17.0;
     style.rotation = 13.0;
     style.volume = 0.7;
-    style.exposure = 0.3;
-    style.saturation = 0.8;
     project.set_clip_style(first, style).unwrap();
     for (index, parameter) in [
         StyleParameter::PositionX.into(),

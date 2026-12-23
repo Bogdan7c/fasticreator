@@ -27,3 +27,10 @@ Plan, decisions and order of work: `docs/effect-catalog.md`.
 - Engine: `render/transition.rs`; a failed or not yet permitted transition is a plain cut, reported by the outgoing clip. Tests: engine `render/transition_tests.rs`, app `app/transition_tests.rs`, file `project_file/tests/transitions.rs`.
 - Shader mistakes: `gpu::ShaderFault { summary, line, report }`; `fusion::program::check` turns the line into the author's own file. Texts an effect author sees (descriptions, shader contract) are English.
 - Test helpers: `test_support::{knob, tuned, sample_effect, sample_files, write_effect}`; the sample has one knob of every kind.
+
+## Toning knobs (2026-12)
+- `src/toning.rs`: `KnobKind::Wheel` = `Vector3 [to blue, to red, stops]` (colour inside the unit circle, vectorscope directions, always rests at zero), `KnobKind::Tones` = `Vector2` borders in stops from mid grey, shadows ≤ highlights. Description types `wheel`, `tones`; hints `scope` (any knob) and `colors` (number sliders).
+- `built_in/correction` replaced `color_adjust` and the clip exposure/saturation. Order: exposure → CAT16 white balance → contrast → zones → saturation; brightness order never inverts. Engine tests: `render/correction_tests.rs`.
+- UI: `widgets/wheel.rs`, `widgets/tone_strip.rs`, `ui/inspector/wheels.rs` (neighbouring wheels form one board; one wheel with a zone switch when the panel is low or narrow). Window tests: `app/wheel_tests.rs`; goldens `wheels*`, scenes in `visual_tests/grading.rs`.
+- Give parts that share a row with appearing buttons a persistent id: an automatic egui id shifts and the drag is lost.
+- `AddClipEffect` names its `EffectPlacement`; `Project::place_clip_effect` refuses an unknown neighbour.

@@ -89,7 +89,7 @@ pub(super) fn audio_effect(instance: &EffectInstance, at: Time) -> Option<AudioE
         | BuiltInEffect::Vignette
         | BuiltInEffect::FlipHorizontal
         | BuiltInEffect::FlipVertical
-        | BuiltInEffect::ColorAdjust
+        | BuiltInEffect::Correction
         | BuiltInEffect::Tint
         | BuiltInEffect::Monochrome => return None,
     })

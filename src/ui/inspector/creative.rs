@@ -15,6 +15,7 @@ use crate::editor::EditorCommand;
 use crate::effect_library::EffectLibrary;
 use crate::effect_presets::EffectPresets;
 use crate::model::creative::{EffectInstance, EffectKind, EffectPlacement};
+use crate::model::effects::{BuiltInEffect, EffectTarget};
 use crate::model::ids::EffectId;
 use crate::model::mask::MaskOwner;
 use crate::model::project::Clip;
@@ -30,6 +31,12 @@ use std::collections::HashMap;
 
 const ICON_BUTTON: f32 = 20.0;
 const EFFECT_MENU_WIDTH: f32 = 180.0;
+/// Высота строки с именем эффекта. Она не зависит от набора кнопок: иначе ручки прыгнули бы под
+/// мышью, когда предложенная коррекция ложится на клип и получает свои кнопки.
+const HEADER_HEIGHT: f32 = 24.0;
+/// Имя области первой коррекции. Оно одно и то же до её появления на клипе и после: мышь ведёт
+/// ручку дальше, хотя эффект под ней только что возник.
+const FIRST_CORRECTION: (&str, u64) = ("first correction", 0);
 
 /// Что инспектору эффектов нужно знать кроме самого клипа.
 #[derive(Clone, Copy)]
@@ -55,12 +62,25 @@ pub(super) fn show_effect_stack(
         return;
     };
     let instances = clip.effects().instances();
-    if instances.is_empty() {
+    let offers_correction =
+        clip.accepts_effects_on(EffectTarget::Picture) && !instances.iter().any(is_correction);
+    if instances.is_empty() && !offers_correction {
         return;
     }
     let _ = section_header(ui, config, "Effects", None, availability);
+    if offers_correction {
+        ui.push_id(FIRST_CORRECTION, |ui| {
+            show_offered_correction(ui, config, clip, masks, availability, edits);
+        });
+        ui.add_space(6.0);
+    }
     for (index, instance) in instances.iter().enumerate() {
-        let shown = ui.push_id(("effect", instance.id().value()), |ui| {
+        let scope = if index == 0 && is_correction(instance) {
+            FIRST_CORRECTION
+        } else {
+            ("effect", instance.id().value())
+        };
+        let shown = ui.push_id(scope, |ui| {
             let neighbours = Neighbours {
                 earlier: index
                     .checked_sub(1)
@@ -110,6 +130,37 @@ pub(super) fn show_effect_stack(
     }
 }
 
+fn is_correction(instance: &EffectInstance) -> bool {
+    let settings = instance.kind().settings();
+    settings.is_some_and(|settings| {
+        settings.effect().id() == BuiltInEffect::Correction.description().id()
+    })
+}
+
+/// Коррекция, готовая к работе: на клип она ложится от первого движения любой ручки, искать её в
+/// библиотеке не нужно.
+fn show_offered_correction(
+    ui: &mut Ui,
+    config: &AppConfig,
+    clip: &Clip,
+    masks: MaskPanel<'_>,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    let kind = EffectKind::from(BuiltInEffect::Correction);
+    ui.horizontal(|row| {
+        row.set_height(HEADER_HEIGHT);
+        row.label(RichText::new(kind.label()).color(config.theme.text_primary));
+    });
+    let panel = KnobPanel {
+        config,
+        owner: KnobOwner::Offered { clip, kind: &kind },
+        availability,
+        frame_aspect: masks.frame.aspect_ratio(),
+    };
+    knobs::show(ui, &panel, edits);
+}
+
 /// Куда эффект можно передвинуть; `None` — он уже с краю.
 struct Neighbours {
     earlier: Option<EffectPlacement>,
@@ -146,6 +197,7 @@ fn effect_header(
     let effect = instance.id();
     let label = instance.kind().label();
     ui.horizontal(|row| {
+        row.set_height(HEADER_HEIGHT);
         let state = Selection::of(instance.enabled());
         if toggle_switch_with(row, state, label, availability, config).clicked() {
             edits.commands.push(EditorCommand::SetClipEffectEnabled {
@@ -233,7 +285,7 @@ pub(super) fn show_effect_menu(
         menu.set_min_width(EFFECT_MENU_WIDTH);
         menu.spacing_mut().item_spacing.y = 2.0;
         if let Some(action) = effect_menu::rows(menu, &offers, config) {
-            edits.effect = Some((owner.subject(), action));
+            edits.effect = owner.subject().map(|subject| (subject, action));
         }
         if let Some(effect) = preset_owner {
             if !offers.is_empty() {
@@ -253,7 +305,10 @@ pub(super) fn show_notes(
     availability: Availability,
     edits: &mut Edits,
 ) {
-    for note in tools.notes.get(&owner.subject()).into_iter().flatten() {
+    let notes = owner
+        .subject()
+        .and_then(|subject| tools.notes.get(&subject));
+    for note in notes.into_iter().flatten() {
         show_note(ui, config, tools.library, owner, note, availability, edits);
     }
 }
@@ -290,7 +345,7 @@ fn show_note(
         config,
     );
     if button.clicked() {
-        edits.effect = Some((owner.subject(), action));
+        edits.effect = owner.subject().map(|subject| (subject, action));
     } else if button.hovered()
         && action == EffectAction::Update
         && let Some(code) = library.other_version(owner.kind())

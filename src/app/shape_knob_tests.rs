@@ -25,6 +25,7 @@ pub(super) fn window_with(effect: &str) -> (Window, ClipId) {
         .apply(EditorCommand::AddClipEffect {
             clip,
             kind: EffectKind::from(effect),
+            placement: crate::model::creative::EffectPlacement::Last,
         })
         .unwrap();
     window.app().state.select_clip(clip);

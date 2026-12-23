@@ -2,6 +2,7 @@
 //!
 //! Ручки здесь без ключевых кадров: движение во времени остаётся клипам и слоям эффектов.
 use super::{ClipOpError, EditOutcome, Project, Track, TrackKind};
+use crate::model::creative::EffectPlacement;
 use crate::model::creative::{EffectKind, EffectStack};
 use crate::model::effects::EffectTarget;
 use crate::model::ids::{EffectId, TrackId};
@@ -45,7 +46,7 @@ impl Project {
                 return Err(ClipOpError::EffectUnsupportedForClip);
             }
             TrackEffectChange::Add(kind) => {
-                effects.add(ids.effect(), kind);
+                effects.place(ids.effect(), kind, EffectPlacement::Last);
                 return Ok(EditOutcome::Changed);
             }
             TrackEffectChange::Switch { effect, enabled } => {

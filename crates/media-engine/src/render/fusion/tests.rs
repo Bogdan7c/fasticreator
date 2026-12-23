@@ -7,7 +7,7 @@ use crate::{
     error::EngineError,
     render::effects,
     test_support::effect,
-    timeline::{BlendMode, VideoEffect, VisualStyle},
+    timeline::{BlendMode, VideoEffect},
 };
 use gpu::{EmbeddedShader, ShaderOrigin};
 use std::time::{Duration, SystemTime};
@@ -19,14 +19,8 @@ fn offline() -> Bench {
 fn grade() -> Vec<VideoEffect> {
     vec![
         effect(
-            "color_adjust",
-            &[
-                ("contrast", 30.0),
-                ("highlights", -40.0),
-                ("shadows", 50.0),
-                ("temperature", 40.0),
-                ("tint", -30.0),
-            ],
+            "correction",
+            &[("contrast", 30.0), ("temperature", 40.0), ("tint", -30.0)],
         ),
         effect("tint", &[("strength", 40.0)]),
         effect(
@@ -34,7 +28,7 @@ fn grade() -> Vec<VideoEffect> {
             &[("hue", 120.0), ("similarity", 25.0), ("softness", 20.0)],
         ),
         // Тот же эффект второй раз, с другими значениями.
-        effect("color_adjust", &[("contrast", -20.0)]),
+        effect("correction", &[("contrast", -20.0)]),
         effect("vignette", &[("strength", 80.0)]),
     ]
 }
@@ -81,8 +75,7 @@ fn layer_strength_joins_the_same_pass() {
     let mono = [effect("monochrome", &[])];
     let (plain, full) = (bench.effects(&[]), bench.effects(&mono));
     let half = bench.draw(|chain, passes, graph, picture| {
-        let style = VisualStyle::default();
-        apply(chain, passes, graph, &mono, &style);
+        apply(chain, passes, graph, &mono);
         let blend = effects::strength(picture, None, 0.5, BlendMode::Normal);
         chain.push(passes, graph, blend).unwrap();
     });

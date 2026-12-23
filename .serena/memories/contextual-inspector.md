@@ -3,16 +3,16 @@
 ## Владение и поток данных
 - `src/ui/inspector.rs` — тонкий entry point: каждый кадр строит `InspectorSelection` из read-only `&Project` и `ClipSelection`, затем вызывает секции.
 - `src/ui/inspector/selection_view.rs` — immutable view выбранных клипов. Он хранит устойчивые `ClipId`, вычисляет пересечение `SelectionCapabilities`, возвращает `PropertyValue::{Single, Mixed}` и строит команды, не позволяя UI читать/менять поля модели напрямую.
-- `src/ui/inspector/sections.rs` — только представление и `Vec<EditorAction>`. Transform, crop, opacity, basic correction, audio, text, speed и reset отделены как секции. Все UI-изменения идут через `EditorAction` → `EditorController`.
+- `src/ui/inspector/sections.rs` — только представление и `Vec<EditorAction>`. Transform, crop, opacity, audio, text, speed и reset отделены как секции. Все UI-изменения идут через `EditorAction` → `EditorController`.
 
 ## Инварианты
 - Capability — пересечение, не объединение: audio selection не видит video/visual properties; mixed-type multi-selection получает лишь общее (например, speed).
 - `Mixed` никогда не подменяется значением primary clip. Command создаётся только в ответ на явную правку; multi-edit — один staged `EditorCommand::Group`, поэтому atomic и одна Undo.
 - Inspector вложен в `ui.push_id(("inspector-selection", selection.scope_key()))`, где key содержит все выбранные ClipId в порядке selection. Черновик/focus предыдущего объекта не может примениться после смены selection.
 - `InspectorSelection` знает playhead: значения читаются через `evaluated_style_at`, а `change_style` идёт через `editor::style_edit::commands_for_look` — анимированное свойство получает ключ на курсоре, остальные меняются в `ClipStyle`. Тем же правилом пользуются canvas и кнопка поворота.
-- `reset_style(parameters, …)` сбрасывает свойства вместе с их ключами (`commands_for_reset`). `change_style` меняет только намеренно выбранное поле. Локальный `Reset Position & Size` затрагивает только scale/position/rotation; speed, volume, crop, opacity и correction сохраняются. Глобальный reset имеет отдельную кнопку «Reset all clip properties».
+- `reset_style(parameters, …)` сбрасывает свойства вместе с их ключами (`commands_for_reset`). `change_style` меняет только намеренно выбранное поле. Локальный `Reset Position & Size` затрагивает только scale/position/rotation; speed, volume, crop и opacity сохраняются. Глобальный reset имеет отдельную кнопку «Reset all clip properties».
 - Clip volume — свойство `ClipStyle`; это не monitoring volume. Speed — `Clip::speed`.
-- Stabilization/denoise/auto reframe/animation не имеют executor: UI показывает unavailable, не рабочие toggle. Basic correction хранится в legacy `ClipStyle`, но synthetic preview её ещё не композитит.
+- Stabilization/denoise/auto reframe/animation не имеют executor: UI показывает unavailable, не рабочие toggle.
 - Text имеет свою document boundary: `Project::set_clip_text(ClipId, String)` требует text content и unlocked track, возвращает typed `ClipOpError::TextContentExpected` для media. Поле текста многострочное и живое: каждая буква — команда, `EditorAction::FinishTyping` на потере фокуса закрывает запись истории, `Escape` возвращает исходный текст. Подпись титра — `Clip::title()`. Путь команды: `EditorCommand::SetClipText` → `DocumentChange::ClipTextChanged`.
 
 ## Проверки
@@ -43,6 +43,8 @@
 
 ## Tabs (2026-12)
 - `inspector/tabs.rs`: Video, Color, Audio, Info above the scroll area; only the ones that fit the selection are offered, the choice is kept in egui temp data and survives clips without that tab. Scroll is remembered per page and tab.
-- Color holds Basic correction and the whole effect stack; an added effect opens its tab itself (`InspectorTab::of_effects`). Video/Audio end with transitions, fades, speed, global reset. `inspector/info.rs` is read-only.
+- Color holds the source colour profile and the whole effect stack. `ClipStyle` has no colour knobs: the only correction is the catalogue effect `correction`.
+- A single clip without a correction shows an offered one (`KnobOwner::Offered`): the first knob move sends `AddClipEffect` with the edited values, placed first in the stack. The offered and the placed first correction share one `push_id` and `HEADER_HEIGHT`, so the drag goes on and nothing jumps; `inspector_tab_tests::a_correction_appears_from_the_first_touch` guards it.
+- An added effect opens its tab itself (`InspectorTab::of_effects`). Video/Audio end with transitions, fades, speed, global reset. `inspector/info.rs` is read-only.
 - The panel has full window height: `app/inspector_panel.rs::reserve` takes the place before the timeline panel, `show` fills it after timeline actions are applied, so knobs see the fresh document.
 - Tests that need colour or effect knobs call `Window::open_inspector_tab("Color")`.

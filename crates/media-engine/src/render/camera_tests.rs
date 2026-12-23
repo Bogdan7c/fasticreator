@@ -34,11 +34,10 @@ fn draw_with(
 ) -> Pixels {
     let mut source = segment(file, 0.0);
     source.profile = profile;
-    let style = VisualStyle {
-        exposure_stops: stops,
-        ..VisualStyle::default()
-    };
-    let shown = clip(1, VisualContent::Media(source), style);
+    let mut shown = clip(1, VisualContent::Media(source), VisualStyle::default());
+    if stops != 0.0 {
+        shown.effects = vec![effect("correction", &[("exposure", stops as f32)])].into();
+    }
     let frame = renderer
         .render(&timeline(vec![vec![shown]]), seconds(0.5), CANVAS)
         .unwrap();

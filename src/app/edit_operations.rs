@@ -9,6 +9,7 @@ use crate::editor::style_edit::{EditMoment, commands_for_look};
 use crate::editor::transition_edit::remove_transition;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::creative::EffectKind;
+use crate::model::creative::EffectPlacement;
 use crate::model::effects::{BuiltInEffect, EffectTarget};
 use crate::model::ids::ClipId;
 use crate::model::project::{
@@ -435,6 +436,7 @@ impl EditorApp {
                 None => EditorCommand::AddClipEffect {
                     clip: clip.id(),
                     kind: flip.clone(),
+                    placement: EffectPlacement::Last,
                 },
             }
         });

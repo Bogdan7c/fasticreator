@@ -167,10 +167,6 @@ pub struct ClipStyle {
     pub(crate) crop: CropInsets,
     // Громкость клипа в процентах.
     pub volume: f32,
-    // Экспозиция цветокоррекции.
-    pub exposure: f32,
-    // Насыщенность цветокоррекции.
-    pub saturation: f32,
     /// Как цвет клипа смешивается с тем, что под ним.
     pub blend: BlendMode,
     // Стабилизация кадра.
@@ -204,8 +200,6 @@ impl ClipStyle {
             ),
             crop: pick(&self.crop, &before.crop, &after.crop),
             volume: pick(&self.volume, &before.volume, &after.volume),
-            exposure: pick(&self.exposure, &before.exposure, &after.exposure),
-            saturation: pick(&self.saturation, &before.saturation, &after.saturation),
             blend: pick(&self.blend, &before.blend, &after.blend),
             stabilize: pick(&self.stabilize, &before.stabilize, &after.stabilize),
             denoise: pick(&self.denoise, &before.denoise, &after.denoise),
@@ -379,8 +373,6 @@ impl Default for ClipStyle {
             // Полная громкость.
             volume: 100.0,
             // Нейтральная цветокоррекция.
-            exposure: 0.0,
-            saturation: 0.0,
             // Смешивание включено как на референсе.
             blend: BlendMode::Normal,
             // Тяжёлые эффекты выключены.

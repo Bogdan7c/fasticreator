@@ -37,9 +37,26 @@ impl Project {
         clip_id: ClipId,
         kind: EffectKind,
     ) -> Result<EffectId, ClipOpError> {
+        self.place_clip_effect(clip_id, kind, EffectPlacement::Last)
+    }
+
+    /// Новый эффект на названном месте стека: от порядка зависит картинка.
+    pub fn place_clip_effect(
+        &mut self,
+        clip_id: ClipId,
+        kind: EffectKind,
+        placement: EffectPlacement,
+    ) -> Result<EffectId, ClipOpError> {
         self.ensure_effect_target(clip_id, &kind)?;
+        let stack = &self.editable_clip_mut(clip_id)?.effects;
+        if let EffectPlacement::Before(other) = placement
+            && stack.instance(other).is_none()
+        {
+            return Err(ClipOpError::EffectPlacementNotFound { effect: other });
+        }
         let effect = self.ids.effect();
-        self.editable_clip_mut(clip_id)?.effects.add(effect, kind);
+        let stack = &mut self.editable_clip_mut(clip_id)?.effects;
+        stack.place(effect, kind, placement);
         Ok(effect)
     }
 

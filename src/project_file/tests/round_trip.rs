@@ -185,6 +185,7 @@ fn subtitle_and_test_effect_add_edit_save_open_and_undo() {
         .apply(EditorCommand::AddClipEffect {
             clip: subtitle,
             kind: tint(35),
+            placement: crate::model::creative::EffectPlacement::Last,
         })
         .expect("test effect is added through the controller");
     let effect = controller

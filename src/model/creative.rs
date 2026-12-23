@@ -378,8 +378,14 @@ impl EffectStack {
         self.instances.iter().find(|instance| instance.id == id)
     }
 
-    pub(crate) fn add(&mut self, id: EffectId, kind: EffectKind) {
-        self.instances.push(EffectInstance::new(id, kind));
+    /// Соседа, которого нет, вызывающий код уже отсеял; без него эффект встал бы последним.
+    pub(crate) fn place(&mut self, id: EffectId, kind: EffectKind, placement: EffectPlacement) {
+        let before = match placement {
+            EffectPlacement::Before(other) => self.instances.iter().position(|it| it.id == other),
+            EffectPlacement::Last => None,
+        };
+        let at = before.unwrap_or(self.instances.len());
+        self.instances.insert(at, EffectInstance::new(id, kind));
     }
 
     pub(crate) fn set_enabled(&mut self, id: EffectId, enabled: bool) -> Option<bool> {
@@ -634,9 +640,17 @@ mod tests {
         let second = ids.effect();
         let third = ids.effect();
         let mut stack = EffectStack::default();
-        stack.add(first, built_in(BuiltInEffect::Monochrome));
-        stack.add(second, built_in(BuiltInEffect::Tint));
-        stack.add(third, built_in(BuiltInEffect::Vignette));
+        stack.place(
+            first,
+            built_in(BuiltInEffect::Monochrome),
+            EffectPlacement::Last,
+        );
+        stack.place(second, built_in(BuiltInEffect::Tint), EffectPlacement::Last);
+        stack.place(
+            third,
+            built_in(BuiltInEffect::Vignette),
+            EffectPlacement::Last,
+        );
 
         assert_eq!(
             stack.move_to(third, EffectPlacement::Before(first)),

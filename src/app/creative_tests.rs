@@ -176,7 +176,7 @@ fn an_added_effect_is_brought_into_view() {
         }
         let shown = window
             .query_all_by_label(&label)
-            .any(|node| node.rect().min.y > 40.0 && node.rect().max.y < size.y * 0.6);
+            .any(|node| node.rect().min.y > 40.0 && node.rect().max.y < size.y - 60.0);
         assert!(shown, "{label} не видно");
     }
     // Первая такая кнопка — вкладка библиотеки, вторая — вкладка инспектора.

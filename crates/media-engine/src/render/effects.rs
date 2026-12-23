@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     error::Result,
-    timeline::{BlendMode, MaskedEffect, VideoEffect, VisualStyle},
+    timeline::{BlendMode, MaskedEffect, VideoEffect},
 };
 use ::color::{Curve, Lut, LutInput, Profile, WORKING, conversion};
 use gpu::{EmbeddedShader, Graph, Image};
@@ -28,7 +28,6 @@ macro_rules! effect_file {
     };
 }
 
-const CLIP_COLOR: EmbeddedShader = effect_file!("clip_color");
 const LUT: EmbeddedShader = effect_file!("lut");
 const LUT_LOG: EmbeddedShader = effect_file!("lut_log");
 const STRENGTH: EmbeddedShader = effect_file!("strength");
@@ -55,12 +54,11 @@ pub(super) struct Ground {
     pub(super) space: MaskSpace,
 }
 
-/// Добавляет в цепочку эффекты по порядку, затем базовую коррекцию клипа.
+/// Добавляет в цепочку эффекты по порядку.
 pub(super) fn apply(
     chain: &mut Chain,
     tools: &mut Tools<'_>,
     effects: &[MaskedEffect],
-    style: &VisualStyle,
     ground: &Ground,
 ) -> Result<()> {
     for MaskedEffect { effect, masks } in effects {
@@ -115,15 +113,6 @@ pub(super) fn apply(
                 .with_data(mask);
             chain.push(tools.passes, tools.graph, step)?;
         }
-    }
-    if style.exposure_stops != 0.0 || style.saturation != 1.0 {
-        let parameters = vec![
-            // Ступень экспозиции удваивает свет; сигнал сжат степенью 2.4.
-            number("gain", 2f64.powf(style.exposure_stops / 2.4)),
-            number("saturation", style.saturation),
-        ];
-        let step = Step::new("Clip color", CLIP_COLOR, parameters);
-        chain.push(tools.passes, tools.graph, step)?;
     }
     Ok(())
 }

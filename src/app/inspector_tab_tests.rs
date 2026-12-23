@@ -1,7 +1,10 @@
 //! Вкладки инспектора в окне: какие предложены, что на них стоит и когда они меняются сами.
-use super::editing_tests::Window;
+use super::{editing_tests::Window, random_edits_tests::drag};
 use crate::editor::EditorCommand;
+use crate::model::creative::{EffectInstance, EffectKind, EffectPlacement};
+use crate::model::effects::BuiltInEffect;
 use crate::model::project::{TrackKind, TrackState};
+use crate::test_support::knob;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
@@ -69,37 +72,87 @@ fn a_clip_without_the_open_tab_does_not_change_the_choice() {
     assert_eq!(tabs(&window).1, Some("Color"));
 }
 
-/// Правка на вкладке Color доходит до документа, а отмена её возвращает.
+/// Коррекция ждёт на вкладке и ложится на клип от первого движения ручки. Мышь ведёт её дальше,
+/// хотя эффект под ней появился только что, а отмена убирает всё одним шагом.
 #[test]
-fn exposure_is_edited_on_the_color_tab() {
+fn a_correction_appears_from_the_first_touch() {
     let mut window = Window::new();
     let clip = window.video(0);
+    let blur = EffectKind::from(BuiltInEffect::GaussianBlur);
+    let add = EditorCommand::AddClipEffect {
+        clip,
+        kind: blur,
+        placement: EffectPlacement::Last,
+    };
+    window.app().controller.apply(add).unwrap();
     window.app().state.select_clip(clip);
     window.settle();
     window.open_inspector_tab("Color");
+    let stack = |window: &mut Window| {
+        let document = window.app().document();
+        let effects = document.clip(clip).unwrap().effects().instances();
+        let id = |effect: &EffectInstance| effect.kind().settings().unwrap().effect().id();
+        effects.iter().map(id).collect::<Vec<_>>()
+    };
+    let blur_only = stack(&mut window);
+    assert_eq!(blur_only.len(), 1);
+
     let slider = window
         .harness
         .get_by_role_and_label(Role::Slider, "Exposure");
-    let at = slider.rect().right_center() - egui::vec2(12.0, 0.0);
-    window.click_at(at, egui::PointerButton::Primary, egui::Modifiers::NONE);
-    let exposure =
-        |window: &mut Window| window.app().document().clip(clip).unwrap().style().exposure;
-    assert!(exposure(&mut window) > 50.0);
+    let place = slider.rect();
+    let start = place.center();
+    let path = [10.0, 30.0, 50.0].map(|x| start + egui::vec2(x, 0.0));
+    drag(&mut window, start, &path, egui::Modifiers::NONE);
+    let role = Role::Slider;
+    let moved = window
+        .harness
+        .get_by_role_and_label(role, "Exposure")
+        .rect();
+    assert_eq!(moved, place, "ручка не ушла из-под мыши");
+    let found = stack(&mut window);
+    assert_eq!(
+        found,
+        [knob("correction"), blur_only[0]],
+        "цвет — до размытия"
+    );
+    let document = window.app().document();
+    let correction = &document.clip(clip).unwrap().effects().instances()[0];
+    let exposure = correction
+        .kind()
+        .settings()
+        .unwrap()
+        .value(knob("exposure"));
+    let exposure = exposure.unwrap().number().unwrap();
+    assert!(exposure > 1.0, "мышь довела ручку до конца: {exposure}");
     window.press(egui::Modifiers::CTRL, egui::Key::Z);
-    assert_eq!(exposure(&mut window), 0.0);
+    assert_eq!(stack(&mut window), blur_only, "одна отмена");
 }
 
-/// Титр без эффектов подсказывает, откуда их взять, а не показывает пустоту.
+/// Слой и титр правят цвет так же, как видео.
 #[test]
-fn an_empty_color_tab_says_what_to_do() {
+fn a_title_is_corrected_too() {
     let mut window = Window::new();
     window.app().create_title();
     window.settle();
     window.open_inspector_tab("Color");
-    assert!(has(
-        &window,
-        "Add an effect from the Effects library to change this picture."
-    ));
+    assert!(has(&window, "Color correction") && has(&window, "Exposure"));
+}
+
+/// У нескольких клипов общей коррекции нет, и вкладка говорит об этом, а не показывает пустоту.
+#[test]
+fn several_clips_have_no_common_correction() {
+    let mut window = Window::new();
+    let clip = window.video(0);
+    window.app().state.select_clip(clip);
+    window.seek(1.0);
+    window.press(egui::Modifiers::CTRL, egui::Key::B);
+    let clips = [window.video(0), window.video(1)];
+    window.app().state.set_selection(&clips, false);
+    window.settle();
+    window.open_inspector_tab("Color");
+    assert!(has(&window, "Select a single clip to correct its color."));
+    assert!(!has(&window, "Exposure"));
 }
 
 /// Запертую дорожку не поправить ни с одной вкладки, а посмотреть сведения можно.
