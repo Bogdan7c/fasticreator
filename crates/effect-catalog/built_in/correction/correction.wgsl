@@ -144,7 +144,9 @@ fn saturated(color: vec3f, saturation: f32) -> vec3f {
 fn relit(signal: vec3f, luma: Curve) -> vec3f {
     let before = dot(signal, LUMA);
     let wanted = curve_at(luma, before);
-    let gain = clamp(wanted / max(before, 1e-4), 0.0, MOST_GAIN);
+    // Считаем от изменения: у цвета вне охвата экрана яркость сигнала бывает отрицательной, и
+    // нетронутая кривая всё равно обязана дать единицу.
+    let gain = clamp(1.0 + (wanted - before) / max(before, 1e-4), 0.0, MOST_GAIN);
     return signal * gain + (wanted - before * gain);
 }
 
