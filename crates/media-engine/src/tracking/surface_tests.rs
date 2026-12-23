@@ -160,3 +160,36 @@ fn a_look_remembered_with_a_wrong_tilt_does_not_confirm_itself() {
     assert!(surface.refine(&mut Flat::first(), &points, &Motion::STILL, 2.0));
     assert!(surface.is_sure(), "первый кадр узнан");
 }
+
+#[test]
+fn a_curved_object_is_held_by_its_first_look_without_jumps() {
+    let plane = Projection::between(&home(), &tilted()).unwrap();
+    // Бока подушки ближе к камере, чем края: точки расходятся с плоскостью до семи пикселей.
+    let bulge = |index: usize| [0.0, 7.0 * ((index % 12) as f64 / 11.0 * 9.0).sin()];
+    let pairs = pairs(&plane, bulge);
+    let mut first = Flat::first();
+    let mut surface = Surface::new(home());
+    // Углы уже уплыли: стоят на десять пикселей в стороне.
+    let drifted = tilted().map(|[x, y]| [x + 10.0, y - 4.0]);
+    surface.plane = Projection::between(&home(), &drifted).unwrap();
+    assert!(
+        !surface.refine(&mut first, &pairs, &Motion::STILL, 1.5),
+        "на плоскость не ложатся"
+    );
+    let mut misses = Vec::new();
+    for _ in 0..200 {
+        let before = surface.corners();
+        assert!(surface.hold(&mut first, &pairs, &Motion::STILL, 1.5));
+        let now = surface.corners();
+        assert!(worst_corner(&now, &before) < 1.3, "за кадр углы не прыгают");
+        misses.push(worst_corner(&now, &tilted()));
+    }
+    // Средняя плоскость не точнее самих точек, зато ошибка меньше их разброса и больше не растёт.
+    assert!(misses[40] < 7.0, "{}", misses[40]);
+    assert!(
+        (misses[199] - misses[40]).abs() < 0.1,
+        "{} {}",
+        misses[40],
+        misses[199]
+    );
+}

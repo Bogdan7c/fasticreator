@@ -297,7 +297,7 @@ impl Follower {
             .find(&first.memory, pyramid, self.surface.plane(), side)?;
         let (pairs, ..) = first.recognized(&answer);
         self.surface
-            .refine(&mut first.flat, &pairs, &found.motion, found.tolerance);
+            .hold(&mut first.flat, &pairs, &found.motion, found.tolerance);
         Ok(())
     }
 

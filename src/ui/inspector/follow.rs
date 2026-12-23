@@ -34,6 +34,8 @@ const NOTHING: &str = "Nothing";
 const TAKEN_BY_SURFACE: &str = "Surface already follows position, size and rotation";
 const CORNERS_HINT: &str = "Show where the flat surface is, so the title lies along it";
 const FIT_INSIDE_HINT: &str = "Center it on the surface and keep its proportions";
+const BEHIND_HINT: &str = "Hands and people that pass in front cover it. \
+     Works best on a flat surface without glare";
 const FILL_HINT: &str = "Stretch it exactly to the four corners";
 
 /// Привязка одного титра, клипа или маски.
@@ -118,9 +120,13 @@ impl FollowSubject<'_> {
             if follow.surface {
                 corners_row(ui, config, panel, follow.object, availability, edits);
                 lay_row(ui, config, self.follower.clip(), availability, edits);
-                if switch_row(ui, config, "Go behind", follow.goes_behind, availability) {
+                let behind = ui.scope(|ui| {
+                    switch_row(ui, config, "Go behind", follow.goes_behind, availability)
+                });
+                if behind.inner {
                     wanted.goes_behind = !follow.goes_behind;
                 }
+                behind.response.on_hover_text(BEHIND_HINT);
                 veil_note(ui, config, &panel.tool.veil);
             }
         }

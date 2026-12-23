@@ -29,6 +29,11 @@ const SMALLEST_AREA: f64 = 0.12;
 const LARGEST_AREA: f64 = 4.0;
 /// Во сколько раз ближний край может быть крупнее дальнего.
 const STEEPEST: f64 = 6.0;
+/// Во сколько раз шире обычного допуск для предмета, который не совсем плоский: пробуем по порядку.
+const CURVED: [f64; 3] = [2.0, 4.0, 8.0];
+/// Средняя плоскость подтягивает углы понемногу: за кадр не дальше такой доли предмета. Настоящий
+/// увод уходит за секунду, а случайно сошедшиеся точки одного кадра почти незаметны.
+const LARGEST_PULL: f64 = 0.006;
 /// Чисел у плоскости.
 const UNKNOWNS: usize = 8;
 
@@ -153,6 +158,45 @@ impl Surface {
             }
         }
         is_accepted
+    }
+
+    /// Держит углы за вид из первого кадра. Если предмет не совсем плоский, его точки на одну
+    /// плоскость точно не ложатся; тогда берём среднюю по ним. Она стоит с небольшой ошибкой, зато
+    /// та не копится: без опоры на первый кадр углы понемногу уползли бы.
+    pub(super) fn hold(
+        &mut self,
+        first: &mut Flat,
+        pairs: &[Pair],
+        motion: &Motion,
+        tolerance: f64,
+    ) -> bool {
+        if self.refine(first, pairs, motion, tolerance) {
+            return true;
+        }
+        let before = *self;
+        let mut widths = CURVED.iter();
+        if !widths.any(|width| self.refine(first, pairs, motion, tolerance * width)) {
+            return false;
+        }
+        let (was, wanted) = (before.corners(), self.corners());
+        let longest = was.sides().into_iter().fold(0.0, f64::max);
+        let away = was.0.iter().zip(&wanted.0);
+        let farthest = away
+            .map(|(was, wanted)| (was[0] - wanted[0]).hypot(was[1] - wanted[1]))
+            .fold(0.0, f64::max);
+        let share = (longest * LARGEST_PULL / farthest.max(f64::EPSILON)).min(1.0);
+        let corners = std::array::from_fn(|index| {
+            [0, 1].map(|axis| {
+                let (was, wanted) = (was.0[index][axis], wanted.0[index][axis]);
+                was + (wanted - was) * share
+            })
+        });
+        let Some(plane) = Projection::between(&self.home, &Quad(corners)) else {
+            *self = before;
+            return false;
+        };
+        self.plane = plane;
+        true
     }
 
     /// Может ли прямая рамка так выглядеть, и не противоречит ли она размеру предмета.
