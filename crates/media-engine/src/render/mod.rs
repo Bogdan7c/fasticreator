@@ -21,6 +21,7 @@ mod tables;
 mod transition;
 pub mod trial;
 mod upload;
+mod veil;
 
 #[cfg(test)]
 mod camera_tests;
@@ -144,6 +145,7 @@ pub struct FrameRenderer {
     passes: Passes,
     luts: lut::LutCache,
     masks: mask::MaskCache,
+    veils: veil::VeilCache,
     texts: letters::TextCache,
     readers: HashMap<ClipPath, OpenReader>,
     /// Холсты прошлых кадров служат следующим.
@@ -202,6 +204,7 @@ impl FrameRenderer {
             passes: Passes::new(gpu, shaders, pace),
             luts: lut::LutCache::default(),
             masks: mask::MaskCache::default(),
+            veils: veil::VeilCache::default(),
             texts: letters::TextCache::default(),
             readers: HashMap::new(),
             canvases: CanvasPool::default(),
@@ -369,6 +372,7 @@ impl FrameRenderer {
     pub fn close_sources(&mut self) {
         self.readers.clear();
         self.masks.clear();
+        self.veils.clear();
         self.texts.clear();
         self.canvases.clear();
     }
@@ -533,7 +537,16 @@ impl FrameRenderer {
         self.apply_effects(assembly, &mut chain, clip, &ground)?;
         let picture = self.finish_chain(assembly, clip, chain)?;
         let space = MaskSpace::on_canvas(&style, project);
-        let mask = self.clip_mask(assembly, clip, &space)?;
+        let mut mask = self.clip_mask(assembly, clip, &space)?;
+        if let (Some(veil), Some(sight)) = (&clip.veil, &style.veil) {
+            mask = self.veils.covered(
+                &mut self.passes,
+                &mut assembly.graph,
+                (clip.id, veil, sight),
+                mask,
+                (project, output),
+            )?;
+        }
         let layer = Layer::placed(picture, &placement, style.opacity, mask, output);
         layer.lay(
             &mut self.passes,

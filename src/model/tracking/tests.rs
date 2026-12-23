@@ -132,6 +132,7 @@ fn follow(change: impl FnOnce(&mut Follow)) -> Carry {
             fitted: None,
             shown: OUTLINE.corners_at(&pose(6.0)),
         },
+        moment: Time::ZERO,
         presence: 0.5,
     })
 }

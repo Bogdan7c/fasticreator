@@ -47,7 +47,7 @@ fn montage(project: &Project) -> Montage<'_> {
         revision: EditorController::new(Project::new(Default::default())).revision(),
         hearing: &NOTHING_HEARD,
         offline: HashSet::new(),
-        voices: VoiceShelf::new("/nonexistent/voices".into()),
+        shelves: Shelves::within("/nonexistent"),
     }
 }
 

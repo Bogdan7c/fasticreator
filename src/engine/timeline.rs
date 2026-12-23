@@ -3,6 +3,7 @@ use super::plan::{
     MontagePlan, PlaybackPlan, PlaybackTrack,
     track::{PlaybackClip, SelectedStream},
 };
+use super::shelves::Shelves;
 use super::{
     automation::SoundAutomation,
     effect_permits::EffectPermits,
@@ -22,6 +23,7 @@ use crate::model::{
     time::{TICKS_PER_SECOND, Time, TimeRange},
 };
 use media_engine::timeline::AudioEffect;
+use media_engine::timeline::{Veil, VeilFrame, VeilSight};
 use media_engine::{
     time::{FrameRate, MediaRange, MediaTime},
     timeline::*,
@@ -55,10 +57,10 @@ pub(crate) fn build_timeline(
     plan: &PlaybackPlan,
     offline: &HashSet<MediaId>,
     automation: &SoundAutomation,
-    voices: &VoiceShelf,
+    shelves: &Shelves,
     permits: &EffectPermits,
 ) -> Timeline {
-    let materials = Materials::new(plan, offline, automation, voices, permits);
+    let materials = Materials::new(plan, offline, automation, shelves, permits);
     open_timeline(plan, &materials)
 }
 
@@ -94,11 +96,11 @@ impl TimelineBuilder {
         look: FrameLook,
         permits: &EffectPermits,
         offline: &HashSet<MediaId>,
-        voices: &VoiceShelf,
+        shelves: &Shelves,
     ) -> Option<Timeline> {
         let built = self.previous.as_ref()?;
         let mut materials =
-            Materials::new(&built.plan, offline, &built.automation, voices, permits);
+            Materials::new(&built.plan, offline, &built.automation, shelves, permits);
         materials.montages = RefCell::new(built.montages.clone());
         materials.look = look;
         Some(open_timeline(&built.plan, &materials))
@@ -109,10 +111,10 @@ impl TimelineBuilder {
         plan: &Arc<PlaybackPlan>,
         offline: &HashSet<MediaId>,
         automation: &Arc<SoundAutomation>,
-        voices: &VoiceShelf,
+        shelves: &Shelves,
         permits: &EffectPermits,
     ) -> Timeline {
-        let mut materials = Materials::new(plan, offline, automation, voices, permits);
+        let mut materials = Materials::new(plan, offline, automation, shelves, permits);
         materials.previous = self.previous.take().filter(|previous| {
             previous.permits == *permits && previous.suits(plan, &materials.files)
         });
@@ -293,8 +295,8 @@ struct Materials<'plan> {
     /// Файл каждого материала. Недоступные материалы сюда не попадают.
     files: HashMap<MediaId, SourceFile>,
     automation: &'plan SoundAutomation,
-    /// Где лежит очищенный звук.
-    voices: &'plan VoiceShelf,
+    /// Где лежит посчитанное впрок.
+    shelves: &'plan Shelves,
     /// Какие эффекты проверены.
     permits: &'plan EffectPermits,
     /// Каждый составной клип собирается один раз, сколько бы копий его ни показывало.
@@ -310,13 +312,13 @@ impl<'plan> Materials<'plan> {
         plan: &'plan PlaybackPlan,
         offline: &HashSet<MediaId>,
         automation: &'plan SoundAutomation,
-        voices: &'plan VoiceShelf,
+        shelves: &'plan Shelves,
         permits: &'plan EffectPermits,
     ) -> Self {
         Self {
             plan,
             automation,
-            voices,
+            shelves,
             permits,
             files: plan
                 .sources()
@@ -398,7 +400,7 @@ impl<'plan> Materials<'plan> {
             voice: VoiceFile {
                 source: source.clone(),
                 channels: sound_channels(self.plan),
-                shelf: self.voices.clone(),
+                shelf: self.shelves.voices.clone(),
             },
             strength: clip.voice_care().cleaning() / 100.0,
         })
@@ -582,8 +584,27 @@ fn visual_clip(clip: &PlaybackClip, materials: &Materials<'_>) -> Option<VisualC
         style: Arc::new(ClipLook(clip.clone())),
         effects: materials.look.effects(clip, materials.permits),
         masks: masks::clip_masks(clip),
+        veil: veil_of(clip, materials),
         blend: masks::blend_mode(clip.style().blend),
     })
+}
+
+/// Что проходит перед поверхностью, на которой клип лежит. Файл с ней мог пропасть: тогда закрывать
+/// клипу нечем.
+fn veil_of(clip: &PlaybackClip, materials: &Materials<'_>) -> Option<Arc<Veil>> {
+    let watched = clip.surface_to_watch()?;
+    let file = materials.files.get(&watched.source)?;
+    let frames = watched.frames.iter().map(|frame| VeilFrame {
+        from: to_media_time(frame.from),
+        surface: frame.corners.into(),
+        is_sure: frame.is_sure,
+    });
+    Some(Arc::new(Veil {
+        source: file.path.clone(),
+        profile: file.color.profile(),
+        frames: frames.collect(),
+        shelf: materials.shelves.veils.clone(),
+    }))
 }
 
 /// Звуковой клип. Переход на звуковой дорожке — это наложение: оба клипа заходят
@@ -786,6 +807,13 @@ impl StyleSource for ClipLook {
                 bottom: f64::from(crop.bottom()),
             },
             laid: self.0.laid_at(shown_at),
+            veil: self
+                .0
+                .behind_at(shown_at)
+                .map(|(moment, corners)| VeilSight {
+                    moment: to_media_time(moment),
+                    on_frame: corners.into(),
+                }),
         }
     }
 

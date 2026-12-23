@@ -9,13 +9,14 @@ use crate::engine::automation::{Hearing, SoundAutomation, VOICE_LUFS, hear_out};
 use crate::engine::build_timeline;
 use crate::engine::effect_permits::EffectPermits;
 use crate::engine::plan::PlaybackPlan;
+use crate::engine::shelves::Shelves;
 use crate::model::ids::{MediaId, TrackId};
 use crate::model::project::{EditOutcome, Project, TrackKind, TrackState};
 use crate::model::sound_care::{Ducking, LoudnessTarget, SoundRole};
 use crate::model::sound_mix::Volume;
 use media_engine::audio::AudioMixer;
 use media_engine::error::EngineError;
-use media_engine::timeline::{GainCurve, Timeline, VoiceShelf};
+use media_engine::timeline::{GainCurve, Timeline};
 use std::collections::HashSet;
 
 /// Музыка, пока никто не говорит: чуть тише голоса. Под словами её опускает приглушение.
@@ -40,7 +41,7 @@ pub(super) struct Order {
     pub(super) offline: HashSet<MediaId>,
     pub(super) target: LoudnessTarget,
     /// Где лежит очищенный звук: громкость считается по тому, что слышно в плеере.
-    pub(super) voices: VoiceShelf,
+    pub(super) shelves: Shelves,
 }
 
 /// Каждая фраза звучит с одной громкостью.
@@ -130,7 +131,7 @@ impl Draft {
             &plan,
             &self.order.offline,
             &automation,
-            &self.order.voices,
+            &self.order.shelves,
             // Баланс считает звук: эффекты картинки ему не нужны.
             &EffectPermits::default(),
         ))

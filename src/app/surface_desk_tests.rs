@@ -11,7 +11,11 @@ use super::{
 use crate::model::{ids::ObjectId, tracking::projected};
 use egui::{Event, Key, Modifiers, MouseWheelUnit, Pos2, TouchPhase, Vec2};
 use egui_kittest::kittest::{By, Queryable as _};
-use media_engine::tracking::{Sighting, TrackingProgress};
+use media_engine::{
+    error::EngineError,
+    tracking::{Sighting, TrackingProgress},
+    veils::VeilProgress,
+};
 use model_store::Presence;
 use projection::{Projection, Quad};
 
@@ -282,4 +286,53 @@ fn corners_find_the_surface_themselves_and_the_title_fills_it() {
     let known = Corners::from(LABEL).map(|corner| corner.times(width));
     let miss = worst(Corners(corners), known);
     assert!(miss < 6.0, "буквы достают до углов: промах {miss} пикселя");
+}
+
+#[test]
+fn a_title_goes_behind_what_passes_in_front_of_its_surface() {
+    let (mut window, title) = ready();
+    choose(&mut window, NOTHING, "Track an object…");
+    wait(&mut window);
+    let middle = middle(&window);
+    click(&mut window, middle);
+    finish(&mut window);
+    assert!(
+        window.app().fake_veils.state().wanted.is_empty(),
+        "само не включается"
+    );
+
+    window.click("Follow go behind");
+    {
+        let state = window.app().fake_veils.state();
+        let [need] = &state.wanted[..] else {
+            panic!("{:?}", state.wanted);
+        };
+        assert_eq!(need.clip, title.value());
+        assert!(need.veil.source.ends_with("street.mp4"));
+        assert_eq!(need.veil.frames.len(), FRAMES as usize);
+        // Поверхность — этикетка, по которой щёлкнули, а не рамка трекера.
+        let first = Corners::from(need.veil.frames[0].surface);
+        assert!(worst(first, LABEL.into()) < 1e-3, "{first:?}");
+        let hidden = need.veil.frames.iter().filter(|frame| !frame.is_sure);
+        assert_eq!(
+            hidden.count(),
+            30,
+            "спрятанный предмет чистой поверхности не покажет"
+        );
+    }
+    assert!(is_shown(&window, "Finding what passes in front… 0%"));
+    window.app().fake_veils.state().progress =
+        Some(VeilProgress::Failed(EngineError::SurfaceChanges));
+    window.settle();
+    assert!(is_shown(&window, "The surface itself changes here"));
+    window.app().fake_veils.state().progress = Some(VeilProgress::Ready);
+    window.settle();
+    assert!(!is_shown(&window, "Finding what") && !is_shown(&window, "itself changes"));
+
+    // Без поверхности закрывать нечего, а выбор остаётся до следующего раза.
+    window.click("Follow surface");
+    assert!(window.app().fake_veils.state().wanted.is_empty());
+    window.click("Follow surface");
+    window.click("Follow go behind");
+    assert!(window.app().fake_veils.state().wanted.is_empty());
 }

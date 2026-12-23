@@ -1,5 +1,6 @@
 //! Субтитры из речи: от кнопки до готового кадра, файла и общего вида.
 use super::*;
+use crate::engine::shelves::Shelves;
 use crate::test_support::TempDir;
 use crate::{
     app::{
@@ -18,7 +19,7 @@ use egui_kittest::kittest::Queryable as _;
 use media_engine::{
     render::{FrameRenderer, RenderPace},
     test_support::{gpu, read_pixels},
-    timeline::{PixelSize, VoiceShelf},
+    timeline::PixelSize,
     transcript::SpeechProgress,
 };
 use model_store::Presence;
@@ -98,7 +99,7 @@ fn painted_word(window: &mut Window, at: f64) -> Option<f64> {
         height: 540,
     };
     let plan = PlaybackPlan::snapshot(window.app().document()).unwrap();
-    let shelf = VoiceShelf::new("unused".into());
+    let shelf = Shelves::within("unused");
     // Самого видео на диске нет: остаются только субтитры.
     let media = plan
         .sources()

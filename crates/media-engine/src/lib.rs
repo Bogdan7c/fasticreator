@@ -25,6 +25,7 @@ pub mod time;
 pub mod timeline;
 pub mod tracking;
 pub mod transcript;
+pub mod veils;
 
 pub use decode::stream::DecodePath;
 /// Видеокарта, на которой работает движок: её открывает тот, кто его запускает.

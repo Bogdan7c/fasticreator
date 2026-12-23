@@ -128,6 +128,7 @@ fn only_clip(segment: MediaSegment, size: PixelSize) -> Timeline {
                 effects: Effects::default(),
                 masks: Effects::default(),
                 blend: BlendMode::Normal,
+                veil: None,
             }],
             transitions: Vec::new(),
         }],

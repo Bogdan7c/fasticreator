@@ -9,6 +9,7 @@ mod look;
 mod pace;
 mod sound;
 mod text;
+mod veil;
 
 pub use cleaning::{VoiceCleaning, VoiceFile, VoiceNeed, VoiceShelf};
 pub use gain_curve::{GainCurve, GainPoint};
@@ -20,6 +21,7 @@ pub use text::{
     TextLook, TextLookSource, TextLooks, TextMotionSource, TextOutline, TextPart, TextPlacement,
     TextPlate, TextPose, TextShadow, TextSpoken, TextUnit, UnitPoses,
 };
+pub use veil::{Veil, VeilFrame, VeilNeed, VeilShelf, VeilSight};
 
 use crate::effect_cost::EffectCost;
 use crate::time::{FrameRate, MediaRange, MediaTime};
@@ -84,6 +86,8 @@ pub struct VisualClip {
     pub effects: Effects<MaskedEffect>,
     /// Какая часть клипа видна; у слоя эффектов — где он действует.
     pub masks: Effects<Mask>,
+    /// Что закрывает поверхность, на которой клип лежит.
+    pub veil: Option<Arc<Veil>>,
     pub blend: BlendMode,
 }
 
@@ -191,6 +195,8 @@ pub struct VisualStyle {
     /// Перспектива: куда в кадре попадает каждая точка уже поставленного слоя. Отсчёт от середины
     /// кадра в пикселях проекта.
     pub laid: Projection,
+    /// Где сейчас поверхность из [`VisualClip::veil`]. `None` — закрывать клипу нечем.
+    pub veil: Option<VeilSight>,
 }
 
 impl Default for VisualStyle {
@@ -204,6 +210,7 @@ impl Default for VisualStyle {
             opacity: 1.0,
             crop: Crop::default(),
             laid: Projection::STILL,
+            veil: None,
         }
     }
 }

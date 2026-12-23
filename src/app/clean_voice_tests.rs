@@ -2,6 +2,7 @@
 use super::editing_tests::{Window, seconds};
 use super::random_edits_tests::drag;
 use super::sound_tests::{add_sound, undo, window};
+use crate::engine::shelves::Shelves;
 use crate::engine::{
     automation::SoundAutomation, build_timeline, plan::PlaybackPlan,
     voice_cleaning::fake::FakeVoiceCleaning,
@@ -21,7 +22,7 @@ use media_engine::{
     error::EngineError,
     test_support::{gpu, media},
     time::MediaTime,
-    timeline::{Timeline, VoiceShelf},
+    timeline::Timeline,
 };
 use std::{collections::HashSet, sync::atomic::AtomicBool};
 
@@ -125,13 +126,12 @@ fn voice_inside_a_compound_clip_is_cleaned_too() {
     folded
         .fold_into_compound(&[clip], LinkPolicy::PreserveLinks)
         .unwrap();
-    let needs =
-        timeline_of(&folded, &VoiceShelf::new("unused".into())).voices_to_clean(MediaTime::ZERO);
+    let needs = timeline_of(&folded, &Shelves::within("unused")).voices_to_clean(MediaTime::ZERO);
     assert_eq!(needs.len(), 1);
     assert_eq!(needs[0].clip, clip.value());
 }
 
-fn timeline_of(project: &Project, shelf: &VoiceShelf) -> Timeline {
+fn timeline_of(project: &Project, shelf: &Shelves) -> Timeline {
     let plan = PlaybackPlan::snapshot(project).unwrap();
     build_timeline(
         &plan,
@@ -161,7 +161,7 @@ fn cleaned_clip_is_really_quieter_for_the_listener() {
     let spec = ClipSpec::media_stream("hiss", source, stream, range, Time::ZERO, speed);
     let clip = project.add_clip(track, spec).unwrap();
     let folder = TempDir::new("clean-voice");
-    let shelf = VoiceShelf::new(folder.path().join("voices"));
+    let shelf = Shelves::within(folder.path());
     let loudness = |project: &Project| {
         let timeline = timeline_of(project, &shelf);
         let needs = timeline.voices_to_clean(MediaTime::ZERO);

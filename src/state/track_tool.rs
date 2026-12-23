@@ -93,6 +93,17 @@ pub enum NetworkView {
     },
 }
 
+/// Готово ли то, что закрывает выделенный клип.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum VeilView {
+    /// Говорить не о чем: всё готово или клип об этом не просил.
+    #[default]
+    Settled,
+    /// Готовая доля, от нуля до единицы.
+    Working(f32),
+    Failed(String),
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct TrackTool {
     /// Для чего сейчас рисуют рамку.
@@ -111,6 +122,7 @@ pub struct TrackTool {
     pub surfaces: SurfaceSearch,
     pub searches: Vec<Search>,
     pub network: NetworkView,
+    pub veil: VeilView,
 }
 
 impl TrackTool {

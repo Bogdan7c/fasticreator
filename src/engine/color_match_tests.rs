@@ -1,5 +1,6 @@
 //! Подгонка от измерения до картинки: найденные ручки обязаны сделать кадр похожим на образец.
 use super::FrameLook;
+use crate::engine::shelves::Shelves;
 use crate::{
     editor::color_match::matched_knobs,
     engine::{TimelineBuilder, plan::PlaybackPlan, to_media_time},
@@ -18,7 +19,7 @@ use media_engine::{
     render::{FrameRenderer, RenderPace},
     scopes::{ScopePainter, Tones},
     test_support::{gpu, media},
-    timeline::{PixelSize, VoiceShelf},
+    timeline::PixelSize,
 };
 use std::{
     collections::HashSet,
@@ -66,7 +67,7 @@ fn tones(path: &std::path::Path, knobs: &[(&str, KnobValue)]) -> Tones {
         kind.with_value(knob(name), value).unwrap()
     });
     project.add_clip_effect(clip, correction).unwrap();
-    let shelf = VoiceShelf::new("unused".into());
+    let shelf = Shelves::within("unused");
     let plan = Arc::new(PlaybackPlan::snapshot(&project).unwrap());
     let nowhere = HashSet::new();
     let mut builder = TimelineBuilder::default();

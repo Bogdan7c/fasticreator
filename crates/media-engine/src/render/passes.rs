@@ -58,6 +58,8 @@ pub(super) enum Shader {
     /// Мягкий край маски по цвету.
     Soften,
     Dissolve,
+    /// Маска без того, что закрывает поверхность.
+    Veil,
     Screen,
     LumaPlane,
     ChromaPlane,
@@ -81,6 +83,7 @@ impl Shader {
                 ("color_mask.wgsl", include_str!("shaders/color_mask.wgsl"))
             }
             Self::Dissolve => ("dissolve.wgsl", include_str!("shaders/dissolve.wgsl")),
+            Self::Veil => ("veil.wgsl", include_str!("shaders/veil.wgsl")),
             Self::Screen | Self::LumaPlane | Self::ChromaPlane => {
                 ("output.wgsl", include_str!("shaders/output.wgsl"))
             }
@@ -102,6 +105,7 @@ impl Shader {
             Self::ColorRange => ("fullscreen", "color_range"),
             Self::Soften => ("fullscreen", "soften"),
             Self::Dissolve => ("fullscreen", "dissolve"),
+            Self::Veil => ("fullscreen", "veil"),
             Self::Screen => ("fullscreen", "screen"),
             Self::LumaPlane => ("fullscreen", "luma_plane"),
             Self::ChromaPlane => ("fullscreen", "chroma_plane"),
@@ -146,6 +150,7 @@ impl Shader {
             | Self::CompositeMasked
             | Self::Blend
             | Self::Dissolve
+            | Self::Veil
             | Self::Screen
             | Self::LumaPlane
             | Self::ChromaPlane => Some(INPUTS),

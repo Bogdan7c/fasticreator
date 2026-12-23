@@ -2,6 +2,7 @@
 use super::creative_actions::EffectDestination;
 use super::editing_tests::{Window, seconds};
 use crate::editor::{EditorAction, EditorCommand};
+use crate::engine::shelves::Shelves;
 use crate::engine::{automation::SoundAutomation, build_timeline, plan::PlaybackPlan};
 use crate::model::creative::EffectKind;
 use crate::model::keyframe::KeyframeParameter;
@@ -18,7 +19,7 @@ use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use media_engine::{
     render::{FrameRenderer, RenderPace},
     test_support::{gpu, media, read_pixels},
-    timeline::{PixelSize, VoiceShelf},
+    timeline::PixelSize,
 };
 use std::collections::HashSet;
 
@@ -161,7 +162,7 @@ fn a_table_lives_in_the_project_without_its_file() {
     let reopened = decode(&encode(app.document()).unwrap()).unwrap();
     assert_eq!(&reopened, app.document());
     let plan = PlaybackPlan::snapshot(&reopened).unwrap();
-    let shelf = VoiceShelf::new("unused".into());
+    let shelf = Shelves::within("unused");
     let timeline = build_timeline(
         &plan,
         &HashSet::new(),

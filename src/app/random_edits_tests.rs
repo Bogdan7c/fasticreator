@@ -18,6 +18,7 @@ use crate::editor::{EditorAction, EditorCommand};
 use crate::engine::automation::{Hearing, SoundAutomation};
 use crate::engine::build_timeline;
 use crate::engine::plan::PlaybackPlan;
+use crate::engine::shelves::Shelves;
 use crate::model::creative::{EffectInstance, EffectKind};
 use crate::model::effects::BuiltInEffect;
 use crate::model::ids::ClipId;
@@ -49,7 +50,6 @@ use color::{LutInput, Profile};
 use effect_catalog::KnobKind;
 use egui::{Modifiers, PointerButton, Pos2, Rect};
 use egui_kittest::kittest::Queryable as _;
-use media_engine::timeline::VoiceShelf;
 use std::collections::HashSet;
 
 const DEFAULT_RUNS: u64 = 6;
@@ -863,7 +863,7 @@ fn play_run(seed: u64, montage: Montage) {
         &plan,
         &HashSet::new(),
         &automation,
-        &VoiceShelf::new("unused".into()),
+        &Shelves::within("unused"),
         &Default::default(),
     );
 

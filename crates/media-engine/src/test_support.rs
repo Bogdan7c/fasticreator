@@ -144,6 +144,7 @@ pub fn clip(id: u64, content: VisualContent, style: VisualStyle) -> VisualClip {
         style: Arc::new(FixedStyle(style, 1.0)),
         effects: Effects::default(),
         masks: Effects::default(),
+        veil: None,
         blend: BlendMode::Normal,
     }
 }

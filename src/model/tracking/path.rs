@@ -50,6 +50,8 @@ pub struct Sight {
     pub pose: Pose,
     pub surface: SurfaceSight,
     pub presence: f32,
+    /// Кадр файла, на котором предмет так стоит.
+    pub moment: Time,
 }
 
 /// Кадры, на которых предмета не видно: от `first` до `after`, не включая его.

@@ -17,6 +17,7 @@ use crate::{
         time::Time,
         tracking::{Follow, USUAL_SMOOTHING, WhenHidden},
     },
+    state::track_tool::VeilView,
     widgets::{
         button::{ButtonLook, labelled_button},
         chrome::{SliderScale, toggle_switch_with},
@@ -117,6 +118,10 @@ impl FollowSubject<'_> {
             if follow.surface {
                 corners_row(ui, config, panel, follow.object, availability, edits);
                 lay_row(ui, config, self.follower.clip(), availability, edits);
+                if switch_row(ui, config, "Go behind", follow.goes_behind, availability) {
+                    wanted.goes_behind = !follow.goes_behind;
+                }
+                veil_note(ui, config, &panel.tool.veil);
             }
         }
         let smooth = number_row(
@@ -268,6 +273,18 @@ fn corners_row(
             edits.track = Some(TrackRequest::Fit(object));
         }
     });
+}
+
+/// Как идёт счёт того, что проходит перед поверхностью.
+fn veil_note(ui: &mut Ui, config: &AppConfig, veil: &VeilView) {
+    let text = match veil {
+        VeilView::Settled => return,
+        VeilView::Working(share) => {
+            format!("Finding what passes in front… {:.0}%", share * 100.0)
+        }
+        VeilView::Failed(reason) => reason.clone(),
+    };
+    ui.colored_label(config.theme.text_secondary, text);
 }
 
 /// Поставить клип на поверхность одним нажатием: целиком внутрь или ровно по углам.

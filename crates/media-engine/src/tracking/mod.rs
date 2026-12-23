@@ -18,12 +18,12 @@ mod guide;
 mod guide_tests;
 mod motion;
 #[cfg(test)]
-mod steady_tests;
+pub(crate) mod steady_tests;
 mod surface;
 #[cfg(test)]
 mod surface_video_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod worker;
 
 pub use guide::{LookPace, Recognition};

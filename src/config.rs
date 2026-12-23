@@ -274,6 +274,8 @@ pub struct MediaConfig {
     pub freeze_duration: std::time::Duration,
     /// Сколько байт на диске может занимать очищенный голос. Час стерео — около 1,4 ГБ.
     pub clean_voice_limit: u64,
+    /// Сколько байт на диске могут занимать накидки. Минута с рукой в кадре — около 10 МБ.
+    pub veil_limit: u64,
 }
 
 impl Default for MediaConfig {
@@ -282,6 +284,7 @@ impl Default for MediaConfig {
             still_duration: std::time::Duration::from_secs(5),
             freeze_duration: std::time::Duration::from_secs(2),
             clean_voice_limit: 10 << 30,
+            veil_limit: 1 << 30,
         }
     }
 }

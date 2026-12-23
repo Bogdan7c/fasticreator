@@ -8,11 +8,11 @@ pub(crate) use work::{Balanced, Unbalanced};
 
 use crate::editor::{DocumentRevision, EditorCommand};
 use crate::engine::automation::Hearing;
+use crate::engine::shelves::Shelves;
 use crate::model::ids::MediaId;
 use crate::model::project::Project;
 use crate::model::sound_care::LoudnessTarget;
 use media_engine::error::EngineError;
-use media_engine::timeline::VoiceShelf;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -77,7 +77,7 @@ pub(super) struct Montage<'a> {
     pub(super) revision: DocumentRevision,
     pub(super) hearing: &'a Hearing,
     pub(super) offline: HashSet<MediaId>,
-    pub(super) voices: VoiceShelf,
+    pub(super) shelves: Shelves,
 }
 
 #[derive(Default)]
@@ -93,7 +93,7 @@ impl SoundBalancer {
             hearing: montage.hearing.clone(),
             offline: montage.offline,
             target,
-            voices: montage.voices,
+            shelves: montage.shelves,
         };
         let watch = Arc::new(Watch::default());
         let (reply, answer) = channel();

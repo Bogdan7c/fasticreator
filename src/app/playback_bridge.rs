@@ -17,7 +17,9 @@ use crate::{
         effect_permits::EffectPermits,
         plan::PlaybackPlan,
         playback::{DeviceFrame, DeviceStatus, PlaybackDevice},
+        shelves::Shelves,
         to_media_time, to_project_time,
+        veil_making::VeilMaking,
         voice_cleaning::VoiceCleaning,
     },
     model::{
@@ -35,13 +37,14 @@ use crate::{
     ui::notices,
 };
 use effect_catalog::Effect;
+use media_engine::veils::VeilProgress;
 use media_engine::{
     cleaning::CleaningProgress,
     error::EngineError,
     playback::{PlaybackPhase, Programme, SideView},
     render::LayerIssue,
     time::MediaTime,
-    timeline::{PixelSize, VoiceShelf},
+    timeline::PixelSize,
 };
 use std::{collections::HashSet, sync::Arc, time::Instant};
 
@@ -64,6 +67,8 @@ struct Loaded {
     revision: DocumentRevision,
     offline: HashSet<MediaId>,
     permits: EffectPermits,
+    /// Сколько накидок было готово.
+    veils: usize,
     plan: Arc<PlaybackPlan>,
     /// Вместо документа звучит он же без вырезанных мест.
     trial: Option<Arc<ShortenedMontage>>,
@@ -96,6 +101,9 @@ pub(super) struct PlaybackBridge {
     trial: Option<Arc<ShortenedMontage>>,
     builder: TimelineBuilder,
     voices: Box<dyn VoiceCleaning>,
+    /// Что проходит перед поверхностями и закрывает лежащее на них.
+    veils: Box<dyn VeilMaking>,
+    shelves: Shelves,
     /// Пробы незнакомых эффектов: до итога эффекта в кадре нет.
     trials: EffectTrials,
     phase: PlaybackPhase,
@@ -118,6 +126,8 @@ impl PlaybackBridge {
     pub(super) fn new(
         device: Box<dyn PlaybackDevice>,
         voices: Box<dyn VoiceCleaning>,
+        veils: Box<dyn VeilMaking>,
+        shelves: Shelves,
         trials: EffectTrials,
     ) -> Self {
         Self {
@@ -126,6 +136,8 @@ impl PlaybackBridge {
             trial: None,
             builder: TimelineBuilder::default(),
             voices,
+            veils,
+            shelves,
             trials,
             phase: PlaybackPhase::Paused,
             rate: 1.0,
@@ -144,6 +156,7 @@ impl PlaybackBridge {
         self.device = None;
         // Начатая минута бросается на полпути: закрытие её не ждёт.
         self.voices.want(Vec::new());
+        self.veils.want(Vec::new());
         self.arrived = None;
         self.phase = PlaybackPhase::Paused;
     }
@@ -253,6 +266,7 @@ impl PlaybackBridge {
             revision,
             offline: offline.clone(),
             permits: self.trials.permits().clone(),
+            veils: self.veils.ready_count(),
             preview: preview.cloned(),
             looks: looks.clone(),
             plan: plan.clone(),
@@ -264,6 +278,8 @@ impl PlaybackBridge {
                 old.offline == offline
                     && old.looks == looks
                     && old.permits == *self.trials.permits()
+                    // Готовая накидка меняет картинку того же монтажа.
+                    && old.veils == self.veils.ready_count()
                     && old.plan.has_same_playback_as(&plan)
             });
         if same && !sound.has_news() {
@@ -284,16 +300,17 @@ impl PlaybackBridge {
             &plan,
             &offline,
             sound.automation(),
-            self.voices.shelf(),
+            &self.shelves,
             self.trials.permits(),
         ));
         self.voices.want(timeline.voices_to_clean(self.position));
+        self.veils.want(timeline.veils_to_make());
         let views = looks.into_iter().filter_map(|wanted| {
-            let (permits, voices) = (self.trials.permits(), self.voices.shelf());
+            let permits = self.trials.permits();
             let (tag, pace) = (wanted.purpose.tag(), wanted.pace());
-            let timeline = self
-                .builder
-                .build_look(wanted.look, permits, &offline, voices)?;
+            let timeline =
+                self.builder
+                    .build_look(wanted.look, permits, &offline, &self.shelves)?;
             let timeline = Arc::new(timeline);
             Some(SideView {
                 tag,
@@ -426,9 +443,14 @@ impl PlaybackBridge {
         self.trials.try_again(effect);
     }
 
-    /// Где лежит очищенный звук.
-    pub(super) fn voice_shelf(&self) -> &VoiceShelf {
-        self.voices.shelf()
+    /// Где лежит посчитанное впрок.
+    pub(super) fn shelves(&self) -> &Shelves {
+        &self.shelves
+    }
+
+    /// Готовы ли накидки клипа. `None`: клип о них не просил.
+    pub(super) fn veil_progress(&self, clip: ClipId) -> Option<VeilProgress> {
+        self.veils.progress(clip)
     }
 
     /// `None`: проигрыватель ещё ничего не получил или играет пробный монтаж.

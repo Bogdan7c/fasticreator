@@ -1,5 +1,6 @@
 //! Рука на кадре от цвета до картинки: что видит инструмент и что меняется после движения.
 use super::{FrameLook, ToolInput, Unapplied};
+use crate::engine::shelves::Shelves;
 use crate::{
     editor::{
         color_grip::{ColorGrip, ColorTool, Pull},
@@ -23,7 +24,7 @@ use media_engine::{
     render::{FrameRenderer, RenderPace},
     scopes::luma,
     test_support::{gpu, media, read_pixels},
-    timeline::{PixelSize, VoiceShelf},
+    timeline::PixelSize,
 };
 use std::{collections::HashSet, sync::Arc};
 
@@ -88,7 +89,7 @@ fn scene(knobs: &[(&str, KnobValue)]) -> Scene {
 
 impl Scene {
     fn colours(&self, look: FrameLook) -> [[f32; 3]; 2] {
-        let shelf = VoiceShelf::new("unused".into());
+        let shelf = Shelves::within("unused");
         let mut builder = TimelineBuilder::default();
         let plan = Arc::new(PlaybackPlan::snapshot(&self.project).unwrap());
         let nowhere = HashSet::new();

@@ -7,13 +7,13 @@ use super::{Clip, ClipMotion, Project, Track};
 use crate::model::{
     clip_style::ClipStyle,
     creative::EffectStack,
-    ids::{ClipId, ObjectId},
+    ids::{ClipId, MediaId, ObjectId},
     mask::{Mask, MaskAnchor, MaskLook, MaskPlane, MaskStack},
     media::MediaKind,
     time::{TICKS_PER_SECOND, Time, TimeRange},
     tracking::{
-        Absence, Carry, Corners, Follow, Pose, Sight, SurfaceSight, TrackedObject, WhenHidden,
-        flattened, projected,
+        Absence, Carry, Corners, Follow, Pose, Sight, SurfaceSight, TrackedObject, Trust,
+        WhenHidden, flattened, projected,
     },
 };
 use projection::Projection;
@@ -24,6 +24,22 @@ const NEARBY: Time = Time::from_ticks(TICKS_PER_SECOND);
 /// За сколько привязанное гаснет перед тем, как предмет скроется, и загорается после. Это время
 /// монтажа: замедленный клип не должен растягивать исчезновение.
 const FADE: Time = Time::from_ticks(TICKS_PER_SECOND / 5);
+
+/// Поверхность предмета во всех кадрах, где его искали.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WatchedSurface {
+    pub source: MediaId,
+    pub frames: Vec<WatchedFrame>,
+}
+
+/// Где поверхность в одном кадре файла, в долях ширины его картинки.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WatchedFrame {
+    pub from: Time,
+    pub corners: Corners,
+    /// Поверхность видна, и наклон подтверждён.
+    pub is_sure: bool,
+}
 
 /// Клип, который показывает предмет.
 #[derive(Debug, Clone, PartialEq)]
@@ -112,6 +128,7 @@ impl ObjectView {
                 shown: picture.corners_to_frame(corners),
             },
             presence: 1.0,
+            moment: path.frame_from(source),
         };
         if hidden == WhenHidden::Fade {
             let left = stage.ticks_to_absence(path.absences(), at);
@@ -221,6 +238,33 @@ impl Clip {
     pub fn laid_at(&self, at: Time, sights: &ClipSights) -> Projection {
         self.carry_at(at, sights)
             .map_or(Projection::STILL, |carry| carry.laid())
+    }
+
+    /// Поверхность, на которой клип лежит, во всех кадрах файла: по ней узнают, что проходит перед
+    /// ней. `None` — клип об этом не просил.
+    pub fn surface_to_watch(&self, sights: &ClipSights) -> Option<WatchedSurface> {
+        self.follow
+            .filter(|follow| follow.goes_behind && follow.surface)?;
+        let object = &sights.carrier.as_ref()?.object;
+        let outline = object.outline().corners();
+        let points = object.path().points().iter();
+        let frames = points.map(|point| {
+            let sight = SurfaceSight {
+                outline,
+                fitted: object.surface().at(point.from),
+                main: None,
+                shown: point.surface,
+            };
+            WatchedFrame {
+                from: point.from,
+                corners: sight.corners().unwrap_or(point.surface),
+                is_sure: point.trust == Trust::Sure && point.is_surface_sure,
+            }
+        });
+        Some(WatchedSurface {
+            source: object.source(),
+            frames: frames.collect(),
+        })
     }
 
     /// Что привязка делает с маской в момент `at`.

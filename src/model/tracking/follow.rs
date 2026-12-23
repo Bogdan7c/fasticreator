@@ -4,6 +4,7 @@ use crate::model::{
     clip_style::ClipStyle,
     ids::ObjectId,
     mask::{MaskLook, MaskParameter, MaskValues, MaskVector},
+    time::Time,
 };
 use projection::Projection;
 
@@ -35,6 +36,8 @@ pub struct Follow {
     /// Лежит на поверхности предмета: место, размер, поворот и наклон берутся у неё вместе, а
     /// три ручки выше ни на что не влияют. Маски этого пока не умеют.
     pub surface: bool,
+    /// Рука или прохожий перед поверхностью закрывают и то, что на ней лежит.
+    pub goes_behind: bool,
     /// Сглаживание пути в процентах.
     pub smoothing: f32,
     pub when_hidden: WhenHidden,
@@ -54,6 +57,7 @@ impl Follow {
             size: false,
             rotation: false,
             surface: false,
+            goes_behind: false,
             smoothing: USUAL_SMOOTHING,
             when_hidden: WhenHidden::Fade,
         }
@@ -82,6 +86,8 @@ impl Follow {
                 .then(|| sight.surface.flat_from(self.home_corners))
                 .flatten(),
             presence: sight.presence,
+            shown_surface: sight.surface.corners(),
+            moment: sight.moment,
         }
     }
 }
@@ -97,6 +103,9 @@ pub struct Carry {
     /// Плоское место этой поверхности: прямоугольник, который она накрывает ровно по углам.
     flat: Option<Corners>,
     presence: f32,
+    /// Углы поверхности на экране и кадр файла, на котором она так стоит.
+    shown_surface: Option<Corners>,
+    moment: Time,
 }
 
 /// В какую сторону считаем: от ручек к экрану или обратно.
@@ -121,6 +130,13 @@ impl Carry {
     /// до него.
     pub fn laid(&self) -> Projection {
         self.laid.unwrap_or(Projection::STILL)
+    }
+
+    /// Кадр файла и углы поверхности на экране, если то, что проходит перед ней, закрывает и
+    /// привязанное.
+    pub fn behind(&self) -> Option<(Time, Corners)> {
+        let is_behind = self.follow.goes_behind && self.laid.is_some();
+        Some((self.moment, self.shown_surface.filter(|_| is_behind)?))
     }
 
     /// Плоское место поверхности в отсчёте ручек. `None` — привязанное на ней не лежит.

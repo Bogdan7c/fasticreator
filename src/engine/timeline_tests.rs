@@ -1,4 +1,5 @@
 use super::*;
+use crate::engine::shelves::Shelves;
 use crate::model::{
     ids::TrackId,
     media::{MediaSourceSpec, MediaStreams},
@@ -25,8 +26,8 @@ fn range(start: f64, end: f64) -> TimeRange {
 }
 
 /// Папка чистого звука, которой нет: сборке нужно только её имя.
-fn shelf() -> VoiceShelf {
-    VoiceShelf::new("/nonexistent/voices".into())
+fn shelf() -> Shelves {
+    Shelves::within("/nonexistent")
 }
 
 struct Montage {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::engine::shelves::Shelves;
 use crate::{
     engine::{TimelineBuilder, plan::PlaybackPlan, to_media_time},
     model::{
@@ -16,7 +17,7 @@ use crate::{
 use media_engine::{
     render::{FrameRenderer, RenderPace},
     test_support::{gpu, media, read_pixels},
-    timeline::{PixelSize, Timeline, VoiceShelf},
+    timeline::{PixelSize, Timeline},
 };
 use std::collections::HashSet;
 
@@ -33,7 +34,7 @@ const CORNER: (f64, f64) = (0.03, 0.05);
 struct Scene {
     builder: TimelineBuilder,
     timeline: Timeline,
-    shelf: VoiceShelf,
+    shelf: Shelves,
     clip: (ClipId, EffectId),
     layer: (ClipId, EffectId),
 }
@@ -85,7 +86,7 @@ fn scene() -> Scene {
         template: MaskTemplate::centered(MaskShape::Ellipse, frame),
     };
     project.edit_clip_mask(clip.0, oval).unwrap();
-    let shelf = VoiceShelf::new("unused".into());
+    let shelf = Shelves::within("unused");
     let mut builder = TimelineBuilder::default();
     let timeline = builder.build(
         &Arc::new(PlaybackPlan::snapshot(&project).unwrap()),

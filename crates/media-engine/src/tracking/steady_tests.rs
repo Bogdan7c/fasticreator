@@ -33,7 +33,7 @@ fn corner(index: usize, axis: usize, frame: f64) -> f64 {
     STILL[index][axis] + sway * ((from + speed * frame).sin() - from.sin())
 }
 
-fn known(frame: i32) -> Quad {
+pub(crate) fn known(frame: i32) -> Quad {
     let [a, b, c, d] =
         std::array::from_fn(|index| [0, 1].map(|axis| corner(index, axis, f64::from(frame))));
     let whole = Quad::upright([WIDTH / 2.0, HEIGHT / 2.0], [WIDTH, HEIGHT]);
@@ -158,14 +158,29 @@ fn light_that_changes_does_not_move_the_corners() {
 }
 
 /// Рука с чужим узором дважды проходит поперёк и закрывает до половины поверхности.
+pub(crate) fn behind_a_hand() -> PathBuf {
+    let over = format!(
+        "[seen];color=gray:s={}x{}:r=30:d={SECONDS},format=gray,noise=c0s=100:c0_seed=77,\
+gblur=sigma=2,eq=contrast=2.4,format=gbrp,colorchannelmixer=rr=1:gg=0.62:bb=0.45[hand];\
+[seen][hand]overlay=x=-120+mod(n*3\\,900):y=-20+20*sin(n*0.1):eval=frame:format=gbrp",
+        HAND[0], HAND[1]
+    );
+    handheld("steady-skin.mkv", &over)
+}
+
+const HAND: [f64; 2] = [110.0, 400.0];
+
+/// Под рукой ли точка кадра.
+pub(crate) fn is_under_the_hand(frame: i32, [x, y]: [f64; 2]) -> bool {
+    let n = f64::from(frame);
+    let left = -120.0 + (n * 3.0) % 900.0;
+    let top = -20.0 + 20.0 * (n * 0.1).sin();
+    (left..left + HAND[0]).contains(&x) && (top..top + HAND[1]).contains(&y)
+}
+
 #[test]
 fn a_hand_that_passes_in_front_does_not_drag_the_corners() {
-    let over = format!(
-        "[seen];color=gray:s=110x400:r=30:d={SECONDS},format=gray,noise=c0s=100:c0_seed=77,\
-gblur=sigma=2,eq=contrast=2.4,format=gbrp[hand];\
-[seen][hand]overlay=x=-120+mod(n*3\\,900):y=-20+20*sin(n*0.1):eval=frame:format=gbrp"
-    );
-    let steady = measure(handheld("steady-hand.mkv", &over));
+    let steady = measure(behind_a_hand());
     println!("{steady:.3?}");
     assert!(steady.worst < 2.0 && steady.drift < 0.15, "{steady:?}");
     assert!(steady.shake < 0.2, "{steady:?}");

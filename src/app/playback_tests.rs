@@ -1,7 +1,9 @@
 //! Плеер глазами пользователя: команды панелей, кадр в превью и подписи.
 use super::*;
 use crate::effect_trial::{EffectTrials, fake::FakeJudge};
-use crate::engine::voice_cleaning::fake::FakeVoiceCleaning;
+use crate::engine::{
+    shelves::Shelves, veil_making::fake::FakeVeilMaking, voice_cleaning::fake::FakeVoiceCleaning,
+};
 use crate::{
     app::tests::{raw_input, run_frame},
     config::AppConfig,
@@ -233,6 +235,8 @@ impl RealPlayback {
             bridge: PlaybackBridge::new(
                 Box::new(device),
                 Box::new(FakeVoiceCleaning::default()),
+                Box::new(FakeVeilMaking::default()),
+                Shelves::within("/nonexistent"),
                 EffectTrials::start(Box::new(FakeJudge::default()), Arc::new(|| {})).unwrap(),
             ),
             player: PlayerState::default(),

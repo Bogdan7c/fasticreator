@@ -118,7 +118,7 @@ pub use placement::{EditPlan, EditStep, PlacedClip, Placement, PlannedClip, Shif
 pub use presence::ClipFades;
 pub use retime::ClipPace;
 pub use shared_effects::ShareTarget;
-pub use sights::ClipSights;
+pub use sights::{ClipSights, WatchedSurface};
 pub use source_edits::{Material, SourceEdit};
 pub use speech_edit::CutPlace;
 pub use track_cleanup::TrackCleanup;

@@ -23,7 +23,9 @@ fn read(file: &Value) -> Result<Project, LoadError> {
 #[test]
 fn objects_and_links_survive_the_file() {
     let mut scene = Scene::tilting();
-    scene.follow_from(1.5, |follow| (follow.size, follow.surface) = (true, true));
+    scene.follow_from(1.5, |follow| {
+        (follow.size, follow.surface, follow.goes_behind) = (true, true, true);
+    });
     let [a, b, c, d] = OUTLINE.corners().0;
     let edit = TrackingEdit::Surface {
         object: scene.object,

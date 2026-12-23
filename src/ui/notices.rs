@@ -435,7 +435,21 @@ pub fn engine_error_text(error: &EngineError) -> String {
             "There is too little detail here to track. Draw a box around a more distinct part."
                 .to_owned()
         }
+        EngineError::SurfaceChanges => SURFACE_CHANGES.to_owned(),
         EngineError::Cancelled => "Cancelled.".to_owned(),
+    }
+}
+
+const SURFACE_CHANGES: &str =
+    "The surface itself changes here, so what passes in front of it cannot be told apart.";
+
+/// Почему клип остаётся поверх того, что проходит перед поверхностью.
+pub(crate) fn veil_error_text(error: &EngineError) -> String {
+    match error {
+        EngineError::NothingToTrack => {
+            "The surface is seen too briefly to tell what passes in front of it.".to_owned()
+        }
+        _ => engine_error_text(error),
     }
 }
 

@@ -6,7 +6,7 @@ use crate::engine::{
     automation::{SoundAutomation, listen_to},
     build_timeline,
     plan::{MontagePlan, PlaybackPlan},
-    voice_cleaning::system_shelf,
+    shelves::Shelves,
 };
 use crate::model::ids::MediaId;
 use crate::model::project::{ClipContent, Project};
@@ -20,6 +20,7 @@ use media_engine::{
     export::{Container, ExportSettings, SoundTrack, VideoCodec, export},
     time::{FrameRate, MediaRange, MediaTime},
     timeline::{PixelSize, Timeline},
+    veils::make_now,
 };
 use std::{
     collections::HashSet,
@@ -126,7 +127,13 @@ fn perform(task: &ExportTask, cancel: &AtomicBool) -> Result<(), Stop> {
     let gpu = Gpu::headless(Validation::from_environment()).map_err(EngineError::from)?;
     // Редактор обычно уже всё проверил, и итоги просто читаются с диска.
     let permits = permits_now(&HelperJudge::new(&gpu), &project);
-    let timeline = build_timeline(&plan, &offline, &automation, &system_shelf(), &permits);
+    let timeline = build_timeline(
+        &plan,
+        &offline,
+        &automation,
+        &Shelves::of_system(),
+        &permits,
+    );
     let mut reported = 0.0;
     let mut report = |done: f64| {
         if done - reported < PROGRESS_STEP {
@@ -146,6 +153,14 @@ fn perform(task: &ExportTask, cancel: &AtomicBool) -> Result<(), Stop> {
             report(CLEANING_SHARE * f64::from(done));
         })?;
     }
+    let veils = timeline.veils_to_make();
+    if !veils.is_empty() {
+        let before = cleaned;
+        cleaned += VEIL_SHARE;
+        make_now(&gpu, &veils, cancel, &mut |done| {
+            report(before + VEIL_SHARE * f64::from(done));
+        })?;
+    }
     export(&gpu, &timeline, &settings, cancel, &mut |done| {
         report(cleaned + (1.0 - cleaned) * done);
     })?;
@@ -154,6 +169,8 @@ fn perform(task: &ExportTask, cancel: &AtomicBool) -> Result<(), Stop> {
 
 /// Доля полосы, которая достаётся очистке голоса, если её ещё не сделал редактор.
 const CLEANING_SHARE: f64 = 0.2;
+/// То же для накидок.
+const VEIL_SHARE: f64 = 0.2;
 
 /// Дочищает голоса, до которых редактор не дошёл. В превью такая минута звучит с шумом, а в
 /// готовый файл шум попасть не должен.

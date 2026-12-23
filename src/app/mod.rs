@@ -111,6 +111,7 @@ mod title_actions;
 mod tracking_desk;
 mod tracking_network;
 mod tracking_repair;
+mod veils;
 mod voice_actions;
 mod voice_cleaning;
 mod voice_recording;
@@ -165,6 +166,8 @@ pub struct EditorApp {
     fake_tracker: crate::engine::object_tracking::fake::FakeObjectTracking,
     #[cfg(test)]
     fake_surfaces: crate::engine::surface_finding::fake::FakeSurfaceFinding,
+    #[cfg(test)]
+    fake_veils: crate::engine::veil_making::fake::FakeVeilMaking,
     #[cfg(test)]
     fake_judge: crate::effect_trial::fake::FakeJudge,
     #[cfg(test)]
@@ -337,6 +340,8 @@ impl EditorApp {
             playback: playback_bridge::PlaybackBridge::new(
                 services.playback,
                 services.voices,
+                services.veils,
+                services.shelves,
                 services.trials,
             ),
             sound: sound_keeper::SoundKeeper::default(),
@@ -363,6 +368,8 @@ impl EditorApp {
             fake_tracker: services.fake_tracker,
             #[cfg(test)]
             fake_surfaces: services.fake_surfaces,
+            #[cfg(test)]
+            fake_veils: services.fake_veils,
             #[cfg(test)]
             fake_judge: services.fake_judge,
             #[cfg(test)]
@@ -625,6 +632,7 @@ impl EditorApp {
         self.follow_compare(ui.ctx());
         self.follow_scopes(ui.ctx());
         self.follow_voice_cleaning(ui.ctx());
+        self.follow_veils(ui.ctx());
         self.follow_tracking_network(ui.ctx());
         self.follow_surfaces(ui.ctx());
         self.follow_tracking(ui.ctx());

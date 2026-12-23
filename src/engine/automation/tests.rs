@@ -1,6 +1,7 @@
 //! Автоматика от документа и услышанного до кривых, которые получает движок.
 use super::*;
 use crate::engine::build_timeline;
+use crate::engine::shelves::Shelves;
 use crate::model::ids::MediaId;
 use crate::model::keyframe::StyleParameter;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
@@ -12,7 +13,6 @@ use crate::model::time::{Time, TimeRange};
 use media_engine::analysis::LoudnessProfile;
 use media_engine::audio::AudioMixer;
 use media_engine::test_support::media;
-use media_engine::timeline::VoiceShelf;
 use std::collections::HashSet;
 use std::sync::atomic::AtomicBool;
 
@@ -142,7 +142,7 @@ fn exported_music_really_gives_way_to_real_speech() {
         &plan,
         &HashSet::new(),
         &automation,
-        &VoiceShelf::new("unused".into()),
+        &Shelves::within("unused"),
         &Default::default(),
     );
     let rate = timeline.audio.sample_rate as usize;
