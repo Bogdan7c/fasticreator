@@ -8,6 +8,7 @@ use crate::{
     error::EngineError,
     render::trial::{TrialFailure, try_out},
     test_support::{effect, gpu},
+    time::MediaTime,
     timeline::{PixelSize, VideoEffect},
 };
 use effect_catalog::{Effect, EffectFiles, Id, KnobValue, Settings};
@@ -66,6 +67,7 @@ fn light(settings: Settings) -> VideoEffect {
     VideoEffect::Catalog {
         settings,
         cost: EffectCost::BUILT_IN,
+        head_start: MediaTime::ZERO,
     }
 }
 
@@ -330,6 +332,7 @@ fn a_tried_effect_knows_its_price_and_long_passes_are_cut() {
     let costly = VideoEffect::Catalog {
         settings: flare,
         cost: EffectCost::new(0.0, 200_000.0),
+        head_start: MediaTime::ZERO,
     };
     let cut = bench.effects(&[costly]);
     assert!(cut.failures.is_empty(), "{:?}", cut.failures);
@@ -377,4 +380,34 @@ fn the_trial_finds_the_heaviest_option() {
     let by_usual = cost.frame_time(huge).as_secs_f64() / 0.1;
     let bands = f64::from(cost.bands(huge).get());
     assert!(bands > 1.0 && bands > by_usual * 5.0, "{cost:?}");
+}
+
+/// Время доходит до шейдера, а у эффекта с отрезанным началом оно не начинается заново.
+#[test]
+fn every_effect_keeps_its_own_clock() {
+    let writes = |channel: &str| {
+        let shader = format!(
+            "fn pixel(color: Screen, at: Place) -> Screen {{
+                var result = color;
+                result.{channel} = at.time;
+                return result;
+            }}"
+        );
+        single(&shader, "", "")
+    };
+    let started = |settings: &Settings, seconds: f64| VideoEffect::Catalog {
+        settings: settings.clone(),
+        cost: EffectCost::BUILT_IN,
+        head_start: MediaTime::from_secs_f64(seconds),
+    };
+    let [red, green] = ["r", "g"].map(writes);
+    let mut bench = offline();
+    let apart = bench.effects(&[started(&red, 0.25), started(&green, 0.75)]);
+    let [r, g, ..] = pixel(&apart, 10, 10);
+    assert!(r.abs_diff(64) <= 1 && g.abs_diff(191) <= 1, "{r} {g}");
+    assert_eq!(apart.passes, 2, "часы у прохода одни на всех");
+    let together = bench.effects(&[started(&red, 0.5), started(&green, 0.5)]);
+    let [r, g, ..] = pixel(&together, 10, 10);
+    assert!(r.abs_diff(128) <= 1 && g.abs_diff(128) <= 1, "{r} {g}");
+    assert_eq!(together.passes, 1);
 }

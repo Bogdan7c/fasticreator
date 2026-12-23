@@ -1,6 +1,6 @@
 //! Перевод эффектов и переходов документа в язык движка: проценты и градусы — в его единицы.
 
-use super::effect_permits::EffectPermits;
+use super::{effect_permits::EffectPermits, timeline::to_media_time};
 use crate::model::{
     creative::{EffectInstance, EffectKind},
     effects::{BuiltInEffect, BuiltInTransition},
@@ -37,7 +37,11 @@ pub(super) fn video_effect(
             draws.then(|| {
                 let cost = permits.cost(settings.effect())?;
                 let settings = instance.settings_at(at)?;
-                Some(VideoEffect::Catalog { settings, cost })
+                Some(VideoEffect::Catalog {
+                    settings,
+                    cost,
+                    head_start: to_media_time(instance.head_start()),
+                })
             })?
         }
         EffectKind::Lut(settings) => Some(VideoEffect::Lut {

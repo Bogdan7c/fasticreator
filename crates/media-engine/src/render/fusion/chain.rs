@@ -2,6 +2,7 @@
 //! проходов.
 use super::{Input, Parameters, Program, Reads, shader::EffectShader};
 use crate::effect_cost::EffectCost;
+use crate::time::MediaTime;
 use crate::{
     error::{EngineError, Result},
     render::{
@@ -52,6 +53,8 @@ pub(in crate::render) struct Step {
     /// Размер картинки, которую шаг рисует. `None` — размер всей цепочки.
     size: Option<PixelSize>,
     cost: EffectCost,
+    /// Время эффекта в секундах. `None` — шейдер о нём не спрашивает.
+    time: Option<f32>,
 }
 
 impl Step {
@@ -67,6 +70,7 @@ impl Step {
             parameters,
             size: None,
             cost: EffectCost::BUILT_IN,
+            time: None,
         }
     }
 
@@ -117,8 +121,10 @@ pub(in crate::render) struct Chain {
     picture_size: PixelSize,
     size: PixelSize,
     tone: Tone,
-    /// Сколько секунд уже идёт эффект.
-    time: f32,
+    /// Сколько секунд уже идёт клип.
+    time: f64,
+    /// На сколько секунд следующие шаги опережают клип.
+    head_start: f64,
     /// Шаги, которые ещё не нарисованы и поместятся в один проход.
     steps: Vec<Step>,
     /// Эффекты, которые применить не удалось: картинка без них лучше чёрного экрана.
@@ -131,6 +137,7 @@ impl Chain {
         Self {
             tone: picture.tone,
             time: 0.0,
+            head_start: 0.0,
             picture: Some(picture),
             picture_size: size,
             size,
@@ -145,6 +152,7 @@ impl Chain {
         Self {
             tone,
             time: 0.0,
+            head_start: 0.0,
             picture: None,
             picture_size: size,
             size,
@@ -159,7 +167,13 @@ impl Chain {
 
     /// Сколько секунд идёт клип: по этому времени живут эффекты, которые движутся сами.
     pub(in crate::render) const fn set_time(&mut self, seconds: f64) {
-        self.time = seconds as f32;
+        self.time = seconds;
+    }
+
+    /// Следующие шаги принадлежат эффекту, который к началу клипа шёл уже `head_start`: у клипа
+    /// отрезали начало, а движение эффекта прыгать не должно.
+    pub(in crate::render) fn run_ahead(&mut self, head_start: MediaTime) {
+        self.head_start = head_start.as_secs_f64();
     }
 
     /// Размер картинки, которую получит следующий шаг.
@@ -210,7 +224,7 @@ impl Chain {
         &mut self,
         passes: &mut Passes,
         graph: &mut Graph,
-        step: Step,
+        mut step: Step,
     ) -> Result<()> {
         let signature = match passes.signature(&step) {
             Ok(signature) => signature,
@@ -219,12 +233,21 @@ impl Chain {
                 return Ok(());
             }
         };
+        step.time = signature
+            .moves
+            .then_some((self.time + self.head_start) as f32);
+        // Часы у прохода одни на всех.
+        let clocks = self.steps.iter().filter_map(|old| old.time);
+        let disagrees = step
+            .time
+            .is_some_and(|time| clocks.into_iter().any(|other| other != time));
         // Одна картинка — сама цепочка.
         let taken: usize = 1 + self.steps.iter().map(|old| old.extras.len()).sum::<usize>();
         if signature.reads == Reads::Area {
             // Картинка сразу готовится в нужном виде: переводить каждую выборку вышло бы дороже.
             self.draw(passes, graph, signature.takes)?;
-        } else if taken + step.extras.len() > MAX_TEXTURES
+        } else if disagrees
+            || taken + step.extras.len() > MAX_TEXTURES
             || self
                 .steps
                 .first()
@@ -324,6 +347,7 @@ impl Chain {
         let texel = [size.width, size.height].map(|side| 1.0 / side.max(1) as f32);
         let extras = steps.iter().flat_map(|step| &step.extras);
         // Цена отнесена к точке полной картинки, даже если сам проход рисует уменьшенную.
+        let time = steps.iter().find_map(|step| step.time).unwrap_or(0.0);
         let costs = steps.iter().map(|step| step.cost);
         let cost = costs.fold(EffectCost::BUILT_IN, EffectCost::with);
         graph.draw(Draw {
@@ -341,7 +365,7 @@ impl Chain {
             parameters: program.pack(
                 texel,
                 self.tone,
-                self.time,
+                time,
                 steps.iter().map(|step| &step.parameters),
             ),
             vertices: 3,

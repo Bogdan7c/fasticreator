@@ -2,12 +2,12 @@
 use super::EditorApp;
 use crate::{
     effect_trial::{EffectStanding, Refusal},
-    model::ids::EffectId,
+    model::{creative::EffectKind, ids::EffectId, project::Project},
     state::effect_note::{EffectNote, NoteAction},
     ui::notices,
 };
 use media_engine::{effect_cost::EffectCost, timeline::PixelSize};
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 
 impl EditorApp {
     /// Обновляет пояснения к эффектам выбранных клипов: о других в окне не говорится.
@@ -81,6 +81,19 @@ impl EditorApp {
             self.playback.check_effect_again(effect);
         }
     }
+}
+
+/// Эффекты проекта, которых эта программа не знает и копию которых прочитать не смогла.
+pub(super) fn missing_effects(document: &Project) -> Vec<String> {
+    let clips = document.clips_everywhere();
+    let instances = clips.flat_map(|clip| clip.effects().instances());
+    let names: BTreeSet<&str> = instances
+        .filter_map(|instance| match instance.kind() {
+            EffectKind::Unknown(effect) => Some(effect.kind_id.as_str()),
+            EffectKind::Catalog(_) | EffectKind::Lut(_) => None,
+        })
+        .collect();
+    names.into_iter().map(str::to_owned).collect()
 }
 
 #[cfg(test)]

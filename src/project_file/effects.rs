@@ -16,6 +16,7 @@ use crate::model::{
     effects::BuiltInEffect,
     ids::EffectId,
     project::Project,
+    time::Time,
 };
 use effect_catalog::{Effect, EffectFiles, Id, KnobValues, Settings, built_in};
 use std::{collections::BTreeMap, sync::Arc};
@@ -206,7 +207,8 @@ fn effect_of(file: &EffectFile, shelf: &Shelf) -> Result<EffectInstance, LoadErr
         file.enabled,
         effect_animation_of(&file.animation)?,
         masks_of(&file.masks)?,
-    ))
+    )
+    .started_before(Time::from_ticks(file.head_start_ticks)))
 }
 
 pub(super) fn effect_file(instance: &EffectInstance) -> EffectFile {
@@ -234,5 +236,6 @@ pub(super) fn effect_file(instance: &EffectInstance) -> EffectFile {
         enabled: instance.enabled(),
         animation: effect_animation_file(instance.keyframes()),
         masks: masks_file(instance.masks()),
+        head_start_ticks: instance.head_start().ticks(),
     }
 }

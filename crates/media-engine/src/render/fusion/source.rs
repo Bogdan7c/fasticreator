@@ -15,6 +15,9 @@ pub(in crate::render) enum Reads {
     Area,
 }
 
+/// Поле места точки, в котором лежит время эффекта.
+const CLOCK: &str = "time";
+
 /// Дополнительный вход главной функции.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(in crate::render) enum Input {
@@ -34,6 +37,8 @@ pub(in crate::render) struct Signature {
     pub(super) inputs: Vec<Input>,
     /// `None` — вид цвета остаётся прежним.
     pub(super) gives: Option<Space>,
+    /// Меняется ли картинка сама, без ключей: шейдер спрашивает время.
+    pub(super) moves: bool,
 }
 
 impl Signature {
@@ -194,6 +199,9 @@ fn signature(tokens: &[Token<'_>], reads: Reads) -> Result<Signature, String> {
         takes,
         inputs,
         gives,
+        moves: tokens
+            .iter()
+            .any(|token| token.kind == Kind::Name && token.text == CLOCK),
     })
 }
 
@@ -321,6 +329,7 @@ fn pixel(color: Grade, at: Place, p: Params) -> Grade { return color * curve(p.g
             takes: Some(Space::Grade),
             inputs: Vec::new(),
             gives: Some(Space::Grade),
+            moves: false,
         };
         assert_eq!(source.signature(), &expected);
         assert!(source.has_parameters());
@@ -342,6 +351,7 @@ fn a_pixel(color: Grade, at: Place, p: a_Params) -> Grade { return color * a_cur
             takes: Some(Space::Grade),
             inputs: vec![Input::Colour(Space::Screen), Input::Data],
             gives: Some(Space::Light),
+            moves: false,
         };
         assert_eq!(read(masked), expected);
         let flip = "fn area(picture: AnyPicture, at: Place) -> AsStored {}";
@@ -350,6 +360,7 @@ fn a_pixel(color: Grade, at: Place, p: a_Params) -> Grade { return color * a_cur
             takes: None,
             inputs: Vec::new(),
             gives: None,
+            moves: false,
         };
         assert_eq!(read(flip), expected);
         let blur = read("fn area(picture: LightPicture, at: Place) -> Light {}");

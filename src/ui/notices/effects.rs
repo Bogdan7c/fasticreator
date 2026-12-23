@@ -36,3 +36,18 @@ pub(crate) fn refused_effects_text(news: &[EffectNews]) -> Option<String> {
         )),
     }
 }
+
+/// `None` — все эффекты проекта на месте.
+pub(crate) fn missing_effects_text(missing: &[String]) -> Option<String> {
+    match missing {
+        [] => None,
+        [one] => Some(format!(
+            "The effect “{one}” is not installed. Its settings are kept, but it is not shown."
+        )),
+        many => Some(format!(
+            "{} effects are not installed: {}. Their settings are kept, but they are not shown.",
+            many.len(),
+            many.join(", ")
+        )),
+    }
+}

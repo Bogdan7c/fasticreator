@@ -612,3 +612,53 @@ fn a_speed_curve_reaches_the_engine_moment_by_moment() {
         }
     }
 }
+
+/// Эффект, который движется сам, после разреза и обрезки продолжает с того же места: время
+/// шейдера на каждом кадре монтажа прежнее. Файл проекта это помнит.
+#[test]
+fn cutting_a_clip_does_not_restart_its_effects() {
+    use media_engine::effect_cost::EffectCost;
+    let effect = crate::test_support::sample_effect();
+    let mut permits = EffectPermits::default();
+    let fingerprint = effect.settings().unwrap().effect().fingerprint();
+    permits.allow(fingerprint, EffectCost::BUILT_IN);
+    let mut montage = montage();
+    let clip = montage.add(MediaKind::Video, range(1.0, 5.0), 0.0);
+    montage.project.add_clip_effect(clip, effect).unwrap();
+    // Сколько секунд идёт эффект на месте `at` монтажа.
+    let clock = |project: &Project, at: f64| {
+        let plan = PlaybackPlan::snapshot(project).unwrap();
+        let timeline = build_timeline(
+            &plan,
+            &HashSet::new(),
+            &SoundAutomation::default(),
+            &shelf(),
+            &permits,
+        );
+        let at = to_media_time(seconds(at));
+        let mut clips = timeline.visual_tracks.iter().flat_map(|track| &track.clips);
+        let shown = clips.find(|clip| clip.range.contains(at)).unwrap();
+        let effects = shown.effects.at(at);
+        let VideoEffect::Catalog { head_start, .. } = effects[0].effect else {
+            panic!("{effects:?}");
+        };
+        (at.saturating_sub(shown.range.start).ticks() + head_start.ticks()) as f64
+            / TICKS_PER_SECOND as f64
+    };
+    assert_eq!(clock(&montage.project, 4.0), 3.0);
+    let right = montage.project.split_clip(clip, seconds(3.0)).unwrap();
+    assert_eq!(clock(&montage.project, 2.0), 1.0);
+    assert_eq!(clock(&montage.project, 4.0), 3.0);
+
+    let saved = crate::project_file::encode(&montage.project).unwrap();
+    let opened = crate::project_file::decode(&saved).unwrap();
+    assert_eq!(clock(&opened, 4.0), 3.0);
+
+    // Половину обрезали слева и вернули обратно.
+    for start in [3.5, 3.0] {
+        let edge = crate::model::project::ClipEdge::Start;
+        let project = &mut montage.project;
+        project.trim_clip(right, edge, seconds(start)).unwrap();
+        assert_eq!(clock(&montage.project, 4.0), 3.0, "{start}");
+    }
+}

@@ -152,8 +152,7 @@ impl Clip {
     /// Оставляет анимацию отрезка `[start, end]` шкалы клипа; его начало станет нулём.
     pub(super) fn keep_animation(&mut self, start: Time, end: Time) {
         self.keyframes = self.keyframes.window(start, end);
-        self.effects
-            .change_keyframes(|keys| *keys = keys.window(start, end));
+        self.effects.keep_animation(start, end);
         self.change_mask_animation(|mask| mask.keep_animation(start, end));
         self.change_text_animation(|keys| *keys = keys.window(start, end));
         self.shift_words(Time::from_ticks(start.ticks().saturating_neg()));
@@ -183,8 +182,7 @@ impl Clip {
     /// Клип вырос влево: прежние ключи остаются на своих кадрах.
     pub(super) fn shift_animation(&mut self, amount: Time) {
         self.keyframes.shift_right(amount);
-        self.effects
-            .change_keyframes(|keys| keys.shift_right(amount));
+        self.effects.shift_animation(amount);
         self.change_mask_animation(|mask| mask.shift_animation(amount));
         self.change_text_animation(|keys| keys.shift_right(amount));
         self.shift_words(amount);

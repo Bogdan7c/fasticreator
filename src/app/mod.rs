@@ -931,11 +931,16 @@ impl EditorApp {
                     self.state
                         .set_project_name(picker::project_name_from_path(&path));
                     let missing = title_actions::missing_fonts(self.controller.document());
-                    if let Some(fonts) = notices::missing_fonts_text(&missing) {
-                        // Строка сообщений одна: о потерянных файлах она говорит вместе со шрифтами.
+                    let fonts = notices::missing_fonts_text(&missing);
+                    let unreadable = effect_checks::missing_effects(self.controller.document());
+                    let effects = notices::missing_effects_text(&unreadable);
+                    let losses: Vec<_> = fonts.into_iter().chain(effects).collect();
+                    if !losses.is_empty() {
+                        // Строка сообщений одна: о потерянных файлах, шрифтах и эффектах она
+                        // говорит сразу.
                         let opened = text.unwrap_or_default();
                         let opened = opened.trim_end_matches('.');
-                        self.state.notify(format!("{opened}. {fonts}"));
+                        self.state.notify(format!("{opened}. {}", losses.join(" ")));
                         continue;
                     }
                 }

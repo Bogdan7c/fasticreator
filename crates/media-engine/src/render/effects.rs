@@ -80,7 +80,12 @@ pub(super) fn apply(
             None
         };
         match effect {
-            VideoEffect::Catalog { settings, cost } => {
+            VideoEffect::Catalog {
+                settings,
+                cost,
+                head_start,
+            } => {
+                chain.run_ahead(*head_start);
                 let subject = Subject {
                     original,
                     pixels_per_unit: ground.pixels_per_unit,

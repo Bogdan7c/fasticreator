@@ -101,6 +101,8 @@ pub struct EffectInstance {
     keyframes: EffectKeyframes,
     /// Где эффект действует; без масок — везде.
     masks: MaskStack,
+    /// Сколько эффект уже идёт к началу клипа: растёт, когда у клипа отрезают начало.
+    head_start: Time,
 }
 
 /// Ключи ручек одного эффекта.
@@ -114,6 +116,7 @@ impl EffectInstance {
             enabled: true,
             keyframes: EffectKeyframes::default(),
             masks: MaskStack::default(),
+            head_start: Time::ZERO,
         }
     }
 
@@ -130,7 +133,26 @@ impl EffectInstance {
             enabled,
             keyframes,
             masks,
+            head_start: Time::ZERO,
         }
+    }
+
+    /// Начинает эффект не с нуля. Раньше нуля эффект не начинается.
+    #[must_use]
+    pub(crate) fn started_before(mut self, head_start: Time) -> Self {
+        self.head_start = head_start.max(Time::ZERO);
+        self
+    }
+
+    pub const fn head_start(&self) -> Time {
+        self.head_start
+    }
+
+    /// Начало клипа ушло на `by` вперёд, а с отрицательным `by` — назад: движение эффекта
+    /// остаётся на своих кадрах.
+    fn follow_start(&mut self, by: Time) {
+        let moved = self.head_start.ticks().saturating_add(by.ticks());
+        self.head_start = Time::from_ticks(moved.max(0));
     }
 
     pub const fn id(&self) -> EffectId {
@@ -383,9 +405,27 @@ impl EffectStack {
         }
     }
 
-    /// Останавливает анимацию на том, что видно в момент `at`.
+    /// Оставляет анимацию отрезка `[start, end]`; его начало станет нулём.
+    pub(crate) fn keep_animation(&mut self, start: Time, end: Time) {
+        for instance in &mut self.instances {
+            instance.keyframes = instance.keyframes.window(start, end);
+            instance.follow_start(start);
+        }
+    }
+
+    /// Клип вырос влево на `amount`: анимация остаётся на своих кадрах.
+    pub(crate) fn shift_animation(&mut self, amount: Time) {
+        for instance in &mut self.instances {
+            instance.keyframes.shift_right(amount);
+            instance.follow_start(Time::from_ticks(amount.ticks().saturating_neg()));
+        }
+    }
+
+    /// Останавливает ключи на том, что видно в момент `at`. Эффект, который движется сам, идёт
+    /// дальше с этого места.
     pub(crate) fn freeze_at(&mut self, at: Time) {
         for instance in &mut self.instances {
+            instance.follow_start(at);
             let shown: Vec<_> = instance
                 .keyframes
                 .iter()

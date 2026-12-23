@@ -400,6 +400,9 @@ pub struct EffectFile {
     pub animation: Vec<AnimatedParameterFile<KnobValueFile>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub masks: Vec<MaskFile>,
+    /// Сколько эффект уже идёт к началу клипа.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub head_start_ticks: i64,
 }
 
 /// Файлы одного эффекта, как они лежали в папке.

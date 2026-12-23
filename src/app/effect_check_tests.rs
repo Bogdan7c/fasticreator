@@ -1,9 +1,12 @@
 //! Незнакомый эффект в настоящем окне: до итога пробы в кадре его нет, после — появляется,
 //! а отказ виден словами.
 use crate::{
-    app::editing_tests::Window,
+    app::{editing_tests::Window, save_flow::SaveEvent},
     effect_trial::{Outcome, Refusal},
-    model::ids::ClipId,
+    model::{
+        creative::{EffectKind, UnknownEffect},
+        ids::ClipId,
+    },
     test_support::sample_effect,
 };
 use egui::Vec2;
@@ -90,6 +93,37 @@ fn a_refused_effect_says_why_and_can_be_checked_again() {
     finish(&mut window);
     assert_eq!(drawn(&window, clip), 1);
     assert!(!says(&window, "it stopped the graphics card"));
+}
+
+/// Проект с пропавшими эффектами открывается, и о них сказано один раз, сколько бы клипов их ни
+/// использовали.
+#[test]
+fn an_opened_project_names_its_missing_effects_once() {
+    let (mut window, clip) = window(None);
+    let lost = |name: &str| {
+        EffectKind::Unknown(UnknownEffect {
+            provider_id: "fasticut".into(),
+            kind_id: name.into(),
+            values: Default::default(),
+            copy: None,
+        })
+    };
+    let app = window.app();
+    let mut document = app.document().clone();
+    for name in ["star_glow", "star_glow", "old_film"] {
+        document.add_clip_effect(clip, lost(name)).unwrap();
+    }
+    app.apply_save_events(&mut vec![SaveEvent::ProjectOpened {
+        path: "film.fcut".into(),
+        document: Box::new(document),
+        written_at: None,
+        unresolved: Vec::new(),
+    }]);
+    let notice = app.state.last_notice.clone().unwrap();
+    assert!(
+        notice.contains("2 effects are not installed: old_film, star_glow."),
+        "{notice}"
+    );
 }
 
 /// Тот же код на том же драйвере снова не соберётся: повторять нечего.
