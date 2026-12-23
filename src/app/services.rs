@@ -15,6 +15,7 @@ use crate::{
         provider::{EngineMediaProvider, ProviderSettings},
         recorder::{SystemMicrophone, VoiceInput},
         speech::{GpuSpeech, SpeechListening},
+        surface_finding::{GpuSurfaceFinding, SurfaceFinding},
         voice_cleaning::{GpuVoiceCleaning, VoiceCleaning},
     },
     export::{ExportRunner, HelperProcess},
@@ -34,6 +35,7 @@ pub(super) struct EngineServices {
     pub(super) microphone: Box<dyn VoiceInput>,
     pub(super) voices: Box<dyn VoiceCleaning>,
     pub(super) tracker: Box<dyn ObjectTracking>,
+    pub(super) surfaces: Box<dyn SurfaceFinding>,
     pub(super) trials: EffectTrials,
     pub(super) effect_tiles: EffectTiles,
     pub(super) scopes: ScopeDesk,
@@ -51,6 +53,8 @@ pub(super) struct EngineServices {
     pub(super) fake_voices: crate::engine::voice_cleaning::fake::FakeVoiceCleaning,
     #[cfg(test)]
     pub(super) fake_tracker: crate::engine::object_tracking::fake::FakeObjectTracking,
+    #[cfg(test)]
+    pub(super) fake_surfaces: crate::engine::surface_finding::fake::FakeSurfaceFinding,
     #[cfg(test)]
     pub(super) fake_judge: crate::effect_trial::fake::FakeJudge,
     #[cfg(test)]
@@ -89,6 +93,9 @@ impl EngineServices {
         let data_folder = crate::font_shelf::data_folder().unwrap_or_else(std::env::temp_dir);
         let models = StoredModels::new(data_folder, move || wake())
             .context("Не прочитан каталог моделей")?;
+        let wake = gpu.wake.clone();
+        let surfaces = GpuSurfaceFinding::new(gpu.gpu.clone(), neural.clone(), move || wake())
+            .context("Не удалось запустить поиск поверхностей")?;
         let tracker = GpuObjectTracking::new(gpu.gpu.clone(), neural)
             .context("Не удалось запустить слежение за предметами")?;
         let judge = Box::new(HelperJudge::new(&gpu.gpu));
@@ -113,6 +120,7 @@ impl EngineServices {
             microphone: Box::new(microphone),
             voices: Box::new(voices),
             tracker: Box::new(tracker),
+            surfaces: Box::new(surfaces),
             trials,
             effect_tiles,
             scopes,
@@ -131,6 +139,8 @@ impl EngineServices {
             #[cfg(test)]
             fake_tracker: Default::default(),
             #[cfg(test)]
+            fake_surfaces: Default::default(),
+            #[cfg(test)]
             fake_judge: Default::default(),
             #[cfg(test)]
             fake_speech: Default::default(),
@@ -147,6 +157,7 @@ impl EngineServices {
         let microphone = crate::engine::recorder::fake::FakeMicrophone::default();
         let voices = crate::engine::voice_cleaning::fake::FakeVoiceCleaning::default();
         let tracker = crate::engine::object_tracking::fake::FakeObjectTracking::default();
+        let surfaces = crate::engine::surface_finding::fake::FakeSurfaceFinding::default();
         let speech = crate::engine::speech::fake::FakeSpeech::default();
         // Пока тест не решил иначе, любой эффект исправен.
         let judge = crate::effect_trial::fake::FakeJudge::answering(
@@ -168,6 +179,7 @@ impl EngineServices {
             microphone: Box::new(microphone.clone()),
             voices: Box::new(voices.clone()),
             tracker: Box::new(tracker.clone()),
+            surfaces: Box::new(surfaces.clone()),
             trials,
             effect_tiles,
             scopes: ScopeDesk::absent(),
@@ -180,6 +192,7 @@ impl EngineServices {
             fake_microphone: microphone,
             fake_voices: voices,
             fake_tracker: tracker,
+            fake_surfaces: surfaces,
             fake_judge: judge,
             fake_speech: speech,
             fake_models: models,

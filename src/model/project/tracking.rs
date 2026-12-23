@@ -1,5 +1,5 @@
 //! Правка отслеженных предметов и привязок к ним.
-use super::{Clip, ClipOpError, ClipSights, EditOutcome, MaskEdit, Project};
+use super::{Clip, ClipOpError, ClipSights, EditOutcome, LaidArea, Laying, MaskEdit, Project};
 use crate::model::{
     effects::EffectTarget,
     ids::{ClipId, MaskId, MediaId, ObjectId},
@@ -31,6 +31,17 @@ pub enum TrackingEdit {
         object: Box<ObjectSpec>,
         attach: Option<Follower>,
         /// Момент монтажа, в который привязанное не должно сдвинуться.
+        at: Time,
+        /// Что положить на поверхность предмета, если её показали. `None` — привязанное остаётся
+        /// там, где стояло.
+        lay: Option<LaidArea>,
+    },
+    /// Клип, который едет за поверхностью, встаёт внутрь неё или растягивается по углам.
+    Lay {
+        clip: ClipId,
+        laying: Laying,
+        area: LaidArea,
+        /// Момент монтажа, в который предмет виден.
         at: Time,
     },
     /// Путь предмета починили или досчитали. Отсчёт у него прежний — от первой рамки.
@@ -70,10 +81,19 @@ impl Project {
     /// Правка может отказать на полпути: вызывающий выполняет её над копией документа.
     pub fn edit_tracking(&mut self, edit: TrackingEdit) -> Result<TrackingOutcome, ClipOpError> {
         let outcome = match edit {
-            TrackingEdit::Add { object, attach, at } => {
+            TrackingEdit::Add {
+                object,
+                attach,
+                at,
+                lay,
+            } => {
+                let is_flat = object.surface.is_some();
                 let object = self.add_tracked_object(*object)?;
                 if let Some(follower) = attach {
                     self.attach(follower, object, at)?;
+                    if let Some(area) = lay.filter(|_| is_flat) {
+                        self.lay_attached(follower, area, at)?;
+                    }
                 }
                 return Ok(TrackingOutcome::Added(object));
             }
@@ -86,6 +106,12 @@ impl Project {
                 }
                 self.change_object(object, |spec| spec.surface = corners)
             }
+            TrackingEdit::Lay {
+                clip,
+                laying,
+                area,
+                at,
+            } => self.lay_clip(clip, laying, area, at),
             TrackingEdit::Rename { object, name } => self.rename_object(object, &name),
             TrackingEdit::Remove { object } => self.remove_tracked_object(object),
             TrackingEdit::Follow {
@@ -299,7 +325,7 @@ impl Project {
 }
 
 /// Ручки, которые вместе ставят клип в кадр.
-const PLACE_KNOBS: [StyleParameter; 5] = [
+pub(super) const PLACE_KNOBS: [StyleParameter; 5] = [
     StyleParameter::PositionX,
     StyleParameter::PositionY,
     StyleParameter::Rotation,

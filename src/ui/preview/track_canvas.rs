@@ -17,11 +17,11 @@ use crate::{
         time::Time,
         tracking::Trust,
     },
-    state::{UiState, canvas::ProjectPoint},
+    state::{UiState, canvas::ProjectPoint, surface_search::SurfacePhase},
 };
 use egui::{
-    CursorIcon, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
-    WidgetType,
+    CursorIcon, Event, MouseWheelUnit, Painter, Pos2, Rect, Response, Sense, Shape, Stroke,
+    StrokeKind, Ui, Vec2, WidgetInfo, WidgetType,
 };
 
 /// Рамка меньше этого, в точках экрана, — случайный щелчок.
@@ -34,6 +34,12 @@ const DASH: f32 = 5.0;
 /// Точек на линии пути. Чаще их глаз уже не различает.
 const PATH_STEPS: i64 = 160;
 const HINT: &str = "Drag a box around the object to follow";
+const PICK_HINT: &str = "Click a surface or drag a box around the object";
+const RESIZE_HINT: &str = "Scroll for a larger or smaller surface";
+/// Насколько закрашена поверхность под рукой.
+const GLOW: f32 = 0.22;
+/// Столько точек прокрутки меняют размер поверхности на один шаг.
+const SCROLL_STEP: f32 = 40.0;
 
 /// `None` — кадр свободен для других инструментов.
 pub(super) fn show(
@@ -146,7 +152,8 @@ fn draw_box(ui: &mut Ui, stage: Rect, brush: &Brush<'_>, state: &mut UiState) {
         state.track_tool.press(place(pointer));
     }
     let Some(corner) = state.track_tool.corner() else {
-        hint::paint(&brush.painter, stage, HINT, brush.config);
+        point_at_surface(ui, &response, brush, state);
+        hint::paint(&brush.painter, stage, &hint_for(state), brush.config);
         return;
     };
     let Some(pointer) = pointer else {
@@ -162,6 +169,10 @@ fn draw_box(ui: &mut Ui, stage: Rect, brush: &Brush<'_>, state: &mut UiState) {
     }
     if drawn.width() < SMALLEST_BOX || drawn.height() < SMALLEST_BOX {
         state.track_tool.drop_corner();
+        let surfaces = &mut state.track_tool.surfaces;
+        if surfaces.phase != SurfacePhase::Off {
+            surfaces.pick(corner);
+        }
         return;
     }
     let (first, last) = (place(drawn.min), place(drawn.max));
@@ -169,6 +180,49 @@ fn draw_box(ui: &mut Ui, stage: Rect, brush: &Brush<'_>, state: &mut UiState) {
         center: first.plus(last).times(0.5),
         size: last.minus(first),
     });
+}
+
+/// Подсвечивает поверхность под рукой и меняет её размер прокруткой.
+fn point_at_surface(ui: &Ui, response: &Response, brush: &Brush<'_>, state: &mut UiState) {
+    let surfaces = &mut state.track_tool.surfaces;
+    match response.hover_pos() {
+        Some(pointer) => surfaces.hover(brush.in_project(pointer)),
+        None => surfaces.leave(),
+    }
+    if response.hovered() {
+        let scrolled = ui.input(|input| {
+            let notches = input.events.iter().filter_map(|event| match event {
+                Event::MouseWheel { unit, delta, .. } => Some(match unit {
+                    MouseWheelUnit::Point => delta.y / SCROLL_STEP,
+                    MouseWheelUnit::Line | MouseWheelUnit::Page => delta.y,
+                }),
+                _ => None,
+            });
+            notches.sum::<f32>()
+        });
+        if scrolled != 0.0 {
+            // Тачпад шлёт мелкие доли, колесо — целые щелчки: шаг один и там и там.
+            surfaces.resize(if scrolled > 0.0 { 1 } else { -1 });
+        }
+    }
+    if let Some(surface) = surfaces.current() {
+        brush.glow(&surface.on_frame.0.map(|corner| brush.on_screen(corner)));
+    }
+}
+
+/// Что сейчас умеет рука на кадре.
+fn hint_for(state: &UiState) -> String {
+    let surfaces = &state.track_tool.surfaces;
+    match surfaces.phase {
+        SurfacePhase::Off | SurfacePhase::Failed => HINT.to_owned(),
+        SurfacePhase::Looking { share } => {
+            format!("{HINT} · Finding surfaces… {:.0}%", share * 100.0)
+        }
+        SurfacePhase::Ready if surfaces.can_resize(1) || surfaces.can_resize(-1) => {
+            format!("{PICK_HINT} · {RESIZE_HINT}")
+        }
+        SurfacePhase::Ready => PICK_HINT.to_owned(),
+    }
 }
 
 /// Рамки идущих поисков и открытого предмета. Их видно, пока выделен клип, к которому они
@@ -191,9 +245,11 @@ fn paint_objects(brush: &Brush<'_>, state: &UiState, document: &Project, at: Tim
     if open.is_some()
         && let Some(shown) = open_on_clip(state, document, at)
     {
-        if tool.fixed_object().or(tool.fitted_object()).is_some() {
+        if tool.fixed_object().is_some() {
             brush.path(&shown);
-        } else {
+        } else if tool.fitted_object().is_none() {
+            // Под углами поверхности линия пути только мешала бы.
+
             paint_object(brush, document, &shown, at);
         }
     }
@@ -233,6 +289,14 @@ impl Brush<'_> {
     pub(super) fn in_project(&self, pointer: Pos2) -> MaskVector {
         let ProjectPoint { x, y } = self.viewport.viewport_to_project(pointer);
         MaskVector::new(x, y)
+    }
+
+    /// Поверхность, которую возьмёт щелчок.
+    pub(super) fn glow(&self, corners: &[Pos2; 4]) {
+        let fill = self.config.theme.accent.gamma_multiply(GLOW);
+        let shape = Shape::convex_polygon(corners.to_vec(), fill, Stroke::NONE);
+        self.painter.add(shape);
+        self.outline(corners);
     }
 
     pub(super) fn outline(&self, corners: &[Pos2; 4]) {

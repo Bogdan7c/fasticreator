@@ -7,6 +7,7 @@ use super::{
     edges::Edges,
     finder::{guesses, likeliest},
     scene::Scene,
+    shared,
 };
 use crate::{
     error::{EngineError, Result},
@@ -57,7 +58,7 @@ pub struct FacetView {
 #[derive(Default)]
 struct State {
     wanted: Option<FacetOrder>,
-    /// Точка в долях сторон картинки.
+    /// Точка в долях ширины картинки от её середины.
     point: Option<Point>,
     /// Кадр, о котором говорит `view`.
     known: Option<FacetOrder>,
@@ -131,7 +132,7 @@ impl FacetScout {
         }
     }
 
-    /// Спрашивает, что под точкой кадра, заданной в долях его сторон.
+    /// Спрашивает, что под точкой кадра. Отсчёт тот же, что у ответа: доли ширины от середины.
     pub fn point(&self, at: Point) {
         let mut state = self.shared.lock();
         if state.point != Some(at) {
@@ -317,6 +318,7 @@ impl Worker<'_> {
         let Some(scene) = &frame.scene else {
             return Ok(Facets::default());
         };
+        let at = shared(at, scene.aspect);
         let cutouts = match &frame.things {
             Some(things) => {
                 let ticket = things.ask(Urgency::Interactive, at.map(|share| share as f32));

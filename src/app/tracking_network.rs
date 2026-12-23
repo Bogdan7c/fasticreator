@@ -1,4 +1,5 @@
-//! Нейросеть для слежения: какая выбрана, есть ли она на диске и скачивание по просьбе.
+//! Нейросети для слежения и поверхностей: какие выбраны, есть ли они на диске и скачивание по
+//! просьбе.
 //!
 //! Без неё предметы ищет обычный трекер. Сама программа ничего не скачивает.
 use super::EditorApp;
@@ -10,14 +11,16 @@ use crate::{
 };
 use media_engine::tracking::Recognition;
 use model_store::{Model, Presence};
+use std::path::PathBuf;
 
 pub(super) struct TrackingNetwork {
     models: Box<dyn ModelLibrary>,
-    /// Место выбранной модели в каталоге.
+    /// Место выбранной модели слежения в каталоге.
     chosen: usize,
-    download: Option<Box<dyn ModelDownload>>,
-    /// Что лежит на диске. Каждый кадр туда не заглядываем.
-    presence: Presence,
+    /// Что скачивается сейчас: модели идут по одной.
+    download: Option<(Model, Box<dyn ModelDownload>)>,
+    /// Что лежит на диске: слежение и поверхности. Каждый кадр туда не заглядываем.
+    presence: [Presence; 2],
     /// Чем кончилось неудачное скачивание.
     failure: Option<String>,
 }
@@ -31,19 +34,25 @@ impl TrackingNetwork {
             models,
             chosen: chosen.unwrap_or(0),
             download: None,
-            presence: Presence::Absent,
+            presence: [Presence::Absent; 2],
             failure: None,
         };
         network.look_at_disk();
         network
     }
 
-    fn model(&self) -> &Model {
-        &self.models.catalogue().tracking[self.chosen]
+    /// Модель, которая держит предмет, и модель, которая видит поверхности.
+    fn wanted(&self) -> [&Model; 2] {
+        let catalogue = self.models.catalogue();
+        [&catalogue.tracking[self.chosen], &catalogue.surfaces[0]]
     }
 
-    fn look_at_disk(&mut self) {
-        self.presence = self.models.presence(self.model());
+    pub(super) fn look_at_disk(&mut self) {
+        self.presence = self.wanted().map(|model| self.models.presence(model));
+    }
+
+    fn is_whole(&self) -> bool {
+        self.presence.iter().all(|known| *known == Presence::Ready)
     }
 
     /// Помощь для нового поиска. `None` — сети нет на диске или её выключили.
@@ -51,21 +60,40 @@ impl TrackingNetwork {
         let pace = settings.pace()?;
         // Файлы могли удалить или положить мимо программы.
         self.look_at_disk();
-        (self.presence == Presence::Ready).then(|| Recognition {
-            model: self.models.folder(self.model()),
+        (self.presence[0] == Presence::Ready).then(|| Recognition {
+            model: self.models.folder(self.wanted()[0]),
             pace,
+        })
+    }
+
+    /// Папки моделей, которые находят поверхности: рельеф и, если есть, вырезание вещей. `None` —
+    /// без рельефа поверхностей не видно.
+    pub(super) fn surface_folders(&self) -> Option<(PathBuf, Option<PathBuf>)> {
+        let [tracking, surfaces] = self.wanted();
+        let is_ready = |index: usize| self.presence[index] == Presence::Ready;
+        is_ready(1).then(|| {
+            let cutout = is_ready(0).then(|| self.models.folder(tracking));
+            (self.models.folder(surfaces), cutout)
         })
     }
 
     pub(super) fn fetch(&mut self) {
         self.failure = None;
         self.look_at_disk();
-        if self.download.is_some() || self.presence == Presence::Ready {
-            return;
+        if self.download.is_none() {
+            self.fetch_next();
         }
-        let model = self.model().clone();
+    }
+
+    /// Берётся за первую модель, которой не хватает.
+    fn fetch_next(&mut self) {
+        let missing = self.wanted().into_iter().zip(self.presence);
+        let missing = missing.filter(|(_, presence)| *presence != Presence::Ready);
+        let Some(model) = missing.map(|(model, _)| model.clone()).next() else {
+            return;
+        };
         match self.models.download(&model) {
-            Ok(download) => self.download = Some(download),
+            Ok(download) => self.download = Some((model, download)),
             Err(error) => {
                 eprintln!("Модель {} не скачивается: {error}", model.id);
                 self.failure = Some(store_error_text(&error));
@@ -80,27 +108,50 @@ impl TrackingNetwork {
     }
 
     fn follow_download(&mut self) {
-        let Some(outcome) = self.download.as_ref().and_then(|download| download.poll()) else {
+        let outcome = self.download.as_ref();
+        let Some((id, outcome)) =
+            outcome.and_then(|(model, download)| Some((model.id.clone(), download.poll()?)))
+        else {
             return;
         };
         self.stop_fetching();
         if let Err(error) = outcome {
-            eprintln!("Модель не скачана: {error}");
+            eprintln!("Модель {id} не скачана: {error}");
             self.failure = Some(store_error_text(&error));
+            return;
+        }
+        let wanted = self.wanted().into_iter().zip(self.presence);
+        let is_here =
+            |(model, presence): (&Model, Presence)| model.id == id && presence == Presence::Ready;
+        // Скачанного вдруг нет на диске: второй раз подряд за то же не берёмся.
+        if wanted.into_iter().any(is_here) {
+            self.fetch_next();
         }
     }
 
     fn view(&self, settings: &TrackingSettings) -> NetworkView {
-        if settings.pace().is_none() || self.presence == Presence::Ready {
+        if settings.pace().is_none() || self.is_whole() {
             return NetworkView::Settled;
         }
-        if let Some(download) = &self.download {
+        let wanted = self.wanted();
+        if let Some((model, download)) = &self.download {
             let (done, total) = download.progress();
-            return NetworkView::Downloading { done, total };
+            // Обе модели для человека — одно скачивание.
+            let others = wanted.iter().filter(|known| known.id != model.id);
+            let (mut whole_done, mut whole_total) = (done, total);
+            for other in others {
+                whole_done += other.bytes() - self.models.missing(other).min(other.bytes());
+                whole_total += other.bytes();
+            }
+            return NetworkView::Downloading {
+                done: whole_done,
+                total: whole_total,
+            };
         }
+        let is_begun = |presence: &Presence| matches!(presence, Presence::Partial { .. });
         NetworkView::Missing {
-            bytes: self.models.missing(self.model()),
-            is_partial: matches!(self.presence, Presence::Partial { .. }),
+            bytes: wanted.map(|model| self.models.missing(model)).iter().sum(),
+            is_partial: self.presence.iter().any(is_begun),
             failure: self.failure.clone(),
         }
     }

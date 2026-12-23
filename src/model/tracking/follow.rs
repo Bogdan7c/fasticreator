@@ -1,5 +1,5 @@
 //! Привязка: что титр, клип или маска перенимает у предмета.
-use super::{Corners, Pose, Sight, surface};
+use super::{Corners, Outline, Pose, Sight, surface};
 use crate::model::{
     clip_style::ClipStyle,
     ids::ObjectId,
@@ -77,6 +77,10 @@ impl Follow {
             to: sight.pose,
             corners: sight.surface.shown,
             laid: laid.flatten(),
+            flat: self
+                .surface
+                .then(|| sight.surface.flat_from(self.home_corners))
+                .flatten(),
             presence: sight.presence,
         }
     }
@@ -90,6 +94,8 @@ pub struct Carry {
     corners: Corners,
     /// Как плоская картинка ложится на поверхность. `None` — едет без наклона.
     laid: Option<Projection>,
+    /// Плоское место этой поверхности: прямоугольник, который она накрывает ровно по углам.
+    flat: Option<Corners>,
     presence: f32,
 }
 
@@ -115,6 +121,11 @@ impl Carry {
     /// до него.
     pub fn laid(&self) -> Projection {
         self.laid.unwrap_or(Projection::STILL)
+    }
+
+    /// Плоское место поверхности в отсчёте ручек. `None` — привязанное на ней не лежит.
+    pub fn flat_place(&self) -> Option<Outline> {
+        self.flat?.straightened()
     }
 
     fn growth(&self) -> f32 {

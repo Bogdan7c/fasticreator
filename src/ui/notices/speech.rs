@@ -25,7 +25,7 @@ pub(crate) fn model_downloads_once(bytes: u64) -> String {
 
 pub(crate) fn tracking_model_offer(bytes: u64) -> String {
     format!(
-        "Smart tracking finds the object again after it was hidden. \
+        "Smart tracking finds the object again after it was hidden and snaps to flat surfaces. \
          It is downloaded once ({}), then it works offline.",
         size_text(bytes)
     )

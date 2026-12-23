@@ -21,7 +21,12 @@ fn an_object_arrives_together_with_what_follows_it() {
     let attach = Some(Follower::Clip(scene.title));
     let object = Box::new(object_spec(scene.media));
     let at = seconds(3.0);
-    let edit = TrackingEdit::Add { object, attach, at };
+    let edit = TrackingEdit::Add {
+        object,
+        attach,
+        at,
+        lay: None,
+    };
     let Ok(TrackingOutcome::Added(object)) = scene.project.edit_tracking(edit) else {
         panic!("предмет не добавлен");
     };
@@ -75,6 +80,7 @@ fn impossible_links_are_refused() {
         object: Box::new(broken),
         attach: None,
         at: Time::ZERO,
+        lay: None,
     };
     assert_eq!(
         scene.project.edit_tracking(broken),
@@ -140,6 +146,7 @@ fn moving_to_another_object_does_not_throw_the_title_aside() {
         object: Box::new(object_spec(scene.media)),
         attach: Some(Follower::Clip(scene.title)),
         at: seconds(7.0),
+        lay: None,
     };
     scene.project.edit_tracking(edit).unwrap();
     let shown = scene.title_at(7.0);

@@ -16,6 +16,7 @@ use crate::{
     },
     state::{
         UiState,
+        surface_search::SurfacePhase,
         track_tool::{SurfaceGrip, SurfacePart},
     },
 };
@@ -23,6 +24,7 @@ use egui::{CursorIcon, Pos2, Rect, Sense, Ui, Vec2, WidgetInfo, WidgetType};
 use projection::{Projection, Quad};
 
 const HINT: &str = "Drag the corners onto the flat surface";
+const PICK_HINT: &str = "Click another surface or drag the corners";
 const BUTTON_GAP: f32 = 6.0;
 /// На сколько клеток делит поверхность сетка: по ней видно, верно ли угадан наклон.
 const GRID: usize = 4;
@@ -86,8 +88,18 @@ pub(super) fn show(
         actions.push(surface.edit(None));
         return actions;
     }
+    if let Some(corners) = surface.corners() {
+        state.track_tool.surfaces.stand_on(corners);
+    }
+    let resized = resize_buttons(ui, reset, brush, state);
+    if let Some(corners) = resized
+        && let Some(first) = surface.shown.surface_from_frame(surface.at, corners)
+    {
+        actions.push(surface.edit(Some(first)));
+        return actions;
+    }
     let id = ui.make_persistent_id("preview_surface_corners");
-    let response = ui.interact(placement.stage, id, Sense::drag());
+    let response = ui.interact(placement.stage, id, Sense::click_and_drag());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Corners of the surface"));
     let Some(corners) = surface.corners() else {
         return actions;
@@ -105,6 +117,14 @@ pub(super) fn show(
         (pointer.primary_pressed(), pointer.primary_down())
     });
     let pointer = response.interact_pointer_pos();
+    if response.clicked()
+        && let Some(pointer) = pointer
+        && part_under(&on_screen, pointer).is_none()
+        && state.track_tool.surfaces.phase != SurfacePhase::Off
+    {
+        // Щелчок мимо нынешних углов: они встанут на поверхность под рукой.
+        state.track_tool.surfaces.pick(brush.in_project(pointer));
+    }
     if is_pressed
         && response.is_pointer_button_down_on()
         && let Some(pointer) = pointer
@@ -132,10 +152,53 @@ pub(super) fn show(
         release(state, &mut actions);
     }
     paint(brush, seen);
-    if surface.fitted.is_none() {
-        hint::paint(&brush.painter, placement.stage, HINT, brush.config);
+    if let Some(hint) = hint_for(state, surface.fitted.is_some()) {
+        hint::paint(&brush.painter, placement.stage, &hint, brush.config);
     }
     actions
+}
+
+/// `None` — углы стоят, и говорить не о чем.
+fn hint_for(state: &UiState, is_fitted: bool) -> Option<String> {
+    match state.track_tool.surfaces.phase {
+        SurfacePhase::Looking { share } if !is_fitted => Some(format!(
+            "{HINT} · Finding the surface… {:.0}%",
+            share * 100.0
+        )),
+        SurfacePhase::Ready if !is_fitted => Some(PICK_HINT.to_owned()),
+        _ => (!is_fitted).then(|| HINT.to_owned()),
+    }
+}
+
+/// Кнопки «крупнее» и «мельче» рядом с «Reset»: они видны, когда под точкой нашлось несколько
+/// поверхностей. Отдаёт углы новой.
+fn resize_buttons(
+    ui: &mut Ui,
+    reset: Rect,
+    brush: &Brush<'_>,
+    state: &mut UiState,
+) -> Option<Corners> {
+    let surfaces = &mut state.track_tool.surfaces;
+    if !surfaces.can_resize(1) && !surfaces.can_resize(-1) {
+        return None;
+    }
+    let mut place = reset;
+    let mut is_changed = false;
+    for (label, name, by) in [
+        ("Larger", "Fit a larger surface", 1),
+        ("Smaller", "Fit a smaller surface", -1),
+    ] {
+        place = place.translate(Vec2::new(-(CROP_BUTTON_WIDTH + BUTTON_GAP), 0.0));
+        let is_pressed = overlay_button(ui, place, label, name, false, brush.config).clicked();
+        if is_pressed && surfaces.can_resize(by) {
+            surfaces.resize(by);
+            is_changed = true;
+        }
+    }
+    surfaces
+        .current()
+        .filter(|_| is_changed)
+        .map(|surface| surface.on_frame)
 }
 
 /// Одно движение руки — одна запись истории.

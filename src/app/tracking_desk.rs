@@ -12,7 +12,7 @@ use crate::{
             TrackingEdit,
         },
         time::Time,
-        tracking::{MotionPath, ObjectSpec},
+        tracking::{Corners, MotionPath, ObjectSpec, Trust},
     },
     state::track_tool::Search,
     ui::{
@@ -46,13 +46,15 @@ pub(super) enum Purpose {
 }
 
 pub(super) struct NewObject {
-    subject: TrackFor,
+    pub(super) subject: TrackFor,
     /// Монтаж, где обвели предмет: привязка возможна только в нём.
-    sequence: SequenceId,
+    pub(super) sequence: SequenceId,
     /// Момент монтажа, в который обвели предмет.
-    at: Time,
-    place: TrackPlace,
-    name: String,
+    pub(super) at: Time,
+    pub(super) place: TrackPlace,
+    pub(super) name: String,
+    /// Углы поверхности на картинке файла, если предмет выбрали щелчком по ней.
+    pub(super) surface: Option<Corners>,
 }
 
 impl Job {
@@ -154,9 +156,9 @@ impl EditorApp {
             TrackRequest::Open(object) => self.state.track_tool.open(object),
             TrackRequest::Fix(object) => self.fix_box_of(object),
             TrackRequest::Fit(object) => {
-                self.clear_frame_for_tracking();
-                self.state.track_tool.fit(object);
+                self.fit_surface_of(object);
             }
+            TrackRequest::Lay(clip, laying) => self.lay_on_surface(clip, laying),
             TrackRequest::Repair(way) => self.repair_track(way),
             TrackRequest::Close => self.state.track_tool.close_object(),
             TrackRequest::Cancel(number) => {
@@ -169,6 +171,29 @@ impl EditorApp {
         }
     }
 
+    /// Углы сами встают на поверхность под предметом. Те, что уже ставили, остаются на месте.
+    fn fit_surface_of(&mut self, object: ObjectId) {
+        self.clear_frame_for_tracking();
+        self.tracking_network.look_at_disk();
+        self.state.track_tool.fit(object);
+        let document = self.controller.document();
+        let known = document.tracked_objects().get(object);
+        let Some(known) = known.filter(|known| known.surface().is_none()) else {
+            return;
+        };
+        let at = self.shown_moment();
+        let selected = document.sole_subject(self.state.selection().clips());
+        let host = selected.and_then(|clip| document.host_near(clip.id(), object, at));
+        let shown = host.and_then(|host| {
+            let shown = document.object_on_clip(host.id(), known.path(), known.outline())?;
+            // Спрятанный предмет стоит по догадке: под ним может быть что угодно.
+            (shown.trust_at(at)? != Trust::Hidden).then(|| shown.pose_at(at).place)
+        });
+        if let Some(middle) = shown {
+            self.state.track_tool.surfaces.pick(middle);
+        }
+    }
+
     fn start_box(&mut self, subject: TrackFor) {
         // Обводят то, что видно: и сам клип, и видео под ним должны быть на экране.
         if let Some(reason) = self.out_of_sight(subject.clip(), OUT_OF_SIGHT) {
@@ -176,6 +201,7 @@ impl EditorApp {
             return;
         }
         self.clear_frame_for_tracking();
+        self.tracking_network.look_at_disk();
         self.state.track_tool.draw(subject);
     }
 
@@ -285,12 +311,13 @@ impl EditorApp {
             at,
             place,
             name,
+            surface: None,
         };
         self.tracking.start(order, Purpose::New(object));
     }
 
     /// «Object 3»: первое имя, которого нет ни у предметов, ни у идущих поисков.
-    fn free_name(&self, document: &Project) -> String {
+    pub(super) fn free_name(&self, document: &Project) -> String {
         let is_taken = |name: &str| {
             let mut objects = document.tracked_objects().iter();
             let mut jobs = self.tracking.jobs.iter();
@@ -350,11 +377,17 @@ impl EditorApp {
             source: job.place.source,
             drawn_at: job.place.drawn_at,
             outline: job.place.outline,
-            surface: None,
+            surface: job.surface,
             path,
         });
         let at = job.at;
-        let edit = TrackingEdit::Add { object, attach, at };
+        let area = attach.and_then(|follower| self.laid_area(follower.clip(), at));
+        let edit = TrackingEdit::Add {
+            object,
+            attach,
+            at,
+            lay: area,
+        };
         self.edit_tracking(edit);
         if is_lost {
             self.state.notify(FOLLOWER_LEFT);

@@ -12,8 +12,8 @@ use crate::{
     config::AppConfig,
     editor::EditorCommand,
     model::{
-        ids::ObjectId,
-        project::{Follower, MaskEdit, TrackFor, TrackingEdit},
+        ids::{ClipId, ObjectId},
+        project::{Follower, Laying, MaskEdit, TrackFor, TrackingEdit},
         time::Time,
         tracking::{Follow, USUAL_SMOOTHING, WhenHidden},
     },
@@ -32,6 +32,8 @@ const SWITCH_INSET: f32 = 6.0;
 const NOTHING: &str = "Nothing";
 const TAKEN_BY_SURFACE: &str = "Surface already follows position, size and rotation";
 const CORNERS_HINT: &str = "Show where the flat surface is, so the title lies along it";
+const FIT_INSIDE_HINT: &str = "Center it on the surface and keep its proportions";
+const FILL_HINT: &str = "Stretch it exactly to the four corners";
 
 /// Привязка одного титра, клипа или маски.
 #[derive(Clone, Copy)]
@@ -114,6 +116,7 @@ impl FollowSubject<'_> {
             }
             if follow.surface {
                 corners_row(ui, config, panel, follow.object, availability, edits);
+                lay_row(ui, config, self.follower.clip(), availability, edits);
             }
         }
         let smooth = number_row(
@@ -263,6 +266,31 @@ fn corners_row(
         let button = labelled_button(row, None, label, look, availability, config);
         if button.on_hover_text(CORNERS_HINT).clicked() && !is_fitting {
             edits.track = Some(TrackRequest::Fit(object));
+        }
+    });
+}
+
+/// Поставить клип на поверхность одним нажатием: целиком внутрь или ровно по углам.
+fn lay_row(
+    ui: &mut Ui,
+    config: &AppConfig,
+    clip: ClipId,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    let size = Vec2::new(ui.available_width(), TALL_ROW_HEIGHT);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
+        label_column(row, "Place", config);
+        row.add_space(SWITCH_INSET);
+        for (label, hint, laying) in [
+            ("Fit inside", FIT_INSIDE_HINT, Laying::Inside),
+            ("Fill surface", FILL_HINT, Laying::Fill),
+        ] {
+            let look = ButtonLook::Raised;
+            let button = labelled_button(row, None, label, look, availability, config);
+            if button.on_hover_text(hint).clicked() {
+                edits.track = Some(TrackRequest::Lay(clip, laying));
+            }
         }
     });
 }

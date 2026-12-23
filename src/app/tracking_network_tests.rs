@@ -10,6 +10,7 @@ use model_store::StoreError;
 use std::num::NonZeroU32;
 
 const MODEL: &str = "edgetam";
+const SURFACES: &str = "moge-2-vits-normal";
 const OFFER: &str = "finds the object again after it was hidden";
 
 fn is_shown(window: &Window, text: &str) -> bool {
@@ -39,7 +40,7 @@ fn five() -> LookPace {
 #[test]
 fn the_downloaded_network_helps_the_next_search() {
     let (mut window, models) = opened();
-    assert!(is_shown(&window, OFFER) && is_shown(&window, "(56 MB)"));
+    assert!(is_shown(&window, OFFER) && is_shown(&window, "(196 MB)"));
     // Сама программа ничего не качает, а искать можно и без сети.
     assert!(models.download().is_none());
     assert_eq!(order(&mut window).recognition, None);
@@ -48,12 +49,22 @@ fn the_downloaded_network_helps_the_next_search() {
     let download = models.download().expect("скачивание началось");
     download.lock().unwrap().progress = (23_000_000, 56_000_000);
     window.settle();
-    assert!(is_shown(&window, "Downloading… 23 MB of 56 MB"));
+    assert!(is_shown(&window, "Downloading… 23 MB of 197 MB"));
     assert!(!is_shown(&window, OFFER));
 
     models.put(MODEL, Presence::Ready);
     download.lock().unwrap().outcome = Some(Ok(()));
     window.settle();
+    // Следом сама идёт сеть, которая видит поверхности: для человека это одно скачивание.
+    let download = models.download().expect("взялись за вторую");
+    download.lock().unwrap().progress = (40_000_000, 140_550_416);
+    window.settle();
+    assert!(is_shown(&window, "Downloading… 96 MB of 196 MB"));
+    models.put(SURFACES, Presence::Ready);
+    download.lock().unwrap().outcome = Some(Ok(()));
+    window.settle();
+    drop(download);
+    assert!(models.download().is_none());
     assert!(!is_shown(&window, "Downloading") && !is_shown(&window, OFFER));
     let recognition = order(&mut window).recognition.expect("сеть скачана");
     assert_eq!(recognition.model.file_name().unwrap(), MODEL);
@@ -67,7 +78,7 @@ fn a_download_can_be_stopped_resumed_and_can_fail() {
     models.put(MODEL, Presence::Partial { bytes: 26_000_000 });
     window.click("Stop download");
     assert!(models.download().is_none(), "скачивание осталось жить");
-    assert!(is_shown(&window, "(30 MB)"));
+    assert!(is_shown(&window, "(170 MB)"));
 
     window.click("Resume download");
     let download = models.download().expect("скачивание продолжилось");
@@ -87,6 +98,7 @@ fn a_download_can_be_stopped_resumed_and_can_fail() {
 #[test]
 fn a_model_deleted_by_hand_does_not_break_the_search() {
     let (mut window, models) = opened();
+    models.put(SURFACES, Presence::Ready);
     models.put(MODEL, Presence::Ready);
     assert!(order(&mut window).recognition.is_some());
     models.put(MODEL, Presence::Absent);

@@ -82,3 +82,16 @@ name = "model.safetensors"
 url = "https://huggingface.co/yonigozlan/EdgeTAM-hf/resolve/c266ce53b3fc00f0f495b583f6a116c4e57f53bb/model.safetensors"
 bytes = 55912824
 sha256 = "8858f8e4757b0b96dab8763f296ecffd845efbbbf698f64163cfa20a63d5fff4"
+
+# Видит по кадру, куда повёрнуты поверхности. Только для некоммерческого использования.
+[[surfaces]]
+id = "moge-2-vits-normal"
+name = "MoGe-2 ViT-S"
+about = "Finds flat surfaces"
+license = "CC BY-NC-SA 4.0, Microsoft"
+
+[[surfaces.files]]
+name = "model.pt"
+url = "https://huggingface.co/microsoft/moge-2-vits-normal/resolve/3e105a1bb4e1b8e432f7533703854b9397fd8905/model.pt"
+bytes = 140550416
+sha256 = "79a16621928c2bf0ed04659218c55c01075e950507f40bb3332fb4c873d3e1dc"

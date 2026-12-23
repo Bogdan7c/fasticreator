@@ -3,6 +3,8 @@ use super::{
     plan::track::PlaybackClip,
     timeline::{to_media_time, to_project_time},
 };
+use crate::model::mask::MaskVector;
+use crate::model::project::{Clip, ClipContent, LaidArea};
 use crate::model::settings::FrameSize;
 use crate::model::text::{self, SpokenShape, TextInk, TextLayer, TextPresentation, TextStyle};
 use crate::model::time::{Time, TimeRange};
@@ -65,6 +67,27 @@ pub(crate) fn letters_on_frame(
     let set = typeset(Fonts::shared(), &content, &engine_look(style), frame);
     let origin = text_origin(&content, &set, frame);
     (set, origin)
+}
+
+/// Где стоят буквы титра, пока его ручки не тронуты. `None` — букв нет.
+pub(crate) fn letters_area(clip: &Clip, at: Time, frame: FrameSize) -> Option<LaidArea> {
+    let ClipContent::Text { text } = clip.content() else {
+        return None;
+    };
+    let presentation = clip.text_presentation()?;
+    let style = presentation.style_at(clip.local_time(at));
+    let (set, [left, top]) = letters_on_frame(text, presentation, &style, frame);
+    let bounds = set.bounds()?;
+    let middle = |from: f32, to: f32| (from + to) / 2.0;
+    let origin = MaskVector::new(left as f32, top as f32);
+    let center = MaskVector::new(
+        middle(bounds.left, bounds.right),
+        middle(bounds.top, bounds.bottom),
+    );
+    Some(LaidArea {
+        center: origin.plus(center),
+        size: MaskVector::new(bounds.right - bounds.left, bounds.bottom - bounds.top),
+    })
 }
 
 /// Титр, каким он выглядит со стилем `style`, без движения.

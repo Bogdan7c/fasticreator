@@ -88,6 +88,8 @@ pub enum TrackRequest {
     Fix(ObjectId),
     /// Показать предмет и дать поставить углы его плоской поверхности.
     Fit(ObjectId),
+    /// Положить клип на поверхность, за которой он едет.
+    Lay(ClipId, Laying),
     /// Починить путь открытого предмета там, где стоит плеер.
     Repair(RepairWay),
     Close,
@@ -118,8 +120,8 @@ pub enum HandRequest {
 
 use crate::config::AppConfig;
 use crate::editor::EditorAction;
-use crate::model::ids::ObjectId;
-use crate::model::project::{ClipContent, GapPolicy, LinkPolicy, Project, TrackFor};
+use crate::model::ids::{ClipId, ObjectId};
+use crate::model::project::{ClipContent, GapPolicy, Laying, LinkPolicy, Project, TrackFor};
 use crate::model::time::{Time, TimeRange};
 use crate::state::UiState;
 use crate::state::effect_note::{EffectAction, EffectSubject};

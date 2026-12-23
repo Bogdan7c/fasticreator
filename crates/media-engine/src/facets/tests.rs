@@ -363,6 +363,7 @@ fn a_missing_model_or_file_is_told_and_the_next_order_still_works() {
 
 /// Настоящие сети на настоящем видео: печатает углы, их накладывают на кадр снаружи.
 /// `FASTICUT_FACETS` — файл, секунда, затем точки в долях кадра, всё через пробел;
+/// `FASTICUT_FACETS_ASPECT` — высота кадра, делённая на ширину;
 /// `FASTICUT_RELIEF_FOLDER` и `FASTICUT_FOLLOW_MODEL` — папки моделей.
 #[test]
 #[ignore = "нужны скачанные модели и видео"]
@@ -385,7 +386,9 @@ fn real_networks_find_real_surfaces() {
     let view = wait_for(&scout, |view| !matches!(view.study, Study::Looking { .. }));
     println!("кадр {:?} за {:?}", view.study, clock.elapsed());
     while let Some(point) = next().zip(next()) {
-        let at = [point.0, point.1].map(|share| share.parse().unwrap());
+        let share = [point.0, point.1].map(|share| share.parse().unwrap());
+        let aspect = variable("FASTICUT_FACETS_ASPECT").parse().unwrap();
+        let at = centered(share, aspect);
         let clock = Instant::now();
         scout.point(at);
         let view = wait_for(&scout, |view| {
@@ -394,7 +397,7 @@ fn real_networks_find_real_surfaces() {
         });
         let spent = clock.elapsed().as_millis();
         let (_, facets) = view.under.unwrap();
-        println!("ТОЧКА {at:?} {spent} мс, лучший {}", facets.likely);
+        println!("ТОЧКА {share:?} {spent} мс, лучший {}", facets.likely);
         for facet in &facets.found {
             println!("УГЛЫ {:.2} {:?}", facet.fit, facet.corners.0);
         }

@@ -106,6 +106,7 @@ mod color_probe;
 pub(crate) mod lut_file;
 mod mask_actions;
 mod preview;
+mod surface_desk;
 mod title_actions;
 mod tracking_desk;
 mod tracking_network;
@@ -152,6 +153,7 @@ pub struct EditorApp {
     /// Поиски предметов, за которыми поедут титры и маски.
     tracking: tracking_desk::TrackingDesk,
     tracking_network: tracking_network::TrackingNetwork,
+    surfaces: surface_desk::SurfaceDesk,
     microphone: Box<dyn crate::engine::recorder::VoiceInput>,
     /// Идущая запись голоса.
     voice: Option<voice_recording::VoiceRecording>,
@@ -161,6 +163,8 @@ pub struct EditorApp {
     fake_voices: crate::engine::voice_cleaning::fake::FakeVoiceCleaning,
     #[cfg(test)]
     fake_tracker: crate::engine::object_tracking::fake::FakeObjectTracking,
+    #[cfg(test)]
+    fake_surfaces: crate::engine::surface_finding::fake::FakeSurfaceFinding,
     #[cfg(test)]
     fake_judge: crate::effect_trial::fake::FakeJudge,
     #[cfg(test)]
@@ -343,6 +347,7 @@ impl EditorApp {
                 services.tracking_models,
                 workspace.settings().tracking.model.as_deref(),
             ),
+            surfaces: surface_desk::SurfaceDesk::new(services.surfaces),
             transcript: transcript::TranscriptDesk::new(
                 services.speech,
                 services.speech_models,
@@ -356,6 +361,8 @@ impl EditorApp {
             fake_voices: services.fake_voices,
             #[cfg(test)]
             fake_tracker: services.fake_tracker,
+            #[cfg(test)]
+            fake_surfaces: services.fake_surfaces,
             #[cfg(test)]
             fake_judge: services.fake_judge,
             #[cfg(test)]
@@ -619,6 +626,7 @@ impl EditorApp {
         self.follow_scopes(ui.ctx());
         self.follow_voice_cleaning(ui.ctx());
         self.follow_tracking_network(ui.ctx());
+        self.follow_surfaces(ui.ctx());
         self.follow_tracking(ui.ctx());
         self.follow_transcript(ui.ctx());
         self.follow_voice_recording(ui.ctx());

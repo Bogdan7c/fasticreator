@@ -1,0 +1,130 @@
+//! Картинка файла на экране в один момент: что под рукой, если смотреть глазами файла.
+use super::{Clip, Project, TrackFor, TrackPlace, sights::ShownPicture};
+use crate::model::{
+    ids::{ClipId, MediaId, ObjectId},
+    mask::MaskVector,
+    time::{Time, TimeSpan},
+    tracking::{Corners, Outline, Pose},
+};
+
+/// Кадр файла, который показывает клип, и его место в кадре проекта.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PictureSpot {
+    pub clip: ClipId,
+    pub source: MediaId,
+    /// Какой кадр файла виден.
+    pub moment: Time,
+    shown: ShownPicture,
+    /// Высота картинки, делённая на ширину.
+    aspect: f32,
+}
+
+impl PictureSpot {
+    /// Точка кадра проекта в долях ширины картинки. `None` — мимо картинки.
+    pub fn on_picture(&self, place: MaskVector) -> Option<MaskVector> {
+        let place = self.pose_on_picture(place).place;
+        let is_inside = place.x.abs() <= 0.5 && place.y.abs() * 2.0 <= self.aspect;
+        is_inside.then_some(place)
+    }
+
+    pub(super) fn pose_on_picture(&self, place: MaskVector) -> Pose {
+        self.shown.pose_to_picture(&Pose {
+            place,
+            scale: 1.0,
+            rotation: 0.0,
+        })
+    }
+
+    /// Углы на картинке — в кадре проекта.
+    pub fn on_frame(&self, corners: Corners) -> Corners {
+        self.shown.corners_to_frame(corners)
+    }
+
+    /// Рамка, по которой трекер будет держать поверхность. Часть за краем картинки ему не видна.
+    pub fn outline_of(&self, surface: Corners) -> Option<Outline> {
+        let edge = MaskVector::new(0.5, self.aspect / 2.0);
+        let is_whole = surface
+            .0
+            .iter()
+            .all(|corner| corner.x.abs() <= edge.x && corner.y.abs() <= edge.y);
+        if is_whole {
+            // Рамка накрывает поверхность на картинке, а перспектива сдвинула её середину к дальнему
+            // краю.
+            let [a, b, c, d] = surface.0;
+            let center = a.plus(b).plus(c).plus(d).times(0.25);
+            return surface
+                .straightened()
+                .map(|flat| Outline { center, ..flat });
+        }
+        let inside = surface.map(|corner| {
+            MaskVector::new(
+                corner.x.clamp(-edge.x, edge.x),
+                corner.y.clamp(-edge.y, edge.y),
+            )
+        });
+        let ends = |axis: fn(&MaskVector) -> f32| {
+            let numbers = inside.0.iter().map(axis);
+            let start = |(low, high): (f32, f32), number: f32| (low.min(number), high.max(number));
+            numbers.fold((f32::MAX, f32::MIN), start)
+        };
+        let ((left, right), (top, bottom)) = (ends(|corner| corner.x), ends(|corner| corner.y));
+        let outline = Outline {
+            center: MaskVector::new((left + right) / 2.0, (top + bottom) / 2.0),
+            size: MaskVector::new(right - left, bottom - top),
+            rotation: 0.0,
+        };
+        outline.is_sound().then_some(outline)
+    }
+}
+
+impl Project {
+    /// Картинки, на которых можно искать предмет в момент `at`. Ближняя к тому, кто просит, первая.
+    pub fn pictures_to_track(&self, subject: TrackFor, at: Time) -> Vec<PictureSpot> {
+        let shown = self.clips_to_track(subject).into_iter();
+        shown
+            .filter(|clip| clip.timeline().contains(at))
+            .filter_map(|clip| self.picture_spot(clip, at))
+            .collect()
+    }
+
+    /// Картинка, на которой предмет видно рядом с выделенным клипом.
+    pub fn picture_with(&self, near: ClipId, object: ObjectId, at: Time) -> Option<PictureSpot> {
+        let host = self.host_near(near, object, at)?;
+        let is_shown = host.timeline().contains(at);
+        self.picture_spot(host, at).filter(|_| is_shown)
+    }
+
+    fn picture_spot(&self, clip: &Clip, at: Time) -> Option<PictureSpot> {
+        let source = clip.media_source()?;
+        let picture = self.picture_size(source)?;
+        Some(PictureSpot {
+            clip: clip.id(),
+            source,
+            moment: clip.frame_moment_at(at),
+            shown: clip.picture_at(at, &self.sights_of(clip.id()), picture.x),
+            aspect: picture.y / picture.x,
+        })
+    }
+
+    /// Заказ на рамку `outline` картинки: какую часть файла надо просмотреть.
+    pub fn place_on(
+        &self,
+        subject: TrackFor,
+        spot: &PictureSpot,
+        outline: Outline,
+    ) -> Option<TrackPlace> {
+        let candidates = self.clips_to_track(subject);
+        let span = self.span_to_track(subject, self.clip(spot.clip)?, &candidates);
+        Some(TrackPlace {
+            clip: spot.clip,
+            source: spot.source,
+            drawn_at: spot.moment,
+            outline,
+            // Из-за округления скорости кадр с рамкой мог оказаться на тик за краем.
+            span: TimeSpan::new(
+                span.start().min(spot.moment),
+                span.end().max(Time::from_ticks(spot.moment.ticks() + 1)),
+            ),
+        })
+    }
+}

@@ -17,6 +17,7 @@ pub(crate) mod playback;
 pub(crate) mod provider;
 pub(crate) mod recorder;
 pub(crate) mod speech;
+pub(crate) mod surface_finding;
 mod timeline;
 pub(crate) mod titles;
 pub(crate) mod voice_cleaning;

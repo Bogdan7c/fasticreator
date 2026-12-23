@@ -5,8 +5,8 @@ use std::{path::PathBuf, sync::Arc};
 const MODELS_FOLDER: &str = "models";
 
 pub(crate) trait ModelLibrary {
-    /// Все модели по назначению. Моделей речи и слежения не меньше одной, первая предлагается
-    /// сразу.
+    /// Все модели по назначению. Моделей речи, слежения и поверхностей не меньше одной,
+    /// первая предлагается сразу.
     fn catalogue(&self) -> &Catalogue;
     fn presence(&self, model: &Model) -> Presence;
     /// Папка с файлами модели.
@@ -62,6 +62,10 @@ impl StoredModels {
         anyhow::ensure!(
             !catalogue.tracking.is_empty(),
             "в каталоге нет моделей слежения"
+        );
+        anyhow::ensure!(
+            !catalogue.surfaces.is_empty(),
+            "в каталоге нет моделей поверхностей"
         );
         Ok(Self {
             catalogue: Arc::new(catalogue),

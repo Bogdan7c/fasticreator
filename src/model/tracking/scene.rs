@@ -109,6 +109,7 @@ impl Scene {
             object: Box::new(object_spec(media)),
             attach: None,
             at: Time::ZERO,
+            lay: None,
         });
         let Ok(TrackingOutcome::Added(object)) = added else {
             panic!("{added:?}");

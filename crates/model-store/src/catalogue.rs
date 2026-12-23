@@ -41,6 +41,8 @@ pub struct Catalogue {
     pub words: Model,
     /// Слежение за предметом. Первая предлагается сразу.
     pub tracking: Vec<Model>,
+    /// Поверхности кадра. Первая предлагается сразу.
+    pub surfaces: Vec<Model>,
 }
 
 impl Catalogue {
@@ -60,12 +62,13 @@ mod tests {
         let catalogue = Catalogue::built_in().unwrap();
         let models = || {
             let lists = catalogue.speech.iter().chain(&catalogue.tracking);
-            lists.chain([&catalogue.words])
+            lists.chain(&catalogue.surfaces).chain([&catalogue.words])
         };
         let ids: HashSet<_> = models().map(|model| &model.id).collect();
         assert_eq!(ids.len(), models().count(), "у каждой своя папка");
         assert_eq!(catalogue.speech[0].id, "whisper-large-v3");
         assert_eq!(catalogue.tracking[0].id, "edgetam");
+        assert_eq!(catalogue.surfaces[0].id, "moge-2-vits-normal");
         let is_plain =
             |name: &str| !name.is_empty() && !name.contains(['/', '\\']) && !name.starts_with('.');
         for model in models() {

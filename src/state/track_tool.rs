@@ -1,6 +1,7 @@
 //! Инструмент слежения: рамка, которую рисуют на кадре, идущие поиски и предмет, чей путь видно.
 //!
 //! В документ отсюда не попадает ничего: предмет появляется там, когда поиск закончен.
+use super::surface_search::SurfaceSearch;
 use crate::model::{
     ids::{ClipId, ObjectId},
     mask::MaskVector,
@@ -106,6 +107,8 @@ pub struct TrackTool {
     fixing: Option<Fixing>,
     /// Показывают, где его поверхность. С поправкой рамки одновременно не бывает.
     fitting: Option<Fitting>,
+    /// Поверхности под рукой: их ищут и когда рисуют рамку, и когда ставят углы.
+    pub surfaces: SurfaceSearch,
     pub searches: Vec<Search>,
     pub network: NetworkView,
 }
@@ -119,7 +122,8 @@ impl TrackTool {
         self.subject.is_some()
     }
 
-    pub const fn draw(&mut self, subject: TrackFor) {
+    pub fn draw(&mut self, subject: TrackFor) {
+        self.surfaces = SurfaceSearch::default();
         self.subject = Some(subject);
         self.corner = None;
         self.fixing = None;
@@ -127,7 +131,8 @@ impl TrackTool {
     }
 
     /// Убирает инструмент с кадра. Идущие поиски продолжаются.
-    pub const fn close(&mut self) {
+    pub fn close(&mut self) {
+        self.surfaces = SurfaceSearch::default();
         self.subject = None;
         self.corner = None;
     }
@@ -159,13 +164,13 @@ impl TrackTool {
         self.open
     }
 
-    pub const fn open(&mut self, object: ObjectId) {
+    pub fn open(&mut self, object: ObjectId) {
         self.open = Some(object);
         self.fixing = None;
         self.fitting = None;
     }
 
-    pub const fn close_object(&mut self) {
+    pub fn close_object(&mut self) {
         self.open = None;
         self.fixing = None;
         self.fitting = None;
@@ -202,7 +207,8 @@ impl TrackTool {
         }
     }
 
-    pub const fn stop_fitting(&mut self) {
+    pub fn stop_fitting(&mut self) {
+        self.surfaces = SurfaceSearch::default();
         self.fitting = None;
     }
 

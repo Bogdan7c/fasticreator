@@ -71,6 +71,7 @@ fn a_followed_mask_moves_in_the_engine() {
         object: Box::new(object_spec(scene.media)),
         attach: Some(Follower::Mask { clip, mask }),
         at: seconds(0.0),
+        lay: None,
     };
     scene.project.edit_tracking(edit).unwrap();
     let timeline = timeline(&scene.project);

@@ -75,6 +75,8 @@ mod retime;
 mod ripple;
 mod ripple_start;
 // Разрез нескольких клипов в одной точке.
+mod lay;
+mod picture_spot;
 mod shared_effects;
 mod sights;
 mod speech_edit;
@@ -105,11 +107,13 @@ pub use compound::{
     Compound, CompoundOpError, FoldedPicture, LostOnUnfold, MontageView, SequenceId,
 };
 pub use fine_trim::{FineTrim, FineTrimKind};
+pub use lay::{LaidArea, Laying};
 pub use magnetic_move::{LiftPlan, MagneticMove};
 pub use masks::MaskEdit;
 pub use media_insert::{InsertedClip, InsertedMedia, MediaPlace, NewTrackPlace};
 pub use motion::{ClipMotion, SpeedStretch};
 pub use operations::GapPolicy;
+pub use picture_spot::PictureSpot;
 pub use placement::{EditPlan, EditStep, PlacedClip, Placement, PlannedClip, ShiftPlan};
 pub use presence::ClipFades;
 pub use retime::ClipPace;

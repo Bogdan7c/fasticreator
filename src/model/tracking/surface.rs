@@ -26,6 +26,23 @@ impl Corners {
         }))
     }
 
+    /// Прямоугольник на месте наклонённой поверхности: каким он был бы, если смотреть на неё
+    /// прямо. Стороны берутся средними, поэтому привязанное не вырастает и не сжимается.
+    pub fn straightened(self) -> Option<Outline> {
+        let quad = Quad::from(self);
+        let square = Quad::upright([0.0, 0.0], [1.0, 1.0]);
+        let [x, y] = Projection::between(&square, &quad)?.apply([0.0, 0.0])?;
+        let [top, right, bottom, left] = quad.sides();
+        let [a, b, c, d] = self.0;
+        let along = b.minus(a).plus(c.minus(d));
+        let outline = Outline {
+            center: MaskVector::new(x as f32, y as f32),
+            size: MaskVector::new(((top + bottom) / 2.0) as f32, ((left + right) / 2.0) as f32),
+            rotation: along.y.atan2(along.x).to_degrees(),
+        };
+        outline.is_sound().then_some(outline)
+    }
+
     pub(super) fn plus(self, other: Self) -> Self {
         self.with(other, MaskVector::plus)
     }
@@ -128,30 +145,19 @@ impl SurfaceSight {
     /// прямо в момент привязки: тогда привязанное не прыгает. Когда углы расставлены, плоская
     /// картинка ложится по ним: прямоугольник тех же размеров превращается в поверхность.
     pub(super) fn laid_from(&self, home: Corners) -> Option<Projection> {
-        let then = self.lying(home)?;
-        let flat = if self.fitted.is_some() {
-            straightened(&then)?
-        } else {
-            then
-        };
-        Projection::between(&flat, &self.lying(self.shown)?)
+        let flat = self.flat_from(home)?;
+        Projection::between(&flat.into(), &self.lying(self.shown)?)
     }
-}
 
-/// Прямоугольник на месте наклонённой поверхности: каким он был бы, если смотреть на неё прямо.
-/// Стороны берутся средними, поэтому привязанное не вырастает и не сжимается.
-fn straightened(quad: &Quad) -> Option<Quad> {
-    let square = Quad::upright([0.0, 0.0], [1.0, 1.0]);
-    let [x, y] = Projection::between(&square, quad)?.apply([0.0, 0.0])?;
-    let [top, right, bottom, left] = quad.sides();
-    let [a, b, c, d] = quad.0;
-    let along = [0, 1].map(|axis| b[axis] - a[axis] + c[axis] - d[axis]);
-    let (sin, cos) = along[1].atan2(along[0]).sin_cos();
-    let upright = Quad::upright([0.0, 0.0], [(top + bottom) / 2.0, (left + right) / 2.0]);
-    Some(
-        upright
-            .map(|[across, down]| [x + cos * across - sin * down, y + sin * across + cos * down]),
-    )
+    /// Плоский четырёхугольник, который ложится ровно на поверхность.
+    pub(super) fn flat_from(&self, home: Corners) -> Option<Corners> {
+        let then = Corners::from(self.lying(home)?);
+        if self.fitted.is_some() {
+            then.straightened().map(|flat| flat.corners())
+        } else {
+            Some(then)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -221,7 +227,7 @@ mod tests {
         let seen = sight(home, Some(fitted));
         assert!(worst(seen.corners().unwrap(), tilted()) < 0.1);
         let laid = seen.laid_from(home).unwrap();
-        let flat = Corners::from(straightened(&tilted().into()).unwrap());
+        let flat = tilted().straightened().unwrap().corners();
         let shown = flat.map(|corner| projected(&laid, corner).unwrap());
         assert!(worst(shown, tilted()) < 0.1, "{shown:?}");
         // Прямоугольник остался прямоугольником обычных размеров.

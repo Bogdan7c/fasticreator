@@ -32,6 +32,7 @@ pub mod color_hand;
 pub mod compare;
 /// Какую маску правят и какой контур рисуют.
 pub mod mask_tool;
+pub mod surface_search;
 /// Выделенные буквы титра и набор прямо в просмотре.
 pub mod title_tool;
 pub mod track_tool;

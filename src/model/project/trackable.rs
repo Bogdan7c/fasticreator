@@ -1,6 +1,6 @@
 //! Поиск предмета на монтаже: на каком клипе его обвели, где эта рамка на картинке файла и какую
 //! часть файла смотреть. И обратно: где найденный предмет в кадре проекта.
-use super::{Clip, ClipMotion, ClipSights, Follower, Project, sights::ShownPicture};
+use super::{Clip, ClipMotion, ClipSights, Follower, PictureSpot, Project, sights::ShownPicture};
 use crate::model::{
     ids::{ClipId, MediaId, ObjectId},
     mask::MaskVector,
@@ -181,50 +181,31 @@ impl Project {
 
     /// Рамка на картинке того клипа, который под ней виден. `None` — под рамкой нет видео.
     pub fn track_place(&self, subject: TrackFor, at: Time, drawn: DrawnBox) -> Option<TrackPlace> {
-        let candidates = self.clips_to_track(subject);
-        let mut shown = candidates
-            .iter()
-            .filter(|clip| clip.timeline().contains(at));
-        let (clip, outline) = shown.find_map(|clip| {
-            let outline = self.outline_on(clip, at, drawn)?;
-            Some((*clip, outline))
-        })?;
-        let source = clip.media_source()?;
-        let drawn_at = clip.frame_moment_at(at);
-        let span = self.span_to_track(subject, clip, &candidates);
-        Some(TrackPlace {
-            clip: clip.id(),
-            source,
-            drawn_at,
-            outline,
-            // Из-за округления скорости кадр с рамкой мог оказаться на тик за краем.
-            span: TimeSpan::new(
-                span.start().min(drawn_at),
-                span.end().max(Time::from_ticks(drawn_at.ticks() + 1)),
-            ),
-        })
+        let mut shown = self.pictures_to_track(subject, at).into_iter();
+        let (spot, outline) =
+            shown.find_map(|spot| Some((spot, self.outline_on(&spot, drawn)?)))?;
+        self.place_on(subject, &spot, outline)
     }
 
     /// Рамка в долях картинки. `None` — её середина мимо картинки.
-    fn outline_on(&self, clip: &Clip, at: Time, drawn: DrawnBox) -> Option<Outline> {
-        let picture = self.picture_size(clip.media_source()?)?;
-        let shown = clip.picture_at(at, &self.sights_of(clip.id()), picture.x);
-        let pose = shown.pose_to_picture(&Pose {
-            place: drawn.center,
-            scale: 1.0,
-            rotation: 0.0,
-        });
-        let is_inside =
-            pose.place.x.abs() <= 0.5 && pose.place.y.abs() * 2.0 <= picture.y / picture.x;
-        is_inside.then_some(Outline {
-            center: pose.place,
+    fn outline_on(&self, spot: &PictureSpot, drawn: DrawnBox) -> Option<Outline> {
+        let center = spot.on_picture(drawn.center)?;
+        let picture = self.picture_size(spot.source)?;
+        let pose = spot.pose_on_picture(drawn.center);
+        Some(Outline {
+            center,
             size: drawn.size.times(pose.scale / picture.x),
             rotation: pose.rotation,
         })
     }
 
     /// Титру хватит того, что видно под ним; предмету клипа и маске нужен весь клип.
-    fn span_to_track(&self, subject: TrackFor, host: &Clip, shown: &[&Clip]) -> TimeSpan {
+    pub(super) fn span_to_track(
+        &self,
+        subject: TrackFor,
+        host: &Clip,
+        shown: &[&Clip],
+    ) -> TimeSpan {
         let TrackFor::Follower(Follower::Clip(follower)) = subject else {
             return host.source_range();
         };
@@ -272,7 +253,7 @@ impl Project {
     }
 
     /// Картинка файла, вписанная в кадр проекта.
-    fn picture_size(&self, source: MediaId) -> Option<MaskVector> {
+    pub(super) fn picture_size(&self, source: MediaId) -> Option<MaskVector> {
         let picture = self.media_source(source)?.frame_size()?;
         let frame = self.settings.frame_size();
         let (width, height) = (picture.width() as f32, picture.height() as f32);
