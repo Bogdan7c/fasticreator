@@ -255,6 +255,41 @@ fn an_object_that_changed_its_look_is_followed_again() {
     assert!(asked.len() < 10, "дальше трекер справляется сам: {asked:?}");
 }
 
+/// Ведёт предмет, который на сороковом кадре меняет узор: место и размер тогда известны только сети.
+fn size_after_a_repaint(knows: fn(i32) -> Seen) -> f64 {
+    let file = moving(
+        "guide-repaint.mkv",
+        "",
+        "100+2*n",
+        "100",
+        ",negate=enable=gte(n\\,40)",
+    );
+    let order = order(file, 0.0, sliding(0), SIZE);
+    let Followed { path, .. } = follow(&order, every(5), knows);
+    let sides = path[60].surface.sides();
+    sides[0] * WIDTH / SIZE[0]
+}
+
+#[test]
+fn an_outline_that_changed_on_the_way_does_not_change_the_size() {
+    // Предмет повернулся, и сеть давно видит его очертания втрое меньше, чем вначале.
+    let grown = size_after_a_repaint(|frame| {
+        let size = if frame < 10 { SIZE } else { [60.0, 40.0] };
+        Some((sliding(frame), size))
+    });
+    assert!((0.95..1.05).contains(&grown), "{grown}");
+}
+
+#[test]
+fn a_part_of_the_object_is_not_taken_for_a_smaller_object() {
+    // Сеть потеряла предмет вместе с трекером и узнаёт только кусок.
+    let grown = size_after_a_repaint(|frame| {
+        let size = if frame < 40 { SIZE } else { [60.0, 40.0] };
+        Some((sliding(frame), size))
+    });
+    assert!((0.95..1.05).contains(&grown), "{grown}");
+}
+
 #[test]
 fn an_object_leaving_the_frame_keeps_its_way() {
     // Предмет едет влево за край. Сеть видит только остаток, и его середина от края не уходит.

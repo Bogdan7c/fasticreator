@@ -89,6 +89,13 @@ impl Area {
         })
     }
 
+    /// Лежит ли область в кадре целиком.
+    pub(super) fn is_within(&self, size: [f64; 2]) -> bool {
+        let corners = self.corners().0;
+        let mut places = corners.iter();
+        places.all(|corner| (0..2).all(|axis| (0.0..=size[axis]).contains(&corner[axis])))
+    }
+
     fn sides(&self) -> [f64; 2] {
         [self.across, self.down].map(|[x, y]| 2.0 * x.hypot(y))
     }
@@ -137,6 +144,11 @@ impl Eye {
             gpu,
             size,
         })
+    }
+
+    /// Стороны кадра в пикселях.
+    pub(super) fn size(&self) -> [f64; 2] {
+        self.size.map(f64::from)
     }
 
     /// Размеры картинки по убыванию.

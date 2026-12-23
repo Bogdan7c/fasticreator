@@ -47,6 +47,8 @@ const RESCALED: f64 = 1.25;
 const TURNED_DEGREES: f64 = 12.0;
 /// За один кадр предмет не вырастает и не сжимается сильнее.
 const LARGEST_GROWTH: f64 = 1.35;
+/// Столько кадров после уверенного ответа предмет не мог вырасти или уменьшиться сильнее.
+const SAME_SIZE_FRAMES: u32 = 15;
 /// Новой точке верим, если согласная точка не дальше стольких клеток от неё. Больше нельзя: в
 /// образец входит фон и то, что предмет закрывает.
 const NEAR_CELLS: f64 = 1.5;
@@ -173,6 +175,8 @@ pub(super) struct Follower {
     surface: Surface,
     /// Сдвиг середины предмета за кадр.
     speed: [f64; 2],
+    /// Сколько кадров назад предмет в последний раз видели уверенно.
+    since_sure: u32,
     /// Нейросеть, если её просили и она узнала предмет.
     guide: Option<Guide>,
 }
@@ -212,6 +216,7 @@ impl Follower {
             motion: Motion::STILL,
             surface: Surface::new(home.corners()),
             speed: [0.0; 2],
+            since_sure: 0,
             guide,
         })
     }
@@ -220,9 +225,11 @@ impl Follower {
     pub(super) fn step(&mut self, picture: &Texture) -> Result<Position> {
         let pyramid = self.eye.look(picture)?;
         self.surface.begin_frame();
+        self.since_sure = self.since_sure.saturating_add(1);
         let coasted = self.motion.then(&Motion::shift(self.speed));
         let mut found = self.search(&pyramid, [coasted, self.motion], &|_| true)?;
         let mut shape = None;
+        let mut is_whole = false;
         match self.ask(picture, found.as_ref())? {
             Opinion::Silent => {}
             Opinion::Hidden => found = None,
@@ -240,6 +247,7 @@ impl Follower {
                     return self.rely_on(&seen, pyramid, &coasted, is_steady);
                 }
                 shape = Some(seen);
+                is_whole = is_steady;
             }
         }
         let Some((found, is_recent)) = found else {
@@ -252,10 +260,14 @@ impl Follower {
         self.tilt(&pyramid, &found, is_recent)?;
         // Место знаем точно, только когда точки едут вместе.
         let trust = if found.strength >= SURE {
+            self.since_sure = 0;
             Trust::Sure
         } else {
             Trust::Doubtful
         };
+        if let Some(shape) = shape.as_ref().filter(|_| is_whole && trust == Trust::Sure) {
+            self.learn(shape, &found);
+        }
         if found.is_in_view() {
             self.speed = [now[0] - was[0], now[1] - was[1]];
             let look = self.look_mut(is_recent);
@@ -324,6 +336,18 @@ impl Follower {
         guide.is_some_and(|guide| guide.settle(shape))
     }
 
+    /// Сеть и трекер видят один и тот же предмет целиком: запоминаем, какой он теперь для сети.
+    fn learn(&mut self, shape: &Shape, found: &Match) {
+        let area = self.home.moved(&found.motion);
+        let size = self.eye.size();
+        if let Some(guide) = &mut self.guide
+            && !found.is_covered
+            && area.is_within(size)
+        {
+            guide.learn(shape, &found.motion);
+        }
+    }
+
     /// Совпадает ли место после такого движения с тем, что видит сеть.
     fn is_at(&self, shape: &Shape, motion: &Motion) -> bool {
         let area = self.home.moved(motion);
@@ -337,7 +361,12 @@ impl Follower {
         let Some(guide) = &self.guide else {
             return [self.motion; 2];
         };
-        let regrown = guide.growth(shape) / self.motion.scale().max(f64::EPSILON);
+        let mut regrown = guide.growth(shape) / self.motion.scale().max(f64::EPSILON);
+        let is_usual = (1.0 / LARGEST_GROWTH..=LARGEST_GROWTH).contains(&regrown);
+        if self.since_sure <= SAME_SIZE_FRAMES && !is_usual {
+            // Только что размер был точно известен: сеть узнала лишь часть предмета или лишнее.
+            regrown = 1.0;
+        }
         [1.0, regrown].map(|growth| {
             self.motion
                 .carrying(guide.home_center(), shape.center, growth)

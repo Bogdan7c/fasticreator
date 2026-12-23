@@ -1,7 +1,7 @@
 //! Нейросеть рядом с обычным трекером. Она узнаёт предмет целиком, поэтому видит, что его закрыли
 //! или что трекер уверенно уехал не туда. Но кадр она смотрит уменьшенным и считает долго:
 //! точное движение остаётся за трекером, а сеть спрашивают время от времени.
-use super::eye::Area;
+use super::{eye::Area, motion::Motion};
 use crate::error::{EngineError, Result};
 use gpu::{Gpu, Texture};
 use neural::{
@@ -140,7 +140,8 @@ pub(super) struct Guide {
     scout: Box<dyn Scout>,
     pace: LookPace,
     size: [f64; 2],
-    /// Предмет в первом кадре.
+    /// Предмет, каким сеть видела его в последний раз вместе с уверенным трекером. Всё пересчитано
+    /// к первому кадру.
     home: HomeShape,
     /// Сколько кадров прошло после взгляда, считая нынешний.
     since: u32,
@@ -153,7 +154,7 @@ pub(super) struct Guide {
 struct HomeShape {
     center: [f64; 2],
     area: f64,
-    /// Какая его часть попала в рамку, которую обвёл человек.
+    /// Какая его часть попала в рамку, которую обвёл человек. Это число всегда из первого кадра.
     share_inside: f64,
 }
 
@@ -262,12 +263,22 @@ impl Guide {
         is_steady
     }
 
+    /// Трекер уверен, и сеть с ним согласна: запоминаем, какой она видит этот предмет теперь.
+    /// Очертания меняются вместе с поворотом предмета, и по первому кадру размер вышел бы неверным.
+    pub(super) fn learn(&mut self, shape: &Shape, motion: &Motion) {
+        let scale = motion.scale();
+        if let Some(back) = motion.back().filter(|_| scale > 0.0) {
+            self.home.center = back.apply(shape.center);
+            self.home.area = shape.area / (scale * scale);
+        }
+    }
+
     /// Там ли рамка трекера, где сеть видит предмет.
     pub(super) fn agrees(&self, shape: &Shape, area: &Area) -> bool {
         shape.share_inside(area) >= SAME_PLACE * self.home.share_inside
     }
 
-    /// Середина предмета в первом кадре.
+    /// Середина предмета, пересчитанная к первому кадру.
     pub(super) const fn home_center(&self) -> [f64; 2] {
         self.home.center
     }

@@ -193,3 +193,18 @@ fn a_curved_object_is_held_by_its_first_look_without_jumps() {
         misses[199]
     );
 }
+
+#[test]
+fn a_long_chain_of_looks_is_not_trusted_until_the_first_one_is_met_again() {
+    let mut surface = Surface::new(home());
+    let points = pairs(&Projection::STILL, noise);
+    // Вид раз за разом запоминают заново, а первый кадр больше не узнаётся.
+    for link in 1..=LONGEST_CHAIN + 3 {
+        let mut look = surface.flat();
+        surface.begin_frame();
+        assert!(surface.refine(&mut look, &points, &Motion::STILL, 2.0));
+        assert_eq!(surface.is_sure(), link <= LONGEST_CHAIN, "вид {link}");
+    }
+    assert!(surface.hold(&mut Flat::first(), &points, &Motion::STILL, 2.0));
+    assert!(surface.is_sure(), "сверились с первым кадром");
+}

@@ -15,6 +15,9 @@ const LEAST_SHARE: f64 = 0.45;
 const USUAL_SHARE: f64 = 0.3;
 /// Столько кадров подряд наклон можно не подтверждать: смаз от рывка камеры короче.
 const PATIENCE: u32 = 4;
+/// Из скольких видов может состоять цепочка от первого кадра до нынешнего, чтобы углам ещё можно было
+/// верить. Каждый новый вид запоминают по прежнему, и погрешность в цепочке копится незаметно.
+const LONGEST_CHAIN: u32 = 6;
 /// Сколько раз уточняем ответ. Допуск за это время сужается от широкого к обычному.
 const PASSES: usize = 8;
 const WIDEST: f64 = 4.0;
@@ -46,6 +49,8 @@ pub(super) struct Surface {
     plane: Projection,
     /// Сколько кадров подряд наклон никто не подтвердил.
     unconfirmed: u32,
+    /// Сколько видов отделяет углы от первого кадра. Ноль — они сверены с ним самим.
+    links: u32,
 }
 
 /// Вид предмета, по которому уточняют наклон.
@@ -58,6 +63,8 @@ pub(super) struct Flat {
     /// Был ли наклон подтверждён, когда вид запомнили. Если нет, точки такого вида подтверждают
     /// только сами себя: углы по ним едут ровно, но, возможно, не там.
     is_anchored: bool,
+    /// Сколько видов отделяет этот от первого кадра.
+    links: u32,
 }
 
 impl Flat {
@@ -67,6 +74,7 @@ impl Flat {
             plane: Projection::STILL,
             usual: 0,
             is_anchored: true,
+            links: 0,
         }
     }
 }
@@ -77,11 +85,17 @@ impl Surface {
             home,
             plane: Projection::STILL,
             unconfirmed: 0,
+            links: 0,
         }
     }
 
     /// Можно ли верить углам в этом кадре.
     pub(super) const fn is_sure(&self) -> bool {
+        self.is_confirmed() && self.links <= LONGEST_CHAIN
+    }
+
+    /// Подтверждён ли наклон хоть каким-то видом.
+    const fn is_confirmed(&self) -> bool {
         self.unconfirmed <= PATIENCE
     }
 
@@ -90,7 +104,8 @@ impl Surface {
         Flat {
             plane: self.plane,
             usual: 0,
-            is_anchored: self.is_sure(),
+            is_anchored: self.is_confirmed(),
+            links: self.links.saturating_add(1),
         }
     }
 
@@ -155,6 +170,7 @@ impl Surface {
             self.plane = plane;
             if look.is_anchored {
                 self.unconfirmed = 0;
+                self.links = look.links;
             }
         }
         is_accepted
