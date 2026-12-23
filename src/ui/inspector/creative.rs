@@ -3,6 +3,7 @@
 //! Ручки эффектов рисует [`super::knobs`] по их описанию.
 
 use super::knobs::{self, KnobPanel};
+use super::live_preview::LivePreview;
 use super::lut::{LutPlace, show_input};
 use super::masks::{MaskPanel, add_mask_menu, show_effect_masks};
 use super::rows::{Edits, NumberRowSpec, TypedRange, label_column, number_row, section_header};
@@ -19,7 +20,7 @@ use crate::model::ids::{ClipId, EffectId, TransitionId};
 use crate::model::mask::MaskOwner;
 use crate::model::project::{Clip, LinkPolicy, Project, Track};
 use crate::model::time::Time;
-use crate::state::effect_note::EffectNote;
+use crate::state::effect_note::{EffectAction, EffectNote};
 use crate::ui::effect_menu;
 use crate::widgets::button::{ButtonLook, labelled_button};
 use crate::widgets::chrome::SliderScale;
@@ -29,6 +30,7 @@ use crate::widgets::icons::IconKind;
 use crate::widgets::menu::menu_marked_row;
 use egui::{Align, Label, Layout, Popup, RichText, Ui, Vec2};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Самый длинный переход, который предлагает ползунок.
 const MAX_TRANSITION_SECONDS: f64 = 5.0;
@@ -85,7 +87,7 @@ pub(super) fn show_effect_stack(
             };
             effect_header(ui, config, &row, availability, edits);
             for note in tools.notes.get(&instance.id()).into_iter().flatten() {
-                show_note(ui, config, instance.id(), note, availability, edits);
+                show_note(ui, config, &row, note, availability, edits);
             }
             effect_parameters(ui, config, selection, clip, instance, availability, edits);
             let owner = MaskOwner::Effect(instance.id());
@@ -221,12 +223,13 @@ fn show_effect_menu(
 fn show_note(
     ui: &mut Ui,
     config: &AppConfig,
-    effect: EffectId,
+    row: &EffectRow<'_>,
     note: &EffectNote,
     availability: Availability,
     edits: &mut Edits,
 ) {
     let shown = ui.colored_label(config.theme.text_secondary, &note.text);
+    let effect = row.instance.id();
     let details = note.details.as_deref();
     if let Some(details) = details {
         shown.on_hover_text(details);
@@ -249,6 +252,16 @@ fn show_note(
     );
     if button.clicked() {
         edits.effect = Some((effect, action));
+    } else if button.hovered()
+        && action == EffectAction::Update
+        && let Some(code) = row.library.other_version(row.instance.kind())
+    {
+        // Разницу между версиями видно до нажатия.
+        edits.preview = Some(LivePreview::OtherVersion {
+            clip: row.clip.id(),
+            effect,
+            code: Arc::clone(code),
+        });
     }
     if let Some(details) = details {
         button.on_hover_text(details);

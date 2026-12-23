@@ -20,6 +20,8 @@ pub struct LibraryState {
     pub tab: LibraryTab,
     // Запрос показа: поиск, фильтр по типу, порядок и вид списка.
     pub query: LibraryQuery,
+    /// Показывать ли эффект в просмотре, пока мышь стоит на его плитке.
+    pub hover_previews: bool,
     // Выбранная карточка: адрес устойчив к смене фильтра и сортировки.
     selected: Option<CardKey>,
     // Буфер адресов карточек: панель пересобирает его каждый кадр, а память берётся один раз.
@@ -40,6 +42,7 @@ impl Default for LibraryState {
             tab: LibraryTab::Media,
             // Запрос показа ничего не ищет и не фильтрует.
             query: LibraryQuery::default(),
+            hover_previews: true,
             // Карточка изначально не выбрана.
             selected: None,
             // Буфер адресов пуст: панель заполнит его на первом кадре.

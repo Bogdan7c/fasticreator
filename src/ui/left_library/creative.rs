@@ -2,11 +2,12 @@
 //!
 //! Нажатие превращается в [`LibraryAction`]; к какому клипу его применить, решает приложение.
 
-use super::{LibraryAction, labelled_icon_button, own_effects, tile_art};
+use super::{LibraryAction, hover_preview, labelled_icon_button, own_effects, tile_art};
 use crate::config::AppConfig;
 use crate::effect_library::{EffectLibrary, OwnEffect};
 use crate::library::{CreativeEntry, CreativeGroup, GroupOwner, LibraryTab, Shelves, catalog};
 use crate::model::creative::TransitionKind;
+use crate::model::effects::EffectTarget;
 use crate::state::UiState;
 use crate::theme::shape::CARD_RADIUS;
 use crate::ui::effect_menu;
@@ -134,6 +135,14 @@ fn show_group(
             if tile.clicked() && !tile.double_clicked() {
                 actions.push(action_for(entry));
             }
+            let is_previewed = state.library.hover_previews
+                && matches!(entry, CreativeEntry::Effect { target, .. } if target == EffectTarget::Picture);
+            if is_previewed
+                && let CreativeEntry::Effect { id, .. } = entry
+                && hover_preview::is_due(&tile, config)
+            {
+                actions.push(LibraryAction::PreviewEffect { effect: id });
+            }
             show_menu(&tile, entry, &state.effects, has_clip, config, actions);
             tile.on_hover_ui(|tip| {
                 if let CreativeEntry::Effect { id, .. } = entry
@@ -145,6 +154,10 @@ fn show_group(
                     tip.colored_label(config.theme.conflict, problem);
                 }
                 tip.colored_label(config.theme.text_secondary, hint(entry));
+                if is_previewed {
+                    let hint = "Hold Alt to see the picture without it";
+                    tip.colored_label(config.theme.text_secondary, hint);
+                }
             });
         }
         for own in &group.broken {

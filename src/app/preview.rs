@@ -12,6 +12,10 @@ impl EditorApp {
         for action in actions {
             // Разбираем намерение по области ответственности.
             match action {
+                PreviewAction::ToggleHoverPreviews => {
+                    self.workspace.toggle_hover_previews();
+                    self.state.library.hover_previews = self.workspace.settings().hover_previews;
+                }
                 // Транспорт меняет один PlayerState и при необходимости уведомляет provider.
                 PreviewAction::Transport(action) => self.apply_transport_action(action),
                 PreviewAction::RecordVoice => self.toggle_voice_recording(),

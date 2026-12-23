@@ -1,12 +1,41 @@
 //! Правка под мышью: просмотр показывает её до щелчка. В документ и историю она не попадает.
 use super::blend::BlendPreview;
-use crate::model::{ids::ClipId, project::Project, text::TextEdit};
+use crate::model::{
+    creative::EffectKind,
+    ids::{ClipId, EffectId},
+    media::MediaKind,
+    project::{ClipOpError, Project},
+    text::TextEdit,
+    time::{Time, TimeRange},
+};
+use effect_catalog::Effect;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum LivePreview {
     Blend(BlendPreview),
     /// Шрифт или стиль титров.
     Titles(Vec<(ClipId, TextEdit)>),
+    /// Эффект из библиотеки, который ещё никуда не положен.
+    NewEffect {
+        effect: EffectKind,
+        place: PreviewPlace,
+    },
+    /// Другая версия эффекта, который уже стоит на клипе.
+    OtherVersion {
+        clip: ClipId,
+        effect: EffectId,
+        code: Arc<Effect>,
+    },
+}
+
+/// На чём показать эффект из библиотеки.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewPlace {
+    Clip(ClipId),
+    /// Поверх всего монтажа. Место не зависит от курсора, и воспроизведение не пересобирает
+    /// монтаж на каждом кадре.
+    WholePicture,
 }
 
 impl LivePreview {
@@ -34,7 +63,33 @@ impl LivePreview {
                     }
                 }
             }
+            Self::NewEffect { effect, place } => {
+                if let Err(error) = place.put(&mut project, effect.clone()) {
+                    eprintln!("Effect preview: {error:?}");
+                }
+            }
+            Self::OtherVersion { clip, effect, code } => {
+                if let Err(error) = project.change_effect_code(*clip, *effect, code) {
+                    eprintln!("Effect preview: {error:?}");
+                }
+            }
         }
         project
+    }
+}
+
+impl PreviewPlace {
+    fn put(self, project: &mut Project, effect: EffectKind) -> Result<(), ClipOpError> {
+        match self {
+            Self::Clip(clip) => project.add_clip_effect(clip, effect).map(drop),
+            Self::WholePicture => {
+                // У пустого монтажа показывать не на чем.
+                let Ok(range) = TimeRange::new(Time::ZERO, project.content_duration()) else {
+                    return Ok(());
+                };
+                let place = project.layer_place(MediaKind::Video, range, None)?;
+                project.insert_effect_layer(effect, range, place).map(drop)
+            }
+        }
     }
 }

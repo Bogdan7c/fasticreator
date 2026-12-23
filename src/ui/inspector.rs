@@ -24,7 +24,7 @@ mod creative;
 mod selection_view;
 mod speed_presets;
 
-pub use live_preview::LivePreview;
+pub use live_preview::{LivePreview, PreviewPlace};
 pub use masks::MaskRequest;
 pub use titles::{FontTarget, TitleRequest};
 

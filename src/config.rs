@@ -240,6 +240,8 @@ pub struct BackgroundProgressConfig {
     pub cleaning_interval: std::time::Duration,
     /// Как часто заглядывать в папку эффектов. Правка файла видна через два обхода.
     pub effect_folder_interval: std::time::Duration,
+    /// Сколько мышь стоит на плитке эффекта, прежде чем он появится в просмотре.
+    pub hover_preview_delay: std::time::Duration,
 }
 
 impl Default for BackgroundProgressConfig {
@@ -249,6 +251,7 @@ impl Default for BackgroundProgressConfig {
             export_check_interval: std::time::Duration::from_millis(500),
             cleaning_interval: std::time::Duration::from_millis(100),
             effect_folder_interval: std::time::Duration::from_millis(300),
+            hover_preview_delay: std::time::Duration::from_millis(250),
         }
     }
 }

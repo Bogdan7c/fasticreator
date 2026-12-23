@@ -10,6 +10,7 @@ use crate::{
     },
     state::effect_note::{EffectAction, EffectSubject},
     test_support::TempDir,
+    ui::inspector::LivePreview,
 };
 use egui::{Key, Modifiers};
 use egui_kittest::kittest::Queryable as _;
@@ -82,6 +83,12 @@ fn a_new_version_waits_for_the_button_and_keeps_the_settings() {
     });
     assert_eq!(code_version(&placed(&shop, clip)), old, "сам не меняется");
 
+    let at = shop.window.harness.get_by_label("Update").rect().center();
+    shop.window.harness.hover_at(at);
+    shop.window.settle();
+    let preview = shop.window.harness.state().preview.clone();
+    assert!(matches!(preview, Some(LivePreview::OtherVersion { .. })));
+    assert_eq!(code_version(&placed(&shop, clip)), old, "это только показ");
     shop.window.click("Update");
     shop.window.settle();
     let updated = placed(&shop, clip);

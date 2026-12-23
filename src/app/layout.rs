@@ -304,7 +304,8 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
     if let Some((effect, action)) = inspector.effect {
         app.apply_effect_action(EffectSubject::Placed(effect), action);
     }
-    let preview = app.with_still_title(inspector.preview);
+    let hovered = app.take_effect_preview();
+    let preview = app.with_still_title(inspector.preview.or(hovered));
     app.show_live_preview(preview, ui.ctx());
     if let Some(request) = inspector.request {
         app.invoke_editor_action(request, ui.ctx());

@@ -43,7 +43,7 @@ use crate::widgets::control::Selection;
 // Импортируем рисованные иконки транспорта.
 use crate::widgets::icons::IconKind;
 // Импортируем общее оформление и строки всплывающих меню.
-use crate::widgets::menu::{menu_header, menu_marked_row, menu_separator};
+use crate::widgets::menu::{menu_header, menu_marked_row, menu_separator, menu_switch_row};
 
 // Наименьшая высота, которую оставляем кадру даже в низком окне.
 /// Место кнопки меню у правого края заголовка.
@@ -71,6 +71,8 @@ pub enum PreviewAction {
     SetPreviewQuality(PreviewQuality),
     // Новое сохраняемое соотношение сторон кадра проекта.
     SetFrameAspect(FrameAspectPreset),
+    /// Показывать ли эффект, пока мышь стоит на его плитке.
+    ToggleHoverPreviews,
     // Editor-overlay возвращает command/gesture transaction, не меняя document во время paint.
     Editor(EditorAction),
 }
@@ -192,6 +194,12 @@ pub fn show(
                             zoom,
                         )));
                     }
+                }
+                menu_separator(menu, config);
+                let label = "Preview effects on hover";
+                let is_on = state.library.hover_previews;
+                if menu_switch_row(menu, label, is_on, config).clicked() {
+                    actions.push(PreviewAction::ToggleHoverPreviews);
                 }
             });
         });

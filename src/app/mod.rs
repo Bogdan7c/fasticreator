@@ -62,6 +62,7 @@ use library_media::LibraryMediaPresentation;
 mod balance_actions;
 mod effect_actions;
 mod effect_checks;
+mod effect_preview;
 mod file_dialogs;
 mod file_requests;
 mod own_effects;
@@ -156,6 +157,8 @@ pub struct EditorApp {
     /// `None` — хранить эффекты негде.
     effect_folder: Option<EffectFolder>,
     /// Показывает папку в проводнике. Подменяется в тестах: окон они не открывают.
+    /// Эффект, на плитке которого стоит мышь.
+    hovered_effect: Option<effect_catalog::Id>,
     folder_opener: fn(&std::path::Path) -> std::io::Result<()>,
     /// Папка программы: в ней лежат записи несохранённых проектов.
     data_folder: Option<std::path::PathBuf>,
@@ -230,6 +233,7 @@ impl EditorApp {
         let settings_folder = store.folder();
         let mut app = Self::build(config, document, store, services);
         app.fonts = FontShelf::system();
+        app.state.library.hover_previews = app.workspace.settings().hover_previews;
         app.data_folder = crate::font_shelf::data_folder();
         app.state.title_styles = TitleStyles::load(settings_folder);
         app.watch_own_effects(wake)?;
@@ -328,6 +332,7 @@ impl EditorApp {
             preview: None,
             fonts: FontShelf::default(),
             effect_folder: None,
+            hovered_effect: None,
             folder_opener: crate::desktop::open_folder,
             data_folder: None,
             // Конфиг темы, геометрии и подписей.
@@ -1358,6 +1363,7 @@ impl EditorApp {
                 LibraryAction::AddEffectLayer { entry } => self.add_layer_at_playhead(entry),
                 LibraryAction::AddClipEffect { effect } => self.add_library_effect(effect),
                 LibraryAction::OpenEffectFolder(folder) => self.open_effect_folder(folder),
+                LibraryAction::PreviewEffect { effect } => self.hovered_effect = Some(effect),
                 LibraryAction::UseEffect { effect, action } => {
                     self.apply_effect_action(EffectSubject::Library(effect), action)
                 }

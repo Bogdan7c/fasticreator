@@ -140,6 +140,10 @@ pub enum LibraryAction {
         entry: CreativeEntry,
     },
     Transcript(TranscriptAction),
+    /// Показать эффект в просмотре. Просьба действует один кадр: мышь ушла — показ окончен.
+    PreviewEffect {
+        effect: Id,
+    },
     /// Пункт меню эффекта, который лежит в библиотеке.
     UseEffect {
         effect: Id,

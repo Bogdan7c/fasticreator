@@ -176,6 +176,9 @@ pub struct WorkspaceSettings {
     /// потерянный монтаж дороже возможности закрыть проект, не сохраняя.
     #[serde(default = "default_autosave")]
     pub autosave: bool,
+    /// Показывать ли эффект в просмотре, пока мышь стоит на его плитке.
+    #[serde(default = "default_hover_previews")]
+    pub hover_previews: bool,
     /// Имя модели распознавания речи. Без ключа — самая точная из каталога.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speech_model: Option<String>,
@@ -280,6 +283,7 @@ impl WorkspaceSettings {
             pause_on_scrub: default_pause_on_scrub(),
             mixer_visible: false,
             autosave: default_autosave(),
+            hover_previews: default_hover_previews(),
             speech_model: None,
             keep_music: default_keep_music(),
             gaps: GapSettings::default(),
@@ -423,6 +427,10 @@ fn is_valid_optional_size(size: Option<f32>) -> bool {
 }
 
 const fn default_keep_music() -> bool {
+    true
+}
+
+const fn default_hover_previews() -> bool {
     true
 }
 
