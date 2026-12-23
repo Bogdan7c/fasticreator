@@ -158,6 +158,18 @@ fn wait(download: &Download) -> Result<PathBuf, StoreError> {
     }
 }
 
+/// Ждёт, пока придёт хотя бы столько байт. Отказ виден сразу, а не бесконечным ожиданием.
+fn wait_for_bytes(download: &Download, count: u64) {
+    let start = Instant::now();
+    while download.progress().0 < count {
+        if let Some(outcome) = download.poll() {
+            panic!("скачивание кончилось раньше времени: {outcome:?}");
+        }
+        assert!(start.elapsed() < WAIT, "скачивание не идёт");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn a_broken_connection_continues_from_the_same_place() {
     let folder = Folder::new("broken");
@@ -200,9 +212,7 @@ fn a_cancelled_download_is_continued_later() {
     let server = Server::new(content(), vec![Manner::Slow, Manner::Honest]);
     let model = model(&server);
     let download = store.download(&model, || {}).unwrap();
-    while download.progress().0 < 200_000 {
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_for_bytes(&download, 200_000);
     // Второе окно в это время не мешает первому.
     let second = store.download(&model, || {}).unwrap();
     drop(download);
@@ -225,9 +235,7 @@ fn two_windows_do_not_write_one_file() {
     long.files[0].url = format!("{}/weights", slow.address);
     long.files[0].bytes = 20 * SIZE as u64;
     let first = store.download(&long, || {}).unwrap();
-    while first.progress().0 == 0 {
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_for_bytes(&first, 1);
     let second = store.download(&model, || {}).unwrap();
     assert!(matches!(wait(&second), Err(StoreError::Busy)));
 }
