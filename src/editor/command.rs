@@ -13,6 +13,7 @@ use crate::model::speed_curve::SpeedRendering;
 // Импортируем стиль клипа: правка свойств приходит готовым значением.
 use crate::model::clip_style::ClipStyle;
 use crate::model::creative::{EffectKind, EffectPlacement, Joint};
+use crate::model::effect_name::EffectName;
 use crate::model::keyframe::{Easing, KeyframeParameter};
 use crate::model::text::TextEdit;
 // Импортируем устойчивые идентификаторы: команды работают только по ним.
@@ -306,6 +307,12 @@ pub enum EditorCommand {
         clip: ClipId,
         effect: EffectId,
         enabled: bool,
+    },
+    /// Дать правке своё имя; `None` возвращает имя эффекта.
+    RenameClipEffect {
+        clip: ClipId,
+        effect: EffectId,
+        name: Option<EffectName>,
     },
     // Заменить typed параметры одного instance.
     SetClipEffectKind {

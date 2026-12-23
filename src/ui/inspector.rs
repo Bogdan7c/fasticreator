@@ -9,6 +9,7 @@ mod blend;
 mod color_button;
 mod compound;
 /// Наборы настроек эффектов.
+mod effect_list;
 mod effect_presets;
 /// Сведения о клипе и файле.
 mod info;
@@ -35,6 +36,7 @@ mod creative;
 mod selection_view;
 mod speed_presets;
 
+pub use effect_list::EffectListRequest;
 pub use effect_presets::PresetRequest;
 pub use live_preview::{LivePreview, PreviewPlace};
 pub use masks::MaskRequest;
@@ -52,6 +54,7 @@ pub struct InspectorOutcome {
     pub title: Option<TitleRequest>,
     /// Что просят сделать с эффектом, кроме правки ручек.
     pub effect: Option<(EffectSubject, EffectAction)>,
+    pub effect_list: Option<EffectListRequest>,
     /// Что сделать с набором настроек эффекта.
     pub preset: Option<PresetRequest>,
     /// Правка под мышью: её видно в просмотре до щелчка.
@@ -139,6 +142,7 @@ pub fn show(
         effects: &state.effects,
         effect_notes: &state.effect_notes,
         effect_presets: &state.effect_presets,
+        effect_choice: &state.effect_choice,
     };
     let mut outcome = sections::show(
         ui,

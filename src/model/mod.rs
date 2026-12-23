@@ -25,6 +25,7 @@ pub mod clip_style;
 // Типизированные данные панелей текста, эффектов и переходов.
 pub mod creative;
 // Каталог встроенных эффектов и переходов.
+pub mod effect_name;
 pub mod effects;
 // Подмодуль keyframe-анимации: типизированные дорожки и единый расчёт значений.
 pub mod keyframe;

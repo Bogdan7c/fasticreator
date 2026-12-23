@@ -11,6 +11,7 @@ use super::{
     masks::{masks_file, masks_of},
     schema::{EffectCopyFile, EffectFile, EffectKindFile},
 };
+use crate::model::effect_name::EffectName;
 use crate::model::{
     creative::{EffectInstance, EffectKind, EffectStack, UnknownEffect},
     effects::BuiltInEffect,
@@ -210,7 +211,9 @@ fn effect_of(file: &EffectFile, shelf: &Shelf) -> Result<EffectInstance, LoadErr
         effect_animation_of(&file.animation)?,
         masks_of(&file.masks)?,
     )
-    .started_before(Time::from_ticks(file.head_start_ticks)))
+    .started_before(Time::from_ticks(file.head_start_ticks))
+    // Пустое имя из правленого руками файла значит то же, что и никакое.
+    .named(file.name.as_deref().and_then(EffectName::new)))
 }
 
 pub(super) fn effect_kind_file(kind: &EffectKind) -> EffectKindFile {
@@ -240,6 +243,7 @@ pub(super) fn effect_file(instance: &EffectInstance) -> EffectFile {
         id: instance.id().value(),
         kind: effect_kind_file(instance.kind()),
         enabled: instance.enabled(),
+        name: instance.name().map(|name| name.as_str().to_owned()),
         animation: effect_animation_file(instance.keyframes()),
         masks: masks_file(instance.masks()),
         head_start_ticks: instance.head_start().ticks(),

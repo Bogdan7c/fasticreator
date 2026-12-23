@@ -31,6 +31,12 @@ pub(super) fn window_with(effect: &str) -> (Window, ClipId) {
     window.app().state.select_clip(clip);
     window.settle();
     window.open_inspector_tab("Color");
+    let name = built_in::effect(knob(effect.id().as_str())).unwrap().name();
+    window
+        .harness
+        .get_by_role_and_label(Role::RadioButton, name)
+        .click();
+    window.settle();
     (window, clip)
 }
 

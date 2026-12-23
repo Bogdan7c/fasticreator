@@ -5,16 +5,20 @@ use super::file_dialogs::FilePurpose;
 use super::lut_file::read_lut;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::effect_library::LutKey;
+use crate::library::LibraryTab;
 use crate::library::{CreativeEntry, DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION};
 use crate::model::creative::EffectPlacement;
 use crate::model::creative::{EffectKind, Joint, Transition};
+use crate::model::effects::BuiltInEffect;
 use crate::model::effects::EffectTarget;
+use crate::model::ids::EffectId;
 use crate::model::ids::{ClipId, TrackId};
 use crate::model::lut::{LutSettings, fitting_input};
 use crate::model::project::{ClipOpError, ClipSpec, Project, stream_of};
 use crate::model::source_color::SourceColor;
 use crate::model::time::{Time, TimeRange, TimeSpan};
 use crate::title_styles::StylePlace;
+use crate::ui::inspector::EffectListRequest;
 use crate::ui::notices;
 use crate::ui::timeline::{CreativeDrop, layer_range};
 use effect_catalog::{Effect, Id};
@@ -194,6 +198,22 @@ impl EditorApp {
         }
     }
 
+    /// Что просят у списка правок клипа.
+    pub(super) fn follow_effect_list(&mut self, request: EffectListRequest) {
+        match request {
+            EffectListRequest::Choose { clip, effect } => {
+                self.state.effect_choice.choose(clip, effect);
+            }
+            EffectListRequest::AddCorrection { clip, placement } => {
+                let kind = EffectKind::from(BuiltInEffect::Correction);
+                self.place_effect(clip, kind, placement);
+            }
+            EffectListRequest::OpenLibrary => {
+                self.state.library.select_tab(LibraryTab::Effects);
+            }
+        }
+    }
+
     fn add_effect(&mut self, selected: &[ClipId], kind: EffectKind) {
         let target = kind.target().unwrap_or(EffectTarget::Picture);
         let Some(clip) = self.controller.document().effect_receiver(selected, target) else {
@@ -204,19 +224,26 @@ impl EditorApp {
             });
             return;
         };
-        let last_effect = |app: &Self| {
-            let clip = app.controller.document().clip(clip)?;
-            Some(clip.effects().instances().last()?.id())
+        self.place_effect(clip, kind, EffectPlacement::Last);
+    }
+
+    /// Ставит эффект на клип и открывает его в инспекторе.
+    fn place_effect(&mut self, clip: ClipId, kind: EffectKind, placement: EffectPlacement) {
+        let effects = |app: &Self| -> Vec<EffectId> {
+            let clip = app.controller.document().clip(clip);
+            let instances = clip.into_iter().flat_map(|clip| clip.effects().instances());
+            instances.map(|effect| effect.id()).collect()
         };
-        let before = last_effect(self);
+        let before = effects(self);
         self.apply_actions(vec![EditorAction::Command(EditorCommand::AddClipEffect {
             clip,
             kind,
-            placement: EffectPlacement::Last,
+            placement,
         })]);
         // На запертой дорожке эффект не появился, и показывать нечего.
-        if let Some(added) = last_effect(self).filter(|added| Some(*added) != before) {
-            self.state.reveal_effect(added);
+        let added = effects(self).into_iter().find(|id| !before.contains(id));
+        if let Some(added) = added {
+            self.state.reveal_effect(clip, added);
         }
     }
 

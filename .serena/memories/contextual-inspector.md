@@ -48,3 +48,8 @@
 - An added effect opens its tab itself (`InspectorTab::of_effects`). Video/Audio end with transitions, fades, speed, global reset. `inspector/info.rs` is read-only.
 - The panel has full window height: `app/inspector_panel.rs::reserve` takes the place before the timeline panel, `show` fills it after timeline actions are applied, so knobs see the fresh document.
 - Tests that need colour or effect knobs call `Window::open_inspector_tab("Color")`.
+
+## List of corrections (2026-12)
+- `inspector/effect_list.rs`: rows in the order of application (dot switches, drag moves, double click renames, right click menu), buttons "+ Correction", "+ Effect". Only the open one shows knobs and masks (`creative.rs`). Requests leave as `EffectListRequest`, `app/creative_actions.rs::follow_effect_list` executes them.
+- Which one is open lives in `state/effect_choice.rs` (`UiState::effect_choice`, per clip). Default: the offered correction, then the first correction, then the first effect. `UiState::reveal_effect(clip, effect)` opens a just added one. Tests that apply `AddClipEffect` past the window must click the row (accessibility role RadioButton).
+- `EffectInstance::title()` = own name (`model/effect_name.rs`, `RenameClipEffect`) or the effect's name. Tests: `app/effect_list_tests.rs`.

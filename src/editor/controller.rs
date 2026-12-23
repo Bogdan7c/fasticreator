@@ -812,6 +812,10 @@ fn run_command(
             .set_clip_effect_enabled(clip, effect, enabled)
             .map(|outcome| edited(outcome, DocumentChange::ClipEffectsChanged { clip }))
             .map_err(CommandError::Clip),
+        EditorCommand::RenameClipEffect { clip, effect, name } => document
+            .rename_clip_effect(clip, effect, name)
+            .map(|outcome| edited(outcome, DocumentChange::ClipEffectsChanged { clip }))
+            .map_err(CommandError::Clip),
         EditorCommand::SetClipEffectKind { clip, effect, kind } => document
             .set_clip_effect_kind(clip, effect, kind)
             .map(|outcome| edited(outcome, DocumentChange::ClipEffectsChanged { clip }))

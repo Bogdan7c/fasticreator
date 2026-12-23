@@ -3,6 +3,7 @@
 //! Сами эффекты и переходы описаны в крейте `effect-catalog`; здесь — то, что хранит документ:
 //! какой эффект назначен клипу или склейке, с какими значениями и в каком порядке.
 
+use crate::model::effect_name::EffectName;
 use crate::model::effects::{BuiltInEffect, EffectTarget};
 use crate::model::ids::{ClipId, EffectId, IdAllocator, TransitionId};
 use crate::model::keyframe::{Easing, KeyframeError, ParameterTracks, TrackEdit};
@@ -49,6 +50,12 @@ impl From<BuiltInEffect> for EffectKind {
 }
 
 impl EffectKind {
+    /// Этот ли встроенный эффект, каких бы значений ни были его ручки.
+    pub fn is(&self, effect: BuiltInEffect) -> bool {
+        let settings = self.settings();
+        settings.is_some_and(|settings| settings.effect().id() == effect.description().id())
+    }
+
     /// На что действует эффект; для неизвестного ответа нет.
     pub fn target(&self) -> Option<EffectTarget> {
         self.settings().map(|settings| settings.effect().target())
@@ -184,6 +191,7 @@ pub struct EffectInstance {
     masks: MaskStack,
     /// Сколько эффект уже идёт к началу клипа: растёт, когда у клипа отрезают начало.
     head_start: Time,
+    name: Option<EffectName>,
 }
 
 /// Ключи ручек одного эффекта.
@@ -198,6 +206,7 @@ impl EffectInstance {
             keyframes: EffectKeyframes::default(),
             masks: MaskStack::default(),
             head_start: Time::ZERO,
+            name: None,
         }
     }
 
@@ -215,7 +224,26 @@ impl EffectInstance {
             keyframes,
             masks,
             head_start: Time::ZERO,
+            name: None,
         }
+    }
+
+    #[must_use]
+    pub(crate) fn named(mut self, name: Option<EffectName>) -> Self {
+        self.name = name;
+        self
+    }
+
+    /// Имя, которое дал пользователь.
+    pub const fn name(&self) -> Option<&EffectName> {
+        self.name.as_ref()
+    }
+
+    /// Как правка называется в списке: своим именем или именем эффекта.
+    pub fn title(&self) -> &str {
+        self.name
+            .as_ref()
+            .map_or(self.kind.label(), EffectName::as_str)
     }
 
     /// Начинает эффект не с нуля. Раньше нуля эффект не начинается.
@@ -400,6 +428,14 @@ impl EffectStack {
         Some(true)
     }
 
+    /// `None` в ответе — такой правки нет.
+    pub(crate) fn rename(&mut self, id: EffectId, name: Option<EffectName>) -> Option<bool> {
+        let instance = self.instance_mut(id)?;
+        let is_changed = instance.name != name;
+        instance.name = name;
+        Some(is_changed)
+    }
+
     pub(crate) fn replace_kind(&mut self, id: EffectId, kind: EffectKind) -> Option<bool> {
         let instance = self
             .instances
@@ -436,25 +472,22 @@ impl EffectStack {
         Some(self.instances.remove(position))
     }
 
+    /// `None` — нет самой правки или соседа, `Some(false)` — она и так стоит на этом месте.
     pub(crate) fn move_to(&mut self, id: EffectId, placement: EffectPlacement) -> Option<bool> {
-        let from = self
-            .instances
-            .iter()
-            .position(|instance| instance.id == id)?;
-        let (mut to, moves_to_last) = match placement {
-            EffectPlacement::Before(other) => (
-                self.instances.iter().position(|item| item.id == other)?,
-                false,
-            ),
-            EffectPlacement::Last => (self.instances.len().saturating_sub(1), true),
+        let position = |id: EffectId| self.instances.iter().position(|item| item.id == id);
+        let from = position(id)?;
+        // Место среди остальных: сама правка на время переноса из списка уходит.
+        let to = match placement {
+            EffectPlacement::Before(other) => {
+                let next = position(other)?;
+                if from < next { next - 1 } else { next }
+            }
+            EffectPlacement::Last => self.instances.len() - 1,
         };
         if from == to {
             return Some(false);
         }
         let instance = self.instances.remove(from);
-        if from < to && !moves_to_last {
-            to = to.saturating_sub(1);
-        }
         self.instances.insert(to, instance);
         Some(true)
     }
@@ -665,5 +698,13 @@ mod tests {
             vec![third, first, second]
         );
         assert_eq!(stack.instance(second).unwrap().kind().label(), "Tint");
+        // Место рядом с самим собой — то же самое место: правкой это не считается.
+        for (id, placement) in [
+            (first, EffectPlacement::Before(second)),
+            (first, EffectPlacement::Before(first)),
+            (second, EffectPlacement::Last),
+        ] {
+            assert_eq!(stack.move_to(id, placement), Some(false));
+        }
     }
 }

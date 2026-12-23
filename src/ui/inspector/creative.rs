@@ -2,27 +2,29 @@
 //!
 //! Ручки эффектов рисует [`super::knobs`] по их описанию.
 
+use super::effect_list::EffectList;
 use super::effect_presets::{self, PresetMenu};
 use super::knob_owner::KnobOwner;
 use super::knobs::{self, KnobPanel};
 use super::live_preview::LivePreview;
 use super::lut::{LutPlace, show_input};
 use super::masks::{MaskPanel, add_mask_menu, show_effect_masks};
-use super::rows::{Edits, section_header};
+use super::rows::Edits;
 use super::selection_view::InspectorSelection;
 use crate::config::AppConfig;
 use crate::editor::EditorCommand;
 use crate::effect_library::EffectLibrary;
 use crate::effect_presets::EffectPresets;
-use crate::model::creative::{EffectInstance, EffectKind, EffectPlacement};
-use crate::model::effects::{BuiltInEffect, EffectTarget};
+use crate::model::creative::{EffectInstance, EffectKind};
+use crate::model::effects::BuiltInEffect;
 use crate::model::ids::EffectId;
 use crate::model::mask::MaskOwner;
 use crate::model::project::Clip;
+use crate::state::effect_choice::{ChosenEffect, EffectChoice, is_correction, offers_correction};
 use crate::state::effect_note::{EffectAction, EffectNote, EffectSubject};
 use crate::ui::effect_menu;
 use crate::widgets::button::{ButtonLook, labelled_button};
-use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_with};
+use crate::widgets::chrome::{IconButtonSpec, icon_button_with};
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::menu::menu_separator;
@@ -45,9 +47,10 @@ pub(super) struct EffectTools<'a> {
     pub(super) notes: &'a HashMap<EffectSubject, Vec<EffectNote>>,
     pub(super) library: &'a EffectLibrary,
     pub(super) presets: &'a EffectPresets,
+    pub(super) choice: &'a EffectChoice,
 }
 
-/// Эффекты одного клипа в порядке применения.
+/// Список правок клипа и ручки той, что открыта.
 pub(super) fn show_effect_stack(
     ui: &mut Ui,
     config: &AppConfig,
@@ -57,84 +60,98 @@ pub(super) fn show_effect_stack(
     availability: Availability,
     edits: &mut Edits,
 ) {
-    let masks = tools.masks;
     let Some(clip) = selection.single_clip() else {
         return;
     };
-    let instances = clip.effects().instances();
-    let offers_correction =
-        clip.accepts_effects_on(EffectTarget::Picture) && !instances.iter().any(is_correction);
-    if instances.is_empty() && !offers_correction {
+    let Some(chosen) = tools.choice.of(clip) else {
         return;
-    }
-    let _ = section_header(ui, config, "Effects", None, availability);
-    if offers_correction {
-        ui.push_id(FIRST_CORRECTION, |ui| {
-            show_offered_correction(ui, config, clip, masks, availability, edits);
-        });
-        ui.add_space(6.0);
-    }
-    for (index, instance) in instances.iter().enumerate() {
-        let scope = if index == 0 && is_correction(instance) {
-            FIRST_CORRECTION
-        } else {
-            ("effect", instance.id().value())
-        };
-        let shown = ui.push_id(scope, |ui| {
-            let neighbours = Neighbours {
-                earlier: index
-                    .checked_sub(1)
-                    .map(|before| EffectPlacement::Before(instances[before].id())),
-                later: (index + 1 < instances.len()).then(|| {
-                    instances
-                        .get(index + 2)
-                        .map_or(EffectPlacement::Last, |next| {
-                            EffectPlacement::Before(next.id())
-                        })
-                }),
+    };
+    let list = EffectList {
+        config,
+        clip,
+        chosen: Some(chosen),
+        offers_correction: offers_correction(clip),
+        availability,
+    };
+    ui.add_space(4.0);
+    list.show(ui, edits);
+    ui.add_space(8.0);
+    ui.separator();
+    ui.add_space(2.0);
+    match chosen {
+        ChosenEffect::Offered => {
+            ui.push_id(FIRST_CORRECTION, |ui| {
+                show_offered_correction(ui, config, clip, tools.masks, availability, edits);
+            });
+        }
+        ChosenEffect::Placed(effect) => {
+            let instances = clip.effects().instances();
+            let Some(index) = instances.iter().position(|item| item.id() == effect) else {
+                return;
+            };
+            let instance = &instances[index];
+            let scope = if index == 0 && is_correction(instance) {
+                FIRST_CORRECTION
+            } else {
+                ("effect", effect.value())
             };
             let owner = KnobOwner::Clip {
                 selection,
                 clip,
                 instance,
             };
-            let row = EffectRow {
-                clip,
-                instance,
-                neighbours: &neighbours,
-                masks,
-                library: tools.library,
-                presets: PresetMenu {
-                    config,
-                    owner,
-                    presets: tools.presets,
-                    availability,
-                },
-            };
-            effect_header(ui, config, &row, availability, edits);
-            show_notes(ui, config, tools, owner, availability, edits);
-            let panel = KnobPanel {
-                config,
-                owner,
-                availability,
-                frame_aspect: masks.frame.aspect_ratio(),
-            };
-            effect_parameters(ui, &panel, edits);
-            let owner = MaskOwner::Effect(instance.id());
-            show_effect_masks(ui, config, selection, owner, masks, availability, edits);
-        });
-        if reveal == Some(instance.id()) {
-            shown.response.scroll_to_me(Some(Align::Center));
+            ui.push_id(scope, |ui| {
+                show_placed_effect(ui, config, owner, tools, reveal, availability, edits);
+            });
         }
-        ui.add_space(6.0);
     }
 }
 
-fn is_correction(instance: &EffectInstance) -> bool {
-    let settings = instance.kind().settings();
-    settings.is_some_and(|settings| {
-        settings.effect().id() == BuiltInEffect::Correction.description().id()
-    })
+/// Имя открытой правки, её ручки и маски.
+fn show_placed_effect(
+    ui: &mut Ui,
+    config: &AppConfig,
+    owner: KnobOwner<'_>,
+    tools: EffectTools<'_>,
+    reveal: Option<EffectId>,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    let KnobOwner::Clip {
+        selection,
+        clip,
+        instance,
+    } = owner
+    else {
+        return;
+    };
+    let masks = tools.masks;
+    let row = EffectRow {
+        clip,
+        instance,
+        masks,
+        library: tools.library,
+        presets: PresetMenu {
+            config,
+            owner,
+            presets: tools.presets,
+            availability,
+        },
+    };
+    let header = ui.scope(|ui| effect_header(ui, config, &row, availability, edits));
+    if reveal == Some(instance.id()) {
+        header.response.scroll_to_me(None);
+    }
+    show_notes(ui, config, tools, owner, availability, edits);
+    let panel = KnobPanel {
+        config,
+        owner,
+        availability,
+        frame_aspect: masks.frame.aspect_ratio(),
+    };
+    effect_parameters(ui, &panel, edits);
+    let owner = MaskOwner::Effect(instance.id());
+    show_effect_masks(ui, config, selection, owner, masks, availability, edits);
 }
 
 /// Коррекция, готовая к работе: на клип она ложится от первого движения любой ручки, искать её в
@@ -161,17 +178,10 @@ fn show_offered_correction(
     knobs::show(ui, &panel, edits);
 }
 
-/// Куда эффект можно передвинуть; `None` — он уже с краю.
-struct Neighbours {
-    earlier: Option<EffectPlacement>,
-    later: Option<EffectPlacement>,
-}
-
 /// Строка с именем эффекта и его кнопками.
 struct EffectRow<'a> {
     clip: &'a Clip,
     instance: &'a EffectInstance,
-    neighbours: &'a Neighbours,
     masks: MaskPanel<'a>,
     library: &'a EffectLibrary,
     presets: PresetMenu<'a>,
@@ -186,7 +196,6 @@ fn effect_header(
 ) {
     let EffectRow {
         instance,
-        neighbours,
         masks,
         library,
         ..
@@ -195,41 +204,15 @@ fn effect_header(
     let is_known = instance.kind().target().is_some();
     let accepts_masks = effect_row.clip.accepts_masks() && is_known;
     let effect = instance.id();
-    let label = instance.kind().label();
+    let title = instance.title();
     ui.horizontal(|row| {
         row.set_height(HEADER_HEIGHT);
-        let state = Selection::of(instance.enabled());
-        if toggle_switch_with(row, state, label, availability, config).clicked() {
-            edits.commands.push(EditorCommand::SetClipEffectEnabled {
-                clip,
-                effect,
-                enabled: !instance.enabled(),
-            });
-        }
         row.with_layout(Layout::right_to_left(Align::Center), |end| {
             end.add_space(4.0);
             if small_button(end, IconKind::Trash, "Remove effect", availability, config) {
                 edits
                     .commands
                     .push(EditorCommand::RemoveClipEffect { clip, effect });
-            }
-            // Рисуем справа налево: на экране сначала «выше», потом «ниже».
-            for (placement, icon, hint) in [
-                (neighbours.later, IconKind::MoveDown, "Apply later"),
-                (neighbours.earlier, IconKind::MoveUp, "Apply earlier"),
-            ] {
-                let Some(placement) = placement else {
-                    // Место остаётся пустым, чтобы стрелки соседних эффектов стояли столбиком.
-                    end.add_space(ICON_BUTTON + end.spacing().item_spacing.x);
-                    continue;
-                };
-                if small_button(end, icon, hint, availability, config) {
-                    edits.commands.push(EditorCommand::MoveClipEffect {
-                        clip,
-                        effect,
-                        placement,
-                    });
-                }
             }
             show_effect_menu(end, &effect_row.presets, library, edits);
             // Маска ограничивает место на картинке: у звукового эффекта его нет.
@@ -241,8 +224,8 @@ fn effect_header(
             }
             // Имя занимает остаток строки: у таблиц цвета оно бывает длиннее самой панели.
             end.with_layout(Layout::left_to_right(Align::Center), |rest| {
-                let name = RichText::new(label).color(config.theme.text_primary);
-                rest.add(Label::new(name).truncate()).on_hover_text(label);
+                let name = RichText::new(title).color(config.theme.text_primary);
+                rest.add(Label::new(name).truncate()).on_hover_text(title);
             });
         });
     });

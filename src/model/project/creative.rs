@@ -6,6 +6,7 @@
 //! устойчивые IDs и доступный материал.
 
 use crate::model::creative::{EffectKind, EffectPlacement};
+use crate::model::effect_name::EffectName;
 use crate::model::effects::EffectTarget;
 use crate::model::ids::{ClipId, EffectId};
 use crate::model::media::MediaKind;
@@ -73,6 +74,24 @@ impl Project {
             .set_enabled(effect, enabled)
             .ok_or(ClipOpError::EffectNotFound { effect })?;
         Ok(if changed {
+            EditOutcome::Changed
+        } else {
+            EditOutcome::Unchanged
+        })
+    }
+
+    /// Даёт правке своё имя или возвращает ей имя эффекта.
+    pub fn rename_clip_effect(
+        &mut self,
+        clip_id: ClipId,
+        effect: EffectId,
+        name: Option<EffectName>,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let stack = &mut self.editable_clip_mut(clip_id)?.effects;
+        let is_changed = stack
+            .rename(effect, name)
+            .ok_or(ClipOpError::EffectNotFound { effect })?;
+        Ok(if is_changed {
             EditOutcome::Changed
         } else {
             EditOutcome::Unchanged

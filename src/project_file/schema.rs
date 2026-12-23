@@ -366,6 +366,9 @@ pub struct EffectFile {
     pub id: u64,
     pub kind: EffectKindFile,
     pub enabled: bool,
+    /// Имя, которое дал пользователь.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// Анимация ручек эффекта.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub animation: Vec<AnimatedParameterFile<KnobValueFile>>,

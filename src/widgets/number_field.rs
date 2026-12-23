@@ -710,8 +710,8 @@ pub(crate) fn parse_value(text: &str) -> Option<f64> {
         .filter(|value| value.is_finite())
 }
 
-/// Выделить весь текст поля: первый же ввод заменяет прежнее число.
-fn select_all(ui: &Ui, id: Id, text: &str) {
+/// Выделить весь текст поля: первый же ввод заменяет прежнее.
+pub(crate) fn select_all(ui: &Ui, id: Id, text: &str) {
     // Состояние текстового ввода egui: у него хранится выделение.
     let Some(mut state) = TextEdit::load_state(ui.ctx(), id) else {
         // Без состояния выделять нечего: ввод ещё не создал его.

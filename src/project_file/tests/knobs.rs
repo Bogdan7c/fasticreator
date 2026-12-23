@@ -1,6 +1,7 @@
 //! Ручки эффектов в файле: значения всех видов и настройки эффекта, которого в программе нет.
 use crate::model::{
     creative::{EffectInstance, EffectKind},
+    effect_name::EffectName,
     effects::BuiltInEffect,
     ids::{ClipId, EffectId},
     keyframe::KeyframeParameter,
@@ -253,4 +254,16 @@ fn sound_effects_are_not_copied() {
         file.kind,
         EffectKindFile::BuiltIn { copy: None, .. }
     ));
+}
+
+#[test]
+fn a_name_given_to_a_correction_survives_the_file() {
+    let (mut project, clip, effect) = project_with(EffectKind::from(BuiltInEffect::Correction));
+    assert!(effect_file(&mut file_of(&project)).get("name").is_none());
+    let name = EffectName::new("Skin");
+    project.rename_clip_effect(clip, effect, name).unwrap();
+    let opened = reopen(&file_of(&project)).unwrap();
+    assert_eq!(opened, project);
+    let restored = opened.clip(clip).unwrap().effects().instance(effect);
+    assert_eq!(restored.unwrap().title(), "Skin");
 }

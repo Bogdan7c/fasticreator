@@ -1846,6 +1846,8 @@ mod clean_voice_tests;
 #[cfg(test)]
 mod editing_tests;
 #[cfg(test)]
+mod effect_list_tests;
+#[cfg(test)]
 mod range_tests;
 #[cfg(test)]
 mod shape_knob_tests;

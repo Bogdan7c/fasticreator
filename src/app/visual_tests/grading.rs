@@ -57,3 +57,23 @@ pub(super) fn gallery(mode: Evidence) {
         evidence(&mut ui, name, mode);
     }
 }
+
+/// Кривая, сетка и градиент. Ручки видны у той правки, которую добавили последней.
+pub(super) fn shapes(mode: Evidence) {
+    let mut ui = harness_with(FixtureId::Demo, Vec2::new(1360.0, 1100.0), DARK);
+    selected_video(&mut ui);
+    for (effect, name) in [
+        ("curves", "curve-knobs"),
+        ("warp", "mesh-knobs"),
+        ("gradient_map", "gradient-knobs"),
+    ] {
+        let effect = built_in::effect(knob(effect)).expect("такой эффект встроен");
+        ui.state_mut()
+            .add_effect_to_selection(EffectKind::from(effect));
+        settle(&mut ui);
+        ui.state_mut().wait_for_effect_trials();
+        ui.remove_cursor();
+        settle(&mut ui);
+        evidence(&mut ui, name, mode);
+    }
+}

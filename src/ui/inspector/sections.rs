@@ -5,6 +5,7 @@
 
 use super::blend::show_blend_mode;
 use super::masks::{MaskPanel, show_clip_masks};
+use crate::state::effect_choice::EffectChoice;
 use egui::{Button, Ui};
 use std::collections::HashMap;
 
@@ -60,6 +61,7 @@ pub(crate) struct ToolPanels<'a> {
     pub(crate) effects: &'a EffectLibrary,
     pub(crate) effect_notes: &'a HashMap<EffectSubject, Vec<EffectNote>>,
     pub(crate) effect_presets: &'a EffectPresets,
+    pub(crate) effect_choice: &'a EffectChoice,
 }
 
 impl<'a> ToolPanels<'a> {
@@ -69,6 +71,7 @@ impl<'a> ToolPanels<'a> {
             notes: self.effect_notes,
             library: self.effects,
             presets: self.effect_presets,
+            choice: self.effect_choice,
         }
     }
 }
@@ -242,6 +245,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         mask,
         title,
         effect,
+        effect_list,
         preset,
         preview,
         play,
@@ -267,6 +271,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         mask,
         title,
         effect,
+        effect_list,
         preset,
         preview,
         play,

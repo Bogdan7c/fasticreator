@@ -107,17 +107,17 @@
     },
     {
       "file": "easing-menu.png",
-      "sha256": "f3123c958126dbd837b0adaabbe369f8c071a97ef76711c2e73e66410024fd6d",
+      "sha256": "69f27769c838171a4bcd3c4014eb8d0a70299fbb7e8b5250a99f19634655cb07",
       "pixels": "1360x780"
     },
     {
       "file": "effect-knobs.png",
-      "sha256": "daad8e6a4818fcdc801dd9015a005f5ffa2c27d077db6950cb3257f10278ee86",
+      "sha256": "ab4ac929b33dd2b36aea74e763d9bd22ff2df3287aecce486c1a1cdaf38e9943",
       "pixels": "1360x1240"
     },
     {
       "file": "effects.png",
-      "sha256": "2bf49529611cdf79a5a5bf32e6636be3f795ae235e0c0e5993e4cfc72f466fec",
+      "sha256": "7a0741a1400e2beec3b51b04f7b81ba65b136badede7de0a354a595c33d94ae1",
       "pixels": "1360x780"
     },
     {
@@ -212,7 +212,7 @@
     },
     {
       "file": "keyframes.png",
-      "sha256": "a9d04a66282cb3d24de7a6aa099067df7c2458a64ed78a9430864078a5c14ffc",
+      "sha256": "b7720c191e440199898dcffd56fe45fb9100c0952b6de181ede426fbda570e17",
       "pixels": "1360x780"
     },
     {
@@ -306,11 +306,6 @@
       "pixels": "1360x780"
     },
     {
-      "file": "shape-knobs.png",
-      "sha256": "61a5c6686a2cce1ba1e27411e35bd35797fbc0405581ff73546c2ea0a1907141",
-      "pixels": "1360x1700"
-    },
-    {
       "file": "speed-line.png",
       "sha256": "6052ec5a992b6b9330bec72a48fbe3420f09411b6c52b8d67b6af6ca72993475",
       "pixels": "1360x780"
@@ -362,18 +357,33 @@
     },
     {
       "file": "wheels.png",
-      "sha256": "a6d5e9da5a4ce1cebc8c385ce4ac054b651da7927825880eabc5e3cf11250ef1",
+      "sha256": "9b0673a19483a6003e08e36c2dc136421589c0f142969a4f0820207933132392",
       "pixels": "1360x1100"
     },
     {
       "file": "light-wheels.png",
-      "sha256": "63d1b133be51d92022cc30e0eb243ce562ab2623d3725856803930cdb8e20968",
+      "sha256": "e543b07dbfb4f35ba870499b69350ff1ac5e7abafcbc831fa9c9658e9362969c",
       "pixels": "1360x1100"
     },
     {
       "file": "wheels-low-window.png",
-      "sha256": "4bdb8a773e00bd3b2ef1c8a5f73c1bc88d6d50dbc49f9227f6e729edd26f37c0",
+      "sha256": "ec2be6fde4a480243e520f8730353477f699fa6f65c2b2b301aff97bee07e616",
       "pixels": "1280x640"
+    },
+    {
+      "file": "curve-knobs.png",
+      "sha256": "86a8db918b9428153b774cdaa82caddb895c32069e951202a9e28c52bbf59053",
+      "pixels": "1360x1100"
+    },
+    {
+      "file": "mesh-knobs.png",
+      "sha256": "29fe19c1f0e70371aed597137073bd013e37041b49363674b0d0af077b22e2d7",
+      "pixels": "1360x1100"
+    },
+    {
+      "file": "gradient-knobs.png",
+      "sha256": "4772d32babbc036eb6b459f52f1d7e0c2d7810e7780a3da7a1d9be97f0b487d4",
+      "pixels": "1360x1100"
     }
   ],
   "branding_review": "Fasticut rename: all 34 candidates compared against the pre-rename HEAD rendered in the same environment. At 3% pixel tolerance, differences occur only in the bottom status bar. Geometry and interactions unchanged."

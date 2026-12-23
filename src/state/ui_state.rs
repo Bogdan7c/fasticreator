@@ -15,6 +15,7 @@ use super::{
 };
 use crate::effect_library::EffectLibrary;
 use crate::effect_presets::EffectPresets;
+use crate::state::effect_choice::{ChosenEffect, EffectChoice};
 use crate::state::effect_tile::{EffectTile, TileKey};
 use crate::title_styles::TitleStyles;
 use std::collections::HashMap;
@@ -80,6 +81,8 @@ pub struct UiState {
     pub effect_notes: HashMap<EffectSubject, Vec<EffectNote>>,
     /// Сохранённые наборы настроек эффектов.
     pub effect_presets: EffectPresets,
+    /// Какая правка открыта у каждого клипа.
+    pub effect_choice: EffectChoice,
     /// Готовые плитки эффектов библиотеки.
     pub effect_tiles: HashMap<TileKey, EffectTile>,
     /// Открытое окно с файлами эффекта.
@@ -109,8 +112,10 @@ impl UiState {
         self.project_name = name.into();
     }
 
-    /// Показать эффект в инспекторе: без этого он добавляется ниже видимой части панели.
-    pub fn reveal_effect(&mut self, effect: EffectId) {
+    /// Открыть в инспекторе только что добавленный эффект.
+    pub fn reveal_effect(&mut self, clip: ClipId, effect: EffectId) {
+        self.effect_choice
+            .choose(clip, ChosenEffect::Placed(effect));
         self.added_effect = Some(effect);
     }
 

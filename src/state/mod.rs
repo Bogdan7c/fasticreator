@@ -10,6 +10,7 @@ pub mod ui_state;
 // Реэкспорт корневого состояния для удобных путей `state::UiState`.
 pub use ui_state::{EditorInputZone, UiState};
 /// Пояснения к эффектам.
+pub mod effect_choice;
 pub mod effect_note;
 pub mod effect_source;
 pub mod effect_tile;

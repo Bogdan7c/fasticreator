@@ -230,27 +230,6 @@ fn mask_gallery(mode: Evidence) {
     evidence(&mut ui, "blend-list", mode);
 }
 
-/// Кривая, градиент и сетка одна под другой.
-fn shape_gallery(mode: Evidence) {
-    let mut ui = harness(
-        FixtureId::Demo,
-        Vec2::new(1360.0, 1700.0),
-        UiScale::Percent100,
-    );
-    selected_video(&mut ui);
-    for name in ["curves", "warp", "gradient_map"] {
-        let effect = effect_catalog::built_in::effect(crate::test_support::knob(name));
-        let effect = effect.expect("такой эффект встроен");
-        ui.state_mut()
-            .add_effect_to_selection(crate::model::creative::EffectKind::from(effect));
-    }
-    settle(&mut ui);
-    ui.state_mut().wait_for_effect_trials();
-    ui.remove_cursor();
-    settle(&mut ui);
-    evidence(&mut ui, "shape-knobs", mode);
-}
-
 fn state_gallery(mode: Evidence) {
     mask_gallery(mode);
     grading::gallery(mode);
@@ -293,7 +272,7 @@ fn state_gallery(mode: Evidence) {
     ui.remove_cursor();
     settle(&mut ui);
     evidence(&mut ui, "effect-knobs", mode);
-    shape_gallery(mode);
+    grading::shapes(mode);
     // Каждое editing-состояние имеет отдельный document/context: соседний snapshot
     // не наследует открытые lanes, selection, hover или историю предыдущего сценария.
     let mut ui = harness(

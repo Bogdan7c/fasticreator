@@ -136,7 +136,7 @@ impl Clip {
             KeyframeParameter::Effect { effect, key } => {
                 let instance = self.effects.instance(effect)?;
                 let knob = instance.knob(key)?;
-                Some(format!("{}: {}", instance.kind().label(), knob.name()))
+                Some(format!("{}: {}", instance.title(), knob.name()))
             }
             KeyframeParameter::Mask { mask, parameter } => {
                 let shape = self.mask(mask)?.shape().label();
