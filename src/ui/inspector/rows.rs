@@ -1,5 +1,6 @@
 //! Общие строки инспектора: заголовок секции и «название, ползунок, число».
 
+use super::effect_presets::PresetRequest;
 use super::live_preview::LivePreview;
 use super::masks::MaskRequest;
 use super::selection_view::PropertyValue;
@@ -86,6 +87,7 @@ pub(super) struct Edits {
     pub(super) title: Option<TitleRequest>,
     /// Что просят сделать с эффектом, кроме правки ручек.
     pub(super) effect: Option<(EffectId, EffectAction)>,
+    pub(super) preset: Option<PresetRequest>,
     pub(super) preview: Option<LivePreview>,
     /// Отрезок монтажа, который нужно проиграть: показать анимацию.
     pub(super) play: Option<TimeRange>,

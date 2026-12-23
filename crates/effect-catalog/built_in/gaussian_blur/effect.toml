@@ -3,6 +3,7 @@ id = "gaussian_blur"
 name = "Gaussian blur"
 about = "Blurs the picture evenly in all directions"
 category = "Blur"
+tags = ["soft", "defocus", "out of focus"]
 
 [[knob]]
 id = "radius"

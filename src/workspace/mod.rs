@@ -232,6 +232,13 @@ impl Workspace {
         self.pending_at = Some(0.0);
     }
 
+    /// Избранные эффекты переживают перезапуск.
+    pub fn remember_favorite_effects(&mut self, names: Vec<String>) {
+        self.settings.favorite_effects = names;
+        // Начало отсчёта часов кадра: этот срок уже наступил.
+        self.pending_at = Some(0.0);
+    }
+
     /// Выбор модели речи переживает перезапуск. Запись уходит на ближайшем кадре.
     pub fn remember_speech_model(&mut self, id: String) {
         self.settings.speech_model = Some(id);
@@ -387,6 +394,7 @@ impl Workspace {
             theme: self.settings.theme,
             autosave: self.settings.autosave,
             hover_previews: self.settings.hover_previews,
+            favorite_effects: std::mem::take(&mut self.settings.favorite_effects),
             speech_model: self.settings.speech_model.take(),
             keep_music: self.settings.keep_music,
             gaps: self.settings.gaps,

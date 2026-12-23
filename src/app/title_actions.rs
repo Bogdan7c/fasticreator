@@ -6,6 +6,7 @@ use crate::{
         project::{Clip, Project},
         text::{FontChange, TextEdit},
     },
+    personal_file::KeepError,
     ui::{
         inspector::{FontTarget, LivePreview, TitleRequest},
         notices,
@@ -23,23 +24,20 @@ impl EditorApp {
             TitleRequest::ImportFont(target) => self.ask_for_file(FilePurpose::Font(target)),
             TitleRequest::SaveStyle(template) => {
                 let saved = self.state.title_styles.save(*template);
-                self.explain_style(saved, "Style saved.");
+                self.explain_keeping(saved, "Style saved.");
             }
             TitleRequest::ForgetStyle(name) => {
                 let forgotten = self.state.title_styles.forget(&name);
-                self.explain_style(forgotten, "Style deleted.");
+                self.explain_keeping(forgotten, "Style deleted.");
             }
         }
     }
 
-    fn explain_style(
-        &mut self,
-        result: Result<(), crate::title_styles::StyleError>,
-        done: &'static str,
-    ) {
+    /// Говорит, чем кончилось сохранение личной вещи.
+    pub(super) fn explain_keeping(&mut self, result: Result<(), KeepError>, done: &'static str) {
         match result {
             Ok(()) => self.state.notify(done),
-            Err(error) => self.state.notify(notices::style_error_text(&error)),
+            Err(error) => self.state.notify(notices::keep_error_text(&error)),
         }
     }
 

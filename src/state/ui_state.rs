@@ -13,6 +13,7 @@ use super::{
     timeline::TimelineState, title_tool::TitleTool,
 };
 use crate::effect_library::EffectLibrary;
+use crate::effect_presets::EffectPresets;
 use crate::state::effect_tile::EffectTile;
 use crate::title_styles::TitleStyles;
 use effect_catalog::Fingerprint;
@@ -77,6 +78,8 @@ pub struct UiState {
     pub voice_cleaning: HashMap<ClipId, VoiceCleaningView>,
     /// Пояснения к эффектам выбранных клипов: проба, цена, другая версия в библиотеке.
     pub effect_notes: HashMap<EffectId, Vec<EffectNote>>,
+    /// Сохранённые наборы настроек эффектов.
+    pub effect_presets: EffectPresets,
     /// Готовые плитки эффектов библиотеки.
     pub effect_tiles: HashMap<Fingerprint, EffectTile>,
     /// Открытое окно с файлами эффекта.

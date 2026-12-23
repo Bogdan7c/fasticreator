@@ -7,10 +7,12 @@ mod shortened;
 mod sound_keeper;
 mod transcript;
 
+use effect_catalog::Id;
 use egui::{Key, Modifiers, ViewportCommand};
 
 use crate::config::{AppConfig, AppTheme};
 use crate::editor::CompoundEdit;
+use crate::effect_presets::EffectPresets;
 use crate::model::project::SequenceId;
 use crate::state::effect_note::EffectSubject;
 use crate::state::sequence::SequenceTrail;
@@ -237,7 +239,10 @@ impl EditorApp {
         let mut app = Self::build(config, document, store, services);
         app.fonts = FontShelf::system();
         app.state.library.hover_previews = app.workspace.settings().hover_previews;
+        let favorites = app.workspace.settings().favorite_effects.iter();
+        app.state.library.favorites = favorites.filter_map(|name| Id::new(name)).collect();
         app.data_folder = crate::font_shelf::data_folder();
+        app.state.effect_presets = EffectPresets::load(settings_folder.clone());
         app.state.title_styles = TitleStyles::load(settings_folder);
         app.watch_own_effects(wake)?;
         if let Some(path) = run.project_path {
@@ -1370,6 +1375,7 @@ impl EditorApp {
                 LibraryAction::AddClipEffect { effect } => self.add_library_effect(effect),
                 LibraryAction::OpenEffectFolder(folder) => self.open_effect_folder(folder),
                 LibraryAction::PreviewEffect { effect } => self.hovered_effect = Some(effect),
+                LibraryAction::ToggleFavorite { effect } => self.toggle_favorite_effect(effect),
                 LibraryAction::UseEffect { effect, action } => {
                     self.apply_effect_action(EffectSubject::Library(effect), action)
                 }

@@ -11,7 +11,7 @@ use crate::{
         effect_note::{EffectAction, EffectSubject},
         effect_source::EffectSource,
     },
-    ui::notices,
+    ui::{inspector::PresetRequest, notices},
 };
 use effect_catalog::{Effect, EffectFiles, Id};
 use std::{path::Path, sync::Arc};
@@ -163,6 +163,33 @@ impl EditorApp {
             Err(error) => format!("The effect could not be saved: {error}."),
         };
         self.state.notify(text);
+    }
+
+    pub(super) fn follow_preset_request(&mut self, request: PresetRequest) {
+        let presets = &mut self.state.effect_presets;
+        match request {
+            PresetRequest::Save {
+                effect,
+                name,
+                values,
+            } => {
+                let saved = presets.save(effect, &name, values);
+                self.explain_keeping(saved, "Preset saved.");
+            }
+            PresetRequest::Forget { effect, name } => {
+                let forgotten = presets.forget(effect, &name);
+                self.explain_keeping(forgotten, "Preset deleted.");
+            }
+        }
+    }
+
+    pub(super) fn toggle_favorite_effect(&mut self, effect: Id) {
+        let favorites = &mut self.state.library.favorites;
+        if !favorites.remove(&effect) {
+            favorites.insert(effect);
+        }
+        let names = favorites.iter().map(|id| id.as_str().to_owned());
+        self.workspace.remember_favorite_effects(names.collect());
     }
 
     pub(super) fn show_effect_source(&mut self, ui: &mut egui::Ui) {

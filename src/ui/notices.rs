@@ -27,7 +27,7 @@ use crate::editor::{
 use crate::font_shelf::ShelfError;
 use crate::model::error::ModelError;
 use crate::model::text::TextEditError;
-use crate::title_styles::StyleError;
+use crate::personal_file::KeepError;
 // Импортируем причины отказа команд маркеров.
 use crate::model::marker::MarkerOpError;
 // Импортируем причины отказа команд источников.
@@ -490,14 +490,15 @@ pub(crate) fn lut_error_text(error: &LutFileError) -> String {
     }
 }
 
-pub fn style_error_text(error: &StyleError) -> String {
+/// Почему не сохранился стиль или набор настроек.
+pub fn keep_error_text(error: &KeepError) -> String {
     match error {
-        StyleError::NoName => "Give the style a name.".to_owned(),
-        StyleError::Unreadable(path) => format!(
-            "{} could not be read, so your styles were left as they are.",
+        KeepError::NoName => "Give it a name.".to_owned(),
+        KeepError::Unreadable(path) => format!(
+            "{} could not be read, so it was left as it is.",
             path.display()
         ),
-        StyleError::NotWritten(reason) => format!("Could not save the style: {reason}"),
+        KeepError::NotWritten(reason) => format!("Could not save: {reason}"),
     }
 }
 

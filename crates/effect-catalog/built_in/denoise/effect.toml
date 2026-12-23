@@ -3,6 +3,7 @@ id = "denoise"
 name = "Noise removal"
 about = "Smooths grain and noise while keeping edges"
 category = "Detail"
+tags = ["denoise", "grain", "clean"]
 
 [[knob]]
 id = "strength"

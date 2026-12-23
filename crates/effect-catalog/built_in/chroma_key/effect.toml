@@ -3,6 +3,7 @@ id = "chroma_key"
 name = "Green screen"
 about = "Makes one color transparent to replace the background"
 category = "Keying"
+tags = ["greenscreen", "chroma key", "background", "cutout"]
 
 [[knob]]
 id = "hue"

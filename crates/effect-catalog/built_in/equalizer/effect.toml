@@ -3,6 +3,7 @@ id = "equalizer"
 name = "Equalizer"
 about = "Changes the balance of low, middle and high sounds"
 category = "Sound"
+tags = ["eq", "bass", "treble"]
 applies_to = "sound"
 
 [[knob]]

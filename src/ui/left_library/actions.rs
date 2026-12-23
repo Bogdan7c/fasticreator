@@ -144,6 +144,10 @@ pub enum LibraryAction {
     PreviewEffect {
         effect: Id,
     },
+    /// Добавить эффект в избранное или убрать оттуда.
+    ToggleFavorite {
+        effect: Id,
+    },
     /// Пункт меню эффекта, который лежит в библиотеке.
     UseEffect {
         effect: Id,

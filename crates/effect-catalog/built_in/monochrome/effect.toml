@@ -3,6 +3,7 @@ id = "monochrome"
 name = "Black & white"
 about = "Removes all color and keeps the brightness"
 category = "Color"
+tags = ["grayscale", "desaturate", "bw"]
 
 [[pass]]
 shader = "monochrome.wgsl"

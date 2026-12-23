@@ -2,6 +2,7 @@
 //!
 //! Ручки эффектов рисует [`super::knobs`] по их описанию.
 
+use super::effect_presets::{self, PresetMenu};
 use super::knobs::{self, KnobPanel};
 use super::live_preview::LivePreview;
 use super::lut::{LutPlace, show_input};
@@ -12,6 +13,7 @@ use crate::config::AppConfig;
 use crate::editor::EditorCommand;
 use crate::editor::transition_edit::{longest_transition, remove_transition, resize_transition};
 use crate::effect_library::EffectLibrary;
+use crate::effect_presets::EffectPresets;
 use crate::model::creative::{
     EffectInstance, EffectKind, EffectPlacement, Transition, TransitionKind,
 };
@@ -27,8 +29,8 @@ use crate::widgets::chrome::SliderScale;
 use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_with};
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
-use crate::widgets::menu::menu_marked_row;
-use egui::{Align, Label, Layout, Popup, RichText, Ui, Vec2};
+use crate::widgets::menu::{menu_marked_row, menu_separator};
+use egui::{Align, Label, Layout, Popup, PopupCloseBehavior, RichText, Ui, Vec2};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -43,6 +45,7 @@ pub(super) struct EffectTools<'a> {
     pub(super) masks: MaskPanel<'a>,
     pub(super) notes: &'a HashMap<EffectId, Vec<EffectNote>>,
     pub(super) library: &'a EffectLibrary,
+    pub(super) presets: &'a EffectPresets,
 }
 
 /// Эффекты одного клипа в порядке применения.
@@ -84,6 +87,14 @@ pub(super) fn show_effect_stack(
                 neighbours: &neighbours,
                 masks,
                 library: tools.library,
+                presets: PresetMenu {
+                    config,
+                    selection,
+                    clip,
+                    instance,
+                    presets: tools.presets,
+                    availability,
+                },
             };
             effect_header(ui, config, &row, availability, edits);
             for note in tools.notes.get(&instance.id()).into_iter().flatten() {
@@ -113,6 +124,7 @@ struct EffectRow<'a> {
     neighbours: &'a Neighbours,
     masks: MaskPanel<'a>,
     library: &'a EffectLibrary,
+    presets: PresetMenu<'a>,
 }
 
 fn effect_header(
@@ -168,7 +180,7 @@ fn effect_header(
                     });
                 }
             }
-            show_effect_menu(end, config, instance, library, availability, edits);
+            show_effect_menu(end, &effect_row.presets, library, edits);
             // Маска ограничивает место на картинке: у звукового эффекта его нет.
             if accepts_masks {
                 let hint = "Limit the effect with a mask";
@@ -194,27 +206,41 @@ fn effect_header(
 /// Кнопка с меню эффекта. Нечего предложить — нет и кнопки.
 fn show_effect_menu(
     ui: &mut Ui,
-    config: &AppConfig,
-    instance: &EffectInstance,
+    presets: &PresetMenu<'_>,
     library: &EffectLibrary,
-    availability: Availability,
     edits: &mut Edits,
 ) {
+    let PresetMenu {
+        config,
+        instance,
+        availability,
+        ..
+    } = *presets;
     let mut offers = library.offers_for_placed(instance.kind());
     if !availability.is_enabled() {
         // На запертой дорожке эффект не меняется, но посмотреть и забрать его можно.
         offers.retain(|offer| !offer.changes_the_clip());
     }
-    if offers.is_empty() {
+    let preset_owner = effect_presets::owner(instance);
+    if offers.is_empty() && preset_owner.is_none() {
         return;
     }
     let hint = "More effect actions";
     let button = icon_response(ui, IconKind::Menu, hint, Availability::enabled(), config);
-    Popup::menu(&button).show(|menu| {
+    let popup = Popup::menu(&button);
+    // Щелчок по полю имени не должен закрывать меню; пункты закрывают его сами.
+    let popup = popup.close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+    popup.show(|menu| {
         menu.set_min_width(EFFECT_MENU_WIDTH);
         menu.spacing_mut().item_spacing.y = 2.0;
         if let Some(action) = effect_menu::rows(menu, &offers, config) {
             edits.effect = Some((instance.id(), action));
+        }
+        if let Some(effect) = preset_owner {
+            if !offers.is_empty() {
+                menu_separator(menu, config);
+            }
+            effect_presets::show(menu, &button, presets, effect, edits);
         }
     });
 }

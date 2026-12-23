@@ -8,11 +8,14 @@
 mod blend;
 mod color_button;
 mod compound;
+/// Наборы настроек эффектов.
+mod effect_presets;
 mod keys;
 mod knobs;
 mod live_preview;
 mod lut;
 mod masks;
+mod name_field;
 mod rows;
 mod sections;
 mod source_color;
@@ -24,6 +27,7 @@ mod creative;
 mod selection_view;
 mod speed_presets;
 
+pub use effect_presets::PresetRequest;
 pub use live_preview::{LivePreview, PreviewPlace};
 pub use masks::MaskRequest;
 pub use titles::{FontTarget, TitleRequest};
@@ -40,6 +44,8 @@ pub struct InspectorOutcome {
     pub title: Option<TitleRequest>,
     /// Что просят сделать с эффектом, кроме правки ручек.
     pub effect: Option<(EffectId, EffectAction)>,
+    /// Что сделать с набором настроек эффекта.
+    pub preset: Option<PresetRequest>,
     /// Правка под мышью: её видно в просмотре до щелчка.
     pub preview: Option<LivePreview>,
     /// Отрезок, который нужно проиграть: показать анимацию титра.
@@ -122,6 +128,7 @@ pub fn show(
         cleaning: &state.voice_cleaning,
         effects: &state.effects,
         effect_notes: &state.effect_notes,
+        effect_presets: &state.effect_presets,
     };
     let mut outcome = sections::show(ui, config, &selection, transitions, panels, added);
     outcome.actions.extend(name);

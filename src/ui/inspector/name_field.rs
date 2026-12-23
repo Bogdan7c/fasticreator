@@ -1,0 +1,50 @@
+//! Поле имени во всплывающем окне: так называют стиль титра или набор настроек.
+use crate::{
+    config::AppConfig,
+    theme::shape::BUTTON_HEIGHT,
+    widgets::{
+        button::{ButtonLook, labelled_button},
+        control::Availability,
+    },
+};
+use egui::{Key, Response, TextEdit, Ui};
+
+const NAME_WIDTH: f32 = 180.0;
+
+pub(super) struct NameField {
+    pub(super) field: Response,
+    /// Имя подтвердили кнопкой или клавишей Enter. Пустым оно не бывает.
+    pub(super) entered: Option<String>,
+}
+
+/// `opener` — кнопка, которая открыла окно: каждый раз имя начинают с чистого листа.
+pub(super) fn show(ui: &mut Ui, opener: &Response, hint: &str, config: &AppConfig) -> NameField {
+    let id = ui.id().with(hint);
+    let mut name = if opener.clicked() {
+        String::new()
+    } else {
+        let kept = ui.data(|kept| kept.get_temp::<String>(id));
+        kept.unwrap_or_default()
+    };
+    let shown = ui.horizontal(|row| {
+        // Поле ниже кнопки: без общей высоты строки оно прижалось бы к верху.
+        row.set_min_height(BUTTON_HEIGHT);
+        let line = TextEdit::singleline(&mut name).hint_text(hint);
+        let field = row.add(line.desired_width(NAME_WIDTH));
+        let is_confirmed = field.lost_focus() && row.input(|input| input.key_pressed(Key::Enter));
+        let availability = if name.trim().is_empty() {
+            Availability::disabled("Type a name first.")
+        } else {
+            Availability::enabled()
+        };
+        let look = ButtonLook::Contrast;
+        let save = labelled_button(row, None, "Save", look, availability, config);
+        let is_confirmed = (save.clicked() || is_confirmed) && availability.is_enabled();
+        NameField {
+            field,
+            entered: is_confirmed.then(|| name.clone()),
+        }
+    });
+    ui.data_mut(|kept| kept.insert_temp(id, name));
+    shown.inner
+}

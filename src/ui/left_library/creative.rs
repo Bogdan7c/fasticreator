@@ -5,6 +5,7 @@
 use super::{LibraryAction, hover_preview, labelled_icon_button, own_effects, tile_art};
 use crate::config::AppConfig;
 use crate::effect_library::{EffectLibrary, OwnEffect};
+use crate::library::search::{Facts, relevance};
 use crate::library::{CreativeEntry, CreativeGroup, GroupOwner, LibraryTab, Shelves, catalog};
 use crate::model::creative::TransitionKind;
 use crate::model::effects::EffectTarget;
@@ -13,7 +14,7 @@ use crate::theme::shape::CARD_RADIUS;
 use crate::ui::effect_menu;
 use crate::widgets::chrome::report_button_accessibility;
 use crate::widgets::control::{Availability, allocate_control};
-use crate::widgets::icons::IconKind;
+use crate::widgets::icons::{IconKind, draw_icon};
 use crate::widgets::menu::menu_row;
 use egui::{
     Align2, FontId, LayerId, Order, Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2,
@@ -26,6 +27,8 @@ pub const TILE_RATIO: f32 = 54.0 / 92.0;
 const LABEL_HEIGHT: f32 = 20.0;
 const GAP: f32 = 8.0;
 const GHOST_OFFSET: Vec2 = Vec2::new(12.0, 12.0);
+const STAR: f32 = 20.0;
+const STAR_INSET: f32 = 4.0;
 const GHOST_SCALE: f32 = 0.7;
 
 /// Рисует каталог вкладки. `false` — у вкладки каталога нет, её рисуют карточки файлов.
@@ -40,7 +43,7 @@ pub(super) fn show(
     if groups.is_empty() {
         return false;
     }
-    let search = state.library.query.search.trim().to_lowercase();
+    let search = state.library.query.search.trim();
     ScrollArea::vertical()
         .id_salt("creative_catalog")
         // Иначе в низком окне список распирает панель, и она заезжает на таймлайн.
@@ -48,8 +51,11 @@ pub(super) fn show(
         .auto_shrink([false, false])
         .show(ui, |list| {
             let mut found = false;
-            for group in groups {
-                let shown = GroupTiles::of(group, state.library.tab, shelves, &search);
+            // Поиск и так ставит нужное первым: избранное повторило бы найденное.
+            let repeats =
+                |group: &CreativeGroup| group.owner == GroupOwner::Favorites && !search.is_empty();
+            for group in groups.into_iter().filter(|group| !repeats(group)) {
+                let shown = GroupTiles::of(group, state.library.tab, shelves, search);
                 found |= !shown.is_empty();
                 show_group(list, &shown, state, config, actions);
             }
@@ -65,6 +71,7 @@ pub(super) fn shelves(state: &UiState) -> Shelves<'_> {
         styles: &state.title_styles,
         effects: &state.effects,
         tiles: &state.effect_tiles,
+        favorites: &state.library.favorites,
     }
 }
 
@@ -80,21 +87,32 @@ struct GroupTiles<'a> {
 
 impl<'a> GroupTiles<'a> {
     fn of(group: CreativeGroup, tab: LibraryTab, shelves: Shelves<'a>, search: &str) -> Self {
-        let fits = |name: &str| name.to_lowercase().contains(search);
         // Раздел неизвестен, пока описание не прочитано: такие папки лежат на вкладке эффектов.
         let shows_broken = group.owner == GroupOwner::User && tab == LibraryTab::Effects;
         let own = shelves.effects.own().iter().filter(|_| shows_broken);
         let is_broken = |own: &&OwnEffect| own.effect().is_none() && own.problem().is_some();
         let mut entries = group.entries;
-        entries.retain(|entry| fits(entry.label(shelves)));
+        if !search.is_empty() {
+            let mut found: Vec<_> = entries
+                .into_iter()
+                .filter_map(|entry| Some((relevance(search, &entry.facts(shelves))?, entry)))
+                .collect();
+            // Самое похожее первым; равные остаются в порядке каталога.
+            found.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+            entries = found.into_iter().map(|(_, entry)| entry).collect();
+        }
+        let named = |own: &&OwnEffect| {
+            let facts = Facts {
+                name: own.folder(),
+                ..Facts::default()
+            };
+            relevance(search, &facts).is_some()
+        };
         Self {
             title: group.title,
             owner: group.owner,
             entries,
-            broken: own
-                .filter(is_broken)
-                .filter(|own| fits(own.folder()))
-                .collect(),
+            broken: own.filter(is_broken).filter(named).collect(),
             is_searched: !search.is_empty(),
         }
     }
@@ -111,11 +129,11 @@ fn show_group(
     config: &AppConfig,
     actions: &mut Vec<LibraryAction>,
 ) {
-    if group.is_empty() && (group.is_searched || group.owner == GroupOwner::Program) {
+    if group.is_empty() && (group.is_searched || group.owner != GroupOwner::User) {
         return;
     }
     match group.owner {
-        GroupOwner::Program => {
+        GroupOwner::Program | GroupOwner::Favorites => {
             list.colored_label(config.theme.text_secondary, group.title);
         }
         GroupOwner::User => {
@@ -134,6 +152,11 @@ fn show_group(
                 _ => None,
             };
             let tile = tile(row, entry, width, shelves(state), config);
+            if let CreativeEntry::Effect { id, .. } = entry
+                && favorite_star(row, &tile, state.library.favorites.contains(&id), config)
+            {
+                actions.push(LibraryAction::ToggleFavorite { effect: id });
+            }
             if tile.clicked() && !tile.double_clicked() {
                 actions.push(action_for(entry));
             }
@@ -226,6 +249,28 @@ fn tile(
     );
     report_button_accessibility(&response, Availability::enabled(), entry.label(shelves));
     response
+}
+
+/// Звезда в углу плитки: у избранных видна всегда, у остальных — под мышью. `true` — нажали.
+fn favorite_star(ui: &mut Ui, tile: &Response, is_favorite: bool, config: &AppConfig) -> bool {
+    let corner = tile.rect.left_top() + Vec2::splat(STAR_INSET + STAR / 2.0);
+    let place = Rect::from_center_size(corner, Vec2::splat(STAR));
+    if !is_favorite && !tile.contains_pointer() {
+        return false;
+    }
+    let star = ui.interact(place, tile.id.with("favorite"), Sense::click());
+    let (icon, color, hint) = if is_favorite {
+        let hint = "Remove from favorites";
+        (IconKind::StarFilled, config.theme.accent, hint)
+    } else {
+        let hint = "Add to favorites";
+        (IconKind::Star, config.theme.text_primary, hint)
+    };
+    let painter = ui.painter_at(tile.rect);
+    painter.rect_filled(place, CARD_RADIUS, config.theme.overlay_bg);
+    draw_icon(&painter, place.shrink(3.0), icon, color);
+    report_button_accessibility(&star, Availability::enabled(), hint);
+    star.on_hover_text(hint).clicked()
 }
 
 /// Даёт перетащить `entry` на таймлайн. Копия плитки едет под указателем, чуть в стороне: место

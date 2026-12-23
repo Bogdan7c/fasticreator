@@ -1,10 +1,9 @@
 //! Свои стили титров: виды, которые пользователь сохранил, чтобы надевать на другие титры.
 //!
-//! Они лежат рядом с настройками рабочего места и видны во всех проектах. Файл, который не
-//! удалось прочитать, никогда не перезаписывается: в нём могут быть чужие труды.
+//! Они лежат рядом с настройками рабочего места и видны во всех проектах.
 use crate::{
-    atomic_file,
     model::text::{TextTemplate, ready_templates},
+    personal_file::{KeepError, PersonalFile},
     project_file::{
         schema::TextStyleFile,
         text::{TextDesignFile, TextMotionFile},
@@ -12,7 +11,7 @@ use crate::{
     },
 };
 use serde::{Deserialize, Serialize};
-use std::{io::ErrorKind, path::PathBuf, sync::LazyLock};
+use std::{path::PathBuf, sync::LazyLock};
 
 const FILE_NAME: &str = "title-styles.json";
 
@@ -41,45 +40,20 @@ pub enum StylePlace {
     Ready(usize),
 }
 
-/// Почему свой стиль не сохранился.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StyleError {
-    NoName,
-    /// Прежний файл не прочитан: запись поверх него стёрла бы всё, что в нём было.
-    Unreadable(PathBuf),
-    NotWritten(String),
-}
-
 /// Сохранённые стили и место, где они лежат.
 #[derive(Debug, Clone, Default)]
 pub struct TitleStyles {
-    /// `None` — хранить негде: стили живут до закрытия окна.
-    path: Option<PathBuf>,
+    file: PersonalFile,
     saved: Vec<TextTemplate>,
-    unreadable: bool,
 }
 
 impl TitleStyles {
     /// Читает стили из папки настроек.
     pub fn load(folder: Option<PathBuf>) -> Self {
-        let path = folder.map(|folder| folder.join(FILE_NAME));
-        let read = path.as_ref().map_or(Ok(Vec::new()), |path| {
-            match std::fs::read(path) {
-                Ok(bytes) => decode(&bytes),
-                // Ещё ни одного стиля не сохраняли.
-                Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
-                Err(error) => Err(error.to_string()),
-            }
-        });
-        let unreadable = read.is_err();
-        let saved = read.unwrap_or_else(|error| {
-            eprintln!("Стили титров: {error}");
-            Vec::new()
-        });
+        let (file, saved) = PersonalFile::open(folder, FILE_NAME, decode);
         Self {
-            path,
-            saved,
-            unreadable,
+            file,
+            saved: saved.unwrap_or_default(),
         }
     }
 
@@ -105,10 +79,10 @@ impl TitleStyles {
     }
 
     /// Сохраняет стиль. Прежний с тем же именем заменяется.
-    pub fn save(&mut self, template: TextTemplate) -> Result<(), StyleError> {
+    pub fn save(&mut self, template: TextTemplate) -> Result<(), KeepError> {
         let name = template.name.trim().to_owned();
         if name.is_empty() {
-            return Err(StyleError::NoName);
+            return Err(KeepError::NoName);
         }
         let template = TextTemplate { name, ..template };
         let mut next = self.saved.clone();
@@ -119,44 +93,33 @@ impl TitleStyles {
         self.replace(next)
     }
 
-    pub fn forget(&mut self, name: &str) -> Result<(), StyleError> {
+    pub fn forget(&mut self, name: &str) -> Result<(), KeepError> {
         let mut next = self.saved.clone();
         next.retain(|saved| saved.name != name);
         self.replace(next)
     }
 
     /// Сначала диск, потом память: окно не показывает того, что не сохранилось.
-    fn replace(&mut self, next: Vec<TextTemplate>) -> Result<(), StyleError> {
-        if let Some(path) = &self.path {
-            if self.unreadable {
-                return Err(StyleError::Unreadable(path.clone()));
-            }
-            let written = path
-                .parent()
-                .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| atomic_file::replace(path, &encode(&next)?));
-            written.map_err(|error| StyleError::NotWritten(error.to_string()))?;
-        }
+    fn replace(&mut self, next: Vec<TextTemplate>) -> Result<(), KeepError> {
+        self.file.write(&encode(&next))?;
         self.saved = next;
         Ok(())
     }
 }
 
-fn encode(styles: &[TextTemplate]) -> std::io::Result<Vec<u8>> {
+fn encode(styles: &[TextTemplate]) -> StylesFile {
     let styles = styles.iter().map(|template| StyleFile {
         name: template.name.clone(),
         text: basic_file(&template.style),
         design: design_file(&template.style),
         motion: motion_file(&template.motion),
     });
-    let file = StylesFile {
+    StylesFile {
         styles: styles.collect(),
-    };
-    Ok(serde_json::to_vec_pretty(&file)?)
+    }
 }
 
-fn decode(bytes: &[u8]) -> Result<Vec<TextTemplate>, String> {
-    let file: StylesFile = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+fn decode(file: StylesFile) -> Result<Vec<TextTemplate>, String> {
     file.styles
         .into_iter()
         .map(|style| {
@@ -200,7 +163,7 @@ mod tests {
         std::fs::write(&file, b"{ not a style").unwrap();
         let mut styles = TitleStyles::load(Some(folder.path().to_path_buf()));
         let refused = styles.save(ready_templates().remove(0));
-        assert!(matches!(refused, Err(StyleError::Unreadable(_))));
+        assert!(matches!(refused, Err(KeepError::Unreadable(_))));
         assert!(styles.saved().is_empty());
         assert_eq!(std::fs::read(&file).unwrap(), b"{ not a style");
     }
@@ -212,6 +175,6 @@ mod tests {
             name: "  ".to_owned(),
             ..ready_templates().remove(0)
         };
-        assert!(matches!(styles.save(nameless), Err(StyleError::NoName)));
+        assert!(matches!(styles.save(nameless), Err(KeepError::NoName)));
     }
 }

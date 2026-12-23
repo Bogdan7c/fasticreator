@@ -1,5 +1,6 @@
 //! Правка под мышью: просмотр показывает её до щелчка. В документ и историю она не попадает.
 use super::blend::BlendPreview;
+use crate::editor::{self, EditorCommand};
 use crate::model::{
     creative::EffectKind,
     ids::{ClipId, EffectId},
@@ -21,6 +22,8 @@ pub enum LivePreview {
         effect: EffectKind,
         place: PreviewPlace,
     },
+    /// Любая правка: набор настроек эффекта.
+    Edit(Box<EditorCommand>),
     /// Другая версия эффекта, который уже стоит на клипе.
     OtherVersion {
         clip: ClipId,
@@ -66,6 +69,11 @@ impl LivePreview {
             Self::NewEffect { effect, place } => {
                 if let Err(error) = place.put(&mut project, effect.clone()) {
                     eprintln!("Effect preview: {error:?}");
+                }
+            }
+            Self::Edit(command) => {
+                if let Err(error) = editor::apply_to(&mut project, (**command).clone()) {
+                    eprintln!("Preview: {error:?}");
                 }
             }
             Self::OtherVersion { clip, effect, code } => {

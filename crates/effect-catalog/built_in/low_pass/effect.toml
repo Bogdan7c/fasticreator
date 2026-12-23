@@ -3,6 +3,7 @@ id = "low_pass"
 name = "Low-pass filter"
 about = "Removes high hiss"
 category = "Sound"
+tags = ["high cut", "hiss", "muffled"]
 applies_to = "sound"
 
 [[knob]]

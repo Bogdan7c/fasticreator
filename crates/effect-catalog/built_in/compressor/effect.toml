@@ -3,6 +3,7 @@ id = "compressor"
 name = "Compressor"
 about = "Evens out loud and quiet sounds"
 category = "Sound"
+tags = ["loudness", "dynamics", "voice"]
 applies_to = "sound"
 
 [[knob]]

@@ -3,6 +3,7 @@ id = "noise_reduction"
 name = "Noise reduction"
 about = "Removes steady background noise"
 category = "Sound"
+tags = ["denoise", "hum", "clean"]
 applies_to = "sound"
 
 [[knob]]

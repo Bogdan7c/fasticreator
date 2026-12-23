@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::effect_library::EffectLibrary;
+use crate::effect_presets::EffectPresets;
 use crate::model::clip_style::{ClipStyle, CropEdge, ObjectAlignment};
 use crate::model::effects::EffectTarget;
 use crate::model::ids::EffectId;
@@ -55,6 +56,7 @@ pub(crate) struct ToolPanels<'a> {
     pub(crate) cleaning: &'a voice::CleaningViews,
     pub(crate) effects: &'a EffectLibrary,
     pub(crate) effect_notes: &'a HashMap<EffectId, Vec<EffectNote>>,
+    pub(crate) effect_presets: &'a EffectPresets,
 }
 
 /// Нарисовать контекстный инспектор поверх свежего selection view.
@@ -69,6 +71,7 @@ pub(crate) fn show(
         cleaning,
         effects,
         effect_notes,
+        effect_presets,
     }: ToolPanels<'_>,
     // Эффект, который только что добавили.
     added_effect: Option<EffectId>,
@@ -123,6 +126,7 @@ pub(crate) fn show(
                 masks,
                 notes: effect_notes,
                 library: effects,
+                presets: effect_presets,
             },
             reveal.map(|(_, effect)| effect),
             availability,
@@ -157,6 +161,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         mask,
         title,
         effect,
+        preset,
         preview,
         play,
         request,
@@ -180,6 +185,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         mask,
         title,
         effect,
+        preset,
         preview,
         play,
         request,

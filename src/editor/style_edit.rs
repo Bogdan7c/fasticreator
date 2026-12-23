@@ -10,7 +10,7 @@ use crate::model::ids::EffectId;
 use crate::model::keyframe::{KeyframeParameter, StyleParameter, restore_parameters};
 use crate::model::project::{Clip, Project};
 use crate::model::time::Time;
-use effect_catalog::{Id, KnobValue};
+use effect_catalog::{Id, KnobValue, KnobValues};
 
 /// Кадр проекта, на котором правят ручки.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,6 +104,78 @@ pub fn command_for_knob(
     })
 }
 
+/// Команды, после которых ручки эффекта на курсоре стоят как в наборе `values`. Ручка с ключами
+/// получает ключ, остальные меняются для всего клипа.
+pub fn commands_for_knobs(
+    clip: &Clip,
+    effect: EffectId,
+    moment: EditMoment,
+    values: &KnobValues,
+) -> Vec<EditorCommand> {
+    let Some(kind) = clip.effects().instance(effect).map(|it| it.kind()) else {
+        return Vec::new();
+    };
+    let is_animated = |key: Id| {
+        let parameter = KeyframeParameter::Effect { effect, key };
+        clip.keyframe_track(parameter).is_some()
+    };
+    let (animated, constant): (Vec<_>, Vec<_>) =
+        values.iter().partition(|(key, _)| is_animated(**key));
+    let whole = constant
+        .into_iter()
+        .fold(kind.clone(), |kind, (key, value)| {
+            // Такой ручки в этой версии нет: её значение остаётся в наборе.
+            kind.with_value(*key, value).unwrap_or(kind)
+        });
+    let mut commands = Vec::new();
+    if whole != *kind {
+        commands.push(EditorCommand::SetClipEffectKind {
+            clip: clip.id(),
+            effect,
+            kind: whole,
+        });
+    }
+    let keys = animated.into_iter();
+    commands.extend(
+        keys.filter_map(|(key, value)| command_for_knob(clip, effect, *key, moment, value.clone())),
+    );
+    commands
+}
+
+/// Возвращает ручки эффекта к заводским значениям вместе с их анимацией.
+pub fn commands_for_effect_reset(clip: &Clip, effect: EffectId) -> Vec<EditorCommand> {
+    let Some(kind) = clip.effects().instance(effect).map(|it| it.kind()) else {
+        return Vec::new();
+    };
+    let Some(settings) = kind.settings() else {
+        return Vec::new();
+    };
+    let mut commands = Vec::new();
+    for knob in settings.effect().knobs() {
+        let key = knob.id();
+        let parameter = KeyframeParameter::Effect { effect, key };
+        if clip.keyframe_track(parameter).is_some() {
+            commands.push(EditorCommand::StopClipAnimation {
+                clip: clip.id(),
+                parameter,
+                value: knob.default(),
+            });
+        }
+    }
+    let factory = settings.effect().knobs().iter();
+    let factory = factory.fold(kind.clone(), |kind, knob| {
+        kind.with_value(knob.id(), &knob.default()).unwrap_or(kind)
+    });
+    if factory != *kind {
+        commands.push(EditorCommand::SetClipEffectKind {
+            clip: clip.id(),
+            effect,
+            kind: factory,
+        });
+    }
+    commands
+}
+
 /// Возвращает свойства к `initial` вместе с их анимацией: ключи `parameters` снимаются.
 pub fn commands_for_reset(
     clip: &Clip,
@@ -133,6 +205,7 @@ pub fn commands_for_reset(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::creative::EffectKind;
     use crate::model::effects::BuiltInEffect;
     use crate::model::fixtures::FixtureId;
     use crate::test_support::{fixture_project, knob, tuned};
@@ -152,6 +225,45 @@ mod tests {
 
     fn moment(project: &Project, clip: &Clip) -> EditMoment {
         EditMoment::new(project, clip.start())
+    }
+
+    /// Набор ставит ключ там, где ручка анимирована, а сброс убирает и ключи.
+    #[test]
+    fn a_preset_respects_animation_and_a_reset_removes_it() {
+        let mut project = fixture_project(FixtureId::Demo);
+        let id = project.tracks()[2].clips()[0].id();
+        let factory = EffectKind::from(BuiltInEffect::Vignette);
+        project.add_clip_effect(id, factory.clone()).unwrap();
+        let effect = project.clip(id).unwrap().effects().instances()[0].id();
+        let key = knob("strength");
+        let parameter = KeyframeParameter::Effect { effect, key };
+        project
+            .set_clip_keyframe(id, parameter, Time::ZERO, 10.0)
+            .unwrap();
+        let clip = project.clip(id).unwrap();
+        let values = KnobValues::from([
+            (key, KnobValue::Number(80.0)),
+            (knob("mix"), KnobValue::Number(40.0)),
+            // Такой ручки у эффекта нет.
+            (knob("gone"), KnobValue::Number(1.0)),
+        ]);
+        let commands = commands_for_knobs(clip, effect, moment(&project, clip), &values);
+        assert_eq!(commands.len(), 2, "{commands:?}");
+        for command in commands {
+            crate::editor::apply_to(&mut project, command).unwrap();
+        }
+        let clip = project.clip(id).unwrap();
+        let instance = clip.effects().instance(effect).unwrap();
+        let shown = |key| instance.value_at(key, Time::ZERO);
+        assert_eq!(shown(key), Some(KnobValue::Number(80.0)));
+        assert_eq!(shown(knob("mix")), Some(KnobValue::Number(40.0)));
+
+        for command in commands_for_effect_reset(clip, effect) {
+            crate::editor::apply_to(&mut project, command).unwrap();
+        }
+        let clip = project.clip(id).unwrap();
+        assert!(clip.keyframe_track(parameter).is_none());
+        assert_eq!(clip.effects().instance(effect).unwrap().kind(), &factory);
     }
 
     /// Ключ мимо сетки кадров правится на своём месте, а соседний кадр получает новый.

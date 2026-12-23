@@ -3,6 +3,7 @@ id = "sharpen"
 name = "Sharpen"
 about = "Makes edges and fine details crisper"
 category = "Detail"
+tags = ["crisp", "detail", "focus"]
 
 [[knob]]
 id = "strength"

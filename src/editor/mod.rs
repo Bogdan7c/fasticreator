@@ -60,4 +60,4 @@ pub use outcome::{CommandOutcome, DocumentChange, DocumentRevision};
 // Отдаём наружу состояние сохранности документа для интерфейса и метку записи.
 pub use savepoint::{DocumentOrigin, SaveState, SaveTicket};
 // Отдаём наружу владельца документа.
-pub use controller::EditorController;
+pub use controller::{EditorController, apply_to};

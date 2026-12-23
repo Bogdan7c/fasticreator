@@ -179,6 +179,9 @@ pub struct WorkspaceSettings {
     /// Показывать ли эффект в просмотре, пока мышь стоит на его плитке.
     #[serde(default = "default_hover_previews")]
     pub hover_previews: bool,
+    /// Имена избранных эффектов.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub favorite_effects: Vec<String>,
     /// Имя модели распознавания речи. Без ключа — самая точная из каталога.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speech_model: Option<String>,
@@ -284,6 +287,7 @@ impl WorkspaceSettings {
             mixer_visible: false,
             autosave: default_autosave(),
             hover_previews: default_hover_previews(),
+            favorite_effects: Vec::new(),
             speech_model: None,
             keep_music: default_keep_music(),
             gaps: GapSettings::default(),

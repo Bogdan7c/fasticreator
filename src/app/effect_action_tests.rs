@@ -215,3 +215,85 @@ fn an_exported_effect_is_a_complete_folder() {
     let settings = instance.kind().settings().unwrap();
     assert_eq!(written, settings.effect().files().description);
 }
+
+/// Набор сохраняется под именем, примеряется наведением, надевается щелчком и удаляется.
+#[test]
+fn a_preset_is_saved_tried_on_put_on_and_deleted() {
+    let (mut shop, clip) = shop_with_a_placed_effect();
+    let factory = placed(&shop, clip).kind().clone();
+    let tuned = turn_a_knob(&mut shop, clip);
+    shop.window.click(MENU);
+    shop.window.settle();
+    let is_name = |node: &egui_kittest::kittest::AccessKitNode<'_>| {
+        node.placeholder() == Some("New preset name")
+    };
+    let field = shop.window.harness.get_by(is_name);
+    field.focus();
+    shop.window.settle();
+    let typed = egui::Event::Text("Soft".to_owned());
+    shop.window.harness.event(typed);
+    shop.window.settle();
+    shop.window.press(Modifiers::NONE, Key::Enter);
+    let id = tuned.catalog_id().unwrap();
+    let saved = |shop: &Shop| {
+        shop.window
+            .harness
+            .state()
+            .state
+            .effect_presets
+            .of(id)
+            .len()
+    };
+    assert_eq!(saved(&shop), 1);
+
+    choose(&mut shop, "Reset to defaults");
+    assert_eq!(placed(&shop, clip).kind(), &factory);
+
+    shop.window.click(MENU);
+    shop.window.settle();
+    let row = shop.window.harness.get_by_label("Soft").rect().center();
+    shop.window.harness.hover_at(row);
+    shop.window.settle();
+    let preview = shop.window.harness.state().preview.clone();
+    let shown = preview.expect("набор виден под мышью");
+    let document = shop.window.harness.state().controller.document().clone();
+    let shown = shown.applied_to(&document);
+    let shown = shown.clip(clip).unwrap().effects().instances()[0].clone();
+    assert_eq!(shown.kind(), &tuned);
+    assert_eq!(placed(&shop, clip).kind(), &factory, "это только показ");
+
+    shop.window.click("Soft");
+    shop.window.settle();
+    assert_eq!(placed(&shop, clip).kind(), &tuned);
+    shop.window.press(Modifiers::CTRL, Key::Z);
+    assert_eq!(placed(&shop, clip).kind(), &factory, "одна отмена");
+
+    choose(&mut shop, "Delete preset Soft");
+    assert_eq!(saved(&shop), 0);
+}
+
+#[test]
+fn a_favorite_goes_to_the_top_and_is_remembered() {
+    let (mut shop, _) = shop_with_a_placed_effect();
+    let tile = shop
+        .window
+        .harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, NAME);
+    let at = tile.rect().center();
+    shop.window.harness.hover_at(at);
+    shop.window.settle();
+    assert!(shop.window.harness.query_by_label("Favorites").is_none());
+    shop.window.click("Add to favorites");
+    shop.window.settle();
+    let app = shop.window.harness.state();
+    assert_eq!(app.workspace.settings().favorite_effects.len(), 1);
+    let heading = shop.window.harness.get_by_label("Favorites").rect();
+    let video = shop.window.harness.get_by_label("Video").rect();
+    assert!(heading.top() < video.top());
+    // Плитка теперь и в избранном, и на своём месте: снять можно с любой.
+    let stars = shop
+        .window
+        .harness
+        .get_all_by_label("Remove from favorites");
+    assert_eq!(stars.count(), 2);
+}

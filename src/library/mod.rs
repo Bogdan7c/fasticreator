@@ -24,6 +24,8 @@ pub(crate) mod drag;
 pub(crate) mod import;
 // Подмодуль запроса показа: поиск, фильтр, порядок и вид списка.
 pub(crate) mod query;
+/// Поиск плиток каталога.
+pub(crate) mod search;
 // Подмодуль вкладок и подразделов панели.
 pub(crate) mod tab;
 // Подмодуль тестов библиотеки: собирается только для cargo test.

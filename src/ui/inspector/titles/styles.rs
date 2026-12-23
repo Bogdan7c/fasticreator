@@ -2,7 +2,10 @@
 //!
 //! Размер и выравнивание остаются свои, а всё, что поменял стиль, открыто для правки ниже.
 use super::{
-    super::rows::{HeaderButton, section_header_with},
+    super::{
+        name_field,
+        rows::{HeaderButton, section_header_with},
+    },
     TitleRequest,
     rows::TitleRows,
 };
@@ -11,17 +14,11 @@ use crate::{
     model::text::{TextEdit, TextTemplate},
     theme::shape::CONTROL_RADIUS,
     title_styles::{StylePlace, TitleStyles},
-    widgets::{
-        button::{ButtonLook, labelled_button},
-        control::Availability,
-        icons::IconKind,
-        letter_art,
-        menu::menu_row,
-    },
+    widgets::{control::Availability, icons::IconKind, letter_art, menu::menu_row},
 };
 use egui::{
-    Align2, FontId, Key, Popup, PopupCloseBehavior, Pos2, Rect, Response, Sense, Stroke,
-    StrokeKind, TextEdit as TextField, Ui, Vec2, WidgetInfo, WidgetType,
+    Align2, FontId, Popup, PopupCloseBehavior, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
+    Vec2, WidgetInfo, WidgetType,
 };
 
 const COLUMNS: usize = 3;
@@ -31,7 +28,6 @@ const GAP: f32 = 6.0;
 const ART_HEIGHT: f32 = 44.0;
 const LABEL_HEIGHT: f32 = 16.0;
 const SAMPLE: &str = "My title";
-const NAME_WIDTH: f32 = 180.0;
 
 pub(super) fn show(ui: &mut Ui, rows: &mut TitleRows<'_, '_>, styles: &TitleStyles) {
     let button = rows.selection.single_clip().map(|_| HeaderButton {
@@ -137,38 +133,15 @@ fn name_popup(button: &Response, rows: &mut TitleRows<'_, '_>) {
     Popup::from_toggle_button_response(button)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
-            let id = ui.id().with("style-name");
-            let mut name = if button.clicked() {
-                String::new()
-            } else {
-                ui.data(|kept| kept.get_temp::<String>(id))
-                    .unwrap_or_default()
-            };
-            ui.horizontal(|row| {
-                let field = row.add(
-                    TextField::singleline(&mut name)
-                        .hint_text("Style name")
-                        .desired_width(NAME_WIDTH),
-                );
-                if button.clicked() {
-                    field.request_focus();
+            let name = name_field::show(ui, button, "Style name", rows.config);
+            if button.clicked() {
+                name.field.request_focus();
+            }
+            if let Some(name) = name.entered {
+                if let Some(template) = rows.selection.title_template(name) {
+                    rows.edits.title = Some(TitleRequest::SaveStyle(Box::new(template)));
                 }
-                let entered =
-                    field.lost_focus() && row.input(|input| input.key_pressed(Key::Enter));
-                let availability = if name.trim().is_empty() {
-                    Availability::disabled("Type a name first.")
-                } else {
-                    Availability::enabled()
-                };
-                let look = ButtonLook::Contrast;
-                let save = labelled_button(row, None, "Save", look, availability, rows.config);
-                if (save.clicked() || entered) && availability.is_enabled() {
-                    if let Some(template) = rows.selection.title_template(name.clone()) {
-                        rows.edits.title = Some(TitleRequest::SaveStyle(Box::new(template)));
-                    }
-                    row.close();
-                }
-            });
-            ui.data_mut(|kept| kept.insert_temp(id, name));
+                ui.close();
+            }
         });
 }

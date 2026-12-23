@@ -3,6 +3,7 @@ id = "vignette"
 name = "Vignette"
 about = "Darkens the corners to draw the eye to the center"
 category = "Light"
+tags = ["dark edges", "corners", "cinematic"]
 
 [[knob]]
 id = "strength"

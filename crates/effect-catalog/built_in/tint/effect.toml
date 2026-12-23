@@ -3,6 +3,7 @@ id = "tint"
 name = "Tint"
 about = "Covers the picture with a single color"
 category = "Color"
+tags = ["warm", "sepia", "filter"]
 
 [[knob]]
 id = "strength"

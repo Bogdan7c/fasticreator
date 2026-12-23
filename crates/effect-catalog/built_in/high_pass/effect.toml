@@ -3,6 +3,7 @@ id = "high_pass"
 name = "High-pass filter"
 about = "Removes low rumble"
 category = "Sound"
+tags = ["low cut", "rumble", "wind"]
 applies_to = "sound"
 
 [[knob]]

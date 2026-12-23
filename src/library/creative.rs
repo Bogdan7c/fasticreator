@@ -4,13 +4,16 @@
 //! а применяет приложение.
 
 use crate::effect_library::EffectLibrary;
-use crate::library::LibraryTab;
+use crate::library::{LibraryTab, search::Facts};
 use crate::model::effects::{BuiltInTransition, EffectCategory};
 use crate::model::time::{TICKS_PER_SECOND, Time};
 use crate::state::effect_tile::EffectTile;
 use crate::title_styles::{StylePlace, TitleStyles};
 use effect_catalog::{Effect, EffectTarget, Fingerprint, Id, built_in};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::Arc,
+};
 
 /// Длительность нового титра или субтитра.
 pub const DEFAULT_TEXT_DURATION: Time = Time::from_ticks(3 * TICKS_PER_SECOND);
@@ -24,6 +27,7 @@ pub struct Shelves<'a> {
     pub effects: &'a EffectLibrary,
     /// Готовые картинки эффектов.
     pub tiles: &'a HashMap<Fingerprint, EffectTile>,
+    pub favorites: &'a BTreeSet<Id>,
 }
 
 /// Одна плитка каталога.
@@ -53,6 +57,25 @@ impl CreativeEntry {
         }
     }
 
+    /// Что о плитке знает поиск.
+    pub fn facts(self, shelves: Shelves<'_>) -> Facts<'_> {
+        let named = Facts {
+            name: self.label(shelves),
+            ..Facts::default()
+        };
+        let Self::Effect { id, .. } = self else {
+            return named;
+        };
+        shelves.effects.effect(id).map_or(named.clone(), |effect| {
+            let tags = effect.tags().iter().map(String::as_str);
+            Facts {
+                keywords: tags.chain([effect.category()]).collect(),
+                about: effect.about(),
+                ..named
+            }
+        })
+    }
+
     /// Подпись плитки. Пустая — стиль или эффект уже удалили.
     pub fn label(self, shelves: Shelves<'_>) -> &str {
         match self {
@@ -72,6 +95,8 @@ pub enum GroupOwner {
     Program,
     /// Эффекты из папки пользователя.
     User,
+    /// Избранное: те же плитки ещё раз, для быстрого доступа.
+    Favorites,
 }
 
 /// Плитки под общим заголовком.
@@ -95,6 +120,18 @@ pub fn catalog(tab: LibraryTab, shelves: Shelves<'_>) -> Vec<CreativeGroup> {
         owner: GroupOwner::User,
         entries: own_effects(shelves.effects, category),
     };
+    // Пустой раздел панель не показывает.
+    let favorites = |categories: &[EffectCategory]| {
+        let known = shelves.favorites.iter();
+        let effects = known.filter_map(|id| shelves.effects.effect(*id));
+        let shown = effects.filter(|effect| categories.contains(&EffectCategory::of(effect)));
+        let entries = shown.map(|effect| CreativeEntry::effect(effect)).collect();
+        CreativeGroup {
+            title: "Favorites",
+            owner: GroupOwner::Favorites,
+            entries,
+        }
+    };
     match tab {
         LibraryTab::Media | LibraryTab::Audio | LibraryTab::Subtitles => Vec::new(),
         LibraryTab::Text => {
@@ -107,6 +144,7 @@ pub fn catalog(tab: LibraryTab, shelves: Shelves<'_>) -> Vec<CreativeGroup> {
             vec![group("Titles", entries)]
         }
         LibraryTab::Effects => vec![
+            favorites(&[EffectCategory::Effect, EffectCategory::Sound]),
             group("Video", effects_of(EffectCategory::Effect)),
             own(EffectCategory::Effect),
             group("Audio", effects_of(EffectCategory::Sound)),
@@ -114,7 +152,11 @@ pub fn catalog(tab: LibraryTab, shelves: Shelves<'_>) -> Vec<CreativeGroup> {
         LibraryTab::Color => {
             let mut entries = effects_of(EffectCategory::Color);
             entries.push(CreativeEntry::LutFile);
-            vec![group("Color", entries), own(EffectCategory::Color)]
+            vec![
+                favorites(&[EffectCategory::Color]),
+                group("Color", entries),
+                own(EffectCategory::Color),
+            ]
         }
         LibraryTab::Transitions => vec![group(
             "Transitions",
@@ -151,11 +193,12 @@ mod tests {
 
     #[test]
     fn every_built_in_effect_and_transition_is_reachable_from_the_library() {
-        let (styles, effects, tiles) = Default::default();
+        let (styles, effects, tiles, favorites) = Default::default();
         let shelves = Shelves {
             styles: &styles,
             effects: &effects,
             tiles: &tiles,
+            favorites: &favorites,
         };
         let shown: Vec<_> = LibraryTab::ALL
             .into_iter()
@@ -174,11 +217,12 @@ mod tests {
 
     #[test]
     fn only_source_and_caption_tabs_have_no_catalogue() {
-        let (styles, effects, tiles) = Default::default();
+        let (styles, effects, tiles, favorites) = Default::default();
         let shelves = Shelves {
             styles: &styles,
             effects: &effects,
             tiles: &tiles,
+            favorites: &favorites,
         };
         for tab in LibraryTab::ALL {
             assert_eq!(

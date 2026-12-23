@@ -86,14 +86,14 @@ pub(super) fn knob_id_of(name: &str) -> Result<Id, LoadError> {
     })
 }
 
-pub(super) fn knob_values_file(values: &KnobValues) -> KnobValuesFile {
+pub(crate) fn knob_values_file(values: &KnobValues) -> KnobValuesFile {
     let entries = values.iter();
     entries
         .map(|(id, value)| (id.as_str().to_owned(), knob_value_file(value)))
         .collect()
 }
 
-pub(super) fn knob_values_of(file: &KnobValuesFile) -> Result<KnobValues, LoadError> {
+pub(crate) fn knob_values_of(file: &KnobValuesFile) -> Result<KnobValues, LoadError> {
     let entries = file.iter();
     entries
         .map(|(name, value)| Ok((knob_id_of(name)?, knob_value_of(value)?)))

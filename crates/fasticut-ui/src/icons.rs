@@ -68,6 +68,10 @@ pub enum IconKind {
     Folder,
     /// Треугольник с восклицательным знаком: с этим что-то не так.
     Warning,
+    /// Звезда: добавить в избранное.
+    Star,
+    /// Закрашенная звезда: уже в избранном.
+    StarFilled,
     AlignLeft,
     AlignCenter,
     AlignRight,
@@ -417,6 +421,21 @@ pub fn draw_icon_state(
             let points = outline.map(|(x, y)| center + Vec2::new(x, y));
             painter.add(egui::Shape::closed_line(points.to_vec(), stroke));
         }
+        IconKind::Star => {
+            painter.add(egui::Shape::closed_line(star(center).to_vec(), stroke));
+        }
+        IconKind::StarFilled => {
+            // Звезда вогнутая, поэтому собрана треугольниками от середины.
+            let mut mesh = egui::Mesh::default();
+            mesh.colored_vertex(center, color);
+            for corner in star(center) {
+                mesh.colored_vertex(corner, color);
+            }
+            for side in 0..STAR_CORNERS as u32 {
+                mesh.add_triangle(0, 1 + side, 1 + (side + 1) % STAR_CORNERS as u32);
+            }
+            painter.add(egui::Shape::mesh(mesh));
+        }
         IconKind::Warning => {
             let outline = [(0.0, -5.5), (6.0, 5.0), (-6.0, 5.0)];
             let points = outline.map(|(x, y)| center + Vec2::new(x, y));
@@ -526,4 +545,15 @@ pub fn draw_icon_state(
 fn egui_stroke_kind() -> egui::StrokeKind {
     // Используем линию внутри фигуры.
     egui::StrokeKind::Inside
+}
+
+/// Углы звезды: пять лучей и пять впадин между ними.
+const STAR_CORNERS: usize = 10;
+
+fn star(center: Pos2) -> [Pos2; STAR_CORNERS] {
+    std::array::from_fn(|corner| {
+        let turn = std::f32::consts::TAU * corner as f32 / STAR_CORNERS as f32;
+        let reach = if corner % 2 == 0 { 6.0 } else { 2.7 };
+        center + Vec2::angled(turn - std::f32::consts::FRAC_PI_2) * reach
+    })
 }

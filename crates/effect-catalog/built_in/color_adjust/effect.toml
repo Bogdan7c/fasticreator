@@ -3,6 +3,7 @@ id = "color_adjust"
 name = "Color adjustments"
 about = "Basic correction of contrast, light and color balance"
 category = "Color"
+tags = ["contrast", "exposure", "white balance", "temperature", "shadows"]
 
 [[knob]]
 id = "contrast"

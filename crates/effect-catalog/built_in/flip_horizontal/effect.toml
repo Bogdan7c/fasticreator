@@ -3,6 +3,7 @@ id = "flip_horizontal"
 name = "Flip horizontally"
 about = "Mirrors the picture left to right"
 category = "Transform"
+tags = ["mirror", "reverse"]
 
 [[pass]]
 shader = "flip.wgsl"
