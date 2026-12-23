@@ -82,7 +82,7 @@ fn a_part_forgets_what_no_longer_differs_from_the_title() {
         .unwrap();
     assert_eq!(title.parts().as_slice().len(), 1);
     title.edit(&mut text, color(TextColor::WHITE)).unwrap();
-    assert!(title.parts().is_empty());
+    assert!(title.parts().as_slice().is_empty());
 }
 
 #[test]

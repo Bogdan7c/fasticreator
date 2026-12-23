@@ -5,12 +5,7 @@ use crate::model::{
     source_color::SourceColor,
     time::Time,
 };
-use crate::project_file::{
-    LoadError,
-    read::decode,
-    schema::{FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_LUTS},
-    write::encode,
-};
+use crate::project_file::{LoadError, read::decode, write::encode};
 use color::Profile;
 use serde_json::{Value, json};
 
@@ -25,7 +20,6 @@ fn every_profile_survives_the_file() {
     let spec = MediaSourceSpec::new("clip", MediaStreams::only(MediaKind::Video), length);
     let media = project.add_source(spec).unwrap();
     let plain = file_of(&project);
-    assert_eq!(plain["version"], json!(FORMAT_VERSION_WITHOUT_LAYERS));
     assert!(
         plain["project"]["sources"][0]
             .get("color_profile")
@@ -36,7 +30,6 @@ fn every_profile_survives_the_file() {
         let color = SourceColor::Profile(profile);
         project.set_source_color(&[media], color).unwrap();
         let file = file_of(&project);
-        assert_eq!(file["version"], json!(FORMAT_VERSION_WITHOUT_LUTS));
         let restored = read(&file).unwrap();
         assert_eq!(restored.media_source(media).unwrap().color(), color);
     }

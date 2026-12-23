@@ -8,9 +8,6 @@ use crate::model::speed_curve::{
 use crate::model::time::{Time, TimeRange};
 use crate::project_file::LoadError;
 use crate::project_file::read::decode;
-use crate::project_file::schema::{
-    FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_TEXT_DESIGN,
-};
 use crate::project_file::write::encode;
 use serde_json::{Value, json};
 
@@ -68,17 +65,15 @@ fn a_speed_curve_survives_the_file() {
     };
     let before = project(ramped(), rendering);
     let file = file_of(&before);
-    assert_eq!(file["version"], FORMAT_VERSION_WITHOUT_TEXT_DESIGN);
     assert!(reopen(&file).unwrap() == before);
 }
 
-/// Клип с одной скоростью пишется как раньше: прежние версии программы его откроют.
+/// Клип с одной скоростью пишется одним числом, без точек.
 #[test]
-fn one_speed_keeps_the_old_format() {
+fn one_speed_is_written_as_one_number() {
     let double = Speed::from_multiplier(2.0).unwrap();
     let plain = project(double.into(), SpeedRendering::default());
     let file = file_of(&plain);
-    assert_eq!(file["version"], FORMAT_VERSION_WITHOUT_LAYERS);
     let clip = &file["project"]["tracks"][0]["clips"][0];
     assert!(clip.get("speed_points").is_none() && clip.get("speed_rendering").is_none());
     let opened = reopen(&file).unwrap();

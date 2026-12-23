@@ -4,9 +4,7 @@ use crate::model::lut::LutSettings;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::project::{ClipSpec, LinkPolicy, MediaPlace, NewTrackPlace, Project, Speed};
 use crate::model::time::{Time, TimeRange};
-use crate::project_file::{
-    LoadError, read::decode, schema::FORMAT_VERSION_WITHOUT_TYPED_KNOBS, write::encode,
-};
+use crate::project_file::{LoadError, read::decode, write::encode};
 use crate::test_support::knob;
 use color::{Domain, Lut, LutInput, Profile, RawStage};
 use effect_catalog::KnobValues;
@@ -71,7 +69,6 @@ fn file_of(project: &Project) -> Value {
 fn a_table_is_stored_once_and_returns_to_the_last_bit() {
     let project = project();
     let file = file_of(&project);
-    assert_eq!(file["version"], json!(FORMAT_VERSION_WITHOUT_TYPED_KNOBS));
     assert_eq!(file["project"]["luts"].as_array().unwrap().len(), 1);
     let restored = decode(&encode(&project).unwrap()).unwrap();
     assert_eq!(restored, project);
@@ -96,12 +93,11 @@ fn a_table_is_stored_once_and_returns_to_the_last_bit() {
     }
 }
 
-/// Без таблиц в файле нет и следа о них, а версия прежняя.
+/// Без таблиц в файле нет и следа о них.
 #[test]
-fn a_project_without_tables_keeps_the_older_version() {
+fn a_project_without_tables_does_not_mention_them() {
     let file = file_of(&plain());
     assert!(file["project"].get("luts").is_none());
-    assert_ne!(file["version"], json!(FORMAT_VERSION_WITHOUT_TYPED_KNOBS));
 }
 
 #[test]

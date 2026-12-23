@@ -207,7 +207,7 @@ fn selected_letters_get_their_own_look_and_the_rest_stays() {
     );
     assert_eq!(title(&window, clip).style().format.font.weight, 400);
     click(&mut window, "Match the rest of the text");
-    assert!(title(&window, clip).parts().is_empty());
+    assert!(title(&window, clip).parts().as_slice().is_empty());
     click(&mut window, "Style the whole text");
     assert!(window.query_by_label("Styling “два”").is_none());
 }

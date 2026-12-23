@@ -55,31 +55,11 @@
 S20: save-close request is idempotent while after_write CloseWindow pending. Cancel/failed save leave playback running; edits during write require latest snapshot retry. Editor consumes approval immediately after pump_save before input, then physical shutdown drains before workspace flush and Close once. BackgroundProgressConfig poll16ms progresses worker/close without user input. Functional tests src/app/save_tests/close.rs cover actual rendered playback, picker cancellation, failure/retry/actual AtomicProjectWriter, latest snapshot, late frame exact release, missing owner and cleanup error. See docs/engine-preparation/input-close.md.
 - Диалоги асинхронны: `save_flow` спрашивает через `ask_for_file`, ответ приходит следующими кадрами (`follow_dialog`). Пока диалог открыт, автосохранение ждёт. Путь проекта меняется только после удачной записи; исключение — у проекта ещё нет места (иначе не сработал бы повтор).
 
-## Версия формата 2 (2026-12)
-`ClipContentFile::Adjustment` — слой эффектов. `write.rs::format_version` пишет 2 только при наличии слоёв, иначе 1: такой файл открывает и прежний редактор. Чтение принимает обе.
-
-## Format version 4 (2026-12)
-`project_file/masks.rs`: masks and `blend_mode`. Version 4 is written only when a mask or a non-normal blend exists, otherwise 3/2/1 as before. A broken mask is `LoadError::BrokenMask`.
-
-## Format version 5 (2026-12)
-`project_file/compounds.rs`: compound clips, see `mem:compound-clips`. Written only when the project has them.
-
-## Format version 7 (2026-12)
-Title design, parts, motion and keyframes (`project_file/text.rs`), written only when a title has them. See `mem:titles`.
-
-## Format version 8 (2026-12)
-Track volume, balance, solo and master volume, written only when the mix is used (also inside compound clips). See `mem:sound`.
-
-## Format versions 9 and 10 (2026-12)
-9: roles, ducking, even voice, track effects, ceiling, see `mem:sound`. 10: `voice_cleaning` of a clip, see `mem:neural`. Each is written only when used.
-
-## Format version 11 (2026-12)
-Word times of a title (`WordTimeFile`, ticks local to the clip) and the "spoken word" look (`SpokenShapeFile`). Written only when used. See `mem:neural`, section on captions.
-
-Format 12: `speech_fixes` of the project (source, ticks in the file, text). Written only when there are any; removed together with the source.
-
-Format 13: `color_profile` of a source (key of `color::Profile`). Written only when set by hand; an unknown key is `LoadError::UnknownColorProfile`.
-
-Format 14: `luts` (tables as base64 of little-endian f32, each stored once) and `{kind: lut, table, input, strength}` effects referring to them by fingerprint (`project_file/luts.rs`). Older files with a LUT path are not read, by the owner's decision.
-
-Format 15: knob values with types (`project_file/knobs.rs`: whole, fraction, bool, choice, `{color}`, `{vector}`) and settings of unknown effects. Written only when a value is not a whole number or an effect is unknown. The kind is read from the record itself, so values and keys of a missing effect, or of a knob missing in this version, are kept and return with it.
+## File version (2026-12)
+- One `FORMAT_VERSION` (16) for every written file; 1..=16 are read, newer ones are refused with `UnsupportedVersion`. The old ladder "smallest version that fits" is gone: the owner does not need older builds to open new files. Raise the number when an older build would refuse or silently lose a part of the file.
+- Optional parts are still skipped when unused (masks, compounds, title design, mix, speech fixes, effect copies).
+- Where parts live: `masks.rs`, `compounds.rs` (`mem:compound-clips`), `text.rs` (`mem:titles`, word times: `mem:neural`), track mix and care (`mem:sound`), `speech_fixes`, `luts.rs`, `effects.rs`, `knobs.rs`.
+- `speech_fixes` of the project (source, ticks in the file, text). Written only when there are any; removed together with the source.
+- `color_profile` of a source (key of `color::Profile`). Written only when set by hand; an unknown key is `LoadError::UnknownColorProfile`.
+- `luts` (tables as base64 of little-endian f32, each stored once) and `{kind: lut, table, input, strength}` effects referring to them by fingerprint (`project_file/luts.rs`). Older files with a LUT path are not read, by the owner's decision.
+- Knob values with types (`project_file/knobs.rs`: whole, fraction, bool, choice, `{color}`, `{vector}`) and settings of unknown effects. Written only when a value is not a whole number or an effect is unknown. The kind is read from the record itself, so values and keys of a missing effect, or of a knob missing in this version, are kept and return with it.

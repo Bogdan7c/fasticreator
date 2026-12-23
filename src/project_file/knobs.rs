@@ -53,18 +53,6 @@ pub struct GridFile {
     shifts: Vec<[f32; 2]>,
 }
 
-impl KnobValueFile {
-    /// Понимают ли запись версии, у которых все ручки были целыми числами.
-    pub(super) const fn is_whole(&self) -> bool {
-        matches!(self, Self::Whole(_))
-    }
-
-    /// Понимают ли запись ключа версии, где ключами были только числа.
-    pub(super) const fn is_number(&self) -> bool {
-        matches!(self, Self::Whole(_) | Self::Number(_))
-    }
-}
-
 pub(super) fn knob_value_file(value: &KnobValue) -> KnobValueFile {
     /// До этого числа целые помещаются в дробное без потерь.
     const EXACT: f32 = 16_777_216.0;

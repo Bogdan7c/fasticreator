@@ -11,7 +11,7 @@ use crate::project_file::{
     LoadError,
     knobs::{KnobValuesFile, knob_values_file, knob_values_of},
     read::decode,
-    schema::{EffectKindFile, FORMAT_VERSION, FORMAT_VERSION_WITHOUT_LUTS},
+    schema::{EffectKindFile, FORMAT_VERSION},
     write::encode,
 };
 use crate::test_support::{knob, sample_effect, tuned};
@@ -151,18 +151,6 @@ fn a_knob_that_is_missing_here_is_written_back() {
         tracks.map(|track| track["parameter"].clone()).collect()
     };
     assert_eq!(names(actual), [json!("angle"), json!("radius")]);
-}
-
-/// Проект с целыми ручками по-прежнему открывает и прежняя сборка.
-#[test]
-fn whole_numbers_do_not_raise_the_version() {
-    let whole = |value| {
-        let blur = tuned(BuiltInEffect::GaussianBlur, "radius", value);
-        file_of(&project_with(blur).0)
-    };
-    let version = |file: &Value| file["version"].as_u64().unwrap();
-    assert!(version(&whole(44.0)) < u64::from(FORMAT_VERSION_WITHOUT_LUTS));
-    assert_eq!(version(&whole(44.5)), u64::from(FORMAT_VERSION));
 }
 
 #[test]

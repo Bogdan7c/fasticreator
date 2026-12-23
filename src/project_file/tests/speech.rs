@@ -6,12 +6,7 @@ use crate::{
         speech_fixes::SpeechFix,
         time::{Time, TimeRange},
     },
-    project_file::{
-        LoadError,
-        read::decode,
-        schema::{FORMAT_VERSION_WITHOUT_COLOR_PROFILES, FORMAT_VERSION_WITHOUT_LAYERS},
-        write::encode,
-    },
+    project_file::{LoadError, read::decode, write::encode},
 };
 use serde_json::{Value, json};
 
@@ -30,16 +25,11 @@ fn a_correction_survives_the_file() {
     let spec = MediaSourceSpec::new("talk", streams, seconds(20.0));
     let media = project.add_source(spec).unwrap();
     let plain = file_of(&project);
-    assert_eq!(plain["version"], json!(FORMAT_VERSION_WITHOUT_LAYERS));
     assert!(plain["project"].get("speech_fixes").is_none());
     let fix = SpeechFix::new(seconds(1.0), seconds(2.0), "Анна Петрова").unwrap();
     let heard = TimeRange::new(seconds(0.0), seconds(1.0)).unwrap();
     project.fix_speech(media, fix, heard).unwrap();
     let mut file = file_of(&project);
-    assert_eq!(
-        file["version"],
-        json!(FORMAT_VERSION_WITHOUT_COLOR_PROFILES)
-    );
     let read = |file: &Value| decode(&serde_json::to_vec(file).unwrap());
     assert_eq!(read(&file).unwrap().speech_fixes(), project.speech_fixes());
 

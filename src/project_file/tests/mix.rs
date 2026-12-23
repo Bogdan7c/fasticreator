@@ -6,10 +6,6 @@ use crate::model::sound_care::{Ducking, RoleChoice, SoundRole, VoiceCare};
 use crate::model::sound_mix::{Balance, TrackMix, Volume};
 use crate::model::time::{Time, TimeRange};
 use crate::project_file::read::decode;
-use crate::project_file::schema::{
-    FORMAT_VERSION_WITHOUT_CLEAN_VOICE, FORMAT_VERSION_WITHOUT_LAYERS,
-    FORMAT_VERSION_WITHOUT_SOUND_CARE, FORMAT_VERSION_WITHOUT_SPOKEN_WORDS,
-};
 use crate::project_file::write::encode;
 use crate::test_support::tuned;
 use serde_json::{Value, json};
@@ -37,14 +33,11 @@ fn a_mix_survives_the_file() {
     let audio = settings.audio().with_master(Volume::from_db(2.5));
     project.set_settings(settings.with_audio(audio));
     let file = file_of(&project);
-    assert_eq!(file["version"], FORMAT_VERSION_WITHOUT_SOUND_CARE);
     assert!(reopen(&file) == project);
 }
 
-/// Прежняя версия программы потеряла бы приглушение и ровный голос молча, поэтому такой файл
-/// она открывать не должна.
 #[test]
-fn sound_care_survives_the_file_in_a_new_format() {
+fn sound_care_survives_the_file() {
     for state in [
         TrackState::Role(RoleChoice::Chosen(SoundRole::Effects)),
         TrackState::Ducking(Ducking::from_db(9.0)),
@@ -53,7 +46,6 @@ fn sound_care_survives_the_file_in_a_new_format() {
         let track = project.add_track(TrackKind::Audio, "A1");
         project.set_track_state(track, state).unwrap();
         let file = file_of(&project);
-        assert_eq!(file["version"], FORMAT_VERSION_WITHOUT_CLEAN_VOICE);
         assert!(reopen(&file) == project, "{state:?}");
     }
     let mut project = Project::new(Default::default());
@@ -62,7 +54,6 @@ fn sound_care_survives_the_file_in_a_new_format() {
     let change = TrackEffectChange::Add(settings);
     project.change_track_effects(track, change).unwrap();
     let file = file_of(&project);
-    assert_eq!(file["version"], FORMAT_VERSION_WITHOUT_CLEAN_VOICE);
     assert!(reopen(&file) == project);
     let mut project = Project::new(Default::default());
     let track = project.add_track(TrackKind::Audio, "A1");
@@ -83,23 +74,20 @@ fn sound_care_survives_the_file_in_a_new_format() {
     let care = VoiceCare::default().with_evenness(70.0);
     project.set_clip_voice_care(clip, care).unwrap();
     let file = file_of(&project);
-    assert_eq!(file["version"], FORMAT_VERSION_WITHOUT_CLEAN_VOICE);
     assert!(reopen(&file) == project);
     project
         .set_clip_voice_care(clip, care.with_cleaning(85.0))
         .unwrap();
     let file = file_of(&project);
-    assert_eq!(file["version"], FORMAT_VERSION_WITHOUT_SPOKEN_WORDS);
     assert!(reopen(&file) == project);
 }
 
-/// Пока громкость не трогали, файл открывают и прежние версии программы.
+/// Пока громкость не трогали, в файле о ней ничего нет.
 #[test]
-fn an_untouched_mix_keeps_the_old_format() {
+fn an_untouched_mix_is_not_written() {
     let mut project = Project::new(Default::default());
     project.add_track(TrackKind::Audio, "A1");
     let file = file_of(&project);
-    assert_eq!(file["version"], FORMAT_VERSION_WITHOUT_LAYERS);
     let track = &file["project"]["tracks"][0];
     for field in ["solo", "volume_db", "balance"] {
         assert!(track.get(field).is_none(), "{field}");

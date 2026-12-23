@@ -58,16 +58,6 @@ fn copy_id(kind: &EffectKind) -> Option<String> {
     files_of(kind).map(|files| files.fingerprint().to_string())
 }
 
-/// Есть ли в клипах эффект, которого у прежних версий программы нет: они потеряли бы копию.
-pub(super) fn has_foreign_effects(effects: &EffectStack) -> bool {
-    effects.instances().iter().any(|instance| {
-        let settings = instance.kind().settings();
-        let effect = settings.map(|settings| settings.effect());
-        let is_drawn = effect.is_some_and(|effect| !effect.passes().is_empty());
-        is_drawn && effect.is_some_and(|effect| same_built_in(effect).is_none())
-    })
-}
-
 /// Копии всех эффектов и переходов проекта, включая составные клипы.
 pub(super) fn copy_files(project: &Project) -> Vec<EffectCopyFile> {
     let used: BTreeMap<String, EffectFiles> = project

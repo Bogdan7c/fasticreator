@@ -72,10 +72,6 @@ impl SpeechFixes {
         files.flat_map(|(media, fixes)| fixes.iter().map(|fix| (*media, fix)))
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
     /// Те же ли это исправления; сами тексты не сравниваются.
     pub fn is_same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
@@ -158,7 +154,7 @@ mod tests {
         fixes.put(media, fix(3.0, 7.0, "Она"));
         assert_eq!(all(&fixes)[1..], [(3.0, 7.0, "Она")]);
         fixes.forget(media);
-        assert!(fixes.is_empty());
+        assert_eq!(fixes, SpeechFixes::default());
     }
 
     #[test]

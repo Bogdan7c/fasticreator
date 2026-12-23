@@ -16,38 +16,9 @@ use std::collections::BTreeMap;
 pub const FORMAT_NAME: &str = "fasticut-project";
 // Прежняя подпись принимается только при чтении: переименование не теряет проекты владельца.
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
-/// Самая новая версия, которую понимает редактор. Растёт, когда прежний редактор не смог бы
-/// прочитать файл, а не когда добавляется поле. С ней пишутся дробные и другие ручки эффектов и
-/// эффекты, которых прежние версии не знают.
-pub const FORMAT_VERSION: u32 = 15;
-/// Версия, в которой ручки эффектов — только целые числа.
-pub const FORMAT_VERSION_WITHOUT_TYPED_KNOBS: u32 = 14;
-/// Прежняя версия, в которой таблицы цвета лежали отдельными файлами.
-pub const FORMAT_VERSION_WITHOUT_LUTS: u32 = 13;
-/// Версия, в которой у файлов нет профиля цвета.
-pub const FORMAT_VERSION_WITHOUT_COLOR_PROFILES: u32 = 12;
-/// Версия файла без исправлений распознанной речи.
-pub const FORMAT_VERSION_WITHOUT_SPEECH_FIXES: u32 = 11;
-/// Версия файла, где титры не знают, когда звучат их слова.
-pub const FORMAT_VERSION_WITHOUT_SPOKEN_WORDS: u32 = 10;
-/// Версия файла без очистки голоса от шума.
-pub const FORMAT_VERSION_WITHOUT_CLEAN_VOICE: u32 = 9;
-/// Версия файла, где звук сведён только руками: без приглушения под речь и ровного голоса.
-pub const FORMAT_VERSION_WITHOUT_SOUND_CARE: u32 = 8;
-/// Версия файла, где у дорожек нет своей громкости, баланса и соло.
-pub const FORMAT_VERSION_WITHOUT_MIX: u32 = 7;
-/// Версия файла с простыми титрами: только размер, цвет и выравнивание.
-pub const FORMAT_VERSION_WITHOUT_TEXT_DESIGN: u32 = 6;
-/// Версия файла без точек скорости.
-pub const FORMAT_VERSION_WITHOUT_SPEED_POINTS: u32 = 5;
-/// Версия файла с масками и режимами наложения, но без составных клипов.
-pub const FORMAT_VERSION_WITHOUT_COMPOUNDS: u32 = 4;
-/// Без масок и режимов наложения файл понимают и прежние сборки.
-pub const FORMAT_VERSION_WITHOUT_MASKS: u32 = 3;
-/// Версия файла со слоями эффектов, но без анимации.
-pub const FORMAT_VERSION_WITHOUT_ANIMATION: u32 = 2;
-/// Версия файла без слоёв: его по-прежнему открывает и прежний редактор.
-pub const FORMAT_VERSION_WITHOUT_LAYERS: u32 = 1;
+/// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
+/// редактор не прочёл бы новый файл или молча потерял бы его часть.
+pub const FORMAT_VERSION: u32 = 16;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcut";
 // Старое расширение остаётся в фильтре открытия, новые файлы предлагаются только как .fcut.

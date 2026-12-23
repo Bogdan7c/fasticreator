@@ -95,5 +95,5 @@ fn nothing_is_remembered_for_an_unknown_file() {
         .unwrap();
     let refused = project.fix_speech(media, gone, range(8.0, 9.0));
     assert_eq!(refused, Err(ClipOpError::MediaSourceNotFound));
-    assert!(project.speech_fixes().is_empty());
+    assert!(project.speech_fixes().iter().next().is_none());
 }

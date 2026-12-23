@@ -675,17 +675,11 @@ fn retimed_disabled_and_faded_clips_survive_round_trip() {
     assert_eq!(restored.clip(still).unwrap().motion(), ClipMotion::Hold);
 }
 
-/// Слои возвращаются из файла со всеми свойствами. Номер версии растёт только с ними:
-/// проект без слоёв по-прежнему откроет и прежний редактор.
+/// Слои возвращаются из файла со всеми свойствами.
 #[test]
-fn effect_layers_survive_round_trip_and_raise_the_version_only_when_present() {
+fn effect_layers_survive_round_trip() {
     use crate::model::project::NewTrackPlace;
-    let version = |project: &Project| {
-        let file: serde_json::Value = serde_json::from_slice(&encode(project).unwrap()).unwrap();
-        file["version"].as_u64().unwrap()
-    };
     let mut project = fixture_project(FixtureId::Demo);
-    assert_eq!(version(&project), 1);
     let range = TimeRange::new(Time::ZERO, Time::try_from_secs_f64(2.0).unwrap()).unwrap();
     for (kind, effect) in [
         (TrackKind::Video, tint(40)),
@@ -700,7 +694,6 @@ fn effect_layers_survive_round_trip_and_raise_the_version_only_when_present() {
         let place = MediaPlace::NewTrack(NewTrackPlace::Above(top));
         project.insert_effect_layer(effect, range, place).unwrap();
     }
-    assert_eq!(version(&project), 2);
     let restored = decode(&encode(&project).unwrap()).unwrap();
     assert_eq!(restored, project);
     let layers = restored
@@ -712,7 +705,7 @@ fn effect_layers_survive_round_trip_and_raise_the_version_only_when_present() {
     assert_eq!(streams, [MediaKind::Video, MediaKind::Audio]);
 }
 
-/// Маски и режимы возвращаются целиком, вместе с позами контура, и только они поднимают версию.
+/// Маски и режимы возвращаются целиком, вместе с позами контура.
 #[test]
 fn masks_and_blend_modes_survive_round_trip() {
     use crate::model::{
@@ -723,16 +716,11 @@ fn masks_and_blend_modes_survive_round_trip() {
         },
         project::MaskEdit,
     };
-    let version = |project: &Project| {
-        let file: serde_json::Value = serde_json::from_slice(&encode(project).unwrap()).unwrap();
-        file["version"].as_u64().unwrap()
-    };
     let mut project = fixture_project(FixtureId::Demo);
     let clip = project.tracks()[2].clips()[0].id();
     let mut style = project.clip(clip).unwrap().style().clone();
     style.blend = BlendMode::SoftLight;
     project.set_clip_style(clip, style).unwrap();
-    assert_eq!(version(&project), 4, "режим");
     let effect = project.add_clip_effect(clip, tint(40)).unwrap();
     let contour = |size: f32| {
         let point = |x, y| ContourPoint {

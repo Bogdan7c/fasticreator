@@ -165,21 +165,6 @@ fn stored_values() -> impl Iterator<Item = TextParameter> {
     })
 }
 
-/// Помещается ли титр в запись первой версии.
-pub(super) fn is_simple(presentation: &TextPresentation) -> bool {
-    design_file(presentation.style()).is_none()
-        && presentation.parts().is_empty()
-        && presentation.motion().is_still()
-        && !presentation.keyframes().is_animated()
-        && presentation.words().is_empty()
-}
-
-/// Знает ли титр что-то о словах, которые звучат: прежний редактор потерял бы это молча.
-pub(super) fn is_spoken(presentation: &TextPresentation) -> bool {
-    let look = &presentation.style().look;
-    !presentation.words().is_empty() || look.spoken != TextLook::default().spoken
-}
-
 pub(super) fn text_presentation_file(presentation: &TextPresentation) -> TextPresentationFile {
     let motion = presentation.motion();
     TextPresentationFile {

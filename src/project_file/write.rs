@@ -3,27 +3,19 @@
 //! сериализации не может испортить уже записанный файл.
 
 // Импортируем вид анимации и свойства клипа: их записывает инспектор.
-use super::schema::{
-    ClipMotionFile, FORMAT_VERSION_WITHOUT_SOUND_CARE, FORMAT_VERSION_WITHOUT_SPEED_POINTS,
-    FORMAT_VERSION_WITHOUT_TEXT_DESIGN, FadesFile, SoundRoleFile,
-};
+use super::schema::{ClipMotionFile, FadesFile, SoundRoleFile};
 use super::speed::speed_points_file;
-use super::text::{is_simple, is_spoken, text_presentation_file};
+use super::text::text_presentation_file;
 use crate::model::blend::BlendMode;
 use crate::model::clip_style::ClipStyle;
-use crate::model::creative::{EffectKind, EffectStack, Transition};
+use crate::model::creative::Transition;
 use crate::model::ids::ClipId;
 use crate::model::project::ClipMotion;
-use crate::model::sound_care::{RoleChoice, SoundRole, VoiceCare};
-use crate::model::sound_mix::{TrackMix, Volume};
-use crate::model::source_color::SourceColor;
-use crate::model::speed_curve::SpeedRendering;
+use crate::model::sound_care::{RoleChoice, SoundRole};
 // Импортируем типы дорожек: вид дорожки записывается словом.
 use crate::model::media::MediaKind;
 // Импортируем типы документа, которые описывает файл.
-use crate::model::project::{
-    Clip, ClipContent, MontageView, Project, SequenceId, Track, TrackKind,
-};
+use crate::model::project::{Clip, ClipContent, Project, SequenceId, Track, TrackKind};
 // Импортируем настройки проекта: размер кадра, частота и звук.
 use crate::model::settings::{FrameRate, PreviewQuality, ProjectSettings};
 // Импортируем полуоткрытые интервалы: в файл они попадают началом и концом в тиках.
@@ -31,23 +23,17 @@ use crate::model::time::TimeRange;
 
 // Импортируем причину отказа записи.
 use super::compounds::{MontageFile, compound_files, montage_file};
-use super::effects::{copy_files, effect_file, effect_kind_file, has_foreign_effects};
+use super::effects::{copy_files, effect_file, effect_kind_file};
 use super::error::WriteError;
 use super::keyframes::{LegacyKeyframesFile, style_animation_file};
-use super::knobs::knob_value_file;
 use super::luts::lut_files;
 use super::masks::masks_file;
 // Импортируем структуры файла и его константы.
 use super::schema::{
-    AudioFile, ClipContentFile, ClipFile, FORMAT_NAME, FORMAT_VERSION,
-    FORMAT_VERSION_WITHOUT_ANIMATION, FORMAT_VERSION_WITHOUT_CLEAN_VOICE,
-    FORMAT_VERSION_WITHOUT_COLOR_PROFILES, FORMAT_VERSION_WITHOUT_COMPOUNDS,
-    FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_LUTS, FORMAT_VERSION_WITHOUT_MASKS,
-    FORMAT_VERSION_WITHOUT_MIX, FORMAT_VERSION_WITHOUT_SPEECH_FIXES,
-    FORMAT_VERSION_WITHOUT_SPOKEN_WORDS, FORMAT_VERSION_WITHOUT_TYPED_KNOBS, FileEnvelope,
-    FrameRateFile, FrameSizeFile, MarkerFile, MediaKindFile, MediaStreamsFile, PreviewQualityFile,
-    ProjectFile, RangeFile, RationalFile, SettingsFile, SourceFile, SpeechFixFile, StyleFile,
-    TrackFile, TrackKindFile, TransitionFile,
+    AudioFile, ClipContentFile, ClipFile, FORMAT_NAME, FORMAT_VERSION, FileEnvelope, FrameRateFile,
+    FrameSizeFile, MarkerFile, MediaKindFile, MediaStreamsFile, PreviewQualityFile, ProjectFile,
+    RangeFile, RationalFile, SettingsFile, SourceFile, SpeechFixFile, StyleFile, TrackFile,
+    TrackKindFile, TransitionFile,
 };
 // Превращаем документ в текст файла проекта.
 pub fn encode(project: &Project) -> Result<Vec<u8>, WriteError> {
@@ -56,7 +42,7 @@ pub fn encode(project: &Project) -> Result<Vec<u8>, WriteError> {
         // Имя формата отличает наш файл от чужого.
         format: FORMAT_NAME.to_string(),
         // Версия формата растёт при изменении смысла полей.
-        version: format_version(project),
+        version: FORMAT_VERSION,
         // Описание документа.
         project: project_file(project),
     };
@@ -67,110 +53,6 @@ pub fn encode(project: &Project) -> Result<Vec<u8>, WriteError> {
             // Пояснение разборщика JSON.
             message: error.to_string(),
         })
-}
-
-/// Есть ли у эффектов ручки, которых не прочтут версии с одними целыми числами.
-fn types_knobs(effects: &EffectStack) -> bool {
-    let is_whole = |value| knob_value_file(value).is_whole();
-    let is_number = |value| knob_value_file(value).is_number();
-    effects.instances().iter().any(|effect| {
-        let settings = effect.kind().settings();
-        // Прежние версии прочтут неизвестный эффект, но выбросят его ручки.
-        let is_unknown = settings.is_none();
-        let mut values = settings.into_iter().flat_map(|item| item.values().values());
-        let mut tracks = effect.keyframes().iter();
-        is_unknown
-            || !values.all(is_whole)
-            || !tracks.all(|(_, track)| track.keys().iter().all(|key| is_number(&key.value)))
-    })
-}
-
-/// Наименьшая версия, в которую помещается документ.
-fn format_version(project: &Project) -> u32 {
-    let has = |property: fn(&Clip) -> bool| project.clips_everywhere().any(property);
-    let has_masks_or_blending =
-        |clip: &Clip| clip.style().blend != BlendMode::Normal || clip.all_masks().next().is_some();
-    let has_speed_points = |clip: &Clip| {
-        clip.speed().constant().is_none() || clip.speed_rendering() != SpeedRendering::default()
-    };
-    let has_clean_voice = |clip: &Clip| clip.voice_care().is_cleaned();
-    let has_voice_care = |clip: &Clip| clip.voice_care() != VoiceCare::default();
-    let has_text_design = |clip: &Clip| {
-        let mut text = clip.text_presentation().into_iter();
-        text.any(|text| !is_simple(text))
-    };
-    let has_spoken_words = |clip: &Clip| clip.text_presentation().is_some_and(is_spoken);
-    let has_ceiling = project.settings().audio().ceiling() != Volume::UNITY;
-    let has_automation = has_track(project, |track| !is_mixed_by_hand(track));
-    let has_lut = |clip: &Clip| {
-        let mut effects = clip.effects().instances().iter();
-        effects.any(|effect| matches!(effect.kind(), EffectKind::Lut(_)))
-    };
-    let has_new_effects =
-        |clip: &Clip| types_knobs(clip.effects()) || has_foreign_effects(clip.effects());
-    let has_transitions = |(_, montage): (_, MontageView)| !montage.transitions().is_empty();
-    let mut sources = project.media_sources().iter();
-    if project.sequences().any(has_transitions)
-        || has(has_new_effects)
-        || has_track(project, |track| types_knobs(track.effects()))
-    {
-        FORMAT_VERSION
-    } else if has(has_lut) {
-        FORMAT_VERSION_WITHOUT_TYPED_KNOBS
-    } else if sources.any(|source| source.color() != SourceColor::AsRecorded) {
-        FORMAT_VERSION_WITHOUT_LUTS
-    } else if !project.speech_fixes().is_empty() {
-        FORMAT_VERSION_WITHOUT_COLOR_PROFILES
-    } else if has(has_spoken_words) {
-        FORMAT_VERSION_WITHOUT_SPEECH_FIXES
-    } else if has(has_clean_voice) {
-        FORMAT_VERSION_WITHOUT_SPOKEN_WORDS
-    } else if has_ceiling || has(has_voice_care) || has_automation {
-        FORMAT_VERSION_WITHOUT_CLEAN_VOICE
-    } else if is_mixed(project) {
-        FORMAT_VERSION_WITHOUT_SOUND_CARE
-    } else if has(has_text_design) {
-        FORMAT_VERSION_WITHOUT_MIX
-    } else if has(has_speed_points) {
-        FORMAT_VERSION_WITHOUT_TEXT_DESIGN
-    } else if !project.compounds().is_empty() {
-        FORMAT_VERSION_WITHOUT_SPEED_POINTS
-    } else if has(has_masks_or_blending) {
-        FORMAT_VERSION_WITHOUT_COMPOUNDS
-    } else if has(Clip::is_animated) {
-        FORMAT_VERSION_WITHOUT_MASKS
-    } else if has(Clip::is_adjustment) {
-        FORMAT_VERSION_WITHOUT_ANIMATION
-    } else {
-        FORMAT_VERSION_WITHOUT_LAYERS
-    }
-}
-
-/// Трогали ли громкость дорожек или общего выхода: прежний редактор потерял бы её молча.
-fn is_mixed(project: &Project) -> bool {
-    project.settings().audio().master() != Volume::UNITY
-        || has_track(project, |track| track.mix() != TrackMix::default())
-}
-
-/// Хватает ли дорожке громкости, баланса и соло: ни автоматики, ни своих эффектов у неё нет.
-fn is_mixed_by_hand(track: &Track) -> bool {
-    let mix = track.mix();
-    track.effects().instances().is_empty()
-        && mix.role == RoleChoice::Guessed
-        && !mix.ducking.is_on()
-}
-
-/// Есть ли в проекте, считая составные клипы, дорожка с таким сведением.
-fn has_track(project: &Project, property: impl Fn(&Track) -> bool) -> bool {
-    let compounds = project.compounds().iter();
-    let sequences = compounds.map(|compound| SequenceId::Compound(compound.id()));
-    let mut montages = std::iter::once(SequenceId::Root)
-        .chain(sequences)
-        .filter_map(|sequence| project.montage(sequence));
-    montages.any(|montage| {
-        let mut tracks = montage.tracks().iter();
-        tracks.any(&property)
-    })
 }
 
 // Описываем документ целиком.

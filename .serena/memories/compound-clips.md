@@ -13,7 +13,7 @@
 ## Editor
 `EditorCommand::Compound(CompoundEdit)`. Entering is not an edit (no history, no dirty flag); it is refused while a gesture is open (`EnterError`). History remembers the sequence of each change, undo goes there.
 
-## File: format version 5 (`project_file/compounds.rs`), written only when compounds exist.
+## File: `project_file/compounds.rs`, written only when compounds exist.
 
 ## Playback and export
 - `PlaybackPlan{montage, compounds}`; `every_montage()` walks all. `engine/timeline.rs` shares one `Arc<Timeline>` per compound.

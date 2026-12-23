@@ -7,15 +7,7 @@ use crate::{
         text::*,
         time::{Time, TimeRange},
     },
-    project_file::{
-        LoadError,
-        read::decode,
-        schema::{
-            FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_MIX,
-            FORMAT_VERSION_WITHOUT_SPEECH_FIXES,
-        },
-        write::encode,
-    },
+    project_file::{LoadError, read::decode, write::encode},
 };
 use serde_json::{Value, json};
 
@@ -111,10 +103,6 @@ fn file_of(project: &Project) -> Value {
 #[test]
 fn a_fully_decorated_title_survives_the_file() {
     let (project, clip) = decorated();
-    assert_eq!(
-        file_of(&project)["version"],
-        json!(FORMAT_VERSION_WITHOUT_SPEECH_FIXES)
-    );
     let opened = decode(&encode(&project).unwrap()).unwrap();
     assert_eq!(
         opened.clip(clip).unwrap().text_presentation(),
@@ -135,10 +123,6 @@ fn a_title_remembers_when_its_words_are_spoken() {
     for edit in spoken {
         project.edit_clip_text(clip, edit).unwrap();
     }
-    assert_eq!(
-        file_of(&project)["version"],
-        json!(FORMAT_VERSION_WITHOUT_SPEECH_FIXES)
-    );
     let opened = decode(&encode(&project).unwrap()).unwrap();
     let title = |project: &Project| project.clip(clip).unwrap().text_presentation().cloned();
     assert_eq!(title(&opened), title(&project));
@@ -154,10 +138,6 @@ fn a_title_remembers_when_its_words_are_spoken() {
     let opened = read(&file).unwrap();
     assert_eq!(title(&opened).unwrap().words().as_slice().len(), 2);
     assert_eq!(file_of(&opened).pointer(place), file.pointer(place));
-    assert_eq!(
-        file_of(&opened)["version"],
-        json!(FORMAT_VERSION_WITHOUT_SPEECH_FIXES)
-    );
 
     file.pointer_mut(place).unwrap()["words"] = json!([word(0, 5, 0)]);
     let broken = read(&file).err();
@@ -165,10 +145,9 @@ fn a_title_remembers_when_its_words_are_spoken() {
 }
 
 #[test]
-fn a_simple_title_is_still_readable_by_the_first_version() {
+fn a_simple_title_is_written_briefly() {
     let (project, _) = titled();
     let file = file_of(&project);
-    assert_eq!(file["version"], json!(FORMAT_VERSION_WITHOUT_LAYERS));
     let presentation = &file["project"]["tracks"][0]["clips"][0]["text_presentation"];
     let fields: Vec<&String> = presentation.as_object().unwrap().keys().collect();
     assert_eq!(fields.len(), 2, "{fields:?}");
@@ -179,10 +158,6 @@ fn a_size_with_a_fraction_needs_the_full_record() {
     let (mut project, clip) = titled();
     let edit = TextEdit::Values(vec![(TextParameter::Size, 48.5)]);
     project.edit_clip_text(clip, edit).unwrap();
-    assert_eq!(
-        file_of(&project)["version"],
-        json!(FORMAT_VERSION_WITHOUT_MIX)
-    );
     let opened = decode(&encode(&project).unwrap()).unwrap();
     let title = opened.clip(clip).unwrap().text_presentation().unwrap();
     assert_eq!(title.style().format.size, 48.5);

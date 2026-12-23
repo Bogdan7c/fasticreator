@@ -65,10 +65,6 @@ impl TextParts {
         &self.0
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
     /// Вид текста перед байтом `at` или сразу после него.
     pub fn style_at(&self, at: usize) -> PartStyle {
         self.0
@@ -255,7 +251,7 @@ mod tests {
         parts.restyle(4..6, |style| style.weight = None);
         assert_eq!(ranges(&parts), [(2, 8)], "одинаковые соседи слились");
         parts.restyle(0..20, |style| style.color = None);
-        assert!(parts.is_empty());
+        assert!(parts.as_slice().is_empty());
     }
 
     #[test]

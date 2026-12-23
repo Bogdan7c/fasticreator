@@ -84,11 +84,8 @@ fn new_ids_after_loading_do_not_repeat_the_inner_ones() {
 }
 
 #[test]
-fn a_project_without_compounds_keeps_the_old_version() {
-    let (project, _) = nested_project();
-    assert_eq!(file_of(&project)["version"], json!(5));
+fn a_project_without_compounds_does_not_mention_them() {
     let plain = file_of(&Project::new(ProjectSettings::default()));
-    assert_eq!(plain["version"], json!(1));
     assert_eq!(plain["project"].get("compounds"), None);
 }
 
