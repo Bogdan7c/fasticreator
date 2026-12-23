@@ -1717,6 +1717,8 @@ mod inspector_tests;
 #[cfg(test)]
 mod keyframe_tests;
 #[cfg(test)]
+mod knob_tests;
+#[cfg(test)]
 mod mask_tests;
 // Составные клипы: клавиши, вход, путь, библиотека и перенос мышью.
 #[cfg(test)]

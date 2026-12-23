@@ -1,7 +1,10 @@
 //! Строки свойств титра. Правка действует на все выделенные титры.
 use super::super::{
+    color_button::{Alpha, color_button},
     keys::keyframe_controls,
-    rows::{DragLifecycle, Edits, NumberRowSpec, RIGHT_MARGIN, label_column, number_row},
+    rows::{
+        DragLifecycle, Edits, NumberRowSpec, RIGHT_MARGIN, TypedRange, label_column, number_row,
+    },
     selection_view::{InspectorSelection, PropertyValue},
 };
 use crate::{
@@ -20,10 +23,7 @@ use crate::{
         segmented::{self, segmented},
     },
 };
-use egui::{
-    Align, Color32, Layout, Ui, Vec2,
-    widgets::color_picker::{Alpha, color_edit_button_srgba},
-};
+use egui::{Align, Color32, Layout, Ui, Vec2};
 
 /// Всё, что нужно каждой строке.
 pub(super) struct TitleRows<'a, 'project> {
@@ -78,6 +78,7 @@ impl TitleRows<'_, '_> {
             label: "Size",
             id_salt: "part-size",
             range: least..=most,
+            typed: TypedRange::AsSlider,
             suffix: "%",
             decimals: 0,
             step: 1.0,
@@ -110,6 +111,7 @@ impl TitleRows<'_, '_> {
             label,
             id_salt: parameter.key(),
             range: slider_range(parameter),
+            typed: TypedRange::AsSlider,
             suffix: match parameter.unit() {
                 // Кегль без единицы: рядом с ним стоит подпись «Font size».
                 TextUnitLabel::Pixels => "",
@@ -159,7 +161,7 @@ impl TitleRows<'_, '_> {
     ) -> Option<TextColor> {
         ui.horizontal(|row| {
             label_column(row, label, self.config);
-            color_button(row, label, color, self.availability, &mut self.edits.drag)
+            text_color_button(row, label, color, self.availability, &mut self.edits.drag)
         })
         .inner
     }
@@ -223,33 +225,18 @@ fn slider_range(parameter: TextParameter) -> std::ops::RangeInclusive<f32> {
     }
 }
 
-/// Кнопка с палитрой. Всё, что меняется одним движением мыши, станет одной записью истории.
-pub(super) fn color_button(
+/// Кнопка с палитрой для цвета титра.
+pub(super) fn text_color_button(
     ui: &mut Ui,
     label: &str,
     color: TextColor,
     availability: Availability,
     drag: &mut DragLifecycle,
 ) -> Option<TextColor> {
-    let editing_id = ui.make_persistent_id(("text-color-editing", label));
-    let mut picked =
+    let shown =
         Color32::from_rgba_unmultiplied(color.red(), color.green(), color.blue(), color.alpha());
-    let before = picked;
-    ui.push_id(label, |ui| {
-        ui.add_enabled_ui(availability.is_enabled(), |ui| {
-            // Сложение цветов (`Additive`) титру не подходит: у него обычная непрозрачность.
-            color_edit_button_srgba(ui, &mut picked, Alpha::OnlyBlend).on_hover_text(label);
-        });
-    });
-    let changed = picked != before;
-    let editing = ui.data(|data| data.get_temp::<bool>(editing_id)) == Some(true);
-    if changed && !editing {
-        drag.started = true;
-        ui.data_mut(|data| data.insert_temp(editing_id, true));
-    } else if editing && !ui.input(|input| input.pointer.any_down()) {
-        drag.finished = true;
-        ui.data_mut(|data| data.remove_temp::<bool>(editing_id));
-    }
+    // Сложение цветов (`Additive`) титру не подходит: у него обычная непрозрачность.
+    let picked = color_button(ui, label, shown, Alpha::OnlyBlend, availability, drag)?;
     let [red, green, blue, alpha] = picked.to_srgba_unmultiplied();
-    changed.then(|| TextColor::rgba(red, green, blue, alpha))
+    Some(TextColor::rgba(red, green, blue, alpha))
 }

@@ -253,6 +253,21 @@ fn state_gallery(mode: Evidence) {
     ui.remove_cursor();
     settle(&mut ui);
     evidence(&mut ui, "easing-menu", mode);
+    // Эффект со всеми видами ручек; высокое окно показывает их без прокрутки.
+    let mut ui = harness(
+        FixtureId::Demo,
+        Vec2::new(1360.0, 1240.0),
+        UiScale::Percent100,
+    );
+    selected_video(&mut ui);
+    let blades = effect_catalog::KnobValue::Choice(crate::test_support::knob("blades"));
+    let flare = crate::test_support::sample_effect();
+    let flare = flare.with_value(crate::test_support::knob("shape"), &blades);
+    ui.state_mut()
+        .add_effect_to_selection(flare.expect("образец знает такую форму"));
+    ui.remove_cursor();
+    settle(&mut ui);
+    evidence(&mut ui, "effect-knobs", mode);
     // Каждое editing-состояние имеет отдельный document/context: соседний snapshot
     // не наследует открытые lanes, selection, hover или историю предыдущего сценария.
     let mut ui = harness(

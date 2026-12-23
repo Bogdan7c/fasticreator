@@ -1,6 +1,8 @@
 //! Время клипа в инспекторе: плавное появление, скорость и направление.
 
-use super::rows::{Edits, NumberEditor, NumberRowSpec, label_column, number_row, section_header};
+use super::rows::{
+    Edits, NumberEditor, NumberRowSpec, TypedRange, label_column, number_row, section_header,
+};
 use super::selection_view::{InspectorSelection, PropertyValue};
 use super::speed_presets;
 use crate::config::AppConfig;
@@ -39,6 +41,7 @@ pub(super) fn show_fades(
             label,
             id_salt,
             range: 0.0..=longest,
+            typed: TypedRange::AsSlider,
             suffix: "s",
             decimals: FADE_DECIMALS,
             step: FADE_STEP,
@@ -107,6 +110,7 @@ pub(super) fn show_speed(
             label: "Clip speed",
             id_salt: "speed",
             range: SPEED_RANGE,
+            typed: TypedRange::AsSlider,
             suffix: "x",
             decimals: SPEED_DECIMALS,
             step: SPEED_STEP,

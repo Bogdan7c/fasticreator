@@ -4,7 +4,8 @@
 //! подправить. Выбранное сразу проигрывается в просмотре: на стоящем кадре его не видно.
 use super::{
     super::rows::{
-        HeaderButton, NumberRowSpec, combo_row, label_column, number_row, section_header_with,
+        HeaderButton, NumberRowSpec, TypedRange, combo_row, label_column, number_row,
+        section_header_with,
     },
     rows::TitleRows,
 };
@@ -326,6 +327,7 @@ fn plain_row(
         label,
         id_salt: label,
         range,
+        typed: TypedRange::AsSlider,
         suffix,
         decimals: 0,
         step: 1.0,
@@ -347,6 +349,7 @@ fn seconds_row(
         label,
         id_salt: label,
         range,
+        typed: TypedRange::AsSlider,
         suffix: "s",
         decimals: 2,
         step: 0.05,

@@ -107,12 +107,17 @@
     },
     {
       "file": "easing-menu.png",
-      "sha256": "26a5de87b861252006b57e58ee03282ff34a91f94daf23fd415bdf8daa18a313",
+      "sha256": "ab9cd32eacdcbdf0574419bb714fc0e23fde86270309f846e3f6422fa2fa7e48",
       "pixels": "1360x780"
     },
     {
+      "file": "effect-knobs.png",
+      "sha256": "f54e9c6170cdf564a5e358d3f7daa6e34ba04197566996f3c1fa5bbdf5390094",
+      "pixels": "1360x1240"
+    },
+    {
       "file": "effects.png",
-      "sha256": "fab4daf7faf2ce71a89834f85ffb5b3e9d86540ff07a1f3d10300057f5566cfd",
+      "sha256": "2567144f73ce831b7c29c13191502167c77371db112ef6557350f951f996ae36",
       "pixels": "1360x780"
     },
     {
@@ -207,7 +212,7 @@
     },
     {
       "file": "keyframes.png",
-      "sha256": "8509529d091cf29caa35e50af7be355216a3daee987ac66facda3cbe741e3e7e",
+      "sha256": "6eb782bea23f01040ef572655e9e0c2d70d6312a84e6f3be2d310d5fba552eda",
       "pixels": "1360x780"
     },
     {

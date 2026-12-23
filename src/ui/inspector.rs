@@ -6,8 +6,10 @@
 
 /// Режим наложения с показом по наведению.
 mod blend;
+mod color_button;
 mod compound;
 mod keys;
+mod knobs;
 mod live_preview;
 mod lut;
 mod masks;

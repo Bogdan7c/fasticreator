@@ -59,6 +59,8 @@ pub enum IconKind {
     Aspect,
     Menu,
     Reset,
+    /// Игральная кость: другой случайный вариант.
+    Dice,
     /// Круг в кадре: маска.
     Mask,
     // Корзина: удаление источника из библиотеки.
@@ -187,6 +189,13 @@ pub fn draw_icon_state(
         | IconKind::Pause
         | IconKind::Reset => {
             unreachable!("значок {kind:?} описан таблицей штрихов")
+        }
+        IconKind::Dice => {
+            let face = Rect::from_center_size(center, Vec2::splat(12.0));
+            painter.rect_stroke(face, 2.5, Stroke::new(1.2, color), egui_stroke_kind());
+            for along in [-3.0, 0.0, 3.0] {
+                painter.circle_filled(center + Vec2::splat(along), 1.1, color);
+            }
         }
         IconKind::Mask => {
             let frame = Rect::from_center_size(center, Vec2::new(13.0, 11.0));

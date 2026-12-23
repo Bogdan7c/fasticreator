@@ -20,8 +20,8 @@ use egui::{Align, ComboBox, Label, Layout, Pos2, Rect, Response, RichText, Ui, V
 use std::ops::RangeInclusive;
 
 /// Подписи занимают столбец одной ширины: ползунки соседних строк стоят друг под другом.
-const LABEL_WIDTH: f32 = 92.0;
-const ROW_HEIGHT: f32 = 22.0;
+pub(super) const LABEL_WIDTH: f32 = 92.0;
+pub(super) const ROW_HEIGHT: f32 = 22.0;
 /// Строка со списком или кнопкой: они выше ползунка.
 pub(super) const TALL_ROW_HEIGHT: f32 = 26.0;
 /// Высота, при которой весь список виден без прокрутки.
@@ -105,14 +105,23 @@ pub(super) struct NumberRow {
     pub(super) key_slot: Rect,
 }
 
+/// Пределы числа, набранного руками.
+pub(super) enum TypedRange {
+    AsSlider,
+    /// Документ разрешает больше, чем удобно водить ползунком.
+    Wider(RangeInclusive<f32>),
+}
+
 /// Описание строки: единицы, границы и точность находятся рядом с использованием свойства.
 pub(super) struct NumberRowSpec<'a> {
     /// Видимая и доступная подпись свойства.
     pub(super) label: &'a str,
     /// Постоянная часть egui ID; selection добавляется внешней `push_id` областью.
     pub(super) id_salt: &'static str,
-    /// Допустимые документные значения.
+    /// Размах ползунка.
     pub(super) range: RangeInclusive<f32>,
+    /// Что можно набрать в поле.
+    pub(super) typed: TypedRange,
     /// Единица рядом с числом.
     pub(super) suffix: &'static str,
     /// Точность отображения и нормализации.
@@ -209,18 +218,18 @@ pub(super) fn switch_header(
     })
 }
 
-/// Строка со списком. Содержимое списка рисует `menu`.
+/// Строка со списком. Содержимое списка рисует `menu`. Отдаёт место всей строки.
 pub(super) fn combo_row(
     ui: &mut Ui,
     config: &AppConfig,
-    label: &'static str,
+    label: &str,
     shown: &str,
     availability: Availability,
     menu: impl FnOnce(&mut Ui),
-) {
+) -> Rect {
     // Высота строки задана заранее: подпись встаёт по середине списка.
     let size = Vec2::new(ui.available_width(), TALL_ROW_HEIGHT);
-    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
+    let line = ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
         // Сам список тоже занимает всю высоту строки.
         row.spacing_mut().interact_size.y = TALL_ROW_HEIGHT;
         label_column(row, label, config);
@@ -237,6 +246,7 @@ pub(super) fn combo_row(
                 menu(list);
             });
     });
+    Rect::from_min_size(line.response.rect.min, size)
 }
 
 /// Нарисовать одну строку «название, slider, number field» и вернуть только настоящее изменение.
@@ -252,9 +262,13 @@ pub(super) fn number_row(
         line.set_width(line.available_width());
         let right = line.max_rect().right();
         label_column(line, row.label, config);
+        let typed = match &row.typed {
+            TypedRange::AsSlider => &row.range,
+            TypedRange::Wider(limits) => limits,
+        };
         let number_spec = NumberSpec::new(row.id_salt, row.label)
             .suffix(row.suffix)
-            .range(f64::from(*row.range.start())..=f64::from(*row.range.end()))
+            .range(f64::from(*typed.start())..=f64::from(*typed.end()))
             .step(row.step)
             .decimals(row.decimals)
             .width(FIELD_WIDTH);

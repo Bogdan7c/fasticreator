@@ -1,7 +1,7 @@
 //! Голос клипа: очистка от шума и ровная громкость.
 //!
 //! У составного клипа своего файла нет: голос внутри него правится там, где он лежит.
-use super::rows::{Edits, NumberRowSpec, label_column, number_row};
+use super::rows::{Edits, NumberRowSpec, TypedRange, label_column, number_row};
 use super::selection_view::InspectorSelection;
 use crate::config::AppConfig;
 use crate::model::ids::ClipId;
@@ -31,6 +31,7 @@ pub(super) fn show(
         label,
         id_salt,
         range: lowest..=100.0,
+        typed: TypedRange::AsSlider,
         suffix: "%",
         decimals: 0,
         step: 1.0,

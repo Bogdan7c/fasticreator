@@ -8,4 +8,5 @@ Plan, decisions and order of work: `docs/effect-catalog.md`.
 - `Knob::accepted` is the only place that limits and rounds a value. Knobs with `Interpolation::Step` always get `Easing::Hold`, so cutting a clip never invents a value.
 - Knob `mix` is appended to every picture effect and applied by the renderer; shaders cannot take it.
 - Values and keys of a vanished knob or effect are kept in the document and hidden from the UI.
+- Inspector rows for every knob kind: `src/ui/inspector/knobs.rs` (single knobs first, then foldable groups); shared colour button `color_button.rs`; `NumberRowSpec::typed` lets a field accept more than the slider. Track effects menu shows numbers only: track effects are sound effects, which have no other kinds yet.
 - Test helpers: `test_support::{knob, tuned, sample_effect}`; the sample has one knob of every kind.

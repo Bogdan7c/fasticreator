@@ -24,6 +24,24 @@ impl KnobValue {
         }
     }
 
+    /// Числа вектора. `None` — значение другого вида, в том числе цвет.
+    pub fn vector(&self) -> Option<&[f32]> {
+        match self {
+            Self::Vector2(_) | Self::Vector3(_) | Self::Vector4(_) => Some(self.numbers()),
+            _ => None,
+        }
+    }
+
+    /// Вектор той же длины с другими числами. `None` — это не вектор или чисел не столько.
+    pub fn with_vector(&self, parts: &[f32]) -> Option<Self> {
+        match self {
+            Self::Vector2(_) => parts.try_into().ok().map(Self::Vector2),
+            Self::Vector3(_) => parts.try_into().ok().map(Self::Vector3),
+            Self::Vector4(_) => parts.try_into().ok().map(Self::Vector4),
+            _ => None,
+        }
+    }
+
     /// Все числа значения; у переключателя и списка их нет.
     pub(crate) fn numbers(&self) -> &[f32] {
         match self {

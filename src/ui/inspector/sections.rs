@@ -25,7 +25,7 @@ use crate::widgets::icons::IconKind;
 use crate::widgets::segmented::segmented;
 
 use super::keys::keyframe_controls;
-use super::rows::{Edits, NumberRowSpec, label_column, number_row, section_header};
+use super::rows::{Edits, NumberRowSpec, TypedRange, label_column, number_row, section_header};
 use super::selection_view::{InspectorSelection, PropertyValue, TRACK_LOCKED_REASON};
 use super::timing;
 use super::{InspectorOutcome, compound, creative, source_color, titles, voice};
@@ -317,6 +317,7 @@ fn show_transform(
             label: scale_label,
             id_salt: "scale-x",
             range: 10.0..=200.0,
+            typed: TypedRange::AsSlider,
             suffix: "%",
             decimals: 0,
             step: 1.0,
@@ -367,6 +368,7 @@ fn show_transform(
                     label: "Scale Y",
                     id_salt: "scale-y",
                     range: 10.0..=200.0,
+                    typed: TypedRange::AsSlider,
                     suffix: "%",
                     decimals: 0,
                     step: 1.0,
@@ -427,6 +429,7 @@ fn show_transform(
             label: "Rotation",
             id_salt: "rotation",
             range: ROTATION_MIN as f32..=ROTATION_MAX as f32,
+            typed: TypedRange::AsSlider,
             suffix: "°",
             decimals: ROTATION_DECIMALS,
             step: ROTATION_STEP,
@@ -526,6 +529,7 @@ fn show_position_axis(
             label,
             id_salt,
             range: -extent..=extent,
+            typed: TypedRange::AsSlider,
             suffix: "px",
             decimals: 0,
             step: POSITION_STEP,
@@ -576,6 +580,7 @@ fn show_crop(
             label: parameter.label(),
             id_salt,
             range: 0.0..=CROP_MAX_PERCENT as f32,
+            typed: TypedRange::AsSlider,
             suffix: "%",
             decimals: 0,
             step: 1.0,
@@ -624,6 +629,7 @@ fn show_opacity(
             label,
             id_salt: "opacity",
             range: PERCENT_MIN..=100.0,
+            typed: TypedRange::AsSlider,
             suffix: "%",
             decimals: 0,
             step: 1.0,
@@ -677,6 +683,7 @@ fn show_basic_correction(
             label: parameter.label(),
             id_salt,
             range: -100.0..=100.0,
+            typed: TypedRange::AsSlider,
             suffix: "",
             decimals: 0,
             step: 1.0,
@@ -719,6 +726,7 @@ fn show_audio(
             label: "Clip volume",
             id_salt: "clip-volume",
             range: Volume::SILENT.db() as f32..=Volume::LOUDEST.db() as f32,
+            typed: TypedRange::AsSlider,
             suffix: " dB",
             decimals: 1,
             step: 0.1,

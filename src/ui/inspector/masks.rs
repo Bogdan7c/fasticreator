@@ -4,8 +4,8 @@
 use super::creative::small_button;
 use super::keys::keyframe_controls;
 use super::rows::{
-    Edits, HeaderButton, NumberRowSpec, RIGHT_MARGIN, TALL_ROW_HEIGHT, key_slot, label_column,
-    number_row, section_header_with,
+    Edits, HeaderButton, NumberRowSpec, RIGHT_MARGIN, TALL_ROW_HEIGHT, TypedRange, key_slot,
+    label_column, number_row, section_header_with,
 };
 use super::selection_view::{InspectorSelection, PropertyValue};
 use crate::config::AppConfig;
@@ -335,6 +335,7 @@ fn knob_row(knob: MaskParameter) -> NumberRowSpec<'static> {
         label: knob.label(),
         id_salt: knob.key(),
         range,
+        typed: TypedRange::AsSlider,
         suffix: match knob.unit() {
             MaskUnit::Pixels => "px",
             MaskUnit::Percent => "%",

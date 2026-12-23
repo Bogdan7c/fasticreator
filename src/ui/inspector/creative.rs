@@ -1,23 +1,20 @@
 //! Инспектор титров, эффектов и переходов.
 //!
-//! Ручки эффектов рисуются по каталогу [`crate::model::effects`]: отдельной вёрстки под
-//! каждый эффект нет.
+//! Ручки эффектов рисует [`super::knobs`] по их описанию.
 
-use super::keys::keyframe_controls;
+use super::knobs::{self, KnobPanel};
 use super::lut::{LutPlace, show_input};
 use super::masks::{MaskPanel, add_mask_menu, show_effect_masks};
-use super::rows::{Edits, NumberRowSpec, label_column, number_row, section_header};
+use super::rows::{Edits, NumberRowSpec, TypedRange, label_column, number_row, section_header};
 use super::selection_view::{InspectorSelection, PropertyValue, TRACK_LOCKED_REASON};
 use crate::config::AppConfig;
 use crate::editor::EditorCommand;
-use crate::editor::style_edit::command_for_knob;
 use crate::editor::transition_edit::{longest_transition, remove_transition, resize_transition};
 use crate::model::creative::{
     EffectInstance, EffectKind, EffectPlacement, Transition, TransitionKind,
 };
 use crate::model::effects::BuiltInTransition;
 use crate::model::ids::{ClipId, EffectId, TransitionId};
-use crate::model::keyframe::KeyframeParameter;
 use crate::model::mask::MaskOwner;
 use crate::model::project::{Clip, LinkPolicy, Project, Track};
 use crate::model::time::Time;
@@ -26,7 +23,6 @@ use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_wit
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::menu::menu_marked_row;
-use effect_catalog::KnobKind;
 use egui::{Align, Label, Layout, Popup, RichText, Ui, Vec2};
 
 /// Самый длинный переход, который предлагает ползунок.
@@ -188,35 +184,14 @@ fn effect_parameters(
         };
         show_input(ui, config, selection, place, settings, availability, edits);
     }
-    let at = clip.local_time(selection.playhead());
-    for knob in instance.shown_knobs(at) {
-        let key = knob.id();
-        let parameter = KeyframeParameter::Effect { effect, key };
-        // Ручек других видов у нынешних эффектов нет: их строки появятся вместе с такими ручками.
-        let KnobKind::Number(number) = knob.kind() else {
-            continue;
-        };
-        let Some(shown) = instance.value_at(key, at).and_then(|value| value.number()) else {
-            continue;
-        };
-        let spec = NumberRowSpec {
-            label: knob.name(),
-            id_salt: key.as_str(),
-            range: number.slider().least..=number.slider().most,
-            suffix: number.unit().suffix(),
-            decimals: number.decimals(),
-            step: f64::from(number.step()),
-            scale: SliderScale::Linear,
-        };
-        let shown = PropertyValue::Single(shown);
-        let row = number_row(ui, config, spec, shown, availability, &mut edits.drag);
-        if let Some(value) = row.value {
-            let command = command_for_knob(clip, effect, key, selection.moment(), value.into());
-            edits.commands.extend(command);
-        }
-        let slot = row.key_slot;
-        keyframe_controls(ui, config, selection, parameter, slot, availability, edits);
-    }
+    let panel = KnobPanel {
+        config,
+        selection,
+        clip,
+        instance,
+        availability,
+    };
+    knobs::show(ui, &panel, edits);
 }
 
 /// Что нужно знать о переходах, чтобы их править: они принадлежат паре клипов, а не одному.
@@ -337,6 +312,7 @@ fn transition_rows(
         label: "Duration",
         id_salt: "transition-duration",
         range: frame.as_secs_f64() as f32..=longest as f32,
+        typed: TypedRange::AsSlider,
         suffix: "s",
         decimals: 2,
         step: 0.05,

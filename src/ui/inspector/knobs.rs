@@ -1,0 +1,446 @@
+//! Ручки эффекта по их описанию: своя строка для каждого вида, складные группы, подсказки.
+//!
+//! Об отдельных эффектах здесь ничего не известно, поэтому эффект из чужой папки получает
+//! такие же настройки, как встроенный.
+
+use super::color_button::{Alpha, color_button};
+use super::keys::keyframe_controls;
+use super::rows::{
+    Edits, FIELD_WIDTH, LABEL_WIDTH, NumberRowSpec, RIGHT_MARGIN, ROW_HEIGHT, TypedRange,
+    combo_row, key_slot, label_column, number_row,
+};
+use super::selection_view::{InspectorSelection, PropertyValue};
+use crate::config::AppConfig;
+use crate::editor::style_edit::command_for_knob;
+use crate::model::creative::EffectInstance;
+use crate::model::keyframe::KeyframeParameter;
+use crate::model::project::Clip;
+use crate::theme::fonts;
+use crate::widgets::chrome::{
+    IconButtonSpec, SliderScale, icon_button_with, report_button_accessibility, toggle_switch_with,
+};
+use crate::widgets::control::{Availability, Selection};
+use crate::widgets::icons::IconKind;
+use crate::widgets::menu::menu_marked_row;
+use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberValue};
+use effect_catalog::{
+    Choice, ColorKnob, Interpolation, Knob, KnobKind, KnobValue, NumberKnob, Opacity, Precision,
+    VectorKnob, VectorRole,
+};
+use egui::{Align, Color32, Layout, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
+
+/// Имена и постоянные части ID полей вектора.
+const AXES: [&str; 4] = ["X", "Y", "Z", "W"];
+/// Поля вектора из четырёх чисел сжимаются до этой ширины.
+const NARROWEST_FIELD: f32 = 34.0;
+const REROLL_BUTTON: f32 = 20.0;
+const GROUP_ARROW: f32 = 4.0;
+
+/// Чьи ручки рисуются и где лежат их правки.
+pub(super) struct KnobPanel<'a> {
+    pub(super) config: &'a AppConfig,
+    pub(super) selection: &'a InspectorSelection<'a>,
+    pub(super) clip: &'a Clip,
+    pub(super) instance: &'a EffectInstance,
+    pub(super) availability: Availability,
+}
+
+/// Что получилось от одной строки.
+struct Row {
+    /// Новое значение, если его меняли.
+    edited: Option<KnobValue>,
+    key_slot: Rect,
+}
+
+pub(super) fn show(ui: &mut Ui, panel: &KnobPanel<'_>, edits: &mut Edits) {
+    let at = panel.clip.local_time(panel.selection.playhead());
+    for section in sections(panel.instance.shown_knobs(at)) {
+        let is_open = match section.title {
+            Some(title) => group_header(ui, title, panel.config),
+            None => true,
+        };
+        if is_open {
+            for knob in section.knobs {
+                show_knob(ui, panel, knob, edits);
+            }
+        }
+    }
+}
+
+/// Ручки, которые стоят вместе; без названия — сами по себе.
+#[derive(Debug, PartialEq)]
+struct Section<'a> {
+    title: Option<&'a str>,
+    knobs: Vec<&'a Knob>,
+}
+
+/// Сначала ручки без группы, затем группы: всё, что стоит под заголовком, относится к нему.
+/// Порядок групп — по первой ручке, даже если остальные описаны вперемешку с чужими.
+fn sections(knobs: Vec<&Knob>) -> Vec<Section<'_>> {
+    let mut sections = vec![Section {
+        title: None,
+        knobs: Vec::new(),
+    }];
+    for knob in knobs {
+        let title = knob.group();
+        let started = sections.iter_mut().find(|section| section.title == title);
+        match started {
+            Some(section) => section.knobs.push(knob),
+            None => sections.push(Section {
+                title,
+                knobs: vec![knob],
+            }),
+        }
+    }
+    sections
+}
+
+/// Заголовок группы. Отдаёт, раскрыта ли она; помнит это до закрытия программы.
+fn group_header(ui: &mut Ui, title: &str, config: &AppConfig) -> bool {
+    let id = ui.make_persistent_id(("knob-group", title));
+    let was_folded = ui.data(|kept| kept.get_temp::<bool>(id)).unwrap_or(false);
+    let size = Vec2::new(ui.available_width() - RIGHT_MARGIN, ROW_HEIGHT);
+    let (place, _) = ui.allocate_exact_size(size, Sense::hover());
+    let response = ui.interact(place, id, Sense::click());
+    let is_folded = was_folded != response.clicked();
+    ui.data_mut(|kept| kept.insert_temp(id, is_folded));
+    let color = if response.hovered() || response.has_focus() {
+        config.theme.text_primary
+    } else {
+        config.theme.text_secondary
+    };
+    let middle = Pos2::new(place.left() + GROUP_ARROW, place.center().y);
+    let tip = if is_folded { Vec2::X } else { Vec2::Y };
+    let side = tip.rot90() * GROUP_ARROW;
+    let points = vec![
+        middle + tip * GROUP_ARROW * 0.6,
+        middle - tip * GROUP_ARROW * 0.6 + side,
+        middle - tip * GROUP_ARROW * 0.6 - side,
+    ];
+    let arrow = Shape::convex_polygon(points, color, Stroke::NONE);
+    ui.painter().add(arrow);
+    let text = place.with_min_x(place.left() + GROUP_ARROW * 4.0);
+    let layout = Layout::left_to_right(Align::Center);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(text).layout(layout), |ui| {
+        ui.add(egui::Label::new(fonts::strong(title, 12.0, color)).selectable(false));
+    });
+    let action = if is_folded { "Show" } else { "Hide" };
+    let label = format!("{action} {title} settings");
+    report_button_accessibility(&response, Availability::enabled(), &label);
+    !is_folded
+}
+
+fn show_knob(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, edits: &mut Edits) {
+    let KnobPanel {
+        config,
+        selection,
+        clip,
+        instance,
+        availability,
+    } = *panel;
+    let (effect, key) = (instance.id(), knob.id());
+    let Some(value) = instance.value_at(key, clip.local_time(selection.playhead())) else {
+        return;
+    };
+    let top_left = ui.cursor().min;
+    // Имена ручек могут совпасть, постоянные имена — нет.
+    let shown = ui.push_id(key.as_str(), |ui| match (knob.kind(), value) {
+        (KnobKind::Number(number), KnobValue::Number(value)) => {
+            Some(number_knob(ui, panel, knob, number, value, edits))
+        }
+        (KnobKind::Flag { .. }, KnobValue::Flag(on)) => Some(flag_row(ui, panel, knob, on)),
+        (KnobKind::Choice(choice), KnobValue::Choice(current)) => {
+            Some(choice_row(ui, panel, knob, choice, current))
+        }
+        (KnobKind::Color(color), KnobValue::Color(current)) => {
+            Some(color_row(ui, panel, knob, *color, current, edits))
+        }
+        (KnobKind::Vector(vector), value) => vector_row(ui, panel, knob, vector, value, edits),
+        // Значение другого вида документ не принимает.
+        _ => None,
+    });
+    let Some(Row { edited, key_slot }) = shown.inner else {
+        return;
+    };
+    explain(ui, knob, Pos2::new(top_left.x, key_slot.center().y));
+    if let Some(value) = edited {
+        let command = command_for_knob(clip, effect, key, selection.moment(), value);
+        edits.commands.extend(command);
+    }
+    if knob.interpolation() != Interpolation::Never {
+        let parameter = KeyframeParameter::Effect { effect, key };
+        keyframe_controls(
+            ui,
+            config,
+            selection,
+            parameter,
+            key_slot,
+            availability,
+            edits,
+        );
+    }
+}
+
+/// Подсказка над названием ручки: что изменится на картинке.
+fn explain(ui: &Ui, knob: &Knob, left_middle: Pos2) {
+    let center = left_middle + Vec2::new(LABEL_WIDTH / 2.0, 0.0);
+    let place = Rect::from_center_size(center, Vec2::new(LABEL_WIDTH, ROW_HEIGHT));
+    let id = ui.make_persistent_id(("knob-about", knob.id().as_str()));
+    ui.interact(place, id, Sense::hover())
+        .on_hover_text(knob.about());
+}
+
+fn number_knob(
+    ui: &mut Ui,
+    panel: &KnobPanel<'_>,
+    knob: &Knob,
+    number: &NumberKnob,
+    value: f32,
+    edits: &mut Edits,
+) -> Row {
+    if number.precision() == Precision::Seed {
+        return seed_row(ui, panel, knob, number, value, edits);
+    }
+    let (slider, limits) = (number.slider(), number.limits());
+    let spec = NumberRowSpec {
+        label: knob.name(),
+        id_salt: knob.id().as_str(),
+        range: slider.least..=slider.most,
+        typed: TypedRange::Wider(limits.least..=limits.most),
+        suffix: number.unit().suffix(),
+        decimals: number.decimals(),
+        step: f64::from(number.step()),
+        scale: SliderScale::Linear,
+    };
+    let shown = PropertyValue::Single(value);
+    let availability = panel.availability;
+    let row = number_row(ui, panel.config, spec, shown, availability, &mut edits.drag);
+    Row {
+        edited: row.value.map(KnobValue::Number),
+        key_slot: row.key_slot,
+    }
+}
+
+/// Строка «подпись и то, что справа»; место под ключ — как у числовых строк.
+fn plain_row<T>(
+    ui: &mut Ui,
+    panel: &KnobPanel<'_>,
+    knob: &Knob,
+    control: impl FnOnce(&mut Ui) -> T,
+) -> (T, Rect) {
+    let line = ui.horizontal(|line| {
+        line.set_width(line.available_width());
+        let right = line.max_rect().right();
+        label_column(line, knob.name(), panel.config);
+        (control(line), right)
+    });
+    let (answer, right) = line.inner;
+    (answer, key_slot(right, line.response.rect.center().y))
+}
+
+fn flag_row(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, on: bool) -> Row {
+    let (clicked, key_slot) = plain_row(ui, panel, knob, |line| {
+        let state = Selection::of(on);
+        toggle_switch_with(line, state, knob.name(), panel.availability, panel.config).clicked()
+    });
+    Row {
+        edited: clicked.then_some(KnobValue::Flag(!on)),
+        key_slot,
+    }
+}
+
+fn choice_row(
+    ui: &mut Ui,
+    panel: &KnobPanel<'_>,
+    knob: &Knob,
+    choice: &Choice,
+    current: effect_catalog::Id,
+) -> Row {
+    let config = panel.config;
+    let shown = choice
+        .option(current)
+        .map_or("", |option| option.name.as_str());
+    let mut chosen = None;
+    let row = combo_row(ui, config, knob.name(), shown, panel.availability, |menu| {
+        for option in choice.options() {
+            let is_current = option.id == current;
+            if menu_marked_row(menu, &option.name, is_current, config).clicked() {
+                chosen = (!is_current).then_some(option.id);
+            }
+        }
+    });
+    Row {
+        edited: chosen.map(KnobValue::Choice),
+        key_slot: key_slot(row.right(), row.center().y),
+    }
+}
+
+fn color_row(
+    ui: &mut Ui,
+    panel: &KnobPanel<'_>,
+    knob: &Knob,
+    color: ColorKnob,
+    current: [f32; 4],
+    edits: &mut Edits,
+) -> Row {
+    let alpha = match color.opacity() {
+        Opacity::Solid => Alpha::Opaque,
+        Opacity::Adjustable => Alpha::OnlyBlend,
+    };
+    // Палитра показывает 256 ступеней. Пока цвет не тронут, точное значение остаётся в документе.
+    let [red, green, blue, opacity] = current.map(|part| (part.clamp(0.0, 1.0) * 255.0) as u8);
+    let shown = Color32::from_rgba_unmultiplied(red, green, blue, opacity);
+    let (picked, key_slot) = plain_row(ui, panel, knob, |line| {
+        color_button(
+            line,
+            knob.name(),
+            shown,
+            alpha,
+            panel.availability,
+            &mut edits.drag,
+        )
+    });
+    Row {
+        edited: picked.map(|color| {
+            let parts = color.to_srgba_unmultiplied();
+            KnobValue::Color(parts.map(|part| f32::from(part) / 255.0))
+        }),
+        key_slot,
+    }
+}
+
+/// Поля вектора в одну строку. Место на картинке показывается в процентах её сторон.
+fn vector_row(
+    ui: &mut Ui,
+    panel: &KnobPanel<'_>,
+    knob: &Knob,
+    vector: &VectorKnob,
+    value: KnobValue,
+    edits: &mut Edits,
+) -> Option<Row> {
+    let mut parts = value.vector()?.to_vec();
+    let (scale, suffix, decimals, step) = match vector.role() {
+        VectorRole::Point => (100.0, "%", 1, 0.5),
+        VectorRole::Plain => (1.0, "", 2, 0.01),
+    };
+    let limits = vector.limits();
+    let (changed, key_slot) = plain_row(ui, panel, knob, |line| {
+        let count = parts.len() as f32;
+        let gaps = line.spacing().item_spacing.x * (count - 1.0);
+        let width = (line.available_width() - RIGHT_MARGIN - gaps) / count;
+        let mut changed = false;
+        for (part, axis) in parts.iter_mut().zip(AXES) {
+            let label = format!("{} {axis}", knob.name());
+            let spec = NumberSpec::new(axis, &label)
+                .suffix(suffix)
+                .range(f64::from(limits.least * scale)..=f64::from(limits.most * scale))
+                .step(step)
+                .decimals(decimals)
+                .width(width.clamp(NARROWEST_FIELD, FIELD_WIDTH));
+            let shown = NumberValue::Single(f64::from(*part * scale));
+            let field = NumberField::new(spec, shown, panel.config).show(line, panel.availability);
+            edits.drag.follow(&field.response);
+            if let NumberEdit::Changed(number) = field.edit {
+                *part = number as f32 / scale;
+                changed = true;
+            }
+        }
+        changed
+    });
+    Some(Row {
+        edited: if changed {
+            value.with_vector(&parts)
+        } else {
+            None
+        },
+        key_slot,
+    })
+}
+
+/// Зерно случайности: ползунок ему не нужен, соседние числа ничем не похожи.
+fn seed_row(
+    ui: &mut Ui,
+    panel: &KnobPanel<'_>,
+    knob: &Knob,
+    number: &NumberKnob,
+    value: f32,
+    edits: &mut Edits,
+) -> Row {
+    let limits = number.limits();
+    let (edited, key_slot) = plain_row(ui, panel, knob, |line| {
+        let spec = NumberSpec::new("seed", knob.name())
+            .range(f64::from(limits.least)..=f64::from(limits.most))
+            .width(FIELD_WIDTH);
+        let shown = NumberValue::Single(f64::from(value));
+        let field = NumberField::new(spec, shown, panel.config).show(line, panel.availability);
+        edits.drag.follow(&field.response);
+        let hint = format!("New {}", knob.name().to_lowercase());
+        let button = IconButtonSpec {
+            size: REROLL_BUTTON,
+            kind: IconKind::Dice,
+            color: panel.config.theme.text_secondary,
+            selection: Selection::Normal,
+            tooltip: &hint,
+        };
+        if icon_button_with(line, button, panel.availability, panel.config).clicked() {
+            return Some(another_seed(value, limits.most));
+        }
+        match field.edit {
+            NumberEdit::Changed(typed) => Some(typed as f32),
+            _ => None,
+        }
+    });
+    Row {
+        edited: edited.map(KnobValue::Number),
+        key_slot,
+    }
+}
+
+/// Следующее зерно, непохожее на прежнее. Порядок всегда один и тот же, поэтому правка
+/// повторяется одинаково.
+fn another_seed(current: f32, most: f32) -> f32 {
+    // Полный цикл: шаг взаимно прост с числом зёрен, и вариант не повторится, пока не пройдут все.
+    const STRIDE: u32 = 618_033;
+    let count = most as u32 + 1;
+    ((current as u32 + STRIDE) % count) as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::sample_effect;
+
+    #[test]
+    fn a_group_keeps_its_knobs_together_below_the_rest() {
+        let effect = sample_effect();
+        let knobs = effect.knobs();
+        let mut mixed: Vec<&Knob> = knobs.iter().collect();
+        // Ручка группы, описанная последней, всё равно встаёт к своим.
+        let tint = mixed.remove(
+            knobs
+                .iter()
+                .position(|knob| knob.name() == "Color")
+                .unwrap(),
+        );
+        mixed.push(tint);
+        let sections = sections(mixed);
+        let [alone, streak] = &sections[..] else {
+            panic!("в образце одна группа: {sections:?}");
+        };
+        assert_eq!((alone.title, streak.title), (None, Some("Streak")));
+        let names: Vec<_> = streak.knobs.iter().map(|knob| knob.name()).collect();
+        assert_eq!(names, ["Length", "Color"]);
+        assert_eq!(alone.knobs.len(), knobs.len() - 2);
+    }
+
+    #[test]
+    fn seeds_do_not_repeat_and_stay_within_limits() {
+        let mut seen = std::collections::HashSet::new();
+        let mut seed = 0.0;
+        for _ in 0..10_000 {
+            assert!((0.0..=999_999.0).contains(&seed));
+            assert!(seen.insert(seed as u32));
+            seed = another_seed(seed, 999_999.0);
+        }
+    }
+}
