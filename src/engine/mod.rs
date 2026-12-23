@@ -10,6 +10,7 @@ mod effects;
 pub(crate) mod fake;
 mod frame_look;
 mod masks;
+pub(crate) mod models;
 pub(crate) mod object_tracking;
 pub(crate) mod plan;
 pub(crate) mod playback;

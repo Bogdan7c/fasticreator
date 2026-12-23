@@ -39,6 +39,8 @@ pub struct Catalogue {
     pub speech: Vec<Model>,
     /// Места слов в звуке. Одна на все модели распознавания.
     pub words: Model,
+    /// Слежение за предметом. Первая предлагается сразу.
+    pub tracking: Vec<Model>,
 }
 
 impl Catalogue {
@@ -56,10 +58,14 @@ mod tests {
     #[test]
     fn every_model_can_be_fetched_and_checked() {
         let catalogue = Catalogue::built_in().unwrap();
-        let models = || catalogue.speech.iter().chain([&catalogue.words]);
+        let models = || {
+            let lists = catalogue.speech.iter().chain(&catalogue.tracking);
+            lists.chain([&catalogue.words])
+        };
         let ids: HashSet<_> = models().map(|model| &model.id).collect();
         assert_eq!(ids.len(), models().count(), "у каждой своя папка");
         assert_eq!(catalogue.speech[0].id, "whisper-large-v3");
+        assert_eq!(catalogue.tracking[0].id, "edgetam");
         let is_plain =
             |name: &str| !name.is_empty() && !name.contains(['/', '\\']) && !name.starts_with('.');
         for model in models() {

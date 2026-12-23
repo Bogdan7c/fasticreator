@@ -4,10 +4,8 @@
 //! каждой правки, поэтому разъехаться с клипами он не может.
 #[cfg(test)]
 pub(crate) mod fake;
-mod models;
 mod montage;
 
-pub(crate) use models::{ModelDownload, SpeechModels, StoredModels};
 pub(crate) use montage::SpokenMontage;
 
 use super::cache_folder::cache_folder;

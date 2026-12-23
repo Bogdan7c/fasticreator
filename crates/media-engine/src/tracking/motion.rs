@@ -88,6 +88,19 @@ impl Motion {
         })
     }
 
+    /// Такой же поворот, но размер в `growth` раз больше, а точка `from` приходит в `to`.
+    pub(super) fn carrying(&self, from: [f64; 2], to: [f64; 2], growth: f64) -> Self {
+        let turned = Self {
+            along: self.along * growth,
+            across: self.across * growth,
+            shift: [0.0; 2],
+        };
+        Self {
+            shift: apart(turned.turn(from), to),
+            ..turned
+        }
+    }
+
     pub(super) fn scale(&self) -> f64 {
         self.along.hypot(self.across)
     }

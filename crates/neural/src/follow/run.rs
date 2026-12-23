@@ -69,7 +69,7 @@ pub struct Follower {
     recall: Session,
     pub(super) decide: Session,
     pub(super) remember: Session,
-    memories: Buffer,
+    pub(super) memories: Buffer,
     pointers: Buffer,
     /// Сколько кадров уже просмотрено после рамки. `None`: рамки ещё не было.
     watched: Option<u32>,
@@ -96,10 +96,10 @@ impl Follower {
         })
     }
 
-    /// Сколько байт занимает кадр на входе: точки строка за строкой, у каждой красный, зелёный,
-    /// синий и пустое число.
-    pub fn picture_bytes(&self) -> u64 {
-        self.image.row_bytes(self.model.image.picture)
+    /// Сторона квадрата, в который сжимают кадр. На входе его точки строка за строкой, у каждой
+    /// красный, зелёный, синий и пустое число.
+    pub fn picture_side(&self) -> u32 {
+        self.model.sizes.picture
     }
 
     /// Сколько точек в стороне найденного предмета.
@@ -169,6 +169,15 @@ impl Follower {
     /// Решение о кадре в видеопамяти и его размер; разбирает его [`Verdict::read`].
     pub fn verdict(&self) -> (Slice<'_>, u64) {
         (self.decide.rows(self.model.decide.verdict), Verdict::BYTES)
+    }
+
+    /// Очертания битами и их размер; разбирает их [`super::Silhouette::read`].
+    pub fn silhouette(&self) -> (Slice<'_>, u64) {
+        let silhouette = self.model.decide.silhouette;
+        (
+            self.decide.rows(silhouette),
+            self.decide.row_bytes(silhouette),
+        )
     }
 
     fn recall(&mut self, computation: &mut Computation, portion: usize) -> Result<()> {

@@ -8,7 +8,7 @@
 //! геометрия окна задаётся в одном месте.
 
 // Импортируем разбор и запись TOML: файл настроек читает и правит человек.
-use super::scopes::ScopeSettings;
+use super::{scopes::ScopeSettings, tracking::TrackingSettings};
 use serde::{Deserialize, Serialize};
 
 // Импортируем геометрию окна: стартовая компоновка строится для неё.
@@ -195,6 +195,9 @@ pub struct WorkspaceSettings {
     /// Цветовые приборы.
     #[serde(default)]
     pub scopes: ScopeSettings,
+    /// Как искать предметы.
+    #[serde(default)]
+    pub tracking: TrackingSettings,
 }
 
 /// Правила поиска пауз так, как они лежат в файле: в миллисекундах.
@@ -296,6 +299,7 @@ impl WorkspaceSettings {
             keep_music: default_keep_music(),
             gaps: GapSettings::default(),
             scopes: ScopeSettings::default(),
+            tracking: TrackingSettings::default(),
         }
     }
 

@@ -5,8 +5,9 @@ use crate::model::{
     tracking::{MotionPath, PathPoint, Pose, Trust},
 };
 use media_engine::{
+    Neural,
     time::MediaRange,
-    tracking::{self as engine, TrackOrder, Tracker, TrackingProgress},
+    tracking::{self as engine, Recognition, TrackOrder, Tracker, TrackingProgress},
 };
 use std::path::PathBuf;
 
@@ -24,10 +25,10 @@ pub(crate) trait ObjectTracking {
 pub(crate) struct GpuObjectTracking(Tracker);
 
 impl GpuObjectTracking {
-    pub(crate) fn new(gpu: gpu::Gpu) -> std::io::Result<Self> {
+    pub(crate) fn new(gpu: gpu::Gpu, neural: Neural) -> std::io::Result<Self> {
         // Кадров в секунду трекер смотрит десятки, и будить окно каждым незачем: оно
         // заглядывает само, пока поиск идёт.
-        Tracker::start(gpu, || {}).map(Self)
+        Tracker::start(gpu, neural, || {}).map(Self)
     }
 }
 
@@ -45,11 +46,12 @@ impl ObjectTracking for GpuObjectTracking {
     }
 }
 
-/// Заказ движку на то, что обвели в окне.
+/// Заказ движку на то, что обвели в окне. Без `recognition` предмет ищет один обычный трекер.
 pub(crate) fn order_for(
     place: &TrackPlace,
     file: PathBuf,
     profile: Option<color::Profile>,
+    recognition: Option<Recognition>,
 ) -> TrackOrder {
     let outline = &place.outline;
     let pair = |vector: MaskVector| [f64::from(vector.x), f64::from(vector.y)];
@@ -66,6 +68,7 @@ pub(crate) fn order_for(
             to_media_time(place.span.start()),
             to_media_time(place.span.end()),
         ),
+        recognition,
     }
 }
 

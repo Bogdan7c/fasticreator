@@ -21,7 +21,7 @@ use crate::{
     },
 };
 use egui::{Key, Modifiers};
-use media_engine::tracking::{TrackOrder, TrackingProgress};
+use media_engine::tracking::{Recognition, TrackOrder, TrackingProgress};
 
 const OUT_OF_SIGHT: &str = "Move the playhead over the clip to pick an object.";
 const NO_PICTURE: &str = "There is no video under the box. Draw it on the picture.";
@@ -152,6 +152,8 @@ impl EditorApp {
                 let searches = &mut self.state.track_tool.searches;
                 searches.retain(|search| search.number != number);
             }
+            TrackRequest::FetchNetwork => self.tracking_network.fetch(),
+            TrackRequest::StopFetching => self.tracking_network.stop_fetching(),
         }
     }
 
@@ -248,7 +250,10 @@ impl EditorApp {
             self.state.notify(NO_PICTURE);
             return;
         };
-        let Some(order) = order_in(document, &place) else {
+        let recognition = self
+            .tracking_network
+            .recognition(&self.workspace.settings().tracking);
+        let Some(order) = order_in(document, &place, recognition) else {
             self.state.notify(NO_FILE);
             return;
         };
@@ -351,10 +356,15 @@ impl EditorApp {
 }
 
 /// Заказ движку. `None` — файла нет.
-pub(super) fn order_in(document: &Project, place: &TrackPlace) -> Option<TrackOrder> {
+pub(super) fn order_in(
+    document: &Project,
+    place: &TrackPlace,
+    recognition: Option<Recognition>,
+) -> Option<TrackOrder> {
     let source = document.media_source(place.source)?;
     let file = source.asset_path()?.into();
-    Some(order_for(place, file, source.color().profile()))
+    let profile = source.color().profile();
+    Some(order_for(place, file, profile, recognition))
 }
 
 const NOTHING_FOUND: media_engine::error::EngineError =
@@ -370,4 +380,4 @@ fn exists(document: &Project, follower: Follower) -> bool {
 
 #[cfg(test)]
 #[path = "tracking_tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -1,5 +1,5 @@
 //! Решить, где предмет: метки предмета и точки кадра по очереди смотрят друг на друга.
-use super::{places::directed, sizes::Sizes};
+use super::{places::directed, silhouette::POINTS_IN_NUMBER, sizes::Sizes};
 use crate::{
     attention::{Gaze, Openness},
     error::Result,
@@ -37,6 +37,8 @@ pub(super) struct Decide {
     pub(super) rules: TensorId,
     /// Предмет: насколько каждая точка ему принадлежит. Больше нуля — принадлежит.
     pub(super) shape: TensorId,
+    /// Она же битами.
+    pub(super) silhouette: TensorId,
     /// Приметы предмета: их сеть запомнит.
     pub(super) pointer: TensorId,
     pub(super) verdict: TensorId,
@@ -62,6 +64,7 @@ impl Decide {
         let answers = compose(&mut network, weights, tokens, picture, sizes)?;
         let verdict = choose(&mut network, weights, tokens, answers, rules, sizes)?;
         let shape = pick_shape(&mut network, answers, verdict, sizes);
+        let silhouette = pack(&mut network, shape);
         let pointer = pick_pointer(&mut network, weights, tokens, verdict, width)?;
         Ok(Self {
             network: Arc::new(network.finish(gpu)?),
@@ -71,6 +74,7 @@ impl Decide {
             points,
             rules,
             shape,
+            silhouette,
             pointer,
             verdict,
         })
@@ -453,6 +457,27 @@ fn pick_shape(
         groups: places.div_ceil(64),
     });
     shape
+}
+
+/// Предмет битами: в таком виде он уходит на процессор.
+fn pack(network: &mut NetworkBuilder<'_>, shape: TensorId) -> TensorId {
+    let count = network.shape(shape).width() / POINTS_IN_NUMBER;
+    let silhouette = network.tensor(Shape::flat(count));
+    network.operation(Operation {
+        label: "follow.silhouette".into(),
+        body: include_str!("shaders/silhouette.wgsl"),
+        constants: vec![
+            ("COUNT", number(count)),
+            ("POINTS", number(POINTS_IN_NUMBER)),
+        ],
+        helpers: String::new(),
+        bindings: vec![
+            Binding::reads("source", Element::Float, shape),
+            Binding::writes("result", silhouette),
+        ],
+        groups: count.div_ceil(64),
+    });
+    silhouette
 }
 
 /// Приметы предмета из метки выбранного ответа.

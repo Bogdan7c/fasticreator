@@ -108,6 +108,7 @@ mod mask_actions;
 mod preview;
 mod title_actions;
 mod tracking_desk;
+mod tracking_network;
 mod tracking_repair;
 mod voice_actions;
 mod voice_cleaning;
@@ -150,6 +151,7 @@ pub struct EditorApp {
     gaps: speech_gaps::GapDesk,
     /// Поиски предметов, за которыми поедут титры и маски.
     tracking: tracking_desk::TrackingDesk,
+    tracking_network: tracking_network::TrackingNetwork,
     microphone: Box<dyn crate::engine::recorder::VoiceInput>,
     /// Идущая запись голоса.
     voice: Option<voice_recording::VoiceRecording>,
@@ -164,7 +166,7 @@ pub struct EditorApp {
     #[cfg(test)]
     fake_speech: crate::engine::speech::fake::FakeSpeech,
     #[cfg(test)]
-    fake_models: crate::engine::speech::fake::FakeModels,
+    fake_models: crate::engine::models::fake::FakeModels,
     /// Правка под мышью: просмотр показывает его, документ о нём не знает.
     preview: Option<crate::ui::inspector::LivePreview>,
     /// Шрифты, добавленные из файлов.
@@ -337,6 +339,10 @@ impl EditorApp {
             balancer: sound_balance::SoundBalancer::default(),
             gaps: Default::default(),
             tracking: tracking_desk::TrackingDesk::new(services.tracker),
+            tracking_network: tracking_network::TrackingNetwork::new(
+                services.tracking_models,
+                workspace.settings().tracking.model.as_deref(),
+            ),
             transcript: transcript::TranscriptDesk::new(
                 services.speech,
                 services.speech_models,
@@ -612,6 +618,7 @@ impl EditorApp {
         self.follow_compare(ui.ctx());
         self.follow_scopes(ui.ctx());
         self.follow_voice_cleaning(ui.ctx());
+        self.follow_tracking_network(ui.ctx());
         self.follow_tracking(ui.ctx());
         self.follow_transcript(ui.ctx());
         self.follow_voice_recording(ui.ctx());

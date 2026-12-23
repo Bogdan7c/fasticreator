@@ -69,3 +69,16 @@ name = "vocab.json"
 url = "https://huggingface.co/SajayR/omniasr-ctc-300m-forced-aligner/resolve/3bf7ccf2e5215a7ae70e3d64442732c6cbdde945/vocab.json"
 bytes = 134444
 sha256 = "13692bf30ce4491ff583b72b469a4ee7f6196d5c286136f7f7024dbbd9e44b7c"
+
+# Узнаёт предмет, который обвели рамкой, и держит его, даже если его закрывали.
+[[tracking]]
+id = "edgetam"
+name = "EdgeTAM"
+about = "Fast"
+license = "Apache-2.0, Meta; converted by yonigozlan"
+
+[[tracking.files]]
+name = "model.safetensors"
+url = "https://huggingface.co/yonigozlan/EdgeTAM-hf/resolve/c266ce53b3fc00f0f495b583f6a116c4e57f53bb/model.safetensors"
+bytes = 55912824
+sha256 = "8858f8e4757b0b96dab8763f296ecffd845efbbbf698f64163cfa20a63d5fff4"

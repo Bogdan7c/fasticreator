@@ -2,6 +2,7 @@
 use super::{Sighting, TrackOrder, track};
 use crate::error::{EngineError, Result};
 use gpu::Gpu;
+use neural::Neural;
 use std::{
     collections::VecDeque,
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
@@ -73,14 +74,18 @@ pub struct Tracker {
 
 impl Tracker {
     /// `on_change` зовётся с потока работника после каждого кадра и в конце заказа.
-    pub fn start(gpu: Gpu, on_change: impl Fn() + Send + 'static) -> std::io::Result<Self> {
+    pub fn start(
+        gpu: Gpu,
+        neural: Neural,
+        on_change: impl Fn() + Send + 'static,
+    ) -> std::io::Result<Self> {
         let shared = Arc::new(Shared::default());
         let known = shared.clone();
         let worker = std::thread::Builder::new()
             .name("tracker".into())
             .spawn(move || {
                 while let Some((number, order)) = wait_for_work(&known) {
-                    fulfil(&known, &gpu, number, &order, &on_change);
+                    fulfil(&known, &gpu, &neural, number, &order, &on_change);
                     on_change();
                 }
             })?;
@@ -145,7 +150,14 @@ fn wait_for_work(shared: &Shared) -> Option<(u64, TrackOrder)> {
     }
 }
 
-fn fulfil(shared: &Shared, gpu: &Gpu, number: u64, order: &TrackOrder, on_change: &dyn Fn()) {
+fn fulfil(
+    shared: &Shared,
+    gpu: &Gpu,
+    neural: &Neural,
+    number: u64,
+    order: &TrackOrder,
+    on_change: &dyn Fn(),
+) {
     let mut report = |sighting: Sighting, share: f32| {
         let mut state = shared.lock();
         if state.is_closed {
@@ -171,7 +183,7 @@ fn fulfil(shared: &Shared, gpu: &Gpu, number: u64, order: &TrackOrder, on_change
         on_change();
         true
     };
-    let outcome = track(gpu, order, &mut report);
+    let outcome = track(gpu, neural, order, &mut report);
     if let Err(error) = &outcome
         && *error != EngineError::Cancelled
     {

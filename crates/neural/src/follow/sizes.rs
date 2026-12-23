@@ -1,5 +1,4 @@
-//! Размеры сети. Веса сами знают ширину своих слоёв, а сторону кадра говорит тот, кто сеть
-//! собирает: крошечной модели из тестов хватает маленького кадра.
+//! Размеры сети, вычитанные из весов: у крошечной модели из тестов они свои.
 use crate::{
     error::{NeuralError, Result},
     picture::Grid,
@@ -8,6 +7,8 @@ use crate::{
 
 /// Во сколько раз самые мелкие признаки меньше кадра.
 const COARSE: u32 = 16;
+/// Сторона квадрата мелких признаков, закреплённого за одним местом памяти.
+const WINDOW: u32 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Sizes {
@@ -26,7 +27,7 @@ pub(super) struct Sizes {
 }
 
 impl Sizes {
-    pub(super) fn read(weights: &Weights<'_>, picture: u32) -> Result<Self> {
+    pub(super) fn read(weights: &Weights<'_>) -> Result<Self> {
         let axis = |name: &str, axis: usize| -> Result<u32> {
             let shape = weights.shape(name)?;
             let side = shape.get(axis).copied().unwrap_or_default();
@@ -34,21 +35,18 @@ impl Sizes {
         };
         let tied = axis("spatial_perceiver.latents_2d", 0)?;
         let sizes = Self {
-            picture,
+            picture: tied.isqrt() * WINDOW * COARSE,
             width: axis("no_memory_embedding", 2)?,
             memory: axis("spatial_perceiver.latents_1d", 1)?,
             free: axis("spatial_perceiver.latents_1d", 0)?,
             tied: tied.isqrt(),
             frames: axis("memory_temporal_positional_encoding", 0)?,
         };
-        let side = sizes.coarse().width;
         let fits = sizes.tied * sizes.tied == tied
             && tied > 0
             && sizes.memory > 0
             && sizes.width.is_multiple_of(sizes.memory)
-            && sizes.frames > 1
-            && picture.is_multiple_of(COARSE)
-            && side.is_multiple_of(sizes.tied);
+            && sizes.frames > 1;
         if !fits {
             return Err(NeuralError::Weights(format!(
                 "размеры не сходятся: {sizes:?}"

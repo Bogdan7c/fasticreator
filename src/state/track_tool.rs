@@ -50,6 +50,26 @@ struct Fixing {
     grip: Option<BoxGrip>,
 }
 
+/// Нейросеть, которая помогает искать, глазами панели.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum NetworkView {
+    /// Говорить не о чем: она на месте или её выключили.
+    #[default]
+    Settled,
+    Missing {
+        /// Сколько осталось скачать.
+        bytes: u64,
+        /// Часть уже скачана.
+        is_partial: bool,
+        /// Чем кончилась прошлая попытка.
+        failure: Option<String>,
+    },
+    Downloading {
+        done: u64,
+        total: u64,
+    },
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct TrackTool {
     /// Для чего сейчас рисуют рамку.
@@ -63,6 +83,7 @@ pub struct TrackTool {
     /// Рамку открытого предмета поправляют.
     fixing: Option<Fixing>,
     pub searches: Vec<Search>,
+    pub network: NetworkView,
 }
 
 impl TrackTool {

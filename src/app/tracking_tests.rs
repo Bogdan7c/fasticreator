@@ -48,7 +48,7 @@ fn staged() -> (Window, ClipId, ClipId) {
     (window, clip, title)
 }
 
-fn opened() -> (Window, ClipId) {
+pub(in crate::app) fn opened() -> (Window, ClipId) {
     let (mut window, clip, _) = staged();
     window.app().state.select_clip(clip);
     window.settle();
@@ -94,7 +94,7 @@ fn choose(window: &mut Window, shown: &str, row: &str) {
 }
 
 /// Обводит предмет вокруг середины кадра.
-fn draw_box(window: &mut Window) {
+pub(in crate::app) fn draw_box(window: &mut Window) {
     let frame = window.harness.get_by_label("Object on the frame").rect();
     let size = Vec2::new(80.0, 40.0);
     drag(window, frame.center() - size / 2.0, size);

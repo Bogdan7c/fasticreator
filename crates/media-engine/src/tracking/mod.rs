@@ -5,17 +5,22 @@
 //! | `motion` | Одно движение на все точки; арифметика без видеокарты |
 //! | `eye` | Приметные точки и их поиск на видеокарте |
 //! | `follower` | Память о виде предмета, доверие к ответу, поиск после потери |
+//! | `guide` | Когда спросить нейросеть и что её ответ значит |
 //! | `worker` | Работа в фоне, прогресс и отмена |
 //!
 //! Ответ живёт во времени файла и в долях ширины его картинки, поэтому не зависит ни от монтажа,
 //! ни от размера проекта.
 mod eye;
 mod follower;
+mod guide;
+#[cfg(test)]
+mod guide_tests;
 mod motion;
 #[cfg(test)]
 mod tests;
 mod worker;
 
+pub use guide::{LookPace, Recognition};
 pub use worker::{Tracker, TrackingProgress};
 
 use crate::{
@@ -28,7 +33,9 @@ use color::Profile;
 use eye::{Area, Eye};
 use follower::{Follower, Position};
 use gpu::Gpu;
+use guide::{Guide, HireScout};
 use motion::Motion;
+use neural::Neural;
 use std::path::PathBuf;
 
 /// Крупнее кадр не разбираем: точность уже меньше десятой доли пикселя.
@@ -76,6 +83,8 @@ pub struct TrackOrder {
     pub outline: Outline,
     /// Часть файла, которая нужна. Кадр с рамкой лежит внутри неё.
     pub span: MediaRange,
+    /// Нейросеть в помощь трекеру. `None` — справляется сам.
+    pub recognition: Option<Recognition>,
 }
 
 /// Перевод между долями ширины картинки и её пикселями.
@@ -122,7 +131,18 @@ impl Ruler {
 /// приходят в обратном порядке времени.
 pub fn track(
     gpu: &Gpu,
+    neural: &Neural,
     order: &TrackOrder,
+    report: &mut dyn FnMut(Sighting, f32) -> bool,
+) -> Result<()> {
+    let scouts = || guide::hire(gpu, neural, order.recognition.as_ref());
+    track_with(gpu, order, &scouts, report)
+}
+
+fn track_with(
+    gpu: &Gpu,
+    order: &TrackOrder,
+    scouts: HireScout<'_>,
     report: &mut dyn FnMut(Sighting, f32) -> bool,
 ) -> Result<()> {
     let whole = order.span.duration().ticks().max(1) as f32;
@@ -136,7 +156,7 @@ pub fn track(
             };
             report(sighting, (done / whole).clamp(0.0, 1.0))
         };
-        track_one_way(gpu, order, direction, &mut report)?;
+        track_one_way(gpu, order, direction, scouts, &mut report)?;
     }
     Ok(())
 }
@@ -145,6 +165,7 @@ fn track_one_way(
     gpu: &Gpu,
     order: &TrackOrder,
     direction: StudyDirection,
+    scouts: HireScout<'_>,
     report: &mut dyn FnMut(Sighting) -> bool,
 ) -> Result<()> {
     use crate::error::EngineError::{Cancelled, NothingToTrack};
@@ -163,7 +184,12 @@ fn track_one_way(
     let home = ruler.area(&order.outline);
     let first = reader.frame(start)?.ok_or(NothingToTrack)?;
     let eye = Eye::new(gpu.clone(), [size.width, size.height])?;
-    let mut follower = Follower::start(eye, &first.picture, home)?;
+    let sides = [f64::from(size.width), f64::from(size.height)];
+    let guided = match scouts()? {
+        Some(scout) => Guide::start(scout, sides, &first.picture, &home)?,
+        None => None,
+    };
+    let mut follower = Follower::start(eye, &first.picture, home, guided)?;
     if direction == StudyDirection::Later {
         let still = Position {
             motion: Motion::STILL,

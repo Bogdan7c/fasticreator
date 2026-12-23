@@ -6,8 +6,9 @@
 use super::{EditorApp, playback_bridge::PlayedMontage};
 use crate::engine::{
     automation::SoundAutomation,
+    models::{ModelDownload, ModelLibrary},
     plan::PlaybackPlan,
-    speech::{ModelDownload, SpeechListening, SpeechModels, SpokenMontage},
+    speech::{SpeechListening, SpokenMontage},
 };
 use crate::library::LibraryTab;
 use crate::model::ids::MediaId;
@@ -48,7 +49,7 @@ struct Considered {
 
 pub(super) struct TranscriptDesk {
     speech: Box<dyn SpeechListening>,
-    models: Box<dyn SpeechModels>,
+    models: Box<dyn ModelLibrary>,
     /// Место выбранной модели в списке.
     chosen: usize,
     model_views: Arc<[SpeechModelView]>,
@@ -74,10 +75,10 @@ impl TranscriptDesk {
     /// `chosen` — модель из настроек. Нет такой или не выбирали — берётся первая в списке.
     pub(super) fn new(
         speech: Box<dyn SpeechListening>,
-        models: Box<dyn SpeechModels>,
+        models: Box<dyn ModelLibrary>,
         chosen: Option<&str>,
     ) -> Self {
-        let mut all = models.all().iter();
+        let mut all = models.catalogue().speech.iter();
         let chosen = chosen.and_then(|chosen| all.position(|model| model.id == chosen));
         let mut desk = Self {
             speech,
@@ -102,11 +103,11 @@ impl TranscriptDesk {
 
     /// Узнаёт, что из моделей лежит на диске.
     fn look_at_models(&mut self) {
-        let words = self.models.words();
-        let missing_words = self.missing(words);
+        let words = &self.models.catalogue().words;
+        let missing_words = self.models.missing(words);
         let is_partial = |model| matches!(self.models.presence(model), Presence::Partial { .. });
-        let views = self.models.all().iter().map(|model| {
-            let missing = self.missing(model);
+        let views = self.models.catalogue().speech.iter().map(|model| {
+            let missing = self.models.missing(model);
             SpeechModelView {
                 id: model.id.clone(),
                 name: model.name.clone(),
@@ -118,16 +119,6 @@ impl TranscriptDesk {
         });
         self.model_views = views.collect();
         self.has_words = missing_words == 0;
-    }
-
-    /// Сколько байт модели ещё не скачано.
-    fn missing(&self, model: &Model) -> u64 {
-        match self.models.presence(model) {
-            Presence::Ready => 0,
-            // Все байты на месте, но сумма ещё не сверена: модель пока не готова.
-            Presence::Partial { bytes } => model.bytes().saturating_sub(bytes).max(1),
-            Presence::Absent => model.bytes(),
-        }
     }
 
     /// Другой проект: о нём ещё ни о чём не просили. Скачивание модели продолжается.
@@ -154,8 +145,13 @@ impl TranscriptDesk {
             self.reach = Reach::Everything;
             return;
         }
-        let set = [&self.models.all()[self.chosen], self.models.words()];
-        let missing = set.into_iter().filter(|model| self.missing(model) > 0);
+        let set = [
+            &self.models.catalogue().speech[self.chosen],
+            &self.models.catalogue().words,
+        ];
+        let missing = set
+            .into_iter()
+            .filter(|model| self.models.missing(model) > 0);
         let missing: VecDeque<_> = missing.cloned().collect();
         let total_bytes = missing.iter().map(Model::bytes).sum();
         self.fetch_first(missing, 0, total_bytes, true);
@@ -201,7 +197,7 @@ impl TranscriptDesk {
 
     /// Отвечает, стала ли модель другой.
     fn choose(&mut self, id: &str) -> bool {
-        let mut all = self.models.all().iter();
+        let mut all = self.models.catalogue().speech.iter();
         let Some(chosen) = all.position(|model| model.id == id) else {
             return false;
         };
@@ -289,13 +285,13 @@ impl TranscriptDesk {
             } else {
                 SpeechClips::Absent
             };
-            let model = &self.models.all()[self.chosen];
+            let model = &self.models.catalogue().speech[self.chosen];
             let listener = Listener {
                 model: model.id.clone(),
                 files: self.models.folder(model),
                 words: self
                     .has_words
-                    .then(|| self.models.folder(self.models.words())),
+                    .then(|| self.models.folder(&self.models.catalogue().words)),
                 shelf: self.speech.shelf(),
             };
             self.speech.want(listener, needs, self.reach);

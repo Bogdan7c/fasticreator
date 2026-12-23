@@ -70,7 +70,10 @@ impl EditorApp {
         };
         let known = document.tracked_objects().get(spot.object);
         let name = known.map_or_else(String::new, |object| object.name().to_owned());
-        let Some(order) = order_in(document, &repair.place) else {
+        let recognition = self
+            .tracking_network
+            .recognition(&self.workspace.settings().tracking);
+        let Some(order) = order_in(document, &repair.place, recognition) else {
             self.state.notify(NO_FILE);
             return;
         };

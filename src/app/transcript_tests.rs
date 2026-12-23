@@ -1,7 +1,10 @@
 //! Речь монтажа текстом: от первого нажатия до перехода к фразе щелчком.
 use super::editing_tests::{Window, seconds};
 use super::*;
-use crate::engine::speech::fake::{FakeModels, FakeSpeech, Wanted};
+use crate::engine::{
+    models::fake::FakeModels,
+    speech::fake::{FakeSpeech, Wanted},
+};
 use crate::library::LibraryTab;
 use crate::state::transcript::TranscriptStage;
 use egui_kittest::kittest::Queryable as _;

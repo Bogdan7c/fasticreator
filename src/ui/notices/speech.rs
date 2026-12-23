@@ -23,6 +23,14 @@ pub(crate) fn model_downloads_once(bytes: u64) -> String {
     )
 }
 
+pub(crate) fn tracking_model_offer(bytes: u64) -> String {
+    format!(
+        "Smart tracking finds the object again after it was hidden. \
+         It is downloaded once ({}), then it works offline.",
+        size_text(bytes)
+    )
+}
+
 /// Распознавать уже есть чем, не хватает модели, которая ставит слова на места.
 pub(crate) fn word_model_downloads_once(bytes: u64) -> String {
     format!(

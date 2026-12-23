@@ -20,6 +20,8 @@ pub mod scopes;
 pub mod settings;
 // Подмодуль файла настроек: чтение, проверка и безопасная запись.
 pub mod store;
+// Как искать предметы.
+pub mod tracking;
 
 // Подмодуль тестов рабочего пространства: собирается только для cargo test.
 #[cfg(test)]
@@ -36,6 +38,8 @@ pub use limits::{PanelPlan, PanelRequest, PanelVisibility};
 // Отдаём наружу настройки, имена панелей и масштаб интерфейса.
 pub use settings::{PanelId, UiScale, WorkspaceSettings};
 // Отдаём наружу итог чтения и причины отказа при работе с файлом настроек.
+pub use tracking::TrackingSettings;
+
 pub use store::{LoadOutcome, WorkspaceError, WorkspaceStore};
 
 // Импортируем геометрию окна: минимальный размер окна зависит от масштаба интерфейса.
@@ -406,6 +410,7 @@ impl Workspace {
             speech_model: self.settings.speech_model.take(),
             keep_music: self.settings.keep_music,
             gaps: self.settings.gaps,
+            tracking: std::mem::take(&mut self.settings.tracking),
             // Библиотека возвращается на место, а выбор приборов остаётся.
             scopes: scopes::ScopeSettings {
                 open: false,

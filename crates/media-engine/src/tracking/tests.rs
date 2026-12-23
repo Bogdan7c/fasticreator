@@ -7,9 +7,9 @@ use crate::{
 };
 use std::time::{Duration, Instant};
 
-const WIDTH: f64 = 640.0;
-const HEIGHT: f64 = 360.0;
-const FRAME: f64 = 1.0 / 30.0;
+pub(super) const WIDTH: f64 = 640.0;
+pub(super) const HEIGHT: f64 = 360.0;
+pub(super) const FRAME: f64 = 1.0 / 30.0;
 
 /// Чем сжат файл. Без потерь его декодирует процессор, и проверка идёт на любой видеокарте;
 /// H.264 читается прямо из декодера видеокарты.
@@ -19,7 +19,7 @@ enum Codec {
     Hardware,
 }
 
-fn moving(name: &str, object: &str, x: &str, y: &str, over: &str) -> PathBuf {
+pub(super) fn moving(name: &str, object: &str, x: &str, y: &str, over: &str) -> PathBuf {
     moving_as(Codec::Lossless, name, object, x, y, over)
 }
 
@@ -52,7 +52,7 @@ eq=contrast=3,format=gbrp"
     )
 }
 
-fn order(file: PathBuf, at: f64, center: [f64; 2], size: [f64; 2]) -> TrackOrder {
+pub(super) fn order(file: PathBuf, at: f64, center: [f64; 2], size: [f64; 2]) -> TrackOrder {
     TrackOrder {
         file,
         profile: None,
@@ -66,14 +66,22 @@ fn order(file: PathBuf, at: f64, center: [f64; 2], size: [f64; 2]) -> TrackOrder
             rotation_degrees: 0.0,
         },
         span: range(0.0, 3.0),
+        recognition: None,
     }
+}
+
+/// Очередь нейросетей одна на все проверки, как в программе.
+pub(super) fn neural() -> Neural {
+    static NEURAL: std::sync::LazyLock<Neural> =
+        std::sync::LazyLock::new(|| Neural::start(gpu(), || {}).unwrap());
+    NEURAL.clone()
 }
 
 /// Весь путь по порядку времени: номер кадра и положение.
 fn path(order: &TrackOrder) -> Vec<(i32, Sighting)> {
     let mut seen = Vec::new();
     let mut last = 0.0;
-    track(&gpu(), order, &mut |sighting, share| {
+    track(&gpu(), &neural(), order, &mut |sighting, share| {
         assert!(share >= last, "доля работы не убывает");
         last = share;
         seen.push((
@@ -87,7 +95,7 @@ fn path(order: &TrackOrder) -> Vec<(i32, Sighting)> {
     seen
 }
 
-fn pixels(sighting: &Sighting) -> [f64; 2] {
+pub(super) fn pixels(sighting: &Sighting) -> [f64; 2] {
     [
         sighting.center[0] * WIDTH + WIDTH / 2.0,
         sighting.center[1] * WIDTH + HEIGHT / 2.0,
@@ -235,13 +243,13 @@ fn frames_from_the_hardware_decoder_are_followed() {
 fn plain_surface_gives_nothing_to_hold_on_to() {
     let file = crate::test_support::solid("406080");
     let order = order(file, 0.0, [160.0, 90.0], [100.0, 60.0]);
-    let outcome = track(&gpu(), &order, &mut |_, _| true);
+    let outcome = track(&gpu(), &neural(), &order, &mut |_, _| true);
     assert_eq!(outcome, Err(EngineError::NothingToTrack));
     let missing = TrackOrder {
         file: "/нет/такого.mp4".into(),
         ..order
     };
-    let outcome = track(&gpu(), &missing, &mut |_, _| true);
+    let outcome = track(&gpu(), &neural(), &missing, &mut |_, _| true);
     assert!(
         matches!(outcome, Err(EngineError::SourceMissing(_))),
         "{outcome:?}"
@@ -252,7 +260,7 @@ fn plain_surface_gives_nothing_to_hold_on_to() {
 fn worker_reports_on_the_way_and_can_be_stopped() {
     let file = moving("track-worker.mkv", "", "100+2*n", "100", "");
     let order = order(file, 1.0, [100.0 + 60.0 + 80.0, 160.0], [160.0, 120.0]);
-    let tracker = Tracker::start(gpu(), || {}).unwrap();
+    let tracker = Tracker::start(gpu(), neural(), || {}).unwrap();
     assert_eq!(tracker.progress(7), None);
     tracker.order(7, order.clone());
     tracker.order(8, order);

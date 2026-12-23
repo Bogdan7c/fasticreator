@@ -62,6 +62,24 @@ impl Area {
         }
     }
 
+    pub(super) fn contains(&self, point: [f64; 2]) -> bool {
+        let from = [0, 1].map(|axis| point[axis] - self.center[axis]);
+        [self.across, self.down].iter().all(|half| {
+            let along = from[0] * half[0] + from[1] * half[1];
+            along.abs() <= half[0] * half[0] + half[1] * half[1]
+        })
+    }
+
+    /// Прямая рамка вокруг области в долях сторон кадра: левый, верхний, правый и нижний край.
+    pub(super) fn bounds(&self, size: [f64; 2]) -> [f32; 4] {
+        let reach = [0, 1].map(|axis| self.across[axis].abs() + self.down[axis].abs());
+        let edge = |axis: usize, side: f64| {
+            let place = (self.center[axis] + side * reach[axis]) / size[axis];
+            place.clamp(0.0, 1.0) as f32
+        };
+        [edge(0, -1.0), edge(1, -1.0), edge(0, 1.0), edge(1, 1.0)]
+    }
+
     fn sides(&self) -> [f64; 2] {
         [self.across, self.down].map(|[x, y]| 2.0 * x.hypot(y))
     }

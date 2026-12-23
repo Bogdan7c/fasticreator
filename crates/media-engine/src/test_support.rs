@@ -300,6 +300,13 @@ pub fn tiny_timing_model(folder: &Path) {
     }
 }
 
+/// То же для модели, которая держит предмет: видит она что попало, но весь путь проходит.
+pub fn tiny_follow_model(folder: &Path) {
+    let weights = include_bytes!("../../neural/models/follow/reference.safetensors");
+    std::fs::create_dir_all(folder).unwrap();
+    std::fs::write(folder.join(neural::follow::FILES[0]), weights).unwrap();
+}
+
 /// Услышанная фраза, слова которой делят её время поровну.
 pub fn spoken(text: &str, start: f64, length: f64) -> Spoken {
     let words: Vec<&str> = text.split_whitespace().collect();

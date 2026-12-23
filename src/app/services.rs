@@ -9,11 +9,12 @@ use crate::{
     config::AppConfig,
     effect_trial::{EffectTrials, HelperJudge},
     engine::{
+        models::{ModelLibrary, StoredModels},
         object_tracking::{GpuObjectTracking, ObjectTracking},
         playback::{EnginePlayback, PlaybackDevice},
         provider::{EngineMediaProvider, ProviderSettings},
         recorder::{SystemMicrophone, VoiceInput},
-        speech::{GpuSpeech, SpeechListening, SpeechModels, StoredModels},
+        speech::{GpuSpeech, SpeechListening},
         voice_cleaning::{GpuVoiceCleaning, VoiceCleaning},
     },
     export::{ExportRunner, HelperProcess},
@@ -38,7 +39,8 @@ pub(super) struct EngineServices {
     pub(super) scopes: ScopeDesk,
     pub(super) samples: SampleDesk,
     pub(super) speech: Box<dyn SpeechListening>,
-    pub(super) speech_models: Box<dyn SpeechModels>,
+    pub(super) speech_models: Box<dyn ModelLibrary>,
+    pub(super) tracking_models: Box<dyn ModelLibrary>,
     #[cfg(test)]
     pub(super) fake_playback: Option<crate::engine::fake::FakePlayback>,
     #[cfg(test)]
@@ -54,7 +56,7 @@ pub(super) struct EngineServices {
     #[cfg(test)]
     pub(super) fake_speech: crate::engine::speech::fake::FakeSpeech,
     #[cfg(test)]
-    pub(super) fake_models: crate::engine::speech::fake::FakeModels,
+    pub(super) fake_models: crate::engine::models::fake::FakeModels,
 }
 
 impl EngineServices {
@@ -80,14 +82,14 @@ impl EngineServices {
         let voices = GpuVoiceCleaning::new(neural.clone(), limit, move || wake())
             .context("Не удалось запустить очистку голоса")?;
         let wake = gpu.wake.clone();
-        let speech = GpuSpeech::new(neural, move || wake())
+        let speech = GpuSpeech::new(neural.clone(), move || wake())
             .context("Не удалось запустить распознавание речи")?;
         let wake = gpu.wake.clone();
         // Без домашней папки программа тоже работает; модель тогда доживёт до перезагрузки.
         let data_folder = crate::font_shelf::data_folder().unwrap_or_else(std::env::temp_dir);
-        let speech_models = StoredModels::new(data_folder, move || wake())
+        let models = StoredModels::new(data_folder, move || wake())
             .context("Не прочитан каталог моделей")?;
-        let tracker = GpuObjectTracking::new(gpu.gpu.clone())
+        let tracker = GpuObjectTracking::new(gpu.gpu.clone(), neural)
             .context("Не удалось запустить слежение за предметами")?;
         let judge = Box::new(HelperJudge::new(&gpu.gpu));
         let trials = EffectTrials::start(judge, gpu.wake.clone())
@@ -116,7 +118,8 @@ impl EngineServices {
             scopes,
             samples,
             speech: Box::new(speech),
-            speech_models: Box::new(speech_models),
+            speech_models: Box::new(models.clone()),
+            tracking_models: Box::new(models),
             #[cfg(test)]
             fake_playback: None,
             #[cfg(test)]
@@ -154,7 +157,7 @@ impl EngineServices {
         let painter = Box::new(super::effect_tiles::fake::NoPainter);
         let effect_tiles = EffectTiles::start(painter, std::sync::Arc::new(|| {}))
             .expect("поток плиток обязан запуститься");
-        let models = crate::engine::speech::fake::FakeModels::default();
+        let models = crate::engine::models::fake::FakeModels::default();
         Self {
             playback: Box::new(playback.clone()),
             media: Box::new(crate::media::MockMediaProvider::new(
@@ -171,6 +174,7 @@ impl EngineServices {
             samples: SampleDesk::default(),
             speech: Box::new(speech.clone()),
             speech_models: Box::new(models.clone()),
+            tracking_models: Box::new(models.clone()),
             fake_playback: Some(playback),
             fake_exports: exports,
             fake_microphone: microphone,

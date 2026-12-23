@@ -1,7 +1,6 @@
 //! Вся модель: четыре сети, которые работают друг за другом.
 use super::{
-    FILES, PICTURE_SIDE, decide::Decide, image::Image, recall::Recall, remember::Remember,
-    sizes::Sizes,
+    FILES, decide::Decide, image::Image, recall::Recall, remember::Remember, sizes::Sizes,
 };
 use crate::{
     error::Result,
@@ -22,10 +21,9 @@ pub struct FollowModel {
 }
 
 impl FollowModel {
-    /// `picture` — сторона кадра, который увидит сеть.
-    pub(super) fn build(gpu: &Gpu, weights: &[u8], picture: u32) -> Result<Self> {
+    pub(super) fn build(gpu: &Gpu, weights: &[u8]) -> Result<Self> {
         let weights = Weights::read(weights)?;
-        let sizes = Sizes::read(&weights, picture)?;
+        let sizes = Sizes::read(&weights)?;
         Ok(Self {
             sizes,
             image: Image::build(gpu, &weights, sizes)?,
@@ -51,7 +49,7 @@ impl Model for FollowModel {
 
     fn load(gpu: &Gpu, folder: &PathBuf) -> Result<Self> {
         let [weights] = open_files(folder, FILES)?;
-        Self::build(gpu, &weights, PICTURE_SIDE)
+        Self::build(gpu, &weights)
     }
 
     fn bytes(&self) -> u64 {

@@ -74,16 +74,16 @@ def build(root, tiny):
         attention["layer"]["dim_feedforward"] = 128
         own, back = attention["layer"]["self_attention"], attention["layer"]["cross_attention"]
         own.update(feat_sizes=[8, 8], embedding_dim=width)
-        back.update(q_sizes=[8, 8], k_sizes=[4, 4], embedding_dim=width, kv_in_dim=memory)
+        back.update(q_sizes=[8, 8], k_sizes=[2, 2], embedding_dim=width, kv_in_dim=memory)
         encoder = config["memory_encoder"]
         encoder.update(out_dim=memory, in_dim=width)
         encoder["position_encoding"]["num_pos_feats"] = memory
         encoder["mask_downsampler"]["embed_dim"] = width
         encoder["fuser"]["layer"].update(dim=width, layer_scale_init_value=0.3)
         squeezer = config["spatial_perceiver"]
-        squeezer.update(dim=memory, dim_head=memory, num_latents=16, num_latents_2d=16)
+        squeezer.update(dim=memory, dim_head=memory, num_latents=16, num_latents_2d=4)
         squeezer["position_encoding"]["num_pos_feats"] = memory
-    torch.manual_seed(7)
+    torch.manual_seed(1)
     model = instantiate(config, _recursive_=True)
     if tiny:
         shake(model)

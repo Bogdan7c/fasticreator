@@ -2,6 +2,7 @@
 use super::{
     Trust,
     eye::{Area, Eye, GRID, Memory, Pyramid},
+    guide::{Confidence, Guide, Opinion, Shape},
     motion::{Motion, Pair, agree},
 };
 use crate::error::{EngineError, Result};
@@ -81,13 +82,28 @@ pub(super) struct Follower {
     motion: Motion,
     /// Сдвиг середины предмета за кадр.
     speed: [f64; 2],
+    /// Нейросеть, если её просили и она узнала предмет.
+    guide: Option<Guide>,
 }
 
 impl Follower {
-    /// Запоминает предмет в первом кадре.
-    pub(super) fn start(eye: Eye, picture: &Texture, home: Area) -> Result<Self> {
+    /// Запоминает предмет в первом кадре. `guided` — нейросеть и то, что она увидела в рамке.
+    pub(super) fn start(
+        eye: Eye,
+        picture: &Texture,
+        home: Area,
+        guided: Option<(Guide, Shape)>,
+    ) -> Result<Self> {
         let memory = eye.memorize(eye.look(picture)?, &home)?;
-        let trusted: Vec<bool> = memory.places.iter().map(Option::is_some).collect();
+        let (guide, shape) = guided.unzip();
+        let mut trusted: Vec<bool> = memory.places.iter().map(Option::is_some).collect();
+        if let Some(shape) = &shape {
+            // В рамку попал и фон. Если на самом предмете точек хватает, остальные не нужны.
+            let own = points_inside(&memory, shape);
+            if count(&own) >= LEAST_PLACES {
+                trusted = own;
+            }
+        }
         if count(&trusted) < LEAST_PLACES {
             return Err(EngineError::NothingToTrack);
         }
@@ -103,6 +119,7 @@ impl Follower {
             recent: None,
             motion: Motion::STILL,
             speed: [0.0; 2],
+            guide,
         })
     }
 
@@ -110,7 +127,28 @@ impl Follower {
     pub(super) fn step(&mut self, picture: &Texture) -> Result<Position> {
         let pyramid = self.eye.look(picture)?;
         let coasted = self.motion.then(&Motion::shift(self.speed));
-        let Some((found, is_recent)) = self.search(&pyramid, [coasted, self.motion])? else {
+        let mut found = self.search(&pyramid, [coasted, self.motion], &|_| true)?;
+        let mut shape = None;
+        match self.ask(picture, found.as_ref())? {
+            Opinion::Silent => {}
+            Opinion::Hidden => found = None,
+            Opinion::Seen(seen) => {
+                let is_right = |motion: &Motion| self.is_at(&seen, motion);
+                if !found
+                    .as_ref()
+                    .is_some_and(|(found, _)| is_right(&found.motion))
+                {
+                    // Трекер потерял предмет или уехал: ищем там, где его видит сеть.
+                    found = self.search(&pyramid, self.guesses(&seen), &is_right)?;
+                }
+                let is_steady = self.settle(Some(&seen));
+                if found.is_none() {
+                    return self.rely_on(&seen, pyramid, &coasted, is_steady);
+                }
+                shape = Some(seen);
+            }
+        }
+        let Some((found, is_recent)) = found else {
             self.motion = coasted;
             self.speed = self.speed.map(|part| part * COASTING);
             return Ok(Position {
@@ -131,12 +169,89 @@ impl Follower {
             let look = self.look_mut(is_recent);
             look.usual_share.get_or_insert(found.share);
             if self.is_worn(&found, is_recent) {
-                self.remember_again(pyramid, &found)?;
+                self.remember_again(pyramid, &found, shape.as_ref())?;
             }
         }
         Ok(Position {
             motion: self.motion,
             trust,
+        })
+    }
+
+    /// Спрашивает сеть, если она есть и пора.
+    fn ask(&mut self, picture: &Texture, found: Option<&(Match, bool)>) -> Result<Opinion> {
+        let Some(guide) = &mut self.guide else {
+            return Ok(Opinion::Silent);
+        };
+        let confidence = match found {
+            Some((found, _)) if found.strength >= SURE => Confidence::Sure,
+            Some(_) => Confidence::Doubtful,
+            None => Confidence::Lost,
+        };
+        let area = found.map(|(found, _)| self.home.moved(&found.motion));
+        let opinion = guide.ask(picture, confidence, area.as_ref())?;
+        if matches!(opinion, Opinion::Hidden) {
+            guide.settle(None);
+        }
+        Ok(opinion)
+    }
+
+    fn settle(&mut self, shape: Option<&Shape>) -> bool {
+        let guide = self.guide.as_mut();
+        guide.is_some_and(|guide| guide.settle(shape))
+    }
+
+    /// Совпадает ли место после такого движения с тем, что видит сеть.
+    fn is_at(&self, shape: &Shape, motion: &Motion) -> bool {
+        let area = self.home.moved(motion);
+        let guide = self.guide.as_ref();
+        guide.is_none_or(|guide| guide.agrees(shape, &area))
+    }
+
+    /// Где искать предмет, который видит сеть: прежнего размера и такого, как у очертаний.
+    /// Второе неверно, пока предмет виден не весь.
+    fn guesses(&self, shape: &Shape) -> [Motion; 2] {
+        let Some(guide) = &self.guide else {
+            return [self.motion; 2];
+        };
+        let regrown = guide.growth(shape) / self.motion.scale().max(f64::EPSILON);
+        [1.0, regrown].map(|growth| {
+            self.motion
+                .carrying(guide.home_center(), shape.center, growth)
+        })
+    }
+
+    /// Предмет видит только сеть: знакомых точек на нём не осталось. Место берём у неё, а новый вид
+    /// запоминаем, когда предмет виден целиком: со следующего кадра его снова ведёт трекер.
+    /// `coasted` — где предмет был бы по инерции.
+    fn rely_on(
+        &mut self,
+        shape: &Shape,
+        pyramid: Pyramid,
+        coasted: &Motion,
+        is_steady: bool,
+    ) -> Result<Position> {
+        if !is_steady && self.is_at(shape, coasted) {
+            // Предмет уходит за край или за другой предмет. Середина видимого остатка — не его
+            // середина, а инерция с остатком сходится.
+            self.motion = *coasted;
+            return Ok(Position {
+                motion: self.motion,
+                trust: Trust::Doubtful,
+            });
+        }
+        let [same_size, regrown] = self.guesses(shape);
+        self.motion = if is_steady { regrown } else { same_size };
+        // Середина очертаний прыгает, пока предмет открывается: скорость по ней не посчитать.
+        self.speed = [0.0; 2];
+        if is_steady {
+            let memory = self.eye.memorize(pyramid, &self.home.moved(&self.motion))?;
+            let trusted = points_inside(&memory, shape);
+            self.replace_look(memory, self.motion, trusted);
+        }
+        Ok(Position {
+            motion: self.motion,
+            trust: Trust::Doubtful,
         })
     }
 
@@ -152,12 +267,19 @@ impl Follower {
     }
 
     /// Лучшее совпадение и то, со свежим ли видом оно. Уверенный ответ прекращает поиск.
-    fn search(&self, pyramid: &Pyramid, guesses: [Motion; 2]) -> Result<Option<(Match, bool)>> {
+    /// Движения, которые `is_possible` отвергает, не рассматриваются.
+    fn search(
+        &self,
+        pyramid: &Pyramid,
+        guesses: [Motion; 2],
+        is_possible: &dyn Fn(&Motion) -> bool,
+    ) -> Result<Option<(Match, bool)>> {
         let mut best: Option<(Match, bool)> = None;
         let looks = self.recent.iter().map(|look| (look, true));
         for (look, is_recent) in looks.chain([(&self.first, false)]) {
             for guess in guesses {
-                let Some(found) = self.compare(look, pyramid, &guess)? else {
+                let found = self.compare(look, pyramid, &guess)?;
+                let Some(found) = found.filter(|found| is_possible(&found.motion)) else {
                     continue;
                 };
                 let is_found = found.is_in_view();
@@ -238,8 +360,14 @@ impl Follower {
     }
 
     /// Запоминает нынешний вид. Новым точкам верим только рядом с теми, что сошлись сейчас:
-    /// иначе в память попало бы то, что закрывает предмет.
-    fn remember_again(&mut self, pyramid: Pyramid, found: &Match) -> Result<()> {
+    /// иначе в память попало бы то, что закрывает предмет. Очертания от сети, если они есть,
+    /// отсекают и фон.
+    fn remember_again(
+        &mut self,
+        pyramid: Pyramid,
+        found: &Match,
+        shape: Option<&Shape>,
+    ) -> Result<()> {
         let area = self.home.moved(&found.motion);
         let memory = self.eye.memorize(pyramid, &area)?;
         let near = NEAR_CELLS * area.longest_side() / GRID as f64;
@@ -247,21 +375,41 @@ impl Follower {
             let mut agreed = found.agreed.iter();
             agreed.any(|point| (point[0] - place[0]).hypot(point[1] - place[1]) <= near)
         };
-        let trusted: Vec<bool> = memory
+        let mut trusted: Vec<bool> = memory
             .places
             .iter()
             .map(|place| place.as_ref().is_some_and(is_near))
             .collect();
+        if let Some(shape) = shape {
+            let own = points_inside(&memory, shape);
+            trusted
+                .iter_mut()
+                .zip(own)
+                .for_each(|(is_trusted, is_own)| *is_trusted &= is_own);
+        }
+        self.replace_look(memory, found.motion, trusted);
+        Ok(())
+    }
+
+    /// Меняет свежий вид, если на новом есть за что держаться.
+    fn replace_look(&mut self, memory: Memory, motion: Motion, trusted: Vec<bool>) {
         if count(&trusted) >= LEAST_PLACES {
             self.recent = Some(Look {
                 memory,
-                motion: found.motion,
+                motion,
                 trusted,
                 usual_share: None,
             });
         }
-        Ok(())
     }
+}
+
+/// Какие из точек лежат на самом предмете.
+fn points_inside(memory: &Memory, shape: &Shape) -> Vec<bool> {
+    let places = memory.places.iter();
+    places
+        .map(|place| place.is_some_and(|place| shape.contains(place)))
+        .collect()
 }
 
 fn count(trusted: &[bool]) -> usize {

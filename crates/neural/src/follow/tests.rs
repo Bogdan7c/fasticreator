@@ -1,7 +1,12 @@
 //! Сеть на видеокарте против исходной программы.
-use super::{FollowModel, Follower, PICTURE_SIDE, Prompt, Verdict};
-use crate::{session::Input, shelf::Model, weights::Weights};
-use gpu::{Download, Gpu, Slice, Validation};
+use super::{FILES, FollowModel, Follower, Lookout, Prompt, Silhouette, Verdict};
+use crate::{
+    engine::{Neural, Urgency},
+    session::Input,
+    shelf::Model,
+    weights::Weights,
+};
+use gpu::{Download, Format, Gpu, Purpose, Size, Slice, Validation};
 use safetensors::{Dtype, SafeTensors, tensor::TensorView};
 use std::{
     path::PathBuf,
@@ -74,6 +79,7 @@ struct Watched {
     pointer: Vec<f32>,
     memory: Vec<f32>,
     verdict: Verdict,
+    silhouette: Silhouette,
 }
 
 /// Прогоняет кадр порция за порцией, как это делает очередь.
@@ -99,6 +105,7 @@ fn watch(gpu: &Gpu, follower: &mut Follower, picture: &[f32], prompt: Prompt) ->
         rows(&follower.remember, model.remember.memory),
     ));
     let verdict = download(follower.verdict());
+    let silhouette = download(follower.silhouette());
     let submission = computation.submit().unwrap();
     let numbers = |download: Download| -> Vec<f32> {
         bytemuck::cast_slice(download.read(gpu, submission, WAIT).unwrap()).to_vec()
@@ -108,6 +115,7 @@ fn watch(gpu: &Gpu, follower: &mut Follower, picture: &[f32], prompt: Prompt) ->
         pointer: numbers(pointer),
         memory: numbers(memory),
         verdict: Verdict::read(&numbers(verdict)).unwrap(),
+        silhouette: Silhouette::read(follower.shape_side(), &numbers(silhouette)).unwrap(),
     }
 }
 
@@ -121,6 +129,9 @@ fn compare(gpu: &Gpu, follower: &mut Follower, reference: &[u8], side: u32) -> [
             Prompt::Same
         };
         let watched = watch(gpu, follower, &picture(side, frame), prompt);
+        let inside = watched.shape.iter().filter(|share| **share > 0.0).count();
+        let area = inside as f64 / watched.shape.len() as f64;
+        assert_eq!(watched.silhouette.extent().unwrap().area, area);
         let known = |kind: &str| known(reference, &format!("test.{kind}.{frame}"));
         let accuracies = [
             accuracy(&known("shape"), &watched.shape),
@@ -149,7 +160,7 @@ fn compare(gpu: &Gpu, follower: &mut Follower, reference: &[u8], side: u32) -> [
 #[test]
 fn a_tiny_model_answers_like_the_original_program() {
     let gpu = Gpu::headless(Validation::Strict).unwrap();
-    let model = Arc::new(FollowModel::build(&gpu, REFERENCE, TINY).unwrap());
+    let model = Arc::new(FollowModel::build(&gpu, REFERENCE).unwrap());
     let mut follower = Follower::new(&gpu, model.clone()).unwrap();
     let first = compare(&gpu, &mut follower, REFERENCE, TINY);
     assert!(first.iter().all(|accuracy| *accuracy > 40.0), "{first:?}");
@@ -179,7 +190,7 @@ fn blind_model() -> Vec<u8> {
 fn an_object_out_of_sight_has_no_shape() {
     let gpu = Gpu::headless(Validation::Strict).unwrap();
     let weights = blind_model();
-    let model = Arc::new(FollowModel::build(&gpu, &weights, TINY).unwrap());
+    let model = Arc::new(FollowModel::build(&gpu, &weights).unwrap());
     let mut follower = Follower::new(&gpu, model).unwrap();
     for prompt in [Prompt::Box(BOX), Prompt::Same] {
         let watched = watch(&gpu, &mut follower, &picture(TINY, 0), prompt);
@@ -193,9 +204,37 @@ fn an_object_out_of_sight_has_no_shape() {
 }
 
 #[test]
+fn one_spoiled_number_in_memory_is_noticed_and_a_new_box_heals_it() {
+    let gpu = Gpu::headless(Validation::Strict).unwrap();
+    let model = Arc::new(FollowModel::build(&gpu, REFERENCE).unwrap());
+    let mut follower = Follower::new(&gpu, model).unwrap();
+    let look = |follower: &mut Follower, frame, prompt| {
+        let watched = watch(&gpu, follower, &picture(TINY, frame), prompt);
+        (watched.verdict, watched.silhouette)
+    };
+    let first = look(&mut follower, 0, Prompt::Box(BOX));
+    assert!(first.1.is_sound());
+    let mut computation = gpu.computation().unwrap();
+    let place = Slice {
+        buffer: &follower.memories,
+        offset: 64,
+    };
+    let not_a_number = bytemuck::bytes_of(&f32::NAN);
+    computation.write(place, not_a_number).unwrap();
+    let _ = computation.submit().unwrap();
+    // Первый кадр сеть помнит всегда, поэтому сама она не поправится.
+    for frame in 1..FRAMES {
+        let (_, silhouette) = look(&mut follower, frame, Prompt::Same);
+        assert!(!silhouette.is_sound(), "кадр {frame}");
+    }
+    assert_eq!(look(&mut follower, 0, Prompt::Box(BOX)), first);
+    assert!(look(&mut follower, 1, Prompt::Same).1.is_sound());
+}
+
+#[test]
 fn nothing_is_followed_before_it_is_shown() {
     let gpu = Gpu::headless(Validation::Strict).unwrap();
-    let model = Arc::new(FollowModel::build(&gpu, REFERENCE, TINY).unwrap());
+    let model = Arc::new(FollowModel::build(&gpu, REFERENCE).unwrap());
     let mut follower = Follower::new(&gpu, model).unwrap();
     let picture = picture(TINY, 0);
     let mut computation = gpu.computation().unwrap();
@@ -205,6 +244,40 @@ fn nothing_is_followed_before_it_is_shown() {
     assert!(ask(0, Prompt::Same).is_err());
     assert!(ask(1000, Prompt::Box(BOX)).is_err());
     assert!(ask(0, Prompt::Box(BOX)).is_ok());
+}
+
+/// Кадр проходит весь путь: из текстуры через очередь до ответа.
+#[test]
+fn a_picture_from_video_memory_is_looked_at_through_the_queue() {
+    let gpu = Gpu::headless(Validation::Strict).unwrap();
+    let neural = Neural::start(gpu.clone(), || {}).unwrap();
+    let folder = std::env::temp_dir().join(format!("fasticut-lookout-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(FILES[0]), REFERENCE).unwrap();
+    let size = Size {
+        width: 64,
+        height: 36,
+    };
+    let pixels: Vec<u8> = (0..64 * 36 * 4)
+        .map(|byte| (byte * 7 % 251) as u8)
+        .collect();
+    let picture = gpu
+        .upload_texture(Purpose::Source, size, Format::Rgba8, &pixels, 64 * 4)
+        .unwrap();
+    let lookout = Lookout::open(gpu.clone(), neural, folder.clone()).unwrap();
+    let look = |prompt| {
+        let ticket = lookout.look(Urgency::Interactive, &picture, prompt);
+        ticket.unwrap().wait(WAIT).unwrap()
+    };
+    assert!(look(Prompt::Same).is_err(), "предмет ещё не показали");
+    let first = look(Prompt::Box(BOX)).unwrap();
+    assert!(first.verdict.is_seen && first.silhouette.extent().is_some());
+    assert!(look(Prompt::Same).is_ok());
+    // Та же рамка на том же кадре: прежняя память ответ не меняет.
+    assert_eq!(look(Prompt::Box(BOX)).unwrap(), first);
+    gpu.wait_idle(WAIT).unwrap();
+    assert_eq!(gpu.complaints(), Vec::<String>::new());
+    std::fs::remove_dir_all(folder).unwrap();
 }
 
 /// Настоящая модель против официальной программы и её скорость. Папка модели — в
@@ -224,7 +297,8 @@ fn a_real_model_answers_like_the_original_program() {
         model.bytes() >> 20
     );
     let mut follower = Follower::new(&gpu, model).unwrap();
-    let worst = compare(&gpu, &mut follower, &reference, PICTURE_SIDE);
+    let side = follower.picture_side();
+    let worst = compare(&gpu, &mut follower, &reference, side);
     speed(&gpu, &mut follower);
     // Столько стоят веса половинной точности: сама программа Meta с ними отходит от эталона ещё
     // дальше, до 31, 19 и 30 дБ.
@@ -237,7 +311,7 @@ fn a_real_model_answers_like_the_original_program() {
 /// Сколько времени уходит на кадр и на что.
 fn speed(gpu: &Gpu, follower: &mut Follower) {
     const ROUNDS: u32 = 5;
-    let picture = picture(PICTURE_SIDE, 0);
+    let picture = picture(follower.picture_side(), 0);
     gpu.set_profiling(true);
     gpu.take_timings();
     let (mut whole, mut longest) = (Duration::ZERO, (Duration::ZERO, 0));

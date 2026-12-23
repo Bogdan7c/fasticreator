@@ -577,6 +577,21 @@ fn sizes_clamped_by_limits_are_not_saved() {
 
 // Проверяем, что сброс компоновки возвращает стартовые значения и забывает размеры панелей.
 #[test]
+fn reset_layout_keeps_how_objects_are_tracked() {
+    let directory = TempDir::new("workspace-tracking");
+    let path = directory.file(store::FILE_NAME);
+    let text = "version = 2\n[tracking]\nnetwork = \"when-in-doubt\"\nevery_frames = 9\n";
+    std::fs::write(&path, text).unwrap();
+    let layout = LayoutConfig::default();
+    let mut workspace = Workspace::load(WorkspaceStore::at(path), &layout);
+    let written = workspace.settings().tracking.clone();
+    assert_eq!(written.every_frames, 9);
+    assert_eq!(written.network, tracking::NetworkUse::WhenInDoubt);
+    workspace.reset_layout(&Context::default(), &layout);
+    assert_eq!(workspace.settings().tracking, written);
+}
+
+#[test]
 fn reset_layout_returns_starting_sizes() {
     // Готовим временный каталог.
     let directory = TempDir::new("workspace-reset");

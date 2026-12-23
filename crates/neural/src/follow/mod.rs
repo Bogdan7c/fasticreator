@@ -1,6 +1,6 @@
 //! Найти предмет в кадре и держать его дальше: сеть EdgeTAM (Meta, Apache-2.0).
 //!
-//! Кадр сжимается в квадрат 1024 × 1024. На первом сети показывают рамку, на следующих она
+//! Кадр сжимается в квадрат, у настоящей модели 1024 × 1024. На первом сети показывают рамку, на следующих она
 //! узнаёт предмет сама: помнит первый кадр, шесть последних и приметы ещё пятнадцати.
 //!
 //! | Часть | Чем занята |
@@ -12,22 +12,26 @@
 //! | `places` | Таблицы, по которым сеть отличает место от места |
 //! | `sizes` | Размеры, вычитанные из весов |
 //! | `run` | Связать части и хранить память между кадрами |
+//! | `lookout` | Кадр из видеопамяти как задание общей очереди |
+//! | `silhouette` | Очертания предмета битами |
 mod decide;
 mod image;
+mod lookout;
 mod model;
 mod places;
 mod recall;
 mod remember;
 mod run;
+mod silhouette;
 mod sizes;
 
+pub use lookout::{Look, Lookout};
 pub use model::FollowModel;
 pub use run::{Follower, Prompt, Verdict};
+pub use silhouette::{Extent, Silhouette};
 
 /// Файл модели в её папке, под именем с Hugging Face.
 pub const FILES: [&str; 1] = ["model.safetensors"];
-/// Сторона квадрата, в который сжимают кадр.
-pub const PICTURE_SIDE: u32 = 1024;
 
 #[cfg(test)]
 mod tests;
