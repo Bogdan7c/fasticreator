@@ -3,11 +3,12 @@
 use super::editing_tests::{PRIMARY, Window};
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::creative::EffectKind;
-use crate::model::effects::{BuiltInEffect, EffectSettings};
+use crate::model::effects::BuiltInEffect;
 use crate::model::ids::{ClipId, EffectId};
 use crate::model::keyframe::{Easing, EasingPreset, KeyframeParameter, StyleParameter};
 use crate::model::project::Clip;
 use crate::model::time::Time;
+use crate::test_support::knob;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2};
 use egui_kittest::kittest::Queryable as _;
 
@@ -23,7 +24,7 @@ fn blurred() -> (Window, ClipId, EffectId) {
     window.harness.set_size(Vec2::new(1360.0, 1500.0));
     let clip = window.video(0);
     window.app().state.select_clip(clip);
-    let blur = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::GaussianBlur));
+    let blur = EffectKind::from(BuiltInEffect::GaussianBlur);
     window.app().add_effect_to_selection(blur);
     window.settle();
     let effect = shown_clip(&window, clip).effects().instances()[0].id();
@@ -44,7 +45,7 @@ fn keys(window: &Window, clip: ClipId, parameter: KeyframeParameter) -> Vec<(f64
     let track = shown_clip(window, clip).keyframe_track(parameter);
     let keys = track.map(|track| track.keys()).unwrap_or_default();
     keys.iter()
-        .map(|key| (key.at.as_secs_f64(), key.value))
+        .map(|key| (key.at.as_secs_f64(), key.value.expect("число")))
         .collect()
 }
 
@@ -65,7 +66,7 @@ fn an_effect_knob_is_animated_with_a_diamond_and_a_slider() {
     let (mut window, clip, effect) = blurred();
     let radius = KeyframeParameter::Effect {
         effect,
-        key: "radius",
+        key: knob("radius"),
     };
     window.seek(1.0);
     window.click("Add Gaussian blur: Radius keyframe at the playhead");
@@ -101,7 +102,7 @@ fn arrows_lead_to_the_neighbouring_keys() {
             clip,
             parameter: StyleParameter::Exposure.into(),
             at: seconds(at),
-            value: at as f32,
+            value: (at as f32).into(),
         };
         command(&mut window, set);
     }
@@ -121,14 +122,14 @@ fn with_lanes() -> (Window, ClipId, KeyframeParameter) {
     let (mut window, clip, effect) = blurred();
     let radius = KeyframeParameter::Effect {
         effect,
-        key: "radius",
+        key: knob("radius"),
     };
     for (at, value) in [(1.0, 0.0), (3.0, 100.0)] {
         let set = EditorCommand::SetClipKeyframe {
             clip,
             parameter: radius,
             at: seconds(at),
-            value,
+            value: value.into(),
         };
         command(&mut window, set);
     }
@@ -209,7 +210,7 @@ fn a_key_menu_deletes_one_key_or_the_whole_animation() {
     window.click("Remove all keyframes");
     assert_eq!(keys(&window, clip, radius), []);
     let shown = shown_clip(&window, clip).parameter_at(radius, seconds(7.0));
-    assert_eq!(shown, Some(50.0), "осталось то, что было на курсоре");
+    assert_eq!(shown, Some(50.0.into()), "осталось то, что было на курсоре");
 }
 
 /// На закрытой дорожке ключи и плавность только видны.
@@ -239,7 +240,7 @@ fn extra_lanes_scroll_instead_of_shrinking() {
             clip,
             parameter: parameter.into(),
             at: seconds(2.0),
-            value: 50.0,
+            value: 50.0.into(),
         };
         command(&mut window, set);
     }

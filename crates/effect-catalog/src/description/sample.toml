@@ -1,0 +1,78 @@
+# Образец для проверок: по одной ручке каждого вида. В список эффектов программы не входит.
+format_version = 1
+id = "anamorphic-flare"
+name = "Anamorphic flare"
+about = "Stretches bright highlights into horizontal streaks"
+category = "Light"
+tags = ["lens", "cinematic"]
+author = "Fasticut"
+
+[[knob]]
+id = "shape"
+name = "Aperture"
+about = "Shape of the glow around highlights"
+type = "enum"
+default = "round"
+options = [
+    { id = "round", name = "Round" },
+    { id = "blades", name = "Blades" },
+]
+
+[[knob]]
+id = "blades"
+name = "Blades"
+about = "Number of aperture blades"
+type = "integer"
+default = 6
+slider = [3, 12]
+show_when = { shape = ["blades"] }
+
+[[knob]]
+id = "soften"
+name = "Soften blades"
+about = "Rounds the corners between the blades"
+type = "boolean"
+default = false
+show_when = { shape = ["blades"] }
+
+[[knob]]
+id = "roundness"
+name = "Roundness"
+about = "The higher the value, the rounder the corners"
+type = "float"
+default = 0.5
+slider = [0, 1]
+show_when = { soften = [true] }
+
+[[knob]]
+id = "length"
+name = "Length"
+about = "The higher the value, the longer the streak"
+group = "Streak"
+type = "float"
+unit = "percent"
+default = 40
+slider = [0, 100]
+limits = [0, 500]
+
+[[knob]]
+id = "tint"
+name = "Color"
+about = "Color of the streak"
+group = "Streak"
+type = "color"
+space = "light"
+default = "#3366ff"
+
+[[knob]]
+id = "center"
+name = "Center"
+about = "Where the streaks point to"
+type = "point"
+default = [0.5, 0.5]
+
+[[knob]]
+id = "seed"
+name = "Variation"
+about = "Another random pattern of glints"
+type = "seed"

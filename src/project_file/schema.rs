@@ -5,11 +5,11 @@
 
 // Импортируем вывод и разбор: схему читает и пишет serde.
 use super::keyframes::{AnimatedParameterFile, LegacyKeyframesFile};
+use super::knobs::{KnobValueFile, KnobValuesFile};
 use super::masks::MaskFile;
 use super::speed::{SpeedPointFile, SpeedRenderingFile};
 use super::text::{TextDesignFile, TextMotionFile, TextPartFile, WordTimeFile};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
 // Имя формата в файле: по нему мы отличаем наш файл от чужого.
 pub const FORMAT_NAME: &str = "fasticut-project";
@@ -17,7 +17,9 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Самая новая версия, которую понимает редактор. Растёт, когда прежний редактор не смог бы
 /// прочитать файл, а не когда добавляется поле.
-pub const FORMAT_VERSION: u32 = 14;
+pub const FORMAT_VERSION: u32 = 15;
+/// Версия, в которой ручки эффектов — только целые числа.
+pub const FORMAT_VERSION_WITHOUT_TYPED_KNOBS: u32 = 14;
 /// Прежняя версия, в которой таблицы цвета лежали отдельными файлами.
 pub const FORMAT_VERSION_WITHOUT_LUTS: u32 = 13;
 /// Версия, в которой у файлов нет профиля цвета.
@@ -393,7 +395,7 @@ pub struct EffectFile {
     pub enabled: bool,
     /// Анимация ручек эффекта.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub animation: Vec<AnimatedParameterFile>,
+    pub animation: Vec<AnimatedParameterFile<KnobValueFile>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub masks: Vec<MaskFile>,
 }
@@ -405,14 +407,16 @@ pub enum EffectKindFile {
     BuiltIn {
         effect: String,
         #[serde(default)]
-        values: BTreeMap<String, i32>,
+        values: KnobValuesFile,
     },
     /// Таблица цвета: сама она лежит в [`ProjectFile::luts`].
     Lut {
         table: String,
         /// `screen` или ключ профиля Log.
         input: String,
-        strength: i32,
+        /// Ручки стоят прямо здесь, рядом с входом.
+        #[serde(flatten)]
+        values: KnobValuesFile,
     },
     // Три вида из версий без видеодвижка: читаются как настоящие эффекты, больше не пишутся.
     TestTint {
@@ -422,9 +426,12 @@ pub enum EffectKindFile {
     TestVignette {
         strength_percent: u8,
     },
+    /// Чужой эффект: читать его некому, но настройки доедут до того, кто умеет.
     Unknown {
         provider_id: String,
         kind_id: String,
+        #[serde(default, skip_serializing_if = "KnobValuesFile::is_empty")]
+        values: KnobValuesFile,
     },
 }
 

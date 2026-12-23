@@ -7,7 +7,7 @@ use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::library::LibraryTab;
 use crate::model::creative::{EffectKind, TransitionKind};
-use crate::model::effects::{BuiltInEffect, BuiltInTransition, EffectSettings, EffectTarget};
+use crate::model::effects::{BuiltInEffect, BuiltInTransition, EffectTarget};
 use crate::model::ids::ClipId;
 use crate::model::media::{MediaSourceSpec, MediaStreams};
 use crate::model::project::{ClipSpec, LinkPolicy, MediaPlace, NewTrackPlace, Speed};
@@ -115,9 +115,7 @@ fn picture_and_sound_effects_find_their_half_of_a_linked_pair_and_reach_the_engi
     app.state.select_clip(pictures[0]);
     click_tile(&mut app, LibraryTab::Effects, "Gaussian blur");
     app.state.select_clip(pictures[0]);
-    app.add_effect_to_selection(EffectKind::BuiltIn(EffectSettings::new(
-        BuiltInEffect::Compressor,
-    )));
+    app.add_effect_to_selection(EffectKind::from(BuiltInEffect::Compressor));
     let sound = app.document().linked_partners(pictures[0])[0];
     let kinds = |id| {
         app.document()
@@ -126,7 +124,7 @@ fn picture_and_sound_effects_find_their_half_of_a_linked_pair_and_reach_the_engi
             .effects()
             .instances()
             .iter()
-            .map(|effect| effect.kind().label().into_owned())
+            .map(|effect| effect.kind().label().to_owned())
             .collect::<Vec<_>>()
     };
     assert_eq!(kinds(pictures[0]), ["Gaussian blur"]);
@@ -166,8 +164,8 @@ fn an_added_effect_is_brought_into_view() {
         .build_ui_state(|ui, app: &mut EditorApp| app.compose(ui), app);
     window.step();
     for effect in [BuiltInEffect::Compressor, BuiltInEffect::Vignette] {
-        let kind = EffectKind::BuiltIn(EffectSettings::new(effect));
-        let label = kind.label().into_owned();
+        let kind = EffectKind::from(effect);
+        let label = kind.label().to_owned();
         assert_eq!(window.query_all_by_label(&label).count(), 0);
         window.state_mut().add_effect_to_selection(kind);
         // Прокрутка в egui плавная: ей нужно время.
@@ -196,7 +194,7 @@ fn effect_without_a_suitable_clip_explains_itself() {
     let mut app = empty_app();
     app.state.clear_selection();
     let before = app.document().clone();
-    let effect = |effect| EffectKind::BuiltIn(EffectSettings::new(effect));
+    let effect = |effect| EffectKind::from(effect);
     app.add_effect_to_selection(effect(BuiltInEffect::Tint));
     assert_eq!(
         app.state.last_notice.as_deref(),

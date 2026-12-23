@@ -151,7 +151,7 @@ fn switch(row: &mut Ui, is_on: bool, label: &str, hint: &str, config: &AppConfig
 
 fn seconds_field(
     row: &mut Ui,
-    spec: NumberSpec,
+    spec: NumberSpec<'_>,
     limits: RangeInclusive<u32>,
     time: &mut Time,
     availability: Availability,

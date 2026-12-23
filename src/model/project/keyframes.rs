@@ -8,10 +8,12 @@ use crate::model::{
     ids::ClipId,
     keyframe::{
         ClipKeyframes, Easing, KeyframeError, KeyframeParameter, KeyframeTrack, StyleParameter,
+        TrackEdit, TrackRef,
     },
     text::{TextKeyframes, TextPresentation},
     time::Time,
 };
+use effect_catalog::KnobValue;
 
 impl Clip {
     /// Момент проекта в шкале клипа; за краями — ближайший край.
@@ -28,17 +30,22 @@ impl Clip {
     }
 
     /// Ключи ручки. `None` — она не анимирована.
-    pub fn keyframe_track(&self, parameter: KeyframeParameter) -> Option<&KeyframeTrack> {
+    pub fn keyframe_track(&self, parameter: KeyframeParameter) -> Option<TrackRef<'_>> {
         match parameter {
-            KeyframeParameter::Style(parameter) => self.keyframes.track(parameter),
+            KeyframeParameter::Style(parameter) => {
+                self.keyframes.track(parameter).map(TrackRef::Numbers)
+            }
             KeyframeParameter::Effect { effect, key } => {
-                self.effects.instance(effect)?.keyframes().track(key)
+                let keyframes = self.effects.instance(effect)?.keyframes();
+                keyframes.track(key).map(TrackRef::Knob)
             }
             KeyframeParameter::Mask { mask, parameter } => {
-                self.mask(mask)?.keyframes().track(parameter)
+                let keyframes = self.mask(mask)?.keyframes();
+                keyframes.track(parameter).map(TrackRef::Numbers)
             }
             KeyframeParameter::Text(parameter) => {
-                self.text_presentation()?.keyframes().track(parameter)
+                let keyframes = self.text_presentation()?.keyframes();
+                keyframes.track(parameter).map(TrackRef::Numbers)
             }
         }
     }
@@ -62,8 +69,10 @@ impl Clip {
             .map(KeyframeParameter::Style);
         let effects = self.effects.instances().iter().flat_map(|instance| {
             let effect = instance.id();
-            let keys = instance.keyframes().iter();
-            keys.map(move |(key, _)| KeyframeParameter::Effect { effect, key })
+            // Ключи исчезнувшей ручки хранятся, но показывать их негде.
+            let keys = instance.keyframes().iter().map(|(key, _)| key);
+            keys.filter(|key| instance.knob(*key).is_some())
+                .map(move |key| KeyframeParameter::Effect { effect, key })
         });
         let masks = self.all_masks().flat_map(|(_, item)| {
             let mask = item.id();
@@ -89,22 +98,34 @@ impl Clip {
     }
 
     /// Значение ручки в момент проекта `at`. `None` — такой ручки у клипа нет.
-    pub fn parameter_at(&self, parameter: KeyframeParameter, at: Time) -> Option<f32> {
-        match parameter {
-            KeyframeParameter::Style(parameter) => {
-                Some(parameter.read(&self.evaluated_style_at(at)))
+    pub fn parameter_at(&self, parameter: KeyframeParameter, at: Time) -> Option<KnobValue> {
+        let number = match parameter {
+            KeyframeParameter::Style(parameter) => parameter.read(&self.evaluated_style_at(at)),
+            KeyframeParameter::Effect { effect, key } => {
+                let instance = self.effects.instance(effect)?;
+                return instance.value_at(key, self.local_time(at));
             }
-            KeyframeParameter::Effect { effect, key } => self
-                .effects
-                .instance(effect)?
-                .value_at(key, self.local_time(at)),
             KeyframeParameter::Mask { mask, parameter } => {
-                self.mask(mask)?.value_at(parameter, self.local_time(at))
+                self.mask(mask)?.value_at(parameter, self.local_time(at))?
             }
             KeyframeParameter::Text(parameter) => {
                 let style = self.text_presentation()?.style_at(self.local_time(at));
-                Some(parameter.read(&style))
+                parameter.read(&style)
             }
+        };
+        Some(KnobValue::Number(number))
+    }
+
+    /// Есть ли у ручки ход между ключами. Список и переключатель меняются скачком.
+    pub fn changes_smoothly(&self, parameter: KeyframeParameter) -> bool {
+        match parameter {
+            KeyframeParameter::Effect { effect, key } => self
+                .effects
+                .instance(effect)
+                .is_some_and(|instance| instance.changes_smoothly(key)),
+            KeyframeParameter::Style(_)
+            | KeyframeParameter::Mask { .. }
+            | KeyframeParameter::Text(_) => true,
         }
     }
 
@@ -114,8 +135,8 @@ impl Clip {
             KeyframeParameter::Style(parameter) => Some(parameter.label().to_owned()),
             KeyframeParameter::Effect { effect, key } => {
                 let instance = self.effects.instance(effect)?;
-                let parameter = instance.parameter(key)?;
-                Some(format!("{}: {}", instance.kind().label(), parameter.label))
+                let knob = instance.knob(key)?;
+                Some(format!("{}: {}", instance.kind().label(), knob.name()))
             }
             KeyframeParameter::Mask { mask, parameter } => {
                 let shape = self.mask(mask)?.shape().label();
@@ -212,23 +233,21 @@ impl Clip {
         &mut self,
         parameter: KeyframeParameter,
         at: Time,
-        value: f32,
+        value: &KnobValue,
     ) -> Result<(), KeyframeError> {
         if at > self.duration() {
             return Err(KeyframeError::OutsideClip);
         }
+        if let KeyframeParameter::Effect { effect, key } = parameter {
+            let instance = self.effects.instance_mut(effect);
+            let instance = instance.ok_or(KeyframeError::ParameterNotAnimated)?;
+            return instance.upsert_key(key, at, value);
+        }
+        // Всё, кроме ручек эффектов, — числа.
+        let value = value.number().ok_or(KeyframeError::NotFiniteValue)?;
         match parameter {
+            KeyframeParameter::Effect { .. } => Err(KeyframeError::ParameterNotAnimated),
             KeyframeParameter::Style(parameter) => self.keyframes.upsert(parameter, at, value),
-            KeyframeParameter::Effect { effect, key } => {
-                let known = self.effects.instance_mut(effect).and_then(|instance| {
-                    let parameter = instance.parameter(key)?;
-                    Some((instance, parameter))
-                });
-                let (instance, parameter) = known.ok_or(KeyframeError::ParameterNotAnimated)?;
-                // `NaN` проходит сквозь `clamp`, и его отклонит сама дорожка.
-                let value = value.clamp(parameter.min as f32, parameter.max as f32);
-                instance.keyframes_mut().upsert(parameter.key, at, value)
-            }
             KeyframeParameter::Mask { mask, parameter } => self
                 .mask_mut(mask)
                 .ok_or(KeyframeError::ParameterNotAnimated)?
@@ -245,16 +264,16 @@ impl Clip {
     fn change_track(
         &mut self,
         parameter: KeyframeParameter,
-        change: impl FnOnce(&mut KeyframeTrack) -> Result<(), KeyframeError>,
+        edit: TrackEdit,
     ) -> Result<(), KeyframeError> {
+        let change = |track: &mut KeyframeTrack| edit.apply(track);
         match parameter {
             KeyframeParameter::Style(parameter) => self.keyframes.change(parameter, change),
             KeyframeParameter::Effect { effect, key } => self
                 .effects
                 .instance_mut(effect)
                 .ok_or(KeyframeError::ParameterNotAnimated)?
-                .keyframes_mut()
-                .change(key, change),
+                .change_track(key, edit),
             KeyframeParameter::Mask { mask, parameter } => self
                 .mask_mut(mask)
                 .ok_or(KeyframeError::ParameterNotAnimated)?
@@ -270,14 +289,20 @@ impl Clip {
             .ok_or(KeyframeError::ParameterNotAnimated)
     }
 
-    fn set_constant(&mut self, parameter: KeyframeParameter, value: f32) {
-        match parameter {
-            KeyframeParameter::Style(parameter) => parameter.write(&mut self.style, value),
-            KeyframeParameter::Effect { effect, key } => {
-                if let Some(instance) = self.effects.instance_mut(effect) {
-                    EffectInstance::set_constant(instance, key, value);
-                }
+    fn set_constant(&mut self, parameter: KeyframeParameter, value: &KnobValue) {
+        if let KeyframeParameter::Effect { effect, key } = parameter {
+            if let Some(instance) = self.effects.instance_mut(effect) {
+                EffectInstance::set_constant(instance, key, value);
             }
+            return;
+        }
+        // Значение взято у этой же ручки или уже проверено: всё, кроме эффектов, — числа.
+        let Some(value) = value.number() else {
+            return;
+        };
+        match parameter {
+            KeyframeParameter::Effect { .. } => {}
+            KeyframeParameter::Style(parameter) => parameter.write(&mut self.style, value),
             KeyframeParameter::Mask { mask, parameter } => {
                 if let Some(mask) = self.mask_mut(mask) {
                     mask.set_constant(parameter, value);
@@ -299,9 +324,10 @@ impl Project {
         clip: ClipId,
         parameter: KeyframeParameter,
         at: Time,
-        value: f32,
+        value: impl Into<KnobValue>,
     ) -> Result<EditOutcome, ClipOpError> {
-        self.edit_animation(clip, |clip| clip.upsert_key(parameter, at, value))
+        let value = value.into();
+        self.edit_animation(clip, |clip| clip.upsert_key(parameter, at, &value))
     }
 
     /// Убирает ключ. С последним ключом анимация кончается, а ручка остаётся на его значении:
@@ -313,13 +339,11 @@ impl Project {
         at: Time,
     ) -> Result<EditOutcome, ClipOpError> {
         self.edit_animation(clip, |clip| {
-            let mut removed = None;
-            clip.change_track(parameter, |track| {
-                removed = Some(track.remove(at)?);
-                Ok(())
-            })?;
-            if let (Some(key), None) = (removed, clip.keyframe_track(parameter)) {
-                clip.set_constant(parameter, key.value);
+            let track = clip.keyframe_track(parameter);
+            let removed = track.and_then(|track| track.value_at(at));
+            clip.change_track(parameter, TrackEdit::Remove(at))?;
+            if let (Some(value), None) = (removed, clip.keyframe_track(parameter)) {
+                clip.set_constant(parameter, &value);
             }
             Ok(())
         })
@@ -330,17 +354,15 @@ impl Project {
         &mut self,
         clip: ClipId,
         parameter: KeyframeParameter,
-        value: f32,
+        value: impl Into<KnobValue>,
     ) -> Result<EditOutcome, ClipOpError> {
+        let value = value.into();
         if !value.is_finite() {
             return Err(ClipOpError::Keyframe(KeyframeError::NotFiniteValue));
         }
         self.edit_animation(clip, |clip| {
-            clip.change_track(parameter, |track| {
-                *track = KeyframeTrack::default();
-                Ok(())
-            })?;
-            clip.set_constant(parameter, value);
+            clip.change_track(parameter, TrackEdit::Clear)?;
+            clip.set_constant(parameter, &value);
             Ok(())
         })
     }
@@ -357,7 +379,7 @@ impl Project {
             if to > clip.duration() {
                 return Err(KeyframeError::OutsideClip);
             }
-            clip.change_track(parameter, |track| track.move_key(from, to))
+            clip.change_track(parameter, TrackEdit::Move { from, to })
         })
     }
 
@@ -370,7 +392,7 @@ impl Project {
         easing: Easing,
     ) -> Result<EditOutcome, ClipOpError> {
         self.edit_animation(clip, |clip| {
-            clip.change_track(parameter, |track| track.set_easing(at, easing))
+            clip.change_track(parameter, TrackEdit::Ease { at, easing })
         })
     }
 
@@ -394,3 +416,7 @@ impl Project {
 #[cfg(test)]
 #[path = "keyframes_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "knob_kinds_tests.rs"]
+mod knob_kinds_tests;

@@ -6,7 +6,7 @@ use super::lut_file::read_lut;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::library::{CreativeEntry, DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION};
 use crate::model::creative::{EffectKind, TransitionKind};
-use crate::model::effects::{EffectSettings, EffectTarget};
+use crate::model::effects::EffectTarget;
 use crate::model::ids::{ClipId, TrackId};
 use crate::model::lut::{LutSettings, fitting_input};
 use crate::model::project::{ClipSpec, Project, stream_of};
@@ -65,7 +65,7 @@ impl EditorApp {
             CreativeDrop::Text { entry, at } => self.create_text(entry, at),
             CreativeDrop::OnClip { entry, clip, at } => match entry {
                 CreativeEntry::Effect(effect) => {
-                    let kind = EffectKind::BuiltIn(EffectSettings::new(effect));
+                    let kind = EffectKind::from(effect);
                     self.add_effect(&[clip], kind);
                 }
                 CreativeEntry::LutFile => {
@@ -129,7 +129,7 @@ impl EditorApp {
     fn put_effect(&mut self, entry: CreativeEntry, destination: EffectDestination) {
         match entry {
             CreativeEntry::Effect(effect) => {
-                let kind = EffectKind::BuiltIn(EffectSettings::new(effect));
+                let kind = EffectKind::from(effect);
                 self.add_effect_to(destination, kind);
             }
             CreativeEntry::LutFile => self.ask_for_file(FilePurpose::Lut(destination)),

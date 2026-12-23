@@ -3,14 +3,16 @@ use super::TimelineAction;
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::creative::{EffectInstance, EffectKind};
-use crate::model::effects::{BuiltInEffect, EffectCategory, EffectSettings};
+use crate::model::effects::{BuiltInEffect, EffectCategory};
 use crate::model::ids::TrackId;
 use crate::model::project::{Track, TrackEffectChange};
+use crate::model::time::Time;
 use crate::widgets::chrome::{IconButtonSpec, icon_button_with};
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::menu::{MENU_WIDTH, ROW_HEIGHT, menu_header, menu_row, menu_switch_row};
 use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberValue};
+use effect_catalog::KnobKind;
 use egui::{Align, Id, Layout, Rect, RichText, Ui, Vec2};
 
 const FIELD_WIDTH: f32 = 70.0;
@@ -57,29 +59,43 @@ pub(super) fn show(
 fn show_effect(ui: &mut Ui, effect: &EffectInstance, config: &AppConfig, edits: &mut Edits<'_>) {
     let id = effect.id();
     let enabled = effect.enabled();
-    if menu_switch_row(ui, &effect.kind().label(), enabled, config).clicked() {
+    if menu_switch_row(ui, effect.kind().label(), enabled, config).clicked() {
         let enabled = !enabled;
         edits.apply(TrackEffectChange::Switch {
             effect: id,
             enabled,
         });
     }
-    if let EffectKind::BuiltIn(settings) = effect.kind() {
-        for (knob, value) in settings.values() {
-            let spec = NumberSpec::new(knob.key, knob.label)
-                .range(f64::from(knob.min)..=f64::from(knob.max))
-                .suffix(knob.unit.suffix())
+    // Эффект дорожки не анимируется: его ручки всегда стоят на постоянном значении.
+    for knob in effect.shown_knobs(Time::ZERO) {
+        let KnobKind::Number(number) = knob.kind() else {
+            continue;
+        };
+        let value = effect.value_at(knob.id(), Time::ZERO);
+        if let Some(value) = value.and_then(|value| value.number()) {
+            let limits = number.limits();
+            let spec = NumberSpec::new(knob.id().as_str(), knob.name())
+                .range(f64::from(limits.least)..=f64::from(limits.most))
+                .suffix(number.unit().suffix())
+                .step(f64::from(number.step()))
+                .decimals(number.decimals())
                 .width(FIELD_WIDTH);
-            let field = named_row(ui, knob.label, config, |end| {
+            let field = named_row(ui, knob.name(), config, |end| {
                 let value = NumberValue::Single(f64::from(value));
                 NumberField::new(spec, value, config).show(end, Availability::enabled())
             });
             if field.response.drag_started() {
                 edits.actions.push(EditorAction::BeginGesture.into());
             }
-            if let NumberEdit::Changed(value) = field.edit {
+            let changed = match field.edit {
+                NumberEdit::Changed(value) => {
+                    let kind = effect.kind();
+                    kind.with_value(knob.id(), &(value as f32).into())
+                }
+                _ => None,
+            };
+            if let Some(kind) = changed {
                 // Вне протяжки показанное сразу становится обычной правкой.
-                let kind = EffectKind::BuiltIn(settings.with_value(knob.key, value.round() as i32));
                 let command = edits.command(TrackEffectChange::Adjust { effect: id, kind });
                 edits.actions.push(EditorAction::Preview(command).into());
             }
@@ -148,7 +164,7 @@ fn show_additions(menu: &mut Ui, config: &AppConfig, edits: &mut Edits<'_>) {
         let effects = BuiltInEffect::ALL.into_iter();
         for effect in effects.filter(|effect| effect.category() == EffectCategory::Sound) {
             if menu_row(menu, &format!("   {}", effect.label()), config).clicked() {
-                let kind = EffectKind::BuiltIn(EffectSettings::new(effect));
+                let kind = EffectKind::from(effect);
                 edits.apply(TrackEffectChange::Add(kind));
                 stays_open = false;
             }

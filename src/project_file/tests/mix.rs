@@ -1,6 +1,5 @@
 //! Громкость, баланс, соло и общий выход в файле проекта.
-use crate::model::creative::EffectKind;
-use crate::model::effects::{BuiltInEffect, EffectSettings};
+use crate::model::effects::BuiltInEffect;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::project::{ClipSpec, Project, Speed, TrackEffectChange, TrackKind, TrackState};
 use crate::model::sound_care::{Ducking, RoleChoice, SoundRole, VoiceCare};
@@ -12,6 +11,7 @@ use crate::project_file::schema::{
     FORMAT_VERSION_WITHOUT_SOUND_CARE, FORMAT_VERSION_WITHOUT_SPOKEN_WORDS,
 };
 use crate::project_file::write::encode;
+use crate::test_support::tuned;
 use serde_json::{Value, json};
 
 fn file_of(project: &Project) -> Value {
@@ -58,8 +58,8 @@ fn sound_care_survives_the_file_in_a_new_format() {
     }
     let mut project = Project::new(Default::default());
     let track = project.add_track(TrackKind::Audio, "A1");
-    let settings = EffectSettings::new(BuiltInEffect::Compressor).with_value("ratio", 7);
-    let change = TrackEffectChange::Add(EffectKind::BuiltIn(settings));
+    let settings = tuned(BuiltInEffect::Compressor, "ratio", 7.0);
+    let change = TrackEffectChange::Add(settings);
     project.change_track_effects(track, change).unwrap();
     let file = file_of(&project);
     assert_eq!(file["version"], FORMAT_VERSION_WITHOUT_CLEAN_VOICE);

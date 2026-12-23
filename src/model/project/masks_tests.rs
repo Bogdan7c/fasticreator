@@ -2,7 +2,7 @@
 use super::*;
 use crate::model::{
     creative::EffectKind,
-    effects::{BuiltInEffect, EffectSettings},
+    effects::BuiltInEffect,
     fixtures::FixtureId,
     ids::EffectId,
     keyframe::KeyframeParameter,
@@ -21,7 +21,7 @@ fn secs(value: f64) -> Time {
 fn masked() -> (Project, ClipId, EffectId) {
     let mut project = fixture_project(FixtureId::Demo);
     let clip = clip_with(&project, MediaKind::Video);
-    let blur = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::GaussianBlur));
+    let blur = EffectKind::from(BuiltInEffect::GaussianBlur);
     let effect = project.add_clip_effect(clip, blur).unwrap();
     for (owner, shape) in [
         (MaskOwner::Clip, MaskShape::Rectangle),
@@ -168,7 +168,10 @@ fn mask_keys_live_with_the_clip() {
     let middle = Time::from_ticks(clip.start().ticks() + end.ticks() / 2);
     let shown = |project: &Project| {
         let clip = project.clip(id).unwrap();
-        clip.parameter_at(parameter, middle).unwrap()
+        clip.parameter_at(parameter, middle)
+            .unwrap()
+            .number()
+            .unwrap()
     };
     assert!((shown(&project) - 50.0).abs() < 0.1);
     let right = project.split_clip(id, middle).unwrap();

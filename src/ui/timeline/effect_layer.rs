@@ -41,7 +41,7 @@ pub fn layer_range(document: &Project, view: TimelineView, start: Time) -> TimeR
 /// Что меняет плитка; `None` — это не эффект.
 pub fn target_of(entry: CreativeEntry) -> Option<EffectTarget> {
     match entry {
-        CreativeEntry::Effect(effect) => Some(effect.target()),
+        CreativeEntry::Effect(effect) => Some(effect.description().target()),
         CreativeEntry::LutFile => Some(EffectTarget::Picture),
         CreativeEntry::Title
         | CreativeEntry::Subtitle

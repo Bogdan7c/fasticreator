@@ -11,7 +11,7 @@ use super::speed::speed_points_file;
 use super::text::{is_simple, is_spoken, text_presentation_file};
 use crate::model::blend::BlendMode;
 use crate::model::clip_style::{AnimationPreset, ClipStyle};
-use crate::model::creative::{EffectInstance, EffectKind, Transition, TransitionKind};
+use crate::model::creative::{EffectInstance, EffectKind, EffectStack, Transition, TransitionKind};
 use crate::model::project::ClipMotion;
 use crate::model::sound_care::{RoleChoice, SoundRole, VoiceCare};
 use crate::model::sound_mix::{TrackMix, Volume};
@@ -30,6 +30,7 @@ use crate::model::time::TimeRange;
 use super::compounds::{MontageFile, compound_files, montage_file};
 use super::error::WriteError;
 use super::keyframes::{LegacyKeyframesFile, effect_animation_file, style_animation_file};
+use super::knobs::{knob_value_file, knob_values_file};
 use super::luts::{input_file, lut_files, lut_id};
 use super::masks::masks_file;
 // Импортируем структуры файла и его константы.
@@ -39,10 +40,10 @@ use super::schema::{
     FORMAT_VERSION_WITHOUT_COLOR_PROFILES, FORMAT_VERSION_WITHOUT_COMPOUNDS,
     FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_LUTS, FORMAT_VERSION_WITHOUT_MASKS,
     FORMAT_VERSION_WITHOUT_MIX, FORMAT_VERSION_WITHOUT_SPEECH_FIXES,
-    FORMAT_VERSION_WITHOUT_SPOKEN_WORDS, FileEnvelope, FrameRateFile, FrameSizeFile, MarkerFile,
-    MediaKindFile, MediaStreamsFile, PreviewQualityFile, ProjectFile, RangeFile, RationalFile,
-    SettingsFile, SourceFile, SpeechFixFile, StyleFile, TrackFile, TrackKindFile, TransitionFile,
-    TransitionKindFile,
+    FORMAT_VERSION_WITHOUT_SPOKEN_WORDS, FORMAT_VERSION_WITHOUT_TYPED_KNOBS, FileEnvelope,
+    FrameRateFile, FrameSizeFile, MarkerFile, MediaKindFile, MediaStreamsFile, PreviewQualityFile,
+    ProjectFile, RangeFile, RationalFile, SettingsFile, SourceFile, SpeechFixFile, StyleFile,
+    TrackFile, TrackKindFile, TransitionFile, TransitionKindFile,
 };
 // Превращаем документ в текст файла проекта.
 pub fn encode(project: &Project) -> Result<Vec<u8>, WriteError> {
@@ -62,6 +63,22 @@ pub fn encode(project: &Project) -> Result<Vec<u8>, WriteError> {
             // Пояснение разборщика JSON.
             message: error.to_string(),
         })
+}
+
+/// Есть ли у эффектов ручки, которых не прочтут версии с одними целыми числами.
+fn types_knobs(effects: &EffectStack) -> bool {
+    let is_whole = |value| knob_value_file(value).is_whole();
+    let is_number = |value| knob_value_file(value).is_number();
+    effects.instances().iter().any(|effect| {
+        let settings = effect.kind().settings();
+        // Прежние версии прочтут неизвестный эффект, но выбросят его ручки.
+        let is_unknown = settings.is_none();
+        let mut values = settings.into_iter().flat_map(|item| item.values().values());
+        let mut tracks = effect.keyframes().iter();
+        is_unknown
+            || !values.all(is_whole)
+            || !tracks.all(|(_, track)| track.keys().iter().all(|key| is_number(&key.value)))
+    })
 }
 
 /// Наименьшая версия, в которую помещается документ.
@@ -85,9 +102,12 @@ fn format_version(project: &Project) -> u32 {
         let mut effects = clip.effects().instances().iter();
         effects.any(|effect| matches!(effect.kind(), EffectKind::Lut(_)))
     };
+    let has_typed_knobs = |clip: &Clip| types_knobs(clip.effects());
     let mut sources = project.media_sources().iter();
-    if has(has_lut) {
+    if has(has_typed_knobs) || has_track(project, |track| types_knobs(track.effects())) {
         FORMAT_VERSION
+    } else if has(has_lut) {
+        FORMAT_VERSION_WITHOUT_TYPED_KNOBS
     } else if sources.any(|source| source.color() != SourceColor::AsRecorded) {
         FORMAT_VERSION_WITHOUT_LUTS
     } else if !project.speech_fixes().is_empty() {
@@ -383,24 +403,19 @@ fn effect_file(instance: &EffectInstance) -> EffectFile {
     EffectFile {
         id: instance.id().value(),
         kind: match instance.kind() {
-            EffectKind::BuiltIn(settings) => EffectKindFile::BuiltIn {
-                effect: settings.effect().key().to_owned(),
-                values: settings
-                    .values()
-                    .map(|(parameter, value)| (parameter.key.to_owned(), value))
-                    .collect(),
+            EffectKind::Catalog(settings) => EffectKindFile::BuiltIn {
+                effect: settings.effect().id().as_str().to_owned(),
+                values: knob_values_file(settings.values()),
             },
             EffectKind::Lut(settings) => EffectKindFile::Lut {
                 table: lut_id(settings.table()),
                 input: input_file(settings.input()),
-                strength: settings.strength(),
+                values: knob_values_file(settings.settings().values()),
             },
-            EffectKind::Unknown {
-                provider_id,
-                kind_id,
-            } => EffectKindFile::Unknown {
-                provider_id: provider_id.clone(),
-                kind_id: kind_id.clone(),
+            EffectKind::Unknown(effect) => EffectKindFile::Unknown {
+                provider_id: effect.provider_id.clone(),
+                kind_id: effect.kind_id.clone(),
+                values: knob_values_file(&effect.values),
             },
         },
         enabled: instance.enabled(),

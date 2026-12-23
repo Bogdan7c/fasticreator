@@ -18,20 +18,23 @@ use crate::model::sound_mix::{Balance, TrackMix, Volume};
 use crate::model::source_color::SourceColor;
 use crate::model::speech_fixes::SpeechFix;
 use crate::model::text::TextPresentation;
-use std::collections::BTreeMap;
+use effect_catalog::{Id, KnobValues, Settings, built_in};
 use std::fs;
 // Импортируем путь: причины отказа называют файл.
 use std::path::Path;
+use std::sync::Arc;
 // Импортируем системное время: время сохранения берётся у файла.
 use std::time::SystemTime;
 
 // Импортируем вид анимации и свойства клипа.
 use crate::model::clip_style::{AnimationPreset, ClipStyle, CropInsets};
-use crate::model::creative::{EffectInstance, EffectKind, EffectStack, TransitionKind};
+use crate::model::creative::{
+    EffectInstance, EffectKind, EffectStack, TransitionKind, UnknownEffect,
+};
 // Импортируем причину отказа модели.
 use crate::model::error::ModelError;
 // Импортируем виды идентификаторов: значение из файла заворачивается в тип вида.
-use crate::model::effects::{BuiltInEffect, BuiltInTransition, EffectSettings};
+use crate::model::effects::{BuiltInEffect, BuiltInTransition};
 use crate::model::ids::{
     ClipId, CompoundId, EffectId, LinkGroupId, MarkerId, MediaId, TrackId, TransitionId,
 };
@@ -59,6 +62,7 @@ use crate::model::time::{Time, TimeRange};
 // Импортируем причину отказа чтения.
 use super::error::LoadError;
 use super::keyframes::{effect_animation_of, legacy_animation_of, style_animation_of};
+use super::knobs::{knob_id_of, knob_values_of};
 // Импортируем структуры файла и его константы.
 use super::schema::{
     AnimationFile, ClipContentFile, ClipFile, EffectFile, EffectKindFile, FORMAT_NAME,
@@ -466,47 +470,57 @@ fn text_presentation_of_clip(file: &ClipFile) -> Result<Option<TextPresentation>
 /// Под этим именем хранится эффект нашей более новой версии, которого эта ещё не знает.
 const BUILT_IN_PROVIDER: &str = "fasticut";
 
-fn built_in_effect(key: &str, values: &BTreeMap<String, i32>) -> EffectKind {
-    BuiltInEffect::from_key(key).map_or_else(
-        || EffectKind::Unknown {
+fn catalog_effect(key: &str, values: KnobValues) -> EffectKind {
+    match Id::new(key).and_then(built_in::effect) {
+        Some(effect) => EffectKind::Catalog(Settings::restored(Arc::clone(effect), values)),
+        None => EffectKind::Unknown(UnknownEffect {
             provider_id: BUILT_IN_PROVIDER.to_owned(),
             kind_id: key.to_owned(),
-        },
-        |effect| EffectKind::BuiltIn(EffectSettings::restored(effect, values)),
-    )
+            values,
+        }),
+    }
 }
 
 /// Эффект старого файла, у которого хранилась только сила.
-fn with_strength(effect: BuiltInEffect, percent: u8) -> EffectKind {
-    EffectKind::BuiltIn(EffectSettings::new(effect).with_value("strength", percent.into()))
+fn with_strength(effect: BuiltInEffect, percent: u8) -> Result<EffectKind, LoadError> {
+    let strength = (knob_id_of("strength")?, f32::from(percent).into());
+    Ok(catalog_effect(effect.key(), KnobValues::from([strength])))
 }
 
 fn effect_of(file: &EffectFile, luts: &LutShelf) -> Result<EffectInstance, LoadError> {
     let kind = match &file.kind {
-        EffectKindFile::BuiltIn { effect, values } => built_in_effect(effect, values),
+        EffectKindFile::BuiltIn { effect, values } => {
+            catalog_effect(effect, knob_values_of(values)?)
+        }
         EffectKindFile::Lut {
             table,
             input,
-            strength,
-        } => EffectKind::Lut(lut_of(luts, table, input, *strength)?),
+            values,
+        } => EffectKind::Lut(lut_of(luts, table, input, values)?),
         EffectKindFile::TestTint { strength_percent } => {
-            with_strength(BuiltInEffect::Tint, *strength_percent)
+            with_strength(BuiltInEffect::Tint, *strength_percent)?
         }
-        EffectKindFile::TestMonochrome => {
-            EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::Monochrome))
-        }
+        EffectKindFile::TestMonochrome => EffectKind::from(BuiltInEffect::Monochrome),
         EffectKindFile::TestVignette { strength_percent } => {
-            with_strength(BuiltInEffect::Vignette, *strength_percent)
+            with_strength(BuiltInEffect::Vignette, *strength_percent)?
         }
+        // Прежние версии помечали так и эффекты нашей же более новой сборки.
         EffectKindFile::Unknown {
             provider_id,
             kind_id,
-        } => EffectKind::Unknown {
+            values,
+        } if provider_id == BUILT_IN_PROVIDER => catalog_effect(kind_id, knob_values_of(values)?),
+        EffectKindFile::Unknown {
+            provider_id,
+            kind_id,
+            values,
+        } => EffectKind::Unknown(UnknownEffect {
             provider_id: provider_id.clone(),
             kind_id: kind_id.clone(),
-        },
+            values: knob_values_of(values)?,
+        }),
     };
-    let keyframes = effect_animation_of(&file.animation, &kind)?;
+    let keyframes = effect_animation_of(&file.animation)?;
     Ok(EffectInstance::restored(
         EffectId::from_value(file.id),
         kind,
@@ -514,6 +528,16 @@ fn effect_of(file: &EffectFile, luts: &LutShelf) -> Result<EffectInstance, LoadE
         keyframes,
         masks_of(&file.masks)?,
     ))
+}
+
+fn catalog_transition(key: &str) -> TransitionKind {
+    BuiltInTransition::from_key(key).map_or_else(
+        || TransitionKind::Unknown {
+            provider_id: BUILT_IN_PROVIDER.to_owned(),
+            kind_id: key.to_owned(),
+        },
+        TransitionKind::BuiltIn,
+    )
 }
 
 fn transition_of(file: &TransitionFile) -> Result<TransitionRestore, LoadError> {
@@ -526,14 +550,11 @@ fn transition_of(file: &TransitionFile) -> Result<TransitionRestore, LoadError> 
             TransitionKindFile::TestCrossfade => {
                 TransitionKind::BuiltIn(BuiltInTransition::CrossDissolve)
             }
-            TransitionKindFile::BuiltIn { transition } => BuiltInTransition::from_key(transition)
-                .map_or_else(
-                    || TransitionKind::Unknown {
-                        provider_id: BUILT_IN_PROVIDER.to_owned(),
-                        kind_id: transition.clone(),
-                    },
-                    TransitionKind::BuiltIn,
-                ),
+            TransitionKindFile::BuiltIn { transition } => catalog_transition(transition),
+            TransitionKindFile::Unknown {
+                provider_id,
+                kind_id,
+            } if provider_id == BUILT_IN_PROVIDER => catalog_transition(kind_id),
             TransitionKindFile::Unknown {
                 provider_id,
                 kind_id,

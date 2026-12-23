@@ -106,9 +106,9 @@ pub(super) struct NumberRow {
 }
 
 /// Описание строки: единицы, границы и точность находятся рядом с использованием свойства.
-pub(super) struct NumberRowSpec {
+pub(super) struct NumberRowSpec<'a> {
     /// Видимая и доступная подпись свойства.
-    pub(super) label: &'static str,
+    pub(super) label: &'a str,
     /// Постоянная часть egui ID; selection добавляется внешней `push_id` областью.
     pub(super) id_salt: &'static str,
     /// Допустимые документные значения.
@@ -243,7 +243,7 @@ pub(super) fn combo_row(
 pub(super) fn number_row(
     ui: &mut Ui,
     config: &AppConfig,
-    row: NumberRowSpec,
+    row: NumberRowSpec<'_>,
     value: PropertyValue<f32>,
     availability: Availability,
     drag: &mut DragLifecycle,

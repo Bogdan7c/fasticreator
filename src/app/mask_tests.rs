@@ -3,7 +3,7 @@ use super::editing_tests::{PRIMARY, Window, seconds};
 use crate::model::{
     blend::BlendMode,
     creative::EffectKind,
-    effects::{BuiltInEffect, EffectSettings},
+    effects::BuiltInEffect,
     ids::ClipId,
     keyframe::KeyframeParameter,
     mask::{Mask, MaskAnchor, MaskOperation, MaskParameter, MaskShape},
@@ -376,7 +376,7 @@ fn mask_knobs_and_the_path_get_keys() {
 #[test]
 fn an_effect_has_masks_of_its_own() {
     let (mut window, clip) = opened();
-    let blur = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::GaussianBlur));
+    let blur = EffectKind::from(BuiltInEffect::GaussianBlur);
     window.app().add_effect_to_selection(blur);
     window.settle();
     window.click("Limit the effect with a mask");

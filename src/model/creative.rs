@@ -3,82 +3,85 @@
 //! Набор встроенных эффектов и переходов описан в [`crate::model::effects`]; здесь — то, что
 //! хранит документ: какой эффект назначен клипу, с какими значениями и в каком порядке.
 
-use crate::model::effects::{BuiltInTransition, EffectParameter, EffectSettings, EffectTarget};
+use crate::model::effects::{BuiltInEffect, BuiltInTransition, EffectTarget};
 use crate::model::ids::{ClipId, EffectId, IdAllocator, TransitionId};
-use crate::model::keyframe::ParameterTracks;
+use crate::model::keyframe::{Easing, KeyframeError, ParameterTracks, TrackEdit};
 use crate::model::lut::LutSettings;
 use crate::model::mask::MaskStack;
 use crate::model::time::Time;
-use std::borrow::Cow;
+use effect_catalog::{Id, Interpolation, Knob, KnobValue, KnobValues, Settings};
 
 /// Что именно назначено клипу.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum EffectKind {
-    BuiltIn(EffectSettings),
+    /// Эффект каталога.
+    Catalog(Settings),
     /// Таблица цвета из файла .cube.
     Lut(LutSettings),
-    /// Эффект из чужого или более нового файла: хранится, но не рисуется.
-    Unknown {
-        provider_id: String,
-        kind_id: String,
-    },
+    /// Эффект, которого в этой программе нет: хранится со всеми настройками, но не рисуется.
+    Unknown(UnknownEffect),
+}
+
+/// То, что известно об отсутствующем эффекте. Появится он сам — появятся и его ручки.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UnknownEffect {
+    pub provider_id: String,
+    pub kind_id: String,
+    pub values: KnobValues,
+}
+
+impl From<BuiltInEffect> for EffectKind {
+    fn from(effect: BuiltInEffect) -> Self {
+        Self::Catalog(effect.settings())
+    }
 }
 
 impl EffectKind {
     /// На что действует эффект; для неизвестного ответа нет.
-    pub const fn target(&self) -> Option<EffectTarget> {
-        match self {
-            Self::BuiltIn(settings) => Some(settings.effect().target()),
-            Self::Lut(_) => Some(EffectTarget::Picture),
-            Self::Unknown { .. } => None,
-        }
+    pub fn target(&self) -> Option<EffectTarget> {
+        self.settings().map(|settings| settings.effect().target())
     }
 
     /// Подпись для пользователя: таблицу цвета называем именем её файла.
-    pub fn label(&self) -> Cow<'_, str> {
+    pub fn label(&self) -> &str {
         match self {
-            Self::BuiltIn(settings) => settings.effect().label().into(),
-            Self::Lut(settings) => settings.table().name().into(),
-            Self::Unknown { kind_id, .. } => kind_id.as_str().into(),
+            Self::Catalog(settings) => settings.effect().name(),
+            Self::Lut(settings) => settings.table().name(),
+            Self::Unknown(effect) => &effect.kind_id,
         }
     }
 
-    /// Ручки эффекта; у неизвестного их нет.
-    pub fn parameters(&self) -> &'static [EffectParameter] {
+    /// Описание эффекта и положение его ручек. У неизвестного описания нет.
+    pub const fn settings(&self) -> Option<&Settings> {
         match self {
-            Self::BuiltIn(settings) => settings.effect().parameters(),
-            Self::Lut(_) => LutSettings::parameters(),
-            Self::Unknown { .. } => &[],
+            Self::Catalog(settings) => Some(settings),
+            Self::Lut(settings) => Some(settings.settings()),
+            Self::Unknown(_) => None,
         }
     }
 
-    /// Постоянное значение ручки `parameter`, полученной из [`Self::parameters`].
-    fn constant(&self, parameter: &EffectParameter) -> Option<i32> {
-        match self {
-            Self::BuiltIn(settings) => Some(settings.value(parameter.key)),
-            // Ручка у таблицы одна — сила.
-            Self::Lut(settings) => Some(settings.strength()),
-            Self::Unknown { .. } => None,
-        }
+    /// Ручки эффекта в порядке показа.
+    pub fn knobs(&self) -> &[Knob] {
+        self.settings()
+            .map_or(&[], |settings| settings.effect().knobs())
     }
 
-    /// Копия с другим постоянным значением ручки. `None` — такой ручки нет.
-    pub fn with_value(&self, key: &str, value: i32) -> Option<Self> {
-        let mut parameters = self.parameters().iter();
-        parameters.find(|parameter| parameter.key == key)?;
+    /// Копия с другим постоянным значением ручки. `None` — такой ручки нет или значение не для
+    /// неё.
+    pub fn with_value(&self, key: Id, value: &KnobValue) -> Option<Self> {
+        let changed = self.settings()?.with_value(key, value)?;
         match self {
-            Self::BuiltIn(settings) => Some(Self::BuiltIn(settings.with_value(key, value))),
-            Self::Lut(settings) => Some(Self::Lut(settings.with_strength(value))),
-            Self::Unknown { .. } => None,
+            Self::Catalog(_) => Some(Self::Catalog(changed)),
+            Self::Lut(settings) => Some(Self::Lut(settings.with_settings(changed))),
+            Self::Unknown(_) => None,
         }
     }
 
     /// Тот же это эффект, пусть и с другими значениями ручек.
     fn is_same_effect(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::BuiltIn(one), Self::BuiltIn(other)) => one.effect() == other.effect(),
-            // Сила значит одно и то же у любой таблицы.
-            (Self::Lut(_), Self::Lut(_)) => true,
+        // Ручки таблиц цвета значат одно и то же, какая бы таблица ни стояла.
+        match (self.settings(), other.settings()) {
+            (Some(one), Some(other)) => one.effect().id() == other.effect().id(),
             _ => false,
         }
     }
@@ -91,14 +94,14 @@ pub struct EffectInstance {
     id: EffectId,
     kind: EffectKind,
     enabled: bool,
-    /// Ключи ручек по ключу каталога.
+    /// Ключи ручек по их постоянным именам.
     keyframes: EffectKeyframes,
     /// Где эффект действует; без масок — везде.
     masks: MaskStack,
 }
 
 /// Ключи ручек одного эффекта.
-pub type EffectKeyframes = ParameterTracks<&'static str>;
+pub type EffectKeyframes = ParameterTracks<Id, KnobValue>;
 
 impl EffectInstance {
     pub(crate) fn new(id: EffectId, kind: EffectKind) -> Self {
@@ -143,10 +146,6 @@ impl EffectInstance {
         &self.keyframes
     }
 
-    pub(crate) const fn keyframes_mut(&mut self) -> &mut EffectKeyframes {
-        &mut self.keyframes
-    }
-
     pub const fn masks(&self) -> &MaskStack {
         &self.masks
     }
@@ -156,27 +155,84 @@ impl EffectInstance {
     }
 
     /// Описание ручки, если она у эффекта есть.
-    pub fn parameter(&self, key: &str) -> Option<&'static EffectParameter> {
-        let mut parameters = self.kind.parameters().iter();
-        parameters.find(|parameter| parameter.key == key)
+    pub fn knob(&self, key: Id) -> Option<&Knob> {
+        self.kind.settings()?.effect().knob(key)
     }
 
     /// Значение ручки в момент `at` от начала клипа. `None` — такой ручки нет.
-    pub fn value_at(&self, key: &str, at: Time) -> Option<f32> {
-        let parameter = self.parameter(key)?;
-        let constant = self.kind.constant(parameter)?;
-        let animated = self.keyframes.track(parameter.key);
-        let value = animated.and_then(|track| track.evaluate(at));
+    pub fn value_at(&self, key: Id, at: Time) -> Option<KnobValue> {
+        let settings = self.kind.settings()?;
+        let knob = settings.effect().knob(key)?;
+        let animated = self.keyframes.track(key);
         // Плавная кривая вправе проскочить цель; за предел ручки эффект не выходит.
-        let (min, max) = (parameter.min as f32, parameter.max as f32);
-        Some(value.map_or_else(|| constant as f32, |value| value.clamp(min, max)))
+        let shown = animated.and_then(|track| knob.accepted(&track.evaluate(at)?));
+        shown.or_else(|| settings.value(key).cloned())
+    }
+
+    /// Ручки, которые сейчас на что-то влияют, в порядке показа.
+    pub fn shown_knobs(&self, at: Time) -> Vec<&Knob> {
+        let Some(settings) = self.kind.settings() else {
+            return Vec::new();
+        };
+        let effect = settings.effect();
+        let value_of = |knob: &Knob| {
+            self.value_at(knob.id(), at)
+                .unwrap_or_else(|| knob.default())
+        };
+        let knobs = effect.knobs().iter();
+        knobs
+            .filter(|knob| effect.is_shown(knob, &value_of))
+            .collect()
     }
 
     /// Ставит постоянное значение ручки. Неизвестная ручка ничего не меняет.
-    pub(crate) fn set_constant(&mut self, key: &str, value: f32) {
-        if let Some(kind) = self.kind.with_value(key, value.round() as i32) {
+    pub(crate) fn set_constant(&mut self, key: Id, value: &KnobValue) {
+        if let Some(kind) = self.kind.with_value(key, value) {
             self.kind = kind;
         }
+    }
+
+    /// Ставит ручке ключ или меняет стоящий.
+    pub(crate) fn upsert_key(
+        &mut self,
+        key: Id,
+        at: Time,
+        value: &KnobValue,
+    ) -> Result<(), KeyframeError> {
+        let knob = self.knob(key).ok_or(KeyframeError::ParameterNotAnimated)?;
+        let interpolation = knob.interpolation();
+        if interpolation == Interpolation::Never {
+            return Err(KeyframeError::ParameterNotAnimated);
+        }
+        if !value.is_finite() {
+            return Err(KeyframeError::NotFiniteValue);
+        }
+        let value = knob
+            .accepted(value)
+            .ok_or(KeyframeError::ParameterNotAnimated)?;
+        self.keyframes.upsert(key, at, value)?;
+        if interpolation == Interpolation::Step {
+            // Значение держится до следующего ключа, и разрез клипа новых значений не придумает.
+            let easing = Easing::Hold;
+            let hold = TrackEdit::Ease { at, easing };
+            self.keyframes.change(key, |track| hold.apply(track))?;
+        }
+        Ok(())
+    }
+
+    /// Правит уже стоящие ключи ручки.
+    pub(crate) fn change_track(&mut self, key: Id, edit: TrackEdit) -> Result<(), KeyframeError> {
+        let is_easing = matches!(edit, TrackEdit::Ease { .. });
+        if is_easing && !self.changes_smoothly(key) {
+            return Err(KeyframeError::ParameterNotAnimated);
+        }
+        self.keyframes.change(key, |track| edit.apply(track))
+    }
+
+    /// Есть ли у ручки ход между ключами. Без него плавность выбирать незачем.
+    pub fn changes_smoothly(&self, key: Id) -> bool {
+        let knob = self.knob(key);
+        knob.is_some_and(|knob| knob.interpolation() == Interpolation::Smooth)
     }
 }
 
@@ -321,7 +377,7 @@ impl EffectStack {
                 .filter_map(|(key, _)| Some((key, instance.value_at(key, at)?)))
                 .collect();
             for (key, value) in shown {
-                instance.set_constant(key, value);
+                instance.set_constant(key, &value);
             }
             instance.keyframes = EffectKeyframes::default();
         }
@@ -415,7 +471,7 @@ mod tests {
     use crate::model::ids::IdAllocator;
 
     fn built_in(effect: BuiltInEffect) -> EffectKind {
-        EffectKind::BuiltIn(EffectSettings::new(effect))
+        EffectKind::from(effect)
     }
 
     #[test]

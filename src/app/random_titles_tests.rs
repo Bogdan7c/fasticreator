@@ -95,7 +95,7 @@ pub(super) fn edit_title(window: &mut Window, dice: &mut Dice) -> String {
                 clip,
                 parameter: KeyframeParameter::Text(dice.pick(&TextParameter::ALL)),
                 at: seconds(f64::from(dice.between(0.0, 3.0))),
-                value: dice.between(0.0, 200.0),
+                value: dice.between(0.0, 200.0).into(),
             };
             return apply(window, key);
         }

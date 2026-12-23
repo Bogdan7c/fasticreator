@@ -275,7 +275,7 @@ fn mirror_button_toggles_and_rotation_wraps_around() {
     window.click("Mirror");
     assert!(matches!(
         &effects(&window)[..],
-        [EffectKind::BuiltIn(settings)] if settings.effect() == BuiltInEffect::FlipHorizontal
+        [kind] if *kind == EffectKind::from(BuiltInEffect::FlipHorizontal)
     ));
     window.click("Mirror");
     assert!(effects(&window).is_empty());

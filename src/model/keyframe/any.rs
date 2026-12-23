@@ -1,0 +1,108 @@
+//! Дорожка ключей, о значениях которой спрашивающий ничего не знает.
+//!
+//! У вида клипа, масок и титров значение ключа — число, а у ручки эффекта ещё и цвет, место в
+//! кадре или вариант списка. Таймлайну и меню ключей важны время и плавность, поэтому они
+//! работают с любой дорожкой одинаково.
+use super::{Easing, KeyValue, Keyframe, KeyframeError, KeyframeTrack};
+use crate::model::time::Time;
+use effect_catalog::KnobValue;
+
+/// Ключ для показа. `None` вместо значения — у него нет высоты: цвет не выше и не ниже другого.
+pub type ShownKey = Keyframe<Option<f32>>;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TrackRef<'a> {
+    Numbers(&'a KeyframeTrack),
+    Knob(&'a KeyframeTrack<KnobValue>),
+}
+
+/// Одно и то же действие с дорожкой любого вида.
+macro_rules! with_track {
+    ($self:ident, $track:ident => $action:expr, $shown:ident) => {
+        match $self {
+            Self::Numbers($track) => {
+                let $shown = |key: &Keyframe| shown(key, |value| Some(*value));
+                $action
+            }
+            Self::Knob($track) => {
+                let $shown = |key: &Keyframe<KnobValue>| shown(key, KnobValue::number);
+                $action
+            }
+        }
+    };
+}
+
+fn shown<V>(key: &Keyframe<V>, height: impl Fn(&V) -> Option<f32>) -> ShownKey {
+    Keyframe {
+        at: key.at,
+        value: height(&key.value),
+        easing: key.easing,
+    }
+}
+
+impl TrackRef<'_> {
+    pub fn keys(self) -> Vec<ShownKey> {
+        with_track!(self, track => track.keys().iter().map(show).collect(), show)
+    }
+
+    pub fn key_at(self, at: Time) -> Option<ShownKey> {
+        with_track!(self, track => track.key_at(at).map(show), show)
+    }
+
+    pub fn previous(self, at: Time) -> Option<ShownKey> {
+        with_track!(self, track => track.previous(at).map(show), show)
+    }
+
+    pub fn next(self, at: Time) -> Option<ShownKey> {
+        with_track!(self, track => track.next(at).map(show), show)
+    }
+
+    /// Отрезок между ключами, на который попадает момент `at`.
+    pub fn segment_at(self, at: Time) -> Option<(ShownKey, ShownKey)> {
+        with_track!(
+            self,
+            track => track.segment_at(at).map(|(from, to)| (show(from), show(to))),
+            show
+        )
+    }
+
+    pub fn value_at(self, at: Time) -> Option<KnobValue> {
+        match self {
+            Self::Numbers(track) => track.evaluate(at).map(KnobValue::Number),
+            Self::Knob(track) => track.evaluate(at),
+        }
+    }
+}
+
+/// Правка ключей, которой их значения безразличны.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum TrackEdit {
+    Remove(Time),
+    Move {
+        from: Time,
+        to: Time,
+    },
+    Ease {
+        at: Time,
+        easing: Easing,
+    },
+    /// Убрать все ключи.
+    Clear,
+}
+
+impl TrackEdit {
+    pub(crate) fn apply<V: KeyValue>(
+        self,
+        track: &mut KeyframeTrack<V>,
+    ) -> Result<(), KeyframeError> {
+        match self {
+            Self::Remove(at) => track.remove(at).map(|_| ()),
+            Self::Move { from, to } => track.move_key(from, to),
+            Self::Ease { at, easing } => track.set_easing(at, easing),
+            Self::Clear => {
+                *track = KeyframeTrack::default();
+                Ok(())
+            }
+        }
+    }
+}

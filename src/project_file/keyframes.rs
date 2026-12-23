@@ -3,10 +3,13 @@
 //! Анимация пишется списком «ручка — ключи», одинаково для вида клипа и для эффекта. Прежние
 //! версии хранили шесть дорожек с одной плавностью на дорожку: они читаются и переводятся в
 //! нынешние ключи так, чтобы картинка не изменилась.
-use super::error::LoadError;
+use super::{
+    error::LoadError,
+    knobs::{KnobValueFile, knob_id_of, knob_value_file, knob_value_of},
+};
 use crate::model::{
     clip_style::ClipStyle,
-    creative::{EffectKeyframes, EffectKind},
+    creative::EffectKeyframes,
     keyframe::{
         ClipKeyframes, Curve, CurveHandle, Easing, EasingPreset, Keyframe, KeyframeError,
         KeyframeTrack, ParameterTracks, StyleParameter,
@@ -15,19 +18,20 @@ use crate::model::{
     text::{TextKeyframes, TextParameter},
     time::Time,
 };
+use effect_catalog::{Id, KnobValue};
 use serde::{Deserialize, Serialize};
 
 /// Ключи одной ручки.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct AnimatedParameterFile {
+pub struct AnimatedParameterFile<V = f32> {
     pub parameter: String,
-    pub keys: Vec<KeyFile>,
+    pub keys: Vec<KeyFile<V>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct KeyFile {
+pub struct KeyFile<V = f32> {
     pub at_ticks: i64,
-    pub value: f32,
+    pub value: V,
     /// Ход к следующему ключу; у ровного хода записи нет.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub easing: Option<EasingFile>,
@@ -65,8 +69,23 @@ pub(super) fn style_animation_file(keyframes: &ClipKeyframes) -> Vec<AnimatedPar
     animation_file(keyframes, style_key)
 }
 
-pub(super) fn effect_animation_file(keyframes: &EffectKeyframes) -> Vec<AnimatedParameterFile> {
-    animation_file(keyframes, |key| key)
+/// Ключи всех ручек эффекта, в том числе тех, которых в нынешней его версии нет.
+pub(super) fn effect_animation_file(
+    keyframes: &EffectKeyframes,
+) -> Vec<AnimatedParameterFile<KnobValueFile>> {
+    let file = |(key, track): (Id, &KeyframeTrack<KnobValue>)| AnimatedParameterFile {
+        parameter: key.as_str().to_owned(),
+        keys: track
+            .keys()
+            .iter()
+            .map(|key| KeyFile {
+                at_ticks: key.at.ticks(),
+                value: knob_value_file(&key.value),
+                easing: easing_file(key.easing),
+            })
+            .collect(),
+    };
+    keyframes.iter().map(file).collect()
 }
 
 pub(super) fn mask_animation_file(keyframes: &MaskKeyframes) -> Vec<AnimatedParameterFile> {
@@ -117,17 +136,25 @@ pub(super) fn style_animation_of(
     })
 }
 
-/// Ключи ручек эффекта. Ручку, которой у эффекта нет, пропускаем — как и её значение.
+/// Ключи ручек эффекта. Ручки, которой у эффекта нет, в списке тоже остаются: эффект или его
+/// прежняя версия могут вернуться.
 pub(super) fn effect_animation_of(
-    file: &[AnimatedParameterFile],
-    kind: &EffectKind,
+    file: &[AnimatedParameterFile<KnobValueFile>],
 ) -> Result<EffectKeyframes, LoadError> {
-    animation_of(file, |name| {
-        let mut parameters = kind.parameters().iter();
-        parameters
-            .find(|parameter| parameter.key == name)
-            .map(|parameter| parameter.key)
-    })
+    let track = |animated: &AnimatedParameterFile<KnobValueFile>| {
+        let key = |key: &KeyFile<KnobValueFile>| {
+            Ok(Keyframe {
+                at: Time::from_ticks(key.at_ticks),
+                value: knob_value_of(&key.value)?,
+                easing: easing_of(key.easing)?,
+            })
+        };
+        let keys: Result<Vec<_>, LoadError> = animated.keys.iter().map(key).collect();
+        let track = KeyframeTrack::from_keys(keys?).map_err(LoadError::Keyframe)?;
+        Ok((knob_id_of(&animated.parameter)?, track))
+    };
+    let tracks: Result<Vec<_>, LoadError> = file.iter().map(track).collect();
+    Ok(ParameterTracks::from_tracks(tracks?))
 }
 
 /// Анимация маски. Ручки, которой у этой фигуры нет, пропускаются.

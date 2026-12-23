@@ -1,11 +1,7 @@
 //! Громкость, баланс и соло дорожек на пути от документа до движка.
 use super::*;
 use crate::model::sound_mix::{Balance as DocumentBalance, Volume};
-use crate::model::{
-    creative::EffectKind,
-    effects::{BuiltInEffect, EffectSettings},
-    project::TrackState,
-};
+use crate::model::{creative::EffectKind, effects::BuiltInEffect, project::TrackState};
 
 /// Две звуковые дорожки с клипом на каждой: верхняя и нижняя.
 fn two_tracks() -> (Montage, [TrackId; 2]) {
@@ -61,7 +57,7 @@ fn solo_silences_other_clips_but_not_their_layers() {
     // Слой над обеими дорожками: он меняет и то, что слушают в соло.
     let project = &mut montage.project;
     let place = project.layer_place(MediaKind::Audio, range(0.0, 4.0), None);
-    let effect = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::LowPass));
+    let effect = EffectKind::from(BuiltInEffect::LowPass);
     project
         .insert_effect_layer(effect, range(0.0, 4.0), place.unwrap())
         .unwrap();

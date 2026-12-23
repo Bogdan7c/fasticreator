@@ -288,7 +288,8 @@ fn mask_knobs(
         let slot = if knob == MaskParameter::Path {
             path_row(ui, config, mask)
         } else {
-            let Some(shown) = clip.parameter_at(parameter, selection.playhead()) else {
+            let shown = clip.parameter_at(parameter, selection.playhead());
+            let Some(shown) = shown.and_then(|value| value.number()) else {
                 continue;
             };
             let spec = knob_row(knob);
@@ -318,7 +319,7 @@ fn path_row(ui: &mut Ui, config: &AppConfig, mask: &Mask) -> egui::Rect {
     .inner
 }
 
-fn knob_row(knob: MaskParameter) -> NumberRowSpec {
+fn knob_row(knob: MaskParameter) -> NumberRowSpec<'static> {
     let (least, most) = knob.limits();
     // Документ разрешает гораздо больше, чем удобно водить ползунком.
     let range = match knob {

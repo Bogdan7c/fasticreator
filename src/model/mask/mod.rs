@@ -383,9 +383,8 @@ impl Mask {
     }
 
     fn upsert_pose(&mut self, at: Time, contour: Contour) -> Result<(), KeyframeError> {
-        let known = |track: &KeyframeTrack| track.key_at(at);
-        let existing = self.keyframes.track(MaskParameter::Path).and_then(known);
-        if let Some(key) = existing {
+        let track = self.keyframes.track(MaskParameter::Path);
+        if let Some(key) = track.and_then(|track| track.key_at(at)) {
             self.poses[key.value as usize] = contour;
             return Ok(());
         }

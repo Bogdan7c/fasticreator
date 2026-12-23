@@ -4,7 +4,7 @@ use super::{Evidence, evidence, harness_with, settle};
 use crate::app::EditorApp;
 use crate::editor::{EditorCommand, volume_edit::with_point_at};
 use crate::model::creative::EffectKind;
-use crate::model::effects::{BuiltInEffect, EffectSettings};
+use crate::model::effects::BuiltInEffect;
 use crate::model::fixtures::FixtureId;
 use crate::model::project::{TrackEffectChange, TrackKind, TrackState, VolumeLine};
 use crate::model::sound_care::{Ducking, VoiceCare};
@@ -54,7 +54,7 @@ fn open_role_menu(ui: &mut Harness<'static, EditorApp>) {
     let state = TrackState::Ducking(Ducking::USUAL);
     let command = EditorCommand::SetTrackState { track, state };
     app.controller.apply(command).unwrap();
-    let low_cut = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::HighPass));
+    let low_cut = EffectKind::from(BuiltInEffect::HighPass);
     let change = TrackEffectChange::Add(low_cut);
     let command = EditorCommand::ChangeTrackEffects { track, change };
     app.controller.apply(command).unwrap();

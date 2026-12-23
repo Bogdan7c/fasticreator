@@ -262,6 +262,16 @@ impl NumberKnob {
         self.unit
     }
 
+    /// Сколько знаков после точки нужно, чтобы был виден один шаг.
+    pub fn decimals(&self) -> u8 {
+        const MOST: u8 = 4;
+        let is_visible = |digits: &u8| {
+            let scaled = self.step * 10.0_f32.powi(i32::from(*digits));
+            (scaled - scaled.round()).abs() < 1e-3 && scaled >= 0.999
+        };
+        (0..MOST).find(is_visible).unwrap_or(MOST)
+    }
+
     fn accepted(&self, number: f32) -> f32 {
         let number = match self.precision {
             Precision::Fractional => number,

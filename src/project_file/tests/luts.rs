@@ -4,8 +4,12 @@ use crate::model::lut::LutSettings;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::project::{ClipSpec, LinkPolicy, MediaPlace, NewTrackPlace, Project, Speed};
 use crate::model::time::{Time, TimeRange};
-use crate::project_file::{LoadError, read::decode, schema::FORMAT_VERSION, write::encode};
+use crate::project_file::{
+    LoadError, read::decode, schema::FORMAT_VERSION_WITHOUT_TYPED_KNOBS, write::encode,
+};
+use crate::test_support::knob;
 use color::{Domain, Lut, LutInput, Profile, RawStage};
+use effect_catalog::KnobValues;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -45,7 +49,11 @@ fn plain() -> Project {
 fn project() -> Project {
     let mut project = plain();
     let clips: Vec<_> = project.clips_everywhere().map(|clip| clip.id()).collect();
-    let settings = LutSettings::new(table(), LutInput::Log(Profile::LogC4)).with_strength(40);
+    let settings = LutSettings::restored(
+        table(),
+        LutInput::Log(Profile::LogC4),
+        KnobValues::from([(knob("strength"), 40.0.into())]),
+    );
     for clip in &clips {
         let kind = EffectKind::Lut(settings.clone());
         project.add_clip_effect(*clip, kind).unwrap();
@@ -63,7 +71,7 @@ fn file_of(project: &Project) -> Value {
 fn a_table_is_stored_once_and_returns_to_the_last_bit() {
     let project = project();
     let file = file_of(&project);
-    assert_eq!(file["version"], json!(FORMAT_VERSION));
+    assert_eq!(file["version"], json!(FORMAT_VERSION_WITHOUT_TYPED_KNOBS));
     assert_eq!(file["project"]["luts"].as_array().unwrap().len(), 1);
     let restored = decode(&encode(&project).unwrap()).unwrap();
     assert_eq!(restored, project);
@@ -81,7 +89,10 @@ fn a_table_is_stored_once_and_returns_to_the_last_bit() {
         assert_eq!(settings.table().curve(), expected.curve());
         assert_eq!(settings.table().cube(), expected.cube());
         assert_eq!(settings.input(), LutInput::Log(Profile::LogC4));
-        assert_eq!(settings.strength(), 40);
+        assert_eq!(
+            settings.settings().value(knob("strength")),
+            Some(&40.0.into())
+        );
     }
 }
 
@@ -90,7 +101,7 @@ fn a_table_is_stored_once_and_returns_to_the_last_bit() {
 fn a_project_without_tables_keeps_the_older_version() {
     let file = file_of(&plain());
     assert!(file["project"].get("luts").is_none());
-    assert_ne!(file["version"], json!(FORMAT_VERSION));
+    assert_ne!(file["version"], json!(FORMAT_VERSION_WITHOUT_TYPED_KNOBS));
 }
 
 #[test]

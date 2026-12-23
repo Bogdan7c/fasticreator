@@ -1,9 +1,10 @@
 use super::*;
-use crate::model::effects::{BuiltInEffect, EffectSettings};
+use crate::model::effects::BuiltInEffect;
 use crate::model::project::Project;
+use crate::test_support::tuned;
 
 fn built_in(effect: BuiltInEffect) -> EffectKind {
-    EffectKind::BuiltIn(EffectSettings::new(effect))
+    EffectKind::from(effect)
 }
 
 #[test]
@@ -16,10 +17,10 @@ fn a_track_effect_is_added_tuned_switched_and_removed() {
     assert_eq!(change(&mut project, add), Ok(EditOutcome::Changed));
     let effect = stack(&project).instances()[0].id();
 
-    let tuned = EffectSettings::new(BuiltInEffect::HighPass).with_value("frequency", 300);
+    let tuned = tuned(BuiltInEffect::HighPass, "frequency", 300.0);
     let adjust = TrackEffectChange::Adjust {
         effect,
-        kind: EffectKind::BuiltIn(tuned),
+        kind: tuned,
     };
     let twice = [0, 1].map(|_| change(&mut project, adjust.clone()));
     assert_eq!(

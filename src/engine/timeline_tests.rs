@@ -156,16 +156,13 @@ fn speed_and_trim_point_at_the_same_source_moment_as_the_document() {
 /// ручками остаётся на своём месте цепочки. Звук считается тем же способом.
 #[test]
 fn animated_effect_knobs_reach_the_engine() {
-    use crate::model::{
-        creative::EffectKind,
-        effects::{BuiltInEffect, EffectSettings},
-        keyframe::KeyframeParameter,
-    };
+    use crate::model::{creative::EffectKind, effects::BuiltInEffect, keyframe::KeyframeParameter};
+    use crate::test_support::knob;
     let mut montage = montage();
     let picture = montage.add(MediaKind::Video, range(1.0, 5.0), 0.0);
     let sound = montage.add(MediaKind::Audio, range(1.0, 5.0), 0.0);
     let mut animate = |clip, effect, key, (from, to)| {
-        let kind = EffectKind::BuiltIn(EffectSettings::new(effect));
+        let kind = EffectKind::from(effect);
         let effect = montage.project.add_clip_effect(clip, kind).unwrap();
         for (at, value) in [(0.0, from), (4.0, to)] {
             let parameter = KeyframeParameter::Effect { effect, key };
@@ -175,9 +172,19 @@ fn animated_effect_knobs_reach_the_engine() {
                 .unwrap();
         }
     };
-    animate(picture, BuiltInEffect::GaussianBlur, "radius", (0.0, 5.0));
-    animate(sound, BuiltInEffect::HighPass, "frequency", (100.0, 300.0));
-    let vignette = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::Vignette));
+    animate(
+        picture,
+        BuiltInEffect::GaussianBlur,
+        knob("radius"),
+        (0.0, 5.0),
+    );
+    animate(
+        sound,
+        BuiltInEffect::HighPass,
+        knob("frequency"),
+        (100.0, 300.0),
+    );
+    let vignette = EffectKind::from(BuiltInEffect::Vignette);
     montage.project.add_clip_effect(picture, vignette).unwrap();
     let timeline = montage.build();
     let at = to_media_time(seconds(2.0));
@@ -352,17 +359,14 @@ fn sound_fades_unless_a_transition_already_does_it_and_stills_are_silent() {
 
 #[test]
 fn layers_reach_the_engine_above_what_they_change() {
-    use crate::model::{
-        creative::EffectKind,
-        effects::{BuiltInEffect, EffectSettings},
-    };
+    use crate::model::{creative::EffectKind, effects::BuiltInEffect};
     let mut montage = montage();
     montage.add(MediaKind::Video, range(0.0, 4.0), 0.0);
     let sound = montage.add(MediaKind::Audio, range(0.0, 4.0), 0.0);
     let project = &mut montage.project;
     let mut add = |stream, effect| {
         let place = project.layer_place(stream, range(1.0, 3.0), None).unwrap();
-        let effect = EffectKind::BuiltIn(EffectSettings::new(effect));
+        let effect = EffectKind::from(effect);
         let layer = project.insert_effect_layer(effect, range(1.0, 3.0), place);
         layer.unwrap().main.clip
     };
@@ -398,7 +402,7 @@ fn masks_and_blending_reach_the_engine() {
     use crate::model::{
         blend::BlendMode as Blend,
         creative::EffectKind,
-        effects::{BuiltInEffect, EffectSettings},
+        effects::BuiltInEffect,
         ids::MaskId,
         keyframe::KeyframeParameter,
         mask::{MaskOwner, MaskParameter, MaskShape as Shape, MaskTemplate},
@@ -406,7 +410,7 @@ fn masks_and_blending_reach_the_engine() {
     };
     let mut montage = montage();
     let id = montage.add(MediaKind::Video, range(0.0, 4.0), 0.0);
-    let blur = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::GaussianBlur));
+    let blur = EffectKind::from(BuiltInEffect::GaussianBlur);
     let effect = montage.project.add_clip_effect(id, blur).unwrap();
     let mut style = montage.project.clip(id).unwrap().style().clone();
     style.blend = Blend::Screen;

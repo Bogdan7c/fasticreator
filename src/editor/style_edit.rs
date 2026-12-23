@@ -10,6 +10,7 @@ use crate::model::ids::EffectId;
 use crate::model::keyframe::{KeyframeParameter, StyleParameter, restore_parameters};
 use crate::model::project::{Clip, Project};
 use crate::model::time::Time;
+use effect_catalog::{Id, KnobValue};
 
 /// Кадр проекта, на котором правят ручки.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,7 +74,7 @@ pub fn commands_for_look(
         clip: clip.id(),
         parameter: parameter.into(),
         at: moment.key_time(clip, parameter.into()),
-        value: parameter.read(wanted),
+        value: parameter.read(wanted).into(),
     }));
     commands
 }
@@ -82,9 +83,9 @@ pub fn commands_for_look(
 pub fn command_for_knob(
     clip: &Clip,
     effect: EffectId,
-    key: &'static str,
+    key: Id,
     moment: EditMoment,
-    value: f32,
+    value: KnobValue,
 ) -> Option<EditorCommand> {
     let parameter = KeyframeParameter::Effect { effect, key };
     if clip.keyframe_track(parameter).is_some() {
@@ -99,7 +100,7 @@ pub fn command_for_knob(
     Some(EditorCommand::SetClipEffectKind {
         clip: clip.id(),
         effect,
-        kind: kind.with_value(key, value.round() as i32)?,
+        kind: kind.with_value(key, &value)?,
     })
 }
 
@@ -117,7 +118,7 @@ pub fn commands_for_reset(
         .map(|(parameter, _)| EditorCommand::StopClipAnimation {
             clip: clip.id(),
             parameter: parameter.into(),
-            value: parameter.read(initial),
+            value: parameter.read(initial).into(),
         })
         .collect();
     if initial != clip.style() {
@@ -132,10 +133,9 @@ pub fn commands_for_reset(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::creative::EffectKind;
-    use crate::model::effects::{BuiltInEffect, EffectSettings};
+    use crate::model::effects::BuiltInEffect;
     use crate::model::fixtures::FixtureId;
-    use crate::test_support::fixture_project;
+    use crate::test_support::{fixture_project, knob, tuned};
 
     /// Клип с постоянным X = 17 и ключом X = 0 в начале.
     fn animated_clip() -> (Project, crate::model::ids::ClipId) {
@@ -177,22 +177,21 @@ mod tests {
     #[test]
     fn an_effect_knob_follows_the_same_rule() {
         let (mut project, id) = animated_clip();
-        let settings = EffectSettings::new(BuiltInEffect::GaussianBlur);
         let effect = project
-            .add_clip_effect(id, EffectKind::BuiltIn(settings.clone()))
+            .add_clip_effect(id, BuiltInEffect::GaussianBlur.into())
             .unwrap();
         let clip = project.clip(id).unwrap();
         let at = moment(&project, clip);
         let expected = EditorCommand::SetClipEffectKind {
             clip: id,
             effect,
-            kind: EffectKind::BuiltIn(settings.with_value("radius", 44)),
+            kind: tuned(BuiltInEffect::GaussianBlur, "radius", 44.0),
         };
-        let command = command_for_knob(clip, effect, "radius", at, 44.0);
+        let command = command_for_knob(clip, effect, knob("radius"), at, 44.0.into());
         assert_eq!(command, Some(expected));
         let parameter = KeyframeParameter::Effect {
             effect,
-            key: "radius",
+            key: knob("radius"),
         };
         project
             .set_clip_keyframe(id, parameter, Time::ZERO, 1.0)
@@ -201,10 +200,10 @@ mod tests {
             clip: id,
             parameter,
             at: Time::ZERO,
-            value: 44.0,
+            value: 44.0.into(),
         };
         let clip = project.clip(id).unwrap();
-        let command = command_for_knob(clip, effect, "radius", at, 44.0);
+        let command = command_for_knob(clip, effect, knob("radius"), at, 44.0.into());
         assert_eq!(command, Some(expected));
     }
 
@@ -226,7 +225,7 @@ mod tests {
                 clip: id,
                 parameter: StyleParameter::PositionX.into(),
                 at: Time::ZERO,
-                value: 120.0,
+                value: 120.0.into(),
             },
         ];
         assert_eq!(

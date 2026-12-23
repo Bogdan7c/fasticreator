@@ -10,7 +10,7 @@ use egui::{
 
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
-use crate::model::keyframe::{Easing, EasingPreset, Keyframe, KeyframeParameter};
+use crate::model::keyframe::{Easing, EasingPreset, KeyframeParameter, ShownKey, TrackRef};
 use crate::model::project::{Clip, Project};
 use crate::model::settings::FrameRate;
 use crate::model::time::Time;
@@ -189,8 +189,9 @@ fn show_lane(
         return;
     };
     lane_title(ui, lane, &label, context);
-    let levels = Levels::of(lane, track.keys());
-    for pair in track.keys().windows(2) {
+    let keys = track.keys();
+    let levels = Levels::of(lane, &keys);
+    for pair in keys.windows(2) {
         show_segment(
             ui,
             (lane, levels),
@@ -202,7 +203,7 @@ fn show_lane(
         );
     }
     let painter = ui.painter_at(lane);
-    for key in track.keys() {
+    for key in &keys {
         let global = Time::from_ticks(context.clip.start().ticks().saturating_add(key.at.ticks()));
         let center = Pos2::new(
             context.frame.screen_x(context.view, global),
@@ -349,8 +350,8 @@ struct Levels {
 }
 
 impl Levels {
-    fn of(lane: Rect, keys: &[Keyframe]) -> Self {
-        let values = || keys.iter().map(|key| key.value);
+    fn of(lane: Rect, keys: &[ShownKey]) -> Self {
+        let values = || keys.iter().filter_map(|key| key.value);
         Self {
             middle: lane.center().y,
             lowest: values().fold(f32::INFINITY, f32::min),
@@ -358,8 +359,11 @@ impl Levels {
         }
     }
 
-    /// Одинаковые значения идут посередине дорожки.
-    fn y(self, value: f32) -> f32 {
+    /// Одинаковые значения и те, у которых высоты нет, идут посередине дорожки.
+    fn y(self, value: Option<f32>) -> f32 {
+        let Some(value) = value else {
+            return self.middle;
+        };
         let spread = self.highest - self.lowest;
         if spread <= 0.0 {
             return self.middle;
@@ -373,12 +377,12 @@ fn show_segment(
     ui: &mut Ui,
     (lane, levels): (Rect, Levels),
     parameter: KeyframeParameter,
-    (from, to): (Keyframe, Keyframe),
+    (from, to): (ShownKey, ShownKey),
     context: &LaneContext<'_>,
     state: &UiState,
     actions: &mut Vec<TimelineAction>,
 ) {
-    let x = |key: Keyframe| {
+    let x = |key: ShownKey| {
         let at = context.clip.start().ticks().saturating_add(key.at.ticks());
         context.frame.screen_x(context.view, Time::from_ticks(at))
     };
@@ -412,7 +416,8 @@ fn show_segment(
         theme.text_secondary
     };
     let point = |time: f32, progress: f32| {
-        let value = from.value + (to.value - from.value) * progress;
+        let ends = from.value.zip(to.value);
+        let value = ends.map(|(from, to)| from + (to - from) * progress);
         Pos2::new(left + (right - left) * time, levels.y(value))
     };
     let points: Vec<Pos2> = match from.easing {
@@ -498,7 +503,7 @@ fn draw_navigation(
         config.theme.text_primary,
     );
     let local = clip.local_time(state.player.playhead());
-    let seek = |key: Keyframe| {
+    let seek = |key: ShownKey| {
         TimelineAction::Transport(TransportAction::Seek(clip.key_on_timeline(key.at)))
     };
     if previous.on_hover_text("Previous keyframe").clicked() {
@@ -521,7 +526,7 @@ fn neighbouring_key(
     state: &UiState,
     local: Time,
     side: Neighbour,
-) -> Option<Keyframe> {
+) -> Option<ShownKey> {
     let selected = state
         .timeline
         .keyframe_selection()
@@ -564,7 +569,8 @@ pub(super) fn paint_marks(
         .into_iter()
         .filter(|parameter| Some(*parameter) != shown_elsewhere)
         .filter_map(|parameter| clip.keyframe_track(parameter))
-        .flat_map(|track| track.keys().iter().map(|key| key.at))
+        .flat_map(TrackRef::keys)
+        .map(|key| key.at)
         .collect();
     moments.sort_unstable();
     moments.dedup();

@@ -6,7 +6,6 @@ use super::{LibraryAction, labelled_icon_button, tile_art};
 use crate::config::AppConfig;
 use crate::library::{CreativeEntry, catalog};
 use crate::model::creative::{EffectKind, TransitionKind};
-use crate::model::effects::EffectSettings;
 use crate::state::UiState;
 use crate::theme::shape::CARD_RADIUS;
 use crate::title_styles::TitleStyles;
@@ -208,7 +207,7 @@ fn action_for(entry: CreativeEntry) -> LibraryAction {
         CreativeEntry::Subtitle => LibraryAction::CreateSubtitle,
         CreativeEntry::TitleStyle(style) => LibraryAction::CreateStyledTitle(style),
         CreativeEntry::Effect(effect) => LibraryAction::AddClipEffect {
-            kind: EffectKind::BuiltIn(EffectSettings::new(effect)),
+            kind: EffectKind::from(effect),
         },
         CreativeEntry::LutFile => LibraryAction::PickLutFile,
         CreativeEntry::Transition(transition) => LibraryAction::AddTransition {

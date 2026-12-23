@@ -9,7 +9,7 @@ use crate::editor::style_edit::{EditMoment, commands_for_look};
 use crate::editor::transition_edit::remove_transition;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::creative::EffectKind;
-use crate::model::effects::{BuiltInEffect, EffectSettings, EffectTarget};
+use crate::model::effects::{BuiltInEffect, EffectTarget};
 use crate::model::ids::ClipId;
 use crate::model::project::{
     Clip, ClipClipboard, ClipEdge, ClipMotion, ClipOpError, FineTrimKind, GapPolicy, LinkPolicy,
@@ -420,7 +420,7 @@ impl EditorApp {
 
     /// Повторное нажатие возвращает картинку: отражение — эффект, и его видно в инспекторе.
     pub(super) fn mirror_selection(&mut self) {
-        let flip = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::FlipHorizontal));
+        let flip = EffectKind::from(BuiltInEffect::FlipHorizontal);
         self.edit_pictures(|clip| {
             let applied = clip
                 .effects()

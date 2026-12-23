@@ -144,8 +144,12 @@ fn keys_stay_on_their_frames_when_the_speed_changes() {
         }
         let pictures = |project: &Project| -> Vec<(Time, f32)> {
             let clip = project.clip(clip).unwrap();
-            let keys = clip.keyframe_track(position).unwrap().keys().iter();
-            keys.map(|key| (clip.source_time_at(clip.key_on_timeline(key.at)), key.value))
+            let keys = clip.keyframe_track(position).unwrap().keys();
+            keys.into_iter()
+                .map(|key| {
+                    let shown = clip.source_time_at(clip.key_on_timeline(key.at));
+                    (shown, key.value.unwrap())
+                })
                 .collect()
         };
         let before = pictures(&project);

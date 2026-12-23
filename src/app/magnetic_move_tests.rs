@@ -391,7 +391,7 @@ fn an_edge_taken_away_and_back_changes_nothing() {
                 clip: first,
                 parameter: StyleParameter::Opacity.into(),
                 at: secs(1.8),
-                value: 40.0,
+                value: 40.0.into(),
             },
         ]
         .map(EditorAction::Command)

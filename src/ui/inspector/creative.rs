@@ -26,6 +26,7 @@ use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_wit
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::menu::menu_marked_row;
+use effect_catalog::KnobKind;
 use egui::{Align, Label, Layout, Popup, RichText, Ui, Vec2};
 
 /// Самый длинный переход, который предлагает ползунок.
@@ -116,7 +117,7 @@ fn effect_header(
     let label = instance.kind().label();
     ui.horizontal(|row| {
         let state = Selection::of(instance.enabled());
-        if toggle_switch_with(row, state, &label, availability, config).clicked() {
+        if toggle_switch_with(row, state, label, availability, config).clicked() {
             edits.commands.push(EditorCommand::SetClipEffectEnabled {
                 clip,
                 effect,
@@ -157,15 +158,15 @@ fn effect_header(
             }
             // Имя занимает остаток строки: у таблиц цвета оно бывает длиннее самой панели.
             end.with_layout(Layout::left_to_right(Align::Center), |rest| {
-                let name = RichText::new(&*label).color(config.theme.text_primary);
-                rest.add(Label::new(name).truncate()).on_hover_text(&*label);
+                let name = RichText::new(label).color(config.theme.text_primary);
+                rest.add(Label::new(name).truncate()).on_hover_text(label);
             });
         });
     });
-    if matches!(instance.kind(), EffectKind::Unknown { .. }) {
+    if matches!(instance.kind(), EffectKind::Unknown(_)) {
         ui.colored_label(
             config.theme.text_secondary,
-            "Made in a newer version: kept in the project, but not shown.",
+            "This effect is not installed: its settings are kept, but it is not shown.",
         );
     }
 }
@@ -187,27 +188,30 @@ fn effect_parameters(
         };
         show_input(ui, config, selection, place, settings, availability, edits);
     }
-    for knob in instance.kind().parameters() {
-        let parameter = KeyframeParameter::Effect {
-            effect,
-            key: knob.key,
+    let at = clip.local_time(selection.playhead());
+    for knob in instance.shown_knobs(at) {
+        let key = knob.id();
+        let parameter = KeyframeParameter::Effect { effect, key };
+        // Ручек других видов у нынешних эффектов нет: их строки появятся вместе с такими ручками.
+        let KnobKind::Number(number) = knob.kind() else {
+            continue;
         };
-        let Some(shown) = clip.parameter_at(parameter, selection.playhead()) else {
+        let Some(shown) = instance.value_at(key, at).and_then(|value| value.number()) else {
             continue;
         };
         let spec = NumberRowSpec {
-            label: knob.label,
-            id_salt: knob.key,
-            range: knob.min as f32..=knob.max as f32,
-            suffix: knob.unit.suffix(),
-            decimals: 0,
-            step: 1.0,
+            label: knob.name(),
+            id_salt: key.as_str(),
+            range: number.slider().least..=number.slider().most,
+            suffix: number.unit().suffix(),
+            decimals: number.decimals(),
+            step: f64::from(number.step()),
             scale: SliderScale::Linear,
         };
         let shown = PropertyValue::Single(shown);
         let row = number_row(ui, config, spec, shown, availability, &mut edits.drag);
         if let Some(value) = row.value {
-            let command = command_for_knob(clip, effect, knob.key, selection.moment(), value);
+            let command = command_for_knob(clip, effect, key, selection.moment(), value.into());
             edits.commands.extend(command);
         }
         let slot = row.key_slot;

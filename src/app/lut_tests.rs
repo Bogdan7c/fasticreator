@@ -5,13 +5,13 @@ use crate::editor::{EditorAction, EditorCommand};
 use crate::engine::{automation::SoundAutomation, build_timeline, plan::PlaybackPlan};
 use crate::model::creative::EffectKind;
 use crate::model::keyframe::KeyframeParameter;
-use crate::model::lut::{LUT_STRENGTH, LutSettings};
+use crate::model::lut::LutSettings;
 use crate::model::media::{MediaSourceSpec, MediaStreams};
 use crate::model::project::{ClipSpec, MediaPlace, NewTrackPlace, Project, Speed};
 use crate::model::source_color::SourceColor;
 use crate::model::time::{Time, TimeRange};
 use crate::project_file::{decode, encode};
-use crate::test_support::TempDir;
+use crate::test_support::{TempDir, knob};
 use color::{LutInput, Profile};
 use egui::{Key, Modifiers, accesskit::Role};
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
@@ -146,14 +146,14 @@ fn a_table_lives_in_the_project_without_its_file() {
     let effect = app.document().clip(clip).unwrap().effects().instances()[0].id();
     let parameter = KeyframeParameter::Effect {
         effect,
-        key: LUT_STRENGTH,
+        key: knob("strength"),
     };
     for (at, value) in [(1.0, 0.0), (3.0, 100.0)] {
         let key = EditorCommand::SetClipKeyframe {
             clip,
             parameter,
             at: seconds(at),
-            value,
+            value: value.into(),
         };
         app.apply_actions(vec![EditorAction::Command(key)]);
     }

@@ -1,7 +1,7 @@
 //! Громкость клипа целиком: одно число или ход по ключам.
 use super::{Clip, ClipOpError, EditOutcome, Project};
 use crate::model::ids::ClipId;
-use crate::model::keyframe::{KeyframeError, KeyframeParameter, KeyframeTrack, StyleParameter};
+use crate::model::keyframe::{KeyframeError, KeyframeTrack, StyleParameter};
 use crate::model::sound_mix::Volume;
 use crate::model::time::Time;
 
@@ -33,7 +33,7 @@ impl VolumeLine {
 
 impl Clip {
     pub fn volume_line(&self) -> VolumeLine {
-        match self.keyframe_track(KeyframeParameter::Style(StyleParameter::Volume)) {
+        match self.keyframes.track(StyleParameter::Volume) {
             Some(track) => VolumeLine::Keys(track.clone()),
             None => VolumeLine::Level(Volume::from_percent(self.style.volume)),
         }
@@ -44,7 +44,8 @@ impl Clip {
     pub fn loudness_at(&self, local: Time) -> f32 {
         let volume = StyleParameter::Volume;
         let percent = self
-            .keyframe_track(KeyframeParameter::Style(volume))
+            .keyframes
+            .track(volume)
             .and_then(|track| track.evaluate(local))
             .unwrap_or(self.style.volume);
         (percent / 100.0).max(0.0) * self.fades().level_at(local, self.duration())

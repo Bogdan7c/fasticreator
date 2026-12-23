@@ -109,7 +109,7 @@ impl Project {
         place: MediaPlace,
     ) -> Result<InsertedMedia, ClipOpError> {
         let stream = stream_of(effect.target().unwrap_or(EffectTarget::Picture));
-        let spec = ClipSpec::adjustment(&effect.label(), stream, range);
+        let spec = ClipSpec::adjustment(effect.label(), stream, range);
         let inserted = self.insert_media(spec, place)?;
         self.add_clip_effect(inserted.main.clip, effect)?;
         Ok(inserted)

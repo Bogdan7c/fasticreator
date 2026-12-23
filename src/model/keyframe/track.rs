@@ -1,13 +1,42 @@
 //! Дорожка ключей одной ручки и набор дорожек, который едет вместе со своим владельцем.
 use super::{KeyframeError, curve::Easing};
 use crate::model::time::Time;
+use effect_catalog::KnobValue;
 use std::collections::BTreeMap;
+
+/// Значение, которое бывает у ключа: число или то, что хранит ручка эффекта.
+pub trait KeyValue: Clone + PartialEq {
+    fn is_finite(&self) -> bool;
+
+    /// Значение на пути от этого к `next`. То, что нельзя смешать, держится до следующего ключа.
+    fn blended(&self, next: &Self, progress: f32) -> Self;
+}
+
+impl KeyValue for f32 {
+    fn is_finite(&self) -> bool {
+        Self::is_finite(*self)
+    }
+
+    fn blended(&self, next: &Self, progress: f32) -> Self {
+        self + (next - self) * progress
+    }
+}
+
+impl KeyValue for KnobValue {
+    fn is_finite(&self) -> bool {
+        Self::is_finite(self)
+    }
+
+    fn blended(&self, next: &Self, progress: f32) -> Self {
+        Self::blended(self, next, progress)
+    }
+}
 
 /// Один ключ. Время — от левого края клипа.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Keyframe {
+pub struct Keyframe<V = f32> {
     pub at: Time,
-    pub value: f32,
+    pub value: V,
     /// Как значение идёт отсюда к следующему ключу. У последнего ключа ни на что не влияет.
     pub easing: Easing,
 }
@@ -16,14 +45,20 @@ pub struct Keyframe {
 ///
 /// До первого ключа держится его значение, после последнего — его. Пустая дорожка означает,
 /// что ручка не анимирована и действует её постоянное значение.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct KeyframeTrack {
-    keys: Vec<Keyframe>,
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeyframeTrack<V = f32> {
+    keys: Vec<Keyframe<V>>,
 }
 
-impl KeyframeTrack {
+impl<V> Default for KeyframeTrack<V> {
+    fn default() -> Self {
+        Self { keys: Vec::new() }
+    }
+}
+
+impl<V: KeyValue> KeyframeTrack<V> {
     /// Собирает дорожку, нормализует порядок и проверяет время, повторы и сами числа.
-    pub fn from_keys(mut keys: Vec<Keyframe>) -> Result<Self, KeyframeError> {
+    pub fn from_keys(mut keys: Vec<Keyframe<V>>) -> Result<Self, KeyframeError> {
         keys.sort_by_key(|key| key.at.ticks());
         if keys.windows(2).any(|pair| pair[0].at == pair[1].at) {
             return Err(KeyframeError::PositionTaken);
@@ -37,7 +72,7 @@ impl KeyframeTrack {
         Ok(Self { keys })
     }
 
-    pub fn keys(&self) -> &[Keyframe] {
+    pub fn keys(&self) -> &[Keyframe<V>] {
         &self.keys
     }
 
@@ -51,21 +86,21 @@ impl KeyframeTrack {
     }
 
     /// Ключ ровно в этот момент.
-    pub fn key_at(&self, at: Time) -> Option<Keyframe> {
-        self.position(at).ok().map(|index| self.keys[index])
+    pub fn key_at(&self, at: Time) -> Option<&Keyframe<V>> {
+        self.position(at).ok().map(|index| &self.keys[index])
     }
 
-    pub fn previous(&self, at: Time) -> Option<Keyframe> {
-        self.keys.iter().rev().find(|key| key.at < at).copied()
+    pub fn previous(&self, at: Time) -> Option<&Keyframe<V>> {
+        self.keys.iter().rev().find(|key| key.at < at)
     }
 
-    pub fn next(&self, at: Time) -> Option<Keyframe> {
-        self.keys.iter().find(|key| key.at > at).copied()
+    pub fn next(&self, at: Time) -> Option<&Keyframe<V>> {
+        self.keys.iter().find(|key| key.at > at)
     }
 
     /// Меняет значение ключа или ставит новый. Новый ключ не меняет хода соседей: отрезок,
     /// в который он встал, делится на две части той же формы.
-    pub fn upsert(&mut self, at: Time, value: f32) -> Result<(), KeyframeError> {
+    pub fn upsert(&mut self, at: Time, value: V) -> Result<(), KeyframeError> {
         if at.is_negative() {
             return Err(KeyframeError::NegativeTime);
         }
@@ -91,8 +126,8 @@ impl KeyframeTrack {
         let Some(following) = self.keys.get(next) else {
             return Easing::default();
         };
-        let start = self.keys[previous];
-        let (before, after) = start.easing.split(share(&start, following, at));
+        let start = &self.keys[previous];
+        let (before, after) = start.easing.split(share(start, following, at));
         self.keys[previous].easing = before;
         after
     }
@@ -105,13 +140,13 @@ impl KeyframeTrack {
     }
 
     /// Отрезок между ключами, на который попадает момент `at`.
-    pub fn segment_at(&self, at: Time) -> Option<(Keyframe, Keyframe)> {
+    pub fn segment_at(&self, at: Time) -> Option<(&Keyframe<V>, &Keyframe<V>)> {
         let mut pairs = self.keys.windows(2);
         let pair = pairs.find(|pair| (pair[0].at..pair[1].at).contains(&at))?;
-        Some((pair[0], pair[1]))
+        Some((&pair[0], &pair[1]))
     }
 
-    pub fn remove(&mut self, at: Time) -> Result<Keyframe, KeyframeError> {
+    pub fn remove(&mut self, at: Time) -> Result<Keyframe<V>, KeyframeError> {
         let index = self.position(at).map_err(|_| KeyframeError::KeyNotFound)?;
         Ok(self.keys.remove(index))
     }
@@ -138,19 +173,19 @@ impl KeyframeTrack {
     }
 
     /// Значение ручки в момент `at`. `None` — ручка не анимирована.
-    pub fn evaluate(&self, at: Time) -> Option<f32> {
+    pub fn evaluate(&self, at: Time) -> Option<V> {
         let next = match self.position(at) {
-            Ok(index) => return Some(self.keys[index].value),
+            Ok(index) => return Some(self.keys[index].value.clone()),
             Err(index) => index,
         };
-        let Some(previous) = next.checked_sub(1).map(|index| self.keys[index]) else {
-            return self.keys.first().map(|key| key.value);
+        let Some(previous) = next.checked_sub(1).map(|index| &self.keys[index]) else {
+            return self.keys.first().map(|key| key.value.clone());
         };
         let Some(following) = self.keys.get(next) else {
-            return Some(previous.value);
+            return Some(previous.value.clone());
         };
-        let progress = previous.easing.progress(share(&previous, following, at));
-        Some(previous.value + (following.value - previous.value) * progress as f32)
+        let progress = previous.easing.progress(share(previous, following, at));
+        Some(previous.value.blended(&following.value, progress as f32))
     }
 
     /// Дорожка отрезка `[start, end]` с нулём в `start`: видимый ход не меняется.
@@ -182,7 +217,7 @@ impl KeyframeTrack {
     }
 
     /// Те же ключи с другими значениями. Не число оставляет прежнее значение.
-    pub(crate) fn with_values(&self, value_of: impl Fn(&Keyframe) -> f32) -> Self {
+    pub(crate) fn with_values(&self, value_of: impl Fn(&Keyframe<V>) -> V) -> Self {
         let mut changed = self.clone();
         for key in &mut changed.keys {
             let value = value_of(key);
@@ -207,7 +242,7 @@ impl KeyframeTrack {
 
     /// Переставляет ключи на новое время. Порядок перестановка сохраняет.
     fn retime(&mut self, moved: &impl Fn(Time) -> Time) {
-        let mut retimed: Vec<Keyframe> = Vec::with_capacity(self.keys.len());
+        let mut retimed: Vec<Keyframe<V>> = Vec::with_capacity(self.keys.len());
         for mut key in self.keys.drain(..) {
             key.at = moved(key.at);
             // Слишком близкие ключи сошлись в одной точке: остаётся последний.
@@ -225,7 +260,7 @@ impl KeyframeTrack {
 }
 
 /// Доля отрезка между ключами, пройденная к моменту `at`.
-fn share(from: &Keyframe, to: &Keyframe, at: Time) -> f64 {
+fn share<V>(from: &Keyframe<V>, to: &Keyframe<V>, at: Time) -> f64 {
     let span = minus(to.at, from.at).ticks().max(1);
     minus(at, from.at).ticks() as f64 / span as f64
 }
@@ -237,16 +272,16 @@ fn minus(later: Time, earlier: Time) -> Time {
 /// Дорожки ключей нескольких ручек одного владельца: вида клипа или эффекта.
 /// Пустые дорожки не хранятся.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ParameterTracks<K: Ord>(BTreeMap<K, KeyframeTrack>);
+pub struct ParameterTracks<K: Ord, V = f32>(BTreeMap<K, KeyframeTrack<V>>);
 
-impl<K: Ord> Default for ParameterTracks<K> {
+impl<K: Ord, V> Default for ParameterTracks<K, V> {
     fn default() -> Self {
         Self(BTreeMap::new())
     }
 }
 
-impl<K: Ord + Copy> ParameterTracks<K> {
-    pub fn from_tracks(tracks: impl IntoIterator<Item = (K, KeyframeTrack)>) -> Self {
+impl<K: Ord + Copy, V: KeyValue> ParameterTracks<K, V> {
+    pub fn from_tracks(tracks: impl IntoIterator<Item = (K, KeyframeTrack<V>)>) -> Self {
         Self(
             tracks
                 .into_iter()
@@ -256,11 +291,11 @@ impl<K: Ord + Copy> ParameterTracks<K> {
     }
 
     /// `None` — ручка не анимирована.
-    pub fn track(&self, parameter: K) -> Option<&KeyframeTrack> {
+    pub fn track(&self, parameter: K) -> Option<&KeyframeTrack<V>> {
         self.0.get(&parameter)
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (K, &KeyframeTrack)> {
+    pub fn iter(&self) -> impl Iterator<Item = (K, &KeyframeTrack<V>)> {
         self.0.iter().map(|(parameter, track)| (*parameter, track))
     }
 
@@ -273,12 +308,7 @@ impl<K: Ord + Copy> ParameterTracks<K> {
         self.0.retain(|parameter, _| keep(*parameter));
     }
 
-    pub(crate) fn upsert(
-        &mut self,
-        parameter: K,
-        at: Time,
-        value: f32,
-    ) -> Result<(), KeyframeError> {
+    pub(crate) fn upsert(&mut self, parameter: K, at: Time, value: V) -> Result<(), KeyframeError> {
         let mut track = self.0.get(&parameter).cloned().unwrap_or_default();
         track.upsert(at, value)?;
         self.0.insert(parameter, track);
@@ -286,7 +316,7 @@ impl<K: Ord + Copy> ParameterTracks<K> {
     }
 
     /// Ставит ручке готовую дорожку вместо прежней. Пустая снимает анимацию.
-    pub(crate) fn replace(&mut self, parameter: K, track: KeyframeTrack) {
+    pub(crate) fn replace(&mut self, parameter: K, track: KeyframeTrack<V>) {
         if track.is_animated() {
             self.0.insert(parameter, track);
         } else {
@@ -298,7 +328,7 @@ impl<K: Ord + Copy> ParameterTracks<K> {
     pub(crate) fn change(
         &mut self,
         parameter: K,
-        change: impl FnOnce(&mut KeyframeTrack) -> Result<(), KeyframeError>,
+        change: impl FnOnce(&mut KeyframeTrack<V>) -> Result<(), KeyframeError>,
     ) -> Result<(), KeyframeError> {
         let track = self
             .0
@@ -311,19 +341,9 @@ impl<K: Ord + Copy> ParameterTracks<K> {
         Ok(())
     }
 
-    /// Заменяет значения ключей их порядковыми номерами. Нужно ручке, у которой число — номер
-    /// того, что хранится отдельно; ход между соседними ключами остаётся прежним.
-    pub(crate) fn renumber(&mut self, parameter: K) {
-        if let Some(track) = self.0.get_mut(&parameter) {
-            for (index, key) in track.keys.iter_mut().enumerate() {
-                key.value = index as f32;
-            }
-        }
-    }
-
     /// Каждый ключ принадлежит отрезку владельца.
     pub(crate) fn validate_duration(&self, duration: Time) -> Result<(), KeyframeError> {
-        let outside = |track: &KeyframeTrack| track.keys().iter().any(|key| key.at > duration);
+        let outside = |track: &KeyframeTrack<V>| track.keys().iter().any(|key| key.at > duration);
         if self.0.values().any(outside) {
             return Err(KeyframeError::OutsideClip);
         }
@@ -349,6 +369,18 @@ impl<K: Ord + Copy> ParameterTracks<K> {
     pub(crate) fn shift_right(&mut self, amount: Time) {
         for track in self.0.values_mut() {
             track.shift_right(amount);
+        }
+    }
+}
+
+impl<K: Ord + Copy> ParameterTracks<K> {
+    /// Заменяет значения ключей их порядковыми номерами. Нужно ручке, у которой число — номер
+    /// того, что хранится отдельно; ход между соседними ключами остаётся прежним.
+    pub(crate) fn renumber(&mut self, parameter: K) {
+        if let Some(track) = self.0.get_mut(&parameter) {
+            for (index, key) in track.keys.iter_mut().enumerate() {
+                key.value = index as f32;
+            }
         }
     }
 }
@@ -383,7 +415,7 @@ mod tests {
         ]);
         let shown = [0.0, 1.0, 2.0, 3.0, 9.0].map(|at| track.evaluate(secs(at)).unwrap());
         assert_eq!(shown, [20.0, 20.0, 40.0, 60.0, 60.0]);
-        assert_eq!(KeyframeTrack::default().evaluate(secs(1.0)), None);
+        assert_eq!(KeyframeTrack::<f32>::default().evaluate(secs(1.0)), None);
         let segment = |at| track.segment_at(secs(at)).map(|(from, _)| from.at);
         assert_eq!(segment(0.5), None);
         assert_eq!(segment(1.0), Some(secs(1.0)));
@@ -458,7 +490,7 @@ mod tests {
                 );
             }
         }
-        let still = KeyframeTrack::default().window(secs(1.0), secs(2.0));
+        let still = KeyframeTrack::<f32>::default().window(secs(1.0), secs(2.0));
         assert!(!still.is_animated(), "постоянная ручка не стала анимацией");
     }
 

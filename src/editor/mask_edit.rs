@@ -69,7 +69,7 @@ pub fn commands_for_mask(
                     parameter,
                 },
                 at: key_time(parameter),
-                value,
+                value: value.into(),
             }),
     );
     if let Some(contour) = &change.contour
@@ -157,7 +157,7 @@ mod tests {
                     parameter: MaskParameter::PositionX,
                 },
                 at,
-                value: 5.0,
+                value: 5.0.into(),
             },
             EditorCommand::EditClipMask {
                 clip: id,

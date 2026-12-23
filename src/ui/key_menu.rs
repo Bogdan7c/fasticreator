@@ -2,7 +2,7 @@
 
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
-use crate::model::keyframe::{Easing, EasingPreset, Keyframe, KeyframeParameter};
+use crate::model::keyframe::{Easing, EasingPreset, KeyframeParameter, ShownKey};
 use crate::model::project::Clip;
 use crate::model::time::Time;
 use crate::widgets::curve_editor::curve_editor;
@@ -15,9 +15,9 @@ pub struct KeyMenu<'a> {
     pub clip: &'a Clip,
     pub parameter: KeyframeParameter,
     /// Ключ, который меню умеет удалить.
-    pub key: Option<Keyframe>,
+    pub key: Option<ShownKey>,
     /// Отрезок между ключами, плавность которого меняют.
-    pub segment: Option<(Keyframe, Keyframe)>,
+    pub segment: Option<(ShownKey, ShownKey)>,
     /// Момент проекта на курсоре: на его значении ручка останется без анимации.
     pub playhead: Time,
 }
@@ -48,7 +48,10 @@ impl<'a> KeyMenu<'a> {
             clip,
             parameter,
             key: track.key_at(at),
-            segment: track.segment_at(at).or_else(before),
+            segment: clip
+                .changes_smoothly(parameter)
+                .then(|| track.segment_at(at).or_else(before))
+                .flatten(),
             playhead,
         })
     }
@@ -108,7 +111,7 @@ impl<'a> KeyMenu<'a> {
     fn easing_rows(
         self,
         menu: &mut Ui,
-        from: Keyframe,
+        from: ShownKey,
         config: &AppConfig,
         actions: &mut Vec<EditorAction>,
     ) {

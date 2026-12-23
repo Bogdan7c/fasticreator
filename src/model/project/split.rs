@@ -58,7 +58,7 @@ impl Project {
 mod tests {
     use super::*;
     use crate::model::creative::{EffectKind, TransitionKind};
-    use crate::model::effects::{BuiltInEffect, BuiltInTransition, EffectSettings};
+    use crate::model::effects::{BuiltInEffect, BuiltInTransition};
     use crate::model::media::{MediaSourceSpec, MediaStreams};
     use crate::model::project::{ClipSpec, MediaPlace, NewTrackPlace, Speed};
     use crate::model::time::TimeRange;
@@ -129,7 +129,7 @@ mod tests {
     #[test]
     fn split_project_with_effects_opens_again() {
         let (mut project, [video, sound]) = linked_pair();
-        let blur = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::GaussianBlur));
+        let blur = EffectKind::from(BuiltInEffect::GaussianBlur);
         project.add_clip_effect(video, blur).unwrap();
         project
             .split_clips(&[video, sound], seconds(3.0), LinkPolicy::IgnoreLinks)

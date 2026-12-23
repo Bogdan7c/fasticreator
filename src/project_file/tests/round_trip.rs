@@ -19,7 +19,7 @@ use crate::model::ids::{ClipId, LinkGroupId, MarkerId, MediaId, TrackId};
 // Импортируем вид материала, потоки и описание источника: тест потока собирает документ.
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 // Импортируем документ: по нему сверяются связи клипов.
-use crate::model::effects::{BuiltInEffect, EffectSettings};
+use crate::model::effects::BuiltInEffect;
 use crate::model::project::{ClipContent, ClipSpec, MediaPlace, Project, Speed, TrackKind};
 // Импортируем настройки и source geometry: round-trip обязан сохранить разные размеры.
 use crate::model::settings::{FrameSize, ProjectSettings};
@@ -31,11 +31,11 @@ use crate::project_file::read::decode;
 use crate::project_file::write::encode;
 
 // Импортируем общие средства тестов: документ набора и документ с путём к файлу.
-use crate::test_support::{fixture_project, project_with_asset_path};
+use crate::test_support::{fixture_project, knob, project_with_asset_path, tuned};
 
 // Проверяем, что каждый набор данных возвращается из файла без изменений.
 fn tint(percent: i32) -> EffectKind {
-    EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::Tint).with_value("strength", percent))
+    tuned(BuiltInEffect::Tint, "strength", percent as f32)
 }
 
 #[test]
@@ -84,11 +84,11 @@ fn canvas_transform_and_crop_survive_round_trip() {
 fn animation_survives_round_trip() {
     let mut project = fixture_project(FixtureId::Demo);
     let clip = project.tracks()[2].clips()[0].id();
-    let blur = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::GaussianBlur));
+    let blur = EffectKind::from(BuiltInEffect::GaussianBlur);
     let effect = project.add_clip_effect(clip, blur).unwrap();
     let radius = KeyframeParameter::Effect {
         effect,
-        key: "radius",
+        key: knob("radius"),
     };
     let handle = |time, value| CurveHandle::new(time, value).unwrap();
     let own_curve = Easing::Curve(Curve {
@@ -633,13 +633,13 @@ fn trial_effects_and_transition_of_old_files_become_real_ones() {
         .iter()
         .map(|effect| effect.kind().clone())
         .collect();
-    let vignette = EffectSettings::new(BuiltInEffect::Vignette).with_value("strength", 60);
+    let vignette = tuned(BuiltInEffect::Vignette, "strength", 60.0);
     assert_eq!(
         kinds,
         [
             tint(35),
-            EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::Monochrome)),
-            EffectKind::BuiltIn(vignette),
+            EffectKind::from(BuiltInEffect::Monochrome),
+            vignette,
         ]
     );
     assert_eq!(
@@ -705,10 +705,7 @@ fn effect_layers_survive_round_trip_and_raise_the_version_only_when_present() {
     let range = TimeRange::new(Time::ZERO, Time::try_from_secs_f64(2.0).unwrap()).unwrap();
     for (kind, effect) in [
         (TrackKind::Video, tint(40)),
-        (
-            TrackKind::Audio,
-            EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::LowPass)),
-        ),
+        (TrackKind::Audio, EffectKind::from(BuiltInEffect::LowPass)),
     ] {
         let top = project
             .tracks()

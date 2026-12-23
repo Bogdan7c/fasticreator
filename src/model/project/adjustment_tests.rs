@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::model::creative::EffectKind;
-use crate::model::effects::{BuiltInEffect, EffectSettings};
+use crate::model::effects::BuiltInEffect;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 
 fn seconds(value: f64) -> Time {
@@ -14,7 +14,7 @@ fn range(start: f64, end: f64) -> TimeRange {
 }
 
 fn effect(effect: BuiltInEffect) -> EffectKind {
-    EffectKind::BuiltIn(EffectSettings::new(effect))
+    EffectKind::from(effect)
 }
 
 struct Film {
@@ -51,7 +51,7 @@ impl Film {
 
     /// Кладёт слой туда, куда его положил бы бросок мимо дорожек.
     fn layer(&mut self, kind: BuiltInEffect, at: TimeRange) -> ClipId {
-        let stream = stream_of(kind.target());
+        let stream = stream_of(kind.description().target());
         let place = self.project.layer_place(stream, at, None).unwrap();
         let layer = self.project.insert_effect_layer(effect(kind), at, place);
         layer.unwrap().main.clip

@@ -426,15 +426,14 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::effects::{BuiltInEffect, BuiltInTransition, EffectSettings};
+    use crate::model::effects::{BuiltInEffect, BuiltInTransition};
     use crate::model::project::{ClipSpec, Project, TrackKind};
     use crate::model::settings::ProjectSettings;
     use crate::model::time::TimeRange;
+    use crate::test_support::tuned;
 
     fn tint(percent: i32) -> EffectKind {
-        EffectKind::BuiltIn(
-            EffectSettings::new(BuiltInEffect::Tint).with_value("strength", percent),
-        )
+        tuned(BuiltInEffect::Tint, "strength", percent as f32)
     }
 
     fn time(seconds: f64) -> Time {

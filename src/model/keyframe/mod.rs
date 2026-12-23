@@ -6,12 +6,18 @@
 //! | Модуль | За что отвечает |
 //! | --- | --- |
 //! | `curve` | Плавность между двумя ключами |
+//! | `any` | Дорожка, о значениях которой спрашивающий ничего не знает |
 //! | `track` | Ключи одной ручки: правка, вычисление, разрез вместе с клипом |
+mod any;
 mod curve;
 mod track;
 
+pub(crate) use any::TrackEdit;
+pub use any::{ShownKey, TrackRef};
 pub use curve::{Curve, CurveHandle, Easing, EasingPreset};
-pub use track::{Keyframe, KeyframeTrack, ParameterTracks};
+pub use track::{KeyValue, Keyframe, KeyframeTrack, ParameterTracks};
+
+use effect_catalog::Id;
 
 use crate::model::{
     clip_style::{ClipStyle, CropEdge, CropInsets},
@@ -185,10 +191,10 @@ impl CropEdges {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum KeyframeParameter {
     Style(StyleParameter),
-    /// Ручка одного эффекта клипа; `key` — её ключ в каталоге.
+    /// Ручка одного эффекта клипа; `key` — её постоянное имя.
     Effect {
         effect: EffectId,
-        key: &'static str,
+        key: Id,
     },
     /// Ручка маски клипа или его эффекта.
     Mask {

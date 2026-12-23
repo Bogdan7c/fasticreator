@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::model::creative::{EffectKind, TransitionKind};
-use crate::model::effects::{BuiltInEffect, BuiltInTransition, EffectSettings};
+use crate::model::effects::{BuiltInEffect, BuiltInTransition};
 use crate::model::ids::ClipId;
 use crate::model::ids::MediaId;
 use crate::model::media::MediaSourceSpec;
@@ -345,7 +345,7 @@ fn breaking_apart_shows_only_the_visible_part_and_names_what_is_lost() {
             .trim_clip(*clip, ClipEdge::End, seconds(7.0))
             .unwrap();
     }
-    let tint = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::Tint));
+    let tint = EffectKind::from(BuiltInEffect::Tint);
     project.add_clip_effect(folded[0], tint).unwrap();
     let unfolded = project.unfold_compounds(&folded, LINKED).unwrap();
     assert_eq!(unfolded.lost, [LostOnUnfold::Effects]);
@@ -484,7 +484,7 @@ fn effect_layer_alone_does_not_become_a_compound() {
     let place = project
         .layer_place(MediaKind::Video, range(0.0, 2.0), None)
         .unwrap();
-    let tint = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::Tint));
+    let tint = EffectKind::from(BuiltInEffect::Tint);
     let layer = project
         .insert_effect_layer(tint, range(0.0, 2.0), place)
         .unwrap();
@@ -534,7 +534,7 @@ fn folding_keeps_the_order_of_layers_or_says_it_could_not() {
 #[test]
 fn folding_a_layer_away_from_what_it_changed_is_reported() {
     let (mut project, clips) = row_of_clips(2);
-    let blur = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::GaussianBlur));
+    let blur = EffectKind::from(BuiltInEffect::GaussianBlur);
     let over = range(2.0, 6.0);
     let place = project.layer_place(MediaKind::Video, over, None).unwrap();
     let layer = project.insert_effect_layer(blur, over, place).unwrap();
@@ -669,7 +669,7 @@ fn track_volume_moves_inside_and_comes_back() {
 fn track_effects_and_role_survive_folding_and_breaking_apart() {
     let (mut project, clips) = row_of_clips(1);
     let track = sound_track(&project);
-    let kind = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::HighPass));
+    let kind = EffectKind::from(BuiltInEffect::HighPass);
     let add = TrackEffectChange::Add(kind.clone());
     project.change_track_effects(track, add).unwrap();
     let role = RoleChoice::Chosen(SoundRole::Music);
@@ -717,7 +717,7 @@ fn a_layer_beside_soloed_clips_stays_after_unfolding() {
         .enter_sequence(SequenceId::Compound(folded.compound))
         .unwrap();
     let mixed = sound_track(&project);
-    let effect = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::LowPass));
+    let effect = EffectKind::from(BuiltInEffect::LowPass);
     let free = range(0.0, 1.0);
     let place = project.layer_place(MediaKind::Audio, free, None).unwrap();
     let layer = project.insert_effect_layer(effect, free, place).unwrap();

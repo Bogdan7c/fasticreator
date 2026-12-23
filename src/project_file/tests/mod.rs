@@ -13,6 +13,7 @@ mod titles;
 // Совместимость документов после переименования приложения.
 mod branding;
 mod compounds;
+mod knobs;
 mod luts;
 mod mix;
 mod source_color;

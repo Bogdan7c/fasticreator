@@ -29,6 +29,7 @@ use crate::model::source_color::SourceColor;
 use crate::model::speech_fixes::SpeechFix;
 // Импортируем точное время: границы и позиции команд — время документа, а не пиксели.
 use crate::model::time::{Time, TimeRange};
+use effect_catalog::KnobValue;
 
 // Команда монтажа: одно осмысленное изменение документа.
 // Команды пригодны для истории правок: они сравнимы, клонируемы и не зависят от состояния UI.
@@ -229,8 +230,8 @@ pub enum EditorCommand {
         parameter: KeyframeParameter,
         // Локальное время ключа от начала клипа.
         at: Time,
-        // Числовое значение параметра в точке ключа.
-        value: f32,
+        // Значение ручки в точке ключа.
+        value: KnobValue,
     },
     // Удалить один ключ. После последнего ручка остаётся на его значении.
     DeleteClipKeyframe {
@@ -256,7 +257,7 @@ pub enum EditorCommand {
     StopClipAnimation {
         clip: ClipId,
         parameter: KeyframeParameter,
-        value: f32,
+        value: KnobValue,
     },
     /// Задать ход клипов по материалу: одну скорость или кривую с точками. Картинка и её звук
     /// передаются вместе, иначе они разойдутся.

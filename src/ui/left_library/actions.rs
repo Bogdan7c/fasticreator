@@ -79,7 +79,7 @@ pub struct SpeechCorrection {
 }
 
 // Намерение панели библиотеки.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum LibraryAction {
     /// Поставить материал в монтаж.
     PlaceSource {

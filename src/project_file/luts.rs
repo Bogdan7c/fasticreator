@@ -1,7 +1,10 @@
 //! Таблицы цвета в файле проекта. Таблица записана один раз, сколько бы клипов её ни
 //! использовали; эффекты ссылаются на неё по отпечатку.
-use super::error::LoadError;
 use super::schema::{LutFile, LutStageFile};
+use super::{
+    error::LoadError,
+    knobs::{KnobValuesFile, knob_values_of},
+};
 use crate::model::creative::EffectKind;
 use crate::model::lut::LutSettings;
 use crate::model::project::Project;
@@ -28,7 +31,7 @@ pub(super) fn lut_files(project: &Project) -> Vec<LutFile> {
     let used: LutShelf = effects
         .filter_map(|effect| match effect.kind() {
             EffectKind::Lut(settings) => Some((lut_id(settings.table()), settings.table().clone())),
-            EffectKind::BuiltIn(_) | EffectKind::Unknown { .. } => None,
+            EffectKind::Catalog(_) | EffectKind::Unknown(_) => None,
         })
         .collect();
     let file = |(id, lut): (String, Arc<Lut>)| LutFile {
@@ -70,7 +73,7 @@ pub(super) fn lut_of(
     shelf: &LutShelf,
     table: &str,
     input: &str,
-    strength: i32,
+    values: &KnobValuesFile,
 ) -> Result<LutSettings, LoadError> {
     let lut = shelf.get(table).ok_or_else(|| LoadError::BrokenLut {
         name: table.to_owned(),
@@ -83,7 +86,11 @@ pub(super) fn lut_of(
             key: input.to_owned(),
         })?)
     };
-    Ok(LutSettings::new(lut.clone(), input).with_strength(strength))
+    Ok(LutSettings::restored(
+        lut.clone(),
+        input,
+        knob_values_of(values)?,
+    ))
 }
 
 fn stage_file(stage: &Stage) -> LutStageFile {

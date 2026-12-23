@@ -764,6 +764,9 @@ fn load_error_text(
         LoadError::BrokenLut { name } => {
             format!("the color lookup table “{name}” in the file is broken")
         }
+        LoadError::BrokenKnob { name } => {
+            format!("the file contains a broken effect setting “{name}”")
+        }
         LoadError::BrokenTextPart => "the file contains a broken title".to_string(),
         LoadError::BrokenMask { .. } => "the file contains an invalid mask".to_string(),
         LoadError::Keyframe(_) => "the file contains an invalid keyframe track".to_string(),

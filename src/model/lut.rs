@@ -1,37 +1,28 @@
 //! Таблица цвета в проекте. Документ хранит саму таблицу, а не путь к файлу: проект переживает
 //! и удаление файла, и переезд на другой компьютер.
-use super::effects::{EffectParameter, EffectUnit};
 use super::source_color::SourceColor;
 use color::{LogInName, Lut, LutInput, Profile};
+use effect_catalog::{KnobValues, Settings, built_in};
 use std::sync::Arc;
 
-/// Ключ ручки силы в проекте и в анимации.
-pub const LUT_STRENGTH: &str = "strength";
-
-/// Ручки таблицы: устроены так же, как у эффектов каталога, поэтому и анимируются так же.
-static PARAMETERS: [EffectParameter; 1] = [EffectParameter {
-    key: LUT_STRENGTH,
-    label: "Strength",
-    min: 0,
-    max: 100,
-    default: 100,
-    unit: EffectUnit::Percent,
-}];
-
 /// Назначенная таблица и её настройка. Копия дешёвая: числа таблицы общие.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LutSettings {
     table: Arc<Lut>,
     input: LutInput,
-    strength: i32,
+    settings: Settings,
 }
 
 impl LutSettings {
     pub fn new(table: Arc<Lut>, input: LutInput) -> Self {
+        Self::restored(table, input, KnobValues::new())
+    }
+
+    pub fn restored(table: Arc<Lut>, input: LutInput, values: KnobValues) -> Self {
         Self {
             table,
             input,
-            strength: PARAMETERS[0].default,
+            settings: Settings::restored(Arc::clone(built_in::lut()), values),
         }
     }
 
@@ -50,19 +41,14 @@ impl LutSettings {
         }
     }
 
-    pub(super) fn parameters() -> &'static [EffectParameter] {
-        &PARAMETERS
+    /// Описание таблицы как эффекта и положение её ручек.
+    pub const fn settings(&self) -> &Settings {
+        &self.settings
     }
 
-    pub const fn strength(&self) -> i32 {
-        self.strength
-    }
-
-    /// Сила за пределом прижимается к нему.
-    pub fn with_strength(&self, percent: i32) -> Self {
-        let [parameter] = &PARAMETERS;
+    pub(super) fn with_settings(&self, settings: Settings) -> Self {
         Self {
-            strength: percent.clamp(parameter.min, parameter.max),
+            settings,
             ..self.clone()
         }
     }
@@ -132,7 +118,5 @@ mod tests {
         assert_eq!(settings.developed_twice(SourceColor::AsRecorded), None);
         let fixed = settings.with_input(LutInput::Log(Profile::VLog));
         assert_eq!(fixed.developed_twice(shot), None);
-        assert_eq!(fixed.strength(), 100);
-        assert_eq!(fixed.with_strength(900).strength(), 100);
     }
 }

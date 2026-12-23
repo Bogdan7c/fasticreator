@@ -11,6 +11,7 @@ use crate::model::settings::{AudioSettings, FrameRate, FrameSize, PreviewQuality
 use crate::model::text::{TextAlignment, TextColor, TextEdit, TextStyle, whole_style};
 use crate::model::time::TimeRange;
 use crate::state::selection::ClipSelection;
+use crate::test_support::tuned;
 
 #[derive(Default)]
 struct RecordingConsumer {
@@ -173,21 +174,17 @@ fn mixed_plan_reaches_consumer_with_all_values_and_order() {
     let tint = project
         .add_clip_effect(
             first,
-            EffectKind::BuiltIn(
-                crate::model::effects::EffectSettings::new(
-                    crate::model::effects::BuiltInEffect::Tint,
-                )
-                .with_value("strength", 37),
-            ),
+            tuned(crate::model::effects::BuiltInEffect::Tint, "strength", 37.0),
         )
         .unwrap();
     let unknown = project
         .add_clip_effect(
             first,
-            EffectKind::Unknown {
+            EffectKind::Unknown(crate::model::creative::UnknownEffect {
                 provider_id: "external".into(),
                 kind_id: "retained".into(),
-            },
+                values: Default::default(),
+            }),
         )
         .unwrap();
     project

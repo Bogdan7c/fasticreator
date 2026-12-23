@@ -81,3 +81,5 @@ Format 12: `speech_fixes` of the project (source, ticks in the file, text). Writ
 Format 13: `color_profile` of a source (key of `color::Profile`). Written only when set by hand; an unknown key is `LoadError::UnknownColorProfile`.
 
 Format 14: `luts` (tables as base64 of little-endian f32, each stored once) and `{kind: lut, table, input, strength}` effects referring to them by fingerprint (`project_file/luts.rs`). Older files with a LUT path are not read, by the owner's decision.
+
+Format 15: knob values with types (`project_file/knobs.rs`: whole, fraction, bool, choice, `{color}`, `{vector}`) and settings of unknown effects. Written only when a value is not a whole number or an effect is unknown. The kind is read from the record itself, so values and keys of a missing effect, or of a knob missing in this version, are kept and return with it.

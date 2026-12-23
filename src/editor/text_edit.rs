@@ -37,7 +37,7 @@ pub fn commands_for_text(
             clip: clip.id(),
             parameter,
             at: moment.key_time(clip, parameter),
-            value,
+            value: value.into(),
         }
     }));
     commands
@@ -83,7 +83,7 @@ mod tests {
                     clip: id,
                     parameter: size,
                     at: Time::ZERO,
-                    value: 90.0,
+                    value: 90.0.into(),
                 },
             ]
         );

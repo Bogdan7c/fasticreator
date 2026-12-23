@@ -324,3 +324,27 @@ pub(crate) fn lut_named(name: &str) -> std::sync::Arc<color::Lut> {
     };
     std::sync::Arc::new(color::Lut::new(name.into(), None, Some(cube)).unwrap())
 }
+
+/// Постоянное имя ручки или варианта.
+pub(crate) fn knob(name: &str) -> effect_catalog::Id {
+    effect_catalog::Id::new(name).expect("имя ручки")
+}
+
+/// Эффект каталога, у которого одна ручка стоит на `value`.
+pub(crate) fn tuned(
+    effect: crate::model::effects::BuiltInEffect,
+    name: &str,
+    value: f32,
+) -> crate::model::creative::EffectKind {
+    let factory = crate::model::creative::EffectKind::from(effect);
+    let changed = factory.with_value(knob(name), &value.into());
+    changed.expect("такая ручка у эффекта есть")
+}
+
+/// Образец описания: по одной ручке каждого вида, картинку он не меняет.
+pub(crate) fn sample_effect() -> crate::model::creative::EffectKind {
+    let text = include_str!("../crates/effect-catalog/src/description/sample.toml");
+    let effect = effect_catalog::Effect::from_toml(text).expect("образец описан верно");
+    let settings = effect_catalog::Settings::new(std::sync::Arc::new(effect));
+    crate::model::creative::EffectKind::Catalog(settings)
+}

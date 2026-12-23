@@ -9,7 +9,7 @@ macro_rules! descriptions {
 }
 
 /// Порядок — тот, в котором эффекты стоят в библиотеке.
-const DESCRIPTIONS: [&str; 16] = descriptions![
+const DESCRIPTIONS: [&str; 15] = descriptions![
     "gaussian_blur",
     "sharpen",
     "denoise",
@@ -25,7 +25,6 @@ const DESCRIPTIONS: [&str; 16] = descriptions![
     "noise_reduction",
     "high_pass",
     "low_pass",
-    "lut",
 ];
 
 static EFFECTS: LazyLock<Vec<Arc<Effect>>> = LazyLock::new(|| {
@@ -39,6 +38,21 @@ static EFFECTS: LazyLock<Vec<Arc<Effect>>> = LazyLock::new(|| {
     };
     DESCRIPTIONS.iter().filter_map(read).collect()
 });
+
+/// Таблица цвета. В списке эффектов её нет: без самой таблицы назначать нечего.
+static LUT: LazyLock<Arc<Effect>> = LazyLock::new(|| {
+    let read = Effect::from_toml(include_str!("../built_in/lut/effect.toml"));
+    #[expect(
+        clippy::expect_used,
+        reason = "описание встроено в программу и проверено тестом"
+    )]
+    let effect = read.expect("таблица цвета описана верно");
+    Arc::new(effect)
+});
+
+pub fn lut() -> &'static Arc<Effect> {
+    &LUT
+}
 
 pub fn effects() -> &'static [Arc<Effect>] {
     &EFFECTS
@@ -60,6 +74,7 @@ mod tests {
                 panic!("{error}\n{text}");
             }
         }
+        assert!(effect(lut().id()).is_none());
         let ids: HashSet<_> = effects().iter().map(|effect| effect.id()).collect();
         assert_eq!(ids.len(), DESCRIPTIONS.len(), "имена не повторяются");
     }

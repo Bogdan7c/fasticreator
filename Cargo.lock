@@ -1169,6 +1169,7 @@ dependencies = [
  "base64",
  "bytemuck",
  "color 0.1.0",
+ "effect-catalog",
  "egui",
  "egui-winit",
  "egui_kittest",

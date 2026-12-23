@@ -37,7 +37,7 @@ fn keyframe_edit_is_undoable_without_changing_another_clip() {
             clip: test.video_clip,
             parameter: crate::model::keyframe::StyleParameter::Opacity.into(),
             at: seconds(1.0),
-            value: 25.0,
+            value: 25.0.into(),
         },
     );
     assert_eq!(

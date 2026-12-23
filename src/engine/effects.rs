@@ -3,35 +3,42 @@
 use crate::model::{
     creative::{EffectInstance, EffectKind},
     effects::{BuiltInEffect, BuiltInTransition},
-    lut::LUT_STRENGTH,
     time::Time,
 };
+use effect_catalog::Settings;
 use media_engine::timeline::{AudioEffect, ColorAdjust, Rgba, TransitionKind, VideoEffect};
 
-/// Значение ручки эффекта в момент `at` от начала клипа.
-fn number(instance: &EffectInstance, key: &str, at: Time) -> f64 {
-    let value = instance.value_at(key, at);
-    debug_assert!(value.is_some(), "у эффекта нет ручки {key}");
+/// Числовая ручка эффекта в момент `at` от начала клипа.
+fn number(instance: &EffectInstance, name: &str, at: Time) -> f64 {
+    let mut knobs = instance.kind().knobs().iter();
+    let knob = knobs.find(|knob| knob.id().as_str() == name);
+    let value = knob.and_then(|knob| instance.value_at(knob.id(), at)?.number());
+    debug_assert!(value.is_some(), "у эффекта нет числа {name}");
     f64::from(value.unwrap_or_default())
+}
+
+/// Эффект, который движок знает по имени.
+fn built_in(settings: &Settings) -> Option<BuiltInEffect> {
+    BuiltInEffect::from_key(settings.effect().id().as_str())
 }
 
 /// Эффект изображения в момент `at` от начала клипа. `None` — эффект звуковой или неизвестный
 /// этой версии; от момента это не зависит.
 pub(super) fn video_effect(instance: &EffectInstance, at: Time) -> Option<VideoEffect> {
-    let settings = match instance.kind() {
-        EffectKind::BuiltIn(settings) => settings,
+    let effect = match instance.kind() {
+        EffectKind::Catalog(settings) => built_in(settings)?,
         EffectKind::Lut(settings) => {
             return Some(VideoEffect::Lut {
                 table: settings.table().clone(),
                 input: settings.input(),
-                strength: number(instance, LUT_STRENGTH, at) / 100.0,
+                strength: number(instance, "strength", at) / 100.0,
             });
         }
-        EffectKind::Unknown { .. } => return None,
+        EffectKind::Unknown(_) => return None,
     };
     let number = |key| number(instance, key, at);
     let share = |key| number(key) / 100.0;
-    Some(match settings.effect() {
+    Some(match effect {
         BuiltInEffect::GaussianBlur => VideoEffect::GaussianBlur {
             radius: number("radius"),
         },
@@ -73,11 +80,11 @@ pub(super) fn video_effect(instance: &EffectInstance, at: Time) -> Option<VideoE
 /// Эффект звука в момент `at` от начала клипа. `None` — эффект изображения или неизвестный
 /// этой версии.
 pub(super) fn audio_effect(instance: &EffectInstance, at: Time) -> Option<AudioEffect> {
-    let EffectKind::BuiltIn(settings) = instance.kind() else {
+    let EffectKind::Catalog(settings) = instance.kind() else {
         return None;
     };
     let number = |key| number(instance, key, at);
-    Some(match settings.effect() {
+    Some(match built_in(settings)? {
         BuiltInEffect::Equalizer => AudioEffect::Equalizer {
             low_db: number("low"),
             mid_db: number("mid"),
@@ -144,12 +151,12 @@ fn pure_hue(degrees: f64) -> Rgba {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{effects::EffectSettings, ids::EffectId};
+    use crate::model::ids::EffectId;
 
     #[test]
     fn every_effect_has_exactly_one_engine_side() {
         for effect in BuiltInEffect::ALL {
-            let kind = EffectKind::BuiltIn(EffectSettings::new(effect));
+            let kind = EffectKind::from(effect);
             let instance = EffectInstance::new(EffectId::from_value(1), kind);
             assert_ne!(
                 video_effect(&instance, Time::ZERO).is_some(),

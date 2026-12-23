@@ -203,7 +203,7 @@ fn canvas_move_updates_an_existing_position_keyframe_at_the_playhead() {
             clip,
             parameter: StyleParameter::PositionX.into(),
             at: Time::ZERO,
-            value: 0.0,
+            value: 0.0.into(),
         },
     )]);
     let context = Context::default();

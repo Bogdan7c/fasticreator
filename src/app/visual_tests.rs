@@ -139,10 +139,11 @@ fn selected_video(ui: &mut Harness<'_, EditorApp>) -> crate::model::ids::ClipId 
 fn animate(ui: &mut Harness<'_, EditorApp>, clip: ClipId) {
     use crate::editor::EditorCommand;
     use crate::model::creative::EffectKind;
-    use crate::model::effects::{BuiltInEffect, EffectSettings};
+    use crate::model::effects::BuiltInEffect;
     use crate::model::keyframe::{EasingPreset, KeyframeParameter, StyleParameter};
     use crate::model::time::Time;
-    let blur = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::GaussianBlur));
+    use crate::test_support::knob;
+    let blur = EffectKind::from(BuiltInEffect::GaussianBlur);
     ui.state_mut().add_effect_to_selection(blur);
     let document = ui.state().document();
     let clip_now = document.clip(clip).unwrap();
@@ -150,7 +151,7 @@ fn animate(ui: &mut Harness<'_, EditorApp>, clip: ClipId) {
     let end = clip_now.duration();
     let knob = KeyframeParameter::Effect {
         effect,
-        key: "radius",
+        key: knob("radius"),
     };
     let mut commands = Vec::new();
     for (parameter, from, to) in [
@@ -163,7 +164,7 @@ fn animate(ui: &mut Harness<'_, EditorApp>, clip: ClipId) {
                 clip,
                 parameter,
                 at,
-                value,
+                value: value.into(),
             });
         }
     }

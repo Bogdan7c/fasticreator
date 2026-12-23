@@ -20,8 +20,8 @@ use crate::engine::build_timeline;
 use crate::engine::plan::PlaybackPlan;
 use crate::model::creative::TransitionKind;
 use crate::model::creative::{EffectInstance, EffectKind};
+use crate::model::effects::BuiltInEffect;
 use crate::model::effects::BuiltInTransition;
-use crate::model::effects::{BuiltInEffect, EffectSettings};
 use crate::model::ids::ClipId;
 use crate::model::keyframe::{Curve, CurveHandle, Easing, KeyframeParameter, StyleParameter};
 use crate::model::lut::LutSettings;
@@ -48,6 +48,7 @@ use crate::state::timeline::TimelineTool;
 use crate::test_support::{TempDir, lut_named};
 use crate::ui::editor_request::{EditPoint, EditorActionRequest, RangeEdit};
 use color::{LutInput, Profile};
+use effect_catalog::KnobKind;
 use egui::{Modifiers, PointerButton, Pos2, Rect};
 use egui_kittest::kittest::Queryable as _;
 use media_engine::timeline::VoiceShelf;
@@ -174,11 +175,11 @@ fn animate_effect(window: &mut Window, dice: &mut Dice, clip: ClipId) -> String 
     let existing = |window: &mut Window| {
         let effects = window.app().document().clip(clip)?.effects();
         let effect = effects.instances().first()?;
-        Some((effect.id(), effect.kind().parameters().first()?.key))
+        Some((effect.id(), effect.kind().knobs().first()?.id()))
     };
     if existing(window).is_none() {
         let kind = if dice.roll(2) == 0 {
-            EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::GaussianBlur))
+            EffectKind::from(BuiltInEffect::GaussianBlur)
         } else {
             let input = dice.pick(&[LutInput::Screen, LutInput::Log(Profile::LogC4)]);
             EffectKind::Lut(LutSettings::new(lut_named("look"), input))
@@ -191,7 +192,7 @@ fn animate_effect(window: &mut Window, dice: &mut Dice, clip: ClipId) -> String 
             clip,
             parameter: KeyframeParameter::Effect { effect, key },
             at: seconds(f64::from(dice.between(0.0, 3.0))),
-            value: dice.between(0.0, 200.0),
+            value: dice.between(0.0, 200.0).into(),
         };
         let action = EditorAction::Command(key);
         window.app().apply_actions(vec![action]);
@@ -262,7 +263,7 @@ fn edit_mask(window: &mut Window, dice: &mut Dice, clip: ClipId) -> String {
                     clip,
                     parameter: KeyframeParameter::Mask { mask, parameter },
                     at,
-                    value: dice.between(0.0, 300.0),
+                    value: dice.between(0.0, 300.0).into(),
                 };
                 let told = format!("{command:?}");
                 let action = EditorAction::Command(command);
@@ -303,7 +304,7 @@ fn free_step(window: &mut Window, dice: &mut Dice) -> String {
             clip,
             parameter: dice.pick(&[StyleParameter::Scale.into(), StyleParameter::Opacity.into()]),
             at: seconds(f64::from(dice.between(0.0, 3.0))),
-            value: dice.between(10.0, 100.0),
+            value: dice.between(10.0, 100.0).into(),
         },
         (9, Some(clip)) => return animate_effect(window, dice, clip),
         (11..=13, Some(clip)) => return edit_mask(window, dice, clip),
@@ -523,18 +524,20 @@ fn track_effect_change(effects: &[EffectInstance], dice: &mut Dice) -> TrackEffe
         BuiltInEffect::LowPass,
     ];
     if effects.is_empty() || dice.roll(3) == 0 {
-        let settings = EffectSettings::new(dice.pick(&sounding));
-        return TrackEffectChange::Add(EffectKind::BuiltIn(settings));
+        return TrackEffectChange::Add(EffectKind::from(dice.pick(&sounding)));
     }
     let known = &effects[dice.roll(effects.len())];
     let effect = known.id();
     match (dice.roll(3), known.kind()) {
         (0, _) => TrackEffectChange::Remove(effect),
-        (1, EffectKind::BuiltIn(settings)) => {
-            let knobs = settings.effect().parameters();
-            let knob = &knobs[dice.roll(knobs.len())];
-            let value = dice.between(knob.min as f32, knob.max as f32).round() as i32;
-            let kind = EffectKind::BuiltIn(settings.with_value(knob.key, value));
+        (1, kind) => {
+            let knob = &kind.knobs()[dice.roll(kind.knobs().len())];
+            let KnobKind::Number(number) = knob.kind() else {
+                panic!("у звука только числа");
+            };
+            let limits = number.limits();
+            let value = dice.between(limits.least, limits.most).round();
+            let kind = kind.with_value(knob.id(), &value.into()).unwrap();
             TrackEffectChange::Adjust { effect, kind }
         }
         _ => TrackEffectChange::Switch {
@@ -988,7 +991,7 @@ fn a_keyframe_follows_the_hand() {
             clip,
             parameter: parameter.into(),
             at: seconds(at),
-            value,
+            value: value.into(),
         })
     });
     window.app().apply_actions(keys.to_vec());

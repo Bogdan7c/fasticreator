@@ -72,11 +72,11 @@ impl NumberValue {
 /// Правила задаются именованными методами, чтобы вызов читался на месте:
 /// `NumberSpec::new("speed", "Speed").suffix("x").step(0.01).decimals(2)`.
 #[derive(Debug, Clone)]
-pub struct NumberSpec {
+pub struct NumberSpec<'a> {
     // Постоянная часть идентификатора поля: по ней egui помнит фокус и черновик набора.
     id_salt: &'static str,
     // Доступное имя поля: его читает программа чтения с экрана.
-    label: &'static str,
+    label: &'a str,
     // Единица измерения, дописываемая к числу при отображении.
     suffix: &'static str,
     // Допустимый диапазон: значения вне него не принимаются.
@@ -89,9 +89,9 @@ pub struct NumberSpec {
     width: f32,
 }
 
-impl NumberSpec {
+impl<'a> NumberSpec<'a> {
     /// Правила по умолчанию: целое число, шаг 1, широкий допустимый диапазон.
-    pub fn new(id_salt: &'static str, label: &'static str) -> Self {
+    pub fn new(id_salt: &'static str, label: &'a str) -> Self {
         Self {
             id_salt,
             label,
@@ -236,7 +236,7 @@ struct DragOrigin {
 /// Числовое поле: значение приходит из документа, а решение об изменении принимает панель.
 pub struct NumberField<'a> {
     // Правила поля: текст, шаг, диапазон и ширина.
-    spec: NumberSpec,
+    spec: NumberSpec<'a>,
     // Текущее значение: одно число или общее состояние нескольких объектов.
     value: NumberValue,
     // Конфиг нужен для цветов и размеров поля.
@@ -245,7 +245,7 @@ pub struct NumberField<'a> {
 
 impl<'a> NumberField<'a> {
     /// Собрать поле из правил и текущего значения.
-    pub fn new(spec: NumberSpec, value: NumberValue, config: &'a AppConfig) -> Self {
+    pub fn new(spec: NumberSpec<'a>, value: NumberValue, config: &'a AppConfig) -> Self {
         // Значение приходит снаружи: поле его не хранит и не меняет.
         Self {
             spec,
@@ -848,7 +848,7 @@ mod tests {
     }
 
     // Правила поля скорости: дробное значение с сотыми долями и единицей «x».
-    fn speed_spec() -> NumberSpec {
+    fn speed_spec() -> NumberSpec<'static> {
         NumberSpec::new("speed", "Speed")
             .suffix("x")
             .range(0.1..=4.0)

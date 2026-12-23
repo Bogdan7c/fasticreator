@@ -2,12 +2,9 @@
 use super::super::{ClipEdge, Speed, TrackState};
 use super::*;
 use crate::model::{
-    creative::EffectKind,
-    effects::{BuiltInEffect, EffectSettings},
-    fixtures::FixtureId,
-    keyframe::EasingPreset,
+    creative::EffectKind, effects::BuiltInEffect, fixtures::FixtureId, keyframe::EasingPreset,
 };
-use crate::test_support::fixture_project;
+use crate::test_support::{fixture_project, knob, tuned};
 
 fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).expect("test time")
@@ -18,11 +15,11 @@ fn seconds(value: f64) -> Time {
 fn animated() -> (Project, ClipId, KeyframeParameter) {
     let mut project = fixture_project(FixtureId::Demo);
     let id = project.tracks()[2].clips()[0].id();
-    let blur = EffectKind::BuiltIn(EffectSettings::new(BuiltInEffect::GaussianBlur));
+    let blur = EffectKind::from(BuiltInEffect::GaussianBlur);
     let effect = project.add_clip_effect(id, blur).unwrap();
     let radius = KeyframeParameter::Effect {
         effect,
-        key: "radius",
+        key: knob("radius"),
     };
     let end = project.clip(id).unwrap().duration();
     for (parameter, from, to) in [
@@ -48,7 +45,7 @@ fn shown(clip: &Clip, moments: &[Time]) -> Vec<f32> {
     moments
         .iter()
         .flat_map(|at| parameters.iter().map(|item| clip.parameter_at(*item, *at)))
-        .map(|value| value.expect("ручка есть у клипа"))
+        .map(|value| value.expect("ручка есть у клипа").number().expect("число"))
         .collect()
 }
 
@@ -129,7 +126,10 @@ fn a_still_frame_keeps_the_seen_values_and_no_animation() {
     let seen = shown(&clip, &[at]);
     assert_eq!(frozen.style().opacity, seen[0]);
     let effect = &frozen.effects().instances()[0];
-    assert_eq!(effect.value_at("radius", Time::ZERO), Some(seen[1].round()));
+    assert_eq!(
+        effect.value_at(knob("radius"), Time::ZERO),
+        Some(seen[1].into())
+    );
     // Команда стоп-кадра пользуется этим же.
     assert!(!project.clips_animated_after_freeze(id, at));
 }
@@ -157,7 +157,10 @@ fn the_last_key_leaves_its_value_behind() {
             .unwrap();
         let clip = project.clip(id).unwrap();
         assert_eq!(clip.keyframe_track(parameter), None);
-        assert_eq!(clip.parameter_at(parameter, clip.start()), Some(70.0));
+        assert_eq!(
+            clip.parameter_at(parameter, clip.start()),
+            Some(70.0.into())
+        );
     }
 }
 
@@ -167,7 +170,7 @@ fn stopping_animation_leaves_the_named_value() {
     project.stop_clip_animation(id, radius, 33.0).unwrap();
     let clip = project.clip(id).unwrap();
     assert_eq!(clip.keyframe_track(radius), None);
-    assert_eq!(clip.parameter_at(radius, clip.end()), Some(33.0));
+    assert_eq!(clip.parameter_at(radius, clip.end()), Some(33.0.into()));
     assert!(clip.is_animated(), "соседняя ручка осталась анимированной");
     let refused = project.stop_clip_animation(id, radius, 1.0);
     assert_eq!(
@@ -184,7 +187,10 @@ fn refused_edits_change_nothing() {
     let KeyframeParameter::Effect { effect, .. } = radius else {
         panic!("радиус — ручка эффекта")
     };
-    let unknown = KeyframeParameter::Effect { effect, key: "?" };
+    let unknown = KeyframeParameter::Effect {
+        effect,
+        key: knob("missing"),
+    };
     for (parameter, at, value, reason) in [
         (radius, late, 1.0, KeyframeError::OutsideClip),
         (
@@ -212,7 +218,7 @@ fn refused_edits_change_nothing() {
         .set_clip_keyframe(id, radius, Time::ZERO, 9000.0)
         .unwrap();
     let shown = project.clip(id).unwrap().parameter_at(radius, clip.start());
-    assert_eq!(shown, Some(200.0));
+    assert_eq!(shown, Some(200.0.into()));
 
     let track = project.track_of_clip(id).unwrap().id();
     let lock = TrackState::Lock(true);
@@ -230,13 +236,11 @@ fn replacing_the_effect_drops_keys_of_the_old_one() {
     let KeyframeParameter::Effect { effect, .. } = radius else {
         panic!("радиус — ручка эффекта")
     };
-    let kind = |effect, key, value| {
-        EffectKind::BuiltIn(EffectSettings::new(effect).with_value(key, value))
-    };
-    let same = kind(BuiltInEffect::GaussianBlur, "radius", 5);
+    let kind = |effect, key, value| tuned(effect, key, value);
+    let same = kind(BuiltInEffect::GaussianBlur, "radius", 5.0);
     project.set_clip_effect_kind(id, effect, same).unwrap();
     assert!(project.clip(id).unwrap().keyframe_track(radius).is_some());
-    let other = kind(BuiltInEffect::Tint, "strength", 5);
+    let other = kind(BuiltInEffect::Tint, "strength", 5.0);
     project.set_clip_effect_kind(id, effect, other).unwrap();
     assert!(project.clip(id).unwrap().keyframe_track(radius).is_none());
 }
