@@ -4,6 +4,7 @@
 //! такие же настройки, как встроенный.
 
 use super::color_button::{Alpha, color_button};
+use super::color_tools;
 use super::keys::keyframe_controls;
 use super::knob_owner::KnobOwner;
 use super::rows::{
@@ -12,6 +13,7 @@ use super::rows::{
 };
 use super::selection_view::PropertyValue;
 use super::shape_knobs::{curve_row, gradient_row, grid_row};
+use super::tool_pages::open_page;
 use super::wheels::{self, scope_kind, tones_row};
 use crate::config::AppConfig;
 use crate::model::keyframe::KeyframeParameter;
@@ -54,24 +56,39 @@ pub(super) struct Row {
 }
 
 pub(super) fn show(ui: &mut Ui, panel: &KnobPanel<'_>, edits: &mut Edits) {
-    for section in sections(panel.owner.shown_knobs()) {
+    let knobs = open_page(ui, panel, panel.owner.shown_knobs());
+    for section in sections(knobs) {
         let is_open = match section.title {
             Some(title) => group_header(ui, title, panel.config),
             None => true,
         };
         if is_open {
-            // Соседние круги рисуются вместе, остальные ручки — своей строкой.
-            let is_wheel = |knob: &Knob| matches!(knob.kind(), KnobKind::Wheel(_));
-            for run in section.knobs.chunk_by(|a, b| is_wheel(a) && is_wheel(b)) {
-                if run.iter().any(|knob| is_wheel(knob)) {
-                    wheels::show(ui, panel, run, edits);
-                    continue;
-                }
-                for knob in run {
-                    show_knob(ui, panel, knob, edits);
+            for run in section.knobs.chunk_by(|a, b| stand_together(a, b)) {
+                match run {
+                    [first, ..] if matches!(first.kind(), KnobKind::Wheel(_)) => {
+                        wheels::show(ui, panel, run, edits);
+                    }
+                    [first, ..] if matches!(first.kind(), KnobKind::Range(_)) => {
+                        color_tools::ranges(ui, panel, run, edits);
+                    }
+                    [_, _, ..] => color_tools::graph(ui, panel, run, edits),
+                    [knob] => show_knob(ui, panel, knob, edits),
+                    [] => {}
                 }
             }
         }
+    }
+}
+
+/// Рисуются ли соседние ручки вместе: круги рядом, диапазоны под общими кружками, кривые одного
+/// графика — на нём. Остальные стоят каждая своей строкой.
+fn stand_together(left: &Knob, right: &Knob) -> bool {
+    match (left.kind(), right.kind()) {
+        (KnobKind::Wheel(_), KnobKind::Wheel(_)) | (KnobKind::Range(_), KnobKind::Range(_)) => true,
+        (KnobKind::Curve(left), KnobKind::Curve(right)) => {
+            left.graph().is_some() && left.graph() == right.graph()
+        }
+        _ => false,
     }
 }
 
@@ -138,7 +155,7 @@ fn group_header(ui: &mut Ui, title: &str, config: &AppConfig) -> bool {
     !is_folded
 }
 
-fn show_knob(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, edits: &mut Edits) {
+pub(super) fn show_knob(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, edits: &mut Edits) {
     let KnobPanel {
         config,
         owner,
@@ -173,6 +190,12 @@ fn show_knob(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, edits: &mut Edits)
         }
         (KnobKind::Tones(tones), KnobValue::Vector2(borders)) => {
             Some(tones_row(ui, panel, knob, tones, borders, edits))
+        }
+        (KnobKind::Range(range), KnobValue::Vector4(value)) => Some(color_tools::range_rows(
+            ui, panel, knob, range, value, edits,
+        )),
+        (KnobKind::Warper(_), KnobValue::Grid(grid)) => {
+            Some(color_tools::warper(ui, panel, knob, &grid, edits))
         }
         (KnobKind::Vector(vector), value) => vector_row(ui, panel, knob, vector, value, edits),
         // Значение другого вида документ не принимает.

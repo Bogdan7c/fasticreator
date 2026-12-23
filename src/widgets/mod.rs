@@ -31,5 +31,6 @@ pub mod fader;
 pub mod letter_art;
 pub mod level_meter;
 pub mod segmented;
+pub mod swatches;
 pub mod tone_strip;
 pub mod wheel;

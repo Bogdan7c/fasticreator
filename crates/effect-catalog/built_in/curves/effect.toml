@@ -10,27 +10,39 @@ id = "master"
 name = "Master"
 about = "Left to right: from shadows to highlights. Pull a point up to make those tones brighter"
 type = "curve"
+axis = "tone"
+graph = "Tone"
+scope = "waveform"
 
 [[knob]]
 id = "red"
 name = "Red"
 about = "Up adds red, down adds cyan"
-group = "Channels"
 type = "curve"
+axis = "tone"
+graph = "Tone"
+scope = "parade"
+color = "#e0584f"
 
 [[knob]]
 id = "green"
 name = "Green"
 about = "Up adds green, down adds magenta"
-group = "Channels"
 type = "curve"
+axis = "tone"
+graph = "Tone"
+scope = "parade"
+color = "#57b26a"
 
 [[knob]]
 id = "blue"
 name = "Blue"
 about = "Up adds blue, down adds yellow"
-group = "Channels"
 type = "curve"
+axis = "tone"
+graph = "Tone"
+scope = "parade"
+color = "#5b8def"
 
 [[pass]]
 shader = "curves.wgsl"

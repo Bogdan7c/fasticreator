@@ -59,6 +59,37 @@ fn grid_weights(along: f32) -> vec4f {
     );
 }
 
+// Узел сетки, свёрнутой в круг: столбцы идут по кругу, строки — от середины к краю. Сама
+// середина неподвижна.
+fn ring_node(start: u32, size: vec2i, column: i32, ring: i32) -> vec2f {
+    if ring < 0 { return vec2f(0.0); }
+    let around = (column + size.x) % size.x;
+    return program.tables[start + 1u + u32(min(ring, size.y - 1) * size.x + around)].xy;
+}
+
+// Насколько сдвинута точка круга `place`: середина круга в нуле, край на единице. Первый столбец
+// смотрит по оси x, дальше узлы идут к оси y. За краем сдвиг такой же, как на краю.
+fn grid_around(grid: Grid, place: vec2f) -> vec2f {
+    let start = u32(grid.grid);
+    let reach = length(place);
+    if program.tables[start].z == 0.0 || reach < 1e-6 { return vec2f(0.0); }
+    let size = vec2i(program.tables[start].xy);
+    let turn = fract(atan2(place.y, place.x) / 6.283185307) * f32(size.x);
+    let column = min(i32(turn), size.x - 1);
+    // Нулевое кольцо — середина.
+    let depth = min(reach, 1.0) * f32(size.y);
+    let ring = min(i32(depth), size.y - 1);
+    let across = grid_weights(turn - f32(column));
+    let along = grid_weights(depth - f32(ring));
+    var shift = vec2f(0.0);
+    for (var step = 0; step < 4; step += 1) {
+        for (var side = 0; side < 4; side += 1) {
+            shift += ring_node(start, size, column + side - 1, ring + step - 2) * across[side] * along[step];
+        }
+    }
+    return shift;
+}
+
 // Насколько сдвинута точка картинки `uv`: плавно между узлами.
 fn grid_at(grid: Grid, uv: vec2f) -> vec2f {
     let start = u32(grid.grid);

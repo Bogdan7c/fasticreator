@@ -1845,6 +1845,8 @@ mod effect_layer_tests;
 #[cfg(test)]
 mod clean_voice_tests;
 #[cfg(test)]
+mod color_tool_tests;
+#[cfg(test)]
 mod editing_tests;
 #[cfg(test)]
 mod effect_list_tests;

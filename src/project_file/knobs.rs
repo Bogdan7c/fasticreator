@@ -3,7 +3,7 @@
 //! Вид значения узнаётся по самой записи, а не по описанию эффекта: файл читается и там, где
 //! этого эффекта нет, и его ручки доживают до возвращения.
 use super::error::LoadError;
-use effect_catalog::{Curve, Gradient, GradientStop, Grid, Id, KnobValue, KnobValues};
+use effect_catalog::{Curve, CurveEnds, Gradient, GradientStop, Grid, Id, KnobValue, KnobValues};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -31,6 +31,10 @@ pub enum KnobValueFile {
     },
     Curve {
         curve: Vec<[f32; 2]>,
+    },
+    /// Кривая по кругу оттенков: правый край продолжается левым.
+    AroundCurve {
+        around: Vec<[f32; 2]>,
     },
     Gradient {
         gradient: Vec<StopFile>,
@@ -67,9 +71,13 @@ pub(super) fn knob_value_file(value: &KnobValue) -> KnobValueFile {
         KnobValue::Vector2(vector) => KnobValueFile::Vector2 { vector: *vector },
         KnobValue::Vector3(vector) => KnobValueFile::Vector3 { vector: *vector },
         KnobValue::Vector4(vector) => KnobValueFile::Vector4 { vector: *vector },
-        KnobValue::Curve(curve) => KnobValueFile::Curve {
-            curve: curve.points().to_vec(),
-        },
+        KnobValue::Curve(curve) => {
+            let points = curve.points().to_vec();
+            match curve.ends() {
+                CurveEnds::Open => KnobValueFile::Curve { curve: points },
+                CurveEnds::Joined => KnobValueFile::AroundCurve { around: points },
+            }
+        }
         KnobValue::Gradient(gradient) => {
             let stops = gradient.stops().iter();
             let stops = stops.map(|GradientStop { at, color }| StopFile {
@@ -104,6 +112,10 @@ pub(super) fn knob_value_of(file: &KnobValueFile) -> Result<KnobValue, LoadError
         KnobValueFile::Vector4 { vector } => KnobValue::Vector4(*vector),
         KnobValueFile::Curve { curve } => {
             KnobValue::Curve(Curve::new(curve.clone()).ok_or_else(broken)?)
+        }
+        KnobValueFile::AroundCurve { around } => {
+            let curve = Curve::with_ends(around.clone(), CurveEnds::Joined);
+            KnobValue::Curve(curve.ok_or_else(broken)?)
         }
         KnobValueFile::Gradient { gradient } => {
             let stops = gradient.iter().map(|StopFile { at, color }| GradientStop {

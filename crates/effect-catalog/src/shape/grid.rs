@@ -10,9 +10,9 @@ pub struct Grid {
 
 impl Grid {
     pub const FEWEST: usize = 2;
-    pub const MOST: usize = 9;
+    pub const MOST: usize = 12;
 
-    /// `None` — узлов не столько, сторона вне 2…9 либо это не числа.
+    /// `None` — узлов не столько, сторона вне 2…12 либо это не числа.
     pub fn new([columns, rows]: [usize; 2], shifts: Vec<[f32; 2]>) -> Option<Self> {
         let is_side = |side: usize| (Self::FEWEST..=Self::MOST).contains(&side);
         let is_fitting = is_side(columns)
@@ -78,7 +78,7 @@ mod tests {
         assert_eq!(rest.with_shift(12, [0.0; 2]), None);
         assert_eq!(rest.with_shift(0, [f32::NAN, 0.0]), None);
         assert_eq!(Grid::at_rest([1, 3]), None);
-        assert_eq!(Grid::at_rest([10, 3]), None);
+        assert_eq!(Grid::at_rest([13, 3]), None);
         assert_eq!(Grid::new([2, 2], vec![[0.0; 2]; 3]), None);
         let other = Grid::at_rest([3, 4]).unwrap();
         assert_eq!(moved.blended(&other, 0.5), moved);

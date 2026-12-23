@@ -17,7 +17,7 @@ use crate::project_file::{
     write::encode,
 };
 use crate::test_support::{knob, sample_effect, tuned};
-use effect_catalog::{Curve, Gradient, GradientStop, Grid, KnobValue, KnobValues};
+use effect_catalog::{Curve, CurveEnds, Gradient, GradientStop, Grid, KnobValue, KnobValues};
 use serde_json::{Value, json};
 
 /// Слой эффекта на весь монтаж: ему не нужен файл с картинкой.
@@ -80,6 +80,12 @@ fn every_kind_of_value_survives_the_file() {
         (
             knob("curve"),
             KnobValue::Curve(Curve::new(vec![[0.0, 0.25], [0.3, -1.0]]).unwrap()),
+        ),
+        (
+            knob("around"),
+            KnobValue::Curve(
+                Curve::with_ends(vec![[0.0, 0.25], [0.3, -1.0]], CurveEnds::Joined).unwrap(),
+            ),
         ),
         (
             knob("gradient"),

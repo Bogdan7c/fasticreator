@@ -1,6 +1,6 @@
 //! Кривая, градиент и сетка в том виде, в котором их читает `tables.wgsl`.
 use super::fusion::{Table, TableKind};
-use effect_catalog::{ColorSpace, Curve, Gradient, Grid};
+use effect_catalog::{ColorSpace, Curve, Gradient, Grid, WarperKnob};
 use gpu::EmbeddedShader;
 
 pub(super) const HELPERS: EmbeddedShader = EmbeddedShader {
@@ -15,8 +15,10 @@ const CURVE_SAMPLES: usize = 256;
 /// Размеры таблиц для шейдера.
 pub(super) fn constants() -> String {
     format!(
-        "const CURVE_SAMPLES = {CURVE_SAMPLES}.0;\nconst GRADIENT_STOPS = {}u;",
-        Gradient::MOST_STOPS
+        "const CURVE_SAMPLES = {CURVE_SAMPLES}.0;\nconst GRADIENT_STOPS = {}u;\n\
+         const WARPER_REACH = {:?};",
+        Gradient::MOST_STOPS,
+        WarperKnob::REACH
     )
 }
 
@@ -36,10 +38,12 @@ pub(super) fn of_gradient(gradient: &Gradient, space: ColorSpace) -> Table {
     Table::new(TableKind::Gradient, [header].into_iter().chain(stops))
 }
 
-/// Столбцы и строки, а за ними сдвиги узлов.
+/// Столбцы, строки и сдвинут ли хоть один узел, а за ними сдвиги.
 pub(super) fn of_grid(grid: &Grid) -> Table {
     let [columns, rows] = grid.size();
-    let header = [columns as f32, rows as f32, 0.0, 0.0];
+    let is_moved = grid.shifts().iter().flatten().any(|part| *part != 0.0);
+    let is_moved = f32::from(u8::from(is_moved));
+    let header = [columns as f32, rows as f32, is_moved, 0.0];
     let shifts = grid.shifts().iter().map(|[x, y]| [*x, *y, 0.0, 0.0]);
     Table::new(TableKind::Grid, [header].into_iter().chain(shifts))
 }

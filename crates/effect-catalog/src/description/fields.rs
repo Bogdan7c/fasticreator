@@ -82,6 +82,8 @@ pub(super) struct KnobFields {
     pub about: String,
     #[serde(rename = "type")]
     pub kind: String,
+    /// Вкладка, на которой стоит ручка.
+    pub page: Option<String>,
     pub group: Option<String>,
     pub default: Option<Value>,
     pub slider: Option<[f64; 2]>,
@@ -96,6 +98,12 @@ pub(super) struct KnobFields {
     pub course: Option<CourseField>,
     /// Цвета концов ползунка.
     pub colors: Option<[String; 2]>,
+    /// Что отложено у кривой слева направо.
+    pub axis: Option<AxisField>,
+    /// Имя графика: кривые с одним именем рисуются вместе.
+    pub graph: Option<String>,
+    /// Цвет линии кривой.
+    pub color: Option<String>,
     pub scope: Option<ScopeField>,
     pub animate: Option<AnimateField>,
     #[serde(default)]
@@ -144,6 +152,14 @@ pub(super) enum SpaceField {
 pub(super) enum CourseField {
     Steady,
     Peak,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum AxisField {
+    Tone,
+    Hue,
+    Saturation,
 }
 
 #[derive(Clone, Copy, Deserialize)]

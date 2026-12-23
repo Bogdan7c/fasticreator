@@ -5,7 +5,7 @@ mod curve;
 mod gradient;
 mod grid;
 
-pub use curve::Curve;
+pub use curve::{Curve, CurveEnds};
 pub use gradient::{Gradient, GradientStop};
 pub use grid::Grid;
 

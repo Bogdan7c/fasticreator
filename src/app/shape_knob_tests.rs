@@ -49,21 +49,19 @@ pub(super) fn value(window: &Window, clip: ClipId, name: &str) -> KnobValue {
 
 /// Редактор ручки, прокрученный в видимую часть панели.
 pub(super) fn editor(window: &mut Window, name: &str) -> Rect {
-    let find = |window: &Window| {
-        window
-            .harness
-            .get_by_role_and_label(Role::Button, name)
-            .rect()
-    };
-    window
-        .harness
-        .get_by_role_and_label(Role::Button, name)
-        .scroll_to_me();
+    // У сегмента, который открывает редактор, имя то же, но он ниже.
+    fn find<'a>(window: &'a Window, name: &'a str) -> egui_kittest::Node<'a> {
+        let found = window.harness.get_all_by_role_and_label(Role::Button, name);
+        found
+            .max_by(|a, b| a.rect().height().total_cmp(&b.rect().height()))
+            .unwrap()
+    }
+    find(window, name).scroll_to_me();
     // Прокрутка плавная.
     for _ in 0..30 {
         window.settle();
     }
-    find(window)
+    find(window, name).rect()
 }
 
 fn curve(window: &Window, clip: ClipId) -> Vec<[f32; 2]> {

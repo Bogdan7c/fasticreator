@@ -29,6 +29,8 @@ mod colour_tests;
 #[cfg(test)]
 mod correction_tests;
 #[cfg(test)]
+mod correction_tools_tests;
+#[cfg(test)]
 mod exposure_tests;
 #[cfg(test)]
 mod look_tests;

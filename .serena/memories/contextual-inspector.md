@@ -58,3 +58,7 @@
 - Shared corrections (`model/project/shared_effects.rs`, `model/creative/shared.rs`): linked copies marked with `SharedEffect{id, scope: Clips|Source}`; every effect mutator of a clip must go through `Project::edit_shared` (it spreads constants, name, switch, masks; keys/place/folder stay per clip). Locked tracks are skipped and catch up. Source scope keeps a template in `MediaSource.corrections`, applied by `dress_new_clip` in `add_clip`.
 - `inspector/applies_to.rs`: `EditedClips` = first selected clip + the others; "Applies to" row; in multi-selection only effects shared by all selected are editable, others offer "Apply to all". Tests: `app/shared_effect_tests.rs`, `model/project/shared_effects_tests.rs`.
 - Clip chip shows the number of working effects (`widgets/clip.rs::EffectCount`).
+
+- Tool tabs inside an effect: knob field `page` (`effect.toml`) → `ui/inspector/tool_pages.rs::open_page`; the open page and the chosen knob of a row live in egui temp memory, shared by all effects of the kind. `knobs.rs::stand_together` decides which neighbours are drawn as one block (wheels, ranges, curves with one `graph`). Blocks: `color_tools.rs` (graph, ranges, warper, title row with reset), widgets `widgets/shapes/{curve,backdrop,warper}.rs`, `widgets/swatches.rs`.
+- Tabs, segments and swatches are AccessKit `Button`s; a segment and its editor may share a name — tests take the lower/taller one.
+- Curves around the hue circle are `CurveEnds::Joined` values (`{"around": …}` in the project file); keep the ends with `Curve::with_points`.

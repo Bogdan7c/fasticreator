@@ -88,6 +88,7 @@ pub(super) fn constants() -> &'static str {
             ("FILM_VIVID_BEND", color::FILM_VIVID_BEND),
             ("REFERENCE_WHITE_NITS", color::REFERENCE_WHITE_NITS),
             ("HDR_PEAK_NITS", color::HDR_PEAK_NITS),
+            ("RED_TURN", color::red_turn()),
         ];
         let mut wgsl = String::new();
         for (name, value) in numbers {
@@ -97,7 +98,15 @@ pub(super) fn constants() -> &'static str {
         let _ = writeln!(wgsl, "const LUMA = vec3f({red:?}, {green:?}, {blue:?});");
         let to_film = color::conversion(color::WORKING, color::FILM_PRIMARIES);
         let from_film = color::conversion(color::FILM_PRIMARIES, color::WORKING);
-        for (name, matrix) in [("TO_FILM", to_film), ("FROM_FILM", from_film)] {
+        let matrices = [
+            ("TO_FILM", to_film),
+            ("FROM_FILM", from_film),
+            ("LIGHT_TO_CONES", color::TO_CONES),
+            ("CONES_TO_LIGHT", color::TO_CONES.inverse()),
+            ("CONES_TO_OKLAB", color::CONES_TO_OKLAB),
+            ("OKLAB_TO_CONES", color::CONES_TO_OKLAB.inverse()),
+        ];
+        for (name, matrix) in matrices {
             // WGSL складывает матрицу из столбцов.
             let columns = [0, 1, 2].map(|column| {
                 let [red, green, blue] = matrix.rows().map(|row| row[column]);

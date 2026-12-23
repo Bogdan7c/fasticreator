@@ -287,14 +287,19 @@ fn knob_numbers(knob: &Knob, value: &KnobValue, pixels_per_unit: f64) -> Option<
             Some(Value::One(number as f32))
         }
         (KnobKind::Color(knob), KnobValue::Color(color)) => Some(shader_color(*knob, *color)),
-        (KnobKind::Vector(_) | KnobKind::Wheel(_) | KnobKind::Tones(_), value) => plain(value),
+        (
+            KnobKind::Vector(_) | KnobKind::Wheel(_) | KnobKind::Tones(_) | KnobKind::Range(_),
+            value,
+        ) => plain(value),
         (KnobKind::Curve(_), KnobValue::Curve(curve)) => {
             Some(Value::Table(tables::of_curve(curve)))
         }
         (KnobKind::Gradient(knob), KnobValue::Gradient(gradient)) => {
             Some(Value::Table(tables::of_gradient(gradient, knob.space())))
         }
-        (KnobKind::Grid(_), KnobValue::Grid(grid)) => Some(Value::Table(tables::of_grid(grid))),
+        (KnobKind::Grid(_) | KnobKind::Warper(_), KnobValue::Grid(grid)) => {
+            Some(Value::Table(tables::of_grid(grid)))
+        }
         _ => None,
     }
 }

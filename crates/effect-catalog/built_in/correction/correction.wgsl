@@ -1,5 +1,6 @@
-// Правка цвета: экспозиция, баланс белого, контраст, четыре круга и насыщенность.
-// Всё считается в свете, а яркость меряется ступенями: ступень — это вдвое больше света.
+// Правка цвета. Инструменты работают в том порядке, в каком стоят их вкладки: круги с балансом и
+// контрастом, кривые, кривые по оттенку, диапазоны, сетка цвета.
+// Яркость меряется ступенями: ступень — это вдвое больше света.
 struct Params {
     exposure: f32,
     contrast: f32,
@@ -13,6 +14,31 @@ struct Params {
     highlights: vec3f,
     // Где кончаются тени и начинаются света, в ступенях от среднего серого.
     borders: vec2f,
+
+    // Кривые в шкале глаза: общая, только яркость и по каналам.
+    master: Curve,
+    luma: Curve,
+    red: Curve,
+    green: Curve,
+    blue: Curve,
+
+    // Кривые по оттенку, яркости и насыщенности. Ноль — цвет не меняется.
+    hue_turn: Curve,
+    hue_saturation: Curve,
+    hue_brightness: Curve,
+    tone_saturation: Curve,
+    vivid_saturation: Curve,
+
+    // Диапазоны: середина на круге оттенков, затем оттенок, насыщенность и яркость.
+    range_red: vec4f,
+    range_skin: vec4f,
+    range_yellow: vec4f,
+    range_green: vec4f,
+    range_cyan: vec4f,
+    range_blue: vec4f,
+    range_magenta: vec4f,
+
+    warper: Grid,
 }
 
 const MIDDLE_GRAY = 0.18;
@@ -22,6 +48,22 @@ const DARKEST = 1e-5;
 const SOFTNESS = 1.5;
 // Сколько ступеней даёт край круга на единицу цветности.
 const WHEEL_STRENGTH = 0.6;
+
+// На какую долю круга поворачивает оттенок край его кривой и край ползунка диапазона.
+const CURVE_TURN = 1.0 / 6.0;
+const RANGE_TURN = 1.0 / 8.0;
+// Сколько ступеней даёт край кривой «оттенок — яркость» и ползунка яркости диапазона.
+const HUE_STOPS = 2.0;
+const RANGE_STOPS = 1.5;
+// Правый край оси насыщенности: таков в Oklab чистый красный экрана.
+const VIVID = 0.42;
+// С этой насыщенности у цвета есть оттенок. У почти серого он случаен, и правка яркости по нему
+// раскрасила бы шум.
+const COLORLESS = 0.01;
+const COLORED = 0.06;
+// Сильнее этого кривая яркости цвет не умножает: дальше она добавляет серое, иначе шум в чёрном
+// стал бы цветным.
+const MOST_GAIN = 6.0;
 
 // Колбочки глаза (CAT16): в них белое меняет оттенок так же, как при другом освещении.
 const TO_CONES = mat3x3f(
@@ -98,8 +140,74 @@ fn saturated(color: vec3f, saturation: f32) -> vec3f {
     return decode(mix(vec3f(luminance(seen)), seen, 1.0 + saturation));
 }
 
+// Кривая яркости: цвет темнеет и светлеет, не меняя оттенка и насыщенности.
+fn relit(signal: vec3f, luma: Curve) -> vec3f {
+    let before = dot(signal, LUMA);
+    let wanted = curve_at(luma, before);
+    let gain = clamp(wanted / max(before, 1e-4), 0.0, MOST_GAIN);
+    return signal * gain + (wanted - before * gain);
+}
+
+fn curved(signal: vec3f, p: Params) -> vec3f {
+    let bent = curve_of(p.master, signal);
+    let channels = vec3f(curve_at(p.red, bent.r), curve_at(p.green, bent.g), curve_at(p.blue, bent.b));
+    return relit(channels, p.luma);
+}
+
+// Правка диапазонов для этого места на круге: между серединами соседей она плавно переходит от
+// одного к другому. Отдаёт оттенок, насыщенность и яркость.
+fn ranged(hue: f32, p: Params) -> vec3f {
+    let ranges = array<vec4f, 7>(
+        p.range_red, p.range_skin, p.range_yellow, p.range_green, p.range_cyan, p.range_blue, p.range_magenta,
+    );
+    for (var index = 0u; index < 7u; index += 1u) {
+        let near = ranges[index];
+        let next = ranges[(index + 1u) % 7u];
+        let width = fract(next.x - near.x);
+        let along = fract(hue - near.x);
+        if along <= width { return mix(near.yzw, next.yzw, smoothstep(0.0, width, along)); }
+    }
+    return vec3f(0.0);
+}
+
+fn turned(axes: vec2f, turn: f32) -> vec2f {
+    let angle = 6.283185307 * turn;
+    return vec2f(axes.x * cos(angle) - axes.y * sin(angle), axes.x * sin(angle) + axes.y * cos(angle));
+}
+
+// Правка по оттенку. `light` — цвет, `signal` — он же в шкале глаза.
+fn by_hue(light: vec3f, signal: vec3f, p: Params) -> vec3f {
+    let lab = to_oklab(light);
+    let hue = hue_of(lab);
+    let vivid = length(lab.yz) / max(lab.x, 1e-3);
+    let colored = smoothstep(COLORLESS, COLORED, vivid);
+
+    let turn = CURVE_TURN * curve_at(p.hue_turn, hue);
+    let ranges = ranged(fract(hue + turn), p);
+    let gain = (1.0 + curve_at(p.hue_saturation, hue))
+        * (1.0 + curve_at(p.tone_saturation, clamp(dot(signal, LUMA), 0.0, 1.0)))
+        * (1.0 + curve_at(p.vivid_saturation, min(vivid / VIVID, 1.0)))
+        * (1.0 + ranges.y);
+    let stops = colored * (HUE_STOPS * curve_at(p.hue_brightness, hue) + RANGE_STOPS * ranges.z);
+    let axes = turned(lab.yz, turn + RANGE_TURN * ranges.x) * max(gain, 0.0);
+    return from_oklab(vec3f(lab.x, axes)) * exp2(stops);
+}
+
+// Сетка цвета: точка на векторскопе едет вместе с узлами, яркость прежняя.
+fn warped(signal: vec3f, grid: Grid) -> vec3f {
+    let luma = dot(signal, LUMA);
+    let chroma = vec2f((signal.b - luma) / 1.8556, (signal.r - luma) / 1.5748);
+    let shift = WARPER_REACH * grid_around(grid, chroma / WARPER_REACH);
+    let red = 1.5748 * shift.y;
+    let blue = 1.8556 * shift.x;
+    return signal + vec3f(red, -(LUMA.r * red + LUMA.b * blue) / LUMA.g, blue);
+}
+
 fn pixel(color: Light, at: Place, p: Params) -> Light {
     let exposed = straight(color) * exp2(p.exposure);
     let toned = contrasted(balanced(exposed, p.temperature, p.tint), p.contrast);
-    return premultiplied(saturated(zoned(toned, p), p.saturation), color.a);
+    let wheels = saturated(zoned(toned, p), p.saturation);
+    let signal = curved(encode(wheels), p);
+    let hued = by_hue(decode(signal), signal, p);
+    return premultiplied(decode(warped(encode(hued), p.warper)), color.a);
 }

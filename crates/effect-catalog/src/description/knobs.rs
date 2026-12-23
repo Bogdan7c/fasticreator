@@ -8,9 +8,9 @@ use super::{
     id_of, line_of, shapes, toning,
 };
 use crate::{
-    Choice, ChoiceOption, ColorKnob, ColorSpace, Course, Curve, CurveKnob, Id, Interpolation, Knob,
-    KnobKind, KnobScope, KnobValue, NumberKnob, Opacity, Precision, Role, Span, Unit, VectorKnob,
-    VectorRole, Visibility,
+    Choice, ChoiceOption, ColorKnob, ColorSpace, Course, Curve, CurveAxis, CurveKnob, Id,
+    Interpolation, Knob, KnobKind, KnobScope, KnobValue, NumberKnob, Opacity, Precision, Role,
+    Span, Unit, VectorKnob, VectorRole, Visibility,
     knob::{MIX, PACE, field_of},
 };
 use std::collections::BTreeMap;
@@ -62,6 +62,7 @@ pub(super) fn pace(id: Id) -> Knob {
         name: "Pace".to_owned(),
         about: "How the transition moves from start to end: a straight line is an even speed"
             .to_owned(),
+        page: None,
         group: Some("Timing".to_owned()),
         kind: KnobKind::Curve(CurveKnob {
             default: Curve::even(),
@@ -69,6 +70,9 @@ pub(super) fn pace(id: Id) -> Knob {
                 least: 0.0,
                 most: 1.0,
             },
+            axis: CurveAxis::Plain,
+            graph: None,
+            color: None,
         }),
         interpolation: Interpolation::Never,
         shown_when: Vec::new(),
@@ -86,6 +90,7 @@ pub(super) fn mix(id: Id) -> Knob {
         id,
         name: "Mix".to_owned(),
         about: "How much of the effect is visible over the original picture".to_owned(),
+        page: None,
         group: None,
         kind: KnobKind::Number(NumberKnob {
             precision: Precision::Fractional,
@@ -115,8 +120,9 @@ fn knob(mut fields: KnobFields, role: Role, above: &[Knob]) -> Result<Knob, Prob
     }
     check_text(&fields.name, MAX_NAME)?;
     check_text(&fields.about, MAX_ABOUT)?;
-    if let Some(group) = &fields.group {
-        check_text(group, MAX_NAME)?;
+    let titles = [&fields.page, &fields.group, &fields.graph];
+    for title in titles.into_iter().flatten() {
+        check_text(title, MAX_NAME)?;
     }
     if fields.course.is_some() && role != Role::Cut {
         return Err(Problem::CourseWithoutCut);
@@ -129,6 +135,7 @@ fn knob(mut fields: KnobFields, role: Role, above: &[Knob]) -> Result<Knob, Prob
         id,
         name: fields.name,
         about: fields.about,
+        page: fields.page,
         group: fields.group,
         kind,
         interpolation,
@@ -160,6 +167,8 @@ fn kind(fields: &mut KnobFields) -> Result<KnobKind, Problem> {
         "grid" => shapes::grid(fields).map(KnobKind::Grid),
         "wheel" => toning::wheel(fields).map(KnobKind::Wheel),
         "tones" => toning::tones(fields).map(KnobKind::Tones),
+        "range" => toning::range(fields).map(KnobKind::Range),
+        "warper" => toning::warper(fields).map(KnobKind::Warper),
         "matrix" | "texture" => Err(Problem::PlannedType(fields.kind.clone())),
         _ => Err(Problem::UnknownType(fields.kind.clone())),
     }
@@ -186,6 +195,9 @@ fn refuse_leftovers(fields: &KnobFields) -> Result<(), Problem> {
         ("size", fields.size.is_some()),
         ("course", fields.course.is_some()),
         ("colors", fields.colors.is_some()),
+        ("axis", fields.axis.is_some()),
+        ("graph", fields.graph.is_some()),
+        ("color", fields.color.is_some()),
     ];
     match leftovers.iter().find(|(_, is_left)| *is_left) {
         Some((field, _)) => Err(Problem::Excess { field }),
@@ -386,7 +398,9 @@ fn interpolation(kind: &KnobKind, wanted: Option<AnimateField>) -> Result<Interp
         | KnobKind::Gradient(_)
         | KnobKind::Grid(_)
         | KnobKind::Wheel(_)
-        | KnobKind::Tones(_) => true,
+        | KnobKind::Tones(_)
+        | KnobKind::Range(_)
+        | KnobKind::Warper(_) => true,
     };
     match wanted {
         Some(AnimateField::Smooth) if !can_be_smooth => Err(Problem::CannotBeSmooth),
@@ -452,10 +466,13 @@ pub(super) fn written_value(knob: &Knob, value: &Value) -> Option<KnobValue> {
         KnobKind::Number(_) => single(value)?.into(),
         KnobKind::Flag { .. } | KnobKind::Choice(_) => discrete(value)?,
         KnobKind::Color(_) => KnobValue::Color(hex_color(value.as_str()?)?),
-        KnobKind::Vector(_) | KnobKind::Wheel(_) | KnobKind::Tones(_) => numbers(value)?,
-        KnobKind::Curve(_) => KnobValue::Curve(shapes::points(value)?),
+        KnobKind::Vector(_) | KnobKind::Wheel(_) | KnobKind::Tones(_) | KnobKind::Range(_) => {
+            numbers(value)?
+        }
+        KnobKind::Curve(curve) => KnobValue::Curve(shapes::points(value, curve.axis())?),
         KnobKind::Gradient(_) => KnobValue::Gradient(shapes::stops(value)?),
         KnobKind::Grid(grid) => KnobValue::Grid(shapes::shifts(value, grid.size())?),
+        KnobKind::Warper(warper) => KnobValue::Grid(shapes::shifts(value, warper.size())?),
     };
     // Молча подправленное значение скрыло бы ошибку автора.
     knob.accepted(&value).filter(|accepted| *accepted == value)

@@ -233,6 +233,7 @@ fn mask_gallery(mode: Evidence) {
 fn state_gallery(mode: Evidence) {
     mask_gallery(mode);
     grading::gallery(mode);
+    grading::tools(mode);
     grading::folders(mode);
     grading::shared(mode);
     compounds::gallery(mode);

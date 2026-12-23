@@ -1,33 +1,58 @@
 //! Кривая через точки: слева направо вход, снизу вверх выход.
-use super::{Gesture, ShapeEdit, gesture, hold, paint_handle, sense};
+use super::{Gesture, ShapeEdit, backdrop::paint_axis, gesture, hint, hold, paint_handle, sense};
 use crate::{
     config::AppConfig,
     theme::shape::SMALL_RADIUS,
     widgets::{chrome::report_button_accessibility, control::Availability},
 };
-use effect_catalog::{Curve, Span};
-use egui::{Pos2, Rect, Shape, Stroke, Ui, Vec2};
+use effect_catalog::{Curve, CurveAxis, CurveEnds, Span};
+use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, Ui, Vec2};
 
+/// Высота графика «вход — выход» и графика отклонений от середины: таких рядом стоит несколько.
 const HEIGHT: f32 = 148.0;
+const LOW_HEIGHT: f32 = 84.0;
 /// Поле вокруг графика: точка на самом краю остаётся видна.
 const MARGIN: f32 = 8.0;
 const DRAWN_POINTS: usize = 96;
+/// Насколько видны соседние кривые того же графика.
+const BEHIND: f32 = 0.55;
 /// Больше точек на такой площади не различить.
 const MOST_POINTS: usize = 16;
 /// Ближе друг к другу точки не сходятся: ход между ними стал бы скачком.
 const GAP: f32 = 0.01;
 const HINT: &str = "Click to add a point, right-click a point to remove it";
 
+/// Как показать кривую.
+pub struct CurveView<'a> {
+    pub label: &'a str,
+    pub curve: &'a Curve,
+    /// Кривая, которая ничего не меняет: по ней видно, что и насколько сдвинуто.
+    pub at_rest: &'a Curve,
+    pub limits: Span,
+    pub axis: CurveAxis,
+    /// Цвет линии. `None` — цвет акцента.
+    pub color: Option<Color32>,
+    /// Другие кривые того же графика. Они видны, но не двигаются.
+    pub behind: &'a [(Curve, Option<Color32>)],
+}
+
 pub fn curve_points(
     ui: &mut Ui,
-    label: &str,
-    curve: &Curve,
-    limits: Span,
+    view: &CurveView<'_>,
     availability: Availability,
     config: &AppConfig,
 ) -> ShapeEdit<Curve> {
+    let CurveView {
+        label,
+        curve,
+        limits,
+        ..
+    } = *view;
     let theme = &config.theme;
-    let size = Vec2::new(ui.available_width(), HEIGHT);
+    // Кривая вокруг нуля показывает отклонение, и ей хватает низкого графика.
+    let is_low = limits.least < 0.0;
+    let height = if is_low { LOW_HEIGHT } else { HEIGHT };
+    let size = Vec2::new(ui.available_width(), height);
     let (place, response) = ui.allocate_exact_size(size, sense(availability));
     report_button_accessibility(&response, availability, label);
     let plot = Plot {
@@ -47,24 +72,37 @@ pub fn curve_points(
 
     let painter = ui.painter_at(place);
     painter.rect_filled(place, SMALL_RADIUS, theme.lane_bg);
-    let line = Stroke::new(1.0, theme.border_control);
-    for quarter in 0..=4 {
-        let share = quarter as f32 / 4.0;
-        let corner = plot.area.lerp_inside(Vec2::splat(share));
-        painter.hline(plot.area.x_range(), corner.y, line);
-        painter.vline(corner.x, plot.area.y_range(), line);
+    paint_axis(&painter, plot.area, view.axis, theme);
+    if !is_low {
+        let line = Stroke::new(1.0, theme.border_control);
+        for quarter in 0..=4 {
+            let share = quarter as f32 / 4.0;
+            let corner = plot.area.lerp_inside(Vec2::splat(share));
+            painter.hline(plot.area.x_range(), corner.y, line);
+            painter.vline(corner.x, plot.area.y_range(), line);
+        }
     }
-    let drawn = (0..=DRAWN_POINTS).map(|step| {
-        let x = step as f32 / DRAWN_POINTS as f32;
-        plot.shown([x, curve.value_at(x)])
-    });
-    painter.add(Shape::line(drawn.collect(), Stroke::new(1.5, theme.accent)));
+    plot.line(
+        &painter,
+        view.at_rest,
+        Stroke::new(1.0, theme.text_disabled),
+    );
+    for (other, color) in view.behind {
+        let color = color.unwrap_or(theme.text_secondary);
+        plot.line(
+            &painter,
+            other,
+            Stroke::new(1.0, color.gamma_multiply(BEHIND)),
+        );
+    }
+    let color = view.color.unwrap_or(theme.accent);
+    plot.line(&painter, curve, Stroke::new(1.5, color));
     for point in points {
         paint_handle(&painter, point, response.hover_pos(), theme);
     }
     ShapeEdit {
         changed,
-        response: response.on_hover_text(HINT),
+        response: hint(response, curve == view.at_rest, HINT),
     }
 }
 
@@ -75,6 +113,14 @@ struct Plot {
 }
 
 impl Plot {
+    fn line(&self, painter: &Painter, curve: &Curve, stroke: Stroke) {
+        let drawn = (0..=DRAWN_POINTS).map(|step| {
+            let x = step as f32 / DRAWN_POINTS as f32;
+            self.shown([x, curve.value_at(x)])
+        });
+        painter.add(Shape::line(drawn.collect(), stroke));
+    }
+
     fn shown(&self, [x, y]: [f32; 2]) -> Pos2 {
         let rise = (y - self.limits.least) / (self.limits.most - self.limits.least);
         Pos2::new(
@@ -97,7 +143,12 @@ fn moved(curve: &Curve, index: usize, [x, y]: [f32; 2]) -> Option<Curve> {
     let left = index
         .checked_sub(1)
         .map_or(0.0, |left| points[left][0] + GAP);
-    let right = points.get(index + 1).map_or(1.0, |right| right[0] - GAP);
+    let edge = match curve.ends() {
+        CurveEnds::Open => 1.0,
+        // Единица замкнутой кривой — это снова ноль.
+        CurveEnds::Joined => 1.0 - GAP,
+    };
+    let right = points.get(index + 1).map_or(edge, |right| right[0] - GAP);
     // Точки, поставленные вплотную в файле, двигаются только вверх и вниз.
     let x = if left <= right {
         x.clamp(left, right)
@@ -105,7 +156,7 @@ fn moved(curve: &Curve, index: usize, [x, y]: [f32; 2]) -> Option<Curve> {
         points.get(index)?[0]
     };
     *points.get_mut(index)? = [x, y];
-    Curve::new(points).filter(|next| next != curve)
+    curve.with_points(points).filter(|next| next != curve)
 }
 
 /// Кривая с новой точкой и номер этой точки. `None` — точек уже много или рядом стоит другая.
@@ -117,7 +168,7 @@ fn added(curve: &Curve, at: [f32; 2]) -> Option<(Curve, usize)> {
     }
     let index = points.partition_point(|point| point[0] < at[0]);
     points.insert(index, at);
-    Some((Curve::new(points)?, index))
+    Some((curve.with_points(points)?, index))
 }
 
 /// Последние две точки остаются: без них кривой нет.
@@ -126,7 +177,7 @@ fn removed(curve: &Curve, index: usize) -> Option<Curve> {
     if index < points.len() {
         points.remove(index);
     }
-    Curve::new(points)
+    curve.with_points(points)
 }
 
 #[cfg(test)]
@@ -148,6 +199,16 @@ mod tests {
         assert_eq!(moved(&bent, 1, [0.5, 0.8]), None, "ничего не изменилось");
         assert_eq!(removed(&bent, 1), Some(line.clone()));
         assert_eq!(removed(&line, 0), None);
+    }
+
+    #[test]
+    fn a_curve_around_the_hues_stays_joined() {
+        let calm = vec![[0.0, 0.0], [0.5, 0.0]];
+        let calm = Curve::with_ends(calm, CurveEnds::Joined).unwrap();
+        let (bent, index) = added(&calm, [0.8, 0.3]).unwrap();
+        let far = moved(&bent, index, [4.0, 0.3]).unwrap();
+        assert_eq!(far.points()[2], [1.0 - GAP, 0.3]);
+        assert_eq!(removed(&far, 2), Some(calm));
     }
 
     #[test]

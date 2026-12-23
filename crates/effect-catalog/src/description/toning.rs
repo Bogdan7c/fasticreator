@@ -1,10 +1,10 @@
-//! Круги и границы зон из описания.
+//! Ручки цветокоррекции из описания.
 use super::{
     error::Problem,
     fields::KnobFields,
     knobs::{expected, required, single, span},
 };
-use crate::{TonesKnob, WheelKnob};
+use crate::{Grid, RangeKnob, TonesKnob, WarperKnob, WheelKnob};
 
 /// `limits` — пределы яркости в ступенях. Заводской круг всегда стоит в покое.
 pub(super) fn wheel(fields: &mut KnobFields) -> Result<WheelKnob, Problem> {
@@ -32,4 +32,24 @@ pub(super) fn tones(fields: &mut KnobFields) -> Result<TonesKnob, Problem> {
         return Err(Problem::DefaultOutsideLimits);
     }
     Ok(TonesKnob { default, limits })
+}
+
+/// `default` — середина диапазона на круге оттенков, `limits` — где она может стоять.
+pub(super) fn range(fields: &mut KnobFields) -> Result<RangeKnob, Problem> {
+    let places = span(required(&mut fields.limits, "limits")?, "limits")?;
+    let home = single(&required(&mut fields.default, "default")?)
+        .ok_or(expected("default", "a place on the hue circle from 0 to 1"))?;
+    if !places.contains(home) {
+        return Err(Problem::DefaultOutsideLimits);
+    }
+    Ok(RangeKnob { home, places })
+}
+
+/// `size` — сколько оттенков по кругу и сколько колец насыщенности.
+pub(super) fn warper(fields: &mut KnobFields) -> Result<WarperKnob, Problem> {
+    let size = required(&mut fields.size, "size")?;
+    let at_rest = Grid::at_rest(size)
+        .filter(|_| size[0] >= WarperKnob::FEWEST_HUES)
+        .ok_or(expected("size", "hues from 3 to 12 and rings from 2 to 12"))?;
+    Ok(WarperKnob { at_rest })
 }

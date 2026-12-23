@@ -1,11 +1,12 @@
 //! Кривая, градиент и сетка из описания.
 use super::{
     error::Problem,
-    fields::KnobFields,
+    fields::{AxisField, KnobFields},
     knobs::{colour_kind, expected, hex_color, required, single, span},
 };
 use crate::{
-    Curve, CurveKnob, Gradient, GradientKnob, GradientStop, Grid, GridKnob, Opacity, Span,
+    Curve, CurveAxis, CurveKnob, Gradient, GradientKnob, GradientStop, Grid, GridKnob, Opacity,
+    Span,
 };
 use toml::Value;
 
@@ -23,16 +24,37 @@ const SHIFTS: Span = Span {
 /// Без `default` — прямая из угла в угол: такая кривая ничего не меняет.
 pub(super) fn curve(fields: &mut KnobFields) -> Result<CurveKnob, Problem> {
     const HINT: &str = "2 to 32 points `[x, y]`, `x` growing from 0 to 1";
+    let axis = fields.axis.take().map_or(CurveAxis::Plain, axis);
     let limits = limits(fields, UNIT)?;
     let default = match fields.default.take() {
-        Some(value) => points(&value),
+        Some(value) => points(&value, axis),
         None => Curve::straight(limits.least, limits.most),
     };
-    let default = default.ok_or(expected("default", HINT))?;
+    let default = default
+        .filter(|curve| curve.ends() == axis.ends())
+        .ok_or(expected("default", HINT))?;
     if !default.points().iter().all(|[_, y]| limits.contains(*y)) {
         return Err(Problem::DefaultOutsideLimits);
     }
-    Ok(CurveKnob { default, limits })
+    let color = fields.color.take().map(|color| {
+        let solid = hex_color(&color).filter(|color| color[3] == 1.0);
+        solid.ok_or(expected("color", "a color like \"#ff8800\""))
+    });
+    Ok(CurveKnob {
+        default,
+        limits,
+        axis,
+        graph: fields.graph.take(),
+        color: color.transpose()?,
+    })
+}
+
+const fn axis(field: AxisField) -> CurveAxis {
+    match field {
+        AxisField::Tone => CurveAxis::Tone,
+        AxisField::Hue => CurveAxis::Hue,
+        AxisField::Saturation => CurveAxis::Saturation,
+    }
 }
 
 pub(super) fn gradient(fields: &mut KnobFields) -> Result<GradientKnob, Problem> {
@@ -53,7 +75,7 @@ pub(super) fn gradient(fields: &mut KnobFields) -> Result<GradientKnob, Problem>
 /// Заводская сетка всегда ровная, поэтому `default` ей не нужен.
 pub(super) fn grid(fields: &mut KnobFields) -> Result<GridKnob, Problem> {
     let size = required(&mut fields.size, "size")?;
-    let at_rest = Grid::at_rest(size).ok_or(expected("size", "two whole numbers from 2 to 9"))?;
+    let at_rest = Grid::at_rest(size).ok_or(expected("size", "two whole numbers from 2 to 12"))?;
     let limits = limits(fields, SHIFTS)?;
     if !limits.contains(0.0) {
         return Err(expected("limits", "a range that includes 0"));
@@ -75,8 +97,8 @@ fn pairs(value: &Value) -> Option<Vec<[f32; 2]>> {
     pairs.collect()
 }
 
-pub(super) fn points(value: &Value) -> Option<Curve> {
-    Curve::new(pairs(value)?)
+pub(super) fn points(value: &Value, axis: CurveAxis) -> Option<Curve> {
+    Curve::with_ends(pairs(value)?, axis.ends())
 }
 
 pub(super) fn stops(value: &Value) -> Option<Gradient> {

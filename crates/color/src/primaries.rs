@@ -110,6 +110,10 @@ pub(crate) mod camera {
 pub struct Matrix([[f64; 3]; 3]);
 
 impl Matrix {
+    pub(crate) const fn of(rows: [[f64; 3]; 3]) -> Self {
+        Self(rows)
+    }
+
     pub const fn rows(&self) -> &[[f64; 3]; 3] {
         &self.0
     }
@@ -136,7 +140,7 @@ impl Matrix {
 
     /// Обратный перевод. Матрицы этого модуля обратимы всегда: их основные цвета не лежат на
     /// одной прямой.
-    fn inverse(&self) -> Self {
+    pub fn inverse(&self) -> Self {
         let m = &self.0;
         // Алгебраическое дополнение; номера по кругу сами дают нужный знак.
         let cofactor = |row: usize, column: usize| {

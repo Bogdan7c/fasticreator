@@ -24,7 +24,7 @@ format=rgb24 -frames:v 1",
     )
 }
 
-fn corrected(file: PathBuf, knobs: &[(&str, KnobValue)]) -> Pixels {
+pub(super) fn corrected(file: PathBuf, knobs: &[(&str, KnobValue)]) -> Pixels {
     let mut settings = tuned("correction", &[]);
     for (name, value) in knobs {
         settings = settings.with_value(id(name), value).unwrap();
@@ -50,11 +50,11 @@ fn wheel(blue: f32, red: f32, stops: f32) -> KnobValue {
 }
 
 /// Место на переходе, где сигнал равен `signal`.
-fn gray(pixels: &Pixels, signal: f64) -> [f32; 3] {
+pub(super) fn gray(pixels: &Pixels, signal: f64) -> [f32; 3] {
     pixels.at(signal, 0.5).map(|part| f32::from(part) / 255.0)
 }
 
-fn light(signal: f32) -> f32 {
+pub(super) fn light(signal: f32) -> f32 {
     signal.powf(color::SCREEN_GAMMA as f32)
 }
 

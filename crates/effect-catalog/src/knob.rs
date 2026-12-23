@@ -1,7 +1,7 @@
 //! Эффект и его ручки: что они значат, в каких пределах ходят и когда видны.
 use crate::{
-    Curve, EffectFiles, Fingerprint, Gradient, Grid, Id, KnobScope, KnobValue, Pass, Tile,
-    TonesKnob, WheelKnob,
+    CurveKnob, EffectFiles, Fingerprint, Gradient, Grid, Id, KnobScope, KnobValue, Pass, RangeKnob,
+    Tile, TonesKnob, WarperKnob, WheelKnob,
 };
 
 /// Имя ручки, которая есть у каждого эффекта картинки.
@@ -157,6 +157,7 @@ pub struct Knob {
     pub(crate) id: Id,
     pub(crate) name: String,
     pub(crate) about: String,
+    pub(crate) page: Option<String>,
     pub(crate) group: Option<String>,
     pub(crate) kind: KnobKind,
     pub(crate) interpolation: Interpolation,
@@ -181,6 +182,11 @@ impl Knob {
     /// Что изменится на картинке: идёт в подсказку, документацию и агенту.
     pub fn about(&self) -> &str {
         &self.about
+    }
+
+    /// Вкладка, на которой ручка стоит. `None` — она видна на всех.
+    pub fn page(&self) -> Option<&str> {
+        self.page.as_deref()
     }
 
     /// Раздел, вместе с которым ручка сворачивается.
@@ -218,6 +224,8 @@ impl Knob {
             KnobKind::Grid(grid) => KnobValue::Grid(grid.at_rest.clone()),
             KnobKind::Wheel(_) => KnobValue::Vector3(WheelKnob::AT_REST),
             KnobKind::Tones(tones) => KnobValue::Vector2(tones.default),
+            KnobKind::Range(range) => KnobValue::Vector4(range.at_rest()),
+            KnobKind::Warper(warper) => KnobValue::Grid(warper.at_rest.clone()),
         }
     }
 
@@ -242,7 +250,9 @@ impl Knob {
             {
                 Some(value.clone().map(|part| knob.limits.clamp(part)))
             }
-            (KnobKind::Curve(knob), KnobValue::Curve(curve)) => {
+            (KnobKind::Curve(knob), KnobValue::Curve(curve))
+                if curve.ends() == knob.axis.ends() =>
+            {
                 let fitting = curve.clone().with_heights(|y| knob.limits.clamp(y));
                 Some(KnobValue::Curve(fitting))
             }
@@ -261,6 +271,14 @@ impl Knob {
             }
             (KnobKind::Tones(knob), KnobValue::Vector2(borders)) => {
                 Some(KnobValue::Vector2(knob.accepted(*borders)))
+            }
+            (KnobKind::Range(knob), KnobValue::Vector4(range)) => {
+                Some(KnobValue::Vector4(knob.accepted(*range)))
+            }
+            (KnobKind::Warper(knob), KnobValue::Grid(grid)) if grid.size() == knob.size() => {
+                let fitting = grid.clone();
+                let fitting = fitting.with_shifts(|part| WarperKnob::SHIFTS.clamp(part));
+                Some(KnobValue::Grid(fitting))
             }
             _ => None,
         }
@@ -296,6 +314,8 @@ pub enum KnobKind {
     Grid(GridKnob),
     Wheel(WheelKnob),
     Tones(TonesKnob),
+    Range(RangeKnob),
+    Warper(WarperKnob),
 }
 
 /// Отрезок допустимых чисел.
@@ -521,19 +541,6 @@ pub struct VectorKnob {
     pub(crate) default: KnobValue,
     pub(crate) role: VectorRole,
     pub(crate) limits: Span,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct CurveKnob {
-    pub(crate) default: Curve,
-    pub(crate) limits: Span,
-}
-
-impl CurveKnob {
-    /// Предел высоты точек.
-    pub const fn limits(&self) -> Span {
-        self.limits
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

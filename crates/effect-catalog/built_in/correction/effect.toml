@@ -1,14 +1,15 @@
 format_version = 1
 id = "correction"
 name = "Color correction"
-about = "Exposure, white balance, contrast and four color wheels for shadows, midtones and highlights"
+about = "Exposure, white balance and contrast, color wheels, curves, color ranges and a color warper in one correction"
 category = "Color"
-tags = ["grading", "exposure", "contrast", "white balance", "temperature", "wheels", "shadows", "highlights", "saturation"]
+tags = ["grading", "exposure", "contrast", "white balance", "temperature", "wheels", "shadows", "highlights", "saturation", "curves", "hue", "skin", "hsl", "warper"]
 
 [[knob]]
 id = "exposure"
 name = "Exposure"
 about = "Light in stops, as on a camera: one stop up is twice as much light"
+page = "Wheels"
 type = "float"
 default = 0
 slider = [-3, 3]
@@ -20,6 +21,7 @@ scope = "waveform"
 id = "contrast"
 name = "Contrast"
 about = "Moves dark and bright areas apart or together, middle gray stays in place"
+page = "Wheels"
 type = "float"
 unit = "percent"
 default = 0
@@ -30,6 +32,7 @@ scope = "waveform"
 id = "temperature"
 name = "Temperature"
 about = "Below zero is colder and bluer, above zero is warmer"
+page = "Wheels"
 type = "float"
 unit = "percent"
 default = 0
@@ -42,6 +45,7 @@ scope = "parade"
 id = "tint"
 name = "Tint"
 about = "Below zero is greener, above zero is more magenta"
+page = "Wheels"
 type = "float"
 unit = "percent"
 default = 0
@@ -54,6 +58,7 @@ scope = "parade"
 id = "saturation"
 name = "Saturation"
 about = "At -100 the picture is black and white"
+page = "Wheels"
 type = "float"
 unit = "percent"
 default = 0
@@ -64,6 +69,7 @@ scope = "vectorscope"
 id = "whole"
 name = "Global"
 about = "Color and brightness of the whole picture"
+page = "Wheels"
 type = "wheel"
 limits = [-3, 3]
 
@@ -71,6 +77,7 @@ limits = [-3, 3]
 id = "shadows"
 name = "Shadows"
 about = "Color and brightness of the dark areas"
+page = "Wheels"
 type = "wheel"
 limits = [-3, 3]
 
@@ -78,6 +85,7 @@ limits = [-3, 3]
 id = "midtones"
 name = "Midtones"
 about = "Color and brightness between shadows and highlights"
+page = "Wheels"
 type = "wheel"
 limits = [-3, 3]
 
@@ -85,6 +93,7 @@ limits = [-3, 3]
 id = "highlights"
 name = "Highlights"
 about = "Color and brightness of the bright areas"
+page = "Wheels"
 type = "wheel"
 limits = [-3, 3]
 
@@ -92,9 +101,197 @@ limits = [-3, 3]
 id = "borders"
 name = "Zones"
 about = "Where shadows end and highlights begin, in stops from middle gray"
+page = "Wheels"
 type = "tones"
 default = [-2, 1]
 limits = [-6, 4]
+
+[[knob]]
+id = "master"
+name = "Master"
+about = "Left to right: from shadows to highlights. Contrast also makes colors stronger"
+page = "Curves"
+type = "curve"
+axis = "tone"
+graph = "Tone"
+scope = "waveform"
+
+[[knob]]
+id = "luma"
+name = "Luma"
+about = "Changes brightness only, colors stay as they are"
+page = "Curves"
+type = "curve"
+axis = "tone"
+graph = "Tone"
+scope = "waveform"
+
+[[knob]]
+id = "red"
+name = "Red"
+about = "Up adds red, down adds cyan"
+page = "Curves"
+type = "curve"
+axis = "tone"
+graph = "Tone"
+scope = "parade"
+color = "#e0584f"
+
+[[knob]]
+id = "green"
+name = "Green"
+about = "Up adds green, down adds magenta"
+page = "Curves"
+type = "curve"
+axis = "tone"
+graph = "Tone"
+scope = "parade"
+color = "#57b26a"
+
+[[knob]]
+id = "blue"
+name = "Blue"
+about = "Up adds blue, down adds yellow"
+page = "Curves"
+type = "curve"
+axis = "tone"
+graph = "Tone"
+scope = "parade"
+color = "#5b8def"
+
+[[knob]]
+id = "hue-turn"
+name = "Hue → Hue"
+about = "Turns one color into its neighbor"
+page = "Hue"
+type = "curve"
+axis = "hue"
+limits = [-1, 1]
+default = [[0, 0], [0.167, 0], [0.333, 0], [0.5, 0], [0.667, 0], [0.833, 0]]
+scope = "vectorscope"
+
+[[knob]]
+id = "hue-saturation"
+name = "Hue → Saturation"
+about = "Makes one color stronger or paler"
+page = "Hue"
+type = "curve"
+axis = "hue"
+limits = [-1, 1]
+default = [[0, 0], [0.167, 0], [0.333, 0], [0.5, 0], [0.667, 0], [0.833, 0]]
+scope = "vectorscope"
+
+[[knob]]
+id = "hue-brightness"
+name = "Hue → Brightness"
+about = "Makes one color brighter or darker"
+page = "Hue"
+type = "curve"
+axis = "hue"
+limits = [-1, 1]
+default = [[0, 0], [0.167, 0], [0.333, 0], [0.5, 0], [0.667, 0], [0.833, 0]]
+scope = "waveform"
+
+[[knob]]
+id = "tone-saturation"
+name = "Brightness → Saturation"
+about = "How strong colors are in shadows and in highlights"
+page = "Hue"
+type = "curve"
+axis = "tone"
+limits = [-1, 1]
+default = [[0, 0], [0.5, 0], [1, 0]]
+scope = "vectorscope"
+
+[[knob]]
+id = "vivid-saturation"
+name = "Saturation → Saturation"
+about = "Changes pale and strong colors separately"
+page = "Hue"
+type = "curve"
+axis = "saturation"
+limits = [-1, 1]
+default = [[0, 0], [0.5, 0], [1, 0]]
+scope = "vectorscope"
+
+[[knob]]
+id = "range-red"
+name = "Red"
+about = "Red colors only"
+page = "Ranges"
+type = "range"
+default = 0
+limits = [-0.03, 0.03]
+scope = "vectorscope"
+
+[[knob]]
+id = "range-skin"
+name = "Skin"
+about = "Skin tones, from pink to tan"
+page = "Ranges"
+type = "range"
+default = 0.08
+limits = [0.05, 0.12]
+scope = "vectorscope"
+
+[[knob]]
+id = "range-yellow"
+name = "Yellow"
+about = "Yellow colors only"
+page = "Ranges"
+type = "range"
+default = 0.224
+limits = [0.17, 0.26]
+scope = "vectorscope"
+
+[[knob]]
+id = "range-green"
+name = "Green"
+about = "Green colors only"
+page = "Ranges"
+type = "range"
+default = 0.33
+limits = [0.28, 0.39]
+scope = "vectorscope"
+
+[[knob]]
+id = "range-cyan"
+name = "Cyan"
+about = "Cyan colors only"
+page = "Ranges"
+type = "range"
+default = 0.46
+limits = [0.41, 0.55]
+scope = "vectorscope"
+
+[[knob]]
+id = "range-blue"
+name = "Blue"
+about = "Blue colors only"
+page = "Ranges"
+type = "range"
+default = 0.65
+limits = [0.58, 0.71]
+scope = "vectorscope"
+
+[[knob]]
+id = "range-magenta"
+name = "Magenta"
+about = "Magenta colors only"
+page = "Ranges"
+type = "range"
+default = 0.83
+limits = [0.75, 0.92]
+scope = "vectorscope"
+
+[[knob]]
+id = "warper"
+name = "Warper"
+about = "Pull a color anywhere on the color circle, its neighbors follow softly"
+page = "Warper"
+type = "warper"
+size = [12, 3]
+scope = "vectorscope"
 
 [[pass]]
 shader = "correction.wgsl"

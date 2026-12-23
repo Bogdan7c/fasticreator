@@ -1,10 +1,11 @@
 //! Строки кривой, градиента и сетки: название сверху, редактор под ним во всю ширину.
 use super::{
     color_button::{Alpha, color_button},
+    color_tools::{below, beside, follow, line_color, title_row},
     knobs::{KnobPanel, Row, plain_row},
-    rows::{Edits, RIGHT_MARGIN},
+    rows::Edits,
 };
-use crate::widgets::shapes::{ShapeEdit, curve_points, gradient_stops, grid_nodes, selected_stop};
+use crate::widgets::shapes::{CurveView, curve_points, gradient_stops, grid_nodes, selected_stop};
 use effect_catalog::{
     Curve, CurveKnob, Gradient, GradientKnob, Grid, GridKnob, Knob, KnobValue, Opacity,
 };
@@ -14,18 +15,27 @@ pub(super) fn curve_row(
     ui: &mut Ui,
     panel: &KnobPanel<'_>,
     knob: &Knob,
-    limits: &CurveKnob,
+    kind: &CurveKnob,
     curve: &Curve,
     edits: &mut Edits,
 ) -> Row {
-    let ((), key_slot) = plain_row(ui, panel, knob, |_| ());
+    let (reset, key_slot) = title_row(ui, panel, knob);
+    let behind = beside(panel, knob);
+    let view = CurveView {
+        label: knob.name(),
+        curve,
+        at_rest: kind.at_rest(),
+        limits: kind.limits(),
+        axis: kind.axis(),
+        color: kind.color().map(line_color),
+        behind: &behind,
+    };
     let edit = below(ui, |ui| {
-        let (limits, name) = (limits.limits(), knob.name());
-        curve_points(ui, name, curve, limits, panel.availability, panel.config)
+        curve_points(ui, &view, panel.availability, panel.config)
     });
-    edits.drag.follow(&edit.response);
+    follow(&edit, knob, edits);
     Row {
-        edited: edit.changed.map(KnobValue::Curve),
+        edited: reset.or(edit.changed.map(KnobValue::Curve)),
         key_slot,
     }
 }
@@ -103,14 +113,4 @@ pub(super) fn grid_row(
         edited: edit.changed.map(KnobValue::Grid),
         key_slot,
     }
-}
-
-/// Редактор на всю ширину панели, кроме поля справа.
-fn below<T>(ui: &mut Ui, editor: impl FnOnce(&mut Ui) -> ShapeEdit<T>) -> ShapeEdit<T> {
-    let width = ui.available_width() - RIGHT_MARGIN;
-    let shown = ui.vertical(|ui| {
-        ui.set_width(width);
-        editor(ui)
-    });
-    shown.inner
 }

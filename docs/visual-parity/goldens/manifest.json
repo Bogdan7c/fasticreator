@@ -342,7 +342,7 @@
     },
     {
       "file": "transitions.png",
-      "sha256": "0e40715f11422b0e6e8521679e9d423aa9e9517dfb9977c7bf99ea42bafcf043",
+      "sha256": "9a502e11739553ead0c76cc7fa9b06a49a0973035b694de40edd6e23d566e6c4",
       "pixels": "1360x780"
     },
     {
@@ -357,32 +357,52 @@
     },
     {
       "file": "wheels.png",
-      "sha256": "a88f750c774b436cffb6559dddc93221d53cde8a232230f611ebe1746b79f810",
+      "sha256": "5d4d27457a4741b7985ed16035b95b4a7458be8c6d8edcfb3b21ef35ec0c5d0f",
       "pixels": "1360x1100"
     },
     {
       "file": "light-wheels.png",
-      "sha256": "6fc04273fa9281246eb4e14237d0106db2c363c3c4565441ad2187cf697e49d1",
+      "sha256": "5746de78c82e5b4d2521f13d71010b2248163e6fe18757173ab259b0fb73c588",
       "pixels": "1360x1100"
     },
     {
       "file": "wheels-low-window.png",
-      "sha256": "fece18bb6158a09cf88267016c53039509ce243971674bf20286cc8c2c3e0fc7",
+      "sha256": "299bfdcea6cfd76ba74241560010a05d055960404423cbcaa146c702f0a77002",
       "pixels": "1280x640"
     },
     {
+      "file": "color-curves.png",
+      "sha256": "d60fb006e6e0c3d362d8aaf81892effd9abe98bcd25d208ee8d07bbda777f097",
+      "pixels": "1360x1100"
+    },
+    {
+      "file": "color-hue.png",
+      "sha256": "718ca9f691c8bce106a3e76e058191c3a4b5e856f840a7c5ab931d543a237faf",
+      "pixels": "1360x1100"
+    },
+    {
+      "file": "color-ranges.png",
+      "sha256": "09de7138e37fdb97af20bcd8ba481598ab6fa00ed8c2c82010381d620a5a904d",
+      "pixels": "1360x1100"
+    },
+    {
+      "file": "color-warper.png",
+      "sha256": "4f461a1d475d1824dc331064315969f57bcff335163a4c7f869792c595f215cc",
+      "pixels": "1360x1100"
+    },
+    {
       "file": "curve-knobs.png",
-      "sha256": "39092b809a49bd5b208e8b55144c7961f866a47201dba1ac52bd4218c9e21186",
+      "sha256": "f1548dcc557fbceefd9aea33cae243f8e41fd4516da1662bd3c33d2314c8d681",
       "pixels": "1360x1100"
     },
     {
       "file": "mesh-knobs.png",
-      "sha256": "1fc978a3191dd90e1c882ce6a8c1f0281f5ae3894c9396f790008b429e0b53f4",
+      "sha256": "219f3af15ba17ecce65afec9e738b78fba35afeb6ee4d5a06c8b29f7053091f6",
       "pixels": "1360x1100"
     },
     {
       "file": "gradient-knobs.png",
-      "sha256": "f9f76a9d5cfa993a0891396840fb21d4db951d2333eebcd6b0fe2af3c061e950",
+      "sha256": "0b76a135cfe691f675e8826e0493d35d161d10588f1fcebbe498d990d0c05644",
       "pixels": "1360x1100"
     },
     {
@@ -397,7 +417,7 @@
     },
     {
       "file": "shared-corrections.png",
-      "sha256": "335b68829d4c005e82771720a44391d78d2cdca653c3dc2cf78abac01df334f7",
+      "sha256": "a44b5a04a350e45a0cad9c3eae03e2e4e786ad154b4682a3b8c018925f3596de",
       "pixels": "1360x1100"
     }
   ],

@@ -1,14 +1,18 @@
-//! Редакторы кривой, градиента и сетки: точки, которые тянут мышью.
+//! Редакторы кривой, градиента, сетки и круга цвета: точки, которые тянут мышью.
 //!
 //! Правила у всех одни: щелчок по пустому месту добавляет точку, правая кнопка на точке убирает её.
 //! Виджет отдаёт новое значение целиком, а хранит его документ.
+mod backdrop;
 mod curve;
 mod gradient;
 mod grid;
+mod warper;
 
-pub use curve::curve_points;
+pub use backdrop::hue_color;
+pub use curve::{CurveView, curve_points};
 pub use gradient::{gradient_stops, selected_stop};
 pub use grid::grid_nodes;
+pub use warper::color_warper;
 
 use crate::{theme::AppTheme, widgets::control::Availability};
 use egui::{Id, Painter, Pos2, Response, Sense, Stroke, Ui};
@@ -36,6 +40,16 @@ enum Gesture {
     /// Нажали на пустое место.
     Add(Pos2),
     Remove(usize),
+}
+
+/// Как пользоваться редактором. Кто уже что-то сдвинул, тот знает, а подсказка закрывала бы
+/// соседний график.
+fn hint(response: Response, is_untouched: bool, text: &str) -> Response {
+    if is_untouched {
+        response.on_hover_text(text)
+    } else {
+        response
+    }
 }
 
 fn sense(availability: Availability) -> Sense {

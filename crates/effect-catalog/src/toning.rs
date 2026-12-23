@@ -1,5 +1,5 @@
-//! Ручки цветокоррекции: круг и границы зон яркости.
-use crate::Span;
+//! Ручки цветокоррекции: круг, границы зон яркости, диапазон оттенков и сетка цвета.
+use crate::{Grid, Span};
 
 /// Круг: куда увести цвет и насколько сделать светлее.
 ///
@@ -48,6 +48,61 @@ impl TonesKnob {
     pub(crate) fn accepted(&self, borders: [f32; 2]) -> [f32; 2] {
         let [shadows, highlights] = borders.map(|border| self.limits.clamp(border));
         [shadows, highlights.max(shadows)]
+    }
+}
+
+/// Диапазон оттенков: что сделать с одним цветом, не трогая остальных.
+///
+/// Значение — четыре числа `[середина, оттенок, насыщенность, яркость]`. Середина стоит на круге
+/// оттенков, где 0 и 1 — красный; остальные три — от -1 до 1. Ширины у диапазона нет: он плавно
+/// переходит в соседний, поэтому ни один цвет не остаётся между ними.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RangeKnob {
+    pub(crate) home: f32,
+    pub(crate) places: Span,
+}
+
+impl RangeKnob {
+    /// Заводское значение: середина на своём месте, цвет не меняется.
+    pub const fn at_rest(&self) -> [f32; 4] {
+        [self.home, 0.0, 0.0, 0.0]
+    }
+
+    /// Где может стоять середина.
+    pub const fn places(&self) -> Span {
+        self.places
+    }
+
+    pub(crate) fn accepted(&self, [place, changes @ ..]: [f32; 4]) -> [f32; 4] {
+        let [hue, saturation, brightness] = changes.map(|change: f32| change.clamp(-1.0, 1.0));
+        [self.places.clamp(place), hue, saturation, brightness]
+    }
+}
+
+/// Сетка на круге цвета: столбцы — оттенки, строки — кольца насыщенности от середины к краю.
+///
+/// Сдвиг узла — `[к синему, к красному]` в радиусах круга, как у [`WheelKnob`]. Первый оттенок
+/// смотрит к синему, дальше узлы идут к красному. Середина узлом не считается: серое остаётся серым.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WarperKnob {
+    pub(crate) at_rest: Grid,
+}
+
+impl WarperKnob {
+    /// Меньше трёх оттенков круга не образуют.
+    pub(crate) const FEWEST_HUES: usize = 3;
+    /// Цветность на краю круга, в тех же единицах, что на векторскопе: здесь кончаются цвета
+    /// обычной съёмки, а всё насыщеннее сдвигается вместе с краем.
+    pub const REACH: f32 = 0.33;
+    /// Дальше противоположного края цвет увести нельзя.
+    pub const SHIFTS: Span = Span {
+        least: -2.0,
+        most: 2.0,
+    };
+
+    /// Сколько оттенков и колец.
+    pub fn size(&self) -> [usize; 2] {
+        self.at_rest.size()
     }
 }
 

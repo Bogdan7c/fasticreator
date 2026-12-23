@@ -13,10 +13,34 @@ pub const HEIGHT: f32 = 28.0;
 /// Зазор между дорожкой и выбранным сегментом.
 const INSET: f32 = 2.0;
 
+/// Радиус точки у сегмента, за которым что-то настроено.
+const MARK_RADIUS: f32 = 2.0;
+
+/// Есть ли за сегментом настройки, отличные от заводских.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    None,
+    /// Точка рядом с названием.
+    Changed,
+}
+
 /// Рисует сегменты во всю ширину места и записывает выбранный в `current`.
 pub fn segmented<T: Copy + PartialEq>(
     ui: &mut Ui,
     choices: &[(T, &str)],
+    current: &mut T,
+    config: &AppConfig,
+) {
+    let choices = choices
+        .iter()
+        .map(|(value, label)| (*value, *label, Mark::None));
+    segmented_with_marks(ui, &choices.collect::<Vec<_>>(), current, config);
+}
+
+/// То же, а настроенные сегменты отмечены точкой: видно, куда заглянуть.
+pub fn segmented_with_marks<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    choices: &[(T, &str, Mark)],
     current: &mut T,
     config: &AppConfig,
 ) {
@@ -33,7 +57,7 @@ pub fn segmented<T: Copy + PartialEq>(
     );
     let inner = track.shrink(INSET);
     let width = inner.width() / choices.len().max(1) as f32;
-    for (index, (value, label)) in choices.iter().enumerate() {
+    for (index, (value, label, mark)) in choices.iter().enumerate() {
         let left = inner.left() + width * index as f32;
         let rect = Rect::from_min_size(
             Pos2::new(left, inner.top()),
@@ -50,13 +74,18 @@ pub fn segmented<T: Copy + PartialEq>(
             ui.painter()
                 .rect_filled(rect, SMALL_RADIUS, theme.surface_selected);
         }
-        ui.painter().text(
+        let written = ui.painter().text(
             rect.center(),
             Align2::CENTER_CENTER,
             *label,
             FontId::proportional(12.0),
             ControlStyle::tab_text(theme).text(state),
         );
+        if *mark == Mark::Changed {
+            let center = written.right_top() + Vec2::new(MARK_RADIUS * 2.0, MARK_RADIUS * 2.0);
+            ui.painter()
+                .circle_filled(center, MARK_RADIUS, theme.accent);
+        }
         draw_focus_ring(ui, rect, SMALL_RADIUS, state, config);
         response.widget_info(|| {
             WidgetInfo::selected(

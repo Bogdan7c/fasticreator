@@ -135,6 +135,22 @@ fn fit_screen(color: vec3f) -> vec3f {
     return fitted / max(max(max(fitted.r, fitted.g), fitted.b), 1.0);
 }
 
+// Цвет так, как его различает глаз: яркость, ось к красному, ось к жёлтому. Оттенок и насыщенность
+// в нём не зависят от того, в тени предмет или на солнце.
+fn to_oklab(light: vec3f) -> vec3f {
+    let cones = LIGHT_TO_CONES * light;
+    return CONES_TO_OKLAB * (sign(cones) * pow(abs(cones), vec3f(1.0 / 3.0)));
+}
+fn from_oklab(lab: vec3f) -> vec3f {
+    let cones = OKLAB_TO_CONES * lab;
+    return CONES_TO_LIGHT * (cones * cones * cones);
+}
+// Место на круге оттенков от 0 до 1, красный — ноль. У серого оттенка нет, ему достаётся любой.
+fn hue_of(lab: vec3f) -> f32 {
+    if all(abs(lab.yz) < vec2f(1e-6)) { return 0.0; }
+    return fract(atan2(lab.z, lab.y) / 6.283185307 - RED_TURN);
+}
+
 fn light_to_grade(color: Light) -> Grade { return premultiplied(encode(straight(color)), color.a); }
 fn grade_to_light(color: Grade) -> Light { return premultiplied(decode(straight(color)), color.a); }
 fn light_to_screen(color: Light, tone: Tone) -> Screen {

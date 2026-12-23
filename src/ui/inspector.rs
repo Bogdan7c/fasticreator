@@ -9,6 +9,7 @@ mod applies_to;
 /// Режим наложения с показом по наведению.
 mod blend;
 mod color_button;
+mod color_tools;
 mod compound;
 mod effect_list;
 mod effect_presets;
@@ -29,6 +30,7 @@ mod source_color;
 mod tabs;
 mod timing;
 mod titles;
+mod tool_pages;
 mod transitions;
 mod voice;
 mod wheels;

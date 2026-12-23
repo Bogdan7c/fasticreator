@@ -14,7 +14,7 @@ use crate::{
     },
     test_support::knob,
 };
-use effect_catalog::{KnobValue, built_in};
+use effect_catalog::{Curve, CurveEnds, Grid, KnobValue, built_in};
 use egui::{Vec2, accesskit::Role};
 use egui_kittest::{Harness, kittest::Queryable as _};
 
@@ -57,6 +57,78 @@ pub(super) fn gallery(mode: Evidence) {
         open_color_tab(&mut ui);
         evidence(&mut ui, name, mode);
     }
+}
+
+/// Остальные инструменты той же коррекции, каждый на своей вкладке.
+pub(super) fn tools(mode: Evidence) {
+    let curve = |points: &[[f32; 2]]| {
+        KnobValue::Curve(Curve::new(points.to_vec()).expect("точки по порядку"))
+    };
+    let blues_to_teal = [
+        [0.0, 0.0],
+        [0.333, 0.0],
+        [0.55, -0.35],
+        [0.667, -0.6],
+        [0.833, 0.0],
+    ];
+    let around = Curve::with_ends(blues_to_teal.to_vec(), CurveEnds::Joined);
+    let mut shifts = vec![[0.0; 2]; 36];
+    (shifts[16], shifts[17], shifts[28]) = ([-0.12, 0.1], [-0.08, 0.05], [-0.15, 0.12]);
+    let values = [
+        (
+            "master",
+            curve(&[[0.0, 0.02], [0.25, 0.18], [0.7, 0.8], [1.0, 0.98]]),
+        ),
+        ("blue", curve(&[[0.0, 0.06], [0.5, 0.48], [1.0, 0.92]])),
+        (
+            "hue-turn",
+            KnobValue::Curve(around.expect("точки по порядку")),
+        ),
+        ("range-skin", KnobValue::Vector4([0.09, -0.1, 0.25, 0.15])),
+        (
+            "warper",
+            KnobValue::Grid(Grid::new([12, 3], shifts).expect("36 узлов")),
+        ),
+    ];
+    let set = |kind: EffectKind, (name, value): &(&str, KnobValue)| {
+        kind.with_value(knob(name), value)
+            .expect("такая ручка есть")
+    };
+    let kind = values.iter().fold(warm_lights(), set);
+    let mut ui = harness_with(FixtureId::Demo, Vec2::new(1360.0, 1100.0), DARK);
+    let clip = selected_video(&mut ui);
+    let correct = EditorCommand::AddClipEffect {
+        clip,
+        kind,
+        placement: EffectPlacement::Last,
+    };
+    ui.state_mut().controller.apply(correct).unwrap();
+    settle(&mut ui);
+    open_color_tab(&mut ui);
+    for (page, name) in [
+        ("Curves", "color-curves"),
+        ("Hue", "color-hue"),
+        ("Ranges", "color-ranges"),
+        ("Warper", "color-warper"),
+    ] {
+        click_low(&ui, page);
+        settle(&mut ui);
+        if page == "Ranges" {
+            click_low(&ui, "Skin");
+        }
+        ui.remove_cursor();
+        settle(&mut ui);
+        evidence(&mut ui, name, mode);
+    }
+}
+
+/// Вкладка или кружок: у графика имя может быть то же, но он выше.
+fn click_low(ui: &Harness<'_, EditorApp>, label: &str) {
+    let found = ui.get_all_by_role_and_label(Role::Button, label);
+    found
+        .min_by(|a, b| a.rect().height().total_cmp(&b.rect().height()))
+        .expect("такая кнопка есть")
+        .click();
 }
 
 /// Кривая, сетка и градиент. Ручки видны у той правки, которую добавили последней.

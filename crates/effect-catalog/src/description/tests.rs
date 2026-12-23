@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    Canvas, Curve, Grid, Interpolation, Knob, KnobKind, KnobScope, KnobValue, PassPicture,
-    Precision, Role, Settings, Unit,
+    Canvas, Curve, CurveAxis, CurveEnds, Grid, Interpolation, Knob, KnobKind, KnobScope, KnobValue,
+    PassPicture, Precision, Role, Settings, Unit,
 };
 use std::sync::Arc;
 
@@ -224,6 +224,10 @@ fn contradictory_knobs_are_refused() {
         "type = \"gradient\"\nspace = \"light\"\ndefault = [{ at = 0, color = \"#000000\" }]",
         "type = \"gradient\"\nspace = \"light\"\n\
          default = [{ at = 0, color = \"#00000080\" }, { at = 1, color = \"#ffffff\" }]",
+        "type = \"curve\"\naxis = \"hue\"",
+        "type = \"curve\"\naxis = \"hue\"\ndefault = [[0, 0], [1, 0]]",
+        "type = \"curve\"\ncolor = \"red\"",
+        "type = \"warper\"\nsize = [2, 3]",
         "type = \"grid\"\nsize = [3, 90]",
         "type = \"grid\"\nsize = [3, 3]\nlimits = [0.1, 1]",
     ];
@@ -272,6 +276,51 @@ fn curves_gradients_and_grids_are_read_and_keep_their_limits() {
         grid.accepted(&shifted([2, 3], [0.0; 2])),
         None,
         "размер другой версии"
+    );
+}
+
+#[test]
+fn colour_tools_know_their_place_and_limits() {
+    let read = |lines: &str| {
+        with_knob(lines)
+            .unwrap()
+            .knob(id("tested"))
+            .unwrap()
+            .clone()
+    };
+    let around = read(
+        "type = \"curve\"\naxis = \"hue\"\nlimits = [-1, 1]\ngraph = \"Hue\"\n\
+         page = \"Hue\"\ncolor = \"#ff0000\"\ndefault = [[0, 0], [0.5, 0]]",
+    );
+    let KnobKind::Curve(kind) = around.kind() else {
+        panic!("кривая");
+    };
+    assert_eq!((kind.axis(), kind.graph()), (CurveAxis::Hue, Some("Hue")));
+    assert_eq!(kind.color(), Some([1.0, 0.0, 0.0, 1.0]));
+    assert_eq!(around.page(), Some("Hue"));
+    // Обычная кривая на круг оттенков не ложится: у неё есть края.
+    let points = vec![[0.0, 0.0], [0.5, 0.4]];
+    let open = Curve::new(points.clone()).unwrap();
+    let joined = Curve::with_ends(points, CurveEnds::Joined).unwrap();
+    assert_eq!(around.accepted(&KnobValue::Curve(open)), None);
+    let joined = KnobValue::Curve(joined);
+    assert_eq!(around.accepted(&joined), Some(joined.clone()));
+
+    let range = read("type = \"range\"\ndefault = 0.1\nlimits = [0.05, 0.2]");
+    assert_eq!(range.default(), KnobValue::Vector4([0.1, 0.0, 0.0, 0.0]));
+    assert_eq!(
+        range.accepted(&KnobValue::Vector4([0.9, -5.0, 0.5, 2.0])),
+        Some(KnobValue::Vector4([0.2, -1.0, 0.5, 1.0]))
+    );
+    let outside = "type = \"range\"\ndefault = 0.3\nlimits = [0.05, 0.2]";
+    assert_eq!(refusal(outside), Problem::DefaultOutsideLimits);
+
+    let warper = read("type = \"warper\"\nsize = [12, 3]");
+    let far = Grid::new([12, 3], vec![[9.0, -0.5]; 36]).unwrap();
+    let near = Grid::new([12, 3], vec![[2.0, -0.5]; 36]).unwrap();
+    assert_eq!(
+        warper.accepted(&KnobValue::Grid(far)),
+        Some(KnobValue::Grid(near))
     );
 }
 

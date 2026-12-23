@@ -6,6 +6,7 @@
 //! через [`from_screen`]. Эти переводы обратны друг другу, поэтому видео без правок не меняется.
 mod log;
 mod lut;
+mod oklab;
 mod primaries;
 mod profile;
 mod screen;
@@ -14,6 +15,9 @@ mod transfer;
 
 pub use log::LogCurve;
 pub use lut::{Domain, LogInName, Lut, LutError, LutInput, RawStage, Stage};
+pub use oklab::{
+    CONES_TO_OKLAB, TO_CONES, color_of_hue, from_oklab, hue_place, red_turn, to_oklab,
+};
 pub use primaries::{BT709, BT2020, Chromaticity, DISPLAY_P3, Matrix, Primaries, conversion};
 pub use profile::{Curve, Levels, Profile, Recording};
 pub use screen::{WORKING, fit_screen, from_screen, to_screen};

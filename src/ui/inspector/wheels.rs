@@ -5,6 +5,7 @@ use super::{
     knob_owner::KnobOwner,
     knobs::{KnobPanel, Row, plain_row},
     rows::{Edits, RIGHT_MARGIN, is_low},
+    tool_pages::switch,
 };
 use crate::{
     model::keyframe::KeyframeParameter,
@@ -14,13 +15,12 @@ use crate::{
         control::Selection,
         icons::IconKind,
         number_field::{NumberEdit, NumberField, NumberSpec, NumberValue},
-        segmented::segmented,
         tone_strip::tone_strip,
         wheel::{BRIGHTNESS_WIDTH, brightness_slider, color_disc},
     },
     workspace::scopes::ScopeKind,
 };
-use effect_catalog::{Id, Knob, KnobKind, KnobScope, KnobValue, TonesKnob, WheelKnob};
+use effect_catalog::{Knob, KnobKind, KnobScope, KnobValue, TonesKnob, WheelKnob};
 use egui::{Align, Align2, Layout, Rect, Sense, Ui, Vec2};
 
 const DISC: std::ops::RangeInclusive<f32> = 72.0..=132.0;
@@ -62,27 +62,10 @@ pub(super) fn show(ui: &mut Ui, panel: &KnobPanel<'_>, knobs: &[&Knob], edits: &
         }
         return;
     }
-    // Выбор зоны помнится до закрытия программы и общий для всех правок.
-    let kept = egui::Id::new(("chosen-wheel", first.knob.id().as_str()));
-    let mut chosen = ui.data(|data| data.get_temp::<Id>(kept));
-    if !wheels.iter().any(|wheel| Some(wheel.knob.id()) == chosen) {
-        chosen = Some(first.knob.id());
-    }
-    if wheels.len() > 1 {
-        let zones: Vec<_> = wheels
-            .iter()
-            .map(|wheel| (Some(wheel.knob.id()), wheel.knob.name()))
-            .collect();
-        ui.allocate_ui(Vec2::new(width, 0.0), |line| {
-            segmented(line, &zones, &mut chosen, panel.config);
-        });
-        if let Some(id) = chosen {
-            ui.data_mut(|data| data.insert_temp(kept, id));
-        }
-    }
+    let open = switch(ui, panel, knobs, width).map(Knob::id);
     let shown = wheels
         .iter()
-        .find(|wheel| Some(wheel.knob.id()) == chosen)
+        .find(|wheel| Some(wheel.knob.id()) == open)
         .unwrap_or(first);
     cell(ui, panel, *shown, width, edits);
 }
