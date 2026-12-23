@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
-    Canvas, Interpolation, Knob, KnobKind, KnobValue, PassPicture, Precision, Settings, Unit,
+    Canvas, Curve, Grid, Interpolation, Knob, KnobKind, KnobValue, PassPicture, Precision,
+    Settings, Unit,
 };
 use std::sync::Arc;
 
@@ -163,7 +164,15 @@ fn contradictory_knobs_are_refused() {
     assert!(with_knob(float).is_ok());
     let cases = [
         ("type = \"slider\"", Problem::UnknownType("slider".into())),
-        ("type = \"curve\"", Problem::PlannedType("curve".into())),
+        ("type = \"matrix\"", Problem::PlannedType("matrix".into())),
+        (
+            "type = \"curve\"\ndefault = [[0, 0], [1, 2]]",
+            Problem::DefaultOutsideLimits,
+        ),
+        (
+            "type = \"grid\"\nsize = [3, 3]\ndefault = 1",
+            Problem::Excess { field: "default" },
+        ),
         (
             "type = \"float\"\ndefault = 1",
             Problem::Missing { field: "slider" },
@@ -210,6 +219,13 @@ fn contradictory_knobs_are_refused() {
         "type = \"color\"\nspace = \"light\"\ndefault = \"#ffaa0080\"",
         "type = \"color\"\nspace = \"light\"\ndefault = \"#йй\"",
         "type = \"vector3\"\nlimits = [0, 1]\ndefault = [0, 0]",
+        "type = \"curve\"\ndefault = [[0, 0]]",
+        "type = \"curve\"\ndefault = [[0.5, 0], [0.5, 1]]",
+        "type = \"gradient\"\nspace = \"light\"\ndefault = [{ at = 0, color = \"#000000\" }]",
+        "type = \"gradient\"\nspace = \"light\"\n\
+         default = [{ at = 0, color = \"#00000080\" }, { at = 1, color = \"#ffffff\" }]",
+        "type = \"grid\"\nsize = [3, 90]",
+        "type = \"grid\"\nsize = [3, 3]\nlimits = [0.1, 1]",
     ];
     for lines in expected {
         assert!(
@@ -217,6 +233,46 @@ fn contradictory_knobs_are_refused() {
             "{lines}"
         );
     }
+}
+
+#[test]
+fn curves_gradients_and_grids_are_read_and_keep_their_limits() {
+    let read = |lines: &str| {
+        with_knob(lines)
+            .unwrap()
+            .knob(id("tested"))
+            .unwrap()
+            .clone()
+    };
+    let curve = read("type = \"curve\"\nlimits = [-1, 1]");
+    let KnobValue::Curve(line) = curve.default() else {
+        panic!("кривая");
+    };
+    assert_eq!(line.points(), [[0.0, -1.0], [1.0, 1.0]]);
+    assert_eq!(curve.interpolation(), Interpolation::Smooth);
+    let high = KnobValue::Curve(Curve::new(vec![[0.0, 5.0], [0.5, 0.2]]).unwrap());
+    let kept = KnobValue::Curve(Curve::new(vec![[0.0, 1.0], [0.5, 0.2]]).unwrap());
+    assert_eq!(curve.accepted(&high), Some(kept));
+
+    let gradient = read(
+        "type = \"gradient\"\nspace = \"screen\"\n\
+         default = [{ at = 0, color = \"#000000\" }, { at = 0.5, color = \"#ffffff\" }]",
+    );
+    let KnobValue::Gradient(colours) = gradient.default() else {
+        panic!("градиент");
+    };
+    assert_eq!(colours.color_at(0.25), [0.5, 0.5, 0.5, 1.0]);
+    assert_eq!(gradient.accepted(&curve.default()), None);
+
+    let grid = read("type = \"grid\"\nsize = [3, 2]\nlimits = [-0.5, 0.5]");
+    let shifted = |size, shift| KnobValue::Grid(Grid::new(size, vec![shift; 6]).unwrap());
+    let kept = Some(shifted([3, 2], [0.5, -0.1]));
+    assert_eq!(grid.accepted(&shifted([3, 2], [2.0, -0.1])), kept);
+    assert_eq!(
+        grid.accepted(&shifted([2, 3], [0.0; 2])),
+        None,
+        "размер другой версии"
+    );
 }
 
 #[test]

@@ -16,6 +16,7 @@ mod guard;
 mod program;
 mod shader;
 mod source;
+mod table;
 
 #[cfg(test)]
 pub(super) use guard::LOOP_BUDGET;
@@ -27,10 +28,12 @@ mod tests;
 pub(super) use chain::{Chain, Section, Step};
 pub(super) use program::{Contract, Parameters, Program, Value};
 pub(super) use source::{Input, Reads, Signature};
+pub(super) use table::{Table, TableKind};
 
 use super::{
     colour::Space,
     passes::{COMMON, common_text},
+    tables,
 };
 use background::Background;
 use effect_catalog::Fingerprint;
@@ -47,6 +50,16 @@ pub enum RenderPace {
     Live,
     /// Кадр ждёт сборки. Для экспорта, где важнее одинаковый путь всех кадров.
     Offline,
+}
+
+/// Помощники, которые видит эффект: общие для всех шейдеров и чтение таблиц.
+fn effect_text(texts: &mut ShaderTexts) -> String {
+    let common = common_text(texts);
+    format!(
+        "{common}\n{}\n{}",
+        tables::constants(),
+        texts.text(tables::HELPERS)
+    )
 }
 
 /// По чему узнаётся один эффект цепочки: файл, входы и форма ручек.
@@ -133,7 +146,7 @@ impl Programs {
             .entry(shader.fingerprint())
             .or_insert_with(|| {
                 let text = shader.text().to_owned();
-                program::check(shader.clone().into(), text, common_text(texts))
+                program::check(shader.clone().into(), text, effect_text(texts))
             })
             .clone()
     }
@@ -255,7 +268,7 @@ impl Programs {
             if !touched {
                 continue;
             }
-            entry.recipe.common = common_text(texts);
+            entry.recipe.common = effect_text(texts);
             for part in &mut entry.recipe.parts {
                 part.text = part.shader.text(texts).to_owned();
             }
@@ -282,7 +295,7 @@ fn read_signature(texts: &mut ShaderTexts, shader: &EffectShader) -> gpu::Result
 
 fn recipe(texts: &mut ShaderTexts, section: Section<'_>) -> Recipe {
     Recipe {
-        common: common_text(texts),
+        common: effect_text(texts),
         start: section.start,
         end: section.end,
         parts: section

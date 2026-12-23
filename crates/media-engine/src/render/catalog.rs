@@ -6,6 +6,7 @@ use super::{
     colour::Picture,
     fusion::{Chain, Contract, Input, Parameters, Step, Value},
     passes::Passes,
+    tables,
 };
 use crate::{
     effect_cost::EffectCost,
@@ -13,8 +14,8 @@ use crate::{
     timeline::PixelSize,
 };
 use effect_catalog::{
-    Canvas, ColorKnob, ColorSpace, Id, Knob, KnobKind, KnobValue, Opacity, Pass, PassPicture,
-    Settings, Unit, built_in,
+    Canvas, ColorKnob, Id, Knob, KnobKind, KnobValue, Opacity, Pass, PassPicture, Settings, Unit,
+    built_in,
 };
 use gpu::{EmbeddedShader, GpuError, Graph};
 use std::{collections::HashMap, sync::Arc};
@@ -134,12 +135,12 @@ fn plan<'a>(
     let parameters: std::result::Result<Parameters, String> = contract
         .fields
         .iter()
-        .map(|(field, length)| {
+        .map(|(field, wanted)| {
             let value = field_value(settings, pass, field, pixels_per_unit)?;
-            if value.length() != *length {
+            if value.shape() != *wanted {
                 return Err(format!(
-                    "`Params` field `{field}` holds {length} numbers, but its knob has {}",
-                    value.length()
+                    "`Params` field `{field}` is {wanted}, but its knob gives {}",
+                    value.shape()
                 ));
             }
             // Поле нашлось у ручки или в описании, поэтому имя у него уже постоянное.
@@ -271,19 +272,20 @@ fn knob_numbers(knob: &Knob, value: &KnobValue, pixels_per_unit: f64) -> Option<
         }
         (KnobKind::Color(knob), KnobValue::Color(color)) => Some(shader_color(*knob, *color)),
         (KnobKind::Vector(_), value) => plain(value),
+        (KnobKind::Curve(_), KnobValue::Curve(curve)) => {
+            Some(Value::Table(tables::of_curve(curve)))
+        }
+        (KnobKind::Gradient(knob), KnobValue::Gradient(gradient)) => {
+            Some(Value::Table(tables::of_gradient(gradient, knob.space())))
+        }
+        (KnobKind::Grid(_), KnobValue::Grid(grid)) => Some(Value::Table(tables::of_grid(grid))),
         _ => None,
     }
 }
 
-/// Цвет хранится таким, каким его видно на экране, а шейдер получает его в том виде, в котором
-/// считает. На прозрачность он не умножен.
-fn shader_color(knob: ColorKnob, [red, green, blue, alpha]: [f32; 4]) -> Value {
-    let channel = |signal: f32| match knob.space() {
-        ColorSpace::Light => color::decode(f64::from(signal)) as f32,
-        // Шкала глаза у белого и темнее совпадает с сигналом экрана.
-        ColorSpace::Grade | ColorSpace::Screen => signal,
-    };
-    let [red, green, blue] = [red, green, blue].map(channel);
+/// Цвет в виде, который назван в описании.
+fn shader_color(knob: ColorKnob, color: [f32; 4]) -> Value {
+    let [red, green, blue, alpha] = tables::in_space(knob.space(), color);
     match knob.opacity() {
         Opacity::Solid => Value::Three([red, green, blue]),
         Opacity::Adjustable => Value::Four([red, green, blue, alpha]),
@@ -296,7 +298,12 @@ const fn plain(value: &KnobValue) -> Option<Value> {
         KnobValue::Vector2(numbers) => Some(Value::Two(*numbers)),
         KnobValue::Vector3(numbers) => Some(Value::Three(*numbers)),
         KnobValue::Vector4(numbers) => Some(Value::Four(*numbers)),
-        KnobValue::Flag(_) | KnobValue::Choice(_) | KnobValue::Color(_) => None,
+        KnobValue::Flag(_)
+        | KnobValue::Choice(_)
+        | KnobValue::Color(_)
+        | KnobValue::Curve(_)
+        | KnobValue::Gradient(_)
+        | KnobValue::Grid(_) => None,
     }
 }
 

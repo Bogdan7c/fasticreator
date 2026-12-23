@@ -15,7 +15,7 @@ use crate::project_file::{
     write::encode,
 };
 use crate::test_support::{knob, sample_effect, tuned};
-use effect_catalog::{KnobValue, KnobValues};
+use effect_catalog::{Curve, Gradient, GradientStop, Grid, KnobValue, KnobValues};
 use serde_json::{Value, json};
 
 /// Слой эффекта на весь монтаж: ему не нужен файл с картинкой.
@@ -75,6 +75,30 @@ fn every_kind_of_value_survives_the_file() {
         (knob("axis"), KnobValue::Vector3([0.0, 1.0, 0.7])),
         // Те же четыре числа, что у цвета, но это не цвет.
         (knob("quad"), KnobValue::Vector4([0.1, 2.5, 0.3, 1.0])),
+        (
+            knob("curve"),
+            KnobValue::Curve(Curve::new(vec![[0.0, 0.25], [0.3, -1.0]]).unwrap()),
+        ),
+        (
+            knob("gradient"),
+            KnobValue::Gradient(
+                Gradient::new(vec![
+                    GradientStop {
+                        at: 0.5,
+                        color: [0.1, 0.2, 0.3, 1.0],
+                    },
+                    GradientStop {
+                        at: 0.5,
+                        color: [0.7, 0.8, 0.9, 0.5],
+                    },
+                ])
+                .unwrap(),
+            ),
+        ),
+        (
+            knob("grid"),
+            KnobValue::Grid(Grid::new([2, 3], vec![[0.1, -0.2]; 6]).unwrap()),
+        ),
     ]);
     let text = serde_json::to_string(&knob_values_file(&values)).unwrap();
     let file: KnobValuesFile = serde_json::from_str(&text).unwrap();

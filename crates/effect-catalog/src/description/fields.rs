@@ -86,6 +86,8 @@ pub(super) struct KnobFields {
     pub options: Option<Vec<OptionFields>>,
     pub space: Option<SpaceField>,
     pub opacity: Option<bool>,
+    /// Столбцы и строки сетки.
+    pub size: Option<[usize; 2]>,
     pub animate: Option<AnimateField>,
     #[serde(default)]
     pub show_when: BTreeMap<String, Vec<Value>>,

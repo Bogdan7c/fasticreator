@@ -117,7 +117,7 @@
     },
     {
       "file": "effects.png",
-      "sha256": "a319df130f86b10ea8ac3f73e39020e808a39f54334bf16201ed6c64a8f1decd",
+      "sha256": "d30667ff6ed6acc21abfc7ecdafbb0f307ab1085f63278c050fae19815b4e973",
       "pixels": "1360x780"
     },
     {
@@ -222,7 +222,7 @@
     },
     {
       "file": "light-effects-keyframes.png",
-      "sha256": "ea3e80b703a6a3d345fa7510affe07dbc18f65dd1a14cf8fabb2206043036556",
+      "sha256": "6d0de9809144a7738522b81d4d3f019515e4b215f4847f6e288bce8b67d63bd0",
       "pixels": "1360x780"
     },
     {
@@ -232,7 +232,7 @@
     },
     {
       "file": "light-export-dialog.png",
-      "sha256": "8ee677c9b697a5da5f79650538d6e14d5e5952f9fa1c08b08d561222b8561724",
+      "sha256": "49813e1fac37a0c84aef74328823c133865ba82dc9e9f64ca01e6b783121211a",
       "pixels": "1360x780"
     },
     {
@@ -304,6 +304,11 @@
       "file": "speech-pauses.png",
       "sha256": "bf6866fe5c39c5e3b7a8ccf6f36ef23c3270f5033fe5789a223df9a8985c49e3",
       "pixels": "1360x780"
+    },
+    {
+      "file": "shape-knobs.png",
+      "sha256": "12b15c11fbd4b99218274cd6f0756907a949afd729d8ced2e3561dfd5760170c",
+      "pixels": "1360x1700"
     },
     {
       "file": "speed-line.png",

@@ -1834,6 +1834,8 @@ mod editing_tests;
 #[cfg(test)]
 mod range_tests;
 #[cfg(test)]
+mod shape_knob_tests;
+#[cfg(test)]
 mod sound_tests;
 #[cfg(test)]
 mod speed_tests;

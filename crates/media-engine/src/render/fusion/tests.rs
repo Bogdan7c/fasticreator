@@ -190,6 +190,7 @@ fn an_effect_edited_on_disk_changes_the_fused_chain() {
     for shader in [
         COMMON,
         crate::render::passes::INPUTS,
+        crate::render::tables::HELPERS,
         screen,
         HALVE_RED,
         NO_GREEN,

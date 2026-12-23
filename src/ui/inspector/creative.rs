@@ -100,7 +100,15 @@ pub(super) fn show_effect_stack(
             for note in tools.notes.get(&instance.id()).into_iter().flatten() {
                 show_note(ui, config, &row, note, availability, edits);
             }
-            effect_parameters(ui, config, selection, clip, instance, availability, edits);
+            let panel = KnobPanel {
+                config,
+                selection,
+                clip,
+                instance,
+                availability,
+                frame_aspect: masks.frame.aspect_ratio(),
+            };
+            effect_parameters(ui, &panel, edits);
             let owner = MaskOwner::Effect(instance.id());
             show_effect_masks(ui, config, selection, owner, masks, availability, edits);
         });
@@ -294,31 +302,24 @@ fn show_note(
     }
 }
 
-fn effect_parameters(
-    ui: &mut Ui,
-    config: &AppConfig,
-    selection: &InspectorSelection<'_>,
-    clip: &Clip,
-    instance: &EffectInstance,
-    availability: Availability,
-    edits: &mut Edits,
-) {
-    let effect = instance.id();
-    if let EffectKind::Lut(settings) = instance.kind() {
+fn effect_parameters(ui: &mut Ui, panel: &KnobPanel<'_>, edits: &mut Edits) {
+    if let EffectKind::Lut(settings) = panel.instance.kind() {
         let place = LutPlace {
-            clip: clip.id(),
-            effect,
+            clip: panel.clip.id(),
+            effect: panel.instance.id(),
         };
-        show_input(ui, config, selection, place, settings, availability, edits);
+        let availability = panel.availability;
+        show_input(
+            ui,
+            panel.config,
+            panel.selection,
+            place,
+            settings,
+            availability,
+            edits,
+        );
     }
-    let panel = KnobPanel {
-        config,
-        selection,
-        clip,
-        instance,
-        availability,
-    };
-    knobs::show(ui, &panel, edits);
+    knobs::show(ui, panel, edits);
 }
 
 /// Что нужно знать о переходах, чтобы их править: они принадлежат паре клипов, а не одному.

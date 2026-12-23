@@ -1,5 +1,5 @@
 //! Эффект и его ручки: что они значат, в каких пределах ходят и когда видны.
-use crate::{EffectFiles, Fingerprint, Id, KnobValue, Pass, Tile};
+use crate::{Curve, EffectFiles, Fingerprint, Gradient, Grid, Id, KnobValue, Pass, Tile};
 
 /// Имя ручки, которая есть у каждого эффекта картинки.
 pub(crate) const MIX: &str = "mix";
@@ -186,6 +186,9 @@ impl Knob {
             KnobKind::Choice(choice) => KnobValue::Choice(choice.default),
             KnobKind::Color(color) => KnobValue::Color(color.default),
             KnobKind::Vector(vector) => vector.default.clone(),
+            KnobKind::Curve(curve) => KnobValue::Curve(curve.default.clone()),
+            KnobKind::Gradient(gradient) => KnobValue::Gradient(gradient.default.clone()),
+            KnobKind::Grid(grid) => KnobValue::Grid(grid.at_rest.clone()),
         }
     }
 
@@ -203,17 +206,26 @@ impl Knob {
                 choice.option(*id).map(|_| value.clone())
             }
             (KnobKind::Color(knob), KnobValue::Color(color)) => {
-                let [red, green, blue, alpha] = color.map(|part| part.max(0.0));
-                let alpha = match knob.opacity {
-                    Opacity::Adjustable => alpha.min(1.0),
-                    Opacity::Solid => 1.0,
-                };
-                Some(KnobValue::Color([red, green, blue, alpha]))
+                Some(KnobValue::Color(knob.opacity.accepted(*color)))
             }
             (KnobKind::Vector(knob), _)
                 if std::mem::discriminant(&knob.default) == std::mem::discriminant(value) =>
             {
                 Some(value.clone().map(|part| knob.limits.clamp(part)))
+            }
+            (KnobKind::Curve(knob), KnobValue::Curve(curve)) => {
+                let fitting = curve.clone().with_heights(|y| knob.limits.clamp(y));
+                Some(KnobValue::Curve(fitting))
+            }
+            (KnobKind::Gradient(knob), KnobValue::Gradient(gradient)) => {
+                let fitting = gradient.clone();
+                let fitting = fitting.with_colors(|color| knob.opacity.accepted(color));
+                Some(KnobValue::Gradient(fitting))
+            }
+            // Сетка другого размера осталась от другой версии эффекта.
+            (KnobKind::Grid(knob), KnobValue::Grid(grid)) if grid.size() == knob.size() => {
+                let fitting = grid.clone().with_shifts(|part| knob.limits.clamp(part));
+                Some(KnobValue::Grid(fitting))
             }
             _ => None,
         }
@@ -244,6 +256,9 @@ pub enum KnobKind {
     Choice(Choice),
     Color(ColorKnob),
     Vector(VectorKnob),
+    Curve(CurveKnob),
+    Gradient(GradientKnob),
+    Grid(GridKnob),
 }
 
 /// Отрезок допустимых чисел.
@@ -412,6 +427,18 @@ pub enum Opacity {
     Adjustable,
 }
 
+impl Opacity {
+    /// Ближайший цвет, который ручка принимает.
+    fn accepted(self, color: [f32; 4]) -> [f32; 4] {
+        let [red, green, blue, alpha] = color.map(|part| part.max(0.0));
+        let alpha = match self {
+            Self::Adjustable => alpha.min(1.0),
+            Self::Solid => 1.0,
+        };
+        [red, green, blue, alpha]
+    }
+}
+
 /// Виды цвета те же, что у картинки в шейдере: `docs/color.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColorSpace {
@@ -425,6 +452,55 @@ pub struct VectorKnob {
     pub(crate) default: KnobValue,
     pub(crate) role: VectorRole,
     pub(crate) limits: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CurveKnob {
+    pub(crate) default: Curve,
+    pub(crate) limits: Span,
+}
+
+impl CurveKnob {
+    /// Предел высоты точек.
+    pub const fn limits(&self) -> Span {
+        self.limits
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GradientKnob {
+    pub(crate) default: Gradient,
+    pub(crate) opacity: Opacity,
+    pub(crate) space: ColorSpace,
+}
+
+impl GradientKnob {
+    pub const fn opacity(&self) -> Opacity {
+        self.opacity
+    }
+
+    /// В каком виде цвета ждёт шейдер: в нём же они и смешиваются.
+    pub const fn space(&self) -> ColorSpace {
+        self.space
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GridKnob {
+    pub(crate) at_rest: Grid,
+    pub(crate) limits: Span,
+}
+
+impl GridKnob {
+    /// Столбцы и строки узлов.
+    pub fn size(&self) -> [usize; 2] {
+        self.at_rest.size()
+    }
+
+    /// Предел сдвига узла по каждой оси.
+    pub const fn limits(&self) -> Span {
+        self.limits
+    }
 }
 
 impl VectorKnob {

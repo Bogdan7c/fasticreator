@@ -18,6 +18,8 @@ mod masks;
 mod name_field;
 mod rows;
 mod sections;
+/// Ручки-кривые, градиенты и сетки.
+mod shape_knobs;
 mod source_color;
 mod timing;
 mod titles;

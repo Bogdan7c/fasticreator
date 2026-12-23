@@ -6,7 +6,13 @@ use crate::{
     texture::Format,
 };
 use ash::vk;
-use naga::{ShaderStage, back::spv, front::wgsl, valid};
+use naga::{
+    ShaderStage,
+    back::spv,
+    front::wgsl,
+    proc::{BoundsCheckPolicies, BoundsCheckPolicy},
+    valid,
+};
 use std::{ffi::CString, sync::Arc};
 
 /// Сколько байтов параметров обязан принять любой драйвер прямо в команде рисования.
@@ -244,7 +250,16 @@ impl CompiledShader {
             info,
             interface,
         } = CheckedShader::new(spec.label, spec.wgsl)?;
-        let options = spv::Options::default();
+        // Шейдер бывает чужим: чтение за краем массива или буфера упирается в последний элемент.
+        // Номера, известные заранее, naga проверила сама, и лишней работы у них нет.
+        let options = spv::Options {
+            bounds_check_policies: BoundsCheckPolicies {
+                index: BoundsCheckPolicy::Restrict,
+                buffer: BoundsCheckPolicy::Restrict,
+                ..BoundsCheckPolicies::default()
+            },
+            ..spv::Options::default()
+        };
         let stage = |shader_stage, entry_point: &str| {
             spv::write_vec(
                 &module,

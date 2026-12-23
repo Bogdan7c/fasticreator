@@ -10,6 +10,7 @@ use super::rows::{
     combo_row, key_slot, label_column, number_row,
 };
 use super::selection_view::{InspectorSelection, PropertyValue};
+use super::shape_knobs::{curve_row, gradient_row, grid_row};
 use crate::config::AppConfig;
 use crate::editor::style_edit::command_for_knob;
 use crate::model::creative::EffectInstance;
@@ -43,13 +44,15 @@ pub(super) struct KnobPanel<'a> {
     pub(super) clip: &'a Clip,
     pub(super) instance: &'a EffectInstance,
     pub(super) availability: Availability,
+    /// Ширина кадра проекта к его высоте.
+    pub(super) frame_aspect: f32,
 }
 
 /// Что получилось от одной строки.
-struct Row {
+pub(super) struct Row {
     /// Новое значение, если его меняли.
-    edited: Option<KnobValue>,
-    key_slot: Rect,
+    pub(super) edited: Option<KnobValue>,
+    pub(super) key_slot: Rect,
 }
 
 pub(super) fn show(ui: &mut Ui, panel: &KnobPanel<'_>, edits: &mut Edits) {
@@ -137,6 +140,7 @@ fn show_knob(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, edits: &mut Edits)
         clip,
         instance,
         availability,
+        ..
     } = *panel;
     let (effect, key) = (instance.id(), knob.id());
     let Some(value) = instance.value_at(key, clip.local_time(selection.playhead())) else {
@@ -154,6 +158,15 @@ fn show_knob(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, edits: &mut Edits)
         }
         (KnobKind::Color(color), KnobValue::Color(current)) => {
             Some(color_row(ui, panel, knob, *color, current, edits))
+        }
+        (KnobKind::Curve(limits), KnobValue::Curve(curve)) => {
+            Some(curve_row(ui, panel, knob, limits, &curve, edits))
+        }
+        (KnobKind::Gradient(colours), KnobValue::Gradient(gradient)) => {
+            Some(gradient_row(ui, panel, knob, colours, &gradient, edits))
+        }
+        (KnobKind::Grid(limits), KnobValue::Grid(grid)) => {
+            Some(grid_row(ui, panel, knob, limits, &grid, edits))
         }
         (KnobKind::Vector(vector), value) => vector_row(ui, panel, knob, vector, value, edits),
         // Значение другого вида документ не принимает.
@@ -222,7 +235,7 @@ fn number_knob(
 }
 
 /// Строка «подпись и то, что справа»; место под ключ — как у числовых строк.
-fn plain_row<T>(
+pub(super) fn plain_row<T>(
     ui: &mut Ui,
     panel: &KnobPanel<'_>,
     knob: &Knob,

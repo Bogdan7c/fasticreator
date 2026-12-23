@@ -3,7 +3,7 @@ use super::{
     MAX_ABOUT, MAX_KNOBS, MAX_NAME, check_text,
     error::{DescriptionError, Place, Problem},
     fields::{AnimateField, KnobFields, OptionFields, SpaceField, UnitField},
-    id_of, line_of,
+    id_of, line_of, shapes,
 };
 use crate::{
     Choice, ChoiceOption, ColorKnob, ColorSpace, Id, Interpolation, Knob, KnobKind, KnobValue,
@@ -122,14 +122,15 @@ fn kind(fields: &mut KnobFields) -> Result<KnobKind, Problem> {
         "vector2" => vector(fields, 2, VectorRole::Plain),
         "vector3" => vector(fields, 3, VectorRole::Plain),
         "vector4" => vector(fields, 4, VectorRole::Plain),
-        "curve" | "gradient" | "grid" | "matrix" | "texture" => {
-            Err(Problem::PlannedType(fields.kind.clone()))
-        }
+        "curve" => shapes::curve(fields).map(KnobKind::Curve),
+        "gradient" => shapes::gradient(fields).map(KnobKind::Gradient),
+        "grid" => shapes::grid(fields).map(KnobKind::Grid),
+        "matrix" | "texture" => Err(Problem::PlannedType(fields.kind.clone())),
         _ => Err(Problem::UnknownType(fields.kind.clone())),
     }
 }
 
-fn required<T>(field: &mut Option<T>, name: &'static str) -> Result<T, Problem> {
+pub(super) fn required<T>(field: &mut Option<T>, name: &'static str) -> Result<T, Problem> {
     field.take().ok_or(Problem::Missing { field: name })
 }
 
@@ -147,6 +148,7 @@ fn refuse_leftovers(fields: &KnobFields) -> Result<(), Problem> {
         ("options", fields.options.is_some()),
         ("space", fields.space.is_some()),
         ("opacity", fields.opacity.is_some()),
+        ("size", fields.size.is_some()),
     ];
     match leftovers.iter().find(|(_, is_left)| *is_left) {
         Some((field, _)) => Err(Problem::Excess { field }),
@@ -250,15 +252,7 @@ fn choice(fields: &mut KnobFields) -> Result<Choice, Problem> {
 
 fn color(fields: &mut KnobFields) -> Result<ColorKnob, Problem> {
     const HINT: &str = "a color like \"#ff8800\", or \"#ff880080\" with `opacity = true`";
-    let opacity = match fields.opacity.take() {
-        Some(true) => Opacity::Adjustable,
-        Some(false) | None => Opacity::Solid,
-    };
-    let space = match required(&mut fields.space, "space")? {
-        SpaceField::Light => ColorSpace::Light,
-        SpaceField::Grade => ColorSpace::Grade,
-        SpaceField::Screen => ColorSpace::Screen,
-    };
+    let (opacity, space) = colour_kind(fields)?;
     let default = required(&mut fields.default, "default")?;
     let default = default
         .as_str()
@@ -272,8 +266,22 @@ fn color(fields: &mut KnobFields) -> Result<ColorKnob, Problem> {
     })
 }
 
+/// Бывает ли цвет прозрачным и в каком виде его ждёт шейдер.
+pub(super) fn colour_kind(fields: &mut KnobFields) -> Result<(Opacity, ColorSpace), Problem> {
+    let opacity = match fields.opacity.take() {
+        Some(true) => Opacity::Adjustable,
+        Some(false) | None => Opacity::Solid,
+    };
+    let space = match required(&mut fields.space, "space")? {
+        SpaceField::Light => ColorSpace::Light,
+        SpaceField::Grade => ColorSpace::Grade,
+        SpaceField::Screen => ColorSpace::Screen,
+    };
+    Ok((opacity, space))
+}
+
 /// `#rrggbb` или `#rrggbbaa`.
-fn hex_color(text: &str) -> Option<[f32; 4]> {
+pub(super) fn hex_color(text: &str) -> Option<[f32; 4]> {
     let digits = text.strip_prefix('#')?;
     let is_hex = digits.bytes().all(|digit| digit.is_ascii_hexdigit());
     if !is_hex || !matches!(digits.len(), 6 | 8) {
@@ -310,7 +318,11 @@ fn interpolation(kind: &KnobKind, wanted: Option<AnimateField>) -> Result<Interp
     let can_be_smooth = match kind {
         KnobKind::Flag { .. } | KnobKind::Choice(_) => false,
         KnobKind::Number(number) => number.precision != Precision::Seed,
-        KnobKind::Color(_) | KnobKind::Vector(_) => true,
+        KnobKind::Color(_)
+        | KnobKind::Vector(_)
+        | KnobKind::Curve(_)
+        | KnobKind::Gradient(_)
+        | KnobKind::Grid(_) => true,
     };
     match wanted {
         Some(AnimateField::Smooth) if !can_be_smooth => Err(Problem::CannotBeSmooth),
@@ -377,6 +389,9 @@ pub(super) fn written_value(knob: &Knob, value: &Value) -> Option<KnobValue> {
         KnobKind::Flag { .. } | KnobKind::Choice(_) => discrete(value)?,
         KnobKind::Color(_) => KnobValue::Color(hex_color(value.as_str()?)?),
         KnobKind::Vector(_) => numbers(value)?,
+        KnobKind::Curve(_) => KnobValue::Curve(shapes::points(value)?),
+        KnobKind::Gradient(_) => KnobValue::Gradient(shapes::stops(value)?),
+        KnobKind::Grid(grid) => KnobValue::Grid(shapes::shifts(value, grid.size())?),
     };
     // Молча подправленное значение скрыло бы ошибку автора.
     knob.accepted(&value).filter(|accepted| *accepted == value)
@@ -392,7 +407,7 @@ pub(super) fn single(value: &Value) -> Option<f32> {
     number.is_finite().then_some(number)
 }
 
-fn span([least, most]: [f64; 2], field: &'static str) -> Result<Span, Problem> {
+pub(super) fn span([least, most]: [f64; 2], field: &'static str) -> Result<Span, Problem> {
     Span::new(least as f32, most as f32)
         .ok_or(expected(field, "two numbers, the smaller one first"))
 }

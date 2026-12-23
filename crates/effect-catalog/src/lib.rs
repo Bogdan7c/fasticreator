@@ -1,7 +1,7 @@
 //! Каталог эффектов: что за эффект, какие у него ручки и какие значения они принимают.
 //!
-//! Эффект описывает файл `effect.toml`, а рисуют шейдеры WGSL, лежащие рядом. Из одного описания получаются и ручки в инспекторе, и
-//! запись в проект, и ключи анимации, поэтому всё ссылается на постоянный [`Id`] ручки: новое
+//! Эффект описывает файл `effect.toml`, а рисуют шейдеры WGSL, лежащие рядом.
+//! Из одного описания получаются и ручки в инспекторе, и запись в проект, и ключи анимации, поэтому всё ссылается на постоянный [`Id`] ручки: новое
 //! название или другой порядок ничего не ломают.
 pub mod built_in;
 mod changes;
@@ -12,6 +12,7 @@ mod id;
 mod knob;
 mod pass;
 mod settings;
+mod shape;
 mod tile;
 mod value;
 
@@ -21,10 +22,12 @@ pub use files::EffectFiles;
 pub use fingerprint::Fingerprint;
 pub use id::Id;
 pub use knob::{
-    Choice, ChoiceOption, ColorKnob, ColorSpace, Effect, EffectTarget, Interpolation, Knob,
-    KnobKind, NumberKnob, Opacity, Precision, Span, Unit, VectorKnob, VectorRole, Visibility,
+    Choice, ChoiceOption, ColorKnob, ColorSpace, CurveKnob, Effect, EffectTarget, GradientKnob,
+    GridKnob, Interpolation, Knob, KnobKind, NumberKnob, Opacity, Precision, Span, Unit,
+    VectorKnob, VectorRole, Visibility,
 };
 pub use pass::{Canvas, Pass, PassPicture, Shader};
 pub use settings::{KnobValues, Settings};
+pub use shape::{Curve, Gradient, GradientStop, Grid};
 pub use tile::{Comparison, Scene, Tile};
 pub use value::KnobValue;

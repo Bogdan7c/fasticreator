@@ -1,0 +1,43 @@
+format_version = 1
+id = "curves"
+name = "Curves"
+about = "Bends brightness and contrast by hand, for the whole picture or one color channel"
+category = "Color"
+tags = ["contrast", "levels", "tone", "rgb curves", "shadows", "highlights"]
+
+[[knob]]
+id = "master"
+name = "Master"
+about = "Left to right: from shadows to highlights. Pull a point up to make those tones brighter"
+type = "curve"
+
+[[knob]]
+id = "red"
+name = "Red"
+about = "Up adds red, down adds cyan"
+group = "Channels"
+type = "curve"
+
+[[knob]]
+id = "green"
+name = "Green"
+about = "Up adds green, down adds magenta"
+group = "Channels"
+type = "curve"
+
+[[knob]]
+id = "blue"
+name = "Blue"
+about = "Up adds blue, down adds yellow"
+group = "Channels"
+type = "curve"
+
+[[pass]]
+shader = "curves.wgsl"
+
+[tile]
+compare = true
+
+[tile.values]
+master = [[0, 0], [0.25, 0.1], [0.7, 0.88], [1, 1]]
+blue = [[0, 0.12], [1, 0.85]]

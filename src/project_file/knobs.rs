@@ -3,7 +3,7 @@
 //! Вид значения узнаётся по самой записи, а не по описанию эффекта: файл читается и там, где
 //! этого эффекта нет, и его ручки доживают до возвращения.
 use super::error::LoadError;
-use effect_catalog::{Id, KnobValue, KnobValues};
+use effect_catalog::{Curve, Gradient, GradientStop, Grid, Id, KnobValue, KnobValues};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -29,6 +29,28 @@ pub enum KnobValueFile {
     Vector4 {
         vector: [f32; 4],
     },
+    Curve {
+        curve: Vec<[f32; 2]>,
+    },
+    Gradient {
+        gradient: Vec<StopFile>,
+    },
+    Grid {
+        grid: GridFile,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StopFile {
+    at: f32,
+    color: [f32; 4],
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GridFile {
+    /// Столбцы и строки.
+    size: [usize; 2],
+    shifts: Vec<[f32; 2]>,
 }
 
 impl KnobValueFile {
@@ -57,10 +79,32 @@ pub(super) fn knob_value_file(value: &KnobValue) -> KnobValueFile {
         KnobValue::Vector2(vector) => KnobValueFile::Vector2 { vector: *vector },
         KnobValue::Vector3(vector) => KnobValueFile::Vector3 { vector: *vector },
         KnobValue::Vector4(vector) => KnobValueFile::Vector4 { vector: *vector },
+        KnobValue::Curve(curve) => KnobValueFile::Curve {
+            curve: curve.points().to_vec(),
+        },
+        KnobValue::Gradient(gradient) => {
+            let stops = gradient.stops().iter();
+            let stops = stops.map(|GradientStop { at, color }| StopFile {
+                at: *at,
+                color: *color,
+            });
+            KnobValueFile::Gradient {
+                gradient: stops.collect(),
+            }
+        }
+        KnobValue::Grid(grid) => KnobValueFile::Grid {
+            grid: GridFile {
+                size: grid.size(),
+                shifts: grid.shifts().to_vec(),
+            },
+        },
     }
 }
 
 pub(super) fn knob_value_of(file: &KnobValueFile) -> Result<KnobValue, LoadError> {
+    let broken = || LoadError::BrokenKnob {
+        name: format!("{file:?}"),
+    };
     let value = match file {
         KnobValueFile::Flag(flag) => KnobValue::Flag(*flag),
         KnobValueFile::Whole(number) => KnobValue::Number(*number as f32),
@@ -70,13 +114,25 @@ pub(super) fn knob_value_of(file: &KnobValueFile) -> Result<KnobValue, LoadError
         KnobValueFile::Vector2 { vector } => KnobValue::Vector2(*vector),
         KnobValueFile::Vector3 { vector } => KnobValue::Vector3(*vector),
         KnobValueFile::Vector4 { vector } => KnobValue::Vector4(*vector),
+        KnobValueFile::Curve { curve } => {
+            KnobValue::Curve(Curve::new(curve.clone()).ok_or_else(broken)?)
+        }
+        KnobValueFile::Gradient { gradient } => {
+            let stops = gradient.iter().map(|StopFile { at, color }| GradientStop {
+                at: *at,
+                color: *color,
+            });
+            KnobValue::Gradient(Gradient::new(stops.collect()).ok_or_else(broken)?)
+        }
+        KnobValueFile::Grid { grid } => {
+            let shifts = grid.shifts.clone();
+            KnobValue::Grid(Grid::new(grid.size, shifts).ok_or_else(broken)?)
+        }
     };
     if value.is_finite() {
         Ok(value)
     } else {
-        Err(LoadError::BrokenKnob {
-            name: format!("{file:?}"),
-        })
+        Err(broken())
     }
 }
 

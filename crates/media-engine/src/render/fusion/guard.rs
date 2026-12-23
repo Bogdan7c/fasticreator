@@ -15,6 +15,8 @@ const MAX_EXPANDED_WORDS: u64 = 200_000;
 /// Счётчик и его проверка; эти имена эффекту недоступны.
 const COUNTER: &str = "loops_left";
 const CHECK: &str = "out_of_loops";
+/// Буфер программы: чужие ручки и запас оборотов эффекту видеть незачем.
+const PROGRAM: &str = "program";
 
 /// Объявления, которые нужны вставленным проверкам.
 ///
@@ -50,7 +52,9 @@ pub(super) fn loop_bodies(tokens: &[Token<'_>]) -> Result<Vec<usize>, String> {
                 bodies.push(index);
                 waiting = None;
             }
-            COUNTER | CHECK => return Err(format!("the name {} is reserved", token.text)),
+            COUNTER | CHECK | PROGRAM => {
+                return Err(format!("the name {} is reserved", token.text));
+            }
             _ => {}
         }
     }

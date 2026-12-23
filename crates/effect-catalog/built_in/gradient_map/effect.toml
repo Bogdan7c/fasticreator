@@ -1,0 +1,21 @@
+format_version = 1
+id = "gradient_map"
+name = "Gradient map"
+about = "Repaints the picture: every brightness gets its own color"
+category = "Color"
+tags = ["duotone", "tritone", "poster", "false color"]
+
+[[knob]]
+id = "colors"
+name = "Colors"
+about = "Left to right: the colors of shadows, midtones and highlights"
+type = "gradient"
+space = "grade"
+default = [
+    { at = 0, color = "#1b1036" },
+    { at = 0.5, color = "#d8504d" },
+    { at = 1, color = "#ffe9c4" },
+]
+
+[[pass]]
+shader = "gradient_map.wgsl"

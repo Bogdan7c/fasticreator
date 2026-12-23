@@ -7,6 +7,7 @@ mod fields;
 mod knobs;
 mod naming;
 mod passes;
+mod shapes;
 mod tile;
 
 #[cfg(test)]

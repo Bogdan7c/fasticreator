@@ -3,33 +3,57 @@ use super::{
     guard,
     shader::EffectShader,
     source::{EffectSource, Input, Reads, Signature},
+    table::{Table, TableKind},
 };
 use crate::render::colour::Space;
 use color::Tone;
 use gpu::{Blend, Gpu, GpuError, ParameterKind, Pipeline, PipelineSpec, ShaderFault, Topology};
 use std::fmt::Write as _;
 
-/// Значение ручки: одно число или несколько сразу (цвет, направление).
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Значение ручки: число, несколько сразу (цвет, направление) или таблица.
+#[derive(Clone, Debug, PartialEq)]
 pub(in crate::render) enum Value {
     One(f32),
     Two([f32; 2]),
     Three([f32; 3]),
     Four([f32; 4]),
+    Table(Table),
 }
 
 impl Value {
-    /// Сколько в значении чисел.
-    pub(in crate::render) fn length(&self) -> u32 {
-        self.numbers().len() as u32
+    pub(in crate::render) fn shape(&self) -> Shape {
+        match self {
+            Self::Table(table) => Shape::Table(table.kind),
+            _ => Shape::Numbers(self.numbers().len() as u32),
+        }
     }
 
+    /// У таблицы чисел в самом поле нет: туда встанет место её начала.
     fn numbers(&self) -> &[f32] {
         match self {
             Self::One(number) => std::slice::from_ref(number),
             Self::Two(numbers) => numbers,
             Self::Three(numbers) => numbers,
             Self::Four(numbers) => numbers,
+            Self::Table(_) => &[],
+        }
+    }
+}
+
+/// Чем занято поле структуры `Params`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(in crate::render) enum Shape {
+    /// Столько чисел.
+    Numbers(u32),
+    Table(TableKind),
+}
+
+impl std::fmt::Display for Shape {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Numbers(1) => write!(formatter, "`f32`"),
+            Self::Numbers(count) => write!(formatter, "`vec{count}f`"),
+            Self::Table(kind) => write!(formatter, "`{}`", kind.type_name()),
         }
     }
 }
@@ -37,13 +61,13 @@ impl Value {
 /// Ручки по именам полей структуры `Params` в файле эффекта.
 pub(in crate::render) type Parameters = Vec<(&'static str, Value)>;
 
-/// Имя ручки и сколько в ней чисел.
-pub(super) type ParameterShape = (&'static str, u32);
+/// Имя ручки и вид её значения.
+pub(super) type ParameterShape = (&'static str, Shape);
 
 pub(super) fn shapes(parameters: &Parameters) -> Vec<ParameterShape> {
     parameters
         .iter()
-        .map(|(name, value)| (*name, value.numbers().len() as u32))
+        .map(|(name, value)| (*name, value.shape()))
         .collect()
 }
 
@@ -81,8 +105,10 @@ pub(in crate::render) struct Program {
 /// Чисел в начале буфера, которые нужны любой цепочке: расстояние до соседнего пикселя, показ
 /// света на экране и время эффекта.
 const COMMON_NUMBERS: usize = 7;
-/// Сколько это полей.
-const COMMON_FIELDS: usize = 6;
+/// Сколько это полей вместе с таблицами в конце буфера.
+const COMMON_FIELDS: usize = 7;
+/// Чисел в строке таблицы.
+const ROW: usize = 4;
 
 /// Собранный текст шейдера.
 struct Assembled {
@@ -186,8 +212,8 @@ impl Draft {
 #[derive(Clone, Debug)]
 pub(in crate::render) struct Contract {
     pub(in crate::render) signature: Signature,
-    /// Поля структуры `Params` и сколько в них чисел.
-    pub(in crate::render) fields: Vec<(String, u32)>,
+    /// Поля структуры `Params` и что в них лежит.
+    pub(in crate::render) fields: Vec<(String, Shape)>,
 }
 
 /// Переменные одной точки живут в памяти видеокарты сразу у многих тысяч точек.
@@ -235,12 +261,20 @@ pub(super) fn check(shader: EffectShader, text: String, common: String) -> gpu::
         let Some(name) = field.name.strip_prefix("step_0.") else {
             continue;
         };
-        let ParameterKind::Float(length) = field.kind else {
+        let known = match (name.split_once('.'), field.kind) {
+            (None, ParameterKind::Float(count)) => Some((name, Shape::Numbers(count))),
+            // Единственное поле структуры `Curve`, `Gradient` или `Grid`.
+            (Some((name, inner)), ParameterKind::Float(1)) => {
+                TableKind::of_field(inner).map(|kind| (name, Shape::Table(kind)))
+            }
+            _ => None,
+        };
+        let Some((name, shape)) = known else {
             return Err(refusal(format!(
-                "`Params` field `{name}` must be `f32` or a vector of them"
+                "`Params` field `{name}` must be `f32`, a vector of them, `Curve`, `Gradient` or `Grid`"
             )));
         };
-        fields.push((name.to_owned(), length));
+        fields.push((name.to_owned(), shape));
     }
     Ok(Contract { signature, fields })
 }
@@ -345,7 +379,8 @@ struct Program {{
     tone: Tone,
     time: f32,
     loop_budget: f32,
-{fields}}}
+{fields}    tables: array<vec4f>,
+}}
 @group(0) @binding({}) var<storage, read> program: Program;
 ",
             textures + 1,
@@ -377,15 +412,20 @@ fn chain(input: Fragment) -> @location(0) vec4f {{
         let given: usize = self.parts.iter().map(|part| part.parameters.len()).sum();
         let mut places = Vec::new();
         for (index, part) in self.parts.iter().enumerate() {
-            let find = |(name, numbers): &ParameterShape| {
+            let find = |(name, shape): &ParameterShape| {
+                let (field_name, numbers) = match shape {
+                    Shape::Numbers(count) => (format!("step_{index}.{name}"), *count),
+                    // Место начала таблицы — одно число.
+                    Shape::Table(kind) => (format!("step_{index}.{name}.{}", kind.field()), 1),
+                };
                 expected
                     .iter()
-                    .find(|field| field.name == format!("step_{index}.{name}"))
-                    .filter(|field| field.kind == ParameterKind::Float(*numbers))
+                    .find(|field| field.name == field_name)
+                    .filter(|field| field.kind == ParameterKind::Float(numbers))
                     .map(|field| field.offset as usize / size_of::<f32>())
                     .ok_or_else(|| {
                         self.error(format!(
-                            "{}: в Params нет ручки {name} из {numbers} чисел",
+                            "{}: в Params нет ручки {name} вида {shape}",
                             part.shader.label()
                         ))
                     })
@@ -415,8 +455,10 @@ impl Program {
         time: f32,
         values: impl IntoIterator<Item = &'a Parameters>,
     ) -> Vec<u8> {
+        // В размер входит одна строка таблиц: список в буфере не бывает пустым.
         let size = self.pipeline.interface().parameter_bytes as usize / size_of::<f32>();
         let mut buffer = vec![0.0f32; size];
+        let mut tables: Vec<[f32; ROW]> = Vec::new();
         // Эти поля объявлены первыми.
         let common = [
             texel[0],
@@ -430,9 +472,19 @@ impl Program {
         buffer[..COMMON_NUMBERS].copy_from_slice(&common);
         for (places, parameters) in self.places.iter().zip(values) {
             for (place, (_, value)) in places.iter().zip(parameters) {
-                let numbers = value.numbers();
-                buffer[*place..*place + numbers.len()].copy_from_slice(numbers);
+                if let Value::Table(table) = value {
+                    // Номера строк невелики, и дробное число хранит их точно.
+                    buffer[*place] = tables.len() as f32;
+                    tables.extend_from_slice(&table.rows);
+                } else {
+                    let numbers = value.numbers();
+                    buffer[*place..*place + numbers.len()].copy_from_slice(numbers);
+                }
             }
+        }
+        if !tables.is_empty() {
+            buffer.truncate(size - ROW);
+            buffer.extend_from_slice(tables.as_flattened());
         }
         bytemuck::cast_slice(&buffer).to_vec()
     }

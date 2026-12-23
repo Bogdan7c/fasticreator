@@ -15,6 +15,7 @@ mod passes;
 mod readers;
 mod sample;
 mod source;
+mod tables;
 mod transition;
 pub mod trial;
 mod upload;
@@ -35,6 +36,8 @@ mod lut_tests;
 mod nested_tests;
 #[cfg(test)]
 mod reference;
+#[cfg(test)]
+mod table_tests;
 #[cfg(test)]
 mod tests;
 

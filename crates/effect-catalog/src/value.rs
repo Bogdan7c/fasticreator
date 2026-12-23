@@ -1,5 +1,5 @@
 //! Значение ручки и ход между двумя значениями.
-use crate::Id;
+use crate::{Curve, Gradient, Grid, Id};
 
 /// Значение одной ручки.
 #[derive(Debug, Clone, PartialEq)]
@@ -14,6 +14,9 @@ pub enum KnobValue {
     Vector2([f32; 2]),
     Vector3([f32; 3]),
     Vector4([f32; 4]),
+    Curve(Curve),
+    Gradient(Gradient),
+    Grid(Grid),
 }
 
 impl KnobValue {
@@ -42,11 +45,15 @@ impl KnobValue {
         }
     }
 
-    /// Все числа значения; у переключателя и списка их нет.
+    /// Числа значения, которые можно менять порознь. У остальных видов их нет.
     pub(crate) fn numbers(&self) -> &[f32] {
         match self {
             Self::Number(number) => std::slice::from_ref(number),
-            Self::Flag(_) | Self::Choice(_) => &[],
+            Self::Flag(_)
+            | Self::Choice(_)
+            | Self::Curve(_)
+            | Self::Gradient(_)
+            | Self::Grid(_) => &[],
             Self::Vector2(parts) => parts,
             Self::Vector3(parts) => parts,
             Self::Color(parts) | Self::Vector4(parts) => parts,
@@ -56,7 +63,11 @@ impl KnobValue {
     fn numbers_mut(&mut self) -> &mut [f32] {
         match self {
             Self::Number(number) => std::slice::from_mut(number),
-            Self::Flag(_) | Self::Choice(_) => &mut [],
+            Self::Flag(_)
+            | Self::Choice(_)
+            | Self::Curve(_)
+            | Self::Gradient(_)
+            | Self::Grid(_) => &mut [],
             Self::Vector2(parts) => parts,
             Self::Vector3(parts) => parts,
             Self::Color(parts) | Self::Vector4(parts) => parts,
@@ -71,6 +82,7 @@ impl KnobValue {
         self
     }
 
+    /// Кривая, градиент и сетка из негодных чисел не собираются вовсе.
     pub fn is_finite(&self) -> bool {
         self.numbers().iter().all(|number| number.is_finite())
     }
@@ -78,6 +90,14 @@ impl KnobValue {
     /// Значение на пути от этого к `next`. То, что нельзя смешать, держится до следующего ключа.
     #[must_use]
     pub fn blended(&self, next: &Self, progress: f32) -> Self {
+        match (self, next) {
+            (Self::Curve(from), Self::Curve(to)) => return Self::Curve(from.blended(to, progress)),
+            (Self::Gradient(from), Self::Gradient(to)) => {
+                return Self::Gradient(from.blended(to, progress));
+            }
+            (Self::Grid(from), Self::Grid(to)) => return Self::Grid(from.blended(to, progress)),
+            _ => {}
+        }
         let mut blended = self.clone();
         // Одного вида, но разной длины значения не бывают; разные виды смешивать нечем.
         if std::mem::discriminant(self) == std::mem::discriminant(next) {

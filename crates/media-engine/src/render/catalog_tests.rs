@@ -17,11 +17,11 @@ use std::{sync::Arc, time::Duration};
 
 const FLARE: &str = include_str!("../../../effect-catalog/samples/anamorphic-flare/effect.toml");
 
-fn id(name: &str) -> Id {
+pub(super) fn id(name: &str) -> Id {
     Id::new(name).unwrap()
 }
 
-fn offline() -> Bench {
+pub(super) fn offline() -> Bench {
     Bench::new(RenderPace::Offline, ShaderOrigin::Embedded)
 }
 
@@ -49,7 +49,7 @@ fn flare() -> Settings {
 }
 
 /// Эффект из одного файла; `rest` — ручки и поля прохода.
-fn single(shader: &str, knobs: &str, pass: &str) -> Settings {
+pub(super) fn single(shader: &str, knobs: &str, pass: &str) -> Settings {
     let description = format!(
         "format_version = 1\nid = \"probe\"\nname = \"Probe\"\nabout = \"Test\"\n\
          category = \"Test\"\n{knobs}\n[[pass]]\nshader = \"probe.wgsl\"\n{pass}\n"
@@ -58,7 +58,7 @@ fn single(shader: &str, knobs: &str, pass: &str) -> Settings {
     Settings::new(Arc::new(Effect::from_files(files).unwrap()))
 }
 
-fn knob(name: &str, fields: &str) -> String {
+pub(super) fn knob(name: &str, fields: &str) -> String {
     format!("[[knob]]\nid = \"{name}\"\nname = \"Knob\"\nabout = \"Test\"\n{fields}\n")
 }
 
@@ -71,13 +71,13 @@ fn light(settings: Settings) -> VideoEffect {
     }
 }
 
-fn draw(bench: &mut Bench, settings: &Settings) -> Drawn {
+pub(super) fn draw(bench: &mut Bench, settings: &Settings) -> Drawn {
     let drawn = bench.effects(&[light(settings.clone())]);
     assert!(drawn.failures.is_empty(), "{:?}", drawn.failures);
     drawn
 }
 
-fn failure(bench: &mut Bench, settings: Settings) -> String {
+pub(super) fn failure(bench: &mut Bench, settings: Settings) -> String {
     let untouched = bench.effects(&[]);
     let drawn = bench.effects(&[light(settings)]);
     assert_eq!(
@@ -90,13 +90,13 @@ fn failure(bench: &mut Bench, settings: Settings) -> String {
     format!("{file}: {fault}")
 }
 
-fn pixel(drawn: &Drawn, x: u32, y: u32) -> [u8; 4] {
+pub(super) fn pixel(drawn: &Drawn, x: u32, y: u32) -> [u8; 4] {
     let start = ((y * SIZE.width + x) * 4) as usize;
     drawn.pixels[start..start + 4].try_into().unwrap()
 }
 
 /// Шейдер, который заливает картинку ответом `color`.
-fn answer(fields: &str, color: &str) -> String {
+pub(super) fn answer(fields: &str, color: &str) -> String {
     format!(
         "struct Params {{ {fields} }}
 fn pixel(color: Screen, at: Place, p: Params) -> Screen {{ return vec4f({color}, 1.0); }}"
