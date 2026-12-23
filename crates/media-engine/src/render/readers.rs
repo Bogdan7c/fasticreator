@@ -62,6 +62,11 @@ impl OpenReader {
             .find(|kept| kept.from <= at && kept.until.is_none_or(|until| at < until))
     }
 
+    /// Кадр, показанный последним.
+    pub(super) fn newest(&self) -> Option<&KeptPicture> {
+        self.pictures.back()
+    }
+
     /// Можно ли закрыть файл: текущему кадру он не нужен, а ближайшей склейке — уже нет.
     const fn is_idle(&self, frame_number: u64) -> bool {
         let wait = if self.awaited { AWAITED_FRAMES } else { 0 };

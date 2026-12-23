@@ -22,6 +22,7 @@ mod surface;
 pub mod test_support;
 pub mod time;
 pub mod timeline;
+pub mod tracking;
 pub mod transcript;
 
 pub use decode::stream::DecodePath;

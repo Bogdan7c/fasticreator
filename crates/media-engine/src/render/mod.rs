@@ -16,6 +16,7 @@ mod passes;
 mod readers;
 mod sample;
 mod source;
+pub(crate) mod study;
 mod tables;
 mod transition;
 pub mod trial;

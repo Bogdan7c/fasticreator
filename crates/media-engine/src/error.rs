@@ -40,6 +40,9 @@ pub enum EngineError {
     Microphone(String),
     #[error("недопустимые параметры: {0}")]
     InvalidRequest(String),
+    /// В рамке нет узора, который можно узнать в другом кадре.
+    #[error("на предмете не за что зацепиться")]
+    NothingToTrack,
     /// Работу остановил пользователь: это не сбой.
     #[error("работа отменена")]
     Cancelled,

@@ -429,6 +429,10 @@ pub fn engine_error_text(error: &EngineError) -> String {
         EngineError::Filter { .. } => "An effect could not be applied.".to_owned(),
         EngineError::Encode(_) | EngineError::Output { .. } => "Export failed.".to_owned(),
         EngineError::InvalidRequest(_) => "This project cannot be played.".to_owned(),
+        EngineError::NothingToTrack => {
+            "There is too little detail here to track. Draw a box around a more distinct part."
+                .to_owned()
+        }
         EngineError::Cancelled => "Cancelled.".to_owned(),
     }
 }
