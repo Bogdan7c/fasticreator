@@ -188,7 +188,10 @@ fn show_note(
     note: &EffectNote,
     edits: &mut Edits,
 ) {
-    ui.colored_label(config.theme.text_secondary, &note.text);
+    let shown = ui.colored_label(config.theme.text_secondary, &note.text);
+    if let Some(details) = &note.details {
+        shown.on_hover_text(details);
+    }
     if let Some(NoteAction::CheckAgain) = note.action
         && ui.button("Check Again").clicked()
     {

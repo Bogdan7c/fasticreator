@@ -183,10 +183,11 @@ fn the_helper_draws_the_effect_and_writes_the_verdict() {
         });
     let broken = Effect::from_files(EffectFiles::new(&files.description, shaders)).unwrap();
     perform(&broken);
-    let Some(Record::Finished(Outcome::Refused(Refusal::Broken(reason)))) = read(&broken) else {
+    let Some(Record::Finished(Outcome::Refused(Refusal::Broken { file, .. }))) = read(&broken)
+    else {
         panic!("{:?}", read(&broken));
     };
-    assert!(reason.contains("compose.wgsl"), "{reason}");
+    assert!(file.ends_with("compose.wgsl"), "{file}");
 }
 
 /// Экспорту некуда откладывать пробу: он ждёт итога и рисует только проверенное.

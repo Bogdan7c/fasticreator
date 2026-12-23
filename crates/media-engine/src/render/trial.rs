@@ -35,8 +35,8 @@ const COPY: &str = "Trial result";
 #[derive(Debug, thiserror::Error)]
 pub enum TrialFailure {
     /// Виноват код эффекта: он не собрался или не сошёлся с описанием. Повтор ничего не изменит.
-    #[error("{0}")]
-    Unfit(String),
+    #[error("ошибка в {file}: {reason}")]
+    Unfit { file: String, reason: String },
     /// Видеокарта не закончила работу: потеряна, не ответила вовремя или не дала памяти.
     #[error(transparent)]
     Disrupted(#[from] EngineError),
@@ -172,10 +172,10 @@ impl TrialBench<'_> {
         )?;
         let (result, failures) = chain.finish(&mut self.passes, &mut graph)?;
         if let Some(failure) = failures.into_iter().next() {
-            return Err(TrialFailure::Unfit(match failure {
-                EngineError::Gpu(reason) => reason,
-                other => other.to_string(),
-            }));
+            return Err(match failure {
+                EngineError::Shader { file, reason } => TrialFailure::Unfit { file, reason },
+                other => TrialFailure::Disrupted(other),
+            });
         }
         let shown = self
             .gpu

@@ -3,6 +3,8 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EffectNote {
     pub text: String,
+    /// Подробности для автора эффекта: видны под мышью.
+    pub details: Option<String>,
     /// Что с этим можно сделать прямо здесь.
     pub action: Option<NoteAction>,
 }
@@ -16,6 +18,7 @@ impl EffectNote {
     pub fn plain(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
+            details: None,
             action: None,
         }
     }

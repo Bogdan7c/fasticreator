@@ -129,10 +129,18 @@ fn an_opened_project_names_its_missing_effects_once() {
 /// Тот же код на том же драйвере снова не соберётся: повторять нечего.
 #[test]
 fn a_broken_effect_shows_its_mistake() {
-    let refusal = Refusal::Broken("compose.wgsl:3: unknown name".into());
+    let refusal = Refusal::Broken {
+        file: "flare/compose.wgsl".into(),
+        reason: "error: no definition for `glow`\n  ┌─ wgsl:3:1".into(),
+    };
     let (mut window, clip) = window(Some(Outcome::Refused(refusal)));
     finish(&mut window);
     assert_eq!(drawn(&window, clip), 0);
-    assert!(says(&window, "compose.wgsl:3: unknown name"));
+    let text = "This effect is not shown: there is a mistake in flare/compose.wgsl.";
+    let at = window.harness.get_by_label(text).rect().center();
+    window.harness.hover_at(at);
+    window.harness.run_steps(60);
+    assert!(says(&window, "no definition for `glow`"));
+    assert!(!says(&window, "┌─"));
     assert!(window.harness.query_by_label("Check Again").is_none());
 }

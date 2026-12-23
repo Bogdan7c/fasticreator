@@ -6,7 +6,9 @@ pub(crate) const EFFECT_IS_CHECKED: &str = "Checking this effect. It appears whe
 
 pub(crate) fn refusal_text(refusal: &Refusal) -> String {
     match refusal {
-        Refusal::Broken(reason) => format!("This effect does not work and is not shown: {reason}"),
+        Refusal::Broken { file, .. } => {
+            format!("This effect is not shown: there is a mistake in {file}.")
+        }
         Refusal::Interrupted => {
             "This effect is switched off: it stopped the graphics card, or its check was cut short."
                 .to_owned()
@@ -15,6 +17,16 @@ pub(crate) fn refusal_text(refusal: &Refusal) -> String {
             format!("This effect is not shown: it could not be checked ({reason}).")
         }
     }
+}
+
+/// Суть ошибки одной строкой. Дальше сборщик рисует рамки вокруг склеенного кода: автору эффекта
+/// они ни о чём не скажут.
+pub(crate) fn refusal_details(refusal: &Refusal) -> Option<String> {
+    let Refusal::Broken { reason, .. } = refusal else {
+        return None;
+    };
+    let first = reason.lines().find(|line| !line.trim().is_empty())?;
+    Some(first.trim_start_matches("error: ").to_owned())
 }
 
 pub(crate) fn heavy_effect_text(frame: Duration) -> String {

@@ -162,9 +162,10 @@ fn a_broken_effect_drops_out_alone() {
             for _ in 0..2 {
                 let broken = Step::new("Broken", *shader, parameters.clone());
                 let drawn = bench.steps(vec![halve_red(), broken, no_green()]);
-                let [EngineError::Gpu(text)] = &drawn.failures[..] else {
+                let [error @ EngineError::Shader { .. }] = &drawn.failures[..] else {
                     panic!("{:?}", drawn.failures)
                 };
+                let text = error.to_string();
                 assert!(text.contains(reason), "{text}");
                 assert!(drawn.largest_gap(&expected) <= 1);
             }

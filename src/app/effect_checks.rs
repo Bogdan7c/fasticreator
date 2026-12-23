@@ -39,9 +39,10 @@ impl EditorApp {
             }
             EffectStanding::Refused(refusal) => Some(EffectNote {
                 text: notices::refusal_text(refusal),
+                details: notices::refusal_details(refusal),
                 action: match refusal {
                     // Тот же код на том же драйвере даст тот же ответ.
-                    Refusal::Broken(_) => None,
+                    Refusal::Broken { .. } => None,
                     Refusal::Interrupted | Refusal::NotStarted(_) => Some(NoteAction::CheckAgain),
                 },
             }),

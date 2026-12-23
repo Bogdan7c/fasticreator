@@ -84,10 +84,10 @@ fn failure(bench: &mut Bench, settings: Settings) -> String {
         drawn.pixels, untouched.pixels,
         "негодный эффект не виден вовсе"
     );
-    let [EngineError::Gpu(reason)] = &drawn.failures[..] else {
+    let [EngineError::Shader { file, reason }] = &drawn.failures[..] else {
         panic!("{:?}", drawn.failures);
     };
-    reason.clone()
+    format!("{file}: {reason}")
 }
 
 fn pixel(drawn: &Drawn, x: u32, y: u32) -> [u8; 4] {
@@ -350,7 +350,7 @@ fn a_broken_effect_does_not_pass_the_trial() {
     );
     let gpu = own_gpu();
     let error = try_out(&gpu, broken.effect()).unwrap_err();
-    let TrialFailure::Unfit(reason) = error else {
+    let TrialFailure::Unfit { reason, .. } = error else {
         panic!("виноват код, а не видеокарта: {error}");
     };
     assert!(reason.contains("unknown"), "{reason}");

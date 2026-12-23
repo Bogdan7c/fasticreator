@@ -26,6 +26,9 @@ pub enum EngineError {
     Output { path: PathBuf, reason: String },
     #[error("видеокарта: {0}")]
     Gpu(String),
+    /// Виноват код эффекта, а не видеокарта. `file` — эффект и его файл.
+    #[error("ошибка шейдера {file}: {reason}")]
+    Shader { file: String, reason: String },
     #[error("нейросеть: {0}")]
     Neural(String),
     #[error("звуковое устройство: {0}")]
@@ -71,7 +74,13 @@ pub type Result<T> = std::result::Result<T, EngineError>;
 
 impl From<gpu::GpuError> for EngineError {
     fn from(error: gpu::GpuError) -> Self {
-        Self::Gpu(error.to_string())
+        match error {
+            gpu::GpuError::Shader { label, reason } => Self::Shader {
+                file: label,
+                reason,
+            },
+            other => Self::Gpu(other.to_string()),
+        }
     }
 }
 

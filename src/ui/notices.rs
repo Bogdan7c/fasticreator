@@ -419,6 +419,7 @@ pub fn engine_error_text(error: &EngineError) -> String {
         EngineError::Decode { path, .. } => format!("Cannot decode {}", name(path)),
         EngineError::AudioDevice(_) => "No sound output: check the audio device.".to_owned(),
         EngineError::Microphone(_) => "No microphone: check the sound settings.".to_owned(),
+        EngineError::Shader { file, .. } => format!("There is a mistake in the effect {file}."),
         EngineError::Gpu(_) => "The graphics card could not draw this frame.".to_owned(),
         EngineError::Neural(_) => "The graphics card could not clean this voice.".to_owned(),
         EngineError::Filter { .. } => "An effect could not be applied.".to_owned(),
