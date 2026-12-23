@@ -40,3 +40,9 @@
 - `inspector/blend.rs`: hovering a row returns `BlendPreview{clips, mode}`; `playback_bridge` puts it over the plan only, the document and the save state are untouched. It lives for one frame: no hover, no preview.
 - `inspector/masks.rs` is shared by clips and effects; it returns `MaskRequest`, followed by `app/mask_actions.rs`. Add/Subtract is shown from the second mask on. "Fixed in frame" is hidden for effect layers: they have no picture of their own.
 - Rows with a list or a button use `rows::TALL_ROW_HEIGHT`, otherwise the label sits above the centre.
+
+## Tabs (2026-12)
+- `inspector/tabs.rs`: Video, Color, Audio, Info above the scroll area; only the ones that fit the selection are offered, the choice is kept in egui temp data and survives clips without that tab. Scroll is remembered per page and tab.
+- Color holds Basic correction and the whole effect stack; an added effect opens its tab itself (`InspectorTab::of_effects`). Video/Audio end with transitions, fades, speed, global reset. `inspector/info.rs` is read-only.
+- The panel has full window height: `app/inspector_panel.rs::reserve` takes the place before the timeline panel, `show` fills it after timeline actions are applied, so knobs see the fresh document.
+- Tests that need colour or effect knobs call `Window::open_inspector_tab("Color")`.

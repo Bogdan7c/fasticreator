@@ -33,21 +33,27 @@ use crate::model::project::Project;
 // Импортируем точное время документа.
 use crate::model::time::Time;
 // Импортируем статус картинки и намерения единственного транспорта.
+use crate::state::canvas::CanvasMode;
 use crate::state::player::{PreviewStatus, TransportAction};
 // Импортируем формат и строгий разбор non-drop timecode.
 use crate::state::{UiState, format_timecode};
 // Импортируем кнопку в общем chrome окна.
 use crate::widgets::chrome::icon_button;
 // Импортируем выбор для подсветки включённого монитора.
+use crate::ui::scopes::{PictureStage, show_on_picture};
+use crate::widgets::button::toggle_button;
 use crate::widgets::control::Selection;
+use crate::workspace::scopes::{ScopeSettings, SmallScope};
 // Импортируем рисованные иконки транспорта.
 use crate::widgets::icons::IconKind;
 // Импортируем общее оформление и строки всплывающих меню.
 use crate::widgets::menu::{menu_header, menu_marked_row, menu_separator, menu_switch_row};
 
 // Наименьшая высота, которую оставляем кадру даже в низком окне.
-/// Место кнопки меню у правого края заголовка.
-const HEADER_MENU_WIDTH: f32 = 40.0;
+/// Зазор между кнопками заголовка.
+const HEADER_GAP: f32 = 6.0;
+/// С такой ширины заголовок вмещает и название, и все кнопки обрезки.
+const TITLE_AND_CROP_WIDTH: f32 = 310.0;
 const STAGE_MARGIN: f32 = 10.0;
 const MIN_FRAME_AREA_HEIGHT: f32 = 80.0;
 // Текстура, её фактическое время и происхождение: это представленная картинка, не желаемая позиция.
@@ -58,6 +64,8 @@ pub struct PreviewSurface {
     pub shown_at: Option<Time>,
     // Состояние запроса, которое объясняет отсутствие или устаревание кадра.
     pub status: PreviewStatus,
+    /// Как расставлены цветовые приборы.
+    pub scopes: ScopeSettings,
 }
 
 // Намерения, которые центральная preview-панель отдаёт владельцу приложения.
@@ -73,6 +81,8 @@ pub enum PreviewAction {
     SetFrameAspect(FrameAspectPreset),
     /// Показывать ли эффект, пока мышь стоит на его плитке.
     ToggleHoverPreviews,
+    /// Показать, убрать или настроить цветовые приборы.
+    SetScopes(ScopeSettings),
     // Editor-overlay возвращает command/gesture transaction, не меняя document во время paint.
     Editor(EditorAction),
 }
@@ -134,11 +144,15 @@ pub fn show(
     ui.painter().rect_filled(header, 0.0, config.theme.panel_bg);
     // Заголовок Player и меню параметров preview.
     let header_layout = Layout::left_to_right(Align::Center);
+    let mut controls_right = header.right();
     ui.allocate_ui_with_layout(header.size(), header_layout, |row| {
         // Отделяем заголовок от края панели.
         row.add_space(12.0);
-        // Подписываем область как Player.
-        row.label(fonts::strong("Player", 12.5, config.theme.text_primary));
+        // В узком просмотре место названия нужно кнопкам Cancel и Apply.
+        let is_cropping = matches!(state.canvas.mode(), CanvasMode::Crop);
+        if header.width() >= TITLE_AND_CROP_WIDTH || !is_cropping {
+            row.label(fonts::strong("Player", 12.5, config.theme.text_primary));
+        }
         // Прижимаем кнопку options к правому краю.
         row.with_layout(Layout::right_to_left(Align::Center), |right| {
             // Оставляем небольшой правый отступ.
@@ -201,7 +215,29 @@ pub fn show(
                 if menu_switch_row(menu, label, is_on, config).clicked() {
                     actions.push(PreviewAction::ToggleHoverPreviews);
                 }
+                menu_separator(menu, config);
+                menu_header(menu, "Small scope on the picture", config);
+                for choice in SmallScope::ALL {
+                    let is_current = surface.scopes.on_picture == choice;
+                    if menu_marked_row(menu, choice.label(), is_current, config).clicked() {
+                        actions.push(PreviewAction::SetScopes(ScopeSettings {
+                            on_picture: choice,
+                            ..surface.scopes
+                        }));
+                    }
+                }
             });
+            let is_open = Selection::of(surface.scopes.open);
+            let scopes = toggle_button(right, "Scopes", is_open, config)
+                .on_hover_text("Waveform, parade, vectorscope and histogram");
+            if scopes.clicked() {
+                actions.push(PreviewAction::SetScopes(ScopeSettings {
+                    open: !surface.scopes.open,
+                    ..surface.scopes
+                }));
+            }
+            // Левее стоят кнопки правки на кадре.
+            controls_right = scopes.rect.left() - HEADER_GAP;
         });
     });
     // Соотношение сторон кадра берём из сохранённых настроек документа, а не из выделения.
@@ -232,6 +268,11 @@ pub fn show(
             UNTINTED,
         );
     }
+    let picture = PictureStage {
+        frame: frame_rect,
+        visible: frame_area_rect,
+    };
+    show_on_picture(ui, picture, surface.scopes, &mut state.scopes, config);
     // Добавляем наблюдаемое состояние поверх рамки, не стирая последний готовый кадр.
     draw_surface_status(ui, frame_rect, surface, settings.frame_rate(), config);
     // Overlay рисуется после surface, но его painter и input остаются строго в preview-area.
@@ -240,7 +281,7 @@ pub fn show(
         canvas::CanvasPlacement {
             stage: frame_area_rect,
             controls: header
-                .with_max_x(header.right() - HEADER_MENU_WIDTH)
+                .with_max_x(controls_right)
                 .shrink2(Vec2::new(0.0, 4.0)),
         },
         canvas::ViewportTransform::new(frame_rect, settings.frame_size()),

@@ -197,10 +197,11 @@ fn preview_quality_and_canvas_reach_the_engine() {
     use crate::model::settings::{FrameAspectPreset, PreviewQuality};
     use crate::ui::preview::PreviewAction;
     let (mut app, context) = demo_app();
-    app.apply_preview_actions(vec![
+    let actions = vec![
         PreviewAction::SetPreviewQuality(PreviewQuality::Draft),
         PreviewAction::SetFrameAspect(FrameAspectPreset::Portrait),
-    ]);
+    ];
+    app.apply_preview_actions(actions, &context);
     run_frame(&context, &mut app, Vec::new(), 0.1);
     let canvas = FrameAspectPreset::Portrait.frame_size();
     let expected = PreviewQuality::Draft.frame_size(canvas);

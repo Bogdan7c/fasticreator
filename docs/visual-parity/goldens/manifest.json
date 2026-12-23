@@ -12,352 +12,352 @@
   "images": [
     {
       "file": "blend-list.png",
-      "sha256": "440cd5763a91535a0be3785e6c5003c2668e2998b16dd1628db0316c64e2eb01",
+      "sha256": "b47f46a9d7c08dca1559d194b9bf518180d806b67cde86de70c8f568171ea77d",
       "pixels": "1360x1100"
     },
     {
       "file": "captions-made.png",
-      "sha256": "aea0de30dcd99092eab60b5e191a4973dd874c809f9c61d39dbf3507eac9a0d1",
+      "sha256": "58495ae8fcabd2b4909a7f05ea854513269ec1a05f7865ca623285310a9df855",
       "pixels": "1360x780"
     },
     {
       "file": "captions-menu.png",
-      "sha256": "d974a725edd0d749a0556594d9918899a035f198b0a3569021e36d8fca1e22e0",
+      "sha256": "4241ab74a27e19e37c65284e24a9ce9c4911b65b2107d6a79c4746be77aeef09",
       "pixels": "1360x780"
     },
     {
       "file": "captions-selected.png",
-      "sha256": "77421d4e0f5eab13f71db92142a85f11caf63fe7f9a05c8b6882fca85e6c63d8",
+      "sha256": "76bd2e31e469f78363bf3befd08bd22aea7c8c29abaca0bb90d4e7542c2aaac8",
       "pixels": "1360x780"
     },
     {
       "file": "clean-voice.png",
-      "sha256": "b8bf0c0f64de006468310c7a5c6bfc8ae9e5668224fbb3756ff9fddcc52f20ce",
+      "sha256": "d101dfe6114fa41ecf626e0e9fbad0d6c87973973652faf85739104f05019db4",
       "pixels": "1360x780"
     },
     {
       "file": "compound-clip.png",
-      "sha256": "383321c5a3a0e2d7049b6cf39042fd63a1294c2db3ee223a58682fcfb4119452",
+      "sha256": "47f60e71053a37fe8592e9ca0a712d70353d3df594f86a563a485b3d3d68a0c3",
       "pixels": "1360x780"
     },
     {
       "file": "compound-inside.png",
-      "sha256": "062f35b18b005df554b930a16b0f0702abf3d2cd10a19f99e1e50c720ec12a56",
+      "sha256": "b135f7637de446f391e4c9da4b6a4b731de3dd2eeeecf069e53c4c6fa1dc7c77",
       "pixels": "1360x780"
     },
     {
       "file": "demo-1200x640-100.png",
-      "sha256": "7bfc2abca885e706603b93ce25fc8f584a681b3f7110d3525b9d48373dba49a3",
+      "sha256": "f6efcb3f936ec4d4e491781605299dd877546ada77e9db868a8e86443c1ed8a7",
       "pixels": "1200x640"
     },
     {
       "file": "demo-1200x640-125.png",
-      "sha256": "d3ef271c1762dd27fd1c31b2776b8956f04686835b5961ee8716ad26c23d26b7",
+      "sha256": "7c62c404f4f10e7915792b26283a6abb7526d46be8b2d11946d7128f80f49e3f",
       "pixels": "1200x640"
     },
     {
       "file": "demo-1200x640-150.png",
-      "sha256": "e3d597187179902178d286eed70870affa5ba324a6553a33e2ae73701db93c10",
+      "sha256": "8bbfcdddb1782d8cd2c3958abeede7cbcb6a95be3a003ef80d6a499126a1e54b",
       "pixels": "1200x640"
     },
     {
       "file": "demo-1360x780-100.png",
-      "sha256": "fd9bc72cf4b0f321c774f845ced008b0f8a700332dcad03f738828cceec2ae78",
+      "sha256": "7af586524f6df2f2ec490a8dca02f63e0bfb0cfe99ef28d18dcb36b987fc9e84",
       "pixels": "1360x780"
     },
     {
       "file": "demo-1360x780-125.png",
-      "sha256": "cbd48b8753f243fe3b0461dab05fa3e00b7b8a1f00825b9ec4c88a1de02483e0",
+      "sha256": "17d76098fa270ab120fc290e5f7a53b3cdcc3a8ffc1b8e104f8ec638850f57d7",
       "pixels": "1360x780"
     },
     {
       "file": "demo-1360x780-150.png",
-      "sha256": "44f57812c3b923276da4de7d7209e9e0cfd0022b9219b2e0b17e4b11a9a46bdc",
+      "sha256": "82a4fbdea88d5218b02b209f93c6d0617c52885f6b7d692614903f0a10642443",
       "pixels": "1360x780"
     },
     {
       "file": "demo-1366x768-100.png",
-      "sha256": "14d696ea6b842718430b71ca1ec1b4a2f3c03888b008e651382d49355f2c82e0",
+      "sha256": "0d5d7ca813a982f0843f4e5b65bfeccf4c49da295dbf7ea1084ca346bda7c1fc",
       "pixels": "1366x768"
     },
     {
       "file": "demo-1366x768-125.png",
-      "sha256": "35d96b33b8534b8185f708d95904aa372894de72c91e86940626de50e7ccd43d",
+      "sha256": "9d6d82bc0a1882add8e31b5d20f13ea1465f1cd4ff75e792350c81de281fb654",
       "pixels": "1366x768"
     },
     {
       "file": "demo-1366x768-150.png",
-      "sha256": "5ffb9f37f30abbee4d67e09fddf6e4303aa692fc57b48d031748fb48f12053e3",
+      "sha256": "4ebd9119bfb22c5279e870941e6166faa753222b6d0751f7c6f948013b9aa4f9",
       "pixels": "1366x768"
     },
     {
       "file": "demo-1920x1080-100.png",
-      "sha256": "b1f4c68c95895959bbb5a60a812bb3434281afddc94ccf6c956b4eb9df3d4c76",
+      "sha256": "3633857f0fe6ae08da61c76737e8793f0dafdab8a55b128e3332f13f0f9e3ee9",
       "pixels": "1920x1080"
     },
     {
       "file": "demo-1920x1080-125.png",
-      "sha256": "6506cb846c13afe37429e5c25eac701998eed99202cb439f528f221d7d167f7a",
+      "sha256": "73da4086eeff47c5d3599a3aede6ae0a89d88a68caa6f8364caca00975aec045",
       "pixels": "1920x1080"
     },
     {
       "file": "demo-1920x1080-150.png",
-      "sha256": "7b9d62bb62d3f14d8a1b4014b42d72b2ed41dbc4577e78e735bc70af889f5e2b",
+      "sha256": "fdd3947cb1b244c7073cde0026186b8a5b4bafef69866f23d6acd4375c9277e1",
       "pixels": "1920x1080"
     },
     {
       "file": "easing-menu.png",
-      "sha256": "7b1b2bb1dcd885eaf9a6d92c0d926cc970437549168cd66a54aa8c0ef14328c8",
+      "sha256": "6037f4e5b07b49536b3510b826f88781eb4be08d1569dabad9916a3006a32872",
       "pixels": "1360x780"
     },
     {
       "file": "effect-knobs.png",
-      "sha256": "f5d2fec0e622b9581fbdaff0a2f5d320e3f5721762a8f68f8609b4aea103e92b",
+      "sha256": "39a649112a027438680e05124a6ff99324e2dfeeca19df573f9ef4e1d213763d",
       "pixels": "1360x1240"
     },
     {
       "file": "effects.png",
-      "sha256": "0b3b5cd7cdb0decd81ae2fc4f2d7ded69f21fc0b8db061de38c17763ebdbbfb4",
+      "sha256": "518a041713dcd9b31e8a183caa7e9ab97a42217f48a23c1e8225d02838a17bf3",
       "pixels": "1360x780"
     },
     {
       "file": "empty-1200x640-100.png",
-      "sha256": "61b87787e75d489ae6082080b43ab63995bde88212f54fd9a8a70ab306dce409",
+      "sha256": "162b32966598dc3cfdecf3fabdd4e2597097a8d7458e47608987c3dbb3bdd145",
       "pixels": "1200x640"
     },
     {
       "file": "empty-1200x640-125.png",
-      "sha256": "af89fff16216b64a4125ebe57e26ca5cb904712ee519879ed8ef75c66be66a9c",
+      "sha256": "8edee37e10f1404982a2f5184a45c2da0f87821e2769716b5fd00c2ab3547900",
       "pixels": "1200x640"
     },
     {
       "file": "empty-1200x640-150.png",
-      "sha256": "e8efe5006d30180db5c1f782a11908e32ee1e87db6ad75c465b414d2e2ea3f33",
+      "sha256": "64aeb229d2bed6c0c9a4e573123d9107883929a946a8937a1c85a4b5c8cf2fa0",
       "pixels": "1200x640"
     },
     {
       "file": "empty-1360x780-100.png",
-      "sha256": "f924c8decc64aaf6569900f8d0f43eec1d6ad69ed9e6980544bdeb2255c388fd",
+      "sha256": "837eab51302a92033b6fd05e3d3324af2801838f8fc8ff06f2d2f7e69b482fc0",
       "pixels": "1360x780"
     },
     {
       "file": "empty-1360x780-125.png",
-      "sha256": "78631d0e5480ec7461c1b23241398b308aa434b085c8681f66ef6ce98e173dd5",
+      "sha256": "ad20f9fef2918700cf4d05f0b778afa7610718ef89821a4fd99e6b9ef785ebfb",
       "pixels": "1360x780"
     },
     {
       "file": "empty-1360x780-150.png",
-      "sha256": "fad9efb7f0c5c0c254481e184567a05e079e709b4c4d744911be27403ad2bd84",
+      "sha256": "2e5d03f8f3ba7b33e456f57209bf0c79557257a30fa0d6608b277d7ea49af1ba",
       "pixels": "1360x780"
     },
     {
       "file": "empty-1366x768-100.png",
-      "sha256": "a682f42a4ad2e6a60d829111f357f9c5da8e0c3936b1518c6cf836b54f8fd597",
+      "sha256": "e26cfde100d201ddaa3ab6816e663065e67096edb1b7bd9f84ee05a825248fe2",
       "pixels": "1366x768"
     },
     {
       "file": "empty-1366x768-125.png",
-      "sha256": "d0c2cbeff10bdffd3b15865f266b76fe76ac4b4b8d9a8b4b4844259c3fe9d7c1",
+      "sha256": "28d1a32eab9aa0036b8935984d83f166ab3a0a46580e3788f5132ca949db526d",
       "pixels": "1366x768"
     },
     {
       "file": "empty-1366x768-150.png",
-      "sha256": "175dc89bdfe265697d4812f0131f43444118583318320fd283e910b7e4bcd513",
+      "sha256": "1b0cd2ad53141b2204a02abcf1767b63b86b7d8c542c1fc357905ac8bbe5e94e",
       "pixels": "1366x768"
     },
     {
       "file": "empty-1920x1080-100.png",
-      "sha256": "ed019dfccad2fa802b333af58e2c5bcdc7712770c7ded2dee05c40b551bb14a7",
+      "sha256": "2c7e34ac79c23fc17a13bfd049def688ac789b5ed997e28da00c8adad3b7fbf1",
       "pixels": "1920x1080"
     },
     {
       "file": "empty-1920x1080-125.png",
-      "sha256": "a200f0f1e9e90f8320d52e4473a3bf4e71159359f19eb125cc832312caaaf919",
+      "sha256": "faab0d9548773b7f8e2462b23496d8ceb0f1c67b95880ff0210682cc2631eef9",
       "pixels": "1920x1080"
     },
     {
       "file": "empty-1920x1080-150.png",
-      "sha256": "d24dca449e1e9b7af0d0ba34ccf12890f26bd75d0b4619df2cb844392ec2db98",
+      "sha256": "83399ab29d4ffc23f3eeea272737feca87e45c69e550dce5c67f3ceb65deda9d",
       "pixels": "1920x1080"
     },
     {
       "file": "export-close-question.png",
-      "sha256": "3f9feddd9f2e57517f43b180c9b52260ba1f304db2de2a3f4e211b5b6897af37",
+      "sha256": "6e2f910ca3e6cb20e9668fca39281ab73dda3de9faf1569d9af8fd174aba669c",
       "pixels": "1360x780"
     },
     {
       "file": "export-dialog.png",
-      "sha256": "a3b2a7090529c3adedb7094c68c07604dc545becc116fe53614532916efa74bb",
+      "sha256": "ac0fa8aff4dbae1cf521e849316720d118857d533a4412ea073f330dd3100b48",
       "pixels": "1360x780"
     },
     {
       "file": "export-running.png",
-      "sha256": "4c5bdc774e8a400c1bd8392decfd27d250441e143d277d6911decf1cbda47ed8",
+      "sha256": "4813cfd2479ff98965845f8e7e1ac0b705d85e591061e720ff86700e00abe94b",
       "pixels": "1360x780"
     },
     {
       "file": "import-disabled.png",
-      "sha256": "b667a1cf04631a392941f26e92dfda4652ae35328825b4d99f5b6891d9c3fadb",
+      "sha256": "ba200476e118a2ee6430e163e863f6ac74935b845ef5fa03ac82d4fc72c4eebf",
       "pixels": "1360x780"
     },
     {
       "file": "import-hover.png",
-      "sha256": "6ef91ea63edf14a1bf0951fd85a5c0415efed47e6b6c9bc2dc6ed020b7d47d02",
+      "sha256": "cb392572970ce6fde065e2d23f37706e559dd8e2615e0b55a495d5acfd73c71d",
       "pixels": "1360x780"
     },
     {
       "file": "import-pressed.png",
-      "sha256": "a7fb8d6254515c23166492d68fcedbb2bb71f6017135182f7497f246404455c7",
+      "sha256": "e02a404bea08efb2a7707d79991504fc6be859be28824663c3e137482fde6b4a",
       "pixels": "1360x780"
     },
     {
       "file": "keyframes.png",
-      "sha256": "b51768c5da7dd1d7904ba5d3353df06aacf4005dd6ed745e93babab6aa49a639",
+      "sha256": "0b5b064240ed8ee0566d54ffb201dea69e4e77b5b3baac7a5dc1d4cbcc7637cb",
       "pixels": "1360x780"
     },
     {
       "file": "light-compound-clip.png",
-      "sha256": "558f36528beb210306f72720044625671a063efc78e38038a84a12ec7adca471",
+      "sha256": "4606822ce23cfc85e9f9ba2be739e82d03b03077f4d6cac54dec797b262d7a07",
       "pixels": "1360x780"
     },
     {
       "file": "light-effects-keyframes.png",
-      "sha256": "7c2c506f1ae911dae5ed5389f97fab05472ba0a806b8c84791ea1cd7bcb9c013",
+      "sha256": "2aad333c06d01d2a25260d575b6f63898711caa1057a8ebe9702c1b85fe09b8f",
       "pixels": "1360x780"
     },
     {
       "file": "light-empty.png",
-      "sha256": "adc5f755128963d7c1296814c0051da275de502486e52b0fc19a057f6fd82b55",
+      "sha256": "7f9e12b634bbf6aaffce64b1bb51e142c0f07f8e553250781fbc450903f37169",
       "pixels": "1360x780"
     },
     {
       "file": "light-export-dialog.png",
-      "sha256": "e7d96a3e5e9f7bf9168001badf1f6a35ce137833aced813ca61eee80bd418369",
+      "sha256": "2368430c130ef977b1039aa6730ba09889e2eda3f2db2055c819cd750dc1756d",
       "pixels": "1360x780"
     },
     {
       "file": "light-mixer.png",
-      "sha256": "ec2d331dac41e0c38e8115399e38e592c2ec9961d937600e25d1edd8cb67d39d",
+      "sha256": "ee88986b67656785ef6ac7c8818766c60316c477d1fd03ebe700ecca0717dd7d",
       "pixels": "1360x780"
     },
     {
       "file": "light-selected-video.png",
-      "sha256": "826a9869c116263c92728bdcdad61ccab04cc6f5b5feb467f2163a94a6075741",
+      "sha256": "52ddf9676beea3a260c3d57add017b26e15ac163d2b1d08b5c94725a29d165f8",
       "pixels": "1360x780"
     },
     {
       "file": "light-speech-cut.png",
-      "sha256": "ebe2865c2af63de65c154a6a3ab8a77cd7947c915662ae43b8dc769b40eb3342",
+      "sha256": "24089b4dd0d9389a714a9302f36f986a3fe0870822be1efe39e77d262d335d80",
       "pixels": "1360x780"
     },
     {
       "file": "light-speech-pauses.png",
-      "sha256": "560b7e623fcae5f84951abf0c4d67b92e4f303e8975971f7d2786030b2a90e17",
+      "sha256": "4de376da870eb5c701a3d4c8303b9b7823e07596d475f76dc2d3122d42cefc83",
       "pixels": "1360x780"
     },
     {
       "file": "light-speed-line.png",
-      "sha256": "9e617156f31005dad51b080a26d27527e6d68fe46173928abaa41b95db212d4d",
+      "sha256": "3226d759a883add668cd5b619ff8e39d67703540de5c05e1f57de7501ce743b9",
       "pixels": "1360x780"
     },
     {
       "file": "light-transcript.png",
-      "sha256": "1281bb5943dcdabfcd4355e7332e63d3d275af00d6d7e69dfc42a424022b70db",
+      "sha256": "8bb839d9ec89c55d971bc422adac1ad0694eb1b5ce6a647dcd092d99070c9568",
       "pixels": "1360x780"
     },
     {
       "file": "mask-contour.png",
-      "sha256": "aa807c3cfdf63835d0b722e5c9223f884e26f06b0ca5fdcd37c5b76f3493b5f2",
+      "sha256": "ed94fd012a101a3b017bbd0edfadacc9900a39a290450ecd0434bd92c3b7f39a",
       "pixels": "1360x1100"
     },
     {
       "file": "mask-shape.png",
-      "sha256": "0b34e7b3eb21cdb359d3559d29fd6c91f025e996d823ff4eec5e6bfbd68384bc",
+      "sha256": "c28649b7eaf695997a758da571987519be4ee29651cfea456b0dcee0467c5c23",
       "pixels": "1360x1100"
     },
     {
       "file": "mixer.png",
-      "sha256": "ede78d4d5f8aaddb8a569583d85f013d0d4c3539382cb9d8226d85a8596f1c36",
+      "sha256": "d6d221b9bd24636503c741b1a966c86fc6f684fb21c45d17b9069cc31a7f343f",
       "pixels": "1360x780"
     },
     {
       "file": "selected-video.png",
-      "sha256": "702e5a0b23aace2658299edca5037920979acbab2ed5c9d9d28a31e34d8e22e0",
+      "sha256": "c82b5c0ca07bc3d51c7f299f9dab3f0a13d872a11f78cb363cfde21c22f78223",
       "pixels": "1360x780"
     },
     {
       "file": "speech-correction.png",
-      "sha256": "0c76ca43524e06be9b975e92ec030536bbfe207eaf405d1c0e6249a9d2cff507",
+      "sha256": "08404341389f32b30ababec4fdcdad7200a191c42a8a56f024ce957de84df588",
       "pixels": "1360x780"
     },
     {
       "file": "speech-cut.png",
-      "sha256": "b707db9ed6eacf90cbfec4257b91c31e88e5c4f5c0556463633735394bb8aab2",
+      "sha256": "e4e9c91c910b928374854b388bad61d59915dbbe7424b057b29cf4d9903048de",
       "pixels": "1360x780"
     },
     {
       "file": "speech-model-menu.png",
-      "sha256": "332460d885885c42512aacf648f9686e391488aff662e3172d696b5d402c0be2",
+      "sha256": "e7c9dd72577641d041ca7b1babcadb79aac98699ff29b384b817815f05137716",
       "pixels": "1360x780"
     },
     {
       "file": "speech-pauses.png",
-      "sha256": "b5ee96403eaac25905e4462497e71b735ffa3d2717047af114341fe349985306",
+      "sha256": "a0a19b260fa95faee474f8bc76334f49ec6d878b3ff617dd75b21289d1dfcf16",
       "pixels": "1360x780"
     },
     {
       "file": "shape-knobs.png",
-      "sha256": "531f815fbd849bb1ea452c9faa0830ac7ba9857d568d13c0de5d135130e2ed7b",
+      "sha256": "89ead9f835a1736764c166041ae7ca786e9cf5277b09dadcd690d26422e4b47b",
       "pixels": "1360x1700"
     },
     {
       "file": "speed-line.png",
-      "sha256": "a1d079ad93b2ec08f65b7c9de0ab29b341ec2aaa16d583be4b445a07eba08815",
+      "sha256": "6052ec5a992b6b9330bec72a48fbe3420f09411b6c52b8d67b6af6ca72993475",
       "pixels": "1360x780"
     },
     {
       "file": "speed-point-menu.png",
-      "sha256": "a21e0d90f22e00a5f0b4d35bd7e80ff6131c9de35d16b01f3e228e084807c507",
+      "sha256": "86a7cae3d26ccdb10f1b5cd183770acc96a2020fcd5a94a35f18fbc78152522c",
       "pixels": "1360x780"
     },
     {
       "file": "text.png",
-      "sha256": "e32ee4574ec86209af5db0b0a294ee38ca3143b2251eaa14bca73097badcf9e4",
+      "sha256": "027e584495bebaf646b253235d11e408ddc5d80cb4be91deaedda6e658b64cdc",
       "pixels": "1360x780"
     },
     {
       "file": "track-role-menu.png",
-      "sha256": "41714ea209704b668bc7e7d41ac5619dddd1791306c4853e8571d247c3299474",
+      "sha256": "6c5c5d7dc79c8f02958c8905415fa46fe0fe00dcc559c5364f1d34db69ced950",
       "pixels": "1360x780"
     },
     {
       "file": "transcript-download.png",
-      "sha256": "2fdbc4d44993f1cac0d44134fb9acbe5b33a133fed2d676dfb4cd2dde0d44eec",
+      "sha256": "cda3a9997d9a073dd990a4ee7fa346d19b1bd5718c2e6e9d5e60f335d518090f",
       "pixels": "1360x780"
     },
     {
       "file": "transcript-invitation.png",
-      "sha256": "6c98666b4e65492514f422ff07352ab31aa100fd5d129c1f49a842e86ffc3444",
+      "sha256": "3c5540b24b60def3f8253dbabcfcefae9da7be96c2324f6b0c6cda8df6935411",
       "pixels": "1360x780"
     },
     {
       "file": "transcript.png",
-      "sha256": "12933ab5e505dd1868f0ceca6f4590724075e13ba83ca2d02d07bd9a5b7731e5",
+      "sha256": "3760d3f41724f899a6507da43c65fa2a0b1c47a7fdd24caf903ca0cd48ca614e",
       "pixels": "1360x780"
     },
     {
       "file": "transitions.png",
-      "sha256": "b735bd23b418de42456bab7a084bd393d19534497d50a0b2dd362cbc39e94140",
+      "sha256": "0e40715f11422b0e6e8521679e9d423aa9e9517dfb9977c7bf99ea42bafcf043",
       "pixels": "1360x780"
     },
     {
       "file": "voice-countdown.png",
-      "sha256": "a0537c95246c98a6044e43e287b831b2bad00c1cf8515b3356f9ac45de09d582",
+      "sha256": "6b44d22023e55b277a1b9ec3ef59f7307ef21d6acdc2754f79085d332bdce6ca",
       "pixels": "1360x780"
     },
     {
       "file": "voice-recording.png",
-      "sha256": "ffa089cf9b777681409e8d4605ff711a40510b91ee9e155b3d5a2e49f45731bb",
+      "sha256": "f8c9c618378efc6d49f8e09734e4cf878ac851db4649cc87946a9ca85db70da7",
       "pixels": "1360x780"
     }
   ],

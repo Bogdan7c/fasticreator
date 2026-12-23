@@ -59,6 +59,8 @@ pub struct InspectorOutcome {
     pub play: Option<TimeRange>,
     /// Действие, общее с меню и клавиатурой.
     pub request: Option<EditorActionRequest>,
+    /// Прибор для ручки, которую начали крутить.
+    pub scope: Option<ScopeKind>,
 }
 
 use crate::config::AppConfig;
@@ -68,6 +70,7 @@ use crate::model::time::{Time, TimeRange};
 use crate::state::UiState;
 use crate::state::effect_note::{EffectAction, EffectSubject};
 use crate::ui::editor_request::EditorActionRequest;
+use crate::workspace::scopes::ScopeKind;
 
 /// Вид содержимого инспектора. У разных видов разный набор ручек, поэтому прокрутка у каждого своя:
 /// после видео титр открывается с поля текста, а соседние видео листаются на одной и той же ручке.

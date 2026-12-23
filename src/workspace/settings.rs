@@ -8,6 +8,7 @@
 //! геометрия окна задаётся в одном месте.
 
 // Импортируем разбор и запись TOML: файл настроек читает и правит человек.
+use super::scopes::ScopeSettings;
 use serde::{Deserialize, Serialize};
 
 // Импортируем геометрию окна: стартовая компоновка строится для неё.
@@ -191,6 +192,9 @@ pub struct WorkspaceSettings {
     /// Какие паузы предлагать укоротить.
     #[serde(default)]
     pub gaps: GapSettings,
+    /// Цветовые приборы.
+    #[serde(default)]
+    pub scopes: ScopeSettings,
 }
 
 /// Правила поиска пауз так, как они лежат в файле: в миллисекундах.
@@ -291,6 +295,7 @@ impl WorkspaceSettings {
             speech_model: None,
             keep_music: default_keep_music(),
             gaps: GapSettings::default(),
+            scopes: ScopeSettings::default(),
         }
     }
 
@@ -352,8 +357,8 @@ impl WorkspaceSettings {
     pub fn panel_visible(&self, panel: PanelId) -> bool {
         // Читаем поле нужной панели.
         match panel {
-            // Видимость библиотеки.
-            PanelId::Library => self.library_visible,
+            // Приборы стоят на месте библиотеки, даже если сама она скрыта.
+            PanelId::Library => self.library_visible || self.scopes.open,
             // Видимость панели свойств.
             PanelId::Inspector => self.inspector_visible,
             // Видимость таймлайна.
@@ -366,7 +371,11 @@ impl WorkspaceSettings {
         // Пишем в поле нужной панели.
         match panel {
             // Видимость библиотеки.
-            PanelId::Library => self.library_visible = visible,
+            PanelId::Library => {
+                self.library_visible = visible;
+                // Скрывают место целиком, вместе с приборами.
+                self.scopes.open &= visible;
+            }
             // Видимость панели свойств.
             PanelId::Inspector => self.inspector_visible = visible,
             // Видимость таймлайна.

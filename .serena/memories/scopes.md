@@ -1,0 +1,11 @@
+# Colour scopes and picture readings
+
+- Engine: `crates/media-engine/src/scopes` — `ScopePainter::{draw, probe, read}`. Compute shaders `count` → `summary` → `paint`; one bins buffer reused by all orders (layout in `shaders/bins.wgsl`, mirrored by `shaders.rs::bins`). `Pending<T>::poll` never waits. Independent of the player.
+- Shared numbers (`LAST_STEP`, `PARADE_MARGIN`, `FALSE_COLOR_STEPS`, `chroma`, `luma`) live in `scopes/signal.rs` and are generated into WGSL; do not copy them into shaders or UI.
+- Every wave column must receive the same number of counted points (`points_per_column`), otherwise a grid shows through the trace.
+- App owner: `src/app/scope_desk.rs`. UI writes wishes into `state::scopes::ScopesState` while drawing; `follow_scopes` serves them before the next window frame from `PresentedFrame::source()`, `catch_up_scopes` asks for a repaint when wishes changed. No wishes — no GPU work.
+- UI: `src/ui/scopes` (`mod.rs` panel in place of the library, `graph.rs` one scope, `on_picture.rs` overlay + small scope + hint, `words.rs` colour in words).
+- Settings: `workspace::scopes::ScopeSettings` (`[scopes]` in the workspace TOML). Library slot is visible when the library or the scopes are.
+- Small scope while a knob is held: `NumberRow::is_dragged` → `Edits::scope` → `InspectorOutcome::scope` → `ScopesState::adjusting`.
+- Tests: `scopes/tests.rs` (known pictures), `src/app/scope_desk_tests.rs` (real GPU + real window).
+- Plan and what is missing: `docs/grading.md`.

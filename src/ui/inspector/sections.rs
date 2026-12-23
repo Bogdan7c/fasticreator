@@ -26,6 +26,7 @@ use crate::widgets::chrome::SliderScale;
 use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_with};
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
+use crate::workspace::scopes::ScopeKind;
 
 use super::keys::keyframe_controls;
 use super::rows::{Edits, NumberRowSpec, TypedRange, label_column, number_row, section_header};
@@ -251,6 +252,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         preview,
         play,
         request,
+        scope,
     } = edits;
     let mut actions = Vec::new();
     if drag.started {
@@ -275,6 +277,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         preview,
         play,
         request,
+        scope,
     }
 }
 
@@ -729,12 +732,16 @@ fn show_basic_correction(
     edits: &mut Edits,
 ) {
     let rows = [
-        (StyleParameter::Exposure, "exposure"),
-        (StyleParameter::Saturation, "saturation"),
+        (StyleParameter::Exposure, "exposure", ScopeKind::Waveform),
+        (
+            StyleParameter::Saturation,
+            "saturation",
+            ScopeKind::Vectorscope,
+        ),
     ];
     let title = "Basic correction";
     if section_header(ui, config, title, Some("Reset correction"), availability) {
-        let parameters = rows.map(|(parameter, _)| parameter);
+        let parameters = rows.map(|(parameter, _, _)| parameter);
         edits
             .commands
             .extend(selection.reset_style(&parameters, |style| {
@@ -744,7 +751,7 @@ fn show_basic_correction(
             }));
     }
     source_color::show(ui, config, selection, availability, edits);
-    for (parameter, id_salt) in rows {
+    for (parameter, id_salt, scope) in rows {
         let spec = NumberRowSpec {
             label: parameter.label(),
             id_salt,
@@ -757,6 +764,9 @@ fn show_basic_correction(
         };
         let value = selection.style_value(|style| parameter.read(style));
         let row = number_row(ui, config, spec, value, availability, &mut edits.drag);
+        if row.is_dragged {
+            edits.scope = Some(scope);
+        }
         if let Some(value) = row.value {
             push_style_command(selection, edits, |style| parameter.write(style, value));
         }

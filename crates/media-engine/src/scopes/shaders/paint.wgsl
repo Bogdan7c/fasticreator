@@ -20,8 +20,6 @@ var<immediate> params: Params;
 const WAVEFORM = 0u;
 const PARADE = 1u;
 const VECTORSCOPE = 2u;
-// Доля ширины между частями парада.
-const PARADE_GAP = 0.012;
 
 fn ink(plane: u32) -> vec3f {
     if plane == 0u { return params.red.rgb; }
@@ -104,8 +102,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     } else if params.kind == PARADE {
         let part = place.x * 3.0;
         let plane = min(u32(part), 2u);
-        let gap = PARADE_GAP * 1.5;
-        let across = (fract(part) - gap) / (1.0 - 2.0 * gap);
+        let across = (fract(part) - PARADE_MARGIN) / (1.0 - 2.0 * PARADE_MARGIN);
         if across >= 0.0 && across <= 1.0 {
             let strength = wave(plane, across, up, f32(params.size.x) / 3.0);
             color = vec4f(ink(plane) * strength, strength);

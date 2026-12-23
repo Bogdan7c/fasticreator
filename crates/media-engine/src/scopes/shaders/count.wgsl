@@ -11,9 +11,6 @@ struct Params {
 }
 var<immediate> params: Params;
 
-// Крайняя ступень восьми бит: дальше у кадра уже нет запаса.
-const LAST_STEP = 1.5 / 255.0;
-
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3u) {
     let size = textureDimensions(picture);

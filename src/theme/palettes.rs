@@ -88,6 +88,13 @@ pub(super) const DARK: AppTheme = AppTheme {
     level_normal: rgb(0xD2D2D7),
     level_loud: rgb(0xF2C14E),
 
+    scope_bg: rgb(0x0B0B0C),
+    scope_grid: veil(0xFF, 34),
+    scope_text: rgb(0x9C9CA3),
+    scope_red: rgb(0xF24D42),
+    scope_green: rgb(0x52D16B),
+    scope_blue: rgb(0x5585FF),
+
     sample: SAMPLE,
 };
 
@@ -163,6 +170,13 @@ pub(super) const LIGHT: AppTheme = AppTheme {
     conflict: rgb(0xC81E37),
     level_normal: rgb(0x55555D),
     level_loud: rgb(0xD69A12),
+
+    scope_bg: rgb(0x0B0B0C),
+    scope_grid: veil(0xFF, 34),
+    scope_text: rgb(0x9C9CA3),
+    scope_red: rgb(0xF24D42),
+    scope_green: rgb(0x52D16B),
+    scope_blue: rgb(0x5585FF),
 
     sample: SAMPLE,
 };

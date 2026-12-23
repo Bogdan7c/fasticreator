@@ -76,8 +76,12 @@ impl PictureLoader {
 
 /// Кадр, который сейчас виден в превью.
 pub(crate) struct PresentedFrame {
+    /// Порядковый номер: по нему видно, что кадр сменился.
+    number: u64,
     at: Time,
     picture: Picture,
+    /// Кадр для цветовых приборов. Нет только у пикселей проверок.
+    source: Option<gpu::Texture>,
     issues: Vec<LayerIssue>,
 }
 
@@ -91,6 +95,14 @@ impl PresentedFrame {
         self.picture.texture()
     }
 
+    pub(crate) const fn number(&self) -> u64 {
+        self.number
+    }
+
+    pub(crate) const fn source(&self) -> Option<&gpu::Texture> {
+        self.source.as_ref()
+    }
+
     /// Слои, которые не удалось нарисовать.
     pub(crate) fn issues(&self) -> &[LayerIssue] {
         &self.issues
@@ -102,8 +114,7 @@ impl PresentedFrame {
 pub(crate) struct FramePresentation {
     loader: PictureLoader,
     current: Option<PresentedFrame>,
-    /// Сколько кадров показано: по числу видно, что путь кадра действительно пройден.
-    #[cfg(test)]
+    /// Сколько кадров показано.
     shown: u64,
 }
 
@@ -119,15 +130,19 @@ impl FramePresentation {
         let Some(picture) = self.loader.load(context, &frame.picture) else {
             return;
         };
+        let source = match &frame.picture {
+            FramePicture::Gpu(texture) => Some(texture.clone()),
+            #[cfg(test)]
+            FramePicture::Pixels(_) => None,
+        };
+        self.shown += 1;
         self.current = Some(PresentedFrame {
+            number: self.shown,
             at: crate::engine::to_project_time(frame.at),
             picture,
+            source,
             issues: frame.issues,
         });
-        #[cfg(test)]
-        {
-            self.shown += 1;
-        }
     }
 
     pub(crate) const fn current(&self) -> Option<&PresentedFrame> {

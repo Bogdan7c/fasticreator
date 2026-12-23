@@ -1,4 +1,5 @@
 //! Сборка того, что приложению даёт движок: проигрыватель, разбор файлов и показ картинок.
+use super::scope_desk::ScopeDesk;
 use super::{
     effect_tiles::{EffectTiles, GpuTilePainter},
     presentation::PictureLoader,
@@ -31,6 +32,7 @@ pub(super) struct EngineServices {
     pub(super) voices: Box<dyn VoiceCleaning>,
     pub(super) trials: EffectTrials,
     pub(super) effect_tiles: EffectTiles,
+    pub(super) scopes: ScopeDesk,
     pub(super) speech: Box<dyn SpeechListening>,
     pub(super) speech_models: Box<dyn SpeechModels>,
     #[cfg(test)]
@@ -89,6 +91,7 @@ impl EngineServices {
         let painter = Box::new(GpuTilePainter::new(gpu.gpu.clone(), tile));
         let effect_tiles = EffectTiles::start(painter, gpu.wake.clone())
             .context("Не удалось запустить рисование плиток")?;
+        let scopes = ScopeDesk::on_gpu(&gpu);
         let playback = EnginePlayback::new(gpu.gpu, gpu.wake)
             .context("Не удалось запустить потоки воспроизведения")?;
         Ok(Self {
@@ -100,6 +103,7 @@ impl EngineServices {
             voices: Box::new(voices),
             trials,
             effect_tiles,
+            scopes,
             speech: Box::new(speech),
             speech_models: Box::new(speech_models),
             #[cfg(test)]
@@ -148,6 +152,7 @@ impl EngineServices {
             voices: Box::new(voices.clone()),
             trials,
             effect_tiles,
+            scopes: ScopeDesk::absent(),
             speech: Box::new(speech.clone()),
             speech_models: Box::new(models.clone()),
             fake_playback: Some(playback),

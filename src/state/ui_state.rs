@@ -4,6 +4,7 @@
 // Импортируем подсостояния зон окна.
 use super::effect_note::{EffectNote, EffectSubject};
 use super::effect_source::EffectSource;
+use super::scopes::ScopesState;
 use super::sequence::SequenceTrail;
 use super::speech_selection::SpeechSelection;
 use super::transcript::TranscriptView;
@@ -86,6 +87,8 @@ pub struct UiState {
     /// Речь монтажа текстом.
     pub transcript: TranscriptView,
     pub speech_selection: SpeechSelection,
+    /// Цветовые приборы.
+    pub scopes: ScopesState,
     /// Идущая запись голоса.
     pub voice: Option<VoiceView>,
     /// Время кадра, в котором сообщение появилось на экране.

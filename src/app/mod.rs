@@ -87,6 +87,7 @@ mod range_actions;
 mod root;
 #[cfg(test)]
 mod root_tests;
+mod scope_desk;
 // Оправа панелей: зазоры, отступы окна и скруглённые углы; размеры панелей считает workspace.
 mod panel_chrome;
 // Подмодуль потока импорта: от выбранного файла до источника документа.
@@ -185,6 +186,8 @@ pub struct EditorApp {
     export_ui: ExportUiState,
     // Адаптер представления: кадры сервиса становятся текстурами egui.
     frames: FramePresentation,
+    /// Цветовые приборы.
+    scopes: scope_desk::ScopeDesk,
     // Результаты thumbnail и waveform живут отдельно от единственной текстуры preview.
     library_media: LibraryMediaPresentation,
     /// Полоски кадров на клипах таймлайна.
@@ -345,6 +348,7 @@ impl EditorApp {
             hovered_tile: None,
             lut_reading: None,
             effect_tiles: services.effect_tiles,
+            scopes: services.scopes,
             pictures: services.pictures.clone(),
             folder_opener: crate::desktop::open_folder,
             data_folder: None,
@@ -585,11 +589,13 @@ impl EditorApp {
         self.follow_sound_balance(ui.ctx());
         self.follow_effect_trials();
         self.follow_effect_tiles(ui.ctx());
+        self.follow_scopes(ui.ctx());
         self.follow_voice_cleaning(ui.ctx());
         self.follow_transcript(ui.ctx());
         self.follow_voice_recording(ui.ctx());
         // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
         layout::show_panels(self, ui);
+        self.catch_up_scopes(ui.ctx());
         // Видимые карточки библиотеки получают каждый свою миниатюру или форму волны.
         //
         // Порядок обязателен именно такой: запросы подаются по той видимой части, которую панель

@@ -70,6 +70,9 @@ fn follow(app: &mut EditorApp, outcome: InspectorOutcome, context: &egui::Contex
         // Иначе правка вошла бы в незаконченную обрезку и отменялась вместе с ней.
         app.finish_open_crop();
     }
+    if outcome.scope.is_some() {
+        app.state.scopes.adjusting = outcome.scope;
+    }
     app.apply_actions(outcome.actions);
     if let Some(request) = outcome.mask {
         app.follow_mask_request(request);

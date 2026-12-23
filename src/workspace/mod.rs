@@ -14,6 +14,8 @@
 pub mod auto_layout;
 // Подмодуль геометрии компоновки: размеры панелей и пределы, которые защищают центр.
 pub mod limits;
+/// Расстановка цветовых приборов.
+pub mod scopes;
 // Подмодуль настроек рабочего пространства: поля файла и их значения по умолчанию.
 pub mod settings;
 // Подмодуль файла настроек: чтение, проверка и безопасная запись.
@@ -65,6 +67,8 @@ pub enum WorkspaceAction {
     SetPauseOnScrub(bool),
     /// Показать или спрятать микшер.
     ToggleMixer,
+    /// Показать, убрать или переставить цветовые приборы.
+    SetScopes(scopes::ScopeSettings),
 }
 
 // Что панель получает от владельца настроек на этот кадр.
@@ -208,6 +212,10 @@ impl Workspace {
             }
             WorkspaceAction::ToggleMixer => {
                 self.settings.mixer_visible = !self.settings.mixer_visible;
+                self.mark_pending(ctx);
+            }
+            WorkspaceAction::SetScopes(scopes) => {
+                self.settings.scopes = scopes;
                 self.mark_pending(ctx);
             }
             WorkspaceAction::SetPauseOnScrub(pause) => {
@@ -398,6 +406,11 @@ impl Workspace {
             speech_model: self.settings.speech_model.take(),
             keep_music: self.settings.keep_music,
             gaps: self.settings.gaps,
+            // Библиотека возвращается на место, а выбор приборов остаётся.
+            scopes: scopes::ScopeSettings {
+                open: false,
+                ..self.settings.scopes
+            },
             ..WorkspaceSettings::from_layout(layout)
         };
         // Забываем размеры, которые egui помнит для панелей: иначе стартовые не применятся.

@@ -7,7 +7,11 @@ use crate::ui::preview::PreviewAction;
 // Интеграция preview pipeline с владельцем приложения.
 impl EditorApp {
     // Применяем действия preview по владельцам: транспорт, document settings и adapter sync.
-    pub(super) fn apply_preview_actions(&mut self, actions: Vec<PreviewAction>) {
+    pub(super) fn apply_preview_actions(
+        &mut self,
+        actions: Vec<PreviewAction>,
+        context: &egui::Context,
+    ) {
         // Сохраняем порядок кликов, введённого timecode и меню в одном UI-кадре.
         for action in actions {
             // Разбираем намерение по области ответственности.
@@ -15,6 +19,9 @@ impl EditorApp {
                 PreviewAction::ToggleHoverPreviews => {
                     self.workspace.toggle_hover_previews();
                     self.state.library.hover_previews = self.workspace.settings().hover_previews;
+                }
+                PreviewAction::SetScopes(scopes) => {
+                    self.set_scopes(scopes, context);
                 }
                 // Транспорт меняет один PlayerState и при необходимости уведомляет provider.
                 PreviewAction::Transport(action) => self.apply_transport_action(action),

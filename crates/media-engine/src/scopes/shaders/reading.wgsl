@@ -17,22 +17,17 @@ var<immediate> params: Params;
 
 const EXTREMES = 0u;
 const RANGE = 1u;
-const LAST_STEP = 1.5 / 255.0;
 
 fn hatch(at: vec2u, ink: vec3f) -> vec4f {
     let line = u32(f32(at.x + at.y) / params.stripe) % 2u;
     return vec4f(ink, 1.0) * select(0.0, 1.0, line == 0u);
 }
 
-// Общепринятые ступени: по ним выставляют экспозицию, не доверяя глазам.
 fn false_color(luma: f32) -> vec3f {
-    if luma < 0.02 { return vec3f(0.36, 0.16, 0.58); }
-    if luma < 0.06 { return vec3f(0.12, 0.30, 0.78); }
-    if luma >= 0.99 { return vec3f(0.88, 0.14, 0.12); }
-    if luma >= 0.95 { return vec3f(0.95, 0.84, 0.20); }
-    // Средний серый и чуть светлее — лицо.
-    if luma >= 0.38 && luma < 0.44 { return vec3f(0.22, 0.66, 0.30); }
-    if luma >= 0.54 && luma < 0.62 { return vec3f(0.93, 0.56, 0.62); }
+    var steps = FALSE_COLOR_STEPS;
+    for (var index = 0u; index < 6u; index++) {
+        if luma >= steps[index].first && luma < steps[index].below { return steps[index].color; }
+    }
     return vec3f(luma);
 }
 

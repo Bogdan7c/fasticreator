@@ -6,10 +6,13 @@
 //! открытые приборы не могут ни задержать кадр, ни испортить его.
 mod pending;
 mod shaders;
+/// Формулы, общие для шейдеров и подписей.
+mod signal;
 #[cfg(test)]
 mod tests;
 
 pub use pending::Pending;
+pub use signal::{FALSE_COLOR_STEPS, FalseColorStep, LAST_STEP, PARADE_MARGIN, chroma, luma};
 
 use crate::{error::Result, timeline::PixelSize};
 use gpu::{Buffer, Dispatch, Format, Gpu, Purpose, Recorder, Slice, Texture};

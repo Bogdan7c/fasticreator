@@ -36,7 +36,8 @@ impl Shaders {
 
     fn build(gpu: &Gpu) -> Result<Self> {
         let build = |label, text| {
-            let wgsl = format!("{}\n{text}", include_str!("shaders/bins.wgsl"));
+            let bins = include_str!("shaders/bins.wgsl");
+            let wgsl = format!("{}{bins}\n{text}", super::signal::wgsl());
             gpu.create_compute_pipeline(&ComputeSpec {
                 label,
                 wgsl: &wgsl,

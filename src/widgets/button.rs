@@ -1,9 +1,12 @@
 //! Кнопка с подписью: одна на верхнюю полосу, библиотеку и диалоги.
 
-use egui::{Align2, FontId, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2};
+use egui::{
+    Align2, FontId, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
+    WidgetType,
+};
 
 use crate::config::{AppConfig, AppTheme};
-use crate::theme::shape::{BUTTON_HEIGHT, CONTROL_RADIUS};
+use crate::theme::shape::{BUTTON_HEIGHT, CONTROL_RADIUS, SMALL_RADIUS};
 use crate::widgets::chrome::{draw_focus_ring, report_button_accessibility};
 use crate::widgets::control::{
     Availability, ControlState, ControlStyle, Selection, allocate_control,
@@ -14,6 +17,9 @@ const SIDE_INSET: f32 = 12.0;
 const ICON_SIZE: f32 = 14.0;
 const ICON_GAP: f32 = 7.0;
 const LABEL_SIZE: f32 = 12.5;
+const TOGGLE_HEIGHT: f32 = 24.0;
+const TOGGLE_INSET: f32 = 9.0;
+const TOGGLE_LABEL_SIZE: f32 = 11.0;
 
 /// Вес кнопки среди соседей.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +102,46 @@ pub fn labelled_button(
         Some(reason) => response.on_disabled_hover_text(reason),
         None => response,
     }
+}
+
+/// Небольшая кнопка, которая остаётся нажатой: включает вид или панель.
+pub fn toggle_button(
+    ui: &mut Ui,
+    label: &str,
+    selection: Selection,
+    config: &AppConfig,
+) -> Response {
+    let theme = &config.theme;
+    let font = FontId::proportional(TOGGLE_LABEL_SIZE);
+    let measured = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), theme.text_primary);
+    let size = Vec2::new(
+        (TOGGLE_INSET * 2.0 + measured.size().x).ceil(),
+        TOGGLE_HEIGHT,
+    );
+    let enabled = Availability::enabled();
+    let response = allocate_control(ui, size, Sense::click(), enabled);
+    let rect = response.rect;
+    let state = ControlState::of(&response, selection, enabled);
+    let (fill, ink) = match (selection.is_selected(), response.hovered()) {
+        (true, _) => (theme.contrast, theme.on_contrast),
+        (false, true) => (theme.surface_hover, theme.text_primary),
+        (false, false) => (theme.surface_raised, theme.text_primary),
+    };
+    ui.painter().rect_filled(rect, SMALL_RADIUS, fill);
+    ui.painter()
+        .text(rect.center(), Align2::CENTER_CENTER, label, font, ink);
+    draw_focus_ring(ui, rect, SMALL_RADIUS, state, config);
+    response.widget_info(|| {
+        WidgetInfo::selected(
+            WidgetType::SelectableLabel,
+            true,
+            selection.is_selected(),
+            label,
+        )
+    });
+    response
 }
 
 #[cfg(test)]

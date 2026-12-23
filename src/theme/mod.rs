@@ -173,6 +173,14 @@ pub struct AppTheme {
     pub level_normal: Color32,
     pub level_loud: Color32,
 
+    // Цветовые приборы. Их плашка тёмная в обеих темах: на белом следа не видно.
+    pub scope_bg: Color32,
+    pub scope_grid: Color32,
+    pub scope_text: Color32,
+    pub scope_red: Color32,
+    pub scope_green: Color32,
+    pub scope_blue: Color32,
+
     pub sample: SampleArt,
 }
 

@@ -11,7 +11,7 @@
 use egui::{Panel, Ui};
 
 // Импортируем панели окна: каждая рисует свою зону.
-use crate::ui::{left_library, preview, status_bar, timeline, top_bar, window_frame};
+use crate::ui::{left_library, preview, scopes, status_bar, timeline, top_bar, window_frame};
 // Импортируем помощники рамок панелей.
 use crate::widgets::chrome::{panel_frame, panel_frame_with_margin, panel_surface_frame};
 // Импортируем имена панелей (они же ключи их состояния в egui) и измерение размера по оси.
@@ -166,7 +166,29 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
     // Применяем намерения таймлайна до отрисовки инспектора: он увидит свежий документ.
     app.apply_timeline_actions(timeline_actions, ui.ctx());
     // Библиотека тянется за правую кромку и тоже может быть скрыта.
-    let mut library_frame = if library_slot.visible {
+    let scopes = app.workspace.settings().scopes;
+    let mut library_frame = if scopes.open {
+        // Приборы стоят на месте библиотеки и той же ширины.
+        let changed = Panel::left(PanelId::Library.panel_id())
+            .size_range(library_slot.range)
+            .default_size(library_slot.size)
+            .resizable(true)
+            .frame(panel_surface_frame(
+                app.config.theme.panel_bg,
+                margins.library,
+            ))
+            .show_separator_line(false)
+            .show(ui, |ui| {
+                let changed = scopes::show(ui, scopes, &mut app.state.scopes, &app.config);
+                ui.take_available_space();
+                changed
+            })
+            .inner;
+        if let Some(settings) = changed {
+            app.set_scopes(settings, ui.ctx());
+        }
+        left_library::LibraryFrame::default()
+    } else if library_slot.visible {
         // Разбираем приложение на независимые владельцы: панель читает документ и очередь,
         // а состояние интерфейса правится ею же. Разбор полей нужен потому, что панель
         // берёт документ у контроллера и состояние одновременно — целым `&mut app` это не выразить.
@@ -215,12 +237,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             .inner
     } else {
         // Панель скрыта: ни намерений, ни видимых карточек нет.
-        left_library::LibraryFrame {
-            // Скрытая панель ничего не просит.
-            actions: Vec::new(),
-            // Скрытая панель ничего не показывает.
-            visible: Vec::new(),
-        }
+        left_library::LibraryFrame::default()
     };
     // Видимая часть библиотеки уходит владельцу медиакэша: приложение подаст по ней запросы
     // сразу после этого кадра панелей, не дожидаясь следующего.
@@ -235,6 +252,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
     }
     inspector_panel::show(app, ui, inspector_place);
     // Центральная зона рисуется последней: она занимает всё, что осталось от панелей.
+    let scopes = app.workspace.settings().scopes;
     let center_margin = margins.center(|panel| app.workspace.settings().panel_visible(panel));
     let central = egui::CentralPanel::default()
         // Фон вокруг кадра preview.
@@ -258,6 +276,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                 texture: presented.map(|frame| frame.texture()),
                 shown_at: presented.map(|frame| frame.at()),
                 status: state.player.preview_status(),
+                scopes,
             };
             // Выделение остаётся входом inspector и overlays, но не изображения preview.
             preview::show(
@@ -276,7 +295,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
     // Действия транспорта и меню принадлежат приложению, а не layout.
     let preview_actions = central.inner;
     // Применяем действия после завершения borrow поверхности и UI-кадра.
-    app.apply_preview_actions(preview_actions);
+    app.apply_preview_actions(preview_actions, ui.ctx());
     // Размеры панелей egui помнит сам: читаем их и запоминаем только настоящие правки пользователя.
     for panel in PanelId::ALL {
         // Скрытая панель размера не занимает: запоминать нечего.

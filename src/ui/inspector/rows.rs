@@ -18,6 +18,7 @@ use crate::widgets::chrome::{
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberValue};
+use crate::workspace::scopes::ScopeKind;
 use egui::{Align, ComboBox, Label, Layout, Pos2, Rect, Response, RichText, Ui, Vec2};
 use std::ops::RangeInclusive;
 
@@ -92,6 +93,8 @@ pub(super) struct Edits {
     pub(super) play: Option<TimeRange>,
     /// Действие, общее с меню и клавиатурой.
     pub(super) request: Option<EditorActionRequest>,
+    /// Прибор, по которому видно, что делает ручка под мышью.
+    pub(super) scope: Option<ScopeKind>,
 }
 
 /// Чем поменяли число: ползунок попадает приблизительно, а поле — точно.
@@ -106,6 +109,8 @@ pub(super) struct NumberRow {
     /// Значение, которое пользователь действительно попросил установить.
     pub(super) value: Option<f32>,
     pub(super) edited_with: NumberEditor,
+    /// Ползунок или число держат мышью, даже если значение ещё не сдвинулось.
+    pub(super) is_dragged: bool,
     /// Место в конце строки под ромбик ключевого кадра.
     pub(super) key_slot: Rect,
 }
@@ -283,6 +288,7 @@ pub(super) fn number_row(
             (line.available_width() - taken).clamp(*SLIDER_WIDTH.start(), *SLIDER_WIDTH.end());
         let mut edited = false;
         let mut edited_with = NumberEditor::Slider;
+        let mut is_dragged = false;
         let mut current = match value {
             PropertyValue::Single(mut value) => {
                 let before = value;
@@ -301,6 +307,7 @@ pub(super) fn number_row(
                     config,
                 );
                 drag.follow(&response);
+                is_dragged = response.is_pointer_button_down_on();
                 edited = value != before;
                 NumberValue::Single(f64::from(value))
             }
@@ -312,6 +319,7 @@ pub(super) fn number_row(
         };
         let field = NumberField::new(number_spec.clone(), current, config).show(line, availability);
         drag.follow(&field.response);
+        is_dragged |= field.response.is_pointer_button_down_on();
         if let NumberEdit::Changed(value) = field.edit {
             current = NumberValue::Single(value);
             edited = true;
@@ -326,6 +334,7 @@ pub(super) fn number_row(
         NumberRow {
             value,
             edited_with,
+            is_dragged,
             key_slot: key_slot(right, field.response.rect.center().y),
         }
     })
