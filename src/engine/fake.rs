@@ -3,7 +3,7 @@ use super::playback::{DeviceFrame, DeviceStatus, PlaybackDevice, empty_timeline}
 use crate::media::{FrameImage, FramePicture};
 use media_engine::{
     audio::SoundLevels,
-    playback::PlaybackPhase,
+    playback::{PlaybackPhase, Programme, SideView},
     render::LayerIssue,
     time::MediaTime,
     timeline::{PixelSize, Timeline},
@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 /// Что проигрыватель получил и чем тест управляет.
 pub(crate) struct FakeState {
     pub(crate) timeline: Arc<Timeline>,
+    /// Какие ещё виды кадра заказаны.
+    pub(crate) views: Vec<SideView>,
     pub(crate) output: PixelSize,
     pub(crate) phase: PlaybackPhase,
     pub(crate) position: MediaTime,
@@ -44,6 +46,7 @@ impl FakePlayback {
         Self(Arc::new(Mutex::new(FakeState {
             output: timeline.canvas,
             timeline: Arc::new(timeline),
+            views: Vec::new(),
             phase: PlaybackPhase::Paused,
             position: MediaTime::ZERO,
             rate: 1.0,
@@ -86,9 +89,10 @@ impl FakePlayback {
 }
 
 impl PlaybackDevice for FakePlayback {
-    fn open(&mut self, timeline: Arc<Timeline>, output: PixelSize) {
+    fn open(&mut self, programme: Programme, output: PixelSize) {
         let mut state = self.state();
-        state.timeline = timeline;
+        state.timeline = programme.timeline;
+        state.views = programme.views;
         state.output = output;
         state.phase = PlaybackPhase::Paused;
         state.position = MediaTime::ZERO;
@@ -96,10 +100,11 @@ impl PlaybackDevice for FakePlayback {
         state.dirty = true;
     }
 
-    fn update(&mut self, timeline: Arc<Timeline>, output: PixelSize) {
+    fn update(&mut self, programme: Programme, output: PixelSize) {
         let mut state = self.state();
-        state.position = state.position.min(timeline.duration);
-        state.timeline = timeline;
+        state.position = state.position.min(programme.timeline.duration);
+        state.timeline = programme.timeline;
+        state.views = programme.views;
         state.output = output;
         state.updated += 1;
         state.dirty = true;
@@ -152,6 +157,7 @@ impl PlaybackDevice for FakePlayback {
                 ),
                 at: state.position,
                 issues: state.issues.clone(),
+                views: Vec::new(),
             }),
             levels: state.levels.clone(),
             sound_issues: Vec::new(),

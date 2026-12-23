@@ -4,8 +4,8 @@
 //! Правки документа не останавливают проигрывание: новая версия монтажа передаётся
 //! проигрывателю только когда меняется то, что видно или слышно.
 use super::{
-    EditorApp, presentation::FramePresentation, shortened::ShortenedMontage,
-    sound_keeper::SoundKeeper, voice_recording::Heard,
+    EditorApp, frame_looks::WantedLook, presentation::FramePresentation,
+    shortened::ShortenedMontage, sound_keeper::SoundKeeper, voice_recording::Heard,
 };
 use crate::ui::inspector::LivePreview;
 use crate::{
@@ -38,7 +38,7 @@ use effect_catalog::Effect;
 use media_engine::{
     cleaning::CleaningProgress,
     error::EngineError,
-    playback::PlaybackPhase,
+    playback::{PlaybackPhase, Programme, SideView},
     render::LayerIssue,
     time::MediaTime,
     timeline::{PixelSize, VoiceShelf},
@@ -48,10 +48,19 @@ use std::{collections::HashSet, sync::Arc, time::Instant};
 /// Быстрее восьмикратной скорости глаз уже ничего не различает.
 const MAX_SHUTTLE_RATE: f64 = 8.0;
 
+/// Что показать вместо документа и рядом с ним.
+#[derive(Default)]
+struct Shown<'a> {
+    preview: Option<&'a LivePreview>,
+    looks: Vec<WantedLook>,
+}
+
 /// Версия документа, которую проигрыватель уже получил.
 struct Loaded {
     /// Режим наложения, на строке которого стоит мышь.
     preview: Option<LivePreview>,
+    /// Виды кадра, которые он рисует рядом.
+    looks: Vec<WantedLook>,
     revision: DocumentRevision,
     offline: HashSet<MediaId>,
     permits: EffectPermits,
@@ -191,10 +200,11 @@ impl PlaybackBridge {
         project: &Project,
         revision: DocumentRevision,
         offline: &[MediaId],
-        preview: Option<&LivePreview>,
+        shown: Shown<'_>,
         sound: &mut SoundKeeper,
         player: &mut PlayerState,
     ) {
+        let Shown { preview, looks } = shown;
         // Документ изменили: пробовали уже не его.
         if self
             .trial()
@@ -217,6 +227,7 @@ impl PlaybackBridge {
             && loaded.offline == offline
             && loaded.permits == *self.trials.permits()
             && loaded.preview.as_ref() == preview
+            && loaded.looks == looks
             && !sound.has_news()
         {
             return;
@@ -243,6 +254,7 @@ impl PlaybackBridge {
             offline: offline.clone(),
             permits: self.trials.permits().clone(),
             preview: preview.cloned(),
+            looks: looks.clone(),
             plan: plan.clone(),
             trial: self.trial.clone(),
         });
@@ -250,6 +262,7 @@ impl PlaybackBridge {
         let same = is_same_trial
             && previous.as_ref().is_some_and(|old| {
                 old.offline == offline
+                    && old.looks == looks
                     && old.permits == *self.trials.permits()
                     && old.plan.has_same_playback_as(&plan)
             });
@@ -275,16 +288,33 @@ impl PlaybackBridge {
             self.trials.permits(),
         ));
         self.voices.want(timeline.voices_to_clean(self.position));
+        let views = looks.into_iter().filter_map(|wanted| {
+            let (permits, voices) = (self.trials.permits(), self.voices.shelf());
+            let (tag, pace) = (wanted.purpose.tag(), wanted.pace());
+            let timeline = self
+                .builder
+                .build_look(wanted.look, permits, &offline, voices)?;
+            let timeline = Arc::new(timeline);
+            Some(SideView {
+                tag,
+                timeline,
+                pace,
+            })
+        });
+        let programme = Programme {
+            timeline,
+            views: views.collect(),
+        };
         self.shown_at = None;
         self.reported.clear();
         if let Some(previous) = previous {
             let heard = previous.in_document(self.position);
             if is_same_trial {
-                device.update(timeline, output);
+                device.update(programme, output);
             } else {
                 // Места у монтажей разные: сначала тишина, потом новый монтаж и прежнее место.
                 device.pause();
-                device.update(timeline, output);
+                device.update(programme, output);
                 let trial = self.trial.as_ref();
                 let place = trial.map_or(heard, |trial| trial.shortened_place(heard));
                 device.seek(to_media_time(place));
@@ -295,7 +325,7 @@ impl PlaybackBridge {
             }
         } else {
             self.arrived = None;
-            device.open(timeline, output);
+            device.open(programme, output);
             device.set_muted(!player.monitor_audio);
         }
         self.observe(player);
@@ -655,11 +685,15 @@ impl EditorApp {
     }
 
     pub(super) fn sync_playback_plan(&mut self) {
+        let looks = self.wanted_looks();
         self.playback.sync(
             self.controller.document(),
             self.controller.revision(),
             self.save.unresolved_sources(),
-            self.preview.as_ref(),
+            Shown {
+                preview: self.preview.as_ref(),
+                looks,
+            },
             &mut self.sound,
             &mut self.state.player,
         );

@@ -56,9 +56,31 @@ pub struct Inks {
     pub red: [f32; 3],
     pub green: [f32; 3],
     pub blue: [f32; 3],
+    /// Пунктир «до правки».
+    pub before: [f32; 3],
 }
 
-/// Доли кадра, в которых детали уже потеряны.
+/// Что изображают приборы.
+#[derive(Clone, Copy)]
+pub struct Subject<'a> {
+    pub picture: &'a Texture,
+    /// Светлое на этой картинке — место, которое считать. Без неё считается весь кадр.
+    pub within: Option<&'a Texture>,
+    /// Тот же кадр до правки: его след обведён пунктиром. На векторскопе его нет.
+    pub before: Option<&'a Texture>,
+}
+
+impl<'a> From<&'a Texture> for Subject<'a> {
+    fn from(picture: &'a Texture) -> Self {
+        Self {
+            picture,
+            within: None,
+            before: None,
+        }
+    }
+}
+
+/// Доли посчитанного, в которых детали уже потеряны.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Extremes {
     /// Чисто белое.
@@ -100,6 +122,8 @@ pub struct ScopePainter {
     shaders: Option<Shaders>,
     /// Счётчики. Одни на все заказы: видеокарта выполняет их по очереди.
     bins: Option<Buffer>,
+    /// Счётчики кадра до правки.
+    before: Option<Buffer>,
 }
 
 impl ScopePainter {
@@ -108,42 +132,44 @@ impl ScopePainter {
             gpu,
             shaders: None,
             bins: None,
+            before: None,
         }
     }
 
     /// Считает кадр и рисует заказанные приборы. Видеокарту не ждёт.
-    pub fn draw(
+    pub fn draw<'a>(
         &mut self,
-        picture: &Texture,
+        subject: impl Into<Subject<'a>>,
         orders: &[ScopeOrder],
         inks: &Inks,
     ) -> Result<DrawnScopes> {
+        let subject = subject.into();
         let mut recorder = self.gpu.recorder()?;
         let span = recorder.begin_span("Приборы");
-        let counted = Counted::of(picture);
-        let bins = match &self.bins {
-            Some(bins) => bins.clone(),
-            None => self
-                .bins
-                .insert(self.gpu.create_storage(Purpose::Table, bins::BYTES)?)
-                .clone(),
+        let counted = Counted::of(subject.picture);
+        let bins = counters(&mut self.bins, &self.gpu)?;
+        let before = match subject.before {
+            Some(_) => Some(counters(&mut self.before, &self.gpu)?),
+            None => None,
         };
         let shaders = Shaders::ready(&mut self.shaders, &self.gpu)?;
-        recorder.clear_buffer(&bins);
-        recorder.dispatch(&Dispatch {
-            pipeline: &shaders.count,
-            textures: &[picture],
-            buffers: &[&bins],
-            parameters: &words(&[counted.stride, counted.points_per_column]),
-            groups: groups(counted.size),
-        })?;
-        recorder.dispatch(&Dispatch {
-            pipeline: &shaders.summary,
-            textures: &[],
-            buffers: &[&bins],
-            parameters: &[],
-            groups: [1, bins::PLANES, 1],
-        })?;
+        count(
+            &mut recorder,
+            shaders,
+            subject.picture,
+            subject.within,
+            &bins,
+        )?;
+        if let (Some(picture), Some(before)) = (subject.before, &before) {
+            count(&mut recorder, shaders, picture, subject.within, before)?;
+            recorder.dispatch(&Dispatch {
+                pipeline: &shaders.edges,
+                textures: &[],
+                buffers: &[before],
+                parameters: &[],
+                groups: [bins::COLUMNS.div_ceil(GROUP), 1, 1],
+            })?;
+        }
         let mut pictures = Vec::with_capacity(orders.len());
         for order in orders {
             let size = drawable(order.size);
@@ -153,15 +179,18 @@ impl ScopePainter {
                 kind_number(order.kind),
                 counted.columns,
             ]);
-            parameters.extend(numbers(&[counted.points() as f32, order.zoom, 0.0, 0.0]));
-            for ink in [inks.red, inks.green, inks.blue] {
+            parameters.extend(numbers(&[order.zoom]));
+            parameters.extend(words(&[u32::from(before.is_some())]));
+            parameters.extend(numbers(&[counted.points() as f32, 0.0]));
+            for ink in [inks.red, inks.green, inks.blue, inks.before] {
                 parameters.extend(color(ink));
             }
             let points = points_of(&self.gpu, size)?;
             recorder.dispatch(&Dispatch {
                 pipeline: &shaders.paint,
                 textures: &[],
-                buffers: &[&bins, &points],
+                // Без кадра «до» шейдер второй буфер не читает, но место его занято.
+                buffers: &[&bins, before.as_ref().unwrap_or(&bins), &points],
                 parameters: &parameters,
                 groups: groups(size),
             })?;
@@ -174,14 +203,15 @@ impl ScopePainter {
         let marked = recorder.download(totals, bins::TOTALS_BYTES)?;
         recorder.end_span(span);
         let submission = recorder.submit()?;
-        let points = counted.points() as f32;
         Ok(DrawnScopes {
             pictures,
             extremes: Pending::new(self.gpu.clone(), marked, submission, move |bytes| {
-                let share = |place| pending::number(bytes, place, u32::from_le_bytes) as f32;
+                let number = |place| pending::number(bytes, place, u32::from_le_bytes) as f32;
+                // Под маской могло не оказаться ни одной точки.
+                let counted = number(2).max(1.0);
                 Extremes {
-                    burnt: share(0) / points,
-                    crushed: share(1) / points,
+                    burnt: number(0) / counted,
+                    crushed: number(1) / counted,
                 }
             }),
         })
@@ -253,6 +283,48 @@ impl ScopePainter {
     }
 }
 
+/// Буфер счётчиков: создаётся один раз.
+fn counters(place: &mut Option<Buffer>, gpu: &Gpu) -> Result<Buffer> {
+    if let Some(ready) = place {
+        return Ok(ready.clone());
+    }
+    let made = gpu.create_storage(Purpose::Table, bins::BYTES)?;
+    Ok(place.insert(made).clone())
+}
+
+/// Раскладывает точки `picture` по счётчикам `bins`.
+fn count(
+    recorder: &mut Recorder,
+    shaders: &Shaders,
+    picture: &Texture,
+    within: Option<&Texture>,
+    bins: &Buffer,
+) -> Result<()> {
+    let counted = Counted::of(picture);
+    recorder.clear_buffer(bins);
+    recorder.dispatch(&Dispatch {
+        pipeline: &shaders.count,
+        // Без ограничения шейдер вторую картинку не читает, но место её занято.
+        textures: &[picture, within.unwrap_or(picture)],
+        buffers: &[bins],
+        parameters: &words(&[
+            counted.stride,
+            counted.points_per_column,
+            u32::from(within.is_some()),
+            0,
+        ]),
+        groups: groups(counted.size),
+    })?;
+    recorder.dispatch(&Dispatch {
+        pipeline: &shaders.summary,
+        textures: &[],
+        buffers: &[bins],
+        parameters: &[],
+        groups: [1, bins::PLANES, 1],
+    })?;
+    Ok(())
+}
+
 /// Место под точки будущей картинки.
 fn points_of(gpu: &Gpu, size: PixelSize) -> Result<Buffer> {
     let bytes = u64::from(size.width) * u64::from(size.height) * 4;
@@ -282,6 +354,10 @@ struct Counted {
 }
 
 impl Counted {
+    const fn points(&self) -> u32 {
+        self.size.width * self.size.height
+    }
+
     fn of(picture: &Texture) -> Self {
         let (width, height) = (picture.width(), picture.height());
         let mut stride = 1;
@@ -300,10 +376,6 @@ impl Counted {
             columns: size.width.div_ceil(points_per_column),
             size,
         }
-    }
-
-    const fn points(&self) -> u32 {
-        self.size.width * self.size.height
     }
 }
 

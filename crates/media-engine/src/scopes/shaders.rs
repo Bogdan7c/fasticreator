@@ -9,17 +9,19 @@ pub(super) mod bins {
     const LEVELS: u64 = 256;
     const WAVE: u64 = COLUMNS as u64 * LEVELS * PLANES as u64;
     const HISTOGRAM: u64 = LEVELS * PLANES as u64;
-    const MARKS: u64 = COLUMNS as u64 * 2;
+    const MARKS: u64 = COLUMNS as u64 * 3;
     /// Где лежат итоги по кадру, в байтах от начала.
     pub(crate) const TOTALS_AT: u64 = (WAVE + LEVELS * LEVELS + HISTOGRAM + MARKS) * 4;
-    /// Пересвеченные и провалившиеся точки.
-    pub(crate) const TOTALS_BYTES: u64 = 8;
-    pub(crate) const BYTES: u64 = TOTALS_AT + TOTALS_BYTES;
+    /// Пересвеченные, провалившиеся и все посчитанные точки.
+    pub(crate) const TOTALS_BYTES: u64 = 12;
+    const EDGES: u64 = COLUMNS as u64 * PLANES as u64 * 2 * 4;
+    pub(crate) const BYTES: u64 = TOTALS_AT + TOTALS_BYTES + EDGES;
 }
 
 pub(super) struct Shaders {
     pub(super) count: ComputePipeline,
     pub(super) summary: ComputePipeline,
+    pub(super) edges: ComputePipeline,
     pub(super) paint: ComputePipeline,
     pub(super) probe: ComputePipeline,
     pub(super) reading: ComputePipeline,
@@ -47,6 +49,7 @@ impl Shaders {
         Ok(Self {
             count: build("scopes/count", include_str!("shaders/count.wgsl"))?,
             summary: build("scopes/summary", include_str!("shaders/summary.wgsl"))?,
+            edges: build("scopes/edges", include_str!("shaders/edges.wgsl"))?,
             paint: build("scopes/paint", include_str!("shaders/paint.wgsl"))?,
             probe: build("scopes/probe", include_str!("shaders/probe.wgsl"))?,
             reading: build("scopes/reading", include_str!("shaders/reading.wgsl"))?,

@@ -2,6 +2,7 @@
 //! кадры рисует один поток, звук готовит другой.
 mod clock;
 mod meter_tape;
+mod programme;
 mod session;
 mod sound;
 mod soundtrack;
@@ -9,6 +10,7 @@ mod soundtrack;
 #[cfg(test)]
 mod tests;
 
+pub use programme::{Programme, SideView, ViewPace, ViewTag};
 pub use session::PlaybackPhase;
 
 use crate::{
@@ -132,13 +134,15 @@ impl Player {
     }
 
     /// Новая версия монтажа; проигрывание продолжается с того же места.
-    pub fn set_content(&self, timeline: Arc<Timeline>, output: PixelSize) {
-        self.change(|session, _| session.replace_content(timeline, output));
+    pub fn set_content(&self, programme: impl Into<Programme>, output: PixelSize) {
+        let programme = programme.into();
+        self.change(|session, _| session.replace_content(programme, output));
     }
 
     /// Другой проект: проигрывание останавливается в начале, прежний кадр уже не придёт.
-    pub fn open(&self, timeline: Arc<Timeline>, output: PixelSize) {
-        self.change(|session, _| session.open(timeline, output));
+    pub fn open(&self, programme: impl Into<Programme>, output: PixelSize) {
+        let programme = programme.into();
+        self.change(|session, _| session.open(programme, output));
     }
 
     /// Выключает звук в колонках. Часы, индикатор и громкость в проекте не меняются.
@@ -215,6 +219,23 @@ fn failed_frame(
         at: job.at,
         issues: vec![crate::render::LayerIssue { clip: 0, error }],
         software_decoded: Vec::new(),
+        views: Vec::new(),
+    }
+}
+
+/// Рисует виды кадра. Кадр ценнее их: сбой вида говорит о себе, но кадра не отменяет.
+fn draw_views(renderer: &mut FrameRenderer, job: &session::PictureJob, frame: &mut RenderedFrame) {
+    for view in &job.views {
+        match renderer.render(&view.timeline, job.at, job.output) {
+            // О сломанных клипах уже сказал сам кадр.
+            Ok(drawn) => frame.views.push((view.tag, drawn.texture)),
+            Err(error) => {
+                let issue = LayerIssue { clip: 0, error };
+                if !frame.issues.contains(&issue) {
+                    frame.issues.push(issue);
+                }
+            }
+        }
     }
 }
 
@@ -237,7 +258,10 @@ fn run_picture(shared: &Shared, gpu: gpu::Gpu, blank: &gpu::Texture, wake: &Wake
             PictureWork::Render(job) => {
                 drop(session);
                 let frame = match renderer.render(&job.timeline, job.at, job.output) {
-                    Ok(frame) => frame,
+                    Ok(mut frame) => {
+                        draw_views(&mut renderer, &job, &mut frame);
+                        frame
+                    }
                     // Сбой самой видеокарты: показываем его как проблему кадра, а не молчим.
                     Err(error) => failed_frame(&job, blank, error),
                 };

@@ -180,6 +180,8 @@ pub struct AppTheme {
     pub scope_red: Color32,
     pub scope_green: Color32,
     pub scope_blue: Color32,
+    /// Пунктир «до правки».
+    pub scope_before: Color32,
 
     pub sample: SampleArt,
 }

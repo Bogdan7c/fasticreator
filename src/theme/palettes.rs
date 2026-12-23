@@ -94,6 +94,7 @@ pub(super) const DARK: AppTheme = AppTheme {
     scope_red: rgb(0xF24D42),
     scope_green: rgb(0x52D16B),
     scope_blue: rgb(0x5585FF),
+    scope_before: rgb(0xF2F2F2),
 
     sample: SAMPLE,
 };
@@ -177,6 +178,7 @@ pub(super) const LIGHT: AppTheme = AppTheme {
     scope_red: rgb(0xF24D42),
     scope_green: rgb(0x52D16B),
     scope_blue: rgb(0x5585FF),
+    scope_before: rgb(0xF2F2F2),
 
     sample: SAMPLE,
 };

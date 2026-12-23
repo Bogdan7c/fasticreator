@@ -7,6 +7,7 @@ const INKS: Inks = Inks {
     red: [1.0, 0.0, 0.0],
     green: [0.0, 1.0, 0.0],
     blue: [0.0, 0.0, 1.0],
+    before: [1.0, 1.0, 1.0],
 };
 const HATCH: HatchInks = HatchInks {
     light: [1.0, 0.5, 0.0],
@@ -233,4 +234,84 @@ fn readings_mark_only_their_own_places() {
     assert!(colored[1][0][1] > colored[1][0][0] + 60, "{:?}", colored[1]);
     assert_eq!(colored[2][0], [170; 3]);
     assert!(colored[3][0][0] > 200 && colored[3][0][2] < 60);
+}
+
+fn drawn_subject(subject: Subject<'_>, kind: ScopeKind) -> (Seen, Extremes) {
+    let order = ScopeOrder {
+        kind,
+        size: SCOPE,
+        zoom: 1.0,
+    };
+    let scopes = ScopePainter::new(gpu())
+        .draw(subject, &[order], &INKS)
+        .unwrap();
+    (Seen::of(&scopes.pictures[0]), arrived(&scopes.extremes))
+}
+
+/// Маска оставляет только левую половину: ни следа, ни пересвета правой на приборе нет.
+#[test]
+fn only_the_masked_place_is_measured() {
+    let subject = picture(800, 100, |x, _| if x < 400 { [100; 3] } else { [255; 3] });
+    let mask = picture(400, 50, |x, _| [if x < 200 { 255 } else { 0 }; 3]);
+    let limited = Subject {
+        within: Some(&mask),
+        ..Subject::from(&subject)
+    };
+    let (scope, extremes) = drawn_subject(limited, ScopeKind::Waveform);
+    assert!(scope.at(75, row(100))[0] > 200);
+    assert_eq!(scope.at(225, row(255)), [0, 0, 0]);
+    assert_eq!(extremes, Extremes::default());
+    let (_, whole) = drawn_subject((&subject).into(), ScopeKind::Waveform);
+    assert!((whole.burnt - 0.5).abs() < 0.001, "{whole:?}");
+    // Половина от увиденного — это половина и под маской.
+    let mask = picture(400, 50, |x, _| {
+        [if (100..300).contains(&x) { 255 } else { 0 }; 3]
+    });
+    let limited = Subject {
+        within: Some(&mask),
+        ..Subject::from(&subject)
+    };
+    let (_, half) = drawn_subject(limited, ScopeKind::Histogram);
+    assert!((half.burnt - 0.5).abs() < 0.001, "{half:?}");
+    // Пустая маска — пустой прибор, а не ошибка.
+    let nothing = picture(8, 8, |_, _| [0; 3]);
+    let limited = Subject {
+        within: Some(&nothing),
+        ..Subject::from(&subject)
+    };
+    let (scope, extremes) = drawn_subject(limited, ScopeKind::Waveform);
+    assert_eq!(scope.at(75, row(100)), [0, 0, 0]);
+    assert_eq!(extremes, Extremes::default());
+}
+
+/// Пунктир стоит там, где след был до правки, и ничего не добавляет к пересвету.
+#[test]
+fn dashes_mark_the_trace_before_the_change() {
+    let now = picture(640, 64, |_, _| [150; 3]);
+    let before = picture(640, 64, |_, y| [if y < 32 { 40 } else { 90 }; 3]);
+    let subject = Subject {
+        before: Some(&before),
+        ..Subject::from(&now)
+    };
+    for (kind, width) in [(ScopeKind::Waveform, 300), (ScopeKind::Parade, 100)] {
+        let (scope, extremes) = drawn_subject(subject, kind);
+        assert_eq!(extremes, Extremes::default());
+        for level in [40, 90] {
+            // Линия может лечь между двумя строками.
+            let is_marked = |x: u32| {
+                let rows = row(level) - 1..=row(level) + 1;
+                rows.into_iter()
+                    .any(|y| scope.at(x, y).iter().min() > Some(&90))
+            };
+            let marked = (4..width - 4).filter(|x| is_marked(*x)).count() as f32;
+            let share = marked / (width - 8) as f32;
+            assert!((0.4..0.75).contains(&share), "{kind:?} {level}: {share}");
+        }
+        // Между краями и вокруг линий чисто.
+        assert_eq!(scope.at(50, row(65)), [0, 0, 0]);
+        assert_eq!(scope.at(50, row(200)), [0, 0, 0]);
+    }
+    let (plain, _) = drawn(&now, ScopeKind::Vectorscope);
+    let (dashed, _) = drawn_subject(subject, ScopeKind::Vectorscope);
+    assert_eq!(plain.0.bytes, dashed.0.bytes, "на векторскопе пунктира нет");
 }

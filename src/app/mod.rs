@@ -1819,6 +1819,7 @@ mod marker_tests;
 // Библиотека и импорт шага 12: файлы становятся источниками через разбор.
 #[cfg(test)]
 mod frame_grid_tests;
+mod frame_looks;
 #[cfg(test)]
 mod library_search_tests;
 #[cfg(test)]

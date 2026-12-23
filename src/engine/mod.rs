@@ -8,6 +8,7 @@ pub(crate) mod effect_permits;
 mod effects;
 #[cfg(test)]
 pub(crate) mod fake;
+mod frame_look;
 mod masks;
 pub(crate) mod plan;
 pub(crate) mod playback;
@@ -18,4 +19,5 @@ mod timeline;
 pub(crate) mod titles;
 pub(crate) mod voice_cleaning;
 
+pub(crate) use frame_look::FrameLook;
 pub(crate) use timeline::{TimelineBuilder, build_timeline, to_media_time, to_project_time};

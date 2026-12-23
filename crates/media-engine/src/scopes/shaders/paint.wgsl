@@ -1,25 +1,35 @@
 // Рисует прибор по счётчикам. Цвет умножен на непрозрачность, как ждёт интерфейс.
 @group(0) @binding(0) var<storage, read> bins: array<u32>;
-@group(0) @binding(1) var<storage, read_write> result: array<u32>;
+// Счётчики того же кадра до правки.
+@group(0) @binding(1) var<storage, read> before: array<u32>;
+@group(0) @binding(2) var<storage, read_write> result: array<u32>;
 
 struct Params {
     size: vec2u,
     kind: u32,
     columns: u32,
-    // Сколько точек кадра посчитано.
-    points: f32,
     // Во сколько раз растянута середина векторскопа.
     zoom: f32,
+    // 1 — провести пунктир по следу до правки.
+    has_before: u32,
+    // Сколько точек посчитали бы без ограничения.
+    whole: f32,
     // Чернила красного, зелёного и синего следа.
     red: vec4f,
     green: vec4f,
     blue: vec4f,
+    dashes: vec4f,
 }
 var<immediate> params: Params;
 
 const WAVEFORM = 0u;
 const PARADE = 1u;
 const VECTORSCOPE = 2u;
+
+// Сколько точек кадра посчитано.
+fn points() -> f32 {
+    return max(f32(bins[TOTALS + 2u]), 1.0);
+}
 
 fn ink(plane: u32) -> vec3f {
     if plane == 0u { return params.red.rgb; }
@@ -53,7 +63,8 @@ fn wave(plane: u32, across: f32, up: f32, width: f32) -> f32 {
     let step = vec2f(f32(LEVELS) / f32(params.size.y), f32(params.columns) / width);
     let first = wave_bin(plane, 0u, 0u);
     let count = average(first, LEVELS, vec2u(LEVELS, params.columns), at, step);
-    let expected = params.points / f32(params.columns * LEVELS);
+    // От всего кадра: под маленькой маской след иначе залило бы белым.
+    let expected = params.whole / f32(params.columns * LEVELS);
     // Плотность растёт медленно: видны и одинокая точка, и ровное небо.
     return 1.0 - exp(-0.35 * pow(count / expected, 0.6));
 }
@@ -67,7 +78,7 @@ fn vectorscope(at: vec2f) -> vec4f {
     let levels = f32(LEVELS);
     let step = vec2f(TINT_STEPS / side / params.zoom);
     let count = average(VECTOR, LEVELS, vec2u(LEVELS), (tint + 0.5) * TINT_STEPS + 0.5, step);
-    let expected = params.points / (levels * levels);
+    let expected = points() / (levels * levels);
     let strength = 1.0 - exp(-0.3 * pow(count / expected, 0.5));
     // След окрашен тем цветом, который он означает.
     let luma = 0.62;
@@ -85,9 +96,64 @@ fn histogram(plane: u32, across: f32, up: f32) -> f32 {
     let count = mix(f32(bins[first + left]), f32(bins[first + right]), fract(place));
     // Высота считается от всего кадра, а не от самого высокого столбца: при проигрывании
     // график не прыгает.
-    let height = sqrt(count * f32(LEVELS) / params.points / 8.0);
+    let height = sqrt(count * f32(LEVELS) / points() / 8.0);
     let edge = 1.0 / f32(params.size.y);
     return smoothstep(-edge, edge, height - up) * 0.45;
+}
+
+// Длина чёрточки и шаг пунктира в точках прибора.
+const DASH = 5.0;
+const DASH_STEP = 9.0;
+// Столько столбцов в обе стороны сглаживают края следа: иначе линия дрожала бы от шума.
+const EDGE_BLUR = 3;
+
+// Край следа до правки в столбце `across`: 0 — нижний, 1 — верхний.
+fn edge(plane: u32, across: f32, side: u32) -> f32 {
+    let middle = i32(across * f32(params.columns));
+    var sum = 0.0;
+    var found = 0.0;
+    for (var step = -EDGE_BLUR; step <= EDGE_BLUR; step++) {
+        let column = middle + step;
+        if column < 0 || column >= i32(params.columns) { continue; }
+        let level = bitcast<f32>(before[edge_place(plane, u32(column)) + side]);
+        if level == NO_EDGE { continue; }
+        sum += level;
+        found += 1.0;
+    }
+    return select(sum / found, NO_EDGE, found == 0.0);
+}
+
+fn histogram_height(plane: u32, across: f32) -> f32 {
+    let place = clamp(across * f32(LEVELS), 0.0, f32(LEVELS - 1u));
+    let first = HISTOGRAM + plane * LEVELS;
+    let left = u32(max(place - 2.0, 0.0));
+    let right = min(u32(place) + 2u, LEVELS - 1u);
+    var sum = 0.0;
+    for (var level = left; level <= right; level++) { sum += f32(before[first + level]); }
+    let counted = max(f32(before[TOTALS + 2u]), 1.0);
+    let count = sum / f32(right - left + 1u);
+    return min(sqrt(count * f32(LEVELS) / counted / 8.0), 1.0);
+}
+
+// Насколько точка лежит на линии. `ahead` — высота линии через одну точку вправо.
+fn on_line(height: f32, ahead: f32, up: f32) -> f32 {
+    if height < 0.0 || ahead < 0.0 { return 0.0; }
+    let tall = f32(params.size.y);
+    let slope = (ahead - height) * tall;
+    let away = abs(up - height) * tall / sqrt(1.0 + slope * slope);
+    return clamp(1.4 - away, 0.0, 1.0);
+}
+
+// Пунктир по следу до правки. `width` — ширина графика в точках.
+fn dashes(plane: u32, across: f32, up: f32, width: f32, x: f32) -> f32 {
+    if x % DASH_STEP > DASH { return 0.0; }
+    let ahead = across + 1.0 / width;
+    if params.kind != WAVEFORM && params.kind != PARADE {
+        return on_line(histogram_height(plane, across), histogram_height(plane, ahead), up);
+    }
+    let low = on_line(edge(plane, across, 0u), edge(plane, ahead, 0u), up);
+    let high = on_line(edge(plane, across, 1u), edge(plane, ahead, 1u), up);
+    return max(low, high);
 }
 
 @compute @workgroup_size(8, 8)
@@ -96,6 +162,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let at = vec2f(id.xy) + 0.5;
     let place = at / vec2f(params.size);
     let up = 1.0 - place.y;
+    let has_dashes = params.has_before == 1u;
+    // Яркость: у волны и гистограммы пунктир один на все цвета.
+    let luma = 3u;
+    var dash = 0.0;
     var color = vec4f(0.0);
     if params.kind == VECTORSCOPE {
         color = vectorscope(at);
@@ -106,6 +176,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         if across >= 0.0 && across <= 1.0 {
             let strength = wave(plane, across, up, f32(params.size.x) / 3.0);
             color = vec4f(ink(plane) * strength, strength);
+            if has_dashes {
+                dash = dashes(plane, across, up, f32(params.size.x) / 3.0, at.x);
+            }
         }
     } else {
         for (var plane = 0u; plane < 3u; plane++) {
@@ -119,6 +192,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             color.a = max(color.a, strength);
         }
         color = min(color, vec4f(1.0));
+        if has_dashes {
+            dash = dashes(luma, place.x, up, f32(params.size.x), at.x);
+        }
     }
+    color = mix(color, vec4f(params.dashes.rgb, 1.0), dash);
     result[id.y * params.size.x + id.x] = pack4x8unorm(color);
 }

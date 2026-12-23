@@ -31,8 +31,7 @@ fn window() -> Window {
     window
 }
 
-/// Показывает кадр: левая половина серого цвета `left`, правая — `right`.
-fn show(window: &mut Window, [left, right]: [u8; 2]) {
+fn halves([left, right]: [u8; 2]) -> gpu::Texture {
     let row: Vec<u8> = (0..64)
         .flat_map(|x| {
             let level = if x < 32 { left } else { right };
@@ -44,14 +43,29 @@ fn show(window: &mut Window, [left, right]: [u8; 2]) {
         height: 36,
     };
     let points = row.repeat(36);
-    let texture = gpu()
+    gpu()
         .upload_texture(Purpose::Source, size.into(), Format::Rgba8, &points, 64 * 4)
-        .unwrap();
+        .unwrap()
+}
+
+/// Показывает кадр: левая половина серого цвета `left`, правая — `right`.
+fn show(window: &mut Window, levels: [u8; 2]) {
+    show_with_views(window, levels, &[]);
+}
+
+/// То же вместе с другими видами кадра.
+fn show_with_views(window: &mut Window, levels: [u8; 2], views: &[(LookPurpose, [u8; 2])]) {
+    let texture = halves(levels);
+    let views = views.iter();
+    let views = views
+        .map(|(purpose, levels)| (purpose.tag(), halves(*levels)))
+        .collect();
     let context = window.harness.ctx.clone();
     let frame = DeviceFrame {
         picture: FramePicture::Gpu(texture),
         at: MediaTime::ZERO,
         issues: Vec::new(),
+        views,
     };
     window.app().frames.present(&context, frame);
     window.settle();
@@ -220,4 +234,67 @@ fn a_range_dragged_on_the_waveform_is_shown_on_the_picture() {
     assert!(low < high && high < 1.0 && scopes.shown.over_picture.is_some());
     window.click_at(from, egui::PointerButton::Primary, egui::Modifiers::NONE);
     assert_eq!(window.app().state.scopes.reading, PictureReading::None);
+}
+
+/// Меню «что измерять» заказывает проигрывателю другой вид кадра, и приборы считают его.
+#[test]
+fn scopes_measure_what_the_menu_says() {
+    let mut window = window();
+    let clip = window.video(0);
+    let correction = crate::editor::EditorCommand::AddClipEffect {
+        clip,
+        kind: crate::model::effects::BuiltInEffect::Correction.into(),
+        placement: crate::model::creative::EffectPlacement::First,
+    };
+    window.app().controller.apply(correction).unwrap();
+    window.app().state.select_clip(clip);
+    window.settle();
+    let ordered = |window: &mut Window| -> Vec<_> {
+        let device = window.app().fake_playback();
+        let state = device.state();
+        state.views.iter().map(|view| view.tag).collect()
+    };
+    assert_eq!(ordered(&mut window), [], "приборы закрыты");
+    press(&mut window, "Scopes");
+    assert_eq!(ordered(&mut window), [LookPurpose::Before.tag()]);
+    press(&mut window, "Result");
+    press(&mut window, "Source clip");
+    assert_eq!(ordered(&mut window), [LookPurpose::Measured.tag()]);
+
+    // Сам кадр без пересвета, а исходник наполовину белый.
+    show_with_views(
+        &mut window,
+        [100, 100],
+        &[(LookPurpose::Measured, [255, 100])],
+    );
+    wait(&mut window, |scopes| {
+        scopes.shown.lost.is_some_and(|lost| lost.burnt == 0.5)
+    });
+    press(&mut window, "Source");
+    press(&mut window, "Only inside this correction");
+    let both = [LookPurpose::Measured.tag(), LookPurpose::Reach.tag()];
+    assert_eq!(ordered(&mut window), both);
+    show_with_views(
+        &mut window,
+        [100, 100],
+        &[
+            (LookPurpose::Measured, [255, 100]),
+            (LookPurpose::Reach, [255, 0]),
+        ],
+    );
+    wait(&mut window, |scopes| {
+        scopes.shown.lost.is_some_and(|lost| lost.burnt == 1.0)
+    });
+    // Кадр не с выбранного клипа: место правки в нём не ищут.
+    window.app().state.clear_selection();
+    window.settle();
+    wait(&mut window, |scopes| {
+        scopes.shown.lost.is_some_and(|lost| lost.burnt == 0.5)
+    });
+    press(&mut window, "Scopes");
+    assert_eq!(
+        ordered(&mut window),
+        [],
+        "закрытые приборы ничего не просят"
+    );
 }

@@ -17,7 +17,7 @@ use crate::widgets::button::toggle_button;
 use crate::widgets::control::Selection;
 use crate::widgets::menu::{menu_header, menu_marked_row, menu_separator};
 use crate::widgets::segmented::segmented;
-use crate::workspace::scopes::{ScopeCount, ScopeKind, ScopeSettings, VectorZoom};
+use crate::workspace::scopes::{Measured, ScopeCount, ScopeKind, ScopeSettings, VectorZoom};
 use egui::{
     Align, Color32, Label, Layout, Margin, Popup, Rect, RichText, Sense, Ui, UiBuilder, Vec2,
 };
@@ -80,7 +80,34 @@ fn header(ui: &mut Ui, chosen: &mut ScopeSettings, state: &mut ScopesState, conf
             if button.clicked() {
                 state.toggle_reading(PictureReading::FalseColor);
             }
+            choose_measured(right, chosen, config);
         });
+    });
+}
+
+/// Что изображают приборы: готовый кадр, он же без правки или одно место.
+fn choose_measured(ui: &mut Ui, chosen: &mut ScopeSettings, config: &AppConfig) {
+    let is_usual = chosen.measured == Measured::Result && !chosen.only_reach;
+    let label = chosen.measured.short_label();
+    let button = toggle_button(ui, label, Selection::of(!is_usual), config)
+        .on_hover_text("Choose what the scopes measure");
+    Popup::menu(&button).show(|menu| {
+        menu_header(menu, "Measure", config);
+        for measured in Measured::ALL {
+            let is_current = chosen.measured == measured;
+            if menu_marked_row(menu, measured.label(), is_current, config).clicked() {
+                chosen.measured = measured;
+            }
+        }
+        menu_separator(menu, config);
+        let reach = "Only inside this correction";
+        if menu_marked_row(menu, reach, chosen.only_reach, config).clicked() {
+            chosen.only_reach = !chosen.only_reach;
+        }
+        let trace = "Dashed line before it";
+        if menu_marked_row(menu, trace, chosen.trace_before, config).clicked() {
+            chosen.trace_before = !chosen.trace_before;
+        }
     });
 }
 

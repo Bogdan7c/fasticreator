@@ -51,7 +51,7 @@ impl EffectSource<engine::Mask> for AnimatedMasks {
 }
 
 /// Включённые маски в момент `at` от начала клипа.
-fn masks_at(stack: &MaskStack, at: Time) -> Vec<engine::Mask> {
+pub(super) fn masks_at(stack: &MaskStack, at: Time) -> Vec<engine::Mask> {
     let enabled = stack.masks().iter().filter(|mask| mask.settings().enabled);
     enabled
         .map(|mask: &Mask| engine_mask(&mask.look_at(at)))

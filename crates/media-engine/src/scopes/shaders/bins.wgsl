@@ -8,15 +8,23 @@ const WAVE = 0u;
 // Векторскоп: сторона квадрата тоже LEVELS.
 const VECTOR = COLUMNS * LEVELS * PLANES;
 const HISTOGRAM = VECTOR + LEVELS * LEVELS;
-// Пересвеченные и провалившиеся точки по столбцам.
+// Пересвеченные, провалившиеся и все посчитанные точки по столбцам.
 const MARKS = HISTOGRAM + LEVELS * PLANES;
 // Они же за весь кадр.
-const TOTALS = MARKS + COLUMNS * 2u;
+const TOTALS = MARKS + COLUMNS * 3u;
+// Где у столбца начинается и кончается след: по два числа на цвет.
+const EDGES = TOTALS + 3u;
+// Края столбца, в который не попало ни одной точки.
+const NO_EDGE = -1.0;
 
 const LUMA = vec3f(0.2126, 0.7152, 0.0722);
 
 fn wave_bin(plane: u32, column: u32, level: u32) -> u32 {
     return WAVE + (plane * COLUMNS + column) * LEVELS + level;
+}
+
+fn edge_place(plane: u32, column: u32) -> u32 {
+    return EDGES + (plane * COLUMNS + column) * 2u;
 }
 
 // Шагов цветности чётное число: у серого есть свой счётчик, ровно посередине.

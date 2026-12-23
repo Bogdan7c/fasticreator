@@ -2,6 +2,7 @@
 use super::{
     clock::{AudioClock, Clock},
     meter_tape::MeterTape,
+    programme::{Programme, SideView, ViewPace},
 };
 use crate::{
     audio::SoundLevels,
@@ -34,6 +35,8 @@ pub enum PlaybackPhase {
 #[derive(Clone, Debug)]
 pub(super) struct PictureJob {
     pub(super) timeline: Arc<Timeline>,
+    /// Другие виды этого же кадра.
+    pub(super) views: Vec<SideView>,
     pub(super) at: MediaTime,
     pub(super) output: PixelSize,
     document: u64,
@@ -52,6 +55,7 @@ pub(super) enum PictureWork {
 
 pub(super) struct Session {
     pub(super) timeline: Arc<Timeline>,
+    views: Vec<SideView>,
     output: PixelSize,
     phase: PlaybackPhase,
     /// Позиция, пока часы стоят.
@@ -89,6 +93,7 @@ impl Session {
     pub(super) fn new(timeline: Arc<Timeline>, output: PixelSize) -> Self {
         Self {
             timeline,
+            views: Vec::new(),
             output,
             phase: PlaybackPhase::Paused,
             position: MediaTime::ZERO,
@@ -140,8 +145,10 @@ impl Session {
 
     /// Новый монтаж или размер. Проигрывание не прерывается: звук и кадры
     /// продолжаются с текущего места уже по новой версии.
-    pub(super) fn replace_content(&mut self, timeline: Arc<Timeline>, output: PixelSize) {
-        self.timeline = timeline;
+    pub(super) fn replace_content(&mut self, programme: impl Into<Programme>, output: PixelSize) {
+        let programme = programme.into();
+        self.timeline = programme.timeline;
+        self.views = programme.views;
         self.output = output;
         self.content += 1;
         self.sound_issues.clear();
@@ -159,14 +166,14 @@ impl Session {
     }
 
     /// Другой проект: начинаем с нуля и забываем всё, что нарисовано для прежнего.
-    pub(super) fn open(&mut self, timeline: Arc<Timeline>, output: PixelSize) {
+    pub(super) fn open(&mut self, programme: impl Into<Programme>, output: PixelSize) {
         self.document += 1;
         self.phase = PlaybackPhase::Paused;
         self.clock = None;
         self.position = MediaTime::ZERO;
         self.shown = None;
         self.fresh = None;
-        self.replace_content(timeline, output);
+        self.replace_content(programme, output);
     }
 
     pub(super) fn play(&mut self, rate: f64, now: Instant) {
@@ -323,6 +330,7 @@ impl Session {
         let job = |at, index| {
             PictureWork::Render(PictureJob {
                 timeline: self.timeline.clone(),
+                views: self.views_for(index),
                 at,
                 output: self.output,
                 document: self.document,
@@ -354,6 +362,16 @@ impl Session {
                 }
             }
         }
+    }
+
+    /// Виды для кадра проигрывания `index` или, если его нет, для кадра на паузе.
+    fn views_for(&self, index: Option<i64>) -> Vec<SideView> {
+        let is_still = index.is_none();
+        let views = self.views.iter();
+        views
+            .filter(|view| is_still || view.pace == ViewPace::EveryFrame)
+            .cloned()
+            .collect()
     }
 
     /// Кадр для паузы. В самом конце монтажа показываем последний кадр, а не пустоту.

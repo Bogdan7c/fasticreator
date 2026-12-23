@@ -242,7 +242,7 @@ impl RealPlayback {
             &playback.project,
             DocumentRevision::INITIAL,
             &[],
-            None,
+            Shown::default(),
             &mut SoundKeeper::default(),
             &mut playback.player,
         );

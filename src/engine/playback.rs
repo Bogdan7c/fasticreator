@@ -2,10 +2,11 @@
 //!
 //! Интерфейс зависит от этого контракта, поэтому его поведение проверяется без видеокарты.
 use crate::media::FramePicture;
+use gpu::Texture;
 use media_engine::{
     Gpu,
     audio::SoundLevels,
-    playback::{PlaybackPhase, Player, Wake},
+    playback::{PlaybackPhase, Player, Programme, ViewTag, Wake},
     render::LayerIssue,
     time::MediaTime,
     timeline::{AudioFormat, MasterOutput, PixelSize, Timeline},
@@ -18,6 +19,8 @@ pub(crate) struct DeviceFrame {
     pub(crate) picture: FramePicture,
     pub(crate) at: MediaTime,
     pub(crate) issues: Vec<LayerIssue>,
+    /// Другие виды этого же кадра.
+    pub(crate) views: Vec<(ViewTag, Texture)>,
 }
 
 #[derive(Debug, Clone)]
@@ -36,9 +39,9 @@ pub(crate) struct DeviceStatus {
 
 pub(crate) trait PlaybackDevice {
     /// Другой проект: остановка в начале, кадры прежнего больше не приходят.
-    fn open(&mut self, timeline: Arc<Timeline>, output: PixelSize);
+    fn open(&mut self, programme: Programme, output: PixelSize);
     /// Новая версия того же монтажа: позиция и проигрывание сохраняются.
-    fn update(&mut self, timeline: Arc<Timeline>, output: PixelSize);
+    fn update(&mut self, programme: Programme, output: PixelSize);
     /// `rate`: 1 — обычная скорость, отрицательная — назад.
     fn play(&mut self, rate: f64);
     fn pause(&mut self);
@@ -85,12 +88,12 @@ impl EnginePlayback {
 }
 
 impl PlaybackDevice for EnginePlayback {
-    fn open(&mut self, timeline: Arc<Timeline>, output: PixelSize) {
-        self.0.open(timeline, output);
+    fn open(&mut self, programme: Programme, output: PixelSize) {
+        self.0.open(programme, output);
     }
 
-    fn update(&mut self, timeline: Arc<Timeline>, output: PixelSize) {
-        self.0.set_content(timeline, output);
+    fn update(&mut self, programme: Programme, output: PixelSize) {
+        self.0.set_content(programme, output);
     }
 
     fn play(&mut self, rate: f64) {
@@ -123,6 +126,7 @@ impl PlaybackDevice for EnginePlayback {
                 picture: FramePicture::Gpu(frame.texture),
                 at: frame.at,
                 issues: frame.issues,
+                views: frame.views,
             }),
             levels: status.levels,
             sound_issues: status.sound_issues,

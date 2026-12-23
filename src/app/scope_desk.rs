@@ -3,6 +3,7 @@
 //! Работает, только пока прибор виден, и заново — лишь когда сменился кадр, размер или вид.
 //! Проигрыватель о нём не знает.
 use super::EditorApp;
+use super::frame_looks::LookPurpose;
 use super::presentation::PresentedFrame;
 use crate::config::AppTheme;
 use crate::gpu_textures::{GpuSession, GpuTextures, NativeTexture};
@@ -10,7 +11,9 @@ use crate::state::scopes::{LostDetail, PictureReading, ScopePlace, ScopeWish, Sc
 use crate::ui::notices;
 use crate::workspace::WorkspaceAction;
 use crate::workspace::scopes::{ScopeKind, ScopeSettings};
-use media_engine::scopes::{Extremes, HatchInks, Inks, Pending, Reading, ScopeOrder, ScopePainter};
+use media_engine::scopes::{
+    Extremes, HatchInks, Inks, Pending, Reading, ScopeOrder, ScopePainter, Subject,
+};
 use media_engine::{error::Result, timeline::PixelSize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -46,16 +49,16 @@ impl ScopeDesk {
     pub(super) fn follow(
         &mut self,
         frame: Option<&PresentedFrame>,
+        area: MeasuredArea,
         theme: &AppTheme,
         state: &mut ScopesState,
     ) -> bool {
         let wishes = std::mem::take(&mut state.wishes);
-        let picture = frame.and_then(|frame| Some((frame.number(), frame.source()?)));
-        let (Some(worker), Some((number, picture))) = (&mut self.worker, picture) else {
+        let frame = frame.and_then(|frame| Frame::of(frame, area));
+        let (Some(worker), Some(frame)) = (&mut self.worker, frame) else {
             state.shown = Default::default();
             return false;
         };
-        let frame = Frame { number, picture };
         match worker.follow(&frame, wishes, theme, state) {
             Ok(waits) => {
                 state.shown.problem = None;
@@ -87,10 +90,33 @@ impl ScopeDesk {
     }
 }
 
+/// Какую часть кадра считать.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum MeasuredArea {
+    Whole,
+    /// Только место открытой правки, если его вид пришёл вместе с кадром.
+    Reach,
+}
+
 /// Кадр, который изображают приборы.
 struct Frame<'a> {
     number: u64,
+    /// Сам кадр, а если попросили — он же без правок.
     picture: &'a gpu::Texture,
+    reach: Option<&'a gpu::Texture>,
+    before: Option<&'a gpu::Texture>,
+}
+
+impl<'a> Frame<'a> {
+    fn of(shown: &'a PresentedFrame, area: MeasuredArea) -> Option<Self> {
+        let view = |purpose: LookPurpose| shown.view(purpose.tag());
+        Some(Self {
+            number: shown.number(),
+            picture: view(LookPurpose::Measured).or(shown.source())?,
+            reach: view(LookPurpose::Reach).filter(|_| area == MeasuredArea::Reach),
+            before: view(LookPurpose::Before),
+        })
+    }
 }
 
 struct Worker {
@@ -105,6 +131,8 @@ struct Worker {
 
 struct DrawnTraces {
     frame: u64,
+    /// Посчитано только место открытой правки.
+    is_limited: bool,
     wishes: BTreeMap<ScopePlace, ScopeWish>,
     inks: Inks,
     textures: BTreeMap<ScopePlace, NativeTexture>,
@@ -183,9 +211,13 @@ impl Worker {
             red: ink(theme.scope_red),
             green: ink(theme.scope_green),
             blue: ink(theme.scope_blue),
+            before: ink(theme.scope_before),
         };
         let is_fresh = self.traces.as_ref().is_some_and(|drawn| {
-            drawn.frame == frame.number && drawn.wishes == wishes && drawn.inks == inks
+            drawn.frame == frame.number
+                && drawn.is_limited == frame.reach.is_some()
+                && drawn.wishes == wishes
+                && drawn.inks == inks
         });
         if !is_fresh {
             self.redraw_traces(frame, wishes, inks)?;
@@ -206,7 +238,15 @@ impl Worker {
         inks: Inks,
     ) -> Result<()> {
         let orders: Vec<_> = wishes.values().map(order).collect();
-        let drawn = self.painter.draw(frame.picture, &orders, &inks)?;
+        let drawn = self.painter.draw(
+            Subject {
+                picture: frame.picture,
+                within: frame.reach,
+                before: frame.before,
+            },
+            &orders,
+            &inks,
+        )?;
         self.counts.push(drawn.extremes);
         let textures = wishes
             .keys()
@@ -215,6 +255,7 @@ impl Worker {
             .collect();
         self.traces = Some(DrawnTraces {
             frame: frame.number,
+            is_limited: frame.reach.is_some(),
             wishes,
             inks,
             textures,
@@ -323,13 +364,18 @@ fn ink(color: egui::Color32) -> [f32; 3] {
 impl EditorApp {
     /// Приборы изображают кадр, который покажет это же окно.
     pub(super) fn follow_scopes(&mut self, context: &egui::Context) {
+        // Выбранного клипа в этом кадре нет: считать его место — значит показать пустой прибор.
+        let area = match self.frames.current() {
+            Some(frame) if self.is_selection_seen_at(frame.at()) => MeasuredArea::Reach,
+            _ => MeasuredArea::Whole,
+        };
         let state = &mut self.state.scopes;
         if !context.input(|input| input.pointer.any_down()) {
             // Ручку отпустили.
             state.adjusting = None;
         }
         let frame = self.frames.current();
-        if self.scopes.follow(frame, &self.config.theme, state) {
+        if self.scopes.follow(frame, area, &self.config.theme, state) {
             context.request_repaint();
         }
     }

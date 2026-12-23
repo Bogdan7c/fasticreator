@@ -236,3 +236,58 @@ fn sound_without_video_plays_over_black() {
         "звук не дошёл до карты"
     );
 }
+
+/// Клип без звука и видеокарты для чтения: этот файл читает процессор.
+fn gray_timeline(effects: Vec<VideoEffect>) -> Arc<Timeline> {
+    let source = media(
+        "side-view.mkv",
+        "-f lavfi -i color=0x808080:s=320x180:r=30:d=4,format=yuv420p -c:v ffv1",
+    );
+    let content = VisualContent::Media(segment(source, 0.0));
+    let mut shown = clip(1, content, VisualStyle::default());
+    shown.range = range(0.0, 4.0);
+    shown.effects = effects.into();
+    Arc::new(timeline(vec![vec![shown]]))
+}
+
+/// Рядом с кадром приходит он же без правки. На ходу лишние виды не рисуются.
+#[test]
+fn another_look_arrives_with_the_same_frame() {
+    let plain = gray_timeline(Vec::new());
+    let brighter = effect("correction", &[("exposure", 1.0)]);
+    let player = player((*plain).clone());
+    let view = |tag, pace| SideView {
+        tag: ViewTag(tag),
+        timeline: plain.clone(),
+        pace,
+    };
+    let programme = Programme {
+        timeline: gray_timeline(vec![brighter]),
+        views: vec![view(3, ViewPace::EveryFrame), view(5, ViewPace::WhenStill)],
+    };
+    player.set_content(programme, CANVAS);
+    player.seek(seconds(1.0));
+    let tags = |frame: &RenderedFrame| -> Vec<u8> {
+        let views = frame.views.iter();
+        views.map(|(tag, _)| tag.0).collect()
+    };
+    let frame = wait_for(&player, |status| {
+        let frame = status.frame.clone()?;
+        (frame.at == seconds(1.0)).then_some(frame)
+    });
+    assert_eq!((tags(&frame), frame.issues.len()), (vec![3, 5], 0));
+    let gray = |frame: &RenderedFrame| read_pixels(frame).at(0.5, 0.5)[0];
+    let before = RenderedFrame {
+        texture: frame.views[0].1.clone(),
+        ..frame.clone()
+    };
+    assert!(gray(&before).abs_diff(128) <= 2, "{}", gray(&before));
+    assert!(gray(&frame) > 165, "{}", gray(&frame));
+
+    player.play(1.0);
+    let moving = wait_for(&player, |status| {
+        let is_playing = status.phase == PlaybackPhase::Playing;
+        status.frame.clone().filter(|_| is_playing)
+    });
+    assert_eq!(tags(&moving), [3]);
+}

@@ -3,7 +3,10 @@ use super::plan::{
     MontagePlan, PlaybackPlan, PlaybackTrack,
     track::{PlaybackClip, SelectedStream},
 };
-use super::{automation::SoundAutomation, effect_permits::EffectPermits, effects, masks, titles};
+use super::{
+    automation::SoundAutomation, effect_permits::EffectPermits, effects, frame_look::FrameLook,
+    masks, titles,
+};
 use crate::model::source_color::SourceColor;
 use crate::model::{
     creative::{self, EffectInstance, EffectStack, StackPart},
@@ -80,6 +83,23 @@ struct Built {
 }
 
 impl TimelineBuilder {
+    /// Другой вид монтажа, который только что собран. Вид меняет эффекты самих клипов, поэтому
+    /// содержимое составных клипов берётся готовым.
+    pub(crate) fn build_look(
+        &self,
+        look: FrameLook,
+        permits: &EffectPermits,
+        offline: &HashSet<MediaId>,
+        voices: &VoiceShelf,
+    ) -> Option<Timeline> {
+        let built = self.previous.as_ref()?;
+        let mut materials =
+            Materials::new(&built.plan, offline, &built.automation, voices, permits);
+        materials.montages = RefCell::new(built.montages.clone());
+        materials.look = look;
+        Some(open_timeline(&built.plan, &materials))
+    }
+
     pub(crate) fn build(
         &mut self,
         plan: &Arc<PlaybackPlan>,
@@ -215,7 +235,7 @@ fn track_effects(track: &PlaybackTrack) -> Effects<AudioEffect> {
 }
 
 /// Чем для движка становятся эффекты, которые работают рядом.
-trait SideBySide: Sized {
+pub(super) trait SideBySide: Sized {
     fn side_by_side(together: Vec<Self>) -> Vec<Self>;
 }
 
@@ -277,6 +297,8 @@ struct Materials<'plan> {
     montages: RefCell<HashMap<CompoundId, Arc<Timeline>>>,
     /// Прошлая сборка, из которой можно взять неизменившееся.
     previous: Option<Built>,
+    /// Каким показать монтаж.
+    look: FrameLook,
 }
 
 impl<'plan> Materials<'plan> {
@@ -307,6 +329,7 @@ impl<'plan> Materials<'plan> {
                 .collect(),
             montages: RefCell::default(),
             previous: None,
+            look: FrameLook::Finished,
         }
     }
 
@@ -548,14 +571,12 @@ fn visual_clip(clip: &PlaybackClip, materials: &Materials<'_>) -> Option<VisualC
                 .map_or(VisualContent::Missing, VisualContent::Media)
         }
     };
-    let permits = materials.permits.clone();
-    let masked = move |instance: &EffectInstance, at| masks::masked_effect(instance, at, &permits);
     Some(VisualClip {
         id: clip.id().value(),
         range: to_media_range(clip.timeline()),
         content,
         style: Arc::new(ClipLook(clip.clone())),
-        effects: clip_effects(clip, Arc::new(masked)),
+        effects: materials.look.effects(clip, materials.permits),
         masks: masks::clip_masks(clip),
         blend: masks::blend_mode(clip.style().blend),
     })
@@ -644,10 +665,10 @@ impl Seams {
 }
 
 /// Перевод одного эффекта на язык движка в момент от начала клипа.
-type Translate<E> = Arc<dyn Fn(&EffectInstance, Time) -> Option<E> + Send + Sync>;
+pub(super) type Translate<E> = Arc<dyn Fn(&EffectInstance, Time) -> Option<E> + Send + Sync>;
 
 /// Включённые эффекты клипа, которые понимает `translate`.
-fn clip_effects<E: SideBySide + Debug + Clone + 'static>(
+pub(super) fn clip_effects<E: SideBySide + Debug + Clone + 'static>(
     clip: &PlaybackClip,
     translate: Translate<E>,
 ) -> Effects<E> {

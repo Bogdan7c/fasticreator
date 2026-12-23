@@ -52,6 +52,7 @@ pub use letters::{text_origin, typeset};
 use crate::{
     decode::stream::DecodePath,
     error::Result,
+    playback::ViewTag,
     surface::SharedSurface,
     time::MediaTime,
     timeline::{
@@ -94,6 +95,8 @@ pub struct RenderedFrame {
     pub issues: Vec<LayerIssue>,
     /// Клипы, которые пришлось декодировать процессором.
     pub software_decoded: Vec<u64>,
+    /// Другие виды этого же кадра, заказанные вместе с ним.
+    pub views: Vec<(ViewTag, Texture)>,
 }
 
 /// Какой именно клип читает файл: номера от внешнего составного клипа к вложенному. Один и тот
@@ -239,6 +242,7 @@ impl FrameRenderer {
             at,
             issues,
             software_decoded,
+            views: Vec::new(),
         })
     }
 

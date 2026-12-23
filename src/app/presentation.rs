@@ -7,7 +7,7 @@ use crate::{
     media::FramePicture,
     model::time::Time,
 };
-use media_engine::render::LayerIssue;
+use media_engine::{playback::ViewTag, render::LayerIssue};
 use std::sync::Arc;
 
 /// Картинка, готовая к рисованию в панели.
@@ -82,6 +82,8 @@ pub(crate) struct PresentedFrame {
     picture: Picture,
     /// Кадр для цветовых приборов. Нет только у пикселей проверок.
     source: Option<gpu::Texture>,
+    /// Другие виды этого же кадра.
+    views: Vec<(ViewTag, gpu::Texture)>,
     issues: Vec<LayerIssue>,
 }
 
@@ -101,6 +103,12 @@ impl PresentedFrame {
 
     pub(crate) const fn source(&self) -> Option<&gpu::Texture> {
         self.source.as_ref()
+    }
+
+    /// `None` — такой вид не заказан или рисуется только на паузе.
+    pub(crate) fn view(&self, tag: ViewTag) -> Option<&gpu::Texture> {
+        let mut views = self.views.iter();
+        views.find(|(known, _)| *known == tag).map(|(_, view)| view)
     }
 
     /// Слои, которые не удалось нарисовать.
@@ -141,6 +149,7 @@ impl FramePresentation {
             at: crate::engine::to_project_time(frame.at),
             picture,
             source,
+            views: frame.views,
             issues: frame.issues,
         });
     }

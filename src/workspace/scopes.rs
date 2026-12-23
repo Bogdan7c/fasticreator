@@ -98,6 +98,40 @@ impl VectorZoom {
     }
 }
 
+/// Какую картинку изображают приборы.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Measured {
+    /// То, что видно в просмотре.
+    #[default]
+    Result,
+    /// Без открытой правки.
+    BeforeCorrection,
+    /// Выбранный клип без единой правки.
+    Source,
+}
+
+impl Measured {
+    pub const ALL: [Self; 3] = [Self::Result, Self::BeforeCorrection, Self::Source];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Result => "Result",
+            Self::BeforeCorrection => "Before this correction",
+            Self::Source => "Source clip",
+        }
+    }
+
+    /// Подпись на кнопке.
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            Self::Result => "Result",
+            Self::BeforeCorrection => "Before",
+            Self::Source => "Source",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ScopeSettings {
@@ -107,6 +141,11 @@ pub struct ScopeSettings {
     pub kinds: [ScopeKind; PLACES],
     pub on_picture: SmallScope,
     pub zoom: VectorZoom,
+    pub measured: Measured,
+    /// Считать только место, на которое действует открытая правка.
+    pub only_reach: bool,
+    /// Пунктир: каким след был до правки.
+    pub trace_before: bool,
 }
 
 impl Default for ScopeSettings {
@@ -121,6 +160,9 @@ impl Default for ScopeSettings {
             ],
             on_picture: SmallScope::default(),
             zoom: VectorZoom::default(),
+            measured: Measured::default(),
+            only_reach: false,
+            trace_before: true,
         }
     }
 }

@@ -9,3 +9,4 @@
 - Small scope while a knob is held: the kind comes from `Knob::scope()` (wheels: colour → vectorscope, brightness → waveform); `NumberRow::is_dragged` → `Edits::scope` → `InspectorOutcome::scope` → `ScopesState::adjusting`.
 - Tests: `scopes/tests.rs` (known pictures), `src/app/scope_desk_tests.rs` (real GPU + real window).
 - Plan and what is missing: `docs/grading.md`.
+- Other looks of the same frame: `engine/frame_look.rs::FrameLook` (`WithoutEffects`, `Bare`, `Reach` = white-on-black place of a correction) built by `TimelineBuilder::build_look`; the player draws them beside the frame (`playback::{Programme, SideView, ViewTag, ViewPace}` → `RenderedFrame.views` → `PresentedFrame::view`). `app/frame_looks.rs::wanted_looks` decides which; it must not depend on the playhead (would rebuild the montage at every cut). `ScopePainter::draw` takes `Subject {picture, within, before}`.

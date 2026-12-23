@@ -11,7 +11,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         sum += bins[wave_bin(plane, column, level)];
     }
     bins[HISTOGRAM + plane * LEVELS + level] = sum;
-    if plane > 0u || level > 1u { return; }
+    if plane > 0u || level > 2u { return; }
     var marked = 0u;
     for (var column = 0u; column < COLUMNS; column++) {
         marked += bins[MARKS + level * COLUMNS + column];
