@@ -137,6 +137,11 @@ impl Gpu {
         &self.0.device.name
     }
 
+    /// Рисует процессор, а не видеокарта: зависание здесь никому не мешает.
+    pub fn is_software(&self) -> bool {
+        self.0.device.is_software
+    }
+
     /// Наибольшая сторона текстуры.
     pub fn max_texture_side(&self) -> u32 {
         self.0.device.limits.max_image_dimension2_d

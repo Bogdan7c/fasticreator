@@ -1,5 +1,5 @@
 //! Эффект вместе с положением его ручек.
-use crate::{Effect, Id, KnobValue};
+use crate::{Effect, Id, Knob, KnobValue, Pass, knob::MIX};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -53,6 +53,23 @@ impl Settings {
     pub fn value(&self, id: Id) -> Option<&KnobValue> {
         self.effect.knob(id)?;
         self.values.get(&id)
+    }
+
+    /// Рисуется ли проход при нынешних значениях.
+    pub fn runs(&self, pass: &Pass) -> bool {
+        let value_of = |knob: &Knob| {
+            let value = self.values.get(&knob.id()).cloned();
+            value.unwrap_or_else(|| knob.default())
+        };
+        self.effect.holds(&pass.runs_when, &value_of)
+    }
+
+    /// Какая доля эффекта видна поверх картинки до него: от 0 до 1.
+    pub fn mix(&self) -> f32 {
+        let mut knobs = self.effect.knobs().iter();
+        let knob = knobs.find(|knob| knob.id().as_str() == MIX);
+        let percent = knob.and_then(|knob| self.value(knob.id())?.number());
+        percent.map_or(1.0, |percent| percent / 100.0)
     }
 
     /// Копия с одной изменённой ручкой. `None` — ручки нет или значение ей не подходит.

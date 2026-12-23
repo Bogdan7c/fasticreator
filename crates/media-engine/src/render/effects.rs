@@ -1,5 +1,7 @@
-//! Перевод эффектов таймлайна в шаги цепочки. Сами эффекты — файлы `shaders/effects`.
+//! Эффекты клипа по порядку: каждый со своей маской и силой, затем экспозиция самого клипа.
+//! Собственные шаги рендера — файлы `shaders/effects`, остальное рисует `catalog`.
 use super::{
+    catalog::{self, Subject},
     colour::Picture,
     fusion::{Chain, Parameters, Step, Value},
     geometry::MaskSpace,
@@ -10,10 +12,11 @@ use super::{
 };
 use crate::{
     error::Result,
-    timeline::{BlendMode, MaskedEffect, PixelSize, VideoEffect, VisualStyle},
+    timeline::{BlendMode, MaskedEffect, VideoEffect, VisualStyle},
 };
-use ::color::{Curve, LutInput, Profile, WORKING, conversion};
+use ::color::{Curve, Lut, LutInput, Profile, WORKING, conversion};
 use gpu::{EmbeddedShader, Graph, Image};
+use std::sync::Arc;
 
 /// Файл эффекта: имя нужно для правки на ходу, текст вшит в программу.
 macro_rules! effect_file {
@@ -25,59 +28,13 @@ macro_rules! effect_file {
     };
 }
 
-const COLOR: EmbeddedShader = effect_file!("color");
-const TINT: EmbeddedShader = effect_file!("tint");
-const VIGNETTE: EmbeddedShader = effect_file!("vignette");
-const BLUR: EmbeddedShader = effect_file!("blur");
-const SHRINK: EmbeddedShader = effect_file!("shrink");
-const SHARPEN: EmbeddedShader = effect_file!("sharpen");
-const DENOISE: EmbeddedShader = effect_file!("denoise");
-const CHROMA_KEY: EmbeddedShader = effect_file!("chroma_key");
+const CLIP_COLOR: EmbeddedShader = effect_file!("clip_color");
 const LUT: EmbeddedShader = effect_file!("lut");
 const LUT_LOG: EmbeddedShader = effect_file!("lut_log");
-const FLIP: EmbeddedShader = effect_file!("flip");
 const STRENGTH: EmbeddedShader = effect_file!("strength");
 const STRENGTH_MASKED: EmbeddedShader = effect_file!("strength_masked");
+const MIXED: EmbeddedShader = effect_file!("mixed");
 const MASKED: EmbeddedShader = effect_file!("masked");
-
-/// Тёплый оттенок тонировки.
-const TINT_COLOR: [f32; 3] = [1.25, 1.0, 0.72];
-/// Размывать дальше в полном размере незачем: на холсте поменьше вид тот же, а работы меньше.
-const MAX_BLUR_PIXELS: f64 = 24.0;
-
-struct ColorValues {
-    gain: f64,
-    contrast: f64,
-    saturation: f64,
-    temperature: f64,
-    highlights: f64,
-    shadows: f64,
-    tint: f64,
-}
-
-const NEUTRAL: ColorValues = ColorValues {
-    gain: 1.0,
-    contrast: 1.0,
-    saturation: 1.0,
-    temperature: 0.0,
-    highlights: 0.0,
-    shadows: 0.0,
-    tint: 0.0,
-};
-
-impl ColorValues {
-    fn parameters(&self) -> Parameters {
-        vec![
-            number("gain", self.gain),
-            number("contrast", self.contrast),
-            number("saturation", self.saturation),
-            number("temperature", self.temperature),
-            number("highlights", self.highlights),
-            number("shadows", self.shadows),
-            number("tint", self.tint),
-        ]
-    }
-}
 
 fn number(name: &'static str, value: f64) -> (&'static str, Value) {
     (name, Value::One(value as f32))
@@ -107,40 +64,54 @@ pub(super) fn apply(
     ground: &Ground,
 ) -> Result<()> {
     for MaskedEffect { effect, masks } in effects {
+        let mix = effect.mix();
+        if mix <= 0.0 {
+            continue;
+        }
         let size = chain.size();
         let mask = tools
             .masks
             .picture(tools.passes, tools.graph, masks, &ground.space, size)?;
-        // Снаружи маски останется картинка до эффекта.
-        let outside = match mask {
-            Some(mask) => Some((chain.settle(tools.passes, tools.graph)?, mask)),
-            None => None,
+        // Снаружи маски и под полупрозрачным эффектом видна картинка до него.
+        let is_partial = mask.is_some() || mix < 1.0;
+        let original = if is_partial || needs_original(effect) {
+            Some(chain.settle(tools.passes, tools.graph)?)
+        } else {
+            None
         };
-        let steps = match steps(tools, effect, size, ground.pixels_per_unit) {
-            Ok(steps) => steps,
-            Err(error) => {
-                chain.fail(error);
-                continue;
+        match effect {
+            VideoEffect::Catalog(settings) => {
+                let subject = Subject {
+                    original,
+                    pixels_per_unit: ground.pixels_per_unit,
+                };
+                catalog::push(chain, tools.passes, tools.graph, settings, subject)?;
             }
-        };
-        for step in steps {
-            chain.push(tools.passes, tools.graph, step)?;
+            VideoEffect::Lut {
+                table,
+                input,
+                strength,
+            } => match lut_step(tools, table, *input, *strength) {
+                Ok(step) => chain.push(tools.passes, tools.graph, step)?,
+                Err(error) => chain.fail(error),
+            },
         }
-        if let Some((untouched, mask)) = outside.filter(|(before, _)| !chain.is_still(*before)) {
-            let step = Step::new("Effect mask", MASKED, Vec::new())
+        let untouched = original.filter(|before| is_partial && !chain.is_still(*before));
+        if let Some(untouched) = untouched {
+            let shader = if mask.is_some() { MASKED } else { MIXED };
+            let step = Step::new("Effect mix", shader, vec![number("amount", mix)])
                 .with_picture(untouched)
-                .with_data([mask]);
+                .with_data(mask);
             chain.push(tools.passes, tools.graph, step)?;
         }
     }
     if style.exposure_stops != 0.0 || style.saturation != 1.0 {
-        let values = ColorValues {
+        let parameters = vec![
             // Ступень экспозиции удваивает свет; сигнал сжат степенью 2.4.
-            gain: 2f64.powf(style.exposure_stops / 2.4),
-            saturation: style.saturation,
-            ..NEUTRAL
-        };
-        let step = Step::new("Clip color", COLOR, values.parameters());
+            number("gain", 2f64.powf(style.exposure_stops / 2.4)),
+            number("saturation", style.saturation),
+        ];
+        let step = Step::new("Clip color", CLIP_COLOR, parameters);
         chain.push(tools.passes, tools.graph, step)?;
     }
     Ok(())
@@ -168,80 +139,30 @@ pub(super) fn strength(
         .with_data(mask)
 }
 
-fn steps(
+fn needs_original(effect: &VideoEffect) -> bool {
+    match effect {
+        VideoEffect::Catalog(settings) => catalog::needs_original(settings),
+        VideoEffect::Lut { .. } => false,
+    }
+}
+
+fn lut_step(
     tools: &mut Tools<'_>,
-    effect: &VideoEffect,
-    size: PixelSize,
-    pixels_per_unit: f64,
-) -> Result<Vec<Step>> {
-    let step = match effect {
-        VideoEffect::ColorAdjust(adjust) => {
-            let values = ColorValues {
-                contrast: 1.0 + adjust.contrast * 0.6,
-                temperature: adjust.temperature,
-                highlights: adjust.highlights,
-                shadows: adjust.shadows,
-                tint: adjust.tint,
-                ..NEUTRAL
-            };
-            Step::new("Color", COLOR, values.parameters())
-        }
-        VideoEffect::Monochrome => {
-            let values = ColorValues {
-                saturation: 0.0,
-                ..NEUTRAL
-            };
-            Step::new("Monochrome", COLOR, values.parameters())
-        }
-        VideoEffect::Tint { strength } => {
-            let color = ("color", Value::Three(TINT_COLOR));
-            Step::new("Tint", TINT, vec![color, number("strength", *strength)])
-        }
-        VideoEffect::Vignette { strength } => {
-            Step::new("Vignette", VIGNETTE, vec![number("strength", *strength)])
-        }
-        VideoEffect::Sharpen { amount } => {
-            Step::new("Sharpen", SHARPEN, vec![number("amount", *amount)])
-        }
-        VideoEffect::Denoise { strength } => {
-            Step::new("Denoise", DENOISE, vec![number("strength", *strength)])
-        }
-        VideoEffect::ChromaKey {
-            color,
-            similarity,
-            softness,
-        } => {
-            let key =
-                [color.red, color.green, color.blue].map(|channel| f32::from(channel) / 255.0);
-            let parameters = vec![
-                ("key", Value::Three(key)),
-                number("similarity", *similarity),
-                number("softness", *softness),
-            ];
-            Step::new("Chroma key", CHROMA_KEY, parameters)
-        }
-        VideoEffect::FlipHorizontal => flip([1.0, 0.0]),
-        VideoEffect::FlipVertical => flip([0.0, 1.0]),
-        VideoEffect::GaussianBlur { radius } => return Ok(blur(size, radius * pixels_per_unit)),
-        VideoEffect::Lut {
-            table,
-            input,
-            strength,
-        } => {
-            let loaded = tools.luts.load(tools.passes.gpu(), table)?;
-            let mut parameters = loaded.parameters();
-            parameters.push(number("strength", *strength));
-            let camera = match input {
-                LutInput::Screen => None,
-                LutInput::Log(profile) => log_parameters(*profile),
-            };
-            let shader = if camera.is_some() { LUT_LOG } else { LUT };
-            parameters.extend(camera.into_iter().flatten());
-            let stages = [&loaded.curve, &loaded.cube].map(|stage| tools.graph.external(stage));
-            Step::new("LUT", shader, parameters).with_data(stages)
-        }
+    table: &Arc<Lut>,
+    input: LutInput,
+    strength: f64,
+) -> Result<Step> {
+    let loaded = tools.luts.load(tools.passes.gpu(), table)?;
+    let mut parameters = loaded.parameters();
+    parameters.push(number("strength", strength));
+    let camera = match input {
+        LutInput::Screen => None,
+        LutInput::Log(profile) => log_parameters(profile),
     };
-    Ok(vec![step])
+    let shader = if camera.is_some() { LUT_LOG } else { LUT };
+    parameters.extend(camera.into_iter().flatten());
+    let stages = [&loaded.curve, &loaded.cube].map(|stage| tools.graph.external(stage));
+    Ok(Step::new("LUT", shader, parameters).with_data(stages))
 }
 
 /// Как упаковать свет в Log камеры. `None`: у профиля другая кривая, и картинка идёт как есть.
@@ -264,50 +185,4 @@ fn log_parameters(profile: Profile) -> Option<Parameters> {
             Value::Three(shadows.map(|number| number as f32)),
         ),
     ])
-}
-
-fn flip(axes: [f32; 2]) -> Step {
-    Step::new("Flip", FLIP, vec![("axes", Value::Two(axes))])
-}
-
-/// Во сколько раз уменьшить холст, чтобы размывать не дальше `most_pixels`.
-pub(super) fn blur_shrink(radius: f64, most_pixels: f64) -> u32 {
-    let mut shrink = 1;
-    while radius / f64::from(shrink) > most_pixels {
-        shrink *= 2;
-    }
-    shrink
-}
-
-/// Размытие по горизонтали, затем по вертикали: так цена растёт линейно, а не квадратично.
-/// Сильное считается на уменьшенном холсте, поэтому ни одна точка картинки не пропускается.
-pub(super) fn blur(size: PixelSize, radius: f64) -> Vec<Step> {
-    if radius < 0.25 {
-        return Vec::new();
-    }
-    let shrink = blur_shrink(radius, MAX_BLUR_PIXELS);
-    let small = PixelSize {
-        width: size.width.div_ceil(shrink),
-        height: size.height.div_ceil(shrink),
-    };
-    let radius = radius / f64::from(shrink);
-    let along = |direction: [f64; 2]| {
-        let direction = direction.map(|part| part as f32);
-        let parameters = vec![
-            ("direction", Value::Two(direction)),
-            // Радиус охватывает три сигмы.
-            number("sigma", radius / 3.0),
-            number("radius", radius.ceil()),
-        ];
-        Step::new("Blur", BLUR, parameters).sized(small)
-    };
-    let mut steps = Vec::new();
-    if shrink > 1 {
-        // Одна выборка между пикселями усредняет сразу два по каждой оси.
-        let taps = number("taps", f64::from(shrink / 2));
-        steps.push(Step::new("Shrink", SHRINK, vec![taps]).sized(small));
-    }
-    steps.push(along([1.0 / f64::from(small.width), 0.0]));
-    steps.push(along([0.0, 1.0 / f64::from(small.height)]));
-    steps
 }

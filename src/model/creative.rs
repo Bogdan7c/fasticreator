@@ -169,6 +169,18 @@ impl EffectInstance {
         shown.or_else(|| settings.value(key).cloned())
     }
 
+    /// Все ручки со значениями на момент `at` от начала клипа. `None` — описания эффекта нет.
+    pub fn settings_at(&self, at: Time) -> Option<Settings> {
+        let settings = self.kind.settings()?;
+        let animated = self.keyframes.iter().map(|(key, _)| key);
+        Some(animated.fold(settings.clone(), |settings, key| {
+            let value = self.value_at(key, at);
+            // Дорожка могла остаться от ручки, которой в этой версии эффекта уже нет.
+            let changed = value.and_then(|value| settings.with_value(key, &value));
+            changed.unwrap_or(settings)
+        }))
+    }
+
     /// Ручки, которые сейчас на что-то влияют, в порядке показа.
     pub fn shown_knobs(&self, at: Time) -> Vec<&Knob> {
         let Some(settings) = self.kind.settings() else {

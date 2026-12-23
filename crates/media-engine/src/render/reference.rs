@@ -45,26 +45,28 @@ fn lut() -> Arc<Lut> {
 }
 
 fn effects(table: Arc<Lut>) -> Vec<(&'static str, VideoEffect)> {
-    let adjust = ColorAdjust {
-        contrast: 0.3,
-        highlights: -0.4,
-        shadows: 0.5,
-        temperature: 0.4,
-        tint: -0.3,
-    };
-    let key = VideoEffect::ChromaKey {
-        color: color(0, 255, 0),
-        similarity: 0.25,
-        softness: 0.2,
-    };
+    let adjust = effect(
+        "color_adjust",
+        &[
+            ("contrast", 30.0),
+            ("highlights", -40.0),
+            ("shadows", 50.0),
+            ("temperature", 40.0),
+            ("tint", -30.0),
+        ],
+    );
+    let key = effect(
+        "chroma_key",
+        &[("hue", 120.0), ("similarity", 25.0), ("softness", 20.0)],
+    );
     vec![
-        ("color", VideoEffect::ColorAdjust(adjust)),
-        ("tint", VideoEffect::Tint { strength: 0.7 }),
-        ("mono", VideoEffect::Monochrome),
-        ("vignette", VideoEffect::Vignette { strength: 0.8 }),
-        ("blur", VideoEffect::GaussianBlur { radius: 12.0 }),
-        ("sharpen", VideoEffect::Sharpen { amount: 1.2 }),
-        ("denoise", VideoEffect::Denoise { strength: 0.6 }),
+        ("color", adjust),
+        ("tint", effect("tint", &[("strength", 70.0)])),
+        ("mono", effect("monochrome", &[])),
+        ("vignette", effect("vignette", &[("strength", 80.0)])),
+        ("blur", effect("gaussian_blur", &[("radius", 12.0)])),
+        ("sharpen", effect("sharpen", &[("strength", 120.0)])),
+        ("denoise", effect("denoise", &[("strength", 60.0)])),
         ("key", key),
         (
             "lut",
@@ -74,8 +76,8 @@ fn effects(table: Arc<Lut>) -> Vec<(&'static str, VideoEffect)> {
                 strength: 1.0,
             },
         ),
-        ("flip-x", VideoEffect::FlipHorizontal),
-        ("flip-y", VideoEffect::FlipVertical),
+        ("flip-x", effect("flip_horizontal", &[])),
+        ("flip-y", effect("flip_vertical", &[])),
     ]
 }
 
@@ -349,17 +351,13 @@ fn reference_speed() {
         clip.effects = effects.into();
         clip
     };
-    let adjust = ColorAdjust {
-        contrast: 0.2,
-        ..ColorAdjust::default()
-    };
     let grade = [
-        VideoEffect::ColorAdjust(adjust),
-        VideoEffect::Tint { strength: 0.3 },
-        VideoEffect::Vignette { strength: 0.5 },
+        effect("color_adjust", &[("contrast", 20.0)]),
+        effect("tint", &[("strength", 30.0)]),
+        effect("vignette", &[("strength", 50.0)]),
     ];
     let colour = |count: usize| grade.iter().cycle().take(count).cloned().collect();
-    let soft = vec![VideoEffect::GaussianBlur { radius: 8.0 }];
+    let soft = vec![effect("gaussian_blur", &[("radius", 8.0)])];
     let only = std::env::var("FASTICUT_SPEED").unwrap_or_default();
     const HD: &str = "1920x1080";
     const UHD: &str = "3840x2160";
@@ -373,7 +371,7 @@ fn reference_speed() {
     blended[0][0].blend = BlendMode::Multiply;
     let mut soft_inside = single(vec![]);
     soft_inside[0][0].effects = Effects::Constant(vec![MaskedEffect {
-        effect: VideoEffect::GaussianBlur { radius: 8.0 },
+        effect: effect("gaussian_blur", &[("radius", 8.0)]),
         masks: vec![circle(true)],
     }]);
     let titled = |title| vec![vec![layer(1, UHD, 0.0, 1.0, vec![])], vec![title]];

@@ -3,3 +3,7 @@ id = "flip_vertical"
 name = "Flip vertically"
 about = "Turns the picture upside down as a mirror"
 category = "Transform"
+
+[[pass]]
+shader = "flip.wgsl"
+values = { axes = [0, 1] }

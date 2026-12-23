@@ -12,3 +12,6 @@ type = "float"
 unit = "percent"
 default = 50
 slider = [0, 100]
+
+[[pass]]
+shader = "denoise.wgsl"

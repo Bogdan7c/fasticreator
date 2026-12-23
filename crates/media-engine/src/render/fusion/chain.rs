@@ -1,6 +1,6 @@
 //! Цепочка эффектов над одной картинкой. Копит шаги и рисует их как можно меньшим числом
 //! проходов.
-use super::{Input, Parameters, Program, Reads};
+use super::{Input, Parameters, Program, Reads, shader::EffectShader};
 use crate::{
     error::{EngineError, Result},
     render::{
@@ -10,7 +10,7 @@ use crate::{
     timeline::PixelSize,
 };
 use color::Tone;
-use gpu::{Draw, EmbeddedShader, Graph, Image, Load, Sampler};
+use gpu::{Draw, Graph, Image, Load, Sampler};
 
 /// Сколько картинок читает один проход. Любой драйвер обязан принять 16; запас оставлен
 /// тому, что добавит сам рендер.
@@ -44,7 +44,7 @@ impl Extra {
 pub(in crate::render) struct Step {
     /// Подпись для профайлера.
     pub(super) label: &'static str,
-    pub(super) shader: EmbeddedShader,
+    pub(super) shader: EffectShader,
     /// Картинки главной функции, кроме той, над которой работает цепочка.
     extras: Vec<Extra>,
     pub(super) parameters: Parameters,
@@ -55,12 +55,12 @@ pub(in crate::render) struct Step {
 impl Step {
     pub(in crate::render) fn new(
         label: &'static str,
-        shader: EmbeddedShader,
+        shader: impl Into<EffectShader>,
         parameters: Parameters,
     ) -> Self {
         Self {
             label,
-            shader,
+            shader: shader.into(),
             extras: Vec::new(),
             parameters,
             size: None,
@@ -108,6 +108,8 @@ pub(in crate::render) struct Chain {
     picture_size: PixelSize,
     size: PixelSize,
     tone: Tone,
+    /// Сколько секунд уже идёт эффект.
+    time: f32,
     /// Шаги, которые ещё не нарисованы и поместятся в один проход.
     steps: Vec<Step>,
     /// Эффекты, которые применить не удалось: картинка без них лучше чёрного экрана.
@@ -119,6 +121,7 @@ impl Chain {
     pub(in crate::render) fn over(picture: Picture, size: PixelSize) -> Self {
         Self {
             tone: picture.tone,
+            time: 0.0,
             picture: Some(picture),
             picture_size: size,
             size,
@@ -132,6 +135,7 @@ impl Chain {
     pub(in crate::render) fn from_source(first: Step, size: PixelSize, tone: Tone) -> Self {
         Self {
             tone,
+            time: 0.0,
             picture: None,
             picture_size: size,
             size,
@@ -142,6 +146,17 @@ impl Chain {
 
     pub(in crate::render) const fn size(&self) -> PixelSize {
         self.size
+    }
+
+    /// Сколько секунд идёт клип: по этому времени живут эффекты, которые движутся сами.
+    pub(in crate::render) const fn set_time(&mut self, seconds: f64) {
+        self.time = seconds as f32;
+    }
+
+    /// Размер картинки, которую получит следующий шаг.
+    pub(in crate::render) fn reached_size(&self) -> PixelSize {
+        let last = self.steps.last();
+        last.map_or(self.picture_size, |step| self.size_of(step))
     }
 
     pub(in crate::render) fn fail(&mut self, error: EngineError) {
@@ -311,7 +326,12 @@ impl Chain {
                 .chain(extras.map(|extra| extra.image()))
                 .collect(),
             sampler: Sampler::LINEAR,
-            parameters: program.pack(texel, self.tone, steps.iter().map(|step| &step.parameters)),
+            parameters: program.pack(
+                texel,
+                self.tone,
+                self.time,
+                steps.iter().map(|step| &step.parameters),
+            ),
             vertices: 3,
         });
         self.picture = Some(Picture {

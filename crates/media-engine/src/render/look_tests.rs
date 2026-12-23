@@ -299,7 +299,7 @@ fn an_effect_works_only_inside_its_mask() {
             ..block(80.0, 80.0)
         };
         clip.effects = Effects::Constant(vec![MaskedEffect {
-            effect: VideoEffect::Monochrome,
+            effect: effect("monochrome", &[]),
             masks: vec![mask],
         }]);
         let pixels = draw(vec![vec![clip]]);
@@ -325,7 +325,7 @@ fn a_masked_blur_leaves_the_rest_sharp() {
     ));
     let mut layer = clip(3, VisualContent::Adjustment, VisualStyle::default());
     layer.effects = Effects::Constant(vec![MaskedEffect {
-        effect: VideoEffect::GaussianBlur { radius: 30.0 },
+        effect: effect("gaussian_blur", &[("radius", 30.0)]),
         masks: vec![mask(MaskShape::Line)],
     }]);
     let pixels = draw(vec![vec![plain(1, "000000")], vec![edge], vec![layer]]);
@@ -337,7 +337,7 @@ fn a_masked_blur_leaves_the_rest_sharp() {
 #[test]
 fn an_adjustment_layer_is_limited_by_its_own_mask() {
     let mut layer = clip(2, VisualContent::Adjustment, VisualStyle::default());
-    layer.effects = vec![VideoEffect::Monochrome].into();
+    layer.effects = vec![effect("monochrome", &[])].into();
     let pixels = draw(vec![
         vec![plain(1, "FF0000")],
         vec![masked(layer, vec![circle(100.0)])],
@@ -463,7 +463,7 @@ fn blending_respects_the_mask_the_opacity_and_empty_places() {
 #[test]
 fn an_adjustment_layer_blends_with_what_it_changed() {
     let mut layer = clip(2, VisualContent::Adjustment, VisualStyle::default());
-    layer.effects = vec![VideoEffect::Monochrome].into();
+    layer.effects = vec![effect("monochrome", &[])].into();
     layer.blend = BlendMode::Multiply;
     let pixels = draw(vec![vec![plain(1, "FF0000")], vec![layer]]);
     // Красный даёт серый 0,2126; умноженный на красный, он остаётся красным.

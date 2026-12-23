@@ -140,27 +140,17 @@ fn lowering_the_exposure_brings_the_highlights_back() {
 #[test]
 fn edits_do_not_clip_what_the_next_one_needs() {
     let table = |stops, contrast| {
-        let adjust = ColorAdjust {
-            contrast,
-            ..ColorAdjust::default()
-        };
         shown(
             1,
             hdr_chart(),
-            vec![VideoEffect::ColorAdjust(adjust)],
+            vec![effect("color_adjust", &[("contrast", contrast)])],
             stops,
         )
     };
     // Контраст 0,6 и обратный ему: (1 + 0,6k)(1 + 0,6m) = 1.
-    let there = ColorAdjust {
-        contrast: 1.0,
-        ..ColorAdjust::default()
-    };
-    let back = ColorAdjust {
-        contrast: (1.0 / 1.6 - 1.0) / 0.6,
-        ..ColorAdjust::default()
-    };
-    let both = [there, back].map(VideoEffect::ColorAdjust).to_vec();
+    let back = (1.0 / 1.6 - 1.0) / 0.6 * 100.0;
+    let both = [100.0, back].map(|contrast| effect("color_adjust", &[("contrast", contrast)]));
+    let both = both.to_vec();
     check_chart(
         &draw(vec![vec![shown(1, hdr_chart(), both, 0.0)]]),
         1.0,
@@ -210,7 +200,7 @@ fn blur_mixes_light_like_a_lens() {
     let white = color::from_screen([1.0; 3], color::Tone::SCREEN);
     // Второе и третье размытия считаются на уменьшенном холсте: вид обязан быть тем же.
     for radius in [9.0, 24.0, 100.0] {
-        let blur = vec![VideoEffect::GaussianBlur { radius }];
+        let blur = vec![effect("gaussian_blur", &[("radius", radius as f32)])];
         let pixels = draw(vec![vec![shown(1, edge.clone(), blur, 0.0)]]);
         for step in -5..=5 {
             let from_edge = (radius * f64::from(step) / 6.0).round() + 0.5;
@@ -270,7 +260,7 @@ fn the_blur_transition_is_smooth_around_a_light() {
 /// Красная краска в чёрно-белом — тёмно-серая: это не лампа.
 #[test]
 fn saturated_paint_does_not_glow_without_its_colour() {
-    let mono = vec![VideoEffect::Monochrome];
+    let mono = vec![effect("monochrome", &[])];
     let gray = draw(vec![vec![shown(1, solid("FF0000"), mono, 0.0)]]).at(0.5, 0.5);
     assert_color(gray, [54; 3]);
 }

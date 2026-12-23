@@ -1,5 +1,6 @@
 //! Сборка кадра таймлайна на видеокарте. Один и тот же код рисует превью и экспорт,
 //! поэтому готовый файл не может отличаться от того, что было на экране.
+mod catalog;
 mod colour;
 mod effects;
 mod exposure;
@@ -18,6 +19,8 @@ mod upload;
 
 #[cfg(test)]
 mod camera_tests;
+#[cfg(test)]
+mod catalog_tests;
 #[cfg(test)]
 mod colour_tests;
 #[cfg(test)]
@@ -530,6 +533,8 @@ impl FrameRenderer {
             masks: &mut self.masks,
             graph: &mut assembly.graph,
         };
+        let running = assembly.scene.at.saturating_sub(clip.range.start);
+        chain.set_time(running.as_secs_f64());
         effects::apply(
             chain,
             &mut tools,

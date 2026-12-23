@@ -322,3 +322,14 @@ pub fn spoken(text: &str, start: f64, length: f64) -> Spoken {
         hums: Some(Vec::new()),
     }
 }
+
+/// Встроенный эффект с ручками, как их ставят в инспекторе: проценты, пиксели, градусы.
+pub fn effect(name: &str, knobs: &[(&str, f32)]) -> VideoEffect {
+    let id = |name: &str| effect_catalog::Id::new(name).unwrap();
+    let known = effect_catalog::built_in::effect(id(name)).unwrap();
+    let factory = effect_catalog::Settings::new(Arc::clone(known));
+    let tuned = knobs.iter().fold(factory, |settings, (name, value)| {
+        settings.with_value(id(name), &(*value).into()).unwrap()
+    });
+    VideoEffect::Catalog(tuned)
+}

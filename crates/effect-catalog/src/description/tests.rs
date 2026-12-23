@@ -1,7 +1,17 @@
 use super::*;
-use crate::{Interpolation, Knob, KnobKind, KnobValue, Precision, Unit};
+use crate::{
+    Canvas, Interpolation, Knob, KnobKind, KnobValue, PassPicture, Precision, Settings, Unit,
+};
+use std::sync::Arc;
 
-const FLARE: &str = include_str!("sample.toml");
+const FLARE: &str = include_str!("../../samples/anamorphic-flare/effect.toml");
+
+/// Описание вместе с шейдерами образца: сами тексты здесь не важны.
+fn effect(description: &str) -> Result<Effect, DescriptionError> {
+    let shaders = ["bright", "streak", "star", "compose"].map(|name| format!("{name}.wgsl"));
+    let shaders = shaders.iter().map(|name| (name.as_str(), "fn pixel() {}"));
+    Effect::from_files(EffectFiles::new(description, shaders))
+}
 
 fn id(name: &str) -> Id {
     Id::new(name).unwrap()
@@ -13,12 +23,13 @@ fn knob<'a>(effect: &'a Effect, name: &str) -> &'a Knob {
 
 /// Описание с одной ручкой, у которой заданы ещё и `lines`.
 fn with_knob(lines: &str) -> Result<Effect, DescriptionError> {
-    Effect::from_toml(&format!(
+    effect(&format!(
         "format_version = 1\nid = \"probe\"\nname = \"Probe\"\nabout = \"Test\"\n\
          category = \"Test\"\n\
          [[knob]]\nid = \"switch\"\nname = \"Switch\"\nabout = \"Test\"\ntype = \"boolean\"\n\
          default = true\n\
-         [[knob]]\nid = \"tested\"\nname = \"Tested\"\nabout = \"Test\"\n{lines}\n"
+         [[knob]]\nid = \"tested\"\nname = \"Tested\"\nabout = \"Test\"\n{lines}\n\
+         [[pass]]\nshader = \"bright.wgsl\"\n"
     ))
 }
 
@@ -28,14 +39,16 @@ fn refusal(lines: &str) -> Problem {
 
 #[test]
 fn a_whole_effect_is_read_from_one_description() {
-    let flare = Effect::from_toml(FLARE).unwrap();
+    let flare = effect(FLARE).unwrap();
     assert_eq!(flare.id(), id("anamorphic-flare"));
     assert_eq!(
         (flare.name(), flare.category()),
         ("Anamorphic flare", "Light")
     );
     assert_eq!((flare.author(), flare.version()), (Some("Fasticut"), None));
-    assert_eq!(flare.knobs().len(), 8);
+    // Девятая — общая для всех эффектов картинки.
+    assert_eq!(flare.knobs().len(), 9);
+    assert_eq!(knob(&flare, "mix").default(), 100.0.into());
 
     let length = knob(&flare, "length");
     assert_eq!(length.group(), Some("Streak"));
@@ -71,7 +84,7 @@ fn a_whole_effect_is_read_from_one_description() {
 /// Ручка видна, только когда видно и то, от чего она зависит.
 #[test]
 fn a_dependent_knob_appears_together_with_its_master() {
-    let flare = Effect::from_toml(FLARE).unwrap();
+    let flare = effect(FLARE).unwrap();
     let shown = |shape: &str, soften: bool| -> Vec<&str> {
         let value_of = |knob: &Knob| match knob.id().as_str() {
             "shape" => KnobValue::Choice(id(shape)),
@@ -95,7 +108,7 @@ fn a_dependent_knob_appears_together_with_its_master() {
 
 #[test]
 fn a_knob_accepts_only_its_own_values() {
-    let flare = Effect::from_toml(FLARE).unwrap();
+    let flare = effect(FLARE).unwrap();
     let accepted = |name: &str, value: KnobValue| knob(&flare, name).accepted(&value);
     assert_eq!(accepted("length", 900.0.into()), Some(500.0.into()));
     assert_eq!(accepted("blades", 6.6.into()), Some(7.0.into()));
@@ -117,12 +130,12 @@ fn a_knob_accepts_only_its_own_values() {
 #[test]
 fn a_mistake_is_named_with_its_place() {
     let typo = FLARE.replace("slider = [3, 12]", "sliders = [3, 12]");
-    let error = Effect::from_toml(&typo).unwrap_err();
+    let error = effect(&typo).unwrap_err();
     assert!(matches!(error.problem(), Problem::Syntax(text) if text.contains("sliders")));
     assert!(error.line().is_some(), "{error}");
 
     let outside = FLARE.replace("default = 6", "default = 60");
-    let error = Effect::from_toml(&outside).unwrap_err();
+    let error = effect(&outside).unwrap_err();
     let header = FLARE.lines().position(|line| line == "id = \"blades\"");
     // Место ручки — строка её заголовка `[[knob]]`, она стоит прямо над именем.
     assert_eq!(error.line(), header);
@@ -135,11 +148,11 @@ fn a_mistake_is_named_with_its_place() {
     );
 
     let newer = FLARE.replace("format_version = 1", "format_version = 2");
-    let error = Effect::from_toml(&newer).unwrap_err();
+    let error = effect(&newer).unwrap_err();
     assert_eq!(error.problem(), &Problem::OtherFormat { found: 2 });
     let nameless = FLARE.replace("name = \"Anamorphic flare\"", "name = \" \"");
     assert_eq!(
-        Effect::from_toml(&nameless).unwrap_err().to_string(),
+        effect(&nameless).unwrap_err().to_string(),
         "effect.toml, `name`: must not be empty"
     );
 }
@@ -209,6 +222,93 @@ fn contradictory_knobs_are_refused() {
 #[test]
 fn a_repeated_knob_is_refused() {
     let repeated = FLARE.replace("id = \"length\"", "id = \"blades\"");
-    let error = Effect::from_toml(&repeated).unwrap_err();
+    let error = effect(&repeated).unwrap_err();
     assert_eq!(error.problem(), &Problem::RepeatedId("blades".into()));
+}
+
+#[test]
+fn passes_are_read_in_order() {
+    let flare = Arc::new(effect(FLARE).unwrap());
+    let [bright, streak, star, compose] = flare.passes() else {
+        panic!("проходов четыре");
+    };
+    assert_eq!(bright.shader().label(), "anamorphic-flare/bright.wgsl");
+    assert_eq!(bright.canvas(), Canvas::Share(0.25));
+    assert_eq!(streak.value("samples"), Some(&24.0.into()));
+    assert_eq!(streak.value("length"), None, "это ручка, а не постоянная");
+    assert_eq!(compose.canvas(), Canvas::Share(1.0));
+    assert_eq!(compose.pictures(), [PassPicture::Original]);
+    // Вариант списка шейдер сравнивает с именем, а строки автора остаются на своих местах.
+    let text = star.shader().text();
+    assert_eq!(
+        text,
+        "const SHAPE_ROUND: f32 = 0.0; const SHAPE_BLADES: f32 = 1.0; fn pixel() {}"
+    );
+
+    let round = Settings::new(Arc::clone(&flare));
+    assert!(round.runs(bright) && !round.runs(star));
+    let blades = KnobValue::Choice(id("blades"));
+    let blades = round.with_value(id("shape"), &blades).unwrap();
+    assert!(blades.runs(star));
+    let faint = round.with_value(id("mix"), &25.0.into()).unwrap();
+    assert_eq!((round.mix(), faint.mix()), (1.0, 0.25));
+}
+
+#[test]
+fn a_wrong_pass_is_named() {
+    const HEAD: &str = "format_version = 1\nid = \"probe\"\nname = \"Probe\"\nabout = \"Test\"\n\
+        category = \"Test\"\n[[knob]]\nid = \"blur-size\"\nname = \"Size\"\nabout = \"Test\"\n\
+        type = \"float\"\nunit = \"pixels\"\ndefault = 1\nslider = [0, 9]\n\
+        [[knob]]\nid = \"share\"\nname = \"Share\"\nabout = \"Test\"\n\
+        type = \"float\"\ndefault = 1\nslider = [0, 9]\n";
+    let read = |passes: &str| effect(&format!("{HEAD}{passes}"));
+    let refusal = |passes: &str| read(passes).unwrap_err().problem().clone();
+    let pass = |line: &str| format!("[[pass]]\nshader = \"bright.wgsl\"\n{line}\n");
+
+    assert_eq!(refusal(""), Problem::NoPasses);
+    assert_eq!(
+        refusal("[[pass]]\nshader = \"lost.wgsl\""),
+        Problem::NoShader("lost.wgsl".into())
+    );
+    assert!(read(&pass("canvas = { knob = \"blur-size\", most = 24 }")).is_ok());
+    for canvas in [
+        "canvas = 0",
+        "canvas = 2",
+        // Ручка не в пикселях, и такой ручки нет.
+        "canvas = { knob = \"share\", most = 24 }",
+        "canvas = { knob = \"lost\", most = 24 }",
+        "canvas = { knob = \"blur-size\", most = 1 }",
+    ] {
+        let problem = refusal(&pass(canvas));
+        assert!(matches!(problem, Problem::Expected { .. }), "{canvas}");
+    }
+    let taken = |name: &str| Problem::RepeatedId(name.to_owned());
+    assert_eq!(
+        refusal(&pass("values = { blur_size = 1 }")),
+        taken("blur_size")
+    );
+    assert_eq!(
+        refusal(&pass("values = { a-b = 1 }")),
+        Problem::BadField("a-b".into())
+    );
+    assert_eq!(refusal(&pass("id = \"original\"")), taken("original"));
+    let glow = pass("id = \"glow\"");
+    assert_eq!(refusal(&format!("{glow}{glow}")), taken("glow"));
+    let with = pass("with = [\"original\", \"glow\"]");
+    assert!(read(&format!("{glow}{with}")).is_ok());
+    assert_eq!(
+        refusal(&format!("{with}{glow}")),
+        Problem::PictureNotAbove("glow".into())
+    );
+    let sound = HEAD.replacen("category", "applies_to = \"sound\"\ncategory", 1);
+    assert!(effect(&sound).is_ok(), "звук рисовать нечем и незачем");
+    let error = effect(&format!("{sound}{glow}")).unwrap_err();
+    assert_eq!(error.problem(), &Problem::Excess { field: "pass" });
+}
+
+#[test]
+fn the_name_of_the_common_slider_is_taken() {
+    let mine = FLARE.replace("id = \"length\"", "id = \"mix\"");
+    let error = effect(&mine).unwrap_err();
+    assert_eq!(error.problem(), &Problem::ReservedId("mix".into()));
 }

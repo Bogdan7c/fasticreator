@@ -218,7 +218,7 @@ fn refused_edits_change_nothing() {
         .set_clip_keyframe(id, radius, Time::ZERO, 9000.0)
         .unwrap();
     let shown = project.clip(id).unwrap().parameter_at(radius, clip.start());
-    assert_eq!(shown, Some(200.0.into()));
+    assert_eq!(shown, Some(1000.0.into()));
 
     let track = project.track_of_clip(id).unwrap().id();
     let lock = TrackState::Lock(true);

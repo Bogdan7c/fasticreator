@@ -12,3 +12,7 @@ type = "float"
 unit = "percent"
 default = 50
 slider = [0, 100]
+limits = [0, 300]
+
+[[pass]]
+shader = "sharpen.wgsl"

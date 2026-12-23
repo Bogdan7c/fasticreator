@@ -12,24 +12,32 @@
 //! таблица цвета, маска, цвет другой картинки. Всё остальное рендер узнаёт из самого файла.
 mod background;
 mod chain;
+mod guard;
 mod program;
+mod shader;
 mod source;
 
+#[cfg(test)]
+pub(super) use guard::LOOP_BUDGET;
+#[cfg(test)]
+pub(super) mod bench;
 #[cfg(test)]
 mod tests;
 
 pub(super) use chain::{Chain, Section, Step};
-pub(super) use program::{Parameters, Program, Value};
-pub(super) use source::{Reads, Signature};
+pub(super) use program::{Contract, Parameters, Program, Value};
+pub(super) use source::{Input, Reads, Signature};
 
 use super::{
     colour::Space,
     passes::{COMMON, common_text},
 };
 use background::Background;
-use gpu::{EmbeddedShader, Gpu, GpuError, ShaderTexts};
+use effect_catalog::Fingerprint;
+use gpu::{Gpu, GpuError, ShaderTexts};
 use program::{ParameterShape, Part, Recipe, shapes};
-use source::{EffectSource, Input};
+use shader::{EffectShader, ShaderKey};
+use source::EffectSource;
 use std::collections::HashMap;
 
 /// Что делать, пока склеенный шейдер новой цепочки ещё собирается.
@@ -42,7 +50,7 @@ pub enum RenderPace {
 }
 
 /// По чему узнаётся один эффект цепочки: файл, входы и форма ручек.
-type PartKey = (&'static str, Vec<Input>, Vec<ParameterShape>);
+type PartKey = (ShaderKey, Vec<Input>, Vec<ParameterShape>);
 
 /// По чему узнаётся цепочка: эффекты и вид цвета на обоих её концах.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -54,7 +62,7 @@ struct Key {
 
 impl Key {
     fn of(section: Section<'_>) -> Self {
-        let part = |step: &Step| (step.shader.file, step.inputs(), shapes(&step.parameters));
+        let part = |step: &Step| (step.shader.key(), step.inputs(), shapes(&step.parameters));
         Self {
             start: section.start,
             parts: section.steps.iter().map(part).collect(),
@@ -81,7 +89,9 @@ pub(super) struct Programs {
     pace: RenderPace,
     entries: HashMap<Key, Entry>,
     /// Главная функция каждого встреченного эффекта.
-    signatures: HashMap<&'static str, (EmbeddedShader, gpu::Result<Signature>)>,
+    signatures: HashMap<ShaderKey, (EffectShader, gpu::Result<Signature>)>,
+    /// Проверенные шейдеры каталога.
+    contracts: HashMap<Fingerprint, gpu::Result<Contract>>,
     background: Option<Background>,
     /// Растёт при правке шейдеров на ходу: сборка по старому тексту тогда уже не нужна.
     edition: u64,
@@ -94,6 +104,7 @@ impl Programs {
             pace,
             entries: HashMap::new(),
             signatures: HashMap::new(),
+            contracts: HashMap::new(),
             background: None,
             edition: 0,
         }
@@ -106,9 +117,24 @@ impl Programs {
         step: &Step,
     ) -> gpu::Result<Signature> {
         self.signatures
-            .entry(step.shader.file)
-            .or_insert_with(|| (step.shader, read_signature(texts, step.shader)))
+            .entry(step.shader.key())
+            .or_insert_with(|| (step.shader.clone(), read_signature(texts, &step.shader)))
             .1
+            .clone()
+    }
+
+    /// Полная проверка шейдера каталога. Видеокарта в ней не участвует.
+    pub(super) fn contract(
+        &mut self,
+        texts: &mut ShaderTexts,
+        shader: &effect_catalog::Shader,
+    ) -> gpu::Result<Contract> {
+        self.contracts
+            .entry(shader.fingerprint())
+            .or_insert_with(|| {
+                let text = shader.text().to_owned();
+                program::check(shader.clone().into(), text, common_text(texts))
+            })
             .clone()
     }
 
@@ -199,21 +225,24 @@ impl Programs {
     pub(super) fn reload(&mut self, texts: &mut ShaderTexts, changes: &[&'static str]) -> bool {
         self.edition += 1;
         let mut rebuilt = Vec::new();
-        for (file, (shader, known)) in &mut self.signatures {
-            let now = read_signature(texts, *shader);
+        for (key, (shader, known)) in &mut self.signatures {
+            let now = read_signature(texts, shader);
             // Как и готовый шейдер, договор эффекта переживает опечатку в новом тексте.
             if now == *known || (now.is_err() && known.is_ok()) {
                 continue;
             }
             *known = now;
-            rebuilt.push(*file);
+            rebuilt.push(*key);
         }
         // Начатые сборки читали старый текст, а негодным шейдерам правка даёт новую попытку.
         let before = self.entries.len();
         // Эффект с другим договором встаёт в цепочку иначе: прежние сборки с ним не пригодятся.
         self.entries.retain(|key, entry| {
             matches!(entry.state, State::Ready(_))
-                && !key.parts.iter().any(|(file, ..)| rebuilt.contains(file))
+                && !key
+                    .parts
+                    .iter()
+                    .any(|(shader, ..)| rebuilt.contains(shader))
         });
         let mut changed = self.entries.len() < before;
         for entry in self.entries.values_mut() {
@@ -222,13 +251,13 @@ impl Programs {
                     .recipe
                     .parts
                     .iter()
-                    .any(|part| changes.contains(&part.shader.file));
+                    .any(|part| matches!(part.shader.key(), ShaderKey::File(file) if changes.contains(&file)));
             if !touched {
                 continue;
             }
             entry.recipe.common = common_text(texts);
             for part in &mut entry.recipe.parts {
-                part.text = texts.text(part.shader).to_owned();
+                part.text = part.shader.text(texts).to_owned();
             }
             match entry.recipe.compile(&self.gpu) {
                 Ok(program) => {
@@ -242,11 +271,11 @@ impl Programs {
     }
 }
 
-fn read_signature(texts: &mut ShaderTexts, shader: EmbeddedShader) -> gpu::Result<Signature> {
-    EffectSource::parse(texts.text(shader))
+fn read_signature(texts: &mut ShaderTexts, shader: &EffectShader) -> gpu::Result<Signature> {
+    EffectSource::parse(shader.text(texts))
         .map(|source| source.signature().clone())
         .map_err(|reason| GpuError::Shader {
-            label: shader.file.to_owned(),
+            label: shader.label().to_owned(),
             reason,
         })
 }
@@ -260,8 +289,8 @@ fn recipe(texts: &mut ShaderTexts, section: Section<'_>) -> Recipe {
             .steps
             .iter()
             .map(|step| Part {
-                shader: step.shader,
-                text: texts.text(step.shader).to_owned(),
+                shader: step.shader.clone(),
+                text: step.shader.text(texts).to_owned(),
                 inputs: step.inputs(),
                 parameters: shapes(&step.parameters),
             })

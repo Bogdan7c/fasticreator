@@ -5,11 +5,12 @@
 mod error;
 mod fields;
 mod knobs;
+mod passes;
 
 #[cfg(test)]
 mod tests;
 
-use crate::{Effect, EffectTarget, Id};
+use crate::{Effect, EffectFiles, EffectTarget, Id, knob::MIX};
 use error::Place;
 pub use error::{DescriptionError, Problem};
 use fields::{EffectFields, TargetField};
@@ -26,9 +27,23 @@ const MAX_NAME: usize = 48;
 /// Предел пояснения: это подсказка, а не статья.
 const MAX_ABOUT: usize = 400;
 
+/// Кто рисует эффект.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Drawing {
+    /// Шейдеры, которые лежат рядом с описанием.
+    ByPasses,
+    /// Сам рендер: таблице цвета нужны числа из её файла.
+    ByRenderer,
+}
+
 impl Effect {
-    /// Читает и проверяет описание целиком.
-    pub fn from_toml(text: &str) -> Result<Self, DescriptionError> {
+    /// Читает и проверяет эффект целиком. Сами шейдеры проверяет рендер: у него их договор.
+    pub fn from_files(files: EffectFiles) -> Result<Self, DescriptionError> {
+        Self::read(files, Drawing::ByPasses)
+    }
+
+    pub(crate) fn read(files: EffectFiles, drawing: Drawing) -> Result<Self, DescriptionError> {
+        let text = files.description.as_str();
         let whole = |problem| DescriptionError::new(Place::File, problem);
         if text.len() > MAX_BYTES {
             return Err(whole(Problem::TooLong { most: MAX_BYTES }));
@@ -63,20 +78,41 @@ impl Effect {
         check_text(&fields.name, MAX_NAME).map_err(field("name"))?;
         check_text(&fields.about, MAX_ABOUT).map_err(field("about"))?;
         check_text(&fields.category, MAX_NAME).map_err(field("category"))?;
+        let id = id_of(&fields.id).map_err(field("id"))?;
+        let target = match fields.applies_to {
+            TargetField::Picture => EffectTarget::Picture,
+            TargetField::Sound => EffectTarget::Sound,
+        };
+        let mut knobs = knobs::read(text, fields.knobs)?;
+        let has_passes = !fields.passes.is_empty();
+        let passes = passes::read(&files, id, fields.passes, &knobs)?;
+        match (target, drawing) {
+            (EffectTarget::Picture, Drawing::ByPasses) if !has_passes => {
+                return Err(whole(Problem::NoPasses));
+            }
+            (EffectTarget::Picture, Drawing::ByPasses) => {
+                let mix = id_of(MIX).map_err(whole)?;
+                knobs.push(knobs::mix(mix));
+            }
+            (EffectTarget::Sound, _) | (_, Drawing::ByRenderer) if has_passes => {
+                return Err(field("pass")(Problem::Excess { field: "pass" }));
+            }
+            _ => {}
+        }
         Ok(Self {
-            id: id_of(&fields.id).map_err(field("id"))?,
+            id,
             name: fields.name,
             about: fields.about,
             category: fields.category,
-            target: match fields.applies_to {
-                TargetField::Picture => EffectTarget::Picture,
-                TargetField::Sound => EffectTarget::Sound,
-            },
+            target,
             tags: fields.tags,
             version: fields.version,
             author: fields.author,
             license: fields.license,
-            knobs: knobs::read(text, fields.knobs)?,
+            knobs,
+            passes,
+            fingerprint: files.fingerprint(),
+            files,
         })
     }
 }

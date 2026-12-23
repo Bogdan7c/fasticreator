@@ -1,8 +1,16 @@
 //! Эффект и его ручки: что они значат, в каких пределах ходят и когда видны.
-use crate::{Id, KnobValue};
+use crate::{EffectFiles, Fingerprint, Id, KnobValue, Pass};
 
-/// Описание эффекта.
-#[derive(Debug, Clone, PartialEq)]
+/// Имя ручки, которая есть у каждого эффекта картинки.
+pub(crate) const MIX: &str = "mix";
+
+/// Поле структуры `Params`, в которое попадает ручка: в WGSL нет имён с дефисом.
+pub(crate) fn field_of(id: Id) -> String {
+    id.as_str().replace('-', "_")
+}
+
+/// Эффект: описание, ручки и проходы.
+#[derive(Debug, Clone)]
 pub struct Effect {
     pub(crate) id: Id,
     pub(crate) name: String,
@@ -14,6 +22,15 @@ pub struct Effect {
     pub(crate) author: Option<String>,
     pub(crate) license: Option<String>,
     pub(crate) knobs: Vec<Knob>,
+    pub(crate) passes: Vec<Pass>,
+    pub(crate) fingerprint: Fingerprint,
+    pub(crate) files: EffectFiles,
+}
+
+impl PartialEq for Effect {
+    fn eq(&self, other: &Self) -> bool {
+        self.fingerprint == other.fingerprint
+    }
 }
 
 impl Effect {
@@ -64,10 +81,39 @@ impl Effect {
         self.knobs.iter().find(|knob| knob.id == id)
     }
 
+    /// Ручка, которую шейдер получает в поле `field` своей структуры `Params`.
+    pub fn knob_of_field(&self, field: &str) -> Option<&Knob> {
+        // Mix применяет рендер: примени его ещё и шейдер, эффект ослаб бы дважды.
+        let mut knobs = self.knobs.iter().filter(|knob| knob.id.as_str() != MIX);
+        knobs.find(|knob| knob.field() == field)
+    }
+
+    /// Проходы по порядку. У эффектов звука и у таблицы цвета их нет.
+    pub fn passes(&self) -> &[Pass] {
+        &self.passes
+    }
+
+    pub const fn fingerprint(&self) -> Fingerprint {
+        self.fingerprint
+    }
+
+    /// Файлы, из которых эффект прочитан.
+    pub const fn files(&self) -> &EffectFiles {
+        &self.files
+    }
+
     /// Нужна ли сейчас ручка: видна сама и видно то, от чего она зависит. Значение скрытой ручки
     /// при этом никуда не девается.
     pub fn is_shown(&self, knob: &Knob, value_of: &impl Fn(&Knob) -> KnobValue) -> bool {
-        knob.shown_when.iter().all(|condition| {
+        self.holds(&knob.shown_when, value_of)
+    }
+
+    pub(crate) fn holds(
+        &self,
+        conditions: &[Visibility],
+        value_of: &impl Fn(&Knob) -> KnobValue,
+    ) -> bool {
+        conditions.iter().all(|condition| {
             // Описание проверено: ручка из условия есть и стоит выше, поэтому круга не бывает.
             self.knob(condition.knob).is_some_and(|master| {
                 condition.values.contains(&value_of(master)) && self.is_shown(master, value_of)
@@ -98,6 +144,11 @@ pub struct Knob {
 impl Knob {
     pub const fn id(&self) -> Id {
         self.id
+    }
+
+    /// Поле структуры `Params`, в которое попадает ручка.
+    pub fn field(&self) -> String {
+        field_of(self.id)
     }
 
     pub fn name(&self) -> &str {

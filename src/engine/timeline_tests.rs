@@ -157,7 +157,7 @@ fn speed_and_trim_point_at_the_same_source_moment_as_the_document() {
 #[test]
 fn animated_effect_knobs_reach_the_engine() {
     use crate::model::{creative::EffectKind, effects::BuiltInEffect, keyframe::KeyframeParameter};
-    use crate::test_support::knob;
+    use crate::test_support::{engine_knob, knob};
     let mut montage = montage();
     let picture = montage.add(MediaKind::Video, range(1.0, 5.0), 0.0);
     let sound = montage.add(MediaKind::Audio, range(1.0, 5.0), 0.0);
@@ -191,15 +191,11 @@ fn animated_effect_knobs_reach_the_engine() {
     let near = |actual: f64, expected: f64| assert!((actual - expected).abs() < 1e-3, "{actual}");
     let masked = timeline.visual_tracks[0].clips[0].effects.at(at);
     let shown: Vec<_> = masked.iter().map(|item| item.effect.clone()).collect();
-    let [
-        VideoEffect::GaussianBlur { radius },
-        VideoEffect::Vignette { strength },
-    ] = shown[..]
-    else {
+    let [blur, vignette] = &shown[..] else {
         panic!("ожидались размытие и виньетка: {shown:?}");
     };
-    near(radius, 1.25);
-    near(strength, 0.5);
+    near(engine_knob(blur, "radius").into(), 1.25);
+    near(engine_knob(vignette, "strength").into(), 50.0);
     let heard = timeline.audio_clips[0].effects.at(at);
     let [AudioEffect::HighPass { frequency_hz }] = heard[..] else {
         panic!("ожидался срез низких: {heard:?}");

@@ -341,10 +341,33 @@ pub(crate) fn tuned(
     changed.expect("такая ручка у эффекта есть")
 }
 
-/// Образец описания: по одной ручке каждого вида, картинку он не меняет.
+/// Образец описания: многопроходный эффект с ручками всех видов, которого нет среди встроенных.
 pub(crate) fn sample_effect() -> crate::model::creative::EffectKind {
-    let text = include_str!("../crates/effect-catalog/src/description/sample.toml");
-    let effect = effect_catalog::Effect::from_toml(text).expect("образец описан верно");
+    macro_rules! file {
+        ($name:literal) => {
+            include_str!(concat!(
+                "../crates/effect-catalog/samples/anamorphic-flare/",
+                $name
+            ))
+        };
+    }
+    let shaders = [
+        ("bright.wgsl", file!("bright.wgsl")),
+        ("streak.wgsl", file!("streak.wgsl")),
+        ("star.wgsl", file!("star.wgsl")),
+        ("compose.wgsl", file!("compose.wgsl")),
+    ];
+    let files = effect_catalog::EffectFiles::new(file!("effect.toml"), shaders);
+    let effect = effect_catalog::Effect::from_files(files).expect("образец описан верно");
     let settings = effect_catalog::Settings::new(std::sync::Arc::new(effect));
     crate::model::creative::EffectKind::Catalog(settings)
+}
+
+/// Число ручки эффекта, который дошёл до движка.
+pub(crate) fn engine_knob(effect: &media_engine::timeline::VideoEffect, name: &str) -> f32 {
+    let media_engine::timeline::VideoEffect::Catalog(settings) = effect else {
+        panic!("ожидался эффект каталога: {effect:?}");
+    };
+    let value = settings.value(knob(name)).and_then(|value| value.number());
+    value.unwrap_or_else(|| panic!("нет числа {name}: {effect:?}"))
 }

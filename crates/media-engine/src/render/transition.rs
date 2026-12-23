@@ -1,8 +1,7 @@
 //! Переходы между клипами одной дорожки.
 use super::{
-    Assembly, FrameRenderer,
+    Assembly, FrameRenderer, catalog,
     colour::Picture,
-    effects,
     fusion::Chain,
     geometry,
     layers::{Blending, Layer},
@@ -84,9 +83,7 @@ impl FrameRenderer {
         let share = (std::f64::consts::PI * f64::from(progress)).sin();
         let radius = f64::from(size.width) * WIDEST_BLUR * share;
         let mut chain = Chain::over(Picture::on_screen(side), size);
-        for step in effects::blur(size, radius) {
-            chain.push(&mut self.passes, &mut assembly.graph, step)?;
-        }
+        catalog::blur(&mut chain, &mut self.passes, &mut assembly.graph, radius)?;
         let (soft, errors) = chain.finish(&mut self.passes, &mut assembly.graph)?;
         errors.into_iter().next().map_or(Ok(soft), Err)
     }

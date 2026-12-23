@@ -2,7 +2,7 @@
 //! параметры. Сами проходы складываются в граф кадра и выполняются все вместе.
 use super::{
     colour,
-    fusion::{Program, Programs, RenderPace, Section, Signature, Step},
+    fusion::{Contract, Program, Programs, RenderPace, Section, Signature, Step},
 };
 use crate::{error::Result, timeline::PixelSize};
 use gpu::{
@@ -198,6 +198,11 @@ impl Passes {
     /// Чего эффект ждёт и что отдаёт.
     pub(super) fn signature(&mut self, step: &Step) -> gpu::Result<Signature> {
         self.programs.signature(&mut self.texts, step)
+    }
+
+    /// Чего ждёт шейдер каталога.
+    pub(super) fn contract(&mut self, shader: &effect_catalog::Shader) -> gpu::Result<Contract> {
+        self.programs.contract(&mut self.texts, shader)
     }
 
     /// Шейдер одного эффекта.

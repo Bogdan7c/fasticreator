@@ -2,6 +2,7 @@
 //!
 //! Эффекты склеиваются в один шейдер, а пишут их независимо, поэтому одинаковые имена
 //! в разных файлах — обычное дело. Перед склейкой каждому файлу достаётся своя приставка.
+use super::guard;
 use crate::render::colour::Space;
 use std::collections::HashSet;
 
@@ -35,8 +36,14 @@ pub(in crate::render) struct Signature {
     pub(super) gives: Option<Space>,
 }
 
+impl Signature {
+    pub(in crate::render) fn inputs(&self) -> &[Input] {
+        &self.inputs
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     Name,
     Mark,
     /// Пробелы, комментарии и числа.
@@ -44,9 +51,9 @@ enum Kind {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Token<'a> {
-    kind: Kind,
-    text: &'a str,
+pub(super) struct Token<'a> {
+    pub(super) kind: Kind,
+    pub(super) text: &'a str,
 }
 
 /// Структура с ручками эффекта называется только так.
@@ -66,6 +73,8 @@ pub(super) struct EffectSource<'a> {
     names: HashSet<&'a str>,
     /// Номера полей структур в `tokens`: их видно только через точку, и приставка им не нужна.
     fields: HashSet<usize>,
+    /// Скобки, открывающие тела циклов.
+    loops: Vec<usize>,
     signature: Signature,
 }
 
@@ -81,10 +90,13 @@ impl<'a> EffectSource<'a> {
             (false, false) => return Err("нет главной функции pixel или area".into()),
         };
         let signature = signature(&tokens, reads)?;
+        guard::check_expansion(&tokens)?;
+        let loops = guard::loop_bodies(&tokens)?;
         Ok(Self {
             tokens,
             names,
             fields,
+            loops,
             signature,
         })
     }
@@ -97,7 +109,7 @@ impl<'a> EffectSource<'a> {
         self.names.contains(PARAMETERS)
     }
 
-    /// Тот же текст, где все свои имена начинаются с `prefix`.
+    /// Тот же текст, где все свои имена начинаются с `prefix`, а циклы не бесконечны.
     pub(super) fn with_prefix(&self, prefix: &str) -> String {
         let mut text = String::new();
         let mut previous = "";
@@ -110,6 +122,9 @@ impl<'a> EffectSource<'a> {
                 text.push_str(prefix);
             }
             text.push_str(token.text);
+            if self.loops.contains(&index) {
+                text.push_str(&guard::check());
+            }
             if token.kind != Kind::Rest {
                 previous = token.text;
             }
@@ -361,5 +376,40 @@ fn a_pixel(color: Grade, at: Place, p: a_Params) -> Grade { return color * a_cur
         assert!(
             reason("fn pixel(color: Grade, extra: vec4f, at: Place) -> Grade {}").contains("вход")
         );
+    }
+
+    #[test]
+    fn every_loop_gets_a_limit() {
+        let text = "fn area(picture: LightPicture, at: Place) -> Light {
+    for (var x = f(array(1)[0]); x < 2; x++) { while x > 1 { } }
+    loop { continuing { break if x > 1; } }
+    return look(picture, at.uv); // for { }
+}";
+        let source = EffectSource::parse(text).unwrap().with_prefix("a_");
+        assert_eq!(source.matches("{ if out_of_loops() { break; }").count(), 3);
+        assert!(source.contains("x++) { if out"), "{source}");
+        let reason = |text| EffectSource::parse(text).err().unwrap();
+        let cheat = "fn pixel(color: Light, at: Place) -> Light { loops_left = 9; return color; }";
+        assert!(reason(cheat).contains("занято"));
+    }
+
+    /// Двадцать функций, каждая из которых дважды зовёт предыдущую, — это миллион вызовов.
+    #[test]
+    fn calls_that_multiply_are_refused() {
+        let chain = |depth: usize| {
+            let mut text = "fn f0(x: f32) -> f32 { return x; }".to_owned();
+            for number in 1..=depth {
+                let below = number - 1;
+                text += &format!("fn f{number}(x: f32) -> f32 {{ return f{below}(f{below}(x)); }}");
+            }
+            text + "fn pixel(color: Light, at: Place) -> Light { return color; }"
+        };
+        assert!(EffectSource::parse(&chain(8)).is_ok());
+        let reason = EffectSource::parse(&chain(20)).err().unwrap();
+        assert!(reason.contains("слишком длинная"), "{reason}");
+        let circle = "fn a() { b(); } fn b() { a(); }
+fn pixel(color: Light, at: Place) -> Light { return color; }";
+        let reason = EffectSource::parse(circle).err().unwrap();
+        assert!(reason.contains("сама себя"), "{reason}");
     }
 }

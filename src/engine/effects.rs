@@ -6,7 +6,7 @@ use crate::model::{
     time::Time,
 };
 use effect_catalog::Settings;
-use media_engine::timeline::{AudioEffect, ColorAdjust, Rgba, TransitionKind, VideoEffect};
+use media_engine::timeline::{AudioEffect, TransitionKind, VideoEffect};
 
 /// Числовая ручка эффекта в момент `at` от начала клипа.
 fn number(instance: &EffectInstance, name: &str, at: Time) -> f64 {
@@ -25,56 +25,19 @@ fn built_in(settings: &Settings) -> Option<BuiltInEffect> {
 /// Эффект изображения в момент `at` от начала клипа. `None` — эффект звуковой или неизвестный
 /// этой версии; от момента это не зависит.
 pub(super) fn video_effect(instance: &EffectInstance, at: Time) -> Option<VideoEffect> {
-    let effect = match instance.kind() {
-        EffectKind::Catalog(settings) => built_in(settings)?,
-        EffectKind::Lut(settings) => {
-            return Some(VideoEffect::Lut {
-                table: settings.table().clone(),
-                input: settings.input(),
-                strength: number(instance, "strength", at) / 100.0,
-            });
+    match instance.kind() {
+        EffectKind::Catalog(settings) => {
+            // Картинку меняют проходы; звуковой эффект описан без них.
+            let draws = !settings.effect().passes().is_empty();
+            draws.then(|| instance.settings_at(at).map(VideoEffect::Catalog))?
         }
-        EffectKind::Unknown(_) => return None,
-    };
-    let number = |key| number(instance, key, at);
-    let share = |key| number(key) / 100.0;
-    Some(match effect {
-        BuiltInEffect::GaussianBlur => VideoEffect::GaussianBlur {
-            radius: number("radius"),
-        },
-        BuiltInEffect::Sharpen => VideoEffect::Sharpen {
-            amount: share("strength"),
-        },
-        BuiltInEffect::Denoise => VideoEffect::Denoise {
-            strength: share("strength"),
-        },
-        BuiltInEffect::ChromaKey => VideoEffect::ChromaKey {
-            color: pure_hue(number("hue")),
-            similarity: share("similarity"),
-            softness: share("softness"),
-        },
-        BuiltInEffect::Vignette => VideoEffect::Vignette {
-            strength: share("strength"),
-        },
-        BuiltInEffect::FlipHorizontal => VideoEffect::FlipHorizontal,
-        BuiltInEffect::FlipVertical => VideoEffect::FlipVertical,
-        BuiltInEffect::ColorAdjust => VideoEffect::ColorAdjust(ColorAdjust {
-            contrast: share("contrast"),
-            highlights: share("highlights"),
-            shadows: share("shadows"),
-            temperature: share("temperature"),
-            tint: share("tint"),
+        EffectKind::Lut(settings) => Some(VideoEffect::Lut {
+            table: settings.table().clone(),
+            input: settings.input(),
+            strength: number(instance, "strength", at) / 100.0,
         }),
-        BuiltInEffect::Tint => VideoEffect::Tint {
-            strength: share("strength"),
-        },
-        BuiltInEffect::Monochrome => VideoEffect::Monochrome,
-        BuiltInEffect::Equalizer
-        | BuiltInEffect::Compressor
-        | BuiltInEffect::NoiseReduction
-        | BuiltInEffect::HighPass
-        | BuiltInEffect::LowPass => return None,
-    })
+        EffectKind::Unknown(_) => None,
+    }
 }
 
 /// Эффект звука в момент `at` от начала клипа. `None` — эффект изображения или неизвестный
@@ -132,22 +95,6 @@ pub(super) const fn transition(kind: BuiltInTransition) -> TransitionKind {
     }
 }
 
-/// Чистый цвет с заданным оттенком в градусах: так задаётся фон, который вырезает ключ.
-fn pure_hue(degrees: f64) -> Rgba {
-    let channel = |shift: f64| {
-        // Расстояние по кругу до «своего» цвета канала: до 60° — полный, после 120° — ноль.
-        let distance = ((degrees - shift).rem_euclid(360.0) - 180.0).abs();
-        let away = 180.0 - distance;
-        ((2.0 - away / 60.0).clamp(0.0, 1.0) * 255.0).round() as u8
-    };
-    Rgba {
-        red: channel(0.0),
-        green: channel(120.0),
-        blue: channel(240.0),
-        alpha: u8::MAX,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,19 +111,5 @@ mod tests {
                 "{effect:?}"
             );
         }
-    }
-
-    #[test]
-    fn key_hue_becomes_a_pure_colour() {
-        let rgb = |degrees| {
-            let color = pure_hue(degrees);
-            [color.red, color.green, color.blue]
-        };
-        assert_eq!(rgb(0.0), [255, 0, 0]);
-        assert_eq!(rgb(60.0), [255, 255, 0]);
-        assert_eq!(rgb(120.0), [0, 255, 0]);
-        assert_eq!(rgb(180.0), [0, 255, 255]);
-        assert_eq!(rgb(240.0), [0, 0, 255]);
-        assert_eq!(rgb(300.0), [255, 0, 255]);
     }
 }

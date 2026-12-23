@@ -63,6 +63,8 @@ pub(crate) struct Device {
     pub(crate) queues: QueuePlaces,
     pub(crate) limits: vk::PhysicalDeviceLimits,
     pub(crate) name: String,
+    /// Vulkan считает процессор, настоящей видеокарты за ним нет.
+    pub(crate) is_software: bool,
     /// Занятая память по назначению.
     pub(crate) ledger: Ledger,
     /// Кого просить освободить память, когда её не хватает.
@@ -152,6 +154,7 @@ impl Device {
             physical: candidate.physical,
             queues: candidate.queues,
             limits: candidate.properties.limits,
+            is_software: candidate.properties.device_type == vk::PhysicalDeviceType::CPU,
             name,
             ledger: Ledger::default(),
             evictors: Evictors::default(),

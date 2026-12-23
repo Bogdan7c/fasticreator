@@ -23,6 +23,7 @@ pub use text::{
 
 use crate::time::{FrameRate, MediaRange, MediaTime};
 use color::{Lut, LutInput};
+use effect_catalog::Settings;
 use std::{borrow::Cow, path::PathBuf, sync::Arc};
 
 /// Размер в пикселях.
@@ -224,51 +225,28 @@ pub struct Rgba {
     pub alpha: u8,
 }
 
-/// Эффекты изображения. Каждый превращается в проходы видеокарты в `render::effects`.
+/// Эффект изображения со значениями ручек.
 #[derive(Clone, Debug, PartialEq)]
 pub enum VideoEffect {
-    /// Цветокоррекция; все поля от -1.0 до 1.0, ноль ничего не меняет.
-    ColorAdjust(ColorAdjust),
-    Tint {
-        strength: f64,
-    },
-    Monochrome,
-    Vignette {
-        strength: f64,
-    },
-    /// Радиус в пикселях проекта.
-    GaussianBlur {
-        radius: f64,
-    },
-    Sharpen {
-        amount: f64,
-    },
-    Denoise {
-        strength: f64,
-    },
-    ChromaKey {
-        color: Rgba,
-        similarity: f64,
-        softness: f64,
-    },
-    /// Таблица цвета.
+    /// Эффект каталога: рисуется по своему описанию, рендер его в лицо не знает.
+    Catalog(Settings),
+    /// Таблица цвета: ей нужны числа из файла, поэтому её рисует сам рендер.
     Lut {
         table: Arc<Lut>,
         input: LutInput,
         /// 0.0 — таблицы не видно, 1.0 — картинка целиком из неё.
         strength: f64,
     },
-    FlipHorizontal,
-    FlipVertical,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct ColorAdjust {
-    pub contrast: f64,
-    pub highlights: f64,
-    pub shadows: f64,
-    pub temperature: f64,
-    pub tint: f64,
+impl VideoEffect {
+    /// Какая доля эффекта видна поверх картинки до него.
+    pub(crate) fn mix(&self) -> f64 {
+        match self {
+            Self::Catalog(settings) => f64::from(settings.mix()),
+            Self::Lut { .. } => 1.0,
+        }
+    }
 }
 
 /// Переход между двумя соседними клипами одной дорожки, центр — на склейке.

@@ -15,7 +15,7 @@ use crate::model::text::TextKind;
 use crate::model::time::{Time, TimeRange};
 use egui::{Context, Event, Modifiers, PointerButton, Pos2, Vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
-use media_engine::timeline::{AudioEffect, TransitionKind as EngineTransition, VideoEffect};
+use media_engine::timeline::{AudioEffect, TransitionKind as EngineTransition};
 
 fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()
@@ -133,9 +133,11 @@ fn picture_and_sound_effects_find_their_half_of_a_linked_pair_and_reach_the_engi
     let timeline = app.fake_playback().state().timeline.clone();
     let clip = timeline.visual_clip(pictures[0].value()).unwrap();
     let start = clip.range.start;
+    let shown = clip.effects.at(start);
+    assert_eq!(shown.len(), 1);
     assert_eq!(
-        *clip.effects.at(start),
-        [VideoEffect::GaussianBlur { radius: 20.0 }.into()]
+        crate::test_support::engine_knob(&shown[0].effect, "radius"),
+        20.0
     );
     let audio = timeline
         .audio_clips

@@ -76,3 +76,22 @@ id = "seed"
 name = "Variation"
 about = "Another random pattern of glints"
 type = "seed"
+
+# Яркое отделяется на маленьком холсте: дальше с ним работают широкие и дешёвые проходы.
+[[pass]]
+shader = "bright.wgsl"
+canvas = 0.25
+
+[[pass]]
+shader = "streak.wgsl"
+canvas = 0.25
+values = { samples = 24 }
+
+[[pass]]
+shader = "star.wgsl"
+canvas = 0.25
+when = { shape = ["blades"] }
+
+[[pass]]
+shader = "compose.wgsl"
+with = ["original"]

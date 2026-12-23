@@ -20,6 +20,29 @@ pub(super) struct EffectFields {
     pub license: Option<String>,
     #[serde(default, rename = "knob")]
     pub knobs: Vec<Spanned<KnobFields>>,
+    #[serde(default, rename = "pass")]
+    pub passes: Vec<Spanned<PassFields>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PassFields {
+    pub id: Option<String>,
+    pub shader: String,
+    pub canvas: Option<CanvasField>,
+    #[serde(default)]
+    pub with: Vec<String>,
+    #[serde(default)]
+    pub values: BTreeMap<String, Value>,
+    #[serde(default)]
+    pub when: BTreeMap<String, Vec<Value>>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(super) enum CanvasField {
+    Share(f64),
+    Within { knob: String, most: f64 },
 }
 
 /// Поля ручек всех видов сразу: какие из них уместны, зависит от `type`.

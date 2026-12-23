@@ -25,7 +25,7 @@ impl DescriptionError {
     /// Строка файла, если она известна: на неё можно поставить курсор.
     pub const fn line(&self) -> Option<usize> {
         match self.place {
-            Place::Line(line) | Place::Knob { line, .. } => Some(line),
+            Place::Line(line) | Place::Knob { line, .. } | Place::Pass { line, .. } => Some(line),
             Place::File | Place::Field(_) => None,
         }
     }
@@ -37,6 +37,7 @@ pub(super) enum Place {
     Field(&'static str),
     Line(usize),
     Knob { id: String, line: usize },
+    Pass { number: usize, line: usize },
 }
 
 impl fmt::Display for Place {
@@ -47,6 +48,9 @@ impl fmt::Display for Place {
             Self::Line(line) => write!(formatter, "effect.toml, line {line}"),
             Self::Knob { id, line } => {
                 write!(formatter, "effect.toml, line {line}, knob `{id}`")
+            }
+            Self::Pass { number, line } => {
+                write!(formatter, "effect.toml, line {line}, pass {number}")
             }
         }
     }
@@ -73,6 +77,16 @@ pub enum Problem {
     BadId(String),
     #[error("id `{0}` is already taken")]
     RepeatedId(String),
+    #[error("id `{0}` is reserved for the slider every effect has")]
+    ReservedId(String),
+    #[error("a picture effect needs at least one `[[pass]]`")]
+    NoPasses,
+    #[error("there is no shader file `{0}` next to effect.toml")]
+    NoShader(String),
+    #[error("`with` refers to `{0}`, which must be `original` or the id of a pass above")]
+    PictureNotAbove(String),
+    #[error("`{0}` cannot be a field of a WGSL structure: use `_` instead of `-`")]
+    BadField(String),
     #[error("unknown type `{0}`")]
     UnknownType(String),
     #[error("type `{0}` is planned but not supported yet")]
@@ -96,10 +110,10 @@ pub enum Problem {
     DefaultNotAnOption,
     #[error("this type cannot change smoothly, use \"step\" or \"never\"")]
     CannotBeSmooth,
-    #[error("`show_when` refers to `{0}`, which must be a knob declared above")]
+    #[error("the condition refers to `{0}`, which must be a knob declared above")]
     ConditionNotAbove(String),
-    #[error("`show_when` can only test a boolean or an enum, `{0}` is neither")]
+    #[error("a condition can only test a boolean or an enum, `{0}` is neither")]
     ConditionNotDiscrete(String),
-    #[error("`show_when` tests `{knob}` for a value it never has")]
+    #[error("the condition tests `{knob}` for a value it never has")]
     ConditionNeverHolds { knob: String },
 }

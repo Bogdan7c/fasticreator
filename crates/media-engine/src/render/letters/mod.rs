@@ -13,7 +13,7 @@ mod sheet;
 mod tests;
 
 use super::{
-    colour, effects,
+    catalog, colour,
     fusion::Chain,
     geometry,
     passes::{self, ListRequest, PassRequest, Passes, Shader, TRANSPARENT, WORKING_FORMAT},
@@ -347,19 +347,15 @@ impl Easel<'_> {
             return self.draw(layer, self.target);
         }
         // Буквы сразу рисуются на том холсте, на котором их размоют.
-        let shrink = effects::blur_shrink(f64::from(layer.blur), MAX_BLUR_PIXELS);
-        let size = PixelSize {
-            width: self.size.width.div_ceil(shrink),
-            height: self.size.height.div_ceil(shrink),
-        };
+        let shrink = catalog::shrink_within(f64::from(layer.blur), MAX_BLUR_PIXELS);
+        let size = catalog::shrunk(self.size, shrink);
         let canvas = passes::canvas(self.graph, size);
         self.graph.clear(canvas, TRANSPARENT);
         self.draw(layer, canvas)?;
         let mut chain = Chain::over(colour::Picture::on_screen(canvas), size);
         if blurred {
-            for step in effects::blur(size, f64::from(layer.blur) / f64::from(shrink)) {
-                chain.push(self.passes, self.graph, step)?;
-            }
+            let radius = f64::from(layer.blur) / f64::from(shrink);
+            catalog::blur(&mut chain, self.passes, self.graph, radius)?;
         }
         let (picture, errors) = chain.finish(self.passes, self.graph)?;
         if let Some(error) = errors.into_iter().next() {

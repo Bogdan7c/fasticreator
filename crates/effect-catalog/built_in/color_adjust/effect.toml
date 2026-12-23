@@ -48,3 +48,6 @@ type = "float"
 unit = "percent"
 default = 0
 slider = [-100, 100]
+
+[[pass]]
+shader = "color.wgsl"

@@ -221,30 +221,23 @@ fn effects_change_the_picture_as_named() {
         clip.effects = vec![effect].into();
         draw_clean(vec![vec![clip]], 0.5)
     };
-    assert_color(with(VideoEffect::FlipHorizontal).at(0.25, 0.25), GREEN);
-    assert_color(with(VideoEffect::FlipVertical).at(0.25, 0.25), BLUE);
-    let gray = with(VideoEffect::Monochrome).at(0.25, 0.25);
+    assert_color(with(effect("flip_horizontal", &[])).at(0.25, 0.25), GREEN);
+    assert_color(with(effect("flip_vertical", &[])).at(0.25, 0.25), BLUE);
+    let gray = with(effect("monochrome", &[])).at(0.25, 0.25);
     assert!(
         gray[0] == gray[1] && gray[1] == gray[2] && gray[0] > 20,
         "{gray:?}"
     );
-    let green = Rgba {
-        red: 0,
-        green: 255,
-        blue: 0,
-        alpha: 255,
-    };
-    let keyed = with(VideoEffect::ChromaKey {
-        color: green,
-        similarity: 0.2,
-        softness: 0.1,
-    });
+    let keyed = with(effect(
+        "chroma_key",
+        &[("hue", 120.0), ("similarity", 20.0), ("softness", 10.0)],
+    ));
     assert_color(keyed.at(0.75, 0.25), BLACK);
     assert_color(keyed.at(0.25, 0.25), RED);
-    let blurred = with(VideoEffect::GaussianBlur { radius: 40.0 });
+    let blurred = with(effect("gaussian_blur", &[("radius", 40.0)]));
     let edge = blurred.at(0.5, 0.25);
     assert!(edge[0] > 90 && edge[1] > 90, "граница не размыта: {edge:?}");
-    let vignette = with(VideoEffect::Vignette { strength: 1.0 });
+    let vignette = with(effect("vignette", &[("strength", 100.0)]));
     assert!(vignette.at(0.99, 0.99)[0] < 120);
     assert_color(vignette.at(0.55, 0.55), WHITE);
 }
@@ -256,7 +249,7 @@ struct RisingVignette;
 impl EffectSource<MaskedEffect> for RisingVignette {
     fn effects_at(&self, at: MediaTime) -> Vec<MaskedEffect> {
         let strength = at.as_secs_f64().clamp(0.0, 1.0);
-        vec![VideoEffect::Vignette { strength }.into()]
+        vec![effect("vignette", &[("strength", (strength * 100.0) as f32)]).into()]
     }
 }
 
@@ -280,7 +273,16 @@ fn an_animated_effect_follows_the_moment() {
         let shown = [0.1, 0.5, 0.9].map(|at| {
             let moving = corner(tracks(Effects::Animated(Arc::new(RisingVignette))), at);
             let strength = MediaTime::from_secs_f64(at).as_secs_f64();
-            let still = corner(tracks(vec![VideoEffect::Vignette { strength }].into()), at);
+            let still = corner(
+                tracks(
+                    vec![effect(
+                        "vignette",
+                        &[("strength", (strength * 100.0) as f32)],
+                    )]
+                    .into(),
+                ),
+                at,
+            );
             assert_eq!(moving, still);
             moving
         });
@@ -314,7 +316,7 @@ fn adjustment_layer_changes_everything_beneath_it() {
         vec![
             vec![quadrant_clip(1, VisualStyle::default())],
             vec![small(2, -220.0)],
-            vec![layer(3, vec![VideoEffect::Monochrome], 1.0)],
+            vec![layer(3, vec![effect("monochrome", &[])], 1.0)],
             vec![small(4, 220.0)],
         ],
         0.5,
@@ -331,7 +333,7 @@ fn adjustment_layer_changes_everything_beneath_it() {
 
 #[test]
 fn adjustment_layer_lasts_only_its_own_time_and_leaves_gaps_black() {
-    let mut late = layer(2, vec![VideoEffect::FlipHorizontal], 1.0);
+    let mut late = layer(2, vec![effect("flip_horizontal", &[])], 1.0);
     late.range = range(0.5, 1.0);
     let mut below = quadrant_clip(1, VisualStyle::default());
     below.range = range(0.0, 0.8);
@@ -346,7 +348,7 @@ fn adjustment_layer_lasts_only_its_own_time_and_leaves_gaps_black() {
 fn half_opaque_adjustment_layer_is_half_as_strong() {
     let below = quadrant_clip(1, VisualStyle::default());
     let flipped = |opacity| {
-        let layer = layer(2, vec![VideoEffect::FlipHorizontal], opacity);
+        let layer = layer(2, vec![effect("flip_horizontal", &[])], opacity);
         draw_clean(vec![vec![below.clone()], vec![layer]], 0.5).at(0.25, 0.25)
     };
     assert_color(flipped(0.5), [128, 128, 0]);
@@ -502,7 +504,7 @@ fn bench_two_animated_layers() {
     let make = |id, style| {
         let mut layer = clip(id, VisualContent::Media(segment(path.clone(), 0.0)), style);
         layer.range = range(0.0, 1000.0);
-        layer.effects = vec![VideoEffect::GaussianBlur { radius: 8.0 }].into();
+        layer.effects = vec![effect("gaussian_blur", &[("radius", 8.0)])].into();
         layer
     };
     let mut timeline = timeline(vec![
@@ -587,9 +589,9 @@ fn canvases_are_reused_between_frames() {
     let own = gpu::Gpu::headless(gpu::Validation::Strict).unwrap();
     let mut blurred = quadrant_clip(1, VisualStyle::default());
     blurred.effects = vec![
-        VideoEffect::GaussianBlur { radius: 10.0 },
-        VideoEffect::Tint { strength: 0.5 },
-        VideoEffect::Vignette { strength: 0.5 },
+        effect("gaussian_blur", &[("radius", 10.0)]),
+        effect("tint", &[("strength", 50.0)]),
+        effect("vignette", &[("strength", 50.0)]),
     ]
     .into();
     let timeline = timeline(vec![vec![blurred]]);

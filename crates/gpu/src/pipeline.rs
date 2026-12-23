@@ -104,7 +104,7 @@ impl Pipeline {
         let in_command = interface.source == ParameterSource::Command;
         if in_command && interface.parameter_bytes > MAX_CONSTANTS {
             return Err(shader_error(
-                spec,
+                spec.label,
                 format!("параметры занимают больше {MAX_CONSTANTS} байт"),
             ));
         }
@@ -149,9 +149,63 @@ impl Drop for Inner {
     }
 }
 
-fn shader_error(spec: &PipelineSpec<'_>, reason: impl std::fmt::Display) -> GpuError {
+/// Что известно о шейдере до всякой видеокарты.
+#[derive(Clone, Debug)]
+pub struct ShaderFacts {
+    pub interface: Interface,
+    /// Сколько байтов переменных держит одна точка, если сложить все функции.
+    pub local_bytes: u64,
+}
+
+/// Проверяет текст целиком, ничего не создавая и не отправляя видеокарте.
+pub fn check_shader(label: &str, wgsl: &str) -> Result<ShaderFacts> {
+    let CheckedShader {
+        module, interface, ..
+    } = CheckedShader::new(label, wgsl)?;
+    let functions = module.functions.iter().map(|(_, function)| function);
+    let entries = module.entry_points.iter().map(|entry| &entry.function);
+    let locals = functions
+        .chain(entries)
+        .flat_map(|function| function.local_variables.iter());
+    let sizes = locals.map(|(_, variable)| {
+        let kind = &module.types[variable.ty].inner;
+        u64::from(kind.size(module.to_ctx()))
+    });
+    Ok(ShaderFacts {
+        local_bytes: sizes.sum(),
+        interface,
+    })
+}
+
+/// Разобранный текст, в котором naga не нашла ошибок.
+struct CheckedShader {
+    module: naga::Module,
+    info: valid::ModuleInfo,
+    interface: Interface,
+}
+
+impl CheckedShader {
+    fn new(label: &str, wgsl: &str) -> Result<Self> {
+        let module = wgsl::parse_str(wgsl)
+            .map_err(|error| shader_error(label, error.emit_to_string(wgsl)))?;
+        let info = valid::Validator::new(
+            valid::ValidationFlags::all(),
+            valid::Capabilities::IMMEDIATES,
+        )
+        .validate(&module)
+        .map_err(|error| shader_error(label, error.emit_to_string(wgsl)))?;
+        let interface = Interface::read(&module).map_err(|reason| shader_error(label, reason))?;
+        Ok(Self {
+            module,
+            info,
+            interface,
+        })
+    }
+}
+
+fn shader_error(label: &str, reason: impl std::fmt::Display) -> GpuError {
     GpuError::Shader {
-        label: spec.label.to_owned(),
+        label: label.to_owned(),
         reason: reason.to_string(),
     }
 }
@@ -165,14 +219,11 @@ struct CompiledShader {
 
 impl CompiledShader {
     fn new(spec: &PipelineSpec<'_>) -> Result<Self> {
-        let module = wgsl::parse_str(spec.wgsl)
-            .map_err(|error| shader_error(spec, error.emit_to_string(spec.wgsl)))?;
-        let info = valid::Validator::new(
-            valid::ValidationFlags::all(),
-            valid::Capabilities::IMMEDIATES,
-        )
-        .validate(&module)
-        .map_err(|error| shader_error(spec, error.emit_to_string(spec.wgsl)))?;
+        let CheckedShader {
+            module,
+            info,
+            interface,
+        } = CheckedShader::new(spec.label, spec.wgsl)?;
         let options = spv::Options::default();
         let stage = |shader_stage, entry_point: &str| {
             spv::write_vec(
@@ -184,10 +235,10 @@ impl CompiledShader {
                     entry_point: entry_point.to_owned(),
                 }),
             )
-            .map_err(|error| shader_error(spec, error))
+            .map_err(|error| shader_error(spec.label, error))
         };
         Ok(Self {
-            interface: Interface::read(&module).map_err(|reason| shader_error(spec, reason))?,
+            interface,
             vertex: stage(ShaderStage::Vertex, spec.vertex_entry)?,
             fragment: stage(ShaderStage::Fragment, spec.fragment_entry)?,
         })
@@ -288,7 +339,7 @@ fn create_pipeline(
     spec: &PipelineSpec<'_>,
     shader: &CompiledShader,
 ) -> Result<vk::Pipeline> {
-    let entry = |name: &str| CString::new(name).map_err(|error| shader_error(spec, error));
+    let entry = |name: &str| CString::new(name).map_err(|error| shader_error(spec.label, error));
     let (vertex_entry, fragment_entry) = (entry(spec.vertex_entry)?, entry(spec.fragment_entry)?);
     let module = |code: &[u32]| {
         let info = vk::ShaderModuleCreateInfo::default().code(code);
@@ -375,7 +426,7 @@ fn create_pipeline(
         Ok(pipelines) => pipelines
             .first()
             .copied()
-            .ok_or_else(|| shader_error(spec, "драйвер не вернул конвейер")),
+            .ok_or_else(|| shader_error(spec.label, "драйвер не вернул конвейер")),
         Err((_, code)) => Err(GpuError::vulkan("сборка конвейера", code)),
     }
 }

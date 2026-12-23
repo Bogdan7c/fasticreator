@@ -52,7 +52,8 @@ pub use import::{SharedPlane, SharedUse};
 pub use lane::Lane;
 pub use memory::{Allowance, Evictable, MemoryReport, Purpose, Reservation};
 pub use pipeline::{
-    Blend, Pipeline, PipelineSpec, Topology, VertexAttribute, VertexFormat, VertexLayout,
+    Blend, Pipeline, PipelineSpec, ShaderFacts, Topology, VertexAttribute, VertexFormat,
+    VertexLayout, check_shader,
 };
 pub use queue::{Gpu, Submission};
 #[cfg(feature = "readback")]

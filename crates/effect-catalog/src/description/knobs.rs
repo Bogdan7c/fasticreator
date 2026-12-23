@@ -6,8 +6,9 @@ use super::{
     id_of, line_of,
 };
 use crate::{
-    Choice, ChoiceOption, ColorKnob, ColorSpace, Interpolation, Knob, KnobKind, KnobValue,
+    Choice, ChoiceOption, ColorKnob, ColorSpace, Id, Interpolation, Knob, KnobKind, KnobValue,
     NumberKnob, Opacity, Precision, Span, Unit, VectorKnob, VectorRole, Visibility,
+    knob::{MIX, field_of},
 };
 use std::collections::BTreeMap;
 use toml::{Spanned, Value};
@@ -49,9 +50,38 @@ pub(super) fn read(
     Ok(knobs)
 }
 
+/// Ручка, которая есть у каждого эффекта картинки: рендер сам смешивает его с картинкой до него.
+pub(super) fn mix(id: Id) -> Knob {
+    let whole = Span {
+        least: 0.0,
+        most: 100.0,
+    };
+    Knob {
+        id,
+        name: "Mix".to_owned(),
+        about: "How much of the effect is visible over the original picture".to_owned(),
+        group: None,
+        kind: KnobKind::Number(NumberKnob {
+            precision: Precision::Fractional,
+            default: whole.most,
+            slider: whole,
+            limits: whole,
+            step: 1.0,
+            unit: Unit::Percent,
+        }),
+        interpolation: Interpolation::Smooth,
+        shown_when: Vec::new(),
+    }
+}
+
 fn knob(mut fields: KnobFields, above: &[Knob]) -> Result<Knob, Problem> {
     let id = id_of(&fields.id)?;
-    if above.iter().any(|knob| knob.id == id) {
+    if id.as_str() == MIX {
+        return Err(Problem::ReservedId(fields.id));
+    }
+    // В шейдере `a-b` и `a_b` — одно и то же поле.
+    let field = field_of(id);
+    if above.iter().any(|knob| knob.field() == field) {
         return Err(Problem::RepeatedId(fields.id));
     }
     check_text(&fields.name, MAX_NAME)?;
@@ -103,7 +133,7 @@ fn required<T>(field: &mut Option<T>, name: &'static str) -> Result<T, Problem> 
     field.take().ok_or(Problem::Missing { field: name })
 }
 
-const fn expected(field: &'static str, expected: &'static str) -> Problem {
+pub(super) const fn expected(field: &'static str, expected: &'static str) -> Problem {
     Problem::Expected { field, expected }
 }
 
@@ -298,7 +328,7 @@ fn interpolation(kind: &KnobKind, wanted: Option<AnimateField>) -> Result<Interp
     }
 }
 
-fn conditions(
+pub(super) fn conditions(
     fields: BTreeMap<String, Vec<Value>>,
     above: &[Knob],
 ) -> Result<Vec<Visibility>, Problem> {
@@ -333,7 +363,7 @@ fn discrete(value: &Value) -> Option<KnobValue> {
 }
 
 /// Число, записанное с точкой или без неё.
-fn single(value: &Value) -> Option<f32> {
+pub(super) fn single(value: &Value) -> Option<f32> {
     let number = match value {
         Value::Float(number) => *number as f32,
         Value::Integer(number) => *number as f32,

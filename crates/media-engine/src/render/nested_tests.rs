@@ -127,7 +127,7 @@ fn opacity_and_effects_act_on_the_whole_compound() {
     assert_color(middle(vec![vec![faint]], 0.5), [128, 0, 0]);
 
     let mut gray = compound(9, inside(), 2.0);
-    gray.effects = vec![MaskedEffect::from(VideoEffect::Monochrome)].into();
+    gray.effects = vec![MaskedEffect::from(effect("monochrome", &[]))].into();
     let [red, green, blue] = middle(vec![vec![gray]], 0.5);
     assert!(red == green && green == blue && red > 0);
 }
@@ -136,7 +136,7 @@ fn opacity_and_effects_act_on_the_whole_compound() {
 #[test]
 fn an_adjustment_inside_stays_inside() {
     let mut adjustment = clip(3, VisualContent::Adjustment, VisualStyle::default());
-    adjustment.effects = vec![MaskedEffect::from(VideoEffect::Monochrome)].into();
+    adjustment.effects = vec![MaskedEffect::from(effect("monochrome", &[]))].into();
     let inside = vec![vec![patch(2, "FF0000", 0.5)], vec![adjustment]];
     let pixels = shoot(
         vec![vec![plain(1, "00FFFF")], vec![compound(9, inside, 2.0)]],
