@@ -762,3 +762,42 @@ fn loudness_beyond_the_scale_is_reported_on_unfolding() {
         assert_eq!(unfolded.lost, lost);
     }
 }
+
+#[test]
+fn an_effect_is_updated_inside_compounds_but_not_on_locked_tracks() {
+    use effect_catalog::Effect;
+    use std::sync::Arc;
+
+    let (mut project, clips) = row_of_clips(2);
+    let title = title(&mut project, 0.0, 2.0);
+    let effect = crate::test_support::sample_effect();
+    for clip in [clips[0], clips[1], title] {
+        project.add_clip_effect(clip, effect.clone()).unwrap();
+    }
+    let before = Arc::clone(effect.settings().unwrap().effect());
+    let mut files = before.files().clone();
+    files.description = format!("# next\n{}", files.description);
+    let next = Arc::new(Effect::from_files(files).unwrap());
+    let (inside, _) = fold(&mut project, &clips[..1]);
+    let mut tracks = project.tracks().iter();
+    let locked = tracks.find(|track| track.clips().iter().any(|clip| clip.id() == title));
+    let locked = locked.unwrap().id();
+    project
+        .set_track_state(locked, TrackState::Lock(true))
+        .unwrap();
+
+    let code = |clip: &Clip| {
+        let kind = clip.effects().instances().first()?.kind().clone();
+        Some(Arc::clone(kind.settings()?.effect()))
+    };
+    assert_eq!(
+        project.update_effect_everywhere(&next),
+        EditOutcome::Changed
+    );
+    assert_eq!(code(project.clip(clips[1]).unwrap()), Some(next.clone()));
+    assert_eq!(code(project.clip(title).unwrap()), Some(before));
+    let folded = project.montage(inside).unwrap();
+    assert!(folded.clips().any(|clip| code(clip) == Some(next.clone())));
+    let again = project.update_effect_everywhere(&next);
+    assert_eq!(again, EditOutcome::Unchanged);
+}

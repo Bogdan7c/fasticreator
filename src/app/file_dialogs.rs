@@ -12,6 +12,7 @@ use super::creative_actions::EffectDestination;
 use super::picker::FilePicker;
 use crate::model::ids::MediaId;
 use crate::ui::inspector::FontTarget;
+use effect_catalog::{EffectFiles, Id};
 
 /// Для чего спрашивают файл. Возвращается вместе с ответом: к этому времени
 /// выделение и открытые окна могли измениться.
@@ -32,6 +33,11 @@ pub enum FilePurpose {
     /// Куда записать готовое видео.
     ExportVideo {
         suggested: PathBuf,
+    },
+    /// Папка, в которую выгрузить эффект.
+    ExportEffect {
+        id: Id,
+        files: EffectFiles,
     },
     /// Куда записать субтитры.
     ExportSubtitles {
@@ -127,6 +133,7 @@ fn show_dialog(picker: &dyn FilePicker, purpose: &FilePurpose) -> Vec<PathBuf> {
         FilePurpose::ExportVideo { suggested } => {
             picker.pick_video_to_save(suggested).into_iter().collect()
         }
+        FilePurpose::ExportEffect { .. } => picker.pick_folder().into_iter().collect(),
         FilePurpose::ExportSubtitles { suggested } => picker
             .pick_subtitles_to_save(suggested)
             .into_iter()

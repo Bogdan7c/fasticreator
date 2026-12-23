@@ -38,8 +38,8 @@ pub struct InspectorOutcome {
     pub seek: Option<Time>,
     pub mask: Option<MaskRequest>,
     pub title: Option<TitleRequest>,
-    /// Эффект, который просят проверить заново.
-    pub check_effect: Option<EffectId>,
+    /// Что просят сделать с эффектом, кроме правки ручек.
+    pub effect: Option<(EffectId, EffectAction)>,
     /// Правка под мышью: её видно в просмотре до щелчка.
     pub preview: Option<LivePreview>,
     /// Отрезок, который нужно проиграть: показать анимацию титра.
@@ -54,6 +54,7 @@ use crate::model::ids::EffectId;
 use crate::model::project::{ClipContent, GapPolicy, LinkPolicy, Project};
 use crate::model::time::{Time, TimeRange};
 use crate::state::UiState;
+use crate::state::effect_note::EffectAction;
 use crate::ui::editor_request::EditorActionRequest;
 
 /// Вид содержимого инспектора. У разных видов разный набор ручек, поэтому прокрутка у каждого своя:
@@ -119,6 +120,7 @@ pub fn show(
         masks,
         titles,
         cleaning: &state.voice_cleaning,
+        effects: &state.effects,
         effect_notes: &state.effect_notes,
     };
     let mut outcome = sections::show(ui, config, &selection, transitions, panels, added);

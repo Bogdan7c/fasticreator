@@ -807,6 +807,14 @@ fn run_command(
             .set_clip_effect_kind(clip, effect, kind)
             .map(|outcome| edited(outcome, DocumentChange::ClipEffectsChanged { clip }))
             .map_err(CommandError::Clip),
+        EditorCommand::ChangeEffectCode { clip, effect, code } => document
+            .change_effect_code(clip, effect, &code)
+            .map(|outcome| edited(outcome, DocumentChange::ClipEffectsChanged { clip }))
+            .map_err(CommandError::Clip),
+        EditorCommand::UpdateEffectEverywhere { code } => {
+            let outcome = document.update_effect_everywhere(&code);
+            Ok(edited(outcome, DocumentChange::EffectUpdated))
+        }
         EditorCommand::RemoveClipEffect { clip, effect } => document
             .remove_clip_effect(clip, effect)
             .map(|outcome| edited(outcome, DocumentChange::ClipEffectsChanged { clip }))

@@ -1,17 +1,14 @@
-//! Пояснение под именем эффекта: проверяется, не успевает за кадром или выключен.
+//! Пояснения под именем эффекта: проверяется, не успевает за кадром, выключен или устарел.
+use crate::model::ids::EffectId;
+use effect_catalog::Id;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EffectNote {
     pub text: String,
-    /// Подробности для автора эффекта: видны под мышью.
+    /// Подробности: видны под мышью.
     pub details: Option<String>,
     /// Что с этим можно сделать прямо здесь.
-    pub action: Option<NoteAction>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NoteAction {
-    CheckAgain,
+    pub action: Option<EffectAction>,
 }
 
 impl EffectNote {
@@ -20,6 +17,57 @@ impl EffectNote {
             text: text.into(),
             details: None,
             action: None,
+        }
+    }
+}
+
+/// Эффект, о котором просят: стоящий на клипе или лежащий в библиотеке.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EffectSubject {
+    Placed(EffectId),
+    Library(Id),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EffectAction {
+    /// Повторить оборвавшуюся пробу.
+    CheckAgain,
+    /// Взять версию из библиотеки.
+    Update,
+    /// То же для всех таких эффектов проекта.
+    UpdateEverywhere,
+    /// Положить копию из проекта в библиотеку.
+    SaveToLibrary,
+    /// Сделать из него свой эффект и открыть его файлы.
+    DuplicateAndEdit,
+    ViewSource,
+    Export,
+}
+
+impl EffectAction {
+    /// Правит ли действие сам монтаж: на запертой дорожке такие недоступны.
+    pub const fn changes_the_clip(self) -> bool {
+        match self {
+            // Копия встаёт на клип вместо оригинала.
+            Self::Update | Self::DuplicateAndEdit => true,
+            // Запертые дорожки обновление обходит само.
+            Self::UpdateEverywhere
+            | Self::CheckAgain
+            | Self::SaveToLibrary
+            | Self::ViewSource
+            | Self::Export => false,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::CheckAgain => "Check again",
+            Self::Update => "Update",
+            Self::UpdateEverywhere => "Update everywhere",
+            Self::SaveToLibrary => "Save to library",
+            Self::DuplicateAndEdit => "Duplicate and edit",
+            Self::ViewSource => "View source",
+            Self::Export => "Export effect…",
         }
     }
 }

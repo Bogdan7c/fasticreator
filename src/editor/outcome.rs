@@ -138,6 +138,8 @@ pub enum DocumentChange {
     ClipEffectsChanged {
         clip: ClipId,
     },
+    /// Эффект обновлён во всём проекте.
+    EffectUpdated,
     /// Новая маска: интерфейс сразу открывает её для правки.
     MaskAdded {
         clip: ClipId,

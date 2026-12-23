@@ -1,0 +1,179 @@
+//! Меню эффекта: обновить, сохранить себе, размножить, посмотреть и выгрузить.
+use super::{EditorApp, file_dialogs::FilePurpose};
+use crate::{
+    editor::{EditorAction, EditorCommand},
+    effect_library::{self, EffectFolder},
+    model::{
+        creative::EffectKind,
+        ids::{ClipId, EffectId},
+    },
+    state::{
+        effect_note::{EffectAction, EffectSubject},
+        effect_source::EffectSource,
+    },
+    ui::notices,
+};
+use effect_catalog::{Effect, EffectFiles, Id};
+use std::{path::Path, sync::Arc};
+
+/// Эффект, о котором просят, со всем, что для этого нужно.
+struct Subject {
+    /// Где он стоит. `None` — лежит в библиотеке.
+    place: Option<(ClipId, EffectId)>,
+    kind: EffectKind,
+}
+
+impl Subject {
+    fn files(&self) -> Option<&EffectFiles> {
+        match &self.kind {
+            EffectKind::Catalog(settings) => Some(settings.effect().files()),
+            EffectKind::Unknown(effect) => effect.copy.as_deref(),
+            EffectKind::Lut(_) => None,
+        }
+    }
+}
+
+impl EditorApp {
+    pub(super) fn apply_effect_action(&mut self, subject: EffectSubject, action: EffectAction) {
+        // Эффект могли убрать отменой, пока было открыто меню.
+        let Some(subject) = self.effect_subject(subject) else {
+            self.state.notify(notices::EFFECT_IS_GONE);
+            return;
+        };
+        match action {
+            EffectAction::CheckAgain => {
+                if let Some(settings) = subject.kind.settings() {
+                    let effect = Arc::clone(settings.effect());
+                    self.playback.check_effect_again(effect);
+                }
+            }
+            EffectAction::Update => self.update_effect(&subject),
+            EffectAction::UpdateEverywhere => {
+                if let Some(code) = self.state.effects.other_version(&subject.kind).cloned() {
+                    self.change_effect(EditorCommand::UpdateEffectEverywhere { code });
+                }
+            }
+            EffectAction::SaveToLibrary => self.save_effect_to_library(&subject),
+            EffectAction::DuplicateAndEdit => self.duplicate_effect(&subject),
+            EffectAction::ViewSource => {
+                let source = subject.files();
+                let source = source.map(|files| EffectSource::new(subject.kind.label(), files));
+                self.state.effect_source = source;
+            }
+            EffectAction::Export => {
+                if let (Some(files), Some(id)) = (subject.files(), subject.kind.catalog_id()) {
+                    let files = files.clone();
+                    self.ask_for_file(FilePurpose::ExportEffect { id, files });
+                }
+            }
+        }
+    }
+
+    fn effect_subject(&self, subject: EffectSubject) -> Option<Subject> {
+        match subject {
+            EffectSubject::Placed(id) => {
+                let tracks = self.controller.document().tracks().iter();
+                let mut clips = tracks.flat_map(|track| track.clips());
+                clips.find_map(|clip| {
+                    let instance = clip.effects().instance(id)?;
+                    Some(Subject {
+                        place: Some((clip.id(), id)),
+                        kind: instance.kind().clone(),
+                    })
+                })
+            }
+            EffectSubject::Library(id) => Some(Subject {
+                place: None,
+                kind: EffectKind::from(self.state.effects.effect(id)?),
+            }),
+        }
+    }
+
+    fn change_effect(&mut self, command: EditorCommand) {
+        self.apply_actions(vec![EditorAction::Command(command)]);
+    }
+
+    fn update_effect(&mut self, subject: &Subject) {
+        let code = self.state.effects.other_version(&subject.kind).cloned();
+        if let (Some((clip, effect)), Some(code)) = (subject.place, code) {
+            self.change_effect(EditorCommand::ChangeEffectCode { clip, effect, code });
+        }
+    }
+
+    fn save_effect_to_library(&mut self, subject: &Subject) {
+        if let (Some(files), Some(id)) = (subject.files(), subject.kind.catalog_id())
+            && self.write_to_library(id, files).is_some()
+        {
+            self.state.notify("Saved to your effects.");
+        }
+    }
+
+    /// Копия получает своё имя, встаёт на клип вместо оригинала и открывается для правки.
+    fn duplicate_effect(&mut self, subject: &Subject) {
+        let (Some(files), Some(id)) = (subject.files(), subject.kind.catalog_id()) else {
+            return;
+        };
+        let Some(free) = self.state.effects.free_copy_id(id) else {
+            self.state
+                .notify("There are too many copies of this effect.");
+            return;
+        };
+        let name = format!("{} copy", subject.kind.label());
+        let copy = files.renamed(free, &name).and_then(|files| {
+            let effect = Effect::from_files(files.clone())?;
+            Ok((files, Arc::new(effect)))
+        });
+        let (files, code) = match copy {
+            Ok(copy) => copy,
+            Err(error) => {
+                self.state
+                    .notify(format!("The effect could not be copied: {error}."));
+                return;
+            }
+        };
+        let Some(folder) = self.write_to_library(free, &files) else {
+            return;
+        };
+        if let Some((clip, effect)) = subject.place {
+            self.change_effect(EditorCommand::ChangeEffectCode { clip, effect, code });
+        }
+        self.show_folder(&folder);
+    }
+
+    /// Кладёт файлы в папку эффектов. О неудаче говорит сам.
+    fn write_to_library(&mut self, id: Id, files: &EffectFiles) -> Option<std::path::PathBuf> {
+        let Some(home) = self.effect_folder.as_ref().map(EffectFolder::path) else {
+            self.state.notify(notices::NO_EFFECTS_FOLDER);
+            return None;
+        };
+        match effect_library::write(home, id.as_str(), files) {
+            Ok(place) => Some(place),
+            Err(error) => {
+                self.state
+                    .notify(format!("The effect could not be saved: {error}."));
+                None
+            }
+        }
+    }
+
+    /// Человек выбрал, куда выгрузить эффект.
+    pub(super) fn export_effect(&mut self, id: Id, files: &EffectFiles, parent: &Path) {
+        let text = match effect_library::write(parent, id.as_str(), files) {
+            Ok(place) => format!("The effect is saved to {}.", place.display()),
+            Err(error) => format!("The effect could not be saved: {error}."),
+        };
+        self.state.notify(text);
+    }
+
+    pub(super) fn show_effect_source(&mut self, ui: &mut egui::Ui) {
+        if let Some(source) = &mut self.state.effect_source
+            && crate::ui::effect_source::show(ui, source, &self.config)
+        {
+            self.state.effect_source = None;
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "effect_action_tests.rs"]
+mod tests;

@@ -4,11 +4,12 @@
 
 use super::{LibraryAction, labelled_icon_button, own_effects, tile_art};
 use crate::config::AppConfig;
-use crate::effect_library::OwnEffect;
+use crate::effect_library::{EffectLibrary, OwnEffect};
 use crate::library::{CreativeEntry, CreativeGroup, GroupOwner, LibraryTab, Shelves, catalog};
 use crate::model::creative::TransitionKind;
 use crate::state::UiState;
 use crate::theme::shape::CARD_RADIUS;
+use crate::ui::effect_menu;
 use crate::widgets::chrome::report_button_accessibility;
 use crate::widgets::control::{Availability, allocate_control};
 use crate::widgets::icons::IconKind;
@@ -133,7 +134,7 @@ fn show_group(
             if tile.clicked() && !tile.double_clicked() {
                 actions.push(action_for(entry));
             }
-            show_menu(&tile, entry, own, has_clip, config, actions);
+            show_menu(&tile, entry, &state.effects, has_clip, config, actions);
             tile.on_hover_ui(|tip| {
                 if let CreativeEntry::Effect { id, .. } = entry
                     && let Some(effect) = state.effects.effect(id)
@@ -262,14 +263,16 @@ pub(super) fn subtitle_button(
 fn show_menu(
     tile: &Response,
     entry: CreativeEntry,
-    own: Option<&OwnEffect>,
+    library: &EffectLibrary,
     has_selected_clip: bool,
     config: &AppConfig,
     actions: &mut Vec<LibraryAction>,
 ) {
-    if !matches!(entry, CreativeEntry::Effect { .. } | CreativeEntry::LutFile) {
-        return;
-    }
+    let own = match entry {
+        CreativeEntry::Effect { id, .. } => library.own_effect(id),
+        CreativeEntry::LutFile => None,
+        _ => return,
+    };
     tile.context_menu(|menu| {
         if has_selected_clip && menu_row(menu, "Apply to selected clip", config).clicked() {
             actions.push(action_for(entry));
@@ -278,6 +281,13 @@ fn show_menu(
         if menu_row(menu, "Add as layer at playhead", config).clicked() {
             actions.push(LibraryAction::AddEffectLayer { entry });
             menu.close();
+        }
+        if let CreativeEntry::Effect { id, .. } = entry
+            && let Some(effect) = library.effect(id)
+            && let offers = EffectLibrary::offers_for_shelved(effect)
+            && let Some(action) = effect_menu::rows(menu, &offers, config)
+        {
+            actions.push(LibraryAction::UseEffect { effect: id, action });
         }
         if let Some(own) = own {
             own_effects::menu_rows(menu, own, config, actions);

@@ -12,6 +12,8 @@ use crate::model::media::MediaKind;
 use crate::model::time::Time;
 
 use super::{Clip, ClipContent, ClipOpError, EditOutcome, LinkPolicy, Project};
+use effect_catalog::Effect;
+use std::sync::Arc;
 
 impl Clip {
     /// Есть ли у клипа то, что меняет эффект: картинка или звук.
@@ -79,6 +81,49 @@ impl Project {
         } else {
             EditOutcome::Unchanged
         })
+    }
+
+    /// Меняет код одного эффекта, оставляя его ручки, ключи и маски.
+    pub fn change_effect_code(
+        &mut self,
+        clip_id: ClipId,
+        effect: EffectId,
+        code: &Arc<Effect>,
+    ) -> Result<EditOutcome, ClipOpError> {
+        self.ensure_effect_target(clip_id, &EffectKind::from(code))?;
+        let stack = &mut self.editable_clip_mut(clip_id)?.effects;
+        let changed = stack
+            .change_code(effect, code)
+            .ok_or(ClipOpError::EffectNotFound { effect })?;
+        Ok(EditOutcome::of(changed))
+    }
+
+    /// Переводит на код `code` все эффекты с его именем, в составных клипах тоже. Запертые
+    /// дорожки не меняются.
+    pub fn update_effect_everywhere(&mut self, code: &Arc<Effect>) -> EditOutcome {
+        let sequences: Vec<_> = self.sequences().map(|(sequence, _)| sequence).collect();
+        let mut changed = false;
+        for sequence in sequences {
+            // Монтажи только что перечислены, поэтому войти можно в каждый.
+            let updated = self.in_sequence(sequence, |project| project.update_effect(code));
+            changed |= updated == Ok(true);
+        }
+        EditOutcome::of(changed)
+    }
+
+    /// То же в открытом монтаже.
+    fn update_effect(&mut self, code: &Arc<Effect>) -> bool {
+        let mut changed = false;
+        let tracks = self.tracks.iter_mut().filter(|track| !track.locked);
+        for clip in tracks.flat_map(|track| &mut track.clips) {
+            let instances = clip.effects.instances().iter();
+            let same = instances.filter(|it| it.kind().catalog_id() == Some(code.id()));
+            let ids: Vec<_> = same.map(|instance| instance.id()).collect();
+            for id in ids {
+                changed |= clip.effects.change_code(id, code) == Some(true);
+            }
+        }
+        changed
     }
 
     /// Удаляем только названный instance; соседние настройки и IDs не меняются.

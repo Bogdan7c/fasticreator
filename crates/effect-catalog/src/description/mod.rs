@@ -5,6 +5,7 @@
 mod error;
 mod fields;
 mod knobs;
+mod naming;
 mod passes;
 
 #[cfg(test)]

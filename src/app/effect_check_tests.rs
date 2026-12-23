@@ -89,7 +89,7 @@ fn a_refused_effect_says_why_and_can_be_checked_again() {
 
     let passed = Outcome::Passed(EffectCost::BUILT_IN);
     window.app().fake_judge.state().outcome = Some(passed);
-    window.click("Check Again");
+    window.click("Check again");
     finish(&mut window);
     assert_eq!(drawn(&window, clip), 1);
     assert!(!says(&window, "it stopped the graphics card"));
@@ -142,5 +142,5 @@ fn a_broken_effect_shows_its_mistake() {
     window.harness.hover_at(at);
     window.harness.run_steps(60);
     assert!(says(&window, "line 3: no definition for `glow`"));
-    assert!(window.harness.query_by_label("Check Again").is_none());
+    assert!(window.harness.query_by_label("Check again").is_none());
 }

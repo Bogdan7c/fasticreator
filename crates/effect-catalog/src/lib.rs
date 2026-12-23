@@ -4,6 +4,7 @@
 //! запись в проект, и ключи анимации, поэтому всё ссылается на постоянный [`Id`] ручки: новое
 //! название или другой порядок ничего не ломают.
 pub mod built_in;
+mod changes;
 mod description;
 mod files;
 mod fingerprint;
@@ -13,6 +14,7 @@ mod pass;
 mod settings;
 mod value;
 
+pub use changes::Changes;
 pub use description::{DescriptionError, FORMAT_VERSION, Problem};
 pub use files::EffectFiles;
 pub use fingerprint::Fingerprint;

@@ -26,6 +26,7 @@ impl EditorApp {
             || self.close == super::close::CloseState::AsksAboutExport
             || self.export_ui.is_open()
             || self.state.shortcuts_open()
+            || self.state.effect_source.is_some()
     }
 
     fn keyboard_owner(&self, context: &Context) -> KeyboardOwner {

@@ -1,5 +1,6 @@
 //! Слова о пробе незнакомых эффектов.
 use crate::effect_trial::Refusal;
+use effect_catalog::Effect;
 use std::time::Duration;
 
 pub(crate) const EFFECT_IS_CHECKED: &str = "Checking this effect. It appears when it is ready.";
@@ -79,3 +80,34 @@ pub(crate) fn own_refusal_text(refusal: &Refusal) -> String {
 }
 
 pub(crate) const EFFECT_IS_GONE: &str = "This effect is no longer in the library.";
+
+pub(crate) const NO_EFFECTS_FOLDER: &str = "There is no home folder to keep effects in.";
+pub(crate) const OTHER_VERSION: &str = "The library has a different version of this effect.";
+
+/// Что изменится, если взять из библиотеки версию `next`.
+pub(crate) fn version_changes_text(now: &Effect, next: &Effect) -> String {
+    let changes = now.changes_to(next);
+    let mut lines = Vec::new();
+    if now.version() != next.version() {
+        // Номер ставит автор, и его может не быть у любой из версий.
+        let number = |effect: &Effect| effect.version().unwrap_or("without a number").to_owned();
+        lines.push(format!("Version: {} → {}", number(now), number(next)));
+    }
+    if changes.draws_differently {
+        lines.push("It draws the picture differently.".to_owned());
+    }
+    for (title, knobs) in [
+        ("New settings", changes.added),
+        ("Settings that no longer work", changes.removed),
+        ("Settings with other limits or defaults", changes.retuned),
+    ] {
+        if !knobs.is_empty() {
+            let names: Vec<_> = knobs.iter().map(|knob| knob.name()).collect();
+            lines.push(format!("{title}: {}", names.join(", ")));
+        }
+    }
+    if lines.is_empty() {
+        lines.push("Only its description has changed.".to_owned());
+    }
+    lines.join("\n")
+}

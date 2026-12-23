@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
+use crate::effect_library::EffectLibrary;
 use crate::model::clip_style::{ClipStyle, CropEdge, ObjectAlignment};
 use crate::model::effects::EffectTarget;
 use crate::model::ids::EffectId;
@@ -52,7 +53,8 @@ pub(crate) struct ToolPanels<'a> {
     pub(crate) titles: titles::TitlePanel<'a>,
     /// Как идёт очистка голоса.
     pub(crate) cleaning: &'a voice::CleaningViews,
-    pub(crate) effect_notes: &'a HashMap<EffectId, EffectNote>,
+    pub(crate) effects: &'a EffectLibrary,
+    pub(crate) effect_notes: &'a HashMap<EffectId, Vec<EffectNote>>,
 }
 
 /// Нарисовать контекстный инспектор поверх свежего selection view.
@@ -65,6 +67,7 @@ pub(crate) fn show(
         masks,
         titles: title_panel,
         cleaning,
+        effects,
         effect_notes,
     }: ToolPanels<'_>,
     // Эффект, который только что добавили.
@@ -119,6 +122,7 @@ pub(crate) fn show(
             creative::EffectTools {
                 masks,
                 notes: effect_notes,
+                library: effects,
             },
             reveal.map(|(_, effect)| effect),
             availability,
@@ -152,7 +156,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         seek,
         mask,
         title,
-        check_effect,
+        effect,
         preview,
         play,
         request,
@@ -175,7 +179,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         seek,
         mask,
         title,
-        check_effect,
+        effect,
         preview,
         play,
         request,

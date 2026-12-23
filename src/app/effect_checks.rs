@@ -2,8 +2,8 @@
 use super::EditorApp;
 use crate::{
     effect_trial::{EffectStanding, Refusal, unfamiliar_effects},
-    model::{creative::EffectKind, ids::EffectId, project::Project},
-    state::effect_note::{EffectNote, NoteAction},
+    model::{creative::EffectKind, project::Project},
+    state::effect_note::{EffectAction, EffectNote},
     ui::notices,
 };
 use media_engine::{effect_cost::EffectCost, timeline::PixelSize};
@@ -29,15 +29,27 @@ impl EditorApp {
         let clips = selected.filter_map(|clip| document.clip(*clip));
         let instances = clips.flat_map(|clip| clip.effects().instances());
         let notes = instances.filter_map(|instance| {
-            let settings = instance.kind().settings()?;
-            let standing = self.playback.effect_standing(settings.effect())?;
-            Some((instance.id(), self.effect_note(standing)?))
+            let notes = self.effect_notes(instance.kind());
+            (!notes.is_empty()).then_some((instance.id(), notes))
         });
         self.state.effect_notes = notes.collect();
     }
 
+    fn effect_notes(&self, kind: &EffectKind) -> Vec<EffectNote> {
+        let settings = kind.settings();
+        let standing = settings.and_then(|it| self.playback.effect_standing(it.effect()));
+        let trial = standing.and_then(|standing| self.trial_note(standing));
+        let other = self.state.effects.other_version(kind);
+        let update = other.map(|other| EffectNote {
+            text: notices::OTHER_VERSION.to_owned(),
+            details: settings.map(|now| notices::version_changes_text(now.effect(), other)),
+            action: Some(EffectAction::Update),
+        });
+        trial.into_iter().chain(update).collect()
+    }
+
     /// `None`: эффект проверен и успевает за проигрыванием, говорить не о чем.
-    fn effect_note(&self, standing: &EffectStanding) -> Option<EffectNote> {
+    fn trial_note(&self, standing: &EffectStanding) -> Option<EffectNote> {
         match standing {
             EffectStanding::Checking => Some(EffectNote::plain(notices::EFFECT_IS_CHECKED)),
             EffectStanding::Passed(cost) => {
@@ -50,7 +62,7 @@ impl EditorApp {
                 action: match refusal {
                     // Тот же код на том же драйвере даст тот же ответ.
                     Refusal::Broken { .. } => None,
-                    Refusal::Interrupted | Refusal::NotStarted(_) => Some(NoteAction::CheckAgain),
+                    Refusal::Interrupted | Refusal::NotStarted(_) => Some(EffectAction::CheckAgain),
                 },
             }),
         }
@@ -76,17 +88,6 @@ impl EditorApp {
             assert!(std::time::Instant::now() < deadline, "проба не кончается");
             std::thread::sleep(Duration::from_millis(1));
             self.follow_effect_trials();
-        }
-    }
-
-    /// Проверяет эффект заново по просьбе человека.
-    pub(super) fn check_effect_again(&mut self, effect: EffectId) {
-        let mut clips = self.controller.document().clips_everywhere();
-        let instance = clips.find_map(|clip| clip.effects().instance(effect));
-        let settings = instance.and_then(|instance| instance.kind().settings());
-        if let Some(settings) = settings {
-            let effect = settings.effect().clone();
-            self.playback.check_effect_again(effect);
         }
     }
 }

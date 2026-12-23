@@ -10,6 +10,7 @@ use super::selection_view::{InspectorSelection, PropertyValue, TRACK_LOCKED_REAS
 use crate::config::AppConfig;
 use crate::editor::EditorCommand;
 use crate::editor::transition_edit::{longest_transition, remove_transition, resize_transition};
+use crate::effect_library::EffectLibrary;
 use crate::model::creative::{
     EffectInstance, EffectKind, EffectPlacement, Transition, TransitionKind,
 };
@@ -18,7 +19,9 @@ use crate::model::ids::{ClipId, EffectId, TransitionId};
 use crate::model::mask::MaskOwner;
 use crate::model::project::{Clip, LinkPolicy, Project, Track};
 use crate::model::time::Time;
-use crate::state::effect_note::{EffectNote, NoteAction};
+use crate::state::effect_note::EffectNote;
+use crate::ui::effect_menu;
+use crate::widgets::button::{ButtonLook, labelled_button};
 use crate::widgets::chrome::SliderScale;
 use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_with};
 use crate::widgets::control::{Availability, Selection};
@@ -30,12 +33,14 @@ use std::collections::HashMap;
 /// Самый длинный переход, который предлагает ползунок.
 const MAX_TRANSITION_SECONDS: f64 = 5.0;
 const ICON_BUTTON: f32 = 20.0;
+const EFFECT_MENU_WIDTH: f32 = 180.0;
 
 /// Что инспектору эффектов нужно знать кроме самого клипа.
 #[derive(Clone, Copy)]
 pub(super) struct EffectTools<'a> {
     pub(super) masks: MaskPanel<'a>,
-    pub(super) notes: &'a HashMap<EffectId, EffectNote>,
+    pub(super) notes: &'a HashMap<EffectId, Vec<EffectNote>>,
+    pub(super) library: &'a EffectLibrary,
 }
 
 /// Эффекты одного клипа в порядке применения.
@@ -76,10 +81,11 @@ pub(super) fn show_effect_stack(
                 instance,
                 neighbours: &neighbours,
                 masks,
+                library: tools.library,
             };
             effect_header(ui, config, &row, availability, edits);
-            if let Some(note) = tools.notes.get(&instance.id()) {
-                show_note(ui, config, instance.id(), note, edits);
+            for note in tools.notes.get(&instance.id()).into_iter().flatten() {
+                show_note(ui, config, instance.id(), note, availability, edits);
             }
             effect_parameters(ui, config, selection, clip, instance, availability, edits);
             let owner = MaskOwner::Effect(instance.id());
@@ -104,6 +110,7 @@ struct EffectRow<'a> {
     instance: &'a EffectInstance,
     neighbours: &'a Neighbours,
     masks: MaskPanel<'a>,
+    library: &'a EffectLibrary,
 }
 
 fn effect_header(
@@ -117,6 +124,7 @@ fn effect_header(
         instance,
         neighbours,
         masks,
+        library,
         ..
     } = *effect_row;
     let clip = effect_row.clip.id();
@@ -158,6 +166,7 @@ fn effect_header(
                     });
                 }
             }
+            show_effect_menu(end, config, instance, library, availability, edits);
             // Маска ограничивает место на картинке: у звукового эффекта его нет.
             if accepts_masks {
                 let hint = "Limit the effect with a mask";
@@ -180,22 +189,69 @@ fn effect_header(
     }
 }
 
-/// Пояснение пробы: эффект проверяется, тяжёлый или выключен.
+/// Кнопка с меню эффекта. Нечего предложить — нет и кнопки.
+fn show_effect_menu(
+    ui: &mut Ui,
+    config: &AppConfig,
+    instance: &EffectInstance,
+    library: &EffectLibrary,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    let mut offers = library.offers_for_placed(instance.kind());
+    if !availability.is_enabled() {
+        // На запертой дорожке эффект не меняется, но посмотреть и забрать его можно.
+        offers.retain(|offer| !offer.changes_the_clip());
+    }
+    if offers.is_empty() {
+        return;
+    }
+    let hint = "More effect actions";
+    let button = icon_response(ui, IconKind::Menu, hint, Availability::enabled(), config);
+    Popup::menu(&button).show(|menu| {
+        menu.set_min_width(EFFECT_MENU_WIDTH);
+        menu.spacing_mut().item_spacing.y = 2.0;
+        if let Some(action) = effect_menu::rows(menu, &offers, config) {
+            edits.effect = Some((instance.id(), action));
+        }
+    });
+}
+
+/// Пояснение: эффект проверяется, тяжёлый, выключен или есть другая его версия.
 fn show_note(
     ui: &mut Ui,
     config: &AppConfig,
     effect: EffectId,
     note: &EffectNote,
+    availability: Availability,
     edits: &mut Edits,
 ) {
     let shown = ui.colored_label(config.theme.text_secondary, &note.text);
-    if let Some(details) = &note.details {
+    let details = note.details.as_deref();
+    if let Some(details) = details {
         shown.on_hover_text(details);
     }
-    if let Some(NoteAction::CheckAgain) = note.action
-        && ui.button("Check Again").clicked()
-    {
-        edits.check_effect = Some(effect);
+    let Some(action) = note.action else {
+        return;
+    };
+    let allowed = if action.changes_the_clip() {
+        availability
+    } else {
+        Availability::enabled()
+    };
+    let button = labelled_button(
+        ui,
+        None,
+        action.label(),
+        ButtonLook::Raised,
+        allowed,
+        config,
+    );
+    if button.clicked() {
+        edits.effect = Some((effect, action));
+    }
+    if let Some(details) = details {
+        button.on_hover_text(details);
     }
 }
 

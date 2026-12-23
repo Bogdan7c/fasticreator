@@ -30,6 +30,10 @@ pub trait FilePicker: Send + Sync {
     /// Куда записать готовое видео. О замене файла спрашивает сам диалог.
     fn pick_video_to_save(&self, suggested: &Path) -> Option<PathBuf>;
     fn pick_subtitles_to_save(&self, suggested: &Path) -> Option<PathBuf>;
+    /// Папка, внутрь которой что-то положат. Подставному выбору она обычно не нужна.
+    fn pick_folder(&self) -> Option<PathBuf> {
+        None
+    }
 }
 
 // Расширения материала, которые предлагает диалог импорта.
@@ -116,6 +120,10 @@ impl FilePicker for SystemFilePicker {
         self.dialog()
             .add_filter("Fonts", &["ttf", "otf", "ttc", "otc"])
             .pick_file()
+    }
+
+    fn pick_folder(&self) -> Option<PathBuf> {
+        self.dialog().pick_folder()
     }
 
     fn pick_video_to_save(&self, suggested: &Path) -> Option<PathBuf> {

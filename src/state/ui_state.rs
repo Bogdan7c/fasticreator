@@ -3,6 +3,7 @@
 
 // Импортируем подсостояния зон окна.
 use super::effect_note::EffectNote;
+use super::effect_source::EffectSource;
 use super::sequence::SequenceTrail;
 use super::speech_selection::SpeechSelection;
 use super::transcript::TranscriptView;
@@ -72,8 +73,10 @@ pub struct UiState {
     pub balance_progress: Option<f32>,
     /// Очистка голоса выбранных клипов, у которых она ещё не готова.
     pub voice_cleaning: HashMap<ClipId, VoiceCleaningView>,
-    /// Пояснения к эффектам выбранных клипов, которым понадобилась проба.
-    pub effect_notes: HashMap<EffectId, EffectNote>,
+    /// Пояснения к эффектам выбранных клипов: проба, цена, другая версия в библиотеке.
+    pub effect_notes: HashMap<EffectId, Vec<EffectNote>>,
+    /// Открытое окно с файлами эффекта.
+    pub effect_source: Option<EffectSource>,
     /// Речь монтажа текстом.
     pub transcript: TranscriptView,
     pub speech_selection: SpeechSelection,

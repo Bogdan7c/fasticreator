@@ -8,6 +8,7 @@ use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::ids::EffectId;
 use crate::model::time::{Time, TimeRange};
+use crate::state::effect_note::EffectAction;
 use crate::theme::fonts;
 use crate::ui::editor_request::EditorActionRequest;
 use crate::widgets::chrome::{
@@ -83,8 +84,8 @@ pub(super) struct Edits {
     pub(super) seek: Option<Time>,
     pub(super) mask: Option<MaskRequest>,
     pub(super) title: Option<TitleRequest>,
-    /// Эффект, который просят проверить заново.
-    pub(super) check_effect: Option<EffectId>,
+    /// Что просят сделать с эффектом, кроме правки ручек.
+    pub(super) effect: Option<(EffectId, EffectAction)>,
     pub(super) preview: Option<LivePreview>,
     /// Отрезок монтажа, который нужно проиграть: показать анимацию.
     pub(super) play: Option<TimeRange>,

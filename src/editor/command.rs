@@ -4,6 +4,9 @@
 //! лежит клип и в каком поле хранится значение. Объекты адресуются устойчивыми идентификаторами,
 //! поэтому команда, собранная до изменения документа, не попадёт «в соседний» объект.
 
+use effect_catalog::Effect;
+use std::sync::Arc;
+
 use crate::model::project::NewTrackPlace;
 use crate::model::sound_care::VoiceCare;
 use crate::model::speed_curve::SpeedRendering;
@@ -308,6 +311,16 @@ pub enum EditorCommand {
         clip: ClipId,
         effect: EffectId,
         kind: EffectKind,
+    },
+    /// Сменить код эффекта, оставив его ручки, ключи и маски.
+    ChangeEffectCode {
+        clip: ClipId,
+        effect: EffectId,
+        code: Arc<Effect>,
+    },
+    /// Перевести на этот код все эффекты проекта с таким же именем.
+    UpdateEffectEverywhere {
+        code: Arc<Effect>,
     },
     // Убрать только названный instance из стека.
     RemoveClipEffect {

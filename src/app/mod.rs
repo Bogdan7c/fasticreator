@@ -12,6 +12,7 @@ use egui::{Key, Modifiers, ViewportCommand};
 use crate::config::{AppConfig, AppTheme};
 use crate::editor::CompoundEdit;
 use crate::model::project::SequenceId;
+use crate::state::effect_note::EffectSubject;
 use crate::state::sequence::SequenceTrail;
 use crate::theme::ThemeMode;
 // Импортируем владельца документа, действия интерфейса и итоги истории правок:
@@ -59,6 +60,7 @@ use presentation::FramePresentation;
 use library_media::LibraryMediaPresentation;
 // Подмодуль выбора файла проекта: системный диалог и подставной выбор в тестах.
 mod balance_actions;
+mod effect_actions;
 mod effect_checks;
 mod file_dialogs;
 mod file_requests;
@@ -608,6 +610,7 @@ impl EditorApp {
         self.show_export_close_question(ui);
         // Справка shortcuts тоже является modal и потому рисуется выше обычных панелей.
         self.show_shortcuts_dialog(ui);
+        self.show_effect_source(ui);
         self.show_dialog_wait(ui);
         self.show_drop_hint(ui);
         // После панелей закрываем жест, который никто не подтвердил: объект мог исчезнуть из кадра.
@@ -1355,6 +1358,9 @@ impl EditorApp {
                 LibraryAction::AddEffectLayer { entry } => self.add_layer_at_playhead(entry),
                 LibraryAction::AddClipEffect { effect } => self.add_library_effect(effect),
                 LibraryAction::OpenEffectFolder(folder) => self.open_effect_folder(folder),
+                LibraryAction::UseEffect { effect, action } => {
+                    self.apply_effect_action(EffectSubject::Library(effect), action)
+                }
                 LibraryAction::CheckEffectAgain { folder } => self.check_own_effect_again(&folder),
                 // Transition provider не угадывает boundary: Project выводит его по selected IDs.
                 LibraryAction::AddTransition { kind } => self.add_transition_to_selection(kind),

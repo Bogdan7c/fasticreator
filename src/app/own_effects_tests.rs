@@ -16,16 +16,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-const NAME: &str = "Anamorphic flare";
+pub(in crate::app) const NAME: &str = "Anamorphic flare";
 
 /// Окно с открытой вкладкой эффектов и папкой, за которой следит настоящий поток.
-struct Shop {
-    window: Window,
-    folder: TempDir,
+pub(in crate::app) struct Shop {
+    pub window: Window,
+    pub folder: TempDir,
 }
 
 impl Shop {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let folder = TempDir::new("own-effects");
         let mut window = Window::new();
         window.harness.set_size(egui::Vec2::new(1360.0, 1500.0));
@@ -37,13 +37,13 @@ impl Shop {
         Self { window, folder }
     }
 
-    fn put(&self, change: impl Fn(&str) -> String) {
+    pub fn put(&self, change: impl Fn(&str) -> String) {
         let mut files = sample_files();
         files.description = change(&files.description);
         write_effect(&self.folder.file("flare"), &files);
     }
 
-    fn wait(&mut self, what: &str, is_done: impl Fn(&Window) -> bool) {
+    pub fn wait(&mut self, what: &str, is_done: impl Fn(&Window) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(10);
         while !is_done(&self.window) {
             assert!(Instant::now() < deadline, "не дождались: {what}");
@@ -52,8 +52,14 @@ impl Shop {
         }
     }
 
-    fn has_tile(window: &Window, name: &str) -> bool {
-        window.harness.query_by_label(name).is_some()
+    pub fn has_tile(window: &Window, name: &str) -> bool {
+        {
+            // Имя есть и в инспекторе, но кнопка с ним — только плитка.
+            let mut tiles = window
+                .harness
+                .query_all_by_role_and_label(Role::Button, name);
+            tiles.next().is_some()
+        }
     }
 
     fn problem(window: &Window) -> Option<String> {
@@ -62,7 +68,7 @@ impl Shop {
     }
 
     /// Нажимает плитку, когда выделен клип, и отдаёт этот клип.
-    fn put_on_a_clip(&mut self) -> ClipId {
+    pub fn put_on_a_clip(&mut self) -> ClipId {
         let clip = self.window.video(0);
         self.window.app().state.select_clip(clip);
         self.window.settle();
@@ -77,7 +83,7 @@ impl Shop {
     }
 
     /// Сколько эффектов клипа получил движок.
-    fn drawn(&self, clip: ClipId) -> usize {
+    pub fn drawn(&self, clip: ClipId) -> usize {
         let playback = self.window.harness.state().fake_playback();
         let timeline = playback.state().timeline.clone();
         let shown = timeline.visual_clip(clip.value()).unwrap();

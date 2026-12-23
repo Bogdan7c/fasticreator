@@ -72,6 +72,15 @@ impl EffectKind {
         }
     }
 
+    /// Постоянное имя эффекта. `None` — это таблица цвета или имя негодное.
+    pub fn catalog_id(&self) -> Option<Id> {
+        match self {
+            Self::Catalog(settings) => Some(settings.effect().id()),
+            Self::Lut(_) => None,
+            Self::Unknown(effect) => Id::new(&effect.kind_id),
+        }
+    }
+
     /// Ручки эффекта в порядке показа.
     pub fn knobs(&self) -> &[Knob] {
         self.settings()
@@ -343,6 +352,21 @@ impl EffectStack {
             instance.keyframes = EffectKeyframes::default();
         }
         instance.kind = kind;
+        Some(true)
+    }
+
+    /// Меняет код эффекта. Ручки, ключи и маски остаются: то, чего в новой версии нет, хранится
+    /// и вернётся вместе с прежней. `None` — такого эффекта в стеке нет.
+    pub(crate) fn change_code(&mut self, id: EffectId, code: &Arc<Effect>) -> Option<bool> {
+        let instance = self.instance_mut(id)?;
+        let values = match &instance.kind {
+            EffectKind::Catalog(settings) if settings.effect() == code => return Some(false),
+            EffectKind::Catalog(settings) => settings.values().clone(),
+            EffectKind::Unknown(effect) => effect.values.clone(),
+            // У таблицы цвета своего кода нет.
+            EffectKind::Lut(_) => return Some(false),
+        };
+        instance.kind = EffectKind::Catalog(Settings::restored(Arc::clone(code), values));
         Some(true)
     }
 

@@ -4,11 +4,14 @@
 //! библиотеку он попадает, когда пройдёт пробу. Поэтому неудачная правка файла не отнимает
 //! прежнюю рабочую версию, а только показывает рядом, что с новой не так.
 mod folder;
+mod offers;
 mod reading;
+mod writing;
 
 pub(crate) use folder::{EffectFolder, Found, Snapshot};
+pub(crate) use writing::write;
 
-use crate::model::effects::BuiltInEffect;
+use crate::model::{creative::EffectKind, effects::BuiltInEffect};
 use effect_catalog::{Effect, EffectTarget, Id, built_in};
 use std::{path::PathBuf, sync::Arc};
 
@@ -81,6 +84,35 @@ impl EffectLibrary {
     pub fn own_effect(&self, id: Id) -> Option<&OwnEffect> {
         let is_it = |own: &&OwnEffect| own.effect().is_some_and(|effect| effect.id() == id);
         self.own.iter().find(is_it)
+    }
+
+    /// Другая версия этого же эффекта. `None` — в библиотеке ровно такой или никакого.
+    pub fn other_version(&self, kind: &EffectKind) -> Option<&Arc<Effect>> {
+        let ours = self.effect(kind.catalog_id()?)?;
+        let is_same = kind.settings().is_some_and(|it| it.effect() == ours);
+        (!is_same).then_some(ours)
+    }
+
+    /// Свободное имя для копии эффекта `id`.
+    pub fn free_copy_id(&self, id: Id) -> Option<Id> {
+        const SUFFIX: &str = "-copy";
+        // Место под номер копии: имя целиком не длиннее предела.
+        const ROOM: usize = SUFFIX.len() + 4;
+        let base = id.as_str().split(SUFFIX).next().unwrap_or_default();
+        let base = &base[..base.len().min(Id::MAX_LENGTH - ROOM)];
+        (1..1000).find_map(|number| {
+            let name = match number {
+                1 => format!("{base}{SUFFIX}"),
+                number => format!("{base}{SUFFIX}-{number}"),
+            };
+            let id = Id::new(&name)?;
+            let mut known = self
+                .own
+                .iter()
+                .flat_map(|own| [&own.working, &own.candidate]);
+            let is_taken = known.any(|it| it.as_ref().is_some_and(|it| it.id() == id));
+            (!is_taken && self.effect(id).is_none()).then_some(id)
+        })
     }
 
     pub fn unreadable(&self) -> Option<&str> {

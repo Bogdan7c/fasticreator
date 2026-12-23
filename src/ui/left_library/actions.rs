@@ -15,6 +15,7 @@ use crate::model::ids::{CompoundId, MediaId};
 use crate::model::project::{Material, SourceEdit};
 use crate::model::speech_fixes::SpeechFix;
 use crate::model::time::{Time, TimeRange};
+use crate::state::effect_note::EffectAction;
 use crate::state::speech_gaps::{CutGap, GapKey, GapRules};
 use crate::state::speech_selection::WordSpan;
 use crate::title_styles::StylePlace;
@@ -139,6 +140,11 @@ pub enum LibraryAction {
         entry: CreativeEntry,
     },
     Transcript(TranscriptAction),
+    /// Пункт меню эффекта, который лежит в библиотеке.
+    UseEffect {
+        effect: Id,
+        action: EffectAction,
+    },
     /// Показать папку эффектов или папку одного из них.
     OpenEffectFolder(EffectPlace),
     /// Повторить оборвавшуюся пробу эффекта из папки `folder`.

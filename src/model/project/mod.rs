@@ -168,6 +168,16 @@ pub enum EditOutcome {
     Unchanged,
 }
 
+impl EditOutcome {
+    pub(crate) const fn of(changed: bool) -> Self {
+        if changed {
+            Self::Changed
+        } else {
+            Self::Unchanged
+        }
+    }
+}
+
 // Состояние дорожки, которое просит применить интерфейс.
 // Вариант называет, чем именно управляет кнопка заголовка, а значение — целевое состояние.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -7,6 +7,7 @@ use crate::{
 };
 use anyhow::Context as _;
 use media_engine::playback::Wake;
+use std::path::Path;
 
 const EFFECTS_FOLDER: &str = "effects";
 
@@ -51,24 +52,27 @@ impl EditorApp {
     }
 
     pub(super) fn open_effect_folder(&mut self, place: EffectPlace) {
-        let path = match &place {
-            EffectPlace::Library => self.effect_folder.as_ref().map(EffectFolder::path),
-            EffectPlace::Effect(path) => Some(path.as_path()),
-        };
-        let opened = path.map(self.folder_opener);
-        match opened {
-            Some(Ok(())) => {}
-            Some(Err(error)) => {
-                let text = format!("The folder could not be opened: {error}.");
-                self.state.notify(text);
+        let path = match place {
+            EffectPlace::Library => {
+                let home = self.effect_folder.as_ref().map(EffectFolder::path);
+                home.map(Path::to_owned)
             }
-            None => self
-                .state
-                .notify("There is no home folder to keep effects in."),
+            EffectPlace::Effect(path) => Some(path),
+        };
+        match path {
+            Some(path) => self.show_folder(&path),
+            None => self.state.notify(notices::NO_EFFECTS_FOLDER),
+        }
+    }
+
+    pub(super) fn show_folder(&mut self, folder: &Path) {
+        if let Err(error) = (self.folder_opener)(folder) {
+            let text = format!("The folder could not be opened: {error}.");
+            self.state.notify(text);
         }
     }
 }
 
 #[cfg(test)]
 #[path = "own_effects_tests.rs"]
-mod tests;
+pub(super) mod tests;
