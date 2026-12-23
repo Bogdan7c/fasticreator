@@ -49,6 +49,7 @@ document_id!(LinkGroupId, "связь клипов одного материал
 // Объявляем identifier одного effect instance в стеке клипа.
 document_id!(EffectId, "экземпляр эффекта клипа");
 document_id!(FolderId, "папка правок клипа");
+document_id!(ShareId, "правка, общая для нескольких клипов");
 document_id!(MaskId, "маска клипа или эффекта");
 // Объявляем identifier перехода на границе двух клипов.
 document_id!(TransitionId, "переход на границе клипов");
@@ -71,6 +72,7 @@ pub enum IdKind {
     // Идентификатор конкретного instance effect: порядок стека не служит его адресом.
     Effect,
     EffectFolder,
+    SharedEffect,
     Mask,
     // Идентификатор перехода между конкретными клипами.
     Transition,
@@ -138,6 +140,10 @@ impl IdAllocator {
 
     pub fn folder(&mut self) -> FolderId {
         FolderId::from_value(self.take())
+    }
+
+    pub fn share(&mut self) -> ShareId {
+        ShareId::from_value(self.take())
     }
 
     pub fn mask(&mut self) -> MaskId {

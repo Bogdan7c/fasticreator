@@ -151,13 +151,39 @@ impl Clip {
     }
 }
 
+impl Clip {
+    /// Чьи маски меняет `edit`: эффекта или самого клипа.
+    fn mask_owner(&self, edit: &MaskEdit) -> Option<MaskOwner> {
+        let changed = match edit {
+            MaskEdit::Add { owner, .. } => return Some(*owner),
+            MaskEdit::Remove { mask }
+            | MaskEdit::Settings { mask, .. }
+            | MaskEdit::Values { mask, .. }
+            | MaskEdit::Shape { mask, .. }
+            | MaskEdit::Points { mask, .. } => *mask,
+        };
+        let mut masks = self.all_masks();
+        masks.find_map(|(owner, mask)| (mask.id() == changed).then_some(owner))
+    }
+}
+
 impl Project {
-    /// Правит маски одного клипа. Правка удаётся целиком или ничего не меняет.
+    /// Правит маски клипа или его эффекта. Правка удаётся целиком или ничего не меняет.
     pub fn edit_clip_mask(
         &mut self,
         clip: ClipId,
         edit: MaskEdit,
     ) -> Result<EditOutcome, ClipOpError> {
+        let owner = self.clip(clip).and_then(|clip| clip.mask_owner(&edit));
+        match owner {
+            Some(MaskOwner::Effect(effect)) => {
+                self.edit_shared(clip, effect, |project| project.edit_own_mask(clip, edit))
+            }
+            Some(MaskOwner::Clip) | None => self.edit_own_mask(clip, edit),
+        }
+    }
+
+    fn edit_own_mask(&mut self, clip: ClipId, edit: MaskEdit) -> Result<EditOutcome, ClipOpError> {
         // Счётчик номеров — часть документа: правка без новой маски не должна его сдвигать.
         let mut ids = self.ids.clone();
         let adds = matches!(edit, MaskEdit::Add { .. });

@@ -139,9 +139,9 @@ fn a_title_is_corrected_too() {
     assert!(has(&window, "Color correction") && has(&window, "Exposure"));
 }
 
-/// У нескольких клипов общей коррекции нет, и вкладка говорит об этом, а не показывает пустоту.
+/// Нескольким клипам вкладка предлагает общую коррекцию.
 #[test]
-fn several_clips_have_no_common_correction() {
+fn several_clips_are_offered_a_common_correction() {
     let mut window = Window::new();
     let clip = window.video(0);
     window.app().state.select_clip(clip);
@@ -151,8 +151,7 @@ fn several_clips_have_no_common_correction() {
     window.app().state.set_selection(&clips, false);
     window.settle();
     window.open_inspector_tab("Color");
-    assert!(has(&window, "Select a single clip to correct its color."));
-    assert!(!has(&window, "Exposure"));
+    assert!(has(&window, "Color correction") && has(&window, "Exposure"));
 }
 
 /// Запертую дорожку не поправить ни с одной вкладки, а посмотреть сведения можно.

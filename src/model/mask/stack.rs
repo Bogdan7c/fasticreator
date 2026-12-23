@@ -45,6 +45,32 @@ impl MaskStack {
         copy
     }
 
+    /// Перенимает маски общей правки. `before` — номера её масок до изменения: своя маска на том
+    /// же месте — та же самая маска другого клипа, и её ключи остаются при ней.
+    pub(crate) fn follow(&mut self, edited: &Self, before: &[MaskId], ids: &mut IdAllocator) {
+        let mut own: Vec<_> = self.masks.drain(..).map(Some).collect();
+        for mask in &edited.masks {
+            let place = before.iter().position(|id| *id == mask.id);
+            let same = place.and_then(|index| own.get_mut(index)?.take());
+            self.masks.push(match same {
+                Some(mut same) => {
+                    same.take_constants_of(mask);
+                    same
+                }
+                None => {
+                    let mut added = mask.clone();
+                    added.id = ids.mask();
+                    added.forget_animation();
+                    added
+                }
+            });
+        }
+    }
+
+    pub(crate) fn forget_animation(&mut self) {
+        self.masks.iter_mut().for_each(Mask::forget_animation);
+    }
+
     pub fn is_animated(&self) -> bool {
         self.masks.iter().any(|mask| mask.keyframes.is_animated())
     }

@@ -4,11 +4,12 @@
 //! capabilities и mixed values, `sections` рисует только уместные контролы, а возвращённые
 //! действия исполняет `EditorApp` через `EditorController`.
 
+/// Наборы настроек эффектов.
+mod applies_to;
 /// Режим наложения с показом по наведению.
 mod blend;
 mod color_button;
 mod compound;
-/// Наборы настроек эффектов.
 mod effect_list;
 mod effect_presets;
 /// Сведения о клипе и файле.

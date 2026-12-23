@@ -107,17 +107,17 @@
     },
     {
       "file": "easing-menu.png",
-      "sha256": "145330f030ec4810fbdf0dfe2ce2f1c78d382cbf4a75e491b06ed73ba1efb01f",
+      "sha256": "57018952ab3388655e00d7572d82e81b0dd2ce68d1a31562f95f79a289cf2222",
       "pixels": "1360x780"
     },
     {
       "file": "effect-knobs.png",
-      "sha256": "598b915eaa5fc7f5195b0569073eea460be7dd66f268255ba4e8b62115407718",
+      "sha256": "31f0c6c8bb68ec18900affb77a203de36e977c3218a667676b7e2aaa56e46540",
       "pixels": "1360x1240"
     },
     {
       "file": "effects.png",
-      "sha256": "1ce6e697565696ae8722ed949caf449ef59b694b3896ba7624833849e0cd7c05",
+      "sha256": "65eb76d8261451f796352aaaef10b780e0ecdee48a944021f524f0ee1e90f1d9",
       "pixels": "1360x780"
     },
     {
@@ -212,7 +212,7 @@
     },
     {
       "file": "keyframes.png",
-      "sha256": "76a8642c956f30ee6e2b49318e761addb5edec8e544b7670d64a40645839d8b8",
+      "sha256": "f46862bd707b1853b6b2a0d1f46e8fd12dceffd1e9a414e4fdbebf032486fa20",
       "pixels": "1360x780"
     },
     {
@@ -357,43 +357,48 @@
     },
     {
       "file": "wheels.png",
-      "sha256": "0a1ab30d9c5b9ac7ae8844ceb87f9d4bf283f93cbce019bcee5089b14539c776",
+      "sha256": "a88f750c774b436cffb6559dddc93221d53cde8a232230f611ebe1746b79f810",
       "pixels": "1360x1100"
     },
     {
       "file": "light-wheels.png",
-      "sha256": "5c21ab4afe5b7a77d8aa6be034840c158ead7b95ddb3ed54f7b4c9e0e00e8a78",
+      "sha256": "6fc04273fa9281246eb4e14237d0106db2c363c3c4565441ad2187cf697e49d1",
       "pixels": "1360x1100"
     },
     {
       "file": "wheels-low-window.png",
-      "sha256": "83af8efd8709b99b1a7fe6ddf0a24bb23947271599713acd50384961cd381158",
+      "sha256": "f4098573e1e7d1df4618b3beaae255b303425857c2587572d9a4f5da2c271ed2",
       "pixels": "1280x640"
     },
     {
       "file": "curve-knobs.png",
-      "sha256": "96e8bc5a80323159619f443a1621820ab22320d51dc2dcbf2b05bb5a80c92c4c",
+      "sha256": "39092b809a49bd5b208e8b55144c7961f866a47201dba1ac52bd4218c9e21186",
       "pixels": "1360x1100"
     },
     {
       "file": "mesh-knobs.png",
-      "sha256": "9ed5863a4e5551d44cc1c67bb14259a8e5f742531b2dda87b8bd8ce3d23d24fb",
+      "sha256": "1fc978a3191dd90e1c882ce6a8c1f0281f5ae3894c9396f790008b429e0b53f4",
       "pixels": "1360x1100"
     },
     {
       "file": "gradient-knobs.png",
-      "sha256": "c41c97ab3447ba18273f63cddec4132e67c90df5ae92c5de5acdd369525f8fa2",
+      "sha256": "f9f76a9d5cfa993a0891396840fb21d4db951d2333eebcd6b0fe2af3c061e950",
       "pixels": "1360x1100"
     },
     {
       "file": "effect-folders.png",
-      "sha256": "0c5a094343b42f0fbca3e965cef25f8645ad36f1e14f60e5660c835615e77405",
+      "sha256": "e29aa53fffb4ed0563c154aea33e2827d874d71c93ce0b4cc8ba297723c5f4fe",
       "pixels": "1360x900"
     },
     {
       "file": "light-effect-folders.png",
-      "sha256": "0e33535360bbec7d68ff808a60493a91e14b46983c5d1d993cfa9813b84c6150",
+      "sha256": "b460c31d73c03d7c607475062a0e4cdf8970ac231e586f958cd354cebd14d4d7",
       "pixels": "1360x900"
+    },
+    {
+      "file": "shared-corrections.png",
+      "sha256": "335b68829d4c005e82771720a44391d78d2cdca653c3dc2cf78abac01df334f7",
+      "pixels": "1360x1100"
     }
   ],
   "branding_review": "Fasticut rename: all 34 candidates compared against the pre-rename HEAD rendered in the same environment. At 3% pixel tolerance, differences occur only in the bottom status bar. Geometry and interactions unchanged."

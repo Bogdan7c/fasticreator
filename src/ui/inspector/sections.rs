@@ -178,13 +178,6 @@ impl ShownTab<'_> {
         ui.add_space(4.0);
         source_color::show(ui, self.config, &part, self.availability, edits);
         self.effects(ui, &part, edits);
-        if part.single_clip().is_none() {
-            ui.add_space(8.0);
-            ui.colored_label(
-                self.config.theme.text_secondary,
-                "Select a single clip to correct its color.",
-            );
-        }
     }
 
     fn audio(&self, ui: &mut Ui, edits: &mut Edits) -> Option<EditorCommand> {

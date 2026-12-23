@@ -256,7 +256,8 @@ impl Project {
         spec: ClipSpec,
     ) -> Result<ClipId, ClipOpError> {
         // Собираем клип до изменения документа: отказ не оставит частичных правок.
-        let clip = Clip::from_spec(self.ids.clip(), spec);
+        let mut clip = Clip::from_spec(self.ids.clip(), spec);
+        self.dress_new_clip(&mut clip);
         // Единый internal путь вставки сохраняет одинаковые проверки и для обычного клипа,
         // и для полной копии, которую подготовил модельный clipboard.
         self.insert_prepared_clip(track_id, clip)

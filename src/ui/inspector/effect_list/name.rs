@@ -30,7 +30,7 @@ struct TypedName {
 
 impl EffectList<'_> {
     fn typing_key(&self) -> Id {
-        Id::new(("effect-name", self.clip.id()))
+        Id::new(("effect-name", self.clips.clip.id()))
     }
 
     pub(super) fn start_typing(&self, ui: &Ui, owner: Named, name: &str) {
@@ -79,12 +79,12 @@ impl EffectList<'_> {
     }
 
     fn rename(&self, owner: Named, typed: &str) -> Option<EditorCommand> {
-        let clip = self.clip.id();
+        let clip = self.clips.clip.id();
         let name = EffectName::new(typed);
         match owner {
             // Пустое поле или прежнее имя эффекта возвращают правке имя эффекта.
             Named::Effect(effect) => {
-                let instance = self.clip.effects().instance(effect);
+                let instance = self.clips.clip.effects().instance(effect);
                 let label = instance.map(|instance| instance.kind().label());
                 Some(EditorCommand::RenameClipEffect {
                     clip,

@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 
 // Импортируем стиль клипа: описание приносит его целиком.
 use crate::model::clip_style::ClipStyle;
-use crate::model::creative::{EffectKind, EffectStack, Joint, Transition};
+use crate::model::creative::{EffectInstance, EffectKind, EffectStack, Joint, Transition};
 use crate::model::keyframe::ClipKeyframes;
 use crate::model::text::TextPresentation;
 // Импортируем причину отказа модели: сюда приходят отказы источников.
@@ -62,6 +62,8 @@ pub struct SourceRestore {
     /// Неподвижная картинка.
     pub still: bool,
     pub color: SourceColor,
+    /// Общие правки файла для его клипов.
+    pub corrections: EffectStack,
     // Путь к файлу материала, если он записан в файле проекта.
     pub asset_path: Option<String>,
 }
@@ -244,7 +246,12 @@ impl Project {
                 // Старый файл не обязан знать геометрию source.
                 None => built,
             };
-            let built = built.with_color(source.color);
+            for effect in source.corrections.instances() {
+                claims.claim_effect(effect)?;
+            }
+            let built = built
+                .with_color(source.color)
+                .with_corrections(source.corrections);
             let built = match source.frame_rate {
                 Some(frame_rate) => built.with_frame_rate(frame_rate),
                 None => built,
@@ -347,10 +354,7 @@ impl Project {
                     claim_id(IdKind::EffectFolder, folder.id.value(), &mut claims.ids)?;
                 }
                 for effect in clip.effects.instances() {
-                    claim_id(IdKind::Effect, effect.id().value(), &mut claims.ids)?;
-                    for mask in effect.masks().masks() {
-                        claim_id(IdKind::Mask, mask.id().value(), &mut claims.ids)?;
-                    }
+                    claims.claim_effect(effect)?;
                 }
                 // Метка связи занимает номер в том же пространстве: иначе новая группа
                 // могла бы получить номер прежней и склеить несвязанные клипы.
@@ -514,6 +518,25 @@ struct Claims {
     groups: HashSet<u64>,
     /// Дорожки участников каждой группы: связь соединяет клипы разных дорожек.
     group_tracks: HashMap<u64, HashSet<TrackId>>,
+    /// Отметки общих правок: у копий одной правки она одна и та же.
+    shares: HashSet<u64>,
+}
+
+impl Claims {
+    fn claim_effect(&mut self, effect: &EffectInstance) -> Result<(), RestoreError> {
+        claim_id(IdKind::Effect, effect.id().value(), &mut self.ids)?;
+        for mask in effect.masks().masks() {
+            claim_id(IdKind::Mask, mask.id().value(), &mut self.ids)?;
+        }
+        let share = effect.shared().map(|shared| shared.id.value());
+        match share.filter(|share| !self.shares.contains(share)) {
+            Some(new) => {
+                self.shares.insert(new);
+                claim_id(IdKind::SharedEffect, new, &mut self.ids)
+            }
+            None => Ok(()),
+        }
+    }
 }
 
 // Занять номер за связью клипов: повтор метки у клипов одной группы — норма.
@@ -584,6 +607,7 @@ mod tests {
             color: Default::default(),
             still: false,
             // Путь запишем отдельным тестом.
+            corrections: Default::default(),
             asset_path: None,
         }
     }

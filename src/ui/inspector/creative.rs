@@ -2,6 +2,7 @@
 //!
 //! Ручки эффектов рисует [`super::knobs`] по их описанию.
 
+use super::applies_to::{self, EditedClips};
 use super::effect_list::EffectList;
 use super::effect_presets::{self, PresetMenu};
 use super::knob_owner::KnobOwner;
@@ -12,15 +13,13 @@ use super::masks::{MaskPanel, add_mask_menu, show_effect_masks};
 use super::rows::Edits;
 use super::selection_view::InspectorSelection;
 use crate::config::AppConfig;
-use crate::editor::EditorCommand;
 use crate::effect_library::EffectLibrary;
 use crate::effect_presets::EffectPresets;
 use crate::model::creative::{EffectInstance, EffectKind};
-use crate::model::effects::BuiltInEffect;
+use crate::model::effects::{BuiltInEffect, EffectTarget};
 use crate::model::ids::EffectId;
 use crate::model::mask::MaskOwner;
-use crate::model::project::Clip;
-use crate::state::effect_choice::{ChosenEffect, EffectChoice, is_correction, offers_correction};
+use crate::state::effect_choice::{ChosenEffect, EffectChoice, is_correction};
 use crate::state::effect_note::{EffectAction, EffectNote, EffectSubject};
 use crate::ui::effect_menu;
 use crate::widgets::button::{ButtonLook, labelled_button};
@@ -60,32 +59,37 @@ pub(super) fn show_effect_stack(
     availability: Availability,
     edits: &mut Edits,
 ) {
-    let Some(clip) = selection.single_clip() else {
+    let Some(clips) = EditedClips::of(selection) else {
         return;
     };
-    let Some(chosen) = tools.choice.of(clip) else {
+    let clip = clips.clip;
+    let instances = clip.effects().instances();
+    let chosen = chosen_of(tools.choice, &clips);
+    if chosen.is_none() && instances.is_empty() {
         return;
-    };
+    }
     let list = EffectList {
         config,
-        clip,
-        chosen: Some(chosen),
-        offers_correction: offers_correction(clip),
+        clips: &clips,
+        chosen,
+        offers_correction: offers_correction_to(&clips),
         availability,
     };
     ui.add_space(4.0);
     list.show(ui, edits);
+    let Some(chosen) = chosen else {
+        return;
+    };
     ui.add_space(8.0);
     ui.separator();
     ui.add_space(2.0);
     match chosen {
         ChosenEffect::Offered => {
             ui.push_id(FIRST_CORRECTION, |ui| {
-                show_offered_correction(ui, config, clip, tools.masks, availability, edits);
+                show_offered_correction(ui, config, &clips, tools.masks, availability, edits);
             });
         }
         ChosenEffect::Placed(effect) => {
-            let instances = clip.effects().instances();
             let Some(index) = instances.iter().position(|item| item.id() == effect) else {
                 return;
             };
@@ -95,39 +99,78 @@ pub(super) fn show_effect_stack(
             } else {
                 ("effect", effect.value())
             };
-            let owner = KnobOwner::Clip {
+            let opened = OpenedEffect {
                 selection,
-                clip,
+                clips: &clips,
                 instance,
+                is_revealed: reveal == Some(effect),
             };
             ui.push_id(scope, |ui| {
-                show_placed_effect(ui, config, owner, tools, reveal, availability, edits);
+                show_placed_effect(ui, config, &opened, tools, availability, edits);
             });
         }
     }
+}
+
+/// Какая правка открыта. У нескольких клипов открыть можно только ту, что есть у каждого.
+fn chosen_of(choice: &EffectChoice, clips: &EditedClips<'_>) -> Option<ChosenEffect> {
+    let remembered = choice.of(clips.clip);
+    let instances = clips.clip.effects().instances();
+    let is_common = |chosen: &ChosenEffect| match chosen {
+        ChosenEffect::Offered => false,
+        ChosenEffect::Placed(effect) => {
+            let mut instances = instances.iter();
+            instances.any(|it| it.id() == *effect && clips.all_have(it))
+        }
+    };
+    if clips.is_single() || remembered.as_ref().is_some_and(is_common) {
+        return remembered;
+    }
+    if offers_correction_to(clips) {
+        return Some(ChosenEffect::Offered);
+    }
+    let mut common = instances.iter().filter(|it| clips.all_have(it));
+    let first = common.clone().find(|it| is_correction(it));
+    let opened = first.or_else(|| common.next());
+    opened.map(|it| ChosenEffect::Placed(it.id()))
+}
+
+fn offers_correction_to(clips: &EditedClips<'_>) -> bool {
+    clips.clip.accepts_effects_on(EffectTarget::Picture) && clips.lack_correction()
+}
+
+/// Открытая правка и клипы, на которых её меняют.
+struct OpenedEffect<'a> {
+    selection: &'a InspectorSelection<'a>,
+    clips: &'a EditedClips<'a>,
+    instance: &'a EffectInstance,
+    /// Её только что добавили: панель прокручивается к ней.
+    is_revealed: bool,
 }
 
 /// Имя открытой правки, её ручки и маски.
 fn show_placed_effect(
     ui: &mut Ui,
     config: &AppConfig,
-    owner: KnobOwner<'_>,
+    opened: &OpenedEffect<'_>,
     tools: EffectTools<'_>,
-    reveal: Option<EffectId>,
     availability: Availability,
     edits: &mut Edits,
 ) {
-    let KnobOwner::Clip {
+    let OpenedEffect {
         selection,
-        clip,
+        clips,
         instance,
-    } = owner
-    else {
-        return;
+        ..
+    } = *opened;
+    let owner = KnobOwner::Clip {
+        selection,
+        clip: clips.clip,
+        instance,
     };
     let masks = tools.masks;
     let row = EffectRow {
-        clip,
+        clips,
         instance,
         masks,
         library: tools.library,
@@ -139,9 +182,10 @@ fn show_placed_effect(
         },
     };
     let header = ui.scope(|ui| effect_header(ui, config, &row, availability, edits));
-    if reveal == Some(instance.id()) {
+    if opened.is_revealed {
         header.response.scroll_to_me(None);
     }
+    applies_to::show(ui, config, clips, instance, availability, edits);
     show_notes(ui, config, tools, owner, availability, edits);
     let panel = KnobPanel {
         config,
@@ -159,7 +203,7 @@ fn show_placed_effect(
 fn show_offered_correction(
     ui: &mut Ui,
     config: &AppConfig,
-    clip: &Clip,
+    clips: &EditedClips<'_>,
     masks: MaskPanel<'_>,
     availability: Availability,
     edits: &mut Edits,
@@ -169,9 +213,10 @@ fn show_offered_correction(
         row.set_height(HEADER_HEIGHT);
         row.label(RichText::new(kind.label()).color(config.theme.text_primary));
     });
+    applies_to::show_offered(ui, config, clips);
     let panel = KnobPanel {
         config,
-        owner: KnobOwner::Offered { clip, kind: &kind },
+        owner: KnobOwner::Offered { clips, kind: &kind },
         availability,
         frame_aspect: masks.frame.aspect_ratio(),
     };
@@ -180,7 +225,7 @@ fn show_offered_correction(
 
 /// Строка с именем эффекта и его кнопками.
 struct EffectRow<'a> {
-    clip: &'a Clip,
+    clips: &'a EditedClips<'a>,
     instance: &'a EffectInstance,
     masks: MaskPanel<'a>,
     library: &'a EffectLibrary,
@@ -200,9 +245,9 @@ fn effect_header(
         library,
         ..
     } = *effect_row;
-    let clip = effect_row.clip.id();
+    let clip = effect_row.clips.clip.id();
     let is_known = instance.kind().target().is_some();
-    let accepts_masks = effect_row.clip.accepts_masks() && is_known;
+    let accepts_masks = effect_row.clips.clip.accepts_masks() && is_known;
     let effect = instance.id();
     let title = instance.title();
     ui.horizontal(|row| {
@@ -210,9 +255,7 @@ fn effect_header(
         row.with_layout(Layout::right_to_left(Align::Center), |end| {
             end.add_space(4.0);
             if small_button(end, IconKind::Trash, "Remove effect", availability, config) {
-                edits
-                    .commands
-                    .push(EditorCommand::RemoveClipEffect { clip, effect });
+                edits.commands.extend(effect_row.clips.remove(instance));
             }
             show_effect_menu(end, &effect_row.presets, library, edits);
             // Маска ограничивает место на картинке: у звукового эффекта его нет.

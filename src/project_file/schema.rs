@@ -135,6 +135,9 @@ pub struct SourceFile {
     /// Имя профиля цвета. Нет записи — картинка по отметкам самого файла.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color_profile: Option<String>,
+    /// Общие правки файла: их получает каждый его новый клип.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub corrections: Vec<EffectFile>,
     // Путь к файлу материала. Отсутствие пути — это тоже состояние документа.
     pub path: Option<String>,
 }
@@ -374,6 +377,9 @@ pub struct EffectFile {
     /// Папка из [`ClipFile::effect_folders`], в которой лежит правка.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<u64>,
+    /// Отметка правки, общей для нескольких клипов.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<SharedEffectFile>,
     /// Анимация ручек эффекта.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub animation: Vec<AnimatedParameterFile<KnobValueFile>>,
@@ -382,6 +388,19 @@ pub struct EffectFile {
     /// Сколько эффект уже идёт к началу клипа.
     #[serde(default, skip_serializing_if = "is_default")]
     pub head_start_ticks: i64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct SharedEffectFile {
+    pub id: u64,
+    pub scope: ShareScopeFile,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShareScopeFile {
+    Clips,
+    Source,
 }
 
 /// Папка правок: подряд стоящие правки с её номером.

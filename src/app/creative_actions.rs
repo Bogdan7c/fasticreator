@@ -9,7 +9,6 @@ use crate::library::LibraryTab;
 use crate::library::{CreativeEntry, DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION};
 use crate::model::creative::EffectPlacement;
 use crate::model::creative::{EffectKind, Joint, Transition};
-use crate::model::effects::BuiltInEffect;
 use crate::model::effects::EffectTarget;
 use crate::model::ids::EffectId;
 use crate::model::ids::{ClipId, TrackId};
@@ -204,10 +203,7 @@ impl EditorApp {
             EffectListRequest::Choose { clip, effect } => {
                 self.state.effect_choice.choose(clip, effect);
             }
-            EffectListRequest::AddCorrection { clip, placement } => {
-                let kind = EffectKind::from(BuiltInEffect::Correction);
-                self.place_effect(clip, kind, placement);
-            }
+            EffectListRequest::AddCorrection { clip, add } => self.open_added(add, clip),
             EffectListRequest::AddFolder { clip, content } => {
                 self.open_added(EditorCommand::AddEffectFolder { clip, content }, clip);
             }

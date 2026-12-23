@@ -160,6 +160,12 @@ fn source_file(source: &crate::model::media::MediaSource) -> SourceFile {
             .color()
             .profile()
             .map(|profile| profile.key().to_owned()),
+        corrections: source
+            .corrections()
+            .instances()
+            .iter()
+            .map(effect_file)
+            .collect(),
         // Путь к файлу материала, если он записан в документе.
         path: source.asset_path().map(str::to_string),
     }
@@ -444,6 +450,7 @@ mod tests {
                 color: Default::default(),
                 still: false,
                 // Путь к файлу материала.
+                corrections: Default::default(),
                 asset_path: Some("/media/clip.mp4".to_string()),
             }],
             montage: MontageRestore {

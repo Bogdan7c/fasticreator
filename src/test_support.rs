@@ -247,6 +247,7 @@ pub(crate) fn project_with_asset_path(
             color: Default::default(),
             still: false,
             // Путь к файлу материала.
+            corrections: Default::default(),
             asset_path: Some(asset_path.to_string()),
         }],
         // Одна видеодорожка с одним клипом.

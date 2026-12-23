@@ -3,6 +3,7 @@
 //! а клип хранит только ссылку на источник по устойчивому `MediaId`.
 
 // Импортируем причину отказа модели: источник тоже валидируется.
+use crate::model::creative::EffectStack;
 use crate::model::error::ModelError;
 // Импортируем устойчивые идентификаторы: реестр адресует источники, а план удаления — клипы.
 use crate::model::ids::{ClipId, MediaId};
@@ -102,6 +103,8 @@ pub struct MediaSource {
     asset_path: Option<String>,
     // Ревизия содержимого: отличает одну привязку к файлу от другой.
     revision: ContentRevision,
+    /// Общие правки файла: их получает каждый его клип, в том числе новый.
+    corrections: EffectStack,
 }
 
 // Реализация создания и чтения источника.
@@ -149,6 +152,7 @@ impl MediaSource {
             asset_path: None,
             // Новый источник начинает с исходной ревизии: содержимого ещё никто не менял.
             revision: ContentRevision::new(),
+            corrections: EffectStack::default(),
         })
     }
 
@@ -182,6 +186,21 @@ impl MediaSource {
         // Прежние миниатюра и форма волны относятся к другому файлу и больше не актуальны.
         self.revision.advance();
         Ok(true)
+    }
+
+    #[must_use]
+    pub(crate) fn with_corrections(mut self, corrections: EffectStack) -> Self {
+        self.corrections = corrections;
+        self
+    }
+
+    /// Правки, которые получает каждый клип этого файла.
+    pub const fn corrections(&self) -> &EffectStack {
+        &self.corrections
+    }
+
+    pub(crate) const fn corrections_mut(&mut self) -> &mut EffectStack {
+        &mut self.corrections
     }
 
     pub const fn with_color(mut self, color: SourceColor) -> Self {
@@ -527,6 +546,10 @@ impl MediaLibrary {
     // Находим источник для document-owned операции; UI не получает mutable source напрямую.
     pub(crate) fn get_mut(&mut self, id: MediaId) -> Option<&mut MediaSource> {
         self.sources.iter_mut().find(|source| source.id() == id)
+    }
+
+    pub(crate) fn sources_mut(&mut self) -> impl Iterator<Item = &mut MediaSource> {
+        self.sources.iter_mut()
     }
 
     // Убираем источник из реестра и возвращаем его вызывающему коду.

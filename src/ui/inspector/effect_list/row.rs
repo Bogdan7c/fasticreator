@@ -2,7 +2,7 @@
 use super::EffectList;
 use crate::theme::shape::SMALL_RADIUS;
 use egui::{
-    Color32, FontId, Id, Pos2, Rect, Response, Sense, Stroke, StrokeKind, TextWrapMode, Ui,
+    Align2, Color32, FontId, Id, Pos2, Rect, Response, Sense, Stroke, StrokeKind, TextWrapMode, Ui,
     WidgetInfo, WidgetText, WidgetType, vec2,
 };
 
@@ -13,6 +13,7 @@ pub(super) const DOT_RADIUS: f32 = 4.0;
 pub(super) const DOT_WIDTH: f32 = 26.0;
 pub(super) const MARK_SIZE: f32 = 14.0;
 pub(super) const NAME_SIZE: f32 = 12.5;
+const NOTE_SIZE: f32 = 11.0;
 /// Сдвиг правок, которые лежат в папке.
 pub(super) const FOLDER_INDENT: f32 = 14.0;
 
@@ -72,6 +73,17 @@ impl EffectList<'_> {
         };
         dot.on_hover_text(self.availability.reason().unwrap_or(hint));
         is_switched
+    }
+
+    /// Пояснение у правого края. Возвращает занятую ширину.
+    pub(super) fn note(&self, ui: &Ui, place: Rect, text: &str) -> f32 {
+        let edge = place.right_center() - vec2(8.0, 0.0);
+        let font = FontId::proportional(NOTE_SIZE);
+        let color = self.config.theme.text_secondary;
+        let shown = ui
+            .painter()
+            .text(edge, Align2::RIGHT_CENTER, text, font, color);
+        shown.width() + 8.0
     }
 
     pub(super) fn name(&self, ui: &Ui, place: Rect, text: &str, marks: f32, color: Color32) {

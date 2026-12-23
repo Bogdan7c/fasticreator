@@ -74,15 +74,17 @@ impl Project {
         effect: EffectId,
         enabled: bool,
     ) -> Result<EditOutcome, ClipOpError> {
-        let changed = self
-            .editable_clip_mut(clip_id)?
-            .effects
-            .set_enabled(effect, enabled)
-            .ok_or(ClipOpError::EffectNotFound { effect })?;
-        Ok(if changed {
-            EditOutcome::Changed
-        } else {
-            EditOutcome::Unchanged
+        self.edit_shared(clip_id, effect, |project| {
+            let changed = project
+                .editable_clip_mut(clip_id)?
+                .effects
+                .set_enabled(effect, enabled)
+                .ok_or(ClipOpError::EffectNotFound { effect })?;
+            Ok(if changed {
+                EditOutcome::Changed
+            } else {
+                EditOutcome::Unchanged
+            })
         })
     }
 
@@ -93,14 +95,16 @@ impl Project {
         effect: EffectId,
         name: Option<EffectName>,
     ) -> Result<EditOutcome, ClipOpError> {
-        let stack = &mut self.editable_clip_mut(clip_id)?.effects;
-        let is_changed = stack
-            .rename(effect, name)
-            .ok_or(ClipOpError::EffectNotFound { effect })?;
-        Ok(if is_changed {
-            EditOutcome::Changed
-        } else {
-            EditOutcome::Unchanged
+        self.edit_shared(clip_id, effect, |project| {
+            let stack = &mut project.editable_clip_mut(clip_id)?.effects;
+            let is_changed = stack
+                .rename(effect, name)
+                .ok_or(ClipOpError::EffectNotFound { effect })?;
+            Ok(if is_changed {
+                EditOutcome::Changed
+            } else {
+                EditOutcome::Unchanged
+            })
         })
     }
 
@@ -111,16 +115,18 @@ impl Project {
         effect: EffectId,
         kind: EffectKind,
     ) -> Result<EditOutcome, ClipOpError> {
-        self.ensure_effect_target(clip_id, &kind)?;
-        let changed = self
-            .editable_clip_mut(clip_id)?
-            .effects
-            .replace_kind(effect, kind)
-            .ok_or(ClipOpError::EffectNotFound { effect })?;
-        Ok(if changed {
-            EditOutcome::Changed
-        } else {
-            EditOutcome::Unchanged
+        self.edit_shared(clip_id, effect, |project| {
+            project.ensure_effect_target(clip_id, &kind)?;
+            let changed = project
+                .editable_clip_mut(clip_id)?
+                .effects
+                .replace_kind(effect, kind)
+                .ok_or(ClipOpError::EffectNotFound { effect })?;
+            Ok(if changed {
+                EditOutcome::Changed
+            } else {
+                EditOutcome::Unchanged
+            })
         })
     }
 
@@ -131,12 +137,14 @@ impl Project {
         effect: EffectId,
         code: &Arc<Effect>,
     ) -> Result<EditOutcome, ClipOpError> {
-        self.ensure_effect_target(clip_id, &EffectKind::from(code))?;
-        let stack = &mut self.editable_clip_mut(clip_id)?.effects;
-        let changed = stack
-            .change_code(effect, code)
-            .ok_or(ClipOpError::EffectNotFound { effect })?;
-        Ok(EditOutcome::of(changed))
+        self.edit_shared(clip_id, effect, |project| {
+            project.ensure_effect_target(clip_id, &EffectKind::from(code))?;
+            let stack = &mut project.editable_clip_mut(clip_id)?.effects;
+            let changed = stack
+                .change_code(effect, code)
+                .ok_or(ClipOpError::EffectNotFound { effect })?;
+            Ok(EditOutcome::of(changed))
+        })
     }
 
     /// Переводит на код `code` все эффекты с его именем, в составных клипах тоже. Запертые
@@ -148,6 +156,9 @@ impl Project {
             // Монтажи только что перечислены, поэтому войти можно в каждый.
             let updated = self.in_sequence(sequence, |project| project.update_effect(code));
             changed |= updated == Ok(true);
+        }
+        for source in self.media.sources_mut() {
+            changed |= source.corrections_mut().update_code(code);
         }
         EditOutcome::of(changed)
     }
@@ -164,12 +175,7 @@ impl Project {
         let mut changed = false;
         let tracks = self.tracks.iter_mut().filter(|track| !track.locked);
         for clip in tracks.flat_map(|track| &mut track.clips) {
-            let instances = clip.effects.instances().iter();
-            let same = instances.filter(|it| it.kind().catalog_id() == Some(code.id()));
-            let ids: Vec<_> = same.map(|instance| instance.id()).collect();
-            for id in ids {
-                changed |= clip.effects.change_code(id, code) == Some(true);
-            }
+            changed |= clip.effects.update_code(code);
         }
         changed
     }

@@ -39,7 +39,7 @@ pub(super) struct Landing {
 
 impl EffectList<'_> {
     pub(super) fn carry(&self, row: &Response, carried: Carried) {
-        let clip = self.clip.id();
+        let clip = self.clips.clip.id();
         row.dnd_set_drag_payload(Load { clip, carried });
     }
 
@@ -49,7 +49,7 @@ impl EffectList<'_> {
         let (Some(load), Some(pointer)) = (load, pointer) else {
             return;
         };
-        let clip = self.clip.id();
+        let clip = self.clips.clip.id();
         if load.clip != clip {
             return;
         }

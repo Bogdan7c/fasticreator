@@ -15,6 +15,7 @@ use crate::model::clip_style::ClipStyle;
 use crate::model::creative::{EffectKind, EffectPlacement, FolderContent, FolderEdit, Joint};
 use crate::model::effect_name::EffectName;
 use crate::model::keyframe::{Easing, KeyframeParameter};
+use crate::model::project::ShareTarget;
 use crate::model::text::TextEdit;
 // Импортируем устойчивые идентификаторы: команды работают только по ним.
 use crate::model::ids::{ClipId, EffectId, FolderId, MarkerId, MediaId, TrackId, TransitionId};
@@ -349,6 +350,27 @@ pub enum EditorCommand {
         clip: ClipId,
         folder: FolderId,
         edit: FolderEdit,
+    },
+    /// Сделать правку общей для нескольких клипов или для всех клипов файла.
+    ShareClipEffect {
+        clip: ClipId,
+        effect: EffectId,
+        target: ShareTarget,
+    },
+    /// Новая общая правка сразу на нескольких клипах.
+    AddSharedEffect {
+        clips: Vec<ClipId>,
+        kind: EffectKind,
+    },
+    /// Оставить правку на клипе, но больше ни с кем не делить.
+    DetachClipEffect {
+        clip: ClipId,
+        effect: EffectId,
+    },
+    /// Убрать общую правку со всех клипов и у файла.
+    RemoveSharedEffect {
+        clip: ClipId,
+        effect: EffectId,
     },
     // Поменять порядок по смысловой позиции, а не по хрупкому номеру строки UI.
     MoveClipEffect {

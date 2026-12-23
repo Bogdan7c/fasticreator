@@ -10,6 +10,7 @@ use crate::model::{
         ClipKeyframes, Easing, KeyframeError, KeyframeParameter, KeyframeTrack, StyleParameter,
         TrackEdit, TrackRef,
     },
+    mask::MaskOwner,
     text::{TextKeyframes, TextPresentation},
     time::Time,
 };
@@ -336,7 +337,7 @@ impl Project {
         parameter: KeyframeParameter,
         at: Time,
     ) -> Result<EditOutcome, ClipOpError> {
-        self.edit_animation(clip, |clip| {
+        self.edit_constant(clip, parameter, |clip| {
             let track = clip.keyframe_track(parameter);
             let removed = track.and_then(|track| track.value_at(at));
             clip.change_track(parameter, TrackEdit::Remove(at))?;
@@ -345,6 +346,32 @@ impl Project {
             }
             Ok(())
         })
+    }
+
+    /// Правка, после которой меняется и постоянное значение: у общей правки оно одно на всех.
+    fn edit_constant(
+        &mut self,
+        clip: ClipId,
+        parameter: KeyframeParameter,
+        edit: impl FnOnce(&mut Clip) -> Result<(), KeyframeError>,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let effect = match parameter {
+            KeyframeParameter::Effect { effect, .. } => Some(effect),
+            KeyframeParameter::Mask { mask, .. } => self.clip(clip).and_then(|clip| {
+                let mut masks = clip.all_masks();
+                masks.find_map(|(owner, known)| match owner {
+                    MaskOwner::Effect(effect) if known.id() == mask => Some(effect),
+                    MaskOwner::Effect(_) | MaskOwner::Clip => None,
+                })
+            }),
+            KeyframeParameter::Style(_) | KeyframeParameter::Text(_) => None,
+        };
+        match effect {
+            Some(effect) => {
+                self.edit_shared(clip, effect, |project| project.edit_animation(clip, edit))
+            }
+            None => self.edit_animation(clip, edit),
+        }
     }
 
     /// Снимает всю анимацию ручки и оставляет её на значении `value`.
@@ -358,7 +385,7 @@ impl Project {
         if !value.is_finite() {
             return Err(ClipOpError::Keyframe(KeyframeError::NotFiniteValue));
         }
-        self.edit_animation(clip, |clip| {
+        self.edit_constant(clip, parameter, |clip| {
             clip.change_track(parameter, TrackEdit::Clear)?;
             clip.set_constant(parameter, &value);
             Ok(())

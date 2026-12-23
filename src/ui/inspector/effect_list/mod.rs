@@ -7,7 +7,7 @@ mod folder;
 mod name;
 mod row;
 
-use super::rows::Edits;
+use super::{applies_to::EditedClips, rows::Edits};
 use crate::{
     config::AppConfig,
     editor::EditorCommand,
@@ -15,7 +15,6 @@ use crate::{
         creative::{EffectInstance, EffectKind, EffectPlacement, FolderContent},
         effects::{BuiltInEffect, EffectTarget},
         ids::{ClipId, EffectId},
-        project::Clip,
     },
     state::effect_choice::ChosenEffect,
     widgets::{
@@ -40,7 +39,7 @@ pub enum EffectListRequest {
     /// Ещё одна коррекция. Она сразу открывается.
     AddCorrection {
         clip: ClipId,
-        placement: EffectPlacement,
+        add: EditorCommand,
     },
     AddFolder {
         clip: ClipId,
@@ -51,7 +50,7 @@ pub enum EffectListRequest {
 
 pub(super) struct EffectList<'a> {
     pub(super) config: &'a AppConfig,
-    pub(super) clip: &'a Clip,
+    pub(super) clips: &'a EditedClips<'a>,
     pub(super) chosen: Option<ChosenEffect>,
     /// Показывать ли строку коррекции, которой ещё нет.
     pub(super) offers_correction: bool,
@@ -65,10 +64,24 @@ impl EffectList<'_> {
         if self.offers_correction {
             self.offered_row(ui, edits);
         }
-        let instances = self.clip.effects().instances();
+        let instances = self.clips.clip.effects().instances();
+        if !self.clips.is_single() {
+            // Папки и порядок — личное дело клипа: у нескольких сразу их не показать.
+            for instance in instances {
+                if self.clips.all_have(instance) {
+                    self.row(ui, instance, edits);
+                } else {
+                    self.lonely_row(ui, instance, edits);
+                }
+            }
+            ui.spacing_mut().item_spacing.y = spacing;
+            ui.add_space(2.0);
+            self.add_buttons(ui, edits);
+            return;
+        }
         for group in instances.chunk_by(|a, b| a.folder().is_some() && a.folder() == b.folder()) {
             let folder = group[0].folder();
-            match folder.and_then(|id| self.clip.effects().folder(id)) {
+            match folder.and_then(|id| self.clips.clip.effects().folder(id)) {
                 Some(folder) => self.folder(ui, folder, group, edits),
                 None => self.row(ui, &group[0], edits),
             }
@@ -82,7 +95,7 @@ impl EffectList<'_> {
     }
 
     fn choose(&self, effect: ChosenEffect, edits: &mut Edits) {
-        let clip = self.clip.id();
+        let clip = self.clips.clip.id();
         edits.effect_list = Some(EffectListRequest::Choose { clip, effect });
     }
 
@@ -105,15 +118,37 @@ impl EffectList<'_> {
         row.on_hover_text("Move any knob to add it to the clip");
     }
 
+    /// Правка, которая есть только у первого из выделенных клипов. Щелчок раздаёт её остальным.
+    fn lonely_row(&self, ui: &mut Ui, instance: &EffectInstance, edits: &mut Edits) {
+        let id = Id::new(("lonely-effect-row", instance.id().value()));
+        let row = self.background(ui, id, false);
+        let theme = &self.config.theme;
+        let ring = Stroke::new(1.0, theme.text_disabled);
+        ui.painter()
+            .circle_stroke(dot_center(row.rect), DOT_RADIUS, ring);
+        let title = instance.title();
+        let marks = self.note(ui, row.rect, "Apply to all");
+        self.name(ui, row.rect, title, marks, theme.text_secondary);
+        row.widget_info(|| {
+            let label = format!("Apply {title} to all");
+            WidgetInfo::labeled(WidgetType::Button, true, label)
+        });
+        if row.clicked() && self.availability.is_enabled() {
+            edits.commands.push(self.clips.share_with_all(instance));
+        }
+        row.on_hover_text("Only the first selected clip has it. Click to share it with the rest");
+    }
+
     /// Строка правки. Лежащая в папке сдвинута вправо.
     fn row(&self, ui: &mut Ui, instance: &EffectInstance, edits: &mut Edits) {
-        let folder = instance.folder();
-        let folder = folder.and_then(|id| self.clip.effects().folder(id));
+        // У нескольких клипов сразу папки не показаны.
+        let folder = instance.folder().filter(|_| self.clips.is_single());
+        let folder = folder.and_then(|id| self.clips.clip.effects().folder(id));
         let indent = if folder.is_some() { FOLDER_INDENT } else { 0.0 };
         ui.horizontal(|line| {
             line.spacing_mut().item_spacing.x = 0.0;
             line.add_space(indent);
-            let is_working = instance.enabled() && folder.is_none_or(|folder| folder.enabled);
+            let is_working = self.clips.clip.effects().is_working(instance);
             self.effect_row(line, instance, is_working, edits);
         });
     }
@@ -137,7 +172,7 @@ impl EffectList<'_> {
         };
         if self.switch(ui, &row, switch) {
             edits.commands.push(EditorCommand::SetClipEffectEnabled {
-                clip: self.clip.id(),
+                clip: self.clips.clip.id(),
                 effect,
                 enabled: !instance.enabled(),
             });
@@ -145,12 +180,15 @@ impl EffectList<'_> {
         if self.typed_name(ui, &row, Named::Effect(effect), edits) {
             return;
         }
-        let mut marks = 0.0;
+        let mut marks = match self.clips.sharing(instance) {
+            Some(sharing) => self.note(ui, row.rect, &sharing.label()),
+            None => 0.0,
+        };
         if !instance.masks().masks().is_empty() {
-            let center = row.rect.right_center() - vec2(MARK_SIZE, 0.0);
+            let center = row.rect.right_center() - vec2(MARK_SIZE + marks, 0.0);
             let place = Rect::from_center_size(center, Vec2::splat(MARK_SIZE));
             draw_icon(ui.painter(), place, IconKind::Mask, theme.text_secondary);
-            marks = MARK_SIZE * 2.0;
+            marks += MARK_SIZE * 2.0;
         }
         let color = if is_working {
             theme.text_primary
@@ -169,18 +207,20 @@ impl EffectList<'_> {
         if row.double_clicked() {
             self.start_typing(ui, Named::Effect(effect), title);
         }
-        self.carry(&row, Carried::Effect(effect));
-        let landing = Landing {
-            above: EffectPlacement::Before(effect),
-            below: self.after(effect),
-            below_indent: 0.0,
-        };
-        self.receive(ui, &row, landing, edits);
+        if self.clips.is_single() {
+            self.carry(&row, Carried::Effect(effect));
+            let landing = Landing {
+                above: EffectPlacement::Before(effect),
+                below: self.after(effect),
+                below_indent: 0.0,
+            };
+            self.receive(ui, &row, landing, edits);
+        }
         self.menu(&row, instance, edits);
     }
 
     fn after(&self, effect: EffectId) -> EffectPlacement {
-        let after = self.clip.effects().after(effect);
+        let after = self.clips.clip.effects().after(effect);
         after.unwrap_or(EffectPlacement::Last)
     }
 
@@ -195,8 +235,8 @@ impl EffectList<'_> {
     }
 
     fn menu(&self, row: &Response, instance: &EffectInstance, edits: &mut Edits) {
-        let (clip, effect) = (self.clip.id(), instance.id());
-        let stack = self.clip.effects();
+        let (clip, effect) = (self.clips.clip.id(), instance.id());
+        let stack = self.clips.clip.effects();
         Popup::context_menu(row).show(|menu| {
             menu.set_min_width(MENU_WIDTH);
             menu.spacing_mut().item_spacing.y = 2.0;
@@ -208,7 +248,9 @@ impl EffectList<'_> {
                 (stack.later(effect), "Apply later"),
             ];
             for (placement, label) in steps {
-                let Some(placement) = placement else { continue };
+                let Some(placement) = placement.filter(|_| self.clips.is_single()) else {
+                    continue;
+                };
                 if menu_row(menu, label, self.config).clicked() {
                     edits.commands.push(EditorCommand::MoveClipEffect {
                         clip,
@@ -219,14 +261,18 @@ impl EffectList<'_> {
             }
             menu_separator(menu, self.config);
             if menu_row(menu, "Remove", self.config).clicked() {
-                let remove = EditorCommand::RemoveClipEffect { clip, effect };
+                edits.commands.extend(self.clips.remove(instance));
+            }
+            let is_shared = self.clips.sharing(instance).is_some();
+            if is_shared && menu_row(menu, "Remove from all its clips", self.config).clicked() {
+                let remove = EditorCommand::RemoveSharedEffect { clip, effect };
                 edits.commands.push(remove);
             }
         });
     }
 
     fn add_buttons(&self, ui: &mut Ui, edits: &mut Edits) {
-        let clip = self.clip.id();
+        let clip = self.clips.clip.id();
         let button = |ui: &mut Ui, label, availability| {
             let plus = Some(IconKind::Plus);
             labelled_button(
@@ -241,11 +287,14 @@ impl EffectList<'_> {
         ui.horizontal(|line| {
             // Коррекция правит картинку, у звука её нет.
             if self.has_picture() && button(line, "Correction", self.availability).clicked() {
-                let placement = self.after_chosen();
-                edits.effect_list = Some(EffectListRequest::AddCorrection { clip, placement });
+                let add = self.clips.add_correction(self.after_chosen());
+                edits.effect_list = Some(EffectListRequest::AddCorrection { clip, add });
             }
             if button(line, "Effect", self.availability).clicked() {
                 edits.effect_list = Some(EffectListRequest::OpenLibrary);
+            }
+            if !self.clips.is_single() {
+                return;
             }
             let content = self.folder_content();
             let availability = match &content {
@@ -260,7 +309,7 @@ impl EffectList<'_> {
     }
 
     fn has_picture(&self) -> bool {
-        self.clip.accepts_effects_on(EffectTarget::Picture)
+        self.clips.clip.accepts_effects_on(EffectTarget::Picture)
     }
 
     /// Новая коррекция встаёт сразу за открытой правкой.
@@ -275,7 +324,7 @@ impl EffectList<'_> {
     fn folder_content(&self) -> Option<FolderContent> {
         let loose = match self.chosen {
             Some(ChosenEffect::Placed(effect)) => {
-                let instance = self.clip.effects().instance(effect);
+                let instance = self.clips.clip.effects().instance(effect);
                 instance.filter(|instance| instance.folder().is_none())
             }
             Some(ChosenEffect::Offered) | None => None,

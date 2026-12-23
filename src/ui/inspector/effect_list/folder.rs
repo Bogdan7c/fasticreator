@@ -15,13 +15,9 @@ use crate::{
     widgets::menu::{MENU_WIDTH, menu_marked_row, menu_row, menu_separator},
 };
 use egui::{
-    Align2, FontId, Id, Popup, Rect, Response, Sense, Ui, Vec2, WidgetInfo, WidgetType,
+    Id, Popup, Rect, Response, Sense, Ui, Vec2, WidgetInfo, WidgetType,
     collapsing_header::paint_default_icon, vec2,
 };
-
-const ORDER_SIZE: f32 = 11.0;
-/// Место подписи «Side by side» у правого края.
-const ORDER_WIDTH: f32 = 72.0;
 
 impl EffectList<'_> {
     /// Папка и лежащие в ней правки.
@@ -88,16 +84,10 @@ impl EffectList<'_> {
         let arrow = Rect::from_center_size(arrow, Vec2::splat(MARK_SIZE * 0.7));
         let arrow = ui.interact(arrow, row.id.with("arrow"), Sense::hover());
         paint_default_icon(ui, if is_open { 1.0 } else { 0.0 }, &arrow);
-        let mut marks = 0.0;
-        if folder.order == FolderOrder::SideBySide {
-            let place = row.rect.right_center() - vec2(8.0, 0.0);
-            let font = FontId::proportional(ORDER_SIZE);
-            let text = "Side by side";
-            let align = Align2::RIGHT_CENTER;
-            ui.painter()
-                .text(place, align, text, font, theme.text_secondary);
-            marks = ORDER_WIDTH;
-        }
+        let marks = match folder.order {
+            FolderOrder::SideBySide => self.note(ui, row.rect, "Side by side"),
+            FolderOrder::InOrder => 0.0,
+        };
         self.name(ui, inside, name, marks, color);
         row.widget_info(|| {
             let label = format!("{name} folder");
@@ -120,7 +110,7 @@ impl EffectList<'_> {
 
     fn edit(&self, folder: FolderId, edit: FolderEdit) -> EditorCommand {
         EditorCommand::EditEffectFolder {
-            clip: self.clip.id(),
+            clip: self.clips.clip.id(),
             folder,
             edit,
         }

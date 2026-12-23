@@ -841,6 +841,26 @@ fn run_command(
             .move_clip_effect(clip, effect, placement)
             .map(|outcome| edited(outcome, DocumentChange::ClipEffectsChanged { clip }))
             .map_err(CommandError::Clip),
+        EditorCommand::ShareClipEffect {
+            clip,
+            effect,
+            target,
+        } => document
+            .share_clip_effect(clip, effect, target)
+            .map(|outcome| edited(outcome, DocumentChange::EffectUpdated))
+            .map_err(CommandError::Clip),
+        EditorCommand::AddSharedEffect { clips, kind } => document
+            .add_shared_effect(&clips, kind)
+            .map(|_| DocumentChange::EffectUpdated)
+            .map_err(CommandError::Clip),
+        EditorCommand::DetachClipEffect { clip, effect } => document
+            .detach_clip_effect(clip, effect)
+            .map(|outcome| edited(outcome, DocumentChange::ClipEffectsChanged { clip }))
+            .map_err(CommandError::Clip),
+        EditorCommand::RemoveSharedEffect { clip, effect } => document
+            .remove_shared_effect(clip, effect)
+            .map(|outcome| edited(outcome, DocumentChange::EffectUpdated))
+            .map_err(CommandError::Clip),
         EditorCommand::AddEffectFolder { clip, content } => document
             .add_effect_folder(clip, content)
             .map(|_| DocumentChange::ClipEffectsChanged { clip })

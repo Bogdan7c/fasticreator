@@ -3,9 +3,12 @@
 //! Сами эффекты и переходы описаны в крейте `effect-catalog`; здесь — то, что хранит документ:
 //! какой эффект назначен клипу или склейке, с какими значениями и в каком порядке.
 
+mod shared;
 mod stack;
+pub use shared::{ShareScope, SharedEffect};
 #[cfg(test)]
 mod stack_tests;
+pub(crate) use stack::StackEnd;
 pub use stack::{
     EffectFolder, EffectPlacement, EffectStack, FolderContent, FolderEdit, FolderOrder,
     MissingPlace, StackPart,
@@ -202,6 +205,8 @@ pub struct EffectInstance {
     name: Option<EffectName>,
     /// Папка, в которой лежит правка.
     folder: Option<FolderId>,
+    /// Отметка общей правки; у остальных её нет.
+    shared: Option<SharedEffect>,
 }
 
 /// Ключи ручек одного эффекта.
@@ -218,6 +223,7 @@ impl EffectInstance {
             head_start: Time::ZERO,
             name: None,
             folder: None,
+            shared: None,
         }
     }
 
@@ -237,6 +243,7 @@ impl EffectInstance {
             head_start: Time::ZERO,
             name: None,
             folder: None,
+            shared: None,
         }
     }
 
@@ -347,6 +354,12 @@ impl EffectInstance {
     }
 
     /// Ставит постоянное значение ручки. Неизвестная ручка ничего не меняет.
+    /// Оставляет анимацию ручек отрезка `[start, end]`; его начало станет нулём.
+    pub(crate) fn keep_animation(&mut self, start: Time, end: Time) {
+        self.keyframes = self.keyframes.window(start, end);
+        self.follow_start(start);
+    }
+
     pub(crate) fn set_constant(&mut self, key: Id, value: &KnobValue) {
         if let Some(kind) = self.kind.with_value(key, value) {
             self.kind = kind;

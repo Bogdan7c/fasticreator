@@ -27,6 +27,12 @@ pub enum EffectPlacement {
     Last,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StackEnd {
+    First,
+    Last,
+}
+
 /// Сосед, по которому названо место, пропал.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MissingPlace {
@@ -163,6 +169,12 @@ impl EffectStack {
         start..start + inside.count()
     }
 
+    /// Включена ли правка и не погашена ли она вместе со своей папкой.
+    pub fn is_working(&self, instance: &EffectInstance) -> bool {
+        let folder = instance.folder.and_then(|id| self.folder(id));
+        instance.enabled && folder.is_none_or(|folder| folder.enabled)
+    }
+
     /// Работающие правки в порядке расчёта. Выключенная папка гасит всё своё содержимое.
     pub fn working(&self) -> Vec<StackPart<'_>> {
         let mut parts = Vec::new();
@@ -281,6 +293,15 @@ impl EffectStack {
         instance.folder = folder;
         self.instances.insert(index, instance);
         Ok(())
+    }
+
+    /// Ставит готовую копию общей правки: с краю, снаружи папок.
+    pub(crate) fn place_copy(&mut self, copy: EffectInstance, end: StackEnd) {
+        let index = match end {
+            StackEnd::First => 0,
+            StackEnd::Last => self.instances.len(),
+        };
+        self.instances.insert(index, copy);
     }
 
     /// Кладёт правку в новую папку. Из прежней папки она уходит. `false` — такой правки нет.
@@ -416,6 +437,17 @@ impl EffectStack {
         Some(true)
     }
 
+    /// Переводит на код `code` все правки с тем же эффектом. Отвечает, изменилось ли что-то.
+    pub(crate) fn update_code(&mut self, code: &Arc<Effect>) -> bool {
+        let same = |it: &&EffectInstance| it.kind.catalog_id() == Some(code.id());
+        let ids: Vec<_> = self.instances.iter().filter(same).map(|it| it.id).collect();
+        let mut is_changed = false;
+        for id in ids {
+            is_changed |= self.change_code(id, code) == Some(true);
+        }
+        is_changed
+    }
+
     pub(crate) fn remove(&mut self, id: EffectId) -> Option<EffectInstance> {
         let removed = self.instances.remove(self.position(id)?);
         self.forget_empty_folders();
@@ -483,8 +515,7 @@ impl EffectStack {
     /// Оставляет анимацию отрезка `[start, end]`; его начало станет нулём.
     pub(crate) fn keep_animation(&mut self, start: Time, end: Time) {
         for instance in &mut self.instances {
-            instance.keyframes = instance.keyframes.window(start, end);
-            instance.follow_start(start);
+            instance.keep_animation(start, end);
         }
     }
 

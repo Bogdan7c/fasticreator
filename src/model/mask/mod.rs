@@ -410,6 +410,25 @@ impl Mask {
         Ok(())
     }
 
+    /// Всё, кроме ключей, становится как у `other`.
+    fn take_constants_of(&mut self, other: &Self) {
+        if self.contour.points().len() != other.contour.points().len() {
+            // Прежние позы к новому числу точек не подходят.
+            self.keyframes
+                .retain(|parameter| parameter != MaskParameter::Path);
+            self.poses.clear();
+        }
+        self.shape = other.shape;
+        self.settings = other.settings;
+        self.values = other.values;
+        self.contour = other.contour.clone();
+    }
+
+    fn forget_animation(&mut self) {
+        self.keyframes = MaskKeyframes::default();
+        self.poses.clear();
+    }
+
     /// Расставляет позы в порядке ключей: ключ мог переехать, исчезнуть или появиться.
     fn match_poses(&mut self) {
         let Some(track) = self.keyframes.track(MaskParameter::Path) else {

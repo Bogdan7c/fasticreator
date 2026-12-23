@@ -275,11 +275,13 @@ impl Project {
 
     /// Эффекты всех клипов и переходов проекта.
     pub fn effect_kinds_everywhere(&self) -> impl Iterator<Item = &EffectKind> {
-        self.sequences().flat_map(|(_, montage)| {
-            let instances = montage.clips().flat_map(|clip| clip.effects().instances());
-            let joined = montage.transitions().iter().map(Transition::kind);
-            instances.map(EffectInstance::kind).chain(joined)
-        })
+        self.sequences()
+            .flat_map(|(_, montage)| {
+                let instances = montage.clips().flat_map(|clip| clip.effects().instances());
+                let joined = montage.transitions().iter().map(Transition::kind);
+                instances.map(EffectInstance::kind).chain(joined)
+            })
+            .chain(self.source_corrections().map(EffectInstance::kind))
     }
 
     /// Дорожка любого монтажа: номера дорожек во всём проекте разные.

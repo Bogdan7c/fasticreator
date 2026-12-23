@@ -178,7 +178,7 @@ fn restore_parts(file: ProjectFile) -> Result<ProjectRestore, LoadError> {
         sources: file
             .sources
             .iter()
-            .map(source_of)
+            .map(|source| source_of(source, &shelf))
             .collect::<Result<_, _>>()?,
         montage: montage_of(&file.tracks, &file.markers, &file.transitions, &shelf)?,
         compounds: file
@@ -253,7 +253,7 @@ fn preview_quality_of(quality: PreviewQualityFile) -> PreviewQuality {
 }
 
 // Читаем медиаисточник.
-fn source_of(file: &SourceFile) -> Result<SourceRestore, LoadError> {
+fn source_of(file: &SourceFile, shelf: &Shelf) -> Result<SourceRestore, LoadError> {
     // Собираем описание источника: значения проверит сборка документа.
     Ok(SourceRestore {
         // Идентификатор источника заворачивается в тип вида.
@@ -276,6 +276,7 @@ fn source_of(file: &SourceFile) -> Result<SourceRestore, LoadError> {
             .map_err(LoadError::Value)?,
         still: file.still,
         color: source_color_of(file.color_profile.as_deref())?,
+        corrections: effects_of(&file.corrections, &[], shelf)?,
         // Путь к файлу материала, если он записан.
         asset_path: file.path.clone(),
     })

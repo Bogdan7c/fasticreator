@@ -16,8 +16,8 @@ use egui::Color32;
 // Импортируем шрифт названия.
 use crate::theme::fonts;
 use crate::theme::shape::CARD_RADIUS;
-use egui::FontId;
 use egui::text::{LayoutJob, TextWrapping};
+use egui::{FontId, Stroke};
 // Импортируем конфиг для бирюзовой рамки.
 use crate::config::{AppConfig, AppTheme};
 // Импортируем тип клипа, тип дорожки и состояние признаков контрола.
@@ -32,6 +32,9 @@ const CLIP_TITLE_HEIGHT: f32 = 18.0;
 const TITLE_INSET: f32 = 8.0;
 /// Уже этого длительность не помещается рядом с именем.
 const DURATION_MIN_WIDTH: f32 = 96.0;
+/// Точка перед числом правок.
+const EFFECT_DOT_RADIUS: f32 = 2.5;
+const EFFECT_DOT_GAP: f32 = 4.0;
 /// Отступ начинки от нижней кромки клипа.
 const CLIP_BODY_MARGIN: f32 = 2.0;
 
@@ -172,6 +175,7 @@ fn paint_title(painter: &Painter, rect: Rect, params: ClipChipParams<'_>) {
         let place = Rect::from_min_size(corner, text.size());
         painter.galley(corner, text, theme.clip_meta);
         right = place.left() - TITLE_INSET;
+        right = paint_effect_count(&painter, params, right, middle) - TITLE_INSET;
     }
     let left = shown.left() + TITLE_INSET;
     let mut name = LayoutJob::simple_singleline(
@@ -186,6 +190,57 @@ fn paint_title(painter: &Painter, rect: Rect, params: ClipChipParams<'_>) {
         name,
         theme.clip_label,
     );
+}
+
+/// Сколько на клипе правок. Точка полая, когда все они выключены. Возвращает левый край отметки.
+fn paint_effect_count(
+    painter: &Painter,
+    params: ClipChipParams<'_>,
+    right: f32,
+    middle: f32,
+) -> f32 {
+    let Some(count) = EffectCount::of(params.clip) else {
+        // Отметки нет, и отступ до имени остаётся прежним.
+        return right + TITLE_INSET;
+    };
+    let ink = params.config.theme.clip_meta;
+    let number = painter.layout_no_wrap(count.shown().to_string(), fonts::digits(9.5), ink);
+    let corner = Pos2::new(right - number.size().x, middle - number.size().y / 2.0);
+    painter.galley(corner, number, ink);
+    let center = Pos2::new(corner.x - EFFECT_DOT_GAP - EFFECT_DOT_RADIUS, middle);
+    match count {
+        EffectCount::Working(_) => painter.circle_filled(center, EFFECT_DOT_RADIUS, ink),
+        EffectCount::AllOff(_) => {
+            painter.circle_stroke(center, EFFECT_DOT_RADIUS, Stroke::new(1.0, ink))
+        }
+    };
+    center.x - EFFECT_DOT_RADIUS
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EffectCount {
+    Working(usize),
+    AllOff(usize),
+}
+
+impl EffectCount {
+    /// `None` — правок на клипе нет.
+    fn of(clip: &Clip) -> Option<Self> {
+        let effects = clip.effects();
+        let instances = effects.instances();
+        let working = instances.iter().filter(|it| effects.is_working(it)).count();
+        match (working, instances.len()) {
+            (0, 0) => None,
+            (0, all) => Some(Self::AllOff(all)),
+            (working, _) => Some(Self::Working(working)),
+        }
+    }
+
+    const fn shown(self) -> usize {
+        match self {
+            Self::Working(count) | Self::AllOff(count) => count,
+        }
+    }
 }
 
 // Описываем плашку для программы чтения с экрана: имя клипа и его выбранность.
@@ -235,6 +290,8 @@ pub fn clip_chip_state(
 mod tests {
     use super::*;
     use crate::model::{
+        effects::BuiltInEffect,
+        fixtures::{Fixture, FixtureId},
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::{ClipSpec, Project, Speed, TrackKind},
         speed_curve::{SpeedCurve, SpeedPoint, SpeedRamp},
@@ -261,6 +318,28 @@ mod tests {
         let curve = SpeedCurve::new(speed(first), vec![point]).unwrap();
         project.set_clip_speed(clip, curve).unwrap();
         retime_note(project.clip(clip).unwrap())
+    }
+
+    /// Выключенная папка гасит своё содержимое: такие правки в счёт не идут.
+    #[test]
+    fn a_clip_counts_its_working_effects() {
+        let mut project = Fixture::load(FixtureId::Demo).into_project();
+        let video = |clip: &&Clip| clip.accepts_masks();
+        let clips = project.tracks().iter();
+        let clip = clips.flat_map(|track| track.clips()).find(video).unwrap();
+        let clip = clip.id();
+        let count = |project: &Project| EffectCount::of(project.clip(clip).unwrap());
+        let project = &mut project;
+        assert_eq!(count(project), None);
+        let mut add = |kind: BuiltInEffect| project.add_clip_effect(clip, kind.into()).unwrap();
+        let effects = [BuiltInEffect::Correction, BuiltInEffect::Vignette].map(&mut add);
+        assert_eq!(count(project), Some(EffectCount::Working(2)));
+        for effect in effects {
+            project
+                .set_clip_effect_enabled(clip, effect, false)
+                .unwrap();
+        }
+        assert_eq!(count(project), Some(EffectCount::AllOff(2)));
     }
 
     #[test]

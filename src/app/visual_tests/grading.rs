@@ -9,13 +9,14 @@ use crate::{
         fixtures::FixtureId,
         ids::ClipId,
         mask::{MaskOwner, MaskShape, MaskTemplate},
-        project::MaskEdit,
+        project::{LinkPolicy, MaskEdit},
+        time::Time,
     },
     test_support::knob,
 };
 use effect_catalog::{KnobValue, built_in};
 use egui::{Vec2, accesskit::Role};
-use egui_kittest::kittest::Queryable as _;
+use egui_kittest::{Harness, kittest::Queryable as _};
 
 const DARK: &str = "version = 2\ntheme = \"dark\"\n";
 const LIGHT: &str = "version = 2\ntheme = \"light\"\n";
@@ -53,12 +54,7 @@ pub(super) fn gallery(mode: Evidence) {
         };
         ui.state_mut().controller.apply(correct).unwrap();
         settle(&mut ui);
-        let tabs = ui.get_all_by_role_and_label(Role::Button, "Color");
-        tabs.max_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
-            .expect("вкладка инспектора")
-            .click();
-        ui.remove_cursor();
-        settle(&mut ui);
+        open_color_tab(&mut ui);
         evidence(&mut ui, name, mode);
     }
 }
@@ -138,4 +134,51 @@ fn group_skin_and_sky(app: &mut EditorApp, clip: ClipId) {
     let edit = FolderEdit::Order(FolderOrder::SideBySide);
     let side_by_side = EditorCommand::EditEffectFolder { clip, folder, edit };
     app.controller.apply(side_by_side).unwrap();
+}
+
+/// Несколько выделенных клипов: общая коррекция открыта, правка одного клипа ждёт щелчка.
+pub(super) fn shared(mode: Evidence) {
+    let mut ui = harness_with(FixtureId::Demo, Vec2::new(1360.0, 1100.0), DARK);
+    let first = selected_video(&mut ui);
+    let middle = Time::try_from_secs_f64(60.0).expect("минута — обычный момент");
+    let app = ui.state_mut();
+    let cut = EditorCommand::SplitClips {
+        clips: vec![first],
+        at: middle,
+        links: LinkPolicy::PreserveLinks,
+    };
+    app.controller.apply(cut).unwrap();
+    let document = app.document();
+    let source = document.clip(first).and_then(|clip| clip.media_source());
+    let clips = document.tracks().iter().flat_map(|track| track.clips());
+    let clips: Vec<_> = clips
+        .filter(|clip| clip.media_source() == source && clip.accepts_masks())
+        .map(|clip| clip.id())
+        .collect();
+    let vignette = built_in::effect(knob("vignette")).expect("виньетка встроена");
+    let vignette = EditorCommand::AddClipEffect {
+        clip: clips[0],
+        kind: EffectKind::from(vignette),
+        placement: EffectPlacement::Last,
+    };
+    app.controller.apply(vignette).unwrap();
+    let kind = warm_lights();
+    let correction = EditorCommand::AddSharedEffect {
+        clips: clips.clone(),
+        kind,
+    };
+    app.controller.apply(correction).unwrap();
+    app.state.set_selection(&clips, false);
+    settle(&mut ui);
+    open_color_tab(&mut ui);
+    evidence(&mut ui, "shared-corrections", mode);
+}
+
+fn open_color_tab(ui: &mut Harness<'_, EditorApp>) {
+    let tabs = ui.get_all_by_role_and_label(Role::Button, "Color");
+    tabs.max_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
+        .expect("вкладка инспектора")
+        .click();
+    ui.remove_cursor();
+    settle(ui);
 }

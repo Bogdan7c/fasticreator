@@ -5,7 +5,8 @@ use crate::model::{
     effects::BuiltInEffect,
     ids::{ClipId, EffectId},
     keyframe::KeyframeParameter,
-    project::{MediaPlace, NewTrackPlace, Project},
+    media::{MediaKind, MediaSourceSpec, MediaStreams},
+    project::{ClipSpec, MediaPlace, NewTrackPlace, Project, ShareTarget, Speed, TrackKind},
     time::{Time, TimeRange},
 };
 use crate::project_file::{
@@ -289,4 +290,42 @@ fn a_folder_of_corrections_survives_the_file() {
     let mut file = file_of(&project);
     effect_file(&mut file)["folder"] = 999.into();
     assert_eq!(reopen(&file).unwrap_err(), LoadError::BrokenEffectFolder);
+}
+
+/// Общая правка файла живёт у исходника: новый клип получает её и после открытия проекта.
+#[test]
+fn shared_corrections_survive_the_file() {
+    let mut project = Project::new(Default::default());
+    let streams = MediaStreams {
+        video: true,
+        audio: false,
+    };
+    let length = Time::try_from_secs_f64(60.0).unwrap();
+    let spec = MediaSourceSpec::new("film.mp4", streams, length);
+    let media = project.add_source(spec).unwrap();
+    let track = project.add_track(TrackKind::Video, "V1");
+    let clip_at = |project: &mut Project, start: f64| {
+        let [start, end] = [start, start + 2.0].map(|at| Time::try_from_secs_f64(at).unwrap());
+        let range = TimeRange::new(start, end).unwrap();
+        let video = MediaKind::Video;
+        let speed = Speed::NORMAL;
+        let spec = ClipSpec::media_stream("clip", media, video, range, Time::ZERO, speed);
+        project.add_clip(track, spec).unwrap()
+    };
+    let [first, second] = [0.0, 2.0].map(|start| clip_at(&mut project, start));
+    let kind = tuned(BuiltInEffect::Correction, "exposure", 1.5);
+    let effect = project.add_shared_effect(&[first, second], kind).unwrap();
+    let mut opened = reopen(&file_of(&project)).unwrap();
+    assert_eq!(opened, project);
+    opened
+        .share_clip_effect(first, effect, ShareTarget::Source)
+        .unwrap();
+    let mut opened = reopen(&file_of(&opened)).unwrap();
+    let later = clip_at(&mut opened, 4.0);
+    let received = &opened.clip(later).unwrap().effects().instances()[0];
+    let exposure = received.value_at(knob("exposure"), Time::ZERO).unwrap();
+    assert_eq!(exposure.number(), Some(1.5));
+    // Номер отметки не достаётся никому другому.
+    let shared = received.shared().unwrap().id.value();
+    assert!(later.value() > shared);
 }

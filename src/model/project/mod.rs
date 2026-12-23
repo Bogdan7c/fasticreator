@@ -74,6 +74,7 @@ mod retime;
 mod ripple;
 mod ripple_start;
 // Разрез нескольких клипов в одной точке.
+mod shared_effects;
 mod speech_edit;
 mod speech_fix;
 mod split;
@@ -107,6 +108,7 @@ pub use operations::GapPolicy;
 pub use placement::{EditPlan, EditStep, PlacedClip, Placement, PlannedClip, ShiftPlan};
 pub use presence::ClipFades;
 pub use retime::ClipPace;
+pub use shared_effects::ShareTarget;
 pub use source_edits::{Material, SourceEdit};
 pub use speech_edit::CutPlace;
 pub use track_cleanup::TrackCleanup;

@@ -3,6 +3,7 @@
 //! Строкам ручек, меню и наборам настроек всё равно, где стоит эффект; разницу знает только этот
 //! модуль. У перехода нет ключей: как он идёт, решает его ручка `pace`. Предложенного эффекта на
 //! клипе ещё нет: он появится от первой же правки.
+use super::applies_to::EditedClips;
 use super::selection_view::{InspectorSelection, pack_commands};
 use crate::{
     editor::{
@@ -27,7 +28,7 @@ pub(super) enum KnobOwner<'a> {
     },
     Cut(&'a Transition),
     Offered {
-        clip: &'a Clip,
+        clips: &'a EditedClips<'a>,
         kind: &'a EffectKind,
     },
 }
@@ -96,7 +97,9 @@ impl<'a> KnobOwner<'a> {
             Self::Cut(transition) => {
                 Self::change(transition, transition.kind().with_value(key, &value)?)
             }
-            Self::Offered { clip, kind } => Self::accept(clip, kind, kind.with_value(key, &value)?),
+            Self::Offered { clips, kind } => {
+                Self::accept(clips, kind, kind.with_value(key, &value)?)
+            }
         }
     }
 
@@ -114,7 +117,7 @@ impl<'a> KnobOwner<'a> {
             Self::Cut(transition) => {
                 Self::change(transition, transition.kind().with_values(values))
             }
-            Self::Offered { clip, kind } => Self::accept(clip, kind, kind.with_values(values)),
+            Self::Offered { clips, kind } => Self::accept(clips, kind, kind.with_values(values)),
         }
     }
 
@@ -147,12 +150,12 @@ impl<'a> KnobOwner<'a> {
 
     /// Кладёт предложенный эффект на клип уже с правкой. Он встаёт первым: цвет правят до
     /// таблиц и бликов, пока в картинке есть весь запас яркости.
-    fn accept(clip: &Clip, offered: &EffectKind, edited: EffectKind) -> Option<EditorCommand> {
-        (edited != *offered).then(|| EditorCommand::AddClipEffect {
-            clip: clip.id(),
-            kind: edited,
-            placement: EffectPlacement::First,
-        })
+    fn accept(
+        clips: &EditedClips<'_>,
+        offered: &EffectKind,
+        edited: EffectKind,
+    ) -> Option<EditorCommand> {
+        (edited != *offered).then(|| clips.add(edited, EffectPlacement::First))
     }
 
     fn change(transition: &Transition, kind: EffectKind) -> Option<EditorCommand> {
