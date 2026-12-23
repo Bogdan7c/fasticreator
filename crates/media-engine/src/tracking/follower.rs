@@ -24,6 +24,24 @@ const DOUBTFUL: f64 = 0.25;
 const IN_VIEW: f64 = 0.8;
 /// Точек стало меньше этой части обычного: вид предмета изменился, запоминаем его заново.
 const WORN: f64 = 0.65;
+/// Предмет делится на столько участков по каждой стороне, чтобы отличить перекрытие от смены вида.
+const PATCHES: usize = 4;
+/// Участок уцелел, если на нём узнаётся хотя бы такая часть обычного числа точек, и пропал, если
+/// не больше такой.
+const INTACT: f64 = 0.8;
+const GONE: f64 = 0.25;
+/// Предмет закрыт, когда уцелела такая доля участков, а почти все потери собрались на пропавших.
+/// Смаз, свет и поворот портят всё понемногу, и участки не пропадают целиком.
+const INTACT_PATCHES: f64 = 0.2;
+const LOST_TOGETHER: f64 = 0.5;
+/// Уцелевшие точки закрытого предмета едут вместе. Если врозь — он повернулся.
+const TOGETHER: f64 = 0.8;
+/// Закрытый предмет запоминаем заново, только когда от прежнего вида не осталось почти ничего, и
+/// верим лишь тем же самым точкам: рядом с ними может быть уже тот, кто закрывает.
+const NEARLY_LOST: f64 = 0.4;
+const SAME_CELLS: f64 = 0.3;
+/// Меньше точек участок ничего не говорит.
+const LEAST_IN_PATCH: usize = 4;
 /// При таком изменении размера и поворота прежний вид уже плохо похож на нынешний.
 const RESCALED: f64 = 1.25;
 const TURNED_DEGREES: f64 = 12.0;
@@ -49,24 +67,62 @@ struct Look {
 }
 
 impl Look {
-    /// Узнанные точки и сколько точек искали.
-    fn recognized(&self, found: &[Found]) -> (Vec<Pair>, usize) {
+    /// Закрыта ли часть предмета. `numbers` — номера узнанных точек, `found` — ответы о всех. Часть
+    /// за краем кадра не в счёт: чужого узора там нет.
+    fn is_covered(&self, numbers: &[usize], found: &[Found]) -> bool {
+        let Some(usual) = self.usual_share else {
+            return false;
+        };
+        let patch = |number: usize| {
+            let side = GRID / PATCHES;
+            number / GRID / side * PATCHES + number % GRID / side
+        };
+        let mut known = [0_usize; PATCHES * PATCHES];
+        let mut seen = known;
+        for (number, (is_trusted, found)) in self.trusted.iter().zip(found).enumerate() {
+            known[patch(number)] += usize::from(*is_trusted && found.is_inside);
+        }
+        numbers.iter().for_each(|number| seen[patch(*number)] += 1);
+        let (mut patches, mut intact) = (0_usize, 0_usize);
+        let (mut lost, mut lost_together) = (0.0, 0.0);
+        for (known, seen) in known.into_iter().zip(seen) {
+            if known < LEAST_IN_PATCH {
+                continue;
+            }
+            // Сколько точек этого участка видно, когда его ничто не закрывает.
+            let whole = known as f64 * usual;
+            let share = seen as f64 / whole;
+            let missing = (whole - seen as f64).max(0.0);
+            patches += 1;
+            intact += usize::from(share >= INTACT);
+            lost += missing;
+            lost_together += if share <= GONE { missing } else { 0.0 };
+        }
+        intact as f64 >= patches as f64 * INTACT_PATCHES
+            && lost_together > 0.0
+            && lost_together >= lost * LOST_TOGETHER
+    }
+
+    /// Узнанные точки, их номера и сколько точек искали.
+    fn recognized(&self, found: &[Found]) -> (Vec<Pair>, Vec<usize>, usize) {
         let mut pairs = Vec::new();
+        let mut numbers = Vec::new();
         let mut looked_for = 0_usize;
-        for ((place, found), is_trusted) in self.memory.places.iter().zip(found).zip(&self.trusted)
-        {
+        let places = self.memory.places.iter().zip(found).zip(&self.trusted);
+        for (number, ((place, found), is_trusted)) in places.enumerate() {
             let Some(before) = place.filter(|_| *is_trusted) else {
                 continue;
             };
             looked_for += 1;
             if found.is_inside && found.likeness >= SAME_PATTERN {
+                numbers.push(number);
                 pairs.push(Pair {
                     before,
                     after: found.at,
                 });
             }
         }
-        (pairs, looked_for)
+        (pairs, numbers, looked_for)
     }
 }
 
@@ -79,6 +135,8 @@ struct Match {
     share: f64,
     /// Узнанные точки, пусть даже едущие врозь.
     recognized: f64,
+    /// Часть предмета узнаётся как обычно: если точек стало меньше, остальное закрыто.
+    is_covered: bool,
     /// Где сошедшиеся точки стоят в новом кадре.
     agreed: Vec<[f64; 2]>,
     /// Все узнанные точки: по ним считается наклон.
@@ -237,7 +295,7 @@ impl Follower {
         let answer = self
             .eye
             .find(&first.memory, pyramid, self.surface.plane(), side)?;
-        let (pairs, _) = first.recognized(&answer);
+        let (pairs, ..) = first.recognized(&answer);
         self.surface
             .refine(&mut first.flat, &pairs, &found.motion, found.tolerance);
         Ok(())
@@ -367,7 +425,7 @@ impl Follower {
         let found = self
             .eye
             .find(&look.memory, pyramid, &expected.projection(), side)?;
-        let (pairs, looked_for) = look.recognized(&found);
+        let (pairs, numbers, looked_for) = look.recognized(&found);
         // На крупном предмете перспектива сильнее раздвигает точки.
         let tolerance = (1.0 + side * 0.006).min(5.0);
         let Some(agreement) = agree(&pairs, &expected, tolerance) else {
@@ -382,6 +440,7 @@ impl Follower {
         if !is_plausible || !is_enough || strength < DOUBTFUL {
             return Ok(None);
         }
+        let together = agreement.agreed.len() as f64 / pairs.len().max(1) as f64;
         let agreed = agreement.agreed.iter().map(|number| pairs[*number].after);
         Ok(Some(Match {
             motion,
@@ -389,6 +448,7 @@ impl Follower {
             share,
             recognized: pairs.len() as f64 / looked_for.max(1) as f64,
             agreed: agreed.collect(),
+            is_covered: together >= TOGETHER && look.is_covered(&numbers, &found),
             pairs,
             tolerance,
         }))
@@ -404,7 +464,9 @@ impl Follower {
             return false;
         };
         let scale = since.scale();
-        found.strength < WORN
+        // Пока закрытый предмет узнаётся, его вид не трогаем: в память попал бы тот, кто закрывает.
+        let worn = if found.is_covered { NEARLY_LOST } else { WORN };
+        found.strength < worn
             || !(1.0 / RESCALED..=RESCALED).contains(&scale)
             || since.rotation_degrees().abs() > TURNED_DEGREES
     }
@@ -420,7 +482,12 @@ impl Follower {
     ) -> Result<()> {
         let area = self.home.moved(&found.motion);
         let memory = self.eye.memorize(pyramid, &area)?;
-        let near = NEAR_CELLS * area.longest_side() / GRID as f64;
+        let cells = if found.is_covered {
+            SAME_CELLS
+        } else {
+            NEAR_CELLS
+        };
+        let near = cells * area.longest_side() / GRID as f64;
         let is_near = |place: &[f64; 2]| {
             let mut agreed = found.agreed.iter();
             agreed.any(|point| (point[0] - place[0]).hypot(point[1] - place[1]) <= near)

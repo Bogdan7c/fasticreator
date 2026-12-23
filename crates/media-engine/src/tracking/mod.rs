@@ -17,6 +17,8 @@ mod guide;
 #[cfg(test)]
 mod guide_tests;
 mod motion;
+#[cfg(test)]
+mod steady_tests;
 mod surface;
 #[cfg(test)]
 mod surface_video_tests;
