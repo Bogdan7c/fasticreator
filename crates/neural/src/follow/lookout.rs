@@ -3,12 +3,11 @@ use super::{FollowModel, Follower, Prompt, Silhouette, Verdict};
 use crate::{
     engine::{Desk, Job, Neural, Step, Ticket, Urgency},
     error::{NeuralError, Result},
+    picture::Grid,
+    retina::Retina,
     session::Input,
 };
-use gpu::{
-    Buffer, ComputePipeline, ComputeSpec, Dispatch, Download, Gpu, Purpose, Slice, Submission,
-    Texture,
-};
+use gpu::{Buffer, Download, Gpu, Slice, Submission, Texture};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex, PoisonError},
@@ -34,10 +33,7 @@ pub struct Look {
 pub struct Lookout {
     gpu: Gpu,
     neural: Neural,
-    retina: ComputePipeline,
-    picture: Arc<Buffer>,
-    /// Сторона кадра, которую ждёт сеть.
-    side: u32,
+    retina: Retina,
     follower: Arc<Mutex<Follower>>,
 }
 
@@ -46,25 +42,11 @@ impl Lookout {
     pub fn open(gpu: Gpu, neural: Neural, folder: PathBuf) -> Result<Self> {
         let ready = neural.run(Urgency::Interactive, Prepare { folder });
         let follower = ready.wait(LOADING).unwrap_or(Err(NeuralError::Stopped))?;
-        let side = follower.picture_side();
-        let wgsl = format!(
-            "const SIDE = {side}u;\n{}",
-            include_str!("shaders/retina.wgsl")
-        );
-        let retina = gpu.create_compute_pipeline(&ComputeSpec {
-            label: "follow/retina",
-            wgsl: &wgsl,
-            entry: "main",
-        })?;
-        // Четыре числа на точку.
-        let bytes = u64::from(side) * u64::from(side) * 16;
-        gpu.make_room(bytes)?;
+        let grid = Grid::square(follower.picture_side());
         Ok(Self {
-            picture: Arc::new(gpu.create_storage(Purpose::Tensor, bytes)?),
+            retina: Retina::new(&gpu, "follow", grid)?,
             gpu,
             neural,
-            retina,
-            side,
             follower: Arc::new(Mutex::new(follower)),
         })
     }
@@ -76,21 +58,13 @@ impl Lookout {
         picture: &Texture,
         prompt: Prompt,
     ) -> Result<Ticket<Look>> {
-        let mut recorder = self.gpu.recorder()?;
-        let span = recorder.begin_span("Слежение: кадр для сети");
-        let groups = self.side.div_ceil(8);
-        recorder.dispatch(&Dispatch {
-            pipeline: &self.retina,
-            textures: &[picture],
-            buffers: &[&self.picture],
-            parameters: &[],
-            groups: [groups, groups, 1],
-        })?;
-        recorder.end_span(span);
+        let shown = self
+            .retina
+            .show(&self.gpu, "Слежение: кадр для сети", picture)?;
         let job = Watch {
             follower: self.follower.clone(),
-            picture: self.picture.clone(),
-            shown: recorder.submit()?,
+            picture: self.retina.points().clone(),
+            shown,
             prompt,
             portion: 0,
             answer: None,

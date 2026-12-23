@@ -1,9 +1,12 @@
 //! Файл весов. Шейдеры ждут числа половинной точности: они вдвое меньше и читаются парами из
 //! одного слова.
-use crate::error::{NeuralError, Result};
+use crate::{
+    checkpoint::{self, Stored},
+    error::{NeuralError, Result},
+};
 use memmap2::Mmap;
 use safetensors::{Dtype, SafeTensors};
-use std::{borrow::Cow, fs::File, path::Path};
+use std::{borrow::Cow, collections::HashMap, fs::File, path::Path};
 
 /// Открывает файлы модели. На диске они большие, поэтому читаются по мере надобности.
 pub(crate) fn open_files<const COUNT: usize>(
@@ -25,7 +28,21 @@ pub(crate) fn open_files<const COUNT: usize>(
 }
 
 /// Разобранный файл весов.
-pub struct Weights<'a>(SafeTensors<'a>);
+pub struct Weights<'a>(Layout<'a>);
+
+/// Файлы бывают двух видов.
+enum Layout<'a> {
+    Safe(SafeTensors<'a>),
+    /// Сохранён прямо из PyTorch: так веса раздают те, кто не переложил их в safetensors.
+    Checkpoint(&'a [u8], HashMap<String, Stored>),
+}
+
+/// Массив, как он лежит в файле.
+struct View<'a> {
+    shape: Vec<usize>,
+    dtype: Dtype,
+    bytes: &'a [u8],
+}
 
 /// Один массив весов: размеры по осям и числа половинной точности подряд.
 pub(crate) struct Weight<'a> {
@@ -35,20 +52,49 @@ pub(crate) struct Weight<'a> {
 
 impl<'a> Weights<'a> {
     pub fn read(file: &'a [u8]) -> Result<Self> {
+        if checkpoint::is_checkpoint(file) {
+            return Ok(Self(Layout::Checkpoint(file, checkpoint::read(file)?)));
+        }
         SafeTensors::deserialize(file)
-            .map(Self)
+            .map(|file| Self(Layout::Safe(file)))
             .map_err(|error| NeuralError::Weights(error.to_string()))
+    }
+
+    fn view(&self, name: &str) -> Result<View<'a>> {
+        let fault =
+            |reason: &dyn std::fmt::Display| NeuralError::Weights(format!("{name}: {reason}"));
+        match &self.0 {
+            Layout::Safe(file) => {
+                let view = file.tensor(name).map_err(|error| fault(&error))?;
+                Ok(View {
+                    shape: view.shape().to_vec(),
+                    dtype: view.dtype(),
+                    bytes: view.data(),
+                })
+            }
+            Layout::Checkpoint(file, arrays) => {
+                let array = arrays
+                    .get(name)
+                    .ok_or_else(|| fault(&"такого массива нет"))?;
+                Ok(View {
+                    shape: array.shape.clone(),
+                    dtype: array.dtype,
+                    bytes: &file[array.bytes.clone()],
+                })
+            }
+        }
     }
 
     /// Размеры массива по осям.
     pub fn shape(&self, name: &str) -> Result<Vec<usize>> {
-        let view = self.0.tensor(name);
-        view.map(|view| view.shape().to_vec())
-            .map_err(|error| NeuralError::Weights(format!("{name}: {error}")))
+        self.view(name).map(|view| view.shape)
     }
 
     pub fn has(&self, name: &str) -> bool {
-        self.0.tensor(name).is_ok()
+        match &self.0 {
+            Layout::Safe(file) => file.tensor(name).is_ok(),
+            Layout::Checkpoint(_, arrays) => arrays.contains_key(name),
+        }
     }
 
     /// Отдаёт массив с ожидаемым числом осей.
@@ -68,10 +114,10 @@ impl<'a> Weights<'a> {
     /// точность файла не теряет.
     pub(crate) fn floats<const AXES: usize>(&self, name: &str) -> Result<([u32; AXES], Vec<f32>)> {
         let (shape, halves) = self.get(name)?;
-        if let Ok(view) = self.0.tensor(name)
-            && view.dtype() == Dtype::F32
+        if let Ok(view) = self.view(name)
+            && view.dtype == Dtype::F32
         {
-            let floats = view.data().as_chunks::<4>().0.iter();
+            let floats = view.bytes.as_chunks::<4>().0.iter();
             return Ok((
                 shape,
                 floats.map(|float| f32::from_le_bytes(*float)).collect(),
@@ -83,13 +129,10 @@ impl<'a> Weights<'a> {
     }
 
     fn tensor(&self, name: &str) -> Result<Weight<'a>> {
-        let view = self
-            .0
-            .tensor(name)
-            .map_err(|error| NeuralError::Weights(format!("{name}: {error}")))?;
-        let halves = match view.dtype() {
-            Dtype::F16 => Cow::Borrowed(view.data()),
-            Dtype::F32 => Cow::Owned(to_halves(view.data())),
+        let view = self.view(name)?;
+        let halves = match view.dtype {
+            Dtype::F16 => Cow::Borrowed(view.bytes),
+            Dtype::F32 => Cow::Owned(to_halves(view.bytes)),
             other => {
                 return Err(NeuralError::Weights(format!(
                     "{name}: вид чисел {other:?}, а нужен F16 или F32"
@@ -97,7 +140,7 @@ impl<'a> Weights<'a> {
             }
         };
         let shape = view
-            .shape()
+            .shape
             .iter()
             .map(|side| u32::try_from(*side))
             .collect::<std::result::Result<_, _>>()

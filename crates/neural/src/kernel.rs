@@ -4,6 +4,7 @@ use crate::{
     error::{NeuralError, Result},
     weights::Weights,
 };
+use std::ops::Range;
 
 /// Добавка к разбросу у слоёв, которые при обучении выравнивали числа.
 const EVEN_EPSILON: f32 = 1e-5;
@@ -121,24 +122,24 @@ impl Kernel {
         }
     }
 
-    /// Два слоя в одну точку подряд: сначала `first`, потом этот.
+    /// Два слоя подряд: сначала `first` с любым окном, потом этот, он видит одну точку.
     pub(crate) fn after(&self, first: &Self) -> Result<Self> {
-        if self.side != 1 || first.side != 1 || self.inputs != first.outputs {
+        if self.side != 1 || self.inputs != first.outputs {
             return Err(fault("свёртка", "слои не стыкуются".into()));
         }
-        let inputs = first.inputs as usize;
+        let through_row = first.row();
         let mut joined = Self {
             outputs: self.outputs,
             inputs: first.inputs,
-            side: 1,
-            weight: vec![0.0; self.outputs as usize * inputs],
+            side: first.side,
+            weight: vec![0.0; self.outputs as usize * through_row],
             bias: self.bias.clone(),
         };
         let rows = self.weight.chunks_exact(self.inputs as usize);
         for (output, row) in rows.enumerate() {
-            let sums = &mut joined.weight[output * inputs..][..inputs];
+            let sums = &mut joined.weight[output * through_row..][..through_row];
             for (middle, weight) in row.iter().enumerate() {
-                let through = &first.weight[middle * inputs..][..inputs];
+                let through = &first.weight[middle * through_row..][..through_row];
                 for (sum, through) in sums.iter_mut().zip(through) {
                     *sum += weight * through;
                 }
@@ -146,6 +147,104 @@ impl Kernel {
             }
         }
         Ok(joined)
+    }
+
+    /// Тот же слой без сдвига: когда складывают два ответа, сдвиг нужен один раз.
+    pub(crate) fn without_bias(mut self) -> Self {
+        self.bias.fill(0.0);
+        self
+    }
+
+    /// Только эти выходы.
+    pub(crate) fn part(&self, outputs: Range<u32>) -> Result<Self> {
+        if outputs.is_empty() || outputs.end > self.outputs {
+            return Err(fault("слой", format!("нет выходов {outputs:?}")));
+        }
+        let [start, end] = [outputs.start, outputs.end].map(|output| output as usize);
+        Ok(Self {
+            outputs: outputs.len() as u32,
+            weight: self.weight[start * self.row()..end * self.row()].to_vec(),
+            bias: self.bias[start..end].to_vec(),
+            ..*self
+        })
+    }
+
+    /// Только эти входы, без сдвига: его несёт другая часть того же слоя.
+    pub(crate) fn seeing(&self, inputs: Range<u32>) -> Result<Self> {
+        if inputs.is_empty() || inputs.end > self.inputs {
+            return Err(fault("слой", format!("нет входов {inputs:?}")));
+        }
+        let window = (self.side * self.side) as usize;
+        let [start, end] = [inputs.start, inputs.end].map(|input| input as usize * window);
+        let rows = self.weight.chunks_exact(self.row());
+        Ok(Self {
+            inputs: inputs.len() as u32,
+            weight: rows.flat_map(|row| &row[start..end]).copied().collect(),
+            bias: vec![0.0; self.bias.len()],
+            ..*self
+        })
+    }
+
+    /// Дополняет выходы нулями до числа, кратного четырём: шейдеры считают их четвёрками.
+    pub(crate) fn in_quads(mut self) -> Self {
+        let outputs = self.outputs.next_multiple_of(4);
+        self.weight.resize(outputs as usize * self.row(), 0.0);
+        self.bias.resize(outputs as usize, 0.0);
+        self.outputs = outputs;
+        self
+    }
+
+    /// Слой, который каждую точку превращает в четыре, без перекрытия. Ответ складывает их
+    /// наборами каналов по строкам: левая верхняя, правая верхняя и так далее.
+    pub(crate) fn fourfold(weights: &Weights<'_>, name: &str) -> Result<Self> {
+        let ([inputs, outputs, tall, wide], given) =
+            weights.floats::<4>(&format!("{name}.weight"))?;
+        let (_, bias) = weights.floats::<1>(&format!("{name}.bias"))?;
+        if [tall, wide] != [2, 2] || bias.len() != outputs as usize {
+            return Err(fault(name, format!("окно {tall}×{wide}, а не 2×2")));
+        }
+        let mut weight = vec![0.0; given.len()];
+        for (index, number) in given.iter().enumerate() {
+            let point = index % 4;
+            let output = index / 4 % outputs as usize;
+            let input = index / 4 / outputs as usize;
+            weight[(point * outputs as usize + output) * inputs as usize + input] = *number;
+        }
+        Ok(Self {
+            outputs: outputs * 4,
+            inputs,
+            side: 1,
+            weight,
+            bias: bias.repeat(4),
+        })
+    }
+
+    /// Складывает эту свёртку с плавным увеличением картинки вдвое, которое шло перед ней.
+    /// Ответ — каждая вторая точка большой картинки, но считается он прямо по маленькой.
+    pub(crate) fn after_doubling(&self) -> Result<Self> {
+        /// Из каких точек маленькой картинки складывается точка большой слева от чётной, она сама
+        /// и точка справа.
+        const MIX: [[f32; 3]; 3] = [[0.75, 0.25, 0.0], [0.25, 0.75, 0.0], [0.0, 0.75, 0.25]];
+        const WINDOW: usize = 9;
+        if self.side != 3 {
+            return Err(fault(
+                "свёртка",
+                format!("окно {0}×{0}, а не 3×3", self.side),
+            ));
+        }
+        let mut weight = vec![0.0; self.weight.len()];
+        let windows = self.weight.as_chunks::<WINDOW>().0;
+        for (near, big) in weight.as_chunks_mut::<WINDOW>().0.iter_mut().zip(windows) {
+            for (small, sum) in near.iter_mut().enumerate() {
+                *sum = (0..WINDOW)
+                    .map(|point| big[point] * MIX[point / 3][small / 3] * MIX[point % 3][small % 3])
+                    .sum();
+            }
+        }
+        Ok(Self {
+            weight,
+            ..self.clone()
+        })
     }
 
     /// Числа половинной точности, как их ждут полносвязные слои.
@@ -198,6 +297,61 @@ mod tests {
         }
         // Первый отдаёт три числа, а сам ждёт два: за собой он встать не может.
         assert!(first.after(&first).is_err());
+    }
+
+    #[test]
+    fn a_layer_is_cut_by_outputs_and_by_inputs() {
+        let whole = point(3, 2, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0], &[7.0, 8.0, 9.0]);
+        assert_eq!(
+            whole.part(1..3).unwrap(),
+            point(2, 2, &[3.0, 4.0, 5.0, 6.0], &[8.0, 9.0])
+        );
+        assert_eq!(
+            whole.seeing(1..2).unwrap(),
+            point(3, 1, &[2.0, 4.0, 6.0], &[0.0; 3])
+        );
+        let quads = whole.clone().in_quads();
+        assert_eq!(
+            (quads.outputs, quads.weight.len(), quads.bias.len()),
+            (4, 8, 4)
+        );
+        assert!(whole.part(2..4).is_err() && whole.seeing(0..0).is_err());
+    }
+
+    #[test]
+    fn doubling_and_a_window_become_one_window() {
+        // Ряд точек, одинаковый по высоте: хватает одной строки.
+        let small = [1.0, 5.0, -2.0, 4.0];
+        let near = |numbers: &[f32], place: i32| {
+            numbers[place.clamp(0, numbers.len() as i32 - 1) as usize]
+        };
+        let big: Vec<f32> = (0..8)
+            .map(|place: i32| {
+                let own = place / 2;
+                let beside = if place % 2 == 0 { own - 1 } else { own + 1 };
+                0.75 * near(&small, own) + 0.25 * near(&small, beside)
+            })
+            .collect();
+        let kernel = Kernel {
+            outputs: 1,
+            inputs: 1,
+            side: 3,
+            weight: vec![0.1, 0.2, 0.3, -1.0, 0.5, 2.0, 0.0, 0.7, -0.4],
+            bias: vec![0.0],
+        };
+        let joined = kernel.after_doubling().unwrap();
+        let answer = |weight: &[f32], numbers: &[f32], place: i32| -> f32 {
+            let point = |index| weight[index] * near(numbers, place + (index % 3) as i32 - 1);
+            (0..9).map(point).sum()
+        };
+        for place in 0..4 {
+            let expected = answer(&kernel.weight, &big, place * 2);
+            let given = answer(&joined.weight, &small, place);
+            assert!(
+                (expected - given).abs() < 1e-5,
+                "{place}: {expected} {given}"
+            );
+        }
     }
 
     #[test]
