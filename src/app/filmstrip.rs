@@ -11,7 +11,11 @@ use crate::model::ids::{ClipId, MediaId, TrackId};
 use crate::{
     engine::{automation::SoundAutomation, to_media_time},
     media::{FramePicture, MediaIntent, RequestId, SubmitError, payload::Waveform},
-    model::{media::MediaContentKey, sound_care::SoundRole, time::Time},
+    model::{
+        media::{MediaContentKey, PictureKey},
+        sound_care::SoundRole,
+        time::Time,
+    },
     ui::timeline::ClipVisuals,
 };
 use egui::load::SizedTexture;
@@ -28,7 +32,7 @@ const FRAME_LONG_EDGE: u32 = 160;
 /// движок быстро переходит к тому, что видно сейчас.
 const PENDING_LIMIT: usize = 6;
 
-type FrameKey = (MediaContentKey, Time);
+type FrameKey = (PictureKey, Time);
 
 struct StoredFrame {
     picture: Picture,
@@ -42,7 +46,7 @@ pub(super) struct Filmstrips {
     clock: Cell<u64>,
     pending: HashMap<RequestId, FrameKey>,
     /// Файлы, из которых кадры не читаются: второй раз не спрашиваем.
-    broken: HashSet<MediaContentKey>,
+    broken: HashSet<PictureKey>,
     /// Чего не хватило последней отрисовке, слева направо.
     wanted_frames: RefCell<Vec<FrameKey>>,
     wanted_waveforms: RefCell<Vec<MediaContentKey>>,
@@ -134,8 +138,8 @@ pub(super) struct TimelineVisuals<'a> {
 }
 
 impl ClipVisuals for TimelineVisuals<'_> {
-    fn frame(&self, content: MediaContentKey, at: Time) -> Option<SizedTexture> {
-        self.filmstrips.lookup((content, at))
+    fn frame(&self, picture: PictureKey, at: Time) -> Option<SizedTexture> {
+        self.filmstrips.lookup((picture, at))
     }
 
     fn waveform(&self, content: MediaContentKey) -> Option<&Waveform> {
@@ -187,7 +191,7 @@ impl EditorApp {
             }
             let Some(source) = document
                 .media_source(content.media())
-                .filter(|source| source.content_key() == content)
+                .filter(|source| source.picture_key() == content)
             else {
                 continue;
             };

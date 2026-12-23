@@ -14,7 +14,10 @@ mod passes;
 mod readers;
 mod source;
 mod transition;
+mod upload;
 
+#[cfg(test)]
+mod camera_tests;
 #[cfg(test)]
 mod colour_tests;
 #[cfg(test)]
@@ -633,9 +636,14 @@ impl FrameRenderer {
                 if let Some(open) = self.readers.get_mut(&path) {
                     open.awaited = false;
                 }
-                let Some((mut pictures, path)) = source else {
+                let Some((pictures, path)) = source else {
                     return Ok(None);
                 };
+                // Читатель помнит кадр без профиля: смена профиля не требует читать файл заново.
+                let mut pictures: Vec<_> = pictures
+                    .into_iter()
+                    .map(|(picture, share)| (picture.recorded_as(segment.profile), share))
+                    .collect();
                 for surface in pictures.iter().filter_map(|(picture, _)| picture.surface()) {
                     // Поверхность вернётся декодеру, только когда видеокарта её прочтёт.
                     assembly.graph.keep(surface);

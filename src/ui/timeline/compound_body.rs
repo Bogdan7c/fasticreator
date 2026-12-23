@@ -6,7 +6,7 @@
 use super::clip_body::{ClipVisuals, frame_step, grid_moment, loudness_at};
 use crate::config::AppTheme;
 use crate::model::ids::CompoundId;
-use crate::model::media::{MediaContentKey, MediaKind};
+use crate::model::media::{MediaKind, PictureKey};
 use crate::model::project::{Clip, ClipContent, MontageView, Project, SequenceId, TrackKind};
 use crate::model::time::Time;
 use crate::theme::UNTINTED;
@@ -83,7 +83,7 @@ impl<'a> CompoundBody<'a> {
     }
 
     /// Файл, чья картинка лежит выше остальных в этот момент содержимого.
-    fn picture_at(&self, compound: CompoundId, at: Time) -> Option<(MediaContentKey, Time)> {
+    fn picture_at(&self, compound: CompoundId, at: Time) -> Option<(PictureKey, Time)> {
         let montage = self.montage(compound)?;
         let tracks = montage
             .tracks()
@@ -96,7 +96,7 @@ impl<'a> CompoundBody<'a> {
                 ClipContent::Media(media) => {
                     let source = self.document.media_source(*media)?;
                     let found = !self.visuals.is_missing(*media);
-                    found.then(|| (source.content_key(), clip.source_time_at(at)))
+                    found.then(|| (source.picture_key(), clip.source_time_at(at)))
                 }
                 ClipContent::Compound(inner) => self.picture_at(*inner, clip.source_time_at(at)),
                 ClipContent::Text { .. } | ClipContent::Adjustment => None,

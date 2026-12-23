@@ -32,6 +32,7 @@ use crate::model::project::{
 use crate::model::settings::FrameRate;
 use crate::model::sound_care::{Ducking, RoleChoice, SoundRole, VoiceCare};
 use crate::model::sound_mix::{Balance, Volume};
+use crate::model::source_color::SourceColor;
 use crate::model::speed_curve::{Focus, SpeedCurve, SpeedPreset};
 use crate::model::time::{Time, TimeRange};
 use crate::model::{
@@ -45,6 +46,7 @@ use crate::project_file::{AtomicProjectWriter, load_document, save_document};
 use crate::state::timeline::TimelineTool;
 use crate::test_support::TempDir;
 use crate::ui::editor_request::{EditPoint, EditorActionRequest, RangeEdit};
+use color::Profile;
 use egui::{Modifiers, PointerButton, Pos2, Rect};
 use egui_kittest::kittest::Queryable as _;
 use media_engine::timeline::VoiceShelf;
@@ -382,7 +384,7 @@ fn invoke(window: &mut Window, request: EditorActionRequest) -> String {
 fn random_step(window: &mut Window, dice: &mut Dice) -> String {
     use EditorActionRequest as Action;
     let shown = chips(window);
-    let action = if shown.is_empty() { 9 } else { dice.roll(17) };
+    let action = if shown.is_empty() { 9 } else { dice.roll(18) };
     match action {
         // Тянем клип за тело или за край куда угодно.
         0..=4 => {
@@ -444,6 +446,15 @@ fn random_step(window: &mut Window, dice: &mut Dice) -> String {
             let at = f64::from(dice.between(0.0, 1.0)) * end.max(0.1);
             window.seek(at);
             format!("seek {at:.3}")
+        }
+        17 => {
+            let media = window.app().document().media_sources()[0].id();
+            let color = SourceColor::Profile(dice.pick(&Profile::ALL));
+            let sources = vec![media];
+            let set = EditorCommand::SetSourceColor { sources, color };
+            window.app().apply_actions(vec![EditorAction::Command(set)]);
+            window.settle();
+            format!("profile {color:?}")
         }
         8 => random_mode(window, dice),
         10 => sound_step(window, dice),

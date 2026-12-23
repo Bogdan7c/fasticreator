@@ -15,6 +15,7 @@ use crate::model::creative::{EffectInstance, EffectKind, Transition, TransitionK
 use crate::model::project::ClipMotion;
 use crate::model::sound_care::{RoleChoice, SoundRole, VoiceCare};
 use crate::model::sound_mix::{TrackMix, Volume};
+use crate::model::source_color::SourceColor;
 use crate::model::speed_curve::SpeedRendering;
 // Импортируем типы дорожек: вид дорожки записывается словом.
 use crate::model::media::MediaKind;
@@ -34,12 +35,12 @@ use super::masks::masks_file;
 use super::schema::{
     AnimationFile, AudioFile, ClipContentFile, ClipFile, EffectFile, EffectKindFile, FORMAT_NAME,
     FORMAT_VERSION, FORMAT_VERSION_WITHOUT_ANIMATION, FORMAT_VERSION_WITHOUT_CLEAN_VOICE,
-    FORMAT_VERSION_WITHOUT_COMPOUNDS, FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_MASKS,
-    FORMAT_VERSION_WITHOUT_MIX, FORMAT_VERSION_WITHOUT_SPEECH_FIXES,
-    FORMAT_VERSION_WITHOUT_SPOKEN_WORDS, FileEnvelope, FrameRateFile, FrameSizeFile, MarkerFile,
-    MediaKindFile, MediaStreamsFile, PreviewQualityFile, ProjectFile, RangeFile, RationalFile,
-    SettingsFile, SourceFile, SpeechFixFile, StyleFile, TrackFile, TrackKindFile, TransitionFile,
-    TransitionKindFile,
+    FORMAT_VERSION_WITHOUT_COLOR_PROFILES, FORMAT_VERSION_WITHOUT_COMPOUNDS,
+    FORMAT_VERSION_WITHOUT_LAYERS, FORMAT_VERSION_WITHOUT_MASKS, FORMAT_VERSION_WITHOUT_MIX,
+    FORMAT_VERSION_WITHOUT_SPEECH_FIXES, FORMAT_VERSION_WITHOUT_SPOKEN_WORDS, FileEnvelope,
+    FrameRateFile, FrameSizeFile, MarkerFile, MediaKindFile, MediaStreamsFile, PreviewQualityFile,
+    ProjectFile, RangeFile, RationalFile, SettingsFile, SourceFile, SpeechFixFile, StyleFile,
+    TrackFile, TrackKindFile, TransitionFile, TransitionKindFile,
 };
 // Превращаем документ в текст файла проекта.
 pub fn encode(project: &Project) -> Result<Vec<u8>, WriteError> {
@@ -78,8 +79,11 @@ fn format_version(project: &Project) -> u32 {
     let has_spoken_words = |clip: &Clip| clip.text_presentation().is_some_and(is_spoken);
     let has_ceiling = project.settings().audio().ceiling() != Volume::UNITY;
     let has_automation = has_track(project, |track| !is_mixed_by_hand(track));
-    if !project.speech_fixes().is_empty() {
+    let mut sources = project.media_sources().iter();
+    if sources.any(|source| source.color() != SourceColor::AsRecorded) {
         FORMAT_VERSION
+    } else if !project.speech_fixes().is_empty() {
+        FORMAT_VERSION_WITHOUT_COLOR_PROFILES
     } else if has(has_spoken_words) {
         FORMAT_VERSION_WITHOUT_SPEECH_FIXES
     } else if has(has_clean_voice) {
@@ -231,6 +235,10 @@ fn source_file(source: &crate::model::media::MediaSource) -> SourceFile {
         }),
         frame_rate: source.frame_rate().map(frame_rate_file),
         still: source.is_still(),
+        color_profile: source
+            .color()
+            .profile()
+            .map(|profile| profile.key().to_owned()),
         // Путь к файлу материала, если он записан в документе.
         path: source.asset_path().map(str::to_string),
     }
@@ -567,6 +575,7 @@ mod tests {
                 // Тестовый source не задаёт отдельную geometry видеопотока.
                 frame_size: None,
                 frame_rate: None,
+                color: Default::default(),
                 still: false,
                 // Путь к файлу материала.
                 asset_path: Some("/media/clip.mp4".to_string()),

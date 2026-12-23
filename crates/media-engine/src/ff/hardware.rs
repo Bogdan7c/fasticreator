@@ -74,7 +74,7 @@ unsafe extern "C" fn prefer_vaapi(
 }
 
 /// Раскладки, которые шейдер проявки понимает прямо в видеопамяти: 4:2:0, 8 и 10 бит.
-fn is_shareable(format: AVPixelFormat) -> bool {
+pub(crate) fn is_shareable(format: AVPixelFormat) -> bool {
     use AVPixelFormat::*;
     matches!(
         format,

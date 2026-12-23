@@ -25,6 +25,7 @@ use crate::model::project::{
 };
 // Импортируем настройки проекта: команда заменяет их целиком.
 use crate::model::settings::ProjectSettings;
+use crate::model::source_color::SourceColor;
 use crate::model::speech_fixes::SpeechFix;
 // Импортируем точное время: границы и позиции команд — время документа, а не пиксели.
 use crate::model::time::{Time, TimeRange};
@@ -75,6 +76,11 @@ pub enum EditorCommand {
         media: MediaId,
         // Новый путь, проверяемый owner-ом source.
         path: String,
+    },
+    /// Назначить файлам профиль цвета: изменятся все их клипы.
+    SetSourceColor {
+        sources: Vec<MediaId>,
+        color: SourceColor,
     },
     /// Удалить клипы: `gap` решает судьбу освободившегося места, `links` — судьбу пар.
     DeleteClips {

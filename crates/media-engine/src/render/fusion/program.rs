@@ -71,9 +71,9 @@ pub(in crate::render) struct Program {
 
 /// Чисел в начале буфера, которые нужны любой цепочке: расстояние до соседнего пикселя и показ
 /// света на экране.
-const COMMON_NUMBERS: usize = 4;
+const COMMON_NUMBERS: usize = 5;
 /// Сколько это полей.
-const COMMON_FIELDS: usize = 3;
+const COMMON_FIELDS: usize = 4;
 
 /// Собранный текст шейдера.
 struct Assembled {
@@ -319,6 +319,7 @@ impl Program {
             texel[1],
             tone.peak() as f32,
             tone.luminance_share() as f32,
+            f32::from(u8::from(tone.is_film())),
         ];
         buffer[..COMMON_NUMBERS].copy_from_slice(&common);
         for (places, parameters) in self.places.iter().zip(values) {

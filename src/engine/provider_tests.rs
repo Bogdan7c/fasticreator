@@ -102,6 +102,54 @@ fn thumbnail_arrives_as_a_texture_of_the_requested_size() {
     assert_color(pixels.at(0.75, 0.25), [0, 255, 0]);
 }
 
+/// Серая съёмка проявляется и в миниатюре: карточка обещает то же, что покажет монтаж.
+#[test]
+fn a_thumbnail_is_developed_with_the_profile_of_the_file() {
+    let gray = media(
+        "log-gray.mkv",
+        "-f lavfi -i color=0x6b6b6b:s=64x36:r=30:d=1,format=yuv422p10le -c:v ffv1 -color_range tv",
+    );
+    let mut service = service();
+    let mut shown = |color: SourceColor| {
+        let intent = MediaIntent::Thumbnail {
+            source: source(&gray).with_color(color),
+            at: Time::ZERO,
+            size: FrameSize::new(64, 36).unwrap(),
+        };
+        let MediaEvent::FrameReady {
+            frame: FramePicture::Gpu(texture),
+            ..
+        } = ask(&mut service, intent)
+        else {
+            panic!("нет миниатюры");
+        };
+        read_texture(&texture).at(0.5, 0.5)[1]
+    };
+    // 41 % в S-Log3 — это средне-серый: на экране он не меняется, а тёмное и светлое расходятся.
+    let as_recorded = shown(SourceColor::AsRecorded);
+    let developed = shown(SourceColor::Profile(color::Profile::LogC3));
+    assert!(as_recorded.abs_diff(107) <= 2, "{as_recorded}");
+    assert!(developed > as_recorded, "{developed}");
+    let darker = shown(SourceColor::Profile(color::Profile::AppleLog));
+    assert!(darker < as_recorded, "{darker}");
+}
+
+/// Камера сама назвала Log: файл приходит в проект уже с профилем.
+#[test]
+fn a_profile_named_by_the_camera_comes_with_the_file() {
+    let mut bytes = std::fs::read(counter()).unwrap();
+    let note = "<Item name=\"CaptureGammaEquation\" value=\"s-log3-cine\"/>";
+    bytes.extend((note.len() as u32 + 8).to_be_bytes());
+    bytes.extend(b"meta");
+    bytes.extend(note.as_bytes());
+    let path = std::env::temp_dir().join(format!("{}-camera.mp4", std::process::id()));
+    std::fs::write(&path, bytes).unwrap();
+    let marked = report(&path).color();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(marked, SourceColor::Profile(color::Profile::SLog3Cine));
+    assert_eq!(report(&counter()).color(), SourceColor::AsRecorded);
+}
+
 #[test]
 fn waveform_follows_the_loudness_and_silent_video_has_none() {
     let steps = media(

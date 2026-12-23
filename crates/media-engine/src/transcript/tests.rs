@@ -348,6 +348,25 @@ fn words_are_added_to_a_ready_text() {
     assert_eq!(spoken(again.transcripts()), found);
 }
 
+/// Редактор закрыли в тот миг, когда текст появился: на диск он всё равно попадает.
+#[test]
+fn closing_at_once_keeps_the_heard_text() {
+    let folder = Folder::new("closing");
+    let source = talk();
+    let transcriber = transcriber();
+    let order = vec![need(source.clone(), 0.0, 60.0, 0.0)];
+    transcriber.want(folder.listener(), order, Reach::Everything);
+    let start = Instant::now();
+    // Без сна между проверками: пауза дала бы работнику время записать текст.
+    while transcriber.progress() != Some(SpeechProgress::Ready) {
+        assert!(start.elapsed() < WAIT);
+        std::hint::spin_loop();
+    }
+    drop(transcriber);
+    let shelf = TextFolder::of(&source, &folder.listener()).unwrap();
+    assert!(shelf.read(Section(0)).is_some());
+}
+
 /// Тот же заказ после неудачи — это просьба попробовать ещё раз.
 #[test]
 fn the_same_order_tries_again_after_a_failure() {

@@ -20,6 +20,10 @@ pub enum LoadError {
     BrokenMask {
         mask: u64,
     },
+    /// Профиль цвета с таким именем неизвестен.
+    UnknownColorProfile {
+        key: String,
+    },
     /// Отрезки со своим видом не подходят к тексту титра.
     BrokenTextPart,
     /// Исправление речи без текста или с пустым отрезком.

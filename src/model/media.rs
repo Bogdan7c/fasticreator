@@ -12,8 +12,9 @@ use crate::model::settings::{FrameRate, FrameSize};
 // Сессионные адреса содержимого отделены от данных источника.
 mod content;
 use content::{ContentRevision, RevisionSequence};
-pub use content::{MediaContentKey, MediaRevision};
+pub use content::{MediaContentKey, MediaRevision, PictureKey};
 // Импортируем точное время: длительность источника — это время документа.
+use crate::model::source_color::SourceColor;
 use crate::model::time::Time;
 
 // Вид содержимого источника: определяет, что можно делать с материалом.
@@ -95,6 +96,7 @@ pub struct MediaSource {
     frame_rate: Option<FrameRate>,
     /// Неподвижная картинка: `duration` — лишь привычная длина её клипа, а не предел.
     still: bool,
+    color: SourceColor,
     // Путь к файлу материала, записанный в документе.
     // Отсутствие пути значит «файл ещё не привязан»: это состояние документа, а не ошибка.
     asset_path: Option<String>,
@@ -142,6 +144,7 @@ impl MediaSource {
             frame_size: None,
             frame_rate: None,
             still: false,
+            color: SourceColor::AsRecorded,
             // Путь ставится отдельным шагом: он появляется, когда файл выбран и разобран.
             asset_path: None,
             // Новый источник начинает с исходной ревизии: содержимого ещё никто не менял.
@@ -179,6 +182,20 @@ impl MediaSource {
         // Прежние миниатюра и форма волны относятся к другому файлу и больше не актуальны.
         self.revision.advance();
         Ok(true)
+    }
+
+    pub const fn with_color(mut self, color: SourceColor) -> Self {
+        self.color = color;
+        self
+    }
+
+    pub(crate) const fn set_color(&mut self, color: SourceColor) {
+        self.color = color;
+    }
+
+    /// Каким профилем проявляется картинка файла.
+    pub const fn color(&self) -> SourceColor {
+        self.color
     }
 
     /// Помечает источник неподвижной картинкой.
@@ -261,6 +278,10 @@ impl MediaSource {
         let revision: MediaRevision = self.revision.current();
         MediaContentKey::new(self.id, revision)
     }
+    /// Адрес картинки: кроме содержимого, она зависит от профиля цвета.
+    pub const fn picture_key(&self) -> PictureKey {
+        PictureKey::new(self.content_key(), self.color)
+    }
 }
 
 // Описание нового медиаисточника: то, что команда добавления передаёт владельцу документа.
@@ -282,6 +303,7 @@ pub struct MediaSourceSpec {
     frame_rate: Option<FrameRate>,
     /// Неподвижная картинка.
     still: bool,
+    color: SourceColor,
     // Путь к файлу материала, если источник пришёл из файла.
     asset_path: Option<String>,
 }
@@ -309,6 +331,7 @@ impl MediaSourceSpec {
             frame_size: None,
             frame_rate: None,
             still: false,
+            color: SourceColor::AsRecorded,
             // Пути нет: источник не привязан к файлу.
             asset_path: None,
         }
@@ -341,6 +364,15 @@ impl MediaSourceSpec {
         self.frame_size = Some(frame_size);
         // Возвращаем описание для цепочки вызовов.
         self
+    }
+
+    pub const fn with_color(mut self, color: SourceColor) -> Self {
+        self.color = color;
+        self
+    }
+
+    pub const fn color(&self) -> SourceColor {
+        self.color
     }
 
     /// Помечает материал неподвижной картинкой.
@@ -395,6 +427,8 @@ pub enum MediaOpError {
     SourceInUse,
     // Новый путь пуст: источник оставлен без изменений.
     EmptyAssetPath,
+    /// Профиль цвета назначают файлу без картинки.
+    NoPicture,
 }
 
 // Политика удаления источника из библиотеки.

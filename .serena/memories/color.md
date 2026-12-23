@@ -6,7 +6,9 @@ Human-readable: `docs/color.md` (path of colour, reasons, timings).
 - Inside a clip colour is unbounded light in BT.709 primaries (wide colours = negative channels). `Light` linear, `Grade` = its 2.4 power, `Screen` = display signal 0..1. No effect may clamp `Light`/`Grade`.
 - The canvas, titles, nested montages, opacity, dissolves and blend modes stay in `Screen`. Never develop them again: `Picture::on_screen`.
 - `Picture` = image + space + tone; images of clips do not travel without it.
-- `Tone` = how light is shown: `SCREEN` for ordinary video/canvas (exact inverse of develop, so SDR without edits is unchanged), `HDR` for PQ/HLG. A camera Log profile gets its own `Tone`.
+- `Tone` = how light is shown: `SCREEN` for ordinary video/canvas (exact inverse of develop, so SDR without edits is unchanged), `HDR` for PQ/HLG. Camera Log: `Tone::camera(clip)`, a film curve per channel in BT.2020 (`FILM_*`, fitted to the grey scale of ARRI/Fuji/DJI LUTs) plus soft saturation fitting; without the latter dark reds sparkle.
 - Ordinary video 1:1 takes `develop_plain.wgsl` (already `Screen`); everything else `develop.wgsl` (to `Light`).
 - Rejected by trial with real footage: compression only at output, canvas in light, ACEScg for per-channel edits (reds go crimson), one tone for SDR and HDR (sparks go pink or red logos glow).
-- Known gaps: Log, LUT `DOMAIN_*`/1D/log input, >10 bit and 4:2:2 uploads, HDR output.
+- Camera profiles: `color::Profile` (23, `key()` goes to the project file, never rename). The document stores `model::SourceColor` per media source, not per clip; path: `EditorCommand::SetSourceColor` -> `ResolvedMediaSource.color` -> `engine/timeline.rs SourceFile` -> `MediaSegment.profile` -> `render/source.rs`. Detection from the file: `analysis/camera.rs` (Sony XML in MP4, ARRI tag), nothing is guessed. D-Log M has no public formula.
+- Manufacturers' sample footage and LUTs are for local tests only, never commit them.
+- Known gaps: LUT `DOMAIN_*`/1D/log input, HDR output, RAW.

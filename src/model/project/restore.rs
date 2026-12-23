@@ -9,6 +9,7 @@
 use crate::model::mask::MaskStack;
 use crate::model::sound_care::VoiceCare;
 use crate::model::sound_mix::TrackMix;
+use crate::model::source_color::SourceColor;
 use crate::model::speech_fixes::SpeechFix;
 use std::collections::{HashMap, HashSet};
 
@@ -60,6 +61,7 @@ pub struct SourceRestore {
     pub frame_rate: Option<FrameRate>,
     /// Неподвижная картинка.
     pub still: bool,
+    pub color: SourceColor,
     // Путь к файлу материала, если он записан в файле проекта.
     pub asset_path: Option<String>,
 }
@@ -243,6 +245,7 @@ impl Project {
                 // Старый файл не обязан знать геометрию source.
                 None => built,
             };
+            let built = built.with_color(source.color);
             let built = match source.frame_rate {
                 Some(frame_rate) => built.with_frame_rate(frame_rate),
                 None => built,
@@ -582,6 +585,7 @@ mod tests {
             // Тестовый source не притворяется, что разбор подтвердил размер кадра.
             frame_size: None,
             frame_rate: None,
+            color: Default::default(),
             still: false,
             // Путь запишем отдельным тестом.
             asset_path: None,

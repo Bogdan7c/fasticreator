@@ -25,7 +25,7 @@ pub enum SnapshotError {
 
 impl PlaybackSource {
     pub(super) fn snapshot(source: &MediaSource) -> Result<Self, SnapshotError> {
-        let mut resolved = ResolvedMediaSource::new(source.id());
+        let mut resolved = ResolvedMediaSource::new(source.id()).with_color(source.color());
         // Отсутствующий path/geometry сохраняем как отсутствие; никакого fallback
         // к имени файла или размеру проекта при описании источника не добавляем.
         if let Some(path) = source.asset_path() {

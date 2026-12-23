@@ -11,6 +11,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+mod camera;
 mod loudness;
 
 use loudness::ProfileMeter;
@@ -35,6 +36,8 @@ pub struct VideoInfo {
     pub frame_rate: Option<FrameRate>,
     pub codec: String,
     pub high_dynamic_range: bool,
+    /// Профиль съёмки, который назвала сама камера.
+    pub marked_profile: Option<::color::Profile>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,7 +52,7 @@ pub fn probe(path: &Path) -> Result<MediaInfo> {
     crate::ff::ensure_initialized()?;
     let input = format::input(path).map_err(|error| EngineError::open(path, error))?;
     let video = crate::decode::video_stream(&input)
-        .map(|stream| read_video(path, &stream))
+        .map(|stream| read_video(path, &input, &stream))
         .transpose()?;
     let audio = input
         .streams()
@@ -78,7 +81,11 @@ fn is_still_image(input: &format::context::Input) -> bool {
     name == "image2" || name.ends_with("_pipe")
 }
 
-fn read_video(path: &Path, stream: &format::stream::Stream<'_>) -> Result<VideoInfo> {
+fn read_video(
+    path: &Path,
+    input: &format::context::Input,
+    stream: &format::stream::Stream<'_>,
+) -> Result<VideoInfo> {
     let decoder = codec::context::Context::from_parameters(stream.parameters())
         .and_then(|context| context.decoder().video())
         .map_err(|error| EngineError::open(path, error))?;
@@ -109,6 +116,7 @@ fn read_video(path: &Path, stream: &format::stream::Stream<'_>) -> Result<VideoI
             decoder.color_transfer_characteristic(),
             color::TransferCharacteristic::SMPTE2084 | color::TransferCharacteristic::ARIB_STD_B67
         ),
+        marked_profile: camera::marked_profile(path, input)?,
     })
 }
 

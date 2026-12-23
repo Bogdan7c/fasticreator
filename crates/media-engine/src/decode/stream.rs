@@ -65,6 +65,10 @@ pub(super) struct FrameStream {
     presentation: Presentation,
     /// Край кадра справа и снизу, который файл просит не показывать.
     hidden_edge: (u32, u32),
+    /// Декодер открыт для видеокарты, но она ещё может отказаться от файла.
+    expects_gpu: bool,
+    /// Куда вставали в последний раз, в единицах потока.
+    sought: i64,
 }
 
 // SAFETY: контексты FFmpeg не привязаны к потоку создания, а доступ идёт только через `&mut`.
@@ -86,7 +90,10 @@ impl FrameStream {
         let presentation = read_presentation(&stream);
         let hidden_edge = hidden_edge(&stream);
         let kept_frames = kept_frames(frame_bytes(&stream));
-        let decoder = open_decoder(path, stream.parameters(), time_base, kept_frames)?;
+        let OpenDecoder {
+            decoder,
+            expects_gpu,
+        } = open_decoder(path, stream.parameters(), time_base, kept_frames)?;
         Ok(Self {
             path: path.to_owned(),
             input,
@@ -98,6 +105,8 @@ impl FrameStream {
             next_serial: 0,
             presentation,
             hidden_edge,
+            expects_gpu,
+            sought: origin_pts,
         })
     }
 
@@ -136,6 +145,11 @@ impl FrameStream {
         let pts = self
             .origin_pts
             .saturating_add(target.to_stream_units(self.time_base));
+        self.seek_to_pts(pts)
+    }
+
+    fn seek_to_pts(&mut self, pts: i64) -> Result<()> {
+        self.sought = pts;
         // SAFETY: контекст открыт, номер потока получен из него же.
         let status = unsafe {
             ffi::avformat_seek_file(
@@ -160,6 +174,10 @@ impl FrameStream {
         let mut decoded = frame::Video::empty();
         loop {
             match self.decoder.receive_frame(&mut decoded) {
+                // Формат карте по силам, а профиль — нет: например, H.264 на 10 бит.
+                Ok(()) if self.expects_gpu && decoded.format() != format::Pixel::VAAPI => {
+                    self.leave_gpu()?;
+                }
                 Ok(()) => {
                     // Память кадра остаётся прежней, меняется только видимая часть.
                     let (right, bottom) = self.hidden_edge;
@@ -190,6 +208,22 @@ impl FrameStream {
         }
     }
 
+    /// Видеокарта отказалась от файла, и её декодер работает в один поток. Открывает обычный,
+    /// на всех ядрах, и возвращается туда, откуда читали.
+    fn leave_gpu(&mut self) -> Result<()> {
+        let parameters = self
+            .input
+            .stream(self.stream_index)
+            .ok_or_else(|| EngineError::NoStream {
+                path: self.path.clone(),
+                kind: StreamKind::Video,
+            })?
+            .parameters();
+        self.decoder = open_on_processor(&self.path, parameters, self.time_base)?;
+        self.expects_gpu = false;
+        self.seek_to_pts(self.sought)
+    }
+
     fn feed_packet(&mut self) -> Result<()> {
         loop {
             let mut packet = Packet::empty();
@@ -215,32 +249,60 @@ impl FrameStream {
     }
 }
 
-/// Открывает декодер на видеокарте, а без поддержки кодека — обычный.
+struct OpenDecoder {
+    decoder: codec::decoder::Video,
+    expects_gpu: bool,
+}
+
+/// Открывает декодер на видеокарте. Чего она не умеет — кодек, 4:2:2, 4:4:4, 12 бит, —
+/// декодирует процессор.
 fn open_decoder(
     path: &Path,
     parameters: codec::Parameters,
     time_base: Rational,
     kept_frames: usize,
-) -> Result<codec::decoder::Video> {
+) -> Result<OpenDecoder> {
     let codec_id: ffi::AVCodecID = parameters.id().into();
-    let gpu_decoder = hardware::find_gpu_decoder(codec_id);
+    // SAFETY: параметры потока действительны; формат FFmpeg определил при открытии файла.
+    let format =
+        unsafe { std::mem::transmute::<i32, ffi::AVPixelFormat>((*parameters.as_ptr()).format) };
+    let gpu_decoder =
+        hardware::find_gpu_decoder(codec_id).filter(|_| hardware::is_shareable(format));
+    let Some(gpu_decoder) = gpu_decoder else {
+        return Ok(OpenDecoder {
+            decoder: open_on_processor(path, parameters, time_base)?,
+            expects_gpu: false,
+        });
+    };
     let mut context = codec::context::Context::from_parameters(parameters)
         .map_err(|error| EngineError::open(path, error))?;
-    if let Some(gpu_decoder) = gpu_decoder {
-        let device = GpuDevice::shared()?;
-        // SAFETY: контекст ещё не открыт, кодек получен из реестра FFmpeg.
-        unsafe { hardware::attach_decoder(context.as_mut_ptr(), device, kept_frames)? };
-        let mut decoder = context.decoder();
-        decoder.set_packet_time_base(time_base);
-        // SAFETY: указатель из реестра FFmpeg живёт до конца процесса.
-        let codec = unsafe { codec::codec::Codec::wrap(gpu_decoder.cast_mut()) };
-        return decoder
-            .open_as(codec)
-            .and_then(codec::decoder::Opened::video)
-            .map_err(|error| EngineError::open(path, error));
-    }
-    // 0 — FFmpeg сам выберет число потоков по процессору.
-    context.set_threading(codec::threading::Config::count(0));
+    let device = GpuDevice::shared()?;
+    // SAFETY: контекст ещё не открыт, кодек получен из реестра FFmpeg.
+    unsafe { hardware::attach_decoder(context.as_mut_ptr(), device, kept_frames)? };
+    let mut decoder = context.decoder();
+    decoder.set_packet_time_base(time_base);
+    // SAFETY: указатель из реестра FFmpeg живёт до конца процесса.
+    let codec = unsafe { codec::codec::Codec::wrap(gpu_decoder.cast_mut()) };
+    let decoder = decoder
+        .open_as(codec)
+        .and_then(codec::decoder::Opened::video)
+        .map_err(|error| EngineError::open(path, error))?;
+    Ok(OpenDecoder {
+        decoder,
+        expects_gpu: true,
+    })
+}
+
+fn open_on_processor(
+    path: &Path,
+    parameters: codec::Parameters,
+    time_base: Rational,
+) -> Result<codec::decoder::Video> {
+    let mut context = codec::context::Context::from_parameters(parameters)
+        .map_err(|error| EngineError::open(path, error))?;
+    // SAFETY: контекст ещё не открыт. Ноль — число потоков по процессору. Обёртка
+    // `set_threading` не годится: вместе с числом она запрещает оба вида потоков.
+    unsafe { (*context.as_mut_ptr()).thread_count = 0 };
     let mut decoder = context.decoder();
     decoder.set_packet_time_base(time_base);
     decoder
@@ -280,7 +342,7 @@ pub(crate) fn read_presentation(stream: &format::stream::Stream<'_>) -> Presenta
     }
 }
 
-/// Сколько видеопамяти занимает кадр потока: яркость и вчетверо меньшая цветность.
+/// Сколько памяти занимает кадр потока.
 fn frame_bytes(stream: &format::stream::Stream<'_>) -> u64 {
     // SAFETY: параметры потока живы вместе с открытым файлом; описание формата статическое.
     unsafe {
@@ -289,7 +351,16 @@ fn frame_bytes(stream: &format::stream::Stream<'_>) -> u64 {
         let descriptor = ffi::av_pix_fmt_desc_get(std::mem::transmute::<i32, ffi::AVPixelFormat>(
             (*parameters).format,
         ));
-        let deep = !descriptor.is_null() && (*descriptor).comp[0].depth > 8;
-        pixels * 3 / 2 * if deep { 2 } else { 1 }
+        // Формат неизвестен до первого кадра: считаем самый частый, 4:2:0 на 8 бит.
+        let bits = if descriptor.is_null() {
+            12
+        } else {
+            ffi::av_get_padded_bits_per_pixel(descriptor).max(0) as u64
+        };
+        pixels * bits / 8
     }
 }
+
+#[cfg(test)]
+#[path = "stream_tests.rs"]
+mod tests;

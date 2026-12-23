@@ -12,6 +12,8 @@ use std::path::Path;
 mod mix;
 #[path = "seam_tests.rs"]
 mod seam;
+#[path = "source_color_tests.rs"]
+mod source_color;
 
 fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()

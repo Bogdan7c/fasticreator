@@ -1,14 +1,14 @@
 //! Исходная картинка слоя: кадр декодера в виде текстур.
-use super::fusion::{Parameters, Step, Value};
-use crate::{
-    decode::stream::Presentation,
-    error::{EngineError, Result},
-    surface::SharedSurface,
-    timeline::PixelSize,
+use super::{
+    fusion::{Parameters, Step, Value},
+    upload::{self, Layout, Samples, Uploaded},
 };
-use ::color::{Primaries, Tone, WORKING, conversion};
-use ffmpeg_next::{color, format::Pixel, frame, software::scaling};
-use gpu::{EmbeddedShader, Format, Gpu, Graph, Image, Purpose, SharedUse, Texture};
+use crate::{
+    decode::stream::Presentation, error::Result, surface::SharedSurface, timeline::PixelSize,
+};
+use ::color::{Curve, Levels, LogCurve, Profile, Recording, Tone, WORKING, conversion};
+use ffmpeg_next::{color, format::Pixel, frame};
+use gpu::{EmbeddedShader, Format, Gpu, Graph, Image, SharedUse, Texture};
 use std::sync::Arc;
 
 const DEVELOP: EmbeddedShader = EmbeddedShader {
@@ -24,12 +24,8 @@ const DEVELOP_PLAIN: EmbeddedShader = EmbeddedShader {
 /// Больше точек на пиксель не берём: дальше растёт только цена.
 const MAX_TAPS: f64 = 6.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Transfer {
-    Sdr,
-    Pq,
-    Hlg,
-}
+/// Больше текстур у одного кадра не бывает.
+const MAX_PLANES: usize = 4;
 
 /// Как понимать числа в кадре.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -38,18 +34,7 @@ struct ColorEncoding {
     red_weight: f64,
     blue_weight: f64,
     full_range: bool,
-    transfer: Transfer,
-    /// Какими красным, зелёным и синим записан цвет.
-    primaries: Primaries,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Layout {
-    /// Яркость и цветность отдельными плоскостями; число бит на отсчёт.
-    Yuv {
-        bits: u32,
-    },
-    Rgba,
+    recording: Recording,
 }
 
 /// Картинка в видеопамяти. Копия дешёвая: внутри счётчики ссылок.
@@ -59,6 +44,9 @@ pub(super) struct SourcePicture {
     /// Не даёт декодеру занять поверхность, пока её читает шейдер.
     surface: Option<Arc<SharedSurface>>,
     layout: Layout,
+    samples: Samples,
+    /// Сколько точек по ширине приходится на один отсчёт цветности.
+    chroma_step: u32,
     encoding: ColorEncoding,
     presentation: Presentation,
     /// Видимый размер до поворота.
@@ -87,72 +75,46 @@ impl SourcePicture {
                 planes: surface.planes.clone(),
                 allocated: surface.allocated,
                 surface: Some(Arc::new(surface)),
-                layout: Layout::Yuv {
-                    bits: if wide { 10 } else { 8 },
+                layout: Layout::Paired,
+                samples: if wide {
+                    Samples::TEN_BITS_ON_TOP
+                } else {
+                    Samples::EIGHT_BITS
                 },
+                chroma_step: 2,
                 encoding: read_encoding(frame, frame.color_range() == color::Range::JPEG),
                 presentation,
                 visible,
             });
         }
-        Self::upload(gpu, frame, presentation, visible)
-    }
-
-    /// Кадр, который декодировал процессор: один раз загружаем его в видеопамять.
-    fn upload(
-        gpu: &Gpu,
-        frame: &frame::Video,
-        presentation: Presentation,
-        visible: PixelSize,
-    ) -> Result<Self> {
-        let (target, layout) = upload_format(frame.format());
-        let mut converted = frame::Video::empty();
-        scaling::Context::get(
-            frame.format(),
-            visible.width,
-            visible.height,
-            target,
-            visible.width,
-            visible.height,
-            scaling::Flags::BILINEAR | scaling::Flags::ACCURATE_RND,
-        )
-        .and_then(|mut scaler| scaler.run(frame, &mut converted))
-        .map_err(|error| EngineError::filter("scale", error))?;
-        let half = PixelSize {
-            width: visible.width.div_ceil(2),
-            height: visible.height.div_ceil(2),
-        };
-        let plane = |index: usize, size, format| {
-            upload_plane(
-                gpu,
-                converted.data(index),
-                converted.stride(index),
-                size,
-                format,
-            )
-        };
-        let planes = match layout {
-            Layout::Rgba => vec![plane(0, visible, Format::Rgba8)?],
-            Layout::Yuv { bits: 8 } => {
-                vec![plane(0, visible, Format::R8)?, plane(1, half, Format::Rg8)?]
-            }
-            Layout::Yuv { .. } => vec![
-                plane(0, visible, Format::R16)?,
-                plane(1, half, Format::Rg16)?,
-            ],
-        };
-        // Форматы YUVJ swscale сам приводит к обычному диапазону, остальные не трогает.
+        // Кадр декодировал процессор: один раз загружаем его в видеопамять.
+        let Uploaded {
+            planes,
+            layout,
+            samples,
+            chroma_step,
+        } = upload::upload(gpu, frame)?;
         let full_range =
-            frame.color_range() == color::Range::JPEG && !is_jpeg_format(frame.format());
+            frame.color_range() == color::Range::JPEG || is_jpeg_format(frame.format());
         Ok(Self {
             planes,
             surface: None,
             layout,
+            samples,
+            chroma_step,
             encoding: read_encoding(frame, full_range),
             presentation,
             visible,
             allocated: visible,
         })
+    }
+
+    /// Та же картинка, если владелец сам назвал профиль съёмки. `None` — верить пометкам файла.
+    pub(super) fn recorded_as(mut self, profile: Option<Profile>) -> Self {
+        if let Some(profile) = profile {
+            self.encoding.recording = profile.recording();
+        }
+        self
     }
 
     /// Размер, в котором картинку видит зритель: с поворотом и формой пикселя.
@@ -166,10 +128,16 @@ impl SourcePicture {
         }
     }
 
-    /// Плоскости картинки как входы графа.
-    fn inputs(&self, graph: &mut Graph) -> (Image, Option<Image>) {
-        let first = graph.external(&self.planes[0]);
-        (first, self.planes.get(1).map(|plane| graph.external(plane)))
+    /// Плоскости картинки как входы графа. Шейдер всегда ждёт четыре: на месте тех, которых у
+    /// формата нет, стоит первая, и читать её он не станет.
+    fn inputs(&self, graph: &mut Graph) -> Vec<Image> {
+        let mut images: Vec<_> = self
+            .planes
+            .iter()
+            .map(|plane| graph.external(plane))
+            .collect();
+        images.resize(MAX_PLANES, images[0]);
+        images
     }
 
     /// Сколько памяти занимает одна поверхность декодера. Ноль — кадр пришёл не от него.
@@ -194,9 +162,17 @@ impl SourcePicture {
     /// Проявка: исходный кадр любого формата становится картинкой размера `output`.
     pub(super) fn develop(&self, graph: &mut Graph, output: PixelSize) -> Step {
         let [red, green, blue] = match self.layout {
-            Layout::Yuv { bits } => yuv_to_rgb(self.encoding, bits),
             // Готовым цветам перевод не нужен.
-            Layout::Rgba => [[0.0; 4]; 3],
+            Layout::Rgba => [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+            ],
+            _ => yuv_to_rgb(self.encoding, self.samples),
+        };
+        let alpha_gain = match self.layout {
+            Layout::PlanarAlpha => self.samples.codes_in_one() / self.samples.top_code(),
+            _ => 1.0,
         };
         let (width, height) = self.display_size();
         let taps = [(width, output.width), (height, output.height)].map(|(source, target)| {
@@ -208,14 +184,22 @@ impl SourcePicture {
             self.visible.width as f32 / self.allocated.width as f32,
             self.visible.height as f32 / self.allocated.height as f32,
         ];
-        // Отсчёт цветности 4:2:0 стоит у левого пикселя пары, а не между ними.
-        let chroma_shift = [0.25 / self.allocated.width.div_ceil(2) as f32, 0.0];
-        let rgba = f32::from(u8::from(self.layout == Layout::Rgba));
+        // Отсчёт цветности стоит у левого пикселя пары, а не между ними. Если он у каждого
+        // пикселя свой, сдвигать нечего.
+        let chroma_shift = if self.chroma_step > 1 {
+            [
+                0.25 / self.allocated.width.div_ceil(self.chroma_step) as f32,
+                0.0,
+            ]
+        } else {
+            [0.0; 2]
+        };
         let mut parameters = vec![
             ("red", Value::Four(red)),
             ("green", Value::Four(green)),
             ("blue", Value::Four(blue)),
-            ("rgba", Value::One(rgba)),
+            ("planes", Value::One(f32::from(self.layout as u8))),
+            ("alpha_gain", Value::One(alpha_gain as f32)),
             (
                 "quarter_turns",
                 Value::One(f32::from(self.presentation.quarter_turns)),
@@ -230,31 +214,33 @@ impl SourcePicture {
             parameters.extend(self.light_parameters(taps));
             DEVELOP
         };
-        let (first, second) = self.inputs(graph);
-        Step::new("Develop", shader, parameters)
-            // Вторая картинка есть только у YUV; шейдеру RGBA её место занимает первая.
-            .with_data([first, second.unwrap_or(first)])
+        Step::new("Develop", shader, parameters).with_data(self.inputs(graph))
     }
 
     /// Как свет этой картинки показывают на экране.
     pub(super) fn tone(&self) -> Tone {
-        match self.encoding.transfer {
-            Transfer::Sdr => Tone::SCREEN,
-            Transfer::Pq | Transfer::Hlg => Tone::HDR,
-        }
+        self.encoding.recording.tone()
     }
 
     /// Ручки, которые нужны только пути через свет.
     fn light_parameters(&self, taps: [f64; 2]) -> Parameters {
-        let transfer = match self.encoding.transfer {
-            Transfer::Sdr => 0.0,
-            Transfer::Pq => 1.0,
-            Transfer::Hlg => 2.0,
+        let recording = self.encoding.recording;
+        // У остальных кривых формулы свои, эти числа их шейдер не читает.
+        let unused = LogCurve::default();
+        let (transfer, log) = match recording.curve {
+            Curve::Screen => (0.0, unused),
+            Curve::Pq => (1.0, unused),
+            Curve::Hlg => (2.0, unused),
+            Curve::Log(curve) => (3.0, curve),
         };
-        let to_working = conversion(self.encoding.primaries, WORKING);
+        let log_light = [log.rate, log.shift, log.lift, log.cut].map(|number| number as f32);
+        let log_shadows = [log.gain, log.offset, log.power].map(|number| number as f32);
+        let to_working = conversion(recording.primaries, WORKING);
         let [red, green, blue] = to_working.rows().map(|row| row.map(|number| number as f32));
         vec![
             ("transfer", Value::One(transfer)),
+            ("log_light", Value::Four(log_light)),
+            ("log_shadows", Value::Three(log_shadows)),
             ("working_red", Value::Three(red)),
             ("working_green", Value::Three(green)),
             ("working_blue", Value::Three(blue)),
@@ -266,7 +252,7 @@ impl SourcePicture {
 impl ColorEncoding {
     /// Числа файла — тот же сигнал, что показывает экран.
     fn is_screen_signal(&self) -> bool {
-        self.transfer == Transfer::Sdr && self.primaries == WORKING
+        self.recording.curve == Curve::Screen && self.recording.primaries == WORKING
     }
 }
 
@@ -277,28 +263,8 @@ fn is_jpeg_format(format: Pixel) -> bool {
     )
 }
 
-/// Формат загрузки: прозрачность и RGB сохраняем, у YUV бережём разрядность.
-fn upload_format(format: Pixel) -> (Pixel, Layout) {
-    // SAFETY: описание формата — статическая таблица FFmpeg; ноль для неизвестного формата.
-    let description = unsafe { ffmpeg_next::ffi::av_pix_fmt_desc_get(format.into()).as_ref() };
-    let Some(description) = description else {
-        return (Pixel::RGBA, Layout::Rgba);
-    };
-    let has = |flag: i32| description.flags & flag as u64 != 0;
-    let keep_rgb = has(ffmpeg_next::ffi::AV_PIX_FMT_FLAG_RGB)
-        || has(ffmpeg_next::ffi::AV_PIX_FMT_FLAG_ALPHA)
-        || has(ffmpeg_next::ffi::AV_PIX_FMT_FLAG_PAL);
-    if keep_rgb {
-        (Pixel::RGBA, Layout::Rgba)
-    } else if description.comp[0].depth > 8 {
-        (Pixel::P010LE, Layout::Yuv { bits: 10 })
-    } else {
-        (Pixel::NV12, Layout::Yuv { bits: 8 })
-    }
-}
-
 fn read_encoding(frame: &frame::Video, full_range: bool) -> ColorEncoding {
-    use color::{Primaries as Marked, Space, TransferCharacteristic as Curve};
+    use color::{Primaries as Marked, Space, TransferCharacteristic as Marking};
     let (red_weight, blue_weight) = match frame.color_space() {
         Space::BT2020NCL | Space::BT2020CL => (0.2627, 0.0593),
         Space::BT470BG | Space::SMPTE170M => (0.299, 0.114),
@@ -307,30 +273,33 @@ fn read_encoding(frame: &frame::Video, full_range: bool) -> ColorEncoding {
         _ if frame.height() >= 720 || frame.width() >= 1280 => (0.2126, 0.0722),
         _ => (0.299, 0.114),
     };
-    ColorEncoding {
-        red_weight,
-        blue_weight,
-        full_range,
-        transfer: match frame.color_transfer_characteristic() {
-            Curve::SMPTE2084 => Transfer::Pq,
-            Curve::ARIB_STD_B67 => Transfer::Hlg,
-            _ => Transfer::Sdr,
+    let recording = Recording {
+        curve: match frame.color_transfer_characteristic() {
+            Marking::SMPTE2084 => Curve::Pq,
+            Marking::ARIB_STD_B67 => Curve::Hlg,
+            _ => Curve::Screen,
         },
+        levels: Levels::Signal,
         primaries: match frame.color_primaries() {
             Marked::BT2020 => ::color::BT2020,
             Marked::SMPTE432 => ::color::DISPLAY_P3,
             _ => ::color::BT709,
         },
+    };
+    ColorEncoding {
+        red_weight,
+        blue_weight,
+        full_range,
+        recording,
     }
 }
 
-/// Строки матрицы «отсчёты текстуры → RGB». Последнее число строки — сдвиг.
-fn yuv_to_rgb(encoding: ColorEncoding, bits: u32) -> [[f32; 4]; 3] {
-    let scale = f64::from(1u32 << (bits - 8));
-    // В P010 десять бит лежат в старших разрядах 16-битного слова.
-    let codes = if bits == 8 { 255.0 } else { 65535.0 / 64.0 };
+/// Строки матрицы «отсчёты текстуры → сигнал». Последнее число строки — сдвиг.
+fn yuv_to_rgb(encoding: ColorEncoding, samples: Samples) -> [[f32; 4]; 3] {
+    let scale = f64::from(1u32 << (samples.depth - 8));
+    let codes = samples.codes_in_one();
     let (luma_offset, luma_span, chroma_span) = if encoding.full_range {
-        let top = 256.0 * scale - 1.0;
+        let top = samples.top_code();
         (0.0, top, top)
     } else {
         (16.0 * scale, 219.0 * scale, 224.0 * scale)
@@ -351,24 +320,17 @@ fn yuv_to_rgb(encoding: ColorEncoding, bits: u32) -> [[f32; 4]; 3] {
         ),
         (2.0 * (1.0 - blue), 0.0),
     ];
+    let (gain, shift) = encoding.recording.levels.from_signal(encoding.full_range);
     rows.map(|(cb, cr)| {
+        let constant = luma_shift + (cb + cr) * chroma_shift;
         [
-            luma_gain as f32,
-            (cb * chroma_gain) as f32,
-            (cr * chroma_gain) as f32,
-            (luma_shift + (cb + cr) * chroma_shift) as f32,
+            luma_gain * gain,
+            cb * chroma_gain * gain,
+            cr * chroma_gain * gain,
+            constant * gain + shift,
         ]
+        .map(|number| number as f32)
     })
-}
-
-fn upload_plane(
-    gpu: &Gpu,
-    bytes: &[u8],
-    stride: usize,
-    size: PixelSize,
-    format: Format,
-) -> Result<Texture> {
-    Ok(gpu.upload_texture(Purpose::Source, size.into(), format, bytes, stride)?)
 }
 
 #[cfg(test)]
@@ -381,17 +343,30 @@ mod tests {
 
     #[test]
     fn limited_and_full_range_map_black_and_white_exactly() {
-        for (bits, full_range) in [(8, false), (8, true), (10, false), (10, true)] {
+        let ten_bits = Samples {
+            depth: 10,
+            padding: 0,
+        };
+        let cases = [
+            Samples::EIGHT_BITS,
+            Samples::TEN_BITS_ON_TOP,
+            ten_bits,
+            Samples {
+                depth: 12,
+                padding: 0,
+            },
+        ];
+        let both = |samples| [(samples, false), (samples, true)];
+        for (samples, full_range) in cases.into_iter().flat_map(both) {
             let encoding = ColorEncoding {
                 red_weight: 0.2126,
                 blue_weight: 0.0722,
                 full_range,
-                transfer: Transfer::Sdr,
-                primaries: ::color::BT709,
+                recording: Profile::Rec709.recording(),
             };
-            let rows = yuv_to_rgb(encoding, bits);
-            let step = (1u32 << (bits - 8)) as f32;
-            let codes = if bits == 8 { 255.0 } else { 65535.0 / 64.0 };
+            let rows = yuv_to_rgb(encoding, samples);
+            let step = (1u32 << (samples.depth - 8)) as f32;
+            let codes = samples.codes_in_one() as f32;
             let (black, white) = if full_range {
                 (0.0, 256.0 * step - 1.0)
             } else {
@@ -402,7 +377,7 @@ mod tests {
                 for channel in apply(rows, luma / codes, neutral, neutral) {
                     assert!(
                         (channel - expected).abs() < 1e-4,
-                        "{bits} {full_range} {channel}"
+                        "{samples:?} {full_range} {channel}"
                     );
                 }
             }

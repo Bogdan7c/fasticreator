@@ -40,6 +40,8 @@ struct Tone {
     peak: f32,
     // Что считать яркостью цвета: 0 — его сильнейший канал, 1 — настоящую яркость.
     luminance_share: f32,
+    // 1 — съёмка в Log: сжимаются и света, и тени; 0 — только яркое.
+    film: f32,
 }
 
 // Цвет хранится умноженным на альфу; поканальные эффекты работают с чистым цветом.
@@ -56,8 +58,50 @@ fn brightness(color: vec3f, tone: Tone) -> f32 {
     return mix(max(max(color.r, color.g), color.b), luminance(color), tone.luminance_share);
 }
 
-// Укладывает свет ярче белого листа в видимый предел, не трогая средние тона и оттенок.
+// Кривая показа для съёмки в Log и обратная ей.
+fn film(light: vec3f) -> vec3f {
+    let bent = pow(light, vec3f(FILM_CONTRAST));
+    return pow(bent / (bent + FILM_MIDDLE), vec3f(FILM_POWER));
+}
+fn unfilm(shown: vec3f) -> vec3f {
+    let share = pow(shown, vec3f(1.0 / FILM_POWER));
+    return pow(FILM_MIDDLE * share / (1.0 - share), vec3f(1.0 / FILM_CONTRAST));
+}
+
+// Насколько каждый канал слабее самого сильного сверх предела FILM_VIVID.
+fn vividness(color: vec3f, strongest: f32) -> vec3f { return (strongest - color) / strongest - FILM_VIVID; }
+
+// Возвращает каналам насыщенность, где она больше предела; остальные не трогает.
+fn with_vividness(color: vec3f, strongest: f32, over: vec3f, bent: vec3f) -> vec3f {
+    return select(color, strongest * (1.0 - FILM_VIVID - bent), over > vec3f(0.0));
+}
+
+// Слишком насыщенные цвета съёмки плавно помещаются в охват экрана. Обрезка дала бы рябь.
+fn calm(color: vec3f) -> vec3f {
+    let strongest = max(max(color.r, color.g), color.b);
+    if strongest <= 0.0 { return color; }
+    let over = vividness(color, strongest);
+    let safe = max(over, vec3f(0.0));
+    return with_vividness(color, strongest, over, safe / (1.0 + safe / FILM_VIVID_BEND));
+}
+
+// Обратна `calm`.
+fn uncalm(color: vec3f) -> vec3f {
+    let strongest = max(max(color.r, color.g), color.b);
+    if strongest <= 0.0 { return color; }
+    let over = vividness(color, strongest);
+    let safe = clamp(over, vec3f(0.0), vec3f(1.0 - FILM_VIVID));
+    return with_vividness(color, strongest, over, safe / (1.0 - safe / FILM_VIVID_BEND));
+}
+
+// Укладывает свет в видимый предел. У готового видео меняется только сила яркого, а у съёмки в
+// Log — каждый канал сам по себе, поэтому самый яркий цветной свет уходит в белый.
 fn compress(color: vec3f, tone: Tone) -> vec3f {
+    if tone.film > 0.5 {
+        let wide = TO_FILM * color;
+        let shown = film(min(abs(wide), vec3f(tone.peak))) / film(vec3f(tone.peak));
+        return calm(FROM_FILM * (sign(wide) * shown));
+    }
     let top = brightness(color, tone);
     if top <= KNEE { return color; }
     let bend = (tone.peak - KNEE) / (1.0 - KNEE);
@@ -67,6 +111,11 @@ fn compress(color: vec3f, tone: Tone) -> vec3f {
 
 // Обратна `compress`: возвращает цвету запас яркости.
 fn restore(color: vec3f, tone: Tone) -> vec3f {
+    if tone.film > 0.5 {
+        let wide = TO_FILM * uncalm(color);
+        let light = unfilm(min(abs(wide), vec3f(1.0)) * film(vec3f(tone.peak)));
+        return FROM_FILM * (sign(wide) * light);
+    }
     let top = brightness(color, tone);
     if top <= KNEE { return color; }
     let bend = (tone.peak - KNEE) / (1.0 - KNEE);
@@ -96,6 +145,21 @@ fn screen_to_light(color: Screen, tone: Tone) -> Light {
 }
 fn grade_to_screen(color: Grade, tone: Tone) -> Screen { return light_to_screen(grade_to_light(color), tone); }
 fn screen_to_grade(color: Screen, tone: Tone) -> Grade { return light_to_grade(screen_to_light(color, tone)); }
+
+// Отсчёты исходного кадра: яркость, Cb, Cr и непрозрачность, а у готовых цветов — сами цвета.
+// Раскладка: 0 — цветность одной картинкой, 1 — порознь, 2 — порознь и с непрозрачностью, 3 — RGBA.
+fn read_planes(
+    first: texture_2d<f32>, second: texture_2d<f32>, third: texture_2d<f32>, fourth: texture_2d<f32>,
+    planes: f32, position: vec2f, chroma_shift: vec2f,
+) -> vec4f {
+    let whole = look(first, position);
+    if planes > 2.5 { return whole; }
+    let chroma = look(second, position + chroma_shift).rg;
+    if planes < 0.5 { return vec4f(whole.r, chroma, 1.0); }
+    let samples = vec3f(whole.r, chroma.r, look(third, position + chroma_shift).r);
+    if planes < 1.5 { return vec4f(samples, 1.0); }
+    return vec4f(samples, look(fourth, position).r);
+}
 
 // Читает картинку с плавным переходом между пикселями; за краем повторяется крайний.
 fn look(picture: texture_2d<f32>, uv: vec2f) -> vec4f { return textureSampleLevel(picture, linear_sampler, uv, 0.0); }

@@ -25,7 +25,7 @@ use core::cmp::Ordering;
 // Импортируем устойчивый идентификатор источника.
 use crate::model::ids::{CompoundId, MediaId};
 // Импортируем вид материала, адрес содержимого и документ: факты карточки берутся у источника.
-use crate::model::media::{MediaContentKey, MediaKind};
+use crate::model::media::{MediaKind, PictureKey};
 use crate::model::project::{ClipContent, Material, Project, SequenceId};
 // Импортируем точное время: длительность источника — время документа.
 use crate::model::time::Time;
@@ -100,7 +100,7 @@ pub struct CardEntry<'a> {
     // Нужен именно здесь, а не в панели: по нему адресуется результат расчёта по источнику
     // (миниатюра, форма волны), и после relink прежний результат не должен быть выдан за новый.
     // У незавершённого импорта содержимого ещё нет, а составной клип показывает файл изнутри.
-    pub content: Option<MediaContentKey>,
+    pub picture: Option<PictureKey>,
     // Подпись карточки: имя источника или имя файла.
     pub name: &'a str,
     // Вид материала.
@@ -128,9 +128,9 @@ impl CardEntry<'_> {
         }
     }
     // Отдаём адрес содержимого карточки, если карточка уже относится к источнику документа.
-    pub const fn content_key(self) -> Option<MediaContentKey> {
+    pub const fn picture_key(self) -> Option<PictureKey> {
         // Адрес содержимого есть только у готового источника.
-        self.content
+        self.picture
     }
 
     // Отдаём строку импорта карточки, если она ещё не стала источником.
@@ -256,7 +256,7 @@ pub fn resolve_card<'a>(
                 // Адрес карточки — идентификатор источника.
                 key,
                 // Адрес содержимого: ревизия привязки к файлу входит в адрес результата.
-                content: Some(source.content_key()),
+                picture: Some(source.picture_key()),
                 // Подпись — имя источника.
                 name: source.name(),
                 // Вид материала берётся у источника.
@@ -275,7 +275,7 @@ pub fn resolve_card<'a>(
             let compound = document.compound(id)?;
             Some(CardEntry {
                 key,
-                content: cover(document, id),
+                picture: cover(document, id),
                 name: compound.name(),
                 kind: compound.streams().primary(),
                 duration: Some(compound.length()),
@@ -291,7 +291,7 @@ pub fn resolve_card<'a>(
                 // Адрес карточки — идентификатор строки.
                 key,
                 // Содержимого ещё нет: строка импорта не является источником документа.
-                content: None,
+                picture: None,
                 // Подпись — имя выбранного файла.
                 name: job.name(),
                 // Вид для отрисовки берётся из имени файла лишь как подсказка для значка:
@@ -307,7 +307,7 @@ pub fn resolve_card<'a>(
 }
 
 /// Чем показать составной клип: первым по времени файлом нужного вида из его содержимого.
-fn cover(document: &Project, compound: CompoundId) -> Option<MediaContentKey> {
+fn cover(document: &Project, compound: CompoundId) -> Option<PictureKey> {
     let kind = document.compound(compound)?.streams().primary();
     let montage = document.montage(SequenceId::Compound(compound))?;
     let mut clips: Vec<_> = montage
@@ -318,7 +318,7 @@ fn cover(document: &Project, compound: CompoundId) -> Option<MediaContentKey> {
     clips.into_iter().find_map(|clip| match clip.content() {
         ClipContent::Media(media) => document
             .media_source(*media)
-            .map(|found| found.content_key()),
+            .map(|found| found.picture_key()),
         ClipContent::Compound(inner) => cover(document, *inner),
         ClipContent::Text { .. } | ClipContent::Adjustment => None,
     })

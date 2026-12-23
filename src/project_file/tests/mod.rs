@@ -14,5 +14,6 @@ mod titles;
 mod branding;
 mod compounds;
 mod mix;
+mod source_color;
 mod speech;
 mod speed;

@@ -82,6 +82,8 @@ pub struct MediaSegment {
     pub pace: Pace,
     pub pitch: Pitch,
     pub frames: FrameFill,
+    /// Профиль съёмки, который назвал владелец. `None` — верить пометкам файла.
+    pub profile: Option<color::Profile>,
 }
 
 impl MediaSegment {
@@ -93,6 +95,7 @@ impl MediaSegment {
             pace: PlaybackSpeed::NORMAL.into(),
             pitch: Pitch::default(),
             frames: FrameFill::default(),
+            profile: None,
         }
     }
 

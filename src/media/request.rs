@@ -6,6 +6,7 @@
 use crate::model::ids::MediaId;
 // Импортируем размер кадра и качество preview из настроек проекта.
 use crate::model::settings::FrameSize;
+use crate::model::source_color::SourceColor;
 // Импортируем точное время и диапазон источника.
 use crate::model::time::{Time, TimeRange};
 // Импортируем раздел работы: по нему проверяются возможности исполнителя.
@@ -101,6 +102,8 @@ pub struct ResolvedMediaSource {
     asset_path: Option<MediaPath>,
     // Подтверждённая геометрия видеопотока, если она известна source.
     frame_size: Option<FrameSize>,
+    /// Чем проявить картинку.
+    color: SourceColor,
 }
 
 // Реализация owned descriptor материала для thumbnail и waveform provider work.
@@ -115,7 +118,17 @@ impl ResolvedMediaSource {
             asset_path: None,
             // Геометрия добавляется только после подтверждённого video report.
             frame_size: None,
+            color: SourceColor::AsRecorded,
         }
+    }
+
+    pub const fn with_color(mut self, color: SourceColor) -> Self {
+        self.color = color;
+        self
+    }
+
+    pub const fn color(&self) -> SourceColor {
+        self.color
     }
 
     // Приписываем descriptor валидированный путь, по которому настоящий provider откроет материал.

@@ -3,10 +3,16 @@
 use super::LibraryAction;
 use crate::config::AppConfig;
 use crate::library::CardKey;
-use crate::model::project::{Material, SourceEdit};
+use crate::model::ids::MediaId;
+use crate::model::project::{Material, Project, SourceEdit};
 use crate::ui::editor_request::{EditorActionRequest, main_chord_of};
+use crate::ui::source_color::show_choices;
 use crate::widgets::menu::{menu_hint_row, menu_row, menu_separator};
-use egui::Response;
+use egui::containers::menu::SubMenu;
+use egui::{Response, ScrollArea, Ui};
+
+/// Профилей больше двух десятков: в невысоком окне список прокручивается.
+const COLOR_LIST_HEIGHT: f32 = 460.0;
 
 /// На месте ли файл материала.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +25,7 @@ pub(super) fn show(
     card: &Response,
     key: CardKey,
     file: SourceFile,
+    document: &Project,
     config: &AppConfig,
     actions: &mut Vec<LibraryAction>,
 ) {
@@ -42,6 +49,7 @@ pub(super) fn show(
         menu_separator(menu, config);
         match material {
             Material::Media(media) => {
+                color_menu(menu, media, document, config, actions);
                 if file == SourceFile::Missing
                     && menu_row(menu, "Locate missing file…", config).clicked()
                 {
@@ -65,4 +73,29 @@ pub(super) fn show(
             }
         }
     });
+}
+
+/// Профиль цвета файла. Без картинки его не бывает.
+fn color_menu(
+    menu: &mut Ui,
+    media: MediaId,
+    document: &Project,
+    config: &AppConfig,
+    actions: &mut Vec<LibraryAction>,
+) {
+    let source = document.media_source(media);
+    if !source.is_some_and(|source| source.streams().video) {
+        return;
+    }
+    let row = menu_hint_row(menu, "Color profile", "›", config);
+    let shown = SubMenu::new().show(menu, &row, |list| {
+        ScrollArea::vertical()
+            .max_height(COLOR_LIST_HEIGHT)
+            .show(list, |list| show_choices(list, config, document, &[media]))
+            .inner
+    });
+    if let Some(choice) = shown.and_then(|shown| shown.inner) {
+        actions.push(LibraryAction::SetSourceColor(choice));
+        menu.close();
+    }
 }

@@ -62,6 +62,7 @@ impl Project {
             // Старые и тестовые источники сохраняют неизвестную геометрию.
             None => built,
         };
+        let built = built.with_color(spec.color());
         let built = match spec.frame_rate() {
             Some(frame_rate) => built.with_frame_rate(frame_rate),
             None => built,

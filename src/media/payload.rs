@@ -4,6 +4,7 @@
 use crate::model::media::{MediaKind, MediaStreams};
 // Импортируем размер кадра: его тоже описывает модель проекта.
 use crate::model::settings::{FrameRate, FrameSize};
+use crate::model::source_color::SourceColor;
 // Импортируем точное время и интервал: длительность источника и диапазон формы волны.
 use crate::model::time::{Time, TimeRange};
 use media_engine::analysis::LoudnessProfile;
@@ -26,6 +27,7 @@ pub struct SourceReport {
     frame_rate: Option<FrameRate>,
     /// Неподвижная картинка.
     still: bool,
+    color: SourceColor,
 }
 
 // Реализация сборки и чтения отчёта об источнике.
@@ -47,6 +49,7 @@ impl SourceReport {
             frame_size: None,
             frame_rate: None,
             still: false,
+            color: SourceColor::AsRecorded,
         }
     }
 
@@ -87,6 +90,15 @@ impl SourceReport {
     }
 
     // Отдаём вид содержимого.
+    /// Профиль, который назвала сама камера.
+    pub const fn with_color(self, color: SourceColor) -> Self {
+        Self { color, ..self }
+    }
+
+    pub const fn color(&self) -> SourceColor {
+        self.color
+    }
+
     /// Неподвижная картинка: длительность в отчёте условная.
     pub const fn into_still_image(self) -> Self {
         Self {

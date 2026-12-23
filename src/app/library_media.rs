@@ -33,7 +33,7 @@ use crate::media::{FramePicture, RequestId};
 // Импортируем peaks формы волны.
 use crate::media::payload::Waveform;
 // Импортируем адрес содержимого источника: он и есть ключ кэша и запроса.
-use crate::model::media::MediaContentKey;
+use crate::model::media::{MediaContentKey, PictureKey};
 // Импортируем размер кадра для bounded thumbnail geometry.
 use crate::model::settings::FrameSize;
 // Импортируем narrow UI contract: cache реализует его, но UI не знает тип cache.
@@ -85,7 +85,7 @@ pub(crate) fn thumbnail_request_size(source_size: FrameSize, maximum_long_edge: 
 // Снимаем provider-safe metadata source без передачи ему доступа к `Project`.
 pub(super) fn resolved_media_source(source: &MediaSource) -> ResolvedMediaSource {
     // Стабильный адрес обязателен и остаётся ключом сопоставления event с cache.
-    let resolved_source = ResolvedMediaSource::new(source.id());
+    let resolved_source = ResolvedMediaSource::new(source.id()).with_color(source.color());
     // Путь добавляем, только когда source действительно закреплён за материалом.
     let resolved_source = match source.asset_path() {
         // Model source хранит только непустой путь: превращаем его в тип provider boundary.
@@ -109,7 +109,7 @@ pub(super) fn resolved_media_source(source: &MediaSource) -> ResolvedMediaSource
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum LibraryMediaRequest {
     // Запрос кадра-миниатюры видеоматериала.
-    Thumbnail(MediaContentKey),
+    Thumbnail(PictureKey),
     // Запрос точек формы волны аудиоматериала.
     Waveform(MediaContentKey),
 }
@@ -121,7 +121,7 @@ impl LibraryMediaRequest {
         // Оба вида результата адресуются содержимым источника.
         match self {
             // Миниатюра относится к своему источнику.
-            Self::Thumbnail(content) => content,
+            Self::Thumbnail(picture) => picture.content(),
             // Форма волны относится к своему источнику.
             Self::Waveform(content) => content,
         }
@@ -242,7 +242,7 @@ pub(crate) struct LibraryMediaPresentation {
     // Превращает ответы движка в текстуры интерфейса.
     loader: PictureLoader,
     // Загруженные текстуры video sources.
-    thumbnails: BoundedCache<MediaContentKey, Picture>,
+    thumbnails: BoundedCache<PictureKey, Picture>,
     // Готовые peaks audio sources.
     waveforms: BoundedCache<MediaContentKey, Waveform>,
     // Незавершённые запросы сопоставляются с содержимым источника до прихода события.
@@ -279,7 +279,7 @@ impl LibraryMediaPresentation {
     }
 
     // Нужен ли первичный thumbnail request для содержимого источника.
-    pub(crate) fn needs_thumbnail(&self, content: MediaContentKey) -> bool {
+    pub(crate) fn needs_thumbnail(&self, content: PictureKey) -> bool {
         // Результат, ожидание или terminal failure уже дают карточке определённое состояние.
         self.thumbnails.get(content).is_none()
             && !self.is_pending(LibraryMediaRequest::Thumbnail(content))
@@ -431,9 +431,7 @@ impl LibraryMediaPresentation {
     /// Файл нашёлся на прежнем месте: прошлый отказ к нему больше не относится.
     pub(super) fn forget_failure(&mut self, content: MediaContentKey) {
         self.unavailable
-            .remove(&LibraryMediaRequest::Thumbnail(content));
-        self.unavailable
-            .remove(&LibraryMediaRequest::Waveform(content));
+            .retain(|request| request.content() != content);
     }
 
     // Запоминаем невозможность отправить визуальный запрос без выдуманного request identifier.
@@ -443,7 +441,7 @@ impl LibraryMediaPresentation {
     }
 
     // Отдаём texture содержимого без передачи владения UI-панели.
-    pub(crate) fn thumbnail(&self, content: MediaContentKey) -> Option<egui::load::SizedTexture> {
+    pub(crate) fn thumbnail(&self, content: PictureKey) -> Option<egui::load::SizedTexture> {
         self.thumbnails.get(content).map(Picture::texture)
     }
 
@@ -454,13 +452,13 @@ impl LibraryMediaPresentation {
     }
 
     // Проверяем terminal отсутствие результата для честной подписи карточки.
-    pub(crate) fn is_unavailable(&self, content: MediaContentKey) -> bool {
+    pub(crate) fn is_unavailable(&self, picture: PictureKey) -> bool {
         // Карточка видео показывает миниатюру, карточка звука — волну: у каждой свой отказ.
         let failed = |wanted| self.unavailable.contains(&wanted);
-        failed(LibraryMediaRequest::Thumbnail(content))
-            || (failed(LibraryMediaRequest::Waveform(content))
-                && self.thumbnails.get(content).is_none()
-                && !self.is_pending(LibraryMediaRequest::Thumbnail(content)))
+        failed(LibraryMediaRequest::Thumbnail(picture))
+            || (failed(LibraryMediaRequest::Waveform(picture.content()))
+                && self.thumbnails.get(picture).is_none()
+                && !self.is_pending(LibraryMediaRequest::Thumbnail(picture)))
     }
 
     // Отдаём число удержанных миниатюр: это измерение объёма presentation-ресурсов (шаг 20).
@@ -503,15 +501,15 @@ fn poster_time(duration: Time) -> Time {
 
 impl LibraryVisuals for LibraryMediaPresentation {
     // Собираем view только с заимствованиями: texture и peaks остаются во владении cache.
-    fn visual_for(&self, content: MediaContentKey) -> LibraryVisual<'_> {
+    fn visual_for(&self, picture: PictureKey) -> LibraryVisual<'_> {
         // Панель видит готовые данные и terminal state, но не pending map и не request lifecycle.
         LibraryVisual {
             // Texture передаётся только для чтения в painter.
-            thumbnail: self.thumbnail(content),
+            thumbnail: self.thumbnail(picture),
             // Peaks передаются без копирования на каждый кадр.
-            waveform: self.waveform(content),
+            waveform: self.waveform(picture.content()),
             // Terminal отсутствие результата рисуется вместо synthetic placeholder.
-            unavailable: self.is_unavailable(content),
+            unavailable: self.is_unavailable(picture),
         }
     }
 }
@@ -558,15 +556,12 @@ impl EditorApp {
                 .media_source(content.media())
                 .is_some_and(|source| source.content_key() == *content)
         };
-        let cards = self
-            .visible_library_media
-            .iter()
-            .filter(|key| is_current(key));
-        let cards = cards.filter_map(|content| {
-            let source = document.media_source(content.media())?;
-            Some(match source.kind() {
-                MediaKind::Video => LibraryMediaRequest::Thumbnail(*content),
-                MediaKind::Audio => LibraryMediaRequest::Waveform(*content),
+        let cards = self.visible_library_media.iter().filter_map(|picture| {
+            let source = document.media_source(picture.media())?;
+            let is_current = source.picture_key() == *picture;
+            is_current.then(|| match source.kind() {
+                MediaKind::Video => LibraryMediaRequest::Thumbnail(*picture),
+                MediaKind::Audio => LibraryMediaRequest::Waveform(picture.content()),
             })
         });
         let clips = clips
@@ -722,7 +717,7 @@ mod tests {
     // Импортируем waveform payload для проверки неверного source.
     use crate::media::payload::Waveform;
     // Импортируем source specification и streams для production model→descriptor route.
-    use crate::model::media::{MediaContentKey, MediaKind, MediaSourceSpec, MediaStreams};
+    use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams, PictureKey};
     // Импортируем настройки и размер кадра для geometry source и bounded thumbnail policy.
     use crate::model::settings::{FrameSize, ProjectSettings};
     // Импортируем документ: он materializes source по production boundary.
@@ -733,7 +728,7 @@ mod tests {
     use crate::model::time::{Time, TimeRange};
 
     // Адрес содержимого тестового источника: идентификатор и исходная ревизия.
-    fn key(value: u64) -> MediaContentKey {
+    fn key(value: u64) -> PictureKey {
         // Собираем источник моделью, а не подделкой: адрес берётся у настоящего владельца.
         let source = crate::model::media::MediaSource::new(
             MediaId::from_value(value),
@@ -743,7 +738,7 @@ mod tests {
         )
         .expect("valid test source");
         // Адрес содержимого только что созданного источника.
-        source.content_key()
+        source.picture_key()
     }
 
     // 4K project output не должен превращать библиотеку в набор 4K texture allocations.
@@ -771,7 +766,7 @@ mod tests {
         // Помечаем waveform request как принятый service.
         cache
             .pending
-            .insert(request, LibraryMediaRequest::Waveform(content));
+            .insert(request, LibraryMediaRequest::Waveform(content.content()));
         // Context достаточен для API texture, хотя mismatch не создаст текстуру.
         let context = Context::default();
         // Готовим корректный RGBA frame, но неверный kind terminal payload.
@@ -798,7 +793,7 @@ mod tests {
         // Помечаем waveform request как принятый service.
         cache
             .pending
-            .insert(request, LibraryMediaRequest::Waveform(expected));
+            .insert(request, LibraryMediaRequest::Waveform(expected.content()));
         // Собираем валидную пустую waveform payload: protocol mismatch тестирует именно source.
         let waveform = Waveform::new(
             TimeRange::new(Time::ZERO, Time::from_ticks(1)).expect("range is non-empty"),
@@ -811,7 +806,7 @@ mod tests {
         // Ожидаемая карточка получает честное отсутствие waveform.
         assert!(cache.is_unavailable(expected));
         // Чужая карточка не получает ошибочные peaks.
-        assert!(cache.waveform(reported).is_none());
+        assert!(cache.waveform(reported.content()).is_none());
     }
 
     // Provider получает file path и intrinsic geometry, не читая документ самостоятельно.

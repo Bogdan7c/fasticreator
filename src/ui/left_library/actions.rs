@@ -18,6 +18,7 @@ use crate::model::time::{Time, TimeRange};
 use crate::state::speech_gaps::{CutGap, GapKey, GapRules};
 use crate::state::speech_selection::WordSpan;
 use crate::title_styles::StylePlace;
+use crate::ui::source_color::ColorChoice;
 
 // Импортируем строку очереди импорта.
 use crate::library::ImportId;
@@ -100,6 +101,8 @@ pub enum LibraryAction {
     OpenCompound {
         compound: CompoundId,
     },
+    /// Назначить файлам профиль цвета.
+    SetSourceColor(ColorChoice),
     // Попросить системный диалог выбрать replacement для offline source.
     RelinkSource {
         // Source сохраняет свой ID и клипы; меняется только document path.

@@ -4,6 +4,7 @@ use super::plan::{
     track::{PlaybackClip, SelectedStream},
 };
 use super::{automation::SoundAutomation, effects, masks, titles};
+use crate::model::source_color::SourceColor;
 use crate::model::{
     creative::{self, EffectInstance},
     ids::{ClipId, CompoundId, MediaId},
@@ -61,10 +62,17 @@ pub(crate) struct TimelineBuilder {
     previous: Option<Built>,
 }
 
+/// Файл материала и то, чем его проявлять.
+#[derive(Clone, PartialEq)]
+struct SourceFile {
+    path: PathBuf,
+    color: SourceColor,
+}
+
 /// Прошлая сборка.
 struct Built {
     plan: Arc<PlaybackPlan>,
-    files: HashMap<MediaId, PathBuf>,
+    files: HashMap<MediaId, SourceFile>,
     automation: Arc<SoundAutomation>,
     montages: HashMap<CompoundId, Arc<Timeline>>,
 }
@@ -94,8 +102,8 @@ impl TimelineBuilder {
 }
 
 impl Built {
-    /// Те же файлы, кадр и формат звука. Громкость общего выхода составных клипов не касается.
-    fn suits(&self, plan: &PlaybackPlan, files: &HashMap<MediaId, PathBuf>) -> bool {
+    /// Те же файлы и их профили, кадр и формат звука. Громкость общего выхода составных клипов не касается.
+    fn suits(&self, plan: &PlaybackPlan, files: &HashMap<MediaId, SourceFile>) -> bool {
         let format = |plan: &PlaybackPlan| {
             let settings = plan.settings();
             (
@@ -219,8 +227,8 @@ fn sounding_clips(
 /// Из чего сделаны клипы: файлы и собранные составные клипы.
 struct Materials<'plan> {
     plan: &'plan PlaybackPlan,
-    /// Где лежит файл каждого материала. Недоступные материалы сюда не попадают.
-    files: HashMap<MediaId, PathBuf>,
+    /// Файл каждого материала. Недоступные материалы сюда не попадают.
+    files: HashMap<MediaId, SourceFile>,
     automation: &'plan SoundAutomation,
     /// Где лежит очищенный звук.
     voices: &'plan VoiceShelf,
@@ -247,7 +255,11 @@ impl<'plan> Materials<'plan> {
                 .filter(|source| !offline.contains(&source.resolved().media()))
                 .filter_map(|source| {
                     let path = source.resolved().asset_path()?;
-                    Some((source.resolved().media(), PathBuf::from(path.as_str())))
+                    let file = SourceFile {
+                        path: PathBuf::from(path.as_str()),
+                        color: source.resolved().color(),
+                    };
+                    Some((source.resolved().media(), file))
                 })
                 .collect(),
             montages: RefCell::default(),
@@ -290,10 +302,21 @@ impl<'plan> Materials<'plan> {
     /// Материал клипа. `None` — у клипа его нет или файл недоступен.
     fn material(&self, clip: &PlaybackClip) -> Option<Material> {
         match clip.content() {
-            ClipContent::Media(media) => self.files.get(media).cloned().map(Material::File),
+            ClipContent::Media(media) => {
+                let file = self.files.get(media)?;
+                Some(Material::File(file.path.clone()))
+            }
             ClipContent::Compound(compound) => self.montage(*compound).map(Material::Montage),
             ClipContent::Text { .. } | ClipContent::Adjustment => None,
         }
+    }
+
+    /// Профиль, которым снят файл клипа.
+    fn profile(&self, clip: &PlaybackClip) -> Option<color::Profile> {
+        let ClipContent::Media(media) = clip.content() else {
+            return None;
+        };
+        self.files.get(media)?.color.profile()
     }
 
     /// Очистка голоса клипа, если она включена.
@@ -320,6 +343,7 @@ impl<'plan> Materials<'plan> {
         let rendering = clip.speed_rendering();
         Some(MediaSegment {
             material: self.material(clip)?,
+            profile: self.profile(clip),
             source_start: shown(clip.source_time_at(clip.timeline().start())),
             pace: pace(clip, shown),
             pitch: match rendering.pitch {

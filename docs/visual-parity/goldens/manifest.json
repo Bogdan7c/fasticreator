@@ -12,7 +12,7 @@
   "images": [
     {
       "file": "blend-list.png",
-      "sha256": "6c473c7fcce5c61fb7f64c0f36c465ced316fd2215bb0255581020d6591c652f",
+      "sha256": "7f2ae9b54151dbc4d43508640273a14c862c934c4b91161462b88b85f0d50ac1",
       "pixels": "1360x1100"
     },
     {
@@ -107,12 +107,12 @@
     },
     {
       "file": "easing-menu.png",
-      "sha256": "0f83301ebf7c263337334e518eca32d2565761a4a1149d34861b9ca23c453ffe",
+      "sha256": "3820d2b9e1a8d1c6f05bb93773cbb93db984776f25db69c938b781ce234446e0",
       "pixels": "1360x780"
     },
     {
       "file": "effects.png",
-      "sha256": "d9915e179ed0a7d6ed85ad3c65f2420e6b55faa7068b3e89f37a7a0132d807e6",
+      "sha256": "37b114700581be5fdce767ffa48b46fd8e9bcc88bd29d0aa317a37c4dee1d1b5",
       "pixels": "1360x780"
     },
     {
@@ -207,7 +207,7 @@
     },
     {
       "file": "keyframes.png",
-      "sha256": "ba8e1f64f92fd5ea8c9d78eee3726238f6f48d608a709b6289e152f75a124f1e",
+      "sha256": "3d8666aeb13e827f381858f904299eb3c26d354e9b4e52aae6fb77d13de3ee83",
       "pixels": "1360x780"
     },
     {
@@ -217,7 +217,7 @@
     },
     {
       "file": "light-effects-keyframes.png",
-      "sha256": "99a570ccc5618ec51abde55936f8669de01e8a1fc8f64c9cba1057d87cf33275",
+      "sha256": "45cb37d2dea7bb4cff2bef9a5046af47c3d1a96fc2918bb43919485a3bb029d7",
       "pixels": "1360x780"
     },
     {
@@ -227,7 +227,7 @@
     },
     {
       "file": "light-export-dialog.png",
-      "sha256": "588944e4158b43647a4e85296f656dee4772fc9f7893c05d89d7dc7070383a94",
+      "sha256": "9de80d48a93426b7dd5afc3be1e6d04cc747937fc5add296ea7a2edd4732950e",
       "pixels": "1360x780"
     },
     {
@@ -237,7 +237,7 @@
     },
     {
       "file": "light-selected-video.png",
-      "sha256": "1c8fc922eba0ade64dd082b659133e55199da6f80647f5b6508ca8658cfdadf2",
+      "sha256": "6b59534f54e91e13973e83e58d9bd25b3145293065ecb038ba40eb4681dfb576",
       "pixels": "1360x780"
     },
     {
@@ -252,7 +252,7 @@
     },
     {
       "file": "light-speed-line.png",
-      "sha256": "a407ea0c874b14cea3c76d86ea9d50b03e4f6ae54e368ea87372aff006bd138b",
+      "sha256": "2ba76ad16fbbbf1366ff18936ff8ffa450f4a8327707ee736a521b3bc953d15c",
       "pixels": "1360x780"
     },
     {
@@ -262,12 +262,12 @@
     },
     {
       "file": "mask-contour.png",
-      "sha256": "7b62f1dfbb6957b24e3e40ab08fb6d55a57dd8b893c3836966a83fceea6c9bcd",
+      "sha256": "d5225aed4041d3a8cc29d95cf7ed02cf51a2c1b10d795c555bb32b5b866a1d95",
       "pixels": "1360x1100"
     },
     {
       "file": "mask-shape.png",
-      "sha256": "2de9358da27495b2081656a6f0b2991611a098d42446c44f064ee33284b56211",
+      "sha256": "c0393332c71305773bda99b98e38008ebb9c23cece9de5f1015086994166e24e",
       "pixels": "1360x1100"
     },
     {
@@ -277,7 +277,7 @@
     },
     {
       "file": "selected-video.png",
-      "sha256": "a94f15f7422e794819dc1b8d8c085b454472355fb5e9c3bcfb9fedea6d571988",
+      "sha256": "2cc9180da12a0983264b4ed413ab678390dd543dc86024ff28d249b001aa6a6c",
       "pixels": "1360x780"
     },
     {
@@ -302,12 +302,12 @@
     },
     {
       "file": "speed-line.png",
-      "sha256": "0d53282b56eec0dc14181b36bf7449c4593f019e52ee41d493c80bfe45006249",
+      "sha256": "d05b40f8b8a2846fbebd8d5ec42099fade8acecb7b67a0923d8575828c6243a5",
       "pixels": "1360x780"
     },
     {
       "file": "speed-point-menu.png",
-      "sha256": "d4771dc9b8b73b79efaf8a9164fd1df630dfb9b07510f7cda120b52e373095c1",
+      "sha256": "ede88931512728ea3a71346fdaa563e885ba23f19b6d8c4ee6d671a1b743470d",
       "pixels": "1360x780"
     },
     {

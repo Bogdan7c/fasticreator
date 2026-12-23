@@ -333,9 +333,6 @@ impl Worker {
         let shared = self.shared.clone();
         let mut state = shared.lock();
         loop {
-            if state.is_closed {
-                return Task::Close;
-            }
             if self
                 .ticket
                 .as_ref()
@@ -346,6 +343,10 @@ impl Worker {
             }
             if let Some(place) = state.finished.pop() {
                 return Task::Save(place);
+            }
+            // Только после записи: услышанное не должно пропасть вместе с окном.
+            if state.is_closed {
+                return Task::Close;
             }
             let is_working = state.order.is_some() && state.broken.is_none();
             if is_working {

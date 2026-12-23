@@ -27,7 +27,7 @@ use crate::library::ImportQueue;
 // Импортируем идентификатор источника: по нему панель отмечает недоступные файлы.
 use crate::model::ids::MediaId;
 // Импортируем адрес содержимого источника: им адресуется результат расчёта по источнику.
-use crate::model::media::MediaContentKey;
+use crate::model::media::PictureKey;
 // Импортируем документ: карточки берутся из его источников.
 use crate::model::project::Project;
 use crate::state::UiState;
@@ -68,7 +68,7 @@ pub struct LibraryFrame {
     // Намерения пользователя, собранные за кадр.
     pub actions: Vec<LibraryAction>,
     // Адреса содержимого источников, которые действительно были нарисованы в этом кадре.
-    pub visible: Vec<MediaContentKey>,
+    pub visible: Vec<PictureKey>,
 }
 
 // Ключ прокрутки строки вкладок библиотеки.
@@ -111,7 +111,7 @@ pub(crate) trait LibraryVisuals {
     //
     // Адрес включает ревизию привязки к файлу, поэтому результат прежнего файла того же
     // источника не может быть показан как результат нового.
-    fn visual_for(&self, content: MediaContentKey) -> LibraryVisual<'_>;
+    fn visual_for(&self, content: PictureKey) -> LibraryVisual<'_>;
 }
 
 // Всё, что панели нужно знать о внешнем мире помимо документа.
@@ -445,7 +445,7 @@ fn library_body(
     // Намерения, собранные за кадр.
     actions: &mut Vec<LibraryAction>,
     // Адреса содержимого нарисованных карточек.
-    visible: &mut Vec<MediaContentKey>,
+    visible: &mut Vec<PictureKey>,
 ) {
     // У титров, эффектов и переходов свой каталог плиток.
     if state.library.tab == LibraryTab::Subtitles {
@@ -548,7 +548,7 @@ fn library_body(
                             continue;
                         };
                         // Адрес содержимого нужен и presentation contract, и владельцу кэша.
-                        let content = entry.content_key();
+                        let content = entry.picture_key();
                         // Read-only visual view строится по адресу содержимого источника.
                         let visual = content.map(|content| inputs.media.visual_for(content));
                         // Нарисованная карточка источника попадает в видимую часть библиотеки.
@@ -587,7 +587,7 @@ fn library_body(
                             CardView::List => list_row(row, card, config, actions),
                         };
                         // Клик по карточке выбирает её: адрес устойчив к смене фильтра.
-                        source_menu::show(&card, *key, file, config, actions);
+                        source_menu::show(&card, *key, file, document, config, actions);
                         if card.double_clicked()
                             && let Some(compound) = entry.compound()
                         {

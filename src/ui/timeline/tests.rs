@@ -141,7 +141,7 @@ struct NoVisuals;
 impl ClipVisuals for NoVisuals {
     fn frame(
         &self,
-        _content: crate::model::media::MediaContentKey,
+        _picture: crate::model::media::PictureKey,
         at: Time,
     ) -> Option<egui::load::SizedTexture> {
         REQUESTED_FRAMES.with_borrow_mut(|requested| requested.push(at));

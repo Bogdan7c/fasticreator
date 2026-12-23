@@ -17,7 +17,9 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Самая новая версия, которую понимает редактор. Растёт, когда прежний редактор не смог бы
 /// прочитать файл, а не когда добавляется поле.
-pub const FORMAT_VERSION: u32 = 12;
+pub const FORMAT_VERSION: u32 = 13;
+/// Прежняя версия, в которой у файлов нет профиля цвета.
+pub const FORMAT_VERSION_WITHOUT_COLOR_PROFILES: u32 = 12;
 /// Версия файла без исправлений распознанной речи.
 pub const FORMAT_VERSION_WITHOUT_SPEECH_FIXES: u32 = 11;
 /// Версия файла, где титры не знают, когда звучат их слова.
@@ -153,6 +155,9 @@ pub struct SourceFile {
     /// Неподвижная картинка: её клипы не ограничены длительностью источника.
     #[serde(default, skip_serializing_if = "is_default")]
     pub still: bool,
+    /// Имя профиля цвета. Нет записи — картинка по отметкам самого файла.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_profile: Option<String>,
     // Путь к файлу материала. Отсутствие пути — это тоже состояние документа.
     pub path: Option<String>,
 }

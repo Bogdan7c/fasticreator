@@ -12,6 +12,7 @@ mod live_preview;
 mod masks;
 mod rows;
 mod sections;
+mod source_color;
 mod timing;
 mod titles;
 mod voice;

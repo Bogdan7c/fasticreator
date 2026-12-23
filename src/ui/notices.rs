@@ -162,6 +162,7 @@ fn media_error_text(error: MediaOpError) -> &'static str {
         MediaOpError::SourceInUse => "This media is used on the timeline. Remove its clips first.",
         // Пустой путь не может быть новой привязкой: источник остался без изменения.
         MediaOpError::EmptyAssetPath => "Choose a non-empty file path before relinking media.",
+        MediaOpError::NoPicture => "A sound file has no color profile.",
     }
 }
 
@@ -222,6 +223,10 @@ pub fn change_notice(change: &DocumentChange) -> Option<Cow<'static, str>> {
         DocumentChange::ClipsUnlinked { .. } => "Clips unlinked.",
         // Новый путь source важен: offline card станет доступной без пересоздания клипов.
         DocumentChange::MediaSourceRelinked { .. } => "Media relinked.",
+        // Один файл виден на экране, а остальные файлы папки — нет.
+        DocumentChange::SourceColorSet { sources } if sources.len() > 1 => {
+            return Some(format!("Color profile set for {} files.", sources.len()).into());
+        }
         // Правки свойств, скорости, переезд и обрезка видны на экране без подписи.
         _ => return None,
     };
@@ -742,6 +747,9 @@ fn load_error_text(
         // Значение из файла недопустимо: называем причину модели.
         LoadError::Value(error) => model_value_text(*error).to_string(),
         LoadError::BrokenSpeechFix => "the file contains a broken speech correction".to_string(),
+        LoadError::UnknownColorProfile { key } => {
+            format!("the file uses an unknown color profile “{key}”")
+        }
         LoadError::BrokenTextPart => "the file contains a broken title".to_string(),
         LoadError::BrokenMask { .. } => "the file contains an invalid mask".to_string(),
         LoadError::Keyframe(_) => "the file contains an invalid keyframe track".to_string(),

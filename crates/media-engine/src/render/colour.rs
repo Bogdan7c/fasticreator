@@ -81,6 +81,11 @@ pub(super) fn constants() -> &'static str {
         let numbers = [
             ("SCREEN_GAMMA", color::SCREEN_GAMMA),
             ("KNEE", color::KNEE),
+            ("FILM_CONTRAST", color::FILM_CONTRAST),
+            ("FILM_MIDDLE", color::FILM_MIDDLE),
+            ("FILM_POWER", color::FILM_POWER),
+            ("FILM_VIVID", color::FILM_VIVID),
+            ("FILM_VIVID_BEND", color::FILM_VIVID_BEND),
             ("REFERENCE_WHITE_NITS", color::REFERENCE_WHITE_NITS),
             ("HDR_PEAK_NITS", color::HDR_PEAK_NITS),
         ];
@@ -90,6 +95,16 @@ pub(super) fn constants() -> &'static str {
         }
         let [red, green, blue] = color::WORKING.luminance_weights();
         let _ = writeln!(wgsl, "const LUMA = vec3f({red:?}, {green:?}, {blue:?});");
+        let to_film = color::conversion(color::WORKING, color::FILM_PRIMARIES);
+        let from_film = color::conversion(color::FILM_PRIMARIES, color::WORKING);
+        for (name, matrix) in [("TO_FILM", to_film), ("FROM_FILM", from_film)] {
+            // WGSL складывает матрицу из столбцов.
+            let columns = [0, 1, 2].map(|column| {
+                let [red, green, blue] = matrix.rows().map(|row| row[column]);
+                format!("vec3f({red:?}, {green:?}, {blue:?})")
+            });
+            let _ = writeln!(wgsl, "const {name} = mat3x3f({});", columns.join(", "));
+        }
         wgsl
     });
     &TEXT

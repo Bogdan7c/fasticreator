@@ -244,6 +244,7 @@ pub(crate) fn project_with_asset_path(
             // Вспомогательный source создан без отчёта разбора, поэтому geometry неизвестна.
             frame_size: None,
             frame_rate: None,
+            color: Default::default(),
             still: false,
             // Путь к файлу материала.
             asset_path: Some(asset_path.to_string()),

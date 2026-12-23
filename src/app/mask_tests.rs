@@ -9,7 +9,7 @@ use crate::model::{
     mask::{Mask, MaskAnchor, MaskOperation, MaskParameter, MaskShape},
 };
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2, accesskit::Role};
-use egui_kittest::kittest::Queryable as _;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
 /// Окно с выделенным клипом; инспектор виден целиком.
 fn opened() -> (Window, ClipId) {
@@ -415,7 +415,13 @@ fn hovering_a_blend_mode_shows_it_without_touching_the_document() {
         let state = window.app().fake_playback().state();
         state.timeline.visual_tracks[0].clips[0].blend
     };
-    let list = window.harness.get_by_role(Role::ComboBox).rect().center();
+    let list = window
+        .harness
+        .get_all_by_role(Role::ComboBox)
+        .find(|list| list.accesskit_node().value().as_deref() == Some("Normal"))
+        .expect("нет списка режимов наложения")
+        .rect()
+        .center();
     click(&mut window, list);
     let row = window.harness.get_by_label("Multiply").rect().center();
     let revision = window.app().controller.revision();

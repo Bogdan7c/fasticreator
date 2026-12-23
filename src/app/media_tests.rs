@@ -48,12 +48,12 @@ fn attach_scenario(app: &mut EditorApp, scenario: MockScenario) {
 //
 // Адрес берётся у живого документа, а не собирается в тесте: ревизия привязки к файлу
 // принадлежит источнику, и её значение тест не должен угадывать.
-fn content_of(app: &EditorApp, media: MediaId) -> MediaContentKey {
+fn content_of(app: &EditorApp, media: MediaId) -> PictureKey {
     // Источник обязан быть в документе: иначе тест проверял бы чужой адрес.
     app.document()
         .media_source(media)
         .expect("источник теста присутствует в документе")
-        .content_key()
+        .picture_key()
 }
 
 // Собираем намерение «разобрать файл материала».
@@ -373,7 +373,7 @@ fn library_media_results_arrive_while_preview_is_idle() {
     // Audio request дошёл до app-owned waveform cache.
     assert!(
         app.library_media
-            .waveform(content_of(&app, audio))
+            .waveform(content_of(&app, audio).content())
             .is_some()
     );
     // Ни одна uploaded library texture не превосходит лимит из config даже при большом project output.

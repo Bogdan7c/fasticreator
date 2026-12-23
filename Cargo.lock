@@ -1158,6 +1158,7 @@ dependencies = [
  "anyhow",
  "ashpd",
  "bytemuck",
+ "color 0.1.0",
  "egui",
  "egui-winit",
  "egui_kittest",

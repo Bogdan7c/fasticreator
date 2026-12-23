@@ -30,10 +30,11 @@ use crate::editor::EditorCommand;
 // Импортируем owner export snapshots и intents его модального UI.
 use crate::export::{ExportNews, ExportQueue, ExportRequest};
 // Импортируем описание источника, адрес его содержимого и политику удаления: импорт и библиотека.
-use crate::model::media::{MediaContentKey, MediaRemovalPolicy, MediaSourceSpec};
+use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec, PictureKey};
 // Идентификатор source нужен re-link маршруту: действие адресует источник, не карточку.
 // Импортируем намерения панели библиотеки: их исполняет приложение.
 use crate::ui::left_library::LibraryAction;
+use crate::ui::source_color::ColorChoice;
 // Импортируем наборы данных и модель проекта: документ замещается целиком.
 use crate::model::fixtures::{Fixture, FixtureId, RunRequest};
 use crate::model::project::{ClipClipboard, Project};
@@ -170,7 +171,7 @@ pub struct EditorApp {
     //
     // Именно по ним подаются запросы: работа следует за видимой частью библиотеки,
     // а не за числом источников в документе.
-    visible_library_media: Vec<MediaContentKey>,
+    visible_library_media: Vec<PictureKey>,
     // Буфер запросов, ушедших из видимой части: переиспользуется между кадрами.
     offscreen_library_requests: Vec<crate::media::RequestId>,
     // Буфер событий кадра: переиспользуется, чтобы не выделять память на каждый кадр.
@@ -1174,6 +1175,7 @@ impl EditorApp {
                     Some(frame_rate) => spec.with_frame_rate(frame_rate),
                     None => spec,
                 };
+                let spec = spec.with_color(report.color());
                 let spec = if report.is_still() {
                     spec.into_still_image()
                 } else {
@@ -1272,6 +1274,10 @@ impl EditorApp {
                     self.resync_library_selection();
                 }
                 LibraryAction::OpenCompound { compound } => self.open_library_compound(compound),
+                LibraryAction::SetSourceColor(ColorChoice { sources, color }) => {
+                    let set = EditorCommand::SetSourceColor { sources, color };
+                    self.apply_actions(vec![EditorAction::Command(set)]);
+                }
                 // Relink uses the same desktop file picker as import, then a document command.
                 LibraryAction::RelinkSource { media } => {
                     self.ask_for_file(FilePurpose::RelinkMedia(media))
@@ -1714,6 +1720,8 @@ mod mask_tests;
 // Составные клипы: клавиши, вход, путь, библиотека и перенос мышью.
 #[cfg(test)]
 mod compound_tests;
+#[cfg(test)]
+mod source_color_tests;
 // Тесты компоновки окна: размеры панелей, прокрутка инспектора и масштаб интерфейса.
 #[cfg(test)]
 mod layout_tests;

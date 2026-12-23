@@ -8,7 +8,7 @@ use crate::editor::EditorCommand;
 use crate::editor::style_edit::{EditMoment, commands_for_look, commands_for_reset};
 use crate::model::clip_style::ClipStyle;
 use crate::model::effects::EffectTarget;
-use crate::model::ids::ClipId;
+use crate::model::ids::{ClipId, MediaId};
 use crate::model::keyframe::StyleParameter;
 use crate::model::media::MediaKind;
 use crate::model::project::{
@@ -194,6 +194,24 @@ impl<'project> InspectorSelection<'project> {
 
     pub(crate) fn clips(&self) -> impl Iterator<Item = &Clip> {
         self.items.iter().map(|item| item.clip)
+    }
+
+    pub(crate) const fn document(&self) -> &'project Project {
+        self.document
+    }
+
+    /// Файлы выбранных клипов без повторов. Пусто, если хоть у одного клипа своего файла нет.
+    pub(crate) fn source_files(&self) -> Vec<MediaId> {
+        let mut files = Vec::new();
+        for clip in self.clips() {
+            let Some(media) = clip.media_source() else {
+                return Vec::new();
+            };
+            if !files.contains(&media) {
+                files.push(media);
+            }
+        }
+        files
     }
 
     /// Время, для которого показаны значения.

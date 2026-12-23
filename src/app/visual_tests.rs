@@ -13,7 +13,10 @@ use crate::model::fixtures::{Fixture, FixtureId};
 use crate::model::ids::ClipId;
 use crate::workspace::{UiScale, Workspace, WorkspaceStore};
 use egui::{Event, PointerButton, Pos2, Vec2};
-use egui_kittest::{Harness, SnapshotOptions, kittest::Queryable};
+use egui_kittest::{
+    Harness, SnapshotOptions,
+    kittest::{NodeT as _, Queryable},
+};
 use std::path::{Path, PathBuf};
 
 const SIZES: [(u32, u32); 4] = [(1360, 780), (1366, 768), (1200, 640), (1920, 1080)];
@@ -216,7 +219,10 @@ fn mask_gallery(mode: Evidence) {
         evidence(&mut ui, name, mode);
     }
     ui.state_mut().state.mask_tool.close();
-    ui.get_by_role(egui::accesskit::Role::ComboBox).click();
+    ui.get_all_by_role(egui::accesskit::Role::ComboBox)
+        .find(|list| list.accesskit_node().value().as_deref() == Some("Normal"))
+        .expect("нет списка режимов наложения")
+        .click();
     ui.remove_cursor();
     settle(&mut ui);
     evidence(&mut ui, "blend-list", mode);

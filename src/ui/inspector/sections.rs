@@ -28,7 +28,7 @@ use super::keys::keyframe_controls;
 use super::rows::{Edits, NumberRowSpec, label_column, number_row, section_header};
 use super::selection_view::{InspectorSelection, PropertyValue, TRACK_LOCKED_REASON};
 use super::timing;
-use super::{InspectorOutcome, compound, creative, titles, voice};
+use super::{InspectorOutcome, compound, creative, source_color, titles, voice};
 
 /// Ограничение позиции определяется размером проекта, а не магической константой панели.
 const POSITION_STEP: f64 = 1.0;
@@ -671,6 +671,7 @@ fn show_basic_correction(
                 style.saturation = default.saturation;
             }));
     }
+    source_color::show(ui, config, selection, availability, edits);
     for (parameter, id_salt) in rows {
         let spec = NumberRowSpec {
             label: parameter.label(),

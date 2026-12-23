@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::model::ids::MediaId;
+use crate::model::source_color::SourceColor;
 
 /// Ревизия привязки источника к файлу; в файл проекта не записывается.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -42,6 +43,28 @@ impl MediaContentKey {
     #[cfg(test)]
     pub const fn revision(self) -> MediaRevision {
         self.revision
+    }
+}
+
+/// Адрес картинки источника. Тот же файл с другим профилем цвета выглядит иначе, а звучит так
+/// же: поэтому миниатюры помнят [`PictureKey`], а волны — [`MediaContentKey`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PictureKey {
+    content: MediaContentKey,
+    color: SourceColor,
+}
+
+impl PictureKey {
+    pub(super) const fn new(content: MediaContentKey, color: SourceColor) -> Self {
+        Self { content, color }
+    }
+
+    pub const fn content(self) -> MediaContentKey {
+        self.content
+    }
+
+    pub const fn media(self) -> MediaId {
+        self.content.media()
     }
 }
 

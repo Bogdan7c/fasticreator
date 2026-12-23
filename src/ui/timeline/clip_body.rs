@@ -9,7 +9,7 @@ use crate::theme::{AppTheme, UNTINTED};
 use crate::{
     media::payload::Waveform,
     model::{
-        media::{MediaContentKey, MediaKind},
+        media::{MediaContentKey, MediaKind, PictureKey},
         project::{Clip, ClipContent, Project},
         time::Time,
     },
@@ -27,7 +27,7 @@ const MISSING_LABEL_WIDTH: f32 = 70.0;
 /// Картинки и волны, которые видит таймлайн.
 pub trait ClipVisuals {
     /// Кадр источника или ближайший уже готовый, пока нужный рисуется.
-    fn frame(&self, content: MediaContentKey, at: Time) -> Option<SizedTexture>;
+    fn frame(&self, picture: PictureKey, at: Time) -> Option<SizedTexture>;
     fn waveform(&self, content: MediaContentKey) -> Option<&Waveform>;
     /// Файл материала не найден: показать и проиграть нечего.
     fn is_missing(&self, media: MediaId) -> bool;
@@ -100,17 +100,16 @@ impl ClipBody<'_> {
             paint_missing(painter, rect, self.theme);
             return;
         }
-        let content = source.content_key();
         match self.clip.stream() {
             MediaKind::Video => {
                 let aspect = source
                     .frame_size()
                     .unwrap_or(self.document.settings().frame_size())
                     .aspect_ratio();
-                self.paint_frames(painter, rect, &path, (content, aspect));
+                self.paint_frames(painter, rect, &path, (source.picture_key(), aspect));
             }
             MediaKind::Audio => {
-                if let Some(wave) = self.visuals.waveform(content) {
+                if let Some(wave) = self.visuals.waveform(source.content_key()) {
                     let gain = |x: f32| {
                         let local = local_time_at(self.clip, rect, x);
                         self.clip.loudness_at(local) * self.automatic_gain(local)
@@ -133,7 +132,7 @@ impl ClipBody<'_> {
         painter: &Painter,
         rect: Rect,
         path: &SourcePath,
-        (content, aspect): (MediaContentKey, f32),
+        (picture, aspect): (PictureKey, f32),
     ) {
         let visible = rect.intersect(painter.clip_rect());
         let width = rect.height() * aspect;
@@ -152,7 +151,7 @@ impl ClipBody<'_> {
             let Ok(at) = Time::try_from_secs_f64(grid_moment(at, step)) else {
                 continue;
             };
-            let Some(texture) = self.visuals.frame(content, at.max(Time::ZERO)) else {
+            let Some(texture) = self.visuals.frame(picture, at.max(Time::ZERO)) else {
                 continue;
             };
             // Последний кадр обрезается краем клипа, а не вылезает за него.
@@ -200,7 +199,7 @@ mod tests {
     struct Recorder(RefCell<Vec<f64>>);
 
     impl ClipVisuals for Recorder {
-        fn frame(&self, _content: MediaContentKey, at: Time) -> Option<SizedTexture> {
+        fn frame(&self, _picture: PictureKey, at: Time) -> Option<SizedTexture> {
             self.0.borrow_mut().push(at.as_secs_f64());
             None
         }

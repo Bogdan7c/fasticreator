@@ -14,6 +14,7 @@ use crate::model::blend::BlendMode;
 use crate::model::project::{ClipFades, ClipMotion};
 use crate::model::sound_care::{Ducking, RoleChoice, SoundRole, VoiceCare};
 use crate::model::sound_mix::{Balance, TrackMix, Volume};
+use crate::model::source_color::SourceColor;
 use crate::model::speech_fixes::SpeechFix;
 use crate::model::text::TextPresentation;
 use std::collections::BTreeMap;
@@ -266,9 +267,22 @@ fn source_of(file: &SourceFile) -> Result<SourceRestore, LoadError> {
             .transpose()
             .map_err(LoadError::Value)?,
         still: file.still,
+        color: source_color_of(file.color_profile.as_deref())?,
         // Путь к файлу материала, если он записан.
         asset_path: file.path.clone(),
     })
+}
+
+/// Неизвестное имя — отказ: молча показать съёмку серой хуже, чем назвать причину.
+fn source_color_of(key: Option<&str>) -> Result<SourceColor, LoadError> {
+    let Some(key) = key else {
+        return Ok(SourceColor::AsRecorded);
+    };
+    color::Profile::from_key(key)
+        .map(SourceColor::Profile)
+        .ok_or_else(|| LoadError::UnknownColorProfile {
+            key: key.to_owned(),
+        })
 }
 
 // Читаем optional geometry видеопотока, не подменяя её настройками холста.

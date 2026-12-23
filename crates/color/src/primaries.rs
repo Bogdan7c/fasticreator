@@ -42,6 +42,69 @@ pub const DISPLAY_P3: Primaries = Primaries {
     blue: at(0.150, 0.060),
 };
 
+/// Охваты камер из документов производителей. Их основные цвета часто лежат за пределами видимого:
+/// так в треугольник помещается всё, что различает матрица.
+pub(crate) mod camera {
+    use super::{Primaries, at};
+
+    /// S-Gamut тех же цветов: Sony поменяла только кривую.
+    pub const S_GAMUT3: Primaries = Primaries {
+        red: at(0.730, 0.280),
+        green: at(0.140, 0.855),
+        blue: at(0.100, -0.050),
+    };
+    pub const S_GAMUT3_CINE: Primaries = Primaries {
+        red: at(0.766, 0.275),
+        green: at(0.225, 0.800),
+        blue: at(0.089, -0.087),
+    };
+    pub const CINEMA_GAMUT: Primaries = Primaries {
+        red: at(0.740, 0.270),
+        green: at(0.170, 1.140),
+        blue: at(0.080, -0.100),
+    };
+    pub const V_GAMUT: Primaries = Primaries {
+        red: at(0.730, 0.280),
+        green: at(0.165, 0.840),
+        blue: at(0.100, -0.030),
+    };
+    pub const F_GAMUT_C: Primaries = Primaries {
+        red: at(0.7347, 0.2653),
+        green: at(0.0263, 0.9737),
+        blue: at(0.1173, -0.0224),
+    };
+    pub const D_GAMUT: Primaries = Primaries {
+        red: at(0.710, 0.310),
+        green: at(0.210, 0.880),
+        blue: at(0.090, -0.080),
+    };
+    pub const WIDE_GAMUT3: Primaries = Primaries {
+        red: at(0.6840, 0.3130),
+        green: at(0.2210, 0.8480),
+        blue: at(0.0861, -0.1020),
+    };
+    pub const WIDE_GAMUT4: Primaries = Primaries {
+        red: at(0.7347, 0.2653),
+        green: at(0.1424, 0.8576),
+        blue: at(0.0991, -0.0308),
+    };
+    pub const RED_WIDE_GAMUT: Primaries = Primaries {
+        red: at(0.780_308, 0.304_253),
+        green: at(0.121_595, 1.493_994),
+        blue: at(0.095_612, -0.084_589),
+    };
+    pub const FILM_GAMUT5: Primaries = Primaries {
+        red: at(0.717_721_5, 0.317_118_1),
+        green: at(0.228_041, 0.861_569),
+        blue: at(0.100_584_1, -0.082_045_2),
+    };
+    pub const DAVINCI_GAMUT: Primaries = Primaries {
+        red: at(0.8000, 0.3130),
+        green: at(0.1682, 0.9877),
+        blue: at(0.0790, -0.1155),
+    };
+}
+
 /// Линейный перевод цвета; строки дают новые красный, зелёный и синий.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Matrix([[f64; 3]; 3]);

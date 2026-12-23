@@ -2,6 +2,7 @@
 //!
 //! У каждого вида работы свой поток: долгая форма волны не задерживает миниатюры,
 //! а миниатюры — разбор новых файлов. Миниатюра остаётся в видеопамяти.
+use crate::model::source_color::SourceColor;
 use crate::{
     media::{
         CancelReason, FramePicture, MediaClock, MediaEvent, MediaFailure, MediaIntent, MediaPath,
@@ -266,6 +267,9 @@ fn source_report(
         {
             report = report.with_frame_rate(rate);
         }
+        if let Some(profile) = video.marked_profile {
+            report = report.with_color(SourceColor::Profile(profile));
+        }
     }
     if info.duration.is_none() {
         report = report.into_still_image();
@@ -306,7 +310,10 @@ fn thumbnail(job: &Job, renderer: &mut FrameRenderer) -> Outcome {
         height: size.height(),
     };
     let file = Material::File(source_path(source)?.to_owned());
-    let segment = MediaSegment::new(file, to_media_time(*at));
+    let segment = MediaSegment {
+        profile: source.color().profile(),
+        ..MediaSegment::new(file, to_media_time(*at))
+    };
     let timeline = single_frame(source.media().value(), segment, size);
     let frame = renderer.render(&timeline, MediaTime::ZERO, size)?;
     if let Some(issue) = frame.issues.into_iter().next() {
