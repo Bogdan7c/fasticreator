@@ -65,6 +65,10 @@ fn a_followed_mask_moves_in_the_engine() {
         let shown = masks.at(to_media_time(seconds(at)))[0].center[0];
         assert!((shown - known(at)).abs() < 1e-2);
     }
+    // Предмет скрылся: гаснет фигура маски, а её сила остаётся прежней. Иначе правка с такой
+    // маской накрыла бы весь кадр.
+    let hidden = &masks.at(to_media_time(seconds(4.5)))[0];
+    assert_eq!((hidden.presence, hidden.opacity), (0.0, 1.0));
 }
 
 #[test]

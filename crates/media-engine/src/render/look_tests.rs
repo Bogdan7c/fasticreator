@@ -26,6 +26,7 @@ fn mask(shape: MaskShape) -> Mask {
         feather: 0.0,
         expansion: 0.0,
         opacity: 1.0,
+        presence: 1.0,
         inverted: false,
     }
 }
@@ -225,6 +226,31 @@ fn masks_add_subtract_and_invert_in_their_order() {
     let inverted = look(vec![outside]);
     assert_eq!(point(&inverted, 0.0, 0.0), BLACK);
     assert_eq!(point(&inverted, 100.0, 0.0), RED);
+}
+
+/// Предмет скрылся, и фигура маски гаснет вместе с ним: ничего лишнего она не открывает.
+#[test]
+fn a_mask_whose_figure_is_gone_covers_nothing() {
+    let look = |operation, inverted, presence| {
+        let figure = Mask {
+            operation,
+            inverted,
+            presence,
+            ..block(200.0, 200.0)
+        };
+        let pixels = draw(vec![vec![masked(plain(1, "FF0000"), vec![figure])]]);
+        [0.0, 200.0].map(|x| i32::from(point(&pixels, x, 0.0)[0]))
+    };
+    assert_eq!(look(MaskOperation::Add, false, 0.0), [0, 0]);
+    assert_eq!(look(MaskOperation::Intersect, false, 0.0), [0, 0]);
+    // Без фигуры «всё, кроме неё» — это весь кадр, и вырезать тоже нечего.
+    assert_eq!(look(MaskOperation::Add, true, 0.0), [255, 255]);
+    assert_eq!(look(MaskOperation::Subtract, false, 0.0), [255, 255]);
+    let [middle, outside] = look(MaskOperation::Add, false, 0.5);
+    assert!(
+        (middle - 128).abs() <= 1 && outside == 0,
+        "{middle} {outside}"
+    );
 }
 
 #[test]

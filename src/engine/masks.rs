@@ -121,6 +121,7 @@ fn engine_mask(look: &MaskLook) -> engine::Mask {
         feather: value(MaskParameter::Feather),
         expansion: value(MaskParameter::Expansion),
         opacity: share(MaskParameter::Opacity),
+        presence: f64::from(look.presence),
         inverted: look.settings.inverted,
     }
 }

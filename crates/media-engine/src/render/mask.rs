@@ -31,6 +31,7 @@ struct Parameters {
     shape: [f32; 4],
     edge: [f32; 4],
     mode: [f32; 4],
+    presence: [f32; 4],
     segments: [[f32; 4]; MAX_SEGMENTS],
 }
 
@@ -253,6 +254,7 @@ fn parameters(mask: &Mask, space: &MaskSpace, size: PixelSize) -> Parameters {
             count as f32,
             (pixel * f64::from(FIELD_STEP)) as f32,
         ],
+        presence: [mask.presence.clamp(0.0, 1.0) as f32, 0.0, 0.0, 0.0],
         segments,
     }
 }

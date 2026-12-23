@@ -240,6 +240,9 @@ pub struct MaskLook {
     pub settings: MaskSettings,
     pub values: MaskValues,
     pub contour: Contour,
+    /// Насколько видна сама фигура, от нуля до единицы. Это не ручка «Mask strength»: с нулевой
+    /// силой маска ничего не ограничивает, а без фигуры не показывает ничего.
+    pub presence: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -392,6 +395,7 @@ impl Mask {
             settings: self.settings,
             values,
             contour: self.contour_at(at),
+            presence: 1.0,
         }
     }
 

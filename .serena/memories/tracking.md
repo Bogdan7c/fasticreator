@@ -14,3 +14,5 @@ Human-readable: `docs/tracking.md` (decisions, module table, model measurements)
 - Loss rule: `Match::is_in_view` in `follower.rs` (>=80% points recognized) keeps following and re-memorizes; `Trust::Sure` still needs points to move together. Strong perspective drifts: known limit.
 - Fade is counted in montage time in `model/project/sights.rs` (`Stage::ticks_to_absence`); `MotionPath` only reports `absences()` in file time.
 - While a box is drawn/fixed the player shows `LivePreview::Unmasked` (`EditorApp::picture_for_tracking`); document untouched.
+- A lost object fades the mask FIGURE: `MaskLook::presence` -> engine `Mask::presence` -> `mask.wgsl` (before inversion). Never fade `Opacity`: zero strength means "limits nothing", so the effect would cover the whole frame.
+- Live checks: kwin-mcp on the owner's desktop when they ask for it; screenshot only the editor's region.

@@ -38,6 +38,7 @@ fn on_side(mut correction: MaskedEffect, side: f64) -> MaskedEffect {
         feather: 0.0,
         expansion: 0.0,
         opacity: 1.0,
+        presence: 1.0,
         inverted: false,
     }];
     correction

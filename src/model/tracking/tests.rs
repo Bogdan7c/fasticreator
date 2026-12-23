@@ -160,15 +160,18 @@ fn a_mask_grows_and_turns_with_the_object() {
             .with(MaskParameter::Width, 100.0)
             .with(MaskParameter::Feather, 10.0),
         contour: Contour::default(),
+        presence: 1.0,
     };
     let carry = follow(|_| {});
-    let shown = carry.show_mask(look.clone()).values;
+    let shown = carry.show_mask(look.clone());
+    assert_eq!(shown.presence, 0.5, "предмет наполовину скрылся");
+    let shown = shown.values;
     let growth = 1.6 / 1.1;
     let near = |parameter, known: f32| (shown.get(parameter) - known).abs() < 1e-2;
     assert!(near(MaskParameter::Width, 100.0 * growth));
     assert!(near(MaskParameter::Feather, 10.0 * growth));
     assert!(near(MaskParameter::Rotation, 15.0));
-    assert!(near(MaskParameter::Opacity, 50.0));
+    assert!(near(MaskParameter::Opacity, 100.0));
     let back = carry.knobs_for_mask(&shown);
     assert!((back.get(MaskParameter::Width) - 100.0).abs() < 1e-2);
 }

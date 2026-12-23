@@ -209,6 +209,7 @@ fn mask(shape: MaskShape) -> Mask {
         feather: 40.0,
         expansion: 0.0,
         opacity: 1.0,
+        presence: 1.0,
         inverted: false,
     }
 }

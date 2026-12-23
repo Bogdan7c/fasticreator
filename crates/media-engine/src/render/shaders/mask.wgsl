@@ -22,6 +22,8 @@ struct Params {
     // Наоборот (0 или 1), действие с прежними масками (0 — сложение), число отрезков контура, размер точки грубой
     // карты в единицах фигуры.
     mode: vec4f,
+    // Насколько видна сама фигура; остальное не занято.
+    presence: vec4f,
     // Отрезки контура: начало и конец.
     segments: array<vec4f, MAX_SEGMENTS>,
 }
@@ -105,7 +107,7 @@ fn inside(uv: vec2f) -> f32 {
 
 @fragment
 fn mask(input: Fragment) -> @location(0) vec4f {
-    let shape = inside(input.uv);
+    let shape = inside(input.uv) * params.presence.x;
     let covered = mix(shape, 1.0 - shape, params.mode.x);
     let amount = covered * params.edge.z;
     let before = look(previous, input.uv).r;

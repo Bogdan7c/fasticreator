@@ -163,8 +163,7 @@ impl Carry {
     /// Вид маски на экране.
     pub fn show_mask(&self, mut own: MaskLook) -> MaskLook {
         own.values = self.change_values(&own.values, Way::ToScreen);
-        let opacity = own.values.get(MaskParameter::Opacity) * self.presence;
-        own.values = own.values.with(MaskParameter::Opacity, opacity);
+        own.presence *= self.presence;
         own
     }
 
