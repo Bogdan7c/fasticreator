@@ -4,7 +4,7 @@ use super::{
     keys::keyframe_controls,
     knob_owner::KnobOwner,
     knobs::{KnobPanel, Row, plain_row},
-    rows::{Edits, RIGHT_MARGIN},
+    rows::{Edits, RIGHT_MARGIN, is_low},
 };
 use crate::{
     model::keyframe::KeyframeParameter,
@@ -23,8 +23,6 @@ use crate::{
 use effect_catalog::{Id, Knob, KnobKind, KnobScope, KnobValue, TonesKnob, WheelKnob};
 use egui::{Align, Align2, Layout, Rect, Sense, Ui, Vec2};
 
-/// В более низком окне четыре круга заняли бы всю вкладку.
-const TALL_ENOUGH: f32 = 560.0;
 const DISC: std::ops::RangeInclusive<f32> = 72.0..=132.0;
 /// Просвет между диском и ползунком яркости.
 const DISC_GAP: f32 = 6.0;
@@ -53,7 +51,7 @@ pub(super) fn show(ui: &mut Ui, panel: &KnobPanel<'_>, knobs: &[&Knob], edits: &
     let gap = ui.spacing().item_spacing.x;
     let narrowest = DISC.start() + DISC_GAP + BRIGHTNESS_WIDTH;
     let half = (width - gap) / 2.0;
-    let is_roomy = ui.clip_rect().height() >= TALL_ENOUGH && half >= narrowest;
+    let is_roomy = !is_low(ui) && half >= narrowest;
     if is_roomy && wheels.len() > 1 {
         for pair in wheels.chunks(2) {
             ui.horizontal_top(|line| {

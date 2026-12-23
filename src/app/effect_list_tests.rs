@@ -348,3 +348,19 @@ fn a_second_folder_starts_with_a_correction() {
     let chosen = window.app().state.effect_choice.of(&clip);
     assert_eq!(chosen, Some(ChosenEffect::Placed(last)));
 }
+
+/// В низком окне на виду одна строка: ручки открытой правки важнее списка.
+#[test]
+fn a_low_window_folds_the_list() {
+    let (mut window, _) = graded();
+    window.harness.set_size(vec2(1280.0, 640.0));
+    window.settle();
+    assert!(!has_row(&window, "Vignette") && has_slider(&window, "Exposure"));
+    window.click("Corrections and effects");
+    window.settle();
+    let vignette = row(&window, "Vignette").center();
+    window.click_at(vignette, PRIMARY, Modifiers::NONE);
+    window.settle();
+    assert!(has_slider(&window, "Amount") && !has_slider(&window, "Exposure"));
+    assert!(!has_row(&window, "Vignette"), "выбор сворачивает список");
+}

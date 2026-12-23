@@ -230,6 +230,14 @@ pub(super) fn switch_header(
     })
 }
 
+/// В более низком окне четыре круга или длинный список правок заняли бы всю вкладку.
+const TALL_ENOUGH: f32 = 560.0;
+
+/// Мало ли у вкладки высоты: тогда инструменты показаны в сжатом виде.
+pub(super) fn is_low(ui: &Ui) -> bool {
+    ui.clip_rect().height() < TALL_ENOUGH
+}
+
 /// Строка со списком. Содержимое списка рисует `menu`. Отдаёт место всей строки.
 pub(super) fn combo_row(
     ui: &mut Ui,

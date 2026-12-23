@@ -3,11 +3,15 @@
 //! Строка открывается щелчком, перетаскивается, переименовывается двойным щелчком и включается
 //! точкой слева. Остальное — в меню правой кнопки. Папка — такая же строка, а щелчок сворачивает.
 mod carry;
+mod folded;
 mod folder;
 mod name;
 mod row;
 
-use super::{applies_to::EditedClips, rows::Edits};
+use super::{
+    applies_to::EditedClips,
+    rows::{Edits, is_low},
+};
 use crate::{
     config::AppConfig,
     editor::EditorCommand,
@@ -59,6 +63,14 @@ pub(super) struct EffectList<'a> {
 
 impl EffectList<'_> {
     pub(super) fn show(&self, ui: &mut Ui, edits: &mut Edits) {
+        if is_low(ui) {
+            self.show_folded(ui, edits);
+        } else {
+            self.show_whole(ui, edits);
+        }
+    }
+
+    fn show_whole(&self, ui: &mut Ui, edits: &mut Edits) {
         let spacing = ui.spacing().item_spacing.y;
         ui.spacing_mut().item_spacing.y = ROW_GAP;
         if self.offers_correction {
